@@ -2,7 +2,7 @@
 // The filter chain of ChPhysCameraSensor through Wasm, against phys-camera.csv (see phys_camera.rs).
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createPhysCamera } from "../web/chrono.mjs";
+import { createImageFilters, createPhysCamera } from "../web/chrono.mjs";
 
 const source = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -77,6 +77,28 @@ for (const compiledQuirks of [false, true]) {
     for (const c of [0, 1])
         assert.equal(out[c], compiledQuirks ? NaN : Math.fround(-2 + Math.fround(0.512)), `${compiledQuirks} ${c}`);
     assert.ok(Number.isFinite(out[2]));
+}
+
+// The same through the single filter of createImageFilters.
+{
+    const filters = await createImageFilters(source);
+    const frame = new Float32Array([-2, -2, 0.25, 1]);
+    const plain = filters.electronNoise(frame, 1, 1, { readNoise: [0, 0, 0], seed: 5 });
+    const quirky = filters.electronNoise(frame, 1, 1, { readNoise: [0, 0, 0], seed: 5, compiledQuirks: true });
+    assert.equal(plain[0], Math.fround(-2 + Math.fround(0.512)));
+    assert.ok(Number.isNaN(quirky[0]) && Number.isNaN(quirky[1]) && quirky[2] === plain[2]);
+    assert.throws(() => filters.electronNoise(frame, 1, 1, { compiledQuirks: 1 }), RangeError);
+}
+// Defect e: the compiled blur at the right border adds the first pixel of the next row (see phys_camera.rs).
+{
+    const filters = await createImageFilters(source);
+    const rgbd = new Float32Array(24).map((_, i) => (i % 4 === 3 ? 5 : i % 4 === 0 ? (i >> 2) + 1 : 0));
+    const optics = { focalLength: 0.05, focusDistance: 2, fNumber: 1.8, pixelSize: 1.6e-4, gain: 1, bias: 0 };
+    const documented = filters.defocus(rgbd, 2, 3, optics);
+    const compiled = filters.defocus(rgbd, 2, 3, { ...optics, compiledQuirks: true });
+    const g = k => Math.exp(-k * k / 0.5) / (Math.sqrt(2 * Math.PI) * 0.5);
+    assert.ok(Math.abs(compiled[4] - documented[4] - (3 * g(1) * g(0) + 5 * g(1) * g(1))) < 1e-5);
+    assert.equal(compiled[0], documented[0]);
 }
 
 // Rejections leave the sensor as it was.

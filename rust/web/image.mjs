@@ -83,8 +83,13 @@ export async function createImageFilters(source) {
         expose: (rgbd, width, height, { fNumber = 1.6, time = 0.512, pixelSize = 5.86e-6, light = 250, efficiencies,
             gain = 1e7 } = {}) =>
             physical(2, rgbd, width, height, [fNumber, time, pixelSize, light, ...rgb(efficiencies, 1), gain]),
-        electronNoise: (rgbd, width, height, { time = 0.512, darkCurrents, gains, readNoise, seed = 1234 } = {}) =>
-            physical(3, rgbd, width, height, [time, ...rgb(darkCurrents, 1), ...rgb(gains, 0.1), ...rgb(readNoise, 0)], seed),
+        // A negative count of electrons has no shot noise; compiledQuirks gives the NaN of the kernel.
+        electronNoise(rgbd, width, height, { time = 0.512, darkCurrents, gains, readNoise, seed = 1234,
+            compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean");
+            const values = [time, ...rgb(darkCurrents, 1), ...rgb(gains, 0.1), ...rgb(readNoise, 0)];
+            return physical(compiledQuirks ? 7 : 3, rgbd, width, height, values, seed);
+        },
         response(rgbd, width, height, { curve = "linear", iso = 100, gains, biases, gamma = 1 } = {}) {
             const kind = ["gamma", "sigmoid", "linear"].indexOf(curve);
             check(kind >= 0);
