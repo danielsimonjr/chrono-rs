@@ -66,6 +66,11 @@ for (const bad of [
     () => smc2.forces({}, pair, [{ ...touch, restitution: -1 }]),
     () => smc2.forces({}, [rest()], [touch]),
     () => smc2.forces({}, [rest(), { ...pair[1], rotation: [2, 0, 0, 0] }], [touch]),
+    // Inputs for which Chrono gives NaN or infinity.
+    () => smc2.forces({ model: "flores", characteristicVelocity: 0 }, pair, [touch]),
+    () => smc2.forces({ model: "hooke" }, pair, [{ ...touch, young: 0 }]),
+    () => smc2.forces({ displacement: "multiStep", materialProperties: false }, pair, [{ ...touch, user: [2e4, 0, 10, 50] }]),
+    () => smc2.step({ displacement: "multiStep", materialProperties: false }, pair, [{ ...touch, user: [2e4, 0, 10, 50] }]),
 ]) assert.throws(bad);
 assert.deepEqual(smc2.forces({}, pair, [touch]), ok);
 // Largest accepted call and one above it.

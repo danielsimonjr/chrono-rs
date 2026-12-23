@@ -52,7 +52,8 @@ pub struct Settings {
     pub displacement: Displacement,
     /// Derive the coefficients from Young's modulus, Poisson ratio and restitution.
     pub use_material_properties: bool,
-    /// Characteristic impact velocity of the Hooke and Flores laws, m/s.
+    /// Characteristic impact velocity of the Hooke and Flores laws, m/s; must be positive, as
+    /// Flores divides by it.
     pub characteristic_velocity: f64,
     /// Tangential speed below which plain Coulomb friction is off, m/s.
     pub min_slip_velocity: f64,
@@ -192,6 +193,7 @@ fn settings_valid(s: &Settings) -> bool {
     .iter()
     .all(|v| v.is_finite() && *v >= 0.)
         && s.step > 0.
+        && s.characteristic_velocity > 0.
 }
 
 fn body_valid(b: &Body) -> bool {
@@ -205,9 +207,20 @@ fn body_valid(b: &Body) -> bool {
         && (q.norm() - 1.).abs() < 1e-6
 }
 
-fn contact_valid(c: &Contact, bodies: usize) -> bool {
+/// Inputs for which C++ computes a non-finite force or history are rejected: Hooke from material
+/// properties with E = 0 (0 times an infinite power), and user coefficients with kt = 0 and
+/// gt > 0 under the multistep model (the Coulomb rescale of the history divides by kt).
+fn contact_valid(s: &Settings, c: &Contact, bodies: usize) -> bool {
     let m = &c.material;
-    c.bodies[0] < bodies
+    let hooke_limp = s.model == ForceModel::Hooke && s.use_material_properties && m.young == 0.;
+    let free_shear = s.displacement == Displacement::MultiStep
+        && !s.use_material_properties
+        && s.model != ForceModel::PlainCoulomb
+        && m.user[1] == 0.
+        && m.user[3] > 0.;
+    !hooke_limp
+        && !free_shear
+        && c.bodies[0] < bodies
         && c.bodies[1] < bodies
         && c.bodies[0] != c.bodies[1]
         && c.shapes.iter().all(|s| (*s as u64) < (1 << 40))
@@ -511,7 +524,7 @@ fn inputs_valid(s: &Settings, bodies: &[Body], contacts: &[Contact], history: &[
         && contacts.len() <= MAX_SMC_CONTACTS
         && history.len() == bodies.len() * MAX_SHEAR
         && bodies.iter().all(body_valid)
-        && contacts.iter().all(|c| contact_valid(c, bodies.len()))
+        && contacts.iter().all(|c| contact_valid(s, c, bodies.len()))
 }
 
 /// Forces of every contact, in contact order (`host_CalcContactForces`). The multistep model

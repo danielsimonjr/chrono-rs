@@ -374,3 +374,98 @@ fn ended_contacts_release_their_slots() {
     assert_eq!(h, before);
 }
 
+#[test]
+fn degenerate_coefficients_are_rejected() {
+    let (base, b, c) = pair(-1e-3, ForceModel::Hertz);
+    let mut moving = b;
+    moving[1].velocity = Vec3::new(0.3, 0., -0.1);
+    // User coefficients with kt = 0 and gt > 0: the Coulomb rescale of the multistep history
+    // divides by kt.
+    let soft = Contact {
+        material: Material {
+            user: [2e4, 0., 10., 50.],
+            friction: [0.01, 0., 0.],
+            ..c.material
+        },
+        ..c
+    };
+    let user = Settings {
+        use_material_properties: false,
+        displacement: Displacement::MultiStep,
+        ..base
+    };
+    // Hooke with E = 0, and a characteristic velocity of 0 for every model.
+    let limp = Contact {
+        material: Material {
+            young: 0.,
+            ..c.material
+        },
+        ..c
+    };
+    let mut cases = vec![
+        (user, soft),
+        (
+            Settings {
+                model: ForceModel::Hooke,
+                ..base
+            },
+            limp,
+        ),
+    ];
+    for model in [
+        ForceModel::Hooke,
+        ForceModel::Hertz,
+        ForceModel::PlainCoulomb,
+        ForceModel::Flores,
+    ] {
+        for displacement in [Displacement::OneStep, Displacement::MultiStep] {
+            cases.push((
+                Settings {
+                    model,
+                    displacement,
+                    characteristic_velocity: 0.,
+                    ..base
+                },
+                c,
+            ));
+        }
+    }
+    // C++ gives a NaN or infinite force or history for each case; the port rejects them all
+    // and keeps the history.
+    for (s, contact) in cases {
+        let mut h = new_history(2).unwrap();
+        contact_forces(
+            &Settings {
+                model: ForceModel::Hertz,
+                ..base
+            },
+            &moving,
+            &[c],
+            &mut h,
+        )
+        .unwrap();
+        let before = h.clone();
+        assert!(
+            contact_forces(&s, &moving, &[contact], &mut h).is_none(),
+            "{s:?}"
+        );
+        assert!(
+            body_forces(&s, &moving, &[contact], &mut h).is_none(),
+            "{s:?}"
+        );
+        assert_eq!(h, before);
+    }
+    // The same coefficients stay valid where C++ computes a finite result.
+    let one_step = Settings {
+        displacement: Displacement::OneStep,
+        ..user
+    };
+    let mut h = new_history(2).unwrap();
+    let (f, _) = contact_forces(&one_step, &moving, &[soft], &mut h).unwrap();
+    assert!(f[0].force.x.is_finite());
+    let hertz = Settings {
+        model: ForceModel::Hertz,
+        ..base
+    };
+    assert!(contact_forces(&hertz, &moving, &[limp], &mut h).is_some());
+}

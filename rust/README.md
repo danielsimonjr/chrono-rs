@@ -2424,9 +2424,12 @@ rolling or spinning resistance. Both replays use a relative tolerance of
 1e-11; native results currently match exactly and Wasm within 1e-14.
 Analytic tests check the Hertz and Hooke closed forms, the Coulomb bound and
 the per-body sums. A request takes at most 16384 bodies and 65536 contacts;
-invalid input is rejected with the history unchanged. A zero tangential
-stiffness under multistep clipping divides by zero as in Chrono and is not
-yet rejected. The full SMC time step and its stack remain.
+invalid input is rejected with the history unchanged. So are the inputs
+for which Chrono computes a NaN or infinite result: a characteristic
+velocity of 0 (Flores divides by it), Hooke from material properties with
+E = 0, and user coefficients with kt = 0 and gt > 0 under the multistep
+model (the Coulomb clipping of the history divides by kt). The full SMC
+time step and its stack remain.
 
 ### Blender scene options
 
