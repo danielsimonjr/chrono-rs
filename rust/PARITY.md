@@ -20,11 +20,28 @@ measure inventory status and cannot be converted to a completion percentage.
 | --- | ---: | ---: | ---: |
 | P0 | 7 | 0 | 0 |
 | P1 | 16 | 0 | 0 |
-| P2 | 16 | 0 | 0 |
-| All | 39 | 0 | 0 |
+| P2 | 15 | 0 | 1 |
+| All | 38 | 0 | 1 |
 
 The inventory has 40 rows, including 1 external dependency group outside these totals.
 <!-- inventory:end -->
+
+The [declaration audits](audits/README.md) measure the end of the port:
+an entry closes with a Rust item, a JavaScript item and a test that names
+the item, or reads `missing — n/a: REASON` where it has no meaning outside
+C++. An area reads Complete only when every header it routes has an audit
+without an open entry.
+
+<!-- audits:start -->
+| Declaration audits | Open | Not applicable | Closed | Closed of applicable |
+| --- | ---: | ---: | ---: | ---: |
+| Entries | 13925 | 1966 | 14123 | 50.4% |
+| Rust items | 10791 | 1970 | 17253 | 61.5% |
+| JavaScript items | 12643 | 1971 | 15400 | 54.9% |
+| Tests | 12798 | 1984 | 15232 | 54.3% |
+
+The audits of 1522 headers have 30014 entries.
+<!-- audits:end -->
 
 The inventory below names the Rust evidence and the next gap of each area.
 Export it from the repository root with
@@ -923,7 +940,7 @@ These rows track the named C++ interface. A different solver or browser renderer
 | C++ area | Status | Track | Closest portable functionality | First acceptance check |
 | --- | --- | --- | --- | --- |
 | chrono_multicore | Partial P2 | Solvers | [Free box assembly](tests/multicore_assembly.rs) and [rotating boundaries](tests/multicore_resistance.rs) include full inertia and direct contact couples; [SMC contact forces](tests/multicore_smc.rs) cover every force, adhesion and displacement model, and [SMC steps](tests/multicore_smc_history.rs) release the history of contacts that end; [every iterative solver](tests/multicore_solvers.rs) matches the compiled one bit for bit, [the NSC time step](tests/multicore_nsc.rs) of ChSystemMulticoreNSC replays 100 compiled steps of a settling stack and a slope bit for bit, [the SMC time step](tests/multicore_smc_step.rs) of ChSystemMulticoreSMC replays 150 compiled steps of a stack, a slope and a bounce bit for bit, and [link rows](tests/multicore_bilateral.rs) of ChConstraintBilateral with the MINRES stabilization replay 200 compiled steps of a jointed chain with contacts bit for bit. | Port the 3-DOF containers (Ch3DOFContainer, ChFluidContainer, ChParticleContainer), after the particle passes of the multicore narrowphase (ProcessParticles, ProcessRigidParticle). |
-| chrono_mumps | Partial P2 | Solvers | [Ordered direct solves](tests/direct_ordered.rs) and [diagnostics](#direct-solver-diagnostics) use portable sparse LU. | Compare automatic ordering and numerical pivot behavior. Raw MUMPS controls and distributed solves remain open. |
+| chrono_mumps | Complete P2 | Solvers | [Ordered direct solves](tests/direct_ordered.rs) and [diagnostics](#direct-solver-diagnostics) use portable sparse LU. | The audits of the three headers have no open entry: the solver calls name `DirectSolver`, and the raw MUMPS controls, statistics, threads and handles are marked as a replaced back-end. Keep the ordered and diagnostics replays passing. |
 | chrono_pardisomkl | Partial P2 | Solvers | [Refined solves](tests/direct_pardiso.rs) compare portable sparse LU to real LP64 PARDISO. | Check the complex adapter, internal permutations and diagnostics on ill-conditioned systems. |
 | chrono_cascade | Partial P2 | Geometry | `step::parse` and `cascade_step.rs` compare analytic solid measures and mapped placements; `step::find_named` and `step::dump` replay ChCascadeDoc lookups; `cascade_mass.rs` measures the robot's trimmed B-spline solids; `step::tessellate` meshes every face type with ChCascadeTriangulate settings (`cascade_mesh.rs`). | ChBodyEasyCascadeProfile (prisms from ChLinePath profiles) and ChVisualShapeCascade; tessellation is closed and bounded on every face type of the data files, but its triangles differ from BRepMesh's. |
 | chrono_irrlicht | Partial P2 | Geometry | [Irrlicht window](tests/irrlicht_window.rs), [browser events](tests/irrlicht-window.cjs) and RGBA marker frames. [Mouse camera](tests/vsg_display.rs), contact and link symbols and labels. | Check the property tree and shadow maps of the window. |
@@ -959,8 +976,28 @@ explicit links in the core and industrial robot tables.
 header audits of [rust/audits](audits/README.md). Each row gives a name, a
 one-based header line, the Rust and JavaScript equivalents and the evidence
 or limitation. A missing binding, storage interface or overload still counts
-as reviewed. The checker verifies declaration locations in a full checkout
-and the referenced Rust and test paths in both full and portable builds.
+as reviewed but stays open until the port has it. The checker verifies
+declaration locations in a full checkout and the referenced Rust and test
+paths in both full and portable builds.
+
+A cell of an audit is open when it starts with `missing`, names an absent
+item, or (in the evidence column) names no test that names the item. The
+cell `missing — n/a: REASON` marks an entry without meaning outside C++. Valid
+reasons: a destructor without an observable effect, a copy or assignment of
+a value type, a header guard or export macro, a solver hook whose work a
+named Rust item does, and the handle of a replaced back-end, with the item of
+the port that replaces it. The checker rejects an empty reason and the reasons
+"not ported", "no port" and "no getter": port such an entry instead. An entry
+is open when one column is open, not applicable when all three are, and
+closed otherwise. `node rust/check-parity.mjs --open [FOLDER]` lists the open
+entries by C++ folder and header. An area of the inventory reads Complete
+exactly when each header that it routes has an audit without an open entry;
+the checker fails in both directions. The Bullet sources of
+`src/chrono/collision/bullet` have one folder audit, `bullet.folder.tsv`,
+with an entry for each Bullet class that Chrono reaches; it stands for the
+headers of that folder without an audit of their own. Every other header of
+`src/chrono*` outside `chrono_thirdparty` needs an audit, apart from the list
+`unauditedHeaders` of `check-parity.mjs`, which only shrinks.
 
 ## Transfer, moving assemblies and hard stops
 
