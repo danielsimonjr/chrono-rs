@@ -152,7 +152,7 @@ item or a test that never names the item.
 | src/chrono_vehicle/cosim/mbs | 4 | 72 | 27 | 0 | 45 | 62.5% |
 | src/chrono_vehicle/cosim/terrain | 3 | 60 | 37 | 0 | 23 | 38.3% |
 | src/chrono_vehicle/cosim/tire | 2 | 11 | 8 | 0 | 3 | 27.3% |
-| src/chrono_vehicle/driver | 7 | 134 | 16 | 8 | 110 | 87.3% |
+| src/chrono_vehicle/driver | 7 | 134 | 15 | 9 | 110 | 88.0% |
 | src/chrono_vehicle/fmi/cosim/fmu2_force_element_tire | 1 | 8 | 6 | 0 | 2 | 25.0% |
 | src/chrono_vehicle/fmi/cosim/fmu2_path_follower_driver | 1 | 17 | 4 | 0 | 13 | 76.5% |
 | src/chrono_vehicle/fmi/cosim/fmu2_powertrain | 1 | 7 | 5 | 0 | 2 | 28.6% |
@@ -172,7 +172,7 @@ item or a test that never names the item.
 | src/chrono_vehicle/tracked_vehicle/track_shoe | 10 | 190 | 84 | 0 | 106 | 55.8% |
 | src/chrono_vehicle/tracked_vehicle/track_wheel | 4 | 36 | 14 | 0 | 22 | 61.1% |
 | src/chrono_vehicle/tracked_vehicle/vehicle | 1 | 6 | 1 | 0 | 5 | 83.3% |
-| src/chrono_vehicle/utils | 5 | 100 | 33 | 0 | 67 | 67.0% |
+| src/chrono_vehicle/utils | 5 | 100 | 29 | 1 | 70 | 70.7% |
 | src/chrono_vehicle/wheeled_vehicle | 12 | 227 | 119 | 0 | 108 | 47.6% |
 | src/chrono_vehicle/wheeled_vehicle/antirollbar | 2 | 43 | 9 | 0 | 34 | 79.1% |
 | src/chrono_vehicle/wheeled_vehicle/brake | 4 | 41 | 7 | 0 | 34 | 82.9% |
@@ -186,7 +186,7 @@ item or a test that never names the item.
 | src/chrono_vehicle/wheeled_vehicle/wheel | 1 | 13 | 1 | 0 | 12 | 92.3% |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 1 | 24 | 10 | 1 | 13 | 56.5% |
-| **All folders** | 1426 | 27699 | 13109 | 650 | 13940 | 51.5% |
+| **All folders** | 1426 | 27699 | 13104 | 652 | 13943 | 51.6% |
 
 ## Entries by header
 
@@ -1393,7 +1393,7 @@ item or a test that never names the item.
 | [ChAIDriver.h](ChAIDriver.h.tsv) | 8 | 1 | 0 | 7 | 1 / 0 / 7 | 1 / 0 / 7 | 0 / 1 / 7 | 87.5% | 87.5% | 100.0% |
 | [ChDataDriver.h](ChDataDriver.h.tsv) | 14 | 1 | 0 | 13 | 0 / 0 / 14 | 1 / 0 / 13 | 1 / 1 / 12 | 100.0% | 92.9% | 92.3% |
 | [ChHumanDriver.h](ChHumanDriver.h.tsv) | 18 | 1 | 0 | 17 | 1 / 0 / 17 | 1 / 0 / 17 | 1 / 1 / 16 | 94.4% | 94.4% | 94.1% |
-| [ChInteractiveDriver.h](ChInteractiveDriver.h.tsv) | 29 | 1 | 1 | 27 | 1 / 1 / 27 | 1 / 1 / 27 | 1 / 1 / 27 | 96.4% | 96.4% | 96.4% |
+| [ChInteractiveDriver.h](ChInteractiveDriver.h.tsv) | 29 | 0 | 2 | 27 | 0 / 2 / 27 | 0 / 2 / 27 | 0 / 2 / 27 | 100.0% | 100.0% | 100.0% |
 | [ChPathFollowerACCDriver.h](ChPathFollowerACCDriver.h.tsv) | 13 | 4 | 0 | 9 | 2 / 0 / 11 | 4 / 0 / 9 | 2 / 1 / 10 | 84.6% | 69.2% | 83.3% |
 | [ChPathFollowerDriver.h](ChPathFollowerDriver.h.tsv) | 49 | 6 | 6 | 37 | 4 / 6 / 39 | 6 / 6 / 37 | 5 / 6 / 38 | 90.7% | 86.0% | 88.4% |
 | [FMU_ForceElementTire.h](FMU_ForceElementTire.h.tsv) | 8 | 6 | 0 | 2 | 6 / 0 / 2 | 6 / 0 / 2 | 6 / 0 / 2 | 25.0% | 25.0% | 25.0% |
@@ -1497,7 +1497,7 @@ item or a test that never names the item.
 | [TrackedVehicle.h](TrackedVehicle.h.tsv) | 6 | 1 | 0 | 5 | 1 / 0 / 5 | 1 / 0 / 5 | 1 / 0 / 5 | 83.3% | 83.3% | 83.3% |
 | [ChAdaptiveSpeedController.h](ChAdaptiveSpeedController.h.tsv) | 12 | 5 | 0 | 7 | 5 / 0 / 7 | 5 / 0 / 7 | 5 / 1 / 6 | 58.3% | 58.3% | 54.5% |
 | [ChSpeedController.h](ChSpeedController.h.tsv) | 18 | 0 | 0 | 18 | 0 / 0 / 18 | 0 / 0 / 18 | 0 / 2 / 16 | 100.0% | 100.0% | 100.0% |
-| [ChSteeringController.h](ChSteeringController.h.tsv) | 48 | 10 | 0 | 38 | 9 / 1 / 38 | 7 / 0 / 41 | 7 / 6 / 35 | 80.9% | 85.4% | 83.3% |
+| [ChSteeringController.h](ChSteeringController.h.tsv) | 48 | 6 | 1 | 41 | 5 / 5 / 38 | 6 / 1 / 41 | 6 / 7 / 35 | 88.4% | 87.2% | 85.4% |
 | [ChVehiclePath.h](ChVehiclePath.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [ChVehicleUtilsJSON.h](ChVehicleUtilsJSON.h.tsv) | 19 | 18 | 0 | 1 | 0 / 0 / 19 | 18 / 0 / 1 | 0 / 0 / 19 | 100.0% | 5.3% | 100.0% |
 | [ChAntirollBar.h](ChAntirollBar.h.tsv) | 7 | 2 | 0 | 5 | 2 / 0 / 5 | 2 / 0 / 5 | 2 / 0 / 5 | 71.4% | 71.4% | 71.4% |
@@ -1618,7 +1618,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 22 | 0 / 0 / 22 | 0 / 0 / 22 | 0 / 0 / 22 | 100.0% | 100.0% | 100.0% |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 17 | 0 / 0 / 17 | 0 / 0 / 17 | 0 / 0 / 17 | 100.0% | 100.0% | 100.0% |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 27699 | 13109 | 650 | 13940 | 10038 / 651 / 17010 | 11820 / 655 / 15224 | 12017 / 668 / 15014 | 62.9% | 56.3% | 55.5% |
+| **All reviewed declarations** | 27699 | 13104 | 652 | 13943 | 10033 / 656 / 17010 | 11818 / 657 / 15224 | 12015 / 670 / 15014 | 62.9% | 56.3% | 55.5% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
