@@ -510,8 +510,9 @@ fn constraint_violations_match_chrono() {
                     (v.position - position).abs(),
                     rotation.map_or(0., |r| (v.rotation - r).abs()),
                 ];
-                // The joint axes of MultiLink.json differ from unit vectors by up to 2e-5: Chrono keeps the scaled
-                // frame and the port normalizes it, which scales a rotation row of 0.01 by the same factor.
+                // The rotation row of the Lateral-Chassis universal joint of MultiLink.json differs by 2.7e-7 of 9.8e-3 (2.1e-5
+                // to 2.8e-5 relative on both sides). Its axes are unit and orthogonal to 4e-7, and the other universal joints
+                // agree to 1e-15: the source of the difference is not known.
                 let axes = if *file == "variant:univ-unit" {
                     3e-7
                 } else {
