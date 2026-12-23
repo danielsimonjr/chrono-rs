@@ -7,7 +7,7 @@ void CreateFsiSystem()	47	rust/src/mbs_yaml/fsi.rs FsiDescription::heave	createH
 ChParserMbsYAML& GetMbsParser() const	50	rust/src/mbs_yaml/fsi.rs FsiDescription.mbs	describeMbsYaml rows fsi.mbs.name	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — The multibody description.
 ChParserCfdYAML& GetCfdParser() const	53	missing	missing	missing — The SPH and TDPF readers are not ported; the fluid file name and type are kept.
 std::shared_ptr<fsi::ChFsiSystem> GetFsiSystem() const	56	missing	missing	missing — No FSI system is built.
-ChParserCfdYAML::FluidSystemType GetFluidSystemType() const	59	rust/src/mbs_yaml/fsi.rs FsiDescription.fluid	describeMbsYaml rows fsi.fluid_type	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — ChParserCfdYAML::ReadFluidSystemType on the fluid file.
+ChParserCfdYAML::FluidSystemType GetFluidSystemType() const	59	rust/src/mbs_yaml/fsi.rs FsiDescription.fluid	describeMbsYaml().rows	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — ChParserCfdYAML::ReadFluidSystemType on the fluid file. The row fsi.fluid_type is compared with the C++ parser.
 std::shared_ptr<fsi::ChFsiFluidSystem> GetFluidSystem() const	62	missing	missing	missing — No fluid system is built.
 std::shared_ptr<ChSystem> GetMultibodySystem() const	65	missing	missing	missing — mbs_yaml::Model::build builds the multibody world from FsiDescription.mbs; no FSI coupling.
 double GetTimestep() const	68	rust/src/mbs_yaml/fsi.rs FsiDescription.step	describeMbsYaml rows fsi.sim.step	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Required co-simulation step (s).

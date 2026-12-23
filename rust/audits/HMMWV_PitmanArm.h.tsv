@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 HMMWV_PitmanArm(const std::string& name)	36	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — The description holds the values of the constructed class.
-~HMMWV_PitmanArm()	37	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Automatic cleanup.
+~HMMWV_PitmanArm()	37	missing — Rust drop; no owned resources	createVehicleModels	missing — Rust drop; nothing to compare.
 getSteeringLinkMass()	39	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read by models-steering.sh and compared after the port reader.
 getPitmanArmMass()	40	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read by models-steering.sh and compared after the port reader.
 getSteeringLinkRadius()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read by models-steering.sh and compared after the port reader.

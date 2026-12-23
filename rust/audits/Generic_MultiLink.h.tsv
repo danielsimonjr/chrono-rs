@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 Generic_MultiLink(const std::string& name)	43	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_multilink.rs + rust/tests/models_multilink.mjs — The description holds the values of the constructed class.
-~Generic_MultiLink()	44	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_multilink.rs + rust/tests/models_multilink.mjs — Automatic cleanup.
+~Generic_MultiLink()	44	missing — Rust drop; no owned resources	createVehicleModels	missing — Rust drop; nothing to compare.
 getCamberAngle()	46	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_multilink.rs + rust/tests/models_multilink.mjs — Read from the class by models-multilink.sh and compared after the port reader.
 getToeAngle()	47	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_multilink.rs + rust/tests/models_multilink.mjs — Read from the class by models-multilink.sh and compared after the port reader.
 getSpindleMass()	49	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_multilink.rs + rust/tests/models_multilink.mjs — Read from the class by models-multilink.sh and compared after the port reader.

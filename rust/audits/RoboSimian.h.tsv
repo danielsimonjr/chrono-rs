@@ -1,19 +1,19 @@
 name	line	rust	js	evidence
-enum LimbID	56	rust/src/robot/robosimian.rs Limb	limb name	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Limb order of the bodies and joints.
-FR	57	rust/src/robot/robosimian.rs Limb	limb name	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Limb order of the bodies and joints.
-RR	58	rust/src/robot/robosimian.rs Limb	limb name	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Limb order of the bodies and joints.
-RL	59	rust/src/robot/robosimian.rs Limb	limb name	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Limb order of the bodies and joints.
-FL	60	rust/src/robot/robosimian.rs Limb	limb name	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Limb order of the bodies and joints.
+enum LimbID	56	rust/src/robot/robosimian.rs Limb	createRoboSimian().activate	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Limb order of the bodies and joints compared with the C++ fixture; the JS selects a limb by its C++ name (FR, RR, RL, FL) in activate.
+FR	57	rust/src/robot/robosimian.rs Limb	createRoboSimian().activate	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Limb order of the bodies and joints compared with the C++ fixture; the JS selects a limb by its C++ name (FR, RR, RL, FL) in activate.
+RR	58	rust/src/robot/robosimian.rs Limb	createRoboSimian().activate	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Limb order of the bodies and joints compared with the C++ fixture; the JS selects a limb by its C++ name (FR, RR, RL, FL) in activate.
+RL	59	rust/src/robot/robosimian.rs Limb	createRoboSimian().activate	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Limb order of the bodies and joints compared with the C++ fixture; the JS selects a limb by its C++ name (FR, RR, RL, FL) in activate.
+FL	60	rust/src/robot/robosimian.rs Limb	createRoboSimian().activate	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Limb order of the bodies and joints compared with the C++ fixture; the JS selects a limb by its C++ name (FR, RR, RL, FL) in activate.
 namespace CollisionFamily	64	missing: collision shapes	missing	missing — Collision shapes and families are not modeled.
 namespace CollisionFlags	77	missing: collision shapes	missing	missing — Collision shapes and families are not modeled.
-enum class ActuationMode	89	rust/src/robot/robosimian.rs ActuationMode	wheelMode option	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Speed and angle wheel motors.
+enum class ActuationMode	89	rust/src/robot/robosimian.rs ActuationMode	createRoboSimian (wheelMode option)	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Speed and angle wheel motors.
 enum class LocomotionMode	95	missing: locomotion modes	missing	missing — The data sets are chosen by the caller; RoboSimianURDF is not ported.
 LocomotionModeAsString	102	missing: locomotion modes	missing	missing — The data sets are chosen by the caller; RoboSimianURDF is not ported.
 struct CH_MODELS_API BoxShape	120	missing: collision shapes	missing	missing — Collision and visualization shapes are not modeled.
 struct CH_MODELS_API SphereShape	127	missing: collision shapes	missing	missing — Collision and visualization shapes are not modeled.
 struct CH_MODELS_API CylinderShape	133	missing: collision shapes	missing	missing — Collision and visualization shapes are not modeled.
 struct CH_MODELS_API MeshShape	141	missing: collision shapes	missing	missing — Collision and visualization shapes are not modeled.
-class CH_MODELS_API RS_Part	152	rust/src/robot/part.rs centroidal_body	parts()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Mass, reference frame, center of mass and world inertia of each body.
+class CH_MODELS_API RS_Part	152	rust/src/robot/part.rs centroidal_body	createRoboSimian().parts	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — partial: mass, reference frame, center of mass and world inertia of each body are compared with the C++ fixture; there is no part object with visualization type or collision shapes. Reached through RoboSimian::parts.
 GetName()	157	rust/src/robot/robosimian.rs RoboSimian::part_names	missing	rust/tests/robot_robosimian.rs — Body names in creation order.
 SetName()	158	missing: renaming	missing	missing — Names are fixed at construction.
 SetVisualizationType()	159	missing: visualization assets	missing	missing — Assets are not modeled.
@@ -27,9 +27,9 @@ class CH_MODELS_API RS_Sled	214	rust/src/robot/robosimian.rs RoboSimian::new	sle
 Initialize()	220	rust/src/robot/robosimian.rs RoboSimian::new	sled option	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Sled pose relative to the chassis.
 EnableCollision()	226	missing: collision shapes	missing	missing — Collision shapes are not modeled.
 class CH_MODELS_API RS_WheelDD	243	missing: unused part	missing	missing — The C++ model does not create the direct-drive wheels.
-class CH_MODELS_API Link	261	rust/src/robot/robosimian.rs LinkMass	parts()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Tabulated link mass properties.
-struct CH_MODELS_API LinkData	287	rust/src/robot/robosimian.rs LINK_NAMES	parts()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Link order of a limb.
-struct CH_MODELS_API JointData	296	rust/src/robot/robosimian.rs Joint	links()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Joint frames and kinds.
+class CH_MODELS_API Link	261	rust/src/robot/robosimian.rs LinkMass	createRoboSimian().parts	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — partial: the tabulated mass, center of mass, moments and products of inertia reach the compared body mass properties; the mesh name, offset and color of the C++ Link are absent. Reached through RoboSimian::parts.
+struct CH_MODELS_API LinkData	287	rust/src/robot/robosimian.rs LINK_NAMES	createRoboSimian().parts	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Names and order of the ten included limb bodies; link0, which the C++ table does not include, is not a body. The compared body order follows it. Reached through RoboSimian::parts.
+struct CH_MODELS_API JointData	296	rust/src/robot/robosimian.rs JointData	createRoboSimian().links	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — The C++ joint table rows (name, parent, child, weld flag, xyz, rpy, axis) give the joint frames and kinds compared with the C++ fixture. Reached through RoboSimian::joints.
 class CH_MODELS_API RS_Limb	308	rust/src/robot/robosimian.rs RoboSimian::new	parts() links()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Ten bodies and ten joints per limb.
 Initialize()	320	rust/src/robot/robosimian.rs RoboSimian::new	createRoboSimian	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Chain traversal from the chassis.
 SetVisualizationType()	328	missing: visualization assets	missing	missing — Assets are not modeled.
@@ -54,7 +54,7 @@ class CH_MODELS_API RoboSimian	411	rust/src/robot/robosimian.rs RoboSimian	creat
 RoboSimian(contact_method)	414	rust/src/robot/robosimian.rs RoboSimian::new	createRoboSimian	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — The contact method and system are not modeled.
 RoboSimian(system)	420	rust/src/robot/robosimian.rs RoboSimian::new	createRoboSimian	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — The contact method and system are not modeled.
 GetSystem()	428	rust/src/robot/robosimian.rs RoboSimian::system	state()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Bodies and joints of the stepped robot.
-SetMotorActuationMode()	431	rust/src/robot/robosimian.rs RoboSimian::new	wheelMode option	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Wheel motor kind and angle integration.
+SetMotorActuationMode()	431	rust/src/robot/robosimian.rs RoboSimian::new	createRoboSimian (wheelMode option)	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Wheel motor kind and angle integration of the speed and angle variants compared with the C++ fixture. Rust and JS fix the mode at construction; there is no setter after construction as in C++.
 EnableCollision()	436	missing: collision shapes	missing	missing — Collision shapes are not modeled.
 SetFrictionCoefficients()	440	rust/src/robot/robosimian.rs RoboSimian::set_friction_coefficients	setFrictionCoefficients()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Sled and wheel friction of the NSC override.
 SetDriver()	443	rust/src/robot/robosimian.rs RoboSimian::set_driver	setDriver()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — 32-motor driver; another size is rejected.

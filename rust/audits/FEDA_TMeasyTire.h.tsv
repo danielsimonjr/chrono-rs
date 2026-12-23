@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 FEDA_TMeasyTire(const std::string& name)	36	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — The description holds the values of the constructed class.
-~FEDA_TMeasyTire()	37	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Automatic cleanup.
+~FEDA_TMeasyTire()	37	missing — Rust drop; no owned resources	createVehicleModels	missing — Rust drop; nothing to compare.
 GetVisualizationWidth()	39	missing — visualization only	missing	missing — Visualization and plot output; the port has no render assets.
 SetTMeasyParams()	41	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the class by models-tires.sh and compared after the port reader.
 GetTireMass()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the class by models-tires.sh and compared after the port reader.

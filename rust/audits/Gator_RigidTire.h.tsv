@@ -1,12 +1,12 @@
 name	line	rust	js	evidence
 Gator_RigidTire_Front(const std::string& name, bool use_mesh = false)	36	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — The description holds the values of the constructed class.
-~Gator_RigidTire_Front()	37	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Automatic cleanup.
+~Gator_RigidTire_Front()	37	missing — Rust drop; no owned resources	createVehicleModels	missing — Rust drop; nothing to compare.
 GetRadius()	39	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the class by models-tires.sh and compared after the port reader.
 GetWidth()	40	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the class by models-tires.sh and compared after the port reader.
 GetTireMass()	41	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the class by models-tires.sh and compared after the port reader.
 GetTireInertia()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the class by models-tires.sh and compared after the port reader.
 Gator_RigidTire_Rear(const std::string& name, bool use_mesh = false)	62	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — The description holds the values of the constructed class.
-~Gator_RigidTire_Rear()	63	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Automatic cleanup.
+~Gator_RigidTire_Rear()	63	missing — Rust drop; no owned resources	createVehicleModels	missing — Rust drop; nothing to compare.
 GetRadius()	65	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the class by models-tires.sh and compared after the port reader.
 GetWidth()	66	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the class by models-tires.sh and compared after the port reader.
 GetTireMass()	67	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the class by models-tires.sh and compared after the port reader.

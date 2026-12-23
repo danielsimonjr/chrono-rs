@@ -1,9 +1,9 @@
 name	line	rust	js	evidence
 G500_BrakeShaftsFront(const std::string& name)	36	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — The description holds the values of the constructed class.
-~G500_BrakeShaftsFront()	37	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Automatic cleanup.
+~G500_BrakeShaftsFront()	37	missing — Rust drop; no owned resources	createVehicleModels	missing — Rust drop; nothing to compare.
 GetMaxBrakingTorque()	39	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Read from the class by models-parts.sh and compared after the port reader.
 GetShaftInertia()	40	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Read from the class by models-parts.sh and compared after the port reader.
 G500_BrakeShaftsRear(const std::string& name)	50	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — The description holds the values of the constructed class.
-~G500_BrakeShaftsRear()	51	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Automatic cleanup.
+~G500_BrakeShaftsRear()	51	missing — Rust drop; no owned resources	createVehicleModels	missing — Rust drop; nothing to compare.
 GetMaxBrakingTorque()	53	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Read from the class by models-parts.sh and compared after the port reader.
 GetShaftInertia()	54	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Read from the class by models-parts.sh and compared after the port reader.

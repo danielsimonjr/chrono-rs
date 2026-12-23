@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
 HMMWV_AutomaticTransmissionSimpleMap(const std::string& name)	39	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_powertrain.rs + rust/tests/models_powertrain.mjs — The description holds the parameters of the constructed class.
-~HMMWV_AutomaticTransmissionSimpleMap()	40	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_powertrain.rs + rust/tests/models_powertrain.mjs — Automatic cleanup.
+~HMMWV_AutomaticTransmissionSimpleMap()	40	missing — Rust drop; no owned resources	createVehicleModels	missing — Rust drop; nothing to compare.
 SetGearRatios(std::vector<double>& fwd, double& rev)	43	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_powertrain.rs + rust/tests/models_powertrain.mjs — Exported after Initialize by models-powertrain.sh; the sweep compares gears, ratios, speeds and torques.
 SetShiftPoints(std::vector<std::pair<double, double>>& shift_bands)	47	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_powertrain.rs + rust/tests/models_powertrain.mjs — Exported after Initialize by models-powertrain.sh; the sweep compares gears, ratios, speeds and torques.
