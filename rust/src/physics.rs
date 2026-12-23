@@ -1296,12 +1296,12 @@ impl System {
         self.nsc
     }
 
-    /// Override the Euler linearized C/dt recovery clamp for ordinary
-    /// joint rows, tracked drives and rigid NSC contacts. This leaves the
-    /// prescribed velocity and restitution terms intact. Some(0.) disables
-    /// correction, while None restores legacy joint coordinates and the
-    /// configured local motor and NSC limits. The prismatic guide uses
-    /// marker coordinates for the per-row clamp, with local X as roll hint.
+    /// `ChSystem::SetMaxPenetrationRecoverySpeed`, in m/s: the clamp of C/dt in the linearized Euler step for the
+    /// joint rows, the tracked drives and the rigid NSC contacts. It leaves the prescribed velocity and restitution
+    /// terms intact. Some(0.) disables correction. None keeps the C++ default of the joint rows, 0.6 m/s
+    /// (ChSystem.cpp:75), the limits of the drives and [Nsc::max_recovery_speed] of the NSC material; it also keeps the
+    /// world-frame rows of the plain prismatic joint, which a set value moves to marker coordinates for the per-row
+    /// clamp, with local X as roll hint. A negative or non-finite speed is refused with the setting unchanged.
     pub fn set_max_penetration_recovery_speed(&mut self, speed: Option<f64>) -> bool {
         if speed.is_some_and(|s| !s.is_finite() || s < 0.) {
             return false;
