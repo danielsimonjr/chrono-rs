@@ -20593,7 +20593,7 @@ export async function createDataPaths(source, {readText, createDirectory} = {}) 
         check(wasm.data_path_set(kind));
     }
     function get(kind, name) {
-        if (kind >= 3) writeBytes(wasm, encode(name, 4096));
+        if (kind === 3 || kind === 4 || kind === 6) writeBytes(wasm, encode(name, 4096));
         const n = wasm.data_path_get(kind);
         return n === 0 ? "" : pathString(wasm, n);
     }
@@ -20625,6 +20625,10 @@ export async function createDataPaths(source, {readText, createDirectory} = {}) 
         getOutputPath() { return output(1); },
         getTestOutputPath() { return output(2); },
         getDataFile(name) { return get(3, name); },
+        // ChVehicleDataPath: the Chrono::Vehicle prefix, default "../data/vehicle/".
+        setVehicleDataPath(path) { set(3, path); },
+        getVehicleDataPath() { return get(5); },
+        getVehicleDataFile(name) { return get(6, name); },
         resource(name) { return get(4, name); },
         createOutputDirectory,
         readText: read,
