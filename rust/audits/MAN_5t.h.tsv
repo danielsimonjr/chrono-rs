@@ -1,0 +1,33 @@
+name	line	rust	js	evidence
+MAN_5t()	50	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+MAN_5t(ChSystem* system)	51	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+~MAN_5t()	53	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+SetContactMethod(ChContactMethod val)	55	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+SetCollisionSystemType(ChCollisionSystem::Type collsys_type)	56	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+SetChassisFixed(bool val)	58	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+SetChassisCollisionType(CollisionType val)	59	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+SetEngineType(EngineModelType val)	61	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+SetTransmissionType(TransmissionModelType val)	62	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+SetBrakeType(BrakeType brake_type)	63	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+SetTireType(TireModelType val)	64	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+SetTireCollisionType(ChTire::CollisionType collision_type)	65	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+SetInitPosition(const ChCoordsys<>& pos)	67	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+SetInitFwdVel(double fwdVel)	68	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+SetInitWheelAngVel(const std::vector<double>& omega)	69	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+SetTireStepSize(double step_size)	71	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+EnableBrakeLocking(bool lock)	73	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+GetSystem()	75	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+GetVehicle()	76	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+GetChassis()	77	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+GetChassisBody()	78	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+Initialize()	80	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+SetAerodynamicDrag(double Cd, double area, double air_density)	82	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+SetChassisVisualizationType(VisualizationType vis)	84	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+SetSuspensionVisualizationType(VisualizationType vis)	85	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+SetSteeringVisualizationType(VisualizationType vis)	86	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+SetWheelVisualizationType(VisualizationType vis)	87	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+SetTireVisualizationType(VisualizationType vis)	88	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+Synchronize(double time, const DriverInputs& driver_inputs, const ChTerrain& terrain)	90	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+Advance(double step)	91	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+LogHardpointLocations()	93	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+DebugLog(int what)	94	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet

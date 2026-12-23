@@ -1,0 +1,3 @@
+name	line	rust	js	evidence
+UAZBUS_ToeBarLeafspringAxle(const std::string& name)	36	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — The description holds the values of the constructed class.
+~UAZBUS_ToeBarLeafspringAxle()	37	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — Automatic cleanup.

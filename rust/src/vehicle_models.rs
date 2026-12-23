@@ -4,25 +4,32 @@
 //! tables, and rendered as descriptions in the JSON schema of the matching
 //! template: the tires `FialaTire`, `TMeasyTire`, `TMsimpleTire`, `Pac89Tire`,
 //! `Pac02Tire` and `RigidTire` (`models-tires.sh`), `EngineSimpleMap`,
-//! `EngineSimple` and `AutomaticTransmissionSimpleMap` (`models-powertrain.sh`),
+//! `EngineSimple`, `AutomaticTransmissionSimpleMap`, the one-gear
+//! `AutomaticTransmissionSimple` and the `AutomaticTransmissionSimpleCVT` of
+//! the HMMWV (`models-powertrain.sh`),
 //! `RigidChassis`, `Wheel`, `BrakeSimple` and `BrakeShafts` (`models-parts.sh`),
 //! the drivelines
-//! `ShaftsDriveline2WD`, `ShaftsDriveline4WD` and `SimpleDriveline`
+//! `ShaftsDriveline2WD`, `ShaftsDriveline4WD`, `SimpleDriveline` and
+//! `SimpleDrivelineXWD`
 //! (`models-drivelines.sh`), the steering mechanisms `PitmanArm`, `RackPinion`
 //! and `RotaryArm` (`models-steering.sh`), the `DoubleWishbone` suspensions
+//! and the `DoubleWishboneReduced` of the HMMWV and mrole (`models-reduced.sh`)
 //! (`models-wishbones.sh`), the `MultiLink` suspension
-//! (`models-multilink.sh`), the `LeafspringAxle` of the CityBus rear
-//! (`models-leafsprings.sh`), for the ARTcar, BMW E90, CityBus, FEDA, Gator,
-//! G500, Generic, HMMWV, Jeep Cherokee and Sedan models, and the tracked
+//! (`models-multilink.sh`), the `LeafspringAxle` and `ToeBarLeafspringAxle`
+//! of the CityBus and UAZBUS (`models-leafsprings.sh`), for the ARTcar, BMW
+//! E90, CityBus, FEDA, Gator, G500, Generic, HMMWV, Jeep Cherokee, Sedan, MAN
+//! (5t, 7t, 10t), mrole and UAZBUS models, and the tracked
 //! parts, track assemblies and vehicles of the M113 and Marder models
 //! (`models-tracked.sh`), whose `Input File` keys name other descriptions of
-//! the table, and their engines and transmissions
+//! the table, and their engines and transmissions, with the `EngineShafts` and
+//! `AutomaticTransmissionShafts` of the HMMWV and mrole
 //! (`models-tracked-powertrain.sh`). The descriptions
 //! feed the existing readers, for example [crate::wheel::TMeasyModel::from_json]
 //! or [crate::powertrain::ConfiguredPowertrain::from_json], so each template
 //! keeps one implementation. Units are those named by the keys; map engine
 //! speeds and shift speeds are in RPM, as the templates read them, and the
-//! `EngineSimple` speed in rad/s. A one-gear box (ARTcar, Gator, M113, Marder)
+//! `EngineSimple` speed in rad/s. A one-gear box (ARTcar, Gator, M113, Marder,
+//! the `AutomaticTransmissionSimple` of MAN 5t and 7t)
 //! has no shift points, because ChAutomaticTransmissionSimpleMap::Initialize
 //! asks for bands only with more than one forward gear; its description holds
 //! an empty shift map. A quadratic tire spring fitted from a curve
@@ -42,6 +49,9 @@
 //! its description is the `PitmanArm` of its arm and link, with the arm limit
 //! (the steering wheel limit over the column gear ratio); the column is
 //! [crate::hmmwv::pitman_arm_shafts], which reads its arm from this table.
+//! The column of each `PitmanArmShafts` class (HMMWV, mrole) is also in the
+//! table under the port keys `Steering Column|Gear Ratio`, `Inertia` and
+//! `Compliance`; [pitman_column] reads it.
 //! Three suspension force laws have no key of the C++ JSON template and take
 //! port keys of [crate::tsda]: the linear stops of `Sedan_DoubleWishbone`
 //! (twice the spring rate) and the stop curve of `CityBus_LeafspringAxle`,
@@ -288,7 +298,10 @@ fn render(class: &str, edit: impl Fn(&Row) -> Option<String>) -> Option<String> 
 pub fn pitman_column(class: &str, rigid: bool) -> Option<crate::steering::ColumnSpec> {
     let get = |key: &str| {
         let row = rows().find(|r| r.class == class && r.path == key && r.kind == b'n')?;
-        row.value.parse::<f64>().ok().filter(|x| x.is_finite() && *x > 0.)
+        row.value
+            .parse::<f64>()
+            .ok()
+            .filter(|x| x.is_finite() && *x > 0.)
     };
     let stiffness = get("Steering Column|Compliance")?;
     Some(crate::steering::ColumnSpec {
@@ -355,7 +368,12 @@ mod tests {
     fn pitman_columns_need_their_keys() {
         let column = pitman_column("mrole_PitmanArmShafts", false).unwrap();
         assert!(column.ratio > 0. && column.inertia > 0. && column.stiffness.unwrap() > 0.);
-        assert_eq!(pitman_column("mrole_PitmanArmShafts", true).unwrap().stiffness, None);
+        assert_eq!(
+            pitman_column("mrole_PitmanArmShafts", true)
+                .unwrap()
+                .stiffness,
+            None
+        );
         // A Pitman arm without shafts, a missing class and a tire have no column.
         assert_eq!(pitman_column("mrole_PitmanArm", false), None);
         assert_eq!(pitman_column("mrole_Unknown", false), None);

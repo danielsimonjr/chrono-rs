@@ -1,0 +1,5 @@
+name	line	rust	js	evidence
+HMMWV_VehicleReduced(const bool fixed, DrivelineTypeWV drive_type, BrakeType brake_type, SteeringTypeWV steering_type, ChContactMethod contact_method, CollisionType chassis_collision_type)	39	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+HMMWV_VehicleReduced(ChSystem* system, const bool fixed, DrivelineTypeWV drive_type, BrakeType brake_type, SteeringTypeWV steering_type, CollisionType chassis_collision_type)	46	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+~HMMWV_VehicleReduced()	53	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
+Initialize(const ChCoordsys<>& chassisPos, double chassisFwdVel = 0)	55	missing — a vehicle or top-level class: the list of its parts has no table yet	missing	missing — a vehicle or top-level class: the list of its parts has no table yet
