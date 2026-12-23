@@ -485,9 +485,12 @@ impl Dem {
     }
 
     /// `SetSimTime`: the clock (s), finite and not negative. Returns false
-    /// with the clock unchanged otherwise.
+    /// with the clock unchanged otherwise. A clock of zero marks a system
+    /// that has not stepped, which the checkpoint relies on: once the clock
+    /// has moved it cannot return to exactly zero, where the C++ accepts
+    /// it. Any positive time is accepted.
     pub fn set_time(&mut self, time: f64) -> bool {
-        if !time.is_finite() || time < 0. {
+        if !time.is_finite() || time < 0. || (time == 0. && self.time != 0.) {
             return false;
         }
         self.time = time;

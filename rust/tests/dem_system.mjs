@@ -34,6 +34,9 @@ assert.throws(() => sim.setFixed(1, 1), RangeError);
 sim.setAngularVelocity(0, [0, 0, 0]);
 await sim.step(0.01);
 near(sim.time, 3.01);
+// After a step the clock cannot return to zero (a zero clock marks a fresh system).
+assert.throws(() => sim.setTime(0), RangeError);
+near(sim.time, 3.01);
 const p = sim.particle(0);
 near(p.velocity[2], -0.02);
 near(p.position[1], 3.02);

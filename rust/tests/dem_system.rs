@@ -122,3 +122,18 @@ fn contact_settings_and_checkpoints_round_trip() {
     assert!(d.set_materials(steel, steel, 0.4));
     d.step(1e-3).unwrap();
 }
+
+#[test]
+fn the_clock_does_not_return_to_zero_after_a_step() {
+    // The checkpoint takes a clock of zero for a system that has not
+    // stepped, so a stepped system with a zero clock could not be saved.
+    let mut d = scene();
+    assert!(d.set_time(0.));
+    d.step(1e-3).unwrap();
+    let before = d.checkpoint().unwrap();
+    assert!(!d.set_time(0.));
+    assert!(!d.set_time(-0.));
+    assert_eq!(d.checkpoint().unwrap(), before);
+    assert!(d.set_time(1e-300));
+    assert!(d.checkpoint().is_some());
+}
