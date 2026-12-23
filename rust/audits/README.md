@@ -1254,13 +1254,13 @@ item or a test that never names the item.
 | [SCMTerrain.h](SCMTerrain.h.tsv) | 68 | 38 | 43 | 40 | 1 |
 | [ChDrivelineTV.h](ChDrivelineTV.h.tsv) | 8 | 2 | 2 | 2 | 1 |
 | [ChIdler.h](ChIdler.h.tsv) | 16 | 10 | 10 | 10 | 0 |
-| [ChSprocket.h](ChSprocket.h.tsv) | 32 | 11 | 11 | 11 | 6 |
+| [ChSprocket.h](ChSprocket.h.tsv) | 32 | 10 | 10 | 10 | 6 |
 | [ChTrackAssembly.h](ChTrackAssembly.h.tsv) | 52 | 18 | 18 | 18 | 1 |
-| [ChTrackBrake.h](ChTrackBrake.h.tsv) | 9 | 5 | 5 | 5 | 0 |
+| [ChTrackBrake.h](ChTrackBrake.h.tsv) | 9 | 3 | 3 | 3 | 0 |
 | [ChTrackContactManager.h](ChTrackContactManager.h.tsv) | 29 | 3 | 7 | 4 | 0 |
 | [ChTrackShoe.h](ChTrackShoe.h.tsv) | 18 | 7 | 7 | 7 | 1 |
 | [ChTrackSuspension.h](ChTrackSuspension.h.tsv) | 28 | 10 | 10 | 10 | 2 |
-| [ChTrackWheel.h](ChTrackWheel.h.tsv) | 15 | 7 | 7 | 7 | 0 |
+| [ChTrackWheel.h](ChTrackWheel.h.tsv) | 15 | 5 | 5 | 5 | 0 |
 | [ChTrackedVehicle.h](ChTrackedVehicle.h.tsv) | 52 | 28 | 32 | 29 | 1 |
 | [ChTrackedVehicleVisualSystemIrrlicht.h](ChTrackedVehicleVisualSystemIrrlicht.h.tsv) | 9 | 9 | 9 | 9 | 0 |
 | [ChTrackedVehicleVisualSystemVSG.h](ChTrackedVehicleVisualSystemVSG.h.tsv) | 5 | 5 | 5 | 5 | 0 |
@@ -1272,8 +1272,8 @@ item or a test that never names the item.
 | [ChTrackDrivelineBDS.h](ChTrackDrivelineBDS.h.tsv) | 17 | 3 | 3 | 3 | 4 |
 | [SimpleTrackDriveline.h](SimpleTrackDriveline.h.tsv) | 6 | 1 | 1 | 1 | 1 |
 | [TrackDrivelineBDS.h](TrackDrivelineBDS.h.tsv) | 8 | 1 | 1 | 1 | 4 |
-| [ChDistanceIdler.h](ChDistanceIdler.h.tsv) | 17 | 8 | 8 | 8 | 1 |
-| [ChTranslationalIdler.h](ChTranslationalIdler.h.tsv) | 18 | 8 | 8 | 8 | 1 |
+| [ChDistanceIdler.h](ChDistanceIdler.h.tsv) | 17 | 6 | 6 | 6 | 1 |
+| [ChTranslationalIdler.h](ChTranslationalIdler.h.tsv) | 18 | 6 | 6 | 6 | 1 |
 | [DistanceIdler.h](DistanceIdler.h.tsv) | 10 | 1 | 1 | 1 | 1 |
 | [TranslationalIdler.h](TranslationalIdler.h.tsv) | 11 | 1 | 1 | 1 | 1 |
 | [ChSprocketBand.h](ChSprocketBand.h.tsv) | 10 | 3 | 3 | 3 | 5 |
@@ -1282,8 +1282,8 @@ item or a test that never names the item.
 | [SprocketBand.h](SprocketBand.h.tsv) | 19 | 2 | 2 | 2 | 11 |
 | [SprocketDoublePin.h](SprocketDoublePin.h.tsv) | 18 | 2 | 2 | 2 | 8 |
 | [SprocketSinglePin.h](SprocketSinglePin.h.tsv) | 17 | 2 | 2 | 2 | 8 |
-| [ChRotationalDamperSuspension.h](ChRotationalDamperSuspension.h.tsv) | 19 | 8 | 8 | 8 | 1 |
-| [ChTranslationalDamperSuspension.h](ChTranslationalDamperSuspension.h.tsv) | 20 | 8 | 8 | 8 | 1 |
+| [ChRotationalDamperSuspension.h](ChRotationalDamperSuspension.h.tsv) | 19 | 6 | 6 | 6 | 1 |
+| [ChTranslationalDamperSuspension.h](ChTranslationalDamperSuspension.h.tsv) | 20 | 6 | 6 | 6 | 1 |
 | [RotationalDamperSuspension.h](RotationalDamperSuspension.h.tsv) | 10 | 1 | 1 | 1 | 1 |
 | [TranslationalDamperSuspension.h](TranslationalDamperSuspension.h.tsv) | 11 | 1 | 1 | 1 | 1 |
 | [ChTrackTestRig.h](ChTrackTestRig.h.tsv) | 20 | 2 | 2 | 2 | 0 |
@@ -1441,7 +1441,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27699 | 10587 | 12336 | 11840 | 2378 |
+| **All reviewed declarations** | 27699 | 10574 | 12323 | 11827 | 2378 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

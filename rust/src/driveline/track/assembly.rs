@@ -86,6 +86,13 @@ pub struct SinglePinAssembly {
     pub axle_inertia: f64,
     /// The chain runs counter-clockwise seen from +Y: the sprocket is in front.
     pub ccw: bool,
+    /// The chassis body and the assembly location in the chassis frame.
+    pub chassis: usize,
+    pub location: Vec3,
+    /// The idler and suspension locations in the chassis frame (the assembly location
+    /// plus the location of the part in the assembly).
+    pub idler_location: Vec3,
+    pub suspension_locations: Vec<Vec3>,
 }
 
 /// The shock of an installed suspension.
@@ -423,6 +430,14 @@ impl SinglePinAssembly {
             coupling,
             axle_inertia: s.axle_inertia,
             ccw,
+            chassis,
+            location,
+            idler_location: location + d.idler.location,
+            suspension_locations: d
+                .suspensions
+                .iter()
+                .map(|r| location + r.location)
+                .collect(),
         })
     }
 }

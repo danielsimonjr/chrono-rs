@@ -463,6 +463,58 @@ pub extern "C" fn track_rig_step() -> usize {
     out.map_or(0, |out| input.publish_within(out, MAX_OUTPUT))
 }
 
+/// ChPart inertia properties of the parts of the track assembly of the rig of the catalog
+/// text input (as for [track_rig_step]), after Initialize. The number input is one flag:
+/// 1 for the compiled assembly inertia ([track::SinglePinAssembly::inertia] with
+/// `compiled_quirks`), 0 for the documented one. Return per part 26 numbers: the kind (0
+/// sprocket, 1 brake, 2 idler, 3 idler wheel, 4 suspension, 5 road wheel, 6 roller, 7 shoe,
+/// 8 track assembly), the index, the mass in kg, the transform position in m and rotation
+/// (w, x, y, z), the COM frame in the part frame (position and rotation) and the inertia in
+/// kg·m² (row-major 3x3). Returns 0 for invalid input.
+#[no_mangle]
+pub extern "C" fn track_rig_inertia() -> usize {
+    let input = Input::take();
+    let [quirks] = input[..] else {
+        return 0;
+    };
+    if quirks != 0. && quirks != 1. {
+        return 0;
+    }
+    let out = parse(catalog).and_then(|parts| {
+        let rig = track::TrackTestRig::new(&parts, true)?;
+        let rig = track::RigDynamics::new(&parts, rig, true)?;
+        let (a, w) = (&rig.assembly, &rig.world);
+        let mut list = vec![
+            (0, 0, a.sprocket_inertia(w)?),
+            (1, 0, a.brake_inertia()),
+            (2, 0, a.idler_inertia(w)?),
+            (3, 0, a.idler_wheel_inertia(w)?),
+        ];
+        for i in 0..a.arms.len() {
+            list.push((4, i, a.suspension_inertia(w, i)?));
+            list.push((5, i, a.road_wheel_inertia(w, i)?));
+        }
+        for i in 0..a.rollers.len() {
+            list.push((6, i, a.roller_inertia(w, i)?));
+        }
+        for i in 0..a.shoes.len() {
+            list.push((7, i, a.shoe_inertia(w, i)?));
+        }
+        list.push((8, 0, a.inertia(w, quirks == 1.)?));
+        let mut out = Vec::with_capacity(26 * list.len());
+        for (kind, index, p) in list {
+            out.extend([f64::from(kind), index as f64, p.mass]);
+            for f in [p.transform, p.com] {
+                let (x, q) = (f.position, f.rotation);
+                out.extend([x.x, x.y, x.z, q.w, q.x, q.y, q.z]);
+            }
+            out.extend(p.inertia.as_flattened());
+        }
+        Some(out)
+    });
+    out.map_or(0, |out| input.publish_within(out, MAX_OUTPUT))
+}
+
 /// `ChTrackTestRigDriver::LogInit` and `Log` of the data driver of the text input (a table
 /// as for [track::TestRigDataDriver::from_text]): the numbers are the post count n (1 to
 /// 4,096), the delay in s, the time count k (1 to 4,096; (n + 2) k at most 262,144) and k

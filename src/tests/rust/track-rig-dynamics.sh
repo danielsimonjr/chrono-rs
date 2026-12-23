@@ -15,6 +15,11 @@
 #      solver iterations, solver error, contact count, then per post the setpoint, its rate and the motor force.
 #   4, step, GetMass, then per post GetActuatorMarkerDist and GetActuatorForce (after Initialize and after
 #      each recorded step).
+#   5, step, part kind, index, mass, transform position xyz and rotation wxyz, COM frame position xyz and rotation
+#      wxyz, inertia (row-major 3x3): ChPart::GetMass, GetTransform, GetCOMFrame and GetInertia of each part
+#      after its own InitializeInertiaProperties and UpdateInertiaProperties (only with INERTIA=1, after
+#      Initialize; nothing calls those of a track wheel in C++). Kinds: 0 sprocket, 1 brake, 2 idler, 3 idler wheel, 4 suspension, 5 road wheel, 6 roller,
+#      7 shoe, 8 track assembly.
 #   3, step, body A, body B, pA xyz, pB xyz, normal xyz (first column of the contact plane), second and third columns,
 #      distance, effective radius, force in the contact plane xyz, torque in the contact plane xyz.
 # BOUNCE (default 0.15, the value that ChSystemNSC::SetMinBounceSpeed documents) is passed to
@@ -27,6 +32,7 @@
 # TRACK=0 builds the rig without track shoes (ChTrackTestRig with create_track false).
 # ASSEMBLY (default the M113 single-pin left assembly) names another track assembly file of data/vehicle,
 # or an absolute path.
+# INERTIA=1 adds the records 5 of the parts after Initialize.
 # PERTURB=i moves body i by one unit in the last place along X after Initialize (the sensitivity of the
 # compiled rig to rounding); the default -1 moves nothing.
 # RECORD_FROM (default -1) skips the body and input records of the steps before it (the header stays).
@@ -49,6 +55,7 @@ repo=$(cd "$here/../../.." && pwd)
 inputs=${INPUTS:-$repo/data/vehicle/M113/test_rig/TTR_inputs.dat}
 record_from=${RECORD_FROM:--1}
 perturb=${PERTURB:--1}
+inertia=${INERTIA:-0}
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
 root=$(setting CMAKE_HOME_DIRECTORY)
 compiler=$(setting CMAKE_CXX_COMPILER)
@@ -206,6 +213,38 @@ int main(int argc, char** argv) {
         bodies_out(csv, bodies, -1);
         actuators(-1);
     }
+    if (std::atoi(argv[13])) {
+        auto track = rig.GetTrackAssembly();
+        track->InitializeInertiaProperties();
+        track->UpdateInertiaProperties();
+        auto part = [&](int kind, size_t index, ChPart& p) {
+            p.InitializeInertiaProperties();
+            p.UpdateInertiaProperties();
+            const auto& x = p.GetTransform();
+            const auto& c = p.GetCOMFrame();
+            csv << 5 << ',' << -1 << ',' << kind << ',' << index << ',' << p.GetMass();
+            for (const auto& f : {x, c})
+                csv << ',' << f.GetPos().x() << ',' << f.GetPos().y() << ',' << f.GetPos().z() << ','
+                    << f.GetRot().e0() << ',' << f.GetRot().e1() << ',' << f.GetRot().e2() << ',' << f.GetRot().e3();
+            for (int i = 0; i < 3; i++)
+                for (int j = 0; j < 3; j++)
+                    csv << ',' << p.GetInertia()(i, j);
+            csv << '\n';
+        };
+        part(0, 0, *track->GetSprocket());
+        part(1, 0, *track->GetBrake());
+        part(2, 0, *track->GetIdler());
+        part(3, 0, *track->GetIdlerWheel());
+        for (size_t i = 0; i < track->GetNumTrackSuspensions(); i++) {
+            part(4, i, *track->GetTrackSuspension(i));
+            part(5, i, *track->GetRoadWheel(i));
+        }
+        for (size_t i = 0; i < track->GetNumRollers(); i++)
+            part(6, i, *track->GetRoller(i));
+        for (size_t i = 0; i < track->GetNumTrackShoes(); i++)
+            part(7, i, *track->GetTrackShoe(i));
+        part(8, 0, *track);
+    }
     auto axle = rig.GetTrackAssembly()->GetSprocket()->GetAxle();
     for (int s = 0; s < steps; s++) {
         const double time = rig.GetChTime();
@@ -232,4 +271,4 @@ CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG $abi -fno-access-control -I"$root/src" -I"$here" -I"$build" \
     -I"$root/src/chrono/collision/bullet" -isystem "$eigen" "$out/rig.cpp" -L"$build/lib" \
     -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$out/rig"
-"$out/rig" "$out/cpp.csv" "$repo/data" "$iterations" "$steps" "$contact_steps" "$bounce" "$assembly" "$track" "$restitution" "$inputs" "$record_from" "$perturb" > "$out/log.txt"
+"$out/rig" "$out/cpp.csv" "$repo/data" "$iterations" "$steps" "$contact_steps" "$bounce" "$assembly" "$track" "$restitution" "$inputs" "$record_from" "$perturb" "$inertia" > "$out/log.txt"

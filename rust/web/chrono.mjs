@@ -2175,6 +2175,27 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             });
             return { ...results.at(-1), steps: results };
         },
+        // ChPart inertia properties of the parts of the track assembly of the rig (json and parts as for
+        // trackRigStep) after Initialize: per part { kind, index, mass, transform: { position, rotation }, com:
+        // { position, rotation }, inertia (3x3 rows) }, kind one of sprocket, brake, idler, idlerWheel,
+        // suspension, roadWheel, roller, shoe and assembly. compiledQuirks gives the compiled assembly inertia
+        // (ChTrackAssembly.cpp:161 leaves the parallel-axis term multiplied by the mass).
+        trackRigInertia(json, parts, { compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean");
+            writePartCatalog(wasm, json, parts);
+            writeVectors(wasm, wasm.mesh_values, [compiledQuirks ? 1 : 0]);
+            const d = Array.from(geometryResult(wasm, wasm.track_rig_inertia()));
+            check(d.length > 0 && d.length % 26 === 0);
+            const kinds = ["sprocket", "brake", "idler", "idlerWheel", "suspension", "roadWheel", "roller", "shoe",
+                "assembly"];
+            return Array.from({ length: d.length / 26 }, (_, i) => {
+                const r = d.slice(26 * i, 26 * i + 26);
+                return { kind: kinds[r[0]], index: r[1], mass: r[2],
+                    transform: { position: r.slice(3, 6), rotation: r.slice(6, 10) },
+                    com: { position: r.slice(10, 13), rotation: r.slice(13, 17) },
+                    inertia: [r.slice(17, 20), r.slice(20, 23), r.slice(23, 26)] };
+            });
+        },
         // The log of a ChTrackTestRigDataDriver (table text as for trackRigData) for posts posts with delay s:
         // the header of LogInit, then the line that Log appends after Synchronize at each of times, in the
         // default C++ stream format. (posts + 2) times.length is at most 262,144.

@@ -16,6 +16,7 @@ mod description;
 mod double_pin;
 mod drive;
 mod idler;
+mod inertia;
 mod json;
 mod rig_dynamics;
 mod shoe;
@@ -51,6 +52,7 @@ pub use drive::{
     ShoeState, TrackBelt, TrackState,
 };
 pub use idler::{CarrierPose, Idler, Tensioner};
+pub use inertia::PartInertia;
 pub use rig_dynamics::{RigDynamics, VEHICLE_BB_ITERATIONS};
 pub use shoe::{DoublePinShoeSpec, ShapeKind, ShoeContact, ShoeShape, SinglePinShoe, TrackShoe};
 pub use simple::{brake_inputs, simple_split};

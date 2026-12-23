@@ -5016,6 +5016,16 @@ the start of each step, so the shocks act from step 1 on.
 A suspension with "Lock Arm" holds its arm with a `ChLinkLockLock` in the frame of the revolute
 (`src/tests/rust/track-rig-locked.sh`, the third M113 arm locked: 1.9e-12 m/s after step 0,
 2.9e-6 m/s after step 2).
+`SinglePinAssembly::sprocket_inertia`, `idler_inertia`, `suspension_inertia`, the wheel, roller,
+shoe and brake variants and `inertia` give the `ChPart` inertia properties of each part from the
+bodies of the system (`PartInertia`: mass, transform, COM frame in the part frame and inertia about
+the centre of mass), matched with `src/tests/rust/track-rig-inertia.sh` on four assemblies (1e-12
+kg·m²). `ChTrackAssembly::UpdateInertiaProperties` (ChTrackAssembly.cpp:161, as
+`ChTrackedVehicle.cpp:350`) subtracts the parallel-axis matrix of the mass-weighted centre without
+dividing it by the mass, so the compiled assembly inertia of the M113 track is -1.2e7 kg·m² about Y;
+`inertia(world, true)` reproduces it and `inertia(world, false)` gives the inertia about the centre of
+mass (3.1e3 kg·m² about Y), as `ChWheeledVehicle` computes it. In JavaScript call
+`world.trackRigInertia(json, parts, { compiledQuirks })`.
 `RigDynamics::actuator_force` and `actuator_marker_dist` give `GetActuatorForce` and
 `GetActuatorMarkerDist` of each post (the motor force and the rise of the post), matched after
 each step of `track-rig-moving.sh`. `RigDynamics::mass` is the sum of the assembly masses;

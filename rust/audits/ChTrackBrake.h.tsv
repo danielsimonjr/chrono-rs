@@ -6,5 +6,5 @@ Advance()	51	missing	missing	missing — No separate advance call. The original 
 GetBrakeTorque()	54	rust/src/driveline/track/drive/pair.rs M113Drive::brake_torques	stepDriven().drive.brakeTorques	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Signed brake moment on the chassis. Its absolute value is the commanded torque on either side.
 ChTrackBrake()	57	missing	missing	missing — No named abstract brake object.
 Construct()	60	rust/src/driveline/track/drive/pair/bds.rs M113TrackPair::with_bds	createM113TrackPair with bds true	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Attach at assembly. Gear spins can be nonzero while the drive and box start from rest.
-InitializeInertiaProperties()	64	missing	missing	missing — No separate massless brake body properties. Shaft inertia is handled in the solve.
-UpdateInertiaProperties()	65	missing	missing	missing — No separate inertia update for the brake. The original base method is empty.
+InitializeInertiaProperties()	64	rust/src/driveline/track/inertia.rs SinglePinAssembly::brake_inertia	trackRigInertia() brake	rust/tests/track_rig_inertia.rs + rust/tests/track_rig_inertia.mjs — Zero mass and inertia at the identity transform, against the compiled brake.
+UpdateInertiaProperties()	65	rust/src/driveline/track/inertia.rs SinglePinAssembly::brake_inertia	trackRigInertia() brake	rust/tests/track_rig_inertia.rs + rust/tests/track_rig_inertia.mjs — Zero mass and inertia at the identity transform, against the compiled brake.
