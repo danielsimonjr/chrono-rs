@@ -41,7 +41,7 @@ fn tangent_step(
         residual[i] = contact[i].residual(velocity, lambda)?;
         next[i] = finite(lambda - residual[i] / trace)?;
     }
-    let length = finite(next[0].hypot(next[1]))?;
+    let length = finite(crate::math::hypot(next[0], next[1]))?;
     if length > radius {
         let scale = radius / length;
         for i in 0..2 {
@@ -49,7 +49,7 @@ fn tangent_step(
             residual[i] = (rows[i].1 - next[i]) * trace;
         }
     }
-    Ok((next, finite(residual[0].hypot(residual[1]))?))
+    Ok((next, finite(crate::math::hypot(residual[0], residual[1]))?))
 }
 
 fn apply_disk(
@@ -340,9 +340,9 @@ mod tests {
         assert!(result.converged);
         let (u, v) = (result.velocity[1], result.velocity[2]);
         let (p, q) = (rows[1].lambda, rows[2].lambda);
-        assert!((p.hypot(q) - 1.0).abs() < 1e-12);
+        assert!((crate::math::hypot(p, q) - 1.0).abs() < 1e-12);
         assert!((u * q - v * p).abs() < 1e-10 && u * p + v * q < 0.0);
-        assert!(u.hypot(v) > 1.0);
+        assert!(crate::math::hypot(u, v) > 1.0);
     }
 
     #[test]

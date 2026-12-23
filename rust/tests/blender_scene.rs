@@ -70,6 +70,7 @@ fn options(custom: bool) -> BlenderScene {
             energy: 400.,
             cast_shadow: false,
         }],
+        ..Default::default()
     }
 }
 

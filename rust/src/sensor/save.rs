@@ -149,21 +149,8 @@ pub fn zlib_compress(data: &[u8], quality: usize) -> Vec<u8> {
     while bits.count > 0 {
         bits.add(0, 1);
     }
-    let (mut s1, mut s2) = (1u32, 0u32);
-    let mut start = 0;
-    let mut block = n % 5552;
-    while start < n {
-        for &b in &data[start..start + block] {
-            s1 += u32::from(b);
-            s2 += s1;
-        }
-        s1 %= 65_521;
-        s2 %= 65_521;
-        start += block;
-        block = 5552;
-    }
     let mut out = bits.out;
-    out.extend([(s2 >> 8) as u8, s2 as u8, (s1 >> 8) as u8, s1 as u8]);
+    out.extend(crate::hdf5::inflate::adler32(data).to_be_bytes());
     out
 }
 

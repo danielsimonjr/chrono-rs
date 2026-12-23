@@ -141,10 +141,15 @@ pub const PROXIMITY_MIN_INTENSITY: f64 = 10e-2;
 /// [PROXIMITY_MIN_INTENSITY]. A miss has zero intensity and is ignored. The
 /// C++ function also keeps the last non-empty lidar buffer; pass that buffer.
 pub fn proximity_to_point_cloud(returns: &[crate::lidar::Return], min_range: f64) -> f64 {
-    returns
-        .iter()
-        .filter(|r| r.intensity >= PROXIMITY_MIN_INTENSITY)
-        .fold(min_range, |m, r| if r.range < m { r.range } else { m })
+    proximity_to_pairs(returns.iter().map(|r| (r.range, r.intensity)), min_range)
+}
+
+/// [proximity_to_point_cloud] on (range, intensity) pairs, which a caller can stream without building returns.
+pub fn proximity_to_pairs(pairs: impl IntoIterator<Item = (f64, f64)>, min_range: f64) -> f64 {
+    pairs
+        .into_iter()
+        .filter(|&(_, intensity)| intensity >= PROXIMITY_MIN_INTENSITY)
+        .fold(min_range, |m, (range, _)| if range < m { range } else { m })
 }
 
 #[cfg(test)]

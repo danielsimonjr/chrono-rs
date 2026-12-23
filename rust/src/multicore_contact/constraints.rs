@@ -16,6 +16,8 @@ use crate::math::{Quat, Vec3};
 
 /// Largest number of bodies of one build.
 pub const MAX_BODIES: usize = 4096;
+/// Largest number of bilateral rows of one build.
+pub const MAX_BILATERALS: usize = 16_384;
 
 /// One rigid body as the multicore data manager holds it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -32,6 +34,21 @@ pub struct Body {
     pub inverse_inertia: [[f64; 3]; 3],
 }
 
+/// One bilateral row of `ChConstraintBilateral` (BODY_BODY): a scalar
+/// constraint between two bodies as a link injects it into the system
+/// descriptor (`ChConstraintTwoBodies`). `jacobian[k]` is `Cq_a` (k = 0)
+/// or `Cq_b` (k = 1) of body `bodies[k]`: three columns for the linear
+/// velocity in the world frame and three for the angular velocity in the
+/// body frame. `rhs` is `GetRightHandSide` (m/s, from `ConstraintsBiLoad_C`
+/// and `ConstraintsBiLoad_Ct`); E of the row is zero. Rows of shafts and
+/// motors are not part of the port.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BilateralRow {
+    pub bodies: [usize; 2],
+    pub jacobian: [[f64; 6]; 2],
+    pub rhs: f64,
+}
+
 /// Contact rows, Schur problem and right-hand side of one step.
 #[derive(Clone, Debug)]
 pub struct RigidRigid {
@@ -41,6 +58,8 @@ pub struct RigidRigid {
     m_inv: Vec<Vec<(usize, f64)>>,
     d_t: Vec<(usize, usize, f64)>,
     m_inv_d: Vec<(usize, usize, f64)>,
+    // Rows of the contacts (`num_unilaterals`).
+    unilaterals: usize,
 }
 
 // Cross and Rotate of multicore_math (real3.h, real4.cpp) round as
@@ -89,10 +108,55 @@ impl RigidRigid {
         recovery_speed: f64,
         full_inertia: bool,
     ) -> Option<Self> {
+        Self::with_bilaterals(
+            mode,
+            contacts,
+            materials,
+            &[],
+            bodies,
+            dt,
+            alpha,
+            recovery_speed,
+            full_inertia,
+        )
+    }
+
+    /// [`Self::new`] with the rows of `ChConstraintBilateral::Build_D`,
+    /// `Build_b` and `Build_E` after the contact rows (`num_unilaterals`
+    /// onward): the columns of the body with the lower index first. `None`
+    /// for more than [`MAX_BILATERALS`] rows, a body index out of range, a
+    /// row on one body or a non-finite value.
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_bilaterals(
+        mode: Mode,
+        contacts: &[RigidContact],
+        materials: &[Contact],
+        bilaterals: &[BilateralRow],
+        bodies: &[Body],
+        dt: f64,
+        alpha: f64,
+        recovery_speed: f64,
+        full_inertia: bool,
+    ) -> Option<Self> {
         let nb = bodies.len();
         let nc = contacts.len();
-        if nb > MAX_BODIES || materials.len() != nc || nc > super::solver::MAX_CONTACTS {
+        if nb > MAX_BODIES
+            || materials.len() != nc
+            || nc > super::solver::MAX_CONTACTS
+            || bilaterals.len() > MAX_BILATERALS
+        {
             return None;
+        }
+        for r in bilaterals {
+            let [a, b] = r.bodies;
+            if a >= nb
+                || b >= nb
+                || a == b
+                || !r.rhs.is_finite()
+                || r.jacobian.iter().flatten().any(|v| !v.is_finite())
+            {
+                return None;
+            }
         }
         for b in bodies {
             let q = b.rotation;
@@ -135,7 +199,9 @@ impl RigidRigid {
         // Setup: contact points in the body frames, conjugate rotations.
         let conj = |q: Quat| Quat::new(q.w, -q.x, -q.y, -q.z);
         let width = mode.width();
-        let mut rows: Vec<Vec<(usize, f64)>> = vec![Vec::new(); width * nc];
+        let unilaterals = width * nc;
+        let total = unilaterals + bilaterals.len();
+        let mut rows: Vec<Vec<(usize, f64)>> = vec![Vec::new(); total];
         for (i, c) in contacts.iter().enumerate() {
             let (a, b) = c.bodies;
             let (qa, qb) = (conj(bodies[a].rotation), conj(bodies[b].rotation));
@@ -173,6 +239,17 @@ impl RigidRigid {
         for row in &mut rows {
             row.sort_by_key(|e| e.0);
         }
+        // Build_D of BODY_BODY rows: the six columns of the lower body
+        // index, then the six of the higher.
+        for (i, r) in bilaterals.iter().enumerate() {
+            let [a, b] = r.bodies;
+            let (lo, hi) = if a <= b { (0, 1) } else { (1, 0) };
+            let row = &mut rows[unilaterals + i];
+            for k in [lo, hi] {
+                let col = 6 * r.bodies[k];
+                row.extend(r.jacobian[k].iter().enumerate().map(|(c, &v)| (col + c, v)));
+            }
+        }
         let d_t: Vec<_> = rows
             .iter()
             .enumerate()
@@ -207,8 +284,8 @@ impl RigidRigid {
             d_rows[c].push((i, v));
         }
         let mut m_inv_d = Vec::with_capacity(d_t.len());
-        let mut values = vec![0.; width * nc];
-        let mut mark = vec![usize::MAX; width * nc];
+        let mut values = vec![0.; total];
+        let mut mark = vec![usize::MAX; total];
         for (i, row) in m_inv.iter().enumerate() {
             let mut cols = Vec::new();
             for &(k, y) in row {
@@ -232,13 +309,26 @@ impl RigidRigid {
             .iter()
             .map(|m| [m.friction[0], m.friction[1], m.friction[2], m.cohesion])
             .collect();
-        let problem = SchurProblem::new(mode, &friction, 6 * nb, &d_t, &m_inv_d, batch.diagonal())?;
+        let mut e = batch.diagonal().to_vec();
+        e.resize(total, 0.);
+        let mut bias = batch.bias().to_vec();
+        bias.extend(bilaterals.iter().map(|r| r.rhs));
+        let problem = SchurProblem::with_bilaterals(
+            mode,
+            &friction,
+            bilaterals.len(),
+            6 * nb,
+            &d_t,
+            &m_inv_d,
+            &e,
+        )?;
         Some(Self {
             problem,
-            bias: batch.bias().to_vec(),
+            bias,
             m_inv,
             d_t,
             m_inv_d,
+            unilaterals,
         })
     }
 
@@ -247,7 +337,8 @@ impl RigidRigid {
         &self.problem
     }
 
-    /// `b` of `Build_b` (the bias of the normal rows, zero elsewhere).
+    /// `b` of `Build_b` (the bias of the normal rows, zero for the other
+    /// contact rows, the right-hand side of the bilateral rows).
     pub fn bias(&self) -> &[f64] {
         &self.bias
     }
@@ -291,13 +382,14 @@ impl RigidRigid {
     /// `ChSystemMulticoreNSC::CalculateContactForces`: `Fc = D γ / h`, six
     /// values per body: the contact force in the world frame (N) and the
     /// contact torque in the body frame (N·m), as `GetBodyContactForce` and
-    /// `GetBodyContactTorque` read them.
+    /// `GetBodyContactTorque` read them. Only the contact rows count
+    /// (`D_u γ_u`): the impulses of bilateral rows are not contact forces.
     pub fn contact_forces(&self, gamma: &[f64], step: f64) -> Option<Vec<f64>> {
         if gamma.len() != self.problem.size() || !(step.is_finite() && step > 0.) {
             return None;
         }
         let mut sums = vec![0.; self.m_inv.len()];
-        for &(k, d, v) in &self.d_t {
+        for &(k, d, v) in self.d_t.iter().take_while(|e| e.0 < self.unilaterals) {
             sums[d] += v * gamma[k];
         }
         let out: Vec<f64> = sums.iter().map(|f| f / step).collect();

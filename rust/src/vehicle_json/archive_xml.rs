@@ -310,6 +310,11 @@ impl<'a> Parser<'a> {
                 return None;
             }
             let key = self.name()?;
+            // ChArchiveXML writes only the four attributes of ATTRIBUTES, and [record] refuses any other, so an
+            // unknown name is refused here: an element then holds at most four and the duplicate check stays short.
+            if !ATTRIBUTES.contains(&key) {
+                return None;
+            }
             self.space();
             if !self.take("=") {
                 return None;

@@ -371,10 +371,11 @@ fn install_multi<V>(
         return 0;
     }
     // At most one steering record (up to seven values plus length)
-    // per axle. Each axle also reserves two brake triples and a bar.
+    // per axle. Each axle also reserves two brake triples and a bar. The two
+    // steering limits follow the driveline record.
     const PER_AXLE: usize = (1 + 7) + 1 + MAX_AXLE + 2 + 2 * 3 + 6 + 2 + 1;
     assemble(
-        HEADER + 2 + n * PER_AXLE + extra,
+        HEADER + 2 + n * PER_AXLE + extra + 2,
         |world, train, couplings| build(world, train, couplings, spin),
         write,
     )
@@ -407,6 +408,11 @@ fn write_multi_vehicle<L>(
     write_bars(data, vehicle.bars);
     write_outer(data, vehicle.outer_wheels);
     write_line(data, vehicle.line);
+    // GetMinTurningRadius and GetMaxSteeringAngle, NaN where the estimate has no arcsine.
+    data.extend([
+        vehicle.turning_radius,
+        vehicle.steering_angle.unwrap_or(f64::NAN),
+    ]);
     data.extend(vehicle.driven.into_iter().map(|id| id as f64));
 }
 
@@ -414,8 +420,9 @@ fn write_multi_vehicle<L>(
 /// DATA initially holds 2*N wheel speeds in axle order, or an empty array
 /// for zero initial spin. On success the common header is followed by axle
 /// and steering counts, steering records, steering indices (-1 for none),
-/// axle records, wheel pairs, brake triples, bar records, outer wheel pairs
-/// and the remaining driven indices. Read the shaft handles via driveline_id.
+/// axle records, wheel pairs, brake triples, bar records, outer wheel pairs,
+/// the driveline record, the minimum turning radius (m), the maximum steering
+/// angle (rad, NaN without an arcsine) and the remaining driven indices. Read the shaft handles via driveline_id.
 #[no_mangle]
 pub extern "C" fn multi_axle_vehicle_add(
     x: f64,

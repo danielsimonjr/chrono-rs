@@ -629,8 +629,10 @@ mod tests {
             } else {
                 (-r[0]).max(0.)
             };
-            let norm = |a: f64, b: f64| crate::math::Vec3::new(a, b, 0.).norm();
-            let (size, slip) = (norm(l[1], l[2]), norm(r[1], r[2]));
+            let (size, slip) = (
+                crate::math::hypot(l[1], l[2]),
+                crate::math::hypot(r[1], r[2]),
+            );
             assert!(size <= mu[0] * l[0] * (1. + 1e-12) + 1e-14, "{l:?} {mu:?}");
             // Slip opposes a saturated impulse. A smaller impulse stops the slip.
             let slide = if size < mu[0] * l[0] * (1. - 1e-9) {

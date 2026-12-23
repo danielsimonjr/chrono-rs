@@ -1,7 +1,6 @@
-//! Triangular substitution using the packed factors P A = L U.
+//! Triangular substitution with the factors P A = L U and the symmetric order.
 use super::SparseLu;
 use crate::linear::LinearError;
-use std::ops::Range;
 
 impl SparseLu {
     fn validate_rhs(&self, rhs: &[f64]) -> Result<(), LinearError> {
@@ -11,79 +10,36 @@ impl SparseLu {
         Ok(())
     }
 
-    // Strict lower entries belong to unit-diagonal L. The pivot and
-    // everything to its right belong to U.
-    fn split_row(&self, i: usize) -> Result<(Range<usize>, f64, Range<usize>), LinearError> {
-        let f = &self.factors;
-        let start = f.offsets[i];
-        let end = f.offsets[i + 1];
-        let k = start + f.columns[start..end].partition_point(|&j| j < i);
-        if k == end || f.columns[k] != i || f.values[k] == 0. || !f.values[k].is_finite() {
-            return Err(LinearError::NumericalBreakdown);
-        }
-        Ok((start..k, f.values[k], k + 1..end))
-    }
-
     /// Solve `A x = rhs` with the existing pivoted factors.
     pub fn solve(&self, rhs: &[f64]) -> Result<Vec<f64>, LinearError> {
         self.validate_rhs(rhs)?;
-        let f = &self.factors;
-        let mut x = vec![0.; rhs.len()];
-        // L y = P rhs.
-        for (i, &row) in self.permutation.iter().enumerate() {
-            let mut sum = rhs[row];
-            let (lower, _, _) = self.split_row(i)?;
-            for k in lower {
-                sum -= f.values[k] * x[f.columns[k]];
-            }
-            if !sum.is_finite() {
-                return Err(LinearError::NumericalBreakdown);
-            }
-            x[i] = sum;
-        }
-        // U x = y.
-        for i in (0..x.len()).rev() {
-            let mut sum = x[i];
-            let (_, pivot, upper) = self.split_row(i)?;
-            for k in upper {
-                sum -= f.values[k] * x[f.columns[k]];
-            }
-            x[i] = sum / pivot;
-            if !x[i].is_finite() {
-                return Err(LinearError::NumericalBreakdown);
-            }
-        }
-        Ok(x)
+        self.reordered(rhs, |inner| self.factors.solve(&self.permutation, inner))
     }
 
-    /// Solve `Aᵀ x = rhs` by scattering row contributions directly into
-    /// the remaining right-hand side. No transposed matrix is assembled.
+    /// Solve `Aᵀ x = rhs` with the existing pivoted factors. No transposed
+    /// matrix is assembled.
     pub fn solve_transpose(&self, rhs: &[f64]) -> Result<Vec<f64>, LinearError> {
         self.validate_rhs(rhs)?;
-        let f = &self.factors;
-        let mut y = rhs.to_vec();
-        // Uᵀ y = rhs.
-        for i in 0..y.len() {
-            let (_, pivot, upper) = self.split_row(i)?;
-            y[i] /= pivot;
-            if !y[i].is_finite() {
-                return Err(LinearError::NumericalBreakdown);
-            }
-            for k in upper {
-                y[f.columns[k]] -= f.values[k] * y[i];
-            }
+        self.reordered(rhs, |inner| {
+            self.factors.solve_transpose(&self.permutation, inner)
+        })
+    }
+
+    // The symmetric order maps the input to the factored coordinates and
+    // the result back; it holds for the transposed matrix as well.
+    fn reordered(
+        &self,
+        rhs: &[f64],
+        solve: impl Fn(&[f64]) -> Result<Vec<f64>, LinearError>,
+    ) -> Result<Vec<f64>, LinearError> {
+        if self.order.is_empty() {
+            return solve(rhs);
         }
-        // Lᵀ z = y, then x = Pᵀ z.
+        let inner: Vec<f64> = self.order.iter().map(|&i| rhs[i]).collect();
+        let result = solve(&inner)?;
         let mut x = vec![0.; rhs.len()];
-        for i in (0..y.len()).rev() {
-            let (lower, _, _) = self.split_row(i)?;
-            if !y[i].is_finite() {
-                return Err(LinearError::NumericalBreakdown);
-            }
-            x[self.permutation[i]] = y[i];
-            for k in lower {
-                y[f.columns[k]] -= f.values[k] * y[i];
-            }
+        for (&i, value) in self.order.iter().zip(result) {
+            x[i] = value;
         }
         Ok(x)
     }
@@ -92,27 +48,35 @@ impl SparseLu {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::linear::CsrMatrix;
+    use crate::linear::lu::left::{Columns, Compressed};
+
+    fn compressed(columns: &[&[(usize, f64)]]) -> Compressed {
+        let mut c = Compressed {
+            offsets: vec![0],
+            rows: Vec::new(),
+            values: Vec::new(),
+        };
+        for column in columns {
+            for &(i, v) in *column {
+                c.rows.push(i);
+                c.values.push(v);
+            }
+            c.offsets.push(c.rows.len());
+        }
+        c
+    }
 
     fn cyclic() -> SparseLu {
         // A = [-0.5 -0.25 4; 2 1 0; 1 3.5 -2]. The permutation is
         // a three-cycle so exchanging P and Pᵀ changes both solutions.
-        let factors = CsrMatrix::from_triplets(
-            3,
-            [
-                (0, 0, 2.),
-                (0, 1, 1.),
-                (1, 0, 0.5),
-                (1, 1, 3.),
-                (1, 2, -2.),
-                (2, 0, -0.25),
-                (2, 2, 4.),
-            ],
-        )
-        .unwrap();
         SparseLu {
-            factors,
+            factors: Columns {
+                lower: compressed(&[&[(1, 0.5), (2, -0.25)], &[], &[]]),
+                upper: compressed(&[&[], &[(0, 1.)], &[(1, -2.)]]),
+                diagonal: vec![2., 3., 4.],
+            },
             permutation: vec![1, 2, 0],
+            order: Vec::new(),
         }
     }
 
@@ -123,6 +87,11 @@ mod tests {
         assert_eq!(lu.solve(&[11.25, 3., -7.5]).unwrap(), x);
         assert_eq!(lu.solve_transpose(&[0., 9., 2.]).unwrap(), x);
         assert_eq!(lu.solve(&[0.; 3]).unwrap(), [0.; 3]);
+        // A symmetric order [2, 0, 1] of B = A(order, order) gives the same x of B in the original coordinates.
+        let mut ordered = cyclic();
+        ordered.order = vec![2, 0, 1];
+        let b = ordered.solve(&[3., -7.5, 11.25]).unwrap();
+        assert_eq!(b, [-1., 3., 2.]);
     }
 
     #[test]
@@ -133,8 +102,13 @@ mod tests {
             assert_eq!(lu.solve_transpose(rhs), Err(LinearError::InvalidInput));
         }
         let tiny = SparseLu {
-            factors: CsrMatrix::from_triplets(1, [(0, 0, f64::MIN_POSITIVE)]).unwrap(),
+            factors: Columns {
+                lower: compressed(&[&[]]),
+                upper: compressed(&[&[]]),
+                diagonal: vec![f64::MIN_POSITIVE],
+            },
             permutation: vec![0],
+            order: Vec::new(),
         };
         assert_eq!(tiny.solve(&[10.]), Err(LinearError::NumericalBreakdown));
         assert_eq!(

@@ -109,7 +109,11 @@ impl NumericalArm {
         let cols = q.len().min(6);
         for step in 0..=options.max_iterations {
             let residual = self.residual(q, target)?;
-            if residual.iter().fold(0_f64, |s, &v| s.hypot(v)) <= options.tolerance {
+            if residual
+                .iter()
+                .fold(0_f64, |s, &v| crate::math::hypot(s, v))
+                <= options.tolerance
+            {
                 return Ok(());
             }
             if step == options.max_iterations {

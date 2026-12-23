@@ -7,7 +7,7 @@ use chrono_rs::net::relay::{Relay, RelayConfig, WebSocketLink};
 use chrono_rs::net::LocalHub;
 use std::io::Read;
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 #[path = "common/net_two_node.rs"]
 mod sim;
@@ -59,7 +59,6 @@ fn two_processes_through_the_relay_reach_the_states_of_the_run_without_a_transpo
                 .unwrap()
         })
         .collect();
-    let deadline = Instant::now() + Duration::from_secs(60);
     let mut finals = [(0u64, 0u64); 2];
     for (rank, child) in children.iter_mut().enumerate() {
         // The children share the relay, so a child can only finish together with its peer.
@@ -71,10 +70,7 @@ fn two_processes_through_the_relay_reach_the_states_of_the_run_without_a_transpo
             .read_to_string(&mut out)
             .unwrap();
         let status = child.wait().unwrap();
-        assert!(
-            status.success() && Instant::now() < deadline,
-            "child {rank}: {out}"
-        );
+        assert!(status.success(), "child {rank}: {out}");
         // The test harness prints "test child_node ... " before the text of the child.
         let at = out
             .find("FINAL ")

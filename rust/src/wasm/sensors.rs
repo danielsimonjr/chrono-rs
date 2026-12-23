@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     camera::{DepthCamera, Label, Lens, Lighting},
-    lidar::{Beam, BeamShape, Lidar, LidarWindow, ReturnMode, MAX_RAYS},
+    lidar::{Beam, BeamShape, Lidar, LidarWindow, ReturnMode},
     math::{Frame, Quat, Vec3},
     physics::System,
     radar::{mount_velocity, CompiledRadar, Radar, Return},
@@ -135,6 +135,15 @@ fn capture(
     mount: i32,
     image: Image,
 ) -> usize {
+    // The rows of normals and surfaces take 24 and 48 bytes a pixel in the
+    // output: 2^20 pixels keep a call below 96 MiB.
+    let limit = match image {
+        Image::Normal | Image::Surface => 1 << 20,
+        _ => 1 << 21,
+    };
+    if width.checked_mul(height).is_none_or(|n| n > limit) {
+        return 0;
+    }
     let camera = decode_lens(lens, coefficients)
         .and_then(|lens| DepthCamera::new(width, height, fov, near, max_depth, lens));
     let Some(camera) = camera else {
@@ -211,6 +220,18 @@ pub(super) fn write_rows<T, const N: usize>(
         }
         Some(())
     })
+}
+
+/// The most returns of one lidar or radar call in Wasm: 2^19. The returns (48 bytes each) and their rows in DATA
+/// (six numbers each) then take 48 MiB; at the native limit of 2^21 rays a call took 194 MiB.
+pub(super) const MAX_WASM_RETURNS: usize = 1 << 19;
+
+/// Whether a grid of `width` by `height` beams with `per_beam` returns each fits [MAX_WASM_RETURNS].
+pub(super) fn wasm_returns(width: usize, height: usize, per_beam: usize) -> bool {
+    width
+        .checked_mul(height)
+        .and_then(|n| n.checked_mul(per_beam))
+        .is_some_and(|n| n <= MAX_WASM_RETURNS)
 }
 
 fn write_image(size: usize, emit: impl FnOnce(&mut Vec<f64>) -> Option<()>) -> Option<usize> {
@@ -294,6 +315,7 @@ pub extern "C" fn scan_host(
 ) -> usize {
     WORLD
         .with_borrow(|s| {
+            wasm_returns(width, height, 1).then_some(())?;
             let lidar = Lidar::new(width, height, fov, low, high, near, far)?;
             let (pose, id, _) =
                 sensor_pose(s, mount, Vec3::new(x, y, z), Quat::new(w, qx, qy, qz))?;
@@ -464,6 +486,7 @@ pub extern "C" fn scan_window(
             let lidar = Lidar::new(width, height, fov, low, high, near, far)?;
             let (beam, formulas, mode) =
                 decode_beam(sample_radius, horizontal, vertical, shape, mode)?;
+            wasm_returns(width, height, beam.mode.returns_per_beam()).then_some(())?;
             let (pose, id, _) =
                 sensor_pose(world, mount, Vec3::new(x, y, z), Quat::new(w, qx, qy, qz))?;
             if opening {
@@ -499,6 +522,10 @@ fn lidar_scan(
     mount: i32,
     beam: Option<(Beam, Formulas, ReturnMode)>,
 ) -> usize {
+    let per_beam = beam.as_ref().map_or(1, |(b, ..)| b.mode.returns_per_beam());
+    if !wasm_returns(width, height, per_beam) {
+        return 0;
+    }
     let Some(lidar) = Lidar::new(width, height, fov, low, high, near, far) else {
         return 0;
     };
@@ -569,6 +596,9 @@ pub extern "C" fn radar(
     vz: f64,
     quirks: u32,
 ) -> usize {
+    if !wasm_returns(width, height, 1) {
+        return 0;
+    }
     let Some(mut radar) = Radar::new(width, height, fov, vertical_fov, near, far) else {
         return 0;
     };
@@ -608,7 +638,7 @@ fn read_snapshot<T>(
     unpack: impl Fn(&[f64], Option<usize>) -> T,
 ) -> Option<Vec<T>> {
     DATA.with_borrow(|data| {
-        if data.len() > width * MAX_RAYS || !data.len().is_multiple_of(width) {
+        if data.len() > width * MAX_WASM_RETURNS || !data.len().is_multiple_of(width) {
             return None;
         }
         let mut returns = Vec::new();
@@ -1163,13 +1193,17 @@ pub extern "C" fn sensor_save(
     }
 }
 
+/// The most bodies of one [dynamics_update] call. A body takes several hundred bytes, so 2^15 bodies stay below
+/// 16 MiB beside the shared buffer.
+const MAX_DYNAMIC_BODIES: usize = 1 << 15;
+
 /// Run `UpdateSensors` at `time`. DATA holds 19 values per body: position,
 /// wxyz rotation, velocity, angular velocity, acceleration and angular
-/// acceleration, all in world axes.
+/// acceleration, all in world axes; at most [MAX_DYNAMIC_BODIES] bodies.
 #[no_mangle]
 pub extern "C" fn dynamics_update(time: f64, gx: f64, gy: f64, gz: f64) -> bool {
     let bodies = DATA.with_borrow(|d| {
-        if d.len() % 19 != 0 {
+        if d.len() % 19 != 0 || d.len() / 19 > MAX_DYNAMIC_BODIES {
             return None;
         }
         d.as_chunks::<19>()

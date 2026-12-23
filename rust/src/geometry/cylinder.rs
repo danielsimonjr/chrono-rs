@@ -45,7 +45,7 @@ impl Cylinder {
     pub fn bounds(self, frame: Frame) -> Aabb {
         let extent = |axis| {
             let local = frame.rotation.conjugate().rotate(axis);
-            self.radius * local.x.hypot(local.y) + 0.5 * self.height * local.z.abs()
+            self.radius * crate::math::hypot(local.x, local.y) + 0.5 * self.height * local.z.abs()
         };
         let half = Vec3::new(extent(Vec3::X), extent(Vec3::Y), extent(Vec3::Z));
         Aabb {
@@ -73,7 +73,7 @@ impl Cylinder {
         if !p.is_finite() {
             return None;
         }
-        let rho = p.x.hypot(p.y);
+        let rho = crate::math::hypot(p.x, p.y);
         let half = 0.5 * self.height;
         let side = rho - self.radius;
         let cap = p.z.abs() - half;
@@ -86,7 +86,7 @@ impl Cylinder {
         // Harmonic combination of the sphere and feature curvature radii.
         let reduced = |r: f64| radius.min(r) / (1. + radius.min(r) / radius.max(r));
         let (distance, direction, witness, effective_radius) = if side > 0. && cap > 0. {
-            let d = side.hypot(cap);
+            let d = crate::math::hypot(side, cap);
             (
                 d,
                 radial * (side / d) + axial * (cap / d),

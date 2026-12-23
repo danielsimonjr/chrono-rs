@@ -1,0 +1,288 @@
+archive,var,1,time,1,Real,independent,continuous,none,s,,,time
+archive,var,2,.root_x,2,Real,local,continuous,calculated,,,,
+archive,var,3,outer.x,3,Real,local,continuous,calculated,,,,
+archive,var,4,outer.f,4,Real,local,continuous,calculated,,,,
+archive,var,5,outer.gain,5,Real,parameter,tunable,exact,,2.000000,,
+archive,var,6,outer.in,6,Real,input,continuous,none,,3.000000,,
+archive,var,7,outer.inner.a,7,Real,local,continuous,calculated,,,,
+archive,var,8,outer.inner.list[0],8,Real,local,continuous,calculated,,,,
+archive,var,9,outer.inner.list[1],9,Real,local,continuous,calculated,,,,
+archive,var,10,outer.nested[0].a,10,Real,local,continuous,calculated,,,,
+archive,var,11,outer.nested[0].list[0],11,Real,local,continuous,calculated,,,,
+archive,var,12,outer.nested[0].list[1],12,Real,local,continuous,calculated,,,,
+archive,var,13,outer.nested[1].a,13,Real,local,continuous,calculated,,,,
+archive,var,14,outer.nested[1].list[0],14,Real,local,continuous,calculated,,,,
+archive,var,15,outer.nested[1].list[1],15,Real,local,continuous,calculated,,,,
+archive,var,16,.root_f,16,Real,local,continuous,calculated,,,,
+archive,var,17,outer.count,1,Integer,parameter,fixed,exact,,-7,,
+archive,var,18,outer.letter,2,Integer,local,discrete,calculated,,,,
+archive,var,19,outer.big,3,Integer,local,tunable,calculated,,,,
+archive,var,20,outer.wide,4,Integer,local,discrete,calculated,,,,
+archive,var,21,outer.huge,5,Integer,local,constant,exact,,1942892530,,
+archive,var,22,outer.flag,1,Boolean,input,discrete,none,,1,,
+archive,var,23,outer.label,1,String,parameter,fixed,exact,,tag 7,,
+archive,get,time,0
+archive,get,.root_x,-0.5
+archive,get,outer.x,0.125
+archive,get,outer.f,0.10000000149011612
+archive,get,outer.gain,2
+archive,get,outer.in,3
+archive,get,outer.inner.a,1.5
+archive,get,outer.inner.list[0],2
+archive,get,outer.inner.list[1],-3.25
+archive,get,outer.nested[0].a,1.5
+archive,get,outer.nested[0].list[0],2
+archive,get,outer.nested[0].list[1],-3.25
+archive,get,outer.nested[1].a,1.5
+archive,get,outer.nested[1].list[0],2
+archive,get,outer.nested[1].list[1],-3.25
+archive,get,.root_f,0.25
+archive,get,outer.count,-7
+archive,get,outer.letter,65
+archive,get,outer.big,-294967296
+archive,get,outer.wide,705032704
+archive,get,outer.huge,1942892530
+archive,get,outer.flag,1
+archive,get,outer.label,tag 7
+archive-integer,reject,Only a variable of type = 'Real' can be 'continuous'.
+visual,item,0,crate,3,,2,1,2,3,0.98877107793604224,0,0,0.14943813247359922
+visual,shape,0,ChVisualShapeBox,0.5,0,0,1,0,0,0
+visual,shape,0,ChVisualShapeSphere,0,0.25,-1,0.85252452205950568,0.36959568401647447,0.36959568401647447,0
+visual,item,1,,4,,2,-4,0.5,0,0.54030230586813977,-0,-0.8414709848078965,-0
+visual,shape,1,ChVisualShapeCylinder,0,0,0.75,1,0,0,0
+visual,shape,1,ChVisualShapeCone,0,0,0,1,0,0,0
+visual,item,2,,5,wheel,9,0,-1,2,1,0,0,0
+visual,shape,2,ChVisualShapeCapsule,0.10000000000000001,0.20000000000000001,0.29999999999999999,0.93937271284737889,0,0,0.34289780745545134
+visual,shape,2,ChVisualShapeEllipsoid,0.10000000000000001,0.20000000000000001,0.29999999999999999,0.93937271284737889,0,0,0.34289780745545134
+visual,shape,2,ChVisualShapeBarrel,0.10000000000000001,0.20000000000000001,0.29999999999999999,0.93937271284737889,0,0,0.34289780745545134
+visual,shape,2,ChVisualShapeLine,0.10000000000000001,0.20000000000000001,0.29999999999999999,0.93937271284737889,0,0,0.34289780745545134
+visual,shape,2,ChVisualShapePath,0.10000000000000001,0.20000000000000001,0.29999999999999999,0.93937271284737889,0,0,0.34289780745545134
+visual,shape,2,ChVisualShapeTriangleMesh,0.10000000000000001,0.20000000000000001,0.29999999999999999,0.93937271284737889,0,0,0.34289780745545134
+visual,shape,2,ChVisualShapeSurface,0.10000000000000001,0.20000000000000001,0.29999999999999999,0.93937271284737889,0,0,0.34289780745545134
+visual,shape,2,ChVisualShapeModelFile,0.10000000000000001,0.20000000000000001,0.29999999999999999,0.93937271284737889,0,0,0.34289780745545134
+visual,shape,2,ChGlyphs,0.10000000000000001,0.20000000000000001,0.29999999999999999,0.93937271284737889,0,0,0.34289780745545134
+visual,item,3,bare,6,ignored,-1,9,9,9,1,0,0,0
+visual,var,1,time,1,Real,independent,continuous,none,s,,,time
+visual,var,2,VISUALIZER[0].frame.pos.x,2,Real,local,continuous,calculated,m,,,global x position of shape
+visual,var,3,VISUALIZER[0].frame.pos.y,3,Real,local,continuous,calculated,m,,,global y position of shape
+visual,var,4,VISUALIZER[0].frame.pos.z,4,Real,local,continuous,calculated,m,,,global z position of shape
+visual,var,5,VISUALIZER[0].frame.rot.e0,5,Real,local,continuous,calculated,,,,shape quaternion component e0 from local to global
+visual,var,6,VISUALIZER[0].frame.rot.e1,6,Real,local,continuous,calculated,,,,shape quaternion component e1 from local to global
+visual,var,7,VISUALIZER[0].frame.rot.e2,7,Real,local,continuous,calculated,,,,shape quaternion component e2 from local to global
+visual,var,8,VISUALIZER[0].frame.rot.e3,8,Real,local,continuous,calculated,,,,shape quaternion component e3 from local to global
+visual,var,9,VISUALIZER[1].frame.pos.x,9,Real,local,continuous,calculated,m,,,global x position of shape
+visual,var,10,VISUALIZER[1].frame.pos.y,10,Real,local,continuous,calculated,m,,,global y position of shape
+visual,var,11,VISUALIZER[1].frame.pos.z,11,Real,local,continuous,calculated,m,,,global z position of shape
+visual,var,12,VISUALIZER[1].frame.rot.e0,12,Real,local,continuous,calculated,,,,shape quaternion component e0 from local to global
+visual,var,13,VISUALIZER[1].frame.rot.e1,13,Real,local,continuous,calculated,,,,shape quaternion component e1 from local to global
+visual,var,14,VISUALIZER[1].frame.rot.e2,14,Real,local,continuous,calculated,,,,shape quaternion component e2 from local to global
+visual,var,15,VISUALIZER[1].frame.rot.e3,15,Real,local,continuous,calculated,,,,shape quaternion component e3 from local to global
+visual,var,16,VISUALIZER[2].frame.pos.x,16,Real,local,continuous,calculated,m,,,global x position of shape
+visual,var,17,VISUALIZER[2].frame.pos.y,17,Real,local,continuous,calculated,m,,,global y position of shape
+visual,var,18,VISUALIZER[2].frame.pos.z,18,Real,local,continuous,calculated,m,,,global z position of shape
+visual,var,19,VISUALIZER[2].frame.rot.e0,19,Real,local,continuous,calculated,,,,shape quaternion component e0 from local to global
+visual,var,20,VISUALIZER[2].frame.rot.e1,20,Real,local,continuous,calculated,,,,shape quaternion component e1 from local to global
+visual,var,21,VISUALIZER[2].frame.rot.e2,21,Real,local,continuous,calculated,,,,shape quaternion component e2 from local to global
+visual,var,22,VISUALIZER[2].frame.rot.e3,22,Real,local,continuous,calculated,,,,shape quaternion component e3 from local to global
+visual,var,23,VISUALIZER[3].frame.pos.x,23,Real,local,continuous,calculated,m,,,global x position of shape
+visual,var,24,VISUALIZER[3].frame.pos.y,24,Real,local,continuous,calculated,m,,,global y position of shape
+visual,var,25,VISUALIZER[3].frame.pos.z,25,Real,local,continuous,calculated,m,,,global z position of shape
+visual,var,26,VISUALIZER[3].frame.rot.e0,26,Real,local,continuous,calculated,,,,shape quaternion component e0 from local to global
+visual,var,27,VISUALIZER[3].frame.rot.e1,27,Real,local,continuous,calculated,,,,shape quaternion component e1 from local to global
+visual,var,28,VISUALIZER[3].frame.rot.e2,28,Real,local,continuous,calculated,,,,shape quaternion component e2 from local to global
+visual,var,29,VISUALIZER[3].frame.rot.e3,29,Real,local,continuous,calculated,,,,shape quaternion component e3 from local to global
+visual,var,30,VISUALIZER[4].frame.pos.x,30,Real,local,continuous,calculated,m,,,global x position of shape
+visual,var,31,VISUALIZER[4].frame.pos.y,31,Real,local,continuous,calculated,m,,,global y position of shape
+visual,var,32,VISUALIZER[4].frame.pos.z,32,Real,local,continuous,calculated,m,,,global z position of shape
+visual,var,33,VISUALIZER[4].frame.rot.e0,33,Real,local,continuous,calculated,,,,shape quaternion component e0 from local to global
+visual,var,34,VISUALIZER[4].frame.rot.e1,34,Real,local,continuous,calculated,,,,shape quaternion component e1 from local to global
+visual,var,35,VISUALIZER[4].frame.rot.e2,35,Real,local,continuous,calculated,,,,shape quaternion component e2 from local to global
+visual,var,36,VISUALIZER[4].frame.rot.e3,36,Real,local,continuous,calculated,,,,shape quaternion component e3 from local to global
+visual,var,37,VISUALIZER[5].frame.pos.x,37,Real,local,continuous,calculated,m,,,global x position of shape
+visual,var,38,VISUALIZER[5].frame.pos.y,38,Real,local,continuous,calculated,m,,,global y position of shape
+visual,var,39,VISUALIZER[5].frame.pos.z,39,Real,local,continuous,calculated,m,,,global z position of shape
+visual,var,40,VISUALIZER[5].frame.rot.e0,40,Real,local,continuous,calculated,,,,shape quaternion component e0 from local to global
+visual,var,41,VISUALIZER[5].frame.rot.e1,41,Real,local,continuous,calculated,,,,shape quaternion component e1 from local to global
+visual,var,42,VISUALIZER[5].frame.rot.e2,42,Real,local,continuous,calculated,,,,shape quaternion component e2 from local to global
+visual,var,43,VISUALIZER[5].frame.rot.e3,43,Real,local,continuous,calculated,,,,shape quaternion component e3 from local to global
+visual,var,44,VISUALIZER[6].frame.pos.x,44,Real,local,continuous,calculated,m,,,global x position of shape
+visual,var,45,VISUALIZER[6].frame.pos.y,45,Real,local,continuous,calculated,m,,,global y position of shape
+visual,var,46,VISUALIZER[6].frame.pos.z,46,Real,local,continuous,calculated,m,,,global z position of shape
+visual,var,47,VISUALIZER[6].frame.rot.e0,47,Real,local,continuous,calculated,,,,shape quaternion component e0 from local to global
+visual,var,48,VISUALIZER[6].frame.rot.e1,48,Real,local,continuous,calculated,,,,shape quaternion component e1 from local to global
+visual,var,49,VISUALIZER[6].frame.rot.e2,49,Real,local,continuous,calculated,,,,shape quaternion component e2 from local to global
+visual,var,50,VISUALIZER[6].frame.rot.e3,50,Real,local,continuous,calculated,,,,shape quaternion component e3 from local to global
+visual,var,51,VISUALIZER[7].frame.pos.x,51,Real,local,continuous,calculated,m,,,global x position of shape
+visual,var,52,VISUALIZER[7].frame.pos.y,52,Real,local,continuous,calculated,m,,,global y position of shape
+visual,var,53,VISUALIZER[7].frame.pos.z,53,Real,local,continuous,calculated,m,,,global z position of shape
+visual,var,54,VISUALIZER[7].frame.rot.e0,54,Real,local,continuous,calculated,,,,shape quaternion component e0 from local to global
+visual,var,55,VISUALIZER[7].frame.rot.e1,55,Real,local,continuous,calculated,,,,shape quaternion component e1 from local to global
+visual,var,56,VISUALIZER[7].frame.rot.e2,56,Real,local,continuous,calculated,,,,shape quaternion component e2 from local to global
+visual,var,57,VISUALIZER[7].frame.rot.e3,57,Real,local,continuous,calculated,,,,shape quaternion component e3 from local to global
+visual,var,58,VISUALIZER[8].frame.pos.x,58,Real,local,continuous,calculated,m,,,global x position of shape
+visual,var,59,VISUALIZER[8].frame.pos.y,59,Real,local,continuous,calculated,m,,,global y position of shape
+visual,var,60,VISUALIZER[8].frame.pos.z,60,Real,local,continuous,calculated,m,,,global z position of shape
+visual,var,61,VISUALIZER[8].frame.rot.e0,61,Real,local,continuous,calculated,,,,shape quaternion component e0 from local to global
+visual,var,62,VISUALIZER[8].frame.rot.e1,62,Real,local,continuous,calculated,,,,shape quaternion component e1 from local to global
+visual,var,63,VISUALIZER[8].frame.rot.e2,63,Real,local,continuous,calculated,,,,shape quaternion component e2 from local to global
+visual,var,64,VISUALIZER[8].frame.rot.e3,64,Real,local,continuous,calculated,,,,shape quaternion component e3 from local to global
+visual,var,65,VISUALIZER[9].frame.pos.x,65,Real,local,continuous,calculated,m,,,global x position of shape
+visual,var,66,VISUALIZER[9].frame.pos.y,66,Real,local,continuous,calculated,m,,,global y position of shape
+visual,var,67,VISUALIZER[9].frame.pos.z,67,Real,local,continuous,calculated,m,,,global z position of shape
+visual,var,68,VISUALIZER[9].frame.rot.e0,68,Real,local,continuous,calculated,,,,shape quaternion component e0 from local to global
+visual,var,69,VISUALIZER[9].frame.rot.e1,69,Real,local,continuous,calculated,,,,shape quaternion component e1 from local to global
+visual,var,70,VISUALIZER[9].frame.rot.e2,70,Real,local,continuous,calculated,,,,shape quaternion component e2 from local to global
+visual,var,71,VISUALIZER[9].frame.rot.e3,71,Real,local,continuous,calculated,,,,shape quaternion component e3 from local to global
+visual,var,72,VISUALIZER[10].frame.pos.x,72,Real,local,continuous,calculated,m,,,global x position of shape
+visual,var,73,VISUALIZER[10].frame.pos.y,73,Real,local,continuous,calculated,m,,,global y position of shape
+visual,var,74,VISUALIZER[10].frame.pos.z,74,Real,local,continuous,calculated,m,,,global z position of shape
+visual,var,75,VISUALIZER[10].frame.rot.e0,75,Real,local,continuous,calculated,,,,shape quaternion component e0 from local to global
+visual,var,76,VISUALIZER[10].frame.rot.e1,76,Real,local,continuous,calculated,,,,shape quaternion component e1 from local to global
+visual,var,77,VISUALIZER[10].frame.rot.e2,77,Real,local,continuous,calculated,,,,shape quaternion component e2 from local to global
+visual,var,78,VISUALIZER[10].frame.rot.e3,78,Real,local,continuous,calculated,,,,shape quaternion component e3 from local to global
+visual,var,79,VISUALIZER[11].frame.pos.x,79,Real,local,continuous,calculated,m,,,global x position of shape
+visual,var,80,VISUALIZER[11].frame.pos.y,80,Real,local,continuous,calculated,m,,,global y position of shape
+visual,var,81,VISUALIZER[11].frame.pos.z,81,Real,local,continuous,calculated,m,,,global z position of shape
+visual,var,82,VISUALIZER[11].frame.rot.e0,82,Real,local,continuous,calculated,,,,shape quaternion component e0 from local to global
+visual,var,83,VISUALIZER[11].frame.rot.e1,83,Real,local,continuous,calculated,,,,shape quaternion component e1 from local to global
+visual,var,84,VISUALIZER[11].frame.rot.e2,84,Real,local,continuous,calculated,,,,shape quaternion component e2 from local to global
+visual,var,85,VISUALIZER[11].frame.rot.e3,85,Real,local,continuous,calculated,,,,shape quaternion component e3 from local to global
+visual,var,86,VISUALIZER[12].frame.pos.x,86,Real,local,continuous,calculated,m,,,global x position of shape
+visual,var,87,VISUALIZER[12].frame.pos.y,87,Real,local,continuous,calculated,m,,,global y position of shape
+visual,var,88,VISUALIZER[12].frame.pos.z,88,Real,local,continuous,calculated,m,,,global z position of shape
+visual,var,89,VISUALIZER[12].frame.rot.e0,89,Real,local,continuous,calculated,,,,shape quaternion component e0 from local to global
+visual,var,90,VISUALIZER[12].frame.rot.e1,90,Real,local,continuous,calculated,,,,shape quaternion component e1 from local to global
+visual,var,91,VISUALIZER[12].frame.rot.e2,91,Real,local,continuous,calculated,,,,shape quaternion component e2 from local to global
+visual,var,92,VISUALIZER[12].frame.rot.e3,92,Real,local,continuous,calculated,,,,shape quaternion component e3 from local to global
+visual,var,93,VISUALIZER[0].shape.owner_id,1,Integer,output,constant,exact,,3,,shape owner id
+visual,var,94,VISUALIZER[1].shape.owner_id,2,Integer,output,constant,exact,,3,,shape owner id
+visual,var,95,VISUALIZER[2].shape.owner_id,3,Integer,output,constant,exact,,4,,shape owner id
+visual,var,96,VISUALIZER[3].shape.owner_id,4,Integer,output,constant,exact,,4,,shape owner id
+visual,var,97,VISUALIZER[4].shape.owner_id,5,Integer,output,constant,exact,,5,,shape owner id
+visual,var,98,VISUALIZER[5].shape.owner_id,6,Integer,output,constant,exact,,5,,shape owner id
+visual,var,99,VISUALIZER[6].shape.owner_id,7,Integer,output,constant,exact,,5,,shape owner id
+visual,var,100,VISUALIZER[7].shape.owner_id,8,Integer,output,constant,exact,,5,,shape owner id
+visual,var,101,VISUALIZER[8].shape.owner_id,9,Integer,output,constant,exact,,5,,shape owner id
+visual,var,102,VISUALIZER[9].shape.owner_id,10,Integer,output,constant,exact,,5,,shape owner id
+visual,var,103,VISUALIZER[10].shape.owner_id,11,Integer,output,constant,exact,,5,,shape owner id
+visual,var,104,VISUALIZER[11].shape.owner_id,12,Integer,output,constant,exact,,5,,shape owner id
+visual,var,105,VISUALIZER[12].shape.owner_id,13,Integer,output,constant,exact,,5,,shape owner id
+visual,var,106,VISUALIZER[0].shape.type,1,String,output,constant,exact,,ChVisualShapeBox,,shape type
+visual,var,107,VISUALIZER[0].shape.owner,2,String,output,constant,exact,,crate,,shape owner tag
+visual,var,108,VISUALIZER[1].shape.type,3,String,output,constant,exact,,ChVisualShapeSphere,,shape type
+visual,var,109,VISUALIZER[1].shape.owner,4,String,output,constant,exact,,crate,,shape owner tag
+visual,var,110,VISUALIZER[2].shape.type,5,String,output,constant,exact,,ChVisualShapeCylinder,,shape type
+visual,var,111,VISUALIZER[3].shape.type,6,String,output,constant,exact,,ChVisualShapeUNKNOWN,,shape type
+visual,var,112,VISUALIZER[4].shape.type,7,String,output,constant,exact,,ChVisualShapeCapsule,,shape type
+visual,var,113,VISUALIZER[4].shape.owner,8,String,output,constant,exact,,wheel,,shape owner tag
+visual,var,114,VISUALIZER[5].shape.type,9,String,output,constant,exact,,ChVisualShapeEllipsoid,,shape type
+visual,var,115,VISUALIZER[5].shape.owner,10,String,output,constant,exact,,wheel,,shape owner tag
+visual,var,116,VISUALIZER[6].shape.type,11,String,output,constant,exact,,ChVisualShapeBarrel,,shape type
+visual,var,117,VISUALIZER[6].shape.owner,12,String,output,constant,exact,,wheel,,shape owner tag
+visual,var,118,VISUALIZER[7].shape.type,13,String,output,constant,exact,,ChVisualShapeLine,,shape type
+visual,var,119,VISUALIZER[7].shape.owner,14,String,output,constant,exact,,wheel,,shape owner tag
+visual,var,120,VISUALIZER[8].shape.type,15,String,output,constant,exact,,ChVisualShapePath,,shape type
+visual,var,121,VISUALIZER[8].shape.owner,16,String,output,constant,exact,,wheel,,shape owner tag
+visual,var,122,VISUALIZER[9].shape.type,17,String,output,constant,exact,,ChVisualShapeTriangleMesh,,shape type
+visual,var,123,VISUALIZER[9].shape.owner,18,String,output,constant,exact,,wheel,,shape owner tag
+visual,var,124,VISUALIZER[10].shape.type,19,String,output,constant,exact,,ChVisualShapeSurface,,shape type
+visual,var,125,VISUALIZER[10].shape.owner,20,String,output,constant,exact,,wheel,,shape owner tag
+visual,var,126,VISUALIZER[11].shape.type,21,String,output,constant,exact,,ChVisualShapeModelFile,,shape type
+visual,var,127,VISUALIZER[11].shape.owner,22,String,output,constant,exact,,wheel,,shape owner tag
+visual,var,128,VISUALIZER[12].shape.type,23,String,output,constant,exact,,ChGlyphs,,shape type
+visual,var,129,VISUALIZER[12].shape.owner,24,String,output,constant,exact,,wheel,,shape owner tag
+visual,move,0,10,-2,0.5,0.90044710235267689,-0,-0.43496553411123023,-0
+visual,move,1,0,0,0,0.54030230586813977,-0,-0.8414709848078965,-0
+visual,move,2,0,-1,2,0.31532236239526867,0.9489846193555862,0,0
+visual,value,VISUALIZER[0].frame.pos.x,1.4776682445628029,10.310804984135332
+visual,value,VISUALIZER[0].frame.pos.y,2.1477601033306697,-2
+visual,value,VISUALIZER[0].frame.pos.z,3,0.89166345481374165
+visual,value,VISUALIZER[0].frame.rot.e0,0.98877107793604224,0.90044710235267689
+visual,value,VISUALIZER[0].frame.rot.e1,0,0
+visual,value,VISUALIZER[0].frame.rot.e2,0,-0.43496553411123023
+visual,value,VISUALIZER[0].frame.rot.e3,0.14943813247359922,0
+visual,value,VISUALIZER[1].frame.pos.x,0.92611994833466516,10.783326909627483
+visual,value,VISUALIZER[1].frame.pos.y,2.2388341222814017,-1.75
+visual,value,VISUALIZER[1].frame.pos.z,2,-0.12160996827066439
+visual,value,VISUALIZER[1].frame.rot.e0,0.84295159064368663,0.92841461967651395
+visual,value,VISUALIZER[1].frame.rot.e1,0.31021383409575387,0.33280136271469002
+visual,value,VISUALIZER[1].frame.rot.e2,0.42067721167520278,-0.038017421365844128
+visual,value,VISUALIZER[1].frame.rot.e3,0.12739967246452027,0.1607613841034313
+visual,value,VISUALIZER[2].frame.pos.x,-4.6819730701192617,-0.68197307011926134
+visual,value,VISUALIZER[2].frame.pos.y,0.5,0
+visual,value,VISUALIZER[2].frame.pos.z,-0.31211012741035671,-0.31211012741035671
+visual,value,VISUALIZER[2].frame.rot.e0,0.54030230586813977,0.54030230586813977
+visual,value,VISUALIZER[2].frame.rot.e1,0,0
+visual,value,VISUALIZER[2].frame.rot.e2,-0.8414709848078965,-0.8414709848078965
+visual,value,VISUALIZER[2].frame.rot.e3,0,0
+visual,value,VISUALIZER[3].frame.pos.x,-4,0
+visual,value,VISUALIZER[3].frame.pos.y,0.5,0
+visual,value,VISUALIZER[3].frame.pos.z,0,0
+visual,value,VISUALIZER[3].frame.rot.e0,0.54030230586813977,0.54030230586813977
+visual,value,VISUALIZER[3].frame.rot.e1,0,0
+visual,value,VISUALIZER[3].frame.rot.e2,-0.8414709848078965,-0.8414709848078965
+visual,value,VISUALIZER[3].frame.rot.e3,0,0
+visual,value,VISUALIZER[4].frame.pos.x,0.10000000000000001,0.10000000000000001
+visual,value,VISUALIZER[4].frame.pos.y,-0.80000000000000004,-1.3397703663405736
+visual,value,VISUALIZER[4].frame.pos.z,2.2999999999999998,1.8793513441567111
+visual,value,VISUALIZER[4].frame.rot.e0,0.93937271284737889,0.29620522298468788
+visual,value,VISUALIZER[4].frame.rot.e1,0,0.89145025633449426
+visual,value,VISUALIZER[4].frame.rot.e2,0,-0.32540474528597657
+visual,value,VISUALIZER[4].frame.rot.e3,0.34289780745545134,0.10812334670701089
+visual,value,VISUALIZER[5].frame.pos.x,0.10000000000000001,0.10000000000000001
+visual,value,VISUALIZER[5].frame.pos.y,-0.80000000000000004,-1.3397703663405736
+visual,value,VISUALIZER[5].frame.pos.z,2.2999999999999998,1.8793513441567111
+visual,value,VISUALIZER[5].frame.rot.e0,0.93937271284737889,0.29620522298468788
+visual,value,VISUALIZER[5].frame.rot.e1,0,0.89145025633449426
+visual,value,VISUALIZER[5].frame.rot.e2,0,-0.32540474528597657
+visual,value,VISUALIZER[5].frame.rot.e3,0.34289780745545134,0.10812334670701089
+visual,value,VISUALIZER[6].frame.pos.x,0.10000000000000001,0.10000000000000001
+visual,value,VISUALIZER[6].frame.pos.y,-0.80000000000000004,-1.3397703663405736
+visual,value,VISUALIZER[6].frame.pos.z,2.2999999999999998,1.8793513441567111
+visual,value,VISUALIZER[6].frame.rot.e0,0.93937271284737889,0.29620522298468788
+visual,value,VISUALIZER[6].frame.rot.e1,0,0.89145025633449426
+visual,value,VISUALIZER[6].frame.rot.e2,0,-0.32540474528597657
+visual,value,VISUALIZER[6].frame.rot.e3,0.34289780745545134,0.10812334670701089
+visual,value,VISUALIZER[7].frame.pos.x,0.10000000000000001,0.10000000000000001
+visual,value,VISUALIZER[7].frame.pos.y,-0.80000000000000004,-1.3397703663405736
+visual,value,VISUALIZER[7].frame.pos.z,2.2999999999999998,1.8793513441567111
+visual,value,VISUALIZER[7].frame.rot.e0,0.93937271284737889,0.29620522298468788
+visual,value,VISUALIZER[7].frame.rot.e1,0,0.89145025633449426
+visual,value,VISUALIZER[7].frame.rot.e2,0,-0.32540474528597657
+visual,value,VISUALIZER[7].frame.rot.e3,0.34289780745545134,0.10812334670701089
+visual,value,VISUALIZER[8].frame.pos.x,0.10000000000000001,0.10000000000000001
+visual,value,VISUALIZER[8].frame.pos.y,-0.80000000000000004,-1.3397703663405736
+visual,value,VISUALIZER[8].frame.pos.z,2.2999999999999998,1.8793513441567111
+visual,value,VISUALIZER[8].frame.rot.e0,0.93937271284737889,0.29620522298468788
+visual,value,VISUALIZER[8].frame.rot.e1,0,0.89145025633449426
+visual,value,VISUALIZER[8].frame.rot.e2,0,-0.32540474528597657
+visual,value,VISUALIZER[8].frame.rot.e3,0.34289780745545134,0.10812334670701089
+visual,value,VISUALIZER[9].frame.pos.x,0.10000000000000001,0.10000000000000001
+visual,value,VISUALIZER[9].frame.pos.y,-0.80000000000000004,-1.3397703663405736
+visual,value,VISUALIZER[9].frame.pos.z,2.2999999999999998,1.8793513441567111
+visual,value,VISUALIZER[9].frame.rot.e0,0.93937271284737889,0.29620522298468788
+visual,value,VISUALIZER[9].frame.rot.e1,0,0.89145025633449426
+visual,value,VISUALIZER[9].frame.rot.e2,0,-0.32540474528597657
+visual,value,VISUALIZER[9].frame.rot.e3,0.34289780745545134,0.10812334670701089
+visual,value,VISUALIZER[10].frame.pos.x,0.10000000000000001,0.10000000000000001
+visual,value,VISUALIZER[10].frame.pos.y,-0.80000000000000004,-1.3397703663405736
+visual,value,VISUALIZER[10].frame.pos.z,2.2999999999999998,1.8793513441567111
+visual,value,VISUALIZER[10].frame.rot.e0,0.93937271284737889,0.29620522298468788
+visual,value,VISUALIZER[10].frame.rot.e1,0,0.89145025633449426
+visual,value,VISUALIZER[10].frame.rot.e2,0,-0.32540474528597657
+visual,value,VISUALIZER[10].frame.rot.e3,0.34289780745545134,0.10812334670701089
+visual,value,VISUALIZER[11].frame.pos.x,0.10000000000000001,0.10000000000000001
+visual,value,VISUALIZER[11].frame.pos.y,-0.80000000000000004,-1.3397703663405736
+visual,value,VISUALIZER[11].frame.pos.z,2.2999999999999998,1.8793513441567111
+visual,value,VISUALIZER[11].frame.rot.e0,0.93937271284737889,0.29620522298468788
+visual,value,VISUALIZER[11].frame.rot.e1,0,0.89145025633449426
+visual,value,VISUALIZER[11].frame.rot.e2,0,-0.32540474528597657
+visual,value,VISUALIZER[11].frame.rot.e3,0.34289780745545134,0.10812334670701089
+visual,value,VISUALIZER[12].frame.pos.x,0.10000000000000001,0.10000000000000001
+visual,value,VISUALIZER[12].frame.pos.y,-0.80000000000000004,-1.3397703663405736
+visual,value,VISUALIZER[12].frame.pos.z,2.2999999999999998,1.8793513441567111
+visual,value,VISUALIZER[12].frame.rot.e0,0.93937271284737889,0.29620522298468788
+visual,value,VISUALIZER[12].frame.rot.e1,0,0.89145025633449426
+visual,value,VISUALIZER[12].frame.rot.e2,0,-0.32540474528597657
+visual,value,VISUALIZER[12].frame.rot.e3,0.34289780745545134,0.10812334670701089
+visual-real,reject,Only a variable of type = 'Real' can be 'continuous'.

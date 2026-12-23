@@ -1,0 +1,343 @@
+//! ChBuilderVolumeBox and ChBuilderVolumeBoxTetra, which mesh a box with
+//! field elements, and the face search of ChSurfaceOfModel.
+//!
+//! A box of `layers` cells per axis and `size` widths in m, placed by a
+//! frame, gets nodes on a regular grid and per cell one
+//! ChFieldElementHexahedron8 or the six ChFieldElementTetrahedron4 of a Kuhn
+//! decomposition, with the boundary faces of each side in six lists.
+//! [VolumeBox::add_to] adds the nodes and then the elements to a model, in
+//! the order of AddToModel (both lists ordered x, then y, then z
+//! fastest), so the elements of the box keep their order in the model.
+//!
+//! [faces_from_node_set] and [faces_from_boundary] are
+//! AddFacesFromNodeSet and AddFacesFromBoundary over the elements of a
+//! model. Faces are pairs of an element index and the face index of
+//! ChFieldHexahedron8Face (0 to 5) or ChFieldTetrahedron4Face (0 to 3), the
+//! same pairs as [super::thermal_model::ElementLoad::Face].
+
+use super::heat::{hexa_face_nodes, tetra_face_nodes};
+use super::model::{DeformationModel, Error, MAX_ELEMENTS, MAX_NODES};
+use super::thermal_model::{ThermalModel, ThermoDeformationModel};
+use crate::math::{Frame, Vec3};
+
+/// A face of an element of a model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Face {
+    pub element: usize,
+    pub face: usize,
+}
+
+/// The cells of a [VolumeBox].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cells {
+    /// ChBuilderVolumeBox: one hexahedron per cell.
+    Hexahedra,
+    /// ChBuilderVolumeBoxTetra: six tetrahedra per cell, all sharing the
+    /// diagonal from the low to the high corner.
+    Tetrahedra,
+}
+
+/// The sides of the box in the order of the face lists: x low, x high,
+/// y low, y high, z low, z high.
+pub const SIDES: usize = 6;
+
+/// A meshed box, before it is added to a model.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VolumeBox {
+    /// Node positions in m, x index slowest and z index fastest.
+    pub nodes: Vec<Vec3>,
+    /// Element node indices, 8 for a hexahedron and 4 for a tetrahedron.
+    pub elements: Vec<Vec<usize>>,
+    /// Boundary faces of each side (see [SIDES]), with element indices into
+    /// `elements`, in the order of the construction loop (z slowest, x
+    /// fastest).
+    pub faces: [Vec<Face>; SIDES],
+}
+
+// The Kuhn decomposition of ChBuilderVolumeBoxTetra over the cube corners
+// A..H = (0,0,0), (1,0,0), (0,1,0), (1,1,0), (0,0,1), (1,0,1), (0,1,1),
+// (1,1,1), and per side the (tetrahedron, face) pairs on it.
+const KUHN: [[usize; 4]; 6] = [
+    [0, 3, 1, 7],
+    [0, 1, 5, 7],
+    [0, 2, 3, 7],
+    [0, 6, 2, 7],
+    [0, 5, 4, 7],
+    [0, 4, 6, 7],
+];
+const KUHN_FACES: [[(usize, usize); 2]; SIDES] = [
+    [(3, 3), (5, 3)],
+    [(0, 0), (1, 0)],
+    [(1, 3), (4, 3)],
+    [(2, 0), (3, 0)],
+    [(0, 3), (2, 3)],
+    [(4, 0), (5, 0)],
+];
+
+impl VolumeBox {
+    /// BuildVolume: `layers` ≥ 1 cells and `size` > 0 m per axis, the
+    /// box placed by `frame`. The node and element counts are checked
+    /// against [MAX_NODES] and [MAX_ELEMENTS] before anything is built.
+    pub fn new(
+        cells: Cells,
+        frame: Frame,
+        layers: [usize; 3],
+        size: [f64; 3],
+    ) -> Result<Self, Error> {
+        let per_cell: usize = match cells {
+            Cells::Hexahedra => 1,
+            Cells::Tetrahedra => 6,
+        };
+        let nodes = layers
+            .iter()
+            .try_fold(1usize, |a, &n| a.checked_mul(n.checked_add(1)?));
+        let elements = layers.iter().try_fold(per_cell, |a, &n| a.checked_mul(n));
+        let ok = layers.iter().all(|&n| n >= 1)
+            && size.iter().all(|w| w.is_finite() && *w > 0.)
+            && frame.position.is_finite()
+            && [
+                frame.rotation.w,
+                frame.rotation.x,
+                frame.rotation.y,
+                frame.rotation.z,
+            ]
+            .iter()
+            .all(|q| q.is_finite())
+            && nodes.is_some_and(|n| n <= MAX_NODES)
+            && elements.is_some_and(|e| e <= MAX_ELEMENTS);
+        if !ok {
+            return Err(Error::InvalidInput);
+        }
+        let [nx, ny, nz] = layers;
+        let node = |i: usize, j: usize, k: usize| (i * (ny + 1) + j) * (nz + 1) + k;
+        let cell = |i: usize, j: usize, k: usize| (i * ny + j) * nz + k;
+        let mut out = Self {
+            nodes: vec![Vec3::ZERO; nodes.unwrap_or(0)],
+            elements: vec![Vec::new(); elements.unwrap_or(0)],
+            faces: Default::default(),
+        };
+        for k in 0..=nz {
+            for j in 0..=ny {
+                for i in 0..=nx {
+                    let local = Vec3::new(
+                        size[0] / nx as f64 * i as f64,
+                        size[1] / ny as f64 * j as f64,
+                        size[2] / nz as f64 * k as f64,
+                    );
+                    out.nodes[node(i, j, k)] = frame.transform_point(local);
+                    if i == 0 || j == 0 || k == 0 {
+                        continue;
+                    }
+                    // Corners A..H of the cell behind (i, j, k).
+                    let corner =
+                        |c: usize| node(i - 1 + (c & 1), j - 1 + (c >> 1 & 1), k - 1 + (c >> 2));
+                    let c = cell(i - 1, j - 1, k - 1);
+                    let sides = [i == 1, i == nx, j == 1, j == ny, k == 1, k == nz];
+                    match cells {
+                        Cells::Hexahedra => {
+                            out.elements[c] = [0, 1, 3, 2, 4, 5, 7, 6].map(corner).to_vec();
+                            for (side, on) in sides.iter().enumerate() {
+                                if *on {
+                                    out.faces[side].push(Face {
+                                        element: c,
+                                        face: side,
+                                    });
+                                }
+                            }
+                        }
+                        Cells::Tetrahedra => {
+                            for (t, nodes) in KUHN.iter().enumerate() {
+                                out.elements[6 * c + t] = nodes.map(corner).to_vec();
+                            }
+                            for (side, on) in sides.iter().enumerate() {
+                                if *on {
+                                    for (t, face) in KUHN_FACES[side] {
+                                        out.faces[side].push(Face {
+                                            element: 6 * c + t,
+                                            face,
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// AddToModel: the nodes, then the elements, after those already in
+    /// the model. Returns the index of the first node and of the first
+    /// element; add the latter to the element of each face. On error the
+    /// model is unchanged.
+    pub fn add_to<M: VolumeModel>(&self, model: &mut M) -> Result<(usize, usize), Error> {
+        let (first_node, first_element) = (model.node_count(), model.element_count());
+        if first_node + self.nodes.len() > MAX_NODES
+            || first_element + self.elements.len() > MAX_ELEMENTS
+        {
+            return Err(Error::InvalidInput);
+        }
+        let mut next = model.clone();
+        for &p in &self.nodes {
+            next.add_volume_node(p)?;
+        }
+        for e in &self.elements {
+            let ids: Vec<usize> = e.iter().map(|n| n + first_node).collect();
+            match ids.len() {
+                8 => next.add_volume_hexahedron(std::array::from_fn(|i| ids[i]))?,
+                _ => next.add_volume_tetrahedron(std::array::from_fn(|i| ids[i]))?,
+            };
+        }
+        *model = next;
+        Ok((first_node, first_element))
+    }
+}
+
+/// A model that a [VolumeBox] can fill and whose faces the surface search
+/// scans. Thermal models give new nodes the temperature 0 K, the state of a
+/// new ChFieldTemperature node.
+pub trait VolumeModel: Clone {
+    fn node_count(&self) -> usize;
+    fn element_count(&self) -> usize;
+    /// Node indices of an element.
+    fn element_nodes(&self, element: usize) -> Option<&[usize]>;
+    fn add_volume_node(&mut self, position: Vec3) -> Result<usize, Error>;
+    fn add_volume_hexahedron(&mut self, nodes: [usize; 8]) -> Result<usize, Error>;
+    fn add_volume_tetrahedron(&mut self, nodes: [usize; 4]) -> Result<usize, Error>;
+}
+
+impl VolumeModel for DeformationModel {
+    fn node_count(&self) -> usize {
+        DeformationModel::node_count(self)
+    }
+    fn element_count(&self) -> usize {
+        DeformationModel::element_count(self)
+    }
+    fn element_nodes(&self, element: usize) -> Option<&[usize]> {
+        DeformationModel::element_nodes(self, element)
+    }
+    fn add_volume_node(&mut self, position: Vec3) -> Result<usize, Error> {
+        self.add_node(position)
+    }
+    fn add_volume_hexahedron(&mut self, nodes: [usize; 8]) -> Result<usize, Error> {
+        self.add_hexahedron(nodes)
+    }
+    fn add_volume_tetrahedron(&mut self, nodes: [usize; 4]) -> Result<usize, Error> {
+        self.add_tetrahedron(nodes)
+    }
+}
+
+impl VolumeModel for ThermalModel {
+    fn node_count(&self) -> usize {
+        ThermalModel::node_count(self)
+    }
+    fn element_count(&self) -> usize {
+        ThermalModel::element_count(self)
+    }
+    fn element_nodes(&self, element: usize) -> Option<&[usize]> {
+        ThermalModel::element_nodes(self, element)
+    }
+    fn add_volume_node(&mut self, position: Vec3) -> Result<usize, Error> {
+        self.add_node(position, 0.)
+    }
+    fn add_volume_hexahedron(&mut self, nodes: [usize; 8]) -> Result<usize, Error> {
+        self.add_hexahedron(nodes)
+    }
+    fn add_volume_tetrahedron(&mut self, nodes: [usize; 4]) -> Result<usize, Error> {
+        self.add_tetrahedron(nodes)
+    }
+}
+
+impl VolumeModel for ThermoDeformationModel {
+    fn node_count(&self) -> usize {
+        self.mechanics().node_count()
+    }
+    fn element_count(&self) -> usize {
+        self.mechanics().element_count()
+    }
+    fn element_nodes(&self, element: usize) -> Option<&[usize]> {
+        self.mechanics().element_nodes(element)
+    }
+    fn add_volume_node(&mut self, position: Vec3) -> Result<usize, Error> {
+        self.add_node(position, 0.)
+    }
+    fn add_volume_hexahedron(&mut self, nodes: [usize; 8]) -> Result<usize, Error> {
+        self.add_hexahedron(nodes)
+    }
+    fn add_volume_tetrahedron(&mut self, nodes: [usize; 4]) -> Result<usize, Error> {
+        self.add_tetrahedron(nodes)
+    }
+}
+
+/// Node indices of a face of an element of the model, in the GetNode
+/// order of ChFieldHexahedron8Face or ChFieldTetrahedron4Face.
+pub fn face_nodes<M: VolumeModel>(model: &M, f: Face) -> Option<Vec<usize>> {
+    let nodes = model.element_nodes(f.element)?;
+    let local: &[usize] = match nodes.len() {
+        8 => &hexa_face_nodes(f.face)?,
+        _ => &tetra_face_nodes(f.face)?,
+    };
+    Some(local.iter().map(|&i| nodes[i]).collect())
+}
+
+fn all_faces<M: VolumeModel>(model: &M) -> impl Iterator<Item = (Face, Vec<usize>)> + '_ {
+    (0..model.element_count()).flat_map(move |element| {
+        let count = match model.element_nodes(element).map(<[usize]>::len) {
+            Some(8) => 6,
+            Some(_) => 4,
+            None => 0,
+        };
+        (0..count).filter_map(move |face| {
+            let f = Face { element, face };
+            face_nodes(model, f).map(|n| (f, n))
+        })
+    })
+}
+
+/// AddFacesFromNodeSet: every face of every element whose nodes are all in
+/// `nodes`, in element and face order (the class visits its element map in
+/// no fixed order).
+pub fn faces_from_node_set<M: VolumeModel>(model: &M, nodes: &[usize]) -> Vec<Face> {
+    let mut selected = vec![false; model.node_count()];
+    for &n in nodes {
+        if let Some(s) = selected.get_mut(n) {
+            *s = true;
+        }
+    }
+    all_faces(model)
+        .filter(|(_, n)| n.iter().all(|&i| selected[i]))
+        .map(|(f, _)| f)
+        .collect()
+}
+
+/// AddFacesFromBoundary: the faces whose node set belongs to no other face,
+/// in element and face order. The class keys each face by its first node
+/// repeated (GetNode(0) for every slot, ChSurfaceOfModel.cpp:84), so it
+/// keeps only faces whose first node and node count no other face shares;
+/// `compiled_quirks` repeats that selection.
+pub fn faces_from_boundary<M: VolumeModel>(model: &M, compiled_quirks: bool) -> Vec<Face> {
+    let faces: Vec<(Face, Vec<usize>)> = all_faces(model)
+        .map(|(f, mut n)| {
+            if compiled_quirks {
+                n = vec![n[0]; n.len()];
+            }
+            n.sort_unstable();
+            (f, n)
+        })
+        .collect();
+    let mut keys: Vec<&Vec<usize>> = faces.iter().map(|(_, n)| n).collect();
+    keys.sort_unstable();
+    faces
+        .iter()
+        .filter(|(_, n)| {
+            let lo = keys.partition_point(|k| *k < n);
+            let hi = keys.partition_point(|k| *k <= n);
+            hi - lo == 1
+        })
+        .map(|(f, _)| *f)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests;

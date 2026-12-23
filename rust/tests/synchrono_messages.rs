@@ -84,6 +84,7 @@ fn tokens(e: &Envelope) -> Vec<String> {
         Payload::Environment(_) => "environment",
         Payload::Simulation { .. } => "simulation",
         Payload::EnvironmentDescription => "environment_description",
+        Payload::Approach(_) => "approach",
     };
     t.push(kind.to_owned());
     key(&mut t, e.source);
@@ -160,6 +161,8 @@ fn tokens(e: &Envelope) -> Vec<String> {
         }
         Payload::Spat(s) => spat(&mut t, s),
         Payload::Map(m) => map(&mut t, m),
+        // synchrono_approach.rs compares the top-level approach.
+        Payload::Approach(_) => unreachable!("the factory refuses a top-level approach"),
         Payload::Environment(s) => {
             key(&mut t, s.map.source);
             key(&mut t, s.map.destination);
@@ -196,7 +199,8 @@ fn cpp_buffers_decode_to_the_cpp_values() {
             .map(|l| l.split(',').collect::<Vec<_>>())
             .filter(|r| r[0] == name)
             .collect();
-        let decoded = decode_buffer(bytes);
+        // The rows record SynMessageFactory, which throws for a top-level approach.
+        let decoded = decode_buffer_with(bytes, true);
         match rows[0][2] {
             "error" => assert_eq!(decoded, Err(MessageError::Unsupported), "{name}"),
             "empty" => assert_eq!(decoded.unwrap().len(), 0, "{name}"),
@@ -223,9 +227,6 @@ fn cpp_buffers_decode_to_the_cpp_values() {
 fn rust_writes_the_bytes_of_the_cpp_builder() {
     let mut exact = 0;
     for (name, bytes) in cases() {
-        if name == "approach_toplevel" {
-            continue;
-        }
         let list = decode_buffer(&bytes).unwrap();
         let again = encode_buffer(&list).unwrap();
         if name.starts_with("deadbytes") {
@@ -237,7 +238,7 @@ fn rust_writes_the_bytes_of_the_cpp_builder() {
             exact += 1;
         }
     }
-    assert_eq!(exact, 23);
+    assert_eq!(exact, 24);
 }
 
 #[test]

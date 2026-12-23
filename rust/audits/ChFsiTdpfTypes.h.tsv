@@ -5,8 +5,8 @@ ChTdpfSeaStatePartition	64	rust/src/mbs_yaml/tdpf.rs Partition	createTdpfHydro({
 ChTdpfSeaState	71	rust/src/mbs_yaml/tdpf.rs SeaState	createTdpfHydro({ seaState })	rust/tests/tdpf_hydro.rs + rust/tests/tdpf_hydro.mjs — Scenes 0 to 6; scene 0 from data/yaml/fsi/sphere_regular_waves.
 eta_file_path	92	rust/src/tdpf/waves.rs parse_eta sample_eta	createTdpfHydro({ seaState.etaRecord })	rust/tests/tdpf_hydro.rs + rust/tests/tdpf_hydro.mjs — Scene 6 (DFT of a 400-sample record).
 seed	100	rust/src/tdpf/waves.rs sample	createTdpfHydro({ seaState.seed })	rust/tests/tdpf_hydro.rs + rust/tests/tdpf_hydro.mjs — MT19937 phases as libstdc++ draws them (rust/src/distribution.rs).
-ChTdpfRadiationMethod	108	rust/src/mbs_yaml/tdpf.rs RadiationMethod	missing: STATE_SPACE refused	rust/tests/tdpf_hydro.rs + rust/tests/tdpf_hydro.mjs — invalid_models_are_refused.
+ChTdpfRadiationMethod	108	rust/src/mbs_yaml/tdpf.rs RadiationMethod	createTdpfHydro({ radiation: { method: "rirf" | "state_space" } })	rust/tests/tdpf_state_space.rs + rust/tests/tdpf_state_space.mjs — Both methods.
 ChTdpfRadiationKernelProcessing	115	rust/src/mbs_yaml/tdpf.rs Radiation; rust/src/tdpf/hydro.rs HydroOptions::radiation	createTdpfHydro({ radiation })	rust/tests/tdpf_hydro.rs + rust/tests/tdpf_hydro.mjs — export_csv is not written.
-ChTdpfStateSpaceOptions	129	rust/src/mbs_yaml/tdpf.rs Radiation	missing	missing: state-space radiation is not ported
+ChTdpfStateSpaceOptions	129	rust/src/mbs_yaml/tdpf.rs Radiation	createTdpfHydro({ radiation: { maxOrder, r2Threshold, maxHankelSize, r2NumSamples } })	rust/tests/tdpf_state_space.rs + rust/tests/tdpf_state_space.mjs — Defaults 10, 0.95, 200, 50; order above 32 and nonpositive sizes refused.
 ChTdpfExcitationMethod	141	rust/src/mbs_yaml/tdpf.rs ExcitationMethod	createTdpfHydro({ excitationMethod })	rust/tests/tdpf_hydro.rs + rust/tests/tdpf_hydro.mjs — AUTO, IRF and FD.
 ChTdpfExcitationInterpolation	148	rust/src/mbs_yaml/tdpf.rs ExcitationInterpolation	createTdpfHydro({ interpolation })	rust/tests/tdpf_hydro.rs + rust/tests/tdpf_hydro.mjs — Cartesian and polar.

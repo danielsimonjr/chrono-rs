@@ -86,7 +86,7 @@ fn givens(a: C64, b: C64) -> (f64, C64) {
     if aa == 0. {
         return (0., b.conj() / ab);
     }
-    let norm = aa.hypot(ab);
+    let norm = crate::math::hypot(aa, ab);
     (aa / norm, (a / aa) * b.conj() / norm)
 }
 
@@ -245,7 +245,7 @@ pub fn move_eigenvalue_up(u: &mut CMat, t: &mut CMat, i: usize, j: usize) {
         let (a, b, c) = (t.get(k, k), t.get(k + 1, k + 1), t.get(k, k + 1));
         // Unitary G whose first column is the eigenvector of [[a, c], [0, b]] for b.
         let (x1, x2) = (c, b - a);
-        let len = x1.abs().hypot(x2.abs());
+        let len = crate::math::hypot(x1.abs(), x2.abs());
         if len == 0. {
             continue;
         }
@@ -370,7 +370,7 @@ pub fn jacobi_svd(a: &[Vec<f64>]) -> (Vec<f64>, Vec<Vec<f64>>) {
     let mut order: Vec<usize> = (0..q).collect();
     let sigma: Vec<f64> = w
         .iter()
-        .map(|c| c.iter().fold(0., |s: f64, x| s.hypot(*x)))
+        .map(|c| c.iter().fold(0., |s: f64, x| crate::math::hypot(s, *x)))
         .collect();
     order.sort_by(|&i, &j| sigma[j].total_cmp(&sigma[i]));
     (

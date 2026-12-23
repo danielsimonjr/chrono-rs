@@ -1156,6 +1156,12 @@ impl<'a> File<'a> {
         self.read(&self.dataset(path)?)?.to_f64()
     }
 
+    /// The number of global heap collections indexed so far and their total size in bytes. Each collection is
+    /// indexed once per [File], whatever the number of references to it.
+    pub fn indexed_heaps(&self) -> (usize, usize) {
+        (self.heaps.borrow().len(), self.indexed.get())
+    }
+
     /// Strings of a fixed- or variable-length string value, with padding removed.
     pub fn strings(&self, value: &Value) -> Result<Vec<String>> {
         let strip = |b: &[u8], p: StringPadding| -> String {

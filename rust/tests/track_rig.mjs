@@ -67,4 +67,14 @@ for (const text of ["x y\n", "0 0\n0 1\n", "1 0\n0 1\n", "0 0\n"]) {
     assert.throws(() => world.trackRigRoad(text, 1, 0, [0], [0]), JSON.stringify(text));
 }
 assert.throws(() => world.trackRigRoad("0 0\n1 1\n", 1, 0, [], [0]));
+// One call writes at most 2^20 numbers: one post gives rows of 6 numbers, so 174,762 times are run and one more is
+// refused, for the data and the road driver alike.
+{
+    const most = Math.floor(2 ** 20 / 6);
+    const times = Array.from({ length: most + 1 }, (_, i) => i * 1e-4);
+    assert.equal(world.trackRigData("0 0 0\n1 1 1\n", 1, 0, times.slice(0, most)).length, most);
+    assert.throws(() => world.trackRigData("0 0 0\n1 1 1\n", 1, 0, times), RangeError);
+    assert.equal(world.trackRigRoad("0 0\n1 1\n", 1, 0, [0], times.slice(0, most)).length, most);
+    assert.throws(() => world.trackRigRoad("0 0\n1 1\n", 1, 0, [0], times), RangeError);
+}
 console.log("track rig: rejections ok");

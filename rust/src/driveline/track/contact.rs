@@ -499,8 +499,8 @@ impl TrackContactManager {
     }
 }
 
-/// `VehiclePartTag`: the part tag that `VehicleObjTag` stores in the upper bits of
-/// a body tag.
+/// `VehiclePartTag`: the part tag that `VehicleObjTag::Generate` stores in the lower 16 bits
+/// of a body tag, below the vehicle tag (ChSubsysDefs.cpp:27-37).
 pub mod part_tag {
     pub const CHASSIS: u16 = 0xDD00;
     pub const CHASSIS_REAR: u16 = 0xDD01;

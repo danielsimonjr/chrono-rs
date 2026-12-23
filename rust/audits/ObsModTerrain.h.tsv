@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 enum class VisualisationType	49	missing: no visual assets or mesh output	missing: no visual assets	missing: The compiled GenerateMesh also omits the height offset (ObsModTerrain.cpp:221).
 ObsModTerrain(ChSystem* system, double height, float friction, double aa, double obslength, double obsheight)	50	rust/src/terrain/obstacle.rs Terrain::add_obstacle with the origin at (0, 0, height) and the float friction	addWheelObstacle	rust/tests/tire_obstacle.rs + rust/tests/tire_obstacle.mjs — Three mound and trench scenes through the real class, including the lengthened mound and the zero-length trench.
-~ObsModTerrain()	58	rust/src/terrain/obstacle.rs Terrain is dropped	missing: the instance lives as long as the module instance	missing — Rust drop; nothing to compare.
+~ObsModTerrain()	58	rust/src/terrain/obstacle.rs Terrain is dropped	missing — n/a: destructor	missing — n/a: destructor
 virtual ChVector3d GetPoint(const ChVector3d& loc) const override	61	rust/src/terrain/obstacle.rs Terrain::sample().point	wheelTerrain(x, y)	rust/tests/tire_obstacle.rs + rust/tests/tire_obstacle.mjs — Road height column of every replayed step.
 virtual double GetHeight(const ChVector3d& loc) const override	64	rust/src/terrain/obstacle.rs Terrain::sample().height	wheelTerrain(x, y).height	rust/tests/tire_obstacle.rs + rust/tests/tire_obstacle.mjs — Road height of every replayed step, including both ramps and the summit.
 virtual ChVector3d GetNormal(const ChVector3d& loc) const override	67	rust/src/terrain/obstacle.rs Terrain::sample().normal with the 5 cm chords	wheelTerrain(x, y).normal	rust/tests/tire_obstacle.rs + rust/tests/tire_obstacle.mjs — Normal columns of every replayed step.

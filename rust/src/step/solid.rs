@@ -524,7 +524,10 @@ fn revolution(
     let (x, y) = (a.radius, b.radius);
     // Meridian integrals of ρ², z ρ², z² ρ² and ρ⁴ with respect to z.
     let (integral, first, axial, radial) = if torus {
-        if k >= r || ((x - r).hypot(z0) - k).abs() > EPS || ((y - r).hypot(z1) - k).abs() > EPS {
+        if k >= r
+            || (crate::math::hypot(x - r, z0) - k).abs() > EPS
+            || (crate::math::hypot(y - r, z1) - k).abs() > EPS
+        {
             return None;
         }
         let t0 = z0.atan2(x - r);
