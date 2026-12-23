@@ -277,9 +277,15 @@ int main(int argc, char** argv) {
     return out ? 0 : 1;
 }
 CPP
+# A system directory such as /usr/include (distribution Thrust) must not be
+# passed with -isystem: it breaks the #include_next of the C++ headers.
+system=()
+for dir in "$eigen" "$thrust"; do
+    case "$dir" in "" | /usr/include | /usr/include/) ;; *) system+=(-isystem "$dir") ;; esac
+done
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -fopenmp -DEIGEN_DONT_PARALLELIZE \
     -DTHRUST_HOST_SYSTEM=THRUST_HOST_SYSTEM_OMP -DTHRUST_DEVICE_SYSTEM=THRUST_DEVICE_SYSTEM_OMP \
-    -I"$module/include" -I"$root/src" -I"$build" -isystem "$eigen" -isystem "$thrust" \
+    -I"$module/include" -I"$root/src" -I"$build" "${system[@]}" \
     "$tmp/reference.cpp" -L"$module" -L"$build/lib" -Wl,-rpath,"$module:$build/lib" \
     -lChrono_multicore -lChrono_core -o "$tmp/reference"
 OMP_DYNAMIC=FALSE OMP_NUM_THREADS=1 "$tmp/reference" "$out/multicore-solvers.csv" >/dev/null
