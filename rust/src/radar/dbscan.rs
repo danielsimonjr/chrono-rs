@@ -525,6 +525,23 @@ mod tests {
     }
 
     #[test]
+    fn queries_that_pass_the_visit_limit_take_the_grid() {
+        // Insertion stays below the limit; only the range queries pass it,
+        // so the check inside `range` decides, and the grid lists members
+        // in input order where the tree does not.
+        let mut line: Vec<[f32; 3]> = (0..9)
+            .map(|i| [0.5 * (i % 5) as f32, (i / 5) as f32, 0.])
+            .collect();
+        line.push([0.5, 0., 0.]);
+        let limit = Tree::new(&line, u64::MAX).ok().unwrap().visits + 1;
+        assert!(Tree::new(&line, limit).is_ok());
+        let tree = run_limited(&line, 0.5, 1, false, u64::MAX).unwrap();
+        let cut = run_limited(&line, 0.5, 1, false, limit).unwrap();
+        assert_eq!(cut, grid(&line, 0.5, 1).unwrap());
+        assert_ne!(cut, tree);
+    }
+
+    #[test]
     fn a_far_point_changes_the_compiled_clusters() {
         // The compiled DBSCAN of Dbscan.cpp and Kdtree.cpp, built from the
         // C++ sources, gives these clusters: P = (0, 0, 0) and Q = (-1, 0, 0)
