@@ -106,6 +106,29 @@ for (const solver of ["krylov", "lanczos"]) {
     const largest = modal.genericModes(arrow, { numModes: 100, shift: [0.5, 0], solver });
     assert.equal(largest.eigenvalues.length, 100);
 }
+// Kinds 2 to 4 (undampedModes, lanczosModes, dampedModes) solve the augmented problem: its size (size +
+// constraints, or 2 size + constraints when damped) is at most 400 and all requests together ask for
+// at most 100 modes (an arrow stiffness of size 1000 took 55 s undamped, minutes damped). The largest
+// accepted problems, with an arrow stiffness that fills the factors, take seconds.
+const arrowSystem = (n, m = 0) => {
+    const system = { size: n, constraints: m, mass: Array.from({ length: n }, (_, i) => [i, i, 1]),
+        stiffness: Array.from({ length: n }, (_, i) => [i, i, i + 1]),
+        damping: Array.from({ length: n }, (_, i) => [i, i, 0.01]),
+        jacobian: Array.from({ length: m }, (_, i) => [i, 2 * i + 1, 1]) };
+    for (let i = 1; i < n; ++i) system.stiffness.push([0, i, 0.01], [i, 0, 0.01]);
+    return system;
+};
+for (const [kind, n, m] of [["undampedModes", 390, 10], ["lanczosModes", 390, 10], ["dampedModes", 195, 10]]) {
+    const start = Date.now();
+    const modes = modal[kind](arrowSystem(n, m), { requests: [[60, 0.5], [40, 3]] });
+    const seconds = (Date.now() - start) / 1000;
+    assert.ok(modes.eigenvalues.length >= 1, kind);
+    console.log(`largest ${kind}: ${seconds.toFixed(1)} s`);
+    assert.throws(() => modal[kind](arrowSystem(n + 1, m), { requests: [[1, 0.5]] }), RangeError);
+    assert.throws(() => modal[kind](arrowSystem(n, m), { requests: [[60, 0.5], [41, 3]] }), RangeError);
+    assert.throws(() => modal[kind](arrowSystem(4), { requests: [[100000, 0.5]] }), RangeError);
+    assert.throws(() => modal[kind](arrowSystem(4), { requests: [[1, 0.5]], maxIterations: 1e6 + 1 }), RangeError);
+}
 assert.ok(memoryBytes() < 96 * 2 ** 20, `${memoryBytes()} bytes`);
 console.log(`largest generic problem: ${(memoryBytes() / 2 ** 20).toFixed(1)} MiB`);
 const both = modal.genericModes(one, { numModes: 2, shift: [2.9, 0], sort: false });

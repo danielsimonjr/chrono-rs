@@ -230,7 +230,9 @@ impl Datatype {
                     ieee.5 as u8,
                     ieee.6,
                 );
-                if layout != expected || (flags >> 4) & 3 != 2 {
+                // Bits 8 to 15 hold the sign bit location: the top bit in IEEE 754.
+                let sign = (flags >> 8) & 0xff;
+                if layout != expected || (flags >> 4) & 3 != 2 || sign != u32::from(ieee.1) - 1 {
                     return Err(Error::Unsupported("non-IEEE floating-point layout"));
                 }
                 Ok(Self::Float {
@@ -382,7 +384,8 @@ impl Value {
         Ok(out)
     }
 
-    /// Integer elements; floating-point elements are refused.
+    /// Integer elements; floating-point elements are refused, and so is an unsigned
+    /// 64-bit value above `i64::MAX`.
     pub fn to_i64(&self) -> Result<Vec<i64>> {
         let Datatype::Integer {
             size,
@@ -392,11 +395,13 @@ impl Value {
         else {
             return Err(Error::Type("expected an integer datatype"));
         };
-        Ok(self
-            .bytes
+        self.bytes
             .chunks_exact(size)
-            .map(|e| integer(e, signed, big_endian) as i64)
-            .collect())
+            .map(|e| {
+                i64::try_from(integer(e, signed, big_endian))
+                    .map_err(|_| Error::Limit("integer above i64::MAX"))
+            })
+            .collect()
     }
 
     /// One member of a compound value, as a value of the member's type.
@@ -1295,8 +1300,15 @@ impl<'a> File<'a> {
             .map(|(&s, &d)| s.div_ceil(d))
             .collect();
         // Each chunk is decoded once, and edge chunks may extend past the data set, so
-        // the decoded bytes are limited to twice the data limit.
-        let mut origins = HashSet::new();
+        // the decoded bytes are limited to twice the data limit. One bit per chunk of the
+        // grid marks the chunks seen: the grid has at most as many chunks as the data set
+        // has elements, so the marks take at most MAX_DATA / 8 bytes.
+        let chunks = element_count(&grid)?;
+        let mut placed = Vec::new();
+        placed
+            .try_reserve_exact(chunks.div_ceil(64))
+            .map_err(|_| Error::Limit("allocation"))?;
+        placed.resize(chunks.div_ceil(64), 0u64);
         let mut decoded = 0usize;
         let mut place =
             |out: &mut Vec<u8>, origin: &[u64], stored: &[u8], mask: u32| -> Result<()> {
@@ -1305,9 +1317,16 @@ impl<'a> File<'a> {
                 {
                     return Err(Error::Format("chunk offset"));
                 }
-                if !origins.insert(origin.to_vec()) {
+                let k = origin
+                    .iter()
+                    .zip(dims)
+                    .zip(&grid)
+                    .fold(0usize, |k, ((o, d), g)| k * *g as usize + (o / d) as usize);
+                let (word, bit) = (k / 64, 1u64 << (k % 64));
+                if placed[word] & bit != 0 {
                     return Err(Error::Format("chunk stored twice"));
                 }
+                placed[word] |= bit;
                 decoded = decoded
                     .checked_add(chunk_bytes)
                     .filter(|&d| d <= 2 * MAX_DATA)
@@ -1351,7 +1370,9 @@ impl<'a> File<'a> {
                     return Err(Error::Format("implicit chunk index with filters"));
                 }
                 if address != undefined(self.offset_size) {
-                    for (k, origin) in grid_origins(&grid, dims)?.into_iter().enumerate() {
+                    let mut origin = vec![0; dims.len()];
+                    for k in 0..chunk_count(&grid)? {
+                        chunk_origin(k, &grid, dims, &mut origin);
                         let at = (k as u64)
                             .checked_mul(chunk_bytes as u64)
                             .and_then(|o| o.checked_add(address));
@@ -1366,15 +1387,17 @@ impl<'a> File<'a> {
             }
             ChunkIndex::FixedArray(header) => {
                 let entries = self.fixed_array(header, !dataset.filters.is_empty())?;
-                let origins = grid_origins(&grid, dims)?;
-                if entries.len() < origins.len() {
+                let count = chunk_count(&grid)?;
+                if entries.len() < count {
                     return Err(Error::Format("fixed array shorter than the chunk grid"));
                 }
-                for (origin, (addr, n, mask)) in origins.iter().zip(entries) {
+                let mut origin = vec![0; dims.len()];
+                for (k, (addr, n, mask)) in entries.into_iter().take(count).enumerate() {
                     if addr != undefined(self.offset_size) {
+                        chunk_origin(k, &grid, dims, &mut origin);
                         place(
                             &mut out,
-                            origin,
+                            &origin,
                             self.slice(addr, n.unwrap_or(chunk_bytes as u64))?,
                             mask,
                         )?;
@@ -1643,25 +1666,22 @@ fn pipeline(c: &mut Cursor) -> Result<Vec<Filter>> {
     Ok(filters)
 }
 
-/// Row-major origins of all chunks of a chunk grid.
-fn grid_origins(grid: &[u64], dims: &[u64]) -> Result<Vec<Vec<u64>>> {
+/// Number of chunks of a chunk grid, at most the limit of the chunk loops.
+fn chunk_count(grid: &[u64]) -> Result<usize> {
     let n = element_count(grid)?;
     if n > MAX_MESSAGES * 64 {
         return Err(Error::Limit("chunk count"));
     }
-    let mut out = Vec::with_capacity(n);
-    let mut index = vec![0u64; grid.len()];
-    for _ in 0..n {
-        out.push(index.iter().zip(dims).map(|(i, d)| i * d).collect());
-        for k in (0..grid.len()).rev() {
-            index[k] += 1;
-            if index[k] < grid[k] {
-                break;
-            }
-            index[k] = 0;
-        }
+    Ok(n)
+}
+
+/// Origin of chunk `k` of a row-major chunk grid with chunks of `dims` elements.
+fn chunk_origin(mut k: usize, grid: &[u64], dims: &[u64], origin: &mut [u64]) {
+    for ((o, &g), &d) in origin.iter_mut().zip(grid).zip(dims).rev() {
+        let g = g as usize;
+        *o = (k % g) as u64 * d;
+        k /= g;
     }
-    Ok(out)
 }
 
 fn unshuffle(data: &[u8], width: usize) -> Vec<u8> {
