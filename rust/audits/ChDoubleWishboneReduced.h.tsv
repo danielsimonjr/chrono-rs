@@ -2,6 +2,7 @@ name	line	rust	js	evidence
 AddVisualizationAssets(VisualizationType vis)	87	missing (visualization is out of scope)	missing	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — No Rust counterpart; rendering needs a visual system.
 RemoveVisualizationAssets()	90	missing (visualization is out of scope)	missing	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — No Rust counterpart; rendering needs a visual system.
 GetTrack()	93	rust/src/axle/reduced.rs ReducedSpec::install, spindle separation	spindle states	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Track compared at assembly and over the load phases.
+GetShock(VehicleSide side) const	96	rust/src/axle/reduced.rs ReducedAxle::shocks: the TSDA ID of each side, not a link object	missing	missing — No test compares the IDs by side.
 ReportSuspensionForce(VehicleSide side)	99	rust/src/physics.rs System::spring_state	world.springState	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Length, rate and force of every spring-damper.
 LogConstraintViolations(VehicleSide side)	106	missing (diagnostic output)	missing	missing — Not replayed.
 InitializeInertiaProperties()	126	rust/src/axle/reduced.rs ReducedSpec field read by from_json	sim.addReducedAxle json	rust/tests/axle_replay.rs (not named) + rust/tests/axle_replay.mjs — Chrono's assembled bodies, joints and spring-dampers and the settling run of the double family. Reached through SuspensionSpec::from_json.
