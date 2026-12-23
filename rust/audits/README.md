@@ -721,7 +721,7 @@ test evidence can still have an implementation.
 | [ChGPSUtils.h](ChGPSUtils.h.tsv) | 6 | 0 | 4 | 2 |
 | [ChSensorImageCompare.h](ChSensorImageCompare.h.tsv) | 19 | 0 | 0 | 0 |
 | [ChSensorUtils.h](ChSensorUtils.h.tsv) | 6 | 6 | 6 | 6 |
-| [ChSensorUtilsJSON.h](ChSensorUtilsJSON.h.tsv) | 12 | 3 | 4 | 5 |
+| [ChSensorUtilsJSON.h](ChSensorUtilsJSON.h.tsv) | 12 | 0 | 1 | 0 |
 | [CudaMallocHelper.h](CudaMallocHelper.h.tsv) | 4 | 4 | 4 | 4 |
 | [Dbscan.h](Dbscan.h.tsv) | 17 | 3 | 11 | 3 |
 | [Kdtree.h](Kdtree.h.tsv) | 19 | 10 | 18 | 10 |
@@ -936,7 +936,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 20881 | 7880 | 9249 | 8436 |
+| **All reviewed declarations** | 20881 | 7877 | 9246 | 8431 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

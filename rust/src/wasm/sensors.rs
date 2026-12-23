@@ -948,6 +948,100 @@ pub extern "C" fn dynamics_add_json(parent: usize, time: f64, seed: u32, quirks:
     }
 }
 
+/// Read the camera, lidar or radar file in INPUT with ReadCameraSensorJSON,
+/// ReadLidarSensorJSON or ReadRadarSensorJSON and its filter list. A
+/// non-empty template text after a NUL selects the typed reader. `quirks`
+/// 1 keeps the compiled key and return mode branches of the readers, 0 the
+/// documented ones. Writes: template (0 camera, 1 lidar, 2 radar), update
+/// rate, lag and collection window (NaN when not set), the settings
+/// (camera: width, height, field of view, supersample factor, lens 0 or 1;
+/// lidar: width, height, field of view, min and max elevation, near, far,
+/// sample radius, vertical and horizontal divergence, return mode 0
+/// strongest to 4 dual as `LidarReturnMode`; radar: width, height, field of
+/// view, vertical field of view, near, far), then the filter count and for
+/// each filter its index in `sensor::json::FILTER_NAMES`, its argument count, the
+/// arguments and 1 when it has a name or path. Returns the size, or 0 for
+/// a rejected file; the file is at most `MAX_TEXT` bytes and the list at
+/// most `MAX_FILTERS` filters.
+#[no_mangle]
+pub extern "C" fn sensor_json_read(quirks: u32) -> usize {
+    use sensor::json::OpticalKind;
+    if quirks > 1 {
+        return 0;
+    }
+    let read = INPUT.with_borrow(|bytes| {
+        let text = std::str::from_utf8(bytes).ok()?;
+        let (text, template) = text.split_once('\0').map_or((text, None), |(t, n)| {
+            (t, Some(n).filter(|n| !n.is_empty()))
+        });
+        let s = sensor::json::read_optical_sensor_json(text, template, quirks == 1).ok()?;
+        let filters = if text.contains("\"Filters\"") {
+            sensor::json::read_filter_list_json(text).ok()?
+        } else {
+            Vec::new()
+        };
+        Some((s, filters))
+    });
+    let Some((s, filters)) = read else {
+        return 0;
+    };
+    let mode = |m| f64::from(sensor::json::return_mode_code(m));
+    let mut values = vec![
+        0.,
+        s.update_rate.into(),
+        s.lag.map_or(f64::NAN, f64::from),
+        s.collection_window.map_or(f64::NAN, f64::from),
+    ];
+    match s.kind {
+        OpticalKind::Camera(c) => values.extend([
+            c.width.into(),
+            c.height.into(),
+            c.h_fov.into(),
+            c.supersample.into(),
+            f64::from(u8::from(c.lens == sensor::json::LensModel::FovLens)),
+        ]),
+        OpticalKind::Lidar(l, b) => {
+            values[0] = 1.;
+            values.extend([
+                l.width as f64,
+                l.height as f64,
+                l.h_fov,
+                l.min_elevation,
+                l.max_elevation,
+                l.near,
+                l.far,
+                b.sample_radius as f64,
+                b.vertical,
+                b.horizontal,
+                mode(b.mode),
+            ]);
+        }
+        OpticalKind::Radar(r) => {
+            values[0] = 2.;
+            values.extend([
+                r.width as f64,
+                r.height as f64,
+                r.fov,
+                r.vertical_fov,
+                r.near,
+                r.far,
+            ]);
+        }
+    }
+    values.push(filters.len() as f64);
+    for f in &filters {
+        let args = f.arguments();
+        values.extend([f.index() as f64, args.len() as f64]);
+        values.extend(args);
+        values.push(f64::from(u8::from(!f.text().is_empty())));
+    }
+    write_image(values.len(), |data| {
+        data.extend(values);
+        Some(())
+    })
+    .unwrap_or(0)
+}
+
 /// Sensor settings: kind, axis, parent, rate, lag, window, launch count,
 /// reference xyz, then the noise parameters of `NoiseModel::parameters`
 /// (-1 without a model). Returns the count, or 0.

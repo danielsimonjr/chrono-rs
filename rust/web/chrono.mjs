@@ -9786,6 +9786,50 @@ export async function encodeSensorFile(source, kind, data, { width = 0, height =
     return readBytes(wasm, size);
 }
 
+// Filters of a sensor file, in the order of the indices of sensor_json_read.
+const SENSOR_FILTERS = ["ChFilterCameraNoiseConstNormal", "ChFilterCameraNoisePixDep", "ChFilterLidarNoiseXYZI",
+    "ChFilterVisualize", "ChFilterSave", "ChFilterSavePtCloud", "ChFilterGrayscale", "ChFilterR8Access",
+    "ChFilterRGBA8Access", "ChFilterXYZIAccess", "ChFilterDIAccess", "ChFilterAccelAccess", "ChFilterGyroAccess",
+    "ChFilterMagnetAccess", "ChFilterGPSAccess", "ChFilterPCfromDepth", "ChFilterLidarIntensityClip",
+    "ChFilterLidarReduce", "ChFilterRadarXYZReturn", "ChFilterRadarProcess", "ChFilterRadarSavePC",
+    "ChFilterRadarAccess", "ChFilterRadarXYZAccess", "ChFilterVisualizePointCloud", "ChFilterImageResize"];
+
+// Read a camera, lidar or radar file of ChSensorUtilsJSON (at most 1 MiB, at
+// most 256 filters): { template, updateRate, lag, collectionWindow (null when
+// the file sets none), settings, filters: [{ filter, arguments, named }] }.
+// Lidar return modes are 0 strongest, 1 mean, 2 first, 3 last, 4 dual. The
+// documented keys are the default; compiledQuirks keeps the camera lens test
+// of `Lens Type` and the lidar reader that maps DUAL_RETURN to the strongest.
+export async function readSensorJson(source, text, { template = "", compiledQuirks = false } = {}) {
+    const wasm = await instantiate(source);
+    check(typeof text === "string" && !text.includes("\0") && typeof template === "string");
+    check(typeof compiledQuirks === "boolean");
+    const bytes = new TextEncoder().encode(template ? `${text}\0${template}` : text);
+    check(bytes.length <= 1 << 20);
+    const at = wasm.input_buffer(bytes.length) >>> 0;
+    check(at !== 0 || bytes.length === 0);
+    if (bytes.length) new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+    const size = wasm.sensor_json_read(compiledQuirks ? 1 : 0);
+    check(size > 0);
+    const d = Array.from(geometryResult(wasm, size));
+    const kind = ["camera", "lidar", "radar"][d[0]];
+    const none = v => Number.isNaN(v) ? null : v;
+    const count = { camera: 5, lidar: 11, radar: 6 }[kind];
+    const v = d.slice(4, 4 + count);
+    const settings = kind === "camera" ? { width: v[0], height: v[1], fov: v[2], supersample: v[3],
+        lens: ["pinhole", "fov"][v[4]] }
+        : kind === "lidar" ? { width: v[0], height: v[1], fov: v[2], minElevation: v[3], maxElevation: v[4],
+            near: v[5], far: v[6], sampleRadius: v[7], verticalDivergence: v[8], horizontalDivergence: v[9],
+            returnMode: v[10] }
+        : { width: v[0], height: v[1], fov: v[2], verticalFov: v[3], near: v[4], far: v[5] };
+    const filters = [];
+    for (let k = 5 + count; k < d.length; k += 3 + d[k + 1])
+        filters.push({ filter: SENSOR_FILTERS[d[k]], arguments: d.slice(k + 2, k + 2 + d[k + 1]),
+            named: d[k + 2 + d[k + 1]] === 1 });
+    check(filters.length === d[4 + count]);
+    return { template: kind, updateRate: d[1], lag: none(d[2]), collectionWindow: none(d[3]), settings, filters };
+}
+
 // ChDynamicsManager with GPS, accelerometer, gyroscope, magnetometer and
 // tachometer sensors. Body states are { position, rotation (wxyz), velocity,
 // angularVelocity, acceleration, angularAcceleration } in world axes.

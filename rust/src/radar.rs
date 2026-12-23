@@ -269,12 +269,12 @@ pub fn mount_velocity(
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Radar {
     pub(crate) width: usize,
     pub(crate) height: usize,
-    fov: f64,
-    vertical_fov: f64,
+    pub(crate) fov: f64,
+    pub(crate) vertical_fov: f64,
     pub(crate) near: f64,
     pub(crate) far: f64,
     /// `None` reports every velocity relative to the radar. A back-end gives
