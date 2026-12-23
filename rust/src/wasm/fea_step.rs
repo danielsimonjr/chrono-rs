@@ -16,7 +16,7 @@
 use super::geometry::{DATA, INPUT};
 use crate::{
     ancf_core::{solid::Method, ContactMaterial, ContactSettings, Error, LinearSolver},
-    beam_ancf, beam_ancf_3243,
+    beam_ancf, beam_ancf_3243, beam_ancf_3333,
     fea::step::{CorotTetra, Element, Mesh, ReissnerShell},
     math::{Quat, Vec3},
     physics::{HertzMaterial, Material, Smc},
@@ -288,12 +288,15 @@ pub extern "C" fn fea_step_shell_3833(alpha: f64, offset: f64, layer_count: u32)
     }))
 }
 
-/// `ChBuilderBeamANCF_3243::BuildBeam` of `count` elements: the input holds A and B (m), the height and width (m), the
-/// directions u, v and w, then the material density, E, nu, k1 and k2 (`ChMaterialBeamANCF`); `method` 0 is
-/// `ContInt`, 1 `PreInt`, and `fix_first` fixes the node at A. Publishes the node ids, then the element ids, and
-/// returns how many values it published (a negative error code on refusal, the mesh unchanged).
+/// `ChBuilderBeamANCF_3243::BuildBeam` (`kind` 0) or `ChBuilderBeamANCF_3333::BuildBeam` (`kind` 1) of `count`
+/// elements: the input holds A and B (m), the height and width (m), the nodal gradients (u, v, w for 3243; the
+/// cross-section gradients d r / d y and d r / d z for 3333), then the material density, E, nu, k1 and k2
+/// (`ChMaterialBeamANCF`); `method` 0 is `ContInt`, 1 `PreInt`, and `fix_first` fixes the node at A. Publishes the node
+/// ids, then the element ids, and returns how many values it published (a negative error code on refusal, the mesh
+/// unchanged).
 #[no_mangle]
 pub extern "C" fn fea_step_build_ancf_beam(
+    kind: u32,
     count: u32,
     alpha: f64,
     method: u32,
@@ -306,23 +309,32 @@ pub extern "C" fn fea_step_build_ancf_beam(
             1 => Method::PreInt,
             _ => return Err(Error::InvalidInput),
         };
-        if v.len() != 22 {
+        let gradients = match kind {
+            0 => 3,
+            1 => 2,
+            _ => return Err(Error::InvalidInput),
+        };
+        let m = 8 + 3 * gradients;
+        if v.len() != m + 5 || fix_first > 1 {
             return Err(Error::InvalidInput);
         }
         let vec = |k: usize| Vec3::new(v[k], v[k + 1], v[k + 2]);
-        let material = beam_ancf::MaterialBeamAncf::isotropic(v[17], v[18], v[19], v[20], v[21])?;
-        beam_ancf_3243::build_beam(
-            mesh,
-            &material,
-            index(count),
-            vec(0),
-            vec(3),
-            [v[6], v[7]],
-            [vec(8), vec(11), vec(14)],
-            alpha,
-            method,
-            fix_first != 0,
-        )
+        let material =
+            beam_ancf::MaterialBeamAncf::isotropic(v[m], v[m + 1], v[m + 2], v[m + 3], v[m + 4])?;
+        let segment = beam_ancf::Segment {
+            n: index(count),
+            a: vec(0),
+            b: vec(3),
+            fix_first: fix_first == 1,
+        };
+        let section = [v[6], v[7]];
+        if kind == 0 {
+            let directions = [vec(8), vec(11), vec(14)];
+            beam_ancf_3243::build_beam(mesh, &material, segment, section, directions, alpha, method)
+        } else {
+            let gradients = [vec(8), vec(11)];
+            beam_ancf_3333::build_beam(mesh, &material, segment, section, gradients, alpha, method)
+        }
     });
     id_result(built.map(|b| publish(b.nodes.iter().chain(&b.elements).map(|&i| i as f64))))
 }

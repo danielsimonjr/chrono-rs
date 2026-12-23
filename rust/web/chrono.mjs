@@ -12896,14 +12896,17 @@ export async function createMixedMesh(source, { gravity = [0, 0, 0] } = {}) {
             write([...ids(nodes, 8), ...ancfLayers(layers)]);
             return id(wasm.fea_step_shell_3833(alpha, offset, layers.length));
         },
-        // ChBuilderBeamANCF_3243::BuildBeam: `count` ANCF 3243 beams from a to b on new xyzDDD nodes with the
-        // gradients u, v, w (normalized), a height x width section and a ChMaterialBeamANCF. Returns { nodes, elements }.
-        buildAncfBeam({ count, a, b, height, width, u, v, w, density, young, poisson, k1 = 1, k2 = 1, alpha = 0, preInt = false, fixFirst = false }) {
-            check(Number.isInteger(count) && count > 0);
-            write([...triple(a), ...triple(b), height, width, ...triple(u), ...triple(v), ...triple(w), density, young, poisson, k1, k2]);
-            const n = id(wasm.fea_step_build_ancf_beam(count, alpha, preInt ? 1 : 0, fixFirst ? 1 : 0));
+        // ChBuilderBeamANCF_3243::BuildBeam (gradients [u, v, w], xyzDDD nodes) or ChBuilderBeamANCF_3333::BuildBeam
+        // (gradients [d r / d y, d r / d z], xyzDD nodes, a middle node per element): `count` elements from a to b with
+        // a height x width section and a ChMaterialBeamANCF. Returns { nodes, elements } in the builder's order.
+        buildAncfBeam({ type = 3243, count, a, b, height, width, gradients, density, young, poisson, k1 = 1, k2 = 1, alpha = 0, preInt = false, fixFirst = false }) {
+            check((type === 3243 || type === 3333) && Number.isInteger(count) && count > 0);
+            check(Array.isArray(gradients) && gradients.length === (type === 3243 ? 3 : 2));
+            write([...triple(a), ...triple(b), height, width, ...gradients.flatMap(triple), density, young, poisson, k1, k2]);
+            const n = id(wasm.fea_step_build_ancf_beam(type === 3243 ? 0 : 1, count, alpha, preInt ? 1 : 0, fixFirst ? 1 : 0));
             const d = Array.from(read(n));
-            return { nodes: d.slice(0, count + 1), elements: d.slice(count + 1) };
+            const nodes = type === 3243 ? count + 1 : 2 * count + 1;
+            return { nodes: d.slice(0, nodes), elements: d.slice(nodes) };
         },
         addReissner(nodes, { layers, compiledQuirks = false }) {
             check(Array.isArray(layers) && layers.length > 0);

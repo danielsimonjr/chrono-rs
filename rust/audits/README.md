@@ -108,7 +108,7 @@ test evidence can still have an implementation.
 | [ChBeamSectionShape.h](ChBeamSectionShape.h.tsv) | 27 | 4 | 4 | 10 |
 | [ChBeamSectionTaperedTimoshenko.h](ChBeamSectionTaperedTimoshenko.h.tsv) | 5 | 0 | 0 | 0 |
 | [ChBeamSectionTaperedTimoshenkoFPM.h](ChBeamSectionTaperedTimoshenkoFPM.h.tsv) | 23 | 4 | 6 | 4 |
-| [ChBuilderBeam.h](ChBuilderBeam.h.tsv) | 45 | 33 | 33 | 33 |
+| [ChBuilderBeam.h](ChBuilderBeam.h.tsv) | 45 | 29 | 29 | 29 |
 | [ChContactSurface.h](ChContactSurface.h.tsv) | 10 | 7 | 7 | 7 |
 | [ChContactSurfaceMesh.h](ChContactSurfaceMesh.h.tsv) | 151 | 141 | 147 | 141 |
 | [ChContactSurfaceNodeCloud.h](ChContactSurfaceNodeCloud.h.tsv) | 97 | 85 | 86 | 85 |
@@ -1166,7 +1166,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 23742 | 8750 | 10413 | 9623 |
+| **All reviewed declarations** | 23742 | 8746 | 10409 | 9619 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

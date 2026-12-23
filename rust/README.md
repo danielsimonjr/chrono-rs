@@ -6999,17 +6999,22 @@ const { generalizedForce, jacobian } = e.lineLoad(coordinates, 0.2, [0, 0, -1, 0
 const { d0, dv } = beam.material(steel);                                          // matrices of the material
 ```
 
-`buildAncfBeam` of `createMixedMesh` (`beam_ancf_3243::build_beam`) is `ChBuilderBeamANCF_3243::BuildBeam`: `count`
-elements from `a` to `b` on new xyzDDD nodes at `a + (b - a) i / count`, with the gradients `u`, `v`, `w` normalized as
-`ChVector3::Normalize` and the element length `|b - a| / count`, and it returns the node and element ids. The mesh
-gravity stands in for the builder's gravity switch. `fea-builder-ancf` builds four elements with the first node fixed
-and steps them 30 times under gravity: the nodes are exact and the states agree within 4.3e-13.
+`buildAncfBeam` of `createMixedMesh` is `ChBuilderBeamANCF_3243::BuildBeam` (`beam_ancf_3243::build_beam`, the
+default `type: 3243`) and `ChBuilderBeamANCF_3333::BuildBeam` (`beam_ancf_3333::build_beam`, `type: 3333`); both lay
+out the nodes with `beam_ancf::build_segment`. A 3243 beam of `count` elements from `a` to `b` has new xyzDDD nodes at
+`a + (b - a) i / count` with the three `gradients` normalized as `ChVector3::Normalize`, and the element length
+`|b - a| / count`. A 3333 beam has xyzDD nodes in the builder's order: `a`, then the middle and the end node of each
+element. Its two `gradients` are the cross-section gradients `d r / d y` and `d r / d z`, which the builder calls the
+"direction" and the "curvature"; an axis direction there makes the system singular in Chrono and is refused here.
+The call returns the node and element ids. The mesh gravity stands in for the builders' gravity switch.
+`fea-builder-ancf` builds four 3243 and three 3333 elements with the first node fixed and steps them 30 times under
+gravity: the nodes are exact, and the states agree within 4.3e-13 and 1.0e-12.
 
 ```js
 const mesh = await createMixedMesh(source, { gravity: [0, 0, -9.81] });
-const { nodes, elements } = mesh.buildAncfBeam({ count: 4, a: [0, 0, 0], b: [1, 0.2, 0], height: 0.02, width: 0.03,
-    u: [1, 0.2, 0], v: [-0.2, 1, 0], w: [0, 0, 1], density: 1000, young: 1e7, poisson: 0.3, k1: 0.83, k2: 0.83,
-    alpha: 0.01, fixFirst: true });
+const { nodes, elements } = mesh.buildAncfBeam({ type: 3243, count: 4, a: [0, 0, 0], b: [1, 0.2, 0], height: 0.02,
+    width: 0.03, gradients: [[1, 0.2, 0], [-0.2, 1, 0], [0, 0, 1]], density: 1000, young: 1e7, poisson: 0.3,
+    k1: 0.83, k2: 0.83, alpha: 0.01, fixFirst: true });
 mesh.step(1e-3);
 const { x, v } = mesh.node(nodes[4], "xyzDDD");
 ```
