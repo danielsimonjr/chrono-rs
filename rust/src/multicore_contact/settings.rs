@@ -147,6 +147,12 @@ pub struct SolverMeasures {
     pub maxd_hist: Vec<f64>,
     /// Second value of `AtIterationEnd`, mostly the objective.
     pub maxdeltalambda_hist: Vec<f64>,
+    /// Five lists that C++ declares and never fills; empty here too.
+    pub time: Vec<f64>,
+    pub apgd_beta: Vec<f64>,
+    pub apgd_step: Vec<f64>,
+    pub apgd_step_time: Vec<f64>,
+    pub violation: Vec<f64>,
 }
 
 impl Default for SolverMeasures {
@@ -163,6 +169,11 @@ impl Default for SolverMeasures {
             lambda_max: 0.,
             maxd_hist: Vec::new(),
             maxdeltalambda_hist: Vec::new(),
+            time: Vec::new(),
+            apgd_beta: Vec::new(),
+            apgd_step: Vec::new(),
+            apgd_step_time: Vec::new(),
+            violation: Vec::new(),
         }
     }
 }
@@ -205,7 +216,7 @@ impl SolverMeasures {
 /// ChCollisionSystemChronoMulticore copies from the collision data after
 /// every step. Lengths in m, points in the world frame. A step without a
 /// colliding shape keeps the values, and one without particles those of the
-/// particles; the `tet` values of C++ are never set.
+/// particles.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CollisionMeasures {
     /// The grid: the bounds of the shapes and particles, inflated.
@@ -228,6 +239,11 @@ pub struct CollisionMeasures {
     pub part_bins_per_axis: [i64; 3],
     pub part_min_bounding_point: Vec3,
     pub part_max_bounding_point: Vec3,
+    /// Grid of tetrahedra: declared in C++ and never set after the
+    /// constructor, zero here too.
+    pub tet_bins_per_axis: [i64; 3],
+    pub tet_min_bounding_point: Vec3,
+    pub tet_max_bounding_point: Vec3,
 }
 
 impl CollisionMeasures {

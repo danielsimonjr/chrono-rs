@@ -51,6 +51,9 @@
 #   11 CalculateConstraintViolation: the largest, then one per constraint
 #   12 GetNumBodies, GetNumShafts, GetNumContacts, GetNumConstraints,
 #      GetNumConstraintsBilateral, GetNumConstraintsUnilateral
+#   13 the measures that no C++ code fills: tet_bins_per_axis and the tet
+#      bounding points (3 each), then the lengths of time, apgd_beta,
+#      apgd_step, apgd_step_time and violation
 #   9  13 values per body (position, rotation wxyz, linear velocity,
 #      angular velocity in the body frame)
 set -euo pipefail
@@ -146,6 +149,13 @@ static void rows(int scene, int step, ChSystemMulticore& sys) {
         out << ',' << v;
     for (real v : m.maxdeltalambda_hist)
         out << ',' << v;
+    out << '\n';
+    out << scene << ",13," << step;
+    put(c.tet_bins_per_axis);
+    put(c.tet_min_bounding_point);
+    put(c.tet_max_bounding_point);
+    for (const auto* list : {&m.time, &m.apgd_beta, &m.apgd_step, &m.apgd_step_time, &m.violation})
+        out << ',' << list->size();
     out << '\n';
     solver->ComputeMassMatrix();
     out << scene << ",4," << step;

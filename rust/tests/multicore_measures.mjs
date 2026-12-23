@@ -10,7 +10,7 @@ import { rows as parse } from "./common/multicore_replay.mjs";
 const wasm = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const table = parse(await readFile(new URL("multicore-measures.csv", import.meta.url), "utf8"));
-assert.equal(table.length, 187);
+assert.equal(table.length, 207);
 const at = (scene, tag, step) => table.filter(r => r[0] === scene && r[1] === tag && r[2] === step).map(r => r.slice(3));
 // Largest difference relative to max(1, |value|).
 const TOL = 1e-12;
@@ -84,6 +84,9 @@ for (const index of [0, 1]) {
         close(system.appliedForces().flatMap(b => [...b.force, ...b.torque]), at(index, 10, k)[0], `${what} applied`);
         const { violations, largest } = system.constraintViolation();
         close([largest, ...violations], at(index, 11, k)[0], `${what} violation`);
+        const unused = [m.collision.tetBinsPerAxis, m.collision.tetMinBoundingPoint, m.collision.tetMaxBoundingPoint].flat();
+        const lists = [m.solver.time, m.solver.apgdBeta, m.solver.apgdStep, m.solver.apgdStepTime, m.solver.violation];
+        assert.deepEqual([...unused, ...lists.map(l => l.length)], at(index, 13, k)[0]);
         const [, , contacts, , bilaterals] = at(index, 12, k)[0];
         assert.deepEqual([index ? out.contacts : system.contactCount(), violations.length], [contacts, bilaterals]);
         ++steps;

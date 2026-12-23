@@ -236,6 +236,23 @@ fn solver_values(m: &SolverMeasures, residual: f64) -> Vec<f64> {
     out
 }
 
+/// The measures that no C++ code fills.
+fn unused_values(m: &MeasuresContainer) -> Vec<f64> {
+    let (c, s) = (&m.collision, &m.solver);
+    let mut out = c.tet_bins_per_axis.map(|b| b as f64).to_vec();
+    out.extend(v3(c.tet_min_bounding_point));
+    out.extend(v3(c.tet_max_bounding_point));
+    let lists = [
+        &s.time,
+        &s.apgd_beta,
+        &s.apgd_step,
+        &s.apgd_step_time,
+        &s.violation,
+    ];
+    out.extend(lists.map(|l| l.len() as f64));
+    out
+}
+
 fn mode(m: Mode) -> f64 {
     match m {
         Mode::Normal => 0.,
@@ -277,7 +294,7 @@ fn measures_and_matrices_follow_the_compiled_steps() {
         worst = worst.max(close(got, &row[3..], what));
     };
     let mut sys = nsc(0);
-    let table: Vec<_> = (0..13)
+    let table: Vec<_> = (0..14)
         .map(|tag| (tag != 6 && tag != 8).then(|| rows(0, tag)))
         .collect();
     let at = |tag: usize, k: usize| &table[tag].as_ref().unwrap()[k];
@@ -313,6 +330,7 @@ fn measures_and_matrices_follow_the_compiled_steps() {
             problem.unilaterals(),
         ];
         check(&counts.map(|n| n as f64), at(12, k), "counts");
+        check(&unused_values(sys.measures()), at(13, k), "unused");
     }
     // SolveSystem: the impulses and velocities of the next step, with the
     // bodies, the particles and the time kept.
@@ -331,7 +349,7 @@ fn measures_and_matrices_follow_the_compiled_steps() {
     assert_eq!(stepped.velocities(), sys.velocities());
 
     let mut sys = smc_system();
-    let table: Vec<_> = [1, 2, 3, 4, 6, 9, 10, 11, 12]
+    let table: Vec<_> = [1, 2, 3, 4, 6, 9, 10, 11, 12, 13]
         .map(|tag| rows(1, tag))
         .into();
     for k in 0..10 {
@@ -361,6 +379,7 @@ fn measures_and_matrices_follow_the_compiled_steps() {
         let n = sys.constraint_violation().len();
         let counts = [sys.bodies().len(), 0, sys.contacts().len(), n, n, 0];
         check(&counts.map(|n| n as f64), &table[8][k], "SMC counts");
+        check(&unused_values(sys.measures()), &table[9][k], "SMC unused");
     }
     println!("20 steps and SolveSystem, largest error {worst:.1e}");
 }
@@ -494,6 +513,11 @@ fn a_fixed_shaft_has_no_mass_unless_compiled() {
         let held = if quirks { 0.5 } else { 0. };
         assert_eq!(sys.mass_matrix(), [(0, 0, 0.5), (1, 1, held)]);
     }
+    // A clone of either system steps to the same state.
+    let mut sys = smc_system();
+    let mut copy = sys.clone();
+    assert_eq!(copy.step(DT), sys.step(DT));
+    assert_eq!(state(copy.bodies()), state(sys.bodies()));
     // Without the full tensor only the diagonal is stored.
     let mut sys = nsc(0);
     let full = sys.mass_matrix().len();
@@ -534,4 +558,46 @@ fn measures_before_a_step_and_after_a_refusal() {
     assert_eq!(rows.d_tx(sys.velocities()).unwrap().len(), n);
     let force = rows.dx(sys.impulses()).unwrap();
     assert!(force[8] > 0. && force[2] < 0.);
+    // The torque rows of a SPINNING layout are left out.
+    s.solver_mode = Mode::Spinning;
+    s.max_iteration_normal = 0;
+    let mut sys = nsc(0);
+    sys.set_solver_settings(s);
+    sys.set_particles(ParticleContainer::new(ParticleSettings::default()).unwrap());
+    sys.step(DT).unwrap();
+    let rows = sys.last_rows().unwrap();
+    assert_eq!(rows.problem().unilaterals(), 6 * sys.contacts().len());
+    let v = sys.velocities();
+    assert_eq!(rows.d_tx(v).unwrap().len(), 3 * sys.contacts().len());
+}
+
+#[test]
+fn bodies_without_contact_or_collision_stay_out_of_the_measures() {
+    // Balls at z = 5 (in the air), on the floor, and at x = 50 without
+    // collision: the map numbers the bodies in contact, and the bounds hold
+    // the colliding shapes.
+    let mut sys = SystemSmc::new();
+    let material = ContactMaterialSmc::default();
+    let (ground, floor) = bodies(1).remove(0);
+    sys.add_body(ground, &[(floor.unwrap(), material)]).unwrap();
+    let at = [
+        Vec3::new(0., 0., 5.),
+        Vec3::new(0., 0., 0.0999),
+        Vec3::new(50., 0., 0.),
+    ];
+    for (i, position) in at.into_iter().enumerate() {
+        let j = Vec3::new(1., 1., 1.);
+        let mut b = RigidBody::new(1., j, Vec3::ZERO, position, Quat::IDENTITY).unwrap();
+        b.enable_collision(i < 2);
+        let ball = ShapeInstance {
+            shape: ModelShape::Sphere { radius: 0.1 },
+            position: Vec3::ZERO,
+            rotation: Quat::IDENTITY,
+        };
+        sys.add_body(b, &[(ball, material)]).unwrap();
+    }
+    sys.step(DT).unwrap();
+    assert_eq!(sys.contact_forces_map(), [Some(0), None, Some(1), None]);
+    let c = &sys.measures().collision;
+    assert_eq!(c.rigid_max_bounding_point, Vec3::new(2., 2., 5.1));
 }

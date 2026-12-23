@@ -34,7 +34,7 @@ use super::{Contact, Mode};
 use crate::collision::system::{
     BodyState, CollisionOutcome, CollisionSystem, ModelShape, RigidContact, ShapeInstance,
 };
-use crate::math::{Quat, Vec3};
+use crate::math::{hypot, Quat, Vec3};
 use crate::physics::contact_material::{
     CompositeNsc, CompositeSmc, CompositionStrategy, ContactMaterialNsc, ContactMaterialSmc,
 };
@@ -471,6 +471,18 @@ impl SystemNsc {
             .add(contact, self.bodies.len(), self.collision.shapes())
     }
 
+    /// The number of contacts that wait for the next step.
+    pub fn added_contacts(&self) -> usize {
+        self.hooks.added.len()
+    }
+
+    /// Remove the contacts that wait for the next step. A refused step keeps
+    /// them, so a list that passes the contact limit refuses every step until
+    /// it is cleared.
+    pub fn clear_added_contacts(&mut self) {
+        self.hooks.added.clear();
+    }
+
     /// The contacts that the collision system reports at the current poses
     /// with their composite materials, before the callback of
     /// [`Self::register_add_contact_callback`] and without the contacts of
@@ -549,7 +561,7 @@ impl SystemNsc {
             .map(|((c, m), r)| ContactLoad {
                 contact: *c,
                 normal: r.force.x,
-                tangential: (r.force.y * r.force.y + r.force.z * r.force.z).sqrt(),
+                tangential: hypot(r.force.y, r.force.z),
                 friction: m.friction[0],
                 displacement: 0.,
             })
@@ -1753,6 +1765,18 @@ impl SystemSmc {
     pub fn add_contact(&mut self, contact: AddedContact<ContactMaterialSmc>) -> bool {
         self.hooks
             .add(contact, self.bodies.len(), self.collision.shapes())
+    }
+
+    /// The number of contacts that wait for the next step.
+    pub fn added_contacts(&self) -> usize {
+        self.hooks.added.len()
+    }
+
+    /// Remove the contacts that wait for the next step. A refused step keeps
+    /// them, so a list that passes the contact limit refuses every step until
+    /// it is cleared.
+    pub fn clear_added_contacts(&mut self) {
+        self.hooks.added.clear();
     }
 
     /// The contacts that the collision system reports at the current poses,

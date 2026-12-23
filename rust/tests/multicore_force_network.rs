@@ -296,3 +296,33 @@ fn invalid_options_and_systems_without_a_step() {
     let net = sys.force_network(&NetworkOptions::default()).unwrap();
     assert_eq!(net.contacts, 3);
 }
+
+#[test]
+fn the_median_size_leaves_out_fixed_bodies() {
+    // Sizes 0.2, 0.4 and 1.2 m beside a fixed floor of 6 m: the median is
+    // 0.4 m, and a size factor of 2 leaves the largest without a segment.
+    let mut sys = SystemNsc::new();
+    let material = ContactMaterialNsc::default();
+    let (floor, shape) = bodies().remove(0);
+    sys.add_body(floor, &[(shape, material)]).unwrap();
+    for (x, radius) in [(0., 0.1), (1., 0.2), (-1.5, 0.6)] {
+        let at = Vec3::new(x, 0., radius - 1e-4);
+        let j = Vec3::new(1., 1., 1.);
+        let b = RigidBody::new(1., j, Vec3::ZERO, at, Quat::IDENTITY).unwrap();
+        let ball = ShapeInstance {
+            shape: ModelShape::Sphere { radius },
+            position: Vec3::ZERO,
+            rotation: Quat::IDENTITY,
+        };
+        sys.add_body(b, &[(ball, material)]).unwrap();
+    }
+    assert_eq!(sys.step(DT).unwrap().contacts, 3);
+    let options = NetworkOptions {
+        size_factor: 2.,
+        max_half_length: 1.,
+        ..NetworkOptions::default()
+    };
+    let net = sys.force_network(&options).unwrap();
+    assert!((net.median_body_size - 0.4).abs() < 1e-12);
+    assert_eq!(net.contacts, 2);
+}

@@ -503,6 +503,15 @@ mod tests {
         );
         crowd.push(shape([0.; 3], [1.; 3], 1448));
         assert!(grid_broadphase(&crowd, &own, one, false).is_none());
+        // A last box that touches 948 of them reaches 2^20 pairs, the most;
+        // one that touches 949 passes it.
+        crowd[1448] = shape([-1.; 3], [0.09475; 3], 1448);
+        assert_eq!(
+            grid_broadphase(&crowd, &own, one, false).map(|o| o.pairs.len()),
+            Some(MAX_GRID_PAIRS)
+        );
+        crowd[1448].aabb_max = vec([0.09485; 3]);
+        assert!(grid_broadphase(&crowd, &own, one, false).is_none());
         assert!(grid_broadphase(&shapes, &bodies, GridType::FixedDensity(0.), false).is_none());
         assert!(grid_broadphase(
             &shapes,

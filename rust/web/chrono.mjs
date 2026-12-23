@@ -24856,12 +24856,15 @@ function multicoreHooks(wasm, smooth) {
                 collision: {
                     minBoundingPoint: p(0), maxBoundingPoint: p(1), globalOrigin: p(2), binSize: p(3), invBinSize: p(4),
                     rigidMinBoundingPoint: p(5), rigidMaxBoundingPoint: p(6), partMinBoundingPoint: p(7), partMaxBoundingPoint: p(8),
-                    partBinsPerAxis: p(9), numberOfBinsActive: v[30], numberOfBinIntersections: v[31], numberOfContactsPossible: v[32],
+                    partBinsPerAxis: p(9), tetBinsPerAxis: [0, 0, 0], tetMinBoundingPoint: [0, 0, 0], tetMaxBoundingPoint: [0, 0, 0],
+                    numberOfBinsActive: v[30], numberOfBinIntersections: v[31], numberOfContactsPossible: v[32],
                 },
                 solver: {
                     totalIteration: v[33], residual: v[34], objectiveValue: v[35], oldObjectiveValue: v[36],
                     stepLengths: { bilateral: v[37], normal: v[38], sliding: v[39], spinning: v[40] }, lambdaMax: v[41],
                     maxdHist: v.slice(43, 43 + n), maxdeltalambdaHist: v.slice(43 + n),
+                    // Declared in C++ and never filled.
+                    time: [], apgdBeta: [], apgdStep: [], apgdStepTime: [], violation: [],
                 },
                 lastResidual: v[42],
             };
@@ -24955,6 +24958,9 @@ function multicoreHooks(wasm, smooth) {
                 range: v.slice(1, 3), contacts: v[0], medianBodySize: v[3],
             };
         },
+        // Remove the contacts that wait for the next step: a refused step
+        // keeps them, and too many refuse every step.
+        clearAddedContacts() { check(wasm.multicore_system_clear_contacts(smooth)); },
         // SetNumThreads of the collision system: empty in C++, and every run
         // here uses one thread. ReportProximities reports no pair.
         setNumThreads(threads) {

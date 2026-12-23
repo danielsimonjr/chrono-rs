@@ -508,6 +508,17 @@ pub extern "C" fn multicore_system_add_contact(smooth: bool) -> bool {
     .is_some()
 }
 
+/// Remove the contacts of [`multicore_system_add_contact`] that wait for the
+/// next step (a refused step keeps them). False without a system.
+#[no_mangle]
+pub extern "C" fn multicore_system_clear_contacts(smooth: bool) -> bool {
+    on_system!(smooth, sys => {
+        sys.clear_added_contacts();
+        Some(())
+    })
+    .is_some()
+}
+
 /// The grid of the broadphase (`broadphase_grid` of `collision_settings`) in
 /// place of the fixed resolution of the configure exports: kind 0
 /// `FIXED_BIN_SIZE` with the bin size (x, y, z) in m, 1 `FIXED_DENSITY` with

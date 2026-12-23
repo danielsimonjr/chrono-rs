@@ -319,6 +319,10 @@ fn a_composite_out_of_range_refuses_the_step() {
         assert!(sys.step(DT).is_none(), "{bad}");
         assert_eq!(state(sys.bodies()), before);
         assert_eq!(sys.time(), 0.);
+        // A value that the step does not read counts too.
+        let unread = AddContactCallback::new(move |_, m: &mut CompositeNsc| m.restitution = bad);
+        sys.register_add_contact_callback(Some(unread));
+        assert!(sys.step(DT).is_none(), "{bad}");
         sys.register_add_contact_callback(None);
         assert!(sys.step(DT).is_some());
         let mut sys = smc(false);
@@ -471,6 +475,20 @@ fn invalid_added_contacts_are_refused() {
     assert!((0..MAX_ADDED_CONTACTS).all(|_| sys.add_contact(added)));
     assert!(!sys.add_contact(added));
     assert!(sys.step(DT).is_none());
+    // The refused step keeps the contacts, so the caller can remove them.
+    assert_eq!(sys.added_contacts(), MAX_ADDED_CONTACTS);
+    sys.clear_added_contacts();
+    assert_eq!(sys.added_contacts(), 0);
+    assert_eq!(sys.step(DT).unwrap().contacts, 2);
+    let mut sys = smc(false);
+    let contact = plane(&sys.bodies()[3]);
+    assert!(sys.add_contact(AddedContact {
+        contact,
+        materials: None
+    }));
+    assert_eq!(sys.added_contacts(), 1);
+    sys.clear_added_contacts();
+    assert_eq!(sys.step(DT).unwrap().contacts, 2);
 }
 
 #[test]

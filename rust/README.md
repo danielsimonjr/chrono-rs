@@ -2905,7 +2905,8 @@ is refused. A neighbour list that would pass 64 entries (C++ cuts it and
 miscounts its rows) refuses the step, and so do more than 786432 entries in
 all rows of a step with a container (`MAX_ROW_ENTRIES`): a system keeps the
 rows of its last step while it builds the next, and at that limit repeated
-steps use less than 80 MiB of Wasm memory. Jacobi and Gauss-Seidel refuse
+steps stay below 96 MiB of Wasm memory (85.4 MiB after 100 steps with 8192
+rigid contacts). Jacobi and Gauss-Seidel refuse
 particle rows. `Normalize_Density_Fluid` divides the densities in place
 while later sums read them, a race between threads that one thread turns
 into reading lower neighbours already normalized

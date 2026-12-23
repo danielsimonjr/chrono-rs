@@ -126,6 +126,9 @@ for (const smooth of [false, true]) {
         assert.throws(() => sim.addContact({ ...contact, shapes: [3, 0], ...bad }), RangeError, JSON.stringify(bad));
     }
     assert.equal(sim.step(dt).contacts, 2);
+    sim.addContact({ ...contact, shapes: [3, 0] });
+    sim.clearAddedContacts();
+    assert.equal(sim.step(dt).contacts, 2);
     // Empty in C++: no effect and no pair.
     sim.setNumThreads(8);
     assert.throws(() => sim.setNumThreads(0), RangeError);
@@ -142,6 +145,7 @@ for (const smooth of [0, 1]) {
     set([0, 0, 0, 0, 2, 0, 3, 3]);
     assert.equal(raw.multicore_system_set_composition(smooth), 0);
     assert.equal(raw.multicore_system_clear_callback(smooth), 0);
+    assert.equal(raw.multicore_system_clear_contacts(smooth), 0);
     assert.equal(raw.multicore_system_set_num_threads(smooth, 1), 0);
     (smooth ? raw.multicore_smc_system_create : raw.multicore_nsc_create)(false);
     assert.equal(raw.multicore_system_set_composition(smooth), 1);
@@ -181,7 +185,10 @@ add(8192);
 assert.equal(big.multicore_nsc_step(1e-3), 4 + 26);
 add(8193);
 assert.equal(big.multicore_nsc_step(1e-3), -1);
-add(65536 - 8193);
+// The refused step keeps the contacts; without them the next one runs.
+assert.equal(big.multicore_system_clear_contacts(0), 1);
+assert.equal(big.multicore_nsc_step(1e-3), 4 + 26);
+add(65536);
 write(record);
 assert.equal(big.multicore_system_add_contact(0), 0);
 const bytes = big.memory.buffer.byteLength;

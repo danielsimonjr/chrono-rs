@@ -33,9 +33,9 @@ SHAFT_SHAFT_SHAFT	75	rust/src/multicore_contact/shafts.rs ShaftLink::planetary_o
 SHAFT_BODY	76	rust/src/multicore_contact/shafts.rs ShaftLink::body_rotation	createMulticoreSystem, createMulticoreSmcSystem shaftLinks	rust/tests/multicore_shafts.rs + rust/tests/multicore_shafts.mjs — every kind of row in 200 compiled steps.
 SHAFT_SHAFT_BODY	77	rust/src/multicore_contact/shafts.rs ShaftLink::gearbox	createMulticoreSystem, createMulticoreSmcSystem shaftLinks	rust/tests/multicore_shafts.rs + rust/tests/multicore_shafts.mjs — every kind of row in 200 compiled steps.
 UNKNOWN	78	missing — n/a: marks an item without a row type; add_shaft_link takes only the items that have one	missing — n/a: marks an item without a row type; add_shaft_link takes only the items that have one	missing — n/a: marks an item without a row type; add_shaft_link takes only the items that have one
-enum class LoggingLevel	82	missing — n/a: no C++ code reads the logging levels	missing — n/a: no C++ code reads the logging levels	missing — n/a: no C++ code reads the logging levels
-LOG_NONE	83	missing — n/a: no C++ code reads the logging levels	missing — n/a: no C++ code reads the logging levels	missing — n/a: no C++ code reads the logging levels
-LOG_INFO	84	missing — n/a: no C++ code reads the logging levels	missing — n/a: no C++ code reads the logging levels	missing — n/a: no C++ code reads the logging levels
-LOG_TRACE	85	missing — n/a: no C++ code reads the logging levels	missing — n/a: no C++ code reads the logging levels	missing — n/a: no C++ code reads the logging levels
-LOG_WARNING	86	missing — n/a: no C++ code reads the logging levels	missing — n/a: no C++ code reads the logging levels	missing — n/a: no C++ code reads the logging levels
-LOG_ERROR	87	missing — n/a: no C++ code reads the logging levels	missing — n/a: no C++ code reads the logging levels	missing — n/a: no C++ code reads the logging levels
+enum class LoggingLevel	82	missing — no logging levels	missing — no logging levels	missing — no logging levels
+LOG_NONE	83	missing — no logging levels	missing — no logging levels	missing — no logging levels
+LOG_INFO	84	missing — no logging levels	missing — no logging levels	missing — no logging levels
+LOG_TRACE	85	missing — no logging levels	missing — no logging levels	missing — no logging levels
+LOG_WARNING	86	missing — no logging levels	missing — no logging levels	missing — no logging levels
+LOG_ERROR	87	missing — no logging levels	missing — no logging levels	missing — no logging levels
