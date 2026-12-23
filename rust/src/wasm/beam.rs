@@ -7,10 +7,10 @@ mod timoshenko;
 use super::geometry::DATA;
 use crate::{
     beam::{self, Beam, Displacement, Node, Reaction, Section},
+    cms::Component,
     math::Vec3,
     modal::{self, Mode},
     newmark::Newmark,
-    reduction::Reduction,
     solid_modes::{self, Element},
 };
 use std::cell::RefCell;
@@ -168,7 +168,7 @@ pub extern "C" fn frame_reaction(id: usize, i: usize) -> f64 {
 
 struct Motion {
     integrator: Newmark,
-    basis: Option<Reduction>,
+    basis: Option<Component>,
     beta: f64,
 }
 
@@ -424,7 +424,7 @@ fn start(
     let basis = if count == 0 {
         None
     } else {
-        Some(Reduction::new(f.modes.get(..count)?, &f.mass).ok()?)
+        Some(Component::from_modes(f.modes.get(..count)?, &f.mass).ok()?)
     };
     let (k, m) = match &basis {
         None => (f.stiffness.clone(), f.mass.clone()),

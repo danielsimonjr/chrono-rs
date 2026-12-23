@@ -8,6 +8,8 @@
 //! offset, so every row exceeds the recovery clamp of 0.6 per second; body 2 is turned against the world axes of the
 //! markers, so these scenes fail when the rows use the axes of body 2 in place of the axes of marker 2.
 //! The tolerance, declared before the comparison, is 1e-11 relative to the larger of one and the expected value.
+//! `System::link_reaction` gives GetReaction1 and GetReaction2 of each class in world axes (each load about the marker
+//! of its body), as the C++ scatters the multipliers through the Jacobians at the end of the step.
 use chrono_rs::{
     joints::{Joint, Solver},
     math::{Frame, Quat, Vec3},
@@ -17,6 +19,9 @@ use chrono_rs::{
 
 const CSV: &str = include_str!("joint-weld-turning.csv");
 const TOLERANCE: f64 = 1e-11;
+/// The reactions are the multipliers of the iterative solve divided by the step, which carries the rounding of the
+/// solved velocities times 1/dt: 1e-9 relative.
+const REACTION: f64 = 1e-9;
 
 /// Truss 0, body 1 and body 2; the hinge (scenes 0, 1 and 4) and the weld or ball joint last.
 fn world(scene: usize) -> System {
@@ -105,7 +110,7 @@ fn rows() -> Vec<Vec<f64>> {
 fn replays_the_cpp_welds() {
     let rows = rows();
     assert_eq!(rows.len(), 1350);
-    let mut worst = 0f64;
+    let (mut worst, mut worst_reaction) = (0f64, 0f64);
     for scene in 0..9 {
         let mut w = world(scene);
         for v in rows.iter().filter(|v| v[0] as usize == scene) {
@@ -123,6 +128,25 @@ fn replays_the_cpp_welds() {
                 actual.extend([omega.x, omega.y, omega.z]);
                 expected.extend(&v[at..at + 13]);
             }
+            // GetReaction1 and GetReaction2 in world axes: the force and torque on each body about its own marker.
+            let joint = usize::from(scene < 2 || scene == 4);
+            let loads = w.link_reaction(joint).unwrap().loads;
+            for (k, load) in loads.iter().enumerate() {
+                let at = 29 + 6 * k;
+                let (f, t) = (load.force, load.torque);
+                for (j, (a, e)) in [f.x, f.y, f.z, t.x, t.y, t.z]
+                    .into_iter()
+                    .zip(&v[at..at + 6])
+                    .enumerate()
+                {
+                    let error = (a - e).abs() / e.abs().max(1.);
+                    worst_reaction = worst_reaction.max(error);
+                    assert!(
+                        error < REACTION,
+                        "scene {scene} step {step} reaction {k} field {j}: {a} vs {e}"
+                    );
+                }
+            }
             for (i, (a, e)) in actual.iter().zip(&expected).enumerate() {
                 let error = (a - e).abs() / e.abs().max(1.);
                 worst = worst.max(error);
@@ -134,7 +158,7 @@ fn replays_the_cpp_welds() {
         }
     }
     println!(
-        "joint-weld-turning: {} samples, largest error {worst:e}",
+        "joint-weld-turning: {} samples, largest error {worst:e}, reactions {worst_reaction:e}",
         rows.len()
     );
 }

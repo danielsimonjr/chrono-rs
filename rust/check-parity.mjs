@@ -182,12 +182,18 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 (x.trim() && (Number.isFinite(Number(x)) || /^-?(nan|inf)$/.test(x)))), "Invalid co-simulation row");
             continue;
         }
-        if (name === "smc-physical" || name === "shafts-loads" || name === "vehicle-steering-limits" || name === "terrain-crg") {
+        if (name === "smc-physical" || name === "shafts-loads" || name === "vehicle-steering-limits" || name === "fsi-sph-render" || name === "terrain-crg") {
             // Rejected and degenerate inputs: C++ prints the NaN and infinite coefficients it was given, the
-            // NaN loads of a zero gear ratio, the NaN steering angle estimate of a too small turning radius and
+            // NaN loads of a zero gear ratio and the NaN steering angle estimate of a too small turning radius, the NaN spacings given to EstimateFsiSphRenderCount and
             // the NaN heights of OpenCRG roads with missing grid values.
             assert.ok(fields.every(x => x.trim() && (Number.isFinite(Number(x)) || /^-?(nan|inf)$/.test(x))),
                 `Invalid data in ${name}`);
+            continue;
+        }
+        if (name === "ros-cdr") {
+            // A row kind and a case, then a size and hexadecimal bytes, a value read, or an error text.
+            assert.ok(/^(write|read|error)$/.test(fields[0]) && /^[a-z-]+$/.test(fields[1]) && fields.length >= 4,
+                "Invalid CDR row");
             continue;
         }
         if (name === "ros-handlers") {
@@ -247,10 +253,22 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid OpenSim stand-in row");
             continue;
         }
+        if (name === "archive-in") {
+            // A row kind and a case, then a document, settings, dump text, an exception or the reader state.
+            assert.ok(/^(doc|set|result|state|reject)$/.test(fields[0]) && fields.length >= 3 ||
+                fields[0] === "binary" && /^[01]$/.test(fields[1]), "Invalid archive reader row");
+            continue;
+        }
+        if (name === "archive-model") {
+            // A row kind and a case, a search path or a label, then dump text, names, typeid names or numbers.
+            assert.ok(/^(ascii|ascii-reject|ascii-crash|fetch|isobject|reuse|subfetch|pointermap|tags)$/.test(fields[0]) &&
+                fields.length >= 3, "Invalid archive model row");
+            continue;
+        }
         if (name === "fmi2-visual-shapes") {
             // A case and a row kind, then description fields, names, shape classes or numbers.
-            assert.ok(/^(archive|archive-integer|visual|visual-real)$/.test(fields[0]) &&
-                /^(item|shape|var|move|value|get|reject)$/.test(fields[1]), "Invalid FMI 2 output row");
+            assert.ok(/^(archive|archive-integer|visual|visual-real|visual-unversioned|members)$/.test(fields[0]) &&
+                /^(item|shape|var|move|value|get|reject|member)$/.test(fields[1]), "Invalid FMI 2 output row");
             continue;
         }
         if (name === "gnuplot-script") {
@@ -270,6 +288,20 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
             assert.ok(/^(set|items|item|material|shape|vertex|normal|color|uv|face|nface|uvface|camera|commands|contact|script|data)$/.test(fields[0]) &&
                 (!/^(vertex|normal|color|uv|face|nface|uvface|camera|contact)$/.test(fields[0]) ||
                     fields.slice(1).every(x => x.trim() && Number.isFinite(Number(x)))), "Invalid PovRay program row");
+            continue;
+        }
+        if (name === "sensor-names") {
+            // Enum kind, ordinal and the text of the ChSensorUtils function.
+            assert.ok(fields.length === 3 && fields.slice(0, 2).every(x => /^[0-9]+$/.test(x)) && /^[A-Za-z_ ]+$/.test(fields[2]),
+                "Invalid enum name row");
+            continue;
+        }
+        if (name === "sensor-graph") {
+            // Class, filter, input and result; an update filter error (-4) carries its C++ text, \n for a line break.
+            const [c, k, input, result, ...text] = fields;
+            assert.ok([c, k, input, result].every(x => x.trim() && Number.isFinite(Number(x))) &&
+                (result === "-4" ? text.length === 1 && /^[A-Za-z ]+(\\n)?$/.test(text[0]) : text.length === 0),
+                "Invalid filter graph row");
             continue;
         }
         if (name.startsWith("optix-")) {

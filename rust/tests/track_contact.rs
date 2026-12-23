@@ -589,6 +589,7 @@ impl TrackCustomContact for Penalty {
 /// overlap by 1 cm and approach along X, without gravity.
 fn wheel_and_shoe() -> System {
     let mut system = System::new(Vec3::ZERO);
+    system.set_spring_damper();
     let mut wheel = Body::new(3., Vec3::ZERO).unwrap();
     wheel.radius = 0.1;
     wheel.velocity = Vec3::new(0.5, 0.1, 0.);
@@ -729,6 +730,7 @@ fn m113_shoe_rests_on_a_wheel_with_the_custom_contact() {
     .unwrap();
     let g = 9.81;
     let mut system = System::new(Vec3::new(0., 0., -g));
+    system.set_spring_damper();
     // The wheel turns about Y, as in Chrono; its cylinder lies along the Z axis of the
     // collision frame.
     let mut wheel = Body::new(wheel_spec.mass, Vec3::ZERO).unwrap();
@@ -790,6 +792,7 @@ fn custom_contact_loads_act_at_the_collision_points() {
     }
     let mut system = {
         let mut s = System::new(Vec3::ZERO);
+        s.set_spring_damper();
         for b in wheel_and_shoe().bodies() {
             let mut b = b.clone();
             b.velocity = Vec3::ZERO;

@@ -11,7 +11,9 @@
 # at step 4 and both node forces are zeroed. The run stops there: at step 5
 # ComputeForces erases the broken bond inside its range loop
 # (ChMatterPeriSprings.cpp:71) and the program crashes with a segmentation
-# fault.
+# fault. Boundary flags are cleared before the collision models exist; the
+# broken bond exposes its nodes, and the generator stops if a contact
+# appears (none does).
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -69,6 +71,9 @@ static void run(std::ostream& csv, int id, ChVector3d size, double max_stretch, 
     ChPeridynamics::SetupInitialBonds(&system, cloud);
     for (int step = 1; step <= steps; ++step) {
         system.DoStepDynamics(0.002 * (id == 0) + 0.01 * (id == 1));
+        // A broken bond marks its nodes as boundary; no contact may follow.
+        if (system.GetNumContacts() != 0)
+            throw std::runtime_error("contact");
         for (size_t i = 0; i < nodes.size(); ++i) {
             auto& n = nodes[i];
             auto p = n->GetPos();

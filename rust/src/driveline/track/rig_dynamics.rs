@@ -1,5 +1,9 @@
-use super::{assembly::SinglePinAssembly, RigCommand, TrackAssemblyParts, TrackShoe, TrackTestRig};
+use super::{
+    assembly::{PinLink, TrackAssembly},
+    RigCommand, ShoeContact, TrackAssemblyParts, TrackBrake, TrackShoe, TrackTestRig,
+};
 use crate::{
+    brake::ShaftBrake,
     coupled::Couplings,
     drive::Drive,
     joints::{Joint, Solver},
@@ -29,11 +33,18 @@ pub const VEHICLE_BB_ITERATIONS: usize = 150;
 /// * The system is a `ChSystemNSC` with the solver that `ChVehicle` sets: `ChSolverBB`
 ///   with 150 iterations ([crate::joints::Solver::ChronoBb]), gravity 9.81 m/s² along -Z,
 ///   a recovery speed of 0.6 m/s and Chrono's full position correction.
+/// * The minimum bounce speed is 0.15 m/s, the value that `ChSystemNSC::SetMinBounceSpeed`
+///   documents ([RigDynamics::set_min_bounce_speed]). `ChContactContainerNSC` leaves the
+///   member uninitialized (ChContactContainerNSC.h:149) and `ChTrackTestRig` never sets it,
+///   so the compiled rig reads an indeterminate value (0 in the reference build). Shoes
+///   that hit a wheel slower than the threshold over the restitution settle instead of
+///   bouncing, so the value decides the step: from the same state, 0 and 0.15 m/s give
+///   velocities 0.12 m/s apart within four steps of the M113 rig.
 ///
 /// The materials follow Chrono, whose materials hold `float` values: the post material
 /// is the default `ChContactMaterialData` (friction 0.8, restitution 0.01), the gear
-/// has the sprocket material, the wheels theirs, and the shoes the material of their
-/// pad shapes. NSC contacts combine the smaller friction and restitution of the two
+/// has the sprocket material, the wheels and rollers theirs, and the shoes the material of their
+/// pad shapes (of a band shoe, its body material). NSC contacts combine the smaller friction and restitution of the two
 /// bodies.
 ///
 /// Contacts come from [System::set_custom_contacts]: pass them to [RigDynamics::advance].
@@ -43,11 +54,15 @@ pub struct RigDynamics {
     pub rig: TrackTestRig,
     /// The multibody system.
     pub world: System,
-    /// The axle shaft (shaft 0).
+    /// The axle shaft (shaft 0) and, with a `ChTrackBrakeShafts`, the brake shaft (shaft 1)
+    /// with its open clutch.
     pub train: Train,
     couplings: Couplings,
+    /// The released `ChTrackBrakeShafts` between the chassis and the axle, if the assembly has
+    /// one. A `ChTrackBrakeSimple` adds no element without a braking input.
+    pub brake: Option<ShaftBrake>,
     /// The installed track assembly.
-    pub assembly: SinglePinAssembly,
+    pub assembly: TrackAssembly,
     /// The post bodies.
     pub posts: Vec<usize>,
     /// Joint index of the motor of each post.
@@ -68,13 +83,12 @@ fn float(m: Material) -> Material {
 }
 
 impl RigDynamics {
-    /// Build the rig of a single-pin assembly with the settings of `rig` (made by
+    /// Build the rig of a single-pin, double-pin or band assembly with the settings of `rig` (made by
     /// [TrackTestRig::new] with the same `create_track`). `None` for an assembly that
-    /// [SinglePinAssembly::install] does not build.
+    /// [TrackAssembly::install] does not build. With "Bushing Data" the compiled rig throws in
+    /// its first step, because `ChSolverBB` refuses stiffness matrices; this one solves the
+    /// bushings with the other rows ([System::step]).
     pub fn new(parts: &TrackAssemblyParts, rig: TrackTestRig, create_track: bool) -> Option<Self> {
-        let TrackShoe::SinglePin(shoe) = &parts.shoe else {
-            return None;
-        };
         let mut world = System::new(Vec3::new(0., 0., -9.81));
         world.set_nsc(Some(Nsc {
             recovery: 1.,
@@ -96,13 +110,31 @@ impl RigDynamics {
             inertia: parts.sprocket.axle_inertia,
             ..Shaft::default()
         });
-        let assembly =
-            SinglePinAssembly::install(&mut world, parts, chassis, Vec3::ZERO, create_track, 0)?;
+        let mut assembly =
+            TrackAssembly::install(&mut world, parts, chassis, Vec3::ZERO, create_track, 0)?;
+        // ChDistanceIdler::Construct keeps the default offset of ChLinkLockLinActuator
+        // (0.1 m), so the compiled actuator drives the points 0.1 m beyond the documented
+        // tensioner distance from the first step on.
+        if rig.compiled_quirks && assembly.tensioner.spring().is_none() {
+            assembly.tensioner.set_offset(&mut world, 0.1)?;
+        }
         let mut couplings = Couplings::default();
         couplings.add(assembly.coupling, &world, &train)?;
+        // ChTrackBrakeShafts::Construct: the brake shaft on the chassis, and its open clutch
+        // to the axle.
+        let brake = match &parts.brake {
+            TrackBrake::Shafts(brake) => {
+                Some(brake.install(&world, &mut train, &mut couplings, chassis, 0)?)
+            }
+            TrackBrake::Simple(_) => None,
+        };
         // Materials.
-        let pad = shoe.contact.shapes.first()?.material;
-        let shoe_material = *shoe.contact.materials.get(pad)?;
+        let first = |c: &ShoeContact| c.materials.get(c.shapes.first()?.material).copied();
+        let (shoe_material, link_material) = match &parts.shoe {
+            TrackShoe::SinglePin(shoe) => (first(&shoe.contact)?, None),
+            TrackShoe::DoublePin(shoe) => (first(&shoe.contact)?, Some(shoe.connector_material)),
+            TrackShoe::Band(shoe) => (shoe.body_material, Some(shoe.body_material)),
+        };
         let set = |world: &mut System, id: usize, m: Material| -> Option<()> {
             world.body_mut(id)?.material = float(m);
             Some(())
@@ -112,8 +144,19 @@ impl RigDynamics {
             set(&mut world, w, s.wheel.material)?;
         }
         set(&mut world, assembly.idler_wheel, parts.idler_wheel.material)?;
+        for (&r, p) in assembly.rollers.iter().zip(&parts.rollers) {
+            set(&mut world, r, p.material)?;
+        }
         for &s in &assembly.shoes {
             set(&mut world, s, shoe_material)?;
+        }
+        for &c in assembly.connectors.iter().flatten() {
+            set(&mut world, c, link_material?)?;
+        }
+        if let (TrackShoe::DoublePin(shoe), true) = (&parts.shoe, rig.compiled_quirks) {
+            for &c in assembly.connectors.iter().flatten() {
+                world.body_mut(c)?.inertia = shoe.connector_body(true).1;
+            }
         }
         // Posts.
         let post_material = Material {
@@ -151,6 +194,7 @@ impl RigDynamics {
             world,
             train,
             couplings,
+            brake,
             assembly,
             posts,
             motors,
@@ -184,6 +228,7 @@ impl RigDynamics {
                 Drive::linear_position(0, next.posts[i], at, -axis, law, 0.6, &self.reference)?;
             next.world.joints[next.motors[i]] = Joint::Drive(drive);
         }
+        next.assembly.tensioner.update(&mut next.world)?;
         next.train.shafts[0].torque = command.axle_load;
         if !next.world.set_custom_contacts(contacts) {
             return None;
@@ -193,6 +238,114 @@ impl RigDynamics {
             .ok()?;
         *self = next;
         Some(())
+    }
+
+    /// `ChIterativeSolver::SetMaxIterations`: the iterations of the solver in each step
+    /// ([VEHICLE_BB_ITERATIONS] by default). A count of 0 or above 4,096 is refused with the
+    /// rig unchanged.
+    pub fn set_max_iterations(&mut self, iterations: usize) -> Option<()> {
+        let settings = BbContactSettings {
+            max_iterations: iterations,
+            record_violation: false,
+        };
+        self.world.set_bb_contact_settings(settings).then_some(())
+    }
+
+    /// `ChSystemNSC::SetMinBounceSpeed`: the smallest rebound speed (restitution times the
+    /// approach speed) in m/s for which a contact bounces. A negative or non-finite speed
+    /// is refused with the rig unchanged.
+    pub fn set_min_bounce_speed(&mut self, speed: f64) -> Option<()> {
+        if !speed.is_finite() || speed < 0. {
+            return None;
+        }
+        let mut nsc = self.world.nsc()?;
+        nsc.bounce_threshold = speed;
+        self.world.set_nsc(Some(nsc)).then_some(())
+    }
+
+    /// The minimum bounce speed in m/s (`ChContactContainerNSC::GetMinBounceSpeed`).
+    pub fn min_bounce_speed(&self) -> f64 {
+        self.world.nsc().map_or(0., |n| n.bounce_threshold)
+    }
+
+    /// `ChTrackTestRig::GetActuatorForce`: the force of the position motor of post
+    /// `index` at the last step in N (`ChLinkMotorLinearPosition::GetMotorForce`).
+    /// `None` for an unknown post.
+    pub fn actuator_force(&self, index: usize) -> Option<f64> {
+        self.world.drive_reaction(*self.motors.get(index)?)
+    }
+
+    /// `ChTrackTestRig::GetActuatorMarkerDist`: `ChLinkMotorLinear::GetMotorPos` of the
+    /// motor of post `index`, the position of its chassis marker along the Z axis of its
+    /// post marker in m. Both markers start at the post with the Z axis down, so this is
+    /// the rise of the post above its start. `None` for an unknown post.
+    pub fn actuator_marker_dist(&self, index: usize) -> Option<f64> {
+        let post = *self.posts.get(index)?;
+        let at = *self.rig.posts().get(index)?;
+        let down = Quat::from_axis_angle(Vec3::X, PI);
+        let marker = |reference: &Body, now: &Body| {
+            let built = Frame::new(reference.position, reference.orientation);
+            let local = Frame::new(
+                built.inverse_transform_point(at),
+                reference.orientation.conjugate() * down,
+            );
+            Frame::new(
+                Frame::new(now.position, now.orientation).transform_point(local.position),
+                now.orientation * local.rotation,
+            )
+        };
+        let chassis = marker(self.reference.first()?, self.world.body(0)?);
+        let carrier = marker(self.reference.get(post)?, self.world.body(post)?);
+        Some(carrier.inverse_transform_point(chassis.position).z)
+    }
+
+    /// `ChTrackTestRig::GetMass`: the mass of the track assembly in kg, summed in the
+    /// order of `ChTrackAssembly::InitializeInertiaProperties`: the gear, the idler
+    /// (carrier plus wheel), each suspension (arm plus road wheel), the rollers and the
+    /// shoes. With [TrackTestRig::compiled_quirks] it is 0 as compiled: the rig never
+    /// calls `InitializeInertiaProperties`, so `ChTrackAssembly::GetMass` keeps the zero of
+    /// the `ChPart` constructor (ChTrackTestRig.cpp:342), against its documentation.
+    pub fn mass(&self) -> f64 {
+        if self.rig.compiled_quirks {
+            return 0.;
+        }
+        let a = &self.assembly;
+        let m = |b: usize| self.world.body(b).map_or(0., Body::mass);
+        let mut total = m(a.sprocket);
+        total += m(a.carrier) + m(a.idler_wheel);
+        for (&arm, &wheel) in a.arms.iter().zip(&a.road_wheels) {
+            total += m(arm) + m(wheel);
+        }
+        for &b in a
+            .rollers
+            .iter()
+            .chain(&a.shoes)
+            .chain(a.connectors.iter().flatten())
+        {
+            total += m(b);
+        }
+        total
+    }
+
+    /// `ChTrackShoe::GetTension` of shoe `index` of a chain with bushings: the force of its
+    /// pin bushing on the shoe in N, in the axes of the pin frame of the shoe
+    /// (`ChLoadBodyBodyBushingGeneric::GetForce`), or the sum over its left and right pins, at
+    /// the current state. `None` for an unknown shoe and for a chain with joints, whose
+    /// reaction forces the [System] does not report.
+    pub fn tension(&self, index: usize) -> Option<Vec3> {
+        let mut total = Vec3::ZERO;
+        for &pin in self.assembly.pins.get(index)? {
+            let PinLink::Bushing(id) = pin else {
+                return None;
+            };
+            let [x, y, z, ..] = self
+                .world
+                .bushing(id)?
+                .response(self.world.bodies())?
+                .wrench;
+            total += Vec3::new(x, y, z);
+        }
+        Some(total)
     }
 
     /// The shoe bodies with their pose: position and rotation, in assembly order.

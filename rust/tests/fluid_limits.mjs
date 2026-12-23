@@ -82,8 +82,11 @@ for (const [count, ok] of [[LIMIT, true], [LIMIT + 1, false]]) {
 }
 console.log(`wave tank: ${LIMIT} walls accepted, one more refused, ${mib(tank)} MiB`);
 
-// DEM grains share the neighbor search: 2048 grains within one diameter step, 2049 are refused unchanged.
-for (const [count, ok] of [[2048, true], [2049, false]]) {
+// DEM grains within one diameter: each touches every other one. 13 grains
+// step (12 partners each, MAX_SPHERES_TOUCHED_BY_SPHERE of ChDemDefines.h);
+// 14 are refused unchanged, where the CUDA kernel aborts. The partner limit
+// acts long before the 2048 grains of one neighbor-grid cell.
+for (const [count, ok] of [[13, true], [14, false]]) {
     const dem = (await WebAssembly.instantiate(module, {})).exports;
     assert.ok(dem.dem_init(0.01, 0.001, 1e5, 0.1, 0, -9.81, 0, -1, -1, -1, 1, 1, 1));
     for (let i = 0; i < count; i++) assert.ok(dem.dem_add(i * 1e-7, 0, 0, 0, 0, 0));

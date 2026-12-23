@@ -2,7 +2,7 @@ name	line	rust	js	evidence
 class ChApi ChVisualShapeSurface	25	rust/src/nurbs_surface/display.rs NurbsSurface::irrlicht_surface	createNurbsSurface.irrlichtSurface	rust/tests/irrlicht_surface.rs + rust/tests/irrlicht_surface.mjs — Snapshot of ChIrrNodeShape::UpdateSurface on NURBS patches.
 ChVisualShapeSurface()	27	missing	missing	missing — Requires initialized geometry.
 ChVisualShapeSurface(surf)	28	rust/src/nurbs_surface/display.rs DisplaySurface.resolution	createNurbsSurface.irrlichtSurface.resolution	rust/tests/irrlicht_surface.rs + rust/tests/irrlicht_surface.mjs — Resolution and geometry chosen on a patch at sampling time.
-~ChVisualShapeSurface()	30	missing	missing	missing — Managed by Rust and JS lifetimes.
+~ChVisualShapeSurface()	30	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 GetSurfaceGeometry	33	missing	missing	missing — Patch held by caller.
 SetSurfaceGeometry	36	missing	missing	missing — Caller samples a different patch or edits the control net in place.
 IsWireframe	39	rust/src/nurbs_surface/display.rs DisplaySurface.wireframe	createNurbsSurface.irrlichtSurface.wireframe	rust/tests/irrlicht_surface.rs + rust/tests/irrlicht_surface.mjs — Flag on each snapshot.

@@ -84,6 +84,7 @@ fn parameter_files() {
 fn mounting_gives_the_spindle_the_shape() {
     for quirks in [false, true] {
         let mut world = System::new(Vec3::new(0., 0., -9.81));
+        world.set_spring_damper();
         let spindle = world.add_body(Body::new(10., Vec3::new(0., 0., 1.)).unwrap());
         let rim = WheelSpec::from_json(WHEEL).unwrap();
         let rim_mass = rim.mass;
@@ -132,6 +133,7 @@ fn mesh_tire_moves_with_the_offset() {
     let rim = WheelSpec::from_json(WHEEL).unwrap();
     for (offset, moved) in [(0.0005, false), (0.1, true)] {
         let mut world = System::new(Vec3::ZERO);
+        world.set_spring_damper();
         let spindle = world.add_body(Body::new(10., Vec3::Z).unwrap());
         world
             .add_rigid_wheel(spindle, rim, offset, t.clone(), mesh.clone())
@@ -155,6 +157,7 @@ fn mesh_tire_moves_with_the_offset() {
 fn invalid_mounts_leave_the_system_unchanged() {
     let rim = WheelSpec::from_json(WHEEL).unwrap();
     let mut world = System::new(Vec3::new(0., 0., -9.81));
+    world.set_spring_damper();
     let spindle = world.add_body(Body::new(10., Vec3::Z).unwrap());
     let mut shaped = Body::cylinder(1., Vec3::ZERO, 0.1, 0.1).unwrap();
     shaped.fixed = true;
@@ -199,6 +202,7 @@ fn touches_the_floor_at_the_tire_radius() {
     for (quirks, touch) in [(false, 0.467), (true, 0.467 - 0.1)] {
         for (lift, hit) in [(-0.001, true), (0.001, false)] {
             let mut world = System::new(Vec3::new(0., 0., -9.81));
+            world.set_spring_damper();
             floor(&mut world);
             let spindle = world.add_body(Body::new(10., Vec3::new(0., 0., touch + lift)).unwrap());
             world

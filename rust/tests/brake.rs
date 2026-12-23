@@ -20,6 +20,7 @@ const WHEEL: BrakeSpec = BrakeSpec {
 
 fn setup(fixed: bool, speed: f64) -> (System, Train, Couplings) {
     let mut world = System::new(Vec3::ZERO);
+    world.joint_solver = chrono_rs::joints::Solver::Psor;
     let mut housing = Body::new(10., Vec3::ZERO).unwrap();
     housing.fixed = fixed;
     housing.inertia = Vec3::new(2., 3., 4.);
