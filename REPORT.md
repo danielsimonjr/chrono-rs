@@ -1,11 +1,11 @@
 # Lane fea-step3: report
 
-Branch `rust-fea-step3`, ten commits on `port-chain`. The last pushed commit is
-`7086b506` (Share one backward-difference Jacobian).
+Branch `rust-fea-step3`, eleven commits on `port-chain`. The last pushed commit is
+`c64a5390` (Weight link rows in the static residual and bound bushing tables).
 
 ## Gates
 
-Every gate ran on the last commit and passed:
+Every gate ran on `c64a5390` and passed:
 
 - `cargo clippy --all-targets -D warnings`, native and wasm32
 - `RUSTDOCFLAGS="-D warnings" cargo doc`
@@ -90,9 +90,9 @@ Fixture `fea-linearized-damping`, 240 rows × 40 columns, covers four runs.
 
 | Step | Compiled C++ | Rust, compiled step | Rust, consistent damping |
 |---|---|---|---|
-| 1 ms | 0.7968714971983155 m/s | 0.7968714874791101 m/s | 0.123 m/s |
-| 0.1 ms | 0.751 m/s | within the run tolerance above | 0.0122 m/s |
-| 0.01 ms | not run | not run | 0.00122 m/s |
+| 1 ms | 0.7968714874791101 m/s | 0.7968714971983155 m/s | 0.1233 m/s |
+| 0.1 ms | 0.7505057445630647 m/s | 0.7505057430424291 m/s | 0.01220 m/s |
+| 0.01 ms | not run | not run | 0.001218 m/s |
 
 **Setup.** My magnitudes differ from those in the brief (1.31e-2 and 1.04e-2). My setup is:
 
@@ -102,7 +102,7 @@ Fixture `fea-linearized-damping`, 240 rows × 40 columns, covers four runs.
 
 ## Item 1: one step for every mesh
 
-### Hexahedra on the mixed mesh (`84277251`, `93d23230`)
+### Hexahedra on the mixed mesh (`84277251`, `93d23230`, `c64a5390`)
 
 `fea::step::Element::Hexa(CorotHexa)` is a mixed-mesh element, and `hexa::Mesh` is now a wrapper over `fea::step::Mesh` (`mixed()` gives the inner mesh). Its static and implicit steps use the sparse LU of the mixed mesh in place of its own conjugate-gradient solve.
 
@@ -118,7 +118,8 @@ Fixture `fea-linearized-damping`, 240 rows × 40 columns, covers four runs.
 
 **Singular static solves.** The LU refuses only exact zero pivots, so a free mesh under a net load returned a rigid drift instead of `SolveFailed`. `ancf_core::STATIC_RESIDUAL_LIMIT` (1e-6) now refuses any static solve whose relative residual `|K dx - F| / |F|` is above it.
 
-- **Calibration:** the free hexahedron gives 48. The largest ratio over every static replay (the ANCF, Reissner, hexahedron, mixed and field fixtures) is 1.8e-11.
+- **Units:** the link rows (m) are weighted by the largest stiffness on the diagonal, so every row compares in newtons. Without the weight, a 2e11 Pa tetrahedron closing a link gap with no load was falsely refused. `a_stiff_static_solve_closes_a_link_gap` now covers gaps of 1 cm, 1 µm and 1 nm.
+- **Calibration:** the free hexahedron gives 48. The largest weighted ratio over every static replay (the ANCF, Reissner, hexahedron, mixed and field fixtures) and the new test is 1.8e-11.
 - **Mutation check:** raising the limit to 1e2 fails the restored rejection test.
 - **Behaviour now:** a self-balanced load on a free mesh still solves.
 
@@ -126,9 +127,9 @@ Fixture `fea-linearized-damping`, 240 rows × 40 columns, covers four runs.
 
 **WebAssembly memory.** The mixed-mesh limits now apply to `hexa::Mesh`:
 
-- A 40 × 2 × 2 beam of 20-node hexahedra solves.
-- A 16 × 8 × 8 cube (1,024 elements) passes `MAX_MATRIX_ENTRIES` and is refused.
-- Both stay below 96 MiB: 29 MiB peak accepted and 64 MiB refused, measured in a scratch run. `fea_hexa.mjs` asserts only the 96 MiB bound.
+- The densest accepted block I measured, 8 × 6 × 6 twenty-node hexahedra, solves at 80 MiB. That includes the copy of the matrix kept for the residual check.
+- A 16 × 8 × 8 cube (1,024 elements) passes `MAX_MATRIX_ENTRIES` and is refused at 64 MiB.
+- `fea_hexa.mjs` asserts both cases below 96 MiB. Other blocks measured: 60 × 2 × 2 at 49 MiB, 16 × 4 × 4 at 65 MiB, 24 × 4 × 3 at 73 MiB.
 - Larger hexahedron meshes than before are now refused in WebAssembly, because the matrix limit (768K entries) binds first.
 
 ### Hexahedron face pressure (`49885e35`)
@@ -161,7 +162,13 @@ Fixture `fea-hexa-pressure`, 41 rows × 195 columns:
 - `loads::Bushing::jacobians`
 - the hinge springs of `beam::euler`
 
-**Change in the bushing.** Its columns used `-(m - b) / δ`. They now use `(Q1 - Q0) * (-1 / δ)`, like the other two and the C++, which moves them by at most one ulp. Every bushing, hinge and mixed-load replay passes.
+The brief named `beam::euler` "step_terms". No such function exists; the only backward difference in `beam::euler` is `hinge::spring` `jacobians`, so that is what I merged.
+
+**Change in the bushing.** Its columns used `-(m - b) / δ`. They now use `(Q1 - Q0) * (-1 / δ)`, like the other two and the C++, which moves them by at most one ulp.
+
+**Change in the hinge spring.** The old velocity loop added the increment to the spin in place and subtracted it back, as the C++ does (ChLoad.cpp:451-454). That can leave the last bit changed for later columns. The shared function perturbs a copy instead.
+
+**Check.** Every bushing, hinge and mixed-load replay passes, natively and in WebAssembly (loads_body_jacobian, euler_frame, fea_mixed_loads, fea_node_bushing_step, fea_xyz_body_bushing).
 
 **Mutation check.** Scaling the factor by 1.01 fails replays of all three users: fea_mixed_loads, fea_xyz_body_bushing, loads, loads_body_jacobian and euler_frame.
 
@@ -184,7 +191,13 @@ Fixture `fea-xyz-body-bushing`, 102 rows × 46 columns: two bushings with clampe
 
 **Reported force.** `GetForce` after a compiled step is the force at the end of the step. That matches `body_load_output` after the next step, which is the one-step shift fea_mixed_loads already uses.
 
-**Audit.** ChLoadsNodeXYZ.h: nine of the ten rows of the class are filled. `Clone` and `GetDamping` remain missing.
+**Audit.** ChLoadsNodeXYZ.h: eight of the ten rows of the class are filled, and the header's missing count falls from 37 to 29. `Clone` and `GetDamping` remain missing.
+
+**WebAssembly limit.** The force tables of the bushings of one Wasm mesh hold at most 262,144 points (4 MiB). Without the cap, 4,096 bushings with three full tables would need about 800 MiB. `fea_xyz_body_bushing.mjs` checks the following:
+
+- 21 bushings with three tables of 4,096 points fit.
+- The 22nd is refused.
+- A step then stays below 96 MiB.
 
 ## C++ defects
 
@@ -201,8 +214,10 @@ Fixture `fea-xyz-body-bushing`, 102 rows × 46 columns: two bushings with clampe
 
 ## What remains, and why
 
-- **Trusses on the one step.** `truss.rs` has 2,447 lines, five solve sites and its own analyses (static, incremental, rheonomic, SMC contact, face and frame links, dynamic bodies), with more than ten replay suites. The mixed mesh has no bar element. This did not fit the remaining budget after the items above.
-- **`beam::euler` and the shells on the one step.** Not started, for the same reason.
+- **Trusses on the one step.** Not started. I put the hexahedron face pressure, the bushing, the Jacobian merge and the review corrections ahead of it.
+  - **Size:** `truss.rs` and its submodules have 2,447 lines, five solve sites and their own analyses (static, incremental, rheonomic, SMC contact, face and frame links, dynamic bodies), with more than ten replay suites.
+  - **Next step:** add a bar variant to `fea::step::Element` on the `CorotHexa` pattern, then move only the two transient steps (`step_implicit`, `step_chrono_implicit`). It still has to be checked whether `step_implicit` equals `set_consistent_damping(true)`.
+- **`beam::euler` and the shells on the one step.** Not started.
 - **Item 2:** ChContactSurfaceMesh.
 - **Item 4:** the tires (ANCF, Reissner, SolidFEATire with the Abaqus reader, ChVehicleCosimTireNodeFlexible).
 - **Item 5:** the builders and mate reactions.
