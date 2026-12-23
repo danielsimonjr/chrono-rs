@@ -711,25 +711,25 @@ test evidence can still have an implementation.
 | [ChToeBarPushPipeAxle.h](ChToeBarPushPipeAxle.h.tsv) | 32 | 3 | 3 | 1 |
 | [ChToeBarRigidPanhardAxle.h](ChToeBarRigidPanhardAxle.h.tsv) | 36 | 3 | 3 | 1 |
 | [DeDionAxle.h](DeDionAxle.h.tsv) | 3 | 1 | 1 | 1 |
-| [DoubleWishbone.h](DoubleWishbone.h.tsv) | 33 | 1 | 1 | 1 |
-| [DoubleWishboneReduced.h](DoubleWishboneReduced.h.tsv) | 15 | 1 | 1 | 1 |
+| [DoubleWishbone.h](DoubleWishbone.h.tsv) | 33 | 1 | 1 | 3 |
+| [DoubleWishboneReduced.h](DoubleWishboneReduced.h.tsv) | 15 | 1 | 1 | 3 |
 | [GenericWheeledSuspension.h](GenericWheeledSuspension.h.tsv) | 15 | 1 | 1 | 15 |
 | [HendricksonPRIMAXX.h](HendricksonPRIMAXX.h.tsv) | 34 | 1 | 1 | 1 |
 | [LeafspringAxle.h](LeafspringAxle.h.tsv) | 3 | 1 | 1 | 1 |
-| [MacPhersonStrut.h](MacPhersonStrut.h.tsv) | 29 | 1 | 1 | 1 |
-| [MultiLink.h](MultiLink.h.tsv) | 31 | 1 | 1 | 1 |
+| [MacPhersonStrut.h](MacPhersonStrut.h.tsv) | 29 | 1 | 1 | 3 |
+| [MultiLink.h](MultiLink.h.tsv) | 31 | 1 | 1 | 3 |
 | [PushPipeAxle.h](PushPipeAxle.h.tsv) | 3 | 1 | 1 | 1 |
 | [RigidPanhardAxle.h](RigidPanhardAxle.h.tsv) | 3 | 1 | 1 | 1 |
 | [RigidPinnedAxle.h](RigidPinnedAxle.h.tsv) | 13 | 1 | 1 | 1 |
 | [RigidSuspension.h](RigidSuspension.h.tsv) | 8 | 1 | 1 | 1 |
 | [SAELeafspringAxle.h](SAELeafspringAxle.h.tsv) | 3 | 1 | 1 | 1 |
 | [SAEToeBarLeafspringAxle.h](SAEToeBarLeafspringAxle.h.tsv) | 3 | 1 | 1 | 1 |
-| [SemiTrailingArm.h](SemiTrailingArm.h.tsv) | 18 | 1 | 1 | 1 |
-| [SingleWishbone.h](SingleWishbone.h.tsv) | 26 | 1 | 1 | 1 |
-| [SolidAxle.h](SolidAxle.h.tsv) | 39 | 1 | 1 | 1 |
+| [SemiTrailingArm.h](SemiTrailingArm.h.tsv) | 18 | 1 | 1 | 3 |
+| [SingleWishbone.h](SingleWishbone.h.tsv) | 26 | 1 | 1 | 3 |
+| [SolidAxle.h](SolidAxle.h.tsv) | 39 | 1 | 1 | 3 |
 | [SolidBellcrankThreeLinkAxle.h](SolidBellcrankThreeLinkAxle.h.tsv) | 3 | 1 | 1 | 1 |
 | [SolidThreeLinkAxle.h](SolidThreeLinkAxle.h.tsv) | 3 | 1 | 1 | 1 |
-| [ThreeLinkIRS.h](ThreeLinkIRS.h.tsv) | 28 | 1 | 1 | 1 |
+| [ThreeLinkIRS.h](ThreeLinkIRS.h.tsv) | 28 | 1 | 1 | 3 |
 | [ToeBarDeDionAxle.h](ToeBarDeDionAxle.h.tsv) | 3 | 1 | 1 | 1 |
 | [ToeBarLeafspringAxle.h](ToeBarLeafspringAxle.h.tsv) | 3 | 1 | 1 | 1 |
 | [ToeBarPushPipeAxle.h](ToeBarPushPipeAxle.h.tsv) | 3 | 1 | 1 | 1 |
@@ -759,7 +759,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 15782 | 4750 | 5805 | 5282 |
+| **All reviewed declarations** | 15782 | 4750 | 5805 | 5298 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
