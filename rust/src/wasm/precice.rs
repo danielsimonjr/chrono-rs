@@ -549,6 +549,185 @@ fn mbs_loads(text: &str, bodies: usize) -> Option<MbsLoads> {
     })
 }
 
+/// The before-step (2) and after-step (5) rows of the generators for the
+/// bodies `ids`.
+fn record_steps(mbs: &mut crate::precice::Mbs, trace: &Trace, ids: Vec<usize>) {
+    use crate::physics::System;
+    let push = |v: &mut Vec<f64>, a: Vec3| v.extend([a.x, a.y, a.z]);
+    let (t, before) = (trace.clone(), ids.clone());
+    mbs.set_before_step(Some(Box::new(move |s: &mut System, time, _| {
+        let mut v = vec![2., time];
+        for b in before.iter().filter_map(|&i| s.body(i)) {
+            let a = b.accumulator(0).unwrap_or_default();
+            push(&mut v, a.force);
+            push(&mut v, a.torque);
+        }
+        t.borrow_mut().push(v);
+    })));
+    let t = trace.clone();
+    mbs.set_after_step(Some(Box::new(move |s: &mut System, time, step| {
+        let mut v = vec![5., time, step];
+        for b in ids.iter().filter_map(|&i| s.body(i)) {
+            let r = b.reference_moving_frame().frame;
+            push(&mut v, r.position);
+            v.extend([r.rotation.w, r.rotation.x, r.rotation.y, r.rotation.z]);
+            push(&mut v, b.velocity);
+            push(&mut v, b.angular_velocity);
+        }
+        t.borrow_mut().push(v);
+    })));
+}
+
+/// Whether the trace of a run stays in the budget of [MAX_MBS_VALUES].
+fn mbs_budget(
+    adapter: &Adapter<ScriptedPartner>,
+    passes: f64,
+    bodies: usize,
+    points: usize,
+) -> bool {
+    let meshes = adapter.mesh_names();
+    let blocks: usize = meshes
+        .iter()
+        .map(|m| adapter.read_names(m).len() + adapter.write_names(m).len())
+        .sum();
+    let vertices = points.max(bodies) as f64;
+    let values = passes * (blocks as f64 * (4. + 3. * vertices) + 16. * bodies as f64 + 8.);
+    meshes.len() <= MAX_MBS_MESHES && blocks <= MAX_MBS_BLOCKS && values <= MAX_MBS_VALUES
+}
+
+/// The rows of a run, each after its length, and the row [99, error code] of
+/// a rejected one.
+fn flat_rows(trace: &Trace, error: Option<crate::precice::Error>) -> Vec<f64> {
+    let mut out = Vec::new();
+    for row in trace.borrow_mut().drain(..) {
+        out.push(row.len() as f64);
+        out.extend_from_slice(&row);
+    }
+    if let Some(error) = error {
+        out.extend([2., 99., error as u32 as f64]);
+    }
+    out
+}
+
+/// Most files of [precice_mbs_yaml_file] and their bytes together.
+const MAX_YAML_FILES: usize = 16;
+
+thread_local! {
+    /// The files of the next [precice_mbs_yaml_trace], by name.
+    static YAML_FILES: RefCell<std::collections::BTreeMap<String, Vec<u8>>> =
+        const { RefCell::new(std::collections::BTreeMap::new()) };
+}
+
+/// Keeps a file for the next [precice_mbs_yaml_trace]: the first
+/// `name_length` bytes of the input buffer are the name that the YAML files
+/// give it, the rest its content. A repeated name replaces the file. Returns
+/// the length of the content; 0, with the files unchanged, for an empty name
+/// or content, a name that is not UTF-8, more than 16 files or more than
+/// 16 MiB together.
+#[no_mangle]
+pub extern "C" fn precice_mbs_yaml_file(name_length: usize) -> usize {
+    INPUT.with_borrow(|bytes| {
+        let Some((name, content)) = bytes.split_at_checked(name_length) else {
+            return 0;
+        };
+        let Ok(name) = std::str::from_utf8(name) else {
+            return 0;
+        };
+        if name.is_empty() || content.is_empty() {
+            return 0;
+        }
+        YAML_FILES.with_borrow_mut(|files| {
+            let others = files.iter().filter(|(n, _)| *n != name);
+            let (count, size) = others.fold((0, 0), |(c, s), (_, b)| (c + 1, s + b.len()));
+            if count >= MAX_YAML_FILES || size + content.len() > MAX_MBS_FILE {
+                return 0;
+            }
+            files.insert(name.to_owned(), content.to_vec());
+            content.len()
+        })
+    })
+}
+
+/// The YAML constructor of ChPreciceAdapterMbs (Mbs::from_yaml) with the
+/// scripted partner of precice-mbs-yaml.sh. Input text: preCICE XML, NUL,
+/// the YAML file; the files that it names come from [precice_mbs_yaml_file]
+/// and are taken by this call. Flags: 1 output enabled, 2 compiled quirks, 4
+/// initial data. The rows are those of [precice_mbs_trace] for the coupling
+/// bodies; then [43, enforce_realtime]; the last value is the length of the
+/// text of `mesh_text`: the names of the coupling bodies, one per line, NUL
+/// and the output file. Returns the number of values, 0 for invalid input.
+#[no_mangle]
+pub extern "C" fn precice_mbs_yaml_trace(
+    window: f64,
+    end: f64,
+    iterations: u32,
+    flags: u32,
+) -> usize {
+    use crate::precice::{Mbs, YamlFiles};
+    let files = YAML_FILES.take();
+    let text = INPUT.with_borrow(|b| {
+        (b.len() <= MAX_TEXT)
+            .then(|| String::from_utf8(b.clone()).ok())
+            .flatten()
+    });
+    let Some(text) = text else { return 0 };
+    let Some((xml, yaml)) = text.split_once('\0') else {
+        return 0;
+    };
+    let trace: Trace = Rc::new(RefCell::new(Vec::new()));
+    let script = Script::reference(window, end, iterations as usize, flags & 4 != 0);
+    let Some(partner) = ScriptedPartner::new(script, trace.clone()) else {
+        return 0;
+    };
+    if flags >= 8 {
+        return 0;
+    }
+    let (mut names, mut file) = (String::new(), Vec::new());
+    let map: YamlFiles = files.iter().map(|(n, b)| (n.as_str(), &b[..])).collect();
+    let result = match Mbs::from_yaml::<ScriptedPartner>(xml, yaml, &map, flags & 2 != 0) {
+        Err(error) => Err(error),
+        Ok((mut adapter, mut mbs)) => {
+            let steps = (window / mbs.time_step().min(window)).ceil();
+            let passes = (end / window).ceil() * iterations as f64 * steps;
+            let ids = mbs.coupling_bodies();
+            let (bodies, points) = (mbs.system().bodies().len(), mbs.num_points());
+            if passes.is_nan()
+                || passes > MAX_PASSES
+                || bodies > MAX_MBS_BODIES
+                || points > MAX_MBS_POINTS
+                || !mbs_budget(&adapter, passes, ids.len(), points)
+            {
+                return 0;
+            }
+            for b in ids.iter().filter_map(|&i| mbs.system().body(i)) {
+                names.push_str(&b.name());
+                names.push('\n');
+            }
+            record_steps(&mut mbs, &trace, ids);
+            adapter.enable_output(flags & 1 != 0);
+            (|| {
+                adapter.initialize(partner, &mut mbs)?;
+                adapter.run(&mut mbs, MAX_PASSES as usize)?;
+                adapter.finalize(&mut mbs)?;
+                let db = adapter.output_file().transpose()?;
+                file = db.map(|(_, bytes)| bytes).unwrap_or_default();
+                let realtime = f64::from(u8::from(mbs.realtime()));
+                trace.borrow_mut().push(vec![43., realtime]);
+                Ok(())
+            })()
+        }
+    };
+    let mut out = flat_rows(&trace, result.err());
+    let mut bytes = names.into_bytes();
+    bytes.push(0);
+    bytes.extend(file);
+    out.push(bytes.len() as f64);
+    INPUT.with(|slot| slot.replace(bytes));
+    let len = out.len();
+    DATA.with(|slot| slot.replace(out));
+    len
+}
+
 /// ChPreciceAdapterMbs with the scripted partner of precice-mbs.sh. Input
 /// text: preCICE XML, NUL, adapter YAML, NUL, then whitespace-separated
 /// numbers: the body count and each body as [mbs_body] reads it, with the
@@ -648,41 +827,12 @@ pub extern "C" fn precice_mbs_trace(
     if adapter.read_configuration_yaml(yaml).is_err() {
         return 0;
     }
-    let meshes = adapter.mesh_names();
-    let blocks: usize = meshes
-        .iter()
-        .map(|m| adapter.read_names(m).len() + adapter.write_names(m).len())
-        .sum();
-    let vertices = total.max(points.len()) as f64;
-    let values = passes * (blocks as f64 * (4. + 3. * vertices) + 16. * points.len() as f64 + 8.);
-    if meshes.len() > MAX_MBS_MESHES || blocks > MAX_MBS_BLOCKS || values > MAX_MBS_VALUES {
+    if !mbs_budget(&adapter, passes, points.len(), total) {
         return 0;
     }
     mbs.set_compiled_quirks(flags & 2 != 0);
-    let push = |v: &mut Vec<f64>, a: Vec3| v.extend([a.x, a.y, a.z]);
     let ids: Vec<usize> = (0..points.len()).collect();
-    let t = trace.clone();
-    mbs.set_before_step(Some(Box::new(move |s: &mut System, time, _| {
-        let mut v = vec![2., time];
-        for b in s.bodies() {
-            let a = b.accumulator(0).unwrap_or_default();
-            push(&mut v, a.force);
-            push(&mut v, a.torque);
-        }
-        t.borrow_mut().push(v);
-    })));
-    let t = trace.clone();
-    mbs.set_after_step(Some(Box::new(move |s: &mut System, time, step| {
-        let mut v = vec![5., time, step];
-        for b in s.bodies() {
-            let r = b.reference_moving_frame().frame;
-            push(&mut v, r.position);
-            v.extend([r.rotation.w, r.rotation.x, r.rotation.y, r.rotation.z]);
-            push(&mut v, b.velocity);
-            push(&mut v, b.angular_velocity);
-        }
-        t.borrow_mut().push(v);
-    })));
+    record_steps(&mut mbs, &trace, ids.clone());
     let result = (|| {
         adapter.set_compiled_quirks(flags & 2 != 0);
         for (body, p) in ids.iter().zip(&points) {
@@ -707,14 +857,7 @@ pub extern "C" fn precice_mbs_trace(
         adapter.run(&mut mbs, MAX_PASSES as usize)?;
         adapter.finalize(&mut mbs)
     })();
-    let mut out = Vec::new();
-    for row in trace.borrow_mut().drain(..) {
-        out.push(row.len() as f64);
-        out.extend_from_slice(&row);
-    }
-    if let Err(error) = result {
-        out.extend([2., 99., error as u32 as f64]);
-    }
+    let out = flat_rows(&trace, result.err());
     let len = out.len();
     DATA.with(|slot| slot.replace(out));
     len

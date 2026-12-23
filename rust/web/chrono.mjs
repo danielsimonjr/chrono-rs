@@ -19930,6 +19930,46 @@ export async function tracePreciceMbs(source, { xml, yaml, bodies, window = 0.05
     return { rows, error };
 }
 
+// The YAML constructor of ChPreciceAdapterMbs with the scripted partner of precice-mbs-yaml.sh: `yaml` is the text of a
+// `type: MBS` file with a `precice_adapter_config`; `files` maps the names in it (model, solver, points and BEMIO file)
+// to their text or bytes, at most 16 files and 16 MiB. `output` enables the output database that the YAML describes.
+// Returns the event rows of the coupling `bodies` (their names, in the order they were added), the error code of a
+// rejected run, `realtime` (enforce_realtime of the file: the run does not wait, pace the frames of the page instead)
+// and the bytes of the output `file`. At most 16 bodies, 4096 points and 2000 coupling passes.
+export async function tracePreciceMbsYaml(source, { xml, yaml, files = {}, window = 0.05, end = 0.2, iterations = 1,
+    output = false, compiledQuirks = false, initialData = false } = {}) {
+    const text = v => typeof v === "string" && v.length > 0 && !v.includes("\0");
+    check(text(xml) && text(yaml) && files && typeof files === "object");
+    check([window, end].every(x => Number.isFinite(x) && x > 0));
+    check(Number.isInteger(iterations) && iterations >= 1 && iterations <= 1000);
+    check([output, compiledQuirks, initialData].every(b => typeof b === "boolean"));
+    const wasm = await instantiate(source);
+    const encoder = new TextEncoder();
+    for (const [name, content] of Object.entries(files)) {
+        const head = encoder.encode(name), body = typeof content === "string" ? encoder.encode(content) : content;
+        check(head.length > 0 && body instanceof Uint8Array && body.length > 0 && body.length <= 16 << 20);
+        const bytes = new Uint8Array(head.length + body.length);
+        bytes.set(head);
+        bytes.set(body, head.length);
+        writeBytes(wasm, bytes);
+        check(wasm.precice_mbs_yaml_file(head.length) === body.length);
+    }
+    writeText(wasm, [xml, yaml].join("\0"));
+    const flags = (output ? 1 : 0) | (compiledQuirks ? 2 : 0) | (initialData ? 4 : 0);
+    const size = wasm.precice_mbs_yaml_trace(window, end, iterations, flags);
+    check(size > 0);
+    const data = geometryResult(wasm, size);
+    const all = new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, data[size - 1]).slice();
+    const cut = all.indexOf(0);
+    const rows = [];
+    for (let k = 0; k < size - 1; k += 1 + data[k]) rows.push(Array.from(data.subarray(k + 1, k + 1 + data[k])));
+    const last = rows.at(-1);
+    const error = last?.[0] === 99 && last.length === 2 ? rows.pop()[1] : null;
+    const realtime = rows.at(-1)?.[0] === 43 ? rows.pop()[1] === 1 : null;
+    return { rows, error, realtime, bodies: new TextDecoder().decode(all.subarray(0, cut)).split("\n").slice(0, -1),
+        file: all.slice(cut + 1) };
+}
+
 // ChPreciceAdapterTdpf: the hydrodynamic model of createTdpfHydro (`bytes`, `options` as there) reads the body states
 // of the scripted partner of precice-tdpf.sh and writes the loads. `frames`: initial reference frame of each body,
 // { position, axis, angle } in m and rad. Returns the event rows and the error code of a rejected run. At most 2000

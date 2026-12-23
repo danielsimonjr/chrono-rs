@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 13805 | 1979 | 14352 | 51.0% |
-| Rust items | 10703 | 1983 | 17450 | 62.0% |
-| JavaScript items | 12492 | 1984 | 15660 | 55.6% |
-| Tests | 12736 | 1997 | 15403 | 54.7% |
+| Entries | 13795 | 1979 | 14362 | 51.0% |
+| Rust items | 10695 | 1983 | 17458 | 62.0% |
+| JavaScript items | 12482 | 1985 | 15669 | 55.7% |
+| Tests | 12729 | 1997 | 15410 | 54.8% |
 
 The audits of 1523 headers have 30136 entries.
 <!-- audits:end -->
@@ -300,6 +300,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [precice-output](tests/precice-output.csv) | 852 × 2/3/4/5/7/8/10/11/13/14/41/77/112/220 | The verbose ChPreciceAdapter with output enabled: terminal messages of ParseXML, initialization, mesh registration, data exchange, checkpoints and added mass, the output frames and ASCII output file in FRAMES and SERIES mode, format NONE, visualization without rendering, an unknown participant and the function-static frame counter over six adapters | [Rust](tests/precice_output.rs) · [Wasm](tests/precice_output.mjs) | [Generator](../src/tests/rust/precice-output.sh) |
 | [precice-mbs](tests/precice-mbs.csv) | 456 × 2/3/7/8/9/10/11/14/15/19/20/30 | ChPreciceAdapterMbs over two ChBodyAuxRef bodies of a ChSystemNSC with the scripted preCICE participant: rigid-body reference and point meshes in 3D and 2D with every read and write type, explicit and implicit windows with checkpoints, a step longer than the window, frame acceleration, the compiled assertion of a two-step implicit window and seven rejected configurations | [Rust](tests/precice_mbs.rs) · [Wasm](tests/precice_mbs.mjs) | [Generator](../src/tests/rust/precice-mbs.sh) |
 | [precice-mbs-am](tests/precice-mbs-am.csv) | 356 × 2/3/7/8/9/10/11/15/30/77/220 | The added mass of ChPreciceAdapterMbs (ChLoadHydrodynamics) on two ChBodyAuxRef bodies: fixed blocks in inertial and in body axes, reference points, increments received with and without a baseline and over repeated windows, the SparseLU and Barzilai-Borwein solvers, a revolute joint, the blocks of sphere.h5, three rejected configurations and blocks without added-mass meshes | [Rust](tests/precice_mbs_am.rs) · [Wasm](tests/precice_mbs_am.mjs) | [Generator](../src/tests/rust/precice-mbs-am.sh) |
+| [precice-mbs-yaml](tests/precice-mbs-yaml.csv) | 353 × 2/3/7/8/9/10/11/15/17/25/26/30 | The YAML constructor of ChPreciceAdapterMbs with the compiled ChParserMbsYAML: a model with a speed motor, a body load and a frame acceleration coupled at OBJ and text points, its ASCII output file, added mass from YAML blocks with reference points and from sphere.h5, and seven rejected inputs | [Rust](tests/precice_mbs_yaml.rs) · [Wasm](tests/precice_mbs_yaml.mjs) | [Generator](../src/tests/rust/precice-mbs-yaml.sh) |
 | [precice-tdpf](tests/precice-tdpf.csv) | 80 × 2/3/4/10/11/77/220 | ChPreciceAdapterTdpf over the OSWEC flap and base of oswec.h5 in a regular wave (ChFsiFluidSystemTDPF) with the scripted preCICE participant: rigid-body reference meshes reading positions, rotations and velocities and writing hydrodynamic forces and torques, initial data, zero added-mass increments, the compiled rejection of checkpoints and of a missing state refresh, and four rejected configurations | [Rust](tests/precice_tdpf.rs) · [Wasm](tests/precice_tdpf.mjs) | [Generator](../src/tests/rust/precice-tdpf.sh) |
 | [mesh-free-slide](tests/mesh-free-slide.csv) | 128 × 43/53 | Two moving meshes sliding across a shared edge with Hertz and NSC loads | [Rust](tests/mesh_free_slide.rs) · [Wasm](tests/mesh_free_slide.mjs) | [Generator](../src/tests/rust/mesh-free-slide.sh) |
 | [sequence-edit](tests/sequence-edit.csv) | 51 × 7 | Aliased ramps, JSON edits and sequence continuity after Setup | [Rust](tests/sequence_edit.rs) · [Wasm](tests/sequence_edit.mjs) | [Generator](../src/tests/rust/sequence-edit.sh) |

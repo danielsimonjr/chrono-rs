@@ -612,6 +612,7 @@ precice-adapter.csv	precice-adapter		precice-adapter.csv
 precice-output.csv	precice-output		precice-output.csv
 precice-mbs.csv	precice-mbs		precice-mbs.csv
 precice-mbs-am.csv	precice-mbs-am		precice-mbs-am.csv
+precice-mbs-yaml.csv	precice-mbs-yaml		precice-mbs-yaml.csv
 precice-tdpf.csv	precice-tdpf		precice-tdpf.csv
 primitive-debug.csv	primitive-debug		primitive-debug.csv
 primitive-ray.csv	primitive-ray		primitive-ray.csv

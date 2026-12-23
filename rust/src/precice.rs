@@ -18,13 +18,15 @@ use std::collections::BTreeMap;
 
 mod hydro_load;
 mod mbs;
+mod mbs_yaml;
 mod partner;
 mod report;
 mod tdpf;
 pub use crate::chrono_io::output::{OutputFormat, OutputMode};
 pub use crate::mbs_yaml::utils::{FileHandler, OutputSettings, VisualSettings};
 pub use crate::tdpf::added_mass::{AddedMass, AddedMassFrame};
-pub use mbs::{Mbs, StepCallback};
+pub use mbs::{Clock, Mbs, StepCallback};
+pub use mbs_yaml::YamlFiles;
 pub use partner::{OutputProbe, Probe, ProbeOptions, Script, ScriptedPartner, Trace};
 pub use report::{
     reset_compiled_frame_counters, OutputDb, RenderFrame, MAX_MESSAGES, MAX_PATH, MAX_RENDER_BYTES,
@@ -76,6 +78,9 @@ pub enum Error {
     /// The solver failed inside a coupling pass (a failed step or a
     /// checkpoint of another time); the adapter accepts no further pass.
     Solver,
+    /// A YAML model that cannot be read or built, or one that lacks a file or
+    /// a coupling body.
+    Model,
 }
 
 /// CouplingMeshType: vertex semantics of a coupling mesh.

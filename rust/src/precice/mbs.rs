@@ -17,17 +17,23 @@
 //! plus the increments that other participants send. It is solved with the
 //! step of the system (module `hydro_load`), which must have no contacts.
 //!
-//! Not ported: FEA meshes (`AddCouplingFEAMesh`, `FEA_MESH_NODES`), the
-//! YAML model constructor, soft real time and output. A configuration that
-//! needs FEA meshes is rejected at initialization.
-use super::{hydro_load, Adapter, Block, DataType, Error, MeshType, Participant, Solver};
+//! [Mbs::from_yaml] is the constructor from a YAML model. The output frames
+//! of the adapter hold the coupling bodies.
+//!
+//! Not ported: FEA meshes (`AddCouplingFEAMesh`, `FEA_MESH_NODES`). A
+//! configuration that needs them is rejected at initialization.
+use super::{
+    hydro_load, mbs_yaml, Adapter, Block, DataType, Error, MeshType, OutputDb, Participant, Solver,
+};
+use crate::chrono_io::output::{BodyState, Components, FrameState};
 use crate::chrono_io::utils_hdf5::{read_double, read_matrix, Quirks};
-use crate::math::{Frame, Vec3};
-use crate::physics::System;
+use crate::math::{Frame, Quat, Vec3};
+use crate::physics::{Body, System};
 use crate::tdpf::added_mass::{
     shift_self_block, shift_transformation, AddedMass, AddedMassFrame, Matrix6,
     MAX_BODIES as MAX_HYDRO_BODIES,
 };
+use crate::timer::Timer;
 
 /// Most coupling bodies, and most points on one body.
 pub const MAX_BODIES: usize = 4096;
@@ -36,6 +42,53 @@ pub const MAX_POINTS: usize = 1 << 20;
 /// `BeforeStepDynamicsCallback` and `AfterStepDynamicsCallback`: called with
 /// the system, the step start time and the step size, in seconds.
 pub type StepCallback = Box<dyn FnMut(&mut System, f64, f64)>;
+
+/// A monotonic clock in nanoseconds that advances on its own.
+pub type Clock = Box<dyn FnMut() -> u64>;
+
+/// `m_enforce_realtime` and `m_rt_timer`.
+struct Realtime {
+    on: bool,
+    clock: Option<Clock>,
+    timer: Timer,
+}
+
+impl Realtime {
+    /// The timer starts with the participant, as ChRealtimeStepTimer does.
+    fn new(clock: Option<Clock>) -> Self {
+        let mut timer = Timer::default();
+        let mut clock = clock;
+        if let Some(clock) = &mut clock {
+            timer.start_at(clock(), true);
+        }
+        Self {
+            on: false,
+            clock,
+            timer,
+        }
+    }
+
+    fn platform() -> Option<Clock> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let origin = std::time::Instant::now();
+            Some(Box::new(move || origin.elapsed().as_nanos() as u64))
+        }
+        #[cfg(target_arch = "wasm32")]
+        None
+    }
+
+    /// `Spin(step)`, if real time is enforced and there is a clock.
+    fn spin(&mut self, step: f64) -> Result<(), Error> {
+        match &mut self.clock {
+            Some(clock) if self.on => self
+                .timer
+                .spin_with(step, clock, |_| std::hint::spin_loop())
+                .ok_or(Error::Solver),
+            _ => Ok(()),
+        }
+    }
+}
 
 /// CouplingBody.
 #[derive(Debug, Clone, PartialEq)]
@@ -87,6 +140,80 @@ pub struct Mbs {
     hydro: Hydro,
     /// Received added-mass increments were rejected; the next step fails.
     rejected_increments: bool,
+    realtime: Realtime,
+    /// COM accelerations at the last ChSystem::Update, per coupling body, for
+    /// the compiled output.
+    stale: Vec<Accelerations>,
+    /// The solver settings and motors of a YAML model.
+    pub(super) model: Option<mbs_yaml::ModelStep>,
+}
+
+/// `ChFrameMoving` accelerations of the COM frame of a body: of the position
+/// (m/s²) and the second derivative of the quaternion (1/s²).
+type Accelerations = (Vec3, Quat);
+
+fn add(a: Quat, b: Quat) -> Quat {
+    Quat::new(a.w + b.w, a.x + b.x, a.y + b.y, a.z + b.z)
+}
+
+fn pure(v: Vec3) -> Quat {
+    Quat::new(0., v.x, v.y, v.z)
+}
+
+fn accelerations(b: &Body) -> Accelerations {
+    let q = b.orientation;
+    let rate = pure(b.angular_velocity * 0.5) * q;
+    let second = add(
+        pure(b.angular_acceleration * 0.5) * q,
+        pure(b.angular_velocity * 0.5) * rate,
+    );
+    (b.acceleration, second)
+}
+
+/// The reference frame accelerations that ChBodyAuxRef::Update computes at
+/// the current pose and velocity of `b` from the stored COM accelerations.
+fn reference_accelerations(b: &Body, (linear, second): Accelerations) -> (Vec3, Vec3) {
+    let q = b.orientation;
+    let rate = pure(b.angular_velocity * 0.5) * q;
+    // The reference origin in the COM frame.
+    let p = q
+        .conjugate()
+        .rotate(b.reference_moving_frame().frame.position - b.position);
+    let bent = (second * pure(p) * q.conjugate()).vector() * 2.;
+    let turned = (rate * pure(p) * rate.conjugate()).vector() * 2.;
+    (
+        linear + bent + turned,
+        (second * q.conjugate()).vector() * 2.,
+    )
+}
+
+/// What ChOutput::WriteBodies takes from a body; `stale` holds the COM
+/// accelerations of its last ChBodyAuxRef::Update when compiled.
+fn body_state(b: &Body, stale: Option<Accelerations>) -> BodyState {
+    let moving = b.reference_moving_frame();
+    let (ref_acc, ref_ang_acc) = match stale {
+        Some(stale) => reference_accelerations(b, stale),
+        None => (moving.acceleration, b.angular_acceleration),
+    };
+    let turning = |lin_vel, lin_acc, ang_acc, frame: Frame| FrameState {
+        pos: frame.position,
+        rot: frame.rotation,
+        lin_vel,
+        ang_vel: b.angular_velocity,
+        lin_acc,
+        ang_acc,
+    };
+    BodyState {
+        id: b.identifier() as i32,
+        name: b.name().into_owned(),
+        com: turning(
+            b.velocity,
+            b.acceleration,
+            b.angular_acceleration,
+            Frame::new(b.position, b.orientation),
+        ),
+        reference: turning(moving.velocity, ref_acc, ref_ang_acc, moving.frame),
+    }
 }
 
 fn vector(dim: usize, v: Vec3) -> [f64; 3] {
@@ -136,6 +263,9 @@ impl Mbs {
             updated_gravity: None,
             hydro: Hydro::default(),
             rejected_increments: false,
+            realtime: Realtime::new(Realtime::platform()),
+            stale: Vec::new(),
+            model: None,
         })
     }
 
@@ -180,6 +310,67 @@ impl Mbs {
             accumulator,
         });
         Ok(())
+    }
+
+    /// `EnforceRealtime`: wait after each step until the step size has
+    /// passed since the last wait, or since the participant was created
+    /// (false by default). The wait is a busy wait on the platform clock. In
+    /// Wasm there is no clock: the steps run on without a wait, unless
+    /// [Mbs::set_clock] gives one.
+    pub fn enforce_realtime(&mut self, realtime: bool) {
+        self.realtime.on = realtime;
+    }
+    pub fn realtime(&self) -> bool {
+        self.realtime.on
+    }
+    /// Replaces the clock of the soft real time and restarts its interval.
+    /// The clock must advance between calls, else a wait never ends.
+    pub fn set_clock(&mut self, clock: Clock) {
+        let on = self.realtime.on;
+        self.realtime = Realtime::new(Some(clock));
+        self.realtime.on = on;
+    }
+
+    /// Indexes in the system of the coupling bodies, in the order they were
+    /// added.
+    pub fn coupling_bodies(&self) -> Vec<usize> {
+        self.bodies.iter().map(|c| c.body).collect()
+    }
+
+    /// Points of all coupling bodies together.
+    pub fn num_points(&self) -> usize {
+        self.bodies.iter().map(|c| c.points.len()).sum()
+    }
+
+    /// The accelerations that the next ChSystem::Update finds, for the
+    /// compiled output.
+    fn stored_accelerations(&self) -> Vec<Accelerations> {
+        if !self.compiled_quirks {
+            return Vec::new();
+        }
+        let bodies = self.bodies.iter().filter_map(|c| self.system.body(c.body));
+        bodies.map(accelerations).collect()
+    }
+
+    /// `m_output_data`: the output state of the coupling bodies, in the
+    /// order they were added. With compiled quirks the accelerations of the
+    /// reference frames lag: the implicit Euler step updates a ChBodyAuxRef
+    /// before it stores the new COM accelerations
+    /// (ChTimestepperImplicit.cpp:678), so ChOutput writes those that follow
+    /// from the previous step.
+    pub fn output_components(&self) -> Components {
+        Components {
+            bodies: self
+                .bodies
+                .iter()
+                .enumerate()
+                .filter_map(|(i, c)| {
+                    let stale = self.stale.get(i).copied();
+                    self.system.body(c.body).map(|b| body_state(b, stale))
+                })
+                .collect(),
+            ..Components::default()
+        }
     }
 
     /// `SetAddedMassBlocks(blocks)`: one baseline block of 6 × 6n
@@ -557,14 +748,16 @@ impl<P: Participant> Solver<P> for Mbs {
     /// OnReadCheckpoint: scatter the saved state. A time other than the
     /// checkpoint time is rejected, as the C++ assertion does.
     fn on_read_checkpoint(&mut self, time: f64) -> Result<(), Error> {
-        let c = self.checkpoint.as_ref().ok_or(Error::State)?;
-        if c.time != time {
+        if self.checkpoint.as_ref().ok_or(Error::State)?.time != time {
             return Err(Error::Solver);
         }
+        let stored = self.stored_accelerations();
+        let c = self.checkpoint.as_ref().ok_or(Error::State)?;
         self.system
             .state_scatter(&c.x, &c.v, c.time)
             .map_err(|_| Error::Solver)?;
         self.updated_gravity = Some(self.system.gravity);
+        self.stale = stored;
         Ok(())
     }
 
@@ -590,11 +783,16 @@ impl<P: Participant> Solver<P> for Mbs {
         if let Some(f) = self.before.as_mut() {
             f(&mut self.system, time, dt);
         }
+        let stored = self.stored_accelerations();
         let requested = self.system.gravity;
         if self.compiled_quirks {
             self.system.gravity = self.updated_gravity.unwrap_or(requested);
         }
-        let advance = |s: &mut System, dt: f64| s.step(dt).map_err(|_| Error::Solver);
+        let model = self.model.as_ref();
+        let advance = |s: &mut System, dt: f64| match model {
+            Some(model) => model.advance(s, dt),
+            None => s.step(dt).map_err(|_| Error::Solver),
+        };
         let result = match &self.hydro.load {
             Some(load) => {
                 let ids: Vec<usize> = self.bodies.iter().map(|c| c.body).collect();
@@ -605,10 +803,17 @@ impl<P: Participant> Solver<P> for Mbs {
         self.system.gravity = requested;
         result?;
         self.updated_gravity = Some(requested);
+        self.stale = stored;
         if let Some(f) = self.after.as_mut() {
             f(&mut self.system, time, dt);
         }
-        Ok(())
+        self.realtime.spin(dt)
+    }
+
+    /// OnWriteOutput: the frame of the coupling bodies.
+    fn on_write_output(&mut self, frame: usize, time: f64, db: &mut OutputDb) -> Result<(), Error> {
+        db.write(frame, time, &[&self.output_components()], &[])
+            .map_err(|_| Error::Solver)
     }
 
     fn supports_gravity(&self) -> bool {

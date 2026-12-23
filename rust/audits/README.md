@@ -120,7 +120,7 @@ item or a test that never names the item.
 | src/chrono_parsers/yaml | 8 | 207 | 86 | 1 | 120 | 58.3% |
 | src/chrono_peridynamics | 9 | 248 | 139 | 0 | 109 | 44.0% |
 | src/chrono_postprocess | 5 | 148 | 32 | 0 | 116 | 78.4% |
-| src/chrono_precice | 5 | 288 | 84 | 10 | 194 | 69.8% |
+| src/chrono_precice | 5 | 288 | 74 | 10 | 204 | 73.4% |
 | src/chrono_ros | 9 | 101 | 69 | 0 | 32 | 31.7% |
 | src/chrono_ros/core | 6 | 162 | 103 | 0 | 59 | 36.4% |
 | src/chrono_ros/core/transport | 3 | 3 | 3 | 0 | 0 | 0.0% |
@@ -194,7 +194,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1523 | 30136 | 13805 | 1979 | 14352 | 51.0% |
+| **All folders** | 1523 | 30136 | 13795 | 1979 | 14362 | 51.0% |
 
 ## Entries by header
 
@@ -1234,7 +1234,7 @@ item or a test that never names the item.
 | [ChPovRay.h](ChPovRay.h.tsv) | 46 | 15 | 0 | 31 | 3 / 0 / 43 | 11 / 0 / 35 | 7 / 0 / 39 | 93.5% | 76.1% | 84.8% |
 | [ChApiPrecice.h](ChApiPrecice.h.tsv) | 1 | 0 | 1 | 0 | 0 / 1 / 0 | 0 / 1 / 0 | 0 / 1 / 0 | — | — | — |
 | [ChPreciceAdapter.h](ChPreciceAdapter.h.tsv) | 127 | 0 | 4 | 123 | 0 / 4 / 123 | 0 / 4 / 123 | 0 / 4 / 123 | 100.0% | 100.0% | 100.0% |
-| [ChPreciceAdapterMbs.h](ChPreciceAdapterMbs.h.tsv) | 81 | 28 | 3 | 50 | 26 / 3 / 52 | 28 / 3 / 50 | 8 / 3 / 70 | 66.7% | 64.1% | 89.7% |
+| [ChPreciceAdapterMbs.h](ChPreciceAdapterMbs.h.tsv) | 81 | 18 | 3 | 60 | 18 / 3 / 60 | 18 / 4 / 59 | 1 / 3 / 77 | 76.9% | 76.6% | 98.7% |
 | [ChPreciceAdapterSph.h](ChPreciceAdapterSph.h.tsv) | 47 | 46 | 1 | 0 | 46 / 1 / 0 | 46 / 1 / 0 | 46 / 1 / 0 | 0.0% | 0.0% | 0.0% |
 | [ChPreciceAdapterTdpf.h](ChPreciceAdapterTdpf.h.tsv) | 32 | 10 | 1 | 21 | 9 / 1 / 22 | 10 / 1 / 21 | 7 / 1 / 24 | 71.0% | 67.7% | 77.4% |
 | [ChApiROS.h](ChApiROS.h.tsv) | 3 | 2 | 0 | 1 | 2 / 0 / 1 | 2 / 0 / 1 | 2 / 0 / 1 | 33.3% | 33.3% | 33.3% |
@@ -1723,7 +1723,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30136 | 13805 | 1979 | 14352 | 10703 / 1983 / 17450 | 12492 / 1984 / 15660 | 12736 / 1997 / 15403 | 62.0% | 55.6% | 54.7% |
+| **All reviewed declarations** | 30136 | 13795 | 1979 | 14362 | 10695 / 1983 / 17458 | 12482 / 1985 / 15669 | 12729 / 1997 / 15410 | 62.0% | 55.7% | 54.8% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
