@@ -1,4 +1,4 @@
-//! `ChVehicleCosimTerrainNodeGranularOMP` with the SMC contact method: a
+//! `ChVehicleCosimTerrainNodeGranularOMP` with either contact method: a
 //! container open at the top (`length` x `width`, walls `wall_thickness`
 //! thick, the floor's top face at z = 0) filled with spheres of one radius and
 //! density, generated on a grid, a hexagonal close packing or a Poisson-disk
@@ -6,9 +6,10 @@
 //! ([GranularOmpTerrain::settle]); one rigid proxy body per tire or track
 //! shoe (BODY interface) carries the contact geometry of the object, follows
 //! the state received at each exchange and returns the contact force and
-//! torque of the last step. The system is the `ChSystemMulticoreSMC` step of
-//! [SystemSmc] with the multicore collision system. That step takes at most
-//! 4096 bodies, so the bed holds at most [MAX_PARTICLES] particles here.
+//! torque of the last step. The system is the `ChSystemMulticoreSMC` or
+//! `ChSystemMulticoreNSC` step with the multicore collision system
+//! ([GranularSystem]). That step takes at most 4096 bodies, so the bed holds
+//! at most [MAX_PARTICLES] particles here.
 //!
 //! The C++ node keeps the rigid proxy at the origin until the first exchange,
 //! gives it unit inertia and the mass `m_load_mass[i]`, and ignores the proxy
@@ -16,26 +17,29 @@
 //! triangles). The torque it returns is in the frame of the proxy body
 //! (`GetBodyContactTorque` of Chrono::Multicore), as here.
 //!
-//! The mesh interface (one proxy body per mesh face) and the NSC method are
-//! not ported. Units are SI.
+//! The mesh interface (one proxy body per mesh face) is not ported. Units are
+//! SI.
 
 use super::chrono_terrain::{typed_spec, ChronoTerrainType};
 use super::granular::{
-    common_spec, mesh_triangles, object_material, positive, sample_bed, settle_loop, spec_error,
-    Layout,
+    common_spec, mesh_triangles, object_contact_material, positive, sample_bed, settle_loop,
+    spec_error, Layout,
 };
 pub use super::granular::{
     Sampling, SettleReport, SettleStats, MAX_CHECKPOINT_BYTES, MAX_SETTLING_OUTPUT_BYTES,
     MAX_SETTLING_STEPS,
 };
+use super::granular_system::GranularSystem;
 use super::nodes::{substeps, Terrain, TerrainSetup};
-use super::{BodyState, CosimError, TerrainForce, GRAVITY};
+use super::{BodyState, CosimError, TerrainForce};
 use crate::chrono_io::csv::CsvWriter;
 use crate::collision::system::{CollisionSystem, ModelShape, Narrowphase, ShapeInstance};
 use crate::math::{Quat, Vec3};
 use crate::multicore_contact::smc::{Displacement, ForceModel, Settings as SmcSettings};
-use crate::multicore_contact::system::{RigidBody, SystemSmc};
-use crate::physics::contact_material::ContactMaterialSmc;
+use crate::multicore_contact::system::RigidBody;
+use crate::physics::contact_material::{
+    ContactMaterial, ContactMaterialNsc, ContactMaterialSmc, ContactMethod,
+};
 
 /// Most particles of one bed: the 4096 bodies of [SystemSmc] less the
 /// container and room for 255 proxies (a tracked vehicle has one per shoe).
@@ -45,9 +49,10 @@ pub const MAX_PARTICLES: usize = 3840;
 pub const TAG_OBSTACLES: i32 = 100;
 /// Tag of the first particle; the others follow (`tag_particles`).
 pub const TAG_PARTICLES: i32 = 200;
-/// `ChVehicleCosimTerrainNodeGranularOMP` (SMC).
+/// `ChVehicleCosimTerrainNodeGranularOMP`.
 #[derive(Clone, Debug)]
 pub struct GranularOmpTerrain {
+    method: ContactMethod,
     /// Patch length (X) and width (Y), m.
     pub length: f64,
     pub width: f64,
@@ -60,7 +65,9 @@ pub struct GranularOmpTerrain {
     /// Collision envelope that the node asks for, m. Without effect under SMC:
     /// `ChSystemMulticoreSMC::Setup` sets the envelope to zero at every step.
     pub envelope: f64,
-    /// Surface of the container and of every particle.
+    /// Surface of the container and of every particle. NSC contact takes its
+    /// friction coefficients and restitution, and its constant adhesion (N)
+    /// as the cohesion.
     pub material: ContactMaterialSmc,
     pub model: ForceModel,
     pub tangential: Displacement,
@@ -95,7 +102,7 @@ pub struct GranularOmpTerrain {
     settling_files: Vec<String>,
     settled: Option<(SettleStats, SettleReport)>,
     checkpoint: Option<String>,
-    system: Option<SystemSmc>,
+    system: Option<GranularSystem>,
     // `GetTag` of each body of the system.
     tags: Vec<i32>,
     // Moment of inertia of every particle, kg m^2.
@@ -110,13 +117,24 @@ impl GranularOmpTerrain {
     /// defaults: radius 0.01 m, density 2000 kg/m^3, Poisson-disk sampling of
     /// a 0.2 m volume, walls 0.2 m, settling for 0.4 s, envelope 0.
     pub fn new(length: f64, width: f64) -> Option<Self> {
+        Self::with_method(length, width, ContactMethod::Smc)
+    }
+
+    /// [Self::new] for the contact method `method`. The NSC node starts with
+    /// an envelope of 1 mm.
+    pub fn with_method(length: f64, width: f64, method: ContactMethod) -> Option<Self> {
+        let envelope = match method {
+            ContactMethod::Smc => 0.,
+            ContactMethod::Nsc => 0.001,
+        };
         (positive(length) && positive(width)).then(|| Self {
+            method,
             length,
             width,
             wall_thickness: 0.2,
             radius: 0.01,
             density: 2000.,
-            envelope: 0.,
+            envelope,
             material: ContactMaterialSmc::default(),
             model: ForceModel::Hertz,
             tangential: Displacement::OneStep,
@@ -156,8 +174,18 @@ impl GranularOmpTerrain {
     /// as in the C++. The C++ constructor leaves the settling duration
     /// unset; here it is that of [Self::new].
     pub fn from_json(text: &str, compiled_quirks: bool) -> Result<Self, CosimError> {
+        Self::from_json_with(text, ContactMethod::Smc, compiled_quirks)
+    }
+
+    /// [Self::from_json] for the contact method `method`. The contact models
+    /// of the file have no effect under NSC.
+    pub fn from_json_with(
+        text: &str,
+        method: ContactMethod,
+        compiled_quirks: bool,
+    ) -> Result<Self, CosimError> {
         let (d, [length, width]) = typed_spec(text, ChronoTerrainType::GranularOmp)?;
-        let mut t = Self::new(length, width).ok_or_else(spec_error)?;
+        let mut t = Self::with_method(length, width, method).ok_or_else(spec_error)?;
         t.compiled_quirks = compiled_quirks;
         let c = common_spec(&d)?;
         if !t.set_granular_material(c.radius, c.density) {
@@ -248,8 +276,25 @@ impl GranularOmpTerrain {
         }
     }
 
-    /// The `ChSystemMulticoreSMC` of the terrain once constructed.
-    pub fn system(&self) -> Option<&SystemSmc> {
+    /// `GetContactMethod` of the system.
+    pub fn method(&self) -> ContactMethod {
+        self.method
+    }
+
+    /// `m_material_terrain`: [Self::material] for the contact method.
+    fn surface(&self) -> ContactMaterial {
+        match self.method {
+            ContactMethod::Smc => ContactMaterial::Smc(self.material),
+            ContactMethod::Nsc => ContactMaterial::Nsc(ContactMaterialNsc {
+                friction: self.material.friction,
+                cohesion: self.material.constant_adhesion,
+                ..ContactMaterialNsc::default()
+            }),
+        }
+    }
+
+    /// The multicore system of the terrain once constructed.
+    pub fn system(&self) -> Option<&GranularSystem> {
         self.system.as_ref()
     }
 
@@ -328,7 +373,11 @@ impl GranularOmpTerrain {
         }
         let mut collision = CollisionSystem::new(self.compiled_quirks);
         // ChSystemMulticoreSMC::Setup: no envelope.
-        collision.set_envelope(0.).ok_or_else(spec_error)?;
+        let envelope = match self.method {
+            ContactMethod::Smc => 0.,
+            ContactMethod::Nsc => self.envelope,
+        };
+        collision.set_envelope(envelope).ok_or_else(spec_error)?;
         collision.set_narrowphase(Narrowphase::Hybrid);
         collision
             .set_grid_resolution([bx, by, 1])
@@ -341,19 +390,23 @@ impl GranularOmpTerrain {
                 Vec3::new(self.length + ht, hy + ht, 2. * hz + 2.),
             )
             .ok_or_else(spec_error)?;
-        let mut sys = SystemSmc::new();
-        *sys.collision_mut() = collision;
-        let mut solver = *sys.solver_settings();
-        solver.smc = SmcSettings {
-            model: self.model,
-            displacement: self.tangential,
-            use_material_properties: self.use_material_properties,
-            step: self.step_size,
-            ..SmcSettings::default()
+        let sys = match self.method {
+            ContactMethod::Smc => GranularSystem::smc(
+                collision,
+                SmcSettings {
+                    model: self.model,
+                    displacement: self.tangential,
+                    use_material_properties: self.use_material_properties,
+                    step: self.step_size,
+                    ..SmcSettings::default()
+                },
+            ),
+            ContactMethod::Nsc => GranularSystem::nsc(collision),
         };
-        if !sys.set_solver_settings(solver) || !sys.set_gravity(Vec3::new(0., 0., GRAVITY)) {
-            return Err(spec_error());
-        }
+        let mut sys = sys.ok_or_else(spec_error)?;
+        let surface = self.surface();
+        // Family 0, colliding with every family.
+        let family = (1, 0x7fff);
         let mut tags = Vec::with_capacity(points.len() + 1);
         // The container: tag -1, mass 1 kg, unit inertia, fixed, five boxes.
         let (l, w, t, d) = (
@@ -377,11 +430,12 @@ impl GranularOmpTerrain {
                 rotation: Quat::new(1., 0., 0., 0.),
             })
             .collect();
-        let walls: Vec<_> = walls.into_iter().map(|s| (s, self.material)).collect();
+        let walls: Vec<_> = walls.into_iter().map(|s| (s, surface)).collect();
         let unit = Vec3::new(1., 1., 1.);
         let mut container = body(1., unit, Vec3::ZERO)?;
         container.set_fixed(true);
-        sys.add_body(container, &walls).ok_or_else(spec_error)?;
+        sys.add_body(container, family, &walls)
+            .ok_or_else(spec_error)?;
         tags.push(-1);
         // Particles: ChSphere volume and gyration, tags from 200.
         let r = self.radius;
@@ -394,11 +448,12 @@ impl GranularOmpTerrain {
                 position: Vec3::ZERO,
                 rotation: Quat::new(1., 0., 0., 0.),
             },
-            self.material,
+            surface,
         )];
         for (k, p) in points.iter().enumerate() {
             let particle = body(mass, Vec3::new(j, j, j), *p)?;
-            sys.add_body(particle, &sphere).ok_or_else(spec_error)?;
+            sys.add_body(particle, family, &sphere)
+                .ok_or_else(spec_error)?;
             tags.push(TAG_PARTICLES + k as i32);
         }
         if let Some(text) = &self.checkpoint {
@@ -462,9 +517,7 @@ impl GranularOmpTerrain {
             self.settling_time,
             self.settling_energy,
             |sys, h| {
-                let report = sys
-                    .step(h)
-                    .ok_or(CosimError::Invalid("granular terrain step failed"))?;
+                let contacts = sys.step(h)?;
                 if self.settling_output && count.is_multiple_of(every) {
                     let text = particle_file(sys, tags).ok_or_else(spec_error)?;
                     bytes += text.len();
@@ -476,7 +529,7 @@ impl GranularOmpTerrain {
                     files.push(text);
                 }
                 count += 1;
-                Ok(report.contacts)
+                Ok(contacts)
             },
             |sys| kinetic_energy(sys, tags, j),
         )?;
@@ -550,7 +603,7 @@ impl GranularOmpTerrain {
 
 /// The particles (tag of at least [TAG_PARTICLES]) with their tags.
 fn particles<'a>(
-    sys: &'a SystemSmc,
+    sys: &'a GranularSystem,
     tags: &'a [i32],
 ) -> impl Iterator<Item = (&'a RigidBody, &'a i32)> {
     let bodies = sys.bodies().iter().zip(tags);
@@ -558,7 +611,7 @@ fn particles<'a>(
 }
 
 /// `WriteParticleInformation` in a file of its own.
-fn particle_file(sys: &SystemSmc, tags: &[i32]) -> Option<String> {
+fn particle_file(sys: &GranularSystem, tags: &[i32]) -> Option<String> {
     let mut csv = CsvWriter::new(" ")?;
     for (b, _) in particles(sys, tags) {
         csv.vec3(b.position())?.vec3(b.velocity())?.endl()?;
@@ -579,7 +632,7 @@ fn body(mass: f64, inertia: Vec3, position: Vec3) -> Result<RigidBody, CosimErro
     .ok_or_else(spec_error)
 }
 
-fn current_height(sys: &SystemSmc, tags: &[i32]) -> f64 {
+fn current_height(sys: &GranularSystem, tags: &[i32]) -> f64 {
     sys.bodies()
         .iter()
         .zip(tags)
@@ -590,7 +643,7 @@ fn current_height(sys: &SystemSmc, tags: &[i32]) -> f64 {
 
 /// `CalcTotalKineticEnergy` of the bodies with a positive tag: the
 /// particles, all with the moment of inertia `j`.
-fn kinetic_energy(sys: &SystemSmc, tags: &[i32], j: f64) -> f64 {
+fn kinetic_energy(sys: &GranularSystem, tags: &[i32], j: f64) -> f64 {
     let mut ke = 0.;
     for (b, _) in sys.bodies().iter().zip(tags).filter(|(_, &t)| t > 0) {
         let w = b.angular_velocity_parent();
@@ -607,7 +660,7 @@ fn kinetic_energy(sys: &SystemSmc, tags: &[i32], j: f64) -> f64 {
 /// value, a rotation norm outside 0.5 to 1.5 and a tag that differs.
 fn read_checkpoint(
     text: &str,
-    sys: &mut SystemSmc,
+    sys: &mut GranularSystem,
     tags: &[i32],
     particles: usize,
 ) -> Result<(), CosimError> {
@@ -668,14 +721,15 @@ fn read_checkpoint(
 fn proxy_shapes(
     setup: &TerrainSetup,
     i: usize,
-) -> Result<Vec<(ShapeInstance, ContactMaterialSmc)>, CosimError> {
+    method: ContactMethod,
+) -> Result<Vec<(ShapeInstance, ContactMaterial)>, CosimError> {
     let bad = || CosimError::Invalid("unsupported proxy geometry");
     let shape = *setup.object_map.get(i).ok_or_else(bad)?;
     let g = setup.geometry.get(shape).ok_or_else(bad)?;
     if g.hulls != 0 {
         return Err(bad());
     }
-    let material = |k: i32| object_material(setup, i, k);
+    let material = |k: i32| object_contact_material(setup, i, k, method);
     let unit = Quat::new(1., 0., 0., 0.);
     let mut out = Vec::new();
     for b in &g.boxes {
@@ -767,7 +821,7 @@ impl Terrain for GranularOmpTerrain {
         let mut tags = self.tags.clone();
         let mut proxies = Vec::with_capacity(setup.locations.len());
         for i in 0..setup.locations.len() {
-            let shapes = proxy_shapes(setup, i)?;
+            let shapes = proxy_shapes(setup, i, self.method)?;
             // The load of the object's shape (the C++ reads m_load_mass[i],
             // past the single shoe mass for shoe 1 on).
             let shape = setup.object_map.get(i).copied().unwrap_or(0);
@@ -781,12 +835,12 @@ impl Terrain for GranularOmpTerrain {
             let group: i16 = 1 << 1;
             let mask: i16 = 0x7fff & !group;
             let id = sys
-                .add_body_in_family(proxy, group, mask, &shapes)
+                .add_body(proxy, (group, mask), &shapes)
                 .ok_or(CosimError::Invalid("unsupported proxy geometry"))?;
             proxies.push(id);
             tags.push(0);
         }
-        sys.set_time(0.);
+        sys.reset_time();
         self.system = Some(sys);
         self.tags = tags;
         self.proxies = proxies;
@@ -834,8 +888,7 @@ impl Terrain for GranularOmpTerrain {
             return Err(CosimError::Phase("granular terrain not initialized"));
         };
         for h in substeps(step_size, self.step_size)? {
-            sys.step(h)
-                .ok_or(CosimError::Invalid("granular terrain step failed"))?;
+            sys.step(h)?;
         }
         Ok(())
     }
@@ -925,6 +978,73 @@ mod tests {
         (t.length, t.width) = (1.92, 1.65);
         assert!(t.construct().is_err());
         assert!(t.system().is_none() && t.num_particles() == 0);
+    }
+
+    #[test]
+    fn nsc_bed_starts_with_its_own_defaults_and_clock() {
+        use crate::mbs_yaml::utils::{ContactMaterial as MaterialData, SphereShape};
+        use crate::vehicle_cosim::CosimGeometry;
+        let nsc = ContactMethod::Nsc;
+        assert!(GranularOmpTerrain::with_method(0., 1., nsc).is_none());
+        let mut t = GranularOmpTerrain::with_method(0.3, 0.14, nsc).unwrap();
+        assert_eq!((t.method(), t.envelope), (nsc, 0.001));
+        assert!(t.set_granular_material(0.02, 2000.));
+        assert_eq!(t.envelope, 0.1 * 0.02);
+        t.sampling = Sampling::RegularGrid;
+        t.init_depth = 0.1;
+        (t.step_size, t.settling_time) = (1e-3, 3e-3);
+        t.settle().unwrap();
+        let sys = t.system().unwrap();
+        assert!(sys.as_smc().is_none() && sys.time() > 2e-3);
+        // The floor carries the bed: a downward force on the container.
+        assert!(sys.contact_load(0).0.z < 0.);
+        assert_eq!(sys.contact_load(usize::MAX), (Vec3::ZERO, Vec3::ZERO));
+        // The exchange starts at time zero with one proxy over the bed.
+        let setup = TerrainSetup {
+            geometry: vec![CosimGeometry {
+                materials: vec![MaterialData::default()],
+                spheres: vec![SphereShape {
+                    pos: Vec3::ZERO,
+                    radius: 0.05,
+                    material: 0,
+                    color: Default::default(),
+                }],
+                ..CosimGeometry::default()
+            }],
+            object_map: vec![0],
+            load_mass: vec![5.],
+            locations: vec![Vec3::ZERO],
+            ..TerrainSetup::default()
+        };
+        t.on_initialize(&setup).unwrap();
+        let bodies = t.system().unwrap().bodies().len();
+        assert_eq!((t.proxy(0), t.tag(bodies - 1)), (Some(bodies - 1), Some(0)));
+        assert_eq!(t.system().unwrap().time(), 0.);
+        t.update_rigid_proxy(
+            0,
+            &BodyState {
+                pos: Vec3::new(0.15, 0., 0.1),
+                ..BodyState::default()
+            },
+        );
+        t.advance(1e-3).unwrap();
+        // The grains push the overlapping ball up and away in one step.
+        assert!(t.rigid_force(0).force.z > 0.);
+        t.advance(1e-3).unwrap();
+        assert!((t.system().unwrap().time() - 2e-3).abs() < 1e-15);
+        // A surface of the other contact method is refused, nothing added.
+        let mut sys = t.system().unwrap().clone();
+        let ball = ShapeInstance {
+            shape: ModelShape::Sphere { radius: 0.1 },
+            position: Vec3::ZERO,
+            rotation: Quat::IDENTITY,
+        };
+        let smc = ContactMaterial::Smc(ContactMaterialSmc::default());
+        let unit = Vec3::new(1., 1., 1.);
+        let one = body(1., unit, Vec3::ZERO).unwrap();
+        assert_eq!(sys.add_body(one.clone(), (1, 0x7fff), &[(ball, smc)]), None);
+        assert_eq!(sys.add_body(one, (1, 0x7fff), &[]), None);
+        assert_eq!(sys.bodies().len(), bodies);
     }
 
     #[test]

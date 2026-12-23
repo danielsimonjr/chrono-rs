@@ -23,6 +23,7 @@ pub mod geometry;
 pub mod granular;
 pub mod granular_dem;
 pub mod granular_omp;
+pub mod granular_system;
 pub mod message;
 pub mod nodes;
 pub mod replay;
@@ -45,6 +46,7 @@ pub use dbp::{
 pub use geometry::{CosimGeometry, CosimMesh, GeometryReader};
 pub use granular_dem::{DemFriction, GranularDemTerrain};
 pub use granular_omp::{GranularOmpTerrain, Sampling, SettleStats};
+pub use granular_system::GranularSystem;
 pub use message::{Count, Datatype, Mailbox, Message, Want};
 pub use nodes::{
     straight_path, substeps, BypassTire, DataDriverInputs, OtherNode, Terrain, TerrainNode,

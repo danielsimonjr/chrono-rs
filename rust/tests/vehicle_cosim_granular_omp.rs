@@ -9,9 +9,12 @@
 //! force and torque on the container; steps 1, 2, 10, 25 and 50 compare the
 //! state of every body.
 use chrono_rs::math::{Quat, Vec3};
+use chrono_rs::physics::contact_material::ContactMethod;
 use chrono_rs::vehicle_cosim::{GranularOmpTerrain, Terrain};
 
 const TABLE: &str = include_str!("vehicle-cosim-granular-omp.csv");
+/// Two of the beds with NSC contact (`ChSystemMulticoreNSC`, sliding APGD).
+const NSC: &str = include_str!("vehicle-cosim-granular-nsc.csv");
 
 /// Tolerances, declared before any comparison. Positions, rotations,
 /// velocities and forces follow the compiled arithmetic operation by
@@ -31,8 +34,8 @@ fn unhex(h: &str) -> String {
     String::from_utf8(bytes).unwrap()
 }
 
-fn rows(kind: &str, case: usize) -> Vec<Vec<f64>> {
-    TABLE
+fn rows(table: &str, kind: &str, case: usize) -> Vec<Vec<f64>> {
+    table
         .lines()
         .filter(|l| l.starts_with(kind))
         .map(|l| {
@@ -45,8 +48,8 @@ fn rows(kind: &str, case: usize) -> Vec<Vec<f64>> {
         .collect()
 }
 
-fn spec(case: usize) -> String {
-    let line = TABLE
+fn spec(table: &str, case: usize) -> String {
+    let line = table
         .lines()
         .find(|l| l.starts_with(&format!("J,{case},")))
         .unwrap();
@@ -61,18 +64,24 @@ struct Errors {
     force: f64,
 }
 
-fn terrain(case: usize, h: f64) -> GranularOmpTerrain {
+fn terrain(table: &str, case: usize, h: f64) -> GranularOmpTerrain {
+    let method = if table == NSC {
+        ContactMethod::Nsc
+    } else {
+        ContactMethod::Smc
+    };
     // Case 3 asks for "PlainCoulomb", which the compiled reader skips.
-    let mut t = GranularOmpTerrain::from_json(&spec(case), case == 3).unwrap();
+    let mut t = GranularOmpTerrain::from_json_with(&spec(table, case), method, case == 3).unwrap();
     t.step_size = h;
     t.settling_time = h;
     t
 }
 
-fn replay(case: usize) -> Errors {
-    let c = &rows("C,", case)[0];
+/// The largest departures over the 50 steps, and the bed after them.
+fn replay(table: &str, case: usize) -> (Errors, GranularOmpTerrain) {
+    let c = &rows(table, "C,", case)[0];
     let h = c[1];
-    let mut t = terrain(case, h);
+    let mut t = terrain(table, case, h);
     let stats = t.settle().unwrap();
     assert_eq!(stats.steps, 1);
     assert_eq!(
@@ -87,8 +96,8 @@ fn replay(case: usize) -> Errors {
         .max((t.init_height() - c[3]).abs())
         .max((depth - c[5]).abs());
     e.energy = e.energy.max((eta - c[4]).abs() / c[4]);
-    let steps = rows("S,", case);
-    let bodies = rows("B,", case);
+    let steps = rows(table, "S,", case);
+    let bodies = rows(table, "B,", case);
     for s in &steps {
         let step = s[1] as usize;
         if step > 1 {
@@ -132,13 +141,13 @@ fn replay(case: usize) -> Errors {
             e.speed = e.speed.max((got.angular_velocity_local() - w).norm());
         }
     }
-    e
+    (e, t)
 }
 
 #[test]
 fn settling_beds_follow_the_compiled_node() {
     for case in 0..4 {
-        let e = replay(case);
+        let (e, _) = replay(TABLE, case);
         println!("measured case {case}: {e:?}");
         assert!(e.pose <= POSE, "case {case}: pose {}", e.pose);
         assert!(e.speed <= SPEED, "case {case}: speed {}", e.speed);
@@ -150,8 +159,8 @@ fn settling_beds_follow_the_compiled_node() {
 /// The lines of a file of the compiled node: the fields after the first
 /// `skip` of the rows that start with `kind`, each followed by the
 /// delimiter of the writer (`ChWriterCSV(" ")`).
-fn file(kind: &str, skip: usize) -> String {
-    TABLE
+fn file(table: &str, kind: &str, skip: usize) -> String {
+    table
         .lines()
         .filter(|l| l.starts_with(kind))
         .map(|l| {
@@ -162,9 +171,9 @@ fn file(kind: &str, skip: usize) -> String {
 }
 
 /// The bed of `case` after 50 steps.
-fn stepped(case: usize) -> GranularOmpTerrain {
-    let h = rows("C,", case)[0][1];
-    let mut t = terrain(case, h);
+fn stepped(table: &str, case: usize) -> GranularOmpTerrain {
+    let h = rows(table, "C,", case)[0][1];
+    let mut t = terrain(table, case, h);
     t.settle().unwrap();
     for _ in 1..50 {
         t.advance(h).unwrap();
@@ -175,12 +184,15 @@ fn stepped(case: usize) -> GranularOmpTerrain {
 #[test]
 fn output_files_print_as_the_compiled_node() {
     for case in 0..4 {
-        let t = stepped(case);
+        let t = stepped(TABLE, case);
         assert_eq!(
             t.write_checkpoint().unwrap(),
-            file(&format!("K,{case},"), 2)
+            file(TABLE, &format!("K,{case},"), 2)
         );
-        assert_eq!(t.particle_file().unwrap(), file(&format!("O,{case},"), 2));
+        assert_eq!(
+            t.particle_file().unwrap(),
+            file(TABLE, &format!("O,{case},"), 2)
+        );
         // One settling step without EnableSettlingOutput: no files.
         assert!(t.settling_files().is_empty());
     }
@@ -190,8 +202,8 @@ fn output_files_print_as_the_compiled_node() {
 /// after steps 1, 11 and 21, and the statistics.
 #[test]
 fn settling_files_print_as_the_compiled_node() {
-    let h = rows("C,", 1)[0][1];
-    let mut t = terrain(1, h);
+    let h = rows(TABLE, "C,", 1)[0][1];
+    let mut t = terrain(TABLE, 1, h);
     t.settling_time = 25. * h;
     assert_eq!(t.settling_info(0.), None);
     t.settling_output = true;
@@ -200,7 +212,11 @@ fn settling_files_print_as_the_compiled_node() {
     let files = t.settling_files();
     assert_eq!(files.len(), 3);
     for (k, text) in files.iter().enumerate() {
-        assert_eq!(text, &file(&format!("N,1,{},", k + 1), 3), "file {k}");
+        assert_eq!(
+            text,
+            &file(TABLE, &format!("N,1,{},", k + 1), 3),
+            "file {k}"
+        );
     }
     // The values of the compiled lines; the last one is a wall-clock time.
     let info = t.settling_info(0.25).unwrap();
@@ -225,8 +241,8 @@ fn settling_files_print_as_the_compiled_node() {
 
 #[test]
 fn settling_output_is_bounded_and_refused_without_a_change() {
-    let h = rows("C,", 1)[0][1];
-    let mut t = terrain(1, h);
+    let h = rows(TABLE, "C,", 1)[0][1];
+    let mut t = terrain(TABLE, 1, h);
     t.settling_output = true;
     // Every step written: 72 lines of about 60 bytes, above 8 MiB before
     // step 3000.
@@ -252,4 +268,28 @@ fn settling_output_is_bounded_and_refused_without_a_change() {
     t.settling_output = false;
     t.settle().unwrap();
     assert!(t.settling_files().is_empty());
+}
+
+/// Tolerances of the NSC beds, declared before the comparison: the solver
+/// follows the compiled operations (tests/multicore_nsc.rs bounds its replay
+/// by 1e-12); a unit in the last place of a contact frame passes through 200
+/// APGD iterations per step.
+const NSC_POSE: f64 = 1e-12; // m and quaternion units
+const NSC_SPEED: f64 = 1e-10; // m/s and rad/s
+const NSC_FORCE: f64 = 1e-9; // relative, as FORCE
+
+#[test]
+fn nsc_beds_follow_the_compiled_node() {
+    for case in 0..2 {
+        let (e, t) = replay(NSC, case);
+        println!("measured NSC case {case}: {e:?}");
+        assert!(e.pose <= NSC_POSE, "case {case}: pose {}", e.pose);
+        assert!(e.speed <= NSC_SPEED, "case {case}: speed {}", e.speed);
+        assert!(e.energy <= NSC_FORCE, "case {case}: energy {}", e.energy);
+        assert!(e.force <= NSC_FORCE, "case {case}: force {}", e.force);
+        let checkpoint = file(NSC, &format!("K,{case},"), 2);
+        assert_eq!(t.write_checkpoint().unwrap(), checkpoint);
+        let particles = file(NSC, &format!("O,{case},"), 2);
+        assert_eq!(t.particle_file().unwrap(), particles);
+    }
 }

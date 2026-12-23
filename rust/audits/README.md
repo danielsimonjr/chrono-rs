@@ -1466,7 +1466,7 @@ item or a test that never names the item.
 | [ChVehicleCosimWheeledVehicleNode.h](ChVehicleCosimWheeledVehicleNode.h.tsv) | 20 | 0 | 1 | 19 | 0 / 1 / 19 | 0 / 1 / 19 | 0 / 1 / 19 | 100.0% | 100.0% | 100.0% |
 | [ChVehicleCosimTerrainNodeChrono.h](ChVehicleCosimTerrainNodeChrono.h.tsv) | 20 | 10 | 0 | 10 | 5 / 0 / 15 | 10 / 0 / 10 | 6 / 0 / 14 | 75.0% | 50.0% | 70.0% |
 | [ChVehicleCosimTerrainNodeGranularDEM.h](ChVehicleCosimTerrainNodeGranularDEM.h.tsv) | 32 | 17 | 0 | 15 | 6 / 0 / 26 | 15 / 0 / 17 | 11 / 0 / 21 | 81.3% | 53.1% | 65.6% |
-| [ChVehicleCosimTerrainNodeGranularOMP.h](ChVehicleCosimTerrainNodeGranularOMP.h.tsv) | 39 | 21 | 0 | 18 | 8 / 0 / 31 | 13 / 0 / 26 | 19 / 0 / 20 | 79.5% | 66.7% | 51.3% |
+| [ChVehicleCosimTerrainNodeGranularOMP.h](ChVehicleCosimTerrainNodeGranularOMP.h.tsv) | 39 | 21 | 0 | 18 | 8 / 0 / 31 | 12 / 0 / 27 | 20 / 0 / 19 | 79.5% | 69.2% | 48.7% |
 | [ChVehicleCosimTerrainNodeRigid.h](ChVehicleCosimTerrainNodeRigid.h.tsv) | 20 | 14 | 0 | 6 | 7 / 0 / 13 | 13 / 0 / 7 | 9 / 0 / 11 | 65.0% | 35.0% | 55.0% |
 | [ChVehicleCosimTerrainNodeSCM.h](ChVehicleCosimTerrainNodeSCM.h.tsv) | 20 | 13 | 0 | 7 | 9 / 0 / 11 | 13 / 0 / 7 | 9 / 0 / 11 | 55.0% | 35.0% | 55.0% |
 | [ChVehicleCosimTireNodeBypass.h](ChVehicleCosimTireNodeBypass.h.tsv) | 3 | 3 | 0 | 0 | 0 / 0 / 3 | 3 / 0 / 0 | 3 / 0 / 0 | 100.0% | 0.0% | 0.0% |
@@ -1723,7 +1723,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30136 | 13864 | 1968 | 14304 | 10741 / 1972 / 17423 | 12538 / 1974 / 15624 | 12772 / 1987 / 15377 | 61.9% | 55.5% | 54.6% |
+| **All reviewed declarations** | 30136 | 13864 | 1968 | 14304 | 10741 / 1972 / 17423 | 12537 / 1974 / 15625 | 12773 / 1987 / 15376 | 61.9% | 55.5% | 54.6% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

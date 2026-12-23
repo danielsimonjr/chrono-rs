@@ -262,8 +262,8 @@ pub extern "C" fn cosim_use_scm_terrain(length: f64, width: f64, step_size: f64)
 }
 
 /// Give rank 1, before `cosim_initialize`, the physics of
-/// `ChVehicleCosimTerrainNodeGranularOMP` (SMC) from the specification text
-/// in INPUT (at most 64 KiB, at most 3840 particles), with the terrain step
+/// `ChVehicleCosimTerrainNodeGranularOMP` (SMC, or NSC with `nsc`) from the
+/// specification text in INPUT (at most 64 KiB, at most 3840 particles), with the terrain step
 /// size in s, settled for `settling_time` s; the path is the straight path
 /// of the patch length, as the C++ node gives it. False on another rank,
 /// after initialization or for an invalid specification or failed settling;
@@ -273,10 +273,16 @@ pub extern "C" fn cosim_use_granular_omp_terrain(
     step_size: f64,
     settling_time: f64,
     compiled_quirks: bool,
+    nsc: bool,
 ) -> bool {
     let Some(mut terrain) = INPUT.with_borrow(|b| {
         let text = std::str::from_utf8(b).ok()?;
-        GranularOmpTerrain::from_json(text, compiled_quirks).ok()
+        GranularOmpTerrain::from_json_with(
+            text,
+            super::vehicle_cosim_granular::contact_method(nsc),
+            compiled_quirks,
+        )
+        .ok()
     }) else {
         return false;
     };

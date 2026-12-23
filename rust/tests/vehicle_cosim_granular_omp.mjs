@@ -7,32 +7,37 @@ import { readFileSync } from "node:fs";
 import { createGranularTerrain } from "../web/chrono.mjs";
 
 const wasm = readFileSync(process.argv[2]);
-const table = readFileSync(new URL("vehicle-cosim-granular-omp.csv", import.meta.url), "utf8").trim().split("\n");
+const load = name => readFileSync(new URL(name, import.meta.url), "utf8").trim().split("\n");
+const table = load("vehicle-cosim-granular-omp.csv");
+// Two of the beds with NSC contact.
+const nscTable = load("vehicle-cosim-granular-nsc.csv");
 // Declared before comparing; see vehicle_cosim_granular_omp.rs.
 const POSE = 1e-15, SPEED = 1e-13, ENERGY = 1e-13, FORCE = 1e-12;
 const MIB = 1 << 20;
 
-const rows = (kind, c) => table.filter(l => l.startsWith(kind)).map(l => l.split(",").slice(1).map(Number)).filter(r => r[0] === c);
+const rows = (kind, c, t = table) => t.filter(l => l.startsWith(kind)).map(l => l.split(",").slice(1).map(Number)).filter(r => r[0] === c);
 const spec = c => {
     const hex = table.find(l => l.startsWith(`J,${c},`)).split(",")[2];
     return Buffer.from(hex, "hex").toString("utf8");
 };
 // The lines of a file of the compiled node, each token followed by the delimiter of the writer.
-const file = (kind, skip) => table.filter(l => l.startsWith(kind)).map(l => l.split(",").slice(skip).map(t => `${t} `).join("") + "\n").join("");
+const file = (kind, skip, t = table) => t.filter(l => l.startsWith(kind)).map(l => l.split(",").slice(skip).map(t => `${t} `).join("") + "\n").join("");
 const norm = v => Math.sqrt(v.reduce((s, x) => s + x * x, 0));
 const diff = (a, b) => a.map((x, i) => x - b[i]);
 
-for (let c = 0; c < 4; c++) {
-    const [, h, n, initHeight, eta, depth] = rows("C,", c)[0];
-    const bed = await createGranularTerrain(wasm, spec(c), { stepSize: h, settlingTime: h, compiledQuirks: c === 3 });
+for (const [t, contactMethod, c] of [[table, "SMC", 0], [table, "SMC", 1], [table, "SMC", 2], [table, "SMC", 3], [nscTable, "NSC", 0], [nscTable, "NSC", 1]]) {
+    // The bounds of vehicle_cosim_granular_omp.rs for each contact method.
+    const [pose, speed, energy, force] = contactMethod === "SMC" ? [POSE, SPEED, ENERGY, FORCE] : [1e-12, 1e-10, 1e-9, 1e-9];
+    const [, h, n, initHeight, eta, depth] = rows("C,", c, t)[0];
+    const bed = await createGranularTerrain(wasm, spec(c), { stepSize: h, settlingTime: h, compiledQuirks: c === 3, contactMethod });
     assert.equal(bed.settle(), 1);
     const e = { pose: 0, speed: 0, energy: 0, force: 0 };
     let s0 = bed.summary();
     assert.equal(s0.particles, n, `case ${c}: particles`);
     e.pose = Math.max(Math.abs(s0.initHeight - initHeight), Math.abs(s0.depth - depth));
     e.energy = Math.abs(s0.packingDensity - eta) / eta;
-    const bodies = rows("B,", c);
-    for (const s of rows("S,", c)) {
+    const bodies = rows("B,", c, t);
+    for (const s of rows("S,", c, t)) {
         const step = s[1];
         if (step > 1) bed.advance(h);
         const m = bed.summary();
@@ -50,14 +55,14 @@ for (let c = 0; c < 4; c++) {
             e.speed = Math.max(e.speed, norm(diff(got.velocity, b.slice(11, 14))), norm(diff(got.angularVelocity, b.slice(14, 17))));
         }
     }
-    assert.ok(e.pose <= POSE && e.speed <= SPEED && e.energy <= ENERGY && e.force <= FORCE, `case ${c}: ${JSON.stringify(e)}`);
+    assert.ok(e.pose <= pose && e.speed <= speed && e.energy <= energy && e.force <= force, `${contactMethod} case ${c}: ${JSON.stringify(e)}`);
     assert.ok(bed.memoryBytes() < 96 * MIB);
     // WriteCheckpoint and OnOutputData after step 50, character for character.
-    assert.equal(bed.checkpoint(), file(`K,${c},`, 2));
-    assert.equal(bed.particleFile(), file(`O,${c},`, 2));
+    assert.equal(bed.checkpoint(), file(`K,${c},`, 2, t));
+    assert.equal(bed.particleFile(), file(`O,${c},`, 2, t));
     assert.deepEqual(bed.settlingFiles(), []);
     // A bed built from the checkpoint holds the printed state.
-    const again = await createGranularTerrain(wasm, spec(c), { stepSize: h, compiledQuirks: c === 3, checkpoint: bed.checkpoint() });
+    const again = await createGranularTerrain(wasm, spec(c), { stepSize: h, compiledQuirks: c === 3, contactMethod, checkpoint: bed.checkpoint() });
     assert.equal(again.particleFile(), bed.particleFile());
     assert.throws(() => again.settlingInfo());
 }
@@ -107,6 +112,7 @@ assert.throws(() => bed.advance(NaN));
 assert.throws(() => bed.advance(-1));
 assert.equal(JSON.stringify([bed.summary(), bed.body(count - 1)]), before);
 await assert.rejects(createGranularTerrain(wasm, spec(1), { stepSize: 0 }));
+await assert.rejects(createGranularTerrain(wasm, spec(1), { contactMethod: "nsc" }));
 // Settling longer than 2^20 steps is refused, with the bed kept.
 const long = await createGranularTerrain(wasm, spec(1), { stepSize: 1e-6, settlingTime: 10 });
 const fresh = JSON.stringify(long.summary());
@@ -117,9 +123,17 @@ assert.equal(JSON.stringify(long.summary()), fresh);
 // for proxies (an upper estimate is checked before sampling), built, settled and stepped
 // within 96 MiB with each tangential model (MultiStep keeps 20 history slots per body); a
 // slightly wider bed is refused, and a second bed in the same instance, after the refused
-// one, takes no more memory than the first.
+// one, takes no more memory than the first apart from one block of the heap.
 const sized = (l, w, t = "OneStep") => spec(1).replace('"Length": 0.36, "Width": 0.16', `"Length": ${l}, "Width": ${w}`).replace('"OneStep"', `"${t}"`);
 let particles = 0, memory = 0;
+{
+    // The same bed with NSC contact, whose solver keeps the rows of every contact.
+    const top = await createGranularTerrain(wasm, sized(1.92, 1.6), { stepSize: 5e-4, settlingTime: 5e-4, contactMethod: "NSC" });
+    assert.equal(top.settle(), 1);
+    assert.ok(top.summary().contacts > 3000);
+    memory = top.memoryBytes();
+    assert.ok(memory < 96 * MIB, `NSC: ${memory} bytes`);
+}
 for (const t of ["OneStep", "MultiStep"]) {
     const top = await createGranularTerrain(wasm, sized(1.92, 1.6, t), { stepSize: 5e-4, settlingTime: 5e-4 });
     particles = top.summary().particles;
@@ -132,12 +146,16 @@ for (const t of ["OneStep", "MultiStep"]) {
     assert.ok(first < 96 * MIB, `${t}: ${first} bytes`);
     assert.equal(top.reopen(sized(1.92, 1.65, t)), false);
     assert.equal(top.summary().particles, particles);
-    for (let k = 0; k < 2; k++) {
+    const later = [];
+    for (let k = 0; k < 5; k++) {
         assert.equal(top.reopen(sized(1.92, 1.6, t)), true);
         assert.equal(top.settle(), 1);
         top.advance(1e-3);
-        assert.equal(top.memoryBytes(), first, `${t}: bed ${k + 2} grew the memory`);
+        later.push(top.memoryBytes());
     }
+    // The heap may take one more block of at most 1 MiB for its new layout; a bed that kept memory would grow each time.
+    assert.ok(later[4] - first <= MIB && later.slice(2).every(m => m === later[2]), `${t}: ${first} bytes, then ${later}`);
+    memory = Math.max(memory, later[4]);
     if (t === "MultiStep") {
         // Its checkpoint read back, then settling files up to their limit of 8 MiB, which refuses the settling.
         const state = top.checkpoint();
@@ -149,4 +167,4 @@ for (const t of ["OneStep", "MultiStep"]) {
         assert.ok(memory < 96 * MIB, `${memory} bytes with settling files`);
     }
 }
-console.log(`vehicle_cosim_granular_omp.mjs: four beds within tolerance; ${particles} particles in ${(memory / MIB).toFixed(0)} MiB`);
+console.log(`vehicle_cosim_granular_omp.mjs: four SMC and two NSC beds within tolerance; ${particles} particles in ${(memory / MIB).toFixed(0)} MiB`);

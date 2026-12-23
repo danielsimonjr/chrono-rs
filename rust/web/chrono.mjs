@@ -21048,7 +21048,7 @@ export async function createCosimReplay(source, trace, rank, { tireJSON, tireOBJ
         const t = granularTerrain;
         check(typeof t.spec === "string");
         put(new TextEncoder().encode(t.spec));
-        check(wasm.cosim_use_granular_omp_terrain(t.stepSize, t.settlingTime, t.compiledQuirks === true));
+        check(wasm.cosim_use_granular_omp_terrain(t.stepSize, t.settlingTime, t.compiledQuirks === true, isNsc(t.contactMethod)));
     }
     if (granularDemTerrain !== undefined) {
         const t = granularDemTerrain;
@@ -21133,21 +21133,27 @@ function cosimRank(wasm, rank) {
     };
 }
 
+// The option `contactMethod`: "SMC" (the default) or "NSC".
+function isNsc(contactMethod = "SMC") {
+    check(contactMethod === "SMC" || contactMethod === "NSC");
+    return contactMethod === "NSC";
+}
+
 // The input of the granular beds: the specification and, after a NUL, the text of a checkpoint.
 function granularInput(spec, checkpoint) {
     check(!spec.includes("\0") && (checkpoint === undefined || typeof checkpoint === "string"));
     return checkpoint === undefined ? spec : `${spec}\0${checkpoint}`;
 }
 
-// ChVehicleCosimTerrainNodeGranularOMP (SMC): a granular bed from the text of a GRANULAR_OMP
+// ChVehicleCosimTerrainNodeGranularOMP (option contactMethod "SMC" or "NSC"): a granular bed from the text of a GRANULAR_OMP
 // specification, constructed at once (at most 3840 particles), with the terrain step
 // `stepSize` and the settling time `settlingTime` (s). settle() returns the steps taken;
 // body(i) gives { tag, position, rotation [w, x, y, z], velocity, angularVelocity (body
 // frame), force, torque (last step) }. The option `checkpoint` starts from the text of a checkpoint file.
-export async function createGranularTerrain(source, spec, { stepSize = 1e-4, settlingTime = 0.4, compiledQuirks = false, checkpoint } = {}) {
+export async function createGranularTerrain(source, spec, { stepSize = 1e-4, settlingTime = 0.4, compiledQuirks = false, checkpoint, contactMethod } = {}) {
     check(typeof spec === "string" && Number.isFinite(stepSize) && Number.isFinite(settlingTime) && typeof compiledQuirks === "boolean");
     const wasm = await geometryInput(source, granularInput(spec, checkpoint));
-    check(wasm.granular_omp_open(stepSize, settlingTime, compiledQuirks));
+    check(wasm.granular_omp_open(stepSize, settlingTime, compiledQuirks, isNsc(contactMethod)));
     const read = count => geometryResult(wasm, count);
     const text = (kind, time = 0) => {
         const n = wasm.granular_omp_text(kind, 0, time);
@@ -21157,10 +21163,10 @@ export async function createGranularTerrain(source, spec, { stepSize = 1e-4, set
     return {
         /** Replace the bed in this instance; false, with the bed kept, for invalid input. */
         reopen(text, options = {}) {
-            const o = { stepSize, settlingTime, compiledQuirks, ...options };
+            const o = { stepSize, settlingTime, compiledQuirks, contactMethod, ...options };
             if (typeof text !== "string" || text.length === 0 || text.includes("\0")) return false;
             writeText(wasm, granularInput(text, options.checkpoint));
-            return wasm.granular_omp_open(o.stepSize, o.settlingTime, o.compiledQuirks === true) !== 0;
+            return wasm.granular_omp_open(o.stepSize, o.settlingTime, o.compiledQuirks === true, isNsc(o.contactMethod)) !== 0;
         },
         /** Settle the bed; with `outputFps` (1/s), settlingFiles() then gives its particle files at that frequency. */
         settle({ outputFps = 0 } = {}) {

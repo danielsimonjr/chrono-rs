@@ -5,7 +5,7 @@
 //! with its bodies or particles, contact count, kinetic energy and contact
 //! loads read back through the DATA buffer (`output_buffer`).
 use super::geometry::{DATA, INPUT};
-use crate::physics::contact_material::ContactMaterialSmc;
+use crate::physics::contact_material::{ContactMaterialSmc, ContactMethod};
 use crate::vehicle_cosim::{DemFriction, GranularDemTerrain, GranularOmpTerrain, Terrain};
 use std::cell::RefCell;
 
@@ -20,6 +20,14 @@ fn publish(values: &[f64]) -> usize {
         d.extend_from_slice(values);
         d.len()
     })
+}
+
+pub(super) fn contact_method(nsc: bool) -> ContactMethod {
+    if nsc {
+        ContactMethod::Nsc
+    } else {
+        ContactMethod::Smc
+    }
 }
 
 /// The specification text and, after a NUL, the text of a checkpoint file.
@@ -43,7 +51,8 @@ fn put_text(text: Option<String>) -> usize {
 /// Build a bed from the GRANULAR_OMP specification text in INPUT (at most
 /// 64 KiB; a NUL and the text of a checkpoint of at most 16 MiB may follow,
 /// `SetInputFromCheckpoint`), with terrain step `step_size` (s) and settling time
-/// `settling_time` (s); `compiled_quirks` reproduces the compiled reader.
+/// `settling_time` (s); `compiled_quirks` reproduces the compiled reader and
+/// `nsc` takes NSC contact in place of SMC.
 /// The bed is constructed at once (at most 3840 particles). False, with
 /// the previous bed kept, for an invalid text or value.
 #[no_mangle]
@@ -51,10 +60,12 @@ pub extern "C" fn granular_omp_open(
     step_size: f64,
     settling_time: f64,
     compiled_quirks: bool,
+    nsc: bool,
 ) -> bool {
     let Some(mut bed) = INPUT.with_borrow(|b| {
         let (spec, checkpoint) = spec_and_checkpoint(b)?;
-        let mut bed = GranularOmpTerrain::from_json(spec, compiled_quirks).ok()?;
+        let mut bed =
+            GranularOmpTerrain::from_json_with(spec, contact_method(nsc), compiled_quirks).ok()?;
         checkpoint
             .is_none_or(|c| bed.set_checkpoint(c))
             .then_some(bed)

@@ -28,6 +28,10 @@
 # (rank 1) and ChVehicleCosimTireNodeRigid (rank 2), 150 steps of 1 ms with a terrain
 # step of 0.1 ms. Output vehicle-cosim-granular-rig.csv: the J row of case 4, then the
 # M and D rows of vehicle-cosim.sh (PMPI record of every rank, rig state after each step).
+# Both programs run again with ChContactMethod::NSC (ChSystemMulticoreNSC, sliding APGD): the
+# bed of cases 0 and 1 into vehicle-cosim-granular-nsc.csv (rows J, C, S, B, O, K, with the
+# container force after CalculateContactForces) and 70 steps of the rig, with a terrain step
+# of 1 ms, into vehicle-cosim-granular-nsc-rig.csv.
 set -euo pipefail
 build=$(realpath "${1:?Provide a Chrono build directory with Chrono_vehicle_cosim and Chrono_multicore}")
 mkdir -p "${2:?Provide output directory}"
@@ -63,6 +67,9 @@ static double kinetic(ChSystem* sys) {
 }
 
 static void step_rows(int c, int step, ChSystem* sys) {
+    // The NSC system computes the body forces on request; the SMC system during the step.
+    if (sys->GetContactMethod() == ChContactMethod::NSC)
+        static_cast<ChSystemMulticore*>(sys)->CalculateContactForces();
     double zmax = -1e300;
     for (const auto& b : sys->GetBodies())
         if (b->GetTag() > 0 && b->GetPos().z() > zmax)
@@ -88,11 +95,13 @@ static void step_rows(int c, int step, ChSystem* sys) {
 
 int main(int argc, char** argv) {
     MPI_Init(&argc, &argv);
-    // Arguments: output directory, then (spec file, step size) pairs.
+    // Arguments: output directory, contact method, then (spec file, step size) pairs.
     std::string dir = argv[1];
-    for (int i = 2, c = 0; i + 1 < argc; i += 2, c++) {
+    const bool nsc = std::string(argv[2]) == "NSC";
+    const auto method = nsc ? ChContactMethod::NSC : ChContactMethod::SMC;
+    for (int i = 3, c = 0; i + 1 < argc; i += 2, c++) {
         double h = std::stod(argv[i + 1]);
-        ChVehicleCosimTerrainNodeGranularOMP node(ChContactMethod::SMC, argv[i]);
+        ChVehicleCosimTerrainNodeGranularOMP node(method, argv[i]);
         node.SetVerbose(false);
         node.SetNumThreads(1);
         node.SetStepSize(h);
@@ -113,7 +122,7 @@ int main(int argc, char** argv) {
         }
         node.OutputData(0);
         node.WriteCheckpoint("checkpoint.dat");
-        if (c == 1) {
+        if (c == 1 && !nsc) {
             ChVehicleCosimTerrainNodeGranularOMP settled(ChContactMethod::SMC, argv[i]);
             settled.SetVerbose(false);
             settled.SetNumThreads(1);
@@ -150,6 +159,7 @@ int main(int argc, char** argv) {
     std::string spec = argv[1];
     int steps = std::stoi(argv[2]);
     std::string out = argv[3];
+    const auto method = std::string(argv[5]) == "NSC" ? ChContactMethod::NSC : ChContactMethod::SMC;
     SetChronoDataPath(std::string(argv[4]) + "/");
     SetVehicleDataPath(std::string(argv[4]) + "/vehicle/");
     trace_open(out);
@@ -179,10 +189,11 @@ int main(int argc, char** argv) {
         tire->SetOutDir(out + "_dir", "");
         node = tire;
     } else {
-        auto t = new ChVehicleCosimTerrainNodeGranularOMP(ChContactMethod::SMC, spec);
+        auto t = new ChVehicleCosimTerrainNodeGranularOMP(method, spec);
         t->SetVerbose(false);
         t->SetNumThreads(1);
-        t->SetStepSize(1e-4);
+        // The complementarity solver takes the step of the exchange.
+        t->SetStepSize(method == ChContactMethod::NSC ? step : 1e-4);
         t->SetOutDir(out + "_dir", "");
         t->SetSettlingTime(0.02);
         t->Settle();
@@ -235,7 +246,7 @@ flags=(-std=c++17 -O2 -DNDEBUG -I"$root/src" -I"$root/src/chrono/collision/bulle
        -L"$build/lib" -Wl,-rpath,"$build/lib")
 mpicxx "${flags[@]}" "$tmp/settle.cpp" -lChrono_vehicle_cosim -lChrono_vehicle -lChrono_multicore -lChrono_core -o "$tmp/settle"
 for c in 0 1 2 3; do echo "J,$c,$(od -An -v -tx1 "$tmp/c$c.json" | tr -d ' \n')"; done >"$out/vehicle-cosim-granular-omp.csv"
-(cd "$tmp" && OMP_NUM_THREADS=1 OMPI_MCA_btl=self,vader "$tmp/settle" "$tmp/out" \
+(cd "$tmp" && OMP_NUM_THREADS=1 OMPI_MCA_btl=self,vader "$tmp/settle" "$tmp/out" SMC \
     "$tmp/c0.json" 1e-4 "$tmp/c1.json" 5e-4 "$tmp/c2.json" 2e-4 "$tmp/c3.json" 2e-4) \
     | grep -E '^[CSB],' >>"$out/vehicle-cosim-granular-omp.csv"
 # The files of the nodes, each line with its tokens as fields.
@@ -257,5 +268,18 @@ fields() { awk -v head="$1" '{ $1 = $1; gsub(/ /, ","); print head "," $0 }' "$2
 mpicxx "${flags[@]}" -rdynamic "$tmp/rig.cpp" "$tmp/pmpi.cpp" -lChrono_vehicle_cosim -lChrono_vehicle -lChrono_multicore -lChrono_core -o "$tmp/rig"
 mpi=(mpirun --oversubscribe)
 [ "$(id -u)" = 0 ] && mpi+=(--allow-run-as-root)
-(cd "$tmp" && OMP_NUM_THREADS=1 OMPI_MCA_btl=self,vader "${mpi[@]}" -n 3 "$tmp/rig" "$tmp/c4.json" 150 "$tmp/rig" "$root/data" > "$tmp/rig.log")
+(cd "$tmp" && OMP_NUM_THREADS=1 OMPI_MCA_btl=self,vader "${mpi[@]}" -n 3 "$tmp/rig" "$tmp/c4.json" 150 "$tmp/rig" "$root/data" SMC > "$tmp/rig.log")
 { echo "J,4,$(od -An -v -tx1 "$tmp/c4.json" | tr -d ' \n')"; for r in 0 1 2; do cat "$tmp/rig.$r"; done; } >"$out/vehicle-cosim-granular-rig.csv"
+
+# The same with NSC contact.
+nsc="$out/vehicle-cosim-granular-nsc.csv"
+for c in 0 1; do echo "J,$c,$(od -An -v -tx1 "$tmp/c$c.json" | tr -d ' \n')"; done >"$nsc"
+(cd "$tmp" && OMP_NUM_THREADS=1 OMPI_MCA_btl=self,vader "$tmp/settle" "$tmp/out_nsc" NSC "$tmp/c0.json" 1e-3 "$tmp/c1.json" 5e-4) \
+    | grep -E '^[CSB],' >>"$nsc"
+for c in 0 1; do
+    dir=$(ls -d "$tmp"/out_nsc/*"$c")
+    fields "O,$c" "$dir/simulation/simulation_00001.dat"
+    fields "K,$c" "$dir/checkpoint.dat"
+done >>"$nsc"
+(cd "$tmp" && OMP_NUM_THREADS=1 OMPI_MCA_btl=self,vader "${mpi[@]}" -n 3 "$tmp/rig" "$tmp/c4.json" 70 "$tmp/rig_nsc" "$root/data" NSC > "$tmp/rig_nsc.log")
+{ echo "J,4,$(od -An -v -tx1 "$tmp/c4.json" | tr -d ' \n')"; for r in 0 1 2; do cat "$tmp/rig_nsc.$r"; done; } >"$out/vehicle-cosim-granular-nsc-rig.csv"

@@ -294,12 +294,14 @@ pub(crate) fn common_spec(d: &Object) -> Result<CommonSpec, CosimError> {
     })
 }
 
-/// The SMC material of entry `k` of the geometry of object `i`.
-pub(crate) fn object_material(
+/// The material of entry `k` of the geometry of object `i` for a contact
+/// method.
+pub(crate) fn object_contact_material(
     setup: &TerrainSetup,
     i: usize,
     k: i32,
-) -> Result<ContactMaterialSmc, CosimError> {
+    method: ContactMethod,
+) -> Result<ContactMaterial, CosimError> {
     let bad = || CosimError::Invalid("unsupported proxy geometry");
     let shape = *setup.object_map.get(i).ok_or_else(bad)?;
     let g = setup.geometry.get(shape).ok_or_else(bad)?;
@@ -307,9 +309,18 @@ pub(crate) fn object_material(
         .ok()
         .and_then(|k| g.materials.get(k))
         .ok_or_else(bad)?;
-    match m.create_material(ContactMethod::Smc) {
-        Some(ContactMaterial::Smc(m)) => Ok(m),
-        _ => Err(bad()),
+    m.create_material(method).ok_or_else(bad)
+}
+
+/// [object_contact_material] for SMC.
+pub(crate) fn object_material(
+    setup: &TerrainSetup,
+    i: usize,
+    k: i32,
+) -> Result<ContactMaterialSmc, CosimError> {
+    match object_contact_material(setup, i, k, ContactMethod::Smc)? {
+        ContactMaterial::Smc(m) => Ok(m),
+        ContactMaterial::Nsc(_) => Err(CosimError::Invalid("unsupported proxy geometry")),
     }
 }
 
