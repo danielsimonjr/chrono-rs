@@ -10,7 +10,7 @@ pub use configured::{ConfiguredPowertrain, TransmissionModel};
 pub use engine::EngineModel;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use shafts::shaft_controls;
-pub use shafts::{ShaftPowertrain, ShaftPowertrainSpec};
+pub use shafts::{ShaftPowertrain, ShaftPowertrainAssembly, ShaftPowertrainSpec};
 
 #[derive(Debug, Clone, Copy)]
 pub struct SimpleEngine {

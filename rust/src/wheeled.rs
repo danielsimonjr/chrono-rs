@@ -25,12 +25,14 @@ use crate::{
 mod balancer;
 mod json;
 mod simple;
+mod sync;
 mod tandem;
 mod test_rig;
 mod trailer;
 mod walking;
 mod xwd;
 pub use balancer::{Balancer, BalancerSpec};
+pub use sync::WheeledVehicle;
 pub use test_rig::{
     SuspensionRigAxle, SuspensionRigDataDriver, SuspensionRigInputs,
     SuspensionRigInteractiveDriver, SuspensionRigKind, SuspensionRigSpec, SuspensionRigStep,

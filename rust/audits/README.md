@@ -1058,7 +1058,7 @@ test evidence can still have an implementation.
 | [ChTire.h](ChTire.h.tsv) | 48 | 11 | 11 | 11 |
 | [ChWheel.h](ChWheel.h.tsv) | 30 | 7 | 7 | 7 |
 | [ChWheeledTrailer.h](ChWheeledTrailer.h.tsv) | 16 | 9 | 9 | 9 |
-| [ChWheeledVehicle.h](ChWheeledVehicle.h.tsv) | 51 | 29 | 51 | 51 |
+| [ChWheeledVehicle.h](ChWheeledVehicle.h.tsv) | 51 | 25 | 46 | 46 |
 | [AntirollBarRSD.h](AntirollBarRSD.h.tsv) | 20 | 0 | 0 | 0 |
 | [ChAntirollBarRSD.h](ChAntirollBarRSD.h.tsv) | 23 | 3 | 3 | 3 |
 | [BrakeShafts.h](BrakeShafts.h.tsv) | 8 | 0 | 0 | 0 |
@@ -1165,7 +1165,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 23712 | 8795 | 10479 | 9662 |
+| **All reviewed declarations** | 23712 | 8791 | 10474 | 9657 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

@@ -4095,6 +4095,29 @@ system.step(0.00025);
 
 Run `node hmmwv-json.mjs chrono_rs.wasm hmmwv-json.bin > hmmwv-json.csv` in the package. The regression suite compares the checkpoint and all 201 telemetry samples byte for byte with the built-in full vehicle.
 
+### Stepping a JSON vehicle as ChWheeledVehicle
+
+`wheeled::WheeledVehicle` steps a vehicle that `VehicleSpec::install` builds the way `ChWheeledVehicle::Synchronize` and `Advance` do. `WheeledVehicle::install(&spec, Some(&power), (&mut world, &mut train, &mut couplings), frame, speed)` installs the vehicle with its spindles at rest, then a `ChPowertrainAssembly` of shaft engine and transmission files (`ShaftPowertrainSpec::install_assembly`). The engine and the transmission keep their own motorshafts and blocks, and the transmission its own driveshaft, as in C++. Each `synchronize(&mut world, &mut train, &driver)` exchanges the previous step's values: the engine torque goes to the transmission motorshaft, the transmission motorshaft speed to the engine, the driveline speed to the transmission driveshaft and the gearbox torque to the driveline input. It then passes the steering input to the actuator and the braking input to the four hub brakes. `advance` takes one coupled step, in which the automatic gearbox shifts with its latency clock. `disconnect_driveline` disables the axle differentials and their clutches. `ref_frame`, `speed`, `mass`, `inertia` (an `InertiaSum` over the vehicle bodies), `spindle_omegas` (axle shaft speeds, negative forward) and `gear` are the queries. `DriverCommands` supplies the clamped inputs.
+
+`System::set_tire_force_lag(wheel, true)` applies the loads of a TMeasy or handling tire one step late. `ChWheel::Synchronize` does this: it applies the force of the previous `ChForceElementTire::Advance`, expressed in the present contact frame. Set it on every wheel to compare with a compiled vehicle. Without it, the chassis height of the replay below is off by 5e-4 m after 80 ms; with it, by 1e-7 m.
+
+[wheeled-sync](tests/wheeled-sync.csv) compares the HMMWV of `HMMWV_Vehicle_4WD.json` with the compiled `WheeledVehicle`. The run uses the shaft engine and automatic transmission, TMeasy tires and a flat rigid patch. It lasts 2.6 s in 1 ms steps, from rest, with throttle, a steering sine, an upshift to second gear and braking. Rust uses `Solver::ChronoBb` with 150 iterations and a recovery clamp of 0.6 m/s. Until steering starts at 0.4 s, the largest differences are 2.4e-5 m in position and 2.9e-4 m/s in speed. Over the whole run, the position is within 0.026 m of 7.8 m, the speed within 0.03 m/s, the wheel speeds within 1.5 rad/s and the engine speed within 0.9 rad/s. The gear matches on every row, and the upshift comes 3 steps after the compiled one. The difference grows once the front right wheel spins under steering. It is not solver noise: with 2000 iterations on both sides it stays the same. That compiled run itself shifts 144 steps earlier than the 150-iteration run, because the ingear speed stays near the shift threshold.
+
+```js
+const system = await createShaftCoupledSystem(source);
+system.world.setJointSolver("chrono-bb");
+system.world.setBbContactSettings({ maxIterations: 150 });
+system.world.setMaxPenetrationRecoverySpeed(0.6);
+const car = system.addSyncedWheeledVehicle(manifest, parts, { engine, transmission, position: [0, 0, 0.5] });
+for (const wheel of car.wheels) {
+    system.world.fitTMeasy(wheel, tmeasyJson);
+    system.world.setTireForceLag(wheel, true);
+}
+car.synchronize({ throttle: 1, steering: 0.2 });
+car.advance(1e-3);
+const { position, speed, gear } = car.state();
+```
+
 ### Multi-axle vehicles and shared steering
 
 Use `system.addMultiAxleVehicle(manifest, parts, options)` to install two to four axles on one rigid chassis. One rack can steer several axles. A separate entry in `Steering Subsystems` creates a separate actuator, even if two entries use the same part file. This example loads the independent dual-front model from the package and moves its two racks in opposite directions.

@@ -1522,6 +1522,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
     }
     const solverSelectors = new Map([
         ["bb-contact", wasm.set_bb_contact_solver],
+        ["chrono-bb", wasm.set_chrono_bb_solver],
         ["pjacobi", wasm.set_pjacobi_solver],
         ["chrono-psor", wasm.set_chrono_psor_solver],
         ["apgd", wasm.set_apgd_solver],
@@ -2509,6 +2510,12 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         fitTMeasy(handle, tireJSON) {
             writeText(wasm, tireJSON);
             check(wasm.wheel_fit_tmeasy(index(handle, 2 ** 31)));
+        },
+        // Apply the loads of a TMeasy or handling tire one step late, as ChWheel::Synchronize does (true), or in the
+        // step itself (false).
+        setTireForceLag(handle, lag) {
+            check(typeof lag === "boolean");
+            check(wasm.wheel_set_tire_force_lag(index(handle, 2 ** 31), Number(lag)));
         },
         // Mount a Pac89, Pac02 or TMsimple tire (the JSON Template selects the
         // model) on a wheel. A Pac02 description with a TIR Specification File
@@ -9534,6 +9541,58 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         },
         addWheeledVehicle(manifestJson, parts, options = {}) {
             return installVehicle(manifestJson, parts, options, "shaft");
+        },
+        // ChWheeledVehicle stepped by Synchronize and Advance: a WheeledVehicle manifest with 2WD or 4WD shaft
+        // driveline and hub brakes, and optionally the texts of an EngineShafts and a shafts transmission file for
+        // a ChPowertrainAssembly. One such vehicle exists at a time; a new one replaces the old one in this role.
+        // Fit tires on the bare rims with fitTMeasy and setTireForceLag before the first step.
+        addSyncedWheeledVehicle(manifestJson, parts, options = {}) {
+            check(typeof wasm.wheeled_sync_add === "function");
+            const { engine, transmission, ...pose } = options;
+            check((engine === undefined) === (transmission === undefined));
+            const power = engine === undefined ? ["", ""] : [engine, transmission];
+            check(power.every(t => typeof t === "string" && !t.includes("\0")));
+            const motion = vehiclePose(pose);
+            const validText = text => typeof text === "string" && text.length > 0 && !text.includes("\0");
+            check(validText(manifestJson) && parts && typeof parts === "object" && !Array.isArray(parts));
+            const fields = [manifestJson, ...power];
+            for (const [name, text] of Object.entries(parts)) {
+                check(validText(name) && validText(text));
+                fields.push(name, text);
+            }
+            writeText(wasm, fields.join("\0"));
+            const size = wasm.wheeled_sync_add(...motion);
+            check(size === 12);
+            const data = Array.from(geometryResult(wasm, size));
+            counts.bodies = data[0];
+            return {
+                chassis: data[1],
+                wheels: data.slice(2, 6),
+                brakes: data.slice(6, 10),
+                actuator: data[10],
+                powertrain: data[11] === 1,
+                // Driver inputs as ChDriver clamps them; NaN is rejected.
+                synchronize({ steering = 0, throttle = 0, braking = 0, clutch = 0 } = {}) {
+                    check(wasm.wheeled_sync_synchronize(steering, throttle, braking, clutch));
+                },
+                advance(step) {
+                    check(Number.isFinite(step) && step > 0 && wasm.wheeled_sync_advance(step));
+                },
+                disconnectDriveline() {
+                    check(wasm.wheeled_sync_disconnect());
+                },
+                // Reference frame, speed (m/s), spindle omegas (rad/s), gear, engine, transmission and
+                // driveshaft speeds (rad/s), powertrain output torque (N m) and mass (kg).
+                state() {
+                    const v = Array.from(geometryResult(wasm, wasm.wheeled_sync_state()));
+                    check(v.length === 18);
+                    return {
+                        position: v.slice(0, 3), rotation: v.slice(3, 7), speed: v[7], spindleOmegas: v.slice(8, 12),
+                        gear: v[12], engineSpeed: v[13], motorshaftSpeed: v[14], driveshaftSpeed: v[15],
+                        outputTorque: v[16], mass: v[17],
+                    };
+                },
+            };
         },
         addMultiAxleVehicle(manifestJson, parts, options = {}) {
             return installVehicle(manifestJson, parts, options, "multi");

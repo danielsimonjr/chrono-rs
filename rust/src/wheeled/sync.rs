@@ -1,0 +1,215 @@
+//! ChWheeledVehicle::Synchronize and Advance for a vehicle that
+//! [VehicleSpec::install] built, with an optional ChPowertrainAssembly of
+//! shaft engine and transmission files ([ShaftPowertrainAssembly]).
+//!
+//! Synchronize follows the C++ order: it reads the powertrain output torque
+//! and the driveline speed of the last step, passes the speed to the
+//! powertrain, the torque to the driveline input shaft, the steering input to
+//! the steering actuator and the braking input to the four hub brakes. The
+//! tires of the [System] evaluate their forces on the spindles inside the
+//! step. Advance takes one coupled step of the bodies and the shafts.
+use super::{Vehicle, VehicleSpec};
+use crate::{
+    brake::set_braking,
+    coupled::Couplings,
+    kinematics::MovingFrame,
+    math::Frame,
+    mbd_matrix::Matrix33,
+    physics::System,
+    powertrain::{ShaftPowertrainAssembly, ShaftPowertrainSpec},
+    shaft::{checkpoint::Train, Error, Link},
+    steering::set_steering,
+    vehicle_core::{DriverCommands, InertiaSum, PartInertia},
+};
+use std::ops::Range;
+
+/// An installed wheeled vehicle stepped as ChWheeledVehicle does. Lengths
+/// are in m, speeds in m/s, angular speeds in rad/s and torques in N·m.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WheeledVehicle {
+    /// Component IDs of the installed assembly.
+    pub car: Vehicle,
+    /// The powertrain, if one was installed.
+    pub power: Option<ShaftPowertrainAssembly>,
+    /// Bodies that the vehicle added to the system.
+    bodies: Range<usize>,
+    /// `DisconnectDriveline` was called.
+    disconnected: bool,
+}
+
+impl WheeledVehicle {
+    /// `WheeledVehicle::Initialize` then `InitializePowertrain`: install
+    /// `spec` with its reference frame at `frame` and forward speed `speed`
+    /// (m/s), the spindles at rest, then the powertrain on the driveline. The
+    /// tires are those of `spec` ([VehicleSpec::tire]); fit others on the
+    /// bare rims with [System::fit_tmeasy] before the first step. Invalid
+    /// input leaves the three systems unchanged.
+    pub fn install(
+        spec: &VehicleSpec,
+        power: Option<&ShaftPowertrainSpec>,
+        (world, train, couplings): (&mut System, &mut Train, &mut Couplings),
+        frame: Frame,
+        speed: f64,
+    ) -> Option<Self> {
+        let first = world.bodies().len();
+        spec.install_with(
+            (world, train, couplings),
+            frame,
+            speed,
+            [0.; 4],
+            |car, world, train, links| {
+                let power = match power {
+                    Some(p) => Some(p.install_assembly(world, train, links, car.chassis.body)?),
+                    None => None,
+                };
+                Some(Self {
+                    car,
+                    power,
+                    bodies: first..world.bodies().len(),
+                    disconnected: false,
+                })
+            },
+        )
+    }
+
+    /// `ChWheeledVehicle::Synchronize(time, driver_inputs)` with the clamped
+    /// inputs of a [DriverCommands]. The automatic transmission shifts in
+    /// [Self::advance], at the start of the step, with the clock of the
+    /// gearbox. Returns None and leaves both systems unchanged when an ID
+    /// does not match the system.
+    pub fn synchronize(
+        &self,
+        world: &mut System,
+        train: &mut Train,
+        driver: &DriverCommands,
+    ) -> Option<()> {
+        let inputs = driver.inputs();
+        let drive = self.car.line.drive;
+        let speed = train.shafts.get(drive)?.speed;
+        let torque = match &self.power {
+            Some(p) => p.output_torque(train)?,
+            None => 0.,
+        };
+        let mut shafts = train.clone();
+        if let Some(p) = &self.power {
+            p.synchronize(&mut shafts, inputs.throttle, inputs.clutch, None, speed)?;
+        }
+        shafts.shafts[drive].torque = torque;
+        let mut scene = world.clone();
+        if !set_steering(&mut scene, self.car.steering.actuator(), inputs.steering)
+            || !self
+                .car
+                .brakes
+                .iter()
+                .all(|&id| set_braking(&mut scene, id, inputs.brake))
+        {
+            return None;
+        }
+        *world = scene;
+        *train = shafts;
+        Some(())
+    }
+
+    /// `ChWheeledVehicle::Advance`: one coupled step of `step` seconds.
+    pub fn advance(
+        &self,
+        world: &mut System,
+        train: &mut Train,
+        couplings: &mut Couplings,
+        step: f64,
+    ) -> Result<(), Error> {
+        couplings.step(world, train, step)
+    }
+
+    /// `DisconnectDriveline`: disable the axle differentials and their
+    /// locking clutches, as ChShaftsDriveline2WD/4WD/6WD/8WD::Disconnect do.
+    /// The wheels then turn free of the driveline. Repeated calls change
+    /// nothing. Returns None, with the train unchanged, for IDs that do not
+    /// match it.
+    pub fn disconnect_driveline(&mut self, train: &mut Train) -> Option<()> {
+        if self.disconnected {
+            return Some(());
+        }
+        let line = &self.car.line;
+        let axles = line.carriers.len();
+        let first = line.differentials.len().checked_sub(axles)?;
+        let mut trial = train.clone();
+        for (&planetary, &clutch) in line.differentials[first..].iter().zip(&line.locks[first..]) {
+            let Some(&Link::Planetary { a, b, c, ratios }) = trial.links.get(planetary) else {
+                return None;
+            };
+            let id = trial.add_phased_planetary([a, b, c], ratios)?;
+            if !trial.set_planetary_disabled(id, true) {
+                return None;
+            }
+            let disabled = trial.links.pop()?;
+            trial.links[planetary] = disabled;
+            match trial.links.get_mut(clutch) {
+                Some(Link::Clutch { modulation, .. }) => *modulation = 0.,
+                _ => return None,
+            }
+        }
+        *train = trial;
+        self.disconnected = true;
+        Some(())
+    }
+
+    /// True after [Self::disconnect_driveline].
+    pub fn is_driveline_disconnected(&self) -> bool {
+        self.disconnected
+    }
+
+    /// `GetRefFrame`: the chassis reference frame with its velocity and
+    /// acceleration in world axes.
+    pub fn ref_frame(&self, world: &System) -> Option<MovingFrame> {
+        self.car.chassis.reference_moving_frame(world)
+    }
+
+    /// `GetSpeed`: forward speed of the chassis reference frame in m/s.
+    pub fn speed(&self, world: &System) -> Option<f64> {
+        Some(self.car.chassis.kinematics(world)?.speed())
+    }
+
+    /// `GetMass`: the sum of the masses of the vehicle bodies in kg,
+    /// tires included, as `ChWheeledVehicle::InitializeInertiaProperties`
+    /// adds the subsystems.
+    pub fn mass(&self, world: &System) -> Option<f64> {
+        Some(self.inertia(world)?.mass)
+    }
+
+    /// The sums of `UpdateInertiaProperties` over the vehicle bodies: mass
+    /// in kg, mass-weighted center of mass in kg·m and inertia in kg·m²
+    /// about the world origin in world axes. Each body enters with its
+    /// principal frame.
+    pub fn inertia(&self, world: &System) -> Option<InertiaSum> {
+        let mut sum = InertiaSum::default();
+        for id in self.bodies.clone() {
+            let body = world.body(id)?;
+            sum.add(&PartInertia {
+                mass: body.mass(),
+                com: body.frame(),
+                inertia: Matrix33::diagonal(body.inertia),
+                transform: Frame::IDENTITY,
+            })?;
+        }
+        Some(sum)
+    }
+
+    /// `GetSpindleOmega` of the four inside wheels, front left, front
+    /// right, rear left, rear right: the speed of each suspension axle shaft
+    /// in rad/s, negative when the vehicle rolls forward.
+    pub fn spindle_omegas(&self, train: &Train) -> Option<[f64; 4]> {
+        let [fl, fr] = self.car.front.shafts();
+        let [rl, rr] = self.car.rear.shafts();
+        let mut omegas = [0.; 4];
+        for (omega, id) in omegas.iter_mut().zip([fl, fr, rl, rr]) {
+            *omega = train.shafts.get(id)?.speed;
+        }
+        Some(omegas)
+    }
+
+    /// Current gear of the powertrain: −1, 0 or a forward gear.
+    pub fn gear(&self, train: &Train) -> Option<i32> {
+        self.power.as_ref()?.gear(train)
+    }
+}

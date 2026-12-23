@@ -35,16 +35,16 @@ SetSteeringOutput(	172	missing (output database)	missing	missing — Changes no 
 SetSubchassisOutput(	176	missing (output database)	missing	missing — Changes no number.
 SetDrivelineOutput(	180	missing (output database)	missing	missing — Changes no number.
 InitializeTire(	185	rust/src/wheeled.rs VehicleDefinition field tire (copied to every wheel)	missing	missing — not compared with the compiled class.
-InitializeInertiaProperties(	192	missing: no total mass or inertia of the assembly	missing	missing — no Rust counterpart.
-Synchronize(	197	missing: no single call; the caller sets Steering::actuator, the brakes and the driveline	missing	missing — no Rust counterpart.
-Synchronize(	205	missing: no single call; the caller sets Steering::actuator, the brakes and the driveline	missing	missing — no Rust counterpart.
-Advance(	213	rust/src/coupled.rs Couplings::step	missing	missing — not compared with the compiled class.
+InitializeInertiaProperties(	192	rust/src/wheeled/sync.rs WheeledVehicle::mass and WheeledVehicle::inertia (InertiaSum over the vehicle bodies, tires included)	addSyncedWheeledVehicle state().mass	rust/tests/wheeled_sync.rs + rust/tests/wheeled_sync.mjs — GetMass of the JSON HMMWV with TMeasy tires to 1e-12 relative.
+Synchronize(	197	rust/src/wheeled/sync.rs WheeledVehicle::synchronize (powertrain, driveline, steering and brakes; the tires act inside the step)	addSyncedWheeledVehicle synchronize	rust/tests/wheeled_sync.rs + rust/tests/wheeled_sync.mjs — 2.6 s of the JSON HMMWV against the compiled vehicle.
+Synchronize(	205	rust/src/wheeled/sync.rs WheeledVehicle::synchronize with the terrain of the System; System::set_tire_force_lag gives the one-step force lag of ChWheel::Synchronize	addSyncedWheeledVehicle synchronize, setTireForceLag	rust/tests/wheeled_sync.rs + rust/tests/wheeled_sync.mjs — TMeasy tires on a flat patch; without the lag the settling departs by 5e-4 m.
+Advance(	213	rust/src/wheeled/sync.rs WheeledVehicle::advance (Couplings::step)	addSyncedWheeledVehicle advance	rust/tests/wheeled_sync.rs + rust/tests/wheeled_sync.mjs — 2.6 s in steps of 1 ms; the automatic gearbox shifts in the step, 3 steps after the compiled vehicle.
 LockAxleDifferential(	217	rust/src/driveline.rs ShaftDriveline::locks (the locking clutch IDs; the caller sets the modulation)	missing	missing — not compared with the compiled class; the clutch modulation is set on the link; rust/tests/driveline.rs locks it.
 LockCentralDifferential(	222	rust/src/driveline.rs ShaftDriveline::locks (the locking clutch IDs; the caller sets the modulation)	missing	missing — not compared with the compiled class; the clutch modulation is set on the link; rust/tests/driveline.rs locks it.
 EnableBrakeLocking(	227	missing: no brake locking switch	missing	missing — no Rust counterpart.
 ApplyParkingBrake(	231	missing: no parking brake	missing	missing — no Rust counterpart.
 ParkingBrake(	234	missing: no parking brake	missing	missing — no Rust counterpart.
-DisconnectDriveline(	238	missing: no disconnect call	missing	missing — no Rust counterpart.
+DisconnectDriveline(	238	rust/src/wheeled/sync.rs WheeledVehicle::disconnect_driveline (disabled axle differentials, open clutches)	addSyncedWheeledVehicle disconnectDriveline	rust/tests/wheeled_sync.rs — The driveshaft spins and the wheels stay; not compared with the compiled class.
 LogConstraintViolations(	241	missing: no constraint log (diagnostic output)	missing	missing — no Rust counterpart.
 LogSubsystemTypes(	244	missing: no subsystem log (diagnostic output)	missing	missing — no Rust counterpart.
 GetBodyList(	247	missing: no body list; the IDs are fields of VehicleAssembly	missing	missing — no Rust counterpart.

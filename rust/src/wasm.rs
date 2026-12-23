@@ -619,6 +619,7 @@ mod variables;
 mod vehicle_models;
 mod wheel;
 mod wheeled;
+mod wheeled_sync;
 
 #[no_mangle]
 pub extern "C" fn set_mesh_contact_mode(mode: u32) -> bool {
@@ -709,6 +710,12 @@ pub extern "C" fn set_apgd_solver() {
 #[no_mangle]
 pub extern "C" fn set_bb_contact_solver() {
     WORLD.with_borrow_mut(|s| s.joint_solver = crate::joints::Solver::BarzilaiBorweinContact);
+}
+
+/// ChSolverBB as Chrono Vehicle sets it up (`Solver::ChronoBb`).
+#[no_mangle]
+pub extern "C" fn set_chrono_bb_solver() {
+    WORLD.with_borrow_mut(|s| s.joint_solver = crate::joints::Solver::ChronoBb);
 }
 
 #[no_mangle]
