@@ -4562,10 +4562,19 @@ of `UpdateActuators` (the HMMWV platform rig settles at 0.4918 m for a ride heig
 0.5 m), and the C++ pushrod offset is the tire radius less the ride height, a height
 and not a displacement; `compiled_quirks` keeps both.
 `SuspensionRigSpec::from_json` reads a `SuspensionTestRig` file. The vehicle on the
-rig, its dynamics and the actuator forces are not part of it. In JavaScript call
+rig, its dynamics and the actuator forces are not part of it (see below). In JavaScript call
 `world.suspensionTestRig(kind, axles, steps, options)`;
 `src/tests/rust/suspension-test-rig.sh` advances the real rigs with their dynamics,
-and the input stage matches every number exactly.
+and the input stage matches every number exactly. `tests/suspension_rig_dynamics.rs`
+builds the pushrod rig in `physics::System` (the HMMWV front double wishbone and Pitman
+arm on a fixed chassis, a `Drive::linear_position` from the chassis to each spindle,
+the data driver and this input stage) and compares 200 steps with the compiled rig of
+`src/tests/rust/suspension-rig-dynamics.sh`. Chrono's linearized implicit Euler stepper
+corrects each motor toward the setpoint of the previous step (the residual of the last
+update), so the test gives the drive the last setpoint with the new rate. Without
+steering the spindle motion, camber and spring and shock forces match; the wheel spin,
+the reported actuator force and the Pitman motor with steering do not (numbers in
+`PARITY.md`). The platform rig with tire contact is not built.
 
 ### Tracked vehicle files
 
