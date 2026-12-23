@@ -717,14 +717,18 @@ impl SpringLink {
 
 /// Non-smooth rigid contact parameters shared by all collision pairs.
 ///
-/// [Nsc::default] is a choice of this crate. It differs from Chrono in three
-/// fields. ChContactMaterialNSC starts with friction 0.6 and restitution 0.4.
-/// The minimum bounce speed defaults to 0.15 m/s, the value that
-/// ChSystemNSC::SetMinBounceSpeed documents. ChContactContainerNSC never
-/// sets that member, so the C++ value is indeterminate until
-/// `SetMinBounceSpeed` is called. Chrono also corrects the
-/// whole gap in one step, which is `recovery = 1.0`. Its recovery speed limit
-/// of 0.6 m/s equals the default here. Set each field to replay a C++ scene.
+/// [Nsc::default] holds the ChContactMaterialCompositeNSC of two default
+/// ChContactMaterialNSC surfaces: friction `0.6f` and restitution `0.4f`
+/// (ChContactMaterial.cpp:32) combined by the minimum of
+/// ChContactMaterialCompositionStrategy. ChContactNSC reads the single
+/// precision values, so the defaults are `f64::from(0.6f32)` and
+/// `f64::from(0.4f32)`, not the decimal 0.6 and 0.4. The minimum bounce speed
+/// defaults to 0.15 m/s, the value that ChSystemNSC::SetMinBounceSpeed
+/// documents. ChContactContainerNSC never sets that member, so the C++ value
+/// is indeterminate until `SetMinBounceSpeed` is called. Chrono also corrects
+/// the whole gap in one step, which is `recovery = 1.0`. Its recovery speed
+/// limit of 0.6 m/s equals the default here. Set each field to replay a C++
+/// scene.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Nsc {
     /// Coulomb coefficient for both sticking and sliding.
@@ -741,13 +745,33 @@ pub struct Nsc {
 }
 impl Default for Nsc {
     fn default() -> Self {
+        use contact_material::{CompositionStrategy, DefaultComposition, SurfaceFriction};
+        let surface = SurfaceFriction::default();
+        let (mu, e) = (surface.static_friction, surface.restitution);
         Self {
-            friction: 0.5,
-            restitution: 0.,
+            friction: f64::from(DefaultComposition.combine_friction(mu, mu)),
+            restitution: f64::from(DefaultComposition.combine_restitution(e, e)),
             bounce_threshold: 0.15,
             recovery: 0.2,
             max_recovery_speed: 0.6,
         }
+    }
+}
+#[cfg(test)]
+mod default_material_tests {
+    use super::contact_material::{CompositeNsc, ContactMaterialNsc, DefaultComposition};
+    use super::Nsc;
+
+    #[test]
+    fn default_is_the_composite_of_two_default_chrono_surfaces() {
+        // ChContactMaterial.cpp:32: 0.6f and 0.4f, min of two equal surfaces, widened by ChContactNSC::Reset.
+        let surface = ContactMaterialNsc::default();
+        let pair = CompositeNsc::new(&DefaultComposition, &surface, &surface).unwrap();
+        let nsc = Nsc::default();
+        assert_eq!(nsc.friction, f64::from(pair.static_friction));
+        assert_eq!(nsc.restitution, f64::from(pair.restitution));
+        assert_eq!(nsc.friction, 0.6000000238418579);
+        assert_eq!(nsc.restitution, 0.4000000059604645);
     }
 }
 #[cfg(test)]

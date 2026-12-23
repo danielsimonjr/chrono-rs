@@ -38,6 +38,7 @@ fn eight_falling_spheres_load_the_fixed_floor() {
         assert!(world.set_friction(0.4, 0.2));
         assert!(world.set_nsc(nsc.then_some(Nsc {
             friction: 0.4,
+            restitution: 0.,
             ..Nsc::default()
         })));
         for i in 0..8 {
@@ -74,6 +75,7 @@ fn oblique_sliding_impact_reports_world_force_and_torque_at_each_center() {
         assert!(world.set_nsc(nsc.then_some(Nsc {
             friction: 0.2,
             recovery: 0.,
+            restitution: 0.,
             ..Nsc::default()
         })));
         let ground = world.add_body(floor());
