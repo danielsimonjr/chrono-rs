@@ -8832,7 +8832,7 @@ function shaftApi(wasm, coupled) {
         }),
         addShaft({ inertia = 1, angle = 0, speed = 0, torque = 0, fixed = false } = {}) {
             check([inertia, angle, speed, torque].every(Number.isFinite) && inertia > 0 && typeof fixed === "boolean");
-            wasm.shaft_add(inertia, angle, speed, torque, fixed);
+            check(wasm.shaft_add(inertia, angle, speed, torque, fixed));
             return counts.shafts++;
         },
         // Targets are A minus B in rad/s or unwrapped radians at step end,
@@ -8939,7 +8939,7 @@ function shaftApi(wasm, coupled) {
         addGear(a, b, ratio) {
             endpoints(a, b);
             check(Number.isFinite(ratio) && ratio !== 0);
-            wasm.shaft_link(a, b, false, ratio, 0);
+            check(wasm.shaft_link(a, b, false, ratio, 0));
             return counts.links++;
         },
         // Constrain the weighted sum of the three shaft speeds to zero.
@@ -9137,7 +9137,7 @@ function shaftApi(wasm, coupled) {
         addClutch(a, b, capacity, modulation = 1) {
             endpoints(a, b);
             check(Number.isFinite(capacity) && capacity >= 0 && Number.isFinite(modulation) && modulation >= 0 && modulation <= 1);
-            wasm.shaft_link(a, b, true, capacity, modulation);
+            check(wasm.shaft_link(a, b, true, capacity, modulation));
             return counts.links++;
         },
         // Zero pitch jams immediately on reversal. A toothed ratchet allows

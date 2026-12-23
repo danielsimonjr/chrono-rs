@@ -1,4 +1,4 @@
-use super::{super::geometry::DATA, TRAIN};
+use super::{super::geometry::DATA, has_room, TRAIN};
 use crate::shaft::{
     ElasticGear, GearChain, GearMesh, GearNetwork, GearPair, GearState, Link, Shaft,
 };
@@ -51,6 +51,9 @@ pub extern "C" fn shaft_elastic_gear(
     rest: f64,
     compiled_quirks: bool,
 ) -> bool {
+    if !TRAIN.with_borrow(has_room) {
+        return false;
+    }
     let gear = ElasticGear {
         stiffness,
         damping,
