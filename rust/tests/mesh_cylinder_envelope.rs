@@ -41,6 +41,8 @@ fn mesh_sweep_and_envelope_preserve_cap_barrel_and_rounded_rim_witnesses() {
                 cylinder.collision_envelope = 1.5 * E;
                 let frame = Frame::new(center, rotation);
                 let mut world = System::new(Vec3::ZERO);
+                // This test checks the analytic contact path, not the Bullet default.
+                world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
                 world.add_body(sheet.clone());
                 world.add_body(cylinder);
                 for solver in [

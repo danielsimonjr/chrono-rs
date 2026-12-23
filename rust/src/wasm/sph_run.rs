@@ -1,0 +1,400 @@
+//! The explicit SPH solver of `ChFsiFluidSystemSPH` (`sph::run`) on a box problem of
+//! `ChFsiProblemCartesian` with rigid bodies of primitive shapes, one system per instance.
+use super::{
+    geometry::{index, DATA},
+    sph::publish,
+    sph_problem::shape,
+};
+use crate::sph::relocator::DefaultProperties;
+use crate::terrain::crm::CrmTerrain;
+use crate::{
+    math::{Quat, Vec3},
+    sph::{
+        boundary::Problem as Physics,
+        crm::{Rheology, Viscosity},
+        problem::{Grid, ParticleProperties, Problem},
+        run::{Arrays, BodyState, Config, Granular, Integrator, ProblemBody, StepRecord, System},
+        shifting::Method,
+        Eos, Kernel,
+    },
+};
+use std::cell::RefCell;
+
+/// Values of the configuration block of [sph_run_create].
+pub const CONFIG_VALUES: usize = 41;
+/// Values per body row and per shape row.
+const BODY_WIDTH: usize = 21;
+const SHAPE_WIDTH: usize = 11;
+/// Most bodies and shapes of one system.
+pub const MAX_BODIES: usize = 64;
+pub const MAX_SHAPES: usize = 1024;
+
+/// The system, the record of its last recorded step and, for a moving patch, the terrain.
+type Run = (System, Option<StepRecord>, Option<CrmTerrain>);
+
+thread_local! {
+    static RUN: RefCell<Option<Run>> = const { RefCell::new(None) };
+}
+
+fn v3(a: &[f64]) -> Vec3 {
+    Vec3::new(a[0], a[1], a[2])
+}
+
+/// Decode the configuration block: problem (0 CFD, 1 CRM), kernel (0..3), d0, h, rho0, mu0,
+/// sound speed, equation of state (0 Tait, 1 isothermal), base pressure, viscosity method
+/// (0..2), artificial viscosity, delta-SPH flag, delta, eps, gravity (3), body force (3),
+/// free-surface threshold, shifting method (0 none, 1 PPST, 2 XSPH, 3 PPST_XSPH, 4 DIFFUSION,
+/// 5 DIFFUSION_XSPH) with its six coefficients, rheology (0 mu(I), 1 MCC), E, nu, mu_s, mu_2,
+/// I0, diameter, cohesion, M, kappa, lambda, v_lambda, integrator (0 Euler, 1 RK2).
+fn config(v: &[f64]) -> Option<Config> {
+    let v: &[f64; CONFIG_VALUES] = v.try_into().ok()?;
+    if !v.iter().all(|x| x.is_finite()) {
+        return None;
+    }
+    let pick = |x: f64, n: usize| index(x).filter(|&i| i < n);
+    let shifting = match pick(v[21], 6)? {
+        0 => None,
+        m => Some((
+            [
+                Method::Ppst,
+                Method::Xsph,
+                Method::PpstXsph,
+                Method::Diffusion,
+                Method::DiffusionXsph,
+            ][m - 1],
+            [v[22], v[23], v[24], v[25], v[26], v[27]],
+        )),
+    };
+    Some(Config {
+        problem: [Physics::Cfd, Physics::Crm][pick(v[0], 2)?],
+        kernel: [
+            Kernel::Quadratic,
+            Kernel::CubicSpline,
+            Kernel::QuinticSpline,
+            Kernel::Wendland,
+        ][pick(v[1], 4)?],
+        d0: v[2],
+        h: v[3],
+        rho0: v[4],
+        mu0: v[5],
+        sound_speed: v[6],
+        eos: [Eos::Tait, Eos::Isothermal][pick(v[7], 2)?],
+        base_pressure: v[8],
+        viscosity: [
+            Viscosity::Laminar,
+            Viscosity::ArtificialUnilateral,
+            Viscosity::ArtificialBilateral,
+        ][pick(v[9], 3)?],
+        artificial_viscosity: v[10],
+        use_delta_sph: v[11] != 0.,
+        density_delta: v[12],
+        eps_min_dis: v[13],
+        gravity: v3(&v[14..17]),
+        body_force: v3(&v[17..20]),
+        free_surface_threshold: v[20],
+        shifting,
+        granular: Granular {
+            rheology: [Rheology::MuOfI, Rheology::Mcc][pick(v[28], 2)?],
+            young_modulus: v[29],
+            poisson_ratio: v[30],
+            mu_fric_s: v[31],
+            mu_fric_2: v[32],
+            mu_i0: v[33],
+            average_diameter: v[34],
+            cohesion: v[35],
+            mcc_m: v[36],
+            mcc_kappa: v[37],
+            mcc_lambda: v[38],
+            mcc_v_lambda: v[39],
+        },
+        integrator: [Integrator::Euler, Integrator::Rk2][pick(v[40], 2)?],
+        domain_min: Vec3::ZERO,
+        domain_max: Vec3::ZERO,
+    })
+}
+
+fn create(input: &[f64]) -> Option<(System, Option<CrmTerrain>)> {
+    // Configuration, layers, depth-pressure flag and zero height, initial velocity (3), box
+    // size (3), box position (3), wall flags, body and shape counts, moving-patch flag, buffer
+    // and shift distances, compiled-quirks flag.
+    let head_len = CONFIG_VALUES + 19;
+    let head = input.get(..head_len)?;
+    let c = config(&head[..CONFIG_VALUES])?;
+    let h = &head[CONFIG_VALUES..];
+    let (n_bodies, n_shapes) = (index(h[13])?, index(h[14])?);
+    if n_bodies > MAX_BODIES || n_shapes > MAX_SHAPES {
+        return None;
+    }
+    if input.len() != head_len + BODY_WIDTH * n_bodies + SHAPE_WIDTH * n_shapes
+        || !input.iter().all(|x| x.is_finite())
+    {
+        return None;
+    }
+    let mut p = Problem::new(Grid::Cartesian, c.d0, index(h[0])?)?;
+    let terrain = match index(h[15])? {
+        0 => {
+            p.construct_box(
+                v3(&h[6..9]),
+                v3(&h[9..12]),
+                i32::try_from(index(h[12])?).ok()?,
+            )
+            .ok()?;
+            None
+        }
+        1 => {
+            let relocated = DefaultProperties {
+                rho0: c.rho0,
+                mu0: c.mu0,
+            };
+            let mut t =
+                CrmTerrain::moving_patch(c.d0, index(h[0])?, relocated, v3(&h[6..9]), h[16], h[17])
+                    .ok()?;
+            t.set_compiled_quirks(h[18] != 0.);
+            Some(t)
+        }
+        _ => return None,
+    };
+    let mcc = c.problem == Physics::Crm && c.granular.rheology == Rheology::Mcc;
+    let props = ParticleProperties {
+        density: c.rho0,
+        viscosity: c.mu0,
+        sound_speed: c.sound_speed,
+        gravity: c.gravity,
+        zero_height: (h[1] != 0.).then_some(h[2]),
+        velocity: Some(v3(&h[3..6])),
+        mcc_spacing: mcc.then_some(c.d0),
+        base_pressure: c.base_pressure,
+    };
+    let rows = &input[head_len..];
+    let (body_rows, shape_rows) = rows.split_at(BODY_WIDTH * n_bodies);
+    let mut shapes = shape_rows
+        .as_chunks::<SHAPE_WIDTH>()
+        .0
+        .iter()
+        .map(|r| shape(r));
+    let mut bodies = Vec::with_capacity(n_bodies);
+    for b in body_rows.as_chunks::<BODY_WIDTH>().0 {
+        // Position (3), quaternion (4), velocity (3), acceleration (3), angular velocity (3) and
+        // acceleration (3) in body axes, embedded check, shape count.
+        let count = index(b[20])?;
+        let list = shapes.by_ref().take(count).collect::<Option<Vec<_>>>()?;
+        if list.len() != count {
+            return None;
+        }
+        bodies.push(ProblemBody {
+            shapes: list,
+            state: BodyState {
+                position: v3(&b[0..3]),
+                orientation: Quat::new(b[3], b[4], b[5], b[6]),
+                velocity: v3(&b[7..10]),
+                acceleration: v3(&b[10..13]),
+                angular_velocity: v3(&b[13..16]),
+                angular_acceleration: v3(&b[16..19]),
+            },
+            check_embedded: b[19] != 0.,
+        });
+    }
+    if shapes.next().is_some() {
+        return None;
+    }
+    let (mut s, _) = match &terrain {
+        Some(t) => t.system(c, &props, &bodies).ok()?,
+        None => System::from_problem(&mut p, c, &props, &bodies).ok()?,
+    };
+    s.set_compiled_quirks(h[18] != 0.);
+    Some((s, terrain))
+}
+
+/// Build the system of the input block (`mesh_values`): the configuration of [config], then
+/// the number of boundary layers, the depth-pressure flag and its zero height (m), the initial
+/// velocity (m/s), the size and position of the fluid box (m) with its wall flags
+/// (`ChFsiProblemCartesian::Construct`), the number of bodies and of shapes, the moving-patch
+/// flag with the buffer and shift distances (m), the compiled-quirks flag of the step
+/// (`System::set_compiled_quirks`) and of `CRMTerrain` (with the moving-patch flag the box is
+/// the patch of `ConstructMovingPatch`, its position and wall flags
+/// unused, see [sph_run_synchronize]), one row per body
+/// (position, quaternion, velocity, acceleration, angular velocity and acceleration in body axes,
+/// embedded check, shape count) and one row per shape (kind 0 sphere,
+/// 1 box, 2 cylinder, center, quaternion, dimensions). Replaces the system of the instance and
+/// returns its marker count, or -1 (previous system kept) for rejected input.
+#[no_mangle]
+pub extern "C" fn sph_run_create() -> i32 {
+    let input = DATA.with_borrow_mut(std::mem::take);
+    match create(&input) {
+        Some((s, terrain)) => {
+            let n = s.state().position.len() as i32;
+            RUN.with_borrow_mut(|slot| *slot = Some((s, None, terrain)));
+            n
+        }
+        None => -1,
+    }
+}
+
+/// Advance by `dt` (s); with `record` the intermediate results are kept for
+/// [sph_run_record]. Returns 1, or -1 without a system or for a failed step (state unchanged).
+#[no_mangle]
+pub extern "C" fn sph_run_step(dt: f64, record: bool) -> i32 {
+    RUN.with_borrow_mut(|slot| {
+        let Some((s, last, _)) = slot.as_mut() else {
+            return -1;
+        };
+        match s.step_recorded(dt) {
+            Ok(r) => {
+                *last = record.then_some(r);
+                1
+            }
+            Err(_) => -1,
+        }
+    })
+}
+
+/// Set the state of body `id`: position (m), quaternion, velocity (m/s) and acceleration
+/// (m/s^2) in absolute axes, angular velocity (rad/s) and acceleration (rad/s^2) in body axes.
+/// Returns 1, or -1 (unchanged) without a system, for an unknown body or a non-finite state.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn sph_run_set_body(
+    id: usize,
+    x: f64,
+    y: f64,
+    z: f64,
+    e0: f64,
+    e1: f64,
+    e2: f64,
+    e3: f64,
+    vx: f64,
+    vy: f64,
+    vz: f64,
+    ax: f64,
+    ay: f64,
+    az: f64,
+    wx: f64,
+    wy: f64,
+    wz: f64,
+    bx: f64,
+    by: f64,
+    bz: f64,
+) -> i32 {
+    let state = BodyState {
+        position: Vec3::new(x, y, z),
+        orientation: Quat::new(e0, e1, e2, e3),
+        velocity: Vec3::new(vx, vy, vz),
+        acceleration: Vec3::new(ax, ay, az),
+        angular_velocity: Vec3::new(wx, wy, wz),
+        angular_acceleration: Vec3::new(bx, by, bz),
+    };
+    RUN.with_borrow_mut(
+        |slot| match slot.as_mut().map(|(s, _, _)| s.set_body_state(id, state)) {
+            Some(true) => 1,
+            _ => -1,
+        },
+    )
+}
+
+/// `CRMTerrain::Synchronize` of the moving patch with the monitored body at `body_x` (m), on the
+/// system ([CrmTerrain::synchronize_system]). Returns 1 when the patch moved, 0 when it did not,
+/// or -1 without a system built as a moving patch.
+#[no_mangle]
+pub extern "C" fn sph_run_synchronize(body_x: f64) -> i32 {
+    RUN.with_borrow_mut(|slot| match slot.as_mut() {
+        Some((s, _, Some(t))) => i32::from(t.synchronize_system(s, body_x)),
+        _ => -1,
+    })
+}
+
+fn state_values(out: &mut Vec<f64>, a: &Arrays, i: usize) {
+    let (p, v, r) = (a.position[i], a.velocity[i], a.rho_pres_mu[i]);
+    let (d, o, c) = (a.tau_diag[i], a.tau_off[i], a.pc_ev_sv[i]);
+    out.extend([p.x, p.y, p.z, v.x, v.y, v.z, r[0], r[1], r[2], r[3]]);
+    out.extend([d.x, d.y, d.z, o.x, o.y, o.z, c.x, c.y, c.z]);
+}
+
+/// Publish the system: time, marker mass, fluid, wall and body counts, the computational domain
+/// (minimum and maximum corner, m), the load of each body
+/// (force and torque, 6 values), then 19 values per marker in original order (position,
+/// velocity, density, pressure, viscosity, code, diagonal and off-diagonal stress, MCC state).
+/// Returns the number of values, or -1 without a system.
+#[no_mangle]
+pub extern "C" fn sph_run_state() -> i32 {
+    let out = RUN.with_borrow(|slot| {
+        let (s, _, _) = slot.as_ref()?;
+        let a = s.state();
+        let n = a.position.len();
+        let mut out = Vec::new();
+        out.try_reserve_exact(11 + 6 * s.num_bodies() + 19 * n)
+            .ok()?;
+        let (lo, hi) = (s.config().domain_min, s.config().domain_max);
+        out.extend([
+            s.time(),
+            s.marker_mass(),
+            s.num_fluid() as f64,
+            s.num_wall() as f64,
+            s.num_bodies() as f64,
+            lo.x,
+            lo.y,
+            lo.z,
+            hi.x,
+            hi.y,
+            hi.z,
+        ]);
+        for id in 0..s.num_bodies() {
+            let (f, t) = s.body_load(id)?;
+            out.extend([f.x, f.y, f.z, t.x, t.y, t.z]);
+        }
+        for i in 0..n {
+            state_values(&mut out, a, i);
+        }
+        Some(out)
+    });
+    match out {
+        Some(v) => publish(v) as i32,
+        None => -1,
+    }
+}
+
+/// Publish part of the record of the last step taken with `record`, for force evaluation
+/// `stage` (0 or 1), in original marker order: part 0 the state after the boundary kernel (19
+/// values per marker as [sph_run_state]), 1 the rates (acceleration and density rate, shifting
+/// velocity, stress rates: 13 values per marker), 2 the state after the RK2 half step (19 per
+/// marker, stage ignored), 3 the body loads (6 per body). Returns the number of values, or -1
+/// without a record or for a part or stage that the record lacks.
+#[no_mangle]
+pub extern "C" fn sph_run_record(part: u32, stage: usize) -> i32 {
+    let out = RUN.with_borrow(|slot| {
+        let r = slot.as_ref()?.1.as_ref()?;
+        let mut out = Vec::new();
+        match part {
+            0 | 2 => {
+                let a = if part == 0 {
+                    r.boundary.get(stage)?
+                } else {
+                    r.half_step.as_ref()?
+                };
+                out.try_reserve_exact(19 * a.position.len()).ok()?;
+                for i in 0..a.position.len() {
+                    state_values(&mut out, a, i);
+                }
+            }
+            1 => {
+                let x = r.rates.get(stage)?;
+                out.try_reserve_exact(13 * x.deriv_vel_rho.len()).ok()?;
+                for i in 0..x.deriv_vel_rho.len() {
+                    let (s, d, o) = (x.shift[i], x.d_tau_diag[i], x.d_tau_off[i]);
+                    out.extend(x.deriv_vel_rho[i]);
+                    out.extend([s.x, s.y, s.z, d.x, d.y, d.z, o.x, o.y, o.z]);
+                }
+            }
+            3 => {
+                for &(f, t) in r.loads.get(stage)? {
+                    out.extend([f.x, f.y, f.z, t.x, t.y, t.z]);
+                }
+            }
+            _ => return None,
+        }
+        Some(out)
+    });
+    match out {
+        Some(v) if !v.is_empty() => publish(v) as i32,
+        _ => -1,
+    }
+}

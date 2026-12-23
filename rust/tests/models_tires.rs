@@ -15,7 +15,7 @@
 //! the vertical curves and onto the bottoming springs. models-tires-right.csv
 //! holds the sweep of the Pac02 classes on the right side, where the coefficients
 //! of the left side are mirrored. models-tires-mount.csv holds the mass, inertia,
-//! size and contact material of the 38 mounted tires.
+//! size and contact material of the 49 mounted tires.
 use chrono_rs::{
     math::{Quat, Vec3},
     physics::{Body, System},
@@ -32,7 +32,7 @@ const WRENCH: std::ops::Range<usize> = 12..18;
 const LOAD: usize = 14;
 
 /// Variant numbers of models-tires.sh.
-const VARIANTS: [&str; 38] = [
+const VARIANTS: [&str; 49] = [
     "ARTcar_TMeasyTire",
     "BMW_E90_TMeasyTireFront",
     "BMW_E90_TMeasyTireRear",
@@ -71,13 +71,26 @@ const VARIANTS: [&str; 38] = [
     "HMMWV_RigidTire",
     "Cherokee_RigidTire",
     "Sedan_RigidTire",
+    // Duro, Kraz, MTV and Unimog U401: handling tires, then rigid tires.
+    "Duro_TMeasyTire",
+    "Duro_TMsimpleTire",
+    "Kraz_tractor_Tire",
+    "Kraz_trailer_Tire",
+    "FMTV_TMeasyTire",
+    "U401_FialaTire",
+    "U401_TMeasyTire",
+    "U401_TMsimpleTire",
+    "Duro_RigidTire",
+    "FMTV_RigidTire",
+    "U401_RigidTire",
 ];
-/// Variant numbers of models-tires.sh: the handling tires come first.
-const SWEPT: [usize; 27] = {
-    let mut v = [0; 27];
+/// Variant numbers of models-tires.sh: the handling tires of each block come
+/// before its rigid tires (variants 0 to 26, then 38 to 45).
+const SWEPT: [usize; 35] = {
+    let mut v = [0; 35];
     let mut i = 0;
     while i < v.len() {
-        v[i] = i;
+        v[i] = if i < 27 { i } else { i + 11 };
         i += 1;
     }
     v

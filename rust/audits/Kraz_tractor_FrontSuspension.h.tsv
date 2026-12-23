@@ -1,0 +1,25 @@
+name	line	rust	js	evidence
+Kraz_tractor_FrontSuspension(const std::string& name)	36	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — The description holds the values of the constructed class.
+~Kraz_tractor_FrontSuspension()	37	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — Automatic cleanup.
+getLocation(PointId which)	40	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — Read by models-leafsprings.sh and compared after the port reader.
+getAxleTubeMass()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — Read by models-leafsprings.sh and compared after the port reader.
+getSpindleMass()	43	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — Read by models-leafsprings.sh and compared after the port reader.
+getKnuckleMass()	44	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — Read by models-leafsprings.sh and compared after the port reader.
+getTierodMass()	45	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — Read by models-leafsprings.sh and compared after the port reader.
+getDraglinkMass()	46	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — Read by models-leafsprings.sh and compared after the port reader.
+getAxleTubeRadius()	48	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — Read by models-leafsprings.sh and compared after the port reader.
+getSpindleRadius()	49	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — Read by models-leafsprings.sh and compared after the port reader.
+getSpindleWidth()	50	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — Read by models-leafsprings.sh and compared after the port reader.
+getKnuckleRadius()	51	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — Read by models-leafsprings.sh and compared after the port reader.
+getTierodRadius()	52	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — Read by models-leafsprings.sh and compared after the port reader.
+getDraglinkRadius()	53	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — Read by models-leafsprings.sh and compared after the port reader.
+getAxleTubeCOM()	55	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — Read by models-leafsprings.sh and compared after the port reader.
+getAxleTubeInertia()	57	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — Read by models-leafsprings.sh and compared after the port reader.
+getSpindleInertia()	58	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — Read by models-leafsprings.sh and compared after the port reader.
+getKnuckleInertia()	59	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — Read by models-leafsprings.sh and compared after the port reader.
+getTierodInertia()	60	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — Read by models-leafsprings.sh and compared after the port reader.
+getDraglinkInertia()	61	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — Read by models-leafsprings.sh and compared after the port reader.
+getAxleInertia()	63	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — Read by models-leafsprings.sh and compared after the port reader.
+getSpringRestLength()	65	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — Read by models-leafsprings.sh and compared after the port reader.
+getSpringForceFunctor()	67	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — Read by models-leafsprings.sh and compared after the port reader.
+getShockForceFunctor()	69	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — Read by models-leafsprings.sh and compared after the port reader.

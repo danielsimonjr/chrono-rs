@@ -4,7 +4,7 @@
 use super::super::residuals::mass;
 use super::{Error, Mode, System};
 use crate::{
-    descriptor::{DescriptorRow, SystemDescriptor},
+    descriptor::{ConstraintFlags, ConstraintMode, DescriptorRow, SystemDescriptor},
     variables::Variables,
 };
 
@@ -67,8 +67,11 @@ impl System {
                 jacobian: blocks.jacobian.map(Vec::from),
                 bias: qc[i],
                 lambda: lambda[i],
-                unilateral: data.mode != Mode::Rod,
-                ..Default::default()
+                flags: if data.mode == Mode::Rod {
+                    ConstraintFlags::valid()
+                } else {
+                    ConstraintFlags::valid().with_mode(ConstraintMode::Unilateral)
+                },
             });
         }
         SystemDescriptor::new(variables, vec![], constraints).map_err(|_| Error::ConstraintFailure)
@@ -97,10 +100,10 @@ impl System {
             .map(|(joint, row)| {
                 let data = joint.distance_data().ok_or(Error::ConstraintFailure)?;
                 let blocks = data.blocks(self.distance_bodies(data.bodies)?.map(|b| b.frame()))?;
-                if row.disabled
+                if !row.flags.is_active()
                     || row.variables != data.bodies
-                    || row.unilateral != (data.mode != Mode::Rod)
-                    || row.compliance != 0.
+                    || row.flags.is_unilateral() != (data.mode != Mode::Rod)
+                    || row.flags.compliance() != 0.
                     || row.jacobian[0] != blocks.jacobian[0]
                     || row.jacobian[1] != blocks.jacobian[1]
                 {

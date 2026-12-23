@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 class ChApi ChHexahedronFace	39	rust/src/hexa/face.rs pressure_forces	createHexahedra element.face	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — Face pressure for faces 0 to 5.
-ChHexahedronFace(	42	rust/src/hexa.rs Element::face_pressure	createHexahedra element.face	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — The face number is an argument of the load.
-~ChHexahedronFace	44	rust/src/hexa.rs Element::face_pressure	createHexahedra element.face	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — No state to release.
+ChHexahedronFace(	42	rust/src/hexa.rs Element::face_pressure	createHexahedra element.face	rust/tests/fea_hexa.rs (not named) + rust/tests/fea_hexa.mjs — The face number is an argument of the load.
+~ChHexahedronFace	44	rust/src/hexa.rs Element::face_pressure	createHexahedra element.face	rust/tests/fea_hexa.rs (not named) + rust/tests/fea_hexa.mjs — No state to release.
 GetNode(unsigned int i) const	47	rust/src/hexa/face.rs FACE_NODES	createHexahedra element.face	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — Corner numbers of each face.
 void ShapeFunctions(	73	rust/src/hexa/face.rs shape_functions	createHexahedra element.face	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — Bilinear shape functions.
 GetLoadableNumCoordsPosLevel	83	rust/src/hexa/face.rs pressure_forces	createHexahedra element.face	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — Twelve coordinates.
@@ -15,6 +15,6 @@ GetSubBlockOffset(	122	missing — Chrono ChLoadable bookkeeping	missing	missing
 GetSubBlockSize(	127	rust/src/hexa/face.rs pressure_forces	createHexahedra element.face	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — Three coordinates per block.
 IsSubBlockActive(	130	missing — Chrono ChLoadable bookkeeping	missing	missing — Not a Rust interface.
 LoadableGetVariables(	133	missing — Chrono ChLoadable bookkeeping	missing	missing — Not a Rust interface.
-virtual void ComputeNF(	141	rust/src/hexa/face.rs jacobian_determinant	createHexahedra element.faceGeometry	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — Jacobian::Chrono reproduces the determinant, which is four times the true value for a rectangle; Jacobian::Exact, the default, is the documented area element.
+virtual void ComputeNF(	141	rust/src/hexa/face.rs jacobian_determinant	createHexahedra element.faceGeometry	rust/tests/fea_hexa.rs (not named) + rust/tests/fea_hexa.mjs — Jacobian::Chrono reproduces the determinant, which is four times the true value for a rectangle; Jacobian::Exact, the default, is the documented area element.
 IsTriangleIntegrationNeeded	164	rust/src/hexa/face.rs pressure_forces	createHexahedra element.face	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — Always the rectangular Gauss-Legendre rule.
 ComputeNormal(	168	rust/src/hexa/face.rs normal	createHexahedra element.faceGeometry	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — Normal from the first three corners.

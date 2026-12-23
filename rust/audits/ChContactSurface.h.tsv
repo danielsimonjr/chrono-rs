@@ -1,11 +1,11 @@
 name	line	rust	js	evidence
-ChContactSurface	35	rust/src/fea/projection.rs Mesh::step_projected_mixed; rust/src/fea/projection/selection.rs ContactSettings, MixedContacts	mesh.stepProjectedMixed	rust/tests/fea_mixed.rs + rust/tests/fea_mixed.mjs + rust/tests/fea_node_face.rs + rust/tests/fea_node_face.mjs — Node-face and edge-edge contacts of a mesh surface selected per step; no surface object.
-ChContactSurface(material,mesh)	37	rust/src/fea/projection/selection.rs ContactSettings	mesh.stepProjectedMixed	rust/tests/fea_mixed.rs + rust/tests/fea_mixed.mjs + rust/tests/fea_node_face.rs + rust/tests/fea_node_face.mjs — Radius and Coulomb friction passed per call instead of a ChContactMaterial.
+ChContactSurface	35	rust/src/fea/projection.rs Mesh::step_projected_mixed; rust/src/fea/projection/selection.rs ContactSettings, MixedContacts	mesh.stepProjectedMixed	rust/tests/fea_mixed.rs + rust/tests/fea_mixed.mjs + rust/tests/fea_node_face.rs (not named) + rust/tests/fea_node_face.mjs (not named) — Node-face and edge-edge contacts of a mesh surface selected per step; no surface object.
+ChContactSurface(material,mesh)	37	rust/src/fea/projection/selection.rs ContactSettings	mesh.stepProjectedMixed	rust/tests/fea_mixed.rs + rust/tests/fea_mixed.mjs + rust/tests/fea_node_face.rs (not named) + rust/tests/fea_node_face.mjs (not named) — Radius and Coulomb friction passed per call instead of a ChContactMaterial.
 GetPhysicsItem()	42	missing	missing	missing — The mesh is the receiver of the step; no back pointer.
 SetPhysicsItem(physics_item)	45	missing	missing	missing — No back pointer.
 GetAABB()	48	missing	missing	missing — Contact selection tests pairs directly; no bounding box query of the surface.
 DisableSelfCollisions(family)	54	missing	missing	missing — No collision families on FEA surfaces.
-GetMaterialSurface()	57	rust/src/fea/projection/selection.rs ContactSettings::friction	mesh.stepProjectedMixed	rust/tests/fea_mixed.rs + rust/tests/fea_mixed.mjs + rust/tests/fea_node_face.rs + rust/tests/fea_node_face.mjs — Friction only; restitution, compliance and SMC parameters of ChContactMaterial are not used by the projected contacts.
+GetMaterialSurface()	57	rust/src/fea/projection/selection.rs ContactSettings::friction	mesh.stepProjectedMixed	rust/tests/fea_mixed.rs + rust/tests/fea_mixed.mjs + rust/tests/fea_node_face.rs + rust/tests/fea_node_face.mjs (not named) — Friction only; restitution, compliance and SMC parameters of ChContactMaterial are not used by the projected contacts.
 SyncCollisionModels()	60	missing	missing	missing — No collision models: the projected step selects contacts from the current positions.
 AddCollisionModelsToSystem(coll_sys)	61	missing	missing	missing — No collision system registration for FEA surfaces.
 RemoveCollisionModelsFromSystem(coll_sys)	62	missing	missing	missing — No collision system registration for FEA surfaces.

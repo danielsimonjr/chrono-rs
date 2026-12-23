@@ -4,7 +4,7 @@ ChLinePoly(num_points)	30	rust/src/line_poly.rs LinePoly::new	createLinePoly	rus
 ChLinePoly(source)	31	rust/src/line_poly.rs LinePoly::clone	createLinePoly.archive	rust/tests/line_poly.rs + rust/tests/line_poly.mjs — Independent editable copy via archive replay in JS.
 ~ChLinePoly()	32	missing	missing	missing — Managed by Rust and JS lifetimes.
 Clone	35	rust/src/line_poly.rs LinePoly::clone	createLinePoly.archive	rust/tests/line_poly.rs + rust/tests/line_poly.mjs — Clone or portable copy via archive.
-GetType	38	rust/src/line_poly.rs LinePoly::to_archive	createLinePoly.type	rust/tests/line_poly.rs + rust/tests/line_poly.mjs — LINE_POLY tag.
+GetType	38	rust/src/line_poly.rs LinePoly::to_archive	createLinePoly.type	rust/tests/line_poly.rs + rust/tests/line_poly.mjs (not named) — LINE_POLY tag.
 GetComplexity	40	rust/src/line_poly.rs LinePoly::complexity	createLinePoly.count	rust/tests/line_poly.rs + rust/tests/line_poly.mjs — Number of controls.
 SetComplexity	41	missing	missing	missing — Upstream no-op.
 Evaluate	44	rust/src/line_poly.rs LinePoly::evaluate	createLinePoly.evaluate	rust/tests/line_poly.rs + rust/tests/line_poly.mjs — Unit domain, clamped even for closed paths.

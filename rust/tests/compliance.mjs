@@ -11,6 +11,8 @@ const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-8, a + " != " + b);
 
 {
     const world = await createSystem(module);
+    // This test checks the analytic contact path, not the Bullet default.
+    world.setMeshContactMode("auto");
     const id = world.addBody({ radius: 0.5 });
     assert.deepEqual(world.contactCompliance(id), rigid);
     const legacy = world.checkpoint();
@@ -33,6 +35,7 @@ const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-8, a + " != " + b);
     }
     assert.deepEqual(world.checkpoint(), saved);
     world.reset();
+    world.setMeshContactMode("auto");
     world.restore(saved);
     assert.deepEqual(world.contactCompliance(id), surface);
     world.setContactCompliance(id, { tangential: 0.5 });
@@ -63,6 +66,7 @@ for (const create of [createSystem, createShaftCoupledSystem]) {
     for (const solver of ["psor", "bb-contact"]) {
         const sim = await create(module);
         const world = sim.world ?? sim;
+        world.setMeshContactMode("auto");
         sim.train?.addShaft({ inertia: 1 });
         world.setJointSolver(solver);
         world.setNsc({ friction: 0, restitution: 0, recovery: 1, maxRecoverySpeed: 1 });

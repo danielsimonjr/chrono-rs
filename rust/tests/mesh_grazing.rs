@@ -39,6 +39,8 @@ fn scene(reverse: bool, sign: f64, case: usize) -> System {
         Vec3::new(0.125, 0.0625, -0.125),
     )
     .unwrap();
+    // mesh-grazing.sh uses no envelope.
+    tip.collision_envelope = 0.;
     tip.angular_velocity = sign * 32. * Vec3::Y;
     tip.mesh = Some(triangle([
         -0.125 * Vec3::Z,
@@ -53,6 +55,8 @@ fn scene(reverse: bool, sign: f64, case: usize) -> System {
         Vec3::new(-0.125, 0.25, 0.0625),
     )
     .unwrap();
+    // mesh-grazing.sh uses no envelope.
+    plate.collision_envelope = 0.;
     plate.fixed = true;
     plate.mesh = Some(triangle([
         Vec3::new(-2., -2., 0.),
@@ -241,6 +245,8 @@ fn failed_rotation_search_keeps_pending_load_for_retry() {
     use chrono_rs::geometry::RotationSweepError;
     let mut w = scene(false, 1., 0);
     let mut tip = Body::new(3., 2. * Vec3::Z).unwrap();
+    // mesh-grazing.sh uses no envelope unless the case sets one.
+    tip.collision_envelope = 0.;
     tip.mesh = Some(triangle([Vec3::ZERO, -1e-7 * Vec3::X, 1e-7 * Vec3::Y]));
     tip.mesh_sweep_radius = 1. / 32.;
     // The linear travel limit does not restrict a tiny surface enough

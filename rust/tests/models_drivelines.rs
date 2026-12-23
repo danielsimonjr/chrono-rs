@@ -1,5 +1,6 @@
 //! The driveline classes of the ARTcar, BMW E90, CityBus, FEDA, Gator, G500,
-//! Generic, HMMWV, Jeep Cherokee and Sedan models against their
+//! Generic, HMMWV, Jeep Cherokee and Sedan models, then of the Duro, Kraz, MTV
+//! and Unimog U401 models, against their
 //! descriptions in [chrono_rs::vehicle_models], read by the existing
 //! ShaftSpec and SimpleDriveline readers. Generator:
 //! src/tests/rust/models-drivelines.sh. Columns: variant, kind (0
@@ -25,7 +26,7 @@ use chrono_rs::{
     vehicle_models,
 };
 
-const CLASSES: [&str; 14] = [
+const CLASSES: [&str; 20] = [
     "BMW_E90_Driveline",
     "CityBus_Driveline2WD",
     "Gator_Driveline2WD",
@@ -40,8 +41,15 @@ const CLASSES: [&str; 14] = [
     "Cherokee_Driveline4WD",
     "Generic_SimpleDriveline",
     "HMMWV_SimpleDriveline",
+    // Duro, Kraz, MTV and Unimog U401.
+    "U401_Driveline2WD",
+    "Duro_Driveline4WD",
+    "Kraz_tractor_Driveline",
+    "FMTV_Driveline4WD",
+    "U401_Driveline4WD",
+    "FMTV_SimpleDriveline",
 ];
-const KINDS: [usize; 14] = [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 2, 2];
+const KINDS: [usize; 20] = [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 2, 2, 0, 1, 1, 1, 1, 2];
 
 fn capacity(train: &Train, id: usize) -> f64 {
     let Link::Clutch { capacity, .. } = train.links[id] else {

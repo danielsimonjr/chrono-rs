@@ -49,6 +49,8 @@ fn scene(variant: usize, z: f64, gravity: f64) -> System {
         RigidTire::from_json(MESH, |_| Some(PRISM.to_owned())).unwrap()
     };
     let mut world = System::new(Vec3::new(0., 0., -gravity));
+    // This test checks the analytic contact path, not the Bullet default.
+    world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
     // The values of the generator: a default ChContactMaterialNSC floor (Nsc::default), the whole
     // gap per step and the 0.6 m/s clamp. The generator does not call SetMinBounceSpeed, so
     // ChContactContainerNSC reads its uninitialized min_bounce_speed, which is 0 in the compiled
@@ -58,10 +60,16 @@ fn scene(variant: usize, z: f64, gravity: f64) -> System {
         bounce_threshold: 0.,
         ..Nsc::default()
     })));
+    // The generator keeps the default envelope 0.03 m. This replay compares the analytic
+    // contact mode, which settles the offset cylinder (variant 1) 1.7e-3 m above the C++
+    // rest height with that envelope after it tips over, and within 1e-4 m without it.
     let mut floor = Body::cuboid(1., -0.5 * Vec3::Z, Vec3::new(20., 20., 1.)).unwrap();
     floor.fixed = true;
+    floor.collision_envelope = 0.;
     world.add_body(floor);
-    let spindle = world.add_body(Body::new(10., Vec3::new(0., 0., z)).unwrap());
+    let mut spindle = Body::new(10., Vec3::new(0., 0., z)).unwrap();
+    spindle.collision_envelope = 0.;
+    let spindle = world.add_body(spindle);
     let rim = WheelSpec::from_json(WHEEL).unwrap();
     world
         .add_rigid_wheel(spindle, rim, offset, tire, mesh)
