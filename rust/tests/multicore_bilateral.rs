@@ -437,6 +437,43 @@ fn contact_forces_leave_out_the_bilateral_impulses() {
     );
     assert_eq!(both.problem().compliance()[3], 0.);
     assert_eq!(both.bias()[3], 0.);
+    // MAX_BILATERALS rows are the most accepted, through with_bilaterals
+    // and the with_nodes it delegates to; one more is refused.
+    use chrono_rs::multicore_contact::constraints::MAX_BILATERALS;
+    let most = vec![joint; MAX_BILATERALS];
+    let over = vec![joint; MAX_BILATERALS + 1];
+    let with_nodes = |rows: &[BilateralRow]| {
+        RigidRigid::with_nodes(
+            Mode::Sliding,
+            &[contact],
+            &[material],
+            rows,
+            None,
+            &bodies,
+            0.01,
+            0.2,
+            0.6,
+            true,
+        )
+    };
+    assert_eq!(build(&most).problem().size(), 3 + MAX_BILATERALS);
+    assert_eq!(
+        with_nodes(&most).unwrap().problem().bilaterals(),
+        MAX_BILATERALS
+    );
+    assert!(with_nodes(&over).is_none());
+    assert!(RigidRigid::with_bilaterals(
+        Mode::Sliding,
+        &[contact],
+        &[material],
+        &over,
+        &bodies,
+        0.01,
+        0.2,
+        0.6,
+        true,
+    )
+    .is_none());
 }
 
 #[test]

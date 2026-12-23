@@ -2573,7 +2573,11 @@ quaternion and velocity agree bit for bit, natively and through
 `createMulticoreSystem` in Wasm. `RigidBody::set_pose` (`setBody` in Wasm,
 which also sets the velocity and the world angular velocity after the pose)
 prescribes a body for the next step, and the `narrowphase` option selects
-MPR, PRIMS or the hybrid dispatch. Four more compiled scenes replay the same
+MPR, PRIMS or the hybrid dispatch. The record parsers of the multicore
+exports (settings, bodies, shapes, mesh bodies, families, links, bilateral
+rows, particles, fluids and the SMC kernel codes) are checked case by case
+against the raw exports in [multicore_parsers](tests/multicore_parsers.mjs).
+Four more compiled scenes replay the same
 way natively and in Wasm within 1.1e-14: the bins of demo_MCORE_ballsNSC
 ([multicore_bin](tests/multicore_bin.rs)), rotating walls with contact
 couples ([multicore_resistance](tests/multicore_resistance.rs)), a free box
