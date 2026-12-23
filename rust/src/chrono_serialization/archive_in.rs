@@ -21,15 +21,19 @@
 //! records no version: the compiled reader records the indeterminate value of an
 //! uninitialized `int` (ChArchive.cpp:68).
 //!
-//! The items of a container are kept in the order of the document: the order in which a
-//! `std::map` sorts and a `std::unordered_map` or `std::unordered_set` hashes its items,
-//! and the merging of repeated keys, are not part of the model.
+//! The items of a container keep the order of the document, except that a `std::map`
+//! (`typeid` name `St3map...`) sorts its pairs by key (`std::less`) and keeps the last
+//! value of a repeated key (`operator[]`); a `std::unordered_map` keeps one pair for a
+//! repeated key, at its first place, with the last value; a `std::unordered_set` keeps
+//! the first of equal items. The order of hashing of the unordered containers is not
+//! specified by the C++ standard: they keep the order of the document.
 //!
 //! The JSON reader is the one of [crate::json]: as RapidJSON, it keeps a repeated key and
 //! finds the first; its syntax errors do not quote the text.
 
 use super::model::{Archive, ClassObject, NameValue, Value, MAX_DEPTH, MAX_STEPS, MAX_VALUES};
 use crate::json::Value as Json;
+use std::cmp::Ordering;
 use std::collections::HashMap;
 
 /// Largest document text that [ArchiveIn::read_json] parses, bytes: its JSON tree, the
@@ -525,7 +529,7 @@ impl ArchiveIn {
                     )?;
                     read.push(item);
                 }
-                c.items = read;
+                c.items = merge_keys(archive, &c.type_name, read);
             }
             Value::Object(i) => {
                 if !matches!(node, Json::Object(_)) {
@@ -626,6 +630,79 @@ impl ArchiveIn {
         }
         Ok(())
     }
+}
+
+/// The order of two scalar keys: `std::less` of the C++ type (a string compares its
+/// bytes as unsigned characters, as `std::char_traits<char>`). None for other values.
+fn key_order(a: &Value, b: &Value) -> Option<Ordering> {
+    match (a, b) {
+        (Value::Bool(x), Value::Bool(y)) => Some(x.cmp(y)),
+        (Value::Int(x), Value::Int(y)) => Some(x.cmp(y)),
+        (Value::Char(x), Value::Char(y)) => Some(x.cmp(y)),
+        (Value::Unsigned(x), Value::Unsigned(y)) => Some(x.cmp(y)),
+        (Value::UnsignedLong(x), Value::UnsignedLong(y))
+        | (Value::UnsignedLongLong(x), Value::UnsignedLongLong(y)) => Some(x.cmp(y)),
+        (Value::Double(x), Value::Double(y)) => x.partial_cmp(y),
+        (Value::Float(x), Value::Float(y)) => x.partial_cmp(y),
+        (Value::Text(x), Value::Text(y)) => Some(x.as_bytes().cmp(y.as_bytes())),
+        (Value::Enum(x), Value::Enum(y)) => Some(x.value_as_int().cmp(&y.value_as_int())),
+        _ => None,
+    }
+}
+
+/// The container items as the C++ container holds them after `ChArchiveIn::in`: see the
+/// module documentation. Items whose keys do not compare keep the order of the document.
+fn merge_keys(archive: &Archive, type_name: &str, items: Vec<Value>) -> Vec<Value> {
+    let sorted = type_name.starts_with("St3map");
+    let unordered_map = type_name.starts_with("St13unordered_map");
+    if !(sorted || unordered_map || type_name.starts_with("St13unordered_set")) {
+        return items;
+    }
+    let key = |v: &Value| -> Option<Value> {
+        if sorted || unordered_map {
+            let Value::Object(i) = v else { return None };
+            archive.objects[*i]
+                .members
+                .iter()
+                .find(|m| m.name == "first")
+                .map(|m| m.value.clone())
+        } else {
+            Some(v.clone())
+        }
+    };
+    let keys: Vec<Option<Value>> = items.iter().map(key).collect();
+    if keys.iter().any(Option::is_none)
+        || keys
+            .iter()
+            .flatten()
+            .any(|k| key_order(k, k) != Some(Ordering::Equal))
+    {
+        return items;
+    }
+    let keys: Vec<Value> = keys.into_iter().flatten().collect();
+    let order = |a: &usize, b: &usize| key_order(&keys[*a], &keys[*b]).unwrap_or(Ordering::Equal);
+    // Runs of equal keys, by a stable sort: (first place, place of the item kept).
+    let mut by_key: Vec<usize> = (0..items.len()).collect();
+    by_key.sort_by(order);
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    for k in by_key {
+        match runs.last_mut() {
+            Some(run) if order(&run.0, &k) == Ordering::Equal => {
+                // operator[] assigns the value of a repeated key; insert keeps the first.
+                if sorted || unordered_map {
+                    run.1 = k;
+                }
+            }
+            _ => runs.push((k, k)),
+        }
+    }
+    if !sorted {
+        runs.sort_by_key(|run| run.0);
+    }
+    let mut items: Vec<Option<Value>> = items.into_iter().map(Some).collect();
+    runs.into_iter()
+        .filter_map(|(_, kept)| items[kept].take())
+        .collect()
 }
 
 /// A tolerated missing token: standard containers are cleared before the lookup, the

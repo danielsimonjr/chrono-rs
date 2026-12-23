@@ -4498,6 +4498,327 @@ result,us-other,100,		s	"extR"
 result,us-other,101,	nested  [5Plain] 
 result,us-other,102,		f	0.5
 state,us-other,1,0,0,0,4Root=0;5Plain=0;Leaf=2;LeafB=3
+doc,mp-unsorted,{"root":{"_version_4Root":0	"b":true	"i":-7	"d":0.1	"f":0.33333334	"c":65	"u":4000000000	"s":"hi there"	"ul":5000000000	"ull":12345678901234567890	"mode":"fast!"	"vec":[1	-2.5]	"arr":[0.5	1e-7	123456789]	"lst":[4	5]	"pr":{"first":3	"second":-0.75}	"cx":{"real":1	"imag":-2}	"mp":[{"first":9	"second":"a"}	{"first":-4	"second":"b"}	{"first":9	"second":"c"}	{"first":1	"second":"d"}]	"um":[{"first":7	"second":0.5}]	"us":[11]	"grid":[[1]	[2	3]	[]]	"leafs":[{"_type":"Leaf"	"_object_ID":1000000001	"_version_Leaf":2	"x":0.125	"n":1	"s":"leafA"}	{"_type":"Leaf"	"_object_ID":1000000002	"x":-4	"n":2	"s":"leafB"}	{"_type":"Leaf"	"_reference_ID":1000000001}]	"sp":{"_type":"Leaf"	"_reference_ID":1000000001}	"raw":{"_type":"Leaf"	"_object_ID":1000000003	"x":3.75	"n":3	"s":"free"}	"nul":{"_reference_ID":0}	"plainp":{"_object_ID":1000000004	"_version_5Plain":0	"f":-8}	"tracked":{"_object_ID":1000000005	"x":2.5	"n":4	"s":"tracked"}	"trackref":{"_type":"Leaf"	"_reference_ID":1000000005}	"poly":{"_type":"LeafB"	"_object_ID":1000000006	"_version_LeafB":3	"x":6	"n":6	"s":"polyB"	"k":5}	"ext":{"_type":"Leaf"	"_external_ID":55}	"nested":{"f":0.5}}}
+set,mp-unsorted,0,1,1,1,55=extR
+result,mp-unsorted,0,root  [4Root] 
+result,mp-unsorted,1,	b	1
+result,mp-unsorted,2,	i	-7
+result,mp-unsorted,3,	d	0.1
+result,mp-unsorted,4,	f	0.333333
+result,mp-unsorted,5,	c	A
+result,mp-unsorted,6,	u	4000000000
+result,mp-unsorted,7,	s	"hi there"
+result,mp-unsorted,8,	ul	5000000000
+result,mp-unsorted,9,	ull	12345678901234567890
+result,mp-unsorted,10,	mode	"fast!"
+result,mp-unsorted,11,	vec  container of 2 items, [St6vectorIdSaIdEE]
+result,mp-unsorted,12,		[ 
+result,mp-unsorted,13,			0	1
+result,mp-unsorted,14,			1	-2.5
+result,mp-unsorted,15,		] 
+result,mp-unsorted,16,	arr  container of 3 items, [A3_d]
+result,mp-unsorted,17,		[ 
+result,mp-unsorted,18,			0	0.5
+result,mp-unsorted,19,			1	1e-07
+result,mp-unsorted,20,			2	1.23457e+08
+result,mp-unsorted,21,		] 
+result,mp-unsorted,22,	lst  container of 2 items, [NSt7__cxx114listIiSaIiEEE]
+result,mp-unsorted,23,		[ 
+result,mp-unsorted,24,			0	4
+result,mp-unsorted,25,			1	5
+result,mp-unsorted,26,		] 
+result,mp-unsorted,27,	pr  [N6chrono10_wrap_pairIidEE] 
+result,mp-unsorted,28,		first	3
+result,mp-unsorted,29,		second	-0.75
+result,mp-unsorted,30,	cx  [N6chrono13_wrap_complexIdEE] 
+result,mp-unsorted,31,		real	1
+result,mp-unsorted,32,		imag	-2
+result,mp-unsorted,33,	mp  container of 3 items, [St3mapIiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEESt4lessIiESaISt4pairIKiS5_EEE]
+result,mp-unsorted,34,		[ 
+result,mp-unsorted,35,			0  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+result,mp-unsorted,36,				first	-4
+result,mp-unsorted,37,				second	"b"
+result,mp-unsorted,38,			1  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+result,mp-unsorted,39,				first	1
+result,mp-unsorted,40,				second	"d"
+result,mp-unsorted,41,			2  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+result,mp-unsorted,42,				first	9
+result,mp-unsorted,43,				second	"c"
+result,mp-unsorted,44,		] 
+result,mp-unsorted,45,	um  container of 1 items, [St13unordered_mapIidSt4hashIiESt8equal_toIiESaISt4pairIKidEEE]
+result,mp-unsorted,46,		[ 
+result,mp-unsorted,47,			0  [N6chrono10_wrap_pairIKidEE] 
+result,mp-unsorted,48,				first	7
+result,mp-unsorted,49,				second	0.5
+result,mp-unsorted,50,		] 
+result,mp-unsorted,51,	us  container of 1 items, [St13unordered_setIiSt4hashIiESt8equal_toIiESaIiEE]
+result,mp-unsorted,52,		[ 
+result,mp-unsorted,53,			0	11
+result,mp-unsorted,54,		] 
+result,mp-unsorted,55,	grid  container of 3 items, [St6vectorIS_IdSaIdEESaIS1_EE]
+result,mp-unsorted,56,		[ 
+result,mp-unsorted,57,			0  container of 1 items, [St6vectorIdSaIdEE]
+result,mp-unsorted,58,				[ 
+result,mp-unsorted,59,					0	1
+result,mp-unsorted,60,				] 
+result,mp-unsorted,61,			1  container of 2 items, [St6vectorIdSaIdEE]
+result,mp-unsorted,62,				[ 
+result,mp-unsorted,63,					0	2
+result,mp-unsorted,64,					1	3
+result,mp-unsorted,65,				] 
+result,mp-unsorted,66,			2  container of 0 items, [St6vectorIdSaIdEE]
+result,mp-unsorted,67,				[ 
+result,mp-unsorted,68,				] 
+result,mp-unsorted,69,		] 
+result,mp-unsorted,70,	leafs  container of 3 items, [St6vectorISt10shared_ptrI4LeafESaIS2_EE]
+result,mp-unsorted,71,		[ 
+result,mp-unsorted,72,			0-> [Leaf] (registered type)  ID=1000000001
+result,mp-unsorted,73,				x	0.125
+result,mp-unsorted,74,				n	1
+result,mp-unsorted,75,				s	"leafA"
+result,mp-unsorted,76,			1-> [Leaf] (registered type)  ID=1000000002
+result,mp-unsorted,77,				x	-4
+result,mp-unsorted,78,				n	2
+result,mp-unsorted,79,				s	"leafB"
+result,mp-unsorted,80,			2-> [Leaf] (registered type)  ID=1000000001
+result,mp-unsorted,81,		] 
+result,mp-unsorted,82,	sp-> [Leaf] (registered type)  ID=1000000001
+result,mp-unsorted,83,	raw-> [Leaf] (registered type)  ID=1000000003
+result,mp-unsorted,84,		x	3.75
+result,mp-unsorted,85,		n	3
+result,mp-unsorted,86,		s	"free"
+result,mp-unsorted,87,	nul-> [4Leaf]
+result,mp-unsorted,88,	plainp-> [5Plain]  ID=1000000004
+result,mp-unsorted,89,		f	-8
+result,mp-unsorted,90,	tracked  [4Leaf] (tracked)   ID= 1000000005 
+result,mp-unsorted,91,		x	2.5
+result,mp-unsorted,92,		n	4
+result,mp-unsorted,93,		s	"tracked"
+result,mp-unsorted,94,	trackref-> [Leaf] (registered type)  ID=1000000005
+result,mp-unsorted,95,	poly-> [LeafB] (registered type)  ID=1000000006
+result,mp-unsorted,96,		x	6
+result,mp-unsorted,97,		n	6
+result,mp-unsorted,98,		s	"polyB"
+result,mp-unsorted,99,		k	5
+result,mp-unsorted,100,	ext-> [Leaf] (registered type)  ID=1000000007
+result,mp-unsorted,101,		x	8.5
+result,mp-unsorted,102,		n	8
+result,mp-unsorted,103,		s	"extR"
+result,mp-unsorted,104,	nested  [5Plain] 
+result,mp-unsorted,105,		f	0.5
+state,mp-unsorted,1,0,0,0,4Root=0;5Plain=0;Leaf=2;LeafB=3
+doc,um-repeated,{"root":{"_version_4Root":0	"b":true	"i":-7	"d":0.1	"f":0.33333334	"c":65	"u":4000000000	"s":"hi there"	"ul":5000000000	"ull":12345678901234567890	"mode":"fast!"	"vec":[1	-2.5]	"arr":[0.5	1e-7	123456789]	"lst":[4	5]	"pr":{"first":3	"second":-0.75}	"cx":{"real":1	"imag":-2}	"mp":[{"first":1	"second":"a"}	{"first":2	"second":"b"}]	"um":[{"first":4	"second":1.5}	{"first":4	"second":2.5}]	"us":[11]	"grid":[[1]	[2	3]	[]]	"leafs":[{"_type":"Leaf"	"_object_ID":1000000001	"_version_Leaf":2	"x":0.125	"n":1	"s":"leafA"}	{"_type":"Leaf"	"_object_ID":1000000002	"x":-4	"n":2	"s":"leafB"}	{"_type":"Leaf"	"_reference_ID":1000000001}]	"sp":{"_type":"Leaf"	"_reference_ID":1000000001}	"raw":{"_type":"Leaf"	"_object_ID":1000000003	"x":3.75	"n":3	"s":"free"}	"nul":{"_reference_ID":0}	"plainp":{"_object_ID":1000000004	"_version_5Plain":0	"f":-8}	"tracked":{"_object_ID":1000000005	"x":2.5	"n":4	"s":"tracked"}	"trackref":{"_type":"Leaf"	"_reference_ID":1000000005}	"poly":{"_type":"LeafB"	"_object_ID":1000000006	"_version_LeafB":3	"x":6	"n":6	"s":"polyB"	"k":5}	"ext":{"_type":"Leaf"	"_external_ID":55}	"nested":{"f":0.5}}}
+set,um-repeated,0,1,1,1,55=extR
+result,um-repeated,0,root  [4Root] 
+result,um-repeated,1,	b	1
+result,um-repeated,2,	i	-7
+result,um-repeated,3,	d	0.1
+result,um-repeated,4,	f	0.333333
+result,um-repeated,5,	c	A
+result,um-repeated,6,	u	4000000000
+result,um-repeated,7,	s	"hi there"
+result,um-repeated,8,	ul	5000000000
+result,um-repeated,9,	ull	12345678901234567890
+result,um-repeated,10,	mode	"fast!"
+result,um-repeated,11,	vec  container of 2 items, [St6vectorIdSaIdEE]
+result,um-repeated,12,		[ 
+result,um-repeated,13,			0	1
+result,um-repeated,14,			1	-2.5
+result,um-repeated,15,		] 
+result,um-repeated,16,	arr  container of 3 items, [A3_d]
+result,um-repeated,17,		[ 
+result,um-repeated,18,			0	0.5
+result,um-repeated,19,			1	1e-07
+result,um-repeated,20,			2	1.23457e+08
+result,um-repeated,21,		] 
+result,um-repeated,22,	lst  container of 2 items, [NSt7__cxx114listIiSaIiEEE]
+result,um-repeated,23,		[ 
+result,um-repeated,24,			0	4
+result,um-repeated,25,			1	5
+result,um-repeated,26,		] 
+result,um-repeated,27,	pr  [N6chrono10_wrap_pairIidEE] 
+result,um-repeated,28,		first	3
+result,um-repeated,29,		second	-0.75
+result,um-repeated,30,	cx  [N6chrono13_wrap_complexIdEE] 
+result,um-repeated,31,		real	1
+result,um-repeated,32,		imag	-2
+result,um-repeated,33,	mp  container of 2 items, [St3mapIiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEESt4lessIiESaISt4pairIKiS5_EEE]
+result,um-repeated,34,		[ 
+result,um-repeated,35,			0  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+result,um-repeated,36,				first	1
+result,um-repeated,37,				second	"a"
+result,um-repeated,38,			1  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+result,um-repeated,39,				first	2
+result,um-repeated,40,				second	"b"
+result,um-repeated,41,		] 
+result,um-repeated,42,	um  container of 1 items, [St13unordered_mapIidSt4hashIiESt8equal_toIiESaISt4pairIKidEEE]
+result,um-repeated,43,		[ 
+result,um-repeated,44,			0  [N6chrono10_wrap_pairIKidEE] 
+result,um-repeated,45,				first	4
+result,um-repeated,46,				second	2.5
+result,um-repeated,47,		] 
+result,um-repeated,48,	us  container of 1 items, [St13unordered_setIiSt4hashIiESt8equal_toIiESaIiEE]
+result,um-repeated,49,		[ 
+result,um-repeated,50,			0	11
+result,um-repeated,51,		] 
+result,um-repeated,52,	grid  container of 3 items, [St6vectorIS_IdSaIdEESaIS1_EE]
+result,um-repeated,53,		[ 
+result,um-repeated,54,			0  container of 1 items, [St6vectorIdSaIdEE]
+result,um-repeated,55,				[ 
+result,um-repeated,56,					0	1
+result,um-repeated,57,				] 
+result,um-repeated,58,			1  container of 2 items, [St6vectorIdSaIdEE]
+result,um-repeated,59,				[ 
+result,um-repeated,60,					0	2
+result,um-repeated,61,					1	3
+result,um-repeated,62,				] 
+result,um-repeated,63,			2  container of 0 items, [St6vectorIdSaIdEE]
+result,um-repeated,64,				[ 
+result,um-repeated,65,				] 
+result,um-repeated,66,		] 
+result,um-repeated,67,	leafs  container of 3 items, [St6vectorISt10shared_ptrI4LeafESaIS2_EE]
+result,um-repeated,68,		[ 
+result,um-repeated,69,			0-> [Leaf] (registered type)  ID=1000000001
+result,um-repeated,70,				x	0.125
+result,um-repeated,71,				n	1
+result,um-repeated,72,				s	"leafA"
+result,um-repeated,73,			1-> [Leaf] (registered type)  ID=1000000002
+result,um-repeated,74,				x	-4
+result,um-repeated,75,				n	2
+result,um-repeated,76,				s	"leafB"
+result,um-repeated,77,			2-> [Leaf] (registered type)  ID=1000000001
+result,um-repeated,78,		] 
+result,um-repeated,79,	sp-> [Leaf] (registered type)  ID=1000000001
+result,um-repeated,80,	raw-> [Leaf] (registered type)  ID=1000000003
+result,um-repeated,81,		x	3.75
+result,um-repeated,82,		n	3
+result,um-repeated,83,		s	"free"
+result,um-repeated,84,	nul-> [4Leaf]
+result,um-repeated,85,	plainp-> [5Plain]  ID=1000000004
+result,um-repeated,86,		f	-8
+result,um-repeated,87,	tracked  [4Leaf] (tracked)   ID= 1000000005 
+result,um-repeated,88,		x	2.5
+result,um-repeated,89,		n	4
+result,um-repeated,90,		s	"tracked"
+result,um-repeated,91,	trackref-> [Leaf] (registered type)  ID=1000000005
+result,um-repeated,92,	poly-> [LeafB] (registered type)  ID=1000000006
+result,um-repeated,93,		x	6
+result,um-repeated,94,		n	6
+result,um-repeated,95,		s	"polyB"
+result,um-repeated,96,		k	5
+result,um-repeated,97,	ext-> [Leaf] (registered type)  ID=1000000007
+result,um-repeated,98,		x	8.5
+result,um-repeated,99,		n	8
+result,um-repeated,100,		s	"extR"
+result,um-repeated,101,	nested  [5Plain] 
+result,um-repeated,102,		f	0.5
+state,um-repeated,1,0,0,0,4Root=0;5Plain=0;Leaf=2;LeafB=3
+doc,us-repeated,{"root":{"_version_4Root":0	"b":true	"i":-7	"d":0.1	"f":0.33333334	"c":65	"u":4000000000	"s":"hi there"	"ul":5000000000	"ull":12345678901234567890	"mode":"fast!"	"vec":[1	-2.5]	"arr":[0.5	1e-7	123456789]	"lst":[4	5]	"pr":{"first":3	"second":-0.75}	"cx":{"real":1	"imag":-2}	"mp":[{"first":1	"second":"a"}	{"first":2	"second":"b"}]	"um":[{"first":7	"second":0.5}]	"us":[5	5	5]	"grid":[[1]	[2	3]	[]]	"leafs":[{"_type":"Leaf"	"_object_ID":1000000001	"_version_Leaf":2	"x":0.125	"n":1	"s":"leafA"}	{"_type":"Leaf"	"_object_ID":1000000002	"x":-4	"n":2	"s":"leafB"}	{"_type":"Leaf"	"_reference_ID":1000000001}]	"sp":{"_type":"Leaf"	"_reference_ID":1000000001}	"raw":{"_type":"Leaf"	"_object_ID":1000000003	"x":3.75	"n":3	"s":"free"}	"nul":{"_reference_ID":0}	"plainp":{"_object_ID":1000000004	"_version_5Plain":0	"f":-8}	"tracked":{"_object_ID":1000000005	"x":2.5	"n":4	"s":"tracked"}	"trackref":{"_type":"Leaf"	"_reference_ID":1000000005}	"poly":{"_type":"LeafB"	"_object_ID":1000000006	"_version_LeafB":3	"x":6	"n":6	"s":"polyB"	"k":5}	"ext":{"_type":"Leaf"	"_external_ID":55}	"nested":{"f":0.5}}}
+set,us-repeated,0,1,1,1,55=extR
+result,us-repeated,0,root  [4Root] 
+result,us-repeated,1,	b	1
+result,us-repeated,2,	i	-7
+result,us-repeated,3,	d	0.1
+result,us-repeated,4,	f	0.333333
+result,us-repeated,5,	c	A
+result,us-repeated,6,	u	4000000000
+result,us-repeated,7,	s	"hi there"
+result,us-repeated,8,	ul	5000000000
+result,us-repeated,9,	ull	12345678901234567890
+result,us-repeated,10,	mode	"fast!"
+result,us-repeated,11,	vec  container of 2 items, [St6vectorIdSaIdEE]
+result,us-repeated,12,		[ 
+result,us-repeated,13,			0	1
+result,us-repeated,14,			1	-2.5
+result,us-repeated,15,		] 
+result,us-repeated,16,	arr  container of 3 items, [A3_d]
+result,us-repeated,17,		[ 
+result,us-repeated,18,			0	0.5
+result,us-repeated,19,			1	1e-07
+result,us-repeated,20,			2	1.23457e+08
+result,us-repeated,21,		] 
+result,us-repeated,22,	lst  container of 2 items, [NSt7__cxx114listIiSaIiEEE]
+result,us-repeated,23,		[ 
+result,us-repeated,24,			0	4
+result,us-repeated,25,			1	5
+result,us-repeated,26,		] 
+result,us-repeated,27,	pr  [N6chrono10_wrap_pairIidEE] 
+result,us-repeated,28,		first	3
+result,us-repeated,29,		second	-0.75
+result,us-repeated,30,	cx  [N6chrono13_wrap_complexIdEE] 
+result,us-repeated,31,		real	1
+result,us-repeated,32,		imag	-2
+result,us-repeated,33,	mp  container of 2 items, [St3mapIiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEESt4lessIiESaISt4pairIKiS5_EEE]
+result,us-repeated,34,		[ 
+result,us-repeated,35,			0  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+result,us-repeated,36,				first	1
+result,us-repeated,37,				second	"a"
+result,us-repeated,38,			1  [N6chrono10_wrap_pairIKiNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEEE] 
+result,us-repeated,39,				first	2
+result,us-repeated,40,				second	"b"
+result,us-repeated,41,		] 
+result,us-repeated,42,	um  container of 1 items, [St13unordered_mapIidSt4hashIiESt8equal_toIiESaISt4pairIKidEEE]
+result,us-repeated,43,		[ 
+result,us-repeated,44,			0  [N6chrono10_wrap_pairIKidEE] 
+result,us-repeated,45,				first	7
+result,us-repeated,46,				second	0.5
+result,us-repeated,47,		] 
+result,us-repeated,48,	us  container of 1 items, [St13unordered_setIiSt4hashIiESt8equal_toIiESaIiEE]
+result,us-repeated,49,		[ 
+result,us-repeated,50,			0	5
+result,us-repeated,51,		] 
+result,us-repeated,52,	grid  container of 3 items, [St6vectorIS_IdSaIdEESaIS1_EE]
+result,us-repeated,53,		[ 
+result,us-repeated,54,			0  container of 1 items, [St6vectorIdSaIdEE]
+result,us-repeated,55,				[ 
+result,us-repeated,56,					0	1
+result,us-repeated,57,				] 
+result,us-repeated,58,			1  container of 2 items, [St6vectorIdSaIdEE]
+result,us-repeated,59,				[ 
+result,us-repeated,60,					0	2
+result,us-repeated,61,					1	3
+result,us-repeated,62,				] 
+result,us-repeated,63,			2  container of 0 items, [St6vectorIdSaIdEE]
+result,us-repeated,64,				[ 
+result,us-repeated,65,				] 
+result,us-repeated,66,		] 
+result,us-repeated,67,	leafs  container of 3 items, [St6vectorISt10shared_ptrI4LeafESaIS2_EE]
+result,us-repeated,68,		[ 
+result,us-repeated,69,			0-> [Leaf] (registered type)  ID=1000000001
+result,us-repeated,70,				x	0.125
+result,us-repeated,71,				n	1
+result,us-repeated,72,				s	"leafA"
+result,us-repeated,73,			1-> [Leaf] (registered type)  ID=1000000002
+result,us-repeated,74,				x	-4
+result,us-repeated,75,				n	2
+result,us-repeated,76,				s	"leafB"
+result,us-repeated,77,			2-> [Leaf] (registered type)  ID=1000000001
+result,us-repeated,78,		] 
+result,us-repeated,79,	sp-> [Leaf] (registered type)  ID=1000000001
+result,us-repeated,80,	raw-> [Leaf] (registered type)  ID=1000000003
+result,us-repeated,81,		x	3.75
+result,us-repeated,82,		n	3
+result,us-repeated,83,		s	"free"
+result,us-repeated,84,	nul-> [4Leaf]
+result,us-repeated,85,	plainp-> [5Plain]  ID=1000000004
+result,us-repeated,86,		f	-8
+result,us-repeated,87,	tracked  [4Leaf] (tracked)   ID= 1000000005 
+result,us-repeated,88,		x	2.5
+result,us-repeated,89,		n	4
+result,us-repeated,90,		s	"tracked"
+result,us-repeated,91,	trackref-> [Leaf] (registered type)  ID=1000000005
+result,us-repeated,92,	poly-> [LeafB] (registered type)  ID=1000000006
+result,us-repeated,93,		x	6
+result,us-repeated,94,		n	6
+result,us-repeated,95,		s	"polyB"
+result,us-repeated,96,		k	5
+result,us-repeated,97,	ext-> [Leaf] (registered type)  ID=1000000007
+result,us-repeated,98,		x	8.5
+result,us-repeated,99,		n	8
+result,us-repeated,100,		s	"extR"
+result,us-repeated,101,	nested  [5Plain] 
+result,us-repeated,102,		f	0.5
+state,us-repeated,1,0,0,0,4Root=0;5Plain=0;Leaf=2;LeafB=3
 doc,lst-more,{"root":{"_version_4Root":0	"b":true	"i":-7	"d":0.1	"f":0.33333334	"c":65	"u":4000000000	"s":"hi there"	"ul":5000000000	"ull":12345678901234567890	"mode":"fast!"	"vec":[1	-2.5]	"arr":[0.5	1e-7	123456789]	"lst":[7	8	9]	"pr":{"first":3	"second":-0.75}	"cx":{"real":1	"imag":-2}	"mp":[{"first":1	"second":"a"}	{"first":2	"second":"b"}]	"um":[{"first":7	"second":0.5}]	"us":[11]	"grid":[[1]	[2	3]	[]]	"leafs":[{"_type":"Leaf"	"_object_ID":1000000001	"_version_Leaf":2	"x":0.125	"n":1	"s":"leafA"}	{"_type":"Leaf"	"_object_ID":1000000002	"x":-4	"n":2	"s":"leafB"}	{"_type":"Leaf"	"_reference_ID":1000000001}]	"sp":{"_type":"Leaf"	"_reference_ID":1000000001}	"raw":{"_type":"Leaf"	"_object_ID":1000000003	"x":3.75	"n":3	"s":"free"}	"nul":{"_reference_ID":0}	"plainp":{"_object_ID":1000000004	"_version_5Plain":0	"f":-8}	"tracked":{"_object_ID":1000000005	"x":2.5	"n":4	"s":"tracked"}	"trackref":{"_type":"Leaf"	"_reference_ID":1000000005}	"poly":{"_type":"LeafB"	"_object_ID":1000000006	"_version_LeafB":3	"x":6	"n":6	"s":"polyB"	"k":5}	"ext":{"_type":"Leaf"	"_external_ID":55}	"nested":{"f":0.5}}}
 set,lst-more,0,1,1,1,55=extR
 result,lst-more,0,root  [4Root] 

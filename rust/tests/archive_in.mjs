@@ -29,7 +29,7 @@ for (const line of csv) {
     else if (kind === "reject") c.reject = head(line, 3)[2];
     else if (kind === "state") c.state = line.split(",").slice(2);
 }
-assert.equal(cases.size, 117);
+assert.equal(cases.size, 120);
 let reads = 0;
 for (const [name, c] of cases) {
     if (c.reject !== undefined) {
@@ -48,7 +48,7 @@ for (const [name, c] of cases) {
     for (const [cls, v] of got.versions) if (want.get(cls) !== "?") assert.equal(String(v), want.get(cls), name);
     reads++;
 }
-assert.equal(reads, 56);
+assert.equal(reads, 59);
 // The tolerance of ChArchiveInBinary: it cannot tolerate missing tokens.
 const bin = csv.find(l => l.startsWith("binary,")).split(",")[1];
 const asBinary = await readArchiveJson(wasm, model, cases.get("base").doc, { ...cases.get("base").options, binary: true, tolerate: true });

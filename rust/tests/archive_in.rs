@@ -116,7 +116,7 @@ fn dump(archive: &Archive, root: usize) -> Vec<String> {
 #[test]
 fn documents_read_as_the_compiled_chachivein_json_reads_them() {
     let all = cases();
-    assert_eq!(all.len(), 117);
+    assert_eq!(all.len(), 120);
     let (mut reads, mut rejects) = (0, 0);
     for c in &all {
         let (mut archive, root, mut reader) = setup(c);
@@ -174,7 +174,7 @@ fn documents_read_as_the_compiled_chachivein_json_reads_them() {
             (expected, got) => panic!("{}: expected {expected:?}, got {got:?}", c.name),
         }
     }
-    assert_eq!((reads, rejects), (56, 61));
+    assert_eq!((reads, rejects), (59, 61));
 }
 
 #[test]

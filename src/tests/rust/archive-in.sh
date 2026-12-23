@@ -3,7 +3,8 @@
 # ChArchiveIn and ChArchiveInJSON (ChArchive.h, ChArchiveJSON.h) against a shared
 # Chrono_core build: a class that reads every kind of ChArchive.h value (the ten
 # scalar types, an enum mapper, std::vector, a C array, std::list, std::pair,
-# std::complex, std::map, std::unordered_map, std::unordered_set, nested vectors,
+# std::complex, std::map (unsorted and repeated keys), std::unordered_map and
+# std::unordered_set (repeated keys), nested vectors,
 # shared and raw pointers to shared, null, polymorphic, external, tracked and
 # unregistered objects, VersionRead) is written by ChArchiveOutJSON, the document is
 # changed (members removed, values of other types, IDs and class names changed) and
@@ -397,6 +398,9 @@ int main() {
                                   {"pr-array", "root.pr", "[1,2]"},
                                   {"mp-pair-missing", "root.mp", "[{\"first\":1}]"},
                                   {"us-other", "root.us", "[5]"},
+                                  {"mp-unsorted", "root.mp", "[{\"first\":9,\"second\":\"a\"},{\"first\":-4,\"second\":\"b\"},{\"first\":9,\"second\":\"c\"},{\"first\":1,\"second\":\"d\"}]"},
+                                  {"um-repeated", "root.um", "[{\"first\":4,\"second\":1.5},{\"first\":4,\"second\":2.5}]"},
+                                  {"us-repeated", "root.us", "[5,5,5]"},
                                   {"lst-more", "root.lst", "[7,8,9]"},
                                   {"tracked-no-id", "root.tracked._object_ID", "null"},
                                   {"tracked-negative-id", "root.tracked._object_ID", "-1"},
