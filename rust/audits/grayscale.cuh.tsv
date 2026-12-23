@@ -1,0 +1,2 @@
+name	line	rust	js	evidence
+cuda_grayscale()	29	rust/src/image.rs grayscale	image grayscale	missing — mapped by module, not compared per function; the module is tested by rust/tests/image.mjs: RGBA8 to R8

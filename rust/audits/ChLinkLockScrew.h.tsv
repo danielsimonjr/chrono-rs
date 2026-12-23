@@ -3,7 +3,7 @@ ChLinkLockScrew()	30	rust/src/joints/screw.rs Joint::screw	world.addScrew	rust/t
 ChLinkLockScrew(const ChLinkLockScrew& other)	31	rust/src/joints.rs Joint (Copy)	missing	rust/tests/joint_screw.rs — Joint is a plain value. Wasm keeps joints inside the world.
 ~ChLinkLockScrew()	32	missing	missing	missing — The world owns its joints. Not needed in Rust.
 Clone() const	35	rust/src/joints.rs Joint (Copy)	missing	rust/tests/joint_screw.rs — No polymorphic copy. Rust copies the enum value.
-UpdateState()	40	rust/src/joints/screw.rs rows and twist	world.step	rust/tests/joint_screw.rs + rust/tests/joint_screw.mjs — Axial row z = tau * angle with the thread-modulus correction, compared through 1,000 steps per scene. Scene 3 starts 2 mrad off the thread and checks the correction of the coupling error.
+UpdateState()	40	rust/src/joints/screw.rs append, rows and twist	world.step	rust/tests/joint_screw.rs (not named) + rust/tests/joint_screw.mjs — Axial row z = tau * angle with the thread-modulus correction, compared through 1,000 steps per scene. Scene 3 starts 2 mrad off the thread and checks the correction of the coupling error.
 GetTransmissionRatio() const	42	rust/src/joints.rs Joint::Screw { lead } / 2π	missing	rust/tests/joint_screw.rs — The stored value is the lead per turn. JavaScript does not read it back.
 SetTransmissionRatio(double mset)	43	rust/src/joints/screw.rs Joint::screw(lead = 2π mset)	world.addScrew(lead)	rust/tests/joint_screw.rs + rust/tests/joint_screw.mjs — Set at creation. A zero, subnormal or nonfinite lead is rejected.
 GetThread() const	44	rust/src/joints.rs Joint::Screw { lead }	missing	rust/tests/joint_screw.rs — Signed travel in metres per positive turn.

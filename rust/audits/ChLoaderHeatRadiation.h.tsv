@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 class ChApi ChLoaderHeatRadiation	38	rust/src/field/heat.rs HeatLoad	createFieldHeat faceLoad	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Enum variant.
 ChLoaderHeatRadiation(std::shared_ptr<ChLoadableUV> mloadable	40	rust/src/field/heat.rs tetra_face_load	createFieldHeat faceLoad	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — The loadable surface is a tetrahedron face given by its nodes and temperatures.
-ComputeF(double U	43	rust/src/field/heat.rs HeatLoad::flux	createFieldHeat faceLoad	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Through the integrated nodal heat.
+ComputeF(double U	43	rust/src/field/heat.rs HeatLoad::flux	createFieldHeat faceLoad	rust/tests/field_heat.rs (not named) + rust/tests/field_heat.mjs — Through the integrated nodal heat.
 SetSurfaceEmissivity(double emissivity)	52	rust/src/field/heat.rs HeatLoad::Radiation	createFieldHeat faceLoad	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Outside [0, 1] rejected.
 GetSurfaceEmissivity()	55	rust/src/field/heat.rs HeatLoad::Radiation	missing: given by the caller	rust/src/field/heat/tests.rs — Enum field.
 SetEnvironmentTemperature(double T_env)	59	rust/src/field/heat.rs HeatLoad::Radiation	createFieldHeat faceLoad	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — The compiled law −εσ(T − T_env)⁴ removes heat from a colder surface; the default is −εσ(T⁴ − T_env⁴), compiled_quirks gives the compiled one.

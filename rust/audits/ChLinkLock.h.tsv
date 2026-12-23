@@ -6,10 +6,10 @@ Clone()	45	missing	missing	missing — ChLinkLock
 SetDisabled()	48	missing	missing	missing — ChLinkLock
 SetBroken()	51	missing	missing	missing — ChLinkLock
 GetMask()	54	missing	missing	missing — ChLinkLock
-SetupMarkers()	57	rust/src/chrono_archive/lock.rs lock::read	hingeMarkers, sliderMarkers, sphericalMarkers	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Resolve fixed markers for revolute, spherical and prismatic only.
+SetupMarkers()	57	rust/src/chrono_archive/lock.rs lock::read	hingeMarkers, sliderMarkers, sphericalMarkers	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Resolve fixed markers for revolute, spherical and prismatic only.
 ForceX()	65	missing	missing	missing — ChLinkLock
 ForceY()	66	missing	missing	missing — ChLinkLock
-ForceZ()	67	missing	missing	missing — ChLinkLock
+ForceZ()	67	rust/src/physics.rs System::add_slide_load	createSystem world.addSlideLoad	rust/tests/link_force_prismatic.rs + rust/tests/link_force_prismatic.mjs — ChLinkForce spring, damper and actuator on the travel of a prismatic guide only (ChLinkLockPrismatic); no other lock type takes a ChLinkForce.
 ForceRx()	68	missing	missing	missing — ChLinkLock
 ForceRy()	69	missing	missing	missing — ChLinkLock
 ForceRz()	70	missing	missing	missing — ChLinkLock
@@ -17,54 +17,54 @@ ForceD()	71	missing	missing	missing — ChLinkLock
 ForceRp()	72	missing	missing	missing — ChLinkLock
 LimitX()	81	missing	missing	missing — ChLinkLock
 LimitY()	82	missing	missing	missing — ChLinkLock
-LimitZ()	83	rust/src/joints/prismatic.rs set_prismatic_limits	world.setPrismaticLimits	rust/tests/joint_prismatic_limits.rs + rust/tests/joint_prismatic_limits.mjs — Prismatic hard stops along local Z with guide reactions and a shaft-driven rack. No penalty spring or cushion.
+LimitZ()	83	rust/src/joints/prismatic.rs set_prismatic_limits; rust/src/physics.rs System::add_slide_load	createSystem world.setPrismaticLimits	rust/tests/joint_prismatic_limits.rs + rust/tests/joint_prismatic_limits.mjs — Prismatic hard stops along local Z with guide reactions and a shaft-driven rack. The ChLinkLimit penalty spring and cushion on the same travel come from System::add_slide_load (rust/tests/link_force_prismatic.rs).
 LimitRx()	84	missing	missing	missing — ChLinkLock
 LimitRy()	85	missing	missing	missing — ChLinkLock
 LimitRz()	86	missing	missing	missing — ChLinkLock
 LimitD()	87	missing	missing	missing — ChLinkLock
 LimitRp()	88	missing	missing	missing — ChLinkLock
-GetNumConstraints()	92	rust/src/chrono_archive/anchor.rs Anchor::width	missing	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Three or five rows for the supported lock masks internally.
-GetNumConstraintsBilateral()	95	rust/src/chrono_archive/anchor.rs Anchor::width	missing	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Three or five bilateral equations, no direct getter.
+GetNumConstraints()	92	rust/src/chrono_archive/anchor.rs Anchor::width	missing	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Three or five rows for the supported lock masks internally.
+GetNumConstraintsBilateral()	95	rust/src/chrono_archive/anchor.rs Anchor::width	missing	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Three or five bilateral equations, no direct getter.
 GetNumConstraintsUnilateral()	98	missing	missing	missing — ChLinkLock
-GetConstraintViolation()	103	rust/src/chrono_archive/anchor.rs Anchor::append	missing	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Internal XYZ or XY translation gaps and constrained quaternion residuals.
+GetConstraintViolation()	103	rust/src/chrono_archive/anchor.rs Anchor::append	missing	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Internal XYZ or XY translation gaps and constrained quaternion residuals.
 GetConstraintViolationDt()	106	missing	missing	missing — ChLinkLock
 GetConstraintViolationDt2()	109	missing	missing	missing — ChLinkLock
 GetCq1()	119	missing	missing	missing — ChLinkLock
 GetCq2()	121	missing	missing	missing — ChLinkLock
-GetCqw1()	124	rust/src/chrono_archive/anchor.rs Anchor::append	missing	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Internal first body Jacobian, local angular coordinates.
-GetCqw2()	126	rust/src/chrono_archive/anchor.rs Anchor::append	missing	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Internal second body Jacobian, including displaced marker moment arm.
+GetCqw1()	124	rust/src/chrono_archive/anchor.rs Anchor::append	missing	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Internal first body Jacobian, local angular coordinates.
+GetCqw2()	126	rust/src/chrono_archive/anchor.rs Anchor::append	missing	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Internal second body Jacobian, including displaced marker moment arm.
 GetQc()	129	missing	missing	missing — ChLinkLock
 GetCt()	132	missing	missing	missing — ChLinkLock
 GetReact()	135	missing	missing	missing — ChLinkLock
 UpdateTime()	140	missing	missing	missing — ChLinkLock
-UpdateState()	144	rust/src/chrono_archive/anchor.rs Anchor::append	step	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Reconstruct the constrained rows from current poses in three masks only.
+UpdateState()	144	rust/src/chrono_archive/anchor.rs Anchor::append	step	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs (not named) — Reconstruct the constrained rows from current poses in three masks only.
 UpdateForces()	147	missing	missing	missing — ChLinkLock
-UpdateCqw()	151	rust/src/chrono_archive/anchor.rs Anchor::append + rust/src/physics/hydraulic_implicit/anchors/markers.rs angular_rates	stepCommandedHydraulics	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs + rust/tests/hydraulic_rack.rs + rust/tests/hydraulic_rack.mjs — Derivative rows for archive joints and the hydraulic marker solver.
-Update()	160	rust/src/chrono_archive/anchor.rs Anchor::step_all	step	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Fixed-marker default revolute, spherical and prismatic locks only.
+UpdateCqw()	151	rust/src/chrono_archive/anchor.rs Anchor::append + rust/src/physics/hydraulic_implicit/anchors/markers.rs angular_rates	stepCommandedHydraulics	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs (not named) + rust/tests/hydraulic_rack.rs (not named) + rust/tests/hydraulic_rack.mjs — Derivative rows for archive joints and the hydraulic marker solver.
+Update()	160	rust/src/chrono_archive/anchor.rs Anchor::step_all	step	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs (not named) — Fixed-marker default revolute, spherical and prismatic locks only.
 Lock()	165	missing	missing	missing — ChLinkLock
 SupportsCheckpoint()	169	missing	missing	missing — ChLinkLock
 ArchiveOut()	172	rust/src/chrono_archive/simulation.rs Simulation::checkpoint_json	checkpointJson	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Rewrite JSON without changing marker references or constraint identities.
-ArchiveIn()	175	rust/src/chrono_archive/lock.rs lock::read	loadSystemArchive, loadSystemCheckpoint	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Only fixed body markers, standard revolute, spherical and prismatic masks, no distance force.
+ArchiveIn()	175	rust/src/chrono_archive/lock.rs lock::read	loadSystemArchive, loadSystemCheckpoint	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Only fixed body markers, standard revolute, spherical and prismatic masks, no distance force.
 BuildLink()	256	missing	missing	missing — ChLinkLock
 BuildLinkType()	260	missing	missing	missing — ChLinkLock
 BuildLink(mask)	264	missing	missing	missing — ChLinkLock
 RebuildLink()	268	missing	missing	missing — ChLinkLock
 ChangeType()	272	missing	missing	missing — ChLinkLock
-IntStateScatterReactions()	276	rust/src/chrono_archive/anchor.rs Anchor::scatter	hingeReaction, sliderReaction, sphericalReaction	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — GetReaction2 wrench in the updated second marker frame including force moments.
-IntStateGatherReactions()	278	rust/src/chrono_archive/anchor.rs Anchor::solve	step	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Internal warm-start gather of previous multipliers.
+IntStateScatterReactions()	276	rust/src/chrono_archive/anchor.rs Anchor::scatter	hingeReaction, sliderReaction, sphericalReaction	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — GetReaction2 wrench in the updated second marker frame including force moments.
+IntStateGatherReactions()	278	rust/src/chrono_archive/anchor.rs Anchor::solve	step	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs (not named) — Internal warm-start gather of previous multipliers.
 IntLoadResidual_CqL()	280	missing	missing	missing — ChLinkLock
-IntLoadConstraint_C()	281	rust/src/chrono_archive/anchor.rs Anchor::append	step	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Bias clamped by recovery speed on bilateral rows.
+IntLoadConstraint_C()	281	rust/src/chrono_archive/anchor.rs Anchor::append	step	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs (not named) — Bias clamped by recovery speed on bilateral rows.
 IntLoadConstraint_Ct()	282	missing	missing	missing — ChLinkLock
 IntToDescriptor()	283	missing	missing	missing — ChLinkLock
 IntFromDescriptor()	289	missing	missing	missing — ChLinkLock
-InjectConstraints()	292	rust/src/chrono_archive/anchor.rs Anchor::step_all	step	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Assembly of constraints in archive order, no external descriptor.
+InjectConstraints()	292	rust/src/chrono_archive/anchor.rs Anchor::step_all	step	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs (not named) — Assembly of constraints in archive order, no external descriptor.
 ConstraintsBiReset()	293	missing	missing	missing — ChLinkLock
 ConstraintsBiLoad_C()	294	missing	missing	missing — ChLinkLock
 ConstraintsBiLoad_Ct()	295	missing	missing	missing — ChLinkLock
 ConstraintsBiLoad_Qc()	296	missing	missing	missing — ChLinkLock
-LoadConstraintJacobians()	297	rust/src/chrono_archive/anchor.rs Anchor::append	step	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Internal body Jacobians for the three supported masks.
+LoadConstraintJacobians()	297	rust/src/chrono_archive/anchor.rs Anchor::append	step	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs (not named) — Internal body Jacobians for the three supported masks.
 ConstraintsFetch_react()	298	missing	missing	missing — ChLinkLock
-ChLinkLockLock()	314	missing	missing	missing — ChLinkLockLock
+ChLinkLockLock()	314	rust/src/joints.rs Joint::weld_at (Rotation::LockFixed)	addWeld(a, b, point)	rust/tests/joint_weld_turning.rs + rust/tests/joint_weld_turning.mjs — weld at one world point on a turning frame-2 body, displaced after setup: rows in the axes of marker B (world axes at setup, then fixed to body B; arm r_B + C) and the vector part of the relative quaternion, against the compiled class; scenes 6 and 7 exceed the recovery clamp of 0.6 per second with body B turned against the marker axes
 ChLinkLockLock(copy)	315	missing	missing	missing — ChLinkLockLock
 Clone()	318	missing	missing	missing — ChLinkLockLock
 SetMotionX()	322	missing	missing	missing — ChLinkLockLock
@@ -90,25 +90,25 @@ ArchiveOut()	352	missing	missing	missing — ChLinkLockLock
 ArchiveIn()	355	missing	missing	missing — ChLinkLockLock
 UpdateTime()	376	missing	missing	missing — ChLinkLockLock
 UpdateState()	380	missing	missing	missing — ChLinkLockLock
-ChLinkLockRevolute()	393	rust/src/chrono_archive/lock.rs lock::read	loadSystemArchive	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Factory import for standard enabled revolute only.
+ChLinkLockRevolute()	393	rust/src/joints.rs Joint::lock_revolute; rust/src/chrono_archive/lock.rs lock::read	createSystem world.addLockRevolute	rust/tests/hydraulic_crane.rs + rust/tests/binding_pendulum.rs (not named) + rust/tests/binding_pendulum.mjs — binding_pendulum replays two C++ lock-revolute pendulums through the C binding chrono_rs_revolute; the archive import reads standard enabled revolute links only.
 Clone()	396	missing	missing	missing — ChLinkLockRevolute
 Lock()	401	missing	missing	missing — ChLinkLockRevolute
-ChLinkLockSpherical()	408	rust/src/chrono_archive/lock.rs lock::read	loadSystemArchive	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Factory import for standard enabled spherical only.
+ChLinkLockSpherical()	408	rust/src/chrono_archive/lock.rs lock::read + rust/src/joints.rs Joint::lock_spherical (Rotation::LockSpherical)	loadSystemArchive · addLockSpherical	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Factory import for standard enabled spherical only. rust/tests/joint_weld_turning.rs + rust/tests/joint_weld_turning.mjs (not named) (scenes 4 and 8) — point rows in the axes of marker 2 on the turning body 2 against the compiled class; scene 8 exceeds the recovery clamp with body 2 turned against the marker axes.
 Clone()	411	missing	missing	missing — ChLinkLockSpherical
 Lock()	416	missing	missing	missing — ChLinkLockSpherical
-ChLinkLockCylindrical()	423	missing	missing	missing — ChLinkLockCylindrical
+ChLinkLockCylindrical()	423	rust/src/joints/slide.rs Joint::cylindrical	createSystem world.addCylindrical	rust/tests/joint_motion.rs — Inclined pendulum that slides and swings, after utest_JOINT_cylindrical; no row-by-row C++ replay and no Wasm test.
 Clone()	426	missing	missing	missing — ChLinkLockCylindrical
 Lock()	431	missing	missing	missing — ChLinkLockCylindrical
-ChLinkLockPrismatic()	438	rust/src/chrono_archive/lock.rs lock::read	loadSystemArchive	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Factory import for standard enabled prismatic only.
+ChLinkLockPrismatic()	438	rust/src/chrono_archive/lock.rs lock::read	loadSystemArchive	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Factory import for standard enabled prismatic only.
 Clone()	441	missing	missing	missing — ChLinkLockPrismatic
 Lock()	446	missing	missing	missing — ChLinkLockPrismatic
-ChLinkLockPointPlane()	453	missing	missing	missing — ChLinkLockPointPlane
+ChLinkLockPointPlane()	453	rust/src/joints/slide.rs Joint::point_plane	createSystem world.addPointPlane	rust/tests/joint_motion.rs — Cam follower mechanism under gravity; no C++ replay and no Wasm test.
 Clone()	456	missing	missing	missing — ChLinkLockPointPlane
 Lock()	461	missing	missing	missing — ChLinkLockPointPlane
-ChLinkLockPointLine()	468	missing	missing	missing — ChLinkLockPointLine
+ChLinkLockPointLine()	468	rust/src/joints/slide.rs Joint::point_line	createSystem world.addPointLine	rust/tests/joint_motion.rs — Cam follower mechanism under gravity; no C++ replay and no Wasm test.
 Clone()	471	missing	missing	missing — ChLinkLockPointLine
 Lock()	476	missing	missing	missing — ChLinkLockPointLine
-ChLinkLockPlanar()	483	missing	missing	missing — ChLinkLockPlanar
+ChLinkLockPlanar()	483	rust/src/joints/slide.rs Joint::planar	createSystem world.addPlanar	rust/tests/joint_motion.rs — Disk on a plane under gravity; no C++ replay and no Wasm test.
 Clone()	486	missing	missing	missing — ChLinkLockPlanar
 Lock()	491	missing	missing	missing — ChLinkLockPlanar
 ChLinkLockOldham()	498	missing	missing	missing — ChLinkLockOldham
@@ -126,6 +126,6 @@ Lock()	551	missing	missing	missing — ChLinkLockParallel
 ChLinkLockPerpend()	558	missing	missing	missing — ChLinkLockPerpend
 Clone()	561	missing	missing	missing — ChLinkLockPerpend
 Lock()	566	missing	missing	missing — ChLinkLockPerpend
-ChLinkLockRevolutePrismatic()	573	missing	missing	missing — ChLinkLockRevolutePrismatic
+ChLinkLockRevolutePrismatic()	573	rust/src/joints/slide.rs Joint::revolute_prismatic	createSystem world.addRevolutePrismatic	missing — No test names Joint::revolute_prismatic or addRevolutePrismatic.
 Clone()	576	missing	missing	missing — ChLinkLockRevolutePrismatic
 Lock()	581	missing	missing	missing — ChLinkLockRevolutePrismatic

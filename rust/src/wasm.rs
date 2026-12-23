@@ -367,6 +367,7 @@ mod sph_crm;
 mod sph_dynamics;
 mod sph_gpu;
 mod sph_problem;
+mod sph_run;
 mod sph_shifting;
 mod spherical_arm;
 mod spline_function;
@@ -383,6 +384,7 @@ mod triangle;
 mod turtlebot;
 mod vehicle_core;
 mod vehicle_cosim;
+mod vehicle_cosim_wheeled;
 pub(crate) use mesh::projection_limit;
 mod admm_warm;
 mod mesh_io;
@@ -620,6 +622,7 @@ mod variables;
 mod vehicle_models;
 mod wheel;
 mod wheeled;
+mod wheeled_sync;
 
 #[no_mangle]
 pub extern "C" fn set_mesh_contact_mode(mode: u32) -> bool {
@@ -710,6 +713,12 @@ pub extern "C" fn set_apgd_solver() {
 #[no_mangle]
 pub extern "C" fn set_bb_contact_solver() {
     WORLD.with_borrow_mut(|s| s.joint_solver = crate::joints::Solver::BarzilaiBorweinContact);
+}
+
+/// ChSolverBB as Chrono Vehicle sets it up (`Solver::ChronoBb`).
+#[no_mangle]
+pub extern "C" fn set_chrono_bb_solver() {
+    WORLD.with_borrow_mut(|s| s.joint_solver = crate::joints::Solver::ChronoBb);
 }
 
 #[no_mangle]

@@ -1,10 +1,10 @@
 name	line	rust	js	evidence
 HMMWV_ReissnerTire()	36	rust/src/tire_fea.rs TireSpec::hmmwv_reissner	createFeaTire	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Tire 8.
-~HMMWV_ReissnerTire()	37	rust/src/tire_fea.rs drop	createFeaTire	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Automatic cleanup.
+~HMMWV_ReissnerTire()	37	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
 GetRadius()	40	rust/src/tire_fea.rs TireSpec::tire_radius	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
 GetRimRadius()	42	rust/src/tire_fea.rs TireSpec::rim_radius	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
 GetWidth()	44	rust/src/tire_fea.rs TireSpec::width	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
 GetDefaultPressure()	46	rust/src/tire_fea.rs TireSpec::default_pressure	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
 GetConnectedNodes()	49	rust/src/tire_fea/mesh.rs TireMesh::rim_nodes	createFeaTire links	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Rim node indices in C++ order.
 CreateMesh()	53	rust/src/tire_fea/mesh.rs build	createFeaTire build	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Nodes, elements, layers and lengths.
-CreateContactMaterial()	58	rust/src/tire_fea/json.rs document	missing	rust/src/tire_fea/tests.rs — Read with the chassis contact reader; the SMC material is not created.
+CreateContactMaterial()	58	rust/src/tire_fea.rs TireSpec::hmmwv_reissner	missing — createFeaTire loads the preset but returns no contact material	rust/src/tire_fea/tests.rs — partial: friction, restitution, normal stiffness and normal damping of the single-precision class constants (0.9, 0.1, 2e6, 13) are compared; the Young modulus, Poisson ratio and tangential stiffness and damping of the C++ SMC material are not stored.

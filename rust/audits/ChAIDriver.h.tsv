@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ChAIDriver(ChVehicle& vehicle)	37	rust/src/driver/ai.rs AiDriver::new	createAiDriver	rust/tests/control_drivers.rs + rust/tests/control_drivers.mjs — C++ starts with zero gains. The Rust constructor takes the gains and starts with the throttle threshold 0.2. The port holds no vehicle.
-virtual ~ChAIDriver()	38	rust/src/driver/ai.rs AiDriver drop	createAiDriver	rust/tests/control_drivers.rs + rust/tests/control_drivers.mjs — Automatic cleanup of the Rust and Wasm instance.
+virtual ~ChAIDriver()	38	rust/src/driver/ai.rs AiDriver drop	createAiDriver	missing — Rust drop; nothing to compare.
 void SetSpeedControllerGains(double Kp, double Ki, double Kd)	41	rust/src/driver/ai.rs AiDriver::set_speed_controller_gains	createAiDriver configure	rust/tests/control_drivers.rs + rust/tests/control_drivers.mjs — Run 0 sets the gains 0.5, 0.25 and 0.125 after it reads the Sedan driver file.
 void SetThresholdThrottle(double val)	47	rust/src/driver/ai.rs AiDriver::set_throttle_threshold	createAiDriver configure	rust/tests/control_drivers.rs + rust/tests/control_drivers.mjs — Run 0 sets the threshold 0.35. JavaScript sets the gains and the threshold together.
 ChSpeedControllerPID& GetSpeedController()	50	missing: no accessor; AiDriver::reset clears the speed PID	missing: no accessor; reset clears the speed PID	rust/tests/control_drivers.rs + rust/tests/control_drivers.mjs — The replay resets the speed PID at step 25 through AiDriver::reset.
