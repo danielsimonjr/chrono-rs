@@ -99,6 +99,7 @@ fn geometric_gaps_require_correction_even_without_external_forces() {
 #[test]
 fn closing_a_link_that_would_collapse_a_bar_rolls_back_before_retry() {
     let mut mesh = Mesh::new(-Vec3::Y * 2.);
+    mesh.use_lumped_gravity(); // The closed form gives weight to the bar mass too; ChMesh gives it none.
     mesh.add_node(Vec3::ZERO, true).unwrap();
     mesh.add_node(Vec3::X, false).unwrap();
     mesh.add_bar(0, 1, 1., 4., 16., 0.25).unwrap();

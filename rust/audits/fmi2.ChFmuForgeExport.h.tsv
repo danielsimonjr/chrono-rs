@@ -1,0 +1,15 @@
+name	line	rust	js	evidence
+class ChOutputFMU : public ChArchiveOut	81	missing	missing	missing — The archive writer that exposes the serialized members of a physics item as FMU variables is not ported.
+class FmuChronoComponentBase : public fmu_forge::fmi2::FmuComponentBase	237	rust/src/fmi3.rs Exporter	fmiUnitDescription	rust/tests/fmi_description.rs + rust/tests/fmi_description.mjs — Exporter with Version::Fmi2: time variable, value references, units, attribute rules and the FMI 2 modelDescription.xml writer.
+FmuChronoComponentBase(fmi2String instanceName,	239	rust/src/fmi3.rs Exporter::new	fmiUnitDescription	rust/tests/fmi_description.rs + rust/tests/fmi_description.mjs — Log categories and DefaultExperiment are not in the compared rows.
+void AddFmuVecVariable(ChVector3d& v,	272	rust/src/fmi3.rs Exporter::add_family	fmiUnitDescription	rust/tests/fmi_description.rs + rust/tests/fmi_description.mjs — Family::Vector name.x/.y/.z.
+void AddFmuQuatVariable(ChQuaternion<>& q,	285	rust/src/fmi3.rs Exporter::add_family	fmiUnitDescription	rust/tests/fmi_description.rs + rust/tests/fmi_description.mjs — Family::Quaternion e0..e3.
+void AddFmuCsysVariable(ChCoordsysd& s,	298	rust/src/fmi3.rs Exporter::add_family	fmiUnitDescription	rust/tests/fmi_description.rs + rust/tests/fmi_description.mjs — Family::Coordsys: pos with the given unit, rot with unit 1.
+void AddFmuFrameVariable(ChFrame<>& s,	311	rust/src/fmi3.rs Exporter::add_family	fmiUnitDescription	rust/tests/fmi_description.rs + rust/tests/fmi_description.mjs — Written as its coordinate system.
+void AddFmuFrameMovingVariable(ChFrameMoving<>& s,	325	rust/src/fmi3.rs Exporter::add_family	fmiUnitDescription	rust/tests/fmi_description.rs + rust/tests/fmi_description.mjs — Family::FrameMoving with pos_dt in the derivative unit.
+void AddFmuVisualShapes(const ChPhysicsItem& pi, std::string custom_pi_name = "");	345	missing	missing	missing — Visual-shape variables of FMI 2 are not ported.
+void AddFmuVisualShapes(const ChAssembly& ass);	349	missing	missing	missing — Visual-shape variables of FMI 2 are not ported.
+std::unordered_set<std::string> variables_vec;	352	rust/src/fmi3.rs Exporter::families	missing	rust/tests/fmi_description.rs + rust/tests/fmi_description.mjs — Family kinds stored by name.
+virtual void addDerivative(const std::string& derivative_name,	433	rust/src/fmi3.rs Exporter::declare_derivative	missing	rust/tests/fmi_description.rs + rust/tests/fmi_description.mjs — FMI 2 expands the families of the derivative and of the state; mismatched counts and unknown names are refused with the C++ messages.
+virtual void addDependencies(const std::string& variable_name,	534	rust/src/fmi3.rs Exporter::declare_dependencies	missing	rust/tests/fmi_description.rs + rust/tests/fmi_description.mjs — Family expansion of the variable and the dependencies; repeated declarations append.
+std::unordered_map<fmi2Integer, VisTuple> visualizer_frames;	635	missing	missing	missing — Visual-shape frames are not ported.

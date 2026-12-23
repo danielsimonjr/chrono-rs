@@ -8,8 +8,9 @@
 
 use super::{
     excitation_transfer,
+    hydro::RadiationMemory,
     rm3_data::{BODIES, EXCITATION, RADIATION, WATER},
-    VecDeque, MAX_HISTORY, PI, TAU,
+    waves, MAX_HISTORY, PI, TAU,
 };
 
 const TOP: f64 = (4. / 3.) * PI * 8. * 100.;
@@ -88,7 +89,8 @@ pub struct Rm3 {
     state: Rm3State,
     omega: f64,
     transfer: [[f64; 2]; 2],
-    history: VecDeque<(f64, [f64; 2])>,
+    /// The shared radiation convolution of the two heaves (row: receiving body).
+    memory: RadiationMemory,
 }
 
 impl Rm3 {
@@ -121,7 +123,7 @@ impl Rm3 {
             state: Rm3State::default(),
             omega,
             transfer: [transfer(1)?, transfer(3)?],
-            history: VecDeque::new(),
+            memory: Self::memory()?,
         })
     }
 
@@ -130,41 +132,26 @@ impl Rm3 {
     }
 
     pub fn reset(&mut self) {
-        self.history.clear();
+        self.memory.clear();
         self.state = Rm3State::default();
     }
 
-    fn memory(&self) -> ([f64; 2], [f64; 2]) {
-        // SEA-Stack RIRF convolution. Each body uses the same interpolation
-        // bracket. Accumulate in delay, source body, receiving body order.
-        let mut newer = (self.state.time, self.state.velocity);
-        let mut older = self.history.iter().copied().peekable();
-        let mut total = [0.; 2];
-        let mut cross = [0.; 2];
-        for (i, row) in RADIATION.iter().enumerate() {
-            let query = self.state.time - row[0];
-            while older.peek().is_some_and(|s| s.0 > query) {
-                newer = older.next().unwrap();
-            }
-            let Some(&(t, v)) = older.peek() else {
-                break;
-            };
-            let w = (newer.0 - query) / (newer.0 - t);
-            let width = 0.5
-                * (RADIATION[(i + 1).min(RADIATION.len() - 1)][0]
-                    - RADIATION[i.saturating_sub(1)][0]);
-            for (source, speed) in v.iter().enumerate() {
-                let scale = (w * speed + (1. - w) * newer.1[source]) * width;
-                for body in 0..2 {
-                    let f = -(row[1 + 2 * body + source] * WATER[0]) * scale;
-                    total[body] += f;
-                    if body != source {
-                        cross[body] += f;
-                    }
-                }
+    /// The kernels of `data/fsi-tdpf/rm3/rm3.h5` times rho with the trapezoid widths of
+    /// `ComputeRirfWidthVector`.
+    fn memory() -> Option<RadiationMemory> {
+        let times: Vec<f64> = RADIATION.iter().map(|r| r[0]).collect();
+        let widths = waves::widths(&times);
+        let mut kernel = Vec::with_capacity(4 * times.len());
+        for body in 0..2 {
+            for source in 0..2 {
+                kernel.extend(
+                    RADIATION
+                        .iter()
+                        .map(|r| r[1 + 2 * body + source] * WATER[0]),
+                );
             }
         }
-        (total, cross)
+        RadiationMemory::new(times, widths, kernel, 2, MAX_HISTORY + 1)
     }
 
     /// Sequential force exchange and implicit HHT update with Chrono's
@@ -184,7 +171,10 @@ impl Rm3 {
             let [volume, z, area, _, _] = BODIES[i];
             rho * g * volume - rho * g * (area * (start.position[i] - z))
         });
-        let (radiation, cross_radiation) = self.memory();
+        let (keep, total, cross) = self.memory.compute_split(start.time, &start.velocity)?;
+        // 0 - x keeps +0 for an empty sum, as the subtraction loop of the C++ does.
+        let radiation = [0. - total[0], 0. - total[1]];
+        let cross_radiation = [0. - cross[0], 0. - cross[1]];
         // Both HHT force evaluations see the same hydrodynamic and gravity loads.
         // The TSDA sees both old and new relative speeds. Eliminate its
         // velocity dependence in the 2x2 mass system, retaining A01 != A10.
@@ -238,16 +228,8 @@ impl Rm3 {
         {
             return None;
         }
-        let cutoff = start.time - RADIATION.last()?[0];
-        let mut keep = self.history.len();
-        while keep > 1 && self.history[keep - 2].0 <= cutoff {
-            keep -= 1;
-        }
-        if keep >= MAX_HISTORY {
-            return None;
-        }
-        self.history.truncate(keep);
-        self.history.push_front((start.time, start.velocity));
+        self.memory
+            .commit(start.time, start.velocity.to_vec(), keep);
         self.state = end;
         Some(Rm3Step {
             start,

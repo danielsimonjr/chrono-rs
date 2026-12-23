@@ -1,0 +1,38 @@
+name	line	rust	js	evidence
+class ChApi ChExternalDynamicsODE : public ChPhysicsItem	35	missing — No generic ODE item; only the hydraulic circuit (rust/src/hydraulic.rs Actuator::evaluate) carries ODE states	missing	missing — Generic item not ported.
+virtual ~ChExternalDynamicsODE();	37	missing	missing	missing — No item to destroy.
+virtual void Initialize();	42	missing	missing	missing — Deprecated in C++; no item.
+virtual bool IsStiff() const	46	missing	missing	missing — Hydraulic states always get the 1e-8 finite-difference Jacobian in the implicit step.
+virtual unsigned int GetNumStates() const = 0;	49	missing	missing	missing — Fixed four hydraulic states (spool, three pressures).
+ChVectorDynamic<> GetInitialStates();	53	missing	missing	missing — No generic initial-state query.
+const ChVectorDynamic<>& GetStates() const	56	rust/src/physics.rs System::hydraulic_state	hydraulicState(handle)	rust/tests/hydraulic_applied.rs + rust/tests/hydraulic_crane.rs — State set and read back; hydraulic states only.
+const ChVectorDynamic<>& GetRHS() const	59	rust/src/physics.rs System::hydraulic_state (Response.rate)	hydraulicState(handle)	missing — Response.rate is returned but no test reads it.
+ChExternalDynamicsODE(); [protected]	62	missing	missing	missing — No generic item.
+virtual void SetInitialConditions(ChVectorDynamic<>& y0) = 0; [protected]	66	rust/src/physics.rs System::add_hydraulic (initial State)	addHydraulic(a,b,{spool,pressure})	rust/tests/hydraulic_implicit.rs — Hydraulic only.
+virtual void CalculateRHS(...) [protected]	70	rust/src/hydraulic.rs Actuator::evaluate	createHydraulic(...).evaluate	rust/tests/hydraulic.rs — Hydraulic right-hand side against C++ values. No generic callback.
+virtual bool CalculateJac(...) [protected]	80	missing	missing	missing — No analytic Jacobian hook; finite differences only.
+virtual void SetupInitial() override; [protected]	90	missing	missing	missing — No generic item.
+virtual void SetupInitialState() override; [protected]	93	missing	missing	missing — No generic item.
+virtual void Update(double time, UpdateFlags update_flags) override; [protected]	95	rust/src/physics/hydraulic_implicit.rs circuit_correction	stepImplicitHydraulics(dt)	rust/tests/hydraulic_implicit.rs + rust/tests/hydraulic_implicit.mjs — Mirrors the C++ ordering: the pressure RHS sees the previous iterate's length and speed.
+virtual unsigned int GetNumCoordsPosLevel() override	97	missing	missing	missing — No generic item.
+ChVariables& Variables()	99	missing	missing	missing — No generic item.
+virtual void InjectVariables(ChSystemDescriptor& descriptor) override;	102	missing	missing	missing — Hydraulic block solved separately from bodies.
+virtual void InjectKRMMatrices(ChSystemDescriptor& descriptor) override;	103	rust/src/physics/hydraulic_implicit.rs circuit_correction (I - dt J block)	stepImplicitHydraulics(dt)	rust/tests/hydraulic_implicit.rs — Lower-triangular hydraulic block solved by substitution.
+virtual void IntStateGather(...)	105	missing	missing	missing — No generic state vector.
+virtual void IntStateScatter(...)	110	missing	missing	missing — No generic state vector.
+virtual void IntStateGatherAcceleration(const unsigned int off_a, ChStateDelta& a) override;	116	missing	missing	missing — No generic state vector.
+virtual void IntStateScatterAcceleration(const unsigned int off_a, const ChStateDelta& a) override;	117	missing	missing	missing — No generic state vector.
+virtual void IntLoadResidual_F(const unsigned int off, ChVectorDynamic<>& R, const double c) override;	118	rust/src/physics/hydraulic_implicit.rs circuit_correction (dt·rhs)	stepImplicitHydraulics(dt)	rust/tests/hydraulic_implicit.rs — Hydraulic only.
+virtual void IntLoadResidual_Mv(...)	119	rust/src/physics/hydraulic_implicit.rs circuit_correction (unit mass)	stepImplicitHydraulics(dt)	rust/tests/hydraulic_implicit.rs — Identity mass on hydraulic states.
+virtual void IntLoadLumpedMass_Md(...)	123	missing	missing	missing — No lumped-mass interface.
+virtual void IntToDescriptor(...)	127	missing	missing	missing — No descriptor.
+virtual void IntFromDescriptor(...)	133	missing	missing	missing — No descriptor.
+virtual void LoadKRMMatrices(double Kfactor, double Rfactor, double Mfactor) override;	138	rust/src/physics/hydraulic_implicit.rs circuit_correction	stepImplicitHydraulics(dt)	rust/tests/hydraulic_implicit.rs — Column dt·(f(y + 1e-8 e_j) - f(y))·1e8; pivot 1 - column, i.e. the block I - dt·J.
+virtual void VariablesFbReset() override;	141	missing	missing	missing — Legacy solver interface absent.
+virtual void VariablesFbLoadForces(double factor = 1) override;	142	missing	missing	missing — Legacy solver interface absent.
+virtual void VariablesQbLoadSpeed() override;	143	missing	missing	missing — Legacy solver interface absent.
+virtual void VariablesQbSetSpeed(double step = 0) override;	144	missing	missing	missing — Legacy solver interface absent.
+virtual void VariablesFbIncrementMq() override;	145	missing	missing	missing — Legacy solver interface absent.
+virtual void VariablesQbIncrementPosition(double step) override;	146	missing	missing	missing — Legacy solver interface absent.
+virtual void ConstraintsFbLoadForces(double factor = 1) override;	147	missing	missing	missing — Legacy solver interface absent.
+void ComputeJac(double time); [private]	151	rust/src/physics/hydraulic_implicit.rs circuit_correction	stepImplicitHydraulics(dt)	rust/tests/hydraulic_implicit.rs — Forward difference with the C++ 1e-8 step, hydraulic states only.

@@ -28,7 +28,7 @@ jobs:
           tar -xzf chrono-rust-src.tar.gz
           cd chrono-rs
           sh rust/check-portable.sh
-          cargo test --locked --offline
+          cargo test --locked --offline --no-fail-fast
       - uses: actions/upload-artifact@v4
         with:
           name: chrono-rust-source
@@ -41,7 +41,7 @@ jobs:
       - run: cargo fmt --check
       - run: RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
       - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked
+      - run: cargo test --locked --no-fail-fast
       - name: Replay the Python rigid-body binding
         run: |
           cargo build --locked --lib

@@ -1,0 +1,19 @@
+name	line	rust	js	evidence
+class ChApiPeridynamics ChMatterDataPerBondBB	31	rust/src/peridynamics.rs Bond	state().bonds	rust/tests/peri_fracture.rs + rust/tests/peri_fracture.mjs
+broken	33	rust/src/peridynamics.rs Bond::broken	state().bonds[].broken	rust/tests/peri_fracture.rs + rust/tests/peri_fracture.mjs — broken bond codes per step
+F_density	34	missing — postprocessing value; Response::forces holds the resulting node forces	missing — no JavaScript counterpart	missing — not compared
+class ChApiPeridynamics ChMatterPeriBB	45	rust/src/peridynamics.rs Material with System::new	createPeridynamics young, damping, maxStretch	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs — case 3 explicit; rust/tests/peri_fracture.rs + rust/tests/peri_fracture.mjs
+SetYoungModulus(double mE)	49	rust/src/peridynamics.rs Material::young (bulk modulus 2E/3, Poisson 1/4)	createPeridynamics young	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs — case 3
+k_bulk	52	rust/src/peridynamics.rs Material::young times 2/3	missing — no JavaScript counterpart	missing — set through young only; the C++ default 100 has no Rust default
+damping	55	rust/src/peridynamics.rs Material::damping	createPeridynamics damping (default 0.001)	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs — case 3 with damping 0.01
+max_stretch	58	rust/src/peridynamics.rs Material::max_stretch	createPeridynamics maxStretch (default 1e30)	rust/tests/peri_fracture.rs + rust/tests/peri_fracture.mjs — fracture at 0.005
+ChMatterPeriBB()	60	rust/src/peridynamics.rs Material	missing — no JavaScript counterpart	missing — defaults live in createPeridynamics
+VolumeCorrection(double dist, double horizon, double vol_size)	65	missing — every call is commented out in ComputeForces	missing — no JavaScript counterpart	missing — dead code
+ComputeForces()	68	rust/src/peridynamics/forces.rs evaluate	state().nodes[].force	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs — case 3; rust/tests/peri_fracture.rs + rust/tests/peri_fracture.mjs
+SetupInitial()	70	missing — body commented out in C++	missing — no JavaScript counterpart	missing — empty
+class /*ChApiPeridynamics*/ ChVisualPeriBB	77	missing — ChGlyphs visualization helper; the browser draws state() directly	missing — draw from state()	missing — visualization only
+AttachVelocity(double min = 0, double max = 1, std::string mname = "Velocity")	83	missing — ChGlyphs visualization helper; the browser draws state() directly	missing — draw from state()	missing — visualization only
+AttachAcceleration(double min = 0, double max = 1, std::string mname = "Acceleration")	92	missing — ChGlyphs visualization helper; the browser draws state() directly	missing — draw from state()	missing — visualization only
+class /*ChApiPeridynamics*/ ChVisualPeriBBBonds	127	missing — ChGlyphs visualization helper; the browser draws state() directly	missing — draw from state().bonds	missing — visualization only
+draw_broken	132	missing — ChGlyphs visualization helper; the browser draws state() directly	missing — draw from state()	missing — visualization only
+draw_unbroken	133	missing — ChGlyphs visualization helper; the browser draws state() directly	missing — draw from state()	missing — visualization only

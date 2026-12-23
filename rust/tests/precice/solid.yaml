@@ -1,0 +1,17 @@
+precice_adapter_config:
+  participant_name: Solid
+  angle_degrees: false
+  read_data_time: window_end
+  interfaces:
+    - mesh_name: SolidMesh
+      mesh_type: rigid_body_refs
+      write_data:
+        - name: Displacement
+          type: DISPLACEMENTS
+      read_data:
+        - name: Force
+          type: forces
+    - mesh_name: SolidPlane
+      mesh_type: FEA_MESH_POINTS
+      read_data:
+        - name: Pressure

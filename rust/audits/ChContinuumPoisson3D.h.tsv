@@ -1,0 +1,7 @@
+name	line	rust	js	evidence
+class ChApi ChContinuumPoisson3D	29	rust/src/field/heat.rs Continuum::Poisson	createFieldHeat continuum	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Continuum 1.
+ChContinuumPoisson3D()	34	rust/src/field/heat.rs Continuum::poisson	createFieldHeat continuum	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Identity matrix.
+ChContinuumPoisson3D(const ChContinuumPoisson3D& other)	35	rust/src/field/heat.rs Continuum::clone	missing: values are copied in JavaScript	rust/src/field/heat/tests.rs — Derived Clone.
+~ChContinuumPoisson3D()	38	rust/src/field/heat.rs drop	createFieldHeat	rust/src/field/heat/tests.rs — Automatic cleanup.
+GetConstitutiveMatrix()	41	rust/src/field/heat.rs Continuum::matrix	createFieldHeat continuum	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Matrix.
+Get_DtMultiplier()	44	rust/src/field/heat.rs Continuum::dt_multiplier	createFieldHeat continuum	rust/tests/field_heat.rs + rust/tests/field_heat.mjs — Zero.

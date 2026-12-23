@@ -1,0 +1,48 @@
+name	line	rust	js	evidence
+ChNodeFEAcurv	31	rust/src/hexa_ancf_3813_9.rs keeps the nine-node brick curvature coordinates in the element	missing — through the element API	rust/tests/fea_ancf_3813_9.rs replays ChElementHexaANCF_3813_9
+ChNodeFEAcurv()	33	missing — no element of the Rust port uses curvature nodes (ChElementHexaANCF_3813_9 keeps them inside rust/src/hexa_ancf_3813_9.rs)	missing — not ported	missing — not ported
+ChNodeFEAcurv()	37	missing — no element of the Rust port uses curvature nodes (ChElementHexaANCF_3813_9 keeps them inside rust/src/hexa_ancf_3813_9.rs)	missing — not ported	missing — not ported
+~ChNodeFEAcurv()	38	missing — a destructor	missing — a destructor	missing — a destructor
+operator=()	40	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+SetCurvatureXX()	43	missing — no element of the Rust port uses curvature nodes (ChElementHexaANCF_3813_9 keeps them inside rust/src/hexa_ancf_3813_9.rs)	missing — not ported	missing — not ported
+GetCurvatureXX()	45	missing — no element of the Rust port uses curvature nodes (ChElementHexaANCF_3813_9 keeps them inside rust/src/hexa_ancf_3813_9.rs)	missing — not ported	missing — not ported
+SetCurvatureYY()	48	missing — no element of the Rust port uses curvature nodes (ChElementHexaANCF_3813_9 keeps them inside rust/src/hexa_ancf_3813_9.rs)	missing — not ported	missing — not ported
+GetCurvatureYY()	50	missing — no element of the Rust port uses curvature nodes (ChElementHexaANCF_3813_9 keeps them inside rust/src/hexa_ancf_3813_9.rs)	missing — not ported	missing — not ported
+SetCurvatureZZ()	53	missing — no element of the Rust port uses curvature nodes (ChElementHexaANCF_3813_9 keeps them inside rust/src/hexa_ancf_3813_9.rs)	missing — not ported	missing — not ported
+GetCurvatureZZ()	55	missing — no element of the Rust port uses curvature nodes (ChElementHexaANCF_3813_9 keeps them inside rust/src/hexa_ancf_3813_9.rs)	missing — not ported	missing — not ported
+SetCurvatureXX_dt()	58	missing — no element of the Rust port uses curvature nodes (ChElementHexaANCF_3813_9 keeps them inside rust/src/hexa_ancf_3813_9.rs)	missing — not ported	missing — not ported
+GetCurvatureXX_dt()	60	missing — no element of the Rust port uses curvature nodes (ChElementHexaANCF_3813_9 keeps them inside rust/src/hexa_ancf_3813_9.rs)	missing — not ported	missing — not ported
+SetCurvatureYY_dt()	63	missing — no element of the Rust port uses curvature nodes (ChElementHexaANCF_3813_9 keeps them inside rust/src/hexa_ancf_3813_9.rs)	missing — not ported	missing — not ported
+GetCurvatureYY_dt()	65	missing — no element of the Rust port uses curvature nodes (ChElementHexaANCF_3813_9 keeps them inside rust/src/hexa_ancf_3813_9.rs)	missing — not ported	missing — not ported
+SetCurvatureZZ_dt()	68	missing — no element of the Rust port uses curvature nodes (ChElementHexaANCF_3813_9 keeps them inside rust/src/hexa_ancf_3813_9.rs)	missing — not ported	missing — not ported
+GetCurvatureZZ_dt()	70	missing — no element of the Rust port uses curvature nodes (ChElementHexaANCF_3813_9 keeps them inside rust/src/hexa_ancf_3813_9.rs)	missing — not ported	missing — not ported
+GetMassDiagonal()	74	missing — no element of the Rust port uses curvature nodes (ChElementHexaANCF_3813_9 keeps them inside rust/src/hexa_ancf_3813_9.rs)	missing — not ported	missing — not ported
+SetMass()	78	missing — no element of the Rust port uses curvature nodes (ChElementHexaANCF_3813_9 keeps them inside rust/src/hexa_ancf_3813_9.rs)	missing — not ported	missing — not ported
+Variables()	80	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+Relax()	83	missing — no element of the Rust port uses curvature nodes (ChElementHexaANCF_3813_9 keeps them inside rust/src/hexa_ancf_3813_9.rs)	missing — not ported	missing — not ported
+ForceToRest()	86	missing — no element of the Rust port uses curvature nodes (ChElementHexaANCF_3813_9 keeps them inside rust/src/hexa_ancf_3813_9.rs)	missing — not ported	missing — not ported
+SetFixed()	90	missing — no element of the Rust port uses curvature nodes (ChElementHexaANCF_3813_9 keeps them inside rust/src/hexa_ancf_3813_9.rs)	missing — not ported	missing — not ported
+IsFixed()	93	missing — no element of the Rust port uses curvature nodes (ChElementHexaANCF_3813_9 keeps them inside rust/src/hexa_ancf_3813_9.rs)	missing — not ported	missing — not ported
+GetNumCoordsPosLevel()	96	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+GetNumCoordsVelLevel()	99	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+SupportsCheckpoint()	102	missing — no checkpoint of FEA meshes	missing — no checkpoint	missing — no checkpoint
+ArchiveOut()	105	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+ArchiveIn()	108	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+NodeIntStateGather()	113	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+NodeIntStateScatter()	118	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+NodeIntStateGatherAcceleration()	123	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+NodeIntStateScatterAcceleration()	124	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+NodeIntStateIncrement()	125	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+NodeIntStateGetIncrement()	130	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+NodeIntLoadResidual_F()	135	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+NodeIntLoadResidual_Mv()	136	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+NodeIntLoadLumpedMass_Md()	140	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+NodeIntToDescriptor()	144	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+NodeIntFromDescriptor()	147	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+InjectVariables()	151	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+VariablesFbReset()	152	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+VariablesFbLoadForces()	153	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+VariablesQbLoadSpeed()	154	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+VariablesQbSetSpeed()	155	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+VariablesFbIncrementMq()	156	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+VariablesQbIncrementPosition()	157	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface

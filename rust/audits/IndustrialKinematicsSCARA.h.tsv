@@ -1,0 +1,10 @@
+name	line	rust	js	evidence
+class CH_MODELS_API IndustrialKinematicsSCARA	30	rust/src/scara.rs Scara	createScara	rust/tests/robot_scara.rs + rust/tests/robot_scara.mjs — 18 C++ rows: 3 base setups by 6 trials, FK and IK for both elbows.
+IndustrialKinematicsSCARA()	33	missing	missing	missing — No empty state; construction requires the full geometry.
+IndustrialKinematicsSCARA(const std::array<ChCoordsysd, 5>& joints_abs_coord, const std::array<double, 5>& lengths, bool right_elbow = true)	36	rust/src/scara.rs Scara::new (elbow choice moved to Scara::inverse)	createScara({frames, lengths})	rust/tests/robot_scara.rs + rust/tests/robot_scara.mjs — Requires L1 and L2 > 0; C++ divides by 2*L1*L2 in GetIK.
+IndustrialKinematicsSCARA(const IndustrialKinematicsSCARA& other)	44	rust/src/scara.rs Scara (derived Clone)	missing	missing — Derived Clone, not exercised separately.
+~IndustrialKinematicsSCARA()	47	missing	missing	missing — Rust and Wasm own the value lifetime; no explicit destruction.
+SetupCoords(const std::array<ChCoordsysd, 5>& joints_abs_coord)	50	rust/src/scara.rs Scara::new (frames set only at construction)	createScara	rust/tests/robot_scara.rs + rust/tests/robot_scara.mjs — Translated and rotated bases; also tilted tool frame in setup 2.
+SetupGeomData(const std::array<double, 5>& lengths, bool right_elbow)	53	missing — Lengths fixed by Scara::new; right_elbow is an argument of Scara::inverse	inverse(target, rightElbow = true)	rust/tests/robot_scara.rs + rust/tests/robot_scara.mjs — Both elbow choices compared with C++.
+GetFK(const ChVectorDynamic<>& u) const	56	rust/src/scara.rs Scara::forward	forward	rust/tests/robot_scara.rs + rust/tests/robot_scara.mjs — Position and signed quaternion within 1e-12.
+GetIK(const ChCoordsysd& targetcoord) const	59	rust/src/scara.rs Scara::inverse	inverse	rust/tests/robot_scara.rs + rust/tests/robot_scara.mjs — Reproduces the unsigned rotation-vector angle phi and the point-transformed axial offset of C++.

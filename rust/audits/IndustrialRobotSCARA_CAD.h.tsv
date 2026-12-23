@@ -1,0 +1,7 @@
+name	line	rust	js	evidence
+class CH_MODELS_API IndustrialRobotSCARA_CAD	30	missing — CAD import not ported	missing	missing — Requires CAD-imported bodies and markers.
+IndustrialRobotSCARA_CAD()	33	missing	missing	missing — No empty state; construction requires the full geometry.
+IndustrialRobotSCARA_CAD(ChSystem* sys, const ChFramed& base_frame = ChFramed(), unsigned int id = 0, const std::vector<std::string>& bodynames = {...})	36	missing	missing	missing — Searches bodies by name in a system; not ported.
+GetGround()	47	missing	missing	missing — Not ported.
+Add1dShapes(const ChColor& col = ChColor(0.0f, 0.0f, 0.0f)) override	51	missing	missing	missing — Visual shapes only; no numeric effect.
+Add3dShapes(double rad, const ChColor& col = ChColor(0.2f, 0.2f, 0.2f)) override	52	missing	missing	missing — Visual shapes only; no numeric effect.

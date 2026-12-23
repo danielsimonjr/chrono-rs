@@ -1,0 +1,152 @@
+//! Replay ChShaftsTorsionSpringDamper and ChShaftsElasticGear::ComputeQ from `shafts-loads.csv`
+//! (src/tests/rust/shafts-loads.sh): torque, contact force and the two generalized loads at seven shaft states,
+//! for zero and nonzero rest phases, outer and inner meshes, and SetTransmissionRatioFromRadii.
+use chrono_rs::shaft::{ElasticGear, Link, Shaft};
+
+/// Closed-form loads. The gear is evaluated through the equivalent torsional coefficients `k (Ra / ratio)²`, which
+/// rounds differently from the C++ product order: 1e-11 relative to the larger of 1 and the value.
+const TOLERANCE: f64 = 1e-11;
+
+fn rows() -> Vec<Vec<f64>> {
+    include_str!("shafts-loads.csv")
+        .lines()
+        .map(|line| {
+            line.split(',')
+                .map(|x| {
+                    x.parse().unwrap_or_else(|_| {
+                        if x.ends_with("nan") {
+                            f64::NAN
+                        } else {
+                            panic!("{x}")
+                        }
+                    })
+                })
+                .collect()
+        })
+        .collect()
+}
+
+fn close(actual: f64, expected: f64) -> f64 {
+    let error = (actual - expected).abs() / expected.abs().max(1.);
+    assert!(error <= TOLERANCE, "{actual} vs {expected}");
+    error
+}
+
+fn shafts(row: &[f64]) -> [Shaft; 2] {
+    let shaft = |angle, speed| Shaft {
+        angle,
+        speed,
+        ..Shaft::default()
+    };
+    [shaft(row[6], row[8]), shaft(row[7], row[9])]
+}
+
+fn gear(row: &[f64]) -> ElasticGear {
+    ElasticGear {
+        stiffness: row[1],
+        damping: row[2],
+        radius_a: row[4],
+        ratio: row[5],
+        rest: row[3],
+    }
+}
+
+#[test]
+fn replay_compute_q() {
+    let rows = rows();
+    assert_eq!(rows.len(), 62);
+    let (mut worst, mut kinds) = (0f64, [0; 4]);
+    for row in &rows {
+        assert_eq!(row.len(), 15);
+        kinds[row[0] as usize] += 1;
+        match row[0] as i32 {
+            0 => {
+                let shafts = shafts(row);
+                let link = Link::torsion(0, 1, row[1], row[2], row[3], &shafts).unwrap();
+                let torque = link.torsion_state(&shafts).unwrap().torque;
+                // GetTorque is the load on shaft 1; shaft 2 receives the opposite.
+                worst = worst
+                    .max(close(torque, row[10]))
+                    .max(close(torque, row[11]))
+                    .max(close(-torque, row[12]));
+            }
+            1 => {
+                let shafts = shafts(row);
+                let gear = gear(row);
+                let state = Link::elastic_gear(0, 1, gear, &shafts)
+                    .unwrap()
+                    .compliant_gear_state(&shafts)
+                    .unwrap();
+                worst = worst
+                    .max(close(gear.contact_force(state).unwrap(), row[10]))
+                    .max(close(state.torques[0], row[11]))
+                    .max(close(state.torques[1], row[12]))
+                    .max(close(gear.radius_b(), row[14]));
+                assert_eq!(gear.radius_a, row[13]);
+            }
+            2 => {
+                let ratio = if row[2] == 0. {
+                    -1.
+                } else {
+                    ElasticGear::ratio_from_radii(row[1], row[2], row[3] != 0.).unwrap()
+                };
+                worst = worst.max(close(ratio, row[4]));
+                let gear = ElasticGear {
+                    radius_a: row[5],
+                    ratio,
+                    ..gear(row)
+                };
+                worst = worst.max(close(gear.radius_b(), row[6]));
+            }
+            _ => {
+                // Ratio zero: C++ divides by it and returns NaN loads and an infinite radius 2. The port rejects it.
+                assert!(row[10].is_nan() && row[11].is_nan() && row[14].is_infinite());
+                assert!(Link::elastic_gear(0, 1, gear(row), &shafts(row)).is_none());
+            }
+        }
+    }
+    assert_eq!(kinds, [28, 28, 5, 1]);
+    println!("largest relative error {worst:e}");
+}
+
+#[test]
+fn rejections_keep_the_input() {
+    let shafts = [Shaft::default(), Shaft::default()];
+    let valid = ElasticGear {
+        stiffness: 1e5,
+        damping: 1.,
+        radius_a: 0.1,
+        ratio: -2.,
+        rest: 0.,
+    };
+    assert!(Link::elastic_gear(0, 1, valid, &shafts).is_some());
+    for bad in [
+        ElasticGear { ratio: 0., ..valid },
+        ElasticGear {
+            radius_a: 0.,
+            ..valid
+        },
+        ElasticGear {
+            radius_a: f64::NAN,
+            ..valid
+        },
+        ElasticGear {
+            stiffness: -1.,
+            ..valid
+        },
+        ElasticGear {
+            damping: -1.,
+            ..valid
+        },
+        ElasticGear {
+            rest: f64::INFINITY,
+            ..valid
+        },
+    ] {
+        assert!(Link::elastic_gear(0, 1, bad, &shafts).is_none(), "{bad:?}");
+    }
+    assert!(Link::elastic_gear(0, 0, valid, &shafts).is_none());
+    assert!(Link::elastic_gear(0, 2, valid, &shafts).is_none());
+    assert_eq!(ElasticGear::ratio_from_radii(0.1, 0., false), None);
+    assert_eq!(ElasticGear::ratio_from_radii(0., 0.1, true), None);
+}
