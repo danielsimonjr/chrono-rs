@@ -20,7 +20,8 @@ C.forEach(([x, y]) => nc.addPointC(x, y));
 const nsd = t.nonlinearSpringDamperTorque(-0.75);
 K.forEach(([x, y]) => nsd.addPointK(x, y));
 C.forEach(([x, y]) => nsd.addPointC(x, y));
-const f = [t.linearSpringTorque(120, 2.5), nk, t.linearDamperTorque(8.5), nc, t.linearSpringDamperTorque(90, 4, -1), nsd];
+const f = [t.linearSpringTorque(120, 2.5), nk, t.linearDamperTorque(8.5), nc, t.linearSpringDamperTorque(90, 4, -1), nsd,
+    t.linearSpringDamperTorque(1e17, 2e-6, -1.5e-7), t.linearSpringDamperTorque(1.25e22, 123456789012345680000.0, 3.0000000000000004e-5)];
 let compared = 0;
 for (const step of [0, 1]) {
     if (step === 1) {
@@ -42,8 +43,13 @@ for (const step of [0, 1]) {
         compared++;
     }
 }
-assert.equal(compared, 120);
-for (const r of rows.filter(r => r[0] === 2)) assert.equal(f[r[1]].exportJSON(), String.fromCharCode(...r.slice(2)));
+assert.equal(compared, 160);
+for (const r of rows.filter(r => r[0] === 2)) {
+    const text = String.fromCharCode(...r.slice(2));
+    // Functor 7: rapidjson's Grisu2 digits are not the shortest; compare values.
+    if (r[1] === 7) assert.deepEqual(JSON.parse(f[7].exportJSON()), JSON.parse(text));
+    else assert.equal(f[r[1]].exportJSON(), text);
+}
 // Refused calls leave the functor unchanged.
 const before = f.map(x => x.exportJSON());
 assert.throws(() => f[0].setDampingCoefficient(1), RangeError);

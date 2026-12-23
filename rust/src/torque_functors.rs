@@ -207,13 +207,15 @@ impl TorqueFunctor {
         Value::object(fields)
     }
 
-    /// exportJSON written as the compact rapidjson Writer does: doubles in
-    /// their shortest round-trip form with `.0` when integral, as Rust's
-    /// `{:?}` formatting writes them between 1e-5 and 1e16.
+    /// exportJSON written as the compact rapidjson Writer does: each double
+    /// laid out by rapidjson's Prettify. The digits are the shortest
+    /// round-trip ones; rapidjson's Grisu2 now and then writes a longer form
+    /// of the same double (1.2499999999999999e22 for 1.25e22), so a text can
+    /// differ in such digits while every value is the same.
     pub fn export_json(&self) -> String {
         fn write(v: &Value, out: &mut String) {
             match v {
-                Value::Float(x) => out.push_str(&format!("{x:?}")),
+                Value::Float(x) => out.push_str(&rapidjson_double(*x)),
                 Value::Str(s) => {
                     out.push('"');
                     out.push_str(s);
@@ -249,4 +251,44 @@ impl TorqueFunctor {
         write(&self.to_json(), &mut out);
         out
     }
+}
+
+/// A finite double as the rapidjson Writer prints it (Grisu shortest
+/// digits, then Prettify): decimal notation with `.0` for integers up to
+/// 21 digits, `0.000ddd` down to 1e-6, else `d.ddde-7` style exponents
+/// without a plus sign.
+pub fn rapidjson_double(x: f64) -> String {
+    if x == 0.0 {
+        return if x.is_sign_negative() { "-0.0" } else { "0.0" }.to_owned();
+    }
+    let sci = format!("{:e}", x.abs());
+    let (mantissa, exp) = sci.split_once('e').expect("exponent form");
+    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
+    let length = digits.len() as i32;
+    // Value = digits x 10^k, and kk = length + k is the decimal point.
+    let kk = exp.parse::<i32>().expect("exponent") + 1;
+    let k = kk - length;
+    let mut out = String::from(if x < 0.0 { "-" } else { "" });
+    if 0 <= k && kk <= 21 {
+        out.push_str(&digits);
+        out.extend(std::iter::repeat_n('0', k as usize));
+        out.push_str(".0");
+    } else if 0 < kk && kk <= 21 {
+        out.push_str(&digits[..kk as usize]);
+        out.push('.');
+        out.push_str(&digits[kk as usize..]);
+    } else if -6 < kk && kk <= 0 {
+        out.push_str("0.");
+        out.extend(std::iter::repeat_n('0', (-kk) as usize));
+        out.push_str(&digits);
+    } else {
+        out.push_str(&digits[..1]);
+        if length > 1 {
+            out.push('.');
+            out.push_str(&digits[1..]);
+        }
+        out.push('e');
+        out.push_str(&(kk - 1).to_string());
+    }
+    out
 }

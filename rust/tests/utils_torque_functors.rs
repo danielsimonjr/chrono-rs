@@ -1,6 +1,8 @@
 //! The rotational torque functors of ChForceFunctors against
 //! src/tests/rust/utils-torque-functors.sh: torques to the bit and the
-//! exportJSON text byte for byte.
+//! exportJSON text byte for byte, apart from the digits of numbers that
+//! rapidjson's Grisu2 does not write in shortest form (functor 7), which
+//! are compared by value.
 use chrono_rs::{json::Value, torque_functors::TorqueFunctor};
 
 const K: [(f64, f64); 4] = [(-0.5, -40.), (0., 0.), (0.2, 10.), (0.6, 50.)];
@@ -18,6 +20,13 @@ fn functors() -> Vec<TorqueFunctor> {
         TorqueFunctor::nonlinear_damper(&C).unwrap(),
         TorqueFunctor::linear_spring_damper(90., 4., -1.).unwrap(),
         TorqueFunctor::nonlinear_spring_damper(&K, &C, -0.75).unwrap(),
+        TorqueFunctor::linear_spring_damper(1e17, 2e-6, -1.5e-7).unwrap(),
+        TorqueFunctor::linear_spring_damper(
+            1.25e22,
+            123456789012345680000.0,
+            3.0000000000000004e-5,
+        )
+        .unwrap(),
     ]
 }
 
@@ -54,11 +63,21 @@ fn torques_match_chrono() {
             compared += 1;
         }
     }
-    assert_eq!(compared, 120);
+    assert_eq!(compared, 160);
     for r in rows.iter().filter(|r| r[0] == 2.) {
         let text: String = r[2..].iter().map(|&b| b as u8 as char).collect();
         let functor = &f[r[1] as usize];
-        assert_eq!(functor.export_json(), text);
+        if r[1] == 7. {
+            // rapidjson writes 1.2499999999999999e22 and 0.000030000000000000005
+            // where the shortest digits are 1.25e22 and 0.000030000000000000004.
+            assert_eq!(
+                Value::parse(&functor.export_json()).unwrap(),
+                Value::parse(&text).unwrap()
+            );
+            assert_ne!(functor.export_json(), text);
+        } else {
+            assert_eq!(functor.export_json(), text);
+        }
         assert_eq!(
             Value::parse(&text).unwrap().get("type").unwrap().as_str(),
             Some(functor.type_name())

@@ -3,7 +3,8 @@
 # The rotational torque functors of ChForceFunctors (ChLinkRSDA). Rows:
 #   0: functor, rest angle, angle, speed, evaluate; 1: the same after the setters;
 #   2: functor, the bytes of exportJSON (rapidjson Writer). Functors: 0 linear spring,
-#   1 nonlinear spring, 2 linear damper, 3 nonlinear damper, 4 linear and 5 nonlinear spring-damper.
+#   1 nonlinear spring, 2 linear damper, 3 nonlinear damper, 4 linear and 5 nonlinear spring-damper,
+#   6 and 7 linear spring-dampers with very large and very small coefficients.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -37,7 +38,9 @@ int main() {
     auto nsd = std::make_shared<NonlinearSpringDamperTorque>(K, C, -0.75);
     std::vector<std::shared_ptr<ChLinkRSDA::TorqueFunctor>> f{
         std::make_shared<LinearSpringTorque>(120, 2.5), nk, std::make_shared<LinearDamperTorque>(8.5),
-        std::make_shared<NonlinearDamperTorque>(C), std::make_shared<LinearSpringDamperTorque>(90, 4, -1), nsd};
+        std::make_shared<NonlinearDamperTorque>(C), std::make_shared<LinearSpringDamperTorque>(90, 4, -1), nsd,
+        std::make_shared<LinearSpringDamperTorque>(1e17, 2e-6, -1.5e-7),
+        std::make_shared<LinearSpringDamperTorque>(1.25e22, 123456789012345680000.0, 3.0000000000000004e-5)};
     ChLinkRSDA link;
     const double states[][3] = {{0, 0, 0},      {0.1, 0.35, 1.2}, {0.2, -0.7, -3}, {0, 0.2, 0.5}, {0.3, 0.3, -0.5},
                                 {-0.4, 1.5, 2.25}, {0, -0.25, -1.1}, {0.5, 0.55, 3.5}, {0, 0.6, -2}, {0.05, -0.1, 0.1}};

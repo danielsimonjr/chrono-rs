@@ -9997,7 +9997,9 @@ console.log(move.evaluate(2.5)); // X position 5.5 and X velocity -1
   `export_json` in the text of the rapidjson Writer.
   `await createTorqueFunctors(source)` creates them by C++ class name.
   The replay utils-torque-functors checks torques to the bit and the JSON
-  byte for byte.
+  byte for byte, numbers in plain and exponent form included; where
+  rapidjson's Grisu2 writes longer digits than the shortest form (one
+  functor with 1.25e22), the numbers are compared by value.
 - `math::utils` holds the constants of ChConstants.h (`PI_3` keeps the
   C++ literal, one unit in the last place below `FRAC_PI_3`) and the
   helpers of ChUtils.h: `clamp` and `clamp_value` accept an empty range
