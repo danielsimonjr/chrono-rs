@@ -13,7 +13,7 @@
 // Tolerance, declared before the comparison: 1e-12 relative for the torque
 // split, which is closed form; 1e-8 relative for the speeds of the one-step
 // solve, whose gear and differential constraints the shaft-coupled step
-// solves iteratively (it leaves up to 9.7e-11).
+// solves iteratively (it leaves up to 1.04e-10).
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createShaftCoupledSystem, createVehicleModels } from "../web/chrono.mjs";

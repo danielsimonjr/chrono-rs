@@ -10,8 +10,8 @@
 //!
 //! Tolerance, declared before the comparison: 1e-12 relative to max(1, |value|).
 //! The chassis reader combines its components as CompositeInertia does, which
-//! leaves rounding at the last digits of the inertia (3.6e-15 relative in the
-//! C++ round trip of the generator).
+//! leaves rounding at the last digits of the inertia (2.8e-14 relative for
+//! FEDA_Chassis in the C++ round trip of the generator).
 use chrono_rs::{
     brake::{BrakeSpec, SimpleBrakeSpec},
     chassis::ChassisSpec,
