@@ -7,7 +7,6 @@
 pub mod constraints;
 pub mod fluid_kernels;
 pub mod settings;
-pub mod sliding;
 pub mod smc;
 pub mod solver;
 pub mod spheres;

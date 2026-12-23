@@ -23889,6 +23889,14 @@ function bilateralRecords(rows) {
     });
 }
 
+// SetPos, SetRot, SetPosDt and SetAngVelParent of one body of a multicore
+// system; a rejected state leaves the body unchanged.
+function prescribeMulticoreBody(wasm, set, index, { position, rotation = [1, 0, 0, 0], velocity = [0, 0, 0], angularVelocity = [0, 0, 0] }) {
+    check(Number.isInteger(index) && index >= 0 && Array.isArray(rotation) && rotation.length === 4);
+    writeVectors(wasm, wasm.mesh_values, [...vector(position), ...rotation, ...vector(velocity), ...vector(angularVelocity)]);
+    check(set(index));
+}
+
 // ChSystemMulticoreNSC: rigid bodies with primitive collision shapes, the
 // multicore collision system and the staged NSC solve. Settings follow
 // ChSettings.h; `solver` is ChangeSolverType, `settingsSolver` the field
@@ -23896,9 +23904,11 @@ function bilateralRecords(rows) {
 export async function createMulticoreSystem(source, {
     gravity = [0, 0, -9.81], envelope = 0, bins = [10, 10, 10], mode = "sliding", iterations = {}, alpha = .2, recoverySpeed = .6,
     tolerance = 1e-4, fullInertia = true, solver, settingsSolver, compiledQuirks = false, bilateralIterations = 100,
-    cacheStepLength = false, powerIteration = false, updateRhs = false, computeN = false, bodies = [],
+    cacheStepLength = false, powerIteration = false, updateRhs = false, computeN = false, narrowphase = "hybrid", bodies = [],
 } = {}) {
     const modes = ["normal", "sliding", "spinning"];
+    const narrowphases = ["mpr", "prims", "hybrid"];
+    check(narrowphases.includes(narrowphase));
     // use_power_iteration with max_power_iteration and power_iter_tolerance.
     const { iterations: powerCount = 15, tolerance: powerTolerance = .1 } = powerIteration || {};
     const solvers = ["apgd", "apgdref", "bb", "spgqp", "jacobi", "gauss-seidel", "cg", "minres"];
@@ -23911,7 +23921,7 @@ export async function createMulticoreSystem(source, {
     wasm.multicore_nsc_create(Boolean(compiledQuirks));
     writeVectors(wasm, wasm.mesh_values, [...vector(gravity), envelope, ...vector(bins), modes.indexOf(mode), normal, sliding, spinning,
         alpha, recoverySpeed, tolerance, fullInertia ? 1 : 0, kind, bilateralIterations, cacheStepLength ? 1 : 0, powerIteration ? 1 : 0,
-        powerCount, powerTolerance, updateRhs ? 1 : 0, computeN ? 1 : 0]);
+        powerCount, powerTolerance, updateRhs ? 1 : 0, computeN ? 1 : 0, narrowphases.indexOf(narrowphase)]);
     check(wasm.multicore_nsc_configure());
     if (solver !== undefined) check(wasm.multicore_nsc_change_solver(solvers.indexOf(solver)));
     for (const b of bodies) {
@@ -23954,6 +23964,8 @@ export async function createMulticoreSystem(source, {
             });
             return { contacts: out[0], iterations: out[1], residual: out[2], time: out[3], bodies: state };
         },
+        // A prescribed pose and velocity of one body for the next step.
+        setBody: (index, state) => prescribeMulticoreBody(wasm, wasm.multicore_nsc_set_body, index, state),
         // The link constraints of the next steps: {bodies: [a, b], jacobian:
         // [Cq_a, Cq_b], rhs} with six Jacobian values per body.
         setBilaterals(rows) {
@@ -24044,6 +24056,7 @@ export async function createMulticoreSmcSystem(source, {
             });
             return { contacts: out[0], overflows: out[1], iterations: out[2], residual: out[3], time: out[4], bodies: state };
         },
+        setBody: (index, state) => prescribeMulticoreBody(wasm, wasm.multicore_smc_system_set_body, index, state),
         setBilaterals(rows) {
             writeVectors(wasm, wasm.mesh_values, bilateralRecords(rows));
             check(wasm.multicore_smc_system_bilaterals(rows.length));
@@ -24922,123 +24935,6 @@ export async function createMulticoreSmc(source, { bodies } = {}) {
             characteristicVelocity, minSlipVelocity, minRollVelocity, minSpinVelocity, step);
         return geometryResult(wasm, size);
     }
-}
-
-export async function createMulticoreSliding(source, {
-    spheres, boxes = [], dynamicBox, dynamicBoxes, gravity = [0, 0, -9.81], envelope = .01, recoverySpeed = 10000,
-    friction = .4, tolerance = .001, normalIterations = 100, iterations = 100, partitions = 1, resistance,
-} = {}) {
-    const assembly = dynamicBoxes !== undefined;
-    const dynamic = assembly || dynamicBox !== undefined;
-    if (assembly && spheres === undefined) spheres = [];
-    check(Array.isArray(spheres) && (assembly || spheres.length > 0) && spheres.length <= 4096);
-    check(Array.isArray(boxes) && boxes.length <= 64);
-    if (dynamic) {
-        check(boxes.length === 0 && (!assembly || dynamicBox === undefined));
-        boxes = assembly ? dynamicBoxes : [dynamicBox];
-        check(Array.isArray(boxes) && boxes.length > 0 && boxes.length <= 64);
-    }
-    check(Number.isFinite(envelope) && envelope >= 0 && Number.isFinite(recoverySpeed));
-    check(Number.isFinite(friction) && friction >= 0 && Number.isFinite(Math.fround(friction)));
-    check(Number.isFinite(tolerance) && tolerance >= 0);
-    check(Number.isInteger(normalIterations) && normalIterations >= 0 && normalIterations <= 1024);
-    check(Number.isInteger(iterations) && iterations > 0 && iterations <= 1024);
-    check(Number.isInteger(partitions) && partitions > 0 && partitions <= 8);
-    const count = spheres.length, wallCount = boxes.length, spin = 7 + count * 11;
-    const base = spin + 2 + 3 * wallCount;
-    const data = new Float64Array(base + wallCount * (dynamic ? 20 : 13));
-    data.set([...vector(gravity), envelope, recoverySpeed, friction, tolerance]);
-    let spinIterations = 0;
-    if (resistance !== undefined) {
-        check(resistance !== null && typeof resistance === "object");
-        const { rolling, spinning, iterations: passes = 100 } = resistance;
-        check([rolling, spinning].every(x => Number.isFinite(x) && x >= 0 && Number.isFinite(Math.fround(x))));
-        check(Number.isInteger(passes) && passes >= 1 && passes <= 1024);
-        data.set([rolling, spinning], spin);
-        spinIterations = passes;
-    }
-    for (let i = 0; i < count; ++i) {
-        check(spheres[i] != null);
-        const { position, velocity = [0, 0, 0], angularVelocity = [0, 0, 0], radius, mass } = spheres[i];
-        check([radius, mass].every(x => Number.isFinite(x) && x > 0));
-        data.set([...vector(position), ...vector(velocity), ...vector(angularVelocity), radius, mass], 7 + i * 11);
-    }
-    for (let i = 0; i < wallCount; ++i) {
-        check(boxes[i] != null);
-        if (dynamic) {
-            const { mass, inertia, inertiaXY = [0, 0, 0] } = boxes[i];
-            const diagonal = vector(inertia);
-            check(Number.isFinite(mass) && mass > 0 && diagonal.every(x => x > 0));
-            data.set([mass, ...diagonal, ...vector(inertiaXY)], base + 13 * wallCount + 7 * i);
-        }
-        const { center, half, orientation = [1, 0, 0, 0], velocity = [0, 0, 0], angularVelocity = [0, 0, 0] } = boxes[i];
-        data.set(vector(angularVelocity), spin + 2 + i * 3);
-        const h = vector(half), q = quaternionTuple(orientation, 4);
-        check(h.every(x => x > 0) && q.every(Number.isFinite) && Math.hypot(...q) >= 2 ** -1022);
-        data.set([...vector(center), ...h, ...q, ...vector(velocity)], base + i * 13);
-    }
-    const wasm = await instantiate(source);
-    const xyz = (a, i) => Array.from(a.subarray(i, i + 3));
-    const state = () => ({
-        spheres: Array.from({ length: count }, (_, i) => {
-            const k = 7 + i * 11;
-            return { position: xyz(data, k), velocity: xyz(data, k + 3), angularVelocity: xyz(data, k + 6) };
-        }),
-        boxes: Array.from({ length: wallCount }, (_, i) => {
-            const k = base + i * 13;
-            const box = { center: xyz(data, k), orientation: Array.from(data.subarray(k + 6, k + 10)) };
-            if (dynamic) {
-                box.velocity = xyz(data, k + 10);
-                box.angularVelocity = xyz(data, spin + 2 + 3 * i);
-            }
-            return box;
-        }),
-    });
-    return {
-        state,
-        step(dt) {
-            check(Number.isFinite(dt) && dt > 0);
-            writeVectors(wasm, wasm.mesh_values, data);
-            const advance = assembly ? wasm.multicore_assembly_step
-                : dynamic ? wasm.multicore_dynamic_step : wasm.multicore_rotating_step;
-            const out = geometryResult(wasm, advance(count, dt, normalIterations, iterations, spinIterations, partitions));
-            const header = assembly ? 5 : 4;
-            const start = header + count * 9;
-            const stride = dynamic ? 13 : 7;
-            const contacts = [], boxContacts = [];
-            const firstBox = start + stride * wallCount;
-            const firstContact = firstBox + (assembly ? 19 * out[4] : 0);
-            for (let k = firstBox; k < firstContact; k += 19) {
-                boxContacts.push({
-                    boxes: [out[k], out[k + 1]], gap: out[k + 2], normalImpulse: out[k + 3],
-                    points: [xyz(out, k + 4), xyz(out, k + 7)], normal: xyz(out, k + 10),
-                    impulse: xyz(out, k + 13), angularImpulse: xyz(out, k + 16),
-                });
-            }
-            for (let k = firstContact; k < out.length; k += 13) {
-                const other = out[k + 1];
-                contacts.push({
-                    sphere: out[k], partner: other < 0 ? { box: -1 - other } : { sphere: other },
-                    normal: xyz(out, k + 2), gap: out[k + 5], normalImpulse: out[k + 6], impulse: xyz(out, k + 7),
-                    angularImpulse: xyz(out, k + 10),
-                });
-            }
-            for (let i = 0; i < count; ++i)
-                data.set(out.subarray(header + 9 * i, header + 9 * (i + 1)), 7 + 11 * i);
-            for (let i = 0; i < wallCount; ++i) {
-                const k = start + i * stride;
-                data.set(out.subarray(k, k + 3), base + 13 * i);
-                data.set(out.subarray(k + 3, k + 7), base + 13 * i + 6);
-                if (dynamic) {
-                    data.set(out.subarray(k + 7, k + 10), base + 10 + i * 13);
-                    data.set(out.subarray(k + 10, k + 13), spin + 2 + i * 3);
-                }
-            }
-            const result = { ...state(), contacts, iterations: [out[0], out[1]], residual: out[2], spinningIterations: out[3] };
-            if (assembly) result.boxContacts = boxContacts;
-            return result;
-        },
-    };
 }
 
 // Corotating straight Euler beam. Supply diameter or both widthY and widthZ.

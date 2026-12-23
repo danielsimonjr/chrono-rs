@@ -120,6 +120,20 @@ impl RigidBody {
         })
     }
 
+    /// `SetPos` and `SetRot`: the center of mass in m and a unit orientation.
+    /// As `ChBody::SetRot`, the stored quaternion derivative is kept, so a
+    /// prescribed angular velocity is set after the pose. Returns false and
+    /// keeps the pose for a non-finite position or a rotation that is not a
+    /// unit quaternion.
+    pub fn set_pose(&mut self, position: Vec3, rotation: Quat) -> bool {
+        let ok = position.is_finite() && unit(rotation);
+        if ok {
+            self.position = position;
+            self.rotation = rotation;
+        }
+        ok
+    }
+
     /// `SetPosDt` in m/s. Returns false and keeps the velocity if it is not
     /// finite.
     pub fn set_velocity(&mut self, v: Vec3) -> bool {

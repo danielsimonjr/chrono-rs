@@ -2,7 +2,7 @@
 //! `ChSystemMulticoreSMC` ([`SystemSmc`]) per instance. Inputs and outputs
 //! pass through DATA.
 use super::geometry::DATA;
-use crate::collision::system::{ModelShape, ShapeInstance};
+use crate::collision::system::{ModelShape, Narrowphase, ShapeInstance};
 use crate::math::{Quat, Vec3};
 use crate::multicore_contact::constraints::{BilateralRow, MAX_BILATERALS};
 use crate::multicore_contact::settings::SolverType;
@@ -65,16 +65,17 @@ pub extern "C" fn multicore_nsc_create(compiled_quirks: bool) {
 /// bilateral stabilization, then `cache_step_length`,
 /// `use_power_iteration` (0 or 1 each), `max_power_iteration` (0 to
 /// 10000), `power_iter_tolerance` (finite), `update_rhs` and `compute_N`
-/// (0 or 1 each). False, with nothing changed, without a system or for an
-/// invalid value.
+/// (0 or 1 each), then the narrowphase (0 MPR, 1 PRIMS, 2 hybrid). False,
+/// with nothing changed, without a system or for an invalid value.
 #[no_mangle]
 pub extern "C" fn multicore_nsc_configure() -> bool {
     let Some(()) = DATA.with_borrow(|data| {
-        let &[gx, gy, gz, envelope, bx, by, bz, layout, normal, sliding, spinning, alpha, recovery, tolerance, full, kind, bilateral, cache, power, power_count, power_tolerance, update, stored] =
+        let &[gx, gy, gz, envelope, bx, by, bz, layout, normal, sliding, spinning, alpha, recovery, tolerance, full, kind, bilateral, cache, power, power_count, power_tolerance, update, stored, narrow] =
             &data[..]
         else {
             return None;
         };
+        let narrow = [Narrowphase::Mpr, Narrowphase::Prims, Narrowphase::Hybrid][code(narrow, 3)?];
         let bin = |v: f64| code(v, 1 << 16).map(|n| n as u32);
         let bins = [bin(bx)?, bin(by)?, bin(bz)?];
         let mode = [Mode::Normal, Mode::Sliding, Mode::Spinning][code(layout, 3)?];
@@ -97,6 +98,7 @@ pub extern "C" fn multicore_nsc_configure() -> bool {
             let mut collision = sys.collision_mut().clone();
             collision.set_envelope(envelope)?;
             collision.set_grid_resolution(bins)?;
+            collision.set_narrowphase(narrow);
             let g = Vec3::new(gx, gy, gz);
             if !g.is_finite() {
                 return None;
@@ -584,6 +586,49 @@ pub extern "C" fn multicore_smc_system_set_rotation_dt(
         slot.as_mut()
             .and_then(|sys| sys.body_mut(index))
             .is_some_and(|b| b.set_rotation_dt(Quat::new(w, x, y, z)))
+    })
+}
+
+// A prescribed body state from DATA: position (3), rotation wxyz (4),
+// velocity (3) and angular velocity in the world frame (3), applied in the
+// order SetPos, SetRot, SetPosDt, SetAngVelParent to a copy of the body.
+fn prescribed(body: &RigidBody) -> Option<RigidBody> {
+    DATA.with_borrow(|d| {
+        let &[px, py, pz, qw, qx, qy, qz, vx, vy, vz, wx, wy, wz] = &d[..] else {
+            return None;
+        };
+        let mut b = body.clone();
+        let ok = b.set_pose(Vec3::new(px, py, pz), Quat::new(qw, qx, qy, qz))
+            && b.set_velocity(Vec3::new(vx, vy, vz))
+            && b.set_angular_velocity_parent(Vec3::new(wx, wy, wz));
+        ok.then_some(b)
+    })
+}
+
+/// A prescribed pose and velocity of body `index` of the NSC system for the
+/// next step: DATA holds the position (3), rotation wxyz (4), velocity (3)
+/// and angular velocity in the world frame (3), set as `SetPos`, `SetRot`,
+/// `SetPosDt` and then `SetAngVelParent`. False, with the body unchanged,
+/// without the body, for a non-finite value or a rotation that is not a unit
+/// quaternion.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_set_body(index: usize) -> bool {
+    SYSTEM.with_borrow_mut(|slot| {
+        let Some(body) = slot.as_mut().and_then(|sys| sys.body_mut(index)) else {
+            return false;
+        };
+        prescribed(body).map(|b| *body = b).is_some()
+    })
+}
+
+/// [`multicore_nsc_set_body`] for the smooth-contact system.
+#[no_mangle]
+pub extern "C" fn multicore_smc_system_set_body(index: usize) -> bool {
+    SMC.with_borrow_mut(|slot| {
+        let Some(body) = slot.as_mut().and_then(|sys| sys.body_mut(index)) else {
+            return false;
+        };
+        prescribed(body).map(|b| *body = b).is_some()
     })
 }
 

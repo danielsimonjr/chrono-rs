@@ -2355,37 +2355,6 @@ force, torque, displacement and small rotation. The element coordinate
 `distributedLoad(element, perUnitLength)` for the equivalent pair
 of endpoint loads. The uniform rule samples the midpoint.
 
-### Frictional bins
-
-`createMulticoreSliding(module, {spheres, boxes, friction, partitions})`
-uses a normal pass followed by sliding APGD. Supply a position, mass
-and radius per sphere, with optional velocity and angular velocity.
-Boxes take `center` and `half` triples plus optional scalar-first
-orientation and constant velocity. `step(dt)` returns the updated state,
-contacts, iteration counts and residual. Rust assembles contacts in
-up to eight workers. Wasm processes the same partitions serially.
-The [native comparison](tests/multicore_bin.rs) replays the same 271
-rows with `SystemNsc` from shapes to motion, with a largest error of
-4.4 × 10⁻¹⁶. The [Wasm comparison](tests/multicore_bin.mjs) still replays this older
-step. The solver uses one friction
-coefficient. Optional `angularVelocity` rotates each box about its
-translating center. Add `resistance: {rolling, spinning, iterations}`
-for a third APGD pass. `angularImpulse` is the direct contact couple
-on a sphere and excludes the moment of the force. Omit `resistance`
-to disable these couples. In Chrono's spinning mode a zero spinning
-coefficient leaves the twist impulse unclamped.
-
-Supply `dynamicBox` instead of `boxes` to couple a single free box to
-the spheres. Add positive `mass` and a diagonal `inertia` triple to the
-shape. Optional `inertiaXY` supplies signed local XY, XZ and YZ entries.
-The complete inertia must be positive definite. See the [144-step
-comparison](tests/multicore_inertia.rs) for angular impulse balance.
-
-For several free boxes use `dynamicBoxes` with one to 64 entries
-and an optional sphere batch. Supply only one box representation.
-In `boxContacts`, witness coordinates use incoming poses. Impulses
-act on the second listed box. The angular impulse excludes force arms.
-
 ### Multicore primitive narrowphase
 
 `collidePrimitives(module, pairs, {compiledQuirks})` runs the PRIMS
@@ -2601,7 +2570,16 @@ of three boxes and two spheres that settles and 50 of a sphere with rolling
 and spinning friction, a spinning box with a full inertia tensor and a second
 sphere on a slope; contacts, iterations, residual and every position,
 quaternion and velocity agree bit for bit, natively and through
-`createMulticoreSystem` in Wasm. ChSettings.h documents `solver_type` as the
+`createMulticoreSystem` in Wasm. `RigidBody::set_pose` (`setBody` in Wasm,
+which also sets the velocity and the world angular velocity after the pose)
+prescribes a body for the next step, and the `narrowphase` option selects
+MPR, PRIMS or the hybrid dispatch. Four more compiled scenes replay the same
+way natively and in Wasm within 1.1e-14: the bins of demo_MCORE_ballsNSC
+([multicore_bin](tests/multicore_bin.rs)), rotating walls with contact
+couples ([multicore_resistance](tests/multicore_resistance.rs)), a free box
+with a full inertia tensor ([multicore_inertia](tests/multicore_inertia.rs))
+and changing box manifolds ([multicore_assembly](tests/multicore_assembly.rs)).
+ChSettings.h documents `solver_type` as the
 solver of the step, but the compiled step runs the solver of the last
 `ChangeSolverType` (APGD by default); the port follows the field unless the
 system is built with `compiled_quirks`, and accepts CG and MINRES, for which
