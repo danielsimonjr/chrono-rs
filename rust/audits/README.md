@@ -328,7 +328,7 @@ item or a test that never names the item.
 | [ChContactForcePhysicalSMC.h](ChContactForcePhysicalSMC.h.tsv) | 5 | 0 | 0 | 0 | 0 |
 | [ChContactMaterial.h](ChContactMaterial.h.tsv) | 55 | 10 | 13 | 12 | 9 |
 | [ChContactMaterialNSC.h](ChContactMaterialNSC.h.tsv) | 42 | 5 | 9 | 7 | 0 |
-| [ChContactMaterialSMC.h](ChContactMaterialSMC.h.tsv) | 51 | 3 | 7 | 5 | 2 |
+| [ChContactMaterialSMC.h](ChContactMaterialSMC.h.tsv) | 51 | 3 | 7 | 5 | 0 |
 | [ChContactNSC.h](ChContactNSC.h.tsv) | 31 | 13 | 22 | 13 | 0 |
 | [ChContactNSCrolling.h](ChContactNSCrolling.h.tsv) | 29 | 13 | 21 | 13 | 6 |
 | [ChContactSMC.h](ChContactSMC.h.tsv) | 22 | 10 | 13 | 11 | 5 |
@@ -1170,7 +1170,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 24107 | 9031 | 10736 | 9920 | 1055 |
+| **All reviewed declarations** | 24107 | 9031 | 10736 | 9920 | 1053 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

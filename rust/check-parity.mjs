@@ -1555,6 +1555,7 @@ const pendingAudits = new Set([
     "src/chrono/fea/ChMesh.h",
     "src/chrono/fea/ChNodeFEAxyz.h",
     "src/chrono/fea/ChNodeFEAxyzrot.h",
+    "src/chrono/physics/ChContactMaterialSMC.h",
     "src/chrono/physics/ChContactNSC.h",
     "src/chrono/physics/ChLinkMate.h",
     "src/chrono/physics/ChSystemSMC.h",
