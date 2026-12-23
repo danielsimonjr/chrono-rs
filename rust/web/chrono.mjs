@@ -13523,6 +13523,25 @@ export async function createPolarDecomposition(source) {
     };
 }
 
+// The numbers of a stress material for the field exports (see
+// createFieldStressMaterial).
+function encodeStressMaterial(m, depth = 0) {
+    check(m && typeof m === "object" && depth <= 8);
+    switch (m.kind) {
+    case "stvenant": case "neohookean":
+        return [m.kind === "stvenant" ? 1 : 2, m.young, m.poisson, m.density ?? 1000];
+    case "ogden":
+        check(Array.isArray(m.terms) && m.terms.length <= 64 && m.terms.every(t => t?.length === 2));
+        return [3, m.kappa, m.terms.length, ...m.terms.flat()];
+    case "viscolinear": case "visconewton":
+        return [m.kind === "viscolinear" ? 4 : 5, m.volumetric, m.deviatoric];
+    case "parallel":
+        return [6, ...encodeStressMaterial(m.a, depth + 1), ...encodeStressMaterial(m.b, depth + 1)];
+    default:
+        check(false, "material kind");
+    }
+}
+
 // The model values of field_deformation_model and field_deformation_newton,
 // with the material already encoded.
 function modelValues(material, nodes, elements, { fixed, loads, gravity, density, compiledQuirks }) {
@@ -13556,22 +13575,7 @@ export async function createFieldStressMaterial(source) {
     const wasm = await instantiate(source);
     const rows = (m, name) => (check(Array.isArray(m) && m.length === 3 && m.every(r => r?.length === 3), name),
         m.flatMap(r => Array.from(r)));
-    const encode = (m, depth = 0) => {
-        check(m && typeof m === "object" && depth <= 8);
-        switch (m.kind) {
-        case "stvenant": case "neohookean":
-            return [m.kind === "stvenant" ? 1 : 2, m.young, m.poisson, m.density ?? 1000];
-        case "ogden":
-            check(Array.isArray(m.terms) && m.terms.length <= 64 && m.terms.every(t => t?.length === 2));
-            return [3, m.kappa, m.terms.length, ...m.terms.flat()];
-        case "viscolinear": case "visconewton":
-            return [m.kind === "viscolinear" ? 4 : 5, m.volumetric, m.deviatoric];
-        case "parallel":
-            return [6, ...encode(m.a, depth + 1), ...encode(m.b, depth + 1)];
-        default:
-            check(false, "material kind");
-        }
-    };
+    const encode = encodeStressMaterial;
     const matrix = (d, at) => Array.from({length: 6}, (_, i) => Array.from(d.slice(at + 6 * i, at + 6 * i + 6)));
     return {
         evaluate(material, F, l, { compiledQuirks = false } = {}) {
@@ -13660,6 +13664,26 @@ export async function createFieldStressMaterial(source) {
     };
 }
 
+// The mesh values of field_thermal_model (6 per node) and field_thermo_model
+// (10 per node), and the node count.
+function thermalMesh(nodes, elements, temperatures, fixed, heat, orders, width, fixedPositions = [], loads = []) {
+    check(Array.isArray(nodes) && nodes.length <= 2000 && nodes.every(p => p?.length === 3));
+    check(Array.isArray(elements) && elements.length <= 2000 && elements.every(e => e?.length === 4 || e?.length === 8));
+    check(Array.isArray(temperatures) && temperatures.length === nodes.length);
+    const n = nodes.length, index = i => check(Number.isInteger(i) && i >= 0 && i < n);
+    const flags = new Array(n).fill(0), q = new Array(n).fill(0), clamp = new Array(n).fill(0), force = nodes.map(() => [0, 0, 0]);
+    const order = new Array(elements.length).fill(0);
+    check([fixed, heat, orders, fixedPositions, loads].every(Array.isArray));
+    fixed.forEach(i => { index(i); flags[i] = 1; });
+    heat.forEach(([i, w]) => { index(i); q[i] = w; });
+    fixedPositions.forEach(i => { index(i); clamp[i] = 1; });
+    loads.forEach(([i, f]) => { index(i); check(f?.length === 3); force[i] = Array.from(f); });
+    orders.forEach(([e, o]) => { check(Number.isInteger(e) && e >= 0 && e < elements.length && Number.isInteger(o) && o > 0); order[e] = o; });
+    const values = [n, ...nodes.flatMap((p, i) => [...p, temperatures[i], flags[i], q[i],
+        ...(width === 10 ? [clamp[i], ...force[i]] : [])]), elements.length, ...elements.flatMap((e, i) => [e.length, ...e, order[i]])];
+    return [values, n];
+}
+
 // Thermal materials, scalar continua and heat loads of the multiphysics FEA
 // framework. material({density, conductivity, specificHeat}) takes numbers
 // or [[T, value], ...] curves (ChMaterial3DThermalLinear / Nonlinear) and
@@ -13692,6 +13716,54 @@ export async function createFieldHeat(source) {
                     return { flux: Array.from(d.slice(0, 3)), tangent: rows(d.slice(3, 12)), dtMultiplier: d[12] };
                 },
             };
+        },
+        // ChFEModelThermal over nodes [[x, y, z], ...] and elements of 4 or 8
+        // node indices: `steps` ChTimestepperEulerImplicit steps of dt.
+        // temperatures: one per node (K); fixed: node indices; heat: [[node, W]];
+        // orders: [[element, quadrature order]]. Returns every state with time,
+        // iterations, converged, temperatures and heat residual per node.
+        model(material, nodes, elements, { temperatures, fixed = [], heat = [], orders = [], steps = 0, dt = 0,
+            maxIterations = 6, tolerance = 1e-10, acceptTerminated = true } = {}) {
+            const [mesh, n] = thermalMesh(nodes, elements, temperatures, fixed, heat, orders, 6);
+            const { density = 1000, conductivity = 1, specificHeat = 1000 } = material ?? {};
+            const values = [...mesh, density, ...property(conductivity), ...property(specificHeat)];
+            check(values.length <= 1 << 20 && values.every(v => typeof v === "number"));
+            check(Number.isInteger(steps) && steps >= 0 && (steps + 1) * (3 + 2 * n) <= 1 << 20, "too many states");
+            check(typeof acceptTerminated === "boolean");
+            writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+            const d = geometryResult(wasm, wasm.field_thermal_model(steps, dt, maxIterations, tolerance, acceptTerminated));
+            const width = 3 + 2 * n;
+            return Array.from({ length: d.length / width }, (_, k) => ({ time: d[k * width], iterations: d[k * width + 1],
+                converged: d[k * width + 2] === 1, temperatures: Array.from(d.slice(k * width + 3, k * width + 3 + n)),
+                heat: Array.from(d.slice(k * width + 3 + n, k * width + 3 + 2 * n)) }));
+        },
+        // ChFEModelThermoDeformation: the options of model() plus fixedPositions,
+        // loads [[node, [fx, fy, fz]]], gravity {acceleration, points}, density (0
+        // keeps those of the parts), expansion (1/K), rest (K) and the stress
+        // material of createFieldStressMaterial. Each state adds positions,
+        // velocities and residual per node.
+        thermoModel(material, stress, nodes, elements, { temperatures, fixed = [], heat = [], orders = [],
+            fixedPositions = [], loads = [], gravity = null, density = 0, expansion = 0, rest = 0, steps = 0, dt = 0,
+            maxIterations = 6, tolerance = 1e-10, acceptTerminated = true, compiledQuirks = false } = {}) {
+            const [mesh, n] = thermalMesh(nodes, elements, temperatures, fixed, heat, orders, 10, fixedPositions, loads);
+            const { density: rho = 1000, conductivity = 1, specificHeat = 1000 } = material ?? {};
+            const g = gravity === null ? [0, 0, 0, 0] : [gravity.points ?? 1, ...gravity.acceleration];
+            check(g.length === 4);
+            const values = [...mesh, ...g, density, expansion, rest, rho, ...property(conductivity), ...property(specificHeat),
+                ...encodeStressMaterial(stress)];
+            check(values.length <= 1 << 20 && values.every(v => typeof v === "number"));
+            check(Number.isInteger(steps) && steps >= 0 && (steps + 1) * (3 + 11 * n) <= 1 << 20, "too many states");
+            check(typeof acceptTerminated === "boolean" && typeof compiledQuirks === "boolean");
+            writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+            const d = geometryResult(wasm, wasm.field_thermo_model(steps, dt, maxIterations, tolerance, acceptTerminated, compiledQuirks));
+            const width = 3 + 11 * n;
+            const points = at => Array.from({ length: n }, (_, i) => Array.from(d.slice(at + 3 * i, at + 3 * i + 3)));
+            return Array.from({ length: d.length / width }, (_, k) => {
+                const at = k * width;
+                return { time: d[at], iterations: d[at + 1], converged: d[at + 2] === 1,
+                    temperatures: Array.from(d.slice(at + 3, at + 3 + n)), heat: Array.from(d.slice(at + 3 + n, at + 3 + 2 * n)),
+                    positions: points(at + 3 + 2 * n), velocities: points(at + 3 + 5 * n), residual: points(at + 3 + 8 * n) };
+            });
         },
         continuum(kind, { density = 1000, conductivity = 1, specificHeat = 1000, relativePermittivity = 1 } = {}) {
             const args = { poisson: [1, density, 0, 0], thermal: [2, conductivity, specificHeat, density],

@@ -194,7 +194,7 @@ test evidence can still have an implementation.
 | [ChFEModel.h](ChFEModel.h.tsv) | 98 | 80 | 80 | 80 |
 | [ChFEModelDeformation.h](ChFEModelDeformation.h.tsv) | 18 | 10 | 10 | 10 |
 | [ChFEModelThermal.h](ChFEModelThermal.h.tsv) | 9 | 4 | 4 | 4 |
-| [ChFEModelThermoDeformation.h](ChFEModelThermoDeformation.h.tsv) | 28 | 22 | 22 | 22 |
+| [ChFEModelThermoDeformation.h](ChFEModelThermoDeformation.h.tsv) | 28 | 20 | 20 | 20 |
 | [ChField.h](ChField.h.tsv) | 59 | 54 | 54 | 54 |
 | [ChFieldData.h](ChFieldData.h.tsv) | 100 | 83 | 83 | 83 |
 | [ChFieldElement.h](ChFieldElement.h.tsv) | 40 | 18 | 19 | 18 |
@@ -1166,7 +1166,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 23742 | 8782 | 10451 | 9655 |
+| **All reviewed declarations** | 23742 | 8780 | 10449 | 9653 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

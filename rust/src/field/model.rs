@@ -18,7 +18,9 @@
 //! [crate::fea::Mesh] holds bars and corotational tetrahedra of ChMesh with
 //! their own node type and explicit steps; the field elements live here.
 
-use super::deformation::{internal_loads, krm, FieldElement};
+use super::deformation::{
+    internal_loads, internal_loads_expanded, krm, krm_expanded, Expansion, FieldElement,
+};
 use super::stress::{self, StressMaterial};
 use crate::constrained_hht::ImplicitSettings;
 use crate::linear::CsrMatrix;
@@ -75,10 +77,19 @@ impl From<stress::Error> for Error {
 }
 
 #[derive(Clone, Debug)]
-struct Element {
-    shape: FieldElement,
-    nodes: Vec<usize>,
-    order: Option<usize>,
+pub(super) struct Element {
+    pub(super) shape: FieldElement,
+    pub(super) nodes: Vec<usize>,
+    pub(super) order: Option<usize>,
+}
+
+// The thermal stretch of ChFEModelThermoDeformation: coefficient, rest
+// temperature and nodal temperatures.
+#[derive(Clone, Debug)]
+pub(super) struct Stretch {
+    pub(super) coefficient: f64,
+    pub(super) rest: f64,
+    pub(super) temperatures: Vec<f64>,
 }
 
 /// ChFEModelDeformation with its ChFieldDisplacement3D.
@@ -93,6 +104,9 @@ pub struct DeformationModel {
     elements: Vec<Element>,
     gravity: Option<(Vec3, usize)>,
     time: f64,
+    // Set by the thermo-deformation model only.
+    pub(super) stretch: Option<Stretch>,
+    pub(super) gravity_density: Option<f64>,
 }
 
 impl DeformationModel {
@@ -110,6 +124,8 @@ impl DeformationModel {
             elements: Vec::new(),
             gravity: None,
             time: 0.,
+            stretch: None,
+            gravity_density: None,
         })
     }
 
@@ -273,7 +289,7 @@ impl DeformationModel {
                     .collect()
             }
         };
-        let f = g * self.material.density();
+        let f = g * self.gravity_density.unwrap_or(self.material.density());
         for (weight, eta) in rule {
             let n = element.shape.shape(eta);
             let (_, det) = element.shape.jacobian(eta);
@@ -282,6 +298,57 @@ impl DeformationModel {
             }
         }
         Ok(q)
+    }
+
+    fn element_temperatures(&self, element: &Element) -> Option<Vec<f64>> {
+        self.stretch
+            .as_ref()
+            .map(|s| element.nodes.iter().map(|&n| s.temperatures[n]).collect())
+    }
+
+    fn element_loads(&self, e: &Element) -> Result<Vec<f64>, Error> {
+        let (x, v) = self.gather(e);
+        let t = self.element_temperatures(e);
+        let expansion = self
+            .stretch
+            .as_ref()
+            .zip(t.as_deref())
+            .map(|(s, t)| Expansion {
+                temperatures: t,
+                coefficient: s.coefficient,
+                rest: s.rest,
+            });
+        Ok(internal_loads_expanded(
+            &e.shape,
+            &self.material,
+            &x,
+            &v,
+            expansion,
+            e.order,
+        )?)
+    }
+
+    fn element_krm(&self, e: &Element, factors: [f64; 3]) -> Result<Vec<f64>, Error> {
+        let (x, v) = self.gather(e);
+        let t = self.element_temperatures(e);
+        let expansion = self
+            .stretch
+            .as_ref()
+            .zip(t.as_deref())
+            .map(|(s, t)| Expansion {
+                temperatures: t,
+                coefficient: s.coefficient,
+                rest: s.rest,
+            });
+        Ok(krm_expanded(
+            &e.shape,
+            &self.material,
+            &x,
+            &v,
+            expansion,
+            factors,
+            e.order,
+        )?)
     }
 
     fn gather(&self, element: &Element) -> (Vec<Vec3>, Vec<Vec3>) {
@@ -301,8 +368,7 @@ impl DeformationModel {
             .map(|(&l, &fixed)| if fixed { Vec3::ZERO } else { l })
             .collect();
         for e in &self.elements {
-            let (x, v) = self.gather(e);
-            let fi = internal_loads(&e.shape, &self.material, &x, &v, e.order)?;
+            let fi = self.element_loads(e)?;
             let q = self.gravity_loads(e)?;
             for (i, &n) in e.nodes.iter().enumerate() {
                 if !self.fixed[n] {
@@ -345,8 +411,7 @@ impl DeformationModel {
             .sum();
         let mut triplets = Vec::with_capacity(capacity);
         for e in &self.elements {
-            let (x, v) = self.gather(e);
-            let h = krm(&e.shape, &self.material, &x, &v, k, r, m, e.order)?;
+            let h = self.element_krm(e, [k, r, m])?;
             let width = 3 * e.nodes.len();
             for (a, &na) in e.nodes.iter().enumerate() {
                 let Some(oa) = offsets[na] else { continue };
@@ -558,58 +623,7 @@ impl DeformationModel {
         dt: f64,
         settings: ImplicitSettings,
     ) -> Result<NewtonReport, Error> {
-        if !(dt.is_finite() && dt > 0.)
-            || !settings.valid()
-            || settings.max_iterations > MAX_NEWTON_ITERATIONS
-            || !(self.time + dt).is_finite()
-        {
-            return Err(Error::InvalidInput);
-        }
-        let (offsets, size) = self.offsets();
-        if size == 0 {
-            return Err(Error::SolveFailed);
-        }
-        let x0 = self.free_positions(&offsets, size);
-        let v0 = Self::free_vector(&offsets, size, |n| self.velocities[n]);
-        let mut v = v0.clone();
-        let mut x: Vec<f64> = x0.iter().zip(&v0).map(|(a, b)| a + b * dt).collect();
-        let mut next = self.clone();
-        let mut report = NewtonReport {
-            iterations: 0,
-            converged: false,
-        };
-        for _ in 0..settings.max_iterations {
-            next.scatter(&offsets, &x, Some(&v));
-            let f = next.residual()?;
-            let dv: Vec<f64> = v0.iter().zip(&v).map(|(a, b)| a - b).collect();
-            let mut rhs = next.mass_times(&offsets, size, &dv)?;
-            for (n, offset) in offsets.iter().enumerate() {
-                if let Some(o) = *offset {
-                    let fd = f[n] * dt;
-                    for (r, q) in rhs[o..o + 3].iter_mut().zip([fd.x, fd.y, fd.z]) {
-                        *r += q;
-                    }
-                }
-            }
-            if rhs.iter().fold(0f64, |a, r| a.max(r.abs())) < settings.state_tolerance {
-                report.converged = true;
-                break;
-            }
-            let h = next.assemble(&offsets, size, dt * dt, dt, 1.)?;
-            let ds = Self::solve(&h, &rhs)?;
-            report.iterations += 1;
-            for (vi, d) in v.iter_mut().zip(&ds) {
-                *vi += d;
-            }
-            x = x0.iter().zip(&v).map(|(a, b)| a + b * dt).collect();
-        }
-        if !report.converged && !settings.accept_terminated {
-            return Err(Error::NotConverged);
-        }
-        next.scatter(&offsets, &x, Some(&v));
-        next.time += dt;
-        *self = next;
-        Ok(report)
+        euler_implicit(self, dt, settings)
     }
 
     /// One step of ChTimestepperEulerImplicitLinearized:
@@ -641,6 +655,108 @@ impl DeformationModel {
         }
         self.time += dt;
         Ok(())
+    }
+}
+
+/// A model that ChTimestepperEulerImplicit advances, seen through its free
+/// coordinates (fixed nodes take no part).
+pub(crate) trait Implicit: Clone {
+    /// Free coordinates at position and velocity level.
+    fn gather(&self) -> (Vec<f64>, Vec<f64>);
+    fn scatter(&mut self, x: &[f64], v: &[f64]);
+    /// dt F + M w at the current state (LoadResidual_F and LoadResidual_Mv).
+    fn newton_residual(&self, dt: f64, w: &[f64]) -> Result<Vec<f64>, Error>;
+    /// (M + dt R + dt² K)⁻¹ rhs with the tangents at the current state.
+    fn newton_solve(&self, dt: f64, rhs: &[f64]) -> Result<Vec<f64>, Error>;
+    fn time(&self) -> f64;
+    fn set_time(&mut self, time: f64);
+}
+
+/// ChTimestepperEulerImplicit::OnAdvance on any [Implicit] model; see
+/// [DeformationModel::step_euler_implicit].
+pub(crate) fn euler_implicit<T: Implicit>(
+    model: &mut T,
+    dt: f64,
+    settings: ImplicitSettings,
+) -> Result<NewtonReport, Error> {
+    if !(dt.is_finite() && dt > 0.)
+        || !settings.valid()
+        || settings.max_iterations > MAX_NEWTON_ITERATIONS
+        || !(model.time() + dt).is_finite()
+    {
+        return Err(Error::InvalidInput);
+    }
+    let (x0, v0) = model.gather();
+    if v0.is_empty() {
+        return Err(Error::SolveFailed);
+    }
+    let mut v = v0.clone();
+    let mut x: Vec<f64> = x0.iter().zip(&v0).map(|(a, b)| a + b * dt).collect();
+    let mut next = model.clone();
+    let mut report = NewtonReport {
+        iterations: 0,
+        converged: false,
+    };
+    for _ in 0..settings.max_iterations {
+        next.scatter(&x, &v);
+        let dv: Vec<f64> = v0.iter().zip(&v).map(|(a, b)| a - b).collect();
+        let rhs = next.newton_residual(dt, &dv)?;
+        if rhs.iter().fold(0f64, |a, r| a.max(r.abs())) < settings.state_tolerance {
+            report.converged = true;
+            break;
+        }
+        let ds = next.newton_solve(dt, &rhs)?;
+        report.iterations += 1;
+        for (vi, d) in v.iter_mut().zip(&ds) {
+            *vi += d;
+        }
+        x = x0.iter().zip(&v).map(|(a, b)| a + b * dt).collect();
+    }
+    if !report.converged && !settings.accept_terminated {
+        return Err(Error::NotConverged);
+    }
+    next.scatter(&x, &v);
+    next.set_time(model.time() + dt);
+    *model = next;
+    Ok(report)
+}
+
+impl Implicit for DeformationModel {
+    fn gather(&self) -> (Vec<f64>, Vec<f64>) {
+        let (offsets, size) = self.offsets();
+        (
+            self.free_positions(&offsets, size),
+            Self::free_vector(&offsets, size, |n| self.velocities[n]),
+        )
+    }
+    fn scatter(&mut self, x: &[f64], v: &[f64]) {
+        let (offsets, _) = self.offsets();
+        DeformationModel::scatter(self, &offsets, x, Some(v));
+    }
+    fn newton_residual(&self, dt: f64, w: &[f64]) -> Result<Vec<f64>, Error> {
+        let (offsets, size) = self.offsets();
+        let f = self.residual()?;
+        let mut rhs = self.mass_times(&offsets, size, w)?;
+        for (n, offset) in offsets.iter().enumerate() {
+            if let Some(o) = *offset {
+                let fd = f[n] * dt;
+                for (r, q) in rhs[o..o + 3].iter_mut().zip([fd.x, fd.y, fd.z]) {
+                    *r += q;
+                }
+            }
+        }
+        Ok(rhs)
+    }
+    fn newton_solve(&self, dt: f64, rhs: &[f64]) -> Result<Vec<f64>, Error> {
+        let (offsets, size) = self.offsets();
+        let h = self.assemble(&offsets, size, dt * dt, dt, 1.)?;
+        Self::solve(&h, rhs)
+    }
+    fn time(&self) -> f64 {
+        self.time
+    }
+    fn set_time(&mut self, time: f64) {
+        self.time = time;
     }
 }
 

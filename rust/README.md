@@ -7114,6 +7114,26 @@ const states = model(material, nodes, elements, { fixed: [0, 1, 2, 3],
 // states[k].time, .positions, .velocities, .residual
 ```
 
+### Thermal and thermo-deformation models
+
+`field::thermal_model::ThermalModel` is ChFEModelThermal over the field
+elements: hexahedra and tetrahedra of any quadrature order, one
+`ThermalMaterial`, fixed temperatures and nodal heat in W.
+`ThermoDeformationModel` is ChFEModelThermoDeformation: a
+`DeformationModel` and a `ThermalModel` on the same nodes and elements,
+coupled by the thermal stretch F_m = F / (1 + α (T − T₀)) of
+`deformation::internal_loads_expanded` and `krm_expanded`; the element
+conduction terms are in `field::conduction`. Both advance by
+`step_euler_implicit`, the Newton loop of ChTimestepperEulerImplicit shared
+with `DeformationModel`, with the temperature as a velocity-level state.
+The class leaves out the cross blocks of the tangent, so each iteration
+solves the thermal and the mechanical block at the same iterate, and the
+stopping test takes the largest entry over both. The
+[field-thermo-model](PARITY.md) replay matches the iteration counts of 60
+compiled steps exactly, the states within 1e-11 and the compiled element
+matrices, whose cross blocks are exactly zero. `model` and `thermoModel`
+of `createFieldHeat` run them in chrono.mjs.
+
 ### Thermal materials and heat loads
 
 `field::heat` holds the conduction laws of the multiphysics framework:

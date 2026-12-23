@@ -26,12 +26,26 @@ pub enum FieldElement {
     Hexahedron8([Vec3; 8]),
 }
 
-struct Point {
-    n: Vec<f64>,
+pub(super) struct Point {
+    pub(super) n: Vec<f64>,
     dnde: Vec<[f64; 3]>,
-    dndx: Vec<[f64; 3]>,
+    pub(super) dndx: Vec<[f64; 3]>,
     jinv: Matrix3,
-    s: f64,
+    /// Quadrature weight times det J.
+    pub(super) s: f64,
+}
+
+/// The isotropic thermal stretch of ChFEModelThermoDeformation: at a point
+/// with temperature T = Σ Nᵢ Tᵢ, αₜ = 1 + α (T − T₀) and the mechanical
+/// deformation is F_m = F / αₜ.
+#[derive(Clone, Copy, Debug)]
+pub struct Expansion<'a> {
+    /// Nodal temperatures of the element in K.
+    pub temperatures: &'a [f64],
+    /// Linear expansion coefficient α in 1/K.
+    pub coefficient: f64,
+    /// Rest temperature T₀ in K.
+    pub rest: f64,
 }
 
 impl FieldElement {
@@ -145,7 +159,7 @@ impl FieldElement {
         }
     }
 
-    fn points(&self, order: usize) -> Result<Vec<Point>, Error> {
+    pub(super) fn points(&self, order: usize) -> Result<Vec<Point>, Error> {
         if self.nodes().iter().any(|p| !p.is_finite()) {
             return Err(Error::InvalidDeformation);
         }
@@ -229,6 +243,7 @@ struct State<'a> {
     material: &'a StressMaterial,
     positions: &'a [Vec3],
     velocities: &'a [Vec3],
+    expansion: Option<Expansion<'a>>,
 }
 
 impl State<'_> {
@@ -245,7 +260,30 @@ impl State<'_> {
         {
             return Err(Error::InvalidDeformation);
         }
+        if let Some(e) = self.expansion {
+            if e.temperatures.len() != n || !(e.coefficient.is_finite() && e.rest.is_finite()) {
+                return Err(Error::InvalidParameter);
+            }
+            if e.temperatures.iter().any(|t| !t.is_finite()) {
+                return Err(Error::InvalidDeformation);
+            }
+        }
         Ok(())
+    }
+
+    // F_m = F F_t⁻¹ with F_t⁻¹ = I / αₜ, as the diagonal product of the
+    // class: each entry times 1 / αₜ.
+    fn mechanical(&self, p: &Point, f: Matrix3) -> Result<Matrix3, Error> {
+        let Some(e) = self.expansion else {
+            return Ok(f);
+        };
+        let t: f64 = p.n.iter().zip(e.temperatures).map(|(n, t)| t * n).sum();
+        let stretch = 1. + e.coefficient * (t - e.rest);
+        let inv = 1.0 / stretch;
+        if !(inv.is_finite() && stretch > 0.) {
+            return Err(Error::InvalidDeformation);
+        }
+        Ok(f.map(|row| row.map(|x| x * inv)))
     }
 
     // F and, when the material needs it, l = V dNdeᵀ J_x⁻¹.
@@ -271,17 +309,32 @@ pub fn internal_loads(
     velocities: &[Vec3],
     order: Option<usize>,
 ) -> Result<Vec<f64>, Error> {
+    internal_loads_expanded(element, material, positions, velocities, None, order)
+}
+
+/// [internal_loads] with the thermal stretch of ChFEModelThermoDeformation
+/// (PointComputeInternalLoads, deformation part): S and B at F_m.
+pub fn internal_loads_expanded(
+    element: &FieldElement,
+    material: &StressMaterial,
+    positions: &[Vec3],
+    velocities: &[Vec3],
+    expansion: Option<Expansion>,
+    order: Option<usize>,
+) -> Result<Vec<f64>, Error> {
     let state = State {
         element,
         material,
         positions,
         velocities,
+        expansion,
     };
     state.check()?;
     let points = element.points(order.unwrap_or(element.default_order()))?;
     let mut fi = vec![0.; 3 * positions.len()];
     for p in &points {
         let (f, l) = state.kinematics(p)?;
+        let f = state.mechanical(p, f)?;
         let s = material.stress(&f, l.as_ref())?;
         for (value, row) in fi.iter_mut().zip(strain_matrix(&p.dndx, &f)) {
             *value += -(row.iter().zip(&s).map(|(b, s)| b * s).sum::<f64>()) * p.s;
@@ -304,11 +357,36 @@ pub fn krm(
     m: f64,
     order: Option<usize>,
 ) -> Result<Vec<f64>, Error> {
+    krm_expanded(
+        element,
+        material,
+        positions,
+        velocities,
+        None,
+        [k, r, m],
+        order,
+    )
+}
+
+/// [krm] with the thermal stretch of ChFEModelThermoDeformation
+/// (PointComputeKRMmatrices, deformation block): C, D and B at F_m;
+/// `factors` are k, r and m.
+pub fn krm_expanded(
+    element: &FieldElement,
+    material: &StressMaterial,
+    positions: &[Vec3],
+    velocities: &[Vec3],
+    expansion: Option<Expansion>,
+    factors: [f64; 3],
+    order: Option<usize>,
+) -> Result<Vec<f64>, Error> {
+    let [k, r, m] = factors;
     let state = State {
         element,
         material,
         positions,
         velocities,
+        expansion,
     };
     state.check()?;
     if !(k.is_finite() && r.is_finite() && m.is_finite()) {
@@ -321,6 +399,7 @@ pub fn krm(
         let (kp, rp, mp) = (k * p.s, r * p.s, m * p.s);
         if kp != 0. || rp != 0. {
             let (f, l) = state.kinematics(p)?;
+            let f = state.mechanical(p, f)?;
             let (c, d) = material.tangent(&f, l.as_ref())?;
             let b = strain_matrix(&p.dndx, &f);
             let product = |t: &[[f64; 6]; 6], factor: f64, h: &mut [f64]| {

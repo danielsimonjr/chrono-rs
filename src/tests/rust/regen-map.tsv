@@ -343,6 +343,7 @@ field-deformation.csv	field-deformation		cpp.csv
 field-heat.csv	field-heat		cpp.csv
 field-model.csv	field-model		cpp.csv
 field-newton.csv	field-newton		cpp.csv
+field-thermo-model.csv	field-thermo-model		cpp.csv
 field-materials.csv	field-materials		cpp.csv
 field-thermoelastic.csv	field-thermoelastic		field-thermoelastic.csv
 fluid-piston.csv	fluid-piston		fluid-piston.csv

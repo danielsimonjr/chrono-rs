@@ -1,10 +1,17 @@
 //! WebAssembly access to `crate::field::heat`: thermal materials, the older
 //! scalar continua and the heat loaders on tetrahedra.
+use super::field_stress::{
+    parse, MAX_MODEL_NODES, MAX_MODEL_OUTPUT, MAX_MODEL_VALUES, MAX_NEWTON_TOTAL,
+};
 use super::geometry::{DATA, INPUT};
+use crate::constrained_hht::ImplicitSettings;
+use crate::field::heat::ThermoelasticMaterial;
 use crate::field::heat::{
     tetra_face_load, tetra_face_normal, tetra_volume_source, Continuum, HeatLoad, ThermalMaterial,
     MAX_CURVE_POINTS,
 };
+use crate::field::model::MAX_NEWTON_ITERATIONS;
+use crate::field::thermal_model::{ThermalModel, ThermoDeformationModel};
 use crate::math::Vec3;
 
 fn publish(values: impl IntoIterator<Item = f64>) -> usize {
@@ -50,29 +57,35 @@ fn property(cursor: &mut &[f64]) -> Option<Property> {
     })
 }
 
+// Density, conductivity and specific heat, each property as `0, value` or
+// `n, (T, value) × n` with n ≤ 1024.
+fn thermal_material(cursor: &mut &[f64]) -> Option<ThermalMaterial> {
+    let (&density, rest) = cursor.split_first()?;
+    *cursor = rest;
+    let (k, c) = (property(cursor)?, property(cursor)?);
+    match (k, c) {
+        (Property::Constant(k), Property::Constant(c)) => {
+            ThermalMaterial::linear(k, c, density).ok()
+        }
+        (k, c) => {
+            let table = |p: Property| match p {
+                Property::Constant(v) => vec![(0., v)],
+                Property::Table(t) => t,
+            };
+            ThermalMaterial::nonlinear(&table(k), &table(c), density).ok()
+        }
+    }
+}
+
 /// Input: density, then conductivity and specific heat, each as `0, value`
 /// or `n, (T, value) × n` with n ≤ 1024. Output (13 values): q, the
 /// tangent row-major and ρ c(T). Zero means rejected.
 #[no_mangle]
 pub extern "C" fn field_thermal_evaluate(temperature: f64, gx: f64, gy: f64, gz: f64) -> usize {
     let Some(material) = values(1 + 2 * (1 + 2 * MAX_CURVE_POINTS)).and_then(|v| {
-        let (&density, mut cursor) = v.split_first()?;
-        let (k, c) = (property(&mut cursor)?, property(&mut cursor)?);
-        if !cursor.is_empty() {
-            return None;
-        }
-        match (k, c) {
-            (Property::Constant(k), Property::Constant(c)) => {
-                ThermalMaterial::linear(k, c, density).ok()
-            }
-            (k, c) => {
-                let table = |p: Property| match p {
-                    Property::Constant(v) => vec![(0., v)],
-                    Property::Table(t) => t,
-                };
-                ThermalMaterial::nonlinear(&table(k), &table(c), density).ok()
-            }
-        }
+        let mut cursor = v.as_slice();
+        let m = thermal_material(&mut cursor)?;
+        cursor.is_empty().then_some(m)
     }) else {
         return 0;
     };
@@ -167,5 +180,225 @@ pub extern "C" fn field_heat_volume_source(source: f64, order: usize) -> usize {
     match tetra_volume_source(&nodes, source, order) {
         Ok(q) => publish(q),
         Err(_) => 0,
+    }
+}
+
+fn count(v: f64, limit: usize) -> Option<usize> {
+    (v >= 0. && v.fract() == 0. && v <= limit as f64).then_some(v as usize)
+}
+
+// The node count n, n records of `width` values, the element count, per
+// element 4 or 8, its node indices and its quadrature order (0 keeps the
+// default).
+type Mesh<'a> = (&'a [f64], Vec<(Vec<usize>, usize)>, &'a [f64]);
+
+fn mesh(values: &[f64], width: usize) -> Option<(usize, Mesh<'_>)> {
+    let (&n, rest) = values.split_first()?;
+    let n = count(n, MAX_MODEL_NODES)?;
+    let (nodes, rest) = rest.split_at_checked(width * n)?;
+    let (&e, mut rest) = rest.split_first()?;
+    let e = count(e, MAX_MODEL_NODES)?;
+    let mut elements = Vec::with_capacity(e);
+    for _ in 0..e {
+        let (&kind, tail) = rest.split_first()?;
+        let size = match kind {
+            4. => 4,
+            8. => 8,
+            _ => return None,
+        };
+        let (ids, tail) = tail.split_at_checked(size)?;
+        let ids = ids
+            .iter()
+            .map(|&v| count(v, n.checked_sub(1)?))
+            .collect::<Option<Vec<_>>>()?;
+        let (&order, tail) = tail.split_first()?;
+        elements.push((ids, count(order, usize::MAX)?));
+        rest = tail;
+    }
+    Some((n, (nodes, elements, rest)))
+}
+
+fn settings(max_iterations: usize, tolerance: f64, accept_terminated: bool) -> ImplicitSettings {
+    ImplicitSettings {
+        max_iterations,
+        state_tolerance: tolerance,
+        accept_terminated,
+        ..ImplicitSettings::default()
+    }
+}
+
+// Steps and iterations within the limits of one call.
+fn budget(steps: usize, max_iterations: usize) -> bool {
+    max_iterations <= MAX_NEWTON_ITERATIONS
+        && steps
+            .checked_mul(max_iterations)
+            .is_some_and(|t| t <= MAX_NEWTON_TOTAL)
+}
+
+/// ChFEModelThermal over a mesh of field elements, advanced by `steps`
+/// steps of `dt` of ChTimestepperEulerImplicit with at most
+/// `max_iterations` Newton iterations and abstolS `tolerance` (J).
+/// Input: the node count n, per node the reference position, the
+/// temperature, a fixed flag and a nodal heat in W (6 values); the element
+/// count, per element 4 or 8, the node indices and the quadrature order (0
+/// keeps the default); the thermal material as for
+/// [field_thermal_evaluate]. Output per state (the initial one, then after
+/// each step): time, iterations, converged (1 or 0), temperatures and heat
+/// residual (n values each). Zero means rejected or failed.
+#[no_mangle]
+pub extern "C" fn field_thermal_model(
+    steps: usize,
+    dt: f64,
+    max_iterations: usize,
+    tolerance: f64,
+    accept_terminated: bool,
+) -> usize {
+    let run = || -> Option<Vec<f64>> {
+        if !budget(steps, max_iterations) {
+            return None;
+        }
+        let v = values(MAX_MODEL_VALUES)?;
+        let (n, (nodes, elements, mut rest)) = mesh(&v, 6)?;
+        let material = thermal_material(&mut rest)?;
+        if !rest.is_empty() || (steps + 1).checked_mul(3 + 2 * n)? > MAX_MODEL_OUTPUT {
+            return None;
+        }
+        let mut m = ThermalModel::new(material);
+        for c in nodes.as_chunks::<6>().0 {
+            let id = m.add_node(Vec3::new(c[0], c[1], c[2]), c[3]).ok()?;
+            m.set_fixed(id, c[4] != 0.).ok()?;
+            m.set_load(id, c[5]).ok()?;
+        }
+        for (ids, order) in elements {
+            let e = if ids.len() == 4 {
+                m.add_tetrahedron(std::array::from_fn(|i| ids[i])).ok()?
+            } else {
+                m.add_hexahedron(std::array::from_fn(|i| ids[i])).ok()?
+            };
+            if order != 0 {
+                m.set_quadrature_order(e, Some(order)).ok()?;
+            }
+        }
+        let mut out = Vec::with_capacity((steps + 1) * (3 + 2 * n));
+        let mut record = |m: &ThermalModel, iterations: usize, converged: bool| -> Option<()> {
+            out.extend([m.time(), iterations as f64, f64::from(u8::from(converged))]);
+            out.extend_from_slice(m.temperatures());
+            out.extend(m.residual().ok()?);
+            Some(())
+        };
+        record(&m, 0, false)?;
+        for _ in 0..steps {
+            let r = m
+                .step_euler_implicit(dt, settings(max_iterations, tolerance, accept_terminated))
+                .ok()?;
+            record(&m, r.iterations, r.converged)?;
+        }
+        Some(out)
+    };
+    match run() {
+        // Move the states: a copy would hold the output twice.
+        Some(out) => DATA.with_borrow_mut(|data| {
+            *data = out;
+            data.len()
+        }),
+        None => 0,
+    }
+}
+
+/// ChFEModelThermoDeformation over a mesh of field elements, advanced as
+/// [field_thermal_model] (abstolS in mixed J and N s, as in the class).
+/// Input: the node count n, per node the reference position, the
+/// temperature, a temperature-fixed flag, a nodal heat in W, a
+/// displacement-fixed flag and a nodal force in N (10 values); the elements
+/// as for [field_thermal_model]; the gravity points (0 off) and vector; the
+/// density of the ChMaterial3DThermalStress (0 keeps the densities of the
+/// parts), the expansion coefficient in 1/K and the rest temperature in K;
+/// the thermal material as for [field_thermal_evaluate]; the stress
+/// material as for `field_stress_evaluate`. Output per state: time,
+/// iterations, converged, temperatures and heat residual (n values each),
+/// positions, velocities and residual (3n values each). Zero means
+/// rejected or failed.
+#[no_mangle]
+pub extern "C" fn field_thermo_model(
+    steps: usize,
+    dt: f64,
+    max_iterations: usize,
+    tolerance: f64,
+    accept_terminated: bool,
+    compiled_quirks: bool,
+) -> usize {
+    let run = || -> Option<Vec<f64>> {
+        if !budget(steps, max_iterations) {
+            return None;
+        }
+        let v = values(MAX_MODEL_VALUES)?;
+        let (n, (nodes, elements, rest)) = mesh(&v, 10)?;
+        let (head, mut rest) = rest.split_at_checked(7)?;
+        let thermal = thermal_material(&mut rest)?;
+        let stress = parse(&mut rest, 0, compiled_quirks)?;
+        let width = 3 + 11 * n;
+        if !rest.is_empty() || (steps + 1).checked_mul(width)? > MAX_MODEL_OUTPUT {
+            return None;
+        }
+        let mut material = ThermoelasticMaterial::new(stress, thermal);
+        if head[4] != 0. {
+            material.set_density(head[4]).ok()?;
+        }
+        material.set_expansion(head[5]).ok()?;
+        material.set_rest_temperature(head[6]).ok()?;
+        let mut m = ThermoDeformationModel::new(&material).ok()?;
+        for c in nodes.as_chunks::<10>().0 {
+            let id = m.add_node(Vec3::new(c[0], c[1], c[2]), c[3]).ok()?;
+            m.set_temperature_fixed(id, c[4] != 0.).ok()?;
+            m.set_heat_load(id, c[5]).ok()?;
+            m.set_fixed(id, c[6] != 0.).ok()?;
+            m.set_load(id, Vec3::new(c[7], c[8], c[9])).ok()?;
+        }
+        for (ids, order) in elements {
+            let e = if ids.len() == 4 {
+                m.add_tetrahedron(std::array::from_fn(|i| ids[i])).ok()?
+            } else {
+                m.add_hexahedron(std::array::from_fn(|i| ids[i])).ok()?
+            };
+            if order != 0 {
+                m.set_quadrature_order(e, Some(order)).ok()?;
+            }
+        }
+        let points = count(head[0], usize::MAX)?;
+        if points != 0 {
+            m.set_automatic_gravity(Some((Vec3::new(head[1], head[2], head[3]), points)))
+                .ok()?;
+        }
+        let mut out = Vec::with_capacity((steps + 1) * width);
+        let mut record =
+            |m: &ThermoDeformationModel, iterations: usize, converged: bool| -> Option<()> {
+                out.extend([m.time(), iterations as f64, f64::from(u8::from(converged))]);
+                out.extend_from_slice(m.heat().temperatures());
+                out.extend(m.heat().residual().ok()?);
+                for list in [
+                    m.mechanics().positions(),
+                    m.mechanics().velocities(),
+                    &m.residual().ok()?,
+                ] {
+                    out.extend(list.iter().flat_map(|p| [p.x, p.y, p.z]));
+                }
+                Some(())
+            };
+        record(&m, 0, false)?;
+        for _ in 0..steps {
+            let r = m
+                .step_euler_implicit(dt, settings(max_iterations, tolerance, accept_terminated))
+                .ok()?;
+            record(&m, r.iterations, r.converged)?;
+        }
+        Some(out)
+    };
+    match run() {
+        // Move the states: a copy would hold the output twice.
+        Some(out) => DATA.with_borrow_mut(|data| {
+            *data = out;
+            data.len()
+        }),
+        None => 0,
     }
 }

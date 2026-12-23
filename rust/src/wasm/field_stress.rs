@@ -18,7 +18,11 @@ use crate::truss::{StaticAnalysis, StaticTolerance};
 /// Largest accepted input, in f64 values: the material list, F, a flag and l.
 pub const MAX_VALUES: usize = 4096;
 
-fn parse(values: &mut &[f64], depth: usize, compiled_quirks: bool) -> Option<StressMaterial> {
+pub(super) fn parse(
+    values: &mut &[f64],
+    depth: usize,
+    compiled_quirks: bool,
+) -> Option<StressMaterial> {
     let (&code, rest) = values.split_first()?;
     *values = rest;
     let mut take = |n: usize| -> Option<&[f64]> {
