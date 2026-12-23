@@ -2897,9 +2897,10 @@ particle pairs, iterations, residual, the rows of the items, every body,
 shaft, motor and particle state and every multiplier agree bit for bit
 natively; through the `shafts`, `shaftLinks` and `motors` options,
 `addShaft`, `addShaftLink`, `addMotor`, `setMotorSpeed` and `shafts()` of
-`createMulticoreSystem` and `createMulticoreSmcSystem` in Wasm, whose math
-functions come from another library, the largest difference is 5.7e-14
-(declared bound 1e-12). The motor
+`createMulticoreSystem` and `createMulticoreSmcSystem` in Wasm they agree
+bit for bit too (declared bound 1e-12), the reactions included: both sides
+multiply the multiplier by the factor 1 / step, as
+`ConstraintsFetch_react` does (ChSystemMulticore.cpp:121). The motor
 link rows themselves enter through `setBilaterals`: the scatter of
 `AdvanceDynamics` updates the motor (ChSystemMulticore.cpp:174), which
 recomputes its Jacobians at the new poses, so the generator reads the rows

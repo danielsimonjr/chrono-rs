@@ -120,10 +120,11 @@ for (let scene = 0; scene < 2; ++scene) {
         compare(s.shafts.flatMap(x => [x.angle, x.speed, x.acceleration]), row.slice(first, first + 3 * shaftCount(scene)), `${what} shafts`);
         const lambda = sys.bilateralImpulses();
         compare(lambda, multipliers(scene, row), `${what} multipliers`);
-        // ConstraintsFetch_react: the multiplier over the step, negated for
-        // ChShaftBodyRotation (the fifth item).
+        // ConstraintsFetch_react(1 / step): the multiplier times the factor
+        // (ChSystemMulticore.cpp:121), negated for ChShaftBodyRotation (the
+        // fifth item).
         const items = lambda.slice(lambda.length - shaftLinks(scene).length);
-        compare(s.reactions, items.map((g, i) => (i === 4 ? -g : g) / dt), `${what} reactions`);
+        compare(s.reactions, items.map((g, i) => (i === 4 ? -g : g) * (1 / dt)), `${what} reactions`);
         if (scene === 0) {
             compare(s.motors, [row[layout(0).motor]], `${what} motor`);
             const p = sys.particles().flatMap(x => [...x.position, ...x.velocity]);
