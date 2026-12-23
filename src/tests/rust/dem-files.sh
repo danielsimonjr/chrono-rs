@@ -109,13 +109,16 @@ int main(int, char** argv) {
     auto b = std::make_shared<MeshData>();
     b->v = {{0, 0, 0}, {0.1, 0, 0}, {0, 0.2, 0}};
     b->f = {{2, 0, 1}};
-    sys.m_meshes = {a, b};
+    // The third mesh shows whether the vertex offsets add up.
+    sys.m_meshes = {a, b, b};
     const double unit[4] = {1, 0, 0, 0}, turn[4] = {0.5, 0.1, -0.7, 0.5};
     const double pos[3] = {0.1, -2.7, 3.3};
     impl.generate_rot_matrix<float>(unit, impl.tri.fam_frame_broad[0].rot_mat);
     impl.generate_rot_matrix<float>(turn, impl.tri.fam_frame_broad[1].rot_mat);
+    impl.generate_rot_matrix<float>(unit, impl.tri.fam_frame_broad[2].rot_mat);
     for (int k = 0; k < 3; k++) {
         impl.tri.fam_frame_broad[0].pos[k] = 0;
+        impl.tri.fam_frame_broad[2].pos[k] = 1;
         impl.tri.fam_frame_broad[1].pos[k] = (float)pos[k];
     }
     // The suffix rule: a name without .vtk gets it.

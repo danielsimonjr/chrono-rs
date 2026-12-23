@@ -20,14 +20,14 @@ const scene = { radius: 0.5, mass: 2, stiffness: 1e4, damping: 1, min: [-5, -5, 
     particles: [0, 1, 2, 3].map(x => ({ position: [x, 0, 0] })) };
 const friction = { coefficient: 0.5, stiffness: 1e3, damping: 1 };
 {
+    const small = { positions: [0, 0, 0, 0.1, 0, 0, 0, 0.2, 0], indices: [2, 0, 1], mass: 1 };
     const sim = await createDem(module, { ...scene, meshes: [
         { positions: [-1.5, -1, 0, 1.25, -1, 1 / 3, 0, 2.000001, 1e-7, 123456.75, 1, 2], indices: [0, 1, 2, 1, 3, 2], mass: 1 },
-        { positions: [0, 0, 0, 0.1, 0, 0, 0, 0.2, 0], indices: [2, 0, 1], mass: 1,
-            position: [0.1, -2.7, 3.3], rotation: [0.5, 0.1, -0.7, 0.5] }] });
+        { ...small, position: [0.1, -2.7, 3.3], rotation: [0.5, 0.1, -0.7, 0.5] }, { ...small, position: [1, 1, 1] }] });
     assert.equal(sim.meshFile(0), sections.get("mesh 0"));
     assert.equal(sim.meshFile(1), sections.get("mesh 1"));
     assert.equal(sim.meshesFile(), sections.get("meshes"));
-    assert.throws(() => sim.meshFile(2), RangeError);
+    assert.throws(() => sim.meshFile(3), RangeError);
     sim.setOutput({ mode: "none" });
     assert.equal(sim.meshesFile(), "");
     assert.throws(() => sim.contactInfoFile(), RangeError);

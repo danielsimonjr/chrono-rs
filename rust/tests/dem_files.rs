@@ -63,14 +63,16 @@ fn usage_and_meshes_equal_the_compiled_writers() {
     let pose = Frame::new(Vec3::new(0.1, -2.7, 3.3), Quat::new(0.5, 0.1, -0.7, 0.5));
     let points = [[0., 0., 0.], [0.1, 0., 0.], [0., 0.2, 0.]];
     d.add_mesh(mesh(&points, &[[2, 0, 1]], pose)).unwrap();
+    let pose = Frame::new(Vec3::new(1., 1., 1.), Quat::IDENTITY);
+    d.add_mesh(mesh(&points, &[[2, 0, 1]], pose)).unwrap();
     assert_eq!(d.mesh_file(0).unwrap(), section("mesh 0"));
     assert_eq!(d.mesh_file(1).unwrap(), section("mesh 1"));
     assert_eq!(d.meshes_file().unwrap(), section("meshes"));
-    assert_eq!(d.mesh_file(2), None);
+    assert_eq!(d.mesh_file(3), None);
     d.set_output_mode(OutputMode::None);
     assert_eq!(d.mesh_file(0).unwrap(), "");
     assert_eq!(d.meshes_file().unwrap(), "");
-    assert_eq!(d.mesh_file(2), None);
+    assert_eq!(d.mesh_file(3), None);
 }
 
 #[test]
@@ -137,6 +139,11 @@ fn contact_history_round_trips_the_compiled_texts() {
         d.neighbors(2).unwrap(),
         [ContactPartner::Particle(1), ContactPartner::Boundary(4)]
     );
+    // A pair that only its larger grain lists has the opposite sign there.
+    let one_sided = multi.replacen("\n1 3 ", "\n4294967295 3 ", 1);
+    let mut half = d.clone();
+    assert_eq!(half.read_contact_history(&one_sided), Some(4));
+    assert_eq!(half.contact_history_file().unwrap(), multi);
     // Before the first step the checkpoint holds the history of the file.
     let bytes = d.checkpoint().unwrap();
     let restored = Dem::from_checkpoint(&bytes).unwrap();
