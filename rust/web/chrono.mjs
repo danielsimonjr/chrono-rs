@@ -6894,6 +6894,8 @@ function spatialApi(wasm, { nodes, bars = [], gravity = [0, 0, 0], ...options },
     const elements = bars.length + tetrahedra.length;
     check(elements <= 4096);
     const mesh = meshApi(wasm, gravity);
+    // The networks are lumped-mass systems: every lumped mass, bars included, has weight.
+    mesh.useLumpedGravity();
     let free = 0;
     for (const node of nodes) {
         check(node && typeof node === "object");
@@ -12300,6 +12302,87 @@ export async function createReissnerShell(source) {
                     return { time: d[0], nodes };
                 },
             };
+        },
+    };
+}
+
+// One ChMesh with every node type and rigid bodies (fea::step): xyz, xyzD, xyzDD and xyzrot nodes, bodies (xyzrot
+// nodes with a mass), ChElementTetraCorot_4, ChElementShellANCF_3423, ChElementShellANCF_3833 and
+// ChElementShellReissner4, the links ChLinkNodeFrame and ChLinkNodeSlopeFrame, advanced by
+// ChTimestepperEulerImplicitLinearized. Node kinds: "xyz", "xyzD", "xyzDD", "xyzrot". A node state is
+// { x, v }: the position-level and velocity-level coordinates (an xyzrot node: position and quaternion w x y z,
+// velocity and angular velocity in the node frame). An ANCF layer is { thickness, angle, density, young, poisson };
+// a Reissner layer adds shearFactor (1), torqueFactor (0.1) and damping (Rayleigh beta, 0).
+export async function createMixedMesh(source, { gravity = [0, 0, 0] } = {}) {
+    const wasm = await instantiate(source);
+    const write = values => {
+        const data = Float64Array.from(values);
+        check(data.every(Number.isFinite));
+        writeBytes(wasm, new Uint8Array(data.buffer));
+    };
+    const read = count => geometryResult(wasm, count);
+    const triple = v => (check(v?.length === 3 && Array.from(v).every(Number.isFinite)), Array.from(v));
+    const ids = (nodes, n) => (check(Array.isArray(nodes) && nodes.length === n && nodes.every(i => Number.isInteger(i) && i >= 0)), nodes);
+    const id = value => (check(value >= 0, `mixed mesh error ${-value}`), value);
+    const kinds = { xyz: 0, xyzD: 1, xyzDD: 2, xyzrot: 3 };
+    const ancfLayers = layers => (check(Array.isArray(layers) && layers.length > 0),
+        layers.flatMap(({ thickness, angle = 0, density, young, poisson }) => [thickness, angle, density, young, poisson]));
+    check(wasm.fea_step_new(...triple(gravity)));
+    return {
+        addNode(kind, { x, v }, fixed = false) {
+            check(Object.hasOwn(kinds, kind) && x?.length > 0 && v?.length > 0);
+            write([...x, ...v]);
+            return id(wasm.fea_step_node(kinds[kind], fixed ? 1 : 0));
+        },
+        // Own mass (kg) and inertia tensor in the node frame (3 x 3, kg m²): a rigid body on an xyzrot node.
+        setMass(node, mass, inertia = [[0, 0, 0], [0, 0, 0], [0, 0, 0]]) {
+            check(Number.isInteger(node) && inertia?.length === 3);
+            write(inertia.flatMap(row => triple(row)));
+            check(wasm.fea_step_mass(node, mass));
+        },
+        setLoad(node, force, torque = [0, 0, 0]) {
+            check(Number.isInteger(node) && wasm.fea_step_load(node, ...triple(force), ...triple(torque)));
+        },
+        addTetra(nodes, { density, young, poisson, alpha = 0, beta = 0 }) {
+            return id(wasm.fea_step_tetra(...ids(nodes, 4), density, young, poisson, alpha, beta));
+        },
+        addShellAncf(nodes, { lengthX, lengthY, alpha = 0, layers }) {
+            write(ancfLayers(layers));
+            return id(wasm.fea_step_shell_ancf(...ids(nodes, 4), lengthX, lengthY, alpha, layers.length));
+        },
+        addShell3833(nodes, { alpha = 0, offset = 0, layers }) {
+            write([...ids(nodes, 8), ...ancfLayers(layers)]);
+            return id(wasm.fea_step_shell_3833(alpha, offset, layers.length));
+        },
+        addReissner(nodes, { layers, compiledQuirks = false }) {
+            check(Array.isArray(layers) && layers.length > 0);
+            write(layers.flatMap(({ thickness, angle = 0, density, young, poisson, shearFactor = 1, torqueFactor = 0.1, damping = 0 }) =>
+                [thickness, angle, density, young, poisson, shearFactor, torqueFactor, damping]));
+            return id(wasm.fea_step_reissner(...ids(nodes, 4), layers.length, compiledQuirks ? 1 : 0));
+        },
+        addFrameLink(node, body) {
+            return id(wasm.fea_step_frame_link(node, body));
+        },
+        addSlopeLink(node, body) {
+            return id(wasm.fea_step_slope_link(node, body));
+        },
+        step(dt) {
+            check(Number.isFinite(dt) && wasm.fea_step_step(dt));
+        },
+        // { time, x, v } of a node.
+        node(node, kind) {
+            check(Number.isInteger(node) && Object.hasOwn(kinds, kind));
+            const d = read(wasm.fea_step_state(node));
+            const np = [3, 6, 9, 7][kinds[kind]];
+            return { time: d[0], x: d.slice(1, 1 + np), v: d.slice(1 + np) };
+        },
+        // GetReactionOnNode of a link: the force in the link frame of a frame link, the torque of a slope link.
+        reaction(link) {
+            check(Number.isInteger(link));
+            return read(wasm.fea_step_reaction(link));
+        },
+        memoryBytes() {
+            return wasm.memory.buffer.byteLength;
         },
     };
 }

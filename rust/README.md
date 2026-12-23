@@ -6540,10 +6540,39 @@ const mesh = shell.mesh(); // addNode, addElement, setLoad, setVelocity, solveSt
 - Like Chrono, the matrices use the orientations that the last force evaluation left. Call `state` first.
   The geometric stiffness has blocks that Chrono never fills, so `K` is not symmetric once the element is stressed.
 - `Mesh::solve_static_linear` is one step `K dx = F`, and `Mesh::step_chrono_implicit` is linearized implicit
-  Euler, as the hexahedra. Both solve dense systems with partial pivoting. Rotations advance by right multiplication
-  with the node-frame rotation vector.
+  Euler: the Reissner mesh is a view of the mixed mesh of `fea::step` (below), which solves a dense system with
+  partial pivoting. Rotations advance by right multiplication with the node-frame rotation vector.
 - The enhanced assumed strain of the C++ class is compiled out there and not ported. The shell has no rigid-motion
   invariance on a warped element: the average rotation comes from the mean of the nodal rotation matrices.
+
+### One mesh for every FEA node type
+
+`fea::step::Mesh` (`ancf_core::Mesh` with the elements of `fea::step::Element`) is one `ChMesh` in a `ChSystemSMC`
+with rigid bodies, advanced like `ChTimestepperEulerImplicitLinearized` with a direct solver (`ChSolverSparseLU`) or
+`DoStaticLinear`. It holds xyz nodes (`ChElementTetraCorot_4`), xyzD nodes (`ChElementShellANCF_3423`), xyzDD nodes
+(`ChElementShellANCF_3833` and the other ANCF elements of the solid kit), xyzrot nodes (`ChElementShellReissner4`)
+and bodies (rotation nodes with a mass and an inertia tensor, with the gyroscopic torque of `ChBody`), and the links
+`ChLinkNodeFrame` and `ChLinkNodeSlopeFrame` as rows of the same linear system, with the position recovery
+`C / dt` clamped at 0.6 m/s. The ANCF meshes and the Reissner mesh are views of it.
+
+```js
+const mesh = await createMixedMesh(source, { gravity: [0, 0, -9.81] });
+const body = mesh.addNode("xyzrot", { x: [0, 0, 1, 1, 0, 0, 0], v: [0, 0, 0, 0, 0, 0] });
+mesh.setMass(body, 1, [[0.02, 0, 0], [0, 0.03, 0], [0, 0, 0.04]]);
+// addNode("xyz" | "xyzD" | "xyzDD", { x, v }, fixed), addTetra, addShellAncf, addShell3833, addReissner
+const link = mesh.addFrameLink(node, body);            // addSlopeLink for the slope of an xyzD node
+mesh.step(1e-3);
+const { x, v } = mesh.node(node, "xyz"), force = mesh.reaction(link);
+```
+
+- The fixture `fea-mixed-step` steps a body on a tetrahedron and an ANCF 3833 shell, carrying an ANCF 3423 shell by
+  two frame and two slope links, beside a loaded Reissner shell, for 40 steps: positions and velocities agree with
+  the compiled library to 1e-10 and the reactions to 4e-10, natively and in WebAssembly.
+- `ChElementShellReissner4` takes `detJ = lx ly / 4 * thickness` over the volume coordinates in [-1, 1]
+  (`ChElementShellReissner4.cpp:1228-1229`), so the automatic gravity of `ChMesh` gives it twice its weight. The
+  weight is the default; `ReissnerShell::with_compiled_quirks` (`compiledQuirks`) gives the compiled force.
+- A mesh holds at most 4096 unknowns (velocity coordinates plus three per link) and 65536 elements natively, 1536
+  and 1024 in WebAssembly, where one step keeps the memory below 96 MiB.
 
 ### ANCF shell
 

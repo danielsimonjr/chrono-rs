@@ -148,9 +148,9 @@ test evidence can still have an implementation.
 | [ChHexahedronFace.h](ChHexahedronFace.h.tsv) | 19 | 6 | 6 | 6 |
 | [ChLinkBeamIGAFrame.h](ChLinkBeamIGAFrame.h.tsv) | 34 | 34 | 34 | 34 |
 | [ChLinkNodeFace.h](ChLinkNodeFace.h.tsv) | 15 | 6 | 6 | 6 |
-| [ChLinkNodeFrame.h](ChLinkNodeFrame.h.tsv) | 28 | 6 | 6 | 10 |
+| [ChLinkNodeFrame.h](ChLinkNodeFrame.h.tsv) | 28 | 5 | 6 | 9 |
 | [ChLinkNodeNode.h](ChLinkNodeNode.h.tsv) | 11 | 4 | 4 | 7 |
-| [ChLinkNodeSlopeFrame.h](ChLinkNodeSlopeFrame.h.tsv) | 11 | 8 | 11 | 8 |
+| [ChLinkNodeSlopeFrame.h](ChLinkNodeSlopeFrame.h.tsv) | 11 | 3 | 7 | 3 |
 | [ChLoadContactSurfaceMesh.h](ChLoadContactSurfaceMesh.h.tsv) | 10 | 10 | 10 | 10 |
 | [ChLoaderGravity.h](ChLoaderGravity.h.tsv) | 10 | 0 | 0 | 0 |
 | [ChLoaderPressure.h](ChLoaderPressure.h.tsv) | 10 | 0 | 2 | 0 |
@@ -749,7 +749,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 16466 | 5597 | 6586 | 5973 |
+| **All reviewed declarations** | 16466 | 5591 | 6582 | 5967 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

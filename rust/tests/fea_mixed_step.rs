@@ -1,0 +1,285 @@
+//! One ChMesh with xyz, xyzD, xyzDD and xyzrot nodes (a corotational tetrahedron, an ANCF 3423 shell, an ANCF 3833
+//! shell, a Reissner shell) and a rigid body joined by ChLinkNodeFrame and ChLinkNodeSlopeFrame, stepped by
+//! ChTimestepperEulerImplicitLinearized with ChSolverSparseLU (src/tests/rust/fea-mixed-step.sh), replayed by
+//! the mixed mesh of `fea::step`.
+//!
+//! Tolerances, declared before the comparison: the state is solved from a system whose stiffest rows (the 3833
+//! shell, E = 5e7 Pa, 0.02 m) and the link rows make Eigen's SparseLU and the dense LU of the port pivot
+//! differently; the shell meshes of the port already need 1e-8 against Chrono for that reason
+//! (fea_ancf_3833.rs, fea_reissner.rs). Positions and velocities use 1e-9 absolute, the reactions (forces of
+//! about 1 to 10 N) 1e-7 absolute.
+use chrono_rs::{
+    ancf_core::{solid::Method, Link},
+    fea::step::{CorotTetra, Element, Mesh, ReissnerShell},
+    math::{Quat, Vec3},
+    shell_ancf, shell_ancf_3833, shell_reissner,
+    tetra::Rayleigh,
+};
+
+#[path = "common/csv.rs"]
+mod csv;
+
+const STATE_TOL: f64 = 1e-9;
+const REACTION_TOL: f64 = 1e-7;
+const FIXTURE: &str = include_str!("fea-mixed-step.csv");
+
+/// Position-level and velocity-level sizes of a node kind (0 xyz, 1 xyzD, 2 xyzDD, 3 xyzrot, 4 body).
+fn sizes(kind: f64) -> (usize, usize) {
+    match kind as u8 {
+        0 => (3, 3),
+        1 => (6, 6),
+        2 => (9, 9),
+        _ => (7, 6),
+    }
+}
+
+/// The mesh of the fixture, from its initial-state records, with the six links in the order of the generator.
+pub fn build(rows: &[Vec<f64>], compiled_quirks: bool) -> (Mesh, Vec<usize>) {
+    let mut mesh = Mesh::new_mixed([0., 0., -9.81]).unwrap();
+    for r in rows.iter().filter(|r| r[0] == 1.) {
+        let (np, nv) = sizes(r[2]);
+        let (x, v) = (&r[4..4 + np], &r[4 + np..4 + np + nv]);
+        let fixed = r[3] == 1.;
+        let id = if np == 7 {
+            mesh.add_rotation_node(
+                [x[0], x[1], x[2]],
+                [x[3], x[4], x[5], x[6]],
+                [v[0], v[1], v[2]],
+                [v[3], v[4], v[5]],
+                fixed,
+            )
+        } else {
+            mesh.add_node(x, v, fixed)
+        }
+        .unwrap();
+        assert_eq!(id, r[1] as usize);
+    }
+    let inertia = [
+        [0.02, 0.002, -0.001],
+        [0.002, 0.03, 0.0015],
+        [-0.001, 0.0015, 0.04],
+    ];
+    mesh.set_node_mass(0, 1., inertia).unwrap();
+    mesh.set_force(19, [0., 0., -0.5]).unwrap();
+    mesh.set_torque(19, [0.01, 0., 0.]).unwrap();
+
+    let position = |mesh: &Mesh, id: usize| {
+        let x = mesh.node(id).unwrap().0;
+        Vec3::new(x[0], x[1], x[2])
+    };
+    let tet: [Vec3; 4] = std::array::from_fn(|i| position(&mesh, 1 + i));
+    let damping = Rayleigh {
+        alpha: 0.1,
+        beta: 0.001,
+    };
+    let tetra = CorotTetra::new(tet, 1000., 2e6, 0.3, damping).unwrap();
+    mesh.add_element(&[1, 2, 3, 4], Element::Tetra(Box::new(tetra)))
+        .unwrap();
+
+    let ids3423 = [5, 6, 7, 8];
+    let reference: [f64; 24] = mesh.gather(&ids3423).unwrap().try_into().unwrap();
+    let layer = shell_ancf::Layer {
+        thickness: 0.01,
+        angle: 0.,
+        material: shell_ancf::Material::isotropic(500., 1e6, 0.3).unwrap(),
+    };
+    let shell = shell_ancf::Element::new(&reference, 0.3, 0.3, &[layer], 0.01).unwrap();
+    mesh.add_element(&ids3423, Element::ShellAncf(Box::new(shell)))
+        .unwrap();
+
+    let ids3833: Vec<usize> = (9..17).collect();
+    let reference = mesh.gather(&ids3833).unwrap();
+    let layer = shell_ancf::Layer {
+        thickness: 0.02,
+        angle: 0.,
+        material: shell_ancf::Material::isotropic(500., 5e7, 0.3).unwrap(),
+    };
+    let quad = shell_ancf_3833::new(&reference, &[layer], 0.01, 0., Method::ContInt).unwrap();
+    mesh.add_element(&ids3833, Element::Solid(Box::new(quad)))
+        .unwrap();
+
+    let nodes: [shell_reissner::Node; 4] = std::array::from_fn(|i| {
+        let x = mesh.node(17 + i).unwrap().0;
+        shell_reissner::Node::new(
+            Vec3::new(x[0], x[1], x[2]),
+            Quat::new(x[3], x[4], x[5], x[6]),
+        )
+    });
+    let elasticity = shell_reissner::Elasticity::isotropic(1e6, 0.3, 1., 0.1).unwrap();
+    let layer = shell_reissner::Layer {
+        thickness: 0.01,
+        angle: 0.,
+        material: shell_reissner::Material::new(500., elasticity, Some(0.01)).unwrap(),
+    };
+    let reissner = shell_reissner::Element::new(&nodes, vec![layer], None).unwrap();
+    let reissner = ReissnerShell::new(reissner).with_compiled_quirks(compiled_quirks);
+    mesh.add_element(&[17, 18, 19, 20], Element::Reissner(Box::new(reissner)))
+        .unwrap();
+
+    let links = [
+        mesh.node_frame_link(4, 0, None),
+        mesh.node_frame_link(5, 0, None),
+        mesh.node_slope_frame_link(5, 0, None),
+        mesh.node_frame_link(8, 0, None),
+        mesh.node_slope_frame_link(8, 0, None),
+        mesh.node_frame_link(14, 0, None),
+    ];
+    let ids = links
+        .into_iter()
+        .map(|l| mesh.add_link(l.unwrap()).unwrap())
+        .collect();
+    (mesh, ids)
+}
+
+/// Largest state and reaction errors over the steps of the fixture.
+pub fn replay(rows: &[Vec<f64>], mesh: &mut Mesh, ids: &[usize]) -> (f64, f64, usize) {
+    let kinds: Vec<f64> = rows.iter().filter(|r| r[0] == 1.).map(|r| r[2]).collect();
+    let (mut state, mut reaction, mut samples) = (0f64, 0f64, 0);
+    for r in rows.iter().filter(|r| r[0] == 2.) {
+        mesh.step_chrono_implicit(1e-3).unwrap();
+        assert!((mesh.time() - r[2]).abs() < 1e-15);
+        let mut k = 3;
+        for (id, &kind) in kinds.iter().enumerate() {
+            let (np, nv) = sizes(kind);
+            let (x, v) = mesh.node(id).unwrap();
+            for (a, e) in x.iter().chain(v).zip(&r[k..k + np + nv]) {
+                state = state.max((a - e).abs());
+                samples += 1;
+            }
+            k += np + nv;
+        }
+        for &id in ids {
+            let got = mesh.reaction_on_node(id).unwrap();
+            for (a, e) in got.iter().zip(&r[k..k + 3]) {
+                reaction = reaction.max((a - e).abs());
+                samples += 1;
+            }
+            k += 3;
+        }
+        assert_eq!(k, r.len());
+    }
+    (state, reaction, samples)
+}
+
+#[test]
+fn mixed_mesh_with_a_body_matches_chrono() {
+    let rows = csv::rows(FIXTURE);
+    let (mut mesh, ids) = build(&rows, true);
+    let (state, reaction, samples) = replay(&rows, &mut mesh, &ids);
+    println!("{samples} samples, largest state error {state:e}, reaction error {reaction:e}");
+    assert!(state < STATE_TOL, "state error {state:e}");
+    assert!(reaction < REACTION_TOL, "reaction error {reaction:e}");
+}
+
+/// The weight of the Reissner shell (0.3 x 0.3 x 0.01, 500 kg/m³, 0.45 kg): `m g` by default, a quarter per node,
+/// and twice that as compiled (`ChElementShellReissner4.cpp:1228-1229`).
+#[test]
+fn reissner_gravity_is_the_weight_and_twice_it_as_compiled() {
+    use chrono_rs::ancf_core::Element as _;
+    let rows = csv::rows(FIXTURE);
+    for (quirks, factor) in [(false, 1.), (true, 2.)] {
+        let (mesh, _) = build(&rows, quirks);
+        let (ids, element) = mesh.element(3).unwrap();
+        assert_eq!(ids, &[17, 18, 19, 20]);
+        let g = element.gravity_forces([0., 0., -9.81]).unwrap();
+        for node in 0..4 {
+            let expect = [0., 0., -0.45 * 9.81 * factor / 4., 0., 0., 0.];
+            for (a, e) in g[6 * node..6 * node + 6].iter().zip(expect) {
+                assert!((a - e).abs() < 1e-15, "{a} {e}");
+            }
+        }
+    }
+}
+
+/// Rejected calls leave the mesh as it was: a step with a bad time step, links on the wrong kinds of node, nodes
+/// beyond the limit of unknowns.
+#[test]
+fn rejected_calls_leave_the_mesh_unchanged() {
+    use chrono_rs::ancf_core::{Error, MAX_UNKNOWNS};
+    let rows = csv::rows(FIXTURE);
+    let (mut mesh, ids) = build(&rows, false);
+    let before: Vec<(Vec<f64>, Vec<f64>)> = (0..mesh.node_count())
+        .map(|i| {
+            let (x, v) = mesh.node(i).unwrap();
+            (x.to_vec(), v.to_vec())
+        })
+        .collect();
+    for dt in [0., -1e-3, f64::NAN, f64::INFINITY] {
+        assert_eq!(mesh.step_chrono_implicit(dt), Err(Error::InvalidInput));
+    }
+    // A frame link takes an additive node and a body; a slope link a node with a slope.
+    let bad = [
+        Link::NodeFrame {
+            node: 0,
+            body: 4,
+            position: [0.; 3],
+            rotation: [1., 0., 0., 0.],
+        },
+        Link::NodeFrame {
+            node: 4,
+            body: 1,
+            position: [0.; 3],
+            rotation: [1., 0., 0., 0.],
+        },
+        Link::NodeFrame {
+            node: 4,
+            body: 0,
+            position: [0.; 3],
+            rotation: [1., 0., 0., 0.5],
+        },
+        Link::NodeFrame {
+            node: 4,
+            body: 0,
+            position: [f64::NAN, 0., 0.],
+            rotation: [1., 0., 0., 0.],
+        },
+        Link::NodeSlopeFrame {
+            node: 4,
+            body: 0,
+            rotation: [1., 0., 0., 0.],
+        },
+        Link::NodeSlopeFrame {
+            node: 5,
+            body: 99,
+            rotation: [1., 0., 0., 0.],
+        },
+    ];
+    for link in bad {
+        assert_eq!(mesh.add_link(link), Err(Error::InvalidInput));
+    }
+    assert!(mesh.node_slope_frame_link(4, 0, None).is_err());
+    assert!(mesh.node_frame_link(5, 6, None).is_err());
+    assert!(mesh
+        .set_node_mass(4, 1., [[1., 0., 0.], [0.; 3], [0.; 3]])
+        .is_err());
+    assert!(mesh.set_node_mass(0, -1., [[0.; 3]; 3]).is_err());
+    assert!(mesh
+        .set_node_mass(0, 1., [[1., 2., 0.], [0., 1., 0.], [0., 0., 1.]])
+        .is_err());
+    assert!(mesh.set_torque(5, [1., 0., 0.]).is_err());
+    assert!(mesh
+        .add_element(&[1, 2, 3, 99], mesh.element(0).unwrap().1.clone())
+        .is_err());
+    // The Reissner element on additive nodes is refused.
+    assert!(mesh
+        .add_element(&[5, 6, 7, 8], mesh.element(3).unwrap().1.clone())
+        .is_err());
+    assert_eq!(mesh.link(ids.len()), None);
+    assert_eq!(mesh.element_count(), 4);
+    for (i, (x, v)) in before.iter().enumerate() {
+        let (a, b) = mesh.node(i).unwrap();
+        assert!(a == x.as_slice() && b == v.as_slice());
+    }
+    assert_eq!(mesh.time(), 0.);
+    // The limit of unknowns (free coordinates plus three per link) counts every node.
+    let mut big = Mesh::new_mixed([0.; 3]).unwrap();
+    for _ in 0..MAX_UNKNOWNS / 3 {
+        big.add_node(&[0.; 3], &[0.; 3], false).unwrap();
+    }
+    let count = big.node_count();
+    assert_eq!(
+        big.add_node(&[0.; 3], &[0.; 3], false),
+        Err(Error::InvalidInput)
+    );
+    assert_eq!(big.node_count(), count);
+}

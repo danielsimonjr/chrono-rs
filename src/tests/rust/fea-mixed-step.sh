@@ -1,0 +1,253 @@
+#!/usr/bin/env bash
+# Usage: bash fea-mixed-step.sh BUILD OUT (FEA-enabled shared Chrono_core)
+# One ChMesh with every node type, together with a rigid body, in a ChSystemSMC with
+# ChTimestepperEulerImplicitLinearized and ChSolverSparseLU, gravity (0, 0, -9.81), 40 steps of 1 ms:
+#   node 0       ChBody, mass 1, inertia [[0.02, 0.002, -0.001], [0.002, 0.03, 0.0015], [-0.001, 0.0015, 0.04]],
+#                at (0, 0, 1), rotation SetFromRotVec(0.1, 0.2, 0.3), velocity (0.05, -0.02, 0.1) and angular
+#                velocity in the body frame (0.3, -0.2, 0.4) set after the rotation;
+#   nodes 1-4    ChNodeFEAxyz of one ChElementTetraCorot_4 (density 1000, E 2e6, nu 0.3, Rayleigh alpha 0.1,
+#                beta 0.001); nodes 1-3 fixed, node 4 held by a ChLinkNodeFrame on the body;
+#   nodes 5-8    ChNodeFEAxyzD of one ChElementShellANCF_3423 (0.3 x 0.3, one layer 0.01 of ChMaterialShellANCF
+#                density 500, E 1e6, nu 0.3, alpha damping 0.01); nodes 5 and 8 held by a ChLinkNodeFrame and a
+#                ChLinkNodeSlopeFrame on the body; node 6 starts with the velocity (0, 0, 0.1);
+#   nodes 9-16   ChNodeFEAxyzDD of one ChElementShellANCF_3833 (0.3 x 0.3, one layer 0.02 of density 500,
+#                E 5e7, nu 0.3, alpha damping 0.01, ContInt); nodes 9, 12 and 16 fixed, node 14 held by a
+#                ChLinkNodeFrame on the body;
+#   nodes 17-20  ChNodeFEAxyzrot of one ChElementShellReissner4 (0.3 x 0.3, one layer 0.01 of density 500,
+#                ChElasticityReissnerIsothropic E 1e6, nu 0.3, shear factor 1, torque factor 0.1, Rayleigh
+#                beta 0.01); nodes 17 and 18 fixed, node 19 loaded by the force (0, 0, -0.5) and the torque
+#                (0.01, 0, 0), node 20 starts with the angular velocity (0.2, 0, 0) set after its rotation.
+# OUT/fea-mixed-step.csv, headerless, 17 significant digits:
+#   1, node, kind (0 xyz, 1 xyzD, 2 xyzDD, 3 xyzrot, 4 body), fixed, position-level coordinates, velocity-level
+#      coordinates (the initial state);
+#   2, step, time, then the position-level and velocity-level coordinates of the nodes 0-20 in order, then the
+#      GetReactionOnNode of the links in creation order (3 values each): frame on node 4, frame on node 5, slope on
+#      node 5, frame on node 8, slope on node 8, frame on node 14. A frame gives the force in the link frame, a slope
+#      the torque C^T (C^T ~(A^T d))^T (0, l1, l2) of its multipliers l (ChLinkNodeSlopeFrame::GetReactionOnBody, negated).
+# Position-level coordinates: xyz position; xyzD position and slope; xyzDD position and both slopes; xyzrot and
+# body position and quaternion (scalar first). Velocity level: their derivatives, the angular velocity in the
+# node frame for xyzrot and body.
+set -euo pipefail
+build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
+mkdir -p "${2:?Provide the output directory}"
+out=$(realpath "$2")
+setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
+root=$(setting CMAKE_HOME_DIRECTORY)
+compiler=$(setting CMAKE_CXX_COMPILER)
+eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
+cat > "$out/mixed.cpp" <<'CPP'
+#include <iomanip>
+#include <iostream>
+#include <vector>
+
+#include "chrono/fea/ChElementShellANCF_3423.h"
+#include "chrono/fea/ChElementShellANCF_3833.h"
+#include "chrono/fea/ChElementShellReissner4.h"
+#include "chrono/fea/ChElementTetraCorot_4.h"
+#include "chrono/fea/ChLinkNodeFrame.h"
+#include "chrono/fea/ChLinkNodeSlopeFrame.h"
+#include "chrono/fea/ChMaterialShellANCF.h"
+#include "chrono/fea/ChMaterialShellReissner.h"
+#include "chrono/fea/ChMesh.h"
+#include "chrono/fea/ChNodeFEAxyzDD.h"
+#include "chrono/fea/ChNodeFEAxyzrot.h"
+#include "chrono/physics/ChSystemSMC.h"
+#include "chrono/solver/ChDirectSolverLS.h"
+#include "chrono/timestepper/ChTimestepper.h"
+
+using namespace chrono;
+using namespace chrono::fea;
+using Vec = ChVector3d;
+
+static void put(std::vector<double>& row, const Vec& v) {
+    row.push_back(v.x());
+    row.push_back(v.y());
+    row.push_back(v.z());
+}
+
+static void put(std::vector<double>& row, const ChQuaterniond& q) {
+    row.push_back(q.e0());
+    row.push_back(q.e1());
+    row.push_back(q.e2());
+    row.push_back(q.e3());
+}
+
+int main() {
+    std::cout << std::setprecision(17);
+    ChSystemSMC sys;
+    sys.SetGravitationalAcceleration(Vec(0., 0., -9.81));
+    sys.SetNumThreads(1, 1, 1);
+    sys.SetTimestepper(chrono_types::make_shared<ChTimestepperEulerImplicitLinearized>(&sys));
+    sys.SetSolver(chrono_types::make_shared<ChSolverSparseLU>());
+
+    auto body = chrono_types::make_shared<ChBody>();
+    body->SetMass(1.);
+    ChMatrix33<> inertia;
+    inertia << 0.02, 0.002, -0.001, 0.002, 0.03, 0.0015, -0.001, 0.0015, 0.04;
+    body->SetInertia(inertia);
+    body->SetPos(Vec(0., 0., 1.));
+    ChQuaterniond rot;
+    rot.SetFromRotVec(Vec(0.1, 0.2, 0.3));
+    body->SetRot(rot);
+    body->SetPosDt(Vec(0.05, -0.02, 0.1));
+    body->SetAngVelLocal(Vec(0.3, -0.2, 0.4));
+    sys.Add(body);
+
+    auto mesh = chrono_types::make_shared<ChMesh>();
+    sys.Add(mesh);
+
+    // Tetrahedron.
+    std::vector<std::shared_ptr<ChNodeFEAxyz>> tet;
+    for (const Vec& p : {Vec(-0.3, -0.3, 0.4), Vec(0.1, -0.3, 0.4), Vec(-0.3, 0.1, 0.4), Vec(-0.2, -0.2, 0.8)}) {
+        tet.push_back(chrono_types::make_shared<ChNodeFEAxyz>(p));
+        tet.back()->SetFixed(tet.size() < 4);
+        mesh->AddNode(tet.back());
+    }
+    auto elastic = chrono_types::make_shared<ChContinuumElastic>();
+    elastic->SetDensity(1000.);
+    elastic->SetYoungModulus(2e6);
+    elastic->SetPoissonRatio(0.3);
+    elastic->SetRayleighDampingAlpha(0.1);
+    elastic->SetRayleighDampingBeta(0.001);
+    auto tetra = chrono_types::make_shared<ChElementTetraCorot_4>();
+    tetra->SetNodes(tet[0], tet[1], tet[2], tet[3]);
+    tetra->SetMaterial(elastic);
+    mesh->AddElement(tetra);
+
+    // ANCF 3423 shell.
+    std::vector<std::shared_ptr<ChNodeFEAxyzD>> shell;
+    for (const Vec& p : {Vec(0.4, -0.15, 0.6), Vec(0.7, -0.15, 0.6), Vec(0.7, 0.15, 0.6), Vec(0.4, 0.15, 0.6)}) {
+        shell.push_back(chrono_types::make_shared<ChNodeFEAxyzD>(p, Vec(0., 0., 1.)));
+        mesh->AddNode(shell.back());
+    }
+    shell[1]->SetPosDt(Vec(0., 0., 0.1));
+    auto ancf = chrono_types::make_shared<ChElementShellANCF_3423>();
+    ancf->SetNodes(shell[0], shell[1], shell[2], shell[3]);
+    ancf->SetDimensions(0.3, 0.3);
+    ancf->AddLayer(0.01, 0., chrono_types::make_shared<ChMaterialShellANCF>(500., 1e6, 0.3));
+    ancf->SetAlphaDamp(0.01);
+    mesh->AddElement(ancf);
+
+    // ANCF 3833 shell: corners A, B, C, D, then the midside nodes of AB, BC, CD, DA.
+    std::vector<std::shared_ptr<ChNodeFEAxyzDD>> quad;
+    for (const Vec& p : {Vec(-0.7, -0.15, 0.5), Vec(-0.4, -0.15, 0.5), Vec(-0.4, 0.15, 0.5), Vec(-0.7, 0.15, 0.5),
+                         Vec(-0.55, -0.15, 0.5), Vec(-0.4, 0., 0.5), Vec(-0.55, 0.15, 0.5), Vec(-0.7, 0., 0.5)}) {
+        quad.push_back(chrono_types::make_shared<ChNodeFEAxyzDD>(p, Vec(0., 0., 1.), Vec(0., 0., 0.)));
+        mesh->AddNode(quad.back());
+    }
+    quad[0]->SetFixed(true);
+    quad[3]->SetFixed(true);
+    quad[7]->SetFixed(true);
+    auto ancf8 = chrono_types::make_shared<ChElementShellANCF_3833>();
+    ancf8->SetNodes(quad[0], quad[1], quad[2], quad[3], quad[4], quad[5], quad[6], quad[7]);
+    ancf8->SetDimensions(0.3, 0.3);
+    ancf8->AddLayer(0.02, 0., chrono_types::make_shared<ChMaterialShellANCF>(500., 5e7, 0.3));
+    ancf8->SetAlphaDamp(0.01);
+    mesh->AddElement(ancf8);
+
+    // Reissner shell.
+    std::vector<std::shared_ptr<ChNodeFEAxyzrot>> rnodes;
+    for (const Vec& p : {Vec(-0.15, 0.4, 0.7), Vec(0.15, 0.4, 0.7), Vec(0.15, 0.7, 0.7), Vec(-0.15, 0.7, 0.7)}) {
+        rnodes.push_back(chrono_types::make_shared<ChNodeFEAxyzrot>(ChFrame<>(p, QUNIT)));
+        mesh->AddNode(rnodes.back());
+    }
+    rnodes[0]->SetFixed(true);
+    rnodes[1]->SetFixed(true);
+    rnodes[2]->SetForce(Vec(0., 0., -0.5));
+    rnodes[2]->SetTorque(Vec(0.01, 0., 0.));
+    rnodes[3]->SetRot(QUNIT);
+    rnodes[3]->SetAngVelLocal(Vec(0.2, 0., 0.));
+    auto iso = chrono_types::make_shared<ChElasticityReissnerIsothropic>(1e6, 0.3, 1.0, 0.1);
+    auto damping = chrono_types::make_shared<ChDampingReissnerRayleigh>(iso, 0.01);
+    auto rmat = chrono_types::make_shared<ChMaterialShellReissner>(iso, nullptr, damping);
+    rmat->SetDensity(500.);
+    auto reissner = chrono_types::make_shared<ChElementShellReissner4>();
+    reissner->SetNodes(rnodes[0], rnodes[1], rnodes[2], rnodes[3]);
+    reissner->AddLayer(0.01, 0., rmat);
+    mesh->AddElement(reissner);
+
+    // Links on the body.
+    std::vector<std::shared_ptr<ChLinkNodeFrame>> frames;
+    std::vector<std::shared_ptr<ChLinkNodeSlopeFrame>> slopes;
+    auto frame = [&](std::shared_ptr<ChNodeFEAxyz> node) {
+        auto link = chrono_types::make_shared<ChLinkNodeFrame>();
+        link->Initialize(node, body);
+        sys.Add(link);
+        frames.push_back(link);
+    };
+    auto slope = [&](std::shared_ptr<ChNodeFEAxyzD> node) {
+        auto link = chrono_types::make_shared<ChLinkNodeSlopeFrame>();
+        link->Initialize(node, body);
+        sys.Add(link);
+        slopes.push_back(link);
+    };
+    frame(tet[3]);
+    frame(shell[0]);
+    slope(shell[0]);
+    frame(shell[3]);
+    slope(shell[3]);
+    frame(quad[5]);
+
+    auto state = [&](std::vector<double>& row, int node) {
+        if (node == 0) {
+            put(row, body->GetPos());
+            put(row, body->GetRot());
+            put(row, body->GetPosDt());
+            put(row, body->GetAngVelLocal());
+        } else if (node <= 4) {
+            put(row, tet[node - 1]->GetPos());
+            put(row, tet[node - 1]->GetPosDt());
+        } else if (node <= 8) {
+            auto& n = shell[node - 5];
+            put(row, n->GetPos());
+            put(row, n->GetSlope1());
+            put(row, n->GetPosDt());
+            put(row, n->GetSlope1Dt());
+        } else if (node <= 16) {
+            auto& n = quad[node - 9];
+            put(row, n->GetPos());
+            put(row, n->GetSlope1());
+            put(row, n->GetSlope2());
+            put(row, n->GetPosDt());
+            put(row, n->GetSlope1Dt());
+            put(row, n->GetSlope2Dt());
+        } else {
+            auto& n = rnodes[node - 17];
+            put(row, n->GetPos());
+            put(row, n->GetRot());
+            put(row, n->GetPosDt());
+            put(row, n->GetAngVelLocal());
+        }
+    };
+    auto print = [](const std::vector<double>& row) {
+        for (size_t i = 0; i < row.size(); ++i)
+            std::cout << (i ? "," : "") << row[i];
+        std::cout << '\n';
+    };
+    for (int node = 0; node <= 20; ++node) {
+        const double kind = node == 0 ? 4 : node <= 4 ? 0 : node <= 8 ? 1 : node <= 16 ? 2 : 3;
+        bool fixed = node == 0 ? body->IsFixed() : std::dynamic_pointer_cast<ChNodeFEAbase>(mesh->GetNode(node - 1))->IsFixed();
+        std::vector<double> row{1., double(node), kind, fixed ? 1. : 0.};
+        state(row, node);
+        print(row);
+    }
+    for (int step = 1; step <= 40; ++step) {
+        sys.DoStepDynamics(1e-3);
+        std::vector<double> row{2., double(step), sys.GetChTime()};
+        for (int node = 0; node <= 20; ++node)
+            state(row, node);
+        auto reaction = [&](const Vec& r, bool) { put(row, r); };
+        reaction(frames[0]->GetReactionOnNode(), false);
+        reaction(frames[1]->GetReactionOnNode(), false);
+        reaction(slopes[0]->GetReactionOnNode(), false);
+        reaction(frames[2]->GetReactionOnNode(), false);
+        reaction(slopes[1]->GetReactionOnNode(), false);
+        reaction(frames[3]->GetReactionOnNode(), false);
+        print(row);
+    }
+}
+CPP
+"${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
+    -I"$root/src" -I"$build" -isystem "$eigen" "$out/mixed.cpp" \
+    -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/mixed"
+"$out/mixed" > "$out/fea-mixed-step.csv"

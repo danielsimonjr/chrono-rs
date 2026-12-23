@@ -1,0 +1,259 @@
+//! One mesh for every node type of Chrono's FEA: `ChNodeFEAxyz` (tetrahedra), `ChNodeFEAxyzD` (ANCF shells
+//! `ChElementShellANCF_3423`), `ChNodeFEAxyzDD` (ANCF shells `ChElementShellANCF_3833` and the other solid-kit ANCF
+//! elements), `ChNodeFEAxyzrot` (`ChElementShellReissner4`) and rigid bodies (`ChBody`, rotation nodes with a mass),
+//! advanced together by the linearized implicit Euler step of [`crate::ancf_core::Mesh`] with its links.
+//!
+//! [`Element`] wraps each element type behind the one interface of the mesh:
+//! - [`Element::Tetra`]: `ChElementTetraCorot_4` with Rayleigh damping, the corotated stiffness frozen at the start
+//!   of each solve, a lumped mass, and the gravity of `ChLoaderGravity` with one point (a quarter of the mass at each
+//!   node), as `ChMesh` applies it automatically;
+//! - [`Element::ShellAncf`] and [`Element::Solid`]: the ANCF elements, with their own gravity;
+//! - [`Element::Reissner`]: the Reissner shell, whose nodes have the position and rotation (seven coordinates) and
+//!   the velocity and angular velocity in the node frame (six), with the gravity of
+//!   [`shell_reissner::Element::gravity_forces`]: its weight by default, twice its weight as compiled
+//!   ([`ReissnerShell::with_compiled_quirks`]).
+//!
+//! Units: metres, kilograms, seconds, newtons, pascals.
+use crate::ancf_core::{self, solid::Solid, Element as MeshElement, Error};
+use crate::math::{Quat, Vec3};
+use crate::shell_reissner::{self, Matrices, Node};
+use crate::tetra::{Rayleigh, Tetra};
+
+/// A mesh of mixed elements, nodes and rigid bodies.
+pub type Mesh = ancf_core::Mesh<Element>;
+
+/// One element of a mixed mesh.
+#[derive(Clone, Debug)]
+pub enum Element {
+    /// `ChElementTetraCorot_4` on four `ChNodeFEAxyz` nodes.
+    Tetra(Box<CorotTetra>),
+    /// `ChElementShellANCF_3423` on four `ChNodeFEAxyzD` nodes.
+    ShellAncf(Box<crate::shell_ancf::Element>),
+    /// An ANCF element of the solid kit (`ChElementShellANCF_3833` on eight `ChNodeFEAxyzDD` nodes and the others).
+    Solid(Box<Solid>),
+    /// `ChElementShellReissner4` on four `ChNodeFEAxyzrot` nodes.
+    Reissner(Box<ReissnerShell>),
+}
+
+/// `ChElementTetraCorot_4` with Rayleigh damping, as the mesh steps it.
+#[derive(Clone, Debug)]
+pub struct CorotTetra {
+    tetra: Tetra,
+    reference: [Vec3; 4],
+    damping: Rayleigh,
+    frozen: Option<[[f64; 12]; 12]>,
+}
+
+impl CorotTetra {
+    /// A tetrahedron on the reference positions (m) with density (kg/m³), Young's modulus (Pa), Poisson's ratio and
+    /// Rayleigh damping.
+    pub fn new(
+        reference: [Vec3; 4],
+        density: f64,
+        young: f64,
+        poisson: f64,
+        damping: Rayleigh,
+    ) -> Result<Self, Error> {
+        damping.validate().map_err(|_| Error::InvalidMaterial)?;
+        let tetra =
+            Tetra::new(reference, density, young, poisson).map_err(|_| Error::InvalidMaterial)?;
+        Ok(Self {
+            tetra,
+            reference,
+            damping,
+            frozen: None,
+        })
+    }
+}
+
+/// `ChElementShellReissner4` as the mesh steps it: the matrices of the state of the last force evaluation are kept.
+#[derive(Clone, Debug)]
+pub struct ReissnerShell {
+    element: shell_reissner::Element,
+    matrices: Option<Matrices>,
+    compiled_quirks: bool,
+}
+
+impl ReissnerShell {
+    /// Wrap an element set up on its reference nodes.
+    pub fn new(element: shell_reissner::Element) -> Self {
+        Self {
+            element,
+            matrices: None,
+            compiled_quirks: false,
+        }
+    }
+
+    /// The same element with the compiled gravity of Chrono, twice the weight
+    /// ([`shell_reissner::Element::gravity_forces`]).
+    pub fn with_compiled_quirks(mut self, compiled_quirks: bool) -> Self {
+        self.compiled_quirks = compiled_quirks;
+        self
+    }
+
+    /// The wrapped element.
+    pub fn element(&self) -> &shell_reissner::Element {
+        &self.element
+    }
+}
+
+/// The error of the Reissner shell as an error of the mesh.
+pub(crate) fn from_reissner(e: shell_reissner::Error) -> Error {
+    match e {
+        shell_reissner::Error::InvalidMaterial => Error::InvalidMaterial,
+        shell_reissner::Error::InvalidLayer => Error::InvalidLayer,
+        shell_reissner::Error::InvalidGeometry => Error::InvalidGeometry,
+        shell_reissner::Error::InvalidInput => Error::InvalidInput,
+        shell_reissner::Error::Degenerate => Error::Degenerate,
+        shell_reissner::Error::NumericalFailure => Error::NumericalFailure,
+        shell_reissner::Error::SolveFailed => Error::SolveFailed,
+    }
+}
+
+/// The error of the mesh as an error of the Reissner shell.
+pub(crate) fn to_reissner(e: Error) -> shell_reissner::Error {
+    match e {
+        Error::InvalidMaterial => shell_reissner::Error::InvalidMaterial,
+        Error::InvalidLayer => shell_reissner::Error::InvalidLayer,
+        Error::InvalidGeometry => shell_reissner::Error::InvalidGeometry,
+        Error::InvalidInput | Error::NotEvaluated => shell_reissner::Error::InvalidInput,
+        Error::Degenerate => shell_reissner::Error::Degenerate,
+        Error::NumericalFailure => shell_reissner::Error::NumericalFailure,
+        Error::SolveFailed => shell_reissner::Error::SolveFailed,
+    }
+}
+
+/// The Reissner node of seven position and six velocity coordinates.
+pub(crate) fn reissner_node(x: &[f64], v: &[f64]) -> Node {
+    Node {
+        position: Vec3::new(x[0], x[1], x[2]),
+        rotation: Quat::new(x[3], x[4], x[5], x[6]),
+        velocity: Vec3::new(v[0], v[1], v[2]),
+        angular_velocity: Vec3::new(v[3], v[4], v[5]),
+    }
+}
+
+fn vec3s<const N: usize>(a: &[f64]) -> [Vec3; N] {
+    std::array::from_fn(|i| Vec3::new(a[3 * i], a[3 * i + 1], a[3 * i + 2]))
+}
+
+fn flatten<const N: usize>(a: [Vec3; N]) -> Vec<f64> {
+    a.iter().flat_map(|v| [v.x, v.y, v.z]).collect()
+}
+
+impl ancf_core::Element for Element {
+    fn node_count(&self) -> usize {
+        match self {
+            Self::Tetra(_) | Self::Reissner(_) => 4,
+            Self::ShellAncf(e) => MeshElement::node_count(&**e),
+            Self::Solid(e) => MeshElement::node_count(&**e),
+        }
+    }
+
+    fn node_dofs(&self) -> usize {
+        match self {
+            Self::Tetra(_) => 3,
+            Self::Reissner(_) => 7,
+            Self::ShellAncf(e) => MeshElement::node_dofs(&**e),
+            Self::Solid(e) => MeshElement::node_dofs(&**e),
+        }
+    }
+
+    fn slot_dofs(&self, slot: usize) -> usize {
+        match self {
+            Self::ShellAncf(e) => MeshElement::slot_dofs(&**e, slot),
+            Self::Solid(e) => MeshElement::slot_dofs(&**e, slot),
+            _ => self.node_dofs(),
+        }
+    }
+
+    fn slot_rotates(&self, _slot: usize) -> bool {
+        matches!(self, Self::Reissner(_))
+    }
+
+    fn internal_forces(&mut self, x: &[f64], v: &[f64]) -> Result<Vec<f64>, Error> {
+        match self {
+            Self::Tetra(t) => {
+                if x.len() != 12 || v.len() != 12 {
+                    return Err(Error::InvalidInput);
+                }
+                let (positions, velocities) = (vec3s::<4>(x), vec3s::<4>(v));
+                let (state, frozen) = t
+                    .tetra
+                    .frozen_response(positions, t.reference)
+                    .map_err(|_| Error::NumericalFailure)?;
+                let (damping, _) = t
+                    .tetra
+                    .rayleigh_tangent(positions, velocities, t.damping, 0., 0.)
+                    .map_err(|_| Error::NumericalFailure)?;
+                t.frozen = Some(frozen);
+                Ok(flatten(std::array::from_fn::<Vec3, 4, _>(|i| {
+                    state.forces[i] + damping[i]
+                })))
+            }
+            Self::ShellAncf(e) => MeshElement::internal_forces(&mut **e, x, v),
+            Self::Solid(e) => MeshElement::internal_forces(&mut **e, x, v),
+            Self::Reissner(s) => {
+                if x.len() != 28 || v.len() != 24 {
+                    return Err(Error::InvalidInput);
+                }
+                let nodes: [Node; 4] =
+                    std::array::from_fn(|i| reissner_node(&x[7 * i..], &v[6 * i..]));
+                let forces = s.element.internal_forces(&nodes).map_err(from_reissner)?;
+                s.matrices = Some(s.element.matrices(&nodes).map_err(from_reissner)?);
+                Ok(forces.to_vec())
+            }
+        }
+    }
+
+    fn krm(&self, k: f64, r: f64, m: f64) -> Result<Vec<f64>, Error> {
+        if ![k, r, m].iter().all(|f| f.is_finite()) {
+            return Err(Error::InvalidInput);
+        }
+        match self {
+            Self::Tetra(t) => {
+                let frozen = t.frozen.as_ref().ok_or(Error::NotEvaluated)?;
+                let stiffness = k + r * t.damping.beta;
+                let mass = (m + r * t.damping.alpha) * t.tetra.nodal_mass();
+                let mut h = Vec::with_capacity(144);
+                for (i, row) in frozen.iter().enumerate() {
+                    h.extend(
+                        row.iter()
+                            .enumerate()
+                            .map(|(j, a)| stiffness * a + if i == j { mass } else { 0. }),
+                    );
+                }
+                Ok(h)
+            }
+            Self::ShellAncf(e) => MeshElement::krm(&**e, k, r, m),
+            Self::Solid(e) => MeshElement::krm(&**e, k, r, m),
+            Self::Reissner(s) => {
+                let x = s.matrices.as_ref().ok_or(Error::NotEvaluated)?;
+                let mut h = Vec::with_capacity(576);
+                for i in 0..24 {
+                    h.extend(
+                        (0..24).map(|j| {
+                            k * x.stiffness[i][j] + r * x.damping[i][j] + m * x.mass[i][j]
+                        }),
+                    );
+                }
+                Ok(h)
+            }
+        }
+    }
+
+    fn gravity_forces(&self, g: [f64; 3]) -> Result<Vec<f64>, Error> {
+        match self {
+            Self::Tetra(t) => {
+                let w = Vec3::new(g[0], g[1], g[2]) * t.tetra.nodal_mass();
+                Ok(flatten([w; 4]))
+            }
+            Self::ShellAncf(e) => MeshElement::gravity_forces(&**e, g),
+            Self::Solid(e) => MeshElement::gravity_forces(&**e, g),
+            Self::Reissner(s) => {
+                let g = Vec3::new(g[0], g[1], g[2]);
+                Ok(s.element.gravity_forces(g, s.compiled_quirks).to_vec())
+            }
+        }
+    }
+}

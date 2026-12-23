@@ -1,0 +1,114 @@
+// The mixed mesh of fea::step through WebAssembly: the same fixture as fea_mixed_step.rs (a tetrahedron, an ANCF 3423
+// shell, an ANCF 3833 shell, a Reissner shell and a rigid body joined by ChLinkNodeFrame and ChLinkNodeSlopeFrame,
+// src/tests/rust/fea-mixed-step.sh), the limits of the export and the state after rejected calls.
+// Tolerances as in fea_mixed_step.rs: 1e-9 on positions and velocities, 1e-7 on the reactions (Eigen's SparseLU and
+// the dense LU of the port pivot differently on the stiff shell and link rows).
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createMixedMesh } from "../web/chrono.mjs";
+
+const STATE_TOL = 1e-9;
+const REACTION_TOL = 1e-7;
+const module = await WebAssembly.compile(await readFile(
+    process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
+const csv = await readFile(new URL("fea-mixed-step.csv", import.meta.url), "utf8");
+const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
+const kindNames = ["xyz", "xyzD", "xyzDD", "xyzrot", "xyzrot"];
+const sizes = [[3, 3], [6, 6], [9, 9], [7, 6], [7, 6]];
+
+async function build(compiledQuirks) {
+    const mesh = await createMixedMesh(module, { gravity: [0, 0, -9.81] });
+    const kinds = [];
+    for (const r of rows.filter(r => r[0] === 1)) {
+        const [np, nv] = sizes[r[2]];
+        const id = mesh.addNode(kindNames[r[2]], { x: r.slice(4, 4 + np), v: r.slice(4 + np, 4 + np + nv) }, r[3] === 1);
+        assert.equal(id, r[1]);
+        kinds.push(r[2]);
+    }
+    mesh.setMass(0, 1, [[0.02, 0.002, -0.001], [0.002, 0.03, 0.0015], [-0.001, 0.0015, 0.04]]);
+    mesh.setLoad(19, [0, 0, -0.5], [0.01, 0, 0]);
+    mesh.addTetra([1, 2, 3, 4], { density: 1000, young: 2e6, poisson: 0.3, alpha: 0.1, beta: 0.001 });
+    const ancf = { thickness: 0.01, angle: 0, density: 500, young: 1e6, poisson: 0.3 };
+    mesh.addShellAncf([5, 6, 7, 8], { lengthX: 0.3, lengthY: 0.3, alpha: 0.01, layers: [ancf] });
+    const quad = { thickness: 0.02, angle: 0, density: 500, young: 5e7, poisson: 0.3 };
+    mesh.addShell3833([9, 10, 11, 12, 13, 14, 15, 16], { alpha: 0.01, layers: [quad] });
+    const reissner = { thickness: 0.01, density: 500, young: 1e6, poisson: 0.3, shearFactor: 1, torqueFactor: 0.1, damping: 0.01 };
+    mesh.addReissner([17, 18, 19, 20], { layers: [reissner], compiledQuirks });
+    const links = [
+        mesh.addFrameLink(4, 0), mesh.addFrameLink(5, 0), mesh.addSlopeLink(5, 0),
+        mesh.addFrameLink(8, 0), mesh.addSlopeLink(8, 0), mesh.addFrameLink(14, 0),
+    ];
+    return { mesh, kinds, links };
+}
+
+const { mesh, kinds, links } = await build(true);
+let [state, reaction, samples] = [0, 0, 0];
+for (const r of rows.filter(r => r[0] === 2)) {
+    mesh.step(1e-3);
+    let k = 3;
+    for (const [id, kind] of kinds.entries()) {
+        const { time, x, v } = mesh.node(id, kindNames[kind]);
+        assert.ok(Math.abs(time - r[2]) < 1e-15);
+        const [np, nv] = sizes[kind];
+        [...x, ...v].forEach((a, j) => {
+            state = Math.max(state, Math.abs(a - r[k + j]));
+            samples++;
+        });
+        k += np + nv;
+    }
+    for (const link of links) {
+        mesh.reaction(link).forEach((a, j) => {
+            reaction = Math.max(reaction, Math.abs(a - r[k + j]));
+            samples++;
+        });
+        k += 3;
+    }
+    assert.equal(k, r.length);
+}
+console.log(`fea-mixed-step: ${samples} values, largest state error ${state}, reaction error ${reaction}`);
+assert.ok(state < STATE_TOL, `state error ${state}`);
+assert.ok(reaction < REACTION_TOL, `reaction error ${reaction}`);
+
+// Rejected calls leave the mesh as it was.
+{
+    const { mesh } = await build(false);
+    const before = kinds.map((kind, id) => mesh.node(id, kindNames[kind]));
+    assert.throws(() => mesh.step(-1e-3));
+    assert.throws(() => mesh.step(0));
+    assert.throws(() => mesh.addFrameLink(0, 4));
+    assert.throws(() => mesh.addSlopeLink(4, 0));
+    assert.throws(() => mesh.addTetra([1, 2, 3, 99], { density: 1000, young: 2e6, poisson: 0.3 }));
+    assert.throws(() => mesh.addReissner([5, 6, 7, 8], { layers: [{ thickness: 0.01, density: 500, young: 1e6, poisson: 0.3 }] }));
+    assert.throws(() => mesh.setLoad(5, [0, 0, 1], [1, 0, 0]));
+    assert.throws(() => mesh.setMass(5, 1, [[1, 0, 0], [0, 0, 0], [0, 0, 0]]));
+    assert.throws(() => mesh.addShellAncf([5, 6, 7, 8], { lengthX: 0.3, lengthY: 0.3,
+        layers: new Array(17).fill({ thickness: 0.001, density: 500, young: 1e6, poisson: 0.3 }) }));
+    assert.throws(() => mesh.reaction(6));
+    kinds.forEach((kind, id) => assert.deepEqual(mesh.node(id, kindNames[kind]), before[id]));
+}
+
+// The limit of unknowns (1536 coordinates plus three per link in WebAssembly): the largest mesh steps with the memory
+// below 96 MiB, one node more is refused.
+{
+    const mesh = await createMixedMesh(module, { gravity: [0, 0, -9.81] });
+    for (let i = 0; i < 512; i++) {
+        mesh.addNode("xyz", { x: [i, 0, 0], v: [0, 0, 0] });
+        mesh.setMass(i, 1);
+    }
+    assert.throws(() => mesh.addNode("xyz", { x: [0, 0, 0], v: [0, 0, 0] }));
+    mesh.step(1e-3);
+    const { v } = mesh.node(511, "xyz");
+    assert.ok(Math.abs(v[2] + 9.81e-3) < 1e-15);
+    assert.ok(mesh.memoryBytes() < 96 * 2 ** 20, `memory ${mesh.memoryBytes()}`);
+}
+
+// The limit of elements (1024 in WebAssembly), with the largest element, the Reissner shell.
+{
+    const mesh = await createMixedMesh(module);
+    const corners = [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]];
+    const nodes = corners.map(p => mesh.addNode("xyzrot", { x: [...p, 1, 0, 0, 0], v: [0, 0, 0, 0, 0, 0] }));
+    const layers = [{ thickness: 0.01, density: 500, young: 1e6, poisson: 0.3 }];
+    for (let i = 0; i < 1024; i++) mesh.addReissner(nodes, { layers });
+    assert.throws(() => mesh.addReissner(nodes, { layers }));
+    assert.ok(mesh.memoryBytes() < 96 * 2 ** 20, `memory ${mesh.memoryBytes()}`);
+}
