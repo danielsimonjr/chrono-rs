@@ -17,18 +17,21 @@
 //! iteration for the vectors), where SEA-Stack calls `JacobiSVD`; the fitted modes do not
 //! depend on the signs or the basis of the singular vectors.
 //!
-//! The first evaluation integrates over 0.001 s (`kFallbackDt`), as compiled. The header
-//! documents `r2_threshold` as the minimum R² for a fit to be accepted, while the compiled
-//! fitter only validates it; by default a pair whose best R² is below it is dropped, and
-//! `compiled_quirks` keeps every fit. Units: kernels in N/(m/s)/s (and the rotational
-//! equivalents), times in s.
+//! Each evaluation integrates over `dt = time - prev_time`, as the header documents. The
+//! first evaluation has no previous time: it integrates over the co-simulation step that
+//! `OnDoStepDynamics(time, step)` receives when the caller gives one, while the compiled
+//! component integrates over `kFallbackDt = 0.001` s whatever the step
+//! (radiation_ss_component.cpp:189), which `compiled_quirks` selects. `r2_threshold` is
+//! validated but accepts or drops no fit, as compiled: the fitter keeps the best R² of all
+//! orders, and a dropped pair would lose its radiation load. Units: kernels in N/(m/s)/s (and
+//! the rotational equivalents), times in s.
 use crate::mbs_yaml::tdpf::Radiation;
 use crate::modal_eigen::{complex_schur, CMat, C64};
 
 /// `kKernelZeroThreshold`: kernels with a smaller norm are not fitted.
 const ZERO_KERNEL: f64 = 1e-10;
 /// `kFallbackDt` of the first evaluation (s).
-const FALLBACK_DT: f64 = 0.001;
+pub const FALLBACK_DT: f64 = 0.001;
 /// Largest accepted `max_order` (the C++ has no limit; the fit work grows with its fourth
 /// power).
 pub const MAX_ORDER: i32 = 32;
@@ -677,8 +680,8 @@ pub fn modes(fit: &Fit) -> Option<Vec<Mode>> {
 impl StateSpace {
     /// `RadiationStateSpaceComponent::InitializeFromRirf` for the `6N × 6N` kernels of
     /// `kernel` (row-major pairs, `steps` samples each, spacing from `times`) with the options
-    /// of `radiation`: `max_order` ≤ 0 means 10 and an `r2_threshold` outside (0, 1] means 0.95,
-    /// as the fitter resets them. `Err` for a `max_order` above [MAX_ORDER], a nonpositive
+    /// of `radiation`: `max_order` ≤ 0 means 10, as the fitter resets it; `r2_threshold` drops
+    /// no fit. `Err` for a `max_order` above [MAX_ORDER], a nonpositive
     /// `max_hankel_size` or `r2_num_samples` (the C++ divides by zero or sizes a negative
     /// vector), RIRF times that are not increasing, or a fit work above [MAX_FIT_WORK].
     pub fn new(
@@ -686,7 +689,6 @@ impl StateSpace {
         n6: usize,
         times: &[f64],
         radiation: &Radiation,
-        compiled_quirks: bool,
     ) -> Result<Self, String> {
         let steps = times.len();
         if steps == 0 || kernel.len() != n6 * n6 * steps {
@@ -703,11 +705,6 @@ impl StateSpace {
         if radiation.max_hankel_size <= 0 || radiation.r2_num_samples <= 0 {
             return Err("state-space max_hankel_size and r2_num_samples must be positive".into());
         }
-        let threshold = if radiation.r2_threshold > 0. && radiation.r2_threshold <= 1. {
-            radiation.r2_threshold
-        } else {
-            0.95
-        };
         let dt = if steps > 1 {
             (times[steps - 1] - times[0]) / (steps - 1) as f64
         } else {
@@ -743,9 +740,6 @@ impl StateSpace {
             ) else {
                 continue;
             };
-            if !compiled_quirks && fit.r2 < threshold {
-                continue;
-            }
             let Some(modes) = modes(&fit) else { continue };
             pairs.push(Pair {
                 i: index / n6,
@@ -770,11 +764,14 @@ impl StateSpace {
 
     /// `Compute` at `time` for the `6N` velocities: the radiation forces `Σ_j H z_ij` per DOF
     /// (the load is their negative) and the mode states after the step, without changing the
-    /// model.
-    pub fn compute(&self, time: f64, velocities: &[f64]) -> (Vec<f64>, Vec<f64>) {
+    /// model. `first_step` (s, positive) is the interval of the first evaluation after a reset;
+    /// later evaluations use `time` minus the previous time ([FALLBACK_DT] when that is not
+    /// positive, as compiled).
+    pub fn compute(&self, time: f64, velocities: &[f64], first_step: f64) -> (Vec<f64>, Vec<f64>) {
         let dt = match self.previous {
             Some(p) if time - p > 0. => time - p,
-            _ => FALLBACK_DT,
+            Some(_) => FALLBACK_DT,
+            None => first_step,
         };
         let mut states = self.states.clone();
         let mut forces = vec![0.; velocities.len()];

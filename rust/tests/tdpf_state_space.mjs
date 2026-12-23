@@ -73,16 +73,38 @@ for (const [index, [bytes, bodies, options]] of scenes.entries()) {
             loads++;
         }
     }
-    // The documented default drops the fits with R² below the threshold of 0.95.
+    // The default keeps every fit too: r2Threshold drops no pair, as compiled.
     const documented = await createTdpfHydro(module, bytes, bodies, withQuirks(options, false));
-    assert.equal(documented.stateSpacePairs().length, fitted.filter(r => r[5] >= 0.95).length, `scene ${index} documented pairs`);
+    assert.equal(documented.stateSpacePairs().length, fitted.length, `scene ${index} default pairs`);
 }
 
-// A stricter threshold keeps only the heave kernel of the sphere; RIRF models have no pairs.
-const strict = await createTdpfHydro(module, sphere, 1, { radiation: { method: "state_space", r2Threshold: 0.997 } });
-assert.deepEqual(strict.stateSpacePairs().map(p => [p.i, p.j]), [[2, 2]]);
+// A threshold of 0.997 or 1 drops no pair; RIRF models have no pairs.
+for (const r2Threshold of [0.997, 1]) {
+    const strict = await createTdpfHydro(module, sphere, 1, { radiation: { method: "state_space", r2Threshold } });
+    assert.equal(strict.stateSpacePairs().length, 10);
+}
 assert.deepEqual((await createTdpfHydro(module, sphere, 1, {})).stateSpacePairs(), []);
-assert.deepEqual((await createTdpfHydro(module, sphere, 1, { radiation: { method: "state_space", r2Threshold: 1 } })).stateSpacePairs(), []);
+
+// The first evaluation integrates over the step of setStep (1 ms with compiledQuirks): the
+// radiation load at rest is 0, so the load difference to a body at rest is the radiation.
+{
+    const v = [0.3, -0.2, 0.5], w = [0.04, -0.03, 0.02];
+    const radiation = async (quirks, h) => {
+        const moving = await createTdpfHydro(module, sphere, 1, withQuirks(scenes[0][2], quirks));
+        const still = await createTdpfHydro(module, sphere, 1, withQuirks(scenes[0][2], quirks));
+        if (h) { moving.setStep(h); still.setStep(h); }
+        const [c] = moving.equilibrium();
+        const a = moving.evaluate([{ position: c, rotation: [1, 0, 0, 0], velocity: v, angularVelocity: w }], 0)[0];
+        const b = still.evaluate([{ position: c, rotation: [1, 0, 0, 0], velocity: [0, 0, 0], angularVelocity: [0, 0, 0] }], 0)[0];
+        return a.force[2] - b.force[2];
+    };
+    const [none, quirky, fast, slow] = [await radiation(false, 0), await radiation(true, 0.1), await radiation(false, 0.001), await radiation(false, 0.1)];
+    assert.equal(quirky, none);
+    assert.equal(fast, none);
+    assert.ok(Math.abs(slow) > 10 * Math.abs(fast), `${slow} vs ${fast}`);
+    const m = await createTdpfHydro(module, sphere, 1, scenes[0][2]);
+    for (const h of [0, -1, NaN, Infinity]) assert.throws(() => m.setStep(h));
+}
 
 // Rejections: order above 32, nonpositive Hankel size or sample count, smoothing or taper
 // with the state space, an unknown method, and the work limit of the fit.

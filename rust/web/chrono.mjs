@@ -21046,6 +21046,9 @@ export async function createTdpfHydro(source, bytes, bodies = 1, options = {}) {
             return { elevation, velocity: rest.slice(0, 3), acceleration: rest.slice(3) };
         },
         reset() { query(3); },
+        // The co-simulation step h (s) of OnDoStepDynamics: the state-space radiation integrates its
+        // first evaluation after a reset over h (0.001 s with compiledQuirks or without a step).
+        setStep(h) { query(7, h); },
         equilibrium: () => groups(query(4), 3),
         // Fitted state-space kernels (radiation method "state_space"): { i, j, r2, modes }.
         stateSpacePairs: () => groups(query(6).subarray(1), 4).map(([i, j, r2, modes]) => ({ i, j, r2, modes })),

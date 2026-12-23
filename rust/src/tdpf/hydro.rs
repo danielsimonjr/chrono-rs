@@ -375,6 +375,10 @@ pub struct HydroModel {
     radiation: Option<RadiationMemory>,
     /// `RadiationStateSpaceComponent`, in place of `radiation` with `STATE_SPACE`.
     state_space: Option<StateSpace>,
+    /// Interval of the first state-space evaluation (s): the step of [Self::set_step], or
+    /// `kFallbackDt` with `compiled_quirks` or without a step.
+    first_step: Option<f64>,
+    compiled_quirks: bool,
     excitation: Excitation,
     /// True after the first evaluation of the current exchange (`m_state_refreshed`).
     time: f64,
@@ -654,13 +658,7 @@ impl HydroModel {
             }
         }
         let (radiation, state_space) = if state_space_method {
-            let fitted = StateSpace::new(
-                &kernel,
-                n6,
-                &times,
-                &options.radiation,
-                options.compiled_quirks,
-            )?;
+            let fitted = StateSpace::new(&kernel, n6, &times, &options.radiation)?;
             (None, Some(fitted))
         } else {
             let memory =
@@ -764,6 +762,8 @@ impl HydroModel {
             wave,
             radiation,
             state_space,
+            first_step: None,
+            compiled_quirks: options.compiled_quirks,
             excitation,
             time: f64::NEG_INFINITY,
         })
@@ -787,6 +787,18 @@ impl HydroModel {
     /// The wave field (no component in still water).
     pub fn wave(&self) -> &WaveField {
         &self.wave
+    }
+
+    /// The co-simulation step (s) of `OnDoStepDynamics(time, step)`: the state-space radiation
+    /// integrates its first evaluation after a reset over it (radiation_ss_component.cpp:189
+    /// uses 0.001 s whatever the step; `compiled_quirks` keeps that). `false`, with the model
+    /// unchanged, for a step that is not positive and finite.
+    pub fn set_step(&mut self, step: f64) -> bool {
+        if !(step > 0. && step.is_finite()) {
+            return false;
+        }
+        self.first_step = Some(step);
+        true
     }
 
     /// The fitted state-space radiation (`STATE_SPACE`), if selected.
@@ -831,7 +843,7 @@ impl HydroModel {
     /// count, nonfinite input, a time not after the previous one (the C++ throws for an
     /// equal time) or a radiation history above [MAX_TABLE] values.
     pub fn evaluate(&mut self, states: &[BodyState], time: f64) -> Option<Vec<BodyForce>> {
-        let (forces, pending) = self.prepare(states, time)?;
+        let (forces, pending) = self.prepare(states, time, self.first_step)?;
         self.commit(pending);
         Some(forces)
     }
@@ -848,10 +860,12 @@ impl HydroModel {
     }
 
     /// [Self::evaluate] without changing the model: the loads and the sample to commit.
+    /// `step` is the co-simulation step (s) of `OnDoStepDynamics(time, step)`.
     pub(crate) fn prepare(
         &self,
         states: &[BodyState],
         time: f64,
+        step: Option<f64>,
     ) -> Option<(Vec<BodyForce>, Pending)> {
         if states.len() != self.bodies || !time.is_finite() || time <= self.time {
             return None;
@@ -920,7 +934,11 @@ impl HydroModel {
                     ]
                 })
                 .collect();
-            let (forces, next) = ss.compute(time, &velocities);
+            let first = match step {
+                Some(h) if !self.compiled_quirks && h > 0. && h.is_finite() => h,
+                _ => super::state_space::FALLBACK_DT,
+            };
+            let (forces, next) = ss.compute(time, &velocities, first);
             for (b, f) in out.iter_mut().enumerate() {
                 f.force -= Vec3::new(forces[6 * b], forces[6 * b + 1], forces[6 * b + 2]);
                 f.torque -= Vec3::new(forces[6 * b + 3], forces[6 * b + 4], forces[6 * b + 5]);

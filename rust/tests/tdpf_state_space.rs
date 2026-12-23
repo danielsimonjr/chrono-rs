@@ -217,50 +217,35 @@ fn state_space_loads_match_chrono() {
 }
 
 #[test]
-fn documented_threshold_drops_poor_fits() {
+fn threshold_keeps_every_fit() {
+    // ChTdpfStateSpaceOptions::r2_threshold (radiation_types.h:103) is documented as the minimum
+    // R² for acceptance, but the same comment says the fitter keeps the best R² of all orders,
+    // and the fitter only validates the value. A dropped pair would carry no radiation load at
+    // all, which is worse than a poor fit, so the threshold never drops a pair, as compiled.
     let rows = rows();
-    // Compiled: every fit; documented default: the fits with R² below 0.95 are dropped.
     for index in 0..3 {
         let all = rows
             .iter()
             .filter(|r| r[0] == 0. && r[1] as usize == index)
             .count();
-        let good = rows
-            .iter()
-            .filter(|r| r[0] == 0. && r[1] as usize == index && r[5] >= 0.95)
-            .count();
-        for (quirks, expected) in [(true, all), (false, good)] {
+        for quirks in [false, true] {
             let (file, n, o) = scene(index, quirks);
             let model = HydroModel::new(&data(file, n), n, &o).unwrap();
             assert_eq!(
                 model.state_space().unwrap().pairs.len(),
-                expected,
+                all,
                 "scene {index}"
             );
         }
     }
-    // The sphere fits all pass 0.95, so the default replays the reference; the OSWEC default does not.
-    assert!(loads(&rows, 0, false).is_ok());
-    assert!(loads(&rows, 2, false).is_err());
-    // A stricter threshold keeps the heave kernel (R² 0.998) and drops the others.
-    let (file, n, mut o) = scene(0, false);
-    o.radiation.r2_threshold = 0.997;
-    let model = HydroModel::new(&data(file, n), n, &o).unwrap();
-    let pairs: Vec<(usize, usize)> = model
-        .state_space()
-        .unwrap()
-        .pairs
-        .iter()
-        .map(|p| (p.i, p.j))
-        .collect();
-    assert_eq!(pairs, vec![(2, 2)]);
-    // A threshold of 1 drops every fit; the model then has no radiation force.
-    let (file, n, mut o) = scene(0, false);
-    o.radiation.r2_threshold = 1.;
-    let model = HydroModel::new(&data(file, n), n, &o).unwrap();
-    assert!(model.state_space().unwrap().pairs.is_empty());
-    // Out-of-range thresholds and orders fall back to 0.95 and 10, as the fitter resets them.
-    for (threshold, order) in [(0., 0), (1.5, -3)] {
+    // The OSWEC has fits below 0.95; the default still replays the reference.
+    assert!(rows.iter().any(|r| r[0] == 0. && r[1] == 2. && r[5] < 0.95));
+    for index in 0..3 {
+        let (err, count) = loads(&rows, index, false).unwrap();
+        assert!(count > 0 && err <= LOAD, "scene {index}: {err}");
+    }
+    // A threshold of 1 or outside (0, 1] changes nothing.
+    for (threshold, order) in [(1., 10), (0., 0), (1.5, -3)] {
         let (file, n, mut o) = scene(0, false);
         o.radiation.r2_threshold = threshold;
         o.radiation.max_order = order;
@@ -269,18 +254,80 @@ fn documented_threshold_drops_poor_fits() {
     }
 }
 
+/// The radiation load of the first state-space evaluation after a reset, integrated in closed
+/// form over `h` for the velocity held at `v` from zero mode states.
+fn first_radiation(model: &HydroModel, v: &[f64], h: f64) -> Vec<f64> {
+    let mut f = vec![0.; v.len()];
+    for p in &model.state_space().unwrap().pairs {
+        for m in &p.modes {
+            let decay = (-m.alpha * h).exp();
+            if m.omega == 0. {
+                f[p.i] -= m.h_c * (1. - decay) / m.alpha * v[p.j];
+            } else {
+                let (c, s) = ((m.omega * h).cos(), (m.omega * h).sin());
+                let d = m.alpha * m.alpha + m.omega * m.omega;
+                let int_cos = (m.alpha - decay * (m.alpha * c - m.omega * s)) / d;
+                let int_sin = (m.omega - decay * (m.omega * c + m.alpha * s)) / d;
+                f[p.i] -= (m.h_c * int_cos + m.h_s * int_sin) * v[p.j];
+            }
+        }
+    }
+    f
+}
+
 #[test]
-fn state_space_follows_the_convolution() {
-    // The two radiation forms differ by the fit, not by rounding: the Hankel fits of the sphere
-    // (R² 0.995 to 0.998, the same modes as the C++) have frequency responses 5 % (heave) to
-    // 30 % (surge, pitch at 0.3 rad/s) away from the transform of the RIRF table at the
-    // frequencies of this motion, and the discrete update lags the convolution by part of a
-    // step. Seen: 10.7 % of the peak radiation force at a step of 0.1 s, 8.5 % at 0.02 s. The
-    // bound of 12 % checks that the state space carries the radiation force of the right size
-    // and phase (a sign or factor error gives a gap of 100 % or more), not that it equals the
-    // convolution.
+fn first_evaluation_integrates_over_the_step() {
+    // Declared before the comparison: 1e-12 of the largest radiation load (closed form, the
+    // same operations in another order).
+    const TOL: f64 = 1e-12;
     let d = data("sphere_5.0/sphere.h5", 1);
-    let (_, _, ss) = scene(0, true);
+    let v = [0.3, -0.2, 0.5, 0.04, -0.03, 0.02];
+    for (quirks, h, expected_dt) in [(false, 0.1, 0.1), (false, 0.02, 0.02), (true, 0.1, 0.001)] {
+        let (_, _, o) = scene(0, quirks);
+        let mut model = HydroModel::new(&d, 1, &o).unwrap();
+        let mut still = model.clone();
+        let cg = model.equilibrium(0).unwrap();
+        let state = |v: &[f64]| BodyState {
+            position: cg,
+            rotation: Quat::IDENTITY,
+            velocity: Vec3::new(v[0], v[1], v[2]),
+            angular_velocity: Vec3::new(v[3], v[4], v[5]),
+        };
+        assert!(model.set_step(h) && still.set_step(h));
+        let with = model.evaluate(&[state(&v)], 0.).unwrap()[0];
+        let without = still.evaluate(&[state(&[0.; 6])], 0.).unwrap()[0];
+        let got = [
+            with.force.x - without.force.x,
+            with.force.y - without.force.y,
+            with.force.z - without.force.z,
+            with.torque.x - without.torque.x,
+            with.torque.y - without.torque.y,
+            with.torque.z - without.torque.z,
+        ];
+        let want = first_radiation(&model, &v, expected_dt);
+        let scale = want.iter().fold(0f64, |m, x| m.max(x.abs()));
+        assert!(scale > 1., "{scale}");
+        for (g, w) in got.iter().zip(&want) {
+            assert!(
+                (g - w).abs() <= TOL * scale,
+                "quirks {quirks} h {h}: {g} vs {w}"
+            );
+        }
+        // After a reset the given step still applies; an invalid step is refused unchanged.
+        assert!(!model.set_step(0.) && !model.set_step(f64::NAN) && !model.set_step(-1.));
+        model.reset();
+        still.reset();
+        let again = model.evaluate(&[state(&v)], 0.).unwrap()[0];
+        assert_eq!(again, with);
+    }
+}
+
+/// Largest gap between the state-space and the convolution radiation force of the 5 m sphere
+/// under the prescribed motion, over 30 s at step `dt`, relative to the peak radiation force.
+fn gap_to_convolution(max_hankel_size: i32, dt: f64) -> f64 {
+    let d = data("sphere_5.0/sphere.h5", 1);
+    let (_, _, mut ss) = scene(0, true);
+    ss.radiation.max_hankel_size = max_hankel_size;
     let mut conv = ss.clone();
     conv.radiation.method = RadiationMethod::RirfConvolution;
     let (mut a, mut b) = (
@@ -289,8 +336,8 @@ fn state_space_follows_the_convolution() {
     );
     let mut still = HydroModel::new(&d, 1, &conv).unwrap();
     let (mut peak, mut gap) = (0f64, 0f64);
-    for step in 0..300 {
-        let t = step as f64 * 0.1;
+    for step in 0..(30. / dt).round() as usize {
+        let t = step as f64 * dt;
         let s = motion(&a, 1, t);
         let mut rest = s.clone();
         rest[0].velocity = Vec3::ZERO;
@@ -300,16 +347,34 @@ fn state_space_follows_the_convolution() {
             b.evaluate(&s, t).unwrap()[0],
             still.evaluate(&rest, t).unwrap()[0],
         );
-        let rad = fb.force - f0.force;
-        peak = peak.max(rad.norm());
+        peak = peak.max((fb.force - f0.force).norm());
         gap = gap.max((fa.force - fb.force).norm());
     }
     assert!(peak > 1e4, "{peak}");
-    assert!(gap < 0.12 * peak, "{gap} vs {peak}");
-    assert!(
-        gap > 1e-6 * peak,
-        "the two methods are not the same computation"
-    );
+    gap / peak
+}
+
+#[test]
+fn state_space_follows_the_convolution() {
+    // The gap has two parts. The fit: the default max_hankel_size of 200 uses only the first
+    // 400 of the 1001 RIRF samples (6 of 15 s), and the fitted kernels then miss the tail. The
+    // step: each update holds the velocity of the end of the step over the whole step. Measured
+    // gaps (fraction of the peak radiation force), against which the bounds are set:
+    //   max_hankel_size 200: 0.1067 at dt 0.1 s, 0.0848 at dt 0.02 s (max_order 10 to 32 and
+    //                        r2_num_samples 50 or 1001 change the third digit only);
+    //   max_hankel_size 400: 0.0516 at dt 0.1 s, 0.0107 at dt 0.02 s (500 and 700: the same).
+    // A sign or factor error gives a gap of 100 % or more.
+    let gaps = [
+        (200, 0.1, 0.11),
+        (200, 0.02, 0.09),
+        (400, 0.1, 0.055),
+        (400, 0.02, 0.012),
+    ];
+    for (hankel, dt, bound) in gaps {
+        let gap = gap_to_convolution(hankel, dt);
+        assert!(gap < bound, "hankel {hankel} dt {dt}: {gap}");
+        assert!(gap > 1e-4, "the two methods are not the same computation");
+    }
 }
 
 #[test]
@@ -394,7 +459,7 @@ fn modes_integrate_the_fitted_kernels() {
     let (mut peak, mut worst) = (0f64, 0f64);
     for k in 0..60 {
         let t = k as f64 * dt;
-        let (forces, states) = ss.compute(t, &velocity(t));
+        let (forces, states) = ss.compute(t, &velocity(t), 0.001);
         ss.commit(t, states);
         let mut expected = [0.; 6];
         for pair in &ss.pairs {

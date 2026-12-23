@@ -384,7 +384,9 @@ fn read_state(s: &[f64]) -> BodyState {
 /// elevation, velocity and acceleration at the input (x, y, z) and time `argument`. 3:
 /// reset. 4: equilibrium (center of gravity) per body. 5: wave components (omega, k,
 /// direction, amplitude, phase each). 6: the number of fitted state-space pairs, then
-/// force DOF, velocity DOF, R² and mode count of each. Returns the output length, or 0.
+/// force DOF, velocity DOF, R² and mode count of each. 7: the co-simulation step `argument`
+/// (s) of the first state-space evaluation after a reset (`HydroModel::set_step`). Returns the
+/// output length, or 0.
 #[no_mangle]
 pub extern "C" fn tdpf_hydro_query(action: u32, argument: f64) -> usize {
     HYDRO.with_borrow_mut(|slot| {
@@ -453,6 +455,12 @@ pub extern "C" fn tdpf_hydro_query(action: u32, argument: f64) -> usize {
                     for p in pairs {
                         out.extend([p.i as f64, p.j as f64, p.r2, p.modes.len() as f64]);
                     }
+                }
+                7 => {
+                    if !m.set_step(argument) {
+                        return 0;
+                    }
+                    out.push(argument);
                 }
                 _ => return 0,
             }

@@ -343,7 +343,7 @@ impl FloatingSystem {
             return None;
         }
         let states: Vec<BodyState> = self.bodies.iter().map(FloatingBody::state).collect();
-        let (loads, pending) = self.model.prepare(&states, self.time)?;
+        let (loads, pending) = self.model.prepare(&states, self.time, Some(h))?;
         let n6 = 6 * self.bodies.len();
         let m = self.mass_matrix();
         let u: Vec<f64> = self
