@@ -4,7 +4,8 @@
 //! composition of `ChPart`, the world frame of `ChWorldFrame`, the default
 //! queries of `ChTerrain`, the gear state machine of `ChTransmission` and the
 //! kinematic queries of `ChChassis` and `ChVehicle`, and the input state of
-//! `ChDriver`.
+//! `ChDriver`. [record] holds the names, output flags, visualization types
+//! and component lists of the parts.
 //!
 //! The derived subsystems live in [crate::chassis], [crate::wheeled],
 //! [crate::driveline], [crate::powertrain] and [crate::driver]. The enumerated
@@ -15,8 +16,10 @@
 //! quaternions or proper rotation matrices.
 
 mod chassis;
+mod clock;
 mod driver;
 mod part;
+pub mod record;
 mod tag;
 mod terrain;
 mod transmission;
@@ -24,6 +27,7 @@ mod world_frame;
 
 pub use crate::driveline::track::part_tag;
 pub use chassis::ChassisKinematics;
+pub use clock::{next_vehicle_tag, StepClock};
 pub use driver::{DriverCommands, LOG_HEADER};
 pub use part::{transform_inertia_matrix, InertiaSum, PartInertia};
 pub use tag::{extract_part_tag, extract_vehicle_tag, generate_tag};

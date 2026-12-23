@@ -8,10 +8,10 @@
 //! the steering actuator and the braking input to the four hub brakes. The
 //! tires of the [System] evaluate their forces on the spindles inside the
 //! step. Advance takes one coupled step of the bodies and the shafts.
-use super::{Vehicle, VehicleSpec};
+use super::{Axle, Vehicle, VehicleSpec};
 use crate::{
     archive::{Reader, Writer},
-    brake::set_braking,
+    brake::{set_brake_locking, set_braking},
     coupled::Couplings,
     joints::{Joint, Rotation},
     kinematics::MovingFrame,
@@ -23,6 +23,7 @@ use crate::{
     shaft::{checkpoint::Train, Error, Link},
     steering::set_steering,
     vehicle_core::{DriverCommands, InertiaSum, PartInertia},
+    wheel::{Side, TIRE_FAMILY, WHEEL_FAMILY},
 };
 use std::ops::Range;
 
@@ -90,6 +91,22 @@ pub struct WheeledVehicle {
     parked: bool,
     /// `m_external_loads` of the chassis, in the order they were added.
     loads: Vec<ExternalLoad>,
+    /// `EnableCollision` of the chassis bodies.
+    chassis_collide: bool,
+    /// The chassis can touch the wheels and tires.
+    vehicle_collide: bool,
+}
+
+/// Set the collision mask of bodies that keep their family. None, with the
+/// world unchanged, when a body does not exist or its contact tree is full.
+fn set_masks(world: &mut System, bodies: impl IntoIterator<Item = usize>, mask: u16) -> Option<()> {
+    let mut scene = world.clone();
+    for id in bodies {
+        let family = scene.body(id)?.family;
+        scene.set_collision_filter(id, family, mask).then_some(())?;
+    }
+    *world = scene;
+    Some(())
 }
 
 impl WheeledVehicle {
@@ -149,6 +166,8 @@ impl WheeledVehicle {
                     parking,
                     parked: false,
                     loads: Vec::new(),
+                    chassis_collide: true,
+                    vehicle_collide: true,
                 })
             },
         )
@@ -614,6 +633,85 @@ impl WheeledVehicle {
         self.parked
     }
 
+    /// `ChWheeledVehicle::EnableBrakeLocking`: with `lock`, a braking input
+    /// above 0.99 locks the hub of every wheel. A brake that is locked when
+    /// locking is disabled releases its hub; the C++ brake keeps it locked
+    /// until locking is enabled again (`ChBrakeSimple.cpp:62`). None, with
+    /// the world unchanged, when a brake no longer matches the world.
+    pub fn enable_brake_locking(&self, world: &mut System, lock: bool) -> Option<()> {
+        let mut scene = world.clone();
+        self.car
+            .brakes
+            .iter()
+            .all(|&id| set_brake_locking(&mut scene, id, lock))
+            .then(|| *world = scene)
+    }
+
+    /// `ChVehicle::SetChassisCollide`: contact of the chassis and the rear
+    /// chassis with every other shape. None when a body does not exist.
+    pub fn set_chassis_collide(&mut self, world: &mut System, state: bool) -> Option<()> {
+        self.filter_chassis(world, state, self.vehicle_collide)
+    }
+
+    /// `ChWheeledVehicle::SetChassisVehicleCollide`: contact of the chassis
+    /// and the rear chassis with the families of the
+    /// wheels and tires.
+    pub fn set_chassis_vehicle_collide(&mut self, world: &mut System, state: bool) -> Option<()> {
+        self.filter_chassis(world, self.chassis_collide, state)
+    }
+
+    fn filter_chassis(&mut self, world: &mut System, own: bool, vehicle: bool) -> Option<()> {
+        let mask = match (own, vehicle) {
+            (false, _) => 0,
+            (true, true) => u16::MAX,
+            (true, false) => !(1 << TIRE_FAMILY | 1 << WHEEL_FAMILY),
+        };
+        let bodies = std::iter::once(&self.car.chassis).chain(&self.car.rear_chassis);
+        set_masks(world, bodies.map(|c| c.body), mask)?;
+        self.chassis_collide = own;
+        self.vehicle_collide = vehicle;
+        Some(())
+    }
+
+    /// `ChWheeledVehicle::SetWheelCollide` (`ChWheel::EnableCollision`):
+    /// contact of the shapes on the spindles, the rigid tires, with every
+    /// other shape. None when a body does not exist.
+    pub fn set_wheel_collide(&self, world: &mut System, state: bool) -> Option<()> {
+        let spindles = [&self.car.front, &self.car.rear]
+            .map(Axle::spindles)
+            .concat();
+        set_masks(world, spindles, if state { u16::MAX } else { 0 })
+    }
+
+    /// `GetNumberAxles`.
+    pub fn axle_count(&self) -> usize {
+        2
+    }
+
+    /// `GetWheelbase` in m.
+    pub fn wheelbase(&self) -> f64 {
+        self.car.wheelbase
+    }
+
+    /// `GetSpindlePos`, `GetSpindleRot`, `GetSpindleLinVel` and
+    /// `GetSpindleAngVel`: the state of a spindle body in world axes, for
+    /// axle 0 (front) or 1. None for another axle or a missing body.
+    pub fn spindle(&self, world: &System, axle: usize, side: Side) -> Option<MovingFrame> {
+        let axle = [&self.car.front, &self.car.rear].get(axle).copied()?;
+        let id = axle.spindles()[usize::from(side == Side::Right)];
+        Some(world.body(id)?.moving_frame())
+    }
+
+    /// `GetSteeringAngle` in rad, positive to the left: the heading of the
+    /// spindle axis in the chassis frame, on its XY plane. None for an axle
+    /// that does not exist or a missing body.
+    pub fn steering_angle(&self, world: &System, axle: usize, side: Side) -> Option<f64> {
+        let spindle = self.spindle(world, axle, side)?.frame.rotation;
+        let chassis = self.ref_frame(world)?.frame.rotation;
+        let y = chassis.conjugate().rotate(spindle.rotate(Vec3::Y));
+        Some(-y.x.atan2(y.y))
+    }
+
     /// The vehicle-level state that the world, the shaft train and their
     /// couplings do not hold: the drive mode, the parking flag, the
     /// disconnect flag and the chassis loads with the IDs of the system loads
@@ -630,6 +728,8 @@ impl WheeledVehicle {
         })?;
         w.bool(self.parked)?;
         w.bool(self.disconnected)?;
+        w.bool(self.chassis_collide)?;
+        w.bool(self.vehicle_collide)?;
         w.usize(self.loads.len())?;
         for entry in &self.loads {
             match entry.kind {
@@ -666,6 +766,7 @@ impl WheeledVehicle {
             _ => return None,
         };
         let (parked, disconnected) = (r.bool()?, r.bool()?);
+        let (chassis_collide, vehicle_collide) = (r.bool()?, r.bool()?);
         let count = r.count(1 + 3 * 8 + 2 * 4)?;
         if count > MAX_CHASSIS_LOADS {
             return None;
@@ -719,6 +820,8 @@ impl WheeledVehicle {
         self.drive_mode = drive_mode;
         self.parked = parked;
         self.disconnected = disconnected;
+        self.chassis_collide = chassis_collide;
+        self.vehicle_collide = vehicle_collide;
         self.loads = loads;
         Some(())
     }

@@ -9,5 +9,5 @@ GetBrakeTorque() = 0	59	rust/src/brake/simple.rs brake_state	brakeState	rust/tes
 ChBrake(const std::string& name)	62	rust/src/brake/simple.rs SimpleBrakeSpec	addSimpleBrake	rust/tests/simple_brake.rs — The name is not stored.
 Construct(std::shared_ptr<ChChassis> chassis, ...)	65	rust/src/brake/simple.rs SimpleBrakeSpec::install	addSimpleBrake	rust/tests/tire_locking.rs + rust/tests/tire_locking.mjs — See Initialize.
 InitializeInertiaProperties()	70	rust/src/brake.rs BrakeSpec::inertia	addSimpleBrake	rust/tests/brake.rs — C++ sets zero mass and inertia and identity frames for every brake; the port adds no body mass either, and the shaft brake inertia acts on the driveline only.
-UpdateInertiaProperties()	71	missing: brakes add no body inertia	missing	missing: The C++ body is empty, so there is nothing to compare.
+UpdateInertiaProperties()	71	missing — n/a: brakes have no inertia; the C++ function is empty	missing — n/a: brakes have no inertia; the C++ function is empty	missing — n/a: brakes have no inertia; the C++ function is empty
 m_can_lock	73	rust/src/drive.rs Drive::brake can_lock	addSimpleBrake canLock	rust/tests/tire_locking.rs + rust/tests/tire_locking.mjs — See EnableLocking.

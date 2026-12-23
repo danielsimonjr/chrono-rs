@@ -10131,6 +10131,34 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                     check(state >= 0);
                     return state === 1;
                 },
+                // GetSpindlePos, GetSpindleRot, GetSpindleLinVel, GetSpindleAngVel (world axes, m and rad/s),
+                // GetSpindleOmega and GetSteeringAngle (rad, positive to the left) of axle 0 (front) or 1.
+                spindle(axle, side) {
+                    check(Number.isInteger(axle) && axle >= 0 && (side === "left" || side === "right"));
+                    const size = wasm.wheeled_sync_spindle(axle, side === "right" ? 1 : 0);
+                    check(size === 15);
+                    const v = Array.from(geometryResult(wasm, size));
+                    return {
+                        position: v.slice(0, 3), rotation: v.slice(3, 7), velocity: v.slice(7, 10),
+                        angularVelocity: v.slice(10, 13), omega: v[13], steeringAngle: v[14],
+                    };
+                },
+                // GetWheelbase in metres.
+                wheelbase() {
+                    const length = wasm.wheeled_sync_wheelbase();
+                    check(length >= 0);
+                    return length;
+                },
+                // ChWheeledVehicle::EnableBrakeLocking: a braking input above 0.99 locks the hubs.
+                enableBrakeLocking(lock) {
+                    check(typeof lock === "boolean" && wasm.wheeled_sync_switch(0, lock ? 1 : 0));
+                },
+                // Contact of "chassis" (SetChassisCollide), "chassisVehicle" (SetChassisVehicleCollide: the
+                // chassis with the wheels and tires) or "wheels" (SetWheelCollide).
+                setCollide(parts, state) {
+                    const what = ["chassis", "chassisVehicle", "wheels"].indexOf(parts);
+                    check(what >= 0 && typeof state === "boolean" && wasm.wheeled_sync_switch(what + 1, state ? 1 : 0));
+                },
                 // GetMinTurningRadius (m) and GetMaxSteeringAngle (rad); the angle is null when the
                 // default estimate has no arcsine (NaN in the compiled class).
                 limits() {
@@ -10715,6 +10743,147 @@ function chassisState(r) {
     return {
         com: { position: r.slice(0, 3), rotation: r.slice(3, 7), velocity: r.slice(7, 10) },
         referenceInCom: { position: r.slice(10, 13), rotation: r.slice(13, 17) },
+    };
+}
+
+// Descriptive records of a vehicle part (ChPart) and of a wheeled vehicle
+// (ChVehicle, ChWheeledVehicle, ChAxle): names, tags, output flags,
+// visualization types, component lists and their JSON export. A record is a
+// plain object with the fields of PartRecord and VehicleRecord in
+// rust/src/vehicle_core/record.rs; a missing field takes its default. Lengths in metres,
+// masses in kg, angles in radians; a frame is [x, y, z, e0, e1, e2, e3]. A
+// rejected call leaves `record` unchanged.
+function recordCaller(wasm, kind, initial) {
+    let record = initial;
+    const run = (op, ...args) => {
+        writeText(wasm, JSON.stringify({ kind, record, op, args }));
+        const size = wasm.vehicle_record();
+        check(size > 0);
+        const answer = JSON.parse(new TextDecoder().decode(readBytes(wasm, size)));
+        record = answer.record;
+        return answer.result;
+    };
+    run("read");
+    return { run, record: () => structuredClone(record) };
+}
+
+export async function createPartRecord(source, initial) {
+    const { run, record } = recordCaller(await instantiate(source), "part", initial);
+    return {
+        // The whole record: name, template, partTag, output, visualization, frame, components.
+        get record() { return record(); },
+        get name() { return record().name; },
+        get template() { return record().template; },
+        // Component lists by kind; components.bodies is ChPart::GetBodyList.
+        get components() { return record().components; },
+        // ChPart::Create with a subsystem file as an object or a JSON text without comments.
+        create(file) { run("create", typeof file === "string" ? JSON.parse(file) : file); },
+        setName(name) { run("setName", name); },
+        setOutput(state) { run("setOutput", state); },
+        outputEnabled() { return run("outputEnabled"); },
+        // "none", "primitives", "mesh" or "collision".
+        setVisualization(type) { run("setVisualization", type); },
+        removeVisualizationAssets() { run("removeVisualizationAssets"); },
+        removeVisualizationAsset(body, shape) { run("removeVisualizationAsset", body, shape); },
+        // ChChassis::AddMarker: `frame` relative to the part reference frame.
+        addMarker(name, id, frame) { run("addMarker", name, id, Array.from(frame)); },
+        hasBushings() { return run("hasBushings"); },
+        bodyTag(vehicleTag) { return run("bodyTag", vehicleTag); },
+        // ChPart::ExportComponentList as an object.
+        componentList({ compiledQuirks = false } = {}) { return run("componentList", compiledQuirks); },
+    };
+}
+
+// Shapes of a RigidChassis or RigidChassisRear file (at most 1 MiB): `collision`, `primitives` and `mesh` are
+// HasCollision, HasPrimitives and HasMesh, `file` is GetMeshFilename or null, and `assets` are the shapes per
+// visualization type for components.bodies[0].assets of a part record.
+export async function chassisShapes(source, json) {
+    const wasm = await geometryInput(source, json);
+    const size = wasm.chassis_shapes();
+    check(size > 0);
+    return JSON.parse(new TextDecoder().decode(readBytes(wasm, size)));
+}
+
+export async function createVehicleRecord(source, initial) {
+    const { run, record } = recordCaller(await instantiate(source), "vehicle", initial);
+    return {
+        // The whole record: name, template, tag, chassis, rearChassis, connectors, subchassis,
+        // steerings, axles, driveline, powertrain, output and chassisVehicleCollide.
+        get record() { return record(); },
+        get name() { return record().name; },
+        get template() { return record().template; },
+        get tag() { return record().tag; },
+        get chassis() { return record().chassis; },
+        get rearChassis() { return record().rearChassis; },
+        get connectors() { return record().connectors; },
+        get subchassis() { return record().subchassis; },
+        get steerings() { return record().steerings; },
+        get axles() { return record().axles; },
+        get driveline() { return record().driveline; },
+        get powertrain() { return record().powertrain; },
+        setName(name) { run("setName", name); },
+        hasBushings() { return run("hasBushings"); },
+        // ChWheeledVehicle::GetBodyList as {name, id} in C++ order.
+        bodyList() { return run("bodyList"); },
+        // side "left" or "right"; location "single", "inner" or "outer".
+        wheel(axle, side, location = "single") { return run("wheel", axle, side, location); },
+        tire(axle, side, location = "single") { return run("tire", axle, side, location); },
+        brake(axle, side) { return run("brake", axle, side); },
+        // ChWheeledVehicle::ExportComponentList as an object.
+        componentList({ compiledQuirks = false } = {}) { return run("componentList", compiledQuirks); },
+        // `parts` "chassis", "rearChassis", "subchassis", "steering", "suspension", "wheel" or "tire".
+        setVisualization(parts, type) { run("setVisualization", parts, type); },
+        setChassisCollide(state) { run("setChassisCollide", state); },
+        setWheelCollide(state) { run("setWheelCollide", state); },
+        setChassisVehicleCollide(state) { run("setChassisVehicleCollide", state); },
+        setChassisOutput(state) { run("setChassisOutput", state); },
+        // ChWheeledVehicle::SetAxleOutput; with { wheels: true } ChAxle::SetOutput.
+        setAxleOutput(axle, state, { wheels = false } = {}) {
+            run(wheels ? "setAxlePartsOutput" : "setAxleOutput", axle, state);
+        },
+        setSteeringOutput(index, state) { run("setSteeringOutput", index, state); },
+        setSubchassisOutput(index, state) { run("setSubchassisOutput", index, state); },
+        setDrivelineOutput(state) { run("setDrivelineOutput", state); },
+        // format "none", "ascii" or "hdf5"; mode "frames" or "series"; step in seconds.
+        setOutput({ format, mode = "frames", dir = "", name, step }) { run("setOutput", format, mode, dir, name, step); },
+        // The frame to write at `time` in seconds, or null. A due output moves the next time by one step.
+        outputDue(time) { return run("outputDue", time); },
+        // [{file, parts}]: the databases of the parts with output enabled; write them with createOutput.
+        outputTargets() { return run("outputTargets"); },
+        // Part names in the order of the checkpoint file, and the parsed file of ChVehicle::WriteCheckpoint.
+        checkpointParts() { return run("checkpointParts"); },
+        readCheckpoint(text) { return run("readCheckpoint", text); },
+        // [{index, side, joints: [{name, violations}]}], side null for a steering mechanism.
+        constraintViolations() { return run("constraintViolations"); },
+        subsystemTypes({ compiledQuirks = false } = {}) { return run("subsystemTypes", compiledQuirks); },
+    };
+}
+
+// The timers of ChVehicle::Advance and the vehicle tags of one instance. Clock readings in
+// seconds from a monotonic clock (default performance.now).
+export async function createVehicleClock(source, clock = () => performance.now() / 1000) {
+    const wasm = await instantiate(source);
+    let stepRTF = 0, rtf = 0;
+    const call = (op, start, now, step) => check(wasm.vehicle_clock(op, start, now, step) === 1);
+    return {
+        nextTag() { return wasm.vehicle_next_tag(); },
+        enableRealtime(on) { const now = clock(); call(1, now, now, on ? 1 : 0); },
+        // Run `dynamics` for a step of `step` seconds, wait for real time if enabled, return the RTFs.
+        advance(step, dynamics = () => {}) {
+            check(Number.isFinite(step) && step > 0);
+            const start = clock();
+            dynamics();
+            const now = clock();
+            call(2, start, now, step);
+            const [wait, whole, inner] = geometryResult(wasm, 3);
+            [stepRTF, rtf] = [whole, inner];
+            while (clock() < now + wait);
+            const end = clock();
+            call(3, end, end, step);
+            return { stepRTF, rtf };
+        },
+        get stepRTF() { return stepRTF; },
+        get rtf() { return rtf; },
     };
 }
 

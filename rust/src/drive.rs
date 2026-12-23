@@ -571,6 +571,15 @@ impl Drive {
         true
     }
 
+    /// `ChBrake::EnableLocking` of a brake drive. Other drives are unchanged.
+    pub(crate) fn set_can_lock(&mut self, state: bool) -> bool {
+        let Kind::Brake { can_lock, .. } = &mut self.kind else {
+            return false;
+        };
+        *can_lock = state;
+        true
+    }
+
     /// Read the command. The signed effort is available after stepping
     /// with [crate::physics::System::drive_reaction].
     pub fn brake_state(&self) -> Option<BrakeState> {

@@ -19,7 +19,9 @@ use crate::{
 use std::f64::consts::FRAC_PI_2;
 
 /// Collision family of tires, VehicleCollisionFamily::TIRE_FAMILY.
-const TIRE_FAMILY: u8 = 1;
+pub(crate) const TIRE_FAMILY: u8 = 1;
+/// `VehicleCollisionFamily::WHEEL_FAMILY`.
+pub(crate) const WHEEL_FAMILY: u8 = 2;
 /// A mesh moves only when the wheel offset exceeds this distance in metres.
 const MESH_OFFSET_THRESHOLD: f64 = 1e-3;
 

@@ -1,13 +1,13 @@
 name	line	rust	js	evidence
 ChBrakeSimple(const std::string& name)	42	rust/src/brake/simple.rs SimpleBrakeSpec	addSimpleBrake	rust/tests/tire_locking.rs + rust/tests/tire_locking.mjs — The name is not stored.
-virtual ~ChBrakeSimple()	44	missing — no Drop impl; the brake joint belongs to the System	missing — no explicit destruction	missing — automatic cleanup; no test compares it.
+virtual ~ChBrakeSimple()	44	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetTemplateName()	47	rust/src/brake/simple.rs SimpleBrakeSpec::from_json Template BrakeSimple	addSimpleBrake	rust/tests/brake_files.rs — Another template is rejected.
 Construct(std::shared_ptr<ChChassis> chassis, ...)	50	rust/src/brake/simple.rs SimpleBrakeSpec::install	addSimpleBrake	rust/tests/tire_locking.rs + rust/tests/tire_locking.mjs — A ChLinkLockBrake on the bodies and markers of the hub revolute; the brake axis is the hub axis.
 Synchronize(double time, double braking)	61	rust/src/brake/simple.rs set_braking	setBraking	rust/tests/tire_locking.rs + rust/tests/tire_locking.mjs — Torque = braking times the maximum; with locking the hub locks above 0.99 and unlocks at or below it (Drive::brake_state), rebinding the marker to the current pose. partial: a command outside [0, 1] or not finite is rejected (set_braking returns false), where C++ accepts any value.
 GetBrakeTorque()	64	rust/src/brake/simple.rs brake_state	brakeState	rust/tests/tire_locking.rs + rust/tests/tire_locking.mjs — Modulation times the maximum torque in N m.
 GetBrakeSpeed()	67	rust/src/brake/simple.rs brake_speed	brakeSpeed	rust/tests/tire_locking.rs + rust/tests/tire_locking.mjs — Norm of the relative angular velocity in rad/s.
 GetMaxBrakingTorque() = 0	71	rust/src/brake/simple.rs SimpleBrakeSpec::max_torque	createSystem().addSimpleBrake	rust/tests/models_parts.rs — The values of the BrakeSimple classes of the models compared with the compiled classes through SimpleBrakeSpec; the Wasm replay reads the description text itself and does not reach the Rust reader.
-PopulateComponentList()	73	missing: no component list output	missing	missing: Output of the brake joint in the vehicle JSON report.
+PopulateComponentList()	73	rust/src/vehicle_core/record.rs PartRecord::components	createPartRecord part.components	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — The component lists of the record; the brake joint of the HMMWV and the brake shaft and clutch of the MTV.
 m_modulation	75	rust/src/drive.rs BrakeState::modulation	createSystem().brakeState, modulation	rust/tests/tire_locking.rs + rust/tests/tire_locking.mjs — Current braking input, read through brake_state and compared with the C++ ChBrakeSimple::Synchronize rows.
 m_brake	76	rust/src/drive.rs Drive::brake	addSimpleBrake	rust/tests/tire_locking.rs + rust/tests/tire_locking.mjs — The brake joint.
 m_hub	77	rust/src/brake/simple.rs set_braking hubs	addSimpleBrake	rust/tests/tire_locking.rs + rust/tests/tire_locking.mjs — The hub revolute found by its body pair and axis, also after a checkpoint.

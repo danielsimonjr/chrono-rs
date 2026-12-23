@@ -1,19 +1,19 @@
 name	line	rust	js	evidence
 ~ChVehicle()	54	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
-GetName()	57	missing	missing	missing — Name only.
-SetName(const std::string& name)	60	missing	missing	missing — Name only.
+GetName()	57	rust/src/vehicle_core/record/vehicle.rs VehicleRecord::name	createVehicleRecord car.name	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — The vehicle name in the export.
+SetName(const std::string& name)	60	rust/src/vehicle_core/record/vehicle.rs VehicleRecord::set_name	createVehicleRecord car.setName	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — A name above 1024 bytes is rejected.
 GetVehicleTag()	65	rust/src/vehicle_core/tag.rs generate_tag	createVehicleCore.generateTag	rust/tests/vehicle_part.rs — The tag the vehicle gives its parts; C++ counts vehicles in a static counter (SetVehicleTag), the Rust caller chooses the tag.
-GetTemplateName()	68	missing	missing	missing — Pure virtual; the JSON loaders dispatch on Template strings.
-GetSystem()	71	missing	missing	missing — The Rust caller holds the system.
-GetChTime()	74	rust/src/physics.rs System::time	missing	missing — The caller asks its own system; no vehicle forwarding.
-GetChassis()	77	rust/src/chassis.rs Chassis	missing	missing — The caller keeps the Chassis handle.
-GetChassisRear(int id)	80	rust/src/chassis/connector.rs ConnectedChassis	missing	missing — The caller keeps the rear chassis handles.
-GetChassisConnector(int id)	83	rust/src/chassis/connector.rs ConnectedChassis	missing	missing — The caller keeps the connector handles.
-GetChassisBody()	86	rust/src/chassis.rs Chassis::body	missing	missing — Body ID.
+GetTemplateName()	68	rust/src/vehicle_core/record/vehicle.rs VehicleRecord::template	createVehicleRecord car.template	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — WheeledVehicle.
+GetSystem()	71	rust/src/wheeled/sync.rs WheeledVehicle::advance	createShaftCoupledSystem car.advance	rust/tests/wheeled_queries.rs + rust/tests/wheeled_queries.mjs — The caller owns the System and passes it to every call.
+GetChTime()	74	rust/src/physics.rs System::time	createShaftCoupledSystem system.time	rust/tests/wheeled_queries.rs + rust/tests/wheeled_queries.mjs — The time at every compiled row.
+GetChassis()	77	rust/src/vehicle_core/record/vehicle.rs VehicleRecord::chassis	createVehicleRecord car.chassis	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — The chassis part.
+GetChassisRear(int id)	80	rust/src/vehicle_core/record/vehicle.rs VehicleRecord::rear_chassis	createVehicleRecord car.rearChassis	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — The rear chassis parts of the MTV walking beam vehicle.
+GetChassisConnector(int id)	83	rust/src/vehicle_core/record/vehicle.rs VehicleRecord::connectors	createVehicleRecord car.connectors	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — The connector of the MTV walking beam vehicle.
+GetChassisBody()	86	rust/src/chassis.rs Chassis::body	createShaftCoupledSystem car.chassis	rust/tests/wheeled_queries.rs + rust/tests/wheeled_queries.mjs — The body ID of the chassis.
 GetChassisRearBody(int id)	89	missing	missing	missing — Body IDs of the rear chassis handles.
-GetPowertrainAssembly()	92	rust/src/powertrain/configured.rs ConfiguredPowertrain	missing	missing — The caller keeps the powertrain.
-GetEngine()	95	missing	missing	missing — See GetPowertrainAssembly.
-GetTransmission()	98	rust/src/vehicle_core/transmission.rs GearBox	missing	missing — See GetPowertrainAssembly.
+GetPowertrainAssembly()	92	rust/src/vehicle_core/record/vehicle.rs VehicleRecord::powertrain	createVehicleRecord car.powertrain	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — Engine and transmission parts.
+GetEngine()	95	rust/src/vehicle_core/record/vehicle.rs VehicleRecord::powertrain	createVehicleRecord car.powertrain	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — powertrain.engine; its template name appears in LogSubsystemTypes.
+GetTransmission()	98	rust/src/vehicle_core/record/vehicle.rs VehicleRecord::powertrain	createVehicleRecord car.powertrain	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — powertrain.transmission; its template name appears in LogSubsystemTypes.
 GetMass()	102	rust/src/vehicle_core/part.rs InertiaSum	createVehicleCore.composeInertia	rust/tests/vehicle_part.rs — The total of the parts' AddMass. The derived vehicles finish the composition (rust/src/wheeled).
 GetCOMFrame()	106	rust/src/vehicle_core/part.rs InertiaSum	createVehicleCore.composeInertia	rust/tests/vehicle_part.rs — From the mass-weighted COM of InertiaSum divided by the mass; the derived vehicle expresses it in the chassis frame.
 GetInertia()	109	rust/src/vehicle_core/part.rs InertiaSum	createVehicleCore.composeInertia	rust/tests/vehicle_part.rs — From the tensor about the global origin of InertiaSum; the derived vehicle shifts it to the COM.
@@ -37,35 +37,35 @@ GetPointLocation(const ChVector3d& locpos)	191	rust/src/vehicle_core/chassis.rs 
 GetPointVelocity(const ChVector3d& locpos)	196	rust/src/vehicle_core/chassis.rs ChassisKinematics::point_velocity	createVehicleCore.chassisQueries	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — Forwards to the chassis query of the same name; see ChChassis.h.tsv.
 GetPointAcceleration(const ChVector3d& locpos)	201	rust/src/vehicle_core/chassis.rs ChassisKinematics::point_acceleration	createVehicleCore.chassisQueries	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — Forwards to the chassis query of the same name; see ChChassis.h.tsv.
 GetDriverPos()	204	rust/src/vehicle_core/chassis.rs ChassisKinematics::point_location	createVehicleCore.chassisQueries	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — Forwards to the chassis query of the same name; see ChChassis.h.tsv.
-EnableRealtime(bool val)	209	missing	missing	missing — Wall-clock pacing; the browser schedules steps.
-GetRTF()	217	missing	missing	missing — Wall-clock measurement; no simulated number.
-GetStepRTF()	224	missing	missing	missing — Wall-clock measurement.
-SetCollisionSystemType(ChCollisionSystem::Type collsys_type)	229	missing	missing	missing — The Rust system has its own collision pipeline.
-SetOutput(	232	missing	missing	missing — Vehicle output database; Rust output goes through rust/src/chrono_io.
+EnableRealtime(bool val)	209	rust/src/vehicle_core/clock.rs StepClock::enable_realtime	createVehicleClock clock.enableRealtime	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — The caller supplies the clock and waits; JavaScript waits in advance().
+GetRTF()	217	rust/src/vehicle_core/clock.rs StepClock::rtf	createVehicleClock clock.rtf	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — Seconds of computation per simulated second of the dynamics, on a fixed clock.
+GetStepRTF()	224	rust/src/vehicle_core/clock.rs StepClock::step_rtf	createVehicleClock clock.stepRTF	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — The time since the previous step over the step, on a fixed clock.
+SetCollisionSystemType(ChCollisionSystem::Type collsys_type)	229	missing — n/a: a handle of a replaced back-end; the Rust contact detection has one implementation per world	missing — n/a: a handle of a replaced back-end; the Rust contact detection has one implementation per world	missing — n/a: a handle of a replaced back-end; the Rust contact detection has one implementation per world
+SetOutput(	232	rust/src/vehicle_core/record/vehicle.rs VehicleRecord::set_output	createVehicleRecord car.setOutput	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — Format, mode, directory, root name and step; the frames and next times of 6 and 3 compiled steps.
 Initialize(	241	rust/src/vehicle_core/chassis.rs ChassisKinematics::initialize	createVehicleCore.initializeChassis	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — The base Initialize only composes the inertia; the derived vehicles place the chassis.
-InitializePowertrain(std::shared_ptr<ChPowertrainAssembly> powertrain)	247	rust/src/powertrain/configured.rs ConfiguredPowertrain	missing	missing — The caller builds the powertrain.
+InitializePowertrain(std::shared_ptr<ChPowertrainAssembly> powertrain)	247	rust/src/wheeled/sync.rs WheeledVehicle::install	createShaftCoupledSystem car.powertrain	rust/tests/wheeled_queries.rs + rust/tests/wheeled_queries.mjs — The engine and transmission arguments of the installation.
 InitializeInertiaProperties()	251	rust/src/vehicle_core/part.rs InertiaSum::add	createVehicleCore.composeInertia	rust/tests/vehicle_part.rs — Pure virtual; the derived vehicles add their parts' masses.
-SetChassisVisualizationType(VisualizationType vis)	254	missing	missing	missing — Visualization only.
-SetChassisRearVisualizationType(VisualizationType vis)	257	missing	missing	missing — Visualization only.
-SetChassisCollide(bool state)	261	rust/src/chassis.rs ChassisSpec::install_without_contact	missing	missing — Contact is chosen at installation.
-SetChassisVehicleCollide(bool state)	265	missing	missing	missing — Virtual no-op in the base class.
-SetChassisOutput(bool state)	268	missing	missing	missing — Output flag only.
+SetChassisVisualizationType(VisualizationType vis)	254	rust/src/vehicle_core/record/vehicle.rs VehicleRecord::set_chassis_visualization	createVehicleRecord car.setVisualization	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — The exported chassis shapes equal the compiled ones.
+SetChassisRearVisualizationType(VisualizationType vis)	257	rust/src/vehicle_core/record/vehicle.rs VehicleRecord::set_chassis_visualization	createVehicleRecord car.setVisualization	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — With rear = true.
+SetChassisCollide(bool state)	261	rust/src/wheeled/sync.rs WheeledVehicle::set_chassis_collide	createShaftCoupledSystem car.setCollide	rust/tests/wheeled_queries.rs + rust/tests/wheeled_queries.mjs — The collision mask of the chassis bodies.
+SetChassisVehicleCollide(bool state)	265	rust/src/wheeled/sync.rs WheeledVehicle::set_chassis_vehicle_collide	createShaftCoupledSystem car.setCollide	rust/tests/wheeled_queries.rs + rust/tests/wheeled_queries.mjs — The wheel and tire families of the chassis mask.
+SetChassisOutput(bool state)	268	rust/src/vehicle_core/record/vehicle.rs VehicleRecord::set_chassis_output	createVehicleRecord car.setChassisOutput	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — Main and rear chassis; the database names equal the compiled files.
 Relocate(const ChVector2d& xy_pos, double yaw_angle)	274	rust/src/wheeled/sync.rs WheeledVehicle::relocate	addSyncedWheeledVehicle relocate	rust/tests/wheeled_relocate.rs + rust/tests/wheeled_relocate.mjs — Every vehicle body keeps its pose in the reference frame and its velocities turn with it; compared with the compiled HMMWV relocated while turning (wheeled-relocate.csv). The Rust world has Z up, the ISO frame the C++ requires.
-HasBushings()	277	missing	missing	missing — See ChChassis::HasBushings.
-Advance(double step, bool do_collision = true)	297	missing	missing	missing — Output, stepping of an owned system and timers; the Rust caller steps the system.
-LogConstraintViolations()	300	missing	missing	missing — Debug log.
-GetBodyList()	303	missing	missing	missing — Body IDs kept by the caller.
-ExportComponentList() const	307	missing	missing	missing — JSON component export.
-ExportComponentList(const std::string& filename)	311	missing	missing	missing — JSON component export.
+HasBushings()	277	rust/src/vehicle_core/record/vehicle.rs VehicleRecord::has_bushings	createVehicleRecord car.hasBushings	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — Against the compiled HMMWV, MTV and generic vehicles.
+Advance(double step, bool do_collision = true)	297	rust/src/wheeled/sync.rs WheeledVehicle::advance	createShaftCoupledSystem car.advance	rust/tests/wheeled_queries.rs + rust/tests/wheeled_queries.mjs — One coupled step; the output and the timers of the C++ function are VehicleRecord::output_due and StepClock.
+LogConstraintViolations()	300	rust/src/vehicle_core/record/vehicle.rs VehicleRecord::constraint_violations	createVehicleRecord car.constraintViolations	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — Violations by axle, side and joint against the printed log.
+GetBodyList()	303	rust/src/vehicle_core/record/vehicle.rs VehicleRecord::body_list	createVehicleRecord car.bodyList	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — The identifiers in the order of three compiled vehicles.
+ExportComponentList() const	307	rust/src/vehicle_core/record/vehicle.rs VehicleRecord::component_list	createVehicleRecord car.componentList	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — The caller writes the text to a file.
+ExportComponentList(const std::string& filename)	311	rust/src/vehicle_core/record/vehicle.rs VehicleRecord::component_list	createVehicleRecord car.componentList	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — The caller writes the text to a file.
 WriteCheckpoint(ChCheckpoint::Format format, const std::string& filename)	315	rust/src/chrono_checkpoint.rs ComponentCheckpoint::to_ascii; rust/src/wheeled/sync.rs WheeledVehicle::save_state for the vehicle-level state	createShaftCoupledSystem checkpoint, restore (with a synced vehicle)	rust/tests/core_checkpoint.rs — partial: the COMPONENT body records of ChCheckpointASCII only; the SaveCheckpoint walk over the vehicle subsystems (ChVehicle.cpp:143) is not ported. The vehicle-level state (drive mode, parking brake, disconnect, chassis loads), which the C++ checkpoint does not hold, comes back with WheeledVehicle::save_state (rust/tests/wheeled_checkpoint.rs, rust/tests/wheeled_checkpoint.mjs).
 ReadCheckpoint(ChCheckpoint::Format format, const std::string& filename)	319	rust/src/chrono_checkpoint.rs ComponentCheckpoint::parse; rust/src/wheeled/sync.rs WheeledVehicle::restore_state for the vehicle-level state	createShaftCoupledSystem checkpoint, restore (with a synced vehicle)	rust/tests/core_checkpoint.rs — partial: body records only, applied with ComponentCheckpoint::apply_bodies; no LoadCheckpoint walk over the subsystems (ChVehicle.cpp:152). The vehicle-level state (drive mode, parking brake, disconnect, chassis loads), which the C++ checkpoint does not hold, comes back with WheeledVehicle::restore_state (rust/tests/wheeled_checkpoint.rs, rust/tests/wheeled_checkpoint.mjs).
-ChVehicle(const std::string& name	323	missing	missing	missing — Creates an NSC or SMC system with gravity -9.81 along the world vertical, the Barzilai-Borwein solver and 150 iterations; Rust callers create the system.
-SetSystem(ChSystem* sys)	334	missing	missing	missing — The caller holds the system.
+ChVehicle(const std::string& name	323	rust/src/wheeled/sync.rs WheeledVehicle::install	createShaftCoupledSystem car.wheels	rust/tests/wheeled_queries.rs + rust/tests/wheeled_queries.mjs — The vehicle is installed in the System of the caller.
+SetSystem(ChSystem* sys)	334	missing — n/a: a handle of a replaced back-end; the System is an argument of every call	missing — n/a: a handle of a replaced back-end; the System is an argument of every call	missing — n/a: a handle of a replaced back-end; the System is an argument of every call
 UpdateInertiaProperties()	338	rust/src/vehicle_core/part.rs InertiaSum::add	createVehicleCore.composeInertia	rust/tests/vehicle_part.rs — Pure virtual; the derived vehicles add their parts' inertia.
-AnyOutput(const std::vector<std::shared_ptr<T>>& list)	342	missing	missing	missing — Output helper.
-InitializeOutput()	348	missing	missing	missing — Output hook.
-WriteOutput(int frame, double time)	351	missing	missing	missing — Output hook.
-SaveCheckpoint(ChCheckpoint& database)	354	missing	missing	missing — See WriteCheckpoint.
-LoadCheckpoint(ChCheckpoint& database)	357	missing	missing	missing — See WriteCheckpoint.
-SetVehicleTag()	391	missing	missing	missing — A static counter numbers the vehicles of the process; the Rust caller chooses the tag.
-ChVehicle(const std::string& name, ChSystem* system)	329	missing	missing	missing — Attaches to an existing system without changing its settings; Rust callers pass their system to each installer.
+AnyOutput(const std::vector<std::shared_ptr<T>>& list)	342	rust/src/vehicle_core/record/vehicle.rs any_output	createVehicleRecord car.outputTargets	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — The databases of the enabled parts.
+InitializeOutput()	348	rust/src/vehicle_core/record/vehicle.rs VehicleRecord::output_targets	createVehicleRecord car.outputTargets	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — The database file names and the item names of each file.
+WriteOutput(int frame, double time)	351	rust/src/vehicle_core/record/vehicle.rs VehicleRecord::output_due	createVehicleRecord car.outputDue	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — The frame count and the next output time after every step.
+SaveCheckpoint(ChCheckpoint& database)	354	rust/src/vehicle_core/record/checkpoint.rs VehicleCheckpoint::to_ascii	createVehicleRecord car.readCheckpoint	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — The files of three vehicles written back number for number.
+LoadCheckpoint(ChCheckpoint& database)	357	rust/src/vehicle_core/record/checkpoint.rs VehicleCheckpoint::parse	createVehicleRecord car.readCheckpoint	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — The files of three vehicles.
+SetVehicleTag()	391	rust/src/vehicle_core/clock.rs next_vehicle_tag	createVehicleClock clock.nextTag	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — Consecutive tags of one process or Wasm instance.
+ChVehicle(const std::string& name, ChSystem* system)	329	rust/src/wheeled/sync.rs WheeledVehicle::install	createShaftCoupledSystem car.wheels	rust/tests/wheeled_queries.rs + rust/tests/wheeled_queries.mjs — The vehicle is installed in the System of the caller.

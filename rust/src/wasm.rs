@@ -391,6 +391,7 @@ mod vehicle_cosim;
 mod vehicle_cosim_granular;
 mod vehicle_cosim_tracked;
 mod vehicle_cosim_wheeled;
+mod vehicle_record;
 pub(crate) use mesh::projection_limit;
 mod admm_warm;
 mod gps_utils;

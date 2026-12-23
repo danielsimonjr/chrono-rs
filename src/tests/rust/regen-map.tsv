@@ -91,13 +91,16 @@ vehicle-path.csv	vehicle-path		cpp.csv
 vehicle-speed-controller.csv	vehicle-speed-controller		cpp.csv
 vehicle-data-driver.csv	vehicle-data-driver		cpp.csv
 interactive-driver.csv	interactive-driver		cpp.csv
+chassis-shapes.csv	chassis-shapes		shapes.csv
 rigid-chassis.csv	rigid-chassis		cpp.csv
 vehicle-chassis.csv	vehicle-chassis		cpp.csv
 vehicle-driver-inputs.csv	vehicle-driver-inputs		cpp.csv
 vehicle-part.csv	vehicle-part		cpp.csv
+vehicle-record.csv	vehicle-record		vehicle-record.csv
 vehicle-transmission.csv	vehicle-transmission		cpp.csv
 powertrain-queries.csv	powertrain-queries		queries.csv
 wheeled-sync.csv	wheeled-sync		sync.csv
+wheeled-queries.csv	wheeled-queries		queries.csv
 wheeled-reverse.csv	wheeled-reverse		reverse.csv
 wheeled-parking.csv	wheeled-parking		parking.csv
 wheeled-difflock.csv	wheeled-difflock		difflock.csv

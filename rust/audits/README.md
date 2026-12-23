@@ -151,8 +151,8 @@ item or a test that never names the item.
 | src/chrono_synchrono/flatbuffer | 1 | 15 | 10 | 0 | 5 | 33.3% |
 | src/chrono_synchrono/flatbuffer/message | 12 | 151 | 19 | 0 | 132 | 87.4% |
 | src/chrono_synchrono/utils | 2 | 15 | 5 | 0 | 10 | 66.7% |
-| src/chrono_vehicle | 15 | 393 | 135 | 56 | 202 | 59.9% |
-| src/chrono_vehicle/chassis | 10 | 81 | 31 | 12 | 38 | 55.1% |
+| src/chrono_vehicle | 15 | 393 | 34 | 67 | 292 | 89.6% |
+| src/chrono_vehicle/chassis | 10 | 81 | 8 | 12 | 61 | 88.4% |
 | src/chrono_vehicle/cosim | 7 | 91 | 65 | 0 | 26 | 28.6% |
 | src/chrono_vehicle/cosim/mbs | 5 | 97 | 41 | 0 | 56 | 57.7% |
 | src/chrono_vehicle/cosim/terrain | 5 | 131 | 88 | 0 | 43 | 32.8% |
@@ -177,11 +177,11 @@ item or a test that never names the item.
 | src/chrono_vehicle/tracked_vehicle/track_shoe | 10 | 190 | 84 | 0 | 106 | 55.8% |
 | src/chrono_vehicle/tracked_vehicle/track_wheel | 4 | 36 | 14 | 0 | 22 | 61.1% |
 | src/chrono_vehicle/tracked_vehicle/vehicle | 1 | 6 | 1 | 0 | 5 | 83.3% |
-| src/chrono_vehicle/utils | 5 | 100 | 29 | 1 | 70 | 70.7% |
+| src/chrono_vehicle/utils | 5 | 100 | 11 | 1 | 88 | 88.9% |
 | src/chrono_vehicle/visualization | 3 | 34 | 0 | 34 | 0 | — |
-| src/chrono_vehicle/wheeled_vehicle | 14 | 239 | 94 | 20 | 125 | 57.1% |
+| src/chrono_vehicle/wheeled_vehicle | 14 | 239 | 48 | 21 | 170 | 78.0% |
 | src/chrono_vehicle/wheeled_vehicle/antirollbar | 2 | 43 | 9 | 0 | 34 | 79.1% |
-| src/chrono_vehicle/wheeled_vehicle/brake | 4 | 41 | 5 | 2 | 34 | 87.2% |
+| src/chrono_vehicle/wheeled_vehicle/brake | 4 | 41 | 1 | 4 | 36 | 97.3% |
 | src/chrono_vehicle/wheeled_vehicle/driveline | 10 | 103 | 62 | 0 | 41 | 39.8% |
 | src/chrono_vehicle/wheeled_vehicle/steering | 7 | 161 | 34 | 0 | 127 | 78.9% |
 | src/chrono_vehicle/wheeled_vehicle/subchassis | 2 | 41 | 8 | 0 | 33 | 80.5% |
@@ -194,7 +194,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1522 | 30014 | 13676 | 2037 | 14301 | 51.1% |
+| **All folders** | 1522 | 30014 | 13484 | 2051 | 14479 | 51.8% |
 
 ## Entries by header
 
@@ -1427,25 +1427,25 @@ item or a test that never names the item.
 | [SynGPSTools.h](SynGPSTools.h.tsv) | 13 | 3 | 0 | 10 | 2 / 0 / 11 | 2 / 0 / 11 | 3 / 0 / 10 | 84.6% | 84.6% | 76.9% |
 | [SynLog.h](SynLog.h.tsv) | 2 | 2 | 0 | 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 0.0% | 0.0% | 0.0% |
 | [ChApiVehicle.h](ChApiVehicle.h.tsv) | 4 | 0 | 4 | 0 | 0 / 4 / 0 | 0 / 4 / 0 | 0 / 4 / 0 | — | — | — |
-| [ChChassis.h](ChChassis.h.tsv) | 66 | 32 | 4 | 30 | 20 / 4 / 42 | 30 / 4 / 32 | 29 / 4 / 33 | 67.7% | 51.6% | 53.2% |
-| [ChDriveline.h](ChDriveline.h.tsv) | 8 | 2 | 2 | 4 | 1 / 2 / 5 | 2 / 2 / 4 | 1 / 2 / 5 | 83.3% | 66.7% | 83.3% |
+| [ChChassis.h](ChChassis.h.tsv) | 66 | 2 | 12 | 52 | 0 / 12 / 54 | 0 / 12 / 54 | 2 / 12 / 52 | 100.0% | 100.0% | 96.3% |
+| [ChDriveline.h](ChDriveline.h.tsv) | 8 | 1 | 2 | 5 | 0 / 2 / 6 | 1 / 2 / 5 | 0 / 2 / 6 | 100.0% | 83.3% | 100.0% |
 | [ChDriver.h](ChDriver.h.tsv) | 18 | 0 | 4 | 14 | 0 / 4 / 14 | 0 / 4 / 14 | 0 / 4 / 14 | 100.0% | 100.0% | 100.0% |
 | [ChEngine.h](ChEngine.h.tsv) | 11 | 0 | 4 | 7 | 0 / 4 / 7 | 0 / 4 / 7 | 0 / 4 / 7 | 100.0% | 100.0% | 100.0% |
-| [ChPart.h](ChPart.h.tsv) | 43 | 27 | 7 | 9 | 27 / 7 / 9 | 27 / 7 / 9 | 27 / 7 / 9 | 25.0% | 25.0% | 25.0% |
+| [ChPart.h](ChPart.h.tsv) | 43 | 0 | 6 | 37 | 0 / 6 / 37 | 0 / 6 / 37 | 0 / 6 / 37 | 100.0% | 100.0% | 100.0% |
 | [ChPowertrainAssembly.h](ChPowertrainAssembly.h.tsv) | 8 | 0 | 2 | 6 | 0 / 2 / 6 | 0 / 2 / 6 | 0 / 2 / 6 | 100.0% | 100.0% | 100.0% |
-| [ChSubsysDefs.h](ChSubsysDefs.h.tsv) | 45 | 19 | 3 | 23 | 2 / 3 / 40 | 17 / 3 / 25 | 18 / 3 / 24 | 95.2% | 59.5% | 57.1% |
+| [ChSubsysDefs.h](ChSubsysDefs.h.tsv) | 45 | 17 | 4 | 24 | 1 / 4 / 40 | 15 / 4 / 26 | 16 / 4 / 25 | 97.6% | 63.4% | 61.0% |
 | [ChTerrain.h](ChTerrain.h.tsv) | 25 | 12 | 7 | 6 | 12 / 7 / 6 | 12 / 7 / 6 | 12 / 7 / 6 | 33.3% | 33.3% | 33.3% |
-| [ChTransmission.h](ChTransmission.h.tsv) | 52 | 1 | 1 | 50 | 1 / 1 / 50 | 1 / 1 / 50 | 1 / 1 / 50 | 98.0% | 98.0% | 98.0% |
-| [ChVehicle.h](ChVehicle.h.tsv) | 70 | 39 | 1 | 30 | 30 / 1 / 39 | 39 / 1 / 30 | 39 / 1 / 30 | 56.5% | 43.5% | 43.5% |
+| [ChTransmission.h](ChTransmission.h.tsv) | 52 | 0 | 2 | 50 | 0 / 2 / 50 | 0 / 2 / 50 | 0 / 2 / 50 | 100.0% | 100.0% | 100.0% |
+| [ChVehicle.h](ChVehicle.h.tsv) | 70 | 1 | 3 | 66 | 1 / 3 / 66 | 1 / 3 / 66 | 1 / 3 / 66 | 98.5% | 98.5% | 98.5% |
 | [ChVehicleDataPath.h](ChVehicleDataPath.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
-| [ChVehicleOutput.h](ChVehicleOutput.h.tsv) | 2 | 2 | 0 | 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 0.0% | 0.0% | 0.0% |
+| [ChVehicleOutput.h](ChVehicleOutput.h.tsv) | 2 | 0 | 0 | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 100.0% | 100.0% | 100.0% |
 | [ChVehicleVisualSystem.h](ChVehicleVisualSystem.h.tsv) | 24 | 1 | 16 | 7 | 0 / 16 / 8 | 1 / 16 / 7 | 0 / 16 / 8 | 100.0% | 87.5% | 100.0% |
 | [ChWorldFrame.h](ChWorldFrame.h.tsv) | 14 | 0 | 1 | 13 | 0 / 1 / 13 | 0 / 1 / 13 | 0 / 1 / 13 | 100.0% | 100.0% | 100.0% |
-| [ChChassisConnectorArticulated.h](ChChassisConnectorArticulated.h.tsv) | 8 | 3 | 1 | 4 | 1 / 1 / 6 | 1 / 1 / 6 | 3 / 1 / 4 | 85.7% | 85.7% | 57.1% |
-| [ChChassisConnectorFifthWheel.h](ChChassisConnectorFifthWheel.h.tsv) | 6 | 1 | 1 | 4 | 1 / 1 / 4 | 1 / 1 / 4 | 1 / 1 / 4 | 80.0% | 80.0% | 80.0% |
-| [ChChassisConnectorHitch.h](ChChassisConnectorHitch.h.tsv) | 6 | 1 | 1 | 4 | 1 / 1 / 4 | 1 / 1 / 4 | 1 / 1 / 4 | 80.0% | 80.0% | 80.0% |
-| [ChChassisConnectorTorsion.h](ChChassisConnectorTorsion.h.tsv) | 8 | 3 | 1 | 4 | 1 / 1 / 6 | 1 / 1 / 6 | 3 / 1 / 4 | 85.7% | 85.7% | 57.1% |
-| [ChRigidChassis.h](ChRigidChassis.h.tsv) | 23 | 19 | 2 | 2 | 10 / 2 / 11 | 19 / 2 / 2 | 17 / 2 / 4 | 52.4% | 9.5% | 19.0% |
+| [ChChassisConnectorArticulated.h](ChChassisConnectorArticulated.h.tsv) | 8 | 2 | 1 | 5 | 0 / 1 / 7 | 0 / 1 / 7 | 2 / 1 / 5 | 100.0% | 100.0% | 71.4% |
+| [ChChassisConnectorFifthWheel.h](ChChassisConnectorFifthWheel.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
+| [ChChassisConnectorHitch.h](ChChassisConnectorHitch.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
+| [ChChassisConnectorTorsion.h](ChChassisConnectorTorsion.h.tsv) | 8 | 2 | 1 | 5 | 0 / 1 / 7 | 0 / 1 / 7 | 2 / 1 / 5 | 100.0% | 100.0% | 71.4% |
+| [ChRigidChassis.h](ChRigidChassis.h.tsv) | 23 | 0 | 2 | 21 | 0 / 2 / 21 | 0 / 2 / 21 | 0 / 2 / 21 | 100.0% | 100.0% | 100.0% |
 | [ChassisConnectorArticulated.h](ChassisConnectorArticulated.h.tsv) | 6 | 2 | 1 | 3 | 0 / 1 / 5 | 0 / 1 / 5 | 2 / 1 / 3 | 100.0% | 100.0% | 60.0% |
 | [ChassisConnectorFifthWheel.h](ChassisConnectorFifthWheel.h.tsv) | 4 | 0 | 1 | 3 | 0 / 1 / 3 | 0 / 1 / 3 | 0 / 1 / 3 | 100.0% | 100.0% | 100.0% |
 | [ChassisConnectorHitch.h](ChassisConnectorHitch.h.tsv) | 4 | 0 | 1 | 3 | 0 / 1 / 3 | 0 / 1 / 3 | 0 / 1 / 3 | 100.0% | 100.0% | 100.0% |
@@ -1580,13 +1580,13 @@ item or a test that never names the item.
 | [ChSpeedController.h](ChSpeedController.h.tsv) | 18 | 0 | 0 | 18 | 0 / 0 / 18 | 0 / 0 / 18 | 0 / 2 / 16 | 100.0% | 100.0% | 100.0% |
 | [ChSteeringController.h](ChSteeringController.h.tsv) | 48 | 6 | 1 | 41 | 5 / 5 / 38 | 6 / 1 / 41 | 6 / 7 / 35 | 88.4% | 87.2% | 85.4% |
 | [ChVehiclePath.h](ChVehiclePath.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
-| [ChVehicleUtilsJSON.h](ChVehicleUtilsJSON.h.tsv) | 19 | 18 | 0 | 1 | 0 / 0 / 19 | 18 / 0 / 1 | 0 / 0 / 19 | 100.0% | 5.3% | 100.0% |
+| [ChVehicleUtilsJSON.h](ChVehicleUtilsJSON.h.tsv) | 19 | 0 | 0 | 19 | 0 / 0 / 19 | 0 / 0 / 19 | 0 / 0 / 19 | 100.0% | 100.0% | 100.0% |
 | [ChScmVisualizationVSG.h](ChScmVisualizationVSG.h.tsv) | 13 | 0 | 13 | 0 | 0 / 13 / 0 | 0 / 13 / 0 | 0 / 13 / 0 | — | — | — |
 | [ChVehicleVisualSystemIrrlicht.h](ChVehicleVisualSystemIrrlicht.h.tsv) | 14 | 0 | 14 | 0 | 0 / 14 / 0 | 0 / 14 / 0 | 0 / 14 / 0 | — | — | — |
 | [ChVehicleVisualSystemVSG.h](ChVehicleVisualSystemVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChAntirollBar.h](ChAntirollBar.h.tsv) | 7 | 2 | 0 | 5 | 2 / 0 / 5 | 2 / 0 / 5 | 2 / 0 / 5 | 71.4% | 71.4% | 71.4% |
-| [ChAxle.h](ChAxle.h.tsv) | 9 | 8 | 1 | 0 | 3 / 1 / 5 | 8 / 1 / 0 | 8 / 1 / 0 | 62.5% | 0.0% | 0.0% |
-| [ChBrake.h](ChBrake.h.tsv) | 12 | 1 | 1 | 10 | 1 / 1 / 10 | 1 / 1 / 10 | 1 / 1 / 10 | 90.9% | 90.9% | 90.9% |
+| [ChAxle.h](ChAxle.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
+| [ChBrake.h](ChBrake.h.tsv) | 12 | 0 | 2 | 10 | 0 / 2 / 10 | 0 / 2 / 10 | 0 / 2 / 10 | 100.0% | 100.0% | 100.0% |
 | [ChDrivelineWV.h](ChDrivelineWV.h.tsv) | 8 | 4 | 1 | 3 | 0 / 1 / 7 | 4 / 1 / 3 | 2 / 1 / 5 | 100.0% | 42.9% | 71.4% |
 | [ChSpindle.h](ChSpindle.h.tsv) | 7 | 1 | 1 | 5 | 1 / 1 / 5 | 1 / 1 / 5 | 1 / 1 / 5 | 83.3% | 83.3% | 83.3% |
 | [ChSteering.h](ChSteering.h.tsv) | 11 | 2 | 0 | 9 | 2 / 0 / 9 | 2 / 0 / 9 | 2 / 0 / 9 | 81.8% | 81.8% | 81.8% |
@@ -1595,15 +1595,15 @@ item or a test that never names the item.
 | [ChTire.h](ChTire.h.tsv) | 51 | 12 | 1 | 38 | 10 / 1 / 40 | 10 / 1 / 40 | 12 / 1 / 38 | 80.0% | 80.0% | 76.0% |
 | [ChWheel.h](ChWheel.h.tsv) | 33 | 7 | 1 | 25 | 5 / 1 / 27 | 6 / 1 / 26 | 6 / 1 / 26 | 84.4% | 81.3% | 81.3% |
 | [ChWheeledTrailer.h](ChWheeledTrailer.h.tsv) | 16 | 8 | 1 | 7 | 8 / 1 / 7 | 8 / 1 / 7 | 8 / 1 / 7 | 46.7% | 46.7% | 46.7% |
-| [ChWheeledVehicle.h](ChWheeledVehicle.h.tsv) | 51 | 39 | 1 | 11 | 21 / 1 / 29 | 38 / 1 / 12 | 38 / 1 / 12 | 58.0% | 24.0% | 24.0% |
+| [ChWheeledVehicle.h](ChWheeledVehicle.h.tsv) | 51 | 2 | 1 | 48 | 1 / 1 / 49 | 1 / 1 / 49 | 1 / 1 / 49 | 98.0% | 98.0% | 98.0% |
 | [ChWheeledVehicleVisualSystemIrrlicht.h](ChWheeledVehicleVisualSystemIrrlicht.h.tsv) | 4 | 0 | 4 | 0 | 0 / 4 / 0 | 0 / 4 / 0 | 0 / 4 / 0 | — | — | — |
 | [ChWheeledVehicleVisualSystemVSG.h](ChWheeledVehicleVisualSystemVSG.h.tsv) | 8 | 0 | 8 | 0 | 0 / 8 / 0 | 0 / 8 / 0 | 0 / 8 / 0 | — | — | — |
 | [AntirollBarRSD.h](AntirollBarRSD.h.tsv) | 20 | 1 | 0 | 19 | 1 / 0 / 19 | 1 / 0 / 19 | 1 / 0 / 19 | 95.0% | 95.0% | 95.0% |
 | [ChAntirollBarRSD.h](ChAntirollBarRSD.h.tsv) | 23 | 8 | 0 | 15 | 4 / 0 / 19 | 4 / 0 / 19 | 8 / 0 / 15 | 82.6% | 82.6% | 65.2% |
 | [BrakeShafts.h](BrakeShafts.h.tsv) | 8 | 0 | 1 | 7 | 0 / 1 / 7 | 0 / 1 / 7 | 0 / 1 / 7 | 100.0% | 100.0% | 100.0% |
 | [BrakeSimple.h](BrakeSimple.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
-| [ChBrakeShafts.h](ChBrakeShafts.h.tsv) | 13 | 3 | 0 | 10 | 3 / 0 / 10 | 3 / 0 / 10 | 3 / 0 / 10 | 76.9% | 76.9% | 76.9% |
-| [ChBrakeSimple.h](ChBrakeSimple.h.tsv) | 14 | 2 | 0 | 12 | 2 / 0 / 12 | 2 / 0 / 12 | 2 / 0 / 12 | 85.7% | 85.7% | 85.7% |
+| [ChBrakeShafts.h](ChBrakeShafts.h.tsv) | 13 | 1 | 1 | 11 | 1 / 1 / 11 | 1 / 1 / 11 | 1 / 1 / 11 | 91.7% | 91.7% | 91.7% |
+| [ChBrakeSimple.h](ChBrakeSimple.h.tsv) | 14 | 0 | 1 | 13 | 0 / 1 / 13 | 0 / 1 / 13 | 0 / 1 / 13 | 100.0% | 100.0% | 100.0% |
 | [ChShaftsDriveline2WD.h](ChShaftsDriveline2WD.h.tsv) | 13 | 6 | 0 | 7 | 2 / 0 / 11 | 6 / 0 / 7 | 2 / 0 / 11 | 84.6% | 53.8% | 84.6% |
 | [ChShaftsDriveline4WD.h](ChShaftsDriveline4WD.h.tsv) | 13 | 6 | 0 | 7 | 2 / 0 / 11 | 6 / 0 / 7 | 2 / 0 / 11 | 84.6% | 53.8% | 84.6% |
 | [ChShaftsDriveline6WD.h](ChShaftsDriveline6WD.h.tsv) | 13 | 12 | 0 | 1 | 3 / 0 / 10 | 12 / 0 / 1 | 12 / 0 / 1 | 76.9% | 7.7% | 7.7% |
@@ -1722,7 +1722,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30014 | 13676 | 2037 | 14301 | 10600 / 2042 / 17372 | 12382 / 2043 / 15589 | 12565 / 2055 / 15394 | 62.1% | 55.7% | 55.1% |
+| **All reviewed declarations** | 30014 | 13484 | 2051 | 14479 | 10477 / 2056 / 17481 | 12190 / 2057 / 15767 | 12396 / 2069 / 15549 | 62.5% | 56.4% | 55.6% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
