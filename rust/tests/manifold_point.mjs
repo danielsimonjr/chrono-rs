@@ -8,6 +8,7 @@ const module = await WebAssembly.compile(bytes);
 const zero = [0, 0, 0], z = [0, 0, 1];
 const point = { localA: zero, localB: zero, normalOnB: z };
 const world = await createSystem(module);
+world.setSpringDamper();
 
 {
     const t = 1 / 8;
@@ -76,6 +77,7 @@ const world = await createSystem(module);
 for (const create of [createSystem, createShaftCoupledSystem]) {
     const sim = await create(module);
     const w = sim.world ?? sim;
+    w.setSpringDamper();
     const a = w.addBody({ radius: 0.5, fixed: true });
     const b = w.addBody({ radius: 0.5, position: [0, 0, 0.875] });
     const saved = sim.checkpoint();

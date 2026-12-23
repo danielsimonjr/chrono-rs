@@ -12,6 +12,7 @@ const DT: f64 = 1. / 1024.;
 
 fn scene(resistance: bool) -> System {
     let mut world = System::new(Vec3::ZERO);
+    world.set_spring_damper();
     world.mesh_contact_mode = MeshContactMode::Scalar;
     world.joint_solver = Solver::ChronoPsor;
     assert!(world.set_nsc(Some(Nsc {
@@ -206,6 +207,7 @@ fn measured_power_matches_chrono_wrenches_and_restart() {
 #[test]
 fn opposite_contact_powers_cancel_only_in_the_body_totals() {
     let mut world = System::new(Vec3::ZERO);
+    world.set_spring_damper();
     world.set_contact_work_enabled(true);
     world.contact_stiffness = 64.;
     world.contact_damping = 0.;
@@ -238,6 +240,7 @@ fn opposite_contact_powers_cancel_only_in_the_body_totals() {
 #[test]
 fn overflowing_power_requires_a_clean_retry() {
     let mut world = System::new(Vec3::ZERO);
+    world.set_spring_damper();
     for x in [0., 0.875] {
         let mut body = Body::new(1., Vec3::X * x).unwrap();
         // mesh-power.sh uses no envelope unless the case sets one.

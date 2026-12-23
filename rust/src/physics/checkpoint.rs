@@ -6691,6 +6691,8 @@ mod tests {
         let bytes = legacy_bodies(0).finish();
         // The legacy layout has no mesh mode record: the automatic mode.
         let mut automatic = System::new(Vec3::ZERO);
+        automatic.set_spring_damper();
+        automatic.joint_solver = Solver::Psor;
         automatic.mesh_contact_mode = MeshContactMode::Auto;
         assert_eq!(automatic.checkpoint().unwrap(), bytes);
         assert_eq!(
@@ -7618,6 +7620,8 @@ mod tests {
     #[test]
     fn nsc_trailer_is_independent_of_persistent_loads() {
         let mut system = System::new(Vec3::ZERO);
+        system.set_spring_damper();
+        system.joint_solver = Solver::Psor;
         // The legacy layout has no mesh mode record.
         system.mesh_contact_mode = MeshContactMode::Auto;
         let mut body = Body::new(2.0, Vec3::ZERO).unwrap();
@@ -7762,6 +7766,7 @@ mod tests {
 
         for mode in [None, Some(Nsc::default())] {
             let mut world = System::new(-Vec3::Z * 9.81);
+            world.joint_solver = Solver::Psor;
             assert!(world.set_nsc(mode));
             let mut floor = Body::cuboid(1., -Vec3::Z * 0.1, Vec3::new(2., 2., 0.2)).unwrap();
             floor.fixed = true;

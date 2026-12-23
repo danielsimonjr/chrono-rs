@@ -33,6 +33,7 @@ fn near(a: Vec3, b: Vec3) {
 #[test]
 fn shaft_motor_accelerates_a_hinged_rotor_through_a_reversing_gear() {
     let mut world = System::new(Vec3::ZERO);
+    world.joint_solver = chrono_rs::joints::Solver::Psor;
     let mut base = Body::new(1., Vec3::ZERO).unwrap();
     base.fixed = true;
     world.add_body(base);
@@ -91,6 +92,7 @@ fn shaft_motor_accelerates_a_hinged_rotor_through_a_reversing_gear() {
 #[test]
 fn local_translation_at_an_offset_exchanges_linear_and_angular_impulses() {
     let mut world = System::new(Vec3::ZERO);
+    world.joint_solver = chrono_rs::joints::Solver::Psor;
     let mut body = Body::new(2., Vec3::new(3., -2., 1.)).unwrap();
     body.orientation = Quat::from_axis_angle(Vec3::Z, FRAC_PI_2);
     body.inertia = Vec3::new(2., 3., 4.);
@@ -127,6 +129,7 @@ fn local_translation_at_an_offset_exchanges_linear_and_angular_impulses() {
 #[test]
 fn nsc_restitution_transmits_the_impact_to_the_attached_shaft() {
     let mut world = System::new(Vec3::ZERO);
+    world.joint_solver = chrono_rs::joints::Solver::Psor;
     assert!(world.set_nsc(Some(Nsc {
         friction: 0.,
         recovery: 0.,
@@ -174,6 +177,7 @@ fn nsc_restitution_transmits_the_impact_to_the_attached_shaft() {
 #[test]
 fn failed_commit_preserves_both_models_prior_reactions_and_pending_loads() {
     let mut world = System::new(Vec3::ZERO);
+    world.joint_solver = chrono_rs::joints::Solver::Psor;
     world.add_body(Body::new(2., Vec3::ZERO).unwrap());
     let mut train = Train {
         shafts: vec![shaft(1.)],
@@ -218,6 +222,7 @@ fn failed_commit_preserves_both_models_prior_reactions_and_pending_loads() {
 #[test]
 fn offset_hinge_adds_parallel_axis_inertia_and_replays_a_joint_checkpoint() {
     let mut world = System::new(Vec3::ZERO);
+    world.joint_solver = chrono_rs::joints::Solver::Psor;
     let mut fixed = Body::new(1., Vec3::ZERO).unwrap();
     fixed.fixed = true;
     world.add_body(fixed);

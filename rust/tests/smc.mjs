@@ -15,6 +15,7 @@ const upper = { kn: 10240, kt: 2176, gn: 12, gt: 6, adhesion: 0.75, adhesionDmt:
 
 {
     const world = await createSystem(module);
+    world.setSpringDamper();
     // This test checks the analytic contact path, not the Bullet default.
     world.setMeshContactMode("auto");
     const id = world.addBody({ radius: 0.5 });
@@ -50,6 +51,7 @@ const upper = { kn: 10240, kt: 2176, gn: 12, gt: 6, adhesion: 0.75, adhesionDmt:
     world.smcMaterial(id).kn = 123;
     assert.deepEqual(world.smcMaterial(id), { ...material, kt: 0 });
     const copy = await createSystem(module);
+    copy.setSpringDamper();
     copy.setMeshContactMode("auto");
     copy.restore(world.checkpoint());
     assert.equal(copy.smc(), null);
@@ -130,6 +132,7 @@ for (const useMaterialProperties of [false, true]) {
     for (const model of ["hooke", "hertz", "plainCoulomb", "flores"]) {
         for (const adhesion of ["constant", "dmt", "perko"]) {
             const world = await createSystem(module);
+            world.setSpringDamper();
             world.setMeshContactMode("auto");
             const b = pair(world);
             const settings = { ...defaults, model, adhesion, useMaterialProperties, effectiveRadius: 9 / 16 };
@@ -138,6 +141,7 @@ for (const useMaterialProperties of [false, true]) {
             assert.equal(world.hertz(), model === "hertz");
             const saved = world.checkpoint();
             const replay = await createSystem(module);
+            replay.setSpringDamper();
             replay.setMeshContactMode("auto");
             replay.restore(saved);
             assert.deepEqual(replay.smc(), settings);
@@ -199,6 +203,7 @@ for (const [options, normal, tangent] of [
 // When separation cancels repulsion, attraction remains until the gap opens.
 {
     const world = await createSystem(module);
+    world.setSpringDamper();
     world.setMeshContactMode("auto");
     const b = pair(world);
     world.setSmc({ model: "hooke", useMaterialProperties: false });
@@ -219,6 +224,7 @@ for (const [model, normal] of [
     ["plainCoulomb", 4 / 3 * 65536 * Math.sqrt(1 / 64) / 64],
 ]) {
     const world = await createSystem(module);
+    world.setSpringDamper();
     world.setMeshContactMode("auto");
     const b = pair(world);
     for (const id of [0, b]) {

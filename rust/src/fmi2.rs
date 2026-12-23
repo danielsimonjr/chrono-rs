@@ -56,6 +56,11 @@ struct Assembly {
 impl Assembly {
     fn new(mobile: bool) -> Option<Self> {
         let mut system = System::new(if mobile { Vec3::Z * -9.81 } else { Vec3::ZERO });
+        // The generator solves with ChSolverPSOR and 500 iterations.
+        system.set_chrono_psor_settings(crate::solver::ChronoPsor {
+            max_iterations: 500,
+            ..Default::default()
+        });
         let body = if mobile {
             Rig::chassis()?
         } else {

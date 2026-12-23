@@ -1122,22 +1122,19 @@ impl Default for System {
 }
 
 impl System {
-    /// Create an empty world. Gravity is in m/s² in world axes.
+    /// Create an empty world, a ChSystemNSC (ChSystemNSC.cpp:32-43). Gravity is in m/s² in world axes.
     ///
-    /// A new world uses the linear penalty contact law: normal stiffness
-    /// 10,000 N/m, normal damping 10 N s/m, no sliding friction and no
-    /// static friction. This law is neither ChSystemNSC nor ChSystemSMC.
-    /// ChSystemNSC starts with impulse contacts, and ChSystemSMC starts with
-    /// Hertz forces and the ChContactMaterialSMC coefficients (stiffness
-    /// 200,000 N/m, damping 40 N s/m). Call [Self::set_nsc] or [Self::set_smc]
-    /// to select one of the two Chrono laws, and set every coefficient
-    /// explicitly when you compare with a C++ scene. The joint solver is
-    /// [crate::joints::Solver::Psor].
+    /// A new world uses NSC contacts with [Nsc::default] and the joint and contact solver
+    /// [crate::joints::Solver::ChronoPsor] (ChSolverPSOR with its defaults: 50 sweeps, tolerance 0), and its
+    /// bodies take the suggested NSC envelope and margin. [Self::set_smc] makes it a ChSystemSMC (Hertz forces
+    /// and the ChContactMaterialSMC coefficients), and [Self::set_spring_damper] selects the linear penalty law of
+    /// [Self::contact_stiffness] (10,000 N/m) and [Self::contact_damping] (10 N s/m), which is neither. A model with
+    /// closed-form expectations that needs a converged joint solve selects [crate::joints::Solver::Psor].
     pub fn new(gravity: Vec3) -> Self {
         Self {
             gravity,
             mesh_contact_mode: MeshContactMode::Scalar,
-            joint_solver: Default::default(),
+            joint_solver: crate::joints::Solver::ChronoPsor,
             timestepper: Default::default(),
             compiled_quirks: Default::default(),
             weight_cache: Default::default(),
@@ -1186,7 +1183,7 @@ impl System {
             contact_reports: Vec::new(),
             contact_meter: None,
             applied: None,
-            nsc: None,
+            nsc: Some(Nsc::default()),
             smc: None,
             smc_force: None,
         }
@@ -2907,6 +2904,8 @@ mod tests {
     #[test]
     fn gravity_and_off_center_force() {
         let mut system = System::new(Y * -10.0);
+        system.set_spring_damper();
+        system.joint_solver = crate::joints::Solver::Psor;
         let mut body = Body::new(2.0, X).unwrap();
         body.inertia = Vec3::new(1.0, 1.0, 2.0);
         body.apply_force_at(Y * 4.0, X * 2.0);
@@ -2929,6 +2928,8 @@ mod tests {
     #[test]
     fn gyroscopic_acceleration_in_rotated_principal_axes() {
         let mut system = System::default();
+        system.set_spring_damper();
+        system.joint_solver = crate::joints::Solver::Psor;
         let mut body = Body::new(1.0, Vec3::ZERO).unwrap();
         body.inertia = Vec3::new(2.0, 3.0, 4.0);
         let q = Quat::from_axis_angle(X, std::f64::consts::FRAC_PI_2);
@@ -2945,6 +2946,8 @@ mod tests {
     #[test]
     fn damped_link_between_fixed_and_moving_anchors() {
         let mut system = System::default();
+        system.set_spring_damper();
+        system.joint_solver = crate::joints::Solver::Psor;
         let mut base = Body::new(1.0, Vec3::ZERO).unwrap();
         base.fixed = true;
         let a = system.add_body(base);
@@ -2971,6 +2974,8 @@ mod tests {
     #[test]
     fn sphere_contact_conserves_momentum_and_cannot_pull() {
         let mut system = System::default();
+        system.set_spring_damper();
+        system.joint_solver = crate::joints::Solver::Psor;
         let mut left = Body::new(1.0, Vec3::ZERO).unwrap();
         left.radius = 1.0;
         let mut right = Body::new(2.0, X * 1.9).unwrap();
@@ -2990,6 +2995,8 @@ mod tests {
     fn failed_step_preserves_time_state_and_loads() {
         assert!(Body::new(0.0, Vec3::ZERO).is_err());
         let mut system = System::default();
+        system.set_spring_damper();
+        system.joint_solver = crate::joints::Solver::Psor;
         let a = system.add_body(Body::new(1.0, Vec3::ZERO).unwrap());
         let b = system.add_body(Body::new(1.0, Y).unwrap());
         assert_eq!(
@@ -3013,6 +3020,8 @@ mod tests {
             let mut system = System {
                 contact_stiffness: 100.,
                 contact_damping: 5.,
+                nsc: None,
+                joint_solver: crate::joints::Solver::Psor,
                 ..System::default()
             };
             let mut block = Body::cuboid(3., Vec3::ZERO, Vec3::new(4., 2., 2.)).unwrap();
@@ -3041,6 +3050,8 @@ mod tests {
     #[test]
     fn rotated_fixed_ramp_deflects_ball_along_its_normal() {
         let mut system = System::default();
+        system.set_spring_damper();
+        system.joint_solver = crate::joints::Solver::Psor;
         let mut ramp = Body::cuboid(1., X, Vec3::new(8., 0.2, 1.)).unwrap();
         ramp.fixed = true;
         ramp.orientation = Quat::from_axis_angle(Z, std::f64::consts::FRAC_PI_4);
@@ -3061,6 +3072,8 @@ mod tests {
         let mut block = Body::cuboid(1., Vec3::ZERO, X + Y + Z).unwrap();
         block.radius = 0.5;
         let mut system = System::default();
+        system.set_spring_damper();
+        system.joint_solver = crate::joints::Solver::Psor;
         system.add_body(block);
         assert_eq!(system.step(0.01), Err(Error::InvalidBody));
         assert_eq!(system.time(), 0.);
@@ -3071,6 +3084,8 @@ mod tests {
         let mut system = System {
             contact_stiffness: 100.0,
             contact_damping: 0.0,
+            nsc: None,
+            joint_solver: crate::joints::Solver::Psor,
             ..System::default()
         };
         let lengths = Vec3::new(2.0, 2.0, 2.0);
@@ -3091,6 +3106,8 @@ mod tests {
         let mut system = System {
             contact_stiffness: 0.0,
             contact_damping: 2.0,
+            nsc: None,
+            joint_solver: crate::joints::Solver::Psor,
             ..System::default()
         };
         let mut floor = Body::cuboid(1.0, Vec3::ZERO, Vec3::new(6., 6., 2.)).unwrap();
@@ -3109,6 +3126,8 @@ mod tests {
     fn sliding_ball_spins_up_and_rolling_ball_has_no_slip() {
         let mut system = System {
             contact_stiffness: 100.0,
+            nsc: None,
+            joint_solver: crate::joints::Solver::Psor,
             ..System::default()
         };
         let mut floor = Body::cuboid(1.0, Vec3::ZERO, Vec3::new(4.0, 4.0, 1.0)).unwrap();
@@ -3156,6 +3175,8 @@ mod tests {
     fn spinning_sphere_transfers_tangential_momentum() {
         let mut system = System {
             contact_stiffness: 100.0,
+            nsc: None,
+            joint_solver: crate::joints::Solver::Psor,
             ..System::default()
         };
         assert!(system.set_friction(0.3, 0.01));
@@ -3179,6 +3200,8 @@ mod tests {
     fn sliding_friction_opposes_box_twist_at_each_witness() {
         let mut system = System {
             contact_stiffness: 100.0,
+            nsc: None,
+            joint_solver: crate::joints::Solver::Psor,
             ..System::default()
         };
         assert!(system.set_friction(0.5, 0.01));

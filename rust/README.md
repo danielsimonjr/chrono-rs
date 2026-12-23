@@ -185,7 +185,7 @@ const force = law.evaluate({ law: "hooke", tangential: "oneStep", step: 0.01, kn
 
 ### Non-smooth rigid contact
 
-The default contact model uses springs and dampers (10,000 N/m, 10 N s/m, no friction). It is not the default of ChSystemNSC or ChSystemSMC. For hard contact with static and sliding Coulomb friction, enable the impulse solver on a rigid world.
+A new rigid world is a ChSystemNSC (ChSystemNSC.cpp:32-43): hard contacts with static and sliding Coulomb friction and the defaults below, solved with ChSolverPSOR (`chrono-psor`, 50 sweeps, tolerance 0), and bodies with the suggested envelope of 0.03 m and margin of 0.01 m. The ChSolverPSOR defaults do not converge every mechanism: a model whose expectations need a converged joint solve selects the projected solver `psor` (`joints::Solver::Psor`, up to 768 sweeps to 1e-12 m/s), or the iterations of its C++ generator with `setChronoPsorSettings`. `setSpringDamper()` selects the linear penalty law (10,000 N/m, 10 N s/m, no friction), which is neither ChSystemNSC nor ChSystemSMC. Pass the NSC parameters to replay a C++ scene:
 
 ```js
 world.setNsc({

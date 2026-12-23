@@ -49,6 +49,7 @@ fn scene(variant: usize, z: f64, gravity: f64) -> System {
         RigidTire::from_json(MESH, |_| Some(PRISM.to_owned())).unwrap()
     };
     let mut world = System::new(Vec3::new(0., 0., -gravity));
+    world.joint_solver = chrono_rs::joints::Solver::Psor;
     // This test checks the analytic contact path, not the Bullet default.
     world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
     // The values of the generator: a default ChContactMaterialNSC floor (Nsc::default), the whole

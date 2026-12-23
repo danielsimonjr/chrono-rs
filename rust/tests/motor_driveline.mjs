@@ -54,6 +54,7 @@ for (const { name, build, table } of motors) {
     const worst = [0, 0, 0];
     for (const [scene, s] of scenes.entries()) {
         const system = await createShaftCoupledSystem(module, [0, 0, -9.80665]), { world, train } = system;
+        system.world.setJointSolver("psor");
         const bodies = [0, 1].map(i => {
             const body = world.addBody({ mass: [2, 5][i], position: s.x[i], fixed: i === 1 && !!s.fixed });
             world.setInertia(body, [[0.05, 0.06, 0.1], [0.2, 0.15, 0.12]][i]);

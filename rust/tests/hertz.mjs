@@ -15,6 +15,7 @@ const near3 = (v, expected) => expected.forEach((x, i) => near(v[i], x));
 
 {
     const world = await createSystem(module);
+    world.setSpringDamper();
     // This test checks the analytic contact path, not the Bullet default.
     world.setMeshContactMode("auto");
     const i = world.addBody({ radius: 0.5 });
@@ -52,6 +53,7 @@ const near3 = (v, expected) => expected.forEach((x, i) => near(v[i], x));
     // Materials survive a restart even with the default penalty law active.
     world.setHertzMaterial(i, lower);
     const restored = await createSystem(module);
+    restored.setSpringDamper();
     restored.setMeshContactMode("auto");
     restored.restore(world.checkpoint());
     assert.equal(restored.hertz(), false);
@@ -85,6 +87,7 @@ const near3 = (v, expected) => expected.forEach((x, i) => near(v[i], x));
 // Default restitution 0.4 gives this normal load, and slip saturates at mu = 0.6.
 {
     const world = await createSystem(module);
+    world.setSpringDamper();
     world.setMeshContactMode("auto");
     world.addBody({ mass: 2, fixed: true, radius: 0.5 });
     const b = world.addBody({ mass: 3, radius: 0.5, position: [0, 0, 0.99] });
