@@ -54,6 +54,8 @@ namespace ChronoRs {
         static extern Rotation chrono_rs_rotation(uint world, uint body);
         [DllImport(Lib, CallingConvention = C)]
         static extern int chrono_rs_contact_resistance(uint world, uint body, double rolling, double spinning);
+        [DllImport(Lib, CallingConvention = C)]
+        static extern int chrono_rs_collision_envelope(uint world, uint body, double envelope);
 
         [DllImport(Lib, CallingConvention = C)]
         static extern uint chrono_rs_mesh_begin();
@@ -275,6 +277,14 @@ namespace ChronoRs {
             int ok = chrono_rs_contact_resistance(handle, (uint)id, rolling, spinning);
             GC.KeepAlive(this);
             if (ok == 0) throw new ArgumentException("Invalid body or contact resistance");
+        }
+
+        // Distance in metres at which NSC contacts of a body start. The default is 0.03.
+        public void SetCollisionEnvelope(int id, double envelope) {
+            if (id < 0) throw new ArgumentOutOfRangeException("id");
+            int ok = chrono_rs_collision_envelope(handle, (uint)id, envelope);
+            GC.KeepAlive(this);
+            if (ok == 0) throw new ArgumentException("Invalid body or collision envelope");
         }
 
         public Rotation GetRotation(int id) {
