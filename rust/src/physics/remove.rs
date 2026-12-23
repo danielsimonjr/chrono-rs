@@ -1,0 +1,183 @@
+//! ChSystem::RemoveBody, RemoveLink, RemoveAllBodies, RemoveAllLinks, Clear and the item counts of ChAssembly.
+//!
+//! A ChSystem erases an item from its list. Here a removed item keeps its place without any effect, so the indices of
+//! the other items, and the handles built on them, stay valid; the counts leave it out.
+use super::{Body, System};
+use crate::{joints::Joint, math::Vec3};
+use std::collections::BTreeSet;
+
+/// Indices of the links that were removed.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Links {
+    pub joints: BTreeSet<usize>,
+    pub springs: BTreeSet<usize>,
+    pub torsion: BTreeSet<usize>,
+}
+
+/// ChSystem::GetNumBodies, split as GetNumBodiesActive, GetNumBodiesSleeping and GetNumBodiesFixed. A body that is
+/// fixed and asleep counts as fixed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BodyCounts {
+    pub active: usize,
+    pub sleeping: usize,
+    pub fixed: usize,
+}
+
+impl BodyCounts {
+    pub fn total(&self) -> usize {
+        self.active + self.sleeping + self.fixed
+    }
+}
+
+impl Body {
+    /// Whether [System::remove_body] took this body out of its system.
+    pub fn is_removed(&self) -> bool {
+        self.removed
+    }
+}
+
+impl System {
+    /// ChSystem::RemoveBody. The body leaves the dynamics and the collision detection; its index is not used again and
+    /// [System::body] returns None for it. Returns false without a change for an unknown or removed body, and for one
+    /// that a joint, spring, torsion link, load, bushing, hydraulic actuator, wheel or SCM terrain of the system still
+    /// uses: a ChSystem would keep such an item with a body outside of the system.
+    pub fn remove_body(&mut self, id: usize) -> bool {
+        if self.body(id).is_none() || self.uses_body(id) {
+            return false;
+        }
+        if !self.set_collision_enabled(id, false) {
+            return false;
+        }
+        let body = &mut self.bodies[id];
+        body.force_to_rest();
+        body.clear_loads();
+        body.accumulators.clear();
+        body.fixed = true;
+        body.sleep.asleep = false;
+        body.removed = true;
+        self.force_update();
+        true
+    }
+
+    fn uses_body(&self, id: usize) -> bool {
+        let removed = &self.removed_links;
+        let live = |set: &BTreeSet<usize>, i: usize| !set.contains(&i);
+        self.joints
+            .iter()
+            .enumerate()
+            .any(|(i, joint)| live(&removed.joints, i) && joint.bodies().contains(&id))
+            || self.springs.iter().enumerate().any(|(i, s)| {
+                live(&removed.springs, i) && [s.geometry.a, s.geometry.b].contains(&id)
+            })
+            || self
+                .torsion
+                .iter()
+                .enumerate()
+                .any(|(i, link)| live(&removed.torsion, i) && link.bodies().contains(&id))
+            || self
+                .loads
+                .iter()
+                .any(|load| load.body == id || load.reaction == Some(id))
+            || self
+                .link_loads
+                .iter()
+                .any(|load| load.uses_body(id, &self.joints))
+            || self.bushings.iter().any(|b| [b.a, b.b].contains(&id))
+            || self.hydraulics.iter().any(|m| [m.a, m.b].contains(&id))
+            || self.wheels.iter().any(|wheel| wheel.spindle() == id)
+            || self.scm.as_ref().is_some_and(|grid| grid.uses_body(id))
+    }
+
+    /// ChSystem::RemoveLink for a joint. The joint becomes a mate without rows at the same index. Returns false without
+    /// a change for an unknown or removed joint, and for one that a load of the system reads. The explicit timesteppers
+    /// take distance joints only, so they refuse the system afterwards.
+    pub fn remove_joint(&mut self, id: usize) -> bool {
+        let Some(joint) = self.joints.get(id) else {
+            return false;
+        };
+        if self.removed_links.joints.contains(&id)
+            || self.link_loads.iter().any(|load| load.joint() == Some(id))
+        {
+            return false;
+        }
+        let [a, b] = joint.bodies();
+        self.joints[id] = Joint::detached(a, b);
+        if let Some(reaction) = self.reactions.get_mut(id) {
+            *reaction = 0.;
+        }
+        self.removed_links.joints.insert(id);
+        self.force_update();
+        true
+    }
+
+    /// ChSystem::RemoveLink for a translational spring, by its index. Returns false without a change for an unknown or
+    /// removed spring.
+    pub fn remove_spring(&mut self, id: usize) -> bool {
+        if id >= self.springs.len() || !self.removed_links.springs.insert(id) {
+            return false;
+        }
+        let link = &mut self.springs[id];
+        link.law = None;
+        (link.geometry.stiffness, link.geometry.damping) = (0., 0.);
+        self.force_update();
+        true
+    }
+
+    /// ChSystem::RemoveLink for a torsion link, by its index. Returns false without a change for an unknown or removed
+    /// link.
+    pub fn remove_torsion(&mut self, id: usize) -> bool {
+        if id >= self.torsion.len() || !self.removed_links.torsion.insert(id) {
+            return false;
+        }
+        self.torsion[id].clear();
+        self.force_update();
+        true
+    }
+
+    /// ChSystem::GetNumBodiesActive, GetNumBodiesSleeping and GetNumBodiesFixed at the current state.
+    pub fn body_counts(&self) -> BodyCounts {
+        let mut counts = BodyCounts::default();
+        for body in self.bodies.iter().filter(|b| !b.removed) {
+            if body.fixed {
+                counts.fixed += 1;
+            } else if body.sleep.asleep {
+                counts.sleeping += 1;
+            } else {
+                counts.active += 1;
+            }
+        }
+        counts
+    }
+
+    /// ChSystem::GetNumLinks: joints, springs and torsion links that were not removed.
+    pub fn link_count(&self) -> usize {
+        let removed = &self.removed_links;
+        self.joints.len() + self.springs.len() + self.torsion.len()
+            - removed.joints.len()
+            - removed.springs.len()
+            - removed.torsion.len()
+    }
+
+    /// ChSystem::Clear: remove every body, link, load and terrain. The time, the gravity, the solvers, the contact law
+    /// and the registered callbacks stay. Indices start again from 0.
+    pub fn clear(&mut self) {
+        let old = std::mem::replace(self, System::new(Vec3::ZERO));
+        self.gravity = old.gravity;
+        self.time = old.time;
+        self.mesh_contact_mode = old.mesh_contact_mode;
+        self.joint_solver = old.joint_solver;
+        self.timestepper = old.timestepper;
+        self.compiled_quirks = old.compiled_quirks;
+        self.solver_settings = old.solver_settings;
+        self.contact_stiffness = old.contact_stiffness;
+        self.contact_damping = old.contact_damping;
+        self.friction = old.friction;
+        self.slip_speed = old.slip_speed;
+        self.sleeping = old.sleeping;
+        self.nsc = old.nsc;
+        self.smc = old.smc;
+        self.smc_force = old.smc_force;
+        self.callbacks = old.callbacks;
+        self.visualization = old.visualization;
+    }
+}

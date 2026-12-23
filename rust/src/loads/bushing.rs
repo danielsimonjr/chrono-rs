@@ -30,7 +30,8 @@ fn valid_frame(frame: Frame) -> bool {
 }
 
 fn valid_body(body: &Body) -> bool {
-    body.position.is_finite()
+    !body.is_removed()
+        && body.position.is_finite()
         && body.velocity.is_finite()
         && body.angular_velocity.is_finite()
         && body.orientation.is_finite()

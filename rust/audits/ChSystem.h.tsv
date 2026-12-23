@@ -66,9 +66,9 @@ AddOtherPhysicsItem(std::shared_ptr<ChPhysicsItem> item)	390	missing	missing	mis
 Add(std::shared_ptr<ChPhysicsItem> item)	397	missing	missing	missing — One add function per kind.
 AddBatch(std::shared_ptr<ChPhysicsItem> item)	402	missing	missing	missing — No batch insertion.
 FlushBatch()	406	missing	missing	missing — No batch insertion.
-RemoveBody(std::shared_ptr<ChBody> body)	414	missing	missing	missing — Bodies cannot be removed; indices stay stable.
+RemoveBody(std::shared_ptr<ChBody> body)	414	rust/src/physics/remove.rs System::remove_body	removeBody	rust/tests/core_remove.rs + rust/tests/core_remove.mjs — The index stays reserved; a body that an item of the system uses is refused.
 RemoveShaft(std::shared_ptr<ChShaft> shaft)	417	missing	missing	missing — No shaft in the rigid world.
-RemoveLink(std::shared_ptr<ChLinkBase> link)	420	rust/src/physics.rs System::joints	missing	missing — Public Vec; no removal function or test.
+RemoveLink(std::shared_ptr<ChLinkBase> link)	420	rust/src/physics/remove.rs System::remove_joint, remove_spring, remove_torsion	removeJoint, removeSpring, removeTorsion	rust/tests/core_remove.rs + rust/tests/core_remove.mjs — One function per kind of link.
 RemoveMesh(std::shared_ptr<fea::ChMesh> mesh)	424	missing	missing	missing — No FEA mesh in the rigid world.
 RemoveOtherPhysicsItem(std::shared_ptr<ChPhysicsItem> item)	428	missing	missing	missing — No generic item list.
 Remove(std::shared_ptr<ChPhysicsItem> item)	431	missing	missing	missing — No removal.
@@ -82,8 +82,8 @@ GetShafts() const	449	missing	missing	missing — No shaft in the rigid world.
 GetLinks() const	451	rust/src/physics.rs System::joints	missing	rust/tests/apgd_rigid.rs — Public Vec of joints; springs, torsion and other links are separate lists.
 GetMeshes() const	454	missing	missing	missing — No FEA mesh in the rigid world.
 GetOtherPhysicsItems() const	457	missing	missing	missing — No generic item list.
-SearchBody(const std::string& name) const	460	missing	missing	missing — No names: bodies are addressed by index.
-SearchBodyID(int id) const	462	rust/src/physics.rs System::body	missing	rust/tests/apgd_rigid.rs — By index.
+SearchBody(const std::string& name) const	460	rust/src/physics.rs System::search_body	searchBody	rust/tests/core_body_identity.rs + rust/tests/core_body_identity.mjs
+SearchBodyID(int id) const	462	rust/src/physics.rs System::search_body_id	searchBodyId	rust/tests/core_body_identity.rs + rust/tests/core_body_identity.mjs
 SearchShaft(const std::string& name) const	464	missing	missing	missing — No shaft in the rigid world.
 SearchLink(const std::string& name) const	466	missing	missing	missing — No names.
 SearchMesh(const std::string& name) const	469	missing	missing	missing — No names.
@@ -91,21 +91,21 @@ SearchOtherPhysicsItem(const std::string& name) const	472	missing	missing	missin
 SearchMarker(const std::string& name) const	474	missing	missing	missing — No public markers.
 SearchMarker(int id) const	476	missing	missing	missing — No public markers.
 Search(const std::string& name) const	478	missing	missing	missing — No names.
-GetNumBodies() const	481	rust/src/physics.rs System::bodies	missing	rust/tests/archive_anchor.rs — The slice length counts every body, fixed ones included; C++ counts all bodies too.
-GetNumBodiesActive() const	484	missing	missing	missing — No count of active bodies.
-GetNumBodiesSleeping() const	487	missing	missing	missing — No sleeping.
-GetNumBodiesFixed() const	490	missing	missing	missing — Count Body::fixed in System::bodies.
+GetNumBodies() const	481	rust/src/physics/remove.rs System::body_counts	itemCounts	rust/tests/core_remove.rs + rust/tests/core_remove.mjs
+GetNumBodiesActive() const	484	rust/src/physics/remove.rs System::body_counts	itemCounts	rust/tests/core_remove.rs + rust/tests/core_remove.mjs
+GetNumBodiesSleeping() const	487	rust/src/physics/remove.rs System::body_counts	itemCounts	rust/tests/core_remove.rs + rust/tests/core_remove.mjs — The table holds no sleeping body after a step.
+GetNumBodiesFixed() const	490	rust/src/physics/remove.rs System::body_counts	itemCounts	rust/tests/core_remove.rs + rust/tests/core_remove.mjs
 GetNumShafts() const	493	missing	missing	missing — No shaft in the rigid world.
 GetNumShaftsSleeping() const	496	missing	missing	missing — No shaft in the rigid world. The C++ body returns assembly.GetNumBodiesSleeping(), not GetNumShaftsSleeping().
 GetNumShaftsFixed() const	499	missing	missing	missing — No shaft in the rigid world.
 GetNumShaftsTotal() const	502	missing	missing	missing — No shaft in the rigid world.
-GetNumLinks() const	505	rust/src/physics.rs System::joints	missing	rust/tests/apgd_rigid.rs — Joints only.
+GetNumLinks() const	505	rust/src/physics/remove.rs System::link_count	itemCounts	rust/tests/core_remove.rs + rust/tests/core_remove.mjs — Joints, springs and torsion links.
 GetNumLinksActive() const	508	missing	missing	missing — No disabled links.
 GetNumMeshes() const	511	missing	missing	missing — No FEA mesh in the rigid world.
 GetNumOtherPhysicsItems() const	514	missing	missing	missing — No generic item list.
 GetNumOtherPhysicsItemsActive() const	517	missing	missing	missing — No generic item list.
 ShowHierarchy(std::ostream& m_file, int level = 0) const	521	missing	missing	missing — No text dump.
-Clear()	525	missing	missing	missing — Create a new System.
+Clear()	525	rust/src/physics/remove.rs System::clear	missing	rust/tests/core_remove.rs — Keeps the time and the settings.
 GetContactMethod() const = 0	529	rust/src/physics.rs System::nsc and System::smc	missing	rust/tests/hertz.rs — Some value of nsc() or smc() names the method; Hertz and penalty contact have no C++ counterpart.
 CustomEndOfStep()	535	missing	missing	missing — No end-of-step hook.
 ComputeCollisions()	542	missing	missing	missing — Collision runs inside System::step; no separate call.
@@ -114,7 +114,7 @@ UnregisterCustomCollisionCallback(std::shared_ptr<CustomCollisionCallback> callb
 SetContactContainer(std::shared_ptr<ChContactContainer> container)	562	missing	missing	missing — The contact container is built into System.
 GetContactContainer() const	566	rust/src/physics.rs System::contacts	createSystem world.contacts	rust/tests/auxref_contact.rs (not named) — The contacts of the last step.
 SetSleepingAllowed(bool ms)	572	rust/src/physics.rs System::set_sleeping_allowed	world.setSleepingAllowed, world.sleepingAllowed	rust/tests/core_inactive_body.rs + rust/tests/core_inactive_body.mjs + rust/tests/core_sleeping_joints.rs + rust/tests/core_sleeping_joints.mjs — Default false. Joints, springs and torsion links wake the bodies they join.
-IsSleepingAllowed() const	575	missing	missing	missing — No sleeping.
+IsSleepingAllowed() const	575	rust/src/physics.rs System::sleeping_allowed	sleepingAllowed	rust/tests/core_remove.rs — Kept by System::clear.
 GetVisualSystem() const	578	missing	missing	missing — The renderer is separate.
 GetNumContacts() const	583	rust/src/physics.rs System::contacts	createSystem world.contacts	rust/tests/auxref_contact.rs (not named) — Length of the contact list.
 GetTimerStep() const	586	missing	missing	missing — No timers.
