@@ -455,8 +455,16 @@ fn invalid_meshes_and_states_leave_the_bed_unchanged() {
     nan.vpos[15].y = f64::NAN;
     let mut fast = good.clone();
     fast.vvel[3].z = f64::INFINITY;
-    for bad in [&short, &nan, &fast, &MeshState::default(), &sheet(1, 0.)] {
-        t.update_mesh_proxy(0, bad);
+    // Finite vertices whose centroid or edge overflows, in the last face only.
+    let (mut far, mut rapid) = (good.clone(), good.clone());
+    for k in [10, 11, 15] {
+        far.vpos[k].x = 1e308;
+        rapid.vvel[k].z = -1e308;
+    }
+    let sizes = [&far, &rapid];
+    let others = [&short, &nan, &fast, &MeshState::default(), &sheet(1, 0.)];
+    for bad in sizes.into_iter().chain(others) {
+        assert!(!t.move_mesh(0, bad));
         assert!(state(&t) == before);
     }
     t.update_mesh_proxy(1, &good);
@@ -464,6 +472,17 @@ fn invalid_meshes_and_states_leave_the_bed_unchanged() {
     assert!(t.mesh_force(1).vidx.is_empty());
     t.update_mesh_proxy(0, &good);
     assert!(state(&t) != before);
+    // A vertex 1e200 m away is representable: the step from it is refused or
+    // leaves every body finite.
+    let mut wide = good.clone();
+    wide.vpos[15].x = 1e200;
+    let mut u = t.clone();
+    assert!(u.move_mesh(0, &wide));
+    let _ = u.advance(1e-3);
+    let finite = |b: &chrono_rs::multicore_contact::system::RigidBody| {
+        b.position().is_finite() && b.velocity().is_finite() && b.rotation().is_finite()
+    };
+    assert!(u.system().unwrap().bodies().iter().all(finite));
     // Geometry that the node cannot represent, refused with the bed kept.
     let mut fresh = GranularOmpTerrain::from_json(&spec(MESH, 0), false).unwrap();
     fresh.construct().unwrap();

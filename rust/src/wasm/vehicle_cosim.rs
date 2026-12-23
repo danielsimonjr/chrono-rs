@@ -287,7 +287,7 @@ pub extern "C" fn cosim_use_granular_omp_terrain(
         return false;
     };
     // The instance also holds the trace.
-    terrain.set_limits(3840, 12_000);
+    terrain.set_limits(3840, if nsc { 6000 } else { 12_000 });
     terrain.step_size = step_size;
     terrain.settling_time = settling_time;
     NODE.with_borrow_mut(|n| {

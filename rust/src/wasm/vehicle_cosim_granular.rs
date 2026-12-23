@@ -28,10 +28,10 @@ fn publish(values: &[f64]) -> usize {
 }
 
 /// Most particles and most contacts of a step of an OMP bed in Wasm, by
-/// contact method: a step takes 90 MiB at these limits, most of it for the
+/// contact method, for less than 96 MiB of memory: most of it holds the
 /// contact rows (NSC) or the contact history of the bodies (SMC).
-const SMC_LIMITS: [usize; 2] = [10_000, 32_000];
-const NSC_LIMITS: [usize; 2] = [3840, 12_000];
+const SMC_LIMITS: [usize; 2] = [8000, 26_000];
+const NSC_LIMITS: [usize; 2] = [3840, 10_000];
 
 pub(super) fn contact_method(nsc: bool) -> ContactMethod {
     if nsc {
@@ -64,8 +64,8 @@ fn put_text(text: Option<String>) -> usize {
 /// `SetInputFromCheckpoint`), with terrain step `step_size` (s) and settling time
 /// `settling_time` (s); `compiled_quirks` reproduces the compiled reader and
 /// `nsc` takes NSC contact in place of SMC.
-/// The bed is constructed at once (at most 10,000 particles, or 3840 with NSC
-/// contact); a step of more than 32,000 contacts (12,000) fails. False, with
+/// The bed is constructed at once (at most 8000 particles, or 3840 with NSC
+/// contact); a step of more than 26,000 contacts (10,000) fails. False, with
 /// the previous bed kept, for an invalid text or value.
 #[no_mangle]
 pub extern "C" fn granular_omp_open(
@@ -244,15 +244,8 @@ pub extern "C" fn granular_omp_move_mesh(i: usize) -> bool {
         vvel: vectors(dp),
     };
     BED.with_borrow_mut(|b| {
-        b.as_mut().is_some_and(|b| {
-            let ok = v.len().is_multiple_of(6)
-                && b.mesh_vertices(i) == Some(state.vpos.len())
-                && v.iter().all(|x| x.is_finite());
-            if ok {
-                b.update_mesh_proxy(i, &state);
-            }
-            ok
-        })
+        b.as_mut()
+            .is_some_and(|b| v.len().is_multiple_of(6) && b.move_mesh(i, &state))
     })
 }
 

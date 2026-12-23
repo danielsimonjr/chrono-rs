@@ -21146,8 +21146,8 @@ function granularInput(spec, checkpoint) {
 }
 
 // ChVehicleCosimTerrainNodeGranularOMP (option contactMethod "SMC" or "NSC"): a granular bed from the text of a GRANULAR_OMP
-// specification, constructed at once (at most 10,000 particles, or 3840 with NSC contact; a step of more than 32,000
-// contacts, or 12,000, fails), with the terrain step
+// specification, constructed at once (at most 8000 particles, or 3840 with NSC contact; a step of more than 26,000
+// contacts, or 10,000, fails), with the terrain step
 // `stepSize` and the settling time `settlingTime` (s). settle() returns the steps taken;
 // body(i) gives { tag, position, rotation [w, x, y, z], velocity, angularVelocity (body
 // frame), force, torque (last step) }. The option `checkpoint` starts from the text of a checkpoint file.
@@ -21190,7 +21190,7 @@ export async function createGranularTerrain(source, spec, { stepSize = 1e-4, set
             for (const { mass, material: m, vertexCount, faces } of objects) {
                 check(Array.isArray(faces) && faces.length <= 16384 && faces.every(f => Array.isArray(f) && f.length === 3));
                 values.push(mass, m.friction, m.restitution, m.youngModulus, m.poissonRatio, m.kn, m.gn, m.kt, m.gt, vertexCount, faces.length);
-                for (const f of faces) values.push(...f);
+                for (const [a, b, c] of faces) values.push(a, b, c);
             }
             check(values.every(Number.isFinite));
             cosimInput(wasm, new Uint8Array(new Float64Array(values).buffer));
@@ -21199,7 +21199,9 @@ export async function createGranularTerrain(source, spec, { stepSize = 1e-4, set
         /** Move the vertices of object i: flat arrays [x, y, z, ...] of positions (m) and velocities (m/s). */
         moveMesh(i, positions, velocities) {
             check(Number.isInteger(i) && i >= 0 && positions.length === velocities.length);
-            const values = Float64Array.of(...positions, ...velocities);
+            const values = new Float64Array(2 * positions.length);
+            values.set(positions);
+            values.set(velocities, positions.length);
             cosimInput(wasm, new Uint8Array(values.buffer));
             check(wasm.granular_omp_move_mesh(i));
         },

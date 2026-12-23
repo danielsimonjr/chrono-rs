@@ -263,7 +263,8 @@ impl GranularOmpTerrain {
 
     /// Lower the number of particles that construction accepts (at most
     /// [MAX_PARTICLES]) and the number of contacts that a step accepts (at
-    /// most [MAX_CONTACTS]): the memory of a step grows with both. A bed or
+    /// most [MAX_CONTACTS]): the memory of a step grows with both. The faces
+    /// of mesh proxies beyond the first 383 count as particles. A bed or
     /// step above them is refused. False, unchanged, for larger values or a
     /// constructed bed.
     pub fn set_limits(&mut self, particles: usize, contacts: usize) -> bool {
@@ -664,6 +665,64 @@ impl GranularOmpTerrain {
 }
 
 impl GranularOmpTerrain {
+    /// `UpdateMeshProxy`: move the faces of object `i`. False, with every
+    /// proxy where it was, for no such object, another number of vertices or a
+    /// state without finite centroids, velocities and edges.
+    pub fn move_mesh(&mut self, i: usize, state: &MeshState) -> bool {
+        let (Some(sys), Some(proxy)) = (&mut self.system, self.mesh_proxies.get(i)) else {
+            return false;
+        };
+        let (p, v) = (&state.vpos, &state.vvel);
+        let finite = |a: &[Vec3]| a.len() == proxy.vertices && a.iter().all(|x| x.is_finite());
+        if !finite(p) || !finite(v) {
+            return false;
+        }
+        // The body whose triangle the C++ writes for face `it`.
+        let quirk = self.compiled_quirks;
+        let target = |it: usize| {
+            if !quirk {
+                return Some(proxy.first + it);
+            }
+            let mut it = it;
+            for q in &self.mesh_proxies {
+                if it < q.faces.len() {
+                    return Some(q.first + it);
+                }
+                it -= q.faces.len();
+            }
+            None
+        };
+        const THIRD: f64 = 1. / 3.;
+        // Every face first: finite vertices of 1e308 m have no finite centroid.
+        let mut next = Vec::with_capacity(proxy.faces.len());
+        for (it, &[a, b, c]) in proxy.faces.iter().enumerate() {
+            let position = (p[a] + p[b] + p[c]) * THIRD;
+            let velocity = (v[a] + v[b] + v[c]) * THIRD;
+            let local = [p[a] - position, p[b] - position, p[c] - position];
+            let Some(mut body) = sys.bodies().get(proxy.first + it).cloned() else {
+                return false;
+            };
+            let ok = body.set_position(position)
+                && body.set_rotation(Quat::IDENTITY)
+                && body.set_velocity(velocity)
+                && body.set_angular_velocity_local(Vec3::ZERO)
+                && local.iter().all(|x| x.is_finite());
+            if !ok {
+                return false;
+            }
+            next.push((body, local));
+        }
+        for (it, (body, local)) in next.into_iter().enumerate() {
+            if let Some(slot) = sys.body_mut(proxy.first + it) {
+                *slot = body;
+            }
+            if let Some(body) = target(it) {
+                sys.set_triangle(body, local);
+            }
+        }
+        true
+    }
+
     /// `CreateMeshProxy`: a body per face of the only mesh of object `i`, with
     /// an equal part of its load mass and a triangle that the first exchange
     /// replaces.
@@ -690,7 +749,8 @@ impl GranularOmpTerrain {
             .ok_or_else(bad)?;
         let first = sys.bodies().len();
         // Checked before any body is built.
-        if faces.is_empty() || first + faces.len() > MAX_BODIES {
+        let most = self.limits[0] + (MAX_BODIES - MAX_PARTICLES);
+        if faces.is_empty() || first + faces.len() > most {
             return Err(CosimError::Invalid("too many or no faces of a mesh proxy"));
         }
         let load = *setup.load_mass.get(shape).ok_or_else(bad)?;
@@ -1015,47 +1075,9 @@ impl Terrain for GranularOmpTerrain {
         }
     }
 
-    /// `UpdateMeshProxy`. A state with another number of vertices or a
-    /// non-finite value leaves the proxies where they were.
+    /// [Self::move_mesh]; a refused state leaves the proxies where they were.
     fn update_mesh_proxy(&mut self, i: usize, state: &MeshState) {
-        let (Some(sys), Some(proxy)) = (&mut self.system, self.mesh_proxies.get(i)) else {
-            return;
-        };
-        let (p, v) = (&state.vpos, &state.vvel);
-        let finite = |a: &[Vec3]| a.len() == proxy.vertices && a.iter().all(|x| x.is_finite());
-        if !finite(p) || !finite(v) {
-            return;
-        }
-        // The body whose triangle the C++ writes for face `it`.
-        let quirk = self.compiled_quirks;
-        let target = |it: usize| {
-            if !quirk {
-                return Some(proxy.first + it);
-            }
-            let mut it = it;
-            for q in &self.mesh_proxies {
-                if it < q.faces.len() {
-                    return Some(q.first + it);
-                }
-                it -= q.faces.len();
-            }
-            None
-        };
-        const THIRD: f64 = 1. / 3.;
-        for (it, &[a, b, c]) in proxy.faces.iter().enumerate() {
-            let position = (p[a] + p[b] + p[c]) * THIRD;
-            let velocity = (v[a] + v[b] + v[c]) * THIRD;
-            if let Some(body) = sys.body_mut(proxy.first + it) {
-                body.set_position(position);
-                body.set_rotation(Quat::IDENTITY);
-                body.set_velocity(velocity);
-                body.set_angular_velocity_local(Vec3::ZERO);
-            }
-            if let Some(body) = target(it) {
-                let local = [p[a] - position, p[b] - position, p[c] - position];
-                sys.set_triangle(body, local);
-            }
-        }
+        self.move_mesh(i, state);
     }
 
     /// `GetForceMeshProxy`: the vertices of the faces in contact, in

@@ -147,6 +147,8 @@ for (const [t, contactMethod, c] of [[table, "SMC", 0], [table, "SMC", 1], [tabl
         const before = bed.checkpoint(), [p, v] = state(sheets[0], 0.05);
         assert.throws(() => bed.moveMesh(0, p.slice(3), v.slice(3)));
         assert.throws(() => bed.moveMesh(0, [NaN, ...p.slice(1)], v));
+        assert.throws(() => bed.moveMesh(0, p.map((x, k) => k % 3 === 0 && k >= 30 ? 1e308 : x), v));
+        assert.throws(() => bed.moveMesh(0, p, v.map((x, k) => k % 3 === 2 && k >= 30 ? -1e308 : x)));
         assert.throws(() => bed.moveMesh(1, p, v));
         assert.throws(() => bed.meshForces(1));
         assert.throws(() => bed.openMeshes([object(sheets[0], 0)]));
@@ -194,17 +196,16 @@ const fresh = JSON.stringify(long.summary());
 assert.throws(() => long.settle());
 assert.equal(JSON.stringify(long.summary()), fresh);
 
-// The largest SMC bed: 10,000 particles (an upper estimate is checked before sampling), built, settled and stepped within
+// The largest SMC bed: 8000 particles (an upper estimate is checked before sampling), built, settled and stepped within
 // 96 MiB with each tangential model (MultiStep keeps 20 history slots per body); a slightly wider bed is refused, and a
 // second bed in the same instance, after the refused one, takes no more memory than the first apart from one block of the
-// heap. NSC contact keeps rows for every contact: 3840 particles and 12,000 contacts.
+// heap. NSC contact keeps rows for every contact: 3840 particles and 10,000 contacts.
 const sized = (l, w, t = "OneStep") => spec(1).replace('"Length": 0.36, "Width": 0.16', `"Length": ${l}, "Width": ${w}`).replace('"OneStep"', `"${t}"`);
 let particles = 0, memory = 0;
 {
     // The same bed with NSC contact, whose solver keeps the rows of every contact.
     const top = await createGranularTerrain(wasm, sized(1.92, 1.6), { stepSize: 5e-4, settlingTime: 5e-4, contactMethod: "NSC" });
-    assert.equal(top.settle(), 1);
-    assert.ok(top.summary().contacts > 3000);
+    assert.equal(top.summary().particles, 3840);
     memory = top.memoryBytes();
     assert.ok(memory < 96 * MIB, `NSC: ${memory} bytes`);
     assert.equal(top.reopen(sized(1.92, 1.65)), false);
@@ -219,21 +220,49 @@ let particles = 0, memory = 0;
     memory = Math.max(memory, top.memoryBytes());
     assert.ok(memory < 96 * MIB, `NSC: ${memory} bytes after a refused step`);
 }
+// Close packings near the contact limits, where a step takes the most memory: settling files of every step, 383 proxy
+// faces, more steps, then the bed again from its checkpoint.
+for (const [contactMethod, L, W, H, h, least] of [["SMC", 2, 0.9, 0.2, 5e-4, 17000], ["NSC", 1, 0.92, 0.12, 1e-3, 9900]]) {
+    const text = spec(0).replace('"Length": 0.4, "Width": 0.2', `"Length": ${L}, "Width": ${W}`).replace('"Initial height": 0.12', `"Initial height": ${H}`).replace("1.001", "1.0");
+    const bed = await createGranularTerrain(wasm, text, { stepSize: h, settlingTime: 2.5 * h, contactMethod });
+    assert.equal(bed.settle({ outputFps: 1e9 }), 3);
+    assert.equal(bed.settlingFiles().length, 3);
+    const state = bed.checkpoint();
+    // Faces above the bed, clear of the grains.
+    const material = { friction: 0.7, restitution: 0.1, youngModulus: 1e7, poissonRatio: 0.3, kn: 2e5, gn: 40, kt: 2e5, gt: 20 };
+    const mesh = n => [{ mass: 5, material, vertexCount: 3, faces: Array(n).fill([0, 1, 2]) }];
+    bed.openMeshes(mesh(383));
+    bed.moveMesh(0, [0.1, 0, 1, 0.2, 0, 1, 0.1, 0.1, 1], Array(9).fill(0));
+    let most = 0;
+    for (let k = 0; k < 3; k++) {
+        bed.advance(h);
+        most = Math.max(most, bed.summary().contacts);
+    }
+    assert.ok(most > least, `${contactMethod}: ${most} contacts`);
+    assert.equal(bed.reopen(text, { checkpoint: state }), true);
+    bed.settle({ outputFps: 1e9 });
+    memory = Math.max(memory, bed.memoryBytes());
+    assert.ok(bed.memoryBytes() < 96 * MIB, `${contactMethod}: ${bed.memoryBytes()} bytes with ${most} contacts`);
+    // Further faces count as particles.
+    const before = bed.bodyCount();
+    assert.throws(() => bed.openMeshes(mesh(8384)));
+    assert.equal(bed.bodyCount(), before);
+}
 for (const t of ["OneStep", "MultiStep"]) {
-    const top = await createGranularTerrain(wasm, sized(4, 2, t), { stepSize: 5e-4, settlingTime: 5e-4 });
+    const top = await createGranularTerrain(wasm, sized(4, 1.6, t), { stepSize: 5e-4, settlingTime: 5e-4 });
     particles = top.summary().particles;
-    assert.equal(particles, 10000);
+    assert.equal(particles, 8000);
     assert.equal(top.settle(), 1);
     top.advance(1e-3);
-    assert.ok(top.summary().contacts > 9000, `${t}: ${top.summary().contacts} contacts`);
+    assert.ok(top.summary().contacts > 7000, `${t}: ${top.summary().contacts} contacts`);
     const first = top.memoryBytes();
     memory = Math.max(memory, first);
     assert.ok(first < 96 * MIB, `${t}: ${first} bytes`);
-    assert.equal(top.reopen(sized(4, 2.05, t)), false);
+    assert.equal(top.reopen(sized(4, 1.65, t)), false);
     assert.equal(top.summary().particles, particles);
     const later = [];
     for (let k = 0; k < 5; k++) {
-        assert.equal(top.reopen(sized(4, 2, t)), true);
+        assert.equal(top.reopen(sized(4, 1.6, t)), true);
         assert.equal(top.settle(), 1);
         top.advance(1e-3);
         later.push(top.memoryBytes());
@@ -244,7 +273,7 @@ for (const t of ["OneStep", "MultiStep"]) {
     if (t === "MultiStep") {
         // Its checkpoint read back, then settling files up to their limit of 8 MiB, which refuses the settling.
         const state = top.checkpoint();
-        assert.equal(top.reopen(sized(4, 2, t), { settlingTime: 60 * 5e-4, checkpoint: state }), true);
+        assert.equal(top.reopen(sized(4, 1.6, t), { settlingTime: 60 * 5e-4, checkpoint: state }), true);
         const start = top.checkpoint();
         assert.throws(() => top.settle({ outputFps: 1e9 }));
         assert.equal(top.checkpoint(), start);
