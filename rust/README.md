@@ -2344,8 +2344,13 @@ Boxes take `center` and `half` triples plus optional scalar-first
 orientation and constant velocity. `step(dt)` returns the updated state,
 contacts, iteration counts and residual. Rust assembles contacts in
 up to eight workers. Wasm processes the same partitions serially.
-The [C++ comparison](tests/multicore_bin.rs) matches 271 contact counts
-with peak force error 6.16 × 10⁻⁴ N. The solver uses one friction
+The [native comparison](tests/multicore_bin.rs) replays the same 271
+rows with `SystemNsc` from shapes to motion: all contact counts match,
+the peak force error is 8.2 × 10⁻⁴ N in the tilted pile and
+1.2 × 10⁻⁷ N on the translating bin (the forces differ by about 10⁻¹²
+relative at contact onset, and the best APGD iterate amplifies that).
+The [Wasm comparison](tests/multicore_bin.mjs) still replays this older
+step. The solver uses one friction
 coefficient. Optional `angularVelocity` rotates each box about its
 translating center. Add `resistance: {rolling, spinning, iterations}`
 for a third APGD pass. `angularImpulse` is the direct contact couple
