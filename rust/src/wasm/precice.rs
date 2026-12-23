@@ -2,7 +2,10 @@
 //! src/tests/rust/precice-adapter.sh.
 use super::geometry::{DATA, INPUT};
 use crate::math::Vec3;
-use crate::precice::{Adapter, Probe, ProbeOptions, Script, ScriptedPartner, Trace};
+use crate::precice::{
+    Adapter, OutputFormat, OutputMode, OutputProbe, Probe, ProbeOptions, Script, ScriptedPartner,
+    Trace,
+};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -94,6 +97,277 @@ pub extern "C" fn precice_trace(
     if let Err(error) = result {
         out.extend([2., 99., error as u32 as f64]);
     }
+    let len = out.len();
+    DATA.with(|slot| slot.replace(out));
+    len
+}
+
+/// The state of an initialized adapter as JSON for [precice_output_trace]:
+/// names, read time, time step (s), switches, output settings, the parsed
+/// configuration and each coupling mesh with its data.
+fn describe<P: crate::precice::Participant>(a: &Adapter<P>) -> String {
+    use crate::json::Value;
+    let s = |t: &str| Value::Str(t.to_owned());
+    let strings = |v: &[String]| Value::Array(v.iter().map(|t| s(t)).collect());
+    let data = |mesh: &str, names: &[String]| {
+        Value::Array(
+            names
+                .iter()
+                .map(|d| {
+                    let kind = a
+                        .data_type(mesh, d)
+                        .unwrap_or(crate::precice::DataType::Generic);
+                    Value::object(vec![
+                        ("name", s(d)),
+                        (
+                            "dimensions",
+                            Value::Int(a.data_dimensions(mesh, d).unwrap_or(0) as i64),
+                        ),
+                        ("type", Value::Int(kind as i64)),
+                        ("typeName", s(kind.as_str())),
+                        ("used", Value::Bool(a.data_used(mesh, d) == Some(true))),
+                    ])
+                })
+                .collect(),
+        )
+    };
+    let meshes = a
+        .mesh_names()
+        .iter()
+        .map(|m| {
+            let kind = a.mesh_type(m).unwrap_or(crate::precice::MeshType::Generic);
+            Value::object(vec![
+                ("name", s(m)),
+                ("type", Value::Int(kind as i64)),
+                ("typeName", s(kind.as_str())),
+                (
+                    "dimensions",
+                    Value::Int(a.mesh_dimensions(m).unwrap_or(0) as i64),
+                ),
+                (
+                    "vertices",
+                    Value::Int(a.num_vertices(m).unwrap_or(0) as i64),
+                ),
+                ("write", data(m, a.write_names(m))),
+                ("read", data(m, a.read_names(m))),
+            ])
+        })
+        .collect();
+    let c = a.configuration();
+    let schemes = c
+        .schemes
+        .iter()
+        .map(|x| {
+            Value::object(vec![
+                ("type", s(&x.kind)),
+                ("serial", Value::Bool(x.serial)),
+                ("first", s(&x.first)),
+                ("second", s(&x.second)),
+                ("participants", strings(&x.participants)),
+            ])
+        })
+        .collect();
+    let settings = a.output_settings();
+    Value::object(vec![
+        ("modelName", s(a.model_name())),
+        ("participantName", s(a.participant_name())),
+        (
+            "readTime",
+            s(match a.read_time() {
+                crate::precice::ReadTime::WindowStart => "WINDOW_START",
+                crate::precice::ReadTime::WindowEnd => "WINDOW_END",
+            }),
+        ),
+        (
+            "maxTimeStepSize",
+            a.max_time_step().map_or(Value::Null, Value::Float),
+        ),
+        ("ongoing", Value::Bool(a.is_coupling_ongoing())),
+        ("windowComplete", Value::Bool(a.is_time_window_complete())),
+        ("verbose", Value::Bool(a.verbose())),
+        ("output", Value::Bool(a.output_enabled())),
+        ("outputDir", s(a.output_dir())),
+        (
+            "outputSettings",
+            Value::object(vec![
+                ("format", s(settings.format)),
+                ("mode", s(settings.mode)),
+                ("fps", Value::Float(settings.fps)),
+            ]),
+        ),
+        ("visualize", Value::Bool(a.visualization_enabled())),
+        ("imageDir", s(a.image_dir())),
+        ("configFile", s(a.config_file())),
+        ("useDegrees", Value::Bool(a.use_degrees())),
+        ("dataRoot", s(&a.files().root)),
+        (
+            "configuration",
+            Value::object(vec![
+                ("summary", strings(&c.summary)),
+                ("addedMass", Value::Bool(c.added_mass)),
+                ("dynamicAddedMass", Value::Bool(c.dynamic_added_mass)),
+                ("schemes", Value::Array(schemes)),
+            ]),
+        ),
+        ("meshes", Value::Array(meshes)),
+    ])
+    .to_text()
+}
+
+/// The verbose ChPreciceAdapter of precice-output.sh with the probe
+/// [OutputProbe] and the scripted partner. Input text, separated by NUL:
+/// preCICE XML, adapter YAML (empty to configure the probe interfaces),
+/// participant, the configuration file name of the messages, the model name,
+/// the output directory (empty for the default), the image directory and
+/// type. Flags: 1 EnableOutput, 2 EnableVisualization, 4 compiled quirks, 8
+/// initial data, 16 shadows, 32 write images, 64 SetVisualizationSettings
+/// with `render_fps` (Hz), `camera` (0 Y, 1 Z vertical), the camera location
+/// and target (m). `format` 0 NONE, 1 ASCII, 2 HDF5; `mode` 0 FRAMES, 1
+/// SERIES; `fps` in Hz, times in s. Rows as in [precice_trace], with the
+/// output frames (40, frame, time), the final switches (41, output,
+/// visualize, database) and the render schedule (42, frame, time). The shared
+/// byte buffer (`mesh_text`) then holds the terminal lines, NUL, the output
+/// file, NUL, and the adapter after initialization as [describe] writes it
+/// (empty for a rejected run); the last value of the result is its length in bytes. With
+/// compiled quirks the output frame counter is shared by the runs of one
+/// instance, as the function-static counter of the C++. Returns the number
+/// of values, 0 for invalid input.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn precice_output_trace(
+    window: f64,
+    end: f64,
+    iterations: u32,
+    step: f64,
+    bodies: u32,
+    flags: u32,
+    format: u32,
+    mode: u32,
+    fps: f64,
+    render_fps: f64,
+    camera: u32,
+    lx: f64,
+    ly: f64,
+    lz: f64,
+    tx: f64,
+    ty: f64,
+    tz: f64,
+) -> usize {
+    let text = INPUT.with_borrow(|b| {
+        (b.len() <= MAX_TEXT)
+            .then(|| String::from_utf8(b.clone()).ok())
+            .flatten()
+    });
+    let Some(text) = text else { return 0 };
+    let parts: Vec<&str> = text.split('\0').collect();
+    let [xml, yaml, participant, file_name, model, output_dir, image_dir, image_type] = parts[..]
+    else {
+        return 0;
+    };
+    let iterations = iterations as usize;
+    let bodies = bodies as usize;
+    let passes = (end / window).ceil() * iterations as f64 * (window / step.min(window)).ceil();
+    let format = match format {
+        0 => OutputFormat::None,
+        1 => OutputFormat::Ascii,
+        2 => OutputFormat::Hdf5,
+        _ => return 0,
+    };
+    let mode = match mode {
+        0 => OutputMode::Frames,
+        1 => OutputMode::Series,
+        _ => return 0,
+    };
+    let vertical = match camera {
+        0 => 'Y',
+        1 => 'Z',
+        _ => return 0,
+    };
+    if flags >= 128 || passes.is_nan() || passes > MAX_PASSES || bodies > MAX_BODIES {
+        return 0;
+    }
+    let script = Script::reference(window, end, iterations, flags & 8 != 0);
+    let trace: Trace = Rc::new(RefCell::new(Vec::new()));
+    let Some(partner) = ScriptedPartner::new(script, trace.clone()) else {
+        return 0;
+    };
+    let options = ProbeOptions {
+        participant: participant.to_owned(),
+        interfaces: matches!(participant, "Solid" | "Fluid"),
+        step,
+        bodies,
+        ..ProbeOptions::default()
+    };
+    let mut probe = OutputProbe::new(options, trace.clone());
+    let mut lines = String::new();
+    let mut file = Vec::new();
+    let mut description = String::new();
+    let result = (|| {
+        let mut adapter = Adapter::new_verbose(xml, model, file_name)?;
+        let run = (|| -> Result<(), crate::precice::Error> {
+            if yaml.is_empty() {
+                probe.configure(&mut adapter)?;
+            } else {
+                adapter.read_configuration_yaml(yaml)?;
+            }
+            adapter.enable_output(flags & 1 != 0);
+            if !output_dir.is_empty() {
+                adapter.set_output_dir(output_dir)?;
+            }
+            adapter.set_output(format, mode, fps)?;
+            adapter.enable_visualization(flags & 2 != 0);
+            if flags & 64 != 0 {
+                adapter.set_visualization(
+                    render_fps,
+                    vertical,
+                    Vec3::new(lx, ly, lz),
+                    Vec3::new(tx, ty, tz),
+                    flags & 16 != 0,
+                    flags & 32 != 0,
+                    image_dir,
+                    image_type,
+                )?;
+            }
+            adapter.set_compiled_quirks(flags & 4 != 0);
+            adapter.initialize(partner, &mut probe)?;
+            description = describe(&adapter);
+            adapter.run(&mut probe, MAX_PASSES as usize)?;
+            adapter.finalize(&mut probe)?;
+            let db = adapter.output_file().transpose()?;
+            let flag = |b: bool| f64::from(u8::from(b));
+            trace.borrow_mut().push(vec![
+                41.,
+                flag(adapter.output_enabled()),
+                flag(adapter.visualization_enabled()),
+                flag(db.is_some()),
+            ]);
+            for r in adapter.render_frames() {
+                trace.borrow_mut().push(vec![42., r.frame as f64, r.time]);
+            }
+            file = db.map(|(_, bytes)| bytes).unwrap_or_default();
+            Ok(())
+        })();
+        for line in adapter.messages() {
+            lines.push_str(line);
+            lines.push('\n');
+        }
+        run
+    })();
+    let mut out = Vec::new();
+    for row in trace.borrow().iter() {
+        out.push(row.len() as f64);
+        out.extend_from_slice(row);
+    }
+    if let Err(error) = result {
+        out.extend([2., 99., error as u32 as f64]);
+    }
+    let mut bytes = lines.into_bytes();
+    bytes.push(0);
+    bytes.extend(file);
+    bytes.push(0);
+    bytes.extend(description.into_bytes());
+    out.push(bytes.len() as f64);
+    INPUT.with(|slot| slot.replace(bytes));
     let len = out.len();
     DATA.with(|slot| slot.replace(out));
     len

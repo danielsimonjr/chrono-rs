@@ -3,44 +3,44 @@ class ChApiPrecice ChPreciceAdapter	51	rust/src/precice.rs Adapter	tracePreciceA
 enum class CouplingMeshType	54	rust/src/precice.rs MeshType	tracePreciceAdapter	rust/tests/precice_adapter.rs — report rows carry the mesh type of every interface
 enum class CouplingDataType	63	rust/src/precice.rs DataType; rust/src/precice.rs Adapter::data_type	tracePreciceAdapter yaml	rust/tests/precice_adapter.rs — YAML case reports the data type of every data against the C++ trace.
 enum class CouplingReadTime	80	rust/src/precice.rs ReadTime	tracePreciceAdapter readTime	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs — WINDOW_END reads at the rest of the window
-~ChPreciceAdapter()	92	missing — not needed: owned value	missing — no JavaScript counterpart	missing — not needed
-SetVerbose(bool verbose)	95	missing — terminal messages only	missing — no JavaScript counterpart	missing — no number; Adapter::read_time_lags reports the warning case
-EnableVisualization(bool vis)	99	missing — run-time visualization and output databases are not part of the coupling; the solver owns its output	missing — no JavaScript counterpart	missing — visualization
-EnableOutput(bool out)	103	missing — run-time visualization and output databases are not part of the coupling; the solver owns its output	missing — no JavaScript counterpart	missing — output
-SetOutputDir(const std::string& out_dir)	107	missing — run-time visualization and output databases are not part of the coupling; the solver owns its output	missing — no JavaScript counterpart	missing — output
-SetOutputSettings(const ChOutput::Settings& settings)	111	missing — run-time visualization and output databases are not part of the coupling; the solver owns its output	missing — no JavaScript counterpart	missing — output
-SetOutputSettings(ChOutput::Format format,	115	missing — run-time visualization and output databases are not part of the coupling; the solver owns its output	missing — no JavaScript counterpart	missing — output
-SetVisualizationSettings(const ChVisualSystem::Settings& settings)	123	missing — run-time visualization and output databases are not part of the coupling; the solver owns its output	missing — no JavaScript counterpart	missing — visualization
-SetVisualizationSettings(double render_fps,	127	missing — run-time visualization and output databases are not part of the coupling; the solver owns its output	missing — no JavaScript counterpart	missing — visualization
-SetModelName(const std::string& name)	139	rust/src/precice.rs Adapter::set_model_name	missing — no JavaScript counterpart	missing — a label
-GetModelName()	142	rust/src/precice.rs Adapter::model_name	missing — no JavaScript counterpart	missing — a label
+~ChPreciceAdapter()	92	missing — n/a: destructor; Adapter owns its participant, solver data and output database by value	missing — n/a: destructor; Adapter owns its participant, solver data and output database by value	missing — n/a: destructor; Adapter owns its participant, solver data and output database by value
+SetVerbose(bool verbose)	95	rust/src/precice.rs Adapter::set_verbose	tracePreciceOutput messages	rust/tests/precice_output.rs + rust/tests/precice_output.mjs — the 641 terminal lines of the compiled adapter
+EnableVisualization(bool vis)	99	rust/src/precice.rs Adapter::enable_visualization	tracePreciceOutput visualize	rust/tests/precice_output.rs + rust/tests/precice_output.mjs — off again without rendering
+EnableOutput(bool out)	103	rust/src/precice.rs Adapter::enable_output	tracePreciceOutput output	rust/tests/precice_output.rs + rust/tests/precice_output.mjs — off again for format NONE
+SetOutputDir(const std::string& out_dir)	107	rust/src/precice.rs Adapter::set_output_dir	tracePreciceOutput outputDir	rust/tests/precice_output.rs + rust/tests/precice_output.mjs — refused empty, above MAX_PATH or with NUL, unchanged
+SetOutputSettings(const ChOutput::Settings& settings)	111	rust/src/precice.rs Adapter::set_output_settings	tracePreciceOutput format	rust/tests/precice_output.rs + rust/tests/precice_output.mjs
+SetOutputSettings(ChOutput::Format format,	115	rust/src/precice.rs Adapter::set_output	tracePreciceOutput format	rust/tests/precice_output.rs + rust/tests/precice_output.mjs — FRAMES at 20 Hz and SERIES at 10 Hz
+SetVisualizationSettings(const ChVisualSystem::Settings& settings)	123	rust/src/precice.rs Adapter::set_visualization_settings	tracePreciceOutput visualization	rust/tests/precice_output.rs + rust/tests/precice_output.mjs — invalid settings refused unchanged; the schedule is not compared (no VSG in the reference build)
+SetVisualizationSettings(double render_fps,	127	rust/src/precice.rs Adapter::set_visualization	tracePreciceOutput visualization	rust/tests/precice_output.rs + rust/tests/precice_output.mjs — render schedule and image names; not compared (no VSG in the reference build)
+SetModelName(const std::string& name)	139	rust/src/precice.rs Adapter::set_model_name	tracePreciceOutput modelName	rust/tests/precice_output.rs + rust/tests/precice_output.mjs
+GetModelName()	142	rust/src/precice.rs Adapter::model_name	tracePreciceOutput adapter.modelName	rust/tests/precice_output.rs + rust/tests/precice_output.mjs
 GetCouplingMeshDimensions(const std::string& mesh_name)	148	rust/src/precice.rs Adapter::mesh_dimensions	tracePreciceAdapter (rows 15)	rust/tests/precice_adapter.rs — report rows
 GetNumVertices(const std::string& mesh_name)	151	rust/src/precice.rs Adapter::num_vertices	tracePreciceAdapter (rows 15)	rust/tests/precice_adapter.rs — report rows
-GetCouplingMeshType(const std::string& mesh_name)	154	rust/src/precice.rs Adapter::mesh_type	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs — report rows
-GetCouplingMeshTypeAsString(const std::string& mesh_name)	157	rust/src/precice.rs MeshType::as_str	missing — no JavaScript counterpart	missing — strings only; MeshType::parse reads them back in the YAML case
-GetCouplingDataDimensions(const std::string& mesh_name, const std::string& data_name)	161	rust/src/precice.rs Adapter::data_dimensions	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs — report rows
-GetCouplingDataType(const std::string& mesh_name, const std::string& data_name)	164	rust/src/precice.rs Adapter::data_type	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs — YAML report; C++ defect: AddCouplingMeshInterface never sets the type, so this reads an uninitialized enum (ChPreciceAdapter.cpp:308); Rust uses GENERIC
-GetCouplingDataUsed(const std::string& mesh_name, const std::string& data_name)	168	rust/src/precice.rs Adapter::data_used	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs — report rows
-GetCouplingDataTypeAsString(const std::string& mesh_name, const std::string& data_name)	171	rust/src/precice.rs DataType::as_str	missing — no JavaScript counterpart	missing — strings only
-GetCouplingDataTypeAsString(CouplingDataType type)	174	rust/src/precice.rs DataType::as_str	missing — no JavaScript counterpart	missing — strings only
-GetMaxTimeStepSize()	177	rust/src/precice.rs Adapter::max_time_step	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs — report row 31
+GetCouplingMeshType(const std::string& mesh_name)	154	rust/src/precice.rs Adapter::mesh_type	tracePreciceOutput adapter.meshes	rust/tests/precice_output.rs + rust/tests/precice_output.mjs — the mesh type of the Register mesh lines
+GetCouplingMeshTypeAsString(const std::string& mesh_name)	157	rust/src/precice.rs MeshType::as_str	tracePreciceOutput adapter.meshes	rust/tests/precice_output.rs + rust/tests/precice_output.mjs — typeName against the Register mesh lines
+GetCouplingDataDimensions(const std::string& mesh_name, const std::string& data_name)	161	rust/src/precice.rs Adapter::data_dimensions	tracePreciceOutput adapter.meshes	rust/tests/precice_output.rs + rust/tests/precice_output.mjs
+GetCouplingDataType(const std::string& mesh_name, const std::string& data_name)	164	rust/src/precice.rs Adapter::data_type	tracePreciceOutput adapter.meshes	rust/tests/precice_output.rs + rust/tests/precice_output.mjs — YAML types FORCES and DISPLACEMENTS
+GetCouplingDataUsed(const std::string& mesh_name, const std::string& data_name)	168	rust/src/precice.rs Adapter::data_used	tracePreciceOutput adapter.meshes	rust/tests/precice_output.rs + rust/tests/precice_output.mjs — only used data in the interface lists
+GetCouplingDataTypeAsString(const std::string& mesh_name, const std::string& data_name)	171	rust/src/precice.rs DataType::as_str	tracePreciceOutput adapter.meshes	rust/tests/precice_output.rs + rust/tests/precice_output.mjs
+GetCouplingDataTypeAsString(CouplingDataType type)	174	rust/src/precice.rs DataType::as_str	tracePreciceOutput adapter.meshes	rust/tests/precice_output.rs + rust/tests/precice_output.mjs
+GetMaxTimeStepSize()	177	rust/src/precice.rs Adapter::max_time_step	tracePreciceOutput adapter.maxTimeStepSize	rust/tests/precice_output.rs + rust/tests/precice_output.mjs
 SetCouplingReadTime(CouplingReadTime read_time)	183	rust/src/precice.rs Adapter::set_read_time	tracePreciceAdapter readTime	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs
-GetCouplingReadTime()	186	rust/src/precice.rs Adapter::read_time	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs — report row 31
+GetCouplingReadTime()	186	rust/src/precice.rs Adapter::read_time	tracePreciceOutput adapter.readTime	rust/tests/precice_adapter.rs + rust/tests/precice_output.mjs — report row 31
 SetFrameAcceleration(const ChVector3d& direction, std::shared_ptr<ChFunction> acceleration)	194	rust/src/precice.rs Adapter::set_frame_acceleration	tracePreciceAdapter frame (ramp)	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs — ramp 0.5 + 3 t along +y; a solver without gravity is rejected at initialization, the C++ throws at the first step
-GetParticipantName()	197	rust/src/precice.rs Adapter::participant_name	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs
-GetCouplingMeshNames()	200	rust/src/precice.rs Adapter::mesh_names	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs — name order as in std::map
-GetReadDataNamesOnMesh(const std::string& mesh_name)	203	rust/src/precice.rs Adapter::read_names	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs
-GetWriteDataNamesOnMesh(const std::string& mesh_name)	206	rust/src/precice.rs Adapter::write_names	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs
+GetParticipantName()	197	rust/src/precice.rs Adapter::participant_name	tracePreciceOutput adapter.participantName	rust/tests/precice_adapter.rs + rust/tests/precice_output.mjs
+GetCouplingMeshNames()	200	rust/src/precice.rs Adapter::mesh_names	tracePreciceOutput adapter.meshes	rust/tests/precice_output.rs + rust/tests/precice_output.mjs — name order as in std::map
+GetReadDataNamesOnMesh(const std::string& mesh_name)	203	rust/src/precice.rs Adapter::read_names	tracePreciceOutput adapter.meshes	rust/tests/precice_output.rs + rust/tests/precice_output.mjs
+GetWriteDataNamesOnMesh(const std::string& mesh_name)	206	rust/src/precice.rs Adapter::write_names	tracePreciceOutput adapter.meshes	rust/tests/precice_output.rs + rust/tests/precice_output.mjs
 MustWriteInitialData()	212	rust/src/precice.rs Adapter::must_write_initial_data	tracePreciceAdapter initialData	rust/tests/precice_adapter.rs (not named) + rust/tests/precice_adapter.mjs — initial write before initialize
-IsCouplingOngoing()	215	rust/src/precice.rs Adapter::is_coupling_ongoing	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs
-IsTimeWindowComplete()	218	rust/src/precice.rs Adapter::is_time_window_complete	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs
+IsCouplingOngoing()	215	rust/src/precice.rs Adapter::is_coupling_ongoing	tracePreciceOutput adapter.ongoing	rust/tests/precice_output.rs + rust/tests/precice_output.mjs
+IsTimeWindowComplete()	218	rust/src/precice.rs Adapter::is_time_window_complete	tracePreciceOutput adapter.windowComplete	rust/tests/precice_output.rs + rust/tests/precice_output.mjs
 InitializeSimulation(int process_index = 0, int process_size = 1)	226	rust/src/precice.rs Adapter::initialize (a rejected call keeps the adapter unchanged)	tracePreciceAdapter	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs — process index and size belong to the caller's participant
 RunSimulation()	237	rust/src/precice.rs Adapter::step and Adapter::run	tracePreciceAdapter	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs — C++ defect: after a rollback with several steps per window, OnReadCheckpoint gets the start of the last step and the loop time stays there (ChPreciceAdapter.cpp:604); compiled_quirks keeps it, the default returns to the checkpoint time; a zero solver step loops forever in C++ and is rejected here
 FinalizeSimulation()	243	rust/src/precice.rs Adapter::finalize	tracePreciceAdapter	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs
 ChPreciceAdapter(const std::string& precice_config_filename, const std::string& model_name = "", bool verbose = false)	246	rust/src/precice.rs Adapter::new (configuration text instead of a file name)	tracePreciceAdapter xml	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs — a missing file and a YAML text both fail as in C++
-ChPreciceAdapter(const ChPreciceAdapter&) = delete	248	missing — Adapter is not Clone	missing — no JavaScript counterpart	missing — deleted
-operator=(const ChPreciceAdapter&) = delete	249	missing — Adapter is not Clone	missing — no JavaScript counterpart	missing — deleted
-ReadParticipantNameYAML(const std::string& input_filename)	255	rust/src/precice.rs participant_name_yaml	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs
+ChPreciceAdapter(const ChPreciceAdapter&) = delete	248	missing — n/a: copy constructor, deleted; Adapter is not Clone	missing — n/a: copy constructor, deleted; Adapter is not Clone	missing — n/a: copy constructor, deleted; Adapter is not Clone
+operator=(const ChPreciceAdapter&) = delete	249	missing — n/a: copy assignment, deleted; Adapter is not Clone	missing — n/a: copy assignment, deleted; Adapter is not Clone	missing — n/a: copy assignment, deleted; Adapter is not Clone
+ReadParticipantNameYAML(const std::string& input_filename)	255	rust/src/precice.rs participant_name_yaml	tracePreciceOutput yaml	rust/tests/precice_adapter.rs + rust/tests/precice_output.mjs — the implicit YAML case
 ReadParticipantConfigurationYAML(const std::string& input_filename)	267	rust/src/precice.rs Adapter::read_configuration_yaml	tracePreciceAdapter yaml	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs — case-insensitive types and read time; data_path and angle_degrees change no coupling number
 SetParticipantName(const std::string& participant_name)	273	rust/src/precice.rs Adapter::set_participant_name	tracePreciceAdapter participant	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs
 AddCouplingMeshInterface(const std::string& mesh_name,	279	rust/src/precice.rs Adapter::add_coupling_mesh_interface and add_interface	tracePreciceAdapter interfaces	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs — duplicate meshes and names are rejected (the C++ keeps the first mesh but appends the names)
@@ -48,18 +48,18 @@ RegisterMesh(const std::string& mesh_name, const std::vector<ChVector3d>& positi
 RegisterMesh(const std::string& mesh_name, const std::vector<double>& positions)	299	rust/src/precice.rs Adapter::register_mesh_flat	tracePreciceAdapter (rows 15)	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs
 ReadData()	305	rust/src/precice.rs Adapter::read_data	tracePreciceAdapter (rows 13)	rust/tests/precice_adapter.rs (not named) + rust/tests/precice_adapter.mjs
 WriteData()	309	rust/src/precice.rs Adapter::write_data	tracePreciceAdapter (rows 14)	rust/tests/precice_adapter.rs (not named) + rust/tests/precice_adapter.mjs
-SetDataBlock(const std::string& mesh_name, const std::string& data_name, const std::vector<double>& data)	312	rust/src/precice.rs Adapter::set_data_block	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs — C++ defect: an undeclared name writes through end() (ChPreciceAdapter.cpp:1023, guarded only by assert); rejected here, as is a length that differs from the registered block
-WriteDataBlock(const std::string& mesh_name, const std::string& data_name)	315	rust/src/precice.rs Adapter::write_data_block	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs (not named)
-WriteDataBlock(const std::string& mesh_name, const std::string& data_name, const std::vector<double>& data)	319	rust/src/precice.rs Adapter::set_data_block then write_data_block	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs
-ReadDataBlock(const std::string& mesh_name, const std::string& data_name, double relative_read_time)	322	rust/src/precice.rs Adapter::read_data_block	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs
-GetDataBlock(const std::string& mesh_name, const std::string& data_name)	325	rust/src/precice.rs Adapter::data_block	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs
-ReadDataBlock(const std::string& mesh_name, const std::string& data_name)	330	rust/src/precice.rs Adapter::read_data_block with 0	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs
+SetDataBlock(const std::string& mesh_name, const std::string& data_name, const std::vector<double>& data)	312	rust/src/precice.rs Adapter::set_data_block	tracePreciceAdapter rows	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs — C++ defect: an undeclared name writes through end() (ChPreciceAdapter.cpp:1023, guarded only by assert); rejected here, as is a length that differs from the registered block
+WriteDataBlock(const std::string& mesh_name, const std::string& data_name)	315	rust/src/precice.rs Adapter::write_data_block	tracePreciceAdapter rows	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs (not named)
+WriteDataBlock(const std::string& mesh_name, const std::string& data_name, const std::vector<double>& data)	319	rust/src/precice.rs Adapter::set_data_block then write_data_block	tracePreciceAdapter rows	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs
+ReadDataBlock(const std::string& mesh_name, const std::string& data_name, double relative_read_time)	322	rust/src/precice.rs Adapter::read_data_block	tracePreciceAdapter rows	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs
+GetDataBlock(const std::string& mesh_name, const std::string& data_name)	325	rust/src/precice.rs Adapter::data_block	tracePreciceAdapter rows	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs
+ReadDataBlock(const std::string& mesh_name, const std::string& data_name)	330	rust/src/precice.rs Adapter::read_data_block with 0	tracePreciceAdapter rows	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs
 WriteCheckpoint(double time)	337	rust/src/precice.rs Adapter::write_checkpoint	tracePreciceAdapter (rows 3)	rust/tests/precice_adapter.rs (not named) + rust/tests/precice_adapter.mjs
 ReadCheckpoint(double time)	342	rust/src/precice.rs Adapter::read_checkpoint	tracePreciceAdapter (rows 4)	rust/tests/precice_adapter.rs (not named) + rust/tests/precice_adapter.mjs
-WriteOutput(int frame, double time)	347	missing — run-time visualization and output databases are not part of the coupling; the solver owns its output	missing — no JavaScript counterpart	missing — output
+WriteOutput(int frame, double time)	347	rust/src/precice.rs Adapter::write_output	tracePreciceOutput rows	rust/tests/precice_output.rs + rust/tests/precice_output.mjs — rows 40; without a format Error::State where the C++ derived adapters dereference null
 InitializeParticipant()	354	rust/src/precice.rs Solver::initialize	tracePreciceAdapter (rows 1)	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs
 OnReadData()	360	rust/src/precice.rs Solver::on_read_data	tracePreciceAdapter (rows 2)	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs
-OnWriteData()	366	rust/src/precice.rs Solver::on_write_data	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs
+OnWriteData()	366	rust/src/precice.rs Solver::on_write_data	tracePreciceAdapter rows	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs
 OnReadCheckpoint(double time)	370	rust/src/precice.rs Solver::on_read_checkpoint	tracePreciceAdapter (rows 4)	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs
 OnWriteCheckpoint(double time)	373	rust/src/precice.rs Solver::on_write_checkpoint	tracePreciceAdapter (rows 3)	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs
 GetSolverTimeStep(double max_time_step)	377	rust/src/precice.rs Solver::time_step	tracePreciceAdapter step	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs — sub-steps of 0.04 and 0.05 s
@@ -67,62 +67,62 @@ AdvanceParticipant(double time, double time_step)	380	rust/src/precice.rs Solver
 FinalizeParticipant()	384	rust/src/precice.rs Solver::finalize	tracePreciceAdapter (rows 8)	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs
 GetSolverGravity()	389	rust/src/precice.rs Solver::gravity and Solver::supports_gravity	tracePreciceAdapter gravity	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs
 SetSolverGravity(const ChVector3d& gravity)	394	rust/src/precice.rs Solver::set_gravity	tracePreciceAdapter (rows 7)	rust/tests/precice_adapter.rs (not named) + rust/tests/precice_adapter.mjs
-OnWriteOutput(int frame, double time)	399	missing — run-time visualization and output databases are not part of the coupling; the solver owns its output	missing — no JavaScript counterpart	missing — output
-Output(double time)	405	missing — run-time visualization and output databases are not part of the coupling; the solver owns its output	missing — no JavaScript counterpart	missing — output
-Render(double time)	410	missing — run-time visualization and output databases are not part of the coupling; the solver owns its output	missing — no JavaScript counterpart	missing — visualization
+OnWriteOutput(int frame, double time)	399	rust/src/precice.rs Solver::on_write_output	tracePreciceOutput rows	rust/tests/precice_output.rs + rust/tests/precice_output.mjs — OutputProbe writes channel x; rows 40 and the ASCII file
+Output(double time)	405	rust/src/precice.rs Adapter::output	tracePreciceOutput rows	rust/tests/precice_output.rs + rust/tests/precice_output.mjs — frames at time ≥ frame / fps, the counter shared by six adapters with compiled quirks
+Render(double time)	410	rust/src/precice.rs Adapter::render	tracePreciceOutput rows	rust/tests/precice_output.rs + rust/tests/precice_output.mjs — rows 42, the render schedule; not compared (no VSG in the reference build)
 SetVerticesToData(const std::vector<ChVector2d>& vertices)	415	rust/src/precice.rs vertices_to_data_2d	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs
 SetVerticesToData(const std::vector<ChVector3d>& vertices)	418	rust/src/precice.rs vertices_to_data	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs
 ReadPoints(const std::string& filename)	421	rust/src/precice.rs read_points (text instead of a file name)	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs — C++ defects: a short line reads an uninitialized z, and a last line without a line end throws because the stream raises at end of file; compiled_quirks keeps the second
-struct CouplingDataInfo	426	rust/src/precice.rs DataBlock; rust/src/precice.rs Adapter::data_block	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs — data dimensions and used flags of each mesh against the C++ trace; set_data_block rejects a wrong size or name and leaves data_block unchanged.
-using CouplingData	433	rust/src/precice.rs Mesh::data	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs
-struct CouplingMeshInfo	436	rust/src/precice.rs Mesh; rust/src/precice.rs Adapter::mesh	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs — dimensions, vertex count and mesh type of each mesh against the C++ trace; Adapter::mesh is unchanged after a failed initialize.
-using CouplingMeshes	443	rust/src/precice.rs Adapter (meshes)	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs
-using MeshDataNames	446	rust/src/precice.rs Configuration::meshes	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs (not named)
-m_model_name	448	rust/src/precice.rs Adapter::model_name	missing — no JavaScript counterpart	missing — a label
-m_precice_config_filename	450	missing — the text is passed instead	missing — no JavaScript counterpart	missing — file name
-m_use_added_mass	451	rust/src/precice.rs Configuration::added_mass	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs
-m_use_dynamic_added_mass	452	rust/src/precice.rs Configuration::dynamic_added_mass	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs
-m_coupling_read_time	454	rust/src/precice.rs Adapter::read_time	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs
+struct CouplingDataInfo	426	rust/src/precice.rs DataBlock	tracePreciceOutput adapter.meshes	rust/tests/precice_adapter.rs + rust/tests/precice_output.mjs — data dimensions and used flag
+using CouplingData	433	rust/src/precice.rs Mesh::data	tracePreciceOutput adapter.meshes	rust/tests/precice_adapter.rs + rust/tests/precice_output.mjs
+struct CouplingMeshInfo	436	rust/src/precice.rs Mesh	tracePreciceOutput adapter.meshes	rust/tests/precice_adapter.rs + rust/tests/precice_output.mjs — dimensions, vertex count and mesh type
+using CouplingMeshes	443	rust/src/precice.rs Adapter::mesh_names	tracePreciceOutput adapter.meshes	rust/tests/precice_output.rs + rust/tests/precice_output.mjs
+using MeshDataNames	446	rust/src/precice.rs Configuration::meshes	tracePreciceOutput adapter.configuration	rust/tests/precice_adapter.rs (not named) + rust/tests/precice_output.mjs
+m_model_name	448	rust/src/precice.rs Adapter::model_name	tracePreciceOutput adapter.modelName	rust/tests/precice_output.rs + rust/tests/precice_output.mjs
+m_precice_config_filename	450	rust/src/precice.rs Adapter::config_file	tracePreciceOutput fileName	rust/tests/precice_output.rs + rust/tests/precice_output.mjs — the file name of the ParseXML message
+m_use_added_mass	451	rust/src/precice.rs Configuration::added_mass	tracePreciceOutput adapter.configuration	rust/tests/precice_output.rs + rust/tests/precice_output.mjs — Use added mass: YES (dynamic) / NO
+m_use_dynamic_added_mass	452	rust/src/precice.rs Configuration::dynamic_added_mass	tracePreciceOutput adapter.configuration	rust/tests/precice_output.rs + rust/tests/precice_output.mjs
+m_coupling_read_time	454	rust/src/precice.rs Adapter::read_time	tracePreciceOutput adapter.readTime	rust/tests/precice_adapter.rs + rust/tests/precice_output.mjs
 m_participant	456	rust/src/precice.rs Participant (supplied by the caller)	tracePreciceAdapter (in-memory partner)	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs — rust/src/precice/partner.rs ScriptedPartner mirrors the generator's participant
-m_participant_name	457	rust/src/precice.rs Adapter::participant_name	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs
-m_coupling_meshes	459	rust/src/precice.rs Adapter::mesh	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs
-m_data_read	460	rust/src/precice.rs Adapter::read_names	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs
-m_data_write	461	rust/src/precice.rs Adapter::write_names	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs
-m_interfaces_created	463	missing — the C++ asserts it only	missing — no JavaScript counterpart	missing — flag
-m_participant_created	464	missing — Option of the participant	missing — no JavaScript counterpart	missing — flag
-m_initialized	465	rust/src/precice.rs Adapter (initialized)	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs
-m_verbose	467	missing — terminal messages	missing — no JavaScript counterpart	missing — flag
-m_prefix1	468	missing — terminal messages	missing — no JavaScript counterpart	missing — text
-m_prefix2	469	missing — terminal messages	missing — no JavaScript counterpart	missing — text
-m_visualize	471	missing — run-time visualization and output databases are not part of the coupling; the solver owns its output	missing — no JavaScript counterpart	missing — flag
-m_output	473	missing — run-time visualization and output databases are not part of the coupling; the solver owns its output	missing — no JavaScript counterpart	missing — flag
-m_output_dir	474	missing — run-time visualization and output databases are not part of the coupling; the solver owns its output	missing — no JavaScript counterpart	missing — text
-m_output_settings	475	missing — run-time visualization and output databases are not part of the coupling; the solver owns its output	missing — no JavaScript counterpart	missing — settings
-m_output_db	476	missing — run-time visualization and output databases are not part of the coupling; the solver owns its output	missing — no JavaScript counterpart	missing — database
-m_vis_settings	480	missing — run-time visualization and output databases are not part of the coupling; the solver owns its output	missing — no JavaScript counterpart	missing — settings
-m_vsg	481	missing — run-time visualization and output databases are not part of the coupling; the solver owns its output	missing — no JavaScript counterpart	missing — renderer
-m_file_handler	485	missing — data paths change no coupling number	missing — no JavaScript counterpart	missing — paths
-m_use_degrees	486	missing — read and ignored by the base adapter	missing — no JavaScript counterpart	missing — flag
+m_participant_name	457	rust/src/precice.rs Adapter::participant_name	tracePreciceOutput adapter.participantName	rust/tests/precice_adapter.rs + rust/tests/precice_output.mjs
+m_coupling_meshes	459	rust/src/precice.rs Adapter::mesh	tracePreciceOutput adapter.meshes	rust/tests/precice_adapter.rs + rust/tests/precice_output.mjs
+m_data_read	460	rust/src/precice.rs Adapter::read_names	tracePreciceOutput adapter.meshes	rust/tests/precice_output.rs + rust/tests/precice_output.mjs
+m_data_write	461	rust/src/precice.rs Adapter::write_names	tracePreciceOutput adapter.meshes	rust/tests/precice_output.rs + rust/tests/precice_output.mjs
+m_interfaces_created	463	rust/src/precice.rs Adapter::register_mesh	tracePreciceAdapter interfaces	rust/tests/precice_output.rs + rust/tests/precice_adapter.mjs — RegisterMesh of a mesh without interface returns Error::State and an adapter without interfaces is refused at initialization (Error::MissingMesh, case 7), where the C++ only asserts
+m_participant_created	464	rust/src/precice.rs Adapter::max_time_step	tracePreciceOutput adapter.maxTimeStepSize	rust/tests/precice_output.rs + rust/tests/precice_output.mjs — None until the participant exists
+m_initialized	465	rust/src/precice.rs Adapter::initialize	tracePreciceOutput adapter	rust/tests/precice_output.rs + rust/tests/precice_output.mjs — adapter is null when initialization fails
+m_verbose	467	rust/src/precice.rs Adapter::verbose	tracePreciceOutput adapter.verbose	rust/tests/precice_output.rs + rust/tests/precice_output.mjs
+m_prefix1	468	rust/src/precice.rs Adapter::messages	tracePreciceOutput messages	rust/tests/precice_output.rs + rust/tests/precice_output.mjs — lines start with '[name] '
+m_prefix2	469	rust/src/precice.rs Adapter::messages	tracePreciceOutput messages	rust/tests/precice_output.rs + rust/tests/precice_output.mjs — continuation lines start with as many spaces
+m_visualize	471	rust/src/precice.rs Adapter::visualization_enabled	tracePreciceOutput adapter.visualize	rust/tests/precice_output.rs + rust/tests/precice_output.mjs
+m_output	473	rust/src/precice.rs Adapter::output_enabled	tracePreciceOutput adapter.output	rust/tests/precice_output.rs + rust/tests/precice_output.mjs — row 41
+m_output_dir	474	rust/src/precice.rs Adapter::output_dir	tracePreciceOutput adapter.outputDir	rust/tests/precice_output.rs + rust/tests/precice_output.mjs
+m_output_settings	475	rust/src/precice.rs Adapter::output_settings	tracePreciceOutput adapter.outputSettings	rust/tests/precice_output.rs + rust/tests/precice_output.mjs
+m_output_db	476	rust/src/precice.rs Adapter::output_file	tracePreciceOutput file	rust/tests/precice_output.rs + rust/tests/precice_output.mjs — the ASCII file lines of the reference
+m_vis_settings	480	rust/src/precice.rs Adapter::visualization_settings	tracePreciceOutput visualization	rust/tests/precice_output.rs + rust/tests/precice_output.mjs
+m_vsg	481	missing — n/a: handle of a replaced back-end: the VSG window is replaced by the render schedule of Adapter::render_frames	missing — n/a: handle of a replaced back-end: the VSG window is replaced by the render schedule of Adapter::render_frames	missing — n/a: handle of a replaced back-end: the VSG window is replaced by the render schedule of Adapter::render_frames
+m_file_handler	485	rust/src/precice.rs Adapter::files	tracePreciceOutput adapter.dataRoot	rust/tests/precice_output.rs + rust/tests/precice_output.mjs
+m_use_degrees	486	rust/src/precice.rs Adapter::use_degrees	tracePreciceOutput adapter.useDegrees	rust/tests/precice_output.rs + rust/tests/precice_output.mjs — angle_degrees: false in solid.yaml
 ApplyFrameAcceleration(double time)	491	rust/src/precice.rs Adapter::step (gravity cached at the first step)	tracePreciceAdapter (rows 6, 7)	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs
-m_gravity	493	rust/src/precice.rs Adapter (gravity)	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs
-m_gravity_set	494	rust/src/precice.rs Adapter (gravity is an Option)	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs
+m_gravity	493	rust/src/precice.rs Adapter (gravity)	tracePreciceAdapter rows	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs
+m_gravity_set	494	rust/src/precice.rs Adapter (gravity is an Option)	tracePreciceAdapter rows	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs
 m_frame_acc_dir	495	rust/src/precice.rs FrameAcceleration::direction	tracePreciceAdapter frame option direction	rust/tests/precice_adapter.rs (not named) + rust/tests/precice_adapter.mjs — cases 1 and 10 with direction (0, 2, 0) against the C++ traces. Reached through Adapter::set_frame_acceleration.
 m_frame_acc	496	rust/src/precice.rs FrameAcceleration::magnitude	tracePreciceAdapter frame option (linear ramp y0 + slope t only)	rust/tests/precice_adapter.rs (not named) + rust/tests/precice_adapter.mjs — cases 1 and 10 with magnitude 0.5 + 3 t against the C++ traces. Reached through Adapter::set_frame_acceleration. The JavaScript magnitude is limited to a linear ramp; C++ and Rust take any function.
 ParseXML()	501	rust/src/precice.rs Configuration::parse	tracePreciceAdapter xml	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs — missing name or mesh attributes are rejected (the C++ dereferences null)
 ProcessXML()	506	rust/src/precice.rs Adapter::initialize	tracePreciceAdapter	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs — unknown participant, missing mesh, added mass in both directions and two added-mass blocks
 ValidateCouplingReadTime()	513	rust/src/precice.rs Configuration::validate_read_time	tracePreciceAdapter readTime	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs — first participant and multi scheme rejected
-struct CouplingSchemeInfo	516	rust/src/precice.rs Scheme; rust/src/precice.rs Configuration::schemes	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs (not named) — the serial scheme roles decide that Solid lags one window with WINDOW_START and Fluid does not. Reached through Configuration::validate_read_time.
-m_defined_meshes	524	rust/src/precice.rs Configuration::meshes	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs (not named)
-m_provided_meshes	525	rust/src/precice.rs Configuration::participants	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs (not named)
-m_coupling_schemes	526	rust/src/precice.rs Configuration::schemes	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs (not named)
+struct CouplingSchemeInfo	516	rust/src/precice.rs Scheme	tracePreciceOutput adapter.configuration	rust/tests/precice_output.rs + rust/tests/precice_output.mjs — schemes and the Coupling schemes lines
+m_defined_meshes	524	rust/src/precice.rs Configuration::meshes	tracePreciceOutput adapter.configuration	rust/tests/precice_adapter.rs (not named) + rust/tests/precice_output.mjs — the Meshes and data lines of configuration.summary
+m_provided_meshes	525	rust/src/precice.rs Configuration::participants	tracePreciceOutput adapter.configuration	rust/tests/precice_adapter.rs (not named) + rust/tests/precice_output.mjs — the Participants lines of configuration.summary
+m_coupling_schemes	526	rust/src/precice.rs Configuration::schemes	tracePreciceOutput adapter.configuration	rust/tests/precice_output.rs + rust/tests/precice_output.mjs
 GetNumFsiBodies()	531	rust/src/precice.rs Solver::fsi_bodies	tracePreciceAdapter bodies	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs
 OnReadDataAM(const std::vector<ChMatrix66d>& blocks)	539	rust/src/precice.rs Solver::on_read_added_mass	tracePreciceAdapter (rows 9)	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs — two channels summed into two blocks
 OnWriteDataAM(std::vector<ChMatrix66d>& blocks)	548	rust/src/precice.rs Solver::on_write_added_mass	tracePreciceAdapter (rows 14)	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs
 RegisterMeshAM()	558	rust/src/precice.rs Adapter::initialize (36 pseudo-vertices per body)	tracePreciceAdapter (rows 15)	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs
 ReadDataAM()	562	rust/src/precice.rs Adapter::step	tracePreciceAdapter (rows 13)	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs
 WriteDataAM()	566	rust/src/precice.rs Adapter::step	tracePreciceAdapter (rows 14)	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs
-struct AddedMassMesh	569	rust/src/precice.rs Adapter (added-mass meshes)	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs
-struct AddedMassChannel	577	rust/src/precice.rs Adapter (added-mass channels)	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs
-m_AM_meshes	583	rust/src/precice.rs Adapter (added-mass meshes)	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs
-m_AM_read_channels	584	rust/src/precice.rs Adapter (added-mass input channels)	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs
-m_AM_write_channels	585	rust/src/precice.rs Adapter (added-mass output channel)	missing — no JavaScript counterpart	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs
+struct AddedMassMesh	569	rust/src/precice.rs Adapter (added-mass meshes)	tracePreciceAdapter rows	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs
+struct AddedMassChannel	577	rust/src/precice.rs Adapter (added-mass channels)	tracePreciceAdapter rows	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs
+m_AM_meshes	583	rust/src/precice.rs Adapter (added-mass meshes)	tracePreciceAdapter rows	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs
+m_AM_read_channels	584	rust/src/precice.rs Adapter (added-mass input channels)	tracePreciceAdapter rows	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs
+m_AM_write_channels	585	rust/src/precice.rs Adapter (added-mass output channel)	tracePreciceAdapter rows	rust/tests/precice_adapter.rs + rust/tests/precice_adapter.mjs

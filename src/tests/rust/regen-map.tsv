@@ -600,6 +600,7 @@ pjacobi-stack.csv	pjacobi-stack		cpp.csv
 pjacobi.csv	pjacobi		cpp.csv
 planar-hull.csv	core-planar		planar-hull.csv
 precice-adapter.csv	precice-adapter		precice-adapter.csv
+precice-output.csv	precice-output		precice-output.csv
 precice-mbs.csv	precice-mbs		precice-mbs.csv
 precice-tdpf.csv	precice-tdpf		precice-tdpf.csv
 primitive-debug.csv	primitive-debug		primitive-debug.csv

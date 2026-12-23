@@ -1,6 +1,7 @@
 //! An in-memory coupling partner and the recording participant of
 //! `src/tests/rust/precice-adapter.sh`.
-use super::{Adapter, Block, Error, MeshType, Participant, ReadTime, Solver};
+use super::{Adapter, Block, Error, MeshType, OutputDb, Participant, ReadTime, Solver};
+use crate::chrono_io::output::Channel;
 use crate::math::Vec3;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -441,5 +442,103 @@ impl<P: Participant> Solver<P> for Probe {
                 }
             }
         }
+    }
+}
+
+/// The participant of precice-output.sh: as [Probe] without gravity, its
+/// state x advances by dt (1 + 1e-4 F); its OnWriteOutput records
+/// (40, frame, time) and writes the channel "x" (units "m").
+#[derive(Debug)]
+pub struct OutputProbe {
+    options: ProbeOptions,
+    trace: Trace,
+    x: f64,
+    saved: f64,
+    force: f64,
+}
+
+impl OutputProbe {
+    pub fn new(options: ProbeOptions, trace: Trace) -> Self {
+        Self {
+            options,
+            trace,
+            x: 0.25,
+            saved: 0.,
+            force: 0.,
+        }
+    }
+
+    /// The constructor of the C++ probe: participant name and, for a
+    /// Fluid or Solid participant, its interfaces.
+    pub fn configure<P: Participant>(&self, adapter: &mut Adapter<P>) -> Result<(), Error> {
+        Probe::new(self.options.clone(), self.trace.clone()).configure(adapter)
+    }
+
+    pub fn state(&self) -> f64 {
+        self.x
+    }
+}
+
+impl<P: Participant> Solver<P> for OutputProbe {
+    fn initialize(&mut self, adapter: &mut Adapter<P>) -> Result<(), Error> {
+        if self.options.participant == "Fluid" {
+            return adapter.register_mesh("FluidMesh", &[Vec3::ZERO, Vec3::Y]);
+        }
+        adapter.register_mesh("SolidMesh", &[Vec3::ZERO, Vec3::X, Vec3::new(0., 2., 0.5)])?;
+        if adapter.mesh("SolidPlane").is_some() {
+            adapter.register_mesh_flat("SolidPlane", &[0., 0., 0.5, 0.25])?;
+        }
+        Ok(())
+    }
+    fn on_read_data(&mut self, adapter: &Adapter<P>) {
+        for mesh in adapter.mesh_names() {
+            for data in adapter.read_names(mesh) {
+                if adapter.data_used(mesh, data) == Some(true) {
+                    self.force += adapter
+                        .data_block(mesh, data)
+                        .unwrap_or(&[])
+                        .iter()
+                        .sum::<f64>();
+                }
+            }
+        }
+    }
+    fn on_write_data(&mut self, adapter: &mut Adapter<P>) -> Result<(), Error> {
+        let mut probe = Probe::new(self.options.clone(), self.trace.clone());
+        probe.x = self.x;
+        Solver::<P>::on_write_data(&mut probe, adapter)
+    }
+    fn on_read_checkpoint(&mut self, _time: f64) -> Result<(), Error> {
+        self.x = self.saved;
+        Ok(())
+    }
+    fn on_write_checkpoint(&mut self, _time: f64) -> Result<(), Error> {
+        self.saved = self.x;
+        Ok(())
+    }
+    fn time_step(&self, max: f64) -> f64 {
+        max.min(self.options.step)
+    }
+    fn advance(&mut self, _time: f64, dt: f64) -> Result<(), Error> {
+        self.x += dt * (1. + 1e-4 * self.force);
+        self.force = 0.;
+        Ok(())
+    }
+    fn fsi_bodies(&self) -> usize {
+        self.options.bodies
+    }
+    fn on_write_added_mass(&mut self, blocks: &mut [Block]) {
+        for line in blocks.iter_mut().flat_map(|b| b.iter_mut()) {
+            line.fill(self.x);
+        }
+    }
+    fn on_write_output(&mut self, frame: usize, time: f64, db: &mut OutputDb) -> Result<(), Error> {
+        record(&self.trace, vec![40., frame as f64, time]);
+        let x = Channel {
+            name: "x".to_owned(),
+            units: "m".to_owned(),
+            value: self.x,
+        };
+        db.write(frame, time, &[], &[x]).map_err(|_| Error::Solver)
     }
 }

@@ -19663,6 +19663,63 @@ export async function tracePreciceAdapter(source, { xml, yaml = "", participant 
     return { rows, error };
 }
 
+// The verbose ChPreciceAdapter (SetVerbose, SetModelName, EnableOutput, SetOutputDir, SetOutputSettings,
+// EnableVisualization, SetVisualizationSettings) with the probe of precice-output.sh, whose OnWriteOutput writes the
+// channel "x" (m). `fileName` is the configuration file the messages name; format "NONE" | "ASCII" | "HDF5", mode
+// "FRAMES" | "SERIES", fps in Hz; `visualization` { renderFps (Hz), cameraVertical "Y" | "Z", cameraLocation,
+// cameraTarget (m), shadows, writeImages, imageDir, imageType } turns rendering on. Returns the event rows (40 output
+// frame, 41 final switches, 42 render frame and time), the terminal `messages` (one string per line), the bytes of the output file
+// (empty without a database), the error code of a rejected run and `adapter`, the state after InitializeSimulation
+// (null when it failed): { modelName, participantName (GetParticipantName), readTime (GetCouplingReadTime),
+// maxTimeStepSize (GetMaxTimeStepSize), ongoing (IsCouplingOngoing), windowComplete (IsTimeWindowComplete), verbose,
+// output, outputDir, outputSettings { format, mode, fps }, visualize, imageDir, configFile, useDegrees, dataRoot, configuration { summary,
+// addedMass, dynamicAddedMass, schemes [{ type, serial, first, second, participants }] }, meshes
+// (GetCouplingMeshNames) [{ name, type, typeName, dimensions, vertices, write, read: [{ name, dimensions, type,
+// typeName, used }] }] }. With compiledQuirks the output frame counter
+// carries over between the runs of one instance (`source` a WebAssembly.Instance), as the static counter of the C++.
+export async function tracePreciceOutput(source, { xml, yaml = "", participant = "Solid", fileName = "precice.xml",
+    modelName = "", outputDir = "", window = 0.1, end = 0.3, iterations = 1, step = 0.04, bodies = 0, output = true,
+    visualize = false, visualization, format = "ASCII", mode = "FRAMES", fps = 20, compiledQuirks = false,
+    initialData = false } = {}) {
+    const text = v => typeof v === "string" && !v.includes("\0");
+    check(text(xml) && xml.length > 0 && text(yaml) && text(participant) && participant.length > 0 && text(fileName) &&
+        text(modelName) && text(outputDir));
+    let vis = [0, 0, 0, 0, 0, 0, 0, 0], imageDir = "", imageType = "", visFlags = 0;
+    if (visualization !== undefined) {
+        check(visualization && typeof visualization === "object");
+        const { renderFps = 120, cameraVertical = "Z", cameraLocation = [0, -1, 0], cameraTarget = [0, 0, 0],
+            shadows = true, writeImages = false } = visualization;
+        ({ imageDir = ".", imageType = "png" } = visualization);
+        check(Number.isFinite(renderFps) && (cameraVertical === "Y" || cameraVertical === "Z") && text(imageDir) &&
+            text(imageType) && typeof shadows === "boolean" && typeof writeImages === "boolean");
+        vis = [renderFps, cameraVertical === "Y" ? 0 : 1, ...vector(cameraLocation), ...vector(cameraTarget)];
+        visFlags = 64 | (shadows ? 16 : 0) | (writeImages ? 32 : 0);
+    }
+    check([window, end, step, fps].every(x => Number.isFinite(x) && x > 0));
+    check(Number.isInteger(iterations) && iterations >= 1 && iterations <= 1000);
+    check(Number.isInteger(bodies) && bodies >= 0 && bodies <= 4);
+    check([output, visualize, compiledQuirks, initialData].every(b => typeof b === "boolean"));
+    const f = ["NONE", "ASCII", "HDF5"].indexOf(format), m = ["FRAMES", "SERIES"].indexOf(mode);
+    check(f >= 0 && m >= 0);
+    const flags = (output ? 1 : 0) | (visualize ? 2 : 0) | (compiledQuirks ? 4 : 0) | (initialData ? 8 : 0) | visFlags;
+    const wasm = source instanceof WebAssembly.Instance ? source.exports : await instantiate(source);
+    writeText(wasm, [xml, yaml, participant, fileName, modelName, outputDir, imageDir, imageType].join("\0"));
+    const size = wasm.precice_output_trace(window, end, iterations, step, bodies, flags, f, m, fps, ...vis);
+    check(size > 0);
+    const data = geometryResult(wasm, size);
+    const bytes = data[size - 1];
+    const all = new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, bytes).slice();
+    const cut = all.indexOf(0), cut2 = all.lastIndexOf(0);
+    const lines = new TextDecoder().decode(all.subarray(0, cut));
+    const description = new TextDecoder().decode(all.subarray(cut2 + 1));
+    const rows = [];
+    for (let k = 0; k < size - 1; k += 1 + data[k]) rows.push(Array.from(data.subarray(k + 1, k + 1 + data[k])));
+    const last = rows.at(-1);
+    const error = last?.[0] === 99 && last.length === 2 ? rows.pop()[1] : null;
+    return { rows, error, messages: lines ? lines.split("\n").slice(0, -1) : [], file: all.slice(cut + 1, cut2),
+        adapter: description ? JSON.parse(description) : null };
+}
+
 // ChPreciceAdapterMbs: ChBodyAuxRef bodies of a rigid system coupled through rigid-body reference and point
 // meshes, with the scripted partner of precice-mbs.sh. Each body: mass (kg), principal inertia (kg m^2), COM frame
 // in the reference frame and reference frame in the world ({ position, axis, angle } in m and rad), COM velocity and

@@ -238,6 +238,12 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 fields.slice(texts + 1).every(x => x.trim() && Number.isFinite(Number(x))), "Invalid output program row");
             continue;
         }
+        if (name === "precice-output") {
+            // Case and code, then numbers, or for codes 50 and 51 one text line in hexadecimal.
+            assert.ok(/^\d$/.test(fields[0]) && (/^5[01]$/.test(fields[1]) ? fields.length === 3 && /^(?:[0-9a-f]{2})*$/.test(fields[2])
+                : fields.every(x => x.trim() && Number.isFinite(Number(x)))), "Invalid preCICE output row");
+            continue;
+        }
         if (name === "parser-opensim-standin") {
             // A deck, a row kind and an index, then names, joint types and numbers.
             assert.ok(/^[0-8]$/.test(fields[0]) && /^(body|joint|force|mass)$/.test(fields[1]) && /^\d+$/.test(fields[2]),
