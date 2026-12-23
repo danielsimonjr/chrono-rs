@@ -720,3 +720,85 @@ fn the_compiled_removal_leaves_shapes() {
     let named: Vec<usize> = (0..FILES.len()).filter(|&c| left[c] > 0).collect();
     assert_eq!(named, [6, 7, 11, 12, 13, 14, 15]);
 }
+
+/// The documented GetMass (every body of the template) and the value of the compiled C++, from the masses in the data
+/// files. ChDeDionAxle.cpp:288 counts the Watt center link and each side link twice (+45 kg), ChMultiLink.cpp:353 counts
+/// the upper arm in place of the lateral link, ChSolidAxle.cpp:432 omits the track bar and ChPushPipeAxle.cpp:234 the
+/// Panhard rod.
+#[test]
+fn documented_and_compiled_masses_differ_where_the_cpp_miscounts() {
+    for (file, documented, compiled) in [
+        ("generic/suspension/DeDionAxle.json", 198.41, 243.41),
+        (
+            "variant:univ-unit",
+            2. * (1.103 + 3.201 + 4.744 + 1.91 + 15.204),
+            2. * (1.103 + 3.201 + 4.744 + 4.744 + 15.204),
+        ),
+        (
+            "generic/suspension/SolidAxle.json",
+            44.958 + 5. + 1.633 + 0.464 + 0.218 + 2. * (0.248 + 1.356 + 1.446 + 2.892),
+            44.958 + 1.633 + 0.464 + 0.218 + 2. * (0.248 + 1.356 + 1.446 + 2.892),
+        ),
+        (
+            "uaz/suspension/UAZBUS_RearPushPipeAxle.json",
+            124. + 2. * 14.705 + 15.,
+            124. + 2. * 14.705,
+        ),
+        (
+            "uaz/suspension/UAZBUS_RearLeafspringAxle.json",
+            124. + 2. * 14.705,
+            124. + 2. * 14.705,
+        ),
+    ] {
+        let s = stand(file);
+        let ours = s.axle.mass(&s.world).unwrap();
+        let theirs = s.axle.compiled_mass(&s.world).unwrap();
+        assert!(
+            (ours - documented).abs() <= 1e-12 * documented,
+            "{file}: documented {ours} for {documented}"
+        );
+        assert!(
+            (theirs - compiled).abs() <= 1e-12 * compiled,
+            "{file}: compiled {theirs} for {compiled}"
+        );
+    }
+}
+
+/// ChLeafspringAxle.cpp:216 gives the axle tube the inertia of the axle shaft (getAxleInertia) on all three axes. The
+/// documented composite keeps the tube inertia: on the diagonal in subsystem axes the two differ by exactly the swap.
+#[test]
+fn the_compiled_tube_inertia_is_that_of_the_axle_shaft() {
+    let s = stand("uaz/suspension/UAZBUS_RearLeafspringAxle.json");
+    let shaft = axle_inertia(&s);
+    let tube = s.axle.part_bodies()[2];
+    let body = s.world.body(tube).unwrap();
+    let ours = s
+        .axle
+        .inertia_properties(&s.world, s.chassis, LOCATION)
+        .unwrap();
+    let theirs = s
+        .axle
+        .compiled_inertia_properties(&s.world, shaft, s.chassis, LOCATION)
+        .unwrap();
+    let local = s.chassis.rotation.conjugate() * body.orientation;
+    assert!(
+        (local.w.abs() - 1.).abs() <= 1e-12,
+        "the tube is not aligned with the chassis"
+    );
+    for (i, own) in [body.inertia.x, body.inertia.y, body.inertia.z]
+        .into_iter()
+        .enumerate()
+    {
+        let swap = theirs.inertia[i][i] - ours.inertia[i][i];
+        assert!(
+            (swap - (shaft - own)).abs() <= 1e-9,
+            "axis {i}: {swap} for {}",
+            shaft - own
+        );
+    }
+    assert!((ours.mass - theirs.mass).abs() <= 1e-12 && (ours.com - theirs.com).norm() <= 1e-12);
+    assert!(
+        (ours.inertia[0][0] - theirs.inertia[0][0]).abs() > 1.,
+        "the swap is visible"
+    );
+}
