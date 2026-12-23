@@ -460,3 +460,227 @@ fn a_read_checkpoint_caches_the_compiled_gravity() {
         assert!((dv - g1 * dt).norm() < 1e-12, "{dv:?}");
     }
 }
+
+const SPRING_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" ?>
+<precice-configuration>
+  <mesh name="BodyRefs" dimensions="3" />
+  <mesh name="SpringMesh" dimensions="3" />
+  <participant name="Spring">
+    <provide-mesh name="SpringMesh" />
+  </participant>
+  <participant name="Solid3">
+    <provide-mesh name="BodyRefs" />
+    <read-data name="Force" mesh="BodyRefs" />
+    <write-data name="Position" mesh="BodyRefs" />
+  </participant>
+  <coupling-scheme:serial-implicit>
+    <participants first="Spring" second="Solid3" />
+    <time-window-size value="0.02" />
+  </coupling-scheme:serial-implicit>
+</precice-configuration>"#;
+
+const SPRING: &str = "precice_adapter_config:
+  participant_name: Solid3
+  interfaces:
+    - mesh_name: BodyRefs
+      mesh_type: RIGID_BODY_REFS
+      read_data:
+        - name: Force
+          type: FORCES
+      write_data:
+        - name: Position
+          type: POSITIONS
+";
+
+/// The second body of a spring across the coupling interface, as a partner
+/// solver behind the preCICE calls: an implicit scheme with `passes`
+/// fixed-point passes per window of `steps` steps of `h` s. The partner
+/// reads the positions that the adapter writes after each step, returns the
+/// spring force on the first body at the start of each step from the
+/// positions of the previous pass, and integrates its own body over the
+/// window with the positions of the current pass (semi-implicit Euler, the
+/// step of physics::System for a free body).
+#[derive(Clone)]
+struct SpringPartner {
+    h: f64,
+    steps: usize,
+    passes: usize,
+    windows: usize,
+    stiffness: f64,
+    rest: f64,
+    mass: f64,
+    /// Position and velocity of the partner body at the window start.
+    start: (f64, f64),
+    /// Partner positions at the step starts of the last integration.
+    partner: Vec<f64>,
+    /// First-body positions at the step starts: previous and current pass.
+    previous: Vec<f64>,
+    current: Vec<f64>,
+    step: usize,
+    pass: usize,
+    window: usize,
+    write: bool,
+    read: bool,
+}
+
+impl SpringPartner {
+    fn integrate(&self, first: &[f64]) -> (Vec<f64>, (f64, f64)) {
+        let (mut x, mut v) = self.start;
+        let mut path = vec![x];
+        for &a in &first[..self.steps] {
+            let f = -self.stiffness * (x - a - self.rest);
+            v += self.h * f / self.mass;
+            x += self.h * v;
+            path.push(x);
+        }
+        (path, (x, v))
+    }
+}
+
+impl chrono_rs::precice::Participant for SpringPartner {
+    fn mesh_dimensions(&self, _: &str) -> usize {
+        3
+    }
+    fn data_dimensions(&self, _: &str, _: &str) -> usize {
+        3
+    }
+    fn set_mesh_vertices(&mut self, _: &str, positions: &[f64], ids: &mut [i32]) {
+        assert_eq!((positions.len(), ids.len()), (3, 1));
+        self.current[0] = positions[0];
+        self.previous = vec![positions[0]; self.steps + 1];
+        self.partner = self.integrate(&self.previous).0;
+        ids[0] = 0;
+    }
+    fn requires_initial_data(&mut self) -> bool {
+        false
+    }
+    fn initialize(&mut self) {}
+    fn max_time_step_size(&self) -> f64 {
+        (self.steps - self.step) as f64 * self.h
+    }
+    fn is_coupling_ongoing(&self) -> bool {
+        self.window < self.windows
+    }
+    fn is_time_window_complete(&self) -> bool {
+        self.step == 0 && self.pass == 0
+    }
+    fn requires_writing_checkpoint(&mut self) -> bool {
+        std::mem::take(&mut self.write)
+    }
+    fn requires_reading_checkpoint(&mut self) -> bool {
+        std::mem::take(&mut self.read)
+    }
+    fn advance(&mut self, dt: f64) {
+        assert!((dt - self.h).abs() < 1e-15);
+        self.step += 1;
+        if self.step < self.steps {
+            return;
+        }
+        self.step = 0;
+        let (path, end) = self.integrate(&self.current);
+        self.partner = path;
+        self.previous = self.current.clone();
+        if self.pass + 1 < self.passes {
+            self.pass += 1;
+            self.read = true;
+        } else {
+            self.pass = 0;
+            self.window += 1;
+            self.write = true;
+            self.start = end;
+            let a = self.current[self.steps];
+            self.current = vec![a; self.steps + 1];
+            self.previous = self.current.clone();
+            self.partner = self.integrate(&self.previous).0;
+        }
+    }
+    fn write_data(&mut self, mesh: &str, data: &str, _: &[i32], values: &[f64]) {
+        assert_eq!((mesh, data), ("BodyRefs", "Position"));
+        self.current[self.step + 1] = values[0];
+    }
+    fn read_data(&mut self, _: &str, data: &str, _: &[i32], rel: f64, values: &mut [f64]) {
+        assert_eq!((data, rel), ("Force", 0.));
+        let k = self.step;
+        let f = self.stiffness * (self.partner[k] - self.previous[k] - self.rest);
+        values.copy_from_slice(&[f, 0., 0.]);
+    }
+    fn finalize(&mut self) {}
+}
+
+/// Two bodies joined by a spring across the interface, three passes per
+/// implicit window of two steps: by default each pass restarts both sides
+/// from the window start, so the converged passes reproduce the monolithic
+/// semi-implicit Euler solution of the two bodies to rounding. Without the
+/// rollback the second pass would start from the end of the first and
+/// leave the partner behind; the compiled assertion rejects that pass.
+#[test]
+fn a_spring_across_an_implicit_interface_matches_the_monolithic_solution() {
+    let (h, steps, passes, windows) = (0.01, 2, 3, 40);
+    let (ma, mb, k, rest) = (2., 3., 400., 0.5);
+    let (xa, va, xb, vb) = (0.1, 0.3, 0.75, -0.2);
+    let mut s = System::new(Vec3::ZERO);
+    let mut body = Body::new(ma, Vec3::ZERO).unwrap();
+    body.set_reference_to_world(Frame::new(Vec3::X * xa, Quat::IDENTITY))
+        .unwrap();
+    body.velocity = Vec3::X * va;
+    s.add_body(body);
+    let partner = SpringPartner {
+        h,
+        steps,
+        passes,
+        windows,
+        stiffness: k,
+        rest,
+        mass: mb,
+        start: (xb, vb),
+        partner: vec![],
+        previous: vec![],
+        current: vec![0.; steps + 1],
+        step: 0,
+        pass: 0,
+        window: 0,
+        write: true,
+        read: false,
+    };
+    for quirks in [false, true] {
+        let mut mbs = Mbs::new(s.clone(), h).unwrap();
+        mbs.add_coupling_body(0, &[]).unwrap();
+        let mut adapter = Adapter::new(SPRING_XML, "").unwrap();
+        adapter.read_configuration_yaml(SPRING).unwrap();
+        adapter.set_compiled_quirks(quirks);
+        adapter
+            .initialize(
+                SpringPartner {
+                    current: vec![0.; steps + 1],
+                    ..partner.clone()
+                },
+                &mut mbs,
+            )
+            .unwrap();
+        let result = adapter.run(&mut mbs, 10_000);
+        if quirks {
+            assert_eq!(result, Err(Error::Solver));
+            continue;
+        }
+        assert_eq!(result, Ok(windows * steps * passes));
+        // Monolithic: both forces from the positions at the step start.
+        let (mut xa, mut va, mut xb, mut vb) = (xa, va, xb, vb);
+        for _ in 0..windows * steps {
+            let f = k * (xb - xa - rest);
+            va += h * f / ma;
+            vb -= h * f / mb;
+            xa += h * va;
+            xb += h * vb;
+        }
+        let b = mbs.system().body(0).unwrap();
+        assert!((mbs.system().time() - h * (windows * steps) as f64).abs() < 1e-12);
+        assert!((b.reference_moving_frame().frame.position.x - xa).abs() < 1e-12);
+        assert!(
+            (b.velocity.x - va).abs() < 1e-12,
+            "{} vs {va}",
+            b.velocity.x
+        );
+        // The spring has moved the bodies far from their free paths.
+        assert!((xa - (0.1 + 0.3 * 0.8)).abs() > 1e-2);
+    }
+}
