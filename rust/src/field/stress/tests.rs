@@ -306,3 +306,48 @@ fn plastic_shear_order_and_history() {
         elastic.stress_strain_matrix()
     );
 }
+
+#[test]
+fn plastic_shear_cycle_follows_the_closed_form() {
+    // Perfect von Mises plasticity in simple shear of the Green–Lagrange
+    // strain (C = I + 2E, E_xy = γ / 2): τ = μ (γ − γp) up to the yield
+    // shear τy = σy / √3, σy = 2 μ εy; then τ stays at ±τy while γp grows,
+    // unloading is elastic and reverse loading yields at −τy. Each strain
+    // commits its trial, as the end of a step does.
+    let (young, poisson, yield_strain) = (2e7, 0.3, 5e-3);
+    let p = VonMisesPlastic::new(Elastic::new(young, poisson, 100.).unwrap(), yield_strain).unwrap();
+    let mu = young / (2. * (1. + poisson));
+    let tau_y = 2. * mu * yield_strain / 3f64.sqrt();
+    let gamma_y = tau_y / mu;
+    let mut path: Vec<f64> = (0..=40).map(|i| 0.1 * gamma_y * f64::from(i)).collect();
+    path.extend((0..=80).map(|i| 4. * gamma_y - 0.1 * gamma_y * f64::from(i)));
+    path.extend((0..=40).map(|i| -4. * gamma_y + 0.1 * gamma_y * f64::from(i)));
+    let (mut committed, mut gp, mut plastic_steps) = ([0.; 6], 0f64, 0);
+    for &g in &path {
+        let c = [[1., g, 0.], [g, 1., 0.], [0., 0., 1.]];
+        let (s, trial) = p.stress(&c, &committed).unwrap();
+        let mut tau = mu * (g - gp);
+        if tau.abs() > tau_y {
+            tau = tau_y.copysign(tau);
+            gp = g - tau / mu;
+            plastic_steps += 1;
+        }
+        // Field Voigt order xx, yy, zz, yz, xz, xy; point data in
+        // engineering order xx, yy, zz, xy, yz, xz.
+        assert!((s[5] - tau).abs() < 1e-9 * tau_y, "{g}: {} {tau}", s[5]);
+        for k in 0..5 {
+            assert!(s[k].abs() < 1e-9 * tau_y, "{g}: {s:?}");
+        }
+        assert!((trial[3] - gp).abs() < 1e-12, "{g}: {trial:?} {gp}");
+        assert!(trial.iter().enumerate().all(|(k, v)| k == 3 || v.abs() < 1e-15));
+        committed = trial;
+    }
+    assert!(plastic_steps > 60, "{plastic_steps}");
+    // The last branch yields from γ = −2 γy on, so at γ = 0 the plastic
+    // shear is −γy and the stress +τy.
+    assert!((gp + gamma_y).abs() < 1e-12);
+    // The tangent is the elastic C of St Venant–Kirchhoff whatever the
+    // history, not the consistent tangent of the return map, so a Newton
+    // loop in the plastic range converges linearly.
+    assert_eq!(p.tangent(), p.elastic().stress_strain_matrix());
+}
