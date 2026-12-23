@@ -377,6 +377,7 @@ test evidence can still have an implementation.
 | [ChFsiFluidSystemSPH.h](ChFsiFluidSystemSPH.h.tsv) | 19 | 0 | 0 | 0 |
 | [ChFsiParamsSPH.h](ChFsiParamsSPH.h.tsv) | 60 | 3 | 48 | 3 |
 | [ChFsiProblemSPH.h](ChFsiProblemSPH.h.tsv) | 47 | 21 | 26 | 20 |
+| [ChFsiSplashsurfSPH.h](ChFsiSplashsurfSPH.h.tsv) | 8 | 0 | 0 | 0 |
 | [SphExactLinearSolvers.cuh](SphExactLinearSolvers.cuh.tsv) | 1 | 0 | 0 | 0 |
 | [SphLinearSolver.h](SphLinearSolver.h.tsv) | 11 | 1 | 11 | 1 |
 | [SphLinearSolverBiCGStab.h](SphLinearSolverBiCGStab.h.tsv) | 3 | 0 | 3 | 0 |
@@ -710,7 +711,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 15245 | 4683 | 5595 | 4974 |
+| **All reviewed declarations** | 15253 | 4683 | 5595 | 4974 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

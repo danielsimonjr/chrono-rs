@@ -307,6 +307,7 @@ for (const path of [
     "src/chrono_fsi/sph/physics/SphFluidDynamics.cu",
     "src/chrono_fsi/sph/ChFsiFluidSystemSPH.h",
     "src/chrono_fsi/sph/ChFsiProblemSPH.h",
+    "src/chrono_fsi/sph/ChFsiSplashsurfSPH.h",
     "src/chrono_fsi/ChApiFsi.h",
     "src/chrono_fsi/ChFsiDefinitions.h",
     "src/chrono_fsi/ChFsiFluidSystem.h",

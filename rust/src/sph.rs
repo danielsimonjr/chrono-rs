@@ -18,6 +18,7 @@ pub mod grid;
 pub mod problem;
 pub mod relocator;
 pub mod shifting;
+pub mod splashsurf;
 
 /// `INVPI` of SphGeneral.cuh: 1/pi cut at 14 digits. It differs from the exact
 /// value by 2.1e-15 in relative terms.

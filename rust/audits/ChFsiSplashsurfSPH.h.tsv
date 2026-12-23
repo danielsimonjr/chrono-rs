@@ -1,0 +1,9 @@
+name	line	rust	js	evidence
+ChFsiSplashsurfSPH(const ChFsiFluidSystemSPH& sysSPH)	39	rust/src/sph/splashsurf.rs Splashsurf::default	createSplashsurf	rust/tests/sph_splashsurf.rs + rust/tests/sph_splashsurf.mjs — Default settings in every command.
+SetParticleRadius(double radius)	43	rust/src/sph/splashsurf.rs Splashsurf::radius	createSplashsurf().command radius	rust/tests/sph_splashsurf.rs + rust/tests/sph_splashsurf.mjs — Three radii; a radius that is not positive is rejected (the C++ aborts).
+SetSmoothingLength(double length)	47	rust/src/sph/splashsurf.rs Splashsurf::smoothing_length	createSplashsurf().command smoothingLength	rust/tests/sph_splashsurf.rs + rust/tests/sph_splashsurf.mjs
+SetCubeSize(double size)	51	rust/src/sph/splashsurf.rs Splashsurf::cube_size	createSplashsurf().command cubeSize	rust/tests/sph_splashsurf.rs + rust/tests/sph_splashsurf.mjs
+SetSurfaceThreshold(double threshold)	55	rust/src/sph/splashsurf.rs Splashsurf::surface_threshold	createSplashsurf().command surfaceThreshold	rust/tests/sph_splashsurf.rs + rust/tests/sph_splashsurf.mjs
+AddArguments(const std::string& args)	58	rust/src/sph/splashsurf.rs Splashsurf::arguments	createSplashsurf().command arguments	rust/tests/sph_splashsurf.rs + rust/tests/sph_splashsurf.mjs
+WriteParticleFileJSON(const std::string& filename)	61	rust/src/sph/splashsurf.rs particle_file_json (the text; the caller passes the fluid particles)	createSplashsurf().particleFile	rust/tests/sph_splashsurf.rs + rust/tests/sph_splashsurf.mjs — Four fluid sets after helper and ghost markers, with rounding ties, a subnormal, extreme magnitudes and a signed zero.
+WriteReconstructedSurface(const std::string& in_filename, const std::string& out_filename, bool quiet)	67	rust/src/sph/splashsurf.rs Splashsurf::command (returned, not run; Unix form)	createSplashsurf().command	rust/tests/sph_splashsurf.rs + rust/tests/sph_splashsurf.mjs — Quiet and not, with and without extra arguments.

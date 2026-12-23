@@ -5667,6 +5667,33 @@ export async function buildSphProblem(source, { grid = "cartesian", spacing, lay
     return { sph, bce: bceOut, removed, offsets, sphAabb, aabb, domain, bc };
 }
 
+// ChFsiSplashsurfSPH: particleFile(positions) is the JSON particle file of writeParticleFileJSON ([x, y, z] per
+// particle as std::ostream writes the numbers) and command(...) the splashsurf command line of
+// WriteReconstructedSurface on a Unix-like system, returned instead of run. At most 2^16 particles.
+export async function createSplashsurf(source) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.sph_splashsurf_file === "function");
+    const text = n => { check(n > 0); return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, n)); };
+    return {
+        particleFile(positions) {
+            check(Array.isArray(positions) && positions.length > 0 && positions.length <= 2 ** 16);
+            // Infinite and NaN coordinates are written as the C++ stream writes them.
+            const flat = positions.flatMap(p => { check(p?.length === 3 && p.every(x => typeof x === "number")); return [...p]; });
+            const offset = wasm.mesh_values(flat.length) >>> 0;
+            check(offset !== 0);
+            new Float64Array(wasm.memory.buffer, offset, flat.length).set(flat);
+            return text(wasm.sph_splashsurf_file(positions.length));
+        },
+        command({ radius, smoothingLength = 1.5, cubeSize = 0.5, surfaceThreshold = 0.6, arguments: extra = "" }, inFile, outFile,
+                { executable = "splashsurf", quiet = false } = {}) {
+            const fields = [executable, inFile, outFile, extra];
+            check(fields.every(f => typeof f === "string" && !f.includes("\0") && f.length <= 4096) && typeof quiet === "boolean");
+            writeText(wasm, fields.join("\0"));
+            return text(wasm.sph_splashsurf_command(radius, smoothingLength, cubeSize, surfaceThreshold, quiet));
+        },
+    };
+}
+
 // CRMTerrain with a moving patch: ConstructMovingPatch(size, body, buffer, shift) and Initialize on a grid of the given
 // spacing, with the reference density rho0 (kg/m^3) and viscosity mu0 (Pa s) of relocated particles. synchronize(bodyX)
 // moves the walls, the domain and the rear particles ahead of the front when the body comes within the buffer distance

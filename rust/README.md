@@ -7591,6 +7591,12 @@ so from the second move on the source slab starts one column behind the particle
 occupied grid points (a 1 m patch, spacing 0.1 m, shift 0.3 m: 9 coincident particles after the second move); the port
 advances the indices by `shift + 1`, and `{ compiledQuirks: true }` keeps the compiled update.
 
+`createSplashsurf(source)` writes the input of the splashsurf surface reconstructor as ChFsiSplashsurfSPH does
+(`sph::splashsurf` natively): `particleFile(positions)` is the JSON particle file of writeParticleFileJSON, each number in
+the 6-digit stream format of the C++, and `command(settings, inFile, outFile)` the command line of
+WriteReconstructedSurface, returned instead of run. `sph-splashsurf` compares both texts byte for byte. A file holds at
+least one and at most 2^16 particles; the C++ reads the position at index -1 when there is none.
+
 `neighborSearch(markers, active, grid)` replays the neighbor search of SphCollisionSystem.cu: the cell hash of each active
 marker, a stable sort by cell (Thrust documents sort_by_key as not stable; the order in a cell rests on the stable radix
 sort of its CUDA backend), the cell ranges and the neighbor list of each sorted marker, itself first. The lists use
