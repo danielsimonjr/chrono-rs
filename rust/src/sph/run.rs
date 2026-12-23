@@ -1285,7 +1285,9 @@ impl System {
         self.time_step_limits = last_steps[..listed]
             .iter()
             .fold((f64::MAX, f64::MAX), |(c, a), &(x, y)| (c.min(x), a.min(y)));
-        self.neighbors = Some(nb);
+        // The lists serve the steps up to the next search; with a search at every step they are
+        // never read again, so the system does not hold them.
+        self.neighbors = (c.proximity_search_steps > 1).then_some(nb);
         self.listed = listed;
         for id in 0..self.bodies.len() {
             self.place_body(id);

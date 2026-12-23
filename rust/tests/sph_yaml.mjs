@@ -205,6 +205,8 @@ assert.ok(memory.buffer.byteLength < 96 * 2 ** 20);
     const held = JSON.stringify(run.state());
     await assert.rejects(createSphFsiFromYaml(module, wrapper, { ...largest, "sph.yaml": "type: SPH" }));
     assert.equal(JSON.stringify(run.state()), held);
+    // The kept RUN system still steps.
+    run.step(1e-4);
     const coupled = await createSphFsiFromYaml(module, wrapper, largest);
     assert.equal(coupled.markers, 31164);
     coupled.step();
@@ -212,13 +214,26 @@ assert.ok(memory.buffer.byteLength < 96 * 2 ** 20);
     // The coupled system replaced the RUN system.
     assert.throws(() => run.state());
     assert.equal(exports.sph_run_step(1e-4, false), -1);
+    // Every export of the cleared RUN system returns -1 and does not trap (zero arguments).
+    const cleared = (prefix) => {
+        const names = Object.keys(exports).filter(n => n.startsWith(prefix) && !/create|reason/.test(n));
+        assert.ok(names.length >= 4, prefix);
+        for (const n of names) assert.equal(exports[n](...new Array(exports[n].length).fill(0)), -1, n);
+    };
+    cleared("sph_run_");
     // A refused RUN create keeps the coupled system; a new RUN system replaces it.
     const fsiHeld = JSON.stringify(coupled.state());
     await assert.rejects(createSphRun(module, { ...big, spacing: -1 }));
     assert.equal(JSON.stringify(coupled.state()), fsiHeld);
+    // The kept coupled system still steps.
+    const t0 = coupled.state().time;
+    coupled.step();
+    assert.ok(coupled.state().time > t0);
     const again = await createSphRun(module, big);
     again.step(1e-3, { record: true });
     assert.throws(() => coupled.state());
+    // Every export of the cleared coupled system returns -1 and does not trap.
+    cleared("sph_fsi_");
     assert.ok(memory.buffer.byteLength < 96 * 2 ** 20, `memory ${memory.buffer.byteLength}`);
     WebAssembly.instantiate = realInstantiate;
 }

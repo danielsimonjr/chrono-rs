@@ -754,13 +754,16 @@ pub extern "C" fn fsi_spring_state() -> i32 {
 }
 
 /// Advance by `dt` (s); with `record` the intermediate results are kept for
-/// [sph_run_record]. Returns 1, or -1 without a system or for a failed step (state unchanged).
+/// [sph_run_record]. A step ends the record of the step before it, also when it fails: two
+/// records of the largest system would not stay below 96 MiB. Returns 1, or -1 without a system
+/// or for a failed step (state unchanged).
 #[no_mangle]
 pub extern "C" fn sph_run_step(dt: f64, record: bool) -> i32 {
     RUN.with_borrow_mut(|slot| {
         let Some((s, last, _)) = slot.as_mut() else {
             return -1;
         };
+        *last = None;
         match s.step_recorded(dt) {
             Ok(r) => {
                 *last = record.then_some(r);
