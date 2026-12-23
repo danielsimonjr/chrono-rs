@@ -3,7 +3,9 @@
 //!
 //! `surface::ConvexHull` is the general hull of the library. This one exists
 //! because the split and merge decisions depend on V-HACD's own tolerances,
-//! face order and exact side test.
+//! face order and exact side test, and the replay compares the hull corners
+//! in its order. The test `differs_from_surface_hull` names the inputs on
+//! which the two builders give other results.
 use super::googol::Googol;
 use crate::math::Vec3;
 use std::{collections::VecDeque, sync::OnceLock};
@@ -510,5 +512,73 @@ impl Builder {
             }
             left -= 1;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::surface::HullPoints;
+
+    /// Both builders give the same solid, but not the same output, so both
+    /// stay. On a cloud where no tolerance or cap acts, the vertex order and
+    /// the faces differ: the decomposition replay compares the hull corners
+    /// in V-HACD's order bit for bit, which no parameter of the general hull
+    /// gives. Beyond that, V-HACD drops a point within 1e-4 of the diagonal
+    /// outside a face, caps the vertex count and accepts more than 4096
+    /// points.
+    #[test]
+    fn differs_from_surface_hull() {
+        let surface = |cloud: Vec<Vec3>| {
+            HullPoints::new(cloud)
+                .and_then(HullPoints::triangulate)
+                .map(|h| (h.mesh().vertices().to_vec(), h.mesh().faces().len()))
+        };
+        let vhacd = |cloud: &[Vec3], cap| convex_hull(cloud, cap).map(|h| h.points);
+        // A tetrahedron with one point above each face: no point is near a
+        // face plane and the cap is not reached.
+        let mut cloud = vec![
+            Vec3::new(0., 0., 0.),
+            Vec3::new(1., 0., 0.),
+            Vec3::new(0., 1., 0.),
+            Vec3::new(0., 0., 1.),
+        ];
+        cloud.extend([
+            Vec3::new(0.3, 0.3, -0.2),
+            Vec3::new(0.3, -0.2, 0.3),
+            Vec3::new(-0.2, 0.3, 0.3),
+            Vec3::new(0.45, 0.45, 0.45),
+        ]);
+        let (general, faces) = surface(cloud.clone()).unwrap();
+        let ours = vhacd(&cloud, 64).unwrap();
+        assert_eq!((general.len(), ours.len(), faces), (8, 8, 12));
+        let sorted = |mut v: Vec<Vec3>| {
+            v.sort_by(|a, b| [a.x, a.y, a.z].partial_cmp(&[b.x, b.y, b.z]).unwrap());
+            v
+        };
+        assert_eq!(sorted(general.clone()), sorted(ours.clone()));
+        assert_ne!(general, ours);
+
+        let cube: Vec<Vec3> = (0..8)
+            .map(|i| Vec3::new(f64::from(i & 1), f64::from(i >> 1 & 1), f64::from(i >> 2)))
+            .collect();
+        // A point 5e-5 above the centre of the top face.
+        let mut bump = cube.clone();
+        bump.push(Vec3::new(0.5, 0.5, 1. + 5e-5));
+        assert_eq!(surface(bump.clone()).map(|h| h.0.len()), Some(9));
+        assert_eq!(vhacd(&bump, 64).map(|p| p.len()), Some(8));
+        // A vertex cap of 6 on the eight corners.
+        assert_eq!(vhacd(&cube, 6).map(|p| p.len()), Some(6));
+        // 4097 points on a sphere.
+        let sphere: Vec<Vec3> = (0..4097)
+            .map(|i| {
+                let z = 1. - 2. * (f64::from(i) + 0.5) / 4097.;
+                let a = f64::from(i) * 2.399_963_229_728_653;
+                let r = (1. - z * z).sqrt();
+                Vec3::new(r * a.cos(), r * a.sin(), z)
+            })
+            .collect();
+        assert!(surface(sphere.clone()).is_none());
+        assert_eq!(vhacd(&sphere, 64).map(|p| p.len()), Some(64));
     }
 }
