@@ -10,7 +10,8 @@
 //! does not recolour older vertices. Normals start as the face-averaged
 //! normals of the initial surface (+Z of the terrain frame on a flat grid)
 //! and, without wireframe, a modified vertex takes the average of the normals
-//! of its adjacent faces.
+//! of its six adjacent faces in the order of SCMLoader::GetMeshFaceIndices;
+//! a vertex on the grid edge keeps its normal.
 use super::Grid;
 use crate::{
     color::{Color, Colormap},
@@ -219,6 +220,44 @@ impl Grid {
         }
     }
 
+    // UpdateMeshVertexNormal: the mean of the unit normals of the six faces
+    // around node i, summed in the order of SCMLoader::GetMeshFaceIndices
+    // (cells (i-1, j-1) both faces, (i-1, j) first, (i, j) both, (i, j-1)
+    // second). None for a node on the grid edge: GetMeshFaceIndices returns
+    // no face there and the C++ divides 0 by 0 (SCMTerrain.cpp:2183); the
+    // port keeps the normal the node has.
+    fn update_normal(&self, i: usize) -> Option<Vec3> {
+        let n = self.columns;
+        let (c, r) = (i % n, i / n);
+        if c == 0 || r == 0 || c + 1 >= n || r + 1 >= self.rows {
+            return None;
+        }
+        let position = |k: usize| self.vertex_local(k, self.state.cells[k].level);
+        let cell = |c: usize, r: usize| self.cell_faces(r * n + c);
+        let faces = [
+            cell(c - 1, r - 1)[0],
+            cell(c - 1, r - 1)[1],
+            cell(c - 1, r)[0],
+            cell(c, r)[0],
+            cell(c, r)[1],
+            cell(c, r - 1)[1],
+        ];
+        // ChVector3::Normalize scales by 1 / length (unit X for a zero
+        // vector) and operator/= scales by 1 / 6, as here.
+        let mut sum = Vec3::ZERO;
+        for f in faces {
+            let [a, b, c] = f.map(position);
+            let v = (b - a).cross(c - a);
+            let length = (v.x * v.x + v.y * v.y + v.z * v.z).sqrt();
+            sum += if length < f64::MIN_POSITIVE {
+                Vec3::X
+            } else {
+                v * (1. / length)
+            };
+        }
+        Some(sum * (1. / 6.))
+    }
+
     // The plotted value or colour of node i, or None to keep the colour.
     fn plot_color(&self, i: usize, erosion: bool) -> Option<[f32; 3]> {
         let visual = self.visual.as_ref()?;
@@ -263,10 +302,7 @@ impl Grid {
     pub(super) fn refresh_vertex(&mut self, i: usize, erosion: bool) {
         let color = self.plot_color(i, erosion);
         let normal = match &self.visual {
-            Some(v) if !v.settings.wireframe => {
-                let current = |k: usize| self.vertex_local(k, self.state.cells[k].level);
-                Some(self.face_normal(&current, i))
-            }
+            Some(v) if !v.settings.wireframe => self.update_normal(i),
             _ => None,
         };
         if let Some(visual) = &mut self.visual {

@@ -373,6 +373,13 @@ void Scene(int scene) {
     if (scene == 8)
         return;
     if (scene == 7) {
+        // Solid mesh: SetModifiedNodes now updates the normal of each listed
+        // vertex (SCMTerrain.cpp:2219). The two nodes are not neighbours, so
+        // every face around each one has its current coordinates.
+        terrain.SetMeshWireframe(false);
+        terrain.SetModifiedNodes({{ChVector2i(-6, 1), -0.03}, {ChVector2i(2, -2), 0.01}});
+    }
+    if (scene == 7) {
         auto mesh = terrain.GetMesh()->GetMesh();
         auto& v = mesh->GetCoordsVertices();
         auto& n = mesh->GetCoordsNormals();

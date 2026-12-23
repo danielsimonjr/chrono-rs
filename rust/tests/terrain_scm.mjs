@@ -8,7 +8,7 @@ const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const csv = await readFile(new URL("terrain-scm.csv", import.meta.url), "utf8");
 const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
-assert.equal(rows.length, 13348);
+assert.equal(rows.length, 13349);
 // Same declaration and reasons as terrain_scm.rs.
 const TOL = 1e-11;
 // Vertex colours are f32 (ChColor), as in terrain_scm.rs.
@@ -147,8 +147,15 @@ for (const scene of [0, 1, 2, 3, 4, 5, 6, 7, 8]) {
         world.setVelocity(body, rotate(frame.rotation, vel));
         world.setAngularVelocity(body, rotate(frame.rotation, angvel));
     };
-    let k = -1;
+    let k = -1, solid = false;
     for (const r of rows.filter(r => r[1] === scene)) {
+        if (![0, 1, 2, 4, 5, 6, 10].includes(r[0]) && scene === 7 && !solid) {
+            // A solid mesh after the last step: SetModifiedNodes updates the
+            // normals of two nodes that are not neighbours (terrain_scm.rs).
+            solid = true;
+            world.scmSetVisualSettings({ wireframe: false });
+            world.scmSetModifiedNodes([{ x: -6, y: 1, level: -0.03 }, { x: 2, y: -2, level: 0.01 }]);
+        }
         if ([0, 1, 2, 4, 5, 6, 10].includes(r[0]) && r[2] !== k) {
             k = r[2];
             impose(bodies[0], scene === 5 ? slidePose(k) : blade ? dozerPose(k)

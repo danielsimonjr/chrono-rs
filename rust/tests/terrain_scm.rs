@@ -353,6 +353,7 @@ fn replay(scene: usize, rows: &[Vec<f64>], grid_scale: f64) -> f64 {
     let mut k = usize::MAX;
     let mut active = BTreeMap::new();
     let mut recorded = std::collections::BTreeSet::new();
+    let mut solid = false;
     for r in rows.iter().filter(|r| r[1] as usize == scene) {
         let kind = r[0] as usize;
         let stepped = matches!(kind, 0 | 1 | 2 | 4 | 5 | 6 | 10);
@@ -370,6 +371,22 @@ fn replay(scene: usize, rows: &[Vec<f64>], grid_scale: f64) -> f64 {
                     }
                 }
             }
+        }
+        if !stepped && scene == 7 && !solid {
+            // After the last step the generator turns the mesh solid and sets
+            // two nodes that are not neighbours: their normals are the mean of
+            // the current face normals around them, summed in the order of
+            // SCMLoader::GetMeshFaceIndices.
+            solid = true;
+            let mut grid = run.world.scm().unwrap().clone();
+            let settings = grid.visual_settings().unwrap().clone();
+            assert!(grid.set_visual_settings(VisualSettings {
+                wireframe: false,
+                ..settings
+            }));
+            let node = |x, y, level| NodeLevel { x, y, level };
+            assert!(grid.set_modified_nodes(&[node(-6, 1, -0.03), node(2, -2, 0.01)]));
+            assert!(run.world.set_scm(Some(grid)));
         }
         let grid = run.world.scm().unwrap();
         match kind {
