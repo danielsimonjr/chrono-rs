@@ -216,3 +216,33 @@ fn contact_threshold_force_axes_and_partial_mesh_colors() {
     assert!(!text.contains("texture_list"));
     assert!(text.contains(" face_indices {\n1,\n  <0,1,2>,\n }\n"));
 }
+
+#[test]
+fn camera_up_turns_with_its_frame() {
+    // The camera of item 3 (frame at (-1, 1.5, 0.125), turned by 0.4 rad about Y) with the up vector X. ChPovRay.cpp:688
+    // transforms it as a point (compiled_quirks); by default it is a direction and only turns.
+    let program = PROGRAM.replace(
+        "camera,0,1,-3,0.5,0,0,0,1,0,45,1",
+        "camera,0,1,-3,0.5,0,0,1,0,0,45,1",
+    );
+    assert_ne!(program, PROGRAM);
+    let sky = |quirks: &str| -> Vec3 {
+        let text =
+            povray_from_program(&program.replace("set,quirks,1", &format!("set,quirks,{quirks}")))
+                .unwrap();
+        let line = text.lines().rfind(|l| l.starts_with(" sky <")).unwrap();
+        let v: Vec<f64> = line[6..line.find('>').unwrap()]
+            .split(',')
+            .map(|x| x.parse().unwrap())
+            .collect();
+        Vec3::new(v[0], v[1], v[2])
+    };
+    let turned = Vec3::new(0.4f64.cos(), 0., -0.4f64.sin());
+    // The text holds six significant digits.
+    assert!((sky("0") - turned).norm() < 1e-6, "{:?}", sky("0"));
+    assert!(
+        (sky("1") - (turned + Vec3::new(-1., 1.5, 0.125))).norm() < 1e-6,
+        "{:?}",
+        sky("1")
+    );
+}

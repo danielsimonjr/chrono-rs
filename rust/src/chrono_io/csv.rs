@@ -142,10 +142,14 @@ impl CsvWriter {
     }
 }
 
+/// Most rows of a program of [file_from_program].
+pub const MAX_PROGRAM_ROWS: usize = 1_000_000;
+
 /// Build a file text from a line program, for hosts that cannot hold a [CsvWriter], such as
 /// the Wasm module. The first line is `delimiter`, `precision`, `format` (`g`, `f` or `e`) and the
 /// header, separated by tabs. Every other line is a row of tab-separated cells, each with a type
-/// prefix: `r` real, `i` integer, `b` boolean (`b0` or `b1`) and `s` text.
+/// prefix: `r` real, `i` integer, `b` boolean (`b0` or `b1`) and `s` text. A program of more than
+/// [MAX_PROGRAM_ROWS] rows is refused.
 pub fn file_from_program(program: &str) -> Option<String> {
     let mut lines = program.lines();
     let head: Vec<&str> = lines.next()?.split('\t').collect();
@@ -160,7 +164,10 @@ pub fn file_from_program(program: &str) -> Option<String> {
         "e" => FloatFormat::Scientific,
         _ => return None,
     });
-    for line in lines.take(1_000_000) {
+    for (row, line) in lines.enumerate() {
+        if row == MAX_PROGRAM_ROWS {
+            return None;
+        }
         if !line.is_empty() {
             for cell in line.split('\t') {
                 let (kind, value) = cell.split_at_checked(1)?;
@@ -234,5 +241,14 @@ mod tests {
         assert!(CsvWriter::new("").is_none());
         assert!(CsvWriter::new("\n").is_none());
         assert!(CsvWriter::new(&"x".repeat(17)).is_none());
+    }
+
+    #[test]
+    fn programs_above_the_row_limit_are_refused() {
+        let head = ",\t6\tg\th\n";
+        let rows = |n: usize| format!("{head}{}", "r1\n".repeat(n));
+        let largest = file_from_program(&rows(MAX_PROGRAM_ROWS)).unwrap();
+        assert_eq!(largest.lines().count(), MAX_PROGRAM_ROWS + 1);
+        assert!(file_from_program(&rows(MAX_PROGRAM_ROWS + 1)).is_none());
     }
 }

@@ -449,6 +449,7 @@ test evidence can still have an implementation.
 | [IndustrialRobotSCARA.h](IndustrialRobotSCARA.h.tsv) | 24 | 12 | 11 | 11 |
 | [IndustrialRobotSCARA_CAD.h](IndustrialRobotSCARA_CAD.h.tsv) | 6 | 6 | 6 | 6 |
 | [TrajectoryInterpolator.h](TrajectoryInterpolator.h.tsv) | 34 | 12 | 12 | 12 |
+| [RoboSimian.h](RoboSimian.h.tsv) | 97 | 32 | 42 | 32 |
 | [Turtlebot.h](Turtlebot.h.tsv) | 77 | 26 | 26 | 26 |
 | [Viper.h](Viper.h.tsv) | 90 | 26 | 28 | 26 |
 | [CityBus_AutomaticTransmissionSimpleMap.h](CityBus_AutomaticTransmissionSimpleMap.h.tsv) | 3 | 0 | 0 | 0 |
@@ -630,7 +631,7 @@ test evidence can still have an implementation.
 | [ObsModTerrain.h](ObsModTerrain.h.tsv) | 11 | 2 | 3 | 2 |
 | [RandomSurfaceTerrain.h](RandomSurfaceTerrain.h.tsv) | 14 | 2 | 2 | 1 |
 | [RigidTerrain.h](RigidTerrain.h.tsv) | 27 | 14 | 16 | 14 |
-| [SCMTerrain.h](SCMTerrain.h.tsv) | 68 | 39 | 43 | 40 |
+| [SCMTerrain.h](SCMTerrain.h.tsv) | 68 | 38 | 43 | 39 |
 | [ChDrivelineTV.h](ChDrivelineTV.h.tsv) | 8 | 2 | 2 | 2 |
 | [ChIdler.h](ChIdler.h.tsv) | 16 | 10 | 10 | 10 |
 | [ChSprocket.h](ChSprocket.h.tsv) | 32 | 11 | 11 | 11 |
@@ -764,7 +765,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 16997 | 5728 | 6744 | 6159 |
+| **All reviewed declarations** | 17094 | 5759 | 6786 | 6190 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
