@@ -206,7 +206,15 @@ fn relocation_refuses_bad_values_and_a_changed_world() {
     assert!(car.relocate(&mut world, [0., 0.], f64::INFINITY).is_none());
     let mut empty = System::new(-9.81 * Vec3::Z);
     assert!(car.relocate(&mut empty, [0., 0.], 0.).is_none());
+    // A target so far away that the bodies would lose their spacing in the
+    // reference frame: at 1e308 m every body lands on the same point.
+    assert!(car.relocate(&mut world, [1e308, 1e308], 0.).is_none());
+    assert!(car.relocate(&mut world, [1e17, 0.], 0.).is_none());
     assert_eq!(format!("{world:?}"), before);
+    // Far, but within reach of the spacing: and back again, with the poses
+    // in the reference frame kept to rounding.
+    car.relocate(&mut world, [1e5, -1e5], 2.5).unwrap();
+    car.relocate(&mut world, [0., 0.], 0.).unwrap();
     // Relocating to the present place and yaw changes the poses by rounding only.
     let f = car.ref_frame(&world).unwrap().frame;
     let yaw = f.rotation.cardan_zyx().unwrap().z;

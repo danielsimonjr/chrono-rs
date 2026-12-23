@@ -275,7 +275,9 @@ pub extern "C" fn wheeled_sync_disconnect() -> bool {
 
 /// `Relocate((x, y), yaw)`: the reference frame moves to (x, y) m at its
 /// height with yaw `yaw` rad, the vehicle bodies with it. False, with the
-/// world unchanged, without a vehicle or for a value that is not finite.
+/// world unchanged, without a vehicle, for a value that is not finite or for
+/// a place where rounding would move a body by more than
+/// [crate::wheeled::RELOCATION_SPACING] in the reference frame.
 #[no_mangle]
 pub extern "C" fn wheeled_sync_relocate(x: f64, y: f64, yaw: f64) -> bool {
     with_vehicle(|car| WORLD.with_borrow_mut(|world| car.relocate(world, [x, y], yaw).is_some()))

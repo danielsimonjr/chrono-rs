@@ -31,6 +31,10 @@ use std::ops::Range;
 /// repeated calls stay bounded. ChChassis has no limit.
 pub const MAX_CHASSIS_LOADS: usize = 256;
 
+/// Largest change in m of the position of a body in the reference frame that
+/// [WheeledVehicle::relocate] accepts from rounding at the new place.
+pub const RELOCATION_SPACING: f64 = 1e-6;
+
 /// Tag of [WheeledVehicle::save_state].
 const STATE_TAG: [u8; 4] = *b"WVST";
 
@@ -302,7 +306,10 @@ impl WheeledVehicle {
     /// angular velocities turn with the frame. The world must have Z up, as
     /// the ISO frame of the compiled class. Nothing checks the terrain at the
     /// new place. None, with the world unchanged, for a value that is not
-    /// finite or bodies that no longer match the world.
+    /// finite, a place so far away that a body would move by more than
+    /// [RELOCATION_SPACING] in the reference frame through rounding (at
+    /// 1e308 m every body lands on the same point), or bodies that no longer
+    /// match the world.
     pub fn relocate(&self, world: &mut System, xy: [f64; 2], yaw: f64) -> Option<()> {
         if !xy.iter().chain([&yaw]).all(|x| x.is_finite()) || self.bodies.end > world.bodies().len()
         {
@@ -316,6 +323,12 @@ impl WheeledVehicle {
         for body in &mut bodies {
             let local = old.inverse() * Frame::new(body.position, body.orientation);
             let moved = new * local;
+            // Far from the origin the sum drops the spacing of the bodies.
+            let back = new.inverse() * moved;
+            let drift = (back.position - local.position).norm();
+            if drift.is_nan() || drift > RELOCATION_SPACING {
+                return None;
+            }
             body.position = moved.position;
             body.orientation = moved.rotation.normalized();
             body.velocity = delta.rotate(body.velocity);
