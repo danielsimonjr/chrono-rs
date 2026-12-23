@@ -6829,6 +6829,7 @@ export async function createSpringNetwork(source, { masses, springs, ...options 
 
 // Vectors contain XYZ triples for free nodes in input order. Step loads
 // supplement the persistent nodal loads and gravity supplied at construction.
+// As in ChMesh, gravity gives no weight to a bar: use a nodal load for it.
 export async function createTrussNetwork(source, options = {}) {
     const wasm = await instantiate(source);
     return spatialApi(wasm, options, [], wasm.network_truss);

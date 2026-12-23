@@ -3485,11 +3485,12 @@ for (const helix of [-0.3, 0, 0.3]) {
         nodes: [anchor, tip], bars: [bar], gravity: [1, 0, 0], ...options,
     });
     const truss = await create({ hhtAlpha: -0.2 });
-    // Each node carries half the bar's 2 kg. Gravity and the persistent tip
-    // force supply 2 N. A 3 N additional load balances the 5 N axial force.
+    // Each node carries half the bar's 2 kg, and gravity gives a bar no weight,
+    // as in ChMesh. The persistent tip force supplies 1 N. A 4 N additional
+    // load balances the 5 N axial force.
     truss.initialize();
-    assert.deepEqual(truss.state().acceleration, new Float64Array([2, 0, 0]));
-    const load = [3, 0, 0];
+    assert.deepEqual(truss.state().acceleration, new Float64Array([1, 0, 0]));
+    const load = [4, 0, 0];
     truss.initialize({ displacement: [0.05, 0, 0], load });
     truss.step(0.01, load);
     assert.equal(truss.stepRamp(0.02, load), 1);
@@ -3513,7 +3514,7 @@ for (const helix of [-0.3, 0, 0.3]) {
     truss.initialize({ displacement: [-1, 1, 0], velocity: [0, 0.25, 0] });
     near(truss.bar(0).force, 2.5);
     near(truss.bar(0).stress, 0);
-    assert.deepEqual(truss.state().acceleration, new Float64Array([2, -2.5, 0]));
+    assert.deepEqual(truss.state().acceleration, new Float64Array([1, -2.5, 0]));
 
     // Free coordinates skip the middle support and follow node order.
     const two = await create({ nodes: [tip, anchor, { position: [0, 1, 0] }],
