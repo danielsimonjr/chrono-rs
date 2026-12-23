@@ -2587,6 +2587,78 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             return { inContact: hit === 1, loaded: loaded === 1, depth, effectiveRadius, omega, internalSlip,
                 internalAngle, slipAngle, camber, longitudinalSlip };
         },
+        // ChWheel::GetSpindle: the body of a wheel.
+        wheelSpindle(handle) {
+            const body = wasm.wheel_spindle(index(handle, 2 ** 31));
+            check(body >= 0);
+            return body;
+        },
+        // ChTire::GetTemplateName of the fitted tire, or null for a bare rim.
+        tireTemplate(handle) {
+            const name = new TextDecoder().decode(readBytes(wasm, wasm.wheel_tire_template(index(handle, 2 ** 31))));
+            return name === "-" ? null : name;
+        },
+        // ChTire::SetStepsize: the interval in seconds over which the bristles advance per system step, or null for
+        // the step of the system (the default; ChTire starts with 1 ms).
+        setTireStep(handle, step) {
+            check(step === null || Number.isFinite(step) && step > 0);
+            check(wasm.wheel_set_tire_step(index(handle, 2 ** 31), step ?? 0));
+        },
+        tireStep(handle) {
+            const step = wasm.wheel_tire_step(index(handle, 2 ** 31));
+            check(step >= 0);
+            return step === 0 ? null : step;
+        },
+        // ChWheel::Synchronize(TerrainForce): a force (N) at a point (m) and a moment (N m) in world axes on the
+        // spindle for the next step, beside the load of a fitted tire.
+        applyTireForce(handle, { point = [0, 0, 0], force = [0, 0, 0], moment = [0, 0, 0] } = {}) {
+            const id = index(handle, 2 ** 31);
+            check([point, force, moment].every(v => v?.length === 3));
+            writeVectors(wasm, wasm.mesh_values, point, force, moment);
+            check(wasm.wheel_apply_tire_force(id));
+        },
+        // ChForceElementTire::ReportTireForceLocal at the present state: the contact frame (null without contact),
+        // force (N) and moment (N m) in contact axes, normal force (N), deflection (m), spin (rad/s), the grip
+        // saturations of a Pac02 tire and the two bristle deflections (m).
+        tireReport(handle) {
+            const size = wasm.wheel_tire_report(index(handle, 2 ** 31));
+            check(size === 21);
+            const v = Array.from(geometryResult(wasm, size));
+            return {
+                frame: v[0] === 1 ? { position: v.slice(1, 4), rotation: v.slice(4, 8) } : null,
+                force: v.slice(8, 11), moment: v.slice(11, 14), normalForce: v[14], deflection: v[15], omega: v[16],
+                gripSaturation: v.slice(17, 19), states: v.slice(19, 21),
+            };
+        },
+        // ChForceElementTire::SetInternalStates.
+        setTireStates(handle, [x, y]) {
+            check(Number.isFinite(x) && Number.isFinite(y) && wasm.wheel_set_tire_states(index(handle, 2 ** 31), x, y));
+        },
+        // The text of ChForceElementTire::WriteCheckpoint with all digits, or with six (compiledQuirks).
+        tireCheckpoint(handle, { compiledQuirks = false } = {}) {
+            const size = wasm.wheel_tire_checkpoint(index(handle, 2 ** 31), compiledQuirks);
+            return new TextDecoder().decode(readBytes(wasm, size));
+        },
+        readTireCheckpoint(handle, text) {
+            const id = index(handle, 2 ** 31);
+            writeText(wasm, text);
+            check(wasm.wheel_read_tire_checkpoint(id));
+        },
+        // ChRigidTire::Synchronize: the slips of a rigid tire as a disc on the wheel terrain, in radians.
+        rigidTireSlip(handle) {
+            check(wasm.wheel_rigid_slip(index(handle, 2 ** 31)) === 3);
+            const [longitudinalSlip, slipAngle, camber] = geometryResult(wasm, 3);
+            return { longitudinalSlip, slipAngle, camber };
+        },
+        // ChRigidTire::GetMeshVertexStates: [{position, velocity}] in world axes, in file order.
+        rigidTireVertices(handle) {
+            const size = wasm.wheel_rigid_vertices(index(handle, 2 ** 31));
+            check(size > 0);
+            const v = Array.from(geometryResult(wasm, size));
+            return Array.from({ length: size / 6 }, (_, i) => ({
+                position: v.slice(6 * i, 6 * i + 3), velocity: v.slice(6 * i + 3, 6 * i + 6),
+            }));
+        },
         // TMeasy vertical law in SI units. The spring coefficients multiply
         // depth and depth². Only the handling curves use maximumLoad.
         tmeasyVertical(handle) {
@@ -21436,7 +21508,7 @@ export async function estimateTireInertia(source, { width, aspectRatio, rimDiame
 }
 
 // Spindle visualization assets of a JSON wheel and a JSON force-element tire
-// (TMeasyTire, FialaTire, Pac89Tire, Pac02Tire, TMsimpleTire): ChWheel and
+// or rigid tire (TMeasyTire, FialaTire, Pac89Tire, Pac02Tire, TMsimpleTire, RigidTire): ChWheel and
 // ChForceElementTire AddVisualizationAssets / RemoveVisualizationAssets,
 // GetVisualizationWidth, GetRadius, GetMeshFilename and GetSide. `wheel` and
 // `tire` are "none", "primitives", "mesh" or "collision"; `tir` is the TIR text
@@ -21456,8 +21528,8 @@ export async function tireVisualization(source, wheelJSON, tireJSON, { side = "l
     check(n > 0);
     const v = geometryResult(wasm, n);
     const size = v[n - 1];
-    const [wheelMesh, left, right] = size > 0
-        ? new TextDecoder().decode(readBytes(wasm, size)).split("\0") : ["", "", ""];
+    const [wheelMesh, left, right, contact] = size > 0
+        ? new TextDecoder().decode(readBytes(wasm, size)).split("\0") : ["", "", "", ""];
     const shapes = [];
     for (let k = 0; k < v[7]; k++) {
         const s = v.subarray(8 + 11 * k, 19 + 11 * k);
@@ -21466,7 +21538,7 @@ export async function tireVisualization(source, wheelJSON, tireJSON, { side = "l
             part: s[0] === 0 ? "wheel" : "tire", kind: mesh ? "mesh" : "cylinder",
             position: Array.from(s.subarray(2, 5)), rotation: Array.from(s.subarray(5, 9)),
             radius: s[9], height: s[10],
-            file: mesh ? (s[0] === 0 ? wheelMesh : side === "left" ? left : right) : null,
+            file: !mesh ? null : s[0] === 0 ? wheelMesh : tire === "collision" ? contact : side === "left" ? left : right,
         });
     }
     return {
@@ -21474,6 +21546,16 @@ export async function tireVisualization(source, wheelJSON, tireJSON, { side = "l
         side: v[5] === 0 ? "left" : "right", tireMeshFile: v[6] < 0 ? null : v[6] === 0 ? left : right,
         wheelMeshFile: wheelMesh === "" ? null : wheelMesh, shapes,
     };
+}
+
+// The Gnuplot script of WritePlots for a FialaTire, TMeasyTire or TMsimpleTire JSON. ChTMeasyTire writes an empty
+// file and ChTMsimpleTire a script with an open quote; compiledQuirks returns those.
+export async function tirePlotScript(source, json, { title = "", name = "", compiledQuirks = false } = {}) {
+    check([json, title, name].every(t => typeof t === "string" && !t.includes("\0")) && json.length > 0);
+    const wasm = await geometryInput(source, [json, title, name].join("\0"));
+    const size = wasm.tire_plot_script(compiledQuirks);
+    check(size > 0);
+    return size === 1 ? "" : new TextDecoder().decode(readBytes(wasm, size - 1));
 }
 
 // Deformable FEA tire (ANCFTire, ReissnerTire, ANCFToroidalTire,

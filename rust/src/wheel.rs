@@ -15,6 +15,8 @@ mod handling;
 mod json;
 mod pac02;
 mod pac89;
+mod plots;
+mod queries;
 mod rig;
 mod rigid;
 mod tmeasy;
@@ -24,6 +26,7 @@ pub use fiala::FialaTire;
 pub use handling::{HandlingKinematics, HandlingModel};
 pub use pac02::{Pac02Coefficients, Pac02Tire, Side};
 pub use pac89::Pac89Tire;
+pub use queries::TireReport;
 pub use rig::{
     delayed, terrain_force_about, test_rig_ramp, test_rig_rot_speed, HubState, RigEvents,
     RigFunction, RigMechanism, RigOutputs, TerrainParamsGranular, TerrainParamsRigid,
@@ -145,6 +148,9 @@ pub(crate) struct Wheel {
     road: Option<Terrain>,
     method: DiscMethod,
     tire: Option<Tire>,
+    /// Integration interval of the bristle states, or None for the step of
+    /// the system.
+    step: Option<f64>,
 }
 
 #[derive(Clone, Debug)]
@@ -218,6 +224,8 @@ impl Wheel {
             return Some((state, None));
         };
         let axle = state.orientation.rotate(Vec3::Y);
+        // A query has a zero step and keeps the bristles.
+        let dt = if dt > 0. { self.step.unwrap_or(dt) } else { dt };
         let next = match (tire, patch) {
             (Tire::Fiala(tire), Some(patch)) => {
                 let (force, moment) = tire.patch_wrench(
@@ -332,6 +340,12 @@ fn lag_loads(
 // transform patch quantities. With camber the quaternion is non-unit.
 // Keep this convention local to the load calculation.
 fn contact_axes(axle: Vec3, patch: DiscContact, method: DiscMethod) -> [Vec3; 3] {
+    let m = crate::rotation::raw_quat_matrix(contact_rotation(axle, patch, method));
+    [0, 1, 2].map(|c| Vec3::new(m[0][c], m[1][c], m[2][c]))
+}
+
+/// The quaternion of the contact frame in that convention.
+fn contact_rotation(axle: Vec3, patch: DiscContact, method: DiscMethod) -> Quat {
     let z = patch.normal;
     let x = match method {
         DiscMethod::Single => axle.cross(z),
@@ -339,9 +353,9 @@ fn contact_axes(axle: Vec3, patch: DiscContact, method: DiscMethod) -> [Vec3; 3]
     };
     let y = z.cross(x);
     let trace = x.x + y.y + z.z;
-    let (w, i, j, k) = if trace >= 0. {
+    if trace >= 0. {
         let s = (trace + 1.).sqrt();
-        (
+        Quat::new(
             0.5 * s,
             (y.z - z.y) * (0.5 / s),
             (z.x - x.z) * (0.5 / s),
@@ -349,7 +363,7 @@ fn contact_axes(axle: Vec3, patch: DiscContact, method: DiscMethod) -> [Vec3; 3]
         )
     } else if x.x >= y.y && x.x >= z.z {
         let s = (x.x - y.y - z.z + 1.).sqrt();
-        (
+        Quat::new(
             (y.z - z.y) * (0.5 / s),
             0.5 * s,
             (x.y + y.x) * (0.5 / s),
@@ -357,7 +371,7 @@ fn contact_axes(axle: Vec3, patch: DiscContact, method: DiscMethod) -> [Vec3; 3]
         )
     } else if y.y >= z.z {
         let s = (y.y - z.z - x.x + 1.).sqrt();
-        (
+        Quat::new(
             (z.x - x.z) * (0.5 / s),
             (x.y + y.x) * (0.5 / s),
             0.5 * s,
@@ -365,30 +379,35 @@ fn contact_axes(axle: Vec3, patch: DiscContact, method: DiscMethod) -> [Vec3; 3]
         )
     } else {
         let s = (z.z - x.x - y.y + 1.).sqrt();
-        (
+        Quat::new(
             (x.y - y.x) * (0.5 / s),
             (x.z + z.x) * (0.5 / s),
             (y.z + z.y) * (0.5 / s),
             0.5 * s,
         )
+    }
+}
+
+/// `ChTire::CalculateKinematics` with the unloaded radius: longitudinal slip,
+/// slip angle and camber angle, and the wheel center velocity along and
+/// across the tire heading. Slips are zero at or below 0.1 mm/s.
+fn reported_slip(
+    s: &WheelState,
+    hit: DiscContact,
+    method: DiscMethod,
+    radius: f64,
+) -> ([f64; 3], [f64; 2]) {
+    let axle = s.orientation.rotate(Vec3::Y);
+    let [x, y, z] = contact_axes(axle, hit, method);
+    let (vx, vy) = (s.velocity.dot(x), s.velocity.dot(y));
+    let speed = vx.abs();
+    let (slip, angle) = if speed > 1e-4 {
+        ((s.omega * radius - vx) / speed, (vy / speed).atan())
+    } else {
+        (0., 0.)
     };
-    [
-        Vec3::new(
-            2. * (w * w + i * i) - 1.,
-            2. * (i * j + w * k),
-            2. * (i * k - w * j),
-        ),
-        Vec3::new(
-            2. * (i * j - w * k),
-            2. * (w * w + j * j) - 1.,
-            2. * (j * k + w * i),
-        ),
-        Vec3::new(
-            2. * (i * k + w * j),
-            2. * (j * k - w * i),
-            2. * (w * w + k * k) - 1.,
-        ),
-    ]
+    let camber = axle.dot(z).atan2(axle.dot(y));
+    ([slip, angle, camber], [vx, vy])
 }
 
 impl FialaTire {
@@ -645,6 +664,7 @@ impl System {
             tire,
             road: None,
             method: DiscMethod::Single,
+            step: None,
         };
         wheel.sample(self.bodies(), &self.wheel_terrain, 0.)?;
         let (mass, inertia) = match &wheel.tire {
@@ -811,17 +831,9 @@ impl System {
         let Some(hit) = patch else {
             return Some(FialaKinematics::default());
         };
-        let axle = s.orientation.rotate(Vec3::Y);
-        let [x, y, z] = contact_axes(axle, hit, wheel.method);
-        let vx = s.velocity.dot(x);
-        let vy = s.velocity.dot(y);
+        let (reported, [vx, vy]) = reported_slip(&s, hit, wheel.method, tire.radius);
+        let [longitudinal_slip, slip_angle, camber] = reported;
         let speed = vx.abs();
-        let (longitudinal_slip, slip_angle) = if speed > 1e-4 {
-            ((s.omega * tire.radius - vx) / speed, (vy / speed).atan())
-        } else {
-            (0., 0.)
-        };
-        let camber = axle.dot(z).atan2(axle.dot(y));
         let (internal_slip, internal_angle) = if speed > crate::joints::VELOCITY_TOLERANCE {
             (
                 (s.omega * (tire.radius - hit.depth) - vx) / speed,

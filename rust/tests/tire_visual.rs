@@ -2,8 +2,8 @@
 //! tires against the compiled classes (src/tests/rust/tire-visual.sh,
 //! tire-visual.csv): ChForceElementTire::GetVisualizationWidth, ChTire::GetRadius,
 //! then per tire, wheel offset, side and visualization type the shapes that
-//! ChWheel::AddVisualizationAssets and TMeasyTire, FialaTire, Pac89Tire, Pac02Tire
-//! and TMsimpleTire::AddVisualizationAssets put on the spindle, the mesh file
+//! ChWheel::AddVisualizationAssets and TMeasyTire, FialaTire, Pac89Tire, Pac02Tire,
+//! TMsimpleTire and RigidTire::AddVisualizationAssets put on the spindle, the mesh file
 //! names (ChTire::GetMeshFilename, ChWheel::GetMeshFilename) and the shape count
 //! after RemoveVisualizationAssets of both parts.
 //!
@@ -19,12 +19,14 @@ use chrono_rs::{
 
 const TOLERANCE: f64 = 1e-15;
 
-const TIRES: [&str; 5] = [
+const TIRES: [&str; 7] = [
     include_str!("../../data/vehicle/hmmwv/tire/HMMWV_TMeasyTire.json"),
     include_str!("../../data/vehicle/hmmwv/tire/HMMWV_FialaTire.json"),
     include_str!("../../data/vehicle/hmmwv/tire/HMMWV_Pac89Tire.json"),
     include_str!("../../data/vehicle/hmmwv/tire/HMMWV_Pac02Tire.json"),
     include_str!("../../data/vehicle/hmmwv/tire/HMMWV_TMsimpleTire.json"),
+    include_str!("../../data/vehicle/hmmwv/tire/HMMWV_RigidTire.json"),
+    include_str!("../../data/vehicle/hmmwv/tire/HMMWV_RigidMeshTire_Coarse.json"),
 ];
 const HMMWV_TIR: &str = include_str!("../../data/vehicle/hmmwv/tire/HMMWV_Pac02Tire.tir");
 const WHEEL: &str = include_str!("../../data/vehicle/hmmwv/wheel/HMMWV_Wheel.json");
@@ -50,10 +52,10 @@ fn close(label: &str, rust: f64, cpp: f64) -> f64 {
 }
 
 fn vis_type(code: f64) -> VisualizationType {
-    if code == 1. {
-        VisualizationType::Primitives
-    } else {
-        VisualizationType::Mesh
+    match code {
+        1. => VisualizationType::Primitives,
+        2. => VisualizationType::Mesh,
+        _ => VisualizationType::Collision,
     }
 }
 
@@ -68,7 +70,7 @@ fn file_index(file: Option<&str>, names: &[&str]) -> f64 {
 fn tire_and_wheel_visualization_assets_match_the_compiled_classes() {
     let wheel = WheelVisual::from_json(WHEEL).unwrap();
     assert_eq!(wheel.mesh.as_deref(), Some("hmmwv/hmmwv_rim.obj"));
-    let tires: Vec<TireVisual> = (0..5).map(tire).collect();
+    let tires: Vec<TireVisual> = (0..7).map(tire).collect();
     let (mut largest, mut records) = (0f64, [0; 2]);
     for row in rows() {
         let tire = &tires[row[1] as usize];
@@ -89,7 +91,7 @@ fn tire_and_wheel_visualization_assets_match_the_compiled_classes() {
         assert_eq!(spindle.side(), side, "ChWheel::GetSide");
         spindle.add_wheel(&wheel, vis).unwrap();
         spindle.add_tire(tire, vis).unwrap();
-        let meshes = tire.meshes.as_ref().unwrap();
+        let meshes = tire.meshes.clone().unwrap_or_default();
         let names = [meshes[0].as_str(), meshes[1].as_str()];
         assert_eq!(
             file_index(spindle.tire_mesh_file(), &names),
@@ -126,12 +128,15 @@ fn tire_and_wheel_visualization_assets_match_the_compiled_classes() {
                 largest = largest.max(close(&format!("shape {k} entry {j} {row:?}"), r, *e));
             }
         }
+        if let (6., 3., (_, SpindleShape::Mesh { file, .. })) = (row[1], row[4], &shapes[1]) {
+            assert_eq!(Some(file), tire.contact_mesh.as_ref());
+        }
         spindle.remove_tire();
         spindle.remove_wheel();
         assert_eq!(spindle.shapes().count() as f64, row[8 + 10 * shapes.len()]);
     }
-    assert_eq!(records, [5, 40]);
-    println!("tire_visual: 45 records, largest error {largest:e}");
+    assert_eq!(records, [7, 84]);
+    println!("tire_visual: 91 records, largest error {largest:e}");
 }
 
 #[test]

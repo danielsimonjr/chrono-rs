@@ -3912,6 +3912,19 @@ Run these examples from the extracted package.
 - `node wheel.mjs chrono_rs.wasm wheel.bin > wheel.csv` records a bouncing and braking wheel. Use a fresh checkpoint filename. From the repository root, run `cargo run --locked --example wheel -- path/to/wheel.bin path/to/wheel.csv` to compare all 241 samples and resume from the WebAssembly checkpoint mid-braking.
 - `node rolling-road.mjs > rolling-road.csv` drives four wheels on two generic rigid suspensions through the HMMWV shaft powertrain and then brakes while crossing a low-friction strip. A longitudinal guide holds the chassis at a fixed height. The example checks the tire impulse against the change in speed and replays a checkpoint on the strip.
 
+### Tire queries and settings
+
+A mounted wheel answers the queries of ChTire and ChForceElementTire by its handle:
+
+- `tire_report` (JavaScript `world.tireReport(handle)`) is ReportTireForceLocal: the contact frame, the force and moment in it, the deflection, the spin and the grip saturations of a Pac02 tire.
+- `set_tire_step` sets the interval over which the bristle states advance in each system step. By default they follow the system step. ChTire starts with 1 ms whatever the system step is, so a C++ model with another step must call SetStepsize.
+- `tire_states`, `set_tire_states`, `tire_checkpoint` and `read_tire_checkpoint` are the internal states and their file. The C++ file keeps six digits; the Rust text keeps all of them.
+- `apply_tire_force` is ChWheel::Synchronize with a supplied force, for a bare rim in a cosimulation.
+- `rigid_tire_slip` and `rigid_tire_vertices` are the slips and the contact mesh vertices of a rigid tire.
+- `plot_script` of the Fiala, TMeasy and TMsimple tires (`tirePlotScript(source, json)`) returns the Gnuplot script of WritePlots.
+
+[tire-queries](tests/tire-queries.csv) compares these with the compiled classes within 3e-13 relative.
+
 ### Wheel and tire visualization assets
 
 `SpindleVisual` records the shapes that `ChWheel` and a JSON force-element tire put on their spindle: `WheelVisual::from_json` reads the rim radius, width and mesh file of a `Wheel`, and `TireVisual::from_json` (or `from_json_with` and a TIR text for a `Pac02Tire`) reads the radius, the visualization width and the left and right mesh files of a `TMeasyTire`, `FialaTire`, `Pac89Tire`, `Pac02Tire` or `TMsimpleTire`. `add_wheel` and `add_tire` take a `VisualizationType`: `Mesh` places the named mesh (turned by π about Z on the right side), and otherwise a cylinder spans the part width about the signed offset; `remove_wheel` and `remove_tire` remove one part's shapes. Mesh files are named, never read. `tire_visual` compares the five HMMWV tires with the compiled classes at two offsets, both sides and both types (45 records, exact).

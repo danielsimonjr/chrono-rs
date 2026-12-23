@@ -219,6 +219,24 @@ impl TMeasyTire {
 impl TMeasyModel {
     // Wheel-state queries use dt=0 and discard the trial bristles. Their
     // wrench is evaluated at the incoming state, exactly as for a step.
+    /// Steady-state force `[Fx, Fy]` in N at the slips (`sx`, `sy`) under the
+    /// load `fz` in N, on a road with the friction of the parameters. The load
+    /// is limited to the maximum load.
+    pub fn steady_force(&self, sx: f64, sy: f64, fz: f64) -> [f64; 2] {
+        self.response(sx, sy, fz.min(self.vertical().maximum_load), 1.)
+            .0
+    }
+
+    fn response(&self, sx: f64, sy: f64, load: f64, scale: f64) -> ([f64; 2], f64) {
+        let tire = &self.design;
+        let (pattern, normalized_by) = match &self.parameters {
+            Some(full) => (&full.pattern, None),
+            None if tire.passenger => (&PASSENGER, Some(tire.nominal_load)),
+            None => (&TRUCK, Some(tire.nominal_load)),
+        };
+        pattern.response(sx, sy, load / tire.nominal_load, normalized_by, scale)
+    }
+
     pub(super) fn contact(
         &self,
         state: &mut WheelState,
@@ -262,13 +280,7 @@ impl TMeasyModel {
         let scale = patch.friction.clamp(f64::from(0.1_f32), 1.) / tire.friction;
         let load = fz.min(vertical.maximum_load);
         let (slow, next) = bristles(old, velocity, load * scale, dt)?;
-        let q = load / tire.nominal_load;
-        let (pattern, normalized_by) = match &self.parameters {
-            Some(full) => (&full.pattern, None),
-            None if tire.passenger => (&PASSENGER, Some(tire.nominal_load)),
-            None => (&TRUCK, Some(tire.nominal_load)),
-        };
-        let (fast, trail) = pattern.response(sx, sy, q, normalized_by, scale);
+        let (fast, trail) = self.response(sx, sy, load, scale);
         // ChFunctionSineStep blends on signed forward speed.
         let u = ((vx - 1.) / 2.).clamp(0., 1.);
         let tau = std::f64::consts::TAU;

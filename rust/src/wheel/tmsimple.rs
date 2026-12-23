@@ -364,7 +364,7 @@ impl TMsimpleTire {
     // ChTMsimpleTire::TMcombinedForces. The C++ divides zero by zero when both
     // slips vanish while the wheel spins; the documented behaviour is the
     // diagonal direction, which gives zero force, as at standstill.
-    fn combined(&self, sx: f64, sy: f64, fz: f64, muscale: f64) -> [f64; 2] {
+    pub(super) fn combined(&self, sx: f64, sy: f64, fz: f64, muscale: f64) -> [f64; 2] {
         let q = fz / self.nominal_load;
         let q2 = q * q;
         let [ax1, ax2] = TMsimpleAxis::coefficients(self.longitudinal.peak);
@@ -414,6 +414,7 @@ impl TMsimpleTire {
             internal_slip: sx,
             internal_angle: (-sy).atan(),
             camber: i.camber,
+            grip_saturation: [0.; 2],
         };
         // A negative or vanishing load gives no force. The C++ keeps the
         // contact at exactly zero load and then divides zero by zero.

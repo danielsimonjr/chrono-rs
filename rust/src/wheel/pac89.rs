@@ -213,6 +213,7 @@ impl Pac89Tire {
             internal_slip: kappa_c,
             internal_angle: alpha_c,
             camber: i.camber,
+            grip_saturation: [0.; 2],
         };
         // A negative or vanishing load gives no force. At exactly zero the C++
         // keeps the contact and evaluates 0/0 in the Magic Formula stiffness.

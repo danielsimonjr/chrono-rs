@@ -116,10 +116,13 @@ pub struct TireVisual {
     pub width: f64,
     /// Left and right mesh files, kept only when both entries are present (`m_has_mesh`).
     pub meshes: Option<[String; 2]>,
+    /// `ChRigidTire::GetMeshFilename` of a contact mesh, shown for `Collision`.
+    pub contact_mesh: Option<String>,
 }
 
 impl TireVisual {
-    /// Parse a JSON `TMeasyTire`, `FialaTire`, `Pac89Tire`, `Pac02Tire` or `TMsimpleTire`
+    /// Parse a JSON `TMeasyTire`, `FialaTire`, `Pac89Tire`, `Pac02Tire`, `TMsimpleTire` or
+    /// `RigidTire`
     /// description through its model parser. Rejects what that parser rejects, another template,
     /// a non-numeric visualization width, a non-text mesh entry and an over-long mesh name.
     pub fn from_json(text: &str) -> Option<Self> {
@@ -141,20 +144,29 @@ impl TireVisual {
             ("Tire", "TMsimpleTire") => {
                 TMsimpleTire::from_json(text).map(|t| (t.radius, t.width))?
             }
+            // The contact mesh of a rigid tire is not read, only named.
+            ("Tire", "RigidTire") => (part.number("Radius")?, part.number("Width")?),
             _ => return None,
         };
+        let rigid = part.part()?.1 == "RigidTire";
         let mut visual = Self {
             radius,
             width,
             meshes: None,
+            contact_mesh: None,
         };
+        if rigid && part.contains("Contact Mesh") {
+            let mesh = part.object("Contact Mesh")?;
+            visual.contact_mesh = Some(mesh_name(mesh, "Mesh Filename")?);
+        }
         if part.contains("Visualization") {
             let vis = part.object("Visualization")?;
             let (left, right) = ("Mesh Filename Left", "Mesh Filename Right");
             if vis.contains(left) && vis.contains(right) {
                 visual.meshes = Some([mesh_name(vis, left)?, mesh_name(vis, right)?]);
             }
-            if vis.contains("Width") {
+            // RigidTire has no visualization width.
+            if !rigid && vis.contains("Width") {
                 visual.width = vis.number("Width")?;
             }
         }
@@ -259,7 +271,8 @@ impl SpindleVisual {
 
     /// `TMeasyTire::AddVisualizationAssets` (and the other JSON tires): the side mesh for `Mesh`
     /// when both mesh files are named, else `ChForceElementTire::AddVisualizationAssets`, a
-    /// cylinder of the tire radius and visualization width; nothing for `None`. Returns `None`,
+    /// cylinder of the tire radius and visualization width; nothing for `None`. A rigid tire with
+    /// a contact mesh shows that mesh for `Collision`, in the spindle axes. Returns `None`,
     /// leaving the shapes unchanged, for a non-finite or non-positive dimension.
     pub fn add_tire(&mut self, tire: &TireVisual, vis: VisualizationType) -> Option<()> {
         if !(tire.radius > 0.
@@ -279,6 +292,12 @@ impl SpindleVisual {
                 };
                 self.tire_mesh = Some(file.clone());
                 shape
+            }
+            (VisualizationType::Collision, _) if tire.contact_mesh.is_some() => {
+                SpindleShape::Mesh {
+                    frame: Frame::new(Vec3::new(0., self.offset, 0.), Quat::IDENTITY),
+                    file: tire.contact_mesh.clone()?,
+                }
             }
             _ => self.cylinder(tire.width, tire.radius)?,
         };
