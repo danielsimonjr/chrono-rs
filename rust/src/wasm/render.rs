@@ -66,7 +66,7 @@ pub extern "C" fn render_new() {
 #[no_mangle]
 pub extern "C" fn render_bytes(length: usize) -> *mut u8 {
     STATE.with_borrow_mut(|state| {
-        if length > 4 * 8192 * 8192 {
+        if length > super::geometry::MAX_INPUT_BYTES {
             return std::ptr::null_mut();
         }
         state.bytes.clear();

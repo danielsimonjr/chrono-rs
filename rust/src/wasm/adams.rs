@@ -1,6 +1,5 @@
 //! Isolated ADAMS/View world import. No partial assembly on failure.
 use super::geometry::{DATA, INPUT};
-use super::WORLD;
 use crate::adams::Model;
 use crate::math::{Frame, Vec3};
 
@@ -47,7 +46,7 @@ fn load() -> Option<usize> {
     out[2] = names.len() as f64;
     DATA.with(|slot| slot.replace(out));
     INPUT.with(|slot| slot.replace(names.into_bytes()));
-    WORLD.with(|slot| slot.replace(world));
+    super::install_world(world);
     Some(size)
 }
 

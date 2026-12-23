@@ -259,6 +259,19 @@ impl RobotActuation {
         self.driven = driven;
     }
 
+    /// True in driving mode (`SetDrivingMode(true)`).
+    pub fn driving_mode(&self) -> bool {
+        self.driven
+    }
+
+    /// True when the active table has ended: its stream reached the end and
+    /// the last interval is empty. `Update` in `Cycle` then returns before it
+    /// interpolates and keeps the actuations, on every call after the end of
+    /// a cycle table that does not repeat.
+    pub fn table_ended(&self) -> bool {
+        self.eof() && self.time_1 == self.time_2
+    }
+
     /// Sets the duration of the `Pose` phase and of the `Hold` phase in
     /// seconds, and moves the data offset to their sum. Returns false and
     /// changes nothing unless `pose` is positive and `hold` is not negative,
