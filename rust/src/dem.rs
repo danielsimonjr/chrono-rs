@@ -455,6 +455,68 @@ impl Dem {
         self.time
     }
 
+    /// `SetSimTime`: the clock (s), finite and not negative. Returns false
+    /// with the clock unchanged otherwise.
+    pub fn set_time(&mut self, time: f64) -> bool {
+        if !time.is_finite() || time < 0. {
+            return false;
+        }
+        self.time = time;
+        true
+    }
+
+    /// `SetGravitationalAcceleration`: gravity (m/s²) for the next steps,
+    /// including the weight that scales cohesion and adhesion. Returns false
+    /// for a vector that is not finite, with gravity unchanged.
+    pub fn set_gravity(&mut self, gravity: Vec3) -> bool {
+        if !gravity.is_finite() {
+            return false;
+        }
+        self.gravity = gravity;
+        true
+    }
+
+    /// Gravity (m/s²).
+    pub fn gravity(&self) -> Vec3 {
+        self.gravity
+    }
+
+    /// `GetParticleRadius`: the radius of every grain (m), as
+    /// `SetParticleRadius` gives it to the constructor.
+    pub fn radius(&self) -> f64 {
+        self.radius
+    }
+
+    /// The mass of every grain (kg): `SetParticleDensity` times the volume.
+    pub fn mass(&self) -> f64 {
+        self.mass
+    }
+
+    /// `SetParticlePosition` for one grain (m). Returns false for an
+    /// unknown grain or a position that is not finite, with the state
+    /// unchanged. Contact history is kept.
+    pub fn set_particle_position(&mut self, id: usize, position: Vec3) -> bool {
+        match self.particles.get_mut(id) {
+            Some(p) if position.is_finite() => {
+                p.position = position;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// `SetParticleVelocity` for one grain (m/s), with the same rules as
+    /// [Dem::set_particle_position].
+    pub fn set_particle_velocity(&mut self, id: usize, velocity: Vec3) -> bool {
+        match self.particles.get_mut(id) {
+            Some(p) if velocity.is_finite() => {
+                p.velocity = velocity;
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn boundary_count(&self) -> usize {
         self.planes.len()
             + self.cylinders.len()

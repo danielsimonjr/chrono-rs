@@ -112,6 +112,52 @@ pub extern "C" fn dem_add(x: f64, y: f64, z: f64, u: f64, v: f64, w: f64) -> boo
     })
 }
 
+/// SetSimTime: returns false for a negative or non-finite time.
+#[no_mangle]
+pub extern "C" fn dem_set_time(time: f64) -> bool {
+    SYSTEM.with_borrow_mut(|s| s.as_mut().is_some_and(|sim| sim.set_time(time)))
+}
+
+/// SetGravitationalAcceleration (m/s²).
+#[no_mangle]
+pub extern "C" fn dem_set_gravity(x: f64, y: f64, z: f64) -> bool {
+    SYSTEM.with_borrow_mut(|s| {
+        s.as_mut()
+            .is_some_and(|sim| sim.set_gravity(Vec3::new(x, y, z)))
+    })
+}
+
+/// Gravity, the grain radius and mass: writes 5 values and returns 5, or 0
+/// without a system.
+#[no_mangle]
+pub extern "C" fn dem_settings() -> usize {
+    let values = SYSTEM.with_borrow(|s| {
+        s.as_ref().map(|sim| {
+            let g = sim.gravity();
+            [g.x, g.y, g.z, sim.radius(), sim.mass()]
+        })
+    });
+    let Some(values) = values else { return 0 };
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend(values);
+        out.len()
+    })
+}
+
+/// SetParticlePosition (what 0) and SetParticleVelocity (what 1) of one grain.
+#[no_mangle]
+pub extern "C" fn dem_set_particle(what: u32, id: usize, x: f64, y: f64, z: f64) -> bool {
+    let v = Vec3::new(x, y, z);
+    SYSTEM.with_borrow_mut(|s| {
+        s.as_mut().is_some_and(|sim| match what {
+            0 => sim.set_particle_position(id, v),
+            1 => sim.set_particle_velocity(id, v),
+            _ => false,
+        })
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn dem_set_fixed(id: usize, flag: u32) -> bool {
     flag <= 1
@@ -1193,6 +1239,13 @@ pub extern "C" fn dem_device_finish() -> i32 {
 #[no_mangle]
 pub extern "C" fn dem_time() -> f64 {
     SYSTEM.with_borrow(|slot| slot.as_ref().map_or(f64::NAN, Dem::time))
+}
+
+/// Positions and velocities of the grains (6 values each), as a step
+/// returns them; 0 without a system or grains.
+#[no_mangle]
+pub extern "C" fn dem_particles() -> usize {
+    SYSTEM.with_borrow(|s| s.as_ref().map_or(0, export_particles))
 }
 
 pub(super) fn export_particles(sim: &Dem) -> usize {

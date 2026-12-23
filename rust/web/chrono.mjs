@@ -11619,6 +11619,38 @@ function demApi(wasm, gpu, data) {
             check(wasm.dem_set_mesh_motion?.(id));
         },
         get time() { return time; },
+        // SetSimTime, SetGravitationalAcceleration and the per-grain setters of
+        // ChSystemDem; the WebAssembly backend only, between steps.
+        setTime(value) {
+            check(!busy && !disposed && !gpu && wasm.dem_set_time(value));
+            time = wasm.dem_time();
+        },
+        get gravity() { return Array.from(geometryResult(wasm, wasm.dem_settings()).subarray(0, 3)); },
+        setGravity(gravity) { check(!busy && !disposed && !gpu && wasm.dem_set_gravity(...vector(gravity))); },
+        // GetParticleRadius and the grain mass of SetParticleDensity.
+        get radius() { return geometryResult(wasm, wasm.dem_settings())[3]; },
+        get mass() { return geometryResult(wasm, wasm.dem_settings())[4]; },
+        // GetNumParticles.
+        get particleCount() { return data.length / 6; },
+        setParticlePosition(id, position) {
+            index(id, data.length / 6);
+            check(!busy && !disposed && !gpu && wasm.dem_set_particle(0, id, ...vector(position)));
+            data = geometryResult(wasm, wasm.dem_particles());
+        },
+        setParticleVelocity(id, velocity) {
+            index(id, data.length / 6);
+            check(!busy && !disposed && !gpu && wasm.dem_set_particle(1, id, ...vector(velocity)));
+            data = geometryResult(wasm, wasm.dem_particles());
+        },
+        // SetParticleFixed and the angular velocity of SetParticles.
+        setFixed(id, fixed) {
+            index(id, data.length / 6);
+            check(!busy && !disposed && !gpu && typeof fixed === "boolean" && wasm.dem_set_fixed(id, fixed ? 1 : 0));
+        },
+        setAngularVelocity(id, spin) {
+            index(id, data.length / 6);
+            check(!busy && !disposed && !gpu && wasm.dem_set_spin(id, ...vector(spin)));
+        },
         isFixed(id) {
             index(id, data.length / 6);
             const flag = wasm.dem_is_fixed?.(id) ?? 0;

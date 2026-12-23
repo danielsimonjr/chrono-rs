@@ -3015,6 +3015,13 @@ boundaries; `demRestitutionBeta` and `dem::restitution_beta` give it, and
 are `materialPropertyCombine` and `pretty_format_bytes` of
 `ChDemUtilities.h`, replayed against the header compiled as it is.
 
+Between steps, `setTime`, `setGravity`, `setParticlePosition`,
+`setParticleVelocity`, `setFixed` and `setAngularVelocity` are `SetSimTime`,
+`SetGravitationalAcceleration`, `SetParticlePosition`, `SetParticleVelocity`,
+`SetParticleFixed` and the angular velocities of `SetParticles`; `radius`,
+`mass`, `gravity` and `particleCount` read the settings back
+(`rust/tests/dem_system.rs`). The WebGPU backend refuses them.
+
 A grain has at most 12 contact partners in one step
 (`MAX_SPHERES_TOUCHED_BY_SPHERE`, `dem::MAX_PARTNERS`): every touching grain
 counts, and with friction the walls, planes, cylinders, boundary spheres and
