@@ -5,14 +5,38 @@
 //! relative to the largest entry of its row (stress, C, D and the difference
 //! tangent together), which carries the modulus scale (up to 2e7 Pa):
 //! - moduli and the closed-form S, C and D: 1e-12;
-//! - the forward-difference tangent of ChMaterial3DHyperelastic: 1e-7. It
-//!   divides stress differences by the step 1e-6 |C_i|, so a last-bit
-//!   difference of the stress (from the eigenvector basis of the Ogden
-//!   law, or from the cofactor sums) grows by about 2e6.
+//! - the forward-difference tangent of ChMaterial3DHyperelastic (the C of
+//!   the Ogden law and the difference tangent of every hyperelastic law):
+//!   column j gets 1e-12 plus [DIFFERENCE_ULPS] ε / h_j, with the step
+//!   h_j = 1e-6 |C_j| (1e-6 below 1e-8) of the class on the engineering
+//!   entry j of C = FᵀF. The column is 2 (S⁺ − S⁰) / h_j. The stress terms
+//!   have the size of the row scale even where they cancel (the identity),
+//!   and each evaluation of S may differ from the compiled one by 16 ulps
+//!   of that scale (another eigenvector basis, other cofactor sums), so the
+//!   numerator differs by at most 32 ε and the column by 64 ε / h_j. The
+//!   measured value of |error| h_j / scale is at most 2 ε and is printed.
 use chrono_rs::field::stress::{Elastic, Error, Modulus, Ogden, StressMaterial, Viscous};
 
 const CLOSED: f64 = 1e-12;
-const DIFFERENCE: f64 = 1e-7;
+const DIFFERENCE_ULPS: f64 = 64.;
+
+// Bound of column j of a forward-difference tangent at C = FᵀF, relative
+// to the row scale.
+fn difference_bounds(f: &[[f64; 3]; 3]) -> [f64; 6] {
+    let c = |i: usize, j: usize| (0..3).map(|k| f[k][i] * f[k][j]).sum::<f64>();
+    let base = [
+        c(0, 0),
+        c(1, 1),
+        c(2, 2),
+        2. * c(1, 2),
+        2. * c(0, 2),
+        2. * c(0, 1),
+    ];
+    base.map(|v| {
+        let h = if v.abs() > 1e-8 { 1e-6 * v.abs() } else { 1e-6 };
+        CLOSED + DIFFERENCE_ULPS * f64::EPSILON / h
+    })
+}
 
 fn rows() -> Vec<Vec<f64>> {
     include_str!("field-materials.csv")
@@ -161,15 +185,12 @@ fn stress_and_tangents_match_the_compiled_classes() {
             Err(e) => panic!("{e:?}"),
         };
         // The Ogden law, alone (3) or in parallel (8), uses the difference tangent for C.
-        let c_tolerance = if [3., 8.].contains(&row[1]) {
-            DIFFERENCE
-        } else {
-            CLOSED
-        };
+        let ogden = [3., 8.].contains(&row[1]);
+        let bounds = difference_bounds(&f);
         let values: Vec<f64> = s.iter().copied().chain(flat(&c)).chain(flat(&d)).collect();
         for (i, (a, b)) in values.iter().zip(&expected[..78]).enumerate() {
-            let tolerance = if (6..42).contains(&i) {
-                c_tolerance
+            let tolerance = if ogden && (6..42).contains(&i) {
+                bounds[(i - 6) % 6]
             } else {
                 CLOSED
             };
@@ -183,18 +204,19 @@ fn stress_and_tangents_match_the_compiled_classes() {
             if tolerance == CLOSED {
                 worst = worst.max(error);
             } else {
-                worst_difference = worst_difference.max(error);
+                worst_difference = worst_difference.max(error / tolerance);
             }
             compared += 1;
         }
-        for (a, b) in difference.iter().zip(&expected[78..]) {
-            worst_difference = worst_difference.max(close(
+        for (i, (a, b)) in difference.iter().zip(&expected[78..]).enumerate() {
+            let error = close(
                 *a,
                 *b,
                 scale,
-                DIFFERENCE,
+                bounds[i % 6],
                 &format!("difference tangent {}", row[1]),
-            ));
+            );
+            worst_difference = worst_difference.max(error / bounds[i % 6]);
             compared += 1;
         }
         if !m.needs_velocity_gradient() {
@@ -203,5 +225,5 @@ fn stress_and_tangents_match_the_compiled_classes() {
             assert_eq!(m.stress(&f, None), Err(Error::MissingVelocityGradient));
         }
     }
-    println!("field-materials: {compared} values, largest scaled error {worst:e}, difference tangent {worst_difference:e}");
+    println!("field-materials: {compared} values, largest scaled error {worst:e}, difference tangent at {worst_difference:.3} of its bound");
 }

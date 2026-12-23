@@ -2,10 +2,16 @@
 // src/chrono/fea/multiphysics, through WebAssembly.
 // Tolerances, relative to the largest entry of each row (see
 // field_materials.rs): 1e-12 for moduli and the closed-form S, C and D;
-// 1e-7 for the forward-difference tangents of ChMaterial3DHyperelastic,
-// which divide stress differences by a step of 1e-6 |C_i|.
+// for column j of the forward-difference tangents of
+// ChMaterial3DHyperelastic, 1e-12 plus 64 ε / h_j with the step
+// h_j = 1e-6 |C_j| of the class (derivation in field_materials.rs).
 const CLOSED = 1e-12;
-const DIFFERENCE = 1e-7;
+const DIFFERENCE_ULPS = 64;
+const differenceBounds = F => {
+    const c = (i, j) => F[0][i] * F[0][j] + F[1][i] * F[1][j] + F[2][i] * F[2][j];
+    return [c(0, 0), c(1, 1), c(2, 2), 2 * c(1, 2), 2 * c(0, 2), 2 * c(0, 1)]
+        .map(v => CLOSED + DIFFERENCE_ULPS * Number.EPSILON / (Math.abs(v) > 1e-8 ? 1e-6 * Math.abs(v) : 1e-6));
+};
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createFieldStressMaterial } from "../web/chrono.mjs";
@@ -68,10 +74,12 @@ for (const row of evaluations) {
     const difference = r.differenceTangent ? r.differenceTangent.flat() : new Array(36).fill(0);
     const actual = [...r.stress, ...r.C.flat(), ...r.D.flat(), ...difference];
     const ogden = kind === 3 || kind === 8;
+    const bounds = differenceBounds(F);
     actual.forEach((a, i) => {
         const loose = i >= 78 || (ogden && i >= 6 && i < 42);
-        const error = close(a, expected[i], scale, loose ? DIFFERENCE : CLOSED, `material ${kind} entry ${i}`);
-        if (loose) worstDifference = Math.max(worstDifference, error); else worst = Math.max(worst, error);
+        const tolerance = loose ? bounds[(i - 6) % 6] : CLOSED;
+        const error = close(a, expected[i], scale, tolerance, `material ${kind} entry ${i}`);
+        if (loose) worstDifference = Math.max(worstDifference, error / tolerance); else worst = Math.max(worst, error);
         compared += 1;
     });
     if (!r.needsVelocityGradient) assert.deepEqual(evaluate(m, F).stress, r.stress);
@@ -118,4 +126,4 @@ assert.equal(evaluate({ ...stv, density: 7800 }, eye, null, { compiledQuirks: tr
     assert.ok(raw.memory.buffer.byteLength - before < 1 << 20, `${raw.memory.buffer.byteLength - before} bytes`);
     assert.ok(raw.memory.buffer.byteLength < 96 << 20);
 }
-console.log(`field-materials: ${compared} values compared through WebAssembly, largest scaled error ${worst.toExponential(2)}, difference tangents ${worstDifference.toExponential(2)}`);
+console.log(`field-materials: ${compared} values compared through WebAssembly, largest scaled error ${worst.toExponential(2)}, difference tangents at ${worstDifference.toFixed(3)} of their bound`);
