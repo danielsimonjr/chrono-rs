@@ -12,6 +12,8 @@ const MAX_NODES: usize = 100_000;
 #[derive(Debug, Clone, Copy)]
 pub enum Shape<'a> {
     /// Full lengths. Randomness is a fraction of spacing from zero to one inclusive.
+    /// The jitter draws come from ChRandom restarted with
+    /// `ChRandom::SetSeed(seed)`, three per node in z, y, x order.
     Box {
         lengths: Vec3,
         randomness: f64,
@@ -139,6 +141,114 @@ impl Fill {
             horizon,
             collision_radius,
         })
+    }
+}
+
+/// Layers of a cloud from [Fill::layered_box]: for each node the index of
+/// its layer and, for a node whose cell is shared with the next layer, that
+/// layer too.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayeredCloud {
+    pub cloud: Cloud,
+    pub layers: Vec<(usize, Option<usize>)>,
+}
+
+/// Most layers of [Fill::layered_box].
+pub const MAX_LAYERS: usize = 64;
+
+impl Fill {
+    /// The layered ChPeridynamics::FillBox: the nodes of
+    /// [Shape::Box] (same order, jitter and boundary flags), split along local
+    /// x into layers of the given thicknesses (m), measured from the negative
+    /// x face. A node whose cell [x0, x0 + spacing) overlaps the end of its
+    /// layer belongs to the next layer too and keeps half the node volume
+    /// (the C++ halves the volume and the volume size and keeps the full mass;
+    /// [super::System] derives mass from volume). A node past the last layer
+    /// belongs to the last layer.
+    ///
+    /// With `compiled_quirks` the layers follow the compiled C++: the end of
+    /// layer i is the sum of thicknesses i - 1 and i (ChPeridynamics.cpp:294
+    /// adds only the previous thickness), a cell that only touches the end of
+    /// its layer is shared (ChPeridynamics.cpp:308 compares with >=), and a
+    /// node past every layer end keeps the first layer of the previous cell
+    /// (the first layer for the first cell). A cell of the last layer that
+    /// reaches its end makes the C++ read past its layer list
+    /// (ChPeridynamics.cpp:311); that input is rejected.
+    pub fn layered_box(
+        self,
+        lengths: Vec3,
+        randomness: f64,
+        seed: u32,
+        thicknesses: &[f64],
+        compiled_quirks: bool,
+    ) -> Result<LayeredCloud, Error> {
+        if thicknesses.is_empty()
+            || thicknesses.len() > MAX_LAYERS
+            || !thicknesses.iter().all(|t| t.is_finite() && *t > 0.)
+        {
+            return Err(Error::InvalidInput);
+        }
+        let mut cloud = self.generate(Shape::Box {
+            lengths,
+            randomness,
+            seed,
+        })?;
+        let ends: Vec<f64> = if compiled_quirks {
+            (0..thicknesses.len())
+                .map(|i| if i > 0 { thicknesses[i - 1] } else { 0. } + thicknesses[i])
+                .collect()
+        } else {
+            thicknesses
+                .iter()
+                .scan(0., |sum, t| {
+                    *sum += t;
+                    Some(*sum)
+                })
+                .collect()
+        };
+        let s = self.spacing;
+        let [nx, ny, nz] = [lengths.x, lengths.y, lengths.z].map(|d| (d / s) as usize);
+        let last = ends.len() - 1;
+        let mut layers = Vec::with_capacity(cloud.nodes.len());
+        let mut first = 0;
+        for ix in 0..nx {
+            let (xmin, xmax) = (ix as f64 * s, (ix + 1) as f64 * s);
+            let mut shared = None;
+            let mut start = 0.;
+            let mut found = false;
+            for (i, &end) in ends.iter().enumerate() {
+                if xmin >= start && xmin < end {
+                    first = i;
+                    found = true;
+                    let overlaps = if compiled_quirks {
+                        xmax >= end
+                    } else {
+                        xmax > end
+                    };
+                    if overlaps {
+                        if i < last {
+                            shared = Some(i + 1);
+                        } else if compiled_quirks {
+                            return Err(Error::InvalidInput);
+                        }
+                    }
+                    break;
+                }
+                start = end;
+            }
+            if !found && !compiled_quirks {
+                first = last;
+            }
+            for _ in 0..ny * nz {
+                layers.push((first, shared));
+            }
+        }
+        for (node, (_, shared)) in cloud.nodes.iter_mut().zip(&layers) {
+            if shared.is_some() {
+                node.volume *= 0.5;
+            }
+        }
+        Ok(LayeredCloud { cloud, layers })
     }
 }
 

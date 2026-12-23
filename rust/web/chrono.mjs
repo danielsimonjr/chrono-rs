@@ -6587,6 +6587,34 @@ export async function fillPeridynamics(source, { type, lengths, radius, height, 
     return { nodes, horizon: data[0], contact: { radius: data[1] } };
 }
 
+// Layered ChPeridynamics::FillBox: thicknesses (m) of the layers along local
+// x from the negative face. Each node reports its layer and the next layer
+// that shares its cell (null for none). compiledQuirks gives the compiled
+// layer ends and the shared cells that only touch an end.
+export async function fillPeridynamicsLayers(source, { lengths, thicknesses, spacing, position = [0, 0, 0],
+    rotation = [1, 0, 0, 0], horizonFactor = 1.6, collisionFactor = 0.3, randomness = 0, seed = 0,
+    compiledQuirks = false } = {}) {
+    check([spacing, horizonFactor, collisionFactor].every(x => Number.isFinite(x) && x > 0));
+    check(Number.isFinite(randomness) && randomness >= 0 && randomness <= 1);
+    check(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff && typeof compiledQuirks === "boolean");
+    check(Array.isArray(thicknesses) && thicknesses.length > 0 && thicknesses.length <= 64);
+    check(thicknesses.every(t => Number.isFinite(t) && t > 0));
+    const shape = vector(lengths);
+    check(shape.every(x => x > 0));
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, [...vector(position), ...periRotation(rotation)], [...shape, ...thicknesses]);
+    const size = wasm.peri_fill_layers(spacing, horizonFactor, collisionFactor, randomness, seed, compiledQuirks ? 1 : 0);
+    const count = (size - 2) / 7;
+    check(Number.isInteger(count) && count > 0 && count <= 100000);
+    const data = geometryResult(wasm, size);
+    const nodes = Array.from({ length: count }, (_, i) => {
+        const k = 2 + 7 * i;
+        return { position: Array.from(data.subarray(k, k + 3)), volume: data[k + 3], boundary: data[k + 4] !== 0,
+            layer: data[k + 5], shared: data[k + 6] < 0 ? null : data[k + 6] };
+    });
+    return { nodes, horizon: data[0], contact: { radius: data[1] } };
+}
+
 function packObstacles(obstacles) {
     check(Array.isArray(obstacles) && obstacles.length <= 256);
     const data = new Float64Array(12 * obstacles.length);
@@ -6616,7 +6644,7 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
     check(Array.isArray(nodes) && nodes.length > 0 && nodes.length <= 100000);
     check(normalization === "intact" || normalization === "reference");
     check([density, horizon].every(x => Number.isFinite(x) && x > 0));
-    let properties, constructor;
+    let properties, constructor, quirks;
     const useImplicit = implicit !== undefined;
     const linear = linearElastic !== undefined;
     const fluid = liquid !== undefined;
@@ -6628,15 +6656,20 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
     }
     if (fluid) {
         check(springs === undefined && liquid && typeof liquid === "object" && !Array.isArray(liquid));
-        const { viscosity = 0.01, pressureStiffness = 100 } = liquid;
+        const { viscosity = 0.01, pressureStiffness = 100, compiledQuirks = false } = liquid;
         check([viscosity, pressureStiffness].every(x => Number.isFinite(x) && x >= 0));
+        check(typeof compiledQuirks === "boolean");
+        quirks = compiledQuirks ? 1 : 0;
         constructor = "peri_new_liquid";
         properties = [density, horizon, viscosity, pressureStiffness];
     } else if (springs !== undefined) {
         check(springs && typeof springs === "object" && !Array.isArray(springs));
-        const { stiffness = 100, damping: viscous = 10, maxStretch: limit } = springs;
+        const { stiffness = 100, damping: viscous = 10, maxStretch: limit, compiledQuirks = false } = springs;
         check(Number.isFinite(stiffness) && stiffness > 0 && Number.isFinite(viscous) && viscous >= 0);
         check(limit === undefined || (Number.isFinite(limit) && limit >= 0));
+        // The compiled ChMatterPeriSpringsBreakable needs a stretch limit.
+        check(typeof compiledQuirks === "boolean" && (!compiledQuirks || limit !== undefined));
+        quirks = compiledQuirks ? 1 : 0;
         constructor = "peri_new_springs";
         properties = [density, horizon, stiffness, viscous, limit ?? -1];
     } else if (linear) {
@@ -6655,6 +6688,7 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
         properties = [young, density, horizon, damping, maxStretch];
     }
     properties.push(...vector(gravity));
+    if (fluid || springs !== undefined) properties.push(quirks);
     if (useImplicit) {
         check(implicit && typeof implicit === "object" && !Array.isArray(implicit));
         const { breakStretch = maxStretch, tolerance = 1e-10, maxIterations = 200 } = implicit;
@@ -18021,6 +18055,40 @@ export async function createVisualModel(source) {
             return { bounds: d[0] ? box(1) : null, visibleBounds: d[7] ? box(8) : null, instances };
         },
     };
+}
+
+// ChPreciceAdapter with an in-memory scripted partner and the recording probe
+// of precice-adapter.sh. Returns the event rows and, for a rejected run, the
+// error code (Rust precice::Error order). At most 2000 coupling passes.
+export async function tracePreciceAdapter(source, { xml, yaml = "", participant = "Solid", window = 0.1,
+    end = 0.3, iterations = 1, step = 0.04, bodies = 0, readTime = "start", interfaces = true,
+    gravity = true, frame, compiledQuirks = false, initialData = false } = {}) {
+    const text = v => typeof v === "string" && !v.includes("\0");
+    check(text(xml) && xml.length > 0 && text(yaml) && text(participant) && participant.length > 0);
+    check([window, end, step].every(x => Number.isFinite(x) && x > 0));
+    check(Number.isInteger(iterations) && iterations >= 1 && iterations <= 1000);
+    check(Number.isInteger(bodies) && bodies >= 0 && bodies <= 4);
+    check(readTime === "start" || readTime === "end");
+    check([interfaces, gravity, compiledQuirks, initialData].every(b => typeof b === "boolean"));
+    let dir = [0, 0, 0], y0 = 0, slope = 0;
+    if (frame !== undefined) {
+        check(frame && typeof frame === "object");
+        dir = vector(frame.direction);
+        ({ y0 = 0, slope = 0 } = frame);
+        check(Number.isFinite(y0) && Number.isFinite(slope));
+    }
+    const flags = (readTime === "end" ? 1 : 0) | (interfaces ? 2 : 0) | (gravity ? 4 : 0) |
+        (frame !== undefined ? 8 : 0) | (compiledQuirks ? 16 : 0) | (initialData ? 32 : 0);
+    const wasm = await instantiate(source);
+    writeText(wasm, [xml, yaml, participant].join("\0"));
+    const size = wasm.precice_trace(window, end, iterations, step, bodies, flags, ...dir, y0, slope);
+    check(size > 0);
+    const data = geometryResult(wasm, size);
+    const rows = [];
+    for (let k = 0; k < data.length; k += 1 + data[k]) rows.push(Array.from(data.subarray(k + 1, k + 1 + data[k])));
+    const last = rows.at(-1);
+    const error = last?.[0] === 99 && last.length === 2 ? rows.pop()[1] : null;
+    return { rows, error };
 }
 
 // In-process Fluid_BUOY + Solid exchange. No socket or preCICE runtime.

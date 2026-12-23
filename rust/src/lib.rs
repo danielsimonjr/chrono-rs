@@ -118,6 +118,7 @@ pub mod plasticity;
 pub mod pose_trajectory;
 pub mod position_law;
 pub mod powertrain;
+pub mod precice;
 pub mod profiler;
 pub mod quadratic;
 pub mod quadrature;

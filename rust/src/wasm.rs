@@ -391,6 +391,7 @@ mod plasticity;
 mod points;
 mod polar;
 mod powertrain;
+mod precice;
 mod projected;
 mod semi;
 mod shell;
