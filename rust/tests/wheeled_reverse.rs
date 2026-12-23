@@ -241,3 +241,29 @@ fn reverse_never_shifts_at_full_throttle() {
         "motorshaft {fastest} rad/s"
     );
 }
+
+/// `SetDriveMode` changes the ratio through `ChTransmission::SetGear`,
+/// which leaves the shift mode, the latency clock of the automatic shifts
+/// and the last output torque of ChAutomaticTransmissionShafts as they are.
+#[test]
+fn drive_mode_keeps_the_shift_clock_and_the_output_torque() {
+    let (mut world, mut train, mut links, mut car) = scene();
+    let p = car.power.unwrap();
+    let mut d = DriverCommands::default();
+    assert!(d.set_throttle(0.6));
+    for _ in 0..400 {
+        car.synchronize(&mut world, &mut train, &d).unwrap();
+        car.advance(&mut world, &mut train, &mut links, 1e-3)
+            .unwrap();
+    }
+    let kept = |t: &Train| {
+        let g = &t.transmissions[p.transmission];
+        (g.automatic, g.elapsed, g.output_torque)
+    };
+    let before = kept(&train);
+    assert!(before.1 > 0. && before.2 != 0.);
+    for mode in [DriveMode::Reverse, DriveMode::Neutral, DriveMode::Forward] {
+        car.set_drive_mode(&mut train, mode).unwrap();
+        assert_eq!(kept(&train), before, "{mode:?}");
+    }
+}
