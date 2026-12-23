@@ -1168,8 +1168,9 @@ missing member keeps its value, except standard containers, which are cleared;
 tolerate. A refused read leaves the model and the reader unchanged. A `std::map`
 sorts its pairs by key and keeps the last value of a repeated key; a
 `std::unordered_map` keeps one pair per key and a `std::unordered_set` the first
-of equal items; other items keep the order of the document (the C++ standard does
-not specify the order of hashing). A repeated JSON key is kept and the first is
+of equal items; other items keep the order of the document. The C++ standard does
+not specify the order of hashing; libstdc++ iterates int keys inserted as 1, 2, 3, 7, 4
+in the order 4, 7, 3, 2, 1, which the port does not reproduce. A repeated JSON key is kept and the first is
 read, as RapidJSON does. Documents are at most 1 MiB. In JavaScript use `readArchiveJson`
 (`rust/tests/archive_in.rs`, `.mjs`).
 
