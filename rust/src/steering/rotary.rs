@@ -142,7 +142,8 @@ mod tests {
         spec.products = Vec3::new(0.00005, 0., -0.0001);
         let arm = spec.install(&mut world, chassis, local).unwrap();
         // The motor holds the setpoint of the step plus its backward difference times the step, and removes at most
-        // 0.6 of the residual per second (ChLinkMotorRotationAngle with a ChFunctionSetpoint).
+        // 0.6 of the residual per second (ChLinkMotorRotationAngle with a ChFunctionSetpoint). The residual is that of the
+        // last Update, with the previous setpoint; the first step updates afresh.
         let (mut angle, mut previous) = (0., 0.);
         for i in 1..=120 {
             let input = 0.5 * (1. - (std::f64::consts::PI * i as f64 / 120.).cos());
@@ -154,7 +155,8 @@ mod tests {
             } else {
                 0.
             };
-            let half = 0.5 * (angle + input * spec.max_angle);
+            let residual_input = if i > 1 { previous } else { input };
+            let half = 0.5 * (angle + residual_input * spec.max_angle);
             angle += 0.001 * (rate - 2. * (half.sin() / 0.001).clamp(-0.6, 0.6)) / half.cos();
             previous = input;
             assert!((state.displacement - angle).abs() < 1e-8);

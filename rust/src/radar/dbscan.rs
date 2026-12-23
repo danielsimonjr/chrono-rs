@@ -14,6 +14,17 @@
 //! visits. Past [VISIT_LIMIT] the clusters come from a grid instead, which
 //! finds the same core points, clusters and cluster numbers, but lists the
 //! members of a cluster in input order.
+//!
+//! Kdtree.cpp tests a distance with `dist_sq <= range * range` but prunes the
+//! far side of a splitting plane with `fabs(dx) < range` (Kdtree.cpp:146
+//! against :156), so a neighbour at exactly the range behind a plane is lost
+//! while the same pair seen from the other point is found. The neighbour
+//! relation of the compiled tree is not symmetric, and a point outside
+//! every range changes the clusters: P = (0, 0, 0) and Q = (-1, 0, 0) at
+//! epsilon 1 form one cluster, but with A = (0, 5, 5) added Q drops out.
+//! Kdtree.h documents no range rule; the inclusive distance test of
+//! Kdtree.cpp:146 is the default, and the far side is searched while
+//! `|dx| <= range`. `compiled_quirks` gives the result of the compiled tree.
 use std::collections::HashMap;
 
 /// Node visits that one call may spend in the tree before the grid takes over.
@@ -37,12 +48,21 @@ struct Tree<'a> {
     left: Vec<u32>,
     right: Vec<u32>,
     visits: u64,
+    limit: u64,
+}
+
+/// One range query of [Tree::range].
+#[derive(Clone, Copy)]
+struct Query {
+    pos: [f32; 3],
+    range: f32,
+    compiled: bool,
 }
 
 impl<'a> Tree<'a> {
     /// `kd_create` and one `kd_insert` per point in order. A coordinate
     /// below the one of a node goes left, an equal or larger one right.
-    fn new(points: &'a [[f32; 3]]) -> Result<Self, Stop> {
+    fn new(points: &'a [[f32; 3]], limit: u64) -> Result<Self, Stop> {
         let n = points.len();
         let mut tree = Tree {
             points,
@@ -50,6 +70,7 @@ impl<'a> Tree<'a> {
             left: Vec::new(),
             right: Vec::new(),
             visits: 0,
+            limit,
         };
         for v in [&mut tree.left, &mut tree.right] {
             v.try_reserve_exact(n).map_err(|_| Stop::Memory)?;
@@ -75,7 +96,7 @@ impl<'a> Tree<'a> {
                 node = *child as usize;
                 // Insertion walks the same chains as the queries.
                 tree.visits += 1;
-                if tree.visits > VISIT_LIMIT {
+                if tree.visits > tree.limit {
                     return Err(Stop::Visits);
                 }
             }
@@ -85,14 +106,20 @@ impl<'a> Tree<'a> {
 
     /// `kd_nearest_range` without ordering: the points within `range` of `pos`
     /// (squared distance at most `range * range` in f32) in the order of the
-    /// result list, which is the reverse of the visit order.
+    /// result list, which is the reverse of the visit order. The far side of
+    /// a plane is searched while `|dx| <= range`, or `|dx| < range` with
+    /// `compiled` as Kdtree.cpp:156.
     fn range(
         &mut self,
-        pos: [f32; 3],
-        range: f32,
+        query: Query,
         stack: &mut Vec<u32>,
         hits: &mut Vec<u32>,
     ) -> Result<(), Stop> {
+        let Query {
+            pos,
+            range,
+            compiled,
+        } = query;
         hits.clear();
         stack.clear();
         if self.points.is_empty() {
@@ -101,7 +128,7 @@ impl<'a> Tree<'a> {
         stack.push(0);
         while let Some(node) = stack.pop() {
             self.visits += 1;
-            if self.visits > VISIT_LIMIT {
+            if self.visits > self.limit {
                 return Err(Stop::Visits);
             }
             let n = node as usize;
@@ -121,7 +148,12 @@ impl<'a> Tree<'a> {
                 (self.right[n], self.left[n])
             };
             // The far side waits until the whole near side is done.
-            if dx.abs() < range && far != NONE {
+            let reach = if compiled {
+                dx.abs() < range
+            } else {
+                dx.abs() <= range
+            };
+            if reach && far != NONE {
                 stack.push(far);
             }
             if near != NONE {
@@ -143,7 +175,34 @@ impl<'a> Tree<'a> {
 /// returns FAILED. Past [VISIT_LIMIT] the members of each cluster are in
 /// input order (see the module). Returns `None` for a non-finite coordinate
 /// or epsilon, when memory runs out, or when the grid passes [CHECK_LIMIT].
+///
+/// The range is inclusive on both sides of a splitting plane; [run_with]
+/// with `compiled_quirks` gives the C++ tree, which drops a neighbour at
+/// exactly epsilon behind a plane.
 pub fn run(points: &[[f32; 3]], epsilon: f32, minimum: u32) -> Option<Vec<Vec<u32>>> {
+    run_with(points, epsilon, minimum, false)
+}
+
+/// [run], or the compiled range test of Kdtree.cpp:156 with
+/// `compiled_quirks` (see the module). Past [VISIT_LIMIT] both use the
+/// inclusive grid.
+pub fn run_with(
+    points: &[[f32; 3]],
+    epsilon: f32,
+    minimum: u32,
+    compiled_quirks: bool,
+) -> Option<Vec<Vec<u32>>> {
+    run_limited(points, epsilon, minimum, compiled_quirks, VISIT_LIMIT)
+}
+
+/// [run_with] with another visit limit.
+fn run_limited(
+    points: &[[f32; 3]],
+    epsilon: f32,
+    minimum: u32,
+    compiled: bool,
+    limit: u64,
+) -> Option<Vec<Vec<u32>>> {
     let n = points.len();
     if !epsilon.is_finite() || points.iter().flatten().any(|c| !c.is_finite()) || n >= NONE as usize
     {
@@ -152,7 +211,7 @@ pub fn run(points: &[[f32; 3]], epsilon: f32, minimum: u32) -> Option<Vec<Vec<u3
     if n == 0 || minimum < 1 {
         return Some(Vec::new());
     }
-    match tree_run(points, epsilon, minimum) {
+    match tree_run(points, epsilon, minimum, compiled, limit) {
         Ok(clusters) => Some(clusters),
         Err(Stop::Visits) => grid(points, epsilon, minimum),
         Err(Stop::Memory) => None,
@@ -160,10 +219,21 @@ pub fn run(points: &[[f32; 3]], epsilon: f32, minimum: u32) -> Option<Vec<Vec<u3
 }
 
 /// [run] over the tree of Kdtree.cpp, for a non-empty input.
-fn tree_run(points: &[[f32; 3]], epsilon: f32, minimum: u32) -> Result<Vec<Vec<u32>>, Stop> {
+fn tree_run(
+    points: &[[f32; 3]],
+    epsilon: f32,
+    minimum: u32,
+    compiled: bool,
+    limit: u64,
+) -> Result<Vec<Vec<u32>>, Stop> {
     let n = points.len();
     let memory = |_| Stop::Memory;
-    let mut tree = Tree::new(points)?;
+    let mut tree = Tree::new(points, limit)?;
+    let query = |pos| Query {
+        pos,
+        range: epsilon,
+        compiled,
+    };
     let mut visited = Vec::new();
     visited.try_reserve_exact(n).map_err(memory)?;
     visited.resize(n, false);
@@ -187,7 +257,7 @@ fn tree_run(points: &[[f32; 3]], epsilon: f32, minimum: u32) -> Result<Vec<Vec<u
             continue;
         }
         visited[pid as usize] = true;
-        tree.range(points[pid as usize], epsilon, &mut stack, &mut hits)?;
+        tree.range(query(points[pid as usize]), &mut stack, &mut hits)?;
         if !enough(&hits, pid) {
             continue;
         }
@@ -204,7 +274,7 @@ fn tree_run(points: &[[f32; 3]], epsilon: f32, minimum: u32) -> Result<Vec<Vec<u
                 continue;
             }
             visited[p as usize] = true;
-            tree.range(points[p as usize], epsilon, &mut stack, &mut more)?;
+            tree.range(query(points[p as usize]), &mut stack, &mut more)?;
             if enough(&more, p) {
                 members.try_reserve(1).map_err(memory)?;
                 members.push(p);
@@ -239,8 +309,8 @@ fn within(a: [f32; 3], b: [f32; 3], range: f32) -> bool {
 /// the 125 cubes around it until it has `minimum`. Two cubes join when a
 /// pair of their core points passes the test of `find_nearest`. A cluster
 /// takes the number of its first core point, as the seed order of the C++
-/// gives it. The tree of the C++ skips a point at exactly epsilon behind a
-/// splitting plane (`fabs(dx) < range` in Kdtree.cpp:156); the grid keeps it.
+/// gives it. The range is inclusive, as the default tree; the compiled tree
+/// skips a point at exactly epsilon behind a splitting plane.
 fn grid(points: &[[f32; 3]], epsilon: f32, minimum: u32) -> Option<Vec<Vec<u32>>> {
     let n = points.len();
     let edge = f64::from(epsilon) / 2.;
@@ -385,38 +455,128 @@ mod tests {
         line.push([0.5, 0., 0.]);
         assert_eq!(
             run(&line, 0.5, 1).unwrap(),
+            [vec![0, 9, 1, 2, 3, 4], vec![5, 6, 7, 8]]
+        );
+        // The ends 0, 4, 5 and 8 have one neighbor only.
+        assert_eq!(
+            run(&line, 0.5, 2).unwrap(),
+            [vec![0, 9, 1, 2, 3], vec![6, 7]]
+        );
+        // The compiled tree: point 7 does not see point 8 at exactly 0.5
+        // behind the plane x = 1.5 of point 3, so the second line splits.
+        assert_eq!(
+            run_with(&line, 0.5, 1, true).unwrap(),
             [vec![0, 9, 1, 2, 3, 4], vec![5, 6, 7], vec![8]]
         );
-        // The ends 0 and 4 have one neighbor only.
-        assert_eq!(run(&line, 0.5, 2).unwrap(), [vec![0, 9, 1, 2, 3], vec![6]]);
+        assert_eq!(
+            run_with(&line, 0.5, 2, true).unwrap(),
+            [vec![0, 9, 1, 2, 3], vec![6]]
+        );
         assert!(run(&line, 0.5, 0).unwrap().is_empty());
         assert!(run(&[], 1., 1).unwrap().is_empty());
     }
 
     #[test]
     fn a_sorted_chain_past_the_visit_limit_keeps_the_clusters() {
-        // Insertion alone walks n²/2 nodes of the chain, above the limit.
-        let n = 1 << 17;
+        // Insertion alone walks n²/2 nodes of the chain, above a limit of
+        // 2^16 visits; the real limit of 2^28 needs n = 2^15 the same way.
+        let (n, limit) = (1 << 10, 1 << 16);
         let chain: Vec<[f32; 3]> = (0..n).map(|i| [0.5 * i as f32, 0., 0.]).collect();
         let all: Vec<u32> = (0..n as u32).collect();
-        assert_eq!(run(&chain, 0.5, 1).unwrap(), std::slice::from_ref(&all));
-        // The two ends have one neighbor only.
-        assert_eq!(run(&chain, 0.5, 2).unwrap(), [all[1..n - 1].to_vec()]);
-        assert!(run(&chain, 0.25, 1).unwrap().is_empty());
-        let short = &chain[..1 << 12];
-        assert_eq!(run(short, 0.5, 1).unwrap()[0].len(), 1 << 12);
+        for compiled in [false, true] {
+            let run = |eps, min| run_limited(&chain, eps, min, compiled, limit).unwrap();
+            assert_eq!(run(0.5, 1), std::slice::from_ref(&all));
+            // The two ends have one neighbor only.
+            assert_eq!(run(0.5, 2), [all[1..n - 1].to_vec()]);
+            assert!(run(0.25, 1).is_empty());
+        }
+        // Below the limit the tree gives the same cluster.
+        let short = &chain[..300];
+        assert_eq!(
+            run_limited(short, 0.5, 1, false, limit).unwrap()[0].len(),
+            300
+        );
+        assert!(Tree::new(&chain, limit).is_err());
+        assert!(Tree::new(short, limit).is_ok());
+        assert_eq!(VISIT_LIMIT, 1 << 28);
     }
 
     #[test]
-    fn a_point_at_epsilon_behind_a_plane_follows_the_compiled_tree() {
+    fn a_point_at_epsilon_behind_a_plane_is_in_range_by_default() {
         // Kdtree.cpp tests distances with <= but prunes the far side with
         // fabs(dx) < range: the query of point 2 skips point 1 at exactly
         // epsilon behind the plane x = 0 of point 0, while point 1 sees point
-        // 2. The compiled DBSCAN gives the cluster [1] only; the grid keeps
-        // the inclusive range of both points.
+        // 2. The compiled DBSCAN gives the cluster [1] only; the documented
+        // inclusive range and the grid give both points.
         let points = [[0., 5., 5.], [0., 0., 0.], [-1., 0., 0.]];
-        assert_eq!(run(&points, 1., 1).unwrap(), [vec![1]]);
+        assert_eq!(run_with(&points, 1., 1, true).unwrap(), [vec![1]]);
+        assert_eq!(run(&points, 1., 1).unwrap(), [vec![1, 2]]);
         assert_eq!(grid(&points, 1., 1).unwrap(), [vec![1, 2]]);
+        // One float step more on the plane distance: both modes lose it.
+        let beyond = [[0., 5., 5.], [0., 0., 0.], [-1.000_000_1, 0., 0.]];
+        for compiled in [false, true] {
+            assert!(run_with(&beyond, 1., 1, compiled).unwrap().is_empty());
+        }
+        // The same pair on the near side of the plane: both modes keep it.
+        let near = [[0., 5., 5.], [-1., 0., 0.], [0., 0., 0.]];
+        for compiled in [false, true] {
+            assert_eq!(run_with(&near, 1., 1, compiled).unwrap().len(), 1);
+        }
+    }
+
+    #[test]
+    fn queries_that_pass_the_visit_limit_take_the_grid() {
+        // Insertion stays below the limit; only the range queries pass it,
+        // so the check inside `range` decides, and the grid lists members
+        // in input order where the tree does not.
+        let mut line: Vec<[f32; 3]> = (0..9)
+            .map(|i| [0.5 * (i % 5) as f32, (i / 5) as f32, 0.])
+            .collect();
+        line.push([0.5, 0., 0.]);
+        let limit = Tree::new(&line, u64::MAX).ok().unwrap().visits + 1;
+        assert!(Tree::new(&line, limit).is_ok());
+        let tree = run_limited(&line, 0.5, 1, false, u64::MAX).unwrap();
+        let cut = run_limited(&line, 0.5, 1, false, limit).unwrap();
+        assert_eq!(cut, grid(&line, 0.5, 1).unwrap());
+        assert_ne!(cut, tree);
+    }
+
+    #[test]
+    fn a_far_point_changes_the_compiled_clusters() {
+        // The compiled DBSCAN of Dbscan.cpp and Kdtree.cpp, built from the
+        // C++ sources, gives these clusters: P = (0, 0, 0) and Q = (-1, 0, 0)
+        // at epsilon 1 form one cluster alone, but a point A = (0, 5, 5),
+        // 7.07 from both, sets the plane x = 0 that hides P from Q, and Q
+        // drops out in either insertion order. A point outside every range
+        // must not change a clustering, so the compiled rule is a defect,
+        // not a convention, and the inclusive range is the default.
+        let (a, p, q) = ([0., 5., 5.], [0., 0., 0.], [-1., 0., 0.]);
+        assert_eq!(run_with(&[p, q], 1., 1, true).unwrap(), [vec![0, 1]]);
+        assert_eq!(run_with(&[a, p, q], 1., 1, true).unwrap(), [vec![1]]);
+        assert_eq!(run_with(&[a, q, p], 1., 1, true).unwrap(), [vec![2]]);
+        assert_eq!(run(&[a, p, q], 1., 1).unwrap(), [vec![1, 2]]);
+        assert_eq!(run(&[a, q, p], 1., 1).unwrap(), [vec![1, 2]]);
+    }
+
+    #[test]
+    fn the_range_query_differs_only_at_the_plane_distance() {
+        // On a grid of spacing epsilon every neighbour lies at exactly the
+        // range, many behind a plane: the inclusive tree keeps all of them
+        // and agrees with the grid, the compiled tree loses some.
+        let lattice: Vec<[f32; 3]> = (0..64)
+            .map(|i| [(i % 4) as f32, (i / 4 % 4) as f32, (i / 16) as f32])
+            .collect();
+        let inclusive = run(&lattice, 1., 6).unwrap();
+        assert_eq!(sorted(inclusive.clone()), grid(&lattice, 1., 6).unwrap());
+        assert_eq!(inclusive.iter().map(Vec::len).sum::<usize>(), 8);
+        let compiled = run_with(&lattice, 1., 6, true).unwrap();
+        assert!(compiled.iter().map(Vec::len).sum::<usize>() < 8);
+        // Past the visit limit both modes take the inclusive grid: there
+        // compiled_quirks does not give the C++ result.
+        for compiled in [false, true] {
+            let past = run_limited(&lattice, 1., 6, compiled, 10).unwrap();
+            assert_eq!(past, grid(&lattice, 1., 6).unwrap());
+        }
     }
 
     /// The members of each cluster in increasing order.
@@ -445,6 +605,8 @@ mod tests {
             assert!(!tree.is_empty());
             let grid = grid(&cloud, eps, min).unwrap();
             assert_eq!(grid, sorted(tree), "{eps} {min}");
+            // Random coordinates never lie at exactly epsilon behind a plane.
+            assert_eq!(run_with(&cloud, eps, min, true), run(&cloud, eps, min));
         }
         assert!(grid(&[[1e30, 0., 0.]], 1e-30, 1).is_none());
     }

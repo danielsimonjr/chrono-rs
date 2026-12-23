@@ -1113,13 +1113,16 @@ function lidarCloud(wasm, rays, width, returnsPerBeam, options = {}) {
 // Process the captured rays like ChFilterRadarProcess, even if the scene has
 // since advanced: bin by body, sample a tenth of a bin above 10000 returns,
 // cluster, and keep only the core points, cluster by cluster. At most 2^18
-// rays, the cap of processRadarReturns.
-function processRadar(wasm, rays, { epsilon = 1, minNeighbors = 1 } = {}) {
+// rays, the cap of processRadarReturns. The range of the DBSCAN is inclusive
+// at a splitting plane of its kd-tree; compiledQuirks gives the C++ tree,
+// which drops a neighbour at exactly epsilon behind a plane.
+function processRadar(wasm, rays, { epsilon = 1, minNeighbors = 1, compiledQuirks = false } = {}) {
     check(rays.length <= 9 * 2 ** 18);
     check(Number.isFinite(epsilon) && epsilon > 0);
     check(Number.isInteger(minNeighbors) && minNeighbors > 0 && minNeighbors <= 2 ** 21);
+    check(typeof compiledQuirks === "boolean");
     writeVectors(wasm, wasm.mesh_values, rays);
-    const data = geometryResult(wasm, wasm.radar_process(epsilon, minNeighbors));
+    const data = geometryResult(wasm, wasm.radar_process(epsilon, minNeighbors, compiledQuirks ? 1 : 0));
     const [pointCount, invalid, clusterCount] = data;
     const start = 3 + 9 * pointCount;
     check(data.length === start + 8 * clusterCount);
@@ -1148,13 +1151,16 @@ export async function processRadarReturns(source, returns, options) {
 }
 
 // DBSCAN of Dbscan.cpp on at most 2^18 points [x, y, z], rounded to single
-// precision: the point indices of each cluster in member order.
-export async function radarDbscan(source, points, { epsilon = 1, minimum = 1 } = {}) {
+// precision: the point indices of each cluster in member order. The range is
+// inclusive at a splitting plane of the kd-tree; compiledQuirks gives the C++
+// tree, which drops a neighbour at exactly epsilon behind a plane.
+export async function radarDbscan(source, points, { epsilon = 1, minimum = 1, compiledQuirks = false } = {}) {
     const wasm = await instantiate(source);
     check(Array.isArray(points) && points.length <= 2 ** 18 && points.every(p => p?.length === 3));
     check(Number.isFinite(epsilon) && Number.isInteger(minimum) && minimum >= 0 && minimum < 2 ** 32);
+    check(typeof compiledQuirks === "boolean");
     writeVectors(wasm, wasm.mesh_values, points.flat());
-    const size = wasm.radar_dbscan(epsilon, minimum);
+    const size = wasm.radar_dbscan(epsilon, minimum, compiledQuirks ? 1 : 0);
     check(size > 0);
     const data = geometryResult(wasm, size);
     const clusters = [];
@@ -3316,6 +3322,11 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(wasm.anchored_joint(0, id(a), id(b), ...vector(point), 0, 0, 0));
             return wasm.joint_count() - 1;
         },
+        // ChLinkLockSpherical (ChLinkMateSpherical): the gap is measured in the axes of a marker on body b.
+        addLockSpherical(a, b, point) {
+            check(wasm.anchored_joint(9, id(a), id(b), ...vector(point), 0, 0, 0));
+            return wasm.joint_count() - 1;
+        },
         addRevolute(a, b, point, axis) {
             check(wasm.anchored_joint(1, id(a), id(b), ...vector(point), ...vector(axis)));
             return wasm.joint_count() - 1;
@@ -3683,6 +3694,32 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(handle >= 0);
             return handle;
         },
+        // ChLinkMotorLinearPosition with the FREE guide driven by a ChFunctionSetpoint, which starts at zero; command it
+        // with setPositionSetpoint before each step.
+        addLinearSetpointMotor(a, b, point, axis, recoverySpeed = .6) {
+            check(Number.isFinite(recoverySpeed));
+            const handle = wasm.motor_position_add(id(a), id(b), ...vector(point), ...vector(axis), 3, 0, 0, 0, 0,
+                recoverySpeed);
+            check(handle >= 0);
+            return handle;
+        },
+        setPositionSetpoint(handle, value) {
+            check(Number.isFinite(value) && wasm.motor_position_setpoint(index(handle, wasm.joint_count()), value));
+        },
+        // ChLinkMotorRotationAngle driven by a ChFunctionSetpoint: a lock revolute at the frame and an angle drive about
+        // its Z axis. Returns the drive; command it with setSteering (input in [-1, 1] times travel radians).
+        addAngleSetpointMotor(a, b, point, rotation, travel) {
+            check(rotation?.length === 4 && Array.from(rotation).every(Number.isFinite) && Number.isFinite(travel));
+            const handle = wasm.motor_angle_setpoint_add(id(a), id(b), ...vector(point), ...rotation, travel);
+            check(handle >= 0);
+            return handle;
+        },
+        // Correct toward the setpoint of the last step, as a ChSystem stepped by DoStepDynamics alone does (the
+        // default); false corrects toward the new setpoint, as after a ChSystem::Update.
+        setStaleResidual(handle, enabled) {
+            check(typeof enabled === "boolean");
+            check(wasm.drive_stale_residual(index(handle, wasm.joint_count()), enabled ? 1 : 0));
+        },
         // ChLinkMotorLinearForce: law(t) newtons along the guide's axis, applied at the point.
         addLinearMotorForce(guide, slider, point, axis, law) {
             const handle = wasm.motor_force_add(id(guide), id(slider), ...vector(point), ...vector(axis),
@@ -3723,7 +3760,14 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(Number.isFinite(effort));
             return effort;
         },
-        addWeld(a, b) { check(wasm.anchored_joint(2, id(a), id(b), 0, 0, 0, 0, 0, 0)); },
+        // Without a point the weld sits between the bodies (at the moving body when the other one is fixed); with a
+        // world point it is ChLinkLockLock (ChLinkMateFix) there, its rows in the axes of marker B (world axes at assembly,
+        // then fixed to body b).
+        addWeld(a, b, point) {
+            if (point === undefined) check(wasm.anchored_joint(2, id(a), id(b), 0, 0, 0, 0, 0, 0));
+            else check(wasm.anchored_joint(8, id(a), id(b), ...vector(point), 0, 0, 0));
+            return wasm.joint_count() - 1;
+        },
         addSpringAt(a, b, localA, localB, length, stiffness, damping) {
             check([length, stiffness, damping].every(Number.isFinite));
             const handle = wasm.spring_count();
@@ -7248,8 +7292,6 @@ function spatialApi(wasm, { nodes, bars = [], gravity = [0, 0, 0], ...options },
     const elements = bars.length + tetrahedra.length;
     check(elements <= 4096);
     const mesh = meshApi(wasm, gravity);
-    // The networks are lumped-mass systems: every lumped mass, bars included, has weight.
-    mesh.useLumpedGravity();
     let free = 0;
     for (const node of nodes) {
         check(node && typeof node === "object");
@@ -10222,6 +10264,50 @@ export async function encodeSensorFile(source, kind, data, { width = 0, height =
     return readBytes(wasm, size);
 }
 
+// Filters of a sensor file, in the order of the indices of sensor_json_read.
+const SENSOR_FILTERS = ["ChFilterCameraNoiseConstNormal", "ChFilterCameraNoisePixDep", "ChFilterLidarNoiseXYZI",
+    "ChFilterVisualize", "ChFilterSave", "ChFilterSavePtCloud", "ChFilterGrayscale", "ChFilterR8Access",
+    "ChFilterRGBA8Access", "ChFilterXYZIAccess", "ChFilterDIAccess", "ChFilterAccelAccess", "ChFilterGyroAccess",
+    "ChFilterMagnetAccess", "ChFilterGPSAccess", "ChFilterPCfromDepth", "ChFilterLidarIntensityClip",
+    "ChFilterLidarReduce", "ChFilterRadarXYZReturn", "ChFilterRadarProcess", "ChFilterRadarSavePC",
+    "ChFilterRadarAccess", "ChFilterRadarXYZAccess", "ChFilterVisualizePointCloud", "ChFilterImageResize"];
+
+// Read a camera, lidar or radar file of ChSensorUtilsJSON (at most 1 MiB, at
+// most 256 filters): { template, updateRate, lag, collectionWindow (null when
+// the file sets none), settings, filters: [{ filter, arguments, named }] }.
+// Lidar return modes are 0 strongest, 1 mean, 2 first, 3 last, 4 dual. The
+// documented keys are the default; compiledQuirks keeps the camera lens test
+// of `Lens Type` and the lidar reader that maps DUAL_RETURN to the strongest.
+export async function readSensorJson(source, text, { template = "", compiledQuirks = false } = {}) {
+    const wasm = await instantiate(source);
+    check(typeof text === "string" && !text.includes("\0") && typeof template === "string");
+    check(typeof compiledQuirks === "boolean");
+    const bytes = new TextEncoder().encode(template ? `${text}\0${template}` : text);
+    check(bytes.length <= 1 << 20);
+    const at = wasm.input_buffer(bytes.length) >>> 0;
+    check(at !== 0 || bytes.length === 0);
+    if (bytes.length) new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+    const size = wasm.sensor_json_read(compiledQuirks ? 1 : 0);
+    check(size > 0);
+    const d = Array.from(geometryResult(wasm, size));
+    const kind = ["camera", "lidar", "radar"][d[0]];
+    const none = v => Number.isNaN(v) ? null : v;
+    const count = { camera: 5, lidar: 11, radar: 6 }[kind];
+    const v = d.slice(4, 4 + count);
+    const settings = kind === "camera" ? { width: v[0], height: v[1], fov: v[2], supersample: v[3],
+        lens: ["pinhole", "fov"][v[4]] }
+        : kind === "lidar" ? { width: v[0], height: v[1], fov: v[2], minElevation: v[3], maxElevation: v[4],
+            near: v[5], far: v[6], sampleRadius: v[7], verticalDivergence: v[8], horizontalDivergence: v[9],
+            returnMode: v[10] }
+        : { width: v[0], height: v[1], fov: v[2], verticalFov: v[3], near: v[4], far: v[5] };
+    const filters = [];
+    for (let k = 5 + count; k < d.length; k += 3 + d[k + 1])
+        filters.push({ filter: SENSOR_FILTERS[d[k]], arguments: d.slice(k + 2, k + 2 + d[k + 1]),
+            named: d[k + 2 + d[k + 1]] === 1 });
+    check(filters.length === d[4 + count]);
+    return { template: kind, updateRate: d[1], lag: none(d[2]), collectionWindow: none(d[3]), settings, filters };
+}
+
 // ChDynamicsManager with GPS, accelerometer, gyroscope, magnetometer and
 // tachometer sensors. Body states are { position, rotation (wxyz), velocity,
 // angularVelocity, acceleration, angularAcceleration } in world axes.
@@ -10902,6 +10988,49 @@ const demUnitNames = ["mass", "time", "length", "velocity", "force", "torque", "
     "tangentialDamping", "young", "shear", "restitution", "rolling", "subdomainCount", "subdomains",
     "subdomainSize", "frame", "extent", "inertiaByRadius"];
 const demUnitWidths = [1, 1, 1, 1, 1, 1, 1, 1, 3, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 1, 3, 3, 3, 3, 1];
+
+// ParseJSON of ChDemJsonParser.h on the text of a settings file such as
+// data/dem/repose.json (at most 1 MiB; comments allowed). Members of another
+// type are skipped, an unknown enumeration name or a negative psi rejects the
+// text; compiledQuirks wraps a negative psi to 2^32 + value as the C++ does.
+// Enumerations are their C++ values; output_dir and checkpoint_file are the
+// byte lengths of the paths. See rust/src/dem/json.rs.
+export async function parseDemJson(source, text, { compiledQuirks = false } = {}) {
+    const wasm = await instantiate(source);
+    check(typeof text === "string" && typeof compiledQuirks === "boolean");
+    const bytes = new TextEncoder().encode(text);
+    check(bytes.length <= 1 << 20);
+    const at = wasm.input_buffer(bytes.length) >>> 0;
+    check(at !== 0 || bytes.length === 0);
+    if (bytes.length) new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+    const size = wasm.dem_parse_json(compiledQuirks ? 1 : 0);
+    check(size === 42);
+    const v = Array.from(geometryResult(wasm, size));
+    return { sphereRadius: v[0], sphereDensity: v[1], box: v.slice(2, 5), timeIntegrator: v[5], stepSize: v[6],
+        timeEnd: v[7], gravity: v.slice(8, 11), normalStiffness: v.slice(11, 14), normalDamping: v.slice(14, 17),
+        tangentDamping: v.slice(17, 20), tangentStiffness: v.slice(20, 23), frictionMode: v[23],
+        staticFriction: v.slice(24, 27), rollingMode: v[27], rollingFriction: v.slice(28, 31), cohesionRatio: v[31],
+        adhesionRatioS2W: v[32], adhesionRatioS2M: v[33], verbose: v[34], runMode: v[35], psi: v.slice(36, 39),
+        outputDir: v[39], checkpointFile: v[40], writeMode: v[41], values: v };
+}
+
+// MeshSphericalDecomposition of ChDemSphereDecomp.h: sphere centres [x, y, z]
+// that cover the triangles of an OBJ text (at most 1 MiB) after each vertex
+// becomes scaling * v + offset, in single precision. At most 2^20 centres; a
+// mesh whose rows would never end in the C++, as a flat obtuse sliver at
+// most radii, is rejected. See rust/src/dem/decomp.rs.
+export async function demSphereDecomposition(source, obj, { scaling = [1, 1, 1], offset = [0, 0, 0], radius } = {}) {
+    const wasm = await instantiate(source);
+    check(typeof obj === "string" && Number.isFinite(radius) && radius > 0);
+    const [s, o] = [vector(scaling), vector(offset)];
+    const bytes = new TextEncoder().encode(obj);
+    check(bytes.length > 0 && bytes.length <= 1 << 20);
+    const at = wasm.input_buffer(bytes.length) >>> 0;
+    check(at !== 0);
+    new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+    const v = geometryResult(wasm, wasm.dem_sphere_decomposition(radius, ...s, ...o));
+    return Array.from({ length: v.length / 3 }, (_, i) => [v[3 * i], v[3 * i + 1], v[3 * i + 2]]);
+}
 
 // Simulation units and subdomain partition of ChSystemDem_impl, in user units.
 // Pairs are sphere-to-sphere, then sphere-to-wall. See rust/src/dem/units.rs.
@@ -20082,6 +20211,88 @@ export async function createContactProjector(source, {
             check(wasm.multicore_project(pass));
             return size ? geometryResult(wasm, size) : new Float64Array();
         },
+    };
+}
+
+// The rigid contact rows of one multicore NSC step (ChConstraintRigidRigid
+// and the mass terms of ChIterativeSolverMulticore) from collision contacts
+// and body states. Velocities and hf pack six values per body: linear in the
+// world frame, angular in the body frame. The result feeds
+// solveMulticoreContacts; with `gamma` it adds the contact forces.
+export async function buildMulticoreContacts(source, {
+    mode = "sliding", contacts, bodies, dt, alpha = 0.2, recoverySpeed = 0.6, fullInertia = true, gamma,
+} = {}) {
+    const modes = ["normal", "sliding", "spinning"];
+    const layout = modes.indexOf(mode);
+    check(layout >= 0 && Array.isArray(contacts) && contacts.length <= 2048);
+    check(Array.isArray(bodies) && bodies.length <= 4096 && typeof fullInertia === "boolean");
+    check([dt, alpha, recoverySpeed].every(Number.isFinite));
+    const data = new Float64Array(20 * contacts.length + 30 * bodies.length);
+    contacts.forEach((c, i) => {
+        const row = [...c.bodies, ...c.pointA, ...c.pointB, ...c.normal, c.depth,
+            ...c.friction, c.cohesion ?? 0, ...(c.compliance ?? [0, 0, 0, 0])];
+        check(row.length === 20 && row.every(Number.isFinite));
+        data.set(row, 20 * i);
+    });
+    bodies.forEach((b, i) => {
+        const row = [...b.position, ...b.rotation, b.active === false ? 0 : 1, b.inverseMass,
+            ...b.inverseInertia, ...b.velocity, ...b.hf];
+        check(row.length === 30 && row.every(Number.isFinite));
+        data.set(row, 20 * contacts.length + 30 * i);
+    });
+    const size = contacts.length * [1, 3, 6][layout], dof = 6 * bodies.length;
+    check(gamma === undefined || gamma.length === size);
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, data, gamma ?? []);
+    const nd = wasm.multicore_rigid_rigid(layout, contacts.length, bodies.length, dt, alpha, recoverySpeed, fullInertia);
+    check(nd >= 0);
+    const [nm] = geometryResult(wasm, 1);
+    const out = geometryResult(wasm, 1 + 3 * size + dof + 3 * (nd + nm) + (gamma ? dof : 0));
+    let at = 1;
+    const take = n => out.slice(at, at += n);
+    const triples = n => Array.from({ length: n }, () => [...take(3)]);
+    const result = { r: take(size), b: take(size), e: take(size), freeVelocity: take(dof), dt: triples(nd), mInvD: triples(nm), dof };
+    // CalculateContactForces: force (world) and torque (body frame) per body.
+    if (gamma) result.contactForces = take(dof);
+    return result;
+}
+
+// One ChSolverMulticore* solve of a rigid contact Schur problem in the same
+// packed layout. `dt` and `mInvD` are [row, column, value] entries of D^T
+// and M^-1 D in row-major storage order; `r` is the right-hand side of the
+// stage (ChIterativeSolverMulticoreNSC::SetR) and `gamma` the start.
+export async function solveMulticoreContacts(source, {
+    mode = "sliding", stage = mode, solver = "apgd", contacts, dof, dt, mInvD, e, r, gamma,
+    iterations = 100, tolSpeed = 1e-4,
+} = {}) {
+    const modes = ["normal", "sliding", "spinning"];
+    const solvers = ["apgd", "apgdref", "bb", "spgqp", "jacobi", "gauss-seidel", "cg", "minres"];
+    const layout = modes.indexOf(mode), pass = modes.indexOf(stage), kind = solvers.indexOf(solver);
+    check(layout >= 0 && pass >= 0 && pass <= layout && kind >= 0);
+    check(Array.isArray(contacts) && contacts.length <= 2048 && Number.isInteger(dof) && dof >= 0 && dof <= 24576);
+    check(Array.isArray(dt) && dt.length <= 1 << 18 && Array.isArray(mInvD) && mInvD.length <= 1 << 18);
+    check(Number.isInteger(iterations) && iterations >= 0 && iterations <= 10000 && Number.isFinite(tolSpeed));
+    const size = contacts.length * [1, 3, 6][layout];
+    const start = gamma ?? new Float64Array(size);
+    check(e?.length === size && r?.length === size && start.length === size);
+    const flat = (list, width) => {
+        const out = new Float64Array(width * list.length);
+        list.forEach((item, i) => {
+            check(item?.length === width);
+            out.set(item, width * i);
+        });
+        return out;
+    };
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, flat(contacts, 4), flat(dt, 3), flat(mInvD, 3), e, r, start);
+    const length = wasm.multicore_solve(layout, contacts.length, dof, dt.length, mInvD.length, kind, pass, iterations, tolSpeed);
+    check(length >= 0);
+    const out = geometryResult(wasm, 4 + size + 2 * length);
+    return {
+        iterations: out[0], performed: out[1], residual: out[2], objective: out[3],
+        gamma: out.slice(4, 4 + size),
+        maxdHist: out.slice(4 + size, 4 + size + length),
+        maxDeltaLambdaHist: out.slice(4 + size + length),
     };
 }
 

@@ -17,8 +17,13 @@
 use chrono_rs::{
     math::Vec3,
     noise::Minstd0,
-    radar::{process, Processed, Return, SAMPLE_THRESHOLD},
+    radar::{process_with, Processed, Return, SAMPLE_THRESHOLD},
 };
+
+/// ChFilterRadarProcess as compiled, with the range test of Kdtree.cpp:156.
+fn process(returns: &[Return], epsilon: f64, min_neighbors: usize) -> Option<Processed> {
+    process_with(returns, epsilon, min_neighbors, true)
+}
 
 const TABLE: &str = include_str!("radar-process.csv");
 const POINT_STEPS: u64 = 2;
@@ -325,12 +330,38 @@ fn line() -> Vec<[f32; 3]> {
     line
 }
 
+/// The points of DBSCAN case `c` of the generator.
+fn case_points(c: f64) -> Vec<[f32; 3]> {
+    match c as u32 {
+        4 => Vec::new(),
+        7 => vec![[0., 5., 5.], [0., 0., 0.], [-1., 0., 0.]],
+        _ => line(),
+    }
+}
+
 #[test]
 fn dbscan_matches_the_compiled_run() {
     let members = rows("5");
-    for r in rows("4") {
-        let points = if r[0] == 4. { Vec::new() } else { line() };
-        let clusters = chrono_rs::radar::dbscan(&points, r[1] as f32, r[2] as u32).unwrap();
+    let cases = rows("4");
+    assert_eq!(cases.len(), 8);
+    for r in cases {
+        let points = case_points(r[0]);
+        let clusters =
+            chrono_rs::radar::dbscan_with(&points, r[1] as f32, r[2] as u32, true).unwrap();
+        // The inclusive default differs in cases 0, 1 and 7, where a point
+        // lies at exactly epsilon behind a splitting plane: point 8 of the
+        // second line in cases 0 and 1, point 1 seen from point 2 in case 7.
+        let inclusive = chrono_rs::radar::dbscan(&points, r[1] as f32, r[2] as u32).unwrap();
+        let expected: Vec<Vec<u32>> = match r[0] as u32 {
+            0 => vec![vec![0, 9, 1, 2, 3, 4], vec![5, 6, 7, 8]],
+            1 => vec![vec![0, 9, 1, 2, 3], vec![6, 7]],
+            7 => vec![vec![1, 2]],
+            _ => clusters.clone(),
+        };
+        assert_eq!(inclusive, expected, "case {}", r[0]);
+        if [0., 1., 7.].contains(&r[0]) {
+            assert_ne!(inclusive, clusters, "case {}", r[0]);
+        }
         assert_eq!(clusters.len(), r[4] as usize, "case {}", r[0]);
         let expected: Vec<_> = members.iter().filter(|m| m[0] == r[0]).collect();
         let flat: Vec<_> = clusters
@@ -349,4 +380,41 @@ fn dbscan_matches_the_compiled_run() {
     }
     assert!(chrono_rs::radar::dbscan(&line(), f32::NAN, 1).is_none());
     assert!(chrono_rs::radar::dbscan(&[[f32::INFINITY, 0., 0.]], 1., 1).is_none());
+}
+#[test]
+fn the_inclusive_range_differs_from_the_compiled_filter_only_at_a_plane() {
+    // Scan 6: return 2 lies at exactly 1 m in front of the plane x = X that
+    // return 0 sets in the tree and return 1 lies on it. The compiled filter
+    // keeps returns 1 only; the inclusive default keeps returns 1 and 2.
+    let compiled = process(&scan(6), 1., 1).unwrap();
+    assert_eq!(
+        (
+            compiled.points.len(),
+            compiled.invalid,
+            compiled.clusters.len()
+        ),
+        (1, 2, 1)
+    );
+    let inclusive = chrono_rs::radar::process(&scan(6), 1., 1).unwrap();
+    assert_eq!(
+        (
+            inclusive.points.len(),
+            inclusive.invalid,
+            inclusive.clusters.len()
+        ),
+        (2, 1, 1)
+    );
+    assert_eq!(
+        inclusive.points.iter().map(|p| p.ray).collect::<Vec<_>>(),
+        [1, 2]
+    );
+    assert_eq!(inclusive.clusters[0].count, 2);
+    // The other scans hold no pair at exactly epsilon behind a plane.
+    for s in 0..6 {
+        assert_eq!(
+            process(&scan(s), 1., 1),
+            chrono_rs::radar::process(&scan(s), 1., 1),
+            "scan {s}"
+        );
+    }
 }

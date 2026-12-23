@@ -2,7 +2,7 @@ name	line	rust	js	evidence
 Phase	63	rust/src/robot/actuation.rs Phase	phase names	rust/tests/robot_actuation.rs + rust/tests/robot_actuation.mjs — Pose, Hold, Start, Cycle and Stop with C++ numbering.
 Actuation	71	rust/src/robot/actuation.rs RobotActuation::actuation	actuation	rust/tests/robot_actuation.rs + rust/tests/robot_actuation.mjs — A slice of one value per motor.
 ChRobotActuation(int num_motors, const std::string& filename_start, const std::string& filename_cycle, const std::string& filename_stop, bool repeat = false)	75	rust/src/robot/actuation.rs RobotActuation::new	createRobotActuation	rust/tests/robot_actuation.rs + rust/tests/robot_actuation.mjs — Takes table text, not file names. Rejects ragged, non-finite and non-increasing tables.
-~ChRobotActuation()	82	rust/src/robot/actuation.rs drop	createRobotActuation	rust/tests/robot_actuation.rs + rust/tests/robot_actuation.mjs — Automatic Rust and Wasm instance cleanup.
+~ChRobotActuation()	82	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
 SetVerbose(bool verbose)	85	missing: console output only	missing	missing — Phase changes are returned by update.
 SetDrivingMode(bool drivemode)	88	rust/src/robot/actuation.rs RobotActuation::set_driving_mode	setDrivingMode	rust/tests/robot_actuation.rs + rust/tests/robot_actuation.mjs — External actuations replace table interpolation.
 SetTimeOffsets(double time_pose, double time_hold)	91	rust/src/robot/actuation.rs RobotActuation::set_time_offsets	offsets option	rust/tests/robot_actuation.rs + rust/tests/robot_actuation.mjs — Rejects a zero pose time. The default offset is pose plus hold, as the header documents.
@@ -12,11 +12,11 @@ SetActuation(Actuation ext_act)	100	rust/src/robot/actuation.rs RobotActuation::
 GetCurrentPhase() const	103	rust/src/robot/actuation.rs RobotActuation::phase	update().phase	rust/tests/robot_actuation.rs + rust/tests/robot_actuation.mjs — Phase::name gives the C++ string.
 SetPhase(Phase phase)	106	rust/src/robot/actuation.rs RobotActuation::set_phase	setPhase	rust/tests/robot_actuation.rs + rust/tests/robot_actuation.mjs — Forced Cycle, Hold, Pose and Stop replayed. A forced Stop on an ended table holds the last values where the C++ returns infinity.
 PhaseChangeCallback	109	rust/src/robot/actuation.rs RobotActuation::update	update().change	rust/tests/robot_actuation.rs + rust/tests/robot_actuation.mjs — The call returns its phase change instead of calling an object.
-~PhaseChangeCallback()	111	rust/src/robot/actuation.rs RobotActuation::update	update().change	rust/tests/robot_actuation.rs + rust/tests/robot_actuation.mjs — No callback object exists.
+~PhaseChangeCallback()	111	missing — no callback object; RobotActuation::update returns the phase change	missing	missing — No callback object exists.
 OnPhaseChange(ChRobotActuation::Phase old_phase, ChRobotActuation::Phase new_phase)	112	rust/src/robot/actuation.rs RobotActuation::update	update().change	rust/tests/robot_actuation.rs + rust/tests/robot_actuation.mjs — The pair (old, new), including (Cycle, Cycle) for a restart.
 RegisterPhaseChangeCallback(PhaseChangeCallback* callback)	116	rust/src/robot/actuation.rs RobotActuation::update	update().change	rust/tests/robot_actuation.rs + rust/tests/robot_actuation.mjs — Every call reports its change.
 Update(double time)	119	rust/src/robot/actuation.rs RobotActuation::update	update	rust/tests/robot_actuation.rs + rust/tests/robot_actuation.mjs — 1900 samples over twelve set-ups. Rejects a non-finite time.
-GetPhaseAsString(Phase phase)	121	rust/src/robot/actuation.rs Phase::name	phase names	rust/tests/robot_actuation.rs + rust/tests/robot_actuation.mjs — Covered with the unit tests.
+GetPhaseAsString(Phase phase)	121	rust/src/robot/actuation.rs Phase::name	phase names	rust/tests/robot_actuation.rs (not named) + rust/tests/robot_actuation.mjs — Covered with the unit tests.
 LoadDataLine(double& time, Actuation& buffer)	124	rust/src/robot/actuation.rs RobotActuation::new	createRobotActuation	rust/tests/robot_actuation.rs + rust/tests/robot_actuation.mjs — Private reader. Reproduces the end-of-stream flag with and without a final newline.
 m_driven	148	rust/src/robot/actuation.rs RobotActuation::set_driving_mode	setDrivingMode	rust/tests/robot_actuation.rs + rust/tests/robot_actuation.mjs — Replayed in one set-up.
 RoboSimian	150	missing: friend access for the RoboSimian model	missing	missing — The RoboSimian port is open.

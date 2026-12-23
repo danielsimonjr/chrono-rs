@@ -64,7 +64,7 @@ ConstraintsBiLoad_Ct()	295	missing	missing	missing — ChLinkLock
 ConstraintsBiLoad_Qc()	296	missing	missing	missing — ChLinkLock
 LoadConstraintJacobians()	297	rust/src/chrono_archive/anchor.rs Anchor::append	step	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs (not named) — Internal body Jacobians for the three supported masks.
 ConstraintsFetch_react()	298	missing	missing	missing — ChLinkLock
-ChLinkLockLock()	314	missing	missing	missing — ChLinkLockLock
+ChLinkLockLock()	314	rust/src/joints.rs Joint::weld_at (Rotation::LockFixed)	addWeld(a, b, point)	rust/tests/joint_weld_turning.rs + rust/tests/joint_weld_turning.mjs — weld at one world point on a turning frame-2 body, displaced after setup: rows in the axes of marker B (world axes at setup, then fixed to body B; arm r_B + C) and the vector part of the relative quaternion, against the compiled class; scenes 6 and 7 exceed the recovery clamp of 0.6 per second with body B turned against the marker axes
 ChLinkLockLock(copy)	315	missing	missing	missing — ChLinkLockLock
 Clone()	318	missing	missing	missing — ChLinkLockLock
 SetMotionX()	322	missing	missing	missing — ChLinkLockLock
@@ -93,7 +93,7 @@ UpdateState()	380	missing	missing	missing — ChLinkLockLock
 ChLinkLockRevolute()	393	rust/src/joints.rs Joint::lock_revolute; rust/src/chrono_archive/lock.rs lock::read	createSystem world.addLockRevolute	rust/tests/hydraulic_crane.rs + rust/tests/binding_pendulum.rs (not named) + rust/tests/binding_pendulum.mjs — binding_pendulum replays two C++ lock-revolute pendulums through the C binding chrono_rs_revolute; the archive import reads standard enabled revolute links only.
 Clone()	396	missing	missing	missing — ChLinkLockRevolute
 Lock()	401	missing	missing	missing — ChLinkLockRevolute
-ChLinkLockSpherical()	408	rust/src/chrono_archive/lock.rs lock::read	loadSystemArchive	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Factory import for standard enabled spherical only.
+ChLinkLockSpherical()	408	rust/src/chrono_archive/lock.rs lock::read + rust/src/joints.rs Joint::lock_spherical (Rotation::LockSpherical)	loadSystemArchive · addLockSpherical	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Factory import for standard enabled spherical only. rust/tests/joint_weld_turning.rs + rust/tests/joint_weld_turning.mjs (not named) (scenes 4 and 8) — point rows in the axes of marker 2 on the turning body 2 against the compiled class; scene 8 exceeds the recovery clamp with body 2 turned against the marker axes.
 Clone()	411	missing	missing	missing — ChLinkLockSpherical
 Lock()	416	missing	missing	missing — ChLinkLockSpherical
 ChLinkLockCylindrical()	423	rust/src/joints/slide.rs Joint::cylindrical	createSystem world.addCylindrical	rust/tests/joint_motion.rs — Inclined pendulum that slides and swings, after utest_JOINT_cylindrical; no row-by-row C++ replay and no Wasm test.
