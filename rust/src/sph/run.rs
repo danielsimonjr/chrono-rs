@@ -34,9 +34,10 @@
 //! schedule ([Config::density_reinit_steps]). [Config::from_description] takes the settings of a
 //! fluid file of `ChParserSphYAML`, and [crate::fsi::FsiSystem] couples the step with a
 //! multibody system. [Integrator::Implicit] runs the implicit step of [super::isph] for the fluid
-//! problem. Upstream behaviour not ported: the variable time step, inlet boundaries, the Holmes
-//! boundary, FEA solids, and active domains with the implicit step or with a proximity search
-//! that skips steps (refused).
+//! problem. [System::set_variable_time_step] gives `computeTimeStep` ([System::current_step_size])
+//! for the sub-steps of [crate::fsi::FsiSystem]. Upstream behaviour not ported: inlet boundaries,
+//! the Holmes boundary, FEA solids, the Verlet scheme, and active domains with the implicit step
+//! or with a proximity search that skips steps (refused).
 //!
 //! `SphForceWCSPH::ForceSPH` passes its evaluation counter, not zero, to `calcRho_kernel`, which
 //! writes the density only for zero (SphForceWCSPH.cu:644 and :655): the compiled
@@ -314,6 +315,10 @@ pub struct System {
     default_box: Option<Vec3>,
     /// `free_flow_duration` (s): no particle sleeps before it.
     free_flow_duration: f64,
+    /// `use_variable_time_step`, and the least Courant-viscous and acceleration time steps of the
+    /// last step (s).
+    variable_time_step: bool,
+    time_step_limits: (f64, f64),
 }
 
 // TransformAABB of SphDataManager.cu: the box of the body frame in absolute axes, from the rows
@@ -660,6 +665,8 @@ impl System {
             listed: 0,
             default_box: None,
             free_flow_duration: 0.,
+            variable_time_step: false,
+            time_step_limits: (f64::MAX, f64::MAX),
         })
     }
 
@@ -846,6 +853,26 @@ impl System {
             self.config.gravity = gravity;
         }
         ok
+    }
+
+    /// `use_variable_time_step` of `ChFsiParamsSPH`: [Self::current_step_size] follows the flow.
+    pub fn set_variable_time_step(&mut self, on: bool) {
+        self.variable_time_step = on;
+    }
+
+    /// The least Courant-viscous and acceleration time steps of the fluid markers in the last
+    /// force evaluation of the last step (s), `h / (c + max |v_ij . r_ij| / |r_ij|)` and
+    /// `sqrt(h / |dv/dt|)`; the largest float before a step and for the implicit step.
+    pub fn time_step_limits(&self) -> (f64, f64) {
+        self.time_step_limits
+    }
+
+    /// `GetCurrentStepSize` with the variable time step: `computeTimeStep`, 0.3 times the smaller
+    /// of [Self::time_step_limits], from the second step on; None with the fixed step or before the
+    /// first step (the caller's fixed step applies).
+    pub fn current_step_size(&self) -> Option<f64> {
+        let (c, a) = self.time_step_limits;
+        (self.variable_time_step && self.frame != 0).then(|| 0.3 * c.min(a))
     }
 
     /// `ChFsiFluidSystemSPH::SetActiveDomain`: the active box of every body without its own box,
@@ -1104,6 +1131,8 @@ impl System {
             }
         }
         let mut record = StepRecord::default();
+        // The time steps of the last force evaluation (none for the implicit step).
+        let mut last_steps = vec![(f64::MAX, f64::MAX); n];
         let mut counter = self.density_counter;
         let mut eval = |m: &mut Arrays, record: &mut StepRecord| -> Result<SortedRates, Error> {
             // ForceSPH: the re-initialisation passes the counter, not zero, to calcRho_kernel,
@@ -1187,6 +1216,7 @@ impl System {
                     d_tau_off: vec![Vec3::ZERO; n],
                     free_surface: vec![false; n],
                     volumetric_rate: vec![None; n],
+                    time_steps: vec![(f64::MAX, f64::MAX); n],
                 };
                 record.rates.push(r.unsorted(&sorted_of));
                 // CalcRigidForces_D sums derivVelRho without the marker mass for ISPH.
@@ -1211,6 +1241,7 @@ impl System {
                 self.euler(&mut half, &r1, 0.5 * dt, dynamics::Step::Euler, &moving)?;
                 record.half_step = Some(half.gather(&sorted_of_u32(&sorted_of)));
                 let r2 = eval(&mut half, &mut record)?;
+                last_steps.clone_from(&r2.time_steps);
                 let last = if c.integrator == Integrator::Symplectic {
                     dynamics::Step::Midpoint
                 } else {
@@ -1220,6 +1251,7 @@ impl System {
             }
             Integrator::Euler => {
                 let r1 = eval(&mut y, &mut record)?;
+                last_steps.clone_from(&r1.time_steps);
                 self.euler(&mut y, &r1, dt, dynamics::Step::Euler, &moving)?;
             }
         }
@@ -1249,6 +1281,10 @@ impl System {
         self.state = next;
         self.density_counter = counter;
         self.frame += 1;
+        // computeTimeStep over the listed markers: the least of each kind.
+        self.time_step_limits = last_steps[..listed]
+            .iter()
+            .fold((f64::MAX, f64::MAX), |(c, a), &(x, y)| (c.min(x), a.min(y)));
         self.neighbors = Some(nb);
         self.listed = listed;
         for id in 0..self.bodies.len() {
@@ -1355,6 +1391,7 @@ impl System {
             d_tau_off: vec![Vec3::ZERO; n],
             free_surface: vec![false; n],
             volumetric_rate: vec![None; n],
+            time_steps: vec![(f64::MAX, f64::MAX); n],
         };
         let mut divergence = vec![0.; n];
         match c.problem {
@@ -1367,6 +1404,9 @@ impl System {
                 };
                 for k in 0..n {
                     let rate = cfd::rhs(&p, &s, start, list, k).map_err(|_| Error::NotFinite)?;
+                    if super::is_fluid(m.rho_pres_mu[k][3]) {
+                        r.time_steps[k] = (rate.courant_dt, rate.acceleration_dt);
+                    }
                     r.deriv[k] = rate.deriv_vel_rho;
                     r.free_surface[k] = rate.free_surface;
                     divergence[k] = rate.nabla_r;
@@ -1387,6 +1427,9 @@ impl System {
                     for k in 0..n {
                         let rate =
                             crm::rhs(&p, &s, start, list, k).map_err(|_| Error::NotFinite)?;
+                        if super::is_fluid(m.rho_pres_mu[k][3]) {
+                            r.time_steps[k] = (rate.courant_dt, rate.acceleration_dt);
+                        }
                         r.deriv[k] = rate.deriv_vel_rho;
                         r.d_tau_diag[k] = rate.d_tau_diag;
                         r.d_tau_off[k] = rate.d_tau_off;
@@ -1742,6 +1785,9 @@ struct SortedRates {
     free_surface: Vec<bool>,
     /// The volumetric strain rate of each MCC marker (`pcEvSv.y`).
     volumetric_rate: Vec<Option<f64>>,
+    /// The Courant-viscous and acceleration time steps of each fluid marker (s), the largest
+    /// float for the others (`courantViscousTimeStepD`, `accelerationTimeStepD`).
+    time_steps: Vec<(f64, f64)>,
 }
 
 impl SortedRates {

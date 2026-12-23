@@ -43,6 +43,8 @@
 #   16 c, shape (0 sphere, 1 cylinder along the body Z axis), shape center in the body frame(3), radius, length
 #   17 c, step, wall shift(3), source box min(3), max(3), destination grid box min(3), max(3), domain min(3), max(3)
 #      a move of the patch before the step
+#   20 c, step, least Courant-viscous time step, least acceleration time step, computeTimeStep   after each step of
+#      cases 0, 3 and 4 (the step size of the next step with use_variable_time_step)
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/sph-host.sh"
 sph_host_init "$@"
@@ -893,6 +895,8 @@ cat <<'CPP'
             std::fill(bceAcc.begin(), bceAcc.end(), mR3(0));
             std::fill(fs.begin(), fs.end(), 0u);
             std::fill(div.begin(), div.end(), Real(0));
+            std::fill(courant.begin(), courant.end(), std::numeric_limits<Real>::max());
+            std::fill(accdt.begin(), accdt.end(), std::numeric_limits<Real>::max());
             if (nb > 0)
                 launch((uint)nb, [&] { CalcRigidBceAcceleration_D(bceAcc.data(), body.data(), bodyIds.data(), bRot, bW, bAcc, bAlpha, toSorted.data(), 0); });
             if (paramsD.integration_scheme == IntegrationScheme::IMPLICIT_SPH) {
@@ -931,6 +935,17 @@ cat <<'CPP'
                 apply_bc(y);
             }
             if (err) fail("EulerStep_D failed");
+            // SphFluidDynamics::computeTimeStep after the step (GetCurrentStepSize of the next step with
+            // use_variable_time_step): 0.3 times the smaller of the least Courant-viscous and acceleration time steps
+            // over the listed markers, which ResetData filled with Real max and the fluid RHS kernels overwrite.
+            if (k.id == 0 || k.id == 3 || k.id == 4) {
+                Real mc = std::numeric_limits<Real>::max(), ma = mc;
+                for (uint q = 0; q < na; q++) {
+                    mc = std::min(mc, courant[q]);
+                    ma = std::min(ma, accdt[q]);
+                }
+                row(20, {double(k.id), double(step), double(mc), double(ma), 0.3 * std::min(double(mc), double(ma))});
+            }
             if (isph)
                 launch(na, [&] {
                     CopySortedToOriginalISPH_D(MarkerGroupImpl::NON_SOLID, y.pos.data(), y.vel.data(), y.rpm.data(), y.td.data(), y.to.data(), deriv.data(), srTau.data(), na,

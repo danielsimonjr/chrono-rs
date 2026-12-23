@@ -275,6 +275,8 @@ fn build(
     };
     // The table is the compiled step: the Cam-Clay RK2 stages read the strain rate as compiled.
     s.set_compiled_quirks(true);
+    // Cases 0, 3 and 4 record the variable time step after each step.
+    s.set_variable_time_step([0., 3., 4.].contains(&r[1]));
     if r[1] == 17. {
         assert!(s.set_active_domain(Vec3::splat(0.2)));
         assert!(s.set_free_flow_duration(2e-4));
@@ -432,6 +434,16 @@ fn replay_case(all: &[Vec<f64>], case: f64, max_steps: usize) -> usize {
             mine.iter()
                 .filter(move |r| r[0] == tag && r[2] == step as f64)
         };
+        // Rows 20: computeTimeStep after the step, the step size of the next one with the
+        // variable time step.
+        for r in at(20.) {
+            let what = format!("case {case} step {step} time step");
+            let (courant, acceleration) = sys.time_step_limits();
+            close(courant, r[3], &what);
+            close(acceleration, r[4], &what);
+            close(sys.current_step_size().unwrap(), r[5], &what);
+            checked += 1;
+        }
         for r in at(10.) {
             let i = r[3] as usize;
             let what = format!("case {case} step {step} boundary {i}");
@@ -828,6 +840,50 @@ fn crm_terrain_advances_a_vehicle_with_a_moving_active_domain() {
     }
     assert!(moves > 0);
     assert!(mbs.body(0).unwrap().position.x > wheel.position.x);
+}
+
+/// AdvanceCFD with the variable time step: the first fluid step takes the fixed step, the next
+/// ones `GetCurrentStepSize` (computeTimeStep of the previous step), the last one cut at the end of
+/// the coupling step. The fluid particles of the coupled system follow those sub-steps.
+#[test]
+fn the_coupled_fluid_follows_its_variable_time_step() {
+    use chrono_rs::fsi::FsiSystem;
+    use chrono_rs::physics::{Body, System as Mbs};
+    let all = rows();
+    let head = all.iter().find(|r| r[0] == 1. && r[1] == 0.).unwrap();
+    let shape = all.iter().find(|r| r[0] == 16. && r[1] == 0.);
+    let (mut fluid, _) = build(head, shape, None, None);
+    fluid.set_variable_time_step(true);
+    assert_eq!(fluid.current_step_size(), None);
+    let mut probe = fluid.clone();
+    let (h, fixed) = (1e-3, head[9]);
+    let mut steps = Vec::new();
+    let mut t = 0.;
+    while t < h {
+        let dt = probe
+            .current_step_size()
+            .unwrap_or(fixed)
+            .max(1e-6)
+            .min(h - t);
+        if dt <= 1e-6 * fixed {
+            break;
+        }
+        probe.step(dt).unwrap();
+        steps.push(dt);
+        t += dt;
+    }
+    assert_eq!(steps[0], fixed);
+    assert!(steps.len() < 7 && steps[1] > 2.5 * fixed, "{steps:?}");
+    let mut mbs = Mbs::new(Vec3::new(0., 0., -9.8));
+    mbs.add_body(Body::new(1., vec3(&head[22..25])).unwrap());
+    let mut fsi = FsiSystem::new(fluid, &mut mbs, &[0], fixed).unwrap();
+    fsi.step(&mut mbs, h).unwrap();
+    assert_eq!(fsi.fluid().time(), probe.time());
+    let n = probe.num_fluid();
+    assert_eq!(
+        fsi.fluid().state().position[..n],
+        probe.state().position[..n]
+    );
 }
 
 #[test]

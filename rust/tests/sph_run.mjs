@@ -166,6 +166,14 @@ async function replayCase(id) {
         run.step(dt, { record: true });
         const at = tag => mine.filter(r => r[0] === tag && r[2] === step);
         const rows10 = at(10), rows11 = at(11), rows12 = at(12), rows13 = at(13), rows14 = at(14);
+        // Rows 20 (cases 0, 3 and 4): computeTimeStep after the step, the next step size with the variable time step.
+        for (const r of at(20)) {
+            const t = run.timeStep(true), what = `case ${id} step ${step} time step`;
+            close(t.courant, r[3], what);
+            close(t.acceleration, r[4], what);
+            close(t.current, r[5], what);
+            checked++;
+        }
         // The Jacobi solves: iteration counts exactly, the last change to 1e-6 of itself (a difference of near iterates).
         for (const r of at(19)) {
             const { velocity: v, pressure: p } = run.record("solves"), what = `case ${id} step ${step} solves`;
@@ -257,6 +265,13 @@ const caseOptions = id => options(caseRows(id).find(r => r[0] === 1), caseRows(i
     assert.throws(() => terrain.terrainQuery([0, 0]));
     const plain = await createSphRun(module, caseOptions(17));
     assert.throws(() => plain.terrainQuery([0, 0, 0]));
+}
+// The variable time step before the first step: the largest float for both limits and no current step size.
+{
+    const run = await createSphRun(module, caseOptions(17));
+    const t = run.timeStep(true);
+    assert.deepEqual(t, { courant: Number.MAX_VALUE, acceleration: Number.MAX_VALUE, current: null });
+    assert.throws(() => run.timeStep(1));
 }
 await assert.rejects(createSphRun(module, caseOptions(2)));
 

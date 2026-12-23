@@ -61,11 +61,20 @@ pub trait FluidPhase: Clone {
     fn solid_load(&self, i: usize) -> Option<(Vec3, Vec3)>;
     /// `SetGravitationalAcceleration` (m/s²); false, unchanged, for a refused vector.
     fn set_gravity(&mut self, gravity: Vec3) -> bool;
+    /// `GetCurrentStepSize`: the step size (s) that the fluid asks for, None for the fixed step
+    /// of the coupling (`GetStepSize`).
+    fn current_step_size(&self) -> Option<f64> {
+        None
+    }
 }
 
 impl FluidPhase for run::System {
     fn num_bodies(&self) -> usize {
         run::System::num_bodies(self)
+    }
+
+    fn current_step_size(&self) -> Option<f64> {
+        run::System::current_step_size(self)
     }
 
     fn load_solid_state(&mut self, i: usize, state: BodyState) -> bool {
@@ -617,10 +626,17 @@ impl<F: FluidPhase> FsiSystem<F> {
         let threshold = 1e-6 * self.step_cfd;
         let mut t = 0.;
         let mut last = (0., 0.);
+        let mut steps = 0;
         while t < step {
-            let h = self.step_cfd.max(MIN_STEP).min(step - t);
+            // The variable time step of the fluid (GetCurrentStepSize) or the fixed one.
+            let current = self.fluid.current_step_size().unwrap_or(self.step_cfd);
+            let h = current.max(MIN_STEP).min(step - t);
             if h <= threshold {
                 break;
+            }
+            steps += 1;
+            if !h.is_finite() || steps > MAX_SUBSTEPS {
+                return Err(Error::InvalidInput);
             }
             let start = self.now();
             self.fluid.do_step(h)?;

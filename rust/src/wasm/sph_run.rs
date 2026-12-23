@@ -846,6 +846,25 @@ pub extern "C" fn sph_run_terrain_query(x: f64, y: f64, z: f64) -> i32 {
     }
 }
 
+/// `use_variable_time_step` of the system (0 off, 1 on), then publish the least Courant-viscous
+/// and acceleration time steps of the last step and `GetCurrentStepSize` (s, -1 for the fixed
+/// step). Returns 3, or -1 without a system or for another flag (unchanged).
+#[no_mangle]
+pub extern "C" fn sph_run_time_step(variable: u32) -> i32 {
+    let out = RUN.with_borrow_mut(|slot| match (slot.as_mut(), variable) {
+        (Some((s, _, _)), 0 | 1) => {
+            s.set_variable_time_step(variable == 1);
+            let (c, a) = s.time_step_limits();
+            Some(vec![c, a, s.current_step_size().unwrap_or(-1.)])
+        }
+        _ => None,
+    });
+    match out {
+        Some(v) => publish(v) as i32,
+        None => -1,
+    }
+}
+
 fn state_values(out: &mut Vec<f64>, a: &Arrays, i: usize) {
     let (p, v, r) = (a.position[i], a.velocity[i], a.rho_pres_mu[i]);
     let (d, o, c) = (a.tau_diag[i], a.tau_off[i], a.pc_ev_sv[i]);
