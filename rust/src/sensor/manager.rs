@@ -229,7 +229,7 @@ pub struct RenderedSensor {
     settings: Option<Box<RaySettings>>,
     // The queue of each access filter with its place in the filter list,
     // made when a manager takes the sensor.
-    access: Vec<(usize, LagQueue<SensorFrame>)>,
+    access: Box<[(usize, LagQueue<SensorFrame>)]>,
 }
 
 impl RenderedSensor {
@@ -294,7 +294,7 @@ impl RenderedSensor {
     fn open_access(&mut self) -> bool {
         let list = self.base.filter_list().enumerate();
         let access = list.filter(|(_, f)| matches!(f.kind(), FilterKind::Access(_)));
-        let queues: Option<Vec<_>> = access
+        let queues: Option<Box<[_]>> = access
             .map(|(i, _)| Some((i, LagQueue::new(&self.base)?)))
             .collect();
         match queues {
@@ -362,7 +362,7 @@ impl RenderedSensor {
             engine: 0,
             start: None,
             settings: None,
-            access: Vec::new(),
+            access: Box::default(),
         })
     }
     pub fn class(&self) -> SensorClass {
