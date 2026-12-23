@@ -3344,11 +3344,14 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         },
         // ChLinkMotorRotationSpeed with angle drift avoidance: frame is a world pose {position, rotation: [w, x, y, z]}
         // with Z along the axis; speed in rad/s, offset (SetAngleOffset) in radians.
-        addRotationSpeedMotor(rotor, stator, frame, { speed = 0, offset = 0, ...unknown } = {}) {
-            check(!Object.keys(unknown).length && Number.isFinite(speed) && Number.isFinite(offset) &&
+        // spindle is the SetSpindleConstraint of ChLinkMotorRotation: "revolute" (default), "free", "cylindrical" or
+        // "oldham".
+        addRotationSpeedMotor(rotor, stator, frame, { speed = 0, offset = 0, spindle = "revolute", ...unknown } = {}) {
+            const code = ["free", "revolute", "cylindrical", "oldham"].indexOf(spindle);
+            check(!Object.keys(unknown).length && Number.isFinite(speed) && Number.isFinite(offset) && code >= 0 &&
                 frame?.rotation?.length === 4);
             check(wasm.rotation_speed_joint(id(rotor), id(stator), ...vector(frame.position), ...frame.rotation,
-                speed, offset));
+                speed, offset, code));
             return wasm.joint_count() - 1;
         },
         setRotationSpeed(handle, speed) {
