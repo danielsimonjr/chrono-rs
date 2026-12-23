@@ -247,6 +247,19 @@ const s = await scene();
     // A rejected reduction keeps no system: stepping still throws.
     assert.throws(() => m.items.reduce({ ...options, frameRotation: [2, 0, 0, 0] }));
     assert.throws(() => m.items.step(2e-3));
+    // ComputeMassCenterFrame: Chrono's F0 position, and its axes up to order and signs with compiledQuirks.
+    {
+        const f = m.items.massCenterFrame({ compiledQuirks: true });
+        compare("centre of mass", f.position, options.framePosition, 1e-12);
+        const rot = ([w, x, y, z]) => [[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
+            [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)], [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]];
+        const [a, b] = [rot(f.rotation), rot(options.frameRotation)];
+        for (let i = 0; i < 3; ++i) for (let k = 0; k < 3; ++k) {
+            const d = Math.abs(a[0][i] * b[0][k] + a[1][i] * b[1][k] + a[2][i] * b[2][k]);
+            assert.ok(Math.min(d, Math.abs(d - 1)) < 1e-8, `axis ${i} ${k}: ${d}`);
+        }
+        assert.ok(m.items.massCenterFrame().mass === f.mass);
+    }
     const red = m.items.reduce(options);
     compare("frequencies", red.frequencies, frequencies, 1e-12);
     for (const [name, a, b] of [["Psi", red.psi, psi], ["M_red", red.mass, mRed], ["K_red", red.stiffness, kRed], ["R_red", red.damping, rRed]])

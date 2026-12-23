@@ -22683,6 +22683,15 @@ export async function createCmsItems(source) {
             check(size > 0);
             return state(reader(geometryResult(wasm, size)));
         },
+        // ComputeMassCenterFrame: mass, centre of mass, principal axes (ascending moments; with compiledQuirks the
+        // body inertia is added unrotated, as Chrono does) and the inertia about the centre of mass (9, by rows).
+        massCenterFrame({ compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean");
+            const size = wasm.cms_items_mass_center(compiledQuirks);
+            check(size === 17);
+            const d = geometryResult(wasm, size);
+            return { mass: d[0], position: d.slice(1, 4), rotation: d.slice(4, 8), inertia: d.slice(8, 17) };
+        },
         // ForceToRest: zero velocities of the boundary items, modal velocities and accelerations.
         forceToRest() {
             check(system);

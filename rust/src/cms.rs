@@ -16,7 +16,7 @@ mod system;
 pub use damping::{CmsDamping, CmsQuirks};
 pub use items::{
     CmsBlock, CmsItem, CmsItems, CmsNode, CmsRow, ItemCounts, ItemError, ItemId, ItemKind,
-    ListSizes, NodeRef, MAX_BLOCKS, MAX_BLOCK_ENTRIES, MAX_NODES, MAX_ROWS,
+    ListSizes, MassCenterFrame, NodeRef, MAX_BLOCKS, MAX_BLOCK_ENTRIES, MAX_NODES, MAX_ROWS,
 };
 pub use matrix::Mat;
 pub use reduction::{

@@ -303,6 +303,20 @@ pub extern "C" fn cms_items_write(mask: u32, one_indexed: bool) -> i32 {
     }
 }
 
+/// Mass properties and frame of the centre of mass of the items (`ComputeMassCenterFrame`): DATA
+/// receives the mass, the position (3), the rotation (w, x, y, z) and the inertia about the centre
+/// of mass (9, by rows). Returns 17, or 0 without free node.
+#[no_mangle]
+pub extern "C" fn cms_items_mass_center(compiled_quirks: bool) -> usize {
+    let Some(f) = ITEMS.with_borrow(|items| items.mass_center_frame(compiled_quirks)) else {
+        return 0;
+    };
+    let (p, q) = (f.position, f.rotation);
+    let mut out = vec![f.mass, p.x, p.y, p.z, q.w, q.x, q.y, q.z];
+    out.extend(f.inertia.iter().flatten());
+    output(out)
+}
+
 fn state_output(system: &CmsSystem) -> Vec<f64> {
     let (x, v) = system.assembly().state();
     let (f, _) = system.assembly().floating_frame();

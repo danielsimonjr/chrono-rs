@@ -82,6 +82,16 @@ impl CmsNode {
     }
 }
 
+/// Mass, centre of mass (m) and its frame with principal axes, and the inertia tensor about the
+/// centre of mass in the absolute frame (kg m²), of [CmsItems::mass_center_frame].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MassCenterFrame {
+    pub mass: f64,
+    pub position: Vec3,
+    pub rotation: Quat,
+    pub inertia: [[f64; 3]; 3],
+}
+
 /// A node of an item: the item and the index of the node in it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NodeRef {
@@ -804,6 +814,106 @@ impl CmsItems {
             }
         }
         Ok(files)
+    }
+
+    /// Mass properties of the items and the frame of their centre of mass with principal axes
+    /// (`ChCmsAssembly::ComputeMassCenterFrame`), which Chrono takes as the initial floating frame
+    /// F0. Free bodies (boundary and internal) count with their mass and inertia; the nodes of the
+    /// meshes, fixed ones included, as point masses: their own mass plus the mass that the blocks
+    /// of the meshes lump at them, the sum of the translational x entries of the node's row of the
+    /// block mass (half the element mass at each node of a beam, as `ComputeNodalMass`). Without
+    /// mass, the frame is the first free node, as in Chrono.
+    ///
+    /// The principal axes are the eigenvectors of the inertia about the centre of mass in
+    /// ascending order of the moments, right-handed. Chrono takes them in the order of the
+    /// unsymmetric `Eigen::EigenSolver`, which is not specified, so its rotation can differ by a
+    /// signed permutation of the axes (both are principal frames; F0 is an input of
+    /// [Self::full_model]). Chrono adds the inertia of each body in the body frame to the
+    /// tensor in the absolute frame (ChCmsAssembly.cpp:297-298), unrotated; `compiled_quirks`
+    /// keeps that, the default rotates it. Returns None without free node or for non-finite
+    /// mass properties.
+    pub fn mass_center_frame(&self, compiled_quirks: bool) -> Option<MassCenterFrame> {
+        let mut mass = 0.;
+        let mut weighted = Vec3::ZERO;
+        let mut j = [[0.; 3]; 3];
+        let point = |j: &mut [[f64; 3]; 3], m: f64, p: Vec3| {
+            let r = [p.x, p.y, p.z];
+            let r2 = p.dot(p);
+            for (a, row) in j.iter_mut().enumerate() {
+                for (b, v) in row.iter_mut().enumerate() {
+                    *v += m * (if a == b { r2 } else { 0. } - r[a] * r[b]);
+                }
+            }
+            m
+        };
+        for id in self.bodies() {
+            let (item, _) = self.item(id)?;
+            let node = item.nodes()[0];
+            if node.fixed {
+                continue;
+            }
+            let inertia = if compiled_quirks {
+                node.inertia
+            } else {
+                let r = crate::rotation::raw_quat_matrix(node.rotation);
+                let mut out = [[0.; 3]; 3];
+                for (a, row) in out.iter_mut().enumerate() {
+                    for (b, v) in row.iter_mut().enumerate() {
+                        *v = (0..3)
+                            .flat_map(|k| (0..3).map(move |l| (k, l)))
+                            .map(|(k, l)| r[a][k] * node.inertia[k][l] * r[b][l])
+                            .sum();
+                    }
+                }
+                out
+            };
+            for (row, add) in j.iter_mut().zip(inertia) {
+                row.iter_mut().zip(add).for_each(|(v, x)| *v += x);
+            }
+            mass += point(&mut j, node.mass, node.position);
+            weighted += node.position * node.mass;
+        }
+        let meshes = self.meshes();
+        let mut lumped = std::collections::HashMap::new();
+        for &id in &meshes {
+            let (item, _) = self.item(id)?;
+            for block in item.blocks() {
+                let n = 6 * block.nodes.len();
+                for (a, r) in block.nodes.iter().enumerate() {
+                    let m: f64 = (0..block.nodes.len())
+                        .map(|b| block.mass[6 * a * n + 6 * b])
+                        .sum();
+                    *lumped.entry((r.item, r.node)).or_insert(0.) += m;
+                }
+            }
+        }
+        for &id in &meshes {
+            let (item, _) = self.item(id)?;
+            for (k, node) in item.nodes().iter().enumerate() {
+                let m = node.mass + lumped.get(&(id, k)).copied().unwrap_or(0.);
+                mass += point(&mut j, m, node.position);
+                weighted += node.position * m;
+            }
+        }
+        let first = *self.layout().0.first()?;
+        if mass == 0. {
+            return Some(MassCenterFrame {
+                mass,
+                position: first.position,
+                rotation: first.rotation,
+                inertia: [[0.; 3]; 3],
+            });
+        }
+        let c = weighted * (1. / mass);
+        point(&mut j, -mass, c);
+        let (_, axes) = crate::eigen3::symmetric_eigen(j)?;
+        let rotation = crate::mbd_matrix::Matrix(axes).quaternion()?;
+        (mass.is_finite() && c.is_finite()).then_some(MassCenterFrame {
+            mass,
+            position: c,
+            rotation,
+            inertia: j,
+        })
     }
 
     /// The full model of the reduction: the matrices of [Self::subassembly_matrices], the boundary

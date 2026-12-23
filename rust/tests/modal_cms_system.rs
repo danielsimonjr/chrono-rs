@@ -805,3 +805,111 @@ fn reduced_model_archive_restores_the_assembly() {
     assert_eq!(restored.set_assembly(small), Err(CmsError::InvalidInput));
     assert_eq!(format!("{:?}", restored.assembly()), before);
 }
+
+// Rotation matrix (rows) of a unit quaternion.
+fn matrix(q: Quat) -> [[f64; 3]; 3] {
+    let (w, x, y, z) = (q.w, q.x, q.y, q.z);
+    [
+        [
+            1. - 2. * (y * y + z * z),
+            2. * (x * y - w * z),
+            2. * (x * z + w * y),
+        ],
+        [
+            2. * (x * y + w * z),
+            1. - 2. * (x * x + z * z),
+            2. * (y * z - w * x),
+        ],
+        [
+            2. * (x * z - w * y),
+            2. * (y * z + w * x),
+            1. - 2. * (x * x + y * y),
+        ],
+    ]
+}
+
+// ComputeMassCenterFrame: the centre of mass of Chrono's F0 and its principal axes, up to the
+// order and the signs of the axes, which Chrono takes from the unsymmetric Eigen solver.
+// The axes are columns of row-major matrices: index loops read clearer than iterators here.
+#[allow(clippy::needless_range_loop)]
+#[test]
+fn mass_center_frame_is_the_initial_floating_frame_of_chrono() {
+    let s = scene();
+    let mut r = Reader::new(rows("4").next().unwrap());
+    for _ in 0..4 {
+        r.next();
+    }
+    let _gravity = r.vec3();
+    let (fp, fq) = (r.vec3(), r.quat());
+    let mut mismatch = Vec::new();
+    for quirks in [true, false] {
+        let f = s.items.mass_center_frame(quirks).unwrap();
+        let e = (f.position - fp).norm() / fp.norm();
+        assert!(e <= 1e-12, "position {e:e}");
+        assert!(f.mass > 0.);
+        // R_rsᵀ R_chrono is a signed permutation.
+        let (a, b) = (matrix(f.rotation), matrix(fq));
+        let mut worst = 0_f64;
+        for i in 0..3 {
+            for k in 0..3 {
+                let d: f64 = (0..3).map(|l| a[l][i] * b[l][k]).sum();
+                worst = worst.max(d.abs().min((d.abs() - 1.).abs()));
+            }
+        }
+        mismatch.push(worst);
+        // The axes diagonalize the inertia about the centre of mass, in ascending order.
+        let mut moments = [0.; 3];
+        for (i, m) in moments.iter_mut().enumerate() {
+            let ji: Vec<f64> = (0..3)
+                .map(|row| (0..3).map(|c| f.inertia[row][c] * a[c][i]).sum())
+                .collect();
+            *m = (0..3).map(|row| a[row][i] * ji[row]).sum();
+            for row in 0..3 {
+                assert!((ji[row] - *m * a[row][i]).abs() <= 1e-10 * f.inertia[0][0].abs().max(1.));
+            }
+        }
+        assert!(moments[0] <= moments[1] && moments[1] <= moments[2]);
+    }
+    println!("axes against Chrono, compiled quirks then default: {mismatch:?}");
+    assert!(mismatch[0] <= 1e-8, "{mismatch:?}");
+    // The scene has a rotated body: Chrono's unrotated inertia moves the axes.
+    assert!(mismatch[1] > 1e-4, "{mismatch:?}");
+    // One body rotated by q with inertia diag(1, 2, 3) in its frame: the principal axes are the
+    // body axes (ascending moments), at the body position; Chrono's tensor stays diag(1, 2, 3).
+    let q = Quat::new(0.9, 0.3, -0.2, 0.25).normalized();
+    let mut one = CmsItems::new();
+    let mut node = CmsNode::new(
+        Vec3::new(1., 2., 3.),
+        q,
+        5.,
+        [[1., 0., 0.], [0., 2., 0.], [0., 0., 3.]],
+    );
+    node.velocity = Vec3::ZERO;
+    one.add_body(CmsItem::body(node)).unwrap();
+    let f = one.mass_center_frame(false).unwrap();
+    assert_eq!(f.mass, 5.);
+    assert!((f.position - Vec3::new(1., 2., 3.)).norm() <= 1e-15);
+    let (a, b) = (matrix(f.rotation), matrix(q));
+    for i in 0..3 {
+        let d: f64 = (0..3).map(|l| a[l][i] * b[l][i]).sum();
+        assert!((d.abs() - 1.).abs() <= 1e-12, "axis {i}: {d}");
+    }
+    let chrono = one.mass_center_frame(true).unwrap();
+    assert_eq!(chrono.inertia, [[1., 0., 0.], [0., 2., 0.], [0., 0., 3.]]);
+    // Without mass, the first free node; without any node, nothing.
+    let mut massless = CmsItems::new();
+    massless
+        .add_body(CmsItem::body(CmsNode::new(
+            Vec3::new(4., 0., 0.),
+            q,
+            0.,
+            [[0.; 3]; 3],
+        )))
+        .unwrap();
+    let f = massless.mass_center_frame(false).unwrap();
+    assert_eq!(
+        (f.mass, f.position, f.rotation),
+        (0., Vec3::new(4., 0., 0.), q)
+    );
+    assert!(CmsItems::new().mass_center_frame(false).is_none());
+}
