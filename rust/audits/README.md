@@ -429,7 +429,7 @@ test evidence can still have an implementation.
 | [ChArchiveUtils.h](ChArchiveUtils.h.tsv) | 50 | 45 | 45 | 45 |
 | [ChArchiveXML.h](ChArchiveXML.h.tsv) | 40 | 2 | 2 | 0 |
 | [ChObjectExplorer.h](ChObjectExplorer.h.tsv) | 33 | 31 | 33 | 31 |
-| [ChConstraint.h](ChConstraint.h.tsv) | 45 | 11 | 13 | 18 |
+| [ChConstraint.h](ChConstraint.h.tsv) | 45 | 3 | 5 | 8 |
 | [ChConstraintContactNormal.h](ChConstraintContactNormal.h.tsv) | 14 | 1 | 1 | 7 |
 | [ChConstraintContactTangential.h](ChConstraintContactTangential.h.tsv) | 7 | 2 | 2 | 5 |
 | [ChConstraintNgeneric.h](ChConstraintNgeneric.h.tsv) | 18 | 17 | 17 | 17 |
@@ -1166,7 +1166,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 23735 | 8802 | 10488 | 9672 |
+| **All reviewed declarations** | 23735 | 8794 | 10480 | 9662 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

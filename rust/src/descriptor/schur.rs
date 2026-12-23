@@ -35,11 +35,12 @@ impl SystemDescriptor {
         let x = self.state();
         let (mut violation, mut complementarity) = (0.0_f64, 0.0_f64);
         for row in &self.rows {
-            let residual = self.row_product(row, &x) + row.compliance * row.lambda + row.bias;
+            let residual =
+                self.row_product(row, &x) + row.flags.compliance() * row.lambda + row.bias;
             if !residual.is_finite() {
                 return Err(NumericalBreakdown);
             }
-            let error = if row.unilateral {
+            let error = if row.flags.is_unilateral() {
                 complementarity = complementarity.max((residual * row.lambda).abs());
                 residual.min(0.)
             } else {
@@ -98,11 +99,11 @@ impl SystemDescriptor {
             let group = self.rows[start..].get(..3).ok_or(InvalidInput)?;
             if group
                 .iter()
-                .any(|r| r.disabled || r.variables != group[0].variables)
+                .any(|r| !r.flags.is_active() || r.variables != group[0].variables)
             {
                 return Err(InvalidInput);
             }
-            active += gap.iter().filter(|r| !r.disabled).count();
+            active += gap.iter().filter(|r| r.flags.is_active()).count();
             groups.push(active);
             active += 3;
             cursor = start + 3;
@@ -118,7 +119,7 @@ impl SystemDescriptor {
         }
         let mut result = Vec::with_capacity(self.k);
         for row in self.active_rows() {
-            let mut entry = row.compliance;
+            let mut entry = row.flags.compliance();
             if let Some(m) = &self.inverse_mass {
                 for (offset, j) in self.sides(row) {
                     for (i, a) in j.iter().enumerate() {
@@ -158,7 +159,7 @@ impl SystemDescriptor {
         let result = checked(
             self.active_rows()
                 .zip(lambda)
-                .map(|(r, l)| self.row_product(r, &correction) + r.compliance * l)
+                .map(|(r, l)| self.row_product(r, &correction) + r.flags.compliance() * l)
                 .collect(),
         )?;
         let diagonal = if inverse_diagonal {
