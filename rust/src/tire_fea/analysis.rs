@@ -10,6 +10,7 @@
 //! torque (N m) of the Reissner nodes.
 
 use super::{Error, LayerMaterial, Region, Shell, TireElement, TireMesh, TireNode};
+use crate::hexa;
 use crate::math::Vec3;
 use crate::quadrature::GaussLegendre;
 use crate::shell_ancf::{self, Layer as AncfLayer};
@@ -242,12 +243,47 @@ fn nodal_masses(
     })
 }
 
+/// Node masses of a lug `ChElementHexaCorot_8`: none as compiled (the class
+/// does not override `ComputeNodalMass`), otherwise its lumped mass `V rho / 8`
+/// on each node, as `ComputeKRMmatricesGlobal` lumps it.
+fn lug_masses(
+    mesh: &TireMesh,
+    element: &TireElement,
+    compiled_quirks: bool,
+) -> Result<Vec<f64>, Error> {
+    if compiled_quirks {
+        return Ok(vec![0.; element.nodes.len()]);
+    }
+    let [young, poisson, density, _] = mesh.lug_material.ok_or(Error::InvalidMaterial)?;
+    let material =
+        hexa::Material::new(young, poisson, density).map_err(|_| Error::InvalidMaterial)?;
+    let positions = element
+        .nodes
+        .iter()
+        .map(|&n| mesh.nodes.get(n).map(|n| n.position))
+        .collect::<Option<Vec<Vec3>>>()
+        .ok_or(Error::InvalidInput)?;
+    let lug = hexa::Element::new(hexa::Kind::Hexa8, &positions, material, None)
+        .map_err(|_| Error::Element)?;
+    Ok(vec![lug.lumped_node_mass(); element.nodes.len()])
+}
+
 /// `ChMesh::ComputeMassProperties` of the mesh in its current node positions.
+/// `element_masses` lists the shells, then the lugs, in element order.
 pub fn mass_properties(mesh: &TireMesh, compiled_quirks: bool) -> Result<MassProperties, Error> {
     let mut node_masses = vec![0.; mesh.nodes.len()];
     let mut element_masses = Vec::with_capacity(mesh.elements.len());
     for element in shells(mesh) {
         let masses = nodal_masses(mesh, element, compiled_quirks)?;
+        let mut total = 0.;
+        for (k, m) in masses.iter().enumerate() {
+            node_masses[element.nodes[k]] += m;
+            total += m;
+        }
+        element_masses.push(total);
+    }
+    for element in mesh.elements.iter().filter(|e| e.region == Region::Lug) {
+        let masses = lug_masses(mesh, element, compiled_quirks)?;
         let mut total = 0.;
         for (k, m) in masses.iter().enumerate() {
             node_masses[element.nodes[k]] += m;

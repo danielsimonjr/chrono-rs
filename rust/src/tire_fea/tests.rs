@@ -209,3 +209,42 @@ fn rim_nodes_and_pressure_resultant() {
     let scale = q.iter().fold(0f64, |m, v| m.max(v.abs()));
     assert!(net.norm() < 1e-9 * scale, "net pressure force {net:?}");
 }
+
+#[test]
+fn default_reissner_mass_includes_the_lugs() {
+    // ChDeformableTire::GetTireMass documents the tire mass; the lugs of
+    // ReissnerTire are part of the tire. The lumped mass of a
+    // ChElementHexaCorot_8 is V rho / 8 on each node.
+    let text = include_str!("../../../data/vehicle/hmmwv/tire/HMMWV_ReissnerTire.json");
+    let mut s = TireSpec::from_reissner_json(text).unwrap();
+    s.set_divisions(6, 2, 4, 2).unwrap();
+    s.lugs.as_mut().unwrap().copies = 2;
+    let mesh = s.build(&moving_frame(), false).unwrap();
+    let mut without = mesh.clone();
+    without.elements.retain(|e| e.region != Region::Lug);
+    let shells = analysis::mass_properties(&without, false).unwrap().mass;
+    let [young, poisson, density, _] = mesh.lug_material.unwrap();
+    let material = crate::hexa::Material::new(young, poisson, density).unwrap();
+    let mut lugs = 0.;
+    for e in mesh.elements.iter().filter(|e| e.region == Region::Lug) {
+        let p: Vec<Vec3> = e.nodes.iter().map(|&n| mesh.nodes[n].position).collect();
+        let hexa = crate::hexa::Element::new(crate::hexa::Kind::Hexa8, &p, material, None)
+            .expect("lug hexahedron");
+        assert!(hexa.volume() > 0.);
+        lugs += hexa.mass();
+    }
+    assert!(lugs > 0.);
+    let all = analysis::mass_properties(&mesh, false).unwrap();
+    assert!(
+        (all.mass - (shells + lugs)).abs() < 1e-12 * all.mass,
+        "{} vs {} + {}",
+        all.mass,
+        shells,
+        lugs
+    );
+    assert_eq!(all.element_masses.len(), mesh.elements.len());
+    // As compiled, neither the shells nor the lugs lump a mass.
+    let compiled = analysis::mass_properties(&mesh, true).unwrap();
+    assert_eq!(compiled.mass, 0.);
+    assert_eq!(compiled.element_masses.len(), mesh.elements.len());
+}

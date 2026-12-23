@@ -33,7 +33,8 @@
 //!   Reissner tire is zero and its inertia is the zero matrix, while
 //!   `ChDeformableTire.h` documents the tire mass. The default takes the node
 //!   masses of the lumped Reissner mass matrix (`ComputeKRMmatricesGlobal`
-//!   with `Mfactor = 1`). The lug elements are left out in both modes.
+//!   with `Mfactor = 1`) and the lumped lug masses `V rho / 8` of
+//!   `ChElementHexaCorot_8::ComputeKRMmatricesGlobal`.
 //! - `ANCFTire(const rapidjson::Document&)` (`ANCFTire.cpp:41`) leaves
 //!   `m_ANCF8` uninitialised, so a document without "8-Node Elements" builds
 //!   either element type. The file constructor sets it to false, which this
