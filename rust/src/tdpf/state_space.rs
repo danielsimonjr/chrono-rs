@@ -596,8 +596,38 @@ pub fn modes(fit: &Fit) -> Option<Vec<Mode>> {
         }
     }
     let (u, t) = complex_schur(&a).ok()?;
-    let lambda: Vec<C64> = (0..n).map(|k| t.get(k, k)).collect();
-    let scale = lambda
+    let raw: Vec<C64> = (0..n).map(|k| t.get(k, k)).collect();
+    // Eigen's real EigenSolver returns exactly real eigenvalues and exact conjugate pairs; the
+    // complex Schur form of a real matrix leaves both off by rounding relative to |λ|, which
+    // the absolute tolerances of 1e-10 below reject for fast poles. Restore both first.
+    let close = |l: C64| 1e-9 * l.abs().max(1.);
+    let mut lambda = raw.clone();
+    for l in &mut lambda {
+        if l.im.abs() <= close(*l) {
+            *l = C64::real(l.re);
+        }
+    }
+    let mut paired = vec![false; n];
+    for k in 0..n {
+        if paired[k] || lambda[k].im == 0. {
+            continue;
+        }
+        let partner = (k + 1..n)
+            .filter(|&j| !paired[j] && lambda[j].im != 0.)
+            .map(|j| (j, (lambda[j] - lambda[k].conj()).abs()))
+            .filter(|&(_, d)| d <= close(lambda[k]))
+            .min_by(|x, y| x.1.total_cmp(&y.1));
+        if let Some((j, _)) = partner {
+            let re = 0.5 * (lambda[k].re + lambda[j].re);
+            let im = 0.5 * (lambda[k].im - lambda[j].im);
+            lambda[k] = C64::new(re, im);
+            lambda[j] = C64::new(re, -im);
+            paired[k] = true;
+            paired[j] = true;
+        }
+    }
+    let lambda = lambda;
+    let scale = raw
         .iter()
         .fold(0., |m: f64, l| m.max(l.abs()))
         .max(f64::MIN_POSITIVE);
@@ -614,13 +644,13 @@ pub fn modes(fit: &Fit) -> Option<Vec<Mode>> {
         y[k] = C64::ONE;
         for i in (0..k).rev() {
             let s = (i + 1..=k).fold(C64::ZERO, |s, j| s + t.get(i, j) * y[j]);
-            y[i] = -s / safe(t.get(i, i) - lambda[k]);
+            y[i] = -s / safe(t.get(i, i) - raw[k]);
         }
         let mut w = vec![C64::ZERO; n];
         w[k] = C64::ONE;
         for j in k + 1..n {
             let s = (k..j).fold(C64::ZERO, |s, i| s + w[i] * t.get(i, j));
-            w[j] = -s / safe(t.get(j, j) - lambda[k]);
+            w[j] = -s / safe(t.get(j, j) - raw[k]);
         }
         // r = U y, l = w Uᴴ.
         let r: Vec<C64> = (0..n)

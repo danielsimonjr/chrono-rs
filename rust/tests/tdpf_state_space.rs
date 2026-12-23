@@ -487,3 +487,73 @@ fn modes_integrate_the_fitted_kernels() {
     assert!(peak > 1e3, "{peak}");
     assert!(worst <= 1e-9 * peak, "{worst} vs {peak}");
 }
+
+#[test]
+fn fast_poles_keep_their_modes() {
+    // Eigen's real EigenSolver returns exact conjugate pairs and exactly real eigenvalues, so
+    // the compiled model keeps every stable pole. A fit of a short RIRF spacing has poles of
+    // large magnitude; each must stay a mode here too, with the kernel of the realization.
+    use chrono_rs::tdpf::state_space::{modes, Fit};
+    let c = 0.6f64.cos();
+    let s = 0.6f64.sin();
+    // Orthogonal similarity: rotation about (1, 1, 1) / √3 by 0.6 rad.
+    let k = 1. / 3f64.sqrt();
+    let u = [k, k, k];
+    let mut q = [[0.; 3]; 3];
+    for i in 0..3 {
+        for j in 0..3 {
+            let cross = match (i, j) {
+                (0, 1) => -u[2],
+                (0, 2) => u[1],
+                (1, 0) => u[2],
+                (1, 2) => -u[0],
+                (2, 0) => -u[1],
+                (2, 1) => u[0],
+                _ => 0.,
+            };
+            q[i][j] = c * f64::from(i == j) + (1. - c) * u[i] * u[j] + s * cross;
+        }
+    }
+    for scale in [1., 1e3, 1e5, 1e7] {
+        let d = [[-0.8, 3.1, 0.], [-3.1, -0.8, 0.], [0., 0., -1.7]];
+        let mut a = vec![0.; 9];
+        for i in 0..3 {
+            for j in 0..3 {
+                a[i * 3 + j] = scale
+                    * (0..3)
+                        .flat_map(|l| (0..3).map(move |m| (l, m)))
+                        .map(|(l, m)| q[i][l] * d[l][m] * q[j][m])
+                        .sum::<f64>();
+            }
+        }
+        let fit = Fit {
+            order: 3,
+            r2: 1.,
+            a,
+            b: vec![0.7, -0.2, 1.1],
+            c: vec![0.4, 0.9, -0.3],
+            d: 0.,
+        };
+        let m = modes(&fit).unwrap();
+        assert_eq!(m.len(), 2, "scale {scale}: {m:?}");
+        assert_eq!(
+            m.iter().filter(|x| x.omega == 0.).count(),
+            1,
+            "scale {scale}"
+        );
+        for t in [0., 0.2 / scale, 1. / scale] {
+            let from_modes: f64 = m
+                .iter()
+                .map(|x| {
+                    (-x.alpha * t).exp()
+                        * (x.h_c * (x.omega * t).cos() + x.h_s * (x.omega * t).sin())
+                })
+                .sum();
+            let want = fit.kernel(t).unwrap();
+            assert!(
+                (from_modes - want).abs() <= 1e-9 * want.abs().max(1.),
+                "scale {scale} t {t}: {from_modes} vs {want}"
+            );
+        }
+    }
+}
