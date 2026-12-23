@@ -588,6 +588,7 @@ peri-kinds.csv	peri-kinds		peri-kinds.csv
 peri-implicit.csv	peri-implicit		peri-implicit.csv
 peri-implicit-break.csv	peri-implicit-break		peri-implicit-break.csv
 peri-horizons.csv	peri-horizons		peri-horizons.csv
+peri-horizons-radius.csv	peri-horizons-radius		peri-horizons-radius.csv
 peri-surfaces.csv	peri-surfaces		peri-surfaces.csv
 pjacobi-boxed.csv	pjacobi		boxed.csv
 pjacobi-contact.csv	pjacobi-contact		cpp.csv

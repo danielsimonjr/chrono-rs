@@ -205,7 +205,11 @@ const MAX_MEMBERS: usize = 1_000_000;
 /// or -1 for invalid input with the previous network kept.
 #[no_mangle]
 pub extern "C" fn peri_new_composite(nodes: u32, horizon: f64, gx: f64, gy: f64, gz: f64) -> i32 {
-    composite(nodes as usize, Some(horizon), Vec3::new(gx, gy, gz))
+    composite(
+        nodes as usize,
+        PerNode::None(horizon),
+        Vec3::new(gx, gy, gz),
+    )
 }
 
 /// [System::new_composite_with_horizons]: the buffer of
@@ -214,20 +218,46 @@ pub extern "C" fn peri_new_composite(nodes: u32, horizon: f64, gx: f64, gy: f64,
 /// with the previous network kept.
 #[no_mangle]
 pub extern "C" fn peri_new_composite_horizons(nodes: u32, gx: f64, gy: f64, gz: f64) -> i32 {
-    composite(nodes as usize, None, Vec3::new(gx, gy, gz))
+    composite(nodes as usize, PerNode::Horizons, Vec3::new(gx, gy, gz))
 }
 
-/// A composite from the buffer, with the system horizon `horizon` or, for
-/// `None`, one horizon per node after the masses.
-fn composite(n: usize, horizon: Option<f64>, gravity: Vec3) -> i32 {
-    let per_node = 9 + usize::from(horizon.is_none());
+/// [System::new_composite_with_radii]: the buffer of
+/// [peri_new_composite_horizons] with one collision radius (m) per node
+/// after the horizons. Returns the bond count, or -1 for invalid input with
+/// the previous network kept.
+#[no_mangle]
+pub extern "C" fn peri_new_composite_radii(nodes: u32, gx: f64, gy: f64, gz: f64) -> i32 {
+    composite(nodes as usize, PerNode::Radii, Vec3::new(gx, gy, gz))
+}
+
+/// What a composite buffer holds per node after the masses.
+#[derive(Clone, Copy)]
+enum PerNode {
+    /// Nothing: every node takes the parts' horizons or this one (m).
+    None(f64),
+    /// One horizon.
+    Horizons,
+    /// One horizon, then one collision radius.
+    Radii,
+}
+
+/// A composite from the buffer, with the values `extra` per node after the
+/// masses.
+fn composite(n: usize, extra: PerNode, gravity: Vec3) -> i32 {
+    let columns = match extra {
+        PerNode::None(_) => 0,
+        PerNode::Horizons => 1,
+        PerNode::Radii => 2,
+    };
+    let per_node = 9 + columns;
     let model = DATA.with_borrow(|data| {
         if n == 0 || n > 100_000 || data.len() < per_node * n {
             return None;
         }
         let (rows, rest) = data.split_at(8 * n);
         let (masses, rest) = rest.split_at(n);
-        let (horizons, mut rest) = rest.split_at(n * usize::from(horizon.is_none()));
+        let (horizons, rest) = rest.split_at(n * usize::from(columns > 0));
+        let (radii, mut rest) = rest.split_at(n * usize::from(columns > 1));
         // The part headers first: counts, then the total, before allocating.
         let (mut scan, mut members) = (rest, 0usize);
         for _ in 0..=MAX_PARTS {
@@ -316,13 +346,21 @@ fn composite(n: usize, horizon: Option<f64>, gravity: Vec3) -> i32 {
                 boundary: false,
             });
         }
-        match horizon {
-            Some(h) => System::new_composite(list, masses.to_vec(), parts, h, gravity),
-            None => System::new_composite_with_horizons(
+        match extra {
+            PerNode::None(h) => System::new_composite(list, masses.to_vec(), parts, h, gravity),
+            PerNode::Horizons => System::new_composite_with_horizons(
                 list,
                 masses.to_vec(),
                 parts,
                 horizons.to_vec(),
+                gravity,
+            ),
+            PerNode::Radii => System::new_composite_with_radii(
+                list,
+                masses.to_vec(),
+                parts,
+                horizons.to_vec(),
+                radii.to_vec(),
                 gravity,
             ),
         }

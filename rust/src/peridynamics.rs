@@ -261,6 +261,9 @@ impl Matter {
     }
 }
 
+/// The horizon (m) of each node and the half size (m) of its broadphase box.
+type NodeReach = (Vec<f64>, Vec<f64>);
+
 /// One matter of a composite cloud ([System::new_composite]): its law, the
 /// indices of its nodes and the horizon of its nodes.
 #[derive(Debug, Clone, PartialEq)]
@@ -538,7 +541,7 @@ impl System {
         parts: Vec<Part>,
         horizon: f64,
         gravity: Vec3,
-        horizons: Option<Vec<f64>>,
+        horizons: Option<NodeReach>,
     ) -> Result<Self, Error> {
         let mut seen = vec![0u64; nodes.len()];
         if parts.is_empty()
@@ -592,21 +595,23 @@ impl System {
 
     /// [System::new_composite] with one horizon per node in m
     /// (ChNodePeri::SetHorizonRadius), in place of [Part::horizon], which
-    /// must be `None`. As ChMatterPeri::AddProximity compares the distance
-    /// with the horizon of one node of the pair, the lower-address node, a
-    /// part bonds a pair of its nodes when their distance is at most the
-    /// horizon of the node with the lower index, and when the boxes of half
-    /// size horizon/2 around the two nodes overlap (the Bullet broadphase
-    /// that reports the pair): on each axis the separation is at most the
-    /// mean of the two horizons. The index stands for the address, which in
-    /// the C++ follows the allocator, so a matter whose nodes have different
-    /// horizons gets a bond set that depends on the allocation order; order
-    /// the nodes by address to reproduce one run. The C++ tests the boxes in
-    /// single precision, so a pair within about 1e-7 of the mean on an axis
-    /// may differ. A linear elastic part weights each bond with the horizon
-    /// of its lower-index node, as ChMatterPeriLinearElastic reads that of
-    /// node A; a liquid part is rejected. The contact envelope of a node
-    /// uses its own horizon. The system horizon is the largest one.
+    /// must be `None`, and collision radii of at most half the horizon. As
+    /// ChMatterPeri::AddProximity compares the distance with the horizon of
+    /// one node of the pair, the lower-address node, a part bonds a pair of
+    /// its nodes when their distance is at most the horizon of the node with
+    /// the lower index, and when the boxes of half size horizon/2 around the
+    /// two nodes overlap (the Bullet broadphase that reports the pair): on
+    /// each axis the separation is at most the mean of the two horizons.
+    /// [System::new_composite_with_radii] takes larger collision radii. The
+    /// index stands for the address, which in the C++ follows the allocator,
+    /// so a matter whose nodes have different horizons gets a bond set that
+    /// depends on the allocation order; order the nodes by address to
+    /// reproduce one run. The C++ tests the boxes in single precision, so a
+    /// pair within about 1e-7 of the mean on an axis may differ. A linear
+    /// elastic part weights each bond with the horizon of its lower-index
+    /// node, as ChMatterPeriLinearElastic reads that of node A; a liquid part
+    /// is rejected. The contact envelope of a node uses its own horizon. The
+    /// system horizon is the largest one.
     pub fn new_composite_with_horizons(
         nodes: Vec<Node>,
         masses: Vec<f64>,
@@ -614,8 +619,32 @@ impl System {
         horizons: Vec<f64>,
         gravity: Vec3,
     ) -> Result<Self, Error> {
+        let radii = horizons.iter().map(|h| 0.5 * h).collect();
+        Self::new_composite_with_radii(nodes, masses, parts, horizons, radii, gravity)
+    }
+
+    /// [System::new_composite_with_horizons] with the collision radius of
+    /// each node in m (ChNodePeri::SetCollisionRadius, as ChPeridynamics::Fill
+    /// sets it before the bonds exist). ChMatterPeriBase::
+    /// ComputeCollisionStateChanges gives a node the Bullet envelope
+    /// max(0, horizon/2 - radius), so the broadphase box of a node has the
+    /// half size max(radius, horizon/2), and a pair is reported when its
+    /// separation on each axis is at most the sum of the two half sizes. The
+    /// radii decide the bonds only; the contact takes the radii of
+    /// [System::set_surfaces]. Rejected, with no system, for a radius that
+    /// is not finite and positive or a wrong count.
+    pub fn new_composite_with_radii(
+        nodes: Vec<Node>,
+        masses: Vec<f64>,
+        parts: Vec<Part>,
+        horizons: Vec<f64>,
+        radii: Vec<f64>,
+        gravity: Vec3,
+    ) -> Result<Self, Error> {
         if horizons.len() != nodes.len()
+            || radii.len() != nodes.len()
             || horizons.iter().any(|h| !(h.is_finite() && *h > 0.))
+            || radii.iter().any(|r| !(r.is_finite() && *r > 0.))
             || parts
                 .iter()
                 .any(|p| p.horizon.is_some() || matches!(p.matter, Matter::Liquid(_)))
@@ -623,7 +652,19 @@ impl System {
             return Err(Error::InvalidInput);
         }
         let horizon = horizons.iter().copied().fold(0., f64::max);
-        Self::composite(nodes, masses, parts, horizon, gravity, Some(horizons))
+        let half = horizons
+            .iter()
+            .zip(&radii)
+            .map(|(h, r)| r.max(0.5 * h))
+            .collect();
+        Self::composite(
+            nodes,
+            masses,
+            parts,
+            horizon,
+            gravity,
+            Some((horizons, half)),
+        )
     }
 
     /// The tolerance (m/s, the absolute projected velocity residual) and the
@@ -837,7 +878,7 @@ impl System {
         horizon: f64,
         gravity: Vec3,
         implicit: Option<Implicit>,
-        horizons: Option<Vec<f64>>,
+        horizons: Option<NodeReach>,
     ) -> Result<Self, Error> {
         if let Law::Brittle(material) = &law {
             if !valid_brittle(material) {
@@ -867,7 +908,14 @@ impl System {
         let bonds = if matches!(law, Law::Liquid(..)) {
             Vec::new()
         } else {
-            Self::reference_bonds(&nodes, &mut law, horizon, horizons.as_deref())?
+            Self::reference_bonds(
+                &nodes,
+                &mut law,
+                horizon,
+                horizons
+                    .as_ref()
+                    .map(|(h, half)| (h.as_slice(), half.as_slice())),
+            )?
         };
         let rows = match &law {
             _ if implicit.is_none() => 0,
@@ -898,7 +946,7 @@ impl System {
             contact_quirks: false,
             horizon,
             surfaces: None,
-            horizons,
+            horizons: horizons.map(|(h, _)| h),
             nodes,
             bonds,
             gravity,
@@ -912,7 +960,7 @@ impl System {
         nodes: &[Node],
         law: &mut Law,
         horizon: f64,
-        horizons: Option<&[f64]>,
+        horizons: Option<(&[f64], &[f64])>,
     ) -> Result<Vec<Bond>, Error> {
         let positions: Vec<_> = nodes.iter().map(|n| n.position).collect();
         let mut grid = NeighborGrid::default();
@@ -968,7 +1016,7 @@ impl System {
         pairs: &[(usize, usize)],
         parts: &[Part],
         horizon: f64,
-        horizons: Option<&[f64]>,
+        horizons: Option<(&[f64], &[f64])>,
     ) -> Result<Vec<Bond>, Error> {
         let mut member = vec![0u64; positions.len()];
         let mut reach = Vec::with_capacity(parts.len());
@@ -991,8 +1039,8 @@ impl System {
             let delta = positions[b] - positions[a];
             let distance = delta.norm();
             // With node horizons the pair is the same for every part.
-            let reached = horizons.map(|h| {
-                let reach = 0.5 * (h[a] + h[b]);
+            let reached = horizons.map(|(h, half)| {
+                let reach = half[a] + half[b];
                 distance <= h[a.min(b)]
                     && [delta.x, delta.y, delta.z].iter().all(|d| d.abs() <= reach)
             });
