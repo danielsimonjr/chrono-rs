@@ -335,7 +335,8 @@ pub extern "C" fn sph_run_reason() -> i32 {
 }
 
 /// Advance the coupled system by `dt` (s), or by the step of its wrapper for `dt` = 0
-/// (`ChFsiSystem::DoStepDynamics`). Returns 1, or -1 without a system or for a failed step
+/// (`ChFsiSystem::DoStepDynamics`). Returns 1, or -1 without a system, for a step of more than
+/// `fsi::MAX_SUBSTEPS` steps of either phase or for a failed step
 /// (both phases unchanged).
 #[no_mangle]
 pub extern "C" fn sph_fsi_step(dt: f64) -> i32 {

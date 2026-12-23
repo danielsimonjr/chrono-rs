@@ -29,6 +29,10 @@ pub enum Error {
     InvalidInput,
 }
 
+/// Most steps of one phase in one [FsiSystem::step]: a longer coupling step is refused. The C++
+/// loop of `AdvanceCFD` and `AdvanceMBS` never ends once `t + h` rounds to `t`.
+pub const MAX_SUBSTEPS: usize = 1 << 16;
+
 /// `ChFsiSystem::CouplingScheme`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CouplingScheme {
@@ -199,9 +203,15 @@ impl<F: FluidPhase> FsiSystem<F> {
     /// `ChFsiSystem::DoStepDynamics`: advance both phases by `step` (s) with the coupling scheme.
     /// The fluid advances in steps of the fluid step size and the multibody system in steps of
     /// its own, each cut at the end of the coupling step and stopped once less than 1e-6 of its
-    /// step size remains (`AdvanceCFD`, `AdvanceMBS`). On error both systems are unchanged.
+    /// step size remains (`AdvanceCFD`, `AdvanceMBS`). A step of more than [MAX_SUBSTEPS] steps
+    /// of either phase is refused. On error both systems are unchanged.
     pub fn step(&mut self, system: &mut System, step: f64) -> Result<(), Error> {
-        if !(step.is_finite() && step > 0.) {
+        let most = MAX_SUBSTEPS as f64;
+        if !(step.is_finite()
+            && step > 0.
+            && step / self.step_cfd.max(1e-6) <= most
+            && step / self.step_mbd <= most)
+        {
             return Err(Error::InvalidInput);
         }
         let mut work = self.clone();
@@ -669,6 +679,16 @@ mod sph_tests {
         assert_eq!(fsi.step(&mut system, f64::NAN), Err(Error::InvalidInput));
         assert!(!fsi.set_step_size_mbd(-1.));
         assert_eq!(fsi, f0);
+        // A coupling step of more than MAX_SUBSTEPS steps of either phase is refused: a step of
+        // 1e13 s with a fluid step of 1e-4 s would never end (t + h rounds to t).
+        assert_eq!(fsi.step(&mut system, 1e13), Err(Error::InvalidInput));
+        let most = MAX_SUBSTEPS as f64 * 1e-4;
+        assert_eq!(fsi.step(&mut system, most * 1.01), Err(Error::InvalidInput));
+        assert!(fsi.set_step_size_mbd(1e-12));
+        assert_eq!(fsi.step(&mut system, 1e-4), Err(Error::InvalidInput));
+        assert!(fsi.set_step_size_mbd(1e-4));
+        assert_eq!((fsi.fluid(), fsi.time()), (f0.fluid(), f0.time()));
+        assert_eq!(system.time(), s0.time());
         // A multibody step that fails after the fluid step of the SEQUENTIAL scheme: both
         // systems and the reported load keep their state.
         system.joints.push(crate::joints::Joint::Guide {
