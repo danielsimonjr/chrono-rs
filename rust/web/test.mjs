@@ -3450,7 +3450,7 @@ for (const helix of [-0.3, 0, 0.3]) {
         young: 4, density: 1, damping: 0, horizon: 1,
         nodes: [support, { ...support, position: [1, 0, 0], fixed: false },
             { ...incoming, position: [2.25, 0, 0], velocity: [-2, 0, 0] }],
-        implicit: { tolerance: 1e-12 }, contact: { radius: 0.625, friction: 0, recovery: 0 },
+        implicit: { tolerance: 1e-12 }, contact: { radius: 0.625, friction: 0, restitution: 0, recovery: 0 },
     });
     coupled.step(0.125);
     const sharedSpeed = -2 / (2 + 24 * 0.125 ** 2);
@@ -4292,9 +4292,14 @@ for (const helix of [-0.3, 0, 0.3]) {
 }
 {
     const world = await createSystem(module, [0, 0, -9.81]);
+    // Default materials and recovery. With the whole gap corrected, a resting face overlaps by about
+    // 1e-12 m and a zero envelope drops the corners whose depth rounds to zero: the box then stands on
+    // one edge. An envelope of 1e-6 m keeps all four corners, as the 0.03 m default of ChSystemNSC does.
     world.setNsc();
-    world.addBody({ fixed: true, box: [12, 12, 1], position: [0, 0, -0.5] });
-    for (let i = 0; i < 5; ++i) world.addBody({ box: [1, 1, 1], position: [0, 0, i + 0.5] });
+    const floor = world.addBody({ fixed: true, box: [12, 12, 1], position: [0, 0, -0.5] });
+    world.setCollisionEnvelope(floor, 1e-6);
+    for (let i = 0; i < 5; ++i)
+        world.setCollisionEnvelope(world.addBody({ box: [1, 1, 1], position: [0, 0, i + 0.5] }), 1e-6);
     for (let i = 0; i < 100; ++i) world.step(0.002);
     for (let id = 1; id <= 5; ++id) {
         const { velocity, position } = world.state(id);

@@ -85,6 +85,7 @@ fn run(out: &mut impl Write, fixture: &str, mode: Mode) -> io::Result<()> {
         friction,
         recovery: 1.,
         max_recovery_speed: 8.,
+        restitution: 0.,
         ..Nsc::default()
     })));
     let (first, second) = pair.split_once('-').unwrap();

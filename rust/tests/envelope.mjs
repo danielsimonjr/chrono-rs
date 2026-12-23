@@ -9,7 +9,7 @@ const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, a + " != " + b);
 const gap = 1 / 256;
 const dt = 1 / 64;
 const margin = 0.75 * gap;
-const nsc = { friction: 0, recovery: 1 };
+const nsc = { friction: 0, restitution: 0, recovery: 1 };
 
 {
     const world = await createSystem(module);

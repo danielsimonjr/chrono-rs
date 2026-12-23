@@ -106,6 +106,7 @@ fn spinning_offset_sphere_drives_normal_force_and_com_moment() {
             assert!(world.set_nsc(Some(Nsc {
                 friction: 0.,
                 recovery: 0.,
+                restitution: 0.,
                 ..Nsc::default()
             })));
             // A 1 m/s closing speed from spin alone, inverse effective

@@ -1,0 +1,14 @@
+name	line	rust	js	evidence
+ChAutomaticTransmissionShafts(	44	rust/src/powertrain/shafts/json.rs ShaftPowertrainSpec::from_json	missing	missing — not compared with the compiled class; rust/tests/shaft_powertrain.rs builds it from the data files and checks the clutch, the shifts and the engine without a C++ reference. The Rust powertrain shares one housing shaft for the engine and transmission blocks, which Chrono keeps as two shafts each tied to the chassis.
+~ChAutomaticTransmissionShafts(	46	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
+GetTemplateName(	49	missing (a name)	missing	missing — Changes no number.
+HasTorqueConverter(	53	rust/src/powertrain/shafts.rs ShaftPowertrain::converter	missing	missing — not compared with the compiled class.
+GetTorqueConverterSlippage(	56	rust/src/shaft/converter.rs ConverterState::slippage	missing	missing — not compared with the compiled class.
+GetTorqueConverterInputTorque(	59	rust/src/shaft/converter.rs Converter::evaluate (pump torque in ConverterState torques)	missing	missing — not compared with the compiled class.
+GetTorqueConverterOutputTorque(	64	rust/src/shaft/converter.rs Converter::evaluate (turbine torque in ConverterState torques)	missing	missing — not compared with the compiled class.
+GetTorqueConverterOutputSpeed(	69	missing: no query; the speed of the gearbox input shaft is read from the shaft train	missing	missing — not compared with the compiled class.
+SetGearShiftLatency(	72	rust/src/powertrain/shafts/json.rs ShaftPowertrainSpec::from_json	missing	missing — not compared with the compiled class.
+GetGearShiftLatency(	75	rust/src/powertrain/shafts/json.rs ShaftPowertrainSpec	missing	missing — not compared with the compiled class.
+GetOutputDriveshaftTorque(	80	rust/src/shaft/automatic.rs (output torque of the gearbox)	missing	missing — not compared with the compiled class.
+GetOutputMotorshaftSpeed(	84	rust/src/powertrain/shafts.rs ShaftPowertrain::motor speed	missing	missing — not compared with the compiled class.
+GetChassisReactionTorque(	87	rust/src/powertrain/shafts.rs ShaftPowertrain::coupling	missing	missing — not compared with the compiled class.
