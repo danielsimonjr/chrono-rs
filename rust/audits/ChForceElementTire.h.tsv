@@ -15,14 +15,14 @@ ChForceElementTire(const std::string& name)	83	rust/src/wheel.rs Tire	createSyst
 GetNormalStiffnessForce(double depth) = 0	86	rust/src/wheel/fiala.rs FialaTire::contact_validated spring	addWheel	rust/tests/models_tires.rs (not named) + rust/tests/models_tires.mjs — Per model: table or linear (Fiala), polynomial and bottoming (TMeasy).
 GetNormalDampingForce(double depth, double velocity) = 0	89	rust/src/wheel/fiala.rs FialaTire::contact_validated damping	addWheel	rust/tests/models_tires.rs (not named) + rust/tests/models_tires.mjs — Damping times the approach speed.
 GetTireForce()	95	rust/src/wheel.rs WheelState::force	wheelState	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — The load applied to the spindle in the step.
-GetVisualizationWidth() = 0	98	missing (visualization is out of scope)	missing	missing: Display only.
-AddVisualizationAssets(VisualizationType vis)	101	missing (visualization is out of scope)	missing	missing: Cylinder or mesh display.
-RemoveVisualizationAssets()	104	missing (visualization is out of scope)	missing	missing: Display only.
+GetVisualizationWidth() = 0	98	rust/src/wheel/visual.rs TireVisual::width	tireVisualization	rust/tests/tire_visual.rs + rust/tests/tire_visual.mjs — Visualization width of each JSON tire, compared with the compiled classes.
+AddVisualizationAssets(VisualizationType vis)	101	rust/src/wheel/visual.rs SpindleVisual::add_tire	tireVisualization	rust/tests/tire_visual.rs + rust/tests/tire_visual.mjs — Cylinder of the tire radius and visualization width about the signed offset; nothing for NONE; compared with the compiled classes.
+RemoveVisualizationAssets()	104	rust/src/wheel/visual.rs SpindleVisual::remove_tire	tireVisualization	rust/tests/tire_visual.rs + rust/tests/tire_visual.mjs — Removes the tire shapes only.
 GetInternalStates(ChVector2d& states)	107	rust/src/wheel.rs System::tmeasy_bristles and handling_bristles	tmeasyBristles	rust/tests/tire_braking.rs + rust/tests/tire_braking.mjs — Zero for memoryless models.
 SetInternalStates(const ChVector2d& states)	110	rust/src/wheel/checkpoint.rs read	addWheel	rust/tests/tire_braking.rs (not named) — Restored from a checkpoint.
 m_tireforce	113	rust/src/wheel.rs WheelState::force and WheelState::moment	createSystem().wheelState	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — C++ keeps it in the contact frame; the port in world axes. Compared with tire-methods.csv.
 m_areaDep	114	rust/src/terrain/disc.rs equivalent_depth	createSystem().discTerrainContact	rust/tests/tire_sweep.rs (not named) + rust/tests/tire_sweep.mjs — Area-depth table of the envelope method, interpolated on the fly instead of stored. Reached through Terrain::disc_contact.
-m_cyl_shape	116	missing (visualization is out of scope)	missing	missing: Display only.
+m_cyl_shape	116	rust/src/wheel/visual.rs SpindleVisual::shapes	tireVisualization	rust/tests/tire_visual.rs + rust/tests/tire_visual.mjs — The tire cylinder shape (SpindlePart::Tire), compared with the compiled classes.
 m_verbose	118	missing: no console output	missing	missing: See SetVerbose.
 InitializeInertiaProperties()	121	rust/src/wheel.rs System::add_wheel mass	createSystem().addWheel	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Tire mass. models-tires-mount.csv holds the spindle mass and inertia after mounting each of the 38 tire classes.
 UpdateInertiaProperties()	122	rust/src/wheel.rs System::add_wheel inertia	createSystem().addWheel	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Tire inertia at the spindle center. models-tires-mount.csv holds the spindle mass and inertia after mounting each of the 38 tire classes.

@@ -3891,6 +3891,15 @@ Run these examples from the extracted package.
 - `node wheel.mjs chrono_rs.wasm wheel.bin > wheel.csv` records a bouncing and braking wheel. Use a fresh checkpoint filename. From the repository root, run `cargo run --locked --example wheel -- path/to/wheel.bin path/to/wheel.csv` to compare all 241 samples and resume from the WebAssembly checkpoint mid-braking.
 - `node rolling-road.mjs > rolling-road.csv` drives four wheels on two generic rigid suspensions through the HMMWV shaft powertrain and then brakes while crossing a low-friction strip. A longitudinal guide holds the chassis at a fixed height. The example checks the tire impulse against the change in speed and replays a checkpoint on the strip.
 
+### Wheel and tire visualization assets
+
+`SpindleVisual` records the shapes that `ChWheel` and a JSON force-element tire put on their spindle: `WheelVisual::from_json` reads the rim radius, width and mesh file of a `Wheel`, and `TireVisual::from_json` (or `from_json_with` and a TIR text for a `Pac02Tire`) reads the radius, the visualization width and the left and right mesh files of a `TMeasyTire`, `FialaTire`, `Pac89Tire`, `Pac02Tire` or `TMsimpleTire`. `add_wheel` and `add_tire` take a `VisualizationType`: `Mesh` places the named mesh (turned by π about Z on the right side), and otherwise a cylinder spans the part width about the signed offset; `remove_wheel` and `remove_tire` remove one part's shapes. Mesh files are named, never read. `tire_visual` compares the five HMMWV tires with the compiled classes at two offsets, both sides and both types (45 records, exact).
+
+```js
+const v = await tireVisualization(source, wheelJSON, tireJSON, { side: "right", offset: 0.1, wheel: "mesh", tire: "primitives" });
+console.log(v.visualizationWidth, v.shapes.map(s => [s.part, s.kind, s.position]));
+```
+
 ### SCM on WebGPU (design note)
 
 Chrono's `SCMTerrainGpu.cpp` and `SCMTerrainRaycastGpu.cpp` move two loops of `SCMLoader` to CUDA or HIP. A WebGPU port in `rust/gpu` keeps their contracts and replaces the device code with WGSL. The per-hit soil law of the contact loop is implemented; the ray cast and the body force reduction are not.

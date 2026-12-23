@@ -7,9 +7,9 @@ GetNormalDampingForce(double depth, double velocity)	41	rust/src/wheel/fiala.rs 
 SetFialaParams()	43	rust/src/wheel/json.rs FialaTire::from_json	addWheel	rust/src/wheel/json.rs tests bundled_tires and rejects — Parameters come from Create.
 GetTireMass()	44	rust/src/wheel/fiala.rs FialaTire::mass	addWheel	rust/src/wheel/json.rs tests bundled_tires and rejects — Mass in kg.
 GetTireInertia()	45	rust/src/wheel/fiala.rs FialaTire::inertia	addWheel	rust/src/wheel/json.rs tests bundled_tires and rejects — Inertia in kg m^2; a nonpositive moment is rejected.
-GetVisualizationWidth()	47	missing (visualization is out of scope)	missing	missing: Visualization Width is accepted and ignored.
-AddVisualizationAssets(VisualizationType vis)	49	missing (visualization is out of scope)	missing	missing: Mesh assets are never loaded.
-RemoveVisualizationAssets()	50	missing (visualization is out of scope)	missing	missing: Display only.
+GetVisualizationWidth()	47	rust/src/wheel/visual.rs TireVisual::width	tireVisualization	rust/tests/tire_visual.rs + rust/tests/tire_visual.mjs — The "Visualization" "Width" entry, else the class width; compared with the compiled class.
+AddVisualizationAssets(VisualizationType vis)	49	rust/src/wheel/visual.rs SpindleVisual::add_tire	tireVisualization	rust/tests/tire_visual.rs + rust/tests/tire_visual.mjs — Side mesh for MESH when both files are named, else the ChForceElementTire cylinder; compared with the compiled class.
+RemoveVisualizationAssets()	50	rust/src/wheel/visual.rs SpindleVisual::remove_tire	tireVisualization	rust/tests/tire_visual.rs + rust/tests/tire_visual.mjs — Removes the tire mesh and cylinder only.
 Create(const rapidjson::Document& d)	53	rust/src/wheel/json.rs FialaTire::from_json	addWheel	rust/src/wheel/json.rs tests bundled_tires and rejects — All keys with Coefficient of Friction default 0.8; malformed numbers, a one-point curve and unknown visualization entries are rejected.
 m_has_vert_table	55	rust/src/wheel/fiala.rs FialaTire::curve	addWheel	rust/src/wheel/json.rs tests bundled_tires and rejects — An empty curve selects the linear stiffness.
 m_vert_map	56	rust/src/wheel/fiala.rs FialaTire::curve	addWheel	rust/src/wheel/json.rs tests bundled_tires and rejects — Knots in increasing depth.
@@ -20,8 +20,8 @@ m_normalStiffness	61	rust/src/wheel/fiala.rs FialaTire::stiffness	addWheel	rust/
 m_normalDamping	62	rust/src/wheel/fiala.rs FialaTire::damping	addWheel	rust/src/wheel/json.rs tests bundled_tires and rejects — N s/m.
 m_mass	64	rust/src/wheel/fiala.rs FialaTire::mass	addWheel	rust/src/wheel/json.rs tests bundled_tires and rejects — See GetTireMass.
 m_inertia	65	rust/src/wheel/fiala.rs FialaTire::inertia	addWheel	rust/src/wheel/json.rs tests bundled_tires and rejects — See GetTireInertia.
-m_has_mesh	67	missing (visualization is out of scope)	missing	missing: Mesh file names are accepted and ignored.
-m_meshFile_left	68	missing (visualization is out of scope)	missing	missing: See m_has_mesh.
-m_meshFile_right	69	missing (visualization is out of scope)	missing	missing: See m_has_mesh.
-m_trimesh_shape	70	missing (visualization is out of scope)	missing	missing: Display only.
-m_visualization_width	72	missing (visualization is out of scope)	missing	missing: See GetVisualizationWidth.
+m_has_mesh	67	rust/src/wheel/visual.rs TireVisual::meshes	tireVisualization	rust/tests/tire_visual.rs + rust/tests/tire_visual.mjs — Some only when both mesh entries are present.
+m_meshFile_left	68	rust/src/wheel/visual.rs TireVisual::meshes	tireVisualization	rust/tests/tire_visual.rs + rust/tests/tire_visual.mjs — Index 0: the "Mesh Filename Left" entry.
+m_meshFile_right	69	rust/src/wheel/visual.rs TireVisual::meshes	tireVisualization	rust/tests/tire_visual.rs + rust/tests/tire_visual.mjs — Index 1: the "Mesh Filename Right" entry.
+m_trimesh_shape	70	rust/src/wheel/visual.rs SpindleVisual::shapes	tireVisualization	rust/tests/tire_visual.rs + rust/tests/tire_visual.mjs — The tire mesh shape (SpindlePart::Tire), compared with the compiled class.
+m_visualization_width	72	rust/src/wheel/visual.rs TireVisual::width	tireVisualization	rust/tests/tire_visual.rs + rust/tests/tire_visual.mjs — The "Visualization" "Width" entry, else the class width.

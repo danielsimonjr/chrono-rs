@@ -812,6 +812,7 @@ tire-tmeasy.csv	tire-tmeasy		cpp.csv
 tire-estimate-inertia.csv	tire-estimate-inertia		cpp.csv
 tire-fea.csv	tire-fea		tire-fea.csv
 tire-tmsimple.csv	tire-handling		tmsimple.csv
+tire-visual.csv	tire-visual		visual.csv
 track-bds.csv	track-drive	?	-
 track-belt.csv	track-drive	?	-
 track-brakes.csv	track-drive	?	-

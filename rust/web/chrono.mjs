@@ -21266,6 +21266,47 @@ export async function estimateTireInertia(source, { width, aspectRatio, rimDiame
     return Array.from(geometryResult(wasm, n));
 }
 
+// Spindle visualization assets of a JSON wheel and a JSON force-element tire
+// (TMeasyTire, FialaTire, Pac89Tire, Pac02Tire, TMsimpleTire): ChWheel and
+// ChForceElementTire AddVisualizationAssets / RemoveVisualizationAssets,
+// GetVisualizationWidth, GetRadius, GetMeshFilename and GetSide. `wheel` and
+// `tire` are "none", "primitives", "mesh" or "collision"; `tir` is the TIR text
+// a Pac02Tire names; `remove` lists the parts ("wheel", "tire") whose shapes are
+// removed after the adds. Positions in metres, rotations as [e0, e1, e2, e3].
+const VISUALIZATION_TYPES = ["none", "primitives", "mesh", "collision"];
+export async function tireVisualization(source, wheelJSON, tireJSON, { side = "left", offset = 0,
+    wheel = "primitives", tire = "primitives", tir, remove = [] } = {}) {
+    const text = value => typeof value === "string" && value.length > 0 && !value.includes("\0");
+    const [wheelVis, tireVis] = [wheel, tire].map(v => VISUALIZATION_TYPES.indexOf(v));
+    check(text(wheelJSON) && text(tireJSON) && (tir === undefined || text(tir)) &&
+        (side === "left" || side === "right") && Number.isFinite(offset) && wheelVis >= 0 &&
+        tireVis >= 0 && Array.isArray(remove) && remove.every(p => p === "wheel" || p === "tire"));
+    const wasm = await geometryInput(source, [wheelJSON, tireJSON, ...(tir === undefined ? [] : [tir])].join("\0"));
+    const flags = (remove.includes("wheel") ? 1 : 0) | (remove.includes("tire") ? 2 : 0);
+    const n = wasm.tire_visual(side === "right" ? 1 : 0, offset, wheelVis, tireVis, flags);
+    check(n > 0);
+    const v = geometryResult(wasm, n);
+    const size = v[n - 1];
+    const [wheelMesh, left, right] = size > 0
+        ? new TextDecoder().decode(readBytes(wasm, size)).split("\0") : ["", "", ""];
+    const shapes = [];
+    for (let k = 0; k < v[7]; k++) {
+        const s = v.subarray(8 + 11 * k, 19 + 11 * k);
+        const mesh = s[1] === 1;
+        shapes.push({
+            part: s[0] === 0 ? "wheel" : "tire", kind: mesh ? "mesh" : "cylinder",
+            position: Array.from(s.subarray(2, 5)), rotation: Array.from(s.subarray(5, 9)),
+            radius: s[9], height: s[10],
+            file: mesh ? (s[0] === 0 ? wheelMesh : side === "left" ? left : right) : null,
+        });
+    }
+    return {
+        visualizationWidth: v[0], radius: v[1], wheelRadius: v[2], wheelWidth: v[3], offset: v[4],
+        side: v[5] === 0 ? "left" : "right", tireMeshFile: v[6] < 0 ? null : v[6] === 0 ? left : right,
+        wheelMeshFile: wheelMesh === "" ? null : wheelMesh, shapes,
+    };
+}
+
 // Deformable FEA tire (ANCFTire, ReissnerTire, ANCFToroidalTire,
 // ReissnerToroidalTire, HMMWV_ANCFTire, HMMWV_ANCF4LumpedTire,
 // HMMWV_ReissnerTire). `tire` is a JSON text or one of "ancf-toroidal",

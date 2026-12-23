@@ -4,7 +4,7 @@ virtual ~ChTMeasyTire()	68	missing — n/a: destructor	missing — n/a: destruct
 GetTemplateName()	71	rust/src/wheel/tmeasy.rs TMeasyTire::from_json Template TMeasyTire	addWheel	rust/tests/tire_tmeasy.rs + rust/tests/tire_tmeasy.mjs — Another template is rejected.
 GetRadius()	74	rust/src/wheel/tmeasy.rs TMeasyKinematics::effective_radius	tmeasyKinematics	rust/tests/tire_braking.rs + rust/tests/tire_braking.mjs — Effective rolling radius R_eff, compared each step.
 GetWidth()	77	rust/src/wheel/tmeasy.rs TMeasyTire::width	addWheel	rust/tests/tire_tmeasy.rs (not named) + rust/tests/tire_tmeasy.mjs — Sets the camber moment and the contact span.
-GetVisualizationWidth()	80	missing (visualization is out of scope)	missing	missing: Display only.
+GetVisualizationWidth()	80	rust/src/wheel/visual.rs TireVisual::width	tireVisualization	rust/tests/tire_visual.rs + rust/tests/tire_visual.mjs — Class default (m_width) unless the JSON visualization width overrides it; compared with the compiled classes.
 GetSlipAngle_internal()	84	rust/src/wheel/tmeasy.rs TMeasyKinematics::internal_angle	tmeasyKinematics	rust/tests/tire_braking.rs + rust/tests/tire_braking.mjs — atan(-sy) on the transport speed.
 GetLongitudinalSlip_internal()	88	rust/src/wheel/tmeasy.rs TMeasyKinematics::internal_slip	tmeasyKinematics	rust/tests/tire_braking.rs + rust/tests/tire_braking.mjs — sx, positive when driving.
 GetTireOmega()	90	rust/src/wheel/tmeasy.rs TMeasyKinematics::omega	tmeasyKinematics	rust/tests/tire_braking.rs + rust/tests/tire_braking.mjs — Reset to zero in flight as in C++.

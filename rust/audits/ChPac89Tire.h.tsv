@@ -6,7 +6,7 @@ GetRadius()	55	rust/src/wheel/handling.rs HandlingModel::radius	handlingKinemati
 SetGammaLimit(double gamma_limit)	58	rust/src/wheel/pac89.rs Pac89Tire::set_gamma_limit	addHandlingWheel	rust/tests/tire_handling.rs (not named) + rust/tests/tire_handling.mjs — Camber rows beyond the limit.
 GetWidth()	61	rust/src/wheel/handling.rs HandlingModel::width	addHandlingWheel	rust/tests/tire_handling_model.rs + rust/tests/tire_handling_model.mjs — Mounting reads the width.
 GetDeflection()	64	rust/src/wheel.rs System::wheel_state	wheelState	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Depth column.
-GetVisualizationWidth()	67	missing	missing	missing — Visualization only.
+GetVisualizationWidth()	67	rust/src/wheel/visual.rs TireVisual::width	tireVisualization	rust/tests/tire_visual.rs + rust/tests/tire_visual.mjs — Class default (m_width) unless the JSON visualization width overrides it; compared with the compiled classes.
 GetSlipAngle_internal()	72	rust/src/wheel.rs System::handling_kinematics	handlingKinematics	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Internal slip angle column.
 GetLongitudinalSlip_internal()	76	rust/src/wheel.rs System::handling_kinematics	handlingKinematics	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Internal slip column.
 GetCamberAngle_internal()	80	rust/src/wheel.rs System::handling_kinematics	handlingKinematics	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Camber column.

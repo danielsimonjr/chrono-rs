@@ -6,8 +6,12 @@ use super::{
 };
 use crate::{
     math::{Frame, Quat, Vec3},
+    mbs_yaml::utils::VisualizationType,
     terrain::{DiscMethod, Terrain},
-    wheel::{FialaTire, HandlingModel, RigidTire, Side, TMeasyModel, WheelSpec},
+    wheel::{
+        FialaTire, HandlingModel, RigidTire, Side, SpindlePart, SpindleShape, SpindleVisual,
+        TMeasyModel, TireVisual, WheelSpec, WheelVisual,
+    },
 };
 use std::cell::RefCell;
 
@@ -46,6 +50,122 @@ pub extern "C" fn tire_estimate_inertia(
     DATA.with_borrow_mut(|out| {
         *out = vec![j.x, j.y, j.z];
         out.len()
+    })
+}
+
+fn visualization_type(code: u32) -> Option<VisualizationType> {
+    Some(match code {
+        0 => VisualizationType::None,
+        1 => VisualizationType::Primitives,
+        2 => VisualizationType::Mesh,
+        3 => VisualizationType::Collision,
+        _ => return None,
+    })
+}
+
+/// Spindle visualization assets of a JSON wheel and a JSON force-element tire
+/// ([SpindleVisual], ChWheel and ChForceElementTire::AddVisualizationAssets). INPUT holds the
+/// wheel JSON, NUL, the tire JSON and, for a Pac02Tire that names a TIR file, NUL and the TIR
+/// text. `side` 0 left or 1 right, `offset` in metres; `wheel_vis` and `tire_vis` 0 NONE,
+/// 1 PRIMITIVES, 2 MESH, 3 COLLISION; `remove` bit 0 removes the wheel shapes and bit 1 the tire
+/// shapes after the adds. DATA receives the tire visualization width and radius, the wheel
+/// radius and width, the signed offset, the side, the tire GetMeshFilename index (-1 none,
+/// 0 left, 1 right), the shape count, then per shape the owner (0 wheel, 1 tire), the kind
+/// (0 cylinder, 1 mesh), position, quaternion (e0..e3), radius and height, and last the byte
+/// count of the names that replace INPUT: wheel mesh, NUL, left tire mesh, NUL, right tire mesh
+/// (empty when absent). Returns the DATA length, or 0 for invalid input (DATA and INPUT kept).
+#[no_mangle]
+pub extern "C" fn tire_visual(
+    side: u32,
+    offset: f64,
+    wheel_vis: u32,
+    tire_vis: u32,
+    remove: u32,
+) -> usize {
+    let (Some(wheel_vis), Some(tire_vis)) =
+        (visualization_type(wheel_vis), visualization_type(tire_vis))
+    else {
+        return 0;
+    };
+    let side = match side {
+        0 => Side::Left,
+        1 => Side::Right,
+        _ => return 0,
+    };
+    if remove > 3 {
+        return 0;
+    }
+    let parsed = INPUT.with_borrow(|bytes| {
+        let mut fields = std::str::from_utf8(bytes).ok()?.split('\0');
+        let wheel = WheelVisual::from_json(fields.next()?)?;
+        let tire_text = fields.next()?;
+        let tir = fields.next();
+        if fields.next().is_some() {
+            return None;
+        }
+        let tire = TireVisual::from_json_with(tire_text, |_| tir.map(str::to_owned))?;
+        Some((wheel, tire))
+    });
+    let Some((wheel, tire)) = parsed else {
+        return 0;
+    };
+    let Some(mut spindle) = SpindleVisual::new(side, offset) else {
+        return 0;
+    };
+    if spindle.add_wheel(&wheel, wheel_vis).is_none() || spindle.add_tire(&tire, tire_vis).is_none()
+    {
+        return 0;
+    }
+    if remove & 1 == 1 {
+        spindle.remove_wheel();
+    }
+    if remove & 2 == 2 {
+        spindle.remove_tire();
+    }
+    let [left, right] = tire.meshes.clone().unwrap_or_default();
+    let tire_mesh = match spindle.tire_mesh_file() {
+        None => -1.,
+        Some(f) if f == left => 0.,
+        Some(_) => 1.,
+    };
+    let names = format!("{}\0{left}\0{right}", wheel.mesh.as_deref().unwrap_or(""));
+    let mut out = vec![
+        tire.width,
+        tire.radius,
+        wheel.radius,
+        wheel.width,
+        spindle.offset(),
+        f64::from(u8::from(side == Side::Right)),
+        tire_mesh,
+    ];
+    let shapes: Vec<_> = spindle.shapes().collect();
+    out.push(shapes.len() as f64);
+    for (part, shape) in shapes {
+        let owner = f64::from(u8::from(part == SpindlePart::Tire));
+        let (kind, radius, height) = match shape {
+            SpindleShape::Cylinder { radius, height, .. } => (0., *radius, *height),
+            SpindleShape::Mesh { .. } => (1., 0., 0.),
+        };
+        let f = shape.frame();
+        out.extend([
+            owner,
+            kind,
+            f.position.x,
+            f.position.y,
+            f.position.z,
+            f.rotation.w,
+            f.rotation.x,
+            f.rotation.y,
+            f.rotation.z,
+            radius,
+            height,
+        ]);
+    }
+    out.push(names.len() as f64);
+    INPUT.set(names.into_bytes());
+    DATA.with_borrow_mut(|data| {
+        *data = out;
+        data.len()
     })
 }
 

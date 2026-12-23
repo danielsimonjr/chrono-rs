@@ -13,9 +13,9 @@ SetTire(std::shared_ptr<ChTire> tire)	91	rust/src/wheel.rs System::fit_tmeasy an
 GetSpindle()	94	missing — the spindle index is stored in the crate-private field Wheel::spindle with no public getter; the caller keeps the index it passed to add_wheel	missing — no JS getter	missing — no test reads the spindle back; no test compares it.
 GetPos()	100	rust/src/wheel.rs WheelState::position	createSystem().wheelState	rust/tests/wheel.rs — analytic: the spindle point at a signed offset of -0.5 m on a spindle rotated 90 degrees about Z; tire_methods compares only depth, force, moment and bristles.
 GetState()	106	rust/src/wheel.rs System::wheel_state — WheelState also carries depth, force and moment of the tire	createSystem().wheelState	rust/tests/wheel.rs — analytic: position, rotation, point velocity, angular velocity and spin about the spindle Y axis on a rotated moving spindle; no C++ reference compares these fields.
-AddVisualizationAssets(VisualizationType vis)	110	missing (visualization is out of scope)	missing	missing: Display only.
-RemoveVisualizationAssets()	113	missing (visualization is out of scope)	missing	missing: Display only.
-GetMeshFilename()	117	missing (visualization is out of scope)	missing	missing: Mesh assets are never loaded.
+AddVisualizationAssets(VisualizationType vis)	110	rust/src/wheel/visual.rs SpindleVisual::add_wheel	tireVisualization	rust/tests/tire_visual.rs + rust/tests/tire_visual.mjs — Rim mesh for MESH when named, else a cylinder of the wheel radius and width; nothing for NONE; compared with the compiled class for two offsets, both sides, PRIMITIVES and MESH.
+RemoveVisualizationAssets()	113	rust/src/wheel/visual.rs SpindleVisual::remove_wheel	tireVisualization	rust/tests/tire_visual.rs + rust/tests/tire_visual.mjs — Removes the wheel shapes only; the shape count after removal matches the compiled class.
+GetMeshFilename()	117	rust/src/wheel/visual.rs WheelVisual::mesh	tireVisualization	rust/tests/tire_visual.rs + rust/tests/tire_visual.mjs — The "Mesh Filename" entry of the Wheel description, compared with the compiled class.
 ChWheel(const std::string& name)	121	rust/src/wheel.rs WheelSpec	addWheel	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — The name is not stored.
 Construct(std::shared_ptr<ChChassis> chassis, ...)	128	rust/src/wheel.rs System::add_wheel	addWheel	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — See Initialize.
 InitializeInertiaProperties()	134	rust/src/wheel.rs WheelSpec::mass and inertia	addWheel	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Wheel mass and diagonal inertia.
@@ -26,9 +26,9 @@ PopulateComponentList()	140	missing — empty in C++; the wheel has no component
 m_spindle	142	rust/src/wheel.rs Wheel::spindle	createSystem().addWheel	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — See GetSpindle. Reached through System::add_wheel.
 m_tire	143	rust/src/wheel.rs Wheel::tire	createSystem().addWheel	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — See GetTire. Reached through System::add_wheel.
 m_offset	145	rust/src/wheel.rs Wheel::offset	createSystem().addWheel	rust/tests/wheel.rs + rust/tests/tire_rigid.rs — Signed offset in m: checked analytically through the wheel state, and the rigid tire is replayed against the C++ at offsets 0 and 0.1 m. Reached through System::add_wheel.
-m_vis_mesh_file	147	missing (visualization is out of scope)	missing	missing: Display only.
-m_trimesh_shape	148	missing (visualization is out of scope)	missing	missing: Display only.
-m_cyl_shape	149	missing (visualization is out of scope)	missing	missing: Display only.
-GetSide()	97	missing — wheels store no vehicle side; only add_handling_wheel and fit_handling take a Side, used to mirror a Pac02 tire	missing — no JS getter; fitHandling takes a side option	missing — no test compares it.
-m_side	144	missing — no stored side; see GetSide	missing	missing — no test compares it.
+m_vis_mesh_file	147	rust/src/wheel/visual.rs WheelVisual::mesh	tireVisualization	rust/tests/tire_visual.rs + rust/tests/tire_visual.mjs — The "Mesh Filename" entry of the Wheel description.
+m_trimesh_shape	148	rust/src/wheel/visual.rs SpindleVisual::shapes	tireVisualization	rust/tests/tire_visual.rs + rust/tests/tire_visual.mjs — The wheel mesh shape (SpindlePart::Wheel) with its frame, compared with the compiled class.
+m_cyl_shape	149	rust/src/wheel/visual.rs SpindleVisual::shapes	tireVisualization	rust/tests/tire_visual.rs + rust/tests/tire_visual.mjs — The wheel cylinder shape (SpindlePart::Wheel) with frame, radius and height, compared with the compiled class.
+GetSide()	97	rust/src/wheel/visual.rs SpindleVisual::side	tireVisualization	rust/tests/tire_visual.rs + rust/tests/tire_visual.mjs — Side given to SpindleVisual::new (ChWheel::Initialize); it mirrors the offset and turns the meshes.
+m_side	144	rust/src/wheel/visual.rs SpindleVisual::side	tireVisualization	rust/tests/tire_visual.rs + rust/tests/tire_visual.mjs — Side given to SpindleVisual::new.
 typedef std::vector<std::shared_ptr<ChWheel>> ChWheelList	156	missing — wheels are plain usize handles kept by the caller or by the vehicle (Vec<usize>)	missing — arrays of handles	missing — no type to compare.

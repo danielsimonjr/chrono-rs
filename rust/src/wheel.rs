@@ -19,6 +19,7 @@ mod rig;
 mod rigid;
 mod tmeasy;
 mod tmsimple;
+mod visual;
 pub use fiala::FialaTire;
 pub use handling::{HandlingKinematics, HandlingModel};
 pub use pac02::{Pac02Coefficients, Pac02Tire, Side};
@@ -34,6 +35,9 @@ pub use rig::{
 pub use rigid::RigidTire;
 pub use tmeasy::{TMeasyKinematics, TMeasyModel, TMeasyTire, TMeasyVertical};
 pub use tmsimple::{TMsimpleAxis, TMsimpleTire};
+pub use visual::{
+    SpindlePart, SpindleShape, SpindleVisual, TireVisual, WheelVisual, MAX_MESH_NAME,
+};
 
 /// Tire history, only committed after the complete mechanical step succeeds.
 /// The pressure ratio `dpi` is the lagged state of a compiled ChPac02Tire and
