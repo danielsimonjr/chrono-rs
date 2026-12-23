@@ -189,6 +189,8 @@ coupling-implicit.csv	coupling-buoyancy		coupling-implicit.csv
 coupling-map.csv	coupling-buoyancy		coupling-map.csv
 curve-distance.csv	curve-distance		cpp.csv
 curve-segment.csv	curve-segment		cpp.csv
+cylinder-drop.csv	cylinder-drop		cylinder-drop.csv
+cylinder-floor.csv	cylinder-floor		cylinder-floor.csv
 dem-mesh-rolling.csv	dem-mesh-rolling	?	-
 dem-mesh-seam.csv	dem-mesh-rolling	?	-
 dem-json.csv	dem-json		dem-json.csv
