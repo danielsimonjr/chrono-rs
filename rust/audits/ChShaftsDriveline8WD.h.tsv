@@ -7,7 +7,7 @@ SetAxleDirection(	62	rust/src/driveline.rs ShaftDriveline::mrole (fixed motor ax
 LockAxleDifferential(	69	rust/src/driveline.rs ShaftDriveline::locks	missing	missing — not compared with the compiled class; the clutch modulation is set on the link; rust/tests/driveline.rs locks it.
 LockCentralDifferential(	76	rust/src/driveline.rs ShaftDriveline::locks	missing	missing — not compared with the compiled class; rust/tests/driveline.rs locks it.
 GetNumDrivenAxles(	80	rust/src/driveline.rs ShaftDriveline::carriers (one per driven axle)	missing	missing — not compared with the compiled class.
-Initialize(	84	rust/src/driveline.rs ShaftDriveline::mrole	missing	missing — not compared with the compiled class.
+Initialize(	84	rust/src/driveline.rs ShaftDriveline::mrole + ShaftDriveline::compiled_quirks	addDriveline compiledQuirks	rust/tests/driveline_initial.rs + rust/tests/driveline_initial.mjs — mrole_Driveline8WD on spinning axles (variant 3), as for 4WD (ChShaftsDriveline8WD.cpp:166), with the group shafts.
 Synchronize(	92	rust/src/shaft/checkpoint.rs Train (torque of the drive shaft)	missing	missing — not compared with the compiled class.
 GetSpindleTorque(	98	rust/src/driveline/torque.rs spindle_torque	missing	missing — not compared with the compiled class.
 Disconnect(	101	missing	missing	missing — Disabling the differentials is not ported.

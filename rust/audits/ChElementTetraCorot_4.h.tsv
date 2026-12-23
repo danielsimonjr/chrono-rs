@@ -2,7 +2,7 @@ name	line	rust	js	evidence
 ChElementTetraCorot_4_P()	222	rust/src/thermal.rs ThermalMesh::add_tetra	mesh.addTetra(ids,material)	rust/tests/thermal_element.rs + rust/tests/thermal_element.mjs — Constructed with nodes and thermal constants. No uninitialized element state.
 ~ChElementTetraCorot_4_P()	223	missing	missing	missing — Lifetime follows the mesh. No standalone destruction API.
 GetNumNodes()	225	rust/src/thermal/element.rs ThermalElement.nodes.len()	mesh.element(id).nodes.length	rust/tests/thermal_element.rs + rust/tests/thermal_element.mjs — Exactly four entries in local order.
-GetNumCoordsPosLevel()	226	rust/src/thermal/element.rs ThermalElement.temperatures.len()	mesh.element(id).temperatures.length	rust/tests/thermal_element.rs + rust/tests/thermal_element.mjs — Four scalar temperatures.
+GetNumCoordsPosLevel()	226	rust/src/thermal/element.rs ThermalElement::temperatures (length 4)	mesh.element(id).temperatures.length	rust/tests/thermal_element.rs + rust/tests/thermal_element.mjs — Four scalar temperatures.
 GetNodeNumCoordsPosLevel(unsigned int n)	227	missing	missing	missing — One scalar per node, with no per-node metadata getter.
 GetVolume()	229	rust/src/thermal/element.rs ThermalElement.volume	mesh.element(id).volume	rust/tests/thermal_element.rs + rust/tests/thermal_element.mjs — Absolute volume, tested with permuted ordering.
 GetNode(unsigned int n)	231	rust/src/thermal/element.rs ThermalElement.nodes[n]	mesh.element(id).nodes[n]	rust/tests/thermal_element.rs + rust/tests/thermal_element.mjs — Returns mesh node indices, with no pointer identity.

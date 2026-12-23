@@ -4,7 +4,7 @@ This experimental port runs the same Rust simulation on native platforms and in 
 
 See [distribution licenses](LICENSES.md) for the terms that apply to individual components. The application package includes the covered Rust QR source and notices in LICENSE.
 
-See [port progress](PARITY.md#port-progress) for the developer inventory, paired C++ reference data and outstanding comparisons. The [source and test index](PARITY_SOURCES.md) links the implementations and tests for each area.
+See [port progress](PARITY.md#port-progress) for the developer inventory, paired C++ reference data and outstanding comparisons.
 
 ## Build and verify
 
@@ -3800,7 +3800,7 @@ The generators cover ten models: ARTcar, BMW E90, CityBus, FEDA, Gator, G500 (fo
 - `Generic_ShockForce` is the law of `HMMWV_ShockForce` and takes the same port keys; `BMW_E90_DoubleWishbone` scales its stops as the Sedan does.
 - The tire rig writes the deflection of a loaded tire only: `Generic_FialaTire`, with a damping of 7500 N·s/m, leaves contact without load at 10 m/s of separation.
 
-Left out for now: the ARTcar double wishbones, whose bodies have products of inertia that the `DoubleWishbone` reader rejects; `FEDA_Pac02Tire`, whose 40 psi TIR file gives NaN forces at standstill in C++; the FEDA double wishbones (air spring with bistops, shock with an internal state) and `Gator_SimpleDriveline`, which have no template.
+Left out for now: the ARTcar double wishbones: the `DoubleWishbone` reader takes products of inertia, as the `wishbone-products` case of axle-double shows, but `models-wishbones.sh` does not print them yet, so the ARTcar files themselves are not compared; `FEDA_Pac02Tire`, whose 40 psi TIR file gives NaN forces at standstill in C++; the FEDA double wishbones (air spring with bistops, shock with an internal state) and `Gator_SimpleDriveline`, which have no template.
 
 Drivelines, steering mechanisms and double wishbones come from three more generators (the counts below are those of the ten models; the next section adds the classes of the Duro, Kraz, MTV and U401 models):
 
@@ -3900,8 +3900,8 @@ const damper = world.springState(axle.shocks[0]);
 ```
 
 - Read `upper`, `lower` and `uprights` for body IDs. Each pair is in left, right order. For `hinges`, `bushings` and `balls`, select the side first and then the arm, upper first. Each chassis pivot has either a hinge or a bushing ID. The other is `null`. Read a bushing with `world.bushingState(id)`. Spindles, hub joints, shafts, couplings and track use the reduced axle conventions.
-- Native Rust uses `axle::DoubleSpec::from_json` and `spec.install(&mut world, &mut train, &mut couplings, chassis, location, spin, steering)`. The model assumes diagonal inertia in each body frame. Arm pivots can use revolute bushings. Tie rod bushings and inertia specified in the vehicle frame are unsupported.
-- Massless tie rods use distance joints in `tierods`, with `links` set to `null`. With mass, inertia and radius specified, each rod has a body, an inboard universal joint and an outboard ball joint. Use `links[side].body`, `links[side].universal` and `links[side].ball`. In this case both `tierods` entries are `null`.
+- Native Rust uses `axle::DoubleSpec::from_json` and `spec.install(&mut world, &mut train, &mut couplings, chassis, location, spin, steering)`. The upright and both arms read moments and products of inertia in their own body frames, or in the chassis frame when `"Vehicle-Frame Inertia"` is true (`ChPart::TransformInertiaMatrix`). A body with a full tensor takes the principal frame of that tensor, so its world inertia matches Chrono while its body axes differ; an indefinite tensor is rejected. Arm pivots can use revolute bushings. Tie rod bushings are unsupported.
+- Massless tie rods use distance joints in `tierods`, with `links` set to `null`. A tie rod `"Mass"` makes a body and then requires `"Inertia"` and `"Radius"`, as `DoubleWishbone::Create` does; each rod has a body, an inboard universal joint and an outboard ball joint. Use `links[side].body`, `links[side].universal` and `links[side].ball`. In this case both `tierods` entries are `null`.
 - Stiff bushings enter the step as implicit terms. Run `node pivots.mjs > pivots.csv` in the package to compare 10 µs and 5 µs steps over a 20 ms steering ramp. The file reports left spindle motion, damper load and upper pivot displacement for the HMMWV bushing and shock map variants. The last column measures the distance between spindle positions at matching times.
 - Run `node double-wishbone.mjs chrono_rs.wasm double-wishbone.bin > double-wishbone.csv` in the package. A 6 kN pulse acts on the left spindle. The example checks tie rod lengths and computes the expected spring and damper loads from the original curves. Replay with `cargo run --locked --example double_wishbone -- path/to/double-wishbone.bin path/to/double-wishbone.csv` from the repository root.
 
@@ -4165,6 +4165,31 @@ system.step(0.00025);
 - Rust callers pass a `BTreeMap<&str, &str>` to `wheeled::ShaftVehicleSpec::from_json(manifest, &parts)` for either brake type. The original `wheeled::VehicleSpec` returns integer brake handles and accepts only hub brakes. Set `spec.tire` if needed and call `spec.install(&mut world, &mut train, &mut couplings, frame, speed, spin)`. Attach a powertrain to `car.chassis.body` and `car.line.drive`.
 
 Run `node hmmwv-json.mjs chrono_rs.wasm hmmwv-json.bin > hmmwv-json.csv` in the package. The regression suite compares the checkpoint and all 201 telemetry samples byte for byte with the built-in full vehicle.
+
+### Stepping a JSON vehicle as ChWheeledVehicle
+
+`wheeled::WheeledVehicle` steps a vehicle that `VehicleSpec::install` builds the way `ChWheeledVehicle::Synchronize` and `Advance` do. `WheeledVehicle::install(&spec, Some(&power), (&mut world, &mut train, &mut couplings), frame, speed)` installs the vehicle with its spindles at rest, then a `ChPowertrainAssembly` of shaft engine and transmission files (`ShaftPowertrainSpec::install_assembly`). The engine and the transmission keep their own motorshafts and blocks, and the transmission its own driveshaft, as in C++. Each `synchronize(&mut world, &mut train, &driver)` exchanges the previous step's values: the engine torque goes to the transmission motorshaft, the transmission motorshaft speed to the engine, the driveline speed to the transmission driveshaft and the gearbox torque to the driveline input. It then passes the steering input to the actuator and the braking input to the four hub brakes. `advance` takes one coupled step, in which the automatic gearbox shifts with its latency clock. `disconnect_driveline` disables the axle differentials and their clutches. `ref_frame`, `speed`, `mass`, `inertia` (an `InertiaSum` over the vehicle bodies), `spindle_omegas` (axle shaft speeds, negative forward) and `gear` are the queries. `DriverCommands` supplies the clamped inputs.
+
+`System::set_tire_force_lag(wheel, true)` applies the loads of a TMeasy or handling tire one step late. `ChWheel::Synchronize` does this: it applies the force of the previous `ChForceElementTire::Advance`, expressed in the present contact frame. Set it on every wheel to compare with a compiled vehicle. Without it, the chassis height of the replay below is off by 5e-4 m after 80 ms; with it, by 1e-7 m.
+
+[wheeled-sync](tests/wheeled-sync.csv) compares the HMMWV of `HMMWV_Vehicle_4WD.json` with the compiled `WheeledVehicle`. The run uses the shaft engine and automatic transmission, TMeasy tires and a flat rigid patch. It lasts 2.6 s in 1 ms steps, from rest, with throttle, a steering sine, an upshift to second gear and braking. Rust uses `Solver::ChronoBb` with 150 iterations and a recovery clamp of 0.6 m/s. The driver reads the time as a sum of steps, as `ChSystem::GetChTime` does. Until steering starts at 0.4 s, the largest differences are 2.4e-5 m in position and 2.9e-4 m/s in speed; the compiled vehicle with 150 and with 2000 iterations differs by only 4e-7 m there, so the departure starts in the settling, not with steering. Over the whole run, the position is within 0.022 m of 7.8 m, the speed within 0.027 m/s, the wheel speeds within 1.1 rad/s, the shaft speeds within 0.37 rad/s and the output torque within 336 N·m. The gear matches on every row. The upshift comes 3 steps after the compiled one: the ingear shaft gains only 0.033 rad/s per step at the threshold, and the speed error of the drift is larger. Shifted on the compiled step, the 200 steps after the upshift match to 0.92 rad/s at the wheels and 47 N·m in torque. With 2000 iterations on both sides the difference stays the same. That compiled run itself shifts 144 steps earlier than the 150-iteration run, because the ingear speed stays near the shift threshold.
+
+```js
+const system = await createShaftCoupledSystem(source);
+system.world.setJointSolver("chrono-bb");
+system.world.setBbContactSettings({ maxIterations: 150 });
+system.world.setMaxPenetrationRecoverySpeed(0.6);
+const car = system.addSyncedWheeledVehicle(manifest, parts, { engine, transmission, position: [0, 0, 0.5] });
+for (const wheel of car.wheels) {
+    system.world.fitTMeasy(wheel, tmeasyJson);
+    system.world.setTireForceLag(wheel, true);
+}
+car.synchronize({ throttle: 1, steering: 0.2 });
+car.advance(1e-3);
+const { position, speed, gear } = car.state();
+```
+
+`min_turning_radius` and `max_steering_angle` (JavaScript `car.limits()`) are `GetMinTurningRadius` and `GetMaxSteeringAngle`. The two-axle spec keeps `Minimum Turning Radius` as `turning_radius`, 20 m when the file has none, and `Maximum Steering Angle (deg)` in radians as `steering_angle`. Without a declared angle, the install estimates it as `asin(wheelbase / (radius - track / 2))`, where the track is the lateral distance between the installed front spindles in the chassis reference frame. That is `GetWheeltrack(0)`, which `WheeledVehicle::Create` reads. When the ratio exceeds 1, the compiled class returns NaN; the query returns None and `limits()` returns a null angle. [vehicle-steering-limits](tests/vehicle-steering-limits.csv) compares the shipped HMMWV file and four edits of it with the compiled values: the radius and declared angle exactly, the estimate within 1e-14 rad. The edits drop the radius, the angle or both, or set a 2 m radius without an angle. The multi-axle and walking-beam specs still check these keys without keeping them.
 
 ### Multi-axle vehicles and shared steering
 
@@ -8167,7 +8192,8 @@ problems of the real member functions; the C++ keeps its grid points in hash set
 `AddCylindricalContainer` gives its side-wall rings `round(2 pi ir)` points while `Grid2Point` divides the circle by
 `floor(2 pi ir)`, so for ir = 2, 3, 6, ... the last point sits on the first; the port uses `floor`, and
 `{ compiledQuirks: true }` keeps the coincident markers. The height map reads pixel `ceil(x / dx)` for its last column,
-one past the image when `x / dx` rounds up (length 0.6 m, spacing 0.05 m, 5 columns); the port clamps it. A problem
+one past the image when `x / dx` rounds up (length 0.14 m, spacing 0.02 m, 8 columns: ceil(7 · 0.02 / 0.02) =
+ceil(7.000000000000001) = 8); the port clamps it. A problem
 holds at most 2^16 grid points in Wasm.
 
 ```js
@@ -8183,8 +8209,56 @@ ChFsiFluidSystemSPH (`sph::problem::marker_mass`) and the initial state of the d
 a new fixed ground body and the body markers of CreateRigidBodyBce to their bodies, relative to the center of mass, in
 an `fsi::Coupling`. `sph_problem.rs` runs sphere_drop of `data/yaml/fsi` for 20 steps with the sphere in the fluid and
 compares the first body force and its torque about the center of mass with the Adami state and CfdCalcRHS_D of
-`sph::boundary` and `sph::cfd` (2.4e-11 and 8.7e-12 relative). At `d0_multiplier = 1` that load is 40 % of the
-buoyancy of the sphere: the coarse kernel, not the hand-off. Particle shifting is not handed on.
+`sph::boundary` and `sph::cfd` (2.4e-11 and 8.7e-12 relative). Each particle starts with the pressure of
+DepthPressurePropertiesCallback, as AddSPHParticle stores it. At `d0_multiplier = 1` the load of the midpoint
+evaluation, which the coupling hands on, is 40 % of the buoyancy of the sphere. Particle shifting is not handed on.
+
+`createSphRun(source, options)` is the explicit step of ChFsiFluidSystemSPH (`sph::run::System` natively, built by
+`System::from_problem`): SphFluidDynamics::DoStepDynamics with the Euler or RK2 scheme for a fluid (`problem: "cfd"`) or
+CRM granular material (`"crm"`, mu(I) or Cam-Clay), the Adami walls, the rigid-body markers of ProcessBody and the load
+of CalcRigidForces_D on each body, on a ChFsiProblemCartesian box. `sph-run` composes the real kernels on the host and
+the port follows them to rounding over 20 steps (8.7e-18 for the held sphere and bit for bit for the still block natively, 4.6e-13
+relative at most with the wheel; every row of the table is checked natively, all but the 10 rows of the case above
+the Wasm limit in Wasm), for the sphere of sphere_drop held in a tank
+at three spacings and for a granular block, still and with a wheel driven through it (`setBody` before each step
+sets the body state of SphBceManager: position, quaternion, velocity and acceleration, angular velocity and
+acceleration in body axes). In its first step that sphere feels -5.8, 57.2 and 24.6 N at d0 = 0.04, 0.02 and
+0.01 m against its 70.9 N of buoyancy, in the C++ as in the port, and the load does not settle within the 20 steps
+(-13.8 N at 0.04 m, 36.2 N at 0.02 m). At the 0.025 m of sphere_drop the first load is 27.6 N, 39 % of the buoyancy
+(`sph_problem.rs`). That is the load of the first force evaluation, which reads the depth pressure of
+DepthPressurePropertiesCallback. ChFsiFluidSystemSPH::OnExchangeSolidForces hands on the rates of the last force
+evaluation of the step, which reads the equation-of-state pressure of the half step: 28.1 N for RK2, in the explicit
+step and in `build_fsi`, which both start from the depth pressure. ProcessBody removes the fluid within one spacing of
+the body (`InsidePoint(..., m_spacing)` in ChFsiProblemSPH.cpp), so the fluid starts one to two spacings off the
+outer body markers, at the edge of the kernel support of 2h with h = d0, and the load depends on how the lattice
+meets the sphere. A system holds at most 2^15 markers in Wasm.
+
+With `patch: { buffer, shift, compiledQuirks }` the box is the moving patch of CRMTerrain
+(`CrmTerrain::system` and `synchronize_system` natively), and `synchronize(bodyX)` before a step moves the walls, the
+rear slab of particles and the computational domain ahead of the monitored body. `sph-run` drives a wheel over a
+Cam-Clay patch that the real Synchronize moves twice; with `compiledQuirks: true` the port moves it as compiled, and
+the step stays finite even though the second slab lands on particles of the first move. By default the moved
+particles also lose their Cam-Clay state (pcEvSv), as the relocator functors of SphParticleRelocator.cu say they reset
+every other marker property; as compiled they keep it, so a particle from the rear lands at another depth with the
+consolidation pressure of its old place. The RK2 stages of a Cam-Clay system integrate the specific volume with the
+strain rate of the evaluation whose rates they apply, as the comment of SphFluidDynamics::DoStepDynamics says; as
+compiled (`compiledQuirks: true`, `System::set_compiled_quirks`) the half step reads the rate of the previous step and
+the full step the rate of the first evaluation, because CrmCalcRHS_D writes the rate into the array that it evaluates
+after `y_tmp` was copied. Run `node crm-wheel.mjs chrono_rs.wasm > crm-wheel.csv` in
+the Wasm package to drive a wheel at 2 m/s over a 0.3 m mu(I) patch for 200 steps (two patch moves, the force and
+torque on the wheel every 10 steps); `cargo run --locked --example crm_wheel -- crm-wheel.csv` runs the same steps
+natively and compares the rows to 1e-9 (measured 5.6e-15).
+
+```js
+const run = await createSphRun(wasm, {
+    problem: "cfd", spacing: 0.04, soundSpeed: 45, viscosityMethod: "artificialUnilateral", artificialViscosity: 0.03,
+    densityDelta: 0.1, shifting: { method: "xsph", xsph: 0.5 }, layers: 4, zeroHeight: 0.5,
+    box: { size: [0.4, 0.4, 0.5], sides: 0xffff & ~16 },
+    bodies: [{ pos: [0, 0, 0.25], shapes: [{ kind: "sphere", radius: 0.12 }] }],
+});
+run.step(1e-4);
+const { loads: [{ force, torque }] } = run.state();  // N, N m about the body position
+```
 
 `createCrmTerrain(source, { spacing, layers, rho0, mu0, size, buffer, shift })` is CRMTerrain with a moving patch
 (`terrain::crm::CrmTerrain` natively): a block of granular particles with walls on every side but the top, built by the
@@ -8832,6 +8906,8 @@ The port replaces MPI, DDS and a ROS 2 installation with open web standards. The
 - `DbpRig::output_line(time)` is one line of `DBP.dat` as `ChVehicleCosimWheeledMBSNode::OutputData` writes it (seven values in `std::scientific` with precision 7, each followed by two spaces), `None` before the time delay; `dbpOutputLine(time)` of `createCosimReplay` returns it in JavaScript. `results.dat` and the frame files of the nodes are not written.
 - The C++ rigid terrain reader tests "Hertz" twice, so "PlainCoulomb" in a specification file keeps the Hertz model; `RigidTerrain::from_json(text, true)` reproduces that, `false` selects plain Coulomb.
 - The C++ rigid tire node reports a tire mass of 0 kg, because the co-simulation never initializes the tire's `ChPart` mass. The rigid and SCM terrain nodes send a path of three points along the patch length of the specification file, which `SetDimensions` does not change. Both behaviours appear in the traces.
+
+- `WheeledVehicleNode` is the model of `ChVehicleCosimWheeledVehicleNode`: a `VehicleSpec` with an optional `ShaftPowertrainSpec`, stepped by `WheeledVehicle` on a node system with the Chrono Barzilai-Borwein solver (100 sweeps) and a 0.6 m/s recovery clamp. `InitializeMBS` places the vehicle at `init_loc` above the terrain height with `init_yaw` and gives each spindle a quarter of the vehicle mass as its load. `ApplyTireInfo` mounts the node's dummy tire, which adds the tire mass and 0.1 kg·m² per axis to each spindle. Each step applies the received spindle forces through the spindle accumulators and drives with throttle 0.5. `createCosimWheeledVehicle(source, manifestJson, parts, { engine, transmission, initLoc, initYaw })` exposes it in its own instance, with `initialize(height)`, `applyTireInfo`, `step(forces, h)` and `state()`. The drawbar-pull rig of this node is not ported. `tests/vehicle_cosim_wheeled.rs` and `.mjs` replay `vehicle-cosim-wheeled.csv` from `src/tests/rust/vehicle-cosim-wheeled.sh`, which runs the node sequence without MPI, with spindle forces from a stand-in terrain law. The law pulls each contact point against its slip velocity with `0.8 Fz tanh(slip / 1 m/s)`. Over 1.5 s the forward speed (4.0e-3 m/s), spindle speeds (0.038 rad/s) and gearbox output torque (16 N·m of up to 1191) stay within the spread of Chrono runs with 100 to 300 solver sweeps. The pose and the engine speed depart beyond that spread: by 6.9 mm and 5.1e-3 rad in yaw, against 1.8e-4 m and 4.9e-5 rad between the Chrono runs, and by 3.5e-2 rad/s on the engine. The same yaw drift appears in the wheeled-sync replay of the stepped vehicle.
 
 ### ROS 2 IMU messages
 
@@ -9509,6 +9585,7 @@ console.log(move.evaluate(2.5)); // X position 5.5 and X velocity -1
   - Call `system.train.setModulation(brake.clutch, 0.2)` for 20% braking. `system.brakeLimit(brake)` gives the current commanded capacity. After a successful step, `system.brakeTorque(brake)` gives the signed torque applied to the axle. Save the returned shaft, clutch and coupling IDs with the scene checkpoint.
 - Run `node braking.mjs chrono_rs.wasm braking.bin > braking.csv` with a fresh checkpoint filename. Four brakes using the bundled `BrakeShafts.json` stop a driven 4WD assembly and then hold it stationary. Run `cargo run --locked --example braking -- path/to/braking.bin path/to/braking.csv` from the repository root to replay it.
 - `system.addDrivelineJSON(chassis, axles, json)` installs a `ShaftsDriveline2WD` or `ShaftsDriveline4WD` description from JSON text. Supply two or four axle shaft IDs, left then right on each axle, front first. The returned IDs work with the same controls as `addDriveline`. In Rust, parse with `driveline::ShaftSpec::from_json` and call `install`.
+- Every shaft driveline starts on its gear rows: each input shaft turns at its box speed over the signed bevel ratio, including the chassis rotation. The compiled `ChShaftsDriveline*WD::Initialize` gives the gearbox the ratio -R but starts the input shaft at box / R, and the 2WD class sets no speed at all, so on spinning wheels the first step reverses some of them. `{ compiledQuirks: true }` as the last argument of `addDriveline` or `addDrivelineJSON` (Rust: `ShaftDriveline::compiled_quirks(&mut train, &couplings)` right after the install) reproduces the compiled start. `tests/driveline_initial.rs` and `.mjs` replay `driveline-initial.csv` from `src/tests/rust/driveline-initial.sh`: four drivelines on generic rigid axles, initial speeds exact and the first step within 1e-9 of the largest speed.
   - Motor and axle directions are normalized in the chassis frame. The loader uses each axle’s gear ratio and differential box inertia independently. Chrono’s C++ 4WD assembly uses the rear box inertia for both. As in C++, the drive shaft carries the center differential directly, so the required center box parameter adds no extra inertia. Omitted lock limits default to 100 N·m.
   - The shaft configuration reader accepts strings, finite numbers, numeric triples and nested objects up to 16 levels. Keys must be unique. Supply positive inertias and conical gear ratios.
 - `system.simpleDriveline(axles, torque, json)` evaluates a torque split without modifying the shafts. It returns `{ speed, torques }` from the raw shaft speeds. Apply the negative spindle torques to the corresponding axles. `SimpleDriveline` requires four shafts and returns current speed with `torques: null` below 20 N·m in magnitude, indicating that loads should stay unchanged. `SimpleDrivelineXWD` splits torque equally among any positive number of driven axle pairs before applying differential bias. In Rust, use `driveline::SimpleDriveline::from_json` and `evaluate`.

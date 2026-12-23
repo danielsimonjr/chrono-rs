@@ -110,6 +110,8 @@ jobs:
           (cd .. && cargo run --locked --example periodic -- periodic.csv)
           node fluid.mjs chrono_rs.wasm > ../fluid.csv
           (cd .. && cargo run --locked --example fluid -- fluid.csv)
+          node crm-wheel.mjs chrono_rs.wasm > ../crm-wheel.csv
+          (cd .. && cargo run --locked --example crm_wheel -- crm-wheel.csv)
           node scm.mjs chrono_rs.wasm ../scm.bin > ../scm.csv
           (cd .. && cargo run --locked --example scm -- scm.bin scm.csv)
           node mesh-contact.mjs chrono_rs.wasm ../mesh-contact.bin > ../mesh-contact.csv

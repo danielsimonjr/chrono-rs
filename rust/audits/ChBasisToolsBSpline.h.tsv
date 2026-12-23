@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 class ChApi ChBasisToolsBSpline	31	rust/src/bspline.rs Basis	createBSplineBasis	rust/tests/core_basis.rs + rust/tests/core_basis.mjs
-FindSpan	35	rust/src/bspline.rs Basis::evaluate first index	createBSplineBasis.evaluate().first	rust/tests/core_basis.rs + rust/tests/core_basis.mjs + rust/tests/core_basis_tools.rs + rust/tests/core_basis_tools.mjs — The span minus the order; outside the domain the end spans extend.
+FindSpan	35	rust/src/bspline.rs Basis::evaluate first index	createBSplineBasis.evaluate().first	rust/tests/core_basis.rs + rust/tests/core_basis.mjs + rust/tests/core_basis_tools.rs + rust/tests/core_basis_tools.mjs (not named) — The span minus the order; outside the domain the end spans extend.
 ComputeKnotUniformMultipleEnds	64	rust/src/bspline.rs uniform_knots(clamped)	uniformKnots({clamped: true})	rust/tests/core_basis_tools.rs + rust/tests/core_basis_tools.mjs — kstart and kend replayed; Basis::new uses the unit range.
 ComputeKnotUniform	89	rust/src/bspline.rs uniform_knots(unclamped)	uniformKnots({clamped: false})	rust/tests/core_basis_tools.rs + rust/tests/core_basis_tools.mjs — Closed curves use the unit range.
 BasisEvaluate	108	rust/src/bspline.rs Basis::evaluate(u, 0)	createBSplineBasis.evaluate	rust/tests/core_basis.rs + rust/tests/core_basis.mjs

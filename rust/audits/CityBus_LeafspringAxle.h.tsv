@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 CityBus_LeafspringAxle(const std::string& name)	35	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — The description holds the values of the constructed class.
-~CityBus_LeafspringAxle()	36	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — Automatic cleanup.
+~CityBus_LeafspringAxle()	36	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
 getLocation(PointId which)	39	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — Read by models-leafsprings.sh and compared after the port reader.
 getAxleTubeMass()	41	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — Read by models-leafsprings.sh and compared after the port reader.
 getSpindleMass()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_leafsprings.rs + rust/tests/models_leafsprings.mjs — Read by models-leafsprings.sh and compared after the port reader.

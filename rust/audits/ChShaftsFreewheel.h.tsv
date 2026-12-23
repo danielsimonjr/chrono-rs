@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-class ChApi ChShaftsFreewheel : public ChShaftsCouple	37	rust/src/shaft.rs Link::Freewheel	train.addFreewheel(a,b,options)	rust/tests/freewheel.rs + rust/web/test.mjs — Jamming and phased ratchets, both directions. Always solved as a one-sided row, no linear-solver engage/release model.
+class ChApi ChShaftsFreewheel : public ChShaftsCouple	37	rust/src/shaft.rs Link::Freewheel	train.addFreewheel(a,b,options)	rust/tests/freewheel.rs (not named) + rust/web/test.mjs — Jamming and phased ratchets, both directions. Always solved as a one-sided row, no linear-solver engage/release model.
 ChShaftsFreewheel()	42	rust/src/shaft.rs Link::freewheel	train.addFreewheel(a,b)	rust/tests/freewheel.rs + rust/web/test.mjs — Explicit pitch in Rust. The JS default is the 24-tooth ratchet of C++ (pitch 2π/24); pitch 0 is jamming.
 ChShaftsFreewheel(const ChShaftsFreewheel& other)	43	rust/src/shaft/checkpoint.rs Train::clone	copy.restore(train.checkpoint())	rust/src/shaft/checkpoint.rs tests + rust/web/test.mjs — Whole train copy with the tooth record.
 ~ChShaftsFreewheel() {}	44	missing	missing	missing — Lifetime follows the owning train.
@@ -28,17 +28,17 @@ ArchiveIn(ChArchiveIn& archive_in) override	134	missing	missing	missing — No C
 SaveInternalState(ChCheckpointWriter& writer) const override	137	rust/src/shaft/checkpoint.rs save_train	train.checkpoint()	rust/src/shaft/checkpoint.rs tests + rust/web/test.mjs — Record and pitch survive; no linear-solver flags, no C++ byte format.
 LoadInternalState(ChCheckpointReader& reader) override	140	rust/src/shaft/checkpoint.rs load	train.restore(bytes)	rust/src/shaft/checkpoint.rs tests + rust/web/test.mjs — Invalid freewheel snapshots rejected.
 Setup() override [private]	163	rust/src/shaft.rs Link::freewheel_state	train.step(dt)	rust/tests/freewheel.rs + rust/web/test.mjs — Record updated from the step start; failed steps do not commit it. No engage/release decision.
-SetBounds() [private]	166	rust/src/shaft.rs Constraint::unilateral / Constraint::bounded	train.step(dt)	rust/tests/freewheel.rs + rust/web/test.mjs — Reaction sign limited to push A in its free direction.
+SetBounds() [private]	166	rust/src/solver.rs Constraint::unilateral / Constraint::bounded, built by rust/src/shaft.rs Train::step	train.step(dt)	rust/tests/freewheel.rs (not named) + rust/web/test.mjs — Reaction sign limited to push A in its free direction.
 GetLastTooth(double rotation_max) const [private]	169	rust/src/shaft/freewheel.rs evaluate	missing	rust/src/shaft/freewheel.rs tests — Rust snaps a record within 8 ulp (max 1e-8 pitch) of a tooth onto it: pitch=phase=0.1, record 0.3 gives last tooth 0.3 in Rust, 0.2 in C++.
 IsFree() const [private]	172	missing	missing	missing — No linear-solver free state.
 IntStateGatherReactions(...) [private]	174	missing	missing	missing — Train solves start cold.
-IntStateScatterReactions(...) [private]	175	rust/src/shaft.rs advance_train	train.step(dt)	rust/tests/freewheel.rs + rust/web/test.mjs — Reactions committed after a successful step.
-IntLoadResidual_CqL(...) [private]	176	rust/src/shaft.rs solve	train.step(dt)	rust/tests/freewheel.rs + rust/web/test.mjs — Row [1,-1] applied to A and B.
-IntLoadConstraint_C(...) [private]	180	rust/src/shaft.rs solve (bias = gap / dt)	train.step(dt)	rust/tests/freewheel.rs + rust/web/test.mjs — Bias gap/dt from the signed gap (rust/src/shaft.rs:576); rust/src/solver.rs Constraint::unilateral applies no clamp. C++ clamps the penetrating part at the recovery clamp when clamping is enabled.
+IntStateScatterReactions(...) [private]	175	rust/src/shaft.rs advance_train	train.step(dt)	rust/tests/freewheel.rs (not named) + rust/web/test.mjs — Reactions committed after a successful step.
+IntLoadResidual_CqL(...) [private]	176	rust/src/shaft.rs solve	train.step(dt)	rust/tests/freewheel.rs (not named) + rust/web/test.mjs — Row [1,-1] applied to A and B.
+IntLoadConstraint_C(...) [private]	180	rust/src/shaft.rs solve (bias = gap / dt)	train.step(dt)	rust/tests/freewheel.rs (not named) + rust/web/test.mjs — Bias gap/dt from the signed gap (rust/src/shaft.rs:576); rust/src/solver.rs Constraint::unilateral applies no clamp. C++ clamps the penetrating part at the recovery clamp when clamping is enabled.
 IntToDescriptor(...) [private]	186	missing	missing	missing — No external descriptor transfer.
 IntFromDescriptor(...) [private]	192	missing	missing	missing — No external descriptor transfer.
-InjectConstraints(ChSystemDescriptor& descriptor) override [private]	197	rust/src/shaft.rs solve	train.step(dt)	rust/tests/freewheel.rs + rust/web/test.mjs — Row built inside the train solve.
-LoadConstraintJacobians() override [private]	198	rust/src/shaft.rs solve	train.step(dt)	rust/tests/freewheel.rs + rust/web/test.mjs — Jacobian [1,-1]. No 1e-8 engaged compliance (direct solver) and no free-row compliance.
+InjectConstraints(ChSystemDescriptor& descriptor) override [private]	197	rust/src/shaft.rs solve	train.step(dt)	rust/tests/freewheel.rs (not named) + rust/web/test.mjs — Row built inside the train solve.
+LoadConstraintJacobians() override [private]	198	rust/src/shaft.rs solve	train.step(dt)	rust/tests/freewheel.rs (not named) + rust/web/test.mjs — Jacobian [1,-1]. No 1e-8 engaged compliance (direct solver) and no free-row compliance.
 ConstraintsBiReset() override [private]	200	missing	missing	missing — Legacy descriptor callback absent.
 ConstraintsBiLoad_C(double factor = 1, double recovery_clamp = 0.1, bool do_clamp = false) override [private]	201	missing	missing	missing — Legacy callback, zero residual in C++.
-ConstraintsFetch_react(double factor = 1) override [private]	202	rust/src/shaft.rs solve	train.reaction(id)	rust/tests/freewheel.rs + rust/web/test.mjs — Impulse divided by dt.
+ConstraintsFetch_react(double factor = 1) override [private]	202	rust/src/shaft.rs solve	train.reaction(id)	rust/tests/freewheel.rs (not named) + rust/web/test.mjs — Impulse divided by dt.

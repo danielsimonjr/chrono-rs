@@ -2,8 +2,8 @@ name	line	rust	js	evidence
 ChChassis	45	rust/src/vehicle_core/chassis.rs ChassisKinematics	createVehicleCore.chassisQueries	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — Queries on the chassis body state; the Rust body and mounts are rust/src/chassis.rs Chassis, whose kinematics() feeds the same queries with REF-aligned COM axes as RigidChassis.
 ~ChChassis()	47	missing	missing	missing — Removes the body and load containers from the system; Rust systems own their bodies.
 GetVehicleTag()	51	rust/src/vehicle_core/tag.rs generate_tag	missing	missing — No vehicle back-pointer; the compiled value without a vehicle is 0.
-GetLocalDriverCoordsys()	55	rust/src/chassis.rs ChassisSpec::driver	createVehicleCore.initializeChassis	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — GetDriverPos of the driver position in the REF frame, ISO and Y-up.
-GetLocalPosRearConnector()	58	rust/src/chassis.rs ChassisSpec::rear	createVehicleCore.initializeRearChassis	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — The rear connector in the REF frame; the base default is the REF origin.
+GetLocalDriverCoordsys()	55	rust/src/chassis.rs ChassisSpec::driver — Option<Frame>, None for a rear chassis	createVehicleCore.initializeChassis	rust/tests/models_parts.rs — driver position and orientation of ten C++ chassis classes (the .mjs side reads these from the JSON directly) read from their JSON descriptions and compared with models-parts.csv; vehicle_chassis only feeds a driver point from its table.
+GetLocalPosRearConnector()	58	rust/src/chassis.rs ChassisSpec::rear	createVehicleCore.initializeRearChassis	rust/tests/models_parts.rs — rear connector of ten C++ chassis classes compared with models-parts.csv; the base default is the REF origin.
 GetBody()	61	rust/src/chassis.rs Chassis::body	missing	missing — Body ID in the Rust system.
 GetSystem()	64	missing	missing	missing — The Rust caller holds the system.
 GetPos()	67	rust/src/vehicle_core/chassis.rs ChassisKinematics::position	createVehicleCore.chassisQueries	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — REF origin in world coordinates.
@@ -20,10 +20,10 @@ GetTurnRate()	104	rust/src/vehicle_core/chassis.rs ChassisKinematics::turn_rate	
 GetPointLocation(const ChVector3d& locpos)	109	rust/src/vehicle_core/chassis.rs ChassisKinematics::point_location	createVehicleCore.chassisQueries	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — Two points, 32 motions.
 GetPointVelocity(const ChVector3d& locpos)	114	rust/src/vehicle_core/chassis.rs ChassisKinematics::point_velocity	createVehicleCore.chassisQueries	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — World axes.
 GetPointAcceleration(const ChVector3d& locpos)	119	rust/src/vehicle_core/chassis.rs ChassisKinematics::point_acceleration	createVehicleCore.chassisQueries	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — Expressed in the REF axes, as documented (not the world axes); with angular acceleration and centripetal terms.
-Initialize(ChVehicle* vehicle,	123	rust/src/vehicle_core/chassis.rs ChassisKinematics::initialize	createVehicleCore.initializeChassis	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — REF frame at the position with rotation q R_world^T, COM frame from GetBodyCOMFrame, COM velocity along REF X; ISO and Y-up, four cases with a rotated and offset COM frame and a 90° pitch. Rust ChassisSpec::install places the same pose.
-EnableCollision(bool state)	132	rust/src/chassis.rs ChassisSpec::install_without_contact	missing	missing — Contact geometry is chosen at installation.
-SetFixed(bool val)	135	rust/src/chassis.rs ChassisSpec::install	missing	missing — The fixed flag of install; Body::fixed afterwards.
-IsFixed()	138	missing	missing	missing — Body::fixed of the Rust body.
+Initialize(ChVehicle* vehicle,	123	rust/src/vehicle_core/chassis.rs ChassisKinematics::initialize — partial: no vehicle and no collision_family argument; no tag, markers or load containers are created. Rust ChassisSpec::install places the same pose on a body	createVehicleCore.initializeChassis	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — REF frame at the position with rotation q R_world^T, COM frame from GetBodyCOMFrame, COM velocity along REF X; ISO and Y-up, four cases with a rotated and offset COM frame and a 90° pitch, against vehicle-chassis.csv.
+EnableCollision(bool state)	132	rust/src/chassis.rs ChassisSpec::install_without_contact — partial: contact geometry is chosen once at installation (install or install_without_contact); there is no toggle afterwards	missing	missing — no test toggles chassis contact; no test compares it.
+SetFixed(bool val)	135	rust/src/chassis.rs ChassisSpec::install — the fixed argument at installation; afterwards the Body::fixed field of the chassis body	missing	rust/tests/chassis.rs — analytic: a chassis installed with fixed true reads Body::fixed true and the rear one false.
+IsFixed()	138	rust/src/physics.rs Body::fixed — public field of the chassis body (Chassis::body is its index)	missing	rust/tests/chassis.rs — analytic: reads fixed on the installed front and rear chassis bodies.
 HasBushings()	141	missing	missing	missing — No bushing container; Rust bushings are links of the system.
 AddMarker(const std::string& name,	145	missing	missing	missing — Markers are frames kept by the caller (Chassis::driver, Chassis::reference).
 GetMarkers()	149	missing	missing	missing — See AddMarker.
@@ -31,7 +31,7 @@ SetAerodynamicDrag(double Cd,	153	rust/src/vehicle_core/chassis.rs ChassisKinema
 Synchronize(double time)	160	missing	missing	missing — Applies the external loads each step; the caller applies drag_force and other loads to the Rust body.
 AddJoint(std::shared_ptr<ChJoint> joint)	163	missing	missing	missing — Kinematic joints and bushings are added to the Rust system directly.
 RemoveJoint(std::shared_ptr<ChJoint> joint)	166	missing	missing	missing — See AddJoint.
-ExternalForceTorque(const std::string& name = "")	171	missing	missing	missing — User force interface; Rust callers apply forces to the body (System::apply_force).
+ExternalForceTorque(const std::string& name = "")	171	missing — no user force interface; Rust callers apply forces to the body (Body::apply_force)	missing	missing — no test compares it.
 ~ExternalForceTorque()	172	missing	missing	missing — No separate destruction API.
 Update(double time, const ChChassis& chassis, ChVector3d& force, ChVector3d& point, ChVector3d& torque)	177	rust/src/vehicle_core/chassis.rs ChassisKinematics::drag_force	createVehicleCore.chassisQueries	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — The drag override is ported; the base Update is a no-op.
 AddExternalForceTorque(std::shared_ptr<ExternalForceTorque> load)	183	missing	missing	missing — See ExternalForceTorque.
@@ -40,15 +40,15 @@ InitializeInertiaProperties()	190	rust/src/vehicle_core/part.rs PartInertia	crea
 UpdateInertiaProperties()	191	rust/src/vehicle_core/part.rs PartInertia	missing	missing — The transform is the REF frame of ChassisKinematics::reference.
 ChChassis(const std::string& name,	195	missing	missing	missing — Name and fixed flag; no number.
 OnInitialize(ChVehicle* vehicle,	201	missing	missing	missing — Pure virtual hook for the derived chassis (contact and visual shapes).
-GetBodyMass()	207	rust/src/chassis.rs ChassisSpec::properties	missing	rust/tests/vehicle_files.mjs — Mass of the chassis part file.
-GetBodyCOMFrame()	208	rust/src/vehicle_core/chassis.rs ChassisKinematics::initialize	createVehicleCore.initializeChassis	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — The COM frame argument; RigidChassis uses an unrotated frame.
-GetBodyInertia()	209	rust/src/chassis.rs ChassisSpec::properties	missing	missing — Inertia of the chassis part file; the Rust body turns to its principal axes.
+GetBodyMass()	207	rust/src/chassis.rs ChassisSpec::properties	createSystem().addChassis	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — mass of ten C++ chassis classes compared with models-parts.csv.
+GetBodyCOMFrame()	208	rust/src/vehicle_core/chassis.rs ChassisKinematics::initialize — the com_in_reference argument; ChassisSpec::properties holds the COM position only (unrotated frame, as RigidChassis)	createVehicleCore.initializeChassis	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — rotated and offset COM frames against vehicle-chassis.csv; models_parts.rs compares the COM position of ten C++ chassis classes.
+GetBodyInertia()	209	rust/src/chassis.rs ChassisSpec::properties — inertia about the COM; the Rust body then turns to its principal axes	createSystem().addChassis	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — full inertia matrix by rows of ten C++ chassis classes compared with models-parts.csv.
 PopulateComponentList()	211	missing	missing	missing — C++ component lists for output.
 m_body	214	rust/src/chassis.rs Chassis::body	missing	missing — Body ID.
 m_fixed	219	rust/src/chassis.rs ChassisSpec::install	missing	missing — The fixed argument of install.
 ChChassisRear	229	rust/src/vehicle_core/chassis.rs ChassisKinematics::initialize_rear	createVehicleCore.initializeRearChassis	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — Rear chassis placement.
 ~ChChassisRear()	231	missing	missing	missing — No separate destruction API.
-GetLocalPosFrontConnector()	234	rust/src/chassis.rs ChassisSpec::front	createVehicleCore.initializeRearChassis	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — Front connector of the rear chassis in its REF frame.
+GetLocalPosFrontConnector()	234	rust/src/chassis.rs ChassisSpec::front — Option<Vec3>, Some only for a rear chassis	createVehicleCore.initializeRearChassis	rust/tests/chassis.rs — analytic: the installed rear chassis front connector coincides with the front hitch point; vehicle_chassis takes the connector values from its table instead.
 Initialize(std::shared_ptr<ChChassis> chassis,	237	rust/src/vehicle_core/chassis.rs ChassisKinematics::initialize_rear	createVehicleCore.initializeRearChassis	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — REF orientation of the front chassis, connectors coincident, body at rest whatever the front motion; ISO and Y-up. Rust ConnectedChassis attach places the same pose.
 ChChassisRear(const std::string& name)	243	missing	missing	missing — Name only.
 OnInitialize(std::shared_ptr<ChChassis> chassis,	248	missing	missing	missing — Pure virtual hook for the derived rear chassis.
@@ -61,3 +61,7 @@ Initialize(std::shared_ptr<ChChassis> front,	275	rust/src/chassis/connector.rs C
 Synchronize(double time,	283	missing	missing	missing — Virtual hook for the articulated connector's steering input.
 InitializeInertiaProperties()	288	rust/src/vehicle_core/part.rs PartInertia::ZERO	createVehicleCore.composeInertia	rust/tests/vehicle_part.rs — Zero mass and inertia.
 UpdateInertiaProperties()	289	missing	missing	missing — No-op in C++.
+class ExternalForceTorque	169	missing — no user force interface on the chassis; callers apply forces with Body::apply_force, Body::apply_force_at and Body::apply_torque	missing	missing — no test compares it.
+m_name	179	missing — no external load objects, so no load name	missing	missing — no test compares it.
+typedef std::vector<std::shared_ptr<ChChassisRear>> ChChassisRearList	261	missing — rear chassis are Chassis values kept by the vehicle	missing	missing — no type to compare.
+typedef std::vector<std::shared_ptr<ChChassisConnector>> ChChassisConnectorList	293	missing — connectors are kept by the vehicle as values	missing	missing — no type to compare.
