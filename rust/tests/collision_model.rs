@@ -153,6 +153,15 @@ fn collision_model_rejects_without_change() {
     let nan = Frame::new(Vec3::new(f64::NAN, 0., 0.), Quat::IDENTITY);
     assert!(!m.add_shape(CollisionShape::empty(CollisionShapeType::Sphere), nan));
     assert!(!m.add_shapes(&CollisionModel::default(), nan));
+    // Finite frames whose product overflows add nothing.
+    let far = Frame::new(Vec3::new(1e308, 0., 0.), Quat::IDENTITY);
+    let mut source = CollisionModel::default();
+    assert!(source.add_shape(
+        CollisionShape::empty(CollisionShapeType::Sphere),
+        Frame::IDENTITY
+    ));
+    assert!(source.add_shape(CollisionShape::empty(CollisionShapeType::Sphere), far));
+    assert!(!m.add_shapes(&source, far));
     assert_eq!(
         (
             m.family(),

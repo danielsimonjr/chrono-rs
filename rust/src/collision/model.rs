@@ -96,16 +96,26 @@ impl CollisionModel {
     }
 
     /// `AddShapes`: every shape of `model`, placed by `frame * instance frame`.
+    /// False, with nothing added, for a frame or a product of frames that is
+    /// not finite.
     pub fn add_shapes(&mut self, model: &CollisionModel, frame: Frame) -> bool {
-        if !(frame.position.is_finite() && frame.rotation.is_finite()) {
+        let finite = |f: &Frame| f.position.is_finite() && f.rotation.is_finite();
+        if !finite(&frame) {
             return false;
         }
-        self.shapes
-            .extend(model.shapes.iter().map(|si| CollisionShapeInstance {
+        let added: Vec<_> = model
+            .shapes
+            .iter()
+            .map(|si| CollisionShapeInstance {
                 shape: si.shape.clone(),
                 frame: frame * si.frame,
-            }));
-        true
+            })
+            .collect();
+        let ok = added.iter().all(|si| finite(&si.frame));
+        if ok {
+            self.shapes.extend(added);
+        }
+        ok
     }
 
     /// `SetContactable`: the owner, by index in the caller's list.

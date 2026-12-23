@@ -218,8 +218,13 @@ pub extern "C" fn collision_model_add_shapes(
         if !reserve(cost) {
             return false;
         }
-        *used += cost;
-        m.add_shapes(&source, frame)
+        let ok = m.add_shapes(&source, frame);
+        if ok {
+            *used += cost;
+        } else {
+            USED.set(USED.get() - cost);
+        }
+        ok
     })
     .unwrap_or(false)
 }

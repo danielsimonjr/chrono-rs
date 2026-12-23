@@ -606,6 +606,8 @@ async function instantiate(source) {
 const check = (ok) => {
     if (!ok) throw new RangeError("Invalid Chrono input or failed simulation step");
 };
+// A number that a Wasm i32 parameter takes without rounding or wrapping.
+const int32 = (n) => Number.isInteger(n) && n >= -0x80000000 && n <= 0x7fffffff;
 // Report the result of a rigid step. A failed step leaves the state unchanged, and the message names its cause.
 const checkStep = (wasm, ok) => {
     const size = ok ? 0 : wasm.step_failure_text?.() ?? 0;
@@ -19801,12 +19803,17 @@ export async function createCollisionModels(source) {
                 check(Number.isInteger(model?.index));
                 check(wasm.collision_model_add_shapes(index, model.index, ...frameArgs(frame)));
             },
-            setFamily(family) { check(wasm.collision_model_set_family(index, family)); },
-            allowCollisionsWith(family) { check(wasm.collision_model_allow(index, family, true)); },
-            disallowCollisionsWith(family) { check(wasm.collision_model_allow(index, family, false)); },
-            collidesWith(family) { const r = wasm.collision_model_collides_with(index, family); check(r >= 0); return r === 1; },
-            setFamilyGroup(group) { check(Number.isInteger(group) && wasm.collision_model_set_family_bits(index, group, false)); },
-            setFamilyMask(mask) { check(Number.isInteger(mask) && wasm.collision_model_set_family_bits(index, mask, true)); },
+            setFamily(family) { check(int32(family) && wasm.collision_model_set_family(index, family)); },
+            allowCollisionsWith(family) { check(int32(family) && wasm.collision_model_allow(index, family, true)); },
+            disallowCollisionsWith(family) { check(int32(family) && wasm.collision_model_allow(index, family, false)); },
+            collidesWith(family) {
+                check(int32(family));
+                const r = wasm.collision_model_collides_with(index, family);
+                check(r >= 0);
+                return r === 1;
+            },
+            setFamilyGroup(group) { check(int32(group) && wasm.collision_model_set_family_bits(index, group, false)); },
+            setFamilyMask(mask) { check(int32(mask) && wasm.collision_model_set_family_bits(index, mask, true)); },
             setEnvelope(envelope) { check(wasm.collision_model_set_layer(index, envelope, false)); },
             setSafeMargin(margin) { check(wasm.collision_model_set_layer(index, margin, true)); },
             setContactable(contactable) {
@@ -19824,6 +19831,7 @@ export async function createCollisionModels(source) {
             },
             shapeInstance(k) {
                 check(Number.isInteger(k) && k >= 0);
+                if (k > 0xffffffff) return null;
                 const n = wasm.collision_model_shape(index, k);
                 if (n === 0) return null;
                 const d = geometryResult(wasm, n);

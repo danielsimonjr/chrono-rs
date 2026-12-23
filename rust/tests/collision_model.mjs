@@ -68,13 +68,22 @@ actual.forEach((got, i) => {
 });
 
 // Rejections leave the model unchanged.
+const far = models.create();
+far.addShape({type: "sphere", radius: 1}, {position: [1e308, 0, 0]});
 const saved = m.state();
 for (const bad of [() => m.setFamily(15), () => m.setFamily(-1), () => m.allowCollisionsWith(99), () => m.collidesWith(15),
     () => m.setFamilyGroup(3), () => m.setFamilyMask(-1), () => m.setEnvelope(-1), () => m.setSafeMargin(NaN),
     () => m.addCylinder(null, 0.1, [1, 0, 0], [1, 0, 0]), () => m.addShape({type: "sphere", radius: -1}),
-    () => m.addShape({type: "sphere", radius: 1}, {rotation: [2, 0, 0, 0]})]) {
-    assert.throws(bad);
+    () => m.addShape({type: "sphere", radius: 1}, {rotation: [2, 0, 0, 0]}),
+    // Numbers that an i32 parameter would round or wrap.
+    () => m.setFamily(0.5), () => m.setFamily(NaN), () => m.setFamily(2 ** 32 + 3), () => m.allowCollisionsWith(2 ** 32 + 5),
+    () => m.disallowCollisionsWith(1.5), () => m.collidesWith(2 ** 32), () => m.setFamilyGroup(2 ** 32 + 1),
+    () => m.setFamilyMask(2 ** 32 + 255),
+    // Finite frames whose product overflows.
+    () => m.addShapes(far, {position: [1e308, 0, 0]})]) {
+    assert.throws(bad, RangeError);
 }
 assert.deepEqual(m.state(), saved);
 assert.equal(m.shapeInstance(0), null);
+assert.equal(m.shapeInstance(2 ** 32), null);
 console.log(`collision-model: ${rows.length} steps, largest error ${worst}`);
