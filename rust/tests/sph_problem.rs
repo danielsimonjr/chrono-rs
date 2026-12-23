@@ -363,12 +363,28 @@ struct Drop {
     s: chrono_rs::sph::problem::FsiSetup,
     system: chrono_rs::physics::System,
     id: usize,
-    settings: chrono_rs::sph::problem::FluidSettings,
+    config: chrono_rs::sph::run::Config,
     d: chrono_rs::mbs_yaml::sph::SphDescription,
     gravity: Vec3,
     rho0: f64,
     d0: f64,
     radius: f64,
+}
+
+impl Drop {
+    /// The fluid particles (position, density, pressure) and the body markers of the fluid.
+    fn particles(&self) -> Vec<(Vec3, f64, f64)> {
+        let f = self.s.fsi.fluid();
+        let a = f.state();
+        (0..f.num_fluid())
+            .map(|i| (a.position[i], a.rho_pres_mu[i][0], a.rho_pres_mu[i][1]))
+            .collect()
+    }
+
+    fn body_markers(&self) -> &[Vec3] {
+        let f = self.s.fsi.fluid();
+        &f.state().position[f.num_fluid() + f.num_wall()..]
+    }
 }
 
 /// Pose of the sphere body: COM position and orientation, REF frame in COM axes, and the
@@ -382,19 +398,25 @@ struct Pose {
 
 /// sphere_drop of data/yaml/fsi built from its description with the sphere centered at `z` (m).
 fn drop_setup(z: f64) -> Drop {
-    drop_setup_at(Pose {
-        com: Vec3::new(0., 0., z),
-        rot: Quat::IDENTITY,
-        reference_to_com: Frame::IDENTITY,
-        center: Vec3::ZERO,
-    })
+    drop_setup_at(
+        Pose {
+            com: Vec3::new(0., 0., z),
+            rot: Quat::IDENTITY,
+            reference_to_com: Frame::IDENTITY,
+            center: Vec3::ZERO,
+        },
+        None,
+    )
 }
 
-fn drop_setup_at(pose: Pose) -> Drop {
+/// [drop_setup] with the fluid and coupling step `step` (s) in place of the step of the
+/// description. A coupling step shorter than 1e-6 fluid steps does not advance the fluid
+/// (`AdvanceCFD`), so a test that steps by 1e-12 s builds with that step.
+fn drop_setup_at(pose: Pose, step: Option<f64>) -> Drop {
     use chrono_rs::mbs_yaml::fsi::FluidModel;
     use chrono_rs::physics::{Body, System};
-    use chrono_rs::sph::crm::Viscosity;
-    use chrono_rs::sph::problem::{FluidSettings, RigidBody};
+    use chrono_rs::sph::problem::RigidBody;
+    use chrono_rs::sph::run::Config;
     let f = sphere_drop();
     let FluidModel::Sph(d) = f.fluid_model else {
         panic!("sphere_drop is an SPH case")
@@ -413,29 +435,26 @@ fn drop_setup_at(pose: Pose) -> Drop {
         center: geometry.coll_spheres[0].pos + pose.center,
         radius,
     }];
-    let settings = FluidSettings {
-        kernel: d.sph.kernel_type,
-        eos: d.sph.eos_type,
-        d0_multiplier: d.sph.d0_multiplier,
-        artificial_viscosity: (d.sph.viscosity_method == Viscosity::ArtificialUnilateral)
-            .then_some(d.sph.artificial_viscosity),
-        delta_sph: if d.sph.use_delta_sph {
-            d.sph.delta_sph_coefficient
-        } else {
-            0.
-        },
-    };
+    let config = Config::from_description(&d, &props).unwrap();
     let bodies = [RigidBody {
         id,
         shapes,
         check_embedded: true,
     }];
-    let s = p.build_fsi(&mut system, &bodies, &props, settings).unwrap();
+    let s = p
+        .build_fsi(
+            &mut system,
+            &bodies,
+            &props,
+            config,
+            step.unwrap_or(d.time_step),
+        )
+        .unwrap();
     Drop {
         s,
         system,
         id,
-        settings,
+        config,
         gravity: f.gravity,
         rho0: props.density,
         d0: p.spacing(),
@@ -458,67 +477,50 @@ fn drop_setup_at(pose: Pose) -> Drop {
 #[test]
 fn sphere_drop_runs_twenty_steps_with_the_sphere_in_the_fluid() {
     use chrono_rs::sph::problem::marker_mass;
-    let Drop {
-        mut s,
-        mut system,
-        id,
-        settings,
-        d,
-        gravity,
-        rho0,
-        d0,
-        radius,
-    } = drop_setup(0.6);
-    let mass = marker_mass(settings.kernel, d0, s.h, rho0).unwrap();
-    assert_eq!(s.mass, mass);
+    let mut dr = drop_setup(0.6);
+    let (config, step, rho0, d0, radius) = (dr.config, dr.d.time_step, dr.rho0, dr.d0, dr.radius);
+    let mass = marker_mass(config.kernel, d0, config.h, rho0).unwrap();
+    assert_eq!(dr.s.fsi.fluid().marker_mass(), mass);
     let lattice: f64 = (-10..=10)
         .flat_map(|i| (-10..=10).flat_map(move |j| (-10..=10).map(move |k| (i, j, k))))
         .map(|(i, j, k)| {
             let r = d0 * f64::from(i * i + j * j + k * k).sqrt();
-            settings.kernel.value(r, s.h)
+            config.kernel.value(r, config.h)
         })
         .sum();
     assert!((mass * lattice / rho0 - 1.).abs() < 1e-15);
     // Shepard density of a particle far from walls, body and surface.
+    let sph: Vec<Vec3> = dr.particles().iter().map(|q| q.0).collect();
     let center = Vec3::new(0.2, 0.2, 0.4);
-    let i = (0..s.markers.sph.len())
+    let i = (0..sph.len())
         .min_by(|&a, &b| {
-            let da = (s.markers.sph[a] - center).norm();
-            let db = (s.markers.sph[b] - center).norm();
+            let da = (sph[a] - center).norm();
+            let db = (sph[b] - center).norm();
             da.total_cmp(&db)
         })
         .unwrap();
-    let xi = s.markers.sph[i];
-    let shepard: f64 = s
-        .markers
-        .sph
+    let xi = sph[i];
+    let shepard: f64 = sph
         .iter()
-        .map(|&x| mass * settings.kernel.value((x - xi).norm(), s.h))
+        .map(|&x| mass * config.kernel.value((x - xi).norm(), config.h))
         .sum();
     assert!((shepard / rho0 - 1.).abs() < 1e-12, "{shepard}");
     // The sphere took the place of particles.
     let c = Vec3::new(0., 0., 0.6);
-    assert!(s.removed[0] > 0);
-    assert!(s.markers.sph.iter().all(|&x| (x - c).norm() > radius));
-    assert_eq!(s.fluid.particles().len(), s.markers.sph.len());
-    let n0 = s.fluid.particles().len();
+    assert!(dr.s.removed[0] > 0);
+    assert!(sph.iter().all(|&x| (x - c).norm() > radius));
+    let n0 = sph.len();
     for _ in 0..20 {
-        s.coupling
-            .step(&mut s.fluid, &mut system, d.time_step)
-            .unwrap();
+        dr.s.fsi.step(&mut dr.system, step).unwrap();
     }
-    assert_eq!(s.fluid.particles().len(), n0);
-    assert!(s.fluid.particles().iter().all(|q| q.density.is_finite()));
-    let load = s.coupling.load(id).unwrap();
-    let buoyancy = rho0 * gravity.z.abs() * 4. / 3. * std::f64::consts::PI * radius.powi(3);
-    println!("force after 20 steps {:?}, buoyancy {buoyancy}", load.force);
-    assert!(
-        load.force.z > 0. && load.force.z < buoyancy,
-        "{:?}",
-        load.force
-    );
-    assert!(system.body(id).unwrap().position.z > 0.6 - 1e-3);
-    assert!(s.coupling.load(s.ground).is_some());
+    assert_eq!(dr.particles().len(), n0);
+    assert!(dr.particles().iter().all(|q| q.1.is_finite()));
+    let (force, _) = dr.s.fsi.body_load(0).unwrap();
+    let buoyancy = rho0 * dr.gravity.z.abs() * 4. / 3. * std::f64::consts::PI * radius.powi(3);
+    println!("force after 20 steps {force:?}, buoyancy {buoyancy}");
+    assert!(force.z > 0. && force.z < buoyancy, "{force:?}");
+    assert!(dr.system.body(dr.id).unwrap().position.z > 0.6 - 1e-3);
+    assert_eq!(dr.s.fsi.fluid().time(), dr.system.time());
 }
 
 /// Force (N) and torque about the center of mass (N m) on the body of `dr` from the compared
@@ -537,33 +539,33 @@ fn kernel_load(dr: &Drop, center: Vec3) -> (Vec3, Vec3) {
 fn kernel_load_with(dr: &Drop, center: Vec3, depth_pressure: Option<f64>) -> (Vec3, Vec3) {
     use chrono_rs::sph::boundary::{self, Markers, Method, Problem as Physics};
     use chrono_rs::sph::cfd::{self, State};
-    use chrono_rs::sph::crm::Viscosity;
-    let (s, settings, d) = (&dr.s, dr.settings, &dr.d);
+    let (config, d) = (dr.config, &dr.d);
+    let marker_mass = dr.s.fsi.fluid().marker_mass();
     let (gravity, rho0, d0, radius) = (dr.gravity, dr.rho0, dr.d0, dr.radius);
     let com = dr.system.body(dr.id).unwrap().position;
-    let support = 2. * s.h;
+    let support = 2. * config.h;
     // The body markers and the particles within two supports of the sphere.
     let mut pos = Vec::new();
     let mut rpm = Vec::new();
     let mu0 = d.fluid_props.viscosity;
-    for q in s.fluid.particles() {
-        if (q.position - center).norm() < radius + 2. * support {
+    for (position, density, _) in dr.particles() {
+        if (position - center).norm() < radius + 2. * support {
             // The midpoint evaluation of the hand-off takes the equation-of-state pressure of
             // the density, as DensityEulerStep sets it in the half step.
             let pressure = depth_pressure.map_or_else(
                 || {
-                    settings
+                    config
                         .eos
-                        .pressure(q.density, rho0, d.sph.max_velocity * 10., 0.)
+                        .pressure(density, rho0, d.sph.max_velocity * 10., 0.)
                 },
-                |zero| rho0 * gravity.z.abs() * (zero - q.position.z),
+                |zero| rho0 * gravity.z.abs() * (zero - position.z),
             );
-            pos.push(q.position);
-            rpm.push([q.density, pressure, mu0, -1.]);
+            pos.push(position);
+            rpm.push([density, pressure, mu0, -1.]);
         }
     }
     let first_body = pos.len();
-    for &x in &s.body_bce[0] {
+    for &x in dr.body_markers() {
         pos.push(x);
         rpm.push([rho0, 0., mu0, 1.]);
     }
@@ -581,12 +583,12 @@ fn kernel_load_with(dr: &Drop, center: Vec3, depth_pressure: Option<f64>) -> (Ve
     }
     let zero = vec![Vec3::ZERO; n];
     let bp = boundary::Params {
-        kernel: settings.kernel,
-        h: s.h,
+        kernel: config.kernel,
+        h: config.h,
         h_multiplier: 2.,
         eps_min_dis: d.sph.min_distance_coefficient,
         gravity,
-        eos: settings.eos,
+        eos: config.eos,
         rho0,
         sound_speed: 10. * d.sph.max_velocity,
         base_pressure: 0.,
@@ -608,18 +610,14 @@ fn kernel_load_with(dr: &Drop, center: Vec3, depth_pressure: Option<f64>) -> (Ve
         vel[i] = out[i].velocity;
     }
     let cp = cfd::Params {
-        kernel: settings.kernel,
-        viscosity: if settings.artificial_viscosity.is_some() {
-            Viscosity::ArtificialUnilateral
-        } else {
-            Viscosity::Laminar
-        },
+        kernel: config.kernel,
+        viscosity: config.viscosity,
         use_delta_sph: d.sph.use_delta_sph,
         consistent_gradient: false,
         consistent_laplacian: false,
-        h: s.h,
+        h: config.h,
         h_multiplier: 2.,
-        marker_mass: s.mass,
+        marker_mass,
         volume0: d0 * d0 * d0,
         rho0,
         mu0,
@@ -642,7 +640,7 @@ fn kernel_load_with(dr: &Drop, center: Vec3, depth_pressure: Option<f64>) -> (Ve
         let a = cfd::rhs(&cp, &state, &start, &list, i)
             .unwrap()
             .deriv_vel_rho;
-        let f = Vec3::new(a[0], a[1], a[2]) * s.mass;
+        let f = Vec3::new(a[0], a[1], a[2]) * marker_mass;
         force += f;
         torque += (x - com).cross(f);
     }
@@ -662,14 +660,14 @@ fn build_fsi_hands_each_particle_the_depth_pressure() {
     };
     let (_, props) = Problem::from_description(&d).unwrap();
     let zero = props.zero_height.unwrap();
-    let particles = dr.s.fluid.particles();
-    assert_eq!(particles.len(), dr.s.markers.sph.len());
-    for (q, &p) in particles.iter().zip(&dr.s.markers.sph) {
+    let particles = dr.particles();
+    assert!(!particles.is_empty());
+    for (p, density, pressure) in particles {
         let depth = props.density * props.gravity.z.abs() * (zero - p.z);
         let st = props.state(p).unwrap();
         assert_eq!(st.pressure, depth);
-        assert_eq!(q.pressure, depth, "particle at {p:?}");
-        assert_eq!(q.density, st.density, "particle at {p:?}");
+        assert_eq!(pressure, depth, "particle at {p:?}");
+        assert_eq!(density, st.density, "particle at {p:?}");
     }
 }
 
@@ -680,135 +678,81 @@ fn build_fsi_hands_each_particle_the_depth_pressure() {
 /// fluid sums the pairs in another order; measured 2.4e-11).
 #[test]
 fn sphere_drop_first_load_matches_the_compared_kernels() {
-    let mut dr = drop_setup(0.6);
+    let mut dr = drop_setup_at(
+        Pose {
+            com: Vec3::new(0., 0., 0.6),
+            rot: Quat::IDENTITY,
+            reference_to_com: Frame::IDENTITY,
+            center: Vec3::ZERO,
+        },
+        Some(1e-12),
+    );
     let (expected, _) = kernel_load(&dr, Vec3::new(0., 0., 0.6));
-    dr.s.coupling
-        .step(&mut dr.s.fluid, &mut dr.system, 1e-12)
-        .unwrap();
-    let got = dr.s.coupling.load(dr.id).unwrap().force;
+    dr.s.fsi.step(&mut dr.system, 1e-12).unwrap();
+    let (got, _) = dr.s.fsi.body_load(0).unwrap();
     let error = (got - expected).norm() / expected.norm();
     println!("first load {got:?}, kernels {expected:?}, relative difference {error}");
     assert!(error < 1e-9, "{got:?} against {expected:?}");
 }
 
-/// The explicit step of `sph::run` on the same description (sphere center at z = 0.6 m, the
-/// fluid and solver settings of sphere_drop, d0 = 0.025 m, h = d0), whose step `sph_run.rs`
-/// replays against the real kernels: its first body load equals the compared kernels of
-/// [kernel_load] started from the initial pressure of DepthPressurePropertiesCallback, 39 % of
-/// the buoyancy, and so does the hand-off of `build_fsi`, which starts from the same pressure.
-/// Both are far below the buoyancy: ProcessBody clears the fluid within one spacing of
-/// the sphere surface, so the fluid starts one to two spacings off the outer body markers (the
-/// test checks the gap), at the edge of the kernel support of 2h.
+/// The first force evaluation of the explicit step that `build_fsi` hands the description to
+/// (sph::run, the fluid and solver settings of sphere_drop, d0 = 0.025 m, h = d0, sphere center at
+/// z = 0.6 m), whose step `sph_run.rs` replays against the real kernels: its body load equals the
+/// compared kernels of [kernel_load_with] started from the initial pressure of
+/// DepthPressurePropertiesCallback, 39 % of the buoyancy. It is far below the buoyancy:
+/// ProcessBody clears the fluid within one spacing of the sphere surface, so the fluid starts one
+/// to two spacings off the outer body markers (the test checks the gap), at the edge of the
+/// kernel support of 2h. The coupling reports the load of the last evaluation of the step, as
+/// OnExchangeSolidForces reports the rates of the last force evaluation.
 ///
-/// Tolerance, declared before the comparison: 1e-9 relative, as the hand-off comparison above
-/// (measured difference printed), for the explicit step and for the hand-off.
+/// Tolerance, declared before the comparison: 1e-9 relative, as the comparison above (measured
+/// difference printed); the reported load is the recorded one, bit for bit.
 #[test]
 fn sphere_drop_first_load_of_the_explicit_step_matches_the_kernels() {
     use chrono_rs::mbs_yaml::fsi::FluidModel;
-    use chrono_rs::sph::boundary::Problem as Physics;
-    use chrono_rs::sph::crm::Rheology;
-    use chrono_rs::sph::run::{BodyState, Config, Granular, Integrator, ProblemBody, System};
-    use chrono_rs::sph::shifting::Method;
-    let dr = drop_setup(0.6);
-    let f = sphere_drop();
-    let FluidModel::Sph(d) = f.fluid_model else {
+    let mut dr = drop_setup_at(
+        Pose {
+            com: Vec3::new(0., 0., 0.6),
+            rot: Quat::IDENTITY,
+            reference_to_com: Frame::IDENTITY,
+            center: Vec3::ZERO,
+        },
+        Some(1e-12),
+    );
+    let FluidModel::Sph(d) = sphere_drop().fluid_model else {
         panic!("sphere_drop is an SPH case")
     };
-    let (mut p, props) = Problem::from_description(&d).unwrap();
+    let (_, props) = Problem::from_description(&d).unwrap();
     let zero = props.zero_height.unwrap();
-    let hand_off = {
-        let mut dr = drop_setup(0.6);
-        dr.s.coupling
-            .step(&mut dr.s.fluid, &mut dr.system, 1e-12)
-            .unwrap();
-        dr.s.coupling.load(dr.id).unwrap().force
-    };
-    let (expected, _) = kernel_load_with(&dr, Vec3::new(0., 0., 0.6), Some(zero));
-    let d0 = p.spacing();
-    let sph = &d.sph;
-    let x = sph.shifting_xsph_eps;
-    let config = Config {
-        problem: Physics::Cfd,
-        kernel: sph.kernel_type,
-        d0,
-        h: sph.d0_multiplier * d0,
-        rho0: props.density,
-        mu0: props.viscosity,
-        sound_speed: props.sound_speed,
-        eos: sph.eos_type,
-        base_pressure: 0.,
-        viscosity: sph.viscosity_method,
-        artificial_viscosity: sph.artificial_viscosity,
-        use_delta_sph: sph.use_delta_sph,
-        density_delta: sph.delta_sph_coefficient,
-        eps_min_dis: sph.min_distance_coefficient,
-        gravity: f.gravity,
-        body_force: Vec3::ZERO,
-        free_surface_threshold: sph.free_surface_threshold,
-        shifting: Some((Method::Xsph, [x, 0., 0., 0., 0., 0.])),
-        granular: Granular {
-            rheology: Rheology::MuOfI,
-            young_modulus: 1e6,
-            poisson_ratio: 0.3,
-            mu_fric_s: 0.7,
-            mu_fric_2: 0.7,
-            mu_i0: 0.03,
-            average_diameter: 0.005,
-            cohesion: 0.,
-            mcc_m: 1.,
-            mcc_kappa: 0.01,
-            mcc_lambda: 0.05,
-            mcc_v_lambda: 1.8,
-        },
-        integrator: Integrator::Rk2,
-        domain_min: Vec3::ZERO,
-        domain_max: Vec3::ZERO,
-    };
     let center = Vec3::new(0., 0., 0.6);
-    let body = ProblemBody {
-        shapes: vec![Shape::Sphere {
-            center: Vec3::ZERO,
-            radius: dr.radius,
-        }],
-        state: BodyState {
-            position: center,
-            ..BodyState::default()
-        },
-        check_embedded: true,
-    };
-    let (mut sys, removed) = System::from_problem(&mut p, config, &props, &[body]).unwrap();
-    assert_eq!(removed, dr.s.removed);
-    assert_eq!(sys.num_fluid(), dr.s.markers.sph.len());
-    // ProcessBody removes every grid point closer than one spacing to the sphere surface, where the
-    // outer layer of body markers sits: the fluid starts between one and two spacings off it, at
-    // the edge of the kernel support 2h = 2 d0.
-    let gap = (0..sys.num_fluid())
-        .map(|i| (sys.state().position[i] - center).norm() - dr.radius)
+    let (expected, _) = kernel_load_with(&dr, center, Some(zero));
+    let gap = dr
+        .particles()
+        .iter()
+        .map(|q| (q.0 - center).norm() - dr.radius)
         .fold(f64::INFINITY, f64::min);
-    println!("gap between the fluid and the sphere surface {gap} m, d0 {d0} m");
-    assert!(gap >= d0 && gap < 2. * d0);
-    let rec = sys.step_recorded(1e-12).unwrap();
+    println!(
+        "gap between the fluid and the sphere surface {gap} m, d0 {} m",
+        dr.d0
+    );
+    assert!(gap >= dr.d0 && gap < 2. * dr.d0);
+    let mut fluid = dr.s.fsi.fluid().clone();
+    let rec = fluid.step_recorded(1e-12).unwrap();
     let (got, _) = rec.loads[0][0];
     let error = (got - expected).norm() / expected.norm();
     let buoyancy =
         dr.rho0 * dr.gravity.z.abs() * 4. / 3. * std::f64::consts::PI * dr.radius.powi(3);
     println!(
-        "explicit step first load {got:?} ({:.3} of the buoyancy), kernels with the depth pressure {expected:?} \
-         (relative difference {error}), hand-off {hand_off:?} ({:.3} of the buoyancy)",
-        got.z / buoyancy,
-        hand_off.z / buoyancy
+        "explicit step first load {got:?} ({:.3} of the buoyancy), kernels with the depth pressure \
+         {expected:?} (relative difference {error})",
+        got.z / buoyancy
     );
     assert!(error < 1e-9, "{got:?} against {expected:?}");
-    // The hand-off reports the load of the midpoint evaluation, as OnExchangeSolidForces reports
-    // the rates of the last force evaluation of the RK2 step.
-    let (last, _) = rec.loads[1][0];
-    println!("explicit step last-stage load {last:?}");
-    let hand_off_error = (hand_off - last).norm() / last.norm();
-    println!("hand-off relative difference {hand_off_error}");
-    assert!(hand_off_error < 1e-9, "{hand_off:?} against {last:?}");
+    dr.s.fsi.step(&mut dr.system, 1e-12).unwrap();
+    assert_eq!(dr.s.fsi.body_load(0), Some(rec.loads[1][0]));
 }
 
-/// Coupling::load reports the torque about the center of mass. The sphere sits 0.05 m off the
+/// FsiSystem::body_load reports the torque about the center of mass. The sphere sits 0.05 m off the
 /// body reference frame, which is itself off the center of mass and rotated, so the torque about
 /// the reference point, the torque about the sphere center and the torque about the center of
 /// mass differ.
@@ -824,37 +768,37 @@ fn sphere_drop_torque_is_about_the_center_of_mass() {
     );
     let com = Vec3::new(0.01, 0.02, 0.6);
     let offset = Vec3::new(0.05, 0., 0.);
-    let mut dr = drop_setup_at(Pose {
-        com,
-        rot,
-        reference_to_com,
-        center: offset,
-    });
+    let mut dr = drop_setup_at(
+        Pose {
+            com,
+            rot,
+            reference_to_com,
+            center: offset,
+        },
+        Some(1e-12),
+    );
     let reference = Frame::new(com, rot).transform_point(reference_to_com.position);
     let ref_rot = rot * reference_to_com.rotation;
     let center = reference + ref_rot.rotate(offset);
     // The markers lie around the sphere center (the polar rings are not symmetric to the bit).
-    let mean =
-        dr.s.body_bce[0].iter().fold(Vec3::ZERO, |a, &p| a + p) / dr.s.body_bce[0].len() as f64;
+    let markers = dr.body_markers();
+    let mean = markers.iter().fold(Vec3::ZERO, |a, &p| a + p) / markers.len() as f64;
     println!(
         "mean marker offset from the sphere center {}",
         (mean - center).norm()
     );
     assert!((mean - center).norm() < 0.1 * dr.d0);
     let (force, torque) = kernel_load(&dr, center);
-    dr.s.coupling
-        .step(&mut dr.s.fluid, &mut dr.system, 1e-12)
-        .unwrap();
-    let load = dr.s.coupling.load(dr.id).unwrap();
+    dr.s.fsi.step(&mut dr.system, 1e-12).unwrap();
+    let (load_force, load_torque) = dr.s.fsi.body_load(0).unwrap();
     let scale = (center - com).cross(force).norm();
     let about_ref = torque - (reference - com).cross(force);
-    let error = (load.torque - torque).norm() / scale;
+    let error = (load_torque - torque).norm() / scale;
     println!(
-        "torque {:?}, kernels {torque:?} (about REF {about_ref:?}), relative difference {error}",
-        load.torque
+        "torque {load_torque:?}, kernels {torque:?} (about REF {about_ref:?}), relative difference {error}"
     );
     assert!(scale > 0.1);
     assert!((about_ref - torque).norm() > 0.1 * scale);
-    assert!(error < 1e-9, "{:?} against {torque:?}", load.torque);
-    assert!((load.force - force).norm() < 1e-9 * force.norm());
+    assert!(error < 1e-9, "{load_torque:?} against {torque:?}");
+    assert!((load_force - force).norm() < 1e-9 * force.norm());
 }

@@ -77,6 +77,8 @@ fn main() {
         integrator: Integrator::Rk2,
         domain_min: Vec3::ZERO,
         domain_max: Vec3::ZERO,
+        periodic: [false; 3],
+        density_reinit_steps: i32::MAX as u32,
     };
     let props = ParticleProperties {
         density: rho0,

@@ -24,9 +24,18 @@
 //! order where the device reduces in a tree.
 //!
 //! The markers are held in original order: fluid particles, wall markers, then the markers of
-//! each body. Units are SI: m, s, kg, Pa. Upstream behaviour not ported: density
-//! re-initialisation, the variable time step, the active domains, periodic and inlet boundaries,
-//! the Holmes boundary, the implicit (ISPH) scheme and FEA solids.
+//! each body. Units are SI: m, s, kg, Pa. Periodic axes of the computational domain wrap the
+//! fluid after each Euler step, and the density re-initialisation of `ForceSPH` runs on its
+//! schedule ([Config::density_reinit_steps]). [Config::from_description] takes the settings of a
+//! fluid file of `ChParserSphYAML`, and [crate::fsi::FsiSystem] couples the step with a
+//! multibody system. Upstream behaviour not ported: the variable time step, the active domains,
+//! inlet boundaries, the Holmes boundary, the implicit (ISPH) scheme and FEA solids.
+//!
+//! `SphForceWCSPH::ForceSPH` passes its evaluation counter, not zero, to `calcRho_kernel`, which
+//! writes the density only for zero (SphForceWCSPH.cu:644 and :655): the compiled
+//! re-initialisation changes no density unless `density_reinit_steps` is zero, and then only at
+//! the first evaluation. The documented re-initialisation is the default;
+//! [System::set_compiled_quirks] gives the compiled result.
 
 use super::boundary::{self, Method, Problem};
 use super::crm::{self, Rheology, Viscosity};
@@ -108,6 +117,15 @@ pub struct Config {
     /// The computational domain (m).
     pub domain_min: Vec3,
     pub domain_max: Vec3,
+    /// The axes of the computational domain with `BCType::PERIODIC`. A fluid marker that leaves
+    /// the domain along such an axis re-enters at the opposite side after each Euler step
+    /// (`ApplyPeriodicBoundaryX_D` and its Y and Z twins, SphFluidDynamics.cu:910-995), and
+    /// the kernels see the nearest periodic image of each neighbor.
+    pub periodic: [bool; 3],
+    /// `density_reinit_steps`: the force evaluation that follows this many evaluations replaces
+    /// the density of each fluid particle by its Shepard sum (`DensityReinitialization`,
+    /// SphForceWCSPH.cu:570). The default of `ChFsiParamsSPH` is `i32::MAX`.
+    pub density_reinit_steps: u32,
 }
 
 /// A marker state in the layout of the C++ marker arrays.
@@ -235,6 +253,8 @@ pub struct System {
     /// The neighbor-search grid of the initialization; a domain translation moves its origin.
     search: SearchParams,
     compiled_quirks: bool,
+    /// Force evaluations since the last density re-initialisation (`density_initialization`).
+    density_counter: u32,
 }
 
 fn h_multiplier(kernel: Kernel) -> f64 {
@@ -296,19 +316,34 @@ impl Config {
             (n >= 1. && n <= f64::from(1 << 20)).then_some(n as i32)
         };
         let size = [count(dims.x)?, count(dims.y)?, count(dims.z)?];
+        // DeriveDomainGridQuantities: a periodic axis needs three cells.
+        if (0..3).any(|k| self.periodic[k] && size[k] < 3) {
+            return None;
+        }
         let cell = Vec3::new(
             dims.x / f64::from(size[0]),
             dims.y / f64::from(size[1]),
             dims.z / f64::from(size[2]),
         );
         Some(SearchParams {
-            grid: grid::Grid::new(self.domain_min, cell, size, [false; 3])?,
+            grid: grid::Grid::new(self.domain_min, cell, size, self.periodic)?,
             h: self.h,
             h_multiplier: h_multiplier(self.kernel),
             eps_min_dis: self.eps_min_dis,
             box_dims: dims,
             compiled_quirks: false,
         })
+    }
+
+    /// The box length of each periodic axis, zero on the others.
+    fn periods(&self) -> Vec3 {
+        let dims = self.domain_max - self.domain_min;
+        let pick = |on: bool, l: f64| if on { l } else { 0. };
+        Vec3::new(
+            pick(self.periodic[0], dims.x),
+            pick(self.periodic[1], dims.y),
+            pick(self.periodic[2], dims.z),
+        )
     }
 
     fn boundary(&self) -> boundary::Params {
@@ -322,7 +357,7 @@ impl Config {
             rho0: self.rho0,
             sound_speed: self.sound_speed,
             base_pressure: self.base_pressure,
-            periods: Vec3::ZERO,
+            periods: self.periods(),
         }
     }
 
@@ -346,7 +381,7 @@ impl Config {
             free_surface_threshold: self.free_surface_threshold,
             gravity: self.gravity,
             body_force: self.body_force,
-            periods: Vec3::ZERO,
+            periods: self.periods(),
         }
     }
 
@@ -381,7 +416,16 @@ impl Config {
             free_surface_threshold: self.free_surface_threshold,
             gravity: self.gravity,
             body_force: self.body_force,
-            periods: Vec3::ZERO,
+            periods: self.periods(),
+        }
+    }
+
+    /// This configuration with the shifting `method` and the coefficients that it has.
+    fn with_shifting(&self, method: shifting::Method) -> Self {
+        let v = self.shifting.map_or([0.; 6], |s| s.1);
+        Self {
+            shifting: Some((method, v)),
+            ..*self
         }
     }
 
@@ -401,7 +445,7 @@ impl Config {
             afsm: v[4],
             afst: v[5],
             dt,
-            periods: Vec3::ZERO,
+            periods: self.periods(),
             compiled_quirks: false,
         })
     }
@@ -425,7 +469,8 @@ impl System {
     /// `FsiDataManager::AddSphParticle` stores it (the MCC specific volume from the
     /// consolidation pressure); the wall markers have the reference density and the base
     /// pressure (`AddBceMarker`). None for invalid parameters or input, more than
-    /// [MAX_MARKERS] markers, or a domain without a whole cell of the support radius per axis.
+    /// [MAX_MARKERS] markers, or a domain without a whole cell of the support radius per axis
+    /// (three on a periodic axis).
     pub fn new(config: Config, particles: &[Particle], walls: &[Vec3]) -> Option<Self> {
         let search = config.search()?;
         if !config.valid()
@@ -497,6 +542,7 @@ impl System {
             loads: Vec::new(),
             search,
             compiled_quirks: false,
+            density_counter: 0,
         })
     }
 
@@ -677,7 +723,8 @@ impl System {
     /// the half step reads the rate of the previous step and the full step the rate of the
     /// first evaluation, against its comment `y_{n+1} = y_n + h f(t_n + h/2, K1)`. By default each
     /// stage reads the rate of the evaluation whose rates it applies, as the comment says. The
-    /// Euler scheme is the same either way.
+    /// Euler scheme is the same either way. The quirks also skip the density write of a
+    /// re-initialisation at a non-zero counter, as compiled (see the module documentation).
     pub fn set_compiled_quirks(&mut self, on: bool) {
         self.compiled_quirks = on;
     }
@@ -755,7 +802,17 @@ impl System {
             }
         }
         let mut record = StepRecord::default();
-        let eval = |m: &mut Arrays, record: &mut StepRecord| -> Result<SortedRates, Error> {
+        let mut counter = self.density_counter;
+        let mut eval = |m: &mut Arrays, record: &mut StepRecord| -> Result<SortedRates, Error> {
+            // ForceSPH: the re-initialisation passes the counter, not zero, to calcRho_kernel,
+            // whose density write needs zero (SphForceWCSPH.cu:644, :655).
+            if counter >= c.density_reinit_steps {
+                if !self.compiled_quirks || counter == 0 {
+                    self.reinitialize_density(m, &nb.start, &nb.list, dt)?;
+                }
+                counter = 0;
+            }
+            counter += 1;
             let r = self.force(m, &acc, &nb.start, &nb.list, dt)?;
             record.boundary.push(m.gather(&sorted_of_u32(&sorted_of)));
             record.rates.push(r.unsorted(&sorted_of));
@@ -800,6 +857,7 @@ impl System {
             }
         }
         self.state = next;
+        self.density_counter = counter;
         for id in 0..self.bodies.len() {
             self.place_body(id);
         }
@@ -825,6 +883,39 @@ impl System {
                 (f, t)
             })
             .collect()
+    }
+
+    // DensityReinitialization: the density of each fluid particle becomes the Shepard sum of
+    // calcRho_kernel ([shifting::reinitialized_density]), from the densities before the update.
+    fn reinitialize_density(
+        &self,
+        m: &mut Arrays,
+        start: &[u32],
+        list: &[u32],
+        dt: f64,
+    ) -> Result<(), Error> {
+        // Only the kernel, h, the marker mass, eps and the periods enter the density.
+        let method = self.config.shifting.map_or(shifting::Method::Xsph, |s| s.0);
+        let mut p = self
+            .config
+            .with_shifting(method)
+            .shifting(self.marker_mass, dt)
+            .ok_or(Error::InvalidInput)?;
+        p.compiled_quirks = false;
+        let old = m.rho_pres_mu.clone();
+        let s = shifting::State {
+            position: &m.position,
+            velocity: &m.velocity,
+            rho_pres_mu: &old,
+        };
+        for (i, r) in m.rho_pres_mu.iter_mut().enumerate() {
+            if let Some(rho) = shifting::reinitialized_density(&p, &s, start, list, i)
+                .map_err(|_| Error::NotFinite)?
+            {
+                r[0] = rho;
+            }
+        }
+        Ok(())
     }
 
     // ForceSPH: boundary state, rates and shifting velocity, in sorted order.
@@ -1005,7 +1096,35 @@ impl System {
                 }
             }
         }
+        self.apply_periodic(m);
         Ok(())
+    }
+
+    // ApplyBoundaryConditions: ApplyPeriodicBoundaryX_D, then Y and Z, on the non-BCE markers.
+    // The pressure jump `delta_pressure` is zero (DeriveDomainGridQuantities).
+    fn apply_periodic(&self, m: &mut Arrays) {
+        let c = &self.config;
+        let (lo, hi) = (c.domain_min, c.domain_max);
+        for k in 0..m.len() {
+            if is_bce(m.rho_pres_mu[k][3]) {
+                continue;
+            }
+            let p = &mut m.position[k];
+            for (on, x, min, max) in [
+                (c.periodic[0], &mut p.x, lo.x, hi.x),
+                (c.periodic[1], &mut p.y, lo.y, hi.y),
+                (c.periodic[2], &mut p.z, lo.z, hi.z),
+            ] {
+                if !on {
+                    continue;
+                }
+                if *x > max {
+                    *x -= max - min;
+                } else if *x < min {
+                    *x += max - min;
+                }
+            }
+        }
     }
 }
 
@@ -1054,8 +1173,8 @@ impl System {
             local.push(markers);
         }
         let m = work.initialize()?;
-        // This driver has no periodic or inlet boundary.
-        if m.bc.iter().any(|&b| b != problem::BcType::None) {
+        // This driver has no inlet boundary.
+        if m.bc.contains(&problem::BcType::InletOutlet) {
             return Err(problem::Error::Unsupported);
         }
         let particles = m
@@ -1076,6 +1195,7 @@ impl System {
         let config = Config {
             domain_min: m.domain.min,
             domain_max: m.domain.max,
+            periodic: m.bc.map(|b| b == problem::BcType::Periodic),
             ..config
         };
         let mut sys = Self::new(config, &particles, &m.bce).ok_or(problem::Error::InvalidInput)?;
@@ -1084,6 +1204,99 @@ impl System {
         }
         *problem = work;
         Ok((sys, removed))
+    }
+}
+
+impl Config {
+    /// The parameters that `ChParserSphYAML::CreateFsiProblemSPH` hands to
+    /// `ChFsiFluidSystemSPH` (`SetSPHParameters`, and `SetCfdSPH` or `SetElasticSPH`): the
+    /// spacing, kernel length `d0_multiplier d0`, schemes and coefficients of `d.sph`, the soil
+    /// of a CRM problem and the gravity of the description, with the density, viscosity, sound
+    /// speed and base pressure of `props` ([Problem::from_description]). The computational
+    /// domain is left empty for [System::from_problem]. A setting that this driver does not
+    /// honour is refused: a boundary method other than Adami, an integration scheme other than
+    /// Euler and RK2, the variable time step, a proximity search other than at every step, and
+    /// the consistent discretizations.
+    ///
+    /// [Problem::from_description]: super::problem::Problem::from_description
+    pub fn from_description(
+        d: &crate::mbs_yaml::sph::SphDescription,
+        props: &ParticleProperties,
+    ) -> Result<Self, problem::Error> {
+        use crate::mbs_yaml::sph::IntegrationScheme;
+        let sph = &d.sph;
+        let integrator = match sph.integration_scheme {
+            IntegrationScheme::Euler => Integrator::Euler,
+            IntegrationScheme::Rk2 => Integrator::Rk2,
+            _ => return Err(problem::Error::Unsupported),
+        };
+        if sph.boundary_method != Method::Adami
+            || sph.use_variable_time_step
+            || sph.num_proximity_search_steps != 1
+            || sph.use_consistent_gradient_discretization
+            || sph.use_consistent_laplacian_discretization
+        {
+            return Err(problem::Error::Unsupported);
+        }
+        let density_reinit_steps =
+            u32::try_from(sph.density_reinit_steps).map_err(|_| problem::Error::InvalidInput)?;
+        let soil = &d.soil_props;
+        let d0 = sph.initial_spacing;
+        let config = Self {
+            problem: d.physics_problem,
+            kernel: sph.kernel_type,
+            d0,
+            h: sph.d0_multiplier * d0,
+            rho0: props.density,
+            mu0: props.viscosity,
+            sound_speed: props.sound_speed,
+            eos: sph.eos_type,
+            base_pressure: props.base_pressure,
+            viscosity: sph.viscosity_method,
+            artificial_viscosity: sph.artificial_viscosity,
+            use_delta_sph: sph.use_delta_sph,
+            density_delta: sph.delta_sph_coefficient,
+            eps_min_dis: sph.min_distance_coefficient,
+            gravity: d.gravity,
+            body_force: Vec3::ZERO,
+            free_surface_threshold: sph.free_surface_threshold,
+            shifting: sph.shifting_method.map(|m| {
+                (
+                    m,
+                    [
+                        sph.shifting_xsph_eps,
+                        sph.shifting_ppst_push,
+                        sph.shifting_ppst_pull,
+                        sph.shifting_diffusion_a,
+                        sph.shifting_diffusion_afsm,
+                        sph.shifting_diffusion_afst,
+                    ],
+                )
+            }),
+            granular: Granular {
+                rheology: soil.rheology_model,
+                young_modulus: soil.young_modulus,
+                poisson_ratio: soil.poisson_ratio,
+                mu_fric_s: soil.mu_fric_s,
+                mu_fric_2: soil.mu_fric_2,
+                mu_i0: soil.mu_i0,
+                average_diameter: soil.average_diam,
+                cohesion: soil.cohesion_coeff,
+                mcc_m: soil.mcc_m,
+                mcc_kappa: soil.mcc_kappa,
+                mcc_lambda: soil.mcc_lambda,
+                mcc_v_lambda: soil.mcc_v_lambda,
+            },
+            integrator,
+            domain_min: Vec3::ZERO,
+            domain_max: Vec3::ZERO,
+            periodic: [false; 3],
+            density_reinit_steps,
+        };
+        if !config.valid() {
+            return Err(problem::Error::InvalidInput);
+        }
+        Ok(config)
     }
 }
 
@@ -1164,6 +1377,8 @@ mod tests {
             integrator: Integrator::Rk2,
             domain_min: Vec3::ZERO,
             domain_max: Vec3::ZERO,
+            periodic: [false; 3],
+            density_reinit_steps: i32::MAX as u32,
         }
     }
 
@@ -1361,6 +1576,141 @@ mod tests {
             }
             assert!(differ > 0);
         }
+    }
+
+    /// A block of fluid in a domain periodic along x: a particle that crosses the maximum x of
+    /// the domain re-enters at the minimum (ApplyPeriodicBoundaryX_D). Exact: one subtraction.
+    #[test]
+    fn a_particle_leaving_a_periodic_axis_reenters() {
+        let mut c = config();
+        c.integrator = Integrator::Euler;
+        c.shifting = None;
+        c.gravity = Vec3::ZERO;
+        c.domain_min = Vec3::new(0., -0.2, -0.2);
+        c.domain_max = Vec3::new(0.6, 0.2, 0.2);
+        c.periodic = [true, false, false];
+        let particle = |x: f64, vx: f64| Particle {
+            position: Vec3::new(x, 0., 0.),
+            velocity: Vec3::new(vx, 0., 0.),
+            density: 1000.,
+            pressure: 0.,
+            tau_diag: 0.,
+            consolidation_pressure: 0.,
+        };
+        let dt = 1e-3;
+        let ps = [particle(0.599, 2.), particle(0.3, 0.), particle(0.001, -2.)];
+        let mut s = System::new(c, &ps, &[]).unwrap();
+        s.step(dt).unwrap();
+        let x = |s: &System, i: usize| s.state().position[i].x;
+        assert_eq!(x(&s, 0), 0.599 + 2. * dt - 0.6);
+        assert_eq!(x(&s, 1), 0.3);
+        assert_eq!(x(&s, 2), 0.001 - 2. * dt + 0.6);
+        // Without the periodic axis the particle leaves the domain.
+        c.periodic = [false; 3];
+        let mut s = System::new(c, &ps, &[]).unwrap();
+        s.step(dt).unwrap();
+        assert_eq!(x(&s, 0), 0.599 + 2. * dt);
+        // A periodic axis needs three cells of the support radius.
+        c.periodic = [false, true, false];
+        c.domain_max.y = 0.;
+        assert!(System::new(c, &ps, &[]).is_none());
+    }
+
+    /// The Shepard density of a fluid particle from the fluid neighbors other than itself
+    /// (calcRho_kernel), computed here over all pairs. Tolerance 1e-12 relative: the same
+    /// terms, summed in another order.
+    fn shepard(s: &System, a: &Arrays, i: usize) -> f64 {
+        let c = s.config();
+        let m = s.marker_mass();
+        let (mut num, mut den) = (0., 1e-7);
+        for j in 0..s.num_fluid() {
+            let d = crate::sph::length(a.position[i] - a.position[j]);
+            if j != i && d <= 2. * c.h {
+                let w = c.kernel.value(d, c.h);
+                num += m * w;
+                den += m * w / a.rho_pres_mu[j][0];
+            }
+        }
+        num / den
+    }
+
+    #[test]
+    fn density_reinitialization_replaces_the_fluid_density() {
+        for quirks in [false, true] {
+            let mut c = config();
+            c.integrator = Integrator::Euler;
+            c.density_reinit_steps = 1;
+            let mut p = Grids::new(Grid::Cartesian, 0.05, 2).unwrap();
+            p.construct_box(
+                Vec3::new(0.3, 0.3, 0.2),
+                Vec3::ZERO,
+                ALL_SIDES & !box_side::Z_POS,
+            )
+            .unwrap();
+            let (mut s, _) = System::from_problem(&mut p, c, &props(), &[]).unwrap();
+            s.set_compiled_quirks(quirks);
+            // The first evaluation counts; the second re-initialises.
+            let start = s.state().clone();
+            let rec = s.step_recorded(1e-4).unwrap();
+            for i in 0..s.num_fluid() {
+                assert_eq!(rec.boundary[0].rho_pres_mu[i][0], start.rho_pres_mu[i][0]);
+            }
+            let start = s.state().clone();
+            let rec = s.step_recorded(1e-4).unwrap();
+            let mut changed = 0;
+            for i in 0..s.num_fluid() {
+                let got = rec.boundary[0].rho_pres_mu[i][0];
+                if quirks {
+                    // The compiled kernel writes the density only when its counter is zero.
+                    assert_eq!(got, start.rho_pres_mu[i][0]);
+                } else {
+                    let expected = shepard(&s, &start, i);
+                    assert!(
+                        (got - expected).abs() <= 1e-12 * expected,
+                        "{got} {expected}"
+                    );
+                    changed += usize::from(got != start.rho_pres_mu[i][0]);
+                }
+            }
+            assert!(quirks || changed > 0);
+        }
+    }
+
+    #[test]
+    fn descriptions_with_settings_the_driver_lacks_are_refused() {
+        use crate::mbs_yaml::sph::{IntegrationScheme, SphDescription};
+        let d = SphDescription::default();
+        let c = Config::from_description(&d, &props()).unwrap();
+        assert_eq!(c.h, 1.2 * 0.01);
+        assert_eq!(c.integrator, Integrator::Rk2);
+        assert_eq!(
+            c.shifting,
+            Some((shifting::Method::Xsph, [0.5, 3., 1., 1., 2.9, 2.]))
+        );
+        assert_eq!(c.density_reinit_steps, 200_000_000);
+        let refused: [fn(&mut SphDescription); 7] = [
+            |d| d.sph.boundary_method = Method::Holmes,
+            |d| d.sph.integration_scheme = IntegrationScheme::Verlet,
+            |d| d.sph.integration_scheme = IntegrationScheme::ImplicitSph,
+            |d| d.sph.use_variable_time_step = true,
+            |d| d.sph.num_proximity_search_steps = 2,
+            |d| d.sph.use_consistent_gradient_discretization = true,
+            |d| d.sph.use_consistent_laplacian_discretization = true,
+        ];
+        for f in refused {
+            let mut e = d.clone();
+            f(&mut e);
+            assert_eq!(
+                Config::from_description(&e, &props()),
+                Err(problem::Error::Unsupported)
+            );
+        }
+        let mut e = d.clone();
+        e.sph.density_reinit_steps = -1;
+        assert!(Config::from_description(&e, &props()).is_err());
+        e = d;
+        e.sph.initial_spacing = 0.;
+        assert!(Config::from_description(&e, &props()).is_err());
     }
 
     #[test]

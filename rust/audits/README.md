@@ -543,7 +543,7 @@ item or a test that never names the item.
 | [ChFsiDefinitions.h](ChFsiDefinitions.h.tsv) | 8 | 3 | 3 | 3 | 0 |
 | [ChFsiFluidSystem.h](ChFsiFluidSystem.h.tsv) | 19 | 3 | 7 | 3 | 5 |
 | [ChFsiInterface.h](ChFsiInterface.h.tsv) | 41 | 36 | 36 | 36 | 0 |
-| [ChFsiSystem.h](ChFsiSystem.h.tsv) | 44 | 42 | 42 | 42 | 0 |
+| [ChFsiSystem.h](ChFsiSystem.h.tsv) | 44 | 27 | 44 | 27 | 0 |
 | [ChFsiDataTypesSPH.h](ChFsiDataTypesSPH.h.tsv) | 12 | 7 | 7 | 7 | 0 |
 | [ChFsiDefinitionsSPH.h](ChFsiDefinitionsSPH.h.tsv) | 23 | 6 | 7 | 5 | 6 |
 | [ChFsiFluidSystemSPH.h](ChFsiFluidSystemSPH.h.tsv) | 22 | 0 | 0 | 0 | 0 |
@@ -552,7 +552,7 @@ item or a test that never names the item.
 | [ChFsiPrintUtilsSPH.h](ChFsiPrintUtilsSPH.h.tsv) | 6 | 6 | 6 | 6 | 0 |
 | [ChFsiProblemSPH.h](ChFsiProblemSPH.h.tsv) | 48 | 18 | 27 | 17 | 1 |
 | [ChFsiSplashsurfSPH.h](ChFsiSplashsurfSPH.h.tsv) | 8 | 0 | 0 | 0 | 0 |
-| [ChFsiSystemSPH.h](ChFsiSystemSPH.h.tsv) | 13 | 11 | 8 | 10 | 0 |
+| [ChFsiSystemSPH.h](ChFsiSystemSPH.h.tsv) | 13 | 7 | 8 | 6 | 0 |
 | [SphExactLinearSolvers.cuh](SphExactLinearSolvers.cuh.tsv) | 1 | 0 | 0 | 0 | 0 |
 | [SphLinearSolver.h](SphLinearSolver.h.tsv) | 11 | 1 | 8 | 1 | 0 |
 | [SphLinearSolverBiCGStab.h](SphLinearSolverBiCGStab.h.tsv) | 3 | 0 | 3 | 0 | 0 |
@@ -1262,7 +1262,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 25457 | 9924 | 11693 | 11232 | 2266 |
+| **All reviewed declarations** | 25457 | 9905 | 11695 | 11213 | 2266 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

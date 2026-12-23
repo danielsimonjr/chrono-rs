@@ -8186,15 +8186,28 @@ const tank = await buildSphProblem(wasm, { spacing: 0.05, layers: 3, ops: [
 // tank.sph[i] = { grid: [i, j, k], position: [x, y, z] }
 ```
 
-Natively, `Problem::build_fsi(system, bodies, props, settings)` is the rest of `ChFsiProblemSPH::Initialize`: it removes
-the particles inside each `RigidBody`, makes a `fluid::Fluid` with the lattice mass `rho0 / sum W` of
-ChFsiFluidSystemSPH (`sph::problem::marker_mass`) and the initial state of the description, attaches the wall markers to
-a new fixed ground body and the body markers of CreateRigidBodyBce to their bodies, relative to the center of mass, in
-an `fsi::Coupling`. `sph_problem.rs` runs sphere_drop of `data/yaml/fsi` for 20 steps with the sphere in the fluid and
-compares the first body force and its torque about the center of mass with the Adami state and CfdCalcRHS_D of
-`sph::boundary` and `sph::cfd` (2.4e-11 and 8.7e-12 relative). Each particle starts with the pressure of
-DepthPressurePropertiesCallback, as AddSPHParticle stores it. At `d0_multiplier = 1` the load of the midpoint
-evaluation, which the coupling hands on, is 40 % of the buoyancy of the sphere. Particle shifting is not handed on.
+Natively, `Problem::build_fsi(system, bodies, props, config, step)` is the rest of `ChFsiProblemSPH::Initialize` and
+the `ChFsiSystemSPH` that couples the fluid with the multibody system: it removes the particles inside each `RigidBody`,
+builds the explicit SPH step (`sph::run::System::from_problem`, with the particle shifting, the periodic axes and the
+density re-initialisation of `config`) and adds a fixed ground body to the system. `sph::run::Config::from_description`
+turns a fluid file of `ChParserSphYAML` into that configuration and refuses what the step does not have (the Holmes
+boundary, the Verlet, symplectic and implicit schemes, the variable time step, a proximity search that skips steps, the
+consistent discretizations). `fsi::FsiSystem::step` is `ChFsiSystem::DoStepDynamics`: with the CONCURRENT scheme of
+`ChFsiSystemSPH` both phases advance from the data of the previous exchange, then the fluid loads go to a force
+accumulator of each body and the body states (angular quantities turned into body axes) to the fluid; with SEQUENTIAL
+the states go first, the fluid advances, its loads go to the bodies and the bodies advance. Each phase advances in steps
+of its own size, cut at the end of the coupling step and stopped once less than 1e-6 of its step remains. `fsi-coupling`
+compiles the real ChFsiSystem.cpp, ChFsiInterface.cpp and ChFsiFluidSystem.cpp with two free bodies of a ChSystemNSC and
+a stub fluid whose load depends on the body states it was given; the port follows both schemes, the sub-steps and a
+step that only the fluid takes to 4.7e-12 over 20 steps. `sph_problem.rs` runs sphere_drop of `data/yaml/fsi` for 20
+coupled steps with the sphere in the fluid and compares the first body force and its torque about the center of mass
+with the Adami state and CfdCalcRHS_D of `sph::boundary` and `sph::cfd`. Each particle starts with the pressure of
+DepthPressurePropertiesCallback, as AddSPHParticle stores it. The compiled `ForceSPH` passes its evaluation counter to
+`calcRho_kernel`, which writes the density only for a zero counter, so the compiled re-initialisation changes nothing
+unless `density_reinit_steps` is zero; the documented re-initialisation is the default and `compiled_quirks` gives the
+compiled one. With the generic interface (`ChFsiSystemSPH(..., use_generic_interface = true)`) `GetFsiBodyForce` and
+`GetFsiBodyTorque` stay zero, because only ChFsiInterfaceSPH stores the loads that it applies; `FsiSystem::body_load`
+reports them, as ChFsiInterfaceSPH does.
 
 `createSphRun(source, options)` is the explicit step of ChFsiFluidSystemSPH (`sph::run::System` natively, built by
 `System::from_problem`): SphFluidDynamics::DoStepDynamics with the Euler or RK2 scheme for a fluid (`problem: "cfd"`) or

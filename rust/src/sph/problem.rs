@@ -27,8 +27,7 @@
 //! Every construction checks its point count against [MAX_POINTS] before it changes the
 //! problem, and rejected calls leave the problem unchanged.
 
-use crate::fluid::Fluid;
-use crate::fsi::Coupling;
+use crate::fsi::FsiSystem;
 use crate::geometry::Aabb;
 use crate::math::{Frame, Quat, Vec3};
 pub use crate::mbs_yaml::sph::{box_side, cyl_side, BcType};
@@ -36,7 +35,7 @@ use crate::mbs_yaml::sph::{Domain, GeometryType, SphDescription};
 use crate::physics::{Body, System};
 use crate::sph::boundary::Problem as Physics;
 use crate::sph::crm::Rheology;
-use crate::sph::{Eos, Kernel};
+use crate::sph::Kernel;
 use std::collections::BTreeSet;
 use std::f64::consts::TAU;
 
@@ -1152,34 +1151,14 @@ pub struct RigidBody {
     pub check_embedded: bool,
 }
 
-/// The fluid settings of `ChFsiFluidSystemSPH` that the problem hands to the fluid: kernel,
-/// equation of state, `h = d0_multiplier d0`, the unilateral artificial viscosity (None for the
-/// laminar law) and the delta-SPH coefficient. Particle shifting is not handed on.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct FluidSettings {
-    pub kernel: Kernel,
-    pub eos: Eos,
-    pub d0_multiplier: f64,
-    pub artificial_viscosity: Option<f64>,
-    pub delta_sph: f64,
-}
-
-/// A problem handed to the running fluid ([Fluid]) and coupled to the multibody system
-/// ([Coupling]).
+/// A problem handed to the explicit SPH step ([crate::sph::run::System]) and coupled to the
+/// multibody system ([FsiSystem]).
 #[derive(Clone, Debug)]
 pub struct FsiSetup {
-    pub fluid: Fluid,
-    pub coupling: Coupling,
+    pub fsi: FsiSystem,
     /// The fixed body of the boundary markers (`m_ground`).
     pub ground: usize,
-    /// Particle mass (kg) and smoothing length (m).
-    pub mass: f64,
-    pub h: f64,
-    /// Positions of `initialize` after the pruning of the bodies.
-    pub markers: Markers,
-    /// The BCE markers of each body in absolute coordinates (m), and the particles removed for
-    /// each body (zero without the embedded check).
-    pub body_bce: Vec<Vec<Vec3>>,
+    /// The particles removed for each body (zero without the embedded check).
     pub removed: Vec<usize>,
 }
 
@@ -1218,119 +1197,87 @@ pub(crate) fn body_markers(shapes: &[Shape], d0: f64, layers: usize) -> Result<V
     Ok(out)
 }
 
+impl Shape {
+    /// The same primitive in the frame of which `frame` is the pose of this one's frame.
+    fn moved(&self, frame: Frame) -> Self {
+        match *self {
+            Shape::Sphere { center, radius } => Shape::Sphere {
+                center: frame.transform_point(center),
+                radius,
+            },
+            Shape::Box { center, rot, dims } => Shape::Box {
+                center: frame.transform_point(center),
+                rot: frame.rotation * rot,
+                dims,
+            },
+            Shape::Cylinder {
+                center,
+                rot,
+                radius,
+                length,
+            } => Shape::Cylinder {
+                center: frame.transform_point(center),
+                rot: frame.rotation * rot,
+                radius,
+                length,
+            },
+        }
+    }
+}
+
 impl Problem {
-    /// `ChFsiProblemSPH::AddRigidBody` for each body and `Initialize`: removes the particles
-    /// inside the bodies that check embedding, makes the fluid of the particles (mass of
-    /// [marker_mass], initial state of `props`), attaches the boundary markers to a new fixed
-    /// ground body of `system` and the BCE markers of each body to that body, relative to its
-    /// center of mass as `CreateRigidBodyBce` stores them. A periodic axis of the domain becomes
-    /// a periodic axis of the fluid. On error the problem and the system are unchanged.
+    /// `ChFsiProblemSPH::AddRigidBody` for each body, `Initialize` and the `ChFsiSystemSPH` that
+    /// couples the explicit SPH step with `system`: the particles inside the bodies that check
+    /// embedding are removed, the fluid of `config` ([crate::sph::run::Config::from_description])
+    /// gets the particles with the state of `props` and the wall markers, each body its BCE
+    /// markers in its center-of-mass frame (the primitives are given in its reference frame, as
+    /// `CreateRigidBodyBce` takes them), and a new fixed ground body joins `system`
+    /// (`m_ground`). The coupling step `step` (s) is the fluid step. A periodic axis of the domain
+    /// is a periodic axis of the fluid. On error the problem and the system are unchanged.
     pub fn build_fsi(
         &mut self,
         system: &mut System,
         bodies: &[RigidBody],
         props: &ParticleProperties,
-        settings: FluidSettings,
+        config: crate::sph::run::Config,
+        step: f64,
     ) -> Result<FsiSetup, Error> {
-        let d0 = self.spacing;
-        let h = settings.d0_multiplier * d0;
-        if !(h.is_finite() && h > 0.) {
-            return Err(Error::InvalidInput);
-        }
-        let mut work = self.clone();
-        let mut body_bce = Vec::with_capacity(bodies.len());
-        let mut removed = Vec::new();
+        use crate::sph::run::{BodyState, ProblemBody, System as Fluid};
+        let mut list = Vec::with_capacity(bodies.len());
         for b in bodies {
             let body = system.body(b.id).ok_or(Error::InvalidInput)?;
-            if !b.shapes.iter().all(Shape::valid) {
-                return Err(Error::InvalidInput);
-            }
-            let com = Frame::new(body.position, body.orientation.normalized());
-            let reference = Frame::new(
-                com.transform_point(body.reference_to_com.position),
-                com.rotation * body.reference_to_com.rotation,
-            );
-            let local = body_markers(&b.shapes, d0, self.num_bce_layers())?;
-            let abs: Vec<Vec3> = local
-                .iter()
-                .map(|&p| reference.transform_point(p))
-                .collect();
-            removed.push(if b.check_embedded {
-                work.remove_inside(reference, &b.shapes, &abs)?
-            } else {
-                0
+            let q = body.orientation;
+            let back = q.conjugate();
+            list.push(ProblemBody {
+                shapes: b
+                    .shapes
+                    .iter()
+                    .map(|s| s.moved(body.reference_to_com))
+                    .collect(),
+                state: BodyState {
+                    position: body.position,
+                    orientation: q,
+                    velocity: body.velocity,
+                    acceleration: body.acceleration,
+                    angular_velocity: back.rotate(body.angular_velocity),
+                    angular_acceleration: back.rotate(body.angular_acceleration),
+                },
+                check_embedded: b.check_embedded,
             });
-            body_bce.push(abs);
         }
-        let markers = work.initialize()?;
-        let rho0 = props.density;
-        let mass = marker_mass(settings.kernel, d0, h, rho0).ok_or(Error::InvalidInput)?;
-        let mut fluid = Fluid::new(
-            h,
-            mass,
-            rho0,
-            props.sound_speed,
-            props.viscosity,
-            props.gravity,
-        )
-        .ok_or(Error::InvalidInput)?;
-        fluid
-            .configure(settings.kernel, settings.eos, 0.)
-            .map_err(|_| Error::InvalidInput)?;
-        if !fluid.set_artificial_viscosity(settings.artificial_viscosity)
-            || !fluid.set_stabilization(settings.delta_sph, 0.)
-        {
-            return Err(Error::InvalidInput);
-        }
-        let periodic = markers.bc.map(|b| b == BcType::Periodic);
-        if periodic.iter().any(|&p| p)
-            && !fluid.set_periodic_domain(markers.domain.min, markers.domain.max, periodic)
-        {
-            return Err(Error::InvalidInput);
-        }
-        if markers.sph.len() > crate::fluid::MAX_PARTICLES {
-            return Err(Error::TooLarge);
-        }
-        for &p in &markers.sph {
-            let st = props.state(p).ok_or(Error::InvalidInput)?;
-            fluid
-                .add_particle_with_pressure(p, st.velocity, st.density, st.pressure)
-                .ok_or(Error::InvalidInput)?;
-        }
-        // The ground and the bodies go to a copy, which replaces the system on success.
+        let mut work = self.clone();
+        let (fluid, removed) = Fluid::from_problem(&mut work, config, props, &list)?;
         let mut sys = system.clone();
         let mut ground_body = Body::new(1., Vec3::ZERO).map_err(|_| Error::InvalidInput)?;
         ground_body.fixed = true;
         let ground = sys.add_body(ground_body);
-        let mut coupling = Coupling::default();
-        if !markers.bce.is_empty() {
-            coupling
-                .attach(&sys, ground, &markers.bce)
-                .map_err(|_| Error::TooLarge)?;
-        }
-        for (b, abs) in bodies.iter().zip(&body_bce) {
-            let body = sys.body(b.id).ok_or(Error::InvalidInput)?;
-            let com = Frame::new(body.position, body.orientation.normalized());
-            let local: Vec<Vec3> = abs
-                .iter()
-                .map(|&p| com.inverse_transform_point(p))
-                .collect();
-            if !local.is_empty() {
-                coupling
-                    .attach(&sys, b.id, &local)
-                    .map_err(|_| Error::TooLarge)?;
-            }
-        }
+        let ids: Vec<usize> = bodies.iter().map(|b| b.id).collect();
+        let fsi = FsiSystem::new(fluid, &mut sys, &ids, step).map_err(|_| Error::InvalidInput)?;
         *system = sys;
         *self = work;
         Ok(FsiSetup {
-            fluid,
-            coupling,
+            fsi,
             ground,
-            mass,
-            h,
-            markers,
-            body_bce,
             removed,
         })
     }
@@ -1339,6 +1286,7 @@ impl Problem {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sph::Eos;
 
     #[test]
     fn box_with_container_counts_and_offsets() {
@@ -1565,13 +1513,11 @@ mod tests {
             mcc_spacing: None,
             base_pressure: 0.,
         };
-        let settings = FluidSettings {
-            kernel: Kernel::CubicSpline,
-            eos: Eos::Tait,
-            d0_multiplier: 1.2,
-            artificial_viscosity: Some(0.03),
-            delta_sph: 0.1,
-        };
+        let mut d = SphDescription::default();
+        d.sph.initial_spacing = 0.05;
+        d.sph.eos_type = Eos::Tait;
+        d.sph.artificial_viscosity = 0.03;
+        let config = crate::sph::run::Config::from_description(&d, &props).unwrap();
         let shapes = vec![Shape::Box {
             center: Vec3::ZERO,
             rot: Quat::IDENTITY,
@@ -1589,7 +1535,9 @@ mod tests {
             shapes: shapes.clone(),
             check_embedded: true,
         }];
-        assert!(p.build_fsi(&mut system, &bad, &props, settings).is_err());
+        assert!(p
+            .build_fsi(&mut system, &bad, &props, config, 1e-4)
+            .is_err());
         assert_eq!((&p, system.bodies().len()), (&p0, n0));
         let bodies = [
             RigidBody {
@@ -1603,13 +1551,22 @@ mod tests {
                 check_embedded: true,
             },
         ];
-        let s = p.build_fsi(&mut system, &bodies, &props, settings).unwrap();
+        let s = p
+            .build_fsi(&mut system, &bodies, &props, config, 1e-4)
+            .unwrap();
         assert_eq!(s.removed.len(), 2);
         assert_eq!(s.removed[0], 0);
         assert!(s.removed[1] > 0);
-        assert_eq!(s.fluid.particles().len(), 125 - s.removed[1]);
-        assert_eq!(s.body_bce[0], s.body_bce[1]);
+        let fluid = s.fsi.fluid();
+        assert_eq!(fluid.num_fluid(), 125 - s.removed[1]);
+        assert_eq!(fluid.num_bodies(), 2);
+        // Both bodies carry the same markers at the same pose.
+        let a = &fluid.state().position;
+        let n = (a.len() - fluid.num_fluid() - fluid.num_wall()) / 2;
+        let first = fluid.num_fluid() + fluid.num_wall();
+        assert_eq!(a[first..first + n], a[first + n..]);
         assert!(system.body(s.ground).unwrap().fixed);
+        assert_eq!(s.fsi.bodies().collect::<Vec<_>>(), [id, id]);
     }
 
     #[test]

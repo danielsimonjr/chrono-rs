@@ -1,11 +1,19 @@
-//! Explicit two-way coupling of a rigid system and equal-mass SPH particles.
-//! Boundary markers are attached in body-local coordinates. Their reaction
-//! forces act at the attachment points, including the associated torque.
+//! Two-way coupling of a rigid multibody system and SPH.
+//!
+//! [FsiSystem] is `ChFsiSystemSPH` (`src/chrono_fsi/ChFsiSystem.cpp`,
+//! `src/chrono_fsi/sph/ChFsiSystemSPH.cpp`) with the rigid-body part of `ChFsiInterface`: the
+//! explicit SPH step of [crate::sph::run] and the bodies of a [physics::System] advance in
+//! turn and exchange body states and fluid loads once per coupling step.
+//!
+//! [Coupling] is the older explicit coupling of the equal-mass particles of [Fluid]: its
+//! boundary markers are attached in body-local coordinates and their reaction forces act at the
+//! attachment points, including the associated torque.
 use crate::{
     bce::MAX_MARKERS,
     fluid::{self, Fluid, Integrator, Marker},
     math::Vec3,
-    physics::{self, System},
+    physics::{self, Body, System},
+    sph::run::{self, BodyState},
 };
 use std::collections::BTreeMap;
 
@@ -15,6 +23,266 @@ pub enum Error {
     ClockMismatch,
     Fluid(fluid::Error),
     Rigid(physics::Error),
+    /// A failed step of the SPH system ([run::System::step]).
+    Sph(run::Error),
+    /// A step size or a body list that the coupling refuses.
+    InvalidInput,
+}
+
+/// `ChFsiSystem::CouplingScheme`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CouplingScheme {
+    /// Both phases advance over the step from the data of the previous exchange (in C++ the
+    /// multibody phase runs in a second thread); then the fluid loads go to the bodies and the
+    /// body states to the fluid. The default of `ChFsiSystemSPH`.
+    Concurrent,
+    /// The body states go to the fluid, the fluid advances, its loads go to the bodies and the
+    /// bodies advance under them. The default of `ChFsiSystem`.
+    Sequential,
+}
+
+/// The fluid phase that [FsiSystem] advances: the part of `ChFsiFluidSystem` that
+/// `ChFsiSystem` calls. Implemented by the explicit SPH step ([run::System]).
+pub trait FluidPhase: Clone {
+    /// The number of FSI bodies.
+    fn num_bodies(&self) -> usize;
+    /// `LoadSolidStates` and `OnExchangeSolidStates` for body `i`; false, unchanged, for an
+    /// unknown body or a rejected state.
+    fn load_solid_state(&mut self, i: usize, state: BodyState) -> bool;
+    /// `DoStepDynamics` by `h` (s); on error the phase is unchanged.
+    fn do_step(&mut self, h: f64) -> Result<(), Error>;
+    /// `OnExchangeSolidForces` and `StoreSolidForces` for body `i`: the force (N) and the
+    /// torque about the body position (N m), both in absolute axes.
+    fn solid_load(&self, i: usize) -> Option<(Vec3, Vec3)>;
+}
+
+impl FluidPhase for run::System {
+    fn num_bodies(&self) -> usize {
+        run::System::num_bodies(self)
+    }
+
+    fn load_solid_state(&mut self, i: usize, state: BodyState) -> bool {
+        self.set_body_state(i, state)
+    }
+
+    fn do_step(&mut self, h: f64) -> Result<(), Error> {
+        self.step(h).map_err(Error::Sph)
+    }
+
+    fn solid_load(&self, i: usize) -> Option<(Vec3, Vec3)> {
+        self.body_load(i)
+    }
+}
+
+/// `ChFsiSystemSPH`: a fluid phase, by default the explicit SPH step, and the multibody bodies
+/// that it couples. Body `i` of the fluid (in the order of [run::System::add_body]) is the body
+/// `bodies[i]` of the [physics::System], whose markers sit in its center-of-mass frame. Units
+/// are SI.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FsiSystem<F: FluidPhase = run::System> {
+    fluid: F,
+    /// Index of each FSI body in the multibody system and of its force accumulator
+    /// (`fsi_accumulator`).
+    bodies: Vec<(usize, usize)>,
+    scheme: CouplingScheme,
+    step_cfd: f64,
+    step_mbd: f64,
+    time: f64,
+    loads: Vec<(Vec3, Vec3)>,
+}
+
+/// `ChFsiInterface::StoreSolidStates` and `ChFsiFluidSystemSPH::LoadSolidStates`: the center of
+/// mass, its velocity and acceleration, the orientation, and the angular velocity and
+/// acceleration turned from absolute into body axes (`RotateBack`).
+fn solid_state(b: &Body) -> BodyState {
+    let back = b.orientation.conjugate();
+    BodyState {
+        position: b.position,
+        orientation: b.orientation,
+        velocity: b.velocity,
+        acceleration: b.acceleration,
+        angular_velocity: back.rotate(b.angular_velocity),
+        angular_acceleration: back.rotate(b.angular_acceleration),
+    }
+}
+
+impl<F: FluidPhase> FsiSystem<F> {
+    /// `ChFsiSystem::Initialize`: the multibody step defaults to the fluid step `step_cfd` (s),
+    /// each body gets the force accumulator of its fluid loads, and the fluid takes the initial
+    /// body states. The coupling scheme is [CouplingScheme::Concurrent], as `ChFsiSystemSPH`
+    /// sets it. Fails, with `system` unchanged, for a non-positive step, a body count other
+    /// than the fluid's, an unknown body or a body without a free accumulator slot.
+    pub fn new(
+        mut fluid: F,
+        system: &mut System,
+        bodies: &[usize],
+        step_cfd: f64,
+    ) -> Result<Self, Error> {
+        let free = |id: usize| {
+            system
+                .body(id)
+                .is_some_and(|b| b.accumulator_count() < Body::MAX_ACCUMULATORS)
+        };
+        if !(step_cfd.is_finite() && step_cfd > 0.)
+            || bodies.len() != fluid.num_bodies()
+            || !bodies.iter().all(|&id| free(id))
+        {
+            return Err(Error::InvalidInput);
+        }
+        for (i, &id) in bodies.iter().enumerate() {
+            let b = system.body(id).ok_or(Error::InvalidInput)?;
+            if !fluid.load_solid_state(i, solid_state(b)) {
+                return Err(Error::InvalidInput);
+            }
+        }
+        let mut work = system.clone();
+        let mut list = Vec::with_capacity(bodies.len());
+        for &id in bodies {
+            let body = work.body_mut(id).ok_or(Error::InvalidInput)?;
+            let slot = body.add_accumulator().ok_or(Error::InvalidInput)?;
+            list.push((id, slot));
+        }
+        *system = work;
+        Ok(Self {
+            fluid,
+            loads: vec![(Vec3::ZERO, Vec3::ZERO); list.len()],
+            bodies: list,
+            scheme: CouplingScheme::Concurrent,
+            step_cfd,
+            step_mbd: step_cfd,
+            time: 0.,
+        })
+    }
+
+    /// `SetCouplingScheme`.
+    pub fn set_coupling_scheme(&mut self, scheme: CouplingScheme) {
+        self.scheme = scheme;
+    }
+
+    pub fn coupling_scheme(&self) -> CouplingScheme {
+        self.scheme
+    }
+
+    /// `SetStepsizeMBD` (s). False, with the step unchanged, for a step that is not positive.
+    pub fn set_step_size_mbd(&mut self, step: f64) -> bool {
+        let ok = step.is_finite() && step > 0.;
+        if ok {
+            self.step_mbd = step;
+        }
+        ok
+    }
+
+    /// The fluid and multibody steps (s).
+    pub fn step_sizes(&self) -> (f64, f64) {
+        (self.step_cfd, self.step_mbd)
+    }
+
+    pub fn fluid(&self) -> &F {
+        &self.fluid
+    }
+
+    /// The multibody index of each FSI body.
+    pub fn bodies(&self) -> impl Iterator<Item = usize> + '_ {
+        self.bodies.iter().map(|&(id, _)| id)
+    }
+
+    pub fn time(&self) -> f64 {
+        self.time
+    }
+
+    /// `GetFsiBodyForce` and `GetFsiBodyTorque`: the force (N) and the torque about the center
+    /// of mass (N m, absolute axes) of FSI body `i` at the last exchange, zero before it.
+    pub fn body_load(&self, i: usize) -> Option<(Vec3, Vec3)> {
+        self.loads.get(i).copied()
+    }
+
+    /// `ChFsiSystem::DoStepDynamics`: advance both phases by `step` (s) with the coupling scheme.
+    /// The fluid advances in steps of the fluid step size and the multibody system in steps of
+    /// its own, each cut at the end of the coupling step and stopped once less than 1e-6 of its
+    /// step size remains (`AdvanceCFD`, `AdvanceMBS`). On error both systems are unchanged.
+    pub fn step(&mut self, system: &mut System, step: f64) -> Result<(), Error> {
+        if !(step.is_finite() && step > 0.) {
+            return Err(Error::InvalidInput);
+        }
+        let mut work = self.clone();
+        let mut sys = system.clone();
+        match work.scheme {
+            CouplingScheme::Concurrent => {
+                work.advance_mbs(&mut sys, step)?;
+                work.advance_cfd(step)?;
+                work.exchange_forces(&mut sys)?;
+                work.exchange_states(&sys)?;
+            }
+            CouplingScheme::Sequential => {
+                work.exchange_states(&sys)?;
+                work.advance_cfd(step)?;
+                work.exchange_forces(&mut sys)?;
+                work.advance_mbs(&mut sys, step)?;
+            }
+        }
+        work.time += step;
+        *self = work;
+        *system = sys;
+        Ok(())
+    }
+
+    fn advance_cfd(&mut self, step: f64) -> Result<(), Error> {
+        const MIN_STEP: f64 = 1e-6;
+        let threshold = 1e-6 * self.step_cfd;
+        let mut t = 0.;
+        while t < step {
+            let h = self.step_cfd.max(MIN_STEP).min(step - t);
+            if h <= threshold {
+                break;
+            }
+            self.fluid.do_step(h)?;
+            t += h;
+        }
+        Ok(())
+    }
+
+    fn advance_mbs(&self, system: &mut System, step: f64) -> Result<(), Error> {
+        let threshold = 1e-6 * self.step_mbd;
+        let mut t = 0.;
+        while t < step {
+            let h = self.step_mbd.min(step - t);
+            if h <= threshold {
+                break;
+            }
+            system.step(h).map_err(Error::Rigid)?;
+            t += h;
+        }
+        Ok(())
+    }
+
+    // OnExchangeSolidForces and ChFsiInterface::LoadSolidForces: the accumulator of each body
+    // holds the fluid force at the center of mass and the torque, both given in absolute axes.
+    fn exchange_forces(&mut self, system: &mut System) -> Result<(), Error> {
+        for (i, &(id, slot)) in self.bodies.iter().enumerate() {
+            let (f, t) = self.fluid.solid_load(i).ok_or(Error::InvalidInput)?;
+            let b = system.body_mut(id).ok_or(Error::InvalidInput)?;
+            let at = b.position;
+            if !(b.empty_accumulator(slot)
+                && b.accumulate_force(slot, f, at, false)
+                && b.accumulate_torque(slot, t, false))
+            {
+                return Err(Error::Rigid(physics::Error::InvalidBody));
+            }
+            self.loads[i] = (f, t);
+        }
+        Ok(())
+    }
+
+    // ExchangeSolidStates and OnExchangeSolidStates.
+    fn exchange_states(&mut self, system: &System) -> Result<(), Error> {
+        for (i, &(id, _)) in self.bodies.iter().enumerate() {
+            let b = system.body(id).ok_or(Error::InvalidInput)?;
+            if !self.fluid.load_solid_state(i, solid_state(b)) {
+                return Err(Error::InvalidInput);
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, Default, Debug)]
@@ -238,6 +506,203 @@ impl Coupling {
             wall.load = load;
         }
         Ok(dt)
+    }
+}
+
+#[cfg(test)]
+mod sph_tests {
+    use super::*;
+    use crate::math::Quat;
+    use crate::sph::problem::{box_side, Grid, ParticleProperties, Problem, Shape, ALL_SIDES};
+    use crate::sph::run::{Config, ProblemBody};
+
+    const MASS: f64 = 2.;
+
+    fn config() -> Config {
+        let d = crate::mbs_yaml::sph::SphDescription {
+            gravity: Vec3::new(0., 0., -9.81),
+            ..Default::default()
+        };
+        let mut sph = d.sph;
+        sph.initial_spacing = 0.05;
+        sph.d0_multiplier = 1.;
+        sph.eos_type = crate::sph::Eos::Tait;
+        let d = crate::mbs_yaml::sph::SphDescription { sph, ..d };
+        Config::from_description(&d, &props()).unwrap()
+    }
+
+    fn props() -> ParticleProperties {
+        ParticleProperties {
+            density: 1000.,
+            viscosity: 1e-3,
+            sound_speed: 20.,
+            gravity: Vec3::new(0., 0., -9.81),
+            zero_height: Some(0.2),
+            velocity: None,
+            mcc_spacing: None,
+            base_pressure: 0.,
+        }
+    }
+
+    /// A tank of 0.3 x 0.3 x 0.2 m with a sphere of radius 0.06 m at z = 0.1 m, free in the
+    /// multibody system (body 0), its orientation turned about z.
+    fn setup() -> (FsiSystem, System) {
+        let mut p = Problem::new(Grid::Cartesian, 0.05, 2).unwrap();
+        p.construct_box(
+            Vec3::new(0.3, 0.3, 0.2),
+            Vec3::ZERO,
+            ALL_SIDES & !box_side::Z_POS,
+        )
+        .unwrap();
+        let q = Quat::from_axis_angle(Vec3::Z, 0.3);
+        let state = BodyState {
+            position: Vec3::new(0., 0., 0.1),
+            orientation: q,
+            ..BodyState::default()
+        };
+        let body = ProblemBody {
+            shapes: vec![Shape::Sphere {
+                center: Vec3::ZERO,
+                radius: 0.06,
+            }],
+            state,
+            check_embedded: true,
+        };
+        let (fluid, _) = run::System::from_problem(&mut p, config(), &props(), &[body]).unwrap();
+        let mut system = System::new(Vec3::new(0., 0., -9.81));
+        let mut b = Body::new(MASS, state.position).unwrap();
+        b.orientation = q;
+        b.inertia = Vec3::splat(0.01);
+        system.add_body(b);
+        let fsi = FsiSystem::new(fluid, &mut system, &[0], 1e-4).unwrap();
+        (fsi, system)
+    }
+
+    /// CONCURRENT: the first multibody step runs before any exchange, so the free body falls
+    /// under gravity alone while the load of the fluid is already reported; the second step
+    /// applies that load. SEQUENTIAL applies the load of the first fluid step in the first
+    /// multibody step. Exact up to the rounding of one product (1e-15 m/s).
+    #[test]
+    fn the_schemes_apply_the_fluid_load_one_step_apart() {
+        let dt = 1e-4;
+        let (mut fsi, mut system) = setup();
+        assert_eq!(fsi.coupling_scheme(), CouplingScheme::Concurrent);
+        fsi.step(&mut system, dt).unwrap();
+        let v = system.body(0).unwrap().velocity;
+        assert!((v.z + 9.81 * dt).abs() < 1e-15, "{v:?}");
+        assert!(v.x.abs() < 1e-15 && v.y.abs() < 1e-15);
+        let (f, _) = fsi.body_load(0).unwrap();
+        assert!(f.z > 0.);
+        assert_eq!(fsi.fluid().body_load(0), fsi.body_load(0));
+        let acc = system.body(0).unwrap().accumulator(0).unwrap();
+        assert_eq!(acc.force, f);
+        fsi.step(&mut system, dt).unwrap();
+        let v2 = system.body(0).unwrap().velocity;
+        let expected = v.z + (f.z / MASS - 9.81) * dt;
+        assert!((v2.z - expected).abs() < 1e-15, "{} {}", v2.z, expected);
+        assert!((fsi.time() - 2. * dt).abs() < 1e-18);
+        assert!((fsi.fluid().time() - 2. * dt).abs() < 1e-18);
+
+        let (mut fsi, mut system) = setup();
+        fsi.set_coupling_scheme(CouplingScheme::Sequential);
+        fsi.step(&mut system, dt).unwrap();
+        let (f, t) = fsi.body_load(0).unwrap();
+        let v = system.body(0).unwrap().velocity;
+        assert!((v.z - (f.z / MASS - 9.81) * dt).abs() < 1e-15);
+        assert!(f.z > 0.);
+        // The torque goes to the accumulator in body axes.
+        let acc = system.body(0).unwrap().accumulator(0).unwrap();
+        let back = system.body(0).unwrap().orientation.conjugate();
+        assert!((acc.torque - back.rotate(t)).norm() < 1e-15);
+    }
+
+    /// The body states reach the markers: after a step the markers of the sphere sit at the
+    /// pose of the multibody body, with the angular velocity turned into body axes.
+    #[test]
+    fn the_markers_follow_the_body_state() {
+        let dt = 1e-4;
+        let (mut fsi, mut system) = setup();
+        let b = system.body_mut(0).unwrap();
+        b.angular_velocity = Vec3::new(0., 0., 2.);
+        b.velocity = Vec3::new(0.1, 0., 0.);
+        fsi.set_coupling_scheme(CouplingScheme::Sequential);
+        fsi.step(&mut system, dt).unwrap();
+        // Sequential: the markers took the state of the step start, then the body moved.
+        let start = fsi.fluid().num_fluid() + fsi.fluid().num_wall();
+        let a = fsi.fluid().state();
+        let w = Vec3::new(0., 0., 2.);
+        for k in start..a.position.len() {
+            let r = a.position[k] - Vec3::new(0., 0., 0.1);
+            let v = Vec3::new(0.1, 0., 0.) + w.cross(r);
+            assert!((a.velocity[k] - v).norm() < 1e-12, "{k}");
+        }
+        // Concurrent: the state of the step end goes to the markers at the exchange.
+        fsi.set_coupling_scheme(CouplingScheme::Concurrent);
+        fsi.step(&mut system, dt).unwrap();
+        let b = system.body(0).unwrap();
+        let a = fsi.fluid().state();
+        for k in start..a.position.len() {
+            let r = a.position[k] - b.position;
+            let v = b.velocity + b.angular_velocity.cross(r);
+            assert!((a.velocity[k] - v).norm() < 1e-12, "{k}");
+        }
+    }
+
+    /// The fluid advances in steps of its own size inside a longer coupling step, the last cut
+    /// at the end; the multibody system in steps of its own.
+    #[test]
+    fn substeps_end_at_the_coupling_step() {
+        let (mut fsi, mut system) = setup();
+        assert!(fsi.set_step_size_mbd(1e-4));
+        fsi.step(&mut system, 2.5e-4).unwrap();
+        assert!((fsi.fluid().time() - 2.5e-4).abs() < 1e-18);
+        assert!((system.time() - 2.5e-4).abs() < 1e-18);
+        assert_eq!(fsi.step_sizes(), (1e-4, 1e-4));
+    }
+
+    #[test]
+    fn rejections_leave_both_systems_unchanged() {
+        let (mut fsi, mut system) = setup();
+        fsi.step(&mut system, 1e-4).unwrap();
+        let (f0, s0) = (fsi.clone(), system.clone());
+        assert_eq!(fsi.step(&mut system, 0.), Err(Error::InvalidInput));
+        assert_eq!(fsi.step(&mut system, f64::NAN), Err(Error::InvalidInput));
+        assert!(!fsi.set_step_size_mbd(-1.));
+        assert_eq!(fsi, f0);
+        // A multibody step that fails after the fluid step of the SEQUENTIAL scheme: both
+        // systems and the reported load keep their state.
+        system.joints.push(crate::joints::Joint::Guide {
+            body: 42,
+            origin: Vec3::ZERO,
+            axis: Vec3::X,
+        });
+        for scheme in [CouplingScheme::Sequential, CouplingScheme::Concurrent] {
+            fsi.set_coupling_scheme(scheme);
+            assert_eq!(
+                fsi.step(&mut system, 1e-4),
+                Err(Error::Rigid(physics::Error::ConstraintFailure))
+            );
+            assert_eq!(fsi.fluid(), f0.fluid());
+            assert_eq!(fsi.body_load(0), f0.body_load(0));
+            assert_eq!(fsi.time(), f0.time());
+            assert_eq!(system.time(), s0.time());
+            assert_eq!(
+                system.body(0).unwrap().velocity,
+                s0.body(0).unwrap().velocity
+            );
+        }
+        system.joints.clear();
+        // Construction: wrong body count, unknown body, bad step; the system is unchanged.
+        let fluid = f0.fluid().clone();
+        let count = s0.body(0).unwrap().accumulator_count();
+        let mut s = s0.clone();
+        for (bodies, step) in [(&[][..], 1e-4), (&[7][..], 1e-4), (&[0][..], 0.)] {
+            assert_eq!(
+                FsiSystem::new(fluid.clone(), &mut s, bodies, step),
+                Err(Error::InvalidInput)
+            );
+        }
+        assert_eq!(s.body(0).unwrap().accumulator_count(), count);
     }
 }
 
