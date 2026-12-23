@@ -164,6 +164,8 @@ fn port_ids_and_curve_domains_are_checked_even_for_unused_knots() {
     }
     for bad in [
         vec![],
+        vec![[-1., -2.], [0.5, 1.]],
+        vec![[0., 1.], [1.5, -1.]],
         vec![[0., 1.], [0., 2.]],
         vec![[0., 1.], [0.9, 1.], [0.8, 2.]],
         vec![[f64::NAN, 2.]],
