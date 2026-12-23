@@ -6643,8 +6643,9 @@ const { x, v } = mesh.node(node, "xyz"), force = mesh.reaction(link);
   (`ChElementShellReissner4.cpp:1228-1229`), so the automatic gravity of `ChMesh` gives it twice its weight. The
   weight is the default; `ReissnerShell::with_compiled_quirks` (`compiledQuirks`) gives the compiled force.
 - A mesh holds at most 4096 unknowns (velocity coordinates plus the rows of the links: three for a frame link, two
-  for a slope link, six for a mate) and 65536 elements natively, 1536 and 1024 in WebAssembly, where one step keeps
-  the memory below 96 MiB (64 MiB with 1024 Reissner shells). The system is dense: a step takes 0.06 s at 200 xyzD
+  for a slope link, six for a mate) and 65536 elements natively, 1536 and 1024 in WebAssembly, where the shells of
+  one mesh hold at most 1024 layers together and one step keeps the memory below 96 MiB (64 MiB with 1024 Reissner
+  shells). The system is dense: a step takes 0.06 s at 200 xyzD
   nodes and 0.9 s at 680 natively. The sparse LU of `linear` (natural order, no fill-reducing ordering) is slower at
   these sizes (0.76 s and 10.8 s) and takes 28 s for 2000 nodes, so the dense solve stays. A link whose node and body
   are both fixed, or a second link of the same kind between the same node and body, is refused.
