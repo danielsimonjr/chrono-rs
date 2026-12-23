@@ -1,0 +1,71 @@
+name	line	rust	js	evidence
+~ChVehicle()	54	missing	missing	missing — Deletes an owned system; Rust systems are values.
+GetName()	57	missing	missing	missing — Name only.
+SetName(const std::string& name)	60	missing	missing	missing — Name only.
+GetVehicleTag()	65	rust/src/vehicle_core/tag.rs generate_tag	createVehicleCore.generateTag	rust/tests/vehicle_part.rs — The tag the vehicle gives its parts; C++ counts vehicles in a static counter (SetVehicleTag), the Rust caller chooses the tag.
+GetTemplateName()	68	missing	missing	missing — Pure virtual; the JSON loaders dispatch on Template strings.
+GetSystem()	71	missing	missing	missing — The Rust caller holds the system.
+GetChTime()	74	missing	missing	missing — System::time of the Rust system.
+GetChassis()	77	rust/src/chassis.rs Chassis	missing	missing — The caller keeps the Chassis handle.
+GetChassisRear(int id)	80	rust/src/chassis/connector.rs ConnectedChassis	missing	missing — The caller keeps the rear chassis handles.
+GetChassisConnector(int id)	83	rust/src/chassis/connector.rs ConnectedChassis	missing	missing — The caller keeps the connector handles.
+GetChassisBody()	86	rust/src/chassis.rs Chassis::body	missing	missing — Body ID.
+GetChassisRearBody(int id)	89	missing	missing	missing — Body IDs of the rear chassis handles.
+GetPowertrainAssembly()	92	rust/src/powertrain/configured.rs ConfiguredPowertrain	missing	missing — The caller keeps the powertrain.
+GetEngine()	95	missing	missing	missing — See GetPowertrainAssembly.
+GetTransmission()	98	rust/src/vehicle_core/transmission.rs GearBox	missing	missing — See GetPowertrainAssembly.
+GetMass()	102	rust/src/vehicle_core/part.rs InertiaSum	createVehicleCore.composeInertia	rust/tests/vehicle_part.rs — The total of the parts' AddMass. The derived vehicles finish the composition (rust/src/wheeled).
+GetCOMFrame()	106	rust/src/vehicle_core/part.rs InertiaSum	createVehicleCore.composeInertia	rust/tests/vehicle_part.rs — From the mass-weighted COM of InertiaSum divided by the mass; the derived vehicle expresses it in the chassis frame.
+GetInertia()	109	rust/src/vehicle_core/part.rs InertiaSum	createVehicleCore.composeInertia	rust/tests/vehicle_part.rs — From the tensor about the global origin of InertiaSum; the derived vehicle shifts it to the COM.
+GetRefFrame()	113	rust/src/vehicle_core/chassis.rs ChassisKinematics::reference	createVehicleCore.chassisQueries	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — REF pose and motion.
+GetTransform()	117	rust/src/vehicle_core/chassis.rs ChassisKinematics::reference	createVehicleCore.chassisQueries	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — The chassis transform, the REF frame.
+GetPos()	121	rust/src/vehicle_core/chassis.rs ChassisKinematics::position	createVehicleCore.chassisQueries	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — Forwards to the chassis query of the same name; see ChChassis.h.tsv.
+GetRot()	126	rust/src/vehicle_core/chassis.rs ChassisKinematics::rotation	createVehicleCore.chassisQueries	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — Forwards to the chassis query of the same name; see ChChassis.h.tsv.
+GetRoll()	132	rust/src/vehicle_core/chassis.rs ChassisKinematics::roll_pitch	createVehicleCore.chassisQueries	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — The Y entry (bank, about X) of GetCardanAnglesZYX, which stores the pitch in X; 32 motions including a 90° pitch.
+GetPitch()	138	rust/src/vehicle_core/chassis.rs ChassisKinematics::roll_pitch	createVehicleCore.chassisQueries	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — The X entry (attitude, about Y) of GetCardanAnglesZYX.
+GetRoll(const ChTerrain& terrain)	145	rust/src/vehicle_core/chassis.rs ChassisKinematics::roll_pitch_on	createVehicleCore.chassisQueries	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — Signed angle between REF Y and the terrain Y direction normal(below the REF origin) × REF X, with Normalize falling back to +X; four normals in world axes. A normal parallel to REF X normalizes rounding noise in C++, so the table avoids that case.
+GetPitch(const ChTerrain& terrain)	152	rust/src/vehicle_core/chassis.rs ChassisKinematics::roll_pitch_on	createVehicleCore.chassisQueries	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — Signed angle between REF X and REF Y × normal.
+GetLinearVelocity()	156	rust/src/vehicle_core/chassis.rs ChassisKinematics::linear_velocity	createVehicleCore.chassisQueries	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — Forwards to the chassis query of the same name; see ChChassis.h.tsv.
+GetAngularVelocity()	160	rust/src/vehicle_core/chassis.rs ChassisKinematics::angular_velocity	createVehicleCore.chassisQueries	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — Forwards to the chassis query of the same name; see ChChassis.h.tsv.
+GetSpeed()	164	rust/src/vehicle_core/chassis.rs ChassisKinematics::speed	createVehicleCore.chassisQueries	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — Forwards to the chassis query of the same name; see ChChassis.h.tsv.
+GetSlipAngle()	170	rust/src/vehicle_core/chassis.rs ChassisKinematics::slip_angle	createVehicleCore.chassisQueries	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — atan(Vy/|Vx|) of the REF velocity in the COM axes, 0 for |Vx| <= 1e-4 m/s (row with Vx = 5e-5).
+GetRollRate()	174	rust/src/vehicle_core/chassis.rs ChassisKinematics::rates	createVehicleCore.chassisQueries	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — Forwards to the chassis query of the same name; see ChChassis.h.tsv.
+GetPitchRate()	178	rust/src/vehicle_core/chassis.rs ChassisKinematics::rates	createVehicleCore.chassisQueries	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — Forwards to the chassis query of the same name; see ChChassis.h.tsv.
+GetYawRate()	182	rust/src/vehicle_core/chassis.rs ChassisKinematics::rates	createVehicleCore.chassisQueries	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — Forwards to the chassis query of the same name; see ChChassis.h.tsv.
+GetTurnRate()	186	rust/src/vehicle_core/chassis.rs ChassisKinematics::turn_rate	createVehicleCore.chassisQueries	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — Forwards to the chassis query of the same name; see ChChassis.h.tsv.
+GetPointLocation(const ChVector3d& locpos)	191	rust/src/vehicle_core/chassis.rs ChassisKinematics::point_location	createVehicleCore.chassisQueries	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — Forwards to the chassis query of the same name; see ChChassis.h.tsv.
+GetPointVelocity(const ChVector3d& locpos)	196	rust/src/vehicle_core/chassis.rs ChassisKinematics::point_velocity	createVehicleCore.chassisQueries	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — Forwards to the chassis query of the same name; see ChChassis.h.tsv.
+GetPointAcceleration(const ChVector3d& locpos)	201	rust/src/vehicle_core/chassis.rs ChassisKinematics::point_acceleration	createVehicleCore.chassisQueries	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — Forwards to the chassis query of the same name; see ChChassis.h.tsv.
+GetDriverPos()	204	rust/src/vehicle_core/chassis.rs ChassisKinematics::point_location	createVehicleCore.chassisQueries	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — Forwards to the chassis query of the same name; see ChChassis.h.tsv.
+EnableRealtime(bool val)	209	missing	missing	missing — Wall-clock pacing; the browser schedules steps.
+GetRTF()	217	missing	missing	missing — Wall-clock measurement; no simulated number.
+GetStepRTF()	224	missing	missing	missing — Wall-clock measurement.
+SetCollisionSystemType(ChCollisionSystem::Type collsys_type)	229	missing	missing	missing — The Rust system has its own collision pipeline.
+SetOutput(	232	missing	missing	missing — Vehicle output database; Rust output goes through rust/src/chrono_io.
+Initialize(	241	rust/src/vehicle_core/chassis.rs ChassisKinematics::initialize	createVehicleCore.initializeChassis	rust/tests/vehicle_chassis.rs + rust/tests/vehicle_chassis.mjs — The base Initialize only composes the inertia; the derived vehicles place the chassis.
+InitializePowertrain(std::shared_ptr<ChPowertrainAssembly> powertrain)	247	rust/src/powertrain/configured.rs ConfiguredPowertrain	missing	missing — The caller builds the powertrain.
+InitializeInertiaProperties()	251	rust/src/vehicle_core/part.rs InertiaSum::add	createVehicleCore.composeInertia	rust/tests/vehicle_part.rs — Pure virtual; the derived vehicles add their parts' masses.
+SetChassisVisualizationType(VisualizationType vis)	254	missing	missing	missing — Visualization only.
+SetChassisRearVisualizationType(VisualizationType vis)	257	missing	missing	missing — Visualization only.
+SetChassisCollide(bool state)	261	rust/src/chassis.rs ChassisSpec::install_without_contact	missing	missing — Contact is chosen at installation.
+SetChassisVehicleCollide(bool state)	265	missing	missing	missing — Virtual no-op in the base class.
+SetChassisOutput(bool state)	268	missing	missing	missing — Output flag only.
+Relocate(const ChVector2d& xy_pos, double yaw_angle)	274	missing	missing	missing — Moves every body of the vehicle to a new planar position and yaw; not ported. C++ throws in a non-ISO world.
+HasBushings()	277	missing	missing	missing — See ChChassis::HasBushings.
+Advance(double step, bool do_collision = true)	297	missing	missing	missing — Output, stepping of an owned system and timers; the Rust caller steps the system.
+LogConstraintViolations()	300	missing	missing	missing — Debug log.
+GetBodyList()	303	missing	missing	missing — Body IDs kept by the caller.
+ExportComponentList() const	307	missing	missing	missing — JSON component export.
+ExportComponentList(const std::string& filename)	311	missing	missing	missing — JSON component export.
+WriteCheckpoint(ChCheckpoint::Format format, const std::string& filename)	315	rust/src/chrono_checkpoint.rs	missing	missing — Rust checkpoints cover the whole system.
+ReadCheckpoint(ChCheckpoint::Format format, const std::string& filename)	319	rust/src/chrono_checkpoint.rs	missing	missing — See WriteCheckpoint.
+ChVehicle(const std::string& name	323	missing	missing	missing — Creates an NSC or SMC system with gravity -9.81 along the world vertical, the Barzilai-Borwein solver and 150 iterations; Rust callers create the system.
+SetSystem(ChSystem* sys)	334	missing	missing	missing — The caller holds the system.
+UpdateInertiaProperties()	338	rust/src/vehicle_core/part.rs InertiaSum::add	createVehicleCore.composeInertia	rust/tests/vehicle_part.rs — Pure virtual; the derived vehicles add their parts' inertia.
+AnyOutput(const std::vector<std::shared_ptr<T>>& list)	342	missing	missing	missing — Output helper.
+InitializeOutput()	348	missing	missing	missing — Output hook.
+WriteOutput(int frame, double time)	351	missing	missing	missing — Output hook.
+SaveCheckpoint(ChCheckpoint& database)	354	missing	missing	missing — See WriteCheckpoint.
+LoadCheckpoint(ChCheckpoint& database)	357	missing	missing	missing — See WriteCheckpoint.
+SetVehicleTag()	391	missing	missing	missing — A static counter numbers the vehicles of the process; the Rust caller chooses the tag.
+ChVehicle(const std::string& name, ChSystem* system)	329	missing	missing	missing — Attaches to an existing system without changing its settings; Rust callers pass their system to each installer.

@@ -2,13 +2,14 @@
 //! Stateless operations of [crate::vehicle_core] on the shared value buffer.
 use super::geometry::DATA;
 use crate::{
+    kinematics::MovingFrame,
     math::{Frame, Quat, Vec3},
     mbd_matrix::{Matrix, Matrix33},
     powertrain::DriveMode,
     vehicle_core::{
         extract_part_tag, extract_vehicle_tag, generate_tag, transform_inertia_matrix, BaseTerrain,
-        GearBox, InertiaSum, PartInertia, ShiftEvent, ShiftMode, TransmissionKind, WorldFrame,
-        MAX_FORWARD_GEARS,
+        ChassisKinematics, GearBox, InertiaSum, PartInertia, ShiftEvent, ShiftMode,
+        TransmissionKind, WorldFrame, MAX_FORWARD_GEARS,
     },
 };
 use std::cell::RefCell;
@@ -156,8 +157,107 @@ fn operation(op: u32, d: &[f64]) -> Option<Vec<f64>> {
             ]);
             Some(out)
         }
+        // ChChassis::Initialize: world (0 ISO, 1 Y up), COM frame in REF (7),
+        // position, rotation, forward speed. Returns the COM frame (7), the COM
+        // velocity and the REF frame in the COM frame (7).
+        (5, [w, rest @ ..]) if rest.len() == 15 => {
+            let (world, _) = world(*w, &[])?;
+            let k = ChassisKinematics::initialize(
+                &world,
+                v(&rest[7..]),
+                q(&rest[10..]),
+                rest[14],
+                frame(rest)?,
+            )?;
+            Some(chassis_state(&k))
+        }
+        // The ChChassis and ChVehicle queries: world, COM frame (7), REF in COM
+        // (7), COM velocity, angular velocity, acceleration and angular
+        // acceleration in world axes, terrain normal, a REF point, drag
+        // coefficient, area and air density.
+        (6, [w, rest @ ..]) if rest.len() == 35 => {
+            let (world, _) = world(*w, &[])?;
+            let k = ChassisKinematics {
+                com: MovingFrame {
+                    frame: frame(rest)?,
+                    velocity: v(&rest[14..]),
+                    angular_velocity: v(&rest[17..]),
+                    acceleration: v(&rest[20..]),
+                    angular_acceleration: v(&rest[23..]),
+                },
+                reference_in_com: frame(&rest[7..])?,
+            };
+            let point = v(&rest[29..]);
+            let mut out = Vec::with_capacity(36);
+            let r = k.rates();
+            for u in [k.position(), k.linear_velocity(), r] {
+                out.extend([u.x, u.y, u.z]);
+            }
+            let rot = k.rotation(&world);
+            out.extend([
+                rot.w,
+                rot.x,
+                rot.y,
+                rot.z,
+                k.speed(),
+                k.com_speed(),
+                k.turn_rate(&world),
+            ]);
+            for u in [
+                k.point_location(point),
+                k.point_velocity(point),
+                k.point_acceleration(point),
+                k.drag_force(rest[32], rest[33], rest[34])?,
+            ] {
+                out.extend([u.x, u.y, u.z]);
+            }
+            let (roll, pitch) = k.roll_pitch()?;
+            let (terrain_roll, terrain_pitch) = k.roll_pitch_on(v(&rest[26..]))?;
+            out.extend([roll, pitch, k.slip_angle(), terrain_roll, terrain_pitch]);
+            Some(out)
+        }
+        // ChChassisRear::Initialize behind a front chassis at rest or moving:
+        // front COM frame (7), front REF in COM (7), front rear connector, rear
+        // front connector, rear COM frame in REF (7).
+        (7, _) if d.len() == 27 => {
+            let front = ChassisKinematics {
+                com: MovingFrame::from(frame(d)?),
+                reference_in_com: frame(&d[7..])?,
+            };
+            let k = ChassisKinematics::initialize_rear(
+                &front,
+                v(&d[14..]),
+                v(&d[17..]),
+                frame(&d[20..])?,
+            )?;
+            Some(chassis_state(&k))
+        }
         _ => None,
     }
+}
+
+fn chassis_state(k: &ChassisKinematics) -> Vec<f64> {
+    let (c, r) = (k.com.frame, k.reference_in_com);
+    let u = k.com.velocity;
+    vec![
+        c.position.x,
+        c.position.y,
+        c.position.z,
+        c.rotation.w,
+        c.rotation.x,
+        c.rotation.y,
+        c.rotation.z,
+        u.x,
+        u.y,
+        u.z,
+        r.position.x,
+        r.position.y,
+        r.position.z,
+        r.rotation.w,
+        r.rotation.x,
+        r.rotation.y,
+        r.rotation.z,
+    ]
 }
 
 /// Run one operation on the values in the shared buffer. Returns the

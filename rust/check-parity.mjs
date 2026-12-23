@@ -738,6 +738,8 @@ for (const path of [
     "src/chrono_vehicle/ChTransmission.h",
     "src/chrono_vehicle/ChEngine.h",
     "src/chrono_vehicle/ChDriveline.h",
+    "src/chrono_vehicle/ChChassis.h",
+    "src/chrono_vehicle/ChVehicle.h",
     "src/chrono_vehicle/tracked_vehicle/ChTrackedVehicle.h",
     "src/chrono_vehicle/powertrain/ChEngineSimple.h",
     "src/chrono_models/vehicle/m113/powertrain/M113_EngineSimple.h",

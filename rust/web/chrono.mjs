@@ -9638,6 +9638,42 @@ export async function createVehicleCore(source) {
                 terrain: { point: r.slice(30, 33), height: r[33], normal: r.slice(34, 37), friction: r[37] },
             };
         },
+        // ChChassis::Initialize in the ISO (default) or `yUp` world: the chassis body
+        // state {com: {position, rotation, velocity}, referenceInCom: {position, rotation}}.
+        initializeChassis({ yUp = false, com, position, rotation, speed = 0 }) {
+            check(typeof yUp === "boolean");
+            return chassisState(run(5, [Number(yUp), ...frame(com), ...quaternionTuple(position, 3),
+                ...quaternionTuple(rotation, 4), speed]));
+        },
+        // ChChassisRear::Initialize behind `front` (a chassis state); connectors in REF frames.
+        initializeRearChassis(front, frontConnector, rearConnector, com) {
+            return chassisState(run(7, [...frame(front.com), ...frame(front.referenceInCom),
+                ...quaternionTuple(frontConnector, 3), ...quaternionTuple(rearConnector, 3), ...frame(com)]));
+        },
+        // ChChassis and ChVehicle queries for a chassis state with COM motion in world axes
+        // {velocity, angularVelocity, acceleration, angularAcceleration}, a REF point,
+        // a terrain normal and the drag [Cd, area m², air density kg/m³].
+        chassisQueries(state, motion, { yUp = false, point = [0, 0, 0], normal = [0, 0, 1], drag = [0, 0, 0] } = {}) {
+            check(typeof yUp === "boolean" && motion && typeof motion === "object");
+            const m = k => quaternionTuple(motion[k] ?? [0, 0, 0], 3);
+            const r = run(6, [Number(yUp), ...frame(state.com), ...frame(state.referenceInCom), ...m("velocity"),
+                ...m("angularVelocity"), ...m("acceleration"), ...m("angularAcceleration"),
+                ...quaternionTuple(normal, 3), ...quaternionTuple(point, 3), ...quaternionTuple(drag, 3)]);
+            return {
+                position: r.slice(0, 3), linearVelocity: r.slice(3, 6), rates: r.slice(6, 9),
+                rotation: r.slice(9, 13), speed: r[13], comSpeed: r[14], turnRate: r[15],
+                pointLocation: r.slice(16, 19), pointVelocity: r.slice(19, 22), pointAcceleration: r.slice(22, 25),
+                dragForce: r.slice(25, 28), roll: r[28], pitch: r[29], slipAngle: r[30],
+                terrainRoll: r[31], terrainPitch: r[32],
+            };
+        },
+    };
+}
+
+function chassisState(r) {
+    return {
+        com: { position: r.slice(0, 3), rotation: r.slice(3, 7), velocity: r.slice(7, 10) },
+        referenceInCom: { position: r.slice(10, 13), rotation: r.slice(13, 17) },
     };
 }
 
