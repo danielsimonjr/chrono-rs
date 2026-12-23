@@ -41,8 +41,10 @@ const tread = { position: [reach * Math.cos(half), 0, reach * Math.sin(half)],
 const find = o => world.bandSprocketContacts(sprocket, shoe, gear, tread, o).find(h => h.feature === "tip");
 assert.ok(Math.abs(find().distance + 1e-3) < 1e-13);
 assert.equal(find({ compiledQuirks: true }), undefined);
-// A side offset beyond the backlash of 20 mm brings the guide pin, unless lateral is off.
-const side = { ...tread, position: [tread.position[0], 0.03, tread.position[2]] };
+// A side offset beyond the backlash of 20 mm brings the guide pin, unless lateral is off. The pin, 47 mm above the tread
+// centre, must lie inside the outer circle, so the tread sits 10 mm deeper.
+const deep = reach - 0.01;
+const side = { ...tread, position: [deep * Math.cos(half), 0.03, deep * Math.sin(half)] };
 assert.ok(world.bandSprocketContacts(sprocket, shoe, gear, side).some(h => h.feature === "guidePin"));
 assert.ok(!world.bandSprocketContacts(sprocket, shoe, gear, side, { lateral: false })
     .some(h => h.feature === "guidePin"));
