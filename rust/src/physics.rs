@@ -2577,8 +2577,8 @@ impl System {
         // Keep solved displacements and impulses, then cap the stored rates.
         for (body, old) in self.next.iter_mut().zip(&self.bodies) {
             if body.fixed {
-                body.acceleration = Vec3::ZERO;
-                body.angular_acceleration = Vec3::ZERO;
+                // ChAssembly::IntStateScatterAcceleration skips inactive bodies (ChAssembly.cpp:946-948):
+                // a fixed or asleep body keeps the acceleration it stores.
                 continue;
             }
             // Chrono differences generalized speeds before the outgoing cap.

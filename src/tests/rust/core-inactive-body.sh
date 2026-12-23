@@ -9,7 +9,9 @@
 #   1 SMC with ChContactForcePhysicalSMC (Hooke): a sphere of radius 0.5 m, 1 kg, inertia 0.1 kg m^2, at rest on a
 #     fixed 8 x 8 x 1 m box (top face z = 0) whose stored velocity is (1, 0, 0) m/s, overlap 1/2048 m. Floor kn 3e4,
 #     kt 1.2e4, gn 30, gt 12, mu 0.5; sphere kn 1e4, kt 8e3, gn 10, gt 8, mu 0.4. 300 steps.
-#   2 NSC, same bodies with friction 0.4 and restitution 0 on both: the solver ignores the stored velocity. 300 steps.
+#   2 NSC, same bodies with friction 0.4 and the default restitution 0.4f on both, minimum bounce speed 0.15 m/s
+#     (ChSystemNSC::SetMinBounceSpeed; the container leaves it uninitialized): the solver ignores the stored velocity.
+#     300 steps.
 #   3 SMC: a free body of 1 kg at the origin with velocity (1, 0, 2) m/s and spin (0, 0, 1) rad/s under gravity,
 #     fixed before step 10 and released before step 20. 300 steps.
 #   4 SMC: the same body put to sleep (ChBody::SetSleeping) before step 10 and woken before step 20. 300 steps.
@@ -22,7 +24,8 @@
 #   7 Scene 1 with sleeping allowed and the floor at rest: the sphere settles and falls asleep on the fixed floor, a
 #     contact that does not keep it awake; the pair of two inactive bodies leaves the contact container. 800 steps.
 # Bodies of 1 kg and unit inertia unless stated. Columns: scene, step, body, asleep, position (3), rotation (w, x,
-# y, z), velocity (3), angular velocity in world axes (3). SI units, no header, 17 significant digits.
+# y, z), velocity (3), angular velocity in world axes (3), acceleration (3), angular acceleration in world axes (3).
+# An inactive body keeps the acceleration of its last active step. SI units, no header, 17 significant digits.
 set -euo pipefail
 build=$(realpath "${1:?Chrono_core build directory}")
 mkdir -p "${2:?output directory}"
@@ -91,11 +94,12 @@ void spring(ChSystem& sys, std::shared_ptr<ChBody> a, std::shared_ptr<ChBody> b,
 }
 
 void print(int scene, int step, int id, const ChBody& b) {
-    const V p = b.GetPos(), v = b.GetPosDt(), w = b.GetAngVelParent();
+    const V p = b.GetPos(), v = b.GetPosDt(), w = b.GetAngVelParent(), a = b.GetPosDt2(), aw = b.GetAngAccParent();
     const auto& q = b.GetRot();
     std::cout << scene << ',' << step << ',' << id << ',' << b.IsSleeping() << ',' << p.x() << ',' << p.y() << ','
               << p.z() << ',' << q.e0() << ',' << q.e1() << ',' << q.e2() << ',' << q.e3() << ',' << v.x() << ','
-              << v.y() << ',' << v.z() << ',' << w.x() << ',' << w.y() << ',' << w.z() << '\n';
+              << v.y() << ',' << v.z() << ',' << w.x() << ',' << w.y() << ',' << w.z() << ',' << a.x() << ','
+              << a.y() << ',' << a.z() << ',' << aw.x() << ',' << aw.y() << ',' << aw.z() << '\n';
 }
 
 void contact(int scene) {
@@ -118,10 +122,11 @@ void contact(int scene) {
         sphere_material = material(1e4f, 8e3f, 10, 8, 0.4f);
         sys = std::move(smc);
     } else {
-        sys = std::make_unique<ChSystemNSC>();
+        auto nsc = std::make_unique<ChSystemNSC>();
+        nsc->SetMinBounceSpeed(0.15);
+        sys = std::move(nsc);
         auto m = chrono_types::make_shared<ChContactMaterialNSC>();
         m->SetFriction(0.4f);
-        m->SetRestitution(0);
         floor_material = sphere_material = m;
     }
     sys->SetCollisionSystemType(ChCollisionSystem::Type::BULLET);

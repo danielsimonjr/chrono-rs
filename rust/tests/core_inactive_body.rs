@@ -1,12 +1,14 @@
 //! Fixed and sleeping bodies (ChBody::SetFixed, ChBody::SetSleeping, ChSystem::ManageSleepingBodies) in the step of
 //! `physics::System`. Reference: src/tests/rust/core-inactive-body.sh, which writes rust/tests/core-inactive-body.csv.
 //! An inactive body keeps its pose and stored velocities; springs and SMC contacts read them, the NSC solver does
-//! not. Columns: scene, step, body, asleep, position, rotation (w, x, y, z), velocity and angular velocity in
-//! world axes.
+//! not. Columns: scene, step, body, asleep, position, rotation (w, x, y, z), velocity, angular velocity,
+//! acceleration and angular acceleration in world axes. An inactive body keeps its stored acceleration.
 use chrono_rs::{
     joints::Solver,
     math::Vec3,
-    physics::{Body, Material, MeshContactMode, Nsc, PhysicalSmcLaw, Smc, SmcMaterial, Spring, System},
+    physics::{
+        Body, Material, MeshContactMode, Nsc, PhysicalSmcLaw, Smc, SmcMaterial, Spring, System,
+    },
 };
 
 const TOLERANCE: f64 = 1e-11;
@@ -56,9 +58,9 @@ fn scene(id: usize) -> (System, Vec<usize>, usize) {
         world.joint_solver = Solver::ChronoPsor;
         // The generator replaces the Bullet point by the exact sphere-plane point in double precision.
         world.mesh_contact_mode = MeshContactMode::Auto;
+        // The default restitution 0.4f with the minimum bounce speed of 0.15 m/s that the generator sets.
         assert!(world.set_nsc(Some(Nsc {
             friction: 0.4,
-            restitution: 0.,
             ..Nsc::default()
         })));
     } else {
@@ -145,10 +147,12 @@ fn scene(id: usize) -> (System, Vec<usize>, usize) {
     }
 }
 
-fn state(b: &Body) -> [f64; 13] {
+fn state(b: &Body) -> [f64; 19] {
     let (p, q, v, w) = (b.position, b.orientation, b.velocity, b.angular_velocity);
+    let (a, aw) = (b.acceleration, b.angular_acceleration);
     [
-        p.x, p.y, p.z, q.w, q.x, q.y, q.z, v.x, v.y, v.z, w.x, w.y, w.z,
+        p.x, p.y, p.z, q.w, q.x, q.y, q.z, v.x, v.y, v.z, w.x, w.y, w.z, a.x, a.y, a.z, aw.x, aw.y,
+        aw.z,
     ]
 }
 
@@ -184,7 +188,8 @@ fn replay(id: usize, rows: &[Vec<f64>]) -> f64 {
                 "{label:?}"
             );
             for (k, (&x, &y)) in state(b).iter().zip(&row[4..]).enumerate() {
-                let error = (x - y).abs();
+                // The accelerations are velocity differences over one step: compare them as velocity changes.
+                let error = (x - y).abs() * if k < 13 { 1. } else { DT };
                 worst = worst.max(error);
                 assert!(
                     error <= TOLERANCE,
@@ -258,8 +263,8 @@ fn a_sphere_asleep_on_a_fixed_floor_stays_and_reports_no_contact() {
             world.joint_solver = Solver::ChronoPsor;
             // The generator replaces the Bullet point by the exact sphere-plane point in double precision.
             world.mesh_contact_mode = MeshContactMode::Auto;
-        // The generator replaces the Bullet point by the exact sphere-plane point in double precision.
-        world.mesh_contact_mode = MeshContactMode::Auto;
+            // The generator replaces the Bullet point by the exact sphere-plane point in double precision.
+            world.mesh_contact_mode = MeshContactMode::Auto;
             assert!(world.set_nsc(Some(Nsc::default())));
         } else {
             assert!(world.set_smc(Some(Smc::default())));

@@ -18,7 +18,7 @@ async function scene(id) {
     if (id === 2) {
         world.setJointSolver("chrono-psor");
         world.setMeshContactMode("auto");
-        world.setNsc({ friction: 0.4, restitution: 0 });
+        world.setNsc({ friction: 0.4 });
     } else {
         world.setSmc({});
     }
@@ -84,8 +84,10 @@ for (let id = 0; id < 8; ++id) {
             const row = rows[next++];
             assert.deepEqual(row.slice(0, 4), [id, step, b, world.asleep(b) ? 1 : 0]);
             const { position, orientation, velocity, angularVelocity } = world.state(b);
-            [...position, ...orientation, ...velocity, ...angularVelocity].forEach((value, k) => {
-                worst = Math.max(worst, Math.abs(value - row[4 + k]));
+            const motion = [...velocity, ...angularVelocity, ...world.acceleration(b), ...world.angularAcceleration(b)];
+            // The accelerations are velocity differences over one step: compare them as velocity changes.
+            [...position, ...orientation, ...motion].forEach((value, k) => {
+                worst = Math.max(worst, Math.abs(value - row[4 + k]) * (k < 13 ? 1 : dt));
             });
         }
     }
