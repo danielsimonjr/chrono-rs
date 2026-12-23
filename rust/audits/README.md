@@ -494,7 +494,7 @@ item or a test that never names the item.
 | [ChConstants.h](ChConstants.h.tsv) | 14 | 0 | 0 | 0 | 0 |
 | [ChControllers.h](ChControllers.h.tsv) | 10 | 2 | 3 | 2 | 0 |
 | [ChConvexHull.h](ChConvexHull.h.tsv) | 9 | 2 | 2 | 2 | 0 |
-| [ChFilters.h](ChFilters.h.tsv) | 136 | 8 | 3 | 8 | 0 |
+| [ChFilters.h](ChFilters.h.tsv) | 136 | 3 | 3 | 3 | 0 |
 | [ChForceFunctors.h](ChForceFunctors.h.tsv) | 97 | 15 | 15 | 15 | 0 |
 | [ChOpenMP.h](ChOpenMP.h.tsv) | 5 | 0 | 0 | 0 | 0 |
 | [ChProfiler.h](ChProfiler.h.tsv) | 40 | 4 | 4 | 4 | 0 |
@@ -1441,7 +1441,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27699 | 10483 | 12162 | 11696 | 2381 |
+| **All reviewed declarations** | 27699 | 10478 | 12162 | 11691 | 2381 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
