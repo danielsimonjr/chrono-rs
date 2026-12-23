@@ -862,7 +862,7 @@ item or a test that never names the item.
 | [ChApiPardisoMKL.h](ChApiPardisoMKL.h.tsv) | 1 | 1 | 1 | 1 | 0 |
 | [ChSolverPardisoMKL.h](ChSolverPardisoMKL.h.tsv) | 13 | 10 | 10 | 10 | 0 |
 | [ChApiParsers.h](ChApiParsers.h.tsv) | 3 | 2 | 2 | 2 | 0 |
-| [ChParserOpenSim.h](ChParserOpenSim.h.tsv) | 24 | 11 | 11 | 11 | 0 |
+| [ChParserOpenSim.h](ChParserOpenSim.h.tsv) | 24 | 11 | 11 | 11 | 3 |
 | [ChParserFsiYAML.h](ChParserFsiYAML.h.tsv) | 17 | 6 | 6 | 6 | 3 |
 | [ChParserMbsYAML.h](ChParserMbsYAML.h.tsv) | 84 | 29 | 29 | 30 | 32 |
 | [ChParserSphYAML.h](ChParserSphYAML.h.tsv) | 17 | 5 | 5 | 6 | 3 |
@@ -1341,7 +1341,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 26375 | 10148 | 11902 | 11434 | 2260 |
+| **All reviewed declarations** | 26375 | 10148 | 11902 | 11434 | 2263 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

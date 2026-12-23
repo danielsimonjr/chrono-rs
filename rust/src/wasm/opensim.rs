@@ -36,8 +36,10 @@ fn xyz(v: Vec3) -> [f64; 3] {
     [v.x, v.y, v.z]
 }
 
-fn load() -> Option<usize> {
-    let model = INPUT.with_borrow(|input| Model::parse(std::str::from_utf8(input).ok()?))?;
+fn load(compiled_quirks: bool) -> Option<usize> {
+    let model = INPUT.with_borrow(|input| {
+        Model::parse_with(std::str::from_utf8(input).ok()?, compiled_quirks)
+    })?;
     let world = model.system()?;
     let n = model.bodies.len();
     let m = model.joints.len();
@@ -86,7 +88,15 @@ fn load() -> Option<usize> {
 /// names in order, one per line. Return the length of the numeric report.
 #[no_mangle]
 pub extern "C" fn parse_opensim() -> usize {
-    load().unwrap_or(0)
+    load(false).unwrap_or(0)
+}
+
+/// [parse_opensim] with the compiled C++ frames ([Model::parse_with]): a
+/// CustomJoint rotation about an axis that is not a unit vector keeps the
+/// non-unit quaternion of the C++.
+#[no_mangle]
+pub extern "C" fn parse_opensim_compiled() -> usize {
+    load(true).unwrap_or(0)
 }
 
 /// Number of point and torque actuators of the last parsed model; their
@@ -100,7 +110,9 @@ pub extern "C" fn opensim_actuator_count() -> usize {
 /// `joint` line per joint with its JointInfo type and stand-in flag (0 or 1),
 /// then a `controller` line per ControllerSet record with its type, name,
 /// actuator names (space-separated) and Constant values (space-separated,
-/// `-` for another function). Returns the byte count, 0 without a model.
+/// `-` for another function), then a `skipped` line per record that the C++
+/// does not read, with its type and name. Returns the byte count, 0 without
+/// a model.
 #[no_mangle]
 pub extern "C" fn opensim_records() -> usize {
     let text = MODEL.with_borrow(|model| {
@@ -126,6 +138,9 @@ pub extern "C" fn opensim_records() -> usize {
                 c.actuators.join(" "),
                 constants.join(" ")
             ));
+        }
+        for (type_name, name) in &model.skipped {
+            text.push_str(&format!("skipped\t{type_name}\t{name}\n"));
         }
         Some(text)
     });

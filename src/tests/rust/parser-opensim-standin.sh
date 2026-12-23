@@ -4,9 +4,16 @@
 # parser replaces with spherical stand-ins (Report::JointInfo::standin), and on
 # the actuator demo decks with their PrescribedController records, which the
 # parser does not read. BUILD is a shared Chrono_core build.
+# The cases 5 to 8 are the decks of data/opensim with records that the parser
+# skips (constraints, muscles, coordinate limit forces, other model sets),
+# products of inertia, repeated joint names and an unknown joint type.
 # Headerless parser-opensim-standin.csv, first column the case (0 triple_revolute,
-# 1 test, 2 point-actuator, 3 torque-actuator, 4 parser-opensim-standin):
+# 1 test, 2 point-actuator, 3 torque-actuator, 4 parser-opensim-standin,
+# 5 Rajagopal2015, 6 ScapulothorachicJoint_Shoulder, 7 dancing_dude,
+# 8 newton_cradle):
 #   body: index, name, x, y, z, e0, e1, e2, e3 of GetFrameRefToAbs
+#   mass: index, fixed (0/1), GetMass, GetInertiaXX x y z, GetInertiaXY x y z,
+#         position of GetFrameCOMToRef
 #   joint: index, name, JointInfo type, standin (0/1), link kind (0 revolute,
 #          1 spherical, 2 universal, 3 lock), x, y, z, e0, e1, e2, e3 of
 #          GetFrame2Abs (the joint frame on the parent body)
@@ -27,6 +34,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/physics/ChSystemSMC.h"
 #include "chrono/physics/ChLinkLock.h"
 #include "chrono/physics/ChLinkUniversal.h"
+#include "chrono/physics/ChBodyAuxRef.h"
 #include <cstdio>
 #include <iostream>
 #include <sstream>
@@ -55,6 +63,16 @@ int main(int argc, char** argv) {
         std::printf("\n");
     }
     k = 0;
+    for (auto& b : system.GetBodies()) {
+        auto body = std::dynamic_pointer_cast<ChBodyAuxRef>(b);
+        auto xx = body->GetInertiaXX();
+        auto xy = body->GetInertiaXY();
+        auto com = body->GetFrameCOMToRef().GetPos();
+        std::printf("%s,mass,%d,%d,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g\n", argv[1], k++,
+                    body->IsFixed() ? 1 : 0, body->GetMass(), xx.x(), xx.y(), xx.z(), xy.x(), xy.y(), xy.z(), com.x(),
+                    com.y(), com.z());
+    }
+    k = 0;
     for (auto& link : system.GetLinks()) {
         const auto& info = report.joints.at(link->GetName());
         int kind = std::dynamic_pointer_cast<ChLinkLockRevolute>(link)    ? 0
@@ -79,7 +97,9 @@ CPP
 : > "$out/parser-opensim-standin.csv"
 case=0
 for deck in "$root/data/opensim/triple_revolute.osim" "$root/data/opensim/test.osim" "$root/data/opensim/point-actuator.osim" \
-    "$root/data/opensim/torque-actuator.osim" "$here/../../../rust/tests/parser-opensim-standin.osim"; do
+    "$root/data/opensim/torque-actuator.osim" "$here/../../../rust/tests/parser-opensim-standin.osim" \
+    "$root/data/opensim/Rajagopal2015.osim" "$root/data/opensim/ScapulothorachicJoint_Shoulder.osim" \
+    "$root/data/opensim/dancing_dude.osim" "$root/data/opensim/newton_cradle.osim"; do
     "$tmp/reference" "$case" "$deck" >> "$out/parser-opensim-standin.csv"
     case=$((case + 1))
 done

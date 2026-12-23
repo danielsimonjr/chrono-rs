@@ -221,7 +221,7 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
         }
         if (name === "parser-opensim-standin") {
             // A deck, a row kind and an index, then names, joint types and numbers.
-            assert.ok(/^[0-4]$/.test(fields[0]) && /^(body|joint|force)$/.test(fields[1]) && /^\d+$/.test(fields[2]),
+            assert.ok(/^[0-8]$/.test(fields[0]) && /^(body|joint|force|mass)$/.test(fields[1]) && /^\d+$/.test(fields[2]),
                 "Invalid OpenSim stand-in row");
             continue;
         }

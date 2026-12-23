@@ -20704,9 +20704,12 @@ export async function parseAdams(source, text) {
 // OpenSim 30000 rigid tree. Reference and joint frames are initial world
 // poses. massCenter is expressed in the body's reference frame. actuators
 // names the point and torque actuators that applyActuators loads.
-export async function parseOpenSim(source, text) {
-    const { name, gravity, world, n, m, ids, read, vector, frame, wasm } =
-        await importWorld(source, text, "parse_opensim", 8 * 1024 * 1024, 14, 10);
+// { compiledQuirks: true } keeps the non-unit quaternions that the compiled
+// C++ builds for a CustomJoint rotation about an axis that is not a unit vector.
+export async function parseOpenSim(source, text, { compiledQuirks = false } = {}) {
+    check(typeof compiledQuirks === "boolean");
+    const { name, gravity, world, n, m, ids, read, vector, frame, wasm } = await importWorld(source, text,
+        compiledQuirks ? "parse_opensim_compiled" : "parse_opensim", 8 * 1024 * 1024, 14, 10);
     const bodies = Array.from({ length: n }, (_, i) => {
         const mass = read();
         return { name: ids[i], fixed: mass === 0, mass, massCenter: vector(), inertia: vector(), reference: frame() };
@@ -20737,7 +20740,11 @@ export async function parseOpenSim(source, text) {
     const controllers = records.filter(r => r[0] === "controller").map(([, type, name, list, values]) => ({
         type, name, actuators: words(list), constants: words(values).map(v => v === "-" ? null : Number(v)),
     }));
-    return { name, gravity, bodies, joints, ignoredCoordinateActuators: ids.slice(n + m, ids.length - count), actuators, controllers, applyActuators, world };
+    // The records that the C++ does not read: constraints, contact geometry
+    // and forces other than the point and torque actuators.
+    const skipped = records.filter(r => r[0] === "skipped").map(([, type, name]) => ({ type, name }));
+    return { name, gravity, bodies, joints, ignoredCoordinateActuators: ids.slice(n + m, ids.length - count), actuators, controllers,
+        skipped, applyActuators, world };
 }
 
 // Marker playback of absolute body poses, one array per fixed time step.
