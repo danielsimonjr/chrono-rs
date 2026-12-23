@@ -11,10 +11,10 @@
 //!   (Bullet) reports one witness point of the cylinder, 4e-5 m off the exact
 //!   lowest line, where the Rust cylinder dispatcher reports the exact depth;
 //! - free fall before the first contact: 1e-12;
-//! - rest height of the dropped wheel with the default solver: 1e-4 for the
+//! - rest height of the dropped wheel, against the C++ mean after step 1000: 1e-4 for the
 //!   cylinder variants and 1e-5 for the mesh variants. The C++ cylinder jitters
-//!   by 1.3e-4 m and the C++ mesh by 7.3e-6 m about the mean; the Rust wheel
-//!   stays within 4.2e-5 m (cylinder) and 5.9e-7 m (mesh) of the C++ mean.
+//!   by 1.7e-4 m and the C++ mesh by 7.5e-6 m about the mean; the Rust wheel
+//!   stays within 4.6e-5 m (cylinder) and 2.8e-6 m (mesh, default System) of the C++ mean.
 //!
 //! Not replayed here: the number and place of the contact points (C++ gives
 //! one point under the cylinder and 16 points for the 12-sided prism, the
@@ -46,19 +46,21 @@ fn scene(variant: usize, z: f64, gravity: f64) -> System {
     } else {
         RigidTire::from_json(MESH, |_| Some(PRISM.to_owned())).unwrap()
     };
+    // The mesh variants run on the default System, a ChSystemNSC with Nsc::default (the default
+    // ChContactMaterialNSC floor, the whole gap per step, the 0.6 m/s clamp and the bounce speed 0.15 m/s
+    // that the generator sets with SetMinBounceSpeed), the scalar contact mode and ChronoPsor.
     let mut world = System::new(Vec3::new(0., 0., -gravity));
-    world.joint_solver = chrono_rs::joints::Solver::Psor;
-    // This test checks the analytic contact path, not the Bullet default.
-    world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
-    // Nsc::default is the default ChContactMaterialNSC floor, the whole gap per step, the 0.6 m/s clamp and
-    // the documented bounce speed 0.15 m/s. The generator does not call SetMinBounceSpeed, so the compiled
-    // ChContactContainerNSC reads an uninitialized min_bounce_speed (0). The rest height does not depend on
-    // it, but with 0 each approach to a resting contact is a bounce, a bounce replaces the penetration
-    // correction, and a wheel that rocks on one contact at a time sinks into the floor by 0.3 mm/s.
-    assert!(world.set_nsc(Some(Nsc::default())));
-    // The generator keeps the default envelope 0.03 m. The offset cylinder (variant 1) runs without it: the
-    // compiled pair is a compound child, which keeps one contact per step, and the analytic mode settles it
-    // up to 1.5e-3 m above the C++ rest height with the envelope.
+    assert_eq!(world.nsc(), Some(Nsc::default()));
+    // The cylinder variants take the analytic contact path and the converged PSOR: the compiled Bullet
+    // cylinder keeps one witness point per step and jitters by 1.7e-4 m about its rest height, and the
+    // scalar mode jitters by 3.9e-4 m. The generator keeps the default envelope 0.03 m; the offset cylinder
+    // (variant 1) runs without it, as the compiled pair is a compound child that keeps one contact per step
+    // (the compound rule of the Bullet pair is not ported yet), and the analytic mode settles it up to
+    // 1.5e-3 m above the C++ rest height with the envelope.
+    if variant < 2 {
+        world.joint_solver = chrono_rs::joints::Solver::Psor;
+        world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
+    }
     let envelope = if variant == 1 { Some(0.) } else { None };
     let mut floor = Body::cuboid(1., -0.5 * Vec3::Z, Vec3::new(20., 20., 1.)).unwrap();
     floor.fixed = true;
