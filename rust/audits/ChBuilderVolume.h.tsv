@@ -4,20 +4,20 @@ Ch3DArrayOfItems()	41	missing: Rust uses plain Vec storage	missing	missing: no p
 Ch3DArrayOfItems(size_t n_, size_t m_, size_t k_)	43	missing: Rust uses plain Vec storage	missing	missing: no port
 Resize(size_t n_, size_t m_, size_t k_)	46	missing: Rust uses plain Vec storage	missing	missing: no port
 at(size_t i, size_t j, size_t l)	54	missing: Rust uses plain Vec storage	missing	missing: no port
-list()	59	missing: Rust uses plain Vec storage	missing	missing: no port
+list()	59	rust/src/field/builder.rs VolumeBox::nodes	createFieldHeat volumeBox nodes	rust/tests/field_builder.rs + rust/tests/field_builder.mjs — The flat lists keep the order of list().
 class Ch2DArrayOfItems	75	missing: Rust uses plain Vec storage	missing	missing: no port
 Ch2DArrayOfItems()	78	missing: Rust uses plain Vec storage	missing	missing: no port
 Ch2DArrayOfItems(size_t n_, size_t m_)	80	missing: Rust uses plain Vec storage	missing	missing: no port
 Resize(size_t n_, size_t m_)	83	missing: Rust uses plain Vec storage	missing	missing: no port
 at(size_t i, size_t j)	90	missing: Rust uses plain Vec storage	missing	missing: no port
 list()	95	missing: Rust uses plain Vec storage	missing	missing: no port
-class Ch3DArrayOfNodes	105	missing: Rust uses plain Vec storage	missing	missing: no port
-class Ch3DArrayOfHexa8	107	missing: Rust uses plain Vec storage	missing	missing: no port
-class ChApi ChBuilderVolumeBox	119	missing: structured box builders are not ported	missing	missing: no port
-ChBuilderVolumeBox()	122	missing: structured box builders are not ported	missing	missing: no port
-BuildVolume(const ChFrame<>& frame	126	missing: structured box builders are not ported	missing	missing: no port
-AddToModel(std::shared_ptr<ChFEModel> model)	138	missing: structured box builders are not ported	missing	missing: no port
-class ChApi ChBuilderVolumeBoxTetra	163	missing: structured box builders are not ported	missing	missing: no port
-ChBuilderVolumeBoxTetra()	167	missing: structured box builders are not ported	missing	missing: no port
-BuildVolume(const ChFrame<>& frame	171	missing: structured box builders are not ported	missing	missing: no port
-AddToModel(std::shared_ptr<ChFEModel> model)	183	missing: structured box builders are not ported	missing	missing: no port
+class Ch3DArrayOfNodes	105	rust/src/field/builder.rs VolumeBox::nodes	createFieldHeat volumeBox nodes	rust/tests/field_builder.rs + rust/tests/field_builder.mjs — A flat list in the order of list(): x index slowest, z fastest.
+class Ch3DArrayOfHexa8	107	rust/src/field/builder.rs VolumeBox::elements	createFieldHeat volumeBox elements	rust/tests/field_builder.rs + rust/tests/field_builder.mjs — A flat list in the order of list().
+class ChApi ChBuilderVolumeBox	119	rust/src/field/builder.rs VolumeBox	createFieldHeat volumeBox	rust/tests/field_builder.rs + rust/tests/field_builder.mjs — Cells::Hexahedra on a rotated box: nodes, connectivity and the six side lists.
+ChBuilderVolumeBox()	122	rust/src/field/builder.rs VolumeBox::new	createFieldHeat volumeBox	rust/tests/field_builder.rs + rust/tests/field_builder.mjs — The builder is a value; construction and BuildVolume are one call.
+BuildVolume(const ChFrame<>& frame	126	rust/src/field/builder.rs VolumeBox::new	createFieldHeat volumeBox	rust/tests/field_builder.rs + rust/tests/field_builder.mjs — Positions within 1e-15 m, connectivity and side lists exact; zero layers or sizes, which give NaN positions in the class, are refused.
+AddToModel(std::shared_ptr<ChFEModel> model)	138	rust/src/field/builder.rs VolumeBox::add_to	createFieldHeat model	rust/tests/field_builder.rs + rust/tests/field_builder.mjs — Nodes then elements in the order of the lists; the loaded model replays within 1e-11.
+class ChApi ChBuilderVolumeBoxTetra	163	rust/src/field/builder.rs VolumeBox	createFieldHeat volumeBox	rust/tests/field_builder.rs + rust/tests/field_builder.mjs — Cells::Tetrahedra: the Kuhn decomposition and its boundary faces.
+ChBuilderVolumeBoxTetra()	167	rust/src/field/builder.rs VolumeBox::new	createFieldHeat volumeBox	rust/tests/field_builder.rs + rust/tests/field_builder.mjs — The builder is a value; construction and BuildVolume are one call.
+BuildVolume(const ChFrame<>& frame	171	rust/src/field/builder.rs VolumeBox::new	createFieldHeat volumeBox	rust/tests/field_builder.rs + rust/tests/field_builder.mjs — Six tetrahedra per cell; positions within 1e-15 m, connectivity and side lists exact.
+AddToModel(std::shared_ptr<ChFEModel> model)	183	rust/src/field/builder.rs VolumeBox::add_to	createFieldHeat model	rust/tests/field_builder.rs + rust/tests/field_builder.mjs — Nodes then the six tetrahedra of each cell; the loaded model replays within 1e-11.

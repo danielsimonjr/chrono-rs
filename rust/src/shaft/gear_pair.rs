@@ -44,6 +44,13 @@ pub struct ElasticGear {
     pub ratio: f64,
     /// `SetRestPhase`, in rad, subtracted from the angle of shaft A only.
     pub rest: f64,
+    /// Step and report as the compiled class in a ChSystem with ChTimestepperEulerImplicitLinearized. The timestepper
+    /// solves `(M + dt R + dt² K) v = M v0 + dt Q(x0, v0)` without `-dt R v0` (ChTimestepperImplicit.cpp:565-576), so
+    /// the damper acts at the start speeds and again at the end speeds; `ChLoadBase::Update` leaves `Q` and
+    /// `GetContactForce` at the speed of B plus 1e-8 rad/s, the last evaluation of the numerical Jacobian
+    /// (ChLoad.cpp:45-51, :449-457); and `ComputeQ` reads the stored speed of a fixed shaft. False, the default, takes one
+    /// Newton iteration of the implicit Euler method (`-dt R v0` included), at the state, with a fixed shaft at rest.
+    pub compiled_quirks: bool,
 }
 
 impl ElasticGear {
@@ -91,6 +98,7 @@ impl Link {
             damping: gear.damping * scale,
             phase_a: gear.rest,
             phase_b: 0.,
+            compiled_quirks: gear.compiled_quirks,
         };
         (gear.radius_a.is_finite()
             && gear.radius_a > 0.
@@ -103,7 +111,8 @@ impl Link {
 }
 
 impl Link {
-    /// Instantaneous compliant gear loads at the current shaft angles and speeds.
+    /// Instantaneous compliant gear loads at the current shaft angles and speeds. With compiled quirks, the loads of the
+    /// last `ComputeQ` of the compiled class: the stored speed of a fixed shaft, and the speed of B plus 1e-8 rad/s.
     pub fn compliant_gear_state(self, shafts: &[Shaft]) -> Option<GearState> {
         let Self::CompliantGear {
             a,
@@ -113,6 +122,7 @@ impl Link {
             damping,
             phase_a,
             phase_b,
+            compiled_quirks,
         } = self
         else {
             return None;
@@ -121,9 +131,21 @@ impl Link {
             return None;
         }
         let (first, second) = (shafts.get(a)?, shafts.get(b)?);
-        let speed = |s: &Shaft| if s.fixed { 0. } else { s.speed };
+        // With compiled quirks: the last ComputeQ of ChLoadBase::Update, at the stored speeds and B's plus 1e-8.
+        let speed = |s: &Shaft| {
+            if s.fixed && !compiled_quirks {
+                0.
+            } else {
+                s.speed
+            }
+        };
+        let offset = if compiled_quirks {
+            crate::loads::JACOBIAN_DELTA
+        } else {
+            0.
+        };
         let slip = (second.angle - phase_b) - ratio * (first.angle - phase_a);
-        let rate = speed(second) - ratio * speed(first);
+        let rate = speed(second) + offset - ratio * speed(first);
         let spring = stiffness * slip;
         let damper = damping * rate;
         let tooth_torque = spring + damper;

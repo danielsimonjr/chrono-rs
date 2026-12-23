@@ -94,6 +94,7 @@ fn failed_projection_does_not_commit_yield_or_consume_pending_force() {
                 intercept: 2.,
                 slope: 100.,
             },
+            compiled_frame: None,
         })
         .unwrap();
     let before = world.checkpoint().unwrap();

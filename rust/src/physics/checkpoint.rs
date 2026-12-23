@@ -6748,6 +6748,7 @@ mod tests {
                 point_local: true,
                 reaction: None,
                 modulation: crate::loads::Modulation::Constant(1.0),
+                compiled_frame: None,
             })
             .unwrap();
     }
@@ -8016,6 +8017,7 @@ mod tests {
                     point_local: i == 1,
                     reaction: (i == 2).then_some(0),
                     modulation,
+                    compiled_frame: None,
                 })
                 .unwrap();
         }

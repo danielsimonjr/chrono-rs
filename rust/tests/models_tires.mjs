@@ -29,8 +29,13 @@ const variants = ["ARTcar_TMeasyTire", "BMW_E90_TMeasyTireFront", "BMW_E90_TMeas
     "Generic_RigidTire", "Generic_RigidMeshTire", "HMMWV_RigidTire", "Cherokee_RigidTire", "Sedan_RigidTire",
     // Duro, Kraz, MTV and Unimog U401: handling tires (variants 38 to 45), then rigid tires.
     "Duro_TMeasyTire", "Duro_TMsimpleTire", "Kraz_tractor_Tire", "Kraz_trailer_Tire", "FMTV_TMeasyTire",
-    "U401_FialaTire", "U401_TMeasyTire", "U401_TMsimpleTire", "Duro_RigidTire", "FMTV_RigidTire", "U401_RigidTire"];
-const swept = [...Array(27).keys(), ...Array.from({ length: 8 }, (_, i) => 38 + i)], pac02 = [6, 17, 22, 26];
+    "U401_FialaTire", "U401_TMeasyTire", "U401_TMsimpleTire", "Duro_RigidTire", "FMTV_RigidTire", "U401_RigidTire",
+    // Block of the MAN, mrole and UAZBUS tires: handling tires (variants 49 to 56), then rigid tires.
+    "MAN_TMeasyTire", "MAN_TMsimpleTire", "mrole_TMeasyTire", "mrole_TMeasyTireSoil", "mrole_TMeasyTireSand",
+    "UAZBUS_TMeasyTireFront", "UAZBUS_TMeasyTireRear", "UAZBUS_Pac02Tire", "MAN_RigidTire", "mrole_RigidTire",
+    "UAZBUS_RigidTire"];
+const swept = [...Array(27).keys(), ...Array.from({ length: 8 }, (_, i) => 38 + i), ...Array.from({ length: 8 }, (_, i) => 49 + i)],
+    pac02 = [6, 17, 22, 26, 56];
 assert.deepEqual(models.classes().map(c => c.name).filter(name => name.includes("Tire")), variants);
 assert.deepEqual(models.classes()[0], { vehicle: "artcar", name: "ARTcar_TMeasyTire" });
 const unknown = { name: "RangeError", message: /^unknown vehicle model entry/ };

@@ -2,7 +2,7 @@
 //! then recomputes numeric pivots and fill for every set of input values.
 //! Supports explicit symmetric reorderings and lower-triangle storage.
 //! No vendor-specific factor format or rank-deficient solution.
-use super::{factor, CsrMatrix, LinearError, SparseLu};
+use super::{left, CsrMatrix, LinearError, SparseLu};
 use crate::sparsity::{FixedMatrix, SparsityPattern};
 
 #[derive(Debug)]
@@ -147,7 +147,7 @@ impl DirectSolver {
         let mut log = 0.;
         let mut visited = vec![false; self.size()];
         for i in 0..self.size() {
-            let value = lu.factors.entry(i, i);
+            let value = lu.pivot(i);
             if value < 0. {
                 sign = -sign;
             }
@@ -209,10 +209,16 @@ impl DirectSolver {
             a.offsets.push(a.values.len());
         }
         let mut null_pivots = Vec::new();
-        self.factors = factor::eliminate(
-            &a,
+        let pivoting = left::Pivoting {
+            tolerance: pivot_tolerance,
+            diagonal: None,
+        };
+        let columns = left::Compressed::columns_of(&a, None)?;
+        self.factors = left::factor_left(
+            &columns,
             self.max_entries,
-            pivot_tolerance,
+            0,
+            pivoting,
             Some(&mut null_pivots),
         )?;
         for column in &mut null_pivots {

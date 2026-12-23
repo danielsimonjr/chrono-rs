@@ -1,0 +1,10 @@
+name	line	rust	js	evidence
+MAN_5t_RotaryArm(const std::string& name)	36	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — The description holds the values of the constructed class.
+~MAN_5t_RotaryArm()	37	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Automatic cleanup.
+getPitmanArmMass()	39	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read from the compiled class by models-steering.sh and compared after the port reader.
+getPitmanArmRadius()	41	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read from the compiled class by models-steering.sh and compared after the port reader.
+getPitmanArmInertiaMoments()	43	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read from the compiled class by models-steering.sh and compared after the port reader.
+getPitmanArmInertiaProducts()	44	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read from the compiled class by models-steering.sh and compared after the port reader.
+getMaxAngle()	46	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read from the compiled class by models-steering.sh and compared after the port reader.
+getLocation(PointId which)	48	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read from the compiled class by models-steering.sh and compared after the port reader.
+getDirection(DirectionId which)	49	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read from the compiled class by models-steering.sh and compared after the port reader.

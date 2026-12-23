@@ -1,0 +1,8 @@
+precice_adapter_config:
+  participant_name: Plane
+  interfaces:
+    - mesh_name: PlaneRefs
+      mesh_type: RIGID_BODY_REFS
+      read_data:
+        - name: Velocity2D
+          type: LINEAR_VELOCITIES

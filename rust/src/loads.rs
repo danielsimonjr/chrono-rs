@@ -1,5 +1,5 @@
 //! Persistent rigid-body loads and compliant mounts based on ChLoadsBody.
-use crate::math::{Frame, Vec3};
+use crate::math::{Frame, Quat, Vec3};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Modulation {
@@ -33,6 +33,13 @@ pub struct BodyLoad {
     /// Optional opposite torque on a second body. Only for torques.
     pub reaction: Option<usize>,
     pub modulation: Modulation,
+    /// ChLoadBodyBodyTorque as compiled (the `compiled_quirks` of [BodyLoad::body_body_torque]): the rotation `R_B0` of the
+    /// loaded body (C++ body B) when the load was made. ChLoadBodyBody keeps the frame of B at construction
+    /// (ChLoadsBody.cpp:304, :333) and ChLoadBodyBodyTorque takes a world torque into the current axes of B (:385), so the
+    /// torque turns with `R_B(t) R_B0^T`: a local torque `v` acts as `R_B R_B0^T v` and a world torque as
+    /// `R_B R_B0^T R_B^T v`. None, the default, applies a local torque in the axes of B and a world torque as given. Only
+    /// for a torque pair.
+    pub compiled_frame: Option<Quat>,
 }
 
 pub type Matrix6 = [[f64; 6]; 6];
@@ -53,6 +60,14 @@ pub struct Bushing {
     /// through `dt R`, so it takes twice the momentum at any step size. False (the default) gives that motion of Chrono. True
     /// adds `dt R v0` to the momentum, which is the first Newton iteration of the implicit Euler method.
     pub consistent_damping: bool,
+    /// Evaluate the load as the compiled class leaves it. `ChLoadBase::Update` (ChLoad.cpp:45-51) calls `ComputeQ` at the
+    /// state and then `ComputeJacobian`, whose last forward difference (ChLoad.cpp:449-457) calls `ComputeQ` at the angular
+    /// velocity of B about its own z axis plus 1e-8 rad/s and is not undone: the step applies that `Q`, and
+    /// the stored force and torque are those of that evaluation. True applies and reports the wrench there; a plastic
+    /// history moves from one evaluation there, which agrees with C++ inside the yield limit only (C++ also moves it in the
+    /// other 24 `ComputeQ` calls of the update). [Bushing::jacobians] still differentiates at the state. False (the default)
+    /// evaluates at the state. The change is the damping column of that coordinate times 1e-8.
+    pub compiled_quirks: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -64,6 +79,10 @@ pub struct Response {
 
 mod body;
 mod bushing;
+pub use bushing::BushingJacobians;
+/// The step of the forward differences of `ChLoadCustomMultiple::ComputeJacobian` (ChLoad.cpp:419), in the units of each
+/// state coordinate. `ChLoadBase::Update` ends at the last of them (the last speed coordinate plus this step).
+pub(crate) const JACOBIAN_DELTA: f64 = 1e-8;
 pub(crate) use bushing::ImplicitTerms;
 mod checkpoint;
 mod link;

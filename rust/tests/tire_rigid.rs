@@ -11,10 +11,10 @@
 //!   (Bullet) reports one witness point of the cylinder, 4e-5 m off the exact
 //!   lowest line, where the Rust cylinder dispatcher reports the exact depth;
 //! - free fall before the first contact: 1e-12;
-//! - rest height of the dropped wheel, all four variants with the default
-//!   solver: 1e-4. The C++ wheel jitters by 1.1e-4 m
-//!   about its rest height; the Rust wheel stays within 4.4e-5 m (cylinder) and
-//!   1e-6 m (mesh) of the C++ mean.
+//! - rest height of the dropped wheel with the default solver: 1e-4 for the
+//!   cylinder variants and 1e-5 for the mesh variants. The C++ cylinder jitters
+//!   by 1.3e-4 m and the C++ mesh by 7.3e-6 m about the mean; the Rust wheel
+//!   stays within 4.2e-5 m (cylinder) and 5.9e-7 m (mesh) of the C++ mean.
 //!
 //! Not replayed here: the number and place of the contact points (C++ gives
 //! one point under the cylinder and 16 points for the 12-sided prism, the
@@ -22,8 +22,6 @@
 //! the contacts within the collision margin. Both follow from the contact
 //! mode: with the scalar mode, a coupled solver, the envelope 0.03 m and the
 //! margin 0.01 m the Rust contacts equal the C++ contacts (cylinder_floor.rs).
-//! The dropped mesh wheel settles at 0.474899 m with the default solver and at
-//! 0.474900 m with the Chrono PSOR solver, where the C++ wheel rests at 0.474900 m.
 use chrono_rs::{
     math::Vec3,
     physics::{Body, Nsc, System},
@@ -52,24 +50,22 @@ fn scene(variant: usize, z: f64, gravity: f64) -> System {
     world.joint_solver = chrono_rs::joints::Solver::Psor;
     // This test checks the analytic contact path, not the Bullet default.
     world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
-    // The values of the generator: a default ChContactMaterialNSC floor (Nsc::default), the whole
-    // gap per step and the 0.6 m/s clamp. The generator does not call SetMinBounceSpeed, so
-    // ChContactContainerNSC reads its uninitialized min_bounce_speed, which is 0 in the compiled
-    // library. With the documented 0.15 m/s instead, the cylinder rocks up to 5.4e-4 m above the
-    // C++ mean rest height.
-    assert!(world.set_nsc(Some(Nsc {
-        bounce_threshold: 0.,
-        ..Nsc::default()
-    })));
-    // The generator keeps the default envelope 0.03 m. This replay compares the analytic
-    // contact mode, which settles the offset cylinder (variant 1) 1.7e-3 m above the C++
-    // rest height with that envelope after it tips over, and within 1e-4 m without it.
+    // Nsc::default is the default ChContactMaterialNSC floor, the whole gap per step, the 0.6 m/s clamp and
+    // the documented bounce speed 0.15 m/s. The generator does not call SetMinBounceSpeed, so the compiled
+    // ChContactContainerNSC reads an uninitialized min_bounce_speed (0). The rest height does not depend on
+    // it, but with 0 each approach to a resting contact is a bounce, a bounce replaces the penetration
+    // correction, and a wheel that rocks on one contact at a time sinks into the floor by 0.3 mm/s.
+    assert!(world.set_nsc(Some(Nsc::default())));
+    // The generator keeps the default envelope 0.03 m. The offset cylinder (variant 1) runs without it: the
+    // compiled pair is a compound child, which keeps one contact per step, and the analytic mode settles it
+    // up to 1.5e-3 m above the C++ rest height with the envelope.
+    let envelope = if variant == 1 { Some(0.) } else { None };
     let mut floor = Body::cuboid(1., -0.5 * Vec3::Z, Vec3::new(20., 20., 1.)).unwrap();
     floor.fixed = true;
-    floor.collision_envelope = 0.;
+    floor.collision_envelope = envelope.unwrap_or(floor.collision_envelope);
     world.add_body(floor);
     let mut spindle = Body::new(10., Vec3::new(0., 0., z)).unwrap();
-    spindle.collision_envelope = 0.;
+    spindle.collision_envelope = envelope.unwrap_or(spindle.collision_envelope);
     let spindle = world.add_body(spindle);
     let rim = WheelSpec::from_json(WHEEL).unwrap();
     world
@@ -181,10 +177,11 @@ fn dropped_wheel_settles_at_the_cpp_rest_height() {
             }
         }
         let expected = rest.iter().map(|r| r.1).sum::<f64>() / rest.len() as f64;
+        let tolerance = if variant < 2 { 1e-4 } else { 1e-5 };
         for (z, _) in &rest {
             worst_rest = worst_rest.max((z - expected).abs());
             assert!(
-                (z - expected).abs() < 1e-4,
+                (z - expected).abs() < tolerance,
                 "variant {variant}: rest {z} against {expected}"
             );
         }

@@ -1,6 +1,7 @@
-//! ChLinkMotorRotationSpeed with its default `AvoidAngleDrift(true)` and the REVOLUTE spindle. The motor is a
-//! ChLinkMateGeneric whose three position rows hold frame 1 of the rotor on frame 2 of the stator, and whose three
-//! rotation rows are rewritten by `ChLinkMotorRotationSpeed::Update` (`ChLinkMotorRotationSpeed.cpp:49-123`): frame 1
+//! ChLinkMotorRotationSpeed with its default `AvoidAngleDrift(true)` and any spindle constraint (REVOLUTE by default,
+//! FREE, CYLINDRICAL, OLDHAM: `ChLinkMotorRotation.cpp:41-73`). The motor is a ChLinkMateGeneric whose position rows
+//! (those of the spindle) hold frame 1 of the rotor on frame 2 of the stator, and whose rotation rows (rx and ry of the
+//! spindle, rz always) are rewritten by `ChLinkMotorRotationSpeed::Update` (`ChLinkMotorRotationSpeed.cpp:49-123`): frame 1
 //! is turned back about its Z axis by the motor angle `aux_dt + rot_offset`, and the rows are the vector part of the
 //! quaternion of that shadow frame in frame 2, through `P = 0.5 (e0 I + [v]x)`. The angle is the velocity state of a
 //! hidden variable of unit mass that the force `speed` drives (`ChLinkMotorRotationSpeed.cpp:241-248`), so it gains
@@ -9,6 +10,7 @@
 //! is in rad/s and the angle in radians, of frame 1 relative to frame 2 about its Z axis.
 use super::{components, motion_imposed, Joint, MotionImposedLink};
 use crate::{
+    coupled::Spindle,
     math::{Frame, Quat, Vec3},
     physics::Body,
     solver::Constraint,
@@ -22,14 +24,28 @@ pub struct RotationSpeedLink {
     pub(super) speed: f64,
     /// `aux_dt + rot_offset` in radians: the angle that the speed integrates, plus the offset.
     pub(super) target: f64,
+    /// `SetSpindleConstraint`: the rows of the mate besides the motor row rz.
+    pub(super) spindle: Spindle,
 }
 
 impl RotationSpeedLink {
     pub(super) fn valid(&self) -> bool {
         self.mate.valid()
-            && self.mate.mask == [true, true, true, false, false, false]
+            && self.mate.mask == self.position_mask()
             && self.speed.is_finite()
             && self.target.is_finite()
+    }
+
+    /// The position rows of the spindle, which the mate carries.
+    fn position_mask(&self) -> [bool; 6] {
+        let m = self.spindle.mask();
+        [m[0], m[1], m[2], false, false, false]
+    }
+
+    /// Active rotation rows rx, ry and rz (the motor row).
+    fn rotation_mask(&self) -> [bool; 3] {
+        let m = self.spindle.mask();
+        [m[3], m[4], true]
     }
 
     /// The world rotations of frames 1 and 2.
@@ -54,7 +70,30 @@ impl Joint {
         offset: f64,
         bodies: &[Body],
     ) -> Option<Self> {
-        let mask = [true, true, true, false, false, false];
+        Self::rotation_speed_spindle(
+            rotor,
+            stator,
+            frame,
+            speed,
+            offset,
+            Spindle::Revolute,
+            bodies,
+        )
+    }
+
+    /// [Joint::rotation_speed] with the spindle constraint of `SetSpindleConstraint`: FREE keeps only the motor row,
+    /// CYLINDRICAL frees the translation along Z, OLDHAM keeps only the two tilts and the motor row.
+    pub fn rotation_speed_spindle(
+        rotor: usize,
+        stator: usize,
+        frame: Frame,
+        speed: f64,
+        offset: f64,
+        spindle: Spindle,
+        bodies: &[Body],
+    ) -> Option<Self> {
+        let m = spindle.mask();
+        let mask = [m[0], m[1], m[2], false, false, false];
         let Self::MotionImposed(mate) = Self::mate(rotor, stator, frame, frame, mask, bodies)?
         else {
             return None;
@@ -63,6 +102,7 @@ impl Joint {
             mate,
             speed,
             target: offset,
+            spindle,
         };
         link.valid().then_some(Self::RotationSpeed(link))
     }
@@ -121,9 +161,20 @@ impl Joint {
         let Self::RotationSpeed(link) = self else {
             return None;
         };
-        let [fx, fy, fz, mx, my, mz] = reaction.multipliers[..] else {
+        // Rows of the spindle in the order x, y, z, rx, ry, then the motor row rz; inactive rows carry zero.
+        let mut rows = link.position_mask()[..3].to_vec();
+        rows.extend(link.rotation_mask());
+        if reaction.multipliers.len() != rows.iter().filter(|&&r| r).count() {
             return None;
-        };
+        }
+        let mut values = reaction.multipliers.iter();
+        let [fx, fy, fz, mx, my, mz] = [0, 1, 2, 3, 4, 5].map(|i| {
+            if rows[i] {
+                *values.next().unwrap_or(&0.)
+            } else {
+                0.
+            }
+        });
         let (first, second) = super::pair(link.mate.a, link.mate.b, bodies)?;
         let (q1, q2) = link.frames(bodies)?;
         // gamma = -L; the multipliers of LinkReaction carry the sign of the C++ L.
@@ -181,7 +232,11 @@ pub(super) fn append(
     let v = residual.vector();
     let c = [residual.x, residual.y, residual.z];
     let rates = [0., 0., -0.5 * link.speed];
+    let active = link.rotation_mask();
     for (i, e) in [Vec3::X, Vec3::Y, Vec3::Z].into_iter().enumerate() {
+        if !active[i] {
+            continue;
+        }
         // Row i of Jw1 = P' R_F2' R_B1 is R_B1' R_F2 P e_i, and Jw2 is its opposite for body 2.
         let p = (e * residual.w + v.cross(e)) * 0.5;
         let world = q2.rotate(p);

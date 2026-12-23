@@ -10,9 +10,10 @@
 // rotation and draglink points (as ChRotaryArm places it). At full input the
 // steering target is the maximum angle, or for a rack the pinion radius times
 // that angle, with the sign of the port convention below (the negative pinion
-// radius of the CityBus rack reverses it). HMMWV_PitmanArmShafts is installed with addPitmanColumn and the
-// column gear ratio, inertia and stiffness of the class; its full lock at the
-// steering wheel is the gear ratio times the arm limit (780 degrees).
+// radius of the CityBus rack reverses it). HMMWV_PitmanArmShafts and mrole_PitmanArmShafts are installed
+// with addPitmanColumn and the column gear ratio, inertia and stiffness of the port keys of their
+// description, which must be those of the class; the full lock at the steering wheel is the gear
+// ratio times the arm limit (780 degrees for the HMMWV).
 // Tolerance, declared before the comparison: 1e-12 relative to max(1, |value|).
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -25,7 +26,10 @@ const models = await createVehicleModels(module);
 const classes = ["ARTcar_PitmanArm", "FEDA_PitmanArm", "Generic_PitmanArm", "HMMWV_PitmanArm", "BMW_E90_Steering",
     "CityBus_RackPinion", "Gator_RackPinion", "Generic_RackPinion", "HMMWV_RackPinion", "Sedan_RackPinion",
     "CityBus_RotaryArm", "G500_RotaryArm", "Cherokee_Steering", "HMMWV_PitmanArmShafts", "Duro_RotaryArm",
-    "Kraz_tractor_Steering", "FMTV_RotaryArm", "U401_RotaryArm"];
+    "Kraz_tractor_Steering", "FMTV_RotaryArm", "U401_RotaryArm",
+    // Block of the MAN, mrole and UAZBUS steering classes.
+    "mrole_PitmanArm", "mrole_RackPinion1", "mrole_RackPinion2", "MAN_5t_RotaryArm", "MAN_10t_RotaryArm2",
+    "UAZBUS_RotaryArm", "mrole_PitmanArmShafts"];
 const rows = (await readFile(new URL("models-steering.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
 assert.equal(rows.length, classes.length);
@@ -57,7 +61,10 @@ for (const [n, row] of rows.entries()) {
         if (kind === 0) {
             handles = world.addPitmanArm(chassis, json);
         } else {
-            const [ratio, inertia, stiffness] = v.slice(53, 56);
+            // The column comes from the port keys of the description and must be that of the class.
+            const column = JSON.parse(json)["Steering Column"];
+            const [ratio, inertia, stiffness] = [column["Gear Ratio"], column.Inertia, column.Compliance];
+            [ratio, inertia, stiffness].forEach((x, i) => close(x, v[53 + i], `${name} column ${i}`));
             handles = system.addPitmanColumn(chassis, json, { ratio, inertia, stiffness });
             // The steering wheel turns through the gear ratio times the arm limit.
             close(handles.fullLock, ratio * full, `${name} steering wheel lock`);

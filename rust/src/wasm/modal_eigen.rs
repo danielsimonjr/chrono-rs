@@ -114,7 +114,7 @@ fn problem(sys: &System) -> Option<Vec<f64>> {
 }
 
 // Input after the matrices: scale constraints, positions only, tolerance, maximum iterations (at most
-// 10^6), request count and (count, frequency) pairs, with at most 100 modes in all and an eigenproblem
+// 10^6), request count and (count, frequency in Hz) pairs, with at most 100 modes in all and an eigenproblem
 // size of at most 400. Output: mode count, eigenvalues as (re, im), for a
 // damped system the natural frequency, damped frequency and damping ratio of each mode, then each
 // eigenvector as (re, im) pairs.
@@ -143,6 +143,9 @@ fn krylov(sys: &System, which: Solver) -> Option<Vec<f64>> {
             })
         })
         .collect::<Option<_>>()?;
+    if requests.iter().any(|r| !r.angular_frequency().is_finite()) {
+        return None;
+    }
     if requests.iter().map(|r| r.count).sum::<usize>() > MAX_GENERIC_MODES {
         return None;
     }
