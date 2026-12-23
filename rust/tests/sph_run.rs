@@ -11,22 +11,32 @@
 //! sentinel: the real Synchronize moves the patch before the first two steps (as compiled, the
 //! rear index advances by the shift only, so the second slab overlaps the particles of the first
 //! move: `CrmTerrain::set_compiled_quirks`), through `CrmTerrain::synchronize_system`.
+//! Case 12 rolls the wheel of case 5 with a proximity search at every fifth step only
+//! (num_proximity_search_steps): the stale lists move the loads by 4e-6 relative from case 5. Cases 9 to 11 take the implicit step (IMPLICIT_SPH) on that
+//! tank. Cases 7 and 8 take the SYMPLECTIC scheme (the RK2 half step, then MidpointStep_D with the rates
+//! of the half step): a smaller tank (0.24 x 0.24 x 0.3 m, sphere of radius 0.08 m at z = 0.15 m)
+//! and the mu(I) block of case 3. Case 13 takes the implicit step with the moving and rotating
+//! wheel in the fluid, so the body motion of BCE_Vel_Acc is not zero. Case 14 is a fluid block
+//! without walls in a domain periodic along x, y and z (SYMPLECTIC; its lowest layer crosses the
+//! lower z side and, as compiled, stays outside after the midpoint stage) that re-initializes
+//! the density after 5 force evaluations (a no-op as compiled); case 15 a tank with a floor only,
+//! periodic along x and y, that re-initializes the density at the first evaluation.
 //!
 //! Tolerance, declared before the comparison: |value - reference| at most 1e-11 max(1,
 //! |reference|) for every state, rate and load. The driver evaluates the same kernels in the same
 //! order over the same sorted neighbor lists, so a step agrees to rounding: the still granular
-//! block agrees bit for bit natively and the held sphere to 8.7e-18, and the marker rotations of
-//! the wheel (the quaternion product of the port against the rotation matrix of
-//! RotationMatrixFromQuaternion) leave 5e-13 after 20 steps, as do the libm functions in Wasm.
+//! block and the wheel agree bit for bit natively and the held sphere to 8.7e-18; the libm
+//! functions of Wasm leave up to 5e-13 after 20 steps.
 //! Counts are exact. Every row is checked: the case rows, the body shapes and the prescribed
 //! wheel motion (rows 1, 16, 15) against the settings and closed forms of sph-run.sh.
 use chrono_rs::{
+    geometry::Aabb,
     math::{Quat, Vec3},
     sph::{
         boundary::Problem as Physics,
         crm::{Rheology, Viscosity},
-        problem::{box_side, Grid, ParticleProperties, Problem, Shape, ALL_SIDES},
-        run::{BodyState, Config, Granular, Integrator, ProblemBody, System},
+        problem::{box_side, BcType, Grid, ParticleProperties, Problem, Shape, ALL_SIDES},
+        run::{BodyState, Config, Granular, Implicit, Integrator, ProblemBody, System},
         shifting::Method,
         Eos, Kernel,
     },
@@ -126,13 +136,32 @@ fn config(r: &[f64]) -> Config {
         free_surface_threshold: 2.4,
         shifting: (!crm).then_some((Method::Xsph, [0.5, 3., 1., 1., 3., 2.])),
         granular,
-        integrator: if r[4] == 1. {
+        // The implicit cases of sph-run.sh: case 10 stops the pressure iteration at 1e-5 Pa s,
+        // case 11 after 2 iterations; the others keep the defaults of ChFsiFluidSystemSPH.
+        integrator: if r[4] == 3. {
+            Integrator::Implicit(Implicit {
+                abs_tol: if r[1] == 10. { 1e-5 } else { 0. },
+                max_iter: if r[1] == 11. { 2 } else { 1000 },
+                ..Implicit::default()
+            })
+        } else if r[4] == 2. {
+            Integrator::Symplectic
+        } else if r[4] == 1. {
             Integrator::Rk2
         } else {
             Integrator::Euler
         },
         domain_min: Vec3::ZERO,
         domain_max: Vec3::ZERO,
+        periodic: [false; 3],
+        // Case 14 re-initializes the density after 5 force evaluations, case 15 at once.
+        density_reinit_steps: match r[1] as u32 {
+            14 => 5,
+            15 => 0,
+            _ => i32::MAX as u32,
+        },
+        // Case 12 searches at every fifth step.
+        proximity_search_steps: if r[1] == 12. { 5 } else { 1 },
     }
 }
 
@@ -172,8 +201,26 @@ fn build(
     let c = config(r);
     let (d0, layers) = (r[5], r[7] as usize);
     let mut p = Problem::new(Grid::Cartesian, d0, layers).unwrap();
-    p.construct_box(vec3(&r[19..22]), Vec3::ZERO, ALL_SIDES & !box_side::Z_POS)
+    // Case 14 is a block without walls, case 15 a tank with a floor only; both take the domain of
+    // the case row with periodic axes (x, y, z for case 14, x and y for case 15).
+    let sides = match r[1] as u32 {
+        14 => 0,
+        15 => box_side::Z_NEG,
+        _ => ALL_SIDES & !box_side::Z_POS,
+    };
+    p.construct_box(vec3(&r[19..22]), Vec3::ZERO, sides)
         .unwrap();
+    if r[1] == 14. || r[1] == 15. {
+        let periodic = |on: bool| if on { BcType::Periodic } else { BcType::None };
+        let domain = Aabb {
+            min: vec3(&r[26..29]),
+            max: vec3(&r[29..32]),
+        };
+        assert!(p.set_computational_domain(
+            domain,
+            [periodic(true), periodic(true), periodic(r[1] == 14.)]
+        ));
+    }
     let props = ParticleProperties {
         density: c.rho0,
         viscosity: c.mu0,
@@ -247,6 +294,30 @@ fn replay_case(all: &[Vec<f64>], case: f64, max_steps: usize) -> usize {
     let mut terrain = (!moves.is_empty()).then(|| patch(head, &config(head)));
     let (mut sys, steps) = build(head, shape, motion.first().copied(), terrain.as_ref());
     let crm = sys.config().problem == Physics::Crm;
+    // Row 18 of an implicit case: its solver settings, the compiled self term of the shifting and
+    // num_neighbors of Initialize.
+    let mut checked = 1;
+    if let Some(r) = mine.iter().find(|r| r[0] == 18.) {
+        let Integrator::Implicit(s) = sys.config().integrator else {
+            panic!("case {case}: settings of an implicit step");
+        };
+        assert_eq!(
+            &r[2..6],
+            &[
+                s.abs_tol,
+                f64::from(s.max_iter),
+                s.shifting_beta,
+                s.xsph_eps
+            ]
+        );
+        let c = sys.config();
+        assert_eq!(
+            r[7],
+            f64::from(chrono_rs::sph::problem::num_neighbors(c.kernel, c.d0, c.h))
+        );
+        sys.set_compiled_quirks(r[6] == 1.);
+        checked += 1;
+    }
     let (nf, nw) = (sys.num_fluid(), sys.num_wall());
     assert_eq!(nf, head[11] as usize, "fluid count");
     assert_eq!(nw, head[12] as usize, "wall count");
@@ -268,7 +339,6 @@ fn replay_case(all: &[Vec<f64>], case: f64, max_steps: usize) -> usize {
     close(head[15], cs, "sound speed");
     assert_eq!((head[16], head[17]), (rho0, if crm { 1e-3 } else { 1. }));
     assert_eq!(head[10].fract(), 0.);
-    let mut checked = 1;
     // The body shape: the sphere of sphere_drop off the body position, or the wheel of the
     // radius of the case row, 0.04 m long.
     if let Some(s) = shape {
@@ -402,6 +472,21 @@ fn replay_case(all: &[Vec<f64>], case: f64, max_steps: usize) -> usize {
             );
             checked += 1;
         }
+        // The Jacobi solves of an implicit step: the iteration counts exactly; the largest change
+        // of the last iteration, a difference of nearly equal iterates, to 1e-6 of itself.
+        for r in at(19.) {
+            let (v, p) = rec.solves.unwrap();
+            let what = format!("case {case} step {step} solves");
+            assert_eq!(
+                (f64::from(v.iterations), f64::from(p.iterations)),
+                (r[3], r[5]),
+                "{what}"
+            );
+            for (x, e) in [(v.residual, r[4]), (p.residual, r[6])] {
+                assert!((x - e).abs() <= 1e-6 * e.abs(), "{what}: {x} against {e}");
+            }
+            checked += 1;
+        }
         for r in mine.iter().filter(|r| r[0] == 14. && r[2] == step as f64) {
             let (f, t) = rec.loads[r[3] as usize][0];
             let what = format!("case {case} step {step} load stage {}", r[3]);
@@ -450,6 +535,60 @@ fn granular_block_rolling_wheel() {
 fn granular_moving_patch_under_a_wheel() {
     let n = replay_case(&rows(), 6., usize::MAX);
     println!("case 6: {n} rows, largest relative error {:e}", largest());
+}
+
+#[test]
+fn sphere_tank_symplectic() {
+    let n = replay_case(&rows(), 7., usize::MAX);
+    println!("case 7: {n} rows, largest relative error {:e}", largest());
+}
+
+#[test]
+fn granular_block_symplectic() {
+    let n = replay_case(&rows(), 8., usize::MAX);
+    println!("case 8: {n} rows, largest relative error {:e}", largest());
+}
+
+#[test]
+fn sphere_tank_implicit() {
+    let n = replay_case(&rows(), 9., usize::MAX);
+    println!("case 9: {n} rows, largest relative error {:e}", largest());
+}
+
+#[test]
+fn sphere_tank_implicit_tolerance() {
+    let n = replay_case(&rows(), 10., usize::MAX);
+    println!("case 10: {n} rows, largest relative error {:e}", largest());
+}
+
+#[test]
+fn sphere_tank_implicit_iteration_limit() {
+    let n = replay_case(&rows(), 11., usize::MAX);
+    println!("case 11: {n} rows, largest relative error {:e}", largest());
+}
+
+#[test]
+fn rolling_wheel_search_every_fifth_step() {
+    let n = replay_case(&rows(), 12., usize::MAX);
+    println!("case 12: {n} rows, largest relative error {:e}", largest());
+}
+
+#[test]
+fn sphere_tank_implicit_moving_wheel() {
+    let n = replay_case(&rows(), 13., usize::MAX);
+    println!("case 13: {n} rows, largest relative error {:e}", largest());
+}
+
+#[test]
+fn periodic_block_symplectic_density_reinitialization() {
+    let n = replay_case(&rows(), 14., usize::MAX);
+    println!("case 14: {n} rows, largest relative error {:e}", largest());
+}
+
+#[test]
+fn periodic_tank_density_reinitialization_at_once() {
+    let n = replay_case(&rows(), 15., usize::MAX);
+    println!("case 15: {n} rows, largest relative error {:e}", largest());
 }
 
 #[test]

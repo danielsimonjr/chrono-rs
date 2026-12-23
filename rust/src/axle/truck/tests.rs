@@ -466,13 +466,16 @@ fn rear_pair_uses_separate_walking_beams_and_chassis_fixed_shock_mounts() {
         assert!((world.spring_state(axle.springs[1]).unwrap().length - 0.3).abs() < 1e-10);
         for id in axle.shocks {
             let shock = world.spring_state(id).unwrap();
-            assert!((shock.length - 0.1_f64.hypot(0.67)).abs() < 1e-10);
+            assert!((shock.length - crate::math::hypot(0.1_f64, 0.67)).abs() < 1e-10);
         }
     }
     world.body_mut(rear.body).unwrap().position += pose.rotation.rotate(0.03 * Vec3::Z);
     for axle in &axles {
         for id in axle.shocks {
-            assert!((world.spring_state(id).unwrap().length - 0.1_f64.hypot(0.7)).abs() < 1e-10);
+            assert!(
+                (world.spring_state(id).unwrap().length - crate::math::hypot(0.1_f64, 0.7)).abs()
+                    < 1e-10
+            );
         }
     }
     let before = links.checkpoint(&world, &train).unwrap();

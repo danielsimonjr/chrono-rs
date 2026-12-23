@@ -30,11 +30,25 @@ function makeLink(data) {
     return createPortLink(data.rank, data.ports);
 }
 
+// Wait until each other rank has ended its exchanges, or has passed `rounds` of them, instead of for a fixed time: then
+// no frame of this rank is still on its way when its ports or rings go away. -1 marks a rank that has ended.
+async function settle(progress, index, rounds = Infinity) {
+    Atomics.store(progress, index, -1);
+    const passed = i => i === index || Atomics.load(progress, i) === -1 || Atomics.load(progress, i) >= rounds;
+    // A hang guard, not a time assertion: a rank that never ends fails the run instead of stopping it.
+    const guard = Date.now() + 60000;
+    while (!progress.every((_, i) => passed(i))) {
+        if (Date.now() > guard) throw new Error(`ranks still running: ${Array.from(progress)}`);
+        await new Promise(resolve => setTimeout(resolve, 1));
+    }
+}
+
 if (!isMainThread) {
     const data = workerData;
     const node = await createNetNode(data.wasm, { rank: data.rank, founders: data.ranks, keepaliveMs: 100, timeoutMs: 600 });
     const runner = new NetRunner(node, makeLink(data));
     const result = { rank: data.rank, packets: [] };
+    let passed = SIM.rounds;
     if (data.mode === "sim") {
         let state = SIM.start[data.rank];
         for (let round = 0; round < SIM.rounds; round++) {
@@ -42,17 +56,20 @@ if (!isMainThread) {
             assert.deepEqual(got.packets.map(p => p.rank), data.ranks);
             const other = got.packets.find(p => p.rank !== data.rank);
             state = step(state, unpack(other.bytes));
+            Atomics.store(data.progress, data.ranks.indexOf(data.rank), round + 1);
         }
         result.state = state;
     } else {
         const rounds = data.rank === 2 && data.mode === "leave" ? 3 : 8;
+        passed = rounds;
         for (let round = 0; round < rounds; round++) {
             const got = await runner.allGather(filler(data.rank, round), { timeoutMs: 20000 });
+            Atomics.store(data.progress, data.ranks.indexOf(data.rank), round + 1);
             result.packets.push(got.packets.map(p => [p.rank, p.bytes.length, p.bytes.reduce((a, b) => (a * 31 + b) >>> 0, 7)]));
         }
     }
-    // Let the last frames reach the other workers before the ports or rings go away.
-    await new Promise(resolve => setTimeout(resolve, 200));
+    // The rank that leaves waits only until the others have passed its rounds.
+    await settle(data.progress, data.ranks.indexOf(data.rank), passed);
     runner.shutdown();
     node.close();
     parentPort.postMessage(result);
@@ -60,6 +77,7 @@ if (!isMainThread) {
     const wasm = readFileSync(process.argv[2]);
     const spawn = (ranks, mode, transport) => {
         const group = transport === "sab" ? createSabGroup(ranks) : null;
+        const progress = new Int32Array(new SharedArrayBuffer(4 * ranks.length));
         const ports = Object.fromEntries(ranks.map(r => [r, {}]));
         const transfer = Object.fromEntries(ranks.map(r => [r, []]));
         if (transport === "port") {
@@ -77,7 +95,7 @@ if (!isMainThread) {
         }
         return Promise.all(ranks.map(rank => new Promise((resolve, reject) => {
             const worker = new Worker(new URL(import.meta.url), {
-                workerData: { wasm, rank, ranks, mode, transport, group, ports: ports[rank] },
+                workerData: { wasm, rank, ranks, mode, transport, group, ports: ports[rank], progress },
                 transferList: transfer[rank],
             });
             worker.once("message", resolve);

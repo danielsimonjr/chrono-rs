@@ -204,6 +204,22 @@ pub(crate) fn space_len(text: &[u8], comments: bool) -> usize {
     }
 }
 
+/// Whether two fields share a key, and the number of key comparisons made. The keys are sorted by reference, so the
+/// check is O(n log n) in the field count and leaves the field order unchanged.
+fn has_duplicate_key(fields: &[(String, Value)]) -> (bool, usize) {
+    let mut comparisons = 0;
+    if fields.len() < 2 {
+        return (false, comparisons);
+    }
+    let mut keys: Vec<&str> = fields.iter().map(|(k, _)| k.as_str()).collect();
+    keys.sort_unstable_by(|a, b| {
+        comparisons += 1;
+        a.cmp(b)
+    });
+    comparisons += keys.len() - 1;
+    (keys.windows(2).any(|w| w[0] == w[1]), comparisons)
+}
+
 struct Parser<'a> {
     bytes: &'a [u8],
     at: usize,
@@ -263,16 +279,13 @@ impl Parser<'_> {
                 loop {
                     self.space();
                     let key = self.string()?;
-                    if fields.iter().any(|(k, _)| *k == key) {
-                        return None;
-                    }
                     self.space();
                     self.eat(b':')?;
                     fields.push((key, self.value(depth + 1)?));
                     self.space();
                     if self.eat(b',').is_none() {
                         self.eat(b'}')?;
-                        return Some(Value::Object(fields));
+                        return (!has_duplicate_key(&fields).0).then_some(Value::Object(fields));
                     }
                 }
             }
@@ -391,6 +404,50 @@ impl Parser<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn duplicate_keys_are_found_in_n_log_n_comparisons() {
+        // 50,000 keys: a scan for each key needs about 1.25e9 comparisons, sorting needs below n (log2 n + 1).
+        let n = 50_000usize;
+        let mut text = String::from("{");
+        for i in 0..n {
+            if i > 0 {
+                text.push(',');
+            }
+            text.push_str(&format!("\"k{i}\":{i}"));
+        }
+        text.push('}');
+        let v = Value::parse(&text).unwrap();
+        let Value::Object(fields) = &v else { panic!() };
+        assert_eq!(fields.len(), n);
+        // The key order of the document is kept.
+        assert!(fields
+            .iter()
+            .enumerate()
+            .all(|(i, (k, val))| *k == format!("k{i}") && *val == Value::Int(i as i64)));
+        let (duplicate, comparisons) = has_duplicate_key(fields);
+        assert!(!duplicate);
+        let bound = n * (n.ilog2() as usize + 2);
+        assert!(comparisons <= bound, "{comparisons} > {bound}");
+        // A duplicate anywhere is still rejected, also the first and the last key, and in a nested object.
+        let last = text.replacen("}", ",\"k0\":1}", 1);
+        assert!(Value::parse(&last).is_none());
+        for bad in [
+            r#"{"a":1,"a":2}"#,
+            r#"{"a":1,"b":2,"a":3}"#,
+            r#"{"x":{"a":1,"a":1}}"#,
+            r#"[{"b":{},"b":[]}]"#,
+        ] {
+            assert!(Value::parse(bad).is_none(), "{bad}");
+        }
+        assert_eq!(has_duplicate_key(&[]), (false, 0));
+        let ok = Value::parse(r#"{"b":1,"a":{"b":2},"c":[{"a":1}]}"#).unwrap();
+        let Value::Object(fields) = &ok else { panic!() };
+        assert_eq!(
+            fields.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(),
+            ["b", "a", "c"]
+        );
+    }
 
     #[test]
     fn comments_stand_where_whitespace_may() {

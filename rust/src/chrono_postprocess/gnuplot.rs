@@ -6,14 +6,25 @@
 //! returns it. Numbers print like `std::to_string(double)`, with six decimals.
 //!
 //! Gnuplot scripts can run shell commands, so text arguments (titles, labels, settings, file
-//! names) reject control characters. [GnuPlot::command] writes a raw command and is the
-//! caller's responsibility. Colors must lie in [0, 1].
+//! names) reject control characters, and a title, label or file name stays inside its
+//! quoted gnuplot string: a single quote is doubled in `'...'`, a double quote or a
+//! backslash is escaped with a backslash in `"..."`, and a backquote, which runs a shell
+//! command inside double quotes, is refused there. The C++ class writes these texts
+//! raw, so a quote there ends the string and the rest of the line runs as commands.
+//! [GnuPlot::command], the plot settings and the legend settings are gnuplot syntax and
+//! are written raw: they are the caller's responsibility. Colors must lie in [0, 1].
 //!
 //! Differences from the C++ class:
 //! - `SetColorSequence(2)` writes `set linetype 6` twice and never sets linetype 7, although
-//!   the seventh color (dark red) is listed. The Rust class sets linetype 7.
+//!   the seventh color (dark red) is listed (ChGnuPlot.h:128). The Rust class sets linetype 7;
+//!   [GnuPlot::set_compiled_quirks] writes 6 twice as the C++ does.
 //! - `StartSubplot` with a skipped index leaves a gap in the plot map, and `FlushPlots` then
 //!   throws `std::out_of_range`. The Rust class flushes the subplots in index order.
+//! - The data block of plot `i` of subplot `idx` is `$x<idx><i>` (ChGnuPlot.h:145, :449),
+//!   so plot 11 of subplot 1 and plot 1 of subplot 11 are both `$x111`, and a later block
+//!   replaces the data of an earlier plot that gnuplot draws again (a resized window
+//!   redraws a multiplot). The Rust class writes `$x<idx>_<i>` when either index has two
+//!   digits or more; [GnuPlot::set_compiled_quirks] writes the C++ names.
 //! - `StartSubplot` ignores an index out of range or behind the current one. The Rust method
 //!   returns `None` and keeps the state.
 
@@ -52,12 +63,26 @@ pub struct GnuPlot {
     subplots: bool,
     current: usize,
     terminal: Terminal,
+    compiled_quirks: bool,
 }
 
 const DEFAULT_SETTINGS: &str = " with lines ";
 
 fn plain(text: &str) -> Option<&str> {
     text.chars().all(|c| !c.is_control()).then_some(text)
+}
+
+/// TEXT for a single-quoted gnuplot string: a quote is doubled.
+fn single(text: &str) -> Option<String> {
+    Some(plain(text)?.replace('\'', "''"))
+}
+
+/// TEXT for a double-quoted gnuplot string: a backslash or a quote is escaped.
+/// A backquote is refused: gnuplot substitutes a backquoted shell command
+/// inside double quotes, and no escape stops it.
+fn double(text: &str) -> Option<String> {
+    (!text.contains('`')).then_some(())?;
+    Some(plain(text)?.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
 fn real(value: f64) -> Option<String> {
@@ -76,6 +101,17 @@ fn hex(color: Color) -> Option<String> {
         channel(color.g)?,
         channel(color.b)?
     ))
+}
+
+/// The data block of plot `i` of subplot `index`: `$x<index><i>` as in C++ when both
+/// indices have one digit (or under `compiled_quirks`), else `$x<index>_<i>`, so that no
+/// two blocks share a name.
+fn block_name(index: usize, i: usize, compiled_quirks: bool) -> String {
+    if compiled_quirks || (index < 10 && i < 10) {
+        format!("$x{index}{i}")
+    } else {
+        format!("$x{index}_{i}")
+    }
 }
 
 impl GnuPlot {
@@ -102,11 +138,19 @@ impl GnuPlot {
             subplots: false,
             current: 0,
             terminal,
+            compiled_quirks: false,
         }
     }
 
     fn add(&mut self, text: &str) -> Option<()> {
         (self.script.len() + text.len() <= Self::MAX_BYTES).then(|| self.script.push_str(text))
+    }
+
+    /// Write the linetype numbers of the compiled `SetColorSequence(2)`, which sets linetype 6
+    /// twice and linetype 7 never, and the data block names `$x<idx><i>` of the C++, which
+    /// can collide.
+    pub fn set_compiled_quirks(&mut self, on: bool) {
+        self.compiled_quirks = on;
     }
 
     /// `SetCommand`: a raw gnuplot command. The text must come from a trusted source.
@@ -137,22 +181,29 @@ impl GnuPlot {
             ],
             _ => &[],
         };
+        let mut text = String::new();
         for (i, color) in colors.iter().enumerate() {
-            self.add(&format!("set linetype {} lc rgb '{color}'\n", i + 1))?;
+            let number = if self.compiled_quirks && sequence == 2 && i == 6 {
+                6
+            } else {
+                i + 1
+            };
+            writeln!(text, "set linetype {number} lc rgb '{color}'").ok()?;
         }
-        self.flush()
+        self.write_flush(&text, "")
     }
 
     fn series(&mut self, data: Vec<[f64; 2]>, title: &str, settings: &str) -> Option<()> {
-        plain(title)?;
+        let title = single(title)?;
         plain(settings)?;
         (data.len() <= Self::MAX_POINTS && data.iter().flatten().all(|v| v.is_finite()))
             .then_some(())?;
-        let plots = self.plots.entry(self.current).or_default();
+        let current = self.current;
+        let quirks = self.compiled_quirks;
+        let plots = self.plots.entry(current).or_default();
         let command = format!(
-            "$x{}{} using 1:2 {settings} title '{title}' ",
-            self.current,
-            plots.len()
+            "{} using 1:2 {settings} title '{title}' ",
+            block_name(current, plots.len(), quirks)
         );
         plots.push(DataPlot { data, command });
         Some(())
@@ -204,8 +255,7 @@ impl GnuPlot {
         title: &str,
         settings: &str,
     ) -> Option<()> {
-        plain(file)?;
-        plain(title)?;
+        let (file, title) = (double(file)?, double(title)?);
         plain(settings)?;
         let command =
             format!(" \"{file}\" using {column_x}:{column_y} {settings} title \"{title}\" ");
@@ -221,30 +271,29 @@ impl GnuPlot {
     pub fn start_subplot(&mut self, rows: usize, cols: usize, index: usize) -> Option<()> {
         let count = rows.checked_mul(cols)?;
         (index < count && index >= self.current && count <= 1024).then_some(())?;
-        self.flush()?;
-        self.current = index;
         if index == 0 {
+            self.write_flush("", &format!("set multiplot layout {rows},{cols}\n"))?;
             self.subplots = true;
-            self.add(&format!("set multiplot layout {rows},{cols}\n"))
         } else {
+            self.flush()?;
             self.plots.insert(index, Vec::new());
-            Some(())
         }
+        self.current = index;
+        Some(())
     }
 
     pub fn end_subplot(&mut self) -> Option<()> {
         if !self.subplots {
             return Some(());
         }
-        self.flush()?;
-        self.add("unset multiplot\n\n")?;
+        self.write_flush("", "unset multiplot\n\n")?;
         self.subplots = false;
         self.current = 0;
         Some(())
     }
 
     fn label(&mut self, keyword: &str, text: &str) -> Option<()> {
-        self.add(&format!("set {keyword} '{}'\n", plain(text)?))
+        self.add(&format!("set {keyword} '{}'\n", single(text)?))
     }
 
     pub fn set_title(&mut self, text: &str) -> Option<()> {
@@ -325,7 +374,7 @@ impl GnuPlot {
         self.add(&format!(
             "set term {} title '{}'\n",
             self.terminal.name(),
-            plain(text)?
+            single(text)?
         ))
     }
 
@@ -342,33 +391,33 @@ impl GnuPlot {
 
     /// `OutputWindow`: flush, then select the figure window. `reset_text` clears the labels.
     pub fn output_window(&mut self, window: u32, reset_text: bool) -> Option<()> {
-        self.flush()?;
-        self.add(&format!(
+        let mut text = format!(
             "# Figure {window}\nset terminal {} {window}\n",
             self.terminal.name()
-        ))?;
+        );
         if reset_text {
             for keyword in ["xlabel", "ylabel", "y2label", "zlabel", "title"] {
-                self.label(keyword, "")?;
+                writeln!(text, "set {keyword} ''").ok()?;
             }
         }
-        Some(())
+        self.write_flush("", &text)
     }
 
     pub fn output_png(&mut self, file: &str, width: u32, height: u32) -> Option<()> {
-        self.flush()?;
-        self.add(&format!(
-            "set terminal png size {width},{height}\nset output '{}'\n",
-            plain(file)?
-        ))
+        self.write_flush(
+            "",
+            &format!(
+                "set terminal png size {width},{height}\nset output '{}'\n",
+                single(file)?
+            ),
+        )
     }
 
     pub fn output_pdf(&mut self, file: &str) -> Option<()> {
-        self.flush()?;
-        self.add(&format!(
-            "set terminal pdf\nset output '{}'\n",
-            plain(file)?
-        ))
+        self.write_flush(
+            "",
+            &format!("set terminal pdf\nset output '{}'\n", single(file)?),
+        )
     }
 
     pub fn output_eps(
@@ -378,32 +427,45 @@ impl GnuPlot {
         height_in: f64,
         color: bool,
     ) -> Option<()> {
-        self.flush()?;
-        self.add(&format!(
-            "set terminal postscript eps {} size {},{}\nset output '{}'\n",
-            if color { " color " } else { "" },
-            real(width_in)?,
-            real(height_in)?,
-            plain(file)?
-        ))
+        self.write_flush(
+            "",
+            &format!(
+                "set terminal postscript eps {} size {},{}\nset output '{}'\n",
+                if color { " color " } else { "" },
+                real(width_in)?,
+                real(height_in)?,
+                single(file)?
+            ),
+        )
     }
 
     /// `OutputCustomTerminal`: the terminal setting is a raw gnuplot command.
     pub fn output_custom_terminal(&mut self, file: &str, terminal_setting: &str) -> Option<()> {
-        self.flush()?;
-        self.add(terminal_setting)?;
-        self.add(&format!("set output '{}'\n", plain(file)?))
+        (!terminal_setting.contains('\0')).then_some(())?;
+        let text = format!("{terminal_setting}set output '{}'\n", single(file)?);
+        self.write_flush("", &text)
     }
 
     /// `FlushPlots`: write the data blocks and the `plot` command of every subplot.
     pub fn flush(&mut self) -> Option<()> {
-        let mut out = String::new();
-        for (index, plots) in &mut self.plots {
+        self.write_flush("", "")
+    }
+
+    /// Write BEFORE, the flushed plots and AFTER as one change: a script above
+    /// [GnuPlot::MAX_BYTES] keeps the script and the plots as they were.
+    fn write_flush(&mut self, before: &str, after: &str) -> Option<()> {
+        let mut out = String::from(before);
+        for (index, plots) in &self.plots {
             for (i, plot) in plots.iter().enumerate() {
                 if plot.data.is_empty() {
                     continue;
                 }
-                writeln!(out, "$x{index}{i} << EOD").ok()?;
+                writeln!(
+                    out,
+                    "{} << EOD",
+                    block_name(*index, i, self.compiled_quirks)
+                )
+                .ok()?;
                 for [x, y] in &plot.data {
                     writeln!(out, "{} {} ", real(*x)?, real(*y)?).ok()?;
                 }
@@ -418,10 +480,12 @@ impl GnuPlot {
                 }
                 out.push_str(&plot.command);
             }
-            plots.clear();
         }
         out.push('\n');
-        self.add(&out)
+        out.push_str(after);
+        self.add(&out)?;
+        self.plots.values_mut().for_each(Vec::clear);
+        Some(())
     }
 
     /// Flush and return the script, as the C++ destructor writes it.
@@ -436,11 +500,11 @@ pub const MAX_PROGRAM_LINES: usize = 100_000;
 
 /// Build a script from a line program, for hosts that cannot hold a [GnuPlot] value, such
 /// as the Wasm module. A line is an operation and its arguments, separated by tabs:
-/// `terminal wxt|qt`, `command text`, `color_sequence n`, `title|xlabel|ylabel|y2label|zlabel text`,
+/// `terminal wxt|qt`, `compiled_quirks 0|1`, `command text`, `color_sequence n`, `title|xlabel|ylabel|y2label|zlabel text`,
 /// `legend settings`, `hide_legend`, `grid dashed width r g b`, `range axis min max auto_min auto_max`,
 /// `aspect ratio`, `square 0|1`, `equal`, `window_title text`, `canvas w h`, `replot`,
 /// `output_window n reset`, `png file w h`, `pdf file`, `eps file w h color`,
-/// `custom file terminal_setting`, `subplot rows cols index`, `end_subplot`,
+/// `custom file terminal_setting` (a newline is appended to the setting), `subplot rows cols index`, `end_subplot`,
 /// `plot title settings x_values y_values` (values separated by spaces) and
 /// `plot_file file column_x column_y title settings`. Flags are 0 or 1. A program of more than
 /// [MAX_PROGRAM_LINES] lines is refused.
@@ -467,6 +531,7 @@ pub fn script_from_program(program: &str) -> Option<String> {
         match fields.as_slice() {
             ["terminal", "wxt"] => plot.terminal = Terminal::Wxt,
             ["terminal", "qt"] => plot.terminal = Terminal::Qt,
+            ["compiled_quirks", on] => plot.set_compiled_quirks(flag(on)?),
             ["command", text] => plot.command(text)?,
             ["color_sequence", n] => plot.set_color_sequence(num(n)?)?,
             ["title", t] => plot.set_title(t)?,
@@ -494,7 +559,8 @@ pub fn script_from_program(program: &str) -> Option<String> {
             ["png", f, w, h] => plot.output_png(f, num(w)?, num(h)?)?,
             ["pdf", f] => plot.output_pdf(f)?,
             ["eps", f, w, h, c] => plot.output_eps(f, num(w)?, num(h)?, flag(c)?)?,
-            ["custom", f, t] => plot.output_custom_terminal(f, t)?,
+            // A line cannot hold the newline that ends the terminal command.
+            ["custom", f, t] => plot.output_custom_terminal(f, &format!("{t}\n"))?,
             ["subplot", r, c, i] => plot.start_subplot(num(r)?, num(c)?, num(i)?)?,
             ["end_subplot"] => plot.end_subplot()?,
             ["plot", title, settings, xs, ys] => {

@@ -103,7 +103,7 @@ impl PathSteering {
         let error = if side == 0. {
             0.
         } else {
-            offset.x.hypot(offset.y).copysign(side)
+            crate::math::hypot(offset.x, offset.y).copysign(side)
         };
         let derivative = (error - self.last_error) / dt;
         let integral = self.integral + (error + self.last_error) * dt * 0.5;

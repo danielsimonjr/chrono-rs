@@ -19,7 +19,8 @@ pub struct Reduction {
     stiffness: Vec<f64>,
 }
 
-fn dot(a: &[f64], b: &[f64]) -> Result<f64, LinearError> {
+/// The dot product of two slices, or a numerical breakdown when it is not finite. Shared with [crate::cms].
+pub(crate) fn dot(a: &[f64], b: &[f64]) -> Result<f64, LinearError> {
     let value: f64 = a.iter().zip(b).map(|(x, y)| x * y).sum();
     value
         .is_finite()

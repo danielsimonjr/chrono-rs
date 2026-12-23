@@ -1,10 +1,11 @@
-//! FMI model descriptions and the path-follower driver units of
-//! Chrono::Vehicle. Text goes through the shared input byte buffer; real
+//! FMI model descriptions and the path-follower driver and force-element tire
+//! units of Chrono::Vehicle. Text goes through the shared input byte buffer; real
 //! results through the output buffer.
 use super::geometry::{DATA, INPUT};
 use crate::{
     fmi2::{
         driver::{PathFollowerCosim, PathFollowerModex, PATH_FILE},
+        tire::{ForceElementTire, MAX_TIRE_TEXT, TIRE_FILE},
         units::{Component, Model},
         vehicle_units,
     },
@@ -15,6 +16,7 @@ use std::cell::RefCell;
 enum Unit {
     Cosim(Component<PathFollowerCosim>),
     Modex(Component<PathFollowerModex>),
+    Tire(Box<Component<ForceElementTire>>),
 }
 
 thread_local! {
@@ -26,12 +28,13 @@ macro_rules! with_unit {
         UNIT.with_borrow_mut(|u| match u.as_mut() {
             Some(Unit::Cosim($c)) => $body,
             Some(Unit::Modex($c)) => $body,
+            Some(Unit::Tire($c)) => $body,
             None => $default,
         })
     };
 }
 
-fn input_text(limit: usize) -> Option<String> {
+pub(super) fn input_text(limit: usize) -> Option<String> {
     INPUT.with_borrow(|b| {
         (b.len() <= limit)
             .then(|| std::str::from_utf8(b).ok().map(str::to_owned))
@@ -39,22 +42,25 @@ fn input_text(limit: usize) -> Option<String> {
     })
 }
 
-fn put_text(text: String) -> usize {
+pub(super) fn put_text(text: String) -> usize {
     let n = text.len();
     INPUT.with(|b| b.replace(text.into_bytes()));
     n
 }
 
 /// Replace the unit. `kind` 0 is the co-simulation driver, 1 the
-/// model-exchange driver (`quirks` selects the compiled derivatives). The input
-/// buffer holds the path file text (at most 1 MiB). A refused call keeps the
-/// previous unit.
+/// model-exchange driver (`quirks` selects the compiled derivatives), 2 the
+/// force-element tire (`quirks` selects the compiled terrain point and
+/// bristle step). The input buffer holds the path file or the tire file text
+/// (at most 1 MiB). A refused call keeps the previous unit.
 #[no_mangle]
 pub extern "C" fn fmi_unit_new(kind: u32, quirks: bool) -> bool {
-    let Some(text) = input_text(crate::fmi2::driver::MAX_PATH_TEXT) else {
+    let limit = crate::fmi2::driver::MAX_PATH_TEXT.min(MAX_TIRE_TEXT);
+    let Some(text) = input_text(limit) else {
         return false;
     };
-    let resources = vec![(PATH_FILE.to_owned(), text)];
+    let file = if kind == 2 { TIRE_FILE } else { PATH_FILE };
+    let resources = vec![(file.to_owned(), text)];
     let unit = match kind {
         0 => PathFollowerCosim::new(resources)
             .and_then(|m| Component::new(m).ok())
@@ -65,6 +71,12 @@ pub extern "C" fn fmi_unit_new(kind: u32, quirks: bool) -> bool {
                 Component::new(m).ok()
             })
             .map(Unit::Modex),
+        2 => ForceElementTire::new(resources)
+            .and_then(|mut m| {
+                m.compiled_quirks = quirks;
+                Component::new(m).ok()
+            })
+            .map(|c| Unit::Tire(Box::new(c))),
         _ => None,
     };
     let Some(unit) = unit else { return false };

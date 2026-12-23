@@ -35,13 +35,18 @@ pub(crate) fn ray(azimuth: f64, elevation: f64) -> Vec3 {
 /// Bound storage for the row-major output, including on wasm32.
 pub const MAX_RAYS: usize = 1 << 21;
 
+/// The largest horizontal field of view in radians: one turn rounded to f32, 6.2831854820251465, which is 1.75e-7 rad
+/// above TAU. ChLidarSensor and ChRadarSensor store the field of view as a float, so the one turn 6.28318530718 of the
+/// files in `data/sensor/json` reaches the ray generation (lidar_raygen.cu:39) as this value.
+pub const MAX_H_FOV: f64 = TAU as f32 as f64;
+
 /// Shared bounds of a ray grid: a bounded ray count, a horizontal field of
-/// view up to one turn, and a finite far distance beyond the near distance.
+/// view up to [MAX_H_FOV], and a finite far distance beyond the near distance.
 pub(crate) fn valid_grid(width: usize, height: usize, h_fov: f64, near: f64, far: f64) -> bool {
     width
         .checked_mul(height)
         .is_some_and(|rays| (1..=MAX_RAYS).contains(&rays))
-        && (0.0..=TAU).contains(&h_fov)
+        && (0.0..=MAX_H_FOV).contains(&h_fov)
         && far.is_finite()
         && (0.0..far).contains(&near)
 }
@@ -447,7 +452,7 @@ pub(crate) fn cylinder_hit<const SURFACE: bool>(
             if range > near && range < nearest {
                 let x = origin.x + d.x * range;
                 let y = origin.y + d.y * range;
-                if x.hypot(y) <= radius {
+                if crate::math::hypot(x, y) <= radius {
                     return Some((range, d.z.abs(), sign * Vec3::Z));
                 }
             }
@@ -617,7 +622,7 @@ impl Shape {
 mod tests {
     use super::*;
     use crate::physics::Body;
-    use std::f64::consts::{FRAC_PI_4, PI};
+    use std::f64::consts::{FRAC_PI_4, PI, TAU};
 
     fn scanner(near: f64, far: f64) -> Lidar {
         Lidar::new(1, 1, 0., 0., 0., near, far).unwrap()
@@ -627,6 +632,22 @@ mod tests {
         let mut b = Body::new(1., center).unwrap();
         b.radius = radius;
         b
+    }
+
+    #[test]
+    fn field_of_view_reaches_one_turn_in_f32() {
+        // The float of the C++: 6.2831854820251465, 1.75e-7 rad above TAU.
+        assert_eq!(MAX_H_FOV, 6.2831854820251465);
+        assert_eq!(MAX_H_FOV - TAU, 1.7484556025237907e-7);
+        let full = Lidar::new(5, 1, MAX_H_FOV, 0., 0., 0., 10.).unwrap();
+        // Both endpoints are included, so the first and last columns are half the stored field apart from forward.
+        assert_eq!(full.angles(0, 0).0, -0.5 * MAX_H_FOV);
+        assert_eq!(full.angles(4, 0).0, 0.5 * MAX_H_FOV);
+        assert!(Lidar::new(5, 1, TAU, 0., 0., 0., 10.).is_some());
+        assert!(Lidar::new(5, 1, MAX_H_FOV.next_up(), 0., 0., 0., 10.).is_none());
+        assert!(Lidar::new(5, 1, -0., 0., 0., 0., 10.).is_some());
+        assert!(Lidar::new(5, 1, (-0.0f64).next_down(), 0., 0., 0., 10.).is_none());
+        assert!(Lidar::new(5, 1, f64::NAN, 0., 0., 0., 10.).is_none());
     }
 
     #[test]

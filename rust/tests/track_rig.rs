@@ -123,6 +123,38 @@ fn data_driver_stops_reading_at_the_first_short_row() {
 }
 
 #[test]
+fn rows_are_read_as_the_istream_of_chrono() {
+    // `iss >> double` takes the longest numeric prefix: "0.5.25" gives 0.5 and 0.25, so the second row is time 1,
+    // displacement 0.5 and throttle 0.25, and the table has three rows (ChTrackTestRigDataDriver.cpp:79-87).
+    let text = "0 0 0\n1 0.5.25\n2 1 1\n";
+    let mut driver = TestRigDataDriver::from_text(text, 1, 0.).unwrap();
+    driver.synchronize(1.).unwrap();
+    assert_eq!(driver.inputs().displacement, [0.5]);
+    assert_eq!(driver.inputs().throttle, 0.25);
+    assert!(!driver.inputs().ended);
+    // The road driver reads "1-1" as 1 and -1.
+    let mut road = TestRigRoadDriver::from_text("0 0\n1-1\n2 0\n", 1., &[0.], 0.).unwrap();
+    road.synchronize(1.).unwrap();
+    assert_eq!(road.inputs().displacement, [-1.]);
+}
+
+#[test]
+fn tables_hold_at_most_2_pow_18_numbers() {
+    use chrono_rs::driveline::track::MAX_TABLE_NUMBERS;
+    assert_eq!(MAX_TABLE_NUMBERS, 1 << 18);
+    let table = |rows: usize| (0..rows).map(|i| format!("{i} 0 0\n")).collect::<String>();
+    let most = MAX_TABLE_NUMBERS / 3;
+    assert!(TestRigDataDriver::from_text(&table(most), 1, 0.).is_some());
+    assert!(TestRigDataDriver::from_text(&table(most + 1), 1, 0.).is_none());
+    let road = |rows: usize| (0..rows).map(|i| format!("{i} 0\n")).collect::<String>();
+    assert!(TestRigRoadDriver::from_text(&road(MAX_TABLE_NUMBERS / 2), 1., &[0.], 0.).is_some());
+    assert!(
+        TestRigRoadDriver::from_text(&road(MAX_TABLE_NUMBERS / 2 + 1), 1., &[0.], 0.).is_none()
+    );
+    assert!(TestRigDataDriver::from_text("0 0 0\n", usize::MAX, 0.).is_none());
+}
+
+#[test]
 fn road_driver_holds_the_documented_behaviour() {
     let road = "0 0\n1 1\n2 0\n3 -1\n4 0\n";
     let mut driver = TestRigRoadDriver::from_text(road, 1., &[0., 1.5, 10.], 0.5).unwrap();

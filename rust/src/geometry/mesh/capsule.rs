@@ -70,7 +70,7 @@ fn edge_points(vertices: &[Vec3], [i, j]: Feature, h: f64, tol: f64, out: &mut V
             side: Some(key),
         });
     };
-    let len = d.x.hypot(d.y);
+    let len = crate::math::hypot(d.x, d.y);
     if len <= tol {
         add(start, out);
         add(end, out);
