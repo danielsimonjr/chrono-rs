@@ -18593,6 +18593,88 @@ function convexRecord(s, points) {
 // compiledQuirks reproduces four defects of the C++ code.
 // ChCollisionPair: one collision record between two geometries (indices, or null), with an optional
 // cache of six reactions (speed N, U, V then position N, U, V). The normal and the cache are floats.
+// ChCollisionShape and its subclasses. options: {type, material (null,
+// "nsc" or "smc", a default material of that method), empty (the class's
+// default constructor), and the type's parameters}: sphere {radius};
+// ellipsoid {axes}; box {lengths}; roundedBox {lengths, sphereRadius};
+// cylinder, capsule and cone {radius, height}; roundedCylinder {radius,
+// height, sphereRadius}; convexHull {points}; triangleMesh {vertices, faces,
+// isStatic, isConvex, radius = 0}; barrel {yLow, yHigh, axisVert, axisHor,
+// rOffset}; point {point, radius}; segment {points, owns, radius}; triangle
+// {vertices}; connectedTriangle {vertices, neighbors (point or null each),
+// ownsVertex, ownsEdge, sphereRadius}; path2D {pieces ({type: "segment",
+// start, end} or {type: "arc", origin, radius, angle1, angle2,
+// counterclockwise}, each with duration = 1), sweepRadius = 0.001};
+// segment2D {start, end, sweepRadius}; arc2D {origin, radius, angle1, angle2,
+// counterclockwise, sweepRadius}; tetrahedron and unknown {}. Lengths in
+// meters, angles in radians, all in the shape frame.
+const COLLISION_SHAPE_TYPES = ["sphere", "ellipsoid", "box", "roundedBox", "cylinder", "roundedCylinder", "capsule",
+    "convexHull", "triangleMesh", "barrel", "point", "segment", "triangle", "connectedTriangle", "cone",
+    "tetrahedron", "path2D", "segment2D", "arc2D", "unknown"];
+// ChCollisionShape::GetTypeAsString, by type code.
+const COLLISION_SHAPE_NAMES = ["SPHERE", "ELLIPSOID", "BOX", "ROUNDEDBOX", "CYLINDER", "ROUNDEDCYL", "CAPSULE",
+    "CONVEXHULL", "TRIANGLEMESH", "BARREL", "POINT", "SEGMENT", "TRIANGLE", "CONNECTEDTRIANGLE", "CONE",
+    "TETRAHEDRON", "PATH2D", "SEGMENT2D", "ARC2D", "UNKNOWN_SHAPE"];
+export async function createCollisionShape(source, options) {
+    check(Object.prototype.toString.call(options) === "[object Object]");
+    const {type, material = null, empty = false, ...p} = options;
+    const kind = COLLISION_SHAPE_TYPES.indexOf(type);
+    const method = [null, "nsc", "smc"].indexOf(material) - 1;
+    check(kind >= 0 && method >= -1 && typeof empty === "boolean");
+    const bit = b => (check(typeof b === "boolean"), Number(b));
+    const list = (a, n) => (check(Array.isArray(a) && (n === undefined || a.length === n) && a.length <= 65536), a);
+    const points = a => list(a).flatMap(vector);
+    const arc = a => [...vector(a.origin), a.radius, a.angle1, a.angle2, bit(a.counterclockwise)];
+    const encode = {
+        sphere: () => [p.radius], ellipsoid: () => vector(p.axes), box: () => vector(p.lengths),
+        roundedBox: () => [...vector(p.lengths), p.sphereRadius], cylinder: () => [p.radius, p.height],
+        roundedCylinder: () => [p.radius, p.height, p.sphereRadius], capsule: () => [p.radius, p.height],
+        cone: () => [p.radius, p.height], convexHull: () => points(p.points),
+        triangleMesh: () => [bit(p.isStatic), bit(p.isConvex), p.radius ?? 0, list(p.vertices).length,
+            list(p.faces).length, ...points(p.vertices), ...p.faces.flatMap(f => list(f, 3))],
+        barrel: () => [p.yLow, p.yHigh, p.axisVert, p.axisHor, p.rOffset],
+        point: () => [...vector(p.point), p.radius],
+        segment: () => [...points(list(p.points, 2)), ...list(p.owns, 2).map(bit), p.radius],
+        triangle: () => points(list(p.vertices, 3)),
+        connectedTriangle: () => [...points(list(p.vertices, 3)), ...list(p.neighbors, 3).map(n => Number(n !== null)),
+            ...p.neighbors.flatMap(n => n === null ? [0, 0, 0] : vector(n)), ...list(p.ownsVertex, 3).map(bit),
+            ...list(p.ownsEdge, 3).map(bit), p.sphereRadius],
+        path2D: () => [p.sweepRadius ?? 0.001, ...list(p.pieces).flatMap(q => {
+            check(q && (q.type === "segment" || q.type === "arc"));
+            const d = q.duration ?? 1;
+            return q.type === "segment" ? [0, ...vector(q.start), ...vector(q.end), 0, 0, d] : [1, ...arc(q), 0, d];
+        })],
+        segment2D: () => [...vector(p.start), ...vector(p.end), p.sweepRadius],
+        arc2D: () => [...arc(p), p.sweepRadius], tetrahedron: () => [], unknown: () => [],
+    };
+    const wasm = await instantiate(source);
+    if (empty) {
+        check(Object.keys(p).length === 0);
+    } else {
+        writeVectors(wasm, wasm.mesh_values, encode[type]());
+    }
+    check(wasm.collision_shape_new(kind, method, empty));
+    const value = x => Number.isNaN(x) ? null : x;
+    const triple = a => Number.isNaN(a[0]) ? null : Array.from(a);
+    return {
+        setMutable(mutable) { check(wasm.collision_shape_set_mutable(bit(mutable))); },
+        setParentShape(parent) {
+            check(parent === null || (Number.isInteger(parent) && parent >= 0));
+            check(wasm.collision_shape_set_parent(parent ?? -1));
+        },
+        state() {
+            const d = geometryResult(wasm, wasm.collision_shape_state());
+            return {
+                type: COLLISION_SHAPE_TYPES[d[0]], typeName: COLLISION_SHAPE_NAMES[d[0]], hasMaterial: d[1] === 1,
+                contactMethod: [null, "nsc", "smc"][d[2] + 1], isMutable: d[3] === 1, parentShape: d[4] === -1 ? null : d[4],
+                boundingBox: {min: Array.from(d.slice(5, 8)), max: Array.from(d.slice(8, 11))},
+                radius: value(d[11]), height: value(d[12]), capsuleLength: value(d[13]), lengths: triple(d.slice(14, 17)),
+                halfLengths: triple(d.slice(17, 20)), sweepRadius: value(d[20]), parameters: Array.from(d.slice(21)),
+            };
+        },
+    };
+}
+
 // ChCollisionInfo: one record {modelA, modelB, shapeA, shapeB (indices or
 // null), vpA, vpB, vN, distance, effRadius, reactionCache (six values or
 // null)} and the default effective radius of curvature in meters, which

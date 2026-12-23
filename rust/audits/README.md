@@ -24,7 +24,7 @@ item or a test that never names the item.
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | src/chrono | 1 | 1 | 0 | 1 | 0 | — |
 | src/chrono/assets | 27 | 538 | 370 | 0 | 168 | 31.2% |
-| src/chrono/collision | 25 | 425 | 255 | 0 | 170 | 40.0% |
+| src/chrono/collision | 25 | 425 | 124 | 18 | 283 | 69.5% |
 | src/chrono/collision/bullet | 3 | 109 | 31 | 38 | 40 | 56.3% |
 | src/chrono/collision/multicore | 8 | 274 | 68 | 0 | 206 | 75.2% |
 | src/chrono/core | 28 | 1011 | 133 | 0 | 878 | 86.8% |
@@ -194,7 +194,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1522 | 30014 | 13869 | 1966 | 14179 | 50.6% |
+| **All folders** | 1522 | 30014 | 13738 | 1984 | 14292 | 51.0% |
 
 ## Entries by header
 
@@ -231,26 +231,26 @@ item or a test that never names the item.
 | [ChCollisionInfo.h](ChCollisionInfo.h.tsv) | 16 | 0 | 0 | 16 | 0 / 0 / 16 | 0 / 0 / 16 | 0 / 0 / 16 | 100.0% | 100.0% | 100.0% |
 | [ChCollisionModel.h](ChCollisionModel.h.tsv) | 45 | 28 | 0 | 17 | 17 / 0 / 28 | 27 / 0 / 18 | 22 / 0 / 23 | 62.2% | 40.0% | 51.1% |
 | [ChCollisionPair.h](ChCollisionPair.h.tsv) | 18 | 0 | 0 | 18 | 0 / 0 / 18 | 0 / 0 / 18 | 0 / 0 / 18 | 100.0% | 100.0% | 100.0% |
-| [ChCollisionShape.h](ChCollisionShape.h.tsv) | 37 | 17 | 0 | 20 | 17 / 0 / 20 | 17 / 0 / 20 | 17 / 0 / 20 | 54.1% | 54.1% | 54.1% |
-| [ChCollisionShapeArc2D.h](ChCollisionShapeArc2D.h.tsv) | 8 | 8 | 0 | 0 | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChCollisionShapeBarrel.h](ChCollisionShapeBarrel.h.tsv) | 12 | 12 | 0 | 0 | 12 / 0 / 0 | 12 / 0 / 0 | 12 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChCollisionShapeBox.h](ChCollisionShapeBox.h.tsv) | 12 | 8 | 0 | 4 | 4 / 0 / 8 | 8 / 0 / 4 | 4 / 0 / 8 | 66.7% | 33.3% | 66.7% |
-| [ChCollisionShapeCapsule.h](ChCollisionShapeCapsule.h.tsv) | 12 | 9 | 0 | 3 | 4 / 0 / 8 | 9 / 0 / 3 | 6 / 0 / 6 | 66.7% | 25.0% | 50.0% |
-| [ChCollisionShapeCone.h](ChCollisionShapeCone.h.tsv) | 11 | 6 | 0 | 5 | 6 / 0 / 5 | 6 / 0 / 5 | 6 / 0 / 5 | 45.5% | 45.5% | 45.5% |
-| [ChCollisionShapeConnectedTriangle.h](ChCollisionShapeConnectedTriangle.h.tsv) | 20 | 18 | 0 | 2 | 18 / 0 / 2 | 18 / 0 / 2 | 18 / 0 / 2 | 10.0% | 10.0% | 10.0% |
-| [ChCollisionShapeConvexHull.h](ChCollisionShapeConvexHull.h.tsv) | 9 | 3 | 0 | 6 | 3 / 0 / 6 | 3 / 0 / 6 | 3 / 0 / 6 | 66.7% | 66.7% | 66.7% |
-| [ChCollisionShapeCylinder.h](ChCollisionShapeCylinder.h.tsv) | 11 | 8 | 0 | 3 | 4 / 0 / 7 | 8 / 0 / 3 | 4 / 0 / 7 | 63.6% | 27.3% | 63.6% |
-| [ChCollisionShapeEllipsoid.h](ChCollisionShapeEllipsoid.h.tsv) | 12 | 6 | 0 | 6 | 6 / 0 / 6 | 6 / 0 / 6 | 6 / 0 / 6 | 50.0% | 50.0% | 50.0% |
-| [ChCollisionShapePath2D.h](ChCollisionShapePath2D.h.tsv) | 8 | 8 | 0 | 0 | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChCollisionShapePoint.h](ChCollisionShapePoint.h.tsv) | 9 | 9 | 0 | 0 | 9 / 0 / 0 | 9 / 0 / 0 | 9 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChCollisionShapeRoundedBox.h](ChCollisionShapeRoundedBox.h.tsv) | 13 | 6 | 0 | 7 | 6 / 0 / 7 | 6 / 0 / 7 | 6 / 0 / 7 | 53.8% | 53.8% | 53.8% |
-| [ChCollisionShapeRoundedCylinder.h](ChCollisionShapeRoundedCylinder.h.tsv) | 12 | 6 | 0 | 6 | 6 / 0 / 6 | 6 / 0 / 6 | 6 / 0 / 6 | 50.0% | 50.0% | 50.0% |
-| [ChCollisionShapeSegment.h](ChCollisionShapeSegment.h.tsv) | 11 | 11 | 0 | 0 | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChCollisionShapeSegment2D.h](ChCollisionShapeSegment2D.h.tsv) | 8 | 8 | 0 | 0 | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChCollisionShapeSphere.h](ChCollisionShapeSphere.h.tsv) | 10 | 7 | 0 | 3 | 6 / 0 / 4 | 7 / 0 / 3 | 6 / 0 / 4 | 40.0% | 30.0% | 40.0% |
-| [ChCollisionShapeTriangle.h](ChCollisionShapeTriangle.h.tsv) | 9 | 6 | 0 | 3 | 6 / 0 / 3 | 6 / 0 / 3 | 6 / 0 / 3 | 33.3% | 33.3% | 33.3% |
-| [ChCollisionShapeTriangleMesh.h](ChCollisionShapeTriangleMesh.h.tsv) | 11 | 8 | 0 | 3 | 6 / 0 / 5 | 8 / 0 / 3 | 6 / 0 / 5 | 45.5% | 27.3% | 45.5% |
-| [ChCollisionShapes.h](ChCollisionShapes.h.tsv) | 18 | 6 | 0 | 12 | 6 / 0 / 12 | 6 / 0 / 12 | 6 / 0 / 12 | 66.7% | 66.7% | 66.7% |
+| [ChCollisionShape.h](ChCollisionShape.h.tsv) | 37 | 3 | 1 | 33 | 3 / 1 / 33 | 3 / 1 / 33 | 3 / 1 / 33 | 91.7% | 91.7% | 91.7% |
+| [ChCollisionShapeArc2D.h](ChCollisionShapeArc2D.h.tsv) | 8 | 2 | 1 | 5 | 2 / 1 / 5 | 2 / 1 / 5 | 2 / 1 / 5 | 71.4% | 71.4% | 71.4% |
+| [ChCollisionShapeBarrel.h](ChCollisionShapeBarrel.h.tsv) | 12 | 2 | 1 | 9 | 2 / 1 / 9 | 2 / 1 / 9 | 2 / 1 / 9 | 81.8% | 81.8% | 81.8% |
+| [ChCollisionShapeBox.h](ChCollisionShapeBox.h.tsv) | 12 | 2 | 1 | 9 | 2 / 1 / 9 | 2 / 1 / 9 | 2 / 1 / 9 | 81.8% | 81.8% | 81.8% |
+| [ChCollisionShapeCapsule.h](ChCollisionShapeCapsule.h.tsv) | 12 | 2 | 1 | 9 | 2 / 1 / 9 | 2 / 1 / 9 | 2 / 1 / 9 | 81.8% | 81.8% | 81.8% |
+| [ChCollisionShapeCone.h](ChCollisionShapeCone.h.tsv) | 11 | 2 | 1 | 8 | 2 / 1 / 8 | 2 / 1 / 8 | 2 / 1 / 8 | 80.0% | 80.0% | 80.0% |
+| [ChCollisionShapeConnectedTriangle.h](ChCollisionShapeConnectedTriangle.h.tsv) | 20 | 2 | 1 | 17 | 2 / 1 / 17 | 2 / 1 / 17 | 2 / 1 / 17 | 89.5% | 89.5% | 89.5% |
+| [ChCollisionShapeConvexHull.h](ChCollisionShapeConvexHull.h.tsv) | 9 | 2 | 0 | 7 | 2 / 0 / 7 | 2 / 0 / 7 | 2 / 0 / 7 | 77.8% | 77.8% | 77.8% |
+| [ChCollisionShapeCylinder.h](ChCollisionShapeCylinder.h.tsv) | 11 | 2 | 1 | 8 | 2 / 1 / 8 | 2 / 1 / 8 | 2 / 1 / 8 | 80.0% | 80.0% | 80.0% |
+| [ChCollisionShapeEllipsoid.h](ChCollisionShapeEllipsoid.h.tsv) | 12 | 2 | 1 | 9 | 2 / 1 / 9 | 2 / 1 / 9 | 2 / 1 / 9 | 81.8% | 81.8% | 81.8% |
+| [ChCollisionShapePath2D.h](ChCollisionShapePath2D.h.tsv) | 8 | 2 | 1 | 5 | 2 / 1 / 5 | 2 / 1 / 5 | 2 / 1 / 5 | 71.4% | 71.4% | 71.4% |
+| [ChCollisionShapePoint.h](ChCollisionShapePoint.h.tsv) | 9 | 2 | 1 | 6 | 2 / 1 / 6 | 2 / 1 / 6 | 2 / 1 / 6 | 75.0% | 75.0% | 75.0% |
+| [ChCollisionShapeRoundedBox.h](ChCollisionShapeRoundedBox.h.tsv) | 13 | 2 | 1 | 10 | 2 / 1 / 10 | 2 / 1 / 10 | 2 / 1 / 10 | 83.3% | 83.3% | 83.3% |
+| [ChCollisionShapeRoundedCylinder.h](ChCollisionShapeRoundedCylinder.h.tsv) | 12 | 2 | 1 | 9 | 2 / 1 / 9 | 2 / 1 / 9 | 2 / 1 / 9 | 81.8% | 81.8% | 81.8% |
+| [ChCollisionShapeSegment.h](ChCollisionShapeSegment.h.tsv) | 11 | 2 | 1 | 8 | 2 / 1 / 8 | 2 / 1 / 8 | 2 / 1 / 8 | 80.0% | 80.0% | 80.0% |
+| [ChCollisionShapeSegment2D.h](ChCollisionShapeSegment2D.h.tsv) | 8 | 2 | 1 | 5 | 2 / 1 / 5 | 2 / 1 / 5 | 2 / 1 / 5 | 71.4% | 71.4% | 71.4% |
+| [ChCollisionShapeSphere.h](ChCollisionShapeSphere.h.tsv) | 10 | 2 | 1 | 7 | 2 / 1 / 7 | 2 / 1 / 7 | 2 / 1 / 7 | 77.8% | 77.8% | 77.8% |
+| [ChCollisionShapeTriangle.h](ChCollisionShapeTriangle.h.tsv) | 9 | 2 | 1 | 6 | 2 / 1 / 6 | 2 / 1 / 6 | 2 / 1 / 6 | 75.0% | 75.0% | 75.0% |
+| [ChCollisionShapeTriangleMesh.h](ChCollisionShapeTriangleMesh.h.tsv) | 11 | 2 | 1 | 8 | 2 / 1 / 8 | 2 / 1 / 8 | 2 / 1 / 8 | 80.0% | 80.0% | 80.0% |
+| [ChCollisionShapes.h](ChCollisionShapes.h.tsv) | 18 | 0 | 0 | 18 | 0 / 0 / 18 | 0 / 0 / 18 | 0 / 0 / 18 | 100.0% | 100.0% | 100.0% |
 | [ChCollisionSystem.h](ChCollisionSystem.h.tsv) | 57 | 21 | 0 | 36 | 20 / 0 / 37 | 20 / 0 / 37 | 21 / 0 / 36 | 64.9% | 64.9% | 63.2% |
 | [ChConvexDecomposition.h](ChConvexDecomposition.h.tsv) | 36 | 36 | 0 | 0 | 36 / 0 / 0 | 36 / 0 / 0 | 36 / 0 / 0 | 0.0% | 0.0% | 0.0% |
 | [(folder)](bullet.folder.tsv) | 74 | 20 | 38 | 16 | 19 / 38 / 17 | 20 / 38 / 16 | 19 / 38 / 17 | 47.2% | 44.4% | 47.2% |
@@ -1722,7 +1722,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30014 | 13869 | 1966 | 14179 | 10732 / 1970 / 17312 | 12577 / 1971 / 15466 | 12749 / 1984 / 15281 | 61.7% | 55.2% | 54.5% |
+| **All reviewed declarations** | 30014 | 13738 | 1984 | 14292 | 10617 / 1988 / 17409 | 12446 / 1989 / 15579 | 12632 / 2002 / 15380 | 62.1% | 55.6% | 54.9% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

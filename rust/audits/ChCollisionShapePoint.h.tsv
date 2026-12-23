@@ -1,10 +1,10 @@
 name	line	rust	js	evidence
-class ChApi ChCollisionShapePoint	27	missing	missing	missing — No point collision shape. FEA node contacts in rust/src/fea/projection.rs carry a radius per contact pair.
-ChCollisionShapePoint()	29	missing	missing	missing — No point collision shape.
-ChCollisionShapePoint(material, point, radius)	30	missing	missing	missing — No point collision shape.
-~ChCollisionShapePoint()	32	missing	missing	missing — Managed by Rust and JS lifetimes.
-GetPoint	35	missing	missing	missing — No point collision shape.
-GetRadius	38	missing	missing	missing — No point collision shape.
-GetBoundingBox	41	missing	missing	missing — No point collision shape.
+class ChApi ChCollisionShapePoint	27	rust/src/collision/shape.rs ShapeGeometry::Point	createCollisionShape type	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — One CollisionShape with type-specific geometry.
+ChCollisionShapePoint()	29	rust/src/collision/shape.rs CollisionShape::empty	createCollisionShape empty	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Zero-size geometry; fields C++ leaves uninitialized start at zero.
+ChCollisionShapePoint(material, point, radius)	30	rust/src/collision/shape.rs CollisionShape::new	createCollisionShape	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — From the geometry; invalid values build nothing.
+~ChCollisionShapePoint()	32	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetPoint	35	rust/src/collision/shape.rs ShapeGeometry::Point	createCollisionShape state parameters	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Point and radius.
+GetRadius	38	rust/src/collision/shape.rs CollisionShape::radius	createCollisionShape state radius	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Zero for the default geometry.
+GetBoundingBox	41	rust/src/collision/shape.rs CollisionShape::bounding_box	createCollisionShape state boundingBox	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Shape frame.
 ArchiveOut	44	missing	missing	missing — No collision shape archive output.
 ArchiveIn	47	missing	missing	missing — No collision shape archive input.

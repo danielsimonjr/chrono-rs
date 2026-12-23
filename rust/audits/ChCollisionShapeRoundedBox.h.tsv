@@ -1,11 +1,11 @@
 name	line	rust	js	evidence
 class ChApi ChCollisionShapeRoundedBox	27	rust/src/collision/prims.rs ConvexShape::RoundedBox	collidePrimitives type roundedBox	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs (not named) — Narrowphase input only. A body cannot carry a rounded box.
-ChCollisionShapeRoundedBox()	29	missing	missing	missing — No empty shape. Every shape is built from its dimensions.
+ChCollisionShapeRoundedBox()	29	rust/src/collision/shape.rs CollisionShape::empty	createCollisionShape empty	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Zero-size geometry; fields C++ leaves uninitialized start at zero.
 ChCollisionShapeRoundedBox(material, length_x, length_y, length_z, sradius)	30	rust/src/collision/prims.rs ConvexShape::RoundedBox	collidePrimitives half sweep	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs (not named) — Takes outer half-lengths and the sweep radius. No material.
 ChCollisionShapeRoundedBox(material, lengths, sradius)	35	rust/src/collision/prims.rs ConvexShape::RoundedBox	collidePrimitives half sweep	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs (not named) — Takes outer half-lengths and the sweep radius. No material.
-ChCollisionShapeRoundedBox(material, box)	36	missing	missing	missing — No conversion from rust/src/geometry/rounded.rs RoundedBox.
-~ChCollisionShapeRoundedBox()	38	missing	missing	missing — Managed by Rust and JS lifetimes.
-GetGeometry	41	missing	missing	missing — The variant holds dimensions, not a solid object.
+ChCollisionShapeRoundedBox(material, box)	36	rust/src/collision/shape.rs CollisionShape::new	createCollisionShape	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — From the geometry; invalid values build nothing.
+~ChCollisionShapeRoundedBox()	38	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetGeometry	41	rust/src/collision/shape.rs CollisionShape::geometry	createCollisionShape state parameters	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Type-specific geometry.
 GetHalflengths	44	rust/src/collision/prims.rs ConvexShape::RoundedBox	collidePrimitives half	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs (not named) — Field half.
 GetLengths	47	rust/src/geometry/rounded.rs RoundedBox::lengths	roundedBoxProperties.lengths	rust/tests/rounded_solids.rs + rust/tests/rounded_solids.mjs — Solid type only. The variant holds half-lengths.
 GetSweepRadius	50	rust/src/collision/prims.rs ConvexShape::RoundedBox	collidePrimitives sweep	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs (not named) — Field sweep.

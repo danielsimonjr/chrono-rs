@@ -1,0 +1,609 @@
+//! The collision shapes of Chrono (src/chrono/collision/ChCollisionShape*.h):
+//! one `CollisionShape` with the type-specific geometry in `ShapeGeometry`.
+//! Lengths are in meters, angles in radians, and every shape is expressed in
+//! its own frame, as the C++ classes are. The geometry reuses the solid and
+//! line types of the port (`Sphere`, `Cuboid`, `Cylinder`, `Piece`, ...) and
+//! their bounds.
+//!
+//! Points that C++ keeps by pointer into the owner (`ChCollisionShapeSegment`,
+//! `ChCollisionShapeConnectedTriangle`) are copied here. Fields that a C++
+//! default constructor leaves uninitialized (the barrel dimensions, the
+//! segment and connected triangle points, the 2D sweep radii) start at zero.
+
+use crate::{
+    geometry::{
+        Aabb, Capsule, Cone, Cuboid, Cylinder, Ellipsoid, RoundedBox, RoundedCylinder, Sphere,
+    },
+    line_path::{LinePath, Piece},
+    math::{Frame, Vec3},
+    physics::contact_material::{ContactMaterial, ContactMethod},
+    surface::{Triangle, TriangleMesh},
+};
+use std::f64::consts::TAU;
+
+/// `ChCollisionShape::Type`, in the order of its integer codes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShapeType {
+    Sphere,
+    Ellipsoid,
+    Box,
+    RoundedBox,
+    Cylinder,
+    RoundedCylinder,
+    Capsule,
+    ConvexHull,
+    TriangleMesh,
+    Barrel,
+    Point,
+    Segment,
+    Triangle,
+    ConnectedTriangle,
+    Cone,
+    Tetrahedron,
+    Path2D,
+    Segment2D,
+    Arc2D,
+    Unknown,
+}
+
+impl ShapeType {
+    /// All types in code order.
+    pub const ALL: [ShapeType; 20] = [
+        Self::Sphere,
+        Self::Ellipsoid,
+        Self::Box,
+        Self::RoundedBox,
+        Self::Cylinder,
+        Self::RoundedCylinder,
+        Self::Capsule,
+        Self::ConvexHull,
+        Self::TriangleMesh,
+        Self::Barrel,
+        Self::Point,
+        Self::Segment,
+        Self::Triangle,
+        Self::ConnectedTriangle,
+        Self::Cone,
+        Self::Tetrahedron,
+        Self::Path2D,
+        Self::Segment2D,
+        Self::Arc2D,
+        Self::Unknown,
+    ];
+
+    /// The integer value of the C++ enumerator.
+    pub fn code(self) -> u32 {
+        Self::ALL.iter().position(|&t| t == self).unwrap_or(19) as u32
+    }
+
+    /// The type with the given integer value.
+    pub fn from_code(code: u32) -> Option<Self> {
+        Self::ALL.get(code as usize).copied()
+    }
+
+    /// `ChCollisionShape::GetTypeAsString`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Sphere => "SPHERE",
+            Self::Ellipsoid => "ELLIPSOID",
+            Self::Box => "BOX",
+            Self::RoundedBox => "ROUNDEDBOX",
+            Self::Cylinder => "CYLINDER",
+            Self::RoundedCylinder => "ROUNDEDCYL",
+            Self::Capsule => "CAPSULE",
+            Self::ConvexHull => "CONVEXHULL",
+            Self::TriangleMesh => "TRIANGLEMESH",
+            Self::Barrel => "BARREL",
+            Self::Point => "POINT",
+            Self::Segment => "SEGMENT",
+            Self::Triangle => "TRIANGLE",
+            Self::ConnectedTriangle => "CONNECTEDTRIANGLE",
+            Self::Cone => "CONE",
+            Self::Tetrahedron => "TETRAHEDRON",
+            Self::Path2D => "PATH2D",
+            Self::Segment2D => "SEGMENT2D",
+            Self::Arc2D => "ARC2D",
+            Self::Unknown => "UNKNOWN_SHAPE",
+        }
+    }
+}
+
+/// `ChCollisionShapeBarrel` fields: the bottom and top levels, the vertical
+/// and horizontal ellipse axes, and the lateral offset (radius at top and
+/// bottom).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Barrel {
+    pub y_low: f64,
+    pub y_high: f64,
+    pub axis_vert: f64,
+    pub axis_hor: f64,
+    pub r_offset: f64,
+}
+
+/// `ChCollisionShapeSegment` fields: the end points `P1`, `P2`, which end
+/// points this segment owns (`ownsP1`, `ownsP2`) and the radius.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SegmentShape {
+    pub points: [Vec3; 2],
+    pub owns: [bool; 2],
+    pub radius: f64,
+}
+
+/// `ChCollisionShapeConnectedTriangle` fields: the vertices `V1..V3`, the
+/// neighboring vertex across each edge if any (`eP1..eP3`), the vertex and
+/// edge ownership flags and the swept sphere radius `sradius`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ConnectedTriangle {
+    pub vertices: [Vec3; 3],
+    pub neighbors: [Option<Vec3>; 3],
+    pub owns_vertex: [bool; 3],
+    pub owns_edge: [bool; 3],
+    pub sphere_radius: f64,
+}
+
+/// The type-specific part of a collision shape. `None` geometry is the
+/// zero-size geometry of a C++ default constructor.
+#[derive(Clone, Debug)]
+pub enum ShapeGeometry {
+    /// A bare `ChCollisionShape` of the given type.
+    Base(ShapeType),
+    Sphere(Option<Sphere>),
+    Ellipsoid(Option<Ellipsoid>),
+    Box(Option<Cuboid>),
+    RoundedBox(Option<RoundedBox>),
+    Cylinder(Option<Cylinder>),
+    RoundedCylinder(Option<RoundedCylinder>),
+    Capsule(Option<Capsule>),
+    Cone(Option<Cone>),
+    /// `ChCollisionShapeConvexHull` points.
+    ConvexHull(Vec<Vec3>),
+    /// `ChCollisionShapeTriangleMesh`: the mesh (none from the default
+    /// constructor), the static and convex flags and the outward sweep radius.
+    TriangleMesh {
+        mesh: Option<TriangleMesh>,
+        is_static: bool,
+        is_convex: bool,
+        radius: f64,
+    },
+    Barrel(Barrel),
+    /// `ChCollisionShapePoint`: the point and its radius.
+    Point {
+        point: Vec3,
+        radius: f64,
+    },
+    Segment(SegmentShape),
+    Triangle(Triangle),
+    ConnectedTriangle(ConnectedTriangle),
+    /// `ChCollisionShapePath2D`: the path (none from the default constructor)
+    /// and the sweep radius.
+    Path2D {
+        path: Option<LinePath>,
+        sweep_radius: f64,
+    },
+    /// `ChCollisionShapeSegment2D`: a `Piece::Segment` and the sweep radius.
+    Segment2D {
+        segment: Piece,
+        sweep_radius: f64,
+    },
+    /// `ChCollisionShapeArc2D`: a `Piece::Arc` and the sweep radius.
+    Arc2D {
+        arc: Piece,
+        sweep_radius: f64,
+    },
+}
+
+/// `ChCollisionShape` and its subclasses.
+#[derive(Clone, Debug)]
+pub struct CollisionShape {
+    geometry: ShapeGeometry,
+    material: Option<ContactMaterial>,
+    mutable: bool,
+    parent: Option<usize>,
+}
+
+fn finite(v: Vec3) -> bool {
+    v.is_finite()
+}
+
+fn length(x: f64) -> bool {
+    x.is_finite() && x >= 0.
+}
+
+impl CollisionShape {
+    fn with(geometry: ShapeGeometry, material: Option<ContactMaterial>) -> Self {
+        Self {
+            geometry,
+            material,
+            mutable: false,
+            parent: None,
+        }
+    }
+
+    /// `ChCollisionShape(type)` and `ChCollisionShape(type, material)`: a bare
+    /// shape with no geometry of its own.
+    pub fn base(kind: ShapeType, material: Option<ContactMaterial>) -> Self {
+        Self::with(ShapeGeometry::Base(kind), material)
+    }
+
+    /// The default constructor of each shape class: no material, zero-size
+    /// geometry, a point radius of 0.01, the `ChLineArc` default arc (unit
+    /// radius from 2π to 0, clockwise) and zero for fields C++ leaves
+    /// uninitialized. `Unknown` and `Tetrahedron` give a bare shape.
+    pub fn empty(kind: ShapeType) -> Self {
+        use ShapeGeometry as G;
+        let geometry = match kind {
+            ShapeType::Sphere => G::Sphere(None),
+            ShapeType::Ellipsoid => G::Ellipsoid(None),
+            ShapeType::Box => G::Box(None),
+            ShapeType::RoundedBox => G::RoundedBox(None),
+            ShapeType::Cylinder => G::Cylinder(None),
+            ShapeType::RoundedCylinder => G::RoundedCylinder(None),
+            ShapeType::Capsule => G::Capsule(None),
+            ShapeType::Cone => G::Cone(None),
+            ShapeType::ConvexHull => G::ConvexHull(Vec::new()),
+            ShapeType::TriangleMesh => G::TriangleMesh {
+                mesh: None,
+                is_static: false,
+                is_convex: false,
+                radius: 0.,
+            },
+            ShapeType::Barrel => G::Barrel(Barrel::default()),
+            ShapeType::Point => G::Point {
+                point: Vec3::ZERO,
+                radius: 0.01,
+            },
+            ShapeType::Segment => G::Segment(SegmentShape::default()),
+            ShapeType::Triangle => G::Triangle(Triangle([Vec3::ZERO; 3])),
+            ShapeType::ConnectedTriangle => G::ConnectedTriangle(ConnectedTriangle::default()),
+            ShapeType::Path2D => G::Path2D {
+                path: None,
+                sweep_radius: 0.,
+            },
+            ShapeType::Segment2D => G::Segment2D {
+                segment: Piece::Segment {
+                    start: Vec3::ZERO,
+                    end: Vec3::ZERO,
+                },
+                sweep_radius: 0.,
+            },
+            ShapeType::Arc2D => G::Arc2D {
+                arc: Piece::Arc {
+                    origin: Frame::IDENTITY,
+                    radius: 1.,
+                    angle1: TAU,
+                    angle2: 0.,
+                    counterclockwise: false,
+                },
+                sweep_radius: 0.,
+            },
+            ShapeType::Tetrahedron | ShapeType::Unknown => G::Base(kind),
+        };
+        Self::with(geometry, None)
+    }
+
+    /// A shape from its geometry. None, with nothing built, when a value is
+    /// not finite, a radius or length is negative, or a `Segment2D` or
+    /// `Arc2D` does not hold the matching `Piece`.
+    pub fn new(geometry: ShapeGeometry, material: Option<ContactMaterial>) -> Option<Self> {
+        use ShapeGeometry as G;
+        let ok = match &geometry {
+            G::ConvexHull(points) => points.iter().all(|&p| finite(p)),
+            G::TriangleMesh { radius, .. } => length(*radius),
+            G::Barrel(b) => [b.y_low, b.y_high, b.axis_vert, b.axis_hor, b.r_offset]
+                .iter()
+                .all(|x| x.is_finite()),
+            G::Point { point, radius } => finite(*point) && length(*radius),
+            G::Segment(s) => s.points.iter().all(|&p| finite(p)) && length(s.radius),
+            G::Triangle(t) => t.0.iter().all(|&p| finite(p)),
+            G::ConnectedTriangle(t) => {
+                t.vertices.iter().all(|&p| finite(p))
+                    && t.neighbors.iter().flatten().all(|&p| finite(p))
+                    && length(t.sphere_radius)
+            }
+            G::Path2D { sweep_radius, .. } => length(*sweep_radius),
+            G::Segment2D {
+                segment: Piece::Segment { start, end },
+                sweep_radius,
+            } => finite(*start) && finite(*end) && length(*sweep_radius),
+            G::Arc2D {
+                arc:
+                    Piece::Arc {
+                        origin,
+                        radius,
+                        angle1,
+                        angle2,
+                        ..
+                    },
+                sweep_radius,
+            } => {
+                finite(origin.position)
+                    && origin.rotation.is_finite()
+                    && [*radius, *angle1, *angle2].iter().all(|x| x.is_finite())
+                    && length(*sweep_radius)
+            }
+            G::Segment2D { .. } | G::Arc2D { .. } => false,
+            _ => true,
+        };
+        ok.then(|| Self::with(geometry, material))
+    }
+
+    /// `ChCollisionShapeSphere(material, radius)`.
+    pub fn sphere(material: Option<ContactMaterial>, radius: f64) -> Option<Self> {
+        Self::new(ShapeGeometry::Sphere(Some(Sphere::new(radius)?)), material)
+    }
+
+    /// `ChCollisionShapeEllipsoid(material, axes)`: full axis lengths.
+    pub fn ellipsoid(material: Option<ContactMaterial>, axes: Vec3) -> Option<Self> {
+        Self::new(
+            ShapeGeometry::Ellipsoid(Some(Ellipsoid::new(axes)?)),
+            material,
+        )
+    }
+
+    /// `ChCollisionShapeBox(material, lengths)`: full side lengths.
+    pub fn cuboid(material: Option<ContactMaterial>, lengths: Vec3) -> Option<Self> {
+        Self::new(ShapeGeometry::Box(Some(Cuboid::new(lengths)?)), material)
+    }
+
+    /// `ChCollisionShapeRoundedBox(material, lengths, sradius)`.
+    pub fn rounded_box(
+        material: Option<ContactMaterial>,
+        lengths: Vec3,
+        sphere_radius: f64,
+    ) -> Option<Self> {
+        let geometry = RoundedBox::new(lengths, sphere_radius)?;
+        Self::new(ShapeGeometry::RoundedBox(Some(geometry)), material)
+    }
+
+    /// `ChCollisionShapeCylinder(material, radius, height)`.
+    pub fn cylinder(material: Option<ContactMaterial>, radius: f64, height: f64) -> Option<Self> {
+        Self::new(
+            ShapeGeometry::Cylinder(Some(Cylinder::new(radius, height)?)),
+            material,
+        )
+    }
+
+    /// `ChCollisionShapeRoundedCylinder(material, radius, height, sradius)`.
+    pub fn rounded_cylinder(
+        material: Option<ContactMaterial>,
+        radius: f64,
+        height: f64,
+        sphere_radius: f64,
+    ) -> Option<Self> {
+        let geometry = RoundedCylinder::new(radius, height, sphere_radius)?;
+        Self::new(ShapeGeometry::RoundedCylinder(Some(geometry)), material)
+    }
+
+    /// `ChCollisionShapeCapsule(material, radius, height)`.
+    pub fn capsule(material: Option<ContactMaterial>, radius: f64, height: f64) -> Option<Self> {
+        Self::new(
+            ShapeGeometry::Capsule(Some(Capsule::new(radius, height)?)),
+            material,
+        )
+    }
+
+    /// `ChCollisionShapeCone(material, radius, height)`.
+    pub fn cone(material: Option<ContactMaterial>, radius: f64, height: f64) -> Option<Self> {
+        Self::new(
+            ShapeGeometry::Cone(Some(Cone::new(radius, height)?)),
+            material,
+        )
+    }
+
+    /// `GetType`.
+    pub fn kind(&self) -> ShapeType {
+        use ShapeGeometry as G;
+        match &self.geometry {
+            G::Base(kind) => *kind,
+            G::Sphere(_) => ShapeType::Sphere,
+            G::Ellipsoid(_) => ShapeType::Ellipsoid,
+            G::Box(_) => ShapeType::Box,
+            G::RoundedBox(_) => ShapeType::RoundedBox,
+            G::Cylinder(_) => ShapeType::Cylinder,
+            G::RoundedCylinder(_) => ShapeType::RoundedCylinder,
+            G::Capsule(_) => ShapeType::Capsule,
+            G::Cone(_) => ShapeType::Cone,
+            G::ConvexHull(_) => ShapeType::ConvexHull,
+            G::TriangleMesh { .. } => ShapeType::TriangleMesh,
+            G::Barrel(_) => ShapeType::Barrel,
+            G::Point { .. } => ShapeType::Point,
+            G::Segment(_) => ShapeType::Segment,
+            G::Triangle(_) => ShapeType::Triangle,
+            G::ConnectedTriangle(_) => ShapeType::ConnectedTriangle,
+            G::Path2D { .. } => ShapeType::Path2D,
+            G::Segment2D { .. } => ShapeType::Segment2D,
+            G::Arc2D { .. } => ShapeType::Arc2D,
+        }
+    }
+
+    /// `GetGeometry` of every subclass, and the public fields of the barrel,
+    /// segment and connected triangle classes.
+    pub fn geometry(&self) -> &ShapeGeometry {
+        &self.geometry
+    }
+
+    /// `GetMaterial`.
+    pub fn material(&self) -> Option<&ContactMaterial> {
+        self.material.as_ref()
+    }
+
+    /// `GetContactMethod`, the method of the material. C++ dereferences a
+    /// missing material; None here.
+    pub fn contact_method(&self) -> Option<ContactMethod> {
+        self.material.as_ref().map(ContactMaterial::method)
+    }
+
+    /// `SetMutable`: true for a deformable shape.
+    pub fn set_mutable(&mut self, mutable: bool) {
+        self.mutable = mutable;
+    }
+
+    /// `IsMutable`.
+    pub fn is_mutable(&self) -> bool {
+        self.mutable
+    }
+
+    /// `SetParentShape`: the index of the compound shape this shape belongs
+    /// to, in the caller's shape list.
+    pub fn set_parent_shape(&mut self, parent: Option<usize>) {
+        self.parent = parent;
+    }
+
+    /// `GetParentShape`.
+    pub fn parent_shape(&self) -> Option<usize> {
+        self.parent
+    }
+
+    /// The radius of a sphere, cylinder, rounded cylinder, capsule, cone,
+    /// point, segment or triangle mesh (`GetRadius`, `radius`), 0 for the
+    /// zero-size default geometry. None for other types.
+    pub fn radius(&self) -> Option<f64> {
+        use ShapeGeometry as G;
+        Some(match &self.geometry {
+            G::Sphere(g) => g.map_or(0., Sphere::radius),
+            G::Cylinder(g) => g.map_or(0., Cylinder::radius),
+            G::RoundedCylinder(g) => g.map_or(0., RoundedCylinder::radius),
+            G::Capsule(g) => g.map_or(0., Capsule::radius),
+            G::Cone(g) => g.map_or(0., Cone::radius),
+            G::Point { radius, .. } | G::TriangleMesh { radius, .. } => *radius,
+            G::Segment(s) => s.radius,
+            _ => return None,
+        })
+    }
+
+    /// `GetHeight` of a cylinder, rounded cylinder, capsule or cone.
+    pub fn height(&self) -> Option<f64> {
+        use ShapeGeometry as G;
+        Some(match &self.geometry {
+            G::Cylinder(g) => g.map_or(0., Cylinder::height),
+            G::RoundedCylinder(g) => g.map_or(0., RoundedCylinder::height),
+            G::Capsule(g) => g.map_or(0., Capsule::height),
+            G::Cone(g) => g.map_or(0., Cone::height),
+            _ => return None,
+        })
+    }
+
+    /// `ChCollisionShapeCapsule::GetLength`: height plus both caps.
+    pub fn capsule_length(&self) -> Option<f64> {
+        match &self.geometry {
+            ShapeGeometry::Capsule(g) => Some(g.map_or(0., Capsule::length)),
+            _ => None,
+        }
+    }
+
+    /// `GetLengths` of a box or rounded box, or `GetAxes` of an ellipsoid:
+    /// full lengths.
+    pub fn lengths(&self) -> Option<Vec3> {
+        use ShapeGeometry as G;
+        Some(match &self.geometry {
+            G::Box(g) => g.map_or(Vec3::ZERO, Cuboid::lengths),
+            G::RoundedBox(g) => g.map_or(Vec3::ZERO, RoundedBox::lengths),
+            G::Ellipsoid(g) => g.map_or(Vec3::ZERO, Ellipsoid::axes),
+            _ => return None,
+        })
+    }
+
+    /// `GetHalflengths` of a box or rounded box, or `GetSemiaxes` of an
+    /// ellipsoid.
+    pub fn half_lengths(&self) -> Option<Vec3> {
+        self.lengths().map(|l| l * 0.5)
+    }
+
+    /// `GetSweepRadius` of a rounded box, rounded cylinder, path, segment or
+    /// arc.
+    pub fn sweep_radius(&self) -> Option<f64> {
+        use ShapeGeometry as G;
+        Some(match &self.geometry {
+            G::RoundedBox(g) => g.map_or(0., RoundedBox::sphere_radius),
+            G::RoundedCylinder(g) => g.map_or(0., RoundedCylinder::sphere_radius),
+            G::Path2D { sweep_radius, .. }
+            | G::Segment2D { sweep_radius, .. }
+            | G::Arc2D { sweep_radius, .. } => *sweep_radius,
+            _ => return None,
+        })
+    }
+
+    /// `GetBoundingBox` in the shape frame. Shapes whose class does not
+    /// override it (bare shapes, segments, 2D paths, segments and arcs) and
+    /// empty hulls return the inverted `ChAABB()`; the zero-size default
+    /// geometry returns the origin. C++ dereferences the missing mesh of a
+    /// default triangle mesh shape; the inverted box here.
+    pub fn bounding_box(&self) -> Aabb {
+        use ShapeGeometry as G;
+        let origin = Aabb {
+            min: Vec3::ZERO,
+            max: Vec3::ZERO,
+        };
+        let points = |points: &[Vec3]| {
+            let mut bounds = Aabb::default();
+            for &p in points {
+                bounds.include(p);
+            }
+            bounds
+        };
+        match &self.geometry {
+            G::Sphere(g) => g.map_or(origin, Sphere::bounds),
+            G::Ellipsoid(g) => g.map_or(origin, |g| g.properties().bounds),
+            G::Box(g) => g.map_or(origin, Cuboid::bounds),
+            G::RoundedBox(g) => g.map_or(origin, |g| g.properties().bounds),
+            G::Cylinder(g) => g.map_or(origin, |g| g.bounds(Frame::IDENTITY)),
+            G::RoundedCylinder(g) => g.map_or(origin, |g| g.properties().bounds),
+            G::Capsule(g) => g.map_or(origin, |g| g.bounds(Frame::IDENTITY)),
+            G::Cone(g) => g.map_or(origin, |g| g.properties().bounds),
+            G::ConvexHull(p) => points(p),
+            G::Triangle(t) => points(&t.0),
+            G::ConnectedTriangle(t) => points(&t.vertices),
+            G::TriangleMesh { mesh, .. } => mesh
+                .as_ref()
+                .map_or_else(Aabb::default, TriangleMesh::bounds),
+            G::Point { point, radius } => {
+                let r = Vec3::new(*radius, *radius, *radius);
+                Aabb {
+                    min: *point - r,
+                    max: *point + r,
+                }
+            }
+            G::Barrel(b) => {
+                let h = b.axis_hor / 2.;
+                Aabb {
+                    min: Vec3::new(-h, b.y_low.min(-b.axis_vert / 2.), -h),
+                    max: Vec3::new(h, b.y_high.max(b.axis_vert / 2.), h),
+                }
+            }
+            G::Base(_)
+            | G::Segment(_)
+            | G::Path2D { .. }
+            | G::Segment2D { .. }
+            | G::Arc2D { .. } => Aabb::default(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codes_round_trip_and_rejections_build_nothing() {
+        for (k, t) in ShapeType::ALL.iter().enumerate() {
+            assert_eq!(t.code() as usize, k);
+            assert_eq!(ShapeType::from_code(k as u32), Some(*t));
+            assert_eq!(CollisionShape::empty(*t).kind(), *t);
+        }
+        assert_eq!(ShapeType::from_code(20), None);
+        assert!(CollisionShape::sphere(None, -1.).is_none());
+        let point = ShapeGeometry::Point {
+            point: Vec3::new(f64::NAN, 0., 0.),
+            radius: 0.1,
+        };
+        assert!(CollisionShape::new(point, None).is_none());
+        let wrong = ShapeGeometry::Arc2D {
+            arc: Piece::Segment {
+                start: Vec3::ZERO,
+                end: Vec3::X,
+            },
+            sweep_radius: 0.,
+        };
+        assert!(CollisionShape::new(wrong, None).is_none());
+    }
+}

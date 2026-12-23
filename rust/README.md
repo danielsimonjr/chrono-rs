@@ -962,6 +962,18 @@ console.log(pair.state().normDist, pair.cacheFetchSpeed());
 
 `intersection(geo1, geo2)` builds the intersection-only record; C++ leaves its cache pointer uninitialized, the port reports no cache. [collision-pair](tests/collision-pair.csv) replays the compiled header exactly.
 
+### Collision shapes
+
+`collision::CollisionShape` stands for `ChCollisionShape` and its subclasses. It holds the type-specific `ShapeGeometry`, which reuses the solid and line types of the port (`Sphere`, `Cuboid`, `Cylinder`, `RoundedBox`, `Piece`, `LinePath`, `TriangleMesh`, ...), an optional `ContactMaterial`, the mutable flag and an optional parent index. `CollisionShape::empty` gives a class's default constructor (zero-size geometry, a 0.01 m point radius); fields that C++ leaves uninitialized start at zero. The constructors reject non-finite values and negative lengths. `bounding_box` is `GetBoundingBox` in the shape frame: classes without an override return the inverted box, and the rounded box and rounded cylinder ignore their sphere radius as in C++. Points that C++ keeps by pointer (segments and connected triangles) are copied.
+
+```js
+const shape = await createCollisionShape(module, {type: "capsule", material: "nsc", radius: 0.25, height: 3});
+const s = shape.state();
+console.log(s.typeName, s.capsuleLength, s.boundingBox);  // CAPSULE 3.5 {min: [-0.25, -0.25, -1.75], ...}
+```
+
+[collision-shapes](tests/collision-shapes.csv) replays 46 shapes of every class exactly. The shapes do not take part in the rigid-body collision of `physics::System`, which keeps one collider per body; the archive functions are not ported.
+
 ### Collision info records and the default curvature radius
 
 `collision::CollisionInfo` (`ChCollisionInfo`) is the record a collision system reports for one contact: optional model and shape indices, the two absolute points in metres, the normal with respect to A, the signed distance, the effective radius of curvature used by smooth contact, and an optional six-value reaction cache. `copied(true)` and `swap_models` exchange A and B and negate the normal. `CollisionInfo::set_default_effective_curvature_radius` sets the radius that new records start with (0.1 m in C++); the scalar Bullet mesh-primitive contacts and the connected mesh-mesh contacts read it (tested in [collision_info.rs](tests/collision_info.rs)). The multicore `CollisionSystem` keeps its own radius, set with `set_radii`. It is kept per thread, so a Wasm instance has one value. A radius that is not positive and finite is rejected.

@@ -1,12 +1,12 @@
 name	line	rust	js	evidence
 class ChApi ChCollisionShapeCylinder	28	rust/src/physics.rs Body.cylinder	createSystem.addBody cylinder	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Flat-ended cylinder centered on the reference frame along local Z. Also rust/src/collision/prims.rs ConvexShape::Cylinder.
-ChCollisionShapeCylinder()	30	missing	missing	missing — No empty shape. Every shape is built from its dimensions.
+ChCollisionShapeCylinder()	30	rust/src/collision/shape.rs CollisionShape::empty	createCollisionShape empty	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Zero-size geometry; fields C++ leaves uninitialized start at zero.
 ChCollisionShapeCylinder(material, radius, height)	31	rust/src/physics.rs Body::cylinder	createSystem.addBody cylinder	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Radius and full height. Material is set per body.
-ChCollisionShapeCylinder(material, cyl)	32	rust/src/physics.rs Body.cylinder	missing	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Assign a Cylinder to the public field.
-~ChCollisionShapeCylinder()	34	missing	missing	missing — Managed by Rust and JS lifetimes.
-GetGeometry	37	rust/src/physics.rs Body.cylinder	missing	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Public field.
-GetRadius	40	rust/src/geometry/cylinder.rs Cylinder::radius	missing	rust/tests/cylinder.rs — Getter on Body.cylinder.
-GetHeight	43	rust/src/geometry/cylinder.rs Cylinder::height	missing	rust/tests/cylinder.rs — Full height.
+ChCollisionShapeCylinder(material, cyl)	32	rust/src/collision/shape.rs CollisionShape::new	createCollisionShape	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — From the geometry; invalid values build nothing.
+~ChCollisionShapeCylinder()	34	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetGeometry	37	rust/src/collision/shape.rs CollisionShape::geometry	createCollisionShape state parameters	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Type-specific geometry.
+GetRadius	40	rust/src/collision/shape.rs CollisionShape::radius	createCollisionShape state radius	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Zero for the default geometry.
+GetHeight	43	rust/src/collision/shape.rs CollisionShape::height	createCollisionShape state height	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs
 GetBoundingBox	46	rust/src/physics/collision_bounds.rs System::model_bounds	createSystem.modelBounds	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Local bounds with local true. The shape is centered on the reference frame.
 ArchiveOut	49	missing	missing	missing — No collision shape archive output.
 ArchiveIn	52	missing	missing	missing — No collision shape archive input.

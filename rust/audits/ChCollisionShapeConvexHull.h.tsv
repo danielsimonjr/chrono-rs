@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 class ChApi ChCollisionShapeConvexHull	31	rust/src/surface/hull.rs HullPoints	parseConvexHulls, createConvexHull	rust/tests/mesh_hull.rs + rust/tests/mesh_hull.mjs — Standalone local point cloud with an optional closed surface, no collision object registration.
-ChCollisionShapeConvexHull()	33	missing empty object constructor	missing	missing — Requires at least one point per cloud.
+ChCollisionShapeConvexHull()	33	rust/src/collision/shape.rs CollisionShape::empty	createCollisionShape empty	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Zero-size geometry; fields C++ leaves uninitialized start at zero.
 ChCollisionShapeConvexHull(material, points)	34	rust/src/surface/hull.rs HullPoints::new	createConvexHull	rust/tests/mesh_hull.rs + rust/tests/mesh_hull.mjs — Takes ownership of positions. No contact material. JS solid construction requires full dimensionality.
 ~ChCollisionShapeConvexHull()	38	rust/src/surface/hull.rs HullPoints	automatic lifetime	rust/tests/mesh_hull.mjs — Instance ownership keeps separate hulls independent.
 GetPoints()	41	rust/src/surface/hull.rs HullPoints::points	parseConvexHulls positions	rust/tests/mesh_hull.rs + rust/tests/mesh_hull.mjs — All original points including interior and duplicate positions.

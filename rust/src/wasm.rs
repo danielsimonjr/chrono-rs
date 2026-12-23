@@ -264,6 +264,7 @@ mod cms;
 mod collision;
 mod collision_info;
 mod collision_pair;
+mod collision_shape;
 mod composite;
 mod connected;
 mod constant_jerk;

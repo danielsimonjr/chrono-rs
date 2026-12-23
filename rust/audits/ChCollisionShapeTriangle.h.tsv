@@ -1,10 +1,10 @@
 name	line	rust	js	evidence
 class ChApi ChCollisionShapeTriangle	27	rust/src/collision/prims.rs ConvexShape::Triangle	collidePrimitives type triangle	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs (not named) — Narrowphase input only. Vertices are global and the pose is ignored.
-ChCollisionShapeTriangle()	29	missing	missing	missing — No empty shape. Every shape is built from its dimensions.
+ChCollisionShapeTriangle()	29	rust/src/collision/shape.rs CollisionShape::empty	createCollisionShape empty	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Zero-size geometry; fields C++ leaves uninitialized start at zero.
 ChCollisionShapeTriangle(material, p1, p2, p3)	30	rust/src/collision/prims.rs ConvexShape::Triangle	collidePrimitives vertices	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs (not named) — Three global vertices. No material.
-ChCollisionShapeTriangle(material, triangle)	34	missing	missing	missing — No conversion from rust/src/surface/triangle.rs Triangle.
-~ChCollisionShapeTriangle()	36	missing	missing	missing — Managed by Rust and JS lifetimes.
-GetGeometry	39	missing	missing	missing — The variant holds a vertex array, not a triangle object.
+ChCollisionShapeTriangle(material, triangle)	34	rust/src/collision/shape.rs CollisionShape::new	createCollisionShape	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — From the geometry; invalid values build nothing.
+~ChCollisionShapeTriangle()	36	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetGeometry	39	rust/src/collision/shape.rs CollisionShape::geometry	createCollisionShape state parameters	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Type-specific geometry.
 GetBoundingBox	42	rust/src/surface/triangle.rs TriangleQuery.bounds	triangleQuery.bounds	rust/tests/core_triangle.rs + rust/tests/core_triangle.mjs — Geometry query only. The narrowphase triangle has no bounds.
 ArchiveOut	45	missing	missing	missing — No collision shape archive output.
 ArchiveIn	48	missing	missing	missing — No collision shape archive input.

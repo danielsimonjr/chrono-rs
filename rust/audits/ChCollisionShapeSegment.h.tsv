@@ -1,12 +1,12 @@
 name	line	rust	js	evidence
-class ChApi ChCollisionShapeSegment	27	missing	missing	missing — No segment collision shape. FEA edge contacts in rust/src/fea/projection.rs carry radii per contact pair.
-ChCollisionShapeSegment()	29	missing	missing	missing — No segment collision shape.
-ChCollisionShapeSegment(material, point1, point2, owns_point1, owns_point2, radius)	30	missing	missing	missing — No segment collision shape.
-~ChCollisionShapeSegment()	37	missing	missing	missing — Managed by Rust and JS lifetimes.
+class ChApi ChCollisionShapeSegment	27	rust/src/collision/shape.rs ShapeGeometry::Segment	createCollisionShape type	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — One CollisionShape with type-specific geometry.
+ChCollisionShapeSegment()	29	rust/src/collision/shape.rs CollisionShape::empty	createCollisionShape empty	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Zero-size geometry; fields C++ leaves uninitialized start at zero.
+ChCollisionShapeSegment(material, point1, point2, owns_point1, owns_point2, radius)	30	rust/src/collision/shape.rs CollisionShape::new	createCollisionShape	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — From the geometry; invalid values build nothing.
+~ChCollisionShapeSegment()	37	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 ArchiveOut	40	missing	missing	missing — No collision shape archive output.
 ArchiveIn	43	missing	missing	missing — No collision shape archive input.
-P1	45	missing	missing	missing — No segment collision shape.
-P2	46	missing	missing	missing — No segment collision shape.
-ownsP1	47	missing	missing	missing — No segment collision shape.
-ownsP2	48	missing	missing	missing — No segment collision shape.
-radius	49	missing	missing	missing — No segment collision shape.
+P1	45	rust/src/collision/shape.rs SegmentShape.points	createCollisionShape state parameters	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Copied, not a pointer into the owner.
+P2	46	rust/src/collision/shape.rs SegmentShape.points	createCollisionShape state parameters	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Copied, not a pointer into the owner.
+ownsP1	47	rust/src/collision/shape.rs SegmentShape.owns	createCollisionShape state parameters	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs
+ownsP2	48	rust/src/collision/shape.rs SegmentShape.owns	createCollisionShape state parameters	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs
+radius	49	rust/src/collision/shape.rs SegmentShape.radius	createCollisionShape state parameters	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs

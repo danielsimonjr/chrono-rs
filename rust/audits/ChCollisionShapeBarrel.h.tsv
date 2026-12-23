@@ -1,13 +1,13 @@
 name	line	rust	js	evidence
-class ChApi ChCollisionShapeBarrel	32	missing	missing	missing — No barrel collision shape. Chrono's own collision systems do not support it either.
-ChCollisionShapeBarrel()	34	missing	missing	missing — No barrel collision shape.
-ChCollisionShapeBarrel(material, Y_low, Y_high, axis_vert, axis_hor, R_offset)	35	missing	missing	missing — No barrel collision shape.
-~ChCollisionShapeBarrel()	43	missing	missing	missing — Managed by Rust and JS lifetimes.
-GetBoundingBox	46	missing	missing	missing — No barrel collision shape.
+class ChApi ChCollisionShapeBarrel	32	rust/src/collision/shape.rs ShapeGeometry::Barrel	createCollisionShape type	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — One CollisionShape with type-specific geometry.
+ChCollisionShapeBarrel()	34	rust/src/collision/shape.rs CollisionShape::empty	createCollisionShape empty	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Zero-size geometry; fields C++ leaves uninitialized start at zero.
+ChCollisionShapeBarrel(material, Y_low, Y_high, axis_vert, axis_hor, R_offset)	35	rust/src/collision/shape.rs CollisionShape::new	createCollisionShape	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — From the geometry; invalid values build nothing.
+~ChCollisionShapeBarrel()	43	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetBoundingBox	46	rust/src/collision/shape.rs CollisionShape::bounding_box	createCollisionShape state boundingBox	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Shape frame.
 ArchiveOut	49	missing	missing	missing — No collision shape archive output.
 ArchiveIn	52	missing	missing	missing — No collision shape archive input.
-Y_low	54	missing	missing	missing — No barrel collision shape.
-Y_high	55	missing	missing	missing — No barrel collision shape.
-axis_vert	56	missing	missing	missing — No barrel collision shape.
-axis_hor	57	missing	missing	missing — No barrel collision shape.
-R_offset	58	missing	missing	missing — No barrel collision shape.
+Y_low	54	rust/src/collision/shape.rs Barrel.y_low	createCollisionShape state parameters	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs
+Y_high	55	rust/src/collision/shape.rs Barrel.y_high	createCollisionShape state parameters	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs
+axis_vert	56	rust/src/collision/shape.rs Barrel.axis_vert	createCollisionShape state parameters	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs
+axis_hor	57	rust/src/collision/shape.rs Barrel.axis_hor	createCollisionShape state parameters	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs
+R_offset	58	rust/src/collision/shape.rs Barrel.r_offset	createCollisionShape state parameters	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs

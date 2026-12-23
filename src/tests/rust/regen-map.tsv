@@ -78,6 +78,7 @@ collision-bounds.csv	collision-bounds		collision-bounds.csv
 collision-grid.csv	collision-grid		collision-grid.csv
 collision-info.csv	collision-info		collision-info.csv
 collision-pair.csv	collision-pair		collision-pair.csv
+collision-shapes.csv	collision-shapes		collision-shapes.csv
 collision-mpr.csv	collision-prims		collision-mpr.csv
 collision-prims.csv	collision-prims		collision-prims.csv
 collision-system.csv	collision-system		collision-system.csv
