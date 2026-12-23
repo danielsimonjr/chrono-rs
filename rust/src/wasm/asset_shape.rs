@@ -41,8 +41,17 @@ fn output(values: Vec<f64>) -> usize {
     n
 }
 
+/// Most bytes of a curve, mesh or model file in the input buffer. A mesh
+/// text grows several times when parsed, so one call stays below 96 MiB.
+const MAX_TEXT: usize = 8 << 20;
+
 fn input_text() -> Option<String> {
-    INPUT.with_borrow(|bytes| String::from_utf8(bytes.clone()).ok())
+    INPUT.with_borrow(|bytes| {
+        if bytes.len() > MAX_TEXT {
+            return None;
+        }
+        std::str::from_utf8(bytes).ok().map(str::to_owned)
+    })
 }
 
 /// Restores the defaults of the five shapes.
@@ -203,12 +212,15 @@ pub extern "C" fn asset_shape_text(target: u32) -> u32 {
 }
 
 /// GetBoundingBox of the model file whose contents are the input bytes;
-/// `compiled` reads STL as binary only, as the compiled C++ does.
+/// `compiled` reads STL as binary only, as the compiled C++ does. Contents
+/// above 8 MiB give the empty box, as a file that does not load.
 #[no_mangle]
 pub extern "C" fn asset_shape_file_box(compiled: bool) -> usize {
     let b = INPUT.with_borrow(|bytes| {
         SHAPES.with_borrow(|s| {
-            if compiled {
+            if bytes.len() > MAX_TEXT {
+                Aabb::default()
+            } else if compiled {
                 s.file.bounding_box_compiled(bytes)
             } else {
                 s.file.bounding_box(bytes)

@@ -137,5 +137,25 @@ assert.deepEqual(camState(), find(7, 2));
 assert.throws(() => c.setPosition([NaN, 0, 0]), RangeError);
 assert.throws(() => c.setFOV(Infinity), RangeError);
 assert.deepEqual(camState(), find(7, 2));
+// Text inputs above 8 MiB are refused, so one call stays below 96 MiB: a
+// 26 MB OBJ text grew the memory to 245 MiB before this limit.
+{
+    const lines = [];
+    let size = 0;
+    for (let i = 0; size < 7.5 * 1024 * 1024; i++) {
+        const l = `v ${i % 1000} ${(i * i) % 7} ${i % 13}\n`;
+        lines.push(l);
+        size += l.length;
+    }
+    const obj = lines.join("") + "f 1 2 3\n";
+    s.mesh.setMesh(obj);
+    assert.ok(s.memoryBytes() < 96 * 1024 * 1024, `${s.memoryBytes()}`);
+    const big = obj + "#".repeat(1024 * 1024) + "\n";
+    assert.throws(() => s.mesh.setMesh(big), RangeError);
+    assert.throws(() => s.line.setLineGeometryBezier(big), RangeError);
+    s.modelFile.setFilename("big.obj");
+    assert.throws(() => s.modelFile.getBoundingBox(big), RangeError);
+    s.mesh.setMesh(OBJ);
+}
 assert.ok(s.memoryBytes() < 96 * 1024 * 1024, `${s.memoryBytes()}`);
 console.log(`assets_data_shapes: ${rows.length} rows, largest error 0`);
