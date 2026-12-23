@@ -7191,7 +7191,11 @@ temperature field. The field is first order, so the link holds at the
 velocity level: each Newton iteration of EULER_IMPLICIT adds dt Cqᵀ L to
 the residual, tests dt |C| with it and solves the saddle-point system
 [H Cqᵀ; Cq 0] for the change of temperature and multiplier; the multipliers
-restart from zero each step. `link_reaction` is the heat the link puts into
+restart from zero each step. Each link row follows the last of its nodes in
+that system, so the band of the conduction matrix bounds its fill: 2,000
+nodes held by 2,000 chained links solve in 14 MiB of WebAssembly memory
+(`field_memory.mjs`), where rows placed after all temperatures exceed the
+factor limit from about 500 links. `link_reaction` is the heat the link puts into
 its node. Two reports of the class disagree with its own equations:
 ChLinkField::GetReactionOnNode returns −react (the pair's node 1 gets
 +react), and ChLinkFieldField::GetConstraintViolation adds the offset that

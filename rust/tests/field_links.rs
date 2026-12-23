@@ -268,3 +268,50 @@ fn multipliers_restart_each_step() {
     );
     assert!((m.link_reaction(0).unwrap() - held.0).abs() < 1e-9 * held.0);
 }
+
+#[test]
+fn a_chain_of_links_stays_within_the_factor_limit() {
+    // 2,000 nodes held by one link and a chain of 1,999 pairs: link rows
+    // placed after all temperatures would fill past the factor limit.
+    let b = VolumeBox::new(
+        Cells::Hexahedra,
+        Frame::IDENTITY,
+        [124, 3, 3],
+        [12.4, 0.3, 0.3],
+    )
+    .unwrap();
+    let mut m = ThermalModel::new(ThermalMaterial::linear(45., 480., 7800.).unwrap());
+    b.add_to(&mut m).unwrap();
+    assert_eq!(m.node_count(), 2000);
+    for n in 0..2000 {
+        m.set_temperature(n, 300.).unwrap();
+    }
+    m.add_link(TemperatureLink::Node {
+        node: 0,
+        offset: 320.,
+        rate: 0.,
+    })
+    .unwrap();
+    for n in 1..2000 {
+        m.add_link(TemperatureLink::Pair {
+            a: n,
+            b: n - 1,
+            offset: 0.01,
+            rate: 0.,
+        })
+        .unwrap();
+    }
+    let settings = ImplicitSettings {
+        max_iterations: 2,
+        state_tolerance: 1e-6,
+        ..ImplicitSettings::default()
+    };
+    m.step_euler_implicit(10., settings).unwrap();
+    // The convergence test admits dt |C| < 1e-6, so |C| < 1e-7 K for each
+    // link (the chain adds them up along the nodes).
+    for l in 0..2000 {
+        let c = m.link_violation(l, false).unwrap();
+        assert!(c.abs() < 1e-7, "{l}: {c}");
+    }
+    assert!((m.temperatures()[1999] - 339.99).abs() < 2000. * 1e-7);
+}

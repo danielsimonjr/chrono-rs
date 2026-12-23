@@ -5,7 +5,9 @@
 // (55 MiB); 75 × 4 × 4 exceeds the factor limit and is refused after the
 // factorization stops (40 MiB); 2,001 nodes are refused before any
 // allocation. The same block in the thermo-deformation model and 2,000
-// hexahedra stacked on 8 nodes also stay below the limit.
+// hexahedra stacked on 8 nodes also stay below the limit, as do a thermal
+// model of 2,000 nodes held by 2,000 links and 4,000 dependent links,
+// which the factorization refuses.
 const LIMIT = 96 << 20;
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -62,4 +64,32 @@ const states = heat.thermoModel({ conductivity: 1, capacity: 1, density: 1 }, pl
 assert.equal(states.length, 2);
 assert.ok(memory.buffer.byteLength < LIMIT, `${memory.buffer.byteLength >> 20} MiB`);
 report.push(memory.buffer.byteLength >> 20);
-console.log(`field memory: ${report.join(", ")} MiB (accepted block, refused block, refused count, stacked, thermo), limit 96 MiB`);
+// The thermal model with links, in a fresh instance: 2,000 nodes held by
+// one ChLinkField and a chain of 1,999 ChLinkFieldField, as many links as
+// chrono.mjs accepts and as many as can be independent; the saddle-point
+// system has 4,000 rows.
+const chain = block(124, 3, 3);
+assert.equal(chain.nodes.length, 2000);
+const links = [{ node: 0, offset: 320 }, ...chain.nodes.slice(1).map((_, i) => ({ a: i + 1, b: i, offset: 0.01 }))];
+const linked = await createFieldHeat(module);
+const held = linked.model({ conductivity: 45, specificHeat: 480, density: 7800 }, chain.nodes, chain.elements,
+    { temperatures: chain.nodes.map(() => 300), links, steps: 1, dt: 10, maxIterations: 2, tolerance: 1e-6 });
+assert.ok(Math.abs(held[1].temperatures[1999] - (320 + 1999 * 0.01)) < 1e-6);
+assert.ok(memory.buffer.byteLength < LIMIT, `${memory.buffer.byteLength >> 20} MiB`);
+report.push(memory.buffer.byteLength >> 20);
+// The raw export takes up to 4,000 links: the chain twice is dependent, so
+// the factorization fails and the call is refused, still below the limit.
+{
+    const { instance: { exports: raw } } = await WebAssembly.instantiate(module).then(i => ({ instance: i }));
+    const values = [chain.nodes.length, ...chain.nodes.flatMap(p => [...p, 300, 0, 0]), chain.elements.length,
+        ...chain.elements.flatMap(e => [8, ...e, 0]), 0, 7800, 0, 45, 0, 480];
+    const twice = [...links, ...links.slice(1)].slice(0, 4000);
+    const all = [...values, twice.length, ...twice.flatMap(l => l.node !== undefined ? [1, l.node, 0, l.offset, 0] : [2, l.a, l.b, l.offset, 0])];
+    const bytes = new Uint8Array(Float64Array.from(all).buffer);
+    const at = raw.input_buffer(bytes.length) >>> 0;
+    new Uint8Array(raw.memory.buffer, at, bytes.length).set(bytes);
+    assert.equal(raw.field_thermal_links(1, 10, 2, 1e-6, true), 0);
+    assert.ok(raw.memory.buffer.byteLength < LIMIT, `${raw.memory.buffer.byteLength >> 20} MiB`);
+    report.push(raw.memory.buffer.byteLength >> 20);
+}
+console.log(`field memory: ${report.join(", ")} MiB (accepted block, refused block, refused count, stacked, thermo, linked, dependent links), limit 96 MiB`);
