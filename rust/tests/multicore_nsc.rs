@@ -601,3 +601,29 @@ fn reported_forces_follow_the_last_stage_that_ran() {
     assert!(sliding.iter().any(|c| c.force.y != 0. || c.force.z != 0.));
     assert!(run(true).iter().any(|c| c.torque != Vec3::ZERO));
 }
+
+#[test]
+fn a_stale_spinning_layout_reports_within_the_impulses_of_the_step() {
+    // local_solver_mode stays at the last stage that ran. A SLIDING step
+    // whose stages all have zero iterations keeps SPINNING from the step
+    // before, but its impulses have the SLIDING layout (3 per contact).
+    // ChContactContainerMulticore.cpp:115 then reads past gamma_u; the
+    // port reports no torque for a layout that the step did not store.
+    let mut sys = scene(1);
+    for _ in 0..10 {
+        sys.step(STEP).unwrap();
+    }
+    assert_eq!(sys.solver_settings().local_solver_mode, Mode::Spinning);
+    let mut s = *sys.solver_settings();
+    s.solver_mode = Mode::Sliding;
+    (s.max_iteration_normal, s.max_iteration_sliding) = (0, 0);
+    s.max_iteration_spinning = 0;
+    sys.set_solver_settings(s);
+    sys.step(STEP).unwrap();
+    let nc = sys.contacts().len();
+    assert!(nc > 0);
+    assert_eq!(sys.impulses().len(), 3 * nc);
+    let report = sys.report_contacts().unwrap();
+    assert_eq!(report.len(), nc);
+    assert!(report.iter().all(|c| c.torque == Vec3::ZERO));
+}

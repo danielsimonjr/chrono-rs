@@ -461,7 +461,18 @@ impl SystemNsc {
             return Some(Vec::new());
         };
         let nc = d.contacts.len();
-        let mode = self.solver.local_solver_mode;
+        // local_solver_mode can name a wider layout than the impulses of
+        // the last step hold (a step whose stages all had zero iterations
+        // keeps the mode of an earlier step); ChContactContainerMulticore.cpp
+        // then reads past gamma_u. Here the layout of the step bounds it.
+        let stored = d.rows.problem().unilaterals() / nc.max(1);
+        let mut mode = self.solver.local_solver_mode;
+        if mode.width() > stored {
+            mode = [Mode::Sliding, Mode::Normal]
+                .into_iter()
+                .find(|m| m.width() <= stored)
+                .unwrap_or(Mode::Normal);
+        }
         let g = |i: usize| d.gamma[i] / d.step;
         d.contacts
             .iter()
