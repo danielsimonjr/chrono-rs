@@ -381,7 +381,7 @@ test evidence can still have an implementation.
 | [ChFsiInterfaceSPH.h](ChFsiInterfaceSPH.h.tsv) | 4 | 2 | 2 | 2 |
 | [ChFsiParamsSPH.h](ChFsiParamsSPH.h.tsv) | 60 | 3 | 48 | 3 |
 | [ChFsiPrintUtilsSPH.h](ChFsiPrintUtilsSPH.h.tsv) | 6 | 6 | 6 | 6 |
-| [ChFsiProblemSPH.h](ChFsiProblemSPH.h.tsv) | 47 | 21 | 26 | 20 |
+| [ChFsiProblemSPH.h](ChFsiProblemSPH.h.tsv) | 48 | 18 | 27 | 17 |
 | [ChFsiSplashsurfSPH.h](ChFsiSplashsurfSPH.h.tsv) | 8 | 0 | 0 | 0 |
 | [ChFsiSystemSPH.h](ChFsiSystemSPH.h.tsv) | 12 | 11 | 11 | 11 |
 | [SphExactLinearSolvers.cuh](SphExactLinearSolvers.cuh.tsv) | 1 | 0 | 0 | 0 |
@@ -724,7 +724,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 15469 | 4888 | 5801 | 5179 |
+| **All reviewed declarations** | 15470 | 4885 | 5802 | 5176 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
