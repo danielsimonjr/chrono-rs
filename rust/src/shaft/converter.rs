@@ -89,14 +89,14 @@ impl Converter {
     }
 
     /// Compute instantaneous loads without changing shaft state. A fixed
-    /// shaft has zero speed but can still carry a reaction torque.
+    /// shaft turns at the speed that it stores, as ChShaft::GetPosDt reads it
+    /// (zero unless it was given one), and can still carry a reaction torque.
     pub fn evaluate(&self, shafts: &[Shaft]) -> Option<ConverterState> {
         if !self.valid(shafts.len()) {
             return None;
         }
-        let [pump, turbine, stator] =
-            self.shafts
-                .map(|i| if shafts[i].fixed { 0. } else { shafts[i].speed });
+        // A fixed shaft keeps the speed it was given, which ChShaft::GetPosDt returns.
+        let [pump, turbine, stator] = self.shafts.map(|i| shafts[i].speed);
         let input = pump - stator;
         let output = turbine - stator;
         if !input.is_finite() || !output.is_finite() {
@@ -171,7 +171,11 @@ mod tests {
         assert_eq!(state.speed_ratio, 0.5);
         assert_eq!(state.torques, [-16., 24., -8.]);
         assert!(!state.reverse_flow && !state.wrong_direction);
-        let mut stalled = shafts([12., 8., 4.]);
+        // A fixed shaft reads its stored speed; a stalled turbine is fixed at rest.
+        let mut fixed = shafts([12., 8., 4.]);
+        fixed[1].fixed = true;
+        assert_eq!(c.evaluate(&fixed), c.evaluate(&shafts([12., 8., 4.])));
+        let mut stalled = shafts([12., 0., 4.]);
         stalled[1].fixed = true;
         let state = c.evaluate(&stalled).unwrap();
         assert_eq!(state.speed_ratio, -0.5);
@@ -203,7 +207,7 @@ mod tests {
                 0.
             );
         }
-        let mut locked = shafts([10., 14., 10.]);
+        let mut locked = shafts([0., 14., 0.]);
         locked[0].fixed = true;
         locked[2].fixed = true;
         assert_eq!(converter().evaluate(&locked).unwrap().torques, [0.; 3]);

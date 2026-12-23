@@ -105,7 +105,6 @@ mod tests {
             "<a><b>1</c></a>",
             "<a><b>1</b><b>2</b></a>",
             "<a x=\"1\" x=\"2\"></a>",
-            "<a _type=\"T\" other=\"1\"></a>",
             "<a>&bogus;</a>",
             "<a>& </a>",
             "<!DOCTYPE a><a>1</a>",
@@ -122,18 +121,40 @@ mod tests {
         ] {
             assert!(xml_to_json(bad, &XmlOptions::default()).is_none(), "{bad}");
         }
-        // Only the four attributes of ChArchiveXML exist, so an element has at most four: an unknown name is refused
-        // where it stands, and 300,000 attributes in 3.3 MiB are no work per earlier attribute.
+        // ChArchiveInXML asks only for the four attributes that it writes (ChArchiveXML.cpp:434-496), so any other
+        // attribute is read past and ignored. Skipping costs nothing per earlier attribute: 300,000 of them in
+        // 3.3 MiB are one pass.
         let all = "<a _type=\"T\" _object_ID=\"1\" _reference_ID=\"2\" _external_ID=\"3\"></a>";
         assert!(xml_to_json(all, &XmlOptions::default()).is_some());
+        assert_eq!(
+            xml_to_json("<a foo=\"1\"></a>", &XmlOptions::default()).as_deref(),
+            Some("{\"a\":\"\"}")
+        );
+        let typed = xml_to_json(
+            "<a other=\"1\" _type=\"T\" x='&lt;'><b>2</b></a>",
+            &XmlOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(typed, "{\"a\":{\"_type\":\"T\",\"b\":2}}");
         let many: String = (0..300_000).map(|i| format!(" a{i}=\"\"")).collect();
         assert!(many.len() < 4 << 20);
-        assert!(xml_to_json(&format!("<a{many}></a>"), &XmlOptions::default()).is_none());
-        assert!(xml_to_json(
-            &format!("<a _type=\"T\"{many}></a>"),
-            &XmlOptions::default()
-        )
-        .is_none());
+        assert_eq!(
+            xml_to_json(
+                &format!("<a _type=\"T\"{many}></a>"),
+                &XmlOptions::default()
+            )
+            .as_deref(),
+            Some("{\"a\":{\"_type\":\"T\"}}")
+        );
+        // An ignored attribute must still be well formed.
+        for bad in [
+            "<a foo></a>",
+            "<a foo=1></a>",
+            "<a foo=\"<\"></a>",
+            "<a foo=\"&bogus;\"></a>",
+        ] {
+            assert!(xml_to_json(bad, &XmlOptions::default()).is_none(), "{bad}");
+        }
         let deep = "<a>".repeat(40) + &"</a>".repeat(40);
         assert!(xml_to_json(&deep, &XmlOptions::default()).is_none());
         let big = format!("<a>{}</a>", "x".repeat(5 * 1024 * 1024));

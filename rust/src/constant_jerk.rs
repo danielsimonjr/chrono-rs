@@ -3,6 +3,7 @@ use crate::functions::Sample;
 
 /// Acceleration, cruise and deceleration with piecewise constant jerk.
 /// Positive limits refer to the direction of travel. Samples use world signs.
+/// The default is the zero profile of ChFunctionConstJerk(): every value 0.
 #[derive(Clone, Copy, Debug)]
 pub struct ConstantJerk {
     sign: f64,
@@ -12,7 +13,33 @@ pub struct ConstantJerk {
     reached: [f64; 3],
 }
 
+impl Default for ConstantJerk {
+    fn default() -> Self {
+        Self {
+            sign: 1.,
+            boundary: [0.; 4],
+            times: [0.; 6],
+            limits: [0.; 3],
+            reached: [0.; 3],
+        }
+    }
+}
+
 impl ConstantJerk {
+    pub fn function_type(&self) -> crate::function_law::FunctionType {
+        crate::function_law::FunctionType::ConstJerk
+    }
+
+    /// GetDisplacement: `|q1 - q0|`, the travel in the direction of motion.
+    pub fn displacement(&self) -> f64 {
+        self.boundary[1] - self.boundary[0]
+    }
+
+    /// GetBoundaryConditions: q0, q1, v0 and v1 times the travel sign, as
+    /// the C++ class stores them.
+    pub fn boundary_conditions(&self) -> [f64; 4] {
+        self.boundary
+    }
     /// Symmetric profile with prescribed total, acceleration and jerk times.
     /// Requires `0 < 2*tj <= ta <= duration/2`. Chrono computes peak speed
     /// from displacement alone here, so nonzero endpoint velocities can

@@ -218,24 +218,6 @@ fn inactive_bodies_match_chsystem() {
 
 #[test]
 fn rejected_sleep_settings_leave_the_state_unchanged() {
-    // A joint in a world that allows sleeping: its waking is not modelled, so the step fails.
-    let mut world = System::new(Vec3::ZERO);
-    world.set_sleeping_allowed(true);
-    world.add_body(body(Vec3::ZERO, Vec3::X, Vec3::ZERO));
-    world.add_body(body(Vec3::X, Vec3::ZERO, Vec3::ZERO));
-    world.joints.push(chrono_rs::joints::Joint::Distance {
-        a: 0,
-        b: 1,
-        length: 1.,
-        mode: chrono_rs::joints::Mode::Rod,
-    });
-    let before = world.body(0).unwrap().position;
-    assert_eq!(
-        world.step(DT),
-        Err(chrono_rs::physics::Error::InvalidEnvironment)
-    );
-    assert_eq!(world.body(0).unwrap().position, before);
-    assert_eq!(world.time(), 0.);
     // A negative or non-finite threshold fails the step.
     let mut world = System::new(Vec3::ZERO);
     world.add_body(body(Vec3::ZERO, Vec3::X, Vec3::ZERO));

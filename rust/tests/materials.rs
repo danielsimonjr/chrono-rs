@@ -29,6 +29,8 @@ fn near(value: Vec3, expected: Vec3) {
 #[test]
 fn simultaneous_impacts_mix_friction_and_restitution_per_pair() {
     let mut world = System::default();
+    world.set_spring_damper();
+    world.joint_solver = chrono_rs::joints::Solver::Psor;
     assert!(world.set_nsc(Some(Nsc {
         friction: 0.35,
         restitution: 0.45,
@@ -67,6 +69,8 @@ fn simultaneous_impacts_mix_friction_and_restitution_per_pair() {
 #[test]
 fn penalty_contact_averages_each_coefficient_after_fallback() {
     let mut world = System::default();
+    world.set_spring_damper();
+    world.joint_solver = chrono_rs::joints::Solver::Psor;
     world.contact_stiffness = 1000.;
     world.contact_damping = 4.;
     // World friction is zero. Explicit overrides on both bodies still apply.
@@ -96,6 +100,8 @@ fn either_family_can_suppress_contact_in_both_models() {
     for nsc in [false, true] {
         for swapped in [false, true] {
             let mut world = System::default();
+            world.set_spring_damper();
+            world.joint_solver = chrono_rs::joints::Solver::Psor;
             if nsc {
                 assert!(world.set_nsc(Some(Nsc {
                     recovery: 0.,
@@ -140,6 +146,8 @@ fn either_family_can_suppress_contact_in_both_models() {
 #[test]
 fn invalid_overrides_or_family_do_not_advance_time_or_consume_loads() {
     let mut world = System::default();
+    world.set_spring_damper();
+    world.joint_solver = chrono_rs::joints::Solver::Psor;
     let mut body = ball(0.);
     assert_eq!(body.material, Material::default());
     assert_eq!((body.family, body.mask), (0, u16::MAX));

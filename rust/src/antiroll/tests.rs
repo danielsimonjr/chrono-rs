@@ -14,6 +14,8 @@ fn near(actual: Vec3, expected: Vec3) {
 
 fn scene() -> System {
     let mut world = System::new(Vec3::ZERO);
+    // The closed forms need a converged joint solve.
+    world.joint_solver = crate::joints::Solver::Psor;
     world.add_body(Body::new(1200., Vec3::ZERO).unwrap());
     for side in [1., -1.] {
         world.add_body(Body::new(2., Vec3::new(0.4, side * 0.7, -0.04)).unwrap());

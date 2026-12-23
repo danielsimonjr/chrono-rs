@@ -17,6 +17,7 @@ function shape(kind,sweepRadius) {
 const bounds = (row,i) => ({min:row.slice(i,i+3), max:row.slice(i+3,i+6)});
 for (let i=0; i<24; i+=6) {
     const world = await createSystem(source,zero);
+    world.setSpringDamper();
     world.setNsc();
     for (const row of rows.slice(i,i+6)) {
         const [,kind,envelope,margin,sweep] = row;
@@ -32,6 +33,7 @@ for (let i=0; i<24; i+=6) {
     assert.deepEqual(world.collisionBounds(),bounds(rows[i],24));
 }
 const world = await createSystem(source,zero);
+world.setSpringDamper();
 const bare = world.addBody({position:[100,0,0]});
 assert.equal(world.modelBounds(bare),null);
 assert.deepEqual(world.collisionBounds(),{min:zero,max:zero});

@@ -128,6 +128,15 @@ assert.throws(() => scene.legend(1, 1));
 const png = scene.png({ width: 1, height: 1, data: [255, 0, 0, 255] });
 assert.equal(Buffer.from(png).toString("latin1", 1, 4), "PNG");
 assert.throws(() => scene.png({ width: 2, height: 1, data: [0, 0, 0, 0] }));
+// The largest image (4 MiB of RGBA8) encodes below 96 MiB of memory; one row more is refused.
+{
+    const noise = new Uint8Array(1 << 22).map((_, i) => (i * 2654435761) >>> 24);
+    const file = scene.png({ width: 1024, height: 1024, data: noise });
+    assert.equal(Buffer.from(file).toString("latin1", 1, 4), "PNG");
+    assert.throws(() => scene.png({ width: 1024, height: 1025, data: new Uint8Array(1024 * 1025 * 4) }));
+    assert.throws(() => scene.png({ width: 1, height: (1 << 20) + 1, data: new Uint8Array(4 * ((1 << 20) + 1)) }));
+    assert.ok(scene.memoryBytes() < 96 << 20, `${scene.memoryBytes()}`);
+}
 const camera = { eye: [0, -5, 0] };
 const [[x, y]] = scene.project(camera, [[.5, 0, .3]], 200, 100);
 assert.ok(distance(scene.dragPoint(camera, x, y, 200, 100, [0, 0, 0]), [.5, 0, .3]) < 1e-12);

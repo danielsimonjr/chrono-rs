@@ -12,6 +12,8 @@ pub(super) struct Pair {
     normal: Vec3,
     tangents: [Vec3; 2],
     penetration: f64,
+    /// Composite friction coefficient of the pair.
+    pub(super) friction: f64,
 }
 
 pub(super) fn append(
@@ -19,20 +21,26 @@ pub(super) fn append(
     dt: f64,
     rows: &mut Vec<Constraint>,
 ) -> Result<Vec<Pair>, Error> {
-    let Some(contact) = model.contact else {
+    if model.contact.is_none() {
         return Ok(Vec::new());
-    };
+    }
+    let node_envelope = model.fragment_envelopes.map(|[node, ..]| node);
     let mut ids = Vec::new();
     let mut positions = Vec::new();
+    let mut spheres = Vec::new();
     for (id, node) in model.nodes.iter().enumerate() {
-        if node.boundary {
+        if !node.boundary {
+            continue;
+        }
+        if let Some(sphere) = model.sphere(id, node_envelope.unwrap_or(0.)) {
             ids.push(id);
             positions.push(node.position);
+            spheres.push(sphere);
         }
     }
     // Round centers before the grid test as Bullet does, so a translation
     // large enough to change their scalar separation cannot hide a candidate.
-    let diameter = if let Some([node, ..]) = model.fragment_envelopes {
+    let diameter = if node_envelope.is_some() {
         for p in &mut positions {
             *p = Vec3::new(
                 f64::from(p.x as f32),
@@ -40,12 +48,16 @@ pub(super) fn append(
                 f64::from(p.z as f32),
             );
         }
-        let radius = (contact.radius + f64::from(node as f32)) as f32;
         // Include the scalar manifold breaking threshold (30% of the
-        // smaller margin). The sphere algorithm decides actual contact.
-        f64::from(radius * 2.3)
+        // smaller margin) of the largest sphere. The sphere algorithm
+        // decides actual contact.
+        let largest = spheres
+            .iter()
+            .map(|&(r, e)| (r + f64::from(e as f32)) as f32)
+            .fold(0f32, f32::max);
+        f64::from(largest * 2.3)
     } else {
-        2. * contact.radius
+        2. * spheres.iter().map(|s| s.0).fold(0., f64::max)
     };
     let limit = if cfg!(target_arch = "wasm32") {
         250_000
@@ -53,11 +65,13 @@ pub(super) fn append(
         usize::MAX
     };
     let mut grid = NeighborGrid::default();
-    let candidates = grid
-        .search(&positions, diameter, true, limit)
-        .ok_or(Error::NumericalFailure)?;
+    let candidates = if positions.is_empty() {
+        &[]
+    } else {
+        grid.search(&positions, diameter, true, limit)
+            .ok_or(Error::NumericalFailure)?
+    };
     let mut pairs = Vec::new();
-    let material = contact.material;
     for &(i, j) in candidates {
         let (a, b) = (ids[i], ids[j]);
         let (left, right) = (&model.nodes[a], &model.nodes[b]);
@@ -65,17 +79,22 @@ pub(super) fn append(
             continue;
         }
         // A fractured but unbroken bond already carries compression.
-        if !model.bonded_contact && model.joined(a, b) {
+        if !model.contact_quirks && model.joined(a, b) {
             continue;
         }
-        if let Some([envelope, ..]) = model.fragment_envelopes {
-            let sphere =
-                Primitive::Sphere(Sphere::new(contact.radius).ok_or(Error::NumericalFailure)?);
-            let hits = sphere
+        let ((ra, ea), (rb, eb)) = (spheres[i], spheres[j]);
+        let surface = model.pair_surface(a, Some(b))?;
+        if node_envelope.is_some() {
+            let sphere = |r: f64| -> Result<Primitive, Error> {
+                Ok(Primitive::Sphere(
+                    Sphere::new(r).ok_or(Error::NumericalFailure)?,
+                ))
+            };
+            let hits = sphere(ra)?
                 .scalar_direct(
-                    sphere,
+                    sphere(rb)?,
                     [positions[i], positions[j]].map(|p| Frame::new(p, Quat::IDENTITY)),
-                    [envelope; 2],
+                    [ea, eb],
                     [0.; 2],
                     &mut Default::default(),
                 )
@@ -88,13 +107,17 @@ pub(super) fn append(
                     penetration: -contact.depth,
                     point: contact.point_a,
                 };
-                pairs.push(append_hit(model, hit, material, dt, rows)?);
+                pairs.push(append_hit(model, hit, surface, dt, rows)?);
             }
             continue;
         }
         let delta = right.position - left.position;
         let distance = delta.norm();
-        let penetration = diameter - distance;
+        let penetration = ra + rb - distance;
+        if penetration < 0. {
+            // The grid reaches the largest diameter, beyond this pair's.
+            continue;
+        }
         let normal = if distance == 0. {
             Vec3::X
         } else {
@@ -107,10 +130,11 @@ pub(super) fn append(
             penetration,
             point: left.position * 0.5 + right.position * 0.5,
         };
-        pairs.push(append_hit(model, hit, material, dt, rows)?);
+        pairs.push(append_hit(model, hit, surface, dt, rows)?);
     }
-    for hit in obstacle::hits(model, contact.radius)? {
-        pairs.push(append_hit(model, hit, material, dt, rows)?);
+    for hit in obstacle::hits(model)? {
+        let surface = model.pair_surface(hit.a, None)?;
+        pairs.push(append_hit(model, hit, surface, dt, rows)?);
     }
     Ok(pairs)
 }
@@ -167,10 +191,37 @@ impl Endpoint {
     }
 }
 
+/// The separation speed that the normal row enforces, after
+/// ChContactNSC::ContIntLoadConstraint_C: a bounce when the rebound beats the
+/// threshold and closes the gap within the step; else for a compliant pair
+/// the clamped penetration over the step plus the damping; else the clamped
+/// recovery of a penetration, or the approach allowed by a gap, which a
+/// cohesive pair does not allow.
+fn target_speed(
+    speed: f64,
+    penetration: f64,
+    dt: f64,
+    surface: &PairSurface,
+    settings: &crate::physics::Nsc,
+) -> f64 {
+    let rebound = -speed * surface.restitution;
+    if rebound > settings.bounce_threshold && rebound * dt > -penetration {
+        rebound
+    } else if surface.compliance != 0. {
+        (penetration / (dt + surface.damping)).min(settings.max_recovery_speed)
+    } else if penetration > 0. {
+        (settings.recovery * penetration / dt).min(settings.max_recovery_speed)
+    } else if surface.cohesion != 0. {
+        0.
+    } else {
+        penetration / dt
+    }
+}
+
 fn append_hit(
     model: &System,
     hit: obstacle::Hit,
-    material: crate::physics::Nsc,
+    surface: PairSurface,
     dt: f64,
     rows: &mut Vec<Constraint>,
 ) -> Result<Pair, Error> {
@@ -184,32 +235,17 @@ fn append_hit(
     if !normal.is_finite() || !point.is_finite() || (normal.norm_squared() - 1.).abs() > 1e-9 {
         return Err(Error::NumericalFailure);
     }
+    let settings = model.contact.ok_or(Error::NumericalFailure)?.material;
     let left = Endpoint::new(model, a, point);
     let right = Endpoint::new(model, b, point);
     let speed = normal.dot(right.velocity - left.velocity);
     if !speed.is_finite() || !penetration.is_finite() {
         return Err(Error::NumericalFailure);
     }
-    let n = model.nodes.len();
-    let fragment = model.fragment_envelopes.is_some()
-        && a < n
-        && (b < n || matches!(model.obstacles[b - n], Obstacle::Box { .. }));
-    let target = if penetration < 0. || fragment {
-        // ChContactNSC tests the predicted rebound against both the
-        // threshold and the positive gap, otherwise allowing closure.
-        let rebound = -speed * material.restitution;
-        if rebound > material.bounce_threshold && rebound * dt > -penetration {
-            rebound
-        } else if penetration > 0. {
-            (material.recovery * penetration / dt).min(material.max_recovery_speed)
-        } else {
-            penetration / dt
-        }
-    } else {
-        material
-            .separation_speed(speed, penetration, dt)
-            .ok_or(Error::NumericalFailure)?
-    };
+    let target = target_speed(speed, penetration, dt, &surface, &settings);
+    if !target.is_finite() {
+        return Err(Error::NumericalFailure);
+    }
     let u = normal
         .cross(if normal.x.abs() < 0.8 {
             Vec3::X
@@ -225,16 +261,37 @@ fn append_hit(
         right.extend(&mut row, direction);
         row
     };
-    rows.push(Constraint::unilateral(jacobian(normal), -target));
-    for tangent in tangents {
-        rows.push(Constraint::bilateral(jacobian(tangent), 0.));
+    // The compiled projection compares the cohesion with the impulse.
+    let cohesion = if model.contact_quirks {
+        surface.cohesion
+    } else {
+        surface.cohesion * dt
+    };
+    let mut normal_row = if cohesion == 0. {
+        Constraint::unilateral(jacobian(normal), -target)
+    } else {
+        Constraint::bounded(jacobian(normal), -target, -cohesion, f64::INFINITY)
+    };
+    let mut tangent_rows = tangents.map(|t| Constraint::bilateral(jacobian(t), 0.));
+    if surface.compliance != 0. {
+        let scale = (dt * (dt + surface.damping)).recip();
+        normal_row.compliance = scale * surface.compliance;
+        for row in &mut tangent_rows {
+            row.compliance = scale * surface.compliance_t;
+        }
     }
+    if !normal_row.compliance.is_finite() || !tangent_rows[0].compliance.is_finite() {
+        return Err(Error::NumericalFailure);
+    }
+    rows.push(normal_row);
+    rows.extend(tangent_rows);
     Ok(Pair {
         a,
         b,
         normal,
         tangents,
         penetration,
+        friction: surface.friction,
     })
 }
 
@@ -242,7 +299,7 @@ pub(super) fn impacts(pairs: &[Pair], rows: &[Constraint]) -> Vec<Impact> {
     let mut impacts = Vec::new();
     for (pair, block) in pairs.iter().zip(rows.as_chunks::<3>().0) {
         let normal_impulse = block[0].lambda;
-        if normal_impulse > 0. {
+        if normal_impulse != 0. {
             let impulse = pair.normal * normal_impulse
                 + pair.tangents[0] * block[1].lambda
                 + pair.tangents[1] * block[2].lambda;
@@ -261,7 +318,7 @@ pub(super) fn impacts(pairs: &[Pair], rows: &[Constraint]) -> Vec<Impact> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{physics::Nsc, solver::coulomb};
+    use crate::{physics::Nsc, solver::ChronoPsor};
 
     fn cloud(horizon: f64) -> System {
         let nodes = [0., 0.5, 1.]
@@ -310,7 +367,14 @@ mod tests {
         assert!(impacts(&pairs, &rows[1..]).is_empty());
         let mut free = [0.; 9];
         free[6..].copy_from_slice(&[-2., 3., 4.]);
-        let solution = coulomb::solve(&[1.; 9], &free, &mut rows, 1, 0.4, 1e-10, 50).unwrap();
+        assert_eq!(pairs[0].friction, 0.4);
+        let solver = ChronoPsor {
+            tolerance: 1e-12,
+            ..ChronoPsor::default()
+        };
+        let solution = solver
+            .solve_contacts(&[1.; 9], &free, &mut rows, 1, &[pairs[0].friction])
+            .unwrap();
         assert!(solution.converged);
         let hits = impacts(&pairs, &rows[1..]);
         assert_eq!(hits.len(), 1);
@@ -318,9 +382,12 @@ mod tests {
         assert_eq!((hit.a, hit.b), (0, 2));
         assert_eq!(hit.normal, Vec3::X);
         assert_eq!(hit.penetration, 0.);
-        // Reduced mass 1/2 and restitution 1/2 give 1.5 N s normal.
-        // Friction is saturated along the 3:4 slip at 0.6 N s.
-        assert!((hit.impulse - Vec3::new(1.5, -0.36, -0.48)).norm() < 1e-12);
+        // Reduced mass 1/2 and restitution 1/2 ask for n = 1.5 N s normal,
+        // stopping the 3:4 slip for t = 2.5 N s. The cone projection gives
+        // (0.4 t + n) / (1 + 0.4^2) normal and 0.4 times that along -(3,4).
+        let normal = (0.4 * 2.5 + 1.5) / 1.16;
+        let expected = Vec3::new(normal, -0.24 * normal, -0.32 * normal);
+        assert!((hit.impulse - expected).norm() < 1e-12, "{:?}", hit.impulse);
     }
 
     #[test]
@@ -352,16 +419,27 @@ mod tests {
             point: 5.505 * Vec3::X,
             penetration: 0.01,
         };
-        let material = model.contact.unwrap().material;
-        let pair = append_hit(&model, hit, material, 0.01, &mut rows).unwrap();
-        let result =
-            coulomb::solve(&inv_mass, &free, &mut rows, 0, material.friction, 1e-10, 50).unwrap();
+        let surface = model.pair_surface(3, None).unwrap();
+        let pair = append_hit(&model, hit, surface, 0.01, &mut rows).unwrap();
+        let solver = ChronoPsor {
+            tolerance: 1e-12,
+            max_iterations: 1000,
+            ..ChronoPsor::default()
+        };
+        let result = solver
+            .solve_contacts(&inv_mass, &free, &mut rows, 0, &[pair.friction])
+            .unwrap();
         assert!(result.converged);
         let hits = impacts(&[pair], &rows);
-        // Rebound gives 3 N s along -X. Surface speed from spin alone
-        // saturates friction at 1.2 N s, acting 0.495 m from the center.
-        assert!((hits[0].impulse - Vec3::new(-3., -1.2, 0.)).norm() < 1e-10);
-        assert!((result.velocity[20] - (10. - 1.2 * 0.495 / 0.1)).abs() < 1e-10);
+        // Rebound asks for 3 N s along -X. Surface speed from spin alone
+        // slides, so the cone projection saturates the friction impulse at
+        // 0.4 times a normal impulse that it raises above 3 N s. Both act
+        // 0.495 m from the center.
+        let j = hits[0].impulse;
+        assert!(j.x <= -3. && j.z == 0., "{j:?}");
+        assert!((j.y - 0.4 * j.x).abs() < 1e-12, "{j:?}");
+        assert!((result.velocity[15] - (2. + j.x)).abs() < 1e-12);
+        assert!((result.velocity[20] - (10. + 0.495 * j.y / 0.1)).abs() < 1e-10);
     }
 
     #[test]

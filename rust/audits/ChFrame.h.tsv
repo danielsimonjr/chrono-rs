@@ -5,7 +5,7 @@ ChFrame(const ChVector3<Real>& v, const ChMatrix33<Real>& R)	51	rust/src/math/fr
 ChFrame(const ChVector3<Real>& v, const Real angle, const ChVector3<Real>& u)	54	rust/src/math/frame.rs Frame::from_angle_axis	createFrameOps.fromAngleAxis	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Axis must be unit. Angle in radians.
 ChFrame(const ChCoordsys<Real>& C)	59	rust/src/math.rs Frame { position, rotation }	{position,rotation}	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Same value layout as a pose. No distinct ChCoordsys wrapper.
 ChFrame(const ChFrame<Real>& other)	62	rust/src/math.rs Frame: Copy	structuredClone(frame)	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
-~ChFrame()	64	rust/src/math.rs Frame: Copy	JS object lifetime	missing — No owning resources, virtual destructor not applicable.
+~ChFrame()	64	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 operator=(const ChFrame<Real>& other)	69	rust/src/math.rs Frame: Copy	structuredClone(frame)	rust/tests/core_values.rs + rust/tests/core_values.mjs — Value copies and assignment, independent of the original C++ memory layout.
 operator==(const ChFrame<Real>& other) const	78	rust/src/math.rs Frame: PartialEq	createFrameOps.equals	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Literal components, use negation for !=.
 operator!=(const ChFrame<Real>& other) const	81	rust/src/math.rs Frame: PartialEq	createFrameOps.equals	rust/tests/core_frame.rs + rust/tests/core_frame.mjs — Literal components, use negation for !=.
