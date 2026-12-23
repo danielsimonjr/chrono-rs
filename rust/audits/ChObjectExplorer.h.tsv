@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 class ChApi ChObjectExplorer	28	rust/src/chrono_serialization/explorer.rs ObjectExplorer	exploreArchive	rust/tests/archive_model.rs + rust/tests/archive_model.mjs — 20 searches of the compiled class with compiled_quirks, and the documented search without them.
-using ChArchiveOut::out	30	missing	missing	missing — n/a: a using-declaration that un-hides inherited C++ overloads; Rust has no overload hiding
+using ChArchiveOut::out	30	rust/src/chrono_serialization/model.rs Sink::scalar	exploreArchive	rust/tests/archive_model.rs + rust/tests/archive_model.mjs — the inherited out overloads reach ObjectExplorer through Sink::scalar (impl Sink for Recorder in the Rust test). (not named)
 ChObjectExplorer()	32	rust/src/chrono_serialization/explorer.rs ObjectExplorer::new	exploreArchive	rust/tests/archive_model.rs + rust/tests/archive_model.mjs — ObjectExplorer::new has wildcards and user names on and no versions, as the compiled constructor.
 ~ChObjectExplorer()	34	missing	missing	missing — n/a: destructor
 FetchValue(P& val, const T& root, const std::string& property_name)	46	rust/src/chrono_serialization/explorer.rs ObjectExplorer::fetch_value	exploreArchive	rust/tests/archive_model.rs + rust/tests/archive_model.mjs — fetch_value and fetch_double (FetchValue<double>) against seven compiled searches, found flag and value exact; the caller checks the type of the result.
