@@ -24,6 +24,7 @@ mod simple;
 mod single_pin;
 mod sprocket;
 mod test_rig;
+mod visual;
 mod wheel;
 pub use assembly::{PinLink, ShockLink, TensionerLink, TrackAssembly};
 pub use band::{
@@ -68,6 +69,7 @@ pub use test_rig::{
     RigCommand, RigInputs, TestRigDataDriver, TestRigInteractiveDriver, TestRigRoadDriver,
     TrackTestRig, MAX_TABLE_NUMBERS,
 };
+pub use visual::{Rgb, TrackVisuals, VisualLink, VisualPart, VisualSelection, VisualShape};
 pub use wheel::{TrackWheel, WheelCylinder, WheelPose};
 
 /// Read the differential torque bias for [simple_split] from a Chrono

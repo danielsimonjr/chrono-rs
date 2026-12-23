@@ -17,4 +17,4 @@ GetArcRadius()	73	rust/src/driveline/track/sprocket.rs SprocketProfile::Band.arc
 GetLateralBacklash()	76	rust/src/driveline/track/sprocket.rs TrackSprocket::backlash	trackSprocket().backlash	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Read from the JSON description.
 Create()	79	rust/src/driveline/track/sprocket.rs TrackSprocket::from_json	trackSprocket()	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Rejects a wrong template, a missing section, nonpositive radii, widths, mass or inertia and a negative backlash.
 CreateContactMaterial()	82	rust/src/driveline/track/sprocket.rs TrackSprocket::material	trackSprocket().numbers	rust/tests/track_parts.rs (not named) + rust/tests/track_parts.mjs — The material data of the file, as Chrono floats. The NSC or SMC material object is not built.
-AddVisualizationAssets()	85	missing	missing	missing — Visualisation has no Rust counterpart.
+AddVisualizationAssets()	85	rust/src/driveline/track/visual.rs TrackSprocket::visual_shapes	trackRigVisuals().shapes	rust/tests/track_visual.rs + rust/tests/track_visual.mjs — PRIMITIVES: the outlines of the base class. The mesh file of MESH stays with the caller.

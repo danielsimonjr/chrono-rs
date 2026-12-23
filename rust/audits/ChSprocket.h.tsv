@@ -13,8 +13,8 @@ DisableLateralContact()	90	rust/src/driveline/track/single_pin.rs m113_sprocket_
 Initialize(	95	rust/src/driveline/track/components.rs M113Side::sprocket	m113Components().left.sprocket	rust/tests/m113_components.rs + rust/tests/m113_components.mjs — M113 gear frame at the sprocket location with its mass and inertia. No revolute, shaft or callback objects.
 ApplyAxleTorque(	103	rust/src/driveline/track/drive.rs M113Track::step	createM113Track().step	rust/tests/track_drive.rs + rust/tests/track_drive.mjs — shaft_load is the raw axle load of ChShaft::SetAppliedLoad, so ApplyAxleTorque(t) corresponds to shaft_load = -t.
 CreateVisualizationMesh(	106	missing	missing	missing — not needed: visualization asset.
-AddVisualizationAssets(	113	missing	missing	missing — not needed: visualization asset hook.
-RemoveVisualizationAssets()	116	missing	missing	missing — not needed: visualization asset hook.
+AddVisualizationAssets(	113	rust/src/driveline/track/visual.rs TrackSprocket::visual_shapes	trackRigVisuals().shapes	rust/tests/track_visual.rs + rust/tests/track_visual.mjs — The outlines of both gears, in red, for the three layouts.
+RemoveVisualizationAssets()	116	missing — n/a: removes the shapes from a C++ visual model; the Rust shapes are the value that TrackAssembly::visuals returns	missing — n/a: removes the shapes from a C++ visual model; the Rust shapes are the value that TrackAssembly::visuals returns	missing — n/a: removes the shapes from a C++ visual model; the Rust shapes are the value that TrackAssembly::visuals returns
 LogConstraintViolations()	119	missing	missing	missing — No Chrono constraint-violation logger.
 ChSprocket(	123	missing	missing	missing — C++ subsystem construction has no standalone object in the value API.
 InitializeInertiaProperties()	125	rust/src/driveline/track/components.rs M113Side::sprocket	m113Components().left.sprocket	rust/tests/m113_components.rs + rust/tests/m113_components.mjs — Gear mass and inertia at the gear origin for the M113.

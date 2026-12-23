@@ -8,4 +8,4 @@ GetMass()	43	rust/src/driveline/track/wheel.rs TrackWheel::mass	trackWheel().mas
 GetInertia()	44	rust/src/driveline/track/wheel.rs TrackWheel::inertia	trackWheel().inertia	rust/tests/track_wheel.rs + rust/tests/track_wheel.mjs — Read from the JSON description.
 Create()	47	rust/src/driveline/track/wheel.rs TrackWheel::from_json	trackWheel()	rust/tests/track_wheel.rs + rust/tests/track_wheel.mjs — Rejects wrong templates, missing sections, nonpositive size or mass, and a gap not below the width.
 CreateContactMaterial()	48	rust/src/driveline/track/wheel.rs TrackWheel::material	trackWheel().friction	rust/tests/track_wheel.rs + rust/tests/track_wheel.mjs — Friction and restitution only.
-AddVisualizationAssets()	49	missing	missing	missing — Visualization is out of scope.
+AddVisualizationAssets()	49	rust/src/driveline/track/visual.rs TrackWheel::visual_shapes	trackRigVisuals().shapes	rust/tests/track_visual.rs + rust/tests/track_visual.mjs — PRIMITIVES: the cylinder of the base class. The mesh file of MESH stays with the caller.

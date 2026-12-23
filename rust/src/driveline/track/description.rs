@@ -12,7 +12,7 @@
 //! files; the reader checks their type and drops them.
 use super::band::{BandShoe, BandSpec, BandWheel};
 use super::{
-    shoe::{index, positive},
+    shoe::{index, positive, ShapeKind},
     DamperSuspension, DoublePinSpec, Idler, SinglePinSpec, SprocketProfile, TrackShoe,
     TrackSprocket, TrackWheel,
 };
@@ -301,6 +301,10 @@ impl TrackAssemblyDescription {
             idler_wheel,
             suspensions,
             rollers,
+            shoe_primitives: match shoe.contact() {
+                Some(contact) => ShapeKind::visual_primitives(&shoe_text, contact)?,
+                None => Vec::new(),
+            },
             shoe,
         })
     }
@@ -370,6 +374,8 @@ pub struct TrackAssemblyParts {
     pub suspensions: Vec<SuspensionParts>,
     pub rollers: Vec<TrackWheel>,
     pub shoe: TrackShoe,
+    /// The primitives that draw a pin shoe.
+    pub shoe_primitives: Vec<ShapeKind>,
 }
 
 impl TrackAssemblyParts {

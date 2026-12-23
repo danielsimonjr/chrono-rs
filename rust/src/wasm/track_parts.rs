@@ -588,6 +588,100 @@ pub extern "C" fn track_rig_log() -> usize {
     })
 }
 
+/// The primitive visualization shapes of the track assembly of the catalog text input (as for
+/// [track_rig_step]), with the body indices of the rig ([track::TrackAssembly::visuals]). The number
+/// input is 7 flags: draw the sprocket, the idler, the suspensions, the idler wheel, the road
+/// wheels, the rollers and the shoes. Return the shape count, then per shape its length in numbers,
+/// the body, the type, 1 with a color or 0, red, green, blue, and by type: 0 a sphere (center, radius),
+/// 1 a box (position, rotation wxyz, edge lengths), 2 a cylinder (two end points, radius), 3 a sprocket
+/// outline (position, rotation, piece count), 4 a mesh (vertex count, vertices, triangles). Then the
+/// tensioner and the shock of each suspension: 0 for none, 1 for a line, 2 for a coil, with its radius,
+/// resolution and turns (4 numbers each). Returns 0 for invalid input.
+#[no_mangle]
+pub extern "C" fn track_rig_visuals() -> usize {
+    use track::{VisualLink, VisualShape};
+    let input = Input::take();
+    let Ok(flags) = <[f64; 7]>::try_from(&input[..]) else {
+        return 0;
+    };
+    if flags.iter().any(|&f| f != 0. && f != 1.) {
+        return 0;
+    }
+    let [sprocket, idler, suspension, idler_wheel, road_wheel, roller, shoe] =
+        flags.map(|f| f == 1.);
+    let select = track::VisualSelection {
+        sprocket,
+        idler,
+        suspension,
+        idler_wheel,
+        road_wheel,
+        roller,
+        shoe,
+    };
+    let visuals = parse(catalog).and_then(|parts| {
+        let rig = track::TrackTestRig::new(&parts, true)?;
+        let rig = track::RigDynamics::new(&parts, rig, true)?;
+        rig.assembly.visuals(&parts, select)
+    });
+    let Some(visuals) = visuals else {
+        return 0;
+    };
+    let v3 = |v: crate::math::Vec3| [v.x, v.y, v.z];
+    let mut out = vec![visuals.parts.len() as f64];
+    for part in &visuals.parts {
+        let start = out.len();
+        let color = part.color.map_or([0.; 3], |c| c.map(f64::from));
+        out.extend([0., part.body as f64, 0., f64::from(part.color.is_some())]);
+        out.extend(color);
+        let mut pose = |f: crate::math::Frame| {
+            out.extend(v3(f.position));
+            out.extend([f.rotation.w, f.rotation.x, f.rotation.y, f.rotation.z]);
+        };
+        let kind = match &part.shape {
+            VisualShape::Sphere { center, radius } => {
+                out.extend(v3(*center));
+                out.push(*radius);
+                0.
+            }
+            VisualShape::Box { frame, size } => {
+                pose(*frame);
+                out.extend(v3(*size));
+                1.
+            }
+            VisualShape::Cylinder { ends, radius } => {
+                out.extend(ends.map(v3).as_flattened());
+                out.push(*radius);
+                2.
+            }
+            VisualShape::Outline { frame, pieces } => {
+                pose(*frame);
+                out.push(*pieces as f64);
+                3.
+            }
+            VisualShape::Mesh { vertices, faces } => {
+                out.push(vertices.len() as f64);
+                out.extend(vertices.iter().flat_map(|&v| v3(v)));
+                out.extend(faces.as_flattened().iter().map(|&i| i as f64));
+                4.
+            }
+        };
+        out[start + 2] = kind;
+        out[start] = (out.len() - start) as f64;
+    }
+    for link in core::iter::once(&visuals.tensioner).chain(&visuals.shocks) {
+        out.extend(match *link {
+            None => [0.; 4],
+            Some(VisualLink::Segment) => [1., 0., 0., 0.],
+            Some(VisualLink::Spring {
+                radius,
+                resolution,
+                turns,
+            }) => [2., radius, resolution as f64, turns],
+        });
+    }
+    input.publish_within(out, MAX_OUTPUT)
+}
+
 /// Contacts of a band sprocket with one tread body ([track::BandContacts]). The text input is a
 /// SprocketBand file, NUL and a TrackShoeBandBushing file. The numbers are the gear pose and the
 /// tread pose (each position xyz and rotation wxyz), 1 or 0 for the guide pin contact, and 1 for the

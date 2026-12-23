@@ -24,14 +24,14 @@ GetTreadLength()	113	rust/src/driveline/track/band.rs BandShoe::tread_length	tra
 GetTreadThickness()	115	rust/src/driveline/track/band.rs BandShoe::tread_thickness	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Read from the JSON description.
 GetTreadVisualizationMeshName()	118	missing	missing	missing — Visualisation has no Rust counterpart.
 AddShoeContact(	123	rust/src/driveline/track/band.rs BandShoe::contact_boxes	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — The three contact boxes of the tread, guide and web, read back from a real body. The material objects are not built.
-AddShoeVisualization()	127	missing	missing	missing — Visualisation has no Rust counterpart.
+AddShoeVisualization()	127	rust/src/driveline/track/visual.rs BandShoe::visual_shapes	trackRigVisuals().shapes	rust/tests/track_visual.rs + rust/tests/track_visual.mjs — The three boxes, the hinge and the two teeth.
 GetColor(	130	missing	missing	missing — Visualisation has no Rust counterpart.
 m_tooth_matinfo	133	rust/src/driveline/track/band.rs BandShoe::tooth_material	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Material data as Chrono floats.
 m_body_matinfo	134	rust/src/driveline/track/band.rs BandShoe::body_material	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Material data as Chrono floats.
 m_pad_matinfo	135	rust/src/driveline/track/band.rs BandShoe::pad_material	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Material data as Chrono floats.
 m_guide_matinfo	136	rust/src/driveline/track/band.rs BandShoe::guide_material	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Material data as Chrono floats.
 ProfilePoints(	140	rust/src/driveline/track/band.rs BandShoe::profile_points	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Nine points and normals of the tooth outline, from the real lines of ChTrackShoeBand. NaN arcs return None.
-ToothMesh(	141	missing	missing	missing — Visualisation has no Rust counterpart.
+ToothMesh(	141	rust/src/driveline/track/visual.rs BandShoe::tooth_mesh	trackRigVisuals().shapes	rust/tests/track_visual.rs + rust/tests/track_visual.mjs — 20 vertices and 32 triangles of each tooth.
 m_center_p	143	rust/src/driveline/track/band.rs BandShoe::tooth_arcs	trackBandShoe().arcs	rust/tests/track_band.rs + rust/tests/track_band.mjs — Centre of the +X tooth arc. CalcCircleCenter returns NaN for a chord longer than the diameter; the Rust function returns None.
 m_center_m	144	rust/src/driveline/track/band.rs BandShoe::tooth_arcs	trackBandShoe().arcs	rust/tests/track_band.rs + rust/tests/track_band.mjs — Centre of the -X tooth arc.
 m_center_p_arc_start	145	rust/src/driveline/track/band.rs BandShoe::tooth_arcs	trackBandShoe().arcs	rust/tests/track_band.rs + rust/tests/track_band.mjs — Start angle of the +X arc.

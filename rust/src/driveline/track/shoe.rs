@@ -5,7 +5,7 @@
 //! A description lists the contact materials and the collision shapes of the
 //! shoe body. Each shape refers to a material by index, and a shape that sets
 //! `Ground Contact` also belongs to the ground contact geometry. The
-//! visualisation section is not read. Chrono ignores a shape of unknown type;
+//! visualisation section is read for its primitives only. Chrono ignores a shape of unknown type;
 //! this reader rejects it. Chrono does not check the range of a material index
 //! in a release build; this reader does.
 use super::band::BandShoe;
@@ -81,6 +81,16 @@ impl ShoeShape {
         } else {
             false
         };
+        Some(Self {
+            kind: ShapeKind::from_object(shape)?,
+            material,
+            ground,
+        })
+    }
+}
+
+impl ShapeKind {
+    fn from_object(shape: &Object) -> Option<Self> {
         let kind = match shape.string("Type")? {
             "SPHERE" => ShapeKind::Sphere {
                 center: shape.vector("Location")?,
@@ -130,11 +140,27 @@ impl ShoeShape {
             | ShapeKind::Mesh { center, .. } => center.is_finite(),
             ShapeKind::Hull { .. } => true,
         };
-        finite.then_some(Self {
-            kind,
-            material,
-            ground,
-        })
+        finite.then_some(kind)
+    }
+
+    /// The shapes that draw a pin shoe: the `Primitives` of the `Visualization` block of its
+    /// file, or without that block the collision boxes and cylinders of `contact`. As in
+    /// Chrono, only spheres, boxes and cylinders are primitives and other types are ignored.
+    pub(super) fn visual_primitives(text: &str, contact: &ShoeContact) -> Option<Vec<Self>> {
+        let fields = Object::parse_vehicle(text)?;
+        if !fields.contains("Visualization") {
+            let kinds = contact.shapes.iter().map(|s| &s.kind);
+            let solid = |k: &&Self| matches!(k, Self::Box { .. } | Self::Cylinder { .. });
+            return Some(kinds.filter(solid).cloned().collect());
+        }
+        let block = fields.object("Visualization")?;
+        if !block.contains("Primitives") {
+            return Some(Vec::new());
+        }
+        let drawn =
+            |s: &&Object| matches!(s.string("Type"), Some("SPHERE" | "BOX" | "CYLINDER") | None);
+        let shapes = block.objects("Primitives")?.iter();
+        shapes.filter(drawn).map(Self::from_object).collect()
     }
 }
 

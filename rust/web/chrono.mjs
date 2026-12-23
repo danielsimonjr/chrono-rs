@@ -2207,6 +2207,36 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                     inertia: [r.slice(17, 20), r.slice(20, 23), r.slice(23, 26)] };
             });
         },
+        // The primitive visualization shapes of the track assembly (json and parts as for trackRigStep), as the
+        // AddVisualizationAssets of its C++ parts make them: { shapes, tensioner, shocks }. select chooses the parts
+        // to draw (all by default): sprocket, idler, suspension, idlerWheel, roadWheel, roller, shoe. Each shape is
+        // { body, color ([r, g, b] or null), type } in the axes of its body, with center and radius (sphere); position,
+        // rotation (w, x, y, z) and size (box); ends and radius (cylinder); position, rotation and pieces (outline: the
+        // sprocket path in the XY plane of that frame); vertices and faces (mesh). tensioner and each entry of shocks
+        // are null, { type: "segment" } or { type: "spring", radius, resolution, turns }.
+        trackRigVisuals(json, parts, select = {}) {
+            const names = ["sprocket", "idler", "suspension", "idlerWheel", "roadWheel", "roller", "shoe"];
+            check(Object.keys(select).every(k => names.includes(k) && typeof select[k] === "boolean"));
+            writePartCatalog(wasm, json, parts);
+            writeVectors(wasm, wasm.mesh_values, names.map(k => select[k] ?? true ? 1 : 0));
+            const d = Array.from(geometryResult(wasm, wasm.track_rig_visuals()));
+            const triples = v => Array.from({ length: v.length / 3 }, (_, i) => v.slice(3 * i, 3 * i + 3));
+            const read = [r => ({ type: "sphere", center: r.slice(0, 3), radius: r[3] }),
+                r => ({ type: "box", position: r.slice(0, 3), rotation: r.slice(3, 7), size: r.slice(7, 10) }),
+                r => ({ type: "cylinder", ends: triples(r.slice(0, 6)), radius: r[6] }),
+                r => ({ type: "outline", position: r.slice(0, 3), rotation: r.slice(3, 7), pieces: r[7] }),
+                r => ({ type: "mesh", vertices: triples(r.slice(1, 1 + 3 * r[0])), faces: triples(r.slice(1 + 3 * r[0])) })];
+            let k = 1;
+            const shapes = Array.from({ length: d[0] }, () => {
+                const r = d.slice(k, k += d[k]);
+                return { body: r[1], color: r[3] ? r.slice(4, 7) : null, ...read[r[2]](r.slice(7)) };
+            });
+            const links = Array.from({ length: (d.length - k) / 4 }, (_, i) => {
+                const [type, radius, resolution, turns] = d.slice(k + 4 * i, k + 4 * i + 4);
+                return [null, { type: "segment" }, { type: "spring", radius, resolution, turns }][type];
+            });
+            return { shapes, tensioner: links[0], shocks: links.slice(1) };
+        },
         // Contacts of a band sprocket (sprocket: text of a SprocketBand file) with one tread body of a band track
         // (shoe: text of a TrackShoeBandBushing file), as the collision callback of ChSprocketBand finds them. gear
         // and tread are { position, rotation (w, x, y, z) }; lateral adds the guide pin. Each contact is { feature

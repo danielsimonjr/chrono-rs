@@ -5052,6 +5052,11 @@ callback of `ChSprocketBand`: the tooth tip on the outer circle, the two flanks 
 tread thickness above the tread centre (ChSprocketBand.cpp:267), where the tooth profile has half the web
 thickness; `BandContacts::compiled_quirks` keeps the compiled height. In JavaScript call
 `world.bandSprocketContacts(sprocket, shoe, gear, tread, options)`.
+`TrackAssembly::visuals(parts, select)` gives the primitive visualization shapes that `AddVisualizationAssets` of
+each part makes, in the axes of the bodies: gear outlines, wheel rims, arm and carrier rods, shoe primitives,
+connectors and band teeth, with the coil or line of the tensioner and the shocks. `VisualSelection` stands for the
+`Set...VisualizationType` calls. `src/tests/rust/track-visual.sh` compares 498 shapes of seven assemblies with the C++
+visual models (2.6e-16 m). In JavaScript call `world.trackRigVisuals(json, parts, select)`.
 `TrackAssembly::sprocket_inertia`, `idler_inertia`, `suspension_inertia`, the wheel, roller,
 shoe and brake variants and `inertia` give the `ChPart` inertia properties of each part from the
 bodies of the system (`PartInertia`: mass, transform, COM frame in the part frame and inertia about

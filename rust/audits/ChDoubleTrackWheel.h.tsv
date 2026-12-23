@@ -4,6 +4,6 @@ ChDoubleTrackWheel()	37	missing	missing	missing — C++ subsystem construction h
 GetTemplateName()	43	rust/src/driveline/track/wheel.rs TrackWheel::template_name	trackWheel().template	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — DoubleTrackWheel of the M113 road wheel.
 GetType()	46	rust/src/driveline/track/wheel.rs TrackWheel::double	trackWheel().template	rust/tests/track_wheel.rs + rust/tests/track_wheel.mjs — The guide pin type follows the wheel topology.
 Construct()	49	rust/src/driveline/track/wheel.rs TrackWheel::local_cylinders	trackWheel().cylinders	rust/tests/track_wheel.rs + rust/tests/track_wheel.mjs — Contact cylinders against the real Construct code read back from a rigid body. Source: Double track wheel .cpp.
-AddVisualizationAssets()	56	missing	missing	missing — Visualization is out of scope.
-RemoveVisualizationAssets()	59	missing	missing	missing — Visualization is out of scope.
+AddVisualizationAssets()	56	rust/src/driveline/track/visual.rs TrackWheel::visual_shapes	trackRigVisuals().shapes	rust/tests/track_visual.rs + rust/tests/track_visual.mjs — The two rims of road wheels, idler wheels and rollers.
+RemoveVisualizationAssets()	59	missing — n/a: removes the shapes from a C++ visual model; the Rust shapes are the value that TrackAssembly::visuals returns	missing — n/a: removes the shapes from a C++ visual model; the Rust shapes are the value that TrackAssembly::visuals returns	missing — n/a: removes the shapes from a C++ visual model; the Rust shapes are the value that TrackAssembly::visuals returns
 GetGap()	63	rust/src/driveline/track/wheel.rs TrackWheel::gap	trackWheel().gap	rust/tests/track_wheel.rs + rust/tests/track_wheel.mjs — Gap between the two rims.
