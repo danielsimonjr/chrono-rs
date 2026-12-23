@@ -138,7 +138,7 @@ async function replayCase(id) {
         const at = tag => mine.filter(r => r[0] === tag && r[2] === step);
         const rows10 = at(10), rows11 = at(11), rows12 = at(12), rows13 = at(13), rows14 = at(14);
         if (rows10.length) {
-            const b = run.record("boundary");
+            const b = run.record("boundary"), published = run.state().markers;
             for (const r of rows10) {
                 const m = b[r[3]], what = `case ${id} step ${step} boundary ${r[3]}`;
                 close(m.rho, r[4], what);
@@ -147,6 +147,15 @@ async function replayCase(id) {
                 if (crm) {
                     close3(m.tauDiag, r.slice(9, 12), what);
                     close3(m.tauOff, r.slice(12, 15), what);
+                }
+                // CopySortedToOriginal publishes that boundary state after the step (walls with their velocity).
+                const p = published[r[3]], seen = `${what} published`;
+                close(p.rho, r[4], seen);
+                close(p.pressure, r[5], seen);
+                if (p.code === 0) close3(p.velocity, r.slice(6, 9), seen);
+                if (crm) {
+                    close3(p.tauDiag, r.slice(9, 12), seen);
+                    close3(p.tauOff, r.slice(12, 15), seen);
                 }
                 checked++;
             }

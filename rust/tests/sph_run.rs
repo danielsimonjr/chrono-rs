@@ -349,6 +349,20 @@ fn replay_case(all: &[Vec<f64>], case: f64, max_steps: usize) -> usize {
                 close3(b.tau_diag[i], &r[9..12], &what);
                 close3(b.tau_off[i], &r[12..15], &what);
             }
+            // CopySortedToOriginal publishes the boundary state of y after the step: a wall marker
+            // with its extrapolated velocity (NON_SOLID), a body marker with its density, pressure
+            // and stress (SOLID) at the velocity of the next body state.
+            let a = sys.state();
+            let what = format!("{what} published");
+            close(a.rho_pres_mu[i][0], r[4], &what);
+            close(a.rho_pres_mu[i][1], r[5], &what);
+            if i < nf + nw {
+                close3(a.velocity[i], &r[6..9], &what);
+            }
+            if crm {
+                close3(a.tau_diag[i], &r[9..12], &what);
+                close3(a.tau_off[i], &r[12..15], &what);
+            }
             checked += 1;
         }
         for r in at(11.) {
