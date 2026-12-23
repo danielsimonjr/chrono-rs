@@ -63,6 +63,7 @@ test evidence can still have an implementation.
 | [ChCollisionShapes.h](ChCollisionShapes.h.tsv) | 18 | 6 | 6 | 6 |
 | [ChCollisionSystem.h](ChCollisionSystem.h.tsv) | 57 | 20 | 20 | 20 |
 | [ChConvexDecomposition.h](ChConvexDecomposition.h.tsv) | 36 | 36 | 36 | 36 |
+| [ChCollisionSystemBullet.h](ChCollisionSystemBullet.h.tsv) | 23 | 9 | 11 | 12 |
 | [ChCollisionUtilsBullet.h](ChCollisionUtilsBullet.h.tsv) | 12 | 0 | 0 | 0 |
 | [ChBroadphase.h](ChBroadphase.h.tsv) | 7 | 1 | 1 | 1 |
 | [ChCollisionData.h](ChCollisionData.h.tsv) | 47 | 4 | 4 | 4 |
@@ -1165,7 +1166,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 23712 | 8795 | 10479 | 9662 |
+| **All reviewed declarations** | 23735 | 8804 | 10490 | 9674 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

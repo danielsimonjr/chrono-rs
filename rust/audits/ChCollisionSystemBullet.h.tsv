@@ -1,0 +1,24 @@
+name	line	rust	js	evidence
+class ChApi ChCollisionSystemBullet	33	rust/src/physics/contact.rs MeshContactMode::Scalar	setMeshContactMode	rust/tests/wheel_patch.rs + rust/tests/wheel_patch.mjs — The scalar contact mode with a coupled solver is the Bullet path of physics::System; the other modes keep the analytic manifolds of the multicore system. Table of pairs in rust/PARITY.md.
+ChCollisionSystemBullet()	35	rust/src/physics.rs System::new	createSystem	rust/tests/cylinder_floor.rs + rust/tests/cylinder_floor.mjs — The dispatcher of cbtDefaultCollisionConfiguration with the capsule-box and ChTriangle algorithms is the pair dispatch of rust/src/physics/contact.rs and rust/src/geometry/mesh/scalar_query.rs.
+~ChCollisionSystemBullet()	36	missing	missing	missing — Rust ownership releases the collision state with the system.
+GetType()	39	rust/src/physics/contact.rs MeshContactMode::Scalar	setMeshContactMode	missing — The mode stands in for the type; the default stays the analytic mode.
+Clear()	43	missing	missing	missing — Bodies leave the collision state with the system.
+Add(std::shared_ptr<ChCollisionModel> model)	46	rust/src/physics.rs System::add_body	addBody	rust/tests/mesh_manifolds.rs + rust/tests/mesh_manifolds.mjs — A body enters the broadphase with its single shape; proxy order follows Bullet.
+Remove(std::shared_ptr<ChCollisionModel> model)	49	missing	missing	missing — A collision filter edit rebinds a proxy; bodies are not removed.
+SetNumThreads(int nthreads)	56	missing	missing	missing — The narrow phase runs on one thread.
+Run()	60	rust/src/physics.rs System::contacts	contacts	rust/tests/cylinder_floor.rs + rust/tests/cylinder_floor.mjs — Broadphase and narrow phase at the poses that the step uses, with the quaternions as ChBody stores them: as set, and after a step without a normalization.
+GetBoundingBox()	63	rust/src/physics/collision_bounds.rs System::collision_bounds	collisionBounds	rust/tests/collision_bounds.rs — Bounds of the Bullet proxies.
+ResetTimers()	66	missing	missing	missing — No collision timers.
+GetTimerCollisionBroad()	69	missing	missing	missing — No collision timers.
+GetTimerCollisionNarrow()	72	missing	missing	missing — No collision timers.
+ReportContacts(ChContactContainer* contact_container)	77	rust/src/physics.rs System::contact_reports	contactReports	rust/tests/wheel_patch.rs + rust/tests/wheel_patch.mjs — Count, points, normal, distance and reaction of every contact; the tilted drop matches all 100 steps with the compiled NSC material.
+ReportProximities(ChProximityContainer* proximity_container)	82	rust/src/physics/proximity.rs System::update_proximities	proximities	rust/tests/collision_proximities.rs + rust/tests/collision_proximities.mjs — Ordered body pairs of the broadphase.
+RayHit(const ChVector3d& from, const ChVector3d& to, ChRayhitResult& result)	85	rust/src/physics/ray.rs System::ray_hit	rayHit	rust/tests/mesh_ray.rs — Single-precision Bullet ray against every body.
+RayHit(const ChVector3d& from,	88	rust/src/physics/ray.rs System::ray_hit	rayHit	rust/tests/mesh_ray.rs — The filter argument selects a body, group and mask.
+RegisterVisualizationCallback(std::shared_ptr<VisualizationCallback> callback)	94	rust/src/physics/collision_draw.rs System::register_visualization_callback	registerVisualizationCallback	rust/tests/mesh_manifolds.rs + rust/tests/mesh_manifolds.mjs — Line callback of the debug drawer.
+Visualize(int flags)	100	rust/src/physics/collision_draw.rs System::visualize	visualize	rust/tests/mesh_manifolds.rs + rust/tests/mesh_manifolds.mjs — Shapes, bounding boxes and contact normals.
+GetBulletCollisionWorld()	103	missing	missing	missing — No cbtCollisionWorld object; its state lives in the broadphase and the manifolds.
+SetContactBreakingThreshold(double threshold)	108	missing	missing	missing — No setter: the breaking distance of a pair is 0.3 times its smaller full margin, as the scalar replays measure.
+ArchiveOut(ChArchiveOut& archive_out)	111	rust/src/physics/checkpoint.rs System::checkpoint	missing	missing — The checkpoint stores the persistent manifolds; it is no ChArchive.
+ArchiveIn(ChArchiveIn& archive_in)	114	rust/src/physics/checkpoint.rs System::from_checkpoint	missing	missing — The restore reads the persistent manifolds back; it is no ChArchive.
