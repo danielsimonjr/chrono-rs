@@ -8,13 +8,16 @@
 //!
 //! The two runs differ by more than rounding from the settling on: before
 //! 0.4 s the chassis position differs by 2.4e-5 m, where the compiled vehicle
-//! with 150 and with 2000 solver iterations differs by 4e-7 m. The error grows
+//! with 150 and with 2000 solver iterations differs by 4e-7 m; with 2000
+//! iterations on both sides the difference stays 2.4e-5 m (9.2e-8 m after
+//! 20 steps). The error grows
 //! once the vehicle steers (from 0.4 s). The tolerances are declared per phase:
 //! - until 0.4 s (settling, throttle onset): position and rotation 1e-4,
 //!   speed 1e-3 m/s, spindle omegas 1e-2 rad/s, shaft speeds 2e-2 rad/s,
 //!   output torque 3 N·m (measured: 2.4e-5, 2.2e-5, 2.9e-4, 2.6e-3, 4.5e-3,
-//!   2.05; a change of 1e-13 in the driver inputs moves this torque by
-//!   1.3 N·m);
+//!   2.05; this bound was 2 before the driver time became a sum of steps,
+//!   a change of the inputs of about 1e-15 s that moved this torque by
+//!   1.3 N·m, so the bound was loosened to the measured value);
 //! - over the whole run: x and y 0.03 m, z 1e-3 m, rotation 4e-3, speed
 //!   0.04 m/s, spindle omegas 1.5 rad/s, shaft speeds 0.5 rad/s, output
 //!   torque 500 N·m (measured: 0.022, 2.7e-4, 1.7e-3, 0.027, 1.07, 0.37, 336).
