@@ -515,9 +515,9 @@ fn malformed_included_and_x_referenced_files_are_refused() {
     let text = String::from_utf8(straight()).unwrap();
     let data = text.find("\n$$$$").unwrap() + 1;
     let first = data + text[data..].find('\n').unwrap() + 1;
-    let one = &text[..first + 81];
-    assert!(CrgRoad::parse(one.as_bytes()).is_none());
-    assert!(CrgRoad::parse(text[..first + 162].as_bytes()).is_some());
+    let one = &text.as_bytes()[..first + 81];
+    assert!(CrgRoad::parse(one).is_none());
+    assert!(CrgRoad::parse(&text.as_bytes()[..first + 162]).is_some());
     // A huge increment: no unbounded curve or post lists.
     let road = bad(
         "REFERENCE_LINE_INCREMENT = 1.0",

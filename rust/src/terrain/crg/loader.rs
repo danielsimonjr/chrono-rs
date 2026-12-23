@@ -457,10 +457,11 @@ impl Loader {
         ] {
             modifiers.set_double(id, 0.0);
         }
-        let mut u = Info::default();
-        u.inc = 0.01;
-        let mut v = Info::default();
-        v.inc = 0.01;
+        let u = Info {
+            inc: 0.01,
+            ..Info::default()
+        };
+        let v = u.clone();
         Self {
             u,
             v,
@@ -705,7 +706,7 @@ impl Loader {
             8
         };
         let mut size = field * self.no_channels;
-        if self.data_format & FORMAT_LONG != 0 && size % 80 != 0 {
+        if self.data_format & FORMAT_LONG != 0 && !size.is_multiple_of(80) {
             size = (size / 80 + 1) * 80;
         }
         self.record = Vec::new();
@@ -1062,7 +1063,7 @@ fn parse_center_line(
     }
     l.u.size = n;
     if l.u.defined {
-        if !(du_min >= 1.0e-6) || (du_max - du_min) / du_min > 3.0e-2 {
+        if du_min.is_nan() || du_min < 1.0e-6 || (du_max - du_min) / du_min > 3.0e-2 {
             return None;
         }
         l.u.last = u_last;

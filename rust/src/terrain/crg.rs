@@ -149,7 +149,7 @@ impl OptionList {
 
     /// crgOptionSetDouble: smoothing zones must be positive.
     fn set_double(&mut self, id: usize, value: f64) {
-        if matches!(id, OPT_SMOOTH_U_BEGIN | OPT_SMOOTH_U_END) && !(value > 0.0) {
+        if matches!(id, OPT_SMOOTH_U_BEGIN | OPT_SMOOTH_U_END) && (value.is_nan() || value <= 0.0) {
             return;
         }
         if let Some(e) = self.0.get_mut(id) {
@@ -665,7 +665,7 @@ impl CrgRoad {
                     if pos > self.v.last {
                         let remainder = (pos - self.v.last) % range;
                         let rep = ((pos - self.v.last) / range) as i32;
-                        if rep.unsigned_abs() % 2 == 0 {
+                        if rep.unsigned_abs().is_multiple_of(2) {
                             pos = self.v.last - remainder;
                         } else {
                             pos = self.v.first + remainder;
@@ -727,11 +727,8 @@ impl CrgRoad {
             index_v = index_v.min(nv - 2);
             frac_v =
                 (pos - self.v_data[index_v]) / (self.v_data[index_v + 1] - self.v_data[index_v]);
-            if frac_v > 1.0 {
-                frac_v = 1.0;
-            } else if frac_v < 0.0 {
-                frac_v = 0.0;
-            }
+            // NaN stays NaN, as in the C comparisons.
+            frac_v = frac_v.clamp(0.0, 1.0);
         }
         let mut z = 0.0;
         if calc_value {
