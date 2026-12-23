@@ -1,0 +1,13 @@
+name	line	rust	js	evidence
+ChFsiSystemSPH	34	missing — active domains and FSI boundaries are not ported; the coupled rigid step is rust/src/fsi.rs Coupling	missing	missing
+ChFsiSystemSPH()	42	missing — active domains and FSI boundaries are not ported; the coupled rigid step is rust/src/fsi.rs Coupling	missing	missing
+GetFluidSystemSPH()	45	missing — active domains and FSI boundaries are not ported; the coupled rigid step is rust/src/fsi.rs Coupling	missing	missing
+SetCouplingScheme(CouplingScheme scheme)	51	missing — active domains and FSI boundaries are not ported; the coupled rigid step is rust/src/fsi.rs Coupling	missing	missing
+AddRigidBody(std::shared_ptr<ChBody> body, const std::vector<ChVector3d>& bce, const ChFrame<>& rel_frame, bool check_embedded)	58	rust/src/fsi.rs Coupling::attach	attachMarker	rust/tests/fluid_density.rs — a body-local marker point attached to a fixed wall feeds the coupled step.
+SetActiveDomainBody(size_t i, const ChAABB& aabb)	63	missing — active domains and FSI boundaries are not ported; the coupled rigid step is rust/src/fsi.rs Coupling	missing	missing
+SetActiveDomainMesh1D(size_t i, const ChAABB& aabb)	68	missing — active domains and FSI boundaries are not ported; the coupled rigid step is rust/src/fsi.rs Coupling	missing	missing
+SetActiveDomainMesh2D(size_t i, const ChAABB& aabb)	73	missing — active domains and FSI boundaries are not ported; the coupled rigid step is rust/src/fsi.rs Coupling	missing	missing
+SetActiveDomain(const ChVector3d& box_dim)	78	missing — active domains and FSI boundaries are not ported; the coupled rigid step is rust/src/fsi.rs Coupling	missing	missing
+AddFsiBoundary(const std::vector<ChVector3d>& bce, const ChFrame<>& rel_frame)	82	missing — active domains and FSI boundaries are not ported; the coupled rigid step is rust/src/fsi.rs Coupling	missing	missing
+SynchronizeDevice()	85	missing — active domains and FSI boundaries are not ported; the coupled rigid step is rust/src/fsi.rs Coupling	missing	missing
+Initialize()	89	missing — active domains and FSI boundaries are not ported; the coupled rigid step is rust/src/fsi.rs Coupling	missing	missing

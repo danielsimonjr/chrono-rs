@@ -515,17 +515,10 @@ impl Default for TerrainParamsGranular {
 
 /// The carrier speed ramp of the constant-slip functions of ChWheelTestRig
 /// (`BaseFunction::calc`): zero up to 0.25 s, then linear to `speed` over
-/// 0.5 s. Speed in m/s, time in s.
+/// 0.5 s. Speed in m/s, time in s. This is [RampToConstant]: at the end of
+/// the ramp it gives `speed * 0.5 / 0.5`, which equals `speed` exactly.
 pub fn test_rig_ramp(speed: f64, t: f64) -> f64 {
-    let (delay, ramp) = (0.25, 0.5);
-    if t <= delay {
-        return 0.;
-    }
-    let tt = t - delay;
-    if tt >= ramp {
-        return speed;
-    }
-    speed * tt / ramp
+    RampToConstant::new(speed, 0.25, 0.5).value(t)
 }
 
 /// `RotSpeedFunction`: wheel angular speed (rad/s) that keeps the
@@ -642,9 +635,23 @@ pub struct WheelTestRig {
     terrain_offset: f64,
     drop_speed: f64,
     drop_disabled: bool,
-    released: bool,
+    // The motors of `CreateMechanism`: carrier and wheel speed motors exist
+    // in TEST mode when their function was set before `Initialize`.
+    lin_motor: bool,
+    rot_motor: bool,
+    // The motion functions and delay that the motors hold from the end of the
+    // drop (the C++ `DelayedFun` copies).
+    released: Option<Released>,
     output: bool,
     initialized: bool,
+}
+
+#[derive(Clone)]
+struct Released {
+    lin: Option<RigFunction>,
+    rot: Option<RigFunction>,
+    slip_angle: RigFunction,
+    delay: f64,
 }
 
 impl std::fmt::Debug for WheelTestRig {
@@ -682,7 +689,9 @@ impl WheelTestRig {
             terrain_offset: 0.,
             drop_speed: 0.,
             drop_disabled: false,
-            released: false,
+            lin_motor: false,
+            rot_motor: false,
+            released: None,
             output: false,
             initialized: false,
         }
@@ -876,13 +885,15 @@ impl WheelTestRig {
                 }));
             }
         }
+        self.lin_motor = mode == WheelRigMode::Test && self.lin.is_some();
+        self.rot_motor = mode == WheelRigMode::Test && self.rot.is_some();
         true
     }
 
     /// Whether the carrier has a speed motor (TEST mode with a carrier speed
-    /// function), else a prismatic joint.
+    /// function set before [Self::initialize]), else a prismatic joint.
     pub fn carrier_actuated(&self) -> bool {
-        self.mode == WheelRigMode::Test && self.lin.is_some()
+        self.lin_motor
     }
 
     /// Speed function (m/s) of the drop motor at `time`: the drop speed,
@@ -907,38 +918,36 @@ impl WheelTestRig {
         self.mode == WheelRigMode::Test && !self.drop_disabled
     }
 
-    // Motion functions start after the delay once the drop ends; before, the
-    // motors keep their default zero function.
-    fn released(&self, f: &Option<RigFunction>, time: f64) -> Option<f64> {
-        let f = f.as_ref()?;
-        Some(if self.released {
-            delayed(f.as_ref(), self.time_delay, time)
-        } else {
-            0.
-        })
+    // Motion functions start after the delay once the drop ends, with the
+    // function and the delay of that time; before, the motors keep their
+    // default zero function.
+    fn released(&self, f: Option<&RigFunction>, delay: f64, time: f64) -> f64 {
+        f.map_or(0., |f| delayed(f.as_ref(), delay, time))
     }
 
     /// Carrier motor speed (m/s) at `time`, `None` without a carrier motor.
     pub fn carrier_speed(&self, time: f64) -> Option<f64> {
-        self.carrier_actuated()
-            .then(|| self.released(&self.lin, time))
-            .flatten()
+        self.lin_motor.then(|| {
+            self.released
+                .as_ref()
+                .map_or(0., |r| self.released(r.lin.as_ref(), r.delay, time))
+        })
     }
 
     /// Wheel motor speed (rad/s) at `time`, `None` without a wheel motor.
     pub fn wheel_speed(&self, time: f64) -> Option<f64> {
-        (self.mode == WheelRigMode::Test)
-            .then(|| self.released(&self.rot, time))
-            .flatten()
+        self.rot_motor.then(|| {
+            self.released
+                .as_ref()
+                .map_or(0., |r| self.released(r.rot.as_ref(), r.delay, time))
+        })
     }
 
     /// Slip angle (rad) imposed by the slip lock at `time`.
     pub fn slip_angle_motion(&self, time: f64) -> f64 {
-        if self.released {
-            delayed(self.slip_angle.as_ref(), self.time_delay, time)
-        } else {
-            0.
-        }
+        self.released
+            .as_ref()
+            .map_or(0., |r| self.released(Some(&r.slip_angle), r.delay, time))
     }
 
     /// The phase logic at the start of `Advance` at `time` (s), with the hub
@@ -961,8 +970,13 @@ impl WheelTestRig {
             if depth > 0. {
                 events.drop_done = true;
                 self.drop_disabled = true;
-                self.released = true;
                 self.time_delay += time;
+                self.released = Some(Released {
+                    lin: self.lin.clone().filter(|_| self.lin_motor),
+                    rot: self.rot.clone().filter(|_| self.rot_motor),
+                    slip_angle: self.slip_angle.clone(),
+                    delay: self.time_delay,
+                });
             }
         }
         if test && !self.output && self.drop_disabled && time > self.time_delay {

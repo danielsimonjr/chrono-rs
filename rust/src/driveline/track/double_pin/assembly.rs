@@ -220,28 +220,13 @@ impl Chain<'_> {
 }
 
 impl DoublePinSpec {
-    /// The M113 left or right double-pin track with one connector, from
-    /// M113_Vehicle_DoublePin: 63 or 64 shoes, hard-coded in the C++ files as
-    /// the JSON track assembly.
-    pub fn m113(left: bool) -> Self {
-        let y = if left { 1.0795 } else { -1.0795 };
-        let xs = if left {
-            [-0.655, -1.322, -1.989, -2.656, -3.322]
-        } else {
-            [-0.740, -1.407, -2.074, -2.740, -3.407]
-        };
-        Self {
-            sprocket: Vec3::new(0., y, 0.),
-            idler: Vec3::new(-3.83, y, -0.12),
-            road_wheels: xs.map(|x| Vec3::new(x, y, -0.215)).to_vec(),
-            gear: DoublePinSprocket::M113,
-            shoe: DoublePinShoe::M113,
-            shoe_length: 0.0984,
-            shoe_height: 0.06,
-            idler_radius: 0.255,
-            wheel_radius: 0.305,
-            count: if left { 63 } else { 64 },
-        }
+    /// The left or right track of `M113_Vehicle_DoublePin` (one connector, 63 or
+    /// 64 shoes), read from the model table ([crate::vehicle_models]) at the
+    /// track offset in the chassis frame.
+    pub fn m113(left: bool) -> Option<Self> {
+        let parts = super::super::TrackedVehicleParts::model("M113_Vehicle_DoublePin")?;
+        let side = usize::from(!left);
+        parts.tracks[side].double_pin_spec(parts.origin(side)?)
     }
 
     /// Wrap up to 4096 shoes around a sprocket, an idler and up to 4096

@@ -1,0 +1,261 @@
+use super::*;
+
+const GENERAL: Matrix3 = [[1.1, 0.2, -0.05], [-0.1, 0.95, 0.15], [0.03, -0.12, 1.05]];
+const L: Matrix3 = [[0.3, -1.2, 0.5], [0.7, -0.4, 0.9], [-0.6, 0.2, 0.1]];
+
+fn rotation() -> Matrix3 {
+    let q =
+        crate::math::Quat::from_axis_angle(crate::math::Vec3::new(1., 2., 3.).normalized(), 0.7);
+    let axes = [
+        crate::math::Vec3::X,
+        crate::math::Vec3::Y,
+        crate::math::Vec3::Z,
+    ]
+    .map(|a| q.rotate(a));
+    std::array::from_fn(|i| std::array::from_fn(|j| [axes[j].x, axes[j].y, axes[j].z][i]))
+}
+
+fn materials() -> Vec<StressMaterial> {
+    vec![
+        StressMaterial::StVenant(Elastic::new(2e5, 0.3, 7800.).unwrap()),
+        StressMaterial::NeoHookean(Elastic::new(1e6, 0.45, 1200.).unwrap()),
+        StressMaterial::Ogden(Ogden::equivalent_neo_hookean(1e6, 0.3).unwrap()),
+        StressMaterial::Ogden(Ogden::new(&[(6.3e5, 1.3), (1.2e3, 5.), (-1e4, -2.)], 2e7).unwrap()),
+    ]
+}
+
+fn max_abs(m: &Modulus) -> f64 {
+    m.iter().flatten().fold(0., |a, b| a.max(b.abs()))
+}
+
+#[test]
+fn rotation_alone_gives_no_stress_or_energy() {
+    for m in materials() {
+        let s = m.stress(&rotation(), None).unwrap();
+        // Roundoff in J - 1 is scaled by the bulk modulus, up to 2e7 Pa.
+        assert!(s.iter().all(|v| v.abs() < 1e-8), "{m:?} {s:?}");
+        assert!(m.energy(&rotation()).unwrap().abs() < 1e-8);
+    }
+}
+
+#[test]
+fn stress_is_the_strain_derivative_of_the_energy() {
+    // Central differences of W(E) with engineering shear: S_i = dW/dE_i.
+    let f = mul(&rotation(), &GENERAL);
+    for m in materials() {
+        let s = m.stress(&f, None).unwrap();
+        let c = mul(&transpose(&f), &f);
+        for (i, &si) in s.iter().enumerate() {
+            let h = 1e-6;
+            let energy_at = |delta: f64| {
+                let mut e = c;
+                let (a, b) = [(0, 0), (1, 1), (2, 2), (1, 2), (0, 2), (0, 1)][i];
+                // dE_eng = delta changes C_ab and C_ba by delta (shear) or 2 delta (normal).
+                let dc = if a == b { 2. * delta } else { delta };
+                e[a][b] += dc;
+                if a != b {
+                    e[b][a] += dc;
+                }
+                // F' = sqrt(C') via a symmetric factor keeps C' = F'ᵀF'.
+                let (values, axes) = symmetric_eigen(e).unwrap();
+                let r = values.map(f64::sqrt);
+                let u: Matrix3 = std::array::from_fn(|p| {
+                    std::array::from_fn(|q| (0..3).map(|k| axes[p][k] * r[k] * axes[q][k]).sum())
+                });
+                m.energy(&u).unwrap()
+            };
+            let ds = (energy_at(h) - energy_at(-h)) / (2. * h);
+            assert!(
+                (ds - si).abs() <= 1e-6 * s.iter().fold(1., |a: f64, b| a.max(b.abs())),
+                "{m:?} {i} {ds} {si}"
+            );
+        }
+    }
+}
+
+#[test]
+fn analytic_tangents_match_difference_tangent() {
+    let f = [[0.8, -0.3, 0.1], [0.25, 1.1, -0.2], [-0.15, 0.05, 0.7]];
+    let c = mul(&transpose(&f), &f);
+    for m in materials().into_iter().take(2) {
+        let exact = m.elastic_tangent(&c).unwrap();
+        let approx = m.difference_tangent(&c).unwrap();
+        let scale = max_abs(&exact);
+        for i in 0..6 {
+            for j in 0..6 {
+                assert!(
+                    (exact[i][j] - approx[i][j]).abs() < 1e-4 * scale,
+                    "{m:?} {i} {j}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn small_strain_limits_agree_with_linear_elasticity() {
+    let neo = StressMaterial::NeoHookean(Elastic::new(1e6, 0.3, 1000.).unwrap());
+    let ogden = StressMaterial::Ogden(Ogden::equivalent_neo_hookean(1e6, 0.3).unwrap());
+    let stv = StressMaterial::StVenant(Elastic::new(1e6, 0.3, 1000.).unwrap());
+    let reference = stv.elastic_tangent(&IDENTITY).unwrap();
+    for m in [neo, ogden] {
+        let c = m.elastic_tangent(&IDENTITY).unwrap();
+        for i in 0..6 {
+            for j in 0..6 {
+                assert!(
+                    (c[i][j] - reference[i][j]).abs() < 1e-3 * reference[0][0],
+                    "{m:?} {i} {j}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn viscous_laws_agree_at_the_reference_configuration() {
+    let v = Viscous::new(150., 40.).unwrap();
+    let (linear, newton) = (
+        StressMaterial::ViscoLinear(v),
+        StressMaterial::ViscoNewton(v),
+    );
+    let a = linear.stress(&IDENTITY, Some(&L)).unwrap();
+    let b = newton.stress(&IDENTITY, Some(&L)).unwrap();
+    for i in 0..6 {
+        assert!((a[i] - b[i]).abs() < 1e-12);
+    }
+    let (_, da) = linear.tangent(&IDENTITY, Some(&L)).unwrap();
+    let (_, db) = newton.tangent(&IDENTITY, Some(&L)).unwrap();
+    assert_eq!(da, db);
+    // Newtonian stress is linear in l: the tangent maps Ė to S.
+    let (_, d) = newton.tangent(&GENERAL, Some(&L)).unwrap();
+    let f_dot = mul(&L, &GENERAL);
+    let e_dot = scale(
+        &map2(
+            &mul(&transpose(&GENERAL), &f_dot),
+            &mul(&transpose(&f_dot), &GENERAL),
+            |x, y| x + y,
+        ),
+        0.5,
+    );
+    let rate = [
+        e_dot[0][0],
+        e_dot[1][1],
+        e_dot[2][2],
+        2. * e_dot[1][2],
+        2. * e_dot[0][2],
+        2. * e_dot[0][1],
+    ];
+    let s = newton.stress(&GENERAL, Some(&L)).unwrap();
+    for i in 0..6 {
+        let predicted: f64 = (0..6).map(|j| d[i][j] * rate[j]).sum();
+        assert!(
+            (predicted - s[i]).abs() < 1e-10 * 300.,
+            "{i} {predicted} {}",
+            s[i]
+        );
+    }
+}
+
+#[test]
+fn parallel_sums_parts() {
+    let a = StressMaterial::StVenant(Elastic::new(2e5, 0.3, 1000.).unwrap());
+    let b = StressMaterial::ViscoLinear(Viscous::new(150., 40.).unwrap());
+    let p = StressMaterial::parallel(a.clone(), b.clone()).unwrap();
+    assert!(p.needs_velocity_gradient());
+    assert_eq!(
+        p.stress(&GENERAL, None),
+        Err(Error::MissingVelocityGradient)
+    );
+    let s = p.stress(&GENERAL, Some(&L)).unwrap();
+    let (sa, sb) = (
+        a.stress(&GENERAL, None).unwrap(),
+        b.stress(&GENERAL, Some(&L)).unwrap(),
+    );
+    for i in 0..6 {
+        assert_eq!(s[i], sa[i] + sb[i]);
+    }
+    assert_eq!(p.energy(&GENERAL), Err(Error::NotHyperelastic));
+    let mut deep = a.clone();
+    for _ in 0..MAX_PARALLEL_DEPTH {
+        deep = StressMaterial::parallel(deep, a.clone()).unwrap();
+    }
+    assert_eq!(
+        StressMaterial::parallel(deep, a).unwrap_err(),
+        Error::InvalidParameter
+    );
+}
+
+#[test]
+fn p_wave_modulus_and_compiled_quirks() {
+    let e = Elastic::new(1e6, 0.25, 900.).unwrap();
+    assert!((e.p_wave_modulus(false) - 1e6 * 0.75 / (1.25 * 0.5)).abs() < 1e-6);
+    assert!((e.p_wave_modulus(true) - 1e6 * 0.75 * 0.5 / 1.25).abs() < 1e-6);
+    // M = λ + 2G holds only for the documented formula.
+    assert!((e.p_wave_modulus(false) - e.lame_first() - 2. * e.shear_modulus()).abs() < 1e-6);
+    assert_eq!(e.density(), 900.);
+    assert_eq!(
+        Elastic::with_quirks(1e6, 0.25, 900., true)
+            .unwrap()
+            .density(),
+        1000.
+    );
+}
+
+#[test]
+fn invalid_input_is_rejected_without_change() {
+    let mut e = Elastic::new(1e6, 0.3, 1000.).unwrap();
+    let before = e;
+    for bad in [0.5, -1., f64::NAN] {
+        assert_eq!(e.set_poisson_ratio(bad), Err(Error::InvalidParameter));
+    }
+    assert_eq!(e.set_young_modulus(0.), Err(Error::InvalidParameter));
+    assert_eq!(e.set_shear_modulus(1e6 / 3.), Err(Error::InvalidParameter));
+    assert_eq!(e.set_density(-1.), Err(Error::InvalidParameter));
+    assert_eq!(
+        e.set_rayleigh(f64::INFINITY, 0.),
+        Err(Error::InvalidParameter)
+    );
+    assert_eq!(e, before);
+    e.set_shear_modulus(4e5).unwrap();
+    assert!((e.poisson_ratio() - 0.25).abs() < 1e-15);
+    assert!(Elastic::new(1e6, 0.3, 0.).is_err());
+    assert!(Ogden::new(&[(1., -1.)], 1.).is_err());
+    assert!(Ogden::new(&[(1., 1.)], 0.).is_err());
+    assert!(Ogden::new(&vec![(1., 1.); MAX_OGDEN_TERMS + 1], 1.).is_err());
+    assert!(Ogden::new(&vec![(1., 1.); MAX_OGDEN_TERMS], 1.).is_ok());
+    assert!(Viscous::new(f64::NAN, 1.).is_err());
+    let m = StressMaterial::NeoHookean(e);
+    let inverted = [[-1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
+    assert_eq!(m.stress(&inverted, None), Err(Error::InvalidDeformation));
+    assert_eq!(
+        m.tangent(&[[f64::NAN; 3]; 3], None),
+        Err(Error::InvalidDeformation)
+    );
+    let v = StressMaterial::ViscoNewton(Viscous::new(1., 1.).unwrap());
+    assert_eq!(
+        v.stress(&IDENTITY, Some(&[[f64::NAN; 3]; 3])),
+        Err(Error::InvalidDeformation)
+    );
+    assert_eq!(v.difference_tangent(&IDENTITY), Err(Error::NotHyperelastic));
+    let mut o = Ogden::new(&[(1., 1.)], 1.).unwrap();
+    assert!(o.set_density(0.).is_err());
+    assert_eq!(o.density(), DEFAULT_DENSITY);
+    assert_eq!(
+        StressMaterial::Ogden(o).elastic_stress(&[[1., 0., 0.], [0., -1., 0.], [0., 0., -1.]]),
+        Err(Error::InvalidDeformation)
+    );
+}
+
+#[test]
+fn inverse_and_determinant() {
+    let inv = inverse(&GENERAL).unwrap();
+    let p = mul(&GENERAL, &inv);
+    for i in 0..3 {
+        for j in 0..3 {
+            assert!((p[i][j] - IDENTITY[i][j]).abs() < 1e-15);
+        }
+    }
+    assert!(inverse(&[[1., 2., 3.], [2., 4., 6.], [0., 0., 1.]]).is_none());
+    assert_eq!(determinant(&IDENTITY), 1.);
+    assert_eq!(from_voigt(&to_voigt(&IDENTITY)), IDENTITY);
+}

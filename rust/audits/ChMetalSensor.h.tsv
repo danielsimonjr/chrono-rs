@@ -1,0 +1,11 @@
+name	line	rust	js	evidence
+class CH_SENSOR_API ChMetalSensor : public ChSensor	30	rust/src/rays/device.rs and rust/src/rays/sensors.rs	scene lidar, radar and cameras	rust/tests/optix_sensors.rs — The base of the ray traced sensors. The Metal back-end is replaced by the CPU tracer of rays and the WGSL tracer of rust/gpu, which both take the sensor and its pose per call.
+ChMetalSensor(std::shared_ptr<ChBody> parent	32	rust/src/lidar.rs Lidar::new; rust/src/radar.rs Radar::new; rust/src/camera.rs DepthCamera	scene lidar, radar and camera options	rust/tests/optix_sensors.rs — Width and height are arguments of each sensor; the update rate and the mount pose are options of the frame call.
+~ChMetalSensor()	38	missing: not needed	missing: not needed	missing — Rust drops values.
+GetPipelineType	40	rust/src/rays/device.rs the shader entry of each sensor kind	scene sensor functions	rust/tests/optix_sensors.rs — The pipeline is the function called: lidar, radar, depth, normal, segmentation or colour camera.
+void SetPipelineType	41	missing: not needed	missing: not needed	missing — a sensor kind does not change after construction in Rust.
+unsigned int GetWidth()	42	rust/src/lidar.rs Lidar width	width option	rust/tests/optix_sensors.rs — Each sensor stores its width.
+unsigned int GetHeight()	43	rust/src/lidar.rs Lidar height	height option	rust/tests/optix_sensors.rs — Each sensor stores its height.
+m_pipeline_type	48	missing: not needed	missing: not needed	missing — see GetPipelineType.
+unsigned int m_width	46	rust/src/lidar.rs Lidar width	width option	rust/tests/optix_sensors.rs — Stored per sensor.
+unsigned int m_height	47	rust/src/lidar.rs Lidar height	height option	rust/tests/optix_sensors.rs — Stored per sensor.

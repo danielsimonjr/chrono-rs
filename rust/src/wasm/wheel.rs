@@ -917,14 +917,11 @@ pub extern "C" fn wheel_test_rig_state(time: f64) -> usize {
 #[no_mangle]
 pub extern "C" fn wheel_test_rig_channels() -> usize {
     use crate::wheel::{HubState, RigOutputs};
-    let v: Vec<f64> = INPUT.with_borrow(|b| {
-        b.as_chunks::<8>()
-            .0
-            .iter()
-            .map(|c| f64::from_le_bytes(*c))
-            .collect()
-    });
-    let Ok(v) = <[f64; 24]>::try_from(v) else {
+    let Some(v) = INPUT.with_borrow(|b| {
+        let (chunks, rest) = b.as_chunks::<8>();
+        let chunks: &[[u8; 8]; 24] = chunks.try_into().ok().filter(|_| rest.is_empty())?;
+        Some(chunks.map(f64::from_le_bytes))
+    }) else {
         return 0;
     };
     let some = |x: f64| (!x.is_nan()).then_some(x);

@@ -306,6 +306,9 @@ pub extern "C" fn cosim_rover_exchange(
     use super::geometry::DATA;
     use crate::robot::curiosity::Chassis;
     use crate::vehicle_cosim::{RoverKind, RoverNode, Serial, TireNode};
+    if !path_length.is_finite() {
+        return -3;
+    }
     let Some(&kind) = [
         RoverKind::Viper,
         RoverKind::Curiosity(Chassis::FullRover),
@@ -322,8 +325,13 @@ pub extern "C" fn cosim_rover_exchange(
         let mut parts = text.split('\0');
         let trace = Trace::parse(parts.next()?)?;
         let spec = parts.next()?.to_string();
-        let meshes: Vec<String> = parts.map(String::from).collect();
-        Some((trace, spec, meshes))
+        // At most one text more than the rover reads, so that a flood of
+        // separators allocates nothing per part.
+        let meshes: Vec<String> = parts
+            .take(kind.mesh_count() + 1)
+            .map(String::from)
+            .collect();
+        (meshes.len() == kind.mesh_count()).then_some((trace, spec, meshes))
     });
     let Some((trace, spec, meshes)) = parsed else {
         return -3;

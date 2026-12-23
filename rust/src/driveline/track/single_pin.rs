@@ -78,25 +78,13 @@ impl Chain {
 }
 
 impl SinglePinSpec {
-    /// Hard-coded M113_Vehicle single-pin geometry, including staggered road wheels.
-    pub fn m113(left: bool) -> Self {
-        let y = if left { 1.0795 } else { -1.0795 };
-        let xs = if left {
-            [-0.655, -1.322, -1.989, -2.656, -3.322]
-        } else {
-            [-0.740, -1.407, -2.074, -2.740, -3.407]
-        };
-        Self {
-            sprocket: Vec3::new(0., y, 0.),
-            idler: Vec3::new(-3.95, y, -0.12),
-            road_wheels: xs.map(|x| Vec3::new(x, y, -0.215)).to_vec(),
-            sprocket_radius: 0.245,
-            idler_radius: 0.255,
-            wheel_radius: 0.305,
-            pitch: 0.154,
-            height: 0.06,
-            count: if left { 63 } else { 64 },
-        }
+    /// The chain of the left or right track of `M113_Vehicle_SinglePin`,
+    /// including its staggered road wheels, read from the model table
+    /// ([crate::vehicle_models]) at the track offset in the chassis frame.
+    pub fn m113(left: bool) -> Option<Self> {
+        let parts = super::TrackedVehicleParts::model("M113_Vehicle_SinglePin")?;
+        let side = usize::from(!left);
+        parts.tracks[side].single_pin_spec(parts.origin(side)?)
     }
 
     /// Wrap up to 4096 shoes around a sprocket, idler and up to 4096

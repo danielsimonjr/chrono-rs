@@ -1,0 +1,52 @@
+name	line	rust	js	evidence
+ChNodeFEAxyzD	29	rust/src/beam/ancf.rs Node and State (position, slope, their rates): each node holds the position and one slope as coordinates (m and 1)	missing — through the element API	rust/tests/fea_cable_element.rs replays ChElementCableANCF on ChNodeFEAxyzD nodes
+ChNodeFEAxyzD()	31	rust/src/beam/ancf.rs Node and State (position, slope, their rates) builds its nodes from positions and gradients	missing — through the element API	rust/tests/fea_cable_element.rs replays ChElementCableANCF on ChNodeFEAxyzD nodes
+ChNodeFEAxyzD()	32	missing — a copy constructor	missing — a copy constructor	missing — a copy constructor
+~ChNodeFEAxyzD()	33	missing — a destructor	missing — a destructor	missing — a destructor
+operator=()	35	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+SetSlope1()	38	rust/src/beam/ancf.rs Node and State (position, slope, their rates) node coordinates	missing — through the element API	rust/tests/fea_cable_element.rs replays ChElementCableANCF on ChNodeFEAxyzD nodes
+GetSlope1()	41	rust/src/beam/ancf.rs Node and State (position, slope, their rates) node coordinates	missing — through the element API	rust/tests/fea_cable_element.rs replays ChElementCableANCF on ChNodeFEAxyzD nodes
+SetSlope1Dt()	44	rust/src/beam/ancf.rs Node and State (position, slope, their rates) node velocities	missing — through the element API	rust/tests/fea_cable_element.rs replays ChElementCableANCF on ChNodeFEAxyzD nodes
+GetSlope1Dt()	47	rust/src/beam/ancf.rs Node and State (position, slope, their rates) node velocities	missing — through the element API	rust/tests/fea_cable_element.rs replays ChElementCableANCF on ChNodeFEAxyzD nodes
+SetSlope1Dt2()	50	missing — accelerations are not stored on the nodes	missing — not ported	missing — not ported
+GetSlope1Dt2()	53	missing — accelerations are not stored on the nodes	missing — not ported	missing — not ported
+VariablesSlope1()	55	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+ForceToRest()	58	missing — not ported for gradient nodes	missing — not ported	missing — not ported
+SetFixed()	62	rust/src/beam/ancf.rs Node::fixed holds position and slope	missing — through the element API	rust/tests/fea_cable_element.rs replays ChElementCableANCF on ChNodeFEAxyzD nodes
+IsFixed()	65	rust/src/beam/ancf.rs Node::fixed	missing — through the element API	rust/tests/fea_cable_element.rs replays ChElementCableANCF on ChNodeFEAxyzD nodes
+SetSlope1Fixed()	69	missing — no separate fixing of a gradient	missing — not ported	missing — not ported
+IsSlope1Fixed()	72	missing — no separate fixing of a gradient	missing — not ported	missing — not ported
+GetNumCoordsPosLevel()	75	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+GetNumCoordsVelLevel()	78	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+GetNumCoordsPosLevelActive()	81	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+GetNumCoordsVelLevelActive()	84	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+ArchiveOut()	87	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+ArchiveIn()	90	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+SetupInitial()	94	missing — the meshes set up their nodes when they are built	missing — no separate setup	missing — no separate setup
+NodeIntStateGather()	98	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+NodeIntStateScatter()	103	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+NodeIntStateGatherAcceleration()	108	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+NodeIntStateScatterAcceleration()	109	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+NodeIntStateIncrement()	110	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+NodeIntStateGetIncrement()	115	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+NodeIntLoadResidual_F()	120	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+NodeIntLoadResidual_Mv()	121	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+NodeIntLoadLumpedMass_Md()	125	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+NodeIntToDescriptor()	129	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+NodeIntFromDescriptor()	132	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+InjectVariables()	136	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+VariablesFbReset()	137	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+VariablesFbLoadForces()	138	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+VariablesQbLoadSpeed()	139	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+VariablesQbSetSpeed()	140	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+VariablesFbIncrementMq()	141	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+VariablesQbIncrementPosition()	142	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+GetLoadableNumCoordsPosLevel()	147	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+GetLoadableNumCoordsVelLevel()	150	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+LoadableGetStateBlockPosLevel()	153	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+LoadableGetStateBlockVelLevel()	156	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+LoadableStateIncrement()	159	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+GetNumFieldCoords()	166	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+GetSubBlockSize()	169	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+LoadableGetVariables()	172	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
+ComputeNF()	176	missing — no point load acts on the gradient coordinates; nodal forces act on positions	missing — not ported	missing — not ported

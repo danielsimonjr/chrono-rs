@@ -37,4 +37,18 @@ const big = await cosimRoverExchange(module, { rover: "viper", initLoc: [1, 0.5,
 assert.equal(big.messages, 108);
 assert.ok(big.memoryBytes < 96 * 2 ** 20, `memory ${big.memoryBytes}`);
 await assert.rejects(cosimRoverExchange(module, { rover: "viper", initLoc: [1, 0.5, 0.6], trace: padded + "\n", terrainSpec, meshes: viper }), RangeError);
+// The raw export with the trace, the specification and 16 MiB of NUL bytes:
+// millions of empty mesh texts are refused without allocating for each one,
+// and so is a nonfinite path length.
+{
+    const { exports: w } = await WebAssembly.instantiate(module);
+    const head = new TextEncoder().encode(`${trace}\0${terrainSpec}\0`);
+    const bytes = new Uint8Array(16 * 2 ** 20);
+    bytes.set(head);
+    const at = w.input_buffer(bytes.length) >>> 0;
+    new Uint8Array(w.memory.buffer, at, bytes.length).set(bytes);
+    assert.equal(w.cosim_rover_exchange(0, 1, 0.5, 0.6, 0.3, 10, 0.25, 0.2, 6, 2, 4, 1e-3), -3);
+    assert.ok(w.memory.buffer.byteLength < 96 * 2 ** 20, `memory ${w.memory.buffer.byteLength}`);
+}
+await assert.rejects(cosimRoverExchange(module, { rover: "viper", initLoc: [1, 0.5, 0.6], trace, terrainSpec, meshes: viper, pathLength: NaN }), RangeError);
 console.log("vehicle_cosim_rover.mjs: ok");

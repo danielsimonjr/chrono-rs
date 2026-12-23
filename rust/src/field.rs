@@ -10,7 +10,11 @@ use crate::{
 use std::collections::BTreeMap;
 
 pub use crate::diffusion::CapacityMode;
+pub mod deformation;
 mod electrodes;
+pub mod heat;
+pub mod model;
+pub mod stress;
 pub use electrodes::{electrostatics, ElectrostaticSolution};
 
 #[derive(Clone, Debug)]

@@ -782,7 +782,7 @@ fn bad_powered_step_preserves_both_synchronization_delays() {
 
 #[test]
 fn m113_engine_power_limit_and_transmission_end_gears() {
-    let mut power = ConfiguredPowertrain::m113();
+    let mut power = ConfiguredPowertrain::m113().unwrap();
     for expected in [1, 2, 3, 4, 4] {
         let step = power.synchronize(500., 1., DriveMode::Forward).unwrap();
         assert_eq!(power.gear(), expected);

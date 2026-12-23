@@ -1,0 +1,11 @@
+name	line	rust	js	evidence
+class ChFEModel	28	missing: forward declaration	missing	missing: forward declaration
+class ChApi ChSurfaceOfModel	35	missing: model surfaces are not ported	missing	missing: no port
+ChSurfaceOfModel(ChFEModel* parentmodel = nullptr)	37	missing: model surfaces are not ported	missing	missing: no port
+~ChSurfaceOfModel()	38	missing: automatic cleanup	missing	missing: no state
+Getmodel()	41	missing: model surfaces are not ported	missing	missing: no port
+Setmodel(ChFEModel* mm)	44	missing: model surfaces are not ported	missing	missing: no port
+GetFaces()	47	missing: model surfaces are not ported	missing	missing: no port
+AddFace(std::shared_ptr<ChFieldElementSurface> mface)	51	missing: model surfaces are not ported	missing	missing: no port
+AddFacesFromNodeSet(std::vector<std::shared_ptr<ChNodeFEAbase> >& node_set)	56	missing: model surfaces are not ported	missing	missing: no port
+AddFacesFromBoundary()	60	missing: model surfaces are not ported	missing	missing: no port

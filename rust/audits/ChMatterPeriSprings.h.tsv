@@ -1,0 +1,20 @@
+name	line	rust	js	evidence
+class ChApiPeridynamics ChMatterPeriSprings	35	rust/src/peridynamics.rs Springs with System::new_springs	createPeridynamics springs	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs — case 0
+k	37	rust/src/peridynamics.rs Springs::stiffness	springs.stiffness (default 100)	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs
+r	38	rust/src/peridynamics.rs Springs::damping	springs.damping (default 10)	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs
+ChMatterPeriSprings()	40	rust/src/peridynamics.rs Springs	missing — no JavaScript counterpart	missing — defaults live in createPeridynamics
+ComputeForces()	43	rust/src/peridynamics/springs.rs	state().nodes[].force	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs
+class ChApiPeridynamics ChMatterDataPerBondBreakable	49	rust/src/peridynamics.rs Bond::broken	state().bonds[].broken	rust/tests/peri_springs.rs — analytic
+broken	51	rust/src/peridynamics.rs Bond::broken	state().bonds[].broken	rust/tests/peri_springs.rs
+class ChApiPeridynamics ChMatterPeriSpringsBreakable	54	rust/src/peridynamics.rs Springs::max_stretch	springs.maxStretch	rust/tests/peri_springs_breakable.rs + rust/tests/peri_springs_breakable.mjs — compiled class with System::set_compiled_quirks; rust/tests/peri_springs.rs — documented behaviour
+k	57	rust/src/peridynamics.rs Springs::stiffness	springs.stiffness	rust/tests/peri_springs.rs
+r	58	rust/src/peridynamics.rs Springs::damping	springs.damping	rust/tests/peri_springs.rs
+max_stretch	59	rust/src/peridynamics.rs Springs::max_stretch (no default; C++ 0.08)	springs.maxStretch	rust/tests/peri_springs.rs
+ChMatterPeriSpringsBreakable()	61	rust/src/peridynamics.rs Springs	missing — no JavaScript counterpart	missing — no Rust default for max_stretch
+ComputeForces()	64	rust/src/peridynamics/springs.rs (a broken spring stops acting; neighbours keep theirs; System::set_compiled_quirks gives the compiled forces)	state().nodes[].force, springs.compiledQuirks	rust/tests/peri_springs_breakable.rs + rust/tests/peri_springs_breakable.mjs — volume division and the zeroed endpoints at a break; C++ defects: ChMatterPeriSpringsBreakable::ComputeForces divides forces by node volume though F_peridyn is documented as force (ChNodePeri.h:153), zeroes each endpoint's whole accumulated force on a break in hash order, and erases from the map inside its range loop (ChMatterPeriSprings.cpp:71), which crashes the compiled two-node run of peri-springs-breakable.sh one step after the break
+class /*ChApiPeridynamics*/ ChVisualPeriSpringsBreakable	67	missing — ChGlyphs visualization helper; the browser draws state() directly	missing — draw from state()	missing — visualization only
+AttachVelocity(double min = 0, double max = 1, std::string mname = "Velocity")	75	missing — ChGlyphs visualization helper; the browser draws state() directly	missing — draw from state()	missing — visualization only
+AttachAcceleration(double min = 0, double max = 1, std::string mname = "Acceleration")	84	missing — ChGlyphs visualization helper; the browser draws state() directly	missing — draw from state()	missing — visualization only
+class /*ChApiPeridynamics*/ ChVisualPeriSpringsBreakableBonds	117	missing — ChGlyphs visualization helper; the browser draws state() directly	missing — draw from state().bonds	missing — visualization only
+draw_broken	124	missing — ChGlyphs visualization helper; the browser draws state() directly	missing — draw from state()	missing — visualization only
+draw_unbroken	125	missing — ChGlyphs visualization helper; the browser draws state() directly	missing — draw from state()	missing — visualization only

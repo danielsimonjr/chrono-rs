@@ -15,7 +15,7 @@ use crate::{
 
 mod connector;
 pub use connector::{ConnectedChassis, ConnectorSpec};
-mod json;
+pub(crate) mod json;
 pub(crate) use json::material as contact_material;
 
 /// One resolved, zero-margin MESH in the chassis reference frame.
@@ -91,6 +91,24 @@ impl Chassis {
                 .moving_frame()
                 .to_world(self.reference.into()),
         )
+    }
+
+    /// The body state for the `ChChassis` and `ChVehicle` queries of
+    /// [crate::vehicle_core::ChassisKinematics]. As for `RigidChassis`, the COM
+    /// frame has the orientation of the reference frame, whatever the
+    /// principal axes of the body. `None` if the body is absent.
+    pub fn kinematics(&self, world: &System) -> Option<crate::vehicle_core::ChassisKinematics> {
+        let body = world.body(self.body)?.moving_frame();
+        let reference = body.to_world(self.reference.into());
+        let mut com = body;
+        com.frame.rotation = reference.frame.rotation;
+        Some(crate::vehicle_core::ChassisKinematics {
+            com,
+            reference_in_com: Frame::new(
+                com.frame.inverse_transform_point(reference.frame.position),
+                crate::math::Quat::IDENTITY,
+            ),
+        })
     }
 
     /// Driver pose, velocity and acceleration in world axes. Returns `None`

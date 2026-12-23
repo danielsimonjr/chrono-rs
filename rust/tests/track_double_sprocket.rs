@@ -62,7 +62,7 @@ fn case(row: &[f64]) -> Case {
         gear: frame(&row[4..11]),
         shoe: DoublePinShoe {
             topology,
-            ..DoublePinShoe::M113
+            ..DoublePinShoe::m113().unwrap()
         },
         bodies: DoublePinBodies {
             shoe: frame(&row[11..18]),
@@ -81,7 +81,7 @@ fn near(actual: f64, expected: f64, context: &str, worst: &mut f64) {
 
 #[test]
 fn m113_gear_outline_has_seven_pieces_per_tooth() {
-    let profile = DoublePinSprocket::M113.profile().unwrap();
+    let profile = DoublePinSprocket::m113().unwrap().profile().unwrap();
     let mut worst: f64 = 0.;
     let mut count = 0;
     for r in rows().iter().filter(|r| r[0] == 2.) {
@@ -130,7 +130,7 @@ fn m113_gear_outline_has_seven_pieces_per_tooth() {
 
 #[test]
 fn contacts_follow_the_callback_and_the_shipped_right_arc_never_reports() {
-    let sprocket = DoublePinSprocket::M113;
+    let sprocket = DoublePinSprocket::m113().unwrap();
     let mut worst: f64 = 0.;
     let mut features = [0usize; 6];
     let mut zero_gap_guides = 0;
@@ -203,10 +203,10 @@ const ZERO_GAP_GUIDES: usize = 2;
 
 #[test]
 fn right_arc_matches_the_mirrored_left_arc_analytically() {
-    let sprocket = DoublePinSprocket::M113;
+    let sprocket = DoublePinSprocket::m113().unwrap();
     let shoe = DoublePinShoe {
         topology: DoublePinTopology::TwoConnectors,
-        ..DoublePinShoe::M113
+        ..DoublePinShoe::m113().unwrap()
     };
     let (r, w, c) = (
         sprocket.arc_radius,
@@ -251,8 +251,8 @@ fn right_arc_matches_the_mirrored_left_arc_analytically() {
 
 #[test]
 fn rejects_invalid_gears_shoes_and_poses() {
-    let sprocket = DoublePinSprocket::M113;
-    let shoe = DoublePinShoe::M113;
+    let sprocket = DoublePinSprocket::m113().unwrap();
+    let shoe = DoublePinShoe::m113().unwrap();
     let bodies = DoublePinBodies {
         shoe: Frame::IDENTITY,
         connector_left: Frame::IDENTITY,

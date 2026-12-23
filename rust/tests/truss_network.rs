@@ -84,6 +84,7 @@ fn collinear_bars_follow_the_same_axial_motion_as_scalar_springs() {
 #[test]
 fn symmetric_prestretched_bars_balance_gravity_persistent_and_endpoint_loads() {
     let mut mesh = Mesh::new(Vec3::Z * -9.8);
+    mesh.use_lumped_gravity(); // The closed form gives weight to the bar mass too; ChMesh gives it none.
     let center = mesh.add_node(Vec3::ZERO, false).unwrap();
     for (x, y) in [(-3., -4.), (-3., 4.), (3., -4.), (3., 4.)] {
         let anchor = mesh.add_node(Vec3::new(x, y, 0.), true).unwrap();

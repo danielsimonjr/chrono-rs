@@ -108,6 +108,49 @@ impl Joint {
 }
 
 impl Joint {
+    /// `GetReaction2` of a ChLinkMotorRotationSpeed after a step: `react_force` in N and `react_torque` in N·m, in the
+    /// axes of frame 2 (`ChLinkMate.cpp:466-471`), from the six row multipliers of `reaction`. As in the compiled
+    /// ChTimestepperEulerImplicitLinearized, which updates the link at the new state before it scatters the
+    /// reactions (`ChTimestepperImplicit.cpp:594-596`), the matrix `P` and the lever `r12` are those of `bodies`, the
+    /// state after the step, with the advanced motor angle. None for another joint or a reaction of another size.
+    pub fn rotation_speed_reaction(
+        &self,
+        reaction: &super::LinkReaction,
+        bodies: &[Body],
+    ) -> Option<(Vec3, Vec3)> {
+        let Self::RotationSpeed(link) = self else {
+            return None;
+        };
+        let [fx, fy, fz, mx, my, mz] = reaction.multipliers[..] else {
+            return None;
+        };
+        let (first, second) = super::pair(link.mate.a, link.mate.b, bodies)?;
+        let (q1, q2) = link.frames(bodies)?;
+        // gamma = -L; the multipliers of LinkReaction carry the sign of the C++ L.
+        let (gamma_f, gamma_m) = (-Vec3::new(fx, fy, fz), -Vec3::new(mx, my, mz));
+        let r12 = q2
+            .conjugate()
+            .rotate(first.point_to_world(link.mate.p1) - second.point_to_world(link.mate.p2));
+        let residual = q2.conjugate() * q1 * Quat::from_axis_angle(Vec3::Z, -link.target);
+        // P gamma_m with P = 0.5 (e0 I + [v]x).
+        let p_gamma = (gamma_m * residual.w + residual.vector().cross(gamma_m)) * 0.5;
+        let torque = r12.cross(gamma_f) + p_gamma;
+        (gamma_f.is_finite() && torque.is_finite()).then_some((gamma_f, torque))
+    }
+
+    /// `GetMotorTorque` of a ChLinkMotorRotationSpeed (`ChLinkMotorRotationSpeed.h:53`): `-react_torque.z()` in N·m,
+    /// the torque on the rotor (body 1) about the Z axis of frame 2. See [Joint::rotation_speed_reaction].
+    pub fn rotation_speed_torque(
+        &self,
+        reaction: &super::LinkReaction,
+        bodies: &[Body],
+    ) -> Option<f64> {
+        self.rotation_speed_reaction(reaction, bodies)
+            .map(|(_, torque)| -torque.z)
+    }
+}
+
+impl Joint {
     /// Integrate the hidden angle of a ChLinkMotorRotationSpeed after an accepted step of `dt` seconds.
     pub(crate) fn advance_rotation_speed(&mut self, dt: f64) {
         if let Self::RotationSpeed(link) = self {
