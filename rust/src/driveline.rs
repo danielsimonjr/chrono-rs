@@ -289,8 +289,11 @@ impl ShaftDriveline {
     /// ChShaftsDriveline6WD.cpp:251-260, ChShaftsDriveline8WD.cpp:166) and
     /// ignores the chassis rotation; ChShaftsDriveline2WD sets no speed at
     /// all. Away from rest the gear rows then fail and the first step
-    /// projects the speeds, which reverses spinning wheels. Call this right
-    /// after the install. Invalid IDs leave the train unchanged.
+    /// projects the speeds, which reverses spinning wheels. The 4WD and 6WD
+    /// axle boxes also take the rear box inertia, as compiled
+    /// (ChShaftsDriveline4WD.cpp:145, ChShaftsDriveline6WD.cpp:119 and 198).
+    /// Call this right after the install. Invalid IDs leave the train
+    /// unchanged.
     pub fn compiled_quirks(&self, train: &mut Train, couplings: &Couplings) -> Option<()> {
         let n = self.carriers.len();
         let carriers = self
@@ -331,8 +334,19 @@ impl ShaftDriveline {
         if speeds.iter().any(|&(id, _)| id >= train.shafts.len()) {
             return None;
         }
+        // ChShaftsDriveline4WD.cpp:145 and ChShaftsDriveline6WD.cpp:119, 198
+        // give every axle box GetRearDifferentialBoxInertia.
+        let boxes = if matches!(n, 2 | 3) {
+            let rear = train.shafts.get(self.carriers[n - 1])?.inertia;
+            self.carriers[..n - 1].iter().map(|&id| (id, rear)).collect()
+        } else {
+            Vec::new()
+        };
         for (id, speed) in speeds {
             train.shafts[id].speed = speed;
+        }
+        for (id, inertia) in boxes {
+            train.shafts[id].inertia = inertia;
         }
         Some(())
     }

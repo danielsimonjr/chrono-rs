@@ -195,3 +195,66 @@ fn compiled_quirks_reject_foreign_ids_and_leave_the_train_unchanged() {
     assert!(line.compiled_quirks(&mut train, &b.links).is_none());
     assert_eq!(format!("{:?}", train), before);
 }
+
+/// Closed form of the default: with no load on a fixed chassis, a driveline whose shafts start on their constraints
+/// keeps every shaft speed, step after step.
+#[test]
+fn a_free_driveline_keeps_its_consistent_speeds() {
+    for variant in 0..4 {
+        let mut b = bench(variant, false);
+        let start = speeds(&b);
+        for step in 1..=200 {
+            b.links.step(&mut b.world, &mut b.train, DT).unwrap();
+            let error = largest(&speeds(&b), &start, 1.);
+            assert!(error <= 1e-9, "variant {variant} step {step}: {error:e}");
+        }
+    }
+}
+
+/// ChShaftsDriveline4WD.cpp:145 gives the front differential box the rear box inertia; `compiled_quirks` reproduces
+/// it, and the default keeps the inertia of the file.
+#[test]
+fn compiled_quirks_give_the_front_box_the_rear_inertia() {
+    let text = data("hmmwv/driveline/HMMWV_Driveline4WD.json").replace(
+        "\"Front Differential Box\":   0.6",
+        "\"Front Differential Box\":   0.25",
+    );
+    assert!(text.contains("0.25"));
+    let spec = ShaftSpec::from_json(&text).unwrap();
+    let build = |quirks: bool| {
+        let mut world = System::new(Vec3::ZERO);
+        let mut chassis = Body::new(2000., Vec3::new(0., 0., 0.5)).unwrap();
+        chassis.fixed = true;
+        let chassis = world.add_body(chassis);
+        let (mut train, mut links) = (Train::default(), Couplings::default());
+        let mut axles = Vec::new();
+        for (i, spin) in [[3., 5.], [5., 6.]].into_iter().enumerate() {
+            let s = SuspensionSpec::from_json(&data("generic/suspension/RigidSuspension.json"))
+                .unwrap();
+            let axle = s
+                .install(
+                    &mut world,
+                    &mut train,
+                    &mut links,
+                    chassis,
+                    Vec3::new(1.5 - 1.2 * i as f64, 0., 0.),
+                    spin,
+                    None,
+                )
+                .unwrap();
+            axles.extend(axle.shafts());
+        }
+        let line = spec
+            .install(&world, &mut train, &mut links, chassis, &axles)
+            .unwrap();
+        if quirks {
+            line.compiled_quirks(&mut train, &links).unwrap();
+        }
+        [
+            train.shafts[line.carriers[0]].inertia,
+            train.shafts[line.carriers[1]].inertia,
+        ]
+    };
+    assert_eq!(build(false), [0.25, 0.6]);
+    assert_eq!(build(true), [0.6, 0.6]);
+}
