@@ -110,14 +110,17 @@ impl Body {
     /// World pose used by the body's collision shape. Like
     /// ChCollisionModelBullet::SyncPosition, which builds the rotation matrix
     /// of the frame from the stored quaternion, it keeps the orientation
-    /// as set: on a flat patch one unit in the last place of a component
-    /// moves a Bullet witness by millimetres.
+    /// as set when it is a unit one to roundoff: on a flat patch one unit in
+    /// the last place of a component moves a Bullet witness by millimetres.
     pub fn collision_frame(&self) -> Frame {
-        if self.reference_to_com == Frame::IDENTITY {
+        if self.reference_to_com == Frame::IDENTITY && (self.orientation.norm() - 1.).abs() < 1e-12
+        {
             Frame {
                 position: self.position,
                 rotation: self.orientation,
             }
+        } else if self.reference_to_com == Frame::IDENTITY {
+            self.frame()
         } else {
             self.frame() * self.reference_to_com
         }

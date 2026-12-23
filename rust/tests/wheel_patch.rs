@@ -18,9 +18,9 @@
 //!   2.2e-15, force 1.8e-14. Steps 46 to 87: state 1.2e-14, points and normals 1.1e-5, distance 3e-7, force 6.4e-9.
 //!   The three witnesses lie on the flat side of the cylinder, where the last bits of the pose move a witness along
 //!   the contact line, and the trajectory parts after step 87;
-//! - rolling drop (case 1), steps 0 to 44 (its first loaded step): state 1.6e-14 and distance 3e-4 m. The integrated
-//!   quaternion differs from C++ in its last bits, and that moves the single witness on the flat side along the
-//!   contact line by up to 3.6e-3 m, so the force of step 44 differs.
+//! - rolling drop (case 1), steps 0 to 44 (its first loaded step): state 1.6e-14 and distance 3e-4 m. The states
+//!   agree to 1.6e-15, yet the single witness on the flat side lies up to 3.6e-3 m from the C++ witness along the
+//!   contact line, so the force of step 44 differs.
 use chrono_rs::{
     geometry::Cylinder,
     joints::Solver,

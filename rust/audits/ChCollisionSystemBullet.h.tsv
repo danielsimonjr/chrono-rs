@@ -12,7 +12,7 @@ GetBoundingBox()	63	rust/src/physics/collision_bounds.rs System::collision_bound
 ResetTimers()	66	missing	missing	missing — No collision timers.
 GetTimerCollisionBroad()	69	missing	missing	missing — No collision timers.
 GetTimerCollisionNarrow()	72	missing	missing	missing — No collision timers.
-ReportContacts(ChContactContainer* contact_container)	77	rust/src/physics.rs System::contact_reports	contactReports	rust/tests/wheel_patch.rs + rust/tests/wheel_patch.mjs — Count, points, normal and distance of every contact of 300 steps; the impulses of the first loaded step are open.
+ReportContacts(ChContactContainer* contact_container)	77	rust/src/physics.rs System::contact_reports	contactReports	rust/tests/wheel_patch.rs + rust/tests/wheel_patch.mjs — Count, points, normal, distance and reaction of every contact; the tilted drop matches all 100 steps with the compiled NSC material.
 ReportProximities(ChProximityContainer* proximity_container)	82	rust/src/physics/proximity.rs System::update_proximities	proximities	rust/tests/collision_proximities.rs + rust/tests/collision_proximities.mjs — Ordered body pairs of the broadphase.
 RayHit(const ChVector3d& from, const ChVector3d& to, ChRayhitResult& result)	85	rust/src/physics/ray.rs System::ray_hit	rayHit	rust/tests/mesh_ray.rs — Single-precision Bullet ray against every body.
 RayHit(const ChVector3d& from,	88	rust/src/physics/ray.rs System::ray_hit	rayHit	rust/tests/mesh_ray.rs — The filter argument selects a body, group and mask.
