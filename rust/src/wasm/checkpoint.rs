@@ -12,9 +12,12 @@ pub extern "C" fn checkpoint_save(kind: u32) -> usize {
         1 => PID.with_borrow(Pid::checkpoint),
         2 => SYSTEM.with_borrow(|sim| sim.as_ref()?.checkpoint()),
         3 => TRAIN.with_borrow(crate::shaft::checkpoint::save_train),
-        4 => COUPLINGS.with_borrow(|c| {
-            WORLD.with_borrow(|world| TRAIN.with_borrow(|train| c.checkpoint(world, train)))
-        }),
+        // With the state of a synced wheeled vehicle in the world.
+        4 => COUPLINGS
+            .with_borrow(|c| {
+                WORLD.with_borrow(|world| TRAIN.with_borrow(|train| c.checkpoint(world, train)))
+            })
+            .and_then(super::wheeled_sync::wrap_checkpoint),
         _ => None,
     };
     let Some(bytes) = bytes else { return 0 };
@@ -37,6 +40,7 @@ pub extern "C" fn checkpoint_load(kind: u32) -> i32 {
             };
             let count = world.bodies().len();
             WORLD.with(|slot| slot.replace(world));
+            super::wheeled_sync::forget();
             count as i32
         }
         1 => {
@@ -60,18 +64,10 @@ pub extern "C" fn checkpoint_load(kind: u32) -> i32 {
             };
             let count = train.shafts.len();
             TRAIN.with(|slot| slot.replace(train));
+            super::wheeled_sync::forget();
             count as i32
         }
-        4 => {
-            let Some((c, world, train)) = crate::coupled::Couplings::restore(bytes) else {
-                return -1;
-            };
-            let count = world.bodies().len();
-            WORLD.with(|slot| slot.replace(world));
-            TRAIN.with(|slot| slot.replace(train));
-            COUPLINGS.with(|slot| slot.replace(c));
-            count as i32
-        }
+        4 => super::wheeled_sync::load_coupled(bytes),
         _ => -1,
     })
 }
