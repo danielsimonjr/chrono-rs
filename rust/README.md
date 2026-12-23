@@ -515,7 +515,10 @@ function, with an analytic Jacobian or forward differences
 (`numerical_jacobian`, `numericalJacobian`). `NewtonIteration` is the same
 iteration as a sequence of requests. The returned residual belongs to the
 returned unknowns; C++ returns the one before the last correction when the
-iterations run out, and 0 without iterations (`compiled_quirks`).
+iterations run out, and 0 without iterations (`compiled_quirks`). Each
+correction solves the Jacobian as Eigen's `colPivHouseholderQr` does, so a
+singular Jacobian gives the basic solution, zero at the dependent columns,
+as in C++.
 
 ### Timesteppers for user-made systems
 

@@ -30,7 +30,7 @@ for (const line of (await readFile(new URL("solver-newton.csv", import.meta.url)
     }
     const options = { jacobian: v[2] ? j : undefined, maxIterations: v[3], tolerance: v[4] }, start = v.slice(5, 5 + n);
     const got = await newtonRaphson(module, f, start, { ...options, compiledQuirks: true });
-    close([got.residual, ...got.x], v.slice(5 + n), v[2] ? 1e-12 : 1e-8);
+    close([got.residual, ...got.x], v.slice(5 + n));
     const documented = await newtonRaphson(module, f, start, options);
     assert.deepEqual(documented.x, got.x);
     assert.equal(documented.residual, Math.max(...f(got.x).map(Math.abs)));
@@ -40,4 +40,12 @@ for (const bad of [() => newtonRaphson(module, () => [1], [1, 2]), () => newtonR
     () => newtonRaphson(module, x => x, []), () => newtonRaphson(module, x => x, [1], { tolerance: -1 }),
     () => newtonRaphson(module, x => x, [1], { jacobian: () => [1, 2] }), () => numericalJacobian(() => [NaN], [1])])
     await assert.rejects(async () => bad());
+// A singular Jacobian: the basic solution of colPivHouseholderQr, as in solver_newton.rs and the compiled C++.
+{
+    const f = ([x, y, z]) => [x + 2 * y + 3 * z - 1, 2 * x + 4 * y + 6 * z - 2, x - y + z * z - 0.5];
+    const j = ([, , z]) => [[1, 2, 3], [2, 4, 6], [1, -1, 2 * z]];
+    const options = { jacobian: j, tolerance: 1e-12, compiledQuirks: true };
+    close([...(await newtonRaphson(module, f, [0, 0, 1], { ...options, maxIterations: 1 })).x], [0, -0.3571428571428571, 0.57142857142857129], 1e-14);
+    close([...(await newtonRaphson(module, f, [0, 0, 1], { ...options, maxIterations: 6 })).x], [0, -0.25, 0.5], 1e-14);
+}
 console.log(`solver_newton.mjs: ${count} values, largest relative error ${worst}`);

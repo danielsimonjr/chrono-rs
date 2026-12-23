@@ -164,9 +164,10 @@ impl NewtonIteration {
 
     fn correct(&mut self) -> Result<NewtonRequest, LinearError> {
         let n = self.x.len();
-        // jac * delta = res by QR with column pivoting. A singular Jacobian gives the least correction.
-        let (delta, _) =
-            crate::dense::constrained_correction(&self.jacobian, n, n, &self.residual, n * n)?;
+        // jac * delta = res by colPivHouseholderQr, as in C++: a singular Jacobian gives the basic solution, zero at the
+        // dependent columns.
+        let delta =
+            crate::dense::col_piv_householder_solve(&self.jacobian, n, n, &self.residual, n * n)?;
         let next: Vec<f64> = self.x.iter().zip(&delta).map(|(x, d)| x - d).collect();
         if next.iter().any(|v| !v.is_finite()) {
             return Err(LinearError::NumericalBreakdown);

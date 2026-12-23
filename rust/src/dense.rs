@@ -130,6 +130,140 @@ fn householder_step(a: &mut [f64], m: usize, n: usize, k: usize) -> f64 {
     tau
 }
 
+/// `colPivHouseholderQr().solve(b)` of Eigen 3.4 for the row-major `rows × cols` matrix `matrix`: Householder QR with column
+/// pivoting by the largest updated column norm, and the basic solution, which is zero at the columns after the nonzero pivots
+/// (a column whose squared norm falls below `(ε max norm)² (rows - k) / rows`). For a singular square matrix this is not the
+/// solution of least norm. The norms are downdated as in Eigen and recomputed when they lose more than half their digits.
+/// Refused when `rows · cols` exceeds `limit` entries or an entry is not finite.
+pub(crate) fn col_piv_householder_solve(
+    matrix: &[f64],
+    rows: usize,
+    cols: usize,
+    rhs: &[f64],
+    limit: usize,
+) -> Result<Vec<f64>, LinearError> {
+    if rows == 0
+        || cols == 0
+        || rows
+            .checked_mul(cols)
+            .is_none_or(|size| size > limit || size != matrix.len())
+        || rhs.len() != rows
+        || !matrix.iter().chain(rhs).all(|x| x.is_finite())
+    {
+        return Err(LinearError::InvalidInput);
+    }
+    let size = rows.min(cols);
+    // Column-major copy.
+    let mut a = vec![0.; rows * cols];
+    for i in 0..rows {
+        for j in 0..cols {
+            a[j * rows + i] = matrix[i * cols + j];
+        }
+    }
+    let squared = |v: &[f64]| v.iter().map(|x| x * x).sum::<f64>();
+    let mut direct: Vec<f64> = (0..cols)
+        .map(|j| squared(&a[j * rows..(j + 1) * rows]).sqrt())
+        .collect();
+    let mut updated = direct.clone();
+    let largest = updated.iter().copied().fold(0., f64::max);
+    let threshold = (largest * f64::EPSILON).powi(2) / rows as f64;
+    let downdate = f64::EPSILON.sqrt();
+    let mut order: Vec<usize> = (0..cols).collect();
+    let mut tau = vec![0.; size];
+    let mut nonzero = size;
+    for k in 0..size {
+        // maxCoeff gives the first of equal values.
+        let mut biggest = k;
+        for j in k + 1..cols {
+            if updated[j] > updated[biggest] {
+                biggest = j;
+            }
+        }
+        if nonzero == size && updated[biggest] * updated[biggest] < threshold * (rows - k) as f64 {
+            nonzero = k;
+        }
+        if biggest != k {
+            for i in 0..rows {
+                a.swap(k * rows + i, biggest * rows + i);
+            }
+            updated.swap(k, biggest);
+            direct.swap(k, biggest);
+            order.swap(k, biggest);
+        }
+        // makeHouseholderInPlace.
+        let column = &mut a[k * rows..(k + 1) * rows];
+        let tail = squared(&column[k + 1..]);
+        let c0 = column[k];
+        if tail <= f64::MIN_POSITIVE {
+            tau[k] = 0.;
+            column[k + 1..].iter_mut().for_each(|v| *v = 0.);
+        } else {
+            let beta = if c0 >= 0. {
+                -(c0 * c0 + tail).sqrt()
+            } else {
+                (c0 * c0 + tail).sqrt()
+            };
+            let scale = c0 - beta;
+            column[k + 1..].iter_mut().for_each(|v| *v /= scale);
+            tau[k] = (beta - c0) / beta;
+            column[k] = beta;
+        }
+        // applyHouseholderOnTheLeft of the columns after k.
+        let (head, rest) = a.split_at_mut((k + 1) * rows);
+        let v = &head[k * rows..];
+        if tau[k] != 0. {
+            for other in rest.chunks_exact_mut(rows) {
+                let dot = other[k] + (k + 1..rows).map(|i| v[i] * other[i]).sum::<f64>();
+                other[k] -= tau[k] * dot;
+                for i in k + 1..rows {
+                    other[i] -= tau[k] * v[i] * dot;
+                }
+            }
+        }
+        for j in k + 1..cols {
+            if updated[j] != 0. {
+                let ratio = a[j * rows + k].abs() / updated[j];
+                let temp = ((1. + ratio) * (1. - ratio)).max(0.);
+                let lost = temp * (updated[j] / direct[j]).powi(2);
+                if lost <= downdate {
+                    direct[j] = squared(&a[j * rows + k + 1..(j + 1) * rows]).sqrt();
+                    updated[j] = direct[j];
+                } else {
+                    updated[j] *= temp.sqrt();
+                }
+            }
+        }
+    }
+    let mut x = vec![0.; cols];
+    if nonzero == 0 {
+        return Ok(x);
+    }
+    let mut c = rhs.to_vec();
+    for k in 0..nonzero {
+        if tau[k] == 0. {
+            continue;
+        }
+        let v = &a[k * rows..(k + 1) * rows];
+        let dot = c[k] + (k + 1..rows).map(|i| v[i] * c[i]).sum::<f64>();
+        c[k] -= tau[k] * dot;
+        for i in k + 1..rows {
+            c[i] -= tau[k] * v[i] * dot;
+        }
+    }
+    for i in (0..nonzero).rev() {
+        let sum: f64 = (i + 1..nonzero).map(|j| a[j * rows + i] * c[j]).sum();
+        c[i] = (c[i] - sum) / a[i * rows + i];
+    }
+    for (i, &j) in order.iter().enumerate().take(nonzero) {
+        x[j] = c[i];
+    }
+    if x.iter().all(|v| v.is_finite()) {
+        Ok(x)
+    } else {
+        Err(LinearError::NumericalBreakdown)
+    }
+}
+
 /// The least change `u` with `Aᵀ u = b` and its impulses `x` with `u = A x`, for the column-major `m × n` matrix `A` whose
 /// columns are scaled constraint rows, by QR factorization with column pivoting (rank revealing). The columns after the
 /// numerical rank (`max(m, n) ε |R₁₁|`) depend on the leading ones; the equations are met in the least-squares sense, so two
