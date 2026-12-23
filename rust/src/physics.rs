@@ -31,6 +31,11 @@ pub use mesh_step::{
 };
 pub(crate) mod smc;
 pub use smc::{HertzMaterial, Smc, SmcAdhesion, SmcMaterial, SmcModel};
+mod physical_smc;
+pub use physical_smc::{
+    physical_smc_force, PhysicalSmcComposite, PhysicalSmcError, PhysicalSmcLaw,
+    PhysicalSmcSettings, TangentialModel,
+};
 mod material;
 pub use material::{ContactCompliance, ContactResistance, Material};
 
@@ -579,7 +584,8 @@ pub struct Nsc {
     pub friction: f64,
     /// Fraction of incident normal speed restored on impact.
     pub restitution: f64,
-    /// Minimum incident speed for restitution, in metres per second.
+    /// Minimum rebound speed (restitution times the incident speed) for a bounce, in metres per second
+    /// (`min_rebounce_speed` of ChContactNSC).
     pub bounce_threshold: f64,
     /// Fraction of penetration corrected per step.
     pub recovery: f64,
@@ -597,6 +603,27 @@ impl Default for Nsc {
         }
     }
 }
+#[cfg(test)]
+mod bounce_rule_tests {
+    use super::Nsc;
+
+    #[test]
+    fn bounce_threshold_applies_to_the_rebound_speed() {
+        // ChContactNSC.cpp:131-133: bounce when e·v < -min_rebounce_speed; a bounce replaces the settle term.
+        let nsc = Nsc {
+            restitution: 0.5,
+            bounce_threshold: 0.15,
+            recovery: 1.,
+            ..Nsc::default()
+        };
+        // Approach 0.2 m/s: rebound 0.1 m/s is below the threshold, so the contact settles at the recovery speed.
+        let settle = nsc.separation_speed(-0.2, 1e-4, 0.01).unwrap();
+        assert!((settle - (1e-4 - 1e-6) / 0.01).abs() < 1e-15);
+        // Approach 0.4 m/s: rebound 0.2 m/s bounces, even where the recovery speed would be larger.
+        assert_eq!(nsc.separation_speed(-0.4, 0.1, 0.01), Some(0.2));
+    }
+}
+
 impl Nsc {
     /// Target normal velocity for rigid and particle contacts. Allow a
     /// micrometer of overlap to avoid repeatedly losing resting contacts.
@@ -604,14 +631,16 @@ impl Nsc {
         if !speed.is_finite() || !penetration.is_finite() || !dt.is_finite() || dt <= 0. {
             return None;
         }
-        let bounce = if speed < -self.bounce_threshold {
-            -speed * self.restitution
-        } else {
-            0.
-        };
+        // ChContactNSC.cpp:131-137: a penetrating contact bounces when the rebound speed e·|v| exceeds the
+        // threshold, and the bounce replaces the settle term.
+        let rebound = -speed * self.restitution;
         let overlap = (penetration - 1e-6).max(0.);
         let recovery = (overlap * self.recovery / dt).min(self.max_recovery_speed);
-        let target = bounce.max(recovery);
+        let target = if rebound > self.bounce_threshold {
+            rebound
+        } else {
+            recovery
+        };
         target.is_finite().then_some(target)
     }
 
@@ -2244,7 +2273,7 @@ mod tests {
     const Z: Vec3 = Vec3::new(0.0, 0.0, 1.0);
 
     // ChSystemNSC::SetMinBounceSpeed documents 0.15 m/s. Restitution
-    // applies only above it.
+    // applies only when the rebound speed e·|v| is above it.
     #[test]
     fn nsc_default_bounce_speed_is_the_documented_value() {
         let nsc = Nsc {
@@ -2254,7 +2283,8 @@ mod tests {
         };
         assert_eq!(nsc.bounce_threshold, 0.15);
         assert_eq!(nsc.separation_speed(-0.15, 0., 0.01), Some(0.));
-        assert_eq!(nsc.separation_speed(-0.25, 0., 0.01), Some(0.125));
+        assert_eq!(nsc.separation_speed(-0.25, 0., 0.01), Some(0.));
+        assert_eq!(nsc.separation_speed(-0.4, 0., 0.01), Some(0.2));
     }
 
     fn close(actual: Vec3, expected: Vec3) {

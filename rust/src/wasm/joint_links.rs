@@ -238,6 +238,27 @@ pub extern "C" fn rotation_speed_rate(id: usize) -> f64 {
     })
 }
 
+/// `GetMotorTorque` (N·m) and `GetReaction2` force (N) and torque (N·m) in the axes of frame 2 of a
+/// ChLinkMotorRotationSpeed after the last step (7 values), or 0 for another joint or before the first step.
+#[no_mangle]
+pub extern "C" fn rotation_speed_reaction(id: usize) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some((joint, reaction)) = world.joints.get(id).zip(world.link_reaction(id)) else {
+            return 0;
+        };
+        let Some((force, torque)) = joint.rotation_speed_reaction(reaction, world.bodies()) else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            data.extend([
+                -torque.z, force.x, force.y, force.z, torque.x, torque.y, torque.z,
+            ]);
+            data.len()
+        })
+    })
+}
+
 /// ChLinkLockGear. Shaft A is the world pose (position, then the unit quaternion w, x, y, z, Z along the shaft) on body
 /// A, shaft B likewise on body B. `flags`: 1 epicyclic, 2 enforce the phase, 4 set the phase at the first update.
 /// Angles in radians.

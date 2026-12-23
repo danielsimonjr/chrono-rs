@@ -3311,6 +3311,14 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(Number.isFinite(rate));
             return rate;
         },
+        // GetMotorTorque in N·m on the rotor about Z of frame 2, and GetReaction2 (force in N, torque in N·m, in the
+        // axes of frame 2), after the last step.
+        rotationSpeedTorque(handle) {
+            const count = wasm.rotation_speed_reaction(index(handle, wasm.joint_count()));
+            check(count === 7);
+            const r = Array.from(geometryResult(wasm, count));
+            return { torque: r[0], force: r.slice(1, 4), reactionTorque: r.slice(4, 7) };
+        },
         // ChLinkLockGear. Each shaft is a world pose {position, rotation: [w, x, y, z]} with Z along the shaft. ratio is
         // |w2 / w1|; angles in radians.
         addLockGear(a, b, { shaftA, shaftB, ratio, pressureAngle = 0, helixAngle = 0, epicyclic = false,
@@ -8483,6 +8491,20 @@ function shaftApi(wasm, coupled) {
         compliantGearState(id) {
             return compliantGearFields(geometryResult(wasm, wasm.shaft_compliant_state(index(id, counts.links))));
         },
+        // ChShaftsElasticGear: tooth stiffness in N/m and damping in N·s/m along the primitive tangent, radius of
+        // A in m, signed ratio (default -1, outer mesh) and rest phase of A in rad.
+        addElasticGear(a, b, stiffness, damping, radiusA, ratio = -1, rest = 0) {
+            endpoints(a, b);
+            check([stiffness, damping, radiusA, ratio, rest].every(Number.isFinite));
+            check(wasm.shaft_elastic_gear(a, b, stiffness, damping, radiusA, ratio, rest));
+            return counts.links++;
+        },
+        // The compliant gear fields plus GetContactForce in N, for the radius of A given to addElasticGear.
+        elasticGearState(id, radiusA) {
+            check(Number.isFinite(radiusA));
+            const values = geometryResult(wasm, wasm.shaft_elastic_gear_state(index(id, counts.links), radiusA));
+            return { ...compliantGearFields(values), contactForce: values[7] };
+        },
         gearLoad(radiusA, radiusB, torqueB, pressure = 0, helix = 0, stiffness = 0) {
             const params = [radiusA, radiusB, torqueB, pressure, helix, stiffness];
             check(params.every(Number.isFinite));
@@ -8498,11 +8520,12 @@ function shaftApi(wasm, coupled) {
             return counts.links++;
         },
         // Zero pitch jams immediately on reversal. A toothed ratchet allows
-        // backlash up to the last tooth, with pitch and phase in radians.
+        // backlash up to the last tooth, with pitch and phase in radians. As in
+        // the ChShaftsFreewheel constructor, the default is 24 teeth (pitch 2π/24).
         addFreewheel(a, b, options = {}) {
             endpoints(a, b);
             check(options && typeof options === "object" && !Array.isArray(options));
-            const { forward = true, pitch = 0, teeth, phase = 0 } = options;
+            const { forward = true, pitch = 2 * Math.PI / 24, teeth, phase = 0 } = options;
             check(typeof forward === "boolean" && Number.isFinite(phase));
             check(Number.isFinite(pitch) && pitch >= 0);
             if (teeth !== undefined) {
@@ -12885,6 +12908,29 @@ export async function createPolarDecomposition(source) {
     };
 }
 
+// ChContactForcePhysicalSMC: the mass-independent Hooke or Hertz contact force. The composite coefficients are
+// rounded to float as in ChContactMaterialCompositeSMC. evaluate returns the force [x, y, z] in N on object 2, or
+// throws with the C++ reason ("mu_eff", "kn", "gn", "kt", "gt", "unsupported") or "not finite".
+const physicalSmcErrors = [null, "mu_eff", "kn", "gn", "kt", "gt", "unsupported", "invalid", "not finite"];
+export async function createPhysicalSmcForce(source) {
+    const wasm = await instantiate(source);
+    return {
+        evaluate({ law = "hertz", tangential = "oneStep", slipThreshold = 1e-4, step = 0.04, kn, gn, kt, gt, mu,
+            adhesion = 0, adhesionDmt = 0, adhesionPerko = 0, rolling = 0, spinning = 0, delta, normal, vel1, vel2 }) {
+            const lawCode = ["hooke", "hertz"].indexOf(law), model = ["none", "oneStep", "multiStep"].indexOf(tangential);
+            check(lawCode >= 0 && model >= 0);
+            const vector = v => (check(v?.length === 3), Array.from(v));
+            const values = [slipThreshold, step, kn, gn, kt, gt, mu, adhesion, adhesionDmt, adhesionPerko, rolling,
+                spinning, delta, ...vector(normal), ...vector(vel1), ...vector(vel2)];
+            check(values.every(x => typeof x === "number"));
+            writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+            const status = wasm.physical_smc_force_evaluate(lawCode, model);
+            if (status < 0) throw new Error(`ChContactForcePhysicalSMC: ${physicalSmcErrors[-status] ?? "invalid"}`);
+            return Array.from(geometryResult(wasm, status));
+        },
+    };
+}
+
 export async function createSpring(source) {
     const wasm = await instantiate(source);
     const pair = p => (check(Array.isArray(p) && p.length === 2 && p.every(v => v?.length === 3 && Array.from(v).every(Number.isFinite))), p.flat());
@@ -12902,6 +12948,46 @@ export async function createSpring(source) {
                     return { force: d[0], forces: d.slice(1, 7), matrix: d.slice(7) };
                 },
             };
+        },
+    };
+}
+
+// The node-to-node loads of ChLoadsNodeXYZ. Positions are [A, B] in m and velocities [A, B] in m/s; each call
+// returns [load on A, load on B] in N. A law is {type: "constant"|"ramp"|"sine"|"sineStep", values: [...]} with the
+// ChFunctionConst, Ramp (intercept, slope), Sine (amplitude, Hz, phase, shift) or SineStep (x1, y1, x2, y2) values.
+// Bushing laws take the relative displacement along their axis as argument and accept constant, ramp and sine.
+const nodeLaws = ["constant", "ramp", "sine", "sineStep"];
+export async function createPointNodeLoads(source) {
+    const wasm = await instantiate(source);
+    const vector = v => (check(v?.length === 3 && Array.from(v).every(x => typeof x === "number")), Array.from(v));
+    const pair = p => (check(Array.isArray(p) && p.length === 2), [...vector(p[0]), ...vector(p[1])]);
+    const lawValues = (law, count) => {
+        const code = nodeLaws.indexOf(law?.type);
+        const values = Array.from(law?.values ?? []);
+        check(code >= 0 && values.length <= count && values.every(x => typeof x === "number"));
+        return [code, ...values, ...Array(count - values.length).fill(0)];
+    };
+    const evaluate = (kind, parameters, positions = [[0, 0, 0], [0, 0, 0]], velocities = [[0, 0, 0], [0, 0, 0]], time = 0) => {
+        check(parameters.length === 12 && typeof time === "number");
+        writeBytes(wasm, new Uint8Array(Float64Array.from([...parameters, ...pair(positions), ...pair(velocities), time]).buffer));
+        const d = geometryResult(wasm, wasm.node_load_evaluate(kind));
+        return [Array.from(d.slice(0, 3)), Array.from(d.slice(3, 6))];
+    };
+    return {
+        // ChLoadNodeXYZNodeXYZSpring: stiffness N/m, damping N·s/m, rest length m.
+        spring({ stiffness, damping = 0, restLength = 0 }, positions, velocities) {
+            return evaluate(0, [stiffness, damping, restLength, ...Array(9).fill(0)], positions, velocities);
+        },
+        // ChLoadNodeXYZNodeXYZBushing: three force laws of the displacement and the damping [x, y, z] in N·s/m.
+        bushing({ laws = [], damping = [0, 0, 0] }, positions, velocities) {
+            check(Array.isArray(laws) && laws.length <= 3);
+            const codes = [0, 1, 2].flatMap(i => lawValues(laws[i] ?? { type: "constant" }, 2));
+            check([codes[0], codes[3], codes[6]].every(c => c < 3));
+            return evaluate(1, [...codes, ...vector(damping)], positions, velocities);
+        },
+        // ChLoadNodeXYZForceAbs: GetForce at time t for the base force and modulation (default constant 1).
+        force(base, modulation = { type: "constant", values: [1] }, time = 0) {
+            return evaluate(2, [...vector(base), ...lawValues(modulation, 4), 0, 0, 0, 0], undefined, undefined, time)[0];
         },
     };
 }

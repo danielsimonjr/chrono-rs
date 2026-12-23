@@ -19,11 +19,11 @@
 //!
 //! The assembly matches the C++ robot to 1e-15. The rigid joints are
 //! redundant, so a PSOR iterate that has not converged depends on the row
-//! formulation and order. The C++ wheel motor is one six-row
-//! `ChLinkMotorRotationSpeed`; the port uses a revolute joint and a drive row.
+//! formulation and order. The wheel motor is one six-row
+//! `ChLinkMotorRotationSpeed` ([`Joint::rotation_speed`]), as in C++.
 //! At the default 2000 sweeps the C++ itself has not converged after the
 //! first step of 1/512 s: its state moves by 5e-4 when the sweeps rise to
-//! 20000, and the Rust and C++ wheel speeds differ by 4.9e-6 m/s. Both
+//! 20000, and over 64 steps the Rust and C++ runs differ by 3.4e-4. Both
 //! iterations converge to one result as the sweeps rise
 //! ([`Turtlebot::set_solver_sweeps`]): at 80000 sweeps the Rust and C++ runs
 //! of 64 steps agree to 2.2e-11. At 20000 sweeps the Rust run is 2.3e-9 from
@@ -33,7 +33,6 @@
 
 use super::part;
 use crate::{
-    drive::Drive,
     joints::{Joint, Solver},
     math::{Frame, Quat, Vec3},
     physics::{Nsc, System},
@@ -244,7 +243,7 @@ impl Turtlebot {
         }
 
         let mut links = Vec::with_capacity(40);
-        let mut joints = Vec::with_capacity(46);
+        let mut joints = Vec::with_capacity(40);
         let mut motors = [0; 2];
         let z2y = Quat::from_axis_angle(Vec3::X, FRAC_PI_2);
         let z2x = Quat::from_axis_angle(Vec3::Y, -FRAC_PI_2);
@@ -256,20 +255,14 @@ impl Turtlebot {
                         frame: Frame|
          -> Result<usize, TurtlebotError> {
             let bodies = system.bodies();
-            let joint = if kind == LinkKind::Lock {
-                Joint::weld_at(first, second, frame.position, bodies)
-                    .ok_or(TurtlebotError::Assembly)?
-            } else {
-                Joint::lock_revolute(first, second, frame, bodies)
-                    .ok_or(TurtlebotError::Assembly)?
-            };
-            joints.push(joint);
-            if kind == LinkKind::Motor {
-                let axis = frame.rotation.rotate(Vec3::Z);
-                let drive = Drive::rotation(second, first, axis, -PI, None, bodies)
-                    .ok_or(TurtlebotError::Assembly)?;
-                joints.push(Joint::Drive(drive));
+            // The wheel (C++ body 1) is the rotor of the motor and the chassis (body 2) its stator.
+            let joint = match kind {
+                LinkKind::Lock => Joint::weld_at(first, second, frame.position, bodies),
+                LinkKind::Revolute => Joint::lock_revolute(first, second, frame, bodies),
+                LinkKind::Motor => Joint::rotation_speed(first, second, frame, -PI, 0., bodies),
             }
+            .ok_or(TurtlebotError::Assembly)?;
+            joints.push(joint);
             links.push(Link {
                 kind,
                 first,
@@ -342,10 +335,10 @@ impl Turtlebot {
         if !speed.is_finite() {
             return false;
         }
-        match self.system.joints.get_mut(index) {
-            Some(Joint::Drive(drive)) => drive.set_speed(speed),
-            _ => false,
-        }
+        self.system
+            .joints
+            .get_mut(index)
+            .is_some_and(|joint| joint.set_rotation_speed(speed))
     }
 
     /// `GetActiveWheelSpeed`: world velocity of the wheel center of mass in m/s.
