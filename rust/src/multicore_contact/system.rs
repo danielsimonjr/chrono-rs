@@ -554,9 +554,10 @@ impl SystemNsc {
     /// The Lagrange multipliers of the bilateral rows of the last step, as
     /// `SetLagrangeMultiplier` stores them in the constraints, N·s.
     pub fn bilateral_impulses(&self) -> &[f64] {
-        self.last
-            .as_ref()
-            .map_or(&[], |d| &d.gamma[d.rows.problem().unilaterals()..])
+        self.last.as_ref().map_or(&[], |d| {
+            let p = d.rows.problem();
+            &d.gamma[p.unilaterals()..p.unilaterals() + p.bilaterals()]
+        })
     }
 
     /// `CalculateContactForces`: six values per body, the contact force in

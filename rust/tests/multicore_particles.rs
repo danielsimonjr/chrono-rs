@@ -536,3 +536,27 @@ fn container_forces_after_a_change_of_container_are_zero() {
     assert_eq!(sys.particle_body_contact(1), Some((Vec3::ZERO, Vec3::ZERO)));
     assert_eq!(sys.pressure_forces(), Some(vec![Vec3::ZERO; 5]));
 }
+
+#[test]
+fn bilateral_impulses_leave_out_the_particle_rows() {
+    // Scene 2 with one bilateral row that holds the ball at its height
+    // (the Z row of a point on the fixed body): the multipliers are those
+    // of the bilateral rows (SetLagrangeMultiplier of
+    // ChSystemMulticore::AdvanceDynamics), not the rows of the container
+    // that follow them.
+    use chrono_rs::multicore_contact::constraints::BilateralRow;
+    let mut sys = scene(2);
+    let row = BilateralRow {
+        bodies: [1, 0],
+        jacobian: [[0., 0., 1., 0., 0., 0.], [0., 0., -1., 0., 0., 0.]],
+        rhs: 0.,
+    };
+    assert!(sys.set_bilaterals(&[row]));
+    sys.step(0.005).unwrap();
+    let rows = sys.last_rows().unwrap().problem();
+    assert!(rows.nodes().rows() > 0);
+    assert_eq!(sys.bilateral_impulses().len(), 1);
+    // The row carries the weight impulse of the ball and its momentum:
+    // 0.4 (1 + 9.81 × 0.005) N s, less what the particles take.
+    assert!(sys.bilateral_impulses()[0] > 0.3, "{:?}", sys.bilateral_impulses());
+}
