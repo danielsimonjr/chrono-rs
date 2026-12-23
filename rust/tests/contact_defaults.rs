@@ -18,6 +18,7 @@ fn mounted_rigid_tire_cylinder_takes_the_suggested_margin() {
     assert!(mesh.is_none());
     for offset in [0., 0.1] {
         let mut world = System::new(Vec3::new(0., 0., -9.81));
+        world.set_spring_damper();
         let spindle = world.add_body(Body::new(10., Vec3::new(0., 0., 1.)).unwrap());
         let rim = WheelSpec::from_json(WHEEL).unwrap();
         world
@@ -72,6 +73,7 @@ fn legacy_checkpoints_restore_the_automatic_mode_without_envelope_or_margin() {
     assert_eq!(restored.checkpoint().unwrap(), bytes);
     // The same scene built with the new defaults writes the mode and both records, and restores them.
     let mut current = System::new(Vec3::new(0., 0., -9.81));
+    current.set_spring_damper();
     let mut sphere = Body::new(1., Vec3::new(0., 0., 1.)).unwrap();
     sphere.radius = 0.5;
     current.add_body(sphere);
@@ -86,6 +88,7 @@ fn legacy_checkpoints_restore_the_automatic_mode_without_envelope_or_margin() {
     assert_eq!(again.bodies()[1].mesh_box_margin, Body::SAFE_MARGIN);
     // A restored legacy scene steps as the scene built with the old settings.
     let mut old = System::new(Vec3::new(0., 0., -9.81));
+    old.set_spring_damper();
     old.mesh_contact_mode = MeshContactMode::Auto;
     for mut body in current.bodies().to_vec() {
         body.collision_envelope = 0.;

@@ -445,18 +445,22 @@ fn drag_and_png() {
     assert!((pixel[0] - 140.).abs() < 1e-9 && (pixel[1] - 20.).abs() < 1e-9);
     assert!(drag_point(&camera, [0., 0.], size, camera.eye - forward).is_none());
 
-    // Check values of a PNG file with one red pixel.
-    let file = symbols::png(1, 1, &[255, 0, 0, 255]).unwrap();
+    // The display writes its PNG files with the one PNG writer of the port, sensor::save::png (stb level 8).
+    let file = chrono_rs::sensor::save::png(&[255, 0, 0, 255], 1, 1, 4, false).unwrap();
     let text: String = file.iter().map(|b| format!("{b:02x}")).collect();
+    assert!(text.starts_with("89504e470d0a1a0a"));
     assert!(text.contains("49484452000000010000000108060000001f15c489"));
-    assert!(text.contains("78010105 00faff00ff0000ff".replace(' ', "").as_str()));
-    // The zlib stream ends with the Adler-32 of the filtered row 00 ff 00 00 ff.
-    assert!(text.contains("00ff0000ff050001ff"));
     assert!(text.ends_with("0000000049454e44ae426082"));
-    assert!(symbols::png(2, 1, &[0; 4]).is_none() && symbols::png(0, 1, &[]).is_none());
-    // Large images use more than one block.
-    let large = symbols::png(200, 100, &[7; 80_000]).unwrap();
-    assert_eq!(large.len(), 8 + 25 + 12 + 2 + 80_100 + 2 * 5 + 4 + 12);
+    // The IDAT chunk inflates to the filtered row: filter 0, then the pixel.
+    let idat = text.find("49444154").unwrap() / 2;
+    let length = u32::from_be_bytes(file[idat - 4..idat].try_into().unwrap()) as usize;
+    let rows = chrono_rs::hdf5::inflate::inflate(&file[idat + 4..idat + 4 + length], 64).unwrap();
+    assert_eq!(rows, [0, 255, 0, 0, 255]);
+    let save = chrono_rs::sensor::save::png;
+    assert!(save(&[0; 4], 2, 1, 4, false).is_none() && save(&[], 0, 1, 4, false).is_none());
+    // A large uniform image compresses.
+    let large = save(&[7; 80_000], 200, 100, 4, false).unwrap();
+    assert!(large.len() < 2_000);
 }
 
 #[test]

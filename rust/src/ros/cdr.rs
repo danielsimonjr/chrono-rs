@@ -7,7 +7,8 @@ pub enum CdrError {
     Short,
     /// The encapsulation header is not CDR little endian.
     Encapsulation,
-    /// A string with a NUL inside, without its NUL, or that is not UTF-8.
+    /// A string to write with a NUL inside, a string read without its NUL, or one read
+    /// as a Rust string that is not UTF-8.
     String,
     /// A length that cannot fit the data or the length field.
     Length,
@@ -19,6 +20,7 @@ const ENCAPSULATION: [u8; 4] = [0, 1, 0, 0];
 #[derive(Debug, Clone)]
 pub struct CdrWriter {
     out: Vec<u8>,
+    origin: usize,
 }
 
 impl Default for CdrWriter {
@@ -31,12 +33,27 @@ impl CdrWriter {
     pub fn new() -> Self {
         Self {
             out: ENCAPSULATION.to_vec(),
+            origin: 4,
+        }
+    }
+
+    /// `CdrWriter(out, false)`: a body without the encapsulation header, aligned from its
+    /// first byte.
+    pub fn without_encapsulation() -> Self {
+        Self {
+            out: Vec::new(),
+            origin: 0,
         }
     }
 
     pub fn align(&mut self, alignment: usize) {
-        let padded = (self.out.len() - 4).next_multiple_of(alignment) + 4;
+        let padded = (self.out.len() - self.origin).next_multiple_of(alignment) + self.origin;
         self.out.resize(padded, 0);
+    }
+
+    /// `BytesWritten()`: the bytes written, the encapsulation header included.
+    pub fn bytes_written(&self) -> usize {
+        self.out.len()
     }
 
     fn scalar<const N: usize>(&mut self, bytes: [u8; N]) {
@@ -95,6 +112,13 @@ impl CdrWriter {
         self.out.extend(v);
     }
 
+    /// `WriteBlob`: a uint32 length, then the bytes.
+    pub fn blob(&mut self, v: &[u8]) -> Result<(), CdrError> {
+        self.u32(u32::try_from(v.len()).map_err(|_| CdrError::Length)?);
+        self.bytes(v);
+        Ok(())
+    }
+
     pub fn finish(self) -> Vec<u8> {
         self.out
     }
@@ -105,6 +129,7 @@ impl CdrWriter {
 pub struct CdrReader<'a> {
     data: &'a [u8],
     pos: usize,
+    origin: usize,
 }
 
 impl<'a> CdrReader<'a> {
@@ -115,7 +140,36 @@ impl<'a> CdrReader<'a> {
         if data[..2] != ENCAPSULATION[..2] {
             return Err(CdrError::Encapsulation);
         }
-        Ok(Self { data, pos: 4 })
+        Ok(Self {
+            data,
+            pos: 4,
+            origin: 4,
+        })
+    }
+
+    /// `CdrReader(data, size, false)`: a body without the encapsulation header.
+    pub fn without_encapsulation(data: &'a [u8]) -> Self {
+        Self {
+            data,
+            pos: 0,
+            origin: 0,
+        }
+    }
+
+    /// `Position()`: the bytes read, the encapsulation header included.
+    pub fn position(&self) -> usize {
+        self.pos
+    }
+
+    /// `Skip(size)`.
+    pub fn skip(&mut self, n: usize) -> Result<(), CdrError> {
+        self.take(n).map(|_| ())
+    }
+
+    /// `ReadBlob`: a uint32 length, then the bytes.
+    pub fn blob(&mut self) -> Result<&'a [u8], CdrError> {
+        let n = self.u32()? as usize;
+        self.take(n)
     }
 
     pub fn remaining(&self) -> usize {
@@ -123,7 +177,7 @@ impl<'a> CdrReader<'a> {
     }
 
     pub fn align(&mut self, alignment: usize) -> Result<(), CdrError> {
-        let target = (self.pos - 4).next_multiple_of(alignment) + 4;
+        let target = (self.pos - self.origin).next_multiple_of(alignment) + self.origin;
         if target > self.data.len() {
             return Err(CdrError::Short);
         }
@@ -179,16 +233,37 @@ impl<'a> CdrReader<'a> {
         Ok(f64::from_le_bytes(self.scalar()?))
     }
 
-    pub fn string(&mut self) -> Result<String, CdrError> {
+    /// `ReadString` as bytes: the text before the last NUL, a NUL inside included. A length
+    /// of 0 reads as the empty string, as in C++. A string whose last byte is not NUL is
+    /// refused with the position after the length, as the C++ reader throws.
+    pub fn string_bytes(&mut self) -> Result<&'a [u8], CdrError> {
         let length = self.u32()? as usize;
         if length == 0 {
-            return Err(CdrError::String);
+            return Ok(&[]);
         }
+        let start = self.pos;
         let bytes = self.take(length)?;
-        let (nul, text) = bytes.split_last().ok_or(CdrError::String)?;
-        if *nul != 0 || text.contains(&0) {
-            return Err(CdrError::String);
+        match bytes.split_last() {
+            Some((0, text)) => Ok(text),
+            _ => {
+                self.pos = start;
+                Err(CdrError::String)
+            }
         }
-        String::from_utf8(text.to_vec()).map_err(|_| CdrError::String)
+    }
+
+    /// `ReadString` as a Rust string: [CdrReader::string_bytes], a NUL inside included.
+    /// Text that is not UTF-8, which C++ keeps as bytes, has no `String`: it is refused
+    /// with the position unchanged.
+    pub fn string(&mut self) -> Result<String, CdrError> {
+        let start = self.pos;
+        let bytes = self.string_bytes()?;
+        match std::str::from_utf8(bytes) {
+            Ok(text) => Ok(text.to_owned()),
+            Err(_) => {
+                self.pos = start;
+                Err(CdrError::String)
+            }
+        }
     }
 }
