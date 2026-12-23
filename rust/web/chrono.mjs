@@ -1134,8 +1134,8 @@ function processRadar(wasm, rays, { epsilon = 1, minNeighbors = 1 } = {}) {
 
 // ChFilterRadarProcess on saved returns, each { range, azimuth, elevation,
 // velocity, rcs, body, radialSpeed } as the hit() of a radar frame gives it,
-// with body null for a miss. At most 2^18 returns, which keeps one call
-// below 40 MiB of Wasm memory.
+// with body null for a miss. At most 2^18 returns: 2^18 dense returns over
+// 32 bodies take 67 MiB of Wasm memory, below the 96 MiB of one call.
 export async function processRadarReturns(source, returns, options) {
     const wasm = await instantiate(source);
     check(Array.isArray(returns) && returns.length <= 2 ** 18);

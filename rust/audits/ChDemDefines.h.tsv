@@ -12,11 +12,11 @@ enum CHDEM_OUTPUT_FLAGS	54	missing: field selection of the output files	missing:
 GET_OUTPUT_SETTING(setting)	56	missing: macro of the output flags	missing: macro of the output flags	missing — macro of the output flags
 typedef longlong3 int64_t3	61	missing: CUDA vector type; Rust uses i64 arrays	missing: CUDA vector type; Rust uses i64 arrays	missing — CUDA vector type; Rust uses i64 arrays
 MAX_SDs_TOUCHED_BY_SPHERE 8	73	missing: the subdomain broadphase of the CUDA solver; the Rust solver uses a uniform grid of cells	missing: the subdomain broadphase of the CUDA solver; the Rust solver uses a uniform grid of cells	missing — the subdomain broadphase of the CUDA solver; the Rust solver uses a uniform grid of cells
-MAX_SPHERES_TOUCHED_BY_SPHERE 12	75	rust/src/dem/device.rs MAX_PARTNERS	DEM device limits	rust/tests/dem_spheres.rs + rust/tests/dem_spheres.mjs — Twelve shear slots per grain; a grain with more partners fails the step.
-AVERAGE_SPHERES_PER_SD_X_DIR 3.5	77	rust/src/dem/units.rs SPHERES_PER_SUBDOMAIN	DEM units	rust/tests/dem_units.rs + rust/tests/dem_units.mjs — Used for the subdomain size of the unit system.
-AVERAGE_SPHERES_PER_SD_Y_DIR 3.5	79	rust/src/dem/units.rs SPHERES_PER_SUBDOMAIN	DEM units	rust/tests/dem_units.rs + rust/tests/dem_units.mjs — Same value.
-AVERAGE_SPHERES_PER_SD_Z_DIR 3.5	81	rust/src/dem/units.rs SPHERES_PER_SUBDOMAIN	DEM units	rust/tests/dem_units.rs + rust/tests/dem_units.mjs — Same value.
-MAX_COUNT_OF_SPHERES_PER_SD 256	83	rust/src/dem.rs MAX_FIXED_PER_CELL	DEM limits	rust/tests/dem_spheres.rs + rust/tests/dem_spheres.mjs — Bounds the fixed grains of one cell; free grains separate.
+MAX_SPHERES_TOUCHED_BY_SPHERE 12	75	rust/src/dem/device.rs MAX_PARTNERS	DEM device limits	missing — no cited test names it (dem_spheres.rs, dem_spheres.mjs). Twelve shear slots per grain; a grain with more partners fails the step.
+AVERAGE_SPHERES_PER_SD_X_DIR 3.5	77	rust/src/dem/units.rs SPHERES_PER_SUBDOMAIN	DEM units	missing — no cited test names it (dem_units.rs, dem_units.mjs). Used for the subdomain size of the unit system.
+AVERAGE_SPHERES_PER_SD_Y_DIR 3.5	79	rust/src/dem/units.rs SPHERES_PER_SUBDOMAIN	DEM units	missing — no cited test names it (dem_units.rs, dem_units.mjs). Same value.
+AVERAGE_SPHERES_PER_SD_Z_DIR 3.5	81	rust/src/dem/units.rs SPHERES_PER_SUBDOMAIN	DEM units	missing — no cited test names it (dem_units.rs, dem_units.mjs). Same value.
+MAX_COUNT_OF_SPHERES_PER_SD 256	83	rust/src/dem.rs MAX_FIXED_PER_CELL	DEM limits	missing — no cited test names it (dem_spheres.rs, dem_spheres.mjs). Bounds the fixed grains of one cell; free grains separate.
 NULL_CHDEM_ID UINT_MAX	85	missing: sentinel of the CUDA arrays; Rust uses Option	missing: sentinel of the CUDA arrays; Rust uses Option	missing — sentinel of the CUDA arrays; Rust uses Option
 PSI_L_DEFAULT 16	87	rust/src/dem/units.rs psi (32, 16, 1)	DEM units	rust/tests/dem_units.rs + rust/tests/dem_units.mjs — Default length scaling.
 PSI_R_DEFAULT 1.f	89	rust/src/dem/units.rs psi (32, 16, 1)	DEM units	rust/tests/dem_units.rs + rust/tests/dem_units.mjs — Default radius scaling.

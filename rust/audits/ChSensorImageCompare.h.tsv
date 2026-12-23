@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 struct ImageCompareResult	60	rust/src/image/compare.rs ImageCompare	filters.compare result	rust/tests/sensor_image_compare.rs + rust/tests/sensor_image_compare.mjs — Six cases, exact to the last bit.
-bool valid = false	61	rust/src/image/compare.rs compare_rgba8 returns None	compare throws RangeError	rust/tests/sensor_image_compare.rs + rust/tests/sensor_image_compare.mjs — Cases 4 (sizes disagree) and 5 (zero width) are not valid in both.
+bool valid = false	61	rust/src/image/compare.rs compare_rgba8 returns None	compare throws RangeError	rust/tests/sensor_image_compare.rs + rust/tests/sensor_image_compare.mjs — Case 5 (zero width) is not valid in both. Case 4, a 3 by 2 against a 2 by 3 image, cannot be expressed with the one size of the Rust function; the replay checks that differing byte counts are rejected instead.
 unsigned int width = 0	62	rust/src/image/compare.rs ImageCompare::width	width	rust/tests/sensor_image_compare.rs + rust/tests/sensor_image_compare.mjs — Echoed.
 unsigned int height = 0	63	rust/src/image/compare.rs ImageCompare::height	height	rust/tests/sensor_image_compare.rs + rust/tests/sensor_image_compare.mjs — Echoed.
 unsigned int num_pixels = 0	64	rust/src/image/compare.rs ImageCompare::report (width times height)	report	rust/tests/sensor_image_compare.rs + rust/tests/sensor_image_compare.mjs — Printed in the resolution line; not stored.
