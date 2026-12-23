@@ -22,6 +22,10 @@ mod solve;
 /// fill of a shell mesh.
 pub const ORDERED_PIVOT_THRESHOLD: f64 = 1e-3;
 
+/// A zero-diagonal row is ordered after its neighbours ([CsrMatrix::factor_lu_ordered]) when the diagonal of each
+/// neighbour is at least this multiple of their coupling.
+pub const DEFERRED_DOMINANCE: f64 = 1.;
+
 /// Reusable LU factors of a real square matrix. The original matrix may
 /// be dropped once factorization succeeds.
 #[derive(Clone, Debug)]
@@ -112,6 +116,29 @@ impl CsrMatrix {
         })
     }
 
+    /// The rows that the order places after their neighbours: a zero diagonal, and couplings that no neighbour's
+    /// diagonal is smaller than ([DEFERRED_DOMINANCE] times the coupling). The columns of those neighbours then keep
+    /// their diagonal pivots, and the deferred row receives its diagonal from them. A zero-diagonal row coupled to a
+    /// smaller diagonal (a light node held by a joint) is taken as an off-diagonal pivot by that neighbour's column in
+    /// any order; it stays in the plain minimum degree order, where both pivots fall in consecutive steps.
+    fn deferred_rows(&self) -> Vec<bool> {
+        let n = self.offsets.len() - 1;
+        let diagonal: Vec<f64> = (0..n).map(|i| self.entry(i, i).abs()).collect();
+        let mut deferred: Vec<bool> = diagonal.iter().map(|&d| d == 0.).collect();
+        for i in 0..n {
+            for k in self.offsets[i]..self.offsets[i + 1] {
+                let (j, coupling) = (self.columns[k], DEFERRED_DOMINANCE * self.values[k].abs());
+                if diagonal[j] < coupling {
+                    deferred[i] = false;
+                }
+                if diagonal[i] < coupling {
+                    deferred[j] = false;
+                }
+            }
+        }
+        deferred
+    }
+
     /// Factor a nonempty square matrix after the symmetric approximate
     /// minimum degree order of the pattern of `A + Aᵀ`, with threshold
     /// partial pivoting ([ORDERED_PIVOT_THRESHOLD]) by a left-looking
@@ -132,7 +159,8 @@ impl CsrMatrix {
                 .iter()
                 .map(move |&j| (i, j))
         });
-        let (position, fill) = order::order_and_fill(n, entries)?;
+        let deferred = self.deferred_rows();
+        let (position, fill) = order::order_and_fill(n, entries, &deferred)?;
         let mut order = vec![0; n];
         for (i, &k) in position.iter().enumerate() {
             order[k] = i;

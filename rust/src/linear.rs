@@ -117,6 +117,11 @@ impl CsrMatrix {
         })
     }
 
+    /// Number of stored entries, explicit zeros of [Self::from_sorted_parts] included.
+    pub fn stored_values(&self) -> usize {
+        self.values.len()
+    }
+
     fn entry(&self, row: usize, col: usize) -> f64 {
         let start = self.offsets[row];
         self.columns[start..self.offsets[row + 1]]

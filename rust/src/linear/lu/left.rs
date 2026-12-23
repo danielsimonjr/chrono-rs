@@ -61,8 +61,11 @@ impl Compressed {
 /// Factor `P A = L U` column after column, from the columns of A. `nulls` collects the columns without a usable
 /// pivot and lets the elimination go on to find later ones; the factors are then `None`. Without `nulls` such a
 /// column, or a row without entries, fails.
-/// `fill` is the expected number of strictly lower (and strictly upper) entries: the factors reserve it once, up to
-/// `max_entries` together, so that they do not grow by doubling.
+///
+/// `fill` is the expected number of strictly lower (and strictly upper) entries. L and U share one store, which
+/// reserves `2 fill + n` entries once, up to `max_entries`, and is refused before a column would pass the budget.
+/// When the expectation is short (off-diagonal pivots), the store grows by doubling, but never past `max_entries`:
+/// the factors then hold at most `16 max_entries` bytes, and a reallocation briefly twice that.
 pub(super) fn factor_left(
     a: &Compressed,
     max_entries: usize,
@@ -85,17 +88,14 @@ pub(super) fn factor_left(
     }
     let (column_offsets, column_rows, column_values) = (&a.offsets, &a.rows, &a.values);
 
-    // L by columns with original row numbers, U by columns with original row numbers of pivotal rows.
-    let lower_capacity = fill.min(max_entries / 2);
-    let upper_capacity = fill.saturating_add(n).min(max_entries - lower_capacity);
-    let mut lower_offsets = Vec::with_capacity(n + 1);
-    lower_offsets.push(0usize);
-    let mut lower_rows: Vec<usize> = Vec::with_capacity(lower_capacity);
-    let mut lower_values: Vec<f64> = Vec::with_capacity(lower_capacity);
-    let mut upper_offsets = Vec::with_capacity(n + 1);
-    upper_offsets.push(0usize);
-    let mut upper_rows: Vec<usize> = Vec::with_capacity(upper_capacity);
-    let mut upper_values: Vec<f64> = Vec::with_capacity(upper_capacity);
+    // Column k of the store: strict L in start[k]..split[k] with original row numbers, then U in
+    // split[k]..start[k + 1] with the original row numbers of pivotal rows, the pivot last.
+    let capacity = fill.saturating_mul(2).saturating_add(n).min(max_entries);
+    let mut start = Vec::with_capacity(n + 1);
+    start.push(0usize);
+    let mut split: Vec<usize> = Vec::with_capacity(n);
+    let mut rows: Vec<usize> = Vec::with_capacity(capacity);
+    let mut values: Vec<f64> = Vec::with_capacity(capacity);
     let mut step_of_row = vec![usize::MAX; n];
     let mut x = vec![0.; n];
     let mut visited = vec![usize::MAX; n];
@@ -107,21 +107,21 @@ pub(super) fn factor_left(
         reach.clear();
         let children = |row: usize| match step_of_row[row] {
             usize::MAX => (0, 0),
-            step => (lower_offsets[step], lower_offsets[step + 1]),
+            step => (start[step], split[step]),
         };
-        for &start in &column_rows[column_offsets[k]..column_offsets[k + 1]] {
-            if visited[start] == k {
+        for &first in &column_rows[column_offsets[k]..column_offsets[k + 1]] {
+            if visited[first] == k {
                 continue;
             }
-            visited[start] = k;
-            stack.push((start, children(start).0));
+            visited[first] = k;
+            stack.push((first, children(first).0));
             while let Some(&(row, mut position)) = stack.last() {
                 let end = children(row).1;
-                while position < end && visited[lower_rows[position]] == k {
+                while position < end && visited[rows[position]] == k {
                     position += 1;
                 }
                 if position < end {
-                    let child = lower_rows[position];
+                    let child = rows[position];
                     let top = stack.len() - 1;
                     stack[top].1 = position + 1;
                     visited[child] = k;
@@ -145,8 +145,8 @@ pub(super) fn factor_left(
             if value == 0. {
                 continue;
             }
-            for t in lower_offsets[step]..lower_offsets[step + 1] {
-                x[lower_rows[t]] -= lower_values[t] * value;
+            for t in start[step]..split[step] {
+                x[rows[t]] -= values[t] * value;
             }
         }
         // Pivot among the rows not chosen yet.
@@ -176,80 +176,90 @@ pub(super) fn factor_left(
             for &row in &reach {
                 x[row] = 0.;
             }
-            lower_offsets.push(lower_rows.len());
-            upper_offsets.push(upper_rows.len());
+            split.push(rows.len());
+            start.push(rows.len());
             continue;
         }
         let diagonal = x[pivot];
-        for &row in reach.iter().rev() {
-            let value = std::mem::take(&mut x[row]);
-            if row == pivot || value == 0. {
-                continue;
-            }
-            if step_of_row[row] != usize::MAX {
-                if !value.is_finite() {
-                    return Err(LinearError::NumericalBreakdown);
-                }
-                upper_rows.push(row);
-                upper_values.push(value);
-            } else {
-                let multiplier = value / diagonal;
-                // A nonzero entry whose multiplier underflows would corrupt later columns.
-                if multiplier == 0. || !multiplier.is_finite() {
-                    return Err(LinearError::NumericalBreakdown);
-                }
-                lower_rows.push(row);
-                lower_values.push(multiplier);
-            }
-        }
-        upper_rows.push(pivot);
-        upper_values.push(diagonal);
-        if lower_rows.len() + upper_rows.len() > max_entries {
+        // Refuse the column before it is stored, then make room within the budget.
+        let entries = 1 + reach
+            .iter()
+            .filter(|&&row| row != pivot && x[row] != 0.)
+            .count();
+        let stored = rows.len() + entries;
+        if stored > max_entries {
             return Err(LinearError::StorageLimit);
         }
+        if stored > rows.capacity() {
+            let target = rows.capacity().saturating_mul(2).clamp(stored, max_entries);
+            rows.reserve_exact(target - rows.len());
+            values.reserve_exact(target - values.len());
+        }
+        for &row in reach.iter().rev() {
+            let value = x[row];
+            if row == pivot || value == 0. || step_of_row[row] != usize::MAX {
+                continue;
+            }
+            let multiplier = value / diagonal;
+            // A nonzero entry whose multiplier underflows would corrupt later columns.
+            if multiplier == 0. || !multiplier.is_finite() {
+                return Err(LinearError::NumericalBreakdown);
+            }
+            rows.push(row);
+            values.push(multiplier);
+        }
+        split.push(rows.len());
+        for &row in reach.iter().rev() {
+            let value = std::mem::take(&mut x[row]);
+            if row == pivot || value == 0. || step_of_row[row] == usize::MAX {
+                continue;
+            }
+            if !value.is_finite() {
+                return Err(LinearError::NumericalBreakdown);
+            }
+            rows.push(row);
+            values.push(value);
+        }
+        rows.push(pivot);
+        values.push(diagonal);
         step_of_row[pivot] = k;
-        lower_offsets.push(lower_rows.len());
-        upper_offsets.push(upper_rows.len());
+        start.push(rows.len());
     }
     if failed {
         return Ok(None);
     }
-    // Rows by their pivot step; the diagonal of U, pushed last in each column, moves to its own array.
+    // Rows by their pivot step, in place; the pivot, last in each column, moves to its own array.
     let mut diagonal = Vec::with_capacity(n);
     let mut kept = 0;
-    let mut start = 0;
     for k in 0..n {
-        let end = upper_offsets[k + 1];
-        for t in start..end - 1 {
-            upper_rows[kept] = step_of_row[upper_rows[t]];
-            upper_values[kept] = upper_values[t];
+        let (first, middle, end) = (start[k], split[k], start[k + 1]);
+        start[k] = kept;
+        for t in first..end - 1 {
+            if t == middle {
+                split[k] = kept;
+            }
+            rows[kept] = step_of_row[rows[t]];
+            values[kept] = values[t];
             kept += 1;
         }
-        diagonal.push(upper_values[end - 1]);
-        upper_offsets[k + 1] = kept;
-        start = end;
+        if middle == end - 1 {
+            split[k] = kept;
+        }
+        diagonal.push(values[end - 1]);
     }
-    upper_rows.truncate(kept);
-    upper_values.truncate(kept);
-    for row in &mut lower_rows {
-        *row = step_of_row[*row];
-    }
+    start[n] = kept;
+    rows.truncate(kept);
+    values.truncate(kept);
     let mut permutation = vec![0; n];
     for (row, &step) in step_of_row.iter().enumerate() {
         permutation[step] = row;
     }
     Ok(Some(SparseLu {
         factors: Columns {
-            lower: Compressed {
-                offsets: lower_offsets,
-                rows: lower_rows,
-                values: lower_values,
-            },
-            upper: Compressed {
-                offsets: upper_offsets,
-                rows: upper_rows,
-                values: upper_values,
-            },
+            start,
+            split,
+            rows,
+            values,
             diagonal,
         },
         permutation,
@@ -265,21 +275,14 @@ pub(super) struct Compressed {
     pub(super) values: Vec<f64>,
 }
 
-impl Compressed {
-    fn column(&self, k: usize) -> impl Iterator<Item = (usize, f64)> + '_ {
-        let range = self.offsets[k]..self.offsets[k + 1];
-        self.rows[range.clone()]
-            .iter()
-            .copied()
-            .zip(self.values[range].iter().copied())
-    }
-}
-
-/// The factors of the left-looking elimination: strict lower L and strict upper U by columns, and the pivots.
+/// The factors of the left-looking elimination in one store: column `k` holds strict L in `start[k]..split[k]` and
+/// strict U in `split[k]..start[k + 1]`, rows as pivot steps; the pivots are apart.
 #[derive(Clone, Debug)]
 pub(super) struct Columns {
-    pub(super) lower: Compressed,
-    pub(super) upper: Compressed,
+    pub(super) start: Vec<usize>,
+    pub(super) split: Vec<usize>,
+    pub(super) rows: Vec<usize>,
+    pub(super) values: Vec<f64>,
     pub(super) diagonal: Vec<f64>,
 }
 
@@ -292,8 +295,55 @@ fn finite(value: f64) -> Result<f64, LinearError> {
 }
 
 impl Columns {
+    /// Factors from the strict lower and strict upper entries of each column and the pivots.
+    #[cfg(test)]
+    pub(super) fn from_columns(
+        lower: &[&[(usize, f64)]],
+        upper: &[&[(usize, f64)]],
+        diagonal: Vec<f64>,
+    ) -> Self {
+        let mut columns = Self {
+            start: vec![0],
+            split: Vec::new(),
+            rows: Vec::new(),
+            values: Vec::new(),
+            diagonal,
+        };
+        for (l, u) in lower.iter().zip(upper) {
+            for (part, last) in [(l, false), (u, true)] {
+                for &(i, v) in *part {
+                    columns.rows.push(i);
+                    columns.values.push(v);
+                }
+                if last {
+                    columns.start.push(columns.rows.len());
+                } else {
+                    columns.split.push(columns.rows.len());
+                }
+            }
+        }
+        columns
+    }
+
+    fn range(&self, range: std::ops::Range<usize>) -> impl Iterator<Item = (usize, f64)> + '_ {
+        self.rows[range.clone()]
+            .iter()
+            .copied()
+            .zip(self.values[range].iter().copied())
+    }
+
+    /// Strict lower entries of column `k`.
+    pub(super) fn lower(&self, k: usize) -> impl Iterator<Item = (usize, f64)> + '_ {
+        self.range(self.start[k]..self.split[k])
+    }
+
+    /// Strict upper entries of column `k`.
+    pub(super) fn upper(&self, k: usize) -> impl Iterator<Item = (usize, f64)> + '_ {
+        self.range(self.split[k]..self.start[k + 1])
+    }
+
     pub(super) fn stored_entries(&self) -> usize {
-        self.lower.values.len() + self.upper.values.len() + self.diagonal.len()
+        self.values.len() + self.diagonal.len()
     }
 
     /// `A x = rhs` for `P A = L U`, where row `i` of `P A` is row `permutation[i]` of A.
@@ -306,7 +356,7 @@ impl Columns {
         for k in 0..y.len() {
             let value = finite(y[k])?;
             if value != 0. {
-                for (i, l) in self.lower.column(k) {
+                for (i, l) in self.lower(k) {
                     y[i] -= l * value;
                 }
             }
@@ -315,7 +365,7 @@ impl Columns {
             let value = finite(y[k] / self.diagonal[k])?;
             y[k] = value;
             if value != 0. {
-                for (i, u) in self.upper.column(k) {
+                for (i, u) in self.upper(k) {
                     y[i] -= u * value;
                 }
             }
@@ -331,11 +381,11 @@ impl Columns {
     ) -> Result<Vec<f64>, LinearError> {
         let mut z = rhs.to_vec();
         for k in 0..z.len() {
-            let sum = self.upper.column(k).fold(z[k], |s, (i, u)| s - u * z[i]);
+            let sum = self.upper(k).fold(z[k], |s, (i, u)| s - u * z[i]);
             z[k] = finite(sum / self.diagonal[k])?;
         }
         for k in (0..z.len()).rev() {
-            let sum = self.lower.column(k).fold(z[k], |s, (i, l)| s - l * z[i]);
+            let sum = self.lower(k).fold(z[k], |s, (i, l)| s - l * z[i]);
             z[k] = finite(sum)?;
         }
         let mut x = vec![0.; z.len()];
@@ -382,10 +432,10 @@ mod tests {
         for k in 0..n {
             l[k][k] = 1.;
             u[k][k] = lu.factors.diagonal[k];
-            for (i, v) in lu.factors.lower.column(k) {
+            for (i, v) in lu.factors.lower(k) {
                 l[i][k] = v;
             }
-            for (i, v) in lu.factors.upper.column(k) {
+            for (i, v) in lu.factors.upper(k) {
                 u[i][k] = v;
             }
         }
@@ -567,6 +617,10 @@ mod tests {
                 assert!((p - q).abs() < 1e-13, "{p} {q}");
             }
         }
+        // The natural order expects no fill: its store grows by doubling, but not past the budget.
+        let exact = a.factor_lu_with_limit(natural.stored_entries()).unwrap();
+        assert!(exact.factors.rows.capacity() <= natural.stored_entries());
+        assert!(natural.factors.rows.capacity() > natural.stored_entries());
         // The budget counts the stored factors; one below fails.
         let stored = ordered.stored_entries();
         assert!(a.factor_lu_ordered(stored).is_ok());
@@ -636,5 +690,131 @@ mod tests {
             empty.factor_lu_ordered(16).unwrap_err(),
             LinearError::InvalidInput
         );
+    }
+
+    /// A grid of `nx × ny` nodes with 3 coordinates each and four-node elements, and `m` constraint rows with a zero
+    /// diagonal block, each coupling one coordinate of two distinct nodes: the pattern of a mesh with joints.
+    fn saddle(nx: usize, ny: usize, m: usize, seed: u64) -> CsrMatrix {
+        let mut state = seed;
+        let mut next = move || {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (state >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let nodes = nx * ny;
+        let mut entries = Vec::new();
+        for i in 0..nx - 1 {
+            for j in 0..ny - 1 {
+                let ids = [
+                    i * ny + j,
+                    (i + 1) * ny + j,
+                    (i + 1) * ny + j + 1,
+                    i * ny + j + 1,
+                ];
+                for &a in &ids {
+                    for &b in &ids {
+                        for r in 0..3 {
+                            for c in 0..3 {
+                                let v = match (a == b, r == c) {
+                                    (true, true) => 4.,
+                                    (true, false) => 0.3,
+                                    (false, true) => -1.,
+                                    (false, false) => 0.1,
+                                };
+                                entries.push((a * 3 + r, b * 3 + c, v * (1. + 0.1 * next())));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let first = nodes * 3;
+        for k in 0..m {
+            // Distinct nodes, and a coordinate that changes with the row: the rows stay independent.
+            let a = (next() * nodes as f64) as usize;
+            let b = (a + 1 + (next() * (nodes - 1) as f64) as usize) % nodes;
+            for (node, sign) in [(a, 1.), (b, -1.)] {
+                let v = sign * (0.5 + next());
+                entries.push((first + k, node * 3 + k % 3, v));
+                entries.push((node * 3 + k % 3, first + k, v));
+            }
+        }
+        CsrMatrix::from_triplets(first + m, entries).unwrap()
+    }
+
+    fn residual(a: &CsrMatrix, lu: &SparseLu) -> f64 {
+        let n = lu.size();
+        let b: Vec<f64> = (0..n).map(|i| (i as f64 * 0.37).sin()).collect();
+        let x = lu.solve(&b).unwrap();
+        let mut ax = vec![0.; n];
+        a.multiply(&x, &mut ax);
+        let scale = 1. + x.iter().fold(0f64, |m, v| m.max(v.abs()));
+        ax.iter()
+            .zip(&b)
+            .fold(0f64, |m, (p, q)| m.max((p - q).abs()))
+            / scale
+    }
+
+    #[test]
+    fn constraint_rows_keep_the_fill_of_the_mesh() {
+        // 1,200 coordinates and 60 constraint rows. Taken early by their small degree, the zero-diagonal rows
+        // forced off-diagonal pivots that discarded the order: 3.3 times the fill of the plain mesh.
+        let plain = saddle(20, 20, 0, 3).factor_lu_ordered(usize::MAX).unwrap();
+        let a = saddle(20, 20, 60, 3);
+        let lu = a.factor_lu_ordered(usize::MAX).unwrap();
+        assert!(
+            lu.stored_entries() * 10 < plain.stored_entries() * 15,
+            "{} {}",
+            lu.stored_entries(),
+            plain.stored_entries()
+        );
+        assert!(residual(&a, &lu) < 1e-13);
+        // Every pivot of a constraint row stays on its diagonal: the deferred row has received the fill of its nodes.
+        assert!(lu
+            .permutation
+            .iter()
+            .enumerate()
+            .all(|(k, &row)| lu.order[k] < 1200 || row == k));
+    }
+
+    #[test]
+    fn random_constraint_systems_solve_with_small_growth() {
+        for seed in 0..200u64 {
+            let (nx, ny, m) = (
+                3 + seed as usize % 7,
+                2 + seed as usize % 5,
+                1 + seed as usize % 5,
+            );
+            let a = saddle(nx, ny, m, seed);
+            let lu = a.factor_lu_ordered(usize::MAX).unwrap();
+            assert!(residual(&a, &lu) < 1e-13, "{seed}");
+            let largest = |values: &[f64]| values.iter().fold(0f64, |m, v| m.max(v.abs()));
+            let growth =
+                largest(&lu.factors.values).max(largest(&lu.factors.diagonal)) / largest(&a.values);
+            assert!(growth < 100., "{seed} {growth}");
+        }
+    }
+
+    #[test]
+    fn only_rows_whose_neighbours_dominate_wait() {
+        // Row 2 has a zero diagonal and couples to rows 0 and 1; row 1's diagonal is d.
+        let matrix = |d: f64| {
+            CsrMatrix::from_triplets(
+                3,
+                [(0, 0, 4.), (1, 1, d), (0, 2, 1.), (2, 0, 1.), (1, 2, 2.), (2, 1, 2.)],
+            )
+            .unwrap()
+        };
+        assert_eq!(matrix(2.).deferred_rows(), [false, false, true]);
+        // A light coordinate (the slope of an ANCF node held by a joint): its column pivots on row 2 in any order.
+        assert_eq!(matrix(1.99).deferred_rows(), [false, false, false]);
+        // An asymmetric coupling counts on both sides.
+        let a = CsrMatrix::from_triplets(2, [(0, 0, 1.), (0, 1, 3.), (1, 0, 0.5)]).unwrap();
+        assert_eq!(a.deferred_rows(), [false, false]);
+        for d in [2., 1.99] {
+            let x = matrix(d).factor_lu_ordered(64).unwrap().solve(&[5., d + 2., 3.]).unwrap();
+            assert!(x.iter().all(|v| (v - 1.).abs() < 1e-14), "{x:?}");
+        }
     }
 }
