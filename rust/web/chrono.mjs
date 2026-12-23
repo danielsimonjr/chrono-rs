@@ -1113,13 +1113,16 @@ function lidarCloud(wasm, rays, width, returnsPerBeam, options = {}) {
 // Process the captured rays like ChFilterRadarProcess, even if the scene has
 // since advanced: bin by body, sample a tenth of a bin above 10000 returns,
 // cluster, and keep only the core points, cluster by cluster. At most 2^18
-// rays, the cap of processRadarReturns.
-function processRadar(wasm, rays, { epsilon = 1, minNeighbors = 1 } = {}) {
+// rays, the cap of processRadarReturns. The range of the DBSCAN is inclusive
+// at a splitting plane of its kd-tree; compiledQuirks gives the C++ tree,
+// which drops a neighbour at exactly epsilon behind a plane.
+function processRadar(wasm, rays, { epsilon = 1, minNeighbors = 1, compiledQuirks = false } = {}) {
     check(rays.length <= 9 * 2 ** 18);
     check(Number.isFinite(epsilon) && epsilon > 0);
     check(Number.isInteger(minNeighbors) && minNeighbors > 0 && minNeighbors <= 2 ** 21);
+    check(typeof compiledQuirks === "boolean");
     writeVectors(wasm, wasm.mesh_values, rays);
-    const data = geometryResult(wasm, wasm.radar_process(epsilon, minNeighbors));
+    const data = geometryResult(wasm, wasm.radar_process(epsilon, minNeighbors, compiledQuirks ? 1 : 0));
     const [pointCount, invalid, clusterCount] = data;
     const start = 3 + 9 * pointCount;
     check(data.length === start + 8 * clusterCount);
@@ -1148,13 +1151,16 @@ export async function processRadarReturns(source, returns, options) {
 }
 
 // DBSCAN of Dbscan.cpp on at most 2^18 points [x, y, z], rounded to single
-// precision: the point indices of each cluster in member order.
-export async function radarDbscan(source, points, { epsilon = 1, minimum = 1 } = {}) {
+// precision: the point indices of each cluster in member order. The range is
+// inclusive at a splitting plane of the kd-tree; compiledQuirks gives the C++
+// tree, which drops a neighbour at exactly epsilon behind a plane.
+export async function radarDbscan(source, points, { epsilon = 1, minimum = 1, compiledQuirks = false } = {}) {
     const wasm = await instantiate(source);
     check(Array.isArray(points) && points.length <= 2 ** 18 && points.every(p => p?.length === 3));
     check(Number.isFinite(epsilon) && Number.isInteger(minimum) && minimum >= 0 && minimum < 2 ** 32);
+    check(typeof compiledQuirks === "boolean");
     writeVectors(wasm, wasm.mesh_values, points.flat());
-    const size = wasm.radar_dbscan(epsilon, minimum);
+    const size = wasm.radar_dbscan(epsilon, minimum, compiledQuirks ? 1 : 0);
     check(size > 0);
     const data = geometryResult(wasm, size);
     const clusters = [];
@@ -10220,6 +10226,50 @@ export async function encodeSensorFile(source, kind, data, { width = 0, height =
     return readBytes(wasm, size);
 }
 
+// Filters of a sensor file, in the order of the indices of sensor_json_read.
+const SENSOR_FILTERS = ["ChFilterCameraNoiseConstNormal", "ChFilterCameraNoisePixDep", "ChFilterLidarNoiseXYZI",
+    "ChFilterVisualize", "ChFilterSave", "ChFilterSavePtCloud", "ChFilterGrayscale", "ChFilterR8Access",
+    "ChFilterRGBA8Access", "ChFilterXYZIAccess", "ChFilterDIAccess", "ChFilterAccelAccess", "ChFilterGyroAccess",
+    "ChFilterMagnetAccess", "ChFilterGPSAccess", "ChFilterPCfromDepth", "ChFilterLidarIntensityClip",
+    "ChFilterLidarReduce", "ChFilterRadarXYZReturn", "ChFilterRadarProcess", "ChFilterRadarSavePC",
+    "ChFilterRadarAccess", "ChFilterRadarXYZAccess", "ChFilterVisualizePointCloud", "ChFilterImageResize"];
+
+// Read a camera, lidar or radar file of ChSensorUtilsJSON (at most 1 MiB, at
+// most 256 filters): { template, updateRate, lag, collectionWindow (null when
+// the file sets none), settings, filters: [{ filter, arguments, named }] }.
+// Lidar return modes are 0 strongest, 1 mean, 2 first, 3 last, 4 dual. The
+// documented keys are the default; compiledQuirks keeps the camera lens test
+// of `Lens Type` and the lidar reader that maps DUAL_RETURN to the strongest.
+export async function readSensorJson(source, text, { template = "", compiledQuirks = false } = {}) {
+    const wasm = await instantiate(source);
+    check(typeof text === "string" && !text.includes("\0") && typeof template === "string");
+    check(typeof compiledQuirks === "boolean");
+    const bytes = new TextEncoder().encode(template ? `${text}\0${template}` : text);
+    check(bytes.length <= 1 << 20);
+    const at = wasm.input_buffer(bytes.length) >>> 0;
+    check(at !== 0 || bytes.length === 0);
+    if (bytes.length) new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+    const size = wasm.sensor_json_read(compiledQuirks ? 1 : 0);
+    check(size > 0);
+    const d = Array.from(geometryResult(wasm, size));
+    const kind = ["camera", "lidar", "radar"][d[0]];
+    const none = v => Number.isNaN(v) ? null : v;
+    const count = { camera: 5, lidar: 11, radar: 6 }[kind];
+    const v = d.slice(4, 4 + count);
+    const settings = kind === "camera" ? { width: v[0], height: v[1], fov: v[2], supersample: v[3],
+        lens: ["pinhole", "fov"][v[4]] }
+        : kind === "lidar" ? { width: v[0], height: v[1], fov: v[2], minElevation: v[3], maxElevation: v[4],
+            near: v[5], far: v[6], sampleRadius: v[7], verticalDivergence: v[8], horizontalDivergence: v[9],
+            returnMode: v[10] }
+        : { width: v[0], height: v[1], fov: v[2], verticalFov: v[3], near: v[4], far: v[5] };
+    const filters = [];
+    for (let k = 5 + count; k < d.length; k += 3 + d[k + 1])
+        filters.push({ filter: SENSOR_FILTERS[d[k]], arguments: d.slice(k + 2, k + 2 + d[k + 1]),
+            named: d[k + 2 + d[k + 1]] === 1 });
+    check(filters.length === d[4 + count]);
+    return { template: kind, updateRate: d[1], lag: none(d[2]), collectionWindow: none(d[3]), settings, filters };
+}
+
 // ChDynamicsManager with GPS, accelerometer, gyroscope, magnetometer and
 // tachometer sensors. Body states are { position, rotation (wxyz), velocity,
 // angularVelocity, acceleration, angularAcceleration } in world axes.
@@ -10900,6 +10950,49 @@ const demUnitNames = ["mass", "time", "length", "velocity", "force", "torque", "
     "tangentialDamping", "young", "shear", "restitution", "rolling", "subdomainCount", "subdomains",
     "subdomainSize", "frame", "extent", "inertiaByRadius"];
 const demUnitWidths = [1, 1, 1, 1, 1, 1, 1, 1, 3, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 1, 3, 3, 3, 3, 1];
+
+// ParseJSON of ChDemJsonParser.h on the text of a settings file such as
+// data/dem/repose.json (at most 1 MiB; comments allowed). Members of another
+// type are skipped, an unknown enumeration name or a negative psi rejects the
+// text; compiledQuirks wraps a negative psi to 2^32 + value as the C++ does.
+// Enumerations are their C++ values; output_dir and checkpoint_file are the
+// byte lengths of the paths. See rust/src/dem/json.rs.
+export async function parseDemJson(source, text, { compiledQuirks = false } = {}) {
+    const wasm = await instantiate(source);
+    check(typeof text === "string" && typeof compiledQuirks === "boolean");
+    const bytes = new TextEncoder().encode(text);
+    check(bytes.length <= 1 << 20);
+    const at = wasm.input_buffer(bytes.length) >>> 0;
+    check(at !== 0 || bytes.length === 0);
+    if (bytes.length) new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+    const size = wasm.dem_parse_json(compiledQuirks ? 1 : 0);
+    check(size === 42);
+    const v = Array.from(geometryResult(wasm, size));
+    return { sphereRadius: v[0], sphereDensity: v[1], box: v.slice(2, 5), timeIntegrator: v[5], stepSize: v[6],
+        timeEnd: v[7], gravity: v.slice(8, 11), normalStiffness: v.slice(11, 14), normalDamping: v.slice(14, 17),
+        tangentDamping: v.slice(17, 20), tangentStiffness: v.slice(20, 23), frictionMode: v[23],
+        staticFriction: v.slice(24, 27), rollingMode: v[27], rollingFriction: v.slice(28, 31), cohesionRatio: v[31],
+        adhesionRatioS2W: v[32], adhesionRatioS2M: v[33], verbose: v[34], runMode: v[35], psi: v.slice(36, 39),
+        outputDir: v[39], checkpointFile: v[40], writeMode: v[41], values: v };
+}
+
+// MeshSphericalDecomposition of ChDemSphereDecomp.h: sphere centres [x, y, z]
+// that cover the triangles of an OBJ text (at most 1 MiB) after each vertex
+// becomes scaling * v + offset, in single precision. At most 2^20 centres; a
+// mesh whose rows would never end in the C++, as a flat obtuse sliver at
+// most radii, is rejected. See rust/src/dem/decomp.rs.
+export async function demSphereDecomposition(source, obj, { scaling = [1, 1, 1], offset = [0, 0, 0], radius } = {}) {
+    const wasm = await instantiate(source);
+    check(typeof obj === "string" && Number.isFinite(radius) && radius > 0);
+    const [s, o] = [vector(scaling), vector(offset)];
+    const bytes = new TextEncoder().encode(obj);
+    check(bytes.length > 0 && bytes.length <= 1 << 20);
+    const at = wasm.input_buffer(bytes.length) >>> 0;
+    check(at !== 0);
+    new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+    const v = geometryResult(wasm, wasm.dem_sphere_decomposition(radius, ...s, ...o));
+    return Array.from({ length: v.length / 3 }, (_, i) => [v[3 * i], v[3 * i + 1], v[3 * i + 2]]);
+}
 
 // Simulation units and subdomain partition of ChSystemDem_impl, in user units.
 // Pairs are sphere-to-sphere, then sphere-to-wall. See rust/src/dem/units.rs.

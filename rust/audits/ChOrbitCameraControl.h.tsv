@@ -1,0 +1,5 @@
+name	line	rust	js	evidence
+class ChOrbitCameraControl	38	rust/src/render/camera.rs (zoom, raise, turn of the chase and orbit camera)	orbit camera of the render page	missing — mapped by module, not compared per function; the module is tested by rust/tests/vsg_display.rs: zoom, raise and turn of the camera of the display
+ApplyInput()	56	rust/src/render/camera.rs (zoom, raise, turn of the chase and orbit camera)	orbit camera of the render page	missing — mapped by module, not compared per function; the module is tested by rust/tests/vsg_display.rs: zoom, raise and turn of the camera of the display
+OffsetPose()	71	rust/src/render/camera.rs (zoom, raise, turn of the chase and orbit camera)	orbit camera of the render page	missing — mapped by module, not compared per function; the module is tested by rust/tests/vsg_display.rs: zoom, raise and turn of the camera of the display
+off()	73	rust/src/render/camera.rs (zoom, raise, turn of the chase and orbit camera)	orbit camera of the render page	missing — mapped by module, not compared per function; the module is tested by rust/tests/vsg_display.rs: zoom, raise and turn of the camera of the display

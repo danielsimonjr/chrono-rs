@@ -1,0 +1,3 @@
+name	line	rust	js	evidence
+Sensor	31	rust/src/sensor/json.rs	readSensorJson	missing — mapped by module, not compared per function; the module is tested by rust/tests/sensor_json.rs + rust/tests/sensor_json.mjs: the sensor descriptions that the files of data/sensor give
+CreateFromJSON()	37	rust/src/sensor/json.rs	readSensorJson	missing — mapped by module, not compared per function; the module is tested by rust/tests/sensor_json.rs + rust/tests/sensor_json.mjs: the sensor descriptions that the files of data/sensor give
