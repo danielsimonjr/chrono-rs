@@ -229,3 +229,57 @@ fn the_axle_turns_the_gear_about_minus_y() {
     );
     assert!(gear.x.abs().max(gear.z.abs()) <= 1e-6 * speed, "{gear:?}");
 }
+
+// GetActuatorForce, GetActuatorMarkerDist and GetMass of the rig (record 4 of the table) after each
+// step: the motor force and the rise of each post. The compiled rig reports a mass of 0
+// (ChTrackTestRig.cpp:342 never initializes the inertia properties), which compiled_quirks keeps;
+// without it the mass is that of the assembly bodies. Tolerance: 1e-12 m for the marker
+// distances, 1e-9 relative to the force (the force is a solver multiplier over the step).
+#[test]
+fn actuators_and_mass_match_the_real_rig() {
+    let rows = rows();
+    let mut rig = build();
+    let check = |rig: &RigDynamics, step: f64| {
+        let r = rows.iter().find(|r| r[0] == 4. && r[1] == step).unwrap();
+        assert_eq!(rig.mass(), r[2]);
+        for i in 0..rig.posts.len() {
+            let dist = rig.actuator_marker_dist(i).unwrap();
+            assert!(
+                (dist - r[3 + 2 * i]).abs() <= 1e-12,
+                "step {step} post {i}: {dist}"
+            );
+            if step >= 0. {
+                let force = rig.actuator_force(i).unwrap();
+                let want = r[4 + 2 * i];
+                assert!(
+                    (force - want).abs() <= 1e-9 * want.abs().max(1.),
+                    "step {step} post {i}: {force} {want}"
+                );
+            }
+        }
+        assert!(rig.actuator_force(rig.posts.len()).is_none());
+        assert!(rig.actuator_marker_dist(rig.posts.len()).is_none());
+    };
+    check(&rig, -1.);
+    for step in 0..STEPS {
+        one_step(&mut rig, &rows, step);
+        check(&rig, step as f64);
+    }
+    // The posts rise during the steps: a distance that ignored the motion would stay 0.
+    let r = rows
+        .iter()
+        .find(|r| r[0] == 4. && r[1] == (STEPS - 1) as f64)
+        .unwrap();
+    assert!(r[3].abs() > 1e-6, "{}", r[3]);
+    rig.rig.compiled_quirks = false;
+    let bodies = rig.world.bodies();
+    let expected: f64 = bodies[1..bodies.len() - rig.posts.len()]
+        .iter()
+        .map(|b| b.mass())
+        .sum();
+    assert!(
+        (rig.mass() - expected).abs() <= 1e-9 * expected,
+        "{} {expected}",
+        rig.mass()
+    );
+}

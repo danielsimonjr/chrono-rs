@@ -10,7 +10,7 @@ SetDisplacement(	60	rust/src/driveline/track/test_rig.rs TestRigInteractiveDrive
 SetThrottle(	63	rust/src/driveline/track/test_rig.rs TestRigInteractiveDriver::increase_throttle and decrease_throttle	trackRigInteractive()	rust/tests/track_rig_interactive.rs + rust/tests/track_rig_interactive.mjs — Clamp to [-1, 1], through both limits.
 Initialize(	66	rust/src/driveline/track/test_rig.rs TestRigDataDriver::from_text	trackRigData()	rust/tests/track_rig.rs + rust/tests/track_rig.mjs — The posts and their locations are arguments of the Rust constructors.
 Synchronize(	69	rust/src/driveline/track/test_rig.rs TestRigDataDriver::synchronize	trackRigData()	rust/tests/track_rig.rs + rust/tests/track_rig.mjs — Called once for each row of the fixture.
-LogInit(	72	missing	missing	missing — The driver log file is not ported: file output is the caller's job.
-Log(	75	missing	missing	missing — The driver log file is not ported: file output is the caller's job.
+LogInit(	72	rust/src/driveline/track/test_rig.rs RigInputs::log_header	trackRigLog().header	rust/tests/track_rig_log.rs + rust/tests/track_rig_log.mjs — The header of the compiled LogInit, byte for byte; the caller writes the file.
+Log(	75	rust/src/driveline/track/test_rig.rs RigInputs::log_line	trackRigLog().lines	rust/tests/track_rig_log.rs + rust/tests/track_rig_log.mjs — The lines of the compiled Log at times before the delay, on the table and after its end, byte for byte.
 SetTimeDelay(	79	rust/src/driveline/track/test_rig.rs TestRigDataDriver::delay	trackRigData()	rust/tests/track_rig.rs + rust/tests/track_rig.mjs — The delay is an argument of the Rust constructors.
 GetInfoMessage()	82	rust/src/driveline/track/test_rig.rs TestRigInteractiveDriver::info_message	trackRigInteractive().messagePost	rust/tests/track_rig_interactive.rs + rust/tests/track_rig_interactive.mjs — Empty in the base class; the interactive driver override is compared in every row.

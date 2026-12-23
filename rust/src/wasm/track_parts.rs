@@ -401,8 +401,9 @@ fn rig_step_input<'a>(
 /// the witness points on A and B, the unit normal from A to B, the signed distance and the
 /// effective radius (13 numbers). One call takes at most 4,096 contacts in all. Return per
 /// step, per body its position, rotation (w, x, y, z), velocity and angular velocity in
-/// world axes (13 numbers), then the tensioner length, rate and force and the axle speed.
-/// Returns 0 for invalid input or a failed step.
+/// world axes (13 numbers), then the tensioner length, rate and force, the axle speed, the
+/// rig mass ([track::RigDynamics::mass], 0 as compiled), and per post the marker distance
+/// and the actuator force. Returns 0 for invalid input or a failed step.
 #[no_mangle]
 pub extern "C" fn track_rig_step() -> usize {
     let input = Input::take();
@@ -451,10 +452,47 @@ pub extern "C" fn track_rig_step() -> usize {
             }
             let t = rig.world.spring_state(rig.assembly.tensioner)?;
             out.extend([t.length, t.velocity, t.force, rig.train.shafts[0].speed]);
+            out.push(rig.mass());
+            for i in 0..n {
+                out.extend([rig.actuator_marker_dist(i)?, rig.actuator_force(i)?]);
+            }
         }
         Some(out)
     });
     out.map_or(0, |out| input.publish_within(out, MAX_OUTPUT))
+}
+
+/// `ChTrackTestRigDriver::LogInit` and `Log` of the data driver of the text input (a table
+/// as for [track::TestRigDataDriver::from_text]): the numbers are the post count n (1 to
+/// 4,096), the delay in s, the time count k (1 to 4,096; (n + 2) k at most 262,144) and k
+/// times. The text input receives the header and the line that `Log` appends after
+/// `Synchronize` at each time.
+/// Returns its length in bytes, or 0 for rejected input.
+#[no_mangle]
+pub extern "C" fn track_rig_log() -> usize {
+    let input = Input::take();
+    let [n, delay, k, times @ ..] = &input[..] else {
+        return 0;
+    };
+    let valid = |v: f64| v.fract() == 0. && (1. ..=4096.).contains(&v);
+    // At most 262,144 numbers in the log (about 3.7 MB of text).
+    if !valid(*n) || !valid(*k) || times.len() != *k as usize || (*n + 2.) * *k > 262_144. {
+        return 0;
+    }
+    let text = parse(|text| {
+        let mut driver = track::TestRigDataDriver::from_text(text, *n as usize, *delay)?;
+        let mut log = driver.inputs().log_header();
+        for &t in times {
+            driver.synchronize(t)?;
+            log.push_str(&driver.inputs().log_line(t));
+        }
+        Some(log)
+    });
+    text.map_or(0, |text| {
+        let size = text.len();
+        INPUT.with_borrow_mut(|bytes| *bytes = text.into_bytes());
+        size
+    })
 }
 
 /// Read a Chrono TrackBrakeSimple or TrackBrakeShafts file. Return the numbers of

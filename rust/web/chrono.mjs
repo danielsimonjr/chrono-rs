@@ -2136,7 +2136,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // normal from A to B and the signed distance (at most 4,096 contacts in all). Without steps, the fields
         // of one step are read from options. Returns per step { bodies, tensioner, axleSpeed }: per body
         // { position, rotation (w, x, y, z), velocity, angularVelocity } in world axes, the tensioner
-        // { length, rate, force } and the axle speed; the fields of the last step are also at the top level.
+        // { length, rate, force }, the axle speed, the rig mass (ChTrackTestRig::GetMass, 0 as compiled) and per
+        // post actuatorMarkerDist in m and actuatorForce in N; the fields of the last step are also at the top level.
         trackRigStep(json, parts, { rideHeight = -1, limit = 0, delay = 0, maxTorque = 0, dt, axleSpeed = 0,
             minBounceSpeed = 0.15, setpoint, setpointSpeed, axleLoad = 0, contacts = [], steps } = {}) {
             steps ??= [{ setpoint, setpointSpeed, axleLoad, contacts }];
@@ -2156,18 +2157,35 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 c.flatMap(x => [x.a, x.b, ...x.pointA, ...x.pointB, ...x.normal, x.distance, x.radius])]));
             const d = Array.from(geometryResult(wasm, wasm.track_rig_step()));
             const size = d.length / steps.length;
-            check(Number.isInteger(size) && (size - 4) % 13 === 0);
+            check(Number.isInteger(size) && (size - 5 - 2 * n) % 13 === 0);
+            const count = (size - 5 - 2 * n) / 13;
             const results = steps.map((_, k) => {
                 const s = d.slice(k * size, (k + 1) * size);
-                const bodies = Array.from({ length: (size - 4) / 13 }, (_, i) => {
+                const bodies = Array.from({ length: count }, (_, i) => {
                     const r = s.slice(13 * i, 13 * i + 13);
                     return { position: r.slice(0, 3), rotation: r.slice(3, 7), velocity: r.slice(7, 10),
                         angularVelocity: r.slice(10, 13) };
                 });
-                const [length, rate, force, axle] = s.slice(-4);
-                return { bodies, tensioner: { length, rate, force }, axleSpeed: axle };
+                const [length, rate, force, axle, mass] = s.slice(13 * count, 13 * count + 5);
+                const posts = s.slice(13 * count + 5);
+                return { bodies, tensioner: { length, rate, force }, axleSpeed: axle, mass,
+                    actuatorMarkerDist: posts.filter((_, i) => i % 2 === 0),
+                    actuatorForce: posts.filter((_, i) => i % 2 === 1) };
             });
             return { ...results.at(-1), steps: results };
+        },
+        // The log of a ChTrackTestRigDataDriver (table text as for trackRigData) for posts posts with delay s:
+        // the header of LogInit, then the line that Log appends after Synchronize at each of times, in the
+        // default C++ stream format. (posts + 2) times.length is at most 262,144.
+        trackRigLog(text, posts, delay, times) {
+            check(typeof text === "string" && Array.isArray(times));
+            writeText(wasm, text);
+            writeVectors(wasm, wasm.mesh_values, [posts, delay, times.length], times);
+            const size = wasm.track_rig_log();
+            check(size > 0);
+            const log = new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.surface_bytes() >>> 0, size));
+            const [header, ...lines] = log.split(/(?<=\n)/);
+            return { header, lines };
         },
         // Run a ChTrackTestRigInteractiveDriver through a script of runs { action, count, arg }:
         // action 0 next post, 1 previous post, 2 increase post, 3 decrease post, 4 increase

@@ -222,6 +222,60 @@ impl RigDynamics {
         self.world.nsc().map_or(0., |n| n.bounce_threshold)
     }
 
+    /// `ChTrackTestRig::GetActuatorForce`: the force of the position motor of post
+    /// `index` at the last step in N (`ChLinkMotorLinearPosition::GetMotorForce`).
+    /// `None` for an unknown post.
+    pub fn actuator_force(&self, index: usize) -> Option<f64> {
+        self.world.drive_reaction(*self.motors.get(index)?)
+    }
+
+    /// `ChTrackTestRig::GetActuatorMarkerDist`: `ChLinkMotorLinear::GetMotorPos` of the
+    /// motor of post `index`, the position of its chassis marker along the Z axis of its
+    /// post marker in m. Both markers start at the post with the Z axis down, so this is
+    /// the rise of the post above its start. `None` for an unknown post.
+    pub fn actuator_marker_dist(&self, index: usize) -> Option<f64> {
+        let post = *self.posts.get(index)?;
+        let at = *self.rig.posts().get(index)?;
+        let down = Quat::from_axis_angle(Vec3::X, PI);
+        let marker = |reference: &Body, now: &Body| {
+            let built = Frame::new(reference.position, reference.orientation);
+            let local = Frame::new(
+                built.inverse_transform_point(at),
+                reference.orientation.conjugate() * down,
+            );
+            Frame::new(
+                Frame::new(now.position, now.orientation).transform_point(local.position),
+                now.orientation * local.rotation,
+            )
+        };
+        let chassis = marker(self.reference.first()?, self.world.body(0)?);
+        let carrier = marker(self.reference.get(post)?, self.world.body(post)?);
+        Some(carrier.inverse_transform_point(chassis.position).z)
+    }
+
+    /// `ChTrackTestRig::GetMass`: the mass of the track assembly in kg, summed in the
+    /// order of `ChTrackAssembly::InitializeInertiaProperties`: the gear, the idler
+    /// (carrier plus wheel), each suspension (arm plus road wheel), the rollers and the
+    /// shoes. With [TrackTestRig::compiled_quirks] it is 0 as compiled: the rig never
+    /// calls `InitializeInertiaProperties`, so `ChTrackAssembly::GetMass` keeps the zero of
+    /// the `ChPart` constructor (ChTrackTestRig.cpp:342), against its documentation.
+    pub fn mass(&self) -> f64 {
+        if self.rig.compiled_quirks {
+            return 0.;
+        }
+        let a = &self.assembly;
+        let m = |b: usize| self.world.body(b).map_or(0., Body::mass);
+        let mut total = m(a.sprocket);
+        total += m(a.carrier) + m(a.idler_wheel);
+        for (&arm, &wheel) in a.arms.iter().zip(&a.road_wheels) {
+            total += m(arm) + m(wheel);
+        }
+        for &b in a.rollers.iter().chain(&a.shoes) {
+            total += m(b);
+        }
+        total
+    }
+
     /// The shoe bodies with their pose: position and rotation, in assembly order.
     pub fn shoe_frames(&self) -> Vec<Frame> {
         self.assembly

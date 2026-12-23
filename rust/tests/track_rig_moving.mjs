@@ -71,6 +71,17 @@ for (const s of steps.keys()) {
     console.log(`step ${s}: dp ${dp} dv ${dv} dw ${dw}`);
 }
 assert.deepEqual(result.bodies, result.steps[3].bodies);
+// GetMass (0 as compiled), GetActuatorMarkerDist and GetActuatorForce after each step (record 4), with the
+// tolerances of the native test: 1e-12 m and 1e-9 relative to the force.
+for (const s of steps.keys()) {
+    const r = rows.find(x => x[0] === 4 && x[1] === s);
+    const got = result.steps[s];
+    assert.equal(got.mass, r[2]);
+    assert.equal(got.actuatorForce.length, got.actuatorMarkerDist.length);
+    got.actuatorMarkerDist.forEach((d, i) => assert.ok(Math.abs(d - r[3 + 2 * i]) <= 1e-12, `${s} ${i} ${d}`));
+    got.actuatorForce.forEach((f, i) => assert.ok(Math.abs(f - r[4 + 2 * i]) <= 1e-9 * Math.max(1, Math.abs(r[4 + 2 * i])),
+        `${s} ${i} ${f}`));
+}
 // With the bounce speed of 0 the first three steps stay and step 3 moves by 0.12 m/s.
 const zero = world.trackRigStep(json, parts, { ...options, minBounceSpeed: 0 });
 assert.ok(errors(zero.steps[2], 2)[1] <= TOLERANCE[2][1]);

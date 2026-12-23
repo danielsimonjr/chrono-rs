@@ -23,6 +23,7 @@
 
 use super::TrackAssemblyParts;
 use crate::cubic_spline::CubicSpline;
+use crate::cxx_text::stream;
 use crate::math::{Frame, Vec3};
 
 /// The most numbers of the table of a data or road driver: 2^18 (2 MiB), with the splines that interpolate them.
@@ -58,6 +59,29 @@ impl RigInputs {
             time: 0.,
             ended: false,
         }
+    }
+
+    /// The header that `ChTrackTestRigDriver::LogInit` writes: `Time`, `Displ0` to
+    /// `Displ{n-1}` and `Throttle`, separated by tabs.
+    pub fn log_header(&self) -> String {
+        let mut line = String::from("Time\t");
+        for i in 0..self.displacement.len() {
+            line.push_str(&format!("Displ{i}\t"));
+        }
+        line.push_str("Throttle\n");
+        line
+    }
+
+    /// The line that `ChTrackTestRigDriver::Log(time)` appends: the time, the
+    /// displacement of each post and the throttle, separated by tabs, in the default
+    /// stream format of C++ (6 significant digits).
+    pub fn log_line(&self, time: f64) -> String {
+        let mut line = format!("{}\t", stream(time));
+        for d in &self.displacement {
+            line.push_str(&format!("{}\t", stream(*d)));
+        }
+        line.push_str(&format!("{}\n", stream(self.throttle)));
+        line
     }
 
     /// Whether the time of the last call is past `delay`, as `Started` of Chrono.
@@ -438,7 +462,8 @@ pub struct RigCommand {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TrackTestRig {
     /// Report the throttle and displacement inputs of the driver during the delay,
-    /// as the C++ code does. False by default.
+    /// as the C++ code does, and the mass of 0 that the compiled rig reports
+    /// ([super::RigDynamics::mass]). False by default.
     pub compiled_quirks: bool,
     posts: Vec<Vec3>,
     post_radius: f64,

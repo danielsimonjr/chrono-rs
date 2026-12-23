@@ -12,6 +12,8 @@
 #      wx, wy, wz (world angular velocity); step -1 is the state after Initialize, step s the state after step s.
 #   2, step, time before the step, throttle, axle load, axle speed, tensioner length, tensioner rate, tensioner force,
 #      solver iterations, solver error, contact count, then per post the setpoint, its rate and the motor force.
+#   4, step, GetMass, then per post GetActuatorMarkerDist and GetActuatorForce (after Initialize and after
+#      each recorded step).
 #   3, step, body A, body B, pA xyz, pB xyz, normal xyz (first column of the contact plane), second and third columns,
 #      distance, effective radius, force in the contact plane xyz, torque in the contact plane xyz.
 # BOUNCE (default 0.15, the value that ChSystemNSC::SetMinBounceSpeed documents) is passed to
@@ -179,8 +181,16 @@ int main(int argc, char** argv) {
         p.x() = std::nextafter(p.x(), 1e300);
         bodies[perturb]->SetPos(p);
     }
-    if (record_from < 0)
+    auto actuators = [&](int step) {
+        csv << 4 << ',' << step << ',' << rig.GetMass();
+        for (int i = 0; i < int(n); i++)
+            csv << ',' << rig.GetActuatorMarkerDist(i) << ',' << rig.GetActuatorForce(i);
+        csv << '\n';
+    };
+    if (record_from < 0) {
         bodies_out(csv, bodies, -1);
+        actuators(-1);
+    }
     auto axle = rig.GetTrackAssembly()->GetSprocket()->GetAxle();
     for (int s = 0; s < steps; s++) {
         const double time = rig.GetChTime();
@@ -200,6 +210,7 @@ int main(int argc, char** argv) {
                 << rig.m_post_linact[i]->GetMotorForce();
         }
         csv << '\n';
+        actuators(s);
     }
 }
 CPP

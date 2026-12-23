@@ -4998,8 +4998,16 @@ assembly (`rust/tests/track-rig-rollers.json`); with 3 to 4 kN on the rollers th
 three steps in a row (1.4e-11 m/s after step 0, the rollers to 6e-14 m/s, 2.4e-6 m/s after
 step 2). The Marder assemblies, whose chain starts with the last road wheel 7.8 cm inside a
 shoe, are not a reference: the compiled rig diverges within 30 steps.
+`RigDynamics::actuator_force` and `actuator_marker_dist` give `GetActuatorForce` and
+`GetActuatorMarkerDist` of each post (the motor force and the rise of the post), matched after
+each step of `track-rig-moving.sh`. `RigDynamics::mass` is the sum of the assembly masses;
+the compiled `GetMass` returns 0 because the rig never initializes the inertia properties,
+which `compiled_quirks` keeps. `RigInputs::log_header` and `log_line` write the log of
+`ChTrackTestRigDriver::LogInit` and `Log`, byte for byte with `track-rig-log.sh`.
 In JavaScript call `world.trackRigStep(json, parts, options)`: up to 64 steps in a row with
-up to 4,096 contacts in all; `minBounceSpeed` sets the minimum bounce speed.
+up to 4,096 contacts in all; `minBounceSpeed` sets the minimum bounce speed. Each step also
+returns `mass`, `actuatorMarkerDist` and `actuatorForce`. `world.trackRigLog(text, posts, delay,
+times)` returns the driver log.
 
 `TestRigInteractiveDriver` is `ChTrackTestRigInteractiveDriver`, the keyboard
 driver of the rig. `next_post` and `previous_post` cycle the active post;

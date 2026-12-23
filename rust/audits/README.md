@@ -1286,9 +1286,9 @@ item or a test that never names the item.
 | [ChTranslationalDamperSuspension.h](ChTranslationalDamperSuspension.h.tsv) | 20 | 8 | 8 | 8 | 1 |
 | [RotationalDamperSuspension.h](RotationalDamperSuspension.h.tsv) | 10 | 1 | 1 | 1 | 1 |
 | [TranslationalDamperSuspension.h](TranslationalDamperSuspension.h.tsv) | 11 | 1 | 1 | 1 | 1 |
-| [ChTrackTestRig.h](ChTrackTestRig.h.tsv) | 20 | 6 | 6 | 6 | 0 |
+| [ChTrackTestRig.h](ChTrackTestRig.h.tsv) | 20 | 2 | 2 | 2 | 0 |
 | [ChTrackTestRigDataDriver.h](ChTrackTestRigDataDriver.h.tsv) | 5 | 1 | 1 | 1 | 0 |
-| [ChTrackTestRigDriver.h](ChTrackTestRigDriver.h.tsv) | 15 | 4 | 4 | 4 | 0 |
+| [ChTrackTestRigDriver.h](ChTrackTestRigDriver.h.tsv) | 15 | 2 | 2 | 2 | 0 |
 | [ChTrackTestRigInteractiveDriver.h](ChTrackTestRigInteractiveDriver.h.tsv) | 12 | 1 | 1 | 1 | 0 |
 | [ChTrackTestRigRoadDriver.h](ChTrackTestRigRoadDriver.h.tsv) | 6 | 2 | 2 | 2 | 0 |
 | [ChTrackTestRigVisualSystemIRR.h](ChTrackTestRigVisualSystemIRR.h.tsv) | 12 | 12 | 12 | 12 | 0 |
@@ -1441,7 +1441,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27699 | 10594 | 12345 | 11847 | 2378 |
+| **All reviewed declarations** | 27699 | 10588 | 12339 | 11841 | 2378 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
