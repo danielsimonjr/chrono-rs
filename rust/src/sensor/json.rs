@@ -213,9 +213,14 @@ pub enum OpticalKind {
 pub struct OpticalSensor {
     /// Hz.
     pub update_rate: f32,
-    /// `SetLag` in seconds, or `None` for the default of the constructor.
+    /// The argument of `SetLag` in seconds, or `None` for the default of the
+    /// constructor. The sensor of Chrono holds `max(0, lag)`
+    /// (ChSensor.cpp:44-46), and `1 / update rate` without one
+    /// (ChCameraSensor.cpp:68, ChLidarSensor.cpp:87, ChRadarSensor.cpp:51).
     pub lag: Option<f32>,
-    /// `SetCollectionWindow` in seconds, or `None` for the default.
+    /// The argument of `SetCollectionWindow` in seconds, or `None` for the
+    /// default of the constructor. The sensor of Chrono holds it clamped to
+    /// `[0, 1 / update rate]` (ChSensor.cpp:48-50), and 0 without one.
     pub collection_window: Option<f32>,
     pub kind: OpticalKind,
 }
@@ -290,6 +295,11 @@ fn return_mode(name: &str, fallback: ReturnMode, compiled: bool) -> ReturnMode {
 /// the files in `data/sensor/json`, is one turn. Like Chrono, the lidar
 /// reader does not read `Collection Time`, `Divergence Angle` or a beam
 /// shape, and the radar reader does not read `Lag`, whatever its type.
+///
+/// A lidar with a sample radius above 1 gets a ChFilterLidarReduce of its
+/// return mode and radius from its constructor (ChLidarSensor.cpp:73-78),
+/// ahead of the filters of the file; [read_filter_list_json] returns only
+/// the filters of the file.
 ///
 /// Two branches of the C++ contradict its documented keys and are kept
 /// only with `compiled_quirks`: the camera reader tests `Lens Type` but
