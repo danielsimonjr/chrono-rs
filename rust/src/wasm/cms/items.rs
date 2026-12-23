@@ -11,7 +11,8 @@ use super::super::{geometry::DATA, mesh_io::text};
 use crate::{
     cms::{
         CmsAssembly, CmsBlock, CmsDamping, CmsItem, CmsItems, CmsNode, CmsRow, CmsSettings,
-        CmsSystem, ItemCounts, ItemKind, Mat, Modes, NodeRef, MAX_BLOCKS, MAX_NODES, MAX_ROWS,
+        CmsSystem, ItemCounts, ItemKind, Mat, ModalSolver, Modes, NodeRef, MAX_BLOCKS, MAX_NODES,
+        MAX_ROWS,
     },
     math::{Quat, Vec3},
 };
@@ -366,7 +367,8 @@ fn state_output(system: &CmsSystem) -> Vec<f64> {
 /// the shapes on the internal coordinates one after the other), the floating frame F0, Rayleigh
 /// damping and the internal node update, and start the system with the gravity. DATA receives the
 /// frequencies, Psi, M_red, K_red and R_red (each matrix as rows, columns and entries), then the
-/// state. Returns the length, or 0 with the previous system kept.
+/// state. `sparse_lu` chooses the sparse LU solver of `K_IIc` (`SetModalSolver`) in place of the
+/// default sparse QR. Returns the length, or 0 with the previous system kept.
 #[no_mangle]
 pub extern "C" fn cms_system_start(
     frame: u32,
@@ -374,6 +376,7 @@ pub extern "C" fn cms_system_start(
     alpha: f64,
     beta: f64,
     internal_nodes_update: bool,
+    sparse_lu: bool,
 ) -> usize {
     // The frame (7 values) and the gravity (3) follow the modes on DATA at the given offsets.
     let result = ITEMS.with_borrow(|items| {
@@ -404,6 +407,11 @@ pub extern "C" fn cms_system_start(
             };
             let settings = CmsSettings {
                 internal_nodes_update,
+                modal_solver: if sparse_lu {
+                    ModalSolver::SparseLu
+                } else {
+                    ModalSolver::SparseQr
+                },
                 ..CmsSettings::default()
             };
             let assembly = CmsAssembly::reduce_with_modes(
@@ -511,6 +519,71 @@ pub extern "C" fn cms_system_lumped_mass(
         md.push(err);
         output(md)
     })
+}
+
+/// Multipliers of the internal constraints recovered from the reduced state
+/// (`IntStateScatterReactions`): DATA receives 1 and the multipliers, or 0 alone without internal
+/// update or internal constraints. Returns the length, or 0 without a system.
+#[no_mangle]
+pub extern "C" fn cms_system_reactions() -> usize {
+    SYSTEM.with_borrow(|s| {
+        let Some(system) = s else {
+            return 0;
+        };
+        let out = match system.assembly().internal_reactions() {
+            Some(l) => std::iter::once(1.).chain(l).collect(),
+            None => vec![0.],
+        };
+        output(out)
+    })
+}
+
+/// Increment from a reduced state to another (`IntStateGetIncrement`): DATA holds `x_new` then
+/// `x` (each of the length of the reduced positions) and receives `Dv`. Returns the length, or 0
+/// without a system or for wrong lengths and non-finite values.
+#[no_mangle]
+pub extern "C" fn cms_system_increment() -> usize {
+    SYSTEM.with_borrow(|s| {
+        let Some(system) = s else {
+            return 0;
+        };
+        let a = system.assembly();
+        let (nb, _, nm) = a.sizes();
+        let n = 7 * nb + nm;
+        let dv = DATA.with_borrow(|d| {
+            if d.len() != 2 * n {
+                return None;
+            }
+            a.state_increment(&d[..n], &d[n..]).ok()
+        });
+        dv.map_or(0, output)
+    })
+}
+
+/// Jacobian of the quadratic velocity terms (`ComputeQuadraticVelocityJacobian`) at the corotated
+/// velocities on DATA: rows, columns and entries by rows. Returns the length, or 0 without a
+/// system or for a wrong length or non-finite values.
+#[no_mangle]
+pub extern "C" fn cms_system_jacobian() -> usize {
+    SYSTEM.with_borrow(|s| {
+        let Some(system) = s else {
+            return 0;
+        };
+        let j = DATA.with_borrow(|d| system.assembly().quadratic_velocity_jacobian(d).ok());
+        j.map_or(0, |j| {
+            let mut out = Vec::new();
+            push(&mut out, &j);
+            output(out)
+        })
+    })
+}
+
+/// `SupportsCheckpoint`: 1 or 0 for the reduced assembly of the system, else for the items before
+/// the reduction.
+#[no_mangle]
+pub extern "C" fn cms_supports_checkpoint() -> u32 {
+    let reduced = SYSTEM.with_borrow(|s| s.as_ref().map(|s| s.assembly().supports_checkpoint()));
+    u32::from(reduced.unwrap_or_else(|| ITEMS.with_borrow(|i| i.supports_checkpoint())))
 }
 
 /// Save the reduced assembly of the system (`SaveReducedModel`) to the byte buffer read by

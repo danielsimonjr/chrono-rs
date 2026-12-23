@@ -98,6 +98,7 @@ fn reduce_and_replay(input: &[f64], sizes: [usize; 6], flags: u32) -> Option<Vec
         static_correction: flags & 2 != 0,
         internal_nodes_update: flags & 4 != 0,
         automatic_gravity: flags & 8 != 0,
+        modal_solver: Default::default(),
         quirks: CmsQuirks {
             compiled_quirks: flags & 16 != 0,
         },

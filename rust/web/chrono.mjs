@@ -23150,8 +23150,11 @@ export async function createCmsItems(source) {
             }));
         },
         // Reduce with the Craig-Bampton modes { eigenvalues, vectors } of the internal coordinates and start the
-        // system: returns the frequencies, Psi, M_red, K_red, R_red and the state.
-        reduce({ modes, framePosition, frameRotation, gravity = [0, 0, 0], alpha = 0, beta = 0, internalNodesUpdate = false }) {
+        // system: returns the frequencies, Psi, M_red, K_red, R_red and the state. modalSolver ("qr", the default
+        // of ChCmsAssembly, or "lu") is the direct solver of K_IIc (SetModalSolver).
+        reduce({ modes, framePosition, frameRotation, gravity = [0, 0, 0], alpha = 0, beta = 0, internalNodesUpdate = false,
+            modalSolver = "qr" }) {
+            check(modalSolver === "qr" || modalSolver === "lu");
             const count = modes?.eigenvalues?.length;
             check(Number.isInteger(count) && count >= 1 && count <= 100 && modes.vectors?.length === count);
             const values = [count, ...modes.eigenvalues];
@@ -23161,13 +23164,42 @@ export async function createCmsItems(source) {
             values.push(...framePosition, ...frameRotation, ...gravity);
             check([alpha, beta].every(Number.isFinite));
             writeVectors(wasm, wasm.mesh_values, values);
-            const size = wasm.cms_system_start(frame, frame + 7, alpha, beta, internalNodesUpdate);
+            const size = wasm.cms_system_start(frame, frame + 7, alpha, beta, internalNodesUpdate, modalSolver === "lu");
             check(size > 0);
             const r = reader(geometryResult(wasm, size));
             const frequencies = r.vector();
             const [psi, mass, stiffness, damping] = [r.matrix(), r.matrix(), r.matrix(), r.matrix()];
-            system = { frequencies, psi, mass, stiffness, damping, state: state(r) };
+            system = { frequencies, psi, mass, stiffness, damping, modalSolver, state: state(r) };
             return system;
+        },
+        // IntStateScatterReactions in the reduced state: the multipliers of the internal constraints, or null
+        // without internal update or internal constraints.
+        internalReactions() {
+            check(system);
+            const size = wasm.cms_system_reactions();
+            check(size > 0);
+            const d = geometryResult(wasm, size);
+            return d[0] === 1 ? Array.from(d.slice(1)) : null;
+        },
+        // IntStateGetIncrement: the increment Dv from the reduced positions x to xNew.
+        stateIncrement(xNew, x) {
+            check(system && xNew?.length === x?.length && xNew.length <= 100000);
+            writeVectors(wasm, wasm.mesh_values, [...xNew, ...x]);
+            const size = wasm.cms_system_increment();
+            check(size > 0);
+            return Array.from(geometryResult(wasm, size));
+        },
+        // ComputeQuadraticVelocityJacobian at the corotated velocities vLoc.
+        quadraticVelocityJacobian(vLoc) {
+            check(system && vLoc?.length > 0 && vLoc.length <= 100000);
+            writeVectors(wasm, wasm.mesh_values, vLoc);
+            const size = wasm.cms_system_jacobian();
+            check(size > 0);
+            return reader(geometryResult(wasm, size)).matrix();
+        },
+        // SupportsCheckpoint: false once reduced.
+        supportsCheckpoint() {
+            return wasm.cms_supports_checkpoint() === 1;
         },
         setApplied(loads) {
             check(system && Array.isArray(loads) || ArrayBuffer.isView(loads));

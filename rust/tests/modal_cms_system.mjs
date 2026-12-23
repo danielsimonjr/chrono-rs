@@ -301,7 +301,11 @@ const s = await scene();
     applied.splice(0, 3, 0.8, -0.3, 0.5);
     assert.throws(() => m.items.setApplied(new Array(29).fill(0)));
     m.items.setApplied(applied);
+    assert.equal(red.modalSolver, "qr");
+    assert.equal(m.items.supportsCheckpoint(), rows("10")[0].split(",")[2] === "1");
+    const reactions = rows("8").map(l => l.split(",").slice(2).map(Number));
     let state = red.state;
+    let x39 = null;
     for (const line of rows("5")) {
         const q = reader(line);
         q.next();
@@ -318,9 +322,34 @@ const s = await scene();
         compare(`step ${step} v`, state.v, v, 1e-8);
         compare(`step ${step} frame`, [...state.framePosition, ...state.frameRotation], [...fp, ...fq], 1e-8);
         if (step > 0) compare(`step ${step} acceleration`, state.accelerations, acc, 1e-8);
+        // IntStateScatterReactions: the internal multipliers after each step (modal_cms_system.rs).
+        if (step > 0) compare(`step ${step} reactions`, m.items.internalReactions(), reactions[step - 1], 1e-8);
+        if (step === 39) x39 = Array.from(state.x);
+        if (step === 40) {
+            // IntStateGetIncrement from the table states (closed form, 1e-14), then the Jacobian of the
+            // quadratic velocity terms at the corotated velocities of the table (1e-8, the state of the steps).
+            const q9 = reader(rows("9")[0]);
+            q9.next();
+            const xn = q9.vec(), xo = q9.vec(), dv = q9.vec();
+            q9.done();
+            compare("increment", m.items.stateIncrement(xn, xo), dv, 1e-14);
+            assert.throws(() => m.items.stateIncrement(xn.slice(1), xo.slice(1)));
+            assert.throws(() => m.items.stateIncrement(xn, xo.map(() => NaN)));
+            assert.ok(m.items.stateIncrement(Array.from(state.x), x39).length === dv.length);
+            const q11 = reader(rows("11")[0]);
+            q11.next();
+            const vLoc = q11.vec(), jac = q11.mat();
+            q11.done();
+            const j = m.items.quadraticVelocityJacobian(vLoc);
+            assert.deepEqual([j.rows, j.cols], [jac.rows, jac.cols]);
+            compare("quadratic velocity Jacobian", j.data, jac.data, 1e-8);
+            assert.throws(() => m.items.quadraticVelocityJacobian(vLoc.slice(1)));
+            assert.throws(() => m.items.quadraticVelocityJacobian(vLoc.map(() => NaN)));
+        }
     }
+    assert.equal(m.items.supportsCheckpoint(), rows("10")[0].split(",")[2] === "1");
     // SaveReducedModel after the steps, IntLoadLumpedMass_Md (Chrono's error estimate with compiledQuirks, the
-    // off-diagonal sum of the modal mass otherwise), ForceToRest, then LoadReducedModel brings the state back.
+    // upper off-diagonal sum of the modal mass otherwise), ForceToRest, then LoadReducedModel brings the state back.
     const archive = m.items.saveReducedModel();
     for (const line of rows("6")) {
         const q = reader(line);
@@ -355,6 +384,21 @@ const s = await scene();
     assert.deepEqual(Array.from(m.items.step(2e-3).x), Array.from(first.x));
     const bytes = instances.at(-1).memory.buffer.byteLength;
     assert.ok(bytes < 96 * 1024 * 1024, `${bytes} bytes`);
+    // SetModalSolver(ChSolverSparseLU) with the same modes (row 12, 1e-8).
+    {
+        const q = reader(rows("12")[0]);
+        q.next();
+        assert.equal(q.next(), 1);
+        const [psiLu, mLu, kLu, rLu] = [q.mat(), q.mat(), q.mat(), q.mat()];
+        q.done();
+        const lu = (await scene(true)).items;
+        assert.throws(() => lu.reduce({ ...options, modalSolver: "cholesky" }));
+        const r = lu.reduce({ ...options, modalSolver: "lu" });
+        assert.equal(r.modalSolver, "lu");
+        for (const [name, a, b] of [["Psi LU", r.psi, psiLu], ["M_red LU", r.mass, mLu], ["K_red LU", r.stiffness, kLu],
+            ["R_red LU", r.damping, rLu]])
+            compare(name, a.data, b.data, 1e-8);
+    }
 }
 
 console.log(`modal-cms-system: worst fraction of the tolerance ${worst.toExponential(3)} (${worstName})`);
