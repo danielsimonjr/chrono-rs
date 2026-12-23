@@ -768,6 +768,12 @@ fn active_domain_rejections_leave_the_system_unchanged() {
     assert!(!sys.set_free_flow_duration(-1.));
     assert!(!sys.set_free_flow_duration(f64::INFINITY));
     assert_eq!(sys.active_domains(), before.active_domains());
+    // The box of a body in its frame: -0.1 to 0.1 m on each axis is SetActiveDomain(0.2, 0.2, 0.2).
+    let (mut own, mut default) = (before.clone(), before.clone());
+    assert!(own.set_active_domain_body(0, Vec3::splat(-0.1), Vec3::splat(0.1)));
+    assert!(default.set_active_domain(Vec3::splat(0.2)));
+    assert!(own.active_domains().is_some());
+    assert_eq!(own.active_domains(), default.active_domains());
     // A body box replaces the default one; a box 1 m away leaves the body markers outside the
     // extended box and refuses the step.
     assert!(sys.set_active_domain_body(0, Vec3::splat(1.), Vec3::splat(1.)));
