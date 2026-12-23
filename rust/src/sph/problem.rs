@@ -255,8 +255,9 @@ fn iround(x: f64) -> Option<i32> {
 
 /// `round(x / spacing)` as a cell count, [Error::TooLarge] beyond [MAX_POINTS] cells either way:
 /// no grid of the problem can hold such an axis, and the bound keeps every later `+ 1`, `- nz`
-/// and product inside `i32` and `i64`.
-fn cells(x: f64, spacing: f64) -> Result<i32, Error> {
+/// and product inside `i32` and `i64`. The moving patch of [crate::terrain::crm] sizes its slabs
+/// with it too.
+pub(crate) fn cells(x: f64, spacing: f64) -> Result<i32, Error> {
     let r = (x / spacing).round();
     if !r.is_finite() {
         return Err(Error::InvalidInput);
@@ -1393,6 +1394,25 @@ mod tests {
             q.add_cylindrical_container(0., 1., 0., Vec3::ZERO, cyl_side::SIDE_EXT),
             Ok((13 + 19) * 3)
         );
+    }
+
+    #[test]
+    fn last_height_map_column_past_the_image_is_clamped() {
+        // 0.14 m at 0.02 m over 8 columns: the last grid column reads pixel
+        // ceil(7 * 0.02 / 0.02) = ceil(7.000000000000001) = 8, one past the image.
+        let (length, s) = (0.14, 0.02);
+        let n = cells(length, s).unwrap();
+        let (step, dx) = (length / f64::from(n), length / 7.);
+        assert_eq!((f64::from(n) * step / dx).ceil(), 8.);
+        let mut p = Problem::new(Grid::Cartesian, s, 1).unwrap();
+        let mut levels = vec![0u16; 16];
+        levels[7] = 65535;
+        levels[15] = 65535;
+        p.construct_height_map(8, &levels, length, 0.02, [0., 0.1], 0., true, Vec3::ZERO, 0)
+            .unwrap();
+        // Columns 0..=7 at depth 0: the last column takes the last pixel, 0.1 m high.
+        assert_eq!(p.num_sph(), 8 * 2);
+        assert_eq!(p.sph_points().filter(|q| q[2] == 5).count(), 2);
     }
 
     #[test]

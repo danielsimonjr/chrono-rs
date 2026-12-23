@@ -22,7 +22,7 @@
 use crate::geometry::{Aabb, IntAabb};
 use crate::math::Vec3;
 use crate::sph::dynamics::Marker;
-use crate::sph::problem::{box_side, BcType, Error, Grid, Problem, ALL_SIDES};
+use crate::sph::problem::{box_side, cells, BcType, Error, Grid, Problem, ALL_SIDES};
 use crate::sph::relocator::{self, DefaultProperties, Tau};
 
 /// The moving-patch parameters of `CRMTerrain`.
@@ -88,14 +88,7 @@ impl CrmTerrain {
         }
         let mut problem =
             Problem::new(Grid::Cartesian, spacing, layers).ok_or(Error::InvalidInput)?;
-        let cells = |x: f64| -> Result<i32, Error> {
-            let r = (x / spacing).round();
-            if r.is_finite() && r.abs() < f64::from(1 << 30) {
-                Ok(r as i32)
-            } else {
-                Err(Error::InvalidInput)
-            }
-        };
+        let cells = |x: f64| cells(x, spacing);
         let (size_y, size_z) = (cells(box_size.y)?, cells(box_size.z)?);
         let shift = cells(shift_distance)?;
         let front = cells(box_size.x)?;
@@ -346,6 +339,13 @@ mod tests {
             0.3
         )
         .is_err());
+        // A shift of more cells than a problem can hold is rejected with the error of the
+        // problem's cell count, before any marker is made.
+        let shift = 1.01 * crate::sph::problem::MAX_POINTS as f64 * 0.1;
+        assert_eq!(
+            CrmTerrain::moving_patch(0.1, 1, PROPS, Vec3::new(0.3, 0.2, 0.1), 0.1, shift).err(),
+            Some(Error::TooLarge)
+        );
         let mut t =
             CrmTerrain::moving_patch(0.1, 1, PROPS, Vec3::new(0.3, 0.2, 0.1), 0.1, 0.1).unwrap();
         let before = t.clone();

@@ -7971,7 +7971,8 @@ problems of the real member functions; the C++ keeps its grid points in hash set
 `AddCylindricalContainer` gives its side-wall rings `round(2 pi ir)` points while `Grid2Point` divides the circle by
 `floor(2 pi ir)`, so for ir = 2, 3, 6, ... the last point sits on the first; the port uses `floor`, and
 `{ compiledQuirks: true }` keeps the coincident markers. The height map reads pixel `ceil(x / dx)` for its last column,
-one past the image when `x / dx` rounds up (length 0.6 m, spacing 0.05 m, 5 columns); the port clamps it. A problem
+one past the image when `x / dx` rounds up (length 0.14 m, spacing 0.02 m, 8 columns: ceil(7 · 0.02 / 0.02) =
+ceil(7.000000000000001) = 8); the port clamps it. A problem
 holds at most 2^16 grid points in Wasm.
 
 ```js
