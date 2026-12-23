@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-~ChWheeledVehicle(	53	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
+~ChWheeledVehicle(	53	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetTemplateName(	56	missing (a name)	missing	missing — Changes no number.
 GetAxles(	59	rust/src/wheeled.rs VehicleAssembly fields front and rear (two axles); rust/src/wheeled/tandem.rs MultiAxleAssembly field axles	missing	missing — not compared with the compiled class.
 GetAxle(	62	rust/src/wheeled.rs VehicleAssembly fields front and rear (two axles); rust/src/wheeled/tandem.rs MultiAxleAssembly field axles	missing	missing — not compared with the compiled class.

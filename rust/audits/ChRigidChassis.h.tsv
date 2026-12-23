@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ChRigidChassis(	41	rust/src/chassis/json.rs ChassisSpec::from_json	chassisSpec(json)	rust/tests/rigid_chassis.rs + rust/tests/rigid_chassis.mjs — The body mass, COM and inertia of every chassis file compared with the real class; the body itself is installed by rust/src/chassis.rs and checked analytically in rust/tests/chassis.rs.
-~ChRigidChassis(	45	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
+~ChRigidChassis(	45	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetTemplateName(	48	missing (a name)	missing	missing — Changes no number.
 HasCollision(	51	rust/src/chassis.rs ChassisSpec::has_contact	missing	rust/tests/chassis.rs — analytic: a chassis file with a Contact object sets the flag and then refuses install with contact unless the geometry is resolved; not compared with the compiled class.
 HasPrimitives(	54	missing — ChassisSpec::from_json_with_parts resolves one MESH shape only; primitive contact shapes are refused	missing	missing — No primitive chassis contact shapes.
@@ -12,7 +12,7 @@ EnableCollision(	78	rust/src/chassis.rs ChassisSpec::install_without_contact	mis
 AddVisualizationAssets(	81	missing (visualization is out of scope)	missing	missing — Changes no number.
 RemoveVisualizationAssets(	84	missing (visualization is out of scope)	missing	missing — Changes no number.
 ChRigidChassisRear(	96	rust/src/chassis/json.rs ChassisSpec::from_json	chassisSpec(json)	rust/tests/rigid_chassis.rs + rust/tests/rigid_chassis.mjs — The body mass, COM and inertia of every chassis file compared with the real class; the body itself is installed by rust/src/chassis.rs and checked analytically in rust/tests/chassis.rs.
-~ChRigidChassisRear(	98	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
+~ChRigidChassisRear(	98	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetTemplateName(	101	missing (a name)	missing	missing — Changes no number.
 HasCollision(	104	rust/src/chassis.rs ChassisSpec::has_contact	missing	rust/tests/chassis.rs — analytic: a chassis file with a Contact object sets the flag and then refuses install with contact unless the geometry is resolved; not compared with the compiled class.
 HasPrimitives(	107	missing — ChassisSpec::from_json_with_parts resolves one MESH shape only; primitive contact shapes are refused	missing	missing — No primitive chassis contact shapes.

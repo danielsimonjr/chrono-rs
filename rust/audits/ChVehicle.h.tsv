@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-~ChVehicle()	54	missing	missing	missing — Deletes an owned system; Rust systems are values.
+~ChVehicle()	54	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetName()	57	missing	missing	missing — Name only.
 SetName(const std::string& name)	60	missing	missing	missing — Name only.
 GetVehicleTag()	65	rust/src/vehicle_core/tag.rs generate_tag	createVehicleCore.generateTag	rust/tests/vehicle_part.rs — The tag the vehicle gives its parts; C++ counts vehicles in a static counter (SetVehicleTag), the Rust caller chooses the tag.

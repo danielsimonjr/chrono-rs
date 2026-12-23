@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-~ChEngineShafts(	41	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
+~ChEngineShafts(	41	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetTemplateName(	44	missing (a name)	missing	missing — Changes no number.
 GetMotorSpeed(	47	rust/src/shaft/engine.rs EngineState::speed (crank shaft speed); rust/src/powertrain/shafts.rs ShaftPowertrain::motor	missing	rust/tests/shaft_power.rs — The crank speed of a ChShaftsThermalEngine pair is compared with the shaft-power.sh C++ oracle; ChEngineShafts itself is not replayed.
 GetOutputMotorshaftTorque(	51	rust/src/shaft/engine.rs EngineState::torque (drive + loss)	missing	rust/tests/shaft_power.rs — The drive and loss reactions, the two GetReaction1 terms of ChEngineShafts.cpp:50, are compared with the shaft-power.sh C++ oracle of ChShaftsThermalEngine; ChEngineShafts itself is not replayed. Rust holds both maps in one Engine instead of two thermal engines.

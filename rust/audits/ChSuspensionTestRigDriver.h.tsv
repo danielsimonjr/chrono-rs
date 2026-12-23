@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-~ChSuspensionTestRigDriver()	40	missing	missing	missing — C++ object lifetime; the Rust drivers are values.
+~ChSuspensionTestRigDriver()	40	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetSteering()	43	rust/src/wheeled/test_rig.rs SuspensionRigInputs::steering	suspensionRigData()[i].steering	rust/tests/suspension_rig_drivers.rs + rust/tests/suspension_rig_drivers.mjs — Compared after every call of Synchronize and every key run.
 SetSteering(	46	rust/src/wheeled/test_rig.rs SuspensionRigInputs::set_steering	suspensionRigInteractive() action 13	rust/tests/suspension_rig_drivers.rs + rust/tests/suspension_rig_drivers.mjs — ChClamp to [-0.3, 0.8] below, inside and above the range; a NaN bound or a minimum above the maximum is rejected with the inputs unchanged.
 GetDisplacementLeft()	49	rust/src/wheeled/test_rig.rs SuspensionRigInputs::left	suspensionRigData()[i].left	rust/tests/suspension_rig_drivers.rs + rust/tests/suspension_rig_drivers.mjs — Every axle compared after every call.

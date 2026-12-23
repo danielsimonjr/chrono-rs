@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-~ChSuspensionTestRig(	46	missing	missing	missing — C++ object lifetime; the Rust rig is a value.
+~ChSuspensionTestRig(	46	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 SetDriver(	49	rust/src/wheeled/test_rig.rs SuspensionTestRig::advance (driver argument)	suspensionTestRig() steps	rust/tests/suspension_test_rig.rs + rust/tests/suspension_test_rig.mjs — The driver is passed to each step: its inputs before its synchronization, as Advance reads them.
 GetDriver(	52	rust/src/wheeled/test_rig.rs SuspensionRigDataDriver, SuspensionRigInteractiveDriver	suspensionRigData(), suspensionRigInteractive()	rust/tests/suspension_rig_drivers.rs + rust/tests/suspension_rig_drivers.mjs — The drivers exist as standalone objects.
 SetInitialRideHeight(	56	rust/src/wheeled/test_rig.rs SuspensionTestRig::new ride_height	suspensionTestRig() rideHeight	rust/tests/suspension_test_rig.rs + rust/tests/suspension_test_rig.mjs — Heights 0.5, 0.55 and -1 (none, zero delay) from the rig files and the setter.
@@ -30,13 +30,13 @@ SetPlotOutput(	159	missing (plot output)	missing	missing — Changes no number o
 PlotOutput(	165	missing (plot output)	missing	missing — Changes no number of the rig.
 ChSuspensionTestRigPlatform(	245	rust/src/wheeled/test_rig.rs SuspensionTestRig::new with SuspensionRigKind::Platform	suspensionTestRig("platform")	rust/tests/suspension_test_rig.rs + rust/tests/suspension_test_rig.mjs — The vehicle constructor; the axles at the design configuration stand in for the vehicle.
 ChSuspensionTestRigPlatform(	253	rust/src/wheeled/test_rig.rs SuspensionRigSpec::from_json	missing	rust/tests/suspension_test_rig.rs + rust/tests/suspension_test_rig.mjs — The rig files of HMMWV, MTV, generic and UAZ, including the double slash of a vehicle path; the vehicle itself is not built from the file.
-~ChSuspensionTestRigPlatform()	255	missing	missing	missing — C++ object lifetime.
+~ChSuspensionTestRigPlatform()	255	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetActuatorDisp(	258	rust/src/wheeled/test_rig.rs SuspensionRigStep::setpoint	suspensionTestRig().steps[i].axles[j].setpoint	rust/tests/suspension_test_rig.rs + rust/tests/suspension_test_rig.mjs — Platform cases 0, 2 and 4.
 GetActuatorForce(	261	missing	missing	missing — the platform rig is not built; only the input stage is ported.
 GetRideHeight(	266	rust/src/wheeled/test_rig.rs SuspensionTestRig::ride_height	suspensionTestRig().steps[i].axles[j].rideHeight	rust/tests/suspension_test_rig.rs + rust/tests/suspension_test_rig.mjs — Minus the mean post height.
 ChSuspensionTestRigPushrod(	294	rust/src/wheeled/test_rig.rs SuspensionTestRig::new with SuspensionRigKind::Pushrod	suspensionTestRig("pushrod")	rust/tests/suspension_test_rig.rs + rust/tests/suspension_test_rig.mjs — The vehicle constructor; the axles at the design configuration stand in for the vehicle.
 ChSuspensionTestRigPushrod(	302	rust/src/wheeled/test_rig.rs SuspensionRigSpec::from_json	missing	rust/tests/suspension_test_rig.rs + rust/tests/suspension_test_rig.mjs — The HMMWV and generic rig files.
-~ChSuspensionTestRigPushrod()	304	missing	missing	missing — C++ object lifetime.
+~ChSuspensionTestRigPushrod()	304	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetActuatorDisp(	307	rust/src/wheeled/test_rig.rs SuspensionRigStep::setpoint	suspensionTestRig().steps[i].axles[j].setpoint	rust/tests/suspension_test_rig.rs + rust/tests/suspension_test_rig.mjs — Pushrod cases 1 and 3.
 GetActuatorForce(	311	missing	missing	missing — the library ports the input stage only. In the pushrod harness (rust/tests/suspension_rig_dynamics.rs) the actuator force differs from the compiled rig: Chrono gives -2e5 to -3.5e5 N, the port 1e4 to 3e4 N, and no assertion covers it. The platform rig is not built.
 GetRideHeight(	316	rust/src/wheeled/test_rig.rs SuspensionTestRig::ride_height	suspensionTestRig().steps[i].axles[j].rideHeight	rust/tests/suspension_test_rig.rs + rust/tests/suspension_test_rig.mjs — Tire radius less the mean spindle height.

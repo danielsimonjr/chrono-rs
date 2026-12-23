@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 RigidTire(const std::string& filename)	36	rust/src/wheel/rigid.rs RigidTire::from_json	addRigidWheel	rust/tests/tire_rigid_model.rs + rust/tests/tire_rigid_model.mjs — Parameter files.
 RigidTire(const rapidjson::Document& d)	37	rust/src/wheel/rigid.rs RigidTire::from_json	addRigidWheel	rust/tests/tire_rigid_model.rs + rust/tests/tire_rigid_model.mjs — Parameter files.
-~RigidTire()	38	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
+~RigidTire()	38	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 Create(const rapidjson::Document& d)	46	rust/src/wheel/rigid.rs RigidTire::from_json	addRigidWheel	rust/tests/tire_rigid_model.rs + rust/tests/tire_rigid_model.mjs — Parameter files.
 CreateContactMaterial(ChContactMethod contact_method)	47	rust/src/wheel/rigid.rs RigidTire::from_json	addRigidWheel	rust/tests/tire_rigid_model.rs + rust/tests/tire_rigid_model.mjs — Material of the cylinder and of the mesh.
 AddVisualizationAssets(VisualizationType vis)	48	missing — render assets only	missing	missing — Visualization only; the Rust port has no render assets.

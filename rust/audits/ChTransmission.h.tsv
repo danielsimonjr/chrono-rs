@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 ChTransmission	38	rust/src/vehicle_core/transmission.rs GearBox	createGearBox	rust/tests/vehicle_transmission.rs + rust/tests/vehicle_transmission.mjs — The gear state machine of the base class; torques and speeds belong to the derived transmissions in rust/src/powertrain.
 Type	41	rust/src/vehicle_core/transmission.rs TransmissionKind	createGearBox with manual	rust/tests/vehicle_transmission.rs + rust/tests/vehicle_transmission.mjs — Automatic or manual.
-~ChTransmission()	46	missing	missing	missing — No separate destruction API.
+~ChTransmission()	46	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetType()	49	rust/src/vehicle_core/transmission.rs GearBox::kind	createGearBox with manual	rust/tests/vehicle_transmission.rs + rust/tests/vehicle_transmission.mjs — Fixed at construction.
 IsAutomatic()	52	rust/src/vehicle_core/transmission.rs GearBox::kind	createGearBox	rust/tests/vehicle_transmission.rs + rust/tests/vehicle_transmission.mjs — kind() == TransmissionKind::Automatic.
 IsManual()	55	rust/src/vehicle_core/transmission.rs GearBox::kind	createGearBox	rust/tests/vehicle_transmission.rs + rust/tests/vehicle_transmission.mjs — kind() == TransmissionKind::Manual.

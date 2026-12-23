@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-~ChDrivelineWV(	35	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
+~ChDrivelineWV(	35	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetNumDrivenAxles(	38	rust/src/driveline.rs ShaftDriveline::branches	missing	missing — one input shaft per driven axle, so the count is branches.len(); no method returns it and no test compares it with the compiled class.
 Initialize(	42	rust/src/driveline.rs ShaftDriveline + ShaftDriveline::compiled_quirks	addDriveline, addDrivelineJSON compiledQuirks	rust/tests/driveline_initial.rs + rust/tests/driveline_initial.mjs — the 2WD, 4WD, 6WD and 8WD initial shaft speeds on spinning axles and their first step.
 LockAxleDifferential(	49	rust/src/wheeled/sync.rs WheeledVehicle::lock_axle_differential over rust/src/driveline.rs ShaftDriveline::locks	addSyncedWheeledVehicle lockAxleDifferential	rust/tests/wheeled_difflock.rs + rust/tests/wheeled_difflock.mjs — Compared with the compiled HMMWV (wheeled-difflock.csv); None (-1) addresses every driven axle.

@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-~ChAutomaticTransmissionSimpleMap()	41	missing — not needed; Rust values are dropped automatically	missing — not needed	missing — destructor; nothing to compare.
+~ChAutomaticTransmissionSimpleMap()	41	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetTemplateName()	44	missing — no template-name accessor; rust/src/powertrain/configured.rs TransmissionModel::from_json only matches the Template key "AutomaticTransmissionSimpleMap"	missing — no template-name accessor	missing — no accessor to test.
 HasTorqueConverter()	48	missing — no accessor; the map transmission of rust/src/powertrain/configured.rs has no converter, as in C++ (constant false)	missing — no accessor	missing — no accessor to test.
 GetTorqueConverterSlippage()	52	missing — no accessor; C++ returns the constant 0 for this class	missing — no accessor	missing — no accessor to test.

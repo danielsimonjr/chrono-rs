@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ChAxle(	42	rust/src/wheeled.rs AxleSpec	missing	missing — not compared with the compiled class; rust/tests/citybus.rs assembles axles.
-~ChAxle(	44	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
+~ChAxle(	44	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 SetOutput(	47	missing (output database)	missing	missing — Changes no number.
 Initialize(	57	rust/src/wheeled.rs AxleSpec::install_suspension and AxleSpec::install_wheels	missing	missing — not compared with the compiled class; rust/tests/citybus.rs assembles axles.
 Synchronize(	68	missing: AxleSpec holds data; no per-axle synchronize call	missing	missing — no Rust counterpart.

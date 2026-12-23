@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ChRigidTire(const std::string& name)	43	rust/src/wheel/rigid.rs RigidTire::from_json	addRigidWheel	rust/tests/tire_rigid_model.rs + rust/tests/tire_rigid_model.mjs — Parameter files.
-~ChRigidTire()	46	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
+~ChRigidTire()	46	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 SetContactMesh(const std::string& mesh_file, double sweep_sphere_radius)	52	rust/src/wheel/rigid.rs RigidTire::from_json	addRigidWheel	rust/tests/tire_rigid.rs + rust/tests/tire_rigid.mjs — Mesh variants 2 and 3 of the replay.
 ReportTireForce(ChTerrain* terrain) const override	63	rust/src/physics/contact.rs System::contact_wrench — contact force and moment on the spindle body, as the rigid-terrain branch of C++ (GetContactForce, GetContactTorque); no SCM or CRM branch. System::wheel_state reports zero force for a rigid tire	missing	missing — tire_rigid_model.rs checks only that wheel_state reports zero force; no test compares the spindle contact force with C++.
 ReportTireForceLocal(ChTerrain* terrain, ChCoordsys<>& tire_frame) const override	67	missing — C++ throws not implemented; nothing to port	missing	missing — nothing to compare.

@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ChManualTransmissionShafts(	45	rust/src/powertrain/shafts/json.rs ShaftPowertrainSpec::from_json	missing	missing — not compared with the compiled class; rust/tests/shaft_powertrain.rs builds it from the data files and checks the clutch, the shifts and the engine without a C++ reference. The Rust powertrain shares one housing shaft for the engine and transmission blocks, which Chrono keeps as two shafts each tied to the chassis.
-~ChManualTransmissionShafts(	47	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
+~ChManualTransmissionShafts(	47	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetTemplateName(	50	missing (a name)	missing	missing — Changes no number.
 HasClutch(	54	rust/src/powertrain/shafts.rs ShaftPowertrain::clutch	missing	missing — not compared with the compiled class.
 GetOutputDriveshaftTorque(	59	rust/src/shaft/automatic.rs (output torque of the gearbox)	missing	missing — not compared with the compiled class.

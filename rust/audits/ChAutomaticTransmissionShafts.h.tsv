@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ChAutomaticTransmissionShafts(	44	rust/src/powertrain/shafts/json.rs ShaftPowertrainSpec::from_json — reads the engine and transmission files together; the Rust powertrain shares one housing shaft for the engine and transmission blocks, which Chrono keeps as two shafts each tied to the chassis	missing	rust/tests/models_tracked_powertrain.rs — the parameters of the M113 and Marder C++ AutomaticTransmissionShafts classes (inertias, gears, shift speeds, latency, converter maps) against models-tracked-shafts.csv, with the two housing inertias summed; read from the Debug text since the fields are private. shaft_powertrain.rs checks clutch, shifts and engine without a C++ reference.
-~ChAutomaticTransmissionShafts(	46	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
+~ChAutomaticTransmissionShafts(	46	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetTemplateName(	49	missing (a name)	missing	missing — Changes no number.
 HasTorqueConverter(	53	rust/src/powertrain/shafts.rs ShaftPowertrain::converter	missing	missing — not compared with the compiled class.
 GetTorqueConverterSlippage(	56	rust/src/shaft/converter.rs ConverterState::slippage	missing	rust/tests/shaft_power.rs — the slippage of a ChShaftsTorqueConverter element against shaft-power.csv; not compared through the transmission class.
