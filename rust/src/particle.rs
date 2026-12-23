@@ -175,6 +175,8 @@ pub struct Emitter {
     particles: Vec<Body>,
     time: f64,
     events: Stats,
+    // Envelope and suggested safe margin of each new particle, in metres.
+    particle_collision: (f64, f64),
 }
 
 impl Emitter {
@@ -228,7 +230,24 @@ impl Emitter {
             particles: Vec::new(),
             time: 0.,
             events: Stats::default(),
+            particle_collision: (Body::NSC_ENVELOPE, Body::SAFE_MARGIN),
         })
+    }
+
+    /// Collision envelope and suggested safe margin in metres of the
+    /// particles created from now on, as the defaults of ChCollisionModel
+    /// (`SetDefaultSuggestedEnvelope`, `SetDefaultSuggestedMargin`) when
+    /// ChRandomShapeCreator builds a body. They start at
+    /// [Body::NSC_ENVELOPE] and [Body::SAFE_MARGIN]; the margin follows
+    /// [Body::set_safe_margin]. Returns false, unchanged, for a negative or
+    /// non-finite value.
+    pub fn set_particle_collision(&mut self, envelope: f64, margin: f64) -> bool {
+        let valid = |x: f64| x.is_finite() && x >= 0.;
+        if !valid(envelope) || !valid(margin) {
+            return false;
+        }
+        self.particle_collision = (envelope, margin);
+        true
     }
 
     /// Configure a free rigid box before the first step. It participates in
@@ -385,9 +404,12 @@ impl Emitter {
             if family_ids.len() >= MAX_ACTIVE {
                 return None;
             }
-            let (family, body) = self
-                .config
-                .generate(&mut rng, balance.as_mut(), dt, source)?;
+            let (family, mut body) =
+                self.config
+                    .generate(&mut rng, balance.as_mut(), dt, source)?;
+            let (envelope, margin) = self.particle_collision;
+            body.collision_envelope = envelope;
+            body.set_safe_margin(margin);
             flow.record(body.mass())?;
             stats[family].emitted.record(body.mass())?;
             family_ids.push(family);

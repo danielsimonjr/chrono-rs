@@ -83,7 +83,8 @@ impl MultiLinkSpec {
         let spec = Self {
             spindle: Spindle::from_object(spindle)?,
             upright: Upright::from_object(upright)?,
-            upper: ControlArm::from_object(upper)?,
+            // Chrono reads diagonal "Inertia" here.
+            upper: ControlArm::from_object(upper).filter(|a| a.products == Vec3::ZERO)?,
             lateral: MultiLinkRod::from_object(lateral)?,
             trailing: MultiLinkRod::from_object(trailing)?,
             tierod: [

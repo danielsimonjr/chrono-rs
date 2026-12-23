@@ -8,5 +8,5 @@ ChEngine(const std::string& name = "")	49	missing	missing	missing — Name only;
 InitializeInertiaProperties()	51	rust/src/vehicle_core/part.rs PartInertia::ZERO	createVehicleCore.composeInertia	rust/tests/vehicle_part.rs — Zero mass and inertia, identity frames.
 UpdateInertiaProperties()	52	missing	missing	missing — No-op in C++.
 Initialize(std::shared_ptr<ChChassis> chassis)	55	missing	missing	missing — Only marks the part initialized; no number.
-Synchronize(double time,	61	missing	missing	missing — Pure virtual; the derived engines take the throttle and the motorshaft speed.
+Synchronize(double time,	61	rust/src/powertrain/shafts/assembly.rs ShaftPowertrainAssembly::synchronize	addSyncedWheeledVehicle synchronize	rust/tests/wheeled_sync.rs + rust/tests/wheeled_sync.mjs — ChEngineShafts in a ChPowertrainAssembly: the throttle and the transmission motorshaft speed of the last step; the engine motor speed column of wheeled-sync.csv.
 Advance(double step)	67	missing	missing	missing — Virtual no-op in the base class.

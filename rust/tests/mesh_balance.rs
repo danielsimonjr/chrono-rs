@@ -58,6 +58,8 @@ fn body(role: usize, perturb: bool) -> Body {
         5. - role as f64
     };
     let mut body = Body::from_local_inertia(mass, pose, diag, off).unwrap();
+    // mesh-balance.sh uses no envelope unless the case sets one.
+    body.collision_envelope = 0.;
     let mut faces = vec![[0, 1, 2]];
     if role == 1 {
         faces.push([3, 4, 5]);

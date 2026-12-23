@@ -1,16 +1,16 @@
 name	line	rust	js	evidence
-ChObj	38	rust/src/physics/object.rs ObjectInfo	createObjectRegistry	rust/tests/core_object.rs + rust/tests/core_object.mjs — Identity, name, tag and time of the base class; Rust items are addressed by index and carry this record where the C++ naming rules matter.
-ChObj()	40	rust/src/physics/object.rs ObjectInfo::new	createObjectRegistry().create	rust/tests/core_object.rs + rust/tests/core_object.mjs — Consecutive identifiers from 1, name _obj_<identifier>, tag -1, time 0.
-ChObj(const ChObj& other)	41	rust/src/physics/object.rs ObjectInfo::duplicate	createObjectRegistry().duplicate	rust/tests/core_object.rs + rust/tests/core_object.mjs — New identifier, tag reset to -1, name and time kept. Clone is not derived, since it would repeat the identifier.
+ChObj	38	rust/src/physics/object.rs ObjectInfo (held by each physics::Body)	createSystem().bodyIdentifier, bodyName, bodyTag	rust/tests/core_body_identity.rs (not named) + rust/tests/core_body_identity.mjs (not named) — Replays core-body-identity.sh: identity, name and tag of ChBody objects in a ChSystemNSC. Links, shafts and meshes do not carry the record yet.
+ChObj()	40	rust/src/physics/object.rs ObjectInfo::new (Body::new)	addBody	rust/tests/core_body_identity.rs (not named) + rust/tests/core_body_identity.mjs (not named) — Replays core-body-identity.sh: consecutive identifiers, name _obj_<identifier>, tag -1.
+ChObj(const ChObj& other)	41	rust/src/physics/object.rs ObjectInfo::duplicate (Body::clone)	duplicateBody	rust/tests/core_body_identity.rs (not named) + rust/tests/core_body_identity.mjs (not named) — Replays core-body-identity.sh: the copy of a named, tagged body takes the next identifier, tag -1 and the name. System snapshots and the step keep identities (ObjectInfo::snapshot).
 ~ChObj()	42	missing	missing	missing — Rust ownership ends the record; identifiers are never reused, as in C++.
 Clone() const	45	missing	missing	missing — Abstract virtual copy of the derived class; duplicate copies the base part.
-GetIdentifier() const	51	rust/src/physics/object.rs ObjectInfo::identifier	identifier	rust/tests/core_object.rs + rust/tests/core_object.mjs — Relative identifiers 0, 1, 2 against the C++. The C++ returns the unsigned counter as int; Rust returns u32.
-SetTag(int tag)	56	rust/src/physics/object.rs ObjectInfo::set_tag	setTag	rust/tests/core_object.rs + rust/tests/core_object.mjs — Tags 7 and -5; any 32-bit value.
-GetTag() const	59	rust/src/physics/object.rs ObjectInfo::tag	tag	rust/tests/core_object.rs + rust/tests/core_object.mjs — Default -1; rust/src/chrono_archive.rs reads and sets archived m_tag.
-SetName(const std::string& myname)	62	rust/src/physics/object.rs ObjectInfo::set_name	setName	rust/tests/core_object.rs + rust/tests/core_object.mjs — "arm" and the empty name; a name above 4096 bytes is rejected with the old name kept, where the C++ stores any string.
-GetName() const	65	rust/src/physics/object.rs ObjectInfo::name	name	rust/tests/core_object.rs + rust/tests/core_object.mjs — Default _obj_<identifier>, which the copy keeps.
-GetChTime() const	68	rust/src/physics/object.rs ObjectInfo::time	time	rust/tests/core_object.rs + rust/tests/core_object.mjs — Time after SetChTime and Update.
-SetChTime(double m_time)	71	rust/src/physics/object.rs ObjectInfo::set_time	update(i, t, 0)	rust/tests/core_object.rs + rust/tests/core_object.mjs — Negative times accepted as in C++; non-finite rejected with the old time kept.
+GetIdentifier() const	51	rust/src/physics.rs Body::identifier	bodyIdentifier	rust/tests/core_body_identity.rs + rust/tests/core_body_identity.mjs — Replays core-body-identity.sh: identifiers relative to the first body. The C++ returns the unsigned counter as int; Rust returns u32.
+SetTag(int tag)	56	rust/src/physics.rs Body::set_tag	setBodyTag	rust/tests/core_body_identity.rs + rust/tests/core_body_identity.mjs — Replays core-body-identity.sh: tags 7, -5 and 3; checkpoints keep them (section OB01).
+GetTag() const	59	rust/src/physics.rs Body::tag	bodyTag	rust/tests/core_body_identity.rs + rust/tests/core_body_identity.mjs — Replays core-body-identity.sh: default -1; rust/src/chrono_archive.rs reads and sets archived m_tag.
+SetName(const std::string& myname)	62	rust/src/physics.rs Body::set_name	setBodyName	rust/tests/core_body_identity.rs + rust/tests/core_body_identity.mjs — Replays core-body-identity.sh: "arm", "wheel" and the empty name; a name above 4096 bytes is rejected with the old name kept, where the C++ has no limit. Checkpoints keep names that were set.
+GetName() const	65	rust/src/physics.rs Body::name	bodyName	rust/tests/core_body_identity.rs + rust/tests/core_body_identity.mjs — Replays core-body-identity.sh: default _obj_<identifier>, which the copy keeps.
+GetChTime() const	68	missing	missing	missing — The ChTime of an item in a system is the system time after each update: System::time.
+SetChTime(double m_time)	71	missing	missing	missing — See GetChTime.
 AddVisualModel(std::shared_ptr<ChVisualModel> model)	76	rust/src/assets.rs VisualModel	createVisualModel	missing — Visual models are owned by the asset store and attached by body index, not through ChObj; rust/audits/ChVisualModel.h.tsv has the model itself.
 GetVisualModel() const	81	rust/src/assets.rs VisualModel	createVisualModel	missing — See AddVisualModel.
 AddVisualShape(std::shared_ptr<ChVisualShape> shape, const ChFrame<>& frame = ChFrame<>())	85	rust/src/assets.rs VisualModel	createVisualModel	missing — See AddVisualModel; the C++ creates a model on the first shape.
@@ -21,15 +21,15 @@ GetVisualModelFrame(unsigned int nclone = 0) const	104	missing	missing	missing �
 GetNumVisualModelClones() const	110	missing	missing	missing — Virtual hook returning 0 in the base class; particle clouds report their own count.
 AddCamera(std::shared_ptr<ChCamera> camera)	114	missing	missing	missing — Cameras are attached per exported item (rust/audits/ChCamera.h.tsv).
 GetCameras() const	117	missing	missing	missing — See AddCamera.
-Update(double time, UpdateFlags update_flags)	123	rust/src/physics/object.rs ObjectInfo::update	update	rust/tests/core_object.rs + rust/tests/core_object.mjs — Stamps the time for NONE, DYNAMICS and UPDATE_ALL; reports the visual refresh only with VISUAL_ASSETS (rust/src/physics/update_flags.rs).
+Update(double time, UpdateFlags update_flags)	123	missing	missing	missing — Stamps ChTime and refreshes visual models; the Rust system has neither per item (see rust/audits/ChUpdateFlags.h.tsv).
 UpdateVisualModel()	126	missing	missing	missing — The asset store places shape instances from the item poses when it is drawn.
 ArchiveOut(ChArchiveOut& archive_out)	129	rust/src/chrono_archive.rs SystemArchive	loadSystemCheckpoint().item	missing — Bodies and links write m_name, m_tag and ChTime in JSON archives; no standalone ChObj archive.
 ArchiveIn(ChArchiveIn& archive_in)	132	rust/src/chrono_archive.rs SystemArchive::item	loadSystemCheckpoint().item	missing — See ArchiveOut.
 ArchiveContainerName()	135	rust/src/chrono_archive.rs SystemArchive::item	loadSystemCheckpoint().item	missing — The archive reader returns the name as the container name.
-ChTime	138	rust/src/physics/object.rs ObjectInfo::time	time	rust/tests/core_object.rs + rust/tests/core_object.mjs — Private field.
-m_name	139	rust/src/physics/object.rs ObjectInfo::name	name	rust/tests/core_object.rs + rust/tests/core_object.mjs — Private field.
-m_identifier	140	rust/src/physics/object.rs ObjectInfo::identifier	identifier	rust/tests/core_object.rs + rust/tests/core_object.mjs — Private field.
-m_tag	141	rust/src/physics/object.rs ObjectInfo::tag	tag	rust/tests/core_object.rs + rust/tests/core_object.mjs — Private field.
+ChTime	138	missing	missing	missing — See GetChTime.
+m_name	139	rust/src/physics/object.rs ObjectInfo::name	bodyName	rust/tests/core_body_identity.rs + rust/tests/core_body_identity.mjs — Replays core-body-identity.sh: private field; the default name is formatted when read.
+m_identifier	140	rust/src/physics/object.rs ObjectInfo::identifier	bodyIdentifier	rust/tests/core_body_identity.rs + rust/tests/core_body_identity.mjs — Replays core-body-identity.sh: private field; not stored in checkpoints, so a restored body is a new object.
+m_tag	141	rust/src/physics/object.rs ObjectInfo::tag	bodyTag	rust/tests/core_body_identity.rs + rust/tests/core_body_identity.mjs — Replays core-body-identity.sh: private field.
 vis_model_instance	143	missing	missing	missing — See AddVisualModel.
 cameras	144	missing	missing	missing — See AddCamera.
-GenerateUniqueIdentifier()	146	rust/src/physics/object.rs ObjectInfo::new	create	rust/tests/core_object.rs + rust/tests/core_object.mjs — One process-wide atomic counter natively, one counter per Wasm instance; it wraps after 2^32 objects as the unsigned C++ counter does.
+GenerateUniqueIdentifier()	146	rust/src/physics/object.rs ObjectInfo::new	addBody	rust/tests/core_body_identity.rs (not named) + rust/tests/core_body_identity.mjs (not named) — Replays core-body-identity.sh: one process-wide atomic counter natively, one counter per Wasm instance; it wraps after 2^32 objects as the unsigned C++ counter does.

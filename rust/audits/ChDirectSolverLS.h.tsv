@@ -4,8 +4,8 @@ LockSparsityPattern(bool val)	84	rust/src/linear/lu/direct.rs DirectSolver::anal
 UseSparsityPatternLearner(bool val)	88	rust/src/linear/lu/direct.rs DirectSolver::analyze	missing	rust/tests/direct_diagnostics.rs + rust/tests/direct_diagnostics.mjs — The pattern is learned from the writes of one assembly.
 ForceSparsityPatternUpdate()	93	missing — A new analysis with DirectSolver::analyze replaces the pattern.	missing	missing — A new analysis with DirectSolver::analyze replaces the pattern.
 SetSparsityEstimate(double sparsity)	97	missing — No estimate is needed; max_entries bounds the stored LU entries.	missing	missing — No estimate is needed; max_entries bounds the stored LU entries.
-SetMatrixSymmetryType(MatrixSymmetryType symmetry)	100	rust/src/linear/lu/direct.rs DirectSolver::analyze_ordered	missing	rust/tests/direct_diagnostics.rs + rust/tests/direct_diagnostics.mjs — The symmetric_lower option stores the lower triangle and mirrors it.
-UsePermutationVector(bool val)	104	rust/src/linear/lu/direct.rs DirectSolver::analyze_ordered	missing	rust/tests/direct_diagnostics.rs + rust/tests/direct_diagnostics.mjs — The caller passes the permutation; Chrono asks Eigen for one.
+SetMatrixSymmetryType(MatrixSymmetryType symmetry)	100	rust/src/linear/lu/direct.rs DirectSolver::analyze_ordered	missing	rust/tests/direct_diagnostics.rs (not named) + rust/tests/direct_diagnostics.mjs — The symmetric_lower option stores the lower triangle and mirrors it.
+UsePermutationVector(bool val)	104	rust/src/linear/lu/direct.rs DirectSolver::analyze_ordered	missing	rust/tests/direct_diagnostics.rs (not named) + rust/tests/direct_diagnostics.mjs — The caller passes the permutation; Chrono asks Eigen for one.
 LeverageRhsSparsity(bool val)	108	missing — The substitutions do not use the sparsity of the right-hand side.	missing	missing — The substitutions do not use the sparsity of the right-hand side.
 EnableNullPivotDetection(bool val, double threshold = 0)	112	rust/src/linear/lu/direct.rs DirectSolver::factor	missing	rust/tests/direct_diagnostics.rs + rust/tests/direct_diagnostics.mjs — FactorReport counts null pivots.
 ResetTimers()	115	missing — The portable solver has no timers.	missing	missing — The portable solver has no timers.
@@ -40,12 +40,12 @@ WriteVector(const std::string& filename, const ChVectorDynamic<double>& v)	242	m
 ChSolverSparseLU()	253	rust/src/linear/lu/direct.rs DirectSolver::analyze	missing	rust/tests/direct_diagnostics.rs + rust/tests/direct_diagnostics.mjs — Portable partial-pivot LU in place of Eigen's SparseLU.
 ~ChSolverSparseLU()	254	missing — Rust frees the factorization with its owner.	missing	missing — Rust frees the factorization with its owner.
 GetType()	255	missing — The type is a Rust type.	missing	missing — The type is a Rust type.
-FactorizeMatrix(bool analyze) override	259	rust/src/linear/lu.rs SparseLu + rust/src/linear/lu/direct.rs DirectSolver::factor	missing	rust/tests/direct_diagnostics.rs + rust/tests/direct_diagnostics.mjs + rust/tests/sparse_lu.rs
+FactorizeMatrix(bool analyze) override	259	rust/src/linear/lu.rs SparseLu + rust/src/linear/lu/direct.rs DirectSolver::factor	missing	rust/tests/direct_diagnostics.rs + rust/tests/direct_diagnostics.mjs + rust/tests/sparse_lu.rs (not named)
 SolveSystem() override	263	rust/src/linear/lu/direct.rs DirectSolver::solve	missing	rust/tests/direct_diagnostics.rs + rust/tests/direct_diagnostics.mjs + rust/tests/sparse_lu.rs
 PrintErrorMessage() override	267	missing — Failures are LinearError values.	missing	missing — Failures are LinearError values.
-ChSolverSparseQR()	278	rust/src/linear/qr.rs LeastSquares::factor_qr	missing	rust/tests/sparse_qr.rs + rust/tests/shaft_clutch.rs
+ChSolverSparseQR()	278	rust/src/linear/qr.rs LeastSquares::factor_qr	missing	rust/tests/sparse_qr.rs + rust/tests/shaft_clutch.rs (not named)
 ~ChSolverSparseQR()	279	missing — Rust frees the factorization with its owner.	missing	missing — Rust frees the factorization with its owner.
 GetType()	280	missing — The type is a Rust type.	missing	missing — The type is a Rust type.
-FactorizeMatrix(bool analyze) override	284	rust/src/linear/qr.rs LeastSquares::factor_qr	missing	rust/tests/sparse_qr.rs + rust/tests/shaft_clutch.rs
-SolveSystem() override	288	rust/src/linear/qr.rs SparseQr	missing	rust/tests/sparse_qr.rs + rust/tests/shaft_clutch.rs
+FactorizeMatrix(bool analyze) override	284	rust/src/linear/qr.rs LeastSquares::factor_qr	missing	rust/tests/sparse_qr.rs + rust/tests/shaft_clutch.rs (not named)
+SolveSystem() override	288	rust/src/linear/qr.rs SparseQr	missing	rust/tests/sparse_qr.rs + rust/tests/shaft_clutch.rs (not named)
 PrintErrorMessage() override	292	missing — Failures are LinearError values.	missing	missing — Failures are LinearError values.

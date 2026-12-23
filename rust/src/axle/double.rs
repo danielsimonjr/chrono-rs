@@ -2,16 +2,32 @@
 //! about its two inboard hardpoints and meets the upright at a ball joint.
 use super::{connect, mirror, Hub, Mount};
 use crate::{
+    composite::MassProperties,
     coupled::Couplings,
     joints::Joint,
     loads::{Bushing, Matrix6},
     math::{Frame, Quat, Vec3},
-    physics::System,
+    physics::{Body, System},
     shaft::checkpoint::Train,
 };
 
 mod json;
 pub use json::{ControlArm, DoubleSpec, Element, PivotSpec, TierodSpec};
+
+/// Give a body the principal frame of the centroidal tensor with `moments`
+/// and `products` (Ixy, Ixz, Iyz) expressed in the axes of `rotation`, as the
+/// Pitman link does: a body here holds diagonal inertia only.
+fn principal_frame(body: &mut Body, rotation: Quat, moments: Vec3, products: Vec3) -> Option<()> {
+    let principal = MassProperties {
+        mass: body.mass(),
+        com: Vec3::ZERO,
+        inertia: json::tensor(moments, products),
+    }
+    .principal_body()?;
+    body.orientation = rotation * principal.orientation;
+    body.inertia = principal.inertia;
+    body.validate().ok()
+}
 
 /// A rigid tie rod from the inboard universal joint to the upright ball joint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,6 +142,7 @@ impl ControlArm {
         chassis: usize,
         upright: usize,
         side: f64,
+        vehicle_frame: bool,
     ) -> Option<ArmAssembly> {
         let point = |v| mount.base.point_to_world(mount.location + mirror(v, side));
         let front = point(self.points.front);
@@ -146,7 +163,16 @@ impl ControlArm {
             return None;
         }
         let mut body = mount.component(self.mass, self.inertia, mirror(self.com, side))?;
-        body.orientation = Quat::from_axes(x, y, z);
+        let frame = Quat::from_axes(x, y, z);
+        body.orientation = frame;
+        if vehicle_frame {
+            // ChDoubleWishbone turns the chassis-frame tensor into the arm
+            // frame; the principal frame of the same tensor is equivalent.
+            let chassis = mount.base.frame().rotation;
+            principal_frame(&mut body, chassis, self.inertia, self.products)?;
+        } else if self.products != Vec3::ZERO {
+            principal_frame(&mut body, frame, self.inertia, self.products)?;
+        }
         let arm = trial.add_body(body);
         let center = (front + back) * 0.5;
         let (hinge, bushing) = if let Some(spec) = &self.bushing {
@@ -212,14 +238,23 @@ impl DoubleSpec {
         let mut trial = world.clone();
         let mut add_side = |side: f64, speed: f64| {
             let local = |point| location + mirror(point, side);
+            let u = self.upright;
+            let mut body = mount.component(u.mass, u.inertia, mirror(u.com, side))?;
+            if self.upright_products != Vec3::ZERO {
+                // The upright keeps the chassis orientation in either inertia frame.
+                let rotation = body.orientation;
+                principal_frame(&mut body, rotation, u.inertia, self.upright_products)?;
+            }
+            let angles = [self.toe, self.camber];
             let (upright, hub) =
-                mount.add_upright(&mut trial, self.upright, side, self.toe, self.camber, speed)?;
+                mount.add_upright_body(&mut trial, body, side, angles, speed, -1.)?;
+            let frame = self.vehicle_frame_inertia;
             let upper = self
                 .upper
-                .install(&mount, &mut trial, chassis, upright, side)?;
+                .install(&mount, &mut trial, chassis, upright, side, frame)?;
             let lower = self
                 .lower
-                .install(&mount, &mut trial, chassis, upright, side)?;
+                .install(&mount, &mut trial, chassis, upright, side, frame)?;
             let (tierod, link) = if let Some(spec) = &self.tierod_body {
                 let points = self.tierod.map(|p| mirror(p, side));
                 let link = spec.install(&mount, &mut trial, tie_mount, upright, points)?;

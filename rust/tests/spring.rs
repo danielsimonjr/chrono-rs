@@ -74,8 +74,10 @@ fn off_center_rate_and_tension_match_integrated_force_and_torque() {
     let before = world.checkpoint().unwrap();
     let s = world.spring_state(0).unwrap();
     close(s.length, 2.);
-    close(s.velocity, -2.);
-    close(s.force, -6.);
+    // As ChLinkTSDA, the fixed anchor moves at its stored 50 X + 20 Z x Y = 30 X m/s
+    // (core-inactive-body.csv, scene 0); the free anchor moves at X + 3 Z x Y = -2 X m/s.
+    close(s.velocity, -32.);
+    close(s.force, 54.);
     assert_eq!(before, world.checkpoint().unwrap());
     world.step(0.1).unwrap();
     let body = world.body(1).unwrap();

@@ -97,6 +97,10 @@ struct Parameters {
     axle_axis: Vec3,
     axle_limit: f64,
     center_limit: f64,
+    /// 8WD only: GetGroupDiffInputShaftInertia, in kg·m².
+    group_inertia: f64,
+    /// 8WD only: GetGroupDifferentialLockingLimit, in N·m.
+    group_limit: f64,
 }
 
 const WHEELED: Parameters = Parameters {
@@ -108,6 +112,8 @@ const WHEELED: Parameters = Parameters {
     axle_axis: Vec3::Y,
     axle_limit: 100.,
     center_limit: 100.,
+    group_inertia: 0.5,
+    group_limit: 100.,
 };
 
 impl ShaftDriveline {
@@ -145,6 +151,8 @@ impl ShaftDriveline {
                 ratios: [-0.1; 4],
                 axle_limit: 3000.,
                 center_limit: 5000.,
+                group_inertia: 0.5,
+                group_limit: 5000.,
                 ..WHEELED
             },
             _ => return None,
@@ -195,7 +203,7 @@ impl ShaftDriveline {
         let inertias = std::iter::once(p.shaft_inertia)
             .chain(p.branch_inertias[..branch_count].iter().copied())
             .chain(p.box_inertias[..n].iter().copied())
-            .chain(groups.iter().map(|_| p.shaft_inertia));
+            .chain(groups.iter().map(|_| p.group_inertia));
         for (speed, inertia) in speeds.into_iter().zip(inertias) {
             train.shafts.push(Shaft {
                 inertia,
@@ -230,7 +238,7 @@ impl ShaftDriveline {
             4 => {
                 differential(drive, groups[1], groups[0], p.center_limit);
                 for (&group, pair) in groups.iter().zip(branches.as_chunks::<2>().0) {
-                    differential(group, pair[1], pair[0], p.center_limit);
+                    differential(group, pair[1], pair[0], p.group_limit);
                 }
             }
             _ => {}
@@ -273,5 +281,76 @@ impl ShaftDriveline {
             gears,
             hang_on,
         })
+    }
+    /// Reset the initial speeds to those of the compiled
+    /// ChShaftsDriveline*WD::Initialize. The install starts every shaft on
+    /// its constraints. Chrono gives each bevel gearbox the ratio -R but
+    /// starts its input shaft at box / R (ChShaftsDriveline4WD.cpp:192-197,
+    /// ChShaftsDriveline6WD.cpp:251-260, ChShaftsDriveline8WD.cpp:166) and
+    /// ignores the chassis rotation; ChShaftsDriveline2WD sets no speed at
+    /// all. Away from rest the gear rows then fail and the first step
+    /// projects the speeds, which reverses spinning wheels. The 4WD and 6WD
+    /// axle boxes also take the rear box inertia, as compiled
+    /// (ChShaftsDriveline4WD.cpp:145, ChShaftsDriveline6WD.cpp:119 and 198).
+    /// Call this right after the install. Invalid IDs leave the train
+    /// unchanged.
+    pub fn compiled_quirks(&self, train: &mut Train, couplings: &Couplings) -> Option<()> {
+        let n = self.carriers.len();
+        let carriers = self
+            .carriers
+            .iter()
+            .map(|&id| Some(train.shafts.get(id)?.speed))
+            .collect::<Option<Vec<_>>>()?;
+        let ratios = self
+            .gears
+            .iter()
+            .map(|&id| match couplings.links.get(id)? {
+                Coupling::Gearbox { ratio, .. } => Some(*ratio),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()?;
+        if ratios.len() != n || !(1..=4).contains(&n) || (n == 4 && self.groups.len() != 2) {
+            return None;
+        }
+        // GetConicalGearRatio() is R; the gearbox holds -R.
+        let branch: Vec<f64> = carriers.iter().zip(&ratios).map(|(c, t)| -c / t).collect();
+        if !branch.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        let mut speeds: Vec<(usize, f64)> = Vec::new();
+        match n {
+            1 => speeds.extend([(self.drive, 0.), (self.carriers[0], 0.)]),
+            2 => speeds.push((self.drive, branch[0].midpoint(branch[1]))),
+            3 => speeds.push((self.drive, branch[1].midpoint(branch[2]))),
+            _ => {
+                let groups = [branch[0].midpoint(branch[1]), branch[2].midpoint(branch[3])];
+                speeds.extend(self.groups.iter().copied().zip(groups));
+                speeds.push((self.drive, groups[0].midpoint(groups[1])));
+            }
+        }
+        if n > 1 {
+            speeds.extend(self.branches.iter().copied().zip(branch));
+        }
+        if speeds.iter().any(|&(id, _)| id >= train.shafts.len()) {
+            return None;
+        }
+        // ChShaftsDriveline4WD.cpp:145 and ChShaftsDriveline6WD.cpp:119, 198
+        // give every axle box GetRearDifferentialBoxInertia.
+        let boxes = if matches!(n, 2 | 3) {
+            let rear = train.shafts.get(self.carriers[n - 1])?.inertia;
+            self.carriers[..n - 1]
+                .iter()
+                .map(|&id| (id, rear))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        for (id, speed) in speeds {
+            train.shafts[id].speed = speed;
+        }
+        for (id, inertia) in boxes {
+            train.shafts[id].inertia = inertia;
+        }
+        Some(())
     }
 }

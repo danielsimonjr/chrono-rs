@@ -8,8 +8,11 @@ const source = await WebAssembly.compile(await readFile(
 const read = file => readFile(new URL(file, import.meta.url), "utf8");
 const dt = 1 / 128;
 const probe = await createSystem(source);
+// This test checks the analytic contact path, not the Bullet default.
+probe.setMeshContactMode("auto");
 function sphereProbe(law, step) {
     probe.reset([0, 0, 0]);
+    probe.setMeshContactMode("auto");
     probe.setSmc(law);
     const a = probe.addBody({ mass: 2, fixed: true, radius: 0.5 });
     const b = probe.addBody({ mass: 6, radius: 0.5, position: [0, 0, 63 / 64] });

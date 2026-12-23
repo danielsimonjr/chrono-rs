@@ -1,10 +1,11 @@
 // Keep the migration summary and its reference links in sync with the inventory.
-// Run with --write to refresh the counts and index, or --csv to export the index.
+// Run with --write to refresh the counts, --csv to export the inventory or
+// --rows to list the audit rows that name absent items or tests.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { declarationRows, fileRows, reviewSummary } from "./parity-files.mjs";
-import { csv, sourceIndex } from "./parity-index.mjs";
-import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { auditFindings } from "./audit-rows.mjs";
+import { csv, declarationRows, fileRows, reviewSummary } from "./parity-files.mjs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 
 const root = new URL("../", import.meta.url);
 const file = path => new URL(path, root);
@@ -31,7 +32,7 @@ for (const row of section("## Core library", "## Maintaining the inventory").spl
     if (!row.startsWith("| ") || row.startsWith("| ---") || row.startsWith("| C++ area")) continue;
     const [, area, status, track, evidence, next] = row.split("|").map(x => x.trim());
     assert.ok(area && !inventory.has(area), `Duplicate or blank area in ${row}`);
-    inventory.set(area, { status, track });
+    inventory.set(area, { status, track, evidence, next });
     assert.ok(tracks.has(track) && evidence && next, `Missing track, evidence or next check in ${row}`);
     if (!status.startsWith("Complete ")) tracks.get(track).push({ area, status, next });
     if (status === "External") {
@@ -159,9 +160,9 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 (x.trim() && (Number.isFinite(Number(x)) || /^-?(nan|inf)$/.test(x)))), "Invalid co-simulation row");
             continue;
         }
-        if (name === "smc-physical" || name === "shafts-loads") {
-            // Rejected and degenerate inputs: C++ prints the NaN and infinite coefficients it was given and the
-            // NaN loads of a zero gear ratio.
+        if (name === "smc-physical" || name === "shafts-loads" || name === "vehicle-steering-limits") {
+            // Rejected and degenerate inputs: C++ prints the NaN and infinite coefficients it was given, the
+            // NaN loads of a zero gear ratio and the NaN steering angle estimate of a too small turning radius.
             assert.ok(fields.every(x => x.trim() && (Number.isFinite(Number(x)) || /^-?(nan|inf)$/.test(x))),
                 `Invalid data in ${name}`);
             continue;
@@ -317,17 +318,10 @@ const summary = [
     "",
 ].join("\n");
 const current = section("<!-- inventory:start -->", "<!-- inventory:end -->");
-const indexPath = "rust/PARITY_SOURCES.md";
-const original = read(indexPath);
-const index = sourceIndex(original, inventory, path =>
-    (!full && path.startsWith("src/")) || statSync(file(path), { throwIfNoEntry: false })?.isFile());
 if (process.argv[2] === "--write") {
     writeFileSync(file("rust/PARITY.md"), report.replace(current, summary));
-    if (index.text !== original) writeFileSync(file(indexPath), index.text);
 } else {
-    const update = "Refresh the inventory with node rust/check-parity.mjs --write";
-    assert.equal(current, summary, update);
-    assert.ok(original === index.text, update);
+    assert.equal(current, summary, "Refresh the inventory with node rust/check-parity.mjs --write");
 }
 // Headers of src/ by file name, without hidden folders such as test stubs.
 const headerPaths = new Map();
@@ -403,6 +397,7 @@ for (const path of [
     "src/chrono_fsi/tdpf/ChFsiTdpfTypes.h",
     "src/chrono_fsi/tdpf/impl/ChFsiFluidSystemTDPF_impl.h",
     "src/chrono_fsi/sph/physics/SphCollisionSystem.cu",
+    "src/chrono_fsi/sph/physics/SphBceManager.cu",
     "src/chrono/physics/ChShaftsClutch.h",
     "src/chrono/physics/ChShaftsLoads.h",
     "src/chrono/physics/ChContactForcePhysicalSMC.h",
@@ -1185,6 +1180,7 @@ for (const path of [
     "src/chrono_synchrono/flatbuffer/SynFlatBuffersManager.h",
     "src/chrono_vehicle/cosim/ChVehicleCosimBaseNode.h",
     "src/chrono_vehicle/cosim/ChVehicleCosimWheeledMBSNode.h",
+    "src/chrono_vehicle/cosim/mbs/ChVehicleCosimWheeledVehicleNode.h",
     "src/chrono_vehicle/cosim/ChVehicleCosimTrackedMBSNode.h",
     "src/chrono_vehicle/cosim/ChVehicleCosimTireNode.h",
     "src/chrono_vehicle/cosim/tire/ChVehicleCosimTireNodeBypass.h",
@@ -1378,6 +1374,100 @@ for (const path of [
     "src/chrono_models/vehicle/generic/tire/Generic_RigidMeshTire.h",
     "src/chrono_models/vehicle/jeep/Cherokee_TMeasyTire.h",
     "src/chrono_models/vehicle/jeep/Cherokee_RigidTire.h",
+    "src/chrono_models/vehicle/citybus/CityBus.h",
+    "src/chrono_models/vehicle/citybus/CityBus_Vehicle.h",
+    "src/chrono_models/vehicle/citybus/CityBus_BrakeShafts.h",
+    "src/chrono_models/vehicle/citybus/CityBus_SolidAxle.h",
+    "src/chrono_models/vehicle/citybus/CityBus_ToeBarLeafspringAxle.h",
+    "src/chrono_models/vehicle/hmmwv/HMMWV.h",
+    "src/chrono_models/vehicle/hmmwv/HMMWV_Vehicle.h",
+    "src/chrono_models/vehicle/hmmwv/HMMWV_VehicleFull.h",
+    "src/chrono_models/vehicle/hmmwv/HMMWV_VehicleReduced.h",
+    "src/chrono_models/vehicle/hmmwv/brake/HMMWV_BrakeShafts.h",
+    "src/chrono_models/vehicle/hmmwv/powertrain/HMMWV_AutomaticTransmissionShafts.h",
+    "src/chrono_models/vehicle/hmmwv/powertrain/HMMWV_AutomaticTransmissionSimpleCVT.h",
+    "src/chrono_models/vehicle/hmmwv/powertrain/HMMWV_EngineShafts.h",
+    "src/chrono_models/vehicle/hmmwv/powertrain/HMMWV_EngineSimple.h",
+    "src/chrono_models/vehicle/hmmwv/suspension/HMMWV_DoubleWishboneReduced.h",
+    "src/chrono_models/vehicle/man/MAN_10t.h",
+    "src/chrono_models/vehicle/man/MAN_10t_Vehicle.h",
+    "src/chrono_models/vehicle/man/MAN_5t.h",
+    "src/chrono_models/vehicle/man/MAN_5t_Vehicle.h",
+    "src/chrono_models/vehicle/man/MAN_7t.h",
+    "src/chrono_models/vehicle/man/MAN_7t_Vehicle.h",
+    "src/chrono_models/vehicle/man/MAN_10t_Chassis.h",
+    "src/chrono_models/vehicle/man/MAN_10t_RotaryArm2.h",
+    "src/chrono_models/vehicle/man/MAN_5t_BrakeShafts.h",
+    "src/chrono_models/vehicle/man/MAN_5t_BrakeSimple.h",
+    "src/chrono_models/vehicle/man/MAN_5t_Chassis.h",
+    "src/chrono_models/vehicle/man/MAN_5t_Driveline4WD.h",
+    "src/chrono_models/vehicle/man/MAN_5t_RotaryArm.h",
+    "src/chrono_models/vehicle/man/MAN_5t_SimpleDriveline.h",
+    "src/chrono_models/vehicle/man/MAN_5t_SimpleDrivelineXWD.h",
+    "src/chrono_models/vehicle/man/MAN_5t_Wheel.h",
+    "src/chrono_models/vehicle/man/MAN_7t_Chassis.h",
+    "src/chrono_models/vehicle/man/powertrain/MAN_5t_AutomaticTransmissionSimple.h",
+    "src/chrono_models/vehicle/man/powertrain/MAN_5t_AutomaticTransmissionSimpleMap.h",
+    "src/chrono_models/vehicle/man/powertrain/MAN_5t_EngineSimple.h",
+    "src/chrono_models/vehicle/man/powertrain/MAN_5t_EngineSimpleMap.h",
+    "src/chrono_models/vehicle/man/powertrain/MAN_7t_AutomaticTransmissionSimple.h",
+    "src/chrono_models/vehicle/man/powertrain/MAN_7t_AutomaticTransmissionSimpleMap.h",
+    "src/chrono_models/vehicle/man/powertrain/MAN_7t_EngineSimple.h",
+    "src/chrono_models/vehicle/man/powertrain/MAN_7t_EngineSimpleMap.h",
+    "src/chrono_models/vehicle/man/suspension/MAN_10t_Front1Axle.h",
+    "src/chrono_models/vehicle/man/suspension/MAN_10t_Front2Axle.h",
+    "src/chrono_models/vehicle/man/suspension/MAN_5t_BellcrankSolid3LinkAxle.h",
+    "src/chrono_models/vehicle/man/suspension/MAN_5t_Solid3LinkAxle.h",
+    "src/chrono_models/vehicle/man/suspension/MAN_7t_Solid3LinkAxle.h",
+    "src/chrono_models/vehicle/man/tire/MAN_RigidTire.h",
+    "src/chrono_models/vehicle/man/tire/MAN_TMeasyTire.h",
+    "src/chrono_models/vehicle/man/tire/MAN_TMsimpleTire.h",
+    "src/chrono_models/vehicle/mrole/driveline/mrole_Driveline2WD.h",
+    "src/chrono_models/vehicle/mrole/driveline/mrole_Driveline4WD.h",
+    "src/chrono_models/vehicle/mrole/driveline/mrole_Driveline6WD.h",
+    "src/chrono_models/vehicle/mrole/driveline/mrole_Driveline8WD.h",
+    "src/chrono_models/vehicle/mrole/driveline/mrole_SimpleDriveline.h",
+    "src/chrono_models/vehicle/mrole/driveline/mrole_SimpleDrivelineXWD.h",
+    "src/chrono_models/vehicle/mrole/mrole.h",
+    "src/chrono_models/vehicle/mrole/mrole_Vehicle.h",
+    "src/chrono_models/vehicle/mrole/mrole_VehicleFull.h",
+    "src/chrono_models/vehicle/mrole/mrole_VehicleReduced.h",
+    "src/chrono_models/vehicle/mrole/mrole_BrakeShafts.h",
+    "src/chrono_models/vehicle/mrole/mrole_BrakeSimple.h",
+    "src/chrono_models/vehicle/mrole/mrole_Chassis.h",
+    "src/chrono_models/vehicle/mrole/mrole_DoubleWishbone.h",
+    "src/chrono_models/vehicle/mrole/mrole_DoubleWishboneReduced.h",
+    "src/chrono_models/vehicle/mrole/mrole_PitmanArm.h",
+    "src/chrono_models/vehicle/mrole/mrole_PitmanArmShafts.h",
+    "src/chrono_models/vehicle/mrole/mrole_RackPinion.h",
+    "src/chrono_models/vehicle/mrole/mrole_RigidTire.h",
+    "src/chrono_models/vehicle/mrole/mrole_TMeasyTire.h",
+    "src/chrono_models/vehicle/mrole/mrole_Wheel.h",
+    "src/chrono_models/vehicle/mrole/powertrain/mrole_AutomaticTransmissionShafts.h",
+    "src/chrono_models/vehicle/mrole/powertrain/mrole_AutomaticTransmissionSimpleMap.h",
+    "src/chrono_models/vehicle/mrole/powertrain/mrole_EngineShafts.h",
+    "src/chrono_models/vehicle/mrole/powertrain/mrole_EngineSimple.h",
+    "src/chrono_models/vehicle/mrole/powertrain/mrole_EngineSimpleMap.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS_SAE.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS_SAEVehicle.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS_Vehicle.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS_AutomaticTransmissionSimpleMap.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS_BrakeShafts.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS_BrakeSimple.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS_Chassis.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS_Driveline2WD.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS_Driveline4WD.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS_EngineSimpleMap.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS_LeafspringAxle.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS_Pac02Tire.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS_RigidTire.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS_RotaryArm.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS_SAELeafspringAxle.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS_SAEToeBarLeafspringAxle.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS_TMeasyTire.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS_ToeBarLeafspringAxle.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS_Wheel.h",
     "src/chrono_vehicle/wheeled_vehicle/steering/ChPitmanArm.h",
     "src/chrono_vehicle/wheeled_vehicle/steering/ChPitmanArmShafts.h",
     "src/chrono_vehicle/wheeled_vehicle/ChWheeledTrailer.h",
@@ -1606,6 +1696,85 @@ for (const path of [
     "src/chrono_models/vehicle/hmmwv/tire/HMMWV_ANCFTire.h",
     "src/chrono_models/vehicle/hmmwv/tire/HMMWV_ANCF4LumpedTire.h",
     "src/chrono_models/vehicle/hmmwv/tire/HMMWV_ReissnerTire.h",
+    "src/chrono_models/vehicle/duro/Duro.h",
+    "src/chrono_models/vehicle/duro/Duro_AutomaticTransmissionShafts.h",
+    "src/chrono_models/vehicle/duro/Duro_BrakeShafts.h",
+    "src/chrono_models/vehicle/duro/Duro_Chassis.h",
+    "src/chrono_models/vehicle/duro/Duro_DeDionAxle.h",
+    "src/chrono_models/vehicle/duro/Duro_Driveline4WD.h",
+    "src/chrono_models/vehicle/duro/Duro_EngineShafts.h",
+    "src/chrono_models/vehicle/duro/Duro_RigidTire.h",
+    "src/chrono_models/vehicle/duro/Duro_RotaryArm.h",
+    "src/chrono_models/vehicle/duro/Duro_TMeasyTire.h",
+    "src/chrono_models/vehicle/duro/Duro_TMsimpleTire.h",
+    "src/chrono_models/vehicle/duro/Duro_ToeBarDeDionAxle.h",
+    "src/chrono_models/vehicle/duro/Duro_Vehicle.h",
+    "src/chrono_models/vehicle/duro/Duro_Wheel.h",
+    "src/chrono_models/vehicle/kraz/Kraz.h",
+    "src/chrono_models/vehicle/kraz/Kraz_tractor.h",
+    "src/chrono_models/vehicle/kraz/Kraz_tractor_AutomaticTransmissionSimpleMap.h",
+    "src/chrono_models/vehicle/kraz/Kraz_tractor_Brake.h",
+    "src/chrono_models/vehicle/kraz/Kraz_tractor_Chassis.h",
+    "src/chrono_models/vehicle/kraz/Kraz_tractor_Driveline.h",
+    "src/chrono_models/vehicle/kraz/Kraz_tractor_EngineSimpleMap.h",
+    "src/chrono_models/vehicle/kraz/Kraz_tractor_FrontSuspension.h",
+    "src/chrono_models/vehicle/kraz/Kraz_tractor_RearSuspension.h",
+    "src/chrono_models/vehicle/kraz/Kraz_tractor_Steering.h",
+    "src/chrono_models/vehicle/kraz/Kraz_tractor_Tire.h",
+    "src/chrono_models/vehicle/kraz/Kraz_tractor_Wheel.h",
+    "src/chrono_models/vehicle/kraz/Kraz_trailer.h",
+    "src/chrono_models/vehicle/kraz/Kraz_trailer_Brake.h",
+    "src/chrono_models/vehicle/kraz/Kraz_trailer_Chassis.h",
+    "src/chrono_models/vehicle/kraz/Kraz_trailer_Suspension.h",
+    "src/chrono_models/vehicle/kraz/Kraz_trailer_Tire.h",
+    "src/chrono_models/vehicle/kraz/Kraz_trailer_Wheel.h",
+    "src/chrono_models/vehicle/mtv/FMTV_AntiRollBar.h",
+    "src/chrono_models/vehicle/mtv/FMTV_BrakeShafts.h",
+    "src/chrono_models/vehicle/mtv/FMTV_BrakeSimple.h",
+    "src/chrono_models/vehicle/mtv/FMTV_ChassisFront.h",
+    "src/chrono_models/vehicle/mtv/FMTV_Driveline4WD.h",
+    "src/chrono_models/vehicle/mtv/FMTV_RigidTire.h",
+    "src/chrono_models/vehicle/mtv/FMTV_RotaryArm.h",
+    "src/chrono_models/vehicle/mtv/FMTV_SimpleDriveline.h",
+    "src/chrono_models/vehicle/mtv/FMTV_TMeasyTire.h",
+    "src/chrono_models/vehicle/mtv/FMTV_ToebarLeafspringAxle.h",
+    "src/chrono_models/vehicle/mtv/FMTV_Wheel.h",
+    "src/chrono_models/vehicle/mtv/LMTV.h",
+    "src/chrono_models/vehicle/mtv/LMTV_ChassisRear.h",
+    "src/chrono_models/vehicle/mtv/LMTV_LeafspringAxle.h",
+    "src/chrono_models/vehicle/mtv/LMTV_Vehicle.h",
+    "src/chrono_models/vehicle/mtv/MTV.h",
+    "src/chrono_models/vehicle/mtv/MTV_Balancer.h",
+    "src/chrono_models/vehicle/mtv/MTV_ChassisRear.h",
+    "src/chrono_models/vehicle/mtv/MTV_LeafspringAxle1.h",
+    "src/chrono_models/vehicle/mtv/MTV_LeafspringAxle2.h",
+    "src/chrono_models/vehicle/mtv/MTV_Solid3LinkAxle1.h",
+    "src/chrono_models/vehicle/mtv/MTV_Solid3LinkAxle2.h",
+    "src/chrono_models/vehicle/mtv/MTV_SpringDamper.h",
+    "src/chrono_models/vehicle/mtv/MTV_Vehicle.h",
+    "src/chrono_models/vehicle/mtv/powertrain/FMTV_AutomaticTransmissionShafts.h",
+    "src/chrono_models/vehicle/mtv/powertrain/FMTV_AutomaticTransmissionSimple.h",
+    "src/chrono_models/vehicle/mtv/powertrain/FMTV_AutomaticTransmissionSimpleMap.h",
+    "src/chrono_models/vehicle/mtv/powertrain/FMTV_EngineShafts.h",
+    "src/chrono_models/vehicle/mtv/powertrain/FMTV_EngineSimple.h",
+    "src/chrono_models/vehicle/mtv/powertrain/FMTV_EngineSimpleMap.h",
+    "src/chrono_models/vehicle/unimog/U401.h",
+    "src/chrono_models/vehicle/unimog/U401_AutomaticTransmissionSimpleMap.h",
+    "src/chrono_models/vehicle/unimog/U401_BrakeShafts.h",
+    "src/chrono_models/vehicle/unimog/U401_BrakeSimple.h",
+    "src/chrono_models/vehicle/unimog/U401_Chassis.h",
+    "src/chrono_models/vehicle/unimog/U401_Driveline2WD.h",
+    "src/chrono_models/vehicle/unimog/U401_Driveline4WD.h",
+    "src/chrono_models/vehicle/unimog/U401_EngineSimpleMap.h",
+    "src/chrono_models/vehicle/unimog/U401_FialaTire.h",
+    "src/chrono_models/vehicle/unimog/U401_PushPipeAxle.h",
+    "src/chrono_models/vehicle/unimog/U401_RigidTire.h",
+    "src/chrono_models/vehicle/unimog/U401_RotaryArm.h",
+    "src/chrono_models/vehicle/unimog/U401_TMeasyTire.h",
+    "src/chrono_models/vehicle/unimog/U401_TMsimpleTire.h",
+    "src/chrono_models/vehicle/unimog/U401_ToeBarPushPipeAxle.h",
+    "src/chrono_models/vehicle/unimog/U401_Vehicle.h",
+    "src/chrono_models/vehicle/unimog/U401_Wheel.h",
 ]) {
     const audit = auditFile(path);
     const rows = declarationRows(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));
@@ -1633,6 +1802,64 @@ if (process.argv[2] === "--write") {
 } else {
     assert.equal(read(auditIndex), reviews, "Refresh the declaration reviews with node rust/check-parity.mjs --write");
 }
+// Rows that name an absent Rust item, JavaScript function or test file, or a
+// test that never names the item. --rows lists them for every audit and
+// fails on any; the default run fails on the audits of the reviewed folders,
+// except the pending audits that other work changes at the same time.
+const reviewedFolders = ["src/chrono/core/", "src/chrono/geometry/", "src/chrono/physics/", "src/chrono/functions/",
+    "src/chrono/solver/", "src/chrono/timestepper/", "src/chrono/collision/", "src/chrono/fea/", "src/chrono_modal/"];
+const pendingAudits = new Set([
+    "src/chrono/collision/ChCollisionModel.h",
+    "src/chrono/fea/ChBeamSectionShape.h",
+    "src/chrono/fea/ChContactSurfaceMesh.h",
+    "src/chrono/fea/ChContactSurfaceSegmentSet.h",
+    "src/chrono/fea/ChElementBase.h",
+    "src/chrono/fea/ChElementGeneric.h",
+    "src/chrono/fea/ChLinkNodeFrame.h",
+    "src/chrono/fea/ChLinkNodeSlopeFrame.h",
+    "src/chrono/fea/ChLoaderPressure.h",
+    "src/chrono/fea/ChMaterialFEA.h",
+    "src/chrono/fea/ChMesh.h",
+    "src/chrono/fea/ChNodeFEAbase.h",
+    "src/chrono/fea/ChNodeFEAxyz.h",
+    "src/chrono/fea/ChNodeFEAxyzD.h",
+    "src/chrono/fea/ChNodeFEAxyzrot.h",
+    "src/chrono/fea/multiphysics/ChFEModelThermal.h",
+    "src/chrono/fea/multiphysics/ChFEModelThermoDeformation.h",
+    "src/chrono/physics/ChContactForcePhysicalSMC.h",
+    "src/chrono/physics/ChContactMaterial.h",
+    "src/chrono/physics/ChContactMaterialNSC.h",
+    "src/chrono/physics/ChContactMaterialSMC.h",
+    "src/chrono/physics/ChContactNSC.h",
+    "src/chrono/physics/ChLinkMate.h",
+    "src/chrono/physics/ChSystemSMC.h",
+    "src/chrono/solver/ChConstraint.h",
+]);
+const reviewedAudits = [...audits.keys()].filter(path =>
+    reviewedFolders.some(folder => path.startsWith(folder)) && !pendingAudits.has(path));
+{
+    const walk = (dir, ext) => readdirSync(file(dir), { withFileTypes: true }).flatMap(entry =>
+        entry.isDirectory() ? walk(`${dir}/${entry.name}`, ext) : entry.name.endsWith(ext) ? [`${dir}/${entry.name}`] : []);
+    const texts = (dir, ext) => new Map(walk(dir, ext).map(path => [path, read(path)]));
+    const findings = auditFindings(declarations, texts("rust/src", ".rs"), texts("rust/web", ".mjs"),
+        path => existsSync(file(path)) ? read(path) : undefined);
+    const reviewed = new Set(reviewedAudits);
+    const listed = process.argv[2] === "--rows" ? findings : findings.filter(f => reviewed.has(f.source));
+    for (const f of listed) console.log(`${f.source}:${f.line}\t${f.name}\t${f.kind}\t${f.detail}`);
+    if (process.argv[2] === "--rows") {
+        const kinds = new Map();
+        for (const f of findings) kinds.set(f.kind, (kinds.get(f.kind) ?? 0) + 1);
+        console.log(`${findings.length} findings in ${new Set(findings.map(f => f.source + ":" + f.line)).size} of ` +
+            `${declarations.length} rows: ${[...kinds].map(([k, n]) => `${k} ${n}`).join(", ")}`);
+    }
+    // Fail through the exit code: a thrown error ends the process before a
+    // long listing written to a pipe has drained.
+    if (listed.length > 0) {
+        console.error(`Correct the ${listed.length} audit rows above`);
+        process.exitCode = 1;
+    }
+    for (const path of pendingAudits) assert.ok(audits.has(path), `No audit for pending header ${path}`);
+}
 const checkout = full && existsSync(file(".git"));
 if (process.argv[2] === "--files") assert.ok(checkout, "--files requires a full Git checkout");
 let files;
@@ -1648,8 +1875,11 @@ if (process.argv[2] === "--files") {
 } else if (process.argv[2] === "--declarations") {
     process.stdout.write(csv(declarations, ["Source", "Line", "Declaration", "Rust", "JavaScript", "Evidence"]));
 } else if (process.argv[2] === "--csv") {
-    process.stdout.write(csv(index.rows));
-} else {
+    process.stdout.write(csv([...inventory].map(([area, { status, track, evidence, next }]) => {
+        const [state, priority = ""] = status.split(" ");
+        return [priority, state, track, area, evidence, next];
+    }), ["Priority", "Status", "Track", "Area", "Rust evidence", "Next gap"]));
+} else if (!process.exitCode) {
     console.log(`Checked ${inventory.size} indexed areas and ${fixtures.size} paired reference fixtures. ` +
         `Mapped ${cppFiles.size} core files with ${samples} samples and ${robots.cppFiles.size} ` +
         `industrial robot files with ${robots.samples} samples. ` +

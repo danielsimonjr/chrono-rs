@@ -160,14 +160,23 @@ impl Model {
         self.displacement(origin, -offset)
     }
 
-    fn particle(self, position: Vec3, velocity: Vec3, density: f64) -> Option<Particle> {
+    // `pressure` None takes the equation-of-state pressure of `density`.
+    fn particle(
+        self,
+        position: Vec3,
+        velocity: Vec3,
+        density: f64,
+        pressure: Option<f64>,
+    ) -> Option<Particle> {
         let position = self.domain.map_or(position, |domain| domain.wrap(position));
-        let pressure = self.eos.pressure(
-            density,
-            self.rest_density,
-            self.sound_speed,
-            self.base_pressure,
-        );
+        let pressure = pressure.unwrap_or_else(|| {
+            self.eos.pressure(
+                density,
+                self.rest_density,
+                self.sound_speed,
+                self.base_pressure,
+            )
+        });
         (position.is_finite()
             && velocity.is_finite()
             && density > 0.
@@ -558,7 +567,31 @@ impl Fluid {
     /// Add a particle and return its stable zero-based index, or `None`
     /// for an invalid state or a fluid that already holds [MAX_PARTICLES].
     pub fn add_particle(&mut self, position: Vec3, velocity: Vec3, density: f64) -> Option<usize> {
-        let p = self.model.particle(position, velocity, density)?;
+        self.push_particle(position, velocity, density, None)
+    }
+
+    /// [Self::add_particle] with an initial pressure (Pa) in place of the equation-of-state
+    /// pressure of `density`, as `FsiDataManager::AddSphParticle` stores the pressure of a
+    /// `ParticlePropertiesCallback`. The next density step recomputes the pressure from the
+    /// equation of state. `None` for a non-finite pressure, as for an invalid state.
+    pub fn add_particle_with_pressure(
+        &mut self,
+        position: Vec3,
+        velocity: Vec3,
+        density: f64,
+        pressure: f64,
+    ) -> Option<usize> {
+        self.push_particle(position, velocity, density, Some(pressure))
+    }
+
+    fn push_particle(
+        &mut self,
+        position: Vec3,
+        velocity: Vec3,
+        density: f64,
+        pressure: Option<f64>,
+    ) -> Option<usize> {
+        let p = self.model.particle(position, velocity, density, pressure)?;
         let index = self.particles.len();
         if index >= MAX_PARTICLES {
             return None;
@@ -705,6 +738,7 @@ impl Fluid {
                         p.position + motion,
                         p.velocity + rate.acceleration * dt,
                         p.density + rate.density_rate * dt,
+                        None,
                     )
                     .ok_or(Error::InvalidState)?,
             );

@@ -23,10 +23,14 @@ fn scene(resistance: bool) -> System {
     })));
     assert!(world.set_max_penetration_recovery_speed(Some(0.01)));
     let mut ground = Body::new(1., Vec3::ZERO).unwrap();
+    // mesh-power.sh uses no envelope unless the case sets one.
+    ground.collision_envelope = 0.;
     ground.fixed = true;
     world.add_body(ground);
     for plate in [true, false] {
         let mut body = Body::new(if plate { 5. } else { 3. }, Vec3::ZERO).unwrap();
+        // mesh-power.sh uses no envelope unless the case sets one.
+        body.collision_envelope = 0.;
         let vertices = if plate {
             vec![
                 Vec3::new(-2., -2., 0.),
@@ -207,6 +211,8 @@ fn opposite_contact_powers_cancel_only_in_the_body_totals() {
     world.contact_damping = 0.;
     for x in [-0.875, 0., 0.875] {
         let mut body = Body::new(1., Vec3::X * x).unwrap();
+        // mesh-power.sh uses no envelope unless the case sets one.
+        body.collision_envelope = 0.;
         body.fixed = x != 0.;
         body.radius = 0.5;
         if !body.fixed {
@@ -234,6 +240,8 @@ fn overflowing_power_requires_a_clean_retry() {
     let mut world = System::new(Vec3::ZERO);
     for x in [0., 0.875] {
         let mut body = Body::new(1., Vec3::X * x).unwrap();
+        // mesh-power.sh uses no envelope unless the case sets one.
+        body.collision_envelope = 0.;
         body.radius = 0.5;
         world.add_body(body);
     }

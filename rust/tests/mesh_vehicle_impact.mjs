@@ -3,6 +3,13 @@
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {createSystem, parseChronoObjSurface} from "../web/chrono.mjs";
+
+// The generator of this scene uses no envelope unless a case sets one.
+function addSharp(world, spec = {}) {
+    const id = world.addBody(spec);
+    world.setCollisionEnvelope(id, 0);
+    return id;
+}
 const source=await WebAssembly.compile(await readFile(process.argv[2] ??
     "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const lines=async file=>(await readFile(new URL(file,import.meta.url),"utf8")).trim().split("\n");
@@ -38,8 +45,8 @@ for (const [i,path] of paths.entries()){
             tip.mesh.vertices.push(v(19));
             tip.mesh.triangles=[[0,2,1],[0,1,3],[0,3,2],[1,2,3]];
         }
-        const first=world.addBody(reverse ? tip : plate);
-        const second=world.addBody(reverse ? plate : tip);
+        const first=addSharp(world, reverse ? tip : plate);
+        const second=addSharp(world, reverse ? plate : tip);
         const id=reverse ? first : second;
         world.setVelocity(id,v(13));
         for(const [step,line] of trace.entries()){

@@ -2,6 +2,13 @@ import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {createSystem} from "../web/chrono.mjs";
 
+// The generator of this scene uses no envelope unless a case sets one.
+function addSharp(world, spec = {}) {
+    const id = world.addBody(spec);
+    world.setCollisionEnvelope(id, 0);
+    return id;
+}
+
 const source = await WebAssembly.compile(await readFile(process.argv[2] ??
     "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const rows = (await readFile(new URL("mesh-filter.csv",import.meta.url),"utf8")).trim().split("\n");
@@ -15,7 +22,7 @@ function scene(reverse) {
     for(let i=0;i<3;++i) {
         const role=reverse ? 2-i : i;
         const vertices=role ? [[0,-.125,0],[0,.125,0],[.25,0,.25]] : [[-4,-3,0],[4,-3,0],[0,4,0]];
-        const id=world.addBody({mass:2,inertia:[1,1,1],fixed:!role,
+        const id=addSharp(world, {mass:2,inertia:[1,1,1],fixed:!role,
             position:role ? [role===1 ? -.75 : .75,0,.1171875] : [0,0,0],
             mesh:{vertices,triangles:[[0,1,2]],sweepRadius:.0625}});
         if(role) world.setVelocity(id,[0,0,role===1 ? -.5 : -.75]);

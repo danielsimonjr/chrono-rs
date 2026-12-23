@@ -9,11 +9,11 @@ double GetVolume()	45	rust/src/hexa.rs Element::volume	createHexahedra element.s
 GetNode(unsigned int n)	47	rust/src/hexa/mesh.rs Mesh::position	createHexahedra mesh.state	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — Nodes are numbers in a Mesh, not shared node objects.
 GetHexahedronNode(	50	rust/src/hexa/mesh.rs Mesh::position	createHexahedra mesh.state	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — Nodes are numbers in a Mesh, not shared node objects.
 SetNodes(	52	rust/src/hexa.rs Element::new	createHexahedra element	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — The reference coordinates and the Mesh node numbers replace node pointers.
-SetDefaultIntegrationRule	77	rust/src/hexa.rs Kind::default_points	createHexahedra element	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — Select the rule when the element is created.
-SetReducedIntegrationRule	79	rust/src/hexa.rs Kind::reduced_points	createHexahedra element	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — Rows with the reduced rule in the reference CSV.
+SetDefaultIntegrationRule	77	rust/src/hexa.rs Kind::default_points	createHexahedra element	rust/tests/fea_hexa.rs (not named) + rust/tests/fea_hexa.mjs — Select the rule when the element is created.
+SetReducedIntegrationRule	79	rust/src/hexa.rs Kind::reduced_points	createHexahedra element	rust/tests/fea_hexa.rs (not named) + rust/tests/fea_hexa.mjs — Rows with the reduced rule in the reference CSV.
 SetIntegrationRule(	81	rust/src/hexa.rs Element::new	createHexahedra element	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — Points of 1, 8, 27 or 64. Other counts are rejected; Chrono leaves null Gauss points and crashes later.
 ShapeFunctions(	91	rust/src/hexa.rs shape_functions	createHexahedra element.shape	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — Compared at eight natural points.
-GetStateBlock(	96	rust/src/hexa.rs Element::state_block	createHexahedra element.state	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — Local displacements of absolute positions, so a rigid translation appears as a uniform value.
+GetStateBlock(	96	rust/src/hexa.rs Element::state_block	createHexahedra element.state	rust/tests/fea_hexa.rs (not named) + rust/tests/fea_hexa.mjs — Local displacements of absolute positions, so a rigid translation appears as a uniform value.
 ComputeJacobian(	101	rust/src/hexa.rs Element::jacobian	createHexahedra element.shape	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — Jacobian and the derivative matrix J1.
 ComputeMatrB(ChMatrixDynamic	106	rust/src/hexa.rs Element::strain_matrix	createHexahedra element.shape	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — The 6 by 3n matrix and the Jacobian determinant.
 ComputeMatrB(ChGaussPoint	110	missing — Gauss points are not objects; the matrix is evaluated at each point	missing	missing — Same matrix as the coordinate overload.

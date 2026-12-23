@@ -30,10 +30,14 @@ fn scene(resistant: bool) -> System {
     })));
     let face = TriangleMesh::from_obj("v 0 0 0\nv 2 0 0\nv 0 2 0\nf 1 2 3").unwrap();
     let mut floor = Body::new(1., Vec3::ZERO).unwrap();
+    // pjacobi-rigid.sh uses no envelope.
+    floor.collision_envelope = 0.;
     floor.fixed = true;
     floor.mesh = Some(CollisionMesh::new(face).unwrap());
     floor.mesh_sweep_radius = SWEEP;
     let mut ball = Body::new(MASS, Vec3::new(0.5, 0.5, 0.25 + SWEEP - 1. / 128.)).unwrap();
+    // pjacobi-rigid.sh uses no envelope.
+    ball.collision_envelope = 0.;
     ball.radius = 0.25;
     ball.inertia = Vec3::new(INERTIA, INERTIA, INERTIA);
     ball.velocity = 0.5 * Vec3::X;

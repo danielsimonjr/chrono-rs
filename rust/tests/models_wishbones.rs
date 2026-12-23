@@ -45,15 +45,14 @@ fn values(s: &DoubleSpec) -> Vec<f64> {
     v.extend([s.spindle.radius, s.spindle.width, s.upright.mass]);
     xyz(&mut v, s.upright.com);
     xyz(&mut v, s.upright.inertia);
-    // The reader rejects nonzero products of inertia.
-    xyz(&mut v, Vec3::ZERO);
+    xyz(&mut v, s.upright_products);
     v.push(s.upright.radius);
     for arm in [&s.upper, &s.lower] {
         assert_eq!(arm.bushing, None);
         v.push(arm.mass);
         xyz(&mut v, arm.com);
         xyz(&mut v, arm.inertia);
-        xyz(&mut v, Vec3::ZERO);
+        xyz(&mut v, arm.products);
         v.push(arm.radius);
         for p in [arm.points.front, arm.points.back, arm.points.upright] {
             xyz(&mut v, p);

@@ -2,7 +2,9 @@
 // rows of one class: key path ('|' between object levels), kind (s string,
 // n number, v numeric array, t two-column table flattened row by row, b boolean)
 // and value. A key that ends in [] holds an array with one object; keys
-// name[0], name[1], ... in order hold the objects of one array.
+// name[0], name[1], ... in order hold the objects of one array. A row of kind
+// N, V, T (compiled()) or S (compiled_s()) holds the value that the compiled
+// class gives where it contradicts its documentation; json() leaves it out.
 // tsv() writes the rows of rust/src/vehicle_models/*.tsv; json() writes the same
 // description as nested JSON for the C++ template readers.
 #pragma once
@@ -48,6 +50,12 @@ struct Doc {
     void b(const std::string& p, bool x) { rows.push_back({split(p), 'b', {}, x ? "true" : "false"}); }
     void v(const std::string& p, std::vector<double> x) { rows.push_back({split(p), 'v', x, ""}); }
     void v3(const std::string& p, const ChVector3d& x) { v(p, {x.x(), x.y(), x.z()}); }
+    // The compiled value of the key p of kind n, v or t (numbers as v() takes them, t flattened).
+    void compiled(const std::string& p, char kind, std::vector<double> x) {
+        rows.push_back({split(p), char(kind - 'a' + 'A'), x, ""});
+    }
+    // The compiled value of the string key p.
+    void compiled_s(const std::string& p, const std::string& x) { rows.push_back({split(p), 'S', {}, x}); }
     void t(const std::string& p, const std::vector<std::pair<double, double>>& x) {
         std::vector<double> flat;
         for (auto& q : x) {
@@ -62,7 +70,7 @@ struct Doc {
             for (size_t i = 0; i < r.path.size(); i++)
                 o << (i ? "|" : "") << r.path[i];
             o << '\t' << r.kind << '\t';
-            if (r.kind == 's' || r.kind == 'b')
+            if (r.kind == 's' || r.kind == 'S' || r.kind == 'b')
                 o << r.s;
             for (size_t i = 0; i < r.v.size(); i++)
                 o << (i ? "," : "") << num(r.v[i]);
@@ -70,7 +78,11 @@ struct Doc {
         }
     }
     // Nested JSON with objects in the order of their first key.
-    std::string json() const { return object(0, 0, rows.size()); }
+    std::string json() const {
+        Doc d = *this;
+        d.rows.erase(std::remove_if(d.rows.begin(), d.rows.end(), [](const Row& r) { return r.kind < 'a'; }), d.rows.end());
+        return d.object(0, 0, d.rows.size());
+    }
     std::string value(const Row& r) const {
         switch (r.kind) {
             case 's':

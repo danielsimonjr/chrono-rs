@@ -10,8 +10,9 @@ fn inertia(fields: &Object, key: &str) -> Option<f64> {
 }
 
 impl ShaftPowertrainSpec {
-    /// Combine the engine and transmission contributions on the motor shaft
-    /// and block. Convert engine speeds and shift thresholds from RPM to rad/s.
+    /// Keep the engine and transmission inertias of the motor shaft and block
+    /// apart: [Self::install] adds them, [Self::install_assembly] gives each
+    /// component its own shafts. Convert engine speeds and shift thresholds from RPM to rad/s.
     /// The torque converter maps use speed ratios and require no rescaling.
     pub fn from_json(engine: &str, transmission: &str) -> Option<Self> {
         let engine = Object::parse_tabulated(engine)?;
@@ -37,10 +38,14 @@ impl ShaftPowertrainSpec {
             _ => return None,
         };
         let spec = Self {
-            motor_inertia: inertia(&engine, "Motorshaft Inertia")?
-                + inertia(&transmission, "Motorshaft Inertia")?,
-            block_inertia: inertia(&engine, "Motor Block Inertia")?
-                + inertia(&transmission, "Transmission Block Inertia")?,
+            motor_inertias: [
+                inertia(&engine, "Motorshaft Inertia")?,
+                inertia(&transmission, "Motorshaft Inertia")?,
+            ],
+            block_inertias: [
+                inertia(&engine, "Motor Block Inertia")?,
+                inertia(&transmission, "Transmission Block Inertia")?,
+            ],
             input_inertia: inertia(&transmission, "Input Shaft Inertia")?,
             drive_inertia: inertia(&transmission, "Driveshaft Inertia")?,
             torque: curve(engine.pairs("Torque Map")?)?,
@@ -69,8 +74,8 @@ mod tests {
         let spec = ShaftPowertrainSpec::from_json(ENGINE, AUTO).unwrap();
         assert_eq!(
             [
-                spec.motor_inertia,
-                spec.block_inertia,
+                spec.motor_inertias[0] + spec.motor_inertias[1],
+                spec.block_inertias[0] + spec.block_inertias[1],
                 spec.input_inertia,
                 spec.drive_inertia
             ],

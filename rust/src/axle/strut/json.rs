@@ -81,7 +81,8 @@ impl StrutSpec {
         let spec = Self {
             spindle: Spindle::from_object(spindle)?,
             upright: Upright::from_object(upright)?,
-            lower: ControlArm::from_object(arm)?,
+            // Chrono reads diagonal "Inertia" here.
+            lower: ControlArm::from_object(arm).filter(|a| a.products == Vec3::ZERO)?,
             strut: StrutBody {
                 mass: strut.number("Mass")?,
                 inertia: strut.vector("Inertia")?,

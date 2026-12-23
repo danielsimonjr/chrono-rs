@@ -213,6 +213,17 @@ pub extern "C" fn emitter_set_box_remover(outside: u32, margin: f64) -> bool {
     })
 }
 
+/// Collision envelope and suggested safe margin in metres of the particles
+/// created from now on; false, unchanged, for a negative or non-finite value.
+#[no_mangle]
+pub extern "C" fn emitter_set_particle_collision(envelope: f64, margin: f64) -> bool {
+    EMITTER.with_borrow_mut(|state| {
+        state
+            .as_mut()
+            .is_some_and(|e| e.set_particle_collision(envelope, margin))
+    })
+}
+
 /// Cumulative kg removed by the box, or NaN if unconfigured.
 #[no_mangle]
 pub extern "C" fn emitter_removed_mass() -> f64 {
@@ -326,7 +337,8 @@ pub extern "C" fn emitter_data() -> *const f64 {
         .unwrap_or(std::ptr::null())
 }
 
-/// Configure the free collection box before the first step.
+/// Configure the free collection box before the first step. A NaN margin
+/// keeps the suggested safe margin of [crate::physics::Body::cuboid].
 #[no_mangle]
 pub extern "C" fn emitter_set_collector() -> bool {
     use crate::physics::{Body, Nsc};
@@ -338,7 +350,11 @@ pub extern "C" fn emitter_set_collector() -> bool {
         body.orientation = Quat::new(a[7], a[8], a[9], a[10]);
         body.velocity = vector(11);
         body.angular_velocity = vector(14);
-        body.mesh_box_margin = a[17];
+        // NaN keeps the safe margin of Body::cuboid, as a native collector.
+        if !a[17].is_nan() {
+            body.mesh_box_margin = a[17];
+        }
+        body.collision_envelope = a[23];
         let material = Nsc {
             friction: a[18],
             restitution: a[19],
