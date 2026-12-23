@@ -41,7 +41,7 @@ item or a test that never names the item.
 | src/chrono/utils | 18 | 658 | 381 | 0 | 277 | 42.1% |
 | src/chrono_cascade | 7 | 35 | 10 | 11 | 14 | 58.3% |
 | src/chrono_dem | 2 | 44 | 27 | 0 | 17 | 38.6% |
-| src/chrono_dem/gpu | 8 | 73 | 42 | 0 | 31 | 42.5% |
+| src/chrono_dem/gpu | 8 | 73 | 41 | 0 | 32 | 43.8% |
 | src/chrono_dem/physics | 4 | 187 | 160 | 0 | 27 | 14.4% |
 | src/chrono_dem/utils | 3 | 9 | 3 | 0 | 6 | 66.7% |
 | src/chrono_dem/visualization | 1 | 41 | 41 | 0 | 0 | 0.0% |
@@ -186,7 +186,7 @@ item or a test that never names the item.
 | src/chrono_vehicle/wheeled_vehicle/wheel | 1 | 13 | 1 | 0 | 12 | 92.3% |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 1 | 24 | 10 | 1 | 13 | 56.5% |
-| **All folders** | 1426 | 27699 | 13104 | 652 | 13943 | 51.6% |
+| **All folders** | 1426 | 27699 | 13103 | 652 | 13944 | 51.6% |
 
 ## Entries by header
 
@@ -699,7 +699,7 @@ item or a test that never names the item.
 | [ChDemGpuAlloc.h](ChDemGpuAlloc.h.tsv) | 4 | 4 | 0 | 0 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 0.0% | 0.0% | 0.0% |
 | [ChDemGpuMathUtils.cuh](ChDemGpuMathUtils.cuh.tsv) | 11 | 11 | 0 | 0 | 5 / 0 / 6 | 5 / 0 / 6 | 11 / 0 / 0 | 54.5% | 54.5% | 0.0% |
 | [ChDemHelpers.cuh](ChDemHelpers.cuh.tsv) | 10 | 0 | 0 | 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 | 100.0% | 100.0% | 100.0% |
-| [ChDemSMC.cuh](ChDemSMC.cuh.tsv) | 23 | 2 | 0 | 21 | 0 / 0 / 23 | 0 / 0 / 23 | 2 / 0 / 21 | 100.0% | 100.0% | 91.3% |
+| [ChDemSMC.cuh](ChDemSMC.cuh.tsv) | 23 | 1 | 0 | 22 | 0 / 0 / 23 | 0 / 0 / 23 | 1 / 0 / 22 | 100.0% | 100.0% | 95.7% |
 | [ChDemSMCtrimesh.cuh](ChDemSMCtrimesh.cuh.tsv) | 8 | 8 | 0 | 0 | 6 / 0 / 2 | 6 / 0 / 2 | 8 / 0 / 0 | 25.0% | 25.0% | 0.0% |
 | [ChDemBoundaryConditions.h](ChDemBoundaryConditions.h.tsv) | 20 | 5 | 0 | 15 | 5 / 0 / 15 | 5 / 0 / 15 | 5 / 0 / 15 | 75.0% | 75.0% | 75.0% |
 | [ChSystemDem.h](ChSystemDem.h.tsv) | 139 | 139 | 0 | 0 | 0 / 0 / 139 | 0 / 0 / 139 | 139 / 0 / 0 | 100.0% | 100.0% | 0.0% |
@@ -1618,7 +1618,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 22 | 0 / 0 / 22 | 0 / 0 / 22 | 0 / 0 / 22 | 100.0% | 100.0% | 100.0% |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 17 | 0 / 0 / 17 | 0 / 0 / 17 | 0 / 0 / 17 | 100.0% | 100.0% | 100.0% |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 27699 | 13104 | 652 | 13943 | 10033 / 656 / 17010 | 11818 / 657 / 15224 | 12015 / 670 / 15014 | 62.9% | 56.3% | 55.5% |
+| **All reviewed declarations** | 27699 | 13103 | 652 | 13944 | 10033 / 656 / 17010 | 11818 / 657 / 15224 | 12014 / 670 / 15015 | 62.9% | 56.3% | 55.6% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
