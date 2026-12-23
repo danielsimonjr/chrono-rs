@@ -19272,8 +19272,27 @@ export async function createAssetShapes(source) {
         getModifiedVertices() { const v = state(4); return v.slice(13, 13 + v[3]); },
         getBoundingBox: () => box(state(4).slice(7, 13)),
     };
+    const cam = () => Array.from(geometryResult(wasm, wasm.asset_camera_get()));
+    const setCam = (field, v) => ok(wasm.asset_camera_set(field, ...(Array.isArray(v) ? v.map(number) : [number(v), 0, 0])));
+    const camera = {
+        setPosition: p => setCam(0, p),
+        getPosition: () => cam().slice(0, 3),
+        setAimPoint: p => setCam(1, p),
+        getAimPoint: () => cam().slice(3, 6),
+        setUpVector: p => setCam(2, p),
+        getUpVector: () => cam().slice(6, 9),
+        setAngle: deg => setCam(3, deg),
+        getAngle: () => cam()[9],
+        setFOV: f => setCam(4, f),
+        getFOV: () => cam()[10],
+        setHVratio: r => setCam(5, r),
+        getHVratio: () => cam()[11],
+        setOrthographic: on => setCam(6, on ? 1 : 0),
+        isOrthographic: () => cam()[12] === 1,
+        update() {},
+    };
     return {
-        properties, modelFile, line, path, mesh,
+        properties, modelFile, line, path, mesh, camera,
         reset: () => wasm.asset_shape_reset(),
         memoryBytes: () => wasm.memory.buffer.byteLength,
     };

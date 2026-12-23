@@ -9501,9 +9501,10 @@ before the end of the window. A reset or restore invalidates open scans.
   and `bounding_box(contents)` from OBJ or STL bytes, since there is no
   file system), `LineShape` and `PathShape` (curve, name, render points,
   thickness) and `TriangleMeshShape` (mesh, flags, scale, modified
-  vertices). Boxes follow C++: a Bézier line bounds its knots, other
+  vertices), and `Camera` for ChCamera. Boxes follow C++: a Bézier line bounds its knots, other
   curves keep the empty box. `await createAssetShapes(source)` exposes one
-  shape of each kind (`properties`, `modelFile`, `line`, `path`, `mesh`)
+  shape of each kind (`properties`, `modelFile`, `line`, `path`, `mesh`,
+  `camera`)
   with the C++ method names. The replay assets-data-shapes checks them.
 - `rays::Material` carries the appearance values of ChVisualMaterial
   with its setters (`set_ambient_color`, `set_fresnel_exp` and the

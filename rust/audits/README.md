@@ -15,7 +15,7 @@ item or a test that never names the item.
 
 | Header | Reviewed | Rust gaps | JavaScript gaps | No test evidence | Test does not name it |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| [ChCamera.h](ChCamera.h.tsv) | 20 | 9 | 14 | 9 | 0 |
+| [ChCamera.h](ChCamera.h.tsv) | 20 | 3 | 3 | 3 | 0 |
 | [ChColor.h](ChColor.h.tsv) | 14 | 2 | 2 | 2 | 0 |
 | [ChColormap.h](ChColormap.h.tsv) | 13 | 2 | 2 | 2 | 0 |
 | [ChGlyphs.h](ChGlyphs.h.tsv) | 20 | 7 | 7 | 7 | 0 |
@@ -40,7 +40,7 @@ item or a test that never names the item.
 | [ChVisualShapeSphere.h](ChVisualShapeSphere.h.tsv) | 10 | 5 | 5 | 5 | 0 |
 | [ChVisualShapeSurface.h](ChVisualShapeSurface.h.tsv) | 16 | 7 | 7 | 7 | 0 |
 | [ChVisualShapeTriangleMesh.h](ChVisualShapeTriangleMesh.h.tsv) | 21 | 3 | 3 | 3 | 0 |
-| [ChVisualShapes.h](ChVisualShapes.h.tsv) | 16 | 1 | 1 | 1 | 0 |
+| [ChVisualShapes.h](ChVisualShapes.h.tsv) | 16 | 0 | 0 | 0 | 0 |
 | [ChVisualSystem.h](ChVisualSystem.h.tsv) | 74 | 36 | 40 | 42 | 0 |
 | [ChCollisionInfo.h](ChCollisionInfo.h.tsv) | 16 | 6 | 15 | 6 | 0 |
 | [ChCollisionModel.h](ChCollisionModel.h.tsv) | 45 | 17 | 27 | 18 | 0 |
@@ -1441,7 +1441,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27699 | 10479 | 12161 | 11690 | 2381 |
+| **All reviewed declarations** | 27699 | 10472 | 12149 | 11683 | 2381 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

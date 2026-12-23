@@ -5,8 +5,8 @@
 use super::geometry::{DATA, INPUT};
 use crate::{
     assets::shape::{
-        LineShape, ModelFileShape, PathShape, ShapeLine, ShapeProperties, TriangleMeshShape,
-        MAX_MODIFIED_VERTICES,
+        Camera, LineShape, ModelFileShape, PathShape, ShapeLine, ShapeProperties,
+        TriangleMeshShape, MAX_MODIFIED_VERTICES,
     },
     geometry::Aabb,
     line_bezier::LineBezier,
@@ -24,6 +24,7 @@ struct Shapes {
     line: LineShape,
     path: PathShape,
     mesh: TriangleMeshShape,
+    camera: Camera,
 }
 
 thread_local! {
@@ -274,4 +275,52 @@ pub extern "C" fn asset_shape_mesh_modified(len: usize) -> u32 {
     SHAPES
         .with_borrow_mut(|s| s.mesh.set_modified_vertices(&indices))
         .is_some() as u32
+}
+
+/// Sets a camera field: 0 position, 1 aim point, 2 up vector (x, y, z);
+/// 3 angle in degrees, 4 FOV, 5 HV ratio, 6 orthographic (x ≠ 0) from x.
+/// Returns 1, or 0 with the camera unchanged.
+#[no_mangle]
+pub extern "C" fn asset_camera_set(field: u32, x: f64, y: f64, z: f64) -> u32 {
+    let v = Vec3::new(x, y, z);
+    SHAPES.with_borrow_mut(|s| {
+        let c = &mut s.camera;
+        match field {
+            0 => c.set_position(v),
+            1 => c.set_aim_point(v),
+            2 => c.set_up_vector(v),
+            3 => c.set_angle(x),
+            4 => c.set_fov(x),
+            5 => c.set_hv_ratio(x),
+            6 => x.is_finite().then(|| c.set_orthographic(x != 0.)),
+            _ => None,
+        }
+        .is_some() as u32
+    })
+}
+
+/// Writes position, aim point, up vector, angle, FOV, HV ratio and the
+/// orthographic flag of the camera; returns 13.
+#[no_mangle]
+pub extern "C" fn asset_camera_get() -> usize {
+    let v = SHAPES.with_borrow(|s| {
+        let c = &s.camera;
+        let (p, a, u) = (c.position(), c.aim_point(), c.up_vector());
+        vec![
+            p.x,
+            p.y,
+            p.z,
+            a.x,
+            a.y,
+            a.z,
+            u.x,
+            u.y,
+            u.z,
+            c.angle(),
+            c.fov(),
+            c.hv_ratio(),
+            f64::from(u8::from(c.is_orthographic())),
+        ]
+    });
+    output(v)
 }

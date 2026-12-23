@@ -444,3 +444,105 @@ impl TriangleMeshShape {
             .map_or_else(Aabb::default, |m| m.mesh.bounds())
     }
 }
+
+/// ChCamera: a camera asset with position, aim point, up direction, angle
+/// in degrees, a focus value (FOV), a width to height ratio and a
+/// projection flag. Defaults: at (0, 1, 1) aiming at the origin, Y up,
+/// 50 degrees, FOV 3, ratio 4/3, perspective.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Camera {
+    position: Vec3,
+    aim_point: Vec3,
+    up_vector: Vec3,
+    angle: f64,
+    fov: f64,
+    hv_ratio: f64,
+    orthographic: bool,
+}
+
+impl Default for Camera {
+    fn default() -> Self {
+        Self {
+            position: Vec3::new(0., 1., 1.),
+            aim_point: Vec3::new(0., 0., 0.),
+            up_vector: Vec3::new(0., 1., 0.),
+            angle: 50.,
+            fov: 3.,
+            hv_ratio: crate::math::utils::FOUR_THIRDS,
+            orthographic: false,
+        }
+    }
+}
+
+impl Camera {
+    /// SetPosition: finite only.
+    pub fn set_position(&mut self, p: Vec3) -> Option<()> {
+        p.is_finite().then(|| self.position = p)
+    }
+    /// GetPosition.
+    pub fn position(&self) -> Vec3 {
+        self.position
+    }
+    /// SetAimPoint: finite only.
+    pub fn set_aim_point(&mut self, p: Vec3) -> Option<()> {
+        p.is_finite().then(|| self.aim_point = p)
+    }
+    /// GetAimPoint.
+    pub fn aim_point(&self) -> Vec3 {
+        self.aim_point
+    }
+    /// SetUpVector: stored normalized as ChVector3::GetNormalized does,
+    /// the X axis for a vector shorter than the smallest normal double.
+    pub fn set_up_vector(&mut self, up: Vec3) -> Option<()> {
+        if !up.is_finite() {
+            return None;
+        }
+        let len = (up.x * up.x + up.y * up.y + up.z * up.z).sqrt();
+        self.up_vector = if len < f64::MIN_POSITIVE {
+            Vec3::new(1., 0., 0.)
+        } else {
+            let s = 1. / len;
+            Vec3::new(up.x * s, up.y * s, up.z * s)
+        };
+        Some(())
+    }
+    /// GetUpVector.
+    pub fn up_vector(&self) -> Vec3 {
+        self.up_vector
+    }
+    /// SetAngle in degrees: finite only.
+    pub fn set_angle(&mut self, degrees: f64) -> Option<()> {
+        degrees.is_finite().then(|| self.angle = degrees)
+    }
+    /// GetAngle in degrees.
+    pub fn angle(&self) -> f64 {
+        self.angle
+    }
+    /// SetFOV: finite only.
+    pub fn set_fov(&mut self, fov: f64) -> Option<()> {
+        fov.is_finite().then(|| self.fov = fov)
+    }
+    /// GetFOV.
+    pub fn fov(&self) -> f64 {
+        self.fov
+    }
+    /// SetHVratio: finite only.
+    pub fn set_hv_ratio(&mut self, ratio: f64) -> Option<()> {
+        ratio.is_finite().then(|| self.hv_ratio = ratio)
+    }
+    /// GetHVratio.
+    pub fn hv_ratio(&self) -> f64 {
+        self.hv_ratio
+    }
+    /// SetOrthographic.
+    pub fn set_orthographic(&mut self, on: bool) {
+        self.orthographic = on;
+    }
+    /// IsOrthographic.
+    pub fn is_orthographic(&self) -> bool {
+        self.orthographic
+    }
+    /// ChCamera::Update: the base class does nothing; a camera that
+    /// follows its owner is placed by the caller.
+    pub fn update(&mut self) {}
+}

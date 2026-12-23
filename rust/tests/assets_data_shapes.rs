@@ -3,8 +3,8 @@
 //! src/tests/rust/assets-data-shapes.sh, to the bit.
 use chrono_rs::{
     assets::shape::{
-        LineShape, ModelFileShape, PathShape, ShapeLine, ShapeProperties, TriangleMeshShape,
-        MAX_MATERIALS, MAX_MODIFIED_VERTICES, MAX_NAME, MAX_RENDER_POINTS,
+        Camera, LineShape, ModelFileShape, PathShape, ShapeLine, ShapeProperties,
+        TriangleMeshShape, MAX_MATERIALS, MAX_MODIFIED_VERTICES, MAX_NAME, MAX_RENDER_POINTS,
     },
     curve::BezierCurve,
     geometry::Aabb,
@@ -230,6 +230,38 @@ fn shapes_match_chrono() {
     mesh.set_name("hull").unwrap();
     assert_eq!(bits(&state(&mesh)), bits(find(&rows, 5., 1.)));
     assert_eq!(mesh.name(), text(2.));
+
+    let mut cam = Camera::default();
+    let camera = |c: &Camera| {
+        let mut v = vec3(c.position());
+        v.extend(vec3(c.aim_point()));
+        v.extend(vec3(c.up_vector()));
+        v.extend([c.angle(), c.fov(), c.hv_ratio(), flag(c.is_orthographic())]);
+        v
+    };
+    assert_eq!(bits(&camera(&cam)), bits(find(&rows, 7., 0.)));
+    cam.set_position(Vec3::new(3., -2., 7.5)).unwrap();
+    cam.set_aim_point(Vec3::new(0.5, 0.25, -1.)).unwrap();
+    cam.set_up_vector(Vec3::new(0.3, 2., -0.4)).unwrap();
+    cam.set_angle(35.).unwrap();
+    cam.set_fov(1.25).unwrap();
+    cam.set_hv_ratio(16. / 9.).unwrap();
+    cam.set_orthographic(true);
+    cam.update();
+    assert_eq!(bits(&camera(&cam)), bits(find(&rows, 7., 1.)));
+    cam.set_up_vector(Vec3::new(0., 0., 0.)).unwrap();
+    assert_eq!(bits(&camera(&cam)), bits(find(&rows, 7., 2.)));
+    let before = cam;
+    assert!(cam.set_position(Vec3::new(f64::NAN, 0., 0.)).is_none());
+    assert!(cam
+        .set_up_vector(Vec3::new(f64::INFINITY, 0., 0.))
+        .is_none());
+    assert!(
+        cam.set_fov(f64::NAN).is_none()
+            && cam.set_angle(f64::INFINITY).is_none()
+            && cam.set_hv_ratio(f64::NAN).is_none()
+    );
+    assert_eq!(cam, before);
     assert_eq!(mesh.mesh().unwrap().mesh.vertices().len(), 4);
 }
 

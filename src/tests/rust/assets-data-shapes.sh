@@ -3,7 +3,8 @@
 # ChVisualShape properties, ChVisualShapeModelFile, Line, Path and TriangleMesh.
 #   Each row: step, case, values. Bounding boxes are min xyz, max xyz. Text is
 #   printed as byte codes. Steps: 0 base properties, 1 materials, 2 model file,
-#   3 line, 4 path, 5 triangle mesh, 6 text (case: 0 file name, 1 line name, 2 mesh name).
+#   3 line, 4 path, 5 triangle mesh, 6 text (case: 0 file name, 1 line name, 2 mesh name),
+#   7 camera (position, aim point, up vector, angle, FOV, HV ratio, orthographic).
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -41,6 +42,7 @@ endfacet
 endsolid wedge
 STL
 cat > "$tmp/reference.cpp" <<'CPP'
+#include "chrono/assets/ChCamera.h"
 #include "chrono/assets/ChVisualMaterial.h"
 #include "chrono/assets/ChVisualShapeBox.h"
 #include "chrono/assets/ChVisualShapeLine.h"
@@ -191,6 +193,27 @@ int main(int argc, char** argv) {
         std::cout << ',' << i;
     std::cout << '\n';
     text(2, mesh.GetName());
+
+    ChCamera cam;
+    auto camera = [&](int c) {
+        std::cout << "7," << c;
+        for (auto& v : {cam.GetPosition(), cam.GetAimPoint(), cam.GetUpVector()})
+            std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z();
+        std::cout << ',' << cam.GetAngle() << ',' << cam.GetFOV() << ',' << cam.GetHVratio() << ','
+                  << cam.IsOrthographic() << '\n';
+    };
+    camera(0);
+    cam.SetPosition(ChVector3d(3, -2, 7.5));
+    cam.SetAimPoint(ChVector3d(0.5, 0.25, -1));
+    cam.SetUpVector(ChVector3d(0.3, 2, -0.4));
+    cam.SetAngle(35);
+    cam.SetFOV(1.25);
+    cam.SetHVratio(16.0 / 9.0);
+    cam.SetOrthographic(true);
+    cam.Update();
+    camera(1);
+    cam.SetUpVector(ChVector3d(0, 0, 0));
+    camera(2);
 }
 CPP
 "$compiler" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \
