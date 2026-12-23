@@ -146,7 +146,11 @@ int main(int, char** argv) {
                 run(variant, reread(*e, dir + "/engine.json"),
                     std::make_shared<AutomaticTransmissionSimpleMap>(dir + "/transmission.json"), rows);
             out << a;
-            worst = std::max(worst, difference(a, b));
+            // A gearbox with one forward gear has no shift points and no probe
+            // rows; modelpower::difference reads no row of either and reports
+            // a length mismatch for two empty texts.
+            if (!a.empty() || !b.empty())
+                worst = std::max(worst, difference(a, b));
         };
         both(csv, sweep(top));
         both(shift, probe(*t));
