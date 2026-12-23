@@ -1003,7 +1003,7 @@ item or a test that never names the item.
 | [camera_hapke_shader.cuh](camera_hapke_shader.cuh.tsv) | 1 | 0 | 0 | 1 | 0 |
 | [camera_legacy_shader.cuh](camera_legacy_shader.cuh.tsv) | 6 | 0 | 0 | 6 | 0 |
 | [camera_path_shader.cuh](camera_path_shader.cuh.tsv) | 3 | 0 | 0 | 3 | 0 |
-| [camera_shader.cuh](camera_shader.cuh.tsv) | 3 | 0 | 0 | 2 | 0 |
+| [camera_shader.cuh](camera_shader.cuh.tsv) | 3 | 0 | 0 | 2 | 1 |
 | [camera_utils.cuh](camera_utils.cuh.tsv) | 1 | 0 | 0 | 1 | 0 |
 | [camera_volumetric_shader.cuh](camera_volumetric_shader.cuh.tsv) | 6 | 2 | 2 | 6 | 0 |
 | [depth_cam_shader.cuh](depth_cam_shader.cuh.tsv) | 2 | 0 | 0 | 2 | 0 |
@@ -1341,7 +1341,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 26377 | 10082 | 11872 | 11358 | 2300 |
+| **All reviewed declarations** | 26377 | 10082 | 11872 | 11358 | 2301 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
