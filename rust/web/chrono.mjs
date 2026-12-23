@@ -6441,8 +6441,8 @@ export async function factorHarmonic(source, { size, stiffness, mass, frequency,
 
 // Modes of linear systems with constraints, from Chrono's ChModalProblem and
 // ChRigidBodyModes. Matrices are lists of [row, column, value] with SI units;
-// `jacobian` has `constraints` rows. Frequencies are in rad/s, except the spans in Hz and the natural and damped
-// frequencies of dampedModes.
+// `jacobian` has `constraints` rows. Request frequencies and the natural and damped frequencies of dampedModes are
+// in Hz; eigenvalues are in the angular units of the matrices.
 function modalSystem({ size, constraints = 0, mass, stiffness, damping = [], jacobian = [] } = {}) {
     check(Number.isInteger(size) && size > 0 && Number.isInteger(constraints) && constraints >= 0);
     check(size + constraints <= 5000);
@@ -6461,14 +6461,11 @@ function modalSystem({ size, constraints = 0, mass, stiffness, damping = [], jac
     };
 }
 
-// The requests of a modal solve: `requests` [count, frequency in rad/s] or `spans` [count, frequency in Hz], exactly
-// one of them, at most 1000 pairs. Returns the pairs and the unit flag (1 for Hz).
-function modeRequests(requests, spans) {
-    check((requests === undefined) !== (spans === undefined));
-    const list = requests ?? spans;
-    check(Array.isArray(list) && list.length <= 1000);
-    check(list.every(r => r?.length === 2 && Number.isInteger(r[0]) && r[0] >= 0 && Number.isFinite(r[1])));
-    return [list, spans === undefined ? 0 : 1];
+// The requests of a modal solve: at most 1000 pairs [count, frequency in Hz].
+function modeRequests(requests) {
+    check(Array.isArray(requests) && requests.length <= 1000);
+    check(requests.every(r => r?.length === 2 && Number.isInteger(r[0]) && r[0] >= 0 && Number.isFinite(r[1])));
+    return requests;
 }
 
 export async function createModalEigen(source) {
@@ -6495,17 +6492,17 @@ export async function createModalEigen(source) {
             };
         },
         // Modes of (K + lambda M) u + Cq' mu = 0, Cq u = 0 with lambda = -w^2, closest to each
-        // request [count, frequency] (angular frequency in rad/s, as ChGeneralizedEigenSolver) or, in place of
-        // requests, each span [count, frequency] in Hz (ChModalAnalysis::ChFreqSpan, converted as GetRequests). Eigenvalues and vectors are [re, im] pairs; a vector holds
+        // request [count, frequency], the base frequency in Hz as ChModalAnalysis::ChFreqSpan; the module turns it
+        // into the angular frequency 2 pi frequency of the C++ eigensolvers, as GetRequests does. Eigenvalues and vectors are [re, im] pairs; a vector holds
         // the positions and, unless positionsOnly, the multipliers. By increasing |lambda|.
         // Kinds 2 to 4: at most 400 unknowns (size + constraints, 2 size + constraints damped), at
         // most 100 modes over all requests and 1e6 iterations.
-        undampedModes(system, { requests, spans, scaleConstraints = true, positionsOnly = false,
+        undampedModes(system, { requests, scaleConstraints = true, positionsOnly = false,
             tolerance = 1e-6, maxIterations = 500 } = {}) {
-            const [list, hertz] = modeRequests(requests, spans);
+            const list = modeRequests(requests);
             check(tolerance > 0 && Number.isInteger(maxIterations) && maxIterations > 0);
             const v = run(2, system, [Number(scaleConstraints), Number(positionsOnly), tolerance,
-                maxIterations, hertz, list.length], list.flat());
+                maxIterations, list.length], list.flat());
             const count = v[0], length = system.size + (positionsOnly ? 0 : system.constraints ?? 0);
             const pairs = (start, n) => Array.from({ length: n }, (_, i) => [v[start + 2 * i], v[start + 2 * i + 1]]);
             return {
@@ -6515,12 +6512,12 @@ export async function createModalEigen(source) {
         },
         // The modes of undampedModes for symmetric matrices, by the Lanczos method. The eigenvalues
         // are real, the vectors orthonormal in the mass matrix (positions), as [re, im] pairs.
-        lanczosModes(system, { requests, spans, scaleConstraints = true, positionsOnly = false,
+        lanczosModes(system, { requests, scaleConstraints = true, positionsOnly = false,
             tolerance = 1e-6, maxIterations = 500 } = {}) {
-            const [list, hertz] = modeRequests(requests, spans);
+            const list = modeRequests(requests);
             check(tolerance > 0 && Number.isInteger(maxIterations) && maxIterations > 0);
             const v = run(4, system, [Number(scaleConstraints), Number(positionsOnly), tolerance,
-                maxIterations, hertz, list.length], list.flat());
+                maxIterations, list.length], list.flat());
             const count = v[0], length = system.size + (positionsOnly ? 0 : system.constraints ?? 0);
             const pairs = (start, n) => Array.from({ length: n }, (_, i) => [v[start + 2 * i], v[start + 2 * i + 1]]);
             return {
@@ -6549,17 +6546,17 @@ export async function createModalEigen(source) {
             };
         },
         // Modes of (lambda^2 M + lambda R + K) u + Cq' mu = 0, Cq u = 0 closest to each request
-        // [count, frequency]; the eigenvalue of an undamped mode with angular frequency w is i w.
+        // [count, frequency in Hz]; the eigenvalue of an undamped mode with angular frequency w is i w.
         // Eigenvalues and vectors are [re, im] pairs, by increasing |lambda|, with the natural
         // frequency |lambda| / 2 pi, the damped frequency Im lambda / 2 pi (Hz) and the damping
         // ratio of each mode. A vector holds the positions or, unless positionsOnly, the state
         // [u; lambda u; mu].
-        dampedModes(system, { requests, spans, scaleConstraints = true, positionsOnly = false,
+        dampedModes(system, { requests, scaleConstraints = true, positionsOnly = false,
             tolerance = 1e-6, maxIterations = 500 } = {}) {
-            const [list, hertz] = modeRequests(requests, spans);
+            const list = modeRequests(requests);
             check(tolerance > 0 && Number.isInteger(maxIterations) && maxIterations > 0);
             const v = run(3, system, [Number(scaleConstraints), Number(positionsOnly), tolerance,
-                maxIterations, hertz, list.length], list.flat());
+                maxIterations, list.length], list.flat());
             const count = v[0], m = system.constraints ?? 0;
             const length = positionsOnly ? system.size : 2 * system.size + m;
             const pairs = (start, n) => Array.from({ length: n }, (_, i) => [v[start + 2 * i], v[start + 2 * i + 1]]);

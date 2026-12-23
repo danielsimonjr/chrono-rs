@@ -4,7 +4,7 @@
 //! residuals of the equations). The copies of a repeated eigenvalue reach only 6e-8 in Chrono's
 //! residual, which the declared span bound includes.
 use chrono_rs::modal_eigen::{
-    FreqSpan, KrylovSchurSolver, LanczosSolver, ModalError, ModeRequest, SparseMatrix,
+    KrylovSchurSolver, LanczosSolver, ModalError, ModeRequest, SparseMatrix,
 };
 
 #[path = "common/modal.rs"]
@@ -28,11 +28,11 @@ fn chrono_modes_converged_quantities() {
     );
 }
 
-/// `ChModalAnalysis::ChFreqSpan` takes Hz and `GetRequests` turns it into rad/s. The chain `M = I`,
-/// `K = [2 -1; -1 2]` has the angular frequencies 1 and sqrt(3) rad/s: a span at sqrt(3) / 2 pi Hz finds the
-/// upper mode (lambda = -3), which a request at the same number in rad/s would miss. Tolerance 1e-10.
+/// A request is a `ChModalAnalysis::ChFreqSpan` in Hz, turned into rad/s as `GetRequests` does. The chain `M = I`,
+/// `K = [2 -1; -1 2]` has the angular frequencies 1 and sqrt(3) rad/s: a request at sqrt(3) / 2 pi Hz finds the upper
+/// mode (lambda = -3), which the same number taken as rad/s would miss. Tolerance 1e-10.
 #[test]
-fn frequency_spans_are_in_hertz() {
+fn request_frequencies_are_in_hertz() {
     use std::f64::consts::TAU;
     const TOLERANCE: f64 = 1e-10;
     let m = SparseMatrix::from_triplets(2, 2, [(0, 0, 1.), (1, 1, 1.)]).unwrap();
@@ -40,19 +40,27 @@ fn frequency_spans_are_in_hertz() {
         .unwrap();
     let none = SparseMatrix::from_triplets(0, 2, []).unwrap();
     for (w, lambda) in [(1f64, -1.), (3f64.sqrt(), -3.)] {
-        let spans = [FreqSpan {
+        let requests = [ModeRequest {
             count: 1,
             frequency: w / TAU,
         }];
-        let requests = FreqSpan::requests(&spans);
-        assert_eq!(requests.len(), 1);
-        assert_eq!(requests[0].count, 1);
-        assert!((requests[0].frequency - w).abs() < TOLERANCE);
+        assert!((requests[0].angular_frequency() - w).abs() < TOLERANCE);
         let krylov = KrylovSchurSolver::default()
             .solve_undamped(&m, &k, &none, &requests, true, true)
             .unwrap();
         let lanczos = LanczosSolver::default()
             .solve_undamped(&m, &k, &none, &requests, true, true)
+            .unwrap();
+        let damped = KrylovSchurSolver::default()
+            .solve_quadratic(
+                &m,
+                &SparseMatrix::from_triplets(2, 2, []).unwrap(),
+                &k,
+                &none,
+                &requests,
+                true,
+                true,
+            )
             .unwrap();
         for found in [&krylov, &lanczos] {
             assert_eq!(found.eigenvalues.len(), 1);
@@ -62,8 +70,14 @@ fn frequency_spans_are_in_hertz() {
                 found.eigenvalues
             );
         }
+        // The quadratic solver gives i w for an undamped mode.
+        assert_eq!(damped.eigenvalues.len(), 1);
+        assert!(
+            (-damped.eigenvalues[0].im.powi(2) - lambda).abs() < TOLERANCE,
+            "{w}: {:?}",
+            damped.eigenvalues
+        );
     }
-    assert!(FreqSpan::requests(&[]).is_empty());
 }
 
 #[test]

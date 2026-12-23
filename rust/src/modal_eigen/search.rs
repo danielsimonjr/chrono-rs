@@ -12,32 +12,19 @@ use crate::dense::Cholesky;
 use crate::distribution::Random;
 use std::f64::consts::TAU;
 
-/// Request for `count` modes with the eigenvalues closest to that of a mode with
-/// the angular frequency `frequency` (rad/s), the base frequency.
+/// `ChModalAnalysis::ChFreqSpan`: a request for `count` modes with the eigenvalues closest to that of a mode with the
+/// base frequency `frequency` in Hz. The solvers turn it into the angular frequency of
+/// [ModeRequest::angular_frequency], as `ChModalAnalysis::GetRequests` does for the C++ eigensolvers, which take rad/s.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ModeRequest {
     pub count: usize,
     pub frequency: f64,
 }
 
-/// `ChModalAnalysis::ChFreqSpan`: `count` modes around the base frequency `frequency` in Hz, the unit of the C++
-/// analysis classes. [FreqSpan::requests] converts spans to the [ModeRequest] of the eigensolvers, in rad/s.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct FreqSpan {
-    pub count: usize,
-    pub frequency: f64,
-}
-
-impl FreqSpan {
-    /// `ChModalAnalysis::GetRequests`: each span as a request at the angular frequency `2 pi frequency` in rad/s.
-    pub fn requests(spans: &[FreqSpan]) -> Vec<ModeRequest> {
-        spans
-            .iter()
-            .map(|s| ModeRequest {
-                count: s.count,
-                frequency: TAU * s.frequency,
-            })
-            .collect()
+impl ModeRequest {
+    /// `ChModalAnalysis::GetRequests`: the base frequency as an angular frequency, `2 pi frequency` in rad/s.
+    pub fn angular_frequency(&self) -> f64 {
+        TAU * self.frequency
     }
 }
 
@@ -173,10 +160,11 @@ fn find_modes(
     with_multipliers: bool,
 ) -> Result<Vec<Mode>, ModalError> {
     let mut sorted: Vec<ModeRequest> = requests.to_vec();
-    sorted.sort_by(|a, b| a.frequency.abs().total_cmp(&b.frequency.abs()));
+    sorted.sort_by(|a, b| (a.angular_frequency().abs()).total_cmp(&b.angular_frequency().abs()));
     let mut found: Vec<Vec<Mode>> = Vec::new();
     for request in sorted.iter().filter(|r| r.count >= 1) {
-        let mut modes = search.find_closest_modes(request.count, request.frequency.abs())?;
+        let shift = request.angular_frequency().abs();
+        let mut modes = search.find_closest_modes(request.count, shift)?;
         if with_multipliers {
             for mode in &mut modes {
                 mode.mu = search.multipliers(mode)?;
@@ -192,7 +180,7 @@ pub(super) fn solve_modes(
     requests: &[ModeRequest],
     positions_only: bool,
 ) -> Result<ModalSolution, ModalError> {
-    if requests.iter().any(|r| !r.frequency.is_finite()) {
+    if requests.iter().any(|r| !r.angular_frequency().is_finite()) {
         return Err(ModalError::InvalidInput);
     }
     search.setup()?;
@@ -804,7 +792,7 @@ impl Default for KrylovSchurSolver {
 }
 
 impl KrylovSchurSolver {
-    /// Modes of `(K + λ M) u + Cqᵀ μ = 0`, `Cq u = 0` with `λ = -w²`, closest to each request.
+    /// Modes of `(K + λ M) u + Cqᵀ μ = 0`, `Cq u = 0` with `λ = -w²`, closest to each request (Hz).
     /// With `scale_constraints` the rows of the Jacobian are scaled to unit norm. Returns the
     /// vectors of positions, with the multipliers appended unless `positions_only`.
     pub fn solve_undamped(
@@ -828,7 +816,7 @@ impl KrylovSchurSolver {
         solve_modes(&mut search, requests, positions_only)
     }
 
-    /// Modes of `(λ² M + λ R + K) u + Cqᵀ μ = 0`, `Cq u = 0` closest to each request. The eigenvalue of
+    /// Modes of `(λ² M + λ R + K) u + Cqᵀ μ = 0`, `Cq u = 0` closest to each request (Hz). The eigenvalue of
     /// an undamped mode with angular frequency `w` is `i w`. Returns the eigenvalues with
     /// non-negative imaginary part, by increasing magnitude, and the vectors of positions or, unless
     /// `positions_only`, the states `[u; λ u; μ]`, normalized.
@@ -905,7 +893,7 @@ impl LanczosSolver {
         eigenvalues.iter().map(|z| z.abs().sqrt() / TAU).collect()
     }
 
-    /// Modes of `(K + λ M) u + Cqᵀ μ = 0`, `Cq u = 0` with `λ = -w²`, closest to each request, for
+    /// Modes of `(K + λ M) u + Cqᵀ μ = 0`, `Cq u = 0` with `λ = -w²`, closest to each request (Hz), for
     /// symmetric `M` and `K`. The vectors are real and orthonormal in `M` (positions only); the
     /// multipliers are appended unless `positions_only`.
     pub fn solve_undamped(

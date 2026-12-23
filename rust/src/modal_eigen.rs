@@ -30,7 +30,7 @@ pub use krylov_schur::{
 };
 pub use problem::{ModalProblem, SparseMatrix};
 pub use rigid::RigidBodyModes;
-pub use search::{FreqSpan, KrylovSchurSolver, LanczosSolver, ModalSolution, ModeRequest};
+pub use search::{KrylovSchurSolver, LanczosSolver, ModalSolution, ModeRequest};
 
 use crate::distribution::Random;
 
