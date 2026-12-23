@@ -60,11 +60,11 @@ item or a test that never names the item.
 | src/chrono_models | 1 | 4 | 4 | 0 | 0 | 0.0% |
 | src/chrono_models/robot | 1 | 21 | 4 | 0 | 17 | 81.0% |
 | src/chrono_models/robot/copters | 2 | 46 | 16 | 0 | 30 | 65.2% |
-| src/chrono_models/robot/curiosity | 1 | 89 | 32 | 0 | 57 | 64.0% |
+| src/chrono_models/robot/curiosity | 1 | 89 | 20 | 0 | 69 | 77.5% |
 | src/chrono_models/robot/industrial | 10 | 170 | 87 | 0 | 83 | 48.8% |
 | src/chrono_models/robot/robosimian | 1 | 97 | 42 | 0 | 55 | 56.7% |
 | src/chrono_models/robot/turtlebot | 1 | 77 | 35 | 0 | 42 | 54.5% |
-| src/chrono_models/robot/viper | 1 | 109 | 42 | 0 | 67 | 61.5% |
+| src/chrono_models/robot/viper | 1 | 109 | 31 | 0 | 78 | 71.6% |
 | src/chrono_models/vehicle/artcar | 13 | 175 | 120 | 3 | 52 | 30.2% |
 | src/chrono_models/vehicle/bmw | 18 | 181 | 99 | 4 | 78 | 44.1% |
 | src/chrono_models/vehicle/citybus | 17 | 219 | 120 | 0 | 99 | 45.2% |
@@ -194,7 +194,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1522 | 30014 | 13925 | 1966 | 14123 | 50.4% |
+| **All folders** | 1522 | 30014 | 13902 | 1966 | 14146 | 50.4% |
 
 ## Entries by header
 
@@ -774,7 +774,7 @@ item or a test that never names the item.
 | [ChRobotActuation.h](ChRobotActuation.h.tsv) | 21 | 4 | 0 | 17 | 4 / 0 / 17 | 4 / 0 / 17 | 4 / 0 / 17 | 81.0% | 81.0% | 81.0% |
 | [Copter.h](Copter.h.tsv) | 32 | 12 | 0 | 20 | 10 / 0 / 22 | 12 / 0 / 20 | 10 / 0 / 22 | 68.8% | 62.5% | 68.8% |
 | [Little_Hexy.h](Little_Hexy.h.tsv) | 14 | 4 | 0 | 10 | 4 / 0 / 10 | 4 / 0 / 10 | 4 / 0 / 10 | 71.4% | 71.4% | 71.4% |
-| [Curiosity.h](Curiosity.h.tsv) | 89 | 32 | 0 | 57 | 28 / 0 / 61 | 32 / 0 / 57 | 28 / 0 / 61 | 68.5% | 64.0% | 68.5% |
+| [Curiosity.h](Curiosity.h.tsv) | 89 | 20 | 0 | 69 | 10 / 0 / 79 | 15 / 0 / 74 | 15 / 0 / 74 | 88.8% | 83.1% | 83.1% |
 | [IndustrialKinematics.h](IndustrialKinematics.h.tsv) | 5 | 4 | 0 | 1 | 4 / 0 / 1 | 4 / 0 / 1 | 4 / 0 / 1 | 20.0% | 20.0% | 20.0% |
 | [IndustrialKinematics6dofSpherical.h](IndustrialKinematics6dofSpherical.h.tsv) | 13 | 4 | 0 | 9 | 3 / 0 / 10 | 4 / 0 / 9 | 4 / 0 / 9 | 76.9% | 69.2% | 69.2% |
 | [IndustrialKinematicsNdofNumerical.h](IndustrialKinematicsNdofNumerical.h.tsv) | 9 | 2 | 0 | 7 | 2 / 0 / 7 | 2 / 0 / 7 | 2 / 0 / 7 | 77.8% | 77.8% | 77.8% |
@@ -787,7 +787,7 @@ item or a test that never names the item.
 | [TrajectoryInterpolator.h](TrajectoryInterpolator.h.tsv) | 34 | 12 | 0 | 22 | 12 / 0 / 22 | 12 / 0 / 22 | 12 / 0 / 22 | 64.7% | 64.7% | 64.7% |
 | [RoboSimian.h](RoboSimian.h.tsv) | 97 | 42 | 0 | 55 | 32 / 0 / 65 | 42 / 0 / 55 | 33 / 0 / 64 | 67.0% | 56.7% | 66.0% |
 | [Turtlebot.h](Turtlebot.h.tsv) | 77 | 35 | 0 | 42 | 35 / 0 / 42 | 35 / 0 / 42 | 35 / 0 / 42 | 54.5% | 54.5% | 54.5% |
-| [Viper.h](Viper.h.tsv) | 109 | 42 | 0 | 67 | 39 / 0 / 70 | 42 / 0 / 67 | 39 / 0 / 70 | 64.2% | 61.5% | 64.2% |
+| [Viper.h](Viper.h.tsv) | 109 | 31 | 0 | 78 | 22 / 0 / 87 | 26 / 0 / 83 | 27 / 0 / 82 | 79.8% | 76.1% | 75.2% |
 | [ARTcar.h](ARTcar.h.tsv) | 33 | 33 | 0 | 0 | 33 / 0 / 0 | 33 / 0 / 0 | 33 / 0 / 0 | 0.0% | 0.0% | 0.0% |
 | [ARTcar_AutomaticTransmissionSimpleMap.h](ARTcar_AutomaticTransmissionSimpleMap.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [ARTcar_BrakeShafts.h](ARTcar_BrakeShafts.h.tsv) | 4 | 1 | 0 | 3 | 1 / 0 / 3 | 1 / 0 / 3 | 1 / 0 / 3 | 75.0% | 75.0% | 75.0% |
@@ -1722,7 +1722,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30014 | 13925 | 1966 | 14123 | 10791 / 1970 / 17253 | 12643 / 1971 / 15400 | 12798 / 1984 / 15232 | 61.5% | 54.9% | 54.3% |
+| **All reviewed declarations** | 30014 | 13902 | 1966 | 14146 | 10756 / 1970 / 17288 | 12610 / 1971 / 15433 | 12773 / 1984 / 15257 | 61.6% | 55.0% | 54.4% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
