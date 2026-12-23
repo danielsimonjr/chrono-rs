@@ -4912,7 +4912,8 @@ console.log(lu.storedEntries);
 ```
 
 - Each call to `factorSparse` creates an independent Wasm instance. Both solve methods are synchronous and return a fresh Float64Array. In Rust use `CsrMatrix::factor_lu()` followed by `SparseLu::solve` or `solve_transpose`.
-- The factorization uses partial row pivoting in natural column order. Fill-in can substantially increase storage. `storedEntries` counts the nonzero factor entries, excluding the implicit unit diagonal of L. The optional `maxEntries` budget applies throughout elimination, including temporary fill. The Wasm default and maximum are 1,000,000 entries, in addition to index and workspace memory. The input limits match `solveSparse`. Native Rust offers `factor_lu_with_limit` for a caller-specified budget.
+- The factorization is left-looking (Gilbert-Peierls: a depth-first search finds the rows that each column reaches, so the work follows the arithmetic) with partial row pivoting in natural column order. Fill-in can substantially increase storage. `storedEntries` counts the nonzero factor entries, excluding the implicit unit diagonal of L. The optional `maxEntries` budget applies to the stored factors as they grow; the factors keep their columns, so no second packed copy is made.
+- Rust's `CsrMatrix::factor_lu_ordered` first applies `linear::minimum_degree_order`, an approximate minimum degree order (Amestoy, Davis and Duff) of the pattern of `A + Aᵀ` that merges the coordinates of one node and orders dense rows last, and pivots on the diagonal while it is at least `ORDERED_PIVOT_THRESHOLD` (10⁻³, UMFPACK's symmetric value) times the largest candidate. On a 40 × 40 grid the order removes 44 % of the fill of the natural order. The Wasm default and maximum are 1,000,000 entries, in addition to index and workspace memory. The input limits match `solveSparse`. Native Rust offers `factor_lu_with_limit` for a caller-specified budget.
 - Singular pivots, nonfinite arithmetic and storage exhaustion return errors. Near-singular matrices can still give inaccurate results. Check the residual for sensitive applications.
 
 ### Sparse harmonic response and complex systems
@@ -6790,8 +6791,8 @@ const mesh = shell.mesh(); // addNode, addElement, setLoad, setVelocity, solveSt
 - Like Chrono, the matrices use the orientations that the last force evaluation left. Call `state` first.
   The geometric stiffness has blocks that Chrono never fills, so `K` is not symmetric once the element is stressed.
 - `Mesh::solve_static_linear` is one step `K dx = F`, and `Mesh::step_chrono_implicit` is linearized implicit
-  Euler: the Reissner mesh is a view of the mixed mesh of `fea::step` (below), which solves a dense system with
-  partial pivoting. Rotations advance by right multiplication with the node-frame rotation vector.
+  Euler: the Reissner mesh is a view of the mixed mesh of `fea::step` (below), which solves its system densely with
+  partial pivoting, and sparsely from 1024 unknowns. Rotations advance by right multiplication with the node-frame rotation vector.
 - The enhanced assumed strain of the C++ class is compiled out there and not ported. The shell has no rigid-motion
   invariance on a warped element: the average rotation comes from the mean of the nodal rotation matrices.
 
@@ -6832,13 +6833,23 @@ const { x, v } = mesh.node(node, "xyz"), force = mesh.reaction(link);
 - `ChElementShellReissner4` takes `detJ = lx ly / 4 * thickness` over the volume coordinates in [-1, 1]
   (`ChElementShellReissner4.cpp:1228-1229`), so the automatic gravity of `ChMesh` gives it twice its weight. The
   weight is the default; `ReissnerShell::with_compiled_quirks` (`compiledQuirks`) gives the compiled force.
-- A mesh holds at most 4096 unknowns (velocity coordinates plus the rows of the links: three for a frame link, two
-  for a slope link, six for a mate) and 65536 elements natively, 1536 and 1024 in WebAssembly, where the shells of
-  one mesh hold at most 1024 layers together and one step keeps the memory below 96 MiB (64 MiB with 1024 Reissner
-  shells). The system is dense: a step takes 0.06 s at 200 xyzD
-  nodes and 0.9 s at 680 natively. The sparse LU of `linear` (natural order, no fill-reducing ordering) is slower at
-  these sizes (0.76 s and 10.8 s) and takes 28 s for 2000 nodes, so the dense solve stays. A link whose node and body
-  are both fixed, or a second link of the same kind between the same node and body, is refused.
+- A mesh holds at most 131072 unknowns (velocity coordinates plus the rows of the links: three for a frame link, two
+  for a slope link, six for a mate) and 65536 elements natively, 16384 and 1024 in WebAssembly, where the shells of
+  one mesh hold at most 1024 layers together. A link whose node and body are both fixed, or a second link of the
+  same kind between the same node and body, is refused.
+- Below 1024 unknowns the step solves its system densely with partial pivoting; from there it assembles compressed
+  rows on the pattern of the elements and links and solves them with the sparse LU of `linear` after its
+  approximate minimum degree order (`setLinearSolver("automatic" | "dense" | "sparse")`,
+  `Mesh::set_linear_solver`). Both replay the three tables above within the same bounds (sparse: 9.4e-11 on the
+  states, 3.6e-10 on the reactions). Measured on grids of ANCF 3423 shells with one edge fixed, natively: 20 × 20
+  nodes (2400 unknowns) 0.18 s per step dense and 0.09 s sparse, 26 × 26 (4056) 0.71 s and 0.18 s with 133 MB and
+  42 MB of peak memory, 50 × 40 (12000) 0.92 s and 133 MB, a strip of 1001 × 2 nodes 0.18 s and 48 MB, 100 × 100
+  (60000) 11.5 s and 771 MB. Before the order, the sparse LU took 28 s for one factorization of the 50 × 40 grid.
+- In WebAssembly the matrix of a step holds at most 786432 entries and its factors 2 Mi entries (32 Mi and 64 Mi
+  natively); a larger step fails before it allocates, with the mesh unchanged. The largest grid of 3423 shells
+  (32 × 32 elements, 6534 unknowns) steps in 0.4 s with 69 MiB of memory, a grid of 12 × 12 ANCF 3833 shells (4329
+  unknowns) in 0.55 s with 54 MiB; a grid of 16 × 16 3833 shells exceeds the matrix budget. The dense solver
+  accepts at most 1536 unknowns in WebAssembly and 4096 natively.
 
 ### ANCF shell
 

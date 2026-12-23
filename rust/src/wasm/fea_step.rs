@@ -14,7 +14,7 @@
 //! damping `beta` (8 values). The shells of one mesh hold at most 1024 layers together.
 use super::geometry::{DATA, INPUT};
 use crate::{
-    ancf_core::{solid::Method, Error},
+    ancf_core::{solid::Method, Error, LinearSolver},
     fea::step::{CorotTetra, Element, Mesh, ReissnerShell},
     math::{Quat, Vec3},
     shell_ancf, shell_ancf_3833, shell_reissner,
@@ -377,6 +377,24 @@ pub extern "C" fn fea_step_pressure(
             compiled_quirks != 0,
         )
     }))
+}
+
+/// The direct solver of the steps (`Mesh::set_linear_solver`): 0 automatic (dense below `SPARSE_FROM` unknowns,
+/// sparse from there), 1 dense (at most `MAX_DENSE` unknowns), 2 the sparse LU after its fill-reducing order.
+/// False for another kind or without a mesh, which keep the solver.
+#[no_mangle]
+pub extern "C" fn fea_step_solver(kind: u32) -> bool {
+    let solver = match kind {
+        0 => LinearSolver::Automatic,
+        1 => LinearSolver::Dense,
+        2 => LinearSolver::Sparse,
+        _ => return false,
+    };
+    with_mesh(|mesh| {
+        mesh.set_linear_solver(solver);
+        Ok(true)
+    })
+    .unwrap_or(false)
 }
 
 /// One linearized implicit Euler step of `dt` seconds.

@@ -1,19 +1,38 @@
 //! Direct sparse solves with the factor/solve split of Chrono's
-//! ChSolverSparseLU. Uses natural column order and partial row pivoting.
+//! ChSolverSparseLU, by one left-looking elimination with row pivoting.
+//! [CsrMatrix::factor_lu] keeps the natural column order and partial
+//! pivoting; [CsrMatrix::factor_lu_ordered] first applies a fill-reducing
+//! symmetric order, as Eigen's SparseLU applies COLAMD.
 use super::{CsrMatrix, LinearError};
 
 mod direct;
-mod factor;
+mod left;
+mod order;
 pub use direct::{DirectSolution, DirectSolver, FactorReport};
+pub use order::minimum_degree_order;
 mod solve;
+
+/// Threshold of the diagonal pivot of [CsrMatrix::factor_lu_ordered]: the
+/// diagonal entry stays the pivot while its magnitude is at least this
+/// fraction of the largest candidate of its column, which keeps the
+/// fill-reducing order and bounds the growth of each step by its inverse.
+/// The value of UMFPACK's symmetric strategy: the rows of the slopes of
+/// ANCF nodes are some 100 times smaller than those of their positions,
+/// and a threshold of 0.1 there picks off-diagonal pivots that triple the
+/// fill of a shell mesh.
+pub const ORDERED_PIVOT_THRESHOLD: f64 = 1e-3;
 
 /// Reusable LU factors of a real square matrix. The original matrix may
 /// be dropped once factorization succeeds.
 #[derive(Clone, Debug)]
 pub struct SparseLu {
-    // Packed L (implicit unit diagonal) and U, with P A = L U.
-    factors: CsrMatrix,
+    // P A = L U, L with an implicit unit diagonal; row i of P A is row
+    // permutation[i] of the (reordered) matrix.
+    factors: left::Columns,
     permutation: Vec<usize>,
+    // Symmetric order: row and column `k` of the factored matrix are row
+    // and column `order[k]` of the input. Empty for the natural order.
+    order: Vec<usize>,
 }
 
 impl SparseLu {
@@ -24,23 +43,108 @@ impl SparseLu {
 
     /// Number of stored nonzeros, excluding the implicit unit diagonal of L.
     pub fn stored_entries(&self) -> usize {
-        self.factors.values.len()
+        self.factors.stored_entries()
+    }
+
+    /// The pivot of step `i` (the diagonal entry of U).
+    fn pivot(&self, i: usize) -> f64 {
+        self.factors.diagonal[i]
     }
 }
 
 impl CsrMatrix {
-    /// Factor a nonempty square matrix using sparse Gaussian elimination.
+    /// Factor a nonempty square matrix using sparse Gaussian elimination
+    /// in the natural column order with partial row pivoting.
     /// Use [Self::factor_lu_with_limit] when fill-in may exhaust memory.
     pub fn factor_lu(&self) -> Result<SparseLu, LinearError> {
         self.factor_lu_with_limit(usize::MAX)
     }
 
-    /// Bound the number of matrix entries during elimination, including
-    /// fill-in. Index structures and temporary workspace are separate.
+    /// Bound the number of stored factor entries, including fill-in.
+    /// Index structures and temporary workspace are separate.
     pub fn factor_lu_with_limit(&self, max_entries: usize) -> Result<SparseLu, LinearError> {
         if self.offsets.len() <= 1 {
             return Err(LinearError::InvalidInput);
         }
-        factor::factor(self, max_entries)
+        let pivoting = left::Pivoting {
+            tolerance: 0.,
+            diagonal: None,
+        };
+        if self.values.len() > max_entries {
+            return Err(LinearError::StorageLimit);
+        }
+        let columns = left::Compressed::columns_of(self, None)?;
+        left::factor_left(&columns, max_entries, pivoting, None)?
+            .ok_or(LinearError::NumericalBreakdown)
+    }
+
+    /// A square matrix from compressed rows: `offsets` of `n + 1`
+    /// ascending row starts from zero, strictly ascending `columns` below
+    /// `n` in each row, and finite `values`, explicit zeros included.
+    pub fn from_sorted_parts(
+        offsets: Vec<usize>,
+        columns: Vec<usize>,
+        values: Vec<f64>,
+    ) -> Result<Self, LinearError> {
+        let n = offsets
+            .len()
+            .checked_sub(1)
+            .ok_or(LinearError::InvalidInput)?;
+        if offsets[0] != 0 || offsets[n] != columns.len() || columns.len() != values.len() {
+            return Err(LinearError::InvalidInput);
+        }
+        for span in offsets.windows(2) {
+            let row = columns
+                .get(span[0]..span[1])
+                .ok_or(LinearError::InvalidInput)?;
+            if row.windows(2).any(|pair| pair[0] >= pair[1]) || row.last().is_some_and(|&j| j >= n)
+            {
+                return Err(LinearError::InvalidEntry);
+            }
+        }
+        if values.iter().any(|v| !v.is_finite()) {
+            return Err(LinearError::InvalidEntry);
+        }
+        Ok(Self {
+            offsets,
+            columns,
+            values,
+        })
+    }
+
+    /// Factor a nonempty square matrix after the symmetric approximate
+    /// minimum degree order of the pattern of `A + Aᵀ`, with threshold
+    /// partial pivoting ([ORDERED_PIVOT_THRESHOLD]) by a left-looking
+    /// elimination whose work is proportional to its arithmetic. The
+    /// solutions equal those of [Self::factor_lu] up to rounding; the fill,
+    /// bounded by `max_entries` stored factor entries, is much smaller for
+    /// the matrices of meshes.
+    pub fn factor_lu_ordered(&self, max_entries: usize) -> Result<SparseLu, LinearError> {
+        let n = self.offsets.len().saturating_sub(1);
+        if n == 0 {
+            return Err(LinearError::InvalidInput);
+        }
+        if self.values.len() > max_entries {
+            return Err(LinearError::StorageLimit);
+        }
+        let entries = (0..n).flat_map(|i| {
+            self.columns[self.offsets[i]..self.offsets[i + 1]]
+                .iter()
+                .map(move |&j| (i, j))
+        });
+        let position = minimum_degree_order(n, entries)?;
+        let mut order = vec![0; n];
+        for (i, &k) in position.iter().enumerate() {
+            order[k] = i;
+        }
+        let permuted = left::Compressed::columns_of(self, Some(&position))?;
+        let pivoting = left::Pivoting {
+            tolerance: 0.,
+            diagonal: Some(ORDERED_PIVOT_THRESHOLD),
+        };
+        let mut lu = left::factor_left(&permuted, max_entries, pivoting, None)?
+            .ok_or(LinearError::NumericalBreakdown)?;
+        lu.order = order;
+        Ok(lu)
     }
 }

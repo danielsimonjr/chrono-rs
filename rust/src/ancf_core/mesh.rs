@@ -1,7 +1,8 @@
 //! The finite element mesh of the port, `ChMesh` in a `ChSystemSMC` with rigid bodies, solved like
 //! `ChTimestepperEulerImplicitLinearized` and `ChSystem::DoStaticLinear` with a direct solver
 //! (`ChSolverSparseLU`, `ChSolverSparseQR`): the free coordinates of all nodes and bodies and the multipliers of the
-//! bilateral links form one linear system, solved densely.
+//! bilateral links form one linear system. A system of fewer than [`SPARSE_FROM`] unknowns is solved densely; a larger
+//! one by the sparse LU of [`crate::linear`] after its fill-reducing order ([`LinearSolver`]).
 //!
 //! A node has a position level (`x`) and a velocity level (`v`):
 //! - an additive node (`ChNodeFEAxyz`, `ChNodeFEAxyzD`, `ChNodeFEAxyzDD`, ...) has as many of both, the position
@@ -16,20 +17,139 @@
 //!
 //! Units: metres, kilograms, seconds, newtons, radians.
 use super::{solve_dense, Error};
+use crate::linear::CsrMatrix;
 use crate::math::{Quat, Vec3};
 use crate::rotation::raw_quat_matrix;
 use crate::shell_reissner::advance_rotation;
 
-/// Largest number of coordinates (velocity level, fixed nodes included) plus three per link of one mesh. The dense
-/// system of a step needs two matrices of 8 n² bytes: 256 MiB natively, 36 MiB in WebAssembly, whose memory one call
-/// keeps below 96 MiB.
+/// Largest number of coordinates (velocity level, fixed nodes included) plus three per link of one mesh. A system of
+/// [`SPARSE_FROM`] unknowns or more is solved by the sparse LU, whose factors [`MAX_FACTOR_ENTRIES`] bounds.
 #[cfg(not(target_arch = "wasm32"))]
-pub const MAX_UNKNOWNS: usize = 4096;
-/// Largest number of coordinates (velocity level, fixed nodes included) plus three per link of one mesh. The dense
-/// system of a step needs two matrices of 8 n² bytes: 256 MiB natively, 36 MiB in WebAssembly, whose memory one call
-/// keeps below 96 MiB.
+pub const MAX_UNKNOWNS: usize = 131_072;
+/// Largest number of coordinates (velocity level, fixed nodes included) plus three per link of one mesh. A system of
+/// [`SPARSE_FROM`] unknowns or more is solved by the sparse LU, whose factors [`MAX_FACTOR_ENTRIES`] bounds.
 #[cfg(target_arch = "wasm32")]
-pub const MAX_UNKNOWNS: usize = 1536;
+pub const MAX_UNKNOWNS: usize = 16_384;
+
+/// Largest number of stored entries of the sparse LU factors of one step (16 bytes each natively, with the index:
+/// 1 GiB). A step whose factors need more fails with [`Error::SolveFailed`] and leaves the mesh unchanged.
+#[cfg(not(target_arch = "wasm32"))]
+pub const MAX_FACTOR_ENTRIES: usize = 1 << 26;
+/// Largest number of stored entries of the sparse LU factors of one step (12 bytes each in WebAssembly, with the
+/// index: 24 MiB). A step whose factors need more fails with [`Error::SolveFailed`] and leaves the mesh unchanged.
+#[cfg(target_arch = "wasm32")]
+pub const MAX_FACTOR_ENTRIES: usize = 2 << 20;
+
+/// Largest number of entries of the sparse matrix of one step, explicit zeros of its pattern included (the matrix
+/// and its columns take 32 bytes each natively). A larger step fails with [`Error::SolveFailed`] before it
+/// allocates the matrix and leaves the mesh unchanged.
+#[cfg(not(target_arch = "wasm32"))]
+pub const MAX_MATRIX_ENTRIES: usize = 1 << 25;
+/// Largest number of entries of the sparse matrix of one step, explicit zeros of its pattern included (the matrix
+/// and its columns take 24 bytes each in WebAssembly: 18 MiB). A larger step fails with [`Error::SolveFailed`]
+/// before it allocates the matrix and leaves the mesh unchanged.
+#[cfg(target_arch = "wasm32")]
+pub const MAX_MATRIX_ENTRIES: usize = 768 << 10;
+
+/// Smallest number of unknowns (free coordinates plus link rows) that [`LinearSolver::Automatic`] solves with the
+/// sparse LU; below it the dense elimination is faster.
+pub const SPARSE_FROM: usize = 1024;
+
+/// The direct solver of the linear system of a step, as the choice between `ChSolverSparseLU` and a dense solve.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LinearSolver {
+    /// Dense below [`SPARSE_FROM`] unknowns, sparse from there.
+    #[default]
+    Automatic,
+    /// Dense Gaussian elimination with partial pivoting (8 n² bytes), at most [`MAX_DENSE`] unknowns.
+    Dense,
+    /// Sparse LU after the approximate minimum degree order.
+    Sparse,
+}
+
+/// Largest dense system of [`LinearSolver::Dense`]: two matrices of 8 n² bytes, 256 MiB natively.
+#[cfg(not(target_arch = "wasm32"))]
+pub const MAX_DENSE: usize = 4096;
+/// Largest dense system of [`LinearSolver::Dense`]: two matrices of 8 n² bytes, 36 MiB in WebAssembly.
+#[cfg(target_arch = "wasm32")]
+pub const MAX_DENSE: usize = 1536;
+
+/// The matrix of one step: dense row-major with `stride` columns, or compressed rows on the pattern of the mesh.
+/// Both add the contributions of each entry in the same order, from zero.
+enum System {
+    Dense {
+        h: Vec<f64>,
+        stride: usize,
+    },
+    Sparse {
+        offsets: Vec<usize>,
+        columns: Vec<usize>,
+        values: Vec<f64>,
+    },
+}
+
+impl System {
+    fn dense(size: usize) -> Self {
+        Self::Dense {
+            h: vec![0.; size * size],
+            stride: size,
+        }
+    }
+
+    /// Add `value` at row `i`, column `j`, which the pattern of a sparse system holds.
+    fn add(&mut self, i: usize, j: usize, value: f64) {
+        match self {
+            Self::Dense { h, stride } => h[i * *stride + j] += value,
+            Self::Sparse {
+                offsets,
+                columns,
+                values,
+            } => {
+                let start = offsets[i];
+                let found = columns[start..offsets[i + 1]].binary_search(&j);
+                debug_assert!(found.is_ok(), "entry ({i}, {j}) outside the pattern");
+                if let Ok(k) = found {
+                    values[start + k] += value;
+                }
+            }
+        }
+    }
+
+    /// `A x` for the first `x.len()` rows and columns (the matrix has at least as many).
+    fn product(&self, x: &[f64]) -> Vec<f64> {
+        match self {
+            Self::Dense { h, stride } => (0..x.len())
+                .map(|i| (0..x.len()).map(|j| h[i * stride + j] * x[j]).sum::<f64>())
+                .collect(),
+            Self::Sparse {
+                offsets,
+                columns,
+                values,
+            } => (0..x.len())
+                .map(|i| {
+                    (offsets[i]..offsets[i + 1])
+                        .filter(|&k| columns[k] < x.len())
+                        .map(|k| values[k] * x[columns[k]])
+                        .sum::<f64>()
+                })
+                .collect(),
+        }
+    }
+
+    fn solve(self, rhs: Vec<f64>) -> Result<Vec<f64>, Error> {
+        match self {
+            Self::Dense { h, stride } => solve_dense(h, rhs, stride),
+            Self::Sparse {
+                offsets,
+                columns,
+                values,
+            } => CsrMatrix::from_sorted_parts(offsets, columns, values)
+                .and_then(|a| a.factor_lu_ordered(MAX_FACTOR_ENTRIES))
+                .and_then(|lu| lu.solve(&rhs))
+                .map_err(|_| Error::SolveFailed),
+        }
+    }
+}
 
 /// Largest number of elements of one mesh (an element keeps up to some 20 kB of matrices and integration data).
 #[cfg(not(target_arch = "wasm32"))]
@@ -166,6 +286,7 @@ pub struct Mesh<E: Element> {
     pressures: Vec<(usize, f64, usize, bool)>,
     gravity: [f64; 3],
     time: f64,
+    solver: LinearSolver,
 }
 
 /// The rotation matrix of a quaternion as `ChMatrix33(q)`, rows first.
@@ -234,7 +355,29 @@ impl<E: Element> Mesh<E> {
             pressures: Vec::new(),
             gravity,
             time: 0.,
+            solver: LinearSolver::Automatic,
         })
+    }
+
+    /// Choose the direct solver of the steps. [`LinearSolver::Dense`] refuses a mesh of more than [`MAX_DENSE`]
+    /// unknowns at the step, with the mesh unchanged.
+    pub fn set_linear_solver(&mut self, solver: LinearSolver) {
+        self.solver = solver;
+    }
+
+    /// The direct solver of the steps.
+    pub fn linear_solver(&self) -> LinearSolver {
+        self.solver
+    }
+
+    /// Whether a system of `unknowns` unknowns is solved sparsely, or `None` when the dense solver is chosen for a
+    /// system larger than [`MAX_DENSE`].
+    fn sparse(&self, unknowns: usize) -> Option<bool> {
+        match self.solver {
+            LinearSolver::Automatic => Some(unknowns >= SPARSE_FROM),
+            LinearSolver::Dense => (unknowns <= MAX_DENSE).then_some(false),
+            LinearSolver::Sparse => Some(true),
+        }
     }
 
     /// Time reached by `step_chrono_implicit`.
@@ -883,24 +1026,105 @@ impl<E: Element> Mesh<E> {
         }
     }
 
-    /// `factors[0] K + factors[1] R + factors[2] M` of the free coordinates, with `stride` columns.
-    fn assemble(
+    /// The empty system of `size` free coordinates and the link `rows`: dense, or compressed rows that hold every
+    /// coordinate pair of two free nodes of one element or of one node, and the coordinates of the free nodes of each
+    /// link row in its row and column. A sparse pattern larger than [`MAX_MATRIX_ENTRIES`] fails before it is
+    /// allocated.
+    fn system(
         &self,
         offsets: &[Option<usize>],
         size: usize,
-        stride: usize,
+        rows: &[Row],
+        sparse: bool,
+    ) -> Result<System, Error> {
+        let stride = size + rows.len();
+        if !sparse {
+            return Ok(System::dense(stride));
+        }
+        let mut neighbours: Vec<Vec<usize>> = (0..self.nodes.len()).map(|a| vec![a]).collect();
+        for (ids, _) in &self.elements {
+            for &a in ids.iter().filter(|&&a| offsets[a].is_some()) {
+                neighbours[a].extend(ids.iter().filter(|&&b| offsets[b].is_some()));
+            }
+        }
+        let mut row_nodes: Vec<Vec<usize>> = Vec::with_capacity(rows.len());
+        let mut node_rows: Vec<Vec<usize>> = vec![Vec::new(); self.nodes.len()];
+        for (r, row) in rows.iter().enumerate() {
+            let mut nodes: Vec<usize> = row
+                .jacobian
+                .iter()
+                .map(|&(node, _, _)| node)
+                .filter(|&n| offsets[n].is_some())
+                .collect();
+            nodes.sort_unstable();
+            nodes.dedup();
+            for &node in &nodes {
+                node_rows[node].push(r);
+            }
+            row_nodes.push(nodes);
+        }
+        let mut total = 0usize;
+        for (a, list) in neighbours.iter_mut().enumerate() {
+            list.sort_unstable();
+            list.dedup();
+            if offsets[a].is_some() {
+                let width: usize =
+                    list.iter().map(|&b| self.nodes[b].v.len()).sum::<usize>() + node_rows[a].len();
+                total = total.saturating_add(width.saturating_mul(self.nodes[a].v.len()));
+            }
+        }
+        for nodes in &row_nodes {
+            total = total.saturating_add(nodes.iter().map(|&b| self.nodes[b].v.len()).sum());
+        }
+        if total > MAX_MATRIX_ENTRIES {
+            return Err(Error::SolveFailed);
+        }
+        let mut row_offsets = Vec::with_capacity(stride + 1);
+        let mut columns = Vec::with_capacity(total);
+        row_offsets.push(0);
+        let block = |nodes: &[usize], columns: &mut Vec<usize>| {
+            for &b in nodes {
+                if let Some(o) = offsets[b] {
+                    columns.extend(o..o + self.nodes[b].v.len());
+                }
+            }
+        };
+        for (a, offset) in offsets.iter().enumerate() {
+            if offset.is_some() {
+                for _ in 0..self.nodes[a].v.len() {
+                    block(&neighbours[a], &mut columns);
+                    columns.extend(node_rows[a].iter().map(|&r| size + r));
+                    row_offsets.push(columns.len());
+                }
+            }
+        }
+        for nodes in &row_nodes {
+            block(nodes, &mut columns);
+            row_offsets.push(columns.len());
+        }
+        Ok(System::Sparse {
+            offsets: row_offsets,
+            values: vec![0.; columns.len()],
+            columns,
+        })
+    }
+
+    /// Add `factors[0] K + factors[1] R + factors[2] M` of the free coordinates to `system`.
+    fn assemble(
+        &self,
+        offsets: &[Option<usize>],
         factors: [f64; 3],
-    ) -> Result<Vec<f64>, Error> {
-        let mut h = vec![0.; stride * stride];
+        system: &mut System,
+    ) -> Result<(), Error> {
         for (node, offset) in self.nodes.iter().zip(offsets) {
             if let Some(o) = offset {
                 for j in 0..3 {
-                    h[(o + j) * stride + o + j] += factors[2] * node.mass;
+                    system.add(o + j, o + j, factors[2] * node.mass);
                 }
                 if node.rotates {
                     for i in 0..3 {
                         for j in 0..3 {
-                            h[(o + 3 + i) * stride + o + 3 + j] += factors[2] * node.inertia[i][j];
+                            system.add(o + 3 + i, o + 3 + j, factors[2] * node.inertia[i][j]);
                         }
                     }
                 }
@@ -921,7 +1145,7 @@ impl<E: Element> Mesh<E> {
                         if let Some(ob) = offsets[ib] {
                             for i in 0..lens[a] {
                                 for j in 0..lens[b] {
-                                    h[(oa + i) * stride + ob + j] += local[(la + i) * n + lb + j];
+                                    system.add(oa + i, ob + j, local[(la + i) * n + lb + j]);
                                 }
                             }
                         }
@@ -931,8 +1155,7 @@ impl<E: Element> Mesh<E> {
                 la += lens[a];
             }
         }
-        debug_assert!(size <= stride);
-        Ok(h)
+        Ok(())
     }
 
     /// Add the link rows to the system of `size` free coordinates: `Cq` below and `Cq^T` to the right, and `rhs` of
@@ -941,16 +1164,15 @@ impl<E: Element> Mesh<E> {
         rows: &[Row],
         offsets: &[Option<usize>],
         size: usize,
-        h: &mut [f64],
+        system: &mut System,
         rhs: &mut [f64],
         constant: impl Fn(f64) -> f64,
     ) {
-        let stride = size + rows.len();
         for (r, row) in rows.iter().enumerate() {
             for &(node, j, value) in &row.jacobian {
                 if let Some(o) = offsets[node] {
-                    h[(size + r) * stride + o + j] += value;
-                    h[(o + j) * stride + size + r] += value;
+                    system.add(size + r, o + j, value);
+                    system.add(o + j, size + r, value);
                 }
             }
             rhs[size + r] = -constant(row.value);
@@ -1025,12 +1247,14 @@ impl<E: Element> Mesh<E> {
     fn static_step(&mut self, offsets: &[Option<usize>], size: usize) -> Result<(), Error> {
         let rows = self.rows();
         let stride = size + rows.len();
+        let sparse = self.sparse(stride).ok_or(Error::InvalidInput)?;
         let f = self.forces(offsets, size)?;
-        let mut k = self.assemble(offsets, size, stride, [1., 0., 0.])?;
+        let mut k = self.system(offsets, size, &rows, sparse)?;
+        self.assemble(offsets, [1., 0., 0.], &mut k)?;
         let mut rhs = f;
         rhs.resize(stride, 0.);
         Self::add_rows(&rows, offsets, size, &mut k, &mut rhs, |c| c);
-        let dx = solve_dense(k, rhs, stride)?;
+        let dx = k.solve(rhs)?;
         if !dx.iter().all(|a| a.is_finite()) {
             return Err(Error::NumericalFailure);
         }
@@ -1052,23 +1276,30 @@ impl<E: Element> Mesh<E> {
     ) -> Result<(), Error> {
         let rows = self.rows();
         let stride = size + rows.len();
+        let sparse = self.sparse(stride).ok_or(Error::InvalidInput)?;
         let f = self.forces(offsets, size)?;
-        let mass = self.assemble(offsets, size, size, [0., 0., 1.])?;
+        let mut mass = self.system(offsets, size, &[], sparse)?;
+        self.assemble(offsets, [0., 0., 1.], &mut mass)?;
         let mut v0 = vec![0.; size];
         for (node, offset) in self.nodes.iter().zip(offsets) {
             if let Some(o) = offset {
                 v0[*o..*o + node.v.len()].copy_from_slice(&node.v);
             }
         }
-        let mut rhs: Vec<f64> = (0..size)
-            .map(|i| (0..size).map(|j| mass[i * size + j] * v0[j]).sum::<f64>() + dt * f[i])
+        let mut rhs: Vec<f64> = mass
+            .product(&v0)
+            .into_iter()
+            .zip(&f)
+            .map(|(m, f)| m + dt * f)
             .collect();
+        drop(mass);
         rhs.resize(stride, 0.);
-        let mut h = self.assemble(offsets, size, stride, [dt * dt, dt, 1.])?;
+        let mut h = self.system(offsets, size, &rows, sparse)?;
+        self.assemble(offsets, [dt * dt, dt, 1.], &mut h)?;
         Self::add_rows(&rows, offsets, size, &mut h, &mut rhs, |c| {
             (c / dt).clamp(-RECOVERY_CLAMP, RECOVERY_CLAMP)
         });
-        let v = solve_dense(h, rhs, stride)?;
+        let v = h.solve(rhs)?;
         if !v.iter().all(|a| a.is_finite()) {
             return Err(Error::NumericalFailure);
         }

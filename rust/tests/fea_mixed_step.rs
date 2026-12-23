@@ -182,6 +182,46 @@ fn mixed_mesh_with_a_body_matches_chrono() {
     assert!(reaction < REACTION_TOL, "reaction error {reaction:e}");
 }
 
+/// The sparse LU after the approximate minimum degree order (`LinearSolver::Sparse`) replays the three tables
+/// within the same tolerances as the dense elimination; the dense solver chosen explicitly gives the default result
+/// bit for bit, since these systems are below `SPARSE_FROM`.
+#[test]
+fn the_sparse_solver_replays_the_tables() {
+    use chrono_rs::ancf_core::{LinearSolver, SPARSE_FROM};
+    for (fixture, pressure) in [
+        (FIXTURE, false),
+        (MATE_FIXTURE, false),
+        (PRESSURE_FIXTURE, true),
+    ] {
+        let rows = csv::rows(fixture);
+        let mut results = Vec::new();
+        for solver in [
+            LinearSolver::Automatic,
+            LinearSolver::Dense,
+            LinearSolver::Sparse,
+        ] {
+            let (mut mesh, ids) = build(&rows, true);
+            if pressure {
+                for (element, pressure, points) in [(1, 200., 2), (2, -1500., 1), (3, 800., 2)] {
+                    mesh.add_pressure(element, pressure, points, true).unwrap();
+                }
+            }
+            mesh.set_linear_solver(solver);
+            assert_eq!(mesh.linear_solver(), solver);
+            let unknowns: usize = (0..mesh.node_count())
+                .map(|i| mesh.node(i).unwrap().1.len())
+                .sum();
+            assert!(unknowns < SPARSE_FROM);
+            let (state, reaction, samples) = replay(&rows, &mut mesh, &ids);
+            println!("{solver:?}: {samples} samples, largest state error {state:e}, reaction error {reaction:e}");
+            assert!(state < STATE_TOL, "state error {state:e}");
+            assert!(reaction < REACTION_TOL, "reaction error {reaction:e}");
+            results.push((state, reaction));
+        }
+        assert_eq!(results[0], results[1]);
+    }
+}
+
 /// The weight of the Reissner shell (0.3 x 0.3 x 0.01, 500 kg/m³, 0.45 kg): `m g` by default, a quarter per node,
 /// and twice that as compiled (`ChElementShellReissner4.cpp:1228-1229`).
 #[test]

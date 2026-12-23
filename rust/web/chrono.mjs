@@ -12918,6 +12918,12 @@ export async function createMixedMesh(source, { gravity = [0, 0, 0] } = {}) {
             check(Number.isInteger(element) && element >= 0 && Number.isFinite(pressure) && Number.isInteger(points) && points >= 0);
             return id(wasm.fea_step_pressure(element, pressure, points, compiledQuirks ? 1 : 0));
         },
+        // The direct solver of the steps: "automatic" (dense below 1024 unknowns, the sparse LU from there),
+        // "dense" (at most 1536 unknowns) or "sparse" (the LU after its approximate minimum degree order).
+        setLinearSolver(solver) {
+            const kind = ["automatic", "dense", "sparse"].indexOf(solver);
+            check(kind >= 0 && wasm.fea_step_solver(kind));
+        },
         step(dt) {
             check(Number.isFinite(dt) && wasm.fea_step_step(dt));
         },
