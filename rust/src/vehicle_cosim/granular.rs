@@ -67,7 +67,7 @@ pub(crate) enum Layout {
 
 /// The particle centers of a bed: a box of half extents `half` (X, Y)
 /// around `center` (X, Y) sampled with separation `delta`, after an upper
-/// estimate of their number against [MAX_PARTICLES]: a grid sampler places
+/// estimate of their number against `limit`: a grid sampler places
 /// at most extent / delta + 2 points along each axis; a close packing (and a
 /// Poisson disk, which is sparser) rows at delta, delta sqrt(3)/2 and
 /// delta sqrt(2/3) along X, Y and Z.
@@ -78,6 +78,7 @@ pub(crate) fn sample_bed(
     center: [f64; 2],
     half: [f64; 2],
     layout: Layout,
+    limit: usize,
 ) -> Result<Vec<Vec3>, CosimError> {
     let too_many = CosimError::Invalid("more granular particles than MAX_PARTICLES");
     if !positive(delta) {
@@ -94,7 +95,7 @@ pub(crate) fn sample_bed(
         Layout::Block { half, .. } => per(2. * half, fz),
     };
     let estimate = columns * layers;
-    if estimate.is_nan() || estimate > MAX_PARTICLES as f64 {
+    if estimate.is_nan() || estimate > limit as f64 {
         return Err(too_many);
     }
     let box_sample = |c: Vec3, h: Vec3| -> Result<Vec<Vec3>, CosimError> {
@@ -117,7 +118,7 @@ pub(crate) fn sample_bed(
             let mut z = first;
             while z < depth {
                 points.extend(box_sample(Vec3::new(center[0], center[1], z + offset), h)?);
-                if points.len() > MAX_PARTICLES {
+                if points.len() > limit {
                     return Err(too_many);
                 }
                 z += delta;
@@ -131,7 +132,7 @@ pub(crate) fn sample_bed(
             points = box_sample(Vec3::new(center[0], center[1], zc), h)?;
         }
     }
-    if points.len() > MAX_PARTICLES {
+    if points.len() > limit {
         return Err(too_many);
     }
     Ok(points)
@@ -304,7 +305,15 @@ mod tests {
             depth: 50.,
             offset: 0.,
         };
-        let r = sample_bed(Sampling::RegularGrid, 0, 0.01, [0., 0.], [0., 0.], layout);
+        let r = sample_bed(
+            Sampling::RegularGrid,
+            0,
+            0.01,
+            [0., 0.],
+            [0., 0.],
+            layout,
+            MAX_PARTICLES,
+        );
         assert!(r.is_err());
     }
 

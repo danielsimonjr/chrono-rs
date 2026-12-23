@@ -71,7 +71,7 @@ pub extern "C" fn granular_omp_bodies() -> usize {
     BED.with_borrow(|b| {
         b.as_ref()
             .and_then(|b| b.system())
-            .map_or(0, |s| s.bodies.len())
+            .map_or(0, |s| s.bodies().len())
     })
 }
 
@@ -93,7 +93,7 @@ pub extern "C" fn granular_omp_summary() -> usize {
         publish(&[
             sys.time(),
             b.num_particles() as f64,
-            sys.num_contacts() as f64,
+            sys.contacts().len() as f64,
             ke,
             z,
             b.init_height(),
@@ -110,21 +110,22 @@ pub extern "C" fn granular_omp_summary() -> usize {
 #[no_mangle]
 pub extern "C" fn granular_omp_body(i: usize) -> usize {
     BED.with_borrow(|b| {
-        let Some(sys) = b.as_ref().and_then(|b| b.system()) else {
+        let Some(b) = b.as_ref() else { return 0 };
+        let (Some(sys), Some(tag)) = (b.system(), b.tag(i)) else {
             return 0;
         };
-        let Some(body) = sys.bodies.get(i) else {
+        let Some(body) = sys.bodies().get(i) else {
             return 0;
         };
         let (p, q, v, w) = (
-            body.position,
-            body.rotation,
-            body.velocity,
+            body.position(),
+            body.rotation(),
+            body.velocity(),
             body.angular_velocity_local(),
         );
         let (f, t) = sys.contact_load(i);
         publish(&[
-            f64::from(body.tag),
+            f64::from(tag),
             p.x,
             p.y,
             p.z,

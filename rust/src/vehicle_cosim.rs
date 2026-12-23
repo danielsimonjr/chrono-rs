@@ -24,7 +24,6 @@ pub mod granular;
 pub mod granular_dem;
 pub mod granular_omp;
 pub mod message;
-pub mod multicore_smc;
 pub mod nodes;
 pub mod replay;
 pub mod rig;

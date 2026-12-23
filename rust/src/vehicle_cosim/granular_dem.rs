@@ -271,7 +271,15 @@ impl GranularDemTerrain {
                 half: f(self.init_depth / 2. - r),
             }
         };
-        let mut points = sample_bed(self.sampling, self.seed, delta, [0., 0.], half, layout)?;
+        let mut points = sample_bed(
+            self.sampling,
+            self.seed,
+            delta,
+            [0., 0.],
+            half,
+            layout,
+            MAX_PARTICLES,
+        )?;
         for p in &mut points {
             *p = Vec3::new(f(p.x), f(p.y), f(p.z));
         }

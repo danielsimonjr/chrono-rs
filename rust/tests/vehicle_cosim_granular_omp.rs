@@ -101,7 +101,7 @@ fn replay(case: usize) -> Errors {
             "case {case} step {step}: time"
         );
         assert_eq!(
-            sys.num_contacts(),
+            sys.contacts().len(),
             s[3] as usize,
             "case {case} step {step}: contacts"
         );
@@ -115,24 +115,21 @@ fn replay(case: usize) -> Errors {
         e.force = e.force.max((tq - want_t).norm() / want_t.norm().max(1.));
         for b in bodies.iter().filter(|b| b[1] as usize == step) {
             let i = b[2] as usize;
-            let got = &sys.bodies[i];
+            let got = &sys.bodies()[i];
             assert_eq!(
-                got.tag, b[3] as i32,
+                t.tag(i),
+                Some(b[3] as i32),
                 "case {case} step {step} body {i}: tag"
             );
             let p = Vec3::new(b[4], b[5], b[6]);
             let q = Quat::new(b[7], b[8], b[9], b[10]);
             let v = Vec3::new(b[11], b[12], b[13]);
             let w = Vec3::new(b[14], b[15], b[16]);
-            let dq = [
-                got.rotation.w - q.w,
-                got.rotation.x - q.x,
-                got.rotation.y - q.y,
-                got.rotation.z - q.z,
-            ];
-            e.pose = e.pose.max((got.position - p).norm());
+            let r = got.rotation();
+            let dq = [r.w - q.w, r.x - q.x, r.y - q.y, r.z - q.z];
+            e.pose = e.pose.max((got.position() - p).norm());
             e.pose = dq.iter().fold(e.pose, |m, d| m.max(d.abs()));
-            e.speed = e.speed.max((got.velocity - v).norm());
+            e.speed = e.speed.max((got.velocity() - v).norm());
             e.speed = e.speed.max((got.angular_velocity_local() - w).norm());
         }
     }

@@ -116,7 +116,7 @@ fn granular_terrain_against_recorded_spindle_states() {
     assert_eq!(f.iter().position(|v| v[2] != 0.), Some(42));
     assert!(f.iter().map(|v| v[2]).fold(0., f64::max) > 800.);
     let sys = terrain.node.physics.system().unwrap();
-    assert!(sys.history_overflows() > 0);
+    assert!(sys.total_overflows() > 0);
 }
 
 #[test]

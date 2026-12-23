@@ -7,7 +7,8 @@
 //! shoe (BODY interface) carries the contact geometry of the object, follows
 //! the state received at each exchange and returns the contact force and
 //! torque of the last step. The system is the `ChSystemMulticoreSMC` step of
-//! [super::multicore_smc] with the multicore collision system.
+//! [SystemSmc] with the multicore collision system. That step takes at most
+//! 4096 bodies, so the bed holds at most [MAX_PARTICLES] particles here.
 //!
 //! The C++ node keeps the rigid proxy at the origin until the first exchange,
 //! gives it unit inertia and the mass `m_load_mass[i]`, and ignores the proxy
@@ -23,16 +24,18 @@ use super::granular::{
     common_spec, mesh_triangles, object_material, positive, sample_bed, settle_loop, spec_error,
     Layout,
 };
-pub use super::granular::{
-    Sampling, SettleStats, MAX_CHECKPOINT_BYTES, MAX_PARTICLES, MAX_SETTLING_STEPS,
-};
-use super::multicore_smc::{McBody, MulticoreSmc, MAX_BODIES};
+pub use super::granular::{Sampling, SettleStats, MAX_CHECKPOINT_BYTES, MAX_SETTLING_STEPS};
 use super::nodes::{substeps, Terrain, TerrainSetup};
 use super::{BodyState, CosimError, TerrainForce, GRAVITY};
 use crate::collision::system::{CollisionSystem, ModelShape, Narrowphase, ShapeInstance};
 use crate::math::{Quat, Vec3};
 use crate::multicore_contact::smc::{Displacement, ForceModel, Settings as SmcSettings};
+use crate::multicore_contact::system::{RigidBody, SystemSmc};
 use crate::physics::contact_material::ContactMaterialSmc;
+
+/// Most particles of one bed: the 4096 bodies of [SystemSmc] less the
+/// container and room for 255 proxies (a tracked vehicle has one per shoe).
+pub const MAX_PARTICLES: usize = 3840;
 
 /// Tag of every rigid obstacle body (`tag_obstacles`).
 pub const TAG_OBSTACLES: i32 = 100;
@@ -80,7 +83,11 @@ pub struct GranularOmpTerrain {
     /// sent before the bed exists is 0; zero broadphase bins are rejected.
     pub compiled_quirks: bool,
     checkpoint: Option<String>,
-    system: Option<MulticoreSmc>,
+    system: Option<SystemSmc>,
+    // `GetTag` of each body of the system.
+    tags: Vec<i32>,
+    // Moment of inertia of every particle, kg m^2.
+    particle_inertia: f64,
     num_particles: usize,
     init_height: f64,
     proxies: Vec<usize>,
@@ -115,6 +122,8 @@ impl GranularOmpTerrain {
             compiled_quirks: false,
             checkpoint: None,
             system: None,
+            tags: Vec::new(),
+            particle_inertia: 0.,
             num_particles: 0,
             init_height: 0.,
             proxies: Vec::new(),
@@ -222,9 +231,15 @@ impl GranularOmpTerrain {
         }
     }
 
-    /// `ChSystemMulticore` bodies of the terrain once constructed.
-    pub fn system(&self) -> Option<&MulticoreSmc> {
+    /// The `ChSystemMulticoreSMC` of the terrain once constructed.
+    pub fn system(&self) -> Option<&SystemSmc> {
         self.system.as_ref()
+    }
+
+    /// `GetTag` of body `i` of [Self::system]: -1 for the container, 0 for
+    /// a proxy, [TAG_PARTICLES] onward for the particles.
+    pub fn tag(&self, i: usize) -> Option<i32> {
+        self.tags.get(i).copied()
     }
 
     /// Number of particles of the bed (0 before construction).
@@ -270,6 +285,7 @@ impl GranularOmpTerrain {
             [hx, 0.],
             [hx - r, hy - r],
             layout,
+            MAX_PARTICLES,
         )
     }
 
@@ -307,14 +323,20 @@ impl GranularOmpTerrain {
                 Vec3::new(self.length + ht, hy + ht, 2. * hz + 2.),
             )
             .ok_or_else(spec_error)?;
-        let settings = SmcSettings {
+        let mut sys = SystemSmc::new();
+        *sys.collision_mut() = collision;
+        let mut solver = *sys.solver_settings();
+        solver.smc = SmcSettings {
             model: self.model,
             displacement: self.tangential,
             use_material_properties: self.use_material_properties,
             step: self.step_size,
             ..SmcSettings::default()
         };
-        let mut sys = MulticoreSmc::new(Vec3::new(0., 0., GRAVITY), collision, settings);
+        if !sys.set_solver_settings(solver) || !sys.set_gravity(Vec3::new(0., 0., GRAVITY)) {
+            return Err(spec_error());
+        }
+        let mut tags = Vec::with_capacity(points.len() + 1);
         // The container: tag -1, mass 1 kg, unit inertia, fixed, five boxes.
         let (l, w, t, d) = (
             self.length,
@@ -338,10 +360,11 @@ impl GranularOmpTerrain {
             })
             .collect();
         let walls: Vec<_> = walls.into_iter().map(|s| (s, self.material)).collect();
-        let mut container = McBody::new(-1, 1., Vec3::new(1., 1., 1.), Vec3::ZERO);
-        container.fixed = true;
-        sys.add_body(container, 1, 0x7fff, &walls)
-            .ok_or_else(spec_error)?;
+        let unit = Vec3::new(1., 1., 1.);
+        let mut container = body(1., unit, Vec3::ZERO)?;
+        container.set_fixed(true);
+        sys.add_body(container, &walls).ok_or_else(spec_error)?;
+        tags.push(-1);
         // Particles: ChSphere volume and gyration, tags from 200.
         let r = self.radius;
         let volume = 4.0 / 3.0 * std::f64::consts::PI * r * r * r;
@@ -355,34 +378,34 @@ impl GranularOmpTerrain {
             },
             self.material,
         )];
-        if points.len() + 1 > MAX_BODIES {
-            return Err(CosimError::Invalid(
-                "more granular particles than MAX_PARTICLES",
-            ));
-        }
         for (k, p) in points.iter().enumerate() {
-            let tag = TAG_PARTICLES + k as i32;
-            let body = McBody::new(tag, mass, Vec3::new(j, j, j), *p);
-            sys.add_body(body, 1, 0x7fff, &sphere)
-                .ok_or_else(spec_error)?;
+            let particle = body(mass, Vec3::new(j, j, j), *p)?;
+            sys.add_body(particle, &sphere).ok_or_else(spec_error)?;
+            tags.push(TAG_PARTICLES + k as i32);
         }
         if let Some(text) = &self.checkpoint {
-            read_checkpoint(text, &mut sys, points.len())?;
+            read_checkpoint(text, &mut sys, &tags, points.len())?;
         }
         self.num_particles = points.len();
-        self.init_height = current_height(&sys) + self.radius;
+        self.init_height = current_height(&sys, &tags) + self.radius;
+        self.particle_inertia = j;
         self.system = Some(sys);
+        self.tags = tags;
         Ok(())
     }
 
     /// `CalcCurrentHeight`: the largest Z of a particle center (tag > 0), m.
     pub fn current_height(&self) -> Option<f64> {
-        self.system.as_ref().map(current_height)
+        Some(current_height(self.system.as_ref()?, &self.tags))
     }
 
     /// `CalcTotalKineticEnergy` of the bodies with a positive tag, J.
     pub fn kinetic_energy(&self) -> Option<f64> {
-        self.system.as_ref().map(kinetic_energy)
+        Some(kinetic_energy(
+            self.system.as_ref()?,
+            &self.tags,
+            self.particle_inertia,
+        ))
     }
 
     /// `CalculatePackingDensity`: the packing density and the depth (m) of
@@ -404,17 +427,19 @@ impl GranularOmpTerrain {
             return Err(CosimError::Phase("granular terrain not constructed"));
         };
         let (eta0, depth0) = self.packing_density().ok_or_else(spec_error)?;
+        let (tags, j) = (&self.tags, self.particle_inertia);
         let (steps, time, ke, max_contacts, cum_contacts) = settle_loop(
             &mut sys,
             self.step_size,
             self.settling_time,
             self.settling_energy,
             |sys, h| {
-                sys.step(h)
+                let report = sys
+                    .step(h)
                     .ok_or(CosimError::Invalid("granular terrain step failed"))?;
-                Ok(sys.num_contacts())
+                Ok(report.contacts)
             },
-            kinetic_energy,
+            |sys| kinetic_energy(sys, tags, j),
         )?;
         self.system = Some(sys);
         self.init_height = self.current_height().ok_or_else(spec_error)? + self.radius;
@@ -440,12 +465,15 @@ impl GranularOmpTerrain {
             crate::cxx_text::stream(sys.time()),
             self.num_particles
         );
-        for b in sys.bodies.iter().filter(|b| b.tag >= TAG_PARTICLES) {
-            let (p, q, v, d) = (b.position, b.rotation, b.velocity, b.rot_dt);
+        for (b, tag) in sys.bodies().iter().zip(&self.tags) {
+            if *tag < TAG_PARTICLES {
+                continue;
+            }
+            let (p, q, v, d) = (b.position(), b.rotation(), b.velocity(), b.rotation_dt());
             let values = [
                 p.x, p.y, p.z, q.w, q.x, q.y, q.z, v.x, v.y, v.z, d.w, d.x, d.y, d.z,
             ];
-            out.push_str(&b.tag.to_string());
+            out.push_str(&tag.to_string());
             for x in values {
                 out.push(' ');
                 out.push_str(&crate::cxx_text::stream(x));
@@ -456,29 +484,50 @@ impl GranularOmpTerrain {
     }
 }
 
-fn current_height(sys: &MulticoreSmc) -> f64 {
-    sys.bodies
+/// A body at rest at `position`, unrotated: mass (kg) and the diagonal of
+/// the inertia (kg m^2).
+fn body(mass: f64, inertia: Vec3, position: Vec3) -> Result<RigidBody, CosimError> {
+    RigidBody::new(
+        mass,
+        inertia,
+        Vec3::ZERO,
+        position,
+        Quat::new(1., 0., 0., 0.),
+    )
+    .ok_or_else(spec_error)
+}
+
+fn current_height(sys: &SystemSmc, tags: &[i32]) -> f64 {
+    sys.bodies()
         .iter()
-        .filter(|b| b.tag > 0)
-        .map(|b| b.position.z)
+        .zip(tags)
+        .filter(|(_, &t)| t > 0)
+        .map(|(b, _)| b.position().z)
         .fold(-f64::MAX, f64::max)
 }
 
-fn kinetic_energy(sys: &MulticoreSmc) -> f64 {
+/// `CalcTotalKineticEnergy` of the bodies with a positive tag: the
+/// particles, all with the moment of inertia `j`.
+fn kinetic_energy(sys: &SystemSmc, tags: &[i32], j: f64) -> f64 {
     let mut ke = 0.;
-    for b in sys.bodies.iter().filter(|b| b.tag > 0) {
+    for (b, _) in sys.bodies().iter().zip(tags).filter(|(_, &t)| t > 0) {
         let w = b.angular_velocity_parent();
-        let j = b.inertia;
-        let v = b.velocity;
-        let jw = Vec3::new(j.x * w.x, j.y * w.y, j.z * w.z);
-        ke += b.mass * (v.x * v.x + v.y * v.y + v.z * v.z) + (w.x * jw.x + w.y * jw.y + w.z * jw.z);
+        let v = b.velocity();
+        let jw = Vec3::new(j * w.x, j * w.y, j * w.z);
+        ke +=
+            b.mass() * (v.x * v.x + v.y * v.y + v.z * v.z) + (w.x * jw.x + w.y * jw.y + w.z * jw.z);
     }
     0.5 * ke
 }
 
 /// The particle states of a checkpoint text; rejects a count other than
 /// `particles`, a missing or non-finite value and a tag that differs.
-fn read_checkpoint(text: &str, sys: &mut MulticoreSmc, particles: usize) -> Result<(), CosimError> {
+fn read_checkpoint(
+    text: &str,
+    sys: &mut SystemSmc,
+    tags: &[i32],
+    particles: usize,
+) -> Result<(), CosimError> {
     let bad = || CosimError::Invalid("granular checkpoint");
     let mut lines = text.lines();
     lines.next().ok_or_else(bad)?;
@@ -492,9 +541,9 @@ fn read_checkpoint(text: &str, sys: &mut MulticoreSmc, particles: usize) -> Resu
             "inconsistent number of particles in checkpoint",
         ));
     }
-    let start = sys.bodies.len() - particles;
+    let start = tags.len() - particles;
     let mut states = Vec::with_capacity(particles);
-    for b in &sys.bodies[start..] {
+    for want in &tags[start..] {
         let line = lines.next().ok_or_else(bad)?;
         let mut it = line.split_whitespace();
         let tag: i32 = it.next().and_then(|v| v.parse().ok()).ok_or_else(bad)?;
@@ -502,7 +551,7 @@ fn read_checkpoint(text: &str, sys: &mut MulticoreSmc, particles: usize) -> Resu
         for x in v.iter_mut() {
             *x = it.next().and_then(|t| t.parse().ok()).ok_or_else(bad)?;
         }
-        if tag != b.tag || v.iter().any(|x| !x.is_finite()) {
+        if tag != *want || v.iter().any(|x| !x.is_finite()) {
             return Err(bad());
         }
         let q = Quat::new(v[3], v[4], v[5], v[6]);
@@ -512,11 +561,15 @@ fn read_checkpoint(text: &str, sys: &mut MulticoreSmc, particles: usize) -> Resu
         }
         states.push(v);
     }
-    for (b, v) in sys.bodies[start..].iter_mut().zip(states) {
-        b.position = Vec3::new(v[0], v[1], v[2]);
-        b.rotation = Quat::new(v[3], v[4], v[5], v[6]);
-        b.velocity = Vec3::new(v[7], v[8], v[9]);
-        b.rot_dt = Quat::new(v[10], v[11], v[12], v[13]);
+    for (k, v) in states.into_iter().enumerate() {
+        let b = sys.body_mut(start + k).ok_or_else(bad)?;
+        let ok = b.set_position(Vec3::new(v[0], v[1], v[2]))
+            && b.set_rotation(Quat::new(v[3], v[4], v[5], v[6]))
+            && b.set_velocity(Vec3::new(v[7], v[8], v[9]))
+            && b.set_rotation_dt(Quat::new(v[10], v[11], v[12], v[13]));
+        if !ok {
+            return Err(bad());
+        }
     }
     Ok(())
 }
@@ -623,6 +676,7 @@ impl Terrain for GranularOmpTerrain {
             return Err(CosimError::Phase("granular terrain not constructed"));
         };
         let mut sys = before;
+        let mut tags = self.tags.clone();
         let mut proxies = Vec::with_capacity(setup.locations.len());
         for i in 0..setup.locations.len() {
             let shapes = proxy_shapes(setup, i)?;
@@ -633,18 +687,20 @@ impl Terrain for GranularOmpTerrain {
                 .load_mass
                 .get(shape)
                 .ok_or(CosimError::Invalid("no load mass"))?;
-            let mut body = McBody::new(0, mass, Vec3::new(1., 1., 1.), Vec3::ZERO);
-            body.fixed = self.fixed_proxies;
+            let mut proxy = body(mass, Vec3::new(1., 1., 1.), Vec3::ZERO)?;
+            proxy.set_fixed(self.fixed_proxies);
             // Family 1, not colliding with family 1.
             let group: i16 = 1 << 1;
             let mask: i16 = 0x7fff & !group;
             let id = sys
-                .add_body(body, group, mask, &shapes)
+                .add_body_in_family(proxy, group, mask, &shapes)
                 .ok_or(CosimError::Invalid("unsupported proxy geometry"))?;
             proxies.push(id);
+            tags.push(0);
         }
         sys.set_time(0.);
         self.system = Some(sys);
+        self.tags = tags;
         self.proxies = proxies;
         Ok(())
     }
@@ -652,12 +708,20 @@ impl Terrain for GranularOmpTerrain {
     /// `UpdateRigidProxy`: position, velocity, rotation, then the angular
     /// velocity in the absolute frame.
     fn update_rigid_proxy(&mut self, i: usize, state: &BodyState) {
-        if let (Some(sys), Some(&id)) = (&mut self.system, self.proxies.get(i)) {
-            let b = &mut sys.bodies[id];
-            b.position = state.pos;
-            b.velocity = state.lin_vel;
-            b.rotation = state.rot;
-            b.set_angular_velocity_parent(state.ang_vel);
+        let body = match (&mut self.system, self.proxies.get(i)) {
+            (Some(sys), Some(&id)) => sys.body_mut(id),
+            _ => None,
+        };
+        if let Some(b) = body {
+            // A non-finite state leaves the proxy where it was.
+            let mut next = b.clone();
+            if next.set_position(state.pos)
+                && next.set_velocity(state.lin_vel)
+                && next.set_rotation(state.rot)
+                && next.set_angular_velocity_parent(state.ang_vel)
+            {
+                *b = next;
+            }
         }
     }
 
@@ -761,16 +825,16 @@ mod tests {
 
     #[test]
     fn particle_limit_is_checked_before_sampling() {
-        // A grid in two layers of 100 x 80 columns: exactly MAX_PARTICLES.
+        // A grid in two layers of 48 x 40 columns: exactly MAX_PARTICLES.
         let mut t = small();
         t.in_layers = true;
-        (t.length, t.width) = (4.0, 3.2);
+        (t.length, t.width) = (1.92, 1.6);
         t.construct().unwrap();
         assert_eq!(t.num_particles(), MAX_PARTICLES);
-        // 100 x 81 columns (estimate 100 x 82) is refused.
+        // 48 x 41 columns (estimate 48 x 42) is refused.
         let mut t = small();
         t.in_layers = true;
-        (t.length, t.width) = (4.0, 3.25);
+        (t.length, t.width) = (1.92, 1.65);
         assert!(t.construct().is_err());
         assert!(t.system().is_none() && t.num_particles() == 0);
     }
@@ -785,10 +849,11 @@ mod tests {
         assert!(u.set_checkpoint(&text));
         u.construct().unwrap();
         let (a, b) = (t.system().unwrap(), u.system().unwrap());
-        for (x, y) in a.bodies.iter().zip(&b.bodies).skip(1) {
+        for (i, (x, y)) in a.bodies().iter().zip(b.bodies()).enumerate().skip(1) {
             // Six significant digits.
-            assert!((x.position - y.position).norm() <= 1e-5 * x.position.norm().max(1e-3));
-            assert_eq!(x.tag, y.tag);
+            let (p, q) = (x.position(), y.position());
+            assert!((p - q).norm() <= 1e-5 * p.norm().max(1e-3));
+            assert_eq!(t.tag(i), u.tag(i));
         }
         let n = t.num_particles();
         let wrong = text.replacen(&format!("\n{n}\n"), &format!("\n{}\n", n + 1), 1);
@@ -851,7 +916,7 @@ mod tests {
             t.update_rigid_proxy(i, &BodyState { pos, ..high });
         }
         t.advance(t.step_size).unwrap();
-        assert_eq!(t.system().unwrap().num_contacts(), 0);
+        assert!(t.system().unwrap().contacts().is_empty());
         // Convex hulls are refused.
         let hulls = TerrainSetup {
             geometry: vec![CosimGeometry {
@@ -864,9 +929,17 @@ mod tests {
         // A checkpoint whose quaternion is far from unit length is refused.
         let mut t = small();
         t.construct().unwrap();
-        let q = &mut t.system.as_mut().unwrap().bodies[1].rotation;
-        *q = Quat::new(2., 0., 0., 0.);
-        let text = t.write_checkpoint().unwrap();
+        let mut lines: Vec<String> = t
+            .write_checkpoint()
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        // The first particle: tag, position, then w of the rotation.
+        let mut tokens: Vec<&str> = lines[2].split(' ').collect();
+        tokens[4] = "2";
+        lines[2] = tokens.join(" ");
+        let text = lines.join("\n");
         let mut u = small();
         assert!(u.set_checkpoint(&text));
         assert!(u.construct().is_err());
@@ -896,9 +969,9 @@ mod tests {
         let mut t = small();
         t.settling_time = 1e3;
         t.construct().unwrap();
-        let before = t.system().unwrap().bodies.clone();
+        let before = t.system().unwrap().bodies().to_vec();
         assert!(t.settle().is_err());
-        assert_eq!(t.system().unwrap().bodies, before);
+        assert_eq!(t.system().unwrap().bodies(), before);
         assert!(small().advance(1e-3).is_err());
     }
 }
