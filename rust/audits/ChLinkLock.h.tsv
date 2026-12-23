@@ -9,7 +9,7 @@ GetMask()	54	missing	missing	missing — ChLinkLock
 SetupMarkers()	57	rust/src/chrono_archive/lock.rs lock::read	hingeMarkers, sliderMarkers, sphericalMarkers	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Resolve fixed markers for revolute, spherical and prismatic only.
 ForceX()	65	missing	missing	missing — ChLinkLock
 ForceY()	66	missing	missing	missing — ChLinkLock
-ForceZ()	67	missing	missing	missing — ChLinkLock
+ForceZ()	67	rust/src/physics.rs System::add_slide_load	createSystem world.addSlideLoad	rust/tests/link_force_prismatic.rs + rust/tests/link_force_prismatic.mjs — ChLinkForce spring, damper and actuator on the travel of a prismatic guide only (ChLinkLockPrismatic); no other lock type takes a ChLinkForce.
 ForceRx()	68	missing	missing	missing — ChLinkLock
 ForceRy()	69	missing	missing	missing — ChLinkLock
 ForceRz()	70	missing	missing	missing — ChLinkLock
@@ -17,7 +17,7 @@ ForceD()	71	missing	missing	missing — ChLinkLock
 ForceRp()	72	missing	missing	missing — ChLinkLock
 LimitX()	81	missing	missing	missing — ChLinkLock
 LimitY()	82	missing	missing	missing — ChLinkLock
-LimitZ()	83	rust/src/joints/prismatic.rs set_prismatic_limits	world.setPrismaticLimits	rust/tests/joint_prismatic_limits.rs + rust/tests/joint_prismatic_limits.mjs — Prismatic hard stops along local Z with guide reactions and a shaft-driven rack. No penalty spring or cushion.
+LimitZ()	83	rust/src/joints/prismatic.rs set_prismatic_limits; rust/src/physics.rs System::add_slide_load	createSystem world.setPrismaticLimits	rust/tests/joint_prismatic_limits.rs + rust/tests/joint_prismatic_limits.mjs — Prismatic hard stops along local Z with guide reactions and a shaft-driven rack. The ChLinkLimit penalty spring and cushion on the same travel come from System::add_slide_load (rust/tests/link_force_prismatic.rs).
 LimitRx()	84	missing	missing	missing — ChLinkLock
 LimitRy()	85	missing	missing	missing — ChLinkLock
 LimitRz()	86	missing	missing	missing — ChLinkLock
@@ -90,25 +90,25 @@ ArchiveOut()	352	missing	missing	missing — ChLinkLockLock
 ArchiveIn()	355	missing	missing	missing — ChLinkLockLock
 UpdateTime()	376	missing	missing	missing — ChLinkLockLock
 UpdateState()	380	missing	missing	missing — ChLinkLockLock
-ChLinkLockRevolute()	393	rust/src/chrono_archive/lock.rs lock::read	loadSystemArchive	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Factory import for standard enabled revolute only.
+ChLinkLockRevolute()	393	rust/src/joints.rs Joint::lock_revolute; rust/src/chrono_archive/lock.rs lock::read	createSystem world.addLockRevolute	rust/tests/hydraulic_crane.rs + rust/tests/binding_pendulum.rs (not named) + rust/tests/binding_pendulum.mjs — binding_pendulum replays two C++ lock-revolute pendulums through the C binding chrono_rs_revolute; the archive import reads standard enabled revolute links only.
 Clone()	396	missing	missing	missing — ChLinkLockRevolute
 Lock()	401	missing	missing	missing — ChLinkLockRevolute
 ChLinkLockSpherical()	408	rust/src/chrono_archive/lock.rs lock::read	loadSystemArchive	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Factory import for standard enabled spherical only.
 Clone()	411	missing	missing	missing — ChLinkLockSpherical
 Lock()	416	missing	missing	missing — ChLinkLockSpherical
-ChLinkLockCylindrical()	423	missing	missing	missing — ChLinkLockCylindrical
+ChLinkLockCylindrical()	423	rust/src/joints/slide.rs Joint::cylindrical	createSystem world.addCylindrical	rust/tests/joint_motion.rs — Inclined pendulum that slides and swings, after utest_JOINT_cylindrical; no row-by-row C++ replay and no Wasm test.
 Clone()	426	missing	missing	missing — ChLinkLockCylindrical
 Lock()	431	missing	missing	missing — ChLinkLockCylindrical
 ChLinkLockPrismatic()	438	rust/src/chrono_archive/lock.rs lock::read	loadSystemArchive	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Factory import for standard enabled prismatic only.
 Clone()	441	missing	missing	missing — ChLinkLockPrismatic
 Lock()	446	missing	missing	missing — ChLinkLockPrismatic
-ChLinkLockPointPlane()	453	missing	missing	missing — ChLinkLockPointPlane
+ChLinkLockPointPlane()	453	rust/src/joints/slide.rs Joint::point_plane	createSystem world.addPointPlane	rust/tests/joint_motion.rs — Cam follower mechanism under gravity; no C++ replay and no Wasm test.
 Clone()	456	missing	missing	missing — ChLinkLockPointPlane
 Lock()	461	missing	missing	missing — ChLinkLockPointPlane
-ChLinkLockPointLine()	468	missing	missing	missing — ChLinkLockPointLine
+ChLinkLockPointLine()	468	rust/src/joints/slide.rs Joint::point_line	createSystem world.addPointLine	rust/tests/joint_motion.rs — Cam follower mechanism under gravity; no C++ replay and no Wasm test.
 Clone()	471	missing	missing	missing — ChLinkLockPointLine
 Lock()	476	missing	missing	missing — ChLinkLockPointLine
-ChLinkLockPlanar()	483	missing	missing	missing — ChLinkLockPlanar
+ChLinkLockPlanar()	483	rust/src/joints/slide.rs Joint::planar	createSystem world.addPlanar	rust/tests/joint_motion.rs — Disk on a plane under gravity; no C++ replay and no Wasm test.
 Clone()	486	missing	missing	missing — ChLinkLockPlanar
 Lock()	491	missing	missing	missing — ChLinkLockPlanar
 ChLinkLockOldham()	498	missing	missing	missing — ChLinkLockOldham
@@ -126,6 +126,6 @@ Lock()	551	missing	missing	missing — ChLinkLockParallel
 ChLinkLockPerpend()	558	missing	missing	missing — ChLinkLockPerpend
 Clone()	561	missing	missing	missing — ChLinkLockPerpend
 Lock()	566	missing	missing	missing — ChLinkLockPerpend
-ChLinkLockRevolutePrismatic()	573	missing	missing	missing — ChLinkLockRevolutePrismatic
+ChLinkLockRevolutePrismatic()	573	rust/src/joints/slide.rs Joint::revolute_prismatic	createSystem world.addRevolutePrismatic	missing — No test names Joint::revolute_prismatic or addRevolutePrismatic.
 Clone()	576	missing	missing	missing — ChLinkLockRevolutePrismatic
 Lock()	581	missing	missing	missing — ChLinkLockRevolutePrismatic

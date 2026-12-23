@@ -349,7 +349,7 @@ item or a test that never names the item.
 | [ChLinkDistance.h](ChLinkDistance.h.tsv) | 37 | 2 | 2 | 2 | 0 |
 | [ChLinkForce.h](ChLinkForce.h.tsv) | 24 | 1 | 10 | 9 | 3 |
 | [ChLinkLimit.h](ChLinkLimit.h.tsv) | 40 | 2 | 12 | 3 | 12 |
-| [ChLinkLock.h](ChLinkLock.h.tsv) | 130 | 110 | 115 | 110 | 18 |
+| [ChLinkLock.h](ChLinkLock.h.tsv) | 130 | 104 | 109 | 105 | 18 |
 | [ChLinkLockBrake.h](ChLinkLockBrake.h.tsv) | 16 | 6 | 8 | 8 | 4 |
 | [ChLinkLockClearance.h](ChLinkLockClearance.h.tsv) | 26 | 18 | 18 | 18 | 4 |
 | [ChLinkLockGear.h](ChLinkLockGear.h.tsv) | 49 | 19 | 28 | 25 | 6 |
@@ -1170,7 +1170,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 23957 | 8938 | 10629 | 9819 | 1050 |
+| **All reviewed declarations** | 23957 | 8932 | 10623 | 9814 | 1050 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
