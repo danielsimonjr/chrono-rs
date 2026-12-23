@@ -129,6 +129,64 @@ pub extern "C" fn peri_new_springs(
     })
 }
 
+/// The layered ChPeridynamics::FillBox. The buffer holds the pose
+/// (x, y, z, qw, qx, qy, qz), the box lengths and one x thickness per layer.
+/// The result is horizon, collision radius, then per node x, y, z, volume,
+/// boundary flag, layer and shared next layer (-1 for none). Returns the
+/// number of values, or -1 for invalid input.
+#[no_mangle]
+pub extern "C" fn peri_fill_layers(
+    spacing: f64,
+    horizon_factor: f64,
+    collision_factor: f64,
+    randomness: f64,
+    seed: u32,
+    compiled_quirks: i32,
+) -> i32 {
+    DATA.with_borrow_mut(|data| {
+        if data.len() < 11
+            || data.len() > 10 + crate::peridynamics::MAX_LAYERS
+            || !matches!(compiled_quirks, 0 | 1)
+        {
+            return -1;
+        }
+        let fill = crate::peridynamics::Fill {
+            spacing,
+            frame: crate::math::Frame {
+                position: xyz(data),
+                rotation: Quat::new(data[3], data[4], data[5], data[6]),
+            },
+            horizon_factor,
+            collision_factor,
+        };
+        let Ok(layered) = fill.layered_box(
+            xyz(&data[7..]),
+            randomness,
+            seed,
+            &data[10..],
+            compiled_quirks == 1,
+        ) else {
+            return -1;
+        };
+        let cloud = layered.cloud;
+        let size = 2 + 7 * cloud.nodes.len();
+        if data
+            .try_reserve_exact(size.saturating_sub(data.len()))
+            .is_err()
+        {
+            return -1;
+        }
+        data.clear();
+        data.extend([cloud.horizon, cloud.collision_radius]);
+        for (node, (layer, shared)) in cloud.nodes.iter().zip(layered.layers) {
+            let p = node.position;
+            data.extend([p.x, p.y, p.z, node.volume, u8::from(node.boundary) as f64]);
+            data.extend([layer as f64, shared.map_or(-1., |l| l as f64)]);
+        }
+        data.len() as i32
+    })
+}
+
 /// Initialize a liquid with the same particle rows as peri_new and no bonds.
 #[no_mangle]
 pub extern "C" fn peri_new_liquid(

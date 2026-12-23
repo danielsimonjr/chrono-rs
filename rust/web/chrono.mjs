@@ -6566,6 +6566,34 @@ export async function fillPeridynamics(source, { type, lengths, radius, height, 
     return { nodes, horizon: data[0], contact: { radius: data[1] } };
 }
 
+// Layered ChPeridynamics::FillBox: thicknesses (m) of the layers along local
+// x from the negative face. Each node reports its layer and the next layer
+// that shares its cell (null for none). compiledQuirks gives the compiled
+// layer ends and the shared cells that only touch an end.
+export async function fillPeridynamicsLayers(source, { lengths, thicknesses, spacing, position = [0, 0, 0],
+    rotation = [1, 0, 0, 0], horizonFactor = 1.6, collisionFactor = 0.3, randomness = 0, seed = 0,
+    compiledQuirks = false } = {}) {
+    check([spacing, horizonFactor, collisionFactor].every(x => Number.isFinite(x) && x > 0));
+    check(Number.isFinite(randomness) && randomness >= 0 && randomness <= 1);
+    check(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff && typeof compiledQuirks === "boolean");
+    check(Array.isArray(thicknesses) && thicknesses.length > 0 && thicknesses.length <= 64);
+    check(thicknesses.every(t => Number.isFinite(t) && t > 0));
+    const shape = vector(lengths);
+    check(shape.every(x => x > 0));
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, [...vector(position), ...periRotation(rotation)], [...shape, ...thicknesses]);
+    const size = wasm.peri_fill_layers(spacing, horizonFactor, collisionFactor, randomness, seed, compiledQuirks ? 1 : 0);
+    const count = (size - 2) / 7;
+    check(Number.isInteger(count) && count > 0 && count <= 100000);
+    const data = geometryResult(wasm, size);
+    const nodes = Array.from({ length: count }, (_, i) => {
+        const k = 2 + 7 * i;
+        return { position: Array.from(data.subarray(k, k + 3)), volume: data[k + 3], boundary: data[k + 4] !== 0,
+            layer: data[k + 5], shared: data[k + 6] < 0 ? null : data[k + 6] };
+    });
+    return { nodes, horizon: data[0], contact: { radius: data[1] } };
+}
+
 function packObstacles(obstacles) {
     check(Array.isArray(obstacles) && obstacles.length <= 256);
     const data = new Float64Array(12 * obstacles.length);
