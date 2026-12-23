@@ -454,8 +454,12 @@ impl Dem {
     }
 
     /// Choose the C++ results where the C++ contradicts its documentation.
-    /// Off by default. It affects [Dem::set_plane_rotation],
-    /// [Dem::set_box_motion] and the reset of the contact duration.
+    /// Off by default. It affects [Dem::set_plane_rotation] and
+    /// [Dem::set_box_motion]. The contact duration of the material-based
+    /// law is always reset when a contact ends: the C++ resets it only in
+    /// the multi-step friction mode (`ChDemSMC.cuh:1397-1401`), and its
+    /// stale value then moves to whichever partner reuses the slot, which
+    /// the port does not reproduce.
     pub fn set_compiled_quirks(&mut self, on: bool) {
         self.compiled_quirks = on;
     }
