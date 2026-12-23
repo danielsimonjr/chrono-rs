@@ -1,7 +1,7 @@
 // Exercise the inventory checker without depending on a full C++ checkout.
 import assert from "node:assert/strict";
-import { auditCounts, auditTotals, cellState, checkCompleteAreas, csv, declarationRows, entryStates, fileRows, openListing, reviewSummary,
-    rowState, sourceArea } from "../parity-files.mjs";
+import { auditCounts, auditTotals, cellState, checkCompleteAreas, csv, declarationRows, entryStates, fileRows, folderRows, openListing,
+    reviewSummary, rowState, sourceArea } from "../parity-files.mjs";
 
 const inventory = new Map([
     ["core, functions", { track: "Core", status: "Partial P0" }],
@@ -106,6 +106,24 @@ assert.equal(rowState(["closed", "na", "open"]), "open");
 assert.throws(() => declarationRows(audit.replace("angle()", "}"), "};", () => true), /named declaration/);
 
 assert.equal(csv([["a", 'say "b"']], ["x", "y"]), '"x","y"\r\n"a","say ""b"""\r\n');
+
+// A folder audit: one entry for each class, located by relative path and line.
+{
+    const head = "name\tsource\trust\tjs\tevidence\n";
+    const good = "cbtBox\tShapes/cbtBox.h:2\trust/src/function.rs Box\tcreateBox\trust/tests/a.rs — A box.\n";
+    const headers = new Map([["src/x/Shapes/cbtBox.h", "// box\nclass cbtBox {\n"]]);
+    const rows = text => folderRows(head + text, "src/x", p => headers.get(p), p => p === "rust/src/function.rs" || p === "rust/tests/a.rs");
+    assert.deepEqual(rows(good)[0].slice(0, 2), ["cbtBox", "Shapes/cbtBox.h:2"]);
+    assert.throws(() => rows(good.replace(":2", ":1")), /Check class/);
+    assert.throws(() => rows(good.replace("Shapes/cbtBox.h:2", "Shapes/cbtBox.h")), /relative\/path/);
+    assert.throws(() => rows(good.replace("Shapes/", "../")), /relative\/path/);
+    assert.throws(() => rows(good.replace("cbtBox.h:2", "cbtGone.h:2")), /No header/);
+    assert.throws(() => rows(good + good), /new named class/);
+    assert.throws(() => rows(good.replace("rust/tests/a.rs", "rust/tests/b.rs")), /Check paths/);
+    assert.throws(() => rows(good.replace("createBox", "missing — n/a: not ported")), /no reason/);
+    assert.throws(() => folderRows(head, "src/x", undefined, () => true), /Empty folder audit/);
+    assert.equal(folderRows(head + good, "src/x", undefined, () => true).length, 1);
+}
 
 // Each kind of wrong row must be found, and the correct row must pass.
 {

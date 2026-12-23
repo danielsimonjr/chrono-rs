@@ -119,6 +119,52 @@ export function rowState(states) {
     return states.includes("open") ? "open" : states.every(s => s === "na") ? "na" : "closed";
 }
 
+// The Rust and evidence cells of a closed entry cite existing files; a not
+// applicable reason may cite files too, and they must exist.
+function checkCells(fields, exists) {
+    const [name] = fields;
+    fields.slice(2).forEach((field, i) => {
+        const state = cellState(field);
+        const paths = field.match(/rust\/(?:src|tests|gpu|web)\/[\w/.-]+\.(?:rs|mjs|cjs|wgsl)/g) ?? [];
+        // The JavaScript column names functions; a reason may cite files.
+        if (state === "closed" && i !== 1) {
+            assert.ok(paths.length && paths.every(exists), `Check paths for ${name} in ${field}`);
+        } else {
+            assert.ok(paths.every(exists), `Check paths for ${name} in ${field}`);
+        }
+    });
+}
+
+// A folder audit covers the headers of a folder of embedded third-party code
+// with one entry for each class that Chrono reaches. Its columns are name,
+// source, rust, js and evidence; the source is `relative/path.h:LINE` inside
+// the folder. read(path) gives a header of the folder in a full checkout.
+// Each entry comes back as [name, source, rust, js, evidence].
+export function folderRows(text, folder, read, exists) {
+    const [columns, ...rows] = text.trimEnd().split(/\r?\n/);
+    assert.equal(columns, "name\tsource\trust\tjs\tevidence");
+    const seen = new Set();
+    const entries = [];
+    for (const row of rows) {
+        const fields = row.split("\t");
+        const [name, source] = fields;
+        assert.ok(fields.length === 5 && fields.every(s => s.trim()), `Incomplete entry ${row}`);
+        assert.ok(/[A-Za-z_]/.test(name) && !seen.has(name), `Expected a new named class in ${row}`);
+        seen.add(name);
+        const m = /^([\w/.-]+\.h):([1-9]\d*)$/.exec(source);
+        assert.ok(m && !m[1].includes(".."), `Expected relative/path.h:LINE in ${row}`);
+        if (read) {
+            const lines = read(`${folder}/${m[1]}`)?.split(/\r?\n/);
+            assert.ok(lines, `No header ${folder}/${m[1]} for ${name}`);
+            assert.ok(lines[Number(m[2]) - 1]?.includes(name.split("(")[0]), `Check class ${name} on ${source}`);
+        }
+        checkCells(fields, exists);
+        entries.push(fields);
+    }
+    assert.ok(entries.length, "Empty folder audit");
+    return entries;
+}
+
 export function declarationRows(text, header, exists) {
     const [columns, ...rows] = text.trimEnd().split(/\r?\n/);
     assert.equal(columns, "name\tline\trust\tjs\tevidence");
@@ -137,16 +183,7 @@ export function declarationRows(text, header, exists) {
             const symbol = name.split("(")[0];
             assert.ok(lines[Number(line) - 1]?.includes(symbol), `Check declaration ${name} on line ${line}`);
         }
-        for (const field of fields.slice(2)) {
-            const state = cellState(field);
-            const paths = field.match(/rust\/(?:src|tests|gpu|web)\/[\w/.-]+\.(?:rs|mjs|cjs|wgsl)/g) ?? [];
-            // The JavaScript column names functions; a reason may cite files.
-            if (state === "closed" && field !== fields[3]) {
-                assert.ok(paths.length && paths.every(exists), `Check paths for ${name} in ${field}`);
-            } else {
-                assert.ok(paths.every(exists), `Check paths for ${name} in ${field}`);
-            }
-        }
+        checkCells(fields, exists);
     }
     assert.ok(seen.size, "Empty declaration audit");
     return declarations;

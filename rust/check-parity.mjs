@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { auditFindings } from "./audit-rows.mjs";
 import { auditCounts, auditTotals, checkCompleteAreas, closedShare, csv, declarationRows, fileRows, findingColumn,
-    openListing, reviewSummary } from "./parity-files.mjs";
+    folderRows, openListing, reviewSummary } from "./parity-files.mjs";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 
 const root = new URL("../", import.meta.url);
@@ -1792,6 +1792,158 @@ for (const path of [
         declarations.push([path, line, name, rust, js, evidence]);
     }
 }
+// The Bullet sources of src/chrono/collision/bullet are third-party code
+// inside Chrono: one folder audit has an entry for each Bullet class that
+// Chrono reaches, and it stands for each header of the folder without an
+// audit of its own.
+const bulletFolder = "src/chrono/collision/bullet";
+const bulletKey = `${bulletFolder}/(folder)`;
+{
+    const rows = folderRows(read("rust/audits/bullet.folder.tsv"), bulletFolder, full ? read : undefined, p => existsSync(file(p)));
+    audits.set(bulletKey, { file: "rust/audits/bullet.folder.tsv", count: rows.length, rows });
+    for (const [name, source, rust, js, evidence] of rows) declarations.push([bulletKey, source, name, rust, js, evidence]);
+}
+// Every header of src/chrono* has an audit, apart from the folder audit above,
+// the vendored libraries and the headers below, whose audits other work adds.
+// An entry with an audit, or without a header, fails: shorten the list.
+const unauditedHeaders = new Set([
+    "src/chrono/ChCorePCH.h",
+    "src/chrono/multicore_math/matrix.h",
+    "src/chrono/multicore_math/real.h",
+    "src/chrono/multicore_math/real2.h",
+    "src/chrono/multicore_math/real3.h",
+    "src/chrono/multicore_math/real4.h",
+    "src/chrono/multicore_math/simd.h",
+    "src/chrono/multicore_math/simd_avx.h",
+    "src/chrono/multicore_math/simd_non.h",
+    "src/chrono/multicore_math/simd_sse.h",
+    "src/chrono/multicore_math/thrust.h",
+    "src/chrono/multicore_math/types.h",
+    "src/chrono/multicore_math/utility.h",
+    "src/chrono_fsi/sph/visualization/ChSphVisualizationVSG.h",
+    "src/chrono_fsi/tdpf/visualization/ChTdpfVisualizationVSG.h",
+    "src/chrono_irrlicht/ChApiIrr.h",
+    "src/chrono_irrlicht/ChIrrEffects.h",
+    "src/chrono_irrlicht/ChIrrGUI.h",
+    "src/chrono_irrlicht/ChIrrMacOS.h",
+    "src/chrono_irrlicht/ChIrrMeshTools.h",
+    "src/chrono_irrlicht/ChIrrNodeModel.h",
+    "src/chrono_irrlicht/ChIrrSkyBoxSceneNode.h",
+    "src/chrono_irrlicht/ChIrrTools.h",
+    "src/chrono_irrlicht/ChModalVisualSystemIrrlicht.h",
+    "src/chrono_irrlicht/ChVisualSystemIrrlicht.h",
+    "src/chrono_models/robot/robosimian/RoboSimianURDF.h",
+    "src/chrono_models/vehicle/ChVehicleModelDefs.h",
+    "src/chrono_models/vehicle/artcar/ARTcar.h",
+    "src/chrono_models/vehicle/artcar/ARTcar_DoubleWishbone.h",
+    "src/chrono_models/vehicle/artcar/ARTcar_Vehicle.h",
+    "src/chrono_models/vehicle/bmw/BMW_E90.h",
+    "src/chrono_models/vehicle/bmw/BMW_E90_AntiRollBarFront.h",
+    "src/chrono_models/vehicle/bmw/BMW_E90_AntiRollBarRear.h",
+    "src/chrono_models/vehicle/bmw/BMW_E90_MacPhersonStrut.h",
+    "src/chrono_models/vehicle/bmw/BMW_E90_Vehicle.h",
+    "src/chrono_models/vehicle/feda/FEDA.h",
+    "src/chrono_models/vehicle/feda/FEDA_AntirollBarRSD.h",
+    "src/chrono_models/vehicle/feda/FEDA_DoubleWishbone.h",
+    "src/chrono_models/vehicle/feda/FEDA_Pac02Tire.h",
+    "src/chrono_models/vehicle/feda/FEDA_Vehicle.h",
+    "src/chrono_models/vehicle/gator/Gator.h",
+    "src/chrono_models/vehicle/gator/Gator_RigidSuspension.h",
+    "src/chrono_models/vehicle/gator/Gator_SimpleDriveline.h",
+    "src/chrono_models/vehicle/gator/Gator_SingleWishbone.h",
+    "src/chrono_models/vehicle/gator/Gator_Vehicle.h",
+    "src/chrono_models/vehicle/gclass/G500.h",
+    "src/chrono_models/vehicle/gclass/G500_FrontAxle.h",
+    "src/chrono_models/vehicle/gclass/G500_RearAxle.h",
+    "src/chrono_models/vehicle/gclass/G500_Vehicle.h",
+    "src/chrono_models/vehicle/generic/Generic_AntirollBarRSD.h",
+    "src/chrono_models/vehicle/generic/Generic_Vehicle.h",
+    "src/chrono_models/vehicle/generic/powertrain/Generic_AutomaticTransmissionShafts.h",
+    "src/chrono_models/vehicle/generic/powertrain/Generic_EngineShafts.h",
+    "src/chrono_models/vehicle/generic/powertrain/Generic_ManualTransmissionShafts.h",
+    "src/chrono_models/vehicle/generic/suspension/Generic_DoubleWishboneReduced.h",
+    "src/chrono_models/vehicle/generic/suspension/Generic_HendricksonPRIMAXX.h",
+    "src/chrono_models/vehicle/generic/suspension/Generic_MacPhersonStrut.h",
+    "src/chrono_models/vehicle/generic/suspension/Generic_RigidPinnedAxle.h",
+    "src/chrono_models/vehicle/generic/suspension/Generic_RigidSuspension.h",
+    "src/chrono_models/vehicle/generic/suspension/Generic_SolidAxle.h",
+    "src/chrono_models/vehicle/jeep/Cherokee.h",
+    "src/chrono_models/vehicle/jeep/Cherokee_AutomaticTransmissionStafts.h",
+    "src/chrono_models/vehicle/jeep/Cherokee_EngineShafts.h",
+    "src/chrono_models/vehicle/jeep/Cherokee_SolidAxleFront.h",
+    "src/chrono_models/vehicle/jeep/Cherokee_SolidAxleRear.h",
+    "src/chrono_models/vehicle/jeep/Cherokee_Vehicle.h",
+    "src/chrono_models/vehicle/sedan/Sedan.h",
+    "src/chrono_models/vehicle/sedan/Sedan_AIDriver.h",
+    "src/chrono_models/vehicle/sedan/Sedan_BrakeShafts.h",
+    "src/chrono_models/vehicle/sedan/Sedan_Vehicle.h",
+    "src/chrono_multicore/ChApiMulticore.h",
+    "src/chrono_multicore/ChDataManager.h",
+    "src/chrono_multicore/ChMulticoreDefines.h",
+    "src/chrono_multicore/ChTimerMulticore.h",
+    "src/chrono_multicore/physics/Ch3DOFContainer.h",
+    "src/chrono_multicore/visualization/ChMulticoreVisualizationVSG.h",
+    "src/chrono_parsers/ChParserAdams.h",
+    "src/chrono_parsers/ChParserPython.h",
+    "src/chrono_parsers/ChSwigutils.h",
+    "src/chrono_parsers/urdf/ChParserURDF.h",
+    "src/chrono_parsers/urdf/ChParserURDFVisualizationVSG.h",
+    "src/chrono_parsers/yaml/ChParserCfdYAML.h",
+    "src/chrono_ros/tests_dev/ChROSTestUtils.h",
+    "src/chrono_swig/chrono_csharp/ChChronoCsharp.h",
+    "src/chrono_synchrono/SynChronoManager.h",
+    "src/chrono_synchrono/agent/SynWheeledVehicleAgent.h",
+    "src/chrono_synchrono/communication/SynCommunicator.h",
+    "src/chrono_synchrono/communication/dds/SynDDSCommunicator.h",
+    "src/chrono_synchrono/communication/dds/SynDDSListener.h",
+    "src/chrono_synchrono/communication/dds/SynDDSPublisher.h",
+    "src/chrono_synchrono/communication/dds/SynDDSSubscriber.h",
+    "src/chrono_synchrono/communication/dds/SynDDSTopic.h",
+    "src/chrono_synchrono/communication/dds/idl/SynDDSMessage.h",
+    "src/chrono_synchrono/communication/dds/idl/SynDDSMessagePubSubTypes.h",
+    "src/chrono_synchrono/communication/mpi/SynMPICommunicator.h",
+    "src/chrono_synchrono/flatbuffer/message/SynFlatBuffers_generated.h",
+    "src/chrono_synchrono/utils/SynDataPath.h",
+    "src/chrono_vehicle/cosim/mbs/ChVehicleCosimTrackedVehicleNode.h",
+    "src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeGranularDEM.h",
+    "src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeGranularOMP.h",
+    "src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeGranularSPH.h",
+    "src/chrono_vehicle/cosim/tire/ChVehicleCosimTireNodeFlexible.h",
+    "src/chrono_vehicle/visualization/ChScmVisualizationVSG.h",
+    "src/chrono_vehicle/visualization/ChVehicleVisualSystemIrrlicht.h",
+    "src/chrono_vehicle/visualization/ChVehicleVisualSystemVSG.h",
+    "src/chrono_vehicle/wheeled_vehicle/ChWheeledVehicleVisualSystemIrrlicht.h",
+    "src/chrono_vehicle/wheeled_vehicle/ChWheeledVehicleVisualSystemVSG.h",
+    "src/chrono_vehicle/wheeled_vehicle/test_rig/ChSuspensionTestRigVisualSystemIRR.h",
+    "src/chrono_vehicle/wheeled_vehicle/test_rig/ChSuspensionTestRigVisualSystemVSG.h",
+    "src/chrono_vehicle/wheeled_vehicle/tire/ChSolidFEATire.h",
+    "src/chrono_vehicle/wheeled_vehicle/tire/SolidFEATire.h",
+    "src/chrono_vsg/ChApiVSG.h",
+    "src/chrono_vsg/ChEventHandlerVSG.h",
+    "src/chrono_vsg/ChGuiComponentVSG.h",
+    "src/chrono_vsg/ChVisualSystemVSG.h",
+    "src/chrono_vsg/impl/BaseEventHandlers.h",
+    "src/chrono_vsg/impl/BaseGuiComponents.h",
+    "src/chrono_vsg/impl/VSGnodes.h",
+    "src/chrono_vsg/impl/VSGvisitors.h",
+    "src/chrono_vsg/impl/cubemapShaders.h",
+    "src/chrono_vsg/impl/pcShader_frag.h",
+    "src/chrono_vsg/impl/pcShader_vert.h",
+    "src/chrono_vsg/impl/pcShaders.h",
+    "src/chrono_vsg/impl/quadmapShaders.h",
+    "src/chrono_vsg/utils/ChDataUtilsVSG.h",
+    "src/chrono_vsg/utils/ChInstancedShapesVSG.h",
+    "src/chrono_vsg/utils/ChShaderUtilsVSG.h",
+]);
+if (full) {
+    const headers = [...headerPaths.values()].flat().filter(p => p.startsWith("src/chrono") &&
+        !p.startsWith("src/chrono_thirdparty/") && !p.startsWith(bulletFolder + "/"));
+    for (const path of unauditedHeaders) {
+        assert.ok(headers.includes(path) && !audits.has(path), `Remove ${path} from unauditedHeaders`);
+    }
+    const missing = headers.filter(p => !audits.has(p) && !unauditedHeaders.has(p));
+    assert.ok(!missing.length, `Add an audit for ${missing[0]}`);
+}
 if (full) {
     const core = "src/chrono/core/";
     const headers = readdirSync(file(core)).filter(name => name.endsWith(".h"));
@@ -1885,7 +2037,11 @@ if (process.argv[2] === "--open") console.log(openListing(audits, flags, process
 // Areas read Complete exactly when their headers have no open entry. Without
 // src/ only the audited headers are known.
 const auditedHeaders = full ? [...headerPaths.values()].flat().filter(p => /^src\/chrono/.test(p)) : [];
-checkCompleteAreas(inventory, [...new Set([...auditedHeaders, ...audits.keys()])], counts);
+// The headers of the Bullet folder count with its folder audit.
+for (const path of auditedHeaders) {
+    if (path.startsWith(bulletFolder + "/") && !counts.headers.has(path)) counts.headers.set(path, counts.headers.get(bulletKey));
+}
+checkCompleteAreas(inventory, [...new Set([...auditedHeaders, ...audits.keys()].filter(p => p !== bulletKey))], counts);
 const checkout = full && existsSync(file(".git"));
 if (process.argv[2] === "--files") assert.ok(checkout, "--files requires a full Git checkout");
 let files;
@@ -1893,7 +2049,12 @@ if (checkout) {
     const paths = execFileSync("git", ["ls-files", "-z", "--", "src/chrono*/**"], {
         cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024,
     }).split("\0");
-    files = fileRows(paths, inventory, maps, audits);
+    // Each header of the Bullet folder without an audit of its own lists the folder audit.
+    const byFile = new Map([...audits].filter(([path]) => path !== bulletKey));
+    for (const path of paths) {
+        if (path.startsWith(bulletFolder + "/") && path.endsWith(".h") && !byFile.has(path)) byFile.set(path, audits.get(bulletKey));
+    }
+    files = fileRows(paths, inventory, maps, byFile);
 }
 if (process.argv[2] === "--files") {
     process.stdout.write(csv(files, ["Source", "Priority", "Area status", "Track", "Work queue",

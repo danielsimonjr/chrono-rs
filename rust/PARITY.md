@@ -35,12 +35,12 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 13103 | 652 | 13944 | 51.6% |
-| Rust items | 10033 | 656 | 17010 | 62.9% |
-| JavaScript items | 11818 | 657 | 15224 | 56.3% |
-| Tests | 12014 | 670 | 15015 | 55.6% |
+| Entries | 13123 | 690 | 13960 | 51.5% |
+| Rust items | 10052 | 694 | 17027 | 62.9% |
+| JavaScript items | 11838 | 695 | 15240 | 56.3% |
+| Tests | 12033 | 708 | 15032 | 55.5% |
 
-The audits of 1426 headers have 27699 entries.
+The audits of 1427 headers have 27773 entries.
 <!-- audits:end -->
 
 The inventory below names the Rust evidence and the next gap of each area.
@@ -969,7 +969,12 @@ is open when one column is open, not applicable when all three are, and
 closed otherwise. `node rust/check-parity.mjs --open [FOLDER]` lists the open
 entries by C++ folder and header. An area of the inventory reads Complete
 exactly when each header that it routes has an audit without an open entry;
-the checker fails in both directions.
+the checker fails in both directions. The Bullet sources of
+`src/chrono/collision/bullet` have one folder audit, `bullet.folder.tsv`,
+with an entry for each Bullet class that Chrono reaches; it stands for the
+headers of that folder without an audit of their own. Every other header of
+`src/chrono*` outside `chrono_thirdparty` needs an audit, apart from the list
+`unauditedHeaders` of `check-parity.mjs`, which only shrinks.
 
 ## Transfer, moving assemblies and hard stops
 
