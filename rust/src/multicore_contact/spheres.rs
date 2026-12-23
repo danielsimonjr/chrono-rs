@@ -1,7 +1,9 @@
 // Copyright (c) 2016, 2021 projectchrono.org. BSD license, see LICENSE.
 //! Frictionless spheres and static axis-aligned boxes. Discrete PRIMS tests
 //! and a cold, fixed-budget ChSolverMulticoreJacobi normal solve through
-//! [`super::solver::SchurProblem`]. No spin,
+//! [`super::solver::SchurProblem`], which forms N = D^T M^-1 D with at most
+//! [`super::solver::MAX_SCHUR_ENTRIES`] entries (about 1448 contacts on one
+//! sphere); a step above that returns `None`. No spin,
 //! damping, restitution, adhesion, compliance, or continuous collision.
 use super::settings::{SolverSettings, SolverType};
 use super::solver::SchurProblem;

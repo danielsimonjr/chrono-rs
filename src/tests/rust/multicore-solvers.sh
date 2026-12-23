@@ -24,6 +24,8 @@
 #     v(6) before the step,hf(6),M_invk(6)
 #   9,p,body,Fc(6)   ChSystemMulticoreNSC::CalculateContactForces with the
 #     impulses of APGD after 100 iterations
+#  10,p,solver,stage,iterations,residual,objective,gamma...   10 iterations at
+#     a stage below the layout (sub-block products, SetR, row clearing)
 # The header row 0 ends with step, alpha and contact_recovery_speed.
 set -euo pipefail
 build=$(realpath "${1:?Chrono build directory}")
@@ -233,6 +235,42 @@ int main(int argc, char** argv) {
                         out << "6," << p << ',' << s << ',' << k << ',' << dm->measures.solver.maxd_hist[k] << ','
                             << dm->measures.solver.maxdeltalambda_hist[k] << '\n';
             }
+        }
+        // Stages below the layout: R restricted as SetR does.
+        for (int stage = 0; stage < int(modes[p]); ++stage) {
+            if (modes[p] == SolverMode::NORMAL)
+                break;
+            dm->settings.solver.local_solver_mode = SolverMode(stage);
+            const uint keep = (stage == 0 ? 1 : 3) * nc;
+            VectorType r = VectorType::Zero(ncon);
+            r.head(keep) = h.R_full.head(keep);
+            for (int s = 0; s < 8; ++s) {
+                std::unique_ptr<ChSolverMulticore> solver;
+                switch (s) {
+                    case 0: solver.reset(new ChSolverMulticoreAPGD()); break;
+                    case 1: solver.reset(new ChSolverMulticoreAPGDREF()); break;
+                    case 2: solver.reset(new ChSolverMulticoreBB()); break;
+                    case 3: solver.reset(new ChSolverMulticoreSPGQP()); break;
+                    case 4: solver.reset(new ChSolverMulticoreJacobi()); break;
+                    case 5: solver.reset(new ChSolverMulticoreGS()); break;
+                    case 6: solver.reset(new ChSolverMulticoreCG()); break;
+                    default: solver.reset(new ChSolverMulticoreMinRes()); break;
+                }
+                solver->Setup(dm);
+                solver->rigid_rigid = dm->rigid_rigid;
+                solver->current_iteration = 0;
+                dm->measures.solver.residual = 0;
+                dm->measures.solver.objective_value = 0;
+                // A nonzero start shows the clearing of the rows above the stage.
+                VectorType gamma = VectorType::Constant(ncon, 0.01);
+                const uint iterations = solver->Solve(schur, project, 10, ncon, r, gamma);
+                out << "10," << p << ',' << s << ',' << stage << ',' << iterations << ',' << dm->measures.solver.residual << ','
+                    << dm->measures.solver.objective_value;
+                for (uint i = 0; i < ncon; ++i)
+                    out << ',' << gamma[i];
+                out << '\n';
+            }
+            dm->settings.solver.local_solver_mode = dm->settings.solver.solver_mode;
         }
     }
     out.close();

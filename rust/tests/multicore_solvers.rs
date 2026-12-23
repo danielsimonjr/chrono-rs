@@ -591,3 +591,116 @@ fn contact_forces_match_calculate_contact_forces() {
         assert!(built.contact_forces(&gamma[1..], head[7]).is_none());
     }
 }
+
+#[test]
+fn stages_below_the_layout_match_the_compiled_runs() {
+    // SetR, the sub-block products of ChSchurProduct and the clearing of the
+    // rows above the stage, from a start of 0.01 in every row.
+    let rows = rows();
+    let cases = cases();
+    let mut count = 0;
+    for row in rows.iter().filter(|r| r[0] == 10.) {
+        let case = &cases[row[1] as usize];
+        let kind = KINDS[row[2] as usize];
+        let stage = mode(row[3]);
+        let r = case.problem.stage_rhs(stage, &case.r).unwrap();
+        let mut gamma = vec![0.01; case.problem.size()];
+        let out = case
+            .problem
+            .solve(kind, stage, 10, &r, &mut gamma, &settings(case.tol_speed))
+            .unwrap();
+        let expect = &row[7..];
+        let scale = expect.iter().fold(1e-30_f64, |m, v| m.max(v.abs()));
+        for (a, b) in gamma.iter().zip(expect) {
+            assert!(
+                (a - b).abs() <= TOL * scale,
+                "{:?} {kind:?} at {stage:?}: {a} vs {b}",
+                case.mode
+            );
+        }
+        assert_eq!(out.iterations, row[4] as usize, "{kind:?} at {stage:?}");
+        let close = |a: f64, b: f64| a == b || (a - b).abs() <= TOL * b.abs();
+        assert!(
+            close(out.residual, row[5]) && close(out.objective, row[6]),
+            "{kind:?} at {stage:?}"
+        );
+        count += 1;
+    }
+    assert_eq!(count, 24);
+}
+
+#[test]
+fn unported_settings_are_refused() {
+    let case = &cases()[0];
+    let mut gamma = vec![0.; case.problem.size()];
+    for s in [
+        SolverSettings {
+            cache_step_length: true,
+            ..settings(0.)
+        },
+        SolverSettings {
+            use_power_iteration: true,
+            ..settings(0.)
+        },
+        SolverSettings {
+            update_rhs: true,
+            ..settings(0.)
+        },
+        SolverSettings {
+            compute_n: true,
+            ..settings(0.)
+        },
+    ] {
+        for kind in KINDS {
+            assert!(
+                case.problem
+                    .solve(kind, case.mode, 5, &case.r, &mut gamma, &s)
+                    .is_none(),
+                "{kind:?}"
+            );
+        }
+    }
+    assert!(gamma.iter().all(|&g| g == 0.));
+}
+
+#[test]
+fn a_separating_contact_needs_no_impulse() {
+    // r < 0 everywhere: the projected solvers stay at γ = 0 and finite,
+    // including the APGDREF search that doubles L to overflow and the
+    // 0/0 step length of SPGQP, which the best-residual candidate absorbs.
+    let p = SchurProblem::new(
+        Mode::Normal,
+        &[[0.; 4]],
+        2,
+        &[(0, 0, 1.), (0, 1, -1.)],
+        &[(0, 0, 1.), (1, 0, -1.)],
+        &[0.],
+    )
+    .unwrap();
+    for kind in [
+        SolverType::Apgd,
+        SolverType::ApgdRef,
+        SolverType::Bb,
+        SolverType::Spgqp,
+        SolverType::Jacobi,
+        SolverType::GaussSeidel,
+    ] {
+        let mut gamma = [0.];
+        p.solve(kind, Mode::Normal, 20, &[-1.], &mut gamma, &settings(0.))
+            .unwrap();
+        assert_eq!(gamma, [0.], "{kind:?}");
+    }
+    // MINRES returns at once on a zero right-hand side.
+    let mut gamma = [0.];
+    let out = p
+        .solve(
+            SolverType::MinRes,
+            Mode::Normal,
+            20,
+            &[0.],
+            &mut gamma,
+            &settings(0.),
+        )
+        .unwrap();
+    assert_eq!((out.performed, gamma), (0, [0.]));
+}

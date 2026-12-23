@@ -10,7 +10,8 @@
 //! (`redux_impl` with linear vectorized traversal), and sparse sums follow
 //! the storage order, so that every branch on a scalar takes the compiled
 //! side. Bilateral rows, 3-DOF nodes, `compute_N`, `cache_step_length`,
-//! `use_power_iteration` and `update_rhs` are not ported.
+//! `use_power_iteration` and `update_rhs` are not ported: a solve with any
+//! of them set returns `None`.
 
 use super::settings::{SolverMeasures, SolverSettings, SolverType};
 use super::{project_one, Contact, Mode};
@@ -399,7 +400,8 @@ impl SchurProblem {
         settings: &SolverSettings,
     ) -> Option<Outcome> {
         let n = self.size();
-        if stage.width() > self.mode.width()
+        if unported(settings)
+            || stage.width() > self.mode.width()
             || max_iter > MAX_ITERATIONS
             || r.len() != n
             || gamma.len() != n
@@ -623,7 +625,8 @@ pub fn run(
     gamma: &mut [f64],
     s: &SolverSettings,
 ) -> Option<Outcome> {
-    if r.len() != op.size() || gamma.len() != op.size() || max_iter > MAX_ITERATIONS {
+    if r.len() != op.size() || gamma.len() != op.size() || max_iter > MAX_ITERATIONS || unported(s)
+    {
         return None;
     }
     match kind {
@@ -635,6 +638,12 @@ pub fn run(
         SolverType::MinRes => Some(minres(op, max_iter, r, gamma, s)),
         SolverType::Jacobi | SolverType::GaussSeidel => None,
     }
+}
+
+// Settings whose code paths are not ported: a solve with any of them set
+// is refused rather than run without it.
+fn unported(s: &SolverSettings) -> bool {
+    s.cache_step_length || s.use_power_iteration || s.update_rhs || s.compute_n
 }
 
 // Bound on the doubling of the step estimate in one line search. The C++
@@ -977,7 +986,7 @@ fn bb(
 }
 
 /// ChSolverMulticoreSPGQP::Solve: spectral projected gradient with the
-/// nonmonotone step of Birgin, Martínez and Raydan.
+/// nonmonotone spectral step.
 fn spgqp(
     op: &mut impl Operator,
     max_iter: usize,

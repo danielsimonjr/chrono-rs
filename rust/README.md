@@ -2515,7 +2515,8 @@ and the sparse sums the storage order, so every branch on a scalar goes the
 compiled way: the [C++ comparison](tests/multicore_solvers.rs) runs each
 solver for 1, 10 and 100 iterations on the problem of one compiled
 ChSystemMulticoreNSC step in the NORMAL, SLIDING and SPINNING layouts (72
-solves, with the residual histories and the early exits at step × tolerance),
+solves, with the residual histories and the early exits at step × tolerance)
+and at the stages below the layout from a nonzero start (24 solves),
 and native and Wasm results match bit for bit under a declared bound of 1e-12.
 The sliding APGD scenes call the same APGD, and the sphere step the same Jacobi. The compiled quirks are kept and
 documented: the APGD and APGDREF step estimates read a product that cleared

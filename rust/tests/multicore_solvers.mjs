@@ -8,7 +8,7 @@ const wasm = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const csv = await readFile(new URL("multicore-solvers.csv", import.meta.url), "utf8");
 const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
-assert.equal(rows.length, 3645);
+assert.equal(rows.length, 3669);
 // Error relative to the largest impulse of a run, declared before any
 // comparison; the native replay is bit for bit.
 const TOL = 1e-12;
@@ -47,6 +47,18 @@ for (const p of problems) {
     }
 }
 assert.equal(runs, 72);
+// Stages below the layout from a start of 0.01: SetR, sub-block products.
+for (const row of rows.filter(r => r[0] === 10)) {
+    const p = problems[row[1]];
+    const stage = modes[row[3]];
+    const keep = (row[3] === 0 ? 1 : 3) * p.contacts.length;
+    const r = p.r.map((v, i) => (i < keep ? v : 0));
+    const out = await solveMulticoreContacts(wasm, { ...p, r, stage, solver: solvers[row[2]], iterations: 10, gamma: new Float64Array(p.e.length).fill(0.01) });
+    const expect = row.slice(7);
+    const scale = Math.max(1e-30, ...expect.map(Math.abs));
+    expect.forEach((v, i) => assert.ok(Math.abs(out.gamma[i] - v) <= TOL * scale, `${p.mode} ${stage} ${solvers[row[2]]}`));
+    assert.equal(out.iterations, row[4]);
+}
 
 // ChConstraintRigidRigid rows from the contacts and bodies of each step:
 // D^T, M^-1 D, R_full, b and M_invk as compiled, then the same APGD result.
