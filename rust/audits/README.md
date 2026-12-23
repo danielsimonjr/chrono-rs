@@ -530,7 +530,7 @@ test evidence can still have an implementation.
 | [ChDemVisualizationVSG.h](ChDemVisualizationVSG.h.tsv) | 41 | 41 | 41 | 41 |
 | [ChApiFMI.h](ChApiFMI.h.tsv) | 2 | 2 | 2 | 2 |
 | [ChExternalFmu.h](ChExternalFmu.h.tsv) | 7 | 7 | 7 | 7 |
-| [ChFmuForgeExport.h](fmi2.ChFmuForgeExport.h.tsv) | 37 | 26 | 29 | 26 |
+| [ChFmuForgeExport.h](fmi2.ChFmuForgeExport.h.tsv) | 37 | 2 | 5 | 4 |
 | [ChFmuForgeImport.h](fmi2.ChFmuForgeImport.h.tsv) | 12 | 0 | 10 | 0 |
 | [ChFmuForgeExport.h](fmi3.ChFmuForgeExport.h.tsv) | 13 | 1 | 4 | 1 |
 | [ChFmuForgeImport.h](fmi3.ChFmuForgeImport.h.tsv) | 12 | 0 | 10 | 0 |
@@ -1256,7 +1256,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 25052 | 9660 | 11388 | 10934 |
+| **All reviewed declarations** | 25052 | 9636 | 11364 | 10912 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

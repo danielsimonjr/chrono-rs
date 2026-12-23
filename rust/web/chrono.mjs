@@ -20932,6 +20932,43 @@ function fmiText(wasm, size) {
     return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.diagnostic_buffer() >>> 0, size));
 }
 
+// ChOutputFMU and AddFmuVisualShapes of Chrono::FMI 2 on a component that
+// starts with `time`. Both return { rows, values }: the description rows of
+// readModelDescription and a Map from each variable name to its value (a
+// number, or a string for a String variable). The JSON input is at most 1 MiB.
+function fmi2Output(wasm, kind, input, quirks) {
+    writeText(wasm, JSON.stringify(input));
+    const size = wasm.fmi2_output(kind, quirks ? 1 : 0);
+    if (size < 0) throw new RangeError(fmiText(wasm, -size));
+    const all = fmiRows(fmiText(wasm, size));
+    const types = new Map(all.filter(r => r[0] === "var").map(r => [r[2], r[4]]));
+    const values = new Map(all.filter(r => r[0] === "value")
+        .map(([, name, value]) => [name, types.get(name) === "String" ? value : Number(value)]));
+    return { rows: all.filter(r => r[0] !== "value"), values };
+}
+
+// ChOutputFMU: entries are archived name-value pairs { name, type, value,
+// causality, variability } with type bool, int, char, unsigned, unsigned_long
+// (at most 2^53), real, float, string, enum (no variable), array (value: a
+// list of { type, value }, named by index) or object (value: entries). The
+// defaults are local and continuous, so an int, bool or string member needs
+// another variability. A member at the root is named with a leading dot.
+export async function fmi2ArchiveVariables(source, entries) {
+    check(Array.isArray(entries));
+    return fmi2Output(await instantiate(source), 0, { entries }, false);
+}
+
+// AddFmuVisualShapes: items are { name, identifier, customName, frame, shapes }
+// in the order of the assembly (bodies, links, shafts, meshes, others); frame
+// is GetVisualModelFrame as [x, y, z, e0, e1, e2, e3] (m), shapes null for no
+// visual model or a list of { class, frame } with the Chrono shape class name.
+// moves [{ identifier, frame }] then move items: their VISUALIZER frames
+// follow. compiledQuirks gives the throw of the compiled function.
+export async function fmi2VisualShapes(source, items, { moves = [], compiledQuirks = false } = {}) {
+    check(Array.isArray(items) && Array.isArray(moves) && typeof compiledQuirks === "boolean");
+    return fmi2Output(await instantiate(source), 1, { items, moves }, compiledQuirks);
+}
+
 // Read an FMI 2.0 or 3.0 modelDescription.xml (at most 4 MiB) into its rows.
 // Variable rows hold index, name, value reference, type, causality,
 // variability, initial, unit, start, derivative and description.

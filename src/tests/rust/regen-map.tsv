@@ -354,6 +354,7 @@ fmi-drive.csv	fmi-drive	?	-
 fmi-vehicle.csv	fmi-drive	?	-
 fmi-description.csv	fmi-description	-	fmi-description.csv
 fmi-units.csv	fmi-units	-	fmi-units.csv
+fmi2-visual-shapes.csv	fmi2-visual-shapes		fmi2-visual-shapes.csv
 hdf5-utils.csv	hdf5-utils		cpp.csv
 hht-archive.csv	hht-archive		hht-archive.csv
 hht-checkpoint.csv	slider-assembly	--checkpoint	hht-checkpoint.csv
