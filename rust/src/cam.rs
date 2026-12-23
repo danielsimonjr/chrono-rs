@@ -174,11 +174,11 @@ impl Cam {
                 let rho = (s * s + (e - dy) * (e - dy)).powf(1.5)
                     / (s * s + (e - dy) * (e - 2. * dy) - s * ddy)
                     - r;
-                (x.hypot(z), shift, theta, rho)
+                (crate::math::hypot(x, z), shift, theta, rho)
             }
             Follower::TranslatingFlat { .. } => {
                 let s = base + y;
-                (s.hypot(dy), dy.atan2(s), 0., s + ddy)
+                (crate::math::hypot(s, dy), dy.atan2(s), 0., s + ddy)
             }
             Follower::OscillatingRoller {
                 roller_radius,
@@ -196,7 +196,12 @@ impl Cam {
                 let gamma_der = (b * (1. - dy) * dy * cg - b * ddy * sg)
                     / (d * gamma.cos() - b * (1. - dy) * cg);
                 let rho = (b * cos * (1. - dy) + d) / ((1. + gamma_der) * gamma.cos()) - r;
-                (x.hypot(z), z.atan2(x), FRAC_PI_2 - beta - gamma, rho)
+                (
+                    crate::math::hypot(x, z),
+                    z.atan2(x),
+                    FRAC_PI_2 - beta - gamma,
+                    rho,
+                )
             }
             Follower::OscillatingFlat {
                 offset,
@@ -209,7 +214,7 @@ impl Cam {
                 let x = d - e * sin - arm * cos;
                 let z = arm * sin - e * cos;
                 let rho = (d * sin * (1. - 2. * dy) + arm * ddy) / ((1. - dy) * (1. - dy)) - e;
-                (x.hypot(z), z.atan2(x), e.atan2(arm), rho)
+                (crate::math::hypot(x, z), z.atan2(x), e.atan2(arm), rho)
             }
         };
         let mut phi = u * TAU + shift;

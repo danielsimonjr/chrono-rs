@@ -160,7 +160,7 @@ pub fn build(name: &str, size: [u32; 2]) -> Option<(Scene, View)> {
                 [byte(n.x), byte(n.y), byte(n.z), 255]
             })?)?;
             let glow = s.add_texture(texture(32, true, |x, y| {
-                let d = (f64::from(x) - 15.5).hypot(f64::from(y) - 15.5);
+                let d = crate::math::hypot(f64::from(x) - 15.5, f64::from(y) - 15.5);
                 let on = u8::from((8. ..11.).contains(&d)) * 255;
                 [on, on / 2, 0, 255]
             })?)?;

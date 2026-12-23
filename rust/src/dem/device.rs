@@ -733,7 +733,7 @@ impl Dem {
             positive(c.slope.abs())?;
             // Radial and vertical components of the unit normal. The
             // orientation reverses only the spring, never the damping.
-            let length = c.slope.hypot(1.);
+            let length = crate::math::hypot(c.slope, 1.);
             let sign = if c.outward { -1. } else { 1. };
             let radial = narrow(-c.slope / length)?;
             let vertical = narrow(1. / length)?;

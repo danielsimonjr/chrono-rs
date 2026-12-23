@@ -158,10 +158,10 @@ impl ContactLabel {
             Self::Distance => c.distance,
             Self::Force => c.force.norm(),
             Self::NormalForce => c.force.x,
-            Self::TangentForce => c.force.y.hypot(c.force.z),
+            Self::TangentForce => crate::math::hypot(c.force.y, c.force.z),
             Self::Torque => c.torque.norm(),
             Self::SpinTorque => c.torque.x,
-            Self::RollTorque => c.torque.y.hypot(c.torque.z),
+            Self::RollTorque => crate::math::hypot(c.torque.y, c.torque.z),
         }
     }
 }

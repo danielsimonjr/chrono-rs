@@ -20,7 +20,7 @@ pub(super) fn factor(
             .checked_sub(row.len())
             .ok_or(LinearError::StorageLimit)?;
         for (&j, &value) in row {
-            original[j] = original[j].hypot(value);
+            original[j] = crate::math::hypot(original[j], value);
             if !original[j].is_finite() {
                 return Err(LinearError::NumericalBreakdown);
             }
@@ -39,7 +39,7 @@ pub(super) fn factor(
         let mut pivot = None;
         for &i in &candidates {
             let magnitude = rows[i][&k].abs();
-            remaining = remaining.hypot(magnitude);
+            remaining = crate::math::hypot(remaining, magnitude);
             if magnitude > largest {
                 largest = magnitude;
                 pivot = Some(i);
@@ -67,9 +67,9 @@ pub(super) fn factor(
             // orthogonality even when the pivot is subnormal.
             let scale = x.abs().max(y.abs());
             let (u, v) = (x / scale, y / scale);
-            let length = u.hypot(v);
+            let length = crate::math::hypot(u, v);
             let (c, s) = (u / length, v / length);
-            let diagonal = x.hypot(y);
+            let diagonal = crate::math::hypot(x, y);
             if !diagonal.is_finite() || s == 0. {
                 return Err(LinearError::NumericalBreakdown);
             }
