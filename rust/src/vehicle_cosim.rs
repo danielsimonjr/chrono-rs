@@ -38,8 +38,8 @@ pub mod wheeled_vehicle;
 
 pub use chrono_terrain::{spec_size, spec_type, ChronoTerrainType, MAX_SPEC_BYTES};
 pub use dbp::{
-    imposed_speeds, rig_slip, DbpMechanism, DbpRig, DbpRigKind, ImposedSlipActuation, RampFunction,
-    RampToConstant,
+    dbp_output_line, imposed_speeds, rig_slip, DbpMechanism, DbpRig, DbpRigKind,
+    ImposedSlipActuation, RampFunction, RampToConstant,
 };
 pub use geometry::{CosimGeometry, CosimMesh, GeometryReader};
 pub use granular_dem::{DemFriction, GranularDemTerrain};
@@ -55,7 +55,9 @@ pub use rigid_terrain::{RigidTerrain, TangentialModel, TerrainMaterial};
 pub use rigid_tire::{RigidMeshTire, TireType};
 pub use rover::{RoverKind, RoverNode};
 pub use scm_terrain::ScmTerrain;
-pub use wheeled_vehicle::WheeledVehicleNode;
+pub use wheeled_vehicle::{
+    frame_file, frame_filename, results_frame, BodyRecord, OutputRecords, WheeledVehicleNode,
+};
 
 use crate::math::{Quat, Vec3};
 use std::collections::VecDeque;

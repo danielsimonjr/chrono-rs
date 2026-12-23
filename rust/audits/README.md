@@ -1207,7 +1207,7 @@ item or a test that never names the item.
 | [ChVehicleCosimRigNode.h](ChVehicleCosimRigNode.h.tsv) | 14 | 1 | 3 | 2 | 2 |
 | [ChVehicleCosimTrackedVehicleNode.h](ChVehicleCosimTrackedVehicleNode.h.tsv) | 25 | 4 | 12 | 5 | 5 |
 | [ChVehicleCosimViperNode.h](ChVehicleCosimViperNode.h.tsv) | 19 | 5 | 7 | 5 | 0 |
-| [ChVehicleCosimWheeledVehicleNode.h](ChVehicleCosimWheeledVehicleNode.h.tsv) | 20 | 3 | 3 | 3 | 0 |
+| [ChVehicleCosimWheeledVehicleNode.h](ChVehicleCosimWheeledVehicleNode.h.tsv) | 20 | 1 | 1 | 1 | 0 |
 | [ChVehicleCosimTerrainNodeChrono.h](ChVehicleCosimTerrainNodeChrono.h.tsv) | 20 | 5 | 10 | 5 | 3 |
 | [ChVehicleCosimTerrainNodeGranularDEM.h](ChVehicleCosimTerrainNodeGranularDEM.h.tsv) | 32 | 6 | 20 | 7 | 4 |
 | [ChVehicleCosimTerrainNodeGranularOMP.h](ChVehicleCosimTerrainNodeGranularOMP.h.tsv) | 39 | 11 | 24 | 13 | 9 |
@@ -1444,7 +1444,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27796 | 10596 | 12398 | 11858 | 2396 |
+| **All reviewed declarations** | 27796 | 10594 | 12396 | 11856 | 2396 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

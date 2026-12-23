@@ -7,12 +7,13 @@
 //! ones, with the vehicle state every tenth step and the rig output.
 use chrono_rs::{
     driver::{DataDriver, DriverInputs},
-    math::{Quat, Vec3},
+    math::{Frame, Quat, Vec3},
     powertrain::ShaftPowertrainSpec,
     vehicle_cosim::{
+        dbp_output_line, frame_file, frame_filename,
         replay::{DbpSample, OpenLoopReplay, Trace},
-        DataDriverInputs, DbpRig, DbpRigKind, ImposedSlipActuation, TerrainForce, VehicleDriver,
-        WheeledMbs, WheeledMbsNode, WheeledVehicleNode,
+        results_frame, BodyRecord, DataDriverInputs, DbpRig, DbpRigKind, ImposedSlipActuation,
+        OutputRecords, TerrainForce, VehicleDriver, WheeledMbs, WheeledMbsNode, WheeledVehicleNode,
     },
     wheeled::VehicleSpec,
 };
@@ -106,6 +107,16 @@ const DBP: [[f64; 4]; 5] = [
     [0.023, 0.013, 1.9e5, 6.3e3],
     [0.0034, 0.0018, 0., 0.],
 ];
+/// The records of OutputData at steps 150 and 300 against the B rows: position (m), rotation (rad) and velocity
+/// (m/s) of the chassis and the spindles, and twice the quaternion derivative (rad/s). The spindle angles drift
+/// with the spindle speeds of the open loop.
+const OUTPUT: [[f64; 4]; 5] = [
+    [9.9e-4, 2e-3, 0.013, 0.042],
+    [0.0082, 0.067, 0.15, 1.8],
+    [2e-4, 0.0013, 0.096, 0.55],
+    [1.4e-4, 5.7e-4, 0.1, 0.74],
+    [1.9e-5, 1.6e-4, 0.034, 0.23],
+];
 
 fn data(path: &str) -> String {
     let file = format!(
@@ -194,10 +205,29 @@ struct Case {
     trace: Trace,
     header: Vec<f64>,
     states: Vec<Vec<f64>>,
+    /// B rows: the states of OutputData.
+    outputs: Vec<Vec<f64>>,
+    /// R rows: the lines of results.dat without the timer lines.
+    results: Vec<String>,
+    /// F rows: frame number and line of a frame file.
+    frames: Vec<(usize, String)>,
+    /// P rows: DBP.dat.
+    dbp_lines: Vec<String>,
+}
+
+#[derive(Default)]
+struct Rows {
+    text: String,
+    header: Vec<f64>,
+    states: Vec<Vec<f64>>,
+    outputs: Vec<Vec<f64>>,
+    results: Vec<String>,
+    frames: Vec<(usize, String)>,
+    dbp_lines: Vec<String>,
 }
 
 fn cases() -> Vec<Case> {
-    let mut out: Vec<(String, Vec<f64>, Vec<Vec<f64>>)> = Vec::new();
+    let mut out: Vec<Rows> = Vec::new();
     for line in TABLE.lines() {
         let (kind, rest) = line.split_once(',').unwrap();
         let numbers = || {
@@ -205,23 +235,40 @@ fn cases() -> Vec<Case> {
                 .map(|v| v.parse().unwrap())
                 .collect::<Vec<f64>>()
         };
+        if kind == "C" {
+            out.push(Rows::default());
+            continue;
+        }
+        let c = out.last_mut().unwrap();
         match kind {
-            "C" => out.push((String::new(), Vec::new(), Vec::new())),
             "M" | "D" => {
-                let c = out.last_mut().unwrap();
-                c.0.push_str(line);
-                c.0.push('\n');
+                c.text.push_str(line);
+                c.text.push('\n');
             }
-            "H" => out.last_mut().unwrap().1 = numbers(),
-            "S" => out.last_mut().unwrap().2.push(numbers()),
+            "H" => c.header = numbers(),
+            "S" => c.states.push(numbers()),
+            "B" => c.outputs.push(numbers()),
+            // The tokens of the files with their C++ delimiters: two spaces in results.dat and
+            // DBP.dat, a space in the frame files, a trailing delimiter in the last two.
+            "R" => c.results.push(rest.replace(',', "  ")),
+            "F" => {
+                let (frame, text) = rest.split_once(',').unwrap();
+                c.frames
+                    .push((frame.parse().unwrap(), text.replace(',', " ") + " "));
+            }
+            "P" => c.dbp_lines.push(rest.replace(',', "  ") + "  "),
             _ => panic!("row kind {kind}"),
         }
     }
     out.into_iter()
-        .map(|(text, header, states)| Case {
-            trace: Trace::parse(&text).unwrap(),
-            header,
-            states,
+        .map(|r| Case {
+            trace: Trace::parse(&r.text).unwrap(),
+            header: r.header,
+            states: r.states,
+            outputs: r.outputs,
+            results: r.results,
+            frames: r.frames,
+            dbp_lines: r.dbp_lines,
         })
         .collect()
 }
@@ -242,13 +289,43 @@ fn replay(
     run
 }
 
+/// The records of a B row: frame, time, reference position and rotation,
+/// then position, rotation, velocity and quaternion derivative of the
+/// chassis and the four spindles.
+fn records(row: &[f64]) -> OutputRecords {
+    let v = |i: usize| Vec3::new(row[i], row[i + 1], row[i + 2]);
+    let q = |i: usize| Quat::new(row[i], row[i + 1], row[i + 2], row[i + 3]);
+    let body = |k: usize| {
+        let i = 9 + 14 * k;
+        BodyRecord {
+            pos: v(i),
+            rot: q(i + 3),
+            pos_dt: v(i + 7),
+            rot_dt: q(i + 10),
+        }
+    };
+    OutputRecords {
+        time: row[1],
+        reference: Frame {
+            position: v(2),
+            rotation: q(5),
+        },
+        bodies: [body(0), body(1), body(2), body(3), body(4)],
+    }
+}
+
 fn rotation_error(a: Quat, b: Quat) -> f64 {
     let d = a.conjugate() * b;
     2. * Vec3::new(d.x, d.y, d.z).norm()
 }
 
-/// Largest errors of one case: position, rotation, speed, omega, engine, torque; the traffic kinds; the rig values.
-fn run_case(case: usize, c: &Case, node: WheeledVehicleNode) -> ([f64; 6], [f64; 4], [f64; 4]) {
+/// Largest errors of one case: position, rotation, speed, omega, engine, torque; the traffic kinds; the rig values;
+/// the output records.
+fn run_case(
+    case: usize,
+    c: &Case,
+    node: WheeledVehicleNode,
+) -> ([f64; 6], [f64; 4], [f64; 4], [f64; 4]) {
     let mut run = replay(case, &c.trace, node);
     let mbs = &run.node.node;
     let h = &c.header;
@@ -270,6 +347,7 @@ fn run_case(case: usize, c: &Case, node: WheeledVehicleNode) -> ([f64; 6], [f64;
     }
     let mut worst = [0f64; 6];
     let mut dbp = [0f64; 4];
+    let mut output = [0f64; 4];
     let samples: BTreeMap<i32, DbpSample> = c.trace.dbp.iter().map(|s| (s.step, *s)).collect();
     assert_eq!(samples.is_empty(), rig(case).is_none());
     for row in &c.states {
@@ -316,6 +394,22 @@ fn run_case(case: usize, c: &Case, node: WheeledVehicleNode) -> ([f64; 6], [f64;
         ]) {
             *w = w.max(e);
         }
+        // OutputData every 150 steps: the records of the frame files.
+        if k % 150 == 0 {
+            let ours = mbs.physics.output_records().unwrap();
+            let theirs = records(&c.outputs[(k / 150 - 1) as usize]);
+            assert_eq!(ours.time, world.time());
+            assert_eq!(ours.reference, frame);
+            for (a, b) in ours.bodies.iter().zip(&theirs.bodies) {
+                output[0] = output[0].max((a.pos - b.pos).norm());
+                output[1] = output[1].max(rotation_error(a.rot, b.rot));
+                let (p, q) = (a.rot_dt, b.rot_dt);
+                let d = [p.w - q.w, p.x - q.x, p.y - q.y, p.z - q.z];
+                let rate = 2. * d.iter().map(|x| x * x).sum::<f64>().sqrt();
+                output[2] = output[2].max((a.pos_dt - b.pos_dt).norm());
+                output[3] = output[3].max(rate);
+            }
+        }
         if let Some(s) = samples.get(&(k - 1)) {
             let rig = mbs.dbp.as_ref().unwrap();
             let (v, d) = rig.last_inputs();
@@ -335,7 +429,7 @@ fn run_case(case: usize, c: &Case, node: WheeledVehicleNode) -> ([f64; 6], [f64;
     let traffic = run
         .error()
         .unwrap_or_else(|k| panic!("case {case}: call {k} differs"));
-    (worst, traffic, dbp)
+    (worst, traffic, dbp, output)
 }
 
 #[test]
@@ -343,8 +437,10 @@ fn the_node_runs_as_the_compiled_node_through_its_messages() {
     let cases = cases();
     assert_eq!(cases.len(), 5);
     for (case, c) in cases.iter().enumerate() {
-        let (motion, traffic, dbp) = run_case(case, c, vehicle());
-        println!("case {case}: motion {motion:?} traffic {traffic:?} rig {dbp:?}");
+        let (motion, traffic, dbp, output) = run_case(case, c, vehicle());
+        println!(
+            "case {case}: motion {motion:?} traffic {traffic:?} rig {dbp:?} output {output:?}"
+        );
         let b = &BOUNDS[case];
         let names = ["position", "rotation", "speed", "omega", "engine", "torque"];
         let bounds = [b.position, b.rotation, b.speed, b.omega, b.engine, b.torque];
@@ -366,7 +462,72 @@ fn the_node_runs_as_the_compiled_node_through_its_messages() {
                 "case {case}: rig value {i} error {e:e} above {bound:e}"
             );
         }
+        for (i, (e, bound)) in output.iter().zip(OUTPUT[case]).enumerate() {
+            assert!(
+                *e <= bound,
+                "case {case}: output record value {i} error {e:e} above {bound:e}"
+            );
+        }
     }
+}
+
+/// The text of the output files is exact for the states of the compiled
+/// node (B rows): results.dat without its wall-clock timer lines, the frame
+/// files and DBP.dat.
+#[test]
+fn output_files_print_as_the_compiled_node() {
+    let mut lines = 0;
+    for (case, c) in cases().iter().enumerate() {
+        assert_eq!(c.outputs.len(), 2, "case {case}");
+        for (f, row) in c.outputs.iter().enumerate() {
+            assert_eq!(row[0] as usize, f);
+            let rec = records(row);
+            let text = results_frame(&rec, [0.; 4]).unwrap();
+            let ours: Vec<&str> = text.lines().collect();
+            assert_eq!(ours.len(), 7);
+            assert_eq!(
+                ours[..6],
+                c.results[6 * f..6 * f + 6],
+                "case {case} frame {f}"
+            );
+            assert_eq!(ours[6], ["0.0000000e+00"; 4].join("  "));
+            let theirs: Vec<&str> = c
+                .frames
+                .iter()
+                .filter(|(n, _)| *n == f + 1)
+                .map(|(_, l)| l.as_str())
+                .collect();
+            let file = frame_file(&rec).unwrap();
+            assert_eq!(file, theirs.join("\n") + "\n", "case {case} frame {f}");
+            lines += 13;
+        }
+        assert_eq!(c.dbp_lines.len(), if rig(case).is_some() { 2 } else { 0 });
+        for line in &c.dbp_lines {
+            let time: f64 = line.split_whitespace().next().unwrap().parse().unwrap();
+            let step = (time / DT).round() as i32 - 1;
+            let s = c.trace.dbp.iter().find(|s| s.step == step).unwrap();
+            let values = [
+                time,
+                s.lin_vel,
+                s.ang_vel,
+                s.slip,
+                s.filtered_slip,
+                s.dbp,
+                s.filtered_dbp,
+            ];
+            assert_eq!(dbp_output_line(values), format!("{line}\n"), "case {case}");
+            lines += 1;
+        }
+    }
+    assert_eq!(frame_filename(0), "data_00001.dat");
+    assert_eq!(frame_filename(u32::MAX), "data_4294967296.dat");
+    let mut rec = records(&cases()[0].outputs[0]);
+    let timers = results_frame(&rec, [1.5e-3, 0., 2e-4, 1.]).unwrap();
+    assert!(timers.ends_with("1.5000000e-03  0.0000000e+00  2.0000000e-04  1.0000000e+00\n"));
+    assert!(results_frame(&rec, [f64::NAN, 0., 0., 0.]).is_none());
+    rec.bodies[2].pos.y = f64::INFINITY;
+    assert!(frame_file(&rec).is_none() && results_frame(&rec, [0.; 4]).is_none());
+    println!("{lines} output lines equal to the compiled node");
 }
 
 #[test]
@@ -525,7 +686,7 @@ fn the_documented_axle_direction_departs_from_the_compiled_trace() {
     let cases = cases();
     let mut node = vehicle();
     node.compiled_quirks = false;
-    let (motion, traffic, _) = run_case(2, &cases[2], node);
+    let (motion, traffic, _, _) = run_case(2, &cases[2], node);
     let b = &BOUNDS[2];
     assert!(
         motion[3] > 10. * b.omega && traffic[1] > 10. * TRAFFIC[2][1],

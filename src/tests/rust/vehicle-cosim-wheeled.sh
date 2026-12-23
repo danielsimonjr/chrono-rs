@@ -25,6 +25,13 @@
 #     left, front right, rear left, rear right) z, x velocity and GetSpindleOmega, then gear, engine motor speed and
 #     powertrain output torque   (every tenth step)
 #   H,total mass (GetMass after the tires), then the mass and Iyy of each spindle   (after Initialize)
+#   B,frame,time,GetRefFrame position xyz and rotation e0..e3, then for the chassis and each spindle position,
+#     rotation, GetPosDt and GetRotDt   (OutputData at steps 150 and 300)
+#   R,values of a line of results.dat, without the solver timer line of each frame (wall-clock times)
+#   F,frame,values of a line of the frame file simulation/data_0000{frame}.dat
+#   P,values of a line of DBP.dat   (rig cases)
+#   The values of R, F and P rows are the tokens of the files as written (two spaces between them in results.dat
+#   and DBP.dat, a space in the frame files, and a trailing delimiter in the frame files and DBP.dat).
 set -euo pipefail
 build=$(realpath "${1:?Provide a Chrono build directory with Chrono_vehicle_cosim}")
 mkdir -p "${2:?Provide the output directory}"
@@ -125,6 +132,7 @@ int main(int argc, char** argv) {
             std::fprintf(trace_file(), ",%.17g,%.17g", s->GetMass(), s->GetInertiaXX().y());
         std::fprintf(trace_file(), "\n");
     }
+    int frame = 0;
     for (int is = 0; is < steps; is++) {
         double time = is * step;
         node->Synchronize(is, time);
@@ -146,6 +154,24 @@ int main(int argc, char** argv) {
         auto pt = vehicle->GetPowertrainAssembly();
         std::fprintf(trace_file(), ",%d,%.17g,%.17g\n", pt->GetTransmission()->GetCurrentGear(),
                      pt->GetEngine()->GetMotorSpeed(), pt->GetOutputTorque());
+        if ((is + 1) % 150 == 0) {
+            vnode->OutputData(frame);
+            const auto& rf = vehicle->GetRefFrame();
+            std::fprintf(trace_file(), "B,%d,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g", frame, vehicle->GetChTime(),
+                         rf.GetPos().x(), rf.GetPos().y(), rf.GetPos().z(), rf.GetRot().e0(), rf.GetRot().e1(),
+                         rf.GetRot().e2(), rf.GetRot().e3());
+            std::vector<std::shared_ptr<ChBody>> bodies = {vehicle->GetChassisBody()};
+            bodies.insert(bodies.end(), spindles.begin(), spindles.end());
+            for (auto& b : bodies) {
+                const auto &p = b->GetPos(), &v = b->GetPosDt();
+                const auto &q = b->GetRot(), &d = b->GetRotDt();
+                std::fprintf(trace_file(), ",%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g",
+                             p.x(), p.y(), p.z(), q.e0(), q.e1(), q.e2(), q.e3(), v.x(), v.y(), v.z(), d.e0(), d.e1(),
+                             d.e2(), d.e3());
+            }
+            std::fprintf(trace_file(), "\n");
+            frame++;
+        }
     }
     trace_close();
     MPI_Finalize();
@@ -165,4 +191,15 @@ for c in 0 1 2 3 4; do
     (cd "$tmp" && OMP_NUM_THREADS=1 OMPI_MCA_btl=self,vader "${mpi[@]}" -n 6 "$tmp/cosim" "$c" 300 "$tmp/run$c" "$root/data" "$tmp/rigid.json" > "$tmp/run$c.log")
     # Rank 0 only; the sends of the steps between every tenth one are dropped (field 6 is the tag, the step number).
     { echo "C,$c"; awk -F, '$1 != "M" || $4 != 0 || $6 % 10 == 0' "$tmp/run$c.0"; } >>"$out/vehicle-cosim-wheeled.csv"
+    # The output files of the vehicle node: seven lines per frame in results.dat, the last one the solver timers.
+    d="$tmp/run${c}_dir/MBS"
+    {
+        awk 'NR % 7 != 0 { $1 = $1; gsub(/ /, ","); print "R," $0 }' "$d/results.dat"
+        for f in "$d"/simulation/data_*.dat; do
+            n=${f##*_}
+            n=${n%.dat}
+            awk -v n=$((10#$n)) '{ $1 = $1; gsub(/ /, ","); print "F," n "," $0 }' "$f"
+        done
+        if [ -f "$d/DBP.dat" ]; then awk '{ $1 = $1; gsub(/ /, ","); print "P," $0 }' "$d/DBP.dat"; fi
+    } >>"$out/vehicle-cosim-wheeled.csv"
 done

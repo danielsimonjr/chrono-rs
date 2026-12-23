@@ -398,7 +398,7 @@ impl DbpRig {
             return None;
         }
         let (v, d) = self.last_inputs();
-        let values = [
+        Some(dbp_output_line([
             time,
             v,
             self.ang_vel,
@@ -406,15 +406,22 @@ impl DbpRig {
             self.slip_filtered,
             d,
             self.dbp_filtered,
-        ];
-        let mut line = String::new();
-        for x in values {
-            line.push_str(&crate::cxx_text::scientific_point(x, 7));
-            line.push_str("  ");
-        }
-        line.push('\n');
-        Some(line)
+        ]))
     }
+}
+
+/// One line of `DBP.dat` from its seven values (time, carrier speed,
+/// nominal wheel speed, slip, filtered slip, drawbar pull and filtered
+/// drawbar pull): each in `std::scientific` with precision 7 and followed by
+/// two spaces, then a newline.
+pub fn dbp_output_line(values: [f64; 7]) -> String {
+    let mut line = String::new();
+    for x in values {
+        line.push_str(&crate::cxx_text::scientific_point(x, 7));
+        line.push_str("  ");
+    }
+    line.push('\n');
+    line
 }
 
 /// The bodies, joints and load of `ChVehicleCosimDBPRig::Initialize` and of

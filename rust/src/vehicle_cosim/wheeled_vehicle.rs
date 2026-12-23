@@ -26,6 +26,11 @@
 //! the vehicle time (`SetPosDt`), before the vehicle synchronizes. The shafts
 //! stay free during the step.
 //!
+//! The output of `OnOutputData` is text: [results_frame] gives the lines that
+//! one frame appends to `results.dat` and [frame_file] the frame file
+//! `simulation/data_{frame + 1}.dat` (`WriteBodyInformation`), from the
+//! records of [WheeledVehicleNode::output_records].
+//!
 //! Differences from Chrono: the solver stops after its 100 sweeps, where
 //! `ChSolverBB` also stops at the residual 1e-10.
 use super::dbp::{DbpMechanism, RampToConstant};
@@ -47,6 +52,108 @@ use crate::{
 const THROTTLE: f64 = 0.5;
 /// `DummyTire::GetAddedInertia`, in kg·m² per axis.
 const TIRE_INERTIA: f64 = 0.1;
+
+/// The state of one body as `WriteBodyInformation` writes it: `GetPos`,
+/// `GetRot`, `GetPosDt` and `GetRotDt` of its frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BodyRecord {
+    pub pos: Vec3,
+    pub rot: Quat,
+    pub pos_dt: Vec3,
+    pub rot_dt: Quat,
+}
+
+/// The records of one output frame of the node: the time, the chassis
+/// reference frame (`GetRefFrame`), then the chassis and the spindles
+/// (front left, front right, rear left, rear right).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OutputRecords {
+    pub time: f64,
+    pub reference: Frame,
+    pub bodies: [BodyRecord; 5],
+}
+
+/// The heading in degrees of a horizontal direction `(x, y)`, normalized
+/// first as `ChVector2::GetNormalized` (a length below the least normal
+/// double gives the direction (1, 0)).
+fn heading_deg(x: f64, y: f64) -> f64 {
+    let length = (x * x + y * y).sqrt();
+    let (ux, uy) = if length < f64::MIN_POSITIVE {
+        (1., 0.)
+    } else {
+        let s = 1. / length;
+        (x * s, y * s)
+    };
+    uy.atan2(ux) * (180. / std::f64::consts::PI)
+}
+
+/// The X and Y axes of the rotation matrix of `q`, as `GetRotMat().GetAxisX()`
+/// and `GetAxisY()`.
+fn axes(q: Quat) -> Option<[Vec3; 2]> {
+    let [x, y, _] = crate::mbd_matrix::Matrix33::from_quaternion(q)?.columns();
+    Some([x, y])
+}
+
+/// The lines that `ChVehicleCosimWheeledVehicleNode::OnOutputData` appends
+/// to `results.dat` for one frame, in `std::scientific` with precision 7:
+/// the time; the reference position and heading of the chassis (the angle
+/// of its X axis in the horizontal plane, in degrees); for each spindle its
+/// position and heading (the angle of its Y axis turned by -90 degrees);
+/// then the four solver timers (step, setup, solve and update, in seconds),
+/// which are wall-clock times in Chrono. Values are separated by two
+/// spaces. None for a non-finite value.
+pub fn results_frame(records: &OutputRecords, timers: [f64; 4]) -> Option<String> {
+    let mut out = String::new();
+    let mut line = |values: &[f64]| -> Option<()> {
+        for (i, &v) in values.iter().enumerate() {
+            if !v.is_finite() {
+                return None;
+            }
+            if i > 0 {
+                out.push_str("  ");
+            }
+            out.push_str(&crate::cxx_text::scientific_point(v, 7));
+        }
+        out.push('\n');
+        Some(())
+    };
+    line(&[records.time])?;
+    let (p, [x, _]) = (
+        records.reference.position,
+        axes(records.reference.rotation)?,
+    );
+    line(&[p.x, p.y, p.z, heading_deg(x.x, x.y)])?;
+    for b in &records.bodies[1..] {
+        let [_, y] = axes(b.rot)?;
+        line(&[b.pos.x, b.pos.y, b.pos.z, heading_deg(y.y, -y.x)])?;
+    }
+    line(&timers)?;
+    Some(out)
+}
+
+/// The frame file of `OnOutputData` (`ChWriterCSV(" ")`, 6 significant
+/// digits): the time, the number of bodies, then one line per body with its
+/// position, rotation, velocity and quaternion derivative
+/// (`WriteBodyInformation`). None for a non-finite value.
+pub fn frame_file(records: &OutputRecords) -> Option<String> {
+    let mut csv = crate::chrono_io::csv::CsvWriter::new(" ")?;
+    csv.real(records.time)?.endl()?;
+    csv.int(records.bodies.len() as i64)?.endl()?;
+    for b in &records.bodies {
+        csv.vec3(b.pos)?
+            .quat(b.rot)?
+            .vec3(b.pos_dt)?
+            .quat(b.rot_dt)?
+            .endl()?;
+    }
+    Some(csv.file_text(""))
+}
+
+/// The name of the frame file of output frame `frame`:
+/// `OutputFilename(dir, "data", "dat", frame + 1, 5)` without the directory.
+pub fn frame_filename(frame: u32) -> String {
+    format!("data_{:05}.dat", u64::from(frame) + 1)
+}
 
 #[derive(Clone, Debug)]
 struct Scene {
@@ -153,6 +260,37 @@ impl WheeledVehicleNode {
     /// The installed vehicle and its systems, after `InitializeMBS`.
     pub fn vehicle(&self) -> Option<(&System, &Train, &WheeledVehicle)> {
         self.scene.as_ref().map(|s| (&s.world, &s.train, &s.car))
+    }
+
+    /// The records of `OnOutputData` at the current state; None before
+    /// `InitializeMBS`. The quaternion derivative of each body is that of
+    /// its angular velocity in world axes, ½ (0, ω) q (`SetAngVelParent`).
+    pub fn output_records(&self) -> Option<OutputRecords> {
+        let s = self.scene.as_ref()?;
+        let record = |i: usize| -> Option<BodyRecord> {
+            let b = s.world.body(i)?;
+            let (q, w) = (b.orientation, b.angular_velocity);
+            let d = Quat::new(0., w.x, w.y, w.z) * q;
+            Some(BodyRecord {
+                pos: b.position,
+                rot: q,
+                pos_dt: b.velocity,
+                rot_dt: Quat::new(0.5 * d.w, 0.5 * d.x, 0.5 * d.y, 0.5 * d.z),
+            })
+        };
+        let chassis = s.car.car.chassis.body;
+        let [a, b, c, d] = s.spindles;
+        Some(OutputRecords {
+            time: s.world.time(),
+            reference: s.car.ref_frame(&s.world)?.frame,
+            bodies: [
+                record(chassis)?,
+                record(a)?,
+                record(b)?,
+                record(c)?,
+                record(d)?,
+            ],
+        })
     }
 
     fn body_state(&self, i: usize) -> Option<BodyState> {

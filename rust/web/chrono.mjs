@@ -20613,7 +20613,7 @@ export async function createCosimTerrainTypes(source) {
 // `trace` (M and D rows, at most 8 MiB, src/tests/rust/vehicle-cosim-wheeled.sh) inside ChVehicleCosimWheeledMBSNode,
 // with an optional drawbar-pull rig { kind: "slip", actuation: "SET_LIN_VEL" | "SET_ANG_VEL", baseVel, slip } or
 // { kind: "angvel", angVel, forceRate }, plus { dbpWindow, slipWindow, delay, ramp, compiledQuirks }; it returns
-// { advance(steps), state(), error(), dbp() }.
+// { advance(steps), state(), error(), dbp(), output(timers) }.
 export async function createCosimWheeledVehicle(source, manifestJson, parts, { engine, transmission, initLoc = [0, 0, 0], initYaw = 0 } = {}) {
     const wasm = await instantiate(source);
     check((engine === undefined) === (transmission === undefined));
@@ -20689,6 +20689,19 @@ export async function createCosimWheeledVehicle(source, manifestJson, parts, { e
                 dbp() {
                     const v = [0, 1, 2, 3, 4, 5, 6].map(i => wasm.cosim_wheeled_replay_dbp(i));
                     return { location: v[0], linVel: v[1], dbp: v[2], slip: v[3], filteredSlip: v[4], filteredDbp: v[5], angVel: v[6] };
+                },
+                // OnOutputData at the current state: { results, frame, dbp } with the lines of one frame of
+                // results.dat (solver timers `timers`, s), the frame file simulation/data_N.dat and the DBP.dat line
+                // (null without a rig or before its delay).
+                output(timers = [0, 0, 0, 0]) {
+                    check(Array.isArray(timers) && timers.length === 4 && timers.every(Number.isFinite));
+                    const text = kind => {
+                        const n = wasm.cosim_wheeled_replay_output(kind, ...timers);
+                        return n === 0 ? null : pathString(wasm, n - 1);
+                    };
+                    const results = text(0), frame = text(1);
+                    check(results !== null && frame !== null);
+                    return { results, frame, dbp: text(2) };
                 },
             };
         },

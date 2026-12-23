@@ -28,6 +28,10 @@ const TRAFFIC = [
     { pose: 0.00032, velocity: 0.39, force: 0, other: 4.7e-06 },
 ];
 const DBP = [[0, 0, 0, 0], [0, 0, 0, 0], [0.009, 0.0032, 110000, 3200], [0.023, 0.013, 190000, 6300], [0.0034, 0.0018, 0, 0]];
+// The records of OutputData (steps 150 and 300) read back from the frame files (6 significant digits): position (m),
+// rotation (rad), velocity (m/s), twice the quaternion derivative (rad/s).
+const OUTPUT = [[9.9e-4, 2e-3, 0.013, 0.042], [0.0082, 0.067, 0.15, 1.8], [2e-4, 0.0013, 0.096, 0.55], [1.4e-4, 5.7e-4, 0.1, 0.74],
+    [1.9e-5, 1.6e-4, 0.034, 0.23]];
 const DT = 1e-3;
 const PARTS = ["chassis/HMMWV_Chassis", "steering/HMMWV_PitmanArm", "suspension/HMMWV_DoubleWishboneFront",
     "suspension/HMMWV_DoubleWishboneRear", "wheel/HMMWV_Wheel", "brake/HMMWV_BrakeSimple_Front",
@@ -48,12 +52,17 @@ const RIGS = [undefined, undefined,
 const cases = [];
 for (const line of (await readFile(new URL("vehicle-cosim-wheeled.csv", here), "utf8")).trim().split("\n")) {
     const [kind, ...rest] = line.split(",");
-    if (kind === "C") cases.push({ trace: [], header: null, states: [], dbp: new Map() });
+    if (kind === "C") cases.push({ trace: [], header: null, states: [], dbp: new Map(), outputs: [], results: [], frames: [], dbpLines: [] });
     const c = cases.at(-1);
     if (kind === "M" || kind === "D") c.trace.push(line);
     if (kind === "D") c.dbp.set(Number(rest[0]), rest.slice(1).map(Number));
     if (kind === "H") c.header = rest.map(Number);
     if (kind === "S") c.states.push(rest.map(Number));
+    if (kind === "B") c.outputs.push(rest.map(Number));
+    // The tokens of the output files, with the C++ delimiters (see vehicle_cosim_wheeled.rs).
+    if (kind === "R") c.results.push(rest.join("  "));
+    if (kind === "F") c.frames.push([Number(rest[0]), rest.slice(1).join(" ") + " "]);
+    if (kind === "P") c.dbpLines.push(rest.join("  ") + "  ");
 }
 assert.equal(cases.length, 5);
 
@@ -80,6 +89,7 @@ assert.throws(() => node.replay(cases[0].trace.join("\n"), { rig: { kind: "other
 for (const [index, c] of cases.entries()) {
     const worst = { position: 0, rotation: 0, speed: 0, omega: 0, engine: 0, torque: 0 };
     const worstDbp = [0, 0, 0, 0];
+    const worstOutput = [0, 0, 0, 0];
     if (index === 1) node.setDriver(ENTRIES);
     if (index === 2) node.setDriver(ENTRIES.slice(0, 1));
     const run = node.replay(c.trace.join("\n"), { stepSize: DT, sendEvery: 10, rig: RIGS[index] });
@@ -102,6 +112,38 @@ for (const [index, c] of cases.entries()) {
         };
         assert.equal(s.gear, row[22], `case ${index} step ${row[0]}: gear`);
         for (const [name, e] of Object.entries(errors)) worst[name] = Math.max(worst[name], e);
+        if (row[0] % 150 === 0) {
+            const f = row[0] / 150 - 1, b = c.outputs[f];
+            const o = run.output([1e-3, 0, 0, 0]);
+            const results = o.results.split("\n");
+            assert.equal(results.length, 8);
+            assert.equal(results[0], c.results[6 * f]);
+            assert.equal(results[6], "1.0000000e-03  0.0000000e+00  0.0000000e+00  0.0000000e+00");
+            const frame = o.frame.split("\n");
+            const theirs = c.frames.filter(([n]) => n === f + 1).map(([, l]) => l);
+            assert.equal(frame.length, 8);
+            assert.deepEqual(frame.slice(0, 2), theirs.slice(0, 2));
+            for (let k = 0; k < 5; k++) {
+                const v = frame[2 + k].trim().split(" ").map(Number), r = b.slice(9 + 14 * k, 23 + 14 * k);
+                assert.equal(v.length, 14);
+                const norm = (x, y) => Math.hypot(...x.map((a, i) => a - y[i]));
+                worstOutput[0] = Math.max(worstOutput[0], norm(v.slice(0, 3), r.slice(0, 3)));
+                worstOutput[1] = Math.max(worstOutput[1], rotationError(v.slice(3, 7), r.slice(3, 7)));
+                worstOutput[2] = Math.max(worstOutput[2], norm(v.slice(7, 10), r.slice(7, 10)));
+                worstOutput[3] = Math.max(worstOutput[3], 2 * norm(v.slice(10, 14), r.slice(10, 14)));
+            }
+            const p = c.dbpLines[f];
+            assert.equal(o.dbp === null, p === undefined);
+            if (p !== undefined) {
+                const [ours, compiled] = [o.dbp.trim().split("  "), p.trim().split("  ")];
+                assert.equal(ours.length, 7);
+                // Time and nominal wheel speed exact; carrier speed, slips and drawbar pulls within the rig bounds.
+                assert.deepEqual([ours[0], ours[2]], [compiled[0], compiled[2]]);
+                const diff = i => Math.abs(Number(ours[i]) - Number(compiled[i]));
+                assert.ok(diff(1) <= DBP[index][0] && diff(3) <= DBP[index][1] && diff(4) <= DBP[index][1]);
+                assert.ok(diff(5) <= DBP[index][2] && diff(6) <= DBP[index][3]);
+            }
+        }
         const d = c.dbp.get(row[0] - 1);
         assert.equal(d !== undefined, RIGS[index] !== undefined);
         if (d) {
@@ -116,7 +158,8 @@ for (const [index, c] of cases.entries()) {
     }
     const e = run.error();
     assert.equal(e.call, undefined, `case ${index}: call ${e.call} differs`);
-    console.log(`case ${index}: motion ${JSON.stringify(worst)} traffic ${JSON.stringify(e)} rig ${JSON.stringify(worstDbp)}`);
+    console.log(`case ${index}: motion ${JSON.stringify(worst)} traffic ${JSON.stringify(e)} rig ${JSON.stringify(worstDbp)} output ${JSON.stringify(worstOutput)}`);
+    worstOutput.forEach((x, i) => assert.ok(x <= OUTPUT[index][i], `case ${index}: output record value ${i} error ${x} above ${OUTPUT[index][i]}`));
     for (const [name, x] of Object.entries(worst)) assert.ok(x <= BOUNDS[index][name], `case ${index}: ${name} error ${x} above ${BOUNDS[index][name]}`);
     for (const [name, x] of Object.entries(e)) assert.ok(x <= TRAFFIC[index][name], `case ${index}: traffic ${name} error ${x} above ${TRAFFIC[index][name]}`);
     worstDbp.forEach((x, i) => assert.ok(x <= DBP[index][i], `case ${index}: rig value ${i} error ${x} above ${DBP[index][i]}`));

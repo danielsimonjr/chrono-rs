@@ -10,9 +10,10 @@ use crate::{
     driver::{DataDriver, DriverInputs, MAX_DATA_ENTRIES},
     math::Vec3,
     vehicle_cosim::{
+        frame_file,
         replay::{OpenLoopReplay, Trace},
-        CosimError, DataDriverInputs, DbpRig, DbpRigKind, ImposedSlipActuation, TerrainForce,
-        WheeledMbs, WheeledMbsNode, WheeledVehicleNode,
+        results_frame, CosimError, DataDriverInputs, DbpRig, DbpRigKind, ImposedSlipActuation,
+        TerrainForce, WheeledMbs, WheeledMbsNode, WheeledVehicleNode,
     },
 };
 use std::cell::RefCell;
@@ -357,6 +358,38 @@ pub extern "C" fn cosim_wheeled_replay_error(slot: u32) -> f64 {
             Err(k) => -1. - k as f64,
         }
     })
+}
+
+/// The output of the replay node at its current state, placed in INPUT:
+/// `kind` 0 the lines of one frame of `results.dat` with the solver timers
+/// `timers` (s), 1 the frame file of `WriteBodyInformation`, 2 the
+/// `DBP.dat` line. Returns the length plus one, or 0 without a replay or
+/// before `InitializeMBS`, for a non-finite timer, without a rig or before
+/// its time delay (kind 2) or for another kind.
+#[no_mangle]
+pub extern "C" fn cosim_wheeled_replay_output(
+    kind: u32,
+    t0: f64,
+    t1: f64,
+    t2: f64,
+    t3: f64,
+) -> usize {
+    let text = REPLAY.with_borrow(|r| {
+        let mbs = &r.as_ref()?.node.node;
+        let records = mbs.physics.output_records()?;
+        match kind {
+            0 => results_frame(&records, [t0, t1, t2, t3]),
+            1 => frame_file(&records),
+            2 => mbs.dbp.as_ref()?.output_line(records.time),
+            _ => None,
+        }
+    });
+    let Some(text) = text else {
+        return 0;
+    };
+    let n = text.len();
+    INPUT.with(|p| p.replace(text.into_bytes()));
+    n + 1
 }
 
 /// The rig of the replay: `which` 0 carrier position along X (m), 1 carrier
