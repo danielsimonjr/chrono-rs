@@ -1,9 +1,9 @@
 name	line	rust	js	evidence
 ChIterativeSolverVI()	57	rust/src/solver/pjacobi.rs ProjectedSweep::default	solveChronoPsor, solvePJacobi	rust/tests/solver_sweep_archive.rs + rust/tests/solver_sweep_archive.mjs — Concrete PSOR and PJacobi controls only, no abstract base construction.
 ~ChIterativeSolverVI()	59	missing	missing	missing
-SetOmega()	64	rust/src/solver/pjacobi.rs ProjectedSweep.omega	omega	rust/tests/archive_multi.rs + rust/tests/archive_multi.mjs — Custom over- and under-relaxation in linked and independent PSOR rotor systems.
-SetSharpnessLambda()	69	rust/src/solver/pjacobi.rs ProjectedSweep.sharpness	sharpness	rust/tests/archive_multi.rs + rust/tests/archive_multi.mjs — Sharpness controls the multiplier update, including short warm and cold sweeps.
-SetMaxIterations()	72	rust/src/solver/pjacobi.rs ProjectedSweep.max_iterations	maxIterations	rust/tests/archive_multi.rs + rust/tests/archive_multi.mjs — Two sweeps, 96 and 128 sweeps. Bounded global budget.
+SetOmega()	64	rust/src/solver/pjacobi.rs ProjectedSweep.omega	omega	rust/tests/archive_multi.rs (not named) + rust/tests/archive_multi.mjs (not named) — Custom over- and under-relaxation in linked and independent PSOR rotor systems.
+SetSharpnessLambda()	69	rust/src/solver/pjacobi.rs ProjectedSweep.sharpness	sharpness	rust/tests/archive_multi.rs (not named) + rust/tests/archive_multi.mjs (not named) — Sharpness controls the multiplier update, including short warm and cold sweeps.
+SetMaxIterations()	72	rust/src/solver/pjacobi.rs ProjectedSweep.max_iterations	maxIterations	rust/tests/archive_multi.rs (not named) + rust/tests/archive_multi.mjs (not named) — Two sweeps, 96 and 128 sweeps. Bounded global budget.
 SetRecordViolation()	77	rust/src/solver/pjacobi.rs ProjectedSweep::solve_recorded	recordViolation	rust/tests/solver_sweep.rs + rust/tests/solver_sweep.mjs — Per-call option on PSOR and PJacobi.
 GetOmega()	80	rust/src/solver/pjacobi.rs ProjectedSweep.omega	omega	rust/tests/solver_sweep_archive.rs + rust/tests/solver_sweep_archive.mjs — Serialized relaxation read as a solver setting.
 GetSharpnessLambda()	83	rust/src/solver/pjacobi.rs ProjectedSweep.sharpness	sharpness	rust/tests/solver_sweep_archive.rs + rust/tests/solver_sweep_archive.mjs — Serialized projected multiplier weight.
@@ -15,5 +15,5 @@ ArchiveIn()	100	rust/src/chrono_archive/sweep.rs ProjectedSweepArchive::from_jso
 IsIterative()	103	missing	missing	missing
 IsDirect()	104	missing	missing	missing
 AsIterative()	105	missing	missing	missing
-AtIterationEnd()	111	rust/src/solver/pjacobi.rs ProjectedSweep::solve_impl	recordViolation	rust/tests/solver_sweep.rs + rust/tests/solver_sweep.mjs — Internal history collection for projected sweeps. No user hook.
+AtIterationEnd()	111	rust/src/solver/pjacobi.rs ProjectedSweep::solve_impl	recordViolation	rust/tests/solver_sweep.rs (not named) + rust/tests/solver_sweep.mjs — Internal history collection for projected sweeps. No user hook.
 SolveRequiresMatrix()	117	missing	missing	missing

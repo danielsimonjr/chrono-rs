@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-class ChApi ChNodeBase	27	rust/src/fea.rs Node	createMesh().addNode	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — XYZ nodes of bar and tetrahedron meshes; no rotational node base.
+class ChApi ChNodeBase	27	rust/src/fea.rs Node	createMesh().addNode	rust/tests/fea_bar_element.rs (not named) + rust/tests/fea_bar_element.mjs — XYZ nodes of bar and tetrahedron meshes; no rotational node base.
 ChNodeBase()	29	missing — No base object.	missing	missing — No base object.
 ChNodeBase(const ChNodeBase& other)	30	rust/src/fea.rs Node (derive Clone, Copy)	missing	missing — No test.
 ~ChNodeBase()	31	missing — Rust and Wasm own the system lifetime; no explicit destruction.	missing	missing — Rust and Wasm own the system lifetime; no explicit destruction.

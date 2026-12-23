@@ -6,7 +6,7 @@ ChRoundedBox(x,y,z,sphere_radius)	34	rust/src/geometry/rounded.rs RoundedBox::ne
 ChRoundedBox(source)	35	rust/src/geometry/rounded.rs RoundedBox::Copy	roundedBoxProperties	rust/tests/rounded_solids.rs + rust/tests/rounded_solids.mjs — Immutable values.
 ~ChRoundedBox()	36	missing	missing	missing — Managed by Rust and JS lifetimes.
 Clone	39	rust/src/geometry/rounded.rs RoundedBox::Clone	roundedBoxProperties	rust/tests/rounded_solids.rs + rust/tests/rounded_solids.mjs — Value copies, no virtual heap ownership.
-GetType	42	rust/src/geometry/rounded.rs RoundedBox::to_archive	roundedBoxProperties.type	rust/tests/rounded_solids.rs + rust/tests/rounded_solids.mjs — Archive and JS type tags.
+GetType	42	rust/src/geometry/rounded.rs RoundedBox::to_archive	roundedBoxProperties.type	rust/tests/rounded_solids.rs + rust/tests/rounded_solids.mjs (not named) — Archive and JS type tags.
 GetVolume	45	rust/src/geometry/rounded.rs RoundedBox::properties().volume	roundedBoxProperties.volume	rust/tests/rounded_solids.rs + rust/tests/rounded_solids.mjs — Local frame.
 GetGyration	48	rust/src/geometry/rounded.rs RoundedBox::properties().gyration	roundedBoxProperties.gyration	rust/tests/rounded_solids.rs + rust/tests/rounded_solids.mjs — Diagonal per unit mass.
 GetBoundingBox	51	rust/src/geometry/rounded.rs RoundedBox::properties().bounds	roundedBoxProperties.bounds	rust/tests/rounded_solids.rs + rust/tests/rounded_solids.mjs — Local frame.

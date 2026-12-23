@@ -1,0 +1,10 @@
+name	line	rust	js	evidence
+FMTV_RigidTire(const std::string& name, bool use_mesh = false)	38	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — The description holds the values of the constructed class.
+~FMTV_RigidTire()	39	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Automatic cleanup.
+GetRadius()	41	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read by models-tires.sh and compared after the port reader.
+GetWidth()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read by models-tires.sh and compared after the port reader.
+GetTireMass()	43	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read by models-tires.sh and compared after the port reader.
+GetTireInertia()	44	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read by models-tires.sh and compared after the port reader.
+CreateContactMaterial(ChContactMethod contact_method)	47	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read by models-tires.sh: the SMC material and the NSC friction and restitution of the mounted tire are compared after the port reader.
+AddVisualizationAssets(VisualizationType vis)	48	missing	missing	missing — Visualization, plotting and logging are not ported.
+RemoveVisualizationAssets()	49	missing	missing	missing — Visualization, plotting and logging are not ported.

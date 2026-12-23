@@ -23,20 +23,20 @@ ArchiveOut(ChArchiveOut& archive_out)	104	missing	missing	missing — No Chrono 
 ArchiveIn(ChArchiveIn& archive_in)	107	missing	missing	missing — No Chrono object archive loader for clutches.
 SaveInternalState(ChCheckpointWriter& writer) const	110	rust/src/shaft/checkpoint.rs save_train	train.checkpoint()	rust/tests/shaft_clutch.rs + rust/tests/shaft_clutch.mjs — Native and Wasm portable snapshots, no C++ checkpoint byte compatibility.
 LoadInternalState(ChCheckpointReader& reader)	113	rust/src/shaft/checkpoint.rs load	train.restore(bytes)	rust/tests/shaft_clutch.rs + rust/tests/shaft_clutch.mjs — Reloads active and disabled links, overload history and acceleration. No C++ checkpoint decoder.
-Setup() [private]	133	rust/src/shaft/linear_clutch.rs ClutchControl::decide	train.step(dt)	rust/tests/shaft_clutch.rs + rust/tests/shaft_clutch.mjs — Internal direct solver decision once per accepted step. No separate assembly pass.
+Setup() [private]	133	rust/src/shaft/linear_clutch.rs ClutchControl::decide	train.step(dt)	rust/tests/shaft_clutch.rs (not named) + rust/tests/shaft_clutch.mjs — Internal direct solver decision once per accepted step. No separate assembly pass.
 Update(double time, UpdateFlags update_flags) [private]	135	missing	missing	missing — No ChPhysicsItem time or update flags. C++ delegates to the base class.
 IntStateGatherReactions(...) [private]	137	missing	missing	missing — No descriptor reaction-vector gather. Train solves start cold.
-IntStateScatterReactions(...) [private]	138	rust/src/shaft.rs advance_train	train.step(dt)	rust/tests/shaft_clutch.rs + rust/tests/shaft_clutch.mjs — Internal reaction commit, preserving inactive getter values. No scatter interface.
-IntLoadResidual_CqL(...) [private]	139	rust/src/shaft.rs solve	train.step(dt)	rust/tests/shaft_clutch.rs + rust/tests/shaft_clutch.mjs — Internal constraint impulse application, checked by momentum balance. No descriptor hook.
-IntLoadConstraint_C(...) [private]	143	rust/src/shaft.rs solve	train.step(dt)	rust/tests/shaft_clutch.rs + rust/tests/shaft_clutch.mjs — Internal angle recovery for direct sticking, default 0.6 rad/s clamp only.
+IntStateScatterReactions(...) [private]	138	rust/src/shaft.rs advance_train	train.step(dt)	rust/tests/shaft_clutch.rs (not named) + rust/tests/shaft_clutch.mjs — Internal reaction commit, preserving inactive getter values. No scatter interface.
+IntLoadResidual_CqL(...) [private]	139	rust/src/shaft.rs solve	train.step(dt)	rust/tests/shaft_clutch.rs (not named) + rust/tests/shaft_clutch.mjs — Internal constraint impulse application, checked by momentum balance. No descriptor hook.
+IntLoadConstraint_C(...) [private]	143	rust/src/shaft.rs solve	train.step(dt)	rust/tests/shaft_clutch.rs (not named) + rust/tests/shaft_clutch.mjs — Internal angle recovery for direct sticking, default 0.6 rad/s clamp only.
 IntLoadConstraint_Ct(...) [private]	149	missing	missing	missing — C++ no-op, no explicit time derivative interface.
-IntLoadResidual_F(...) [private]	150	rust/src/shaft.rs solve	train.step(dt)	rust/tests/shaft_clutch.rs + rust/tests/shaft_clutch.mjs — Sliding applies a signed load. Bounded mode scales torque limits by timestep.
+IntLoadResidual_F(...) [private]	150	rust/src/shaft.rs solve	train.step(dt)	rust/tests/shaft_clutch.rs (not named) + rust/tests/shaft_clutch.mjs — Sliding applies a signed load. Bounded mode scales torque limits by timestep.
 IntToDescriptor(...) [private]	151	missing	missing	missing — No external ChSystemDescriptor transfer.
 IntFromDescriptor(...) [private]	157	missing	missing	missing — No external ChSystemDescriptor transfer.
-InjectConstraints(...) [private]	162	rust/src/shaft.rs solve	train.step(dt)	rust/tests/shaft_clutch.rs + rust/tests/shaft_clutch.mjs — Active rows only. Direct sliding uses an applied load in place of the dummy row.
-LoadConstraintJacobians() [private]	163	rust/src/shaft.rs solve	train.step(dt)	rust/tests/shaft_clutch.rs + rust/tests/shaft_clutch.mjs — Internal [1,−1] row and sticking compliance. No dummy sliding equation.
+InjectConstraints(...) [private]	162	rust/src/shaft.rs solve	train.step(dt)	rust/tests/shaft_clutch.rs (not named) + rust/tests/shaft_clutch.mjs — Active rows only. Direct sliding uses an applied load in place of the dummy row.
+LoadConstraintJacobians() [private]	163	rust/src/shaft.rs solve	train.step(dt)	rust/tests/shaft_clutch.rs (not named) + rust/tests/shaft_clutch.mjs — Internal [1,−1] row and sticking compliance. No dummy sliding equation.
 ConstraintsBiReset() [private]	165	missing	missing	missing — Legacy descriptor reset absent. Rust assembles fresh rows each step.
 ConstraintsBiLoad_C(...) [private]	166	missing	missing	missing — Legacy descriptor position callback absent. C++ contributes zero.
 ConstraintsBiLoad_Ct(...) [private]	167	missing	missing	missing — C++ no-op. No legacy descriptor callback.
-ConstraintsFbLoadForces(double factor) [private]	168	rust/src/shaft.rs solve	train.step(dt)	rust/tests/shaft_clutch.rs + rust/tests/shaft_clutch.mjs — Equivalent bounded intervals use dt as factor. No independent legacy descriptor callback.
-ConstraintsFetch_react(double factor) [private]	169	rust/src/shaft.rs solve	train.reaction(id)	rust/tests/shaft_clutch.rs + rust/tests/shaft_clutch.mjs — Physical impulse divided by dt, no arbitrary factor or legacy descriptor callback.
+ConstraintsFbLoadForces(double factor) [private]	168	rust/src/shaft.rs solve	train.step(dt)	rust/tests/shaft_clutch.rs (not named) + rust/tests/shaft_clutch.mjs — Equivalent bounded intervals use dt as factor. No independent legacy descriptor callback.
+ConstraintsFetch_react(double factor) [private]	169	rust/src/shaft.rs solve	train.reaction(id)	rust/tests/shaft_clutch.rs (not named) + rust/tests/shaft_clutch.mjs — Physical impulse divided by dt, no arbitrary factor or legacy descriptor callback.

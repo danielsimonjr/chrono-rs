@@ -1,0 +1,214 @@
+//! ChWheeledVehicle::Synchronize and Advance of [crate::wheeled::WheeledVehicle]
+//! in the shared system: one vehicle at a time, replaced by each installation.
+use super::{
+    chassis::read_parts,
+    coupled::COUPLINGS,
+    geometry::{DATA, INPUT},
+    shafts::TRAIN,
+    WORLD,
+};
+use crate::{
+    math::{Frame, Quat, Vec3},
+    powertrain::ShaftPowertrainSpec,
+    vehicle_core::DriverCommands,
+    wheeled::{VehicleSpec, WheeledVehicle},
+};
+use std::cell::RefCell;
+
+thread_local! {
+    static VEHICLE: RefCell<Option<WheeledVehicle>> = const { RefCell::new(None) };
+}
+
+/// Values of [wheeled_sync_state].
+const STATE: usize = 18;
+
+/// The NUL-separated input of [wheeled_sync_add]: manifest, engine file,
+/// transmission file (both empty for no powertrain), then name/text pairs.
+pub(super) fn read_vehicle() -> Option<(VehicleSpec, Option<ShaftPowertrainSpec>)> {
+    INPUT.with_borrow(|bytes| {
+        let mut fields = std::str::from_utf8(bytes).ok()?.split('\0');
+        let manifest = fields.next()?;
+        let engine = fields.next()?;
+        let transmission = fields.next()?;
+        let parts = read_parts(fields)?;
+        let power = match (engine.is_empty(), transmission.is_empty()) {
+            (true, true) => None,
+            (false, false) => Some(ShaftPowertrainSpec::from_json(engine, transmission)?),
+            _ => return None,
+        };
+        Some((VehicleSpec::from_json(manifest, &parts)?, power))
+    })
+}
+
+/// Install a vehicle from the NUL-separated input: manifest, engine file,
+/// transmission file (both empty for no powertrain), then name/text pairs
+/// of the part catalog. The reference frame is placed at the pose, moving
+/// forward at `speed` m/s; the spindles start at rest. DATA receives the
+/// body count, the chassis body, the four wheels (front left to rear right),
+/// the four hub brakes, the steering actuator and 1 with a powertrain or 0.
+/// Returns the number of values, or 0 with the system unchanged.
+#[no_mangle]
+pub extern "C" fn wheeled_sync_add(
+    x: f64,
+    y: f64,
+    z: f64,
+    qw: f64,
+    qx: f64,
+    qy: f64,
+    qz: f64,
+    speed: f64,
+) -> usize {
+    let Some((spec, power)) = read_vehicle() else {
+        return 0;
+    };
+    let frame = Frame::new(Vec3::new(x, y, z), Quat::new(qw, qx, qy, qz));
+    let installed = WORLD.with_borrow_mut(|world| {
+        TRAIN.with_borrow_mut(|train| {
+            COUPLINGS.with_borrow_mut(|couplings| {
+                let car = WheeledVehicle::install(
+                    &spec,
+                    power.as_ref(),
+                    (world, train, couplings),
+                    frame,
+                    speed,
+                )?;
+                Some((car, world.bodies().len()))
+            })
+        })
+    });
+    let Some((car, count)) = installed else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.push(count as f64);
+        data.push(car.car.chassis.body as f64);
+        data.extend(car.car.wheels.map(|id| id as f64));
+        data.extend(car.car.brakes.map(|id| id as f64));
+        data.push(car.car.steering.actuator() as f64);
+        data.push(f64::from(u8::from(car.power.is_some())));
+        VEHICLE.set(Some(car));
+        data.len()
+    })
+}
+
+/// `Synchronize` with steering in [-1, 1] and throttle, braking and clutch
+/// in [0, 1], clamped as ChDriver clamps them. False for a NaN input, no
+/// vehicle or IDs that no longer match the system, with the system unchanged.
+#[no_mangle]
+pub extern "C" fn wheeled_sync_synchronize(
+    steering: f64,
+    throttle: f64,
+    braking: f64,
+    clutch: f64,
+) -> bool {
+    let mut driver = DriverCommands::default();
+    if !(driver.set_steering(steering)
+        && driver.set_throttle(throttle)
+        && driver.set_braking(braking)
+        && driver.set_clutch(clutch))
+    {
+        return false;
+    }
+    VEHICLE.with_borrow(|car| {
+        let Some(car) = car else {
+            return false;
+        };
+        WORLD.with_borrow_mut(|world| {
+            TRAIN.with_borrow_mut(|train| car.synchronize(world, train, &driver).is_some())
+        })
+    })
+}
+
+/// `Advance` by `step` seconds. False, with the system unchanged, when the
+/// step fails or there is no vehicle.
+#[no_mangle]
+pub extern "C" fn wheeled_sync_advance(step: f64) -> bool {
+    VEHICLE.with_borrow(|car| {
+        let Some(car) = car else {
+            return false;
+        };
+        WORLD.with_borrow_mut(|world| {
+            TRAIN.with_borrow_mut(|train| {
+                COUPLINGS
+                    .with_borrow_mut(|couplings| car.advance(world, train, couplings, step).is_ok())
+            })
+        })
+    })
+}
+
+/// `DisconnectDriveline`. False without a vehicle or when the driveline IDs
+/// no longer match the shaft train.
+#[no_mangle]
+pub extern "C" fn wheeled_sync_disconnect() -> bool {
+    VEHICLE.with_borrow_mut(|car| {
+        let Some(car) = car else {
+            return false;
+        };
+        TRAIN.with_borrow_mut(|train| car.disconnect_driveline(train).is_some())
+    })
+}
+
+/// `GetMinTurningRadius` and `GetMaxSteeringAngle`: DATA receives the
+/// radius (m), then the angle (rad) when it has a value. Returns the count
+/// (1 when the default angle has no arcsine), or 0 without a vehicle.
+#[no_mangle]
+pub extern "C" fn wheeled_sync_limits() -> usize {
+    VEHICLE.with_borrow(|car| {
+        let Some(car) = car else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            data.push(car.min_turning_radius());
+            data.extend(car.max_steering_angle());
+            data.len()
+        })
+    })
+}
+
+/// DATA receives the reference frame position (m) and rotation (w, x, y, z),
+/// the forward speed (m/s), the four spindle omegas (rad/s), the gear, the
+/// engine motorshaft, transmission motorshaft and driveline driveshaft
+/// speeds (rad/s), the powertrain output torque (N·m) and the vehicle mass
+/// (kg). Without a powertrain the gear, the two motorshaft speeds and the
+/// torque are 0. Returns the count, or 0 without a vehicle.
+#[no_mangle]
+pub extern "C" fn wheeled_sync_state() -> usize {
+    VEHICLE.with_borrow(|car| {
+        let Some(car) = car else {
+            return 0;
+        };
+        WORLD.with_borrow(|world| {
+            TRAIN.with_borrow(|train| {
+                let row = (|| {
+                    let frame = car.ref_frame(world)?.frame;
+                    let (p, q) = (frame.position, frame.rotation);
+                    let mut row = vec![p.x, p.y, p.z, q.w, q.x, q.y, q.z, car.speed(world)?];
+                    row.extend(car.spindle_omegas(train)?);
+                    let (gear, engine, motor, torque) = match &car.power {
+                        Some(power) => (
+                            f64::from(power.gear(train)?),
+                            train.shafts.get(power.engine_motor)?.speed,
+                            train.shafts.get(power.motor)?.speed,
+                            power.output_torque(train)?,
+                        ),
+                        None => (0., 0., 0., 0.),
+                    };
+                    let drive = train.shafts.get(car.car.line.drive)?.speed;
+                    row.extend([gear, engine, motor, drive, torque, car.mass(world)?]);
+                    Some(row)
+                })();
+                let Some(row) = row else {
+                    return 0;
+                };
+                debug_assert_eq!(row.len(), STATE);
+                DATA.with_borrow_mut(|data| {
+                    data.clear();
+                    data.extend(row);
+                    data.len()
+                })
+            })
+        })
+    })
+}

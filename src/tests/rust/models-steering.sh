@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Usage: bash models-steering.sh BUILD OUT
 # Reads the steering classes of the ARTcar, BMW E90, CityBus, FEDA, Gator,
-# G500, Generic, HMMWV, Jeep Cherokee and Sedan models (chrono_models/vehicle)
+# G500, Generic, HMMWV, Jeep Cherokee and Sedan models, then of the Duro,
+# Kraz, MTV and Unimog U401 models (chrono_models/vehicle)
 # and writes into OUT:
 #  - models.tsv: their parameters, as the JSON keys of the templates
 #    PitmanArm, RackPinion and RotaryArm (see models-doc.h for the columns).
@@ -28,7 +29,7 @@
 #        the stiffness of the torsional spring of the column).
 #    Variants count the rows from 0: the Pitman arms, rack-pinions, rotary
 #    arms, then HMMWV_PitmanArmShafts, each kind in alphabetical order of the
-#    folder.
+#    folder, then the rotary arms of the Duro, Kraz, MTV and Unimog U401.
 #  - roundtrip.csv: per variant, the largest difference, relative to
 #    max(1, |value|), between the class and the C++ JSON template built from
 #    the exported keys (the column values of HMMWV_PitmanArmShafts are left
@@ -68,6 +69,10 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_models/vehicle/hmmwv/steering/HMMWV_RackPinion.h"
 #include "chrono_models/vehicle/jeep/Cherokee_Steering.h"
 #include "chrono_models/vehicle/sedan/Sedan_RackPinion.h"
+#include "chrono_models/vehicle/duro/Duro_RotaryArm.h"
+#include "chrono_models/vehicle/kraz/Kraz_tractor_Steering.h"
+#include "chrono_models/vehicle/mtv/FMTV_RotaryArm.h"
+#include "chrono_models/vehicle/unimog/U401_RotaryArm.h"
 
 using namespace chrono;
 using namespace chrono::vehicle;
@@ -262,6 +267,17 @@ int main(int, char** argv) {
             v.push_back(y);
         record(3, d, v, pitman_values(j, j.getMaxAngle()));
     }
+    // Duro, Kraz, MTV and Unimog U401, after the classes above.
+    {
+        duro::Duro_RotaryArm d("steering");
+        kraz::Kraz_tractor_Steering k("steering");
+        fmtv::FMTV_RotaryArm f("steering");
+        unimog::U401_RotaryArm u("steering");
+        rotary("duro", "Duro_RotaryArm", d);
+        rotary("kraz", "Kraz_tractor_Steering", k);
+        rotary("mtv", "FMTV_RotaryArm", f);
+        rotary("unimog", "U401_RotaryArm", u);
+    }
     std::remove(file.c_str());
     if (!table || !csv || !trip)
         throw std::runtime_error("failed to write the outputs");
@@ -271,7 +287,8 @@ models="$root/src/chrono_models/vehicle"
 sources=()
 for class in artcar/ARTcar_PitmanArm bmw/BMW_E90_Steering citybus/CityBus_{RackPinion,RotaryArm} feda/FEDA_PitmanArm \
     gator/Gator_RackPinion gclass/G500_RotaryArm generic/steering/Generic_{PitmanArm,RackPinion} \
-    hmmwv/steering/HMMWV_{PitmanArm,PitmanArmShafts,RackPinion} jeep/Cherokee_Steering sedan/Sedan_RackPinion; do
+    hmmwv/steering/HMMWV_{PitmanArm,PitmanArmShafts,RackPinion} jeep/Cherokee_Steering sedan/Sedan_RackPinion \
+    duro/Duro_RotaryArm kraz/Kraz_tractor_Steering mtv/FMTV_RotaryArm unimog/U401_RotaryArm; do
     sources+=("$models/$class.cpp")
 done
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -fno-access-control \

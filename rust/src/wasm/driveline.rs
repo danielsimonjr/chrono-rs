@@ -56,6 +56,20 @@ pub(super) fn save_ids(drive: Option<ShaftDriveline>) -> bool {
     success
 }
 
+/// Reset the initial speeds of the shaft driveline installed last to those
+/// of the compiled Chrono Initialize ([ShaftDriveline::compiled_quirks]).
+/// Call it right after the install. False leaves the train unchanged.
+#[no_mangle]
+pub extern "C" fn driveline_compiled_quirks() -> bool {
+    LAST.with_borrow(|line| {
+        let line = line.as_ref()?;
+        TRAIN.with_borrow_mut(|train| {
+            COUPLINGS.with_borrow(|couplings| line.compiled_quirks(train, couplings))
+        })
+    })
+    .is_some()
+}
+
 fn read_json<T>(parse: fn(&str) -> Option<T>) -> Option<T> {
     INPUT.with_borrow(|bytes| parse(std::str::from_utf8(bytes).ok()?))
 }
