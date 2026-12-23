@@ -63,12 +63,14 @@ impl System {
             if body.mask & filter.group == 0 || filter.mask & (1 << body.family) == 0 {
                 continue;
             }
+            // The models of a ChSystemSMC have no envelope.
+            let envelope = body.active_envelope(self.nsc().is_some());
             let hit = if let Some(mesh) = &body.mesh {
                 ray.cast(
                     mesh,
                     body.collision_frame(),
                     body.mesh_sweep_radius,
-                    body.collision_envelope,
+                    envelope,
                 )
                 .map_err(|_| Error::InvalidBody)?
             } else {
@@ -83,14 +85,8 @@ impl System {
                 } else {
                     continue;
                 };
-                primitive_ray(
-                    from,
-                    to,
-                    body.collision_frame(),
-                    shape,
-                    body.collision_envelope,
-                )
-                .map_err(|_| Error::InvalidBody)?
+                primitive_ray(from, to, body.collision_frame(), shape, envelope)
+                    .map_err(|_| Error::InvalidBody)?
             };
             let Some(hit) = hit else { continue };
             if closest.is_none_or(|old| hit.fraction < old.fraction) {
