@@ -20492,6 +20492,24 @@ export async function createTdpfHydro(source, bytes, bodies = 1, options = {}) {
                     return { ...state(data), loads: groups(data.subarray(1 + 13 * bodies), 6).map(load) };
                 },
                 massMatrix: () => groups(run(3), 6 * bodies),
+                // Joints and springs before the first step (tdpf::constraints): { kind: "lock" |
+                // "revolute" | "prismatic", body1, body2 (index, null for the fixed ground), frame1,
+                // frame2: { position, rotation [w, x, y, z] } } as ChLinkLock::Initialize(body1, body2,
+                // false, frame1, frame2), or { kind: "spring", body1, body2, point1, point2, stiffness
+                // (N/m), damping (N·s/m) } as ChLinkTSDA; absolute at the current poses. `recovery` is the
+                // clamp of C / h (m/s, ChSystem::SetMaxPenetrationRecoverySpeed). Throws on invalid links.
+                links(list, recovery = 0.6) {
+                    check(Array.isArray(list) && list.length <= 64 && Number.isFinite(recovery));
+                    const body = b => (b === null ? -1 : b);
+                    const frame = f => [...f.position, ...f.rotation];
+                    const input = list.flatMap(l => l.kind === "spring"
+                        ? [3, body(l.body1), body(l.body2), ...l.point1, ...l.point2, l.stiffness, l.damping, 0, 0, 0, 0, 0, 0]
+                        : [["lock", "revolute", "prismatic"].indexOf(l.kind), body(l.body1), body(l.body2),
+                            ...frame(l.frame1), ...frame(l.frame2)]);
+                    check(input.length === 17 * list.length && input.every(v => typeof v === "number"));
+                    writeVectors(wasm, wasm.mesh_values, input);
+                    check(wasm.tdpf_floating_links(list.length, recovery));
+                },
             };
         },
     };

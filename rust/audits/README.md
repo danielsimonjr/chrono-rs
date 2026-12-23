@@ -380,7 +380,7 @@ test evidence can still have an implementation.
 | [ChLoad.h](ChLoad.h.tsv) | 84 | 60 | 69 | 66 |
 | [ChLoadBodyMesh.h](ChLoadBodyMesh.h.tsv) | 24 | 16 | 17 | 16 |
 | [ChLoadContainer.h](ChLoadContainer.h.tsv) | 19 | 11 | 13 | 15 |
-| [ChLoadHydrodynamics.h](ChLoadHydrodynamics.h.tsv) | 26 | 16 | 16 | 17 |
+| [ChLoadHydrodynamics.h](ChLoadHydrodynamics.h.tsv) | 26 | 14 | 14 | 15 |
 | [ChLoadable.h](ChLoadable.h.tsv) | 27 | 16 | 20 | 17 |
 | [ChLoader.h](ChLoader.h.tsv) | 4 | 1 | 2 | 1 |
 | [ChLoaderU.h](ChLoaderU.h.tsv) | 12 | 4 | 4 | 4 |
@@ -1166,7 +1166,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 23742 | 8782 | 10451 | 9655 |
+| **All reviewed declarations** | 23742 | 8780 | 10449 | 9653 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

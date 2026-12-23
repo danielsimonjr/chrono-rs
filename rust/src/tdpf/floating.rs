@@ -18,10 +18,14 @@
 //! The centripetal term of `ChLoadHydrodynamics` vanishes because the bodies have their
 //! reference at the center of mass. Units: kg, kg·m², m, s, N, N·m.
 //!
-//! Not ported: joints and other constraints between the bodies (the added mass enters
-//! only this unconstrained system), `ChFsiSystemTDPF::SetBodyAddedMassBlocks` (a change of
-//! the added mass after initialization) and other integrators than Euler implicit
-//! linearized.
+//! With links ([FloatingSystem::set_links], module `constraints`), step 2 becomes the
+//! saddle-point system of the Euler implicit linearized step with a direct solver:
+//! `M u⁺ − Cqᵀ λ = M u + h f` and `Cq u⁺ = −clamp(C / h)`, solved through the Schur
+//! complement `Cq M⁻¹ Cqᵀ`; the springs add their forces to `f`.
+//!
+//! Not ported: `ChFsiSystemTDPF::SetBodyAddedMassBlocks` (a change of the added mass after
+//! initialization) and other integrators than Euler implicit linearized.
+use super::constraints::{self, Compiled, FloatingLink};
 use super::hydro::{BodyForce, BodyState, HydroModel};
 use crate::dense::solve_general;
 use crate::math::{Quat, Vec3};
@@ -65,6 +69,50 @@ pub struct FloatingSystem {
     /// 6N × 6N added mass in the inertial frame at the reference points, row-major.
     added: Vec<f64>,
     time: f64,
+    links: Vec<Compiled>,
+    /// Clamp of `C / h` in the constraint rows (m/s), `ChSystem::SetMaxPenetrationRecoverySpeed`.
+    recovery: f64,
+}
+
+/// `M u = r` with `Cq u = b`: `u* = M⁻¹ r`, `(Cq M⁻¹ Cqᵀ) λ = Cq u* − b`, `u = u* − M⁻¹ Cqᵀ λ`.
+/// The Schur complement is scaled by its largest diagonal entry before the solve.
+fn solve_saddle(m: &[f64], r: &[f64], cq: &[Vec<f64>], b: &[f64]) -> Option<Vec<f64>> {
+    let n = r.len();
+    let k = cq.len();
+    if k == 0 {
+        return solve_general(m, r, n);
+    }
+    let w = k + 1;
+    let mut right = vec![0.; n * w];
+    for i in 0..n {
+        right[i * w] = r[i];
+        for (j, row) in cq.iter().enumerate() {
+            right[i * w + 1 + j] = row[i];
+        }
+    }
+    let x = solve_general(m, &right, n)?;
+    let mut schur = vec![0.; k * k];
+    let mut g = vec![0.; k];
+    for (a, row) in cq.iter().enumerate() {
+        g[a] = (0..n).fold(0., |s, i| s + row[i] * x[i * w]) - b[a];
+        for c in 0..k {
+            schur[a * k + c] = (0..n).fold(0., |s, i| s + row[i] * x[i * w + 1 + c]);
+        }
+    }
+    let scale = (0..k).fold(0., |s: f64, a| s.max(schur[a * k + a].abs()));
+    if !(scale > 0. && scale.is_finite()) {
+        return None;
+    }
+    schur
+        .iter_mut()
+        .chain(g.iter_mut())
+        .for_each(|v| *v /= scale);
+    let lambda = solve_general(&schur, &g, k)?;
+    Some(
+        (0..n)
+            .map(|i| x[i * w] - (0..k).fold(0., |s, c| s + x[i * w + 1 + c] * lambda[c]))
+            .collect(),
+    )
 }
 
 fn mul6(a: &[[f64; 6]; 6], b: &[[f64; 6]; 6]) -> [[f64; 6]; 6] {
@@ -181,6 +229,8 @@ impl FloatingSystem {
             gravity,
             added,
             time: 0.,
+            links: Vec::new(),
+            recovery: 0.6,
         })
     }
 
@@ -194,6 +244,22 @@ impl FloatingSystem {
 
     pub fn model(&self) -> &HydroModel {
         &self.model
+    }
+
+    /// Joints and springs between the bodies ([FloatingLink], at most
+    /// [constraints::MAX_LINKS]), with markers at the current poses, before the first step,
+    /// and the clamp `recovery` (m/s, positive) of `C / h`. `Err` (links kept) after the first
+    /// step or for an invalid link.
+    pub fn set_links(&mut self, links: &[FloatingLink], recovery: f64) -> Result<(), String> {
+        if self.time != 0. {
+            return Err("links are set before the first step".into());
+        }
+        if !(recovery > 0. && recovery.is_finite()) {
+            return Err("the recovery speed must be positive and finite".into());
+        }
+        self.links = constraints::compile(links, &self.bodies)?;
+        self.recovery = recovery;
+        Ok(())
     }
 
     /// Back to the initial bodies, time 0 and an empty radiation history.
@@ -272,6 +338,7 @@ impl FloatingSystem {
             })
             .collect();
         let mut rhs = vec![0.; n6];
+        let mut spring = vec![0.; n6];
         for (i, (b, f)) in self.bodies.iter().zip(&loads).enumerate() {
             let force = self.gravity * b.mass + f.force;
             let torque = b.rotation.conjugate().rotate(f.torque);
@@ -286,10 +353,13 @@ impl FloatingSystem {
                 &[force.x, force.y, force.z, moment.x, moment.y, moment.z].map(|v| h * v),
             );
         }
+        constraints::spring_forces(&self.links, &self.bodies, &mut spring);
         for (r, rhs) in rhs.iter_mut().enumerate() {
+            *rhs += h * spring[r];
             *rhs += (0..n6).fold(0., |s, c| s + m[r * n6 + c] * u[c]);
         }
-        let next = solve_general(&m, &rhs, n6)?;
+        let (cq, qc) = constraints::rows(&self.links, &self.bodies, h, self.recovery);
+        let next = solve_saddle(&m, &rhs, &cq, &qc)?;
         if !next.iter().all(|v| v.is_finite()) {
             return None;
         }

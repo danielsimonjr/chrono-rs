@@ -239,8 +239,9 @@ pub extern "C" fn rm3_query(action: u32, dt: f64) -> usize {
     })
 }
 
-use crate::math::{Quat, Vec3};
+use crate::math::{Frame, Quat, Vec3};
 use crate::mbs_yaml::tdpf::{ExcitationInterpolation, ExcitationMethod, Partition, SeaState};
+use crate::tdpf::constraints::{FloatingLink, LockKind, MAX_LINKS};
 use crate::tdpf::floating::{FloatingBody, FloatingSystem};
 use crate::tdpf::hydro::{BodyState, HydroModel, HydroOptions, MAX_BODIES};
 use crate::tdpf::waves::MAX_ETA_SAMPLES;
@@ -492,6 +493,78 @@ pub extern "C" fn tdpf_floating_init(refs: usize) -> bool {
     HYDRO.with(|slot| slot.replace(None));
     FLOATING.with(|slot| slot.replace(Some(system)));
     true
+}
+
+/// Values per link of `tdpf_floating_links`.
+const LINK_VALUES: usize = 17;
+
+/// Input: `count` links (at most [MAX_LINKS]) of 17 values each: kind (0 `ChLinkLockLock`, 1
+/// `ChLinkLockRevolute`, 2 `ChLinkLockPrismatic`, 3 `ChLinkTSDA`), body 1 and body 2 (index
+/// in the floating system, -1 for the fixed ground), then for a lock frame 1 and frame 2
+/// (position, quaternion), for a spring point 1, point 2, stiffness, damping and six zeros
+/// (absolute, at the current poses). Sets the links of the floating system of
+/// `tdpf_floating_init` before its first step with the clamp `recovery` (m/s) of `C / h`.
+/// Returns false (links kept) on invalid input.
+#[no_mangle]
+pub extern "C" fn tdpf_floating_links(count: usize, recovery: f64) -> bool {
+    if count > MAX_LINKS {
+        return false;
+    }
+    let links = DATA.with_borrow(|d| {
+        if d.len() != LINK_VALUES * count {
+            return None;
+        }
+        let body = |v: f64| -> Option<Option<usize>> {
+            if v == -1. {
+                Some(None)
+            } else {
+                super::geometry::index(v).map(Some)
+            }
+        };
+        let v3 = |s: &[f64]| Vec3::new(s[0], s[1], s[2]);
+        let frame = |s: &[f64]| Frame {
+            position: v3(s),
+            rotation: Quat::new(s[3], s[4], s[5], s[6]),
+        };
+        d.as_chunks::<LINK_VALUES>()
+            .0
+            .iter()
+            .map(|r| {
+                let (body1, body2) = (body(r[1])?, body(r[2])?);
+                let kind = match super::geometry::index(r[0])? {
+                    0 => LockKind::Lock,
+                    1 => LockKind::Revolute,
+                    2 => LockKind::Prismatic,
+                    3 => {
+                        return r[11..]
+                            .iter()
+                            .all(|&v| v == 0.)
+                            .then_some(FloatingLink::Spring {
+                                body1,
+                                body2,
+                                point1: v3(&r[3..6]),
+                                point2: v3(&r[6..9]),
+                                stiffness: r[9],
+                                damping: r[10],
+                            })
+                    }
+                    _ => return None,
+                };
+                Some(FloatingLink::Lock {
+                    kind,
+                    body1,
+                    body2,
+                    frame1: frame(&r[3..10]),
+                    frame2: frame(&r[10..17]),
+                })
+            })
+            .collect::<Option<Vec<_>>>()
+    });
+    let Some(links) = links else { return false };
+    FLOATING.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .is_some_and(|sys| sys.set_links(&links, recovery).is_ok())
+    })
 }
 
 /// Floating system of `tdpf_floating_init`. Action 0: state (time, then 13 values per

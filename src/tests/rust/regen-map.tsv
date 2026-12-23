@@ -706,6 +706,7 @@ tapered-frames.csv	tapered-fpm		tapered-frames.csv
 tapered-lumped.csv	tapered-fpm		tapered-lumped.csv
 tdpf-bemio.csv	tdpf-bemio		cpp.csv
 tdpf-floating.csv	tdpf-floating		tdpf-floating.csv
+tdpf-joints.csv	tdpf-joints		tdpf-joints.csv
 tdpf-hydro.csv	tdpf-hydro		tdpf-hydro.csv
 tdpf-heave.csv	tdpf-heave	?	-
 tdpf-rm3.csv	tdpf-rm3	?	-
