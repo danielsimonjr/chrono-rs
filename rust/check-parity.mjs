@@ -142,6 +142,17 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid FMU unit row");
             continue;
         }
+        if (name === "fmi-external") {
+            // Row kind, FMI version, then a list or check kind with a variable name, or numbers.
+            const [kind, version, ...rest] = fields;
+            const number = x => x.trim() && Number.isFinite(Number(x));
+            const variable = /^[A-Za-z()]+$/;
+            assert.ok(/^[23]$/.test(version) && (
+                (kind === "list" && /^(states|real|int|inputs)$/.test(rest[0]) && variable.test(rest[1]) && rest.length === 2) ||
+                (kind === "check" && /^(state|input|real|int|string)$/.test(rest[0]) && variable.test(rest[1]) && /^[01]$/.test(rest[2])) ||
+                (/^(num|step|reject)$/.test(kind) && rest.every(number))), "Invalid external FMU row");
+            continue;
+        }
         if (name === "vehicle-cosim-terrain-types") {
             // N code,name / S name,code / F source,code,length,width; the source is a data path or hex text.
             const [kind, a, b, ...rest] = fields;

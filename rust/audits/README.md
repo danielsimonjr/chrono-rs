@@ -384,7 +384,7 @@ item or a test that never names the item.
 | [ChLoad.h](ChLoad.h.tsv) | 84 | 60 | 67 | 66 | 4 |
 | [ChLoadBodyMesh.h](ChLoadBodyMesh.h.tsv) | 24 | 16 | 17 | 16 | 5 |
 | [ChLoadContainer.h](ChLoadContainer.h.tsv) | 19 | 11 | 13 | 15 | 2 |
-| [ChLoadHydrodynamics.h](ChLoadHydrodynamics.h.tsv) | 26 | 16 | 16 | 17 | 3 |
+| [ChLoadHydrodynamics.h](ChLoadHydrodynamics.h.tsv) | 26 | 13 | 13 | 14 | 3 |
 | [ChLoadable.h](ChLoadable.h.tsv) | 27 | 16 | 20 | 17 | 0 |
 | [ChLoader.h](ChLoader.h.tsv) | 4 | 1 | 2 | 1 | 1 |
 | [ChLoaderU.h](ChLoaderU.h.tsv) | 12 | 4 | 4 | 4 | 0 |
@@ -533,7 +533,7 @@ item or a test that never names the item.
 | [ChDemUtilities.h](ChDemUtilities.h.tsv) | 2 | 0 | 0 | 2 | 0 |
 | [ChDemVisualizationVSG.h](ChDemVisualizationVSG.h.tsv) | 41 | 41 | 41 | 41 | 0 |
 | [ChApiFMI.h](ChApiFMI.h.tsv) | 2 | 2 | 2 | 2 | 0 |
-| [ChExternalFmu.h](ChExternalFmu.h.tsv) | 7 | 7 | 7 | 7 | 0 |
+| [ChExternalFmu.h](ChExternalFmu.h.tsv) | 28 | 3 | 7 | 3 | 0 |
 | [ChFmuForgeExport.h](fmi2.ChFmuForgeExport.h.tsv) | 37 | 2 | 5 | 4 | 2 |
 | [ChFmuForgeImport.h](fmi2.ChFmuForgeImport.h.tsv) | 12 | 0 | 10 | 0 | 10 |
 | [ChFmuForgeExport.h](fmi3.ChFmuForgeExport.h.tsv) | 13 | 1 | 4 | 1 | 2 |
@@ -563,10 +563,10 @@ item or a test that never names the item.
 | [SphForceISPH.cu](SphForceISPH.cu.tsv) | 16 | 9 | 9 | 9 | 0 |
 | [SphForceWCSPH.cu](SphForceWCSPH.cu.tsv) | 21 | 2 | 2 | 2 | 0 |
 | [SphGeneral.cuh](SphGeneral.cuh.tsv) | 55 | 16 | 17 | 16 | 2 |
-| [ChFsiFluidSystemTDPF.h](ChFsiFluidSystemTDPF.h.tsv) | 30 | 4 | 7 | 5 | 0 |
+| [ChFsiFluidSystemTDPF.h](ChFsiFluidSystemTDPF.h.tsv) | 30 | 4 | 5 | 4 | 0 |
 | [ChFsiInterfaceTDPF.h](ChFsiInterfaceTDPF.h.tsv) | 4 | 1 | 1 | 1 | 0 |
-| [ChFsiSystemTDPF.h](ChFsiSystemTDPF.h.tsv) | 7 | 1 | 2 | 1 | 0 |
-| [ChFsiTdpfTypes.h](ChFsiTdpfTypes.h.tsv) | 11 | 0 | 2 | 1 | 0 |
+| [ChFsiSystemTDPF.h](ChFsiSystemTDPF.h.tsv) | 7 | 0 | 1 | 0 | 0 |
+| [ChFsiTdpfTypes.h](ChFsiTdpfTypes.h.tsv) | 11 | 0 | 0 | 0 | 0 |
 | [ChFsiFluidSystemTDPF_impl.h](ChFsiFluidSystemTDPF_impl.h.tsv) | 6 | 1 | 1 | 1 | 0 |
 | [ChIrrCamera.h](ChIrrCamera.h.tsv) | 3 | 0 | 0 | 0 | 0 |
 | [ChIrrNodeShape.h](ChIrrNodeShape.h.tsv) | 5 | 3 | 3 | 3 | 0 |
@@ -1223,7 +1223,7 @@ item or a test that never names the item.
 | [ChInteractiveDriver.h](ChInteractiveDriver.h.tsv) | 29 | 2 | 2 | 2 | 1 |
 | [ChPathFollowerACCDriver.h](ChPathFollowerACCDriver.h.tsv) | 13 | 2 | 4 | 3 | 4 |
 | [ChPathFollowerDriver.h](ChPathFollowerDriver.h.tsv) | 49 | 10 | 12 | 11 | 5 |
-| [FMU_ForceElementTire.h](FMU_ForceElementTire.h.tsv) | 8 | 6 | 6 | 6 | 2 |
+| [FMU_ForceElementTire.h](FMU_ForceElementTire.h.tsv) | 8 | 0 | 0 | 0 | 1 |
 | [FMU_PathFollowerDriver.h](cosim.FMU_PathFollowerDriver.h.tsv) | 17 | 4 | 4 | 4 | 9 |
 | [FMU_Powertrain.h](FMU_Powertrain.h.tsv) | 7 | 5 | 5 | 5 | 2 |
 | [FMU_WheeledVehicle.h](FMU_WheeledVehicle.h.tsv) | 14 | 4 | 4 | 4 | 4 |
@@ -1445,7 +1445,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27812 | 10583 | 12405 | 11845 | 2396 |
+| **All reviewed declarations** | 27833 | 10569 | 12391 | 11829 | 2395 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
