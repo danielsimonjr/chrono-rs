@@ -511,3 +511,16 @@ fn slip_and_roll_thresholds_switch_friction() {
     s.min_roll_velocity = 1e-3;
     assert_eq!(torque(&s, rolling), torque(&s, plain));
 }
+
+#[test]
+fn coulomb_at_rest_with_zero_slip_threshold_has_no_friction() {
+    // relvel_t = 0 passes `relvel_t_mag >= 0`; C++ then scales by 0/0 and gives NaN. The
+    // limit of tanh(5 v) / v * v_t for v -> 0 is zero tangential force.
+    let (mut s, b, c) = pair(-1e-3, ForceModel::PlainCoulomb);
+    s.min_slip_velocity = 0.;
+    let f = contact_forces(&s, &b, &[c], &mut new_history(2).unwrap())
+        .unwrap()
+        .0[0];
+    assert!(f.force.z.is_finite() && f.force.z < 0.);
+    assert_eq!((f.force.x, f.force.y), (0., 0.));
+}

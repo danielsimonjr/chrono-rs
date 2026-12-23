@@ -73,6 +73,10 @@ for (const bad of [
     () => smc2.step({ displacement: "multiStep", materialProperties: false }, pair, [{ ...touch, user: [2e4, 0, 10, 50] }]),
 ]) assert.throws(bad);
 assert.deepEqual(smc2.forces({}, pair, [touch]), ok);
+// Plain Coulomb at zero slip speed with a zero threshold: no friction instead of 0/0.
+const still = smc2.forces({ model: "plainCoulomb", minSlipVelocity: 0 }, pair, [touch]).forces[0].force;
+assert.ok(still[0] === 0 && still[1] === 0);
+assert.ok(Number.isFinite(still[2]));
 // Largest accepted call and one above it.
 const many = Array.from({ length: 65536 }, () => touch);
 assert.equal(smc2.forces({}, pair, many).forces.length, 65536);

@@ -442,7 +442,9 @@ fn contact_force(
     if s.model == ForceModel::PlainCoulomb {
         let force_t_mag = mu_eff * (5.0 * relvel_t_mag).tanh() * force_n_mag;
         force = force_n_mag * n;
-        if relvel_t_mag >= s.min_slip_velocity {
+        // At zero slip speed (reachable with a zero threshold) C++ scales by 0/0; the limit
+        // of the scaled tangential force is zero.
+        if relvel_t_mag >= s.min_slip_velocity && relvel_t_mag > 0. {
             force -= (force_t_mag / relvel_t_mag) * relvel_t;
         }
     } else {
