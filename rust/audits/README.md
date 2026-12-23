@@ -134,7 +134,7 @@ item or a test that never names the item.
 | src/chrono_sensor/metal | 13 | 115 | 115 | 0 | 0 | 0.0% |
 | src/chrono_sensor/metal/shaders | 2 | 22 | 22 | 0 | 0 | 0.0% |
 | src/chrono_sensor/optix | 9 | 196 | 42 | 123 | 31 | 42.5% |
-| src/chrono_sensor/optix/shaders | 22 | 111 | 111 | 0 | 0 | 0.0% |
+| src/chrono_sensor/optix/shaders | 22 | 111 | 9 | 101 | 1 | 10.0% |
 | src/chrono_sensor/sensors | 18 | 425 | 271 | 0 | 154 | 36.2% |
 | src/chrono_sensor/utils | 7 | 83 | 46 | 0 | 37 | 44.6% |
 | src/chrono_sensor/vulkan | 7 | 75 | 75 | 0 | 0 | 0.0% |
@@ -186,7 +186,7 @@ item or a test that never names the item.
 | src/chrono_vehicle/wheeled_vehicle/wheel | 1 | 13 | 1 | 0 | 12 | 92.3% |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 1 | 24 | 11 | 0 | 13 | 54.2% |
-| **All folders** | 1426 | 27699 | 13662 | 148 | 13889 | 50.4% |
+| **All folders** | 1426 | 27699 | 13560 | 249 | 13890 | 50.6% |
 
 ## Entries by header
 
@@ -1269,28 +1269,28 @@ item or a test that never names the item.
 | [ChOptixScene.h](ChOptixScene.h.tsv) | 47 | 15 | 11 | 21 | 13 / 11 / 23 | 13 / 11 / 23 | 15 / 11 / 21 | 63.9% | 63.9% | 58.3% |
 | [ChOptixUtils.h](ChOptixUtils.h.tsv) | 12 | 0 | 12 | 0 | 0 / 12 / 0 | 0 / 12 / 0 | 0 / 12 / 0 | — | — | — |
 | [ChVisualSystemOptix.h](ChVisualSystemOptix.h.tsv) | 11 | 0 | 9 | 2 | 0 / 9 / 2 | 0 / 9 / 2 | 0 / 9 / 2 | 100.0% | 100.0% | 100.0% |
-| [ChOptixDirectionalLight.cuh](ChOptixDirectionalLight.cuh.tsv) | 1 | 1 | 0 | 0 | 0 / 0 / 1 | 0 / 0 / 1 | 1 / 0 / 0 | 100.0% | 100.0% | 0.0% |
-| [ChOptixDiskLight.cuh](ChOptixDiskLight.cuh.tsv) | 4 | 4 | 0 | 0 | 0 / 0 / 4 | 0 / 0 / 4 | 4 / 0 / 0 | 100.0% | 100.0% | 0.0% |
-| [ChOptixEnvironmentLight.cuh](ChOptixEnvironmentLight.cuh.tsv) | 4 | 4 | 0 | 0 | 0 / 0 / 4 | 0 / 0 / 4 | 4 / 0 / 0 | 100.0% | 100.0% | 0.0% |
-| [ChOptixLightHubs.cuh](ChOptixLightHubs.cuh.tsv) | 2 | 2 | 0 | 0 | 0 / 0 / 2 | 0 / 0 / 2 | 2 / 0 / 0 | 100.0% | 100.0% | 0.0% |
-| [ChOptixLightStructs.h](ChOptixLightStructs.h.tsv) | 12 | 12 | 0 | 0 | 0 / 0 / 12 | 0 / 0 / 12 | 12 / 0 / 0 | 100.0% | 100.0% | 0.0% |
-| [ChOptixPointLight.cuh](ChOptixPointLight.cuh.tsv) | 1 | 1 | 0 | 0 | 0 / 0 / 1 | 0 / 0 / 1 | 1 / 0 / 0 | 100.0% | 100.0% | 0.0% |
-| [ChOptixRectangleLight.cuh](ChOptixRectangleLight.cuh.tsv) | 3 | 3 | 0 | 0 | 0 / 0 / 3 | 0 / 0 / 3 | 3 / 0 / 0 | 100.0% | 100.0% | 0.0% |
-| [ChOptixSpotLight.cuh](ChOptixSpotLight.cuh.tsv) | 2 | 2 | 0 | 0 | 0 / 0 / 2 | 0 / 0 / 2 | 2 / 0 / 0 | 100.0% | 100.0% | 0.0% |
-| [camera_hapke_shader.cuh](camera_hapke_shader.cuh.tsv) | 1 | 1 | 0 | 0 | 1 / 0 / 0 | 0 / 0 / 1 | 1 / 0 / 0 | 0.0% | 100.0% | 0.0% |
-| [camera_legacy_shader.cuh](camera_legacy_shader.cuh.tsv) | 6 | 6 | 0 | 0 | 6 / 0 / 0 | 0 / 0 / 6 | 6 / 0 / 0 | 0.0% | 100.0% | 0.0% |
-| [camera_path_shader.cuh](camera_path_shader.cuh.tsv) | 3 | 3 | 0 | 0 | 3 / 0 / 0 | 0 / 0 / 3 | 3 / 0 / 0 | 0.0% | 100.0% | 0.0% |
+| [ChOptixDirectionalLight.cuh](ChOptixDirectionalLight.cuh.tsv) | 1 | 0 | 1 | 0 | 0 / 1 / 0 | 0 / 1 / 0 | 0 / 1 / 0 | — | — | — |
+| [ChOptixDiskLight.cuh](ChOptixDiskLight.cuh.tsv) | 4 | 0 | 4 | 0 | 0 / 4 / 0 | 0 / 4 / 0 | 0 / 4 / 0 | — | — | — |
+| [ChOptixEnvironmentLight.cuh](ChOptixEnvironmentLight.cuh.tsv) | 4 | 0 | 4 | 0 | 0 / 4 / 0 | 0 / 4 / 0 | 0 / 4 / 0 | — | — | — |
+| [ChOptixLightHubs.cuh](ChOptixLightHubs.cuh.tsv) | 2 | 0 | 2 | 0 | 0 / 2 / 0 | 0 / 2 / 0 | 0 / 2 / 0 | — | — | — |
+| [ChOptixLightStructs.h](ChOptixLightStructs.h.tsv) | 12 | 0 | 11 | 1 | 0 / 11 / 1 | 0 / 11 / 1 | 0 / 11 / 1 | 100.0% | 100.0% | 100.0% |
+| [ChOptixPointLight.cuh](ChOptixPointLight.cuh.tsv) | 1 | 0 | 1 | 0 | 0 / 1 / 0 | 0 / 1 / 0 | 0 / 1 / 0 | — | — | — |
+| [ChOptixRectangleLight.cuh](ChOptixRectangleLight.cuh.tsv) | 3 | 0 | 3 | 0 | 0 / 3 / 0 | 0 / 3 / 0 | 0 / 3 / 0 | — | — | — |
+| [ChOptixSpotLight.cuh](ChOptixSpotLight.cuh.tsv) | 2 | 0 | 2 | 0 | 0 / 2 / 0 | 0 / 2 / 0 | 0 / 2 / 0 | — | — | — |
+| [camera_hapke_shader.cuh](camera_hapke_shader.cuh.tsv) | 1 | 0 | 1 | 0 | 0 / 1 / 0 | 0 / 1 / 0 | 0 / 1 / 0 | — | — | — |
+| [camera_legacy_shader.cuh](camera_legacy_shader.cuh.tsv) | 6 | 0 | 6 | 0 | 0 / 6 / 0 | 0 / 6 / 0 | 0 / 6 / 0 | — | — | — |
+| [camera_path_shader.cuh](camera_path_shader.cuh.tsv) | 3 | 0 | 3 | 0 | 0 / 3 / 0 | 0 / 3 / 0 | 0 / 3 / 0 | — | — | — |
 | [camera_shader.cuh](camera_shader.cuh.tsv) | 3 | 3 | 0 | 0 | 3 / 0 / 0 | 0 / 0 / 3 | 3 / 0 / 0 | 0.0% | 100.0% | 0.0% |
-| [camera_utils.cuh](camera_utils.cuh.tsv) | 1 | 1 | 0 | 0 | 1 / 0 / 0 | 0 / 0 / 1 | 1 / 0 / 0 | 0.0% | 100.0% | 0.0% |
+| [camera_utils.cuh](camera_utils.cuh.tsv) | 1 | 0 | 1 | 0 | 0 / 1 / 0 | 0 / 1 / 0 | 0 / 1 / 0 | — | — | — |
 | [camera_volumetric_shader.cuh](camera_volumetric_shader.cuh.tsv) | 6 | 6 | 0 | 0 | 6 / 0 / 0 | 0 / 0 / 6 | 6 / 0 / 0 | 0.0% | 100.0% | 0.0% |
-| [depth_cam_shader.cuh](depth_cam_shader.cuh.tsv) | 2 | 2 | 0 | 0 | 0 / 0 / 2 | 0 / 0 / 2 | 2 / 0 / 0 | 100.0% | 100.0% | 0.0% |
-| [device_utils.cuh](device_utils.cuh.tsv) | 27 | 27 | 0 | 0 | 27 / 0 / 0 | 0 / 0 / 27 | 27 / 0 / 0 | 0.0% | 100.0% | 0.0% |
-| [lidar_shader.cuh](lidar_shader.cuh.tsv) | 2 | 2 | 0 | 0 | 0 / 0 / 2 | 0 / 0 / 2 | 2 / 0 / 0 | 100.0% | 100.0% | 0.0% |
-| [normal_cam_shader.cuh](normal_cam_shader.cuh.tsv) | 2 | 2 | 0 | 0 | 0 / 0 / 2 | 0 / 0 / 2 | 2 / 0 / 0 | 100.0% | 100.0% | 0.0% |
-| [radar_shader.cuh](radar_shader.cuh.tsv) | 2 | 2 | 0 | 0 | 0 / 0 / 2 | 0 / 0 / 2 | 2 / 0 / 0 | 100.0% | 100.0% | 0.0% |
-| [segment_cam_shader.cuh](segment_cam_shader.cuh.tsv) | 2 | 2 | 0 | 0 | 0 / 0 / 2 | 0 / 0 / 2 | 2 / 0 / 0 | 100.0% | 100.0% | 0.0% |
-| [shader_utils.cuh](shader_utils.cuh.tsv) | 23 | 23 | 0 | 0 | 23 / 0 / 0 | 0 / 0 / 23 | 23 / 0 / 0 | 0.0% | 100.0% | 0.0% |
-| [shadow_shader.cuh](shadow_shader.cuh.tsv) | 2 | 2 | 0 | 0 | 2 / 0 / 0 | 0 / 0 / 2 | 2 / 0 / 0 | 0.0% | 100.0% | 0.0% |
+| [depth_cam_shader.cuh](depth_cam_shader.cuh.tsv) | 2 | 0 | 2 | 0 | 0 / 2 / 0 | 0 / 2 / 0 | 0 / 2 / 0 | — | — | — |
+| [device_utils.cuh](device_utils.cuh.tsv) | 27 | 0 | 27 | 0 | 0 / 27 / 0 | 0 / 27 / 0 | 0 / 27 / 0 | — | — | — |
+| [lidar_shader.cuh](lidar_shader.cuh.tsv) | 2 | 0 | 2 | 0 | 0 / 2 / 0 | 0 / 2 / 0 | 0 / 2 / 0 | — | — | — |
+| [normal_cam_shader.cuh](normal_cam_shader.cuh.tsv) | 2 | 0 | 2 | 0 | 0 / 2 / 0 | 0 / 2 / 0 | 0 / 2 / 0 | — | — | — |
+| [radar_shader.cuh](radar_shader.cuh.tsv) | 2 | 0 | 2 | 0 | 0 / 2 / 0 | 0 / 2 / 0 | 0 / 2 / 0 | — | — | — |
+| [segment_cam_shader.cuh](segment_cam_shader.cuh.tsv) | 2 | 0 | 2 | 0 | 0 / 2 / 0 | 0 / 2 / 0 | 0 / 2 / 0 | — | — | — |
+| [shader_utils.cuh](shader_utils.cuh.tsv) | 23 | 0 | 23 | 0 | 0 / 23 / 0 | 0 / 23 / 0 | 0 / 23 / 0 | — | — | — |
+| [shadow_shader.cuh](shadow_shader.cuh.tsv) | 2 | 0 | 2 | 0 | 0 / 2 / 0 | 0 / 2 / 0 | 0 / 2 / 0 | — | — | — |
 | [ChCameraSensor.h](ChCameraSensor.h.tsv) | 43 | 26 | 0 | 17 | 15 / 0 / 28 | 25 / 0 / 18 | 26 / 0 / 17 | 65.1% | 41.9% | 39.5% |
 | [ChDepthCamera.h](ChDepthCamera.h.tsv) | 19 | 13 | 0 | 6 | 9 / 0 / 10 | 13 / 0 / 6 | 13 / 0 / 6 | 52.6% | 31.6% | 31.6% |
 | [ChGPSSensor.h](ChGPSSensor.h.tsv) | 7 | 5 | 0 | 2 | 0 / 0 / 7 | 4 / 0 / 3 | 1 / 0 / 6 | 100.0% | 42.9% | 85.7% |
@@ -1618,7 +1618,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 22 | 0 / 0 / 22 | 0 / 0 / 22 | 0 / 0 / 22 | 100.0% | 100.0% | 100.0% |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 17 | 0 / 0 / 17 | 0 / 0 / 17 | 0 / 0 / 17 | 100.0% | 100.0% | 100.0% |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 11 | 0 | 13 | 1 / 0 / 23 | 2 / 0 / 22 | 11 / 0 / 13 | 95.8% | 91.7% | 54.2% |
-| **All reviewed declarations** | 27699 | 13662 | 148 | 13889 | 10547 / 149 / 17003 | 12225 / 153 / 15321 | 12570 / 166 / 14963 | 61.7% | 55.6% | 54.3% |
+| **All reviewed declarations** | 27699 | 13560 | 249 | 13890 | 10484 / 250 / 16965 | 12225 / 254 / 15220 | 12468 / 267 / 14964 | 61.8% | 55.5% | 54.5% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
