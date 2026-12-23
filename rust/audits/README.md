@@ -369,8 +369,12 @@ test evidence can still have an implementation.
 | [ChDemHelpers.cuh](ChDemHelpers.cuh.tsv) | 10 | 0 | 0 | 0 |
 | [ChDemSMC.cuh](ChDemSMC.cuh.tsv) | 23 | 0 | 0 | 0 |
 | [ChSystemDem_impl.h](ChSystemDem_impl.h.tsv) | 12 | 0 | 0 | 0 |
-| [ChFmuForgeExport.h](ChFmuForgeExport.h.tsv) | 11 | 0 | 3 | 0 |
-| [ChFmuForgeImport.h](ChFmuForgeImport.h.tsv) | 12 | 0 | 10 | 0 |
+| [ChApiFMI.h](ChApiFMI.h.tsv) | 2 | 2 | 2 | 2 |
+| [ChExternalFmu.h](ChExternalFmu.h.tsv) | 7 | 7 | 7 | 7 |
+| [ChFmuForgeExport.h](fmi2.ChFmuForgeExport.h.tsv) | 14 | 4 | 7 | 4 |
+| [ChFmuForgeImport.h](fmi2.ChFmuForgeImport.h.tsv) | 12 | 0 | 10 | 0 |
+| [ChFmuForgeExport.h](fmi3.ChFmuForgeExport.h.tsv) | 11 | 0 | 3 | 0 |
+| [ChFmuForgeImport.h](fmi3.ChFmuForgeImport.h.tsv) | 12 | 0 | 10 | 0 |
 | [ChFsiFluidSystemSPH.h](ChFsiFluidSystemSPH.h.tsv) | 19 | 0 | 0 | 0 |
 | [SphExactLinearSolvers.cuh](SphExactLinearSolvers.cuh.tsv) | 1 | 0 | 0 | 0 |
 | [SphCollisionSystem.cu](SphCollisionSystem.cu.tsv) | 9 | 1 | 1 | 1 |
@@ -563,10 +567,11 @@ test evidence can still have an implementation.
 | [ChPathFollowerACCDriver.h](ChPathFollowerACCDriver.h.tsv) | 13 | 2 | 4 | 2 |
 | [ChPathFollowerDriver.h](ChPathFollowerDriver.h.tsv) | 40 | 3 | 5 | 3 |
 | [FMU_ForceElementTire.h](FMU_ForceElementTire.h.tsv) | 8 | 6 | 6 | 6 |
-| [FMU_PathFollowerDriver.h](FMU_PathFollowerDriver.h.tsv) | 17 | 4 | 4 | 4 |
+| [FMU_PathFollowerDriver.h](cosim.FMU_PathFollowerDriver.h.tsv) | 17 | 4 | 4 | 4 |
 | [FMU_Powertrain.h](FMU_Powertrain.h.tsv) | 7 | 5 | 5 | 5 |
 | [FMU_WheeledVehicle.h](FMU_WheeledVehicle.h.tsv) | 14 | 4 | 4 | 4 |
 | [FMU_WheeledVehiclePtrain.h](FMU_WheeledVehiclePtrain.h.tsv) | 8 | 6 | 6 | 6 |
+| [FMU_PathFollowerDriver.h](modex.FMU_PathFollowerDriver.h.tsv) | 12 | 1 | 1 | 1 |
 | [ChAutomaticTransmissionSimpleMap.h](ChAutomaticTransmissionSimpleMap.h.tsv) | 15 | 9 | 9 | 9 |
 | [ChEngineSimple.h](ChEngineSimple.h.tsv) | 12 | 4 | 4 | 4 |
 | [ChEngineSimpleMap.h](ChEngineSimpleMap.h.tsv) | 16 | 0 | 0 | 0 |
@@ -710,7 +715,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 15158 | 4656 | 5513 | 4950 |
+| **All reviewed declarations** | 15205 | 4670 | 5540 | 4964 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

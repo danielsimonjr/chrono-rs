@@ -305,6 +305,33 @@ if (process.argv[2] === "--write") {
     assert.equal(current, summary, update);
     assert.ok(original === index.text, update);
 }
+// Headers of src/ by file name, without hidden folders such as test stubs.
+const headerPaths = new Map();
+if (full) {
+    const walk = dir => {
+        for (const entry of readdirSync(file(dir), { withFileTypes: true })) {
+            if (entry.name.startsWith(".")) continue;
+            const path = `${dir}/${entry.name}`;
+            if (entry.isDirectory()) walk(path);
+            else if (entry.name.endsWith(".h")) headerPaths.set(entry.name, [...(headerPaths.get(entry.name) ?? []), path]);
+        }
+    };
+    walk("src");
+}
+// The audit of a header is rust/audits/<name>.tsv. When another header of src/ has the same
+// name, it is rust/audits/<folder>.<name>.tsv, with a folder of this path that no other header
+// of that name has. A missing or ambiguous audit is an error.
+function auditFile(path) {
+    const parts = path.split("/");
+    const name = parts.at(-1);
+    const others = (headerPaths.get(name) ?? []).filter(p => p !== path).map(p => p.split("/").slice(0, -1));
+    const folders = parts.slice(1, -1).filter(f => !others.some(o => o.includes(f)));
+    const candidates = others.length ? folders.map(f => `${f}.${name}.tsv`) : [`${name}.tsv`];
+    const found = [...new Set(candidates)].filter(f => existsSync(file(`rust/audits/${f}`)));
+    assert.ok(found.length === 1, `${found.length ? "Ambiguous" : "Missing"} audit for ${path}: ` +
+        `expected one of ${candidates.join(", ") || "(no distinguishing folder)"}`);
+    return `rust/audits/${found[0]}`;
+}
 const audits = new Map();
 const declarations = [];
 for (const path of [
@@ -486,6 +513,11 @@ for (const path of [
     "src/chrono_vehicle/fmi/cosim/fmu2_force_element_tire/FMU_ForceElementTire.h",
     "src/chrono_fmi/fmi3/ChFmuForgeExport.h",
     "src/chrono_fmi/fmi3/ChFmuForgeImport.h",
+    "src/chrono_fmi/fmi2/ChFmuForgeExport.h",
+    "src/chrono_fmi/fmi2/ChFmuForgeImport.h",
+    "src/chrono_vehicle/fmi/modex/fmu2_path_follower_driver/FMU_PathFollowerDriver.h",
+    "src/chrono_fmi/ChApiFMI.h",
+    "src/chrono_fmi/ChExternalFmu.h",
     "src/chrono/utils/ChOpenMP.h",
     "src/chrono/timestepper/ChTimestepperExplicit.h",
     "src/chrono/fea/ChElementBeamEuler.h",
@@ -1008,7 +1040,7 @@ for (const path of [
     "src/chrono_vehicle/chassis/ChassisConnectorArticulated.h",
     "src/chrono_vehicle/wheeled_vehicle/test_rig/ChWheelTestRig.h",
 ]) {
-    const audit = `rust/audits/${path.split("/").at(-1)}.tsv`;
+    const audit = auditFile(path);
     const rows = declarationRows(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));
     assert.ok(!audits.has(path), `Repeated audit for ${path}`);
     audits.set(path, { file: audit, count: rows.length, rows });
