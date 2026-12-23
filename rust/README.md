@@ -8654,8 +8654,10 @@ fluid step below 1e-6 s and a step that only the fluid takes to 4.7e-12 over 20 
 (`createFsiSpringCoupling`, the stub fluid `fsi::SpringFluid`). `FsiSystem::set_gravity` and `set_frame_acceleration`
 (`setGravity`, and `setFrameAcceleration` with a ChFunctionSine, on both Wasm couplings) hand each coupling step at
 time t the gravity g - a(t) d to both phases, where g is the set gravity or else the multibody gravity at the first
-step. ChBody::UpdateForces caches the gravity force at the last ChSystem::Update, so in C++ the multibody phase sees
-that gravity one step late; the reference refreshes it, and the port applies it in the same step. `set_mbd_callback`
+step. ChBody::UpdateForces caches the gravity force at the last ChSystem::Update, so in C++ the first multibody
+sub-step of each coupling step still uses the gravity of the previous one; the reference refreshes it, and the port
+applies it from the first sub-step. Case 8 keeps the C++ path unchanged and `fsi_coupling.rs` replays it with a
+callback that hands the first sub-step the previous gravity. `set_mbd_callback`
 (`MbdAdvance`, Rust only: Wasm cannot call back into JavaScript) replaces the multibody sub-steps. The phase timers,
 the RTF and the MBD ratio are measured only with a clock (`set_clock`); wasm32-unknown-unknown has none, so the Wasm
 couplings do not report them. `sph_problem.rs` runs sphere_drop of `data/yaml/fsi` for 20

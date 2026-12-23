@@ -234,8 +234,11 @@ impl PartialEq for FrameAcceleration {
 /// (s); an error refuses the coupling step with both systems unchanged.
 pub type MbdAdvance = dyn Fn(&mut System, f64, f64) -> Result<(), Error>;
 
-/// The wall-clock measurements of the last coupling step (s): `GetTimerStep`, `GetTimerCFD`,
-/// `GetTimerMBD`, `GetTimerFSI`. All zero unless [FsiSystem::set_clock] gave a clock.
+/// The wall-clock measurements of the last coupling step (s), all zero unless
+/// [FsiSystem::set_clock] gave a clock. `step` (`GetTimerStep`) spans both phases, and with
+/// SEQUENTIAL also the exchanges; `cfd` and `mbd` (`GetTimerCFD`, `GetTimerMBD`, the
+/// `GetTimerStep` of each system) span the last sub-step of that phase, or with an
+/// [MbdAdvance] the whole callback; `fsi` (`GetTimerFSI`) sums the exchanges.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Timers {
     pub step: f64,
@@ -260,6 +263,8 @@ pub struct FsiSystem<F: FluidPhase = run::System> {
     timers: Timers,
     rtf: f64,
     ratio_mbd: f64,
+    /// The RTF of the last fluid and multibody sub-steps (`GetRtfCFD`, `GetRtfMBD`).
+    phase_rtf: (f64, f64),
     /// Index of each FSI body in the multibody system and of its force accumulator
     /// (`fsi_accumulator`).
     bodies: Vec<(usize, usize)>,
@@ -307,6 +312,7 @@ impl<F: FluidPhase + PartialEq> PartialEq for FsiSystem<F> {
             && self.timers == o.timers
             && self.rtf.to_bits() == o.rtf.to_bits()
             && self.ratio_mbd.to_bits() == o.ratio_mbd.to_bits()
+            && self.phase_rtf == o.phase_rtf
     }
 }
 
@@ -372,6 +378,7 @@ impl<F: FluidPhase> FsiSystem<F> {
             timers: Timers::default(),
             rtf: -1.,
             ratio_mbd: -1.,
+            phase_rtf: (0., 0.),
             loads: vec![(Vec3::ZERO, Vec3::ZERO); list.len()],
             bodies: list,
             scheme: CouplingScheme::Concurrent,
@@ -498,14 +505,11 @@ impl<F: FluidPhase> FsiSystem<F> {
         self.ratio_mbd
     }
 
-    /// `GetRtfCFD` and `GetRtfMBD`: the fluid and multibody timers of the last step over the
-    /// step, 0 before it.
-    pub fn rtf_phases(&self, step: f64) -> (f64, f64) {
-        if step > 0. {
-            (self.timers.cfd / step, self.timers.mbd / step)
-        } else {
-            (0., 0.)
-        }
+    /// `GetRtfCFD` and `GetRtfMBD`: the RTF that each system computes for its last sub-step,
+    /// its timer over that sub-step (with an [MbdAdvance], the callback over the coupling step);
+    /// 0 before a timed step.
+    pub fn rtf_phases(&self) -> (f64, f64) {
+        self.phase_rtf
     }
 
     fn now(&self) -> u64 {
@@ -568,14 +572,12 @@ impl<F: FluidPhase> FsiSystem<F> {
         work.apply_frame_acceleration(&mut sys, self.time)?;
         let start = work.now();
         let mut timers = Timers::default();
+        let (cfd, mbd);
         match work.scheme {
             CouplingScheme::Concurrent => {
-                let t = work.now();
-                work.advance_mbs(&mut sys, step)?;
-                timers.mbd = work.elapsed(t);
-                let t = work.now();
-                work.advance_cfd(step)?;
-                timers.cfd = work.elapsed(t);
+                mbd = work.advance_mbs(&mut sys, step)?;
+                cfd = work.advance_cfd(step)?;
+                timers.step = work.elapsed(start);
                 let t = work.now();
                 work.exchange_forces(&mut sys)?;
                 work.exchange_states(&sys)?;
@@ -585,20 +587,19 @@ impl<F: FluidPhase> FsiSystem<F> {
                 let t = work.now();
                 work.exchange_states(&sys)?;
                 timers.fsi = work.elapsed(t);
-                let t = work.now();
-                work.advance_cfd(step)?;
-                timers.cfd = work.elapsed(t);
+                cfd = work.advance_cfd(step)?;
                 let t = work.now();
                 work.exchange_forces(&mut sys)?;
                 timers.fsi += work.elapsed(t);
-                let t = work.now();
-                work.advance_mbs(&mut sys, step)?;
-                timers.mbd = work.elapsed(t);
+                mbd = work.advance_mbs(&mut sys, step)?;
+                timers.step = work.elapsed(start);
             }
         }
-        timers.step = work.elapsed(start);
         if work.clock.is_some() {
+            let rtf = |(timer, h): (f64, f64)| if h > 0. { timer / h } else { 0. };
+            (timers.cfd, timers.mbd) = (cfd.0, mbd.0);
             work.timers = timers;
+            work.phase_rtf = (rtf(cfd), rtf(mbd));
             work.rtf = timers.step / step;
             if timers.cfd > 0. {
                 work.ratio_mbd = timers.mbd / timers.cfd;
@@ -610,36 +611,47 @@ impl<F: FluidPhase> FsiSystem<F> {
         Ok(())
     }
 
-    fn advance_cfd(&mut self, step: f64) -> Result<(), Error> {
+    // AdvanceCFD; returns the timer (s) and the length of the last sub-step, (0, 0) for none.
+    fn advance_cfd(&mut self, step: f64) -> Result<(f64, f64), Error> {
         const MIN_STEP: f64 = 1e-6;
         let threshold = 1e-6 * self.step_cfd;
         let mut t = 0.;
+        let mut last = (0., 0.);
         while t < step {
             let h = self.step_cfd.max(MIN_STEP).min(step - t);
             if h <= threshold {
                 break;
             }
+            let start = self.now();
             self.fluid.do_step(h)?;
+            last = (self.elapsed(start), h);
             t += h;
         }
-        Ok(())
+        Ok(last)
     }
 
-    fn advance_mbs(&self, system: &mut System, step: f64) -> Result<(), Error> {
+    // AdvanceMBS; returns the timer (s) and the length of the last sub-step, or of the coupling
+    // step for a callback.
+    fn advance_mbs(&self, system: &mut System, step: f64) -> Result<(f64, f64), Error> {
         let threshold = 1e-6 * self.step_mbd;
         if let Some(advance) = &self.mbd {
-            return advance(system, step, threshold);
+            let start = self.now();
+            advance(system, step, threshold)?;
+            return Ok((self.elapsed(start), step));
         }
         let mut t = 0.;
+        let mut last = (0., 0.);
         while t < step {
             let h = self.step_mbd.min(step - t);
             if h <= threshold {
                 break;
             }
+            let start = self.now();
             system.step(h).map_err(Error::Rigid)?;
+            last = (self.elapsed(start), h);
             t += h;
         }
-        Ok(())
+        Ok(last)
     }
 
     // OnExchangeSolidForces and ChFsiInterface::LoadSolidForces: the accumulator of each body

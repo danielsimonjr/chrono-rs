@@ -70,7 +70,7 @@ impl Check {
 
 /// The cases of fsi-coupling.sh: scheme, fluid step, multibody step, coupling step, steps and
 /// the short step in place of step 5.
-const CASES: [(CouplingScheme, f64, f64, f64, usize, f64); 8] = [
+const CASES: [(CouplingScheme, f64, f64, f64, usize, f64); 9] = [
     (CouplingScheme::Concurrent, 1e-3, 1e-3, 1e-3, 20, 0.),
     (CouplingScheme::Sequential, 1e-3, 1e-3, 1e-3, 20, 0.),
     (CouplingScheme::Concurrent, 4e-4, 3e-4, 1e-3, 20, 0.),
@@ -78,6 +78,7 @@ const CASES: [(CouplingScheme, f64, f64, f64, usize, f64); 8] = [
     (CouplingScheme::Sequential, 3e-4, 4e-4, 1e-3, 20, 3.5e-10),
     (CouplingScheme::Concurrent, 5e-7, 1e-4, 1e-4, 20, 0.),
     (CouplingScheme::Sequential, 1e-3, 1e-3, 1e-3, 20, 0.),
+    (CouplingScheme::Concurrent, 4e-4, 3e-4, 1e-3, 20, 0.),
     (CouplingScheme::Concurrent, 4e-4, 3e-4, 1e-3, 20, 0.),
 ];
 
@@ -117,6 +118,32 @@ fn replay(case: usize) -> f64 {
     }
     if case >= 6 {
         fsi.set_frame_acceleration(Some(frame()));
+    }
+    if case == 8 {
+        // The C++ defect that case 8 keeps: ChBody::UpdateForces caches the gravity force at the
+        // last ChSystem::Update, so the first multibody sub-step of every coupling step after the
+        // first uses the gravity of the previous one.
+        let previous = Rc::new(std::cell::Cell::new(None::<Vec3>));
+        let lagged: Rc<MbdAdvance> = Rc::new(move |s: &mut System, step: f64, threshold: f64| {
+            let gravity = s.gravity;
+            let mut t = 0.;
+            while t < step {
+                let h = step_mbd.min(step - t);
+                if h <= threshold {
+                    break;
+                }
+                s.gravity = match previous.get() {
+                    Some(g) if t == 0. => g,
+                    _ => gravity,
+                };
+                s.step(h).map_err(Error::Rigid)?;
+                t += h;
+            }
+            s.gravity = gravity;
+            previous.set(Some(gravity));
+            Ok(())
+        });
+        fsi.set_mbd_callback(Some(lagged));
     }
     if case == 7 {
         let one: Rc<MbdAdvance> = Rc::new(|s: &mut System, step: f64, _threshold: f64| {
@@ -200,6 +227,11 @@ fn a_fluid_step_below_the_smallest_step_is_raised() {
 }
 
 #[test]
+fn the_stale_gravity_of_the_compiled_multibody_sub_steps_is_reproduced() {
+    replay(8);
+}
+
+#[test]
 fn gravity_and_a_frame_acceleration_match_the_reference() {
     replay(6);
 }
@@ -233,13 +265,30 @@ fn timers_flags_and_rejections() {
     assert_eq!(fsi.rtf(), -1.);
     fsi.set_clock(Some(clock));
     fsi.step(&mut system, 1e-3).unwrap();
-    // CONCURRENT reads the clock eight times, 1 ms apart: the multibody, fluid and exchange
-    // phases take 1 ms each and the whole step 7 ms.
+    // CONCURRENT: the multibody sub-step and the fluid sub-step take 1 ms each; the step timer
+    // spans both phases with their timer reads (5 ms), not the exchanges, which take 1 ms.
+    let close = |a: f64, b: f64| (a - b).abs() < 1e-15;
     let t = fsi.timers();
-    assert_eq!((t.mbd, t.cfd, t.fsi, t.step), (1e-3, 1e-3, 1e-3, 7e-3));
-    assert_eq!(fsi.rtf(), 7e-3 / 1e-3);
-    assert_eq!(fsi.ratio_mbd(), 1.);
-    assert_eq!(fsi.rtf_phases(1e-3), (1., 1.));
+    assert!(
+        close(t.mbd, 1e-3) && close(t.cfd, 1e-3) && close(t.fsi, 1e-3) && close(t.step, 5e-3),
+        "{t:?}"
+    );
+    assert!(close(fsi.rtf(), 5.) && close(fsi.ratio_mbd(), 1.));
+    let (rtf_cfd, rtf_mbd) = fsi.rtf_phases();
+    assert!(close(rtf_cfd, 1.) && close(rtf_mbd, 1.));
+    // SEQUENTIAL with two multibody sub-steps of 0.5 ms: the phase timers keep the last sub-step
+    // (GetTimerStep of each system), the step timer spans the two exchanges too (11 ms).
+    fsi.set_coupling_scheme(CouplingScheme::Sequential);
+    assert!(fsi.set_step_size_mbd(5e-4));
+    fsi.step(&mut system, 1e-3).unwrap();
+    let t = fsi.timers();
+    assert!(
+        close(t.mbd, 1e-3) && close(t.cfd, 1e-3) && close(t.fsi, 2e-3) && close(t.step, 11e-3),
+        "{t:?}"
+    );
+    assert!(close(fsi.rtf(), 11.));
+    let (rtf_cfd, rtf_mbd) = fsi.rtf_phases();
+    assert!(close(rtf_cfd, 1.) && close(rtf_mbd, 2.));
     fsi.set_rtf(0.5);
     assert_eq!(fsi.rtf(), 0.5);
     // A fluid with another body count is refused; one with the same count replaces the fluid.

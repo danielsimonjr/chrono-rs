@@ -19,8 +19,10 @@
 # g - a(t) (1, 1, 0) / sqrt(2) (ApplyFrameAcceleration). Case 7 (CONCURRENT) registers an MBDCallback whose Advance takes
 # one ChSystem::DoStepDynamics of the whole coupling step in place of AdvanceMBS, and a frame acceleration without a set
 # gravity, whose base is the multibody gravity at the first step. ChBody::UpdateForces caches the gravity force at the
-# last ChSystem::Update, which would make that gravity act on the bodies one coupling step late (a defect of the C++
-# coupling); the stub of case 6 and the callback of case 7 call ChSystem::Update before the multibody phase.
+# last ChSystem::Update, which ends every DoStepDynamics, so the first multibody sub-step of each coupling step would
+# still use the gravity of the previous one (a defect of the C++ coupling); the stub of case 6 and the callback of
+# case 7 call ChSystem::Update before the multibody phase. Case 8 (CONCURRENT) keeps the defect: the frame acceleration
+# of case 7 with the multibody sub-steps of AdvanceMBS and no refresh.
 set -euo pipefail
 build=$(realpath "${1:?Chrono_core build directory}")
 mkdir -p "${2:?output directory}"
@@ -40,6 +42,7 @@ cat > "$tmp/cases.txt" <<'TXT'
 5 0 5e-7 1e-4 1e-4 20 0
 6 1 1e-3 1e-3 1e-3 20 0
 7 0 4e-4 3e-4 1e-3 20 0
+8 0 4e-4 3e-4 1e-3 20 0
 TXT
 cat > "$tmp/main.cpp" <<'CPP'
 #include <cstdio>
@@ -67,9 +70,9 @@ class StubFluid : public ChFsiFluidSystem {
     ChSystem* refresh = nullptr;
     virtual void SetGravitationalAcceleration(const ChVector3d& gravity) override { g = gravity; }
     virtual void OnDoStepDynamics(double time, double step) override {
-        // ChBody::UpdateForces caches the gravity force at the last ChSystem::Update, so the gravity that
-        // ApplyFrameAcceleration hands the multibody system would act one coupling step late; case 6 refreshes it
-        // here, before the multibody phase of the SEQUENTIAL scheme.
+        // ChBody::UpdateForces caches the gravity force at the last ChSystem::Update, so the first multibody sub-step
+        // would still use the gravity of the previous coupling step; case 6 refreshes it here, before the multibody
+        // phase of the SEQUENTIAL scheme.
         if (refresh) refresh->Update();
         double t = time + step;
         for (size_t i = 0; i < s.size(); i++) {

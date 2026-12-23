@@ -2,7 +2,7 @@
 // ChFsiFluidSystem.cpp with a stub fluid, src/tests/rust/fsi-coupling.sh) through createFsiSpringCoupling, with the
 // cases and the tolerance of fsi_coupling.rs (case 7 registers an MBDCallback that takes one multibody step of the whole
 // coupling step; Wasm cannot call back into JavaScript, so the replay takes the same single step with a multibody step
-// equal to the coupling step): |value - reference| at most 1e-11 max(1, |reference|) for the body states,
+// equal to the coupling step; case 8 reproduces a C++ defect through a Rust callback and is replayed natively only): |value - reference| at most 1e-11 max(1, |reference|) for the body states,
 // accelerations, accumulated loads and the fluid clock; the fluid step counts are exact.
 // Usage: node fsi_coupling.mjs chrono_rs.wasm
 import assert from "node:assert/strict";
@@ -72,7 +72,7 @@ for (const g of [[NaN, 0, 0], [0, Infinity, 0], [0, 0]]) assert.throws(() => run
 for (const f of [{ direction: [0, 0, 0], amplitude: 1 }, { direction: [1, 0, 0], amplitude: NaN }, { direction: [1, 0] }, 7])
     assert.throws(() => run.setFrameAcceleration(f));
 assert.equal(JSON.stringify(run.state()), before);
-// A frame acceleration, then null, leaves the fluid with the base gravity; the multibody gravity follows.
+// A frame acceleration hands the fluid g - a; clearing it (null) keeps the last gravity until the next setGravity.
 run.setGravity([0, 0, -2]);
 run.setFrameAcceleration({ direction: [0, 0, 3], shift: 1 });
 run.step(1e-3);
