@@ -19,23 +19,28 @@ for (let i = 0; i < parsed.indices.length; i += 3) triangles.push(Array.from(par
 const groups = [];
 for (const line of (await readFile(new URL("mesh-viper-box.csv", import.meta.url), "utf8")).trim().split("\n")) {
     const x = line.split(",").map(Number);
-    const [kind, face] = x;
-    if (!groups.length || groups.at(-1).kind !== kind || groups.at(-1).face !== face) {
-        groups.push({ kind, face, corners: x.slice(2, 11), rows: [] });
+    const [envelope, margin, wheelFirst, kind, face] = x;
+    const last = groups.at(-1);
+    if (!last || last.kind !== kind || last.face !== face || last.envelope !== envelope || last.wheelFirst !== wheelFirst) {
+        groups.push({ envelope, margin, wheelFirst, kind, face, corners: x.slice(5, 14), rows: [] });
     }
-    if (x[11] > 0) groups.at(-1).rows.push(x.slice(12, 22));
+    if (x[14] > 0) groups.at(-1).rows.push(x.slice(15, 25));
 }
-assert.equal(groups.length, 1 + triangles.length);
+// Viper's values with the box first and with the wheel first, then the ChSystemNSC defaults.
+assert.equal(groups.length, 3 * (1 + triangles.length));
 
 let worst = 0;
-for (const { kind, face, corners, rows } of groups) {
+for (const { envelope, margin, wheelFirst, kind, face, corners, rows } of groups) {
     const world = await createSystem(module);
     world.setNsc({});
     // ChSystemNSC solves with PSOR.
     world.setJointSolver("chrono-psor");
-    const floor = world.addBody({ fixed: true, box: [4, 4, 0.2], position: [0, 0, -0.1] });
-    world.setCollisionEnvelope(floor, 0.01);
-    world.setMeshBoxMargin(floor, 0.005);
+    const addFloor = () => {
+        const floor = world.addBody({ fixed: true, box: [4, 4, 0.2], position: [0, 0, -0.1] });
+        world.setCollisionEnvelope(floor, envelope);
+        world.setMeshBoxMargin(floor, margin);
+    };
+    if (!wheelFirst) addFloor();
     let mesh;
     if (kind === 0) {
         mesh = { vertices, triangles, sweepRadius: 0.005 };
@@ -45,12 +50,13 @@ for (const { kind, face, corners, rows } of groups) {
         mesh = { vertices: points, triangles: [[0, 1, 2]], sweepRadius: 0.005 };
     }
     const wheel = world.addBody({ mass: 1, position: [0, 0, 0.2479], mesh });
-    world.setCollisionEnvelope(wheel, 0.01);
+    world.setCollisionEnvelope(wheel, envelope);
+    if (wheelFirst) addFloor();
     const actual = world.contacts().map(h => {
         const [p, q, n] = h.a === wheel ? [h.pointA, h.pointB, h.normal] : [h.pointB, h.pointA, h.normal.map(v => -v)];
         return [h.depth, ...p, ...q, ...n];
     });
-    assert.equal(actual.length, rows.length, `kind ${kind} face ${face}`);
+    assert.equal(actual.length, rows.length, `envelope ${envelope} wheel first ${wheelFirst} kind ${kind} face ${face}`);
     const used = new Array(actual.length).fill(false);
     for (const e of rows) {
         let best = -1, err = Infinity;

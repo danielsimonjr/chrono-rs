@@ -5,9 +5,11 @@
 # The Viper wheel collision mesh (Viper.cpp:232-237 and :372-373: sweep
 # 0.005 m, NSC envelope 0.01 m, safe margin 0.005 m) at (0, 0, 0.2479)
 # above a fixed 4 x 4 x 0.2 m box centred at (0, 0, -0.1). Bullet narrow
-# phase only (ChSystem::ComputeCollisions), no step. Row kind 0 is the
-# whole mesh, row kind 1 each triangle alone as a one-face mesh. Columns:
-# kind, face (-1 for the whole mesh), the nine vertex coordinates of the
+# phase only (ChSystem::ComputeCollisions), no step. Three blocks: Viper's
+# values with the box added first, then with the wheel added first, then the
+# defaults that ChSystemNSC sets (envelope 0.03 m, margin 0.01 m) with the
+# box first. Row kind 0 is the whole mesh, row kind 1 each triangle alone as
+# a one-face mesh. Columns: envelope, margin, wheel first (0 or 1), kind, face (-1 for the whole mesh), the nine vertex coordinates of the
 # face (zeros for the whole mesh), number of contacts of the query,
 # distance, mesh point xyz, box point xyz, normal xyz (from the mesh
 # towards the box). A query without contact prints one row with the
@@ -53,12 +55,13 @@ struct Report : ChContactContainer::ReportContactCallback {
         return true;
     }
 };
-int run(std::shared_ptr<ChTriangleMeshConnected> mesh, int kind, int face, const std::string& corners) {
+struct Block { double envelope, margin; bool wheel_first; };
+int run(const Block& block, std::shared_ptr<ChTriangleMeshConnected> mesh, int kind, int face, const std::string& corners) {
     ChSystemNSC sys;
     sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     // As in the Viper constructor: after the system, which resets both defaults.
-    ChCollisionModel::SetDefaultSuggestedEnvelope(0.01);
-    ChCollisionModel::SetDefaultSuggestedMargin(0.005);
+    ChCollisionModel::SetDefaultSuggestedEnvelope(block.envelope);
+    ChCollisionModel::SetDefaultSuggestedMargin(block.margin);
     auto mat = chrono_types::make_shared<ChContactMaterialNSC>();
     auto floor = chrono_types::make_shared<ChBody>();
     floor->SetFixed(true);
@@ -69,24 +72,25 @@ int run(std::shared_ptr<ChTriangleMeshConnected> mesh, int kind, int face, const
     wheel->SetPos(V(0, 0, 0.2479));
     wheel->AddCollisionShape(chrono_types::make_shared<ChCollisionShapeTriangleMesh>(mat, mesh, false, false, 0.005));
     wheel->EnableCollision(true);
-    sys.AddBody(floor);
-    sys.AddBody(wheel);
+    sys.AddBody(block.wheel_first ? wheel : floor);
+    sys.AddBody(block.wheel_first ? floor : wheel);
     sys.ComputeCollisions();
     auto report = chrono_types::make_shared<Report>(wheel.get());
     sys.GetContactContainer()->ReportAllContacts(report);
     for (const auto& row : report->rows)
-        std::cout << kind << ',' << face << ',' << corners << report->rows.size() << ',' << row << '\n';
+        std::cout << block.envelope << ',' << block.margin << ',' << block.wheel_first << ',' << kind << ',' << face << ',' << corners << report->rows.size() << ',' << row << '\n';
     if (report->rows.empty())
-        std::cout << kind << ',' << face << ',' << corners << "0,0,0,0,0,0,0,0,0,0,0\n";
+        std::cout << block.envelope << ',' << block.margin << ',' << block.wheel_first << ',' << kind << ',' << face << ',' << corners << "0,0,0,0,0,0,0,0,0,0,0\n";
     return 0;
 }
 int main(int argc, char** argv) {
     auto mesh = ChTriangleMeshConnected::CreateFromWavefrontFile(argv[1], false, false);
     mesh->RepairDuplicateVertices(1e-9);
     std::cout << std::setprecision(17);
-    run(mesh, 0, -1, "0,0,0,0,0,0,0,0,0,");
     const auto& v = mesh->GetCoordsVertices();
     const auto& f = mesh->GetIndicesVertices();
+    for (const Block& block : {Block{0.01, 0.005, false}, Block{0.01, 0.005, true}, Block{0.03, 0.01, false}}) {
+    run(block, mesh, 0, -1, "0,0,0,0,0,0,0,0,0,");
     for (int k = 0; k < (int)f.size(); ++k) {
         auto one = chrono_types::make_shared<ChTriangleMeshConnected>();
         one->GetCoordsVertices() = {v[f[k].x()], v[f[k].y()], v[f[k].z()]};
@@ -95,7 +99,8 @@ int main(int argc, char** argv) {
         corners << std::setprecision(17);
         for (const auto& p : one->GetCoordsVertices())
             corners << p.x() << ',' << p.y() << ',' << p.z() << ',';
-        run(one, 1, k, corners.str());
+        run(block, one, 1, k, corners.str());
+    }
     }
 }
 CPP

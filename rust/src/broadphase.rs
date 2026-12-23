@@ -216,7 +216,11 @@ impl Sweep {
                 let x = first.bounds;
                 let y = second.bounds;
                 let scalar_pair = scalar && (a.mesh.is_some() || b.mesh.is_some());
-                let overlaps = if scalar_pair
+                let overlaps = if scalar_pair && MeshTree::face_pair(a, b) {
+                    // Without the tree, a one-face mesh pair is created as on
+                    // Bullet's first pass, from the exact proxy bounds.
+                    mesh_tree::intersects(MeshTree::bounds(a, nsc)?, MeshTree::bounds(b, nsc)?)
+                } else if scalar_pair
                     || bullet
                     || nsc && per_triangle && a.mesh.is_some() != b.mesh.is_some()
                     || nsc && (a.collision_envelope > 0.0 || b.collision_envelope > 0.0)
