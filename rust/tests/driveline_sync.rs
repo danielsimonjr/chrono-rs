@@ -226,3 +226,53 @@ fn refused_calls_leave_the_train_unchanged() {
         assert!(line.compiled_spindle_torques(&b.train).is_none());
     }
 }
+
+/// The clutches that each index of LockCentralDifferential engages, read from the links that the call changes. 6WD
+/// (ChShaftsDriveline6WD.cpp): 0 the hang-on clutch, 1 the central clutch. 8WD (ChShaftsDriveline8WD.cpp): 0 and 1 the
+/// front and rear group clutches, 2 the central clutch; -1 all of them.
+#[test]
+fn each_central_index_engages_its_own_clutch() {
+    let changed = |before: &chrono_rs::shaft::checkpoint::Train,
+                   after: &chrono_rs::shaft::checkpoint::Train| {
+        let mut ids: Vec<usize> = (0..before.links.len())
+            .filter(|&i| format!("{:?}", before.links[i]) != format!("{:?}", after.links[i]))
+            .collect();
+        ids.sort_unstable();
+        ids
+    };
+    for variant in [2, 3] {
+        let b = bench(variant);
+        let line = b.line.clone();
+        // locks: the central clutch first, then the group clutches of the 8WD line, then the axle clutches.
+        let expected: Vec<(Option<usize>, Vec<usize>)> = if variant == 2 {
+            let hang_on = line.hang_on.unwrap();
+            vec![
+                (Some(0), vec![hang_on]),
+                (Some(1), vec![line.locks[0]]),
+                (None, {
+                    let mut all = vec![hang_on, line.locks[0]];
+                    all.sort_unstable();
+                    all
+                }),
+            ]
+        } else {
+            vec![
+                (Some(0), vec![line.locks[1]]),
+                (Some(1), vec![line.locks[2]]),
+                (Some(2), vec![line.locks[0]]),
+                (None, line.locks[..3].to_vec()),
+            ]
+        };
+        for (which, mut clutches) in expected {
+            clutches.sort_unstable();
+            let mut train = b.train.clone();
+            line.lock_central_differential(&mut train, which, true)
+                .unwrap();
+            assert_eq!(
+                changed(&b.train, &train),
+                clutches,
+                "variant {variant}, index {which:?}"
+            );
+        }
+    }
+}
