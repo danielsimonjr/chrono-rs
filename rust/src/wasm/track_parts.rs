@@ -1,7 +1,7 @@
 //! Readers of the track shoe, sprocket and track assembly description files.
 //! Each export reads the text input and returns the numbers of the matching
 //! `to_numbers` method; zero numbers mean that the input was rejected.
-use super::geometry::{DATA, INPUT};
+use super::geometry::{Input, DATA, INPUT};
 use crate::driveline::track;
 use std::collections::BTreeMap;
 
@@ -20,45 +20,6 @@ fn publish(numbers: Vec<f64>) -> usize {
 /// The largest output of a track export that reads its numbers through [Input]: 2^20 numbers (8 MiB). With the
 /// shared buffer at its largest (64 MiB) and a copy of the output in a manager, one call stays below 96 MiB.
 pub(super) const MAX_OUTPUT: usize = 1 << 20;
-
-/// The numbers of DATA, taken for one call instead of copied. Dropping it puts them back, so a rejected call leaves
-/// DATA as it was; [Input::publish] replaces them with the result.
-pub(super) struct Input(Option<Vec<f64>>);
-
-impl Input {
-    pub(super) fn take() -> Self {
-        Self(Some(DATA.with_borrow_mut(std::mem::take)))
-    }
-
-    /// Publish `numbers` and return their count, or keep the input and return 0 when there are more than `limit`.
-    pub(super) fn publish_within(mut self, numbers: Vec<f64>, limit: usize) -> usize {
-        if numbers.len() > limit {
-            return 0;
-        }
-        self.0 = None;
-        publish(numbers)
-    }
-
-    /// [Input::publish_within] with [MAX_OUTPUT].
-    pub(super) fn publish(self, numbers: Vec<f64>) -> usize {
-        self.publish_within(numbers, MAX_OUTPUT)
-    }
-}
-
-impl std::ops::Deref for Input {
-    type Target = [f64];
-    fn deref(&self) -> &[f64] {
-        self.0.as_deref().unwrap_or_default()
-    }
-}
-
-impl Drop for Input {
-    fn drop(&mut self) {
-        if let Some(numbers) = self.0.take() {
-            DATA.set(numbers);
-        }
-    }
-}
 
 /// Read a Chrono TrackShoeSinglePin or TrackShoeDoublePin file. Return the
 /// numbers of [track::TrackShoe::to_numbers].
@@ -165,7 +126,7 @@ pub extern "C" fn track_rig_data() -> usize {
         }
         out.extend(driver.inputs().to_numbers(*delay));
     }
-    input.publish(out)
+    input.publish_within(out, MAX_OUTPUT)
 }
 
 /// Run a track test rig road driver over a road profile. The text input is the
@@ -200,7 +161,7 @@ pub extern "C" fn track_rig_road() -> usize {
         }
         out.extend(driver.inputs().to_numbers(*delay));
     }
-    input.publish(out)
+    input.publish_within(out, MAX_OUTPUT)
 }
 
 /// The largest sum of the repeat counts of one [track_rig_interactive] call.
@@ -367,7 +328,7 @@ pub extern "C" fn track_test_rig() -> usize {
             ]);
         }
     }
-    input.publish(out)
+    input.publish_within(out, MAX_OUTPUT)
 }
 
 // An assembly file followed by pairs of file name and file text, all separated by NUL.
@@ -492,7 +453,7 @@ pub extern "C" fn track_rig_step() -> usize {
         }
         Some(out)
     });
-    out.map_or(0, |out| input.publish(out))
+    out.map_or(0, |out| input.publish_within(out, MAX_OUTPUT))
 }
 
 /// Read a Chrono TrackBrakeSimple or TrackBrakeShafts file. Return the numbers of

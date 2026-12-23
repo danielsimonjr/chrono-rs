@@ -2,7 +2,8 @@
 //! `ChTrackCollisionManager` and the loads of `ChTrackCustomContact`. Each export
 //! reads its numbers and returns numbers; zero numbers mean that the input was
 //! rejected.
-use super::track_parts::{Input, MAX_OUTPUT};
+use super::geometry::Input;
+use super::track_parts::MAX_OUTPUT;
 use crate::driveline::track;
 use crate::math::{Frame, Quat, Vec3};
 
@@ -85,7 +86,7 @@ fn push_collision(out: &mut Vec<f64>, c: &track::Collision) {
 #[no_mangle]
 pub extern "C" fn track_contact_manager() -> usize {
     let input = Input::take();
-    run_contact_manager(&input).map_or(0, |out| input.publish(out))
+    run_contact_manager(&input).map_or(0, |out| input.publish_within(out, MAX_OUTPUT))
 }
 
 const FLAGS: [u32; 13] = [
@@ -213,7 +214,7 @@ fn run_contact_manager(input: &[f64]) -> Option<Vec<f64>> {
 #[no_mangle]
 pub extern "C" fn track_collision_manager() -> usize {
     let input = Input::take();
-    run_collision_manager(&input).map_or(0, |out| input.publish(out))
+    run_collision_manager(&input).map_or(0, |out| input.publish_within(out, MAX_OUTPUT))
 }
 
 fn kinds(r: &mut Reader) -> Option<[bool; 3]> {
@@ -303,7 +304,7 @@ impl track::TrackCustomContact for Given {
 #[no_mangle]
 pub extern "C" fn track_custom_contact_forces() -> usize {
     let input = Input::take();
-    run_custom_forces(&input).map_or(0, |out| input.publish(out))
+    run_custom_forces(&input).map_or(0, |out| input.publish_within(out, MAX_OUTPUT))
 }
 
 fn run_custom_forces(input: &[f64]) -> Option<Vec<f64>> {
