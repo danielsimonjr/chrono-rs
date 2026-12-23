@@ -87,6 +87,27 @@ fsi.step(1e-3);
 assert.throws(() => fsi.setCouplingScheme("other"));
 assert.ok(memory.buffer.byteLength < 96 * 2 ** 20);
 
+// At its own height (1.38 m) the sphere is within the kernel support of the coarse fluid, so the first fluid load is
+// not zero. CONCURRENT hands the load of one coupling step to the multibody step of the next one, held over its ten
+// sub-steps: v(2) = 2 g dt + F1 dt / m and w(2) = T1 dt / I for the sphere (m = 3.62 kg, I = 0.021 kg m^2).
+{
+    const near = await createSphFsiFromYaml(source, wrapper, { ...coarse, "mbs_model.yaml": files["mbs_model.yaml"] });
+    near.step();
+    const s1 = near.state(), [f1, t1] = [s1.bodies[0].force, s1.bodies[0].torque];
+    assert.ok(Math.abs(f1[2]) > 0.1, `${f1}`);
+    assert.ok(Math.abs(s1.bodies[0].velocity[2] + 9.8e-3) < 1e-12);
+    near.step();
+    const b = near.state().bodies[0];
+    const v = [0, 1, 2].map(i => (i === 2 ? -9.8 * 2e-3 : 0) + f1[i] * 1e-3 / 3.62);
+    const w = [0, 1, 2].map(i => t1[i] * 1e-3 / 0.021);
+    for (let i = 0; i < 3; i++) {
+        assert.ok(Math.abs(b.velocity[i] - v[i]) < 1e-12, `velocity ${b.velocity} against ${v}`);
+        assert.ok(Math.abs(b.angularVelocity[i] - w[i]) < 1e-12 * Math.max(1, Math.abs(w[i])), `spin ${b.angularVelocity} against ${w}`);
+    }
+    assert.ok(Math.abs(b.position[2] - 1.38) > 1e-6 && Math.abs(b.rotation[0] - 1) < 1e-9);
+    console.log(`sphere_drop at 1.38 m: first load ${f1.map(x => x.toPrecision(6))} N, torque ${t1.map(x => x.toPrecision(3))} N m`);
+}
+
 // Rejections on the instance of the coupled system: a refused wrapper, a refused fluid file and a refused step leave
 // both systems of the instance as they were.
 const fsiExports = exports;
