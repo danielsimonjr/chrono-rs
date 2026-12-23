@@ -18,10 +18,13 @@
 //! Kdtree.cpp tests a distance with `dist_sq <= range * range` but prunes the
 //! far side of a splitting plane with `fabs(dx) < range` (Kdtree.cpp:146
 //! against :156), so a neighbour at exactly the range behind a plane is lost
-//! while the same pair seen from the other point is found. The documented
-//! inclusive range of `kd_nearest_range` ("within range") is the default:
-//! the far side is searched while `|dx| <= range`. `compiled_quirks` gives
-//! the result of the compiled tree.
+//! while the same pair seen from the other point is found. The neighbour
+//! relation of the compiled tree is not symmetric, and a point outside
+//! every range changes the clusters: P = (0, 0, 0) and Q = (-1, 0, 0) at
+//! epsilon 1 form one cluster, but with A = (0, 5, 5) added Q drops out.
+//! Kdtree.h documents no range rule; the inclusive distance test of
+//! Kdtree.cpp:146 is the default, and the far side is searched while
+//! `|dx| <= range`. `compiled_quirks` gives the result of the compiled tree.
 use std::collections::HashMap;
 
 /// Node visits that one call may spend in the tree before the grid takes over.
@@ -519,6 +522,23 @@ mod tests {
         for compiled in [false, true] {
             assert_eq!(run_with(&near, 1., 1, compiled).unwrap().len(), 1);
         }
+    }
+
+    #[test]
+    fn a_far_point_changes_the_compiled_clusters() {
+        // The compiled DBSCAN of Dbscan.cpp and Kdtree.cpp, built from the
+        // C++ sources, gives these clusters: P = (0, 0, 0) and Q = (-1, 0, 0)
+        // at epsilon 1 form one cluster alone, but a point A = (0, 5, 5),
+        // 7.07 from both, sets the plane x = 0 that hides P from Q, and Q
+        // drops out in either insertion order. A point outside every range
+        // must not change a clustering, so the compiled rule is a defect,
+        // not a convention, and the inclusive range is the default.
+        let (a, p, q) = ([0., 5., 5.], [0., 0., 0.], [-1., 0., 0.]);
+        assert_eq!(run_with(&[p, q], 1., 1, true).unwrap(), [vec![0, 1]]);
+        assert_eq!(run_with(&[a, p, q], 1., 1, true).unwrap(), [vec![1]]);
+        assert_eq!(run_with(&[a, q, p], 1., 1, true).unwrap(), [vec![2]]);
+        assert_eq!(run(&[a, p, q], 1., 1).unwrap(), [vec![1, 2]]);
+        assert_eq!(run(&[a, q, p], 1., 1).unwrap(), [vec![1, 2]]);
     }
 
     #[test]
