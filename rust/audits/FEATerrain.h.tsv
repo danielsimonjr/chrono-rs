@@ -1,0 +1,10 @@
+name	line	rust	js	evidence
+FEATerrain	40	missing — FEA terrain needs the continuum soil element, not ported	missing	missing
+FEATerrain()	47	missing — FEA terrain needs the continuum soil element, not ported	missing	missing
+GetHeight(const ChVector3d& loc)	50	missing — FEA terrain needs the continuum soil element, not ported	missing	missing
+GetNormal(const ChVector3d& loc)	53	missing — FEA terrain needs the continuum soil element, not ported	missing	missing
+GetPoint(const ChVector3d& loc)	56	missing — FEA terrain needs the continuum soil element, not ported	missing	missing
+GetCoefficientFriction(const ChVector3d& loc)	63	missing — FEA terrain needs the continuum soil element, not ported	missing	missing
+SetSoilParametersFEA(...)	66	missing — FEA terrain needs the continuum soil element, not ported	missing	missing
+Initialize(...)	77	missing — FEA terrain needs the continuum soil element, not ported	missing	missing
+GetMesh()	83	missing — FEA terrain needs the continuum soil element, not ported	missing	missing

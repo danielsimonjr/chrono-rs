@@ -1,0 +1,45 @@
+name	line	rust	js	evidence
+ChFsiSystem	46	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes, frame acceleration and timers are not ported	missing	missing
+ChFsiSystem()	60	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes, frame acceleration and timers are not ported	missing	missing
+AttachFluidSystem(ChFsiFluidSystem* sys)	63	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes, frame acceleration and timers are not ported	missing	missing
+AttachMultibodySystem(ChSystem* sys)	66	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes, frame acceleration and timers are not ported	missing	missing
+GetFluidSystem()	69	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes, frame acceleration and timers are not ported	missing	missing
+GetMultibodySystem()	72	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes, frame acceleration and timers are not ported	missing	missing
+GetFsiInterface()	75	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes, frame acceleration and timers are not ported	missing	missing
+SetVerbose(bool verbose)	79	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes, frame acceleration and timers are not ported	missing	missing
+SetGravitationalAcceleration(const ChVector3d& gravity)	83	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes, frame acceleration and timers are not ported	missing	missing
+SetFrameAcceleration(const ChVector3d& direction, std::shared_ptr<ChFunction> acceleration)	91	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes, frame acceleration and timers are not ported	missing	missing
+SetStepSizeCFD(double step)	94	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes, frame acceleration and timers are not ported	missing	missing
+SetStepsizeMBD(double step)	98	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes, frame acceleration and timers are not ported	missing	missing
+GetCouplingScheme()	101	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes, frame acceleration and timers are not ported	missing	missing
+AddRigidBody(std::shared_ptr<ChBody> body, std::shared_ptr<ChBodyGeometry> geometry, bool check_embedded)	104	rust/src/fsi.rs Coupling::attach	attachMarker	rust/tests/fluid_density.rs — BCE markers attached to a rigid body carry its velocity into the fluid step.
+AddFeaMesh1D(std::shared_ptr<fea::ChMesh> mesh, bool check_embedded)	111	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes, frame acceleration and timers are not ported	missing	missing
+AddFeaMesh2D(std::shared_ptr<fea::ChMesh> mesh, bool check_embedded)	117	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes, frame acceleration and timers are not ported	missing	missing
+AddFeaMesh1D(std::shared_ptr<fea::ChContactSurfaceSegmentSet> surface, bool check_embedded)	122	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes, frame acceleration and timers are not ported	missing	missing
+AddFeaMesh2D(std::shared_ptr<fea::ChContactSurfaceMesh> surface, bool check_embedded)	127	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes, frame acceleration and timers are not ported	missing	missing
+UseNodeDirections(NodeDirectionsMode mode)	135	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes, frame acceleration and timers are not ported	missing	missing
+Initialize()	145	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes, frame acceleration and timers are not ported	missing	missing
+MBDCallback	148	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes, frame acceleration and timers are not ported	missing	missing
+MBDCallback()	150	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes, frame acceleration and timers are not ported	missing	missing
+Advance(double step, double threshold)	153	rust/src/fsi.rs Coupling::step_adaptive	stepAdaptive	rust/tests/fluid_density.rs — the coupled step under the fluid time-step limit.
+RegisterMBDCallback(std::shared_ptr<MBDCallback> callback)	159	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes, frame acceleration and timers are not ported	missing	missing
+DoStepDynamics(double step)	191	rust/src/fsi.rs Coupling::step	step	rust/tests/fluid_density.rs — one fluid step, then the marker loads applied to the bodies and one rigid step.
+GetSimTime()	194	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes, frame acceleration and timers are not ported	missing	missing
+GetStepSizeMBD()	197	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes, frame acceleration and timers are not ported	missing	missing
+GetStepSizeCFD()	200	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes, frame acceleration and timers are not ported	missing	missing
+GetRtf()	203	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes, frame acceleration and timers are not ported	missing	missing
+SetRtf(double rtf)	208	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes, frame acceleration and timers are not ported	missing	missing
+GetRtfCFD()	211	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes, frame acceleration and timers are not ported	missing	missing
+GetRtfMBD()	214	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes, frame acceleration and timers are not ported	missing	missing
+GetRatioMBD()	217	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes, frame acceleration and timers are not ported	missing	missing
+GetTimerStep()	222	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes, frame acceleration and timers are not ported	missing	missing
+GetTimerCFD()	225	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes, frame acceleration and timers are not ported	missing	missing
+GetTimerMBD()	228	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes, frame acceleration and timers are not ported	missing	missing
+GetTimerFSI()	231	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes, frame acceleration and timers are not ported	missing	missing
+GetBodies()	236	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes, frame acceleration and timers are not ported	missing	missing
+GetFsiBodyForce(size_t i)	242	rust/src/fsi.rs Coupling::load	fluidLoad	rust/tests/fluid_density.rs — total force and torque of the attached markers on the body.
+GetFsiBodyTorque(size_t i)	246	rust/src/fsi.rs Coupling::load	fluidLoad	rust/tests/fluid_density.rs — total force and torque of the attached markers on the body.
+SetCouplingScheme(CouplingScheme scheme)	259	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes, frame acceleration and timers are not ported	missing	missing
+AdvanceCFD(double step, double threshold)	269	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes, frame acceleration and timers are not ported	missing	missing
+AdvanceMBS(double step, double threshold)	270	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes, frame acceleration and timers are not ported	missing	missing
+ApplyFrameAcceleration(double time)	273	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes, frame acceleration and timers are not ported	missing	missing
