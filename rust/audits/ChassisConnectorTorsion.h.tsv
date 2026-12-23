@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 ChassisConnectorTorsion(const std::string& filename)	36	rust/src/chassis/connector.rs ConnectorSpec::from_json	addRearChassis	rust/tests/connectors.rs — Reads the file text.
 ChassisConnectorTorsion(const rapidjson::Document& d)	37	rust/src/chassis/connector.rs ConnectorSpec::from_json	addRearChassis	rust/tests/connectors.rs — Parsed document form.
-~ChassisConnectorTorsion()	38	missing — Rust drop; no owned resources	addRearChassis	missing — Rust drop; nothing to compare.
+~ChassisConnectorTorsion()	38	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
 GetTorsionStiffness()	41	rust/src/chassis/connector.rs ConnectorSpec::Torsion stiffness	addRearChassis	rust/tests/connectors.rs — Torsional Stiffness.
 Create(const rapidjson::Document& d)	44	rust/src/chassis/connector.rs ConnectorSpec::from_json	addRearChassis	rust/tests/connectors.rs — Type ChassisConnector, Template ChassisConnectorTorsion.
 m_torsion_stiffness	46	rust/src/chassis/connector.rs ConnectorSpec::Torsion stiffness	addRearChassis	rust/tests/connectors.rs — See GetTorsionStiffness.

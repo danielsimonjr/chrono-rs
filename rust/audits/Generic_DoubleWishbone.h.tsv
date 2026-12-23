@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 Generic_DoubleWishbone(const std::string& name)	43	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — The description holds the values of the constructed class.
-~Generic_DoubleWishbone()	46	missing — Rust drop; no owned resources	createVehicleModels	missing — Rust drop; nothing to compare.
+~Generic_DoubleWishbone()	46	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
 getLocation(PointId which)	50	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read from the class by models-wishbones.sh and compared after the port reader.
 getCamberAngle()	52	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read from the class by models-wishbones.sh and compared after the port reader.
 getToeAngle()	53	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read from the class by models-wishbones.sh and compared after the port reader.
@@ -25,7 +25,7 @@ getSpringRestLength()	76	rust/src/vehicle_models.rs json	createVehicleModels	rus
 getSpringForceFunctor()	77	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read from the class by models-wishbones.sh and compared after the port reader.
 getShockForceFunctor()	78	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read from the class by models-wishbones.sh and compared after the port reader.
 Generic_DoubleWishboneFront(const std::string& name, bool use_tierod_bodies)	114	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — The description holds the values of the constructed class.
-~Generic_DoubleWishboneFront()	115	missing — Rust drop; no owned resources	createVehicleModels	missing — Rust drop; nothing to compare.
+~Generic_DoubleWishboneFront()	115	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
 UseTierodBodies()	117	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read from the class by models-wishbones.sh and compared after the port reader.
 getCamberAngle()	119	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read from the class by models-wishbones.sh and compared after the port reader.
 getToeAngle()	120	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read from the class by models-wishbones.sh and compared after the port reader.
@@ -53,7 +53,7 @@ getSpringRestLength()	146	rust/src/vehicle_models.rs json	createVehicleModels	ru
 getSpringForceFunctor()	147	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read from the class by models-wishbones.sh and compared after the port reader.
 getShockForceFunctor()	148	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read from the class by models-wishbones.sh and compared after the port reader.
 Generic_DoubleWishboneRear(const std::string& name, bool use_tierod_bodies)	191	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — The description holds the values of the constructed class.
-~Generic_DoubleWishboneRear()	192	missing — Rust drop; no owned resources	createVehicleModels	missing — Rust drop; nothing to compare.
+~Generic_DoubleWishboneRear()	192	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
 UseTierodBodies()	194	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read from the class by models-wishbones.sh and compared after the port reader.
 getCamberAngle()	196	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read from the class by models-wishbones.sh and compared after the port reader.
 getToeAngle()	197	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read from the class by models-wishbones.sh and compared after the port reader.

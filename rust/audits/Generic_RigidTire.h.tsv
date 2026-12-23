@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 Generic_RigidTire(const std::string& name, bool use_mesh = false)	36	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — The description holds the values of the constructed class.
-~Generic_RigidTire()	37	missing — Rust drop; no owned resources	createVehicleModels	missing — Rust drop; nothing to compare.
+~Generic_RigidTire()	37	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
 GetRadius()	39	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the class by models-tires.sh and compared after the port reader.
 GetWidth()	40	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the class by models-tires.sh and compared after the port reader.
 GetTireMass()	41	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Read from the class by models-tires.sh and compared after the port reader.

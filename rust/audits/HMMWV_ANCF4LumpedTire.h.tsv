@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 HMMWV_ANCF4LumpedTire()	31	rust/src/tire_fea.rs TireSpec::hmmwv_ancf4_lumped	createFeaTire	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Tires 7 and 9.
-~HMMWV_ANCF4LumpedTire()	32	missing — Rust drop; no owned resources	createFeaTire	missing — Rust drop; nothing to compare.
+~HMMWV_ANCF4LumpedTire()	32	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
 SetMeshResolution()	43	rust/src/tire_fea.rs TireSpec::hmmwv_ancf4_lumped	createFeaTire setDivisions	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Tire 9.
 SetContactMaterial()	50	missing — no contact surface	missing	missing
 GetRadius()	53	rust/src/tire_fea.rs TireSpec::tire_radius	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.

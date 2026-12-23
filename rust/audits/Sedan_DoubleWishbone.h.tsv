@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 Sedan_DoubleWishbone(const std::string& name)	43	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — The description holds the values of the constructed class.
-~Sedan_DoubleWishbone()	46	missing — Rust drop; no owned resources	createVehicleModels	missing — Rust drop; nothing to compare.
+~Sedan_DoubleWishbone()	46	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
 getLocation(PointId which)	50	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read by models-wishbones.sh and compared after the port reader.
 getCamberAngle()	52	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read by models-wishbones.sh and compared after the port reader.
 getToeAngle()	53	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_wishbones.rs + rust/tests/models_wishbones.mjs — Read by models-wishbones.sh and compared after the port reader.

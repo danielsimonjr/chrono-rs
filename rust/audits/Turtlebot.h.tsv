@@ -22,55 +22,55 @@ void AddCollisionShapes()	103	missing: visualization and collision assets	missin
 EnableCollision(bool state) of Turtlebot_Part	106	missing: collision shapes	missing	missing — The meshes are not collision shapes yet.
 class CH_MODELS_API Turtlebot_Chassis	127	rust/src/robot/turtlebot.rs Turtlebot::part	createTurtlebot	rust/tests/robot_turtlebot.rs + rust/tests/robot_turtlebot.mjs — One body of the assembly, with mesh mass properties at the part density.
 Turtlebot_Chassis(const std::string& name	129	rust/src/robot/turtlebot.rs Turtlebot::new	createTurtlebot	rust/tests/robot_turtlebot.rs + rust/tests/robot_turtlebot.mjs — Built with the whole assembly. The robot pose is the chassis frame.
-~Turtlebot_Chassis()	136	missing — Rust drop; no owned resources	createTurtlebot	missing — Rust drop; nothing to compare.
+~Turtlebot_Chassis()	136	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
 Initialize() of Turtlebot_Chassis	139	rust/src/robot/turtlebot.rs Turtlebot::new	createTurtlebot	rust/tests/robot_turtlebot.rs + rust/tests/robot_turtlebot.mjs — Mesh mass properties, principal inertia and the pose relative to the chassis.
 EnableCollision(bool state) of Turtlebot_Chassis	142	missing: collision shapes	missing	missing — The meshes are not collision shapes yet.
 Translate(const ChVector3d& shift) of Turtlebot_Chassis	146	missing: private helper without caller	missing	missing — Private and unused in the model.
 class CH_MODELS_API Turtlebot_ActiveWheel	151	rust/src/robot/turtlebot.rs Turtlebot::part	createTurtlebot	rust/tests/robot_turtlebot.rs + rust/tests/robot_turtlebot.mjs — One body of the assembly, with mesh mass properties at the part density.
 Turtlebot_ActiveWheel(const std::string& name	153	rust/src/robot/turtlebot.rs Turtlebot::new	createTurtlebot	rust/tests/robot_turtlebot.rs + rust/tests/robot_turtlebot.mjs — Built with the whole assembly. The robot pose is the chassis frame.
-~Turtlebot_ActiveWheel()	161	missing — Rust drop; no owned resources	createTurtlebot	missing — Rust drop; nothing to compare.
+~Turtlebot_ActiveWheel()	161	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
 Initialize() of Turtlebot_ActiveWheel	164	rust/src/robot/turtlebot.rs Turtlebot::new	createTurtlebot	rust/tests/robot_turtlebot.rs + rust/tests/robot_turtlebot.mjs — Mesh mass properties, principal inertia and the pose relative to the chassis.
 EnableCollision(bool state) of Turtlebot_ActiveWheel	167	missing: collision shapes	missing	missing — The meshes are not collision shapes yet.
 Translate(const ChVector3d& shift) of Turtlebot_ActiveWheel	171	missing: private helper without caller	missing	missing — Private and unused in the model.
 class CH_MODELS_API Turtlebot_PassiveWheel	176	rust/src/robot/turtlebot.rs Turtlebot::part	createTurtlebot	rust/tests/robot_turtlebot.rs + rust/tests/robot_turtlebot.mjs — One body of the assembly, with mesh mass properties at the part density.
 Turtlebot_PassiveWheel(const std::string& name	178	rust/src/robot/turtlebot.rs Turtlebot::new	createTurtlebot	rust/tests/robot_turtlebot.rs + rust/tests/robot_turtlebot.mjs — Built with the whole assembly. The robot pose is the chassis frame.
-~Turtlebot_PassiveWheel()	186	missing — Rust drop; no owned resources	createTurtlebot	missing — Rust drop; nothing to compare.
+~Turtlebot_PassiveWheel()	186	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
 Initialize() of Turtlebot_PassiveWheel	189	rust/src/robot/turtlebot.rs Turtlebot::new	createTurtlebot	rust/tests/robot_turtlebot.rs + rust/tests/robot_turtlebot.mjs — Mesh mass properties, principal inertia and the pose relative to the chassis.
 EnableCollision(bool state) of Turtlebot_PassiveWheel	192	missing: collision shapes	missing	missing — The meshes are not collision shapes yet.
 Translate(const ChVector3d& shift) of Turtlebot_PassiveWheel	196	missing: private helper without caller	missing	missing — Private and unused in the model.
 class CH_MODELS_API Turtlebot_Rod_Short	201	rust/src/robot/turtlebot.rs Turtlebot::part	createTurtlebot	rust/tests/robot_turtlebot.rs + rust/tests/robot_turtlebot.mjs — One body of the assembly, with mesh mass properties at the part density.
 Turtlebot_Rod_Short(const std::string& name	203	rust/src/robot/turtlebot.rs Turtlebot::new	createTurtlebot	rust/tests/robot_turtlebot.rs + rust/tests/robot_turtlebot.mjs — Built with the whole assembly. The robot pose is the chassis frame.
-~Turtlebot_Rod_Short()	211	missing — Rust drop; no owned resources	createTurtlebot	missing — Rust drop; nothing to compare.
+~Turtlebot_Rod_Short()	211	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
 Initialize() of Turtlebot_Rod_Short	214	rust/src/robot/turtlebot.rs Turtlebot::new	createTurtlebot	rust/tests/robot_turtlebot.rs + rust/tests/robot_turtlebot.mjs — Mesh mass properties, principal inertia and the pose relative to the chassis.
 EnableCollision(bool state) of Turtlebot_Rod_Short	217	missing: collision shapes	missing	missing — The meshes are not collision shapes yet.
 Translate(const ChVector3d& shift) of Turtlebot_Rod_Short	221	missing: private helper without caller	missing	missing — Private and unused in the model.
 class CH_MODELS_API Turtlebot_BottomPlate	226	rust/src/robot/turtlebot.rs Turtlebot::part	createTurtlebot	rust/tests/robot_turtlebot.rs + rust/tests/robot_turtlebot.mjs — One body of the assembly, with mesh mass properties at the part density.
 Turtlebot_BottomPlate(const std::string& name	228	rust/src/robot/turtlebot.rs Turtlebot::new	createTurtlebot	rust/tests/robot_turtlebot.rs + rust/tests/robot_turtlebot.mjs — Built with the whole assembly. The robot pose is the chassis frame.
-~Turtlebot_BottomPlate()	236	missing — Rust drop; no owned resources	createTurtlebot	missing — Rust drop; nothing to compare.
+~Turtlebot_BottomPlate()	236	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
 Initialize() of Turtlebot_BottomPlate	239	rust/src/robot/turtlebot.rs Turtlebot::new	createTurtlebot	rust/tests/robot_turtlebot.rs + rust/tests/robot_turtlebot.mjs — Mesh mass properties, principal inertia and the pose relative to the chassis.
 EnableCollision(bool state) of Turtlebot_BottomPlate	242	missing: collision shapes	missing	missing — The meshes are not collision shapes yet.
 Translate(const ChVector3d& shift) of Turtlebot_BottomPlate	246	missing: private helper without caller	missing	missing — Private and unused in the model.
 class CH_MODELS_API Turtlebot_MiddlePlate	251	rust/src/robot/turtlebot.rs Turtlebot::part	createTurtlebot	rust/tests/robot_turtlebot.rs + rust/tests/robot_turtlebot.mjs — One body of the assembly, with mesh mass properties at the part density.
 Turtlebot_MiddlePlate(const std::string& name	253	rust/src/robot/turtlebot.rs Turtlebot::new	createTurtlebot	rust/tests/robot_turtlebot.rs + rust/tests/robot_turtlebot.mjs — Built with the whole assembly. The robot pose is the chassis frame.
-~Turtlebot_MiddlePlate()	261	missing — Rust drop; no owned resources	createTurtlebot	missing — Rust drop; nothing to compare.
+~Turtlebot_MiddlePlate()	261	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
 Initialize() of Turtlebot_MiddlePlate	264	rust/src/robot/turtlebot.rs Turtlebot::new	createTurtlebot	rust/tests/robot_turtlebot.rs + rust/tests/robot_turtlebot.mjs — Mesh mass properties, principal inertia and the pose relative to the chassis.
 EnableCollision(bool state) of Turtlebot_MiddlePlate	267	missing: collision shapes	missing	missing — The meshes are not collision shapes yet.
 Translate(const ChVector3d& shift) of Turtlebot_MiddlePlate	271	missing: private helper without caller	missing	missing — Private and unused in the model.
 class CH_MODELS_API Turtlebot_TopPlate	276	rust/src/robot/turtlebot.rs Turtlebot::part	createTurtlebot	rust/tests/robot_turtlebot.rs + rust/tests/robot_turtlebot.mjs — One body of the assembly, with mesh mass properties at the part density.
 Turtlebot_TopPlate(const std::string& name	278	rust/src/robot/turtlebot.rs Turtlebot::new	createTurtlebot	rust/tests/robot_turtlebot.rs + rust/tests/robot_turtlebot.mjs — Built with the whole assembly. The robot pose is the chassis frame.
-~Turtlebot_TopPlate()	286	missing — Rust drop; no owned resources	createTurtlebot	missing — Rust drop; nothing to compare.
+~Turtlebot_TopPlate()	286	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
 Initialize() of Turtlebot_TopPlate	289	rust/src/robot/turtlebot.rs Turtlebot::new	createTurtlebot	rust/tests/robot_turtlebot.rs + rust/tests/robot_turtlebot.mjs — Mesh mass properties, principal inertia and the pose relative to the chassis.
 EnableCollision(bool state) of Turtlebot_TopPlate	292	missing: collision shapes	missing	missing — The meshes are not collision shapes yet.
 Translate(const ChVector3d& shift) of Turtlebot_TopPlate	296	missing: private helper without caller	missing	missing — Private and unused in the model.
 class CH_MODELS_API Turtlebot_Rod_Long	301	rust/src/robot/turtlebot.rs Turtlebot::part	createTurtlebot	rust/tests/robot_turtlebot.rs + rust/tests/robot_turtlebot.mjs — One body of the assembly, with mesh mass properties at the part density.
 Turtlebot_Rod_Long(const std::string& name	303	rust/src/robot/turtlebot.rs Turtlebot::new	createTurtlebot	rust/tests/robot_turtlebot.rs + rust/tests/robot_turtlebot.mjs — Built with the whole assembly. The robot pose is the chassis frame.
-~Turtlebot_Rod_Long()	311	missing — Rust drop; no owned resources	createTurtlebot	missing — Rust drop; nothing to compare.
+~Turtlebot_Rod_Long()	311	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
 Initialize() of Turtlebot_Rod_Long	314	rust/src/robot/turtlebot.rs Turtlebot::new	createTurtlebot	rust/tests/robot_turtlebot.rs + rust/tests/robot_turtlebot.mjs — Mesh mass properties, principal inertia and the pose relative to the chassis.
 EnableCollision(bool state) of Turtlebot_Rod_Long	317	missing: collision shapes	missing	missing — The meshes are not collision shapes yet.
 Translate(const ChVector3d& shift) of Turtlebot_Rod_Long	321	missing: private helper without caller	missing	missing — Private and unused in the model.
 class CH_MODELS_API TurtleBot	328	rust/src/robot/turtlebot.rs Turtlebot	createTurtlebot	rust/tests/robot_turtlebot.rs + rust/tests/robot_turtlebot.mjs — Twenty-six bodies and forty links, assembly replayed against the C++ robot.
 TurtleBot(ChSystem* system	330	rust/src/robot/turtlebot.rs Turtlebot::new	createTurtlebot	rust/tests/robot_turtlebot.rs + rust/tests/robot_turtlebot.mjs — Built with the whole assembly. The robot pose is the chassis frame.
-~TurtleBot()	334	missing — Rust drop; no owned resources	createTurtlebot	missing — Rust drop; nothing to compare.
+~TurtleBot()	334	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
 Initialize() of TurtleBot	337	rust/src/robot/turtlebot.rs Turtlebot::new	createTurtlebot	rust/tests/robot_turtlebot.rs + rust/tests/robot_turtlebot.mjs — Mesh mass properties, principal inertia and the pose relative to the chassis.
 SetMotorSpeed(double rad_speed, WheelID id)	340	rust/src/robot/turtlebot.rs Turtlebot::set_motor_speed	setMotorSpeed	rust/tests/robot_turtlebot.rs + rust/tests/robot_turtlebot.mjs — Direction and size of the wheel speed checked against the constraint. Rejects a non-finite speed.
 GetActiveWheelSpeed(WheelID id)	343	rust/src/robot/turtlebot.rs Turtlebot::wheel_speed	step().left.speed	rust/tests/robot_turtlebot.rs + rust/tests/robot_turtlebot.mjs — Output of the stepped state.

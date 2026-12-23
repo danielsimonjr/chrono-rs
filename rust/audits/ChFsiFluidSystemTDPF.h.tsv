@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ChFsiFluidSystemTDPF()	41	rust/src/tdpf/hydro.rs HydroModel::new	createTdpfHydro	rust/tests/tdpf_hydro.rs + rust/tests/tdpf_hydro.mjs — Built at initialization from the BEMIO data and HydroOptions.
-~ChFsiFluidSystemTDPF()	42	missing — Rust drop; no owned resources	createTdpfHydro	missing — Rust drop; nothing to compare.
+~ChFsiFluidSystemTDPF()	42	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
 SetHydroFilename(const std::string& filename)	45	rust/src/tdpf/bemio.rs BemioData::read	createTdpfHydro(bytes)	rust/tests/tdpf_hydro.rs + rust/tests/tdpf_hydro.mjs — The file bytes, read without the HDF5 library.
 SetHydroReferencePoints(const std::vector<ChVector3d>& points)	53	rust/src/tdpf/floating.rs FloatingSystem::new reference_points	createTdpfHydro().float(referencePoints)	rust/tests/tdpf_floating.rs + rust/tests/tdpf_floating.mjs — Shifts the added mass at initialization (scene 1).
 SetGravitationalAcceleration(const ChVector3d& gravity)	56	rust/src/tdpf/hydro.rs HydroOptions::gravity	createTdpfHydro({ gravity })	rust/tests/tdpf_hydro.rs + rust/tests/tdpf_hydro.mjs — Hydrostatic stiffness and buoyancy use it (scene 1).

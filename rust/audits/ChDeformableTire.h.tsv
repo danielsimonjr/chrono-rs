@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ChDeformableTire()	42	rust/src/tire_fea.rs TireSpec	createFeaTire	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Base data of every tire.
-~ChDeformableTire()	44	missing — Rust drop; no owned resources	createFeaTire	missing — Rust drop; nothing to compare.
+~ChDeformableTire()	44	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
 GetTireMass()	47	rust/src/tire_fea/analysis.rs mass_properties	createFeaTire mass	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — ComputeMassProperties mass; Reissner zero as compiled, lumped by default (rust/src/tire_fea/tests.rs).
 GetTireInertia()	50	rust/src/tire_fea/analysis.rs mass_properties	createFeaTire mass	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Inertia about the absolute origin, as ComputeMassProperties.
 GetContactMaterial()	54	rust/src/tire_fea.rs TireSpec::contact	missing	rust/src/tire_fea/tests.rs — The JSON contact material through the chassis reader; no JavaScript accessor.

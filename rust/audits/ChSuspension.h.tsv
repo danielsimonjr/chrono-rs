@@ -10,6 +10,6 @@ AddVisualizationAssets(VisualizationType vis)	139	missing (visualization is out 
 RemoveVisualizationAssets()	142	missing (visualization is out of scope)	missing	missing — No Rust counterpart; rendering needs a visual system.
 GetTrack()	153	rust/src/axle.rs RigidAxleSpec::install, spindle separation	spindle states	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Track compared at assembly and over the load phases.
 LogConstraintViolations(VehicleSide side)	162	missing (diagnostic output)	missing	missing — Not replayed.
-ApplyParkingBrake(bool brake)	165	missing — no lock of the spindle revolute joints	missing	missing — ChSuspension.cpp:84 locks both spindle revolutes; no Rust joint has a lock switch.
+ApplyParkingBrake(bool brake)	165	missing — no suspension parking brake; the lock of ChLinkLockRevolute is emulated only inside the simple brake drive (rust/src/brake/simple.rs, SimpleBrakeSpec::install with can_lock)	missing	missing — ChSuspension.cpp:84 locks both spindle revolutes; no Rust suspension exposes that switch.
 ChSuspension(const std::string& name)	169	rust/src/axle.rs RigidAxleSpec::from_json	sim.addRigidAxle	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Every data file of all suspension families loads and assembles.
 AddVisualizationSpindle(VehicleSide side, double radius, double width)	195	missing (visualization is out of scope)	missing	missing — No Rust counterpart; rendering needs a visual system.

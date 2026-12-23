@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 Generic_Wheel(const std::string& name)	38	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — The description holds the values of the constructed class.
-~Generic_Wheel()	39	missing — Rust drop; no owned resources	createVehicleModels	missing — Rust drop; nothing to compare.
+~Generic_Wheel()	39	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
 GetWheelMass()	41	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Read from the class by models-parts.sh and compared after the port reader.
 GetWheelInertia()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Read from the class by models-parts.sh and compared after the port reader.
 GetRadius()	44	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Read from the class by models-parts.sh and compared after the port reader.

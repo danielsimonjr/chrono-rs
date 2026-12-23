@@ -2,7 +2,7 @@ name	line	rust	js	evidence
 struct ChGnuPlotDataplot	44	rust/src/chrono_postprocess/gnuplot.rs GnuPlot	writeGnuPlot	rust/src/chrono_postprocess/gnuplot.rs + rust/tests/exchange_text.mjs — Private DataPlot record.
 class ChGnuPlot	59	rust/src/chrono_postprocess/gnuplot.rs GnuPlot	writeGnuPlot	rust/src/chrono_postprocess/gnuplot.rs + rust/tests/exchange_text.mjs — Builds the script text. Nothing starts gnuplot.
 ChGnuPlot(const std::string& filename = "__tmp_gnuplot.gpl")	61	rust/src/chrono_postprocess/gnuplot.rs GnuPlot::new	writeGnuPlot	rust/src/chrono_postprocess/gnuplot.rs tests::script_has_the_cxx_layout — The file name is not part of the script; the terminal is chosen at construction.
-~ChGnuPlot()	71	rust/src/chrono_postprocess/gnuplot.rs GnuPlot::finish	writeGnuPlot	missing — Rust drop; nothing to compare.
+~ChGnuPlot()	71	rust/src/chrono_postprocess/gnuplot.rs GnuPlot::finish	writeGnuPlot	rust/src/chrono_postprocess/gnuplot.rs tests::script_has_the_cxx_layout + rust/tests/exchange_text.mjs — finish flushes and returns the script. The C++ destructor also starts gnuplot, which Rust does not.
 SetPersist(bool state)	80	missing - Persistence belongs to starting the program.	missing - No process is started.	missing — The Rust class builds text only and starts no process.
 SetCommand(const std::string& command)	86	rust/src/chrono_postprocess/gnuplot.rs GnuPlot::command	writeGnuPlot	missing — implemented and reachable through writeGnuPlot; no test checks this text.
 operator<<(const std::string& command)	89	rust/src/chrono_postprocess/gnuplot.rs GnuPlot::command	writeGnuPlot	missing — implemented and reachable through writeGnuPlot; no test checks this text.

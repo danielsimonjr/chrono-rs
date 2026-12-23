@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 ChassisConnectorArticulated(const std::string& filename)	36	rust/src/chassis/connector.rs ConnectorSpec::from_json	addRearChassis	rust/tests/connectors.rs — Reads the file text.
 ChassisConnectorArticulated(const rapidjson::Document& d)	37	rust/src/chassis/connector.rs ConnectorSpec::from_json	addRearChassis	rust/tests/connectors.rs — Parsed document form.
-~ChassisConnectorArticulated()	38	missing — Rust drop; no owned resources	addRearChassis	missing — Rust drop; nothing to compare.
+~ChassisConnectorArticulated()	38	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
 GetMaxSteeringAngle()	42	rust/src/chassis/connector.rs ConnectorSpec::Articulated max_angle	addRearChassis	rust/tests/connectors.rs — Maximum Steering Angle (deg) in radians.
 Create(const rapidjson::Document& d)	45	rust/src/chassis/connector.rs ConnectorSpec::from_json	addRearChassis	rust/tests/connectors.rs — Type ChassisConnector, Template ChassisConnectorArticulated.
 m_maxangle	47	rust/src/chassis/connector.rs ConnectorSpec::Articulated max_angle	addRearChassis	rust/tests/connectors.rs — See GetMaxSteeringAngle.

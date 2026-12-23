@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 HMMWV_ReissnerTire()	36	rust/src/tire_fea.rs TireSpec::hmmwv_reissner	createFeaTire	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Tire 8.
-~HMMWV_ReissnerTire()	37	missing — Rust drop; no owned resources	createFeaTire	missing — Rust drop; nothing to compare.
+~HMMWV_ReissnerTire()	37	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
 GetRadius()	40	rust/src/tire_fea.rs TireSpec::tire_radius	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
 GetRimRadius()	42	rust/src/tire_fea.rs TireSpec::rim_radius	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
 GetWidth()	44	rust/src/tire_fea.rs TireSpec::width	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.

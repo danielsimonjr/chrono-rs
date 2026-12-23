@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 BMW_E90_Steering(const std::string& name)	38	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — The description holds the values of the constructed class.
-~BMW_E90_Steering()	40	missing — Rust drop; no owned resources	createVehicleModels	missing — Rust drop; nothing to compare.
+~BMW_E90_Steering()	40	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
 GetSteeringLinkMass()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read from the class by models-steering.sh and compared after the port reader.
 GetSteeringLinkInertia()	44	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read from the class by models-steering.sh and compared after the port reader.
 GetSteeringLinkCOM()	46	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read from the class by models-steering.sh and compared after the port reader.

@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 Pac02Tire(const std::string& filename)	54	rust/src/wheel/pac02.rs Pac02Tire::from_json_with	addHandlingWheel	rust/tests/tire_handling_model.rs + rust/tests/tire_handling_model.mjs — Parameter files and replay.
 Pac02Tire(const rapidjson::Document& d)	55	rust/src/wheel/pac02.rs Pac02Tire::from_json_with	addHandlingWheel	rust/tests/tire_handling_model.rs + rust/tests/tire_handling_model.mjs — Parameter files and replay.
-~Pac02Tire()	56	missing — Rust drop; no owned resources	addHandlingWheel	missing — Rust drop; nothing to compare.
+~Pac02Tire()	56	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
 SetMFParams()	63	rust/src/wheel/pac02.rs Pac02Tire::from_json_with	addHandlingWheel	rust/tests/tire_handling_model.rs + rust/tests/tire_handling_model.mjs — Parameters come from the description.
 AddVisualizationAssets(VisualizationType vis)	65	missing — render assets only	missing	missing — Visualization only; the Rust port has no render assets.
 RemoveVisualizationAssets()	66	missing — render assets only	missing	missing — Visualization only; the Rust port has no render assets.

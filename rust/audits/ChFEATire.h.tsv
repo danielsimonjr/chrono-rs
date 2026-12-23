@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ChFEATire()	44	rust/src/tire_fea.rs TireSpec	createFeaTire	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Base data of every tire.
-~ChFEATire()	46	missing — Rust drop; no owned resources	createFeaTire	missing — Rust drop; nothing to compare.
+~ChFEATire()	46	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
 EnableRimConnection()	49	missing — rim links are listed, not built	missing	missing
 IsRimConnectionEnabled()	50	missing — rim links are listed, not built	missing	missing
 AddVisualShapeFEA()	53	missing — visualisation	missing	missing

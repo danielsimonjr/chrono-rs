@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 ReissnerTire()	37	rust/src/tire_fea.rs TireSpec::from_reissner_json	createFeaTire	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Tire 3 with two lug copies.
 ReissnerTire()	38	rust/src/tire_fea.rs TireSpec::from_reissner_json	createFeaTire	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Tire 3 with two lug copies.
-~ReissnerTire()	39	missing — Rust drop; no owned resources	createFeaTire	missing — Rust drop; nothing to compare.
+~ReissnerTire()	39	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
 GetRadius()	42	rust/src/tire_fea.rs TireSpec::tire_radius	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
 GetRimRadius()	44	rust/src/tire_fea.rs TireSpec::rim_radius	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
 GetWidth()	46	rust/src/tire_fea.rs TireSpec::width	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.

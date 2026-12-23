@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 RackPinion(const std::string& filename)	36	rust/src/steering/json.rs RackSpec::from_json	addSteering	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Reads the file text.
 RackPinion(const rapidjson::Document& d)	37	rust/src/steering/json.rs RackSpec::from_json	addSteering	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Parsed document form.
-~RackPinion()	38	missing — Rust drop; no owned resources	addSteering	missing — Rust drop; nothing to compare.
+~RackPinion()	38	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
 GetSteeringLinkMass()	40	rust/src/steering.rs RackSpec::mass	addSteering	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — kg.
 GetSteeringLinkInertia()	41	rust/src/steering.rs RackSpec::inertia	addSteering	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — kg m^2.
 GetSteeringLinkCOM()	42	rust/src/steering.rs RackSpec::com	addSteering	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Offset of the link COM along the steering Y axis in m.

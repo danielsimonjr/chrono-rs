@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 Sedan_MultiLink(const std::string& name)	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_multilink.rs + rust/tests/models_multilink.mjs — The description holds the values of the constructed class.
-~Sedan_MultiLink()	43	missing — Rust drop; no owned resources	createVehicleModels	missing — Rust drop; nothing to compare.
+~Sedan_MultiLink()	43	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
 getSpindleMass()	45	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_multilink.rs + rust/tests/models_multilink.mjs — Read by models-multilink.sh and compared after the port reader.
 getUpperArmMass()	46	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_multilink.rs + rust/tests/models_multilink.mjs — Read by models-multilink.sh and compared after the port reader.
 getLateralMass()	47	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_multilink.rs + rust/tests/models_multilink.mjs — Read by models-multilink.sh and compared after the port reader.

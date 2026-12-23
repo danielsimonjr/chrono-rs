@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 Cherokee_Driveline4WD(const std::string& name)	38	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — The description holds the values of the constructed class.
-~Cherokee_Driveline4WD()	39	missing — Rust drop; no owned resources	createVehicleModels	missing — Rust drop; nothing to compare.
+~Cherokee_Driveline4WD()	39	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
 GetCentralDifferentialBoxInertia()	41	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — Read from the class by models-drivelines.sh and compared after the port reader.
 GetFrontDifferentialBoxInertia()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — Read from the class by models-drivelines.sh and compared after the port reader.
 GetRearDifferentialBoxInertia()	43	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — Read from the class by models-drivelines.sh and compared after the port reader.
