@@ -35,6 +35,8 @@
 # or an absolute path.
 # INERTIA=1 adds the records 5 of the parts after Initialize.
 # TENSION=1 adds the records 6.
+# KICK (default none) is a list of groups of seven numbers: a body index, its velocity xyz in m/s and its angular
+# velocity xyz in world axes in rad/s, set after Initialize and before the record of step -1.
 # SOLVER=lu replaces ChSolverBB by ChSolverSparseLU, which solves the equations of a rig without contacts to
 # rounding (its records have 0 iterations and error 0). COLLISION=0 builds the rig without a collision system, as
 # a ChSystem does by default. ChSolverBB throws for the stiffness matrices of bushings.
@@ -62,6 +64,7 @@ record_from=${RECORD_FROM:--1}
 perturb=${PERTURB:--1}
 inertia=${INERTIA:-0}
 tension=${TENSION:-0}
+kick=${KICK:-}
 solver=${SOLVER:-bb}
 collision=${COLLISION:-1}
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
@@ -85,9 +88,11 @@ cat > "$out/rig.cpp" <<'CPP'
 #include "chrono/physics/ChContactContainerNSC.h"
 #include "chrono/physics/ChSystemNSC.h"
 #include <iostream>
+#include <memory>
 #include "chrono/solver/ChDirectSolverLS.h"
 #include "chrono/solver/ChIterativeSolverVI.h"
 #include "chrono_vehicle/ChVehicleDataPath.h"
+#include "chrono_vehicle/utils/ChVehicleUtilsJSON.h"
 #include "chrono_vehicle/tracked_vehicle/test_rig/ChTrackTestRig.h"
 #include "chrono_vehicle/tracked_vehicle/test_rig/ChTrackTestRigDataDriver.h"
 #include "chrono_vehicle/tracked_vehicle/idler/ChTranslationalIdler.h"
@@ -164,7 +169,14 @@ int main(int argc, char** argv) {
     }
     const bool track = std::atoi(argv[8]) != 0;
     const std::string assembly = argv[7];
-    ChTrackTestRig rig(assembly[0] == '/' ? assembly : GetVehicleDataFile(assembly), track, ChContactMethod::NSC);
+    const std::string file = assembly[0] == '/' ? assembly : GetVehicleDataFile(assembly);
+    // The file constructor of the rig reads the two pin templates only and dereferences a null assembly for a
+    // band file (ChTrackTestRig.cpp:98-104), so a band assembly is read first.
+    std::unique_ptr<ChTrackTestRig> owner(
+        file.find("Band") == std::string::npos
+            ? new ChTrackTestRig(file, track, ChContactMethod::NSC)
+            : new ChTrackTestRig(ReadTrackAssemblyJSON(file), track, ChContactMethod::NSC));
+    ChTrackTestRig& rig = *owner;
     // As demo_VEH_TrackTestRig: Bullet collision detection (a ChSystem has none by default).
     if (std::atoi(argv[16]))
         rig.GetSystem()->SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
@@ -215,6 +227,14 @@ int main(int argc, char** argv) {
         auto p = bodies[perturb]->GetPos();
         p.x() = std::nextafter(p.x(), 1e300);
         bodies[perturb]->SetPos(p);
+    }
+    {
+        std::istringstream kicks(argv[17]);
+        double i, v[6];
+        while (kicks >> i >> v[0] >> v[1] >> v[2] >> v[3] >> v[4] >> v[5]) {
+            bodies[size_t(i)]->SetPosDt(ChVector3d(v[0], v[1], v[2]));
+            bodies[size_t(i)]->SetAngVelParent(ChVector3d(v[3], v[4], v[5]));
+        }
     }
     auto actuators = [&](int step) {
         csv << 4 << ',' << step << ',' << rig.GetMass();
@@ -289,4 +309,4 @@ CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG $abi -fno-access-control -I"$root/src" -I"$here" -I"$build" \
     -I"$root/src/chrono/collision/bullet" -isystem "$eigen" "$out/rig.cpp" -L"$build/lib" \
     -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$out/rig"
-"$out/rig" "$out/cpp.csv" "$repo/data" "$iterations" "$steps" "$contact_steps" "$bounce" "$assembly" "$track" "$restitution" "$inputs" "$record_from" "$perturb" "$inertia" "$tension" "$solver" "$collision" > "$out/log.txt"
+"$out/rig" "$out/cpp.csv" "$repo/data" "$iterations" "$steps" "$contact_steps" "$bounce" "$assembly" "$track" "$restitution" "$inputs" "$record_from" "$perturb" "$inertia" "$tension" "$solver" "$collision" "$kick" > "$out/log.txt"

@@ -2126,7 +2126,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             });
             return { posts, offset: d[0], rideHeight: d[1], postRadius: d[2], commands };
         },
-        // Build the solved ChTrackTestRig of a single-pin or double-pin assembly with its shoes (parts as for trackAssembly)
+        // Build the solved ChTrackTestRig of a single-pin, double-pin or band assembly with its shoes (parts as for trackAssembly)
         // and take steps of dt s in a row from its initial state with the Chrono vehicle solver (ChSolverBB, 150
         // iterations). options: rideHeight, limit, delay and maxTorque as for trackTestRig, axleSpeed (the
         // initial axle speed) in rad/s, minBounceSpeed (ChSystemNSC::SetMinBounceSpeed, default 0.15) in m/s,
@@ -2143,10 +2143,12 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // that ChDistanceIdler leaves on its actuator, and the parallel-axis term that a one-connector double-pin
         // shoe adds to the wrong moment. maxIterations (1 to 4,096) is the iteration count of the solver. A chain
         // with bushings adds tensions, the force of ChTrackShoe::GetTension of each shoe in N.
+        // velocities are the bodies that start in motion, each { body, velocity, angularVelocity } in world axes.
         trackRigStep(json, parts, { rideHeight = -1, limit = 0, delay = 0, maxTorque = 0, dt, axleSpeed = 0,
-            minBounceSpeed = 0.15, compiledQuirks = false, maxIterations = 150, setpoint, setpointSpeed, axleLoad = 0, contacts = [],
+            minBounceSpeed = 0.15, compiledQuirks = false, maxIterations = 150, velocities = [], setpoint, setpointSpeed, axleLoad = 0, contacts = [],
             steps } = {}) {
-            check(typeof compiledQuirks === "boolean");
+            check(typeof compiledQuirks === "boolean" && Array.isArray(velocities) && velocities.length <= 65_536
+                && velocities.every(v => v.velocity.length === 3 && v.angularVelocity.length === 3));
             steps ??= [{ setpoint, setpointSpeed, axleLoad, contacts }];
             check(Array.isArray(steps) && steps.length >= 1 && steps.length <= 64);
             const n = steps[0].setpoint?.length;
@@ -2159,7 +2161,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(total <= 4096);
             writePartCatalog(wasm, json, parts);
             writeVectors(wasm, wasm.mesh_values, [rideHeight, limit, delay, maxTorque, dt, axleSpeed,
-                minBounceSpeed, compiledQuirks ? 1 : 0, maxIterations, n, steps.length], ...steps.flatMap(({ setpoint: p, setpointSpeed: r, axleLoad: load = 0,
+                minBounceSpeed, compiledQuirks ? 1 : 0, maxIterations, n, steps.length,
+                velocities.length, ...velocities.flatMap(v => [v.body, ...v.velocity, ...v.angularVelocity])], ...steps.flatMap(({ setpoint: p, setpointSpeed: r, axleLoad: load = 0,
                 contacts: c = [] }) => [p, r, [load, c.length],
                 c.flatMap(x => [x.a, x.b, ...x.pointA, ...x.pointB, ...x.normal, x.distance, x.radius])]));
             const d = Array.from(geometryResult(wasm, wasm.track_rig_step()));
@@ -2202,6 +2205,27 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                     transform: { position: r.slice(3, 6), rotation: r.slice(6, 10) },
                     com: { position: r.slice(10, 13), rotation: r.slice(13, 17) },
                     inertia: [r.slice(17, 20), r.slice(20, 23), r.slice(23, 26)] };
+            });
+        },
+        // Contacts of a band sprocket (sprocket: text of a SprocketBand file) with one tread body of a band track
+        // (shoe: text of a TrackShoeBandBushing file), as the collision callback of ChSprocketBand finds them. gear
+        // and tread are { position, rotation (w, x, y, z) }; lateral adds the guide pin. Each contact is { feature
+        // ("tip", "arcPositive", "arcNegative" or "guidePin"), pointA (on the gear), pointB, normal (from the gear
+        // to the tread), distance }. The compiled callback places the tooth tip half the tread thickness above
+        // the tread centre in place of half the web thickness; compiledQuirks does so too.
+        bandSprocketContacts(sprocket, shoe, gear, tread, { lateral = true, compiledQuirks = false } = {}) {
+            check(typeof sprocket === "string" && typeof shoe === "string" && typeof lateral === "boolean"
+                && typeof compiledQuirks === "boolean");
+            writeText(wasm, `${sprocket}\0${shoe}`);
+            writeVectors(wasm, wasm.mesh_values, gear.position, gear.rotation, tread.position, tread.rotation,
+                [lateral ? 1 : 0, compiledQuirks ? 1 : 0]);
+            const d = Array.from(geometryResult(wasm, wasm.track_band_sprocket()));
+            check(d.length === 1 + 11 * d[0]);
+            const features = ["tip", "arcPositive", "arcNegative", "guidePin"];
+            return Array.from({ length: d[0] }, (_, i) => {
+                const r = d.slice(1 + 11 * i, 12 + 11 * i);
+                return { feature: features[r[0]], pointA: r.slice(1, 4), pointB: r.slice(4, 7), normal: r.slice(7, 10),
+                    distance: r[10] };
             });
         },
         // The log of a ChTrackTestRigDataDriver (table text as for trackRigData) for posts posts with delay s:
@@ -2449,14 +2473,15 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         },
         // Every body of the tracked vehicle of trackedVehicle after Initialize at the chassis reference frame, read
         // from the files by the port: { side (-1 chassis, 0 left, 1 right), kind, index, mass [kg], com [m],
-        // position [m], rotation [e0, e1, e2, e3] }. The shoes of a band-bushing track are left out.
+        // position [m], rotation [e0, e1, e2, e3] }. Segment k of the web of
+        // band shoe i has the index 1000 i + k.
         trackedVehicleBodies(json, parts, chassis = { position: [0, 0, 0], rotation: [1, 0, 0, 0] }) {
             writePartCatalog(wasm, json, parts);
             writeVectors(wasm, wasm.mesh_values, chassis.position, chassis.rotation);
             const d = Array.from(geometryResult(wasm, wasm.track_vehicle_bodies()));
             check(d.length > 0 && d.length % 14 === 0);
             const kinds = ["chassis", "gear", "idlerCarrier", "idlerWheel", "arm", "roadWheel", "roller", "shoe",
-                "connectorLeft", "connectorRight"];
+                "connectorLeft", "connectorRight", "webSegment"];
             return Array.from({ length: d.length / 14 }, (_, i) => {
                 const b = d.slice(14 * i, 14 * i + 14);
                 return { side: b[0], kind: kinds[b[1]], index: b[2], mass: b[3], com: b.slice(4, 7),

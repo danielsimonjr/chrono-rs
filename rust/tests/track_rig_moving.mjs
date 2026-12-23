@@ -126,22 +126,27 @@ const contact = [0, 14, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0];
 const block = (count, rows = count) => [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, count,
     ...Array.from({ length: rows }, () => contact).flat()];
 const M = 4294967295;
-assert.notEqual(call([...head, 5, 1, ...block(1)]), 0);
+assert.notEqual(call([...head, 5, 1, 0, ...block(1)]), 0);
 // A compiled-quirks flag other than 0 or 1 is refused.
-assert.equal(call([...head.slice(0, 7), 2, 150, 5, 1, ...block(1)]), 0);
+assert.equal(call([...head.slice(0, 7), 2, 150, 5, 1, 0, ...block(1)]), 0);
 // An iteration count of 0, of 4,097 or with a fraction is refused.
 for (const bad of [0, 4097, 1.5])
-    assert.equal(call([...head.slice(0, 8), bad, 5, 1, ...block(1)]), 0);
+    assert.equal(call([...head.slice(0, 8), bad, 5, 1, 0, ...block(1)]), 0);
 for (const values of [
-    [...head, M, 1, ...block(1)],
-    [...head, 5, M, ...block(1)],
-    [...head, 5, 1, ...block(M, 1)],
-    [...head, 5, 1, ...block(4097)],
-    [...head, 5, 2, ...block(2048), ...block(2049)],
-    [...head, 5, 1, ...block(2, 1)],
-    [...head, 5, 1, ...block(1), 0],
+    [...head, M, 1, 0, ...block(1)],
+    [...head, 5, M, 0, ...block(1)],
+    [...head, 5, 1, 0, ...block(M, 1)],
+    [...head, 5, 1, 0, ...block(4097)],
+    [...head, 5, 2, 0, ...block(2048), ...block(2049)],
+    [...head, 5, 1, 0, ...block(2, 1)],
+    [...head, 5, 1, 0, ...block(1), 0],
     [...head, 5],
-    [...head.slice(0, 6), -1, 5, 1, ...block(1)],
+    // Counts of the moving bodies that would wrap, that have no rows or that name no body.
+    [...head, 5, 1, M, ...block(1)],
+    [...head, 5, 1, 1, 0, 0, 0],
+    [...head, 5, 1, 1, 1e4, 0, 0, 0, 0, 0, 0, ...block(1)],
+    [...head, 5, 1, 1, 14, NaN, 0, 0, 0, 0, 0, ...block(1)],
+    [...head.slice(0, 6), -1, 5, 1, 0, ...block(1)],
 ]) {
     assert.equal(call(values), 0);
 }

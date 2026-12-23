@@ -1,7 +1,7 @@
 use super::{
     damper::{RateLaw, Shock},
     idler::Tensioner,
-    BushingData, DoublePinJoint, DoublePinShoeSpec, DoublePinTopology, SinglePinLayout,
+    BandShoe, BushingData, DoublePinJoint, DoublePinShoeSpec, DoublePinTopology, SinglePinLayout,
     TrackAssemblyParts, TrackShoe,
 };
 use crate::{
@@ -15,13 +15,13 @@ use crate::{
 };
 use core::f64::consts::FRAC_PI_2;
 
-/// The bodies and elements of one installed single-pin or double-pin assembly.
+/// The bodies and elements of one installed single-pin, double-pin or band assembly.
 ///
 /// A track assembly as bodies, joints and force elements of a
 /// [System], as `ChTrackAssembly::Initialize` builds it from
 /// `ChSprocketSinglePin` or `ChSprocketDoublePin`, `ChTrackBrakeSimple`,
 /// `ChTranslationalDamperSuspension`, `ChTranslationalIdler`, `ChDoubleTrackWheel` and
-/// `ChTrackShoeSinglePin` or `ChTrackShoeDoublePin`.
+/// `ChTrackShoeSinglePin`, `ChTrackShoeDoublePin` or `ChTrackShoeBandBushing`.
 ///
 /// The bodies are added in the order of Chrono: the sprocket gear, then the arm and
 /// the road wheel of each suspension, the idler carrier and the idler wheel, the
@@ -63,6 +63,8 @@ use core::f64::consts::FRAC_PI_2;
 ///   revolute, with its free rotation about the pin (`ChJoint::CreateBushing`). Such a
 ///   bushing is stiff: the compiled `ChSolverBB` and `ChSolverPSOR` refuse it with an
 ///   exception, and [System::step] adds it to the matrix of the step.
+/// * A band shoe (`ChTrackShoeBandBushing`) is a tread body and its web segments, joined to
+///   each other and to the next tread by the bushings of the shoe.
 /// * With "RSDA Data" every pin has a `ChLinkRSDA` about the Y axis of its first body, with
 ///   zero torque at parallel body axes (`ChTrackAssemblySegmented::TrackBendingFunctor`).
 /// * The brake (`ChTrackBrakeSimple`) adds no load without a braking input and is not built.
@@ -72,7 +74,7 @@ use core::f64::consts::FRAC_PI_2;
 /// [crate::physics::System::set_custom_contacts].
 ///
 /// Not supported (the installer returns `None`): curve spring or damper laws, single track
-/// wheels, band shoes, and a two-connector shoe without bushings (which C++ asserts).
+/// wheels, and a two-connector shoe without bushings (which C++ asserts).
 #[derive(Clone, Debug, PartialEq)]
 pub struct TrackAssembly {
     /// The gear body.
@@ -87,7 +89,8 @@ pub struct TrackAssembly {
     pub rollers: Vec<usize>,
     /// Shoe bodies in assembly order (empty without a track).
     pub shoes: Vec<usize>,
-    /// Connector bodies of each shoe: none for a single-pin shoe, one, or left and right.
+    /// Connector bodies of each shoe: none for a single-pin shoe, one, or left and right. For
+    /// a band shoe, its web segments from the tread on.
     pub connectors: Vec<Vec<usize>>,
     /// The elements at the pins that `ChTrackShoe::GetTension` of each shoe reads (the pins
     /// between the shoe and its connectors, or the pin of a single-pin shoe).
@@ -470,8 +473,42 @@ impl Chain {
                 chain.connect_double(world, parts, shoe)?;
                 Some(chain)
             }
-            _ => None,
+            TrackShoe::Band(shoe) => {
+                let layout = parts.band_spec(location)?.assemble()?;
+                let (mass, inertia, _) = shoe.web_segment();
+                let mut chain = Self::default();
+                for frames in &layout.shoes {
+                    let (&tread, web) = frames.split_first()?;
+                    let id = body(world, shoe.tread_mass, chassis * tread, shoe.tread_inertia)?;
+                    chain.shoes.push(id);
+                    let web = web.iter().map(|&f| body(world, mass, chassis * f, inertia));
+                    chain.connectors.push(web.collect::<Option<_>>()?);
+                }
+                chain.connect_band(world, shoe)?;
+                Some(chain)
+            }
         }
+    }
+
+    // ChTrackShoeBandBushing::Connect: a bushing from the tread to the first web segment,
+    // between the segments, and from the last one to the next tread.
+    fn connect_band(&mut self, world: &mut System, shoe: &BandShoe) -> Option<()> {
+        let (_, _, length) = shoe.web_segment();
+        for i in 0..self.shoes.len() {
+            let mut b = self.shoes[i];
+            let mut ahead = Vec3::new(shoe.tooth_base_length / 2., 0., 0.);
+            let next = self.shoes[(i + 1) % self.shoes.len()];
+            for (n, &a) in self.connectors[i].iter().chain([&next]).enumerate() {
+                let hinge = DoublePinJoint::Revolute;
+                let link = pin(world, hinge, a, b, ahead, Some(&shoe.bushing))?;
+                if n == 0 {
+                    self.pins.push(vec![link]);
+                }
+                b = a;
+                ahead = Vec3::new(length / 2., 0., 0.);
+            }
+        }
+        Some(())
     }
 
     fn sign(&self) -> f64 {

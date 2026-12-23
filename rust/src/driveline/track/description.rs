@@ -10,7 +10,7 @@
 //! [TrackAssemblyParts] turns the parts into the specifications of the chain
 //! assembly. The `Output` flags only select what Chrono writes to its output
 //! files; the reader checks their type and drops them.
-use super::band::BandShoe;
+use super::band::{BandShoe, BandSpec, BandWheel};
 use super::{
     shoe::{index, positive},
     DamperSuspension, DoublePinSpec, Idler, SinglePinSpec, SprocketProfile, TrackShoe,
@@ -473,6 +473,40 @@ impl TrackAssemblyParts {
         positive(spec.pitch).then_some(spec)
     }
 
+    /// The belt specification of a band assembly at `origin` in the chassis frame, as
+    /// `ChTrackAssemblyBand::FindAssemblyPoints` reads it. `None` for a pin assembly. Rollers do
+    /// not enter the layout.
+    pub fn band_spec(&self, origin: Vec3) -> Option<BandSpec> {
+        let TrackShoe::Band(shoe) = &self.shoe else {
+            return None;
+        };
+        let road_wheels = self
+            .wheel_centers(origin)?
+            .into_iter()
+            .zip(&self.suspensions)
+            .map(|(position, s)| BandWheel {
+                position,
+                radius: s.wheel.radius,
+            })
+            .collect();
+        let spec = BandSpec {
+            sprocket: BandWheel {
+                position: origin + self.description.sprocket.location,
+                radius: self.sprocket.assembly_radius(),
+            },
+            idler: BandWheel {
+                position: origin + self.description.idler.location,
+                radius: self.idler_wheel.radius,
+            },
+            road_wheels,
+            tread_length: shoe.tooth_base_length,
+            web_length: shoe.web_length,
+            web_segments: shoe.web_segments,
+            count: self.description.shoes.count,
+        };
+        spec.valid().then_some(spec)
+    }
+
     /// The double-pin chain specification of an assembly at `origin`. `None` for a
     /// single-pin assembly and for road wheels of different radii. Rollers do not
     /// enter the layout, as in `ChTrackAssemblyDoublePin::Assemble`.
@@ -788,7 +822,27 @@ impl TrackedVehicleParts {
                         }
                     }
                 }
-                TrackShoe::Band(_) => {}
+                TrackShoe::Band(shoe) => {
+                    let (mass, ..) = shoe.web_segment();
+                    if shoe.web_segments > 1000 {
+                        return None;
+                    }
+                    for (i, frames) in track
+                        .band_spec(offset)?
+                        .assemble()?
+                        .shoes
+                        .iter()
+                        .enumerate()
+                    {
+                        let (&tread, web) = frames.split_first()?;
+                        let kind = BodyKind::Shoe;
+                        put(side, kind, i, shoe.tread_mass, world(tread), Vec3::ZERO);
+                        for (k, &f) in web.iter().enumerate() {
+                            let kind = BodyKind::WebSegment;
+                            put(side, kind, 1000 * i + k, mass, world(f), Vec3::ZERO);
+                        }
+                    }
+                }
             }
         }
         Some(out)
@@ -808,6 +862,8 @@ pub enum BodyKind {
     Shoe,
     ConnectorLeft,
     ConnectorRight,
+    /// A web segment of a band shoe.
+    WebSegment,
 }
 
 /// A body of a tracked vehicle placed by [TrackedVehicleParts::bodies].
@@ -816,7 +872,8 @@ pub struct PlacedBody {
     /// `None` for the chassis, else 0 left and 1 right.
     pub side: Option<usize>,
     pub kind: BodyKind,
-    /// Index of the suspension, roller or shoe; 0 for a single part.
+    /// Index of the suspension, roller or shoe; 0 for a single part. Segment `k` of the web of
+    /// shoe `i` has the index `1000 i + k`.
     pub index: usize,
     /// Mass in kg.
     pub mass: f64,

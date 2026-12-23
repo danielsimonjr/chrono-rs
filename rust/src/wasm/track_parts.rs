@@ -392,7 +392,7 @@ fn rig_step_input<'a>(
     Some((command, hits, rest))
 }
 
-/// Build the solved track test rig ([track::RigDynamics]) of a single-pin or double-pin assembly with
+/// Build the solved track test rig ([track::RigDynamics]) of a single-pin, double-pin or band assembly with
 /// its shoes, from the text input of [track_test_rig], and take k steps in a row from its
 /// initial state. The numbers are the ride height, the displacement limit, the delay,
 /// the maximum torque, the step in s, the initial axle shaft speed in rad/s, the minimum
@@ -400,7 +400,8 @@ fn rig_step_input<'a>(
 /// behaviour or 0 for the documented one ([track::TrackTestRig::compiled_quirks]: the mass,
 /// the actuator offset of a distance idler, the inertia of a double connector), the solver
 /// iterations ([track::RigDynamics::set_max_iterations]), the post count n, the step count k (1 to 64),
-/// then per step the n setpoints in m, their n rates
+/// the count of the bodies that start in motion (at most 65,536) and per such body its index, its
+/// velocity in m/s and its angular velocity in rad/s in world axes, then per step the n setpoints in m, their n rates
 /// in m/s, the axle load in N·m, the contact count m and per contact the two body indices,
 /// the witness points on A and B, the unit normal from A to B, the signed distance and the
 /// effective radius (13 numbers). One call takes at most 4,096 contacts in all. Return the body
@@ -414,9 +415,15 @@ fn rig_step_input<'a>(
 #[no_mangle]
 pub extern "C" fn track_rig_step() -> usize {
     let input = Input::take();
-    let [ride, limit, delay, torque, dt, speed, bounce, quirks, iterations, n, k, rest @ ..] =
+    let [ride, limit, delay, torque, dt, speed, bounce, quirks, iterations, n, k, moving, rest @ ..] =
         &input[..]
     else {
+        return 0;
+    };
+    if moving.fract() != 0. || !(0. ..=65_536.).contains(moving) {
+        return 0;
+    }
+    let Some((moving, rest)) = rest.split_at_checked(7 * *moving as usize) else {
         return 0;
     };
     if iterations.fract() != 0. || !(1. ..=4096.).contains(iterations) {
@@ -457,6 +464,17 @@ pub extern "C" fn track_rig_step() -> usize {
         rig.set_min_bounce_speed(*bounce)?;
         rig.set_max_iterations(*iterations as usize)?;
         rig.train.shafts[0].speed = *speed;
+        for &[id, vx, vy, vz, wx, wy, wz] in moving.as_chunks::<7>().0 {
+            let v = crate::math::Vec3::new(vx, vy, vz);
+            let w = crate::math::Vec3::new(wx, wy, wz);
+            let index = id.fract() == 0. && (0. ..65_536.).contains(&id);
+            if !index || !v.is_finite() || !w.is_finite() {
+                return None;
+            }
+            let body = rig.world.body_mut(id as usize)?;
+            body.velocity = v;
+            body.angular_velocity = w;
+        }
         let tensions = rig.tension(0).map_or(0, |_| rig.assembly.shoes.len());
         let mut out = vec![rig.world.bodies().len() as f64, tensions as f64];
         for (command, hits) in &steps {
@@ -567,6 +585,47 @@ pub extern "C" fn track_rig_log() -> usize {
         let size = text.len();
         INPUT.with_borrow_mut(|bytes| *bytes = text.into_bytes());
         size
+    })
+}
+
+/// Contacts of a band sprocket with one tread body ([track::BandContacts]). The text input is a
+/// SprocketBand file, NUL and a TrackShoeBandBushing file. The numbers are the gear pose and the
+/// tread pose (each position xyz and rotation wxyz), 1 or 0 for the guide pin contact, and 1 for the
+/// compiled height of the tooth tip or 0 for the documented one. Return the contact count, then per
+/// contact its feature (0 tip, 1 and 2 the +X and -X flank, 3 guide pin), the points on the gear and
+/// on the tread, the normal from the gear to the tread and the signed distance (11 numbers).
+/// Returns 0 for invalid input.
+#[no_mangle]
+pub extern "C" fn track_band_sprocket() -> usize {
+    let input = Input::take();
+    let Ok(v) = <[f64; 16]>::try_from(&input[..]) else {
+        return 0;
+    };
+    if v[14..].iter().any(|&f| f != 0. && f != 1.) {
+        return 0;
+    }
+    let frame = |r: &[f64]| crate::math::Frame {
+        position: crate::math::Vec3::new(r[0], r[1], r[2]),
+        rotation: crate::math::Quat::new(r[3], r[4], r[5], r[6]),
+    };
+    let hits = parse(|text| {
+        let (gear, shoe) = text.split_once('\0')?;
+        let gear = track::TrackSprocket::from_json(gear)?;
+        let mut profiles = track::BandContacts::new(&gear, &track::BandShoe::from_json(shoe)?)?;
+        profiles.compiled_quirks = v[15] == 1.;
+        profiles.contacts(frame(&v[..7]), frame(&v[7..14]), v[14] == 1.)
+    });
+    hits.map_or(0, |hits| {
+        let mut out = vec![hits.len() as f64];
+        for h in &hits {
+            let c = h.contact;
+            out.push(f64::from(h.feature as u8));
+            for p in [c.point_a, c.point_b, c.normal] {
+                out.extend([p.x, p.y, p.z]);
+            }
+            out.push(c.depth);
+        }
+        input.publish_within(out, MAX_OUTPUT)
     })
 }
 

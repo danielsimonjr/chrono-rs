@@ -1276,7 +1276,7 @@ item or a test that never names the item.
 | [ChTranslationalIdler.h](ChTranslationalIdler.h.tsv) | 18 | 6 | 6 | 6 | 1 |
 | [DistanceIdler.h](DistanceIdler.h.tsv) | 10 | 1 | 1 | 1 | 1 |
 | [TranslationalIdler.h](TranslationalIdler.h.tsv) | 11 | 1 | 1 | 1 | 1 |
-| [ChSprocketBand.h](ChSprocketBand.h.tsv) | 10 | 3 | 3 | 3 | 5 |
+| [ChSprocketBand.h](ChSprocketBand.h.tsv) | 10 | 2 | 2 | 2 | 5 |
 | [ChSprocketDoublePin.h](ChSprocketDoublePin.h.tsv) | 9 | 1 | 1 | 1 | 0 |
 | [ChSprocketSinglePin.h](ChSprocketSinglePin.h.tsv) | 8 | 1 | 1 | 1 | 2 |
 | [SprocketBand.h](SprocketBand.h.tsv) | 19 | 2 | 2 | 2 | 11 |
@@ -1293,9 +1293,9 @@ item or a test that never names the item.
 | [ChTrackTestRigRoadDriver.h](ChTrackTestRigRoadDriver.h.tsv) | 6 | 2 | 2 | 2 | 0 |
 | [ChTrackTestRigVisualSystemIRR.h](ChTrackTestRigVisualSystemIRR.h.tsv) | 12 | 12 | 12 | 12 | 0 |
 | [ChTrackTestRigVisualSystemVSG.h](ChTrackTestRigVisualSystemVSG.h.tsv) | 4 | 4 | 4 | 4 | 0 |
-| [ChTrackAssemblyBand.h](ChTrackAssemblyBand.h.tsv) | 7 | 7 | 7 | 7 | 0 |
+| [ChTrackAssemblyBand.h](ChTrackAssemblyBand.h.tsv) | 7 | 2 | 2 | 2 | 0 |
 | [ChTrackAssemblyBandANCF.h](ChTrackAssemblyBandANCF.h.tsv) | 17 | 17 | 17 | 17 | 0 |
-| [ChTrackAssemblyBandBushing.h](ChTrackAssemblyBandBushing.h.tsv) | 7 | 5 | 5 | 5 | 0 |
+| [ChTrackAssemblyBandBushing.h](ChTrackAssemblyBandBushing.h.tsv) | 7 | 3 | 3 | 3 | 0 |
 | [ChTrackAssemblyDoublePin.h](ChTrackAssemblyDoublePin.h.tsv) | 9 | 2 | 2 | 2 | 0 |
 | [ChTrackAssemblySegmented.h](ChTrackAssemblySegmented.h.tsv) | 7 | 3 | 3 | 3 | 0 |
 | [ChTrackAssemblySinglePin.h](ChTrackAssemblySinglePin.h.tsv) | 8 | 2 | 2 | 2 | 0 |
@@ -1303,9 +1303,9 @@ item or a test that never names the item.
 | [TrackAssemblyBandBushing.h](TrackAssemblyBandBushing.h.tsv) | 10 | 1 | 1 | 1 | 0 |
 | [TrackAssemblyDoublePin.h](TrackAssemblyDoublePin.h.tsv) | 10 | 1 | 1 | 1 | 0 |
 | [TrackAssemblySinglePin.h](TrackAssemblySinglePin.h.tsv) | 10 | 1 | 1 | 1 | 0 |
-| [ChTrackShoeBand.h](ChTrackShoeBand.h.tsv) | 40 | 10 | 10 | 10 | 16 |
+| [ChTrackShoeBand.h](ChTrackShoeBand.h.tsv) | 40 | 8 | 8 | 8 | 16 |
 | [ChTrackShoeBandANCF.h](ChTrackShoeBandANCF.h.tsv) | 18 | 18 | 18 | 18 | 0 |
-| [ChTrackShoeBandBushing.h](ChTrackShoeBandBushing.h.tsv) | 18 | 14 | 15 | 15 | 0 |
+| [ChTrackShoeBandBushing.h](ChTrackShoeBandBushing.h.tsv) | 18 | 7 | 8 | 8 | 0 |
 | [ChTrackShoeDoublePin.h](ChTrackShoeDoublePin.h.tsv) | 27 | 8 | 8 | 8 | 0 |
 | [ChTrackShoeSegmented.h](ChTrackShoeSegmented.h.tsv) | 7 | 5 | 5 | 5 | 0 |
 | [ChTrackShoeSinglePin.h](ChTrackShoeSinglePin.h.tsv) | 15 | 3 | 3 | 3 | 4 |
@@ -1441,7 +1441,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27699 | 10564 | 12314 | 11817 | 2378 |
+| **All reviewed declarations** | 27699 | 10547 | 12297 | 11800 | 2378 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

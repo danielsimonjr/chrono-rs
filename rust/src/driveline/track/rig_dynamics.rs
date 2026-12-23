@@ -1,6 +1,6 @@
 use super::{
     assembly::{PinLink, TrackAssembly},
-    RigCommand, TrackAssemblyParts, TrackBrake, TrackShoe, TrackTestRig,
+    RigCommand, ShoeContact, TrackAssemblyParts, TrackBrake, TrackShoe, TrackTestRig,
 };
 use crate::{
     brake::ShaftBrake,
@@ -44,7 +44,7 @@ pub const VEHICLE_BB_ITERATIONS: usize = 150;
 /// The materials follow Chrono, whose materials hold `float` values: the post material
 /// is the default `ChContactMaterialData` (friction 0.8, restitution 0.01), the gear
 /// has the sprocket material, the wheels and rollers theirs, and the shoes the material of their
-/// pad shapes. NSC contacts combine the smaller friction and restitution of the two
+/// pad shapes (of a band shoe, its body material). NSC contacts combine the smaller friction and restitution of the two
 /// bodies.
 ///
 /// Contacts come from [System::set_custom_contacts]: pass them to [RigDynamics::advance].
@@ -83,17 +83,12 @@ fn float(m: Material) -> Material {
 }
 
 impl RigDynamics {
-    /// Build the rig of a single-pin or double-pin assembly with the settings of `rig` (made by
+    /// Build the rig of a single-pin, double-pin or band assembly with the settings of `rig` (made by
     /// [TrackTestRig::new] with the same `create_track`). `None` for an assembly that
     /// [TrackAssembly::install] does not build. With "Bushing Data" the compiled rig throws in
     /// its first step, because `ChSolverBB` refuses stiffness matrices; this one solves the
     /// bushings with the other rows ([System::step]).
     pub fn new(parts: &TrackAssemblyParts, rig: TrackTestRig, create_track: bool) -> Option<Self> {
-        let (contact, connector) = match &parts.shoe {
-            TrackShoe::SinglePin(shoe) => (&shoe.contact, None),
-            TrackShoe::DoublePin(shoe) => (&shoe.contact, Some(shoe)),
-            _ => return None,
-        };
         let mut world = System::new(Vec3::new(0., 0., -9.81));
         world.set_nsc(Some(Nsc {
             recovery: 1.,
@@ -134,8 +129,12 @@ impl RigDynamics {
             TrackBrake::Simple(_) => None,
         };
         // Materials.
-        let pad = contact.shapes.first()?.material;
-        let shoe_material = *contact.materials.get(pad)?;
+        let first = |c: &ShoeContact| c.materials.get(c.shapes.first()?.material).copied();
+        let (shoe_material, link_material) = match &parts.shoe {
+            TrackShoe::SinglePin(shoe) => (first(&shoe.contact)?, None),
+            TrackShoe::DoublePin(shoe) => (first(&shoe.contact)?, Some(shoe.connector_material)),
+            TrackShoe::Band(shoe) => (shoe.body_material, Some(shoe.body_material)),
+        };
         let set = |world: &mut System, id: usize, m: Material| -> Option<()> {
             world.body_mut(id)?.material = float(m);
             Some(())
@@ -151,12 +150,12 @@ impl RigDynamics {
         for &s in &assembly.shoes {
             set(&mut world, s, shoe_material)?;
         }
-        if let Some(shoe) = connector {
+        for &c in assembly.connectors.iter().flatten() {
+            set(&mut world, c, link_material?)?;
+        }
+        if let (TrackShoe::DoublePin(shoe), true) = (&parts.shoe, rig.compiled_quirks) {
             for &c in assembly.connectors.iter().flatten() {
-                set(&mut world, c, shoe.connector_material)?;
-                if rig.compiled_quirks {
-                    world.body_mut(c)?.inertia = shoe.connector_body(true).1;
-                }
+                world.body_mut(c)?.inertia = shoe.connector_body(true).1;
             }
         }
         // Posts.
