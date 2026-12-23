@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-class CH_ROS_API ChROSManager	51	rust/src/ros/handlers.rs handlers driven by the caller	createRosHandler	rust/tests/ros_handlers.rs — The caller advances each handler with the time step and sends what it returns; no manager object.
+class CH_ROS_API ChROSManager	51	rust/src/ros/handlers.rs publish	createRosHandler	rust/tests/ros_handlers.rs — partial: no manager object, no Initialize and no Update. The caller advances each handler and sends each Publication with publish, as handlers_publish_and_subscribe_through_a_node does.
 explicit ChROSManager	55	rust/src/net/node.rs Node::new	createRosHandler	rust/tests/net_group.rs — See ChROSBridge.
 void SetChannelCapacity	64	missing: the shared-memory ring sizes; replaced by the group transport	missing: the shared-memory ring sizes; replaced by the group transport	missing — the shared-memory ring sizes; replaced by the group transport
 void Initialize	70	rust/src/net/node.rs Node::join	missing: internal	rust/tests/net_group.rs — See ChROSBridge.

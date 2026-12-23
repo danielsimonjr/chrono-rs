@@ -9,7 +9,7 @@ void SetBlob	65	rust/src/ros/message.rs MessageBuilder::set_blob	missing: intern
 void SetBlobCopy	67	rust/src/ros/message.rs MessageBuilder::set_blob	missing: internal to the handlers	rust/tests/ros_handlers.rs — Same function as SetBlob.
 void SetBlobBytes	71	rust/src/ros/message.rs MessageBuilder::set_bytes, set_f32_slice, set_f64_slice	missing: internal to the handlers	rust/tests/ros_handlers.rs — The element count follows from the byte count and the field type.
 void SetStringArray	73	rust/src/ros/message.rs MessageBuilder::set_strings	missing: internal to the handlers	missing — no cited test names it (ros_handlers.rs). String arrays and sequences.
-ChROSMessage Nested	77	rust/src/ros/message.rs dot paths of every setter	missing: internal to the handlers	rust/tests/ros_handlers.rs — A nested field is addressed as a.b.c instead of a view object.
+ChROSMessage Nested	77	rust/src/ros/message.rs MessageBuilder::locate	missing: internal to the handlers	rust/tests/ros_handlers.rs — A private function: a nested field is addressed as a.b.c instead of a view object. Reached through MessageBuilder::set_f64, whose unknown nested paths and paths through a non-message field the test rejects.
 ChROSMessage AppendMessage	79	rust/src/ros/message.rs MessageBuilder::append	missing: internal to the handlers	rust/tests/ros_handlers.rs — Returns the appended element builder.
 void SetTime	84	rust/src/ros/message.rs MessageBuilder::set_time	missing: internal to the handlers	rust/tests/ros_handlers.rs — builtin_interfaces/Time from seconds.
 void Clear	87	rust/src/ros/message.rs MessageBuilder::clear	missing: internal to the handlers	rust/src/ros/message.rs tests::clear_restores_the_defaults — Every field encodes as its default again.
