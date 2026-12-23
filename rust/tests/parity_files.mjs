@@ -123,6 +123,7 @@ assert.equal(csv([["a", 'say "b"']], ["x", "y"]), '"x","y"\r\n"a","say ""b"""\r\
         ["rust/tests/frame.mjs", "import { run } from \"./common/run.mjs\";\n"],
         ["rust/tests/common/run.mjs", "export const run = ops => ops.inverse([]);\n"],
         ["rust/tests/other.rs", "fn t() { Pose; }\n"],
+        ["rust/gpu/tests/frame.rs", "fn t() { Frame::new().inverse(); }\n"],
     ]);
     const row = (rustField, js, evidence, name = "Inverse()") => ["src/chrono/core/ChFrame.h", "9", name, rustField, js, evidence];
     const good = row("rust/src/math.rs Frame::inverse", "createFrameOps.inverse", "rust/tests/frame.rs + rust/tests/frame.mjs — Inverse.");
@@ -143,6 +144,12 @@ assert.equal(csv([["a", 'say "b"']], ["x", "y"]), '"x","y"\r\n"a","say ""b"""\r\
     assert.deepEqual(kinds([row("missing", "createFrameOps.compose", "rust/tests/frame.mjs — Unrelated.")]), ["test-unnamed"]);
     assert.deepEqual(kinds([row("rust/src/math.rs Frame::inverse", "missing", "rust/tests/other.rs (not named) — Runs a step.")]), []);
     assert.deepEqual(kinds([row("rust/src/math.rs Frame::inverse", "missing", "rust/tests/absent.rs (not named) — No file.")]), ["test-file"]);
+    // Tests of the GPU crate must name the item too.
+    assert.deepEqual(kinds([row("rust/src/math.rs Frame::inverse", "missing", "rust/gpu/tests/frame.rs — On a GPU.")]), []);
+    assert.deepEqual(kinds([row("rust/src/math.rs Frame::far_member", "missing", "missing")]), ["rust-member-elsewhere"]);
+    assert.deepEqual(kinds([row("rust/src/other.rs Body::far_member", "missing", "rust/gpu/tests/frame.rs — Other.")]), ["test-unnamed"]);
+    assert.deepEqual(kinds([row("rust/src/other.rs Body::far_member", "missing", "rust/gpu/tests/frame.rs (not named) — Runs.")]), []);
+    assert.deepEqual(kinds([row("missing", "missing", "rust/gpu/tests/absent.rs — No file.")]), ["test-file"]);
     // A generic member needs the type in the test too.
     assert.deepEqual(kinds([row("rust/src/other.rs Body::new", "missing", "rust/tests/frame.rs — Other type.")]), ["test-unnamed"]);
     // Evidence that starts with missing claims no test; a destructor may use prose.
