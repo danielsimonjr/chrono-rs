@@ -452,7 +452,7 @@ pub(crate) fn cylinder_hit<const SURFACE: bool>(
             if range > near && range < nearest {
                 let x = origin.x + d.x * range;
                 let y = origin.y + d.y * range;
-                if x.hypot(y) <= radius {
+                if crate::math::hypot(x, y) <= radius {
                     return Some((range, d.z.abs(), sign * Vec3::Z));
                 }
             }

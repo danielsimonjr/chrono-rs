@@ -107,7 +107,7 @@ impl Beam {
                     // Intersect the ray (x,y) with the ellipse for its square
                     // ring. Factoring a*b avoids underflow for narrow beams.
                     let ring = x.abs().max(y.abs()) / width;
-                    let scale = a.max(b) / (b * x).hypot(a * y);
+                    let scale = a.max(b) / crate::math::hypot(b * x, a * y);
                     (a.min(b) * (x * scale * ring), a.min(b) * (y * scale * ring))
                 } else {
                     (a * (x / width), b * (y / width))

@@ -31,8 +31,8 @@ impl Noise {
         if self == Self::default() || intensity <= 0. {
             return Some((position, intensity));
         }
-        let xy = position.x.hypot(position.y);
-        let range = xy.hypot(position.z);
+        let xy = crate::math::hypot(position.x, position.y);
+        let range = crate::math::hypot(xy, position.z);
         if !range.is_finite() {
             return None;
         }
