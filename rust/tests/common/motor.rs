@@ -1,6 +1,8 @@
 //! Closed form of a ChLinkMotorRotationAngle that follows a ChFunctionSetpoint: the angle and the angular speed of a body
 //! that the motor holds to a single hinge, one step at a time. The speed of a step is the backward difference of the
-//! setpoint, minus twice the residual per second clamped at 0.6, all divided by the scalar part of the residual.
+//! setpoint, minus twice the residual per second clamped at 0.6, all divided by the scalar part of the residual. With a
+//! ChFunctionSetpoint the residual is the one of the last Update, which holds the setpoint of the previous step (the
+//! first step updates afresh), as DoStepDynamics alone does without contacts (`Drive::set_stale_residual`).
 #![allow(dead_code)]
 pub struct Motor {
     pub angle: f64,
@@ -35,7 +37,8 @@ impl Motor {
             .target
             .filter(|_| self.feed_forward)
             .map_or(0., |t| (target - t) / self.dt);
-        let half = 0.5 * (self.angle - target);
+        let held = self.target.filter(|_| self.feed_forward).unwrap_or(target);
+        let half = 0.5 * (self.angle - held);
         self.speed = (rate - 2. * (half.sin() / self.dt).clamp(-0.6, 0.6)) / half.cos();
         self.angle += self.speed * self.dt;
         self.target = Some(target);

@@ -1837,7 +1837,8 @@ world.step(0.0002);
 console.log(world.pointToWorld(arm, [0.5, 0, 0]));
 ```
 
-- `addSpherical(a, b, point)` keeps two anchors coincident. `addRevolute(a, b, point, axis)` also restricts rotation to the hinge axis. Specify both point and axis in world coordinates at assembly. `addWeld(a, b)` locks the current relative pose. Use small steps to limit drift from linearized projection.
+- `addSpherical(a, b, point)` keeps two anchors coincident, its residual in world axes; `addLockSpherical(a, b, point)` is ChLinkLockSpherical (or ChLinkMateSpherical), its residual in the axes of a marker on body b. `addRevolute(a, b, point, axis)` also restricts rotation to the hinge axis. Specify both point and axis in world coordinates at assembly. `addWeld(a, b)` locks the current relative pose; `addWeld(a, b, point)` is ChLinkLockLock (or ChLinkMateFix) at a world point, its residual in the axes of marker B (world axes at assembly, then fixed to body b), so a weld or a ball joint on a turning body follows the C++ while it removes an error ([joint_weld_turning.rs](tests/joint_weld_turning.rs), 6.4e-13 against the compiled classes). Use small steps to limit drift from linearized projection.
+- `addLinearSetpointMotor(a, b, point, axis, recoverySpeed)` and `addAngleSetpointMotor(a, b, point, rotation, travel)` are ChLinkMotorLinearPosition (FREE guide) and ChLinkMotorRotationAngle driven by a ChFunctionSetpoint; command them with `setPositionSetpoint(handle, metres)` and `setSteering(handle, input)` before each step. By default the step corrects toward the setpoint of the last step while it follows the new rate, as DoStepDynamics alone does without contacts (`Drive::set_stale_residual`, on for every setpoint drive); `setStaleResidual(handle, false)` corrects toward the new setpoint, the order of a caller that runs ChSystem::Update after the command ([motor_setpoint_residual.rs](tests/motor_setpoint_residual.rs), 7e-15 against the compiled motors).
 - `addLockRevolute(a, b, point, orientation)` follows Chrono's `ChLinkLockRevolute`. The scalar-first quaternion sets the world orientation of both markers. Their local Z axis is free to turn. For a hinge along world Y, use `[Math.SQRT1_2, -Math.SQRT1_2, 0, 0]`. Rust takes the same world pose as `Joint::lock_revolute(a, b, frame, world.bodies())`.
 - Use `addRevolute` for `ChLinkRevolute`. The direct joint measures pivot separation in world axes. The Lock formulation measures it in marker B's rotating axes, so keep the original body order when reproducing a model. Both accept simple brakes. Checkpoints with a Lock hinge store both local marker rotations and require a reader that supports anchored subtag 4.
 - `addSpringAt(a, b, localA, localB, length, stiffness, damping)` uses attachment points in each body's local frame. `addTorsion(a, b, axis, stiffness, damping, preload = 0)` uses a world axis that subsequently follows A and takes the current angle as rest. Positive preload applies torque to B along the axis. Pair it with a hinge for coaxial motion. Keep relative rotation below π per step for turn counting.
@@ -2504,6 +2505,53 @@ friction at zero slip speed with a zero slip threshold gives the limit, no
 tangential force, where Chrono divides 0 by 0. The full SMC
 time step and its stack remain.
 
+### Multicore iterative solvers
+
+`multicore_contact::solver` ports the iterations of Chrono::Multicore on one
+rigid contact Schur problem N = D^T M^-1 D + E: ChSolverMulticoreAPGD,
+APGDREF, BB, SPGQP, Jacobi, GS (Gauss-Seidel), CG and MinRes, with the
+product of ChSchurProduct (including the sub-block products of a stage below
+the layout) and the projection of ChConstraintRigidRigid. `SchurProblem`
+takes D^T and M^-1 D as entries in Eigen storage order; `solveMulticoreContacts`
+is the Wasm entry point. The dense sums follow Eigen's two-lane packet order
+and the sparse sums the storage order, so every branch on a scalar goes the
+compiled way: the [C++ comparison](tests/multicore_solvers.rs) runs each
+solver for 1, 10 and 100 iterations on the problem of one compiled
+ChSystemMulticoreNSC step in the NORMAL, SLIDING and SPINNING layouts (72
+solves, with the residual histories and the early exits at step × tolerance)
+and at the stages below the layout from a nonzero start (24 solves),
+and native and Wasm results match bit for bit under a declared bound of 1e-12.
+The sliding APGD scenes call the same APGD, and the sphere step the same Jacobi. The compiled quirks are kept and
+documented: the APGD and APGDREF step estimates read a product that cleared
+its own input (L = 1), the Armijo test of BB never backtracks below 10e29,
+and CG returns its unset iteration member (0); its convergence norm reads a
+partial last triple past the end of the vector, which the port pads with
+zeros. APGDREF without iterations returns ones (its gamma_hat), as compiled. A problem takes at most
+65536 contacts (2048 through Wasm), 24576 velocities, 2^20 entries per matrix
+(2^18 through Wasm), 2^21 entries of N and 10000 iterations; invalid input
+leaves the impulses unchanged.
+`multicore_contact::settings` holds the defaults of `solver_settings` and
+`solver_measures`, one test each.
+
+`multicore_contact::constraints::RigidRigid` builds the rows of
+ChConstraintRigidRigid from the contacts of the multicore collision system
+(`RigidContact`) and the body states: `Build_D` with `Orthogonalize`, b and E
+of `Build_b` and `Build_E`, the inverse mass matrix with the full or the
+diagonal inertia tensor, M^-1 D, `M_invk = v + M^-1 hf`, `R_full` and the
+velocity of `ComputeImpulses`. On the same three compiled steps every entry of
+D^T and M^-1 D, b, E, `M_invk` and `R_full` matches bit for bit, and the
+built problem gives the same APGD result as the compiled one;
+`buildMulticoreContacts` returns them in Wasm and feeds
+`solveMulticoreContacts`; given the impulses it adds the contact forces of
+`ChSystemMulticoreNSC::CalculateContactForces` (Fc = D γ / h, the values of
+`GetBodyContactForce` and `GetBodyContactTorque`), bit for bit on the same
+steps. A build takes at most 65536 contacts (2048 through Wasm) and 4096
+bodies. Of 44 one-line mutations of the solvers, the sum order, the Jacobian
+and the mass terms, 42 fail a test. The two that pass cannot change a result
+of the tables: the restart of CG every 100 iterations lies beyond the longest
+run, and the product has no sub-block of a SPINNING stage below its layout.
+`ComputeImpulses` has no Wasm export.
+
 ### Blender scene options
 
 To show mate axes, provide `frameLinks` with a list for each frame.
@@ -2732,6 +2780,10 @@ contact witnesses and grain energy. For peridynamics,
 and a box safety margin. The reference uses frictionless scalar contacts.
 
 ### Granular simulation units
+
+`parseDemJson(source, text)` and `dem::json::parse_json(text, &mut params)` read the settings files of the DEM demos (`data/dem/*.json`) as `ParseJSON` of ChDemJsonParser.h: comments are allowed, a member of another type is skipped, `float` members are rounded to single precision, and an unknown enumeration name rejects the file. The C++ writes the members before an unknown name and wraps a negative `psi_T`; the port rejects such a file with the parameters unchanged. `rust/tests/dem_json.rs` compares all 42 members with the compiled parser.
+
+`demSphereDecomposition(source, obj, { scaling, offset, radius })` and `dem::decomp::sphere_decomposition` cover the triangles of a mesh with sphere centres in rows parallel to one edge, as `MeshSphericalDecomposition<float>` of ChDemSphereDecomp.h. `rust/tests/dem_sphere_decomp.rs` matches every centre of the compiled template exactly, with the coordinates of the mesh rounded to single precision as tinyobjloader stores them. The C++ loops have no bound: the row loop ends only when a row is at most 1.5 radii wide, and on a flat obtuse sliver the width falls by about 26 radii per row and grows again past the apex, so at most radii no row lands in that window and the C++ allocates until `std::bad_alloc`. The sliver ends at radius 0.2358 and 0.2853 and runs out of memory at 0.2357 and 0.2854, in the C++ and in the port; the port rejects such a mesh at 2^20 centres (about 8 ms through WebAssembly).
 
 `createDemUnits(source, options)` and `dem::units::SimulationUnits` derive
 the scaled units of the C++ granular solver: the mass, time and length of
@@ -9684,7 +9736,8 @@ Use `const logger = await createSeatLogger(source, 0.001)` and call `logger.add(
 - `NoiseModel::normal`, `normal_drift`, `random_walks` and `none` follow ChNoiseModel. They reproduce the GCC `std::minstd_rand` and `std::normal_distribution` sequence for an explicit seed, including the cached second variate of the drift and the discarded sign draw of the walk. Chrono seeds from the clock instead. The walk ignores its mean, as in Chrono.
 - The default stamps follow the buffer documentation. `set_compiled_quirks(true)` (`compiledQuirks`) gives the compiled values. The GPS is then stamped with the previous keyframe time, which is zero without a window. The tachometer keeps a zero stamp and launch count. The magnetometer returns NaN at the magnetic pole. A random walk with an update rate of zero takes one step per call, as Chrono does after its division by zero (`NoiseModel::random_walks_compiled`); without the option that rate is rejected. An infinite or negative rate is always rejected: the C++ loop never ends.
 - The accelerometer reports the point acceleration in world axes plus the body-rotated opposite of gravity, as Chrono does. The gyroscope and tachometer use body axes and ignore the offset rotation.
-- `sensor::json::read_sensor_json(text, template, parent, offset, seed, time)` and `manager.addSensorJson(text, { parent, time, offset, seed, template })` read the GPS, accelerometer, gyroscope and magnetometer files of ChSensorUtilsJSON, such as `data/sensor/json/generic/GPS.json`. Noise means and deviations are rounded to single precision, as in Chrono. Chrono reads `Collection Window`; the shipped files say `Collection Time`, which neither code reads. The random walk has no JSON form. A `Filters` list may hold only the access filter of the sensor. `describe(id)` returns the stored settings.
+- `sensor::json::read_sensor_json(text, template, parent, offset, seed, time)` and `manager.addSensorJson(text, { parent, time, offset, seed, template })` read the GPS, accelerometer, gyroscope and magnetometer files of ChSensorUtilsJSON, such as `data/sensor/json/generic/GPS.json`. Noise means and deviations are rounded to single precision, as in Chrono. Chrono reads `Collection Window`; the shipped files say `Collection Time`, which neither code reads. The random walk has no JSON form. A `Filters` list of a dynamic sensor may hold only its access filter. `describe(id)` returns the stored settings.
+- `sensor::json::read_optical_sensor_json(text, template, compiled_quirks)` and `readSensorJson(source, text, { template, compiledQuirks })` read the camera, lidar and radar files of ChSensorUtilsJSON, such as `data/sensor/json/Velodyne/VLP-16.json`, into the `Lidar`, `Beam` and `Radar` of the ray sensors or the camera settings; `read_filter_list_json` reads all 25 filters of CreateFilterJSON with their constructor arguments. `rust/tests/sensor_json.rs` compares every value with the reader bodies of the C++ compiled against recording classes. Two C++ branches contradict the documented keys and are kept only with `compiledQuirks`: the camera reader tests `Lens Type` but reads `Lens Model`, and the lidar reader maps `DUAL_RETURN` to the strongest return. A field of view that rounds in single precision above one turn, as the 6.28318530718 of the shipped lidar files, is one turn. An unknown filter refuses the whole list, where C++ throws after pushing the filters before it. Text is at most 1 MiB, a list at most 256 filters, a camera at most 2^24 rays and a lidar at most 2^21.
 
 #### Saved sensor data
 
@@ -9801,7 +9854,7 @@ for (const point of points) {
 ```
 
 - Processing reads the saved scan, so the scene may advance between capture and analysis. Each positive-amplitude hit becomes a Cartesian point in sensor coordinates before clustering. The original ray index identifies its source, which C++ does not keep. Zero backscatter and misses are omitted.
-- Processing follows `ChFilterRadarProcess::Apply` in single precision. The positive-amplitude returns are binned by body in increasing order. A bin of more than 10,000 returns is shuffled by libstdc++'s `std::shuffle` with a fresh `std::default_random_engine` and cut to a tenth, as in C++. The DBSCAN of `Dbscan.cpp` then groups the binned points: a point needs at least `minNeighbors` **other** returns within `epsilon` metres, including the exact boundary, except where the C++ tree skips a return at exactly `epsilon` behind one of its splitting planes (`Kdtree.cpp:156`), which the port repeats. The defaults are the 1 m and one neighbor that C++ fixes.
+- Processing follows `ChFilterRadarProcess::Apply` in single precision. The positive-amplitude returns are binned by body in increasing order. A bin of more than 10,000 returns is shuffled by libstdc++'s `std::shuffle` with a fresh `std::default_random_engine` and cut to a tenth, as in C++. The DBSCAN of `Dbscan.cpp` then groups the binned points: a point needs at least `minNeighbors` **other** returns within `epsilon` metres, including the exact boundary on both sides of a splitting plane of the kd-tree. The C++ tree skips a return at exactly `epsilon` behind one of its planes (`Kdtree.cpp:146` against `:156`), so four returns 0.5 m apart on a line split into two clusters at `epsilon` 0.5; `compiledQuirks: true` (Rust `process_with`, `dbscan_with`) repeats that result. Past 2^28 tree visits both modes use the inclusive grid. The defaults are the 1 m and one neighbor that C++ fixes.
 - Only these core points are kept, cluster by cluster, in the member order of the C++ kd-tree (`Kdtree.cpp`): the seed, then a breadth-first search over neighbors listed in reverse visit order. `invalid` counts the other sampled returns. Cluster numbers start at one with the cluster whose seed comes first among the binned points; they do not encode body identity, and several bodies may form one cluster.
 - Each cluster contains `count`, `centroid` (mean position in metres), `velocity` (mean Doppler velocity in m/s) and `amplitude` (sum of member amplitudes), summed in f32 in member order. Neither mean is amplitude weighted.
 - `processRadarReturns(source, returns, options)` processes saved returns, at most 2^18, and `radarDbscan(source, points, { epsilon, minimum })` runs the DBSCAN alone. `rust/tests/radar_process.rs` and `radar_process.mjs` replay 18,851 rows of the compiled filter with exact orders, velocities and amplitudes; positions differ by at most 2 f32 steps and centroids by 2 f32 steps of the mean absolute member coordinate, because glibc's `cosf` and `sinf` are not always correctly rounded. The `process()` of a radar frame also takes at most 2^18 rays.
