@@ -189,6 +189,14 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 `Invalid data in ${name}`);
             continue;
         }
+        if (name === "suspension-queries") {
+            // Case, row kind, then numbers; kind 0 names the template, kind 2 a spring-damper and kind 5 a hardpoint.
+            const [, kind] = fields;
+            const label = { 0: 2, 2: 4, 5: 2 }[kind];
+            assert.ok(/^\d+$/.test(fields[0]) && /^[0-5]$/.test(kind) && fields.every((x, i) =>
+                i === label ? /^[A-Za-z0-9_ ]+$/.test(x) : x.trim() && Number.isFinite(Number(x))), "Invalid suspension query row");
+            continue;
+        }
         if (name === "ros-handlers") {
             const [label, index, size] = fields;
             assert.ok(/^[a-z0-9_]+$/.test(label) && /^\d+$/.test(index) && /^\d+$/.test(size),

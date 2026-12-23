@@ -1,22 +1,22 @@
 name	line	rust	js	evidence
 ChSemiTrailingArm(	56	rust/src/axle/semi.rs SemiSpec::install	addSemiTrailingArm(chassis, json, location)	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — The template value; the files of the template assembled on a tilted chassis against the real class.
 ~ChSemiTrailingArm(	59	missing	missing	missing — C++ object lifetime.
-GetTemplateName(	62	missing (a name)	missing	missing — Changes no number.
-IsSteerable(	65	rust/src/axle/semi.rs SemiSpec	missing	missing — not compared with the compiled class.
-IsIndependent(	68	rust/src/axle/semi.rs SemiSpec	missing	missing — not compared with the compiled class.
+GetTemplateName(	62	rust/src/axle/query.rs Axle::template	createShaftCoupledSystem system.addSuspension	rust/tests/suspension_queries.rs + rust/tests/suspension_queries.mjs — GetTemplateName of every template against compiled Chrono.
+IsSteerable(	65	rust/src/axle/query.rs Axle::is_steerable	createShaftCoupledSystem system.addSuspension	rust/tests/suspension_queries.rs + rust/tests/suspension_queries.mjs — IsSteerable of every template against compiled Chrono.
+IsIndependent(	68	rust/src/axle/query.rs Axle::is_independent	createShaftCoupledSystem system.addSuspension	rust/tests/suspension_queries.rs + rust/tests/suspension_queries.mjs — IsIndependent of every template against compiled Chrono.
 Construct(	75	rust/src/axle/semi.rs SemiSpec::install	addSemiTrailingArm(chassis, json, location)	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Bodies, joints and spring-dampers compared after assembly.
 AddVisualizationAssets(	86	missing (visualization is out of scope)	missing	missing — Changes no number.
 RemoveVisualizationAssets(	89	missing (visualization is out of scope)	missing	missing — Changes no number.
 GetTrack(	92	rust/src/axle/semi.rs SemiSpec::install, spindle separation	spindle states	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Track compared through the spindle positions at assembly and over the load phases.
 GetSpring(	95	rust/src/physics.rs System::spring_state	world.springState	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Length, rate and force of every spring-damper.
 GetShock(	98	rust/src/physics.rs System::spring_state	world.springState	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Length, rate and force of every spring-damper.
-ReportSuspensionForce(	101	rust/src/physics.rs System::spring_state	world.springState	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Length, rate and force of every spring-damper.
-GetSpringForce(	104	rust/src/physics.rs System::spring_state	world.springState	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Length, rate and force of every spring-damper.
-GetSpringLength(	107	rust/src/physics.rs System::spring_state	world.springState	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Length, rate and force of every spring-damper.
-GetSpringDeformation(	110	rust/src/physics.rs System::spring_state	world.springState	missing — not compared with the compiled class; the length less the rest length is not read back.
-GetShockForce(	113	rust/src/physics.rs System::spring_state	world.springState	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Length, rate and force of every spring-damper.
-GetShockLength(	116	rust/src/physics.rs System::spring_state	world.springState	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Length, rate and force of every spring-damper.
-GetShockVelocity(	119	rust/src/physics.rs System::spring_state	world.springState	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Length, rate and force of every spring-damper.
+ReportSuspensionForce(	101	rust/src/axle/query.rs Axle::report_suspension_force	createShaftCoupledSystem system.suspensionQuery	rust/tests/suspension_queries.rs + rust/tests/suspension_queries.mjs — Every ForceTSDA entry (name, force, length, velocity) of every template against compiled Chrono.
+GetSpringForce(	104	rust/src/axle/query.rs Axle::spring_query	createShaftCoupledSystem system.suspensionQuery	rust/tests/suspension_queries.rs + rust/tests/suspension_queries.mjs — GetSpringForce, GetSpringLength and GetSpringDeformation of every template that declares them, at assembly (1e-9 m, 1e-6 N) and after four load phases (1e-6 m, 0.1 N).
+GetSpringLength(	107	rust/src/axle/query.rs Axle::spring_query	createShaftCoupledSystem system.suspensionQuery	rust/tests/suspension_queries.rs + rust/tests/suspension_queries.mjs — GetSpringForce, GetSpringLength and GetSpringDeformation of every template that declares them, at assembly (1e-9 m, 1e-6 N) and after four load phases (1e-6 m, 0.1 N).
+GetSpringDeformation(	110	rust/src/axle/query.rs Axle::spring_query	createShaftCoupledSystem system.suspensionQuery	rust/tests/suspension_queries.rs + rust/tests/suspension_queries.mjs — GetSpringForce, GetSpringLength and GetSpringDeformation of every template that declares them, at assembly (1e-9 m, 1e-6 N) and after four load phases (1e-6 m, 0.1 N).
+GetShockForce(	113	rust/src/axle/query.rs Axle::shock_query	createShaftCoupledSystem system.suspensionQuery	rust/tests/suspension_queries.rs + rust/tests/suspension_queries.mjs — GetShockForce, GetShockLength and GetShockVelocity of every template that declares them, at assembly and after four load phases (1e-6 m, 1e-3 m/s, 0.1 N).
+GetShockLength(	116	rust/src/axle/query.rs Axle::shock_query	createShaftCoupledSystem system.suspensionQuery	rust/tests/suspension_queries.rs + rust/tests/suspension_queries.mjs — GetShockForce, GetShockLength and GetShockVelocity of every template that declares them, at assembly and after four load phases (1e-6 m, 1e-3 m/s, 0.1 N).
+GetShockVelocity(	119	rust/src/axle/query.rs Axle::shock_query	createShaftCoupledSystem system.suspensionQuery	rust/tests/suspension_queries.rs + rust/tests/suspension_queries.mjs — GetShockForce, GetShockLength and GetShockVelocity of every template that declares them, at assembly and after four load phases (1e-6 m, 1e-3 m/s, 0.1 N).
 LogConstraintViolations(	122	missing (diagnostic output)	missing	missing — Not replayed.
 GetAntirollBody(	126	rust/src/wheeled.rs Axle::antiroll_supports	missing	missing — not compared with the compiled class.
 LogHardpointLocations(	132	missing (diagnostic output)	missing	missing — Not replayed.

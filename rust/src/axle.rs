@@ -39,6 +39,8 @@ mod truck;
 pub use truck::{TruckAxle, TruckBody, TruckLink, TruckSpec, TruckSteering, TruckSteeringSpec};
 mod reduced;
 pub use reduced::{Arm, ReducedAxle, ReducedSpec, Shock, Upright};
+mod query;
+pub use query::{tsda_query, ForceTsda, PartInertia, Template, TsdaQuery};
 
 /// Left spindle. The right spindle mirrors its center across the XZ plane.
 /// Radius and width describe visualization only.

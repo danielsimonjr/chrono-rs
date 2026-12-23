@@ -1,0 +1,228 @@
+//! Any ChSuspension template read from JSON, and the queries that every
+//! template answers (crate::axle::Template and the query methods of
+//! crate::wheeled::Axle). Installed suspensions are kept in a table of at
+//! most [MAX_SUSPENSIONS] entries; an entry belongs to the world that was
+//! current when it was installed and is refused once `reset` or a restore
+//! replaced that world.
+use super::{
+    coupled::COUPLINGS,
+    geometry::{DATA, INPUT},
+    shafts::TRAIN,
+    world_source, WORLD,
+};
+use crate::{
+    math::{Frame, Quat, Vec3},
+    wheeled::{Axle, SuspensionSpec},
+};
+use std::cell::RefCell;
+
+/// Largest number of suspensions that the table keeps.
+pub const MAX_SUSPENSIONS: usize = 64;
+
+thread_local! {
+    static SUSPENSIONS: RefCell<Vec<(u64, Axle)>> = const { RefCell::new(Vec::new()) };
+}
+
+fn with_axle<T>(index: usize, f: impl FnOnce(&Axle) -> Option<T>) -> Option<T> {
+    SUSPENSIONS.with_borrow(|table| {
+        let (source, axle) = table.get(index)?;
+        (*source == world_source()).then_some(())?;
+        f(axle)
+    })
+}
+
+/// Read a suspension of any template from INPUT JSON and install it on the
+/// chassis body at the location (m, chassis axes) with left and right wheel
+/// spins (rad/s). A steering body ID of -1 attaches the tie rods to the
+/// chassis. Returns the table index, or -1 with every system unchanged.
+#[no_mangle]
+pub extern "C" fn suspension_add(
+    chassis: usize,
+    x: f64,
+    y: f64,
+    z: f64,
+    left: f64,
+    right: f64,
+    steering: i32,
+) -> i32 {
+    let location = Vec3::new(x, y, z);
+    if steering < -1 || !location.is_finite() || !left.is_finite() || !right.is_finite() {
+        return -1;
+    }
+    let source = world_source();
+    let full = SUSPENSIONS
+        .with_borrow(|t| t.iter().filter(|(s, _)| *s == source).count() >= MAX_SUSPENSIONS);
+    if full {
+        return -1;
+    }
+    let Some(spec) =
+        INPUT.with_borrow(|bytes| SuspensionSpec::from_json(std::str::from_utf8(bytes).ok()?))
+    else {
+        return -1;
+    };
+    let link = usize::try_from(steering).ok();
+    let axle = WORLD.with_borrow_mut(|world| {
+        TRAIN.with_borrow_mut(|train| {
+            COUPLINGS.with_borrow_mut(|couplings| {
+                spec.install(
+                    world,
+                    train,
+                    couplings,
+                    chassis,
+                    location,
+                    [left, right],
+                    link,
+                )
+            })
+        })
+    });
+    let Some(axle) = axle else {
+        return -1;
+    };
+    SUSPENSIONS.with_borrow_mut(|table| {
+        // Entries of replaced worlds make room first.
+        table.retain(|(s, _)| *s == source);
+        table.push((source, axle));
+        table.len() as i32 - 1
+    })
+}
+
+/// Template code (crate::axle::Template::ALL), IsSteerable, IsIndependent,
+/// the left and right spindle body IDs and axle shaft IDs, and the number of
+/// named spring-dampers on the left and on the right. Returns the number of
+/// doubles, or zero for an unknown index.
+#[no_mangle]
+pub extern "C" fn suspension_info(index: usize) -> usize {
+    let row = with_axle(index, |axle| {
+        let s = axle.spindles();
+        let h = axle.shafts();
+        Some([
+            axle.template().code() as f64,
+            f64::from(u8::from(axle.is_steerable())),
+            f64::from(u8::from(axle.is_independent())),
+            s[0] as f64,
+            s[1] as f64,
+            h[0] as f64,
+            h[1] as f64,
+            axle.named_tsdas(0)?.len() as f64,
+            axle.named_tsdas(1)?.len() as f64,
+        ])
+    });
+    write(row.as_ref().map(|r| &r[..]))
+}
+
+fn write(values: Option<&[f64]>) -> usize {
+    let Some(values) = values else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        if data.try_reserve_exact(values.len()).is_err() {
+            return 0;
+        }
+        data.extend_from_slice(values);
+        data.len()
+    })
+}
+
+/// ReportSuspensionForce of one side (0 left, 1 right) with the IDs and
+/// deformations: per named spring-damper its ID, force (N), length (m),
+/// velocity (m/s) and deformation (m), then the spring ID and the shock ID
+/// of GetSpring and GetShock (-1 for none). Returns the number of doubles.
+#[no_mangle]
+pub extern "C" fn suspension_tsdas(index: usize, side: usize) -> usize {
+    let row = with_axle(index, |axle| {
+        let named = axle.named_tsdas(side)?;
+        WORLD.with_borrow(|world| {
+            let mut row = Vec::new();
+            row.try_reserve_exact(5 * named.len() + 2).ok()?;
+            for (_, id) in named {
+                let q = crate::axle::tsda_query(world, id)?;
+                row.extend([id as f64, q.force, q.length, q.velocity, q.deformation]);
+            }
+            let id = |v: Option<usize>| v.map_or(-1., |i| i as f64);
+            row.extend([id(axle.spring(side)), id(axle.shock(side))]);
+            Some(row)
+        })
+    });
+    write(row.as_deref())
+}
+
+/// The names of the spring-dampers of [suspension_tsdas], one per line, in
+/// INPUT. Returns the number of bytes, or -1 for an unknown index or side.
+#[no_mangle]
+pub extern "C" fn suspension_tsda_names(index: usize, side: usize) -> i32 {
+    let Some(text) = with_axle(index, |axle| {
+        let names: Vec<String> = axle
+            .named_tsdas(side)?
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect();
+        Some(names.join("\n"))
+    }) else {
+        return -1;
+    };
+    INPUT.with_borrow_mut(|bytes| {
+        bytes.clear();
+        if bytes.try_reserve_exact(text.len()).is_err() {
+            return -1;
+        }
+        bytes.extend_from_slice(text.as_bytes());
+        bytes.len() as i32
+    })
+}
+
+/// GetMass, GetCOMFrame position (m, subsystem axes), GetInertia row by row
+/// (kg·m²) and GetTransform position and quaternion (w, x, y, z): 20
+/// doubles. The chassis reference frame (position, quaternion) and the
+/// suspension location in its axes define the subsystem frame. With
+/// `compiled` the values are those of the compiled C++
+/// (Axle::compiled_mass and Axle::compiled_inertia_properties).
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn suspension_inertia(
+    index: usize,
+    compiled: bool,
+    px: f64,
+    py: f64,
+    pz: f64,
+    qw: f64,
+    qx: f64,
+    qy: f64,
+    qz: f64,
+    lx: f64,
+    ly: f64,
+    lz: f64,
+) -> usize {
+    let rotation = Quat::new(qw, qx, qy, qz);
+    // Frame::new turns a zero quaternion into the identity: refuse it here.
+    if !rotation.is_finite() || !rotation.norm().is_normal() {
+        return 0;
+    }
+    let chassis = Frame::new(Vec3::new(px, py, pz), rotation);
+    let location = Vec3::new(lx, ly, lz);
+    let row = with_axle(index, |axle| {
+        WORLD.with_borrow(|world| {
+            let (mass, p) = if compiled {
+                let shaft = axle.shafts()[0];
+                let inertia = TRAIN.with_borrow(|t| t.shafts.get(shaft).map(|s| s.inertia))?;
+                (
+                    axle.compiled_mass(world)?,
+                    axle.compiled_inertia_properties(world, inertia, chassis, location)?,
+                )
+            } else {
+                (
+                    axle.mass(world)?,
+                    axle.inertia_properties(world, chassis, location)?,
+                )
+            };
+            let mut row = vec![mass, p.com.x, p.com.y, p.com.z];
+            row.extend(p.inertia.iter().flatten());
+            let t = p.transform;
+            row.extend([t.position.x, t.position.y, t.position.z]);
+            row.extend([t.rotation.w, t.rotation.x, t.rotation.y, t.rotation.z]);
+            Some(row)
+        })
+    });
+    write(row.as_deref())
+}

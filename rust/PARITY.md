@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 13886 | 1966 | 14162 | 50.5% |
-| Rust items | 10746 | 1970 | 17298 | 61.7% |
-| JavaScript items | 12590 | 1971 | 15453 | 55.1% |
-| Tests | 12762 | 1984 | 15268 | 54.5% |
+| Entries | 13753 | 1966 | 14295 | 51.0% |
+| Rust items | 10724 | 1970 | 17320 | 61.8% |
+| JavaScript items | 12533 | 1971 | 15510 | 55.3% |
+| Tests | 12630 | 1984 | 15400 | 54.9% |
 
 The audits of 1522 headers have 30014 entries.
 <!-- audits:end -->
@@ -257,6 +257,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [axle-arb](tests/axle-arb.csv) | 126 × 9/10/12/13/16/43/49 | ChAntirollBarRSD on a wishbone, a reduced wishbone and the HMMWV front wishbone (replayed for 10 steps: its droplink reaches a dead centre at step 33) | [Rust](tests/axle_replay.rs) · [Wasm](tests/axle_replay.mjs) | [Generator](../src/tests/rust/axle-assembly.sh) |
 | [antiroll-inertia](tests/antiroll-inertia.csv) | 3 × 30 | ChAntirollBarRSD of Vehicle_DoubleWishbones_ARB.json on a chassis at three poses: arm positions and the InitializeInertiaProperties and UpdateInertiaProperties mass, COM and inertia in the bar frame | [Rust](tests/antiroll_inertia.rs) · [Wasm](tests/antiroll_inertia.mjs) | [Generator](../src/tests/rust/antiroll-inertia.sh) |
 | [axle-unsolved](tests/axle-unsolved.csv) | 64 × 9/10/12/16/49 | ChDoubleWishbone with bushed joints (stiff loads in the system matrix, 160 steps) and the VW van semi-trailing arm, whose spring-damper diverges in Chrono and Rust alike (agreement through step 2) | [Rust](tests/axle_replay.rs) · [Wasm](tests/axle_replay.mjs) | [Generator](../src/tests/rust/axle-assembly.sh) |
+| [suspension-queries](tests/suspension-queries.csv) | 1380 × 3/6/7/8/13/19/22/25/30/31/42 | The queries of every ChSuspension template on 26 data files: GetTemplateName, IsSteerable, IsIndependent, GetMass, GetCOMFrame, GetInertia, GetTransform, ReportSuspensionForce and the spring and shock getters at assembly and after four load phases, with the miscounted masses and inertia of the compiled templates (compiled quirks) | [Rust](tests/suspension_queries.rs) · [Wasm](tests/suspension_queries.mjs) | [Generator](../src/tests/rust/suspension-queries.sh) |
 | [bushing-contact](tests/bushing-contact.csv) | 248 × 30/49/65 | ChLoadBodyBodyBushingGeneric and ChLoadBodyBodyBushingPlastic in ChTimestepperEulerImplicitLinearized with NSC contact and ChSolverADMM: a table that lands on three bushed feet with and without friction, a bushed HMMWV axle with a rigid ball per wheel on the ground, a plastic mount in free flight | [Rust](tests/bushing_contact.rs) · [Wasm](tests/bushing_contact.mjs) | [Generator](../src/tests/rust/bushing-contact.sh) |
 | [loads-body-jacobian](tests/loads-body-jacobian.csv) | 100 × 15 | ChLoadCustomMultiple::ComputeJacobian (Q, K = -dQ/dx and R = -dQ/dv by forward differences of 1e-8) of ChLoadBodyBodyBushingSpherical, ChLoadBodyBodyBushingMate, ChLoadBodyBodyBushingGeneric with coupled matrices and neutral offsets, and ChLoadBodyBodyBushingPlastic inside its limits, in one displaced, rotated and moving state; K and R within a declared bound of 64 eps S L / 1e-8; `Bushing::compiled_quirks` applies the Q that ChLoadBase::Update leaves (B's angular velocity about its z plus 1e-8), checked in closed form by [loads_update_state.rs](tests/loads_update_state.rs) and [.mjs](tests/loads_update_state.mjs) | [Rust](tests/loads_body_jacobian.rs) · [Wasm](tests/loads_body_jacobian.mjs) | [Generator](../src/tests/rust/loads-body-jacobian.sh) |
 | [loads-body-torque](tests/loads-body-torque.csv) | 400 × 17 | ChLoadBodyBodyTorque between two free spinning bodies, local and world torques, with body B rotated when the load is made and turned again after it: the compiled class turns the torque with R_B(t) R_B0^T (ChLoadsBody.cpp:304, :333, :385), replayed with compiled_quirks; largest error 9.4e-14 | [Rust](tests/loads_body_torque.rs) · [Wasm](tests/loads_body_torque.mjs) | [Generator](../src/tests/rust/loads-body-torque.sh) |

@@ -4238,6 +4238,20 @@ Run `node three-link.mjs chrono_rs.wasm three-link.bin > three-link.csv` in the 
 
 Run the generator with `bash ref.sh src/tests/rust/axle-assembly.sh OUT [family]`. The browser replay compares body and spring states only, because the browser API does not report joints. Chrono caches the force of a `ChLoadBodyForce` until the next `Update`, so the generator calls `Update` after it sets the force. The family `unsolved` holds two data files. `HMMWV_DoubleWishboneFront_bushings.json` has stiff bushings, which Chrono integrates implicitly: the step solves `(M + dt R + dt² K) v = M v0 + dt f`, with `R` and `K` from forward differences of the bushing force. Rust solves the same unsymmetric system (`joints/implicit.rs`) and agrees with Chrono over all 160 steps, within 1.6e-8 m, 8e-6 m/s and 7e-3 N. `van_SemiTrailingArm.json` has a spring of 55 kN/m and a damper of 8.3 kN s/m on a 3 kg arm. Both codes diverge there after step 3, so only the first steps are comparable and a test checks that the speeds grow in Rust as in Chrono.
 
+### Suspension queries
+
+`Axle` answers the queries that every ChSuspension template has, over the bodies and spring-dampers of its template: `template` (`GetTemplateName`, a `Template`), `is_steerable`, `is_independent`, `spring` and `shock` (`GetSpring`, `GetShock`), `spring_query` and `shock_query` (the force, length, velocity and deformation getters), `report_suspension_force`, `mass` and `inertia_properties` (`GetMass`, `GetCOMFrame`, `GetInertia` and `GetTransform` of `ChPart`). In the browser, `addSuspension` installs any template from its JSON file, and `suspensionQuery` and `suspensionInertia` answer the same queries.
+
+`suspension-queries.sh` reads 26 data files of 24 templates with `ReadSuspensionJSON`, mounts each one as `axle-assembly.sh` does and prints the queries at assembly and after each of the four load phases. `suspension_queries.rs` and `suspension_queries.mjs` replay the table. The bounds are 1e-9 at assembly and those of the suspension replay after the load phases (1e-6 m, 1e-3 m/s, 0.1 N, and 1e-3 kg·m² for the tensor). The largest differences are 3.2e-8 m for the center of mass, 3.8e-6 kg·m², 8.5e-3 N for a spring and 3.3e-2 N for a shock.
+
+Six templates count their bodies wrongly in `InitializeInertiaProperties` and `UpdateInertiaProperties`. `mass` and `inertia_properties` sum the bodies of the template, and a test checks them against the composite of every body of the assembly. `compiled_mass` and `compiled_inertia_properties` (`compiledQuirks` in the browser) give the compiled values, which the replay compares:
+
+- ChLeafspringAxle, ChDeDionAxle, ChPushPipeAxle and ChRigidPanhardAxle give the axle tube the inertia of the axle shaft (`getAxleInertia`) instead of the tube inertia.
+- ChDeDionAxle counts the Watt center link twice and each side link twice. ChToeBarDeDionAxle leaves the Watt links out.
+- The Panhard and push-pipe axles leave out the Panhard rod and the anti-roll arms.
+- ChSolidAxle leaves the track bar out of the mass.
+- ChMultiLink counts the upper arm instead of the lateral link.
+
 ### Steering replays against chrono_vehicle
 
 `steering-assembly.sh` builds ChRackPinion, ChPitmanArm and ChRotaryArm from their data files with `ReadSteeringJSON`, and HMMWV_PitmanArmShafts, mounts each on a fixed chassis with a tilted pose at a rotated steering frame and writes one table per family. `steering_replay.rs` and `steering_replay.mjs` read the same files with `RackSpec`, `PitmanSpec` and `RotarySpec`, install them and compare:

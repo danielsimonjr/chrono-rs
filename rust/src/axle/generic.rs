@@ -35,6 +35,14 @@ pub struct GenericAxle {
     pub distances: Vec<usize>,
     /// Translational elements queried with [System::spring_state].
     pub springs: Vec<usize>,
+    /// Name and side (0 left, 1 right, 2 unmirrored) of each element of
+    /// `springs`, as the TSDA keys of ChGenericWheeledSuspension.
+    pub spring_names: Vec<(String, usize)>,
+    /// HendricksonPRIMAXX or GenericWheeledSuspension.
+    pub template: super::Template,
+    /// IsSteerable and IsIndependent of the file.
+    pub steerable: bool,
+    pub independent: bool,
     /// Rotational elements queried with [System::torsion].
     pub torsions: Vec<usize>,
 }
@@ -48,6 +56,8 @@ pub struct GenericAxle {
 /// therefore becomes world +X on the right, as in the UAZ replica.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GenericSpec {
+    /// HendricksonPRIMAXX or GenericWheeledSuspension.
+    pub template: super::Template,
     pub spindle: Spindle,
     pub axle_inertia: f64,
     pub steerable: bool,
@@ -128,6 +138,9 @@ impl Kind {
 
 #[derive(Clone, Debug, PartialEq)]
 struct Spring {
+    /// TSDA name and side (0 left, 1 right, 2 unmirrored).
+    name: String,
+    side: usize,
     points: [Vec3; 2],
     law: ForceLaw,
     auto_length: bool,
@@ -296,8 +309,16 @@ impl GenericSpec {
             bodies,
             joints,
             distances,
+            spring_names: self
+                .springs
+                .iter()
+                .map(|c| (c.element.name.clone(), c.element.side))
+                .collect(),
             springs,
             torsions,
+            template: self.template,
+            steerable: self.steerable,
+            independent: self.independent,
         })
     }
 }

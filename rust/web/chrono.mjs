@@ -9986,6 +9986,54 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         addDoubleWishbone(chassis, json, location = [0, 0, 0], spin = [0, 0], steering = undefined) {
             return installAxle(chassis, json, location, spin, "double", steering);
         },
+        // Any ChSuspension template read from JSON. Returns the handle of suspensionQuery and suspensionInertia
+        // with GetTemplateName, IsSteerable, IsIndependent and the spindle and axle shaft IDs. At most 64 per world.
+        addSuspension(chassis, json, location = [0, 0, 0], spin = [0, 0], steering = undefined) {
+            index(chassis, counts.bodies);
+            const point = vector(location);
+            check(spin?.length === 2 && Number.isFinite(spin[0]) && Number.isFinite(spin[1]));
+            const link = steering === undefined ? -1 : index(steering, counts.bodies);
+            writeText(wasm, json);
+            const handle = wasm.suspension_add(chassis, ...point, spin[0], spin[1], link);
+            check(handle >= 0);
+            counts.bodies = wasm.body_count();
+            refreshTrain();
+            const d = geometryResult(wasm, wasm.suspension_info(handle));
+            return {
+                handle, template: SUSPENSION_TEMPLATES[d[0]], steerable: d[1] === 1, independent: d[2] === 1,
+                spindles: [d[3], d[4]], shafts: [d[5], d[6]],
+            };
+        },
+        // ReportSuspensionForce of one side (0 left, 1 right) in N, m and m/s, with the IDs and deformations of the
+        // spring-dampers, and GetSpring and GetShock with their getters (null for a template without one).
+        suspensionQuery(handle, side) {
+            check(side === 0 || side === 1);
+            const count = wasm.suspension_tsdas(index(handle, 64), side);
+            check(count >= 2);
+            const d = geometryResult(wasm, count);
+            const size = wasm.suspension_tsda_names(handle, side);
+            const names = size > 0 ? new TextDecoder().decode(readBytes(wasm, size)).split("\n") : [];
+            const tsdas = names.map((name, i) => ({
+                name, id: d[5 * i], force: d[5 * i + 1], length: d[5 * i + 2], velocity: d[5 * i + 3],
+                deformation: d[5 * i + 4],
+            }));
+            const find = id => (id < 0 ? null : tsdas.find(t => t.id === id));
+            return { tsdas, spring: find(d[count - 2]), shock: find(d[count - 1]) };
+        },
+        // GetMass (kg), GetCOMFrame position (m) and GetInertia (kg·m², 3x3 rows) in the subsystem frame, and
+        // GetTransform: the chassis reference frame { position, rotation: [w, x, y, z] } moved to the location.
+        // compiledQuirks gives the miscounted masses and inertia of the compiled C++ templates.
+        suspensionInertia(handle, chassisFrame, location, { compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean" && chassisFrame?.rotation?.length === 4);
+            const q = chassisFrame.rotation;
+            check(q.every(Number.isFinite));
+            const d = geometryResult(wasm, wasm.suspension_inertia(index(handle, 64), compiledQuirks,
+                ...vector(chassisFrame.position), ...q, ...vector(location)));
+            return {
+                mass: d[0], com: [d[1], d[2], d[3]], inertia: [[d[4], d[5], d[6]], [d[7], d[8], d[9]], [d[10], d[11], d[12]]],
+                transform: { position: [d[13], d[14], d[15]], rotation: [d[16], d[17], d[18], d[19]] },
+            };
+        },
         addWheeledVehicle(manifestJson, parts, options = {}) {
             return installVehicle(manifestJson, parts, options, "shaft");
         },
@@ -10339,6 +10387,13 @@ async function geometryInput(source, text) {
     writeText(wasm, text);
     return wasm;
 }
+
+// GetTemplateName of the ChSuspension templates, in the order of crate::axle::Template::ALL.
+const SUSPENSION_TEMPLATES = ["RigidSuspension", "RigidPinnedAxle", "LeafspringAxle", "ToeBarLeafspringAxle",
+    "SAELeafspringAxle", "SAEToeBarLeafspringAxle", "DeDionAxle", "ToeBarDeDionAxle", "PushPipeAxle", "ToeBarPushPipeAxle",
+    "RigidPanhardAxle", "ToeBarRigidPanhardAxle", "SolidThreeLinkAxle", "SolidBellcrankThreeLinkAxle", "SolidAxle",
+    "HendricksonPRIMAXX", "GenericWheeledSuspension", "DoubleWishbone", "DoubleWishboneReduced", "MacPhersonStrut",
+    "MultiLink", "ThreeLinkIRS", "SemiTrailingArm", "SingleWishbone"];
 
 function writeText(wasm, text) {
     check(typeof text === "string" && text.length > 0);

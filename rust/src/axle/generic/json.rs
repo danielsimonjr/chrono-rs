@@ -217,6 +217,12 @@ fn spring(part: &Object, side: Side) -> Option<Spring> {
     }
     // The replica UAZ uses overlapping bump and rebound stops.
     Some(Spring {
+        name: part.string("Name")?.to_string(),
+        side: match side {
+            Side::Left => 0,
+            Side::Right => 1,
+            Side::Shared => 2,
+        },
         points: anchors(part, side)?,
         law: ForceLaw::from_object_allowing_overlap(part)?,
         auto_length: false,
@@ -361,6 +367,7 @@ impl GenericSpec {
             Some([left, right])
         };
         let spec = Self {
+            template: super::super::Template::GenericWheeledSuspension,
             spindle: Spindle::from_object(spindle)?,
             axle_inertia: axle.number("Inertia")?,
             steerable: root.boolean("Steerable")?,

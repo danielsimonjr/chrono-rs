@@ -72,6 +72,8 @@ fn shock(part: &Object, end: &str) -> Option<Spring> {
         return None;
     }
     Some(Spring {
+        name: String::new(),
+        side: 2,
         points: [a, b],
         law: ForceLaw::from_object_allowing_overlap(part)?,
         // InitializeSide registers a force functor without calling SetRestLength.
@@ -137,6 +139,7 @@ pub(super) fn from_object(root: &Object) -> Option<GenericSpec> {
         return None;
     }
     let mut spec = GenericSpec {
+        template: super::super::Template::HendricksonPrimaxx,
         spindle: Spindle::from_object(spindle)?,
         axle_inertia: axle.number("Inertia")?,
         steerable: true,
@@ -214,8 +217,11 @@ pub(super) fn from_object(root: &Object) -> Option<GenericSpec> {
             ends: [Target::SteeringOrChassis, knuckle_body],
             element: tie.map(point),
         });
-        for mut spring in shocks.clone() {
+        // ChHendricksonPRIMAXX::ReportSuspensionForce lists ShockLB, then ShockAH.
+        for (mut spring, name) in shocks.clone().into_iter().zip(["ShockAH", "ShockLB"]).rev() {
             spring.points = spring.points.map(point);
+            spring.name = name.to_string();
+            spring.side = i;
             // Even Shock Lower Beam uses the housing body in InitializeSide.
             spec.springs.push(Connection {
                 ends: [Target::Chassis, axle_body],
