@@ -207,6 +207,32 @@ pub trait Element {
     ) -> Result<Vec<f64>, Error> {
         Err(Error::InvalidInput)
     }
+    /// Generalized load of `ChLoaderForceOnSurface` (a `ChLoaderUVatomic`): `N(u, v)^T F` of `ComputeNF` for the world
+    /// force `force` (N) at the surface coordinates `(u, v)`, without an area factor, at the element coordinates `x`.
+    /// Elements without a loadable surface refuse it.
+    fn surface_force(
+        &self,
+        _x: &[f64],
+        _u: f64,
+        _v: f64,
+        _force: [f64; 3],
+    ) -> Result<Vec<f64>, Error> {
+        Err(Error::InvalidInput)
+    }
+    /// Generalized load of `ChLoaderPressure` on face `face` of a solid element (a `ChTetrahedronFace`, pressure in
+    /// Pa, `points` the order of the triangle rule) at the element coordinates `x`, in velocity coordinates;
+    /// `compiled_quirks` takes the face normal in node order as the compiled `ComputeNormal`. Elements without
+    /// loadable faces refuse it.
+    fn face_pressure_forces(
+        &self,
+        _x: &[f64],
+        _face: usize,
+        _pressure: f64,
+        _points: usize,
+        _compiled_quirks: bool,
+    ) -> Result<Vec<f64>, Error> {
+        Err(Error::InvalidInput)
+    }
 }
 
 /// A bilateral link of the mesh. Bodies are rotation nodes ([`Mesh::add_rotation_node`]), usually with a mass.
@@ -278,6 +304,26 @@ impl MeshNode {
     }
 }
 
+/// A `ChLoad` on a shell: `ChLoaderPressure` or `ChLoaderForceOnSurface`, with the row shift of
+/// `ChLoad::LoadIntLoadResidual_F` behind fixed nodes when `compiled_quirks` is set.
+#[derive(Clone, Copy, Debug)]
+struct ShellLoad {
+    element: usize,
+    kind: ShellLoadKind,
+    compiled_quirks: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum ShellLoadKind {
+    /// Pressure (Pa) with `points` Gauss points per direction.
+    Pressure { pressure: f64, points: usize },
+    /// A world force (N) at the surface coordinates `(u, v)` (`ChLoaderUVatomic::SetApplication`).
+    Point { u: f64, v: f64, force: [f64; 3] },
+}
+
+/// The element of a face pressure, its `Q` and, when it is stiff, its `K` (row-major, element coordinates).
+type FaceTerms = (usize, Vec<f64>, Vec<f64>);
+
 /// One row of a link: the value of the constraint and its Jacobian as (node, velocity coordinate, value).
 struct Row {
     link: usize,
@@ -295,12 +341,13 @@ pub struct Mesh<E: Element> {
     elements: Vec<(Vec<usize>, E)>,
     links: Vec<Link>,
     reactions: Vec<Vec<f64>>,
-    pressures: Vec<(usize, f64, usize, bool)>,
+    pressures: Vec<ShellLoad>,
     gravity: [f64; 3],
     time: f64,
     solver: LinearSolver,
     contact: Option<contact::Contacts>,
     body_loads: Vec<loads::BodyLoad>,
+    face_pressures: Vec<loads::FacePressure>,
 }
 
 /// The rotation matrix of a quaternion as `ChMatrix33(q)`, rows first.
@@ -372,6 +419,7 @@ impl<E: Element> Mesh<E> {
             solver: LinearSolver::Automatic,
             contact: None,
             body_loads: Vec::new(),
+            face_pressures: Vec::new(),
         })
     }
 
@@ -430,6 +478,92 @@ impl<E: Element> Mesh<E> {
     pub fn body_load_output(&self, id: usize) -> Option<([f64; 3], [f64; 3])> {
         let (f, t) = self.body_loads.get(id)?.output;
         Some(([f.x, f.y, f.z], [t.x, t.y, t.z]))
+    }
+
+    /// Add a `ChLoad<ChLoaderPressure>` of `pressure` Pa on face `face` of a solid element (a `ChTetrahedronFace` of a
+    /// `ChElementTetraCorot_4`, faces 0 to 3) with a triangle rule of order `points` (1 to 5); `stiff` adds the
+    /// backward-difference Jacobian of `ChLoad::ComputeJacobian` to the step (`SetStiff`). `compiled_quirks` gives the
+    /// compiled load: the normal in node order (`element_load::Pressure::compiled_quirks`) and no Jacobian, as the
+    /// compiled face ignores the differenced state. Returns the load id; a refusal leaves the mesh unchanged.
+    pub fn add_face_pressure(
+        &mut self,
+        element: usize,
+        face: usize,
+        pressure: f64,
+        points: usize,
+        stiff: bool,
+        compiled_quirks: bool,
+    ) -> Result<usize, Error> {
+        let (ids, e) = self.elements.get(element).ok_or(Error::InvalidInput)?;
+        if self.face_pressures.len() >= MAX_ELEMENTS || ids.iter().any(|&i| self.nodes[i].rotates) {
+            return Err(Error::InvalidInput);
+        }
+        let (x, _) = self.element_state(ids);
+        e.face_pressure_forces(&x, face, pressure, points, compiled_quirks)?;
+        self.face_pressures.push(loads::FacePressure {
+            element,
+            face,
+            pressure,
+            points,
+            stiff,
+            compiled_quirks,
+        });
+        Ok(self.face_pressures.len() - 1)
+    }
+
+    /// `Q` and, for a stiff load, `K` of every face pressure at the current state, with the element of each.
+    fn face_pressure_terms(&self) -> Result<Vec<FaceTerms>, Error> {
+        self.face_pressures
+            .iter()
+            .map(|p| {
+                let (ids, e) = &self.elements[p.element];
+                let (x, _) = self.element_state(ids);
+                let (q, k) = p.evaluate(&x, |x| {
+                    e.face_pressure_forces(x, p.face, p.pressure, p.points, p.compiled_quirks)
+                })?;
+                Ok((p.element, q, k))
+            })
+            .collect()
+    }
+
+    /// Add `Q` of each face pressure to `f` and, with `system`, `factors[0] K` of the stiff ones.
+    fn add_face_pressures(
+        &self,
+        offsets: &[Option<usize>],
+        terms: &[FaceTerms],
+        factors: [f64; 3],
+        f: Option<&mut [f64]>,
+        system: Option<&mut System>,
+    ) {
+        let coordinates = |element: usize| -> Vec<Option<usize>> {
+            self.elements[element]
+                .0
+                .iter()
+                .flat_map(|&n| (0..self.nodes[n].v.len()).map(move |j| offsets[n].map(|o| o + j)))
+                .collect()
+        };
+        if let Some(f) = f {
+            for (element, q, _) in terms {
+                for (row, value) in coordinates(*element).into_iter().zip(q) {
+                    if let Some(r) = row {
+                        f[r] += value;
+                    }
+                }
+            }
+        }
+        if let Some(system) = system {
+            for (element, _, k) in terms.iter().filter(|t| !t.2.is_empty()) {
+                let c = coordinates(*element);
+                let n = c.len();
+                for (i, row) in c.iter().enumerate() {
+                    for (j, col) in c.iter().enumerate() {
+                        if let (Some(r), Some(cc)) = (row, col) {
+                            system.add(*r, *cc, factors[0] * k[i * n + j]);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// Evaluate every node-to-body load at the current state.
@@ -756,8 +890,42 @@ impl<E: Element> Mesh<E> {
         }
         let (x, _) = self.element_state(ids);
         e.pressure_forces(&x, pressure, points)?;
-        self.pressures
-            .push((element, pressure, points, compiled_quirks));
+        self.pressures.push(ShellLoad {
+            element,
+            kind: ShellLoadKind::Pressure { pressure, points },
+            compiled_quirks,
+        });
+        Ok(self.pressures.len() - 1)
+    }
+
+    /// Add a `ChLoad<ChLoaderForceOnSurface>`: the world force `force` (N) at the surface coordinates `(u, v)` (each in
+    /// [-1, 1]) of a shell (ANCF 3423, ANCF 3833 or Reissner), applied through `ChLoaderUVatomic::ComputeQ` at the state
+    /// of each step; `compiled_quirks` shifts the rows behind fixed nodes as [`Mesh::add_pressure`] does. It shares the
+    /// load ids of [`Mesh::add_pressure`]; a refusal leaves the mesh unchanged.
+    pub fn add_surface_force(
+        &mut self,
+        element: usize,
+        u: f64,
+        v: f64,
+        force: [f64; 3],
+        compiled_quirks: bool,
+    ) -> Result<usize, Error> {
+        let (ids, e) = self.elements.get(element).ok_or(Error::InvalidInput)?;
+        let inside = |a: f64| (-1.0..=1.0).contains(&a);
+        if !inside(u)
+            || !inside(v)
+            || !force.iter().all(|f| f.is_finite())
+            || self.pressures.len() >= MAX_ELEMENTS
+        {
+            return Err(Error::InvalidInput);
+        }
+        let (x, _) = self.element_state(ids);
+        e.surface_force(&x, u, v, force)?;
+        self.pressures.push(ShellLoad {
+            element,
+            kind: ShellLoadKind::Point { u, v, force },
+            compiled_quirks,
+        });
         Ok(self.pressures.len() - 1)
     }
 
@@ -1193,10 +1361,20 @@ impl<E: Element> Mesh<E> {
                 }
             }
         }
-        for &(element, pressure, points, compiled_quirks) in &self.pressures {
+        for &ShellLoad {
+            element,
+            kind,
+            compiled_quirks,
+        } in &self.pressures
+        {
             let (ids, e) = &self.elements[element];
             let (x, _) = self.element_state(ids);
-            let q = e.pressure_forces(&x, pressure, points)?;
+            let q = match kind {
+                ShellLoadKind::Pressure { pressure, points } => {
+                    e.pressure_forces(&x, pressure, points)?
+                }
+                ShellLoadKind::Point { u, v, force } => e.surface_force(&x, u, v, force)?,
+            };
             let mut local = 0;
             for &id in ids.iter() {
                 let len = self.nodes[id].v.len();
@@ -1414,6 +1592,8 @@ impl<E: Element + Clone> Mesh<E> {
         let mut f = self.clone().forces(&offsets, size)?;
         let evaluations = self.body_load_evaluations()?;
         self.add_load_forces(&offsets, &evaluations, &mut f);
+        let faces = self.face_pressure_terms()?;
+        self.add_face_pressures(&offsets, &faces, [0.; 3], Some(&mut f), None);
         Ok(f)
     }
 
@@ -1452,9 +1632,12 @@ impl<E: Element> Mesh<E> {
         let mut f = self.forces(offsets, size)?;
         let evaluations = self.body_load_evaluations()?;
         self.add_load_forces(offsets, &evaluations, &mut f);
+        let faces = self.face_pressure_terms()?;
+        self.add_face_pressures(offsets, &faces, [1., 0., 0.], Some(&mut f), None);
         let mut k = self.system(offsets, size, &rows, sparse)?;
         self.assemble(offsets, [1., 0., 0.], &mut k)?;
         self.add_load_jacobians(offsets, &evaluations, [1., 0., 0.], &mut k);
+        self.add_face_pressures(offsets, &faces, [1., 0., 0.], None, Some(&mut k));
         let mut rhs = f;
         rhs.resize(stride, 0.);
         Self::add_rows(&rows, offsets, size, &mut k, &mut rhs, |c| c);
@@ -1485,6 +1668,8 @@ impl<E: Element> Mesh<E> {
         let mut f = self.forces(offsets, size)?;
         let evaluations = self.body_load_evaluations()?;
         self.add_load_forces(offsets, &evaluations, &mut f);
+        let faces = self.face_pressure_terms()?;
+        self.add_face_pressures(offsets, &faces, [0.; 3], Some(&mut f), None);
         let contact = match &self.contact {
             Some(c) => Some(c.evaluate(&self.nodes, dt)?),
             None => None,
@@ -1516,6 +1701,7 @@ impl<E: Element> Mesh<E> {
         let mut h = self.system(offsets, size, &rows, sparse)?;
         self.assemble(offsets, [dt * dt, dt, 1.], &mut h)?;
         self.add_load_jacobians(offsets, &evaluations, [dt * dt, dt, 1.], &mut h);
+        self.add_face_pressures(offsets, &faces, [dt * dt, dt, 1.], None, Some(&mut h));
         Self::add_rows(&rows, offsets, size, &mut h, &mut rhs, |c| {
             (c / dt).clamp(-RECOVERY_CLAMP, RECOVERY_CLAMP)
         });

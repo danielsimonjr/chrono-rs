@@ -222,25 +222,19 @@ impl BodyLoad {
         let (q0, output) = self.q(a, b).ok_or(Error::NumericalFailure)?;
         let n = q0.len();
         let na = Self::dofs(nodes, self.node);
-        let mut k = Vec::new();
-        let mut r = Vec::new();
-        if self.stiff {
-            k = vec![0.; n * n];
-            r = vec![0.; n * n];
-            for (matrix, velocity) in [(&mut k, false), (&mut r, true)] {
-                for col in 0..n {
-                    let (pa, pb) = if col < na {
-                        (a.incremented(col, DELTA, velocity), b)
-                    } else {
-                        (a, b.incremented(col - na, DELTA, velocity))
-                    };
-                    let (q1, _) = self.q(pa, pb).ok_or(Error::NumericalFailure)?;
-                    for row in 0..n {
-                        matrix[row * n + col] = (q1[row] - q0[row]) * (-1.0 / DELTA);
-                    }
-                }
-            }
-        }
+        let (k, r) = if self.stiff {
+            backward_jacobians(&q0, n, true, |col, velocity| {
+                let (pa, pb) = if col < na {
+                    (a.incremented(col, DELTA, velocity), b)
+                } else {
+                    (a, b.incremented(col - na, DELTA, velocity))
+                };
+                self.q(pa, pb).map(|(q, _)| q)
+            })
+            .ok_or(Error::NumericalFailure)?
+        } else {
+            (Vec::new(), Vec::new())
+        };
         if q0.iter().chain(&k).chain(&r).all(|x| x.is_finite()) {
             Ok(Evaluation {
                 q: q0,
@@ -248,6 +242,79 @@ impl BodyLoad {
                 r,
                 output,
             })
+        } else {
+            Err(Error::NumericalFailure)
+        }
+    }
+}
+
+/// `K = -dQ/dx` and `R = -dQ/dv` of `ChLoad::ComputeJacobian` and `ChLoadCustomMultiple::ComputeJacobian`: each
+/// column is `(Q1 - Q0) * (-1 / 1e-8)` with `Q1 = q(column, velocity)` evaluated after an increment of 1e-8 of that
+/// position-level (`velocity` false) or velocity-level coordinate, row-major `n x n`. Without `rates`, `R` is left
+/// empty for a load that does not depend on velocities, whose differences would vanish.
+pub(super) fn backward_jacobians(
+    q0: &[f64],
+    n: usize,
+    rates: bool,
+    mut q: impl FnMut(usize, bool) -> Option<Vec<f64>>,
+) -> Option<(Vec<f64>, Vec<f64>)> {
+    let mut k = vec![0.; n * n];
+    let mut r = if rates { vec![0.; n * n] } else { Vec::new() };
+    for (matrix, velocity) in [(&mut k, false), (&mut r, true)] {
+        if matrix.is_empty() {
+            continue;
+        }
+        for col in 0..n {
+            let q1 = q(col, velocity)?;
+            if q1.len() != q0.len() || q0.len() != n {
+                return None;
+            }
+            for row in 0..n {
+                matrix[row * n + col] = (q1[row] - q0[row]) * (-1.0 / DELTA);
+            }
+        }
+    }
+    Some((k, r))
+}
+
+/// `ChLoad<ChLoaderPressure>` on face `face` of a solid element, with `SetStiff` (`stiff`).
+#[derive(Clone, Debug)]
+pub(super) struct FacePressure {
+    pub element: usize,
+    pub face: usize,
+    pub pressure: f64,
+    pub points: usize,
+    pub stiff: bool,
+    pub compiled_quirks: bool,
+}
+
+impl FacePressure {
+    /// `Q` at the element coordinates `x` (positions of additive nodes) and, when stiff, `K` by
+    /// [`backward_jacobians`] with additive increments. `ChTetrahedronFace::ComputeNF` and `ComputeNormal` read the
+    /// stored node positions and ignore the perturbed state (ChTetrahedronFace.h:139-141, 161-163), so the compiled
+    /// differences vanish and a stiff face pressure adds no Jacobian: `compiled_quirks` gives that, the default the
+    /// Jacobian of the load.
+    pub(super) fn evaluate(
+        &self,
+        x: &[f64],
+        q: impl Fn(&[f64]) -> Result<Vec<f64>, Error>,
+    ) -> Result<(Vec<f64>, Vec<f64>), Error> {
+        let q0 = q(x)?;
+        let k = if self.stiff && !self.compiled_quirks {
+            let mut moved = x.to_vec();
+            backward_jacobians(&q0, x.len(), false, |col, _| {
+                moved[col] = x[col] + DELTA;
+                let q1 = q(&moved).ok();
+                moved[col] = x[col];
+                q1
+            })
+            .ok_or(Error::NumericalFailure)?
+            .0
+        } else {
+            Vec::new()
+        };
+        if q0.iter().chain(&k).all(|a| a.is_finite()) {
+            Ok((q0, k))
         } else {
             Err(Error::NumericalFailure)
         }

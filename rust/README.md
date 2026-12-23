@@ -6842,6 +6842,20 @@ const { x, v } = mesh.node(node, "xyz"), force = mesh.reaction(link);
   the body pose from coordinates 3 to 9 of its loadable state (`ChLoadsNodeXYZ.cpp:192-193`, `220-224`), which on a
   `ChNodeFEAxyzD` (six coordinates) are the slope and the body position: a spring on an xyzD node takes the slope as
   the body position and puts the body force on the slope rows. The mesh accepts springs on xyz nodes only.
+- `addFacePressure(element, face, pressure, points, { stiff, compiledQuirks })` (`Mesh::add_face_pressure`) adds a
+  `ChLoad<ChLoaderPressure>` on a `ChTetrahedronFace` of a tetrahedron (`element_load::Pressure`), with the
+  backward-difference Jacobian of `ChLoad::ComputeJacobian` when stiff. `fea-mixed-face` loads two tetrahedra with
+  a stiff and a plain face pressure for 50 steps: 1.7e-15 on the states, natively and in WebAssembly. The compiled
+  `ChTetrahedronFace` reads the stored node positions in `ComputeNF` and `ComputeNormal` and ignores the differenced
+  state (`ChTetrahedronFace.h:139-141`, `161-163`), so `SetStiff(true)` adds a zero Jacobian, and its node-order
+  normal points into a right-handed element. The outward normal and the Jacobian of the load are the default;
+  `compiledQuirks` gives both compiled results.
+- `addSurfaceForce(element, u, v, force, compiledQuirks)` (`Mesh::add_surface_force`) adds a
+  `ChLoad<ChLoaderForceOnSurface>` at the surface coordinates `(u, v)` of an ANCF 3423, ANCF 3833 or Reissner shell:
+  `ChLoaderUVatomic::ComputeQ`, `N(u, v)^T F` of the same `ComputeNF` as the pressure, without an area factor. As a
+  `ChLoad` it shares the row shift of `addPressure` behind fixed nodes. `fea-mixed-surface` puts three point forces
+  on an ANCF 3423 and a Reissner shell with two fixed nodes each for 40 steps: 2.5e-12 on the states with the
+  compiled shift.
 - `ChElementShellReissner4` takes `detJ = lx ly / 4 * thickness` over the volume coordinates in [-1, 1]
   (`ChElementShellReissner4.cpp:1228-1229`), so the automatic gravity of `ChMesh` gives it twice its weight. The
   weight is the default; `ReissnerShell::with_compiled_quirks` (`compiledQuirks`) gives the compiled force.

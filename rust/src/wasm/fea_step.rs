@@ -550,6 +550,46 @@ pub extern "C" fn fea_step_contact_force(node: u32) -> usize {
     .unwrap_or(0)
 }
 
+/// A `ChLoad<ChLoaderForceOnSurface>`: the world force (`fx`, `fy`, `fz`, N) at the surface coordinates `u`, `v` of a
+/// shell; `compiled_quirks` shifts the rows behind fixed nodes as `fea_step_pressure` does.
+#[no_mangle]
+pub extern "C" fn fea_step_surface_force(
+    element: u32,
+    u: f64,
+    v: f64,
+    fx: f64,
+    fy: f64,
+    fz: f64,
+    compiled_quirks: u32,
+) -> i32 {
+    id_result(with_mesh(|mesh| {
+        mesh.add_surface_force(index(element), u, v, [fx, fy, fz], compiled_quirks != 0)
+    }))
+}
+
+/// A `ChLoad<ChLoaderPressure>` of `pressure` Pa on face `face` (0 to 3) of a tetrahedron with a triangle rule of
+/// order `points` (1 to 5); `stiff` 1 adds its Jacobian, `compiled_quirks` 1 the compiled normal and no Jacobian.
+#[no_mangle]
+pub extern "C" fn fea_step_face_pressure(
+    element: u32,
+    face: u32,
+    pressure: f64,
+    points: u32,
+    stiff: u32,
+    compiled_quirks: u32,
+) -> i32 {
+    id_result(with_mesh(|mesh| {
+        mesh.add_face_pressure(
+            index(element),
+            index(face),
+            pressure,
+            index(points),
+            stiff != 0,
+            compiled_quirks != 0,
+        )
+    }))
+}
+
 /// The direct solver of the steps (`Mesh::set_linear_solver`): 0 automatic (dense below `SPARSE_FROM` unknowns,
 /// sparse from there), 1 dense (at most `MAX_DENSE` unknowns), 2 the sparse LU after its fill-reducing order.
 /// False for another kind or without a mesh, which keep the solver.

@@ -12918,6 +12918,18 @@ export async function createMixedMesh(source, { gravity = [0, 0, 0] } = {}) {
             check(Number.isInteger(element) && element >= 0 && Number.isFinite(pressure) && Number.isInteger(points) && points >= 0);
             return id(wasm.fea_step_pressure(element, pressure, points, compiledQuirks ? 1 : 0));
         },
+        // ChLoaderForceOnSurface: the world force (N) at the surface coordinates u, v in [-1, 1] of a shell;
+        // `compiledQuirks` shifts the rows behind fixed nodes as addPressure does. Shares the ids of addPressure.
+        addSurfaceForce(element, u, v, force, compiledQuirks = false) {
+            check(Number.isInteger(element) && element >= 0 && Number.isFinite(u) && Number.isFinite(v));
+            return id(wasm.fea_step_surface_force(element, u, v, ...triple(force), compiledQuirks ? 1 : 0));
+        },
+        // ChLoaderPressure of `pressure` Pa on face 0-3 of a tetrahedron (ChTetrahedronFace), triangle rule of order
+        // `points`; `stiff` adds its Jacobian, `compiledQuirks` the compiled inward normal and no Jacobian.
+        addFacePressure(element, face, pressure, points, { stiff = false, compiledQuirks = false } = {}) {
+            check([element, face, points].every(i => Number.isInteger(i) && i >= 0) && Number.isFinite(pressure));
+            return id(wasm.fea_step_face_pressure(element, face, pressure, points, stiff ? 1 : 0, compiledQuirks ? 1 : 0));
+        },
         // ChLoadNodeXYZBodySpring between an xyz node and a body (an xyzrot node with a mass); application in body
         // axes, by default the node position. Returns the load id.
         addBodySpring(node, body, { stiffness, damping = 0, rest = 0, stiff = false, application }) {
