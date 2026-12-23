@@ -210,11 +210,19 @@ impl RoverSystem {
         Some(())
     }
 
-    /// `Update` and `DoStepDynamics(step)`. Rejects a step that is not
-    /// positive and finite, a command that the motors do not take (an angle
-    /// beyond [`MAX_MOTOR_ANGLE`]) or a failed solve, and keeps the state,
-    /// `control` included.
-    pub fn step(&mut self, control: &mut RoverControl, step: f64) -> Option<RoverCommand> {
+    /// `Update` and `DoStepDynamics(step)`. The angle motors take the new
+    /// angles in this step, as `ChLinkMotorRotationAngle` documents (the
+    /// angle is `f(t)`); with `late` they take them one step late without
+    /// contacts, as compiled (see the comment in the body). Rejects a step
+    /// that is not positive and finite, a command that the motors do not
+    /// take (an angle beyond [`MAX_MOTOR_ANGLE`]) or a failed solve, and
+    /// keeps the state, `control` included.
+    pub fn step(
+        &mut self,
+        control: &mut RoverControl,
+        step: f64,
+        late: bool,
+    ) -> Option<RoverCommand> {
         if !(step.is_finite() && step > 0.) {
             return None;
         }
@@ -229,9 +237,11 @@ impl RoverSystem {
         // (ChSystem.cpp:1660-1672); otherwise the residual is that of the
         // end of the last step, which holds the angles of the last command.
         // A ChFunctionConst has no rate, so the new angles act one step late.
+        // The header of ChLinkMotorRotationAngle imposes the angle f(t), so
+        // the new angles act at once unless `late` asks for the compiled one.
         let contacted = system.contacts().is_ok_and(|hits| !hits.is_empty());
         let (steer, lift) = match self.held {
-            Some(held) if !contacted && !self.contacted => held,
+            Some(held) if late && !contacted && !self.contacted => held,
             _ => (command.steer, command.lift),
         };
         for motor in &self.angles {

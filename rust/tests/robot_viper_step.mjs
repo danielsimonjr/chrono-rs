@@ -32,6 +32,8 @@ for (const variant of [0, 1]) {
         ? await createViper(module, meshes, { position: [0, 0, 0.5], drive: "speed", ramp: 0.05, speed: Math.PI })
         : await createViper(module, meshes, { position: [0, 0, 0.5], drive: "dcMotor" });
     if (variant === 1) robot.setStallTorque(450, 1);
+    // The table holds the compiled angle motors, one step late.
+    robot.setCompiledQuirks(true);
     for (let step = 0; step < 200; step++) {
         if (step >= 50) robot.setSteering(variant === 0 ? 0.25 : -0.125);
         if (step >= 100) robot.setLifting(variant === 0 ? 0.0625 : -0.03125);
@@ -70,6 +72,7 @@ for (const variant of [0, 1]) {
     assert.throws(() => robot.partMotion(-1));
     assert.throws(() => robot.wheelState(4));
     assert.throws(() => robot.steerMotor(4));
+    assert.throws(() => robot.setCompiledQuirks(1));
     assert.equal(robot.time(), time);
     assert.deepEqual(robot.partMotion(0), before);
     robot.setLifting(0);

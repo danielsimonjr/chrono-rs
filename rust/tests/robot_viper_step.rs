@@ -121,6 +121,8 @@ fn part_of(body: usize) -> Part {
 fn replay(variant: usize, check: &mut Check) {
     let all = rows();
     let mut robot = rover(variant);
+    // The table holds the compiled angle motors, one step late.
+    robot.set_compiled_quirks(true);
     for step in 0..200 {
         drive(&mut robot, variant, step);
         robot.step(STEP).unwrap();
@@ -131,7 +133,10 @@ fn replay(variant: usize, check: &mut Check) {
             let body = v[3] as usize;
             let name = format!("variant {variant} step {step} body {body}");
             let m = if body < 17 {
-                robot.part_motion(part_of(body)).unwrap()
+                robot.set_compiled_quirks(false);
+                let m = robot.part_motion(part_of(body)).unwrap();
+                robot.set_compiled_quirks(true);
+                m
             } else {
                 robot.steering_rod_motion(Wheel::ALL[body - 17]).unwrap()
             };
@@ -154,9 +159,7 @@ fn replay(variant: usize, check: &mut Check) {
                 &v[26..29],
             );
             if body < 17 {
-                robot.set_compiled_quirks(true);
                 let stale = robot.part_motion(part_of(body)).unwrap();
-                robot.set_compiled_quirks(false);
                 check.close(2, ACCELERATION, &name, &v3(stale.acceleration), &v[17..20]);
                 check.close(
                     2,

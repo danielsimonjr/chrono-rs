@@ -521,13 +521,15 @@ impl Curiosity {
     /// `Curiosity::Update` and `DoStepDynamics(step)`: the driver update at
     /// the simulation time with the current drive shaft speeds, the
     /// commands (steering clamped to 85 degrees) on the motors and shafts,
-    /// then one step of `step` seconds. Without contacts a new steering
-    /// angle acts one step late, as the C++ angle motors take their residual
-    /// from the last `Update`. Rejects a step that is not positive and
+    /// then one step of `step` seconds. A new steering angle acts in
+    /// this step, as the header of `ChLinkMotorRotationAngle` documents;
+    /// with [`Self::set_compiled_quirks`] it acts one step late without
+    /// contacts, as compiled: the angle motors take their residual from the
+    /// last `Update` (`ChSystem.cpp:1660-1672`). Rejects a step that is not positive and
     /// finite or a failed solve, and keeps the state, the driver included.
     pub fn step(&mut self, step: f64) -> Result<(), CuriosityError> {
         self.state
-            .step(&mut self.control, step)
+            .step(&mut self.control, step, self.compiled_quirks)
             .map(|_| ())
             .ok_or(CuriosityError::Step)
     }
@@ -556,9 +558,15 @@ impl Curiosity {
     }
 
     /// Reproduces the compiled C++ where it departs from its documentation:
-    /// the part accelerations of the step before (see [`Self::part_motion`]).
+    /// the part accelerations of the step before (see [`Self::part_motion`])
+    /// and the angle motors one step late (see [`Self::step`]). Off by default.
     pub fn set_compiled_quirks(&mut self, quirks: bool) {
         self.compiled_quirks = quirks;
+    }
+
+    /// Whether [`Self::set_compiled_quirks`] is on.
+    pub fn compiled_quirks(&self) -> bool {
+        self.compiled_quirks
     }
 
     /// `ChShaft::GetPosDt` of each drive shaft in rad/s.

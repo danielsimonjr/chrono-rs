@@ -1554,17 +1554,22 @@ console.log(command.drive[0], command.steer, rover.parts().length, rover.links()
   and traction loads, the drive shaft, the steering and drive motor angles
   and the suspension spring.
 - `step(dt)` advances the Curiosity the same way with the `ChSolverBB`
-  solve of 2000 iterations (`robot::curiosity::default_system`): its
-  redundant differential loops stall the solve there, and the solve to a
-  fixed tolerance of `robot::viper::default_system` fails while a steering
-  motor turns at 1.5 rad/s toward a large angle. Over 200 steps the
+  solve of 2000 iterations (`robot::curiosity::default_system`), where
+  its redundant differential loops stall the C++ solve. The solve to a
+  fixed tolerance of `robot::viper::default_system` also steps it: where
+  the active-set correction fails on the singular rows, a warm projected
+  solve continues to the tolerance. Over 200 steps the
   poses follow the C++ rover at the same iteration count to 4e-11 m and the
   velocities to 5e-11 under DC motor control and 4.4e-8 under the speed
   driver (`robot_curiosity_step.rs`). `wheelState(id)` gives the loads, the
   drive shaft and the drive motor; `steerMotor(k)` the rocker (0, 1) and
   bogie (2, 3) steering motors.
-- Without contacts a new steering or lift angle acts one step late, as the
-  C++ angle motors take their residual from the last `Update`.
+- A new steering or lift angle acts in the next step, as the header of
+  `ChLinkMotorRotationAngle` documents. `setCompiledQuirks(true)` (Rust:
+  `set_compiled_quirks`) gives the compiled C++: without contacts the angle
+  acts one step late, as the angle motors take their residual from the
+  last `Update` (`ChSystem.cpp:1660-1672`), and the part accelerations are
+  those of the step before. The replays run with the quirks on.
 - The wheel collision meshes are not attached, so the contact loads are
   zero.
 

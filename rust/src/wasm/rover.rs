@@ -318,6 +318,23 @@ pub extern "C" fn rover_step(step: f64) -> bool {
     })
 }
 
+/// Sets the compiled quirks of the rover (`set_compiled_quirks`): the
+/// angle motors one step late. False without a rover.
+#[no_mangle]
+pub extern "C" fn rover_compiled_quirks(quirks: bool) -> bool {
+    ROVER.with_borrow_mut(|state| match state.as_mut() {
+        Some((Rover::Viper(r), _)) => {
+            r.set_compiled_quirks(quirks);
+            true
+        }
+        Some((Rover::Curiosity(r), _)) => {
+            r.set_compiled_quirks(quirks);
+            true
+        }
+        None => false,
+    })
+}
+
 /// Simulation time of the rover in seconds, NaN without a rover.
 #[no_mangle]
 pub extern "C" fn rover_time() -> f64 {
@@ -332,7 +349,8 @@ pub extern "C" fn rover_time() -> f64 {
 /// 20, the parts, then the four steering rods; Curiosity: 0 to 17):
 /// position, rotation wxyz, velocity, angular velocity, acceleration and
 /// angular acceleration in the world, 19 values. `compiled` gives the part
-/// accelerations of the step before, as the C++ getters do. 0 without a
+/// accelerations of the step before, as the C++ getters do, for this call
+/// only. 0 without a
 /// rover or for an index out of range.
 #[no_mangle]
 pub extern "C" fn rover_part_motion(index: usize, compiled: bool) -> usize {
@@ -340,6 +358,7 @@ pub extern "C" fn rover_part_motion(index: usize, compiled: bool) -> usize {
         let motion = match state.as_mut() {
             Some((Rover::Viper(r), _)) => {
                 let wheels = viper::Wheel::ALL;
+                let quirks = r.compiled_quirks();
                 let motion = if index == 0 {
                     r.set_compiled_quirks(compiled);
                     r.part_motion(Part::Chassis)
@@ -358,14 +377,15 @@ pub extern "C" fn rover_part_motion(index: usize, compiled: bool) -> usize {
                         .get(index - 17)
                         .and_then(|&w| r.steering_rod_motion(w))
                 };
-                r.set_compiled_quirks(false);
+                r.set_compiled_quirks(quirks);
                 motion
             }
             Some((Rover::Curiosity(r), _)) => {
                 let part = curiosity::Part::from_index(index);
+                let quirks = r.compiled_quirks();
                 r.set_compiled_quirks(compiled);
                 let motion = part.and_then(|p| r.part_motion(p));
-                r.set_compiled_quirks(false);
+                r.set_compiled_quirks(quirks);
                 motion
             }
             None => None,

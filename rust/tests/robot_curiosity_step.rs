@@ -17,14 +17,17 @@ const CSV: &str = include_str!("robot-curiosity-step.csv");
 // 8.2e-11 m in positions, 4.6e-8 in velocities (5.7e-8 rad/s in shaft
 // speeds), 6.8e-5 in accelerations, 2.8e-9 in applied loads, 2.3e-5 N m in
 // drive motor torques and 8.3e-12 N m in shaft loads. The Rust ChSolverBB
-// takes the same 2000 iterations; the tolerances are 1.2 to 2.3 times those
-// spreads.
-const POSITION: f64 = 1e-10;
-const VELOCITY: f64 = 1.3e-7;
-const ACCELERATION: f64 = 1.5e-4;
-const APPLIED: f64 = 6e-9;
-const TRACTION: f64 = 5.2e-5;
-const SHAFT_LOAD: f64 = 1.6e-11;
+// takes the same 2000 iterations. A start shifted by k 1e-13 m, k = 0 to 15,
+// moves the largest errors to 4.1e-11 m, 4.5e-8, 6.3e-5, 1.8e-9 and 1.5e-5
+// N m under the speed driver and to 1.5e-12 m, 1.0e-10, 1.5e-7, 2.8e-12 and
+// 1.6e-12 N m under DC motor control. Tolerances per variant (speed driver,
+// DC motors): about 2 to 3 times those spreads.
+const POSITION: [f64; 2] = [1e-10, 5e-12];
+const VELOCITY: [f64; 2] = [1.3e-7, 3e-10];
+const ACCELERATION: [f64; 2] = [1.5e-4, 5e-7];
+const APPLIED: [f64; 2] = [6e-9, 1e-11];
+const TRACTION: [f64; 2] = [5.2e-5, 0.];
+const SHAFT_LOAD: [f64; 2] = [1.6e-11, 5e-12];
 const STEP: f64 = 1e-3;
 
 const MESHES: Meshes = Meshes {
@@ -112,6 +115,8 @@ fn same_sign(q: Quat, reference: &[f64]) -> [f64; 4] {
 fn replay(variant: usize, check: &mut Check) {
     let all = rows();
     let mut robot = rover(variant);
+    // The table holds the compiled angle motors, one step late.
+    robot.set_compiled_quirks(true);
     let at = |kind: f64, step: usize| {
         all.iter()
             .filter(move |v| v[0] == kind && v[1] == variant as f64 && v[2] == step as f64)
@@ -122,32 +127,50 @@ fn replay(variant: usize, check: &mut Check) {
         for v in at(0., step) {
             let part = Part::from_index(v[3] as usize).unwrap();
             let name = format!("variant {variant} step {step} {part:?}");
+            robot.set_compiled_quirks(false);
             let m = robot.part_motion(part).unwrap();
-            check.close(0, POSITION, &name, &v3(m.frame.position), &v[4..7]);
+            robot.set_compiled_quirks(true);
+            check.close(0, POSITION[variant], &name, &v3(m.frame.position), &v[4..7]);
             check.close(
                 0,
-                POSITION,
+                POSITION[variant],
                 &name,
                 &same_sign(m.frame.rotation, &v[7..11]),
                 &v[7..11],
             );
-            check.close(1, VELOCITY, &name, &v3(m.velocity), &v[11..14]);
-            check.close(1, VELOCITY, &name, &v3(m.angular_velocity), &v[14..17]);
-            check.close(2, ACCELERATION, &name, &v3(m.acceleration), &v[23..26]);
+            check.close(1, VELOCITY[variant], &name, &v3(m.velocity), &v[11..14]);
+            check.close(
+                1,
+                VELOCITY[variant],
+                &name,
+                &v3(m.angular_velocity),
+                &v[14..17],
+            );
             check.close(
                 2,
-                ACCELERATION,
+                ACCELERATION[variant],
+                &name,
+                &v3(m.acceleration),
+                &v[23..26],
+            );
+            check.close(
+                2,
+                ACCELERATION[variant],
                 &name,
                 &v3(m.angular_acceleration),
                 &v[26..29],
             );
-            robot.set_compiled_quirks(true);
             let stale = robot.part_motion(part).unwrap();
-            robot.set_compiled_quirks(false);
-            check.close(2, ACCELERATION, &name, &v3(stale.acceleration), &v[17..20]);
             check.close(
                 2,
-                ACCELERATION,
+                ACCELERATION[variant],
+                &name,
+                &v3(stale.acceleration),
+                &v[17..20],
+            );
+            check.close(
+                2,
+                ACCELERATION[variant],
                 &name,
                 &v3(stale.angular_acceleration),
                 &v[20..23],
@@ -165,18 +188,24 @@ fn replay(variant: usize, check: &mut Check) {
             ];
             for (k, load) in loads.into_iter().enumerate() {
                 let name = format!("{name} load {k}");
-                check.close(3, APPLIED, &name, &v3(load), &v[4 + 3 * k..7 + 3 * k]);
+                check.close(
+                    3,
+                    APPLIED[variant],
+                    &name,
+                    &v3(load),
+                    &v[4 + 3 * k..7 + 3 * k],
+                );
             }
             check.close(
                 4,
-                TRACTION,
+                TRACTION[variant],
                 &format!("{name} traction"),
                 &[robot.wheel_traction_torque(wheel)],
                 &v[16..17],
             );
             check.close(
                 1,
-                VELOCITY,
+                VELOCITY[variant],
                 &name,
                 &[robot.shaft_speeds()[wheel as usize]],
                 &v[17..18],
@@ -184,15 +213,15 @@ fn replay(variant: usize, check: &mut Check) {
             let shaft = format!("{name} shaft load");
             check.close(
                 5,
-                SHAFT_LOAD,
+                SHAFT_LOAD[variant],
                 &shaft,
                 &[robot.shaft_load(wheel)],
                 &v[18..19],
             );
             let angle = robot.drive_motor_angle(wheel).unwrap_or(0.);
             let rate = robot.drive_motor_rate(wheel).unwrap_or(0.);
-            check.close(0, POSITION, &name, &[angle], &v[19..20]);
-            check.close(1, VELOCITY, &name, &[rate], &v[20..21]);
+            check.close(0, POSITION[variant], &name, &[angle], &v[19..20]);
+            check.close(1, VELOCITY[variant], &name, &[rate], &v[20..21]);
             check.samples += 1;
         }
         for v in at(2., step) {
@@ -203,8 +232,8 @@ fn replay(variant: usize, check: &mut Check) {
                 robot.bogie_steer_motor(side)
             };
             let name = format!("variant {variant} step {step} steering motor {}", v[3]);
-            check.close(0, POSITION, &name, &[angle], &v[4..5]);
-            check.close(1, VELOCITY, &name, &[rate], &v[5..6]);
+            check.close(0, POSITION[variant], &name, &[angle], &v[4..5]);
+            check.close(1, VELOCITY[variant], &name, &[rate], &v[5..6]);
             check.samples += 1;
         }
     }
@@ -254,6 +283,7 @@ fn the_solve_to_a_tolerance_steps_the_redundant_differential() {
             mode,
         )
         .unwrap();
+        robot.set_compiled_quirks(true);
         for step in 0..steps {
             drive(&mut robot, variant, step);
             assert_eq!(robot.step(STEP), Ok(()), "variant {variant} step {step}");
@@ -307,4 +337,48 @@ fn names_the_parts_in_body_order() {
         assert_eq!(robot.drive_motor_angle(wheel), None);
         assert_eq!(robot.wheel_traction_torque(wheel), 0.);
     }
+}
+
+#[test]
+fn a_new_angle_acts_at_once_or_one_step_late_with_the_compiled_quirks() {
+    // The drive row corrects the angle at the recovery speed 0.6 m/s on the
+    // half angle: 1.2 / cos(0.125 rad) rad/s for a new angle of 0.25 rad.
+    let rate = 1.2 / 0.125_f64.cos();
+    for quirks in [false, true] {
+        let mut robot = rover(1);
+        robot.set_compiled_quirks(quirks);
+        for _ in 0..3 {
+            robot.step(STEP).unwrap();
+        }
+        assert!(robot.control_mut().set_steering(0.25));
+        robot.step(STEP).unwrap();
+        let first = robot.rocker_steer_motor(Side::Left).1;
+        robot.step(STEP).unwrap();
+        let second = robot.rocker_steer_motor(Side::Left).1;
+        let expected = if quirks { 0. } else { rate };
+        assert!((first - expected).abs() < 1e-3, "{quirks}: {first}");
+        assert!((second - rate).abs() < 1e-3, "{quirks}: {second}");
+    }
+}
+
+#[test]
+fn the_back_wheels_steer_the_bogie_motors_and_the_middle_wheels_are_refused() {
+    // Curiosity.cpp:666 writes past the four steering slots for C_LB and
+    // C_RB; the port steers the bogie motors, which Update reads from the
+    // slots 2 and 3. The middle wheels have no steering motor.
+    let mut robot = rover(1);
+    assert!(robot.set_steering(0.25, Wheel::LeftBack));
+    assert!(robot.set_steering(-0.125, Wheel::RightBack));
+    let before = robot.control().clone();
+    assert!(!robot.set_steering(0.5, Wheel::LeftMiddle));
+    assert!(!robot.set_steering(0.5, Wheel::RightMiddle));
+    assert_eq!(robot.control(), &before);
+    for _ in 0..300 {
+        robot.step(STEP).unwrap();
+    }
+    let angle = |(a, _): (f64, f64)| a;
+    assert!((angle(robot.bogie_steer_motor(Side::Left)) - 0.25).abs() < 1e-6);
+    assert!((angle(robot.bogie_steer_motor(Side::Right)) + 0.125).abs() < 1e-6);
+    assert!(angle(robot.rocker_steer_motor(Side::Left)).abs() < 1e-6);
+    assert!(angle(robot.rocker_steer_motor(Side::Right)).abs() < 1e-6);
 }

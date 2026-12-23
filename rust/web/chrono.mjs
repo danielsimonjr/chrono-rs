@@ -16715,6 +16715,10 @@ async function createRover(source, kind, names, meshes, options) {
         time() {
             return wasm.rover_time();
         },
+        // Reproduce the compiled C++: a new steering or lift angle acts one step late without contacts. Off by default.
+        setCompiledQuirks(on) {
+            check(typeof on === "boolean" && wasm.rover_compiled_quirks(on));
+        },
         // Body `index` (the 21 C++ bodies of a Viper, the 18 of a Curiosity): reference frame pose and motion in the world.
         // `compiled` gives the part accelerations of the step before, as the C++ part getters.
         partMotion(index, { compiled = false } = {}) {

@@ -12,8 +12,11 @@ const names = ["curiosity_F_L_arm", "curiosity_F_R_arm", "curiosity_B_L_arm", "c
     "curiosity_bar_L", "curiosity_bar_R"];
 const [rockerLeft, rockerRight, bogieLeft, bogieRight, balancer, barLeft, barRight] = await Promise.all(names.map(mesh));
 const meshes = { rockerLeft, rockerRight, bogieLeft, bogieRight, balancer, barLeft, barRight };
-// Tolerances of robot_curiosity_step.rs: 1.2 to 2.3 times the spread of the stalled C++ ChSolverBB solve at 2000 iterations.
-const POSITION = 1e-10, VELOCITY = 1.3e-7, ACCELERATION = 1.5e-4, APPLIED = 6e-9, TRACTION = 5.2e-5, SHAFT_LOAD = 1.6e-11;
+// Per variant (speed driver, DC motors), as in robot_curiosity_step.rs.
+const TOL = [
+    { POSITION: 1e-10, VELOCITY: 1.3e-7, ACCELERATION: 1.5e-4, APPLIED: 6e-9, TRACTION: 5.2e-5, SHAFT_LOAD: 1.6e-11 },
+    { POSITION: 5e-12, VELOCITY: 3e-10, ACCELERATION: 5e-7, APPLIED: 1e-11, TRACTION: 0, SHAFT_LOAD: 5e-12 },
+];
 const STEP = 1e-3;
 const worst = [0, 0, 0, 0, 0, 0];
 let samples = 0;
@@ -32,6 +35,9 @@ for (const variant of [0, 1]) {
         ? await createCuriosity(module, meshes, { position: [0, 0, 0.5], drive: "speed", ramp: 0.05, speed: Math.PI })
         : await createCuriosity(module, meshes, { position: [0, 0, 0.5], drive: "dcMotor" });
     if (variant === 1) robot.setStallTorque(450, 1);
+    const { POSITION, VELOCITY, ACCELERATION, APPLIED, TRACTION, SHAFT_LOAD } = TOL[variant];
+    // The table holds the compiled angle motors, one step late.
+    robot.setCompiledQuirks(true);
     for (let step = 0; step < 200; step++) {
         if (step === 50) robot.setSteering(variant === 0 ? 0.25 : -0.125);
         if (step === 100) {
@@ -89,4 +95,17 @@ for (const variant of [0, 1]) {
     assert.ok(robot.time() > time);
 }
 assert.equal(samples, rows.length);
+
+// The back wheels steer the bogie motors (the C++ writes past its four slots); the middle wheels are refused.
+{
+    const robot = await createCuriosity(module, meshes, { position: [0, 0, 0.5], drive: "dcMotor" });
+    robot.setSteering(0.25, 4);
+    robot.setSteering(-0.125, 5);
+    assert.throws(() => robot.setSteering(0.5, 2));
+    assert.throws(() => robot.setSteering(0.5, 3));
+    for (let step = 0; step < 300; step++) robot.step(STEP);
+    const angles = [0, 1, 2, 3].map(k => robot.steerMotor(k).angle);
+    for (const [k, target] of [[0, 0], [1, 0], [2, 0.25], [3, -0.125]])
+        assert.ok(Math.abs(angles[k] - target) < 1e-6, `steering motor ${k}: ${angles[k]}`);
+}
 console.log(`robot-curiosity-step: ${samples} samples, largest errors ${worst.map(e => e.toExponential(2)).join(" ")}`);
