@@ -376,7 +376,7 @@ test evidence can still have an implementation.
 | [ChLinkTSDA.h](ChLinkTSDA.h.tsv) | 64 | 51 | 51 | 51 |
 | [ChLinkUniversal.h](ChLinkUniversal.h.tsv) | 17 | 3 | 8 | 6 |
 | [ChLinksAll.h](ChLinksAll.h.tsv) | 17 | 0 | 0 | 0 |
-| [ChLoad.h](ChLoad.h.tsv) | 84 | 60 | 69 | 66 |
+| [ChLoad.h](ChLoad.h.tsv) | 84 | 60 | 67 | 66 |
 | [ChLoadBodyMesh.h](ChLoadBodyMesh.h.tsv) | 24 | 16 | 17 | 16 |
 | [ChLoadContainer.h](ChLoadContainer.h.tsv) | 19 | 11 | 13 | 15 |
 | [ChLoadHydrodynamics.h](ChLoadHydrodynamics.h.tsv) | 26 | 16 | 16 | 17 |
@@ -385,7 +385,7 @@ test evidence can still have an implementation.
 | [ChLoaderU.h](ChLoaderU.h.tsv) | 12 | 4 | 4 | 4 |
 | [ChLoaderUV.h](ChLoaderUV.h.tsv) | 18 | 12 | 12 | 12 |
 | [ChLoaderUVW.h](ChLoaderUVW.h.tsv) | 14 | 4 | 4 | 4 |
-| [ChLoadsBody.h](ChLoadsBody.h.tsv) | 87 | 21 | 43 | 48 |
+| [ChLoadsBody.h](ChLoadsBody.h.tsv) | 87 | 21 | 41 | 48 |
 | [ChLoadsNodeXYZ.h](ChLoadsNodeXYZ.h.tsv) | 81 | 50 | 52 | 52 |
 | [ChMarker.h](ChMarker.h.tsv) | 37 | 12 | 16 | 11 |
 | [ChMassProperties.h](ChMassProperties.h.tsv) | 25 | 1 | 1 | 1 |
@@ -951,7 +951,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 21242 | 8053 | 9450 | 8631 |
+| **All reviewed declarations** | 21242 | 8053 | 9446 | 8631 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

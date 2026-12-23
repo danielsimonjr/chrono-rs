@@ -64,6 +64,7 @@ pub struct Response {
 
 mod body;
 mod bushing;
+pub use bushing::BushingJacobians;
 pub(crate) use bushing::ImplicitTerms;
 mod checkpoint;
 mod link;

@@ -120,6 +120,31 @@ pub extern "C" fn bushing_add() -> i32 {
         .unwrap_or(-1)
 }
 
+/// One part of `ChLoadCustomMultiple::ComputeJacobian` of bushing `id` (Bushing::jacobians) at the current state, into the
+/// first 12 values of the buffer: `kind` 0 is `Q` (row 0), 1 the row `row` of `K = -dQ/dx`, 2 that of `R = -dQ/dv`.
+/// False, changing nothing, for another kind, a row past 11, an unknown bushing or a failed evaluation.
+#[no_mangle]
+pub extern "C" fn bushing_jacobian(id: usize, kind: u32, row: usize) -> bool {
+    WORLD.with_borrow(|system| {
+        if kind > 2 || row >= 12 || (kind == 0 && row != 0) {
+            return false;
+        }
+        let Some(jacobians) = system
+            .bushing(id)
+            .and_then(|b| b.jacobians(system.bodies()))
+        else {
+            return false;
+        };
+        let values = match kind {
+            0 => jacobians.q,
+            1 => jacobians.stiffness[row],
+            _ => jacobians.damping[row],
+        };
+        BUFFER.with_borrow_mut(|data| data[..12].copy_from_slice(&values));
+        true
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn bushing_query(id: usize) -> bool {
     WORLD.with_borrow(|system| {

@@ -92,6 +92,19 @@ export function loadApi(wasm, id) {
             return handle;
         },
 
+        // ChLoadCustomMultiple::ComputeJacobian of a bushing at the current state: q is the generalized force (per body, the
+        // world force in N, then the torque in N·m in the body frame), stiffness K = -dQ/dx and damping R = -dQ/dv as
+        // 12 rows of 12, by forward differences of 1e-8.
+        bushingJacobians(index) {
+            check(Number.isInteger(index) && index >= 0 && index <= 0xffffffff, "bushing index");
+            const part = (kind, row) => {
+                check(wasm.bushing_jacobian(index, kind, row), "bushing index or state");
+                return Array.from(buffer().subarray(0, 12));
+            };
+            const rows = kind => Array.from({ length: 12 }, (_, row) => part(kind, row));
+            return { q: part(0, 0), stiffness: rows(1), damping: rows(2) };
+        },
+
         bushingState(index) {
             check(Number.isInteger(index) && index >= 0 && index <= 0xffffffff
                 && wasm.bushing_query(index), "bushing index or state");
