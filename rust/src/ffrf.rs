@@ -2,6 +2,7 @@
 //! ChFfrfBody::Evaluate and ChFfrfRotation.h (Project Chrono, BSD-3-Clause).
 //! All matrices are row-major. The offline reduction and time integrator
 //! are separate from this instantaneous mass, force and constraint map.
+use crate::dense::dot;
 use crate::{
     dense,
     math::{Quat, Vec3},
@@ -45,9 +46,6 @@ fn vec3(x: &[f64]) -> Vec3 {
 }
 fn xyz(v: Vec3) -> [f64; 3] {
     [v.x, v.y, v.z]
-}
-fn dot(x: &[f64], y: &[f64]) -> f64 {
-    x.iter().zip(y).map(|(x, y)| x * y).sum()
 }
 fn product(a: &[f64], x: &[f64]) -> Vec<f64> {
     a.chunks_exact(x.len()).map(|row| dot(row, x)).collect()

@@ -45,6 +45,8 @@ const SMC_TAG: [u8; 4] = *b"SM01";
 const SMC_FORCE_TAG: [u8; 4] = *b"SP01";
 const MESH_MODE_TAG: [u8; 4] = *b"MC01";
 const MOTION_TAG: [u8; 4] = *b"MO01";
+// The bodies with collision switched off (ChBody::EnableCollision), before the mesh trees that read the switch.
+const COLLIDE_TAG: [u8; 4] = *b"CE01";
 const ACCUMULATOR_TAG: [u8; 4] = *b"AC01";
 const ACCELERATION_TAG: [u8; 4] = *b"AA01";
 const REFERENCE_TAG: [u8; 4] = *b"RF01";
@@ -83,6 +85,8 @@ const LINK_LOAD_TAG: [u8; 4] = *b"LL01";
 const RAW_HISTORY_TAG: [u8; 4] = *b"RH01";
 /// Names and tags of bodies that set them (`ChObj::ArchiveOut` writes `m_name` and `m_tag`).
 const OBJECT_TAG: [u8; 4] = *b"OB01";
+// The ChTimestepper::Type value of a system whose type is not the default.
+const TIMESTEPPER_TAG: [u8; 4] = *b"TT01";
 /// The explicit proximity report: its reporting tree, the order it keeps and the reported pairs.
 const PROXIMITY_TAG: [u8; 4] = *b"PX01";
 
@@ -1783,7 +1787,7 @@ fn read_mesh_tree(r: &mut Reader<'_>, system: &mut System, tag: [u8; 4]) -> Opti
         .iter()
         .map(|&id| {
             let b = &system.bodies[id];
-            (b.family, b.mask)
+            (b.family, b.partners())
         })
         .collect();
     system.sweep.mesh_tree = Some(tree);
@@ -2053,8 +2057,10 @@ impl System {
     /// Returns None for an invalid state, with sleeping allowed, or with a body
     /// whose sleep state or thresholds differ from the defaults.
     pub fn checkpoint(&self) -> Option<Vec<u8>> {
-        // As ChBody::SupportsCheckpoint, the format holds no sleep state.
-        if self.sleeping
+        // As ChBody::SupportsCheckpoint, the format holds no sleep state. Nor does it hold the weights of a system
+        // with compiled quirks.
+        if self.compiled_quirks != super::CompiledQuirks::default()
+            || self.sleeping
             || self
                 .bodies
                 .iter()
@@ -2315,6 +2321,21 @@ impl System {
                 }
             }
         }
+        let disabled = self
+            .bodies
+            .iter()
+            .enumerate()
+            .filter_map(|(id, b)| (!b.collide).then_some(id));
+        let count = disabled.clone().count();
+        if count != 0 {
+            for byte in COLLIDE_TAG {
+                w.u8(byte)?;
+            }
+            w.usize(count)?;
+            for id in disabled {
+                w.usize(id)?;
+            }
+        }
         // Omit bodies without slots. Within a body, zero loads still occupy
         // a slot so existing accumulator indices remain valid after restore.
         let populated = self
@@ -2473,6 +2494,12 @@ impl System {
                 }
             }
         }
+        if self.timestepper != crate::timestepper::Type::default() {
+            for byte in TIMESTEPPER_TAG {
+                w.u8(byte)?;
+            }
+            w.u8(self.timestepper.id() as u8)?;
+        }
         // The identifier is not stored: a restored body is a new object, as after a C++ archive.
         let named = self
             .bodies
@@ -2521,8 +2548,10 @@ impl System {
         let mut r = Reader::new(bytes, TAG)?;
         let time = r.f64()?;
         let mut system = Self::new(r.vec3()?);
-        // A record without the mesh mode tag is in the automatic mode.
+        // A record without the mesh mode tag is in the automatic mode, and one without the NSC or SMC section uses
+        // the linear penalty law.
         system.mesh_contact_mode = MeshContactMode::Auto;
+        system.set_spring_damper();
         system.time = time;
         system.contact_stiffness = r.f64()?;
         system.contact_damping = r.f64()?;
@@ -2568,6 +2597,8 @@ impl System {
         for _ in 0..r.count(18)? {
             system.joints.push(Joint::read(&mut r, &system.bodies)?);
         }
+        // The record holds no order across the link lists: the springs and torsion links come after the joints.
+        system.link_order.clear();
         // A user may have appended new joints since the last successful step.
         let count = r.count(8)?;
         if count > system.joints.len() {
@@ -2595,6 +2626,7 @@ impl System {
             SMC_FORCE_TAG,
             MESH_MODE_TAG,
             MOTION_TAG,
+            COLLIDE_TAG,
             ACCUMULATOR_TAG,
             ACCELERATION_TAG,
             REFERENCE_TAG,
@@ -2629,6 +2661,7 @@ impl System {
             BB_CONTACT_TAG,
             LINK_LOAD_TAG,
             PROXIMITY_TAG,
+            TIMESTEPPER_TAG,
             OBJECT_TAG,
             RAW_HISTORY_TAG,
         ]
@@ -2877,6 +2910,12 @@ impl System {
                 MOTION_TAG => {
                     read_body_overrides(&mut r, &mut system.bodies, false, 1, Body::read_motion)?;
                 }
+                COLLIDE_TAG => {
+                    read_body_overrides(&mut r, &mut system.bodies, false, 0, |_, body| {
+                        body.collide = false;
+                        Some(())
+                    })?;
+                }
                 ACCUMULATOR_TAG => {
                     // Each body has a slot count and at least one force/torque pair.
                     const SLOT_BYTES: usize = 6 * 8;
@@ -3053,6 +3092,16 @@ impl System {
                             crate::loads::LinkLoad::read(&mut r, &system.joints, &system.bodies)?;
                         system.link_loads.push(load);
                     }
+                }
+                TIMESTEPPER_TAG => {
+                    let kind = crate::timestepper::Type::from_id(usize::from(r.u8()?))?;
+                    // The default is encoded by omission; CUSTOM is never stored.
+                    if kind == crate::timestepper::Type::default()
+                        || kind == crate::timestepper::Type::Custom
+                    {
+                        return None;
+                    }
+                    system.set_timestepper_type(kind).ok()?;
                 }
                 OBJECT_TAG => {
                     read_body_overrides(&mut r, &mut system.bodies, false, 8 + 1, |r, body| {
@@ -6668,6 +6717,8 @@ mod tests {
         let bytes = legacy_bodies(0).finish();
         // The legacy layout has no mesh mode record: the automatic mode.
         let mut automatic = System::new(Vec3::ZERO);
+        automatic.set_spring_damper();
+        automatic.joint_solver = Solver::Psor;
         automatic.mesh_contact_mode = MeshContactMode::Auto;
         assert_eq!(automatic.checkpoint().unwrap(), bytes);
         assert_eq!(
@@ -7301,6 +7352,36 @@ mod tests {
     }
 
     #[test]
+    fn timestepper_section_holds_a_stored_type() {
+        use crate::timestepper::Type;
+        let seal = |mut bytes: Vec<u8>| {
+            bytes.truncate(bytes.len() - 4);
+            bytes.extend(crate::archive::crc32(&bytes).to_le_bytes());
+            bytes
+        };
+        let mut world = System::from_checkpoint(&legacy_bodies(2).finish()).unwrap();
+        world.set_timestepper_type(Type::Heun).unwrap();
+        let saved = world.checkpoint().unwrap();
+        let at = saved.windows(4).position(|w| w == TIMESTEPPER_TAG).unwrap();
+        assert_eq!(saved[at + 4], Type::Heun.id() as u8);
+        assert_eq!(
+            System::from_checkpoint(&saved).unwrap().timestepper_type(),
+            Type::Heun
+        );
+        let with = |id: u8| {
+            let mut bytes = saved.clone();
+            bytes[at + 4] = id;
+            System::from_checkpoint(&seal(bytes)).map(|s| s.timestepper_type())
+        };
+        assert_eq!(with(Type::Hht.id() as u8), Some(Type::Hht));
+        // The default is stored by omission, CUSTOM is never stored, C++ refuses the first-order explicit and the
+        // semi-implicit types, and 14 is no type.
+        for id in [7, 13, 0, 2, 14, 255] {
+            assert_eq!(with(id), None, "{id}");
+        }
+    }
+
+    #[test]
     fn smc_force_law_section_needs_smc_and_a_known_law() {
         // Replace the checksum after an edit of the content.
         let seal = |mut bytes: Vec<u8>| {
@@ -7566,6 +7647,8 @@ mod tests {
     #[test]
     fn nsc_trailer_is_independent_of_persistent_loads() {
         let mut system = System::new(Vec3::ZERO);
+        system.set_spring_damper();
+        system.joint_solver = Solver::Psor;
         // The legacy layout has no mesh mode record.
         system.mesh_contact_mode = MeshContactMode::Auto;
         let mut body = Body::new(2.0, Vec3::ZERO).unwrap();
@@ -7710,6 +7793,7 @@ mod tests {
 
         for mode in [None, Some(Nsc::default())] {
             let mut world = System::new(-Vec3::Z * 9.81);
+            world.joint_solver = Solver::Psor;
             assert!(world.set_nsc(mode));
             let mut floor = Body::cuboid(1., -Vec3::Z * 0.1, Vec3::new(2., 2., 0.2)).unwrap();
             floor.fixed = true;

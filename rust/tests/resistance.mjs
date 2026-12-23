@@ -12,6 +12,7 @@ const near3 = (actual, expected) => expected.forEach((v, i) =>
 
 {
     const world = await createSystem(module);
+    world.setJointSolver("psor");
     const id = world.addBody({ radius: 0.5 });
     assert.deepEqual(world.contactResistance(id), none);
     const legacy = world.checkpoint();
@@ -69,6 +70,7 @@ for (const create of [createSystem, createShaftCoupledSystem]) {
     ]) {
         const sim = await create(module, [0, 0, -10]);
         const world = sim.world ?? sim;
+        world.setJointSolver("psor");
         sim.train?.addShaft({ inertia: 1 });
         world.setNsc({ friction: 0, restitution: 0, recovery: 0 });
         const a = world.addBody({ fixed: true, radius: 0.5 });
@@ -132,6 +134,7 @@ for (const create of [createSystem, createShaftCoupledSystem]) {
 // gravity and a constant external torque without slip, rolling or spin.
 {
     const world = await createSystem(module, [0.05, -0.025, -10]);
+    world.setJointSolver("psor");
     world.setJointSolver("bb-contact");
     world.setNsc({ friction: 0.5, recovery: 0, restitution: 0 });
     const floor = world.addBody({ fixed: true, box: [8, 4, 1], position: [0, 0, -0.5] });
@@ -163,6 +166,7 @@ for (const create of [createSystem, createShaftCoupledSystem]) {
 // Preserve the diagnostic through failed steps and clear it on separation.
 {
     const world = await createSystem(module, [0, 0, -10]);
+    world.setJointSolver("psor");
     world.setJointSolver("bb-contact");
     world.setNsc({ friction: 0.5, recovery: 0, restitution: 0 });
     const floor = world.addBody({ fixed: true, box: [8, 4, 1], position: [0, 0, -0.5] });
@@ -188,6 +192,7 @@ for (const create of [createSystem, createShaftCoupledSystem]) {
 // can still use the same material, including after checkpoint restore.
 for (const key of ["rolling", "spinning"]) {
     const world = await createSystem(module, [0, 0, 0]);
+    world.setJointSolver("psor");
     world.setNsc({ friction: 0, restitution: 0, recovery: 0 });
     const a = world.addBody({ fixed: true, radius: 0.5 });
     const b = world.addBody({ mass: 2, radius: 0.5, position: [0, 0, 0.99] });

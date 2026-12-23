@@ -27,6 +27,8 @@ archive-loads.csv	archive-hinge	--loads	cpp.csv
 archive-lock.csv	archive-hinge	--lock	cpp.csv
 archive-marker.csv	archive-hinge	--marker	cpp.csv
 archive-math.csv	archive-math		cpp.csv
+archive-in.csv	archive-in		archive-in.csv
+archive-model.csv	archive-model		archive-model.csv
 archive-moving.csv	archive-free	--moving	cpp.csv
 archive-multi.csv	archive-multi		cpp.csv
 archive-orbit.csv	archive-orbit		cpp.csv
@@ -138,9 +140,16 @@ core-inertia.csv	core-inertia		cpp.csv
 core-mass-properties.csv	core-mass-properties		cpp.csv
 core-body-identity.csv	core-body-identity		cpp.csv
 core-inactive-body.csv	core-inactive-body		core-inactive-body.csv
+core-sleeping-joints.csv	core-sleeping-joints		core-sleeping-joints.csv
+core-system-timestepper.csv	core-system-timestepper		core-system-timestepper.csv
+core-gravity-update.csv	core-gravity-update		core-gravity-update.csv
+core-inactive-load.csv	core-inactive-load		cpp.csv
+core-sleeping-order.csv	core-sleeping-order		core-sleeping-order.csv
 core-nsc-restitution.csv	core-nsc-restitution		core-nsc-restitution.csv
 core-link-mask.csv	core-link-mask		cpp.csv
 core-body-frame.csv	core-body-frame		cpp.csv
+core-collision-switch.csv	core-collision-switch		core-collision-switch.csv
+core-body-inertia.csv	core-body-inertia		core-body-inertia.csv
 core-integral.csv	core-integral		cpp.csv
 core-jerk.csv	core-jerk		cpp.csv
 core-lambda.csv	core-lambda		cpp.csv
@@ -642,6 +651,8 @@ robot-torque.csv	robot-torque	?	-
 robot-viper.csv	robot-viper		cpp.csv
 robot-curiosity-step.csv	robot-curiosity-step		cpp.csv
 robot-viper-step.csv	robot-viper-step		cpp.csv
+ros-cdr.csv	ros-cdr		ros-cdr.csv
+ros-message.csv	ros-message		ros-message.csv
 ros-handlers.csv	ros-handlers	rust/src/ros/interfaces.rs	ros-handlers.csv and ros-handlers.hex
 ros-imu.csv	ros-imu	?	-
 ros-manager.csv	ros-manager		ros-manager.csv

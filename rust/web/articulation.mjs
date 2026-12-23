@@ -11,6 +11,8 @@ const rim = await part(5, "HMMWV_Wheel.json");
 const tire = await part(6, "HMMWV_FialaTire.json");
 const system = await createShaftCoupledSystem(bytes, [0, 0, -9.81]);
 const { world } = system;
+// The closed form needs a converged solve, which the fixed sweeps of the default ChSolverPSOR do not reach.
+world.setJointSolver("psor");
 const chassis = world.addBody({ fixed: true, position: [0, 0, 0.45] });
 const axle = system.addRigidAxle(chassis, suspension);
 assert.ok(Number.isInteger(axle.pin) && Number.isInteger(axle.tube));

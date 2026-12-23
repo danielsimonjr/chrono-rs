@@ -32,6 +32,23 @@ fn near(actual: f64, expected: f64) {
 }
 
 #[test]
+fn a_disabled_body_does_not_reach_the_soil() {
+    // SCMLoader casts its rays through the collision system, which drops a body after ChBody::EnableCollision(false).
+    let mut world = System::default();
+    let id = world.add_body(skid());
+    let mut grid = grid();
+    grid.add_body(id, None, None).unwrap();
+    assert!(world.set_scm(Some(grid)));
+    assert!(world.set_collision_enabled(id, false));
+    world.step(0.01).unwrap();
+    assert_eq!(world.scm().unwrap().stats().hits, 0);
+    assert_eq!(world.body(id).unwrap().velocity, Vec3::ZERO);
+    assert!(world.set_collision_enabled(id, true));
+    world.step(0.01).unwrap();
+    assert_eq!(world.scm().unwrap().stats().hits, 9);
+}
+
+#[test]
 fn patch_width_damping_and_weighted_traction_drive_the_body() {
     for nsc in [false, true] {
         let mut world = System::default();
@@ -96,8 +113,12 @@ fn elastic_recovery_separation_and_recontact_keep_the_rut() {
     let sample = |s: &System| s.scm().unwrap().node(1, 1).unwrap();
     world.step(0.01).unwrap();
     let initial = sample(&world);
-    near(initial.history.shear_displacement, 0.);
+    // The fixed body keeps its stored velocity of 1 m/s, which SCMTerrain reads (ChBody::GetContactPointSpeed,
+    // SCMTerrain.cpp:1760): the shear displacement grows by 1 m/s times 0.01 s.
+    near(initial.history.shear_displacement, 0.01);
     near(world.scm_load(id).unwrap().force.z, 18.);
+    // At rest from here on, so that the shear history stays.
+    world.body_mut(id).unwrap().velocity = Vec3::ZERO;
     world.body_mut(id).unwrap().position.z = 0.11;
     world.step(0.01).unwrap();
     let recovered = sample(&world);
