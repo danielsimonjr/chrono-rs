@@ -21,7 +21,7 @@ RegisterParticlePropertiesCallback(std::shared_ptr<ChFsiFluidSystemSPH::Particle
 SetComputationalDomain(const ChAABB& aabb, BoundaryConditions bc_type)	188	rust/src/sph/problem.rs Problem::set_computational_domain	buildSphProblem op domain	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs — Given domains with periodic and inlet-outlet axes.
 Initialize()	195	rust/src/sph/problem.rs Problem::initialize, Problem::build_fsi and marker_mass	buildSphProblem	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs — Positions, offsets, both boxes and the default domain grown by the BCE layers; build_fsi adds the lattice mass and the initial state.
 DoStepDynamics(double step)	202	rust/src/fsi.rs Coupling::step on the FsiSetup of Problem::build_fsi	missing	rust/tests/sph_problem.rs — 20 steps of sphere_drop; the CPU fluid of rust/src/fluid.rs, not the CUDA system.
-GetNumSPHParticles() const	208	rust/src/sph/problem.rs Problem::num_sph	buildSphProblem().sph.length	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs
+GetNumSPHParticles() const	208	rust/src/sph/problem.rs Problem::num_sph	buildSphProblem().sph.length	rust/tests/sph_problem.rs (not named) + rust/tests/sph_problem.mjs
 GetNumBoundaryBCEMarkers() const	211	rust/src/sph/problem.rs Problem::num_bce	buildSphProblem().bce.length	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs
 GetComputationalDomain() const	214	rust/src/sph/problem.rs Markers::domain	buildSphProblem().domain	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs
 GetBoundaryConditionTypes() const	217	rust/src/sph/problem.rs Markers::bc	buildSphProblem().bc	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs

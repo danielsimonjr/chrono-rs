@@ -5,31 +5,31 @@ GetPitch()	48	rust/src/driveline/track/band.rs BandShoe::pitch	trackBandShoe().p
 Construct(	56	missing	missing	missing — Body, joint and force creation need physics::System links with the bodies of the assembly.
 WriteTreadVisualizationMesh(	62	missing	missing	missing — Visualisation has no Rust counterpart.
 ExportTreadVisualizationMeshPovray(	65	missing	missing	missing — Visualisation has no Rust counterpart.
-GetTreadMass()	69	rust/src/driveline/track/band.rs BandShoe::tread_mass	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Read from the JSON description.
-GetWebMass()	73	rust/src/driveline/track/band.rs BandShoe::web_mass	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Read from the JSON description.
-GetTreadInertia()	76	rust/src/driveline/track/band.rs BandShoe::tread_inertia	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Read from the JSON description.
-GetWebInertia()	80	rust/src/driveline/track/band.rs BandShoe::web_inertia	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Read from the JSON description.
-GetGuideBoxDimensions()	85	rust/src/driveline/track/band.rs BandShoe::guide_dimensions	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Read from the JSON description.
-GetGuideBoxOffsetX()	88	rust/src/driveline/track/band.rs BandShoe::guide_offset_x	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Read from the JSON description.
-GetLateralContactPoint()	91	rust/src/driveline/track/band.rs BandShoe::lateral_contact_point	trackBandShoe().guidePin	rust/tests/track_band.rs + rust/tests/track_band.mjs — Compared with the real shoe.
-GetBeltWidth()	94	rust/src/driveline/track/band.rs BandShoe::belt_width	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Read from the JSON description.
+GetTreadMass()	69	rust/src/driveline/track/band.rs BandShoe::tread_mass	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Read from the JSON description.
+GetWebMass()	73	rust/src/driveline/track/band.rs BandShoe::web_mass	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Read from the JSON description.
+GetTreadInertia()	76	rust/src/driveline/track/band.rs BandShoe::tread_inertia	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Read from the JSON description.
+GetWebInertia()	80	rust/src/driveline/track/band.rs BandShoe::web_inertia	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Read from the JSON description.
+GetGuideBoxDimensions()	85	rust/src/driveline/track/band.rs BandShoe::guide_dimensions	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Read from the JSON description.
+GetGuideBoxOffsetX()	88	rust/src/driveline/track/band.rs BandShoe::guide_offset_x	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Read from the JSON description.
+GetLateralContactPoint()	91	rust/src/driveline/track/band.rs BandShoe::lateral_contact_point	trackBandShoe().guidePin	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Compared with the real shoe.
+GetBeltWidth()	94	rust/src/driveline/track/band.rs BandShoe::belt_width	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Read from the JSON description.
 GetToothTipLength()	97	rust/src/driveline/track/band.rs BandShoe::tooth_tip_length	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Read from the JSON description.
 GetToothBaseLength()	99	rust/src/driveline/track/band.rs BandShoe::tooth_base_length	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Read from the JSON description.
-GetToothWidth()	101	rust/src/driveline/track/band.rs BandShoe::tooth_width	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Read from the JSON description.
+GetToothWidth()	101	rust/src/driveline/track/band.rs BandShoe::tooth_width	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Read from the JSON description.
 GetToothHeight()	103	rust/src/driveline/track/band.rs BandShoe::tooth_height	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Read from the JSON description.
 GetToothArcRadius()	105	rust/src/driveline/track/band.rs BandShoe::tooth_arc_radius	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Read from the JSON description.
-GetWebLength()	108	rust/src/driveline/track/band.rs BandShoe::web_length	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Read from the JSON description.
+GetWebLength()	108	rust/src/driveline/track/band.rs BandShoe::web_length	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Read from the JSON description.
 GetWebThickness()	110	rust/src/driveline/track/band.rs BandShoe::web_thickness	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Read from the JSON description.
-GetTreadLength()	113	rust/src/driveline/track/band.rs BandShoe::tread_length	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Read from the JSON description.
-GetTreadThickness()	115	rust/src/driveline/track/band.rs BandShoe::tread_thickness	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Read from the JSON description.
+GetTreadLength()	113	rust/src/driveline/track/band.rs BandShoe::tread_length	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Read from the JSON description.
+GetTreadThickness()	115	rust/src/driveline/track/band.rs BandShoe::tread_thickness	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Read from the JSON description.
 GetTreadVisualizationMeshName()	118	missing	missing	missing — Visualisation has no Rust counterpart.
 AddShoeContact(	123	rust/src/driveline/track/band.rs BandShoe::contact_boxes	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — The three contact boxes of the tread, guide and web, read back from a real body. The material objects are not built.
 AddShoeVisualization()	127	missing	missing	missing — Visualisation has no Rust counterpart.
 GetColor(	130	missing	missing	missing — Visualisation has no Rust counterpart.
-m_tooth_matinfo	133	rust/src/driveline/track/band.rs BandShoe::tooth_material	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Material data as Chrono floats.
-m_body_matinfo	134	rust/src/driveline/track/band.rs BandShoe::body_material	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Material data as Chrono floats.
-m_pad_matinfo	135	rust/src/driveline/track/band.rs BandShoe::pad_material	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Material data as Chrono floats.
-m_guide_matinfo	136	rust/src/driveline/track/band.rs BandShoe::guide_material	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Material data as Chrono floats.
+m_tooth_matinfo	133	rust/src/driveline/track/band.rs BandShoe::tooth_material	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Material data as Chrono floats.
+m_body_matinfo	134	rust/src/driveline/track/band.rs BandShoe::body_material	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Material data as Chrono floats.
+m_pad_matinfo	135	rust/src/driveline/track/band.rs BandShoe::pad_material	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Material data as Chrono floats.
+m_guide_matinfo	136	rust/src/driveline/track/band.rs BandShoe::guide_material	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Material data as Chrono floats.
 ProfilePoints(	140	rust/src/driveline/track/band.rs BandShoe::profile_points	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Nine points and normals of the tooth outline, from the real lines of ChTrackShoeBand. NaN arcs return None.
 ToothMesh(	141	missing	missing	missing — Visualisation has no Rust counterpart.
 m_center_p	143	rust/src/driveline/track/band.rs BandShoe::tooth_arcs	trackBandShoe().arcs	rust/tests/track_band.rs + rust/tests/track_band.mjs — Centre of the +X tooth arc. CalcCircleCenter returns NaN for a chord longer than the diameter; the Rust function returns None.
