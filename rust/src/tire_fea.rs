@@ -21,10 +21,10 @@
 //!
 //! Chrono defects that are corrected by default (`compiled_quirks` gives the
 //! compiled result):
-//! - `ReissnerTire.cpp:323` and `HMMWV_ReissnerTire.cpp:191` build the node
-//!   rotation from the tangent and the normal in the wheel frame and pair it
-//!   with the position in the absolute frame, although the comment at
-//!   `ReissnerTire.cpp:296` states that the nodes are transformed to the
+//! - `ReissnerTire.cpp:293-294` and `HMMWV_ReissnerTire.cpp:180-181` build
+//!   the node rotation from the tangent and the normal in the wheel frame and
+//!   pair it with the position in the absolute frame, although the comment at
+//!   `ReissnerTire.cpp:269` states that the nodes are transformed to the
 //!   global frame. A rotated wheel then gets node frames that do not follow
 //!   the wheel; the default rotates them with the wheel.
 //! - `ChMesh::ComputeMassProperties` (`ChMesh.cpp:452`) sums the masses that
@@ -35,10 +35,20 @@
 //!   masses of the lumped Reissner mass matrix (`ComputeKRMmatricesGlobal`
 //!   with `Mfactor = 1`) and the lumped lug masses `V rho / 8` of
 //!   `ChElementHexaCorot_8::ComputeKRMmatricesGlobal`.
+//! - `ChDampingReissnerRayleigh::ComputeStress` (`ChMaterialShellReissner.cpp:616`)
+//!   computes the stiffness matrix of the first layer that uses it and keeps
+//!   it, so every other layer of a shared material is damped with the
+//!   stiffness of that first layer, while `ChMaterialShellReissner.h:385`
+//!   documents damping proportional to the stiffness of the layer. The
+//!   default damps each layer with its own stiffness.
 //! - `ANCFTire(const rapidjson::Document&)` (`ANCFTire.cpp:41`) leaves
 //!   `m_ANCF8` uninitialised, so a document without "8-Node Elements" builds
 //!   either element type. The file constructor sets it to false, which this
 //!   port uses for both.
+//!
+//! Kept as compiled in both modes: `ReissnerToroidalTire.cpp:73` builds the
+//! node frame from the transformed normal and the absolute Y axis, not the
+//! wheel axis, and the toroidal tires give their nodes no velocity.
 #![allow(clippy::needless_range_loop)]
 
 pub mod analysis;
