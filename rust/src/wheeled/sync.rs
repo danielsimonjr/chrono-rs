@@ -237,6 +237,7 @@ impl WheeledVehicle {
             point_local: false,
             reaction: None,
             modulation: Modulation::Constant(1.),
+            compiled_frame: None,
         };
         let mut trial = world.clone();
         let ids = [
