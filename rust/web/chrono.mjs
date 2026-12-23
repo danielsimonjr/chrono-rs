@@ -10800,6 +10800,263 @@ export async function createDynamicsManager(source) {
     };
 }
 
+// ChSensorManager: sensors are built (`dynamic`, `rendered`), given filters and added; `update` runs
+// the dynamic sensors and returns the launches of the rendered ones, which the caller renders
+// (raySensors). Filters are class names of chrono_sensor ("ChFilterGrayscale") or
+// { access: "RGBA8" } for an access filter. Streams follow RngUsage.
+export async function createSensorManager(source) {
+    const wasm = await instantiate(source);
+    const classes = ["gps", "accelerometer", "gyroscope", "magnetometer", "tachometer", "camera", "physCamera",
+        "depth", "normal", "segmentation", "lidar", "radar"];
+    const filters = ["ChFilterGPSUpdate", "ChFilterAccelerometerUpdate", "ChFilterGyroscopeUpdate",
+        "ChFilterMagnetometerUpdate", "ChFilterTachometerUpdate", "ChFilterGrayscale", "ChFilterCameraExposureCorrect",
+        "ChFilterCameraNoiseConstNormal", "ChFilterCameraNoisePixDep", "ChFilterImageHalf4ToRGBA8",
+        "ChFilterRGBDHalf4ToImageHalf4", "ChFilterRGBDHalf4ToR8", "ChFilterImageHalf4ToRGBA16", "ChFilterDepthToRGBA8",
+        "ChFilterNormalToRGBA8", "ChFilterImageResize", "ChFilterImgAlias", "ChFilterLidarIntensityClip",
+        "ChFilterLidarNoiseXYZI", "ChFilterLidarReduce", "ChFilterPCfromDepth", "ChFilterPhysCameraAggregator",
+        "ChFilterPhysCameraDefocusBlur", "ChFilterPhysCameraExpsrToDV", "ChFilterPhysCameraNoise",
+        "ChFilterPhysCameraVignetting", "ChFilterRadarProcess", "ChFilterRadarSavePC", "ChFilterRadarXYZReturn",
+        "ChFilterRadarVisualizeCluster", "ChFilterRadarXYZVisualize", "ChFilterSave", "ChFilterSavePtCloud",
+        "ChFilterVisualize", "ChFilterVisualizePointCloud"];
+    const buffers = ["R8", "RGBA8", "RGBA16", "RGBDHalf4", "Half4", "Semantic", "Depth", "Float4", "Normal", "DI",
+        "XYZI", "Radar", "RadarXYZ", "Accel", "Gyro", "Magnet", "GPS", "Tachometer"];
+    const usages = ["Unknown", "CameraNoiseConstNormal", "CameraNoisePixDep", "LidarNoiseXYZI", "PhysCameraShotNoise",
+        "OptixCameraRaygen", "OptixPhysCameraRaygen", "OptixSegmentationRaygen", "OptixDepthRaygen",
+        "OptixNormalRaygen", "VulkanCameraRaygen", "VulkanPhysCameraRaygen", "MetalCameraRaygen",
+        "MetalPhysCameraRaygen", "Count"];
+    const errors = { [-1]: "unknown or already added", [-2]: "full", [-3]: "lag queue", [-4]: "null buffer",
+        [-5]: "buffer type", [-6]: "sensor type", [-7]: "update filter not first", [-8]: "update filter of another class" };
+    const text = () => {
+        const n = wasm.sensor_text();
+        return n > 0 ? new TextDecoder().decode(readBytes(wasm, n)) : "";
+    };
+    const u64 = d => (BigInt(d[0]) << 32n) | BigInt(d[1]);
+    const usageCode = usage => {
+        const u = typeof usage === "string" ? usages.indexOf(usage) : usage;
+        check(Number.isInteger(u) && u >= 0 && u <= 0xFFFFFFFF);
+        return u;
+    };
+    const filterCode = f => {
+        if (typeof f === "string") {
+            const i = filters.indexOf(f);
+            check(i >= 0);
+            return i;
+        }
+        const b = buffers.indexOf(f?.access);
+        check(b >= 0);
+        return 100 + b;
+    };
+    function describe(h, index) {
+        const n = wasm.sensor_describe(h, index);
+        check(n > 0);
+        const d = geometryResult(wasm, n);
+        const list = [];
+        for (let i = 16; i < n; i += 2) {
+            const code = d[i];
+            list.push({ filter: code >= 100 ? { access: buffers[code - 100] } : filters[code], stream: d[i + 1] });
+        }
+        return { name: text(), managerId: d[0], ordinal: d[1], locked: d[2] === 1, launches: d[3], rate: d[4],
+            lag: d[5], collectionWindow: d[6], parent: d[7],
+            offset: { position: Array.from(d.slice(8, 11)), rotation: Array.from(d.slice(11, 15)) }, filters: list };
+    }
+    // A sensor before AddSensor: push filters, set the name, lock, read seeds.
+    function pending(id) {
+        check(id >= 0);
+        return {
+            id,
+            pushFilter(filter, { front = false, name } = {}) {
+                const named = name !== undefined;
+                if (named) {
+                    check(typeof name === "string" && !name.includes("\0"));
+                    writeBytes(wasm, new TextEncoder().encode(name));
+                }
+                const r = wasm.sensor_push(id, filterCode(filter), front, named);
+                check(r >= 0);
+                return r === 1;
+            },
+            pushFilterFront(filter, options = {}) { return this.pushFilter(filter, { ...options, front: true }); },
+            setName(name) {
+                check(typeof name === "string" && !name.includes("\0"));
+                writeBytes(wasm, new TextEncoder().encode(name));
+                return wasm.sensor_name(id, false) === 1;
+            },
+            lockFilterList() { check(wasm.sensor_name(id, true)); },
+            // Setters of ChSensor: false, with the sensor unchanged, for a refused value.
+            setUpdateRate: rate => (check(Number.isFinite(rate)), wasm.sensor_set(id, 0, rate, 0, 0, 0, 0, 0, 0) === 1),
+            setLag: lag => (check(Number.isFinite(lag)), wasm.sensor_set(id, 1, lag, 0, 0, 0, 0, 0, 0) === 1),
+            setCollectionWindow: w => (check(Number.isFinite(w)), wasm.sensor_set(id, 2, w, 0, 0, 0, 0, 0, 0) === 1),
+            setOffsetPose({ position = [0, 0, 0], rotation = [1, 0, 0, 0] } = {}) {
+                check(rotation?.length === 4 && rotation.every(Number.isFinite));
+                return wasm.sensor_set(id, 3, ...vector(position), ...rotation) === 1;
+            },
+            incrementNumLaunches() { check(wasm.sensor_set(id, 4, 0, 0, 0, 0, 0, 0, 0)); },
+            describe: () => describe(-1, id),
+            seed: (usage, filter) => seed(-1, id, usage, filter),
+        };
+    }
+    function seed(h, index, usage, filter) {
+        check(Number.isInteger(filter) && filter >= 0 && filter <= 0xffffffff);
+        const r = wasm.sensor_seed(h, index, usageCode(usage), filter);
+        if (r === 0) return null;
+        if (r !== 1) throw new RangeError(`GetDeterministicSeed: ${r}`);
+        return u64(geometryResult(wasm, 2));
+    }
+    function manager() {
+        const h = wasm.manager_new();
+        check(h >= 0);
+        const setting = (what, value) => {
+            check(Number.isInteger(value) && value >= -0x80000000 && value <= 0x7fffffff);
+            return wasm.manager_set(h, what, value) === 1;
+        };
+        return {
+            rngManagerId: () => wasm.manager_rng_id(h),
+            // AddSensor: the index, or an Error with the C++ message for an invalid filter graph.
+            addSensor(sensor) {
+                const r = wasm.manager_add(h, sensor.id);
+                if (r >= 0) return r;
+                throw new Error(r <= -4 ? text() : errors[r]);
+            },
+            numSensors: () => wasm.manager_get(h, 4),
+            describe: index => describe(h, index),
+            seed: (index, usage, filter) => seed(h, index, usage, filter),
+            setMaxEngines: n => setting(0, n),
+            getMaxEngines: () => wasm.manager_get(h, 0),
+            setRayRecursions: n => setting(1, n),
+            getRayRecursions: () => wasm.manager_get(h, 1),
+            setVerbose: on => setting(2, on ? 1 : 0),
+            getVerbose: () => wasm.manager_get(h, 2) === 1,
+            setDebug: on => setting(3, on ? 1 : 0),
+            setCompiledQuirks: on => setting(4, on ? 1 : 0),
+            setDeviceList(ids) {
+                check(Array.isArray(ids) && ids.length > 0 && ids.length <= 1024);
+                writeVectors(wasm, wasm.mesh_values, ids);
+                return wasm.manager_devices(h, true) > 0;
+            },
+            getDeviceList() {
+                const n = wasm.manager_devices(h, false);
+                return Array.from(geometryResult(wasm, n));
+            },
+            numEngines: () => wasm.manager_get(h, 5),
+            // GetEngine: the device and the sensor indices, or null.
+            engine(index) {
+                const n = wasm.manager_engine(h, index);
+                if (n < 1) return null;
+                const d = geometryResult(wasm, n);
+                return { device: d[0], sensors: Array.from(d.slice(1)) };
+            },
+            rendered(index) {
+                check(wasm.manager_rendered(h, index) === 4);
+                const d = geometryResult(wasm, 4);
+                return { class: classes[d[0]], engine: d[1], launches: d[2], exposureStart: Number.isNaN(d[3]) ? null : d[3] };
+            },
+            // Update: bodies as in createDynamicsManager().update. Returns the launches.
+            update(time, gravity = [0, 0, 0], bodies = []) {
+                check(Number.isFinite(time) && Array.isArray(bodies));
+                writeVectors(wasm, wasm.mesh_values, ...bodies.map(b => [...vector(b.position), ...b.rotation,
+                    ...vector(b.velocity), ...vector(b.angularVelocity), ...vector(b.acceleration),
+                    ...vector(b.angularAcceleration)]));
+                const n = wasm.manager_update(h, time, ...vector(gravity));
+                check(n >= 0);
+                const d = n ? geometryResult(wasm, 6 * n) : [];
+                return Array.from({ length: n }, (_, i) => ({ sensor: d[6 * i], engine: d[6 * i + 1],
+                    launched: d[6 * i + 2], start: d[6 * i + 3], end: d[6 * i + 4], timeStamp: d[6 * i + 5] }));
+            },
+            buffer(index, time) {
+                check(Number.isInteger(index) && index >= 0 && Number.isFinite(time));
+                const r = wasm.manager_buffer(h, index, time);
+                if (r !== 7) return null;
+                const d = geometryResult(wasm, 7);
+                return { launched: d[0], timeStamp: d[1], values: d[2] ? Array.from(d.slice(3, 7)) : null };
+            },
+            // AttachFsiSphSystem: markers [[x, y, z]...], sprites [{ vertices, faces, scale, material }].
+            attachFsiSphSystem({ markers, initialSpacing, spriteShapes = [], spritePositionJitter = [0.005, 0.005, 0],
+                renderParticleSpacing = 0 }) {
+                check(Array.isArray(markers) && Array.isArray(spriteShapes) && spriteShapes.length <= 256);
+                const shapes = spriteShapes.map(({ vertices, faces, scale = [1, 1, 1], material = 0 }) =>
+                    [...vector(scale), material, vertices.length, faces.length, ...vertices.flat(), ...faces.flat()]);
+                writeVectors(wasm, wasm.mesh_values, [initialSpacing, renderParticleSpacing, ...vector(spritePositionJitter),
+                    spriteShapes.length], ...shapes, markers.flatMap(vector));
+                const id = wasm.manager_attach_fsi(h);
+                check(id >= 0);
+                return id;
+            },
+            updateFsiSphMarkers(handle, markers) {
+                check(Array.isArray(markers));
+                writeVectors(wasm, wasm.mesh_values, markers.flatMap(vector));
+                return wasm.manager_fsi(h, handle, true) === 1;
+            },
+            detachFsiSphSystem: handle => wasm.manager_fsi(h, handle, false) === 1,
+            clearFsiSphSystems: () => wasm.manager_fsi(h, -1, false) === 1,
+            // ReconstructScenes from the bodies of the world of this module; the object count.
+            reconstructScenes() {
+                const n = wasm.manager_reconstruct(h);
+                check(n >= 0);
+                return n;
+            },
+            numReconstructions: () => wasm.manager_get(h, 7),
+            // The distance to the first surface of the scene along a ray, or null.
+            ray(origin, direction) {
+                const d = wasm.manager_ray(h, ...vector(origin), ...vector(direction));
+                return d < 0 ? null : d;
+            },
+            dispose: () => wasm.manager_free(h) === 1,
+        };
+    }
+    const kinds = ["gps", "accelerometer", "gyroscope", "magnetometer", "tachometer"];
+    return {
+        manager,
+        // A ChGPSSensor, ChAccelerometerSensor, ... with the options of createDynamicsManager().addSensor;
+        // `access: false` leaves only the update filter, as the C++ constructor does.
+        dynamic({ kind, parent = 0, rate, time = 0, offset = {}, reference = [0, 0, 0], axis = 0,
+            collectionWindow = 0, lag = 0, compiledQuirks = false, access = true }) {
+            const { position = [0, 0, 0], rotation = [1, 0, 0, 0] } = offset;
+            check(kinds.includes(kind) && [0, 1, 2].includes(axis) && Number.isInteger(parent) && parent >= 0);
+            check([rate, time, collectionWindow, lag].every(Number.isFinite) && typeof access === "boolean");
+            writeVectors(wasm, wasm.mesh_values, vector(position), rotation, vector(reference));
+            return pending(wasm.sensor_new_dynamic(kinds.indexOf(kind), axis, parent, rate, time, collectionWindow, lag,
+                compiledQuirks, 0, 0, access));
+        },
+        // A ray-traced sensor of a class of `classes` (camera ... radar).
+        rendered({ kind, parent = 0, rate, time = 0, collectionWindow = 0, lag = 0 }) {
+            const c = classes.indexOf(kind);
+            check(c >= 5 && Number.isInteger(parent) && parent >= 0);
+            check([rate, time, collectionWindow, lag].every(Number.isFinite));
+            return pending(wasm.sensor_new_rendered(c, parent, rate, time, collectionWindow, lag));
+        },
+        // MakeRngStreamId as a BigInt; throws for a field out of range.
+        makeRngStreamId(managerId, ordinal, filter, usage) {
+            for (const v of [managerId, ordinal, filter]) check(Number.isInteger(v) && v >= 0 && v <= 0xffffffff);
+            const r = wasm.rng_stream_id(managerId, ordinal, filter, usageCode(usage));
+            if (r !== 1) throw new RangeError(`MakeRngStreamId: ${r}`);
+            return u64(geometryResult(wasm, 2));
+        },
+        setRandomSeed(seed) {
+            check(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff);
+            wasm.rng_seed(1, seed);
+        },
+        clearRandomSeed: () => { wasm.rng_seed(-1, 0); },
+        hasRandomSeed: () => wasm.rng_seed(0, 0) === 1,
+        // update_fsi_sph_sprite_instances: [{ template, position }] of `count` sprites.
+        fsiSprites(markers, { count, templates, spacing = 0, jitter = [0, 0, 0], origin = [0, 0, 0] }) {
+            check(Array.isArray(markers) && Number.isInteger(count) && count >= 0 && Number.isInteger(templates));
+            writeVectors(wasm, wasm.mesh_values, ...markers.map(vector));
+            const n = wasm.fsi_sprites(count, templates, spacing, ...vector(jitter), ...vector(origin));
+            check(n >= 0);
+            const d = n ? geometryResult(wasm, 4 * n) : [];
+            return Array.from({ length: n }, (_, i) => ({ template: d[4 * i], position: [d[4 * i + 1], d[4 * i + 2], d[4 * i + 3]] }));
+        },
+        fsiRenderCount: (markers, sourceSpacing, renderSpacing) => wasm.fsi_render_count(markers, sourceSpacing, renderSpacing),
+        // The ChFilter...AccessName constant of ChSensor.h of a buffer kind; Half4 has none.
+        accessName(buffer) {
+            check(buffers.includes(buffer) && buffer !== "Half4");
+            return `ChFilter${buffer}Access`;
+        },
+        buffers, filters, usages,
+        // The size of the Wasm memory, for the limit tests.
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
 function plasticResponse(wasm, count, expected = 64) {
     check(count === expected);
     const data = geometryResult(wasm, count);

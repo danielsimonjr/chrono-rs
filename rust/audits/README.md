@@ -1023,9 +1023,9 @@ item or a test that never names the item.
 | [ChROSDriverInputsHandler.h](ChROSDriverInputsHandler.h.tsv) | 5 | 1 | 1 | 1 | 0 |
 | [ChROSNodeTypeSupport.h](ChROSNodeTypeSupport.h.tsv) | 1 | 0 | 1 | 1 | 0 |
 | [ChApiSensor.h](ChApiSensor.h.tsv) | 3 | 2 | 2 | 2 | 0 |
-| [ChDynamicsManager.h](ChDynamicsManager.h.tsv) | 5 | 0 | 0 | 1 | 0 |
-| [ChFsiSphRender.h](ChFsiSphRender.h.tsv) | 8 | 8 | 8 | 8 | 0 |
-| [ChSensorManager.h](ChSensorManager.h.tsv) | 26 | 0 | 0 | 26 | 0 |
+| [ChDynamicsManager.h](ChDynamicsManager.h.tsv) | 5 | 1 | 1 | 1 | 0 |
+| [ChFsiSphRender.h](ChFsiSphRender.h.tsv) | 8 | 0 | 0 | 0 | 0 |
+| [ChSensorManager.h](ChSensorManager.h.tsv) | 74 | 5 | 5 | 5 | 0 |
 | [ChSensorRenderTypes.h](ChSensorRenderTypes.h.tsv) | 46 | 7 | 22 | 12 | 17 |
 | [camera_noise.cuh](camera_noise.cuh.tsv) | 2 | 0 | 0 | 2 | 0 |
 | [cuda_utils.cuh](cuda_utils.cuh.tsv) | 2 | 2 | 2 | 2 | 0 |
@@ -1040,7 +1040,7 @@ item or a test that never names the item.
 | [phys_cam_ops.cuh](phys_cam_ops.cuh.tsv) | 5 | 0 | 0 | 0 | 0 |
 | [pointcloud.cuh](pointcloud.cuh.tsv) | 2 | 0 | 0 | 2 | 0 |
 | [radarprocess.cuh](radarprocess.cuh.tsv) | 3 | 0 | 0 | 3 | 0 |
-| [ChFilter.h](ChFilter.h.tsv) | 12 | 9 | 9 | 9 | 1 |
+| [ChFilter.h](ChFilter.h.tsv) | 12 | 2 | 2 | 2 | 1 |
 | [ChFilterAccess.h](ChFilterAccess.h.tsv) | 40 | 26 | 28 | 27 | 1 |
 | [ChFilterCameraExposure.h](ChFilterCameraExposure.h.tsv) | 17 | 3 | 5 | 3 | 0 |
 | [ChFilterCameraNoise.h](ChFilterCameraNoise.h.tsv) | 30 | 14 | 20 | 20 | 0 |
@@ -1126,7 +1126,7 @@ item or a test that never names the item.
 | [ChPhysCameraSensor.h](ChPhysCameraSensor.h.tsv) | 85 | 9 | 49 | 46 | 1 |
 | [ChRadarSensor.h](ChRadarSensor.h.tsv) | 21 | 12 | 11 | 11 | 0 |
 | [ChSegmentationCamera.h](ChSegmentationCamera.h.tsv) | 15 | 8 | 11 | 11 | 1 |
-| [ChSensor.h](ChSensor.h.tsv) | 56 | 31 | 37 | 35 | 2 |
+| [ChSensor.h](ChSensor.h.tsv) | 56 | 2 | 2 | 2 | 0 |
 | [ChSensorBuffer.h](ChSensorBuffer.h.tsv) | 32 | 7 | 7 | 13 | 4 |
 | [ChTachometerSensor.h](ChTachometerSensor.h.tsv) | 8 | 0 | 4 | 1 | 0 |
 | [ChVulkanCameraSensor.h](ChVulkanCameraSensor.h.tsv) | 7 | 7 | 7 | 7 | 0 |
@@ -1441,7 +1441,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27700 | 10578 | 12346 | 11836 | 2378 |
+| **All reviewed declarations** | 27748 | 10540 | 12302 | 11767 | 2376 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

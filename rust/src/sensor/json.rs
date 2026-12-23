@@ -228,8 +228,8 @@ pub struct OpticalSensor {
 /// factor: 4096 x 4096. A larger image is rejected before any allocation.
 pub const MAX_CAMERA_RAYS: u64 = 1 << 24;
 
-/// Filters of one filter list.
-pub const MAX_FILTERS: usize = 256;
+/// Filters of one filter list: the limit of a sensor's list.
+pub use super::base::MAX_FILTERS;
 
 /// Largest width or height of a display or resize filter, in pixels.
 pub const MAX_FILTER_SIZE: i64 = 1 << 14;
