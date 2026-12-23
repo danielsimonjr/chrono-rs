@@ -22477,9 +22477,10 @@ export async function createVehicleModels(source) {
             check(typeof compiledQuirks === "boolean");
             return get(3 + (brake === "simple" ? 1 : 0) + (compiledQuirks ? 2 : 0), name);
         },
-        // The description of a wheeled vehicle class; Duro_Vehicle and U401_Vehicle drive the rear axle twice
-        // ([1, 1]) as compiled, which compiledQuirks gives, and the front and rear axles ([0, 1]) by default.
-        wheeledJson(name, compiledQuirks = false) {
+        // The description of a class with the values of the compiled C++ class where it contradicts its
+        // documentation when compiledQuirks is set: the driven axles [1, 1] and the 2.3 m wheelbase of
+        // Duro_Vehicle and U401_Vehicle, the converter capacity map of FMTV_AutomaticTransmissionShafts.
+        compiledJson(name, compiledQuirks = false) {
             check(typeof compiledQuirks === "boolean");
             return get(compiledQuirks ? 7 : 1, name);
         },

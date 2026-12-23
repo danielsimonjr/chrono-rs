@@ -9,9 +9,11 @@
 #    rust/src/vehicle_models/vehicles.tsv. The part names are checked against
 #    the compiled subsystems with dynamic_cast; locations, the wheel separation
 #    and the steering limits come from the getters. Duro_Vehicle and
-#    U401_Vehicle drive the suspension indexes [1, 1]; the description holds
-#    the front and rear axles [0, 1] that a 4WD driveline drives, and the CSV
-#    holds the compiled indexes.
+#    U401_Vehicle drive the suspension indexes [1, 1] and return a wheelbase of
+#    2.3 m with the axles 3.88 m and 1.72 m apart; the description holds the
+#    front and rear axles [0, 1] that a 4WD driveline drives and the axle
+#    distance, compiled rows (models-doc.h) hold the compiled values, and the
+#    CSV holds the compiled indexes and GetWheelbase.
 #  - vehicles.csv: the vehicle after Initialize at (0, 0, 0.5) without tires.
 #    Columns: variant, axle count, mass [kg] (ChVehicle::GetMass; for the
 #    trailer the masses of the bodies it adds), mass of every body the vehicle
@@ -21,6 +23,11 @@
 #    the left and right spindle positions xyz [m]. Variants: 0 Duro_Vehicle,
 #    1 U401_Vehicle, 2 Kraz_tractor, 3 Kraz_trailer on the Kraz_tractor of
 #    variant 2 (no wheelbase, steering or driveline), 4 MTV_Vehicle.
+#  - bodies.csv: every body that the vehicle adds to the system after
+#    Initialize, in system order. Columns: variant (as vehicles.csv; 5 is
+#    LMTV_Vehicle, which no reader takes), body index, mass [kg], 1 for a body
+#    of the roll stabilizer that Duro_Vehicle::Initialize adds outside its
+#    subsystems (rockers and rods) else 0, then ChVehicle::GetMass [kg].
 # LMTV_Vehicle and MTV_Vehicle with leaf springs are left out: no reader takes
 # a torsion rear chassis with two plain axles, or leaf spring axles on a rear
 # chassis. The roll stabilizer that Duro_Vehicle::Initialize adds (rockers and
@@ -78,6 +85,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_models/vehicle/kraz/Kraz_trailer_Wheel.h"
 #include "chrono_models/vehicle/kraz/Kraz_trailer_Brake.h"
 #include "chrono_models/vehicle/mtv/MTV_Vehicle.h"
+#include "chrono_models/vehicle/mtv/LMTV_Vehicle.h"
 #include "chrono_models/vehicle/mtv/FMTV_ChassisFront.h"
 #include "chrono_models/vehicle/mtv/MTV_ChassisRear.h"
 #include "chrono_models/vehicle/mtv/MTV_Balancer.h"
@@ -158,7 +166,19 @@ static void driveline(Doc& d, const std::string& name, std::vector<double> drive
 }
 
 static std::ofstream csv;
+static std::ofstream bodies;
 static int variant = 0;
+
+// The bodies of `sys` from index `first`, with the mass `mass` that GetMass reports.
+static void body_rows(int v, ChSystem& sys, size_t first, double mass) {
+    const auto& list = sys.GetBodies();
+    for (size_t i = first; i < list.size(); i++) {
+        const std::string& n = list[i]->GetName();
+        const bool outside = n == "rockerL" || n == "rockerR" || n == "frontRodL" || n == "frontRodR" || n == "rearRodL" ||
+                             n == "rearRodR";
+        bodies << v << ',' << i - first << ',' << list[i]->GetMass() << ',' << outside << ',' << mass << '\n';
+    }
+}
 
 static void row(size_t axles, double mass, double added, const ChVector3d& chassis, double wheelbase, double radius, double angle,
                 std::vector<int> driven, const std::vector<ChVector3d>& spindles) {
@@ -182,6 +202,7 @@ static std::vector<ChVector3d> spindles(const std::vector<std::shared_ptr<ChAxle
 }
 
 static void vehicle_row(ChWheeledVehicle& v) {
+    body_rows(variant, *v.GetSystem(), 0, v.GetMass());
     row(v.GetNumberAxles(), v.GetMass(), body_mass(*v.GetSystem()), v.GetChassisBody()->GetFrameCOMToAbs().GetPos(), v.GetWheelbase(),
         v.GetMinTurningRadius(), v.GetMaxSteeringAngle(), v.GetDriveline()->GetDrivenAxleIndexes(), spindles(v.GetAxles()));
 }
@@ -202,9 +223,14 @@ static void two_axle(std::ostream& table, const std::string& vehicle, const std:
     axle<A, W, B>(d, 1, *v.GetAxle(1), rear, p + "_Wheel", p + "_BrakeShafts", -1);
     is<R>(v.GetSteering(0), (p + "_RotaryArm").c_str());
     steering(d, *v.GetSteering(0), p + "_RotaryArm");
-    limits(d, v);
+    d.n("Wheelbase", v.GetAxle(0)->m_suspension->GetRelPosition().x() - v.GetAxle(1)->m_suspension->GetRelPosition().x());
+    d.compiled("Wheelbase", 'n', {v.GetWheelbase()});
+    d.n("Minimum Turning Radius", v.GetMinTurningRadius());
+    d.n("Maximum Steering Angle (deg)", v.GetMaxSteeringAngle() * CH_RAD_TO_DEG);
     is<D>(v.GetDriveline(), (p + "_Driveline4WD").c_str());
     driveline(d, p + "_Driveline4WD", {0, 1});
+    const auto& driven = v.GetDriveline()->GetDrivenAxleIndexes();
+    d.compiled("Driveline|Suspension Indexes", 'v', std::vector<double>(driven.begin(), driven.end()));
     d.tsv(table);
     vehicle_row(v);
 }
@@ -213,6 +239,8 @@ int main(int, char** argv) {
     const std::string dir = argv[1];
     std::ofstream table(dir + "/models.tsv");
     csv.open(dir + "/vehicles.csv");
+    bodies.open(dir + "/bodies.csv");
+    bodies << std::setprecision(17);
     csv << std::setprecision(17);
     two_axle<duro::Duro_Vehicle, duro::Duro_Chassis, duro::Duro_RotaryArm, duro::Duro_ToeBarDeDionAxle, duro::Duro_DeDionAxle,
              duro::Duro_Wheel, duro::Duro_BrakeShafts, duro::Duro_Driveline4WD>(table, "duro", "Duro", "Duro_ToeBarDeDionAxle",
@@ -243,6 +271,7 @@ int main(int, char** argv) {
         vehicle_row(v);
 
         const double before = body_mass(*v.GetSystem());
+        const size_t count = v.GetSystem()->GetBodies().size();
         Kraz_trailer t(v.GetSystem());
         t.Initialize(v.GetChassis());
         const double added = body_mass(*v.GetSystem()) - before;
@@ -255,6 +284,7 @@ int main(int, char** argv) {
             axle<Kraz_trailer_Suspension, Kraz_trailer_Wheel, Kraz_trailer_Brake>(
                 e, i, *t.GetAxles()[i], "Kraz_trailer_Suspension", "Kraz_trailer_Wheel", "Kraz_trailer_Brake", -1);
         e.tsv(table);
+        body_rows(variant, *v.GetSystem(), count, added);
         row(t.GetAxles().size(), added, added, t.GetChassis()->GetBody()->GetFrameCOMToAbs().GetPos(), 0, 0, 0, {}, spindles(t.GetAxles()));
     }
     {
@@ -288,7 +318,12 @@ int main(int, char** argv) {
         d.tsv(table);
         vehicle_row(v);
     }
-    if (!table || !csv)
+    {
+        fmtv::LMTV_Vehicle v(false, BrakeType::SIMPLE, SteeringTypeWV::PITMAN_ARM, ChContactMethod::NSC);
+        v.Initialize(origin, 0);
+        body_rows(5, *v.GetSystem(), 0, v.GetMass());
+    }
+    if (!table || !csv || !bodies)
         throw std::runtime_error("failed to write the outputs");
 }
 CPP

@@ -18,11 +18,13 @@ duro	Duro_Vehicle	Axles[1]|Right Brake Input File	s	Duro_BrakeShafts
 duro	Duro_Vehicle	Steering Subsystems[0]|Input File	s	Duro_RotaryArm
 duro	Duro_Vehicle	Steering Subsystems[0]|Location	v	0,0,0
 duro	Duro_Vehicle	Steering Subsystems[0]|Orientation	v	1,0,0,0
-duro	Duro_Vehicle	Wheelbase	n	2.2999999999999998
+duro	Duro_Vehicle	Wheelbase	n	3.8799999999999999
+duro	Duro_Vehicle	Wheelbase	N	2.2999999999999998
 duro	Duro_Vehicle	Minimum Turning Radius	n	5.7999999999999998
 duro	Duro_Vehicle	Maximum Steering Angle (deg)	n	27
 duro	Duro_Vehicle	Driveline|Input File	s	Duro_Driveline4WD
 duro	Duro_Vehicle	Driveline|Suspension Indexes	v	0,1
+duro	Duro_Vehicle	Driveline|Suspension Indexes	V	1,1
 unimog	U401_Vehicle	Name	s	U401_Vehicle
 unimog	U401_Vehicle	Type	s	Vehicle
 unimog	U401_Vehicle	Template	s	WheeledVehicle
@@ -43,11 +45,13 @@ unimog	U401_Vehicle	Axles[1]|Right Brake Input File	s	U401_BrakeShafts
 unimog	U401_Vehicle	Steering Subsystems[0]|Input File	s	U401_RotaryArm
 unimog	U401_Vehicle	Steering Subsystems[0]|Location	v	0,0,0
 unimog	U401_Vehicle	Steering Subsystems[0]|Orientation	v	1,0,0,0
-unimog	U401_Vehicle	Wheelbase	n	2.2999999999999998
+unimog	U401_Vehicle	Wheelbase	n	1.72
+unimog	U401_Vehicle	Wheelbase	N	2.2999999999999998
 unimog	U401_Vehicle	Minimum Turning Radius	n	5.7999999999999998
 unimog	U401_Vehicle	Maximum Steering Angle (deg)	n	27
 unimog	U401_Vehicle	Driveline|Input File	s	U401_Driveline4WD
 unimog	U401_Vehicle	Driveline|Suspension Indexes	v	0,1
+unimog	U401_Vehicle	Driveline|Suspension Indexes	V	1,1
 kraz	Kraz_tractor	Name	s	Kraz_tractor
 kraz	Kraz_tractor	Type	s	Vehicle
 kraz	Kraz_tractor	Template	s	WheeledVehicle

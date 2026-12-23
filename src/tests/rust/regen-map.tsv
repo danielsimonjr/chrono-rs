@@ -794,3 +794,5 @@ models-leafsprings-guides.csv	models-leafsprings		leafsprings-guides.csv
 models-powertrain-shafts.csv	models-powertrain		shafts.csv
 models-subsystems.csv	models-subsystems		subsystems.csv
 models-vehicles.csv	models-vehicles		vehicles.csv
+models-vehicles-bodies.csv	models-vehicles		bodies.csv
+models-vehicles-run.csv	models-vehicles-run		run.csv
