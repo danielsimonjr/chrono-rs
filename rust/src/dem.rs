@@ -6,6 +6,7 @@
 //! Wall contacts are compliant. Choose a step small enough to resolve each
 //! collision, since a large step can tunnel through neighboring particles.
 
+mod advance;
 pub mod boundary;
 mod contact;
 mod curved;
@@ -24,6 +25,7 @@ mod surface;
 pub mod units;
 pub mod utilities;
 use crate::{math::Vec3, neighbors::NeighborGrid};
+pub use advance::MAX_ADVANCE_STEPS;
 use boundary::{BoundaryEntry, BoundaryKind, PositionFunction};
 use contact::ContactSolver;
 pub use curved::{Cone, Cylinder};
@@ -185,6 +187,8 @@ pub struct Dem {
     mesh_collision: bool,
     // Verbosity, output mode and output flags.
     output: output::OutputSettings,
+    // SetFixedStepSize (s), stored as f32.
+    fixed_step: f32,
 }
 
 impl Dem {
@@ -279,6 +283,7 @@ impl Dem {
             mesh_adhesion: None,
             mesh_collision: true,
             output: output::OutputSettings::default(),
+            fixed_step: 1e-4,
         })
     }
 

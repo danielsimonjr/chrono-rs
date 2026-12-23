@@ -3022,6 +3022,12 @@ Between steps, `setTime`, `setGravity`, `setParticlePosition`,
 `mass`, `gravity` and `particleCount` read the settings back
 (`rust/tests/dem_system.rs`). The WebGPU backend refuses them.
 
+`setFixedStepSize`, `fixedStepSize` and `advance(duration)`
+(`Dem::set_fixed_step_size`, `Dem::advance_simulation`) are
+`SetFixedStepSize`, `GetFixedStepSize` and `AdvanceSimulation(duration)`: the
+size is kept as f32 and round(duration / size) steps, at most 4096, are
+committed together (`rust/tests/dem_advance.rs`).
+
 `dem.output` and `setOutput({ verbosity, meshVerbosity, mode, flags })` hold
 the `CHDEM_VERBOSITY`, `CHDEM_MESH_VERBOSITY`, `CHDEM_OUTPUT_MODE` and
 `CHDEM_OUTPUT_FLAGS` settings of ChDemDefines.h (`dem::output`), and

@@ -236,6 +236,30 @@ pub extern "C" fn dem_output(what: u32, value: i32) -> i32 {
     })
 }
 
+/// SetFixedStepSize (s) for a positive size; another value only reads.
+/// Returns GetFixedStepSize, or NaN without a system.
+#[no_mangle]
+pub extern "C" fn dem_fixed_step(size: f64) -> f64 {
+    SYSTEM.with_borrow_mut(|s| {
+        s.as_mut().map_or(f64::NAN, |sim| {
+            if size > 0. {
+                sim.set_fixed_step_size(size);
+            }
+            sim.fixed_step_size()
+        })
+    })
+}
+
+/// The step count AdvanceSimulation takes for a duration (s), or -1.
+#[no_mangle]
+pub extern "C" fn dem_advance_steps(duration: f64) -> i32 {
+    SYSTEM.with_borrow(|s| {
+        s.as_ref()
+            .and_then(|sim| sim.advance_steps(duration))
+            .map_or(-1, |n| n as i32)
+    })
+}
+
 /// WriteParticleFile: the file bytes into the input buffer. Returns the
 /// length, or -1 for HDF5 output or without a system.
 #[no_mangle]

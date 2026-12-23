@@ -11927,6 +11927,23 @@ function demApi(wasm, gpu, data) {
             const [partners, fixedPerCell, spheresPerSubdomain, subdomainsPerSphere] = [0, 1, 2, 3].map(k => wasm.dem_limit(k));
             return { partners, fixedPerCell, spheresPerSubdomain, subdomainsPerSphere };
         },
+        // SetFixedStepSize and GetFixedStepSize (s).
+        get fixedStepSize() { return wasm.dem_fixed_step(NaN); },
+        setFixedStepSize(size) {
+            check(!busy && !disposed && Number.isFinite(size) && size > 0);
+            const single = Math.fround(size);
+            check(single > 0 && Number.isFinite(single) && wasm.dem_fixed_step(size) === single);
+        },
+        // AdvanceSimulation(duration): round(duration / fixedStepSize) steps,
+        // at most 4096, committed together. Returns the time advanced (s).
+        async advance(duration) {
+            check(!busy && !disposed && Number.isFinite(duration));
+            const steps = wasm.dem_advance_steps(duration);
+            check(steps >= 0);
+            const dt = this.fixedStepSize;
+            if (steps) await this.step(dt, steps);
+            return steps * dt;
+        },
         async step(dt, steps = 1) {
             check(!busy && !disposed && Number.isInteger(steps) && steps >= 1 && steps <= 4096);
             check(Number.isFinite(dt) && dt > 0 && time + dt > time && Number.isFinite(time + dt * steps));

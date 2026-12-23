@@ -525,7 +525,7 @@ item or a test that never names the item.
 | [ChDemSMC.cuh](ChDemSMC.cuh.tsv) | 23 | 0 | 0 | 0 | 0 |
 | [ChDemSMCtrimesh.cuh](ChDemSMCtrimesh.cuh.tsv) | 8 | 7 | 7 | 7 | 0 |
 | [ChDemBoundaryConditions.h](ChDemBoundaryConditions.h.tsv) | 20 | 0 | 0 | 0 | 0 |
-| [ChSystemDem.h](ChSystemDem.h.tsv) | 139 | 13 | 13 | 25 | 0 |
+| [ChSystemDem.h](ChSystemDem.h.tsv) | 139 | 13 | 13 | 23 | 0 |
 | [ChSystemDemMesh_impl.h](ChSystemDemMesh_impl.h.tsv) | 16 | 6 | 6 | 6 | 0 |
 | [ChSystemDem_impl.h](ChSystemDem_impl.h.tsv) | 12 | 0 | 0 | 0 | 0 |
 | [ChDemJsonParser.h](ChDemJsonParser.h.tsv) | 6 | 1 | 1 | 1 | 0 |
@@ -1441,7 +1441,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27699 | 10618 | 12366 | 11704 | 2371 |
+| **All reviewed declarations** | 27699 | 10618 | 12366 | 11702 | 2371 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
