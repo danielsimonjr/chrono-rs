@@ -215,11 +215,10 @@ fn replay_rolling(mut check: impl FnMut(usize, usize, &[Point], &[Point])) {
     }
 }
 
-// Open: the new witness of a flat contact differs from Bullet at scenario 0, step 3 (x = 0.0275 against 0.0324 m
-// on a near-flat patch, 4e-5 m apart in distance). The Rust points are the same doubles as the C++ points
-// on all 30 static poses, so the cause is a single-precision step that only a long flat patch exposes.
+// Every step of both rolling sequences: count, points, normal and distance. The replay sets the quaternion of the
+// table, which is not exactly a unit one, and the collision uses it as set, as ChCollisionModelBullet::SyncPosition
+// does. A normalized copy, one unit in the last place away, moves the new witness of step 3 by 4.9 mm.
 #[test]
-#[ignore = "the new witness of a flat rolling contact differs from Bullet from scenario 0, step 3 on"]
 fn rolling_manifold_points_match_bit_for_bit() {
     replay_rolling(|scenario, k, rust, cpp| {
         assert_eq!(rust.len(), cpp.len(), "scenario {scenario} step {k}");

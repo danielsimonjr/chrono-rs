@@ -2061,6 +2061,9 @@ impl System {
             return Err(Error::InvalidEnvironment);
         }
         self.next.clone_from(&self.bodies);
+        // ChSystem collides at the orientations as set; the dynamics below use
+        // the normalized ones.
+        let set_orientations: Vec<Quat> = self.bodies.iter().map(|b| b.orientation).collect();
         for body in &mut self.next {
             body.validate()?;
             body.rotation_state = None;
@@ -2124,6 +2127,10 @@ impl System {
             .map(|grid| grid.trial(&mut self.next, dt).ok_or(Error::InvalidBody))
             .transpose()?;
         self.sweep.callbacks = self.callbacks.active().then(Vec::new);
+        let normalized: Vec<Quat> = self.next.iter().map(|b| b.orientation).collect();
+        for (body, &q) in self.next.iter_mut().zip(&set_orientations) {
+            body.orientation = q;
+        }
         let child_pairs = contact::detect(
             &mut self.sweep,
             &self.next,
@@ -2132,7 +2139,11 @@ impl System {
             self.smc.is_some(),
             self.mesh_contact_mode,
             &self.child_pairs,
-        )?;
+        );
+        for (body, q) in self.next.iter_mut().zip(normalized) {
+            body.orientation = q;
+        }
+        let child_pairs = child_pairs?;
         // As in ReportContacts, filter solver input after generating the
         // persistent geometry and before allocating per-contact reactions.
         select(
