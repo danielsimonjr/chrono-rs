@@ -16,6 +16,8 @@ const TABLE: &str = include_str!("nsc-default.csv");
 fn sphere(mass: f64, inertia: f64, position: Vec3, velocity: Vec3) -> Body {
     let mut body = Body::new(mass, position).unwrap();
     body.radius = 0.5;
+    // nsc-default.sh sets the suggested envelope and margin to zero.
+    body.collision_envelope = 0.;
     body.inertia = Vec3::new(inertia, inertia, inertia);
     body.velocity = velocity;
     body
@@ -34,6 +36,7 @@ fn scene(scene: usize, solver: Solver, psor: ChronoPsor) -> (System, usize) {
     assert!(world.set_nsc(Some(Nsc::default())));
     let mut floor = Body::cuboid(1., Vec3::new(0., 0., -0.5), Vec3::new(8., 8., 1.)).unwrap();
     floor.fixed = true;
+    (floor.collision_envelope, floor.mesh_box_margin) = (0., 0.);
     world.add_body(floor);
     let mut steps = 48;
     match scene {
@@ -289,6 +292,7 @@ fn slow_impact_settles_below_the_default_bounce_speed() {
     assert!(world.set_nsc(Some(Nsc::default())));
     let mut floor = Body::cuboid(1., Vec3::new(0., 0., -0.5), Vec3::new(8., 8., 1.)).unwrap();
     floor.fixed = true;
+    (floor.collision_envelope, floor.mesh_box_margin) = (0., 0.);
     world.add_body(floor);
     world.add_body(sphere(
         1.,

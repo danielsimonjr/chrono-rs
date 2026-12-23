@@ -11,10 +11,27 @@ const dt = 1 / 64;
 const margin = 0.75 * gap;
 const nsc = { friction: 0, restitution: 0, recovery: 1 };
 
+// The suggested envelope 0.03 m and safe margin 0.01 m of ChSystemNSC (ChSystemNSC.cpp:41-42). A box or cylinder
+// whose shortest half-extent does not exceed the margin takes the clamp of ChCollisionModelBullet.cpp:137 and :147.
+{
+    const world = await createSystem(module);
+    const wide = world.addBody({ box: [1, 2, 0.5] });
+    const plate = world.addBody({ box: [1, 0.02, 0.5] });
+    const wheel = world.addBody({ cylinder: [0.5, 0.25] });
+    const rod = world.addBody({ cylinder: [0.008, 1] });
+    const capsule = world.addBody({ capsule: [0.25, 0.5] });
+    for (const id of [wide, plate, wheel, rod, capsule]) assert.equal(world.collisionEnvelope(id), 0.03);
+    assert.equal(world.meshBoxMargin(wide), 0.01);
+    assert.equal(world.meshBoxMargin(plate), 0.1 * 0.02);
+    assert.equal(world.meshCylinderMargin(wheel), 0.01);
+    assert.equal(world.meshCylinderMargin(rod), 0.2 * 0.008);
+    assert.throws(() => world.meshBoxMargin(capsule), RangeError);
+}
+
 {
     const world = await createSystem(module);
     const id = world.addBody({ radius: 0.5 });
-    assert.equal(world.collisionEnvelope(id), 0);
+    assert.equal(world.collisionEnvelope(id), 0.03);
     world.setCohesionImpulse(id, 0.25);
     const previous = world.checkpoint();
     world.setCollisionEnvelope(id, 0.0123456789);
@@ -30,7 +47,7 @@ const nsc = { friction: 0, restitution: 0, recovery: 1 };
     world.reset();
     world.restore(saved);
     assert.equal(world.collisionEnvelope(id), 0.0123456789);
-    world.setCollisionEnvelope(id, 0);
+    world.setCollisionEnvelope(id, 0.03);
     assert.deepEqual(world.checkpoint(), previous);
 }
 
@@ -69,8 +86,10 @@ for (const shape of [{ radius: 0.5 }, { box: [8, 4, 1] }]) {
         const world = await createSystem(module);
         world.setJointSolver(solver);
         world.setNsc(material);
-        world.addBody({ ...shape, fixed: true, position: [0, 0, -0.5] });
+        const support = world.addBody({ ...shape, fixed: true, position: [0, 0, -0.5] });
         const ball = world.addBody({ mass: 2, radius: 0.5, position: [0, 0, 0.5 + separation] });
+        world.setCollisionEnvelope(support, 0);
+        world.setCollisionEnvelope(ball, 0);
         world.setVelocity(ball, [0, 0, -1]);
         const hits = world.contacts();
         assert.equal(hits.length, impulse ? 1 : 0);
@@ -81,12 +100,19 @@ for (const shape of [{ radius: 0.5 }, { box: [8, 4, 1] }]) {
     }
 }
 
+// The scenes below start without envelopes, the C++ setting SetDefaultSuggestedEnvelope(0).
+function addSharp(world, spec) {
+    const id = world.addBody(spec);
+    world.setCollisionEnvelope(id, 0);
+    return id;
+}
+
 // At the exact outer boundary the result must be the same when expanded
 // bounding boxes touch on one axis and when they overlap on all axes.
 for (const position of [[1.25, 0, 0], [0, 1.25, 0], [0.75, 1, 0]]) {
     const world = await createSystem(module);
-    const a = world.addBody({ fixed: true, radius: 0.5 });
-    const b = world.addBody({ position, radius: 0.5 });
+    const a = addSharp(world, { fixed: true, radius: 0.5 });
+    const b = addSharp(world, { position, radius: 0.5 });
     world.setNsc(nsc);
     for (const id of [a, b]) world.setCollisionEnvelope(id, 0.125);
     const hits = world.contacts();
@@ -100,8 +126,8 @@ for (const create of [createSystem, createShaftCoupledSystem]) {
             const sim = await create(module);
             sim.train?.addShaft({ inertia: 1 });
             const world = sim.world ?? sim;
-            const floor = world.addBody({ fixed: true, box: [8, 4, 1], position: [0, 0, -0.5] });
-            const ball = world.addBody({ mass: 2, radius: 0.5, position: [0, 0, 0.5 + gap] });
+            const floor = addSharp(world, { fixed: true, box: [8, 4, 1], position: [0, 0, -0.5] });
+            const ball = addSharp(world, { mass: 2, radius: 0.5, position: [0, 0, 0.5 + gap] });
             world.setJointSolver(solver);
             world.setNsc(nsc);
             world.setCollisionEnvelope(floor, margin);
@@ -148,10 +174,10 @@ for (const create of [createSystem, createShaftCoupledSystem]) {
 // Positive sweep radii move the two witnesses, but envelopes never do.
 for (const radius of [0, gap]) {
     const world = await createSystem(module);
-    const floor = world.addBody({ fixed: true, mesh: {
+    const floor = addSharp(world, { fixed: true, mesh: {
         vertices: [[-1, -1, 0], [1, -1, 0], [0, 1, 0]], triangles: [[0, 1, 2]], sweepRadius: radius,
     } });
-    const probe = world.addBody({ position: [0, 0, gap + 2 * radius], mesh: {
+    const probe = addSharp(world, { position: [0, 0, gap + 2 * radius], mesh: {
         vertices: [[0, 0, 0], [-0.25, 0.25, 0.5], [0.25, 0.25, 0.5]],
         triangles: [[0, 1, 2]], sweepRadius: radius,
     } });
@@ -168,10 +194,10 @@ for (const radius of [0, gap]) {
 // not inflate the other body's reported radius or move either witness.
 {
     const world = await createSystem(module);
-    const floor = world.addBody({ fixed: true, mesh: {
+    const floor = addSharp(world, { fixed: true, mesh: {
         vertices: [[-1, -1, 0], [1, -1, 0], [0, 1, 0]], triangles: [[0, 1, 2]],
     } });
-    const ball = world.addBody({ radius: 0.5, position: [0, 0, 0.5 + gap] });
+    const ball = addSharp(world, { radius: 0.5, position: [0, 0, 0.5 + gap] });
     world.setCollisionEnvelope(floor, 2 * gap);
     world.setNsc(nsc);
     checkWitnesses(world, floor, ball, 0, gap);
@@ -186,8 +212,8 @@ const splitSheet = {
 // Each convex triangle child in Bullet owns a separate seam witness.
 {
     const world = await createSystem(module);
-    world.addBody({ fixed: true, mesh: { ...splitSheet, sweepRadius: 2 * gap } });
-    world.addBody({ radius: 0.5, position: [0, 0, 0.5 + gap] });
+    addSharp(world, { fixed: true, mesh: { ...splitSheet, sweepRadius: 2 * gap } });
+    addSharp(world, { radius: 0.5, position: [0, 0, 0.5 + gap] });
     world.setNsc(nsc);
     for (const [solver, count, radius] of [["psor", 1, 0.5], ["bb-contact", 2, 0.1]]) {
         world.setJointSolver(solver);
@@ -207,8 +233,8 @@ const splitSheet = {
 for (const depth of [-gap, 0, gap, 2 * gap]) {
     const world = await createSystem(module);
     const sweepRadius = 4 * gap;
-    const floor = world.addBody({ fixed: true, mesh: { ...splitSheet, sweepRadius } });
-    const cap = world.addBody({ capsule: [0.25, 0.5], position: [0, 0, 0.5 + sweepRadius + depth] });
+    const floor = addSharp(world, { fixed: true, mesh: { ...splitSheet, sweepRadius } });
+    const cap = addSharp(world, { capsule: [0.25, 0.5], position: [0, 0, 0.5 + sweepRadius + depth] });
     const envelope = depth > 0 ? 2 * gap : 0;
     world.setCollisionEnvelope(floor, envelope / 4);
     world.setCollisionEnvelope(cap, 3 * envelope / 4);

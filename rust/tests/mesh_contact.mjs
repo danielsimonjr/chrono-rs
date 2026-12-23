@@ -3,6 +3,15 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem, createShaftCoupledSystem, parseObj } from "../web/chrono.mjs";
 
+// The generator of this scene uses no envelope and no margin unless a case sets them.
+function addSharp(world, spec = {}) {
+    const id = world.addBody(spec);
+    world.setCollisionEnvelope(id, 0);
+    if (spec.box !== undefined) world.setMeshBoxMargin(id, 0);
+    if (spec.cylinder !== undefined) world.setMeshCylinderMargin(id, 0);
+    return id;
+}
+
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
 const dt = 0.001;
@@ -23,7 +32,7 @@ for (const side of [1, -1]) {
     const world = await createSystem(module);
     const plane = { fixed: true, mesh: obj, position: [1, 2, 3] };
     const sphere = { mass: 2, radius: 0.5, position: [1, 2, 3 + side * 0.375] };
-    const ids = (side > 0 ? [plane, sphere] : [sphere, plane]).map(body => world.addBody(body));
+    const ids = (side > 0 ? [plane, sphere] : [sphere, plane]).map(body => addSharp(world, body));
     const [base, ball] = side > 0 ? ids : ids.reverse();
     const contacts = world.contacts();
     assert.equal(contacts.length, 1);
@@ -43,7 +52,7 @@ for (const side of [1, -1]) {
 // raises the plate clear of the soil without changing the rigid body.
 for (const override of [false, true]) {
     const world = await createSystem(module);
-    const body = world.addBody({ fixed: true, position: [0, 0, -0.0625], mesh: sheet });
+    const body = addSharp(world, { fixed: true, position: [0, 0, -0.0625], mesh: sheet });
     const raised = { vertices: vertices.map(([x, y]) => [x, y, 0.125]), triangles };
     world.setScm({
         origin: [-0.125, -0.125, 0], columns: 3, rows: 3, spacing: 0.125,
@@ -63,10 +72,10 @@ for (const override of [false, true]) {
 // extra supports or torques, even if the vertices were exported twice.
 for (const side of [1, -1]) {
     const world = await createSystem(module);
-    const box = world.addBody({ mass: 2, box: [0.5, 0.5, 0.5], position: [0, 0, side * 0.1875] });
+    const box = addSharp(world, { mass: 2, box: [0.5, 0.5, 0.5], position: [0, 0, side * 0.1875] });
     const positions = Float32Array.from([...flat.positions, ...flat.positions]);
     const indices = Uint16Array.of(0, 1, 2, 4, 6, 7);
-    const base = world.addBody({ fixed: true, mesh: { positions, indices } });
+    const base = addSharp(world, { fixed: true, mesh: { positions, indices } });
     positions.fill(0);
     indices.fill(0);
     const contacts = world.contacts();
@@ -93,8 +102,8 @@ for (const [shape, count] of [
     for (const nsc of [false, true]) {
         const side = nsc ? -1 : 1;
         const world = await createSystem(module);
-        const roller = world.addBody({ ...shape, mass: 2, position: [2 + side * 0.375, 3, 4] });
-        const wall = world.addBody({ mesh: sheet, mass: 4, position: [2, 3, 4] });
+        const roller = addSharp(world, { ...shape, mass: 2, position: [2 + side * 0.375, 3, 4] });
+        const wall = addSharp(world, { mesh: sheet, mass: 4, position: [2, 3, 4] });
         world.setOrientation(wall, cycle);
         if (count === 4) world.setOrientation(roller, cycle);
         world.setVelocity(wall, [side * 0.5, 0, 0]);
@@ -142,11 +151,11 @@ for (const n of [1, 2, 5, 12]) {
         else triangles.push([a, b, d], [d, a, c]);
     }
     const world = await createSystem(module);
-    const floor = world.addBody({ fixed: true, mesh: { vertices, triangles } });
+    const floor = addSharp(world, { fixed: true, mesh: { vertices, triangles } });
     world.setOrientation(floor, [0.8, 0, 0.6, 0]);
     const add = (kind, x) => {
         const position = world.pointToWorld(floor, [x, 0.11, 0.1875]);
-        const id = world.addBody({ position, [kind]: [0.25, 0.75] });
+        const id = addSharp(world, { position, [kind]: [0.25, 0.75] });
         world.setOrientation(id, [0.8, 0.8, 0.6, -0.6]);
         return id;
     };
@@ -164,8 +173,8 @@ for (const n of [1, 2, 5, 12]) {
 // moments. Both geometry and dynamics must survive an exact restart.
 {
     const world = await createSystem(module);
-    const body = world.addBody({ mesh: sheet, mass: 4, inertia: [4, 5, 6] });
-    world.addBody({ fixed: true, position: [0.5, 0, 0.375], radius: 0.5 });
+    const body = addSharp(world, { mesh: sheet, mass: 4, inertia: [4, 5, 6] });
+    addSharp(world, { fixed: true, position: [0.5, 0, 0.375], radius: 0.5 });
     world.step(dt);
     near3(world.contactLoad(body).torque, [0, 625, 0]);
     near3(world.state(body).velocity, [0, 0, -0.3125]);
@@ -187,9 +196,9 @@ for (const n of [1, 2, 5, 12]) {
 {
     const sim = await createShaftCoupledSystem(module);
     const { world } = sim;
-    const wall = world.addBody({ fixed: true, mesh: flat, position: [3, 1, 2] });
+    const wall = addSharp(world, { fixed: true, mesh: flat, position: [3, 1, 2] });
     world.setOrientation(wall, [0.5, 0.5, 0.5, 0.5]);
-    const ball = world.addBody({ position: [3.375, 1, 2], radius: 0.5 });
+    const ball = addSharp(world, { position: [3.375, 1, 2], radius: 0.5 });
     world.setCollisionFilter(wall, 0, 0);
     assert.deepEqual(world.contacts(), []);
     world.setCollisionFilter(wall, 0, 1);
@@ -209,7 +218,7 @@ for (const n of [1, 2, 5, 12]) {
 // partially initialized collision surface behind.
 {
     const world = await createSystem(module);
-    world.addBody({ fixed: true, mesh: flat });
+    addSharp(world, { fixed: true, mesh: flat });
     const saved = world.checkpoint();
     for (const invalid of [
         { radius: 1 }, { box: [1, 1, 1] }, { cylinder: [1, 1] }, { capsule: [1, 0] },
@@ -223,18 +232,18 @@ for (const n of [1, 2, 5, 12]) {
             ...[[0, 1], [0, 0, 1], [0, -1, 1], [0, 1, 4], [0, 1, 1.5], [0, 1, 2 ** 32 + 2],
                 [0, "1", 2]].map(indices => ({ ...flat, indices })),
         ].map(mesh => ({ mesh })),
-    ]) assert.throws(() => world.addBody({ mesh: flat, ...invalid }), RangeError);
+    ]) assert.throws(() => addSharp(world, { mesh: flat, ...invalid }), RangeError);
     assert.deepEqual(world.checkpoint(), saved);
     assert.throws(() => world.state(1), RangeError);
-    assert.equal(world.addBody({ radius: 0.5, position: [0, 0, 0.5] }), 1);
+    assert.equal(addSharp(world, { radius: 0.5, position: [0, 0, 0.5] }), 1);
     assert.deepEqual(world.contacts(), []);
 }
 
 // With no sweep radius, overlapping sheets have no penetrating contact band.
 for (const shape of [{ mesh: sheet }, { mesh: flat }]) {
     const world = await createSystem(module);
-    world.addBody({ fixed: true, mesh: sheet });
-    const other = world.addBody(shape);
+    addSharp(world, { fixed: true, mesh: sheet });
+    const other = addSharp(world, shape);
     if (shape.mesh === sheet) world.setOrientation(other, [0.5, 0.5, 0.5, 0.5]);
     assert.deepEqual(world.contacts(), []);
     world.step(dt);
@@ -271,11 +280,11 @@ for (const [folder, model, roof, recess] of [
     assert.deepEqual(world.surfaceSettings(body).material,
         { friction: 0.7, restitution: 0.1, stiffness: 2e5, damping: 40 });
     // Each recess lies inside the convex hull and outside the real shell.
-    world.addBody({ radius: 0.01, position: transform(recess) });
+    addSharp(world, { radius: 0.01, position: transform(recess) });
     assert.deepEqual(world.contacts(), []);
     const position = transform(roof);
     position[0] += 0.025;
-    const ball = world.addBody({ radius: 0.05, position });
+    const ball = addSharp(world, { radius: 0.05, position });
     const contacts = world.contacts();
     assert.equal(contacts.length, 1);
     const [hit] = contacts;
@@ -294,7 +303,7 @@ for (const [folder, model, roof, recess] of [
         world.reset();
         const bare = world.addChassis(text, { ...pose, parts: supplied, omitContact: true });
         assert.deepEqual(world.surfaceSettings(bare.body).material, {});
-        world.addBody({ radius: 0.05, position });
+        addSharp(world, { radius: 0.05, position });
         assert.deepEqual(world.contacts(), []);
     }
 }

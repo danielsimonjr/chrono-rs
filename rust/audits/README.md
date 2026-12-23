@@ -39,7 +39,7 @@ test evidence can still have an implementation.
 | [ChVisualShapes.h](ChVisualShapes.h.tsv) | 16 | 1 | 1 | 1 |
 | [ChVisualSystem.h](ChVisualSystem.h.tsv) | 74 | 35 | 40 | 42 |
 | [ChCollisionInfo.h](ChCollisionInfo.h.tsv) | 16 | 6 | 15 | 6 |
-| [ChCollisionModel.h](ChCollisionModel.h.tsv) | 45 | 21 | 29 | 23 |
+| [ChCollisionModel.h](ChCollisionModel.h.tsv) | 45 | 17 | 27 | 18 |
 | [ChCollisionPair.h](ChCollisionPair.h.tsv) | 18 | 18 | 18 | 18 |
 | [ChCollisionShape.h](ChCollisionShape.h.tsv) | 37 | 17 | 17 | 17 |
 | [ChCollisionShapeArc2D.h](ChCollisionShapeArc2D.h.tsv) | 8 | 8 | 8 | 8 |
@@ -1166,7 +1166,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 23735 | 8804 | 10490 | 9674 |
+| **All reviewed declarations** | 23735 | 8800 | 10488 | 9669 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

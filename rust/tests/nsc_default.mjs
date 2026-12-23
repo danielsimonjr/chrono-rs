@@ -4,6 +4,15 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
 
+// The generator of this scene uses no envelope and no margin unless a case sets them.
+function addSharp(world, spec = {}) {
+    const id = world.addBody(spec);
+    world.setCollisionEnvelope(id, 0);
+    if (spec.box !== undefined) world.setMeshBoxMargin(id, 0);
+    if (spec.cylinder !== undefined) world.setMeshCylinderMargin(id, 0);
+    return id;
+}
+
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const csv = await readFile(new URL("nsc-default.csv", import.meta.url), "utf8");
@@ -17,9 +26,9 @@ async function scene(id, solver, psor) {
     world.setJointSolver(solver);
     world.setChronoPsorSettings(psor);
     world.setNsc();
-    world.addBody({ fixed: true, box: [8, 8, 1], position: [0, 0, -0.5] });
+    addSharp(world, { fixed: true, box: [8, 8, 1], position: [0, 0, -0.5] });
     const sphere = (mass, inertia, position, velocity) => {
-        const b = world.addBody({ mass, radius: 0.5, inertia: [inertia, inertia, inertia], position });
+        const b = addSharp(world, { mass, radius: 0.5, inertia: [inertia, inertia, inertia], position });
         world.setVelocity(b, velocity);
     };
     if (id === 0) {
@@ -94,8 +103,8 @@ assert.ok(disk < 3 * 1.28e-4 + 1e-8, `default solver, stack: ${disk}`);
     world.setJointSolver("chrono-psor");
     world.setChronoPsorSettings(converged);
     world.setNsc();
-    world.addBody({ fixed: true, box: [8, 8, 1], position: [0, 0, -0.5] });
-    const b = world.addBody({ mass: 1, radius: 0.5, inertia: [0.1, 0.1, 0.1], position: [0, 0, 0.5 - 1 / 1024] });
+    addSharp(world, { fixed: true, box: [8, 8, 1], position: [0, 0, -0.5] });
+    const b = addSharp(world, { mass: 1, radius: 0.5, inertia: [0.1, 0.1, 0.1], position: [0, 0, 0.5 - 1 / 1024] });
     world.setVelocity(b, [0, 0, -0.3]);
     world.step(dt);
     assert.ok(Math.abs(world.state(b).velocity[2] - 0.125) < 1e-12, `${world.state(b).velocity[2]}`);

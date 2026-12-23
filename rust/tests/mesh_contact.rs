@@ -12,6 +12,8 @@ const FACE: &str = "v -8 -8 0\nv 8 -8 0\nv 0 8 0\nf 1 2 3";
 
 fn surface(obj: &str) -> Body {
     let mut body = Body::new(4., Vec3::ZERO).unwrap();
+    // This scene uses no envelope unless a case sets one.
+    body.collision_envelope = 0.;
     body.mesh = Some(CollisionMesh::new(TriangleMesh::from_obj(obj).unwrap()).unwrap());
     body.inertia = Vec3::new(2., 3., 4.);
     body.fixed = true;
@@ -20,6 +22,8 @@ fn surface(obj: &str) -> Body {
 
 fn sphere(center: Vec3) -> Body {
     let mut body = Body::new(2., center).unwrap();
+    // This scene uses no envelope unless a case sets one.
+    body.collision_envelope = 0.;
     body.radius = 0.5;
     body.inertia = Vec3::new(0.2, 0.2, 0.2);
     body
@@ -121,6 +125,8 @@ fn small_box_on_a_wide_face_or_across_a_diagonal_has_four_distinct_corners() {
             let center = Vec3::new(0.25, 0.25, 0.);
             let mut block =
                 Body::cuboid(2., center + normal * 0.5, Vec3::new(1., 0.5, 1.)).unwrap();
+            // A sharp box: no Bullet rounding.
+            block.mesh_box_margin = 0.;
             block.orientation = q;
             let mut world = System::default();
             world.contact_stiffness = 800.;
@@ -177,6 +183,8 @@ fn lateral_contacts_follow_the_rotating_sheet_at_both_ends() {
             plate.orientation = q;
             plate.velocity = 0.5 * normal;
             plate.angular_velocity = spin;
+            // A sharp cylinder: no Bullet rounding.
+            roller.mesh_cylinder_margin = 0.;
             roller.orientation = horizontal;
             roller.velocity = -0.5 * normal;
             let b = world.add_body(roller);
@@ -227,6 +235,8 @@ fn cylinder_end_and_zero_length_capsule_rebound_from_a_moving_mesh() {
             let mut plate = surface(SHEET);
             plate.fixed = false;
             plate.velocity = normal;
+            // A sharp cylinder without envelope.
+            (body.mesh_cylinder_margin, body.collision_envelope) = (0., 0.);
             body.velocity = -2. * normal;
             let a = world.add_body(plate);
             let b = world.add_body(body);

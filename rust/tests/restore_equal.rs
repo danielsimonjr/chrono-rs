@@ -41,6 +41,8 @@ fn random_body(g: &mut Rng) -> Body {
     let mut b = match g.i(5) {
         0 => {
             let mut b = Body::new(1., p).unwrap();
+            // This scene uses no envelope unless a case sets one.
+            b.collision_envelope = 0.;
             b.radius = g.r(0.1, 0.4);
             b
         }
@@ -54,6 +56,8 @@ fn random_body(g: &mut Rng) -> Body {
         3 => Body::cylinder(1., p, g.r(0.1, 0.3), g.r(0.1, 0.5)).unwrap(),
         _ => {
             let mut b = Body::new(1., p).unwrap();
+            // This scene uses no envelope unless a case sets one.
+            b.collision_envelope = 0.;
             b.mesh = Some(fan(1 + g.i(3), g.r(0.5, 1.5)));
             b.mesh_sweep_radius = 0.02;
             b
@@ -136,6 +140,8 @@ fn scene(seed: u64, last: Last) -> System {
                 body.cuboid = None;
                 body.capsule = None;
                 body.cylinder = None;
+                // Box and cylinder rounding is invalid on a mesh.
+                (body.mesh_box_margin, body.mesh_cylinder_margin) = (0., 0.);
                 body.mesh_sweep_radius = 0.02;
             } else {
                 body.mesh_sweep_radius = 0.;

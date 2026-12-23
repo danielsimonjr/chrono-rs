@@ -213,6 +213,17 @@ pub extern "C" fn emitter_set_box_remover(outside: u32, margin: f64) -> bool {
     })
 }
 
+/// Collision envelope and suggested safe margin in metres of the particles
+/// created from now on; false, unchanged, for a negative or non-finite value.
+#[no_mangle]
+pub extern "C" fn emitter_set_particle_collision(envelope: f64, margin: f64) -> bool {
+    EMITTER.with_borrow_mut(|state| {
+        state
+            .as_mut()
+            .is_some_and(|e| e.set_particle_collision(envelope, margin))
+    })
+}
+
 /// Cumulative kg removed by the box, or NaN if unconfigured.
 #[no_mangle]
 pub extern "C" fn emitter_removed_mass() -> f64 {
@@ -339,6 +350,7 @@ pub extern "C" fn emitter_set_collector() -> bool {
         body.velocity = vector(11);
         body.angular_velocity = vector(14);
         body.mesh_box_margin = a[17];
+        body.collision_envelope = a[23];
         let material = Nsc {
             friction: a[18],
             restitution: a[19],

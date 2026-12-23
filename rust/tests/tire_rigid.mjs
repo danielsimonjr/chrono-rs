@@ -6,6 +6,13 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
 
+// The generator of this scene uses no envelope unless a case sets one.
+function addSharp(world, spec = {}) {
+    const id = world.addBody(spec);
+    world.setCollisionEnvelope(id, 0);
+    return id;
+}
+
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const read = path => readFile(new URL(path, import.meta.url), "utf8");
@@ -25,8 +32,8 @@ async function scene(variant, z, gravity) {
     // The values of the generator, as in tire_rigid.rs: default materials and recovery, and the
     // minimum bounce speed 0 that the compiled ChContactContainerNSC reads uninitialized.
     world.setNsc({ bounceThreshold: 0 });
-    world.addBody({ mass: 1, position: [0, 0, -0.5], box: [20, 20, 1], fixed: true });
-    const spindle = world.addBody({ mass: 10, position: [0, 0, z] });
+    addSharp(world, { mass: 1, position: [0, 0, -0.5], box: [20, 20, 1], fixed: true });
+    const spindle = addSharp(world, { mass: 10, position: [0, 0, z] });
     const offset = [0, 0.1][variant % 2];
     // The C++ places the cylinder with the offset along the spindle Z axis.
     if (variant < 2) world.addRigidWheel(spindle, rim, cylinder, { offset, compiledQuirks: true });

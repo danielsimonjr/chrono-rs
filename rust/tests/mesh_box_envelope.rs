@@ -15,6 +15,8 @@ const TOL: f64 = 1e-9;
 fn scene(sweep: f64, gap: f64, tilt: bool) -> System {
     let face = TriangleMesh::from_obj("v -4 -4 0\nv 4 -4 0\nv 0 4 0\nf 1 2 3").unwrap();
     let mut sheet = Body::new(1., Vec3::ZERO).unwrap();
+    // This scene uses no envelope unless a case sets one.
+    sheet.collision_envelope = 0.;
     sheet.mesh = Some(CollisionMesh::new(face).unwrap());
     sheet.mesh_sweep_radius = sweep;
     sheet.fixed = true;
@@ -22,6 +24,8 @@ fn scene(sweep: f64, gap: f64, tilt: bool) -> System {
     // World Z in box coordinates is (8, 4, -1)/9 after the rotation.
     let support = if tilt { 43. / 144. } else { HALF.z };
     let mut block = Body::cuboid(2., (support + sweep + gap) * Vec3::Z, 2. * HALF).unwrap();
+    // This scene uses no envelope and no margin unless a case sets one.
+    (block.collision_envelope, block.mesh_box_margin) = (0., 0.);
     if tilt {
         block.orientation = Quat::new(2. / 3., 1. / 3., -2. / 3., 0.);
     }
@@ -102,6 +106,8 @@ fn vertex_to_edge_uses_euclidean_distance_even_at_a_large_offset() {
             world.joint_solver = solver;
             assert!(world.set_nsc(Some(Nsc::default())));
             let mut sheet = Body::new(1., origin).unwrap();
+            // This scene uses no envelope unless a case sets one.
+            sheet.collision_envelope = 0.;
             sheet.fixed = true;
             sheet.mesh = Some(mesh.clone());
             sheet.mesh_sweep_radius = 4. * E;
@@ -109,6 +115,8 @@ fn vertex_to_edge_uses_euclidean_distance_even_at_a_large_offset() {
             let offset = Vec3::new(-3. * E, -4. * E, 0.);
             let position = origin + offset - Vec3::new(HALF.x, HALF.y, 0.);
             let mut block = Body::cuboid(1., position, 2. * HALF).unwrap();
+            // This scene uses no envelope and no margin unless a case sets one.
+            (block.collision_envelope, block.mesh_box_margin) = (0., 0.);
             block.collision_envelope = 0.5 * E;
             let id = world.add_body(block);
             // The expanded AABBs overlap but the actual gap exceeds the envelope.

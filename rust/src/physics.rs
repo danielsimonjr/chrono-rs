@@ -134,16 +134,20 @@ pub struct Body {
     /// Sweep radius in metres against spheres, boxes, capsules, cylinders and other meshes. A zero sum
     /// leaves two triangle surfaces without a penetrating contact band.
     pub mesh_sweep_radius: f64,
-    /// Additional NSC collision detection distance in metres.
+    /// Additional NSC collision detection distance in metres. A new body
+    /// takes [Body::NSC_ENVELOPE]; SMC contacts ignore it, as the zero
+    /// envelope of ChSystemSMC.
     pub collision_envelope: f64,
     /// Internal Bullet rounding margin in metres for box contacts with
     /// triangle meshes and direct pairs in the scalar BB mesh tree.
-    /// Must be smaller than every box half-length.
+    /// Must be smaller than every box half-length. [Body::cuboid] sets
+    /// [Body::SAFE_MARGIN].
     /// Zero disables rounding and is required on other shapes.
     pub mesh_box_margin: f64,
     /// Internal Bullet rounding margin in metres for cylinder contacts with
     /// triangle meshes and direct pairs in the scalar BB mesh tree.
-    /// Must be smaller than the radius and half-height.
+    /// Must be smaller than the radius and half-height. [Body::cylinder]
+    /// sets [Body::SAFE_MARGIN].
     /// Zero disables rounding and is required on other shapes.
     pub mesh_cylinder_margin: f64,
     /// Per-surface overrides of the world's contact parameters.
@@ -309,7 +313,49 @@ impl From<Vec<Body>> for Bodies {
 }
 
 impl Body {
-    /// Create a stationary body with unit principal moments and no collision shape.
+    /// Collision envelope in metres that ChSystemNSC suggests to every new
+    /// collision model (`ChCollisionModel::SetDefaultSuggestedEnvelope(0.03)`,
+    /// ChSystemNSC.cpp:41).
+    pub const NSC_ENVELOPE: f64 = 0.03;
+    /// Inward safe margin in metres that ChSystemNSC and ChSystemSMC suggest
+    /// (`SetDefaultSuggestedMargin(0.01)`, ChSystemNSC.cpp:42). Bullet rounds
+    /// boxes and cylinders by the envelope plus this value, computed before
+    /// ChCollisionModelBullet::Populate clamps the model margin; the clamped
+    /// value only sets the reporting distance (ChCollisionSystemBullet.cpp:252).
+    pub const SAFE_MARGIN: f64 = 0.01;
+
+    /// Set the Bullet rounding of a box or cylinder from a suggested safe
+    /// margin in metres, as `ChCollisionModel::SetSafeMargin` before the
+    /// shape is added. The rounding is the suggested value; when it is not
+    /// below the shortest half-extent, where Bullet's core box or cylinder
+    /// vanishes, it takes the clamp of ChCollisionModelBullet::Populate: a
+    /// tenth of the shortest box side, a fifth of the smaller of cylinder
+    /// radius and half-height. Other shapes are left as they are. Returns
+    /// false, with the body unchanged, for a negative or non-finite margin.
+    pub fn set_safe_margin(&mut self, suggested: f64) -> bool {
+        if !nonnegative(suggested) {
+            return false;
+        }
+        let rounding = |half_extent: f64, clamp: f64| {
+            if suggested < half_extent {
+                suggested
+            } else {
+                clamp
+            }
+        };
+        if let Some(shape) = self.cuboid {
+            let lengths = shape.lengths();
+            let shortest = lengths.x.min(lengths.y).min(lengths.z);
+            self.mesh_box_margin = rounding(0.5 * shortest, 0.1 * shortest);
+        } else if let Some(shape) = self.cylinder {
+            let smaller = shape.radius().min(0.5 * shape.height());
+            self.mesh_cylinder_margin = rounding(smaller, 0.2 * smaller);
+        }
+        true
+    }
+
+    /// Create a stationary body with unit principal moments and no collision
+    /// shape. The envelope is [Self::NSC_ENVELOPE].
     pub fn new(mass: f64, position: Vec3) -> Result<Self, Error> {
         if !mass.is_finite() || mass <= 0.0 || !position.is_finite() {
             return Err(Error::InvalidBody);
@@ -337,7 +383,7 @@ impl Body {
             cylinder: None,
             mesh: None,
             mesh_sweep_radius: 0.,
-            collision_envelope: 0.,
+            collision_envelope: Self::NSC_ENVELOPE,
             mesh_box_margin: 0.,
             mesh_cylinder_margin: 0.,
             material: Material::default(),
@@ -355,11 +401,14 @@ impl Body {
     }
 
     /// Homogeneous solid with full local side lengths. Sphere–box contacts
-    /// require the sphere center to be outside the solid.
+    /// require the sphere center to be outside the solid. The Bullet margin is
+    /// [Self::SAFE_MARGIN]; a box whose shortest half-side is not larger takes
+    /// the clamp of ChCollisionModelBullet.cpp:137, a tenth of that side.
     pub fn cuboid(mass: f64, position: Vec3, lengths: Vec3) -> Result<Self, Error> {
         let shape = Cuboid::new(lengths).ok_or(Error::InvalidBody)?;
         let mut body = Self::new(mass, position)?;
         body.cuboid = Some(shape);
+        body.set_safe_margin(Self::SAFE_MARGIN);
         body.inertia = shape.gyration() * mass;
         body.validate()?;
         Ok(body)
@@ -412,11 +461,15 @@ impl Body {
     }
 
     /// Homogeneous cylinder with two flat faces at ±height/2 on local Z.
+    /// The Bullet margin is [Self::SAFE_MARGIN]; when the radius or the
+    /// half-height is not larger, it takes the clamp of
+    /// ChCollisionModelBullet.cpp:147, a fifth of the smaller one.
     pub fn cylinder(mass: f64, position: Vec3, radius: f64, height: f64) -> Result<Self, Error> {
         let shape = Cylinder::new(radius, height).ok_or(Error::InvalidBody)?;
         let mut body = Self::new(mass, position)?;
         body.inertia = shape.gyration() * mass;
         body.cylinder = Some(shape);
+        body.set_safe_margin(Self::SAFE_MARGIN);
         body.validate()?;
         Ok(body)
     }

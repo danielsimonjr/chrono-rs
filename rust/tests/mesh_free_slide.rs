@@ -28,6 +28,8 @@ fn scene(nsc: bool, reverse: bool, seam: bool) -> (System, [usize; 2]) {
     }
     for lower in [!reverse, reverse] {
         let mut body = Body::new(if lower { 5. } else { 3. }, Vec3::ZERO).unwrap();
+        // mesh-free-slide.sh uses no envelope.
+        body.collision_envelope = 0.;
         let vertices = if lower {
             body.velocity = Vec3::new(-0.25, 0.125, 0.);
             vec![
