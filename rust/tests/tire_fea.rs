@@ -321,13 +321,16 @@ fn tire_meshes_masses_and_loads_match_cpp() {
         // Pressure loads.
         let q = analysis::pressure_forces(&mesh, &mesh.nodes, PRESSURE_PA).unwrap();
         let pressure_error = compare_forces(&mesh, &q, &t[&(id, 7)], PRESSURE, "pressure");
-        // Internal forces at the perturbed state.
-        let mut force_error = 0.;
-        if !full {
-            let state = state_from(&mesh, &t[&(id, 10)]);
-            let f = analysis::internal_forces(&mesh, &state, true).unwrap();
-            force_error = compare_forces(&mesh, &f, &t[&(id, 8)], FORCE, "internal force");
-        }
+        // Internal forces at the perturbed state. The full-size tires perturb
+        // their first 100 nodes and list the forces of the first 150 and the
+        // last 50 nodes; the other nodes keep the state of the built mesh.
+        let state = state_from(&mesh, &t[&(id, 10)]);
+        assert_eq!(
+            t[&(id, 10)].len(),
+            if full { 100 } else { mesh.nodes.len() }
+        );
+        let f = analysis::internal_forces(&mesh, &state, true).unwrap();
+        let force_error = compare_forces(&mesh, &f, &t[&(id, 8)], FORCE, "internal force");
         report.push(format!(
             "tire {id}: geometry {geometry:.1e}, mass {mass_error:.1e}, pressure {pressure_error:.1e}, force {force_error:.1e}"
         ));

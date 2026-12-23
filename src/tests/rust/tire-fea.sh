@@ -21,7 +21,9 @@
 #      velocity, slope rate (and curvature rate) or local angular velocity
 #   8 internal forces of the shells per node at the perturbed state
 #   11 wheel frame: position, rotation wxyz, velocity, angular velocity
-# The full-size HMMWV tires write records 0, 5, 11 and every 97th row of 1, 6 and 7.
+# The full-size HMMWV tires write records 0, 5, 11, every 97th row of 1, 6 and 7,
+# record 10 for their first 100 nodes (the only ones perturbed) and record 8 for
+# their first 150 and last 50 nodes.
 set -euo pipefail
 build=$(realpath "${1:?Provide shared Chrono build directory}")
 mkdir -p "${2:?Provide output directory}"
@@ -118,9 +120,9 @@ static int Index(const std::shared_ptr<ChMesh>& mesh, const ChNodeFEAbase* node)
     return -1;
 }
 
-// Perturbed state: a deterministic small motion of every node.
-static void Perturb(const std::shared_ptr<ChMesh>& mesh) {
-    for (unsigned int i = 0; i < mesh->GetNumNodes(); i++) {
+// Perturbed state: a deterministic small motion of the first `count` nodes.
+static void Perturb(const std::shared_ptr<ChMesh>& mesh, unsigned int count) {
+    for (unsigned int i = 0; i < count; i++) {
         double a = 0.37 * i;
         ChVector3d dp(2e-3 * std::sin(a + 0.1), 1.5e-3 * std::cos(1.3 * a), -1e-3 * std::sin(0.7 * a + 0.5));
         ChVector3d dv(0.4 * std::cos(a), -0.3 * std::sin(1.1 * a), 0.2 * std::cos(0.9 * a + 0.2));
@@ -283,11 +285,14 @@ static void Report(int id, ChFEATire& tire, bool full) {
         for (double v : q)
             r << v;
     }
-    if (full)
-        return;
-    Perturb(mesh);
-    for (unsigned int i = 0; i < mesh->GetNumNodes(); i++)
+    // The full-size tires perturb their first 100 nodes only and write the
+    // forces of the first 150 and the last 50 nodes.
+    unsigned int nodes = mesh->GetNumNodes();
+    unsigned int perturbed = full ? 100 : nodes;
+    Perturb(mesh, perturbed);
+    for (unsigned int i = 0; i < perturbed; i++)
         NodeRow(id, 10, i, mesh->GetNode(i), true);
+    auto written = [&](int i) { return !full || i < 150 || i >= (int)nodes - 50; };
     std::map<int, std::vector<double>> force;
     for (unsigned int i = 0; i < mesh->GetNumElements(); i++) {
         auto e = mesh->GetElement(i);
@@ -299,6 +304,8 @@ static void Report(int id, ChFEATire& tire, bool full) {
         Scatter(mesh, e.get(), f, force);
     }
     for (auto& [i, q] : force) {
+        if (!written(i))
+            continue;
         Row r(id, 8, i);
         for (double v : q)
             r << v;
