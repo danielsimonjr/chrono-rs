@@ -2,7 +2,10 @@
 //! The input state of the `ChDriver` base class (`src/chrono_vehicle/ChDriver.cpp`):
 //! clamped setters, the log file lines and the ASCII checkpoint.
 
-use crate::{cxx_text::stream, driver::DriverInputs};
+use crate::{
+    cxx_text::stream,
+    driver::{istream_double, DriverInputs},
+};
 
 /// The first line that `ChDriver::LogInit` writes.
 pub const LOG_HEADER: &str = "Time\tSteering\tThrottle\tBraking\tClutch\n";
@@ -80,7 +83,9 @@ impl DriverCommands {
     }
 
     /// `ReadCheckpoint` in ASCII: four numbers on the first line, in the
-    /// order of [Self::checkpoint_text], stored without clamping as in C++.
+    /// order of [Self::checkpoint_text], each read as `std::istream >> double`
+    /// reads it (the reader of [crate::driver::DataDriver]), and stored
+    /// without clamping as in C++. Text after the fourth number is ignored.
     /// C++ assigns the numbers before the first unreadable one and zero to
     /// that one; here a line without four finite numbers is rejected and the
     /// state kept. At most 4096 bytes of the first line are read.
@@ -90,12 +95,12 @@ impl DriverCommands {
             return false;
         }
         let mut values = [0.; 4];
-        let mut tokens = line.split_ascii_whitespace();
+        let mut rest = line;
         for v in &mut values {
-            match tokens.next().and_then(|t| t.parse::<f64>().ok()) {
-                Some(x) if x.is_finite() => *v = x,
-                _ => return false,
-            }
+            let Some((x, tail)) = istream_double(rest) else {
+                return false;
+            };
+            (*v, rest) = (x, tail);
         }
         let [throttle, steering, brake, clutch] = values;
         self.inputs = DriverInputs {

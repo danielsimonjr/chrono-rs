@@ -76,4 +76,16 @@ fn text_formats_and_rejections() {
     // Values are stored without clamping, as ReadCheckpoint does.
     assert!(d.read_checkpoint("  2 -3\t4 5 extra\n0 0 0 0"));
     assert_eq!(values(&d), [-3., 2., 4., 5.]);
+
+    // ReadCheckpoint reads each value as `std::istream >> double`: a number
+    // followed by other text is read, as in C++, and the rest is ignored.
+    assert!(d.read_checkpoint("0.5 0.25 0.1 0.2junk\n"));
+    assert_eq!(values(&d), [0.25, 0.5, 0.1, 0.2]);
+    assert!(d.read_checkpoint("+.5 1e-1 2. -0"));
+    assert_eq!(values(&d), [0.1, 0.5, 2., -0.]);
+    let before = d;
+    for text in ["1,2 3 4 5", "0x1p3 0 0 0", "1 2 3 1e999"] {
+        assert!(!d.read_checkpoint(text), "{text}");
+    }
+    assert_eq!(d, before);
 }
