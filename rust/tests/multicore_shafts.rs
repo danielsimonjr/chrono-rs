@@ -628,3 +628,66 @@ fn shaft_rows_follow_the_link_rows_in_build_d() {
     })
     .is_none());
 }
+
+#[test]
+fn item_reactions_and_body_rows_follow_the_compiled_signs() {
+    // Shaft 0 (inertia 0.5, 1.5 N m) held by a ChShaftBodyRotation on a
+    // fixed body and shaft 1 (0.5, 1.5 N m) geared 1:1 to the fixed shaft
+    // 2. Each row holds its shaft at rest with the multiplier 1.5 × 0.01:
+    // ConstraintsFetch_react gives -multiplier / step for
+    // ChShaftBodyRotation (ChShaftBodyConstraint.cpp:143) and
+    // +multiplier / step for ChShaftsCouple. Shafts 3 and 4 (inertia 1)
+    // turn in a ChShaftsGearbox on the free body 1, direction
+    // (0.3, 0.4, 1.2) as given, ratio 0.25: after the step the row
+    // r1 w3 + r2 w4 + r3 (direction · w_body) is zero
+    // (ChShaftsGearbox.cpp:149-160, r1 = 0.25, r2 = -1, r3 = 0.75).
+    let mut sys = SystemSmc::new();
+    assert!(sys.set_gravity(Vec3::ZERO));
+    let mut s = *sys.solver_settings();
+    s.max_iteration_bilateral = 50;
+    assert!(sys.set_solver_settings(s));
+    let one = Vec3::new(1., 1., 1.);
+    let mut ground = RigidBody::new(1., one, Vec3::ZERO, Vec3::ZERO, Quat::IDENTITY).unwrap();
+    ground.set_fixed(true);
+    sys.add_body(ground, &[]).unwrap();
+    let mut free = RigidBody::new(1., one, Vec3::ZERO, Vec3::ZERO, Quat::IDENTITY).unwrap();
+    assert!(free.set_angular_velocity_local(Vec3::new(0.2, -0.5, 0.7)));
+    sys.add_body(free, &[]).unwrap();
+    let driven = Shaft {
+        inertia: 0.5,
+        torque: 1.5,
+        ..Shaft::default()
+    };
+    sys.add_shaft(driven).unwrap();
+    sys.add_shaft(driven).unwrap();
+    sys.add_shaft(Shaft {
+        inertia: 0.5,
+        fixed: true,
+        ..Shaft::default()
+    })
+    .unwrap();
+    for speed in [1., -2.] {
+        sys.add_shaft(Shaft {
+            inertia: 1.,
+            speed,
+            ..Shaft::default()
+        })
+        .unwrap();
+    }
+    let direction = Vec3::new(0.3, 0.4, 1.2);
+    sys.add_shaft_link(ShaftLink::body_rotation(0, 0, Vec3::Z).unwrap())
+        .unwrap();
+    sys.add_shaft_link(ShaftLink::gear(2, 1, 1.).unwrap())
+        .unwrap();
+    sys.add_shaft_link(ShaftLink::gearbox(3, 4, 1, direction, 0.25).unwrap())
+        .unwrap();
+    sys.step(0.01).unwrap();
+    let reactions = sys.shafts().reactions();
+    assert!((reactions[0] + 1.5).abs() < 1e-9, "{reactions:?}");
+    assert!((reactions[1] - 1.5).abs() < 1e-9, "{reactions:?}");
+    let w = sys.bodies()[1].angular_velocity_local();
+    let shafts = sys.shafts().shafts();
+    let row = 0.25 * shafts[3].speed - shafts[4].speed + 0.75 * direction.dot(w);
+    assert!(row.abs() < 1e-9, "{row}");
+    assert!(w != Vec3::new(0.2, -0.5, 0.7));
+}
