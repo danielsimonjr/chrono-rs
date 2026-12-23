@@ -10,6 +10,22 @@ use crate::ros::{CdrError, CdrReader, CdrWriter};
 /// stay well below 96 MiB of Wasm memory.
 const MAX_INPUT: usize = 4 << 20;
 
+/// Most fields of one call: 4 MiB of fields that read or write no byte would grow the
+/// JSON trees of the input and of the result above 96 MiB of Wasm memory.
+const MAX_FIELDS: usize = 1 << 16;
+
+/// The `fields` list of the input, at most [MAX_FIELDS] long.
+fn fields(input: &Json) -> Result<&[Json], String> {
+    let fields = input
+        .get("fields")
+        .and_then(Json::as_array)
+        .ok_or("fields is not a list")?;
+    if fields.len() > MAX_FIELDS {
+        return Err("a call takes at most 65536 fields".into());
+    }
+    Ok(fields)
+}
+
 fn put_text(text: String) -> usize {
     let n = text.len();
     INPUT.with(|b| b.replace(text.into_bytes()));
@@ -66,11 +82,7 @@ fn write(input: &Json) -> Result<String, String> {
     } else {
         CdrWriter::without_encapsulation()
     };
-    for field in input
-        .get("fields")
-        .and_then(Json::as_array)
-        .ok_or("fields is not a list")?
-    {
+    for field in fields(input)? {
         let pair = field
             .as_array()
             .filter(|p| p.len() == 2)
@@ -144,11 +156,7 @@ fn read(input: &Json) -> Result<String, String> {
         CdrReader::without_encapsulation(&bytes)
     };
     let mut out = Vec::new();
-    for field in input
-        .get("fields")
-        .and_then(Json::as_array)
-        .ok_or("fields is not a list")?
-    {
+    for field in fields(input)? {
         let field = field
             .as_array()
             .filter(|p| !p.is_empty())
@@ -204,7 +212,7 @@ fn read(input: &Json) -> Result<String, String> {
 /// returns `[{ value, position, remaining }]`. Integers of 64 bits are decimal strings.
 /// The INPUT buffer then holds the JSON result; returns its byte count, or minus the length
 /// of the error text: "short", "encapsulation", "string" or "length" for a CDR error. The
-/// input is at most 4 MiB.
+/// input is at most 4 MiB with at most 65536 fields.
 #[no_mangle]
 pub extern "C" fn ros_cdr_run(op: u32) -> isize {
     let input = INPUT.with_borrow(|b| {

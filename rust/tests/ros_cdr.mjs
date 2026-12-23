@@ -55,4 +55,19 @@ const blob = "ab".repeat(((4 << 20) - pad) >> 1);
 assert.ok(call({ fields: [["blob", blob]] }, 0) > blob.length);
 assert.ok(call({ fields: [["blob", blob + "ab"]] }, 0) < 0);
 assert.ok(raw.memory.buffer.byteLength < 96 << 20, `${raw.memory.buffer.byteLength} bytes`);
+// At most 65536 fields in one call: 4 MiB of fields that read or write no byte would
+// grow the memory above 96 MiB.
+for (const [op, field, bytes] of [[1, ["skip", 0], ""], [1, ["align", 1], ""], [0, ["align", 1], undefined], [0, ["u8", 0], undefined]]) {
+    const r = (await WebAssembly.instantiate(wasm, {})).exports;
+    const run = n => {
+        const text = new TextEncoder().encode(JSON.stringify({ encapsulation: false, bytes, fields: Array(n).fill(field) }));
+        const at = r.input_buffer(text.length) >>> 0;
+        new Uint8Array(r.memory.buffer, at, text.length).set(text);
+        return r.ros_cdr_run(op);
+    };
+    assert.ok(run(65536) > 0, `${field} 65536`);
+    assert.ok(run(65537) < 0, `${field} 65537`);
+    assert.ok(r.memory.buffer.byteLength < 96 << 20, `${field}: ${r.memory.buffer.byteLength} bytes`);
+}
+await assert.rejects(rosCdrRead(wasm, "", Array(65537).fill(["skip", 0]), { encapsulation: false }), /65536 fields/);
 console.log(`ros-cdr: ${checked} values`);
