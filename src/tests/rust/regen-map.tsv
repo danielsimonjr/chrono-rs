@@ -62,6 +62,7 @@ blender-scene.csv	blender-scene		blender-scene.csv
 body-applied.csv	body-applied		cpp.csv
 body-mesh-load.csv	body-mesh-load		cpp.csv
 bullet-queries.csv	bullet-queries		bullet-queries.csv
+camera-intrinsics.csv	camera-intrinsics		camera-intrinsics.csv
 cascade-inertia.csv	cascade-step	?	-
 cascade-lookup.csv	cascade-lookup	?	-
 cascade-mass.csv	cascade-mass	?	-

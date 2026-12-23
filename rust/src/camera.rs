@@ -8,8 +8,8 @@ use crate::{
 };
 mod lens;
 mod rgb;
-pub use lens::Lens;
 pub(crate) use lens::Projection;
+pub use lens::{sensor_fov, Lens};
 pub use rgb::Lighting;
 
 /// Semantic class and instance IDs for one body's collision geometry.

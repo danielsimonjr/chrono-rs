@@ -150,6 +150,36 @@ impl ColorCamera {
         Some(camera)
     }
 
+    /// Width and height of the image in pixels.
+    pub fn size(&self) -> (usize, usize) {
+        (self.width, self.height)
+    }
+
+    /// The horizontal field of view in radians and the lens, `GetHFOV` and
+    /// `GetLensModelType` of ChCameraSensor.
+    pub fn optics(&self) -> (f64, Lens) {
+        self.projection.optics()
+    }
+
+    /// `GetCameraIntrinsicMatrix`, see [Lens::intrinsic_matrix].
+    pub fn intrinsic_matrix(&self, compiled_quirks: bool) -> Option<[[f32; 3]; 3]> {
+        let (fov, lens) = self.optics();
+        let side = |v: usize| u32::try_from(v).ok();
+        lens.intrinsic_matrix(
+            side(self.width)?,
+            side(self.height)?,
+            fov as f32,
+            compiled_quirks,
+        )
+    }
+
+    /// The unit ray in the sensor frame (+X forward, +Y left, +Z up) through
+    /// a point of the image in pixels from the lower left corner, or `None`
+    /// outside the domain of the lens.
+    pub fn ray(&self, x: f64, y: f64) -> Option<Vec3> {
+        self.direction(x, y)
+    }
+
     /// Whether the primary rays see the fog.
     pub(super) fn fogged_rays(&self) -> bool {
         self.fog || self.compiled_quirks

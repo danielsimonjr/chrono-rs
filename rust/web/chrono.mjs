@@ -10272,6 +10272,29 @@ const SENSOR_FILTERS = ["ChFilterCameraNoiseConstNormal", "ChFilterCameraNoisePi
     "ChFilterLidarReduce", "ChFilterRadarXYZReturn", "ChFilterRadarProcess", "ChFilterRadarSavePC",
     "ChFilterRadarAccess", "ChFilterRadarXYZAccess", "ChFilterVisualizePointCloud", "ChFilterImageResize"];
 
+// GetCameraIntrinsicMatrix of ChCameraSensor, or of ChPhysCameraSensor when
+// `sensorWidth` and `focalLength` (metres) replace `fov`: { matrix (3 rows of
+// K, x right and y down from the top left corner), fov (radians) }. The focal
+// length in pixels is the slope of the lens at the centre; compiledQuirks gives
+// the compiled (width / 2) * tan(fov / 2) for every lens.
+export async function cameraIntrinsicMatrix(source, options) {
+    check(options && typeof options === "object" && Object.keys(options).every(k =>
+        ["width", "height", "fov", "lens", "radial", "sensorWidth", "focalLength", "compiledQuirks"].includes(k)));
+    const { width, height, lens = "pinhole", radial = [0, 0, 0], sensorWidth, focalLength,
+        compiledQuirks = false } = options;
+    const physical = sensorWidth !== undefined || focalLength !== undefined;
+    check(typeof compiledQuirks === "boolean" && (physical ? options.fov === undefined : true));
+    check([width, height].every(v => Number.isInteger(v) && v >= 1 && v <= 2 ** 24));
+    const code = ["pinhole", "fov", "radial"].indexOf(lens);
+    check(code >= 0);
+    const wasm = await instantiate(source);
+    const fov = physical ? wasm.camera_sensor_fov(sensorWidth, focalLength) : options.fov ?? Math.PI / 2;
+    check(Number.isFinite(fov));
+    const k = geometryResult(wasm, wasm.camera_intrinsics(code, ...vector(radial), width, height, fov, compiledQuirks));
+    check(k.length === 9);
+    return { matrix: [0, 1, 2].map(i => Array.from(k.subarray(3 * i, 3 * i + 3))), fov: Math.fround(fov) };
+}
+
 // Read a camera, lidar or radar file of ChSensorUtilsJSON (at most 1 MiB, at
 // most 256 filters): { template, updateRate, lag, collectionWindow (null when
 // the file sets none), settings, filters: [{ filter, arguments, named }] }.
