@@ -167,9 +167,9 @@ impl CsrMatrix {
             return self.factor_in_order(plain, max_entries);
         }
         // Two orders; the symbolic fill assumes diagonal pivots, which the plain order does not keep for the
-        // zero-diagonal rows. The deferred order goes first unless its fill is clearly larger. Each try but the last
-        // stops at twice its expected entries, and the last is the plain order with the whole budget, so whatever
-        // the plain order factors within `max_entries` still factors.
+        // zero-diagonal rows. The deferred order goes first unless its fill is clearly larger. A try stops at twice
+        // its expected entries. The last resort is the plain order with the whole budget, after any failure of a
+        // try, so whatever the plain order factors within `max_entries` still factors.
         let later = order::order_and_fill(n, entries, &deferred)?;
         let expected = |fill: usize| {
             fill.saturating_mul(2)
@@ -177,23 +177,23 @@ impl CsrMatrix {
                 .saturating_mul(2)
                 .min(max_entries)
         };
-        let tries = if 4 * later.1 <= 5 * plain.1 {
-            vec![(later.clone(), expected(later.1))]
-        } else {
-            vec![
-                (plain.clone(), expected(plain.1)),
-                (later.clone(), expected(later.1)),
-            ]
-        };
-        for (order, budget) in tries {
-            if budget < max_entries {
-                match self.factor_in_order(order, budget) {
-                    Err(LinearError::StorageLimit) => continue,
-                    done => return done,
-                }
+        let budget = expected(plain.1);
+        let mut plain_failure = None;
+        if 4 * later.1 > 5 * plain.1 {
+            match self.factor_in_order(plain.clone(), budget) {
+                Err(error) if budget == max_entries => plain_failure = Some(error),
+                Err(_) => {}
+                done => return done,
             }
         }
-        self.factor_in_order(plain, max_entries)
+        let budget = expected(later.1);
+        if let Ok(lu) = self.factor_in_order(later, budget) {
+            return Ok(lu);
+        }
+        match plain_failure {
+            Some(error) => Err(error),
+            None => self.factor_in_order(plain, max_entries),
+        }
     }
 
     /// [Self::factor_lu_ordered] in the order `position` (the new place of each variable) with the expected

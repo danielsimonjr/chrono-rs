@@ -810,6 +810,46 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_deferred_order_falls_back_to_the_plain_one() {
+        // Row 0 couples to row 1 by c. Deferred, it has the pivot -c² / 4, which underflows to zero for c = 1e-170;
+        // the plain order takes the row first and pivots on c itself.
+        let c = 1e-170;
+        let mut entries = vec![(0, 1, c), (1, 0, c)];
+        for i in 1..5 {
+            for j in 1..5 {
+                entries.push((i, j, if i == j { 4. } else { -1. }));
+            }
+        }
+        let a = CsrMatrix::from_triplets(5, entries).unwrap();
+        assert_eq!(a.deferred_rows(), [true, false, false, false, false]);
+        for budget in [64, usize::MAX] {
+            // x = (1 / c, 0, 1, 1, 1) solves A x = b.
+            let x = a
+                .factor_lu_ordered(budget)
+                .unwrap()
+                .solve(&[0., -2., 2., 2., 2.])
+                .unwrap();
+            assert!((x[0] * c - 1.).abs() < 1e-14, "{x:?}");
+            for (v, e) in x[1..].iter().zip([0., 1., 1., 1.]) {
+                assert!((v - e).abs() < 1e-14, "{x:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_deferred_order_may_use_the_whole_budget() {
+        // The deferred factors fit exactly; the plain order needs several times as many entries.
+        let a = saddle(20, 20, 60, 3);
+        let stored = a.factor_lu_ordered(usize::MAX).unwrap().stored_entries();
+        let lu = a.factor_lu_ordered(stored).unwrap();
+        assert_eq!(lu.stored_entries(), stored);
+        assert_eq!(
+            a.factor_lu_ordered(stored - 1).unwrap_err(),
+            LinearError::StorageLimit
+        );
+    }
+
+    #[test]
     fn only_rows_whose_neighbours_dominate_wait() {
         // Row 2 has a zero diagonal and couples to rows 0 and 1; row 1's diagonal is d.
         let matrix = |d: f64| {
