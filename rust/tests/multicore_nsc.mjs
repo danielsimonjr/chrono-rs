@@ -15,6 +15,35 @@ assert.equal(rows.length, 102);
 // the bound leaves room for sin and cos of the rotation increment.
 const TOL = 1e-12;
 const STEP = 0.005;
+// ReportAllContacts and the per-body forces of multicore-contacts.csv every
+// 10 steps, with the tolerance above (forces relative to the largest of
+// their row, 1 N at least).
+const contactCsv = (await readFile(new URL("multicore-contacts.csv", import.meta.url), "utf8"))
+    .trim().split("\n").map(line => line.split(",").map(Number));
+function compareContacts(sys, scene, step) {
+    const rowsOf = kind => contactCsv.filter(r => r[0] === scene && r[1] === step && r[2] === kind);
+    const expected = rowsOf(0);
+    const report = sys.contacts();
+    assert.equal(report.length, expected.length, `scene ${scene} step ${step}`);
+    let largest = 0;
+    report.forEach((c, i) => {
+        const row = expected[i];
+        assert.deepEqual(c.bodies, row.slice(4, 6));
+        const scale = row.slice(23).reduce((m, x) => Math.max(m, Math.abs(x)), 1);
+        [...c.pointA, ...c.pointB, ...c.plane, c.distance, c.effectiveRadius, ...c.force, ...c.torque].forEach((v, j) => {
+            const e = Math.abs(v - row[6 + j]) / (j >= 17 ? scale : Math.max(1, Math.abs(row[6 + j])));
+            largest = Math.max(largest, e);
+            assert.ok(e < TOL, `scene ${scene} step ${step} contact ${i} value ${j}: ${v} vs ${row[6 + j]}`);
+        });
+    });
+    for (const row of rowsOf(1)) {
+        const f = sys.contactForces()[row[3]];
+        [...f.force, ...f.torque].forEach((v, j) =>
+            assert.ok(Math.abs(v - row[4 + j]) <= TOL * Math.max(1, Math.abs(row[4 + j])), `body ${row[3]}: ${v}`));
+    }
+    return [report.length, largest];
+}
+
 
 const material = (friction, compliance = 0, rolling = 0, spinning = 0) => ({
     friction, compliance, complianceT: compliance, rolling, spinning,
@@ -67,9 +96,10 @@ function scene(index, extra = {}) {
     });
 }
 
-let worst = 0;
+let worst = 0, reports = 0, worstContact = 0;
 for (const index of [0, 1]) {
     const sys = await scene(index);
+    assert.deepEqual(sys.contacts(), []);
     for (let k = 1; k <= 50; ++k) {
         const row = rows[51 * index + k];
         const out = sys.step(STEP);
@@ -82,6 +112,11 @@ for (const index of [0, 1]) {
             worst = Math.max(worst, e);
             assert.ok(e < TOL, `scene ${index} step ${k} value ${j}: ${v} vs ${row[5 + j]}`);
         });
+        if (k % 10 === 0) {
+            const [n, e] = compareContacts(sys, index, k);
+            reports += n;
+            worstContact = Math.max(worstContact, e);
+        }
     }
     // Contact forces act in pairs: the forces on all bodies cancel, and the
     // floor or slope pushes down with about the weight of what rests on it.
@@ -129,8 +164,10 @@ async function boxes(count) {
 const most = await boxes(2048);
 const big = most.step(STEP);
 assert.equal(big.contacts, 8192);
+assert.equal(most.contacts().length, 8192);
 const mib = most.memory() / 2 ** 20;
 assert.ok(mib < 96, `${mib} MiB`);
 const over = await boxes(2049);
 assert.throws(() => over.step(STEP));
-console.log(`multicore NSC: 100 steps, largest error ${worst}; 8192 contacts in ${mib} MiB`);
+assert.equal(reports, 110);
+console.log(`multicore NSC: 100 steps, largest error ${worst}; ${reports} contact reports, largest error ${worstContact}; 8192 contacts in ${mib} MiB`);

@@ -7,7 +7,7 @@ use crate::math::{Quat, Vec3};
 use crate::multicore_contact::constraints::{BilateralRow, MAX_BILATERALS};
 use crate::multicore_contact::settings::SolverType;
 use crate::multicore_contact::smc::{AdhesionModel, Displacement, ForceModel};
-use crate::multicore_contact::system::{RigidBody, SystemNsc, SystemSmc};
+use crate::multicore_contact::system::{ContactReport, RigidBody, SystemNsc, SystemSmc};
 use crate::multicore_contact::Mode;
 use crate::physics::contact_material::{ContactMaterialNsc, ContactMaterialSmc};
 use std::cell::RefCell;
@@ -347,10 +347,11 @@ fn states(bodies: &[RigidBody], out: &mut Vec<f64>) {
     }
 }
 
-/// Replace the smooth-contact system by an empty one ([`SystemSmc::new`]).
+/// Replace the smooth-contact system by an empty one
+/// ([`SystemSmc::with_quirks`]).
 #[no_mangle]
-pub extern "C" fn multicore_smc_system_create() {
-    let mut sys = SystemSmc::new();
+pub extern "C" fn multicore_smc_system_create(compiled_quirks: bool) {
+    let mut sys = SystemSmc::with_quirks(compiled_quirks);
     sys.set_contact_limit(WASM_CONTACTS);
     SMC.set(Some(sys));
 }
@@ -551,4 +552,52 @@ pub extern "C" fn multicore_smc_system_set_rotation_dt(
             .and_then(|sys| sys.body_mut(index))
             .is_some_and(|b| b.set_rotation_dt(Quat::new(w, x, y, z)))
     })
+}
+
+// 25 values per contact of the contact exports.
+fn contact_records(report: &[ContactReport]) -> Option<Vec<f64>> {
+    let mut out = Vec::new();
+    out.try_reserve_exact(25 * report.len()).ok()?;
+    for c in report {
+        out.extend([c.bodies[0] as f64, c.bodies[1] as f64]);
+        for v in [c.point_a, c.point_b] {
+            out.extend([v.x, v.y, v.z]);
+        }
+        out.extend(c.plane.iter().flatten());
+        out.extend([c.distance, c.effective_radius]);
+        for v in [c.force, c.torque] {
+            out.extend([v.x, v.y, v.z]);
+        }
+    }
+    Some(out)
+}
+
+/// `ReportAllContacts` of the last NSC step: DATA receives 25 values per
+/// contact, the two body indices, the points on A and B (3 each), the
+/// contact plane row by row (9), the distance, the effective radius, the
+/// force and the torque in the contact frame (3 each); returns the DATA
+/// length (0 without contacts), or -1 without a system.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_contacts() -> i32 {
+    SYSTEM
+        .with_borrow(|slot| {
+            let out = contact_records(&slot.as_ref()?.report_contacts()?)?;
+            let n = out.len() as i32;
+            DATA.set(out);
+            Some(n)
+        })
+        .unwrap_or(-1)
+}
+
+/// `ReportAllContacts` of the last smooth-contact step, as
+/// [`multicore_nsc_contacts`].
+#[no_mangle]
+pub extern "C" fn multicore_smc_system_contacts() -> i32 {
+    SMC.with_borrow(|slot| {
+        let out = contact_records(&slot.as_ref()?.report_contacts()?)?;
+        let n = out.len() as i32;
+        DATA.set(out);
+        Some(n)
+    })
+    .unwrap_or(-1)
 }

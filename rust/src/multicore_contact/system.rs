@@ -430,6 +430,44 @@ impl SystemNsc {
         }
     }
 
+    /// `ReportAllContacts` after the last step: the force is (normal,
+    /// u, v) of the impulses divided by the step, the torque the spinning
+    /// and rolling impulses so divided, as far as the layout of the last
+    /// stage that ran (`local_solver_mode`) reaches; the rest is zero.
+    pub fn report_contacts(&self) -> Option<Vec<ContactReport>> {
+        let Some(d) = &self.last else {
+            return Some(Vec::new());
+        };
+        let nc = d.contacts.len();
+        let mode = self.solver.local_solver_mode;
+        let g = |i: usize| d.gamma[i] / d.step;
+        d.contacts
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let mut force = Vec3::new(g(i), 0., 0.);
+                let mut torque = Vec3::ZERO;
+                if mode != Mode::Normal {
+                    force = Vec3::new(g(i), g(nc + 2 * i), g(nc + 2 * i + 1));
+                }
+                if mode == Mode::Spinning {
+                    let s = 3 * nc + 3 * i;
+                    torque = Vec3::new(g(s), g(s + 1), g(s + 2));
+                }
+                Some(ContactReport {
+                    bodies: [c.bodies.0, c.bodies.1],
+                    point_a: c.point_a,
+                    point_b: c.point_b,
+                    plane: contact_plane(c.normal)?,
+                    distance: c.depth,
+                    effective_radius: c.effective_radius,
+                    force,
+                    torque,
+                })
+            })
+            .collect()
+    }
+
     /// `DoStepDynamics(dt)`: one step of `AdvanceDynamics`. On any error
     /// (invalid step, refused settings, too many contacts, a non-finite
     /// result) the system is left unchanged and `None` is returned.
@@ -489,6 +527,7 @@ impl SystemNsc {
         let problem = rows.problem();
         let n = problem.size();
         let mut gamma = vec![0.; n];
+        let mut local = self.solver.local_solver_mode;
         let mut report = StepReport {
             contacts: outcome.contacts.len(),
             iterations: 0,
@@ -512,6 +551,7 @@ impl SystemNsc {
                 if stage.width() > mode.width() || limit == 0 {
                     continue;
                 }
+                local = stage;
                 let r = problem.stage_rhs(stage, &r_full)?;
                 let kind = if self.compiled_quirks {
                     self.kind
@@ -532,6 +572,7 @@ impl SystemNsc {
         let bodies = advance(&self.bodies, &outcome.active, &velocity, dt)?;
         self.bodies = bodies;
         self.solver.tol_speed = solver.tol_speed;
+        self.solver.local_solver_mode = local;
         self.residual = report.residual;
         self.time += dt;
         self.last = Some(StepData {
@@ -543,6 +584,36 @@ impl SystemNsc {
         });
         Some(report)
     }
+}
+
+/// One contact as `ChContactContainerMulticore::ReportAllContacts` passes
+/// it to `OnReportContact`: the bodies, the points on both shapes (world
+/// frame, m), the contact plane (`SetFromAxisX` of the normal with the Y
+/// axis suggested; its columns are the normal and the two tangents), the
+/// signed distance and effective radius (m), and the force (N) and torque
+/// (N·m) in the contact frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ContactReport {
+    pub bodies: [usize; 2],
+    pub point_a: Vec3,
+    pub point_b: Vec3,
+    pub plane: Matrix3,
+    pub distance: f64,
+    pub effective_radius: f64,
+    pub force: Vec3,
+    pub torque: Vec3,
+}
+
+// The contact plane of ReportAllContacts.
+fn contact_plane(normal: Vec3) -> Option<Matrix3> {
+    let [x, y, z] = crate::basis::Basis3::from_axis_x(normal, Some(Vec3::new(0., 1., 0.)))?.axes();
+    Some([[x.x, y.x, z.x], [x.y, y.y, z.y], [x.z, y.z, z.z]])
+}
+
+// ChMatrix33 transposed times ChVector3.
+fn mat_t_vec(m: &Matrix3, v: Vec3) -> Vec3 {
+    let col = |c: usize| m[0][c] * v.x + m[1][c] * v.y + m[2][c] * v.z;
+    Vec3::new(col(0), col(1), col(2))
 }
 
 /// Counters of one smooth-contact step: the rigid contacts that the
@@ -594,6 +665,11 @@ pub struct SystemSmc {
     bilaterals: Vec<BilateralRow>,
     bilateral_impulses: Vec<f64>,
     residual: f64,
+    compiled_quirks: bool,
+    // Force and torques of each contact of the last step, and the poses of
+    // the bodies at the start of that step.
+    contact_loads: Vec<smc::ContactForce>,
+    poses: Vec<(Vec3, Quat)>,
 }
 
 impl Default for SystemSmc {
@@ -626,6 +702,20 @@ impl SystemSmc {
             bilaterals: Vec::new(),
             bilateral_impulses: Vec::new(),
             residual: 0.,
+            compiled_quirks: false,
+            contact_loads: Vec::new(),
+            poses: Vec::new(),
+        }
+    }
+
+    /// [`Self::new`] with the frame of the torque of
+    /// [`Self::report_contacts`]: false for the frame of body B at the start
+    /// of the step, where the kernel computed the force, true for the frame
+    /// after the step, which ChContactContainerMulticore.cpp:130 reads.
+    pub fn with_quirks(compiled_quirks: bool) -> Self {
+        Self {
+            compiled_quirks,
+            ..Self::new()
         }
     }
 
@@ -773,6 +863,43 @@ impl SystemSmc {
         out
     }
 
+    /// `ReportAllContacts` after the last step: the force and torque on
+    /// body B (`ct_force`, `ct_torque` of the second body), the torque moved
+    /// from the center of mass of B to the contact point, both in the
+    /// contact frame. See [`Self::with_quirks`] for the frame of B.
+    pub fn report_contacts(&self) -> Option<Vec<ContactReport>> {
+        self.contacts
+            .iter()
+            .zip(&self.contact_loads)
+            .map(|(c, f)| {
+                let b = c.bodies.1;
+                let (position, rotation) = if self.compiled_quirks {
+                    let body = self.bodies.get(b)?;
+                    (body.position, body.rotation)
+                } else {
+                    *self.poses.get(b)?
+                };
+                let r = crate::rotation::raw_quat_matrix(rotation);
+                let plane = contact_plane(c.normal)?;
+                let force_abs = -f.force;
+                let force_loc = mat_t_vec(&r, force_abs);
+                let pt_loc = mat_t_vec(&r, c.point_b - position);
+                let torque_loc = f.torque[1] - pt_loc.cross(force_loc);
+                let torque_abs = mat_vec(&r, torque_loc);
+                Some(ContactReport {
+                    bodies: [c.bodies.0, b],
+                    point_a: c.point_a,
+                    point_b: c.point_b,
+                    plane,
+                    distance: c.depth,
+                    effective_radius: c.effective_radius,
+                    force: mat_t_vec(&plane, force_abs),
+                    torque: mat_t_vec(&plane, torque_abs),
+                })
+            })
+            .collect()
+    }
+
     /// `DoStepDynamics(dt)`: one step of `AdvanceDynamics`. On any error
     /// (invalid step, too many contacts, a contact or body that the force
     /// kernel refuses, a non-finite result) the system is left unchanged
@@ -826,6 +953,12 @@ impl SystemSmc {
 
         // RunTimeStep: ProcessContacts and host_AddContactForces.
         let mut forces = vec![0.; 6 * nb];
+        let mut loads = Vec::new();
+        let poses: Vec<(Vec3, Quat)> = self
+            .bodies
+            .iter()
+            .map(|b| (b.position, b.rotation))
+            .collect();
         let mut overflows = 0;
         if !outcome.contacts.is_empty() {
             let bodies: Vec<smc::Body> = self
@@ -856,6 +989,7 @@ impl SystemSmc {
                 .collect();
             let out = smc::body_forces(&settings, &bodies, &contacts, &mut history)?;
             overflows = out.overflows;
+            loads = out.contacts;
             for ((&b, f), t) in out.body.iter().zip(&out.force).zip(&out.torque) {
                 let (hf_f, hf_t) = (*f * dt, *t * dt);
                 for (k, x) in [hf_f.x, hf_f.y, hf_f.z, hf_t.x, hf_t.y, hf_t.z]
@@ -920,6 +1054,8 @@ impl SystemSmc {
         self.total_overflows += overflows as u64;
         self.bilateral_impulses = gamma;
         self.residual = residual;
+        self.contact_loads = loads;
+        self.poses = poses;
         Some(SmcReport {
             contacts: self.contacts.len(),
             overflows,

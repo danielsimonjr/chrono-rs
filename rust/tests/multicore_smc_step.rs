@@ -4,7 +4,7 @@
 use chrono_rs::collision::system::{ModelShape, ShapeInstance};
 use chrono_rs::math::{Quat, Vec3};
 use chrono_rs::multicore_contact::smc::{AdhesionModel, Displacement, ForceModel, MAX_SHEAR};
-use chrono_rs::multicore_contact::system::{RigidBody, SystemSmc};
+use chrono_rs::multicore_contact::system::{ContactReport, RigidBody, SystemSmc};
 use chrono_rs::physics::contact_material::ContactMaterialSmc;
 
 /// Largest absolute difference of a state value (m, m/s, rad/s, quaternion
@@ -126,7 +126,10 @@ fn ground(sys: &mut SystemSmc, mat: ContactMaterialSmc, size: Vec3, rotation: Qu
 
 /// The three scenes of the generator, ready to step.
 fn scene(index: usize) -> SystemSmc {
-    let mut sys = SystemSmc::new();
+    scene_with(index, SystemSmc::new())
+}
+
+fn scene_with(index: usize, mut sys: SystemSmc) -> SystemSmc {
     // Setup sets the envelope back to zero.
     sys.collision_mut().set_envelope(0.005).unwrap();
     let mut s = *sys.solver_settings();
@@ -530,4 +533,118 @@ fn a_twenty_first_shape_pair_overflows_the_history() {
         .all(|h| h.neighbor[0] == 0));
     sys.step(STEP).unwrap();
     assert_eq!(sys.total_overflows(), 2);
+}
+
+fn contact_rows(scene: usize, step: usize) -> (Vec<Vec<f64>>, Vec<Vec<f64>>) {
+    let rows: Vec<Vec<f64>> = include_str!("multicore-contacts.csv")
+        .lines()
+        .map(|l| l.split(',').map(|v| v.parse().unwrap()).collect())
+        .filter(|r: &Vec<f64>| r[0] == scene as f64 && r[1] == step as f64)
+        .collect();
+    rows.into_iter().partition(|r| r[2] == 0.)
+}
+
+fn report_values(c: &ContactReport) -> Vec<f64> {
+    [c.point_a, c.point_b]
+        .iter()
+        .flat_map(|v| [v.x, v.y, v.z])
+        .chain(c.plane.iter().flatten().copied())
+        .chain([c.distance, c.effective_radius])
+        .chain([c.force, c.torque].iter().flat_map(|v| [v.x, v.y, v.z]))
+        .collect()
+}
+
+#[test]
+fn reported_contacts_and_body_forces_follow_the_compiled_container() {
+    // ReportAllContacts and GetContactableForce / GetContactableTorque of
+    // ChContactContainerMulticore every 10 steps of the stack and the slope
+    // (scenes 2 and 3 of the table), with the compiled frame of the torque.
+    let mut worst: f64 = 0.;
+    let mut seen = 0;
+    for index in 0..2 {
+        let mut sys = scene_with(index, SystemSmc::with_quirks(true));
+        for k in 1..=STEPS {
+            sys.step(STEP).unwrap();
+            if k % 10 != 0 {
+                continue;
+            }
+            let (contacts, bodies) = contact_rows(index + 2, k);
+            let report = sys.report_contacts().unwrap();
+            assert_eq!(report.len(), contacts.len(), "scene {index} step {k}");
+            for (c, row) in report.iter().zip(&contacts) {
+                assert_eq!([c.bodies[0] as f64, c.bodies[1] as f64], row[4..6]);
+                // Forces relative to the largest of the row, 1 N at least.
+                let scale = row[23..].iter().fold(1f64, |m, x| m.max(x.abs()));
+                for (j, (a, b)) in report_values(c).iter().zip(&row[6..]).enumerate() {
+                    let e = (a - b).abs() / if j >= 17 { scale } else { b.abs().max(1.) };
+                    worst = worst.max(e);
+                    assert!(e < TOL, "scene {index} step {k} value {j}: {a} vs {b}");
+                }
+                seen += 1;
+            }
+            let forces = sys.contact_forces();
+            for row in &bodies {
+                let b = row[3] as usize;
+                for (a, e) in forces[6 * b..6 * b + 6].iter().zip(&row[4..]) {
+                    assert!(
+                        (a - e).abs() <= TOL * e.abs().max(1.),
+                        "body {b}: {a} vs {e}"
+                    );
+                }
+            }
+        }
+    }
+    assert_eq!(seen, 106);
+    eprintln!("multicore SMC contacts: {seen} reports, largest error {worst:e}");
+}
+
+#[test]
+fn the_reported_torque_uses_the_frame_of_the_force() {
+    // Two spheres pressed on the floor, without rolling or spinning
+    // friction: the kernel's torque on a sphere is the moment of the force
+    // about its center, so the torque at the contact point is zero in the
+    // frame at the start of the step. The compiled container moves the
+    // torque with the frame after the step, off by the motion of the step.
+    let build = |quirks: bool| {
+        let mut sys = SystemSmc::with_quirks(quirks);
+        let m = material([0.5, 0.4, 1e7, 0.3, 0., 0., 0., 0., 0., 2e5, 2e5, 40., 20.]);
+        ground(&mut sys, m, Vec3::new(4., 4., 0.2), Quat::IDENTITY);
+        let i = Vec3::new(0.002, 0.002, 0.002);
+        for k in 0..2 {
+            let p = Vec3::new(0.3 * k as f64, 0., 0.0998);
+            let (v, w) = (Vec3::new(0.5, 0.2, 0.), Vec3::new(1., -2., 3.));
+            body(
+                &mut sys,
+                0.5,
+                i,
+                Vec3::ZERO,
+                p,
+                Quat::IDENTITY,
+                v,
+                w,
+                &[(sphere(0.1), m)],
+            );
+        }
+        sys.step(STEP).unwrap();
+        sys.report_contacts().unwrap()
+    };
+    let (documented, compiled) = (build(false), build(true));
+    assert_eq!(documented.len(), 2);
+    for (d, c) in documented.iter().zip(&compiled) {
+        assert_eq!((d.force, d.point_b), (c.force, c.point_b));
+        let f = d.force.dot(d.force).sqrt();
+        assert!(
+            d.torque.dot(d.torque).sqrt() < 1e-14 * f * 0.1,
+            "{:?}",
+            d.torque
+        );
+        assert!(
+            c.torque.dot(c.torque).sqrt() > 1e-6 * f * 0.1,
+            "{:?}",
+            c.torque
+        );
+        // The floor pushes the sphere (body B) along the normal from A to
+        // B, the x axis of the plane.
+        assert!(d.force.x > 0.);
+    }
 }

@@ -442,3 +442,65 @@ fn stages_without_iterations_are_skipped_and_the_residual_is_kept() {
     );
     assert_eq!(sys.contact_forces().unwrap(), vec![0.; 12]);
 }
+
+/// Rows of multicore-contacts.csv for one scene and step: the contact rows
+/// and the body rows.
+fn contact_rows(scene: usize, step: usize) -> (Vec<Vec<f64>>, Vec<Vec<f64>>) {
+    let rows: Vec<Vec<f64>> = include_str!("multicore-contacts.csv")
+        .lines()
+        .map(|l| l.split(',').map(|v| v.parse().unwrap()).collect())
+        .filter(|r: &Vec<f64>| r[0] == scene as f64 && r[1] == step as f64)
+        .collect();
+    rows.into_iter().partition(|r| r[2] == 0.)
+}
+
+#[test]
+fn reported_contacts_and_body_forces_follow_the_compiled_container() {
+    // ReportAllContacts and GetContactableForce / GetContactableTorque of
+    // ChContactContainerMulticore every 10 steps of both scenes.
+    let mut worst: f64 = 0.;
+    let mut seen = 0;
+    for index in 0..2 {
+        let mut sys = scene(index);
+        assert_eq!(sys.report_contacts().unwrap(), []);
+        for k in 1..=50 {
+            sys.step(STEP).unwrap();
+            if k % 10 != 0 {
+                continue;
+            }
+            let (contacts, bodies) = contact_rows(index, k);
+            let report = sys.report_contacts().unwrap();
+            assert_eq!(report.len(), contacts.len(), "scene {index} step {k}");
+            assert!(!report.is_empty());
+            for (c, row) in report.iter().zip(&contacts) {
+                assert_eq!([c.bodies[0] as f64, c.bodies[1] as f64], row[4..6]);
+                let values: Vec<f64> = [c.point_a, c.point_b]
+                    .iter()
+                    .flat_map(|v| [v.x, v.y, v.z])
+                    .chain(c.plane.iter().flatten().copied())
+                    .chain([c.distance, c.effective_radius])
+                    .chain([c.force, c.torque].iter().flat_map(|v| [v.x, v.y, v.z]))
+                    .collect();
+                for (j, (a, b)) in values.iter().zip(&row[6..]).enumerate() {
+                    let e = (a - b).abs() / b.abs().max(1.);
+                    worst = worst.max(e);
+                    assert!(e < TOL, "scene {index} step {k} value {j}: {a} vs {b}");
+                }
+                seen += 1;
+            }
+            let forces = sys.contact_forces().unwrap();
+            assert_eq!(bodies.len() * 6, forces.len());
+            for row in &bodies {
+                let b = row[3] as usize;
+                for (a, e) in forces[6 * b..6 * b + 6].iter().zip(&row[4..]) {
+                    assert!(
+                        (a - e).abs() <= TOL * e.abs().max(1.),
+                        "body {b}: {a} vs {e}"
+                    );
+                }
+            }
+        }
+    }
+    assert_eq!(seen, 110);
+    eprintln!("multicore NSC contacts: {seen} reports, largest error {worst:e}");
+}

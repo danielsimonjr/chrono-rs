@@ -2634,6 +2634,30 @@ kinematics stay with the caller: the rows of ChLinkLock, ChLinkMate or
 ChLinkDistance are computed outside the step. Rows of shafts and motors are
 not part of the port. A step takes at most 16384 rows.
 
+### Multicore contact reports
+
+`SystemNsc::report_contacts` and `SystemSmc::report_contacts` give the
+contacts of the last step as `ChContactContainerMulticore::ReportAllContacts`
+passes them to its callback: the two bodies, the points on both shapes, the
+contact plane (`SetFromAxisX` of the normal with Y suggested), the distance,
+the effective radius, and the force and torque in the contact frame. The NSC
+force is the normal impulse and, past the NORMAL stage, the two sliding
+impulses divided by the step; the torque the spinning and rolling impulses
+in SPINNING. The SMC force and torque are those the kernel applied to body
+B, the torque moved to the contact point. `contact_forces` gives the force
+(world frame) and torque (body frame) of every body as
+`GetContactableForce` and `GetContactableTorque`. The C++ container reads
+the torque of body B in the frame of B after the step, while the kernel
+computed it at the start of the step (ChContactContainerMulticore.cpp:130):
+by default the port uses the frame at the start of the step, and
+`SystemSmc::with_quirks(true)` gives the compiled result. The
+[C++ comparison](tests/multicore_nsc.rs) checks 216 reports and the
+per-body forces every 10 steps of two NSC and two SMC scenes bit for bit
+natively and through `contacts` and `contactForces` of
+`createMulticoreSystem` and `createMulticoreSmcSystem` in Wasm. Contact
+callbacks (`RegisterAddContactCallback`), contacts added outside the
+collision system and the collision measures are not part of the port.
+
 ### Blender scene options
 
 To show mate axes, provide `frameLinks` with a list for each frame.

@@ -23047,6 +23047,21 @@ export async function createM113TrackPair(source, options = {}) {
     };
 }
 
+// The contacts of ReportAllContacts, 25 values each.
+function contactReports(wasm, n) {
+    check(n >= 0);
+    if (!n) return [];
+    const out = geometryResult(wasm, n);
+    return Array.from({ length: n / 25 }, (_, i) => {
+        const r = out.subarray(25 * i, 25 * i + 25);
+        return {
+            bodies: [r[0], r[1]], pointA: Array.from(r.subarray(2, 5)), pointB: Array.from(r.subarray(5, 8)),
+            plane: Array.from(r.subarray(8, 17)), distance: r[17], effectiveRadius: r[18],
+            force: Array.from(r.subarray(19, 22)), torque: Array.from(r.subarray(22, 25)),
+        };
+    });
+}
+
 // Rows of ChConstraintBilateral for the multicore systems, 15 values each.
 function bilateralRecords(rows) {
     check(Array.isArray(rows) && rows.length <= 16384);
@@ -23129,6 +23144,8 @@ export async function createMulticoreSystem(source, {
             check(n >= 0);
             return n ? Array.from(geometryResult(wasm, n)) : [];
         },
+        // ReportAllContacts of the last step (contact frame).
+        contacts: () => contactReports(wasm, wasm.multicore_nsc_contacts()),
         contactForces() {
             const out = geometryResult(wasm, wasm.multicore_nsc_forces());
             return Array.from({ length: count }, (_, i) => ({
@@ -23146,7 +23163,7 @@ export async function createMulticoreSystem(source, {
 export async function createMulticoreSmcSystem(source, {
     gravity = [0, 0, -9.81], bins = [10, 10, 10], fullInertia = true, model = "hertz", adhesion = "constant",
     displacement = "onestep", materialProperties = true, characteristicSpeed = 1, minSlipSpeed = 1e-4, minRollSpeed = 1e-4,
-    minSpinSpeed = 1e-4, bilateralIterations = 100, tolerance = 1e-4, bodies = [],
+    minSpinSpeed = 1e-4, bilateralIterations = 100, tolerance = 1e-4, compiledQuirks = false, bodies = [],
 } = {}) {
     const models = ["hooke", "hertz", "coulomb", "flores"];
     const adhesions = ["constant", "dmt", "perko"];
@@ -23155,7 +23172,7 @@ export async function createMulticoreSmcSystem(source, {
     check(models.includes(model) && adhesions.includes(adhesion) && displacements.includes(displacement));
     check(Array.isArray(bodies) && bodies.length <= 4096);
     const wasm = await instantiate(source);
-    wasm.multicore_smc_system_create();
+    wasm.multicore_smc_system_create(Boolean(compiledQuirks));
     writeVectors(wasm, wasm.mesh_values, [...vector(gravity), ...vector(bins), fullInertia ? 1 : 0, models.indexOf(model),
         adhesions.indexOf(adhesion), displacements.indexOf(displacement), materialProperties ? 1 : 0, characteristicSpeed,
         minSlipSpeed, minRollSpeed, minSpinSpeed, bilateralIterations, tolerance]);
@@ -23209,6 +23226,8 @@ export async function createMulticoreSmcSystem(source, {
             check(n >= 0);
             return n ? Array.from(geometryResult(wasm, n)) : [];
         },
+        // ReportAllContacts of the last step (contact frame).
+        contacts: () => contactReports(wasm, wasm.multicore_smc_system_contacts()),
         contactForces() {
             const out = geometryResult(wasm, wasm.multicore_smc_system_forces());
             return Array.from({ length: count }, (_, i) => ({

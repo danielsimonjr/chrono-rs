@@ -756,6 +756,10 @@ test evidence can still have an implementation.
 | [Sedan_Wheel.h](Sedan_Wheel.h.tsv) | 6 | 0 | 0 | 0 |
 | [ChMeasures.h](ChMeasures.h.tsv) | 4 | 2 | 3 | 2 |
 | [ChSettings.h](ChSettings.h.tsv) | 7 | 0 | 3 | 0 |
+| [ChCollisionSystemChronoMulticore.h](ChCollisionSystemChronoMulticore.h.tsv) | 6 | 1 | 3 | 2 |
+| [ChContactContainerMulticore.h](ChContactContainerMulticore.h.tsv) | 12 | 2 | 2 | 2 |
+| [ChContactContainerMulticoreNSC.h](ChContactContainerMulticoreNSC.h.tsv) | 6 | 2 | 2 | 2 |
+| [ChContactContainerMulticoreSMC.h](ChContactContainerMulticoreSMC.h.tsv) | 6 | 2 | 2 | 2 |
 | [ChConstraintBilateral.h](ChConstraintBilateral.h.tsv) | 7 | 1 | 1 | 1 |
 | [ChConstraintRigidRigid.h](ChConstraintRigidRigid.h.tsv) | 20 | 3 | 3 | 3 |
 | [ChConstraintUtils.h](ChConstraintUtils.h.tsv) | 19 | 14 | 14 | 14 |
@@ -1172,7 +1176,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 23819 | 8789 | 10462 | 9662 |
+| **All reviewed declarations** | 23849 | 8796 | 10471 | 9670 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

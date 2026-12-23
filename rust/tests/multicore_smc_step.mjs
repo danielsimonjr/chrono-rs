@@ -17,6 +17,35 @@ assert.equal(rows.length, 153);
 // relative to the largest force of their row (absolute below 1 N).
 const TOL = 1e-12;
 const STEP = 5e-4;
+// ReportAllContacts and the per-body forces of multicore-contacts.csv every
+// 10 steps, with the tolerance above (forces relative to the largest of
+// their row, 1 N at least).
+const contactCsv = (await readFile(new URL("multicore-contacts.csv", import.meta.url), "utf8"))
+    .trim().split("\n").map(line => line.split(",").map(Number));
+function compareContacts(sys, scene, step) {
+    const rowsOf = kind => contactCsv.filter(r => r[0] === scene && r[1] === step && r[2] === kind);
+    const expected = rowsOf(0);
+    const report = sys.contacts();
+    assert.equal(report.length, expected.length, `scene ${scene} step ${step}`);
+    let largest = 0;
+    report.forEach((c, i) => {
+        const row = expected[i];
+        assert.deepEqual(c.bodies, row.slice(4, 6));
+        const scale = row.slice(23).reduce((m, x) => Math.max(m, Math.abs(x)), 1);
+        [...c.pointA, ...c.pointB, ...c.plane, c.distance, c.effectiveRadius, ...c.force, ...c.torque].forEach((v, j) => {
+            const e = Math.abs(v - row[6 + j]) / (j >= 17 ? scale : Math.max(1, Math.abs(row[6 + j])));
+            largest = Math.max(largest, e);
+            assert.ok(e < TOL, `scene ${scene} step ${step} contact ${i} value ${j}: ${v} vs ${row[6 + j]}`);
+        });
+    });
+    for (const row of rowsOf(1)) {
+        const f = sys.contactForces()[row[3]];
+        [...f.force, ...f.torque].forEach((v, j) =>
+            assert.ok(Math.abs(v - row[4 + j]) <= TOL * Math.max(1, Math.abs(row[4 + j])), `body ${row[3]}: ${v}`));
+    }
+    return [report.length, largest];
+}
+
 
 // The Mat record of the generator.
 const material = (friction, restitution, young, poisson, rolling, spinning, adhesion, adhesionDmt, adhesionPerko,
@@ -124,6 +153,22 @@ for (const index of [0, 1, 2]) {
     }
 }
 
+// The contact reports of the stack and the slope (scenes 2 and 3 of the
+// table) with the compiled frame of the torque.
+let reports = 0, worstContact = 0;
+for (const index of [0, 1]) {
+    const sys = await scene(index, { compiledQuirks: true });
+    for (let k = 1; k <= 50; ++k) {
+        sys.step(STEP);
+        if (k % 10 === 0) {
+            const [n, e] = compareContacts(sys, index + 2, k);
+            reports += n;
+            worstContact = Math.max(worstContact, e);
+        }
+    }
+}
+assert.equal(reports, 106);
+
 // Rejections leave the state unchanged: the replay goes on as compiled.
 const sys = await scene(0);
 sys.step(STEP);
@@ -153,4 +198,4 @@ const mib = most.memory() / 2 ** 20;
 assert.ok(mib < 96, `${mib} MiB`);
 const over = await boxes(2049);
 assert.throws(() => over.step(STEP));
-console.log(`multicore SMC step: 150 steps, largest state error ${worst[0]}, force error ${worst[1]}; 8192 contacts in ${mib} MiB`);
+console.log(`multicore SMC step: 150 steps, largest state error ${worst[0]}, force error ${worst[1]}; ${reports} contact reports, largest error ${worstContact}; 8192 contacts in ${mib} MiB`);
