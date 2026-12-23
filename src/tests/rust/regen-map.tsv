@@ -523,6 +523,7 @@ parser-cable-spatial.csv	parser-cable	?	-
 parser-cable.csv	parser-cable	?	-
 parser-opensim.csv	parser-opensim		cpp.csv
 parser-opensim-actuators.csv	parser-opensim-actuators		cpp.csv
+parser-opensim-standin.csv	parser-opensim-standin		parser-opensim-standin.csv
 parser-yaml.csv	parser-yaml	?	-
 mbs-yaml-build.csv	mbs-yaml-build	?	mbs-yaml-build.csv
 parser-fluid-yaml.csv	parser-fluid-yaml		parser-fluid-yaml.csv

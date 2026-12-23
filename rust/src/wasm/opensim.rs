@@ -96,6 +96,45 @@ pub extern "C" fn opensim_actuator_count() -> usize {
     MODEL.with_borrow(|model| model.as_ref().map_or(0, |(m, _)| m.actuators.len()))
 }
 
+/// The records of the last parsed model as tab-separated text in INPUT: a
+/// `joint` line per joint with its JointInfo type and stand-in flag (0 or 1),
+/// then a `controller` line per ControllerSet record with its type, name,
+/// actuator names (space-separated) and Constant values (space-separated,
+/// `-` for another function). Returns the byte count, 0 without a model.
+#[no_mangle]
+pub extern "C" fn opensim_records() -> usize {
+    let text = MODEL.with_borrow(|model| {
+        let (model, _) = model.as_ref()?;
+        let mut text = String::new();
+        for j in &model.joints {
+            text.push_str(&format!(
+                "joint\t{}\t{}\n",
+                j.type_name,
+                u8::from(j.standin)
+            ));
+        }
+        for c in &model.controllers {
+            let constants: Vec<String> = c
+                .constants
+                .iter()
+                .map(|v| v.map_or("-".to_owned(), |x| format!("{x:?}")))
+                .collect();
+            text.push_str(&format!(
+                "controller\t{}\t{}\t{}\t{}\n",
+                c.type_name,
+                c.name,
+                c.actuators.join(" "),
+                constants.join(" ")
+            ));
+        }
+        Some(text)
+    });
+    let Some(text) = text else { return 0 };
+    let n = text.len();
+    INPUT.with(|slot| slot.replace(text.into_bytes()));
+    n
+}
+
 /// Place the actuator loads on the current world for its next step, with the
 /// modulations in the value array written by `mesh_values`. Only the world that
 /// the import installed takes them (or a checkpoint of that world restored into

@@ -20477,7 +20477,19 @@ export async function parseOpenSim(source, text) {
         writeVectors(wasm, wasm.mesh_values, Array.from(excitations));
         check(wasm.opensim_apply(compiledQuirks));
     }
-    return { name, gravity, bodies, joints, ignoredCoordinateActuators: ids.slice(n + m, ids.length - count), actuators, applyActuators, world };
+    // JointInfo type and standin of each joint (a joint type other than the
+    // four kinds is a spherical stand-in), and the ControllerSet records,
+    // which drive nothing: { type, name, actuators, constants (null for a
+    // function other than Constant) }.
+    const size = wasm.opensim_records();
+    const records = new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size))
+        .split("\n").filter(line => line.length > 0).map(line => line.split("\t"));
+    const words = text => text.split(" ").filter(w => w.length > 0);
+    records.filter(r => r[0] === "joint").forEach(([, type, standin], i) => Object.assign(joints[i], { type, standin: standin === "1" }));
+    const controllers = records.filter(r => r[0] === "controller").map(([, type, name, list, values]) => ({
+        type, name, actuators: words(list), constants: words(values).map(v => v === "-" ? null : Number(v)),
+    }));
+    return { name, gravity, bodies, joints, ignoredCoordinateActuators: ids.slice(n + m, ids.length - count), actuators, controllers, applyActuators, world };
 }
 
 // Marker playback of absolute body poses, one array per fixed time step.

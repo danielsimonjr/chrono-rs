@@ -35,6 +35,11 @@ pub enum Kind {
 #[derive(Clone, Debug)]
 pub struct Attachment {
     pub name: String,
+    /// The joint element of the file, as `JointInfo::type`.
+    pub type_name: String,
+    /// `JointInfo::standin`: a joint type other than PinJoint, WeldJoint,
+    /// UniversalJoint and BallJoint, replaced with a spherical joint.
+    pub standin: bool,
     pub kind: Kind,
     pub parent: usize,
     pub child: usize,
@@ -66,6 +71,21 @@ pub enum ActuatorLoad {
     },
 }
 
+/// A controller of the ControllerSet. ChParserOpenSim reads none of them
+/// (the reader is commented out in ChParserOpenSim.cpp:145): the record is
+/// kept, and the excitations come from [Model::apply_actuators] as in C++.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Controller {
+    /// The controller element, such as `PrescribedController`.
+    pub type_name: String,
+    pub name: String,
+    /// `actuator_list`: actuator names, or `ALL`.
+    pub actuators: Vec<String>,
+    /// The value of each `Constant` of the `FunctionSet` of a
+    /// PrescribedController, in order; `None` for another function.
+    pub constants: Vec<Option<f64>>,
+}
+
 /// A named actuator of the ForceSet.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Actuator {
@@ -83,6 +103,8 @@ pub struct Model {
     pub ignored_coordinate_actuators: Vec<String>,
     /// Point and torque actuators in document order.
     pub actuators: Vec<Actuator>,
+    /// The ControllerSet records in document order; they drive nothing.
+    pub controllers: Vec<Controller>,
     /// Set to true for the compiled C++ result. ChLoadBodyForce places a
     /// local `PointActuator` point in the frame of the center of mass
     /// (ChParserOpenSim.cpp:270), not in the body reference frame that
@@ -174,6 +196,10 @@ fn xyz(v: Vec3) -> Quat {
 }
 
 fn coordinate(c: &Node) -> Option<f64> {
+    coordinate_of(c, &["rotational"])
+}
+
+fn coordinate_of(c: &Node, motions: &[&str]) -> Option<f64> {
     fields(
         c,
         &[
@@ -190,8 +216,12 @@ fn coordinate(c: &Node) -> Option<f64> {
     if c.name != "Coordinate" || name(c).is_none() {
         return None;
     }
+    if let Some(n) = find(c, "motion_type") {
+        if !motions.contains(&text(n)?) {
+            return None;
+        }
+    }
     for (key, expected) in [
-        ("motion_type", "rotational"),
         ("clamped", "false"),
         ("locked", "false"),
         ("prescribed", "false"),
@@ -219,10 +249,112 @@ fn coordinate(c: &Node) -> Option<f64> {
     number(c, "default_value")
 }
 
+/// `Quat` of `QuatFromAngleAxis`, which does not normalize the axis.
+fn angle_axis(angle: f64, axis: Vec3) -> Quat {
+    let (sin, cos) = (angle / 2.).sin_cos();
+    Quat {
+        w: cos,
+        x: axis.x * sin,
+        y: axis.y * sin,
+        z: axis.z * sin,
+    }
+}
+
+/// The initial offset `X_F_M` of a CustomJoint from its SpatialTransform:
+/// the first three TransformAxis rotate, the next ones translate, each applied
+/// on the left. An axis with no coordinates is skipped unless its function is a
+/// Constant; a LinearFunction, Constant, NaturalCubicSpline or SimmSpline
+/// (a natural cubic spline) of the first coordinate gives the value. An axis
+/// with another function is skipped, as ChParserOpenSim.cpp:548 documents (the
+/// compiled loop never advances there and does not return).
+fn custom_offset(j: &Node, values: &BTreeMap<&str, f64>) -> Option<Frame> {
+    let transform = find(j, "SpatialTransform")?;
+    if !transform.attrs.is_empty()
+        || !transform.text.trim().is_empty()
+        || transform.children.len() > 6
+    {
+        return None;
+    }
+    let mut offset = Frame::IDENTITY;
+    for (index, axis_node) in transform.children.iter().enumerate() {
+        fields(axis_node, &["coordinates", "axis", "function"])?;
+        if axis_node.name != "TransformAxis" {
+            return None;
+        }
+        let coordinates: Vec<&str> = text(find(axis_node, "coordinates")?)?
+            .split_whitespace()
+            .collect();
+        let function = find(axis_node, "function")?;
+        let [f] = function.children.as_slice() else {
+            return None;
+        };
+        if coordinates.is_empty() && f.name != "Constant" {
+            continue;
+        }
+        let axis = vector(axis_node, "axis")?;
+        // A rotation about an axis that is not a unit vector is no rotation:
+        // the C++ quaternion is then not normalized.
+        if index < 3 && (axis.norm() - 1.).abs() > 1e-9 {
+            return None;
+        }
+        // A coordinate that the joint does not list has the value 0, as the
+        // C++ map lookup gives.
+        let q = coordinates
+            .first()
+            .map_or(0., |c| values.get(c).copied().unwrap_or(0.));
+        let numbers = |key: &str| -> Option<Vec<f64>> {
+            text(find(f, key)?)?
+                .split_whitespace()
+                .map(scalar)
+                .collect()
+        };
+        let value = match f.name.as_str() {
+            "LinearFunction" => {
+                fields(f, &["coefficients"])?;
+                let [a, b] = numbers("coefficients")?[..] else {
+                    return None;
+                };
+                a * q + b
+            }
+            "Constant" => {
+                fields(f, &["value"])?;
+                number(f, "value")?
+            }
+            "NaturalCubicSpline" | "SimmSpline" => {
+                fields(f, &["x", "y"])?;
+                let (x, y) = (numbers("x")?, numbers("y")?);
+                if x.len() != y.len() || x.len() > 4096 {
+                    return None;
+                }
+                let natural = crate::cubic_spline::Boundary::Second(0.);
+                crate::cubic_spline::CubicSpline::with_boundaries(&x, &y, natural, natural)?
+                    .evaluate(q)?[0]
+            }
+            _ => continue,
+        };
+        offset = if index < 3 {
+            let r = angle_axis(value, axis);
+            Frame {
+                position: r.rotate(offset.position),
+                rotation: r * offset.rotation,
+            }
+        } else {
+            Frame {
+                position: offset.position + axis * value,
+                rotation: offset.rotation,
+            }
+        };
+    }
+    offset.position.is_finite().then_some(offset)
+}
+
+/// Kind, initial offset `X_F_M` and stand-in flag of a joint. A joint type
+/// other than the four known ones becomes a spherical stand-in: a CustomJoint
+/// with the offset of its SpatialTransform, any other type with none.
 fn joint_offset<'a>(
     j: &'a Node,
     coordinate_counts: &mut BTreeMap<&'a str, usize>,
-) -> Option<(Kind, Quat)> {
+) -> Option<(Kind, Frame, bool)> {
     let coordinates = match find(j, "CoordinateSet") {
         None => &[][..],
         Some(set) => objects(set)?,
@@ -237,19 +369,79 @@ fn joint_offset<'a>(
         }
         *coordinate_counts.entry(key).or_default() += 1;
     }
+    let rotation = |q: Quat| Frame {
+        position: Vec3::ZERO,
+        rotation: q,
+    };
     Some(match (j.name.as_str(), coordinates) {
-        ("PinJoint", [z]) => (Kind::Pin, Quat::from_axis_angle(Vec3::Z, coordinate(z)?)),
+        ("PinJoint", [z]) => (
+            Kind::Pin,
+            rotation(Quat::from_axis_angle(Vec3::Z, coordinate(z)?)),
+            false,
+        ),
         ("BallJoint", [x, y, z]) => (
             Kind::Ball,
-            xyz(Vec3::new(coordinate(x)?, coordinate(y)?, coordinate(z)?)),
+            rotation(xyz(Vec3::new(
+                coordinate(x)?,
+                coordinate(y)?,
+                coordinate(z)?,
+            ))),
+            false,
         ),
         ("UniversalJoint", [x, y]) => (
             Kind::Universal,
-            xyz(Vec3::new(coordinate(x)?, coordinate(y)?, 0.)),
+            rotation(xyz(Vec3::new(coordinate(x)?, coordinate(y)?, 0.))),
+            false,
         ),
-        ("WeldJoint", []) => (Kind::Weld, Quat::IDENTITY),
+        ("WeldJoint", []) => (Kind::Weld, Frame::IDENTITY, false),
+        ("PinJoint" | "BallJoint" | "UniversalJoint" | "WeldJoint", _) => return None,
+        ("CustomJoint", _) => {
+            let mut values = BTreeMap::new();
+            for c in coordinates {
+                values.insert(
+                    name(c)?,
+                    coordinate_of(c, &["rotational", "translational", "coupled"])?,
+                );
+            }
+            (Kind::Ball, custom_offset(j, &values)?, true)
+        }
+        (other, _) if !other.is_empty() && other.ends_with("Joint") => {
+            (Kind::Ball, Frame::IDENTITY, true)
+        }
         _ => return None,
     })
+}
+
+fn controller(c: &Node) -> Option<Controller> {
+    let mut record = Controller {
+        type_name: c.name.clone(),
+        name: name(c)?.into(),
+        actuators: vec![],
+        constants: vec![],
+    };
+    if c.name == "PrescribedController" {
+        fields(c, &["actuator_list", "FunctionSet", "isDisabled"])?;
+        record.actuators = text(find(c, "actuator_list")?)?
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect();
+        if let Some(set) = find(c, "FunctionSet") {
+            let functions = objects(set)?;
+            if functions.len() > 4096 {
+                return None;
+            }
+            for f in functions {
+                record.constants.push(match f.name.as_str() {
+                    "Constant" => {
+                        fields(f, &["value"])?;
+                        Some(number(f, "value")?)
+                    }
+                    _ => None,
+                });
+            }
+        }
+    }
+    Some(record)
 }
 
 impl Model {
@@ -262,28 +454,38 @@ impl Model {
             return None;
         }
         let model = find(&doc, "Model")?;
-        fields(
-            model,
-            &[
-                "credits",
-                "publications",
-                "length_units",
-                "force_units",
-                "gravity",
-                "BodySet",
-                "ConstraintSet",
-                "ControllerSet",
-                "ForceSet",
-                "MarkerSet",
-                "ContactGeometrySet",
-            ],
-        )?;
+        // The parser reads no ControllerSet, so a deck may repeat it (the
+        // actuator demo decks do); every other field is unique.
+        let allowed = [
+            "credits",
+            "publications",
+            "length_units",
+            "force_units",
+            "gravity",
+            "BodySet",
+            "ConstraintSet",
+            "ControllerSet",
+            "ForceSet",
+            "MarkerSet",
+            "ContactGeometrySet",
+        ];
+        if model.attrs.keys().any(|key| key != "name") || !model.text.trim().is_empty() {
+            return None;
+        }
+        let mut seen = BTreeSet::new();
+        for n in &model.children {
+            if !allowed.contains(&n.name.as_str())
+                || (n.name != "ControllerSet" && !seen.insert(&n.name))
+            {
+                return None;
+            }
+        }
         if text(find(model, "length_units")?)? != "meters"
             || text(find(model, "force_units")?)? != "N"
         {
             return None;
         }
-        for key in ["ConstraintSet", "ControllerSet", "ContactGeometrySet"] {
+        for key in ["ConstraintSet", "ContactGeometrySet"] {
             if let Some(set) = find(model, key) {
                 if !objects(set)?.is_empty() {
                     return None;
@@ -297,8 +499,17 @@ impl Model {
             joints: vec![],
             ignored_coordinate_actuators: vec![],
             actuators: vec![],
+            controllers: vec![],
             compiled_quirks: false,
         };
+        for set in model.children.iter().filter(|n| n.name == "ControllerSet") {
+            for c in objects(set)? {
+                if result.controllers.len() >= 4096 {
+                    return None;
+                }
+                result.controllers.push(controller(c)?);
+            }
+        }
         let bodies = objects(find(model, "BodySet")?)?;
         if !(1..=4096).contains(&bodies.len()) {
             return None;
@@ -358,18 +569,31 @@ impl Model {
                 let [j] = joint.children.as_slice() else {
                     return None;
                 };
-                fields(
-                    j,
-                    &[
-                        "parent_body",
-                        "location_in_parent",
-                        "orientation_in_parent",
-                        "location",
-                        "orientation",
-                        "CoordinateSet",
-                        "reverse",
-                    ],
-                )?;
+                let known = [
+                    "parent_body",
+                    "location_in_parent",
+                    "orientation_in_parent",
+                    "location",
+                    "orientation",
+                    "CoordinateSet",
+                    "reverse",
+                    "SpatialTransform",
+                ];
+                match j.name.as_str() {
+                    // A SpatialTransform of a known type is ignored, as in C++.
+                    "CustomJoint" | "PinJoint" | "BallJoint" | "UniversalJoint" | "WeldJoint" => {
+                        fields(j, &known)?
+                    }
+                    // A stand-in ignores the fields of its own type; the
+                    // fields that it reads must still be unique.
+                    _ => {
+                        for key in &known[..7] {
+                            if j.children.iter().filter(|n| n.name == *key).count() > 1 {
+                                return None;
+                            }
+                        }
+                    }
+                }
                 if !joint_names.insert(name(j)?)
                     || find(j, "reverse").is_some_and(|r| text(r) != Some("false"))
                 {
@@ -381,16 +605,18 @@ impl Model {
                         vector(j, "location_in_parent")?,
                         xyz(vector(j, "orientation_in_parent")?),
                     );
-                let (kind, offset) = joint_offset(j, &mut coordinate_counts)?;
+                let (kind, offset, standin) = joint_offset(j, &mut coordinate_counts)?;
                 let child = Frame::new(vector(j, "location")?, xyz(vector(j, "orientation")?));
                 result.joints.push(Attachment {
                     name: name(j)?.into(),
+                    type_name: j.name.clone(),
+                    standin,
                     kind,
                     parent,
                     child: i,
                     frame,
                 });
-                frame * Frame::new(Vec3::ZERO, offset) * child.inverse()
+                frame * offset * child.inverse()
             };
             if !reference.transform_point(mass_center).is_finite()
                 || indices.insert(name(b)?, i).is_some()

@@ -218,6 +218,12 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 fields.slice(texts + 1).every(x => x.trim() && Number.isFinite(Number(x))), "Invalid output program row");
             continue;
         }
+        if (name === "parser-opensim-standin") {
+            // A deck, a row kind and an index, then names, joint types and numbers.
+            assert.ok(/^[0-4]$/.test(fields[0]) && /^(body|joint|force)$/.test(fields[1]) && /^\d+$/.test(fields[2]),
+                "Invalid OpenSim stand-in row");
+            continue;
+        }
         if (name === "fmi2-visual-shapes") {
             // A case and a row kind, then description fields, names, shape classes or numbers.
             assert.ok(/^(archive|archive-integer|visual|visual-real)$/.test(fields[0]) &&
