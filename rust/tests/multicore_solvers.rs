@@ -680,6 +680,46 @@ fn test_objective_exits_on_the_objective() {
 }
 
 #[test]
+fn minres_after_an_exact_iterate_is_rejected() {
+    // N = 2, r = 1: the first MINRES iterate is exact (beta = 0). With a
+    // tolerance of 0 the compiled loop goes on and divides by beta, which
+    // gives NaN; the port returns None and keeps the impulses.
+    let p = SchurProblem::new(
+        Mode::Normal,
+        &[[0.; 4]],
+        2,
+        &[(0, 0, 1.), (0, 1, -1.)],
+        &[(0, 0, 1.), (1, 0, -1.)],
+        &[0.],
+    )
+    .unwrap();
+    let mut gamma = [0.];
+    let one = p
+        .solve(
+            SolverType::MinRes,
+            Mode::Normal,
+            1,
+            &[1.],
+            &mut gamma,
+            &settings(0.),
+        )
+        .unwrap();
+    assert_eq!((gamma, one.residual), ([0.5], 0.));
+    let mut gamma = [0.];
+    assert!(p
+        .solve(
+            SolverType::MinRes,
+            Mode::Normal,
+            2,
+            &[1.],
+            &mut gamma,
+            &settings(0.)
+        )
+        .is_none());
+    assert_eq!(gamma, [0.]);
+}
+
+#[test]
 fn a_contact_without_mass_is_rejected() {
     // Both bodies inactive: M^-1 D is zero, the diagonal of N is zero and
     // ComputeInverseDiagonal divides by it. Jacobi and Gauss-Seidel return
