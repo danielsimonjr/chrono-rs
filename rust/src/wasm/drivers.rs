@@ -322,11 +322,17 @@ pub extern "C" fn acc_driver_set(
     min_distance: f64,
     distance: f64,
 ) -> bool {
+    // The setters run on a copy, so a rejected value leaves the driver as it was.
     ACC.with_borrow_mut(|d| {
         d.as_mut().is_some_and(|d| {
-            d.set_target_speed(target_speed)
-                && d.set_following(time_gap, min_distance)
-                && d.set_distance(distance)
+            let mut next = d.clone();
+            let ok = next.set_target_speed(target_speed)
+                && next.set_following(time_gap, min_distance)
+                && next.set_distance(distance);
+            if ok {
+                *d = next;
+            }
+            ok
         })
     })
 }
@@ -381,9 +387,16 @@ pub extern "C" fn ai_driver_init_json() -> bool {
 /// Speed PID gains and the throttle threshold of the AI driver.
 #[no_mangle]
 pub extern "C" fn ai_driver_configure(kp: f64, ki: f64, kd: f64, threshold: f64) -> bool {
+    // The setters run on a copy, so a rejected value leaves the driver as it was.
     AI.with_borrow_mut(|d| {
         d.as_mut().is_some_and(|d| {
-            d.set_speed_controller_gains(kp, ki, kd) && d.set_throttle_threshold(threshold)
+            let mut next = d.clone();
+            let ok = next.set_speed_controller_gains(kp, ki, kd)
+                && next.set_throttle_threshold(threshold);
+            if ok {
+                *d = next;
+            }
+            ok
         })
     })
 }
@@ -464,10 +477,21 @@ const INTERACTIVE_WORK_LIMIT: f64 = (1 << 24) as f64;
 /// the advance sub-steps add up to more than 2^24.
 #[no_mangle]
 pub extern "C" fn interactive_driver_script() -> usize {
-    let script = DATA.with_borrow_mut(std::mem::take);
+    // A rejected script leaves DATA as it was.
+    match DATA.with_borrow(|script| interactive_run(script)) {
+        Some(out) => DATA.with_borrow_mut(|data| {
+            *data = out;
+            data.len()
+        }),
+        None => 0,
+    }
+}
+
+/// The rows of [interactive_driver_script], or `None` for a rejected script.
+fn interactive_run(script: &[f64]) -> Option<Vec<f64>> {
     let runs = script.as_chunks::<3>();
     if !runs.1.is_empty() || runs.0.len().saturating_mul(10) > 1 << 22 {
-        return 0;
+        return None;
     }
     let mut d = InteractiveDriver::new();
     let mut out = Vec::with_capacity(10 * runs.0.len());
@@ -477,19 +501,17 @@ pub extern "C" fn interactive_driver_script() -> usize {
             || count.fract() != 0.
             || op.fract() != 0.
         {
-            return 0;
+            return None;
         }
         work += count;
         if op == 8. && a > 0. {
             work += count * (a / d.step_size()).ceil();
         }
         if work.is_nan() || work > INTERACTIVE_WORK_LIMIT {
-            return 0;
+            return None;
         }
         for _ in 0..count as usize {
-            if interactive_action(&mut d, op, a).is_none() {
-                return 0;
-            }
+            interactive_action(&mut d, op, a)?;
         }
         let i = d.inputs();
         out.extend([
@@ -499,10 +521,7 @@ pub extern "C" fn interactive_driver_script() -> usize {
         out.extend(d.targets());
         out.extend([i.steering, i.throttle, i.brake, i.clutch]);
     }
-    DATA.with_borrow_mut(|data| {
-        *data = out;
-        data.len()
-    })
+    Some(out)
 }
 
 fn interactive_action(d: &mut InteractiveDriver, op: f64, a: f64) -> Option<()> {
