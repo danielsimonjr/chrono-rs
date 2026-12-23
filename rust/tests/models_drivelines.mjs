@@ -11,9 +11,10 @@
 // differential to the driveshaft. The simple driveline is evaluated by
 // simpleDriveline at equal and unequal wheel speeds against ChSimpleDriveline.
 // Tolerance, declared before the comparison: 1e-12 relative for the torque
-// split, which is closed form; 1e-8 relative for the speeds of the one-step
+// split, which is closed form; 5e-10 relative for the speeds of the one-step
 // solve, whose gear and differential constraints the shaft-coupled step
-// solves iteratively (it leaves up to 1.04e-10).
+// solves iteratively (it leaves up to 1.04e-10). A conical gear ratio changed
+// by 7e-8 relative moves the speeds by 8.5e-10, which 1e-8 did not catch.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createShaftCoupledSystem, createVehicleModels } from "../web/chrono.mjs";
@@ -100,9 +101,9 @@ for (const [n, row] of rows.entries()) {
     system.train.setTorque(line.drive, torque);
     system.step(dt);
     const speed = system.train.state(line.drive).speed;
-    close(speed, torque * dt / inertia, `${classes[variant]} driveshaft`, 1e-8);
+    close(speed, torque * dt / inertia, `${classes[variant]} driveshaft`, 5e-10);
     for (const id of axles) {
-        close(Math.abs(system.train.state(id).speed), ratio * speed, `${classes[variant]} axle`, 1e-8);
+        close(Math.abs(system.train.state(id).speed), ratio * speed, `${classes[variant]} axle`, 5e-10);
     }
 }
 console.log(`${count} values, largest relative error ${worst.toExponential(2)}`);
