@@ -538,3 +538,35 @@ fn added_mass_blocks_keep_the_body_count_of_initialization() {
         }
     }
 }
+#[test]
+fn a_failed_initial_write_leaves_the_adapter_unchanged() {
+    let trace: Trace = Rc::new(RefCell::new(Vec::new()));
+    let mut solver = Fickle {
+        inner: Probe::new(ProbeOptions::default(), trace.clone()),
+        bodies: std::cell::Cell::new(0),
+        fail_write: true,
+    };
+    let mut adapter = Adapter::new(XML_SERIAL, "").unwrap();
+    solver.inner.configure(&mut adapter).unwrap();
+    let before: Vec<_> = adapter
+        .mesh_names()
+        .iter()
+        .map(|m| adapter.mesh(m).unwrap().clone())
+        .collect();
+    let partner =
+        || ScriptedPartner::new(Script::reference(0.1, 0.3, 1, true), trace.clone()).unwrap();
+    assert_eq!(
+        adapter.initialize(partner(), &mut solver),
+        Err(Error::InvalidInput)
+    );
+    let after: Vec<_> = adapter
+        .mesh_names()
+        .iter()
+        .map(|m| adapter.mesh(m).unwrap().clone())
+        .collect();
+    assert_eq!(before, after);
+    assert_eq!(adapter.max_time_step(), None);
+    solver.fail_write = false;
+    adapter.initialize(partner(), &mut solver).unwrap();
+    assert_eq!(adapter.run(&mut solver, 100), Ok(9));
+}

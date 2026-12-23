@@ -680,7 +680,13 @@ impl<P: Participant> Adapter<P> {
         self.am_write = am_write;
         let result = self
             .register_added_mass(bodies)
-            .and_then(|_| solver.initialize(self));
+            .and_then(|_| solver.initialize(self))
+            .and_then(|_| {
+                if self.library().requires_initial_data() {
+                    self.write_data(solver)?;
+                }
+                Ok(())
+            });
         if let Err(error) = result {
             self.meshes = saved;
             self.participant = None;
@@ -691,9 +697,6 @@ impl<P: Participant> Adapter<P> {
             return Err(error);
         }
         self.lagging = lagging;
-        if self.library().requires_initial_data() {
-            self.write_data(solver)?;
-        }
         self.library().initialize();
         self.initialized = true;
         Ok(())
