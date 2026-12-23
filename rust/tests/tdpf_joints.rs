@@ -120,6 +120,32 @@ fn scene(index: usize) -> Scene {
             ];
             ("rm3/rm3.h5", bodies, links, o)
         }
+        3 => {
+            let links = vec![
+                FloatingLink::Spring {
+                    body1: None,
+                    body2: Some(0),
+                    point1: Vec3::new(0., 0., -30.),
+                    point2: Vec3::new(1.0, 0.5, -2.0),
+                    stiffness: 2e4,
+                    damping: 5e3,
+                },
+                FloatingLink::Spring {
+                    body1: Some(0),
+                    body2: None,
+                    point1: Vec3::new(-1.5, 0.8, -1.0),
+                    point2: Vec3::new(10., -5., -30.),
+                    stiffness: 3e4,
+                    damping: 2e3,
+                },
+            ];
+            (
+                "sphere_5.0/sphere.h5",
+                vec![(261.8e3, diag([2.6e6, 2.8e6, 3.0e6]))],
+                links,
+                o,
+            )
+        }
         _ => {
             let links = vec![
                 FloatingLink::Lock {
@@ -249,12 +275,12 @@ fn replay(
 fn jointed_bodies_match_chrono() {
     let rows = rows();
     let mut total = 0;
-    for index in 0..3 {
+    for index in 0..4 {
         let (s, l, n) = replay(&rows, index, system(index, &start(&rows, index))).unwrap();
         println!("scene {index}: {n} samples, state {s:.1e}, load {l:.1e}");
         total += n;
     }
-    assert_eq!(total, rows.len() - 5);
+    assert_eq!(total, rows.len() - 6);
 }
 
 #[test]
@@ -266,7 +292,7 @@ fn the_clamp_and_the_joints_change_the_motion() {
     sys.set_links(&links, 1e3).unwrap();
     assert!(replay(&rows, 0, sys).is_err());
     // Each scene without its links leaves the reference.
-    for index in 0..3 {
+    for index in 0..4 {
         let mut sys = system(index, &start(&rows, index));
         sys.set_links(&[], 0.6).unwrap();
         assert!(replay(&rows, index, sys).is_err(), "scene {index}");

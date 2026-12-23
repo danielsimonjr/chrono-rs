@@ -10,7 +10,9 @@
 #   scene 1: RM3 float and plate on a ChLinkLockPrismatic with a ChLinkTSDA power take-off,
 #            both free, rolling start, regular waves;
 #   scene 2: 5 m sphere on a ChLinkLockRevolute with ground as first body (axis X, 4 m off)
-#            and a ChLinkTSDA mooring to ground at an off-center point, released above equilibrium, still water.
+#            and a ChLinkTSDA mooring to ground at an off-center point, released above equilibrium, still water;
+#   scene 3: the 5 m sphere free, tilted and spinning, with two ChLinkTSDA moorings (one from ground, one to
+#            ground) at off-center points, still water: the spring torques about every body axis.
 # Rows: scene,step,time,body,x,y,z,qw,qx,qy,qz,vx,vy,vz,wx,wy,wz (angular velocity in body
 #   axes), then fx,fy,fz,tx,ty,tz, the hydrodynamic load applied over the step.
 set -euo pipefail
@@ -100,6 +102,20 @@ void run(const std::string& data, int scene, std::ostream& csv) {
         pto->SetDampingCoefficient(1.2e6);
         sys.AddLink(pto);
         bodies = {fl, plate};
+    } else if (scene == 3) {
+        fluid.SetHydroFilename(data + "fsi-tdpf/sphere_5.0/sphere.h5");
+        auto ball = make(sys, {261.8e3, {2.6e6, 2.8e6, 3.0e6}, {0.2, -0.1, -0.4}, {0.15, -0.1, 0.3}, {0.05, 0, 0.1}, {0.02, -0.03, 0.05}});
+        auto mooring = chrono_types::make_shared<ChLinkTSDA>();
+        mooring->Initialize(ground, ball, false, ChVector3d(0, 0, -30), ChVector3d(1.0, 0.5, -2.0));
+        mooring->SetSpringCoefficient(2e4);
+        mooring->SetDampingCoefficient(5e3);
+        sys.AddLink(mooring);
+        auto tether = chrono_types::make_shared<ChLinkTSDA>();
+        tether->Initialize(ball, ground, false, ChVector3d(-1.5, 0.8, -1.0), ChVector3d(10, -5, -30));
+        tether->SetSpringCoefficient(3e4);
+        tether->SetDampingCoefficient(2e3);
+        sys.AddLink(tether);
+        bodies = {ball};
     } else {
         fluid.SetHydroFilename(data + "fsi-tdpf/sphere_5.0/sphere.h5");
         auto ball = make(sys, {261.8e3, {2.6e6, 2.8e6, 3.0e6}, {0, 0, -0.5}, {0, 0, 0}, {0, 0.1, 0}, {0, 0, 0}});
@@ -146,7 +162,7 @@ int main(int argc, char** argv) {
     if (argc != 3) return 1;
     std::ofstream csv(argv[2]);
     csv << std::setprecision(17);
-    for (int scene = 0; scene < 3; ++scene) run(argv[1], scene, csv);
+    for (int scene = 0; scene < 4; ++scene) run(argv[1], scene, csv);
     csv.close();
     return csv ? 0 : 1;
 }

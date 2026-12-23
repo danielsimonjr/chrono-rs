@@ -28,6 +28,9 @@ const scenes = [
     ["sphere_5.0/sphere.h5", [[261.8e3, diag([2.6e6, 2.8e6, 3.0e6])]], {},
         [{ kind: "revolute", body1: null, body2: 0, frame1: frame([0, 4, -0.5], [K, 0, K, 0]), frame2: frame([0, 4, -0.5], [K, 0, K, 0]) },
             { kind: "spring", body1: null, body2: 0, point1: [0, 0, -30], point2: [1.0, 0.5, -2.0], stiffness: 2e4, damping: 5e3 }]],
+    ["sphere_5.0/sphere.h5", [[261.8e3, diag([2.6e6, 2.8e6, 3.0e6])]], {},
+        [{ kind: "spring", body1: null, body2: 0, point1: [0, 0, -30], point2: [1.0, 0.5, -2.0], stiffness: 2e4, damping: 5e3 },
+            { kind: "spring", body1: 0, body2: null, point1: [-1.5, 0.8, -1.0], point2: [10, -5, -30], stiffness: 3e4, damping: 2e3 }]],
 ];
 
 async function system(index, links = scenes[index][3], recovery = 0.6) {
@@ -66,16 +69,16 @@ function replay(index, sys) {
 }
 
 let worstState = 0, worstLoad = 0, checked = 0;
-for (let index = 0; index < 3; index++) {
+for (let index = 0; index < 4; index++) {
     const [s, l, n] = replay(index, await system(index));
     worstState = Math.max(worstState, s);
     worstLoad = Math.max(worstLoad, l);
     checked += n;
 }
-assert.equal(checked, rows.length - 5);
+assert.equal(checked, rows.length - 6);
 
 // Without the clamp, without the links or without the spring, the replay fails.
-for (let index = 0; index < 3; index++) {
+for (let index = 0; index < 4; index++) {
     const sys = await system(index, []);
     assert.throws(() => replay(index, sys), `scene ${index}`);
 }
