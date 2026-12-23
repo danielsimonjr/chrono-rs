@@ -415,3 +415,174 @@ fn the_medium_scatters_a_directional_light() {
         .unwrap();
     assert!(clear.iter().zip(&path).all(|(a, b)| a.color == b.color));
 }
+
+// A closed room lit by one rectangle light under the ceiling, with diffuse
+// bounces up to depth 6 and fog: most light reaches the pixels after several
+// bounces.
+fn room(fog: f64) -> (Scene, Shot, Lighting) {
+    let slab = |half: Vec3, centre: Vec3| {
+        Object::new(Geometry::Box { half }, Frame::new(centre, Quat::IDENTITY))
+    };
+    let objects = vec![
+        slab(Vec3::new(3., 3., 0.1), Vec3::new(1.5, 0., -1.6)),
+        slab(Vec3::new(3., 3., 0.1), Vec3::new(1.5, 0., 1.6)),
+        slab(Vec3::new(3., 0.1, 2.), Vec3::new(1.5, 2.1, 0.)),
+        slab(Vec3::new(3., 0.1, 2.), Vec3::new(1.5, -2.1, 0.)),
+        slab(Vec3::new(0.1, 3., 2.), Vec3::new(4.1, 0., 0.)),
+        slab(Vec3::new(0.1, 3., 2.), Vec3::new(-1.1, 0., 0.)),
+    ];
+    let matte = Material {
+        specular: Vec3::ZERO,
+        diffuse: Vec3::new(0.8, 0.7, 0.6),
+        ..Material::default()
+    };
+    let scene = Scene::new(objects, vec![matte], [0., 0.]).unwrap();
+    let shot = Shot::still(Frame::new(Vec3::ZERO, Quat::IDENTITY), 0., None);
+    let lighting = Lighting {
+        lights: vec![Light::Rectangle {
+            position: Vec3::new(1.5, 0., 1.45),
+            color: Vec3::new(4., 3.5, 3.),
+            range: 20.,
+            constant: false,
+            length: Vec3::new(0.6, 0., 0.),
+            width: Vec3::new(0., -0.6, 0.),
+        }],
+        ambient: Vec3::splat(0.01),
+        background: Background::Solid(Vec3::ZERO),
+        fog_scattering: fog,
+        fog_color: Vec3::new(0.5, 0.6, 0.7),
+        max_depth: 6,
+        ..Lighting::default()
+    };
+    (scene, shot, lighting)
+}
+
+fn bouncing(integrator: Integrator, bins: TimeBins) -> ColorCamera {
+    let mut camera = timed(integrator, bins);
+    camera.indirect = true;
+    camera.fog = true;
+    camera.factor = 2;
+    camera
+}
+
+// Energy: the bins of the transient film sum to the steady path image with
+// several bounces, an area light and fog; a gate that ends inside the light
+// of the room keeps exactly the bins before its end; the volumetric
+// integrator in a medium of density 0 is the path integrator bit for bit.
+#[test]
+fn the_bins_of_a_lit_room_keep_its_energy() {
+    let axis = TimeBins {
+        start: 0.,
+        width: 1e-9,
+        count: 60,
+    };
+    let (scene, shot, lighting) = room(0.05);
+    let steady = bouncing(Integrator::Path, axis)
+        .render(&scene, &shot, &lighting, 7)
+        .unwrap();
+    let film = bouncing(Integrator::Transient, axis)
+        .render_transient(&scene, &shot, &lighting, 7)
+        .unwrap();
+    let n = axis.count + 1;
+    // A gate of 24 ns, 7.2 m of light: the first bounces of the room are
+    // about 6 m long, later bounces longer.
+    let gate = TimeBins { count: 24, ..axis };
+    let gated = bouncing(Integrator::TimeGated, gate)
+        .render(&scene, &shot, &lighting, 7)
+        .unwrap();
+    let (mut early, mut late, mut cut) = (0, 0, 0);
+    for (i, pixel) in steady.iter().enumerate() {
+        let bins = &film[n * i..n * (i + 1)];
+        let sum = bins.iter().fold(Vec3::ZERO, |s, v| s + *v);
+        assert!(
+            (sum - pixel.color).norm() <= SUM * pixel.color.norm(),
+            "pixel {i}"
+        );
+        let kept = bins[..gate.count].iter().fold(Vec3::ZERO, |s, v| s + *v);
+        assert!(
+            (kept - gated[i].color).norm() <= SUM * kept.norm().max(1e-300),
+            "pixel {i}"
+        );
+        early += bins[..gate.count].iter().filter(|v| v.norm() > 0.).count();
+        late += bins[gate.count..n - 1]
+            .iter()
+            .filter(|v| v.norm() > 0.)
+            .count();
+        cut += usize::from(gated[i].color.norm() < 0.99 * pixel.color.norm());
+    }
+    // Light in bins on both sides of the end of the gate, so the gate cuts.
+    assert!(early > 0 && late > 0 && cut > 0, "{early} {late} {cut}");
+    // A medium of density 0.
+    let (scene, shot, clear) = room(0.);
+    let path = bouncing(Integrator::Path, axis)
+        .render(&scene, &shot, &clear, 7)
+        .unwrap();
+    let volume = bouncing(Integrator::Volumetric, axis)
+        .render(&scene, &shot, &clear, 7)
+        .unwrap();
+    assert!(path
+        .iter()
+        .zip(&volume)
+        .all(|(a, b)| a.color == b.color && a.distance == b.distance));
+}
+
+// Single scattering of a spot light: only the points of the camera ray inside
+// its cone see it, each losing exp(-fog_scattering r) on the way r.
+#[test]
+fn the_medium_scatters_a_spot_light_inside_its_cone() {
+    let (scene, _, mut lighting) = wall();
+    let color = Vec3::new(1., 0.8, 0.6);
+    let spot = Vec3::new(-3., 0., 1.);
+    let width = 1.;
+    lighting.lights = vec![Light::Spot {
+        position: spot,
+        color,
+        range: 0.,
+        constant: true,
+        direction: -Vec3::Z,
+        falloff_start: width,
+        width,
+    }];
+    lighting.fog_scattering = 0.1;
+    lighting.fog_color = Vec3::new(0.9, 0.7, 0.5);
+    let back = Shot::still(
+        Frame::new(
+            Vec3::ZERO,
+            Quat::from_axis_angle(Vec3::Z, std::f64::consts::PI),
+        ),
+        0.,
+        None,
+    );
+    let mut camera = timed(Integrator::Volumetric, TimeBins::default());
+    camera.fog = true;
+    let centre = camera.render(&scene, &back, &lighting, 1).unwrap()[3 * 9 + 4].color;
+    // The centre ray runs along -x; its points are (-t, 0, 0). The cone of
+    // full angle 1 rad holds the points with |t - 3| <= tan(0.5).
+    let (mut rule, mut inside) = (0., 0);
+    for k in 0..16 {
+        let t = -(1. - (k as f64 + 0.5) / 16.).ln() / 0.1;
+        let to = spot - Vec3::new(-t, 0., 0.);
+        if (t - 3.).abs() <= 0.5f64.tan() {
+            rule += (-0.1 * to.norm()).exp();
+            inside += 1;
+        }
+    }
+    assert!(inside > 0 && inside < 16, "{inside}");
+    let lit = lighting.fog_color.component_mul(color) / (4. * std::f64::consts::PI);
+    assert!(
+        (centre - lit * (rule / 16.)).norm() <= 1e-12 * lit.norm(),
+        "{centre:?}"
+    );
+    // A spot that points away lights no point of the ray.
+    lighting.lights = vec![Light::Spot {
+        position: spot,
+        color,
+        range: 0.,
+        constant: true,
+        direction: Vec3::Z,
+        falloff_start: width,
+        width,
+    }];
+    let dark = camera.render(&scene, &back, &lighting, 1).unwrap()[3 * 9 + 4].color;
+    assert_eq!(dark, Vec3::ZERO);
+}
