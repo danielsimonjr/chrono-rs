@@ -2397,7 +2397,8 @@ in Wasm, 2^20 input values.
 ### Multicore smooth contact forces
 
 `createMulticoreSmc(module, {bodies})` returns `forces(settings, states,
-contacts)` and `reset()`, the contact force kernel of
+contacts)`, `step(settings, states, contacts)` and `reset()`: the contact
+force kernel of
 `ChIterativeSolverMulticoreSMC` (`function_CalcContactForces`); natively
 `multicore_contact::smc::contact_forces` and the per-body totals of
 `ProcessContacts` in `body_forces`. Settings name the force model (`hooke`,
@@ -2411,9 +2412,11 @@ adhesion, restitution, user coefficients, both points, the unit normal, the
 signed depth and the effective radius in SI units. Each result is the force
 on body A in the absolute frame and both torques in body frames. The
 multistep model keeps 20 history slots per body between calls and counts
-contacts that find none, as the kernel does; slots are freed only by
-`reset()`, since the per-step touch reset and release of
-`ChSystemMulticoreSMC` are not ported.
+contacts that find none, as the kernel does. `forces()` keeps every slot.
+`step()`, natively `body_forces`, is one `ProcessContacts` step: it clears
+the touch flags, sums the forces and torques of each body in contact, and
+frees each slot that no contact of the step touched, so a contact that ends
+or separates starts again with a fresh history.
 
 The [C++ comparison](tests/multicore_smc.rs) calls the exported kernel 508
 times: every force model with each adhesion model, user and material
@@ -2423,7 +2426,12 @@ and a body whose 20 slots overflow; at least 40 calls (181 at present) need
 rolling or spinning resistance. Both replays use a relative tolerance of
 1e-11; native results currently match exactly and Wasm within 1e-14.
 Analytic tests check the Hertz and Hooke closed forms, the Coulomb bound and
-the per-body sums. A request takes at most 16384 bodies and 65536 contacts;
+the per-body sums. The [step comparison](tests/multicore_smc_history.rs)
+runs the compiled `ProcessContacts` for 12 steps of Hertz, Hooke and Flores
+multistep histories on 24 bodies, where contacts end, start again, separate
+and overflow the 20 slots of one body; it compares the per-body totals, the
+overflow counts and every slot in use at 1e-11 (native results match
+exactly). A request takes at most 16384 bodies and 65536 contacts;
 invalid input is rejected with the history unchanged. So are the inputs
 for which Chrono computes a NaN or infinite result: a characteristic
 velocity of 0 (Flores divides by it), Hooke from material properties with
