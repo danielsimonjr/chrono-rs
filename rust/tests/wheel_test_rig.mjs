@@ -3,7 +3,8 @@
 // recorded hub states drive the rig, which computes masses, terrain placement,
 // phases, motor functions and the 21 output channels. Tolerances as in the
 // native test: 1e-12 for values (relative above 1), 1e-14 rad for the slip and
-// camber angles, 1e-6 rad for the steering angle (joint violation of the run).
+// camber angles, 5e-8 rad for the steering angle (joint violation of the run,
+// 1.9e-8 rad measured; the port reports zero).
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createWheelTestRig } from "../web/chrono.mjs";
@@ -13,7 +14,7 @@ const module = await WebAssembly.compile(await readFile(
 const csv = await readFile(new URL("wheel-test-rig.csv", import.meta.url), "utf8");
 const lines = csv.trim().split("\n").map(l => l.split(","));
 const rows = (tag, k) => lines.filter(f => f[0] === tag).map(f => f.slice(1).map(Number)).filter(r => r[0] === k);
-const TOL = 1e-12, ANGLE = 1e-14, STEER = 1e-6;
+const TOL = 1e-12, ANGLE = 1e-14, STEER = 5e-8;
 const close = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, `${what}: ${a} vs ${b}`);
 const patch = { length: 1.6, width: 1, depth: 0 };
 const cases = [

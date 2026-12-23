@@ -13,7 +13,8 @@
 //! through the hub Y axis, which Chrono takes from the rotation matrix and the
 //! port from a quaternion rotation, and through atan: 1e-14 rad. The steering
 //! angle of a wheel without a suspension is the hub yaw on the slip body, zero
-//! up to the joint violation of the compiled run: 1e-6 rad.
+//! up to the joint violation of the compiled run (1.9e-8 rad measured;
+//! `CalcHubYaw` is not ported, so the port reports zero): 5e-8 rad.
 use chrono_rs::functions::sine;
 use chrono_rs::math::{Quat, Vec3};
 use chrono_rs::wheel::{
@@ -25,7 +26,7 @@ use std::rc::Rc;
 const CSV: &str = include_str!("wheel-test-rig.csv");
 const TOL: f64 = 1e-12;
 const ANGLE: f64 = 1e-14;
-const STEER: f64 = 1e-6;
+const STEER: f64 = 5e-8;
 
 fn rows(tag: &str, case: usize) -> Vec<Vec<f64>> {
     CSV.lines()
@@ -327,4 +328,55 @@ fn motors_and_functions_are_fixed_by_initialize_and_the_drop() {
     );
     assert_eq!(after, before);
     assert_eq!(rig.time_delay(), 0.5);
+}
+
+// Branches that the five recorded scenarios do not separate.
+#[test]
+fn branches_outside_the_recorded_scenarios() {
+    // Camber turns the wheel frame about -X: the hub Y axis of case 0 (camber
+    // 0.05 rad) at its first step, before any slip angle. The compiled run
+    // (default ChSystemSMC solver) has 6.5e-4 rad of joint violation there; a
+    // camber of the wrong sign is 0.1 rad away.
+    let (rig, _) = configure(0);
+    let m = rig.mechanism(18.8, 56.4, 0.47);
+    let r = &rows("S,", 0)[0];
+    let hub_y = Quat::new(r[10], r[11], r[12], r[13]).rotate(Vec3::Y);
+    close(
+        (hub_y - m.wheel_rot.rotate(Vec3::Y)).norm(),
+        0.,
+        2e-3,
+        "camber",
+    );
+    // A chassis mass above zero but not above the wheel mass discards the load.
+    let mut rig = WheelTestRig::new(false);
+    rig.normal_load = 25. * rig.gravity;
+    let m = rig.mechanism(10., 10., 0.5);
+    assert!(!m.load_applied && m.chassis_mass == 10.);
+    // The patch ends one radius before its boundary: the patch of 1.6 m
+    // starts two radii (0.5 m) behind the wheel, so its center is at -0.2 m.
+    let mut rig = WheelTestRig::new(false);
+    assert!(rig.set_terrain(
+        WheelRigTerrain::Rigid,
+        TerrainPatchSize {
+            length: 1.6,
+            width: 1.,
+            depth: 0.
+        }
+    ));
+    assert!(rig.initialize(WheelRigMode::Test, 0.1, Vec3::new(0., 0., 1.), 0.5));
+    close(rig.patch_center_x(), -0.2, 1e-15, "patch center");
+    assert!(rig.patch_end_reached(0.11) && rig.patch_end_reached(-0.51));
+    assert!(!rig.patch_end_reached(0.09) && !rig.patch_end_reached(-0.49));
+    // The longitudinal slip uses hub speeds above 1e-4 m/s.
+    let touch = 1. - 0.01 - 1e-12;
+    assert!(rig.advance(0.25, touch).unwrap().drop_done);
+    assert!(rig.advance(0.3, touch).unwrap().output_enabled);
+    let hub = |vx: f64| HubState {
+        pos: Vec3::new(0., 0., touch),
+        rot: Quat::IDENTITY,
+        lin_vel: Vec3::new(vx, 0., 0.),
+        ang_vel_local: Vec3::ZERO,
+    };
+    assert_eq!(rig.longitudinal_slip(&hub(5e-4)), -1.);
+    assert_eq!(rig.longitudinal_slip(&hub(1e-4)), 0.);
 }
