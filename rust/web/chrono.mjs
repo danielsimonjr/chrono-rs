@@ -2659,6 +2659,19 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         },
         // Chrono stores the force in world axes and the torque in body axes.
         accumulator: (body, slot) => bodyLoad(wasm.accumulator, body, index(slot, 2 ** 32)),
+        // ChBodyFrame of a body for a force (N) and a point (m): the wrench of a local force at a
+        // local point and of a world force at a world point (both in world axes, moment about the
+        // body origin), and the point and the force direction mapped each way between the frames.
+        bodyFrame(body, force, point) {
+            check(wasm.body_frame_values?.(id(body), ...vector(force), ...vector(point)) === 24);
+            const d = Array.from(geometryResult(wasm, 24));
+            const at = k => d.slice(3 * k, 3 * k + 3);
+            return {
+                localWrench: { force: at(0), torque: at(1) },
+                parentWrench: { force: at(2), torque: at(3) },
+                pointToParent: at(4), pointToLocal: at(5), directionToParent: at(6), directionToLocal: at(7),
+            };
+        },
         addSpring(a, b, length, stiffness, damping) {
             check([length, stiffness, damping].every(Number.isFinite));
             const handle = wasm.spring_count();

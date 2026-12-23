@@ -57,9 +57,74 @@ impl Body {
         true
     }
 
-    /// Accumulate a concentrated force and its moment at the center of mass.
-    /// Both arguments use body coordinates when local is true, world coordinates
-    /// otherwise. Conversion happens once, using the body's current pose.
+    /// The unit orientation, or None when it cannot be normalized.
+    fn unit_rotation(&self) -> Option<crate::math::Quat> {
+        self.orientation
+            .norm()
+            .is_normal()
+            .then(|| self.orientation.normalized())
+    }
+
+    /// `ChFrame::TransformPointLocalToParent` on the body frame: a point in
+    /// body axes, in m, to world coordinates. None when the orientation
+    /// cannot be normalized.
+    pub fn point_local_to_parent(&self, point: Vec3) -> Option<Vec3> {
+        Some(self.position + self.unit_rotation()?.rotate(point))
+    }
+
+    /// `ChFrame::TransformPointParentToLocal` on the body frame.
+    pub fn point_parent_to_local(&self, point: Vec3) -> Option<Vec3> {
+        Some(
+            self.unit_rotation()?
+                .conjugate()
+                .rotate(point - self.position),
+        )
+    }
+
+    /// `ChFrame::TransformDirectionLocalToParent` on the body frame.
+    pub fn direction_local_to_parent(&self, direction: Vec3) -> Option<Vec3> {
+        Some(self.unit_rotation()?.rotate(direction))
+    }
+
+    /// `ChFrame::TransformDirectionParentToLocal` on the body frame.
+    pub fn direction_parent_to_local(&self, direction: Vec3) -> Option<Vec3> {
+        Some(self.unit_rotation()?.conjugate().rotate(direction))
+    }
+
+    /// `ChBodyFrame::AppliedForceLocalToWrenchParent`: a force in N and its
+    /// point of application in m, both in body axes, as the force and its
+    /// moment about the body origin, both in world axes.
+    pub fn applied_force_local_to_wrench_parent(
+        &self,
+        force: Vec3,
+        point: Vec3,
+    ) -> Option<crate::math::Wrench> {
+        let q = self.unit_rotation()?;
+        let force = q.rotate(force);
+        Some(crate::math::Wrench {
+            force,
+            torque: q.rotate(point).cross(force),
+        })
+    }
+
+    /// `ChBodyFrame::AppliedForceParentToWrenchParent`: a force in N and its
+    /// point of application in m, both in world coordinates, as the force
+    /// and its moment about the body origin in world axes.
+    pub fn applied_force_parent_to_wrench_parent(
+        &self,
+        force: Vec3,
+        point: Vec3,
+    ) -> crate::math::Wrench {
+        crate::math::Wrench {
+            force,
+            torque: (point - self.position).cross(force),
+        }
+    }
+
+    /// `ChBodyFrame::AccumulateForce`: accumulate a concentrated force and
+    /// its moment at the body origin. Both arguments use body coordinates
+    /// when local is true, world coordinates otherwise. The slot keeps the
+    /// force in world axes and the torque in body axes.
     pub fn accumulate_force(
         &mut self,
         index: usize,
@@ -67,16 +132,18 @@ impl Body {
         point: Vec3,
         local: bool,
     ) -> bool {
-        if !self.orientation.norm().is_normal() {
+        let Some(q) = self.unit_rotation() else {
             return false;
-        }
-        let q = self.orientation.normalized();
-        let (force, arm) = if local {
-            (q.rotate(force), q.rotate(point))
-        } else {
-            (force, point - self.position)
         };
-        self.add_wrench(index, force, q.conjugate().rotate(arm.cross(force)))
+        let w = if local {
+            let Some(w) = self.applied_force_local_to_wrench_parent(force, point) else {
+                return false;
+            };
+            w
+        } else {
+            self.applied_force_parent_to_wrench_parent(force, point)
+        };
+        self.add_wrench(index, w.force, q.conjugate().rotate(w.torque))
     }
 
     /// Apply a body-local force at a body-local point using the stored
@@ -98,10 +165,10 @@ impl Body {
         let torque = if local {
             torque
         } else {
-            if !self.orientation.norm().is_normal() {
+            let Some(torque) = self.direction_parent_to_local(torque) else {
                 return false;
-            }
-            self.orientation.normalized().conjugate().rotate(torque)
+            };
+            torque
         };
         self.add_wrench(index, Vec3::ZERO, torque)
     }

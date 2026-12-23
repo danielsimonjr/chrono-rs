@@ -236,3 +236,47 @@ pub extern "C" fn link_mask_state(slot: usize) -> i32 {
         len
     })
 }
+
+/// ChBodyFrame on body `id` of the live system, for a force `f` in N and a
+/// point `p` in m: write AppliedForceLocalToWrenchParent and
+/// AppliedForceParentToWrenchParent (force and torque each, world axes),
+/// then TransformPointLocalToParent(p), TransformPointParentToLocal(p),
+/// TransformDirectionLocalToParent(f) and TransformDirectionParentToLocal(f).
+/// Return 24, or 0 for an unknown body, non-finite input or an orientation
+/// that cannot be normalized.
+#[no_mangle]
+pub extern "C" fn body_frame_values(
+    id: usize,
+    fx: f64,
+    fy: f64,
+    fz: f64,
+    px: f64,
+    py: f64,
+    pz: f64,
+) -> usize {
+    use crate::math::Vec3;
+    let (f, p) = (Vec3::new(fx, fy, fz), Vec3::new(px, py, pz));
+    if !f.is_finite() || !p.is_finite() {
+        return 0;
+    }
+    let values = super::WORLD.with_borrow(|world| {
+        let b = world.body(id)?;
+        let wl = b.applied_force_local_to_wrench_parent(f, p)?;
+        let wp = b.applied_force_parent_to_wrench_parent(f, p);
+        Some([
+            wl.force,
+            wl.torque,
+            wp.force,
+            wp.torque,
+            b.point_local_to_parent(p)?,
+            b.point_parent_to_local(p)?,
+            b.direction_local_to_parent(f)?,
+            b.direction_parent_to_local(f)?,
+        ])
+    });
+    let Some(values) = values else { return 0 };
+    let out: Vec<f64> = values.iter().flat_map(|v| [v.x, v.y, v.z]).collect();
+    let len = out.len();
+    super::geometry::DATA.with(|data| data.replace(out));
+    len
+}

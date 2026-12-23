@@ -115,6 +115,7 @@ core-mass-properties.csv	core-mass-properties		cpp.csv
 core-update-flags.csv	core-update-flags		cpp.csv
 core-object.csv	core-object		cpp.csv
 core-link-mask.csv	core-link-mask		cpp.csv
+core-body-frame.csv	core-body-frame		cpp.csv
 core-integral.csv	core-integral		cpp.csv
 core-jerk.csv	core-jerk		cpp.csv
 core-lambda.csv	core-lambda		cpp.csv
