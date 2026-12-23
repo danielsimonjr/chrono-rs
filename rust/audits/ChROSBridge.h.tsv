@@ -1,0 +1,19 @@
+name	line	rust	js	evidence
+class CH_ROS_API ChROSBridge	58	rust/src/net/node.rs Node with ros/handlers.rs publish	createRosHandler	rust/tests/ros_handlers.rs — The bridge to a separate ROS node process becomes a group node that carries CDR publications; the ROS node is a peer of the group.
+explicit ChROSBridge	62	rust/src/net/node.rs Node::new(Config)	createRosHandler	rust/tests/net_group.rs — A node is made with its rank and peers instead of a node name.
+void SetChannelCapacity	75	missing: the shared-memory ring sizes; replaced by the group transport	missing: the shared-memory ring sizes; replaced by the group transport	missing — the shared-memory ring sizes; replaced by the group transport
+void Initialize	82	rust/src/net/node.rs Node::join	missing: internal	rust/tests/net_group.rs — Joining the group replaces the start of the node process and its handshake.
+bool IsInitialized	85	rust/src/net/node.rs Node::admitted	missing: internal	rust/tests/net_group.rs — True once the group admitted the node.
+bool IsNodeAlive	88	rust/src/net/node.rs Node::peers	missing: internal	rust/tests/net_group.rs — The peers that are up; peer_down reports a lost peer.
+void Shutdown	92	rust/src/net/node.rs Node::peer_down and drop	missing: internal	rust/tests/net_group.rs — Dropping the node closes its links.
+std::shared_ptr<ChROSPublisher> CreatePublisher	101	rust/src/ros/handlers.rs Publication	createRosHandler	rust/tests/ros_handlers.rs — A handler returns a Publication with topic, type and QoS for each message; nothing is advertised ahead.
+std::shared_ptr<ChROSSubscription> CreateSubscription	107	rust/src/ros/handlers.rs DriverInputsHandler, ViperHandler	createRosHandler	rust/tests/ros_handlers.rs — The handlers that read messages decode the CDR bytes that the node receives.
+std::shared_ptr<ChROSSubscription> CreateSubscription	114	rust/src/ros/handlers.rs DriverInputsHandler, ViperHandler	createRosHandler	rust/tests/ros_handlers.rs — Callback form; the Rust handlers return the decoded values instead.
+std::string DescribeType	121	missing: no schema text writer	missing: no schema text writer	missing — no schema text writer
+void ProcessIncoming	127	rust/src/net/node.rs Node::handle and Node::poll_event	missing: internal	rust/tests/net_group.rs — Incoming bytes are handed to the node, which queues events.
+void SetSimTime	130	rust/src/ros/handlers.rs header stamps from the time argument	missing: internal	rust/tests/ros_handlers.rs — Each handler stamps its messages with the simulation time it is given.
+uint64_t GetDroppedOutboundCount	135	rust/src/net/node.rs Node::dropped	missing: internal	rust/tests/net_group.rs — Messages dropped for a full queue.
+bool PublishSerialized	144	rust/src/net/node.rs Node::publish	missing: internal	rust/tests/ros_handlers.rs — Sends the CDR bytes of a publication.
+void Unadvertise	146	missing: no advertised channels in the group transport	missing: no advertised channels in the group transport	missing — no advertised channels in the group transport
+size_t GetMatchedCount	147	rust/src/net/node.rs Node::publish return value	missing: internal	rust/tests/ros_handlers.rs — The number of peers that got a publication.
+bool WaitForMessageOn	148	missing: blocking wait; the port polls events	missing: blocking wait; the port polls events	missing — blocking wait; the port polls events

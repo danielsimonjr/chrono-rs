@@ -537,6 +537,7 @@ psor-scalar.csv	pjacobi	--psor	cpp.csv
 psor-stack-custom.csv	pjacobi-stack	--psor-custom	cpp.csv
 psor-stack.csv	pjacobi-stack	--psor	cpp.csv
 quadric-solids.csv	quadric-solids		quadric-solids.csv
+radar-process.csv	radar-process		cpp.csv
 rheonomic-static.csv	static-analysis	--rheonomic	rheonomic-static.csv
 robot-arm.csv	robot-arm		cpp.csv
 robot-curiosity.csv	robot-curiosity		cpp.csv
@@ -560,6 +561,7 @@ scalar-cohesion.csv	nsc-cohesion		contacts.csv
 scalar-compliance.csv	nsc-compliance	- --scalar	contacts.csv without the rows whose first field is exact (needs the Wasm runtime)
 scalar-mixed.csv	nsc-mixed	- --scalar	contacts.csv without the rows whose first field is exact (needs the Wasm runtime)
 sensor-dynamics.csv	sensor-dynamics		cpp.csv
+sensor-image-compare.csv	sensor-image-compare		cpp.csv
 sensor-json.csv	sensor-json		cpp.csv
 sensor-save.csv	sensor-save		cpp.csv
 sequence-edit.csv	sequence-edit		cpp.csv

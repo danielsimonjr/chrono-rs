@@ -1,0 +1,11 @@
+name	line	rust	js	evidence
+class CH_ROS_API ChROSSubscriptionCallback	47	rust/src/ros/handlers.rs DriverInputsHandler, ViperHandler	createRosHandler	rust/tests/ros_handlers.rs — The handlers decode a received message and return its values.
+virtual void OnMessage	53	rust/src/ros/handlers.rs DriverInputsHandler, ViperHandler	createRosHandler	rust/tests/ros_handlers.rs — The decode function of each reading handler.
+class CH_ROS_API ChROSSubscription	56	rust/src/net/node.rs Event of Node::poll_event	missing: internal	rust/tests/net_group.rs — Received publications arrive as node events.
+size_t GetPublisherCount	59	rust/src/net/node.rs Node::peers	missing: internal	rust/tests/net_group.rs — Peers of the group.
+uint64_t GetReceivedCount	62	missing: no per-topic counter	missing: no per-topic counter	missing — no per-topic counter
+bool WaitForMessage	68	missing: blocking wait; the port polls events	missing: blocking wait; the port polls events	missing — blocking wait; the port polls events
+const std::string& GetTopic	71	rust/src/ros/handlers.rs topic of each reading handler	createRosHandler	rust/tests/ros_handlers.rs — Constructor argument.
+const std::string& GetTypeName	73	rust/src/ros/handlers.rs type of each reading handler	createRosHandler	rust/tests/ros_handlers.rs — Fixed per handler.
+std::string DescribeType	75	missing: no schema text writer	missing: no schema text writer	missing — no schema text writer
+ChROSSubscription(std::shared_ptr<ChROSBridge> bridge	84	missing: private constructor of the bridge	missing: private constructor of the bridge	missing — private constructor of the bridge
