@@ -946,6 +946,51 @@ mod tests {
     }
 
     #[test]
+    fn tracked_shoes_take_the_load_mass_of_their_shape() {
+        use crate::mbs_yaml::utils::{ContactMaterial as MaterialData, SphereShape};
+        use crate::vehicle_cosim::CosimGeometry;
+        // A tracked vehicle sends one load mass for all shoes
+        // (ChVehicleCosimTerrainNode.cpp:208); CreateRigidProxy reads
+        // m_load_mass[i] (GranularOMP.cpp:801), past the vector from shoe 1
+        // on. Each shoe proxy takes the mass of its shape here.
+        let sphere = SphereShape {
+            pos: Vec3::ZERO,
+            radius: 0.03,
+            material: 0,
+            color: None,
+        };
+        let geometry = CosimGeometry {
+            materials: vec![MaterialData::default()],
+            spheres: vec![sphere],
+            ..CosimGeometry::default()
+        };
+        let mut shoes = TerrainSetup {
+            wheeled: false,
+            locations: vec![Vec3::ZERO; 5],
+            geometry: vec![geometry.clone()],
+            object_map: vec![0; 5],
+            load_mass: vec![7.25],
+            ..TerrainSetup::default()
+        };
+        let mut t = small();
+        t.on_initialize(&shoes).unwrap();
+        for i in 0..5 {
+            let id = t.proxy(i).unwrap();
+            assert_eq!(t.system().unwrap().bodies()[id].mass(), 7.25);
+            assert_eq!(t.tag(id), Some(0));
+        }
+        // A second shape without a load mass is refused, the bed unchanged.
+        shoes.geometry.push(geometry);
+        shoes.object_map[3] = 1;
+        let mut t = small();
+        t.construct().unwrap();
+        let before = t.system().unwrap().bodies().len();
+        assert!(t.on_initialize(&shoes).is_err());
+        assert_eq!(t.system().unwrap().bodies().len(), before);
+        assert!(t.proxy(0).is_none());
+    }
+
+    #[test]
     fn separation_and_step_checks() {
         // CalcMinSeparation: the centers are at least a diameter apart.
         let mut t = small();

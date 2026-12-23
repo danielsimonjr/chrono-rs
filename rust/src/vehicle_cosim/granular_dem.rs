@@ -730,6 +730,32 @@ mod tests {
     }
 
     #[test]
+    fn tracked_shoes_take_the_load_mass_of_their_shape() {
+        // A tracked vehicle sends one load mass for all shoes
+        // (ChVehicleCosimTerrainNode.cpp:208); CreateRigidProxy reads
+        // m_load_mass[i] (GranularDEM.cpp:617, 643), past the vector from
+        // shoe 1 on. Each shoe takes the mass of its shape here.
+        let mut t = small();
+        assert!(t.material.friction.set_friction(0.8));
+        let mut shoes = setup(1, 0.8);
+        shoes.wheeled = false;
+        shoes.locations = vec![Vec3::ZERO; 5];
+        shoes.object_map = vec![0; 5];
+        shoes.load_mass = vec![7.25];
+        t.on_initialize(&shoes).unwrap();
+        let meshes = t.dem().unwrap().meshes();
+        assert_eq!(meshes.len(), 5);
+        assert!(meshes.iter().all(|m| m.mass == 7.25));
+        // A second shape without a load mass is refused.
+        let mut t = small();
+        assert!(t.material.friction.set_friction(0.8));
+        let second = shoes.geometry[0].clone();
+        shoes.geometry.push(second);
+        shoes.object_map[3] = 1;
+        assert!(t.on_initialize(&shoes).is_err());
+    }
+
+    #[test]
     fn proxies_and_their_refusals_leave_the_bed() {
         let mut t = small();
         assert!(t.material.friction.set_friction(0.8));
