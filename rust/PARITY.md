@@ -20,8 +20,8 @@ measure inventory status and cannot be converted to a completion percentage.
 | --- | ---: | ---: | ---: |
 | P0 | 7 | 0 | 0 |
 | P1 | 16 | 0 | 0 |
-| P2 | 16 | 0 | 0 |
-| All | 39 | 0 | 0 |
+| P2 | 15 | 0 | 1 |
+| All | 38 | 0 | 1 |
 
 The inventory has 40 rows, including 1 external dependency group outside these totals.
 <!-- inventory:end -->
@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 13217 | 547 | 13935 | 51.3% |
-| Rust items | 10145 | 548 | 17006 | 62.6% |
-| JavaScript items | 11924 | 552 | 15223 | 56.1% |
-| Tests | 12125 | 565 | 15009 | 55.3% |
+| Entries | 13183 | 581 | 13935 | 51.4% |
+| Rust items | 10108 | 582 | 17009 | 62.7% |
+| JavaScript items | 11890 | 586 | 15223 | 56.1% |
+| Tests | 12091 | 599 | 15009 | 55.4% |
 
 The audits of 1426 headers have 27699 entries.
 <!-- audits:end -->
@@ -917,7 +917,7 @@ These rows track the named C++ interface. A different solver or browser renderer
 | C++ area | Status | Track | Closest portable functionality | First acceptance check |
 | --- | --- | --- | --- | --- |
 | chrono_multicore | Partial P2 | Solvers | [Free box assembly](tests/multicore_assembly.rs) and [rotating boundaries](tests/multicore_resistance.rs) include full inertia and direct contact couples; [SMC contact forces](tests/multicore_smc.rs) cover every force, adhesion and displacement model, and [SMC steps](tests/multicore_smc_history.rs) release the history of contacts that end; [every iterative solver](tests/multicore_solvers.rs) matches the compiled one bit for bit, [the NSC time step](tests/multicore_nsc.rs) of ChSystemMulticoreNSC replays 100 compiled steps of a settling stack and a slope bit for bit, [the SMC time step](tests/multicore_smc_step.rs) of ChSystemMulticoreSMC replays 150 compiled steps of a stack, a slope and a bounce bit for bit, and [link rows](tests/multicore_bilateral.rs) of ChConstraintBilateral with the MINRES stabilization replay 200 compiled steps of a jointed chain with contacts bit for bit. | Port the 3-DOF containers (Ch3DOFContainer, ChFluidContainer, ChParticleContainer), after the particle passes of the multicore narrowphase (ProcessParticles, ProcessRigidParticle). |
-| chrono_mumps | Partial P2 | Solvers | [Ordered direct solves](tests/direct_ordered.rs) and [diagnostics](#direct-solver-diagnostics) use portable sparse LU. | Compare automatic ordering and numerical pivot behavior. Raw MUMPS controls and distributed solves remain open. |
+| chrono_mumps | Complete P2 | Solvers | [Ordered direct solves](tests/direct_ordered.rs) and [diagnostics](#direct-solver-diagnostics) use portable sparse LU. | The audits of the three headers have no open entry: the solver calls name `DirectSolver`, and the raw MUMPS controls, statistics, threads and handles are marked as a replaced back-end. Keep the ordered and diagnostics replays passing. |
 | chrono_pardisomkl | Partial P2 | Solvers | [Refined solves](tests/direct_pardiso.rs) compare portable sparse LU to real LP64 PARDISO. | Check the complex adapter, internal permutations and diagnostics on ill-conditioned systems. |
 | chrono_cascade | Partial P2 | Geometry | `step::parse` and `cascade_step.rs` compare analytic solid measures and mapped placements; `step::find_named` and `step::dump` replay ChCascadeDoc lookups; `cascade_mass.rs` measures the robot's trimmed B-spline solids; `step::tessellate` meshes every face type with ChCascadeTriangulate settings (`cascade_mesh.rs`). | ChBodyEasyCascadeProfile (prisms from ChLinePath profiles) and ChVisualShapeCascade; tessellation is closed and bounded on every face type of the data files, but its triangles differ from BRepMesh's. |
 | chrono_irrlicht | Partial P2 | Geometry | [Irrlicht window](tests/irrlicht_window.rs), [browser events](tests/irrlicht-window.cjs) and RGBA marker frames. [Mouse camera](tests/vsg_display.rs), contact and link symbols and labels. | Check the property tree and shadow maps of the window. |
