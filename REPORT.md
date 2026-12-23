@@ -77,7 +77,7 @@ Behaviour:
 - Constraint violations are compared as norms. The port does not keep the marker axes, so the single components are not reproduced. The guide of a leaf spring axle is checked on y, z and a lower bound from e1, the three of four values that C++ prints.
 - Shapes carry no color.
 - `driveline-simple` checks negative torque at imposed speeds only: on the bias ramp it drives the wheels apart and amplifies rounding about eightfold every five steps, so a replayed run would not measure the port.
-- Two tolerances of `driveline-simple` were changed after a first failure. The torque bound ignored the slope of the bias ramp, and the scenario was unstable as above. The final bounds are tighter than the first speed bound.
+- Two tolerances of `driveline-simple` were changed after a first failure. The torque bound ignored the slope of the bias ramp, and the scenario was unstable as above. The speed bound went from 1e-10 to 1e-12. The torque bound of 1e-13 now holds for the probes only; the run has 2.8e-10, against a measured 5.2e-13.
 
 ## Reused, removed, new
 
