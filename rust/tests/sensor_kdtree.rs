@@ -3,7 +3,7 @@
 //! list order, nearest points, the result cursor and clear. Every value is
 //! compared exactly: the C++ and the port do the same f32 operations.
 
-use chrono_rs::sensor::kdtree::{KdTree, MAX_KD_NODES};
+use chrono_rs::sensor::kdtree::{KdResults, KdTree, MAX_KD_NODES};
 
 fn rows() -> Vec<Vec<f64>> {
     include_str!("sensor-kdtree.csv")
@@ -78,7 +78,7 @@ fn cursor_clear_and_limits() {
     let rows = rows();
     let [mut t, _] = trees(&rows);
     let item = rows.iter().find(|r| r[0] == 6.).unwrap();
-    let mut set = t.nearest_range_with([0.25, 0.25, 0.], 0.3, true).unwrap();
+    let mut set: KdResults = t.nearest_range_with([0.25, 0.25, 0.], 0.3, true).unwrap();
     assert!(set.advance());
     set.rewind();
     assert_eq!(set.item(), Some((p(&item[2..5]), item[1] as u32)));

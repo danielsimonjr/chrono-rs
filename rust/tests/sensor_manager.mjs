@@ -215,6 +215,13 @@ assert.equal(cases, 17);
 const many = Array.from({ length: 64 }, () => sm.manager());
 assert.throws(() => sm.manager());
 many.forEach(x => x.dispose());
+// SetDebug is a flag of the manager without a getter in ChSensorManager.
+{
+    const flags = sm.manager();
+    flags.setDebug(true);
+    assert.equal(flags.numSensors(), 0);
+    flags.dispose();
+}
 // The largest pending pool (4096 sensors) and filter budget (32 MiB of names), and one above each, within 96 MiB.
 const pool = [];
 for (;;) {

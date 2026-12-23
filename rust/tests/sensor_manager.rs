@@ -12,7 +12,10 @@ use chrono_rs::physics::Body;
 use chrono_rs::sensor::base::{Filter, FilterKind, Sensor, UNASSIGNED_RNG_ID};
 use chrono_rs::sensor::dynamic::Kind;
 use chrono_rs::sensor::graph::GraphError;
-use chrono_rs::sensor::manager::{make_rng_stream_id, AddError, RngError};
+use chrono_rs::sensor::manager::{
+    make_rng_stream_id, AddError, RngError, RNG_FILTER_BITS, RNG_MANAGER_BITS, RNG_SENSOR_BITS,
+    RNG_USAGE_BITS,
+};
 use chrono_rs::sensor::{
     BufferKind, DynamicSensor, ManagedSensor, RenderedSensor, RngUsage, SensorClass, SensorManager,
 };
@@ -510,4 +513,60 @@ fn sensor_state_and_names() {
         "Grayscale"
     );
     assert!(Filter::named(FilterKind::Grayscale, &"g".repeat(4097)).is_none());
+}
+
+/// The values of RngUsage, the field widths of the stream key and the flags
+/// and members of the manager.
+#[test]
+fn usages_bits_and_flags() {
+    use chrono_rs::sensor::RngUsage;
+    let all = [
+        RngUsage::Unknown,
+        RngUsage::CameraNoiseConstNormal,
+        RngUsage::CameraNoisePixDep,
+        RngUsage::LidarNoiseXyzi,
+        RngUsage::PhysCameraShotNoise,
+        RngUsage::OptixCameraRaygen,
+        RngUsage::OptixPhysCameraRaygen,
+        RngUsage::OptixSegmentationRaygen,
+        RngUsage::OptixDepthRaygen,
+        RngUsage::OptixNormalRaygen,
+        RngUsage::VulkanCameraRaygen,
+        RngUsage::VulkanPhysCameraRaygen,
+        RngUsage::MetalCameraRaygen,
+        RngUsage::MetalPhysCameraRaygen,
+        RngUsage::Count,
+    ];
+    for (i, &u) in all.iter().enumerate() {
+        assert_eq!(u as u32, i as u32);
+        assert_eq!(RngUsage::from_u32(i as u32), Some(u));
+    }
+    assert_eq!(RngUsage::from_u32(15), None);
+    assert_eq!(
+        (
+            RNG_USAGE_BITS,
+            RNG_FILTER_BITS,
+            RNG_SENSOR_BITS,
+            RNG_MANAGER_BITS
+        ),
+        (5, 8, 20, 31)
+    );
+    assert_eq!(
+        RNG_USAGE_BITS + RNG_FILTER_BITS + RNG_SENSOR_BITS + RNG_MANAGER_BITS,
+        64
+    );
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let mut m = SensorManager::new().unwrap();
+    assert!(!m.debug());
+    m.set_debug(true);
+    assert!(m.debug());
+    assert!(m.dynamic_sensor(0).is_none());
+    assert_eq!(
+        m.add_sensor(ManagedSensor::Dynamic(Box::new(dynamic(
+            Kind::Gyroscope,
+            10.
+        )))),
+        Ok(0)
+    );
+    assert_eq!(m.dynamic_sensor(0).map(|s| s.kind()), Some(Kind::Gyroscope));
 }
