@@ -610,3 +610,43 @@ fn refused_output_keeps_the_frame_and_settings_objects_apply() {
     adapter.set_visualization_settings(&vis).unwrap();
     assert_eq!(adapter.visualization_settings(), &vis);
 }
+
+/// A refused InitializeSimulation (an unknown participant) restores the
+/// switches that initialization changes: output with format NONE, rendering
+/// and the image directory that `<output dir>/images` replaces.
+#[test]
+fn refused_initialization_restores_the_switches() {
+    let (_, xml, o, script) = case(4);
+    let trace: Trace = Rc::new(RefCell::new(Vec::new()));
+    let mut adapter = Adapter::new(xml, "").unwrap();
+    let mut probe = OutputProbe::new(probe_options(&o), trace.clone());
+    adapter
+        .set_visualization(10., 'Z', Vec3::X, Vec3::ZERO, false, true, "pics", "png")
+        .unwrap();
+    adapter.enable_visualization(true);
+    adapter.enable_output(true);
+    adapter
+        .set_output(OutputFormat::None, OutputMode::Frames, 10.)
+        .unwrap();
+    adapter.set_output_dir("out").unwrap();
+    let partner = ScriptedPartner::new(script, trace).unwrap();
+    assert_eq!(
+        adapter.initialize(partner, &mut probe),
+        Err(Error::UnknownParticipant)
+    );
+    assert_eq!(adapter.image_dir(), "pics");
+    assert!(adapter.visualization_enabled());
+    assert!(adapter.output_enabled());
+}
+
+/// The documented adapter prints one "Write data" and one "Read data" block
+/// per exchange also with a single coupling mesh (the Fluid of case 3).
+#[test]
+fn documented_data_messages_with_one_mesh() {
+    let got = run(3, false);
+    let count = |end: &str| got.messages.iter().filter(|m| m.ends_with(end)).count();
+    let prepares = count("Prepare write data");
+    assert!(prepares > 0);
+    assert_eq!(count("] Write data"), prepares);
+    assert_eq!(count("] Read data"), count("Process read data"));
+}

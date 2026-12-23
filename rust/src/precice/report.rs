@@ -30,6 +30,9 @@ use std::cell::Cell;
 pub const MAX_MESSAGES: usize = 100_000;
 /// Most render frames listed by one adapter.
 pub const MAX_RENDER_FRAMES: usize = 1 << 20;
+/// Most bytes of the render schedule of one adapter (the frames and their
+/// image names); later frames are not listed.
+pub const MAX_RENDER_BYTES: usize = 64 << 20;
 /// Longest output directory, image directory or image type (bytes).
 pub const MAX_PATH: usize = 4096;
 /// File stem of the output database (`mbs_results`, ChPreciceAdapter.cpp:967).
@@ -128,6 +131,8 @@ pub(super) struct Reporting {
     pub image_dir: String,
     render_frame: usize,
     pub frames: Vec<RenderFrame>,
+    /// Bytes held by `frames`, at most [MAX_RENDER_BYTES].
+    frame_bytes: usize,
 }
 
 impl Default for Reporting {
@@ -147,6 +152,7 @@ impl Default for Reporting {
             image_dir: ".".into(),
             render_frame: 0,
             frames: Vec::new(),
+            frame_bytes: 0,
         }
     }
 }
@@ -340,7 +346,8 @@ impl Reporting {
 
     /// `Render(time)`: appends the frame due at `time` to the schedule, if
     /// visualization and rendering are on (the C++ needs a running VSG
-    /// window as well). Images are named `<image dir>/img_<frame + 1, 5
+    /// window as well). A full schedule ([MAX_RENDER_FRAMES] frames or
+    /// [MAX_RENDER_BYTES]) takes no more frames. Images are named `<image dir>/img_<frame + 1, 5
     /// digits>.<type>`.
     pub fn render(&mut self, time: f64, compiled_quirks: bool) {
         if !self.visualize || !self.vis.render || self.frames.len() >= MAX_RENDER_FRAMES {
@@ -362,6 +369,11 @@ impl Reporting {
                 self.vis.image_type
             )
         });
+        let bytes = std::mem::size_of::<RenderFrame>() + image.as_ref().map_or(0, String::len);
+        if self.frame_bytes + bytes > MAX_RENDER_BYTES {
+            return;
+        }
+        self.frame_bytes += bytes;
         self.frames.push(RenderFrame { frame, time, image });
         if compiled_quirks {
             RENDER_FRAME.with(|f| f.set(frame + 1));
@@ -398,6 +410,31 @@ mod tests {
             (MAX_MESSAGES - 1).to_string()
         );
         assert_eq!(r.dropped(), 4);
+    }
+
+    #[test]
+    fn the_render_schedule_stays_within_its_byte_budget() {
+        // Image names of 2 x MAX_PATH bytes: 2^20 frames would hold 8 GiB.
+        let mut r = Reporting {
+            visualize: true,
+            ..Reporting::default()
+        };
+        let long = "d".repeat(MAX_PATH);
+        r.set_visualization(1., 'Z', Vec3::X, Vec3::ZERO, false, true, &long, &long)
+            .unwrap();
+        for k in 0..20_000 {
+            r.render(f64::from(k), false);
+        }
+        let bytes: usize = r
+            .frames
+            .iter()
+            .map(|f| std::mem::size_of::<RenderFrame>() + f.image.as_ref().map_or(0, String::len))
+            .sum();
+        assert!(bytes <= MAX_RENDER_BYTES, "{bytes}");
+        assert!(!r.frames.is_empty());
+        let last = r.frames.len();
+        r.render(1e9, false);
+        assert_eq!(r.frames.len(), last, "a full schedule takes no frame");
     }
 
     #[test]

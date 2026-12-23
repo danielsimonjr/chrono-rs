@@ -16,7 +16,7 @@ for (let series = 0; series < 3; series++) {
     const h = rs[0];
     assert.equal(h[1], 0);
     const settings = {
-        model: models[h[2]], displacement: "multiStep", materialProperties: h[3] === 1, characteristicVelocity: h[4],
+        model: models[h[2]], displacement: "multiStep", materialProperties: h[3] === 1, compiledQuirks: true, characteristicVelocity: h[4],
         minSlipVelocity: h[5], minRollVelocity: h[6], minSpinVelocity: h[7], step: h[8],
     };
     const material = {
