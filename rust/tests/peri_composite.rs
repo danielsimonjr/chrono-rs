@@ -394,7 +394,7 @@ fn invalid_composites_are_rejected() {
     );
     assert_eq!(
         model.step(DT, &[Vec3::X * 1e300; 4]),
-        Err(Error::NonConvergence)
+        Err(Error::NumericalFailure)
     );
     assert_eq!(model, before);
     assert_eq!(model.mass(3), Some(2.));

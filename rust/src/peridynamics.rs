@@ -3,7 +3,11 @@
 //! For solids the initial positions define the stress-free configuration. The reference
 //! neighborhood is fixed except for irreversible tensile fractures. Broken
 //! bonds keep their indices so clients can track damage across steps.
-use crate::{math::Vec3, neighbors::NeighborGrid};
+use crate::{
+    math::Vec3,
+    neighbors::NeighborGrid,
+    physics::contact_material::{CompositeNsc, ContactMaterialNsc, DefaultComposition},
+};
 
 mod contact;
 mod energy;
@@ -56,6 +60,19 @@ pub struct Impact {
     pub impulse: Vec3,
     /// Initial overlap in meters, negative for anticipated impacts.
     pub penetration: f64,
+}
+
+/// The contact material of one pair of a step: friction, restitution,
+/// cohesion (N), damping factor (s) and the normal and tangential
+/// compliances (m/N), from ChContactMaterialCompositeNSC.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct PairSurface {
+    pub friction: f64,
+    pub restitution: f64,
+    pub cohesion: f64,
+    pub damping: f64,
+    pub compliance: f64,
+    pub compliance_t: f64,
 }
 
 /// Uniform 3D micro-brittle material with Poisson's ratio 1/4.
@@ -336,8 +353,24 @@ pub struct System {
     obstacles: Vec<Obstacle>,
     /// ChMatterPeriSpringsBreakable as compiled; see [System::set_compiled_quirks].
     springs_quirks: bool,
-    /// Contact across intact bonds, as compiled; see [System::set_contact_quirks].
-    bonded_contact: bool,
+    /// The compiled contact; see [System::set_contact_quirks].
+    contact_quirks: bool,
+    /// Horizon of the nodes outside every part with a horizon, in m.
+    horizon: f64,
+    /// One contact surface per part and one collision radius per node; see
+    /// [System::set_surfaces].
+    surfaces: Option<Surfaces>,
+}
+
+/// The contact surface of each matter (`ChMatterPeri::SetContactMaterial`)
+/// and the collision radius of each node (`ChNodePeri::SetCollisionRadius`).
+#[derive(Debug, Clone, PartialEq)]
+struct Surfaces {
+    materials: Vec<ContactMaterialNsc>,
+    radii: Vec<f64>,
+    /// The first part that holds each node, in part order; `None` for a node
+    /// of no part, which has no collision model.
+    first: Vec<Option<usize>>,
 }
 
 impl System {
@@ -624,7 +657,9 @@ impl System {
             impacts: Vec::new(),
             obstacles: Vec::new(),
             springs_quirks: false,
-            bonded_contact: false,
+            contact_quirks: false,
+            horizon,
+            surfaces: None,
             nodes,
             bonds,
             gravity,
@@ -783,16 +818,14 @@ impl System {
         {
             return Err(Error::InvalidInput);
         }
-        if let Some(envelopes) = self.projectile_envelopes {
-            obstacle::validate_envelopes(envelopes, contact, &self.obstacles)?;
-        }
-        if let Some(envelopes) = self.fragment_envelopes {
-            obstacle::validate_fragments(envelopes, contact, &self.obstacles)?;
+        let previous = self.contact.replace(contact);
+        if let Err(error) = self.validate_spheres(&self.obstacles) {
+            self.contact = previous;
+            return Err(error);
         }
         for (node, &flag) in self.nodes.iter_mut().zip(flags) {
             node.boundary = flag;
         }
-        self.contact = Some(contact);
         Ok(())
     }
 
@@ -800,18 +833,151 @@ impl System {
     /// ChMatterPeriBase::ComputeCollisionStateChanges gives every boundary
     /// node a collision sphere and nothing excludes two nodes joined by an
     /// intact bond, so a compressed bond also gets a hard contact on top of
-    /// the compression it carries. By default (off) two nodes joined by a
-    /// bond that is not completely broken never collide. Rejected, with the
-    /// system unchanged, without [System::set_contact] or after the first step.
+    /// the compression it carries; and ChConstraintContactNormal::Project
+    /// compares the cohesion of a surface ([System::set_surfaces]), which
+    /// ChContactMaterialNSC documents as a force in N, with the impulse of
+    /// the step. By default (off) two nodes joined by a bond that is not
+    /// completely broken never collide and the impulse bound of the cohesion
+    /// is the cohesion times the time step. Rejected, with the system
+    /// unchanged, without [System::set_contact] or after the first step.
     pub fn set_contact_quirks(&mut self, on: bool) -> Result<(), Error> {
         if self.contact.is_none() || self.time != 0. {
             return Err(Error::InvalidInput);
         }
-        self.bonded_contact = on;
+        self.contact_quirks = on;
         Ok(())
     }
 
-    /// Contacts with a positive normal impulse. Obstacle indices start at the node count.
+    /// Give each matter its own contact surface and each node its own
+    /// collision radius in m, after [System::set_contact] and before the
+    /// first step: `materials` holds one surface per part of a composite
+    /// system (`ChMatterPeri::SetContactMaterial`, in part order) or one for
+    /// a system of one law, `radii` one radius per node
+    /// (`ChNodePeri::SetCollisionRadius`).
+    ///
+    /// As in ChMatterPeriBase::ComputeCollisionStateChanges, a node takes
+    /// the surface of the first part that holds it, a node of no part has no
+    /// collision model and never collides, and the Bullet envelope of a node
+    /// is max(0, h/2 - r) with its radius r and the horizon h of its first
+    /// part ([Part::horizon], else the horizon of the system); this envelope
+    /// replaces the node envelopes of [System::set_fragment_envelopes] and
+    /// [System::set_projectile_envelopes]. Two nodes collide with the
+    /// composite of their surfaces (ChContactMaterialCompositeNSC with the
+    /// default strategy, in single precision): the smaller friction,
+    /// restitution, cohesion and damping and the sum of the compliances.
+    /// [Contact::material] keeps the bounce threshold and the recovery
+    /// settings of the system, and remains the surface of the obstacles. A
+    /// nonzero compliance makes the normal and tangent rows compliant
+    /// (ChContactNSC::ContIntLoadConstraint_C); a nonzero cohesion lets the
+    /// normal impulse pull (see [System::set_contact_quirks] for its unit).
+    ///
+    /// Rejected, with the system unchanged, for a wrong count, an invalid
+    /// surface, a radius that is not finite and positive, or a radius or
+    /// envelope that the configured Bullet queries cannot read.
+    pub fn set_surfaces(
+        &mut self,
+        materials: Vec<ContactMaterialNsc>,
+        radii: Vec<f64>,
+    ) -> Result<(), Error> {
+        let parts = self.parts().len().max(1);
+        if self.contact.is_none()
+            || self.time != 0.
+            || materials.len() != parts
+            || radii.len() != self.nodes.len()
+            || materials.iter().any(|m| !m.valid())
+            || radii
+                .iter()
+                .any(|r| !(r.is_finite() && *r > 0. && (2. * r).is_finite()))
+        {
+            return Err(Error::InvalidInput);
+        }
+        let mut first = vec![(self.parts().is_empty()).then_some(0); self.nodes.len()];
+        for (k, part) in self.parts().iter().enumerate() {
+            for &i in &part.nodes {
+                first[i].get_or_insert(k);
+            }
+        }
+        let previous = self.surfaces.replace(Surfaces {
+            materials,
+            radii,
+            first,
+        });
+        if let Err(error) = self.validate_spheres(&self.obstacles) {
+            self.surfaces = previous;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    /// Collision sphere of node `i`: its radius and Bullet envelope in m, or
+    /// `None` for a node without a collision model. `envelope` is the node
+    /// envelope configured for the query, replaced by max(0, h/2 - r) once
+    /// [System::set_surfaces] is called.
+    pub(crate) fn sphere(&self, i: usize, envelope: f64) -> Option<(f64, f64)> {
+        let contact = self.contact?;
+        match &self.surfaces {
+            None => Some((contact.radius, envelope)),
+            Some(s) => {
+                let k = s.first[i]?;
+                let r = s.radii[i];
+                let h = self
+                    .parts()
+                    .get(k)
+                    .and_then(|part| part.horizon)
+                    .unwrap_or(self.horizon);
+                Some((r, (0.5 * h - r).max(0.)))
+            }
+        }
+    }
+
+    /// The contact material of nodes `a` and `b` (or `a` with an obstacle
+    /// when `b` is `None`): the composite of their surfaces, or
+    /// [Contact::material] without [System::set_surfaces].
+    pub(crate) fn pair_surface(&self, a: usize, b: Option<usize>) -> Result<PairSurface, Error> {
+        let contact = self.contact.ok_or(Error::InvalidInput)?;
+        let plain = PairSurface {
+            friction: contact.material.friction,
+            restitution: contact.material.restitution,
+            ..PairSurface::default()
+        };
+        let (Some(s), Some(b)) = (&self.surfaces, b) else {
+            return Ok(plain);
+        };
+        let surface = |i: usize| s.first[i].map(|k| &s.materials[k]);
+        let (Some(left), Some(right)) = (surface(a), surface(b)) else {
+            return Err(Error::NumericalFailure);
+        };
+        let c =
+            CompositeNsc::new(&DefaultComposition, left, right).ok_or(Error::NumericalFailure)?;
+        Ok(PairSurface {
+            friction: f64::from(c.static_friction),
+            restitution: f64::from(c.restitution),
+            cohesion: f64::from(c.cohesion),
+            damping: f64::from(c.dampingf),
+            compliance: f64::from(c.compliance),
+            compliance_t: f64::from(c.compliance_t),
+        })
+    }
+
+    /// Check every collision sphere of the configured Bullet queries against
+    /// `obstacles`.
+    fn validate_spheres(&self, obstacles: &[Obstacle]) -> Result<(), Error> {
+        let spheres = |envelope: f64| -> Vec<(f64, f64)> {
+            (0..self.nodes.len())
+                .filter_map(|i| self.sphere(i, envelope))
+                .collect()
+        };
+        if let Some(envelopes) = self.projectile_envelopes {
+            obstacle::validate_envelopes(&spheres(envelopes[0]), envelopes, obstacles)?;
+        }
+        if let Some(envelopes) = self.fragment_envelopes {
+            obstacle::validate_fragments(&spheres(envelopes[0]), envelopes, obstacles)?;
+        }
+        Ok(())
+    }
+
+    /// Contacts with a nonzero normal impulse (negative only for a cohesive
+    /// surface). Obstacle indices start at the node count.
     pub fn impacts(&self) -> &[Impact] {
         &self.impacts
     }

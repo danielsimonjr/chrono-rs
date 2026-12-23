@@ -31,18 +31,23 @@ fn narrow(value: f64) -> Result<f32, Error> {
         .ok_or(Error::InvalidInput)
 }
 
+/// Check the node spheres (radius, envelope) and the boxes of the scalar
+/// fragment queries.
 pub(super) fn validate_fragments(
+    spheres: &[(f64, f64)],
     [node, envelope, margin]: [f64; 3],
-    contact: Contact,
     obstacles: &[Obstacle],
 ) -> Result<(), Error> {
-    let radius = (contact.radius + f64::from(narrow(node)?)) as f32;
+    narrow(node)?;
     let envelope = narrow(envelope)?;
     let margin = narrow(margin)?;
-    let largest = radius.max(envelope + margin);
-    let limit = radius + largest + 0.3 * radius;
-    if !radius.is_normal() || !(limit * limit).is_finite() {
-        return Err(Error::InvalidInput);
+    for &(r, node) in spheres {
+        let radius = (r + f64::from(narrow(node)?)) as f32;
+        let largest = radius.max(envelope + margin);
+        let limit = radius + largest + 0.3 * radius;
+        if !radius.is_normal() || !(limit * limit).is_finite() {
+            return Err(Error::InvalidInput);
+        }
     }
     for &obstacle in obstacles {
         if let Obstacle::Box {
@@ -63,11 +68,11 @@ pub(super) fn validate_fragments(
 // Match the radius conversion and squared detection limit of
 // Primitive::scalar_direct, even when users change the setup in stages.
 pub(super) fn validate_envelopes(
+    spheres: &[(f64, f64)],
     [node, sphere]: [f64; 2],
-    contact: Contact,
     obstacles: &[Obstacle],
 ) -> Result<(), Error> {
-    let a = (contact.radius + f64::from(narrow(node)?)) as f32;
+    narrow(node)?;
     let envelope = narrow(sphere)?;
     let mut b = envelope;
     for body in obstacles {
@@ -79,9 +84,12 @@ pub(super) fn validate_envelopes(
             b = b.max(outer);
         }
     }
-    let limit = a + b + 0.3 * a.min(b);
-    if !a.is_normal() || !(limit * limit).is_finite() {
-        return Err(Error::InvalidInput);
+    for &(r, node) in spheres {
+        let a = (r + f64::from(narrow(node)?)) as f32;
+        let limit = a + b + 0.3 * a.min(b);
+        if !a.is_normal() || !(limit * limit).is_finite() {
+            return Err(Error::InvalidInput);
+        }
     }
     Ok(())
 }
@@ -90,8 +98,7 @@ impl System {
     /// Replace the external bodies before stepping. Configure contact first.
     /// Spheres share the cloud's gravity. Boxes are fixed supports.
     pub fn set_obstacles(&mut self, mut bodies: Vec<Obstacle>) -> Result<(), Error> {
-        let contact = self.contact.ok_or(Error::InvalidInput)?;
-        if self.time != 0. || bodies.len() > 256 {
+        if self.contact.is_none() || self.time != 0. || bodies.len() > 256 {
             return Err(Error::InvalidInput);
         }
         for body in &mut bodies {
@@ -130,12 +137,7 @@ impl System {
                 }
             }
         }
-        if let Some(envelopes) = self.projectile_envelopes {
-            validate_envelopes(envelopes, contact, &bodies)?;
-        }
-        if let Some(envelopes) = self.fragment_envelopes {
-            validate_fragments(envelopes, contact, &bodies)?;
-        }
+        self.validate_spheres(&bodies)?;
         self.obstacles = bodies;
         Ok(())
     }
@@ -148,15 +150,14 @@ impl System {
     /// the squared collision search radius must be finite in that precision.
     /// With no call the default stays exact geometric overlap in f64.
     pub fn set_projectile_envelopes(&mut self, envelopes: [f64; 2]) -> Result<(), Error> {
-        if self.time != 0. {
+        if self.time != 0. || self.contact.is_none() {
             return Err(Error::InvalidInput);
         }
-        validate_envelopes(
-            envelopes,
-            self.contact.ok_or(Error::InvalidInput)?,
-            &self.obstacles,
-        )?;
-        self.projectile_envelopes = Some(envelopes);
+        let previous = self.projectile_envelopes.replace(envelopes);
+        if let Err(error) = self.validate_spheres(&self.obstacles) {
+            self.projectile_envelopes = previous;
+            return Err(error);
+        }
         Ok(())
     }
 
@@ -167,15 +168,14 @@ impl System {
     /// core in scalar precision. Use `set_projectile_envelopes` separately
     /// for moving spheres. The default is geometric overlap in f64.
     pub fn set_fragment_envelopes(&mut self, envelopes: [f64; 3]) -> Result<(), Error> {
-        if self.time != 0. {
+        if self.time != 0. || self.contact.is_none() {
             return Err(Error::InvalidInput);
         }
-        validate_fragments(
-            envelopes,
-            self.contact.ok_or(Error::InvalidInput)?,
-            &self.obstacles,
-        )?;
-        self.fragment_envelopes = Some(envelopes);
+        let previous = self.fragment_envelopes.replace(envelopes);
+        if let Err(error) = self.validate_spheres(&self.obstacles) {
+            self.fragment_envelopes = previous;
+            return Err(error);
+        }
         Ok(())
     }
 
@@ -233,7 +233,7 @@ fn surface(body: Obstacle, center: Vec3) -> (Vec3, f64) {
     }
 }
 
-pub(super) fn hits(model: &System, radius: f64) -> Result<Vec<Hit>, Error> {
+pub(super) fn hits(model: &System) -> Result<Vec<Hit>, Error> {
     let mut out = Vec::new();
     if model.obstacles.is_empty() {
         return Ok(out);
@@ -252,7 +252,10 @@ pub(super) fn hits(model: &System, radius: f64) -> Result<Vec<Hit>, Error> {
                 ) if a < n => Some((
                     Primitive::Sphere(Sphere::new(radius).ok_or(Error::NumericalFailure)?),
                     Frame::new(position, Quat::IDENTITY),
-                    [sphere, node],
+                    [
+                        sphere,
+                        model.sphere(a, node).ok_or(Error::NumericalFailure)?.1,
+                    ],
                     0.,
                 )),
                 (
@@ -266,7 +269,10 @@ pub(super) fn hits(model: &System, radius: f64) -> Result<Vec<Hit>, Error> {
                 ) if a < n => Some((
                     Primitive::Cuboid(Cuboid::new(lengths).ok_or(Error::NumericalFailure)?),
                     Frame::new(position, rotation),
-                    [envelope, node],
+                    [
+                        envelope,
+                        model.sphere(a, node).ok_or(Error::NumericalFailure)?.1,
+                    ],
                     margin,
                 )),
                 _ => None,
@@ -322,6 +328,9 @@ pub(super) fn hits(model: &System, radius: f64) -> Result<Vec<Hit>, Error> {
             Ok(())
         };
     for (i, node) in model.nodes.iter().enumerate().filter(|(_, v)| v.boundary) {
+        let Some((radius, _)) = model.sphere(i, 0.) else {
+            continue;
+        };
         for (j, &body) in model.obstacles.iter().enumerate() {
             if !node.fixed || matches!(body, Obstacle::Sphere { .. }) {
                 test(i, n + j, node.position, radius, body)?;

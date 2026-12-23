@@ -7307,6 +7307,23 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
                 fragments.every(v => Number.isFinite(v) && v >= 0));
             check(wasm.peri_fragment_envelopes?.(...fragments) === 0);
         }
+        // One contact surface per matter (ChMatterPeri::SetContactMaterial) and one collision radius per
+        // node (m): surfaces[k] = { friction, restitution, cohesion, damping, compliance, complianceT }.
+        if (contact.surfaces !== undefined || contact.radii !== undefined) {
+            const { surfaces, radii } = contact;
+            check(Array.isArray(surfaces) && surfaces.length === (composite ? parts.length : 1));
+            check(Array.isArray(radii) && radii.length === n && radii.every(r => Number.isFinite(r) && r > 0));
+            const rows = surfaces.flatMap(s => {
+                check(s && typeof s === "object");
+                const { friction = 0.6, restitution = 0, cohesion = 0, damping = 0, compliance = 0,
+                    complianceT = 0 } = s;
+                const row = [friction, restitution, cohesion, damping, compliance, complianceT];
+                check(row.every(v => Number.isFinite(v) && v >= 0) && restitution <= 1);
+                return row;
+            });
+            writeVectors(wasm, wasm.mesh_values, rows, radii);
+            check(wasm.peri_surfaces(surfaces.length) === 0);
+        }
         if (obstacleCount) {
             writeVectors(wasm, wasm.mesh_values, obstacleData);
             check(wasm.peri_obstacles() === obstacleCount);
@@ -7386,7 +7403,9 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
             });
         },
         state() {
-            const part = composite && (check(wasm.peri_bond_parts() === bonds), geometryResult(wasm, bonds).slice());
+            // A composite without bonds has no part list to read.
+            const part = composite && (check(wasm.peri_bond_parts() === bonds),
+                bonds ? geometryResult(wasm, bonds).slice() : []);
             const size = read();
             check(size === bondStart + stride * bonds);
             const data = geometryResult(wasm, size);

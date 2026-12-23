@@ -8,7 +8,7 @@ use crate::{
         Contact, Error, Implicit, LinearElastic, Liquid, Material, Node, Normalization, Obstacle,
         Part, Springs, System, MAX_PARTS,
     },
-    physics::Nsc,
+    physics::{contact_material::ContactMaterialNsc, Nsc},
 };
 use std::cell::RefCell;
 
@@ -508,6 +508,48 @@ pub extern "C" fn peri_contact_quirks(on: i32) -> i32 {
     MODEL.with_borrow_mut(|slot| match (slot, on) {
         (Some(model), 0 | 1) => model.set_contact_quirks(on == 1).map_or(-1, |()| 0),
         _ => -1,
+    })
+}
+
+/// [System::set_surfaces]: one contact surface per part (one for a system
+/// of one law) as [friction, restitution, cohesion (N), damping factor (s),
+/// compliance (m/N), tangential compliance (m/N)], read in single
+/// precision as ChContactMaterialNSC stores them, then one collision radius
+/// (m) per node. `parts` must match the system; the buffer length is checked
+/// before any allocation. Returns 0, or -1 with the system unchanged.
+#[no_mangle]
+pub extern "C" fn peri_surfaces(parts: u32) -> i32 {
+    MODEL.with_borrow_mut(|slot| {
+        let Some(model) = slot else {
+            return -1;
+        };
+        let count = parts as usize;
+        let n = model.nodes().len();
+        if count != model.parts().len().max(1) {
+            return -1;
+        }
+        DATA.with_borrow(|data| {
+            if data.len() != 6 * count + n {
+                return -1;
+            }
+            let (rows, radii) = data.split_at(6 * count);
+            let mut materials = Vec::with_capacity(count);
+            for row in rows.as_chunks::<6>().0 {
+                let mut m = ContactMaterialNsc::default();
+                let [mu, e, cohesion, damping, compliance, compliance_t] = row.map(|v| v as f32);
+                m.friction.static_friction = mu;
+                m.friction.sliding_friction = mu;
+                m.friction.restitution = e;
+                m.cohesion = cohesion;
+                m.dampingf = damping;
+                m.compliance = compliance;
+                m.compliance_t = compliance_t;
+                materials.push(m);
+            }
+            model
+                .set_surfaces(materials, radii.to_vec())
+                .map_or(-1, |()| 0)
+        })
     })
 }
 

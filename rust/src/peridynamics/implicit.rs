@@ -1,7 +1,7 @@
 //! Compliant velocity constraints from ChMatterPeriBBimplicit.cpp and
 //! simultaneous Coulomb contact for either bond integration method.
 use super::*;
-use crate::solver::{coulomb, Constraint, Psor};
+use crate::solver::{ChronoPsor, Constraint, Psor};
 
 pub(super) fn advance(
     model: &System,
@@ -64,7 +64,7 @@ pub(super) fn advance(
         append_bonds(model, settings, dt, &mut constraints)?;
         (settings.tolerance, settings.max_iterations)
     } else {
-        (1e-10, 200)
+        (1e-12, 1000)
     };
     let joint_rows = constraints.len();
     let pairs = contact::append(model, dt, &mut constraints)?;
@@ -75,23 +75,35 @@ pub(super) fn advance(
             ..Psor::default()
         }
         .solve(&inverse_mass, &free, &mut constraints)
+        .map_err(|_| Error::NumericalFailure)
+        .map(|r| (r.velocity, r.converged))
     } else {
-        let contact = model.contact.as_ref().ok_or(Error::NumericalFailure)?;
-        coulomb::solve(
+        // ChSolverPSOR with the cone projection of
+        // ChConstraintContactNormal::Project and the friction of each pair.
+        let friction: Vec<f64> = pairs.iter().map(|p| p.friction).collect();
+        ChronoPsor {
+            tolerance,
+            max_iterations,
+            ..ChronoPsor::default()
+        }
+        .solve_contacts(
             &inverse_mass,
             &free,
             &mut constraints,
             joint_rows,
-            contact.material.friction,
-            tolerance,
-            max_iterations,
+            &friction,
         )
-    }
-    .map_err(|_| Error::NumericalFailure)?;
-    if !result.converged {
+        .map_err(|e| {
+            eprintln!("DEBUG {e:?}");
+            Error::NumericalFailure
+        })
+        .map(|r| (r.velocity, r.converged))
+    }?;
+    let (velocity, converged) = result;
+    if !converged {
         return Err(Error::NonConvergence);
     }
-    let (translations, rigid) = result.velocity.split_at(node_dofs);
+    let (translations, rigid) = velocity.split_at(node_dofs);
     let mut next = model.nodes.clone();
     for (node, v) in next.iter_mut().zip(translations.as_chunks::<3>().0) {
         node.velocity = Vec3::new(v[0], v[1], v[2]);
