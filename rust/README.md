@@ -2173,8 +2173,8 @@ stiffness matrices and the constraint Jacobian in the frame of the items
 (6 coordinates per item, boundary items first, at most 120 items and 720
 constraints in Wasm), the item positions and rotations and the floating
 frame F0. Options choose the Craig-Bampton or Herting basis, the static
-correction mode, the update of the internal nodes, automatic gravity and
-one of the damping models of `ChCmsDamping` (`none`, `rayleigh`,
+correction mode, the update of the internal nodes, automatic gravity (on
+by default, as in `ChCmsAssembly`) and one of the damping models of `ChCmsDamping` (`none`, `rayleigh`,
 `factor-rmm`, `factor-rayleigh`, `reduction-r` with a full damping
 matrix, `custom`). Each state sets the reduced positions and velocities
 (boundary items, then modal coordinates) and the loads on the internal
