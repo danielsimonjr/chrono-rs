@@ -27,7 +27,8 @@ use core::f64::consts::FRAC_PI_2;
 /// * The gear turns on a `ChLinkLockRevolute` about the chassis Y axis. Its axle is a
 ///   shaft of the axle inertia, coupled to the gear about the gear's -Y axis as
 ///   `ChShaftBodyRotation`; [SinglePinAssembly::coupling] holds the coupling.
-/// * Each arm turns on a `ChLinkLockRevolute` at the chassis pin about the suspension Y
+/// * Each arm turns on a `ChLinkLockRevolute` (with "Lock Arm", a `ChLinkLockLock` in the
+///   same frame) at the chassis pin about the suspension Y
 ///   axis, with the torsional spring (`ChLinkRSDA`: preload, stiffness and damping
 ///   about the same axis) and, when the suspension has its shock, the translational
 ///   damper from the chassis point to the arm point (`ChLinkTSDA`) of
@@ -56,8 +57,7 @@ use core::f64::consts::FRAC_PI_2;
 /// The bodies have no collision shapes: the contacts of the track come from
 /// [crate::physics::System::set_custom_contacts].
 ///
-/// Not supported (the installer returns `None`): a locked arm, curve spring or
-/// damper laws, single track
+/// Not supported (the installer returns `None`): curve spring or damper laws, single track
 /// wheels, and the bending RSDA or bushings between shoes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SinglePinAssembly {
@@ -214,16 +214,15 @@ impl SinglePinAssembly {
                 Shock::Rotational(_) => susp.spring_damper.unwrap_or(0.),
                 Shock::Translational { .. } => susp.spring_damper?,
             };
-            if r.lock_arm {
-                return None;
-            }
             let pose = susp.arm_pose(chassis_frame, location + r.location)?;
             let arm = body(world, susp.arm_mass, pose.arm, susp.arm_inertia)?;
             let bodies = world.bodies();
-            joint(
-                world,
-                Joint::lock_revolute(chassis, arm, pose.joint, bodies),
-            )?;
+            let pin = if r.lock_arm {
+                lock(chassis, arm, pose.joint, bodies)
+            } else {
+                Joint::lock_revolute(chassis, arm, pose.joint, bodies)
+            };
+            joint(world, pin)?;
             let axis = pose.joint.rotation.rotate(Vec3::Z);
             world
                 .add_torsion(
@@ -541,6 +540,29 @@ impl TensionerLink {
             }
         }
     }
+}
+
+// The ChJoint of type LOCK, a ChLinkLockLock with both markers at `frame` (world).
+fn lock(a: usize, b: usize, frame: Frame, bodies: &[Body]) -> Option<Joint> {
+    let (fa, fb) = (bodies.get(a)?.frame(), bodies.get(b)?.frame());
+    if !frame.rotation.norm().is_normal() {
+        return None;
+    }
+    let q = frame.rotation.normalized();
+    let (local_a, local_b) = (
+        fa.inverse_transform_point(frame.position),
+        fb.inverse_transform_point(frame.position),
+    );
+    (local_a.is_finite() && local_b.is_finite()).then_some(Joint::Anchored {
+        a,
+        b,
+        local_a,
+        local_b,
+        rotation: Rotation::LockFixed {
+            marker_a: (fa.rotation.conjugate() * q).normalized(),
+            marker_b: (fb.rotation.conjugate() * q).normalized(),
+        },
+    })
 }
 
 fn local(world: &System, a: usize, b: usize, pa: Vec3, pb: Vec3) -> Option<(Vec3, Vec3)> {

@@ -18,12 +18,12 @@ Initialize(	90	rust/src/driveline/track/damper.rs DamperSuspension::arm_pose	tra
 ReportSuspensionForce()	97	rust/src/driveline/track/damper.rs DamperSuspension::loads	trackDamperLoads()	rust/tests/track_damper_suspension.rs + rust/tests/track_damper_suspension.mjs — Spring torque and shock load from the angle, angle rate and shock length rate.
 SetOutput(	101	missing	missing	missing — not needed: Chrono output database plumbing.
 LogConstraintViolations()	104	missing	missing	missing — No constraint report without a solved joint.
-ChTrackSuspension(	107	rust/src/driveline/track/description.rs SuspensionRef::has_shock	missing	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — The Has Shock flag from the assembly file, three of five M113 stations. Lock Arm is read but no test checks it.
+ChTrackSuspension(	107	rust/src/driveline/track/description.rs SuspensionRef	trackRigStep()	rust/tests/track_rig_locked.rs + rust/tests/track_rig_rotational.rs + rust/tests/track_rig_locked.mjs — The Has Shock and Lock Arm flags from the assembly file: the shocks built on three of five stations and the locked arm held by a ChLinkLockLock, against the compiled rig.
 Construct(	120	rust/src/driveline/track/assembly.rs SinglePinAssembly::install	trackRigStep()	rust/tests/track_rig_rotational.rs + rust/tests/track_rig_moving.rs + rust/tests/track_rig_rotational.mjs — The arm, its revolute, the torsion spring and the shock of ChRotationalDamperSuspension::Construct (ChLinkRSDA damper) and ChTranslationalDamperSuspension::Construct (ChLinkTSDA damper) built and solved against the compiled rig.
 ExportComponentList(	125	missing	missing	missing — not needed: component-list JSON output.
 SaveCheckpoint(	126	missing	missing	missing — not needed: checkpoint database plumbing.
 m_type	128	missing	missing	missing — Never assigned in C++; no Rust counterpart.
-m_has_shock	129	rust/src/driveline/track/description.rs SuspensionRef::has_shock	missing	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Read from the assembly file and counted in the Rust test. Not exposed to JavaScript.
-m_lock_arm	130	missing	missing	missing — SuspensionRef::lock_arm is read from the assembly file, but no test checks it and no locked-arm joint exists.
+m_has_shock	129	rust/src/driveline/track/description.rs SuspensionRef::has_shock	trackRigStep()	rust/tests/track_rig_rotational.rs + rust/tests/track_rig_rotational.mjs — The shocks of the three stations with Has Shock, solved against the compiled rig.
+m_lock_arm	130	rust/src/driveline/track/description.rs SuspensionRef::lock_arm	trackRigStep()	rust/tests/track_rig_locked.rs + rust/tests/track_rig_locked.mjs — "Lock Arm" read from the assembly file; the locked arm is held by a ChLinkLockLock and matches three compiled steps.
 friend class ChTrackAssembly	136	missing	missing	missing — not needed: C++ friend declaration.
 ChTrackSuspensionList	140	rust/src/driveline/track/components.rs M113Side::suspensions	m113Components().left.suspensions	rust/tests/m113_components.rs + rust/tests/m113_components.mjs — Five M113 stations on either side as read-only snapshots.

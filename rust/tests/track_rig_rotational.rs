@@ -149,7 +149,7 @@ fn the_shocks_take_part() {
     assert!(worst > 1e3 * TOLERANCE[1][2], "{worst}");
 }
 
-// A curve damper law and a locked arm are not built; a translational suspension without the
+// A curve damper law is not built (a locked arm is); a translational suspension without the
 // damping of its spring is refused, a rotational one is built with or without it.
 #[test]
 fn unsupported_suspensions_are_refused() {
@@ -168,7 +168,7 @@ fn unsupported_suspensions_are_refused() {
     assert!(install(&curve).is_none());
     let mut locked = base.clone();
     locked.description.suspensions[0].lock_arm = true;
-    assert!(install(&locked).is_none());
+    assert!(install(&locked).is_some());
     let mut damped = base.clone();
     damped.suspensions[0].suspension.spring_damper = Some(500.);
     assert!(install(&damped).is_some());

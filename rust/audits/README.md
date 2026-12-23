@@ -1259,7 +1259,7 @@ item or a test that never names the item.
 | [ChTrackBrake.h](ChTrackBrake.h.tsv) | 9 | 5 | 5 | 5 | 0 |
 | [ChTrackContactManager.h](ChTrackContactManager.h.tsv) | 29 | 3 | 7 | 4 | 0 |
 | [ChTrackShoe.h](ChTrackShoe.h.tsv) | 18 | 7 | 7 | 7 | 1 |
-| [ChTrackSuspension.h](ChTrackSuspension.h.tsv) | 28 | 11 | 13 | 11 | 2 |
+| [ChTrackSuspension.h](ChTrackSuspension.h.tsv) | 28 | 10 | 10 | 10 | 2 |
 | [ChTrackWheel.h](ChTrackWheel.h.tsv) | 15 | 7 | 7 | 7 | 0 |
 | [ChTrackedVehicle.h](ChTrackedVehicle.h.tsv) | 52 | 28 | 32 | 29 | 1 |
 | [ChTrackedVehicleVisualSystemIrrlicht.h](ChTrackedVehicleVisualSystemIrrlicht.h.tsv) | 9 | 9 | 9 | 9 | 0 |
@@ -1441,7 +1441,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27699 | 10588 | 12339 | 11841 | 2378 |
+| **All reviewed declarations** | 27699 | 10587 | 12336 | 11840 | 2378 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

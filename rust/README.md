@@ -5013,6 +5013,9 @@ damping. `src/tests/rust/track-rig-rotational.sh` replaces the five M113 suspens
 rotational ones (`rust/tests/track-rig-rotational.json`); the rig matches three steps in a row
 (3.4e-13 m/s after step 0, 1.1e-6 m/s after step 2). The damping torque comes from the speeds at
 the start of each step, so the shocks act from step 1 on.
+A suspension with "Lock Arm" holds its arm with a `ChLinkLockLock` in the frame of the revolute
+(`src/tests/rust/track-rig-locked.sh`, the third M113 arm locked: 1.9e-12 m/s after step 0,
+2.9e-6 m/s after step 2).
 `RigDynamics::actuator_force` and `actuator_marker_dist` give `GetActuatorForce` and
 `GetActuatorMarkerDist` of each post (the motor force and the rise of the post), matched after
 each step of `track-rig-moving.sh`. `RigDynamics::mass` is the sum of the assembly masses;
