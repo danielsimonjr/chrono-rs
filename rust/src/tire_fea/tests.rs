@@ -306,3 +306,62 @@ fn a_flat_lug_has_no_default_mass() {
         Ok(0.)
     );
 }
+
+#[test]
+fn pressure_falls_back_to_the_default_when_not_positive() {
+    // ChDeformableTire::Initialize: m_pressure <= 0 takes GetDefaultPressure.
+    let s = TireSpec::hmmwv_ancf4_lumped(40, 1, 2, 2);
+    assert_eq!(s.default_pressure, 300e3);
+    assert_eq!(s.effective_pressure(0.), 300e3);
+    assert_eq!(s.effective_pressure(-1.), 300e3);
+    assert_eq!(s.effective_pressure(1e-3), 1e-3);
+    assert_eq!(s.effective_pressure(2e5), 2e5);
+}
+
+#[test]
+fn json_contact_and_isotropic_materials_are_read() {
+    // ReadMaterialInfoJSON: friction, restitution, normal stiffness and
+    // damping of the HMMWV file (0.9, 0.1, 2e6, 13).
+    let ancf = include_str!("../../../data/vehicle/hmmwv/tire/HMMWV_ANCF4Tire.json");
+    let s = TireSpec::from_ancf_json(ancf).unwrap();
+    let c = s.contact.unwrap();
+    assert_eq!(
+        (c.friction, c.restitution, c.stiffness, c.damping),
+        (Some(0.9), Some(0.1), Some(2e6), Some(13.))
+    );
+    // The HMMWV class constants are single precision.
+    let h = TireSpec::hmmwv_reissner().contact.unwrap();
+    assert_eq!(
+        (h.friction, h.restitution, h.stiffness, h.damping),
+        (
+            Some(0.9f32 as f64),
+            Some(0.1f32 as f64),
+            Some(2e6),
+            Some(13.)
+        )
+    );
+    assert_eq!(TireSpec::hmmwv_ancf(true).contact, Some(h));
+    // "Isotropic" layer materials: ChMaterialShellANCF(rho, E, nu) and
+    // ChMaterialShellReissnerIsothropic(rho, E, nu) with the shear factor 1
+    // and the torque factor 0.1 of its defaults.
+    let iso = "{ \"Type\": \"Isotropic\", \"Density\": 1200.0, \"E\": 5.0e7, \"nu\": 0.35 }";
+    let text = replace_first_material(ancf, iso);
+    let s = TireSpec::from_ancf_json(&text).unwrap();
+    let want = crate::shell_ancf::Material::isotropic(1200., 5.0e7, 0.35).unwrap();
+    assert_eq!(s.materials[0], LayerMaterial::Ancf(Box::new(want)));
+    let reissner = include_str!("../../../data/vehicle/hmmwv/tire/HMMWV_ReissnerTire.json");
+    let iso = "{ \"Type\": \"Isotropic\", \"Density\": 1200.0, \"E\": 5.0e7, \"nu\": 0.35 }";
+    let text = replace_first_material(reissner, iso);
+    let s = TireSpec::from_reissner_json(&text).unwrap();
+    let e = Elasticity::isotropic(5.0e7, 0.35, 1.0, 0.1).unwrap();
+    let want = ReissnerMaterial::new(1200., e, Some(s.alpha)).unwrap();
+    assert_eq!(s.materials[0], LayerMaterial::Reissner(Box::new(want)));
+}
+
+/// The text with the first object of its "Materials" array replaced.
+fn replace_first_material(text: &str, material: &str) -> String {
+    let start = text.find("\"Materials\"").unwrap();
+    let open = start + text[start..].find('{').unwrap();
+    let close = open + text[open..].find('}').unwrap();
+    format!("{}{}{}", &text[..open], material, &text[close + 1..])
+}
