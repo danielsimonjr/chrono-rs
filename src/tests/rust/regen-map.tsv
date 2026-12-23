@@ -381,6 +381,7 @@ field-model.csv	field-model		cpp.csv
 field-newton.csv	field-newton		cpp.csv
 field-thermo-model.csv	field-thermo-model		cpp.csv
 field-faces.csv	field-faces		cpp.csv
+field-plastic-newton.csv	field-point-data	--consistent	cpp.csv
 field-point-data.csv	field-point-data		cpp.csv
 field-builder.csv	field-builder		cpp.csv
 field-links.csv	field-links		cpp.csv

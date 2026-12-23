@@ -7698,7 +7698,12 @@ A material with history keeps it in the point data of the model, one
 range per element as the `matpoints_data` of ChFEModel:
 `StressMaterial::Plastic` (`field::stress::plastic`) is St Venant–Kirchhoff
 elasticity with von Mises flow on the Green–Lagrange strain, its plastic
-strain stored per integration point and its tangent the elastic C. The
+strain stored per integration point. Its tangent is the derivative of the
+return map, `K 1⊗1 + 2μθ P_dev − 2μθ n⊗n` with `θ = R / |s_trial|`, where a
+point yields, so yielding no longer slows a Newton loop: a compiled static
+solve of [field-plastic-newton](PARITY.md) falls from 35 solves to 4.
+`with_elastic_tangent(true)` (`elasticTangent` in chrono.mjs) keeps the
+elastic C that a class derived from ChMaterial3DStressStVenant inherits. The
 framework ships no plastic stress class, so the replay uses one written in
 its generator through the hooks of ChMaterial3DStress: ComputeStress keeps
 a trial and ComputeUpdateEndStep commits it. StateOnEndStep is documented

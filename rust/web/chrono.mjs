@@ -14452,7 +14452,8 @@ function encodeStressMaterial(m, depth = 0) {
     case "parallel":
         return [6, ...encodeStressMaterial(m.a, depth + 1), ...encodeStressMaterial(m.b, depth + 1)];
     case "plastic":
-        return [7, m.young, m.poisson, m.density ?? 1000, m.yieldStrain];
+        check(m.elasticTangent === undefined || typeof m.elasticTangent === "boolean", "elastic tangent flag");
+        return [7, m.young, m.poisson, m.density ?? 1000, m.yieldStrain, Number(m.elasticTangent ?? false)];
     default:
         check(false, "material kind");
     }
@@ -14486,8 +14487,10 @@ function modelValues(material, nodes, elements, { fixed, loads, gravity, density
 // poisson, density}, {kind: "ogden", kappa, terms: [[mu, alpha], ...]},
 // {kind: "viscolinear" | "visconewton", volumetric, deviatoric},
 // {kind: "parallel", a, b} or {kind: "plastic", young, poisson, density,
-// yieldStrain} (von Mises flow on the Green-Lagrange strain, its plastic
-// strain kept per integration point by the models). evaluate(material, F, l) takes F and the spatial
+// yieldStrain, elasticTangent = false} (von Mises flow on the Green-Lagrange
+// strain, its plastic strain kept per integration point by the models; its
+// tangent is the derivative of the return map, or the elastic C with
+// elasticTangent). evaluate(material, F, l) takes F and the spatial
 // velocity gradient l as three rows each (l only for viscous laws) and returns
 // the PK2 stress in Voigt order xx, yy, zz, yz, xz, xy (Pa), the tangents C and
 // D on engineering strain, the forward-difference tangent (null unless

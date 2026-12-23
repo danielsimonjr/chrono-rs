@@ -30,7 +30,7 @@
 //! their own node type and explicit steps; the field elements live here.
 
 use super::deformation::{
-    internal_loads, internal_loads_with_data, krm, krm_expanded, Expansion, FieldElement,
+    internal_loads, internal_loads_with_data, krm, krm_with_data, Expansion, FieldElement,
 };
 use super::stress::{self, StressMaterial};
 use crate::constrained_hht::ImplicitSettings;
@@ -421,7 +421,7 @@ impl DeformationModel {
                 coefficient: s.coefficient,
                 rest: s.rest,
             });
-        Ok(krm_expanded(
+        Ok(krm_with_data(
             &e.shape,
             &self.material,
             &x,
@@ -429,6 +429,7 @@ impl DeformationModel {
             expansion,
             factors,
             e.order,
+            &self.committed[e.data.clone()],
         )?)
     }
 
