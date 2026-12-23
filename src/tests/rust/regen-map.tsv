@@ -496,6 +496,7 @@ mesh-vertex-flat-resistance.csv	mesh-vertex-spin	--resistance	mesh-vertex-flat-r
 mesh-vertex-flat.csv	mesh-vertex-spin		mesh-vertex-flat.csv
 mesh-vertex-resistance.csv	mesh-vertex-spin	--resistance	mesh-vertex-resistance.csv
 mesh-vertex-spin.csv	mesh-vertex-spin		mesh-vertex-spin.csv
+mesh-viper-box.csv	mesh-viper-box		mesh-viper-box.csv
 mixed-emitter.csv	mixed-emitter		cpp.csv
 modal-ffrf.csv	modal-ffrf		cpp.csv
 modal-generic.csv	modal-generic		modal-generic.csv
