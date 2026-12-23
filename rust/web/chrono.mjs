@@ -19517,6 +19517,45 @@ export async function createContactProjector(source, {
     };
 }
 
+// The rigid contact rows of one multicore NSC step (ChConstraintRigidRigid
+// and the mass terms of ChIterativeSolverMulticore) from collision contacts
+// and body states. Velocities and hf pack six values per body: linear in the
+// world frame, angular in the body frame. The result feeds
+// solveMulticoreContacts.
+export async function buildMulticoreContacts(source, {
+    mode = "sliding", contacts, bodies, dt, alpha = 0.2, recoverySpeed = 0.6, fullInertia = true,
+} = {}) {
+    const modes = ["normal", "sliding", "spinning"];
+    const layout = modes.indexOf(mode);
+    check(layout >= 0 && Array.isArray(contacts) && contacts.length <= 2048);
+    check(Array.isArray(bodies) && bodies.length <= 4096 && typeof fullInertia === "boolean");
+    check([dt, alpha, recoverySpeed].every(Number.isFinite));
+    const data = new Float64Array(20 * contacts.length + 30 * bodies.length);
+    contacts.forEach((c, i) => {
+        const row = [...c.bodies, ...c.pointA, ...c.pointB, ...c.normal, c.depth,
+            ...c.friction, c.cohesion ?? 0, ...(c.compliance ?? [0, 0, 0, 0])];
+        check(row.length === 20 && row.every(Number.isFinite));
+        data.set(row, 20 * i);
+    });
+    bodies.forEach((b, i) => {
+        const row = [...b.position, ...b.rotation, b.active === false ? 0 : 1, b.inverseMass,
+            ...b.inverseInertia, ...b.velocity, ...b.hf];
+        check(row.length === 30 && row.every(Number.isFinite));
+        data.set(row, 20 * contacts.length + 30 * i);
+    });
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, data);
+    const nd = wasm.multicore_rigid_rigid(layout, contacts.length, bodies.length, dt, alpha, recoverySpeed, fullInertia);
+    check(nd >= 0);
+    const size = contacts.length * [1, 3, 6][layout], dof = 6 * bodies.length;
+    const [nm] = geometryResult(wasm, 1);
+    const out = geometryResult(wasm, 1 + 3 * size + dof + 3 * (nd + nm));
+    let at = 1;
+    const take = n => out.slice(at, at += n);
+    const triples = n => Array.from({ length: n }, () => [...take(3)]);
+    return { r: take(size), b: take(size), e: take(size), freeVelocity: take(dof), dt: triples(nd), mInvD: triples(nm), dof };
+}
+
 // One ChSolverMulticore* solve of a rigid contact Schur problem in the same
 // packed layout. `dt` and `mInvD` are [row, column, value] entries of D^T
 // and M^-1 D in row-major storage order; `r` is the right-hand side of the

@@ -3,7 +3,7 @@
 // Wasm API, with the limits of the export.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { solveMulticoreContacts } from "../web/chrono.mjs";
+import { buildMulticoreContacts, solveMulticoreContacts } from "../web/chrono.mjs";
 const wasm = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const csv = await readFile(new URL("multicore-solvers.csv", import.meta.url), "utf8");
@@ -47,6 +47,52 @@ for (const p of problems) {
     }
 }
 assert.equal(runs, 72);
+
+// ChConstraintRigidRigid rows from the contacts and bodies of each step:
+// D^T, M^-1 D, R_full, b and M_invk as compiled, then the same APGD result.
+for (const [p, problem] of problems.entries()) {
+    const mine = tag => rows.filter(r => r[0] === tag && r[1] === p);
+    const [head] = mine(0);
+    const frictions = mine(1);
+    const contacts = mine(7).map((r, i) => ({
+        bodies: [r[3], r[4]], pointA: r.slice(5, 8), pointB: r.slice(8, 11), normal: r.slice(11, 14), depth: r[14],
+        friction: frictions[i].slice(3, 6), cohesion: frictions[i][6], compliance: r.slice(16, 20),
+    }));
+    const bodies = mine(8).map(r => ({
+        position: r.slice(3, 6), rotation: r.slice(6, 10), active: r[10] === 1, inverseMass: r[11],
+        inverseInertia: r.slice(12, 21), velocity: r.slice(21, 27), hf: r.slice(27, 33),
+    }));
+    const built = await buildMulticoreContacts(wasm, {
+        mode: problem.mode, contacts, bodies, dt: head[7], alpha: head[8], recoverySpeed: head[9],
+    });
+    const same = (a, b, what) => {
+        assert.equal(a.length, b.length, what);
+        a.forEach((x, i) => assert.ok(Math.abs(x - b[i]) <= TOL * Math.abs(b[i]), `${what} ${i}: ${x} ${b[i]}`));
+    };
+    same(built.dt.flat(), problem.dt.flat(), "D^T");
+    same(built.mInvD.flat(), problem.mInvD.flat(), "M^-1 D");
+    same(built.r, problem.r, "R_full");
+    same(built.e, problem.e, "E");
+    same(built.b, mine(4).map(r => r[5]), "b");
+    same(built.freeVelocity, mine(8).flatMap(r => r.slice(33, 39)), "M_invk");
+    const chained = await solveMulticoreContacts(wasm, { ...problem, ...built, iterations: 10 });
+    const direct = await solveMulticoreContacts(wasm, { ...problem, iterations: 10 });
+    assert.deepEqual([...chained.gamma], [...direct.gamma]);
+}
+// Limits of the build: 2048 contacts on 4096 bodies, then one more of each.
+{
+    const unit = { rotation: [1, 0, 0, 0], inverseMass: 1, inverseInertia: [1, 0, 0, 0, 1, 0, 0, 0, 1], velocity: [0, 0, -1, 0, 0, 0], hf: [0, 0, -0.01, 0, 0, 0] };
+    const bodies = Array.from({ length: 4096 }, (_, i) => ({ ...unit, position: [i, 0, 0] }));
+    const contacts = Array.from({ length: 2048 }, (_, i) => ({
+        bodies: [2 * i, 2 * i + 1], pointA: [2 * i, 0, 0], pointB: [2 * i + 1, 0, 0], normal: [1, 0, 0], depth: -1e-3, friction: [0.5, 0, 0],
+    }));
+    const big = await buildMulticoreContacts(wasm, { contacts, bodies, dt: 1e-3 });
+    assert.equal(big.r.length, 3 * 2048);
+    await assert.rejects(buildMulticoreContacts(wasm, { contacts: [...contacts, contacts[0]], bodies, dt: 1e-3 }));
+    await assert.rejects(buildMulticoreContacts(wasm, { contacts, bodies: [...bodies, bodies[0]], dt: 1e-3 }));
+    await assert.rejects(buildMulticoreContacts(wasm, { contacts: [{ ...contacts[0], bodies: [0, 0] }], bodies, dt: 1e-3 }));
+    await assert.rejects(buildMulticoreContacts(wasm, { contacts, bodies: [{ ...bodies[0], rotation: [1, 1, 0, 0] }], dt: 1e-3 }));
+}
 
 // Rejections: stage above the layout, bad sizes, unsorted entries, limits.
 const base = problems[0];

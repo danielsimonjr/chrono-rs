@@ -71,6 +71,123 @@ pub extern "C" fn multicore_project(stage: u32) -> bool {
     })
 }
 
+/// The rigid contact rows of one multicore NSC step
+/// (`ChConstraintRigidRigid`, `ComputeInvMassMatrix`, `M_invD`, `R_full`).
+/// DATA holds 20 values per contact (bodies a and b, point on a, point on
+/// b, normal, depth, sliding, rolling and spinning friction, cohesion and
+/// four compliances), then 30 per body (position, wxyz rotation, active
+/// flag, inverse mass, inverse inertia row by row, velocity and hf of six
+/// values each). On success DATA receives the entry count of M^-1 D, then
+/// R_full, b and E (one per row), M_invk (six per body) and the entries of
+/// D^T and M^-1 D as (row, column, value); the function returns the entry
+/// count of D^T. It returns -1 and leaves DATA as it was on any error.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn multicore_rigid_rigid(
+    layout: u32,
+    contacts: u32,
+    bodies: u32,
+    dt: f64,
+    alpha: f64,
+    recovery_speed: f64,
+    full_inertia: bool,
+) -> i32 {
+    use crate::collision::system::RigidContact;
+    use crate::multicore_contact::constraints::{Body, RigidRigid, MAX_BODIES};
+    use crate::multicore_contact::solver::MAX_CONTACTS;
+    let Some(layout) = mode(layout) else {
+        return -1;
+    };
+    let (nc, nb) = (contacts as usize, bodies as usize);
+    if nc > MAX_CONTACTS || nb > MAX_BODIES {
+        return -1;
+    }
+    DATA.with_borrow_mut(|data| {
+        if data.len() != 20 * nc + 30 * nb {
+            return -1;
+        }
+        let (list, states) = data.split_at(20 * nc);
+        let index = |v: f64| {
+            ((0. ..MAX_BODIES as f64).contains(&v) && v.fract() == 0.).then_some(v as usize)
+        };
+        let mut rigid = Vec::with_capacity(nc);
+        let mut materials = Vec::with_capacity(nc);
+        for c in list.as_chunks::<20>().0 {
+            let (Some(a), Some(b)) = (index(c[0]), index(c[1])) else {
+                return -1;
+            };
+            let v = |k: usize| Vec3::new(c[k], c[k + 1], c[k + 2]);
+            rigid.push(RigidContact {
+                bodies: (a, b),
+                point_a: v(2),
+                point_b: v(5),
+                normal: v(8),
+                depth: c[11],
+                ..RigidContact::default()
+            });
+            materials.push(Contact {
+                friction: [c[12], c[13], c[14]],
+                cohesion: c[15],
+                compliance: [c[16], c[17], c[18], c[19]],
+                ..Contact::default()
+            });
+        }
+        let mut list = Vec::with_capacity(nb);
+        let (mut v, mut hf) = (Vec::with_capacity(6 * nb), Vec::with_capacity(6 * nb));
+        for s in states.as_chunks::<30>().0 {
+            if s[7] != 0. && s[7] != 1. {
+                return -1;
+            }
+            list.push(Body {
+                position: Vec3::new(s[0], s[1], s[2]),
+                rotation: Quat::new(s[3], s[4], s[5], s[6]),
+                active: s[7] == 1.,
+                inverse_mass: s[8],
+                inverse_inertia: [
+                    [s[9], s[10], s[11]],
+                    [s[12], s[13], s[14]],
+                    [s[15], s[16], s[17]],
+                ],
+            });
+            v.extend_from_slice(&s[18..24]);
+            hf.extend_from_slice(&s[24..30]);
+        }
+        let Some(built) = RigidRigid::new(
+            layout,
+            &rigid,
+            &materials,
+            &list,
+            dt,
+            alpha,
+            recovery_speed,
+            full_inertia,
+        ) else {
+            return -1;
+        };
+        let Some(m_invk) = built.free_velocity(&v, &hf) else {
+            return -1;
+        };
+        let Some(r_full) = built.rhs(&m_invk) else {
+            return -1;
+        };
+        let flat = |entries: &[(usize, usize, f64)]| {
+            entries
+                .iter()
+                .flat_map(|&(i, j, x)| [i as f64, j as f64, x])
+                .collect::<Vec<_>>()
+        };
+        data.clear();
+        data.push(built.m_inv_d().len() as f64);
+        data.extend_from_slice(&r_full);
+        data.extend_from_slice(built.bias());
+        data.extend_from_slice(built.problem().compliance());
+        data.extend_from_slice(&m_invk);
+        data.extend(flat(built.d_t()));
+        data.extend(flat(built.m_inv_d()));
+        built.d_t().len() as i32
+    })
+}
+
 /// One `ChSolverMulticore*` solve of a rigid contact Schur problem. DATA
 /// holds the contacts (sliding, rolling, spinning friction, cohesion), the
 /// `nd` entries of D^T and the `nm` entries of M^-1 D as (row, column,

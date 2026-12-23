@@ -205,6 +205,11 @@ impl SchurProblem {
         self.e.len()
     }
 
+    /// The compliance diagonal E.
+    pub fn compliance(&self) -> &[f64] {
+        &self.e
+    }
+
     /// `ChIterativeSolverMulticoreNSC::SetR`: rows of the stage keep the full
     /// right-hand side, the others are zero.
     pub fn stage_rhs(&self, stage: Mode, r_full: &[f64]) -> Option<Vec<f64>> {

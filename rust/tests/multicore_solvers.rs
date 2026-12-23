@@ -534,3 +534,37 @@ fn rejected_contact_rows() {
     )
     .is_none());
 }
+
+#[test]
+fn bb_falls_back_to_fixed_steps_without_curvature() {
+    // N = 0: every step has s·y = 0, so BB takes the fallback steps 0.11
+    // (after even iterations) and 0.12 (odd) after the initial 1e-4. A
+    // pull of r = -1 against a cohesion of 0.15 moves γ down until the
+    // clamp, with a smaller projected residual at every iteration.
+    let p = SchurProblem::new(Mode::Normal, &[[0., 0., 0., 0.15]], 1, &[], &[], &[0.]).unwrap();
+    for (limit, expect) in [(1, -1e-4), (2, -1e-4 - 0.11), (3, -0.15)] {
+        let mut gamma = [0.];
+        let out = p
+            .solve(
+                SolverType::Bb,
+                Mode::Normal,
+                limit,
+                &[-1.],
+                &mut gamma,
+                &settings(0.),
+            )
+            .unwrap();
+        assert_eq!(out.performed, limit);
+        assert!((gamma[0] - expect).abs() < 1e-15, "{limit}: {}", gamma[0]);
+    }
+}
+
+#[test]
+fn orthogonalize_switches_axis_below_the_threshold() {
+    // |U × Y| = 5e-5 is below 1e-4: the X axis is used.
+    let (_, w) = orthogonalize(Vec3::new(5e-5, 1., 0.));
+    assert_eq!(w, Vec3::new(0., 0., -1.));
+    // |U × Y| = 2e-4 keeps Y.
+    let (_, w) = orthogonalize(Vec3::new(2e-4, 1., 0.));
+    assert_eq!(w, Vec3::new(0., 0., 1.));
+}

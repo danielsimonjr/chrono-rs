@@ -2527,6 +2527,19 @@ and 10000 iterations; invalid input leaves the impulses unchanged.
 `multicore_contact::settings` holds the defaults of `solver_settings` and
 `solver_measures`, one test each.
 
+`multicore_contact::constraints::RigidRigid` builds the rows of
+ChConstraintRigidRigid from the contacts of the multicore collision system
+(`RigidContact`) and the body states: `Build_D` with `Orthogonalize`, b and E
+of `Build_b` and `Build_E`, the inverse mass matrix with the full or the
+diagonal inertia tensor, M^-1 D, `M_invk = v + M^-1 hf`, `R_full` and the
+velocity of `ComputeImpulses`. On the same three compiled steps every entry of
+D^T and M^-1 D, b, E, `M_invk` and `R_full` matches bit for bit, and the
+built problem gives the same APGD result as the compiled one;
+`buildMulticoreContacts` returns them in Wasm and feeds
+`solveMulticoreContacts`. A build takes at most 2048 contacts and 4096
+bodies. Mutations of one sign, factor or branch in the solvers, the sum order
+and the Jacobian each fail a test.
+
 ### Blender scene options
 
 To show mate axes, provide `frameLinks` with a list for each frame.

@@ -6,6 +6,7 @@
 //! needed to evolve angular momentum. No adhesion, compliance,
 //! restitution or continuous collision detection.
 
+use super::constraints::orthogonalize;
 use super::settings::{SolverSettings, SolverType};
 use super::solver::{self, Operator};
 use super::spheres::{FixedBox, Hit, Partner, Settings, Sphere};
@@ -182,13 +183,7 @@ impl System {
         for ((positive, negative, normal, arm, other), &offset) in
             sphere_rows.chain(box_rows).zip(bias)
         {
-            // ChConstraintUtils::Orthogonalize, including its near-Y fallback.
-            let mut w = normal.cross(Vec3::Y);
-            if w.norm_squared().sqrt() < 0.0001 {
-                w = normal.cross(Vec3::X);
-            }
-            let w = w / w.norm_squared().sqrt();
-            let v = w.cross(normal);
+            let (v, w) = orthogonalize(normal);
             let row = |axis: Vec3, bias: f64| {
                 let mut row = Row {
                     positive,
