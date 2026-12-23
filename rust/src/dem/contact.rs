@@ -199,7 +199,8 @@ impl ContactSolver<'_> {
                 };
                 let law = properties[wall];
                 let time = super::record::collision_time(law.e, radius, law.beta, mass, pi);
-                (time.is_none_or(|t| duration > t), time.unwrap_or(0.))
+                let acts = super::record::rolling_acts(law.e, radius, law.beta, mass, duration, pi);
+                (acts, time.unwrap_or(0.))
             }
             _ => (true, 0.),
         };

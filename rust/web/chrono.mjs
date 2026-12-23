@@ -11371,6 +11371,36 @@ export async function demTouchedSubdomains(source, { subdomains, subdomainSize, 
     return Array.from(geometryResult(wasm, size), s => s < 0 ? null : s);
 }
 
+// materialPropertyCombine of ChDemUtilities.h: the effective Young's and shear
+// moduli (Pa) of two materials.
+export async function demMaterialPropertyCombine(source, { young, poisson }) {
+    const wasm = await instantiate(source);
+    check(Array.isArray(young) && young.length === 2 && Array.isArray(poisson) && poisson.length === 2);
+    check([...young, ...poisson].every(Number.isFinite));
+    const size = wasm.dem_material_property_combine(young[0], young[1], poisson[0], poisson[1]);
+    check(size === 2);
+    const [e, g] = geometryResult(wasm, size);
+    return { young: e, shear: g };
+}
+
+// pretty_format_bytes of ChDemUtilities.h for a byte count (a safe integer or
+// a BigInt up to 2^64 - 1).
+export async function demPrettyFormatBytes(source, bytes) {
+    const wasm = await instantiate(source);
+    const count = typeof bytes === "bigint" ? bytes : (check(Number.isSafeInteger(bytes)), BigInt(bytes));
+    check(count >= 0n && count < 1n << 64n);
+    return new TextDecoder().decode(readBytes(wasm, wasm.dem_pretty_format_bytes(count)));
+}
+
+// beta = ln e / sqrt(ln² e + pi²) of the material-based law as the compiled
+// pair line of ChDemSMC.cuh or boundary line of ChDemBoundaryConditions.cuh
+// computes it, with float logarithms.
+export async function demRestitutionBeta(source, restitution, { boundary = false } = {}) {
+    const wasm = await instantiate(source);
+    check(typeof boundary === "boolean" && Number.isFinite(restitution) && restitution >= 0 && restitution <= 1);
+    return wasm.dem_restitution_beta(restitution, boundary ? 1 : 0);
+}
+
 export async function demRollingDelay(source, { boundary = false, young, radius, beta, mass, duration }) {
     const wasm = await instantiate(source);
     check(typeof boundary === "boolean" && [young, radius, beta, mass, duration].every(Number.isFinite));

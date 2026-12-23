@@ -3005,6 +3005,16 @@ collision time of a contact before rolling resistance acts, as
 `evaluateRollingFriction` does; `demRollingDelay` replays the compiled
 function (`rust/tests/dem_rolling_delay.rs`).
 
+The material-based law derives its damping factor beta = ln e / sqrt(ln² e +
+pi²) from the restitution as the compiled C++ does, with float logarithms,
+`PI_F` = 3.1415926 for grain pairs and float arithmetic throughout for
+boundaries; `demRestitutionBeta` and `dem::restitution_beta` give it, and
+`rust/tests/dem_restitution.rs` matches the host build of both lines exactly
+(the double formula differs by up to 8.5e-8 relative).
+`demMaterialPropertyCombine` and `demPrettyFormatBytes` (`dem::utilities`)
+are `materialPropertyCombine` and `pretty_format_bytes` of
+`ChDemUtilities.h`, replayed against the header compiled as it is.
+
 A grain has at most 12 contact partners in one step
 (`MAX_SPHERES_TOUCHED_BY_SPHERE`, `dem::MAX_PARTNERS`): every touching grain
 counts, and with friction the walls, planes, cylinders, boundary spheres and

@@ -9,7 +9,7 @@ use chrono_rs::{
         record::{
             collision_time, rolling_acts, ContactPartner, ContactRecord, BOUNDARY_PI, PAIR_PI,
         },
-        Dem, Friction, Material, Plane,
+        restitution_beta, Dem, Friction, Material, Plane,
     },
     math::Vec3,
 };
@@ -182,8 +182,7 @@ fn material_rolling_waits_one_collision_time_on_a_wall() {
     assert!(d.set_angular_velocity(id, Vec3::new(5., 0., 0.)));
     // E* of two equal materials and the beta of restitution 0.5.
     let e = 1. / (2. * (1. - 0.25 * 0.25) / 5e4);
-    let ln = 0.5_f64.ln();
-    let beta = ln / (ln * ln + std::f64::consts::PI.powi(2)).sqrt();
+    let beta = restitution_beta(0.5, true);
     let t = collision_time(e, 1., beta, 2., BOUNDARY_PI).unwrap();
     let dt = t / 3.5;
     let mut acted = Vec::new();
@@ -217,8 +216,7 @@ fn material_pair_rolling_records_the_relative_spin() {
     d.add_particle(Vec3::new(1.98, 0., 0.), Vec3::ZERO).unwrap();
     assert!(d.set_angular_velocity(1, Vec3::new(0., 0., 4.)));
     let e = 1. / (2. * (1. - 0.25 * 0.25) / 5e4);
-    let ln = 0.5_f64.ln();
-    let beta = ln / (ln * ln + std::f64::consts::PI.powi(2)).sqrt();
+    let beta = restitution_beta(0.5, false);
     let t = collision_time(e, 0.5, beta, 1., PAIR_PI).unwrap();
     d.step(t * 1.01).unwrap();
     let r = d.contacts().unwrap()[0];

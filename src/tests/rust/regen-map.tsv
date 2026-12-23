@@ -203,9 +203,11 @@ dem-mesh-rolling.csv	dem-mesh-rolling	?	-
 dem-mesh-seam.csv	dem-mesh-rolling	?	-
 dem-json.csv	dem-json		dem-json.csv
 dem-sphere-decomp.csv	dem-sphere-decomp		dem-sphere-decomp.csv
+dem-restitution.csv	dem-restitution		dem-restitution.csv
 dem-rolling-delay.csv	dem-rolling-delay		dem-rolling-delay.csv
 dem-subdomains.csv	dem-subdomains		dem-subdomains.csv
 dem-units.csv	dem-units		dem-units.csv
+dem-utilities.csv	dem-utilities		dem-utilities.csv
 direct-diagnostics.csv	direct-diagnostics		cpp.csv
 distance-constraints.csv	distance-constraints		distance-constraints.csv
 distance-descriptor.csv	distance-constraints	--descriptor	distance-descriptor.csv

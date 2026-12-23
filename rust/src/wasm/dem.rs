@@ -836,6 +836,42 @@ pub extern "C" fn dem_particle_acceleration(particle: usize) -> usize {
     vector_out(SYSTEM.with_borrow(|slot| slot.as_ref()?.particle_acceleration(particle)))
 }
 
+/// materialPropertyCombine of ChDemUtilities.h: writes E_eff and G_eff (Pa)
+/// and returns 2, or 0 for a modulus that is not positive and finite.
+#[no_mangle]
+pub extern "C" fn dem_material_property_combine(y1: f64, y2: f64, nu1: f64, nu2: f64) -> usize {
+    let Some((e, g)) = crate::dem::utilities::material_property_combine(y1, y2, nu1, nu2) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend([e, g]);
+        out.len()
+    })
+}
+
+/// pretty_format_bytes of ChDemUtilities.h: leaves the text in the byte
+/// buffer and returns its length.
+#[no_mangle]
+pub extern "C" fn dem_pretty_format_bytes(bytes: u64) -> usize {
+    let text = crate::dem::utilities::pretty_format_bytes(bytes).into_bytes();
+    let len = text.len();
+    INPUT.with(|input| input.replace(text));
+    len
+}
+
+/// beta of the material-based law for a restitution in [0, 1], as the pair
+/// line of ChDemSMC.cuh (boundary 0) or the boundary line of
+/// ChDemBoundaryConditions.cuh (boundary 1) computes it. NaN for another
+/// restitution or flag.
+#[no_mangle]
+pub extern "C" fn dem_restitution_beta(restitution: f64, boundary: u32) -> f64 {
+    if boundary > 1 || !(0.0..=1.0).contains(&restitution) {
+        return f64::NAN;
+    }
+    crate::dem::restitution_beta(restitution, boundary == 1)
+}
+
 /// evaluateRollingFriction (kind 0) and EvaluateRollingFriction (kind 1):
 /// writes whether rolling acts and t_collision (-1 for none). Returns 2, or
 /// 0 for a bad kind.

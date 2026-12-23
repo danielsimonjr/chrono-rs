@@ -89,6 +89,9 @@ fn touched_subdomains_match_the_compiled_kernel() {
 fn subdomain_triplets_outside_the_domain_have_no_id() {
     let su = units([2, 3, 4], [6, 6, 6], 2);
     assert_eq!(su.subdomain_of([1, 2, 3]), Some(23));
+    // SDIDTriplet and getSDTripletFromID invert it.
+    assert_eq!(su.triplet(23), Some([1, 2, 3]));
+    assert_eq!(su.triplet(24), None);
     assert_eq!(su.subdomain_of([0, 0, 0]), Some(0));
     for t in [[2, 0, 0], [0, 3, 0], [0, 0, 4], [-1, 0, 0]] {
         assert_eq!(su.subdomain_of(t), None);
