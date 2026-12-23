@@ -1475,6 +1475,53 @@ console.log(command.drive[0], command.steer, rover.parts().length, rover.links()
 
 Native Rust provides `robot::curiosity::Curiosity` and `robot::viper::Viper`.
 
+### RoboSimian
+
+`createRoboSimian` builds the quadruped of `RoboSimian`: the chassis, the
+optional sled and the ten bodies of each limb with their tabulated mass
+properties, the welds and joint motors with their world frames, and the
+driver part of `DoStepDynamics` over the 32-motor tables of
+`data/robot/robosimian/actuation`.
+
+```js
+import { createRoboSimian } from "./chrono.mjs";
+
+const robot = await createRoboSimian(source, { position: [0, 0, 1], sled: true, wheelMode: "speed" });
+await robot.setDriver({ start, cycle, stop, repeat: true, pose: 1, hold: 0.5 });
+const { phase, motors } = robot.update(0.25, 0.005);
+console.log(phase, motors[0], robot.masses().robot, robot.links().length);
+```
+
+- `update(time, step)` advances the `ChRobotActuation` phases and returns
+  the value and the two backward derivatives of each motor function, eight
+  per limb in FR, RR, RL, FL order. Each motor receives the negated table
+  value, as `RS_Limb::Activate` sets it.
+- With `wheelMode: "angle"` the wheel speeds of the tables are integrated
+  into wheel angles. The C++ writes those angles into the actuation vector
+  of the driver, so after the start-to-cycle change, each cycle restart,
+  the end of a cycle table that does not repeat and in driving mode
+  (`setDriver({ drivingMode: true })` or `setDrivingMode`) it integrates
+  the last angle instead of the speed; `setCompiledQuirks(true)`
+  reproduces that.
+- The C++ `GetMass` crashes without the sled; `masses()` leaves the sled
+  out. Tables are limited to 16 MiB of text and 65536 lines.
+- `step(dt)` runs `DoStepDynamics` in the air: the driver, the motor
+  functions and one step of the bodies, welds and joint motors, with gravity
+  along -z (`setGravity`, `setChassisFixed`). `state()` returns every body;
+  `translate(shift)` moves them all, as `Translate` does.
+  Without a driver 400 steps match the C++ to 1e-11. With the driving
+  tables they do too, except near the fastest swing of the pose phase and
+  at the change from Hold to Start, where they stay within 7.0e-10.
+  `motorAngles()` gives `GetMotorAngles` and `GetMotorOmegas`. An angle
+  motor, and in angle mode the wheel, reaches at most 3 rad.
+- `overrideContact(a, b, material)` applies the NSC composite material
+  override of the C++ callback (sled friction for the sled, else wheel
+  friction for a wheel, with cohesion, restitution and compliance cleared);
+  `defaultContactMaterial("nsc" | "smc")` gives the material of all parts.
+  Contact itself and the collision shapes are not modeled.
+
+Native Rust provides `robot::robosimian::RoboSimian`.
+
 ### Copter
 
 `createCopter` builds a multirotor of `Copter<nop>`: a chassis and one
