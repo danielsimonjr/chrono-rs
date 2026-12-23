@@ -2,7 +2,7 @@
 # Usage: bash wheeled-queries.sh BUILD OUT (shared Chrono_core and Chrono_vehicle)
 # The spindle and steering queries of ChWheeledVehicle on the JSON HMMWV of wheeled-sync.sh (4WD shaft driveline,
 # simple brakes, shaft engine and automatic transmission, TMeasy tires, flat RigidTerrain with friction 0.9f),
-# stepped by Synchronize and Advance for 0.25 s in steps of 1 ms from (0, 0, 0.5) at 5 m/s, with
+# stepped by Synchronize and Advance for 0.34 s in steps of 1 ms from (0, 0, 0.5) at 5 m/s, with
 # EnableBrakeLocking(true). ChVehicle::Initialize gives the speed to the chassis body alone; here every vehicle body
 # starts with it, as in the Rust installation. Driver inputs (time t in s): steering 0.5 t / 0.1 up to 0.5, throttle 0, braking 1 from
 # 0.1 s to 0.18 s and 0 otherwise. Barzilai-Borwein with 2000 iterations.
@@ -65,7 +65,7 @@ int main(int argc, char** argv) {
             std::printf(",%.17g", v[k]);
     };
     const double step = 1e-3;
-    for (int i = 0; i <= 250; i++) {
+    for (int i = 0; i <= 340; i++) {
         double t = vehicle.GetChTime();
         if (i % 10 == 0) {
             std::printf("%d,%.17g", i, t);

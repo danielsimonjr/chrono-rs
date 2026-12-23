@@ -1,7 +1,7 @@
 //! The spindle, steering, brake locking and collision queries of
 //! `WheeledVehicle` on the JSON HMMWV of wheeled_sync.rs, against the
 //! compiled ChWheeledVehicle (src/tests/rust/wheeled-queries.sh,
-//! wheeled-queries.csv): 0.25 s at 5 m/s with steering and a braking input of
+//! wheeled-queries.csv): 0.34 s at 5 m/s with steering and a braking input of
 //! 1 that locks the hubs from 0.1 s to 0.18 s.
 //!
 //! The state columns carry the settling drift of wheeled_sync.rs; the
@@ -44,15 +44,16 @@ const PARTS: [&str; 8] = [
 
 /// Tolerances of a spindle: position (m), axis, spin angle (rad), velocity
 /// (m/s), angular velocity and GetSpindleOmega (rad/s) and
-/// GetSteeringAngle (rad).
+/// GetSteeringAngle (rad). Measured natively and through Wasm: 1.4e-3,
+/// 7.7e-4, 1.6e-3, 5.5e-3, 0.048, 0.049 and 1.3e-4.
 const TOLERANCE: [(usize, f64); 7] = [
-    (3, 5e-3),
-    (3, 5e-3),
-    (1, 0.05),
-    (3, 0.1),
-    (3, 1.),
-    (1, 1.),
+    (3, 3e-3),
+    (3, 2e-3),
     (1, 5e-3),
+    (3, 0.015),
+    (3, 0.12),
+    (1, 0.12),
+    (1, 4e-4),
 ];
 /// GetSteeringAngle for the compiled orientations.
 const EXACT: f64 = 1e-12;
@@ -119,7 +120,7 @@ fn compiled_queries() {
     car.enable_brake_locking(&mut world, true).unwrap();
     let mut worst = [0_f64; 7];
     let mut next = rows[1..].iter();
-    for i in 0..=250 {
+    for i in 0..=340 {
         let t = i as f64 * 1e-3;
         if i % 10 == 0 {
             let row = next.next().unwrap();

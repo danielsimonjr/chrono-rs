@@ -1,12 +1,13 @@
 // The spindle, steering, brake locking and collision queries of the synced HMMWV through Wasm, against the compiled
 // vehicle table of rust/tests/wheeled_queries.rs (wheeled-queries.csv), with the same declared tolerances: position
-// 5e-3 m, axis 5e-3, spin angle 0.05 rad, velocity 0.1 m/s, angular velocity and omega 1 rad/s, steering angle 5e-3 rad.
+// 3e-3 m, axis 2e-3, spin angle 5e-3 rad, velocity 0.015 m/s, angular velocity and omega 0.12 rad/s, steering angle
+// 4e-4 rad.
 // Usage: node wheeled_queries.mjs [WASM]
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createShaftCoupledSystem } from "../web/chrono.mjs";
 
-const TOLERANCE = [[3, 5e-3], [3, 5e-3], [1, 0.05], [3, 0.1], [3, 1], [1, 1], [1, 5e-3]];
+const TOLERANCE = [[3, 3e-3], [3, 2e-3], [1, 5e-3], [3, 0.015], [3, 0.12], [1, 0.12], [1, 4e-4]];
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const read = file => readFile(new URL(`../../data/vehicle/hmmwv/${file}.json`, import.meta.url), "utf8");
@@ -49,7 +50,7 @@ const turn = ([aw, ax, ay, az], [w, x, y, z]) => [aw * w + ax * x + ay * y + az 
     -aw * x + ax * w - ay * z + az * y, -aw * y + ax * z + ay * w - az * x, -aw * z - ax * y + ay * x + az * w];
 const worst = TOLERANCE.map(() => 0);
 let row = 1;
-for (let i = 0; i <= 250; ++i) {
+for (let i = 0; i <= 340; ++i) {
     const t = i * 1e-3;
     if (i % 10 === 0) {
         const c = rows[row++];
