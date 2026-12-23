@@ -26,4 +26,4 @@ git archive --format=tar.gz --prefix=chrono-rs/ HEAD -- \
     data/vehicle/cosim/tire/tire_coarse.obj \
     data/vehicle/terrain/meshes/test_terrain_irregular.obj data/vehicle/terrain/meshes/halfround_100mm.obj \
     data/vehicle/terrain/height_maps/bump64.bmp \
-    data/vehicle/generic/driver/Sample_Maneuver.txt data/fsi-tdpf/sphere_5.0/sphere.h5 data/fsi-tdpf/sphere_0.12/sphere.h5 data/fsi-tdpf/oswec/oswec.h5
+    data/vehicle/generic/driver/Sample_Maneuver.txt data/fsi-tdpf/sphere_5.0/sphere.h5 data/fsi-tdpf/sphere_0.12/sphere.h5 data/fsi-tdpf/oswec/oswec.h5 data/fsi-tdpf/rm3/rm3.h5

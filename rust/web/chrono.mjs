@@ -17322,6 +17322,52 @@ async function createRover(source, kind, names, meshes, options) {
                 shaftLoad: Array.from(r.slice(n + 8)),
             };
         },
+        // Update with the simulation time and shaft speeds, then one step of `dt` seconds.
+        step(dt) {
+            check(Number.isFinite(dt) && dt > 0 && wasm.rover_step(dt));
+        },
+        time() {
+            return wasm.rover_time();
+        },
+        // Reproduce the compiled C++: a new steering or lift angle acts one step late without contacts. Off by default.
+        setCompiledQuirks(on) {
+            check(typeof on === "boolean" && wasm.rover_compiled_quirks(on));
+        },
+        // Body `index` (the 21 C++ bodies of a Viper, the 18 of a Curiosity): reference frame pose and motion in the world.
+        // `compiled` gives the part accelerations of the step before, as the C++ part getters.
+        partMotion(index, { compiled = false } = {}) {
+            check(Number.isInteger(index) && index >= 0 && index < (kind === "viper" ? 21 : 18) && typeof compiled === "boolean");
+            const r = geometryResult(wasm, wasm.rover_part_motion(index, compiled));
+            check(r.length === 19);
+            return {
+                position: Array.from(r.slice(0, 3)), rotation: Array.from(r.slice(3, 7)), velocity: Array.from(r.slice(7, 10)),
+                angularVelocity: Array.from(r.slice(10, 13)), acceleration: Array.from(r.slice(13, 16)),
+                angularAcceleration: Array.from(r.slice(16, 19)),
+            };
+        },
+        // Wheel loads, shaft and motor handles (the drive motor is null under DC motor control); a Viper adds its
+        // steering motor angle and suspension spring.
+        wheelState(id) {
+            const r = geometryResult(wasm, wasm.rover_wheel_state(wheel(id)));
+            check(r.length === (kind === "viper" ? 20 : 17));
+            const nullable = v => Number.isNaN(v) ? null : v;
+            const state = {
+                contactForce: Array.from(r.slice(0, 3)), contactTorque: Array.from(r.slice(3, 6)),
+                appliedForce: Array.from(r.slice(6, 9)), appliedTorque: Array.from(r.slice(9, 12)),
+                tractionTorque: r[12], shaftSpeed: r[13], shaftLoad: r[14],
+            };
+            if (kind === "curiosity")
+                return { ...state, driveAngle: nullable(r[15]), driveRate: nullable(r[16]) };
+            return { ...state, steerAngle: r[15], driveAngle: nullable(r[16]), driveRate: nullable(r[17]), springLength: r[18], springForce: r[19] };
+        },
+        // Steering motor angle and rate: the motor of wheel 0 to 3 of a Viper; the rocker (0, 1) and bogie (2, 3)
+        // motors of a Curiosity, left then right.
+        steerMotor(motor) {
+            check(Number.isInteger(motor) && motor >= 0 && motor < 4);
+            const r = geometryResult(wasm, wasm.rover_steer_motor(motor));
+            check(r.length === 2);
+            return { angle: r[0], rate: r[1] };
+        },
     };
 }
 
@@ -21889,6 +21935,8 @@ function tdpfHydroInit(wasm, bytes, bodies, options) {
         radiation.taperFinal ?? 0, pick(options.excitationMethod, ["auto", "irf", "fd"], "auto"),
         pick(options.interpolation, ["cartesian", "polar"], "cartesian"), options.rampDuration ?? 0,
         options.excitationTruncationTime ?? 0, ...gravity, options.compiledQuirks ? 1 : 0,
+        pick(radiation.method, ["rirf", "state_space"], "rirf"), radiation.maxOrder ?? 10, radiation.r2Threshold ?? 0.95,
+        radiation.maxHankelSize ?? 200, radiation.r2NumSamples ?? 50,
     ];
     const parts = partitions.flatMap(p => [
         pick(p.spectrum, ["jonswap", "pierson_moskowitz"], "jonswap"), p.hs ?? 0, p.tp ?? 0, p.gamma ?? 3.3,
@@ -21908,7 +21956,9 @@ function tdpfHydroInit(wasm, bytes, bodies, options) {
 // phaseRad, nOmega, nTheta, omegaMin, omegaMax, seed, partitions: [{ spectrum: "jonswap" |
 // "pierson_moskowitz", hs, tp, gamma, spreading: "none" | "cos2s", meanDirectionDeg, s }], etaRecord:
 // [[time, elevation], ...] }, radiation { truncationTime, smoothing: "none" | "sg" | "moving_average",
-// window, taper, taperStart, taperEnd, taperFinal }, excitationMethod: "auto" | "irf" | "fd",
+// window, taper, taperStart, taperEnd, taperFinal, method: "rirf" | "state_space" (ChTdpfRadiationMethod; the
+// state space is fitted with maxOrder ≤ 32, r2Threshold, maxHankelSize, r2NumSamples of ChTdpfStateSpaceOptions) },
+// excitationMethod: "auto" | "irf" | "fd",
 // interpolation: "cartesian" | "polar", rampDuration, excitationTruncationTime, gravity [x, y, z],
 // compiledQuirks (wave numbers with the gravity of the file as compiled, see HydroOptions in Rust).
 // Loads are in N and N·m at the body reference, states in m, m/s and rad/s (absolute frame).
@@ -21939,7 +21989,12 @@ export async function createTdpfHydro(source, bytes, bodies = 1, options = {}) {
             return { elevation, velocity: rest.slice(0, 3), acceleration: rest.slice(3) };
         },
         reset() { query(3); },
+        // The co-simulation step h (s) of OnDoStepDynamics: the state-space radiation integrates its
+        // first evaluation after a reset over h (0.001 s with compiledQuirks or without a step).
+        setStep(h) { query(7, h); },
         equilibrium: () => groups(query(4), 3),
+        // Fitted state-space kernels (radiation method "state_space"): { i, j, r2, modes }.
+        stateSpacePairs: () => groups(query(6).subarray(1), 4).map(([i, j, r2, modes]) => ({ i, j, r2, modes })),
         waveComponents: () => components === 0 ? [] : groups(query(5), 5)
             .map(([omega, k, direction, amplitude, phase]) => ({ omega, k, direction, amplitude, phase })),
         // Free bodies (FloatingSystem): per body { mass, inertia (3×3 rows), position, rotation,
@@ -21970,6 +22025,33 @@ export async function createTdpfHydro(source, bytes, bodies = 1, options = {}) {
                     return { ...state(data), loads: groups(data.subarray(1 + 13 * bodies), 6).map(load) };
                 },
                 massMatrix: () => groups(run(3), 6 * bodies),
+                // Joints and springs before the first step (tdpf::constraints): { kind: "lock" |
+                // "revolute" | "prismatic", body1, body2 (index, null for the fixed ground), frame1,
+                // frame2: { position, rotation [w, x, y, z] } } as ChLinkLock::Initialize(body1, body2,
+                // false, frame1, frame2), or { kind: "spring", body1, body2, point1, point2, stiffness
+                // (N/m), damping (N·s/m) } as ChLinkTSDA; absolute at the current poses. `recovery` is the
+                // clamp of C / h (m/s, ChSystem::SetMaxPenetrationRecoverySpeed). Throws on invalid links.
+                // ChFsiSystemTDPF::SetBodyAddedMassBlocks: per body 6 rows of 6N values (kg, kg·m,
+                // kg·m², inertial frame about the body reference), unshifted. Throws on another size.
+                setAddedMassBlocks(blocks) {
+                    check(Array.isArray(blocks) && blocks.length === bodies);
+                    const input = blocks.flat(2);
+                    check(input.length === 36 * bodies * bodies && input.every(v => typeof v === "number"));
+                    writeVectors(wasm, wasm.mesh_values, input);
+                    check(wasm.tdpf_floating_added_mass());
+                },
+                links(list, recovery = 0.6) {
+                    check(Array.isArray(list) && list.length <= 64 && Number.isFinite(recovery));
+                    const body = b => (b === null ? -1 : b);
+                    const frame = f => [...f.position, ...f.rotation];
+                    const input = list.flatMap(l => l.kind === "spring"
+                        ? [3, body(l.body1), body(l.body2), ...l.point1, ...l.point2, l.stiffness, l.damping, 0, 0, 0, 0, 0, 0]
+                        : [["lock", "revolute", "prismatic"].indexOf(l.kind), body(l.body1), body(l.body2),
+                            ...frame(l.frame1), ...frame(l.frame2)]);
+                    check(input.length === 17 * list.length && input.every(v => typeof v === "number"));
+                    writeVectors(wasm, wasm.mesh_values, input);
+                    check(wasm.tdpf_floating_links(list.length, recovery));
+                },
             };
         },
     };
@@ -22147,8 +22229,21 @@ export async function fmiUnitDescription(source, model) {
 export async function createFmiPathFollower(source, path, { modelExchange = false, compiledQuirks = false } = {}) {
     check(typeof path === "string" && path.length <= 1048576);
     check(typeof modelExchange === "boolean" && typeof compiledQuirks === "boolean");
-    const wasm = await geometryInput(source, path);
-    check(wasm.fmi_unit_new(modelExchange ? 1 : 0, compiledQuirks));
+    return fmiUnit(await geometryInput(source, path), modelExchange ? 1 : 0, compiledQuirks);
+}
+
+// FMU_ForceElementTire (co-simulation): a TMeasy tire on a spindle whose state is an input, over
+// a locally flat terrain given by terrain_height, terrain_normal and terrain_mu. `tire` is the
+// text of the TMeasy tire JSON file that tire_JSON names. By default the contact plane passes
+// through terrain_height and the bristles integrate over each step; with compiledQuirks the
+// plane passes through height 0 and every step integrates the bristles over 1 ms, as compiled.
+export async function createFmiForceElementTire(source, tire, { compiledQuirks = false } = {}) {
+    check(typeof tire === "string" && tire.length <= 1048576 && typeof compiledQuirks === "boolean");
+    return fmiUnit(await geometryInput(source, tire), 2, compiledQuirks);
+}
+
+function fmiUnit(wasm, kind, compiledQuirks) {
+    check(wasm.fmi_unit_new(kind, compiledQuirks));
     const rows = fmiRows(fmiText(wasm, wasm.fmi_unit_rows()));
     const references = new Map(rows.filter(r => r[0] === "var" && r[4] === "Real").map(r => [r[2], Number(r[3])]));
     const reference = name => {
@@ -22175,6 +22270,66 @@ export async function createFmiPathFollower(source, path, { modelExchange = fals
             return Array.from(geometryResult(wasm, n));
         },
         terminate() { check(wasm.fmi_unit_terminate()); },
+    };
+}
+
+// ChExternalFmu: a model-exchange FMU wrapped as an ODE item of a ChSystemSMC that holds only
+// it (explicit Euler on the FMU derivatives). `model` is "vdp2" or "vdp3", the Van der Pol
+// units FMU2me_vdp and FMU3me_vdp of the Chrono::FMI demos. Inputs are sines { amplitude,
+// rate (rad/s), phase, shift } given as a std::function (`function`) or a ChFunctionSine
+// (`chFunction`). A name set twice keeps its first value, as in the C++. With compiledQuirks FMI 3
+// string parameters pass every name, as compiled.
+export async function createExternalFmu(source, model = "vdp2", { compiledQuirks = false } = {}) {
+    const index = ["vdp2", "vdp3"].indexOf(model);
+    check(index >= 0 && typeof compiledQuirks === "boolean");
+    const wasm = await instantiate(source);
+    check(typeof wasm.fmi_external_load === "function");
+    const numStates = wasm.fmi_external_load(index, compiledQuirks);
+    check(numStates >= 0);
+    const named = name => { check(typeof name === "string" && name.length <= 4096); writeText(wasm, name); };
+    const kinds = ["state", "input", "real", "int", "string"];
+    const kind = k => { const i = kinds.indexOf(k); check(i >= 0); return i; };
+    const finite = (...values) => check(values.every(Number.isFinite));
+    const input = (name, code, { amplitude = 1, rate = 1, phase = 0, shift = 0 } = {}) => {
+        finite(amplitude, rate, phase, shift);
+        named(name);
+        check(wasm.fmi_external_input(code, amplitude, rate, phase, shift));
+    };
+    const states = read => Array.from({ length: numStates }, (_, i) => {
+        const y = read(i);
+        check(!Number.isNaN(y));
+        return y;
+    });
+    return {
+        numStates,
+        // "state", "input", "real", "int" or "string": the names that the setter accepts, sorted.
+        list(k) {
+            const size = wasm.fmi_external_list(kind(k));
+            return size === 0 ? [] : fmiText(wasm, size).split("\n");
+        },
+        check(k, name) { const code = kind(k); named(name); return wasm.fmi_external_check(code) === 1; },
+        setInitialCondition(name, value) { finite(value); named(name); check(wasm.fmi_external_set(0, value)); },
+        setRealParameterValue(name, value) { finite(value); named(name); check(wasm.fmi_external_set(1, value)); },
+        setIntParameterValue(name, value) { check(Number.isInteger(value)); named(name); check(wasm.fmi_external_set(2, value)); },
+        setStringParameterValue(name, value) {
+            check(typeof name === "string" && typeof value === "string" && !name.includes("\0") && name.length + value.length <= 8192);
+            writeText(wasm, `${name}\0${value}`);
+            check(wasm.fmi_external_set_string());
+        },
+        setRealInputFunction(name, sine) { input(name, 0, sine); },
+        setRealInputChFunction(name, sine) { input(name, 1, sine); },
+        initialize() { check(wasm.fmi_external_initialize()); },
+        initialStates: () => states(i => wasm.fmi_external_initial_state(i)),
+        states: () => states(i => wasm.fmi_external_state(i)),
+        step(dt) { finite(dt); check(wasm.fmi_external_step(dt)); },
+        time: () => wasm.fmi_external_time(),
+        getRealVariable(name) {
+            named(name);
+            const value = wasm.fmi_external_get_real();
+            check(!Number.isNaN(value));
+            return value;
+        },
+        setRealVariable(name, value) { finite(value); named(name); check(wasm.fmi_external_set_real(value)); },
     };
 }
 

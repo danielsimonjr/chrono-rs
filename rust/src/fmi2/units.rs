@@ -5,7 +5,7 @@
 //! state, the access rules of `FmuVariable::IsSetAllowed`, the pre- and post-step
 //! callbacks around `DoStep` and `GetDerivatives`, and the model description that
 //! the C++ writes at build time. Value references are those of that description.
-use crate::fmi3::{Description, Exporter, MachineState, Type, Value, Version};
+use crate::fmi3::{Description, Exporter, MachineState, Type, Value};
 
 /// Largest number of internal steps of one communication interval.
 pub const MAX_STEPS: f64 = 1e5;
@@ -127,11 +127,12 @@ impl<M: Model> Component<M> {
         self.model.get(&v.name)
     }
 
-    /// `fmi2SetReal` and the other setters: refused when `IsSetAllowed` refuses
-    /// the variable in the current state or the model refuses the value.
+    /// `fmi2SetReal` and the other setters: refused when `IsSetAllowed` of the
+    /// description's standard refuses the variable in the current state or the
+    /// model refuses the value.
     pub fn set(&mut self, ty: Type, reference: u32, value: Value) -> Option<()> {
         let v = self.variable(ty, reference)?;
-        if !v.is_set_allowed(Version::Fmi2, self.state) {
+        if !v.is_set_allowed(self.description.version, self.state) {
             return None;
         }
         let name = v.name.clone();

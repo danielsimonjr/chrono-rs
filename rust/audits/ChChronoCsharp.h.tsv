@@ -1,0 +1,2 @@
+name	line	rust	js	evidence
+CH_CHRONOCSHARP	14	missing — n/a: export macro of the C# wrapper library; the C# bindings of rust/bindings call the C interface of rust/src/native.rs	missing — n/a: export macro of the C# wrapper library; the C# bindings of rust/bindings call the C interface of rust/src/native.rs	missing — n/a: export macro of the C# wrapper library; the C# bindings of rust/bindings call the C interface of rust/src/native.rs

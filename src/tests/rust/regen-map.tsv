@@ -385,7 +385,10 @@ fmi-drive.csv	fmi-drive	?	-
 fmi-vehicle.csv	fmi-drive	?	-
 fmi-description.csv	fmi-description	-	fmi-description.csv
 fmi-units.csv	fmi-units	-	fmi-units.csv
+fmi-external.csv	fmi-external		fmi-external.csv
 fmi2-visual-shapes.csv	fmi2-visual-shapes		fmi2-visual-shapes.csv
+fmu-tire-plane.csv	fmu-tire-plane		fmu-tire-plane.csv
+fmu-tire.csv	fmu-tire	-	fmu-tire.csv
 hdf5-utils.csv	hdf5-utils		cpp.csv
 hht-archive.csv	hht-archive		hht-archive.csv
 hht-checkpoint.csv	slider-assembly	--checkpoint	hht-checkpoint.csv
@@ -628,6 +631,8 @@ robot-scara.csv	robot-scara		cpp.csv
 robot-spherical.csv	robot-spherical		cpp.csv
 robot-torque.csv	robot-torque	?	-
 robot-viper.csv	robot-viper		cpp.csv
+robot-curiosity-step.csv	robot-curiosity-step		cpp.csv
+robot-viper-step.csv	robot-viper-step		cpp.csv
 ros-handlers.csv	ros-handlers	rust/src/ros/interfaces.rs	ros-handlers.csv and ros-handlers.hex
 ros-imu.csv	ros-imu	?	-
 ros-manager.csv	ros-manager		ros-manager.csv
@@ -773,6 +778,9 @@ tapered-frames.csv	tapered-fpm		tapered-frames.csv
 tapered-lumped.csv	tapered-fpm		tapered-lumped.csv
 tdpf-bemio.csv	tdpf-bemio		cpp.csv
 tdpf-floating.csv	tdpf-floating		tdpf-floating.csv
+tdpf-joints.csv	tdpf-joints		tdpf-joints.csv
+tdpf-added-mass.csv	tdpf-added-mass		tdpf-added-mass.csv
+tdpf-state-space.csv	tdpf-state-space		tdpf-state-space.csv
 tdpf-hydro.csv	tdpf-hydro		tdpf-hydro.csv
 tdpf-heave.csv	tdpf-heave	?	-
 tdpf-rm3.csv	tdpf-rm3	?	-
