@@ -157,6 +157,9 @@ impl Mbs {
     /// and after a checkpoint is read, so a gravity set by a frame
     /// acceleration (SetSolverGravity) acts one step late. By default it
     /// acts in the step it is set for, as ApplyFrameAcceleration documents.
+    /// The compiled timing is reproduced for a system without NSC contacts
+    /// only: a ChSystemNSC with contacts in the previous or the current step
+    /// updates before the step (ChSystem.cpp:1662) and uses the new gravity.
     pub fn set_compiled_quirks(&mut self, on: bool) {
         self.compiled_quirks = on;
     }
