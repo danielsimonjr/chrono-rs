@@ -11,17 +11,17 @@ SetAddedMassBlocks(const std::vector<ChMatrixDynamic<>> blocks)	107	missing — 
 SetAddedMassFrame(ChLoadHydrodynamics::AddedMassFrame frame)	115	missing — the rigid physics::System has no hydrodynamic added mass (ChLoadHydrodynamics); a configuration with added mass is rejected at initialization (Error::AddedMass)	missing — no JavaScript counterpart	rust/tests/precice_mbs.rs invalid_input_leaves_the_participant_unchanged
 SetAddedMassReferencePoints(const std::vector<ChVector3d>& points)	125	missing — the rigid physics::System has no hydrodynamic added mass (ChLoadHydrodynamics); a configuration with added mass is rejected at initialization (Error::AddedMass)	missing — no JavaScript counterpart	rust/tests/precice_mbs.rs invalid_input_leaves_the_participant_unchanged
 GetSystem()	128	rust/src/precice/mbs.rs Mbs::system	missing — no JavaScript counterpart	rust/tests/precice_mbs.rs frame_acceleration_acts_in_its_step_unless_compiled
-class BeforeStepDynamicsCallback	132	rust/src/precice/mbs.rs StepCallback, Mbs::set_before_step	tracePreciceMbs	rust/tests/precice_mbs.rs + rust/tests/precice_mbs.mjs — event 2 rows
+class BeforeStepDynamicsCallback	132	rust/src/precice/mbs.rs StepCallback, Mbs::set_before_step	tracePreciceMbs	rust/tests/precice_mbs.rs (not named) + rust/tests/precice_mbs.mjs — event 2 rows
 ~BeforeStepDynamicsCallback()	134	missing — not needed: a boxed closure	missing — no JavaScript counterpart	missing — not needed
-OnStepDynamics(double time, double step)	135	rust/src/precice/mbs.rs StepCallback	tracePreciceMbs	rust/tests/precice_mbs.rs + rust/tests/precice_mbs.mjs — event 2 rows
-class AfterStepDynamicsCallback	140	rust/src/precice/mbs.rs StepCallback, Mbs::set_after_step	tracePreciceMbs	rust/tests/precice_mbs.rs + rust/tests/precice_mbs.mjs — event 5 rows
+OnStepDynamics(double time, double step)	135	rust/src/precice/mbs.rs StepCallback	tracePreciceMbs	rust/tests/precice_mbs.rs (not named) + rust/tests/precice_mbs.mjs — event 2 rows
+class AfterStepDynamicsCallback	140	rust/src/precice/mbs.rs StepCallback, Mbs::set_after_step	tracePreciceMbs	rust/tests/precice_mbs.rs (not named) + rust/tests/precice_mbs.mjs — event 5 rows
 ~AfterStepDynamicsCallback()	142	missing — not needed: a boxed closure	missing — no JavaScript counterpart	missing — not needed
-OnStepDynamics(double time, double step)	143	rust/src/precice/mbs.rs StepCallback	tracePreciceMbs	rust/tests/precice_mbs.rs + rust/tests/precice_mbs.mjs — event 5 rows
+OnStepDynamics(double time, double step)	143	rust/src/precice/mbs.rs StepCallback	tracePreciceMbs	rust/tests/precice_mbs.rs (not named) + rust/tests/precice_mbs.mjs — event 5 rows
 RegisterBeforeStepDynamicsCallback(std::shared_ptr<BeforeStepDynamicsCallback> callback)	147	rust/src/precice/mbs.rs Mbs::set_before_step	tracePreciceMbs	rust/tests/precice_mbs.rs + rust/tests/precice_mbs.mjs — event 2 rows
 RegisterAfterStepDynamicsCallback(std::shared_ptr<AfterStepDynamicsCallback> callback)	150	rust/src/precice/mbs.rs Mbs::set_after_step	tracePreciceMbs	rust/tests/precice_mbs.rs + rust/tests/precice_mbs.mjs — event 5 rows
 GetNumFsiBodies()	154	rust/src/precice/mbs.rs Mbs::num_bodies, Solver::fsi_bodies	missing — no JavaScript counterpart	rust/tests/precice_mbs.rs invalid_input_leaves_the_participant_unchanged
 InitializeParticipant()	155	rust/src/precice/mbs.rs Solver::initialize for Mbs	tracePreciceMbs	rust/tests/precice_mbs.rs + rust/tests/precice_mbs.mjs — mesh registration rows 15 and seven rejected configurations
-OnReadData()	156	rust/src/precice/mbs.rs Mbs::apply	tracePreciceMbs	rust/tests/precice_mbs.rs + rust/tests/precice_mbs.mjs — accumulated forces and torques of every step (event 2)
+OnReadData()	156	rust/src/precice/mbs.rs Mbs::apply	tracePreciceMbs	rust/tests/precice_mbs.rs (not named) + rust/tests/precice_mbs.mjs — accumulated forces and torques of every step (event 2)
 OnWriteData()	157	rust/src/precice/mbs.rs Mbs::values	tracePreciceMbs	rust/tests/precice_mbs.rs + rust/tests/precice_mbs.mjs — written blocks (event 14) of all write types on 3D and 2D meshes
 OnReadDataAM(const std::vector<ChMatrix66d>& blocks)	158	missing — the rigid physics::System has no hydrodynamic added mass (ChLoadHydrodynamics); a configuration with added mass is rejected at initialization (Error::AddedMass)	missing — no JavaScript counterpart	rust/tests/precice_mbs.rs invalid_input_leaves_the_participant_unchanged
 OnReadCheckpoint(double time)	159	rust/src/precice/mbs.rs Solver::on_read_checkpoint for Mbs	tracePreciceMbs	rust/tests/precice_mbs.rs + rust/tests/precice_mbs.mjs — implicit case 1; case 4 reproduces the compiled assertion
@@ -31,16 +31,16 @@ AdvanceParticipant(double time, double time_step)	162	rust/src/precice/mbs.rs So
 OnWriteOutput(int frame, double time)	163	missing — output databases are not part of the coupling	missing — no JavaScript counterpart	missing — output
 GetSolverGravity()	164	rust/src/precice/mbs.rs Solver::gravity for Mbs	tracePreciceMbs	rust/tests/precice_mbs.rs + rust/tests/precice_mbs.mjs — case 2 with a frame acceleration
 SetSolverGravity(const ChVector3d& gravity)	165	rust/src/precice/mbs.rs Solver::set_gravity for Mbs; C++ defect: the weight is cached at ChSystem::Update, so the gravity acts one step late (compiled_quirks)	tracePreciceMbs	rust/tests/precice_mbs.rs + rust/tests/precice_mbs.mjs — case 2; frame_acceleration_acts_in_its_step_unless_compiled
-struct Checkpoint	169	rust/src/precice/mbs.rs Checkpoint	tracePreciceMbs	rust/tests/precice_mbs.rs + rust/tests/precice_mbs.mjs — implicit case 1
-time	170	rust/src/precice/mbs.rs Checkpoint	tracePreciceMbs	rust/tests/precice_mbs.rs + rust/tests/precice_mbs.mjs — implicit case 1
-x	171	rust/src/precice/mbs.rs Checkpoint	tracePreciceMbs	rust/tests/precice_mbs.rs + rust/tests/precice_mbs.mjs — implicit case 1
-v	172	rust/src/precice/mbs.rs Checkpoint	tracePreciceMbs	rust/tests/precice_mbs.rs + rust/tests/precice_mbs.mjs — implicit case 1
-struct CouplingBody	176	rust/src/precice/mbs.rs CouplingBody	tracePreciceMbs	rust/tests/precice_mbs.rs + rust/tests/precice_mbs.mjs — every case
-index	177	rust/src/precice/mbs.rs CouplingBody	tracePreciceMbs	rust/tests/precice_mbs.rs + rust/tests/precice_mbs.mjs — every case
-body	178	rust/src/precice/mbs.rs CouplingBody	tracePreciceMbs	rust/tests/precice_mbs.rs + rust/tests/precice_mbs.mjs — every case
-points	179	rust/src/precice/mbs.rs CouplingBody	tracePreciceMbs	rust/tests/precice_mbs.rs + rust/tests/precice_mbs.mjs — every case
-init_body_frame	180	rust/src/precice/mbs.rs CouplingBody	tracePreciceMbs	rust/tests/precice_mbs.rs + rust/tests/precice_mbs.mjs — every case
-accumulator_index	181	rust/src/precice/mbs.rs CouplingBody	tracePreciceMbs	rust/tests/precice_mbs.rs + rust/tests/precice_mbs.mjs — every case
+struct Checkpoint	169	rust/src/precice/mbs.rs Checkpoint	tracePreciceMbs	rust/tests/precice_mbs.rs (not named) + rust/tests/precice_mbs.mjs — implicit case 1
+time	170	rust/src/precice/mbs.rs Checkpoint	tracePreciceMbs	rust/tests/precice_mbs.rs (not named) + rust/tests/precice_mbs.mjs — implicit case 1
+x	171	rust/src/precice/mbs.rs Checkpoint	tracePreciceMbs	rust/tests/precice_mbs.rs (not named) + rust/tests/precice_mbs.mjs — implicit case 1
+v	172	rust/src/precice/mbs.rs Checkpoint	tracePreciceMbs	rust/tests/precice_mbs.rs (not named) + rust/tests/precice_mbs.mjs — implicit case 1
+struct CouplingBody	176	rust/src/precice/mbs.rs CouplingBody	tracePreciceMbs	rust/tests/precice_mbs.rs (not named) + rust/tests/precice_mbs.mjs — every case
+index	177	rust/src/precice/mbs.rs CouplingBody	tracePreciceMbs	rust/tests/precice_mbs.rs (not named) + rust/tests/precice_mbs.mjs — every case
+body	178	rust/src/precice/mbs.rs CouplingBody	tracePreciceMbs	rust/tests/precice_mbs.rs (not named) + rust/tests/precice_mbs.mjs — every case
+points	179	rust/src/precice/mbs.rs CouplingBody	tracePreciceMbs	rust/tests/precice_mbs.rs (not named) + rust/tests/precice_mbs.mjs — every case
+init_body_frame	180	rust/src/precice/mbs.rs CouplingBody	tracePreciceMbs	rust/tests/precice_mbs.rs (not named) + rust/tests/precice_mbs.mjs — every case
+accumulator_index	181	rust/src/precice/mbs.rs CouplingBody	tracePreciceMbs	rust/tests/precice_mbs.rs (not named) + rust/tests/precice_mbs.mjs — every case
 struct CouplingFEANode	187	missing — FEA meshes are not coupled: the rigid physics::System has no FEA mesh; a FEA_MESH_NODES interface is rejected at initialization	missing — no JavaScript counterpart	rust/tests/precice_mbs.rs — fea-nodes and fea-torque cases are rejected like the compiled throw
 node_xyz	188	missing — FEA meshes are not coupled: the rigid physics::System has no FEA mesh; a FEA_MESH_NODES interface is rejected at initialization	missing — no JavaScript counterpart	rust/tests/precice_mbs.rs — fea-nodes and fea-torque cases are rejected like the compiled throw
 node_xyzrot	189	missing — FEA meshes are not coupled: the rigid physics::System has no FEA mesh; a FEA_MESH_NODES interface is rejected at initialization	missing — no JavaScript counterpart	rust/tests/precice_mbs.rs — fea-nodes and fea-torque cases are rejected like the compiled throw
@@ -56,9 +56,9 @@ nodes	202	missing — FEA meshes are not coupled: the rigid physics::System has 
 LoadBodiesYAML(const YAML::Node& bodies, const parsers::ChParserMbsYAML& parser)	207	missing — the YAML model constructor needs ChParserMbsYAML bodies by name; the port takes a physics::System and Adapter::read_configuration_yaml	missing — no JavaScript counterpart	missing — no model parser
 LoadMeshesYAML(const YAML::Node& meshes, const parsers::ChParserMbsYAML& parser)	208	missing — the YAML model constructor needs ChParserMbsYAML bodies by name; the port takes a physics::System and Adapter::read_configuration_yaml	missing — no JavaScript counterpart	missing — no model parser
 LoadAddedMassYAML(const YAML::Node& added_mass, const parsers::ChParserMbsYAML& parser)	209	missing — the rigid physics::System has no hydrodynamic added mass (ChLoadHydrodynamics); a configuration with added mass is rejected at initialization (Error::AddedMass)	missing — no JavaScript counterpart	rust/tests/precice_mbs.rs invalid_input_leaves_the_participant_unchanged
-ReadBodyRefData(const std::string& mesh_name, const CouplingMeshInfo& mesh_info)	212	rust/src/precice/mbs.rs Mbs::apply	tracePreciceMbs	rust/tests/precice_mbs.rs + rust/tests/precice_mbs.mjs — event 2 rows, 3D and 2D
+ReadBodyRefData(const std::string& mesh_name, const CouplingMeshInfo& mesh_info)	212	rust/src/precice/mbs.rs Mbs::apply	tracePreciceMbs	rust/tests/precice_mbs.rs (not named) + rust/tests/precice_mbs.mjs — event 2 rows, 3D and 2D
 WriteBodyRefData(const std::string& mesh_name, CouplingMeshInfo& mesh_info)	213	rust/src/precice/mbs.rs Mbs::values	tracePreciceMbs	rust/tests/precice_mbs.rs + rust/tests/precice_mbs.mjs — event 14 rows of BodyRefs and PlaneRefs
-ReadBodyMeshData(const std::string& mesh_name, const CouplingMeshInfo& mesh_info)	215	rust/src/precice/mbs.rs Mbs::apply	tracePreciceMbs	rust/tests/precice_mbs.rs + rust/tests/precice_mbs.mjs — event 2 rows, 3D and 2D
+ReadBodyMeshData(const std::string& mesh_name, const CouplingMeshInfo& mesh_info)	215	rust/src/precice/mbs.rs Mbs::apply	tracePreciceMbs	rust/tests/precice_mbs.rs (not named) + rust/tests/precice_mbs.mjs — event 2 rows, 3D and 2D
 WriteBodyMeshData(const std::string& mesh_name, CouplingMeshInfo& mesh_info)	216	rust/src/precice/mbs.rs Mbs::values	tracePreciceMbs	rust/tests/precice_mbs.rs + rust/tests/precice_mbs.mjs — event 14 rows of BodyPoints and PlanePoints
 RegisterFeaMeshEdges(const std::string& mesh_name)	219	missing — FEA meshes are not coupled: the rigid physics::System has no FEA mesh; a FEA_MESH_NODES interface is rejected at initialization	missing — no JavaScript counterpart	rust/tests/precice_mbs.rs — fea-nodes and fea-torque cases are rejected like the compiled throw
 ReadFeaNodeData(const std::string& mesh_name, const CouplingMeshInfo& mesh_info)	220	missing — FEA meshes are not coupled: the rigid physics::System has no FEA mesh; a FEA_MESH_NODES interface is rejected at initialization	missing — no JavaScript counterpart	rust/tests/precice_mbs.rs — fea-nodes and fea-torque cases are rejected like the compiled throw

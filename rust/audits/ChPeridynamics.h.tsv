@@ -30,7 +30,7 @@ IntStateGather(const unsigned int off_x,	194	missing — Chrono's descriptor and
 IntStateScatter(const unsigned int off_x,	200	missing — Chrono's descriptor and state-vector plumbing; System::step integrates nodes directly	missing — no JavaScript counterpart	missing — copies
 IntStateGatherAcceleration(const unsigned int off_a, ChStateDelta& a)	207	missing — Chrono's descriptor and state-vector plumbing; System::step integrates nodes directly	missing — no JavaScript counterpart	missing — copies
 IntStateScatterAcceleration(const unsigned int off_a, const ChStateDelta& a)	209	missing — Chrono's descriptor and state-vector plumbing; System::step integrates nodes directly	missing — no JavaScript counterpart	missing — copies
-IntLoadResidual_F(const unsigned int off, ChVectorDynamic<>& R, const double c)	211	rust/src/peridynamics/step.rs explicit_motion (F_peridyn plus loads plus gravity times mass)	sim.step(dt, loads)	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs — gravity, fixed node and every material force under semi-implicit Euler
+IntLoadResidual_F(const unsigned int off, ChVectorDynamic<>& R, const double c)	211	rust/src/peridynamics/step.rs explicit_motion (F_peridyn plus loads plus gravity times mass)	sim.step(dt, loads)	rust/tests/peri_materials.rs (not named) + rust/tests/peri_materials.mjs — gravity, fixed node and every material force under semi-implicit Euler
 IntLoadResidual_Mv(const unsigned int off,	213	missing — Chrono's descriptor and state-vector plumbing; System::step integrates nodes directly	missing — no JavaScript counterpart	missing — lumped mass product
 IntLoadLumpedMass_Md(const unsigned int off, ChVectorDynamic<>& Md, double& err, const double c)	218	missing — Chrono's descriptor and state-vector plumbing; System::step integrates nodes directly	missing — no JavaScript counterpart	missing — lumped mass
 IntLoadResidual_CqL(const unsigned int off_L,	225	rust/src/peridynamics/implicit.rs	createPeridynamics implicit	rust/tests/peri_fracture.rs + rust/tests/peri_fracture.mjs
@@ -49,7 +49,7 @@ InjectVariables(ChSystemDescriptor& mdescriptor)	268	missing — Chrono's descri
 ForceToRest()	273	missing — no Rust counterpart; callers can rebuild nodes with zero velocity	missing — no JavaScript counterpart	missing — not ported
 SyncCollisionModels()	276	missing — Bullet synchronisation; Rust queries current positions	missing — no JavaScript counterpart	missing — bookkeeping
 SetupInitial()	286	rust/src/peridynamics.rs System::new	createPeridynamics	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs
-materials	289	rust/src/peridynamics.rs Law::Composite parts	createPeridynamicsComposite parts	rust/tests/peri_composite.rs + rust/tests/peri_composite.mjs
+materials	289	rust/src/peridynamics.rs Law::Composite parts	createPeridynamicsComposite parts	rust/tests/peri_composite.rs (not named) + rust/tests/peri_composite.mjs
 vnodes	290	rust/src/peridynamics.rs System::nodes	state().nodes	rust/tests/peri_materials.rs + rust/tests/peri_materials.mjs
 n_added	292	missing — broadphase counter	missing — no JavaScript counterpart	missing — counter
 is_updated	293	missing — flag	missing — no JavaScript counterpart	missing — flag

@@ -6,14 +6,14 @@ ChPreciceAdapterTdpf(const std::string& precice_config_filename, const std::stri
 AddCouplingBody(const std::string& name, const ChFramed& frame)	58	rust/src/precice/tdpf.rs Tdpf::add_coupling_body	tracePreciceTdpf	rust/tests/precice_tdpf.rs + rust/tests/precice_tdpf.mjs — two OSWEC bodies; invalid frames rejected
 GetFluidSystemTDPF()	61	rust/src/precice/tdpf.rs Tdpf::model	missing — no JavaScript counterpart	rust/tests/precice_tdpf.rs added_mass_blocks_are_sent_unless_compiled
 GetNumFsiBodies()	65	rust/src/precice/tdpf.rs Tdpf::num_bodies, Solver::fsi_bodies	tracePreciceTdpf	rust/tests/precice_tdpf.rs + rust/tests/precice_tdpf.mjs — added-mass case 4
-OnWriteDataAM(std::vector<ChMatrix66d>& blocks)	71	rust/src/precice/tdpf.rs Solver::on_write_added_mass for Tdpf; the blocks are checked and sent as zero increments: the receiver holds the infinite-frequency added mass as its baseline	tracePreciceTdpf	rust/tests/precice_tdpf.rs + rust/tests/precice_tdpf.mjs — case 4 with zeros; added_mass_blocks_are_zero_increments
+OnWriteDataAM(std::vector<ChMatrix66d>& blocks)	71	rust/src/precice/tdpf.rs Solver::on_write_added_mass for Tdpf; the blocks are checked and sent as zero increments: the receiver holds the infinite-frequency added mass as its baseline	tracePreciceTdpf	rust/tests/precice_tdpf.rs (not named) + rust/tests/precice_tdpf.mjs — case 4 with zeros; added_mass_blocks_are_zero_increments
 InitializeParticipant()	72	rust/src/precice/tdpf.rs Solver::initialize for Tdpf	tracePreciceTdpf	rust/tests/precice_tdpf.rs + rust/tests/precice_tdpf.mjs — registration rows and four rejected configurations
-OnReadData()	73	rust/src/precice/tdpf.rs Solver::on_read_data for Tdpf	tracePreciceTdpf	rust/tests/precice_tdpf.rs + rust/tests/precice_tdpf.mjs — cases 0 and 1 (velocities only)
-OnWriteData()	74	rust/src/precice/tdpf.rs Solver::on_write_data for Tdpf	tracePreciceTdpf	rust/tests/precice_tdpf.rs + rust/tests/precice_tdpf.mjs — written loads (event 14)
+OnReadData()	73	rust/src/precice/tdpf.rs Solver::on_read_data for Tdpf	tracePreciceTdpf	rust/tests/precice_tdpf.rs (not named) + rust/tests/precice_tdpf.mjs — cases 0 and 1 (velocities only)
+OnWriteData()	74	rust/src/precice/tdpf.rs Solver::on_write_data for Tdpf	tracePreciceTdpf	rust/tests/precice_tdpf.rs (not named) + rust/tests/precice_tdpf.mjs — written loads (event 14)
 OnReadCheckpoint(double time)	75	rust/src/precice/tdpf.rs Solver::on_read_checkpoint for Tdpf: Error::Solver as the C++ throws	tracePreciceTdpf	rust/tests/precice_tdpf.rs + rust/tests/precice_tdpf.mjs — case 2
 OnWriteCheckpoint(double time)	76	rust/src/precice/tdpf.rs Solver::on_write_checkpoint for Tdpf: Error::Solver as the C++ throws	tracePreciceTdpf	rust/tests/precice_tdpf.rs + rust/tests/precice_tdpf.mjs — case 2
-GetSolverTimeStep(double max_time_step)	77	rust/src/precice/tdpf.rs Solver::time_step (the default, the maximum)	tracePreciceTdpf	rust/tests/precice_tdpf.rs + rust/tests/precice_tdpf.mjs — every case
-AdvanceParticipant(double time, double time_step)	78	rust/src/precice/tdpf.rs Solver::advance for Tdpf	tracePreciceTdpf	rust/tests/precice_tdpf.rs + rust/tests/precice_tdpf.mjs — every case; case 3 states not refreshed
+GetSolverTimeStep(double max_time_step)	77	rust/src/precice/tdpf.rs Solver::time_step (the default, the maximum)	tracePreciceTdpf	rust/tests/precice_tdpf.rs (not named) + rust/tests/precice_tdpf.mjs — every case
+AdvanceParticipant(double time, double time_step)	78	rust/src/precice/tdpf.rs Solver::advance for Tdpf	tracePreciceTdpf	rust/tests/precice_tdpf.rs (not named) + rust/tests/precice_tdpf.mjs — every case; case 3 states not refreshed
 OnWriteOutput(int frame, double time)	79	missing — output databases are not part of the coupling	missing — no JavaScript counterpart	missing — output
 struct CouplingBody	82	rust/src/precice/tdpf.rs Tdpf::frames	tracePreciceTdpf	rust/tests/precice_tdpf.rs + rust/tests/precice_tdpf.mjs — every case
 index	83	rust/src/precice/tdpf.rs Tdpf::frames	tracePreciceTdpf	rust/tests/precice_tdpf.rs + rust/tests/precice_tdpf.mjs — every case
@@ -22,8 +22,8 @@ init_body_frame	85	rust/src/precice/tdpf.rs Tdpf::frames	tracePreciceTdpf	rust/t
 body	86	rust/src/precice/tdpf.rs Tdpf::frames	tracePreciceTdpf	rust/tests/precice_tdpf.rs + rust/tests/precice_tdpf.mjs — every case
 struct CouplingFEAMesh	90	missing — FEA meshes are not implemented in C++ either; a FEA mesh is rejected	missing — no JavaScript counterpart	missing — no FEA
 index	91	missing — FEA meshes are not implemented in C++ either	missing — no JavaScript counterpart	missing — no FEA
-ReadBodyRefData(const std::string& mesh_name, const CouplingMeshInfo& mesh_info)	96	rust/src/precice/tdpf.rs Solver::on_read_data for Tdpf	tracePreciceTdpf	rust/tests/precice_tdpf.rs + rust/tests/precice_tdpf.mjs — cases 0 and 1
-WriteBodyRefData(const std::string& mesh_name, CouplingMeshInfo& mesh_info)	97	rust/src/precice/tdpf.rs Solver::on_write_data for Tdpf	tracePreciceTdpf	rust/tests/precice_tdpf.rs + rust/tests/precice_tdpf.mjs — cases 0, 1 and 4
+ReadBodyRefData(const std::string& mesh_name, const CouplingMeshInfo& mesh_info)	96	rust/src/precice/tdpf.rs Solver::on_read_data for Tdpf	tracePreciceTdpf	rust/tests/precice_tdpf.rs (not named) + rust/tests/precice_tdpf.mjs — cases 0 and 1
+WriteBodyRefData(const std::string& mesh_name, CouplingMeshInfo& mesh_info)	97	rust/src/precice/tdpf.rs Solver::on_write_data for Tdpf	tracePreciceTdpf	rust/tests/precice_tdpf.rs (not named) + rust/tests/precice_tdpf.mjs — cases 0, 1 and 4
 ReadBodyMeshData(const std::string& mesh_name, const CouplingMeshInfo& mesh_info)	100	missing — point meshes throw in C++; the port rejects them at initialization	missing — no JavaScript counterpart	rust/tests/precice_tdpf.rs — tdpf-points case
 WriteBodyMeshData(const std::string& mesh_name, CouplingMeshInfo& mesh_info)	101	missing — point meshes throw in C++; the port rejects them at initialization	missing — no JavaScript counterpart	rust/tests/precice_tdpf.rs — tdpf-points case
 m_sysFSI	103	missing — the FSI system only registers the bodies; the port keeps the frames	missing — no JavaScript counterpart	missing — not needed
