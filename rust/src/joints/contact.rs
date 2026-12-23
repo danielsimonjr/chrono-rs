@@ -471,7 +471,10 @@ mod tests {
             .into_iter()
             .zip([expected.w, expected.x, expected.y, expected.z])
         {
-            assert!((a - e).abs() <= 4. * f64::EPSILON, "{raw:?} vs {expected:?}");
+            assert!(
+                (a - e).abs() <= 4. * f64::EPSILON,
+                "{raw:?} vs {expected:?}"
+            );
         }
         assert_ne!(raw, raw.normalized());
         // A quaternion far from unit is normalized.
