@@ -10,9 +10,9 @@
 //! torque (N m) of the Reissner nodes.
 
 use super::{Error, LayerMaterial, NodeKind, Region, Shell, TireElement, TireMesh, TireNode};
+use crate::fea::step::{pressure_load, PressureShell};
 use crate::hexa;
 use crate::math::Vec3;
-use crate::quadrature::GaussLegendre;
 use crate::shell_ancf::{self, Layer as AncfLayer};
 use crate::shell_ancf_3833::{self, Method};
 use crate::shell_reissner::{self, Layer as ReissnerLayer, Node as ReissnerNode};
@@ -395,56 +395,22 @@ pub fn pressure_forces(
     for element in shells(mesh) {
         let ids = &element.nodes;
         let shell = shell(mesh, element, &mesh.materials)?;
-        let size = ids.len() * mesh.nodes[ids[0]].kind.coordinates();
-        let mut q = vec![0.; size];
-        // ChLoaderUVdistributed::ComputeQ with ChLoaderPressure::ComputeF and
-        // SetPressure(-p): F = p n.
-        let rule = GaussLegendre::new(2).ok_or(Error::InvalidInput)?;
-        for &[u, wu] in rule.points() {
-            for &[v, wv] in rule.points() {
-                let (nf, det) = match &shell {
-                    Shell3::Ancf4(e) => {
-                        let x = ancf4_coordinates(state, ids);
-                        let n = e.normal(u, v, &x).map_err(|_| Error::Element)?;
-                        let f = [
-                            pressure * n[0],
-                            pressure * n[1],
-                            pressure * n[2],
-                            0.,
-                            0.,
-                            0.,
-                        ];
-                        let (nf, det) = e.surface_load(&x, u, v, &f).map_err(|_| Error::Element)?;
-                        (nf.to_vec(), det)
-                    }
-                    Shell3::Ancf8(e) => {
-                        let x = ancf8_coordinates(state, ids, false);
-                        let n = e.normal(&x, u, v).map_err(|_| Error::Element)?;
-                        let f = [
-                            pressure * n[0],
-                            pressure * n[1],
-                            pressure * n[2],
-                            0.,
-                            0.,
-                            0.,
-                        ];
-                        e.load(&x, [u, v, 0.], &f, true)
-                            .map_err(|_| Error::Element)?
-                    }
-                    Shell3::Reissner(e) => {
-                        let nodes = reissner_nodes(state, ids);
-                        let n = e.normal(&nodes, u, v);
-                        let f = [pressure * n.x, pressure * n.y, pressure * n.z, 0., 0., 0.];
-                        let (nf, det) = e.nodal_load(u, v, &f, false);
-                        (nf.to_vec(), det)
-                    }
-                };
-                let scale = det * wu * wv;
-                for (acc, value) in q.iter_mut().zip(&nf) {
-                    *acc += value * scale;
-                }
+        // ChLoaderPressure with SetPressure(-p) and two Gauss points per direction: F = p n.
+        let q = match &shell {
+            Shell3::Ancf4(e) => {
+                let x = ancf4_coordinates(state, ids);
+                pressure_load(PressureShell::Ancf4(e, &x), -pressure, 2)
+            }
+            Shell3::Ancf8(e) => {
+                let x = ancf8_coordinates(state, ids, false);
+                pressure_load(PressureShell::Ancf8(e, &x), -pressure, 2)
+            }
+            Shell3::Reissner(e) => {
+                let nodes = reissner_nodes(state, ids);
+                pressure_load(PressureShell::Reissner(e, &nodes), -pressure, 2)
             }
         }
+        .map_err(|_| Error::Element)?;
         scatter(&mut out, &offsets, mesh, ids, &q);
     }
     if out.iter().all(|v| v.is_finite()) {

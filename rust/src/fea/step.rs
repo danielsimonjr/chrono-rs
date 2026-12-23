@@ -141,6 +141,69 @@ fn flatten<const N: usize>(a: [Vec3; N]) -> Vec<f64> {
     a.iter().flat_map(|v| [v.x, v.y, v.z]).collect()
 }
 
+/// A shell with its current coordinates, as `ChLoaderPressure` reads it.
+pub(crate) enum PressureShell<'a> {
+    /// `ChElementShellANCF_3423` and its 24 coordinates.
+    Ancf4(&'a crate::shell_ancf::Element, &'a [f64; 24]),
+    /// `ChElementShellANCF_3833` and its 72 coordinates.
+    Ancf8(&'a Solid, &'a [f64]),
+    /// `ChElementShellReissner4` and its nodes.
+    Reissner(&'a shell_reissner::Element, &'a [Node; 4]),
+}
+
+/// Generalized load of `ChLoaderPressure` with the pressure `pressure` (Pa) on a shell:
+/// `ChLoaderUVdistributed::ComputeQ` over `points` x `points` Gauss points of `F = -pressure n`, `n` the unit
+/// normal of the current mid-surface (`ComputeNormal`), times the area factor of `ComputeNF`. A non-stiff load
+/// (`IsStiff` false, the default) adds no Jacobian.
+pub(crate) fn pressure_load(
+    shell: PressureShell,
+    pressure: f64,
+    points: usize,
+) -> Result<Vec<f64>, Error> {
+    let rule = crate::quadrature::GaussLegendre::new(points).ok_or(Error::InvalidInput)?;
+    let force = |n: [f64; 3]| {
+        [
+            -pressure * n[0],
+            -pressure * n[1],
+            -pressure * n[2],
+            0.,
+            0.,
+            0.,
+        ]
+    };
+    let mut q: Vec<f64> = Vec::new();
+    for &[u, wu] in rule.points() {
+        for &[v, wv] in rule.points() {
+            let (nf, det) = match &shell {
+                PressureShell::Ancf4(e, x) => {
+                    let f = force(e.normal(u, v, x)?);
+                    let (nf, det) = e.surface_load(x, u, v, &f)?;
+                    (nf.to_vec(), det)
+                }
+                PressureShell::Ancf8(e, x) => {
+                    let f = force(e.normal(x, u, v)?);
+                    e.load(x, [u, v, 0.], &f, true)?
+                }
+                PressureShell::Reissner(e, nodes) => {
+                    let n = e.normal(nodes, u, v);
+                    let (nf, det) = e.nodal_load(u, v, &force([n.x, n.y, n.z]), false);
+                    (nf.to_vec(), det)
+                }
+            };
+            q.resize(nf.len(), 0.);
+            let scale = det * wu * wv;
+            for (acc, value) in q.iter_mut().zip(&nf) {
+                *acc += value * scale;
+            }
+        }
+    }
+    if q.iter().all(|a| a.is_finite()) {
+        Ok(q)
+    } else {
+        Err(Error::NumericalFailure)
+    }
+}
+
 impl ancf_core::Element for Element {
     fn node_count(&self) -> usize {
         match self {
@@ -239,6 +302,33 @@ impl ancf_core::Element for Element {
                 }
                 Ok(h)
             }
+        }
+    }
+
+    fn pressure_forces(&self, x: &[f64], pressure: f64, points: usize) -> Result<Vec<f64>, Error> {
+        match self {
+            Self::ShellAncf(e) => {
+                let x: &[f64; 24] = x.try_into().map_err(|_| Error::InvalidInput)?;
+                pressure_load(PressureShell::Ancf4(e, x), pressure, points)
+            }
+            Self::Solid(e)
+                if MeshElement::node_count(&**e) == 8 && MeshElement::node_dofs(&**e) == 9 =>
+            {
+                pressure_load(PressureShell::Ancf8(e, x), pressure, points)
+            }
+            Self::Reissner(s) => {
+                if x.len() != 28 {
+                    return Err(Error::InvalidInput);
+                }
+                let nodes: [Node; 4] =
+                    std::array::from_fn(|i| reissner_node(&x[7 * i..], &[0.; 6]));
+                pressure_load(
+                    PressureShell::Reissner(&s.element, &nodes),
+                    pressure,
+                    points,
+                )
+            }
+            _ => Err(Error::InvalidInput),
         }
     }
 

@@ -273,6 +273,7 @@ fea-explicit.csv	fea-explicit		cpp.csv
 fea-gravity.csv	fea-gravity		cpp.csv
 fea-element-load.csv	fea-element-load		cpp.csv
 fea-mixed-mate.csv	fea-mixed-step	--mate	fea-mixed-mate.csv
+fea-mixed-pressure.csv	fea-mixed-step	--pressure	fea-mixed-pressure.csv
 fea-mixed-step.csv	fea-mixed-step		fea-mixed-step.csv
 fea-node-bushing-step.csv	fea-node-bushing-step		fea-node-bushing-step.csv
 fea-node-loads.csv	fea-node-loads		fea-node-loads.csv

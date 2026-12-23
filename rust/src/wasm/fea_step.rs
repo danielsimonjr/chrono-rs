@@ -1,7 +1,8 @@
 //! WebAssembly access to the mixed mesh of `crate::fea::step`: one `ChMesh` with xyz, xyzD, xyzDD and xyzrot
 //! nodes and rigid bodies, the elements `ChElementTetraCorot_4`, `ChElementShellANCF_3423`,
 //! `ChElementShellANCF_3833` and `ChElementShellReissner4`, the links `ChLinkNodeFrame`, `ChLinkNodeSlopeFrame`
-//! and `ChLinkMateFix`, stepped by `ChTimestepperEulerImplicitLinearized`. One mesh lives in each instance.
+//! and `ChLinkMateFix`, and `ChLoaderPressure` loads, stepped by `ChTimestepperEulerImplicitLinearized`. One mesh
+//! lives in each instance.
 //!
 //! Arrays cross the boundary as little-endian f64 values in the shared input buffer; results are read from the
 //! shared output buffer. A call that returns an id returns `-code` when it fails; a call that returns a count
@@ -331,6 +332,25 @@ pub extern "C" fn fea_step_mate_link(node: u32, body: u32) -> i32 {
     id_result(with_mesh(|mesh| {
         let link = mesh.mate_fix_link(index(node), index(body))?;
         mesh.add_link(link)
+    }))
+}
+
+/// A `ChLoad<ChLoaderPressure>` of `pressure` Pa on a shell element with `points` Gauss points per direction;
+/// `compiled_quirks` selects the row shift of `ChLoad::LoadIntLoadResidual_F` behind fixed nodes.
+#[no_mangle]
+pub extern "C" fn fea_step_pressure(
+    element: u32,
+    pressure: f64,
+    points: u32,
+    compiled_quirks: u32,
+) -> i32 {
+    id_result(with_mesh(|mesh| {
+        mesh.add_pressure(
+            index(element),
+            pressure,
+            index(points),
+            compiled_quirks != 0,
+        )
     }))
 }
 

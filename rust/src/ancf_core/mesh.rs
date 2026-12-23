@@ -65,6 +65,16 @@ pub trait Element {
     fn slot_rotates(&self, _slot: usize) -> bool {
         false
     }
+    /// Generalized load of `ChLoaderPressure` (pressure in Pa, `points` Gauss points per direction) at the element
+    /// coordinates `x`, in velocity coordinates. Elements without a loadable surface refuse it.
+    fn pressure_forces(
+        &self,
+        _x: &[f64],
+        _pressure: f64,
+        _points: usize,
+    ) -> Result<Vec<f64>, Error> {
+        Err(Error::InvalidInput)
+    }
 }
 
 /// A bilateral link of the mesh. Bodies are rotation nodes ([`Mesh::add_rotation_node`]), usually with a mass.
@@ -153,6 +163,7 @@ pub struct Mesh<E: Element> {
     elements: Vec<(Vec<usize>, E)>,
     links: Vec<Link>,
     reactions: Vec<Vec<f64>>,
+    pressures: Vec<(usize, f64, usize, bool)>,
     gravity: [f64; 3],
     time: f64,
 }
@@ -220,6 +231,7 @@ impl<E: Element> Mesh<E> {
             elements: Vec::new(),
             links: Vec::new(),
             reactions: Vec::new(),
+            pressures: Vec::new(),
             gravity,
             time: 0.,
         })
@@ -384,6 +396,34 @@ impl<E: Element> Mesh<E> {
         }
         self.elements.push((ids.to_vec(), element));
         Ok(self.elements.len() - 1)
+    }
+
+    /// Add a `ChLoad<ChLoaderPressure>` of the system on the element `element`: the pressure (Pa) against the
+    /// normal of its current mid-surface, integrated with `points` (1 to 10, `SetIntegrationPoints`) Gauss points per
+    /// direction, without a Jacobian (`IsStiff` false). Elements without a loadable surface refuse it.
+    ///
+    /// Each node receives its own rows of the load. `compiled_quirks` reproduces `ChLoad::LoadIntLoadResidual_F`
+    /// (ChLoad.cpp:144-151), whose row counter advances only over active sub-blocks: behind every fixed node of the
+    /// element the free nodes receive the rows of the node before them, and the last rows are dropped.
+    pub fn add_pressure(
+        &mut self,
+        element: usize,
+        pressure: f64,
+        points: usize,
+        compiled_quirks: bool,
+    ) -> Result<usize, Error> {
+        let (ids, e) = self.elements.get(element).ok_or(Error::InvalidInput)?;
+        if !pressure.is_finite()
+            || !(1..=10).contains(&points)
+            || self.pressures.len() >= MAX_ELEMENTS
+        {
+            return Err(Error::InvalidInput);
+        }
+        let (x, _) = self.element_state(ids);
+        e.pressure_forces(&x, pressure, points)?;
+        self.pressures
+            .push((element, pressure, points, compiled_quirks));
+        Ok(self.pressures.len() - 1)
     }
 
     /// Force applied to the position of a node (world frame).
@@ -805,6 +845,23 @@ impl<E: Element> Mesh<E> {
                 }
             }
         }
+        for &(element, pressure, points, compiled_quirks) in &self.pressures {
+            let (ids, e) = &self.elements[element];
+            let (x, _) = self.element_state(ids);
+            let q = e.pressure_forces(&x, pressure, points)?;
+            let mut local = 0;
+            for &id in ids.iter() {
+                let len = self.nodes[id].v.len();
+                if let Some(o) = offsets[id] {
+                    for j in 0..len {
+                        f[o + j] += q[local + j];
+                    }
+                    local += len;
+                } else if !compiled_quirks {
+                    local += len;
+                }
+            }
+        }
         if f.iter().all(|a| a.is_finite()) {
             Ok(f)
         } else {
@@ -1035,6 +1092,61 @@ mod tests {
         }
         fn gravity_forces(&self, _g: [f64; 3]) -> Result<Vec<f64>, Error> {
             Ok(vec![0.; 3])
+        }
+    }
+
+    /// A three-node element without stiffness whose pressure load numbers its rows: pressure times 1 to 9.
+    #[derive(Clone)]
+    struct Rows;
+
+    impl Element for Rows {
+        fn node_count(&self) -> usize {
+            3
+        }
+        fn node_dofs(&self) -> usize {
+            3
+        }
+        fn internal_forces(&mut self, _x: &[f64], _v: &[f64]) -> Result<Vec<f64>, Error> {
+            Ok(vec![0.; 9])
+        }
+        fn krm(&self, _k: f64, _r: f64, m: f64) -> Result<Vec<f64>, Error> {
+            Ok((0..81).map(|i| if i % 10 == 0 { m } else { 0. }).collect())
+        }
+        fn gravity_forces(&self, _g: [f64; 3]) -> Result<Vec<f64>, Error> {
+            Ok(vec![0.; 9])
+        }
+        fn pressure_forces(
+            &self,
+            _x: &[f64],
+            pressure: f64,
+            _points: usize,
+        ) -> Result<Vec<f64>, Error> {
+            Ok((1..=9).map(|i| pressure * f64::from(i)).collect())
+        }
+    }
+
+    #[test]
+    fn pressure_rows_reach_their_nodes_and_shift_behind_fixed_nodes_as_compiled() {
+        for compiled_quirks in [false, true] {
+            let mut mesh = Mesh::new(3, [0.; 3]).unwrap();
+            for fixed in [true, false, false] {
+                mesh.add_node(&[0.; 3], &[0.; 3], fixed).unwrap();
+            }
+            mesh.add_element(&[0, 1, 2], Rows).unwrap();
+            assert_eq!(mesh.add_pressure(0, 2., 1, compiled_quirks), Ok(0));
+            let (offsets, size) = mesh.offsets();
+            let f = mesh.forces(&offsets, size).unwrap();
+            // Nodes 1 and 2 own rows 4-9; behind the fixed node 0 the compiled scatter hands them rows 1-6.
+            let expected: Vec<f64> = if compiled_quirks { 1..=6 } else { 4..=9 }
+                .map(|i| 2. * f64::from(i))
+                .collect();
+            assert_eq!(f, expected);
+            // One step from rest with unit masses: the velocity is dt times that load.
+            mesh.step_chrono_implicit(0.5).unwrap();
+            assert_eq!(
+                mesh.node(2).unwrap().1,
+                &[expected[3] / 2., expected[4] / 2., expected[5] / 2.]
+            );
         }
     }
 

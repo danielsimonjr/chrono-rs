@@ -23,6 +23,7 @@ const STATE_TOL: f64 = 1e-9;
 const REACTION_TOL: f64 = 1e-7;
 const FIXTURE: &str = include_str!("fea-mixed-step.csv");
 const MATE_FIXTURE: &str = include_str!("fea-mixed-mate.csv");
+const PRESSURE_FIXTURE: &str = include_str!("fea-mixed-pressure.csv");
 
 /// Position-level and velocity-level sizes of a node kind (0 xyz, 1 xyzD, 2 xyzDD, 3 xyzrot, 4 body).
 fn sizes(kind: f64) -> (usize, usize) {
@@ -306,4 +307,37 @@ fn mate_fix_links_of_rotation_nodes_match_chrono() {
     assert!(reaction < REACTION_TOL, "reaction error {reaction:e}");
     // A mate needs two distinct rotation nodes.
     assert!(mesh.mate_fix_link(5, 0).is_err() && mesh.mate_fix_link(0, 0).is_err());
+}
+
+/// The same mesh with ChLoaderPressure loads of the system (src/tests/rust/fea-mixed-step.sh --pressure): 2000 Pa
+/// on the 3423 shell (two points per direction), -1500 Pa on the 3833 shell (one point), 800 Pa on the Reissner
+/// shell (two points), follower loads without a Jacobian.
+#[test]
+fn pressure_loads_on_the_shells_match_chrono() {
+    use chrono_rs::ancf_core::Error;
+    let rows = csv::rows(PRESSURE_FIXTURE);
+    let (mut mesh, ids) = build(&rows, true);
+    for (element, pressure, points) in [(1, 200., 2), (2, -1500., 1), (3, 800., 2)] {
+        mesh.add_pressure(element, pressure, points, true).unwrap();
+    }
+    // The tetrahedron has no loadable surface; a pressure needs a finite value and 1 to 10 points.
+    assert_eq!(mesh.add_pressure(0, 1., 1, true), Err(Error::InvalidInput));
+    assert_eq!(
+        mesh.add_pressure(1, f64::NAN, 1, true),
+        Err(Error::InvalidInput)
+    );
+    assert_eq!(mesh.add_pressure(1, 1., 0, true), Err(Error::InvalidInput));
+    assert_eq!(mesh.add_pressure(1, 1., 11, true), Err(Error::InvalidInput));
+    assert_eq!(mesh.add_pressure(9, 1., 1, true), Err(Error::InvalidInput));
+    let (state, reaction, samples) = replay(&rows, &mut mesh, &ids);
+    println!("{samples} samples, largest state error {state:e}, reaction error {reaction:e}");
+    assert!(state < STATE_TOL, "state error {state:e}");
+    assert!(reaction < REACTION_TOL, "reaction error {reaction:e}");
+    // The 3833 shell has fixed nodes ahead of free ones: without the compiled row shift the replay departs.
+    let (mut mesh, ids) = build(&rows, true);
+    for (element, pressure, points) in [(1, 200., 2), (2, -1500., 1), (3, 800., 2)] {
+        mesh.add_pressure(element, pressure, points, false).unwrap();
+    }
+    let (state, _, _) = replay(&rows, &mut mesh, &ids);
+    assert!(state > 1e-3, "state error {state:e}");
 }

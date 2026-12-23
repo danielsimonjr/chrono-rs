@@ -1,6 +1,7 @@
 // The mixed mesh of fea::step through WebAssembly: the same fixture as fea_mixed_step.rs (a tetrahedron, an ANCF 3423
 // shell, an ANCF 3833 shell, a Reissner shell and a rigid body joined by ChLinkNodeFrame and ChLinkNodeSlopeFrame,
-// src/tests/rust/fea-mixed-step.sh), the limits of the export and the state after rejected calls.
+// src/tests/rust/fea-mixed-step.sh, with the ChLinkMateFix and ChLoaderPressure variants), the limits of the export
+// and the state after rejected calls.
 // Tolerances as in fea_mixed_step.rs: 1e-9 on positions and velocities, 1e-7 on the reactions (Eigen's SparseLU and
 // the dense LU of the port pivot differently on the stiff shell and link rows).
 import assert from "node:assert/strict";
@@ -46,9 +47,15 @@ async function build(rows, compiledQuirks) {
     return { mesh, kinds, links };
 }
 
-for (const name of ["fea-mixed-step.csv", "fea-mixed-mate.csv"]) {
+for (const name of ["fea-mixed-step.csv", "fea-mixed-mate.csv", "fea-mixed-pressure.csv"]) {
     const rows = await table(name);
     const { mesh, kinds, links } = await build(rows, true);
+    // The pressure variant loads the three shells, with the compiled row shift behind the fixed 3833 nodes.
+    if (name === "fea-mixed-pressure.csv") {
+        assert.equal(mesh.addPressure(1, 200, 2, true), 0);
+        assert.equal(mesh.addPressure(2, -1500, 1, true), 1);
+        assert.equal(mesh.addPressure(3, 800, 2, true), 2);
+    }
     let [state, reaction, samples] = [0, 0, 0];
     for (const r of rows.filter(r => r[0] === 2)) {
         mesh.step(1e-3);
@@ -84,6 +91,11 @@ const kinds = rows.filter(r => r[0] === 1).map(r => r[2]);
     const { mesh } = await build(rows, false);
     assert.throws(() => mesh.addMateLink(5, 0));
     assert.throws(() => mesh.addMateLink(0, 0));
+    assert.throws(() => mesh.addPressure(0, 1, 1));
+    assert.throws(() => mesh.addPressure(1, 1, 0));
+    assert.throws(() => mesh.addPressure(1, 1, 11));
+    assert.throws(() => mesh.addPressure(9, 1, 1));
+    assert.throws(() => mesh.addPressure(1, NaN, 1));
     const before = kinds.map((kind, id) => mesh.node(id, kindNames[kind]));
     assert.throws(() => mesh.step(-1e-3));
     assert.throws(() => mesh.step(0));

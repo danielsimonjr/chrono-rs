@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: bash fea-mixed-step.sh BUILD OUT [--mate] (FEA-enabled shared Chrono_core)
+# Usage: bash fea-mixed-step.sh BUILD OUT [--mate | --pressure] (FEA-enabled shared Chrono_core)
 # One ChMesh with every node type, together with a rigid body, in a ChSystemSMC with
 # ChTimestepperEulerImplicitLinearized and ChSolverSparseLU, gravity (0, 0, -9.81), 40 steps of 1 ms:
 #   node 0       ChBody, mass 1, inertia [[0.02, 0.002, -0.001], [0.002, 0.03, 0.0015], [-0.001, 0.0015, 0.04]],
@@ -19,6 +19,9 @@
 #                (0.01, 0, 0), node 20 starts with the angular velocity (0.2, 0, 0) set after its rotation.
 # With --mate, nodes 17 and 18 are free and each is held to the body by a ChLinkMateFix (Initialize(node, body)),
 # created after the other links, and the table is OUT/fea-mixed-mate.csv (the reactions of the mates are not written).
+# With --pressure, a ChLoadContainer holds three ChLoad<ChLoaderPressure>: 200 Pa on the 3423 shell with two
+# integration points per direction, -1500 Pa on the 3833 shell with the default one, 800 Pa on the Reissner shell with
+# two; the table is OUT/fea-mixed-pressure.csv.
 # OUT/fea-mixed-step.csv, headerless, 17 significant digits:
 #   1, node, kind (0 xyz, 1 xyzD, 2 xyzDD, 3 xyzrot, 4 body), fixed, position-level coordinates, velocity-level
 #      coordinates (the initial state);
@@ -38,6 +41,9 @@ table=fea-mixed-step
 if [ "${3:-}" = "--mate" ]; then
     mate=1
     table=fea-mixed-mate
+elif [ "${3:-}" = "--pressure" ]; then
+    mate=2
+    table=fea-mixed-pressure
 fi
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
 root=$(setting CMAKE_HOME_DIRECTORY)
@@ -60,7 +66,9 @@ cat > "$out/mixed.cpp" <<'CPP'
 #include "chrono/fea/ChMesh.h"
 #include "chrono/fea/ChNodeFEAxyzDD.h"
 #include "chrono/fea/ChNodeFEAxyzrot.h"
+#include "chrono/fea/ChLoaderPressure.h"
 #include "chrono/physics/ChLinkMate.h"
+#include "chrono/physics/ChLoadContainer.h"
 #include "chrono/physics/ChSystemSMC.h"
 #include "chrono/solver/ChDirectSolverLS.h"
 #include "chrono/timestepper/ChTimestepper.h"
@@ -83,7 +91,8 @@ static void put(std::vector<double>& row, const ChQuaterniond& q) {
 }
 
 int main(int argc, char** argv) {
-    const bool mate = argc > 1 && std::string(argv[1]) == "1";
+    const int mode = argc > 1 ? std::stoi(argv[1]) : 0;
+    const bool mate = mode == 1;
     std::cout << std::setprecision(17);
     ChSystemSMC sys;
     sys.SetGravitationalAcceleration(Vec(0., 0., -9.81));
@@ -198,6 +207,20 @@ int main(int argc, char** argv) {
     frame(shell[3]);
     slope(shell[3]);
     frame(quad[5]);
+    if (mode == 2) {
+        auto loads = chrono_types::make_shared<ChLoadContainer>();
+        sys.Add(loads);
+        auto pressure = [&](std::shared_ptr<ChLoadableUV> loadable, double p, int points) {
+            auto loader = chrono_types::make_shared<ChLoaderPressure>(loadable);
+            loader->SetPressure(p);
+            if (points > 1)
+                loader->SetIntegrationPoints(points);
+            loads->Add(chrono_types::make_shared<ChLoad>(loader));
+        };
+        pressure(ancf, 200., 2);
+        pressure(ancf8, -1500., 1);
+        pressure(reissner, 800., 2);
+    }
     if (mate) {
         for (int i = 0; i < 2; ++i) {
             auto link = chrono_types::make_shared<ChLinkMateFix>();

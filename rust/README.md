@@ -6561,6 +6561,7 @@ const body = mesh.addNode("xyzrot", { x: [0, 0, 1, 1, 0, 0, 0], v: [0, 0, 0, 0, 
 mesh.setMass(body, 1, [[0.02, 0, 0], [0, 0.03, 0], [0, 0, 0.04]]);
 // addNode("xyz" | "xyzD" | "xyzDD", { x, v }, fixed), addTetra, addShellAncf, addShell3833, addReissner
 const link = mesh.addFrameLink(node, body);  // addSlopeLink (xyzD slope), addMateLink (xyzrot node)
+mesh.addPressure(shell, 1500, 2);            // ChLoaderPressure, 2 Gauss points per direction
 mesh.step(1e-3);
 const { x, v } = mesh.node(node, "xyz"), force = mesh.reaction(link);
 ```
@@ -6570,6 +6571,12 @@ const { x, v } = mesh.node(node, "xyz"), force = mesh.reaction(link);
   the compiled library to 1e-10 and the reactions to 4e-10, natively and in WebAssembly.
   `fea-mixed-mate` holds the Reissner edge to the body by two `ChLinkMateFix` instead: 2e-10. A finite-difference
   test checks every link row with offset frames, which `Initialize(node, body)` never builds.
+- `addPressure(element, pressure, points)` (`Mesh::add_pressure`) adds a `ChLoaderPressure` on an ANCF 3423, ANCF
+  3833 or Reissner shell, evaluated at the state of the step without a Jacobian. `fea-mixed-pressure` loads all three:
+  1e-10 on the states and 3e-10 on the reactions. `ChLoad::LoadIntLoadResidual_F` (`ChLoad.cpp:144-151`) advances its
+  row counter only over active sub-blocks, so a free node behind a fixed one receives the rows of the node before it
+  (on the 3833 shell with fixed nodes 0, 3 and 7, a midside node receives a corner share); each node receiving its
+  own rows is the default, `compiledQuirks` gives the compiled shift.
 - `ChElementShellReissner4` takes `detJ = lx ly / 4 * thickness` over the volume coordinates in [-1, 1]
   (`ChElementShellReissner4.cpp:1228-1229`), so the automatic gravity of `ChMesh` gives it twice its weight. The
   weight is the default; `ReissnerShell::with_compiled_quirks` (`compiledQuirks`) gives the compiled force.

@@ -12370,6 +12370,12 @@ export async function createMixedMesh(source, { gravity = [0, 0, 0] } = {}) {
         addMateLink(node, body) {
             return id(wasm.fea_step_mate_link(node, body));
         },
+        // ChLoaderPressure of `pressure` Pa on a shell with `points` Gauss points per direction; `compiledQuirks`
+        // shifts the rows behind fixed nodes as ChLoad::LoadIntLoadResidual_F does. Returns the load id.
+        addPressure(element, pressure, points, compiledQuirks = false) {
+            check(Number.isInteger(element) && element >= 0 && Number.isFinite(pressure) && Number.isInteger(points) && points >= 0);
+            return id(wasm.fea_step_pressure(element, pressure, points, compiledQuirks ? 1 : 0));
+        },
         step(dt) {
             check(Number.isFinite(dt) && wasm.fea_step_step(dt));
         },
