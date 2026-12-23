@@ -190,3 +190,43 @@ for (const [side, track] of vehicle["Track Assemblies"].entries()) {
 }
 assert.equal(shoeCount, shoeRows.length);
 console.log(`M113 single-pin shoes: ${shoeCount}, largest difference ${shoeWorst.toExponential(2)}`);
+
+// Every body of the four vehicles after Initialize at the origin (models-tracked-bodies.csv: vehicle, side, kind,
+// index, mass, centre of mass, position, rotation e0..e3) against trackedVehicleBodies, which reads the vehicle
+// description and each part that it names with the port reader and places the bodies. The band shoes and web
+// segments (kinds 7 and 10 of the band vehicle) have no port layout and are counted.
+// Tolerance, declared before the comparison: 1e-12 relative to max(1, |value|), the sign of the quaternion fixed by
+// its largest component.
+const bodyRows = (await readFile(new URL("models-tracked-bodies.csv", import.meta.url), "utf8"))
+    .trim().split("\n").map(line => line.split(",").map(Number));
+const kinds = ["chassis", "gear", "idlerCarrier", "idlerWheel", "arm", "roadWheel", "roller", "shoe",
+    "connectorLeft", "connectorRight"];
+let bodyWorst = 0, bodyCount = 0, bandBodies = 0;
+for (const [v, name] of ["M113_Vehicle_SinglePin", "M113_Vehicle_DoublePin", "M113_Vehicle_BandBushing",
+    "Marder_Vehicle"].entries()) {
+    const json = models.json(name);
+    const bodies = world.trackedVehicleBodies(json, catalog(json));
+    let k = 0;
+    for (const row of bodyRows.filter(r => r[0] === v)) {
+        if (v === 2 && (row[2] === 7 || row[2] === 10)) { bandBodies++; continue; }
+        const b = bodies[k++];
+        assert.ok(b, `${name}: no body for ${row.slice(1, 4)}`);
+        assert.deepEqual([b.side, kinds.indexOf(b.kind), b.index], row.slice(1, 4), name);
+        const e = row.slice(11, 15);
+        const big = e.reduce((m, x, i) => Math.abs(x) > Math.abs(e[m]) ? i : m, 0);
+        const sign = (b.rotation[big] >= 0) === (e[big] >= 0) ? 1 : -1;
+        [b.mass, ...b.com, ...b.position, ...b.rotation.map(x => sign * x)].forEach((a, j) => {
+            const x = row[4 + j], error = Math.abs(a - x) / Math.max(1, Math.abs(x));
+            bodyWorst = Math.max(bodyWorst, error);
+            assert.ok(error < 1e-12, `${name} body ${row.slice(1, 4)} field ${j}: ${a} against ${x}`);
+        });
+        bodyCount++;
+    }
+    assert.equal(k, bodies.length, `${name}: more bodies than C++`);
+}
+assert.equal(bandBodies, 2 * 211);
+// A broken part file stops the placement.
+const single = models.json("M113_Vehicle_SinglePin"), singleParts = catalog(single);
+assert.throws(() => world.trackedVehicleBodies(single, { ...singleParts, M113_SprocketSinglePinLeft: "{}" }));
+assert.throws(() => world.trackedVehicleBodies(single, singleParts, { position: [0, 0, 0], rotation: [2, 0, 0, 0] }));
+console.log(`tracked vehicle bodies: ${bodyCount}, largest relative error ${bodyWorst.toExponential(2)}; ${bandBodies} band bodies not placed`);

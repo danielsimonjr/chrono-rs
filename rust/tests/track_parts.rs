@@ -372,10 +372,16 @@ fn assembly_parts_resolve_and_build_the_chain_specification() {
     assert_eq!(a.shoes.len(), b.shoes.len());
     assert!(a.closure_error() < 0.2);
     assert!(left.double_pin_spec(Vec3::new(0., 1.0795, 0.)).is_none());
-    // Track with rollers: no single-pin specification.
+    // Track with rollers: the rollers do not enter the chain layout
+    // (ChTrackAssemblySinglePin::Assemble).
     let marder = assembly(ASSEMBLIES[8]);
     assert!(matches!(marder.brake, TrackBrake::Shafts(_)));
-    assert!(marder.single_pin_spec(Vec3::new(0., 0., 0.)).is_none());
+    let mut bare = marder.clone();
+    bare.rollers.clear();
+    bare.description.rollers.clear();
+    let origin = Vec3::new(0., 0., 0.);
+    assert_eq!(marder.single_pin_spec(origin), bare.single_pin_spec(origin));
+    assert!(marder.single_pin_spec(origin).unwrap().assemble().is_some());
     let double = assembly(ASSEMBLIES[2]);
     let spec = double.double_pin_spec(Vec3::new(0., 1.0795, 0.)).unwrap();
     assert_eq!(spec.shoe, chrono_rs::driveline::track::DoublePinShoe::M113);

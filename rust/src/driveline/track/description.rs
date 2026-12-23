@@ -406,14 +406,14 @@ impl TrackAssemblyParts {
     }
 
     /// The single-pin chain specification of an assembly at `origin` in the
-    /// chassis frame. `None` for a double-pin assembly, for road wheels of
-    /// different radii, and for a track with rollers, which the single-pin
-    /// assembly specification does not model.
+    /// chassis frame. `None` for a double-pin assembly and for road wheels of
+    /// different radii. Rollers do not enter the layout, as in
+    /// `ChTrackAssemblySinglePin::Assemble`.
     pub fn single_pin_spec(&self, origin: Vec3) -> Option<SinglePinSpec> {
         let TrackShoe::SinglePin(shoe) = &self.shoe else {
             return None;
         };
-        if !self.rollers.is_empty() || !origin.is_finite() {
+        if !origin.is_finite() {
             return None;
         }
         let spec = SinglePinSpec {
@@ -431,13 +431,13 @@ impl TrackAssemblyParts {
     }
 
     /// The double-pin chain specification of an assembly at `origin`. `None` for a
-    /// single-pin assembly, for road wheels of different radii, and for a track
-    /// with rollers.
+    /// single-pin assembly and for road wheels of different radii. Rollers do not
+    /// enter the layout, as in `ChTrackAssemblyDoublePin::Assemble`.
     pub fn double_pin_spec(&self, origin: Vec3) -> Option<DoublePinSpec> {
         let TrackShoe::DoublePin(shoe) = &self.shoe else {
             return None;
         };
-        if !self.rollers.is_empty() || !origin.is_finite() {
+        if !origin.is_finite() {
             return None;
         }
         Some(DoublePinSpec {
@@ -587,4 +587,179 @@ impl TrackedVehicleParts {
         };
         Some([side(0)?, side(1)?])
     }
+
+    /// Every body of the vehicle after `ChTrackedVehicle::Initialize` at the
+    /// chassis reference frame `chassis` in world coordinates, in the order of
+    /// the C++ assembly: the chassis, then per side (left first) the sprocket
+    /// gear, the idler carrier and wheel, each suspension arm and its road wheel,
+    /// the rollers and the shoes, a double-pin shoe followed by its connectors.
+    /// The shoes and web segments of a band-bushing track are left out: the port
+    /// has no layout of the band. `None` for an invalid chassis frame or a part
+    /// that cannot be placed.
+    pub fn bodies(&self, chassis: Frame) -> Option<Vec<PlacedBody>> {
+        if !chassis.position.is_finite()
+            || !chassis.rotation.is_finite()
+            || (chassis.rotation.norm() - 1.).abs() > 1e-10
+        {
+            return None;
+        }
+        let mut out = Vec::new();
+        let mut put = |side, kind, index, mass, frame: Frame, com: Vec3| {
+            out.push(PlacedBody {
+                side,
+                kind,
+                index,
+                mass,
+                com: frame.transform_point(com),
+                frame,
+            });
+        };
+        let props = &self.chassis.properties;
+        put(None, BodyKind::Chassis, 0, props.mass, chassis, props.com);
+        let fixed = |p: Vec3| Frame::new(p, chassis.rotation);
+        // A pose in the chassis frame, in world coordinates.
+        let world = |f: Frame| f.then(chassis);
+        for (s, track) in self.tracks.iter().enumerate() {
+            let side = Some(s);
+            let offset = Vec3::new(0., self.description.offsets[s], 0.);
+            let d = &track.description;
+            let gear = chassis.transform_point(offset + d.sprocket.location);
+            put(
+                side,
+                BodyKind::Gear,
+                0,
+                track.sprocket.gear_mass,
+                fixed(gear),
+                Vec3::ZERO,
+            );
+            let idler = track
+                .idler
+                .carrier_pose(chassis, offset + d.idler.location)?;
+            let carrier = track.idler.carrier_mass;
+            put(
+                side,
+                BodyKind::IdlerCarrier,
+                0,
+                carrier,
+                idler.carrier,
+                Vec3::ZERO,
+            );
+            let mass = track.idler_wheel.mass;
+            put(
+                side,
+                BodyKind::IdlerWheel,
+                0,
+                mass,
+                fixed(idler.wheel),
+                Vec3::ZERO,
+            );
+            for (i, (r, p)) in d.suspensions.iter().zip(&track.suspensions).enumerate() {
+                let arm = p.suspension.arm_pose(chassis, offset + r.location)?;
+                put(
+                    side,
+                    BodyKind::Arm,
+                    i,
+                    p.suspension.arm_mass,
+                    arm.arm,
+                    Vec3::ZERO,
+                );
+                // ChTrackSuspension::Initialize puts the wheel at the suspension
+                // location, which need not be the arm pin.
+                let wheel = fixed(chassis.transform_point(offset + r.location));
+                put(
+                    side,
+                    BodyKind::RoadWheel,
+                    i,
+                    p.wheel.mass,
+                    wheel,
+                    Vec3::ZERO,
+                );
+            }
+            for (i, (r, w)) in d.rollers.iter().zip(&track.rollers).enumerate() {
+                let roller = fixed(chassis.transform_point(offset + r.location));
+                put(side, BodyKind::Roller, i, w.mass, roller, Vec3::ZERO);
+            }
+            match &track.shoe {
+                TrackShoe::SinglePin(shoe) => {
+                    let chain = track.single_pin_spec(offset)?.assemble()?;
+                    for (i, f) in chain.shoes.iter().enumerate() {
+                        put(side, BodyKind::Shoe, i, shoe.mass, world(*f), Vec3::ZERO);
+                    }
+                }
+                TrackShoe::DoublePin(shoe) => {
+                    let chain = track.double_pin_spec(offset)?.assemble()?;
+                    // One connector carries both caps and twice the mass.
+                    let two = shoe.shoe.topology == super::DoublePinTopology::TwoConnectors;
+                    let connector = if two {
+                        shoe.connector_mass
+                    } else {
+                        2. * shoe.connector_mass
+                    };
+                    for (i, f) in chain.shoes.iter().enumerate() {
+                        put(
+                            side,
+                            BodyKind::Shoe,
+                            i,
+                            shoe.mass,
+                            world(f.shoe),
+                            Vec3::ZERO,
+                        );
+                        let left = world(f.connector_left);
+                        put(
+                            side,
+                            BodyKind::ConnectorLeft,
+                            i,
+                            connector,
+                            left,
+                            Vec3::ZERO,
+                        );
+                        if two {
+                            let right = world(f.connector_right);
+                            put(
+                                side,
+                                BodyKind::ConnectorRight,
+                                i,
+                                connector,
+                                right,
+                                Vec3::ZERO,
+                            );
+                        }
+                    }
+                }
+                TrackShoe::Band(_) => {}
+            }
+        }
+        Some(out)
+    }
+}
+
+/// The kind of a [PlacedBody].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BodyKind {
+    Chassis,
+    Gear,
+    IdlerCarrier,
+    IdlerWheel,
+    Arm,
+    RoadWheel,
+    Roller,
+    Shoe,
+    ConnectorLeft,
+    ConnectorRight,
+}
+
+/// A body of a tracked vehicle placed by [TrackedVehicleParts::bodies].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlacedBody {
+    /// `None` for the chassis, else 0 left and 1 right.
+    pub side: Option<usize>,
+    pub kind: BodyKind,
+    /// Index of the suspension, roller or shoe; 0 for a single part.
+    pub index: usize,
+    /// Mass in kg.
+    pub mass: f64,
+    /// World centre of mass in m.
+    pub com: Vec3,
+    /// World reference frame of the body.
+    pub frame: Frame,
 }

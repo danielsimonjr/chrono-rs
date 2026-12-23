@@ -392,3 +392,92 @@ fn m113_single_pin_shoes_match_cpp() {
     assert_eq!(n, 63 + 64);
     eprintln!("{n} shoes, largest difference {worst:e}");
 }
+
+/// Every body of the four vehicles after Initialize at the origin
+/// (models-tracked-bodies.csv: vehicle, side, kind, index, mass, centre of mass,
+/// reference position and rotation e0..e3) against
+/// [TrackedVehicleParts::bodies](chrono_rs::driveline::track::TrackedVehicleParts::bodies)
+/// of the vehicle read from the table. Tolerance, declared before the
+/// comparison: 1e-12 relative to max(1, |value|), with the sign of the
+/// quaternion fixed by its largest component. The band shoes and web segments
+/// have no port layout; the test counts them.
+#[test]
+fn vehicle_bodies_match_cpp() {
+    use chrono_rs::driveline::track::BodyKind;
+    const VEHICLES: [&str; 4] = [
+        "M113_Vehicle_SinglePin",
+        "M113_Vehicle_DoublePin",
+        "M113_Vehicle_BandBushing",
+        "Marder_Vehicle",
+    ];
+    let rows: Vec<Vec<f64>> = include_str!("models-tracked-bodies.csv")
+        .lines()
+        .map(|l| l.split(',').map(|v| v.parse().unwrap()).collect())
+        .collect();
+    let kind = |k: BodyKind| k as usize as f64;
+    let mut worst = 0_f64;
+    let mut compared = 0;
+    let mut band = 0;
+    for (v, name) in VEHICLES.iter().enumerate() {
+        let parts = TrackedVehicleDescription::from_json(&read(name).unwrap())
+            .unwrap()
+            .load(read)
+            .unwrap();
+        let bodies = parts
+            .bodies(Frame::new(Vec3::ZERO, Quat::IDENTITY))
+            .unwrap_or_else(|| panic!("{name}: bodies not placed"));
+        let mine: Vec<&Vec<f64>> = rows.iter().filter(|r| r[0] == v as f64).collect();
+        let mut next = bodies.iter();
+        for row in &mine {
+            if v == 2 && (row[2] == 7. || row[2] == 10.) {
+                band += 1;
+                continue;
+            }
+            let b = next
+                .next()
+                .unwrap_or_else(|| panic!("{name}: no body for {row:?}"));
+            let side = b.side.map_or(-1., |s| s as f64);
+            assert_eq!(
+                [side, kind(b.kind), b.index as f64],
+                [row[1], row[2], row[3]],
+                "{name}"
+            );
+            let q = b.frame.rotation;
+            let big = (0..4)
+                .max_by(|&i, &j| row[11 + i].abs().total_cmp(&row[11 + j].abs()))
+                .unwrap();
+            let sign = if ([q.w, q.x, q.y, q.z][big] >= 0.) == (row[11 + big] >= 0.) {
+                1.
+            } else {
+                -1.
+            };
+            let p = b.frame.position;
+            let actual = [
+                b.mass,
+                b.com.x,
+                b.com.y,
+                b.com.z,
+                p.x,
+                p.y,
+                p.z,
+                sign * q.w,
+                sign * q.x,
+                sign * q.y,
+                sign * q.z,
+            ];
+            for (j, (a, e)) in actual.iter().zip(&row[4..]).enumerate() {
+                let err = (a - e).abs() / e.abs().max(1.);
+                worst = worst.max(err);
+                assert!(
+                    err < TOLERANCE,
+                    "{name} body {row:?} field {j}: {a} against {e}"
+                );
+            }
+            compared += 1;
+        }
+        assert!(next.next().is_none(), "{name}: more bodies than C++");
+    }
+    eprintln!("{compared} bodies, largest relative error {worst:e}; {band} band bodies not placed");
+    // The 211 band shoes of M113_Vehicle_BandBushing and their 211 web segments.
+    assert_eq!(band, 2 * 211);
+}
