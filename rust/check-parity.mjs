@@ -180,6 +180,12 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid CDR row");
             continue;
         }
+        if (name === "ros-message") {
+            // A row kind and a case, then descriptions, call lists, hexadecimal bytes, values and texts.
+            assert.ok(/^(schema|text|blob|lookup|build|fail|read|got)$/.test(fields[0]) && /^[A-Za-z0-9-]+$/.test(fields[1]) &&
+                fields.length >= 3 && fields.length <= 5, "Invalid ROS message row");
+            continue;
+        }
         if (name === "ros-handlers") {
             const [label, index, size] = fields;
             assert.ok(/^[a-z0-9_]+$/.test(label) && /^\d+$/.test(index) && /^\d+$/.test(size),

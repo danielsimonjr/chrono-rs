@@ -9392,6 +9392,37 @@ refused. In JavaScript `rosCdrWrite(source, [[type, value]])` returns the stream
 in hexadecimal and `rosCdrRead(source, hex, [[type]])` the values with their
 positions; 64-bit integers are decimal strings (`rust/tests/ros_cdr.rs`, `.mjs`).
 
+### ROS 2 messages by field name
+
+`ros::Schema` describes one message type and the types nested in it, as
+core::Schema: `SchemaBuilder` adds types and `FieldRecord` fields and `finalize`
+validates them, `encode_blob` and `decode_blob` are the TYPE_SCHEMA payload of
+chrono_ros_node, and `to_text` is the text of `DescribeType`.
+`Schema::standard().rooted("std_msgs/msg/Header")` is the schema of a type that
+the handlers use. `MessageBuilder` is ChROSMessage: it sets fields by dot path
+and `encode` writes the CDR message; a field that is not set is zero or empty.
+`MessageReader` is ChROSMessageView: each getter walks the received bytes, and
+`blob` borrows them. A `FieldError` prints the text of the C++ exception.
+
+```js
+const schema = await rosSchema(source, { type: "std_msgs/msg/Header" });
+const { bytes } = await rosMessageBuild(source, schema,
+    [["time", "stamp", 1.5], ["string", "frame_id", "map"]]);
+const [seconds, frame] = await rosMessageRead(source, schema, bytes,
+    [["time", "stamp"], ["string", "frame_id"]]);
+```
+
+`["nested", path]`, `["append", path]` and `["message", path, index]` go into a
+nested message and `["up"]` leaves it. Bytes are hexadecimal and integers are
+read as decimal strings. A failed call throws its text; with `{ collect: true }`
+the next calls go on. An input takes at most 1 MiB and a message 4 MiB.
+
+Differences from C++: messages nest at most 32 deep and a message holds at most
+65536 messages without data, where C++ overflows its stack on a type that holds
+itself; bool elements other than 0 and 1 are refused; a string with a NUL inside
+or that is not UTF-8 is refused; a CDR error does not name the byte position.
+Tests: `rust/tests/ros_message.rs` and `.mjs`.
+
 ### ROS 2 IMU messages
 
 ```js

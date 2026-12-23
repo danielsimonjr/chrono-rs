@@ -20325,6 +20325,48 @@ export async function rosCdrRead(source, bytes, fields, { encapsulation = true }
     return JSON.parse(fmiText(wasm, size));
 }
 
+async function rosMessageRun(source, op, input) {
+    const wasm = await geometryInput(source, JSON.stringify(input, (_, v) =>
+        typeof v === "number" && !Number.isFinite(v) ? (Number.isNaN(v) ? "NaN" : v > 0 ? "inf" : "-inf") :
+            typeof v === "bigint" ? String(v) : v));
+    const size = wasm.ros_message_run(op);
+    if (size < 0) throw new RangeError(fmiText(wasm, -size));
+    return JSON.parse(fmiText(wasm, size));
+}
+
+// core::Schema: a ROS 2 message type and the types nested in it. description is
+// { types: [{ name, fields: [{ name, kind, arrayKind, arraySize, nestedType }] }], root },
+// { blob } with the output of EncodeBlob in hexadecimal, or { type: "std_msgs/msg/Header" }
+// for a type that the handlers use. kind is "bool", "octet", "char", "int8" to "uint64",
+// "float32", "float64", "string", "wstring" or "message"; arrayKind 0 is a single value,
+// 1 a fixed array, 2 a bounded and 3 an unbounded sequence. Returns { root, types, text, blob }:
+// text is ToString, and the result is the schema argument of the functions below.
+export async function rosSchema(source, description) {
+    check(description !== null && typeof description === "object");
+    return rosMessageRun(source, 0, description);
+}
+
+// ChROSMessage: build a message of the root type of schema with calls [[name, path, value]]:
+// bool, int, uint, double, string, strings, time (seconds), blob ([name, path, count, hex]),
+// bytes (hex), clear, nested and append (go into a nested message) and up (leave it). Returns
+// { bytes, errors } with the CDR message in hexadecimal. A failed call throws a RangeError
+// with the text of the C++ exception; with collect, errors lists [call index, text] and the
+// next calls go on.
+export async function rosMessageBuild(source, schema, calls, { collect = false } = {}) {
+    check(typeof schema?.blob === "string" && Array.isArray(calls) && typeof collect === "boolean");
+    return rosMessageRun(source, 1, { schema: { blob: schema.blob }, calls, collect });
+}
+
+// ChROSMessageView: read a CDR message (hexadecimal) of the root type of schema with calls
+// [[name, path]]: bool, int, uint (decimal strings), double, string, strings, blob
+// ({ count, elementSize, bytes }), count, time (seconds), message ([name, path, index], go into a
+// nested message) and up. Returns the values; NaN and infinite doubles are the strings "NaN",
+// "Infinity" and "-Infinity". A failed call throws, or with collect gives { error: text }.
+export async function rosMessageRead(source, schema, bytes, calls, { collect = false } = {}) {
+    check(typeof schema?.blob === "string" && typeof bytes === "string" && Array.isArray(calls) && typeof collect === "boolean");
+    return rosMessageRun(source, 2, { schema: { blob: schema.blob }, bytes, calls, collect });
+}
+
 function rosCall(wasm, json, payload = new Uint8Array(0), run) {
     const text = new TextEncoder().encode(JSON.stringify(json));
     check(payload instanceof Uint8Array && text.length + payload.length <= 16 * 1024 * 1024);

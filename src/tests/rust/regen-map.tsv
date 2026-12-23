@@ -626,6 +626,7 @@ robot-spherical.csv	robot-spherical		cpp.csv
 robot-torque.csv	robot-torque	?	-
 robot-viper.csv	robot-viper		cpp.csv
 ros-cdr.csv	ros-cdr		ros-cdr.csv
+ros-message.csv	ros-message		ros-message.csv
 ros-handlers.csv	ros-handlers	rust/src/ros/interfaces.rs	ros-handlers.csv and ros-handlers.hex
 ros-imu.csv	ros-imu	?	-
 ros-manager.csv	ros-manager		ros-manager.csv

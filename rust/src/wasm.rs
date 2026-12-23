@@ -347,6 +347,7 @@ mod robot_actuation;
 mod ros;
 mod ros_cdr;
 mod ros_handlers;
+mod ros_message;
 mod rotation;
 mod rotation_law;
 mod rotation_spline;
