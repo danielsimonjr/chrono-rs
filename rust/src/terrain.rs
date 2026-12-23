@@ -10,6 +10,7 @@ mod crg;
 pub mod crm;
 mod disc;
 mod fea;
+mod granular;
 mod obstacle;
 mod patches;
 mod point_cloud;
@@ -21,6 +22,9 @@ pub use crg::{
 };
 pub use disc::{DiscContact, DiscError, DiscMethod};
 pub use fea::{FeaSoil, FeaTerrain, MAX_FEA_TERRAIN_ELEMENTS};
+pub use granular::{
+    GranularMaterial, GranularTerrain, LayerSampler, GRANULAR_PARTICLE_TAG, MAX_GRANULAR_PARTICLES,
+};
 use obstacle::Obstacle;
 pub use obstacle::ObstacleDimensions;
 pub use patches::{

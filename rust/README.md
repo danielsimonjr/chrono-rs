@@ -4052,6 +4052,27 @@ soil.step(0.002);
 
 Native Rust provides `terrain::FeaTerrain::{new, set_soil, initialize, mesh, mesh_mut, fixed, height, point, normal, coefficient_friction}` and `terrain::FeaSoil`.
 
+### Granular patch
+
+`createGranularPatch(source, { method, gravity })` ports `GranularTerrain`: a container of spheres in a `ChSystemNSC` (`"nsc"`, 50 PSOR sweeps) or `ChSystemSMC` (`"smc"`), with an optional layer of spheres fixed to the bottom and a patch that follows a body along +X.
+
+```js
+const patch = await createGranularPatch(source, { method: "smc" });
+patch.setContactMaterial({ friction: 0.5, young: 1e6 });
+patch.initialize({ center: [0, 0, 0], length: 1, width: 0.5, layers: 3, radius: 0.03, density: 2000 });
+const wheel = patch.addBody({ mass: 10, inertia: 0.1, radius: 0.1, position: [-0.2, 0, 0.5], velocity: [2, 0, 0] });
+patch.enableMovingPatch(wheel, 0.25, 0.2);
+for (let i = 0; i < 1000; i++) { patch.synchronize(); patch.step(2e-4); }
+```
+
+- The bottom, the walls and the fixed spheres have no collision shapes: `boundaryContacts()` lists their contacts with the particles, and `step` adds them as the custom collision callback of the C++ class does.
+- The Poisson disk points come from the sampler of the port, one seed per layer, and differ from those of the C++ standard library; `initialize({ ..., points })` and `synchronize(points)` take layers of `[x, y]` points instead. With the compiled points, 300 SMC steps match within 4.5e-16 m and 100 PSOR steps within 1.6e-14 m.
+- `getPoint` is the top of the highest particle, at `getHeight`, and the location on the bottom when no particle is above it. The compiled class returns the centre of the particle, and the origin with a height of one radius when there is none (GranularTerrain.cpp:491, 503). It also takes every body with a tag of 100 or more for a particle (GranularTerrain.cpp:160), and finds contacts with fixed spheres past the walls, where there are none (GranularTerrain.cpp:173). `setOptions({ compiledQuirks: true })` gives this behaviour.
+- `setContactMaterial` and the other settings are refused after `initialize`. The C++ class takes a later material for the boundary contacts only.
+- At most 4096 particles and 256 further bodies; 40 SMC steps of a full patch stay under 96 MiB of Wasm memory (24.9 MiB measured).
+
+Native Rust provides `terrain::GranularTerrain` on a `physics::System` of the caller, with bodies of any shape: `{new, initialize, synchronize, boundary_contacts, step, set_rough_surface, set_moving_patch, point, height}`, and `terrain::GranularMaterial`.
+
 ### Random road surfaces
 
 `createRandomSurfaceTerrain(source, {length, width, height, friction})` ports Chrono's `RandomSurfaceTerrain`: a plane at `height` with an uneven lane from X = 0 to `floor(length)` m and |Y| ≤ `ceil(width / 2)` m. Length and width are limited to 1000 m: the cosine synthesis grows as the square of the length (2·10⁸ terms at 1000 m). Two tracks follow ISO 8608 spectra as cosine sums whose phases come from libstdc++'s `std::default_random_engine`, so a surface matches Chrono built with GCC.

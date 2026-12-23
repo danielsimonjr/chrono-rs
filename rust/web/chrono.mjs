@@ -11781,6 +11781,141 @@ export async function createFeaTerrain(source) {
     };
 }
 
+// GranularTerrain: a container of spheres in a ChSystemNSC (PSOR, the default)
+// or ChSystemSMC with its default settings, with the contact material of the
+// terrain on every body. SI units, Z up. Bodies are numbered in the order of the
+// system; 0 is the ground.
+export async function createGranularPatch(source, { method = "nsc", gravity = [0, 0, -9.81] } = {}) {
+    check(method === "nsc" || method === "smc");
+    const wasm = await instantiate(source);
+    check(wasm.granular_terrain_new(method === "smc", ...vector(gravity)));
+    const result = count => geometryResult(wasm, count);
+    const MATERIAL = ["friction", "restitution", "rollingResistance", "spinningResistance", "compliance", "complianceT",
+        "complianceRolling", "complianceSpinning", "damping", "cohesion", "young", "poisson", "kn", "kt", "gn", "gt", "adhesion", "adhesionDMT"];
+    const count = n => { check(Number.isInteger(n) && n >= 0 && n <= 0xffffffff); return n; };
+    const known = (o, keys) => check(o && typeof o === "object" && !Array.isArray(o) && Object.keys(o).every(k => keys.includes(k)));
+    // Layers of [x, y] points in place of the Poisson disk points.
+    const layered = layers => {
+        if (layers === undefined) return false;
+        check(Array.isArray(layers));
+        const v = [];
+        for (const layer of layers) {
+            check(Array.isArray(layer) && layer.every(p => p?.length === 2));
+            v.push(layer.length);
+            for (const p of layer) v.push(p[0], p[1]);
+        }
+        writeVectors(wasm, wasm.mesh_values, v);
+        return true;
+    };
+    const triple = (v, i) => [v[i], v[i + 1], v[i + 2]];
+    const info = () => result(wasm.granular_terrain_info());
+    const query = loc => result(wasm.granular_terrain_query(...vector(loc)));
+    let functor = null;
+    return {
+        wasm,
+        // SetContactMaterial before initialize; an omitted field keeps its value.
+        setContactMaterial(material) {
+            known(material, MATERIAL);
+            const current = this.getContactMaterial();
+            writeVectors(wasm, wasm.mesh_values, MATERIAL.map(k => material[k] ?? current[k]));
+            check(wasm.granular_terrain_set_material());
+        },
+        getContactMaterial() {
+            const v = result(wasm.granular_terrain_material());
+            return Object.fromEntries(MATERIAL.map((k, i) => [k, v[i]]));
+        },
+        setCollisionEnvelope(envelope) { check(Number.isFinite(envelope) && wasm.granular_terrain_set_envelope(envelope)); },
+        setMinNumParticles(n) { check(wasm.granular_terrain_set_min_particles(count(n))); },
+        // EnableVisualization, EnableVerbose and the behaviour of the compiled class.
+        setOptions({ visualization = false, verbose = false, compiledQuirks = false } = {}) {
+            check([visualization, verbose, compiledQuirks].every(v => typeof v === "boolean"));
+            check(wasm.granular_terrain_options(visualization, verbose, compiledQuirks));
+        },
+        enableRoughSurface(nx, ny) { check(wasm.granular_terrain_rough(count(nx), count(ny))); },
+        enableMovingPatch(body, bufferDistance, shiftDistance, velocity = [0, 0, 0]) {
+            check([bufferDistance, shiftDistance].every(Number.isFinite));
+            check(wasm.granular_terrain_moving_patch(count(body), bufferDistance, shiftDistance, ...vector(velocity)));
+        },
+        // Initialize; returns the number of particles.
+        initialize({ center = [0, 0, 0], length, width, layers, radius, density, velocity = [0, 0, 0], points } = {}) {
+            check([length, width, radius, density].every(Number.isFinite));
+            const args = [...vector(center), length, width, count(layers), radius, density, ...vector(velocity)];
+            const n = wasm.granular_terrain_initialize(...args, layered(points));
+            check(n > 0);
+            return n;
+        },
+        // Synchronize at the time of the system; whether the patch moved.
+        synchronize(points) {
+            const moved = wasm.granular_terrain_synchronize(layered(points));
+            check(moved >= 0);
+            return moved === 1;
+        },
+        step(dt) { check(Number.isFinite(dt) && wasm.granular_terrain_step(dt)); },
+        // A sphere, or a body without collision shape for radius 0; returns its index.
+        addBody({ mass, inertia, radius = 0, position, velocity = [0, 0, 0], tag = -1 } = {}) {
+            check([mass, inertia, radius].every(Number.isFinite) && Number.isInteger(tag) && Math.abs(tag) < 2 ** 31);
+            const id = wasm.granular_terrain_add_body(mass, inertia, radius, tag, ...vector(position), ...vector(velocity));
+            check(id > 0);
+            return id;
+        },
+        setBody(body, position, velocity = [0, 0, 0]) {
+            check(wasm.granular_terrain_set_body(count(body), ...vector(position), ...vector(velocity)));
+        },
+        bodies() {
+            const v = result(wasm.granular_terrain_bodies());
+            return Array.from({ length: v.length / 17 }, (_, i) => {
+                const k = 17 * i;
+                return {
+                    tag: v[k], fixed: v[k + 1] === 1, position: triple(v, k + 2), velocity: triple(v, k + 5),
+                    rotation: Array.from(v.slice(k + 8, k + 12)), angularVelocity: triple(v, k + 12), mass: v[k + 15], inertia: v[k + 16],
+                };
+            });
+        },
+        getGroundBody: () => info()[8],
+        getPatchFront: () => info()[0],
+        getPatchRear: () => info()[1],
+        getPatchLeft: () => info()[2],
+        getPatchRight: () => info()[3],
+        getPatchBottom: () => info()[4],
+        getNumParticles: () => info()[5],
+        getCollisionEnvelope: () => info()[6],
+        patchMoved: () => info()[7] === 1,
+        firstParticle: () => info()[9],
+        isVisualizationEnabled: () => info()[10] === 1,
+        time: () => info()[12],
+        getPoint: loc => triple(query(loc), 0),
+        getHeight: loc => query(loc)[3],
+        getNormal: loc => triple(query(loc), 4),
+        getCoefficientFriction(loc) { const v = query(loc); return functor ? Math.fround(functor(vector(loc))) : v[7]; },
+        registerFrictionFunctor(fn) { check(fn === null || typeof fn === "function"); functor = fn; },
+        // Contacts with the bottom, the walls and the fixed spheres at the present positions.
+        boundaryContacts() {
+            const v = result(wasm.granular_terrain_contacts());
+            return Array.from({ length: v[0] }, (_, i) => {
+                const k = 1 + 12 * i;
+                return {
+                    body: v[k], normal: triple(v, k + 1), pointGround: triple(v, k + 4), pointBody: triple(v, k + 7),
+                    distance: v[k + 10], effectiveRadius: v[k + 11],
+                };
+            });
+        },
+        // Visual shapes of the ground body, in its frame.
+        visualShapes() {
+            const v = result(wasm.granular_terrain_shapes());
+            return {
+                radius: v[0], spheres: Array.from({ length: (v.length - 8) / 3 }, (_, i) => triple(v, 8 + 3 * i)),
+                box: v[1] === 1 ? { position: triple(v, 2), lengths: triple(v, 5) } : null,
+            };
+        },
+        // The verbose lines since the last call.
+        takeMessages() {
+            const n = wasm.granular_terrain_messages();
+            const text = new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, n));
+            return text.split("\n").slice(0, -1);
+        },
+    };
+}
+
 // RandomSurfaceTerrain: an ISO 8608 lane from X = 0 to floor(length) on a
 // plane at `height`, with length and width at most 1000 m. `preset` is a SurfaceType name or index; otherwise give
 // `unevenness` (m^3, with `waviness`) or `iri` (mm/m). Lengths are metres.
