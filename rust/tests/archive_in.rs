@@ -206,6 +206,22 @@ fn reader_state_maps_and_limits() {
     // leafA, leafB, the Plain (no _type: not polymorphic), polyB, and extR rebound with "".
     assert_eq!(names, ["", "", "Leaf", "Leaf", "LeafB"]);
     assert_eq!(reader.class_versions().get("LeafB"), Some(&Some(3)));
+    // sp refers to leafA, the first object of leafs; ext binds the external object 3.
+    let members = &archive.objects[root].members;
+    let pointer = |name: &str| match &members.iter().find(|m| m.name == name).unwrap().value {
+        Value::Shared(p) | Value::Raw(p) => p.clone(),
+        v => panic!("{v:?}"),
+    };
+    let leafs = match &members.iter().find(|m| m.name == "leafs").unwrap().value {
+        Value::Container(c) => c.items.clone(),
+        v => panic!("{v:?}"),
+    };
+    assert_eq!(leafs[0], Value::Shared(pointer("sp")));
+    assert_eq!(
+        (pointer("ext").target, pointer("ext").static_type.as_str()),
+        (Some(3), "4Leaf")
+    );
+    assert_eq!(pointer("nul").target, None);
     assert!(
         reader.on_external_conflict_rebind && reader.use_versions && reader.cluster_class_versions
     );

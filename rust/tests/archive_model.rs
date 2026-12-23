@@ -690,3 +690,40 @@ fn a_recording_sink_sees_the_traversal_of_archive_out() {
         Some(true)
     );
 }
+
+#[test]
+fn enum_mappers_and_flags_as_the_compiled_mapper_class() {
+    // CH_ENUM_MAPPER_BEGIN / CH_ENUM_VAL: the Mode enum of the reference class.
+    let mut m = EnumMapper::new(1);
+    m.add_mapping("SLOW", 0);
+    m.add_mapping_custom("FAST", 1, "fast!");
+    m.add_mapping("OFF", 5);
+    assert_eq!(m.mappings().len(), 3);
+    assert_eq!(m.value_as_string(), "fast!");
+    m.set_value_as_int(5);
+    assert_eq!(
+        (m.value_as_int(), m.value_as_string()),
+        (5, "OFF".to_owned())
+    );
+    assert!(m.set_value_as_string("SLOW") && m.value_as_int() == 0);
+    assert!(!m.set_value_as_string("nope") && m.value_as_int() == 0);
+    // The dump of the model writes the name of its mode, as the compiled class does.
+    let (archive, root) = model();
+    let mode = archive.objects[root]
+        .members
+        .iter()
+        .find(|n| n.name == "mode")
+        .unwrap();
+    assert!(matches!(&mode.value, Value::Enum(e) if e.value_as_string() == "fast!"));
+    // The NVP_* bits of ChArchive.h.
+    assert_eq!(
+        (NVP_TRACK_OBJECT, NVP_SHALLOW, NVP_SHALLOWCONTAINER),
+        (1, 2, 4)
+    );
+    let shallowvec = archive.objects[root]
+        .members
+        .iter()
+        .find(|n| n.name == "shallowvec")
+        .unwrap();
+    assert_eq!(shallowvec.flags, NVP_SHALLOWCONTAINER);
+}
