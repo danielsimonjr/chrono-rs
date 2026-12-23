@@ -10,7 +10,7 @@
 //! initial marker spacing `d0` and `layers` the number of BCE layers.
 //!
 //! Invalid input returns `None`: a length or spacing that is not finite and
-//! positive, no layers, a cloud above [`MAX_MARKERS`] markers or a scan above
+//! positive, no layers, a cloud above the marker limit or a scan above
 //! [`MAX_CANDIDATES`] grid points. A length shorter than half the spacing in a
 //! direction that the upstream code divides by its division count is also
 //! rejected. The C++ divides by zero there and returns NaN markers (plate,
@@ -29,8 +29,17 @@ use std::{
     f64::consts::{PI, TAU},
 };
 
-/// Bound one generated point cloud to 96 MiB, including on wasm32.
-pub const MAX_MARKERS: usize = 1 << 22;
+/// Bound one generated point cloud to 96 MiB.
+pub const MAX_CLOUD: usize = 1 << 22;
+
+/// Most markers of a coupling, and of a cloud that a generator makes without
+/// [`with_marker_limit`]. A wasm32 instance also holds about 440 bytes of step
+/// storage per marker, so there the bound is 2^16 markers.
+pub const MAX_MARKERS: usize = if cfg!(target_arch = "wasm32") {
+    1 << 16
+} else {
+    MAX_CLOUD
+};
 
 /// Bound on the grid points that an accept/reject generator tests, and on
 /// the ray-triangle tests of [`mesh_interior`] (grid points times faces / 4).
@@ -43,11 +52,12 @@ thread_local! {
     static LIMIT: Cell<usize> = const { Cell::new(MAX_MARKERS) };
 }
 
-/// Run `f` with the marker limit of every generator lowered to `limit`
-/// (at most [`MAX_MARKERS`]), so that a caller with a smaller memory budget
-/// fails before the cloud grows past it. The limit is restored afterwards.
+/// Run `f` with `limit` as the marker limit of every generator (at most
+/// [`MAX_CLOUD`]). A caller with a smaller memory budget fails before the cloud
+/// grows past it, and a caller that only returns the cloud can go above
+/// [`MAX_MARKERS`]. The limit is restored afterwards.
 pub fn with_marker_limit<T>(limit: usize, f: impl FnOnce() -> T) -> T {
-    let old = LIMIT.replace(limit.min(MAX_MARKERS));
+    let old = LIMIT.replace(limit.min(MAX_CLOUD));
     let out = f();
     LIMIT.set(old);
     out
@@ -64,7 +74,7 @@ fn iround(x: f64) -> Option<i64> {
 
 /// An integral `x` as a count, or `None` above the marker range or for NaN.
 fn count(x: f64) -> Option<i64> {
-    (x.abs() <= MAX_MARKERS as f64).then_some(x as i64)
+    (x.abs() <= MAX_CLOUD as f64).then_some(x as i64)
 }
 
 /// `std::max(a, b)` of C++: returns `a` when the comparison fails (NaN).

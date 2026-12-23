@@ -113,8 +113,9 @@ fn problem(sys: &System) -> Option<Vec<f64>> {
     Some(out)
 }
 
-// Input after the matrices: scale constraints, positions only, tolerance, maximum iterations,
-// request count and (count, frequency) pairs. Output: mode count, eigenvalues as (re, im), for a
+// Input after the matrices: scale constraints, positions only, tolerance, maximum iterations (at most
+// 10^6), request count and (count, frequency) pairs, with at most 100 modes in all and an eigenproblem
+// size of at most 400. Output: mode count, eigenvalues as (re, im), for a
 // damped system the natural frequency, damped frequency and damping ratio of each mode, then each
 // eigenvector as (re, im) pairs.
 fn krylov(sys: &System, which: Solver) -> Option<Vec<f64>> {
@@ -122,7 +123,12 @@ fn krylov(sys: &System, which: Solver) -> Option<Vec<f64>> {
     let (&[scale, positions, tolerance, max_iterations, count], rest) =
         sys.rest.split_first_chunk::<5>()?;
     let count = flag_count(count)?;
-    if rest.len() != 2 * count || max_iterations < 1. || max_iterations.fract() != 0. {
+    if rest.len() != 2 * count || !iterations_ok(max_iterations) {
+        return None;
+    }
+    // The size of the eigenproblem: [u; mu] undamped, [u; lambda u; mu] damped.
+    let (n, m) = (sys.mass.rows(), sys.jacobian.rows());
+    if if damped { 2 * n + m } else { n + m } > MAX_KRYLOV_SIZE {
         return None;
     }
     let requests: Vec<ModeRequest> = rest
@@ -137,6 +143,9 @@ fn krylov(sys: &System, which: Solver) -> Option<Vec<f64>> {
             })
         })
         .collect::<Option<_>>()?;
+    if requests.iter().map(|r| r.count).sum::<usize>() > MAX_GENERIC_MODES {
+        return None;
+    }
     let solver = KrylovSchurSolver {
         tolerance,
         max_iterations: max_iterations as usize,
@@ -198,9 +207,19 @@ fn krylov(sys: &System, which: Solver) -> Option<Vec<f64>> {
 
 // Bounds of the generic problem: the Krylov basis holds up to 2 x 100 vectors of the size, and the
 // complex factors of a size of 1000 stay below 64 MiB with any fill-in. Larger problems took
-// minutes and hundreds of MiB from inputs of a few thousand triplets.
+// minutes and hundreds of MiB from inputs of a few thousand triplets. The modes of all requests of
+// kinds 2 to 4 together have the same bound.
 const MAX_GENERIC_SIZE: usize = 1000;
 const MAX_GENERIC_MODES: usize = 100;
+// Bound of the eigenproblem size of kinds 2 to 4 (positions and multipliers, and the velocities of a
+// damped system). Their shift-invert operator works on the augmented matrix, whose factors fill in:
+// an arrow stiffness of size 1000 took 55 s undamped and more than 2 minutes damped, size 400 takes a
+// few seconds.
+const MAX_KRYLOV_SIZE: usize = 400;
+
+fn iterations_ok(max_iterations: f64) -> bool {
+    max_iterations >= 1. && max_iterations.fract() == 0. && max_iterations <= 1e6
+}
 
 // Input after the matrices: solver (0 Krylov-Schur, 1 Lanczos), sort flag, number of modes, shift
 // (re, im), tolerance and maximum iterations. Output: mode count, eigenvalues as (re, im), then each
@@ -213,7 +232,7 @@ fn generic(sys: &System) -> Option<Vec<f64>> {
     if num_modes > MAX_GENERIC_MODES || sys.stiffness.rows() > MAX_GENERIC_SIZE {
         return None;
     }
-    if max_iterations < 1. || max_iterations.fract() != 0. || max_iterations > 1e6 {
+    if !iterations_ok(max_iterations) {
         return None;
     }
     let max_iterations = max_iterations as usize;

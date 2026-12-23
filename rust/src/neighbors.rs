@@ -20,6 +20,15 @@ pub struct NeighborGrid {
     pairs: Vec<(usize, usize)>,
 }
 
+/// Pairs of one fluid or [NeighborGrid::pairs] search. A dense wasm32 cloud
+/// stops at 2^21 pairs (32 MiB of pairs) and the step fails with its state
+/// unchanged.
+pub const MAX_PAIRS: usize = if cfg!(target_arch = "wasm32") {
+    1 << 21
+} else {
+    usize::MAX
+};
+
 struct Search {
     sources: usize,
     inclusive: bool,
@@ -37,9 +46,10 @@ impl NeighborGrid {
     /// distance strictly less than the full kernel support radius. Coincident
     /// particles are neighbors. Add self-density terms separately.
     ///
-    /// Returns `None` for nonfinite positions or a nonpositive or nonfinite radius.
+    /// Returns `None` for nonfinite positions, a nonpositive or nonfinite
+    /// radius, or more than [MAX_PAIRS] pairs.
     pub fn pairs(&mut self, positions: &[Vec3], support_radius: f64) -> Option<&[(usize, usize)]> {
-        self.search(positions, support_radius, false, usize::MAX)
+        self.search(positions, support_radius, false, MAX_PAIRS)
     }
 
     /// As [Self::pairs], with minimum-image distances along the periodic axes.
@@ -70,7 +80,7 @@ impl NeighborGrid {
         let search = Search {
             sources: particles,
             inclusive: false,
-            limit: usize::MAX,
+            limit: MAX_PAIRS,
         };
         if let Some(domain) = domain {
             let stencil = domain.stencil(radius)?;

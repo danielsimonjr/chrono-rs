@@ -8,6 +8,8 @@
 #   kind 2 mesh:    vertex index, vertex xyz, vertex normal xyz;
 #   kind 3 curve:   point index, left xyz, right xyz.
 # The engine is libstdc++'s std::default_random_engine (minstd_rand0).
+# Cases 40 to 46 call the correlated overloads on fresh objects whose stored
+# unevenness and waviness equal the arguments: the documented behaviour.
 set -euo pipefail
 build=$(realpath "${1:?Provide Chrono_core shared build directory}")
 mkdir -p "${2:?Provide output directory}"
@@ -148,6 +150,25 @@ int main(int, char** argv) {
         RandomSurfaceTerrain t(&sys, 55.0, 4.0);
         t.Initialize(4e-6, 2.3, 1.9, false, kNone);
         t.Initialize(2.5, 1.9, true, kNone);
+        Dump(c++, t, true);
+    }
+    // A fresh object whose stored unevenness and waviness equal the arguments
+    // of the correlated call: the compiled class then follows its documented
+    // arguments with one spectrum. Classes A (from the lower clamp) to E with
+    // waviness 2.5, then the IRI overload in classes B and E.
+    const double fresh[] = {0.5e-6, 3e-6, 2e-5, 1e-4, 4e-4};
+    for (int i = 0; i < 5; i++, c++) {
+        RandomSurfaceTerrain t(&sys, 33.2, 2.6, -0.4, 0.6f);
+        t.m_unevenness = std::max(fresh[i], 1e-6);
+        t.m_waviness = 2.5;
+        t.Initialize(fresh[i], 2.5, tracks[(i + 2) % 3], true, kNone);
+        Dump(c, t, true);
+    }
+    for (double iri : {6.0, 30.0}) {
+        RandomSurfaceTerrain t(&sys, 27.9, 0.3, 1.5, 0.9f);
+        t.m_unevenness = std::pow(iri / 2.21, 2) * 1.0e-6;
+        t.m_waviness = 2.0;
+        t.Initialize(iri, 2.2, true, kNone);
         Dump(c++, t, true);
     }
     if (!out)

@@ -65,8 +65,17 @@ pub(super) fn read_surface(
     TriangleMesh::new(geometry.vertices, geometry.triangles).ok()
 }
 
+/// Largest shared input buffer of the Wasm boundary, in bytes: the byte input of `input_buffer`, the numbers of
+/// `mesh_values` and the texture bytes of `render_bytes`. It holds the largest file that a reader accepts (64 MiB
+/// checkpoints and archives) and keeps one buffer well below the 96 MiB of Wasm memory of one call. A larger request
+/// returns a null pointer and leaves the previous buffer as it was.
+pub(crate) const MAX_INPUT_BYTES: usize = 64 << 20;
+
 #[no_mangle]
 pub extern "C" fn input_buffer(len: usize) -> *mut u8 {
+    if len > MAX_INPUT_BYTES {
+        return std::ptr::null_mut();
+    }
     INPUT.with_borrow_mut(|bytes| {
         bytes.clear();
         if bytes.try_reserve_exact(len).is_err() {

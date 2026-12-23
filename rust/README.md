@@ -72,7 +72,7 @@ console.log(system.time, system.state(bob).position);
 Each call to `createSystem` instantiates an independent world. A compiled `WebAssembly.Module` can be shared. Node.js can pass the result of `readFile` directly. Body indices start at zero and are reused after `reset(gravity)`. Discard old indices on reset.
 
 - `addBody({ mass, position, fixed, radius })` defaults to a unit mass at the origin with collision disabled. A positive radius enables sphere contacts. Use `box: [lengthX, lengthY, lengthZ]` instead for a centered cuboid with solid inertia. Box contact supports oriented boxes and external spheres, excluding spheres whose centers are embedded in the box. Sphere inertia defaults to unit principal moments independently of radius.
-- `setOrientation(id, [w, x, y, z])` normalizes the quaternion. Select projected Barzilai–Borwein with `setJointSolver("bb")` or use the default `"psor"`.
+- `setOrientation(id, [w, x, y, z])` normalizes the quaternion. Select projected Barzilai–Borwein with `setJointSolver("bb")` (or `"minres"`, which stands for ChSolverMINRES) or use the default `"psor"`.
 - `state(id)` returns position, velocity, orientation in scalar-first quaternion order and angularVelocity. Use `setVelocity`, `setAngularVelocity` and `setInertia` with three-component arrays.
 - `setSpeedLimits(id, { enabled: true, linear: 2, angular: 3 })` limits the magnitudes of linear velocity in m/s and angular velocity in rad/s. `speedLimits(id)` returns all three settings. New bodies have limits disabled. Calling the setter enables them by default and replaces omitted thresholds with 0.5 m/s and 2π rad/s. Limits must be finite, nonnegative and representable at single precision. Zero stops the corresponding stored motion.
 - Call `clampSpeed(id)` to apply enabled limits immediately. Otherwise a step limits incoming velocities before computing loads and caps outgoing velocities after advancing the pose. Acceleration and constraints can therefore produce a displacement larger than the speed limit times the time step. Limits can remove energy and alter joint motion.
@@ -81,6 +81,7 @@ Each call to `createSystem` instantiates an independent world. A compiled `WebAs
 - `addSpring(a, b, restLength, stiffness, damping)` connects centers. Spring constructors return an ID. Read `springState(id)` for length (m), extension velocity (m/s) and force (N, positive in compression). `addDistance(a, b, length, mode)` supports "rod", "min" and "max". `addDistanceAt(a, b, pointA, pointB, length, mode)` takes two world points at assembly and keeps each anchor fixed in its own body frame. `addGuide(id, axis)` constrains translation along a line through the current center.
 - `sine(time, amplitude, frequencyHz, phaseRadians, shift)` returns the value and first three time derivatives.
 - Use consistent units and a finite positive step small enough to resolve the fastest oscillation. Invalid steps or failed projections throw RangeError and preserve the previous state.
+- The shared input buffers of the module (`input_buffer` for bytes and text, `mesh_values` for numbers, `render_bytes` for texture bytes) hold at most 64 MiB each; a larger input throws RangeError and leaves the buffer as it was ([wasm_buffers.mjs](tests/wasm_buffers.mjs)).
 
 ### Persistent force and torque accumulators
 
@@ -1093,7 +1094,13 @@ links written with `libver` v108 or later), soft links or szip, is refused with
 `hdf5::Error::Unsupported` naming the structure. The bytes are untrusted: every
 offset and count is checked against the file length, decoded data is limited to
 16 MiB per data set (and to 2 Mi elements, so that the `f64` copy is
-bounded too), and loops in headers and B-trees are refused.
+bounded too), and loops in headers and B-trees are refused. The chunks of a grid
+are visited one at a time with one bit each to find a chunk stored twice, so a
+grid of one-element chunks costs no more than its data
+([hdf5_limits.mjs](tests/hdf5_limits.mjs): 18 MiB of Wasm memory for 16 MiB of
+data, 74 MiB before). A float type must place its sign at the top bit, and
+`Value::to_i64` refuses an unsigned 64-bit value above `i64::MAX`
+([hdf5_limits.rs](tests/hdf5_limits.rs)).
 
 `chrono_io::utils_hdf5` holds ChUtilsHDF5's `ReadDouble`, `ReadVector` and
 `ReadMatrix`. The C++ sizes its buffers from a two-element `dims` array, so a
@@ -1135,7 +1142,9 @@ shape instance is placed at its own frame; set `compiled_quirks` to get the
 C++ files, where the template loses its white space, frames after the first
 call material macros they do not define, a shared shape keeps the frame of
 its first instance, the cylinder loses its position, the ellipsoid scales its
-centre and loses its rotation, and the mesh loses its frame. In
+centre and loses its rotation, the mesh loses its frame, and the up vector
+of an item camera is moved by the item position (ChPovRay.cpp:688 transforms
+it as a point; by default it only turns with the item). In
 JavaScript use `writePovRay(source, program)`.
 
 ### JSON motor archives
@@ -1403,7 +1412,9 @@ Native Rust provides `robot::RobotActuation`. See the
 
 `createTurtlebot` builds the Turtlebot 2 of `TurtleBot`: 26 bodies, 40 links
 and two wheel speed motors. The mass, center of mass and inertia of each body
-come from its OBJ mesh at the part density.
+come from its OBJ mesh at the part density. The eight meshes together take at
+most 8 MiB of text (1.6 MB in the data files); the largest accepted input needs
+18 MiB of Wasm memory ([wasm_import_limits.mjs](tests/wasm_import_limits.mjs)).
 
 ```js
 import { createTurtlebot } from "./chrono.mjs";
@@ -1463,6 +1474,53 @@ console.log(command.drive[0], command.steer, rover.parts().length, rover.links()
 - Stepping, terrain contact and collision shapes are not modeled.
 
 Native Rust provides `robot::curiosity::Curiosity` and `robot::viper::Viper`.
+
+### RoboSimian
+
+`createRoboSimian` builds the quadruped of `RoboSimian`: the chassis, the
+optional sled and the ten bodies of each limb with their tabulated mass
+properties, the welds and joint motors with their world frames, and the
+driver part of `DoStepDynamics` over the 32-motor tables of
+`data/robot/robosimian/actuation`.
+
+```js
+import { createRoboSimian } from "./chrono.mjs";
+
+const robot = await createRoboSimian(source, { position: [0, 0, 1], sled: true, wheelMode: "speed" });
+await robot.setDriver({ start, cycle, stop, repeat: true, pose: 1, hold: 0.5 });
+const { phase, motors } = robot.update(0.25, 0.005);
+console.log(phase, motors[0], robot.masses().robot, robot.links().length);
+```
+
+- `update(time, step)` advances the `ChRobotActuation` phases and returns
+  the value and the two backward derivatives of each motor function, eight
+  per limb in FR, RR, RL, FL order. Each motor receives the negated table
+  value, as `RS_Limb::Activate` sets it.
+- With `wheelMode: "angle"` the wheel speeds of the tables are integrated
+  into wheel angles. The C++ writes those angles into the actuation vector
+  of the driver, so after the start-to-cycle change, each cycle restart,
+  the end of a cycle table that does not repeat and in driving mode
+  (`setDriver({ drivingMode: true })` or `setDrivingMode`) it integrates
+  the last angle instead of the speed; `setCompiledQuirks(true)`
+  reproduces that.
+- The C++ `GetMass` crashes without the sled; `masses()` leaves the sled
+  out. Tables are limited to 16 MiB of text and 65536 lines.
+- `step(dt)` runs `DoStepDynamics` in the air: the driver, the motor
+  functions and one step of the bodies, welds and joint motors, with gravity
+  along -z (`setGravity`, `setChassisFixed`). `state()` returns every body;
+  `translate(shift)` moves them all, as `Translate` does.
+  Without a driver 400 steps match the C++ to 1e-11. With the driving
+  tables they do too, except near the fastest swing of the pose phase and
+  at the change from Hold to Start, where they stay within 7.0e-10.
+  `motorAngles()` gives `GetMotorAngles` and `GetMotorOmegas`. An angle
+  motor, and in angle mode the wheel, reaches at most 3 rad.
+- `overrideContact(a, b, material)` applies the NSC composite material
+  override of the C++ callback (sled friction for the sled, else wheel
+  friction for a wheel, with cohesion, restitution and compliance cleared);
+  `defaultContactMaterial("nsc" | "smc")` gives the material of all parts.
+  Contact itself and the collision shapes are not modeled.
+
+Native Rust provides `robot::robosimian::RoboSimian`.
 
 ### Copter
 
@@ -2021,6 +2079,12 @@ real and the vectors real, orthonormal in the mass matrix. Chrono relies on
 Spectra for the iteration; here a thick-restart Lanczos method with full
 reorthogonalization replaces it, so compare eigenvalues, residuals and
 subspaces, not iterates.
+
+In Wasm, `undampedModes`, `lanczosModes` and `dampedModes` accept an
+eigenproblem of at most 400 unknowns (`size + constraints`, or
+`2 size + constraints` when damped), at most 100 modes over all requests
+and at most 10⁶ iterations; the largest accepted problems with factors
+that fill in take a few seconds ([modal_generic.mjs](tests/modal_generic.mjs)).
 
 ### Generic eigenvalue problems
 
@@ -3373,7 +3437,9 @@ Run these examples from the extracted package.
 
 ### SCM on WebGPU (design note)
 
-Chrono's `SCMTerrainGpu.cpp` and `SCMTerrainRaycastGpu.cpp` move two loops of `SCMLoader` to CUDA or HIP. A WebGPU port in `rust/gpu` would keep their contracts and replace the device code with WGSL; nothing of it is implemented yet.
+Chrono's `SCMTerrainGpu.cpp` and `SCMTerrainRaycastGpu.cpp` move two loops of `SCMLoader` to CUDA or HIP. A WebGPU port in `rust/gpu` keeps their contracts and replaces the device code with WGSL. The per-hit soil law of the contact loop is implemented; the ray cast and the body force reduction are not.
+
+- **Soil contact kernel.** `rust/gpu/shaders/scm.wgsl` (`soilContact`) evaluates `soil::Node::step` for many hit nodes in f32: Bekker pressure with the k_c term, the elastic and plastic split, separation, damping and the Mohr–Coulomb and Janosi shear. `soil::device` packs the hits and checks the readback; `chrono_gpu::scm::contact` and `gpuSoilContact(host, dt, hits)` in `rust/web/scm-gpu.mjs` run it, with `host = await createSoilNode(source, soil)`. `host.stepMany(dt, hits)` is the f64 CPU form for the same hits, each from its own history; a batch holds at most 262,144 hits. `rust/gpu/tests/scm.rs` (llvmpipe) and `rust/tests/scm-webgpu.cjs` (SwiftShader) compare 3000 hits of each soil with the CPU, through separation, elastic reloading, plastic loading, damping and shear (the native test also unloads with k_phi above the elastic modulus, loads a hit above a raised plastic sinkage and reaches 1.24 m of sinkage): the largest error is 2.6e-6 of the largest value of each output, within the stated 1e-5. The bound holds for soils whose elastic modulus E keeps E s / p below some 170 at sinkage s and pressure p: the plastic sinkage is stored in f32, so the elastic sinkage is off by up to 2^-24 s, and a soil with E / k_phi = 50,000 loses 1.5e-3 of it. `rust/tests/scm_gpu_host.mjs` tests the Wasm host half, its limits and its memory. `Grid::step_with(bodies, dt, law)` steps a grid outside a `physics::System` with any batch soil law in place of `Node::step`: it finds the hits and patches in f64, calls the law once for each soil of the hit nodes, applies the body loads and commits the node history; `Grid::body_load` reads the load of the last step. `chrono_gpu::scm::step(gpu, grid, bodies, dt)` is that step with the kernel as the law: for a plate pressed 9 mm into the soil while it slides along +X for 40 steps, each force and torque stays within 3.7e-6 of the largest component of the f64 step (test bound 1e-5). The Wasm build has no such step: `System.step` is synchronous, and the WebGPU readback is not.
 
 - **Ray cast** (`ComputeRayCastGpu`, `scm_raycast_kernel`). Inputs: per-body local meshes (vertices, faces, collision margins), uploaded again only when the set of candidate bodies changes, and one rigid transform plus world AABB per body per step. One workgroup handles one ray: each node of the active domain casts a segment along the SCM normal, the threads of the workgroup stride over the faces of every body whose AABB the segment overlaps, and a workgroup reduction keeps the smallest hit fraction with its point, normal and body slot. The CUDA kernel uses 256 threads per ray (`kThreadsPerRay`); in WGSL this is a compute shader with `@workgroup_size(256)`, storage buffers for queries, vertices, faces, transforms and results, and `var<workgroup>` arrays for the reduction. Nodes outside every body's footprint in the SCM plane are culled on the host before upload, as the C++ does.
 - **Contact forces** (`ComputeContactForcesGpu`, `scm_compute_forces_kernel` and `scm_reduce_body_forces_kernel`). The host packs one record per hit node (levels, plastic sinkage, shear history, yield stress, normal and tangent, speeds, body slot); one invocation per record evaluates the Bekker, Mohr-Coulomb and Janosi law of `scm_compute_one`; a second pass sums force and torque per body. CUDA uses `atomicAdd` on doubles. WGSL has only 32-bit integer atomics, so the reduction must be a deterministic segmented sum: sort or bucket the records by body slot on the host, then reduce each segment in a workgroup. This also makes the sum independent of scheduling, which the atomic version is not.
@@ -3678,6 +3744,8 @@ The rack, the Pitman arms and the rotary arms follow Chrono to 5e-13 m, 5e-13 ra
 A Pitman or rotary steering follows a `ChFunctionSetpoint`: in each step the arm holds the setpoint of the step plus the backward difference of the setpoint times the step, and the residual is removed at no more than 0.6 per second (`ChLinkMotorRotationAngle`). A rack follows a constant displacement, so its target is the position at the end of the step, and the correction is clamped by `set_rack_speed_limit(…, Some(0.6))`. Run the generator with `bash ref.sh src/tests/rust/steering-assembly.sh OUT [family]`.
 
 `ColumnSpec::install` (`addPitmanColumn` in the browser) replaces the motor of a Pitman arm by the shafts of ChPitmanArmShafts: a position motor turns shaft C1 against the fixed shaft C, a rigid gear or a torsion spring joins C1 to A1, a reduction gear joins A1 to A, and A turns with the arm. `hmmwv::pitman_arm_shafts` holds the numbers of HMMWV_PitmanArmShafts and mrole_PitmanArmShafts. `PitmanColumn::set_steering` (`setColumnSteering`) sets the input of the next step. The replay follows Chrono to 6e-13 m, 5e-12 rad, 4e-11 m/s and 2e-10 rad/s, and the shafts to 2e-13 rad and 8e-11 rad/s.
+
+`setJointSolver("minres")` stands for ChSolverMINRES and the direct solvers: the bilateral rows are solved with the projection of `"bb"`, as the YAML models that name MINRES are. `pitman-solvers.sh` steps the HMMWV Pitman arm once by 10 ms with the input 0.01 and each Chrono solver; [pitman_solvers.rs](tests/pitman_solvers.rs) and [pitman_solvers.mjs](tests/pitman_solvers.mjs) replay ChSolverSparseQR and ChSolverMINRES with `"minres"` to 9.6e-13 m and 9.6e-11 m/s or rad/s (where the projection stops) and ChSolverPSOR with `"chrono-psor"` to 1.2e-16 m and 5.6e-14 m/s. The mounting rotation of the fixture is a unit quaternion: Chrono uses a rotation of another norm as it is and Rust normalizes it, which moves the step by 5e-9 m and 2.6e-6 m/s for every solver. ChSolverAPGD stalls at its first iterate in Chrono, with the same step at 50 and 1000 iterations; the Rust APGD runs on rows of another scale and sign and is not matched.
 
 Two rules of the C++ class limit its use:
 
@@ -7582,7 +7650,7 @@ tank.step(0.0001);
 console.log(tank.fluidLoad(wall));
 ```
 
-- Both fluid factories provide `seed(options)`. Use full `size` for a box, `radius` for a sphere, or `radius` and full `height` for a Z-axis cylinder. Choose a `pattern` of "grid", "hcp" or "poisson". Optional fields include velocity, density and a 32-bit seed. Poisson uses a local random sequence that can differ from C++. Wasm limits each sampling grid to 4,194,304 cells. Large particle clouds can exhaust memory earlier.
+- Both fluid factories provide `seed(options)`. Use full `size` for a box, `radius` for a sphere, or `radius` and full `height` for a Z-axis cylinder. Choose a `pattern` of "grid", "hcp" or "poisson". Optional fields include velocity, density and a 32-bit seed. Poisson uses a local random sequence that can differ from C++. In Wasm one fluid holds at most 65,536 particles and one rigid or flexible coupling (or one wave tank) at most 65,536 boundary markers; a fluid or DEM step whose neighbor search exceeds 2,097,152 pairs fails and leaves the state unchanged. With every limit reached, one coupled step measured 67.6 MiB of Wasm memory ([fluid_limits.mjs](tests/fluid_limits.mjs)). Native builds keep the 4,194,304-marker limit and no particle or pair limit.
 - `attachMarker(id, localPosition)` adds one boundary point. `attachShape` accepts a "plate" with XY size, a "box" or "container" with XYZ size, a "sphere" with radius, a Z-axis "cylinder" with radius and height, a "cone" with radius, `tipRadius` and height (base at z = 0) or an "annulus" with `innerRadius`, radius and height. All dimensions are full lengths in metres. Layers default to one. Container face codes for X, Y and Z are −1 for negative, 1 for positive, 2 for both, 0 for neither. The default [2, 2, −1] leaves the top open. Generated points retain Chrono's shared-edge repetitions.
 - Moving bodies use the same rigid-body operations as `createSystem`. Marker coordinates follow body motion. `fluidLoad(id)` gives world force and torque about the center. The explicit coupling uses previous accelerations to extrapolate wall pressure and midpoint fluid reactions to advance bodies. Use small steps for light bodies. Boundary markers do not add a rigid collision shape.
 
@@ -8276,7 +8344,7 @@ LD_LIBRARY_PATH="$PWD/target/debug" bash rust/bindings/checkpoint-exchange.sh \
 
 ### Model import and geometry
 
-- `opensim::Model::parse(xml)` and `await parseOpenSim(source, xml)` read parent-first OpenSim 30000 rigid trees in metres and newtons. The JS result includes `bodies`, `joints`, `gravity`, `ignoredCoordinateActuators` and a `world`. Pin, ball, universal and weld joints support initial offsets with zero initial speed. Moving bodies need diagonal positive inertia. `PointActuator` and `TorqueActuator` records become `actuators`; `Model::apply_actuators(world, excitations)` and `applyActuators(excitations, { compiledQuirks })` load them for the next step, one modulation per actuator. Without `compiledQuirks` a local point is in the body reference frame and a local axis in body A axes, as OpenSim documents. Active controls and additional constraints are outside this subset.
+- `opensim::Model::parse(xml)` and `await parseOpenSim(source, xml)` read parent-first OpenSim 30000 rigid trees in metres and newtons. The JS result includes `bodies`, `joints`, `gravity`, `ignoredCoordinateActuators` and a `world`. Pin, ball, universal and weld joints support initial offsets with zero initial speed. Moving bodies need diagonal positive inertia. `PointActuator` and `TorqueActuator` records become `actuators`; `Model::apply_actuators(world, excitations)` and `applyActuators(excitations, { compiledQuirks })` load them for the next step, one modulation per actuator. Without `compiledQuirks` a local point is in the body reference frame and a local axis in body A axes, as OpenSim documents. Active controls and additional constraints are outside this subset. The model acts only on the world that its import installed (or a checkpoint of that world restored into it): after `reset`, another import or the restore of a checkpoint of another world (other body masses, inertias or fixed flags), `applyActuators` throws. In Wasm a document has at most 8 MiB, and the largest that the XML reader takes (about 3,100 bodies) needs 27 MiB ([wasm_import_limits.mjs](tests/wasm_import_limits.mjs)).
 - `step::parse(text)` and `await parseStep(source, text)` read bounded ASCII STEP files with rigid mapped occurrences. Each record gives the product path, parent index, world placement, volume in m³ and world center in metres. Assembly volumes sum the descendants, including repeated instances. Faces with planar line or circular edges, cylindrical sectors and full conical or toroidal bands are integrated in closed form. Every other face is integrated by Green's theorem in its parameter plane with Gauss rules (exact in V on polynomial patches); forced through this path in a one-off check (not a test), the analytic faces of the robot reproduced the closed forms within 1e-13 relative: rational and polynomial B-spline curves and surfaces, ellipses, spheres, tori, linear extrusions and surfaces of revolution, with seams, poles and collapsed spline sides. A BREP_WITH_VOIDS removes its cavities. Files up to 16 MiB, 200,000 entities and one million values are accepted, with 40 million weighted surface evaluations and vertices at most 3e-5 m off their curves; one call stays below 96 MiB of Wasm memory. The robot of demo_CAS_robot (7.8 MB, 2,310 faces) takes about 5 s natively and 8 s in Wasm. Unsupported geometry fails the import. On that robot OCCT's own BRepGProp rules disagree with each other by up to 3.5e-4 in volume and 8e-5 in inertia, so [cascade_mass.rs](tests/cascade_mass.rs) bounds each value by that spread.
 - `step::find_named(shapes, pattern, to_root, compiled_quirks)` and `await findStepShapes(source, text, pattern, options)` follow ChCascadeDoc::GetNamedShape on the `parseStep` list: `/` separates assembly levels, `*` and `?` are wildcards and `#n` selects the n-th match of a level, counted over the whole scan as in the C++. All matches return in scan order with their index and world frame, or the frame relative to the parent assembly when `to_root` (`locationToRoot`) is false. The compiled C++ ignores that flag and always returns the world frame; `compiled_quirks` reproduces it. Patterns are limited to the 199 bytes of the C++ buffer. Lookups read only the product tree, as `step::parse_tree` and `parseStep(source, text, { tree: true })` do, so they work on files whose solids are not measured yet, such as the robot of demo_CAS_robot. `step::dump` and `dumpStep` give the ChCascadeDoc::Dump text, and `step::root(shapes, n)` the n-th free shape counted from 1.
 - `line.segmentDistance(other, samples)` returns `mean` and `maximum` for points sampled on the argument and projected onto the receiver. Rust calls this `segment_distance`. As in Chrono, the step is 1/N over the unit parameter interval. Repeated floating-point addition may produce an extra sample while the denominator remains N.
@@ -8795,9 +8863,14 @@ console.log(move.evaluate(2.5)); // X position 5.5 and X velocity -1
 - `position_law` and `createPositionFunction(source, callback)` support
   a callback returning XYZ. `createPositionXYZ` takes separate scalar
   samples. `createPositionLine(source, { line, space })` accepts a spline
-  or timed path. The space law controls position and velocity, while
-  acceleration uses the unmodified curve at time t and t ± 0.0001.
-  For a bounded curve these arguments must stay inside its domain.
+  or timed path. The space law `[u, u', u'']` maps time to the line
+  parameter; the acceleration is `p''(u) u'² + p'(u) u''`, with `p''` the
+  second difference of the line at u ± 0.0001, the derivative of the motion
+  as the class documents it. ChFunctionPositionLine.cpp:62-73 differences
+  the line at t ± 0.0001 and ignores the space law; `compiledQuirks: true`
+  (`PositionLine::with_compiled_quirks`) gives that value, which the
+  core-position table holds. For a bounded curve these arguments must stay
+  inside its domain.
 - `cam::Cam` and `createCam(source, options)` support `translatingInline`,
   `translatingOffset`, `translatingFlat`, `oscillatingRoller` and
   `oscillatingFlat` follower types. The `motion` callback receives radians.
@@ -9500,6 +9573,8 @@ Choose one of these inputs to `setScm`. Omit both to start flat.
 - `heightMap` accepts a single-channel grayscale image in `pixels` as an array of integers from 0 to 255, a `Uint8Array` or a `Uint8ClampedArray`. Start at the **top left**. Zero maps to `min` and 255 maps to `max`, both offsets in metres. Rust flips the Y direction and resamples the whole image by bilinear interpolation. Each axis of both the image and grid needs at least two samples. The image limit is 16,777,216 pixels.
 
 Use `scmSurface(column, row)` for an exact node or `scmSample(x, y)` for the nearest node inside the rectangle spanned by the grid. Halfway points select the higher index. Both return `column`, `row`, `initialLevel`, `level`, `initialNormal` and `normal`. Levels are terrain-local Z coordinates. Invalid indices or points outside the grid raise `RangeError`.
+
+`scmTerrainQuery(location)` answers the SCMTerrain queries `GetHeight`, `GetNormal`, `GetInitHeight`, `GetInitNormal` and `GetPoint` below a world location, as `{ height, normal, initialHeight, initialNormal, point }` in world coordinates (native `Grid::terrain_query`). Like SCMLoader it uses the nearest node (halfway points round away from the frame origin) and, beyond the grid, the undeformed level of the nearest edge node, also for each neighbour of a normal. The compiled `GetPoint` takes the world height as the terrain-frame Z and leaves the surface of a raised or tilted grid; the `compiledQuirks` option of `setScm` (native `Grid::set_compiled_quirks`) reproduces it for every query of the grid. Native `Grid::centered` and `Grid::centered_height_map` build the lattice of `SCMLoader::Initialize`: 2 nx + 1 by 2 ny + 1 nodes centred on the reference frame, with nx = ceil(sizeX / 2 / delta) and spacing sizeX / (2 nx) along both axes. `terrain_scm_geometry.rs` and `.mjs` replay 340 queries of the compiled class within 1.8e-15 of its double node storage: a bump64.bmp height map and a flat patch in a raised, yawed and rolled frame, 47 queries beyond the edge, and 40 queries exactly halfway between nodes, which round away from the frame origin as `std::round` does. The `.mjs` also presses a plate into a sloped grid and compares the current and initial fields with `scmWorldSurface`.
 
 Mapped grids estimate normals from east, west, north and south levels. A missing neighbor uses the initial height of the closest boundary node. The current normal follows ruts. The contact law uses the original normal for sinkage, normal velocity and the slip plane, and the previous surface level for velocity and torque. The force uses the projected cell area. With zero tangential speed the soil retains shear history and applies no tangential force. Grids created without elevation data always report a vertical normal.
 
