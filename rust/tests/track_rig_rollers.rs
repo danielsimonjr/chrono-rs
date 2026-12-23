@@ -11,8 +11,9 @@
 //! 3.7e-12). It is now 1e-11 times the largest body speed (3.9 m/s). The compiled rig moves by
 //! 5.3e-12 m/s in step 0 when one arm moves by one unit in the last place (PERTURB=2 of
 //! track-rig-dynamics.sh): the error is of the size of the rounding that ChSolverBB amplifies
-//! (it stops at 150 iterations with an error of 2.5). The rollers themselves match to 6e-14 m/s. Measured: step 0 2.8e-14, 1.4e-11 and 9.0e-11; step 1 6.3e-11, 3.1e-8 and
-//! 5.8e-7; step 2 4.8e-9, 2.4e-6 and 3.7e-5.
+//! (it stops at 150 iterations with an error of 2.5). The rollers themselves match to 6e-14 m/s. Measured with
+//! `Joint::lock_spherical` for shoe 0: step 0 2.8e-14, 1.4e-11 and 9.0e-11; step 1 2.4e-11, 1.4e-8
+//! and 5.3e-8; step 2 2.2e-9, 1.1e-6 and 7.2e-6.
 use chrono_rs::{
     driveline::track::{
         RigCommand, RigDynamics, SinglePinAssembly, TrackAssemblyDescription, TrackTestRig,

@@ -9,10 +9,10 @@
 //! Tolerances, per step (position in m, velocity in m/s, angular velocity in rad/s), those of
 //! track_rig_moving.rs, declared before this table was compared: step 0 1e-13, 1e-11 and 1e-10;
 //! step 1 4e-10, 2e-7 and 4e-6; step 2 2e-8, 1e-5 and 2e-4. From step 1 on the shoe rig carries
-//! the open joint difference that track_rig_moving.rs states. The compiled rig moves by 3.7e-13
+//! the open difference that track_rig_moving.rs states. The compiled rig moves by 3.7e-13
 //! m/s, 4.7e-13 m/s and 1.7e-11 m/s in steps 0 to 2 when one arm moves by one unit in the last
 //! place (PERTURB=2 of track-rig-dynamics.sh). Measured: step 0 1.0e-15, 3.4e-13 and 2.2e-12;
-//! step 1 8.2e-11, 4.1e-8 and 6.9e-7; step 2 2.3e-9, 1.1e-6 and 1.8e-5.
+//! step 1 1.3e-11, 6.4e-9 and 4.9e-8; step 2 3.2e-11, 1.5e-8 and 1.0e-7.
 use chrono_rs::{
     driveline::track::{
         RateLaw, RigCommand, RigDynamics, Shock, ShockLink, SinglePinAssembly,
@@ -106,6 +106,14 @@ fn construction_matches_the_real_rig() {
     let rig = build();
     let want = [Some(1), Some(3), None, None, Some(7)].map(|i| i.map(ShockLink::Torsion));
     assert_eq!(rig.assembly.shocks, want);
+    // The shocks follow the "Has Shock" flags of the assembly file (SuspensionRef::has_shock).
+    let has: Vec<bool> = parts()
+        .description
+        .suspensions
+        .iter()
+        .map(|s| s.has_shock)
+        .collect();
+    assert_eq!(has, [true, true, false, false, true]);
     assert_eq!(rig.world.torsion_count(), 8);
     let bodies: Vec<_> = rows.iter().filter(|r| r[0] == 1. && r[1] == -1.).collect();
     assert_eq!(bodies.len(), rig.world.bodies().len());

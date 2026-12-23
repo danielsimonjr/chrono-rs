@@ -11,8 +11,8 @@
 //! 1.1e-11 m/s. Step 0 now holds ten times the sensitivity, position dt times the velocity: 2e-13,
 //! 1e-10 and 1e-9. Steps 1 and 2 hold those of track_rig_moving.rs, which carry the open joint
 //! difference of the shoe rig: 4e-10, 2e-7 and 4e-6, then 2e-8, 1e-5 and 2e-4. Measured natively:
-//! step 0 3.8e-15, 1.9e-12 and 1.3e-11; step 1 1.6e-10, 7.8e-8 and 1.3e-6; step 2 6.0e-9, 2.9e-6
-//! and 4.4e-5; through Wasm step 0 2.2e-14, 1.1e-11 and 7.4e-11.
+//! step 0 3.8e-15, 1.9e-12 and 1.3e-11; step 1 1.3e-11, 6.6e-9 and 5.0e-8; step 2 8.1e-11, 3.9e-8
+//! and 2.5e-7; through Wasm step 0 2.2e-14, 1.1e-11 and 7.4e-11.
 use chrono_rs::{
     driveline::track::{
         RigCommand, RigDynamics, TrackAssemblyDescription, TrackAssemblyParts, TrackTestRig,
@@ -104,6 +104,14 @@ fn construction_matches_the_real_rig() {
     let rows = rows();
     let rig = build();
     assert_eq!(rig.assembly.arms[2], 6);
+    // "Lock Arm" is read into SuspensionRef::lock_arm of the third suspension only.
+    let locked: Vec<bool> = parts()
+        .description
+        .suspensions
+        .iter()
+        .map(|s| s.lock_arm)
+        .collect();
+    assert_eq!(locked, [false, false, true, false, false]);
     let bodies: Vec<_> = rows.iter().filter(|r| r[0] == 1. && r[1] == -1.).collect();
     assert_eq!(bodies.len(), rig.world.bodies().len());
     for r in bodies {

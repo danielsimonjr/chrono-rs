@@ -391,7 +391,7 @@ impl SinglePinAssembly {
                 let rotation = b.orientation;
                 let bodies = world.bodies();
                 let link = match i {
-                    0 => Joint::spherical(next, this, pin, bodies),
+                    0 => Joint::lock_spherical(next, this, pin, bodies),
                     1 => {
                         let frame = rotation * Quat::from_axis_angle(Vec3::Y, -FRAC_PI_2);
                         let (na, nb) = (bodies.get(next)?, bodies.get(this)?);

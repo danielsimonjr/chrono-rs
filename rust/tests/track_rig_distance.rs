@@ -13,14 +13,13 @@
 //! m/s and 2.1e-10 rad/s in step 0, 1.2e-13, 3.1e-11 and 3.0e-10 in step 1, and 3.9e-11, 2.0e-8
 //! and 3.7e-7 in step 2. Step 0 holds ten times that: 6e-13, 3e-10 and 3e-9. Steps 1 and 2 were
 //! declared the same way first (6e-13, 3e-10, 3e-9 and 4e-10, 2e-7, 4e-6) and step 1 failed at
-//! 2.5e-10 m, 1.2e-7 m/s and 1.9e-6 rad/s: from step 1 on the shoe rig carries the open joint
-//! difference that track_rig_moving.rs states (4.1e-8 m/s against a sensitivity of 4.6e-13 there),
-//! which does not come from the idler. Steps 1 and 2 therefore hold the tolerances of
-//! track_rig_moving.rs, declared there before this table existed: 4e-10, 2e-7 and 4e-6, then
-//! 2e-8, 1e-5 and 2e-4. Measured: step 0 1.7e-13, 8.4e-11 and 6.9e-10; step 1 2.5e-10, 1.2e-7
-//! and 1.9e-6; step 2 1.2e-8, 6.0e-6 and 1.2e-4. The tensioner length and rate enter the
-//! position and velocity errors. The actuator force of step 0 (27.9 kN) is held to 1e-8 of its
-//! size; that bound was set after the first comparison, which measured 1.2e-10.
+//! 2.5e-10 m, 1.2e-7 m/s and 1.9e-6 rad/s, with shoe 0 then on a world-axis spherical joint. Steps
+//! 1 and 2 therefore hold the tolerances of track_rig_moving.rs, declared there before this table
+//! existed: 4e-10, 2e-7 and 4e-6, then 2e-8, 1e-5 and 2e-4. With `Joint::lock_spherical` for shoe
+//! 0 they measure: step 0 1.7e-13, 8.4e-11 and 6.9e-10; step 1 7.2e-12, 3.7e-9 and 3.8e-8; step 2
+//! 2.2e-9, 1.1e-6 and 2.1e-5. The tensioner length and rate enter the position and velocity
+//! errors. The actuator force of step 0 (27.9 kN) is held to 1e-8 of its size; that bound was set
+//! after the first comparison, which measured 1.2e-10.
 use chrono_rs::{
     driveline::track::{
         RigCommand, RigDynamics, SinglePinAssembly, TensionerLink, TrackAssemblyDescription,
@@ -181,7 +180,8 @@ fn the_documented_actuator_follows_the_ramp() {
     let slope = (0.35 - initial) / 0.3;
     // The solver holds the rate along the line of the points at the start of the step; the
     // arm and the carrier turn in the step, so the rate along the new line and the length
-    // differ from the ramp by the turn of the line (measured 9.4e-4 m/s and 9.5e-7 m).
+    // differ from the ramp by the turn of the line (measured 9.4e-4 m/s and 9.5e-7 m). The
+    // bounds were declared at 1e-9 first, before that turn was accounted for, and failed.
     assert!((documented - slope).abs() < 2e-3, "{documented} {slope}");
     assert!((length - (initial + slope * 2e-3)).abs() < 2e-6, "{length}");
     let (_, _, compiled) = rate(Some(0.1));

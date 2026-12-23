@@ -4981,11 +4981,13 @@ of `demo_VEH_TrackTestRig` (case 0 of `track-test-rig.sh` has none, so no contac
 construction matches every body to 2.8e-17 m, and one step from rest with the 209 C++
 contacts matches every body to 1.2e-15 m, 6.6e-13 m/s and 4.2e-12 rad/s, though ChSolverBB
 stops far from convergence. `src/tests/rust/track-rig-moving.sh` takes four steps in a
-row, with shoes that bounce on the wheels: after step 1 the rig matches to 4.1e-8 m/s and
-7.0e-7 rad/s, after step 2 to 1.9e-6 m/s and 2.9e-5 rad/s, after step 3 to 3.4e-5 m/s and
-5.0e-4 rad/s. The largest errors are on shoe 1, the shoe of the universal joint (the
-`ChLinkLockSpherical` of shoe 0 is built in world axes without the -omega_2 x C term of
-`ChLinkLock`; that this is the cause is not shown). In step 3 shoes hit the idler wheel
+row, with shoes that bounce on the wheels: after step 1 the rig matches to 6.4e-9 m/s and
+4.9e-8 rad/s, after step 2 to 3.2e-8 m/s and 2.9e-7 rad/s, after step 3 to 4.4e-7 m/s and
+5.2e-6 rad/s. Shoe 0 joins shoe 1 with `Joint::lock_spherical` (the rows of
+`ChLinkLockSpherical` in the axes of a marker on the next shoe, with the -omega x C term); with a
+world-axis spherical joint the errors were 4.1e-8, 1.9e-6 and 3.4e-5 m/s. The remaining errors
+of step 1 are largest on the last arm and road wheel and on shoes 53 to 55, above the
+sensitivity of the compiled rig (4.6e-13 m/s); their cause is open. In step 3 shoes hit the idler wheel
 slower than the minimum bounce speed over the restitution, so that speed decides the step.
 `RigDynamics` uses the 0.15 m/s that `ChSystemNSC::SetMinBounceSpeed` documents
 (`set_min_bounce_speed` changes it); the compiled `ChContactContainerNSC` leaves the member

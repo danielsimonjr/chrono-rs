@@ -7,15 +7,18 @@
 //!
 //! Tolerances, declared before the comparison, per step (position in m, velocity in m/s, angular
 //! velocity in rad/s): step 0 as track_rig_dynamics.rs (1e-13, 1e-11, 1e-10); step 1 4e-10, 2e-7
-//! and 4e-6; step 2 2e-8, 1e-5 and 2e-4. Measured: step 1 8.3e-11, 4.1e-8 and 7.0e-7; step 2
-//! 3.9e-9, 1.9e-6 and 2.9e-5. ChSolverBB stops at 150 iterations far from convergence (its error
-//! is 5 to 7), so a small difference in one row moves the whole iterate. The largest errors of
-//! steps 1 to 3 are on shoe 1, the shoe of the universal joint; the ChLinkLockSpherical of
-//! shoe 0 is built in world axes without the -omega_2 x C term of ChLinkLock, which is a
-//! candidate cause that no test has confirmed. Step 3: 2e-7, 1e-4 and 2e-3 (the position
-//! tolerance is the step times the velocity tolerance, as for steps 1 and 2), measured 7.2e-8,
-//! 3.4e-5 and 5.0e-4 in a row and 7.2e-8, 3.6e-5 and 5.3e-4 from the exact C++ state after
-//! step 2.
+//! and 4e-6; step 2 2e-8, 1e-5 and 2e-4. ChSolverBB stops at 150 iterations far from
+//! convergence (its error is 5 to 7), so a small difference in one row moves the whole iterate.
+//! Step 3: 2e-7, 1e-4 and 2e-3 (the position tolerance is the step times the velocity tolerance,
+//! as for steps 1 and 2).
+//!
+//! With shoe 0 on a world-axis spherical joint (rows without the -omega_B x C term of
+//! ChLinkLockSpherical), steps 1 to 3 measured 4.1e-8, 1.9e-6 and 3.4e-5 m/s, largest on shoe 1.
+//! With `Joint::lock_spherical`, as ChTrackShoeSinglePin::Connect builds it, they measure: step 1
+//! 1.3e-11, 6.4e-9 and 4.9e-8; step 2 7.7e-11, 3.2e-8 and 2.9e-7; step 3 8.4e-10, 4.4e-7 and
+//! 5.2e-6 in a row and 5.8e-11, 2.9e-8 and 9.9e-8 from the exact C++ state after step 2. The
+//! largest errors of step 1 are now on the last arm and road wheel and on shoes 53 to 55, still
+//! above the sensitivity of the compiled rig (4.6e-13 m/s in step 1); their cause is open.
 //!
 //! In step 3 shoes hit the idler wheel slower than the minimum bounce speed over the
 //! restitution. The generator sets the 0.15 m/s that ChSystemNSC::SetMinBounceSpeed documents:
