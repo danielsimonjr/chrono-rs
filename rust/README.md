@@ -951,7 +951,7 @@ Keep the same body order across calls. A nearby candidate replaces the nearest l
 
 ### Collision pair records
 
-`collision::CollisionPair` (`ChCollisionPair`) is the record the multicore narrowphase fills for one contact. It keeps two optional geometry indices, the two witness points in metres, a single-precision unit normal from the first geometry to the second, the signed distance and an optional link to six single-precision reaction values (three speed impulses, then three position impulses). `set` computes the distance as Chrono does, a dot product rounded to single precision, and rejects non-finite input without changing the record. `swap_geometries` exchanges the geometries and points and flips the normal; the distance is kept. Without a reaction cache, fetches return `None` and stores return `false`.
+`collision::CollisionPair` (`ChCollisionPair`) is a contact record header that no other Chrono class uses. It keeps two optional geometry indices, the two witness points in metres, a single-precision unit normal from the first geometry to the second, the signed distance and an optional link to six single-precision reaction values (three speed impulses, then three position impulses). `set` computes the distance as Chrono does, a dot product rounded to single precision, and rejects non-finite input without changing the record. `swap_geometries` exchanges the geometries and points and flips the normal; the distance is kept. Without a reaction cache, fetches return `None` and stores return `false`.
 
 ```js
 const pair = await createCollisionPair(module);
@@ -964,7 +964,7 @@ console.log(pair.state().normDist, pair.cacheFetchSpeed());
 
 ### Collision info records and the default curvature radius
 
-`collision::CollisionInfo` (`ChCollisionInfo`) is the record a collision system reports for one contact: optional model and shape indices, the two absolute points in metres, the normal with respect to A, the signed distance, the effective radius of curvature used by smooth contact, and an optional six-value reaction cache. `copied(true)` and `swap_models` exchange A and B and negate the normal. `CollisionInfo::set_default_effective_curvature_radius` sets the radius that new records start with (0.1 m in C++); the scalar Bullet mesh contacts and each new multicore `CollisionSystem` read it. It is kept per thread, so a Wasm instance has one value. A radius that is not positive and finite is rejected.
+`collision::CollisionInfo` (`ChCollisionInfo`) is the record a collision system reports for one contact: optional model and shape indices, the two absolute points in metres, the normal with respect to A, the signed distance, the effective radius of curvature used by smooth contact, and an optional six-value reaction cache. `copied(true)` and `swap_models` exchange A and B and negate the normal. `CollisionInfo::set_default_effective_curvature_radius` sets the radius that new records start with (0.1 m in C++); the scalar Bullet mesh-primitive contacts and the connected mesh-mesh contacts read it (tested in [collision_info.rs](tests/collision_info.rs)). The multicore `CollisionSystem` keeps its own radius, set with `set_radii`. It is kept per thread, so a Wasm instance has one value. A radius that is not positive and finite is rejected.
 
 ```js
 const info = await createCollisionInfo(module);

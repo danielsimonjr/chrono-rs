@@ -232,16 +232,15 @@ fn vmax(a: Vec3, b: Vec3) -> Vec3 {
 
 impl CollisionSystem {
     /// An empty system with the C++ defaults: envelope 0.03
-    /// (`ChCollisionModel::GetDefaultSuggestedEnvelope`), edge radius 0.1,
-    /// the current `CollisionInfo` default effective radius, a 10 × 10 × 10
-    /// grid and the hybrid narrowphase.
+    /// (`ChCollisionModel::GetDefaultSuggestedEnvelope`), edge and effective
+    /// radius 0.1, a 10 × 10 × 10 grid and the hybrid narrowphase.
     pub fn new(compiled_quirks: bool) -> Self {
         Self {
             shapes: Vec::new(),
             convex: Vec::new(),
             envelope: 0.03,
             edge_radius: DEFAULT_EDGE_RADIUS,
-            effective_radius: super::CollisionInfo::default_effective_curvature_radius(),
+            effective_radius: 0.1,
             grid: GridType::FixedResolution([10, 10, 10]),
             algorithm: Narrowphase::Hybrid,
             active_box: None,

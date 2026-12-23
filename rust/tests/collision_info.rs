@@ -129,3 +129,53 @@ fn collision_info_rejects_without_change() {
         assert!(!bad.is_valid());
     }
 }
+
+#[test]
+fn scalar_mesh_contacts_read_the_default_radius() {
+    use chrono_rs::{
+        geometry::CollisionMesh,
+        math::Frame,
+        physics::{Body, MeshContactMode, Nsc, System},
+        surface::TriangleMesh,
+    };
+    let triangle = || {
+        let v = Vec3::new;
+        let mesh = TriangleMesh::new(
+            vec![v(-1., -1., 0.), v(1., -1., 0.), v(0., 1., 0.)],
+            vec![[0, 1, 2]],
+        );
+        CollisionMesh::new(mesh.unwrap()).unwrap()
+    };
+    for radius in [0.1, 0.25] {
+        assert!(CollisionInfo::set_default_effective_curvature_radius(
+            radius
+        ));
+        // Mesh against a box through the scalar Bullet detector.
+        let mut world = System::new(Vec3::ZERO);
+        assert!(world.set_nsc(Some(Nsc::default())));
+        world.mesh_contact_mode = MeshContactMode::Scalar;
+        let mut floor = Body::cuboid(1., Vec3::new(0., 0., -0.1), Vec3::new(4., 4., 0.2)).unwrap();
+        floor.fixed = true;
+        floor.collision_envelope = 0.01;
+        let mut plate = Body::new(1., Vec3::new(0., 0., 0.004)).unwrap();
+        plate.mesh = Some(triangle());
+        plate.mesh_sweep_radius = 0.005;
+        plate.collision_envelope = 0.01;
+        world.add_body(floor);
+        world.add_body(plate);
+        let hits = world.contacts().unwrap();
+        assert!(!hits.is_empty());
+        assert!(hits.iter().all(|h| h.contact.effective_radius == radius));
+        // Mesh against mesh: connected triangle contacts.
+        let lower = Frame::default();
+        let upper = Frame {
+            position: Vec3::new(0., 0., 0.004),
+            ..Frame::default()
+        };
+        let pair = triangle()
+            .mesh_contacts(lower, &triangle(), upper, 0.005, 0.005)
+            .unwrap();
+        assert!(!pair.is_empty());
+        assert!(pair.iter().all(|c| c.effective_radius == radius));
+    }
+}
