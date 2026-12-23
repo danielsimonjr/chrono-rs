@@ -3639,7 +3639,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             return effort;
         },
         // Without a point the weld sits between the bodies (at the moving body when the other one is fixed); with a
-        // world point it is ChLinkLockLock (ChLinkMateFix) there, its rows in the axes of body b.
+        // world point it is ChLinkLockLock (ChLinkMateFix) there, its rows in the axes of marker B (world axes at assembly,
+        // then fixed to body b).
         addWeld(a, b, point) {
             if (point === undefined) check(wasm.anchored_joint(2, id(a), id(b), 0, 0, 0, 0, 0, 0));
             else check(wasm.anchored_joint(8, id(a), id(b), ...vector(point), 0, 0, 0));
