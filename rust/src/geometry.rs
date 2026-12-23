@@ -4,6 +4,9 @@
 use crate::math::{Frame, Vec3};
 use std::f64::consts::PI;
 
+mod any;
+pub use any::{AnyGeometry, GeometryType, GEOMETRY_CLASSES};
+pub(crate) mod archive;
 mod box_detector;
 pub mod bullet_queries;
 mod capsule;
@@ -163,7 +166,6 @@ pub use primitive_ray::{primitive_ray, PrimitiveHit, RayPrimitive};
 mod quadric;
 pub use quadric::{Cone, Ellipsoid, QuadricProperties};
 mod rounded;
-mod solid_archive;
 pub use rounded::{RoundedBox, RoundedCylinder, RoundedProperties};
 mod scalar;
 mod wireframe;

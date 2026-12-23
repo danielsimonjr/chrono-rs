@@ -2,6 +2,7 @@
 //! counterpart elsewhere in the port: the grid broadphase and the PRIMS and
 //! MPR narrowphase of the multicore collision system.
 
+mod archive;
 pub mod broadphase;
 pub mod info;
 pub mod model;
@@ -16,4 +17,4 @@ pub use info::CollisionInfo;
 pub use model::{CollisionModel, ShapeInstance};
 pub use pair::CollisionPair;
 pub use prims::{ConvexBody, ConvexShape};
-pub use shape::{CollisionShape, ShapeGeometry, ShapeType};
+pub use shape::{CollisionShape, ShapeGeometry, ShapeType, UnsupportedShapes};

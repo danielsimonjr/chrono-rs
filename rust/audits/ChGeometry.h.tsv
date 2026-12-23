@@ -1,17 +1,17 @@
 name	line	rust	js	evidence
 enum class ChAxis	34	missing — Each shape fixes its axis	missing — Not exposed	missing — Rust shapes use Z as the axis; the enum is not needed.
-class ChApi ChGeometry	41	missing — No common base type	missing — No common base type	missing — Each shape is a concrete value; shared queries are traits (Line) or methods.
-enum class Type	44	missing — Static types	missing — type strings	missing — Not needed: Rust types name the shapes.
-ChGeometry()	68	missing — No base value	missing — No base value	missing — Not needed.
-ChGeometry(other)	69	missing — No base value	missing — No base value	missing — Not needed.
-~ChGeometry()	70	missing — Rust and JS lifetimes	missing — Rust and JS lifetimes	missing — Destructor plumbing; not needed.
-Clone	73	missing — Copy and Clone per shape	missing — Not needed	missing — Not needed.
-GetType	76	missing — Static types	missing — type strings	missing — Not needed.
+class ChApi ChGeometry	41	rust/src/geometry/any.rs AnyGeometry	createGeometry	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — One value for every concrete class.
+enum class Type	44	rust/src/geometry/any.rs GeometryType	createGeometry state type	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Codes and archive names.
+ChGeometry()	68	rust/src/geometry/any.rs AnyGeometry::empty	createGeometry {className}	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Default constructor of each of the 24 concrete classes.
+ChGeometry(other)	69	rust/src/geometry/any.rs AnyGeometry::clone	createGeometry clone	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs
+~ChGeometry()	70	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+Clone	73	rust/src/geometry/any.rs AnyGeometry::clone	createGeometry clone	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Independent copy.
+GetType	76	rust/src/geometry/any.rs AnyGeometry::kind	createGeometry state type	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs
 GetBoundingBox	80	rust/src/geometry.rs Aabb::default + per-shape bounds	createAabbTools.union	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — The base returns the inverted default box.
 InflateBoundingBox	83	rust/src/geometry.rs Aabb::inflate_by	createAabbTools.inflateBy	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — Defect: ChGeometry.cpp:56 takes Vmin for the max corner. Default is the union; compiled_quirks gives C++.
 GetBoundingSphereRadius	88	rust/src/geometry.rs Cuboid::bounding_radius	solidProperties.boundingRadius	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — Half the bounding box diagonal, as each shape overrides or inherits.
 Barycenter	91	rust/src/geometry.rs Aabb::center	createAabbTools.centerSize	rust/tests/core_solids.rs + rust/tests/core_solids.mjs — VNULL in the base; solids use their local origin.
-GetManifoldDimension	95	missing — Static property	missing — Not exposed	missing — Not needed: 1 for lines, 2 for surfaces, 3 for volumes.
-Update	98	missing — Values have no cached state	missing — Not needed	missing — Not needed.
-ArchiveOut	101	missing — Per-shape archives	missing — Per-shape archives	missing — Cone, ellipsoid and rounded shapes have archives; the base type tag is not needed.
-ArchiveIn	104	missing — Per-shape archives	missing — Per-shape archives	missing — As ArchiveOut.
+GetManifoldDimension	95	rust/src/geometry/any.rs AnyGeometry::manifold_dimension	createGeometry state manifoldDimension	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs
+Update	98	missing — n/a: empty in C++ and never overridden; the Rust values keep no cached state	missing — n/a: empty in C++ and never overridden; the Rust values keep no cached state	missing — n/a: empty in C++ and never overridden; the Rust values keep no cached state
+ArchiveOut	101	rust/src/geometry/any.rs AnyGeometry::to_archive	createGeometry archive	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Field for field the compiled JSON.
+ArchiveIn	104	rust/src/geometry/any.rs AnyGeometry::from_archive	createGeometry {archive}	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Reads the compiled JSON; unknown fields are refused.

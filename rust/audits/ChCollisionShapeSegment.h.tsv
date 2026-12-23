@@ -3,8 +3,8 @@ class ChApi ChCollisionShapeSegment	27	rust/src/collision/shape.rs ShapeGeometry
 ChCollisionShapeSegment()	29	rust/src/collision/shape.rs CollisionShape::empty	createCollisionShape empty	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Zero-size geometry; fields C++ leaves uninitialized start at zero.
 ChCollisionShapeSegment(material, point1, point2, owns_point1, owns_point2, radius)	30	rust/src/collision/shape.rs CollisionShape::new	createCollisionShape	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — From the geometry; invalid values build nothing.
 ~ChCollisionShapeSegment()	37	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
-ArchiveOut	40	missing	missing	missing — No collision shape archive output.
-ArchiveIn	43	missing	missing	missing — No collision shape archive input.
+ArchiveOut	40	rust/src/collision/archive.rs CollisionShape::to_archive	createCollisionShape archive	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — C++ loses the points; the default keeps them and the compiled quirk does not.
+ArchiveIn	43	rust/src/collision/archive.rs CollisionShape::from_archive	createCollisionShape {archive}	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — C++ loses the points; the default keeps them and the compiled quirk does not.
 P1	45	rust/src/collision/shape.rs SegmentShape.points	createCollisionShape state parameters	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Copied, not a pointer into the owner.
 P2	46	rust/src/collision/shape.rs SegmentShape.points	createCollisionShape state parameters	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Copied, not a pointer into the owner.
 ownsP1	47	rust/src/collision/shape.rs SegmentShape.owns	createCollisionShape state parameters	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs

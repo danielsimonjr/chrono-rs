@@ -7,8 +7,9 @@
 //! (-1 none), local bounding box min and max, non-local bounding box min and
 //! max. `collision_model_shape` writes the frame of one shape instance (7
 //! values) followed by the `collision_shape_state` values of its shape.
+use super::any_geometry::output;
 use super::collision_shape::{from_input, material, write_state};
-use super::geometry::DATA;
+use super::geometry::{DATA, INPUT};
 use crate::collision::CollisionModel;
 use crate::math::{Frame, Quat, Vec3};
 use std::cell::{Cell, RefCell};
@@ -70,6 +71,34 @@ pub extern "C" fn collision_model_copy(index: u32) -> i32 {
         models.push(copy);
         models.len() as i32 - 1
     })
+}
+
+/// The index of a new model read from the archive in the byte input, or -1
+/// for text that `CollisionModel::from_archive` rejects, past 64 models or
+/// past the budget. The text length bounds the stored numbers.
+#[no_mangle]
+pub extern "C" fn collision_model_new_archive() -> i32 {
+    let (cost, model) = INPUT.with_borrow(|b| {
+        let text = std::str::from_utf8(b).ok();
+        (b.len() / 2, text.and_then(CollisionModel::from_archive))
+    });
+    MODELS.with_borrow_mut(|models| {
+        let Some(model) = model else {
+            return -1;
+        };
+        if models.len() >= MAX_MODELS || !reserve(cost) {
+            return -1;
+        }
+        models.push((model, cost));
+        models.len() as i32 - 1
+    })
+}
+
+/// Write the archive of a model to the byte buffer. Returns its length, or 0
+/// for an unknown model or one that cannot be written.
+#[no_mangle]
+pub extern "C" fn collision_model_archive(index: u32, compiled_quirks: bool) -> usize {
+    output(with_model(index, |m, _| m.to_archive(compiled_quirks)).flatten())
 }
 
 /// Remove every model.

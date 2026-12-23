@@ -1,27 +1,27 @@
 name	line	rust	js	evidence
 class ChApi ChLineCam	31	rust/src/cam.rs Cam	createCam	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
 enum class TypeFollower	34	rust/src/cam.rs Follower	createCam type	rust/tests/core_cam.rs + rust/tests/core_cam.mjs — Five variants carry their own dimensions.
-ChLineCam()	42	missing — Every cam needs a follower	missing — type is required	missing — The C++ base defaults are an incomplete abstract cam.
+ChLineCam()	42	rust/src/cam.rs Cam::empty	createCam {empty: true}	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — The abstract base defaults, seen through every follower class: complexity 10, zero phase and base radius.
 ChLineCam(source)	43	rust/src/cam.rs Cam::Copy	createCam	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
-~ChLineCam()	44	missing — Rust and JS lifetimes	missing — Rust and JS lifetimes	missing — Destructor plumbing; not needed.
-GetType	50	missing — Static type	missing — Not exposed	missing — Not needed.
-SetClosed	53	missing — Always closed	missing — Always closed	missing — The C++ override ignores its argument.
-IsClosed	54	missing — Always closed	missing — Always closed	missing — Not needed: a cam profile is always closed.
+~ChLineCam()	44	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetType	50	rust/src/geometry/any.rs AnyGeometry::kind	createGeometry state type	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs
+SetClosed	53	rust/src/cam.rs Cam::is_closed	createCam state isClosed	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — C++ ignores the argument: closed after SetClosed(false). No setter.
+IsClosed	54	rust/src/cam.rs Cam::is_closed	createCam state isClosed	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Always true.
 SetOrigin	60	rust/src/cam.rs Cam::new(origin)	createCam origin	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
-GetOrigin	63	missing — Fixed at construction	missing — Option value	missing — Not needed: the caller keeps the origin.
+GetOrigin	63	rust/src/cam.rs Cam::origin	createCam state origin	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs
 GetBaseRadius	68	rust/src/cam.rs Cam::base_radius	createCam.baseRadius	rust/tests/core_cam.rs + rust/tests/core_cam.mjs — Derived for the oscillating followers.
 SetPhase	71	rust/src/cam.rs Cam::new(phase)	createCam phase	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
-GetPhase	74	missing — Fixed at construction	missing — Option value	missing — Not needed.
+GetPhase	74	rust/src/cam.rs Cam::phase	createCam state phase	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Radians.
 SetMotionLaw	77	rust/src/cam.rs Cam::evaluate(motion)	createCam motion	rust/tests/core_cam.rs + rust/tests/core_cam.mjs — A closure returns displacement and two angular derivatives.
 SetNegative	83	rust/src/cam.rs Cam::new(negative)	createCam negative	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
-IsNegative	86	missing — Fixed at construction	missing — Option value	missing — Not needed.
+IsNegative	86	rust/src/cam.rs Cam::is_negative	createCam state negative	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs
 SetInternal	89	rust/src/cam.rs Cam::new(internal)	createCam internal	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
-IsInternal	92	missing — Fixed at construction	missing — Option value	missing — Not needed.
+IsInternal	92	rust/src/cam.rs Cam::is_internal	createCam state internal	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs
 Evaluate	95	rust/src/cam.rs Cam::evaluate().point	createCam.evaluate	rust/tests/core_cam.rs + rust/tests/core_cam.mjs — u in [0,1]; outside is rejected.
 EvaluateCam	99	rust/src/cam.rs Cam::evaluate	createCam.evaluate	rust/tests/core_cam.rs + rust/tests/core_cam.mjs — theta and rho are CamSample pressure_angle and curvature_radius.
-GetWeight	104	missing — The motion closure has no weight	missing — Not exposed	missing — ChFunction::GetWeight is 1 except for ChFunctionSequence weights (ChFunctionSequence.h:134); a cam closure carries no weight.
-ArchiveOut(ChLineCam)	107	missing — No cam archive	missing — No cam archive	missing — The cam is rebuilt from its follower and options.
-ArchiveIn(ChLineCam)	110	missing — No cam archive	missing — No cam archive	missing — The cam is rebuilt from its follower and options.
+GetWeight	104	rust/src/cam.rs Cam::weight	createCam weight	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Weight of the motion law at 2 pi u, replayed with a ChFunctionSequence of two weights.
+ArchiveOut(ChLineCam)	107	rust/src/cam.rs Cam::to_archive	createCam archive	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Compiled JSON fields, with the motion law of a FunctionLibrary.
+ArchiveIn(ChLineCam)	110	rust/src/cam.rs Cam::from_archive	createCam {archive}	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Compiled JSON; returns the motion law text too.
 CalcProfilePoint	113	rust/src/cam.rs Cam::evaluate	createCam.evaluate	rust/tests/core_cam.rs + rust/tests/core_cam.mjs — Inline: origin, phase and polar point.
 origin	116	rust/src/cam.rs Cam::new(origin)	createCam origin	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
 motlaw	117	rust/src/cam.rs Cam::evaluate(motion)	createCam motion	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
@@ -30,35 +30,35 @@ Rb	119	rust/src/cam.rs Cam::base_radius	createCam.baseRadius	rust/tests/core_cam
 negative	120	rust/src/cam.rs Cam::new(negative)	createCam negative	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
 internal	121	rust/src/cam.rs Cam::new(internal)	createCam internal	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
 class ChApi ChLineCamTranslatingInline	128	rust/src/cam.rs Follower::TranslatingInline	createCam type	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
-ChLineCamTranslatingInline()	130	missing — Dimensions are required	missing — Dimensions are required	missing — The C++ default leaves the dimensions unset.
+ChLineCamTranslatingInline()	130	rust/src/cam.rs Cam::empty	createCam {empty: true}	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Zero dimensions, no profile until Cam::initialize.
 ChLineCamTranslatingInline(cam_base_rad,follower_rad)	132	rust/src/cam.rs Follower::TranslatingInline + Cam::new	createCam	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
 Clone(TranslatingInline)	135	rust/src/cam.rs Cam::Copy	createCam	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
 Initialize(TranslatingInline)	140	rust/src/cam.rs Follower::TranslatingInline + Cam::new	createCam	rust/tests/core_cam.rs + rust/tests/core_cam.mjs — Invalid dimensions rejected with no cam built.
 EvaluateCam(TranslatingInline)	144	rust/src/cam.rs Cam::evaluate	createCam.evaluate	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
-ArchiveOut(TranslatingInline)	147	missing — No cam archive	missing — No cam archive	missing — The cam is rebuilt from its follower and options.
-ArchiveIn(TranslatingInline)	150	missing — No cam archive	missing — No cam archive	missing — The cam is rebuilt from its follower and options.
+ArchiveOut(TranslatingInline)	147	rust/src/cam.rs Cam::to_archive	createCam archive	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Compiled JSON fields, with the motion law of a FunctionLibrary.
+ArchiveIn(TranslatingInline)	150	rust/src/cam.rs Cam::from_archive	createCam {archive}	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Compiled JSON; returns the motion law text too.
 Rr(TranslatingInline)	153	rust/src/cam.rs Follower::TranslatingInline::roller_radius	createCam option	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
 class ChApi ChLineCamTranslatingOffset	160	rust/src/cam.rs Follower::TranslatingOffset	createCam type	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
-ChLineCamTranslatingOffset()	162	missing — Dimensions are required	missing — Dimensions are required	missing — The C++ default leaves the dimensions unset.
+ChLineCamTranslatingOffset()	162	rust/src/cam.rs Cam::empty	createCam {empty: true}	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Zero dimensions, no profile until Cam::initialize.
 ChLineCamTranslatingOffset(cam_base_rad,follower_rad,offset)	164	rust/src/cam.rs Follower::TranslatingOffset + Cam::new	createCam	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
 Clone(TranslatingOffset)	167	rust/src/cam.rs Cam::Copy	createCam	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
 Initialize(TranslatingOffset)	172	rust/src/cam.rs Follower::TranslatingOffset + Cam::new	createCam	rust/tests/core_cam.rs + rust/tests/core_cam.mjs — Invalid dimensions rejected with no cam built.
 GetFollowerOffset(TranslatingOffset)	175	rust/src/cam.rs Follower::TranslatingOffset::offset	createCam option	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
 EvaluateCam(TranslatingOffset)	179	rust/src/cam.rs Cam::evaluate	createCam.evaluate	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
-ArchiveOut(TranslatingOffset)	182	missing — No cam archive	missing — No cam archive	missing — The cam is rebuilt from its follower and options.
-ArchiveIn(TranslatingOffset)	185	missing — No cam archive	missing — No cam archive	missing — The cam is rebuilt from its follower and options.
+ArchiveOut(TranslatingOffset)	182	rust/src/cam.rs Cam::to_archive	createCam archive	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Compiled JSON fields, with the motion law of a FunctionLibrary.
+ArchiveIn(TranslatingOffset)	185	rust/src/cam.rs Cam::from_archive	createCam {archive}	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Compiled JSON; returns the motion law text too.
 Rr(TranslatingOffset)	188	rust/src/cam.rs Follower::TranslatingOffset::roller_radius	createCam option	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
 e(TranslatingOffset)	189	rust/src/cam.rs Follower::TranslatingOffset::offset	createCam option	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
 class ChApi ChLineCamTranslatingFlat	196	rust/src/cam.rs Follower::TranslatingFlat	createCam type	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
-ChLineCamTranslatingFlat()	198	missing — Dimensions are required	missing — Dimensions are required	missing — The C++ default leaves the dimensions unset.
+ChLineCamTranslatingFlat()	198	rust/src/cam.rs Cam::empty	createCam {empty: true}	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Zero dimensions, no profile until Cam::initialize.
 ChLineCamTranslatingFlat(cam_base_rad)	200	rust/src/cam.rs Follower::TranslatingFlat + Cam::new	createCam	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
 Clone(TranslatingFlat)	203	rust/src/cam.rs Cam::Copy	createCam	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
 Initialize(TranslatingFlat)	208	rust/src/cam.rs Follower::TranslatingFlat + Cam::new	createCam	rust/tests/core_cam.rs + rust/tests/core_cam.mjs — Invalid dimensions rejected with no cam built.
 EvaluateCam(TranslatingFlat)	212	rust/src/cam.rs Cam::evaluate	createCam.evaluate	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
-ArchiveOut(TranslatingFlat)	215	missing — No cam archive	missing — No cam archive	missing — The cam is rebuilt from its follower and options.
-ArchiveIn(TranslatingFlat)	218	missing — No cam archive	missing — No cam archive	missing — The cam is rebuilt from its follower and options.
+ArchiveOut(TranslatingFlat)	215	rust/src/cam.rs Cam::to_archive	createCam archive	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Compiled JSON fields, with the motion law of a FunctionLibrary.
+ArchiveIn(TranslatingFlat)	218	rust/src/cam.rs Cam::from_archive	createCam {archive}	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Compiled JSON; returns the motion law text too.
 class ChApi ChLineCamOscillatingRoller	227	rust/src/cam.rs Follower::OscillatingRoller	createCam type	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
-ChLineCamOscillatingRoller()	229	missing — Dimensions are required	missing — Dimensions are required	missing — The C++ default leaves the dimensions unset.
+ChLineCamOscillatingRoller()	229	rust/src/cam.rs Cam::empty	createCam {empty: true}	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Zero dimensions, no profile until Cam::initialize.
 ChLineCamOscillatingRoller(follower_rad,follower_arm_length,follower_dist,follower_angle0)	231	rust/src/cam.rs Follower::OscillatingRoller + Cam::new	createCam	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
 Clone(OscillatingRoller)	234	rust/src/cam.rs Cam::Copy	createCam	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
 Initialize(OscillatingRoller)	239	rust/src/cam.rs Follower::OscillatingRoller + Cam::new	createCam	rust/tests/core_cam.rs + rust/tests/core_cam.mjs — Invalid dimensions rejected with no cam built.
@@ -66,23 +66,23 @@ GetFollowerArmLength(OscillatingRoller)	242	rust/src/cam.rs Follower::Oscillatin
 GetFollowerDistance(OscillatingRoller)	245	rust/src/cam.rs Follower::OscillatingRoller::distance	createCam option	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
 GetFollowerStartAngle(OscillatingRoller)	248	rust/src/cam.rs Follower::OscillatingRoller::angle0	createCam option	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
 EvaluateCam(OscillatingRoller)	252	rust/src/cam.rs Cam::evaluate	createCam.evaluate	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
-ArchiveOut(OscillatingRoller)	255	missing — No cam archive	missing — No cam archive	missing — The cam is rebuilt from its follower and options.
-ArchiveIn(OscillatingRoller)	258	missing — No cam archive	missing — No cam archive	missing — The cam is rebuilt from its follower and options.
+ArchiveOut(OscillatingRoller)	255	rust/src/cam.rs Cam::to_archive	createCam archive	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Compiled JSON fields, with the motion law of a FunctionLibrary.
+ArchiveIn(OscillatingRoller)	258	rust/src/cam.rs Cam::from_archive	createCam {archive}	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Compiled JSON; returns the motion law text too.
 Rr(OscillatingRoller)	261	rust/src/cam.rs Follower::OscillatingRoller::roller_radius	createCam option	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
 b(OscillatingRoller)	262	rust/src/cam.rs Follower::OscillatingRoller::arm_length	createCam option	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
 d(OscillatingRoller)	263	rust/src/cam.rs Follower::OscillatingRoller::distance	createCam option	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
 beta0(OscillatingRoller)	264	rust/src/cam.rs Follower::OscillatingRoller::angle0	createCam option	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
 class ChApi ChLineCamOscillatingFlat	271	rust/src/cam.rs Follower::OscillatingFlat	createCam type	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
-ChLineCamOscillatingFlat()	273	missing — Dimensions are required	missing — Dimensions are required	missing — The C++ default leaves the dimensions unset.
+ChLineCamOscillatingFlat()	273	rust/src/cam.rs Cam::empty	createCam {empty: true}	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Zero dimensions, no profile until Cam::initialize.
 ChLineCamOscillatingFlat(follower_arm_offset,follower_dist,follower_angle0)	275	rust/src/cam.rs Follower::OscillatingFlat + Cam::new	createCam	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
 Clone(OscillatingFlat)	278	rust/src/cam.rs Cam::Copy	createCam	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
 Initialize(OscillatingFlat)	283	rust/src/cam.rs Follower::OscillatingFlat + Cam::new	createCam	rust/tests/core_cam.rs + rust/tests/core_cam.mjs — Invalid dimensions rejected with no cam built.
 GetFollowerDistance(OscillatingFlat)	286	rust/src/cam.rs Follower::OscillatingFlat::distance	createCam option	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
 GetFollowerStartAngle(OscillatingFlat)	289	rust/src/cam.rs Follower::OscillatingFlat::angle0	createCam option	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
 EvaluateCam(OscillatingFlat)	293	rust/src/cam.rs Cam::evaluate	createCam.evaluate	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
-ArchiveOut(OscillatingFlat)	296	missing — No cam archive	missing — No cam archive	missing — The cam is rebuilt from its follower and options.
-ArchiveIn(OscillatingFlat)	299	missing — No cam archive	missing — No cam archive	missing — The cam is rebuilt from its follower and options.
+ArchiveOut(OscillatingFlat)	296	rust/src/cam.rs Cam::to_archive	createCam archive	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Compiled JSON fields, with the motion law of a FunctionLibrary.
+ArchiveIn(OscillatingFlat)	299	rust/src/cam.rs Cam::from_archive	createCam {archive}	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Compiled JSON; returns the motion law text too.
 e(OscillatingFlat)	302	rust/src/cam.rs Follower::OscillatingFlat::offset	createCam option	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
 d(OscillatingFlat)	303	rust/src/cam.rs Follower::OscillatingFlat::distance	createCam option	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
 beta0(OscillatingFlat)	304	rust/src/cam.rs Follower::OscillatingFlat::angle0	createCam option	rust/tests/core_cam.rs + rust/tests/core_cam.mjs
-CH_CLASS_VERSION(ChLineCam, 0)	309	missing — No archive version	missing — No archive version	missing — Not needed without an archive.
+CH_CLASS_VERSION(ChLineCam, 0)	309	rust/src/cam.rs Cam::to_archive	createCam archive	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Version 0 is written and required.

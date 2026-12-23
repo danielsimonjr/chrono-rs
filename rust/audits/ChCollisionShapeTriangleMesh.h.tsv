@@ -8,5 +8,5 @@ IsStatic	46	rust/src/collision/shape.rs ShapeGeometry::TriangleMesh	createCollis
 IsConvex	49	rust/src/collision/shape.rs ShapeGeometry::TriangleMesh	createCollisionShape state parameters	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Second parameter.
 GetRadius	52	rust/src/collision/shape.rs CollisionShape::radius	createCollisionShape state radius	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Zero for the default geometry.
 GetBoundingBox	55	rust/src/physics/collision_bounds.rs System::model_bounds	createSystem.modelBounds	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Local bounds include every authored vertex, as ChTriangleMeshConnected does.
-ArchiveOut	58	missing	missing	missing — No collision shape archive output.
-ArchiveIn	61	missing	missing	missing — No collision shape archive input.
+ArchiveOut	58	rust/src/collision/archive.rs CollisionShape::to_archive	createCollisionShape archive	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — Compiled JSON fields.
+ArchiveIn	61	rust/src/collision/archive.rs CollisionShape::from_archive	createCollisionShape {archive}	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — Compiled JSON fields.

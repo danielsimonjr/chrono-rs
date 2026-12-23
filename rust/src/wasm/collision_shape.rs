@@ -16,9 +16,10 @@
 //! mutable, parent (-1 none), bounding box min and max, radius, height,
 //! capsule length, lengths xyz, half lengths xyz, sweep radius (NaN where
 //! the class has no such getter).
-use super::geometry::DATA;
+use super::any_geometry::output;
+use super::geometry::{DATA, INPUT};
 use crate::collision::shape::{Barrel, ConnectedTriangle, SegmentShape};
-use crate::collision::{CollisionShape, ShapeGeometry, ShapeType};
+use crate::collision::{CollisionShape, ShapeGeometry, ShapeType, UnsupportedShapes};
 use crate::line_path::{Element, LinePath, Piece};
 use crate::math::{Frame, Quat, Vec3};
 use crate::physics::contact_material::{ContactMaterial, ContactMethod};
@@ -27,6 +28,7 @@ use std::cell::RefCell;
 
 thread_local! {
     static SHAPE: RefCell<Option<CollisionShape>> = const { RefCell::new(None) };
+    static UNSUPPORTED: RefCell<UnsupportedShapes> = RefCell::default();
 }
 
 /// Points of a hull, vertices or faces of a mesh, pieces of a path.
@@ -224,6 +226,49 @@ pub extern "C" fn collision_shape_new(kind: u32, material: i32, empty: bool) -> 
         }
         None => false,
     }
+}
+
+/// Read a shape archive from the byte input. False, with the previous shape
+/// kept, for text that `CollisionShape::from_archive` rejects.
+#[no_mangle]
+pub extern "C" fn collision_shape_new_archive() -> bool {
+    let shape = INPUT.with_borrow(|b| CollisionShape::from_archive(std::str::from_utf8(b).ok()?));
+    let ok = shape.is_some();
+    if ok {
+        SHAPE.set(shape);
+    }
+    ok
+}
+
+/// Write the archive of the shape to the byte buffer. Returns its length, or
+/// 0 without a shape or where it cannot be written.
+#[no_mangle]
+pub extern "C" fn collision_shape_archive(compiled_quirks: bool) -> usize {
+    output(SHAPE.with_borrow(|s| s.as_ref()?.to_archive(compiled_quirks)))
+}
+
+/// `ReportUnsupported` for a shape type and the backend name in the byte
+/// input, of at most 256 bytes. Writes the warning to the byte buffer and
+/// returns its length; 0 for a repeated report, -1 for invalid input or
+/// after 1024 different reports.
+#[no_mangle]
+pub extern "C" fn collision_shape_report_unsupported(kind: u32) -> i32 {
+    let Some(kind) = ShapeType::from_code(kind) else {
+        return -1;
+    };
+    let backend = INPUT.with_borrow(|b| {
+        let text = std::str::from_utf8(b).ok()?;
+        (!text.is_empty() && text.len() <= 256).then(|| text.to_owned())
+    });
+    let Some(backend) = backend else {
+        return -1;
+    };
+    UNSUPPORTED.with_borrow_mut(|reports| {
+        if reports.len() >= 1024 {
+            return -1;
+        }
+        output(reports.report(kind, &backend)) as i32
+    })
 }
 
 /// `SetMutable`. False without a shape.

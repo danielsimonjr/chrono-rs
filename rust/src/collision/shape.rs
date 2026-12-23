@@ -12,7 +12,8 @@
 
 use crate::{
     geometry::{
-        Aabb, Capsule, Cone, Cuboid, Cylinder, Ellipsoid, RoundedBox, RoundedCylinder, Sphere,
+        Aabb, AnyGeometry, Capsule, Cone, Cuboid, Cylinder, Ellipsoid, RoundedBox, RoundedCylinder,
+        Sphere,
     },
     line_path::{LinePath, Piece},
     math::{Frame, Vec3},
@@ -190,6 +191,34 @@ pub enum ShapeGeometry {
         arc: Piece,
         sweep_radius: f64,
     },
+}
+
+/// `ChCollisionShape::ReportUnsupported`: which shape types a collision system
+/// has reported as unsupported. C++ keeps one list per process and prints to
+/// the error stream; here the caller keeps the list and shows the message.
+#[derive(Clone, Debug, Default)]
+pub struct UnsupportedShapes(std::collections::BTreeSet<(String, u32)>);
+
+impl UnsupportedShapes {
+    /// Number of different reports.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The C++ warning at the first report of `kind` for this `backend`, for
+    /// example `Bullet collision`, and None at later ones.
+    pub fn report(&mut self, kind: ShapeType, backend: &str) -> Option<String> {
+        self.0.insert((backend.into(), kind.code())).then(|| {
+            format!(
+                "Warning: the {backend} system does not support collision shapes of type {}; the shape is excluded from the collision model. Further occurrences of this shape type are not reported.",
+                kind.as_str()
+            )
+        })
+    }
 }
 
 /// `ChCollisionShape` and its subclasses.
@@ -422,6 +451,19 @@ impl CollisionShape {
         &self.geometry
     }
 
+    /// The geometry class that a solid, triangle, segment, arc or path shape
+    /// keeps, or the triangles of a mesh shape. None for the others and for a
+    /// shape without a path or mesh.
+    pub fn any_geometry(&self) -> Option<AnyGeometry> {
+        match &self.geometry {
+            ShapeGeometry::Path2D { path, .. } => Some(AnyGeometry::Path(Some(path.clone()?))),
+            ShapeGeometry::TriangleMesh { mesh, .. } => {
+                Some(AnyGeometry::Mesh(Some(mesh.clone()?)))
+            }
+            other => other.member().map(|(_, geometry)| geometry),
+        }
+    }
+
     /// `GetMaterial`.
     pub fn material(&self) -> Option<&ContactMaterial> {
         self.material.as_ref()
@@ -535,10 +577,6 @@ impl CollisionShape {
     /// default triangle mesh shape; the inverted box here.
     pub fn bounding_box(&self) -> Aabb {
         use ShapeGeometry as G;
-        let origin = Aabb {
-            min: Vec3::ZERO,
-            max: Vec3::ZERO,
-        };
         let points = |points: &[Vec3]| {
             let mut bounds = Aabb::default();
             for &p in points {
@@ -546,17 +584,11 @@ impl CollisionShape {
             }
             bounds
         };
+        if let Some((_, solid)) = self.geometry.member() {
+            return solid.bounding_box();
+        }
         match &self.geometry {
-            G::Sphere(g) => g.map_or(origin, Sphere::bounds),
-            G::Ellipsoid(g) => g.map_or(origin, |g| g.properties().bounds),
-            G::Box(g) => g.map_or(origin, Cuboid::bounds),
-            G::RoundedBox(g) => g.map_or(origin, |g| g.properties().bounds),
-            G::Cylinder(g) => g.map_or(origin, |g| g.bounds(Frame::IDENTITY)),
-            G::RoundedCylinder(g) => g.map_or(origin, |g| g.properties().bounds),
-            G::Capsule(g) => g.map_or(origin, |g| g.bounds(Frame::IDENTITY)),
-            G::Cone(g) => g.map_or(origin, |g| g.properties().bounds),
             G::ConvexHull(p) => points(p),
-            G::Triangle(t) => points(&t.0),
             G::ConnectedTriangle(t) => points(&t.vertices),
             G::TriangleMesh { mesh, .. } => mesh
                 .as_ref()
@@ -575,11 +607,9 @@ impl CollisionShape {
                     max: Vec3::new(h, b.y_high.max(b.axis_vert / 2.), h),
                 }
             }
-            G::Base(_)
-            | G::Segment(_)
-            | G::Path2D { .. }
-            | G::Segment2D { .. }
-            | G::Arc2D { .. } => Aabb::default(),
+            G::Base(_) | G::Segment(_) | G::Path2D { .. } => Aabb::default(),
+            // The other types keep a geometry class by value.
+            _ => Aabb::default(),
         }
     }
 }

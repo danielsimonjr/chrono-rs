@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 class ChApi ChConvexDecomposition	31	missing	missing	missing — No convex decomposition.
 ChConvexDecomposition()	34	missing	missing	missing — No convex decomposition.
-~ChConvexDecomposition()	37	missing	missing	missing — No convex decomposition.
+~ChConvexDecomposition()	37	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 Reset	40	missing	missing	missing — No convex decomposition.
 AddTriangle(v1, v2, v3)	44	missing	missing	missing — No convex decomposition.
 AddTriangle(t1)	48	missing	missing	missing — No convex decomposition.
@@ -14,7 +14,7 @@ WriteConvexHullsAsChullsFile	67	missing	missing	missing — No .chulls writer. r
 WriteConvexHullsAsWavefrontObj	70	missing	missing	missing — No convex decomposition, so no hull OBJ output.
 class ChApi ChConvexDecompositionHACDv2	74	missing	missing	missing — No HACD library.
 ChConvexDecompositionHACDv2()	77	missing	missing	missing — No convex decomposition.
-~ChConvexDecompositionHACDv2()	80	missing	missing	missing — No convex decomposition.
+~ChConvexDecompositionHACDv2()	80	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 Reset	83	missing	missing	missing — No convex decomposition.
 AddTriangle(v1, v2, v3)	87	missing	missing	missing — No convex decomposition.
 AddTriangleMesh	93	missing	missing	missing — No convex decomposition.
@@ -26,7 +26,7 @@ GetConvexHullResult(hull_index, convexhull)	122	missing	missing	missing — No c
 WriteConvexHullsAsWavefrontObj	125	missing	missing	missing — No convex decomposition, so no hull OBJ output.
 class ChApi ChConvexDecompositionVHACD	137	missing	missing	missing — No V-HACD library.
 ChConvexDecompositionVHACD()	140	missing	missing	missing — No convex decomposition.
-~ChConvexDecompositionVHACD()	143	missing	missing	missing — No convex decomposition.
+~ChConvexDecompositionVHACD()	143	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 Reset	146	missing	missing	missing — No convex decomposition.
 AddTriangle(v1, v2, v3)	150	missing	missing	missing — No convex decomposition.
 SetParameters	154	missing	missing	missing — No convex decomposition.

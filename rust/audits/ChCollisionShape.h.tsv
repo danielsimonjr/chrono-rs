@@ -32,7 +32,7 @@ SetMutable	71	rust/src/collision/shape.rs CollisionShape::set_mutable	createColl
 IsMutable	74	rust/src/collision/shape.rs CollisionShape::is_mutable	createCollisionShape state isMutable	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs
 SetParentShape	79	rust/src/collision/shape.rs CollisionShape::set_parent_shape	createCollisionShape setParentShape	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Parent by index in the caller's list.
 GetParentShape	83	rust/src/collision/shape.rs CollisionShape::parent_shape	createCollisionShape state parentShape	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs
-ArchiveOut	86	missing	missing	missing — No collision shape archive output.
-ArchiveIn	89	missing	missing	missing — No collision shape archive input.
+ArchiveOut	86	rust/src/collision/archive.rs CollisionShape::to_archive	createCollisionShape archive	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — Compiled JSON fields.
+ArchiveIn	89	rust/src/collision/archive.rs CollisionShape::from_archive	createCollisionShape {archive}	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — Compiled JSON fields.
 GetTypeAsString	92	rust/src/collision/shape.rs ShapeType::as_str	createCollisionShape state typeName	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs
-ReportUnsupported	97	missing	missing	missing — No warning. Unsupported shapes yield no contact or handled false.
+ReportUnsupported	97	rust/src/collision/shape.rs UnsupportedShapes::report	createUnsupportedShapeReport	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — The warning text, once per type and backend. The caller prints it.

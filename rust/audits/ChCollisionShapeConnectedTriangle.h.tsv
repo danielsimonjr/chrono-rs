@@ -17,5 +17,5 @@ ChCollisionShapeConnectedTriangle()	48	rust/src/collision/shape.rs CollisionShap
 ChCollisionShapeConnectedTriangle(material, V1, V2, V3, eP1, eP2, eP3, ownsV1, ownsV2, ownsV3, ownsE1, ownsE2, ownsE3, sphere_radius)	50	rust/src/collision/shape.rs CollisionShape::new	createCollisionShape	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — From the geometry; invalid values build nothing.
 ~ChCollisionShapeConnectedTriangle()	67	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetBoundingBox	70	rust/src/collision/shape.rs CollisionShape::bounding_box	createCollisionShape state boundingBox	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Shape frame.
-ArchiveOut	73	missing	missing	missing — No collision shape archive output.
-ArchiveIn	76	missing	missing	missing — No collision shape archive input.
+ArchiveOut	73	rust/src/collision/archive.rs CollisionShape::to_archive	createCollisionShape archive	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — C++ loses the points; the default keeps them and the compiled quirk does not.
+ArchiveIn	76	rust/src/collision/archive.rs CollisionShape::from_archive	createCollisionShape {archive}	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — C++ loses the points; the default keeps them and the compiled quirk does not.

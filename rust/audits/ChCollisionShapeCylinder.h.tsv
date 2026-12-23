@@ -8,5 +8,5 @@ GetGeometry	37	rust/src/collision/shape.rs CollisionShape::geometry	createCollis
 GetRadius	40	rust/src/collision/shape.rs CollisionShape::radius	createCollisionShape state radius	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Zero for the default geometry.
 GetHeight	43	rust/src/collision/shape.rs CollisionShape::height	createCollisionShape state height	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs
 GetBoundingBox	46	rust/src/physics/collision_bounds.rs System::model_bounds	createSystem.modelBounds	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Local bounds with local true. The shape is centered on the reference frame.
-ArchiveOut	49	missing	missing	missing — No collision shape archive output.
-ArchiveIn	52	missing	missing	missing — No collision shape archive input.
+ArchiveOut	49	rust/src/collision/archive.rs CollisionShape::to_archive	createCollisionShape archive	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — Compiled JSON fields.
+ArchiveIn	52	rust/src/collision/archive.rs CollisionShape::from_archive	createCollisionShape {archive}	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — Compiled JSON fields.

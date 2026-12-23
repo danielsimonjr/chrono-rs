@@ -8,5 +8,5 @@ GetGeometry	37	rust/src/collision/shape.rs CollisionShape::geometry	createCollis
 GetRadius	40	rust/src/collision/prims.rs ConvexShape::Cone	collideConvex radius	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Field radius.
 GetHeight	43	rust/src/collision/prims.rs ConvexShape::Cone	collideConvex halfHeight	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Field half_height is half the height.
 GetBoundingBox	46	rust/src/geometry/quadric.rs Cone::properties().bounds	coneProperties.bounds	rust/tests/quadric_solids.rs + rust/tests/quadric_solids.mjs — Solid type only. Local frame.
-ArchiveOut	49	missing	missing	missing — No collision shape archive output.
-ArchiveIn	52	missing	missing	missing — No collision shape archive input.
+ArchiveOut	49	rust/src/collision/archive.rs CollisionShape::to_archive	createCollisionShape archive	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — Compiled JSON fields.
+ArchiveIn	52	rust/src/collision/archive.rs CollisionShape::from_archive	createCollisionShape {archive}	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — Compiled JSON fields.

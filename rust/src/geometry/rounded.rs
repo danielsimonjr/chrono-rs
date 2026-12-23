@@ -3,8 +3,7 @@
 //! All dimensions are outer dimensions, with the local center at the origin.
 //! Integrate at unit scale to avoid overflow in the fifth-order moments.
 
-use super::solid_archive::{archive, GEOMETRY, KIND, VECTOR};
-use super::{splat, Aabb, Cuboid, Cylinder};
+use super::{any::AnyGeometry, splat, Aabb, Cuboid, Cylinder};
 use crate::math::Vec3;
 use std::f64::consts::{PI, TAU};
 
@@ -137,32 +136,18 @@ impl RoundedBox {
         p.is_finite().then_some(p)
     }
 
-    /// Standalone GCC version-zero ChArchiveJSON value named `solid`.
+    /// The ChArchiveJSON document `{"solid": {...}}` of ChRoundedBox.
     pub fn to_archive(self) -> String {
-        let Vec3 { x, y, z } = self.lengths();
-        let s = self.sphere_radius;
-        format!(
-            r#"{{"solid":{{"{BOX}":0,"{VOLUME}":0,"{GEOMETRY}":0,"{KIND}":"ROUNDED_BOX","lengths":{{"{VECTOR}":0,"x":{x},"y":{y},"z":{z}}},"srad":{s}}}}}"#
-        )
+        AnyGeometry::RoundedBox(Some(self))
+            .to_named_archive("solid")
+            .unwrap_or_default()
     }
 
     pub fn from_archive(text: &str) -> Option<Self> {
-        let root = archive(text)?;
-        let o = root.object("solid")?;
-        let l = o.object("lengths")?;
-        if !o.only_keys(&[BOX, VOLUME, GEOMETRY, KIND, "lengths", "srad"])
-            || o.id(BOX)? != 0
-            || o.id(VOLUME)? != 0
-            || o.string(KIND)? != "ROUNDED_BOX"
-            || !l.only_keys(&[VECTOR, "x", "y", "z"])
-            || l.id(VECTOR)? != 0
-        {
-            return None;
+        match AnyGeometry::of_class(text, "ChRoundedBox")? {
+            AnyGeometry::RoundedBox(solid) => solid,
+            _ => None,
         }
-        Self::new(
-            Vec3::new(l.number("x")?, l.number("y")?, l.number("z")?),
-            o.number("srad")?,
-        )
     }
 }
 
@@ -229,27 +214,17 @@ impl RoundedCylinder {
         self.properties
     }
 
-    /// ChRoundedCylinder serializes ChGeometry directly, omitting ChVolume.
+    /// The ChArchiveJSON document `{"solid": {...}}` of ChRoundedCylinder.
     pub fn to_archive(self) -> String {
-        let (r, h, sr) = (self.radius(), self.height(), self.sphere_radius);
-        format!(
-            r#"{{"solid":{{"{CYLINDER}":0,"{GEOMETRY}":0,"{KIND}":"ROUNDED_CYLINDER","r":{r},"h":{h},"sr":{sr}}}}}"#
-        )
+        AnyGeometry::RoundedCylinder(Some(self))
+            .to_named_archive("solid")
+            .unwrap_or_default()
     }
 
     pub fn from_archive(text: &str) -> Option<Self> {
-        let root = archive(text)?;
-        let o = root.object("solid")?;
-        if !o.only_keys(&[CYLINDER, GEOMETRY, KIND, "r", "h", "sr"])
-            || o.id(CYLINDER)? != 0
-            || o.string(KIND)? != "ROUNDED_CYLINDER"
-        {
-            return None;
+        match AnyGeometry::of_class(text, "ChRoundedCylinder")? {
+            AnyGeometry::RoundedCylinder(solid) => solid,
+            _ => None,
         }
-        Self::new(o.number("r")?, o.number("h")?, o.number("sr")?)
     }
 }
-
-const BOX: &str = "_version_ChRoundedBox";
-const CYLINDER: &str = "_version_ChRoundedCylinder";
-const VOLUME: &str = "_version_N6chrono8ChVolumeE";

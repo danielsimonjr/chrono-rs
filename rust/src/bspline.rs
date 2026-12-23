@@ -214,6 +214,90 @@ impl Basis {
     }
 }
 
+/// Tensor-product basis functions of a surface at one point.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SurfaceBasis {
+    /// First active control along U and along V.
+    pub first: [usize; 2],
+    /// Active controls along U and along V, each degree plus one.
+    pub size: [usize; 2],
+    /// `R`, then `dR/du`, `dR/dv` for one derivative and `d2R/du2`,
+    /// `d2R/dv2`, `d2R/dudv` for two, in knot coordinates. Each row runs over
+    /// the U controls, with the V controls varying fastest.
+    pub rows: Vec<Vec<f64>>,
+}
+
+/// `BasisEvaluate` and both `BasisEvaluateDeriv` overloads of
+/// ChBasisToolsBSplineSurfaces (`weights` None) and ChBasisToolsNurbsSurfaces,
+/// for `derivatives` up to 2. `weights` holds one positive weight per control
+/// of the whole grid, with V varying fastest.
+///
+/// The compiled derivative overloads read past the end of their basis
+/// vectors (ChBasisToolsBSpline.h:271-286 and :306-330,
+/// ChBasisToolsNurbs.h:215-248 and :270-327), so there is no compiled result to
+/// match: these are the derivatives that C++ documents.
+pub fn surface_basis(
+    [bu, bv]: [&Basis; 2],
+    [u, v]: [f64; 2],
+    weights: Option<&[f64]>,
+    derivatives: usize,
+) -> Option<SurfaceBasis> {
+    let count = |b: &Basis| b.knots.len() - b.degree - 1;
+    let columns = count(bv);
+    if derivatives > 2
+        || weights.is_some_and(|w| {
+            Some(w.len()) != count(bu).checked_mul(columns)
+                || !w.iter().all(|&w| w.is_finite() && w > 0.)
+        })
+    {
+        return None;
+    }
+    let (first_u, nu) = bu.evaluate(u, derivatives)?;
+    let (first_v, nv) = bv.evaluate(v, derivatives)?;
+    let size = [bu.degree + 1, bv.degree + 1];
+    // Derivative orders along U and V of each output row.
+    const ORDERS: [[usize; 2]; 6] = [[0, 0], [1, 0], [0, 1], [2, 0], [0, 2], [1, 1]];
+    let orders = &ORDERS[..[1, 3, 6][derivatives]];
+    let weight =
+        |i: usize, j: usize| weights.map_or(1., |w| w[(first_u + i) * columns + first_v + j]);
+    let mut rows = vec![Vec::with_capacity(size[0] * size[1]); orders.len()];
+    let mut sums = [0.; 6];
+    for index in 0..size[0] * size[1] {
+        let (i, j) = (index / size[1], index % size[1]);
+        for (k, &[a, b]) in orders.iter().enumerate() {
+            let value = nu[a][i] * nv[b][j] * weight(i, j);
+            sums[k] += value;
+            rows[k].push(value);
+        }
+    }
+    if weights.is_some() {
+        // Quotient rule on the weighted products A = N w: R = A / W.
+        let [w, wu, wv, wuu, wvv, wuv] = sums;
+        for i in 0..rows[0].len() {
+            let a: Vec<f64> = rows.iter().map(|row| row[i]).collect();
+            let r = a[0] / w;
+            rows[0][i] = r;
+            if derivatives > 0 {
+                let (ru, rv) = ((a[1] - r * wu) / w, (a[2] - r * wv) / w);
+                (rows[1][i], rows[2][i]) = (ru, rv);
+                if derivatives > 1 {
+                    rows[3][i] = (a[3] - 2. * ru * wu - r * wuu) / w;
+                    rows[4][i] = (a[4] - 2. * rv * wv - r * wvv) / w;
+                    rows[5][i] = (a[5] - ru * wv - rv * wu - r * wuv) / w;
+                }
+            }
+        }
+    }
+    rows.iter()
+        .flatten()
+        .all(|x| x.is_finite())
+        .then_some(SurfaceBasis {
+            first: [first_u, first_v],
+            size,
+            rows,
+        })
+}
+
 impl Basis {
     /// Construct the common control layout of ChLineBSpline and
     /// ChFunctionRotationBSpline. Closing replaces any original knot spacing

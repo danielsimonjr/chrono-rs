@@ -2,8 +2,8 @@ name	line	rust	js	evidence
 struct ChApi ChCollisionShapeInstance	39	rust/src/collision/model.rs ShapeInstance	createCollisionModels shapeInstance	rust/tests/collision_model.rs + rust/tests/collision_model.mjs — A shape and its frame in the model.
 shape	40	rust/src/collision/model.rs ShapeInstance.shape	createCollisionModels shapeInstance shape	rust/tests/collision_model.rs + rust/tests/collision_model.mjs
 frame	41	rust/src/collision/model.rs ShapeInstance.frame	createCollisionModels shapeInstance frame	rust/tests/collision_model.rs + rust/tests/collision_model.mjs — Position and rotation in the model frame.
-ArchiveOut	43	missing	missing	missing — No collision model archive output.
-ArchiveIn	44	missing	missing	missing — No collision model archive input.
+ArchiveOut	43	rust/src/collision/archive.rs CollisionModel::to_archive	createCollisionModels archive	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — Compiled JSON fields.
+ArchiveIn	44	rust/src/collision/archive.rs CollisionModel::from_archive	createCollisionModels fromArchive	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — Compiled JSON fields.
 class ChApi ChCollisionModel	48	rust/src/physics.rs Body	createSystem.addBody	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Collision fields of the body: one shape, envelope, margins, family and mask.
 ChCollisionModel()	50	rust/src/physics.rs Body::new	createSystem.addBody	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — A new body has no collision shape.
 ChCollisionModel(other)	51	rust/src/collision/model.rs CollisionModel::copied	createCollisionModels copy	rust/tests/collision_model.rs + rust/tests/collision_model.mjs — Shapes, families, envelope and margin; no contactable.
@@ -33,8 +33,8 @@ SetDefaultSuggestedMargin	149	rust/src/physics.rs Body::SAFE_MARGIN + rust/src/p
 GetDefaultSuggestedEnvelope	152	rust/src/physics.rs Body::NSC_ENVELOPE	createCollisionModels state envelope	rust/tests/collision_model.rs + rust/tests/collision_model.mjs — A new model starts with the suggested envelope. Constant, no process-wide setter.
 GetDefaultSuggestedMargin	155	rust/src/physics.rs Body::SAFE_MARGIN	createCollisionModels state safeMargin	rust/tests/collision_model.rs + rust/tests/collision_model.mjs — A new model starts with the suggested margin. Constant, no process-wide setter.
 GetBoundingBox	160	rust/src/physics/collision_bounds.rs System::model_bounds	createSystem.modelBounds	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Local or world bounds. World bounds include mesh sweep and the NSC envelope.
-ArchiveOut	163	missing	missing	missing — No collision model archive output.
-ArchiveIn	166	missing	missing	missing — No collision model archive input. A body archive must have a null collision model.
+ArchiveOut	163	rust/src/collision/archive.rs CollisionModel::to_archive	createCollisionModels archive	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — C++ writes the family group and mask as {}; the default writes the integers and the compiled quirk does not. A model with a contactable is refused.
+ArchiveIn	166	rust/src/collision/archive.rs CollisionModel::from_archive	createCollisionModels fromArchive	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — C++ writes the family group and mask as {}; the default writes the integers and the compiled quirk does not. A model with a contactable is refused.
 GetNumShapes	169	rust/src/collision/model.rs CollisionModel::num_shapes	createCollisionModels state numShapes	rust/tests/collision_model.rs + rust/tests/collision_model.mjs
 GetShapeInstances	172	rust/src/collision/model.rs CollisionModel::shape_instances	createCollisionModels shapeInstance	rust/tests/collision_model.rs + rust/tests/collision_model.mjs — JS reads the list by index.
 GetShapeInstance	175	rust/src/collision/model.rs CollisionModel::shape_instance	createCollisionModels shapeInstance	rust/tests/collision_model.rs + rust/tests/collision_model.mjs — None past the end; C++ does not check.

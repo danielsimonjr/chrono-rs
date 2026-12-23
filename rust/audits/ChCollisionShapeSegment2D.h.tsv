@@ -5,5 +5,5 @@ ChCollisionShapeSegment2D(material, segment, sweep_radius)	31	rust/src/collision
 ~ChCollisionShapeSegment2D()	32	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetGeometry	35	rust/src/collision/shape.rs CollisionShape::geometry	createCollisionShape state parameters	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Type-specific geometry.
 GetSweepRadius	38	rust/src/collision/shape.rs CollisionShape::sweep_radius	createCollisionShape state sweepRadius	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs
-ArchiveOut	41	missing	missing	missing — No collision shape archive output.
-ArchiveIn	44	missing	missing	missing — No collision shape archive input.
+ArchiveOut	41	rust/src/collision/archive.rs CollisionShape::to_archive	createCollisionShape archive	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — Compiled JSON fields.
+ArchiveIn	44	rust/src/collision/archive.rs CollisionShape::from_archive	createCollisionShape {archive}	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — Compiled JSON fields.

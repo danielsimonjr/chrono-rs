@@ -972,7 +972,7 @@ const s = shape.state();
 console.log(s.typeName, s.capsuleLength, s.boundingBox);  // CAPSULE 3.5 {min: [-0.25, -0.25, -1.75], ...}
 ```
 
-[collision-shapes](tests/collision-shapes.csv) replays 46 shapes of every class exactly. The shapes do not take part in the rigid-body collision of `physics::System`, which keeps one collider per body; the archive functions are not ported.
+[collision-shapes](tests/collision-shapes.csv) replays 46 shapes of every class exactly. The shapes do not take part in the rigid-body collision of `physics::System`, which keeps one collider per body.
 
 ### Collision models
 
@@ -987,7 +987,25 @@ model.disallowCollisionsWith(5);
 console.log(model.state().localBoundingBox, model.collidesWith(5));  // {min: [0.7, -0.3, -0.3], ...} false
 ```
 
-[collision-model](tests/collision-model.csv) replays the compiled class within 1e-15. Like the shapes, the model does not take part in the collision of `physics::System`; the archive functions are not ported.
+[collision-model](tests/collision-model.csv) replays the compiled class within 1e-15. Like the shapes, the model does not take part in the collision of `physics::System`.
+
+`to_archive` and `from_archive` of both types exchange `ChArchiveOutJSON` text with C++, up to 2 MiB. C++ loses data in some of these archives, and the default writer keeps it: the points of a segment and a connected triangle are added as extra fields, and the family group and mask, which C++ writes as `{}`, are written as integers. The C++ reader rejects those integers, so pass `compiled_quirks` (`{compiledQuirks: true}` in JS) for a model that C++ will read. A model with an owner index is not written. [collision-archive](tests/collision-archive.txt) holds 24 compiled documents that both replays rewrite field for field.
+
+### Geometry values and archives
+
+`geometry::AnyGeometry` stands for `ChGeometry`: one value that holds any of its 24 concrete classes and answers the calls of the base classes: type, manifold dimension, closed and periodic flags, complexity, bounding box and sphere, `evaluate` at normalized parameters, and the class archive. `AnyGeometry::empty("ChSphere")` is the default constructor of a class. As in C++, a line other than the Bezier line has no bounding box of its own and returns the inverted box; its bounding radius is then `None` where C++ gives infinity. A solid without a parametrization evaluates to its center.
+
+```js
+const box = await createGeometry(module, {type: "box", lengths: [1, 2, 3]});
+console.log(box.state().type, box.state().manifoldDimension, box.evaluate(0, 0, 0));  // BOX 3 [-0.5, -1, -1.5]
+const copy = await createGeometry(module, {archive: box.archive()});
+```
+
+Archives cover the solids, triangle, segment, arc, path, B-spline, NURBS line and connected mesh (positions and faces only), up to 2 MiB; polylines, Bezier lines, surfaces and triangle soups keep the archive functions of their own types. `Aabb` and `IntAabb` have archives too. A cam is archived with its motion law: `Cam::to_archive` takes the text that `FunctionLibrary::to_json` writes, and `Cam::from_archive` returns it. `Cam::empty`, `initialize` and the setters follow the C++ default constructor and members.
+
+`bspline::surface_basis` (`surfaceBasis` in JS) gives the active basis functions of a B-spline or NURBS surface with up to two derivatives. The compiled `BasisEvaluateDeriv` of both surface classes reads past the end of its basis vectors, so the reference applies its formulas to the compiled curve tables. `MeshProperty::set_size` resets the data as `ChProperty` documents; the compiled quirk keeps the first items, as C++ does.
+
+[geometry-any](tests/geometry-any.csv) and [geometry-archive](tests/geometry-archive.txt) replay the compiled calls within 1e-14 relative error and the documents field for field.
 
 ### Collision info records and the default curvature radius
 

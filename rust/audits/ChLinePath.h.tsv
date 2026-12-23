@@ -1,17 +1,17 @@
 name	line	rust	js	evidence
 class ChApi ChLinePath	29	rust/src/line_path.rs LinePath	createLinePath	rust/tests/core_path.rs + rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Documented schedule by default; set_compiled_quirks selects the C++ edits, arc length and closing gap.
 ChLinePath()	31	rust/src/line_path.rs LinePath::new	createLinePath	rust/tests/core_path.rs — An empty path is rejected: GetEndA on it reads lines.front() of an empty vector.
-ChLinePath(source)	32	rust/src/line_path.rs LinePath::Clone	missing — One path per Wasm instance	rust/tests/core_line_pieces.rs — Deep copy; C++ shares the sub-line pointers.
-~ChLinePath()	33	missing — Rust lifetime	missing — JS lifetime	missing — Destructor plumbing; not needed.
-Clone	36	rust/src/line_path.rs LinePath::Clone	missing — One path per Wasm instance	rust/tests/core_line_pieces.rs
-GetType	39	missing — Static type	missing — No JS tag	missing — Not needed.
-GetComplexity	42	rust/src/line_path.rs Line::complexity for LinePath	missing — Not exposed	rust/tests/core_line_pieces.rs — Constant 2, which sets the eight projection samples.
+ChLinePath(source)	32	rust/src/geometry/any.rs AnyGeometry::clone	createGeometry clone	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — C++ shares the sub-line pointers.
+~ChLinePath()	33	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+Clone	36	rust/src/geometry/any.rs AnyGeometry::clone	createGeometry clone	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Independent copy.
+GetType	39	rust/src/geometry/any.rs AnyGeometry::kind	createGeometry state type	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs
+GetComplexity	42	rust/src/geometry/any.rs AnyGeometry::complexity	createGeometry state complexity	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs
 Length	46	rust/src/line_path.rs LinePath::length + Line::sampled_length	createLinePath.length	rust/tests/core_edits.rs + rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Sum of sub-line lengths.
 Evaluate	49	rust/src/line_path.rs LinePath::evaluate	createLinePath.evaluate	rust/tests/core_path.rs + rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Closed paths use the signed fmod remainder; a compiled schedule scans the end times in order.
 GetEndA	52	rust/src/line_path.rs LinePath::end_points	createLinePath.endPoints	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs
 GetEndB	55	rust/src/line_path.rs LinePath::end_points	createLinePath.endPoints	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — The last sub-line end, also when closed.
 GetSubLinesCount	58	rust/src/line_path.rs LinePath::elements().len()	createLinePath.durations().length	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs
-GetSubLineN	61	rust/src/line_path.rs LinePath::elements	missing — Sub-lines stay in Wasm	rust/tests/core_edits.rs — Segments, arcs and B-splines; NURBS, Bezier, polyline, cam and nested paths are not accepted as sub-lines.
+GetSubLineN	61	rust/src/line_path.rs LinePath::elements	createGeometry archive lines	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Segments, arcs and B-splines.
 GetSubLineDurationN	64	rust/src/line_path.rs LinePath::elements	createLinePath.durations	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs
 SetSubLineDurationN	67	rust/src/line_path.rs LinePath::set_piece_duration	createLinePath.setPieceDuration	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Defect: the C++ loop writes end_times[n] (count - n) times (ChLinePath.cpp:70-72). Default keeps every interval; compiled quirks replay C++.
 AddSubLine	70	rust/src/line_path.rs LinePath::insert(len)	createLinePath.insert(count)	rust/tests/core_edits.rs + rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Appending agrees in both modes.
@@ -20,8 +20,8 @@ EraseSubLine	82	rust/src/line_path.rs LinePath::erase	createLinePath.erase	rust/
 GetPathDuration	86	rust/src/line_path.rs LinePath::duration	createLinePath.duration	rust/tests/core_path.rs + rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — The last end time, which a compiled edit can leave at zero.
 SetPathDuration	91	rust/src/line_path.rs LinePath::set_duration	createLinePath.setDuration	rust/tests/core_path.rs + rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Rejects a zero target and a zero current duration.
 GetContinuityMaxError	94	rust/src/line_path.rs LinePath::continuity_max_error	createLinePath.continuityMaxError	rust/tests/core_edits.rs + rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs — Defect: a closed C++ path compares the first end with the last start (ChLinePath.cpp:126). Default uses last end to first start.
-ArchiveOut	97	missing — No line archive	missing — No line archive	missing — Paths are rebuilt from their sub-lines.
-ArchiveIn	100	missing — No line archive	missing — No line archive	missing — Paths are rebuilt from their sub-lines.
+ArchiveOut	97	rust/src/geometry/any.rs AnyGeometry::to_archive	createGeometry archive	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Field for field the compiled JSON.
+ArchiveIn	100	rust/src/geometry/any.rs AnyGeometry::from_archive	createGeometry {archive}	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Reads the compiled JSON; unknown fields are refused.
 lines	103	rust/src/line_path.rs LinePath::elements	createLinePath pieces	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs
-end_times	104	rust/src/line_path.rs LinePath::end_times_raw	missing — Not exposed	rust/tests/core_line_pieces.rs
+end_times	104	rust/src/line_path.rs LinePath::end_times_raw	createGeometry archive end_times	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs
 durations	105	rust/src/line_path.rs LinePath::elements	createLinePath.durations	rust/tests/core_line_pieces.rs + rust/tests/core_line_pieces.mjs

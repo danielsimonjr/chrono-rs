@@ -1,6 +1,7 @@
 //! ChBox, ChSphere, ChCylinder and ChCapsule properties, and ChAABB, ChIntAABB
 //! and ChOverlapTestAABB queries.
-use super::geometry::DATA;
+use super::any_geometry::output;
+use super::geometry::{DATA, INPUT};
 use crate::{
     geometry::{Aabb, Capsule, Cuboid, Cylinder, IntAabb, Sphere},
     math::{Frame, Quat, Vec3},
@@ -122,6 +123,37 @@ fn box_out(b: Aabb) -> usize {
     ])
 }
 
+/// Write the archive of the box in mesh_values (min then max) to the byte
+/// buffer, as a ChIntAABB with `integer`. Returns its length, or 0 for
+/// invalid corners.
+#[no_mangle]
+pub extern "C" fn aabb_archive(integer: bool) -> usize {
+    output(DATA.with_borrow(|d| {
+        if d.len() != 6 {
+            None
+        } else if integer {
+            int_box(d)?.to_archive()
+        } else {
+            aabb(d).to_archive()
+        }
+    }))
+}
+
+/// Read a box archive from the byte input and write the box as `aabb_query`
+/// does, or return 0 for invalid text.
+#[no_mangle]
+pub extern "C" fn aabb_from_archive(integer: bool) -> usize {
+    let text = INPUT.with_borrow(|b| std::str::from_utf8(b).ok().map(str::to_owned));
+    let Some(text) = text else {
+        return 0;
+    };
+    if integer {
+        IntAabb::from_archive(&text).map_or(0, int_out)
+    } else {
+        Aabb::from_archive(&text).map_or(0, box_out)
+    }
+}
+
 fn int_out(b: IntAabb) -> usize {
     write(
         b.min
@@ -137,7 +169,7 @@ fn int_out(b: IntAabb) -> usize {
 /// 2 IsOverlap (box, box, compiled flag), 3 union (box, box), 4 include (box, point),
 /// 5 Inflate (box, vector), 6 center and size (box), 7 ChAABB(ChIntAABB,
 /// spacing), 8 integer union, 9 integer include, 10 InflateBoundingBox (box,
-/// geometry box, compiled flag). Box results end with the
+/// geometry box, compiled flag), 11 integer size. Box results end with the
 /// IsInverted flag; tests write one flag. Returns 0 for a wrong operand count
 /// or a box corner that overflows.
 #[no_mangle]
@@ -168,6 +200,10 @@ pub extern "C" fn aabb_query(op: u32) -> usize {
                 a.overlaps(b)
             })])
         }
+        (11, d) if d.len() == 6 => match int_box(d).and_then(IntAabb::size) {
+            Some(size) => write(size.map(f64::from)),
+            None => 0,
+        },
         (3, d) if d.len() == 12 => box_out(aabb(d).union(aabb(&d[6..]))),
         (4, &[_, _, _, _, _, _, x, y, z]) => {
             let mut b = aabb(&data);

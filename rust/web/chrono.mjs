@@ -10264,6 +10264,12 @@ async function geometryInput(source, text) {
     return wasm;
 }
 
+// Text of `size` bytes that an export left in the byte buffer.
+function readText(wasm, size) {
+    check(size > 0);
+    return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.surface_bytes() >>> 0, size));
+}
+
 function writeText(wasm, text) {
     check(typeof text === "string" && text.length > 0);
     writeBytes(wasm, new TextEncoder().encode(text));
@@ -12579,6 +12585,27 @@ export async function createBSplineBasis(source, { degree, count, knots } = {}) 
             return { first: result[0], rows };
         },
     };
+}
+
+// ChBasisToolsBSplineSurfaces, or ChBasisToolsNurbsSurfaces with `weights`: the active basis functions of a tensor
+// surface at knot coordinates (u, v). `knots` holds the U and V knot vectors and `weights` one positive weight per
+// control, V fastest. Returns the first active control and the size along U and V, R and, for up to two `derivatives`,
+// du, dv, duu, dvv and duv, each flat with V fastest.
+export async function surfaceBasis(source, { degrees, knots, weights = null }, [u, v], derivatives = 0) {
+    const list = a => Array.isArray(a) || ArrayBuffer.isView(a);
+    check(degrees?.length === 2 && degrees.every(p => Number.isInteger(p) && p >= 0 && p <= 128) && knots?.length === 2 &&
+        knots.every(list) && (weights === null || list(weights)));
+    check(Number.isFinite(u) && Number.isFinite(v) && [0, 1, 2].includes(derivatives));
+    const counts = knots.map((k, i) => k.length - degrees[i] - 1);
+    check(counts.every(n => n > 0));
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, ...knots, weights ?? []);
+    const d = geometryResult(wasm, wasm.bspline_surface_basis(degrees[0], counts[0], degrees[1], counts[1], weights !== null,
+        u, v, derivatives));
+    const size = degrees.map(p => p + 1), n = size[0] * size[1];
+    const names = ["R", "du", "dv", "duu", "dvv", "duv"].slice(0, [1, 3, 6][derivatives]);
+    return { first: [d[0], d[1]], size, ...Object.fromEntries(names.map((name, k) =>
+        [name, Array.from(d.subarray(2 + k * n, 2 + (k + 1) * n))])) };
 }
 
 // ChBasisToolsBSpline::ComputeKnotUniformMultipleEnds (clamped) or ComputeKnotUniform
@@ -16527,29 +16554,83 @@ export async function createPositionLine(source, options = {}) {
 
 // ChLineCam. The motion callback receives radians and returns displacement
 // plus its first two angular derivatives, or a four-entry Chrono sample.
+// {type, empty: true} gives the C++ default constructor, with zero dimensions and no profile until initialize().
+// {archive} reads ChArchiveJSON text; the motion law text it holds is motionArchive, for createFunctionLibrary.
 export async function createCam(source, options) {
     check(Object.prototype.toString.call(options) === "[object Object]");
-    const { type, origin = [0, 0], phase = 0, negative = false, internal = false,
-        motion = () => [0, 0, 0], ...geometry } = options;
+    const { type, origin = [0, 0], phase = 0, negative = false, internal = false, empty = false, archive,
+        motion = () => [0, 0, 0], motionWeight = () => 1, ...geometry } = options;
     const kinds = ["translatingInline", "translatingOffset", "translatingFlat",
         "oscillatingRoller", "oscillatingFlat"];
-    const kind = kinds.indexOf(type);
-    check(kind >= 0 && typeof negative === "boolean" && typeof internal === "boolean" &&
-        typeof motion === "function" && Number.isFinite(phase) && origin?.length === 2);
-    const [x, y] = Array.from(origin);
     const names = [
         ["baseRadius", "rollerRadius"], ["baseRadius", "rollerRadius", "offset"],
         ["baseRadius"], ["rollerRadius", "armLength", "distance", "angle0"],
         ["offset", "distance", "angle0"],
-    ][kind];
-    const args = names.map(name => geometry[name]);
-    check(Object.keys(geometry).length === names.length && [x, y, ...args].every(Number.isFinite));
-    while (args.length < 4) args.push(0);
+    ];
+    const dimensions = (type, geometry) => {
+        const kind = kinds.indexOf(type);
+        check(kind >= 0 && Object.keys(geometry).length === names[kind].length);
+        const args = names[kind].map(name => geometry[name]);
+        check(args.every(Number.isFinite));
+        while (args.length < 4) args.push(0);
+        return [kind, ...args];
+    };
+    check(typeof motion === "function" && typeof motionWeight === "function" && typeof empty === "boolean");
     const wasm = await instantiate(source);
-    const baseRadius = wasm.cam_new(kind, ...args, x, y, phase, negative, internal);
-    check(Number.isFinite(baseRadius));
+    let motionArchive = null;
+    if (archive !== undefined) {
+        check(type === undefined && !empty && Object.keys(geometry).length === 0);
+        writeText(wasm, archive);
+        motionArchive = readText(wasm, wasm.cam_new_archive());
+    } else {
+        check(typeof negative === "boolean" && typeof internal === "boolean" && Number.isFinite(phase) && origin?.length === 2);
+        const [x, y] = Array.from(origin);
+        check(Number.isFinite(x) && Number.isFinite(y));
+        if (empty) {
+            check(Object.keys(geometry).length === 0 && wasm.cam_new_empty(kinds.indexOf(type) >>> 0));
+            check(wasm.cam_set(x, y, phase, negative, internal, 10));
+        } else {
+            check(Number.isFinite(wasm.cam_new(...dimensions(type, geometry), x, y, phase, negative, internal)));
+        }
+    }
+    function state() {
+        const d = geometryResult(wasm, wasm.cam_state());
+        const kind = d[0];
+        return {
+            type: kinds[kind], ...Object.fromEntries(names[kind].map((name, i) => [name, d[1 + i]])), origin: [d[5], d[6]],
+            phase: d[7], negative: d[8] === 1, internal: d[9] === 1, baseRadius: d[10], complexity: d[11],
+            isClosed: d[12] === 1,
+        };
+    }
     return {
-        baseRadius,
+        get baseRadius() { return state().baseRadius; },
+        motionArchive,
+        state,
+        // SetOrigin, SetPhase, SetNegative, SetInternal and SetComplexity. All or nothing.
+        set(changes) {
+            check(Object.prototype.toString.call(changes) === "[object Object]");
+            const old = state();
+            const keys = ["origin", "phase", "negative", "internal", "complexity"];
+            check(Object.keys(changes).every(key => keys.includes(key)));
+            const { origin, phase, negative, internal, complexity } = { ...old, ...changes };
+            check(origin?.length === 2 && typeof negative === "boolean" && typeof internal === "boolean" &&
+                Number.isInteger(complexity) && complexity >= 0 && complexity <= 65536);
+            check(wasm.cam_set(origin[0], origin[1], phase, negative, internal, complexity));
+        },
+        initialize({ type, ...geometry }) { check(wasm.cam_initialize(...dimensions(type, geometry))); },
+        // GetWeight: motionWeight at the angle 2 pi u.
+        weight(u) {
+            const angle = wasm.cam_weight_angle(u);
+            check(Number.isFinite(angle));
+            const value = motionWeight(angle);
+            check(Number.isFinite(value));
+            return value;
+        },
+        // ChArchiveJSON text with a motion law from createFunctionLibrary, {"function": {...}}.
+        archive(motionText = motionArchive) {
+            writeText(wasm, motionText);
+            return readText(wasm, wasm.cam_archive());
+        },
         evaluate(u) {
             check(Number.isFinite(u) && u >= 0 && u <= 1);
             const value = motion(wasm.cam_motion_angle(u));
@@ -18644,13 +18725,33 @@ function collisionShapeValues(type, p) {
     };
     return encode[type]();
 }
+// ChCollisionShape::ReportUnsupported: report(type, backend) returns the C++ warning at the first report of a shape type
+// for a backend name and null at later ones.
+export async function createUnsupportedShapeReport(source) {
+    const wasm = await instantiate(source);
+    return (type, backend) => {
+        const kind = COLLISION_SHAPE_TYPES.indexOf(type);
+        check(kind >= 0);
+        writeText(wasm, backend);
+        const size = wasm.collision_shape_report_unsupported(kind);
+        check(size >= 0);
+        return size === 0 ? null : readText(wasm, size);
+    };
+}
+
+// A shape from {type, ...} or from ChArchiveJSON text as {archive}.
 export async function createCollisionShape(source, options) {
     check(Object.prototype.toString.call(options) === "[object Object]");
+    if (options.archive !== undefined) {
+        check(Object.keys(options).length === 1);
+        const wasm = await geometryInput(source, options.archive);
+        check(wasm.collision_shape_new_archive());
+        return collisionShape(wasm);
+    }
     const {type, material = null, empty = false, ...p} = options;
     const kind = COLLISION_SHAPE_TYPES.indexOf(type);
     const method = [null, "nsc", "smc"].indexOf(material) - 1;
     check(kind >= 0 && method >= -1 && typeof empty === "boolean");
-    const bit = b => (check(typeof b === "boolean"), Number(b));
     const wasm = await instantiate(source);
     if (empty) {
         check(Object.keys(p).length === 0);
@@ -18658,6 +18759,11 @@ export async function createCollisionShape(source, options) {
         writeVectors(wasm, wasm.mesh_values, collisionShapeValues(type, p));
     }
     check(wasm.collision_shape_new(kind, method, empty));
+    return collisionShape(wasm);
+}
+
+function collisionShape(wasm) {
+    const bit = b => (check(typeof b === "boolean"), Number(b));
     const value = x => Number.isNaN(x) ? null : x;
     const triple = a => Number.isNaN(a[0]) ? null : Array.from(a);
     return {
@@ -18665,6 +18771,10 @@ export async function createCollisionShape(source, options) {
         setParentShape(parent) {
             check(parent === null || (Number.isInteger(parent) && parent >= 0));
             check(wasm.collision_shape_set_parent(parent ?? -1));
+        },
+        // ChArchiveJSON text; compiledQuirks drops the points of a segment and connected triangle, as C++ does.
+        archive({compiledQuirks = false} = {}) {
+            return readText(wasm, wasm.collision_shape_archive(bit(compiledQuirks)));
         },
         state() {
             const d = geometryResult(wasm, wasm.collision_shape_state());
@@ -18676,6 +18786,65 @@ export async function createCollisionShape(source, options) {
                 halfLengths: triple(d.slice(17, 20)), sweepRadius: value(d[20]), parameters: Array.from(d.slice(21)),
             };
         },
+    };
+}
+
+const GEOMETRY_CLASSES = ["ChSphere", "ChEllipsoid", "ChBox", "ChCylinder", "ChCapsule", "ChCone", "ChRoundedBox",
+    "ChRoundedCylinder", "ChTriangle", "ChLineSegment", "ChLineArc", "ChLinePath", "ChLinePoly", "ChLineBezier",
+    "ChLineBSpline", "ChLineNurbs", "ChLineCamTranslatingInline", "ChLineCamTranslatingOffset", "ChLineCamTranslatingFlat",
+    "ChLineCamOscillatingRoller", "ChLineCamOscillatingFlat", "ChSurfaceNurbs", "ChTriangleMeshConnected",
+    "ChTriangleMeshSoup"];
+// ChGeometry::Type, by code.
+const GEOMETRY_TYPES = ["NONE", "SPHERE", "ELLIPSOID", "BOX", "CYLINDER", "TRIANGLE", "CAPSULE", "CONE", "LINE", "LINE_ARC",
+    "LINE_BEZIER", "LINE_CAM", "LINE_PATH", "LINE_POLY", "LINE_SEGMENT", "ROUNDED_BOX", "ROUNDED_CYLINDER", "TRIANGLEMESH",
+    "TRIANGLEMESH_CONNECTED", "TRIANGLEMESH_SOUP"];
+
+// The ChGeometry calls of any geometry class. Options: {className} for the default constructor of a C++ class,
+// {type, ...} as createCollisionShape for a sphere, ellipsoid, box, roundedBox, cylinder, roundedCylinder, capsule, cone,
+// triangle, triangleMesh, segment2D, arc2D or path2D (sweepRadius is not kept), or {archive} for ChArchiveJSON text.
+// Calls that a class does not have give null, and so does the radius of a class whose C++ bounding box is inverted.
+export async function createGeometry(source, options) {
+    check(Object.prototype.toString.call(options) === "[object Object]");
+    const {className, archive, type, ...p} = options;
+    const wasm = await instantiate(source);
+    if (type !== undefined) {
+        check(className === undefined && archive === undefined);
+        const kind = COLLISION_SHAPE_TYPES.indexOf(type);
+        check(kind >= 0);
+        const extra = type === "segment2D" || type === "arc2D" ? {sweepRadius: 0} : {};
+        writeVectors(wasm, wasm.mesh_values, collisionShapeValues(type, {...p, ...extra}));
+        check(wasm.any_geometry_new_shape(kind));
+    } else {
+        check(Object.keys(p).length === 0 && (className === undefined) !== (archive === undefined));
+        if (className !== undefined) {
+            const index = GEOMETRY_CLASSES.indexOf(className);
+            check(index >= 0 && wasm.any_geometry_new_empty(index));
+        } else {
+            writeText(wasm, archive);
+            check(wasm.any_geometry_new_archive());
+        }
+    }
+    const flag = x => x === -1 ? null : x === 1;
+    return {
+        state() {
+            const d = geometryResult(wasm, wasm.any_geometry_state());
+            return {
+                className: GEOMETRY_CLASSES[d[0]], type: GEOMETRY_TYPES[d[1]], manifoldDimension: d[2], isClosed: flag(d[3]),
+                isClosedU: flag(d[4]), isClosedV: flag(d[5]), isClosedW: flag(d[6]), complexity: d[7] === -1 ? null : d[7],
+                boundingBox: {min: Array.from(d.slice(8, 11)), max: Array.from(d.slice(11, 14))},
+                boundingRadius: Number.isNaN(d[14]) ? null : d[14],
+            };
+        },
+        // Normalized parameters: u for a line, u and v for a surface, all three for a solid. Null without a point.
+        evaluate(u, v = 0, w = 0) {
+            check([u, v, w].every(Number.isFinite));
+            const n = wasm.any_geometry_evaluate(u, v, w);
+            return n === 0 ? null : Array.from(geometryResult(wasm, n));
+        },
+        archive: () => readText(wasm, wasm.any_geometry_archive()),
+        // Clone: an independent copy, for classes with an archive here or their default constructor.
+        clone: () => createGeometry(source, className !== undefined ? {className}
+            : {archive: readText(wasm, wasm.any_geometry_archive())}),
     };
 }
 
@@ -18704,6 +18873,11 @@ export async function createCollisionModels(source) {
         return {
             index,
             copy: () => wrap(wasm.collision_model_copy(index)),
+            // ChArchiveJSON text; compiledQuirks writes the family group and mask as {}, which C++ needs to read it.
+            archive({compiledQuirks = false} = {}) {
+                check(typeof compiledQuirks === "boolean");
+                return readText(wasm, wasm.collision_model_archive(index, compiledQuirks));
+            },
             clear() { check(wasm.collision_model_clear(index)); },
             addShape(options, frame) {
                 check(Object.prototype.toString.call(options) === "[object Object]");
@@ -18750,7 +18924,10 @@ export async function createCollisionModels(source) {
             },
         };
     };
-    return {create: () => wrap(wasm.collision_model_new())};
+    return {
+        create: () => wrap(wasm.collision_model_new()),
+        fromArchive(text) { writeText(wasm, text); return wrap(wasm.collision_model_new_archive()); },
+    };
 }
 
 // ChCollisionInfo: one record {modelA, modelB, shapeA, shapeB (indices or
@@ -24237,6 +24414,18 @@ export function mergeConnectedMeshes(source, parts) {
     return connectedChannels(source,parts);
 }
 
+// ChPropertyT::SetSize on a property {name, kind, min, max, data}: a copy with `count` default items, zero or white.
+// compiledQuirks keeps the first items, as the C++ array resize does.
+export async function resizeMeshProperty(source, property, count, { compiledQuirks = false } = {}) {
+    const kind = channelKinds.indexOf(property?.kind);
+    check(kind >= 0 && Number.isInteger(count) && count >= 0 && count <= 2 ** 20 && typeof compiledQuirks === "boolean");
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, property.data);
+    const n = wasm.mesh_property_set_size(kind, count, compiledQuirks);
+    check(n >= 0);
+    return { ...property, data: n === 0 ? new Float64Array() : geometryResult(wasm, n).slice() };
+}
+
 // Authored normals follow Chrono's normalize(M*n) convention.
 export async function transformConnectedMesh(source, asset, displacement, matrix) {
     check(Array.isArray(matrix) && matrix.length === 3);
@@ -26643,6 +26832,19 @@ export async function createAabbTools(source) {
         fromGrid: (b, spacing) => box(run(7, flat(b), [spacing])),
         intUnion: (a, b) => box(run(8, flat(a), flat(b))),
         intInclude: (b, point) => box(run(9, flat(b), vector(point))),
+        // ChIntAABB::Size; throws where max - min leaves the 32-bit range, as for the default box.
+        intSize: b => Array.from(run(11, flat(b))),
+        // ChArchiveJSON text {"aabb": {...}} of a box, or of a ChIntAABB with {integer: true}.
+        archive(b, { integer = false } = {}) {
+            check(typeof integer === "boolean");
+            writeVectors(wasm, wasm.mesh_values, flat(b));
+            return readText(wasm, wasm.aabb_archive(integer));
+        },
+        fromArchive(text, { integer = false } = {}) {
+            check(typeof integer === "boolean");
+            writeText(wasm, text);
+            return box(geometryResult(wasm, wasm.aabb_from_archive(integer)));
+        },
         // ChGeometry::InflateBoundingBox; compiledQuirks keeps its Vmin on the max corner.
         inflateBy(b, geometry, { compiledQuirks = false } = {}) {
             check(typeof compiledQuirks === "boolean");

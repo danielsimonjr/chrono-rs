@@ -6,5 +6,5 @@ ChCollisionShapeTriangle(material, triangle)	34	rust/src/collision/shape.rs Coll
 ~ChCollisionShapeTriangle()	36	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetGeometry	39	rust/src/collision/shape.rs CollisionShape::geometry	createCollisionShape state parameters	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Type-specific geometry.
 GetBoundingBox	42	rust/src/surface/triangle.rs TriangleQuery.bounds	triangleQuery.bounds	rust/tests/core_triangle.rs + rust/tests/core_triangle.mjs — Geometry query only. The narrowphase triangle has no bounds.
-ArchiveOut	45	missing	missing	missing — No collision shape archive output.
-ArchiveIn	48	missing	missing	missing — No collision shape archive input.
+ArchiveOut	45	rust/src/collision/archive.rs CollisionShape::to_archive	createCollisionShape archive	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — Compiled JSON fields.
+ArchiveIn	48	rust/src/collision/archive.rs CollisionShape::from_archive	createCollisionShape {archive}	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — Compiled JSON fields.

@@ -10,5 +10,5 @@ GetHalflengths	44	rust/src/collision/prims.rs ConvexShape::RoundedBox	collidePri
 GetLengths	47	rust/src/geometry/rounded.rs RoundedBox::lengths	roundedBoxProperties.lengths	rust/tests/rounded_solids.rs + rust/tests/rounded_solids.mjs — Solid type only. The variant holds half-lengths.
 GetSweepRadius	50	rust/src/collision/prims.rs ConvexShape::RoundedBox	collidePrimitives sweep	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs (not named) — Field sweep.
 GetBoundingBox	53	rust/src/geometry/rounded.rs RoundedBox::properties().bounds	roundedBoxProperties.bounds	rust/tests/rounded_solids.rs + rust/tests/rounded_solids.mjs — Solid type only. Local frame.
-ArchiveOut	56	missing	missing	missing — No collision shape archive output.
-ArchiveIn	59	missing	missing	missing — No collision shape archive input.
+ArchiveOut	56	rust/src/collision/archive.rs CollisionShape::to_archive	createCollisionShape archive	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — Compiled JSON fields.
+ArchiveIn	59	rust/src/collision/archive.rs CollisionShape::from_archive	createCollisionShape {archive}	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — Compiled JSON fields.
