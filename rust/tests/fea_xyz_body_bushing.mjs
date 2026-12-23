@@ -3,11 +3,19 @@
 // the refusals of addXyzBodyBushing.
 // Tolerances as in fea_xyz_body_bushing.rs: 1e-11 on the plain run, 3e-7 on the stiff one, whose backward
 // differences magnify the last bit of forces of tens of newtons by 1e8. GetForce after a compiled step is the force
-// at its end, which bodyLoadOutput reports after the next step.
+// at its end, which bodyLoadOutput reports after the next step. The tables of one mesh hold at most 262,144
+// points: 21 bushings with three tables of 4,096 points fit, the 22nd is refused, and a step stays below 96 MiB.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createMixedMesh } from "../web/chrono.mjs";
 
+let memory;
+const instantiate = WebAssembly.instantiate;
+WebAssembly.instantiate = async (...args) => {
+    const result = await instantiate(...args);
+    memory = (result.exports ?? result.instance.exports).memory;
+    return result;
+};
 const PLAIN_TOL = 1e-11;
 const STIFF_TOL = 3e-7;
 const module = await WebAssembly.compile(await readFile(
@@ -67,4 +75,16 @@ for (const [node, body, options] of [[0, 0, {}], [1, 2, {}], [9, 0, {}], [1, 0, 
 mesh.step(2e-3);
 reference.step(2e-3);
 assert.deepEqual(state(mesh), state(reference));
+// The table limit of one mesh.
+{
+    const big = await build(rows[0], false);
+    const table = { points: Array.from({ length: 4096 }, (_, i) => [i * 1e-4 - 0.2, 10 * Math.sin(i)]), extrapolate: true };
+    for (let i = 0; i < 21; i++) big.addXyzBodyBushing(1 + (i % 4), 0, { forceX: table, forceY: table, forceZ: table, stiff: true });
+    assert.throws(() => big.addXyzBodyBushing(1, 0, { forceX: table, forceY: table, forceZ: table }), RangeError);
+    big.addXyzBodyBushing(1, 0, { forceX: { points: [[0, 1]] } });
+    big.step(2e-3);
+    assert.ok(memory.buffer.byteLength < 96 << 20, `${memory.buffer.byteLength >> 20} MiB`);
+    const fresh = await build(rows[0], false);
+    fresh.addXyzBodyBushing(1, 0, { forceX: table, forceY: table, forceZ: table });
+}
 console.log("fea_xyz_body_bushing.mjs: ok");

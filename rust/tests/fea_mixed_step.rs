@@ -609,3 +609,45 @@ fn a_long_strip_and_a_wide_grid_step_by_the_sparse_lu() {
     let (_, v) = grid.node(50 * 40 - 1).unwrap();
     assert!((v[2] + 9.81e-3).abs() < 1e-9, "{}", v[2]);
 }
+
+/// A steel tetrahedron (2e11 Pa) whose free node a `ChLinkNodeFrame` pulls 1 cm, 1 µm and 1 nm, with no load: the
+/// static solve closes the gap. The link rows (metres) and the force rows (newtons) share the residual of the
+/// static check, whose rounding is about eps |K| |dx|; it stays below `STATIC_RESIDUAL_LIMIT` at this stiffness.
+#[test]
+fn a_stiff_static_solve_closes_a_link_gap() {
+    let tet = [
+        Vec3::new(0., 0., 0.),
+        Vec3::new(1., 0., 0.),
+        Vec3::new(0., 1., 0.),
+        Vec3::new(0., 0., 1.),
+    ];
+    for gap in [1e-2, 1e-6, 1e-9] {
+        let mut mesh = Mesh::new_mixed([0.; 3]).unwrap();
+        let body = mesh
+            .add_rotation_node([0.; 3], [1., 0., 0., 0.], [0.; 3], [0.; 3], true)
+            .unwrap();
+        for (i, p) in tet.iter().enumerate() {
+            mesh.add_node(&[p.x, p.y, p.z], &[0.; 3], i < 3).unwrap();
+        }
+        let none = Rayleigh {
+            alpha: 0.,
+            beta: 0.,
+        };
+        let tetra = CorotTetra::new(tet, 7800., 2e11, 0.3, none).unwrap();
+        mesh.add_element(&[1, 2, 3, 4], Element::Tetra(Box::new(tetra)))
+            .unwrap();
+        mesh.add_link(Link::NodeFrame {
+            node: 4,
+            body,
+            position: [gap, 0., 1.],
+            rotation: [1., 0., 0., 0.],
+        })
+        .unwrap();
+        mesh.solve_static_linear().unwrap();
+        let (x, _) = mesh.node(4).unwrap();
+        assert!(
+            (x[0] - gap).abs() < 1e-9 * gap && x[1].abs() < 1e-15 && (x[2] - 1.).abs() < 1e-15,
+            "{gap} {x:?}"
+        );
+    }
+}

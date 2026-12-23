@@ -2,9 +2,10 @@
 // problems, replayed through WebAssembly from the CSV files of fea_hexa.rs.
 // Tolerances match the native test: 1e-11 scaled by (1 + |expected|) for
 // element values and 1e-9 for the mesh solves. Blocks of twenty-node
-// hexahedra at the 1,024-element limit stay below 96 MiB: a 40 x 2 x 2
-// beam solves, a 16 x 8 x 8 cube exceeds the sparse matrix limit of the
-// mixed mesh and is refused.
+// hexahedra stay below 96 MiB: an 8 x 6 x 6 block (the densest accepted
+// block measured, 80 MiB with the residual check of the static solve)
+// solves, and a 16 x 8 x 8 cube at the 1,024-element limit exceeds the
+// sparse matrix limit of the mixed mesh and is refused.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createHexahedra } from "../web/chrono.mjs";
@@ -223,7 +224,7 @@ async function block20(a, b, c) {
     }
     return m;
 }
-const beam = await block20(40, 2, 2);
+const beam = await block20(8, 6, 6);
 beam.solveStatic();
 beam.step(0.01);
 assert.ok(memory.buffer.byteLength < LIMIT, `${memory.buffer.byteLength >> 20} MiB`);

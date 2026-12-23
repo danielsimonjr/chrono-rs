@@ -36,6 +36,7 @@ const MAX_TOTAL_LAYERS: usize = 1024;
 thread_local! {
     static MESH: RefCell<Option<Mesh>> = const { RefCell::new(None) };
     static LAYERS: Cell<usize> = const { Cell::new(0) };
+    static TABLE_POINTS: Cell<usize> = const { Cell::new(0) };
 }
 
 /// Add the element built by `add` if its `count` layers fit in the budget of the mesh.
@@ -131,6 +132,7 @@ pub extern "C" fn fea_step_new(gx: f64, gy: f64, gz: f64) -> bool {
         Ok(mesh) => {
             MESH.with_borrow_mut(|slot| *slot = Some(mesh));
             LAYERS.set(0);
+            TABLE_POINTS.set(0);
             true
         }
         Err(_) => false,
@@ -470,11 +472,14 @@ pub extern "C" fn fea_step_body_spring(
 
 /// The most points of one force table of a `ChLoadNodeXYZBodyBushing`.
 const MAX_TABLE_POINTS: usize = 4096;
+/// The most force-table points of all the bushings of one mesh (16 bytes each: 4 MiB).
+const MAX_TOTAL_TABLE_POINTS: usize = 1 << 18;
 
 /// A `ChLoadNodeXYZBodyBushing` between an additive node and a body (`Mesh::add_node_xyz_body_bushing`), `stiff` 1
 /// to add its Jacobians. The input holds 0, or 1 and the application frame in body axes (position, quaternion w x y
 /// z); the damping vector; then for each axis the number of points `n` of its `ChFunctionInterp` force table (0 for
-/// none), its extrapolation flag (0 or 1) and the `n` points as abscissa, value pairs.
+/// none), its extrapolation flag (0 or 1) and the `n` points as abscissa, value pairs. The tables of one mesh hold
+/// at most 262,144 points.
 #[no_mangle]
 pub extern "C" fn fea_step_xyz_body_bushing(node: u32, body: u32, stiff: u32) -> i32 {
     use crate::functions::Interpolator;
@@ -498,6 +503,7 @@ pub extern "C" fn fea_step_xyz_body_bushing(node: u32, body: u32, stiff: u32) ->
         };
         let damping: [f64; 3] = v.get(at..at + 3).ok_or(bad)?.try_into().map_err(|_| bad)?;
         at += 3;
+        let at_points = at + 6;
         let mut forces = [None, None, None];
         for force in &mut forces {
             let (&n, &extrapolate) = (v.get(at).ok_or(bad)?, v.get(at + 1).ok_or(bad)?);
@@ -519,10 +525,20 @@ pub extern "C" fn fea_step_xyz_body_bushing(node: u32, body: u32, stiff: u32) ->
                 *force = Some(Interpolator::new(pairs, extrapolate == 1.).ok_or(bad)?);
             }
         }
-        if at != v.len() {
+        let points = (v.len() - at_points) / 2;
+        if at != v.len() || TABLE_POINTS.get() + points > MAX_TOTAL_TABLE_POINTS {
             return Err(bad);
         }
-        mesh.add_node_xyz_body_bushing(index(node), index(body), frame, forces, damping, stiff == 1)
+        let id = mesh.add_node_xyz_body_bushing(
+            index(node),
+            index(body),
+            frame,
+            forces,
+            damping,
+            stiff == 1,
+        )?;
+        TABLE_POINTS.set(TABLE_POINTS.get() + points);
+        Ok(id)
     }))
 }
 

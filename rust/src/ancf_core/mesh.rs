@@ -55,7 +55,8 @@ pub const MAX_FACTOR_ENTRIES: usize = 3 << 20;
 #[cfg(not(target_arch = "wasm32"))]
 pub const MAX_MATRIX_ENTRIES: usize = 1 << 25;
 /// Largest number of entries of the sparse matrix of one step, explicit zeros of its pattern included (the matrix
-/// and its columns take 24 bytes each in WebAssembly: 18 MiB). A larger step fails with [`Error::SolveFailed`]
+/// and its columns take 24 bytes each in WebAssembly: 18 MiB; a static solve keeps a copy of the values and columns
+/// for its residual check). A larger step fails with [`Error::SolveFailed`]
 /// before it allocates the matrix and leaves the mesh unchanged.
 #[cfg(target_arch = "wasm32")]
 pub const MAX_MATRIX_ENTRIES: usize = 768 << 10;
@@ -149,6 +150,25 @@ impl System {
         }
     }
 
+    /// The largest magnitude on the diagonal of the first `n` rows.
+    fn largest_diagonal(&self, n: usize) -> f64 {
+        match self {
+            Self::Dense { h, stride } => {
+                (0..n).fold(0., |m: f64, i| m.max(h[i * stride + i].abs()))
+            }
+            Self::Sparse {
+                offsets,
+                columns,
+                values,
+                ..
+            } => (0..n).fold(0., |m: f64, i| {
+                (offsets[i]..offsets[i + 1])
+                    .filter(|&k| columns[k] == i)
+                    .fold(m, |m, k| m.max(values[k].abs()))
+            }),
+        }
+    }
+
     fn solve(self, rhs: Vec<f64>) -> Result<Vec<f64>, Error> {
         match self {
             Self::Dense { h, stride } => solve_dense(h, rhs, stride),
@@ -173,10 +193,11 @@ pub const MAX_ELEMENTS: usize = 65536;
 #[cfg(target_arch = "wasm32")]
 pub const MAX_ELEMENTS: usize = 1024;
 
-/// Largest relative residual `|K dx - F| / |F|` of a static solve. A mesh with rigid or mechanism modes that the
+/// Largest relative residual `|K dx - F| / |F|` of a static solve, with the link rows weighted by the largest
+/// stiffness on the diagonal so that every row compares in newtons. A mesh with rigid or mechanism modes that the
 /// load excites has no equilibrium, and the LU, which refuses only an exact zero pivot, returns a solution whose
 /// residual is of the order of the load (48 for a free hexahedron under a net force); the static replays stay below
-/// 2e-11.
+/// 2e-11, as does a steel tetrahedron that closes a link gap without load.
 pub const STATIC_RESIDUAL_LIMIT: f64 = 1e-6;
 
 /// Largest recovery speed of a link row in a linearized implicit step, `ChSystem::max_penetration_recovery_speed`
@@ -1735,12 +1756,22 @@ impl<E: Element> Mesh<E> {
         if !dx.iter().all(|a| a.is_finite()) {
             return Err(Error::NumericalFailure);
         }
-        let residual = check
-            .product(&dx)
-            .iter()
-            .zip(&b)
-            .fold(0., |s: f64, (x, y)| s + (x - y) * (x - y));
-        let load = b.iter().fold(0., |s: f64, y| s + y * y);
+        // Link rows (m) are weighted by the largest stiffness on the diagonal, so that every row compares in newtons.
+        let stiffness = check.largest_diagonal(size);
+        let weight = |i: usize| {
+            if i < size || stiffness == 0. {
+                1.
+            } else {
+                stiffness
+            }
+        };
+        let (residual, load) = check.product(&dx).iter().zip(&b).enumerate().fold(
+            (0., 0.),
+            |(r, l): (f64, f64), (i, (x, y))| {
+                let w = weight(i);
+                (r + (w * (x - y)).powi(2), l + (w * y).powi(2))
+            },
+        );
         if residual > STATIC_RESIDUAL_LIMIT * STATIC_RESIDUAL_LIMIT * load {
             return Err(Error::SolveFailed);
         }
