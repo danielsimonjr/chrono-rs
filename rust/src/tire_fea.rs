@@ -533,7 +533,11 @@ impl TireSpec {
             return Err(Error::InvalidInput);
         };
         *h = height;
-        section.layers[0].thickness = thickness;
+        section
+            .layers
+            .first_mut()
+            .ok_or(Error::InvalidSection)?
+            .thickness = thickness;
         *dc = divisions_circumference;
         *dw = divisions_width;
         next.rim_radius = rim_radius;

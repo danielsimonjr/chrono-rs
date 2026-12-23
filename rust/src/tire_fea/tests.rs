@@ -365,3 +365,17 @@ fn replace_first_material(text: &str, material: &str) -> String {
     let close = open + text[open..].find('}').unwrap();
     format!("{}{}{}", &text[..open], material, &text[close + 1..])
 }
+
+#[test]
+fn a_toroidal_spec_without_layers_is_refused() {
+    let mut s = TireSpec::ancf_toroidal();
+    if let Geometry::Toroidal { section, .. } = &mut s.geometry {
+        section.layers.clear();
+    }
+    let before = s.clone();
+    assert_eq!(
+        s.set_toroidal(0.3, 0.15, 0.012, 6, 4),
+        Err(Error::InvalidSection)
+    );
+    assert_eq!(s, before);
+}
