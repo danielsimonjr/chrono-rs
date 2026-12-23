@@ -9,8 +9,11 @@
 //! force and torque on the container; steps 1, 2, 10, 25 and 50 compare the
 //! state of every body.
 use chrono_rs::math::{Quat, Vec3};
+use chrono_rs::mbs_yaml::utils::ContactMaterial;
 use chrono_rs::physics::contact_material::ContactMethod;
-use chrono_rs::vehicle_cosim::{GranularOmpTerrain, Terrain};
+use chrono_rs::vehicle_cosim::{
+    CosimGeometry, CosimMesh, GranularOmpTerrain, InterfaceType, MeshState, Terrain, TerrainSetup,
+};
 
 const TABLE: &str = include_str!("vehicle-cosim-granular-omp.csv");
 /// Two of the beds with NSC contact (`ChSystemMulticoreNSC`, sliding APGD).
@@ -292,4 +295,193 @@ fn nsc_beds_follow_the_compiled_node() {
         let particles = file(NSC, &format!("O,{case},"), 2);
         assert_eq!(t.particle_file().unwrap(), particles);
     }
+}
+
+const MESH: &str = include_str!("vehicle-cosim-granular-mesh.csv");
+
+/// The two sheets of the generator: vertices along X and Y, and the first X.
+const SHEETS: [(usize, usize, f64); 2] = [(4, 4, 0.03), (2, 3, 0.25)];
+
+/// The vertices of sheet `i` at time `t`, sinking and sliding.
+fn sheet(i: usize, t: f64) -> MeshState {
+    let (nx, ny, x0) = SHEETS[i];
+    let mut state = MeshState::default();
+    for k in 0..nx * ny {
+        let v = Vec3::new(0.05, 0.02 * (k % 2) as f64, -0.3 - 0.01 * k as f64);
+        state.vpos.push(Vec3::new(
+            x0 + 0.05 * (k % nx) as f64 + v.x * t,
+            -0.07 + 0.045 * (k / nx) as f64 + v.y * t,
+            0.108 + v.z * t,
+        ));
+        state.vvel.push(v);
+    }
+    state
+}
+
+/// `objects` sheets of 6 and 7 kg with the MESH interface.
+fn mesh_setup(objects: usize) -> TerrainSetup {
+    let mut setup = TerrainSetup {
+        interface: Some(InterfaceType::Mesh),
+        ..TerrainSetup::default()
+    };
+    for (i, &(nx, ny, _)) in SHEETS.iter().enumerate().take(objects) {
+        let mut mesh = CosimMesh {
+            vertices: sheet(i, 0.).vpos,
+            ..CosimMesh::default()
+        };
+        for b in 0..ny - 1 {
+            for a in 0..nx - 1 {
+                let (k, n) = ((a + nx * b) as i32, nx as i32);
+                mesh.face_vertices.push([k, k + n + 1, k + 1]);
+                mesh.face_vertices.push([k, k + n, k + n + 1]);
+            }
+        }
+        setup.geometry.push(CosimGeometry {
+            materials: vec![ContactMaterial {
+                mu: 0.7,
+                cr: 0.1,
+                young: 1e7,
+                poisson: 0.3,
+                kn: 2e5,
+                gn: 40.,
+                kt: 2e5,
+                gt: 20.,
+            }],
+            meshes: vec![mesh],
+            ..CosimGeometry::default()
+        });
+        setup.load_mass.push(6. + i as f64);
+        setup.object_map.push(i);
+        setup.locations.push(Vec3::ZERO);
+    }
+    setup
+}
+
+fn mesh_bed(run: usize, quirks: bool) -> GranularOmpTerrain {
+    let (method, h) = if run == 1 {
+        (ContactMethod::Nsc, 1e-3)
+    } else {
+        (ContactMethod::Smc, 1e-4)
+    };
+    let mut t = GranularOmpTerrain::from_json_with(&spec(MESH, 0), method, quirks).unwrap();
+    (t.step_size, t.settling_time) = (h, h);
+    t.settle().unwrap();
+    let objects = if run == 2 { 2 } else { 1 };
+    t.on_initialize(&mesh_setup(objects)).unwrap();
+    t
+}
+
+/// Vertex forces relative to max(|F|, 1 N) and the bed values of the mesh
+/// runs; the bounds of the beds above, NSC_FORCE for the NSC run.
+#[test]
+fn mesh_proxies_follow_the_compiled_node() {
+    for run in 0..3 {
+        let mut t = mesh_bed(run, true);
+        let forces = rows(MESH, "F,", run);
+        let steps = rows(MESH, "S,", run);
+        assert_eq!(steps.len(), 40);
+        let (mut force, mut energy, mut height, mut seen) = (0f64, 0f64, 0f64, 0);
+        for s in &steps {
+            let step = s[1] as usize;
+            for i in 0..if run == 2 { 2 } else { 1 } {
+                t.update_mesh_proxy(i, &sheet(i, step as f64 * 1e-3));
+                if step == 0 {
+                    continue;
+                }
+                let got = t.mesh_force(i);
+                let want: Vec<_> = forces
+                    .iter()
+                    .filter(|f| f[1] as usize == step && f[2] as usize == i)
+                    .collect();
+                let vertices: Vec<i32> = want.iter().map(|f| f[3] as i32).collect();
+                assert_eq!(got.vidx, vertices, "run {run} step {step} object {i}");
+                for (f, w) in got.vforce.iter().zip(want) {
+                    let w = Vec3::new(w[4], w[5], w[6]);
+                    force = force.max((*f - w).norm() / w.norm().max(1.));
+                    seen += 1;
+                }
+            }
+            t.advance(1e-3).unwrap();
+            let contacts = t.system().unwrap().contacts().len();
+            assert_eq!(contacts, s[2] as usize, "run {run} step {step}");
+            energy = energy.max((t.kinetic_energy().unwrap() - s[3]).abs() / s[3].max(1e-9));
+            height = height.max((t.current_height().unwrap() - s[4]).abs());
+        }
+        println!("measured mesh run {run}: force {force} energy {energy} height {height}, {seen}");
+        assert_eq!(seen, forces.len());
+        let bound = if run == 1 { NSC_FORCE } else { FORCE };
+        assert!(
+            force <= bound && energy <= bound,
+            "run {run}: {force} {energy}"
+        );
+        assert!(height <= POSE, "run {run}: {height}");
+    }
+}
+
+/// Without the quirk each sheet moves its own faces: all six vertices of the
+/// second one press the bed, where the compiled node reports three.
+#[test]
+fn a_second_mesh_moves_its_own_faces() {
+    let press = |quirks| {
+        let mut t = mesh_bed(2, quirks);
+        for step in 0..40 {
+            for i in 0..2 {
+                t.update_mesh_proxy(i, &sheet(i, step as f64 * 1e-3));
+            }
+            t.advance(1e-3).unwrap();
+        }
+        (t.mesh_force(1), t.current_height().unwrap())
+    };
+    let (compiled, _) = press(true);
+    assert_eq!(compiled.vidx, [0, 2, 3]);
+    let (own, height) = press(false);
+    assert_eq!(own.vidx, [0, 1, 2, 3, 4, 5]);
+    assert!(own.vforce.iter().all(|f| f.z > 0.));
+    // The height of the grains, below the sheets.
+    let alone = replay(TABLE, 0).1.current_height().unwrap();
+    assert!((height - alone).abs() < 5e-3, "{height} {alone}");
+}
+
+#[test]
+fn invalid_meshes_and_states_leave_the_bed_unchanged() {
+    let mut t = mesh_bed(0, false);
+    t.update_mesh_proxy(0, &sheet(0, 0.02));
+    let state = |t: &GranularOmpTerrain| format!("{:?}", t.system());
+    let before = state(&t);
+    let good = sheet(0, 0.03);
+    let mut short = good.clone();
+    short.vvel.pop();
+    let mut nan = good.clone();
+    nan.vpos[15].y = f64::NAN;
+    let mut fast = good.clone();
+    fast.vvel[3].z = f64::INFINITY;
+    for bad in [&short, &nan, &fast, &MeshState::default(), &sheet(1, 0.)] {
+        t.update_mesh_proxy(0, bad);
+        assert!(state(&t) == before);
+    }
+    t.update_mesh_proxy(1, &good);
+    assert!(state(&t) == before);
+    assert!(t.mesh_force(1).vidx.is_empty());
+    t.update_mesh_proxy(0, &good);
+    assert!(state(&t) != before);
+    // Geometry that the node cannot represent, refused with the bed kept.
+    let mut fresh = GranularOmpTerrain::from_json(&spec(MESH, 0), false).unwrap();
+    fresh.construct().unwrap();
+    let before = state(&fresh);
+    type Edit = fn(&mut TerrainSetup);
+    let edits: [Edit; 6] = [
+        |s| s.geometry[0].meshes.clear(),
+        |s| s.geometry[0].meshes[0].face_vertices.clear(),
+        |s| s.geometry[0].meshes[0].face_vertices[3] = [0, 1, 16],
+        |s| s.geometry[0].meshes[0].face_vertices[3] = [0, -1, 2],
+        |s| s.geometry[0].meshes[0].face_vertices = vec![[0, 1, 2]; 1 << 14],
+        |s| s.load_mass[0] = f64::NAN,
+    ];
+    for (k, edit) in edits.iter().enumerate() {
+        let mut setup = mesh_setup(1);
+        edit(&mut setup);
+        assert!(fresh.on_initialize(&setup).is_err(), "edit {k}");
+        assert!(state(&fresh) == before, "edit {k}");
+    }
+    fresh.on_initialize(&mesh_setup(1)).unwrap();
 }

@@ -89,6 +89,81 @@ for (const [t, contactMethod, c] of [[table, "SMC", 0], [table, "SMC", 1], [tabl
     assert.deepEqual(settled.settlingFiles(), []);
 }
 
+// The MESH interface against vehicle-cosim-granular-mesh.csv: sheets pressed into the bed of case 0, as in
+// vehicle_cosim_granular_omp.rs. Run 0 SMC, 1 NSC, 2 SMC with a second sheet, whose faces the compiled node leaves behind.
+{
+    const meshTable = load("vehicle-cosim-granular-mesh.csv");
+    const material = { friction: 0.7, restitution: 0.1, youngModulus: 1e7, poissonRatio: 0.3, kn: 2e5, gn: 40, kt: 2e5, gt: 20 };
+    const sheets = [[4, 4, 0.03], [2, 3, 0.25]];
+    const state = ([nx, ny, x0], t) => {
+        const p = [], v = [];
+        for (let k = 0; k < nx * ny; k++) {
+            const [vx, vy, vz] = [0.05, 0.02 * (k % 2), -0.3 - 0.01 * k];
+            p.push(x0 + 0.05 * (k % nx) + vx * t, -0.07 + 0.045 * Math.floor(k / nx) + vy * t, 0.108 + vz * t);
+            v.push(vx, vy, vz);
+        }
+        return [p, v];
+    };
+    const object = ([nx, ny], i) => {
+        const faces = [];
+        for (let b = 0; b + 1 < ny; b++) {
+            for (let a = 0; a + 1 < nx; a++) {
+                const k = a + nx * b;
+                faces.push([k, k + nx + 1, k + 1], [k, k + nx, k + nx + 1]);
+            }
+        }
+        return { mass: 6 + i, material, vertexCount: nx * ny, faces };
+    };
+    for (let run = 0; run < 3; run++) {
+        const h = run === 1 ? 1e-3 : 1e-4, used = sheets.slice(0, run === 2 ? 2 : 1);
+        // Under the NSC sheet the grains jam at the end (23 kN on a vertex): the APGD iterations then magnify the last bits in
+        // which the Wasm sine and cosine differ from the compiled ones. The native run stays equal to the last exchange.
+        const bound = step => run !== 1 ? FORCE : step < 35 ? 1e-9 : 0.02;
+        const bed = await createGranularTerrain(wasm, spec(0), { stepSize: h, settlingTime: h, compiledQuirks: true, contactMethod: run === 1 ? "NSC" : "SMC" });
+        bed.settle();
+        bed.openMeshes(used.map(object));
+        const forces = rows("F,", run, meshTable);
+        let compared = 0;
+        for (const [, step, contacts, energy, height] of rows("S,", run, meshTable)) {
+            used.forEach((sheet, i) => {
+                bed.moveMesh(i, ...state(sheet, step * 1e-3));
+                if (step === 0) return;
+                const got = bed.meshForces(i), want = forces.filter(f => f[1] === step && f[2] === i);
+                assert.deepEqual(got.map(f => f.vertex), want.map(f => f[3]), `run ${run} step ${step} object ${i}`);
+                got.forEach((f, k) => {
+                    const e = norm(diff(f.force, want[k].slice(4))) / Math.max(norm(want[k].slice(4)), 1);
+                    assert.ok(e <= bound(step), `run ${run} step ${step} object ${i}: force ${e}`);
+                    compared++;
+                });
+            });
+            bed.advance(1e-3);
+            const m = bed.summary();
+            assert.equal(m.contacts, contacts);
+            assert.ok(Math.abs(m.kineticEnergy - energy) <= bound(step) * Math.max(energy, 1e-9) && Math.abs(m.height - height) <= POSE, `run ${run} step ${step}`);
+        }
+        assert.equal(compared, forces.length);
+        if (run !== 0) continue;
+        // Refused with the bed unchanged: other vertex counts, values, objects, and proxies on proxies.
+        const before = bed.checkpoint(), [p, v] = state(sheets[0], 0.05);
+        assert.throws(() => bed.moveMesh(0, p.slice(3), v.slice(3)));
+        assert.throws(() => bed.moveMesh(0, [NaN, ...p.slice(1)], v));
+        assert.throws(() => bed.moveMesh(1, p, v));
+        assert.throws(() => bed.meshForces(1));
+        assert.throws(() => bed.openMeshes([object(sheets[0], 0)]));
+        assert.equal(bed.checkpoint(), before);
+        const fresh = await createGranularTerrain(wasm, spec(0), { stepSize: h, settlingTime: h });
+        const good = object(sheets[0], 0), count = fresh.bodyCount();
+        for (const bad of [{ ...good, faces: [] }, { ...good, vertexCount: 15 }, { ...good, vertexCount: 1e9 }, { ...good, vertexCount: 15.5 }, { ...good, mass: 0 },
+            { ...good, faces: [[0, -1, 2]] }, { ...good, faces: Array(16384).fill([0, 1, 2]) }, { ...good, material: { ...material, youngModulus: -1 } }]) {
+            assert.throws(() => fresh.openMeshes([bad]), undefined, JSON.stringify(bad).slice(0, 200));
+            assert.equal(fresh.bodyCount(), count);
+        }
+        assert.throws(() => fresh.openMeshes([]));
+        fresh.openMeshes([good]);
+        assert.equal(fresh.bodyCount(), count + 18);
+    }
+}
+
 // Rejections keep the previous bed of the instance.
 const bed = await createGranularTerrain(wasm, spec(1), { stepSize: 5e-4, settlingTime: 5e-4 });
 bed.settle();
@@ -167,4 +242,4 @@ for (const t of ["OneStep", "MultiStep"]) {
         assert.ok(memory < 96 * MIB, `${memory} bytes with settling files`);
     }
 }
-console.log(`vehicle_cosim_granular_omp.mjs: four SMC and two NSC beds within tolerance; ${particles} particles in ${(memory / MIB).toFixed(0)} MiB`);
+console.log(`vehicle_cosim_granular_omp.mjs: four SMC and two NSC beds and three mesh runs within tolerance; ${particles} particles in ${(memory / MIB).toFixed(0)} MiB`);

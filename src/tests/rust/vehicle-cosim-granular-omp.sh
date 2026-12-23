@@ -32,6 +32,14 @@
 # bed of cases 0 and 1 into vehicle-cosim-granular-nsc.csv (rows J, C, S, B, O, K, with the
 # container force after CalculateContactForces) and 70 steps of the rig, with a terrain step
 # of 1 ms, into vehicle-cosim-granular-nsc-rig.csv.
+# A third program calls the mesh proxy methods of the node (CreateMeshProxy through
+# OnInitialize, UpdateMeshProxy, GetForceMeshProxy) on the bed of case 0: a sheet of 4 x 4
+# vertices (18 faces) pressed into the bed for 40 exchanges of 1 ms, its vertices moved as
+# `sheet` below. Output vehicle-cosim-granular-mesh.csv:
+#   J,0,hex   the specification
+#   F,run,step,object,vertex,fx,fy,fz   GetForceMeshProxy after the update of the step, by vertex
+#   S,run,step,contacts,kinetic energy,highest particle   after the exchange
+# Run 0 SMC and run 1 NSC with one sheet, run 2 SMC with a second sheet of 2 x 3 vertices.
 set -euo pipefail
 build=$(realpath "${1:?Provide a Chrono build directory with Chrono_vehicle_cosim and Chrono_multicore}")
 mkdir -p "${2:?Provide output directory}"
@@ -215,6 +223,96 @@ int main(int argc, char** argv) {
     return 0;
 }
 CPP
+cat >"$tmp/mesh.cpp" <<'CPP'
+#include <mpi.h>
+#include <cstdio>
+#include <map>
+#include <string>
+#include "chrono_multicore/physics/ChSystemMulticore.h"
+#include "chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeGranularOMP.h"
+using namespace chrono;
+using namespace chrono::vehicle;
+using Node = ChVehicleCosimTerrainNodeGranularOMP;
+
+// Vertex k of a sheet of nx vertices per row from (x0, -0.07) m, sinking and sliding, at time t.
+static void sheet(int nx, double x0, int k, double t, ChVector3d& p, ChVector3d& v) {
+    v = ChVector3d(0.05, 0.02 * (k % 2), -0.3 - 0.01 * k);
+    p = ChVector3d(x0 + 0.05 * (k % nx) + v.x() * t, -0.07 + 0.045 * (k / nx) + v.y() * t, 0.108 + v.z() * t);
+}
+
+int main(int argc, char** argv) {
+    MPI_Init(&argc, &argv);
+    for (int run = 0; run < 3; run++) {
+        const bool nsc = run == 1;
+        const int objects = run == 2 ? 2 : 1;
+        const int nx[] = {4, 2}, ny[] = {4, 3};
+        const double x0[] = {0.03, 0.25};
+        const double h = nsc ? 1e-3 : 1e-4;
+        Node node(nsc ? ChContactMethod::NSC : ChContactMethod::SMC, argv[2]);
+        node.SetVerbose(false);
+        node.SetNumThreads(1);
+        node.SetStepSize(h);
+        node.SetOutDir(argv[1], std::to_string(run));
+        node.SetSettlingTime(h);
+        node.Settle();
+        node.m_interface_type = ChVehicleCosimBaseNode::InterfaceType::MESH;
+        // The constructor gives the lists other sizes.
+        node.m_geometry.clear();
+        node.m_load_mass.clear();
+        node.m_obj_map.clear();
+        for (int i = 0; i < objects; i++) {
+            auto mesh = chrono_types::make_shared<ChTriangleMeshConnected>();
+            for (int k = 0; k < nx[i] * ny[i]; k++) {
+                ChVector3d p, v;
+                sheet(nx[i], x0[i], k, 0, p, v);
+                mesh->GetCoordsVertices().push_back(p);
+            }
+            for (int b = 0; b + 1 < ny[i]; b++) {
+                for (int a = 0; a + 1 < nx[i]; a++) {
+                    int k = a + nx[i] * b;
+                    // Facing down: a triangle touches spheres on its front side only.
+                    mesh->GetIndicesVertices().push_back(ChVector3i(k, k + nx[i] + 1, k + 1));
+                    mesh->GetIndicesVertices().push_back(ChVector3i(k, k + nx[i], k + nx[i] + 1));
+                }
+            }
+            auto geometry = chrono_types::make_shared<utils::ChBodyGeometry>();
+            geometry->materials.push_back(ChContactMaterialData(0.7f, 0.1f, 1e7f, 0.3f, 2e5f, 40.0f, 2e5f, 20.0f));
+            geometry->coll_meshes.push_back(utils::ChBodyGeometry::TrimeshShape(ChVector3d(0, 0, 0), QUNIT, mesh, 1.0, 0.0, 0));
+            node.m_geometry.push_back(geometry);
+            node.m_load_mass.push_back(6 + i);
+            node.m_obj_map.push_back(i);
+        }
+        node.OnInitialize(objects);
+        auto sys = node.GetSystem();
+        for (int s = 0; s < 40; s++) {
+            for (int i = 0; i < objects; i++) {
+                ChVehicleCosimBaseNode::MeshState state;
+                for (int k = 0; k < nx[i] * ny[i]; k++) {
+                    ChVector3d p, v;
+                    sheet(nx[i], x0[i], k, s * 1e-3, p, v);
+                    state.vpos.push_back(p);
+                    state.vvel.push_back(v);
+                }
+                node.UpdateMeshProxy(i, state);
+                if (s == 0)
+                    continue;
+                ChVehicleCosimBaseNode::MeshContact contact;
+                node.GetForceMeshProxy(i, contact);
+                std::map<int, ChVector3d> sorted;
+                for (int k = 0; k < contact.nv; k++)
+                    sorted[contact.vidx[k]] = contact.vforce[k];
+                for (const auto& [k, f] : sorted)
+                    std::printf("F,%d,%d,%d,%d,%.17g,%.17g,%.17g\n", run, s, i, k, f.x(), f.y(), f.z());
+            }
+            node.OnAdvance(1e-3);
+            std::printf("S,%d,%d,%u,%.17g,%.17g\n", run, s, sys->GetNumContacts(), node.CalcTotalKineticEnergy(),
+                        node.CalcCurrentHeight());
+        }
+    }
+    MPI_Finalize();
+    return 0;
+}
+CPP
 cp "$(dirname "$0")/vehicle-cosim-pmpi.h" "$tmp/pmpi.cpp"
 
 spec() {  # sampling, layers, normal model, tangential model, material properties, cohesion, length, width, height
@@ -283,3 +381,10 @@ for c in 0 1; do
 done >>"$nsc"
 (cd "$tmp" && OMP_NUM_THREADS=1 OMPI_MCA_btl=self,vader "${mpi[@]}" -n 3 "$tmp/rig" "$tmp/c4.json" 70 "$tmp/rig_nsc" "$root/data" NSC > "$tmp/rig_nsc.log")
 { echo "J,4,$(od -An -v -tx1 "$tmp/c4.json" | tr -d ' \n')"; for r in 0 1 2; do cat "$tmp/rig_nsc.$r"; done; } >"$out/vehicle-cosim-granular-nsc-rig.csv"
+
+# The mesh proxies; the methods are protected.
+mpicxx "${flags[@]}" -fno-access-control "$tmp/mesh.cpp" -lChrono_vehicle_cosim -lChrono_vehicle -lChrono_multicore -lChrono_core -o "$tmp/mesh"
+{
+    echo "J,0,$(od -An -v -tx1 "$tmp/c0.json" | tr -d ' \n')"
+    (cd "$tmp" && OMP_NUM_THREADS=1 OMPI_MCA_btl=self,vader "$tmp/mesh" "$tmp/out_mesh" "$tmp/c0.json") | grep -E '^[FS],'
+} >"$out/vehicle-cosim-granular-mesh.csv"

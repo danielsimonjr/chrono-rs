@@ -17,8 +17,14 @@
 //! triangles). The torque it returns is in the frame of the proxy body
 //! (`GetBodyContactTorque` of Chrono::Multicore), as here.
 //!
-//! The mesh interface (one proxy body per mesh face) is not ported. Units are
-//! SI.
+//! With the MESH interface each face of an object's mesh has a proxy body of
+//! its own, rebuilt at each exchange: at the centroid of its vertices, with
+//! their mean velocity, no rotation and the triangle through them. The
+//! contact force of a face goes in equal parts to its vertices. The compiled
+//! `UpdateMeshProxy` writes the triangles of every object from the first
+//! triangle of the system on, so that with two meshed objects the first
+//! takes the shapes of the second, whose own faces keep their shape of
+//! construction; `compiled_quirks` does the same. Units are SI.
 
 use super::chrono_terrain::{typed_spec, ChronoTerrainType};
 use super::granular::{
@@ -31,10 +37,11 @@ pub use super::granular::{
 };
 use super::granular_system::GranularSystem;
 use super::nodes::{substeps, Terrain, TerrainSetup};
-use super::{BodyState, CosimError, TerrainForce};
+use super::{BodyState, CosimError, InterfaceType, MeshContact, MeshState, TerrainForce};
 use crate::chrono_io::csv::CsvWriter;
 use crate::collision::system::{CollisionSystem, ModelShape, Narrowphase, ShapeInstance};
 use crate::math::{Quat, Vec3};
+use crate::multicore_contact::constraints::MAX_BODIES;
 use crate::multicore_contact::smc::{Displacement, ForceModel, Settings as SmcSettings};
 use crate::multicore_contact::system::RigidBody;
 use crate::physics::contact_material::{
@@ -110,6 +117,17 @@ pub struct GranularOmpTerrain {
     num_particles: usize,
     init_height: f64,
     proxies: Vec<usize>,
+    mesh_proxies: Vec<MeshProxy>,
+}
+
+/// The proxy bodies of one meshed object (`ProxyBodySet`).
+#[derive(Clone, Debug)]
+struct MeshProxy {
+    /// Body of the first face; the others follow.
+    first: usize,
+    /// Vertex indices of each face.
+    faces: Vec<[usize; 3]>,
+    vertices: usize,
 }
 
 impl GranularOmpTerrain {
@@ -161,6 +179,7 @@ impl GranularOmpTerrain {
             num_particles: 0,
             init_height: 0.,
             proxies: Vec::new(),
+            mesh_proxies: Vec::new(),
         })
     }
 
@@ -307,6 +326,11 @@ impl GranularOmpTerrain {
     /// Number of particles of the bed (0 before construction).
     pub fn num_particles(&self) -> usize {
         self.num_particles
+    }
+
+    /// Number of mesh vertices of object `i` with the MESH interface.
+    pub fn mesh_vertices(&self, i: usize) -> Option<usize> {
+        self.mesh_proxies.get(i).map(|p| p.vertices)
     }
 
     /// Proxy body of object `i` in [Self::system].
@@ -460,23 +484,41 @@ impl GranularOmpTerrain {
             read_checkpoint(text, &mut sys, &tags, points.len())?;
         }
         self.num_particles = points.len();
-        self.init_height = current_height(&sys, &tags) + self.radius;
+        self.init_height = current_height(&sys, &tags, TAG_PARTICLES) + self.radius;
         self.particle_inertia = j;
         self.system = Some(sys);
         self.tags = tags;
         Ok(())
     }
 
-    /// `CalcCurrentHeight`: the largest Z of a particle center (tag > 0), m.
+    /// `CalcCurrentHeight`: the largest Z of a particle center, m (with
+    /// `compiled_quirks` also of a mesh proxy).
     pub fn current_height(&self) -> Option<f64> {
-        Some(current_height(self.system.as_ref()?, &self.tags))
+        Some(current_height(
+            self.system.as_ref()?,
+            &self.tags,
+            self.first_tag(),
+        ))
     }
 
-    /// `CalcTotalKineticEnergy` of the bodies with a positive tag, J.
+    /// The least tag of the bodies that the height and the kinetic energy of
+    /// the bed count: the particles. The compiled node counts every positive
+    /// tag, so also the faces of a mesh proxy but the first.
+    fn first_tag(&self) -> i32 {
+        if self.compiled_quirks {
+            1
+        } else {
+            TAG_PARTICLES
+        }
+    }
+
+    /// `CalcTotalKineticEnergy` of the particles, J (with `compiled_quirks`
+    /// also of the mesh proxies).
     pub fn kinetic_energy(&self) -> Option<f64> {
         Some(kinetic_energy(
             self.system.as_ref()?,
             &self.tags,
+            self.first_tag(),
             self.particle_inertia,
         ))
     }
@@ -506,6 +548,7 @@ impl GranularOmpTerrain {
         };
         let (eta0, depth0) = self.packing_density().ok_or_else(spec_error)?;
         let (tags, j) = (&self.tags, self.particle_inertia);
+        let first = self.first_tag();
         // The steps between two files, above any step count when it overflows
         // the `int` of the C++.
         let every = (1. / (self.settling_fps * self.step_size)).ceil().max(1.);
@@ -531,7 +574,7 @@ impl GranularOmpTerrain {
                 count += 1;
                 Ok(contacts)
             },
-            |sys| kinetic_energy(sys, tags, j),
+            |sys| kinetic_energy(sys, tags, first, j),
         )?;
         self.system = Some(sys);
         self.settling_files = files;
@@ -601,6 +644,65 @@ impl GranularOmpTerrain {
     }
 }
 
+impl GranularOmpTerrain {
+    /// `CreateMeshProxy`: a body per face of the only mesh of object `i`, with
+    /// an equal part of its load mass and a triangle that the first exchange
+    /// replaces.
+    fn add_mesh_proxy(
+        &self,
+        setup: &TerrainSetup,
+        i: usize,
+        sys: &mut GranularSystem,
+        family: (i16, i16),
+    ) -> Result<MeshProxy, CosimError> {
+        let bad = || CosimError::Invalid("unsupported proxy geometry");
+        let shape = *setup.object_map.get(i).ok_or_else(bad)?;
+        let geometry = setup.geometry.get(shape).ok_or_else(bad)?;
+        let [mesh] = &geometry.meshes[..] else {
+            return Err(bad());
+        };
+        let vertices = mesh.vertices.len();
+        let index = |k: i32| usize::try_from(k).ok().filter(|&k| k < vertices);
+        let faces: Vec<[usize; 3]> = mesh
+            .face_vertices
+            .iter()
+            .map(|&[a, b, c]| Some([index(a)?, index(b)?, index(c)?]))
+            .collect::<Option<_>>()
+            .ok_or_else(bad)?;
+        let first = sys.bodies().len();
+        // Checked before any body is built.
+        if faces.is_empty() || first + faces.len() > MAX_BODIES {
+            return Err(CosimError::Invalid("too many or no faces of a mesh proxy"));
+        }
+        let load = *setup.load_mass.get(shape).ok_or_else(bad)?;
+        let mass = load / faces.len() as f64;
+        let inertia = 1e-3 * mass * 0.1;
+        let material = object_contact_material(setup, i, mesh.material, self.method)?;
+        const LEN: f64 = 0.1;
+        let triangle = ShapeInstance {
+            shape: ModelShape::Triangle([
+                Vec3::new(LEN, 0., 0.),
+                Vec3::new(0., LEN, 0.),
+                Vec3::new(0., 0., LEN),
+            ]),
+            position: Vec3::ZERO,
+            rotation: Quat::IDENTITY,
+        };
+        let shapes = [(triangle, material)];
+        let mut proxy = body(mass, Vec3::new(inertia, inertia, inertia), Vec3::ZERO)?;
+        proxy.set_fixed(self.fixed_proxies);
+        for _ in &faces {
+            sys.add_body(proxy.clone(), family, &shapes)
+                .ok_or_else(bad)?;
+        }
+        Ok(MeshProxy {
+            first,
+            faces,
+            vertices,
+        })
+    }
+}
+
 /// The particles (tag of at least [TAG_PARTICLES]) with their tags.
 fn particles<'a>(
     sys: &'a GranularSystem,
@@ -632,20 +734,27 @@ fn body(mass: f64, inertia: Vec3, position: Vec3) -> Result<RigidBody, CosimErro
     .ok_or_else(spec_error)
 }
 
-fn current_height(sys: &GranularSystem, tags: &[i32]) -> f64 {
+/// The highest center of the bodies with a tag of at least `first`, m.
+fn current_height(sys: &GranularSystem, tags: &[i32], first: i32) -> f64 {
     sys.bodies()
         .iter()
         .zip(tags)
-        .filter(|(_, &t)| t > 0)
+        .filter(|(_, &t)| t >= first)
         .map(|(b, _)| b.position().z)
         .fold(-f64::MAX, f64::max)
 }
 
-/// `CalcTotalKineticEnergy` of the bodies with a positive tag: the
-/// particles, all with the moment of inertia `j`.
-fn kinetic_energy(sys: &GranularSystem, tags: &[i32], j: f64) -> f64 {
+/// `CalcTotalKineticEnergy` of the bodies with a tag of at least `first`: the
+/// particles have the moment of inertia `j`, a face of a mesh proxy the one
+/// that `CreateMeshProxy` gives it.
+fn kinetic_energy(sys: &GranularSystem, tags: &[i32], first: i32, j: f64) -> f64 {
     let mut ke = 0.;
-    for (b, _) in sys.bodies().iter().zip(tags).filter(|(_, &t)| t > 0) {
+    for (b, &tag) in sys.bodies().iter().zip(tags).filter(|(_, &t)| t >= first) {
+        let j = if tag >= TAG_PARTICLES {
+            j
+        } else {
+            1e-3 * b.mass() * 0.1
+        };
         let w = b.angular_velocity_parent();
         let v = b.velocity();
         let jw = Vec3::new(j * w.x, j * w.y, j * w.z);
@@ -806,13 +915,8 @@ impl Terrain for GranularOmpTerrain {
     }
 
     /// `OnInitialize`: construct the bed if needed, reset the time and add
-    /// one rigid proxy per object. The mesh interface is rejected.
+    /// the proxies of each object: one rigid body, or one per mesh face.
     fn on_initialize(&mut self, setup: &TerrainSetup) -> Result<(), CosimError> {
-        if setup.interface == Some(super::InterfaceType::Mesh) {
-            return Err(CosimError::Invalid(
-                "the mesh interface of the granular OMP terrain is not ported",
-            ));
-        }
         self.construct()?;
         let Some(before) = self.system.clone() else {
             return Err(CosimError::Phase("granular terrain not constructed"));
@@ -820,7 +924,18 @@ impl Terrain for GranularOmpTerrain {
         let mut sys = before;
         let mut tags = self.tags.clone();
         let mut proxies = Vec::with_capacity(setup.locations.len());
+        let mut mesh_proxies = Vec::new();
+        // Family 1, not colliding with family 1.
+        let group: i16 = 1 << 1;
+        let family = (group, 0x7fff & !group);
+        let mesh = setup.interface == Some(InterfaceType::Mesh);
         for i in 0..setup.locations.len() {
+            if mesh {
+                let proxy = self.add_mesh_proxy(setup, i, &mut sys, family)?;
+                tags.extend((0..proxy.faces.len()).map(|it| it as i32));
+                mesh_proxies.push(proxy);
+                continue;
+            }
             let shapes = proxy_shapes(setup, i, self.method)?;
             // The load of the object's shape (the C++ reads m_load_mass[i],
             // past the single shoe mass for shoe 1 on).
@@ -831,11 +946,8 @@ impl Terrain for GranularOmpTerrain {
                 .ok_or(CosimError::Invalid("no load mass"))?;
             let mut proxy = body(mass, Vec3::new(1., 1., 1.), Vec3::ZERO)?;
             proxy.set_fixed(self.fixed_proxies);
-            // Family 1, not colliding with family 1.
-            let group: i16 = 1 << 1;
-            let mask: i16 = 0x7fff & !group;
             let id = sys
-                .add_body(proxy, (group, mask), &shapes)
+                .add_body(proxy, family, &shapes)
                 .ok_or(CosimError::Invalid("unsupported proxy geometry"))?;
             proxies.push(id);
             tags.push(0);
@@ -844,6 +956,7 @@ impl Terrain for GranularOmpTerrain {
         self.system = Some(sys);
         self.tags = tags;
         self.proxies = proxies;
+        self.mesh_proxies = mesh_proxies;
         Ok(())
     }
 
@@ -881,6 +994,72 @@ impl Terrain for GranularOmpTerrain {
             }
             _ => TerrainForce::default(),
         }
+    }
+
+    /// `UpdateMeshProxy`. A state with another number of vertices or a
+    /// non-finite value leaves the proxies where they were.
+    fn update_mesh_proxy(&mut self, i: usize, state: &MeshState) {
+        let (Some(sys), Some(proxy)) = (&mut self.system, self.mesh_proxies.get(i)) else {
+            return;
+        };
+        let (p, v) = (&state.vpos, &state.vvel);
+        let finite = |a: &[Vec3]| a.len() == proxy.vertices && a.iter().all(|x| x.is_finite());
+        if !finite(p) || !finite(v) {
+            return;
+        }
+        // The body whose triangle the C++ writes for face `it`.
+        let quirk = self.compiled_quirks;
+        let target = |it: usize| {
+            if !quirk {
+                return Some(proxy.first + it);
+            }
+            let mut it = it;
+            for q in &self.mesh_proxies {
+                if it < q.faces.len() {
+                    return Some(q.first + it);
+                }
+                it -= q.faces.len();
+            }
+            None
+        };
+        const THIRD: f64 = 1. / 3.;
+        for (it, &[a, b, c]) in proxy.faces.iter().enumerate() {
+            let position = (p[a] + p[b] + p[c]) * THIRD;
+            let velocity = (v[a] + v[b] + v[c]) * THIRD;
+            if let Some(body) = sys.body_mut(proxy.first + it) {
+                body.set_position(position);
+                body.set_rotation(Quat::IDENTITY);
+                body.set_velocity(velocity);
+                body.set_angular_velocity_local(Vec3::ZERO);
+            }
+            if let Some(body) = target(it) {
+                let local = [p[a] - position, p[b] - position, p[c] - position];
+                sys.set_triangle(body, local);
+            }
+        }
+    }
+
+    /// `GetForceMeshProxy`: the vertices of the faces in contact, in
+    /// ascending order (the C++ lists them in the order of a hash map), with
+    /// a third of the force of each of their faces.
+    fn mesh_force(&mut self, i: usize) -> MeshContact {
+        let (Some(sys), Some(proxy)) = (&self.system, self.mesh_proxies.get(i)) else {
+            return MeshContact::default();
+        };
+        const THIRD: f64 = 1. / 3.;
+        let mut map = std::collections::BTreeMap::new();
+        for (it, face) in proxy.faces.iter().enumerate() {
+            let (f, _) = sys.contact_load(proxy.first + it);
+            // IsZero(real3).
+            if [f.x, f.y, f.z].iter().all(|c| c.abs() < f64::EPSILON) {
+                continue;
+            }
+            for &k in face {
+                *map.entry(k as i32).or_insert(Vec3::ZERO) += f * THIRD;
+            }
+        }
+        let (vidx, vforce) = map.into_iter().unzip();
+        MeshContact { vidx, vforce }
     }
 
     fn advance(&mut self, step_size: f64) -> Result<(), CosimError> {
@@ -1081,8 +1260,8 @@ mod tests {
     fn proxies_heights_and_interfaces() {
         use crate::mbs_yaml::utils::{ContactMaterial as MaterialData, SphereShape};
         use crate::vehicle_cosim::{BodyState, CosimGeometry};
-        // SupportsMeshInterface of the C++ node; the mesh interface itself
-        // is refused at initialization.
+        // SupportsMeshInterface of the C++ node; the mesh proxies are compared
+        // with the compiled node in tests/vehicle_cosim_granular_omp.rs.
         let mut t = small();
         assert!(t.supports_mesh());
         // Before construction: the highest center of the bed plus the radius.

@@ -21178,6 +21178,38 @@ export async function createGranularTerrain(source, spec, { stepSize = 1e-4, set
         advance(dt) {
             check(Number.isFinite(dt) && wasm.granular_omp_advance(dt));
         },
+        /**
+         * The MESH interface: one proxy body per face of each object { mass, material: { friction, restitution,
+         * youngModulus, poissonRatio, kn, gn, kt, gt }, vertexCount, faces: [[a, b, c], ...] }. A face touches the grains
+         * in front of it (counterclockwise order). The time restarts at zero.
+         */
+        openMeshes(objects) {
+            check(Array.isArray(objects) && objects.length > 0);
+            const values = [];
+            for (const { mass, material: m, vertexCount, faces } of objects) {
+                check(Array.isArray(faces) && faces.length <= 16384 && faces.every(f => Array.isArray(f) && f.length === 3));
+                values.push(mass, m.friction, m.restitution, m.youngModulus, m.poissonRatio, m.kn, m.gn, m.kt, m.gt, vertexCount, faces.length);
+                for (const f of faces) values.push(...f);
+            }
+            check(values.every(Number.isFinite));
+            cosimInput(wasm, new Uint8Array(new Float64Array(values).buffer));
+            check(wasm.granular_omp_open_mesh());
+        },
+        /** Move the vertices of object i: flat arrays [x, y, z, ...] of positions (m) and velocities (m/s). */
+        moveMesh(i, positions, velocities) {
+            check(Number.isInteger(i) && i >= 0 && positions.length === velocities.length);
+            const values = Float64Array.of(...positions, ...velocities);
+            cosimInput(wasm, new Uint8Array(values.buffer));
+            check(wasm.granular_omp_move_mesh(i));
+        },
+        /** The vertices of object i in contact and the force on each: [{ vertex, force: [x, y, z] }, ...]. */
+        meshForces(i) {
+            check(Number.isInteger(i) && i >= 0);
+            const n = wasm.granular_omp_mesh_force(i);
+            check(n !== 0);
+            const v = n === 1 ? [] : read(n - 1);
+            return Array.from({ length: (n - 1) / 4 }, (_, k) => ({ vertex: v[4 * k], force: [v[4 * k + 1], v[4 * k + 2], v[4 * k + 3]] }));
+        },
         bodyCount: () => wasm.granular_omp_bodies(),
         summary() {
             const v = read(wasm.granular_omp_summary());

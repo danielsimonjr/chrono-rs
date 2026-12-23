@@ -139,6 +139,16 @@ impl GranularSystem {
         }
     }
 
+    /// Move the triangle shape of body `index`: its vertices relative to the
+    /// body. False, unchanged, for a body without one triangle or vertices
+    /// that the collision system refuses.
+    pub(super) fn set_triangle(&mut self, index: usize, vertices: [Vec3; 3]) -> bool {
+        match self {
+            Self::Smc(s) => s.set_body_triangles(index, &[vertices]),
+            Self::Nsc(n) => n.system.set_body_triangles(index, &[vertices]),
+        }
+    }
+
     /// `GetChTime`, s.
     pub fn time(&self) -> f64 {
         match self {

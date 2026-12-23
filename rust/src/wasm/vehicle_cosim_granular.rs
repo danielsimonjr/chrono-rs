@@ -5,8 +5,13 @@
 //! with its bodies or particles, contact count, kinetic energy and contact
 //! loads read back through the DATA buffer (`output_buffer`).
 use super::geometry::{DATA, INPUT};
+use crate::math::Vec3;
+use crate::mbs_yaml::utils::ContactMaterial;
 use crate::physics::contact_material::{ContactMaterialSmc, ContactMethod};
-use crate::vehicle_cosim::{DemFriction, GranularDemTerrain, GranularOmpTerrain, Terrain};
+use crate::vehicle_cosim::{
+    CosimGeometry, CosimMesh, DemFriction, GranularDemTerrain, GranularOmpTerrain, InterfaceType,
+    MeshState, Terrain, TerrainSetup,
+};
 use std::cell::RefCell;
 
 thread_local! {
@@ -124,6 +129,142 @@ pub extern "C" fn granular_omp_text(kind: u32, k: usize, time: f64) -> usize {
             _ => None,
         }
     }))
+}
+
+/// The little-endian doubles of INPUT, None when its length is not a multiple
+/// of eight bytes.
+fn input_doubles() -> Option<Vec<f64>> {
+    INPUT.with_borrow(|b| {
+        let (values, rest) = b.as_chunks::<8>();
+        rest.is_empty()
+            .then(|| values.iter().map(|v| f64::from_le_bytes(*v)).collect())
+    })
+}
+
+/// An index or count held in a double.
+fn whole(x: f64) -> Option<usize> {
+    (x.fract() == 0. && (0. ..=f64::from(i32::MAX)).contains(&x)).then_some(x as usize)
+}
+
+/// The objects of [granular_omp_open_mesh].
+fn mesh_setup(v: &[f64]) -> Option<TerrainSetup> {
+    let mut setup = TerrainSetup {
+        interface: Some(InterfaceType::Mesh),
+        ..TerrainSetup::default()
+    };
+    let mut rest = v;
+    while let [mass, mu, cr, young, poisson, kn, gn, kt, gt, vertices, faces, tail @ ..] = rest {
+        let (vertices, faces) = (whole(*vertices)?, whole(*faces)?);
+        let (corners, tail) = tail.split_at_checked(faces.checked_mul(3)?)?;
+        // The proxies read only the number of vertices.
+        if vertices > corners.len() {
+            return None;
+        }
+        let corner = |x: f64| i32::try_from(whole(x)?).ok();
+        let mesh = CosimMesh {
+            vertices: vec![Vec3::ZERO; vertices],
+            face_vertices: corners
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|&[a, b, c]| Some([corner(a)?, corner(b)?, corner(c)?]))
+                .collect::<Option<_>>()?,
+            ..CosimMesh::default()
+        };
+        let f = |x: f64| x as f32;
+        setup.geometry.push(CosimGeometry {
+            materials: vec![ContactMaterial {
+                mu: f(*mu),
+                cr: f(*cr),
+                young: f(*young),
+                poisson: f(*poisson),
+                kn: f(*kn),
+                gn: f(*gn),
+                kt: f(*kt),
+                gt: f(*gt),
+            }],
+            meshes: vec![mesh],
+            ..CosimGeometry::default()
+        });
+        setup.object_map.push(setup.load_mass.len());
+        setup.load_mass.push(*mass);
+        setup.locations.push(Vec3::ZERO);
+        rest = tail;
+    }
+    (rest.is_empty() && !setup.geometry.is_empty()).then_some(setup)
+}
+
+/// `OnInitialize` with the MESH interface: one proxy body per face of the
+/// objects in INPUT, doubles for each object: load mass (kg), the SMC material
+/// (friction, restitution, Young modulus in Pa, Poisson ratio, kn, gn, kt, gt),
+/// the number of vertices (at most three per face) and of faces, then three
+/// vertex indices per face. The time of the bed restarts at zero. False, with
+/// the bed unchanged, for invalid objects, a bed that has proxies already or
+/// more bodies than the system takes.
+#[no_mangle]
+pub extern "C" fn granular_omp_open_mesh() -> bool {
+    let Some(setup) = input_doubles().and_then(|v| mesh_setup(&v)) else {
+        return false;
+    };
+    BED.with_borrow_mut(|b| {
+        b.as_mut().is_some_and(|b| {
+            let proxies = b
+                .system()
+                .is_none_or(|s| s.bodies().len() > b.num_particles() + 1);
+            !proxies && b.on_initialize(&setup).is_ok()
+        })
+    })
+}
+
+/// `UpdateMeshProxy` of object `i`: the vertex positions (m), then the
+/// velocities (m/s) in INPUT, three doubles each. False, with the bed
+/// unchanged, for no such object, another number of vertices or a value that
+/// is not finite.
+#[no_mangle]
+pub extern "C" fn granular_omp_move_mesh(i: usize) -> bool {
+    let Some(v) = input_doubles() else {
+        return false;
+    };
+    let (p, dp) = v.split_at(v.len() / 2);
+    let vectors = |v: &[f64]| -> Vec<Vec3> {
+        let v = v.as_chunks::<3>().0.iter();
+        v.map(|&[x, y, z]| Vec3::new(x, y, z)).collect()
+    };
+    let state = MeshState {
+        vpos: vectors(p),
+        vvel: vectors(dp),
+    };
+    BED.with_borrow_mut(|b| {
+        b.as_mut().is_some_and(|b| {
+            let ok = v.len().is_multiple_of(6)
+                && b.mesh_vertices(i) == Some(state.vpos.len())
+                && v.iter().all(|x| x.is_finite());
+            if ok {
+                b.update_mesh_proxy(i, &state);
+            }
+            ok
+        })
+    })
+}
+
+/// `GetForceMeshProxy` of object `i` into DATA: for each vertex in contact
+/// its index and the force on it (N). Returns the count of values plus one, or
+/// 0 for no such object.
+#[no_mangle]
+pub extern "C" fn granular_omp_mesh_force(i: usize) -> usize {
+    BED.with_borrow_mut(|b| {
+        let Some(b) = b.as_mut().filter(|b| b.mesh_vertices(i).is_some()) else {
+            return 0;
+        };
+        let contact = b.mesh_force(i);
+        let values: Vec<f64> = contact
+            .vidx
+            .iter()
+            .zip(&contact.vforce)
+            .flat_map(|(&k, f)| [f64::from(k), f.x, f.y, f.z])
+            .collect();
+        publish(&values) + 1
+    })
 }
 
 /// Advance the bed by `step` s in terrain steps (at most 2^20). False, with

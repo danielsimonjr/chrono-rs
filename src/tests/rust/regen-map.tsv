@@ -849,6 +849,7 @@ vehicle-cosim-viper.csv	vehicle-cosim-rover		vehicle-cosim-viper.csv
 vehicle-cosim-curiosity.csv	vehicle-cosim-rover		vehicle-cosim-curiosity.csv
 vehicle-cosim-terrain-types.csv	vehicle-cosim-terrain-types		vehicle-cosim-terrain-types.csv
 vehicle-cosim-granular-dem.csv	vehicle-cosim-granular-dem		vehicle-cosim-granular-dem.csv
+vehicle-cosim-granular-mesh.csv	vehicle-cosim-granular-omp		vehicle-cosim-granular-mesh.csv
 vehicle-cosim-granular-nsc.csv	vehicle-cosim-granular-omp		vehicle-cosim-granular-nsc.csv
 vehicle-cosim-granular-nsc-rig.csv	vehicle-cosim-granular-omp		vehicle-cosim-granular-nsc-rig.csv
 vehicle-cosim-granular-omp.csv	vehicle-cosim-granular-omp		vehicle-cosim-granular-omp.csv
