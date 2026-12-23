@@ -36,6 +36,7 @@ use super::granular::{
 };
 use super::nodes::{substeps, Terrain, TerrainSetup};
 use super::{BodyState, CosimError, TerrainForce, GRAVITY};
+use crate::chrono_io::csv::CsvWriter;
 use crate::dem::{Dem, Friction, Integrator, Mesh};
 use crate::math::{Frame, Quat, Vec3};
 use crate::physics::contact_material::{CompositeSmc, ContactMaterialSmc, DefaultComposition};
@@ -413,22 +414,22 @@ impl GranularDemTerrain {
 
     /// `WriteCheckpoint`: the number of particles, then the index, `float`
     /// position, velocity and angular velocity of each particle, one per
-    /// line, separated by spaces (`ChWriterCSV(" ")`, 6 significant digits).
+    /// line (`ChWriterCSV(" ")`: 6 significant digits, a space after each
+    /// value). None before construction.
     pub fn write_checkpoint(&self) -> Option<String> {
         let dem = self.dem.as_ref()?;
-        let mut out = format!("{}\n", self.num_particles);
+        let mut csv = CsvWriter::new(" ")?;
+        csv.int(i64::try_from(self.num_particles).ok()?)?.endl()?;
         for (i, p) in dem.particles().iter().enumerate() {
-            let w = dem.angular_velocity(i)?;
-            out.push_str(&i.to_string());
-            for v in [p.position, p.velocity, w] {
-                for x in [v.x, v.y, v.z] {
-                    out.push(' ');
-                    out.push_str(&crate::cxx_text::stream(f64::from(x as f32)));
-                }
+            csv.int(i64::try_from(i).ok()?)?;
+            for v in [p.position, p.velocity, dem.angular_velocity(i)?] {
+                csv.real32(v.x as f32)?
+                    .real32(v.y as f32)?
+                    .real32(v.z as f32)?;
             }
-            out.push('\n');
+            csv.endl()?;
         }
-        Some(out)
+        Some(csv.file_text(""))
     }
 }
 
@@ -713,6 +714,9 @@ mod tests {
         let spin = Vec3::new(1.5, -2., 3.);
         t.dem.as_mut().unwrap().set_angular_velocity(0, spin);
         let text = t.write_checkpoint().unwrap();
+        // ChWriterCSV(" ") ends each value with its delimiter.
+        assert!(text.starts_with(&format!("{} \n0 ", t.num_particles())));
+        assert!(text.lines().all(|l| l.ends_with(' ')));
         let mut u = small();
         assert!(u.set_checkpoint(&text));
         u.construct().unwrap();

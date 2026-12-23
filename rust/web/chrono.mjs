@@ -21123,25 +21123,38 @@ function cosimRank(wasm, rank) {
     };
 }
 
+// The input of the granular beds: the specification and, after a NUL, the text of a checkpoint.
+function granularInput(spec, checkpoint) {
+    check(!spec.includes("\0") && (checkpoint === undefined || typeof checkpoint === "string"));
+    return checkpoint === undefined ? spec : `${spec}\0${checkpoint}`;
+}
+
 // ChVehicleCosimTerrainNodeGranularOMP (SMC): a granular bed from the text of a GRANULAR_OMP
 // specification, constructed at once (at most 3840 particles), with the terrain step
 // `stepSize` and the settling time `settlingTime` (s). settle() returns the steps taken;
 // body(i) gives { tag, position, rotation [w, x, y, z], velocity, angularVelocity (body
-// frame), force, torque (last step) }.
-export async function createGranularTerrain(source, spec, { stepSize = 1e-4, settlingTime = 0.4, compiledQuirks = false } = {}) {
+// frame), force, torque (last step) }. The option `checkpoint` starts from the text of a checkpoint file.
+export async function createGranularTerrain(source, spec, { stepSize = 1e-4, settlingTime = 0.4, compiledQuirks = false, checkpoint } = {}) {
     check(typeof spec === "string" && Number.isFinite(stepSize) && Number.isFinite(settlingTime) && typeof compiledQuirks === "boolean");
-    const wasm = await geometryInput(source, spec);
+    const wasm = await geometryInput(source, granularInput(spec, checkpoint));
     check(wasm.granular_omp_open(stepSize, settlingTime, compiledQuirks));
     const read = count => geometryResult(wasm, count);
+    const text = (kind, time = 0) => {
+        const n = wasm.granular_omp_text(kind, 0, time);
+        check(n !== 0);
+        return pathString(wasm, n - 1);
+    };
     return {
         /** Replace the bed in this instance; false, with the bed kept, for invalid input. */
         reopen(text, options = {}) {
             const o = { stepSize, settlingTime, compiledQuirks, ...options };
-            if (typeof text !== "string" || text.length === 0) return false;
-            writeText(wasm, text);
+            if (typeof text !== "string" || text.length === 0 || text.includes("\0")) return false;
+            writeText(wasm, granularInput(text, options.checkpoint));
             return wasm.granular_omp_open(o.stepSize, o.settlingTime, o.compiledQuirks === true) !== 0;
         },
-        settle() {
+        /** Settle the bed; with `outputFps` (1/s), settlingFiles() then gives its particle files at that frequency. */
+        settle({ outputFps = 0 } = {}) {
+            check(Number.isFinite(outputFps) && wasm.granular_omp_settling_output(outputFps));
             const steps = wasm.granular_omp_settle();
             check(steps >= 0);
             return steps;
@@ -21162,6 +21175,18 @@ export async function createGranularTerrain(source, spec, { stepSize = 1e-4, set
                 angularVelocity: [v[11], v[12], v[13]], force: [v[14], v[15], v[16]], torque: [v[17], v[18], v[19]],
             };
         },
+        /** simulation/simulation_N.dat: position and velocity of each particle. */
+        particleFile: () => text(0),
+        /** The text of WriteCheckpoint, which the option `checkpoint` reads. */
+        checkpoint: () => text(1),
+        /** settling/settling_N.dat of the last settle(). */
+        settlingFiles() {
+            const files = [];
+            for (let n; (n = wasm.granular_omp_text(2, files.length, 0)) !== 0;) files.push(pathString(wasm, n - 1));
+            return files;
+        },
+        /** settling_stats.info of the last settle(), with the wall-clock time (s) that the caller measured. */
+        settlingInfo: (simulationTime = 0) => text(3, simulationTime),
         memoryBytes: () => wasm.memory.buffer.byteLength,
     };
 }
@@ -21230,17 +21255,17 @@ export async function createCosimTrackedRank(source, trace, rank, vehicleJSON, f
 // step `stepSize` and the settling time `settlingTime` (s). settle() returns the steps taken;
 // particle(i) gives { position, velocity, angularVelocity }; meshCoefficients(material) the
 // [Kn, Gn, Kt, Gt, friction] of the contacts with an object of that SMC material.
-export async function createGranularDemTerrain(source, spec, { stepSize = 1e-4, settlingTime = 0.4, compiledQuirks = false } = {}) {
+export async function createGranularDemTerrain(source, spec, { stepSize = 1e-4, settlingTime = 0.4, compiledQuirks = false, checkpoint } = {}) {
     check(typeof spec === "string" && Number.isFinite(stepSize) && Number.isFinite(settlingTime) && typeof compiledQuirks === "boolean");
-    const wasm = await geometryInput(source, spec);
+    const wasm = await geometryInput(source, granularInput(spec, checkpoint));
     check(wasm.granular_dem_open(stepSize, settlingTime, compiledQuirks));
     const read = count => geometryResult(wasm, count);
     return {
         /** Replace the bed in this instance; false, with the bed kept, for invalid input. */
         reopen(text, options = {}) {
             const o = { stepSize, settlingTime, compiledQuirks, ...options };
-            if (typeof text !== "string" || text.length === 0) return false;
-            writeText(wasm, text);
+            if (typeof text !== "string" || text.length === 0 || text.includes("\0")) return false;
+            writeText(wasm, granularInput(text, options.checkpoint));
             return wasm.granular_dem_open(o.stepSize, o.settlingTime, o.compiledQuirks === true) !== 0;
         },
         settle() {
@@ -21267,6 +21292,12 @@ export async function createGranularDemTerrain(source, spec, { stepSize = 1e-4, 
             const m = [friction, restitution, youngModulus, poissonRatio, kn, gn, kt, gt];
             check(m.every(Number.isFinite));
             return read(wasm.granular_dem_mesh_coefficients(...m));
+        },
+        /** The text of WriteCheckpoint, which the option `checkpoint` reads. */
+        checkpoint() {
+            const n = wasm.granular_dem_checkpoint();
+            check(n !== 0);
+            return pathString(wasm, n - 1);
         },
         memoryBytes: () => wasm.memory.buffer.byteLength,
     };

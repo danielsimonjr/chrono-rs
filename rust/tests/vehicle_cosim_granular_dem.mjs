@@ -66,6 +66,21 @@ assert.throws(() => bed.meshCoefficients({ ...TIRE, kn: "2e5" }));
 assert.equal(JSON.stringify([bed.summary(), bed.particle(0)]), before);
 await assert.rejects(createGranularDemTerrain(wasm, spec(1), { stepSize: 0 }));
 
+// The checkpoint text: the count, then index, position, velocity and angular velocity, a space after each value. A bed
+// built from it holds the same state; a bad one is refused with the bed kept.
+{
+    const text = bed.checkpoint(), lines = text.split("\n");
+    assert.equal(lines[0], `${bed.summary().particles} `);
+    assert.equal(lines.length, bed.summary().particles + 2);
+    assert.ok(lines.slice(1, -1).every((l, i) => l.startsWith(`${i} `) && l.endsWith(" ") && l.split(" ").length === 11));
+    const again = await createGranularDemTerrain(wasm, spec(1), { stepSize: 2e-4, checkpoint: text });
+    assert.equal(again.checkpoint(), text);
+    for (const checkpoint of ["", "x", text.slice(0, -30), text.replace("\n1 ", "\n2 "), "16001 \n"]) {
+        assert.equal(again.reopen(spec(1), { checkpoint }), false);
+    }
+    assert.equal(again.checkpoint(), text);
+}
+
 // The largest bed: one layer of 200 x 80 grid points of 1 cm radius (16,000 particles,
 // checked on an upper estimate before sampling), built, settled and stepped within 96 MiB;
 // a slightly wider bed (16,200 particles) is refused.
@@ -76,6 +91,8 @@ assert.equal(top.summary().particles, 16000);
 assert.equal(top.settle(), 1);
 top.advance(1e-3);
 assert.ok(top.memoryBytes() < 96 * MIB, `${top.memoryBytes()} bytes`);
+assert.equal(top.reopen(sized(1.6), { checkpoint: top.checkpoint() }), true);
+assert.ok(top.memoryBytes() < 96 * MIB, `${top.memoryBytes()} bytes with a checkpoint`);
 assert.equal(top.reopen(sized(1.62)), false);
 assert.equal(top.summary().particles, 16000);
 console.log(`vehicle_cosim_granular_dem.mjs: five beds within ${worst.toExponential(2)} m; 16000 particles in ${(top.memoryBytes() / MIB).toFixed(0)} MiB`);

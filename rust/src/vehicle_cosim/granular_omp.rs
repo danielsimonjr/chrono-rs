@@ -24,9 +24,13 @@ use super::granular::{
     common_spec, mesh_triangles, object_material, positive, sample_bed, settle_loop, spec_error,
     Layout,
 };
-pub use super::granular::{Sampling, SettleStats, MAX_CHECKPOINT_BYTES, MAX_SETTLING_STEPS};
+pub use super::granular::{
+    Sampling, SettleReport, SettleStats, MAX_CHECKPOINT_BYTES, MAX_SETTLING_OUTPUT_BYTES,
+    MAX_SETTLING_STEPS,
+};
 use super::nodes::{substeps, Terrain, TerrainSetup};
 use super::{BodyState, CosimError, TerrainForce, GRAVITY};
+use crate::chrono_io::csv::CsvWriter;
 use crate::collision::system::{CollisionSystem, ModelShape, Narrowphase, ShapeInstance};
 use crate::math::{Quat, Vec3};
 use crate::multicore_contact::smc::{Displacement, ForceModel, Settings as SmcSettings};
@@ -78,10 +82,18 @@ pub struct GranularOmpTerrain {
     /// once the kinetic energy (J) is at most that after 0.1 s.
     pub settling_time: f64,
     pub settling_energy: Option<f64>,
+    /// `EnableSettlingOutput`: [Self::settle] keeps the particle file of the
+    /// first step and of every `ceil(1 / (settling_fps * step_size))`-th one
+    /// after it ([Self::settling_files]).
+    pub settling_output: bool,
+    /// Frequency of these files, 1/s.
+    pub settling_fps: f64,
     /// Reproduce the compiled C++: "PlainCoulomb" in a specification file
     /// selects nothing (the reader tests "Hertz" twice); the initial height
     /// sent before the bed exists is 0; zero broadphase bins are rejected.
     pub compiled_quirks: bool,
+    settling_files: Vec<String>,
+    settling_info: Option<(SettleStats, SettleReport)>,
     checkpoint: Option<String>,
     system: Option<SystemSmc>,
     // `GetTag` of each body of the system.
@@ -119,7 +131,11 @@ impl GranularOmpTerrain {
             step_size: 1e-4,
             settling_time: 0.4,
             settling_energy: None,
+            settling_output: false,
+            settling_fps: 100.,
             compiled_quirks: false,
+            settling_files: Vec::new(),
+            settling_info: None,
             checkpoint: None,
             system: None,
             tags: Vec::new(),
@@ -221,6 +237,7 @@ impl GranularOmpTerrain {
             && positive(self.step_size)
             && self.settling_time.is_finite()
             && self.settling_time >= 0.
+            && positive(self.settling_fps)
             && self
                 .settling_energy
                 .is_none_or(|e| e.is_finite() && e >= 0.);
@@ -422,8 +439,8 @@ impl GranularOmpTerrain {
     /// `Settle`: construct, then step until the settling time or energy is
     /// reached (at least one step), and take the new height of the bed.
     /// Rejects the settings that construction rejects (checked again on a
-    /// built bed) and more than [MAX_SETTLING_STEPS] steps, the system
-    /// unchanged.
+    /// built bed), more than [MAX_SETTLING_STEPS] steps and settling files of
+    /// more than [MAX_SETTLING_OUTPUT_BYTES] together, the system unchanged.
     pub fn settle(&mut self) -> Result<SettleStats, CosimError> {
         // A built bed skips the checks of construction: the settings may
         // have changed since.
@@ -434,6 +451,11 @@ impl GranularOmpTerrain {
         };
         let (eta0, depth0) = self.packing_density().ok_or_else(spec_error)?;
         let (tags, j) = (&self.tags, self.particle_inertia);
+        // The steps between two files, above any step count when it overflows
+        // the `int` of the C++.
+        let every = (1. / (self.settling_fps * self.step_size)).ceil().max(1.);
+        let every = every.min(MAX_SETTLING_STEPS as f64 + 1.) as usize;
+        let (mut files, mut bytes, mut count) = (Vec::new(), 0usize, 0usize);
         let (steps, time, ke, max_contacts, cum_contacts) = settle_loop(
             &mut sys,
             self.step_size,
@@ -443,14 +465,26 @@ impl GranularOmpTerrain {
                 let report = sys
                     .step(h)
                     .ok_or(CosimError::Invalid("granular terrain step failed"))?;
+                if self.settling_output && count.is_multiple_of(every) {
+                    let text = particle_file(sys, tags).ok_or_else(spec_error)?;
+                    bytes += text.len();
+                    if bytes > MAX_SETTLING_OUTPUT_BYTES {
+                        return Err(CosimError::Invalid(
+                            "settling files above MAX_SETTLING_OUTPUT_BYTES",
+                        ));
+                    }
+                    files.push(text);
+                }
+                count += 1;
                 Ok(report.contacts)
             },
             |sys| kinetic_energy(sys, tags, j),
         )?;
         self.system = Some(sys);
+        self.settling_files = files;
         self.init_height = self.current_height().ok_or_else(spec_error)? + self.radius;
         let (eta1, depth1) = self.packing_density().ok_or_else(spec_error)?;
-        Ok(SettleStats {
+        let stats = SettleStats {
             steps,
             duration: time,
             kinetic_energy: ke,
@@ -458,36 +492,78 @@ impl GranularOmpTerrain {
             packing_density: [eta0, eta1],
             max_contacts,
             average_contacts: cum_contacts as f64 / steps as f64,
-        })
+        };
+        let report = SettleReport {
+            particles: self.num_particles,
+            output: self.settling_output,
+            output_fps: self.settling_fps,
+            simulation_time: 0.,
+        };
+        self.settling_info = Some((stats, report));
+        Ok(stats)
     }
 
     /// `WriteCheckpoint`: time, number of particles, then tag, position,
     /// rotation, velocity and quaternion derivative of each particle, one per
-    /// line, separated by spaces (`ChWriterCSV(" ")`, 6 significant digits).
+    /// line (`ChWriterCSV(" ")`: 6 significant digits, a space after each
+    /// value). None before construction.
     pub fn write_checkpoint(&self) -> Option<String> {
         let sys = self.system.as_ref()?;
-        let mut out = format!(
-            "{}\n{}\n",
-            crate::cxx_text::stream(sys.time()),
-            self.num_particles
-        );
-        for (b, tag) in sys.bodies().iter().zip(&self.tags) {
-            if *tag < TAG_PARTICLES {
-                continue;
-            }
-            let (p, q, v, d) = (b.position(), b.rotation(), b.velocity(), b.rotation_dt());
-            let values = [
-                p.x, p.y, p.z, q.w, q.x, q.y, q.z, v.x, v.y, v.z, d.w, d.x, d.y, d.z,
-            ];
-            out.push_str(&tag.to_string());
-            for x in values {
-                out.push(' ');
-                out.push_str(&crate::cxx_text::stream(x));
-            }
-            out.push('\n');
+        let mut csv = CsvWriter::new(" ")?;
+        csv.real(sys.time())?.endl()?;
+        csv.int(i64::try_from(self.num_particles).ok()?)?.endl()?;
+        for (b, &tag) in particles(sys, &self.tags) {
+            csv.int(i64::from(tag))?
+                .vec3(b.position())?
+                .quat(b.rotation())?
+                .vec3(b.velocity())?
+                .quat(b.rotation_dt())?
+                .endl()?;
         }
-        Some(out)
+        Some(csv.file_text(""))
     }
+
+    /// `OnOutputData` (`simulation/simulation_N.dat`): the lines of
+    /// `WriteParticleInformation`, position (m) and velocity (m/s) of each
+    /// particle. None before construction.
+    pub fn particle_file(&self) -> Option<String> {
+        particle_file(self.system.as_ref()?, &self.tags)
+    }
+
+    /// The files `settling/settling_N.dat` of the last [Self::settle], from
+    /// N = 1; empty without [Self::settling_output].
+    pub fn settling_files(&self) -> &[String] {
+        &self.settling_files
+    }
+
+    /// `settling_stats.info` of the last [Self::settle] ([SettleStats::info]),
+    /// with the wall-clock time `simulation_time` (s) of its steps, which the
+    /// caller measures. None before settling or for a non-finite time.
+    pub fn settling_info(&self, simulation_time: f64) -> Option<String> {
+        let (stats, report) = self.settling_info.as_ref()?;
+        stats.info(&SettleReport {
+            simulation_time,
+            ..*report
+        })
+    }
+}
+
+/// The particles (tag of at least [TAG_PARTICLES]) with their tags.
+fn particles<'a>(
+    sys: &'a SystemSmc,
+    tags: &'a [i32],
+) -> impl Iterator<Item = (&'a RigidBody, &'a i32)> {
+    let bodies = sys.bodies().iter().zip(tags);
+    bodies.filter(|(_, &t)| t >= TAG_PARTICLES)
+}
+
+/// `WriteParticleInformation` in a file of its own.
+fn particle_file(sys: &SystemSmc, tags: &[i32]) -> Option<String> {
+    let mut csv = CsvWriter::new(" ")?;
+    for (b, _) in particles(sys, tags) {
+        csv.vec3(b.position())?.vec3(b.velocity())?.endl()?;
+    }
+    Some(csv.file_text(""))
 }
 
 /// A body at rest at `position`, unrotated: mass (kg) and the diagonal of

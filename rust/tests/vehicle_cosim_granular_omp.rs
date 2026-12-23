@@ -146,3 +146,110 @@ fn settling_beds_follow_the_compiled_node() {
         assert!(e.force <= FORCE, "case {case}: force {}", e.force);
     }
 }
+
+/// The lines of a file of the compiled node: the fields after the first
+/// `skip` of the rows that start with `kind`, each followed by the
+/// delimiter of the writer (`ChWriterCSV(" ")`).
+fn file(kind: &str, skip: usize) -> String {
+    TABLE
+        .lines()
+        .filter(|l| l.starts_with(kind))
+        .map(|l| {
+            let line: String = l.split(',').skip(skip).map(|t| format!("{t} ")).collect();
+            line + "\n"
+        })
+        .collect()
+}
+
+/// The bed of `case` after 50 steps.
+fn stepped(case: usize) -> GranularOmpTerrain {
+    let h = rows("C,", case)[0][1];
+    let mut t = terrain(case, h);
+    t.settle().unwrap();
+    for _ in 1..50 {
+        t.advance(h).unwrap();
+    }
+    t
+}
+
+#[test]
+fn output_files_print_as_the_compiled_node() {
+    for case in 0..4 {
+        let t = stepped(case);
+        assert_eq!(
+            t.write_checkpoint().unwrap(),
+            file(&format!("K,{case},"), 2)
+        );
+        assert_eq!(t.particle_file().unwrap(), file(&format!("O,{case},"), 2));
+        // One settling step without EnableSettlingOutput: no files.
+        assert!(t.settling_files().is_empty());
+    }
+}
+
+/// Case 1 settled for 25 steps with EnableSettlingOutput(true, 200): files
+/// after steps 1, 11 and 21, and the statistics.
+#[test]
+fn settling_files_print_as_the_compiled_node() {
+    let h = rows("C,", 1)[0][1];
+    let mut t = terrain(1, h);
+    t.settling_time = 25. * h;
+    assert_eq!(t.settling_info(0.), None);
+    t.settling_output = true;
+    t.settling_fps = 200.;
+    t.settle().unwrap();
+    let files = t.settling_files();
+    assert_eq!(files.len(), 3);
+    for (k, text) in files.iter().enumerate() {
+        assert_eq!(text, &file(&format!("N,1,{},", k + 1), 3), "file {k}");
+    }
+    // The values of the compiled lines; the last one is a wall-clock time.
+    let info = t.settling_info(0.25).unwrap();
+    let values: Vec<&str> = info
+        .lines()
+        .map(|l| l.rsplit(' ').next().unwrap())
+        .collect();
+    let compiled: Vec<&str> = TABLE
+        .lines()
+        .filter(|l| l.starts_with("I,1,"))
+        .map(|l| match l.rsplit_once(',').unwrap() {
+            ("I,1,9", "1") => "YES",
+            (_, v) => v,
+        })
+        .collect();
+    assert_eq!(compiled.len(), 11);
+    assert_eq!(values[..11], compiled);
+    assert_eq!(values[11..], ["0.25"]);
+    assert!(info.starts_with("Number particles:           72\nInitial material depth:     0.0"));
+    assert_eq!(t.settling_info(f64::NAN), None);
+}
+
+#[test]
+fn settling_output_is_bounded_and_refused_without_a_change() {
+    let h = rows("C,", 1)[0][1];
+    let mut t = terrain(1, h);
+    t.settling_output = true;
+    // Every step written: 72 lines of about 60 bytes, above 8 MiB before
+    // step 3000.
+    t.settling_fps = 1e9;
+    t.settle().unwrap();
+    let before = (t.write_checkpoint(), t.settling_files().to_vec());
+    assert_eq!(before.1.len(), 1);
+    t.settling_time = 3000. * h;
+    assert!(t.settle().is_err());
+    // A frequency that gives no step count.
+    t.settling_time = h;
+    for fps in [0., -1., f64::NAN, f64::INFINITY] {
+        t.settling_fps = fps;
+        assert!(t.settle().is_err(), "{fps}");
+    }
+    assert_eq!((t.write_checkpoint(), t.settling_files().to_vec()), before);
+    // So rare that only the first step is written.
+    t.settling_fps = 1e-300;
+    t.settling_time = 20. * h;
+    assert_eq!(t.settle().unwrap().steps, 20);
+    assert_eq!(t.settling_files().len(), 1);
+    // Without the output the files of the previous settling are gone.
+    t.settling_output = false;
+    t.settle().unwrap();
+    assert!(t.settling_files().is_empty());
+}

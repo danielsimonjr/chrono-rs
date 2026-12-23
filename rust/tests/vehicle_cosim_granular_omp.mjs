@@ -17,6 +17,8 @@ const spec = c => {
     const hex = table.find(l => l.startsWith(`J,${c},`)).split(",")[2];
     return Buffer.from(hex, "hex").toString("utf8");
 };
+// The lines of a file of the compiled node, each token followed by the delimiter of the writer.
+const file = (kind, skip) => table.filter(l => l.startsWith(kind)).map(l => l.split(",").slice(skip).map(t => `${t} `).join("") + "\n").join("");
 const norm = v => Math.sqrt(v.reduce((s, x) => s + x * x, 0));
 const diff = (a, b) => a.map((x, i) => x - b[i]);
 
@@ -50,6 +52,36 @@ for (let c = 0; c < 4; c++) {
     }
     assert.ok(e.pose <= POSE && e.speed <= SPEED && e.energy <= ENERGY && e.force <= FORCE, `case ${c}: ${JSON.stringify(e)}`);
     assert.ok(bed.memoryBytes() < 96 * MIB);
+    // WriteCheckpoint and OnOutputData after step 50, character for character.
+    assert.equal(bed.checkpoint(), file(`K,${c},`, 2));
+    assert.equal(bed.particleFile(), file(`O,${c},`, 2));
+    assert.deepEqual(bed.settlingFiles(), []);
+    // A bed built from the checkpoint holds the printed state.
+    const again = await createGranularTerrain(wasm, spec(c), { stepSize: h, compiledQuirks: c === 3, checkpoint: bed.checkpoint() });
+    assert.equal(again.particleFile(), bed.particleFile());
+    assert.throws(() => again.settlingInfo());
+}
+// EnableSettlingOutput: 25 steps of case 1 at 200 files per second.
+{
+    const settled = await createGranularTerrain(wasm, spec(1), { stepSize: 5e-4, settlingTime: 25 * 5e-4 });
+    assert.equal(settled.settle({ outputFps: 200 }), 25);
+    assert.deepEqual(settled.settlingFiles(), [1, 2, 3].map(k => file(`N,1,${k},`, 3)));
+    const values = settled.settlingInfo(0.25).trimEnd().split("\n").map(l => l.split(" ").pop());
+    const compiled = table.filter(l => l.startsWith("I,1,")).map(l => l.split(",")).map(([, , k, v]) => k === "9" ? "YES" : v);
+    assert.deepEqual(values, [...compiled, "0.25"]);
+    const state = settled.checkpoint();
+    assert.throws(() => settled.settle({ outputFps: -1 }));
+    assert.throws(() => settled.settle({ outputFps: NaN }));
+    assert.throws(() => settled.settlingInfo(NaN));
+    // Checkpoints of another bed, cut short or with a text for a number.
+    for (const checkpoint of ["", state.replace("\n72 ", "\n73 "), state.slice(0, -40), state.replace("\n200 ", "\nx ")]) {
+        assert.equal(settled.reopen(spec(1), { checkpoint }), false);
+    }
+    assert.equal(settled.reopen(spec(1) + "\0" + state), false);
+    assert.equal(settled.checkpoint(), state);
+    assert.equal(settled.settlingFiles().length, 3);
+    assert.equal(settled.reopen(spec(1), { checkpoint: state }), true);
+    assert.deepEqual(settled.settlingFiles(), []);
 }
 
 // Rejections keep the previous bed of the instance.
@@ -105,6 +137,16 @@ for (const t of ["OneStep", "MultiStep"]) {
         assert.equal(top.settle(), 1);
         top.advance(1e-3);
         assert.equal(top.memoryBytes(), first, `${t}: bed ${k + 2} grew the memory`);
+    }
+    if (t === "MultiStep") {
+        // Its checkpoint read back, then settling files up to their limit of 8 MiB, which refuses the settling.
+        const state = top.checkpoint();
+        assert.equal(top.reopen(sized(1.92, 1.6, t), { settlingTime: 60 * 5e-4, checkpoint: state }), true);
+        const start = top.checkpoint();
+        assert.throws(() => top.settle({ outputFps: 1e9 }));
+        assert.equal(top.checkpoint(), start);
+        memory = Math.max(memory, top.memoryBytes());
+        assert.ok(memory < 96 * MIB, `${memory} bytes with settling files`);
     }
 }
 console.log(`vehicle_cosim_granular_omp.mjs: four beds within tolerance; ${particles} particles in ${(memory / MIB).toFixed(0)} MiB`);

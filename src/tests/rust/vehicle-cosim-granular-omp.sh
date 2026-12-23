@@ -14,6 +14,14 @@
 #     GetContactForce and GetContactTorque of the container (body 0)
 #   B,case,step,index,tag,x,y,z,e0,e1,e2,e3,vx,vy,vz,wx,wy,wz   every body at steps 1, 2,
 #     10, 25 and 50; w is the angular velocity in the body frame
+#   O,case,x,y,z,vx,vy,vz                    the lines of simulation/simulation_00001.dat
+#   K,case,time / K,case,n / K,case,tag,...   the lines of the checkpoint file, both written
+#     by the node after step 50 (OutputData(0), WriteCheckpoint); the fields are the
+#     space-separated tokens of the line, as printed
+#   N,1,frame,x,y,z,vx,vy,vz   the lines of settling/settling_<frame>.dat of a second node
+#     of case 1 settled for 25 steps with EnableSettlingOutput(true, 200)
+#   I,1,line,value   the value of each line of its settling_stats.info (Output? as 0 or 1)
+#     without the last one, a wall-clock time
 # A second program runs the real co-simulation nodes as three MPI ranks, as
 # vehicle-cosim.sh does: ChVehicleCosimRigNode with a ChVehicleCosimDBPRigImposedSlip
 # rig (rank 0), the granular node of case 4 settled for 0.02 s before Initialize
@@ -102,6 +110,18 @@ int main(int argc, char** argv) {
         for (int s = 2; s <= 50; s++) {
             sys->DoStepDynamics(h);
             step_rows(c, s, sys);
+        }
+        node.OutputData(0);
+        node.WriteCheckpoint("checkpoint.dat");
+        if (c == 1) {
+            ChVehicleCosimTerrainNodeGranularOMP settled(ChContactMethod::SMC, argv[i]);
+            settled.SetVerbose(false);
+            settled.SetNumThreads(1);
+            settled.SetStepSize(h);
+            settled.SetOutDir(dir, "settled");
+            settled.SetSettlingTime(25 * h);
+            settled.EnableSettlingOutput(true, 200);
+            settled.Settle();
         }
     }
     MPI_Finalize();
@@ -218,6 +238,21 @@ for c in 0 1 2 3; do echo "J,$c,$(od -An -v -tx1 "$tmp/c$c.json" | tr -d ' \n')"
 (cd "$tmp" && OMP_NUM_THREADS=1 OMPI_MCA_btl=self,vader "$tmp/settle" "$tmp/out" \
     "$tmp/c0.json" 1e-4 "$tmp/c1.json" 5e-4 "$tmp/c2.json" 2e-4 "$tmp/c3.json" 2e-4) \
     | grep -E '^[CSB],' >>"$out/vehicle-cosim-granular-omp.csv"
+# The files of the nodes, each line with its tokens as fields.
+fields() { awk -v head="$1" '{ $1 = $1; gsub(/ /, ","); print head "," $0 }' "$2"; }
+{
+    for c in 0 1 2 3; do
+        dir=$(ls -d "$tmp"/out/*"$c")
+        fields "O,$c" "$dir/simulation/simulation_00001.dat"
+        fields "K,$c" "$dir/checkpoint.dat"
+    done
+    dir=$(ls -d "$tmp"/out/*settled)
+    for file in "$dir"/settling/*.dat; do
+        frame=${file##*_}
+        fields "N,1,$((10#${frame%.dat}))" "$file"
+    done
+    awk '{ v = $NF; if (v == "YES") v = 1; if (v == "NO") v = 0; print "I,1," NR "," v }' "$dir/settling_stats.info" | sed '$d'
+} >>"$out/vehicle-cosim-granular-omp.csv"
 
 mpicxx "${flags[@]}" -rdynamic "$tmp/rig.cpp" "$tmp/pmpi.cpp" -lChrono_vehicle_cosim -lChrono_vehicle -lChrono_multicore -lChrono_core -o "$tmp/rig"
 mpi=(mpirun --oversubscribe)

@@ -22,8 +22,27 @@ fn publish(values: &[f64]) -> usize {
     })
 }
 
+/// The specification text and, after a NUL, the text of a checkpoint file.
+fn spec_and_checkpoint(b: &[u8]) -> Option<(&str, Option<&str>)> {
+    let text = std::str::from_utf8(b).ok()?;
+    Some(match text.split_once('\0') {
+        Some((spec, checkpoint)) => (spec, Some(checkpoint)),
+        None => (text, None),
+    })
+}
+
+/// `text` into INPUT; its length plus one, or 0 for None.
+fn put_text(text: Option<String>) -> usize {
+    text.map_or(0, |t| {
+        let n = t.len();
+        INPUT.with(|p| p.replace(t.into_bytes()));
+        n + 1
+    })
+}
+
 /// Build a bed from the GRANULAR_OMP specification text in INPUT (at most
-/// 64 KiB), with terrain step `step_size` (s) and settling time
+/// 64 KiB; a NUL and the text of a checkpoint of at most 16 MiB may follow,
+/// `SetInputFromCheckpoint`), with terrain step `step_size` (s) and settling time
 /// `settling_time` (s); `compiled_quirks` reproduces the compiled reader.
 /// The bed is constructed at once (at most 3840 particles). False, with
 /// the previous bed kept, for an invalid text or value.
@@ -34,8 +53,11 @@ pub extern "C" fn granular_omp_open(
     compiled_quirks: bool,
 ) -> bool {
     let Some(mut bed) = INPUT.with_borrow(|b| {
-        let text = std::str::from_utf8(b).ok()?;
-        GranularOmpTerrain::from_json(text, compiled_quirks).ok()
+        let (spec, checkpoint) = spec_and_checkpoint(b)?;
+        let mut bed = GranularOmpTerrain::from_json(spec, compiled_quirks).ok()?;
+        checkpoint
+            .is_none_or(|c| bed.set_checkpoint(c))
+            .then_some(bed)
     }) else {
         return false;
     };
@@ -56,6 +78,41 @@ pub extern "C" fn granular_omp_settle() -> i32 {
         Some(Ok(s)) => i32::try_from(s.steps).unwrap_or(-1),
         _ => -1,
     })
+}
+
+/// `EnableSettlingOutput`: the next [granular_omp_settle] keeps particle
+/// files at `fps` per second, or none for 0. False, unchanged, without a bed
+/// or for another value.
+#[no_mangle]
+pub extern "C" fn granular_omp_settling_output(fps: f64) -> bool {
+    BED.with_borrow_mut(|b| match b {
+        Some(b) if fps == 0. || (fps.is_finite() && fps > 0.) => {
+            b.settling_output = fps > 0.;
+            if fps > 0. {
+                b.settling_fps = fps;
+            }
+            true
+        }
+        _ => false,
+    })
+}
+
+/// A file of the bed into INPUT: `kind` 0 the particle file of
+/// `OnOutputData`, 1 the checkpoint, 2 the settling file `k` (from 0), 3
+/// `settling_stats.info` with the wall-clock time `time` (s). Returns the
+/// length plus one, or 0 for no such file.
+#[no_mangle]
+pub extern "C" fn granular_omp_text(kind: u32, k: usize, time: f64) -> usize {
+    put_text(BED.with_borrow(|b| {
+        let b = b.as_ref()?;
+        match kind {
+            0 => b.particle_file(),
+            1 => b.write_checkpoint(),
+            2 => b.settling_files().get(k).cloned(),
+            3 => b.settling_info(time),
+            _ => None,
+        }
+    }))
 }
 
 /// Advance the bed by `step` s in terrain steps (at most 2^20). False, with
@@ -150,7 +207,7 @@ pub extern "C" fn granular_omp_body(i: usize) -> usize {
 }
 
 /// Build a DEM bed from the GRANULAR_DEM specification text in INPUT (at
-/// most 64 KiB), with DEM step `step_size` (s) and settling time
+/// most 64 KiB; a NUL and the text of a checkpoint may follow), with DEM step `step_size` (s) and settling time
 /// `settling_time` (s); `compiled_quirks` reproduces the compiled reader.
 /// The bed is constructed at once (at most 16,000 particles). False, with
 /// the previous bed kept, for an invalid text or value.
@@ -161,8 +218,11 @@ pub extern "C" fn granular_dem_open(
     compiled_quirks: bool,
 ) -> bool {
     let Some(mut bed) = INPUT.with_borrow(|b| {
-        let text = std::str::from_utf8(b).ok()?;
-        GranularDemTerrain::from_json(text, compiled_quirks).ok()
+        let (spec, checkpoint) = spec_and_checkpoint(b)?;
+        let mut bed = GranularDemTerrain::from_json(spec, compiled_quirks).ok()?;
+        checkpoint
+            .is_none_or(|c| bed.set_checkpoint(c))
+            .then_some(bed)
     }) else {
         return false;
     };
@@ -183,6 +243,13 @@ pub extern "C" fn granular_dem_settle() -> i32 {
         Some(Ok(s)) => i32::try_from(s.steps).unwrap_or(-1),
         _ => -1,
     })
+}
+
+/// The checkpoint of the DEM bed into INPUT. Returns the length plus one, or
+/// 0 without a bed.
+#[no_mangle]
+pub extern "C" fn granular_dem_checkpoint() -> usize {
+    put_text(DEM_BED.with_borrow(|b| b.as_ref()?.write_checkpoint()))
 }
 
 /// Advance the DEM bed by `step` s in DEM steps (at most 2^20). False on

@@ -18,6 +18,8 @@ pub const MAX_PARTICLES: usize = 16_000;
 pub const MAX_SETTLING_STEPS: usize = 1 << 20;
 /// Largest checkpoint text accepted, in bytes.
 pub const MAX_CHECKPOINT_BYTES: usize = 1 << 24;
+/// Most bytes of the settling files of one bed together.
+pub const MAX_SETTLING_OUTPUT_BYTES: usize = 1 << 23;
 
 /// `utils::SamplingType`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +47,41 @@ pub struct SettleStats {
     /// Largest and average number of contacts of a step.
     pub max_contacts: usize,
     pub average_contacts: f64,
+}
+
+/// The settings that `settling_stats.info` lists after the statistics.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SettleReport {
+    /// Number of particles of the bed.
+    pub particles: usize,
+    /// `EnableSettlingOutput`: files written, and their frequency (1/s).
+    pub output: bool,
+    pub output_fps: f64,
+    /// Wall-clock time of the settling steps, s.
+    pub simulation_time: f64,
+}
+
+impl SettleStats {
+    /// The text of `settling_stats.info` as `Settle` writes it (stream
+    /// numbers with six digits). None for a non-finite value.
+    pub fn info(&self, r: &SettleReport) -> Option<String> {
+        let real = |x: f64| x.is_finite().then(|| crate::cxx_text::stream(x));
+        let lines = [
+            ("Number particles:", r.particles.to_string()),
+            ("Initial material depth:", real(self.depth[0])?),
+            ("Initial packing density:", real(self.packing_density[0])?),
+            ("Final material depth:", real(self.depth[1])?),
+            ("Final packing density:", real(self.packing_density[1])?),
+            ("Final kinetic energy:", real(self.kinetic_energy)?),
+            ("Average number of contacts:", real(self.average_contacts)?),
+            ("Maximum number contacts:", self.max_contacts.to_string()),
+            ("Output?", if r.output { "YES" } else { "NO" }.to_owned()),
+            ("Output frequency (FPS):", real(r.output_fps)?),
+            ("Settling duration:", real(self.duration)?),
+            ("Settling simulation time:", real(r.simulation_time)?),
+        ];
+        Some(lines.map(|(k, v)| format!("{k:<28}{v}\n")).concat())
+    }
 }
 
 pub(crate) fn spec_error() -> CosimError {
@@ -165,7 +202,7 @@ pub(crate) fn settle_loop<S>(
     h: f64,
     time: f64,
     energy: Option<f64>,
-    step: impl Fn(&mut S, f64) -> Result<usize, CosimError>,
+    mut step: impl FnMut(&mut S, f64) -> Result<usize, CosimError>,
     kinetic: impl Fn(&S) -> f64,
 ) -> Result<(usize, f64, f64, usize, usize), CosimError> {
     let limit = CosimError::Invalid("more than MAX_SETTLING_STEPS settling steps");
