@@ -401,6 +401,14 @@ pub fn container_spiky_gradient(xij: Vec3, dist: f64, h: f64) -> Vec3 {
 // the result depends on the schedule (a race, ChFluidContainer.cpp:242-257).
 // The documented sums read the densities of Density_Fluid alone;
 // `compiled_quirks` gives the in-place order of one thread.
+//
+// The poly6 and spiky kernels end at the kernel radius h (the `(dist <= h)`
+// factor of `grad_spiky` and the support of `poly6`, ChFluidKernels.h:91),
+// but the KPOLY6 and KGSPIKY macros that ChFluidContainer.cpp:227, :229,
+// :256 and :297 expand have no cutoff, and with a collision envelope the
+// neighbour list reaches h + 2 e: such a neighbour subtracts density and
+// enters the density and viscous rows. The documented rows give it zero
+// coefficients; `compiled_quirks` gives the compiled values.
 fn fluid_rows(
     s: &ParticleSettings,
     f: &FluidSettings,
@@ -415,6 +423,7 @@ fn fluid_rows(
     let mass = s.mass;
     let mass_over_density = mass * (1.0 / f.rho);
     let sorted = &neighbors.sorted;
+    let past = |dist: f64| !compiled_quirks && dist > h;
     let put = |row: &mut Vec<(usize, f64)>, values: &[(usize, Vec3)]| {
         let mut values = values.to_vec();
         values.sort_by_key(|e| e.0);
@@ -436,6 +445,10 @@ fn fluid_rows(
             }
             let xij = sorted[a] - sorted[b];
             let dist = length(xij);
+            if past(dist) {
+                entries.push((b, Vec3::ZERO));
+                continue;
+            }
             dens += mass_poly6(mass, Some(dist), h);
             let k = container_spiky_gradient(xij, dist, h);
             let od = Vec3::new(
@@ -461,6 +474,9 @@ fn fluid_rows(
                 continue;
             }
             let dist = length(sorted[a] - sorted[b]);
+            if past(dist) {
+                continue;
+            }
             dens += mass_poly6(mass / rho_b, Some(dist), h);
         }
         density[a] = raw[a] / dens;
@@ -477,6 +493,10 @@ fn fluid_rows(
             for &b in list.iter().filter(|&&b| b != a) {
                 let xij = sorted[a] - sorted[b];
                 let dist = length(xij);
+                if past(dist) {
+                    entries.iter_mut().for_each(|e| e.push((b, Vec3::ZERO)));
+                    continue;
+                }
                 let k = container_spiky_gradient(xij, dist, h);
                 let part_a = 8.0 / (density[a] + density[b]);
                 let part_c = 1.0 / (h * ((dist * dist / (h * h)) + eta_2));

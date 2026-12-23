@@ -7,7 +7,8 @@
 use chrono_rs::collision::system::{ModelShape, Narrowphase, ShapeInstance};
 use chrono_rs::math::{Quat, Vec3};
 use chrono_rs::multicore_contact::particles::{
-    container_spiky_gradient, FluidSettings, ParticleContainer, ParticleSettings,
+    container_spiky_gradient, particle_neighbors, FluidSettings, ParticleContainer,
+    ParticleSettings,
 };
 use chrono_rs::multicore_contact::settings::SolverSettings;
 use chrono_rs::multicore_contact::system::{RigidBody, SystemNsc};
@@ -307,4 +308,49 @@ fn invalid_fluids_are_refused() {
     let c = ParticleContainer::fluid(s, FluidSettings::default()).unwrap();
     assert!(c.density().is_empty());
     assert_eq!(c.fluid_settings(), Some(&FluidSettings::default()));
+}
+
+#[test]
+fn neighbours_past_the_kernel_radius_add_nothing_unless_compiled() {
+    // With a collision envelope the neighbour list reaches h + 2 e. The
+    // poly6 and spiky kernels end at h; the compiled KPOLY6 and KGSPIKY
+    // macros have no cutoff (ChFluidContainer.cpp:227, :229, :256, :297), so a
+    // neighbour past h subtracts density and enters the density row.
+    let settings = ParticleSettings {
+        kernel_radius: H,
+        collision_envelope: 0.2 * H,
+        mass: 0.02,
+        ..ParticleSettings::default()
+    };
+    let fluid = FluidSettings {
+        enable_viscosity: true,
+        viscosity: 0.01,
+        ..FluidSettings::default()
+    };
+    let rows_of = |pos: &[Vec3], quirks: bool| {
+        let mut c = ParticleContainer::fluid(settings, fluid).unwrap();
+        assert!(c.add(pos, &[]));
+        let n = particle_neighbors(pos, &settings).unwrap();
+        (
+            n.lists.clone(),
+            c.rows(&n, &[], &[], &[], DT, quirks).unwrap(),
+        )
+    };
+    // 1.2 h apart along the diagonal, so that every viscous row has terms.
+    let x = 1.2 * H / 3f64.sqrt();
+    let pair = [Vec3::ZERO, Vec3::new(x, x, x)];
+    let (lists, documented) = rows_of(&pair, false);
+    assert!(lists.iter().all(|l| l.len() == 2), "{lists:?}");
+    let (_, alone) = rows_of(&pair[..1], false);
+    let (_, compiled) = rows_of(&pair, true);
+    for a in 0..2 {
+        assert_eq!(documented.density[a], alone.density[0]);
+        assert_ne!(compiled.density[a], alone.density[0]);
+        // Density row then three viscous rows: no coefficient on the
+        // columns of the far neighbour, nor on the particle itself.
+        for row in [a, 2 + 3 * a, 3 + 3 * a, 4 + 3 * a] {
+            assert!(documented.rows[row].iter().all(|e| e.1 == 0.), "{row}");
+            assert!(compiled.rows[row].iter().any(|e| e.1 != 0.), "{row}");
+        }
+    }
 }
