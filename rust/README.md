@@ -7961,6 +7961,52 @@ negative number at the pole level and loses both pole markers (an exterior spher
 them as compiled. A polar cone level without radial divisions gives no markers in both (the C++ casts a NaN ring count). One call returns at most
 2^20 markers (2^19 for cables and shells).
 
+`buildSphProblem(source, { grid, spacing, layers, ops })` builds the particle and wall grids of ChFsiProblemCartesian
+(`grid: "cartesian"`) and ChFsiProblemCylindrical (`"cylindrical"`) from operations in the order of the C++ calls: `box`,
+`boxContainer` and `heightMap` (16-bit gray levels in reading order), `cylinder` and `cylindricalContainer`, `domain` and
+`body` (prune the particles within one spacing of its spheres, boxes and cylinders). It returns each particle and wall
+marker with its grid point and position, the offsets, the boxes and the computational domain (`sph::problem::Problem`
+natively; `Problem::from_description` builds the problem of a fluid file of `data/yaml/fsi`). `sph-problem` replays 16
+problems of the real member functions; the C++ keeps its grid points in hash sets, the port sorts them by grid point.
+`AddCylindricalContainer` gives its side-wall rings `round(2 pi ir)` points while `Grid2Point` divides the circle by
+`floor(2 pi ir)`, so for ir = 2, 3, 6, ... the last point sits on the first; the port uses `floor`, and
+`{ compiledQuirks: true }` keeps the coincident markers. The height map reads pixel `ceil(x / dx)` for its last column,
+one past the image when `x / dx` rounds up (length 0.6 m, spacing 0.05 m, 5 columns); the port clamps it. A problem
+holds at most 2^16 grid points in Wasm.
+
+```js
+const tank = await buildSphProblem(wasm, { spacing: 0.05, layers: 3, ops: [
+    { op: "box", size: [1, 0.5, 0.4], pos: [0, 0, 0], sides: 0xffff & ~16 },  // no top wall
+] });
+// tank.sph[i] = { grid: [i, j, k], position: [x, y, z] }
+```
+
+Natively, `Problem::build_fsi(system, bodies, props, settings)` is the rest of `ChFsiProblemSPH::Initialize`: it removes
+the particles inside each `RigidBody`, makes a `fluid::Fluid` with the lattice mass `rho0 / sum W` of
+ChFsiFluidSystemSPH (`sph::problem::marker_mass`) and the initial state of the description, attaches the wall markers to
+a new fixed ground body and the body markers of CreateRigidBodyBce to their bodies, relative to the center of mass, in
+an `fsi::Coupling`. `sph_problem.rs` runs sphere_drop of `data/yaml/fsi` for 20 steps with the sphere in the fluid and
+compares the first body force and its torque about the center of mass with the Adami state and CfdCalcRHS_D of
+`sph::boundary` and `sph::cfd` (2.4e-11 and 8.7e-12 relative). At `d0_multiplier = 1` that load is 40 % of the
+buoyancy of the sphere: the coarse kernel, not the hand-off. Particle shifting is not handed on.
+
+`createCrmTerrain(source, { spacing, layers, rho0, mu0, size, buffer, shift })` is CRMTerrain with a moving patch
+(`terrain::crm::CrmTerrain` natively): a block of granular particles with walls on every side but the top, built by the
+same grid code. `synchronize(bodyX)` moves the walls, the computational domain and the rear slab of particles ahead of
+the front once the monitored body comes within `buffer` of it, resetting the moved particles to `rho0`, `mu0`, zero
+velocity and zero stress (`sph::relocator`, the functors of SphParticleRelocator.cu); `setParticle` writes the state that
+a step leaves and `state()` reads the patch back. `crm-terrain` replays 13 synchronizations of the real class exactly.
+Upstream, Synchronize moves walls and particles by `shift + 1` cells but advances its rear and front indices by `shift`,
+so from the second move on the source slab starts one column behind the particles and the moved particles land on
+occupied grid points (a 1 m patch, spacing 0.1 m, shift 0.3 m: 9 coincident particles after the second move); the port
+advances the indices by `shift + 1`, and `{ compiledQuirks: true }` keeps the compiled update.
+
+`createSplashsurf(source)` writes the input of the splashsurf surface reconstructor as ChFsiSplashsurfSPH does
+(`sph::splashsurf` natively): `particleFile(positions)` is the JSON particle file of writeParticleFileJSON, each number in
+the 6-digit stream format of the C++, and `command(settings, inFile, outFile)` the command line of
+WriteReconstructedSurface, returned instead of run. `sph-splashsurf` compares both texts byte for byte. A file holds at
+least one and at most 2^16 particles; the C++ reads the position at index -1 when there is none.
+
 `neighborSearch(markers, active, grid)` replays the neighbor search of SphCollisionSystem.cu: the cell hash of each active
 marker, a stable sort by cell (Thrust documents sort_by_key as not stable; the order in a cell rests on the stable radix
 sort of its CUDA backend), the cell ranges and the neighbor list of each sorted marker, itself first. The lists use

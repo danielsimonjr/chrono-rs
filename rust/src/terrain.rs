@@ -6,6 +6,7 @@ use crate::math::{Frame, Vec3};
 use std::sync::Arc;
 
 mod checkpoint;
+pub mod crm;
 mod disc;
 mod obstacle;
 mod random_surface;

@@ -522,8 +522,25 @@ test evidence can still have an implementation.
 | [ChFmuForgeImport.h](fmi2.ChFmuForgeImport.h.tsv) | 12 | 0 | 10 | 0 |
 | [ChFmuForgeExport.h](fmi3.ChFmuForgeExport.h.tsv) | 11 | 0 | 3 | 0 |
 | [ChFmuForgeImport.h](fmi3.ChFmuForgeImport.h.tsv) | 12 | 0 | 10 | 0 |
+| [ChApiFsi.h](ChApiFsi.h.tsv) | 1 | 0 | 0 | 0 |
+| [ChFsiBenchmark.h](ChFsiBenchmark.h.tsv) | 15 | 15 | 15 | 15 |
+| [ChFsiDefinitions.h](ChFsiDefinitions.h.tsv) | 8 | 3 | 3 | 3 |
+| [ChFsiFluidSystem.h](ChFsiFluidSystem.h.tsv) | 19 | 3 | 7 | 3 |
+| [ChFsiInterface.h](ChFsiInterface.h.tsv) | 41 | 36 | 36 | 36 |
+| [ChFsiSystem.h](ChFsiSystem.h.tsv) | 44 | 42 | 42 | 42 |
+| [ChFsiDataTypesSPH.h](ChFsiDataTypesSPH.h.tsv) | 12 | 6 | 6 | 6 |
+| [ChFsiDefinitionsSPH.h](ChFsiDefinitionsSPH.h.tsv) | 23 | 6 | 9 | 5 |
 | [ChFsiFluidSystemSPH.h](ChFsiFluidSystemSPH.h.tsv) | 19 | 0 | 0 | 0 |
+| [ChFsiInterfaceSPH.h](ChFsiInterfaceSPH.h.tsv) | 4 | 2 | 2 | 2 |
+| [ChFsiParamsSPH.h](ChFsiParamsSPH.h.tsv) | 60 | 3 | 48 | 3 |
+| [ChFsiPrintUtilsSPH.h](ChFsiPrintUtilsSPH.h.tsv) | 6 | 6 | 6 | 6 |
+| [ChFsiProblemSPH.h](ChFsiProblemSPH.h.tsv) | 48 | 18 | 27 | 17 |
+| [ChFsiSplashsurfSPH.h](ChFsiSplashsurfSPH.h.tsv) | 8 | 0 | 0 | 0 |
+| [ChFsiSystemSPH.h](ChFsiSystemSPH.h.tsv) | 12 | 11 | 11 | 11 |
 | [SphExactLinearSolvers.cuh](SphExactLinearSolvers.cuh.tsv) | 1 | 0 | 0 | 0 |
+| [SphLinearSolver.h](SphLinearSolver.h.tsv) | 11 | 1 | 11 | 1 |
+| [SphLinearSolverBiCGStab.h](SphLinearSolverBiCGStab.h.tsv) | 3 | 0 | 3 | 0 |
+| [SphLinearSolverGMRES.h](SphLinearSolverGMRES.h.tsv) | 3 | 0 | 3 | 0 |
 | [SphCollisionSystem.cu](SphCollisionSystem.cu.tsv) | 9 | 1 | 1 | 1 |
 | [SphFluidDynamics.cu](SphFluidDynamics.cu.tsv) | 15 | 0 | 0 | 0 |
 | [SphForceWCSPH.cu](SphForceWCSPH.cu.tsv) | 21 | 2 | 2 | 2 |
@@ -933,10 +950,18 @@ test evidence can still have an implementation.
 | [ChEngineSimpleMap.h](ChEngineSimpleMap.h.tsv) | 16 | 0 | 0 | 0 |
 | [EngineSimple.h](EngineSimple.h.tsv) | 10 | 0 | 0 | 0 |
 | [EngineSimpleMap.h](EngineSimpleMap.h.tsv) | 9 | 0 | 0 | 0 |
+| [CRGTerrain.h](CRGTerrain.h.tsv) | 33 | 33 | 33 | 33 |
+| [CRMTerrain.h](CRMTerrain.h.tsv) | 19 | 8 | 8 | 8 |
+| [FEATerrain.h](FEATerrain.h.tsv) | 9 | 9 | 9 | 9 |
 | [FlatTerrain.h](FlatTerrain.h.tsv) | 6 | 0 | 1 | 0 |
+| [GranularTerrain.h](GranularTerrain.h.tsv) | 25 | 25 | 25 | 25 |
 | [ObsModTerrain.h](ObsModTerrain.h.tsv) | 11 | 2 | 3 | 2 |
 | [RandomSurfaceTerrain.h](RandomSurfaceTerrain.h.tsv) | 14 | 2 | 2 | 1 |
 | [RigidTerrain.h](RigidTerrain.h.tsv) | 27 | 14 | 16 | 14 |
+| [SCMGpu.h](SCMGpu.h.tsv) | 11 | 11 | 11 | 11 |
+| [SCMGpuTypes.h](SCMGpuTypes.h.tsv) | 4 | 4 | 4 | 4 |
+| [SCMRaycastGpu.h](SCMRaycastGpu.h.tsv) | 6 | 6 | 6 | 6 |
+| [SCMRaycastGpuTypes.h](SCMRaycastGpuTypes.h.tsv) | 6 | 6 | 6 | 6 |
 | [SCMTerrain.h](SCMTerrain.h.tsv) | 68 | 38 | 43 | 39 |
 | [ChDrivelineTV.h](ChDrivelineTV.h.tsv) | 8 | 2 | 2 | 2 |
 | [ChIdler.h](ChIdler.h.tsv) | 16 | 10 | 10 | 10 |
@@ -1079,7 +1104,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 22441 | 8346 | 9743 | 8924 |
+| **All reviewed declarations** | 22872 | 8600 | 10074 | 9176 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

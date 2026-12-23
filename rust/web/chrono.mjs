@@ -5674,6 +5674,145 @@ export async function createSph(source) {
     };
 }
 
+// The particle and boundary-marker grids of ChFsiProblemCartesian ("cartesian") and ChFsiProblemCylindrical
+// ("cylindrical"), built by a list of operations in the order of the C++ calls:
+//   { op: "box", size, pos, sides }, { op: "boxContainer", size, pos, sides },
+//   { op: "heightMap", columns, levels, length, width, heightRange, depth, uniformDepth, pos, sides },
+//   { op: "cylinder", innerRadius, outerRadius, height, pos, sides }, { op: "cylindricalContainer", ... },
+//   { op: "domain", min, max, bc: ["none" | "periodic" | "inletOutlet" per axis] },
+//   { op: "body", pos, rot, shapes: [{ kind: "sphere" | "box" | "cylinder", center, rot, radius, dims, length }], bce }.
+// sides are the BoxSide or CylSide bits; levels are 16-bit gray levels in reading order. Returns { sph, bce, removed,
+// offsets, sphAabb, aabb, domain, bc } with { grid, position } per particle and marker, at most 2^16 in all.
+// compiledQuirks keeps the coincident side-wall markers of AddCylindricalContainer.
+export async function buildSphProblem(source, { grid = "cartesian", spacing, layers = 3, compiledQuirks = false, ops = [] }) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.sph_problem_build === "function");
+    const g = ["cartesian", "cylindrical"].indexOf(grid);
+    check(g >= 0 && Number.isFinite(spacing) && Number.isInteger(layers) && typeof compiledQuirks === "boolean");
+    check(Array.isArray(ops) && ops.length <= 64);
+    const codes = ["box", "boxContainer", "heightMap", "cylinder", "cylindricalContainer", "domain", "body"];
+    const bcs = ["none", "periodic", "inletOutlet"];
+    const kinds = ["sphere", "box", "cylinder"];
+    let levels = [];
+    const shapes = [], bce = [], rows = [];
+    for (const o of ops) {
+        const code = codes.indexOf(o?.op);
+        check(code >= 0);
+        let a;
+        if (code === 0 || code === 1) a = [...vector(o.size), ...vector(o.pos), o.sides ?? 0];
+        else if (code === 2) {
+            check(Array.isArray(o.levels) && o.levels.length <= 2 ** 20 && levels.length === 0);
+            check(Number.isInteger(o.columns) && o.columns > 0 && o.levels.length % o.columns === 0);
+            levels = o.levels;
+            a = [o.columns, o.levels.length / o.columns, o.length, o.width, ...o.heightRange, o.depth, Number(Boolean(o.uniformDepth)),
+                ...vector(o.pos), o.sides ?? 0];
+        } else if (code === 3 || code === 4) a = [o.innerRadius, o.outerRadius, o.height, ...vector(o.pos), o.sides ?? 0];
+        else if (code === 5) {
+            const b = (o.bc ?? ["none", "none", "none"]).map(x => bcs.indexOf(x));
+            check(b.length === 3 && b.every(x => x >= 0));
+            a = [...vector(o.min), ...vector(o.max), ...b];
+        } else {
+            check(Array.isArray(o.shapes) && Array.isArray(o.bce) && shapes.length + o.shapes.length <= 1024);
+            check(o.bce.length <= 2 ** 16 && bce.length + o.bce.length <= 2 ** 16);
+            a = [...vector(o.pos), ...(o.rot ?? [1, 0, 0, 0]), shapes.length, o.shapes.length, bce.length, o.bce.length];
+            for (const s of o.shapes) {
+                const k = kinds.indexOf(s?.kind);
+                check(k >= 0);
+                const dims = k === 1 ? vector(s.dims) : [s.radius, k === 2 ? s.length : 0, 0];
+                shapes.push([k, ...vector(s.center ?? [0, 0, 0]), ...(s.rot ?? [1, 0, 0, 0]), ...dims]);
+            }
+            bce.push(...o.bce.map(vector));
+        }
+        check(a.length <= 12);
+        rows.push([code, ...a, ...Array(12 - a.length).fill(0)]);
+    }
+    writeVectors(wasm, wasm.mesh_values, [g, spacing, layers, Number(compiledQuirks), rows.length, levels.length, shapes.length, bce.length],
+        rows.flat(), levels, shapes.flat(), bce.flat());
+    const n = wasm.sph_problem_build();
+    check(n > 0);
+    const out = geometryResult(wasm, n);
+    const [ns, nb, nr] = out;
+    const removed = Array.from(out.subarray(3, 3 + nr));
+    let at = 3 + nr;
+    const take = k => Array.from(out.subarray(at, (at += k)));
+    const offsets = { sph: take(3), bce: take(3) };
+    const box = () => ({ min: take(3), max: take(3) });
+    const sphAabb = box(), aabb = box(), domain = box();
+    const bc = take(3).map(i => bcs[i]);
+    const point = () => { const r = take(6); return { grid: r.slice(0, 3), position: r.slice(3) }; };
+    const sph = Array.from({ length: ns }, point);
+    const bceOut = Array.from({ length: nb }, point);
+    return { sph, bce: bceOut, removed, offsets, sphAabb, aabb, domain, bc };
+}
+
+// ChFsiSplashsurfSPH: particleFile(positions) is the JSON particle file of writeParticleFileJSON ([x, y, z] per
+// particle as std::ostream writes the numbers) and command(...) the splashsurf command line of
+// WriteReconstructedSurface on a Unix-like system, returned instead of run. At most 2^16 particles.
+export async function createSplashsurf(source) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.sph_splashsurf_file === "function");
+    const text = n => { check(n > 0); return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, n)); };
+    return {
+        particleFile(positions) {
+            check(Array.isArray(positions) && positions.length > 0 && positions.length <= 2 ** 16);
+            // Infinite and NaN coordinates are written as the C++ stream writes them.
+            const flat = positions.flatMap(p => { check(p?.length === 3 && p.every(x => typeof x === "number")); return [...p]; });
+            const offset = wasm.mesh_values(flat.length) >>> 0;
+            check(offset !== 0);
+            new Float64Array(wasm.memory.buffer, offset, flat.length).set(flat);
+            return text(wasm.sph_splashsurf_file(positions.length));
+        },
+        command({ radius, smoothingLength = 1.5, cubeSize = 0.5, surfaceThreshold = 0.6, arguments: extra = "" }, inFile, outFile,
+                { executable = "splashsurf", quiet = false } = {}) {
+            const fields = [executable, inFile, outFile, extra];
+            check(fields.every(f => typeof f === "string" && !f.includes("\0") && f.length <= 4096) && typeof quiet === "boolean");
+            writeText(wasm, fields.join("\0"));
+            return text(wasm.sph_splashsurf_command(radius, smoothingLength, cubeSize, surfaceThreshold, quiet));
+        },
+    };
+}
+
+// CRMTerrain with a moving patch: ConstructMovingPatch(size, body, buffer, shift) and Initialize on a grid of the given
+// spacing, with the reference density rho0 (kg/m^3) and viscosity mu0 (Pa s) of relocated particles. synchronize(bodyX)
+// moves the walls, the domain and the rear particles ahead of the front when the body comes within the buffer distance
+// and returns whether it moved. setParticle(i, state) writes the state that a step leaves; state() returns the patch
+// indices and boxes, the domain and every particle and marker. At most 2^16 grid points. compiledQuirks keeps the
+// index update of the C++, which lags the particles by one column per move.
+export async function createCrmTerrain(source, { spacing, layers = 3, rho0 = 1700, mu0 = 0.001, size, buffer, shift, compiledQuirks = false }) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.crm_patch_create === "function" && Number.isInteger(layers) && layers > 0 && layers <= 64);
+    check(typeof compiledQuirks === "boolean" && [spacing, rho0, mu0, buffer, shift].every(Number.isFinite));
+    check(wasm.crm_patch_create(spacing, layers, rho0, mu0, ...vector(size), buffer, shift, compiledQuirks) >= 0);
+    return {
+        synchronize(bodyX) {
+            check(Number.isFinite(bodyX));
+            return wasm.crm_patch_synchronize(bodyX) === 1;
+        },
+        setParticle(i, { position, velocity = [0, 0, 0], density, pressure = 0, viscosity, tauDiag = [0, 0, 0], tauOffDiag = [0, 0, 0] }) {
+            check(Number.isInteger(i) && i >= 0);
+            check(wasm.crm_patch_set_particle(i, ...vector(position), ...vector(velocity), density, pressure, viscosity,
+                ...vector(tauDiag), ...vector(tauOffDiag)) === 1);
+        },
+        state() {
+            const n = wasm.crm_patch_state();
+            check(n > 0);
+            const out = geometryResult(wasm, n);
+            let at = 0;
+            const take = k => Array.from(out.subarray(at, (at += k)));
+            const [moved, rear, front, shiftCells] = take(4);
+            const box = () => { const b = take(6); return { min: b.slice(0, 3), max: b.slice(3) }; };
+            const rearBox = box(), frontBox = box(), frontGrid = box(), domain = box();
+            const [ns, nb] = take(2);
+            const particles = Array.from({ length: ns }, () => {
+                const r = take(16);
+                return { position: r.slice(0, 3), velocity: r.slice(3, 6), rhoPresMu: r.slice(6, 10), tauDiag: r.slice(10, 13), tauOffDiag: r.slice(13) };
+            });
+            const markers = Array.from({ length: nb }, () => { const r = take(7); return { position: r.slice(0, 3), rhoPresMu: r.slice(3) }; });
+            return { moved: moved === 1, rear, front, shift: shiftCells, rearBox, frontBox, frontGrid, domain, particles, markers };
+        },
+    };
+}
+
 function configureShifting(wasm, shifting) {
     check(shifting && typeof shifting === "object" && !Array.isArray(shifting));
     const { method, spacing, ...parameters } = shifting;
