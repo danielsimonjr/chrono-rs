@@ -118,6 +118,9 @@ writeInput(fsiExports, [".", "fsi.yaml", wrapper, ...Object.entries(files).flat(
 assert.equal(fsiExports.sph_run_create_yaml(1, false), -1);
 assert.equal(fsiExports.sph_fsi_step(-1), -1);
 assert.equal(fsiExports.sph_fsi_step(NaN), -1);
+// A coupling step of more than 2^16 fluid steps, and one whose loop would never end (t + h rounds to t).
+assert.equal(fsiExports.sph_fsi_step(1e13), -1);
+assert.equal(fsiExports.sph_fsi_step(fsiBefore[2] * 65537), -1);
 assert.equal(fsiExports.sph_fsi_scheme(2), -1);
 assert.deepEqual(values(fsiExports, fsiExports.sph_fsi_state()), fsiBefore);
 // Without a system the exports refuse.
@@ -140,7 +143,7 @@ const rejects = async (files, pattern) => {
 };
 const solver = fluidFiles["sph_solver.yaml"];
 await rejects({ ...fluidFiles, "sph_solver.yaml": solver.replace("shifting_method: XSPH", "shifting_method: DIFUSSION") },
-    /DIFUSSION/);
+    /unknown value 'DIFUSSION'; valid values: NONE, PPST, XSPH, PPST_XSPH, DIFFUSION, DIFFUSION_XSPH/);
 await rejects({ ...fluidFiles, "sph_solver.yaml": solver.replace("use_variable_time_step: false", "use_variable_time_step: true") },
     /Unsupported/);
 await rejects({ "sph_model.yaml": files["sph_model.yaml"], "sph_solver.yaml": files["sph_solver.yaml"] }, /InvalidInput|TooLarge/);
