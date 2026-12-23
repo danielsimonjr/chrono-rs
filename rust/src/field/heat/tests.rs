@@ -204,3 +204,16 @@ fn accessors_round_trip() {
     let v = super::super::stress::Viscous::new(3., 4.).unwrap();
     assert_eq!((v.volumetric, v.deviatoric), (3., 4.));
 }
+
+#[test]
+fn volume_source_order_is_bounded() {
+    let cube = FieldElement::Hexahedron8(std::array::from_fn(|i| {
+        Vec3::new(
+            (i & 1 ^ i >> 1 & 1) as f64,
+            (i >> 1 & 1) as f64,
+            (i >> 2) as f64,
+        )
+    }));
+    assert!(volume_source(&cube, 1., 10).is_ok());
+    assert_eq!(volume_source(&cube, 1., 11), Err(Error::InvalidParameter));
+}

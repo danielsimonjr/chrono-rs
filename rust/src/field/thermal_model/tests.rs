@@ -161,3 +161,43 @@ fn end_of_step_commits_the_plastic_strain() {
     m.residual().unwrap();
     assert_eq!(m.mechanics().point_data(0).unwrap(), &committed[..]);
 }
+
+#[test]
+fn element_loads_are_bounded() {
+    let mut m = ThermalModel::new(ThermalMaterial::default());
+    for c in cube_nodes() {
+        m.add_node(Vec3::new(c[0], c[1], c[2]), 300.).unwrap();
+    }
+    m.add_hexahedron([0, 1, 2, 3, 4, 5, 6, 7]).unwrap();
+    let load = ElementLoad::Face {
+        element: 0,
+        face: 0,
+        load: HeatLoad::Flux(1.),
+        order: 1,
+        compiled_quirks: false,
+    };
+    for _ in 0..MAX_ELEMENT_LOADS {
+        m.add_element_load(load).unwrap();
+    }
+    assert_eq!(m.add_element_load(load), Err(Error::InvalidInput));
+    assert_eq!(m.element_loads().len(), MAX_ELEMENT_LOADS);
+}
+
+#[test]
+fn both_parts_share_the_time() {
+    let material = StressMaterial::NeoHookean(Elastic::new(1e6, 0.3, 800.).unwrap());
+    let thermal = ThermoelasticMaterial::new(material, ThermalMaterial::default());
+    let mut t = ThermoDeformationModel::new(&thermal).unwrap();
+    for c in cube_nodes() {
+        let n = t.add_node(Vec3::new(c[0], c[1], c[2]), 300.).unwrap();
+        if c[0] == 0. {
+            t.set_fixed(n, true).unwrap();
+        }
+    }
+    t.add_hexahedron([0, 1, 2, 3, 4, 5, 6, 7]).unwrap();
+    t.step_euler_implicit(0.25, ImplicitSettings::default())
+        .unwrap();
+    assert_eq!(t.time(), 0.25);
+    assert_eq!(t.mechanics().time(), 0.25);
+    assert_eq!(t.heat().time(), 0.25);
+}
