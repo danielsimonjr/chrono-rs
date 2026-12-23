@@ -1,0 +1,4 @@
+name	line	rust	js	evidence
+SYN_API ChApiEXPORT	26	missing: not needed	missing: not needed	missing — DLL export or import macro of the SynChrono module. The Rust crate is one library.
+SYN_API ChApiIMPORT	28	missing: not needed	missing: not needed	missing — DLL export or import macro.
+namespace synchrono	59	rust/src/synchrono.rs module synchrono; rust/src/net.rs group transport	SynChrono functions of chrono.mjs	rust/tests/synchrono_run.rs — chrono::synchrono maps to the modules synchrono and net.
