@@ -368,8 +368,10 @@ test evidence can still have an implementation.
 | [ChVisualShapeCascade.h](ChVisualShapeCascade.h.tsv) | 5 | 5 | 5 | 5 |
 | [ChApiDem.h](ChApiDem.h.tsv) | 6 | 5 | 5 | 5 |
 | [ChDemDefines.h](ChDemDefines.h.tsv) | 30 | 18 | 18 | 18 |
+| [ChDemGpuAlloc.h](ChDemGpuAlloc.h.tsv) | 4 | 4 | 4 | 4 |
 | [ChDemHelpers.cuh](ChDemHelpers.cuh.tsv) | 10 | 0 | 0 | 0 |
 | [ChDemSMC.cuh](ChDemSMC.cuh.tsv) | 23 | 0 | 0 | 0 |
+| [ChDemBoundaryConditions.h](ChDemBoundaryConditions.h.tsv) | 20 | 6 | 6 | 6 |
 | [ChSystemDem_impl.h](ChSystemDem_impl.h.tsv) | 12 | 0 | 0 | 0 |
 | [ChFsiFluidSystemSPH.h](ChFsiFluidSystemSPH.h.tsv) | 19 | 0 | 0 | 0 |
 | [SphExactLinearSolvers.cuh](SphExactLinearSolvers.cuh.tsv) | 1 | 0 | 0 | 0 |
@@ -448,6 +450,7 @@ test evidence can still have an implementation.
 | [ChParserTdpfYAML.h](ChParserTdpfYAML.h.tsv) | 13 | 4 | 4 | 5 |
 | [ChParserVehicleYAML.h](ChParserVehicleYAML.h.tsv) | 15 | 6 | 6 | 6 |
 | [ChParserWheelRigYAML.h](ChParserWheelRigYAML.h.tsv) | 29 | 9 | 9 | 9 |
+| [ChParserYAML.h](ChParserYAML.h.tsv) | 23 | 7 | 7 | 7 |
 | [ChBlender.h](ChBlender.h.tsv) | 50 | 11 | 11 | 11 |
 | [ChGnuPlot.h](ChGnuPlot.h.tsv) | 44 | 2 | 4 | 0 |
 | [ChPostProcessBase.h](ChPostProcessBase.h.tsv) | 7 | 6 | 7 | 7 |
@@ -537,6 +540,7 @@ test evidence can still have an implementation.
 | [Kdtree.h](Kdtree.h.tsv) | 19 | 10 | 18 | 10 |
 | [ChSystem.i](ChSystem.i.tsv) | 22 | 16 | 16 | 16 |
 | [SynApi.h](SynApi.h.tsv) | 3 | 2 | 2 | 2 |
+| [SynAgent.h](SynAgent.h.tsv) | 10 | 1 | 1 | 1 |
 | [SynAgentFactory.h](SynAgentFactory.h.tsv) | 2 | 0 | 0 | 0 |
 | [SynCopterAgent.h](SynCopterAgent.h.tsv) | 13 | 0 | 6 | 1 |
 | [SynEnvironmentAgent.h](SynEnvironmentAgent.h.tsv) | 19 | 0 | 4 | 1 |
@@ -558,6 +562,7 @@ test evidence can still have an implementation.
 | [SynTrackedVehicleMessage.h](SynTrackedVehicleMessage.h.tsv) | 30 | 1 | 1 | 1 |
 | [SynWheeledVehicleMessage.h](SynWheeledVehicleMessage.h.tsv) | 20 | 1 | 2 | 2 |
 | [SynGPSTools.h](SynGPSTools.h.tsv) | 13 | 2 | 2 | 3 |
+| [SynLog.h](SynLog.h.tsv) | 2 | 2 | 2 | 2 |
 | [ChPowertrainAssembly.h](ChPowertrainAssembly.h.tsv) | 8 | 4 | 4 | 4 |
 | [ChChassisConnectorArticulated.h](ChChassisConnectorArticulated.h.tsv) | 8 | 1 | 1 | 1 |
 | [ChChassisConnectorFifthWheel.h](ChChassisConnectorFifthWheel.h.tsv) | 6 | 1 | 1 | 1 |
@@ -728,7 +733,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 15321 | 4744 | 5639 | 5038 |
+| **All reviewed declarations** | 15380 | 4764 | 5659 | 5058 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

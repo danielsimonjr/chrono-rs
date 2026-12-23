@@ -1,0 +1,24 @@
+name	line	rust	js	evidence
+class ChApiParsers ChParserYAML	31	rust/src/mbs_yaml/description.rs MbsDescription and the wrapper reader	describeMbsYaml	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — The base of the YAML parsers: output and visualization settings and the simulation block of a wrapper file.
+ChParserYAML()	38	rust/src/mbs_yaml/description.rs MbsDescription default	describeMbsYaml	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — Output NONE, FRAMES, 100 fps by default.
+void SetVerbose	42	missing: console output; the port collects notes and ignored keys instead	missing: console output; the port collects notes and ignored keys instead	missing — console output; the port collects notes and ignored keys instead
+virtual void SetOutputDir	47	missing: output directory of the writers, which are not ported	missing: output directory of the writers, which are not ported	missing — output directory of the writers, which are not ported
+virtual bool OutputEnabled	55	rust/src/mbs_yaml/utils.rs OutputSettings::format	describeMbsYaml output	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — True for a format other than NONE.
+ChOutput::Format GetOutputFormat	61	rust/src/mbs_yaml/utils.rs OutputSettings::format	describeMbsYaml output	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — NONE, ASCII or HDF5.
+ChOutput::Mode GetOutputMode	64	rust/src/mbs_yaml/utils.rs OutputSettings::mode	describeMbsYaml output	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — FRAMES or SERIES.
+virtual double GetOutputFPS	67	rust/src/mbs_yaml/utils.rs OutputSettings::fps	describeMbsYaml output	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — Frames per second.
+virtual bool VisualizationEnabled	72	rust/src/mbs_yaml/utils.rs VisualSettings::render	describeMbsYaml visual	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — Render flag.
+double GetRenderFPS	77	rust/src/mbs_yaml/utils.rs VisualSettings::render_fps	describeMbsYaml visual	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — Render rate.
+CameraVerticalDir GetCameraVerticalDir	78	rust/src/mbs_yaml/utils.rs VisualSettings::camera_vertical	describeMbsYaml visual	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — Y or Z.
+bool EnableShadows	81	rust/src/mbs_yaml/utils.rs VisualSettings::enable_shadows	describeMbsYaml visual	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — Flag.
+bool WriteImages	82	rust/src/mbs_yaml/utils.rs VisualSettings::write_images	describeMbsYaml visual	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — Flag.
+std::shared_ptr<ChFunction> GetFrameAcceleration	90	rust/src/mbs_yaml/description.rs Simulation::frame_acceleration	describeMbsYaml simulation	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — The frame acceleration of the simulation block, a function of time.
+virtual void LoadSimData	98	rust/src/mbs_yaml/description.rs read_wrapper and read_simulation	describeMbsYaml	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — Checks chrono-version, reads output, visualization and the simulation block, and lists ignored keys.
+virtual void WriteOutput	102	missing: output writers	missing: output writers	missing — output writers
+static YamlFileType ReadYamlFileType(const std::string& yaml_filename)	107	rust/src/mbs_yaml/description.rs read_wrapper type check	describeMbsYaml kind	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — The wrapper reader requires the type key of its kind (MBS and others) instead of returning it.
+virtual void Output	113	missing: output writers	missing: output writers	missing — output writers
+virtual bool Render	119	missing: the visualization system of the parser; the port returns the settings and the web viewer draws	missing: the visualization system of the parser; the port returns the settings and the web viewer draws	missing — the visualization system of the parser; the port returns the settings and the web viewer draws
+virtual void PrintOutputFileInfo	126	missing: console output	missing: console output	missing — console output
+void PrintOutputFileName	129	missing: console output	missing: console output	missing — console output
+void ReadFrameAcceleration	134	rust/src/mbs_yaml/description.rs read_frame_acceleration	describeMbsYaml simulation	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — Reads frame_acceleration of the simulation block.
+static YamlFileType ReadYamlFileType(const YAML::Node& a)	139	rust/src/mbs_yaml/description.rs read_wrapper type check	describeMbsYaml kind	rust/tests/parser_yaml.rs + rust/tests/parser_yaml.mjs — Same check on a parsed node.
