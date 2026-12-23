@@ -948,7 +948,7 @@ test evidence can still have an implementation.
 | [ChVulkanCameraSensor.h](ChVulkanCameraSensor.h.tsv) | 7 | 7 | 7 | 7 |
 | [ChVulkanSensor.h](ChVulkanSensor.h.tsv) | 10 | 6 | 8 | 8 |
 | [Sensor.h](Sensor.h.tsv) | 2 | 0 | 0 | 2 |
-| [ChGPSUtils.h](ChGPSUtils.h.tsv) | 6 | 0 | 4 | 2 |
+| [ChGPSUtils.h](ChGPSUtils.h.tsv) | 6 | 0 | 0 | 0 |
 | [ChSensorImageCompare.h](ChSensorImageCompare.h.tsv) | 19 | 0 | 0 | 0 |
 | [ChSensorUtils.h](ChSensorUtils.h.tsv) | 6 | 6 | 6 | 6 |
 | [ChSensorUtilsJSON.h](ChSensorUtilsJSON.h.tsv) | 12 | 0 | 1 | 0 |
@@ -1256,7 +1256,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 25052 | 9636 | 11364 | 10912 |
+| **All reviewed declarations** | 25052 | 9636 | 11360 | 10910 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

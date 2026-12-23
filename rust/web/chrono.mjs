@@ -10308,6 +10308,25 @@ export async function readSensorJson(source, text, { template = "", compiledQuir
     return { template: kind, updateRate: d[1], lag: none(d[2]), collectionWindow: none(d[3]), settings, filters };
 }
 
+// The coordinate conversions of ChGPSUtils on a spherical Earth: GPS points
+// are [longitude, latitude, altitude] in degrees and metres, Cartesian and
+// east-north-up points in metres; the reference is a GPS point that also
+// serves as the Cartesian origin, as in C++. gpsToCartesian takes the short
+// longitude difference across the antimeridian.
+export async function gpsUtils(source) {
+    const wasm = await instantiate(source);
+    const convert = kind => (coords, reference) => {
+        check([coords, reference].every(v => Array.isArray(v) && v.length === 3));
+        const n = wasm.gps_utils_convert(kind, ...coords, ...reference);
+        check(n === 3);
+        return Array.from(geometryResult(wasm, n));
+    };
+    return {
+        cartesianToGps: convert(0), gpsToCartesian: convert(1), cartesianToEnu: convert(2),
+        enuToCartesian: convert(3), enuToGps: convert(4), gpsToEnu: convert(5),
+    };
+}
+
 // ChDynamicsManager with GPS, accelerometer, gyroscope, magnetometer and
 // tachometer sensors. Body states are { position, rotation (wxyz), velocity,
 // angularVelocity, acceleration, angularAcceleration } in world axes.
