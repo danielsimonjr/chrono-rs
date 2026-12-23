@@ -351,6 +351,118 @@ pub const SPHERE_5M_H5: &str = "fsi-tdpf/sphere_5.0/sphere.h5";
 /// [`HeaveModel::sphere_5m`] scales its hydrostatic and excitation coefficients.
 pub const SPHERE_5M_GRAVITY: f64 = 9.81;
 
+/// The coupled SPH system of an FSI wrapper ([`FsiDescription::sph_system`]).
+#[derive(Clone, Debug)]
+pub struct SphFsi {
+    pub fsi: crate::fsi::FsiSystem,
+    pub system: crate::physics::System,
+    /// The fixed body of the boundary markers (`m_ground`).
+    pub ground: usize,
+    /// Name and multibody index of each FSI body, in the order of the fluid bodies.
+    pub bodies: Vec<(String, usize)>,
+    /// The particles removed for each FSI body.
+    pub removed: Vec<usize>,
+    /// The co-simulation step (s).
+    pub step: f64,
+}
+
+impl FsiDescription {
+    /// `ChParserFsiYAML::CreateFsiSystem` for an SPH fluid with rigid bodies: the multibody
+    /// model of [`super::build::Model`] under the gravity of the wrapper, the problem of
+    /// [`crate::sph::problem::Problem::from_description`] with the configuration of
+    /// [`crate::sph::run::Config::from_description`] (fluid gravity from the wrapper, as
+    /// `m_sysCFD->SetGravitationalAcceleration`), each body of the multibody model whose name
+    /// is an FSI body (`FindBodiesByName`) with its collision spheres, boxes and cylinders and
+    /// the embedded check, and the coupling of [`crate::sph::problem::Problem::build_fsi`] with
+    /// the fluid step of the SPH file. Refused: a TDPF fluid, FSI meshes, a frame acceleration,
+    /// mesh or hull collision shapes of an FSI body, and motors or load controllers of the
+    /// multibody model, which the coupled step does not drive.
+    pub fn sph_system(&self) -> Result<SphFsi, BuildError> {
+        use crate::sph::problem::{Problem, RigidBody, Shape};
+        use crate::sph::run::Config;
+        let f = &self.fluid_file;
+        let FluidModel::Sph(d) = &self.fluid_model else {
+            return fluid_refusal(f, "not an SPH fluid");
+        };
+        if !self.meshes.is_empty() {
+            return fluid_refusal(f, "FSI meshes are not supported");
+        }
+        if self.frame_acceleration.is_some() {
+            return fluid_refusal(f, "a frame acceleration is not supported");
+        }
+        if !(self.step.is_finite() && self.step > 0.) {
+            return fluid_refusal(f, "the co-simulation step must be positive");
+        }
+        let model = super::build::Model::build(self.mbs.clone(), crate::math::Frame::IDENTITY, "")?;
+        if !model.motors.is_empty() || !model.controllers.is_empty() {
+            return fluid_refusal(
+                f,
+                "motors and load controllers are not driven by the FSI step",
+            );
+        }
+        let mut system = model.system().clone();
+        system.gravity = self.gravity;
+        let problem_error = |e: crate::sph::problem::Error| BuildError {
+            part: Part::Fluid,
+            name: f.clone(),
+            reason: format!("{e:?}"),
+        };
+        let (mut problem, props) = Problem::from_description(d).map_err(problem_error)?;
+        let mut config = Config::from_description(d, &props).map_err(problem_error)?;
+        config.gravity = self.gravity;
+        let mut rigid = Vec::new();
+        let mut names = Vec::new();
+        for (name, g) in &self.bodies {
+            if !g.coll_meshes.is_empty() || !g.coll_hulls.is_empty() {
+                return fluid_refusal(name, "mesh and hull shapes are not supported");
+            }
+            let mut shapes: Vec<Shape> = g
+                .coll_spheres
+                .iter()
+                .map(|s| Shape::Sphere {
+                    center: s.pos,
+                    radius: s.radius,
+                })
+                .collect();
+            shapes.extend(g.coll_boxes.iter().map(|b| Shape::Box {
+                center: b.pos,
+                rot: b.rot,
+                dims: b.dims,
+            }));
+            shapes.extend(g.coll_cylinders.iter().map(|c| Shape::Cylinder {
+                center: c.pos,
+                rot: c.rot,
+                radius: c.radius,
+                length: c.length,
+            }));
+            for (id, _) in model
+                .body_names
+                .iter()
+                .enumerate()
+                .filter(|(_, n)| *n == name)
+            {
+                rigid.push(RigidBody {
+                    id,
+                    shapes: shapes.clone(),
+                    check_embedded: true,
+                });
+                names.push((name.clone(), id));
+            }
+        }
+        let s = problem
+            .build_fsi(&mut system, &rigid, &props, config, d.time_step)
+            .map_err(problem_error)?;
+        Ok(SphFsi {
+            fsi: s.fsi,
+            system,
+            ground: s.ground,
+            bodies: names,
+            removed: s.removed,
+            step: self.step,
+        })
+    }
+}
+
 fn fluid_refusal<T>(name: &str, reason: impl Into<String>) -> Result<T, BuildError> {
     Err(BuildError {
         part: Part::Fluid,

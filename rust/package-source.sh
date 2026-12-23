@@ -29,4 +29,4 @@ git archive --format=tar.gz --prefix=chrono-rs/ HEAD -- \
     data/vehicle/terrain/crg_roads/halfround_10in.crg data/vehicle/terrain/crg_roads/circle_50m_left.crg data/vehicle/terrain/crg_roads/handmade_curved_banked_sloped.crg data/vehicle/terrain/crg_roads/handmade_straight.crg \
     data/vehicle/terrain/crg_roads/handmade_straight_double.crg data/vehicle/terrain/crg_roads/handmade_straight_minimalist.crg data/vehicle/terrain/crg_roads/handmade_arc.crg data/vehicle/terrain/crg_roads/handmade_curved.crg data/vehicle/terrain/crg_roads/handmade_curved_minimalist.crg \
     data/vehicle/terrain/crg_roads/handmade_banked.crg data/vehicle/terrain/crg_roads/handmade_sloped.crg \
-    data/vehicle/generic/driver/Sample_Maneuver.txt data/fsi-tdpf/sphere_5.0/sphere.h5 data/fsi-tdpf/sphere_0.12/sphere.h5 data/fsi-tdpf/oswec/oswec.h5
+    data/vehicle/generic/driver/Sample_Maneuver.txt data/fsi-tdpf/sphere_5.0/sphere.h5 data/fsi-tdpf/sphere_0.12/sphere.h5 data/fsi-tdpf/oswec/oswec.h5 data/fsi-tdpf/rm3/rm3.h5

@@ -47,6 +47,9 @@ close(u, 42.3456, TOL, "u"); close(v, -1.25, TOL, "v");
 // Clamped queries and the finite-difference normal.
 const edge = halfround.getHeight([50.03, 3, 0]);
 assert.equal(halfround.getHeight([50.03, 9, 5]), edge);
+const clamped = halfround.getPoint([50.03, 9, 5]);
+close(clamped[0], 50.03, TOL, "point x"); close(clamped[1], 3, TOL, "point y");
+assert.equal(clamped[2], edge);
 const at = [50, 0.4, 0], d = 0.05;
 const z0 = halfround.getHeight(at), zf = halfround.getHeight([50.05, 0.4, 0]), zl = halfround.getHeight([50, 0.45, 0]);
 const n = [-(zf - z0) * d, -(zl - z0) * d, d * d], norm = Math.sqrt(n[0] ** 2 + n[1] ** 2 + n[2] ** 2);
