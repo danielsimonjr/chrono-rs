@@ -89,7 +89,7 @@ impl System {
         for (variable, body) in d.variables().iter().zip(&self.bodies) {
             if variable.is_disabled() != body.fixed
                 || !variable.is_diagonal()
-                || variable.mass() != mass(body)
+                || *variable.mass() != mass(body)
             {
                 return Err(Error::ConstraintFailure);
             }

@@ -738,6 +738,7 @@ solver-stack.csv	solver-stack		cpp.csv
 solver-steps.csv	solver-steps		cpp.csv
 solver-sweep-archive.csv	solver-sweep-archive		cpp.csv
 solver-sweep.csv	solver-sweep		cpp.csv
+solver-variable-kinds.csv	solver-variable-kinds		solver-variable-kinds.csv
 solver-variables.csv	solver-variables		cpp.csv
 sph-bce.csv	sph-bce		sph-bce.csv
 sph-problem.csv	sph-problem		sph-problem.csv

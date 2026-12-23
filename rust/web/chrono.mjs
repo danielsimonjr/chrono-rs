@@ -14922,17 +14922,83 @@ export async function createSparseMatrix(source, options) {
 }
 
 const variableInstances = new WeakSet();
+const sharedRecords = new WeakMap();
+
+// ChSharedMassBody: a mass (kg) and inertia (kg m^2) that blocks of kind "sharedBody" read after setSharedMass. An edit
+// reaches every such block. A zero or nonfinite mass and a singular inertia are refused with the record unchanged.
+export async function createSharedBodyMass(source) {
+    const holder = await createVariables(source, { kind: "sharedBody" });
+    const blocks = new Set();
+    const wasm = holder.wasmInstance;
+    const record = {
+        mass: () => holder.bodyMass(),
+        inverseMass: () => 1 / holder.bodyMass(),
+        inertia: () => holder.bodyInertia(),
+        inverseInertia: () => holder.bodyInverseInertia(),
+        setMass(mass) { update([mass, ...holder.bodyInertia()]); },
+        setInertia(inertia) {
+            const flat = Array.isArray(inertia) && inertia.length === 3 ? inertia.flat() : Array.from(inertia ?? []);
+            check(flat.length === 9);
+            update([holder.bodyMass(), ...flat]);
+        },
+        // ChSharedMassBody::ArchiveOut and ArchiveIn under a record name: the mass only, as C++ writes it.
+        archiveJSON(name = "shared") {
+            check(typeof name === "string" && name.length >= 1 && name.length <= 64);
+            writeText(wasm, name);
+            const n = wasm.variables_shared_archive();
+            check(n > 0);
+            return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, n));
+        },
+        readArchive(text, name = "shared") {
+            check(typeof name === "string" && name.length >= 1 && name.length <= 64);
+            check(typeof text === "string" && text.length > 0 && text.length <= 4096);
+            const bytes = new TextEncoder().encode(name);
+            writeBytes(wasm, bytes, new TextEncoder().encode(text));
+            check(wasm.variables_shared_read(bytes.length));
+            for (const b of blocks) b.setSharedMass(record);
+        },
+        detach: block => blocks.delete(block),
+    };
+    const update = values => {
+        holder.setSharedRecord(values);
+        for (const b of blocks) b.setSharedMass(record);
+    };
+    sharedRecords.set(record, blocks);
+    return record;
+}
 
 // Dense ChVariablesGeneric or ChVariablesGenericDiagonalMass. Dense mass and
 // inverse are independent row-major arrays. Diagonal blocks divide directly.
+// kind selects a ChVariables class in place of dof and diagonal: "body" (ChVariablesBodyOwnMass), "sharedBody"
+// (ChVariablesBodySharedMass, with its own unit record until setSharedMass), "node" (ChVariablesNode) or "shaft"
+// (ChVariablesShaft). Body blocks read as dense 6 x 6 matrices, node and shaft blocks as diagonal ones.
+const variableKinds = ["body", "sharedBody", "node", "shaft"];
 export async function createVariables(source, options = {}) {
     check(Object.prototype.toString.call(options) === "[object Object]");
-    const { dof = 1, diagonal = false, ...unknown } = options;
+    const { kind, ...rest } = options;
+    check(kind === undefined || (variableKinds.includes(kind) && !("dof" in rest) && !("diagonal" in rest)));
+    const kindIndex = kind === undefined ? -1 : variableKinds.indexOf(kind);
+    const { dof = [6, 6, 3, 1][kindIndex] ?? 1, diagonal = kindIndex >= 2, ...unknown } = rest;
     check(!Object.keys(unknown).length && typeof diagonal === "boolean");
     check(Number.isInteger(dof) && dof >= 1 && dof <= (diagonal ? 250000 : 1024));
     const module = source instanceof WebAssembly.Module ? source : await WebAssembly.compile(source);
     const wasm = await instantiate(module);
-    check(wasm.variables_new(dof, diagonal));
+    check(kindIndex >= 0 ? wasm.variables_new_kind(kindIndex) : wasm.variables_new(dof, diagonal));
+    const kindGet = field => {
+        const n = wasm.variables_kind_get(field);
+        check(n > 0);
+        return geometryResult(wasm, n);
+    };
+    const kindSet = (field, values) => {
+        writeVectors(wasm, wasm.mesh_values, values);
+        check(wasm.variables_kind_set(field));
+    };
+    const matrix3 = m => {
+        const flat = Array.isArray(m) && m.length === 3 ? m.flat() : Array.from(m ?? []);
+        check(flat.length === 9);
+        return flat;
+    };
+    let shared = null;
     const get = field => geometryResult(wasm, wasm.variables_get(field));
     const set = (field, v) => {
         check(v?.length === (field < 2 || diagonal ? dof : dof*dof));
@@ -14977,8 +15043,85 @@ export async function createVariables(source, options = {}) {
             const target = sparseInstances.get(matrix);
             const valid = n => Number.isInteger(n) && n >= 0 && n + offset() < 250000;
             check(target && valid(startRow) && valid(startColumn) && Number.isFinite(scale));
+            if (kindIndex === 0 || kindIndex === 1) {
+                // The 3 mass entries, then the 9 inertia entries, as C++ sets them. Check the size before any write.
+                check(startRow + offset() + 6 <= matrix.rows && startColumn + offset() + 6 <= matrix.columns);
+                const [r, c] = [startRow + offset(), startColumn + offset()];
+                writeVectors(target, target.mesh_values, [1, 1, 1].map(() => kindGet(0)[0]));
+                check(target.sparse_matrix_block(r, c, 3, true, scale));
+                writeVectors(target, target.mesh_values, kindGet(1));
+                check(target.sparse_matrix_block(r + 3, c + 3, 3, false, scale));
+                return;
+            }
             writeVectors(target, target.mesh_values, get(2));
             check(target.sparse_matrix_block(startRow + offset(), startColumn + offset(), dof, diagonal, scale));
+        },
+        className: () => ["ChVariablesGeneric", "ChVariablesGenericDiagonalMass", "ChVariablesBodyOwnMass",
+            "ChVariablesBodySharedMass", "ChVariablesNode", "ChVariablesShaft"][kindGet(8)[0]],
+        // ChVariablesBody getters: mass (kg), 3 x 3 inertia and inverse inertia by rows (kg m^2).
+        bodyMass: () => kindGet(0)[0],
+        bodyInertia: () => kindGet(1),
+        bodyInverseInertia: () => kindGet(2),
+        // ChVariablesBodyOwnMass setters: a zero mass gets the inverse 1e32; a singular inertia is refused.
+        setBodyMass: mass => kindSet(0, [mass]),
+        setBodyInertia: inertia => kindSet(1, matrix3(inertia)),
+        // ChVariablesBodySharedMass: read the record of a createSharedBodyMass object, which updates this block on edits.
+        setSharedMass(record) {
+            check(kindIndex === 1 && sharedRecords.has(record));
+            kindSet(2, [record.mass(), ...record.inertia()]);
+            if (shared !== record) shared?.detach(block);
+            sharedRecords.get(record).add(block);
+            shared = record;
+        },
+        sharedMass: () => shared,
+        setSharedRecord: values => kindSet(2, values),
+        wasmInstance: wasm,
+        nodeMass: () => kindGet(3)[0],
+        setNodeMass: mass => kindSet(3, [mass]),
+        shaftInertia: () => kindGet(4)[0],
+        shaftInverseInertia: () => kindGet(5)[0],
+        setShaftInertia: inertia => kindSet(4, [inertia]),
+        // The index of the shaft (ChVariablesShaft::GetShaft), or null.
+        shaftIndex() {
+            const i = kindGet(6)[0];
+            return i < 0 ? null : i;
+        },
+        setShaftIndex(index) {
+            check(index === null || (Number.isInteger(index) && index >= 0));
+            kindSet(5, [index ?? -1]);
+        },
+        // ChVariablesBody and ChVariablesNode user data: an integer tag or null.
+        userData() {
+            const t = kindGet(7)[0];
+            return t < 0 ? null : t;
+        },
+        setUserData(tag) {
+            check(tag === null || (Number.isSafeInteger(tag) && tag >= 0));
+            kindSet(6, [tag ?? -1]);
+        },
+        // operator= of the ChVariables classes: copy another block of the same class. compiledQuirks keeps the inverse
+        // inertia of a shaft, as C++ ChVariablesShaft::operator= does. A shared body copies the values of the record.
+        assignFrom(other, compiledQuirks = false) {
+            check(variableInstances.has(other) && typeof compiledQuirks === "boolean");
+            const snapshot = other.snapshot();
+            writeVectors(wasm, wasm.mesh_values, snapshot);
+            check(wasm.variables_assign(compiledQuirks));
+        },
+        snapshot() {
+            const n = wasm.variables_snapshot();
+            check(n > 0);
+            return geometryResult(wasm, n);
+        },
+        // The JSON archive of the class (keys sorted, compact) and its reader; generic blocks give the metadata record.
+        archiveJSON() {
+            const n = wasm.variables_archive();
+            check(n > 0);
+            return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, n));
+        },
+        readArchive(text) {
+            check(typeof text === "string" && text.length <= 4096);
+            writeText(wasm, text);
+            check(wasm.variables_read());
         },
         // Linux C++ ChVariables serializes only block size, offset and activation.
         metadataJSON() {
@@ -14991,6 +15134,12 @@ export async function createVariables(source, options = {}) {
             check(wasm.variables_read());
         },
         async clone() {
+            if (kind !== undefined) {
+                const copy = await createVariables(module, { kind });
+                copy.assignFrom(block);
+                if (shared) copy.setSharedMass(shared);
+                return copy;
+            }
             const snapshot = [get(0), get(1), get(2), diagonal ? null : get(3), offset(), disabled()];
             const copy = await createVariables(module, { dof, diagonal });
             copy.setState(snapshot[0]);

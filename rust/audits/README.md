@@ -37,7 +37,7 @@ item or a test that never names the item.
 | src/chrono/particlefactory | 9 | 170 | 96 | 0 | 74 | 43.5% |
 | src/chrono/physics | 110 | 3593 | 2157 | 0 | 1436 | 40.0% |
 | src/chrono/serialization | 7 | 417 | 360 | 0 | 57 | 13.7% |
-| src/chrono/solver | 48 | 816 | 429 | 0 | 387 | 47.4% |
+| src/chrono/solver | 48 | 816 | 355 | 8 | 453 | 56.1% |
 | src/chrono/timestepper | 8 | 316 | 43 | 0 | 273 | 86.4% |
 | src/chrono/utils | 18 | 658 | 381 | 0 | 277 | 42.1% |
 | src/chrono_cascade | 7 | 35 | 10 | 11 | 14 | 58.3% |
@@ -194,7 +194,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1522 | 30014 | 13902 | 1966 | 14146 | 50.4% |
+| **All folders** | 1522 | 30014 | 13828 | 1974 | 14212 | 50.7% |
 
 ## Entries by header
 
@@ -660,14 +660,14 @@ item or a test that never names the item.
 | [ChSolverPSOR.h](ChSolverPSOR.h.tsv) | 5 | 0 | 0 | 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 | 100.0% | 100.0% | 100.0% |
 | [ChSolverVI.h](ChSolverVI.h.tsv) | 2 | 1 | 0 | 1 | 1 / 0 / 1 | 1 / 0 / 1 | 1 / 0 / 1 | 50.0% | 50.0% | 50.0% |
 | [ChSystemDescriptor.h](ChSystemDescriptor.h.tsv) | 51 | 1 | 0 | 50 | 1 / 0 / 50 | 1 / 0 / 50 | 1 / 0 / 50 | 98.0% | 98.0% | 98.0% |
-| [ChVariables.h](ChVariables.h.tsv) | 19 | 2 | 0 | 17 | 2 / 0 / 17 | 2 / 0 / 17 | 2 / 0 / 17 | 89.5% | 89.5% | 89.5% |
-| [ChVariablesBody.h](ChVariablesBody.h.tsv) | 10 | 6 | 0 | 4 | 5 / 0 / 5 | 5 / 0 / 5 | 6 / 0 / 4 | 50.0% | 50.0% | 40.0% |
-| [ChVariablesBodyOwnMass.h](ChVariablesBodyOwnMass.h.tsv) | 17 | 11 | 0 | 6 | 3 / 0 / 14 | 3 / 0 / 14 | 11 / 0 / 6 | 82.4% | 82.4% | 35.3% |
-| [ChVariablesBodySharedMass.h](ChVariablesBodySharedMass.h.tsv) | 31 | 31 | 0 | 0 | 31 / 0 / 0 | 31 / 0 / 0 | 31 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChVariablesGeneric.h](ChVariablesGeneric.h.tsv) | 10 | 1 | 0 | 9 | 1 / 0 / 9 | 1 / 0 / 9 | 1 / 0 / 9 | 90.0% | 90.0% | 90.0% |
-| [ChVariablesGenericDiagonalMass.h](ChVariablesGenericDiagonalMass.h.tsv) | 9 | 1 | 0 | 8 | 1 / 0 / 8 | 1 / 0 / 8 | 1 / 0 / 8 | 88.9% | 88.9% | 88.9% |
-| [ChVariablesNode.h](ChVariablesNode.h.tsv) | 14 | 14 | 0 | 0 | 12 / 0 / 2 | 12 / 0 / 2 | 14 / 0 / 0 | 14.3% | 14.3% | 0.0% |
-| [ChVariablesShaft.h](ChVariablesShaft.h.tsv) | 15 | 8 | 0 | 7 | 5 / 0 / 10 | 5 / 0 / 10 | 8 / 0 / 7 | 66.7% | 66.7% | 46.7% |
+| [ChVariables.h](ChVariables.h.tsv) | 19 | 0 | 1 | 18 | 0 / 1 / 18 | 0 / 1 / 18 | 0 / 1 / 18 | 100.0% | 100.0% | 100.0% |
+| [ChVariablesBody.h](ChVariablesBody.h.tsv) | 10 | 0 | 1 | 9 | 0 / 1 / 9 | 0 / 1 / 9 | 0 / 1 / 9 | 100.0% | 100.0% | 100.0% |
+| [ChVariablesBodyOwnMass.h](ChVariablesBodyOwnMass.h.tsv) | 17 | 0 | 1 | 16 | 0 / 1 / 16 | 0 / 1 / 16 | 0 / 1 / 16 | 100.0% | 100.0% | 100.0% |
+| [ChVariablesBodySharedMass.h](ChVariablesBodySharedMass.h.tsv) | 31 | 0 | 1 | 30 | 0 / 1 / 30 | 0 / 1 / 30 | 0 / 1 / 30 | 100.0% | 100.0% | 100.0% |
+| [ChVariablesGeneric.h](ChVariablesGeneric.h.tsv) | 10 | 0 | 1 | 9 | 0 / 1 / 9 | 0 / 1 / 9 | 0 / 1 / 9 | 100.0% | 100.0% | 100.0% |
+| [ChVariablesGenericDiagonalMass.h](ChVariablesGenericDiagonalMass.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
+| [ChVariablesNode.h](ChVariablesNode.h.tsv) | 14 | 0 | 1 | 13 | 0 / 1 / 13 | 0 / 1 / 13 | 0 / 1 / 13 | 100.0% | 100.0% | 100.0% |
+| [ChVariablesShaft.h](ChVariablesShaft.h.tsv) | 15 | 0 | 1 | 14 | 0 / 1 / 14 | 0 / 1 / 14 | 0 / 1 / 14 | 100.0% | 100.0% | 100.0% |
 | [ChAssemblyAnalysis.h](ChAssemblyAnalysis.h.tsv) | 21 | 1 | 0 | 20 | 1 / 0 / 20 | 1 / 0 / 20 | 1 / 0 / 20 | 95.2% | 95.2% | 95.2% |
 | [ChIntegrable.h](ChIntegrable.h.tsv) | 46 | 2 | 0 | 44 | 2 / 0 / 44 | 2 / 0 / 44 | 2 / 0 / 44 | 95.7% | 95.7% | 95.7% |
 | [ChState.h](ChState.h.tsv) | 23 | 0 | 0 | 23 | 0 / 0 / 23 | 0 / 0 / 23 | 0 / 0 / 23 | 100.0% | 100.0% | 100.0% |
@@ -1722,7 +1722,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30014 | 13902 | 1966 | 14146 | 10756 / 1970 / 17288 | 12610 / 1971 / 15433 | 12773 / 1984 / 15257 | 61.6% | 55.0% | 54.4% |
+| **All reviewed declarations** | 30014 | 13828 | 1974 | 14212 | 10696 / 1978 / 17340 | 12550 / 1979 / 15485 | 12699 / 1992 / 15323 | 61.8% | 55.2% | 54.7% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

@@ -251,9 +251,9 @@ pub extern "C" fn descriptor_vector(kind: u32, scale: f64, index: usize, split: 
                     ];
                     out.extend_from_slice(v.state());
                     out.extend_from_slice(v.force());
-                    out.extend_from_slice(v.mass());
+                    out.extend_from_slice(&v.mass());
                     if let Some(inverse) = v.inverse_mass() {
-                        out.extend_from_slice(inverse);
+                        out.extend_from_slice(&inverse);
                     }
                     out
                 }

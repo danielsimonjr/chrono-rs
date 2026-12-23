@@ -441,6 +441,21 @@ Armijo window and retry limit. Set `recordViolation` to inspect the
 iteration histories. Use the dedicated contact wrapper for contact triples
 alone.
 
+### Body, node and shaft variable blocks
+
+`variables::Variables::body`, `shared_body`, `node` and `shaft` (and the
+`kind` option of `createVariables`) are ChVariablesBodyOwnMass,
+ChVariablesBodySharedMass, ChVariablesNode and ChVariablesShaft. Each kind
+keeps the operation order of its C++ products, so `solver_variable_kinds.rs`
+replays the products, the paste, the getters and the JSON archives of 13
+C++ cases bit for bit. A `BodyMass` (ChSharedMassBody,
+`createSharedBodyMass`) is shared through `SharedBodyMass` handles: an edit
+reaches every block that holds it. A zero body mass gets the inverse 1e32
+as in C++; a singular inertia, a zero shared mass and a zero shaft inertia
+are refused with the block unchanged. ChVariablesShaft::operator= of C++
+does not copy the inverse inertia; `assign_from(other, true)` reproduces
+that, `false` copies it.
+
 ### Active-set correction of singular joint sets
 
 `solver::refine` and `solveRefine` correct the impulses of scalar rows
