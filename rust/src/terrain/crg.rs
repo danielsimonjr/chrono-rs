@@ -1003,6 +1003,22 @@ fn from_iso(p: Vec3) -> Vec3 {
     )
 }
 
+/// ChWorldFrame::ToISO with the default world frame: the same product.
+fn to_iso(p: Vec3) -> Vec3 {
+    from_iso(p)
+}
+
+/// ChClampValue: NaN stays NaN, and no panic for crossed limits.
+fn clamp_value(x: f64, lo: f64, hi: f64) -> f64 {
+    if x < lo {
+        lo
+    } else if x > hi {
+        hi
+    } else {
+        x
+    }
+}
+
 /// normalizeVector2 (crgEvaluv2xy.c:193).
 fn normalize(v: [f64; 2]) -> [f64; 2] {
     let length = (v[0] * v[0] + v[1] * v[1]).sqrt();
@@ -1163,10 +1179,11 @@ impl CrgTerrain {
 
     // (u, v) of a world location, clamped to the road.
     fn uv(&self, loc: Vec3) -> [f64; 2] {
-        let [u, v] = self.road.xy_to_uv(loc.x, loc.y);
+        let iso = to_iso(loc);
+        let [u, v] = self.road.xy_to_uv(iso.x, iso.y);
         let [u0, u1] = self.road.u_range();
         let [v0, v1] = self.road.v_range();
-        [u.clamp(u0, u1), v.clamp(v0, v1)]
+        [clamp_value(u, u0, u1), clamp_value(v, v0, v1)]
     }
 
     /// GetHeight: the road height below a location, its (u, v) clamped to
@@ -1194,13 +1211,14 @@ impl CrgTerrain {
     /// normal, as compiled.
     pub fn normal(&self, loc: Vec3) -> Option<Vec3> {
         let d = CRG_NORMAL_DELTA;
+        let iso = to_iso(loc);
         let z0 = self.height(loc);
-        let zf = self.height(loc + Vec3::new(d, 0., 0.));
-        let zl = self.height(loc + Vec3::new(0., d, 0.));
+        let zf = self.height(from_iso(iso + Vec3::new(d, 0., 0.)));
+        let zl = self.height(from_iso(iso + Vec3::new(0., d, 0.)));
         // pfront - p0 and pleft - p0 as the C++ forms them.
-        let p0 = Vec3::new(loc.x, loc.y, z0);
-        let r1 = Vec3::new(loc.x + d, loc.y, zf) - p0;
-        let r2 = Vec3::new(loc.x, loc.y + d, zl) - p0;
+        let p0 = Vec3::new(iso.x, iso.y, z0);
+        let r1 = Vec3::new(iso.x + d, iso.y, zf) - p0;
+        let r2 = Vec3::new(iso.x, iso.y + d, zl) - p0;
         let n = r1.cross(r2);
         if n.z <= 0. {
             None
