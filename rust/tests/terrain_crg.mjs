@@ -216,6 +216,7 @@ await assert.rejects(createCrgTerrain(module, halfroundBytes, { name: "x".repeat
 await assert.rejects(createCrgTerrain(module, halfroundBytes, { bogus: 1 }));
 assert.equal(straight.wasm.crg_terrain_query(NaN, 0, 0), 0);
 assert.equal(straight.wasm.crg_terrain_curve(3), 0);
+assert.equal(straight.wasm.crg_terrain_get(3, 0, 0, 0), 0);
 assert.equal(straight.wasm.crg_terrain_export(4), 0);
 
 // Limits: 2**21 values, 2**18 u nodes and 2**18 mesh vertices, each accepted

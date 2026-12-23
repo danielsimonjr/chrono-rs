@@ -143,6 +143,32 @@ pub extern "C" fn crg_terrain_query(x: f64, y: f64, z: f64) -> usize {
     values.map_or(0, output)
 }
 
+/// One getter at a location, as a single C++ call (each moves the search
+/// history as that call does): GetHeight (0, 1 value), GetPoint (1, 3
+/// values) or GetNormal (2, 3 values, NaN where it throws).
+#[no_mangle]
+pub extern "C" fn crg_terrain_get(kind: u32, x: f64, y: f64, z: f64) -> usize {
+    if !(x.is_finite() && y.is_finite() && z.is_finite()) {
+        return 0;
+    }
+    let loc = Vec3::new(x, y, z);
+    let values = with_crg(|t| match kind {
+        0 => Some(vec![t.height(loc)]),
+        1 => {
+            let p = t.point(loc);
+            Some(vec![p.x, p.y, p.z])
+        }
+        2 => {
+            let n = t
+                .normal(loc)
+                .unwrap_or(Vec3::new(f64::NAN, f64::NAN, f64::NAN));
+            Some(vec![n.x, n.y, n.z])
+        }
+        _ => None,
+    });
+    values.map_or(0, output)
+}
+
 /// crgEvaluv2xy, crgEvaluv2z and crgEvaluv2pk at road coordinates (u, v),
 /// unclamped: x, y, 1 and z (0 and 0 where crgEvaluv2z refuses), phi,
 /// curvature: 6 values.

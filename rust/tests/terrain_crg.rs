@@ -453,9 +453,24 @@ fn heights_follow_the_options_and_grid_nans() {
     let road = CrgRoad::parse(&none).unwrap();
     assert!(road.uv_to_z(-0.1, 0.).is_none() && road.uv_to_z(22.1, 0.).is_none());
     assert!(road.uv_to_z(11., 1.6).is_none() && road.uv_to_z(11., 1.).is_some());
-    // GetHeight returns 0 where crgEvaluv2z refuses, as compiled.
-    let t = CrgTerrain::from_road(road, "none", false, true);
-    assert!(t.height(Vec3::new(11., 0.5, 0.)) != 0.);
+    // Roadside posts 0.1 m outside the edges, where crgEvaluv2z refuses:
+    // their centres are 0.5 m above 0, as compiled. The clamped GetHeight
+    // and GetPoint stay on the road.
+    let mut t = CrgTerrain::from_road(road, "none", false, true);
+    assert!(t.set_post_distance(10.));
+    let posts = t.posts();
+    assert_eq!(posts.len(), 2);
+    assert!(posts.iter().all(|[l, r]| l.z == 0.5 && r.z == 0.5));
+    let h = t.height(Vec3::new(11., 5., 0.));
+    assert!(h != 0. && h == t.road().uv_to_z(11., 1.5).unwrap());
+    // A long section 1e300 m to the left: no mesh rather than an overflow.
+    let far = replace(
+        &file("handmade_curved"),
+        "D:long section at v =  1.500,m",
+        "D:long section at v =  1e300,m",
+    );
+    let t = CrgTerrain::from_road(CrgRoad::parse(&far).unwrap(), "far", false, true);
+    assert!(t.mesh_vertices().is_none() && t.mesh().is_none());
 }
 
 #[test]

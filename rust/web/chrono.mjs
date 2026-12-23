@@ -11670,13 +11670,16 @@ export async function createCrgTerrain(source, bytes, options = {}) {
         // GetHeight, GetPoint, GetNormal (null where it throws) and GetCoefficientFriction (without the
         // functor) from one evaluation, in that order.
         query,
-        getHeight: loc => query(loc).height,
-        getPoint: loc => query(loc).point,
-        // null where the C++ GetNormal throws.
-        getNormal: loc => query(loc).normal,
+        // GetHeight, GetPoint and GetNormal (null where the C++ throws), one call each.
+        getHeight: loc => result(wasm.crg_terrain_get(0, ...point(loc)))[0],
+        getPoint: loc => Array.from(result(wasm.crg_terrain_get(1, ...point(loc)))),
+        getNormal(loc) {
+            const n = Array.from(result(wasm.crg_terrain_get(2, ...point(loc))));
+            return Number.isNaN(n[0]) ? null : n;
+        },
         getCoefficientFriction(loc) {
-            const q = query(loc);
-            return functor ? Math.fround(functor(point(loc))) : q.friction;
+            const p = point(loc);
+            return functor ? Math.fround(functor(p)) : result(wasm.crg_terrain_info())[17];
         },
         // ChTerrain::RegisterFrictionFunctor; null removes it.
         registerFrictionFunctor(fn) { check(fn === null || typeof fn === "function"); functor = fn; },

@@ -1356,12 +1356,12 @@ impl CrgTerrain {
         let [u0, u1] = self.road.u_range();
         let [v0, v1] = self.road.v_range();
         let [du, dv] = self.road.increments();
-        let nu = ((u1 - u0) / du) as usize + 1;
+        let nu = (((u1 - u0) / du) as usize).checked_add(1)?;
         let vs: Vec<f64> = if self.simplified {
             vec![v0, -0.05, 0., 0.05, v1]
         } else {
             let nv = if dv > 0. {
-                ((v1 - v0) / dv) as usize + 1
+                (((v1 - v0) / dv) as usize).checked_add(1)?
             } else {
                 1
             };
