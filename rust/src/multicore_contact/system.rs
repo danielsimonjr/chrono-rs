@@ -15,12 +15,13 @@
 //! and its angular velocity is read back through Gl, so a replay follows the
 //! compiled rounding. Units are SI: kg, m, s, N; linear velocities in the
 //! world frame (m/s), angular velocities in the body frame (rad/s) unless a
-//! name says otherwise. Bilateral rows of links enter the step as inputs
-//! ([`SystemNsc::set_bilaterals`]): the link kinematics that form them, the
-//! rows of shafts and motors and the 3-DOF containers are not part of this
-//! step.
+//! name says otherwise. The rows of `ChLinkLock` links are computed at the
+//! start of each step ([`SystemNsc::add_link`], [`super::links`]); other
+//! bilateral rows enter as inputs ([`SystemNsc::set_bilaterals`]).
 
-use super::constraints::{BilateralRow, Body as RowBody, RigidRigid, MAX_BODIES};
+use super::constraints::{BilateralRow, Body as RowBody, NodeInput, RigidRigid, MAX_BODIES};
+use super::links::{link_rows, LinkLock, MAX_LINKS};
+use super::particles::{particle_neighbors, ParticleContainer};
 use super::settings::{SolverSettings, SolverType};
 use super::smc;
 use super::solver::{Outcome, RhsUpdate, SolverMemory};
@@ -120,6 +121,20 @@ impl RigidBody {
         })
     }
 
+    /// `SetPos` and `SetRot`: the center of mass in m and a unit orientation.
+    /// As `ChBody::SetRot`, the stored quaternion derivative is kept, so a
+    /// prescribed angular velocity is set after the pose. Returns false and
+    /// keeps the pose for a non-finite position or a rotation that is not a
+    /// unit quaternion.
+    pub fn set_pose(&mut self, position: Vec3, rotation: Quat) -> bool {
+        let ok = position.is_finite() && unit(rotation);
+        if ok {
+            self.position = position;
+            self.rotation = rotation;
+        }
+        ok
+    }
+
     /// `SetPosDt` in m/s. Returns false and keeps the velocity if it is not
     /// finite.
     pub fn set_velocity(&mut self, v: Vec3) -> bool {
@@ -160,6 +175,29 @@ impl RigidBody {
         ok
     }
 
+    /// `SetPos`: the center of mass, m. False, with the position
+    /// unchanged, for a non-finite value.
+    pub fn set_position(&mut self, p: Vec3) -> bool {
+        let ok = p.is_finite();
+        if ok {
+            self.position = p;
+        }
+        ok
+    }
+
+    /// `SetRot`: the orientation as given, not normalized. False, with the
+    /// rotation unchanged, for a non-finite value or a norm outside 0.5 to
+    /// 1.5. A step refuses a body whose squared norm is more than 1e-9 from
+    /// 1, so a caller normalizes a rotation read with few digits.
+    pub fn set_rotation(&mut self, q: Quat) -> bool {
+        let n = (q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z).sqrt();
+        let ok = q.is_finite() && n > 0.5 && n < 1.5;
+        if ok {
+            self.rotation = q;
+        }
+        ok
+    }
+
     /// `SetFixed`: a fixed body is inactive, with zero inverse mass.
     pub fn set_fixed(&mut self, fixed: bool) {
         self.fixed = fixed;
@@ -191,6 +229,16 @@ impl RigidBody {
     /// `GetAngVelLocal`: Gl(q) applied to the quaternion derivative, rad/s.
     pub fn angular_velocity_local(&self) -> Vec3 {
         crate::mbd_matrix::gl_times_q(self.rotation, self.rotation_dt)
+    }
+    /// `GetAngVelParent`: Gw(q) applied to the quaternion derivative, rad/s.
+    pub fn angular_velocity_parent(&self) -> Vec3 {
+        let (q, d) = (self.rotation, self.rotation_dt);
+        let (e0, e1, e2, e3) = (2. * q.w, 2. * q.x, 2. * q.y, 2. * q.z);
+        Vec3::new(
+            -e1 * d.w + e0 * d.x + -e3 * d.y + e2 * d.z,
+            -e2 * d.w + e3 * d.x + e0 * d.y + -e1 * d.z,
+            -e3 * d.w + -e2 * d.x + e1 * d.y + e0 * d.z,
+        )
     }
     /// `GetRotDt`, 1/s.
     pub fn rotation_dt(&self) -> Quat {
@@ -259,9 +307,13 @@ pub struct SystemNsc {
     contact_limit: usize,
     // The link constraints of the system descriptor for the next steps.
     bilaterals: Vec<BilateralRow>,
+    // The ChLinkLock links whose rows each step computes first.
+    links: Vec<LinkLock>,
     // Step lengths, lambda_max and the power vector between solves.
     memory: SolverMemory,
     last: Option<StepData>,
+    // The 3-DOF container of Add3DOFContainer.
+    particles: Option<ParticleContainer>,
 }
 
 impl Default for SystemNsc {
@@ -297,14 +349,28 @@ impl SystemNsc {
             residual: 0.,
             contact_limit: super::solver::MAX_CONTACTS,
             bilaterals: Vec::new(),
+            links: Vec::new(),
             memory: SolverMemory::default(),
             last: None,
+            particles: None,
         }
+    }
+
+    /// `Add3DOFContainer` with a `ChParticleContainer`: the particles take
+    /// part in every later step (see [`super::particles`]), replacing an
+    /// earlier container.
+    pub fn set_particles(&mut self, container: ParticleContainer) {
+        self.particles = Some(container);
+    }
+
+    /// The particle container, if any.
+    pub fn particles(&self) -> Option<&ParticleContainer> {
+        self.particles.as_ref()
     }
 
     /// `AddBody` with the collision model of the body: each shape with its
     /// contact material (family 1, mask 0x7fff). Returns the body index, or
-    /// `None` with nothing added for more than 4096 bodies or a shape or
+    /// `None` with nothing added for more than [`MAX_BODIES`] bodies or a shape or
     /// material that the collision system or `ChContactMaterialNSC` rejects.
     pub fn add_body(
         &mut self,
@@ -315,7 +381,13 @@ impl SystemNsc {
         if index >= MAX_BODIES || shapes.iter().any(|(_, m)| !m.valid()) {
             return None;
         }
-        let (collision, materials) = add_shapes(&self.collision, &self.materials, index, shapes)?;
+        let (collision, materials) = add_shapes(
+            &self.collision,
+            &self.materials,
+            index,
+            (FAMILY, MASK),
+            shapes,
+        )?;
         self.collision = collision;
         self.materials = materials;
         self.bodies.push(body);
@@ -336,6 +408,16 @@ impl SystemNsc {
     /// (`collision_settings`).
     pub fn collision_mut(&mut self) -> &mut CollisionSystem {
         &mut self.collision
+    }
+
+    /// Move the triangle shapes of body `body` before the next step: the
+    /// vertices of each, relative to the body frame, in the order the body
+    /// added them, as `ChVehicleCosimTerrainNodeGranularOMP::UpdateMeshProxy`
+    /// writes them into `shape_data.triangle_rigid` (the body pose and
+    /// velocity are set with [`Self::body_mut`]). False, with nothing
+    /// changed, as [`CollisionSystem::set_body_triangles`] refuses.
+    pub fn set_body_triangles(&mut self, body: usize, triangles: &[[Vec3; 3]]) -> bool {
+        self.collision.set_body_triangles(body, triangles)
     }
 
     /// `GetSettings()->solver`. `Setup` overwrites `tol_speed` with
@@ -403,6 +485,33 @@ impl SystemNsc {
         &self.bilaterals
     }
 
+    /// `AddLink` of a [`LinkLock`]: every step computes its rows from the
+    /// poses at the start of the step (`UpdateLinks`), ahead of the rows of
+    /// [`Self::set_bilaterals`]. Returns the link index, or `None` with
+    /// nothing added for a body index out of range or more than
+    /// [`MAX_LINKS`] links.
+    pub fn add_link(&mut self, link: LinkLock) -> Option<usize> {
+        add_link(&mut self.links, link, self.bodies.len())
+    }
+
+    /// The links of the system, in the order of `AddLink`.
+    pub fn links(&self) -> &[LinkLock] {
+        &self.links
+    }
+
+    /// The rows that the links and [`Self::set_bilaterals`] give a step of
+    /// `dt` from the current poses, in descriptor order. `None` for an
+    /// invalid step or a non-finite row.
+    pub fn bilateral_rows(&self, dt: f64) -> Option<Vec<BilateralRow>> {
+        step_rows(
+            &self.links,
+            &self.bilaterals,
+            &self.bodies,
+            &self.solver,
+            dt,
+        )
+    }
+
     /// `SetGravitationalAcceleration`, m/s². False for a non-finite value.
     pub fn set_gravity(&mut self, g: Vec3) -> bool {
         let ok = g.is_finite();
@@ -435,6 +544,13 @@ impl SystemNsc {
         self.last.as_ref().map_or(&[], |d| &d.gamma)
     }
 
+    /// The rows of the last step (`host_data` `D_T`, `M_invD`, `E` and the
+    /// row layout), whose [`RigidRigid::problem`] is the Schur problem the
+    /// step solved; `None` before the first step.
+    pub fn last_rows(&self) -> Option<&RigidRigid> {
+        self.last.as_ref().map(|d| &d.rows)
+    }
+
     /// The Lagrange multipliers of the bilateral rows of the last step, as
     /// `SetLagrangeMultiplier` stores them in the constraints, N·s.
     pub fn bilateral_impulses(&self) -> &[f64] {
@@ -452,6 +568,113 @@ impl SystemNsc {
             Some(d) if !d.contacts.is_empty() => d.rows.contact_forces(&d.gamma, d.step),
             _ => Some(vec![0.; 6 * self.bodies.len()]),
         }
+    }
+
+    // The 3-DOF rows of the last step: the step data, the first container
+    // row, the body count and the particle count of that step. `None`
+    // before the first step and when the bodies or the particle count
+    // changed since (the rows then belong to another system).
+    fn last_nodes(&self) -> Option<(&StepData, usize, usize, usize)> {
+        let d = self.last.as_ref()?;
+        let problem = d.rows.problem();
+        let np = problem.nodes().particles;
+        let nb = (d.rows.m_inv_rows().checked_sub(3 * np)?) / 6;
+        let current = self.particles.as_ref().map_or(0, ParticleContainer::len);
+        (nb == self.bodies.len() && np == current)
+            .then(|| (d, problem.unilaterals() + problem.bilaterals(), nb, np))
+    }
+
+    /// `Ch3DOFContainer::CalculateContactForces` of the particle or fluid
+    /// container after the last step (`contact_forces`): `D γ / h` over
+    /// the rigid-particle normal rows, plus the same over their tangent
+    /// rows when `contact_mu` is not zero, one value per velocity column of
+    /// that step (six per body: force in the world frame in N, torque in
+    /// the body frame in N·m; then three per particle). Zero without
+    /// rigid-particle contacts, before the first step and after a change
+    /// of the bodies or of the particle count; `None` without a container.
+    pub fn particle_contact_forces(&self) -> Option<Vec<f64>> {
+        let c = self.particles.as_ref()?;
+        let zero = || Some(vec![0.; 6 * self.bodies.len() + 3 * c.len()]);
+        let Some((d, start, nb, np)) = self.last_nodes() else {
+            return zero();
+        };
+        let nodes = d.rows.problem().nodes();
+        let nfc = nodes.boundary.len();
+        if nfc == 0 {
+            return Some(vec![0.; 6 * nb + 3 * np]);
+        }
+        let mut out = d.rows.column_forces(&d.gamma, d.step, start..start + nfc)?;
+        if nodes.boundary_friction {
+            let tangent = start + nfc..start + 3 * nfc;
+            let t = d.rows.column_forces(&d.gamma, d.step, tangent)?;
+            out.iter_mut().zip(t).for_each(|(a, b)| *a += b);
+        }
+        Some(out)
+    }
+
+    /// `Ch3DOFContainer::GetBodyContactForce` and `GetBodyContactTorque`
+    /// of body `body` from [`Self::particle_contact_forces`]: the force of
+    /// the particles on the body (N, world frame) and its torque (N·m,
+    /// body frame). `None` without a container or for a body that the
+    /// last step did not hold.
+    pub fn particle_body_contact(&self, body: usize) -> Option<(Vec3, Vec3)> {
+        let f = self.particle_contact_forces()?;
+        let at = |k: usize| Vec3::new(f[k], f[k + 1], f[k + 2]);
+        (body < self.bodies.len()).then(|| (at(6 * body), at(6 * body + 3)))
+    }
+
+    // The particle columns of `D γ / h` over `count` container rows from
+    // `offset`, one vector per sorted particle; zero before the first step.
+    fn particle_forces(&self, offset: usize, count: usize) -> Option<Vec<Vec3>> {
+        let c = self.particles.as_ref()?;
+        let Some((d, start, nb, np)) = self.last_nodes() else {
+            return Some(vec![Vec3::ZERO; c.len()]);
+        };
+        let rows = start + offset..start + offset + count;
+        let f = d.rows.column_forces(&d.gamma, d.step, rows)?;
+        let p = &f[6 * nb..];
+        Some(
+            (0..np)
+                .map(|i| Vec3::new(p[3 * i], p[3 * i + 1], p[3 * i + 2]))
+                .collect(),
+        )
+    }
+
+    /// `ChFluidContainer::GetFluidForce`: the force of the density rows on
+    /// every sorted particle after the last step, `D γ / h` over those rows
+    /// with the artificial pressure of `PostSolve` in their impulses, N.
+    /// `None` without a fluid container.
+    pub fn fluid_forces(&self) -> Option<Vec<Vec3>> {
+        self.particles.as_ref()?.fluid_settings()?;
+        let (boundary, np) = match self.last_nodes() {
+            Some((d, ..)) => {
+                let n = d.rows.problem().nodes();
+                let width = if n.boundary_friction { 3 } else { 1 };
+                (width * n.boundary.len(), n.particles)
+            }
+            None => (0, 0),
+        };
+        self.particle_forces(boundary, np)
+    }
+
+    /// `ChParticleContainer::GetPressureForce`: the force of the normal
+    /// particle-particle rows on every sorted particle after the last step,
+    /// `D γ / h` over those rows, N. `None` without a particle container
+    /// (a fluid has no such rows).
+    pub fn pressure_forces(&self) -> Option<Vec<Vec3>> {
+        let c = self.particles.as_ref()?;
+        if c.fluid_settings().is_some() {
+            return None;
+        }
+        let (boundary, pairs) = match self.last_nodes() {
+            Some((d, ..)) => {
+                let n = d.rows.problem().nodes();
+                let width = if n.boundary_friction { 3 } else { 1 };
+                (width * n.boundary.len(), n.pairs)
+            }
+            None => (0, 0),
+        };
+        self.particle_forces(boundary, pairs)
     }
 
     /// `ReportAllContacts` after the last step: the force is (normal,
@@ -506,6 +729,19 @@ impl SystemNsc {
     /// `DoStepDynamics(dt)`: one step of `AdvanceDynamics`. On any error
     /// (invalid step, refused settings, too many contacts, a non-finite
     /// result) the system is left unchanged and `None` is returned.
+    // UpdateMaterialSurfaceData: sliding friction and cohesion of the first
+    // shape of every body, zero without shapes.
+    fn first_shape_friction(&self) -> Vec<(f32, f32)> {
+        let mut out = vec![None; self.bodies.len()];
+        for (shape, m) in self.collision.shapes().iter().zip(&self.materials) {
+            let slot = &mut out[shape.body];
+            if slot.is_none() {
+                *slot = Some((m.friction.sliding_friction, m.cohesion));
+            }
+        }
+        out.into_iter().map(|f| f.unwrap_or((0., 0.))).collect()
+    }
+
     pub fn step(&mut self, dt: f64) -> Option<StepReport> {
         if !(dt.is_finite() && dt > 0.) {
             return None;
@@ -514,11 +750,24 @@ impl SystemNsc {
         // Setup: the tolerance at impulse level.
         solver.tol_speed = dt * solver.tolerance;
 
-        // UpdateRigidBodies.
-        let (v, hf, states) = load(&self.bodies, self.gravity, dt);
+        // UpdateRigidBodies, Update3DOFBodies and ProcessParticles; the
+        // particle velocities follow the sorted order (PostProcess).
+        let (mut v, mut hf, states) = load(&self.bodies, self.gravity, dt);
+        let particles = self.particles.as_ref().filter(|p| !p.is_empty());
+        let neighbors = match particles {
+            Some(p) => {
+                let n = particle_neighbors(p.positions(), p.settings())?;
+                hf.extend(p.gravity_impulse(self.gravity, dt));
+                v.extend(p.sorted_velocities(&n));
+                Some(n)
+            }
+            None => None,
+        };
 
         // Collision and ReportContacts.
-        let outcome = self.collision.run(&states)?;
+        let outcome = self
+            .collision
+            .run_bounded(&states, neighbors.as_ref().map(|n| (n.min, n.max)))?;
         if outcome.contacts.len() > self.contact_limit {
             return None;
         }
@@ -547,11 +796,35 @@ impl SystemNsc {
         // RunTimeStep.
         let row_bodies = row_bodies(&self.bodies, &outcome.active);
         let mode = solver.solver_mode;
-        let rows = RigidRigid::with_bilaterals(
+        let bilaterals = step_rows(&self.links, &self.bilaterals, &self.bodies, &solver, dt)?;
+        let node_rows = match (particles, &neighbors) {
+            (Some(p), Some(n)) => {
+                let s = p.settings();
+                let found = self.collision.rigid_particle(
+                    &outcome,
+                    &n.sorted,
+                    s.kernel_radius,
+                    s.family,
+                )?;
+                let friction = self.first_shape_friction();
+                Some(p.rows(n, &found, &row_bodies, &friction, dt, self.compiled_quirks)?)
+            }
+            _ => None,
+        };
+        let nodes = match (particles, &node_rows) {
+            (Some(p), Some(rows)) => Some(NodeInput {
+                particles: p.len(),
+                mass: p.settings().mass,
+                rows,
+            }),
+            _ => None,
+        };
+        let rows = RigidRigid::with_nodes(
             mode,
             &outcome.contacts,
             &materials,
-            &self.bilaterals,
+            &bilaterals,
+            nodes,
             &row_bodies,
             dt,
             solver.alpha,
@@ -562,6 +835,13 @@ impl SystemNsc {
         let problem = rows.problem();
         let n = problem.size();
         let mut gamma = vec![0.; n];
+        // PreSolve of a fluid: the warm start of its density rows.
+        let density_start = problem.unilaterals()
+            + problem.bilaterals()
+            + node_rows.as_ref().map_or(0, |r| r.density_start);
+        if let Some(p) = particles {
+            p.warm_start(&mut gamma, density_start);
+        }
         let mut memory = self.memory.clone();
         let mut local = self.solver.local_solver_mode;
         let mut report = StepReport {
@@ -569,6 +849,7 @@ impl SystemNsc {
             iterations: 0,
             residual: self.residual,
         };
+        let mut fluid = None;
         let velocity = if n > 0 {
             let r_full = rows.rhs(&m_invk)?;
             // PerformStabilization: MINRES on the bilateral rows alone.
@@ -612,14 +893,40 @@ impl SystemNsc {
                 report.iterations += out.performed;
                 report.residual = out.residual;
             }
+            // PostSolve of a fluid, before ComputeImpulses.
+            if let (Some(p), Some(nb), Some(r)) = (particles, &neighbors, &node_rows) {
+                if p.fluid_settings().is_some() {
+                    let density = r.density.clone();
+                    fluid = Some(p.post_solve(
+                        nb,
+                        &mut gamma,
+                        density_start,
+                        density,
+                        self.compiled_quirks,
+                    )?);
+                }
+            }
             rows.velocity(&m_invk, &gamma)?
         } else {
             m_invk
         };
 
-        // AdvanceDynamics.
+        // AdvanceDynamics, then UpdatePosition of the particles.
         let bodies = advance(&self.bodies, &outcome.active, &velocity, dt)?;
+        let moved = match (fluid.as_ref().or(particles), &neighbors) {
+            (Some(p), Some(n)) => {
+                let mut p = p.clone();
+                if !p.advance(n, &velocity[6 * self.bodies.len()..], dt) {
+                    return None;
+                }
+                Some(p)
+            }
+            _ => None,
+        };
         self.bodies = bodies;
+        if moved.is_some() {
+            self.particles = moved;
+        }
         self.solver.tol_speed = solver.tol_speed;
         self.solver.local_solver_mode = local;
         self.memory = memory;
@@ -713,6 +1020,7 @@ pub struct SystemSmc {
     forces: Vec<f64>,
     total_overflows: u64,
     bilaterals: Vec<BilateralRow>,
+    links: Vec<LinkLock>,
     bilateral_impulses: Vec<f64>,
     residual: f64,
     compiled_quirks: bool,
@@ -750,6 +1058,7 @@ impl SystemSmc {
             forces: Vec::new(),
             total_overflows: 0,
             bilaterals: Vec::new(),
+            links: Vec::new(),
             bilateral_impulses: Vec::new(),
             residual: 0.,
             compiled_quirks: false,
@@ -761,7 +1070,10 @@ impl SystemSmc {
     /// [`Self::new`] with the frame of the torque of
     /// [`Self::report_contacts`]: false for the frame of body B at the start
     /// of the step, where the kernel computed the force, true for the frame
-    /// after the step, which ChContactContainerMulticore.cpp:130 reads.
+    /// after the step, which ChContactContainerMulticore.cpp:130 reads; and
+    /// the growth of the multistep contact duration: once per shape pair and
+    /// step for false, once per contact point for true, as compiled
+    /// ([`smc::Settings::compiled_quirks`]).
     pub fn with_quirks(compiled_quirks: bool) -> Self {
         Self {
             compiled_quirks,
@@ -771,18 +1083,36 @@ impl SystemSmc {
 
     /// `AddBody` with the collision model of the body: each shape with its
     /// `ChContactMaterialSMC` (family 1, mask 0x7fff). Returns the body
-    /// index, or `None` with nothing added for more than 4096 bodies or a
+    /// index, or `None` with nothing added for more than [`MAX_BODIES`] bodies or a
     /// shape or material that the collision system or the material rejects.
     pub fn add_body(
         &mut self,
         body: RigidBody,
         shapes: &[(ShapeInstance, ContactMaterialSmc)],
     ) -> Option<usize> {
+        self.add_body_in_family(body, FAMILY, MASK, shapes)
+    }
+
+    /// [`Self::add_body`] with the family group bits and the collision mask
+    /// of the model (`SetFamily`, `DisallowCollisionsWith`).
+    pub fn add_body_in_family(
+        &mut self,
+        body: RigidBody,
+        family: i16,
+        mask: i16,
+        shapes: &[(ShapeInstance, ContactMaterialSmc)],
+    ) -> Option<usize> {
         let index = self.bodies.len();
         if index >= MAX_BODIES || shapes.iter().any(|(_, m)| !m.valid()) {
             return None;
         }
-        let (collision, materials) = add_shapes(&self.collision, &self.materials, index, shapes)?;
+        let (collision, materials) = add_shapes(
+            &self.collision,
+            &self.materials,
+            index,
+            (family, mask),
+            shapes,
+        )?;
         self.collision = collision;
         self.materials = materials;
         self.bodies.push(body);
@@ -803,6 +1133,16 @@ impl SystemSmc {
     /// its envelope back to zero, as `Setup` does.
     pub fn collision_mut(&mut self) -> &mut CollisionSystem {
         &mut self.collision
+    }
+
+    /// Move the triangle shapes of body `body` before the next step: the
+    /// vertices of each, relative to the body frame, in the order the body
+    /// added them, as `ChVehicleCosimTerrainNodeGranularOMP::UpdateMeshProxy`
+    /// writes them into `shape_data.triangle_rigid` (the body pose and
+    /// velocity are set with [`Self::body_mut`]). False, with nothing
+    /// changed, as [`CollisionSystem::set_body_triangles`] refuses.
+    pub fn set_body_triangles(&mut self, body: usize, triangles: &[[Vec3; 3]]) -> bool {
+        self.collision.set_body_triangles(body, triangles)
     }
 
     /// `GetSettings()->solver`: [`SolverSettings::smc`] and
@@ -858,6 +1198,28 @@ impl SystemSmc {
         &self.bilaterals
     }
 
+    /// `AddLink`, as [`SystemNsc::add_link`].
+    pub fn add_link(&mut self, link: LinkLock) -> Option<usize> {
+        add_link(&mut self.links, link, self.bodies.len())
+    }
+
+    /// The links of the system, in the order of `AddLink`.
+    pub fn links(&self) -> &[LinkLock] {
+        &self.links
+    }
+
+    /// The rows of the links and of [`Self::set_bilaterals`] for a step of
+    /// `dt`, as [`SystemNsc::bilateral_rows`].
+    pub fn bilateral_rows(&self, dt: f64) -> Option<Vec<BilateralRow>> {
+        step_rows(
+            &self.links,
+            &self.bilaterals,
+            &self.bodies,
+            &self.solver,
+            dt,
+        )
+    }
+
     /// The Lagrange multipliers of the bilateral rows of the last step, N·s.
     pub fn bilateral_impulses(&self) -> &[f64] {
         &self.bilateral_impulses
@@ -875,6 +1237,30 @@ impl SystemSmc {
     /// Simulation time, s.
     pub fn time(&self) -> f64 {
         self.time
+    }
+
+    /// `SetChTime`, s. False, with the time unchanged, for a non-finite
+    /// value.
+    pub fn set_time(&mut self, time: f64) -> bool {
+        let ok = time.is_finite();
+        if ok {
+            self.time = time;
+        }
+        ok
+    }
+
+    /// `GetBodyContactForce` (world frame, N) and `GetBodyContactTorque`
+    /// (body frame, N·m) of body `index` from the last step: one entry of
+    /// [`Self::contact_forces`] without the copy of all bodies. Zero for a
+    /// body without contacts or out of range.
+    pub fn contact_load(&self, index: usize) -> (Vec3, Vec3) {
+        let range = index
+            .checked_mul(6)
+            .and_then(|k| Some(k..k.checked_add(6)?));
+        match range.and_then(|r| self.forces.get(r)) {
+            Some(f) => (Vec3::new(f[0], f[1], f[2]), Vec3::new(f[3], f[4], f[5])),
+            None => (Vec3::ZERO, Vec3::ZERO),
+        }
     }
 
     /// The rigid contacts of the last step, in the order of the collision
@@ -960,6 +1346,7 @@ impl SystemSmc {
         }
         let mut settings = self.solver.smc;
         settings.step = dt;
+        settings.compiled_quirks = self.compiled_quirks;
         let nb = self.bodies.len();
 
         // Setup: zero envelope; MAX_SHEAR history slots per body with
@@ -1058,11 +1445,18 @@ impl SystemSmc {
         // ComputeInvMassMatrix: M_invk = v + M^-1 hf; with bilateral rows
         // PerformStabilization from R_full = -b - D^T M_invk and
         // ComputeImpulses v = M_invk + M^-1 D γ.
+        let bilaterals = step_rows(
+            &self.links,
+            &self.bilaterals,
+            &self.bodies,
+            &self.solver,
+            dt,
+        )?;
         let rows = RigidRigid::with_bilaterals(
             self.solver.solver_mode,
             &[],
             &[],
-            &self.bilaterals,
+            &bilaterals,
             &row_bodies(&self.bodies, &outcome.active),
             dt,
             self.solver.alpha,
@@ -1070,7 +1464,7 @@ impl SystemSmc {
             self.solver.use_full_inertia_tensor,
         )?;
         let m_invk = rows.free_velocity(&v, &hf)?;
-        let mut gamma = vec![0.; self.bilaterals.len()];
+        let mut gamma = vec![0.; bilaterals.len()];
         let (mut iterations, mut residual) = (0, self.residual);
         let velocity = if gamma.is_empty() {
             m_invk
@@ -1115,6 +1509,34 @@ impl SystemSmc {
     }
 }
 
+fn add_link(links: &mut Vec<LinkLock>, link: LinkLock, bodies: usize) -> Option<usize> {
+    let ok = links.len() < MAX_LINKS && link.bodies().iter().all(|&b| b < bodies);
+    ok.then(|| {
+        links.push(link);
+        links.len() - 1
+    })
+}
+
+// UpdateLinks: the rows of the links from the poses at the start of the
+// step, then the rows given as input; None past MAX_BILATERALS rows.
+fn step_rows(
+    links: &[LinkLock],
+    rows: &[BilateralRow],
+    bodies: &[RigidBody],
+    solver: &SolverSettings,
+    dt: f64,
+) -> Option<Vec<BilateralRow>> {
+    let mut out = link_rows(
+        links,
+        bodies,
+        dt,
+        solver.bilateral_clamp_speed,
+        solver.clamp_bilaterals,
+    )?;
+    out.extend_from_slice(rows);
+    (out.len() <= super::constraints::MAX_BILATERALS).then_some(out)
+}
+
 fn bilaterals_valid(rows: &[BilateralRow], bodies: usize) -> bool {
     rows.len() <= super::constraints::MAX_BILATERALS
         && rows.iter().all(|r| {
@@ -1133,6 +1555,7 @@ fn add_shapes<M: Copy>(
     collision: &CollisionSystem,
     materials: &[M],
     index: usize,
+    group: (i16, i16),
     shapes: &[(ShapeInstance, M)],
 ) -> Option<(CollisionSystem, Vec<M>)> {
     let mut collision = collision.clone();
@@ -1140,7 +1563,7 @@ fn add_shapes<M: Copy>(
     let first = if instances.is_empty() {
         collision.shapes().len()
     } else {
-        collision.add(index, FAMILY, MASK, &instances)?
+        collision.add(index, group.0, group.1, &instances)?
     };
     let stored = collision.shapes().len() - first;
     let mut out = materials.to_vec();

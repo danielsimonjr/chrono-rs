@@ -5,7 +5,7 @@ mod common;
 mod studio;
 #[path = "../../tests/common/rays.rs"]
 mod table;
-use chrono_gpu::{rays::Tracer, Error};
+use chrono_gpu::{rays::Tracer, Error, Gpu, Options};
 use chrono_rs::{
     camera::Lens,
     math::Vec3,
@@ -112,4 +112,29 @@ fn an_empty_scene_shows_the_background() {
     lighting.max_depth = 9;
     camera.factor = 0;
     assert!(render(&camera, &lighting).is_err());
+}
+
+// A device that is gone fails each later image with an error and no panic.
+#[test]
+fn a_destroyed_device_returns_errors() {
+    if common::gpu().is_none() {
+        return;
+    }
+    let gpu = Gpu::new(Options::from_env().unwrap()).unwrap();
+    let Studio { world, lighting } = &studios()[1];
+    let run = &world.runs[0];
+    let tracer = Tracer::new(&gpu, &world.scene).unwrap();
+    let camera = camera(run, 1);
+    let seed = run.parameters[10] as u32;
+    assert!(tracer
+        .render(&world.scene, &run.shot, &camera, lighting, seed)
+        .is_ok());
+    gpu.device().destroy();
+    for _ in 0..2 {
+        let result = tracer.render(&world.scene, &run.shot, &camera, lighting, seed);
+        assert!(
+            matches!(result, Err(Error::Lost(_) | Error::Validation(_))),
+            "{result:?}"
+        );
+    }
 }

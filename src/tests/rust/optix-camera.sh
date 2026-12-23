@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Images of the colour camera shaders of chrono_sensor (camera_raygen.cu, phys_cam_raygen.cu and the programs that they
 # call), compiled for the host with optix-host. The buffers keep the full float precision instead of half floats.
+# OUT/optix-integrators.csv holds two scenes rendered with VOLUMETRIC, TRANSIENT, TIMEGATED and MITRANSIENT.
 # Rows after the scene rows of optix-host/scene.h (m has other columns here):
 #   m,Kd (3),Ks (3),Ke (3),power,opacity,roughness,metallic,specular workflow,BSDF,scale (2),Hapke w b c Bs0 hs phi theta,
 #     textures Kd Kn Ks metallic roughness opacity weight (index or -1)
@@ -225,6 +226,37 @@ int main(int, char** argv) {
         populate(s.world, motion, faces, materials, false);
         s.world.finish(0, motion ? .125f : 0);
     };
+    if (argv[2]) {  // OUT/optix-integrators.csv: the integrators that camera_shader.cuh does not dispatch.
+        const Integrator others[] = {Integrator::VOLUMETRIC, Integrator::TRANSIENT, Integrator::TIMEGATED, Integrator::MITRANSIENT};
+        {
+            row("w", {double(scene++)});
+            Studio s;
+            opaque(s, false);
+            five_lights(s);
+            begin(s, false, 2, 3);
+            s.background(BackgroundMode::GRADIENT, {.2f, .3f, .8f}, {.8f, .7f, .6f}, 0, {.1f, .15f, .2f}, {.7f, .7f, .8f}, .06f);
+            View v;
+            v.gamma = 2.2f;
+            for (int i = 0; i < 4; i++) render(6, still, v, others[i], i % 2 == 1, i == 2, 60 + i);
+            render(7, still, v, others[0], true, false, 64);
+        }
+        {   // A Hapke surface ignores the integrator.
+            row("w", {double(scene++)});
+            Studio s;
+            MaterialParameters m = s.material();
+            m.bsdf_type = BSDFType::HAPKE;
+            m.Kd = {.9f, .8f, .7f};
+            m.w = .42f; m.b = .24f; m.c = .35f; m.B_s0 = 1.8f; m.h_s = .07f; m.phi = .35f; m.theta_p = float(CH_PI) * 25 / 180;
+            s.add(m);
+            s.add(s.material());
+            s.point({1, -2, 3}, {3, 2.5f, 2}, 14, false);
+            begin(s, false, 1, 2);
+            s.background(BackgroundMode::SOLID_COLOR, {.02f, .02f, .03f}, zero, 0, zero, zero, 0);
+            render(6, still, View(), others[1], false, false, 65);
+        }
+        fclose(out);
+        return 0;
+    }
     {   // Materials of the faces of a mesh, all delta lights, a gradient background, every lens, fog, the physical camera.
         row("w", {double(scene++)});
         Studio s;
@@ -330,3 +362,4 @@ int main(int, char** argv) {
 CPP
 optix_build "$tmp/main.cpp" "$tmp/main" box.cu sphere.cu cylinder.cu material_shaders.cu miss.cu camera_raygen.cu phys_cam_raygen.cu
 "$tmp/main" "$out/optix-camera.csv"
+"$tmp/main" "$out/optix-integrators.csv" integrators

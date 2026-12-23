@@ -4,7 +4,7 @@
 //! the message exchange of its C++ base class; the physics of a derived class
 //! (rig, vehicle, tire or terrain model) sits behind a trait.
 
-use super::dbp::DbpRig;
+use super::dbp::{DbpRig, RampToConstant};
 use super::geometry::{CosimGeometry, GeometryReader};
 use super::message::{Count, Datatype, Message, Want};
 use super::{
@@ -379,9 +379,13 @@ pub trait TrackedMbs {
     /// `GetSprocketAddendumRadius`, in m, the radius of an attached DBP rig.
     fn sprocket_addendum_radius(&self) -> f64;
     fn chassis_position(&self) -> Vec3;
-    fn advance(&mut self, h: f64);
+    fn advance(&mut self, h: f64) -> Result<(), CosimError>;
     fn dbp_inputs(&self) -> (f64, f64) {
         (0., 0.)
+    }
+    /// `OnInitializeDBPRig`, with the motor function of the attached rig.
+    fn on_initialize_dbp_rig(&mut self, _motor: RampToConstant) -> Result<(), CosimError> {
+        Ok(())
     }
 }
 
@@ -453,6 +457,8 @@ impl<P: TrackedMbs> TrackedMbsNode<P> {
             .send(Message::doubles(0, t, 0, &[self.physics.shoe_mass()]));
         if let Some(rig) = &mut self.dbp {
             rig.initialize(self.physics.sprocket_addendum_radius(), self.step_size)?;
+            let motor = rig.motor_function();
+            self.physics.on_initialize_dbp_rig(motor)?;
         }
         Ok(())
     }
@@ -501,7 +507,7 @@ impl<P: TrackedMbs> Participant for TrackedMbsNode<P> {
             return Err(CosimError::Phase("advance during an exchange"));
         }
         for h in substeps(step_size, self.step_size)? {
-            self.physics.advance(h);
+            self.physics.advance(h)?;
             if let Some(rig) = &mut self.dbp {
                 let (v, dbp) = self.physics.dbp_inputs();
                 rig.advance(v, dbp);

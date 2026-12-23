@@ -13,9 +13,11 @@ use std::f64::consts::{PI, TAU};
 // (NLR). See rust/seastack-LICENSE for the MIT terms.
 
 pub mod bemio;
+pub mod constraints;
 pub mod floating;
 pub mod hydro;
 pub mod rm3;
+pub mod state_space;
 // Preserve exact decimal phases from the source BEMIO datasets.
 #[allow(clippy::approx_constant)]
 mod rm3_data;

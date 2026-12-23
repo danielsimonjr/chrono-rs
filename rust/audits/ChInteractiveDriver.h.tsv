@@ -3,7 +3,7 @@ InputMode	44	rust/src/driver/interactive.rs InputMode	runInteractiveDriver()[i].
 KeyboardMode	51	rust/src/driver/interactive.rs KeyboardMode	runInteractiveDriver()[i].keyboardMode	rust/tests/interactive_driver.rs + rust/tests/interactive_driver.mjs — Cumulative and held.
 InputKey	57	rust/src/driver/interactive.rs InputKey	runInteractiveDriver() action 12	rust/tests/interactive_driver.rs + rust/tests/interactive_driver.mjs — Throttle, brake, steer left, steer right, clutch.
 ChInteractiveDriver(	66	rust/src/driver/interactive.rs InteractiveDriver::new	runInteractiveDriver()	rust/tests/interactive_driver.rs + rust/tests/interactive_driver.mjs — Defaults: keyboard, cumulative, increments 1/50, gains 4, internal step 1e-3 s. The vehicle that Chrono holds is not needed.
-~ChInteractiveDriver()	68	missing	missing	missing — C++ object lifetime; the Rust driver is a value.
+~ChInteractiveDriver()	68	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 HasJoystick()	71	rust/src/driver/interactive.rs InteractiveDriver::has_joystick	runInteractiveDriver() action 9	rust/tests/interactive_driver.rs (not named) + rust/tests/interactive_driver.mjs — False: the joystick mode is refused with the state unchanged.
 SetInputMode(	74	rust/src/driver/interactive.rs InteractiveDriver::set_input_mode	runInteractiveDriver() action 9	rust/tests/interactive_driver.rs + rust/tests/interactive_driver.mjs — The keyboard mode releases the keys and zeroes the targets; lock freezes the inputs; joystick refused.
 GetInputMode()	76	rust/src/driver/interactive.rs InteractiveDriver::input_mode	runInteractiveDriver()[i].inputMode	rust/tests/interactive_driver.rs + rust/tests/interactive_driver.mjs — After every run.
@@ -26,5 +26,5 @@ IncreaseClutch()	134	rust/src/driver/interactive.rs InteractiveDriver::increase_
 DecreaseClutch()	137	rust/src/driver/interactive.rs InteractiveDriver::decrease_clutch	runInteractiveDriver() action 5	rust/tests/interactive_driver.rs + rust/tests/interactive_driver.mjs — 13 presses down.
 SteeringCenter()	140	rust/src/driver/interactive.rs InteractiveDriver::steering_center	runInteractiveDriver() action 6	rust/tests/interactive_driver.rs + rust/tests/interactive_driver.mjs — Releases the steering keys in the held mode.
 ReleasePedals()	143	rust/src/driver/interactive.rs InteractiveDriver::release_pedals	runInteractiveDriver() action 7	rust/tests/interactive_driver.rs + rust/tests/interactive_driver.mjs — Zeroes the pedal targets and releases the pedal keys.
-Synchronize(	146	missing	missing	missing — Does nothing in Chrono.
+Synchronize(	146	missing — n/a: virtual no-op of the C++ class	missing — n/a: virtual no-op of the C++ class	missing — n/a: virtual no-op of the C++ class
 Advance(	149	rust/src/driver/interactive.rs InteractiveDriver::advance	runInteractiveDriver() action 8	rust/tests/interactive_driver.rs + rust/tests/interactive_driver.mjs — First-order Euler sub-steps with the clamps of ChDriver; steps 0, negative, partial and long; nothing in the lock mode. Rust refuses (None, state unchanged) a step that needs more than InteractiveDriver::MAX_SUBSTEPS sub-steps or is not finite; C++ runs it.

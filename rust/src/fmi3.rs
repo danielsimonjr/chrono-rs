@@ -13,7 +13,9 @@
 //! the reader keeps array dimensions and the clock type only as declared text and
 //! the exporter refuses them. Units of time are seconds throughout.
 
+pub mod external;
 mod family;
+pub mod vdp;
 mod write;
 
 pub use family::{Family, FamilyKind};
