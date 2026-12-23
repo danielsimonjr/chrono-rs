@@ -5,15 +5,20 @@
 //! template: the tires `FialaTire`, `TMeasyTire`, `TMsimpleTire`, `Pac89Tire`,
 //! `Pac02Tire` and `RigidTire` (`models-tires.sh`), `EngineSimpleMap`,
 //! `EngineSimple` and `AutomaticTransmissionSimpleMap` (`models-powertrain.sh`),
-//! `RigidChassis`, `Wheel`, `BrakeSimple` and `BrakeShafts` (`models-parts.sh`),
-//! the drivelines
+//! `RigidChassis`, `RigidChassisRear`, `ChassisConnectorTorsion`,
+//! `ChassisConnectorFifthWheel`, `Wheel`, `BrakeSimple` and `BrakeShafts`
+//! (`models-parts.sh`), `EngineShafts` and `AutomaticTransmissionShafts`
+//! (`models-powertrain.sh`), the drivelines
 //! `ShaftsDriveline2WD`, `ShaftsDriveline4WD` and `SimpleDriveline`
 //! (`models-drivelines.sh`), the steering mechanisms `PitmanArm`, `RackPinion`
 //! and `RotaryArm` (`models-steering.sh`), the `DoubleWishbone` suspensions
 //! (`models-wishbones.sh`), the `MultiLink` suspension
-//! (`models-multilink.sh`), the `LeafspringAxle` of the CityBus rear
-//! (`models-leafsprings.sh`), for the ARTcar, BMW E90, CityBus, FEDA, Gator,
-//! G500, Generic, HMMWV, Jeep Cherokee and Sedan models, and the tracked
+//! (`models-multilink.sh`), the tube axles `LeafspringAxle`,
+//! `ToeBarLeafspringAxle`, `DeDionAxle`, `ToeBarDeDionAxle`, `PushPipeAxle`,
+//! `ToeBarPushPipeAxle` and `SolidThreeLinkAxle` (`models-leafsprings.sh`),
+//! for the ARTcar, BMW E90, CityBus, FEDA, Gator, G500, Generic, HMMWV, Jeep
+//! Cherokee and Sedan models, then for the Duro, Kraz, MTV (FMTV, LMTV, MTV)
+//! and Unimog U401 models, and the tracked
 //! parts, track assemblies and vehicles of the M113 and Marder models
 //! (`models-tracked.sh`), whose `Input File` keys name other descriptions of
 //! the table, and their engines and transmissions
@@ -35,6 +40,12 @@
 //!
 //! The Pac02 classes load a TIR file of `data/vehicle`; [tir] returns its text.
 //!
+//! `FMTV_AutomaticTransmissionShafts` fills its torque converter capacity
+//! factor map with the engine torque map of `FMTV_EngineShafts` (speeds of
+//! -100 to 2700 RPM, factors down to -400); its description holds the map as
+//! compiled, and [crate::powertrain::ShaftPowertrainSpec::from_json] refuses
+//! it, because a capacity factor map takes speed ratios from 0 to 1.
+//!
 //! The descriptions leave out what the C++ classes also hold: the chassis
 //! contact shapes and their material, the `use_mesh` option of the rigid tires,
 //! the collision cylinder that `HMMWV_Wheel` adds to the spindle for the rim,
@@ -44,9 +55,9 @@
 //! [crate::hmmwv::pitman_arm_shafts], which reads its arm from this table.
 //! Three suspension force laws have no key of the C++ JSON template and take
 //! port keys of [crate::tsda]: the linear stops of `Sedan_DoubleWishbone`
-//! (twice the spring rate) and the stop curve of `CityBus_LeafspringAxle`,
-//! which ends at 12500 N for 0.05 m, as "Bump Stop Curve Data" and "Rebound
-//! Stop Curve Data"; `HMMWV_ShockForce` (other damping rates outside 12.76 to
+//! (twice the spring rate) and the stop curve of `CityBus_LeafspringAxle` and
+//! of the other tube axles, which ends at 12500 N for 0.05 m, as "Bump Stop
+//! Curve Data" and "Rebound Stop Curve Data"; `HMMWV_ShockForce` (other damping rates outside 12.76 to
 //! 16.48 in) as its six constructor arguments. The C++ template ignores the
 //! stop tables and applies its default curve.
 
@@ -315,7 +326,7 @@ mod tests {
     #[test]
     fn every_class_renders() {
         let names = classes();
-        assert_eq!(names.len(), 260);
+        assert_eq!(names.len(), 273);
         // [rows] skips a line that it cannot split, so count the lines.
         let lines: usize = TABLES.iter().map(|t| t.lines().count()).sum();
         assert_eq!(rows().count(), lines);

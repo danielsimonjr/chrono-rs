@@ -81,9 +81,15 @@ const VARIANTS: [(&str, &str); 16] = [
         "Kraz_tractor_EngineSimpleMap",
         "Kraz_tractor_AutomaticTransmissionSimpleMap",
     ),
-    ("FMTV_EngineSimpleMap", "FMTV_AutomaticTransmissionSimpleMap"),
+    (
+        "FMTV_EngineSimpleMap",
+        "FMTV_AutomaticTransmissionSimpleMap",
+    ),
     ("FMTV_EngineSimple", "FMTV_AutomaticTransmissionSimple"),
-    ("U401_EngineSimpleMap", "U401_AutomaticTransmissionSimpleMap"),
+    (
+        "U401_EngineSimpleMap",
+        "U401_AutomaticTransmissionSimpleMap",
+    ),
 ];
 
 fn powertrain((engine, gearbox): (&str, &str)) -> ConfiguredPowertrain {
@@ -274,7 +280,10 @@ fn compare_shafts(engine: &str, transmission: &str, e: &[f64], t: &[f64], label:
     for (i, (a, x)) in actual.iter().zip(&expected).enumerate() {
         let err = (a - x).abs() / x.abs().max(1.);
         worst = worst.max(err);
-        assert!(err < SHAFTS_TOLERANCE, "{label} number {i}: {a} against {x}");
+        assert!(
+            err < SHAFTS_TOLERANCE,
+            "{label} number {i}: {a} against {x}"
+        );
     }
     worst
 }
