@@ -697,3 +697,42 @@ fn a_mesh_takes_its_material_for_each_face_and_the_contact_limit_is_inclusive() 
 fn shape_at(model: ModelShape, position: Vec3) -> ShapeInstance {
     shape(model, position, Quat::IDENTITY)
 }
+
+#[test]
+fn a_moving_body_outside_the_active_box_keeps_its_pose_and_velocity() {
+    // AdvanceDynamics scatters and integrates active bodies only: a body
+    // outside the active box keeps its pose and its velocity, even when it
+    // moves.
+    let mut sys = SystemNsc::new();
+    let ball = (
+        shape(
+            ModelShape::Sphere { radius: 0.1 },
+            Vec3::ZERO,
+            Quat::IDENTITY,
+        ),
+        material(0.5, 0., 0., 0.),
+    );
+    let (p, v, w) = (
+        Vec3::new(10., 0., 1.),
+        Vec3::new(1., -0.5, 0.25),
+        Vec3::new(0.3, 0., 2.),
+    );
+    let i = Vec3::new(0.002, 0.002, 0.002);
+    body(
+        &mut sys,
+        1.,
+        i,
+        Vec3::ZERO,
+        p,
+        Quat::IDENTITY,
+        v,
+        w,
+        std::slice::from_ref(&ball),
+    );
+    sys.collision_mut()
+        .enable_active_box(Vec3::new(-1., -1., -1.), Vec3::new(1., 1., 2.))
+        .unwrap();
+    let before = sys.bodies()[0].clone();
+    sys.step(STEP).unwrap();
+    assert_eq!(sys.bodies()[0], before);
+}
