@@ -33,6 +33,7 @@ pub mod rover;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod run;
 pub mod scm_terrain;
+pub mod tire_output;
 pub mod tracked_vehicle;
 pub mod wheeled_vehicle;
 
@@ -55,6 +56,7 @@ pub use rigid_terrain::{RigidTerrain, TangentialModel, TerrainMaterial};
 pub use rigid_tire::{RigidMeshTire, TireType};
 pub use rover::{RoverKind, RoverNode};
 pub use scm_terrain::ScmTerrain;
+pub use tire_output::{tire_results, TireFiles};
 pub use wheeled_vehicle::{
     frame_file, frame_filename, results_frame, BodyRecord, OutputRecords, WheeledVehicleNode,
 };

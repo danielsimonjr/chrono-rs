@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 13874 | 1968 | 14294 | 50.7% |
-| Rust items | 10745 | 1972 | 17419 | 61.8% |
-| JavaScript items | 12550 | 1974 | 15612 | 55.4% |
-| Tests | 12775 | 1987 | 15374 | 54.6% |
+| Entries | 13864 | 1968 | 14304 | 50.8% |
+| Rust items | 10741 | 1972 | 17423 | 61.9% |
+| JavaScript items | 12538 | 1974 | 15624 | 55.5% |
+| Tests | 12772 | 1987 | 15377 | 54.6% |
 
 The audits of 1523 headers have 30136 entries.
 <!-- audits:end -->
@@ -630,6 +630,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [joint-limited-loop](tests/joint-limited-loop.csv) | 512 × 54 | Force and torque at two low global recovery speeds with tracked and untracked motors | [Rust](tests/joint_driven_loop.rs) · [Wasm](tests/joint_driven_loop.mjs) | [Generator](../src/tests/rust/joint-driven-loop.sh) |
 | [vehicle-driver](tests/vehicle-driver.csv) | 29 × 141 | Closed-loop throttle, brake and steering commands on a free split-traction chassis | [Rust](tests/vehicle_free.rs) · [Wasm](tests/vehicle_free.mjs) | [Generator](../src/tests/rust/vehicle-steering.sh) |
 | [synchrono-mpi](tests/synchrono-mpi.csv) | 32 × 7/70/112 | Three C++ MPI ranks, 15 SynFlatBuffers packets and 32 ordered deliveries | [Rust](tests/synchrono_mpi.rs) · [Wasm](tests/synchrono_mpi.mjs) | [Generator](../src/tests/rust/synchrono-mpi.sh) |
+| [vehicle-cosim-tire-output](tests/vehicle-cosim-tire-output.csv) | 1234 × 2/4/5 | The files that `ChVehicleCosimTireNodeRigid` writes in `OutputData(0)` after the last step of the rigid run: the lines of `results.dat` (time, spindle position and heading, speed, angular speed and longitudinal slip), `mesh_info.dat`, and the mesh state (306 vertices) and terrain force files. The text of `RigidMeshTire::output` is equal, native and Wasm (`tireOutput`) | [Rust](tests/vehicle_cosim.rs) · [Wasm](tests/vehicle_cosim.mjs) | [Generator](../src/tests/rust/vehicle-cosim.sh) |
 | [vehicle-cosim-rigid](tests/vehicle-cosim-rigid.csv) | 3333 × 9/10/11/12/14/16/17/21/1844/3680 | MPI traffic of the rig, rigid terrain and rigid tire nodes over 300 steps. Message order, sizes, tags, the tire geometry and conduit are computed and equal byte for byte; the rig filters, computed from the recorded carrier speed and pull, agree to 3.4e-13. With the physics of the rig node (`TestRig`) and the rigid terrain node (`RigidTerrain`), open loop and closed loop on threads and Web Workers: spindle poses within 2e-12 m, speeds within 2e-9 (the C++ BB solve leaves 3.6e-10 in the recording), terrain forces within 1.9e-11 N open loop and 1e-5 N closed loop, drawbar pull within 1e-4 N | [Rust](tests/vehicle_cosim.rs) · [Rust physics](tests/vehicle_cosim_rig.rs) · [Wasm](tests/vehicle_cosim.mjs) · [Wasm physics](tests/vehicle_cosim_rig.mjs) | [Generator](../src/tests/rust/vehicle-cosim.sh) |
 | [vehicle-cosim-scm](tests/vehicle-cosim-scm.csv) | 3333 × 9/10/11/12/14/16/17/21/1844/3680 | The same rig on SCM terrain, with the same split between computed messages and recorded motion. With the physics of the SCM terrain node (`ScmTerrain`), open loop 297 of 300 terrain forces within 3e-4 of the recorded force, and three exchanges within 21 % where a soil ray meets an edge cylinder of the C++ ray test, which is not ported; closed loop on threads and Web Workers the spindle stays within 6e-5 m and 5e-3 m/s | [Rust](tests/vehicle_cosim.rs) · [Rust physics](tests/vehicle_cosim_scm.rs) · [Wasm](tests/vehicle_cosim.mjs) · [Wasm physics](tests/vehicle_cosim_rig.mjs) | [Generator](../src/tests/rust/vehicle-cosim.sh) |
 | [vehicle-cosim-bypass](tests/vehicle-cosim-bypass.csv) | 3329 × 9/10/11/12/14/16/17/18/21 | The rig on rigid terrain through the bypass tire node: the BODY conduit forwards spindle states and forces, and the tire cylinder and its rotation are computed and equal byte for byte | [Rust](tests/vehicle_cosim.rs) · [Wasm](tests/vehicle_cosim.mjs) | [Generator](../src/tests/rust/vehicle-cosim.sh) |

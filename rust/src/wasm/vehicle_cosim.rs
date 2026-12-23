@@ -807,3 +807,34 @@ pub extern "C" fn dbp_rig_raw_dbp(motor_force: f64, time: f64) -> f64 {
 pub extern "C" fn dbp_rig_advance(lin_vel: f64, dbp: f64) -> bool {
     rig(|r| r.advance(lin_vel, dbp), false)
 }
+
+/// `OutputData` of the rigid tire node of this instance into INPUT, at its
+/// present state: `kind` 0 the lines of `results.dat`, 1 `mesh_info.dat`, 2
+/// the mesh state file, 3 the terrain force file. Returns the length plus
+/// one, or 0 on another rank, for a bypass tire, a non-finite state or
+/// another kind.
+#[no_mangle]
+pub extern "C" fn cosim_tire_output(kind: u32) -> usize {
+    let text = with_node(|node| match node {
+        RigReplayNode::Tire(r) => match &r.node.physics {
+            ReplayTire::Rigid(tire) => {
+                let files = tire.output()?;
+                match kind {
+                    0 => Some(files.results),
+                    1 => Some(files.mesh_info),
+                    2 => Some(files.mesh_state),
+                    3 => Some(files.terrain_force),
+                    _ => None,
+                }
+            }
+            ReplayTire::Bypass(_) => None,
+        },
+        _ => None,
+    });
+    let Some(text) = text else {
+        return 0;
+    };
+    let n = text.len();
+    INPUT.with(|p| p.replace(text.into_bytes()));
+    n + 1
+}

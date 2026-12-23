@@ -76,7 +76,7 @@ pub struct OutputRecords {
 /// The heading in degrees of a horizontal direction `(x, y)`, normalized
 /// first as `ChVector2::GetNormalized` (a length below the least normal
 /// double gives the direction (1, 0)).
-fn heading_deg(x: f64, y: f64) -> f64 {
+pub(super) fn heading_deg(x: f64, y: f64) -> f64 {
     let length = (x * x + y * y).sqrt();
     let (ux, uy) = if length < f64::MIN_POSITIVE {
         (1., 0.)
@@ -89,7 +89,7 @@ fn heading_deg(x: f64, y: f64) -> f64 {
 
 /// The X and Y axes of the rotation matrix of `q`, as `GetRotMat().GetAxisX()`
 /// and `GetAxisY()`.
-fn axes(q: Quat) -> Option<[Vec3; 2]> {
+pub(super) fn axes(q: Quat) -> Option<[Vec3; 2]> {
     let [x, y, _] = crate::mbd_matrix::Matrix33::from_quaternion(q)?.columns();
     Some([x, y])
 }

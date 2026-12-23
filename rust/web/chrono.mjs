@@ -21119,6 +21119,16 @@ function cosimRank(wasm, rank) {
             const n = wasm.cosim_dbp_output(time);
             return n === 0 ? null : pathString(wasm, n - 1);
         },
+        // OutputData of a rigid tire rank at its present state: the lines of results.dat, mesh_info.dat (frame 0 only
+        // in Chrono), and the mesh state and terrain force files of the frame.
+        tireOutput() {
+            const [results, meshInfo, meshState, terrainForce] = [0, 1, 2, 3].map(kind => {
+                const n = wasm.cosim_tire_output(kind);
+                check(n !== 0);
+                return pathString(wasm, n - 1);
+            });
+            return { results, meshInfo, meshState, terrainForce };
+        },
         memoryBytes: () => wasm.memory.buffer.byteLength,
     };
 }

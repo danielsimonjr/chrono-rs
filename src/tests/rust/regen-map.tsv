@@ -844,6 +844,7 @@ vehicle-cosim-dbp.csv	vehicle-cosim		vehicle-cosim-dbp.csv
 vehicle-cosim-other.csv	vehicle-cosim		vehicle-cosim-other.csv
 vehicle-cosim-rigid.csv	vehicle-cosim		vehicle-cosim-rigid.csv
 vehicle-cosim-scm.csv	vehicle-cosim		vehicle-cosim-scm.csv
+vehicle-cosim-tire-output.csv	vehicle-cosim		vehicle-cosim-tire-output.csv
 vehicle-cosim-viper.csv	vehicle-cosim-rover		vehicle-cosim-viper.csv
 vehicle-cosim-curiosity.csv	vehicle-cosim-rover		vehicle-cosim-curiosity.csv
 vehicle-cosim-terrain-types.csv	vehicle-cosim-terrain-types		vehicle-cosim-terrain-types.csv
