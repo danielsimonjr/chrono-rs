@@ -336,7 +336,8 @@ fn rejected_steps_and_inputs_leave_the_system_unchanged() {
     }
     // Refused solver settings: the solve fails after the collision.
     let mut s = *sys.solver_settings();
-    s.compute_n = true;
+    s.use_power_iteration = true;
+    s.power_iter_tolerance = f64::NAN;
     let good = *sys.solver_settings();
     sys.set_solver_settings(s);
     assert!(sys.step(STEP).is_none());

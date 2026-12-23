@@ -2658,6 +2658,30 @@ natively and through `contacts` and `contactForces` of
 callbacks (`RegisterAddContactCallback`), contacts added outside the
 collision system and the collision measures are not part of the port.
 
+### Multicore solver settings
+
+`SystemNsc` keeps what the measures and the solver object of Chrono::Multicore
+keep between solves (`solver_memory`): the step length that APGD (L), BB
+and SPGQP (α) leave after every solve in the slot of `solver_mode`, the
+largest eigenvalue estimate `lambda_max` and the vector of the power
+iteration. `cache_step_length` starts APGD, BB and SPGQP from the slot;
+`use_power_iteration` from `LargestEigenValue`, warm started from the last
+estimate (L = λ for APGD, α = 1.95 / λ for BB and SPGQP);
+`update_rhs` rebuilds the normal part of the right-hand side after every
+APGD iteration that does not stop (`UpdateR` with `Build_s`); `compute_N`
+uses the product of the stored N at the stage of `solver_mode`. Every stage
+of a step uses the slot of `solver_mode`, as compiled. The compiled
+`UpdateR` dereferences a pointer the solver never receives
+(ChSolverMulticore.cpp:34), so the C++ step crashes; the port runs the
+documented update, and `compiled_quirks` refuses the step. The power vector
+starts from ones on first use, after `change_solver_type` and after a change
+of the constraint count, where the C++ code reads uninitialized memory
+(ChSolverMulticore.cpp:52, :55). The [C++ comparison](tests/multicore_settings.rs)
+replays nine scenes of 50 steps continuously, each flag with the solvers
+that read it, bit for bit natively and through the `cacheStepLength`,
+`powerIteration`, `updateRhs` and `computeN` options and `measures()` of
+`createMulticoreSystem` in Wasm.
+
 ### Blender scene options
 
 To show mate axes, provide `frameLinks` with a list for each frame.

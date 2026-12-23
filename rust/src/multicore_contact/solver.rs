@@ -12,9 +12,12 @@
 //! side. Bilateral rows follow the contact rows (`num_unilaterals` onward):
 //! no projection acts on them, the sub-block products add their block last,
 //! and [`SchurProblem::stabilize`] runs the MINRES stabilization of
-//! `PerformStabilization` on `ChSchurProductBilateral`. 3-DOF nodes,
-//! `compute_N`, `cache_step_length`, `use_power_iteration` and `update_rhs`
-//! are not ported: a solve with any of them set returns `None`.
+//! `PerformStabilization` on `ChSchurProductBilateral`. The state that the
+//! measures and the solver object keep between solves (step lengths,
+//! `lambda_max` and the vector of the power iteration) is a
+//! [`SolverMemory`]; `cache_step_length`, `use_power_iteration`,
+//! `update_rhs` and `compute_N` act through [`SchurProblem::solve_with`].
+//! 3-DOF nodes are not ported.
 
 use super::settings::{SolverMeasures, SolverSettings, SolverType};
 use super::{project_one, Contact, Mode};
@@ -121,6 +124,120 @@ pub trait Operator {
     fn product(&mut self, x: &[f64], out: &mut [f64]);
     /// Project onto the admissible set in place.
     fn project(&mut self, x: &mut [f64]);
+    /// Whether the operator can run `kind` with `settings`: the stored N of
+    /// `compute_N` and the `UpdateR` of APGD with `update_rhs` need the
+    /// entries of the problem, which an operator alone does not give.
+    fn supports(&self, kind: SolverType, settings: &SolverSettings) -> bool {
+        !settings.compute_n && !(settings.update_rhs && kind == SolverType::Apgd)
+    }
+    /// `UpdateR` of APGD: the right-hand side `r` for the iterate `gamma`.
+    /// False when the operator cannot update it.
+    fn update_rhs(&mut self, _gamma: &[f64], _r: &mut [f64]) -> bool {
+        false
+    }
+}
+
+/// What `measures.solver` and the solver object keep between solves: the
+/// step length that APGD (L), BB and SPGQP (α) leave at the end of every
+/// solve in the slot of `solver_mode` (`normal_apgd_step_length`,
+/// `sliding_apgd_step_length`, `spinning_apgd_step_length`), read back by
+/// `cache_step_length`, and the largest eigenvalue estimate `lambda_max`
+/// with the vector (`eigen_vec`) of `LargestEigenValue`. The slot is that
+/// of `solver_mode` for every stage of a step, as compiled: the NORMAL and
+/// SLIDING stages of a SLIDING step share `sliding_apgd_step_length`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SolverMemory {
+    /// NORMAL, SLIDING and SPINNING slots, 1 at first.
+    pub step_lengths: [f64; 3],
+    /// 0 at first.
+    pub lambda_max: f64,
+    eigen_vector: Vec<f64>,
+}
+
+impl Default for SolverMemory {
+    fn default() -> Self {
+        Self {
+            step_lengths: [1.; 3],
+            lambda_max: 0.,
+            eigen_vector: Vec::new(),
+        }
+    }
+}
+
+impl SolverMemory {
+    /// Start the next power iteration from ones, as a new solver object
+    /// does. (The flag that marks the vector as set is global in C++,
+    /// ChSolverMulticore.cpp:52, so a second solver object reads an
+    /// uninitialized vector; the documented start is used instead.)
+    pub fn reset_power_vector(&mut self) {
+        self.eigen_vector.clear();
+    }
+
+    /// The vector of the power iteration (empty before the first).
+    pub fn power_vector(&self) -> &[f64] {
+        &self.eigen_vector
+    }
+}
+
+fn slot(mode: Mode) -> usize {
+    match mode {
+        Mode::Normal => 0,
+        Mode::Sliding => 1,
+        Mode::Spinning => 2,
+    }
+}
+
+/// What `UpdateR` reads besides the problem: `R_full`, whose normal part is
+/// `-b_n - D_n^T M_invk`, and `M_invk`. The sliding friction comes from the
+/// contacts of the problem.
+#[derive(Clone, Copy, Debug)]
+pub struct RhsUpdate<'a> {
+    pub r_full: &'a [f64],
+    pub m_invk: &'a [f64],
+}
+
+/// `ChSolverMulticore::LargestEigenValue`: power iteration with the stage
+/// product from the kept vector, warm started with the last estimate, for
+/// at most `max_power_iteration` products, until two estimates differ by
+/// less than `power_iter_tolerance`. 1 for a zero product. The vector
+/// starts from ones on first use and whenever the size changes (Eigen's
+/// `resize` there leaves it uninitialized, ChSolverMulticore.cpp:55).
+fn largest_eigenvalue(
+    op: &mut impl Operator,
+    temp: &mut [f64],
+    memory: &mut SolverMemory,
+    s: &SolverSettings,
+) -> f64 {
+    let size = op.size();
+    if memory.eigen_vector.len() != size {
+        memory.eigen_vector = vec![1.; size];
+    }
+    let ev = &mut memory.eigen_vector;
+    let mut lambda = memory.lambda_max;
+    if lambda != 0. {
+        op.product(ev, temp);
+        let scale = 1. / lambda;
+        for (e, &t) in ev.iter_mut().zip(temp.iter()) {
+            *e = scale * t;
+        }
+    }
+    let mut lambda_old = 0.;
+    for _ in 0..s.max_power_iteration.max(0) {
+        op.product(ev, temp);
+        lambda = norm(temp);
+        if lambda == 0. {
+            return 1.;
+        }
+        if (lambda_old - lambda).abs() < s.power_iter_tolerance {
+            break;
+        }
+        let scale = 1. / lambda;
+        for (e, &t) in ev.iter_mut().zip(temp.iter()) {
+            *e = scale * t;
+        }
+        lambda_old = lambda;
+    }
+    lambda
 }
 
 /// The rigid contact problem that `ChIterativeSolverMulticoreNSC` builds:
@@ -407,8 +524,47 @@ impl SchurProblem {
         gamma: &mut [f64],
         settings: &SolverSettings,
     ) -> Option<Outcome> {
+        let mut memory = SolverMemory::default();
+        self.solve_with(kind, stage, max_iter, r, gamma, settings, &mut memory, None)
+    }
+
+    /// [`Self::solve`] with the state kept between solves and the inputs of
+    /// `UpdateR`. APGD, BB and SPGQP write their last step length into the
+    /// slot of `solver_mode`; `cache_step_length` starts from it and
+    /// `use_power_iteration` from `LargestEigenValue` (L = λ for APGD,
+    /// α = 1.95 / λ for BB and SPGQP). `update_rhs` lets APGD rebuild the
+    /// normal part of `r` after every iteration that does not stop
+    /// (`UpdateR`): `R_full` plus μ |D_t^T v| with v = M_invk + M^-1 D γ
+    /// when `solver_mode` is not NORMAL (`Build_s`); without `update` such a
+    /// solve is refused. `compute_N` uses the product of the stored N
+    /// (`Nschur x + E x`) at the stage of `solver_mode`; the sub-block
+    /// stages stay matrix-free, and Jacobi and Gauss-Seidel are unchanged.
+    /// The row work bound of Jacobi and Gauss-Seidel applies to a stored-N
+    /// solve, per iteration. `memory` changes only on success; it keeps a
+    /// NaN step length as the measures do. A power
+    /// iteration needs `max_power_iteration` in `0..=MAX_ITERATIONS` and a
+    /// finite `power_iter_tolerance`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn solve_with(
+        &self,
+        kind: SolverType,
+        stage: Mode,
+        max_iter: usize,
+        r: &[f64],
+        gamma: &mut [f64],
+        settings: &SolverSettings,
+        memory: &mut SolverMemory,
+        update: Option<RhsUpdate>,
+    ) -> Option<Outcome> {
         let n = self.size();
-        if unported(settings)
+        let dof = self.m_inv_d.start.len() - 1;
+        if let Some(u) = update {
+            if u.r_full.len() != n || u.m_invk.len() != dof {
+                return None;
+            }
+        }
+        let stored = settings.compute_n && stage == self.mode;
+        if !power_valid(settings)
             || stage.width() > self.mode.width()
             || max_iter > MAX_ITERATIONS
             || r.len() != n
@@ -417,12 +573,13 @@ impl SchurProblem {
         {
             return None;
         }
-        if matches!(kind, SolverType::Jacobi | SolverType::GaussSeidel)
+        if (stored || matches!(kind, SolverType::Jacobi | SolverType::GaussSeidel))
             && self.row_work()?.checked_mul(max_iter as u64)? > MAX_ROW_WORK
         {
             return None;
         }
         let mut x = gamma.to_vec();
+        let mut kept = memory.clone();
         let outcome = match kind {
             SolverType::Jacobi => self.jacobi(stage, max_iter, r, &mut x, settings)?,
             SolverType::GaussSeidel => self.gauss_seidel(stage, max_iter, r, &mut x, settings)?,
@@ -430,15 +587,21 @@ impl SchurProblem {
                 let mut op = Staged {
                     problem: self,
                     stage,
-                    tmp: vec![0.; self.m_inv_d.start.len() - 1],
+                    tmp: vec![0.; dof],
+                    stored: stored.then(|| SchurRows::new(self)),
+                    update,
                 };
-                run(kind, &mut op, max_iter, r, &mut x, settings)?
+                run_with(kind, &mut op, max_iter, r, &mut x, settings, &mut kept)?
             }
         };
+        // A step length can be NaN (SPGQP divides 0 by 0 once its step
+        // vanishes); the compiled measures keep it, and a later stage of
+        // the same step usually overwrites it.
         if !x.iter().all(|v| v.is_finite()) {
             return None;
         }
         gamma.copy_from_slice(&x);
+        *memory = kept;
         Some(outcome)
     }
 
@@ -463,7 +626,6 @@ impl SchurProblem {
         if r_full.len() != self.size()
             || gamma.len() != self.size()
             || max_iter > MAX_ITERATIONS
-            || unported(settings)
             || !r_full.iter().chain(gamma.iter()).all(|v| v.is_finite())
         {
             return None;
@@ -501,10 +663,14 @@ impl SchurProblem {
         }
         let mut n = SchurRows::new(self);
         let d = self.inverse_diagonal(stage);
+        // SchurProduct of the objective and the residual: the stored N with
+        // compute_N at the stage of solver_mode.
         let mut op = Staged {
             problem: self,
             stage,
             tmp: vec![0.; self.m_inv_d.start.len() - 1],
+            stored: (s.compute_n && stage == self.mode).then(|| SchurRows::new(self)),
+            update: None,
         };
         let mut ml_old = gamma.to_vec();
         let mut ml = vec![0.; size];
@@ -550,10 +716,14 @@ impl SchurProblem {
         self.project(stage, &mut ml);
         let mut n = SchurRows::new(self);
         let d = self.inverse_diagonal(stage);
+        // SchurProduct of the objective and the residual: the stored N with
+        // compute_N at the stage of solver_mode.
         let mut op = Staged {
             problem: self,
             stage,
             tmp: vec![0.; self.m_inv_d.start.len() - 1],
+            stored: (s.compute_n && stage == self.mode).then(|| SchurRows::new(self)),
+            update: None,
         };
         let mut ml_old = vec![0.; size];
         let omega = 0.2;
@@ -698,6 +868,9 @@ struct Staged<'a> {
     problem: &'a SchurProblem,
     stage: Mode,
     tmp: Vec<f64>,
+    // The rows of the stored N (`compute_N` at the stage of `solver_mode`).
+    stored: Option<SchurRows<'a>>,
+    update: Option<RhsUpdate<'a>>,
 }
 
 impl Operator for Staged<'_> {
@@ -705,10 +878,43 @@ impl Operator for Staged<'_> {
         self.problem.size()
     }
     fn product(&mut self, x: &[f64], out: &mut [f64]) {
-        self.problem.product(self.stage, x, &mut self.tmp, out);
+        let Some(rows) = &mut self.stored else {
+            self.problem.product(self.stage, x, &mut self.tmp, out);
+            return;
+        };
+        // output = Nschur * x; output += E .* x.
+        let e = &self.problem.e;
+        for (i, o) in out.iter_mut().enumerate() {
+            *o = rows.dot(i, x) + e[i] * x[i];
+        }
     }
     fn project(&mut self, x: &mut [f64]) {
         self.problem.project(self.stage, x);
+    }
+    fn supports(&self, kind: SolverType, settings: &SolverSettings) -> bool {
+        self.update.is_some() || !(settings.update_rhs && kind == SolverType::Apgd)
+    }
+    // ChSolverMulticoreAPGD::UpdateR with ChConstraintRigidRigid::Build_s.
+    fn update_rhs(&mut self, gamma: &[f64], r: &mut [f64]) -> bool {
+        let (Some(u), p) = (self.update, self.problem) else {
+            return false;
+        };
+        let nc = p.contacts.len();
+        let mut s = vec![0.; nc];
+        if p.mode != Mode::Normal {
+            let Some(v) = p.velocity(u.m_invk, gamma) else {
+                return false;
+            };
+            for (i, si) in s.iter_mut().enumerate() {
+                let s_v = p.d_t.dot_row(nc + 2 * i, &v);
+                let s_w = p.d_t.dot_row(nc + 2 * i + 1, &v);
+                *si = (s_v * s_v + s_w * s_w).sqrt() * p.contacts[i].friction[0];
+            }
+        }
+        for (i, si) in s.iter().enumerate() {
+            r[i] = u.r_full[i] + si;
+        }
+        true
     }
 }
 
@@ -776,6 +982,7 @@ fn projected_residual(
 
 /// Run one of the operator-only iterations (all but Jacobi and Gauss-Seidel,
 /// which need the entries of N) on `gamma` in place.
+/// [`run_with`] from a fresh [`SolverMemory`].
 pub fn run(
     kind: SolverType,
     op: &mut impl Operator,
@@ -784,49 +991,88 @@ pub fn run(
     gamma: &mut [f64],
     s: &SolverSettings,
 ) -> Option<Outcome> {
-    if r.len() != op.size() || gamma.len() != op.size() || max_iter > MAX_ITERATIONS || unported(s)
+    run_with(
+        kind,
+        op,
+        max_iter,
+        r,
+        gamma,
+        s,
+        &mut SolverMemory::default(),
+    )
+}
+
+/// Run one of the operator-only iterations with the state kept between
+/// solves (see [`SchurProblem::solve_with`]). Settings the operator cannot
+/// serve ([`Operator::supports`]) are refused.
+pub fn run_with(
+    kind: SolverType,
+    op: &mut impl Operator,
+    max_iter: usize,
+    r: &[f64],
+    gamma: &mut [f64],
+    s: &SolverSettings,
+    memory: &mut SolverMemory,
+) -> Option<Outcome> {
+    if r.len() != op.size()
+        || gamma.len() != op.size()
+        || max_iter > MAX_ITERATIONS
+        || !op.supports(kind, s)
+        || !power_valid(s)
     {
         return None;
     }
     match kind {
-        SolverType::Apgd => Some(apgd(op, max_iter, r, gamma, s)),
+        SolverType::Apgd => apgd(op, max_iter, r, gamma, s, memory),
         SolverType::ApgdRef => Some(apgd_ref(op, max_iter, r, gamma, s)),
-        SolverType::Bb => Some(bb(op, max_iter, r, gamma, s)),
-        SolverType::Spgqp => Some(spgqp(op, max_iter, r, gamma, s)),
+        SolverType::Bb => Some(bb(op, max_iter, r, gamma, s, memory)),
+        SolverType::Spgqp => Some(spgqp(op, max_iter, r, gamma, s, memory)),
         SolverType::ConjugateGradient => Some(cg(op, max_iter, r, gamma)),
         SolverType::MinRes => Some(minres(op, max_iter, r, gamma, s)),
         SolverType::Jacobi | SolverType::GaussSeidel => None,
     }
 }
 
-// Settings whose code paths are not ported: a solve with any of them set
-// is refused rather than run without it.
-fn unported(s: &SolverSettings) -> bool {
-    s.cache_step_length || s.use_power_iteration || s.update_rhs || s.compute_n
+// The settings of LargestEigenValue, when it runs.
+fn power_valid(s: &SolverSettings) -> bool {
+    !s.use_power_iteration
+        || ((0..=MAX_ITERATIONS as i32).contains(&s.max_power_iteration)
+            && s.power_iter_tolerance.is_finite())
 }
 
 // Bound on the doubling of the step estimate in one line search. The C++
 // loops leave on a NaN comparison; this bound ends them on an infinite one.
 const MAX_BACKTRACKS: usize = 1100;
 
-/// ChSolverMulticoreAPGD::Solve without the cached and power-iteration
-/// step estimates. Its initial estimate calls `SchurProduct(temp, temp)`,
-/// which clears its own input, so L starts at 1 whenever γ ≠ 1.
+/// ChSolverMulticoreAPGD::Solve. Without a cached or power-iteration
+/// estimate, its initial estimate calls `SchurProduct(temp, temp)`, which
+/// clears its own input, so L starts at 1 whenever γ ≠ 1. `None` when
+/// `UpdateR` fails.
 fn apgd(
     op: &mut impl Operator,
     max_iter: usize,
     r: &[f64],
     gamma: &mut [f64],
     s: &SolverSettings,
-) -> Outcome {
+    memory: &mut SolverMemory,
+) -> Option<Outcome> {
     let size = op.size();
     let mut out = Outcome::default();
     if size == 0 {
-        return out;
+        return Some(out);
     }
     out.residual = 10e30;
     let g_diff = 1. / (size as f64).powi(2);
+    let mut r = r.to_vec();
+    let r = &mut r[..];
     let mut l = 1.;
+    if s.cache_step_length {
+        l = memory.step_lengths[slot(s.solver_mode)];
+    } else if s.use_power_iteration {
+        let mut temp = vec![0.; size];
+        memory.lambda_max = largest_eigenvalue(op, &mut temp, memory, s);
+        l = memory.lambda_max;
+    }
     let mut theta = 1_f64;
     let mut temp = vec![0.; size];
     let mut g = vec![0.; size];
@@ -897,11 +1143,15 @@ fn apgd(
         t = 1. / l;
         theta = theta_next;
         gamma.copy_from_slice(&gamma_new);
+        if s.update_rhs && !op.update_rhs(gamma, r) {
+            return None;
+        }
         current += 1;
     }
+    memory.step_lengths[slot(s.solver_mode)] = l;
     out.iterations = current;
     gamma.copy_from_slice(&gamma_hat);
-    out
+    Some(out)
 }
 
 /// ChSolverMulticoreAPGDREF::Solve. Warm started; the step estimate is the
@@ -1029,6 +1279,7 @@ fn bb(
     r: &[f64],
     gamma: &mut [f64],
     s: &SolverSettings,
+    memory: &mut SolverMemory,
 ) -> Outcome {
     let size = op.size();
     let mut out = Outcome::default();
@@ -1037,6 +1288,13 @@ fn bb(
     }
     let (a_min, a_max, sigma_min, sigma_max) = (1e-13, 1e13, 0.1, 0.9);
     let mut alpha = 0.0001;
+    if s.cache_step_length {
+        alpha = memory.step_lengths[slot(s.solver_mode)];
+    } else if s.use_power_iteration {
+        let mut temp = vec![0.; size];
+        memory.lambda_max = largest_eigenvalue(op, &mut temp, memory, s);
+        alpha = 1.95 / memory.lambda_max;
+    }
     let gmma = 1e-4;
     let gdiff = 1. / (size as f64).powi(2);
     let (neg_bb1_fallback, neg_bb2_fallback) = (0.11, 0.12);
@@ -1139,6 +1397,7 @@ fn bb(
         }
         current += 1;
     }
+    memory.step_lengths[slot(s.solver_mode)] = alpha;
     out.iterations = current;
     gamma.copy_from_slice(&ml_candidate);
     out
@@ -1152,6 +1411,7 @@ fn spgqp(
     r: &[f64],
     gamma: &mut [f64],
     s: &SolverSettings,
+    memory: &mut SolverMemory,
 ) -> Outcome {
     let size = op.size();
     let mut out = Outcome::default();
@@ -1166,6 +1426,12 @@ fn spgqp(
     let mut ad_k = vec![0.; size];
     let mut d_k = vec![0.; size];
     let mut alpha = 0.0001;
+    if s.cache_step_length {
+        alpha = memory.step_lengths[slot(s.solver_mode)];
+    } else if s.use_power_iteration {
+        memory.lambda_max = largest_eigenvalue(op, &mut temp, memory, s);
+        alpha = 1.95 / memory.lambda_max;
+    }
     let mut x = gamma.to_vec();
     let mut x_candidate = gamma.to_vec();
     op.product(&x, &mut temp);
@@ -1217,6 +1483,7 @@ fn spgqp(
         }
         current += 1;
     }
+    memory.step_lengths[slot(s.solver_mode)] = alpha;
     out.iterations = current;
     gamma.copy_from_slice(&x_candidate);
     out

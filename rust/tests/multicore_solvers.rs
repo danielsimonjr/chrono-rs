@@ -851,37 +851,60 @@ fn stages_below_the_layout_match_the_compiled_runs() {
 }
 
 #[test]
-fn unported_settings_are_refused() {
+fn stateful_settings_on_a_fresh_solver() {
+    // A solve without kept state (SchurProblem::solve): the cached step
+    // length is the initial 1 of the measures, the power iteration starts
+    // from ones, and the stored N changes only the product order. UpdateR
+    // needs R_full and M_invk, so APGD with update_rhs is refused; the
+    // other solvers never read the flag.
     let case = &cases()[0];
-    let mut gamma = vec![0.; case.problem.size()];
-    for s in [
-        SolverSettings {
-            cache_step_length: true,
-            ..settings(0.)
-        },
-        SolverSettings {
-            use_power_iteration: true,
-            ..settings(0.)
-        },
-        SolverSettings {
+    let solve = |kind: SolverType, s: &SolverSettings| {
+        let mut gamma = vec![0.; case.problem.size()];
+        case.problem
+            .solve(kind, case.mode, 5, &case.r, &mut gamma, s)
+            .map(|out| (out, gamma))
+    };
+    let plain = settings(0.);
+    for kind in KINDS {
+        let base = solve(kind, &plain).unwrap();
+        for s in [
+            SolverSettings {
+                cache_step_length: true,
+                ..plain
+            },
+            SolverSettings {
+                use_power_iteration: true,
+                ..plain
+            },
+            SolverSettings {
+                compute_n: true,
+                ..plain
+            },
+        ] {
+            let (_, gamma) = solve(kind, &s).unwrap();
+            assert!(gamma.iter().all(|g| g.is_finite()), "{kind:?}");
+        }
+        let cached = solve(
+            kind,
+            &SolverSettings {
+                cache_step_length: true,
+                ..plain
+            },
+        );
+        if kind == SolverType::Apgd {
+            // L starts at 1 either way.
+            assert_eq!(cached, Some(base.clone()));
+        }
+        let update = SolverSettings {
             update_rhs: true,
-            ..settings(0.)
-        },
-        SolverSettings {
-            compute_n: true,
-            ..settings(0.)
-        },
-    ] {
-        for kind in KINDS {
-            assert!(
-                case.problem
-                    .solve(kind, case.mode, 5, &case.r, &mut gamma, &s)
-                    .is_none(),
-                "{kind:?}"
-            );
+            ..plain
+        };
+        if kind == SolverType::Apgd {
+            assert!(solve(kind, &update).is_none());
+        } else {
+            assert_eq!(solve(kind, &update), Some(base), "{kind:?}");
         }
     }
-    assert!(gamma.iter().all(|&g| g == 0.));
 }
 
 #[test]

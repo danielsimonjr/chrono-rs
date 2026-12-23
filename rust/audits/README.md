@@ -761,11 +761,11 @@ test evidence can still have an implementation.
 | [ChContactContainerMulticoreNSC.h](ChContactContainerMulticoreNSC.h.tsv) | 6 | 2 | 2 | 2 |
 | [ChContactContainerMulticoreSMC.h](ChContactContainerMulticoreSMC.h.tsv) | 6 | 2 | 2 | 2 |
 | [ChConstraintBilateral.h](ChConstraintBilateral.h.tsv) | 7 | 1 | 1 | 1 |
-| [ChConstraintRigidRigid.h](ChConstraintRigidRigid.h.tsv) | 20 | 3 | 3 | 3 |
+| [ChConstraintRigidRigid.h](ChConstraintRigidRigid.h.tsv) | 20 | 2 | 2 | 2 |
 | [ChConstraintUtils.h](ChConstraintUtils.h.tsv) | 19 | 14 | 14 | 14 |
 | [ChSystemMulticore.h](ChSystemMulticore.h.tsv) | 20 | 3 | 3 | 3 |
-| [ChIterativeSolverMulticore.h](ChIterativeSolverMulticore.h.tsv) | 14 | 4 | 4 | 4 |
-| [ChSolverMulticore.h](ChSolverMulticore.h.tsv) | 13 | 0 | 0 | 0 |
+| [ChIterativeSolverMulticore.h](ChIterativeSolverMulticore.h.tsv) | 15 | 4 | 4 | 4 |
+| [ChSolverMulticore.h](ChSolverMulticore.h.tsv) | 18 | 0 | 0 | 0 |
 | [ChApiMumps.h](ChApiMumps.h.tsv) | 2 | 2 | 2 | 2 |
 | [ChMumpsEngine.h](ChMumpsEngine.h.tsv) | 20 | 12 | 12 | 12 |
 | [ChSolverMumps.h](ChSolverMumps.h.tsv) | 9 | 4 | 4 | 4 |
@@ -1176,7 +1176,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 23849 | 8796 | 10471 | 9670 |
+| **All reviewed declarations** | 23855 | 8795 | 10470 | 9669 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

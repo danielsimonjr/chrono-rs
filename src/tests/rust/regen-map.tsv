@@ -494,6 +494,7 @@ multicore-nsc.csv	multicore-nsc		multicore-nsc.csv
 multicore-smc-step.csv	multicore-smc-step		multicore-smc-step.csv
 multicore-bilateral.csv	multicore-bilateral		multicore-bilateral.csv
 multicore-contacts.csv	multicore-contacts		multicore-contacts.csv
+multicore-settings.csv	multicore-settings		multicore-settings.csv
 multicore-contact.csv	multicore-contact	?	-
 multicore-inertia.csv	multicore-inertia	?	-
 multicore-matrix.csv	multicore-matrix	?	-

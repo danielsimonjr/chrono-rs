@@ -61,13 +61,17 @@ pub extern "C" fn multicore_nsc_create(compiled_quirks: bool) {
 /// 2 SPINNING), iterations of the normal, sliding and spinning stages,
 /// alpha, contact recovery speed, tolerance, full inertia flag (0 or 1),
 /// the `solver_type` of the settings (0 APGD, 1 APGDREF, 2 BB, 3 SPGQP,
-/// 4 Jacobi, 5 Gauss-Seidel, 6 CG, 7 MINRES) and the iterations of the
-/// bilateral stabilization. False, with nothing changed, without a system
-/// or for an invalid value.
+/// 4 Jacobi, 5 Gauss-Seidel, 6 CG, 7 MINRES), the iterations of the
+/// bilateral stabilization, then `cache_step_length`,
+/// `use_power_iteration` (0 or 1 each), `max_power_iteration` (0 to
+/// 10000), `power_iter_tolerance` (finite), `update_rhs` and `compute_N`
+/// (0 or 1 each). False, with nothing changed, without a system or for an
+/// invalid value.
 #[no_mangle]
 pub extern "C" fn multicore_nsc_configure() -> bool {
     let Some(()) = DATA.with_borrow(|data| {
-        let &[gx, gy, gz, envelope, bx, by, bz, layout, normal, sliding, spinning, alpha, recovery, tolerance, full, kind, bilateral] = &data[..]
+        let &[gx, gy, gz, envelope, bx, by, bz, layout, normal, sliding, spinning, alpha, recovery, tolerance, full, kind, bilateral, cache, power, power_count, power_tolerance, update, stored] =
+            &data[..]
         else {
             return None;
         };
@@ -75,7 +79,13 @@ pub extern "C" fn multicore_nsc_configure() -> bool {
         let bins = [bin(bx)?, bin(by)?, bin(bz)?];
         let mode = [Mode::Normal, Mode::Sliding, Mode::Spinning][code(layout, 3)?];
         let count = |v: f64| code(v, crate::multicore_contact::solver::MAX_ITERATIONS + 1).map(|n| n as u32);
-        let full = [false, true][code(full, 2)?];
+        let flag = |v: f64| code(v, 2).map(|n| n == 1);
+        let full = flag(full)?;
+        let (cache, power, update, stored) = (flag(cache)?, flag(power)?, flag(update)?, flag(stored)?);
+        let power_count = count(power_count)? as i32;
+        if !power_tolerance.is_finite() {
+            return None;
+        }
         let kind = KINDS[code(kind, 8)?];
         if !(alpha.is_finite() && alpha >= 0. && recovery.is_finite() && tolerance.is_finite() && tolerance >= 0.) {
             return None;
@@ -102,6 +112,12 @@ pub extern "C" fn multicore_nsc_configure() -> bool {
             s.tolerance = tolerance;
             s.use_full_inertia_tensor = full;
             s.solver_type = kind;
+            s.cache_step_length = cache;
+            s.use_power_iteration = power;
+            s.max_power_iteration = power_count;
+            s.power_iter_tolerance = power_tolerance;
+            s.update_rhs = update;
+            s.compute_n = stored;
             *sys.collision_mut() = collision;
             sys.set_gravity(g);
             sys.set_solver_settings(s);
@@ -111,6 +127,23 @@ pub extern "C" fn multicore_nsc_configure() -> bool {
         return false;
     };
     true
+}
+
+/// The measures kept between steps: DATA receives the
+/// `normal_apgd_step_length`, `sliding_apgd_step_length`,
+/// `spinning_apgd_step_length` and `bilateral_apgd_step_length` (always 1)
+/// and `lambda_max`; returns 5, or -1 without a system.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_measures() -> i32 {
+    SYSTEM.with_borrow(|slot| {
+        let Some(sys) = slot.as_ref() else {
+            return -1;
+        };
+        let m = sys.solver_memory();
+        let [n, s, p] = m.step_lengths;
+        DATA.set(vec![n, s, p, 1., m.lambda_max]);
+        5
+    })
 }
 
 /// `ChangeSolverType` with the codes of [`multicore_nsc_configure`].

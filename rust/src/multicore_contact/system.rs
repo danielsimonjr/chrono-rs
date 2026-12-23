@@ -21,7 +21,7 @@
 use super::constraints::{BilateralRow, Body as RowBody, RigidRigid, MAX_BODIES};
 use super::settings::{SolverSettings, SolverType};
 use super::smc;
-use super::solver::Outcome;
+use super::solver::{Outcome, RhsUpdate, SolverMemory};
 use super::{Contact, Mode};
 use crate::collision::system::{
     BodyState, CollisionSystem, ModelShape, RigidContact, ShapeInstance,
@@ -233,6 +233,14 @@ struct StepData {
 /// the field alone changes nothing. With `compiled_quirks` false the step
 /// runs `solver_type` of the settings; with true it runs the solver of the
 /// last [`SystemNsc::change_solver_type`], as compiled.
+///
+/// With `update_rhs`, the compiled APGD calls `UpdateR` through the
+/// `rigid_rigid` pointer of the solver object, which nothing sets
+/// (ChSolverMulticore.cpp:34 leaves it NULL; ChSolverMulticoreAPGD.cpp:34
+/// dereferences it), so the step crashes after its first APGD iteration
+/// that does not stop. With `compiled_quirks` false the step runs the
+/// documented update with the constraints of the data manager; with true
+/// an APGD step with `update_rhs` is refused.
 #[derive(Clone, Debug)]
 pub struct SystemNsc {
     compiled_quirks: bool,
@@ -249,6 +257,8 @@ pub struct SystemNsc {
     contact_limit: usize,
     // The link constraints of the system descriptor for the next steps.
     bilaterals: Vec<BilateralRow>,
+    // Step lengths, lambda_max and the power vector between solves.
+    memory: SolverMemory,
     last: Option<StepData>,
 }
 
@@ -285,6 +295,7 @@ impl SystemNsc {
             residual: 0.,
             contact_limit: super::solver::MAX_CONTACTS,
             bilaterals: Vec::new(),
+            memory: SolverMemory::default(),
             last: None,
         }
     }
@@ -334,16 +345,27 @@ impl SystemNsc {
     /// Replace the solver settings. The step refuses the settings that the
     /// solvers refuse (see [`super::solver`]).
     pub fn set_solver_settings(&mut self, settings: SolverSettings) {
+        if !self.compiled_quirks && settings.solver_type != self.solver.solver_type {
+            self.memory.reset_power_vector();
+        }
         self.solver = settings;
+    }
+
+    /// The step lengths, `lambda_max` and the vector of the power iteration
+    /// that the measures and the solver object keep between steps.
+    pub fn solver_memory(&self) -> &SolverMemory {
+        &self.memory
     }
 
     /// `ChangeSolverType`: the solver of the step and `solver_type` of the
     /// settings. ChIterativeSolverMulticoreNSC.cpp:375 creates no solver
     /// for CONJUGATE_GRADIENT and MINRES and keeps the pointer it deleted;
     /// here every type is accepted.
+    /// The new solver object starts its power iteration from ones.
     pub fn change_solver_type(&mut self, kind: SolverType) {
         self.kind = kind;
         self.solver.solver_type = kind;
+        self.memory.reset_power_vector();
     }
 
     /// Largest number of rigid contacts that a step accepts, at most and by
@@ -527,6 +549,7 @@ impl SystemNsc {
         let problem = rows.problem();
         let n = problem.size();
         let mut gamma = vec![0.; n];
+        let mut memory = self.memory.clone();
         let mut local = self.solver.local_solver_mode;
         let mut report = StepReport {
             contacts: outcome.contacts.len(),
@@ -558,8 +581,21 @@ impl SystemNsc {
                 } else {
                     solver.solver_type
                 };
-                let out: Outcome =
-                    problem.solve(kind, stage, limit as usize, &r, &mut gamma, &solver)?;
+                let update = RhsUpdate {
+                    r_full: &r_full,
+                    m_invk: &m_invk,
+                };
+                let update = (!self.compiled_quirks).then_some(update);
+                let out: Outcome = problem.solve_with(
+                    kind,
+                    stage,
+                    limit as usize,
+                    &r,
+                    &mut gamma,
+                    &solver,
+                    &mut memory,
+                    update,
+                )?;
                 report.iterations += out.performed;
                 report.residual = out.residual;
             }
@@ -573,6 +609,7 @@ impl SystemNsc {
         self.bodies = bodies;
         self.solver.tol_speed = solver.tol_speed;
         self.solver.local_solver_mode = local;
+        self.memory = memory;
         self.residual = report.residual;
         self.time += dt;
         self.last = Some(StepData {

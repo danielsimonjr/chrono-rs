@@ -23078,9 +23078,12 @@ function bilateralRecords(rows) {
 // of the settings (used by the step unless compiledQuirks is set).
 export async function createMulticoreSystem(source, {
     gravity = [0, 0, -9.81], envelope = 0, bins = [10, 10, 10], mode = "sliding", iterations = {}, alpha = .2, recoverySpeed = .6,
-    tolerance = 1e-4, fullInertia = true, solver, settingsSolver, compiledQuirks = false, bilateralIterations = 100, bodies = [],
+    tolerance = 1e-4, fullInertia = true, solver, settingsSolver, compiledQuirks = false, bilateralIterations = 100,
+    cacheStepLength = false, powerIteration = false, updateRhs = false, computeN = false, bodies = [],
 } = {}) {
     const modes = ["normal", "sliding", "spinning"];
+    // use_power_iteration with max_power_iteration and power_iter_tolerance.
+    const { iterations: powerCount = 15, tolerance: powerTolerance = .1 } = powerIteration || {};
     const solvers = ["apgd", "apgdref", "bb", "spgqp", "jacobi", "gauss-seidel", "cg", "minres"];
     const shapes = { sphere: 0, ellipsoid: 1, box: 2, roundedBox: 3, cylinder: 4, roundedCylinder: 5, capsule: 6, cone: 14 };
     const { normal = 0, sliding = 100, spinning = 0 } = iterations;
@@ -23090,7 +23093,8 @@ export async function createMulticoreSystem(source, {
     const wasm = await instantiate(source);
     wasm.multicore_nsc_create(Boolean(compiledQuirks));
     writeVectors(wasm, wasm.mesh_values, [...vector(gravity), envelope, ...vector(bins), modes.indexOf(mode), normal, sliding, spinning,
-        alpha, recoverySpeed, tolerance, fullInertia ? 1 : 0, kind, bilateralIterations]);
+        alpha, recoverySpeed, tolerance, fullInertia ? 1 : 0, kind, bilateralIterations, cacheStepLength ? 1 : 0, powerIteration ? 1 : 0,
+        powerCount, powerTolerance, updateRhs ? 1 : 0, computeN ? 1 : 0]);
     check(wasm.multicore_nsc_configure());
     if (solver !== undefined) check(wasm.multicore_nsc_change_solver(solvers.indexOf(solver)));
     for (const b of bodies) {
@@ -23146,6 +23150,12 @@ export async function createMulticoreSystem(source, {
         },
         // ReportAllContacts of the last step (contact frame).
         contacts: () => contactReports(wasm, wasm.multicore_nsc_contacts()),
+        // Step lengths and lambda_max kept between steps.
+        measures() {
+            check(wasm.multicore_nsc_measures() === 5);
+            const [normal, sliding, spinning, bilateral, lambdaMax] = geometryResult(wasm, 5);
+            return { stepLengths: { normal, sliding, spinning, bilateral }, lambdaMax };
+        },
         contactForces() {
             const out = geometryResult(wasm, wasm.multicore_nsc_forces());
             return Array.from({ length: count }, (_, i) => ({
