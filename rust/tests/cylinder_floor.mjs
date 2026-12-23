@@ -1,5 +1,5 @@
 // Replay the C++ Bullet contacts of a cylinder on a box floor through Wasm. Same file and tolerance as
-// cylinder_floor.rs: the pose of every row is set as recorded, and the points must agree to 1e-12.
+// cylinder_floor.rs: the pose of every row is set as recorded, and the points must agree to 2.2e-15.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
@@ -8,7 +8,7 @@ const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const csv = await readFile(new URL("./cylinder-floor.csv", import.meta.url), "utf8");
 const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
-const TOLERANCE = 1e-12;
+const TOLERANCE = 2.2e-15;
 const STEPS = 120;
 
 async function scene(mode = "scalar") {

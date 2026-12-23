@@ -9,7 +9,8 @@
 //! Each row carries the pose of the cylinder body, and the replay sets that pose exactly. A change of 1e-16 in one
 //! quaternion component moves the single witness of a flat contact by up to 5 mm, so a rebuilt pose cannot be compared.
 //!
-//! Tolerance, declared before the comparison: 1e-12 on every coordinate, normal component and distance. The Rust scalar
+//! Tolerance, declared before the comparison: 2.2e-15 (ten times the measured 2.2e-16) on every coordinate, normal
+//! component and distance of the static poses and of every rolling step. The Rust scalar
 //! path repeats the single-precision steps of Bullet and the points are the same doubles after the widening.
 use chrono_rs::{
     geometry::Cylinder,
@@ -21,7 +22,7 @@ use chrono_rs::{
 const RADIUS: f64 = 0.467;
 const HEIGHT: f64 = 0.254;
 const ROWS: &str = include_str!("cylinder-floor.csv");
-const TOLERANCE: f64 = 1e-12;
+const TOLERANCE: f64 = 2.2e-15;
 const STEPS: usize = 120;
 
 fn scene(mode: MeshContactMode) -> System {
