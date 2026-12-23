@@ -36,7 +36,7 @@ pub use contact::{
 };
 pub use damper::{ArmPose, DamperLoads, DamperSuspension, RateLaw, Shock};
 pub use description::{
-    BushingData, ChainKind, PartRef, ShoeRef, SuspensionParts, SuspensionRef,
+    BodyKind, BushingData, ChainKind, PartRef, PlacedBody, ShoeRef, SuspensionParts, SuspensionRef,
     TrackAssemblyDescription, TrackAssemblyParts, TrackBrake, TrackDriveline,
     TrackedVehicleDescription, TrackedVehicleParts,
 };

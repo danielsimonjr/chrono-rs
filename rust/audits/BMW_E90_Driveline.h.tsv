@@ -1,0 +1,7 @@
+name	line	rust	js	evidence
+BMW_E90_Driveline(const std::string& name)	38	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — The description holds the values of the constructed class.
+~BMW_E90_Driveline()	40	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — Automatic cleanup.
+GetDriveshaftInertia()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — Read from the class by models-drivelines.sh and compared after the port reader.
+GetDifferentialBoxInertia()	43	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — Read from the class by models-drivelines.sh and compared after the port reader.
+GetConicalGearRatio()	45	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — Read from the class by models-drivelines.sh and compared after the port reader.
+GetAxleDifferentialLockingLimit()	47	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — Read from the class by models-drivelines.sh and compared after the port reader.

@@ -5,5 +5,7 @@
 pub mod broadphase;
 pub mod mpr;
 pub mod prims;
+pub mod ray;
+pub mod system;
 
 pub use prims::{ConvexBody, ConvexShape};

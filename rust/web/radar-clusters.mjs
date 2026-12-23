@@ -22,29 +22,31 @@ function reflector(angle, distance, rate, rcs, cluster) {
 }
 
 // At 14–21 m range only adjacent beams are within 0.42 m. Requiring
-// two neighbours excludes the two end points of each formation.
+// two neighbours excludes the two end points of each formation, which
+// ChFilterRadarProcess drops with the isolated echo.
 for (let i = -3; i <= 3; i++) reflector(-20 + i, 15, -1, 1 + 0.1 * i, Math.abs(i) < 3 ? 1 : 0);
 reflector(0, 12, 0, 1, 0);
 for (let i = -2; i <= 2; i++) reflector(16 + i, 20, 1, 0.5, Math.abs(i) < 2 ? 2 : 0);
 reflector(30, 10, -2, 0, 0);
 
+// The filter works in single precision.
 function near(actual, expected) {
-    assert.ok(Math.abs(actual - expected) < 1e-10, `expected ${expected}, got ${actual}`);
+    assert.ok(Math.abs(actual - expected) <= 1e-6 * Math.max(1, Math.abs(expected)), `expected ${expected}, got ${actual}`);
 }
 
-console.log("time_s,cluster,count,x_m,y_m,z_m,vx_m_s,vy_m_s,vz_m_s,amplitude,noise");
+console.log("time_s,cluster,count,x_m,y_m,z_m,vx_m_s,vy_m_s,vz_m_s,amplitude,invalid");
 const dt = 0.05;
 for (let step = 0; step <= 20; step++) {
     const time = step * dt;
     const scan = scene.radar({ mount, width: 91, fov: 91 * degree, backscatter });
-    const { noise, points, clusters } = scan.process({ epsilon: 0.42, minNeighbors: 2 });
+    const { invalid, points, clusters } = scan.process({ epsilon: 0.42, minNeighbors: 2 });
     assert.equal(scan.hit(75).rcs, 0);
-    assert.equal(points.length, 13);
-    assert.equal(noise, 5);
+    assert.equal(points.length, 8);
+    assert.equal(invalid, 5);
     assert.equal(clusters.length, 2);
     const expected = new Map();
     for (const target of targets) {
-        if (!target.rcs) continue;
+        if (!target.cluster) continue;
         // Normal incidence gives unit cosine and a return one radius short of the centre.
         const range = target.distance + time * target.rate - radius;
         expected.set(target.ray, { ...target, position: target.axis.map(x => range * x) });
@@ -65,7 +67,7 @@ for (let step = 0; step <= 20; step++) {
             near(cluster.velocity[k], sum(t => t.velocity[k]) / group.length);
         }
         console.log([time, i + 1, cluster.count, ...cluster.centroid, ...cluster.velocity,
-            cluster.amplitude, noise].join(","));
+            cluster.amplitude, invalid].join(","));
     }
     if (step < 20) scene.step(dt);
 }

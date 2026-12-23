@@ -13,11 +13,13 @@ use crate::{
 mod acc;
 mod ai;
 mod human;
+mod interactive;
 mod path;
 mod speed;
 pub use acc::{AccDriver, AdaptiveSpeedController};
 pub use ai::AiDriver;
 pub use human::{HumanDriver, HumanOutput};
+pub use interactive::{InputKey, InputMode, InteractiveDriver, KeyboardMode};
 pub use path::{circle_path, double_lane_change_path, straight_line_path, MAX_PATH_KNOTS};
 pub use speed::SpeedController;
 
@@ -48,7 +50,7 @@ pub struct DataDriver {
 /// skip white space, then take the longest prefix of the form
 /// `[+-]digits[.digits][(e|E)[+-]digits]`. A prefix without mantissa digits,
 /// an exponent marker without digits, or a value that overflows fails.
-fn istream_double(text: &str) -> Option<(f64, &str)> {
+pub(crate) fn istream_double(text: &str) -> Option<(f64, &str)> {
     let text = text.trim_start_matches([' ', '\t', '\n', '\x0b', '\x0c', '\r']);
     let bytes = text.as_bytes();
     let digits = |from: usize| {

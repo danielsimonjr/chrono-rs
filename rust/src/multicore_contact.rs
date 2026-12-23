@@ -5,6 +5,7 @@
 //! present, then N torque triples (spin, roll-U, roll-V) where present.
 
 pub mod sliding;
+pub mod smc;
 pub mod spheres;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

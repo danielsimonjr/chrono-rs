@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
 # Usage: bash models-wishbones.sh BUILD OUT
-# Reads the double wishbone classes of the Sedan and HMMWV models
-# (chrono_models/vehicle) and writes into OUT:
+# Reads the double wishbone classes of the BMW E90, Generic, HMMWV and Sedan
+# models (chrono_models/vehicle) and writes into OUT:
 #  - models.tsv: their parameters, as the JSON keys of the DoubleWishbone
 #    template (see models-doc.h for the columns). This is
 #    rust/src/vehicle_models/wishbones.tsv. The spring and shock functors are
 #    written with models-tsda.h. Two class laws have no key of the C++ JSON
-#    template and take port keys of rust/src/tsda.rs: HMMWV_ShockForce, a
+#    template and take port keys of rust/src/tsda.rs: HMMWV_ShockForce (and
+#    Generic_ShockForce, the same law), a
 #    damper whose rates change with the direction of motion and with the
 #    length (hydraulic bump outside 12.76 to 16.48 in), takes the six
 #    arguments of its constructor ("Midstroke Compression Coefficient" ...
 #    "Bumpstop Maximum Length"); the linear stops of Sedan_DoubleWishbone
 #    (set_stops with twice the spring rate) take their bump and rebound
-#    tables. The C++ template is built from a second description in which
+#    tables (also those of BMW_E90_DoubleWishbone). The C++ template is built from a second description in which
 #    the HMMWV shock is its midstroke rates as a damping curve through
 #    (-10, -10 c), (0, 0) and (10, 10 r) m/s; it ignores the stop tables.
 #  - wishbones.csv: the values of each class, from its getters. Columns:
@@ -24,19 +25,25 @@
 #    (zero without tierod bodies); tierod chassis and upright points, spring
 #    chassis and arm points, shock chassis and arm points; axle inertia
 #    [kg.m2], camber and toe angles [rad], spring free length [m].
-#    Variants: 0 Sedan_DoubleWishbone, 1 HMMWV_DoubleWishboneFront and
-#    2 HMMWV_DoubleWishboneRear (both without tierod bodies, the default of
-#    the HMMWV).
+#    Variants, in alphabetical order of the folder: 0 BMW_E90_DoubleWishbone
+#    (with tierod bodies, as BMW_E90_Vehicle builds it), 1
+#    Generic_DoubleWishbone, 2 and 3 Generic_DoubleWishboneFront and Rear
+#    (without tierod bodies, the default of Generic_Vehicle), 4 and 5
+#    HMMWV_DoubleWishboneFront and Rear (without tierod bodies, the default of
+#    the HMMWV), 6 Sedan_DoubleWishbone. Left out: the ARTcar classes, whose
+#    arms have products of inertia, which the port reader does not take, and
+#    the FEDA classes, whose air spring with bistops and shock with an internal
+#    state have no template.
 #  - wishbones-forces.csv: forces [N] of the spring and shock functors,
 #    positive in extension as ChLinkTSDA applies them. Columns: variant,
 #    element (0 spring, 1 shock), length [m], velocity [m/s], force of the
 #    class functor, force of the functor that the C++ JSON template builds
 #    from the description. The spring is sampled at rest from 0.25 m below to
-#    0.25 m above its free length, across both stops, and at each stop length
-#    and the next double on each side; the shock at nine speeds from -1 to
+#    0.25 m above its free length, across the stops, and, for a spring with
+#    stops, at each stop length and the next double on each side; the shock at nine speeds from -1 to
 #    1 m/s and at -15 and 15 m/s, at the lengths 0.30, 0.37 and 0.45 m,
-#    below, inside and above the bump window of the HMMWV, and at each window
-#    length and the next double outside it.
+#    below, inside and above the bump window of the HMMWV, and for a shock
+#    with a bump window at each window length and the next double outside it.
 #  - roundtrip.csv: per variant, the largest difference, relative to
 #    max(1, |value|), between the geometry of the class and that of the C++
 #    JSON template built from the exported keys.
@@ -60,8 +67,10 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "models-tsda.h"
 
 #include "chrono_vehicle/wheeled_vehicle/suspension/DoubleWishbone.h"
+#include "chrono_models/vehicle/bmw/BMW_E90_DoubleWishbone.h"
 #include "chrono_models/vehicle/sedan/Sedan_DoubleWishbone.h"
-// The HMMWV shock functor is declared in the source file only.
+// The HMMWV and Generic shock functors are declared in the source files only.
+#include "chrono_models/vehicle/generic/suspension/Generic_DoubleWishbone.cpp"
 #include "chrono_models/vehicle/hmmwv/suspension/HMMWV_DoubleWishbone.cpp"
 
 using namespace chrono;
@@ -76,6 +85,21 @@ static void body(Doc& d, const std::string& p, double mass, const ChVector3d& co
     d.v3(p + "|Moments of Inertia", moments);
     d.v3(p + "|Products of Inertia", products);
     d.n(p + "|Radius", radius);
+}
+
+// The six constructor arguments of HMMWV_ShockForce or Generic_ShockForce (the
+// same law), or none for another functor.
+template <class S>
+static bool bump_shock(ChLinkTSDA::ForceFunctor* f, std::vector<double>& p) {
+    auto* h = dynamic_cast<S*>(f);
+    if (h)
+        p = {h->m_ms_compr, h->m_ms_rebound, h->m_bs_compr, h->m_bs_rebound, h->m_min_length, h->m_max_length};
+    return h;
+}
+static std::vector<double> bump_shock(ChLinkTSDA::ForceFunctor* f) {
+    std::vector<double> p;
+    bump_shock<hmmwv::HMMWV_ShockForce>(f, p) || bump_shock<generic::Generic_ShockForce>(f, p);
+    return p;
 }
 
 // port: the description of the table, with the port keys of HMMWV_ShockForce;
@@ -118,16 +142,16 @@ static Doc wishbone_doc(const std::string& vehicle, const std::string& name, W& 
     d.v3("Shock|Location Chassis", x.getLocation(W::SHOCK_C));
     d.v3("Shock|Location Arm", x.getLocation(W::SHOCK_A));
     auto shock = x.getShockForceFunctor();
-    auto* h = dynamic_cast<hmmwv::HMMWV_ShockForce*>(shock.get());
-    if (h && port) {
-        d.n("Shock|Midstroke Compression Coefficient", h->m_ms_compr);
-        d.n("Shock|Midstroke Rebound Coefficient", h->m_ms_rebound);
-        d.n("Shock|Bumpstop Compression Coefficient", h->m_bs_compr);
-        d.n("Shock|Bumpstop Rebound Coefficient", h->m_bs_rebound);
-        d.n("Shock|Bumpstop Minimum Length", h->m_min_length);
-        d.n("Shock|Bumpstop Maximum Length", h->m_max_length);
-    } else if (h)
-        d.t("Shock|Damping Curve Data", {{-10, -10 * h->m_ms_compr}, {0, 0}, {10, 10 * h->m_ms_rebound}});
+    const auto h = bump_shock(shock.get());
+    if (!h.empty() && port) {
+        d.n("Shock|Midstroke Compression Coefficient", h[0]);
+        d.n("Shock|Midstroke Rebound Coefficient", h[1]);
+        d.n("Shock|Bumpstop Compression Coefficient", h[2]);
+        d.n("Shock|Bumpstop Rebound Coefficient", h[3]);
+        d.n("Shock|Bumpstop Minimum Length", h[4]);
+        d.n("Shock|Bumpstop Maximum Length", h[5]);
+    } else if (!h.empty())
+        d.t("Shock|Damping Curve Data", {{-10, -10 * h[0]}, {0, 0}, {10, 10 * h[1]}});
     else
         modeldoc::damper(d, "Shock", shock.get());
     d.n("Axle|Inertia", x.getAxleInertia());
@@ -214,15 +238,16 @@ int main(int, char** argv) {
         for (int i = -10; i <= 10; i++)
             sample(0, rest, rest + 0.025 * i, 0);
         auto* s = dynamic_cast<utils::SpringForce*>(x.getSpringForceFunctor().get());
-        if (!s || !s->m_stops)
+        if (!s)
             throw std::runtime_error("unexpected spring functor");
-        for (double stop : {s->m_min_length, s->m_max_length})
-            for (double length : {std::nextafter(stop, 0.0), stop, std::nextafter(stop, 1e9)})
-                sample(0, rest, length, 0);
+        if (s->m_stops)
+            for (double stop : {s->m_min_length, s->m_max_length})
+                for (double length : {std::nextafter(stop, 0.0), stop, std::nextafter(stop, 1e9)})
+                    sample(0, rest, length, 0);
         std::vector<double> lengths{0.30, 0.37, 0.45};
-        if (auto* h = dynamic_cast<hmmwv::HMMWV_ShockForce*>(x.getShockForceFunctor().get()))
-            lengths.insert(lengths.end(), {std::nextafter(h->m_min_length, 0.0), h->m_min_length, h->m_max_length,
-                                           std::nextafter(h->m_max_length, 1e9)});
+        const auto h = bump_shock(x.getShockForceFunctor().get());
+        if (!h.empty())
+            lengths.insert(lengths.end(), {std::nextafter(h[4], 0.0), h[4], h[5], std::nextafter(h[5], 1e9)});
         for (double length : lengths) {
             for (int i = -4; i <= 4; i++)
                 sample(1, x.getShockRestLength(), length, 0.25 * i);
@@ -231,12 +256,20 @@ int main(int, char** argv) {
         }
         variant++;
     };
-    sedan::Sedan_DoubleWishbone sedan("front");
-    hmmwv::HMMWV_DoubleWishboneFront front("front", false);
-    hmmwv::HMMWV_DoubleWishboneRear rear("rear", false);
-    record("sedan", "Sedan_DoubleWishbone", sedan);
-    record("hmmwv", "HMMWV_DoubleWishboneFront", front);
-    record("hmmwv", "HMMWV_DoubleWishboneRear", rear);
+    bmw::BMW_E90_DoubleWishbone b("rear", true);
+    generic::Generic_DoubleWishbone n("front");
+    generic::Generic_DoubleWishboneFront nf("front", false);
+    generic::Generic_DoubleWishboneRear nr("rear", false);
+    hmmwv::HMMWV_DoubleWishboneFront hf("front", false);
+    hmmwv::HMMWV_DoubleWishboneRear hr("rear", false);
+    sedan::Sedan_DoubleWishbone s("front");
+    record("bmw", "BMW_E90_DoubleWishbone", b);
+    record("generic", "Generic_DoubleWishbone", n);
+    record("generic", "Generic_DoubleWishboneFront", nf);
+    record("generic", "Generic_DoubleWishboneRear", nr);
+    record("hmmwv", "HMMWV_DoubleWishboneFront", hf);
+    record("hmmwv", "HMMWV_DoubleWishboneRear", hr);
+    record("sedan", "Sedan_DoubleWishbone", s);
     std::remove(file.c_str());
     if (!table || !csv || !forces || !trip)
         throw std::runtime_error("failed to write the outputs");
@@ -246,5 +279,6 @@ models="$root/src/chrono_models/vehicle"
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -fno-access-control \
     -DCH_API_COMPILE_MODELS -I"$here" -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" \
     -isystem "$eigen" "$tmp/reference.cpp" "$models/sedan/Sedan_DoubleWishbone.cpp" \
+    "$models/bmw/BMW_E90_DoubleWishbone.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/reference"
 "$tmp/reference" "$out"

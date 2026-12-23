@@ -1,7 +1,8 @@
-//! Replay of the EngineSimpleMap and AutomaticTransmissionSimpleMap classes of
-//! the HMMWV, Sedan and CityBus models in a ChPowertrainAssembly. Generator:
-//! src/tests/rust/models-powertrain.sh. Columns: variant (0 HMMWV, 1 Sedan,
-//! 2 CityBus), step, drive mode (0 forward, 1 neutral, 2 reverse), throttle,
+//! Replay of the EngineSimpleMap, EngineSimple and
+//! AutomaticTransmissionSimpleMap classes of the ARTcar, BMW E90, CityBus,
+//! FEDA, Gator, G500, Generic, HMMWV, Jeep Cherokee and Sedan models in a
+//! ChPowertrainAssembly. Generator: src/tests/rust/models-powertrain.sh.
+//! Columns: variant (the engine and transmission pairs of [VARIANTS]), step, drive mode (0 forward, 1 neutral, 2 reverse), throttle,
 //! driveshaft speed [rad/s], then gear, gear ratio, motorshaft speed [rad/s],
 //! engine torque [N.m] and driveshaft torque [N.m]. Each pair is built from its
 //! descriptions in [chrono_rs::vehicle_models]. models-powertrain-shift.csv holds
@@ -18,18 +19,68 @@ use chrono_rs::{
 };
 
 const COLUMNS: usize = 10;
+/// Forward gear changes in models-powertrain-shift.csv, as the C++ rows give
+/// them (the gear of every row is also compared).
+const SHIFTS: usize = 108;
 const TOLERANCE: f64 = 1e-11;
-const VARIANTS: [&str; 3] = ["HMMWV", "Sedan", "CityBus"];
+/// Engine and transmission classes of each variant, in the order of the generator.
+const VARIANTS: [(&str, &str); 12] = [
+    (
+        "ARTcar_EngineSimpleMap",
+        "ARTcar_AutomaticTransmissionSimpleMap",
+    ),
+    (
+        "BMW_E90_EngineSimpleMap",
+        "BMW_E90_AutomaticTransmissionSimpleMap",
+    ),
+    (
+        "CityBus_EngineSimpleMap",
+        "CityBus_AutomaticTransmissionSimpleMap",
+    ),
+    (
+        "FEDA_EngineSimpleMap",
+        "FEDA_AutomaticTransmissionSimpleMap",
+    ),
+    ("Gator_EngineSimple", "Gator_AutomaticTransmissionSimple"),
+    (
+        "Gator_EngineSimpleMap",
+        "Gator_AutomaticTransmissionSimpleMap",
+    ),
+    (
+        "G500_EngineSimpleMap",
+        "G500_AutomaticTransmissionSimpleMap",
+    ),
+    (
+        "Generic_EngineSimpleMap",
+        "Generic_AutomaticTransmissionSimpleMap",
+    ),
+    (
+        "Generic_EngineSimple",
+        "Generic_AutomaticTransmissionSimpleMap",
+    ),
+    (
+        "HMMWV_EngineSimpleMap",
+        "HMMWV_AutomaticTransmissionSimpleMap",
+    ),
+    (
+        "Cherokee_EngineSimpleMap",
+        "Cherokee_AutomaticTransmissionSimpleMap",
+    ),
+    (
+        "Sedan_EngineSimpleMap",
+        "Sedan_AutomaticTransmissionSimpleMap",
+    ),
+];
 
-fn powertrain(prefix: &str) -> ConfiguredPowertrain {
-    let engine = vehicle_models::json(&format!("{prefix}_EngineSimpleMap")).unwrap();
-    let gearbox =
-        vehicle_models::json(&format!("{prefix}_AutomaticTransmissionSimpleMap")).unwrap();
+fn powertrain((engine, gearbox): (&str, &str)) -> ConfiguredPowertrain {
+    let engine = vehicle_models::json(engine).unwrap();
+    let gearbox = vehicle_models::json(gearbox).unwrap();
     ConfiguredPowertrain::from_json(&engine, &gearbox).unwrap()
 }
 
-// Replay a table and return the number of forward gear changes.
-fn replay(text: &str) -> usize {
+// Replay a table, check that it holds the variants `expected` in order, and
+// return the number of forward gear changes.
+fn replay(text: &str, expected: &[usize]) -> usize {
     let mut worst = 0_f64;
     let mut variant = usize::MAX;
     let mut seen = Vec::new();
@@ -51,7 +102,7 @@ fn replay(text: &str) -> usize {
         assert_eq!(
             p.gear(),
             row[5] as i32,
-            "{} row {n}: gear",
+            "{:?} row {n}: gear",
             VARIANTS[variant]
         );
         let actual = [
@@ -66,13 +117,13 @@ fn replay(text: &str) -> usize {
             worst = worst.max(err);
             assert!(
                 err < TOLERANCE,
-                "{} row {n} column {}: {a} against {e}",
+                "{:?} row {n} column {}: {a} against {e}",
                 VARIANTS[variant],
                 6 + i
             );
         }
     }
-    assert_eq!(seen, vec![0, 1, 2]);
+    assert_eq!(seen, expected);
     eprintln!(
         "{} rows, {shifts} shifts, largest relative error {worst:e}",
         text.lines().count()
@@ -82,14 +133,20 @@ fn replay(text: &str) -> usize {
 
 #[test]
 fn model_powertrains_match_cpp() {
-    // The sweep shifts up and down through the forward gears of all three.
-    assert_eq!(replay(include_str!("models-powertrain.csv")), 70);
+    // The sweep shifts up and down through the forward gears of every box.
+    let all: Vec<usize> = (0..VARIANTS.len()).collect();
+    assert_eq!(replay(include_str!("models-powertrain.csv"), &all), 212);
 }
 
 #[test]
 fn model_shift_points_match_cpp() {
-    // Five upshifts and five downshifts of each gearbox.
-    assert_eq!(replay(include_str!("models-powertrain-shift.csv")), 30);
+    // Every upshift and downshift of each gearbox; the one-gear boxes of
+    // ARTcar and Gator_AutomaticTransmissionSimple (variants 0 and 4) have none.
+    let shifting: Vec<usize> = (0..VARIANTS.len()).filter(|&v| v != 0 && v != 4).collect();
+    assert_eq!(
+        replay(include_str!("models-powertrain-shift.csv"), &shifting),
+        SHIFTS
+    );
 }
 
 #[test]
@@ -98,4 +155,17 @@ fn descriptions_reject_a_missing_class() {
     let engine = vehicle_models::json("Sedan_EngineSimpleMap").unwrap();
     let tire = vehicle_models::json("Sedan_TMeasyTire").unwrap();
     assert!(ConfiguredPowertrain::from_json(&engine, &tire).is_none());
+}
+
+#[test]
+fn one_gear_boxes_have_no_shift_points() {
+    // ChAutomaticTransmissionSimpleMap::Initialize asks for shift bands only
+    // with more than one forward gear, so the classes hold none.
+    for class in [
+        "ARTcar_AutomaticTransmissionSimpleMap",
+        "Gator_AutomaticTransmissionSimple",
+    ] {
+        let text = vehicle_models::json(class).unwrap();
+        assert!(text.contains(r#""Shift Points Map RPM":[]"#), "{text}");
+    }
 }

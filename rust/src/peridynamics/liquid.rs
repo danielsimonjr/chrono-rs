@@ -9,6 +9,9 @@ pub(super) fn evaluate(model: &System, law: &Liquid, horizon: f64) -> Result<Res
     let pairs = grid
         .search(&positions, horizon, false, PAIR_LIMIT)
         .ok_or(Error::NumericalFailure)?;
+    if law.compiled_quirks {
+        return compiled(nodes, &positions, pairs, law, horizon);
+    }
 
     // Write poly6 as W(0) * (1 - (r/h)^2)^3. Node volume remains
     // the reference volume, so its mass stays fixed throughout the flow.
@@ -70,12 +73,81 @@ pub(super) fn evaluate(model: &System, law: &Liquid, horizon: f64) -> Result<Res
     })
 }
 
+/// ChMatterPeriLiquid::ComputeForces term by term, with the C++ kernels.
+/// Each pair runs with the lower index as node A.
+fn compiled(
+    nodes: &[Node],
+    positions: &[Vec3],
+    pairs: &[(usize, usize)],
+    law: &Liquid,
+    h: f64,
+) -> Result<Response, Error> {
+    let poly6 = 315.0 / (64.0 * PI * h.powi(9));
+    let spiky = 45.0 / (PI * h.powi(6));
+    let mass = |i: usize| nodes[i].volume * law.density;
+    let mut liquid = vec![LiquidState::default(); nodes.len()];
+    for &(i, j) in pairs {
+        let r = (positions[j] - positions[i]).norm();
+        if r == 0. || !r.is_finite() {
+            return Err(Error::NumericalFailure);
+        }
+        if r < h {
+            let w = poly6 * (h * h - r * r).powi(3);
+            liquid[i].density += mass(i) * w;
+            liquid[j].density += mass(j) * w;
+        }
+    }
+    for (i, state) in liquid.iter_mut().enumerate() {
+        state.volume = if state.density != 0. {
+            mass(i) / state.density
+        } else {
+            0.
+        };
+        state.pressure = law.pressure_stiffness * (state.density - law.density);
+    }
+    let mut forces = vec![Vec3::ZERO; nodes.len()];
+    for &(i, j) in pairs {
+        let (a, b) = (i.min(j), i.max(j));
+        let r_ba = positions[b] - positions[a];
+        let r = r_ba.norm();
+        if r >= h {
+            continue;
+        }
+        let (va, vb) = (liquid[a].volume, liquid[b].volume);
+        let gradient = r_ba * (-spiky * (h - r).powi(2));
+        let average = 0.5 * (liquid[a].pressure + liquid[b].pressure);
+        let pressure = gradient * va * average * vb;
+        forces[a] += pressure / va;
+        forces[b] -= pressure / vb;
+        let w = spiky * (h - r);
+        let viscous = (nodes[a].velocity - nodes[b].velocity) * (va * law.viscosity * va * w);
+        forces[a] += viscous / va;
+        forces[b] -= viscous / vb;
+    }
+    if liquid
+        .iter()
+        .any(|l| !l.density.is_finite() || !l.pressure.is_finite())
+        || forces.iter().any(|f| !f.is_finite())
+    {
+        return Err(Error::NumericalFailure);
+    }
+    Ok(Response {
+        forces,
+        liquid,
+        fields: Vec::new(),
+        fractures: Vec::new(),
+        breaks: Vec::new(),
+        elastic_energy: 0.,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn pair() -> (System, Liquid) {
         let law = Liquid {
+            compiled_quirks: false,
             density: 2.,
             viscosity: 3.,
             pressure_stiffness: 4.,

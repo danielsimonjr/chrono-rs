@@ -247,7 +247,7 @@ fn read_track(data: &[f64]) -> Option<track::SinglePinSpec> {
 pub extern "C" fn track_single_pin(model: u32) -> usize {
     let layout = match model {
         0 => DATA.with_borrow(|data| read_track(data)),
-        1 | 2 => Some(track::SinglePinSpec::m113(model == 1)),
+        1 | 2 => track::SinglePinSpec::m113(model == 1),
         _ => None,
     }
     .and_then(|spec| spec.assemble());
@@ -649,7 +649,7 @@ fn read_double_pin(data: &[f64]) -> Option<track::DoublePinSpec> {
         return None;
     }
     let xyz = |&[x, y, z]: &[f64; 3]| crate::math::Vec3::new(x, y, z);
-    let base = track::DoublePinSpec::m113(true);
+    let base = track::DoublePinSpec::m113(true)?;
     Some(track::DoublePinSpec {
         sprocket: xyz(&points[0]),
         idler: xyz(&points[1]),
@@ -686,7 +686,7 @@ fn read_double_pin(data: &[f64]) -> Option<track::DoublePinSpec> {
 pub extern "C" fn track_double_pin(model: u32) -> usize {
     let spec = match model {
         0 => DATA.with_borrow(|data| read_double_pin(data)),
-        1 | 2 => Some(track::DoublePinSpec::m113(model == 1)),
+        1 | 2 => track::DoublePinSpec::m113(model == 1),
         _ => None,
     };
     let Some((spec, layout)) = spec.and_then(|s| Some((s.clone(), s.assemble()?))) else {
@@ -730,7 +730,10 @@ pub extern "C" fn track_double_pin_joints(topology: u32, bushings: u32, index: u
             1 => track::DoublePinTopology::TwoConnectors,
             _ => return 0,
         },
-        ..track::DoublePinShoe::M113
+        ..match track::DoublePinShoe::m113() {
+            Some(shoe) => shoe,
+            None => return 0,
+        }
     };
     if bushings > 1 {
         return 0;

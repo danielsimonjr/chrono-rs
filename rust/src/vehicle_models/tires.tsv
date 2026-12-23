@@ -1,3 +1,467 @@
+artcar	ARTcar_TMeasyTire	Name	s	ARTcar_TMeasyTire
+artcar	ARTcar_TMeasyTire	Type	s	Tire
+artcar	ARTcar_TMeasyTire	Template	s	TMeasyTire
+artcar	ARTcar_TMeasyTire	Design|Mass [kg]	n	0.20000000000000001
+artcar	ARTcar_TMeasyTire	Design|Inertia [kg.m2]	v	0.00080000000000000004,0.001,0.00080000000000000004
+artcar	ARTcar_TMeasyTire	Design|Unloaded Radius [m]	n	0.085000000000000006
+artcar	ARTcar_TMeasyTire	Design|Rim Radius [m]	n	0.051499999999999997
+artcar	ARTcar_TMeasyTire	Design|Width [m]	n	0.085500000000000007
+artcar	ARTcar_TMeasyTire	Parameters|Vertical|Nominal Vertical Force [N]	n	74.114549999999994
+artcar	ARTcar_TMeasyTire	Parameters|Vertical|Maximum Vertical Force [N]	n	259.40092499999997
+artcar	ARTcar_TMeasyTire	Parameters|Vertical|Vertical Tire Stiffness [N/m]	n	27654.682835820884
+artcar	ARTcar_TMeasyTire	Parameters|Vertical|Tire Vertical Damping [Ns/m]	n	74.370266687461708
+artcar	ARTcar_TMeasyTire	Parameters|Vertical|Tire Bottoming Radius [m]	n	0.061499999999999999
+artcar	ARTcar_TMeasyTire	Parameters|Vertical|Tire Bottoming Stiffness [N/m]	n	138273.41417910441
+artcar	ARTcar_TMeasyTire	Parameters|Longitudinal|Initial Slopes dFx/dsx [N]	v	1317.4898866199999,2153.7836459099999
+artcar	ARTcar_TMeasyTire	Parameters|Longitudinal|Maximum Fx Load [N]	v	66.677154907499997,115.24960754099999
+artcar	ARTcar_TMeasyTire	Parameters|Longitudinal|Sliding Fx Load [N]	v	34.228322626499995,62.773541558999995
+artcar	ARTcar_TMeasyTire	Parameters|Longitudinal|Slip sx at Maximum Fx	v	0.10811,0.12389
+artcar	ARTcar_TMeasyTire	Parameters|Longitudinal|Slip sx where sliding begins	v	0.66666999999999998,0.66666999999999998
+artcar	ARTcar_TMeasyTire	Parameters|Lateral|Initial Slopes dFy/dsy [N]	v	548.54401891499992,1015.44344955
+artcar	ARTcar_TMeasyTire	Parameters|Lateral|Maximum Fy Load [N]	v	56.235155957999993,107.655830748
+artcar	ARTcar_TMeasyTire	Parameters|Lateral|Sliding Fy Load [N]	v	50.602450157999996,96.821765829
+artcar	ARTcar_TMeasyTire	Parameters|Lateral|Slip sy at Maximum Fy	v	0.33167000000000002,0.33216000000000001
+artcar	ARTcar_TMeasyTire	Parameters|Lateral|Slip sy where sliding begins	v	1.0296000000000001,1.0296000000000001
+artcar	ARTcar_TMeasyTire	Parameters|Aligning|Normalized Trail at Zero Slip sy	v	0.17799999999999999,0.19
+artcar	ARTcar_TMeasyTire	Parameters|Aligning|Slip sy where Trail Changes Sign	v	0.36484,0.36537999999999998
+artcar	ARTcar_TMeasyTire	Parameters|Aligning|Slip sy where Trail Tends to Zero	v	1.0296000000000001,1.0296000000000001
+artcar	ARTcar_TMeasyTire	Coefficient of Friction	n	0.80000000000000004
+artcar	ARTcar_TMeasyTire	Rolling Resistance Coefficient	n	0.014999999999999999
+bmw	BMW_E90_TMeasyTireFront	Name	s	BMW_E90_TMeasyTireFront
+bmw	BMW_E90_TMeasyTireFront	Type	s	Tire
+bmw	BMW_E90_TMeasyTireFront	Template	s	TMeasyTire
+bmw	BMW_E90_TMeasyTireFront	Design|Mass [kg]	n	37.600000000000001
+bmw	BMW_E90_TMeasyTireFront	Design|Inertia [kg.m2]	v	3.8399999999999999,6.6900000000000004,3.8399999999999999
+bmw	BMW_E90_TMeasyTireFront	Design|Unloaded Radius [m]	n	0.31859999999999999
+bmw	BMW_E90_TMeasyTireFront	Design|Rim Radius [m]	n	0.2286
+bmw	BMW_E90_TMeasyTireFront	Design|Width [m]	n	0.22500000000000001
+bmw	BMW_E90_TMeasyTireFront	Parameters|Vertical|Nominal Vertical Force [N]	n	3089.0947500000002
+bmw	BMW_E90_TMeasyTireFront	Parameters|Vertical|Maximum Vertical Force [N]	n	10811.831625000001
+bmw	BMW_E90_TMeasyTireFront	Parameters|Vertical|Vertical Tire Stiffness [N/m]	n	310526.31954400003
+bmw	BMW_E90_TMeasyTireFront	Parameters|Vertical|Tire Vertical Damping [Ns/m]	n	186.49114700000001
+bmw	BMW_E90_TMeasyTireFront	Parameters|Vertical|Tire Bottoming Radius [m]	n	0.2336
+bmw	BMW_E90_TMeasyTireFront	Parameters|Vertical|Tire Bottoming Stiffness [N/m]	n	931578.95863300003
+bmw	BMW_E90_TMeasyTireFront	Parameters|Longitudinal|Initial Slopes dFx/dsx [N]	v	115219.880802,223456.34829299999
+bmw	BMW_E90_TMeasyTireFront	Parameters|Longitudinal|Maximum Fx Load [N]	v	3804.7751709999998,7315.5579459999999
+bmw	BMW_E90_TMeasyTireFront	Parameters|Longitudinal|Sliding Fx Load [N]	v	2883.7434549999998,5026.5237129999996
+bmw	BMW_E90_TMeasyTireFront	Parameters|Longitudinal|Slip sx at Maximum Fx	v	0.106017,0.10050000000000001
+bmw	BMW_E90_TMeasyTireFront	Parameters|Longitudinal|Slip sx where sliding begins	v	0.94999999999999996,0.94999999999999996
+bmw	BMW_E90_TMeasyTireFront	Parameters|Lateral|Initial Slopes dFy/dsy [N]	v	87137.208230000004,157051.536207
+bmw	BMW_E90_TMeasyTireFront	Parameters|Lateral|Maximum Fy Load [N]	v	3423.0925590000002,6094.4025700000002
+bmw	BMW_E90_TMeasyTireFront	Parameters|Lateral|Sliding Fy Load [N]	v	2412.660879,3661.3713969999999
+bmw	BMW_E90_TMeasyTireFront	Parameters|Lateral|Slip sy at Maximum Fy	v	0.126939,0.11953800000000001
+bmw	BMW_E90_TMeasyTireFront	Parameters|Lateral|Slip sy where sliding begins	v	1,1
+bmw	BMW_E90_TMeasyTireFront	Parameters|Aligning|Normalized Trail at Zero Slip sy	v	0.106964,0.15371399999999999
+bmw	BMW_E90_TMeasyTireFront	Parameters|Aligning|Slip sy where Trail Changes Sign	v	0.134683,0.15561700000000001
+bmw	BMW_E90_TMeasyTireFront	Parameters|Aligning|Slip sy where Trail Tends to Zero	v	0.134683,0.15561700000000001
+bmw	BMW_E90_TMeasyTireFront	Coefficient of Friction	n	0.84999999999999998
+bmw	BMW_E90_TMeasyTireFront	Rolling Resistance Coefficient	n	0.01
+bmw	BMW_E90_TMeasyTireRear	Name	s	BMW_E90_TMeasyTireRear
+bmw	BMW_E90_TMeasyTireRear	Type	s	Tire
+bmw	BMW_E90_TMeasyTireRear	Template	s	TMeasyTire
+bmw	BMW_E90_TMeasyTireRear	Design|Mass [kg]	n	37.600000000000001
+bmw	BMW_E90_TMeasyTireRear	Design|Inertia [kg.m2]	v	3.8399999999999999,6.6900000000000004,3.8399999999999999
+bmw	BMW_E90_TMeasyTireRear	Design|Unloaded Radius [m]	n	0.31785000000000002
+bmw	BMW_E90_TMeasyTireRear	Design|Rim Radius [m]	n	0.2286
+bmw	BMW_E90_TMeasyTireRear	Design|Width [m]	n	0.255
+bmw	BMW_E90_TMeasyTireRear	Parameters|Vertical|Nominal Vertical Force [N]	n	3285.22775
+bmw	BMW_E90_TMeasyTireRear	Parameters|Vertical|Maximum Vertical Force [N]	n	11498.297124999999
+bmw	BMW_E90_TMeasyTireRear	Parameters|Vertical|Vertical Tire Stiffness [N/m]	n	357859.23280900001
+bmw	BMW_E90_TMeasyTireRear	Parameters|Vertical|Tire Vertical Damping [Ns/m]	n	191.33478400000001
+bmw	BMW_E90_TMeasyTireRear	Parameters|Vertical|Tire Bottoming Radius [m]	n	0.2336
+bmw	BMW_E90_TMeasyTireRear	Parameters|Vertical|Tire Bottoming Stiffness [N/m]	n	1073577.6984260001
+bmw	BMW_E90_TMeasyTireRear	Parameters|Longitudinal|Initial Slopes dFx/dsx [N]	v	114801.716933,212127.291559
+bmw	BMW_E90_TMeasyTireRear	Parameters|Longitudinal|Maximum Fx Load [N]	v	4030.6417000000001,7869.3382149999998
+bmw	BMW_E90_TMeasyTireRear	Parameters|Longitudinal|Sliding Fx Load [N]	v	3118.1068540000001,5544.3477350000003
+bmw	BMW_E90_TMeasyTireRear	Parameters|Longitudinal|Slip sx at Maximum Fx	v	0.112023,0.111022
+bmw	BMW_E90_TMeasyTireRear	Parameters|Longitudinal|Slip sx where sliding begins	v	0.94999999999999996,0.94999999999999996
+bmw	BMW_E90_TMeasyTireRear	Parameters|Lateral|Initial Slopes dFy/dsy [N]	v	84164.224287999998,153728.545541
+bmw	BMW_E90_TMeasyTireRear	Parameters|Lateral|Maximum Fy Load [N]	v	3637.3562280000001,6475.9496390000004
+bmw	BMW_E90_TMeasyTireRear	Parameters|Lateral|Sliding Fy Load [N]	v	2585.674242,3810.7069919999999
+bmw	BMW_E90_TMeasyTireRear	Parameters|Lateral|Slip sy at Maximum Fy	v	0.12607599999999999,0.115674
+bmw	BMW_E90_TMeasyTireRear	Parameters|Lateral|Slip sy where sliding begins	v	1,1
+bmw	BMW_E90_TMeasyTireRear	Parameters|Aligning|Normalized Trail at Zero Slip sy	v	0.100826,0.14174800000000001
+bmw	BMW_E90_TMeasyTireRear	Parameters|Aligning|Slip sy where Trail Changes Sign	v	0.13314400000000001,0.15226799999999999
+bmw	BMW_E90_TMeasyTireRear	Parameters|Aligning|Slip sy where Trail Tends to Zero	v	0.13314400000000001,0.15226799999999999
+bmw	BMW_E90_TMeasyTireRear	Coefficient of Friction	n	0.84999999999999998
+bmw	BMW_E90_TMeasyTireRear	Rolling Resistance Coefficient	n	0.01
+bmw	BMW_E90_TMsimpleTireFront	Name	s	BMW_E90_TMsimpleTireFront
+bmw	BMW_E90_TMsimpleTireFront	Type	s	Tire
+bmw	BMW_E90_TMsimpleTireFront	Template	s	TMsimpleTire
+bmw	BMW_E90_TMsimpleTireFront	Design|Mass [kg]	n	11.199999999999999
+bmw	BMW_E90_TMsimpleTireFront	Design|Inertia [kg.m2]	v	0.49598799999999998,0.89747699999999997,0.49598799999999998
+bmw	BMW_E90_TMsimpleTireFront	Design|Unloaded Radius [m]	n	0.31859999999999999
+bmw	BMW_E90_TMsimpleTireFront	Design|Rim Radius [m]	n	0.2286
+bmw	BMW_E90_TMsimpleTireFront	Design|Width [m]	n	0.22500000000000001
+bmw	BMW_E90_TMsimpleTireFront	Parameters|Vertical|Nominal Vertical Force [N]	n	3089.0947500000002
+bmw	BMW_E90_TMsimpleTireFront	Parameters|Vertical|Maximum Vertical Force [N]	n	10811.831625000001
+bmw	BMW_E90_TMsimpleTireFront	Parameters|Vertical|Vertical Tire Stiffness [N/m]	n	310526.31954400003
+bmw	BMW_E90_TMsimpleTireFront	Parameters|Vertical|Vertical Tire Damping [Ns/m]	n	186.49114700000001
+bmw	BMW_E90_TMsimpleTireFront	Parameters|Vertical|Tire Bottoming Radius [m]	n	0.24002999999999999
+bmw	BMW_E90_TMsimpleTireFront	Parameters|Vertical|Tire Bottoming Stiffness [N/m]	n	931578.95863200002
+bmw	BMW_E90_TMsimpleTireFront	Parameters|Longitudinal|Initial Slopes dFx/dsx [N]	v	95453.800847000006,187961.00120999999
+bmw	BMW_E90_TMsimpleTireFront	Parameters|Longitudinal|Maximum Fx Load [N]	v	3804.2047299999999,7320.7541000000001
+bmw	BMW_E90_TMsimpleTireFront	Parameters|Longitudinal|Sliding Fx Load [N]	v	2883.7434549999998,5026.5237129999996
+bmw	BMW_E90_TMsimpleTireFront	Parameters|Lateral|Initial Slopes dFy/dsy [N]	v	68872.790068999995,125643.234662
+bmw	BMW_E90_TMsimpleTireFront	Parameters|Lateral|Maximum Fy Load [N]	v	3432.5003620000002,6112.0088500000002
+bmw	BMW_E90_TMsimpleTireFront	Parameters|Lateral|Sliding Fy Load [N]	v	2412.660879,3661.3713969999999
+bmw	BMW_E90_TMsimpleTireFront	Coefficient of Friction	n	0.84999999999999998
+bmw	BMW_E90_TMsimpleTireFront	Rolling Resistance Coefficient	n	0.01
+bmw	BMW_E90_TMsimpleTireRear	Name	s	BMW_E90_TMsimpleTireRear
+bmw	BMW_E90_TMsimpleTireRear	Type	s	Tire
+bmw	BMW_E90_TMsimpleTireRear	Template	s	TMsimpleTire
+bmw	BMW_E90_TMsimpleTireRear	Design|Mass [kg]	n	10.23
+bmw	BMW_E90_TMsimpleTireRear	Design|Inertia [kg.m2]	v	0.46315899999999999,0.81545000000000001,0.46315899999999999
+bmw	BMW_E90_TMsimpleTireRear	Design|Unloaded Radius [m]	n	0.31859999999999999
+bmw	BMW_E90_TMsimpleTireRear	Design|Rim Radius [m]	n	0.2286
+bmw	BMW_E90_TMsimpleTireRear	Design|Width [m]	n	0.255
+bmw	BMW_E90_TMsimpleTireRear	Parameters|Vertical|Nominal Vertical Force [N]	n	3285.22775
+bmw	BMW_E90_TMsimpleTireRear	Parameters|Vertical|Maximum Vertical Force [N]	n	11498.297125000001
+bmw	BMW_E90_TMsimpleTireRear	Parameters|Vertical|Vertical Tire Stiffness [N/m]	n	357859.23280900001
+bmw	BMW_E90_TMsimpleTireRear	Parameters|Vertical|Vertical Tire Damping [Ns/m]	n	191.33478400000001
+bmw	BMW_E90_TMsimpleTireRear	Parameters|Vertical|Tire Bottoming Radius [m]	n	0.24002999999999999
+bmw	BMW_E90_TMsimpleTireRear	Parameters|Vertical|Tire Bottoming Stiffness [N/m]	n	1073577.6984270001
+bmw	BMW_E90_TMsimpleTireRear	Parameters|Longitudinal|Initial Slopes dFx/dsx [N]	v	95426.247933999999,180428.66091599999
+bmw	BMW_E90_TMsimpleTireRear	Parameters|Longitudinal|Maximum Fx Load [N]	v	4030.192524,7875.8726790000001
+bmw	BMW_E90_TMsimpleTireRear	Parameters|Longitudinal|Sliding Fx Load [N]	v	3118.1068540000001,5544.3477350000003
+bmw	BMW_E90_TMsimpleTireRear	Parameters|Lateral|Initial Slopes dFy/dsy [N]	v	73011.000908000002,135869.39722700001
+bmw	BMW_E90_TMsimpleTireRear	Parameters|Lateral|Maximum Fy Load [N]	v	3647.8349330000001,6498.5181979999998
+bmw	BMW_E90_TMsimpleTireRear	Parameters|Lateral|Sliding Fy Load [N]	v	2585.674242,3810.7069919999999
+bmw	BMW_E90_TMsimpleTireRear	Coefficient of Friction	n	0.84999999999999998
+bmw	BMW_E90_TMsimpleTireRear	Rolling Resistance Coefficient	n	0.01
+citybus	CityBus_TMeasyTire	Name	s	CityBus_TMeasyTire
+citybus	CityBus_TMeasyTire	Type	s	Tire
+citybus	CityBus_TMeasyTire	Template	s	TMeasyTire
+citybus	CityBus_TMeasyTire	Design|Mass [kg]	n	68.599999999999994
+citybus	CityBus_TMeasyTire	Design|Inertia [kg.m2]	v	6.1040000000000001,11.144,6.1040000000000001
+citybus	CityBus_TMeasyTire	Design|Unloaded Radius [m]	n	0.52500000000000002
+citybus	CityBus_TMeasyTire	Design|Rim Radius [m]	n	0.20319999999999999
+citybus	CityBus_TMeasyTire	Design|Width [m]	n	0.29499999999999998
+citybus	CityBus_TMeasyTire	Parameters|Vertical|Nominal Vertical Force [N]	n	68207.245492967922
+citybus	CityBus_TMeasyTire	Parameters|Vertical|Maximum Vertical Force [N]	n	238725.35922538774
+citybus	CityBus_TMeasyTire	Parameters|Vertical|Vertical Tire Stiffness [N/m]	n	873990.05593536352
+citybus	CityBus_TMeasyTire	Parameters|Vertical|Tire Vertical Damping [Ns/m]	n	7743.1077634994808
+citybus	CityBus_TMeasyTire	Parameters|Vertical|Tire Bottoming Radius [m]	n	0.2132
+citybus	CityBus_TMeasyTire	Parameters|Vertical|Tire Bottoming Stiffness [N/m]	n	4369950.2796768174
+citybus	CityBus_TMeasyTire	Parameters|Longitudinal|Initial Slopes dFx/dsx [N]	v	1212479.2787811949,1982116.1954747464
+citybus	CityBus_TMeasyTire	Parameters|Longitudinal|Maximum Fx Load [N]	v	61362.648407748587,106063.63088647499
+citybus	CityBus_TMeasyTire	Parameters|Longitudinal|Sliding Fx Load [N]	v	31500.152186017378,57770.172787633965
+citybus	CityBus_TMeasyTire	Parameters|Longitudinal|Slip sx at Maximum Fx	v	0.10811,0.12389
+citybus	CityBus_TMeasyTire	Parameters|Longitudinal|Slip sx where sliding begins	v	0.66666999999999998,0.66666999999999998
+citybus	CityBus_TMeasyTire	Parameters|Lateral|Initial Slopes dFy/dsy [N]	v	504822.2860671035,934507.4704991536
+citybus	CityBus_TMeasyTire	Parameters|Lateral|Maximum Fy Load [N]	v	51752.929590244341,99075.116513265486
+citybus	CityBus_TMeasyTire	Parameters|Lateral|Sliding Fy Load [N]	v	46569.178932778785,89104.581367103441
+citybus	CityBus_TMeasyTire	Parameters|Lateral|Slip sy at Maximum Fy	v	0.33167000000000002,0.33216000000000001
+citybus	CityBus_TMeasyTire	Parameters|Lateral|Slip sy where sliding begins	v	1.0296000000000001,1.0296000000000001
+citybus	CityBus_TMeasyTire	Parameters|Aligning|Normalized Trail at Zero Slip sy	v	0.17799999999999999,0.19
+citybus	CityBus_TMeasyTire	Parameters|Aligning|Slip sy where Trail Changes Sign	v	0.36484,0.36537999999999998
+citybus	CityBus_TMeasyTire	Parameters|Aligning|Slip sy where Trail Tends to Zero	v	1.0296000000000001,1.0296000000000001
+citybus	CityBus_TMeasyTire	Coefficient of Friction	n	0.80000000000000004
+citybus	CityBus_TMeasyTire	Rolling Resistance Coefficient	n	0.014999999999999999
+citybus	CityBus_Pac02Tire	Name	s	CityBus_Pac02Tire
+citybus	CityBus_Pac02Tire	Type	s	Tire
+citybus	CityBus_Pac02Tire	Template	s	Pac02Tire
+citybus	CityBus_Pac02Tire	Mass	n	68.599999999999994
+citybus	CityBus_Pac02Tire	Inertia	v	6.1040000000000001,11.144,6.1040000000000001
+citybus	CityBus_Pac02Tire	Coefficient of Friction	n	0.80000000000000004
+citybus	CityBus_Pac02Tire	TIR Specification File	s	citybus/tire/CityBus_Pac02Tire.tir
+feda	FEDA_TMeasyTire	Name	s	FEDA_TMeasyTire
+feda	FEDA_TMeasyTire	Type	s	Tire
+feda	FEDA_TMeasyTire	Template	s	TMeasyTire
+feda	FEDA_TMeasyTire	Design|Mass [kg]	n	56.100000000000001
+feda	FEDA_TMeasyTire	Design|Inertia [kg.m2]	v	10.5,16.800000000000001,10.5
+feda	FEDA_TMeasyTire	Design|Unloaded Radius [m]	n	0.49869999999999998
+feda	FEDA_TMeasyTire	Design|Rim Radius [m]	n	0.2858
+feda	FEDA_TMeasyTire	Design|Width [m]	n	0.33500000000000002
+feda	FEDA_TMeasyTire	Parameters|Vertical|Nominal Vertical Force [N]	n	10837
+feda	FEDA_TMeasyTire	Parameters|Vertical|Maximum Vertical Force [N]	n	37929.5
+feda	FEDA_TMeasyTire	Parameters|Vertical|Tire Spring Curve Data	t	0.01,5261.7125625004728,0.02,10613.099832573796,0.029999999999999999,16054.161810219972,0.040000000000000001,21584.898495438996,0.050000000000000003,27205.309888230877,0.059999999999999998,32915.395988595599,0.070000000000000007,38715.156796533185,0.080000000000000002,44604.592312043605,0.089999999999999997,50583.702535126889,0.10000000000000001,56652.487465783022
+feda	FEDA_TMeasyTire	Parameters|Vertical|Tire Vertical Damping [Ns/m]	n	6188
+feda	FEDA_TMeasyTire	Parameters|Vertical|Tire Bottoming Radius [m]	n	0.29580000000000001
+feda	FEDA_TMeasyTire	Parameters|Vertical|Tire Bottoming Stiffness [N/m]	n	2608437.6043570237
+feda	FEDA_TMeasyTire	Parameters|Longitudinal|Initial Slopes dFx/dsx [N]	v	89324.124400000001,170911.06520000001
+feda	FEDA_TMeasyTire	Parameters|Longitudinal|Maximum Fx Load [N]	v	10356.634400000001,20238.795699999999
+feda	FEDA_TMeasyTire	Parameters|Longitudinal|Sliding Fx Load [N]	v	8598.8119999999999,16604.7647
+feda	FEDA_TMeasyTire	Parameters|Longitudinal|Slip sx at Maximum Fx	v	0.16807,0.13913
+feda	FEDA_TMeasyTire	Parameters|Longitudinal|Slip sx where sliding begins	v	0.66666999999999998,0.66666999999999998
+feda	FEDA_TMeasyTire	Parameters|Lateral|Initial Slopes dFy/dsy [N]	v	141666.3303,257131.16949999999
+feda	FEDA_TMeasyTire	Parameters|Lateral|Maximum Fy Load [N]	v	8351.7212999999992,15624.4596
+feda	FEDA_TMeasyTire	Parameters|Lateral|Sliding Fy Load [N]	v	8073.6063000000004,15157.9197
+feda	FEDA_TMeasyTire	Parameters|Lateral|Slip sy at Maximum Fy	v	0.22833999999999999,0.23905000000000001
+feda	FEDA_TMeasyTire	Parameters|Lateral|Slip sy where sliding begins	v	1.0296000000000001,1.0296000000000001
+feda	FEDA_TMeasyTire	Parameters|Aligning|Normalized Trail at Zero Slip sy	v	0.17799999999999999,0.19
+feda	FEDA_TMeasyTire	Parameters|Aligning|Slip sy where Trail Changes Sign	v	0.25117,0.26296000000000003
+feda	FEDA_TMeasyTire	Parameters|Aligning|Slip sy where Trail Tends to Zero	v	1.0296000000000001,1.0296000000000001
+feda	FEDA_TMeasyTire	Coefficient of Friction	n	0.80000000000000004
+feda	FEDA_TMeasyTire	Rolling Resistance Coefficient	n	0.014999999999999999
+feda	FEDA_TMsimpleTire	Name	s	FEDA_TMsimpleTire
+feda	FEDA_TMsimpleTire	Type	s	Tire
+feda	FEDA_TMsimpleTire	Template	s	TMsimpleTire
+feda	FEDA_TMsimpleTire	Design|Mass [kg]	n	56.100000000000001
+feda	FEDA_TMsimpleTire	Design|Inertia [kg.m2]	v	10.5,16.800000000000001,10.5
+feda	FEDA_TMsimpleTire	Design|Unloaded Radius [m]	n	0.49869999999999998
+feda	FEDA_TMsimpleTire	Design|Rim Radius [m]	n	0.2858
+feda	FEDA_TMsimpleTire	Design|Width [m]	n	0.33500000000000002
+feda	FEDA_TMsimpleTire	Parameters|Vertical|Nominal Vertical Force [N]	n	10837
+feda	FEDA_TMsimpleTire	Parameters|Vertical|Maximum Vertical Force [N]	n	37929.5
+feda	FEDA_TMsimpleTire	Parameters|Vertical|Tire Spring Curve Data	t	0.01,5261.7125625004728,0.02,10613.099832573796,0.029999999999999999,16054.161810219972,0.040000000000000001,21584.898495438996,0.050000000000000003,27205.309888230877,0.059999999999999998,32915.395988595599,0.070000000000000007,38715.156796533185,0.080000000000000002,44604.592312043605,0.089999999999999997,50583.702535126889,0.10000000000000001,56652.487465783022
+feda	FEDA_TMsimpleTire	Parameters|Vertical|Vertical Tire Damping [Ns/m]	n	6188
+feda	FEDA_TMsimpleTire	Parameters|Vertical|Tire Bottoming Radius [m]	n	0.29580000000000001
+feda	FEDA_TMsimpleTire	Parameters|Vertical|Tire Bottoming Stiffness [N/m]	n	2608437.6043570237
+feda	FEDA_TMsimpleTire	Parameters|Longitudinal|Initial Slopes dFx/dsx [N]	v	131379.8988,289802.22850000003
+feda	FEDA_TMsimpleTire	Parameters|Longitudinal|Maximum Fx Load [N]	v	10148.828600000001,19437.8446
+feda	FEDA_TMsimpleTire	Parameters|Longitudinal|Sliding Fx Load [N]	v	7948.8726999999999,15723.077300000001
+feda	FEDA_TMsimpleTire	Parameters|Lateral|Initial Slopes dFy/dsy [N]	v	125823.31389999999,227719.14230000001
+feda	FEDA_TMsimpleTire	Parameters|Lateral|Maximum Fy Load [N]	v	8352.7332999999999,15635.445299999999
+feda	FEDA_TMsimpleTire	Parameters|Lateral|Sliding Fy Load [N]	v	8174.1916000000001,15344.144200000001
+feda	FEDA_TMsimpleTire	Coefficient of Friction	n	0.80000000000000004
+feda	FEDA_TMsimpleTire	Rolling Resistance Coefficient	n	0.014999999999999999
+gator	Gator_TMeasyTire_Front	Name	s	Gator_TMeasyTire_Front
+gator	Gator_TMeasyTire_Front	Type	s	Tire
+gator	Gator_TMeasyTire_Front	Template	s	TMeasyTire
+gator	Gator_TMeasyTire_Front	Design|Mass [kg]	n	9.3000000000000007
+gator	Gator_TMeasyTire_Front	Design|Inertia [kg.m2]	v	0.25800000000000001,0.41599999999999998,0.25800000000000001
+gator	Gator_TMeasyTire_Front	Design|Unloaded Radius [m]	n	0.28575
+gator	Gator_TMeasyTire_Front	Design|Rim Radius [m]	n	0.088900000000000007
+gator	Gator_TMeasyTire_Front	Design|Width [m]	n	0.254
+gator	Gator_TMeasyTire_Front	Parameters|Vertical|Nominal Vertical Force [N]	n	900
+gator	Gator_TMeasyTire_Front	Parameters|Vertical|Maximum Vertical Force [N]	n	3150
+gator	Gator_TMeasyTire_Front	Parameters|Vertical|Vertical Tire Stiffness [N/m]	n	57150.114300228597
+gator	Gator_TMeasyTire_Front	Parameters|Vertical|Tire Vertical Damping [Ns/m]	n	1458.0755302687526
+gator	Gator_TMeasyTire_Front	Parameters|Vertical|Tire Bottoming Radius [m]	n	0.098900000000000002
+gator	Gator_TMeasyTire_Front	Parameters|Vertical|Tire Bottoming Stiffness [N/m]	n	285750.57150114299
+gator	Gator_TMeasyTire_Front	Parameters|Longitudinal|Initial Slopes dFx/dsx [N]	v	15998.759999999998,26154.179999999997
+gator	Gator_TMeasyTire_Front	Parameters|Longitudinal|Maximum Fx Load [N]	v	809.68499999999995,1399.518
+gator	Gator_TMeasyTire_Front	Parameters|Longitudinal|Sliding Fx Load [N]	v	415.64699999999999,762.28199999999993
+gator	Gator_TMeasyTire_Front	Parameters|Longitudinal|Slip sx at Maximum Fx	v	0.10811,0.12389
+gator	Gator_TMeasyTire_Front	Parameters|Longitudinal|Slip sx where sliding begins	v	0.66666999999999998,0.66666999999999998
+gator	Gator_TMeasyTire_Front	Parameters|Lateral|Initial Slopes dFy/dsy [N]	v	6661.1700000000001,12330.9
+gator	Gator_TMeasyTire_Front	Parameters|Lateral|Maximum Fy Load [N]	v	682.88400000000001,1307.3040000000001
+gator	Gator_TMeasyTire_Front	Parameters|Lateral|Sliding Fy Load [N]	v	614.48400000000004,1175.7420000000002
+gator	Gator_TMeasyTire_Front	Parameters|Lateral|Slip sy at Maximum Fy	v	0.33167000000000002,0.33216000000000001
+gator	Gator_TMeasyTire_Front	Parameters|Lateral|Slip sy where sliding begins	v	1.0296000000000001,1.0296000000000001
+gator	Gator_TMeasyTire_Front	Parameters|Aligning|Normalized Trail at Zero Slip sy	v	0.17799999999999999,0.19
+gator	Gator_TMeasyTire_Front	Parameters|Aligning|Slip sy where Trail Changes Sign	v	0.36484,0.36537999999999998
+gator	Gator_TMeasyTire_Front	Parameters|Aligning|Slip sy where Trail Tends to Zero	v	1.0296000000000001,1.0296000000000001
+gator	Gator_TMeasyTire_Front	Coefficient of Friction	n	0.60000002384185791
+gator	Gator_TMeasyTire_Front	Rolling Resistance Coefficient	n	0.014999999999999999
+gator	Gator_TMeasyTire_Rear	Name	s	Gator_TMeasyTire_Rear
+gator	Gator_TMeasyTire_Rear	Type	s	Tire
+gator	Gator_TMeasyTire_Rear	Template	s	TMeasyTire
+gator	Gator_TMeasyTire_Rear	Design|Mass [kg]	n	9.3000000000000007
+gator	Gator_TMeasyTire_Rear	Design|Inertia [kg.m2]	v	0.25800000000000001,0.41599999999999998,0.25800000000000001
+gator	Gator_TMeasyTire_Rear	Design|Unloaded Radius [m]	n	0.3175
+gator	Gator_TMeasyTire_Rear	Design|Rim Radius [m]	n	0.1143
+gator	Gator_TMeasyTire_Rear	Design|Width [m]	n	0.30480000000000002
+gator	Gator_TMeasyTire_Rear	Parameters|Vertical|Nominal Vertical Force [N]	n	1300
+gator	Gator_TMeasyTire_Rear	Parameters|Vertical|Maximum Vertical Force [N]	n	4550
+gator	Gator_TMeasyTire_Rear	Parameters|Vertical|Vertical Tire Stiffness [N/m]	n	79970.472440944883
+gator	Gator_TMeasyTire_Rear	Parameters|Vertical|Tire Vertical Damping [Ns/m]	n	1724.7902987908849
+gator	Gator_TMeasyTire_Rear	Parameters|Vertical|Tire Bottoming Radius [m]	n	0.12429999999999999
+gator	Gator_TMeasyTire_Rear	Parameters|Vertical|Tire Bottoming Stiffness [N/m]	n	399852.3622047244
+gator	Gator_TMeasyTire_Rear	Parameters|Longitudinal|Initial Slopes dFx/dsx [N]	v	23109.32,37778.259999999995
+gator	Gator_TMeasyTire_Rear	Parameters|Longitudinal|Maximum Fx Load [N]	v	1169.5449999999998,2021.5260000000001
+gator	Gator_TMeasyTire_Rear	Parameters|Longitudinal|Sliding Fx Load [N]	v	600.37900000000002,1101.0739999999998
+gator	Gator_TMeasyTire_Rear	Parameters|Longitudinal|Slip sx at Maximum Fx	v	0.10811,0.12389
+gator	Gator_TMeasyTire_Rear	Parameters|Longitudinal|Slip sx where sliding begins	v	0.66666999999999998,0.66666999999999998
+gator	Gator_TMeasyTire_Rear	Parameters|Lateral|Initial Slopes dFy/dsy [N]	v	9621.6900000000005,17811.299999999999
+gator	Gator_TMeasyTire_Rear	Parameters|Lateral|Maximum Fy Load [N]	v	986.38800000000003,1888.3280000000002
+gator	Gator_TMeasyTire_Rear	Parameters|Lateral|Sliding Fy Load [N]	v	887.58800000000008,1698.2940000000001
+gator	Gator_TMeasyTire_Rear	Parameters|Lateral|Slip sy at Maximum Fy	v	0.33167000000000002,0.33216000000000001
+gator	Gator_TMeasyTire_Rear	Parameters|Lateral|Slip sy where sliding begins	v	1.0296000000000001,1.0296000000000001
+gator	Gator_TMeasyTire_Rear	Parameters|Aligning|Normalized Trail at Zero Slip sy	v	0.17799999999999999,0.19
+gator	Gator_TMeasyTire_Rear	Parameters|Aligning|Slip sy where Trail Changes Sign	v	0.36484,0.36537999999999998
+gator	Gator_TMeasyTire_Rear	Parameters|Aligning|Slip sy where Trail Tends to Zero	v	1.0296000000000001,1.0296000000000001
+gator	Gator_TMeasyTire_Rear	Coefficient of Friction	n	0.60000002384185791
+gator	Gator_TMeasyTire_Rear	Rolling Resistance Coefficient	n	0.014999999999999999
+gclass	G500_TMeasyTireFront	Name	s	G500_TMeasyTireFront
+gclass	G500_TMeasyTireFront	Type	s	Tire
+gclass	G500_TMeasyTireFront	Template	s	TMeasyTire
+gclass	G500_TMeasyTireFront	Design|Mass [kg]	n	37.600000000000001
+gclass	G500_TMeasyTireFront	Design|Inertia [kg.m2]	v	3.8399999999999999,6.6900000000000004,3.8399999999999999
+gclass	G500_TMeasyTireFront	Design|Unloaded Radius [m]	n	0.37195
+gclass	G500_TMeasyTireFront	Design|Rim Radius [m]	n	0.20319999999999999
+gclass	G500_TMeasyTireFront	Design|Width [m]	n	0.22500000000000001
+gclass	G500_TMeasyTireFront	Parameters|Vertical|Nominal Vertical Force [N]	n	3230.4539107717214
+gclass	G500_TMeasyTireFront	Parameters|Vertical|Maximum Vertical Force [N]	n	11306.588687701025
+gclass	G500_TMeasyTireFront	Parameters|Vertical|Vertical Tire Stiffness [N/m]	n	526833.33333333326
+gclass	G500_TMeasyTireFront	Parameters|Vertical|Tire Vertical Damping [Ns/m]	n	4450.7227877428331
+gclass	G500_TMeasyTireFront	Parameters|Vertical|Tire Bottoming Radius [m]	n	0.2132
+gclass	G500_TMeasyTireFront	Parameters|Vertical|Tire Bottoming Stiffness [N/m]	n	2634166.666666666
+gclass	G500_TMeasyTireFront	Parameters|Longitudinal|Initial Slopes dFx/dsx [N]	v	57425.840899442424,93877.636737808367
+gclass	G500_TMeasyTireFront	Parameters|Longitudinal|Maximum Fx Load [N]	v	2906.277860825779,5023.4204403282429
+gclass	G500_TMeasyTireFront	Parameters|Longitudinal|Sliding Fx Load [N]	v	1491.9205296117041,2736.1298533454324
+gclass	G500_TMeasyTireFront	Parameters|Longitudinal|Slip sx at Maximum Fx	v	0.10811,0.12389
+gclass	G500_TMeasyTireFront	Parameters|Longitudinal|Slip sx where sliding begins	v	0.66666999999999998,0.66666999999999998
+gclass	G500_TMeasyTireFront	Parameters|Lateral|Initial Slopes dFy/dsy [N]	v	23909.558529794744,44260.44903148336
+gclass	G500_TMeasyTireFront	Parameters|Lateral|Maximum Fy Load [N]	v	2451.1392093371514,4692.4281326305718
+gclass	G500_TMeasyTireFront	Parameters|Lateral|Sliding Fy Load [N]	v	2205.6247121185006,4220.2003799539616
+gclass	G500_TMeasyTireFront	Parameters|Lateral|Slip sy at Maximum Fy	v	0.33167000000000002,0.33216000000000001
+gclass	G500_TMeasyTireFront	Parameters|Lateral|Slip sy where sliding begins	v	1.0296000000000001,1.0296000000000001
+gclass	G500_TMeasyTireFront	Parameters|Aligning|Normalized Trail at Zero Slip sy	v	0.17799999999999999,0.19
+gclass	G500_TMeasyTireFront	Parameters|Aligning|Slip sy where Trail Changes Sign	v	0.36484,0.36537999999999998
+gclass	G500_TMeasyTireFront	Parameters|Aligning|Slip sy where Trail Tends to Zero	v	1.0296000000000001,1.0296000000000001
+gclass	G500_TMeasyTireFront	Coefficient of Friction	n	0.80000000000000004
+gclass	G500_TMeasyTireFront	Rolling Resistance Coefficient	n	0.014999999999999999
+gclass	G500_TMeasyTireRear	Name	s	G500_TMeasyTireRear
+gclass	G500_TMeasyTireRear	Type	s	Tire
+gclass	G500_TMeasyTireRear	Template	s	TMeasyTire
+gclass	G500_TMeasyTireRear	Design|Mass [kg]	n	37.600000000000001
+gclass	G500_TMeasyTireRear	Design|Inertia [kg.m2]	v	3.8399999999999999,6.6900000000000004,3.8399999999999999
+gclass	G500_TMeasyTireRear	Design|Unloaded Radius [m]	n	0.37195
+gclass	G500_TMeasyTireRear	Design|Rim Radius [m]	n	0.20319999999999999
+gclass	G500_TMeasyTireRear	Design|Width [m]	n	0.22500000000000001
+gclass	G500_TMeasyTireRear	Parameters|Vertical|Nominal Vertical Force [N]	n	3463.3341720161884
+gclass	G500_TMeasyTireRear	Parameters|Vertical|Maximum Vertical Force [N]	n	12121.66960205666
+gclass	G500_TMeasyTireRear	Parameters|Vertical|Vertical Tire Stiffness [N/m]	n	526833.33333333326
+gclass	G500_TMeasyTireRear	Parameters|Vertical|Tire Vertical Damping [Ns/m]	n	4450.7227877428331
+gclass	G500_TMeasyTireRear	Parameters|Vertical|Tire Bottoming Radius [m]	n	0.2132
+gclass	G500_TMeasyTireRear	Parameters|Vertical|Tire Bottoming Stiffness [N/m]	n	2634166.666666666
+gclass	G500_TMeasyTireRear	Parameters|Longitudinal|Initial Slopes dFx/dsx [N]	v	61565.613575428564,100645.18370562483
+gclass	G500_TMeasyTireRear	Parameters|Longitudinal|Maximum Fx Load [N]	v	3115.7885878543639,5385.5539041686134
+gclass	G500_TMeasyTireRear	Parameters|Longitudinal|Sliding Fx Load [N]	v	1599.4716206622363,2933.3747770142709
+gclass	G500_TMeasyTireRear	Parameters|Longitudinal|Slip sx at Maximum Fx	v	0.10811,0.12389
+gclass	G500_TMeasyTireRear	Parameters|Longitudinal|Slip sx where sliding begins	v	0.66666999999999998,0.66666999999999998
+gclass	G500_TMeasyTireRear	Parameters|Lateral|Initial Slopes dFy/dsy [N]	v	25633.175207343415,47451.141490793801
+gclass	G500_TMeasyTireRear	Parameters|Lateral|Maximum Fy Load [N]	v	2627.8394363590032,5030.7006849038353
+gclass	G500_TMeasyTireRear	Parameters|Lateral|Sliding Fy Load [N]	v	2364.626039285773,4524.4304956385085
+gclass	G500_TMeasyTireRear	Parameters|Lateral|Slip sy at Maximum Fy	v	0.33167000000000002,0.33216000000000001
+gclass	G500_TMeasyTireRear	Parameters|Lateral|Slip sy where sliding begins	v	1.0296000000000001,1.0296000000000001
+gclass	G500_TMeasyTireRear	Parameters|Aligning|Normalized Trail at Zero Slip sy	v	0.17799999999999999,0.19
+gclass	G500_TMeasyTireRear	Parameters|Aligning|Slip sy where Trail Changes Sign	v	0.36484,0.36537999999999998
+gclass	G500_TMeasyTireRear	Parameters|Aligning|Slip sy where Trail Tends to Zero	v	1.0296000000000001,1.0296000000000001
+gclass	G500_TMeasyTireRear	Coefficient of Friction	n	0.80000000000000004
+gclass	G500_TMeasyTireRear	Rolling Resistance Coefficient	n	0.014999999999999999
+generic	Generic_FialaTire	Name	s	Generic_FialaTire
+generic	Generic_FialaTire	Type	s	Tire
+generic	Generic_FialaTire	Template	s	FialaTire
+generic	Generic_FialaTire	Mass	n	37.600000000000001
+generic	Generic_FialaTire	Inertia	v	3.8399999999999999,6.6900000000000004,3.8399999999999999
+generic	Generic_FialaTire	Coefficient of Friction	n	0.80000000000000004
+generic	Generic_FialaTire	Fiala Parameters|Unloaded Radius	n	0.46999999999999997
+generic	Generic_FialaTire	Fiala Parameters|Width	n	0.318
+generic	Generic_FialaTire	Fiala Parameters|Vertical Damping	n	7500
+generic	Generic_FialaTire	Fiala Parameters|Vertical Stiffness	n	117000
+generic	Generic_FialaTire	Fiala Parameters|Vertical Curve Data	t	0,0,0.0050000000000000001,585,0.01,1286,0.014999999999999999,2352,0.02,3477,0.025000000000000001,4798,0.029999999999999999,6190,0.035000000000000003,7540,0.040000000000000001,9027,0.044999999999999998,10570,0.050000000000000003,12139,0.055,13654,0.059999999999999998,15368,0.065000000000000002,16904,0.070000000000000007,18469,0.074999999999999997,20089,0.080000000000000002,21699,0.13,37799
+generic	Generic_FialaTire	Fiala Parameters|Rolling Resistance	n	0.014999999999999999
+generic	Generic_FialaTire	Fiala Parameters|CSLIP	n	193929
+generic	Generic_FialaTire	Fiala Parameters|CALPHA	n	50000
+generic	Generic_FialaTire	Fiala Parameters|UMIN	n	0.55679999999999996
+generic	Generic_FialaTire	Fiala Parameters|UMAX	n	0.98350000000000004
+generic	Generic_TMeasyTire	Name	s	Generic_TMeasyTire
+generic	Generic_TMeasyTire	Type	s	Tire
+generic	Generic_TMeasyTire	Template	s	TMeasyTire
+generic	Generic_TMeasyTire	Design|Mass [kg]	n	37.600000000000001
+generic	Generic_TMeasyTire	Design|Inertia [kg.m2]	v	3.8399999999999999,6.6900000000000004,3.8399999999999999
+generic	Generic_TMeasyTire	Design|Unloaded Radius [m]	n	0.46989999999999998
+generic	Generic_TMeasyTire	Design|Rim Radius [m]	n	0.20954999999999999
+generic	Generic_TMeasyTire	Design|Width [m]	n	0.3175
+generic	Generic_TMeasyTire	Parameters|Vertical|Nominal Vertical Force [N]	n	8562.8266094524988
+generic	Generic_TMeasyTire	Parameters|Vertical|Maximum Vertical Force [N]	n	29969.893133083744
+generic	Generic_TMeasyTire	Parameters|Vertical|Vertical Tire Stiffness [N/m]	n	411120.92421031778
+generic	Generic_TMeasyTire	Parameters|Vertical|Tire Vertical Damping [Ns/m]	n	3931.6849759750526
+generic	Generic_TMeasyTire	Parameters|Vertical|Tire Bottoming Radius [m]	n	0.21955
+generic	Generic_TMeasyTire	Parameters|Vertical|Tire Bottoming Stiffness [N/m]	n	2055604.621051589
+generic	Generic_TMeasyTire	Parameters|Longitudinal|Initial Slopes dFx/dsx [N]	v	152216.2309402714,248837.4538360115
+generic	Generic_TMeasyTire	Parameters|Longitudinal|Maximum Fx Load [N]	v	7703.54695919394,13315.366634230826
+generic	Generic_TMeasyTire	Parameters|Longitudinal|Sliding Fx Load [N]	v	3954.5702130434479,7252.5428816740769
+generic	Generic_TMeasyTire	Parameters|Longitudinal|Slip sx at Maximum Fx	v	0.10811,0.12389
+generic	Generic_TMeasyTire	Parameters|Longitudinal|Slip sx where sliding begins	v	0.66666999999999998,0.66666999999999998
+generic	Generic_TMeasyTire	Parameters|Lateral|Initial Slopes dFy/dsy [N]	v	63376.048584540782,117319.2873761087
+generic	Generic_TMeasyTire	Parameters|Lateral|Maximum Fy Load [N]	v	6497.1303181881776,12438.019419826322
+generic	Generic_TMeasyTire	Parameters|Lateral|Sliding Fy Load [N]	v	5846.3554958697887,11186.305426056557
+generic	Generic_TMeasyTire	Parameters|Lateral|Slip sy at Maximum Fy	v	0.33167000000000002,0.33216000000000001
+generic	Generic_TMeasyTire	Parameters|Lateral|Slip sy where sliding begins	v	1.0296000000000001,1.0296000000000001
+generic	Generic_TMeasyTire	Parameters|Aligning|Normalized Trail at Zero Slip sy	v	0.17799999999999999,0.19
+generic	Generic_TMeasyTire	Parameters|Aligning|Slip sy where Trail Changes Sign	v	0.36484,0.36537999999999998
+generic	Generic_TMeasyTire	Parameters|Aligning|Slip sy where Trail Tends to Zero	v	1.0296000000000001,1.0296000000000001
+generic	Generic_TMeasyTire	Coefficient of Friction	n	0.80000000000000004
+generic	Generic_TMeasyTire	Rolling Resistance Coefficient	n	0.014999999999999999
+generic	Generic_TMsimpleTire	Name	s	Generic_TMsimpleTire
+generic	Generic_TMsimpleTire	Type	s	Tire
+generic	Generic_TMsimpleTire	Template	s	TMsimpleTire
+generic	Generic_TMsimpleTire	Design|Mass [kg]	n	37.600000000000001
+generic	Generic_TMsimpleTire	Design|Inertia [kg.m2]	v	3.8399999999999999,6.6900000000000004,3.8399999999999999
+generic	Generic_TMsimpleTire	Design|Unloaded Radius [m]	n	0.46989999999999998
+generic	Generic_TMsimpleTire	Design|Rim Radius [m]	n	0.20954999999999999
+generic	Generic_TMsimpleTire	Design|Width [m]	n	0.3175
+generic	Generic_TMsimpleTire	Parameters|Vertical|Nominal Vertical Force [N]	n	8562.8266094524988
+generic	Generic_TMsimpleTire	Parameters|Vertical|Maximum Vertical Force [N]	n	29969.893133083744
+generic	Generic_TMsimpleTire	Parameters|Vertical|Vertical Tire Stiffness [N/m]	n	411120.92421031778
+generic	Generic_TMsimpleTire	Parameters|Vertical|Vertical Tire Damping [Ns/m]	n	3931.6849759750526
+generic	Generic_TMsimpleTire	Parameters|Vertical|Tire Bottoming Radius [m]	n	0.21955
+generic	Generic_TMsimpleTire	Parameters|Vertical|Tire Bottoming Stiffness [N/m]	n	2055604.621051589
+generic	Generic_TMsimpleTire	Parameters|Longitudinal|Initial Slopes dFx/dsx [N]	v	164129.69160200265,259085.44472220427
+generic	Generic_TMsimpleTire	Parameters|Longitudinal|Maximum Fx Load [N]	v	7829.1636255546091,13621.402057252657
+generic	Generic_TMsimpleTire	Parameters|Longitudinal|Sliding Fx Load [N]	v	4476.0463535591052,8308.853172216137
+generic	Generic_TMsimpleTire	Parameters|Lateral|Initial Slopes dFy/dsy [N]	v	58562.88374736753,110006.63345163625
+generic	Generic_TMsimpleTire	Parameters|Lateral|Maximum Fy Load [N]	v	6503.295553346984,12452.747481594581
+generic	Generic_TMsimpleTire	Parameters|Lateral|Sliding Fy Load [N]	v	5886.0013830715525,11233.400972408544
+generic	Generic_TMsimpleTire	Coefficient of Friction	n	0.80000000000000004
+generic	Generic_TMsimpleTire	Rolling Resistance Coefficient	n	0.014999999999999999
+generic	Generic_Pac89Tire	Name	s	Generic_Pac89Tire
+generic	Generic_Pac89Tire	Type	s	Tire
+generic	Generic_Pac89Tire	Template	s	Pac89Tire
+generic	Generic_Pac89Tire	Mass	n	37.600000000000001
+generic	Generic_Pac89Tire	Inertia	v	3.8399999999999999,6.6900000000000004,3.8399999999999999
+generic	Generic_Pac89Tire	Coefficient of Friction	n	0.80000000000000004
+generic	Generic_Pac89Tire	Design Parameters|Unloaded Radius	n	0.46400000000000002
+generic	Generic_Pac89Tire	Design Parameters|Width	n	0.318
+generic	Generic_Pac89Tire	Design Parameters|Lateral Stiffness	n	261065
+generic	Generic_Pac89Tire	Design Parameters|Vertical Stiffness	n	283000
+generic	Generic_Pac89Tire	Design Parameters|Vertical Curve Data	t	0,0,0.01,2830,0.02,6212,0.029999999999999999,10146,0.040000000000000001,14632,0.050000000000000003,19670,0.059999999999999998,25260,0.070000000000000007,31402,0.080000000000000002,38096,0.089999999999999997,45342,0.10000000000000001,53140
+generic	Generic_Pac89Tire	Design Parameters|Vertical Damping	n	3500
+generic	Generic_Pac89Tire	Design Parameters|Rolling Resistance	n	0.014999999999999999
+generic	Generic_Pac89Tire	Lateral Coefficients|a0	n	1.4997535620820499
+generic	Generic_Pac89Tire	Lateral Coefficients|a1	n	-4.8498752473146203
+generic	Generic_Pac89Tire	Lateral Coefficients|a2	n	812.44979534073298
+generic	Generic_Pac89Tire	Lateral Coefficients|a3	n	2613.9236784065401
+generic	Generic_Pac89Tire	Lateral Coefficients|a4	n	48.857910109076002
+generic	Generic_Pac89Tire	Lateral Coefficients|a5	n	0
+generic	Generic_Pac89Tire	Lateral Coefficients|a6	n	-0.0087954188102022796
+generic	Generic_Pac89Tire	Lateral Coefficients|a7	n	0.37699901504115502
+generic	Generic_Pac89Tire	Lateral Coefficients|a8	n	0
+generic	Generic_Pac89Tire	Lateral Coefficients|a9	n	0
+generic	Generic_Pac89Tire	Lateral Coefficients|a10	n	0
+generic	Generic_Pac89Tire	Lateral Coefficients|a11	n	0
+generic	Generic_Pac89Tire	Lateral Coefficients|a12	n	0
+generic	Generic_Pac89Tire	Lateral Coefficients|a13	n	0
+generic	Generic_Pac89Tire	Longitudinal Coefficients|b0	n	1.5001880267213601
+generic	Generic_Pac89Tire	Longitudinal Coefficients|b1	n	-15.776146672245799
+generic	Generic_Pac89Tire	Longitudinal Coefficients|b2	n	1022.11238546683
+generic	Generic_Pac89Tire	Longitudinal Coefficients|b3	n	-2.5531771530373302
+generic	Generic_Pac89Tire	Longitudinal Coefficients|b4	n	208.77731619524599
+generic	Generic_Pac89Tire	Longitudinal Coefficients|b5	n	0.0073134908964822996
+generic	Generic_Pac89Tire	Longitudinal Coefficients|b6	n	-0.0037641034567402702
+generic	Generic_Pac89Tire	Longitudinal Coefficients|b7	n	0.15633073605775799
+generic	Generic_Pac89Tire	Longitudinal Coefficients|b8	n	-1.15310023217878
+generic	Generic_Pac89Tire	Longitudinal Coefficients|b9	n	0
+generic	Generic_Pac89Tire	Longitudinal Coefficients|b10	n	0
+generic	Generic_Pac89Tire	Aligning Coefficients|c0	n	2.3399999999999999
+generic	Generic_Pac89Tire	Aligning Coefficients|c1	n	0.99042699999999995
+generic	Generic_Pac89Tire	Aligning Coefficients|c2	n	2.96848
+generic	Generic_Pac89Tire	Aligning Coefficients|c3	n	-0.27709800000000001
+generic	Generic_Pac89Tire	Aligning Coefficients|c4	n	-0.944859
+generic	Generic_Pac89Tire	Aligning Coefficients|c5	n	0
+generic	Generic_Pac89Tire	Aligning Coefficients|c6	n	0.0027699000000000001
+generic	Generic_Pac89Tire	Aligning Coefficients|c7	n	-0.00011510000000000001
+generic	Generic_Pac89Tire	Aligning Coefficients|c8	n	0.10000000000000001
+generic	Generic_Pac89Tire	Aligning Coefficients|c9	n	-1.3329
+generic	Generic_Pac89Tire	Aligning Coefficients|c10	n	0
+generic	Generic_Pac89Tire	Aligning Coefficients|c11	n	0
+generic	Generic_Pac89Tire	Aligning Coefficients|c12	n	0
+generic	Generic_Pac89Tire	Aligning Coefficients|c13	n	0
+generic	Generic_Pac89Tire	Aligning Coefficients|c14	n	0
+generic	Generic_Pac89Tire	Aligning Coefficients|c15	n	0
+generic	Generic_Pac89Tire	Aligning Coefficients|c16	n	0
+generic	Generic_Pac89Tire	Aligning Coefficients|c17	n	0
+generic	Generic_Pac02Tire	Name	s	Generic_Pac02Tire
+generic	Generic_Pac02Tire	Type	s	Tire
+generic	Generic_Pac02Tire	Template	s	Pac02Tire
+generic	Generic_Pac02Tire	Mass	n	37.600000000000001
+generic	Generic_Pac02Tire	Inertia	v	3.8399999999999999,6.6900000000000004,3.8399999999999999
+generic	Generic_Pac02Tire	Coefficient of Friction	n	0.80000000000000004
+generic	Generic_Pac02Tire	TIR Specification File	s	generic/tire/Generic_Pac02Tire.tir
 hmmwv	HMMWV_FialaTire	Name	s	HMMWV_FialaTire
 hmmwv	HMMWV_FialaTire	Type	s	Tire
 hmmwv	HMMWV_FialaTire	Template	s	FialaTire
@@ -128,6 +592,35 @@ hmmwv	HMMWV_Pac02Tire	Mass	n	37.600000000000001
 hmmwv	HMMWV_Pac02Tire	Inertia	v	3.8399999999999999,6.6900000000000004,3.8399999999999999
 hmmwv	HMMWV_Pac02Tire	Coefficient of Friction	n	0.80000000000000004
 hmmwv	HMMWV_Pac02Tire	TIR Specification File	s	hmmwv/tire/HMMWV_Pac02Tire.tir
+jeep	Cherokee_TMeasyTire	Name	s	Cherokee_TMeasyTire
+jeep	Cherokee_TMeasyTire	Type	s	Tire
+jeep	Cherokee_TMeasyTire	Template	s	TMeasyTire
+jeep	Cherokee_TMeasyTire	Design|Mass [kg]	n	13.779999999999999
+jeep	Cherokee_TMeasyTire	Design|Inertia [kg.m2]	v	0.83350000000000002,1.5512999999999999,0.83350000000000002
+jeep	Cherokee_TMeasyTire	Design|Unloaded Radius [m]	n	0.35925000000000001
+jeep	Cherokee_TMeasyTire	Design|Rim Radius [m]	n	0.1905
+jeep	Cherokee_TMeasyTire	Design|Width [m]	n	0.22500000000000001
+jeep	Cherokee_TMeasyTire	Parameters|Vertical|Nominal Vertical Force [N]	n	4169.25
+jeep	Cherokee_TMeasyTire	Parameters|Vertical|Maximum Vertical Force [N]	n	14592.375
+jeep	Cherokee_TMeasyTire	Parameters|Vertical|Vertical Tire Stiffness [N/m]	n	308833.33333333331
+jeep	Cherokee_TMeasyTire	Parameters|Vertical|Tire Vertical Damping [Ns/m]	n	2062.94045801941
+jeep	Cherokee_TMeasyTire	Parameters|Vertical|Tire Bottoming Radius [m]	n	0.20050000000000001
+jeep	Cherokee_TMeasyTire	Parameters|Vertical|Tire Bottoming Stiffness [N/m]	n	1544166.6666666665
+jeep	Cherokee_TMeasyTire	Parameters|Longitudinal|Initial Slopes dFx/dsx [N]	v	76606.216424999991,162324.74565
+jeep	Cherokee_TMeasyTire	Parameters|Longitudinal|Maximum Fx Load [N]	v	4707.9170999999997,9085.6295999999984
+jeep	Cherokee_TMeasyTire	Parameters|Longitudinal|Sliding Fx Load [N]	v	3341.6121825,6413.7240449999999
+jeep	Cherokee_TMeasyTire	Parameters|Longitudinal|Slip sx at Maximum Fx	v	0.13913,0.13913
+jeep	Cherokee_TMeasyTire	Parameters|Longitudinal|Slip sx where sliding begins	v	0.66666999999999998,0.66666999999999998
+jeep	Cherokee_TMeasyTire	Parameters|Lateral|Initial Slopes dFy/dsy [N]	v	66635.455050000004,107157.22964999999
+jeep	Cherokee_TMeasyTire	Parameters|Lateral|Maximum Fy Load [N]	v	4173.0023249999995,7618.6372949999995
+jeep	Cherokee_TMeasyTire	Parameters|Lateral|Sliding Fy Load [N]	v	3475.4868000000001,6448.6623600000003
+jeep	Cherokee_TMeasyTire	Parameters|Lateral|Slip sy at Maximum Fy	v	0.14852000000000001,0.18504000000000001
+jeep	Cherokee_TMeasyTire	Parameters|Lateral|Slip sy where sliding begins	v	0.96523999999999999,1.0713999999999999
+jeep	Cherokee_TMeasyTire	Parameters|Aligning|Normalized Trail at Zero Slip sy	v	0.17799999999999999,0.19
+jeep	Cherokee_TMeasyTire	Parameters|Aligning|Slip sy where Trail Changes Sign	v	0.16336999999999999,0.20355000000000001
+jeep	Cherokee_TMeasyTire	Parameters|Aligning|Slip sy where Trail Tends to Zero	v	0.96523999999999999,1.0713999999999999
+jeep	Cherokee_TMeasyTire	Coefficient of Friction	n	0.80000000000000004
+jeep	Cherokee_TMeasyTire	Rolling Resistance Coefficient	n	0.014999999999999999
 sedan	Sedan_TMeasyTire	Name	s	Sedan_TMeasyTire
 sedan	Sedan_TMeasyTire	Type	s	Tire
 sedan	Sedan_TMeasyTire	Template	s	TMeasyTire
@@ -186,72 +679,21 @@ sedan	Sedan_Pac02Tire	Mass	n	11.5
 sedan	Sedan_Pac02Tire	Inertia	v	0.156,0.67900000000000005,0.156
 sedan	Sedan_Pac02Tire	Coefficient of Friction	n	0.80000000000000004
 sedan	Sedan_Pac02Tire	TIR Specification File	s	sedan/tire/Sedan_Pac02Tire.tir
-citybus	CityBus_TMeasyTire	Name	s	CityBus_TMeasyTire
-citybus	CityBus_TMeasyTire	Type	s	Tire
-citybus	CityBus_TMeasyTire	Template	s	TMeasyTire
-citybus	CityBus_TMeasyTire	Design|Mass [kg]	n	68.599999999999994
-citybus	CityBus_TMeasyTire	Design|Inertia [kg.m2]	v	6.1040000000000001,11.144,6.1040000000000001
-citybus	CityBus_TMeasyTire	Design|Unloaded Radius [m]	n	0.52500000000000002
-citybus	CityBus_TMeasyTire	Design|Rim Radius [m]	n	0.20319999999999999
-citybus	CityBus_TMeasyTire	Design|Width [m]	n	0.29499999999999998
-citybus	CityBus_TMeasyTire	Parameters|Vertical|Nominal Vertical Force [N]	n	68207.245492967922
-citybus	CityBus_TMeasyTire	Parameters|Vertical|Maximum Vertical Force [N]	n	238725.35922538774
-citybus	CityBus_TMeasyTire	Parameters|Vertical|Vertical Tire Stiffness [N/m]	n	873990.05593536352
-citybus	CityBus_TMeasyTire	Parameters|Vertical|Tire Vertical Damping [Ns/m]	n	7743.1077634994808
-citybus	CityBus_TMeasyTire	Parameters|Vertical|Tire Bottoming Radius [m]	n	0.2132
-citybus	CityBus_TMeasyTire	Parameters|Vertical|Tire Bottoming Stiffness [N/m]	n	4369950.2796768174
-citybus	CityBus_TMeasyTire	Parameters|Longitudinal|Initial Slopes dFx/dsx [N]	v	1212479.2787811949,1982116.1954747464
-citybus	CityBus_TMeasyTire	Parameters|Longitudinal|Maximum Fx Load [N]	v	61362.648407748587,106063.63088647499
-citybus	CityBus_TMeasyTire	Parameters|Longitudinal|Sliding Fx Load [N]	v	31500.152186017378,57770.172787633965
-citybus	CityBus_TMeasyTire	Parameters|Longitudinal|Slip sx at Maximum Fx	v	0.10811,0.12389
-citybus	CityBus_TMeasyTire	Parameters|Longitudinal|Slip sx where sliding begins	v	0.66666999999999998,0.66666999999999998
-citybus	CityBus_TMeasyTire	Parameters|Lateral|Initial Slopes dFy/dsy [N]	v	504822.2860671035,934507.4704991536
-citybus	CityBus_TMeasyTire	Parameters|Lateral|Maximum Fy Load [N]	v	51752.929590244341,99075.116513265486
-citybus	CityBus_TMeasyTire	Parameters|Lateral|Sliding Fy Load [N]	v	46569.178932778785,89104.581367103441
-citybus	CityBus_TMeasyTire	Parameters|Lateral|Slip sy at Maximum Fy	v	0.33167000000000002,0.33216000000000001
-citybus	CityBus_TMeasyTire	Parameters|Lateral|Slip sy where sliding begins	v	1.0296000000000001,1.0296000000000001
-citybus	CityBus_TMeasyTire	Parameters|Aligning|Normalized Trail at Zero Slip sy	v	0.17799999999999999,0.19
-citybus	CityBus_TMeasyTire	Parameters|Aligning|Slip sy where Trail Changes Sign	v	0.36484,0.36537999999999998
-citybus	CityBus_TMeasyTire	Parameters|Aligning|Slip sy where Trail Tends to Zero	v	1.0296000000000001,1.0296000000000001
-citybus	CityBus_TMeasyTire	Coefficient of Friction	n	0.80000000000000004
-citybus	CityBus_TMeasyTire	Rolling Resistance Coefficient	n	0.014999999999999999
-citybus	CityBus_Pac02Tire	Name	s	CityBus_Pac02Tire
-citybus	CityBus_Pac02Tire	Type	s	Tire
-citybus	CityBus_Pac02Tire	Template	s	Pac02Tire
-citybus	CityBus_Pac02Tire	Mass	n	68.599999999999994
-citybus	CityBus_Pac02Tire	Inertia	v	6.1040000000000001,11.144,6.1040000000000001
-citybus	CityBus_Pac02Tire	Coefficient of Friction	n	0.80000000000000004
-citybus	CityBus_Pac02Tire	TIR Specification File	s	citybus/tire/CityBus_Pac02Tire.tir
-hmmwv	HMMWV_RigidTire	Name	s	HMMWV_RigidTire
-hmmwv	HMMWV_RigidTire	Type	s	Tire
-hmmwv	HMMWV_RigidTire	Template	s	RigidTire
-hmmwv	HMMWV_RigidTire	Radius	n	0.46700000000000003
-hmmwv	HMMWV_RigidTire	Width	n	0.254
-hmmwv	HMMWV_RigidTire	Mass	n	37.600000000000001
-hmmwv	HMMWV_RigidTire	Inertia	v	3.8399999999999999,6.6900000000000004,3.8399999999999999
-hmmwv	HMMWV_RigidTire	Contact Material|Coefficient of Friction	n	0.89999997615814209
-hmmwv	HMMWV_RigidTire	Contact Material|Coefficient of Restitution	n	0.10000000149011612
-hmmwv	HMMWV_RigidTire	Contact Material|Properties|Young Modulus	n	20000000
-hmmwv	HMMWV_RigidTire	Contact Material|Properties|Poisson Ratio	n	0.30000001192092896
-hmmwv	HMMWV_RigidTire	Contact Material|Coefficients|Normal Stiffness	n	200000
-hmmwv	HMMWV_RigidTire	Contact Material|Coefficients|Normal Damping	n	40
-hmmwv	HMMWV_RigidTire	Contact Material|Coefficients|Tangential Stiffness	n	200000
-hmmwv	HMMWV_RigidTire	Contact Material|Coefficients|Tangential Damping	n	20
-sedan	Sedan_RigidTire	Name	s	Sedan_RigidTire
-sedan	Sedan_RigidTire	Type	s	Tire
-sedan	Sedan_RigidTire	Template	s	RigidTire
-sedan	Sedan_RigidTire	Radius	n	0.33642299999999997
-sedan	Sedan_RigidTire	Width	n	0.20497799999999999
-sedan	Sedan_RigidTire	Mass	n	12
-sedan	Sedan_RigidTire	Inertia	v	0.156,0.67900000000000005,0.156
-sedan	Sedan_RigidTire	Contact Material|Coefficient of Friction	n	0.89999997615814209
-sedan	Sedan_RigidTire	Contact Material|Coefficient of Restitution	n	0.10000000149011612
-sedan	Sedan_RigidTire	Contact Material|Properties|Young Modulus	n	20000000
-sedan	Sedan_RigidTire	Contact Material|Properties|Poisson Ratio	n	0.30000001192092896
-sedan	Sedan_RigidTire	Contact Material|Coefficients|Normal Stiffness	n	200000
-sedan	Sedan_RigidTire	Contact Material|Coefficients|Normal Damping	n	40
-sedan	Sedan_RigidTire	Contact Material|Coefficients|Tangential Stiffness	n	200000
-sedan	Sedan_RigidTire	Contact Material|Coefficients|Tangential Damping	n	20
+artcar	ARTcar_RigidTire	Name	s	ARTcar_RigidTire
+artcar	ARTcar_RigidTire	Type	s	Tire
+artcar	ARTcar_RigidTire	Template	s	RigidTire
+artcar	ARTcar_RigidTire	Radius	n	0.085000000000000006
+artcar	ARTcar_RigidTire	Width	n	0.085500000000000007
+artcar	ARTcar_RigidTire	Mass	n	0.20000000000000001
+artcar	ARTcar_RigidTire	Inertia	v	0.00080000000000000004,0.001,0.00080000000000000004
+artcar	ARTcar_RigidTire	Contact Material|Coefficient of Friction	n	0.89999997615814209
+artcar	ARTcar_RigidTire	Contact Material|Coefficient of Restitution	n	0.10000000149011612
+artcar	ARTcar_RigidTire	Contact Material|Properties|Young Modulus	n	20000000
+artcar	ARTcar_RigidTire	Contact Material|Properties|Poisson Ratio	n	0.30000001192092896
+artcar	ARTcar_RigidTire	Contact Material|Coefficients|Normal Stiffness	n	200000
+artcar	ARTcar_RigidTire	Contact Material|Coefficients|Normal Damping	n	40
+artcar	ARTcar_RigidTire	Contact Material|Coefficients|Tangential Stiffness	n	200000
+artcar	ARTcar_RigidTire	Contact Material|Coefficients|Tangential Damping	n	20
 citybus	CityBus_RigidTire	Name	s	CityBus_RigidTire
 citybus	CityBus_RigidTire	Type	s	Tire
 citybus	CityBus_RigidTire	Template	s	RigidTire
@@ -267,3 +709,138 @@ citybus	CityBus_RigidTire	Contact Material|Coefficients|Normal Stiffness	n	20000
 citybus	CityBus_RigidTire	Contact Material|Coefficients|Normal Damping	n	40
 citybus	CityBus_RigidTire	Contact Material|Coefficients|Tangential Stiffness	n	200000
 citybus	CityBus_RigidTire	Contact Material|Coefficients|Tangential Damping	n	20
+feda	FEDA_RigidTire	Name	s	FEDA_RigidTire
+feda	FEDA_RigidTire	Type	s	Tire
+feda	FEDA_RigidTire	Template	s	RigidTire
+feda	FEDA_RigidTire	Radius	n	0.499
+feda	FEDA_RigidTire	Width	n	0.33500000000000002
+feda	FEDA_RigidTire	Mass	n	55.399999999999999
+feda	FEDA_RigidTire	Inertia	v	6.3899999999999997,11.31,6.3899999999999997
+feda	FEDA_RigidTire	Contact Material|Coefficient of Friction	n	0.89999997615814209
+feda	FEDA_RigidTire	Contact Material|Coefficient of Restitution	n	0.10000000149011612
+feda	FEDA_RigidTire	Contact Material|Properties|Young Modulus	n	20000000
+feda	FEDA_RigidTire	Contact Material|Properties|Poisson Ratio	n	0.30000001192092896
+feda	FEDA_RigidTire	Contact Material|Coefficients|Normal Stiffness	n	200000
+feda	FEDA_RigidTire	Contact Material|Coefficients|Normal Damping	n	40
+feda	FEDA_RigidTire	Contact Material|Coefficients|Tangential Stiffness	n	200000
+feda	FEDA_RigidTire	Contact Material|Coefficients|Tangential Damping	n	20
+gator	Gator_RigidTire_Front	Name	s	Gator_RigidTire_Front
+gator	Gator_RigidTire_Front	Type	s	Tire
+gator	Gator_RigidTire_Front	Template	s	RigidTire
+gator	Gator_RigidTire_Front	Radius	n	0.28575
+gator	Gator_RigidTire_Front	Width	n	0.254
+gator	Gator_RigidTire_Front	Mass	n	9.3000000000000007
+gator	Gator_RigidTire_Front	Inertia	v	0.25800000000000001,0.41599999999999998,0.25800000000000001
+gator	Gator_RigidTire_Front	Contact Material|Coefficient of Friction	n	0.89999997615814209
+gator	Gator_RigidTire_Front	Contact Material|Coefficient of Restitution	n	0.10000000149011612
+gator	Gator_RigidTire_Front	Contact Material|Properties|Young Modulus	n	20000000
+gator	Gator_RigidTire_Front	Contact Material|Properties|Poisson Ratio	n	0.30000001192092896
+gator	Gator_RigidTire_Front	Contact Material|Coefficients|Normal Stiffness	n	200000
+gator	Gator_RigidTire_Front	Contact Material|Coefficients|Normal Damping	n	40
+gator	Gator_RigidTire_Front	Contact Material|Coefficients|Tangential Stiffness	n	200000
+gator	Gator_RigidTire_Front	Contact Material|Coefficients|Tangential Damping	n	20
+gator	Gator_RigidTire_Rear	Name	s	Gator_RigidTire_Rear
+gator	Gator_RigidTire_Rear	Type	s	Tire
+gator	Gator_RigidTire_Rear	Template	s	RigidTire
+gator	Gator_RigidTire_Rear	Radius	n	0.3175
+gator	Gator_RigidTire_Rear	Width	n	0.30480000000000002
+gator	Gator_RigidTire_Rear	Mass	n	9.3000000000000007
+gator	Gator_RigidTire_Rear	Inertia	v	0.25800000000000001,0.41599999999999998,0.25800000000000001
+gator	Gator_RigidTire_Rear	Contact Material|Coefficient of Friction	n	0.89999997615814209
+gator	Gator_RigidTire_Rear	Contact Material|Coefficient of Restitution	n	0.10000000149011612
+gator	Gator_RigidTire_Rear	Contact Material|Properties|Young Modulus	n	20000000
+gator	Gator_RigidTire_Rear	Contact Material|Properties|Poisson Ratio	n	0.30000001192092896
+gator	Gator_RigidTire_Rear	Contact Material|Coefficients|Normal Stiffness	n	200000
+gator	Gator_RigidTire_Rear	Contact Material|Coefficients|Normal Damping	n	40
+gator	Gator_RigidTire_Rear	Contact Material|Coefficients|Tangential Stiffness	n	200000
+gator	Gator_RigidTire_Rear	Contact Material|Coefficients|Tangential Damping	n	20
+gclass	G500_RigidTire	Name	s	G500_RigidTire
+gclass	G500_RigidTire	Type	s	Tire
+gclass	G500_RigidTire	Template	s	RigidTire
+gclass	G500_RigidTire	Radius	n	0.372
+gclass	G500_RigidTire	Width	n	0.22800000000000001
+gclass	G500_RigidTire	Mass	n	37.600000000000001
+gclass	G500_RigidTire	Inertia	v	3.8399999999999999,6.6900000000000004,3.8399999999999999
+gclass	G500_RigidTire	Contact Material|Coefficient of Friction	n	0.89999997615814209
+gclass	G500_RigidTire	Contact Material|Coefficient of Restitution	n	0.10000000149011612
+gclass	G500_RigidTire	Contact Material|Properties|Young Modulus	n	20000000
+gclass	G500_RigidTire	Contact Material|Properties|Poisson Ratio	n	0.30000001192092896
+gclass	G500_RigidTire	Contact Material|Coefficients|Normal Stiffness	n	200000
+gclass	G500_RigidTire	Contact Material|Coefficients|Normal Damping	n	40
+gclass	G500_RigidTire	Contact Material|Coefficients|Tangential Stiffness	n	200000
+gclass	G500_RigidTire	Contact Material|Coefficients|Tangential Damping	n	20
+generic	Generic_RigidTire	Name	s	Generic_RigidTire
+generic	Generic_RigidTire	Type	s	Tire
+generic	Generic_RigidTire	Template	s	RigidTire
+generic	Generic_RigidTire	Radius	n	0.46700000000000003
+generic	Generic_RigidTire	Width	n	0.254
+generic	Generic_RigidTire	Mass	n	37.600000000000001
+generic	Generic_RigidTire	Inertia	v	3.8399999999999999,6.6900000000000004,3.8399999999999999
+generic	Generic_RigidTire	Contact Material|Coefficient of Friction	n	0.89999997615814209
+generic	Generic_RigidTire	Contact Material|Coefficient of Restitution	n	0.10000000149011612
+generic	Generic_RigidTire	Contact Material|Properties|Young Modulus	n	20000000
+generic	Generic_RigidTire	Contact Material|Properties|Poisson Ratio	n	0.30000001192092896
+generic	Generic_RigidTire	Contact Material|Coefficients|Normal Stiffness	n	200000
+generic	Generic_RigidTire	Contact Material|Coefficients|Normal Damping	n	40
+generic	Generic_RigidTire	Contact Material|Coefficients|Tangential Stiffness	n	200000
+generic	Generic_RigidTire	Contact Material|Coefficients|Tangential Damping	n	20
+generic	Generic_RigidMeshTire	Name	s	Generic_RigidMeshTire
+generic	Generic_RigidMeshTire	Type	s	Tire
+generic	Generic_RigidMeshTire	Template	s	RigidTire
+generic	Generic_RigidMeshTire	Radius	n	0.46989999999999998
+generic	Generic_RigidMeshTire	Width	n	0.254
+generic	Generic_RigidMeshTire	Mass	n	37.600000000000001
+generic	Generic_RigidMeshTire	Inertia	v	3.8399999999999999,6.6900000000000004,3.8399999999999999
+generic	Generic_RigidMeshTire	Contact Material|Coefficient of Friction	n	0.89999997615814209
+generic	Generic_RigidMeshTire	Contact Material|Coefficient of Restitution	n	0.10000000149011612
+generic	Generic_RigidMeshTire	Contact Material|Properties|Young Modulus	n	20000000
+generic	Generic_RigidMeshTire	Contact Material|Properties|Poisson Ratio	n	0.30000001192092896
+generic	Generic_RigidMeshTire	Contact Material|Coefficients|Normal Stiffness	n	200000
+generic	Generic_RigidMeshTire	Contact Material|Coefficients|Normal Damping	n	40
+generic	Generic_RigidMeshTire	Contact Material|Coefficients|Tangential Stiffness	n	200000
+generic	Generic_RigidMeshTire	Contact Material|Coefficients|Tangential Damping	n	20
+hmmwv	HMMWV_RigidTire	Name	s	HMMWV_RigidTire
+hmmwv	HMMWV_RigidTire	Type	s	Tire
+hmmwv	HMMWV_RigidTire	Template	s	RigidTire
+hmmwv	HMMWV_RigidTire	Radius	n	0.46700000000000003
+hmmwv	HMMWV_RigidTire	Width	n	0.254
+hmmwv	HMMWV_RigidTire	Mass	n	37.600000000000001
+hmmwv	HMMWV_RigidTire	Inertia	v	3.8399999999999999,6.6900000000000004,3.8399999999999999
+hmmwv	HMMWV_RigidTire	Contact Material|Coefficient of Friction	n	0.89999997615814209
+hmmwv	HMMWV_RigidTire	Contact Material|Coefficient of Restitution	n	0.10000000149011612
+hmmwv	HMMWV_RigidTire	Contact Material|Properties|Young Modulus	n	20000000
+hmmwv	HMMWV_RigidTire	Contact Material|Properties|Poisson Ratio	n	0.30000001192092896
+hmmwv	HMMWV_RigidTire	Contact Material|Coefficients|Normal Stiffness	n	200000
+hmmwv	HMMWV_RigidTire	Contact Material|Coefficients|Normal Damping	n	40
+hmmwv	HMMWV_RigidTire	Contact Material|Coefficients|Tangential Stiffness	n	200000
+hmmwv	HMMWV_RigidTire	Contact Material|Coefficients|Tangential Damping	n	20
+jeep	Cherokee_RigidTire	Name	s	Cherokee_RigidTire
+jeep	Cherokee_RigidTire	Type	s	Tire
+jeep	Cherokee_RigidTire	Template	s	RigidTire
+jeep	Cherokee_RigidTire	Radius	n	0.36649999999999999
+jeep	Cherokee_RigidTire	Width	n	0.22500000000000001
+jeep	Cherokee_RigidTire	Mass	n	13.779999999999999
+jeep	Cherokee_RigidTire	Inertia	v	0.83350000000000002,1.5512999999999999,0.83350000000000002
+jeep	Cherokee_RigidTire	Contact Material|Coefficient of Friction	n	0.89999997615814209
+jeep	Cherokee_RigidTire	Contact Material|Coefficient of Restitution	n	0.10000000149011612
+jeep	Cherokee_RigidTire	Contact Material|Properties|Young Modulus	n	20000000
+jeep	Cherokee_RigidTire	Contact Material|Properties|Poisson Ratio	n	0.30000001192092896
+jeep	Cherokee_RigidTire	Contact Material|Coefficients|Normal Stiffness	n	200000
+jeep	Cherokee_RigidTire	Contact Material|Coefficients|Normal Damping	n	40
+jeep	Cherokee_RigidTire	Contact Material|Coefficients|Tangential Stiffness	n	200000
+jeep	Cherokee_RigidTire	Contact Material|Coefficients|Tangential Damping	n	20
+sedan	Sedan_RigidTire	Name	s	Sedan_RigidTire
+sedan	Sedan_RigidTire	Type	s	Tire
+sedan	Sedan_RigidTire	Template	s	RigidTire
+sedan	Sedan_RigidTire	Radius	n	0.33642299999999997
+sedan	Sedan_RigidTire	Width	n	0.20497799999999999
+sedan	Sedan_RigidTire	Mass	n	12
+sedan	Sedan_RigidTire	Inertia	v	0.156,0.67900000000000005,0.156
+sedan	Sedan_RigidTire	Contact Material|Coefficient of Friction	n	0.89999997615814209
+sedan	Sedan_RigidTire	Contact Material|Coefficient of Restitution	n	0.10000000149011612
+sedan	Sedan_RigidTire	Contact Material|Properties|Young Modulus	n	20000000
+sedan	Sedan_RigidTire	Contact Material|Properties|Poisson Ratio	n	0.30000001192092896
+sedan	Sedan_RigidTire	Contact Material|Coefficients|Normal Stiffness	n	200000
+sedan	Sedan_RigidTire	Contact Material|Coefficients|Normal Damping	n	40
+sedan	Sedan_RigidTire	Contact Material|Coefficients|Tangential Stiffness	n	200000
+sedan	Sedan_RigidTire	Contact Material|Coefficients|Tangential Damping	n	20

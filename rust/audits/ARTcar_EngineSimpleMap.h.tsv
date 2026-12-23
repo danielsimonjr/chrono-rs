@@ -1,0 +1,4 @@
+name	line	rust	js	evidence
+ARTcar_EngineSimpleMap(const std::string& name)	40	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_powertrain.rs + rust/tests/models_powertrain.mjs — The description holds the values of the constructed class.
+GetMaxEngineSpeed()	43	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_powertrain.rs + rust/tests/models_powertrain.mjs — Read from the class by models-powertrain.sh and compared after the port reader.
+SetEngineTorqueMaps(ChFunctionInterp& map0, ChFunctionInterp& mapF)	48	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_powertrain.rs + rust/tests/models_powertrain.mjs — Read from the class by models-powertrain.sh and compared after the port reader.

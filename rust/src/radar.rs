@@ -8,8 +8,9 @@ use crate::{
 };
 use std::f64::consts::{FRAC_PI_2, PI};
 
-mod cluster;
-mod stats;
+mod dbscan;
+
+pub use dbscan::{run as dbscan, CHECK_LIMIT, VISIT_LIMIT};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Return {
@@ -56,82 +57,162 @@ impl Return {
     }
 }
 
-/// A positive-amplitude return with an index into the source scan.
+/// A clustered return of ChFilterRadarProcess (`RadarXYZReturn`), with
+/// the f32 values of the C++ widened to f64.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Point {
+    /// Index of the return in the input scan, which the C++ does not keep.
     pub ray: usize,
+    /// Position in the sensor frame in metres.
     pub position: Vec3,
-    /// One-based index into the cluster list, or zero for noise.
+    /// Doppler velocity of the return in m/s.
+    pub velocity: Vec3,
+    /// Backscatter amplitude of the return.
+    pub amplitude: f64,
+    /// One-based cluster number, the `objectId` of the output.
     pub cluster: usize,
 }
 
-/// Statistics of the visible returns, expressed in sensor coordinates.
+/// One entry of `centroids`, `avg_velocity` and `amplitudes` of the radar
+/// buffer, in sensor coordinates.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Cluster {
     pub count: usize,
-    /// Unweighted mean hit position in metres.
+    /// Unweighted mean position of the core members in metres.
     pub centroid: Vec3,
-    /// Unweighted mean relative surface velocity in m/s.
+    /// Unweighted mean Doppler velocity of the core members in m/s.
     pub velocity: Vec3,
-    /// Sum of the member backscatter amplitudes.
+    /// Sum of the member amplitudes.
     pub amplitude: f64,
 }
 
+/// The output buffer of ChFilterRadarProcess (`RadarBufferT`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Processed {
-    /// Positive-amplitude hits in scan order, including unassigned points.
+    /// The clustered returns, cluster by cluster in member order
+    /// (`Beam_return_count` entries).
     pub points: Vec<Point>,
-    /// Components in order of their first member in the scan.
+    /// One entry per cluster (`Num_clusters`).
     pub clusters: Vec<Cluster>,
-    /// Number of unassigned points.
-    pub noise: usize,
+    /// Sampled positive returns outside every cluster (`invalid_returns`).
+    pub invalid: usize,
 }
 
-/// Convert a snapshot to Cartesian points and group them by distance,
-/// following Chrono's ChFilterRadarProcess and Dbscan.cpp. A core point
-/// needs at least `min_neighbors` other positive returns within `epsilon`
-/// metres. Only core points connect and contribute to cluster statistics.
-/// Chrono uses 1 metre and one neighbor. All positive returns are retained,
-/// even for dense scans, and the original body IDs remain in the input.
+/// Bins above this size keep a random tenth (`ChFilterRadarProcess.cpp:74`).
+pub const SAMPLE_THRESHOLD: usize = 10_000;
+
+/// `ChFilterRadarProcess::Apply` on the CPU path, in f32 as compiled, with
+/// the epsilon (m) and the neighbor count that the C++ fixes at 1 and 1.
 ///
-/// Returns None for invalid measurements, settings or unrepresentable sums.
+/// The returns with a positive amplitude are binned by body in increasing
+/// order and kept in scan order within a bin. A bin above
+/// [SAMPLE_THRESHOLD] returns is shuffled by `std::shuffle` with a fresh
+/// `std::default_random_engine` and cut to `size * 0.1` returns. Both are
+/// those of libstdc++ (GCC): `minstd_rand0` and its shuffle algorithm. A
+/// C++ build with libc++ or MSVC keeps other returns. The DBSCAN
+/// of Dbscan.cpp then groups the binned points across bodies; a core point
+/// needs `min_neighbors` other points within `epsilon`. Only core points
+/// are kept, numbered by cluster. Sums run in f32 in member order.
+///
+/// Inputs are rounded to f32. Where the tree of the DBSCAN passes
+/// [VISIT_LIMIT], a grid gives the same clusters with the members of each
+/// cluster in input order, so the f32 sums can differ in the last bits.
+/// Returns `None` for an invalid return, a value that does not fit f32, a
+/// non-finite statistic, invalid settings or a grid that passes
+/// [CHECK_LIMIT].
 pub fn process(returns: &[Return], epsilon: f64, min_neighbors: usize) -> Option<Processed> {
+    let eps = epsilon as f32;
     if returns.len() > MAX_RAYS
         || !(1..=MAX_RAYS).contains(&min_neighbors)
-        || !epsilon.is_finite()
-        || epsilon <= 0.
+        || !eps.is_finite()
+        || eps <= 0.
     {
         return None;
     }
-    let mut positions = Vec::new();
-    for hit in returns {
-        if hit.rcs > 0. {
-            positions.try_reserve(1).ok()?;
-            positions.push(hit.position()?);
-        } else if !hit.valid() {
+    // RadarToXYZ in float with correctly rounded cosf and sinf.
+    let f32_of = |x: f64| Some(x as f32).filter(|v| v.is_finite());
+    let cos = |x: f32| (f64::from(x)).cos() as f32;
+    let sin = |x: f32| (f64::from(x)).sin() as f32;
+    let mut binned = Vec::new();
+    for (ray, hit) in returns.iter().enumerate() {
+        if !hit.valid() {
             return None;
         }
-    }
-    let labels = cluster::labels(&positions, epsilon, min_neighbors)?;
-    let mut points = Vec::new();
-    points.try_reserve_exact(positions.len()).ok()?;
-    let rays = returns
-        .iter()
-        .enumerate()
-        .filter_map(|(ray, h)| (h.rcs > 0.).then_some(ray));
-    for ((position, cluster), ray) in positions.into_iter().zip(labels).zip(rays) {
-        points.push(Point {
+        let amplitude = f32_of(hit.rcs)?;
+        let (Some(body), true) = (hit.body, amplitude > 0.) else {
+            continue;
+        };
+        let (range, azimuth, elevation) =
+            (f32_of(hit.range)?, hit.azimuth as f32, hit.elevation as f32);
+        let v = hit.velocity;
+        let proj = range * cos(elevation);
+        binned.try_reserve(1).ok()?;
+        binned.push((
+            body,
             ray,
-            position,
-            cluster,
+            [
+                proj * cos(azimuth),
+                proj * sin(azimuth),
+                range * sin(elevation),
+            ],
+            [f32_of(v.x)?, f32_of(v.y)?, f32_of(v.z)?],
+            amplitude,
+        ));
+    }
+    binned.sort_by_key(|b| b.0);
+    let mut kept = Vec::new();
+    kept.try_reserve_exact(binned.len()).ok()?;
+    for bin in binned.chunk_by_mut(|a, b| a.0 == b.0) {
+        if bin.len() > SAMPLE_THRESHOLD {
+            crate::noise::Minstd0::new(1).shuffle(bin)?;
+            let keep = (bin.len() as f64 * 0.1) as usize;
+            kept.extend_from_slice(&bin[..keep]);
+        } else {
+            kept.extend_from_slice(bin);
+        }
+    }
+    let positions: Vec<[f32; 3]> = kept.iter().map(|b| b.2).collect();
+    let groups = dbscan::run(&positions, eps, u32::try_from(min_neighbors).ok()?)?;
+    let mut points = Vec::new();
+    points
+        .try_reserve_exact(groups.iter().map(Vec::len).sum())
+        .ok()?;
+    let mut clusters = Vec::new();
+    clusters.try_reserve_exact(groups.len()).ok()?;
+    let widen = |v: [f32; 3]| Vec3::new(v[0].into(), v[1].into(), v[2].into());
+    for (i, members) in groups.iter().enumerate() {
+        let (mut centroid, mut velocity, mut amplitude) = ([0f32; 3], [0f32; 3], 0f32);
+        for &m in members {
+            let (_, ray, p, v, a) = kept[m as usize];
+            for k in 0..3 {
+                centroid[k] += p[k];
+                velocity[k] += v[k];
+            }
+            amplitude += a;
+            points.push(Point {
+                ray,
+                position: widen(p),
+                velocity: widen(v),
+                amplitude: a.into(),
+                cluster: i + 1,
+            });
+        }
+        let inverse = 1. / members.len() as f32;
+        let (centroid, velocity) = (centroid.map(|c| c * inverse), velocity.map(|c| c * inverse));
+        if !(centroid.iter().chain(&velocity).all(|c| c.is_finite()) && amplitude.is_finite()) {
+            return None;
+        }
+        clusters.push(Cluster {
+            count: members.len(),
+            centroid: widen(centroid),
+            velocity: widen(velocity),
+            amplitude: amplitude.into(),
         });
     }
-    let noise = points.iter().filter(|p| p.cluster == 0).count();
-    let clusters = stats::summarize(returns, &points)?;
     Some(Processed {
+        invalid: kept.len() - points.len(),
         points,
         clusters,
-        noise,
     })
 }
 
