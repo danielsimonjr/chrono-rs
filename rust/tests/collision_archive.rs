@@ -3,7 +3,7 @@
 use chrono_rs::{
     collision::{
         shape::{ConnectedTriangle, SegmentShape},
-        CollisionModel, CollisionShape, ShapeGeometry, ShapeType, UnsupportedShapes,
+        CollisionModel, CollisionShape, CollisionShapeType, ShapeGeometry, UnsupportedShapes,
     },
     math::Vec3,
     physics::contact_material::ContactMaterial,
@@ -165,19 +165,24 @@ fn invalid_collision_archives_are_rejected() {
 #[test]
 fn unsupported_shapes_are_reported_once() {
     let mut reports = UnsupportedShapes::default();
-    let text = reports.report(ShapeType::Cone, "Bullet collision").unwrap();
+    let text = reports
+        .report(CollisionShapeType::Cone, "Bullet collision")
+        .unwrap();
     assert_eq!(
         text,
         "Warning: the Bullet collision system does not support collision shapes of type CONE; \
          the shape is excluded from the collision model. Further occurrences of this shape type \
          are not reported."
     );
-    assert_eq!(reports.report(ShapeType::Cone, "Bullet collision"), None);
+    assert_eq!(
+        reports.report(CollisionShapeType::Cone, "Bullet collision"),
+        None
+    );
     assert!(reports
-        .report(ShapeType::Barrel, "Bullet collision")
+        .report(CollisionShapeType::Barrel, "Bullet collision")
         .is_some());
     assert!(reports
-        .report(ShapeType::Cone, "Multicore collision")
+        .report(CollisionShapeType::Cone, "Multicore collision")
         .is_some());
     assert_eq!(reports.len(), 3);
 }

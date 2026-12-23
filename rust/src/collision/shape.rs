@@ -24,7 +24,7 @@ use std::f64::consts::TAU;
 
 /// `ChCollisionShape::Type`, in the order of its integer codes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ShapeType {
+pub enum CollisionShapeType {
     Sphere,
     Ellipsoid,
     Box,
@@ -47,9 +47,9 @@ pub enum ShapeType {
     Unknown,
 }
 
-impl ShapeType {
+impl CollisionShapeType {
     /// All types in code order.
-    pub const ALL: [ShapeType; 20] = [
+    pub const ALL: [CollisionShapeType; 20] = [
         Self::Sphere,
         Self::Ellipsoid,
         Self::Box,
@@ -113,7 +113,7 @@ impl ShapeType {
 /// and horizontal ellipse axes, and the lateral offset (radius at top and
 /// bottom).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Barrel {
+pub struct BarrelShape {
     pub y_low: f64,
     pub y_high: f64,
     pub axis_vert: f64,
@@ -147,7 +147,7 @@ pub struct ConnectedTriangle {
 #[derive(Clone, Debug)]
 pub enum ShapeGeometry {
     /// A bare `ChCollisionShape` of the given type.
-    Base(ShapeType),
+    Base(CollisionShapeType),
     Sphere(Option<Sphere>),
     Ellipsoid(Option<Ellipsoid>),
     Box(Option<Cuboid>),
@@ -166,7 +166,7 @@ pub enum ShapeGeometry {
         is_convex: bool,
         radius: f64,
     },
-    Barrel(Barrel),
+    Barrel(BarrelShape),
     /// `ChCollisionShapePoint`: the point and its radius.
     Point {
         point: Vec3,
@@ -211,7 +211,7 @@ impl UnsupportedShapes {
 
     /// The C++ warning at the first report of `kind` for this `backend`, for
     /// example `Bullet collision`, and None at later ones.
-    pub fn report(&mut self, kind: ShapeType, backend: &str) -> Option<String> {
+    pub fn report(&mut self, kind: CollisionShapeType, backend: &str) -> Option<String> {
         self.0.insert((backend.into(), kind.code())).then(|| {
             format!(
                 "Warning: the {backend} system does not support collision shapes of type {}; the shape is excluded from the collision model. Further occurrences of this shape type are not reported.",
@@ -250,7 +250,7 @@ impl CollisionShape {
 
     /// `ChCollisionShape(type)` and `ChCollisionShape(type, material)`: a bare
     /// shape with no geometry of its own.
-    pub fn base(kind: ShapeType, material: Option<ContactMaterial>) -> Self {
+    pub fn base(kind: CollisionShapeType, material: Option<ContactMaterial>) -> Self {
         Self::with(ShapeGeometry::Base(kind), material)
     }
 
@@ -258,44 +258,46 @@ impl CollisionShape {
     /// geometry, a point radius of 0.01, the `ChLineArc` default arc (unit
     /// radius from 2π to 0, clockwise) and zero for fields C++ leaves
     /// uninitialized. `Unknown` and `Tetrahedron` give a bare shape.
-    pub fn empty(kind: ShapeType) -> Self {
+    pub fn empty(kind: CollisionShapeType) -> Self {
         use ShapeGeometry as G;
         let geometry = match kind {
-            ShapeType::Sphere => G::Sphere(None),
-            ShapeType::Ellipsoid => G::Ellipsoid(None),
-            ShapeType::Box => G::Box(None),
-            ShapeType::RoundedBox => G::RoundedBox(None),
-            ShapeType::Cylinder => G::Cylinder(None),
-            ShapeType::RoundedCylinder => G::RoundedCylinder(None),
-            ShapeType::Capsule => G::Capsule(None),
-            ShapeType::Cone => G::Cone(None),
-            ShapeType::ConvexHull => G::ConvexHull(Vec::new()),
-            ShapeType::TriangleMesh => G::TriangleMesh {
+            CollisionShapeType::Sphere => G::Sphere(None),
+            CollisionShapeType::Ellipsoid => G::Ellipsoid(None),
+            CollisionShapeType::Box => G::Box(None),
+            CollisionShapeType::RoundedBox => G::RoundedBox(None),
+            CollisionShapeType::Cylinder => G::Cylinder(None),
+            CollisionShapeType::RoundedCylinder => G::RoundedCylinder(None),
+            CollisionShapeType::Capsule => G::Capsule(None),
+            CollisionShapeType::Cone => G::Cone(None),
+            CollisionShapeType::ConvexHull => G::ConvexHull(Vec::new()),
+            CollisionShapeType::TriangleMesh => G::TriangleMesh {
                 mesh: None,
                 is_static: false,
                 is_convex: false,
                 radius: 0.,
             },
-            ShapeType::Barrel => G::Barrel(Barrel::default()),
-            ShapeType::Point => G::Point {
+            CollisionShapeType::Barrel => G::Barrel(BarrelShape::default()),
+            CollisionShapeType::Point => G::Point {
                 point: Vec3::ZERO,
                 radius: 0.01,
             },
-            ShapeType::Segment => G::Segment(SegmentShape::default()),
-            ShapeType::Triangle => G::Triangle(Triangle([Vec3::ZERO; 3])),
-            ShapeType::ConnectedTriangle => G::ConnectedTriangle(ConnectedTriangle::default()),
-            ShapeType::Path2D => G::Path2D {
+            CollisionShapeType::Segment => G::Segment(SegmentShape::default()),
+            CollisionShapeType::Triangle => G::Triangle(Triangle([Vec3::ZERO; 3])),
+            CollisionShapeType::ConnectedTriangle => {
+                G::ConnectedTriangle(ConnectedTriangle::default())
+            }
+            CollisionShapeType::Path2D => G::Path2D {
                 path: None,
                 sweep_radius: 0.,
             },
-            ShapeType::Segment2D => G::Segment2D {
+            CollisionShapeType::Segment2D => G::Segment2D {
                 segment: Piece::Segment {
                     start: Vec3::ZERO,
                     end: Vec3::ZERO,
                 },
                 sweep_radius: 0.,
             },
-            ShapeType::Arc2D => G::Arc2D {
+            CollisionShapeType::Arc2D => G::Arc2D {
                 arc: Piece::Arc {
                     origin: Frame::IDENTITY,
                     radius: 1.,
@@ -305,7 +307,7 @@ impl CollisionShape {
                 },
                 sweep_radius: 0.,
             },
-            ShapeType::Tetrahedron | ShapeType::Unknown => G::Base(kind),
+            CollisionShapeType::Tetrahedron | CollisionShapeType::Unknown => G::Base(kind),
         };
         Self::with(geometry, None)
     }
@@ -420,28 +422,28 @@ impl CollisionShape {
     }
 
     /// `GetType`.
-    pub fn kind(&self) -> ShapeType {
+    pub fn kind(&self) -> CollisionShapeType {
         use ShapeGeometry as G;
         match &self.geometry {
             G::Base(kind) => *kind,
-            G::Sphere(_) => ShapeType::Sphere,
-            G::Ellipsoid(_) => ShapeType::Ellipsoid,
-            G::Box(_) => ShapeType::Box,
-            G::RoundedBox(_) => ShapeType::RoundedBox,
-            G::Cylinder(_) => ShapeType::Cylinder,
-            G::RoundedCylinder(_) => ShapeType::RoundedCylinder,
-            G::Capsule(_) => ShapeType::Capsule,
-            G::Cone(_) => ShapeType::Cone,
-            G::ConvexHull(_) => ShapeType::ConvexHull,
-            G::TriangleMesh { .. } => ShapeType::TriangleMesh,
-            G::Barrel(_) => ShapeType::Barrel,
-            G::Point { .. } => ShapeType::Point,
-            G::Segment(_) => ShapeType::Segment,
-            G::Triangle(_) => ShapeType::Triangle,
-            G::ConnectedTriangle(_) => ShapeType::ConnectedTriangle,
-            G::Path2D { .. } => ShapeType::Path2D,
-            G::Segment2D { .. } => ShapeType::Segment2D,
-            G::Arc2D { .. } => ShapeType::Arc2D,
+            G::Sphere(_) => CollisionShapeType::Sphere,
+            G::Ellipsoid(_) => CollisionShapeType::Ellipsoid,
+            G::Box(_) => CollisionShapeType::Box,
+            G::RoundedBox(_) => CollisionShapeType::RoundedBox,
+            G::Cylinder(_) => CollisionShapeType::Cylinder,
+            G::RoundedCylinder(_) => CollisionShapeType::RoundedCylinder,
+            G::Capsule(_) => CollisionShapeType::Capsule,
+            G::Cone(_) => CollisionShapeType::Cone,
+            G::ConvexHull(_) => CollisionShapeType::ConvexHull,
+            G::TriangleMesh { .. } => CollisionShapeType::TriangleMesh,
+            G::Barrel(_) => CollisionShapeType::Barrel,
+            G::Point { .. } => CollisionShapeType::Point,
+            G::Segment(_) => CollisionShapeType::Segment,
+            G::Triangle(_) => CollisionShapeType::Triangle,
+            G::ConnectedTriangle(_) => CollisionShapeType::ConnectedTriangle,
+            G::Path2D { .. } => CollisionShapeType::Path2D,
+            G::Segment2D { .. } => CollisionShapeType::Segment2D,
+            G::Arc2D { .. } => CollisionShapeType::Arc2D,
         }
     }
 
@@ -620,12 +622,12 @@ mod tests {
 
     #[test]
     fn codes_round_trip_and_rejections_build_nothing() {
-        for (k, t) in ShapeType::ALL.iter().enumerate() {
+        for (k, t) in CollisionShapeType::ALL.iter().enumerate() {
             assert_eq!(t.code() as usize, k);
-            assert_eq!(ShapeType::from_code(k as u32), Some(*t));
+            assert_eq!(CollisionShapeType::from_code(k as u32), Some(*t));
             assert_eq!(CollisionShape::empty(*t).kind(), *t);
         }
-        assert_eq!(ShapeType::from_code(20), None);
+        assert_eq!(CollisionShapeType::from_code(20), None);
         assert!(CollisionShape::sphere(None, -1.).is_none());
         let point = ShapeGeometry::Point {
             point: Vec3::new(f64::NAN, 0., 0.),

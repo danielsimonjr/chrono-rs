@@ -2,7 +2,7 @@
 //! shapes added by frame, by end points and from another model, the family
 //! calls, envelope and margin, the copy, `SetAllShapesMaterial` and `Clear`.
 use chrono_rs::{
-    collision::{CollisionModel, CollisionShape, ShapeType},
+    collision::{CollisionModel, CollisionShape, CollisionShapeType},
     math::{Frame, Quat, Vec3},
     physics::contact_material::{ContactMaterial, ContactMethod},
 };
@@ -140,7 +140,7 @@ fn collision_model_rejects_without_change() {
     assert!(!m.add_cylinder(None, 0.1, Vec3::X, Vec3::X));
     assert!(!m.add_cylinder(None, -0.1, Vec3::ZERO, Vec3::X));
     let nan = Frame::new(Vec3::new(f64::NAN, 0., 0.), Quat::IDENTITY);
-    assert!(!m.add_shape(CollisionShape::empty(ShapeType::Sphere), nan));
+    assert!(!m.add_shape(CollisionShape::empty(CollisionShapeType::Sphere), nan));
     assert!(!m.add_shapes(&CollisionModel::default(), nan));
     assert_eq!(
         (

@@ -13,8 +13,11 @@
 //! With `compiled_quirks` the writers give the C++ fields. The readers take
 //! both forms.
 use super::{
-    model::{CollisionModel, ShapeInstance},
-    shape::{Barrel, CollisionShape, ConnectedTriangle, SegmentShape, ShapeGeometry, ShapeType},
+    model::{CollisionModel, CollisionShapeInstance},
+    shape::{
+        BarrelShape, CollisionShape, CollisionShapeType, ConnectedTriangle, SegmentShape,
+        ShapeGeometry,
+    },
 };
 use crate::{
     geometry::{
@@ -42,36 +45,36 @@ const TRIANGLE_FLAGS: [&str; 6] = ["ownsV1", "ownsV2", "ownsV3", "ownsE1", "owns
 // shapes of a C++ model usually share the pointer.
 type Materials = Vec<(u32, ContactMaterial)>;
 
-fn class_name(kind: ShapeType) -> &'static str {
+fn class_name(kind: CollisionShapeType) -> &'static str {
     match kind {
-        ShapeType::Sphere => "ChCollisionShapeSphere",
-        ShapeType::Ellipsoid => "ChCollisionShapeEllipsoid",
-        ShapeType::Box => "ChCollisionShapeBox",
-        ShapeType::RoundedBox => "ChCollisionShapeRoundedBox",
-        ShapeType::Cylinder => "ChCollisionShapeCylinder",
-        ShapeType::RoundedCylinder => "ChCollisionShapeRoundedCylinder",
-        ShapeType::Capsule => "ChCollisionShapeCapsule",
-        ShapeType::ConvexHull => "ChCollisionShapeConvexHull",
-        ShapeType::TriangleMesh => "ChCollisionShapeTriangleMesh",
-        ShapeType::Barrel => "ChCollisionShapeBarrel",
-        ShapeType::Point => "ChCollisionShapePoint",
-        ShapeType::Segment => "ChCollisionShapeSegment",
-        ShapeType::Triangle => "ChCollisionShapeTriangle",
-        ShapeType::ConnectedTriangle => "ChCollisionShapeConnectedTriangle",
-        ShapeType::Cone => "ChCollisionShapeCone",
-        ShapeType::Path2D => "ChCollisionShapePath2D",
-        ShapeType::Segment2D => "ChCollisionShapeSegment2D",
-        ShapeType::Arc2D => "ChCollisionShapeArc2D",
-        ShapeType::Tetrahedron | ShapeType::Unknown => SHAPE,
+        CollisionShapeType::Sphere => "ChCollisionShapeSphere",
+        CollisionShapeType::Ellipsoid => "ChCollisionShapeEllipsoid",
+        CollisionShapeType::Box => "ChCollisionShapeBox",
+        CollisionShapeType::RoundedBox => "ChCollisionShapeRoundedBox",
+        CollisionShapeType::Cylinder => "ChCollisionShapeCylinder",
+        CollisionShapeType::RoundedCylinder => "ChCollisionShapeRoundedCylinder",
+        CollisionShapeType::Capsule => "ChCollisionShapeCapsule",
+        CollisionShapeType::ConvexHull => "ChCollisionShapeConvexHull",
+        CollisionShapeType::TriangleMesh => "ChCollisionShapeTriangleMesh",
+        CollisionShapeType::Barrel => "ChCollisionShapeBarrel",
+        CollisionShapeType::Point => "ChCollisionShapePoint",
+        CollisionShapeType::Segment => "ChCollisionShapeSegment",
+        CollisionShapeType::Triangle => "ChCollisionShapeTriangle",
+        CollisionShapeType::ConnectedTriangle => "ChCollisionShapeConnectedTriangle",
+        CollisionShapeType::Cone => "ChCollisionShapeCone",
+        CollisionShapeType::Path2D => "ChCollisionShapePath2D",
+        CollisionShapeType::Segment2D => "ChCollisionShapeSegment2D",
+        CollisionShapeType::Arc2D => "ChCollisionShapeArc2D",
+        CollisionShapeType::Tetrahedron | CollisionShapeType::Unknown => SHAPE,
     }
 }
 
 // The C++ enum mapper lacks SEGMENT and CONNECTEDTRIANGLE, whose archives
 // hold the integer code as text.
-fn type_text(kind: ShapeType) -> &'static str {
+fn type_text(kind: CollisionShapeType) -> &'static str {
     match kind {
-        ShapeType::Segment => "11",
-        ShapeType::ConnectedTriangle => "13",
+        CollisionShapeType::Segment => "11",
+        CollisionShapeType::ConnectedTriangle => "13",
         _ => kind.as_str(),
     }
 }
@@ -325,7 +328,7 @@ fn write_shape(
     }
 }
 
-fn read_geometry(r: &mut Reader, n: &Node, kind: ShapeType) -> Option<ShapeGeometry> {
+fn read_geometry(r: &mut Reader, n: &Node, kind: CollisionShapeType) -> Option<ShapeGeometry> {
     use AnyGeometry as A;
     use ShapeGeometry as G;
     let empty = CollisionShape::empty(kind);
@@ -341,11 +344,11 @@ fn read_geometry(r: &mut Reader, n: &Node, kind: ShapeType) -> Option<ShapeGeome
             (A::Capsule(g), _) => G::Capsule(g),
             (A::Cone(g), _) => G::Cone(g),
             (A::Triangle(t), _) => G::Triangle(t),
-            (A::Piece(segment), ShapeType::Segment2D) => G::Segment2D {
+            (A::Piece(segment), CollisionShapeType::Segment2D) => G::Segment2D {
                 segment,
                 sweep_radius: n.number("m_sweep_radius")?,
             },
-            (A::Piece(arc), ShapeType::Arc2D) => G::Arc2D {
+            (A::Piece(arc), CollisionShapeType::Arc2D) => G::Arc2D {
                 arc,
                 sweep_radius: n.number("m_sweep_radius")?,
             },
@@ -353,8 +356,8 @@ fn read_geometry(r: &mut Reader, n: &Node, kind: ShapeType) -> Option<ShapeGeome
         });
     }
     Some(match kind {
-        ShapeType::ConvexHull => G::ConvexHull(r.vectors(n, "points")?),
-        ShapeType::TriangleMesh => G::TriangleMesh {
+        CollisionShapeType::ConvexHull => G::ConvexHull(r.vectors(n, "points")?),
+        CollisionShapeType::TriangleMesh => G::TriangleMesh {
             mesh: match read_pointer(r, n, "trimesh", MESH)? {
                 Some(A::Mesh(mesh)) => mesh,
                 None => None,
@@ -364,18 +367,18 @@ fn read_geometry(r: &mut Reader, n: &Node, kind: ShapeType) -> Option<ShapeGeome
             is_convex: n.boolean("is_convex")?,
             radius: n.number("radius")?,
         },
-        ShapeType::Barrel => G::Barrel(Barrel {
+        CollisionShapeType::Barrel => G::Barrel(BarrelShape {
             y_low: n.number("Y_low")?,
             y_high: n.number("Y_high")?,
             axis_vert: n.number("axis_vert")?,
             axis_hor: n.number("axis_hor")?,
             r_offset: n.number("R_offset")?,
         }),
-        ShapeType::Point => G::Point {
+        CollisionShapeType::Point => G::Point {
             point: r.vector(n, "point")?,
             radius: n.number("radius")?,
         },
-        ShapeType::Segment => {
+        CollisionShapeType::Segment => {
             let radius = n.number("radius")?;
             let mut s = SegmentShape {
                 radius,
@@ -389,7 +392,7 @@ fn read_geometry(r: &mut Reader, n: &Node, kind: ShapeType) -> Option<ShapeGeome
             }
             G::Segment(s)
         }
-        ShapeType::ConnectedTriangle => {
+        CollisionShapeType::ConnectedTriangle => {
             let mut t = ConnectedTriangle::default();
             if n.has("V1") {
                 for (key, v) in ["V1", "V2", "V3"].into_iter().zip(&mut t.vertices) {
@@ -411,7 +414,7 @@ fn read_geometry(r: &mut Reader, n: &Node, kind: ShapeType) -> Option<ShapeGeome
             }
             G::ConnectedTriangle(t)
         }
-        ShapeType::Path2D => G::Path2D {
+        CollisionShapeType::Path2D => G::Path2D {
             path: match read_pointer(r, n, "m_path", PATH)? {
                 Some(A::Path(path)) => path,
                 None => None,
@@ -419,14 +422,16 @@ fn read_geometry(r: &mut Reader, n: &Node, kind: ShapeType) -> Option<ShapeGeome
             },
             sweep_radius: n.number("m_sweep_radius")?,
         },
-        ShapeType::Tetrahedron | ShapeType::Unknown => G::Base(kind),
+        CollisionShapeType::Tetrahedron | CollisionShapeType::Unknown => G::Base(kind),
         _ => return None,
     })
 }
 
 fn read_shape(r: &mut Reader, n: &Node) -> Option<CollisionShape> {
     let text = n.text("ChCollisionShape__Type")?;
-    let kind = ShapeType::ALL.into_iter().find(|&k| type_text(k) == text)?;
+    let kind = CollisionShapeType::ALL
+        .into_iter()
+        .find(|&k| type_text(k) == text)?;
     if class_name(kind) != SHAPE {
         r.version(n, class_name(kind), 0)?;
     }
@@ -523,7 +528,7 @@ impl CollisionModel {
                     let shape = read_shape(r, n)?;
                     (class_name(shape.kind()) == class).then_some(shape)
                 })?;
-                Some(ShapeInstance {
+                Some(CollisionShapeInstance {
                     shape,
                     frame: r.frame(n, "frame")?,
                 })

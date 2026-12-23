@@ -14,7 +14,7 @@ use crate::{
 
 /// `ChCollisionShapeInstance`: a shape and its frame in the model.
 #[derive(Clone, Debug)]
-pub struct ShapeInstance {
+pub struct CollisionShapeInstance {
     pub shape: CollisionShape,
     pub frame: Frame,
 }
@@ -22,7 +22,7 @@ pub struct ShapeInstance {
 /// `ChCollisionModel`.
 #[derive(Clone, Debug)]
 pub struct CollisionModel {
-    shapes: Vec<ShapeInstance>,
+    shapes: Vec<CollisionShapeInstance>,
     envelope: f32,
     safe_margin: f32,
     family_group: i16,
@@ -70,7 +70,7 @@ impl CollisionModel {
     pub fn add_shape(&mut self, shape: CollisionShape, frame: Frame) -> bool {
         let ok = frame.position.is_finite() && frame.rotation.is_finite();
         if ok {
-            self.shapes.push(ShapeInstance { shape, frame });
+            self.shapes.push(CollisionShapeInstance { shape, frame });
         }
         ok
     }
@@ -101,7 +101,7 @@ impl CollisionModel {
             return false;
         }
         self.shapes
-            .extend(model.shapes.iter().map(|si| ShapeInstance {
+            .extend(model.shapes.iter().map(|si| CollisionShapeInstance {
                 shape: si.shape.clone(),
                 frame: frame * si.frame,
             }));
@@ -225,12 +225,12 @@ impl CollisionModel {
     }
 
     /// `GetShapeInstances`.
-    pub fn shape_instances(&self) -> &[ShapeInstance] {
+    pub fn shape_instances(&self) -> &[CollisionShapeInstance] {
         &self.shapes
     }
 
     /// `GetShapeInstance`. None past the end (C++ does not check).
-    pub fn shape_instance(&self, index: usize) -> Option<&ShapeInstance> {
+    pub fn shape_instance(&self, index: usize) -> Option<&CollisionShapeInstance> {
         self.shapes.get(index)
     }
 

@@ -20,7 +20,7 @@ use crate::{
 
 /// `ChGeometry::Type`, in the order of its integer codes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GeometryType {
+pub enum GeometryKind {
     None,
     Sphere,
     Ellipsoid,
@@ -43,7 +43,7 @@ pub enum GeometryType {
     TriangleMeshSoup,
 }
 
-impl GeometryType {
+impl GeometryKind {
     /// All types in code order.
     pub const ALL: [Self; 20] = [
         Self::None,
@@ -224,8 +224,8 @@ impl AnyGeometry {
 
     /// `GetType`. As in C++, a B-spline and a NURBS line report the generic
     /// line and a NURBS surface reports no type.
-    pub fn kind(&self) -> GeometryType {
-        use GeometryType as T;
+    pub fn kind(&self) -> GeometryKind {
+        use GeometryKind as T;
         match self {
             Self::Sphere(_) => T::Sphere,
             Self::Ellipsoid(_) => T::Ellipsoid,

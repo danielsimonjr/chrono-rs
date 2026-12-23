@@ -6,8 +6,8 @@ ChCollisionShapeBarrel(material, Y_low, Y_high, axis_vert, axis_hor, R_offset)	3
 GetBoundingBox	46	rust/src/collision/shape.rs CollisionShape::bounding_box	createCollisionShape state boundingBox	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Shape frame.
 ArchiveOut	49	rust/src/collision/archive.rs CollisionShape::to_archive	createCollisionShape archive	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — Compiled JSON fields.
 ArchiveIn	52	rust/src/collision/archive.rs CollisionShape::from_archive	createCollisionShape {archive}	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — Compiled JSON fields.
-Y_low	54	rust/src/collision/shape.rs Barrel.y_low	createCollisionShape state parameters	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs
-Y_high	55	rust/src/collision/shape.rs Barrel.y_high	createCollisionShape state parameters	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs
-axis_vert	56	rust/src/collision/shape.rs Barrel.axis_vert	createCollisionShape state parameters	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs
-axis_hor	57	rust/src/collision/shape.rs Barrel.axis_hor	createCollisionShape state parameters	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs
-R_offset	58	rust/src/collision/shape.rs Barrel.r_offset	createCollisionShape state parameters	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs
+Y_low	54	rust/src/collision/shape.rs BarrelShape.y_low	createCollisionShape state parameters	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs
+Y_high	55	rust/src/collision/shape.rs BarrelShape.y_high	createCollisionShape state parameters	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs
+axis_vert	56	rust/src/collision/shape.rs BarrelShape.axis_vert	createCollisionShape state parameters	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs
+axis_hor	57	rust/src/collision/shape.rs BarrelShape.axis_hor	createCollisionShape state parameters	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs
+R_offset	58	rust/src/collision/shape.rs BarrelShape.r_offset	createCollisionShape state parameters	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs

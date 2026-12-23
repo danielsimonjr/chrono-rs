@@ -6,7 +6,7 @@ use chrono_rs::{
     cam::{Cam, Follower},
     chrono_archive::FunctionLibrary,
     functions::{self, ScalarFunction},
-    geometry::{Aabb, AnyGeometry, GeometryType, IntAabb, Sphere, GEOMETRY_CLASSES},
+    geometry::{Aabb, AnyGeometry, GeometryKind, IntAabb, Sphere, GEOMETRY_CLASSES},
     line_path::Piece,
     math::Vec3,
     surface::{MeshProperty, PropertyKind},
@@ -89,7 +89,7 @@ fn geometry_calls_match_cpp() {
             AnyGeometry::from_archive(archives[full - 1].1).expect(class)
         };
         assert_eq!(g.class_name(), class);
-        let kind = GeometryType::ALL[r[3] as usize];
+        let kind = GeometryKind::ALL[r[3] as usize];
         assert_eq!((g.kind(), kind.code()), (kind, r[3] as u32), "{class}");
         let g = match g {
             // C++ had SetComplexity(45), which only a cam keeps.

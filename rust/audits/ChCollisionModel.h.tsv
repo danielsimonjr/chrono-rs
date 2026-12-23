@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
-struct ChApi ChCollisionShapeInstance	39	rust/src/collision/model.rs ShapeInstance	createCollisionModels shapeInstance	rust/tests/collision_model.rs + rust/tests/collision_model.mjs — A shape and its frame in the model.
-shape	40	rust/src/collision/model.rs ShapeInstance.shape	createCollisionModels shapeInstance shape	rust/tests/collision_model.rs + rust/tests/collision_model.mjs
-frame	41	rust/src/collision/model.rs ShapeInstance.frame	createCollisionModels shapeInstance frame	rust/tests/collision_model.rs + rust/tests/collision_model.mjs — Position and rotation in the model frame.
+struct ChApi ChCollisionShapeInstance	39	rust/src/collision/model.rs CollisionShapeInstance	createCollisionModels shapeInstance	rust/tests/collision_model.rs + rust/tests/collision_model.mjs — A shape and its frame in the model.
+shape	40	rust/src/collision/model.rs CollisionShapeInstance.shape	createCollisionModels shapeInstance shape	rust/tests/collision_model.rs + rust/tests/collision_model.mjs
+frame	41	rust/src/collision/model.rs CollisionShapeInstance.frame	createCollisionModels shapeInstance frame	rust/tests/collision_model.rs + rust/tests/collision_model.mjs — Position and rotation in the model frame.
 ArchiveOut	43	rust/src/collision/archive.rs CollisionModel::to_archive	createCollisionModels archive	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — Compiled JSON fields.
 ArchiveIn	44	rust/src/collision/archive.rs CollisionModel::from_archive	createCollisionModels fromArchive	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — Compiled JSON fields.
 class ChApi ChCollisionModel	48	rust/src/physics.rs Body	createSystem.addBody	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs — Collision fields of the body: one shape, envelope, margins, family and mask.

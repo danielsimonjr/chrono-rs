@@ -14,7 +14,7 @@ pub mod shape;
 pub mod system;
 
 pub use info::CollisionInfo;
-pub use model::{CollisionModel, ShapeInstance};
+pub use model::{CollisionModel, CollisionShapeInstance};
 pub use pair::CollisionPair;
 pub use prims::{ConvexBody, ConvexShape};
-pub use shape::{CollisionShape, ShapeGeometry, ShapeType, UnsupportedShapes};
+pub use shape::{CollisionShape, CollisionShapeType, ShapeGeometry, UnsupportedShapes};

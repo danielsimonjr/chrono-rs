@@ -5,7 +5,7 @@ use crate::math::{Frame, Vec3};
 use std::f64::consts::PI;
 
 mod any;
-pub use any::{AnyGeometry, GeometryType, GEOMETRY_CLASSES};
+pub use any::{AnyGeometry, GeometryKind, GEOMETRY_CLASSES};
 pub(crate) mod archive;
 mod box_detector;
 pub mod bullet_queries;

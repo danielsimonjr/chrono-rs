@@ -10,16 +10,16 @@ ROUNDEDCYL	37	rust/src/collision/prims.rs ConvexShape::RoundedCylinder	collidePr
 CAPSULE	38	rust/src/collision/prims.rs ConvexShape::Capsule	collidePrimitives type capsule	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs (not named) — Code 6.
 CONVEXHULL	39	rust/src/collision/prims.rs ConvexShape::ConvexHull	collideConvex type hull	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — MPR only. At most 4096 points.
 TRIANGLEMESH	40	rust/src/physics.rs Body.mesh	createSystem.addBody mesh	rust/tests/mesh_contact.rs + rust/tests/mesh_contact.mjs — Body collider only. The narrowphase maps it to ConvexShape::Other.
-BARREL	41	rust/src/collision/shape.rs ShapeType::Barrel	createCollisionShape type	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Code 9.
-POINT	42	rust/src/collision/shape.rs ShapeType::Point	createCollisionShape type	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Code 10.
-SEGMENT	43	rust/src/collision/shape.rs ShapeType::Segment	createCollisionShape type	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Code 11.
+BARREL	41	rust/src/collision/shape.rs CollisionShapeType::Barrel	createCollisionShape type	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Code 9.
+POINT	42	rust/src/collision/shape.rs CollisionShapeType::Point	createCollisionShape type	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Code 10.
+SEGMENT	43	rust/src/collision/shape.rs CollisionShapeType::Segment	createCollisionShape type	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Code 11.
 TRIANGLE	44	rust/src/collision/prims.rs ConvexShape::Triangle	collidePrimitives type triangle	rust/tests/collision_prims.rs + rust/tests/collision_prims.mjs + rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs (not named) — Global vertices. The pose is ignored.
 CONNECTEDTRIANGLE	45	rust/src/geometry/mesh.rs CollisionMesh	createSystem.addBody mesh	rust/tests/mesh_contact.rs + rust/tests/mesh_contact.mjs — Faces of a welded mesh. No per-triangle shape.
 CONE	46	rust/src/collision/prims.rs ConvexShape::Cone	collideConvex type cone	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — MPR only.
 TETRAHEDRON	47	rust/src/collision/prims.rs ConvexShape::Tetrahedron	collideConvex type tetrahedron	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — MPR only. Global nodes.
-PATH2D	48	rust/src/collision/shape.rs ShapeType::Path2D	createCollisionShape type	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Code 16.
-SEGMENT2D	49	rust/src/collision/shape.rs ShapeType::Segment2D	createCollisionShape type	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Code 17.
-ARC2D	50	rust/src/collision/shape.rs ShapeType::Arc2D	createCollisionShape type	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Code 18.
+PATH2D	48	rust/src/collision/shape.rs CollisionShapeType::Path2D	createCollisionShape type	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Code 16.
+SEGMENT2D	49	rust/src/collision/shape.rs CollisionShapeType::Segment2D	createCollisionShape type	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Code 17.
+ARC2D	50	rust/src/collision/shape.rs CollisionShapeType::Arc2D	createCollisionShape type	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Code 18.
 UNKNOWN_SHAPE	51	rust/src/collision/prims.rs ConvexShape::Other	collideConvex type other	rust/tests/collision_mpr.rs + rust/tests/collision_mpr.mjs — Code 19. Also stands for every type without a narrowphase routine.
 ChCollisionShape(Type type = Type::UNKNOWN_SHAPE)	54	rust/src/collision/shape.rs CollisionShape::base	createCollisionShape type tetrahedron	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Bare shape of a type, with or without material.
 ChCollisionShape(Type type, std::shared_ptr<ChContactMaterial> material)	55	rust/src/collision/shape.rs CollisionShape::base	createCollisionShape type tetrahedron	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs — Bare shape of a type, with or without material.
@@ -34,5 +34,5 @@ SetParentShape	79	rust/src/collision/shape.rs CollisionShape::set_parent_shape	c
 GetParentShape	83	rust/src/collision/shape.rs CollisionShape::parent_shape	createCollisionShape state parentShape	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs
 ArchiveOut	86	rust/src/collision/archive.rs CollisionShape::to_archive	createCollisionShape archive	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — Compiled JSON fields.
 ArchiveIn	89	rust/src/collision/archive.rs CollisionShape::from_archive	createCollisionShape {archive}	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — Compiled JSON fields.
-GetTypeAsString	92	rust/src/collision/shape.rs ShapeType::as_str	createCollisionShape state typeName	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs
+GetTypeAsString	92	rust/src/collision/shape.rs CollisionShapeType::as_str	createCollisionShape state typeName	rust/tests/collision_shapes.rs + rust/tests/collision_shapes.mjs
 ReportUnsupported	97	rust/src/collision/shape.rs UnsupportedShapes::report	createUnsupportedShapeReport	rust/tests/collision_archive.rs + rust/tests/geometry_any.mjs — The warning text, once per type and backend. The caller prints it.

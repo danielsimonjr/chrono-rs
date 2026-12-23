@@ -3,8 +3,8 @@
 //! contact method, mutable flag, parent link, bounding box and getters.
 use chrono_rs::{
     collision::{
-        shape::{Barrel, ConnectedTriangle, SegmentShape},
-        CollisionShape, ShapeGeometry, ShapeType,
+        shape::{BarrelShape, ConnectedTriangle, SegmentShape},
+        CollisionShape, CollisionShapeType, ShapeGeometry,
     },
     line_path::{LinePath, Piece},
     math::{Frame, Quat, Vec3},
@@ -36,7 +36,7 @@ fn shapes() -> Vec<(CollisionShape, Vec<f64>)> {
     };
     let radius = |s: &CollisionShape| vec![s.radius().unwrap()];
     for s in [
-        CollisionShape::empty(ShapeType::Sphere),
+        CollisionShape::empty(CollisionShapeType::Sphere),
         CollisionShape::sphere(nsc, 0.3).unwrap(),
         CollisionShape::sphere(smc, 0.4).unwrap(),
     ] {
@@ -48,11 +48,11 @@ fn shapes() -> Vec<(CollisionShape, Vec<f64>)> {
         x
     };
     for s in [
-        CollisionShape::empty(ShapeType::Ellipsoid),
+        CollisionShape::empty(CollisionShapeType::Ellipsoid),
         CollisionShape::ellipsoid(nsc, v(1., 2., 3.)).unwrap(),
         CollisionShape::ellipsoid(smc, v(0.5, 0.25, 4.)).unwrap(),
         CollisionShape::ellipsoid(nsc, v(0.1, 0.2, 0.3)).unwrap(),
-        CollisionShape::empty(ShapeType::Box),
+        CollisionShape::empty(CollisionShapeType::Box),
         CollisionShape::cuboid(nsc, v(1., 2., 3.)).unwrap(),
         CollisionShape::cuboid(smc, v(0.5, 0.25, 4.)).unwrap(),
         CollisionShape::cuboid(nsc, v(0.1, 0.2, 0.3)).unwrap(),
@@ -60,7 +60,7 @@ fn shapes() -> Vec<(CollisionShape, Vec<f64>)> {
         push(s, &halves);
     }
     for s in [
-        CollisionShape::empty(ShapeType::RoundedBox),
+        CollisionShape::empty(CollisionShapeType::RoundedBox),
         CollisionShape::rounded_box(nsc, v(1., 2., 3.), 0.1).unwrap(),
         CollisionShape::rounded_box(smc, v(0.5, 0.25, 4.), 0.05).unwrap(),
         CollisionShape::rounded_box(nsc, v(0.1, 0.2, 0.3), 0.01).unwrap(),
@@ -73,14 +73,14 @@ fn shapes() -> Vec<(CollisionShape, Vec<f64>)> {
     }
     let rh = |s: &CollisionShape| vec![s.radius().unwrap(), s.height().unwrap()];
     for s in [
-        CollisionShape::empty(ShapeType::Cylinder),
+        CollisionShape::empty(CollisionShapeType::Cylinder),
         CollisionShape::cylinder(nsc, 0.5, 2.).unwrap(),
         CollisionShape::cylinder(smc, 0.25, 3.).unwrap(),
     ] {
         push(s, &rh);
     }
     for s in [
-        CollisionShape::empty(ShapeType::RoundedCylinder),
+        CollisionShape::empty(CollisionShapeType::RoundedCylinder),
         CollisionShape::rounded_cylinder(nsc, 0.5, 2., 0.1).unwrap(),
         CollisionShape::rounded_cylinder(smc, 0.25, 3., 0.05).unwrap(),
     ] {
@@ -93,7 +93,7 @@ fn shapes() -> Vec<(CollisionShape, Vec<f64>)> {
         });
     }
     for s in [
-        CollisionShape::empty(ShapeType::Capsule),
+        CollisionShape::empty(CollisionShapeType::Capsule),
         CollisionShape::capsule(nsc, 0.5, 2.).unwrap(),
         CollisionShape::capsule(smc, 0.25, 3.).unwrap(),
     ] {
@@ -106,7 +106,7 @@ fn shapes() -> Vec<(CollisionShape, Vec<f64>)> {
         });
     }
     for s in [
-        CollisionShape::empty(ShapeType::Cone),
+        CollisionShape::empty(CollisionShapeType::Cone),
         CollisionShape::cone(nsc, 0.5, 2.).unwrap(),
         CollisionShape::cone(smc, 0.25, 3.).unwrap(),
     ] {
@@ -117,7 +117,7 @@ fn shapes() -> Vec<(CollisionShape, Vec<f64>)> {
         ShapeGeometry::ConvexHull(p) => [vec![p.len() as f64], xyz(p[0]).to_vec()].concat(),
         _ => unreachable!(),
     };
-    push(CollisionShape::empty(ShapeType::ConvexHull), &hull);
+    push(CollisionShape::empty(CollisionShapeType::ConvexHull), &hull);
     let points = vec![
         v(1., 2., 3.),
         v(-1., 0.5, 2.),
@@ -161,7 +161,7 @@ fn shapes() -> Vec<(CollisionShape, Vec<f64>)> {
         (nsc, [-0.2, 0.3, 0.8, 1.2, 0.1]),
         (smc, [-0.5, 0.1, 0.4, 0.6, 0.05]),
     ] {
-        let barrel = Barrel {
+        let barrel = BarrelShape {
             y_low: b[0],
             y_high: b[1],
             axis_vert: b[2],
@@ -184,7 +184,7 @@ fn shapes() -> Vec<(CollisionShape, Vec<f64>)> {
         }
         _ => unreachable!(),
     };
-    push(CollisionShape::empty(ShapeType::Point), &point);
+    push(CollisionShape::empty(CollisionShapeType::Point), &point);
     let g = ShapeGeometry::Point {
         point: v(1., -2., 0.5),
         radius: 0.05,
@@ -214,7 +214,10 @@ fn shapes() -> Vec<(CollisionShape, Vec<f64>)> {
         ShapeGeometry::Triangle(t) => t.0.iter().flat_map(|&p| xyz(p)).collect(),
         _ => unreachable!(),
     };
-    push(CollisionShape::empty(ShapeType::Triangle), &triangle);
+    push(
+        CollisionShape::empty(CollisionShapeType::Triangle),
+        &triangle,
+    );
     let t = Triangle([v(0., 0., 1.), v(2., -1., 0.), v(-1., 3., 2.)]);
     push(new(ShapeGeometry::Triangle(t), nsc), &triangle);
     let t = Triangle([v(1., 1., 1.), v(1., 2., 1.), v(3., 1., -1.)]);
@@ -328,10 +331,13 @@ fn shapes() -> Vec<(CollisionShape, Vec<f64>)> {
         _ => unreachable!(),
     });
     push(
-        CollisionShape::base(ShapeType::Tetrahedron, nsc),
+        CollisionShape::base(CollisionShapeType::Tetrahedron, nsc),
         &|_| vec![],
     );
-    push(CollisionShape::empty(ShapeType::Unknown), &|_| vec![]);
+    push(
+        CollisionShape::empty(CollisionShapeType::Unknown),
+        &|_| vec![],
+    );
     out
 }
 
@@ -385,7 +391,7 @@ fn shape_type_names_match_get_type_as_string() {
     // ChCollisionShape::GetTypeAsString, in enumerator order.
     let names = "SPHERE ELLIPSOID BOX ROUNDEDBOX CYLINDER ROUNDEDCYL CAPSULE CONVEXHULL TRIANGLEMESH BARREL POINT \
                  SEGMENT TRIANGLE CONNECTEDTRIANGLE CONE TETRAHEDRON PATH2D SEGMENT2D ARC2D UNKNOWN_SHAPE";
-    let ours: Vec<&str> = ShapeType::ALL.iter().map(|t| t.as_str()).collect();
+    let ours: Vec<&str> = CollisionShapeType::ALL.iter().map(|t| t.as_str()).collect();
     assert_eq!(
         ours.join(" "),
         names.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -404,7 +410,7 @@ fn invalid_shapes_are_rejected() {
     assert!(CollisionShape::new(g, None).is_none());
     let g = ShapeGeometry::ConvexHull(vec![v(f64::NAN, 0., 0.)]);
     assert!(CollisionShape::new(g, None).is_none());
-    let mut shape = CollisionShape::empty(ShapeType::Point);
+    let mut shape = CollisionShape::empty(CollisionShapeType::Point);
     assert_eq!(shape.parent_shape(), None);
     shape.set_parent_shape(Some(3));
     assert_eq!(shape.parent_shape(), Some(3));

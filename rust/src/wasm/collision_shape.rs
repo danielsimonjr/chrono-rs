@@ -18,8 +18,8 @@
 //! the class has no such getter).
 use super::any_geometry::output;
 use super::geometry::{DATA, INPUT};
-use crate::collision::shape::{Barrel, ConnectedTriangle, SegmentShape};
-use crate::collision::{CollisionShape, ShapeGeometry, ShapeType, UnsupportedShapes};
+use crate::collision::shape::{BarrelShape, ConnectedTriangle, SegmentShape};
+use crate::collision::{CollisionShape, CollisionShapeType, ShapeGeometry, UnsupportedShapes};
 use crate::line_path::{Element, LinePath, Piece};
 use crate::math::{Frame, Quat, Vec3};
 use crate::physics::contact_material::{ContactMaterial, ContactMethod};
@@ -64,15 +64,15 @@ fn piece(d: &[f64]) -> Option<(Piece, f64)> {
     Some((p, d[9]))
 }
 
-fn geometry(kind: ShapeType, d: &[f64]) -> Option<ShapeGeometry> {
+fn geometry(kind: CollisionShapeType, d: &[f64]) -> Option<ShapeGeometry> {
     use ShapeGeometry as G;
     let n = |len: usize| (d.len() == len).then_some(());
     Some(match kind {
-        ShapeType::ConvexHull => {
+        CollisionShapeType::ConvexHull => {
             (d.len().is_multiple_of(3) && d.len() / 3 <= MAX_ITEMS).then_some(())?;
             G::ConvexHull(d.chunks(3).map(v).collect())
         }
-        ShapeType::TriangleMesh => {
+        CollisionShapeType::TriangleMesh => {
             (d.len() >= 5).then_some(())?;
             let (nv, nf) = (count(d[3])?, count(d[4])?);
             n(5 + 3 * nv + 3 * nf)?;
@@ -93,9 +93,9 @@ fn geometry(kind: ShapeType, d: &[f64]) -> Option<ShapeGeometry> {
                 radius: d[2],
             }
         }
-        ShapeType::Barrel => {
+        CollisionShapeType::Barrel => {
             n(5)?;
-            G::Barrel(Barrel {
+            G::Barrel(BarrelShape {
                 y_low: d[0],
                 y_high: d[1],
                 axis_vert: d[2],
@@ -103,14 +103,14 @@ fn geometry(kind: ShapeType, d: &[f64]) -> Option<ShapeGeometry> {
                 r_offset: d[4],
             })
         }
-        ShapeType::Point => {
+        CollisionShapeType::Point => {
             n(4)?;
             G::Point {
                 point: v(d),
                 radius: d[3],
             }
         }
-        ShapeType::Segment => {
+        CollisionShapeType::Segment => {
             n(9)?;
             G::Segment(SegmentShape {
                 points: [v(d), v(&d[3..])],
@@ -118,11 +118,11 @@ fn geometry(kind: ShapeType, d: &[f64]) -> Option<ShapeGeometry> {
                 radius: d[8],
             })
         }
-        ShapeType::Triangle => {
+        CollisionShapeType::Triangle => {
             n(9)?;
             G::Triangle(Triangle([v(d), v(&d[3..]), v(&d[6..])]))
         }
-        ShapeType::ConnectedTriangle => {
+        CollisionShapeType::ConnectedTriangle => {
             n(28)?;
             let mut neighbors = [None; 3];
             for (k, slot) in neighbors.iter_mut().enumerate() {
@@ -136,7 +136,7 @@ fn geometry(kind: ShapeType, d: &[f64]) -> Option<ShapeGeometry> {
                 sphere_radius: d[27],
             })
         }
-        ShapeType::Path2D => {
+        CollisionShapeType::Path2D => {
             (d.len() > 1 && (d.len() - 1).is_multiple_of(10) && (d.len() - 1) / 10 <= MAX_ITEMS)
                 .then_some(())?;
             let pieces = d[1..].chunks(10).map(piece).collect::<Option<Vec<_>>>()?;
@@ -145,7 +145,7 @@ fn geometry(kind: ShapeType, d: &[f64]) -> Option<ShapeGeometry> {
                 sweep_radius: d[0],
             }
         }
-        ShapeType::Segment2D => {
+        CollisionShapeType::Segment2D => {
             n(7)?;
             G::Segment2D {
                 segment: Piece::Segment {
@@ -155,7 +155,7 @@ fn geometry(kind: ShapeType, d: &[f64]) -> Option<ShapeGeometry> {
                 sweep_radius: d[6],
             }
         }
-        ShapeType::Arc2D => {
+        CollisionShapeType::Arc2D => {
             n(8)?;
             G::Arc2D {
                 arc: piece(&[1., d[0], d[1], d[2], d[3], d[4], d[5], d[6], 0., 1.])?.0,
@@ -167,25 +167,31 @@ fn geometry(kind: ShapeType, d: &[f64]) -> Option<ShapeGeometry> {
 }
 
 pub(super) fn build(
-    kind: ShapeType,
+    kind: CollisionShapeType,
     material: Option<ContactMaterial>,
     d: &[f64],
 ) -> Option<CollisionShape> {
     let n = |len: usize| (d.len() == len).then_some(());
     match kind {
-        ShapeType::Sphere => n(1).and_then(|_| CollisionShape::sphere(material, d[0])),
-        ShapeType::Ellipsoid => n(3).and_then(|_| CollisionShape::ellipsoid(material, v(d))),
-        ShapeType::Box => n(3).and_then(|_| CollisionShape::cuboid(material, v(d))),
-        ShapeType::RoundedBox => {
+        CollisionShapeType::Sphere => n(1).and_then(|_| CollisionShape::sphere(material, d[0])),
+        CollisionShapeType::Ellipsoid => {
+            n(3).and_then(|_| CollisionShape::ellipsoid(material, v(d)))
+        }
+        CollisionShapeType::Box => n(3).and_then(|_| CollisionShape::cuboid(material, v(d))),
+        CollisionShapeType::RoundedBox => {
             n(4).and_then(|_| CollisionShape::rounded_box(material, v(d), d[3]))
         }
-        ShapeType::Cylinder => n(2).and_then(|_| CollisionShape::cylinder(material, d[0], d[1])),
-        ShapeType::RoundedCylinder => {
+        CollisionShapeType::Cylinder => {
+            n(2).and_then(|_| CollisionShape::cylinder(material, d[0], d[1]))
+        }
+        CollisionShapeType::RoundedCylinder => {
             n(3).and_then(|_| CollisionShape::rounded_cylinder(material, d[0], d[1], d[2]))
         }
-        ShapeType::Capsule => n(2).and_then(|_| CollisionShape::capsule(material, d[0], d[1])),
-        ShapeType::Cone => n(2).and_then(|_| CollisionShape::cone(material, d[0], d[1])),
-        ShapeType::Tetrahedron | ShapeType::Unknown => {
+        CollisionShapeType::Capsule => {
+            n(2).and_then(|_| CollisionShape::capsule(material, d[0], d[1]))
+        }
+        CollisionShapeType::Cone => n(2).and_then(|_| CollisionShape::cone(material, d[0], d[1])),
+        CollisionShapeType::Tetrahedron | CollisionShapeType::Unknown => {
             n(0).map(|_| CollisionShape::base(kind, material))
         }
         _ => CollisionShape::new(geometry(kind, d)?, material),
@@ -204,7 +210,7 @@ pub(super) fn material(code: i32) -> Option<Option<ContactMaterial>> {
 
 /// The shape `collision_shape_new` builds, from DATA unless `empty`.
 pub(super) fn from_input(kind: u32, material_code: i32, empty: bool) -> Option<CollisionShape> {
-    let kind = ShapeType::from_code(kind)?;
+    let kind = CollisionShapeType::from_code(kind)?;
     let material = material(material_code)?;
     if empty {
         material.is_none().then(|| CollisionShape::empty(kind))
@@ -253,7 +259,7 @@ pub extern "C" fn collision_shape_archive(compiled_quirks: bool) -> usize {
 /// after 1024 different reports.
 #[no_mangle]
 pub extern "C" fn collision_shape_report_unsupported(kind: u32) -> i32 {
-    let Some(kind) = ShapeType::from_code(kind) else {
+    let Some(kind) = CollisionShapeType::from_code(kind) else {
         return -1;
     };
     let backend = INPUT.with_borrow(|b| {
