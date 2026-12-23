@@ -7171,6 +7171,57 @@ mod tests {
     }
 
     #[test]
+    fn smc_force_law_section_needs_smc_and_a_known_law() {
+        // Replace the checksum after an edit of the content.
+        let seal = |mut bytes: Vec<u8>| {
+            bytes.truncate(bytes.len() - 4);
+            bytes.extend(crate::archive::crc32(&bytes).to_le_bytes());
+            bytes
+        };
+        let legacy = legacy_bodies(3).finish();
+        let mut world = System::from_checkpoint(&legacy).unwrap();
+        world.smc = Some(Smc::default());
+        assert!(world.set_smc_force_law(Some(PhysicalSmcLaw::Hooke)));
+        let saved = world.checkpoint().unwrap();
+        let end = saved.windows(4).position(|w| w == b"SP01").unwrap();
+        assert_eq!(&saved[end..end + 5], b"SP01\0");
+        let restored = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(restored.smc_force_law(), Some(PhysicalSmcLaw::Hooke));
+        assert_eq!(restored.checkpoint().unwrap(), saved);
+        let mut hertz = saved.clone();
+        hertz[end + 4] = 1;
+        assert_eq!(
+            System::from_checkpoint(&seal(hertz))
+                .unwrap()
+                .smc_force_law(),
+            Some(PhysicalSmcLaw::Hertz)
+        );
+        let mut unknown = saved.clone();
+        unknown[end + 4] = 2;
+        assert!(System::from_checkpoint(&seal(unknown)).is_none());
+        // Without SMC the law has no system to belong to: the same file with SMC disabled.
+        // The sections after the law and the checksum make the same number of bytes in each file.
+        let tail = saved.len() - end - 5;
+        let insert = |bytes: Vec<u8>| {
+            let at = bytes.len() - tail;
+            assert_eq!(bytes[at..bytes.len() - 4], saved[end + 5..saved.len() - 4]);
+            seal([&bytes[..at], b"SP01\0", &bytes[at..]].concat())
+        };
+        world.smc_force = None;
+        world.smc = None;
+        let plain = world.checkpoint().unwrap();
+        assert!(plain.windows(4).all(|w| w != b"SP01"));
+        assert!(System::from_checkpoint(&insert(plain)).is_none());
+        // The same insertion with SMC enabled loads, so the rejection above is the missing SMC.
+        world.smc = Some(Smc::default());
+        let with_law = insert(world.checkpoint().unwrap());
+        assert_eq!(
+            System::from_checkpoint(&with_law).unwrap().smc_force_law(),
+            Some(PhysicalSmcLaw::Hooke)
+        );
+    }
+
+    #[test]
     fn smc_coefficients_are_independent_of_the_active_model() {
         let legacy = legacy_bodies(3).finish();
         let mut world = System::from_checkpoint(&legacy).unwrap();
