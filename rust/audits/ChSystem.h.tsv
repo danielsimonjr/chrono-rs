@@ -96,7 +96,7 @@ GetNumBodiesActive() const	484	missing	missing	missing — No count of active bo
 GetNumBodiesSleeping() const	487	missing	missing	missing — No sleeping.
 GetNumBodiesFixed() const	490	missing	missing	missing — Count Body::fixed in System::bodies.
 GetNumShafts() const	493	missing	missing	missing — No shaft in the rigid world.
-GetNumShaftsSleeping() const	496	missing	missing	missing — No shaft in the rigid world.
+GetNumShaftsSleeping() const	496	missing	missing	missing — No shaft in the rigid world. The C++ body returns assembly.GetNumBodiesSleeping(), not GetNumShaftsSleeping().
 GetNumShaftsFixed() const	499	missing	missing	missing — No shaft in the rigid world.
 GetNumShaftsTotal() const	502	missing	missing	missing — No shaft in the rigid world.
 GetNumLinks() const	505	rust/src/physics.rs System::joints	missing	rust/tests/apgd_rigid.rs — Joints only.
