@@ -479,8 +479,9 @@ pub struct SuspensionRigStep {
     /// The left and right driver displacement inputs that the rig keeps for each
     /// axle: those of the driver after the delay, otherwise the last ones kept.
     pub inputs: Vec<[f64; 2]>,
-    /// The left and right actuator setpoints of each axle in m, positive up
-    /// (`GetActuatorDisp`).
+    /// The left and right actuator setpoints of each axle in m (`GetActuatorDisp`):
+    /// the documented upward displacement of the post or spindle. See
+    /// [SuspensionTestRig::actuator_motion] for the motion that a setpoint gives.
     pub setpoint: Vec<[f64; 2]>,
     /// The rates of the setpoints in m/s.
     pub setpoint_speed: Vec<[f64; 2]>,
@@ -493,10 +494,20 @@ pub struct SuspensionRigStep {
 /// With a ride height above zero the rig first moves the actuators by the offset
 /// that brings the vehicle to that height, ramped over a delay of 0.5 s; the
 /// platform offset brings the left post to minus the ride height, the pushrod
-/// offset is the tire radius minus the ride height. After the delay each setpoint
-/// is the offset plus the displacement limit times the driver input, and its rate
-/// is the limit times the driver rate. Without a ride height the delay and the
-/// offsets are zero.
+/// offset brings the left spindle to the tire radius minus the ride height. After
+/// the delay each setpoint is the offset plus the displacement limit times the
+/// driver input, and its rate is the limit times the driver rate. Without a ride
+/// height the delay and the offsets are zero.
+///
+/// Two more differences from the C++ code, both kept by [Self::compiled_quirks]:
+/// * `UpdateActuators` documents that a positive input moves the post or spindle
+///   up, but the motor (`ChLinkMotorLinearPosition`, post or spindle first, chassis
+///   second) moves its body by minus the setpoint along +Z, so the compiled HMMWV
+///   platform rig settles at a ride height of 0.4918 m for 0.5 m.
+///   [Self::actuator_motion] gives the motion of a setpoint.
+/// * `ChSuspensionTestRigPushrod::CalcDisplacementOffset` returns the tire radius
+///   less the ride height, which is the spindle height of that ride height, not the
+///   displacement from the design spindle height.
 ///
 /// A step reads the driver inputs before it synchronizes the driver, so pass the
 /// inputs of the driver before its synchronization at the step time.
@@ -509,8 +520,9 @@ pub struct SuspensionRigStep {
 /// delay; [Self::compiled_quirks] keeps the design heights.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SuspensionTestRig {
-    /// Measure the wheel travel from the design spindle heights, as the C++ code
-    /// does. False by default.
+    /// Measure the wheel travel from the design spindle heights, move the bodies
+    /// by minus the setpoints and take the pushrod offset of the C++ code. False by
+    /// default.
     pub compiled_quirks: bool,
     kind: SuspensionRigKind,
     axles: Vec<SuspensionRigAxle>,
@@ -518,6 +530,7 @@ pub struct SuspensionTestRig {
     ride_height: f64,
     delay: f64,
     offsets: Vec<f64>,
+    compiled_offsets: Vec<f64>,
     reference: Vec<[f64; 2]>,
     steering: f64,
     inputs: Vec<[f64; 2]>,
@@ -568,6 +581,7 @@ impl SuspensionTestRig {
             ride_height,
             delay: 0.,
             offsets: vec![0.; axles.len()],
+            compiled_offsets: vec![0.; axles.len()],
             reference: axles.iter().map(|a| a.spindle.map(|p| p.z)).collect(),
             steering: 0.,
             inputs: vec![[0.; 2]; axles.len()],
@@ -575,10 +589,18 @@ impl SuspensionTestRig {
         if ride_height > 0. {
             rig.delay = Self::RIDE_HEIGHT_DELAY;
             for (i, a) in axles.iter().enumerate() {
-                rig.offsets[i] = match kind {
-                    SuspensionRigKind::Platform => -ride_height - rig.posts(i)?[0].z,
-                    SuspensionRigKind::Pushrod => a.tire_radius - ride_height,
+                let (offset, compiled) = match kind {
+                    SuspensionRigKind::Platform => {
+                        let offset = -ride_height - rig.posts(i)?[0].z;
+                        (offset, offset)
+                    }
+                    SuspensionRigKind::Pushrod => {
+                        let height = a.tire_radius - ride_height;
+                        (height - a.spindle[0].z, height)
+                    }
                 };
+                rig.offsets[i] = offset;
+                rig.compiled_offsets[i] = compiled;
             }
         }
         Some(rig)
@@ -603,9 +625,25 @@ impl SuspensionTestRig {
         self.limit
     }
 
-    /// The actuator offset of each axle in m.
+    /// The actuator offset of each axle in m (`m_displ_offset` with
+    /// [Self::compiled_quirks]).
     pub fn offsets(&self) -> &[f64] {
-        &self.offsets
+        if self.compiled_quirks {
+            &self.compiled_offsets
+        } else {
+            &self.offsets
+        }
+    }
+
+    /// The displacement in m along +Z of the post (platform) or spindle (pushrod)
+    /// that the actuator gives for `setpoint`, or the rate for a setpoint rate: the
+    /// setpoint itself, or minus it with [Self::compiled_quirks].
+    pub fn actuator_motion(&self, setpoint: f64) -> f64 {
+        if self.compiled_quirks {
+            -setpoint
+        } else {
+            setpoint
+        }
     }
 
     /// The left and right post positions of the platform rig at the start: the
@@ -681,9 +719,10 @@ impl SuspensionTestRig {
             setpoint: vec![[0.; 2]; n],
             setpoint_speed: vec![[0.; 2]; n],
         };
+        let offsets = self.offsets().to_vec();
         if time < self.delay {
             for i in 0..n {
-                let value = self.offsets[i] * time / self.delay;
+                let value = offsets[i] * time / self.delay;
                 step.setpoint[i] = [value; 2];
             }
             if !self.compiled_quirks {
@@ -694,8 +733,8 @@ impl SuspensionTestRig {
             for i in 0..n {
                 step.inputs[i] = [driver.left[i], driver.right[i]];
                 step.setpoint[i] = [
-                    self.offsets[i] + self.limit * driver.left[i],
-                    self.offsets[i] + self.limit * driver.right[i],
+                    offsets[i] + self.limit * driver.left[i],
+                    offsets[i] + self.limit * driver.right[i],
                 ];
                 step.setpoint_speed[i] = [
                     self.limit * driver.left_speed[i],

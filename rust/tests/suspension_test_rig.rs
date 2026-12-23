@@ -255,3 +255,53 @@ fn rejected_inputs_keep_the_state() {
             .is_none()
     );
 }
+
+/// ChSuspensionTestRigPlatform::UpdateActuators and the pushrod version document that a
+/// positive input moves the post or spindle up, but the motor moves its body by minus the
+/// setpoint along +Z: the compiled HMMWV platform rig of suspension-test-rig.csv settles at
+/// a ride height of 0.4918 m for 0.5 m. The default sign is the documented one.
+#[test]
+fn actuator_motion_follows_the_documented_sign() {
+    let axle = SuspensionRigAxle {
+        spindle: [Vec3::new(1., 0.9, -0.026), Vec3::new(1., -0.9, -0.026)],
+        tire_radius: 0.47,
+    };
+    let mut rig = SuspensionTestRig::new(SuspensionRigKind::Platform, &[axle], 0.15, 0.5).unwrap();
+    assert_eq!(rig.actuator_motion(0.01), 0.01);
+    // The platform offset brings the posts to minus the ride height with the documented sign.
+    let posts = rig
+        .posts(0)
+        .unwrap()
+        .map(|p| p.z + rig.actuator_motion(rig.offsets()[0]));
+    assert!((rig.ride_height(0, posts, 0.47).unwrap() - 0.5).abs() < 1e-15);
+    rig.compiled_quirks = true;
+    assert_eq!(rig.actuator_motion(0.01), -0.01);
+    let posts = rig
+        .posts(0)
+        .unwrap()
+        .map(|p| p.z + rig.actuator_motion(rig.offsets()[0]));
+    let compiled = rig.ride_height(0, posts, 0.47).unwrap();
+    assert!(
+        (compiled - (0.5 - 2. * (0.5 - 0.496))).abs() < 1e-15,
+        "{compiled}"
+    );
+}
+
+/// ChSuspensionTestRigPushrod::CalcDisplacementOffset returns the tire radius less the ride
+/// height, the spindle height that gives the ride height, as a displacement from the design
+/// spindle height. The default offset is the displacement that reaches the ride height;
+/// compiled_quirks gives the C++ offset.
+#[test]
+fn pushrod_offset_reaches_the_ride_height() {
+    let axle = SuspensionRigAxle {
+        spindle: [Vec3::new(1., 0.9, -0.026), Vec3::new(1., -0.9, -0.026)],
+        tire_radius: 0.47,
+    };
+    let mut rig = SuspensionTestRig::new(SuspensionRigKind::Pushrod, &[axle], 0.15, 0.5).unwrap();
+    let offset = rig.offsets()[0];
+    assert!((offset - (0.47 - 0.5 + 0.026)).abs() < 1e-15, "{offset}");
+    let spindles = axle.spindle.map(|p| p.z + rig.actuator_motion(offset));
+    assert!((rig.ride_height(0, spindles, 0.47).unwrap() - 0.5).abs() < 1e-15);
+    rig.compiled_quirks = true;
+    assert!((rig.offsets()[0] - (0.47 - 0.5)).abs() < 1e-15);
+}

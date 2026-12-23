@@ -4548,14 +4548,19 @@ every number exactly.
 radius), the displacement limit and the ride height; with a ride height above zero the
 delay is 0.5 s and each actuator offset brings the left post (platform: the spindle
 less the tire radius) to minus the ride height, or the spindle to the tire radius
-less the ride height (pushrod). `advance` turns the driver inputs read before the
+less the ride height (pushrod). A setpoint is the documented upward displacement;
+`actuator_motion` gives the motion of the post or spindle. `advance` turns the driver inputs read before the
 driver's synchronization into the steering passed to the vehicle and the actuator
 setpoints and rates, ramped to the offsets during the delay. `wheel_travel`,
 `ride_height` and `terrain_height` follow `GetWheelTravel`, `GetRideHeight` and the
 terrain under the tires. Chrono's `Advance` appends the spindle heights of the delay
 phase behind the design heights, so `GetWheelTravel` measures from the design
 configuration and the list grows every step; the rig here measures from the heights
-at the end of the delay, and `compiled_quirks` keeps the C++ reference.
+at the end of the delay, and `compiled_quirks` keeps the C++ reference. The compiled
+motors also move the post or spindle down for a positive setpoint, against the comment
+of `UpdateActuators` (the HMMWV platform rig settles at 0.4918 m for a ride height of
+0.5 m), and the C++ pushrod offset is the tire radius less the ride height, a height
+and not a displacement; `compiled_quirks` keeps both.
 `SuspensionRigSpec::from_json` reads a `SuspensionTestRig` file. The vehicle on the
 rig, its dynamics and the actuator forces are not part of it. In JavaScript call
 `world.suspensionTestRig(kind, axles, steps, options)`;
