@@ -538,3 +538,21 @@ impl WheeledMbs for WheeledVehicleNode {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn heading_normalizes_as_chvector2_get_normalized() {
+        // ChVector2::Normalize gives (1, 0) for a length below the least
+        // normal double, which a squared component reaches when it
+        // underflows; a small length that does not underflow keeps its
+        // direction.
+        assert_eq!(heading_deg(0., 1e-100), 90.);
+        assert_eq!(heading_deg(-1e-100, 0.), 180.);
+        assert_eq!(heading_deg(0., 1e-200), 0.);
+        assert_eq!(heading_deg(0., 0.), 0.);
+        assert_eq!(heading_deg(0., -3.), -90.);
+    }
+}
