@@ -127,6 +127,19 @@ assert.ok(memory.buffer.byteLength < 96 * 2 ** 20);
     console.log(`sphere_drop at 1.38 m: first load ${f1.map(x => x.toPrecision(6))} N, torque ${t1.map(x => x.toPrecision(3))} N m`);
 }
 
+// A step on the clock of the caller gives the state of a plain step, and the forces of GetFsiBodyForce stay in state().
+{
+    const [plain, timed] = [await createSphFsiFromYaml(source, wrapper, coarse), await createSphFsiFromYaml(source, wrapper, coarse)];
+    timed.setClock(() => performance.now());
+    plain.step();
+    timed.step();
+    assert.deepEqual(timed.state(), plain.state());
+    const t = timed.timers();
+    assert.ok(t.step > 0 && t.cfd > 0 && t.step >= t.cfd && t.rtf === t.step / 1e-3, JSON.stringify(t));
+    assert.equal(plain.timers().rtf, -1);
+    assert.deepEqual(timed.settings(), { scheme: "concurrent", stepCfd: 1e-4, stepMbd: 1e-4, verbose: true });
+}
+
 // Rejections on the instance of the coupled system: a refused wrapper, a refused fluid file and a refused step leave
 // both systems of the instance as they were.
 const fsiExports = exports;

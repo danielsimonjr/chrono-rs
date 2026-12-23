@@ -8684,11 +8684,16 @@ fluid step below 1e-6 s and a step that only the fluid takes to 4.7e-12 over 20 
 time t the gravity g - a(t) d to both phases, where g is the set gravity or else the multibody gravity at the first
 step. ChBody::UpdateForces caches the gravity force at the last ChSystem::Update, so in C++ the first multibody
 sub-step of each coupling step still uses the gravity of the previous one; the reference refreshes it, and the port
-applies it from the first sub-step. Case 8 keeps the C++ path unchanged and `fsi_coupling.rs` replays it with a
-callback that hands the first sub-step the previous gravity. `set_mbd_callback`
-(`MbdAdvance`, Rust only: Wasm cannot call back into JavaScript) replaces the multibody sub-steps. The phase timers,
-the RTF and the MBD ratio are measured only with a clock (`set_clock`); wasm32-unknown-unknown has none, so the Wasm
-couplings do not report them. `sph_problem.rs` runs sphere_drop of `data/yaml/fsi` for 20
+applies it from the first sub-step. Case 8 keeps the C++ path unchanged and the port follows it with
+`set_compiled_quirks(true)` (`setCompiledQuirks`). `set_mbd_callback` (`MbdAdvance`) replaces the multibody sub-steps; in
+JavaScript the function of `registerMbdCallback` returns the list of sub-steps that the module then takes. The phase
+timers, the RTF and the MBD ratio are measured only with a clock: `set_clock` natively and `setClock(() =>
+performance.now())` on both Wasm couplings. The module cannot read a clock during a call, so a step with a clock runs one
+sub-step or exchange per call (`FsiSystem::begin_step`, `StagedStep`) and JavaScript reads the clock between the calls;
+`timers()` returns the results and `settings()` the scheme and the step sizes. With an MBD callback the multibody timer
+spans the callback, where the C++ reports the last DoStepDynamics of the attached system. `attach_multibody_system` and
+`attach_fluid_system` (`attachMultibodySystem`, `attachFluidSystem` on `createFsiSpringCoupling`) replace a phase between
+steps. `sph_problem.rs` runs sphere_drop of `data/yaml/fsi` for 20
 coupled steps with the sphere in the fluid and compares the first body force and its torque about the center of mass
 with the Adami state and CfdCalcRHS_D of `sph::boundary` and `sph::cfd`. Each particle starts with the pressure of
 DepthPressurePropertiesCallback, as AddSPHParticle stores it. The compiled `ForceSPH` passes its evaluation counter to
@@ -8709,8 +8714,8 @@ wrap the fluid after each Euler stage but, as compiled with `compiledQuirks`, no
 (SphFluidDynamics.cu:164); `densityReinitSteps` is density_reinit_steps) for a fluid (`problem: "cfd"`) or
 CRM granular material (`"crm"`, mu(I) or Cam-Clay), the Adami walls, the rigid-body markers of ProcessBody and the load
 of CalcRigidForces_D on each body, on a ChFsiProblemCartesian box. `sph-run` composes the real kernels on the host and
-the port follows them to rounding over 20 steps (8.7e-18 for the held sphere and bit for bit for the still block natively, 4.6e-13
-relative at most with the wheel; every row of the table is checked natively, all but the 10 rows of the case above
+the port follows them to rounding over 20 steps (natively 8.7e-18 for the held sphere, bit for bit for the still block and the
+wheel, 7.3e-13 relative at most, in the tank with the lateral flow; every row of the table is checked natively, all but the 10 rows of the case above
 the Wasm limit in Wasm), for the sphere of sphere_drop held in a tank
 at three spacings and for a granular block, still and with a wheel driven through it (`setBody` before each step
 sets the body state of SphBceManager: position, quaternion, velocity and acceleration, angular velocity and

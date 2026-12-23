@@ -26,15 +26,28 @@ const close = (got, expected, what) => {
     largest = Math.max(largest, error);
 };
 const close3 = (got, expected, what) => got.forEach((g, k) => close(g, expected[k], `${what}[${k}]`));
-for (const [id, [scheme, stepCfd, stepMbd, h, steps, short]] of CASES.entries()) {
+// Each case twice: as created, then on the clock of the caller (a stage per call) with the fluid and the multibody system
+// of the case attached to a coupling that was created with others.
+for (const timed of [false, true]) for (const [id, [scheme, stepCfd, stepMbd, h, steps, short]] of CASES.entries()) {
     largest = 0;
     const mine = rows.filter(r => r[0] === id);
     assert.equal(mine.length, 2 * (steps + 1), `rows of case ${id}`);
     const masses = [2, 3.5], inertia = [[0.02, 0.03, 0.04], [0.05, 0.04, 0.06]];
     const anchors = [[0.1, -0.2, 0.25], [-0.3, 0.1, 0.5]];
-    const run = await createFsiSpringCoupling(source, { scheme, stepCfd, stepMbd, k: 50, c: 3, ma: 0.2, kr: 0.07, mr: 0.002,
-        axis: [0.3, -0.2, 0.1], bodies: [0, 1].map(i => ({ mass: masses[i], inertia: inertia[i], pos: mine[i].slice(4, 7),
-            rot: mine[i].slice(7, 11), velocity: mine[i].slice(11, 14), angularVelocity: mine[i].slice(14, 17), anchor: anchors[i] })) });
+    const fluid = { k: 50, c: 3, ma: 0.2, kr: 0.07, mr: 0.002, axis: [0.3, -0.2, 0.1] };
+    const bodies = [0, 1].map(i => ({ mass: masses[i], inertia: inertia[i], pos: mine[i].slice(4, 7), rot: mine[i].slice(7, 11),
+        velocity: mine[i].slice(11, 14), angularVelocity: mine[i].slice(14, 17), anchor: anchors[i] }));
+    const other = { mass: 9, inertia: [1, 1, 1], pos: [7, 7, 7], rot: [1, 0, 0, 0], velocity: [1, 1, 1], anchor: [5, 5, 5] };
+    const run = await createFsiSpringCoupling(source, timed ? { scheme, stepCfd, stepMbd, k: 1, c: 0, ma: 0, kr: 0, mr: 0,
+        axis: [1, 0, 0], gravity: [3, 0, 0], bodies: [other, other] } : { scheme, stepCfd, stepMbd, ...fluid, bodies });
+    let reads = 0;
+    if (timed) {
+        run.attachFluidSystem({ ...fluid, anchors });
+        run.attachMultibodySystem({ bodies });
+        const mbs = run.multibodySystem();
+        assert.deepEqual([mbs.gravity, mbs.time, mbs.bodies.map(b => [b.mass, b.inertia])], [[0, 0, -9.81], 0, masses.map((m, i) => [m, inertia[i]])]);
+        run.setClock(() => reads++);
+    }
     if (id === 6) run.setGravity([0.5, -0.3, -9]);
     if (id >= 6) run.setFrameAcceleration(FRAME);
     // Case 7: MBDCallback::Advance takes one multibody step of the whole coupling step (threshold 1e-6 stepMbd).
@@ -63,7 +76,9 @@ for (const [id, [scheme, stepCfd, stepMbd, h, steps, short]] of CASES.entries())
             close3(s.fluidGravity, r.slice(31, 34), `${what} fluid gravity`);
         }
     }
-    console.log(`case ${id}: largest difference ${largest}`);
+    if (timed) assert.ok(reads >= 4 * steps && run.timers().rtf > 0);
+    else assert.equal(run.timers().rtf, -1);
+    console.log(`case ${id}${timed ? " timed" : ""}: largest difference ${largest}`);
     overall = Math.max(overall, largest);
 }
 // The documented gravity timing and the compiled delay differ (case 8 without setCompiledQuirks fails the reference);
@@ -95,6 +110,53 @@ for (const [id, [scheme, stepCfd, stepMbd, h, steps, short]] of CASES.entries())
     documented.setStepSizeCFD(5e-4);
     documented.step(1e-3);
     assert.equal(documented.state().fluidSteps, before.match(/"fluidSteps":(\d+)/)[1] * 1 + 2);
+}
+// The timers on a clock of 1 ms per read. The clock is read once between two stages: CONCURRENT with one sub-step of each
+// phase takes 1 ms for each sub-step, 1 ms for the exchanges and 2 ms for both phases; SEQUENTIAL with two multibody
+// sub-steps of 0.5 ms takes 5 ms from the first exchange to the last sub-step, 2 ms of them for the exchanges.
+{
+    const run = await createFsiSpringCoupling(source, { stepCfd: 1e-3, k: 1, c: 0, ma: 0, kr: 0, mr: 0, axis: [0, 0, 1],
+        bodies: [{ mass: 1, inertia: [1, 1, 1], pos: [0, 0, 0], rot: [1, 0, 0, 0], anchor: [0, 0, 0] }] });
+    const near = (got, want) => Object.entries(want).forEach(([k, v]) => assert.ok(Math.abs(got[k] - v) < 1e-12, `${k}: ${got[k]} against ${v}`));
+    near(run.timers(), { step: 0, cfd: 0, mbd: 0, fsi: 0, rtf: -1, rtfCfd: 0, rtfMbd: 0, ratioMbd: -1 });
+    let now = 0;
+    run.setClock(() => now++);
+    run.step(1e-3);
+    near(run.timers(), { step: 2e-3, cfd: 1e-3, mbd: 1e-3, fsi: 1e-3, rtf: 2, rtfCfd: 1, rtfMbd: 1, ratioMbd: 1 });
+    run.setCouplingScheme("sequential");
+    const halves = await createFsiSpringCoupling(source, { scheme: "sequential", stepCfd: 1e-3, stepMbd: 5e-4, k: 1, c: 0, ma: 0, kr: 0,
+        mr: 0, axis: [0, 0, 1], bodies: [{ mass: 1, inertia: [1, 1, 1], pos: [0, 0, 0], rot: [1, 0, 0, 0], anchor: [0, 0, 0] }] });
+    halves.setClock(() => now++);
+    halves.step(1e-3);
+    near(halves.timers(), { step: 5e-3, cfd: 1e-3, mbd: 1e-3, fsi: 2e-3, rtf: 5, rtfCfd: 1, rtfMbd: 2, ratioMbd: 1 });
+    assert.deepEqual(run.settings(), { scheme: "sequential", stepCfd: 1e-3, stepMbd: 1e-3, verbose: true });
+    run.setVerbose(false);
+    run.setRtf(0.25);
+    assert.equal(run.settings().verbose, false);
+    assert.equal(run.timers().rtf, 0.25);
+    // A step without a clock leaves the timers. A bad clock, an unknown scheme, another body count and values that are not
+    // finite are refused with the state unchanged; the next step is whole again.
+    run.setClock(null);
+    run.step(1e-3);
+    assert.equal(run.timers().rtf, 0.25);
+    const before = JSON.stringify([run.state(), run.timers(), run.settings(), run.multibodySystem()]);
+    for (const bad of [() => NaN, () => -1, (n => () => n++ < 2 ? 0 : NaN)(0), () => { throw new Error("clock"); }]) {
+        run.setClock(bad);
+        assert.throws(() => run.step(1e-3));
+    }
+    assert.throws(() => run.setClock(5));
+    assert.throws(() => run.setCouplingScheme("parallel"));
+    assert.throws(() => run.setRtf(NaN));
+    assert.throws(() => run.setVerbose(1));
+    const body = run.multibodySystem().bodies[0];
+    for (const bodies of [[], [body, body], [{ ...body, mass: -1 }], [{ ...body, pos: [NaN, 0, 0] }]]) assert.throws(() => run.attachMultibodySystem({ bodies }));
+    const stub = { k: 1, c: 0, ma: 0, kr: 0, mr: 0, axis: [0, 0, 1], anchors: [[0, 0, 0]] };
+    for (const bad of [{ anchors: [] }, { k: NaN }, { axis: [0, 0] }]) assert.throws(() => run.attachFluidSystem({ ...stub, ...bad }));
+    assert.equal(JSON.stringify([run.state(), run.timers(), run.settings(), run.multibodySystem()]), before);
+    const { time } = run.state();
+    run.setClock(() => performance.now());
+    run.step(1e-3);
+    assert.ok(Math.abs(run.state().time - time - 1e-3) < 1e-15 && run.timers().rtf >= 0);
 }
 // Rejections: an unknown scheme, more than 64 bodies, a step that is not positive or needs more than 2^16 fluid steps;
 // a refused step leaves the state unchanged.

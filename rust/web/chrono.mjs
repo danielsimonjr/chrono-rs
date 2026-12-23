@@ -6148,6 +6148,34 @@ function sphYamlInput(wasm, kind, label, text, catalog, reference, compiledQuirk
     return markers;
 }
 
+// The coupling steps of ChFsiSystem on the clock of the caller. The module has no imports and cannot read a clock, so a
+// timed step runs one sub-step or exchange per call and hands the clock (ms) to each.
+function couplingClock(wasm, prefix, plain) {
+    let clock = null;
+    const values = () => geometryResult(wasm, wasm[`${prefix}_timers`]());
+    return {
+        step(dt) {
+            if (!clock) return check(plain(dt) === 1);
+            const stage = wasm[`${prefix}_stage`];
+            let left = stage(true, dt, clock());
+            while (left === 1) left = stage(false, 0, clock());
+            check(left === 0);
+        },
+        setClock(read) {
+            check(read === null || typeof read === "function");
+            clock = read;
+        },
+        timers() {
+            const [step, cfd, mbd, fsi, rtf, rtfCfd, rtfMbd, ratioMbd] = values();
+            return { step, cfd, mbd, fsi, rtf, rtfCfd, rtfMbd, ratioMbd };
+        },
+        settings() {
+            const d = values();
+            return { scheme: ["concurrent", "sequential"][d[8]], stepCfd: d[9], stepMbd: d[10], verbose: d[11] === 1 };
+        },
+    };
+}
+
 // The coupling of ChFsiSystem::DoStepDynamics (fsi::FsiSystem) with the stub fluid of src/tests/rust/fsi-coupling.sh
 // (fsi::SpringFluid: from the last body states, the force -(k r + c v + ma a)(1 + t) and the torque -(kr w + mr alpha) +
 // t r x axis, r = position - anchor, absolute axes) and free bodies { mass, inertia, pos, rot, velocity, angularVelocity
@@ -6160,16 +6188,18 @@ export async function createFsiSpringCoupling(source, { scheme = "concurrent", s
     check(typeof wasm.fsi_spring_create === "function" && Array.isArray(bodies) && bodies.length <= 64);
     const s = ["concurrent", "sequential"].indexOf(scheme);
     check(s >= 0);
-    const rows = bodies.map(b => {
+    const bodyRow = b => {
         check(b && typeof b === "object" && Array.isArray(b.rot) && b.rot.length === 4);
         return [b.mass, ...vector(b.inertia), ...vector(b.pos), ...b.rot, ...vector(b.velocity ?? [0, 0, 0]),
-            ...vector(b.angularVelocity ?? [0, 0, 0]), ...vector(b.anchor)];
-    });
+            ...vector(b.angularVelocity ?? [0, 0, 0])];
+    };
+    const rows = bodies.map(b => [...bodyRow(b), ...vector(b.anchor)]);
     writeVectors(wasm, wasm.mesh_values, [s, stepCfd, stepMbd, ...vector(gravity), k, c, ma, kr, mr, ...vector(axis),
         bodies.length], rows.flat());
     check(wasm.fsi_spring_create() === bodies.length);
     const v3 = (d, at) => Array.from(d.subarray(at, at + 3));
     let mbdCallback = null, sizes = [stepCfd, stepMbd];
+    const timed = couplingClock(wasm, "fsi_spring", dt => wasm.fsi_spring_step(dt));
     return {
         // With a registered MBD callback, advance(step, threshold) returns the multibody sub-steps (s) of the coupling
         // step, which replace AdvanceMBS (ChFsiSystem::MBDCallback::Advance; threshold is 1e-6 times the multibody step).
@@ -6181,7 +6211,44 @@ export async function createFsiSpringCoupling(source, { scheme = "concurrent", s
                 writeVectors(wasm, wasm.mesh_values, plan);
                 check(wasm.fsi_spring_mbd_plan(1) === 1);
             }
-            check(wasm.fsi_spring_step(dt) === 1);
+            timed.step(dt);
+        },
+        // The clock of the timers and real-time factors of ChFsiSystem, which the module cannot read: a function that
+        // returns milliseconds, such as () => performance.now(), read between the sub-steps and exchanges of each
+        // step; null (the default) leaves them as they are.
+        setClock: timed.setClock,
+        // GetTimerStep, GetTimerCFD, GetTimerMBD, GetTimerFSI (s), GetRtf, GetRtfCFD, GetRtfMBD and GetRatioMBD.
+        timers: timed.timers,
+        // GetCouplingScheme, GetStepSizeCFD, GetStepSizeMBD (s) and the verbose flag.
+        settings: timed.settings,
+        setRtf(rtf) {
+            check(Number.isFinite(rtf) && wasm.fsi_spring_setting(0, rtf) === 1);
+        },
+        // ChFsiSystem::SetVerbose: the flag only; the module prints nothing.
+        setVerbose(on) {
+            check(typeof on === "boolean" && wasm.fsi_spring_setting(1, Number(on)) === 1);
+        },
+        setCouplingScheme(name) {
+            check(wasm.fsi_spring_setting(2, ["concurrent", "sequential"].indexOf(name)) === 1);
+        },
+        // ChFsiSystem::AttachMultibodySystem: other bodies (as many as before, without anchors) and gravity.
+        attachMultibodySystem({ gravity: g = [0, 0, -9.81], bodies: list }) {
+            check(Array.isArray(list) && list.length === bodies.length);
+            writeVectors(wasm, wasm.mesh_values, vector(g), list.flatMap(bodyRow));
+            check(wasm.fsi_spring_attach_bodies() === bodies.length);
+        },
+        // ChFsiSystem::GetMultibodySystem: its gravity (m/s^2), time (s) and bodies with their mass (kg) and inertia (kg m^2).
+        multibodySystem() {
+            const d = Array.from(geometryResult(wasm, wasm.fsi_spring_multibody()));
+            const { bodies: now } = this.state();
+            return { gravity: d.slice(0, 3), time: d[3], bodies: now.map(({ pos, rot, velocity, angularVelocity }, i) => ({
+                mass: d[4 + 4 * i], inertia: d.slice(5 + 4 * i, 8 + 4 * i), pos, rot, velocity, angularVelocity })) };
+        },
+        // ChFsiSystem::AttachFluidSystem: another stub fluid with an anchor per body; its clock starts at 0.
+        attachFluidSystem({ k, c, ma, kr, mr, axis, anchors }) {
+            check(Array.isArray(anchors) && anchors.length === bodies.length);
+            writeVectors(wasm, wasm.mesh_values, [k, c, ma, kr, mr, ...vector(axis)], anchors.flatMap(vector));
+            check(wasm.fsi_spring_attach_fluid() === bodies.length);
         },
         // ChFsiSystem::RegisterMBDCallback: a function (step, threshold) => array of sub-steps, or null to remove it.
         registerMbdCallback(advance) {
@@ -6250,12 +6317,17 @@ export async function createSphFsiFromYaml(source, wrapper, catalog = {}, { refe
     const wasm = await instantiate(source);
     const markers = sphYamlInput(wasm, 1, "fsi.yaml", wrapper, catalog, reference, compiledQuirks);
     const v3 = (d, k) => Array.from(d.subarray(k, k + 3));
+    const timed = couplingClock(wasm, "sph_fsi", dt => wasm.sph_fsi_step(dt));
     return {
         markers,
         step(dt = 0) {
             check(Number.isFinite(dt) && dt >= 0);
-            check(wasm.sph_fsi_step(dt) === 1);
+            timed.step(dt);
         },
+        // The clock, timers and settings of ChFsiSystem, as on createFsiSpringCoupling.
+        setClock: timed.setClock,
+        timers: timed.timers,
+        settings: timed.settings,
         setCouplingScheme(scheme) {
             check(wasm.sph_fsi_scheme(["concurrent", "sequential"].indexOf(scheme)) === 1);
         },

@@ -310,6 +310,43 @@ fn timers_flags_and_rejections() {
     assert_eq!(fsi.fluid().clock().1, frames + 4);
     fsi.set_rtf(0.5);
     assert_eq!(fsi.rtf(), 0.5);
+    // A step in stages: two multibody sub-steps, four fluid sub-steps and the two exchanges, each
+    // its own stage; nothing changes before the end, and the result is that of one call.
+    let (mut one, mut one_system) = (fsi.clone(), system.clone());
+    one.step(&mut one_system, 1e-3).unwrap();
+    let (untouched, untouched_system) = (fsi.clone(), system.clone());
+    let seen = |s: &System| {
+        let b = s.body(0).unwrap();
+        (s.time(), b.position, b.velocity, b.accumulator_count())
+    };
+    let mut staged = fsi.begin_step(&system, 1e-3).unwrap();
+    let mut stages = 0;
+    while staged.advance().unwrap() {
+        stages += 1;
+        assert!(!staged.clone().finish(&mut fsi, &mut system));
+        assert!(fsi == untouched && seen(&system) == seen(&untouched_system));
+    }
+    assert_eq!(stages, 8);
+    assert!(staged.finish(&mut fsi, &mut system));
+    assert_eq!((fsi.fluid(), fsi.time()), (one.fluid(), one.time()));
+    assert_eq!(seen(&system), seen(&one_system));
+    assert!(close(fsi.rtf(), one.rtf()));
+    fsi.set_rtf(0.5);
+    // AttachMultibodySystem: as many bodies as before, each known, once, with a free accumulator.
+    let mut other = System::new(Vec3::ZERO);
+    other.add_body(Body::new(3., Vec3::X).unwrap());
+    let (kept, empty) = (fsi.clone(), other.clone());
+    for bad in [&[][..], &[1], &[0, 0]] {
+        assert!(!fsi.attach_multibody_system(&mut other, bad));
+        assert!(fsi == kept && seen(&other) == seen(&empty));
+    }
+    let mut attached = fsi.clone();
+    assert!(attached.attach_multibody_system(&mut other, &[0]));
+    assert_eq!(attached.time(), fsi.time());
+    attached.step(&mut other, 1e-3).unwrap();
+    // The spring pulls the body of the new system, 1 m from its anchor, back.
+    assert!(attached.body_load(0).unwrap().0.x < -0.9);
+    assert!(other.body(0).unwrap().velocity.x < 0.);
     // A fluid with another body count is refused; one with the same count replaces the fluid.
     let two = SpringFluid::new(vec![Vec3::ZERO; 2], [1., 0., 0., 0., 0.], Vec3::X).unwrap();
     assert!(!fsi.attach_fluid_system(two, &system));
