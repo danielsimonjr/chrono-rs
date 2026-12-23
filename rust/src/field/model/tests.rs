@@ -366,8 +366,13 @@ fn rejected_solves_keep_the_point_data() {
         .step_euler_implicit(f64::NAN, ImplicitSettings::default())
         .is_err());
     same(&m);
-    // A load that turns an element inside out fails in the residual.
+    // A load that turns an element inside out fails in the residual of
+    // the final state, which the commit evaluates; the compiled commit of
+    // the starting trial accepts the solve, and the next one fails.
     m.set_load(6, Vec3::new(-1e12, 0., 0.)).unwrap();
+    assert!(m.clone().solve_static_linear().is_err());
+    same(&m);
+    m.set_compiled_quirks(true);
     assert!(m.solve_static_linear().is_ok());
     let mut n = m.clone();
     assert!(n.solve_static_linear().is_err() || n.positions() != m.positions());
@@ -459,13 +464,66 @@ fn adding_elements_is_bounded_by_the_point_data() {
 
 #[test]
 fn linear_static_commits_the_trial_of_its_starting_shape() {
-    // DoStaticLinear commits the trial of the residual taken before the
-    // solve: the first call starts unstrained and commits nothing, the
-    // second starts beyond yield and commits plastic strain.
+    // With compiled_quirks DoStaticLinear commits the trial of the residual
+    // taken before the solve: the first call starts unstrained and commits
+    // nothing, the second starts beyond yield and commits plastic strain.
     let mut m = plastic_cube(plastic());
+    m.set_compiled_quirks(true);
     m.set_load(6, Vec3::new(0., 3e3, 0.)).unwrap();
     m.solve_static_linear().unwrap();
     assert!(m.point_data(0).unwrap().iter().all(|&p| p == 0.));
     m.solve_static_linear().unwrap();
     assert!(m.point_data(0).unwrap().iter().any(|p| p.abs() > 1e-5));
+}
+
+// The trial point data at the current state, computed from the committed
+// data of `before` (the start of the last commit).
+fn trial_at(m: &DeformationModel, before: &DeformationModel) -> Vec<f64> {
+    let mut probe = before.clone();
+    probe.positions.clone_from(&m.positions);
+    probe.velocities.clone_from(&m.velocities);
+    probe.evaluate().unwrap().1
+}
+
+#[test]
+fn every_solve_commits_the_point_data_of_its_final_state() {
+    // StateOnEndStep runs "after the state has been updated"
+    // (ChSystem.h:795): the commit holds the plastic flow of the final
+    // state. The compiled solvers commit the trial of their last residual,
+    // taken before the last correction (compiled_quirks).
+    let load = Vec3::new(0., 3e3, 0.);
+    type Solve = fn(&mut DeformationModel) -> Result<(), Error>;
+    let solves: [Solve; 4] = [
+        |m| m.solve_static_linear(),
+        |m| m.step_euler_implicit_linearized(1.),
+        |m| {
+            m.solve_static(StaticAnalysis::Nonlinear {
+                max_iterations: 1,
+                tolerance: StaticTolerance::default(),
+            })
+            .map(|_| ())
+        },
+        |m| {
+            let settings = ImplicitSettings {
+                max_iterations: 1,
+                state_tolerance: 1e-30,
+                ..ImplicitSettings::default()
+            };
+            m.step_euler_implicit(1., settings).map(|_| ())
+        },
+    ];
+    for (i, solve) in solves.iter().enumerate() {
+        let mut m = plastic_cube(plastic());
+        m.set_load(6, load).unwrap();
+        let before = m.clone();
+        solve(&mut m).unwrap();
+        let committed = m.point_data(0).unwrap().to_vec();
+        assert!(committed.iter().any(|p| p.abs() > 1e-5), "{i}");
+        assert_eq!(committed, trial_at(&m, &before), "{i}");
+        let mut q = before.clone();
+        q.set_compiled_quirks(true);
+        solve(&mut q).unwrap();
+        assert_eq!(q.positions, m.positions, "{i}");
+        assert!(q.point_data(0).unwrap().iter().all(|&p| p == 0.), "{i}");
+    }
 }

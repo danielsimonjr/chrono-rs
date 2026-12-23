@@ -299,6 +299,7 @@ fn model(values: &[f64], compiled_quirks: bool) -> Option<DeformationModel> {
         material.set_density(head[4]).ok()?;
     }
     let mut m = DeformationModel::new(material).ok()?;
+    m.set_compiled_quirks(compiled_quirks);
     for c in nodes.as_chunks::<7>().0 {
         let id = m.add_node(Vec3::new(c[0], c[1], c[2])).ok()?;
         m.set_fixed(id, c[3] != 0.).ok()?;

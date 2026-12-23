@@ -628,6 +628,11 @@ impl ThermoDeformationModel {
         })
     }
 
+    /// [DeformationModel::set_compiled_quirks] of the mechanical part.
+    pub fn set_compiled_quirks(&mut self, compiled_quirks: bool) {
+        self.mechanics.set_compiled_quirks(compiled_quirks);
+    }
+
     /// The mechanical part, with positions, velocities and the residual.
     pub fn mechanics(&self) -> &DeformationModel {
         &self.mechanics
@@ -788,8 +793,8 @@ impl Implicit for ThermoDeformationModel {
         self.heat.time = time;
         Implicit::set_time(&mut self.mechanics, time);
     }
-    fn end_step(&mut self) {
-        Implicit::end_step(&mut self.mechanics);
+    fn end_step(&mut self) -> Result<(), Error> {
+        Implicit::end_step(&mut self.mechanics)
     }
 }
 

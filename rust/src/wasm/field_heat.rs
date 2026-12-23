@@ -469,6 +469,7 @@ pub extern "C" fn field_thermo_model(
         material.set_expansion(head[5]).ok()?;
         material.set_rest_temperature(head[6]).ok()?;
         let mut m = ThermoDeformationModel::new(&material).ok()?;
+        m.set_compiled_quirks(compiled_quirks);
         for c in nodes.as_chunks::<10>().0 {
             let id = m.add_node(Vec3::new(c[0], c[1], c[2]), c[3]).ok()?;
             m.set_temperature_fixed(id, c[4] != 0.).ok()?;

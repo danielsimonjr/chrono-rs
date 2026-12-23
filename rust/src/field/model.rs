@@ -16,13 +16,15 @@
 //! Positions in m, velocities in m/s, forces in N, time in s.
 //!
 //! A material with history (see [stress::plastic]) keeps its point data
-//! here, as the `matpoints_data` of the class. Every residual of a solve
-//! stores the trial data of each point, and the end of the solve commits
-//! the trial of the last residual (StateOnEndStep after
-//! LoadResidual_F), so a step that ends without a fresh residual commits
-//! the state one correction behind. The nonlinear static analysis also
-//! commits after each iteration that does not stop the loop
-//! (ChStaticAnalysis.cpp:207-210).
+//! here, as the `matpoints_data` of the class. The end of each solve
+//! (StateOnEndStep, which ChSystem.h:795 documents as called "after the
+//! state has been updated") commits the point data of the final state.
+//! The nonlinear static analysis also commits after each iteration that
+//! does not stop the loop (ChStaticAnalysis.cpp:207-210). The compiled
+//! solvers commit instead the trial of their last residual: DoStaticLinear
+//! and a linearized step commit the start of the solve, the correction
+//! test of the static analysis and a terminated Newton step one correction
+//! behind. [DeformationModel::set_compiled_quirks] gives that result.
 //!
 //! [crate::fea::Mesh] holds bars and corotational tetrahedra of ChMesh with
 //! their own node type and explicit steps; the field elements live here.
@@ -128,6 +130,7 @@ pub struct DeformationModel {
     // Set by the thermo-deformation model only.
     pub(super) stretch: Option<Stretch>,
     pub(super) gravity_density: Option<f64>,
+    compiled_quirks: bool,
 }
 
 impl DeformationModel {
@@ -149,12 +152,21 @@ impl DeformationModel {
             trial: Vec::new(),
             stretch: None,
             gravity_density: None,
+            compiled_quirks: false,
         })
     }
 
     pub fn material(&self) -> &StressMaterial {
         &self.material
     }
+
+    /// With `compiled_quirks` each solve commits the point data of its last
+    /// residual, as the compiled solvers do; by default it commits those of
+    /// the final state (see the module documentation).
+    pub fn set_compiled_quirks(&mut self, compiled_quirks: bool) {
+        self.compiled_quirks = compiled_quirks;
+    }
+
     pub fn time(&self) -> f64 {
         self.time
     }
@@ -460,9 +472,14 @@ impl DeformationModel {
         Ok(r)
     }
 
-    // StateOnEndStep: ComputeUpdateEndStep commits the trial point data.
-    pub(super) fn end_step(&mut self) {
+    // StateOnEndStep: ComputeUpdateEndStep commits the trial point data,
+    // by default those of the current state.
+    pub(super) fn end_step(&mut self) -> Result<(), Error> {
+        if !self.compiled_quirks && !self.committed.is_empty() {
+            self.record_residual()?;
+        }
         self.committed.clone_from(&self.trial);
+        Ok(())
     }
 
     // Offsets of the free nodes in the system vector.
@@ -565,7 +582,7 @@ impl DeformationModel {
                 *x += Vec3::new(dx[*o], dx[*o + 1], dx[*o + 2]);
             }
         }
-        next.end_step();
+        next.end_step()?;
         *self = next;
         Ok(())
     }
@@ -663,7 +680,10 @@ impl DeformationModel {
             iterations: 0,
             converged: false,
         };
+        // An exhausted loop has committed its final state already.
+        let mut stale = true;
         for _ in 0..max_iterations {
+            stale = true;
             let f = next.record_residual()?;
             let rhs = Self::free_vector(&offsets, size, |n| f[n]);
             if let StaticTolerance::Residual(tol) = tolerance {
@@ -690,9 +710,12 @@ impl DeformationModel {
             if report.converged {
                 break;
             }
-            next.end_step();
+            next.end_step()?;
+            stale = false;
         }
-        next.end_step();
+        if stale {
+            next.end_step()?;
+        }
         *self = next;
         Ok(report)
     }
@@ -727,7 +750,7 @@ impl DeformationModel {
         if size == 0 {
             return Err(Error::SolveFailed);
         }
-        let (f, trial) = self.evaluate()?;
+        let (f, start_trial) = self.evaluate()?;
         let mut rhs = Self::free_vector(&offsets, size, |n| f[n] * dt);
         // IntLoadResidual_Mv, velocities of fixed nodes taken as zero.
         let v0 = Self::free_vector(&offsets, size, |n| self.velocities[n]);
@@ -736,16 +759,18 @@ impl DeformationModel {
         }
         let h = self.assemble(&offsets, size, dt * dt, dt, 1.)?;
         let v1 = Self::solve(&h, &rhs)?;
+        let mut next = self.clone();
         for (n, offset) in offsets.iter().enumerate() {
             if let Some(o) = offset {
-                self.velocities[n] = Vec3::new(v1[*o], v1[*o + 1], v1[*o + 2]);
-                self.positions[n] += self.velocities[n] * dt;
+                next.velocities[n] = Vec3::new(v1[*o], v1[*o + 1], v1[*o + 2]);
+                next.positions[n] += next.velocities[n] * dt;
             }
         }
-        self.time += dt;
-        // The trial of the residual at the start of the step.
-        self.trial = trial;
-        self.end_step();
+        next.time += dt;
+        // The compiled step commits the trial of the residual at its start.
+        next.trial = start_trial;
+        next.end_step()?;
+        *self = next;
         Ok(())
     }
 }
@@ -764,8 +789,10 @@ pub(crate) trait Implicit: Clone {
     fn newton_solve(&mut self, dt: f64, rhs: &[f64]) -> Result<Vec<f64>, Error>;
     fn time(&self) -> f64;
     fn set_time(&mut self, time: f64);
-    /// StateOnEndStep: commits the trial point data of the last residual.
-    fn end_step(&mut self) {}
+    /// StateOnEndStep: commits the point data of the step.
+    fn end_step(&mut self) -> Result<(), Error> {
+        Ok(())
+    }
     /// The start of a step: the multipliers of the constraints restart
     /// from zero, as in OnAdvance.
     fn begin_step(&mut self) {}
@@ -817,7 +844,7 @@ pub(crate) fn euler_implicit<T: Implicit>(
     }
     next.scatter(&x, &v);
     next.set_time(model.time() + dt);
-    next.end_step();
+    next.end_step()?;
     *model = next;
     Ok(report)
 }
@@ -859,8 +886,8 @@ impl Implicit for DeformationModel {
     fn set_time(&mut self, time: f64) {
         self.time = time;
     }
-    fn end_step(&mut self) {
-        DeformationModel::end_step(self);
+    fn end_step(&mut self) -> Result<(), Error> {
+        DeformationModel::end_step(self)
     }
 }
 

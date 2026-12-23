@@ -39,7 +39,7 @@ materials.forEach((material, kase) => {
     const expected = rows.filter(r => r[0] === kase);
     const operations = expected.slice(1).map(r => ({ kind: kinds[r[1]], maxIterations: r[4], tolerance: r[5], dt: r[6],
         load: [10, [r[7], r[8], r[9]]] }));
-    const states = newton(material, nodes, elements, { gravity, density: 100, fixed, operations });
+    const states = newton(material, nodes, elements, { gravity, density: 100, fixed, operations, compiledQuirks: true });
     assert.equal(states.length, expected.length);
     const ref = nodes.flat();
     const width = expected[0].length;

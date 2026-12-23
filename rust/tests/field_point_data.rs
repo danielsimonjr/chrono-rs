@@ -57,6 +57,8 @@ fn build(case: usize) -> DeformationModel {
         material.set_density(100.).unwrap();
         m = DeformationModel::new(material).unwrap();
     }
+    // The table holds the commits of the compiled solvers.
+    m.set_compiled_quirks(true);
     m.set_automatic_gravity(Some((Vec3::new(0., -9.81, 0.), 1)))
         .unwrap();
     for i in 0..3 {
