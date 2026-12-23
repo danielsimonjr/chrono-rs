@@ -128,7 +128,7 @@ impl M113Track {
         if !angle.is_finite() || !speed.is_finite() {
             return None;
         }
-        let spec = SinglePinSpec::m113(left);
+        let spec = SinglePinSpec::m113(left)?;
         let assembly = spec.assemble()?;
         if !assembly.ccw || assembly.closure_error() > 1e-10 {
             return None;

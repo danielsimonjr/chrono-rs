@@ -481,3 +481,32 @@ fn vehicle_bodies_match_cpp() {
     // The 211 band shoes of M113_Vehicle_BandBushing and their 211 web segments.
     assert_eq!(band, 2 * 211);
 }
+
+/// The M113 tracks, sprocket, shoe and powertrain of the port are read from
+/// the table: they equal the descriptions that the C++ classes wrote.
+#[test]
+fn m113_parts_come_from_the_table() {
+    use chrono_rs::driveline::track::{
+        DoublePinShoe, DoublePinSpec, DoublePinSprocket, SinglePinSpec,
+    };
+    use chrono_rs::powertrain::ConfiguredPowertrain;
+    let double = TrackedVehicleDescription::from_json(&read("M113_Vehicle_DoublePin").unwrap())
+        .unwrap()
+        .load(read)
+        .unwrap();
+    let spec = DoublePinSpec::m113(false).unwrap();
+    assert_eq!(
+        Some(spec.clone()),
+        double.tracks[1].double_pin_spec(Vec3::new(0., double.description.offsets[1], 0.))
+    );
+    assert_eq!(DoublePinSprocket::m113(), Some(spec.gear));
+    assert_eq!(DoublePinShoe::m113(), Some(spec.shoe));
+    let right = SinglePinSpec::m113(false).unwrap();
+    assert_eq!(
+        (right.count, right.road_wheels.len(), right.pitch),
+        (64, 5, 0.154)
+    );
+    // The road wheels sit at the suspension locations, as the wheel bodies.
+    assert_eq!(right.road_wheels[0], Vec3::new(-0.74, -1.0795, -0.215));
+    assert!(ConfiguredPowertrain::m113().is_some());
+}

@@ -384,15 +384,20 @@ impl TrackAssemblyParts {
         out
     }
 
-    /// Positions of the road wheels for an assembly at `origin` in the chassis
-    /// frame. The suspensions sit at the same orientation as the chassis.
+    /// Positions of the road wheel bodies for an assembly at `origin` in the
+    /// chassis frame, as `ChTrackAssemblySinglePin::Assemble` reads them:
+    /// `ChTrackSuspension::Initialize` puts each wheel at the suspension
+    /// location, whatever the arm pin.
     fn wheel_centers(&self, origin: Vec3) -> Option<Vec<Vec3>> {
         let chassis = Frame::new(origin, crate::math::Quat::IDENTITY);
         self.description
             .suspensions
             .iter()
             .zip(&self.suspensions)
-            .map(|(r, s)| Some(s.suspension.arm_pose(chassis, r.location)?.wheel_pin))
+            .map(|(r, s)| {
+                s.suspension.arm_pose(chassis, r.location)?;
+                Some(origin + r.location)
+            })
             .collect()
     }
 
@@ -557,6 +562,17 @@ impl TrackedVehicleDescription {
 }
 
 impl TrackedVehicleParts {
+    /// The vehicle `name` of the model table ([crate::vehicle_models]), e.g.
+    /// `"M113_Vehicle_SinglePin"`, with every part read from the table.
+    pub fn model(name: &str) -> Option<Self> {
+        let read = crate::vehicle_models::json;
+        TrackedVehicleDescription::from_json(&read(name)?)?.load(read)
+    }
+
+    // The chain origin of `side` (0 left, 1 right) in the chassis frame.
+    pub(crate) fn origin(&self, side: usize) -> Option<Vec3> {
+        Some(Vec3::new(0., *self.description.offsets.get(side)?, 0.))
+    }
     /// `TrackedVehicle::Initialize` places each assembly at its offset along the
     /// chassis Y axis: the location in the chassis reference frame of the sprocket
     /// of `side` (0 left, 1 right), in m.
