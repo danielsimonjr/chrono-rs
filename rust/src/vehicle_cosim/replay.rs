@@ -649,3 +649,115 @@ impl Participant for RigReplayNode {
         self.inner_mut().deliver(input)
     }
 }
+
+/// Most steps of one [OpenLoopReplay::advance] call: 2^20.
+pub const MAX_REPLAY_STEPS: i32 = 1 << 20;
+
+/// One rank run open loop against its recorded traffic: every receive and
+/// all-gather of the node is answered with the next recorded one, so that
+/// the node's physics stays apart from the other ranks. A trace may keep only
+/// the sends of every `send_every`-th step (the tag of a synchronization
+/// message is its step number); [Self::error] compares the node's traffic
+/// thinned the same way.
+pub struct OpenLoopReplay<P: Participant> {
+    pub node: Recorder<P>,
+    want: Vec<Traffic>,
+    next: usize,
+    send_every: i32,
+    /// Steps taken.
+    pub steps: i32,
+    initialized: bool,
+}
+
+impl<P: Participant> OpenLoopReplay<P> {
+    /// `want` is the recorded traffic of the node's rank; `send_every` at
+    /// least 1.
+    pub fn new(node: P, want: Vec<Traffic>, send_every: i32) -> Option<Self> {
+        (send_every >= 1).then(|| Self {
+            node: Recorder::new(node),
+            want,
+            next: 0,
+            send_every,
+            steps: 0,
+            initialized: false,
+        })
+    }
+
+    /// Poll the node until it is idle, answering its receives from the trace.
+    fn pump(&mut self) -> Result<(), CosimError> {
+        let missing = CosimError::Invalid("the trace has no recorded answer");
+        while let Some(op) = self.node.poll() {
+            let input = match op {
+                super::Op::Send(_) => continue,
+                super::Op::Recv(_) => loop {
+                    match self.want.get(self.next) {
+                        Some(Traffic::Received(m)) => break super::Input::Message(m.clone()),
+                        Some(_) => self.next += 1,
+                        None => return Err(missing),
+                    }
+                },
+                super::Op::AllGather(_) => loop {
+                    match self.want.get(self.next) {
+                        Some(Traffic::Gathered(_, all)) => {
+                            break super::Input::Gathered(all.clone())
+                        }
+                        Some(_) => self.next += 1,
+                        None => return Err(missing),
+                    }
+                },
+            };
+            self.next += 1;
+            self.node.deliver(input)?;
+        }
+        Ok(())
+    }
+
+    /// `Initialize` and its exchange, once.
+    pub fn initialize(&mut self) -> Result<(), CosimError> {
+        if self.initialized {
+            return Err(CosimError::Phase("already initialized"));
+        }
+        self.node.initialize()?;
+        self.initialized = true;
+        self.pump()
+    }
+
+    /// `count` more steps of `step_size` s: `Synchronize(step, step *
+    /// step_size)`, its exchange, then `Advance(step_size)`. At most
+    /// [MAX_REPLAY_STEPS] per call.
+    pub fn advance(&mut self, count: i32, step_size: f64) -> Result<(), CosimError> {
+        if !self.initialized {
+            return Err(CosimError::Phase("advance before initialize"));
+        }
+        if !(0..=MAX_REPLAY_STEPS).contains(&count) || !(step_size.is_finite() && step_size > 0.) {
+            return Err(CosimError::Invalid("step count or size"));
+        }
+        for _ in 0..count {
+            let step = self.steps;
+            self.node.synchronize(step, f64::from(step) * step_size)?;
+            self.pump()?;
+            self.node.advance(step_size)?;
+            self.steps += 1;
+        }
+        Ok(())
+    }
+
+    /// The node's traffic without the sends that the trace leaves out.
+    pub fn thinned(&self) -> Vec<Traffic> {
+        self.node
+            .traffic
+            .iter()
+            .filter(|t| !matches!(t, Traffic::Sent(m) if m.tag % self.send_every != 0))
+            .cloned()
+            .collect()
+    }
+
+    /// [traffic_error] of the thinned traffic against as many recorded calls.
+    pub fn error(&self) -> Result<[f64; 4], usize> {
+        let got = self.thinned();
+        if got.len() > self.want.len() {
+            return Err(self.want.len());
+        }
+        traffic_error(&got, &self.want[..got.len()])
+    }
+}

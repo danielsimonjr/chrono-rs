@@ -97,7 +97,7 @@ vehicle-driver-inputs.csv	vehicle-driver-inputs		cpp.csv
 vehicle-part.csv	vehicle-part		cpp.csv
 vehicle-transmission.csv	vehicle-transmission		cpp.csv
 wheeled-sync.csv	wheeled-sync		sync.csv
-vehicle-cosim-wheeled.csv	vehicle-cosim-wheeled		cosim.csv
+vehicle-cosim-wheeled.csv	vehicle-cosim-wheeled		vehicle-cosim-wheeled.csv
 vehicle-steering-limits.csv	vehicle-steering-limits		limits.csv
 vehicle-world-frame.csv	vehicle-world-frame		cpp.csv
 vehicle-balancer.csv	vehicle-balancer		cpp.csv

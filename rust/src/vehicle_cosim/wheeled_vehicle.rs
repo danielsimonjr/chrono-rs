@@ -12,16 +12,28 @@
 //! `ApplyTireInfo` mounts the node's `DummyTire` on each wheel: it adds the
 //! tire mass in kg and an inertia of 0.1 kg·m² per axis to the spindle and
 //! reports the spindle force last received. Each step applies those forces
-//! through the spindle accumulator (`ChSpindle::AccumulateTireForce`), with
-//! no driver: zero steering and braking and a throttle of 0.5.
+//! through the spindle accumulator (`ChSpindle::AccumulateTireForce`) with the
+//! inputs of the driver (`SetDriver`), taken before the driver synchronizes
+//! as in the C++, so that they lag one step; without a driver the inputs are
+//! zero steering and braking and a throttle of 0.5. After each step the
+//! driver advances.
+//!
+//! An attached drawbar-pull rig (`OnInitializeDBPRig`) adds its mechanism
+//! ([DbpMechanism]) to the node system at the chassis body, disconnects the
+//! driveline and replaces the driver with `WheeledVehicleDBPDriver`: zero
+//! inputs (the initial inputs of `ChDriver`), and at each synchronization the
+//! speed of every suspension axle shaft set to the rig's motor function at
+//! the vehicle time (`SetPosDt`), before the vehicle synchronizes. The shafts
+//! stay free during the step.
 //!
 //! Differences from Chrono: the solver stops after its 100 sweeps, where
-//! `ChSolverBB` also stops at the residual 1e-10; the drawbar-pull rig is
-//! not supported, as the speed function of `WheeledVehicleDBPDriver` has no
-//! counterpart, and [WheeledMbs::initialize_dbp_rig] reports an error.
+//! `ChSolverBB` also stops at the residual 1e-10.
+use super::dbp::{DbpMechanism, RampToConstant};
+use super::nodes::VehicleDriver;
 use super::{BodyState, CosimError, DbpRig, TerrainForce, WheeledMbs, GRAVITY};
 use crate::{
     coupled::Couplings,
+    driver::DriverInputs,
     joints::Solver,
     math::{Frame, Quat, Vec3},
     physics::{BbContactSettings, System},
@@ -50,6 +62,19 @@ struct Scene {
     forces: [TerrainForce; 4],
     /// Tire information was invalid; the next step reports it.
     bad_tires: bool,
+    /// The mechanism of an attached drawbar-pull rig.
+    mechanism: Option<DbpMechanism>,
+}
+
+/// The driver of the node (`m_driver`).
+#[derive(Clone, Debug)]
+enum NodeDriver {
+    /// No driver: throttle 0.5.
+    None,
+    /// `SetDriver`.
+    Set(Box<dyn VehicleDriver>),
+    /// `WheeledVehicleDBPDriver` with the rig's motor function (rad/s).
+    Dbp(RampToConstant),
 }
 
 /// `ChVehicleCosimWheeledVehicleNode` on a [VehicleSpec] and an optional
@@ -63,6 +88,16 @@ pub struct WheeledVehicleNode {
     pub init_loc: Vec3,
     /// `SetInitYaw`, in radians.
     pub init_yaw: f64,
+    /// Turn the axle shafts of the drawbar-pull driver as the compiled C++
+    /// does: at `+speed`, which spins the wheels backward, since the
+    /// suspension axle shafts turn the spindles about -Y
+    /// (`ChVehicleCosimWheeledVehicleNode.cpp` lines 54-55). The default
+    /// turns them at `-speed`, so that the wheels roll forward at the rig's
+    /// wheel speed, as the drawbar-pull rig documents.
+    pub compiled_quirks: bool,
+    driver: NodeDriver,
+    /// The inputs of the last `PreAdvance`.
+    last_inputs: DriverInputs,
     scene: Option<Scene>,
 }
 
@@ -73,8 +108,46 @@ impl WheeledVehicleNode {
             power,
             init_loc: Vec3::ZERO,
             init_yaw: 0.,
+            compiled_quirks: false,
+            driver: NodeDriver::None,
+            last_inputs: DriverInputs::default(),
             scene: None,
         }
+    }
+
+    /// `SetDriver`: the driver of the next steps. It replaces any driver,
+    /// the driver of an attached drawbar-pull rig included, as in the C++.
+    pub fn set_driver(&mut self, driver: Box<dyn VehicleDriver>) {
+        self.driver = NodeDriver::Set(driver);
+    }
+
+    /// The driver set with [Self::set_driver], if it is still the driver.
+    pub fn driver(&self) -> Option<&dyn VehicleDriver> {
+        match &self.driver {
+            NodeDriver::Set(d) => Some(d.as_ref()),
+            _ => None,
+        }
+    }
+
+    /// The speed command of the axle shafts (rad/s) while the
+    /// drawbar-pull driver drives the vehicle: its motor function.
+    pub fn dbp_motor(&self) -> Option<RampToConstant> {
+        match self.driver {
+            NodeDriver::Dbp(f) => Some(f),
+            _ => None,
+        }
+    }
+
+    /// The driver inputs that the last step passed to the vehicle
+    /// (`m_vehicle->Synchronize(time, driver_inputs, ...)`), zero before the
+    /// first step.
+    pub fn last_inputs(&self) -> DriverInputs {
+        self.last_inputs
+    }
+
+    /// The mechanism of the attached drawbar-pull rig in the node system.
+    pub fn dbp_mechanism(&self) -> Option<&DbpMechanism> {
+        self.scene.as_ref()?.mechanism.as_ref()
     }
 
     /// The installed vehicle and its systems, after `InitializeMBS`.
@@ -155,6 +228,7 @@ impl WheeledMbs for WheeledVehicleNode {
             loads: [load; 4],
             forces: [TerrainForce::default(); 4],
             bad_tires: false,
+            mechanism: None,
         });
         Ok(4)
     }
@@ -209,8 +283,10 @@ impl WheeledMbs for WheeledVehicleNode {
             .map_or(Vec3::ZERO, |b| b.position)
     }
 
-    /// `PreAdvance` (vehicle Synchronize with the cached spindle forces),
-    /// the step, and `PostAdvance`. A failed step leaves the node unchanged.
+    /// `PreAdvance` (the driver inputs, the driver synchronization, then the
+    /// vehicle synchronization with the cached spindle forces), the step, and
+    /// `PostAdvance` (the driver advance). A failed step leaves the node,
+    /// its driver included, unchanged.
     fn advance(&mut self, h: f64) -> Result<(), CosimError> {
         let s = self
             .scene
@@ -222,9 +298,43 @@ impl WheeledMbs for WheeledVehicleNode {
         if !h.is_finite() || h <= 0. {
             return Err(CosimError::Invalid("step size must be positive"));
         }
-        let mut commands = DriverCommands::default();
-        commands.set_throttle(THROTTLE);
         let (mut world, mut train, mut links) = (s.world.clone(), s.train.clone(), s.links.clone());
+        let mut driver = self.driver.clone();
+        let time = world.time();
+        let inputs = match &mut driver {
+            NodeDriver::None => DriverInputs {
+                throttle: THROTTLE,
+                ..DriverInputs::default()
+            },
+            NodeDriver::Set(d) => {
+                let inputs = d.inputs();
+                d.synchronize(time);
+                inputs
+            }
+            NodeDriver::Dbp(f) => {
+                let speed = if self.compiled_quirks {
+                    f.value(time)
+                } else {
+                    -f.value(time)
+                };
+                for id in [s.car.car.front.shafts(), s.car.car.rear.shafts()].concat() {
+                    train
+                        .shafts
+                        .get_mut(id)
+                        .ok_or(CosimError::Invalid("axle shaft"))?
+                        .speed = speed;
+                }
+                DriverInputs::default()
+            }
+        };
+        let mut commands = DriverCommands::default();
+        if !(commands.set_steering(inputs.steering)
+            && commands.set_throttle(inputs.throttle)
+            && commands.set_braking(inputs.brake)
+            && commands.set_clutch(inputs.clutch))
+        {
+            return Err(CosimError::Invalid("driver inputs"));
+        }
         s.car
             .synchronize(&mut world, &mut train, &commands)
             .ok_or(CosimError::Invalid("vehicle synchronize"))?;
@@ -239,16 +349,54 @@ impl WheeledMbs for WheeledVehicleNode {
                 return Err(CosimError::Invalid("spindle force"));
             }
         }
+        if let Some(m) = &s.mechanism {
+            if !m.prepare(&mut world) {
+                return Err(CosimError::Invalid("drawbar-pull rig"));
+            }
+        }
         s.car
             .advance(&mut world, &mut train, &mut links, h)
             .map_err(|_| CosimError::Invalid("vehicle step"))?;
+        if let NodeDriver::Set(d) = &mut driver {
+            d.advance(h);
+        }
         (s.world, s.train, s.links) = (world, train, links);
+        self.driver = driver;
+        self.last_inputs = inputs;
         Ok(())
     }
 
-    fn initialize_dbp_rig(&mut self, _rig: &DbpRig) -> Result<(), CosimError> {
-        Err(CosimError::Invalid(
-            "the wheeled vehicle node has no drawbar-pull rig",
-        ))
+    /// Carrier speed (m/s) and drawbar pull (N) of the attached rig.
+    fn dbp_inputs(&self) -> (f64, f64) {
+        match &self.scene {
+            Some(Scene {
+                world,
+                mechanism: Some(m),
+                ..
+            }) => m.inputs(world),
+            _ => (0., 0.),
+        }
+    }
+
+    /// `OnInitializeDBPRig` after `ChVehicleCosimDBPRig::Initialize`: the
+    /// mechanism at the chassis body, the driveline disconnected and the
+    /// drawbar-pull driver in place of any driver. A second rig or a failure
+    /// leaves the node unchanged.
+    fn initialize_dbp_rig(&mut self, rig: &DbpRig) -> Result<(), CosimError> {
+        let s = self
+            .scene
+            .as_mut()
+            .ok_or(CosimError::Phase("drawbar-pull rig before InitializeMBS"))?;
+        if s.mechanism.is_some() {
+            return Err(CosimError::Phase("drawbar-pull rig already attached"));
+        }
+        let (mut world, mut train, mut car) = (s.world.clone(), s.train.clone(), s.car.clone());
+        let mechanism = DbpMechanism::attach(&mut world, car.car.chassis.body, rig)?;
+        car.disconnect_driveline(&mut train)
+            .ok_or(CosimError::Invalid("driveline disconnect"))?;
+        (s.world, s.train, s.car) = (world, train, car);
+        s.mechanism = Some(mechanism);
+        self.driver = NodeDriver::Dbp(rig.motor_function());
+        Ok(())
     }
 }

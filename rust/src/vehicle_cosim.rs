@@ -38,7 +38,7 @@ pub mod wheeled_vehicle;
 
 pub use chrono_terrain::{spec_size, spec_type, ChronoTerrainType, MAX_SPEC_BYTES};
 pub use dbp::{
-    imposed_speeds, rig_slip, DbpRig, DbpRigKind, ImposedSlipActuation, RampFunction,
+    imposed_speeds, rig_slip, DbpMechanism, DbpRig, DbpRigKind, ImposedSlipActuation, RampFunction,
     RampToConstant,
 };
 pub use geometry::{CosimGeometry, CosimMesh, GeometryReader};
@@ -46,8 +46,9 @@ pub use granular_dem::{DemFriction, GranularDemTerrain};
 pub use granular_omp::{GranularOmpTerrain, Sampling, SettleStats};
 pub use message::{Count, Datatype, Mailbox, Message, Want};
 pub use nodes::{
-    straight_path, substeps, BypassTire, OtherNode, Terrain, TerrainNode, TerrainSetup, Tire,
-    TireNode, TrackedMbs, TrackedMbsNode, WheeledMbs, WheeledMbsNode,
+    straight_path, substeps, BypassTire, DataDriverInputs, OtherNode, Terrain, TerrainNode,
+    TerrainSetup, Tire, TireNode, TrackedMbs, TrackedMbsNode, VehicleDriver, WheeledMbs,
+    WheeledMbsNode,
 };
 pub use rig::{RigBody, TestRig};
 pub use rigid_terrain::{RigidTerrain, TangentialModel, TerrainMaterial};

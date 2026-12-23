@@ -20607,6 +20607,13 @@ export async function createCosimTerrainTypes(source) {
 // initLoc (m, relative to the terrain center) and initYaw (rad). initialize(height) returns the spindle count;
 // applyTireInfo([[mass, radius, width] x 4]) mounts the dummy tires; step(forces, h) applies one
 // { point, force, moment } per spindle (world frame, front left to rear right) and advances; state() reads it back.
+// setDriver([[time, steering, throttle, braking, clutch], ...]) is SetDriver with a ChDataDriver (at most 2^18
+// entries); setCompiledQuirks(true) turns the axles of the drawbar-pull driver as the compiled C++ does. replay(trace,
+// { stepSize, sendEvery, rig }) runs a copy of the node, before initialize, as rank 0 of the recorded co-simulation
+// `trace` (M and D rows, at most 8 MiB, src/tests/rust/vehicle-cosim-wheeled.sh) inside ChVehicleCosimWheeledMBSNode,
+// with an optional drawbar-pull rig { kind: "slip", actuation: "SET_LIN_VEL" | "SET_ANG_VEL", baseVel, slip } or
+// { kind: "angvel", angVel, forceRate }, plus { dbpWindow, slipWindow, delay, ramp, compiledQuirks }; it returns
+// { advance(steps), state(), error(), dbp() }.
 export async function createCosimWheeledVehicle(source, manifestJson, parts, { engine, transmission, initLoc = [0, 0, 0], initYaw = 0 } = {}) {
     const wasm = await instantiate(source);
     check((engine === undefined) === (transmission === undefined));
@@ -20641,19 +20648,63 @@ export async function createCosimWheeledVehicle(source, manifestJson, parts, { e
             writeVectors(wasm, wasm.mesh_values, forces.flatMap(f => [...f.point, ...f.force, ...f.moment]));
             check(wasm.cosim_wheeled_step(h));
         },
-        state() {
-            const v = Array.from(geometryResult(wasm, wasm.cosim_wheeled_state()));
-            check(v.length === 72);
-            const spindles = Array.from({ length: 4 }, (_, i) => {
-                const s = v.slice(13 * i, 13 * i + 13);
-                return { position: s.slice(0, 3), rotation: s.slice(3, 7), velocity: s.slice(7, 10), angularVelocity: s.slice(10, 13) };
-            });
+        state: () => cosimWheeledState(Array.from(geometryResult(wasm, wasm.cosim_wheeled_state()))),
+        setDriver(entries) {
+            check(Array.isArray(entries) && entries.length > 0 && entries.length <= 2 ** 18);
+            check(entries.every(e => Array.isArray(e) && e.length === 5 && e.every(Number.isFinite)));
+            writeVectors(wasm, wasm.mesh_values, entries.flat());
+            check(wasm.cosim_wheeled_driver(entries.length));
+        },
+        setCompiledQuirks(on) {
+            check(wasm.cosim_wheeled_quirks(Boolean(on)));
+        },
+        replay(trace, { stepSize = 1e-3, sendEvery = 1, rig } = {}) {
+            check(typeof trace === "string" && Number.isFinite(stepSize) && stepSize > 0 && Number.isInteger(sendEvery) && sendEvery >= 1);
+            const bytes = new TextEncoder().encode(trace);
+            if (bytes.length > 8 * 2 ** 20) throw new RangeError("wheeled vehicle trace above 8 MiB");
+            writeBytes(wasm, bytes);
+            const { kind, dbpWindow = 0.1, slipWindow = 0.1, delay = 0.2, ramp = 0.5, compiledQuirks = false } = rig ?? {};
+            const code = { undefined: 0, slip: 1, angvel: 2 }[kind];
+            check(code !== undefined);
+            const actuation = code === 1 ? ["SET_LIN_VEL", "SET_ANG_VEL"].indexOf(rig.actuation) : 0;
+            const [a, b] = code === 1 ? [rig.baseVel, rig.slip] : code === 2 ? [rig.angVel, rig.forceRate] : [0, 0];
+            check(actuation >= 0 && [a, b, dbpWindow, slipWindow, delay, ramp].every(Number.isFinite));
+            check(wasm.cosim_wheeled_replay_open(stepSize, sendEvery, code, actuation, a, b, dbpWindow, slipWindow, delay, ramp, Boolean(compiledQuirks)));
             return {
-                spindles, position: v.slice(52, 55), rotation: v.slice(55, 59), speed: v[59], spindleOmegas: v.slice(60, 64),
-                gear: v[64], engineSpeed: v[65], outputTorque: v[66], mass: v[67], spindleLoad: v[68], chassisCom: v.slice(69, 72),
+                advance(steps) {
+                    check(Number.isInteger(steps) && steps >= 0 && steps <= 2 ** 20);
+                    const status = wasm.cosim_wheeled_replay_advance(steps, stepSize);
+                    if (status !== 0) throw new Error(`wheeled vehicle replay failed (${status})`);
+                },
+                state() {
+                    const v = Array.from(geometryResult(wasm, wasm.cosim_wheeled_replay_state()));
+                    return { ...cosimWheeledState(v.slice(0, 72)), steps: v[72] };
+                },
+                // { pose, velocity, force, other } or { call } for the first differing call.
+                error() {
+                    const e = [0, 1, 2, 3].map(i => wasm.cosim_wheeled_replay_error(i));
+                    if (e[0] < 0) return { call: -1 - e[0] };
+                    return { pose: e[0], velocity: e[1], force: e[2], other: e[3] };
+                },
+                dbp() {
+                    const v = [0, 1, 2, 3, 4, 5, 6].map(i => wasm.cosim_wheeled_replay_dbp(i));
+                    return { location: v[0], linVel: v[1], dbp: v[2], slip: v[3], filteredSlip: v[4], filteredDbp: v[5], angVel: v[6] };
+                },
             };
         },
         memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
+function cosimWheeledState(v) {
+    check(v.length === 72);
+    const spindles = Array.from({ length: 4 }, (_, i) => {
+        const s = v.slice(13 * i, 13 * i + 13);
+        return { position: s.slice(0, 3), rotation: s.slice(3, 7), velocity: s.slice(7, 10), angularVelocity: s.slice(10, 13) };
+    });
+    return {
+        spindles, position: v.slice(52, 55), rotation: v.slice(55, 59), speed: v[59], spindleOmegas: v.slice(60, 64),
+        gear: v[64], engineSpeed: v[65], outputTorque: v[66], mass: v[67], spindleLoad: v[68], chassisCom: v.slice(69, 72),
     };
 }
 

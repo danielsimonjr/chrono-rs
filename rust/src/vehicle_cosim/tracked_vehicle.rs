@@ -9,7 +9,10 @@
 //! without a driver, throttle 0.5. An attached DBP rig disconnects the
 //! driveline and drives both sprocket axles at the speed of the rig's motor
 //! function, with zero steering, throttle and braking
-//! (`TrackedVehicleDBPDriver`).
+//! (`TrackedVehicleDBPDriver`). The sprocket axle shafts turn the gears about
+//! -Y, so the axles turn at minus the motor speed and the tracks move forward;
+//! `compiled_quirks` turns them at plus the motor speed, backward, as the
+//! compiled C++ does.
 //!
 //! [TrackedVehicleModel] is what the node needs from `ChTrackedVehicle`.
 //! [InitialTrackedVehicle] provides it from the port's tracked vehicle parts
@@ -22,7 +25,7 @@
 
 use super::dbp::RampToConstant;
 use super::geometry::CosimGeometry;
-use super::nodes::{TerrainNode, TrackedMbs, TrackedMbsNode};
+use super::nodes::{TerrainNode, TrackedMbs, TrackedMbsNode, VehicleDriver};
 use super::replay::{traffic_error, Recorder, Trace, TraceTerrain, Traffic};
 use super::{serial, BodyState, CosimError, TerrainForce};
 use crate::driveline::track::{
@@ -70,12 +73,6 @@ pub trait TrackedVehicleModel {
     fn set_sprocket_speed(&mut self, speed: f64);
 }
 
-/// A `ChDriver` of the node: `GetInputs` and `Synchronize(time)`.
-pub trait VehicleDriver {
-    fn inputs(&self) -> DriverInputs;
-    fn synchronize(&mut self, time: f64);
-}
-
 /// `ChVehicleCosimTrackedVehicleNode` over a [TrackedVehicleModel].
 pub struct TrackedVehicleNode<V: TrackedVehicleModel> {
     pub vehicle: V,
@@ -84,6 +81,11 @@ pub struct TrackedVehicleNode<V: TrackedVehicleModel> {
     pub init_yaw: f64,
     /// `SetChassisFixed`.
     pub chassis_fixed: bool,
+    /// Turn the sprocket axles of the drawbar-pull driver at `+speed`, as
+    /// `ChVehicleCosimTrackedVehicleNode.cpp` lines 51-52 do, which drives the
+    /// tracks backward; the default `-speed` drives them forward, as the rig
+    /// documents.
+    pub compiled_quirks: bool,
     driver: Option<Box<dyn VehicleDriver>>,
     dbp_motor: Option<RampToConstant>,
     shoe_forces: [Vec<TerrainForce>; 2],
@@ -97,6 +99,7 @@ impl<V: TrackedVehicleModel> TrackedVehicleNode<V> {
             init_loc: Vec3::ZERO,
             init_yaw: 0.,
             chassis_fixed: false,
+            compiled_quirks: false,
             driver: None,
             dbp_motor: None,
             shoe_forces: [Vec::new(), Vec::new()],
@@ -122,9 +125,10 @@ impl<V: TrackedVehicleModel> TrackedVehicleNode<V> {
         let inputs = if let Some(motor) = &self.dbp_motor {
             // TrackedVehicleDBPDriver: zero steering and braking, the initial
             // zero throttle of ChDriver, both sprockets at the motor speed.
-            let inputs = DriverInputs::default();
-            self.vehicle.set_sprocket_speed(motor.value(time));
-            inputs
+            let speed = motor.value(time);
+            let speed = if self.compiled_quirks { speed } else { -speed };
+            self.vehicle.set_sprocket_speed(speed);
+            DriverInputs::default()
         } else if let Some(driver) = &mut self.driver {
             let inputs = driver.inputs();
             driver.synchronize(time);
@@ -603,6 +607,7 @@ mod tests {
     }
 
     /// A driver whose throttle is the time of its last synchronization.
+    #[derive(Clone, Debug)]
     struct Clock(Rc<RefCell<f64>>);
 
     impl VehicleDriver for Clock {
@@ -614,6 +619,9 @@ mod tests {
         }
         fn synchronize(&mut self, time: f64) {
             *self.0.borrow_mut() = time;
+        }
+        fn clone_box(&self) -> Box<dyn VehicleDriver> {
+            Box::new(self.clone())
         }
     }
 
@@ -671,9 +679,14 @@ mod tests {
         assert_eq!(node.vehicle.connected, Some(false));
         node.advance(0.2).unwrap();
         node.advance(0.2).unwrap();
-        // At t = 0.2 s the motor function is half way up its ramp.
-        assert_eq!(node.vehicle.speed, Some(motor.value(0.2)));
-        assert!(node.vehicle.speed.unwrap() > 0. && node.vehicle.speed.unwrap() < 2.);
+        // At t = 0.2 s the motor function is half way up its ramp; the axles
+        // turn at minus that speed, so that the tracks move forward.
+        assert_eq!(node.vehicle.speed, Some(-motor.value(0.2)));
+        assert!(node.vehicle.speed.unwrap() < 0. && node.vehicle.speed.unwrap() > -2.);
+        // The compiled sign turns them backward.
+        node.compiled_quirks = true;
+        node.advance(0.2).unwrap();
+        assert_eq!(node.vehicle.speed, Some(motor.value(0.4)));
         // Zero steering, throttle and braking, the driver replaced.
         assert!(node
             .vehicle
