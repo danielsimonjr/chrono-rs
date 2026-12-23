@@ -305,3 +305,26 @@ fn pushrod_offset_reaches_the_ride_height() {
     rig.compiled_quirks = true;
     assert!((rig.offsets()[0] - (0.47 - 0.5)).abs() < 1e-15);
 }
+
+/// `TestRigTerrain::GetHeight` returns the right post for `loc.y() < 0` and the left post
+/// otherwise, so a point on the center plane (y = 0) sees the left post; the nearest axle
+/// in X wins, and a point 1000 m or more from every axle uses axle 0.
+#[test]
+fn terrain_height_picks_the_side_and_the_nearest_axle() {
+    let axle = |x: f64| SuspensionRigAxle {
+        spindle: [Vec3::new(x, 0.9, 0.), Vec3::new(x, -0.9, 0.)],
+        tire_radius: 0.45,
+    };
+    let rig = SuspensionTestRig::new(
+        SuspensionRigKind::Platform,
+        &[axle(1.), axle(-2.)],
+        0.1,
+        -1.,
+    )
+    .unwrap();
+    let posts = [[-0.1, -0.2], [-0.3, -0.4]];
+    assert_eq!(rig.terrain_height(1., 0., &posts), Some(-0.1));
+    assert_eq!(rig.terrain_height(1., -1e-300, &posts), Some(-0.2));
+    assert_eq!(rig.terrain_height(-1.6, 0.5, &posts), Some(-0.3));
+    assert_eq!(rig.terrain_height(-3000., -0.5, &posts), Some(-0.2));
+}
