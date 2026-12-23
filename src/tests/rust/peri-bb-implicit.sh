@@ -9,7 +9,9 @@
 # max_stretch_break 0.004, 4 steps: bonds fracture and break, and at step 5
 # Setup erases the broken bonds inside its range loop
 # (ChMatterPeriBBimplicit.cpp:131) and the program crashes with a
-# segmentation fault.
+# segmentation fault. Boundary flags are cleared before the collision
+# models exist; a broken bond exposes its nodes, and the generator stops if
+# a contact appears (none does).
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -63,6 +65,9 @@ static void run(std::ostream& csv, int id, double fracture, double brk, int step
     ChPeridynamics::SetupInitialBonds(&system, cloud);
     for (int step = 1; step <= steps; ++step) {
         system.DoStepDynamics(0.002);
+        // A broken bond marks its nodes as boundary; no contact may follow.
+        if (system.GetNumContacts() != 0)
+            throw std::runtime_error("contact");
         for (size_t i = 0; i < nodes.size(); ++i) {
             auto& n = nodes[i];
             auto p = n->GetPos();

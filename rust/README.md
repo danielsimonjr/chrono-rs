@@ -185,7 +185,7 @@ const force = law.evaluate({ law: "hooke", tangential: "oneStep", step: 0.01, kn
 
 ### Non-smooth rigid contact
 
-The default contact model uses springs and dampers (10,000 N/m, 10 N s/m, no friction). It is not the default of ChSystemNSC or ChSystemSMC. For hard contact with static and sliding Coulomb friction, enable the impulse solver on a rigid world.
+A new rigid world is a ChSystemNSC (ChSystemNSC.cpp:32-43): hard contacts with static and sliding Coulomb friction and the defaults below, solved with ChSolverPSOR (`chrono-psor`, 50 sweeps, tolerance 0), and bodies with the suggested envelope of 0.03 m and margin of 0.01 m. The ChSolverPSOR defaults do not converge every mechanism: a model whose expectations need a converged joint solve selects the projected solver `psor` (`joints::Solver::Psor`, up to 768 sweeps to 1e-12 m/s), or the iterations of its C++ generator with `setChronoPsorSettings`. `setSpringDamper()` selects the linear penalty law (10,000 N/m, 10 N s/m, no friction), which is neither ChSystemNSC nor ChSystemSMC. Pass the NSC parameters to replay a C++ scene:
 
 ```js
 world.setNsc({
@@ -194,7 +194,7 @@ world.setNsc({
 });
 ```
 
-- `setNsc()` uses the defaults above. Friction and restitution are those of the composite of two default `ChContactMaterialNSC` surfaces: the single-precision `0.6f` and `0.4f`, which `ChContactNSC` widens to 0.6000000238418579 and 0.4000000059604645 (`Nsc::default()` in Rust). Recovery follows `ChContactNSC::ContIntLoadConstraint_C`: the whole gap in one step (`recovery: 1`), clamped at the 0.6 m/s of `ChSystem::SetMaxPenetrationRecoverySpeed`. The minimum bounce speed of `ChContactContainerNSC` is never initialized in the C++ source (ChContactContainerNSC.h:149). The 0.15 m/s default is the value that `ChSystemNSC::SetMinBounceSpeed` documents. The compiled library reads the uninitialized member (valgrind reports the read) and finds 0 in every measured run, so a replay of a generator that does not call `SetMinBounceSpeed` passes `bounceThreshold: 0` (as `tire_rigid.rs` does). Pass every field to replay a C++ scene. `setNsc(null)` restores the previous penalty settings. Native Rust exposes `System::set_nsc(Some(Nsc::default()))` and `System::set_nsc(None)`. Rigid checkpoints preserve both sets of parameters. Files saved with NSC enabled require an NSC-aware reader.
+- `setNsc()` uses the defaults above. Friction and restitution are those of the composite of two default `ChContactMaterialNSC` surfaces: the single-precision `0.6f` and `0.4f`, which `ChContactNSC` widens to 0.6000000238418579 and 0.4000000059604645 (`Nsc::default()` in Rust). Recovery follows `ChContactNSC::ContIntLoadConstraint_C`: the whole gap in one step (`recovery: 1`), clamped at the 0.6 m/s of `ChSystem::SetMaxPenetrationRecoverySpeed`. The minimum bounce speed of `ChContactContainerNSC` is never initialized in the C++ source (ChContactContainerNSC.h:149). The 0.15 m/s default is the value that `ChSystemNSC::SetMinBounceSpeed` documents. The compiled library reads the uninitialized member (valgrind reports the read) and finds 0 in every measured run, so a replay of a generator that does not call `SetMinBounceSpeed` passes `bounceThreshold: 0` (as `tire_rigid.rs` does). Pass every field to replay a C++ scene. `setNsc(null)` disables NSC contacts. Choosing NSC makes the system a ChSystemNSC and replaces SMC contacts; choosing SMC or Hertz forces (`setSmc`, `setHertz`) makes it a ChSystemSMC and replaces NSC contacts. `setSpringDamper()` (`System::set_spring_damper`) selects the linear penalty law, which is neither. Native Rust exposes `System::set_nsc(Some(Nsc::default()))` and `System::set_nsc(None)`. A checkpoint without an NSC or SMC section restores the penalty law. Rigid checkpoints preserve both sets of parameters. Files saved with NSC enabled require an NSC-aware reader.
 - These settings supply the defaults for rigid pairs. The friction coefficient is nonnegative and the same for sticking and sliding. Restitution and recovery are fractions from zero to one. In the default solver a contact bounces when the rebound speed, restitution times the closing speed, is above the bounce threshold, as in ChContactNSC; the bounce then replaces the recovery. Otherwise recovery requests separation over one step by the selected fraction of the penetration, capped by the maximum recovery speed. As in ChContactNSC, the whole overlap counts: a resting face stays in the contact set through its collision envelope, the 0.03 m default of ChSystemNSC (the face stack of `nsc.rs`). All speeds are in m/s.
 - `nsc-default` compares these defaults with a compiled ChSystemNSC whose materials are default `ChContactMaterialNSC` surfaces: a stack of three spheres with overlaps above and below the clamp, a sphere sliding into rolling and an oblique drop that bounces with restitution 0.4. The `chrono-psor` solver with its default settings (50 sweeps) and PSOR run to convergence match the C++ stack for 19 steps and the slide for 13 to 15 steps within 1e-11. The C++ Bullet works in single precision (`CH_USE_BULLET_DOUBLE` is off by default): at the impact of the drop it tilts the contact normal by 1.2e-7 rad. The normal impulse of 2.95 N s and the sticking condition in that tilted frame shift the velocity by 2.8e-7 m/s along x and 7.0e-8 m/s along z and the spin by 3.65e-7 rad/s, until the second landing (step 27). At step 19 of the stack the single-precision depth is 9.6e-9 m from the exact depth (1.2e-6 m/s at this step). The slide (steps 13 and 15) and the drop (step 27) part where Bullet with zero margin and zero envelope reports no contact for a sphere that overlaps the floor by 1.1 to 3.3 mm, after which the C++ sphere sinks into the floor; a new query at the same pose with a margin of 0.01 m finds the contact. A change of one unit in the last place of an initial position leaves the C++ table unchanged, so the windows do not end at a sensitivity of the C++ itself. The default solver projects friction on a disk at a fixed normal impulse instead of the cone of ChSolverPSOR and stops after 50 sweeps: it matches the converged stack within 1.3e-9.
 - `nsc-default-envelope` runs the same scenes and solver modes for 100 steps each with the suggested envelope of 0.03 m and margin of 0.01 m. The Bullet path (`MeshContactMode::Scalar` with `chrono-psor`) matches all six blocks within 1.4e-14 (tolerance 1.4e-13), through the impacts, the rolling and the resting stack; the analytic `auto` mode parts from the stack by 3.4e-4. The replay parts from the table by 6.1e-7 or more in the first step without the envelope and by 3.6e-5 or more without the rounding of the floor box.
@@ -810,7 +810,15 @@ Each `physics::Body` carries the ChObj identity (`physics::object::ObjectInfo`):
 
 ### Fixed and sleeping bodies
 
-A fixed or asleep `physics::Body` is inactive (`Body::is_active`, ChBody::IsActive). As in ChAssembly, the step leaves it out of the dynamics: it keeps its pose and the velocities and accelerations it stores. Springs (ChLinkTSDA) and SMC contacts read those stored velocities, so a fixed floor with a velocity drives a sphere as a conveyor would. The NSC solver and the other force elements see the body at rest. A body released after being fixed continues with the velocity it had. `Body::sleep` (`physics::Sleep`) holds ChBody::SetSleeping and the float thresholds of ChBody::TrySleeping: 0.6 s, 0.1 m/s and 0.04 for twice the largest component of the quaternion rate. `System::set_sleeping_allowed` (`setSleepingAllowed`) runs ChSystem::ManageSleepingBodies before each step. The pass marks the bodies that have been slow for longer than the sleep time, wakes asleep bodies through springs and contacts, and puts the remaining candidates to sleep. As in C++, a spring to a fixed body keeps a body awake, and a contact with a fixed body does not. As in ChContactContainer::AddContact, a contact between two inactive bodies is dropped; a body put to sleep by the pass also loses its contacts in that step, where C++ still reports them. The state vectors (`state_gather` and the residual loads) leave inactive bodies out. The explicit and mesh steppers reject a world with sleeping allowed or a body asleep. With sleeping allowed, a step that has joints or torsion links fails with `Error::InvalidEnvironment`, because their waking is not modelled. A checkpoint is refused while sleeping is allowed or a body's sleep state differs from the defaults (ChBody::SupportsCheckpoint). JavaScript: `setAsleep`, `asleep`, `setSleepLimits`, `sleepingAllowed`. Reference: [core-inactive-body](tests/core-inactive-body.csv).
+A fixed or asleep `physics::Body` is inactive (`Body::is_active`, ChBody::IsActive). As in ChAssembly, the step leaves it out of the dynamics: it keeps its pose and the velocities and accelerations it stores. Springs (ChLinkTSDA), loads, bushings and SMC contacts read those stored velocities (ChLoadable::LoadableGetStateBlockVelLevel), so a fixed floor with a velocity drives a sphere as a conveyor would, and a fixed body that stores a velocity or an angular velocity drives a bushing to a free body. The NSC solver sees the body at rest, and the matrix blocks of a bushing keep the active bodies only. A body released after being fixed continues with the velocity it had. `Body::sleep` (`physics::Sleep`) holds ChBody::SetSleeping and the float thresholds of ChBody::TrySleeping: 0.6 s, 0.1 m/s and 0.04 for twice the largest component of the quaternion rate. `System::set_sleeping_allowed` (`setSleepingAllowed`) runs ChSystem::ManageSleepingBodies before each step. The pass marks the bodies that have been slow for longer than the sleep time, wakes asleep bodies through links and contacts, and puts the remaining candidates to sleep. Every ChLink requires waking (ChLinkBase::IsRequiringWaking): joints, springs and torsion links wake the bodies they join. As C++, the pass visits the links once, in the order they were added: with bodies A and B asleep, C moving and a spring A-B added before a rod B-C, the rod wakes B and the spring wakes A one step later. The joints are a public list, so a spring or torsion link records the number of joints at its addition; a joint removed from the list moves the later links one place, and a restored checkpoint, which holds no order, visits the joints first. As in C++, a link to a fixed body keeps a body awake (a `Joint::Guide` holds its body to the world, a fixed body), and a contact with a fixed body does not. Two bodies joined by a rod fall asleep together, and a joint whose bodies are all inactive, one of them asleep, leaves the solve, as a ChConstraint between inactive variables does, and keeps the reaction it had (not compared with C++). As in ChContactContainer::AddContact, a contact between two inactive bodies is dropped; a body put to sleep by the pass also loses its contacts in that step, where C++ still reports them. The state vectors (`state_gather` and the residual loads) leave inactive bodies out. The explicit and mesh steppers reject a world with sleeping allowed or a body asleep. A checkpoint is refused while sleeping is allowed or a body's sleep state differs from the defaults (ChBody::SupportsCheckpoint). JavaScript: `setAsleep`, `asleep`, `setSleepLimits`, `sleepingAllowed`. References: [core-inactive-body](tests/core-inactive-body.csv), [core-inactive-load](tests/core-inactive-load.csv), [core-sleeping-joints](tests/core-sleeping-joints.csv) and [core-sleeping-order](tests/core-sleeping-order.csv).
+
+### Timestepper of the rigid world
+
+`System::set_timestepper_type` and `timestepper_type` port ChSystem::SetTimestepperType and GetTimestepperType with `timestepper::Type` (ChTimestepper::Type, in the order of its declaration). As in the switch of ChSystem.cpp, CUSTOM keeps the current type and EULER_EXPLICIT_I and EULER_SEMI_IMPLICIT are refused. `System::step` then advances with EULER_IMPLICIT_LINEARIZED (the default), or with the stages of `step_explicit` for EULER_EXPLICIT_II, RUNGE_KUTTA, HEUN and LEAPFROG; the explicit types serve free bodies, rods and springs without contacts, solve rods directly (as ChSolverSparseQR does in the generator; a C++ scene with the default PSOR solver is not reproduced) and fail with `ConstraintFailure` on anything else. The filtered and coupled steps of other modules are EULER_IMPLICIT_LINEARIZED steps and refuse another type. EULER_IMPLICIT, EULER_IMPLICIT_PROJECTED, TRAPEZOIDAL, TRAPEZOIDAL_LINEARIZED, NEWMARK and HHT are accepted by the setter but not connected yet: a step fails with `InvalidEnvironment` and leaves the state. Checkpoints keep a type other than the default. JavaScript: `setTimestepperType(name)` and `timestepperType()`. [core_system_timestepper.rs](tests/core_system_timestepper.rs) and [core_system_timestepper.mjs](tests/core_system_timestepper.mjs) replay 280 steps of a compiled ChSystemNSC with a tolerance of 1e-11 (largest error 3.9e-12). Reference: [core-system-timestepper](tests/core-system-timestepper.csv).
+
+### Gravity and mass between steps
+
+ChBody caches its weight, the mass times the gravity, at ChSystem::Update (ChBody.cpp:550), and the step reads that cache (ChBody.cpp:188). The update runs at the end of each step, and at its start only when the system is out of date (ChSystem.cpp:1662-1672): before the first step, after an item was added or removed, after ForceUpdate, and in an NSC step with contacts in this step or the last. In the compiled code a change of gravity or of a mass between two other steps therefore acts one step late: a free body with dt 0.1 s and g = -10 then -20 m/s² after step 1 reaches -1, -2, -4 m/s, and a doubled mass divides the old weight. SetGravitationalAcceleration documents no delay, so `System` applies the current gravity and mass in each step (-1, -3, -5 m/s). `System::set_compiled_quirks(CompiledQuirks { cached_weight: true })` gives the compiled rule for the EULER_IMPLICIT_LINEARIZED step, with `System::force_update` for ForceUpdate; the system then refuses checkpoints, which hold no cached weights. `Body::set_mass` ports ChBody::SetMass. JavaScript: `setCompiledQuirks({ cachedWeight })`, `forceUpdate`, `setGravity` and `setMass`. [core_gravity_update.rs](tests/core_gravity_update.rs) and [core_gravity_update.mjs](tests/core_gravity_update.mjs) replay five compiled scenes (largest error 5.6e-17) and check the default against the closed form. Reference: [core-gravity-update](tests/core-gravity-update.csv).
 
 ### NSC restitution
 
@@ -1132,6 +1140,47 @@ object when its member is in `XmlOptions::empty_object_keys`. The writer escapes
 `&`, `<` and `>`, which C++ does not. A member name that is not an XML name,
 such as one with a space, is rejected. In JavaScript use `xmlArchiveToJson` and
 `jsonArchiveToXml`.
+
+`chrono_serialization::model` is the name-value model of `ChArchive.h`: a
+`NameValue` (`ChNameValue`) holds a `Value` (`ChValue`: the ten scalar types, an
+`EnumMapper`, a `GetSet` pair, a container, an object by value, a shared or raw
+`Pointer`, or a `VersionWrite` call), and the `ClassObject`s of an `Archive`
+carry the typeid name, the registered name and version, `GetTag`, `SetTag` and
+`ArchiveContainerName`. `ArchiveOut` walks a value as `ChArchiveOut` does: object
+IDs from 1,000,000,001, `cut_all_pointers`, `cut_shallow_pointers`,
+`cut_pointers`, `empty_shallow_containers`, `unbind_external_pointer`,
+`external_tags`, `use_gettag_as_id` and clustered class versions. The heads are
+`ascii::ArchiveOutAscii` (the exact text of ChArchiveOutASCII),
+`explorer::ObjectExplorer` (ChObjectExplorer: `fetch_value`, `fetch_values` with
+`*`, `?` and quoted user names, `is_object`) and `utils::PointerMap` and
+`utils::SetUniqueTags` (ChArchiveUtils). `compiled_quirks` reproduces the
+compiled classes where they contradict their documentation or crash: the tag ID
+without its documented negative sign, the tag read through a null pointer, the
+explorer that never finds a `bool`, stops at the first string, returns spurious
+inner containers and follows null pointers, and the unique tags that test the
+by-value flag for pointers. A walk visits at most `MAX_STEPS` values. In
+JavaScript `archiveAscii`, `exploreArchive`, `archivePointerMap` and
+`archiveUniqueTags` take the JSON form of `model_json` (`rust/tests/archive_model.rs`, `.mjs`).
+
+`chrono_serialization::archive_in::ArchiveIn` is `ChArchiveIn` with the reader of
+`ChArchiveInJSON`: `read_json` reads a ChArchiveOutJSON document into the values
+of a model as the `ArchiveIn` functions of its classes do, with the exception
+texts of the compiled reader. A pointer written in full creates a copy of a
+template of `templates` (the class factory for a registered `_type`, else `new T`
+of the static type), `_reference_ID` and `_external_ID` bind objects read before
+or rebound with `rebind_external_pointer`, and an object whose ID is external is
+read and dropped when `on_external_conflict_rebind` is set
+(`counter_external_conflict_rebind`). After `try_tolerate_missing_tokens(true)` a
+missing member keeps its value, except standard containers, which are cleared;
+`ArchiveIn::binary()` has the tolerance of ChArchiveInBinary, which cannot
+tolerate. A refused read leaves the model and the reader unchanged. A `std::map`
+sorts its pairs by key and keeps the last value of a repeated key; a
+`std::unordered_map` keeps one pair per key and a `std::unordered_set` the first
+of equal items; other items keep the order of the document. The C++ standard does
+not specify the order of hashing; libstdc++ iterates int keys inserted as 1, 2, 3, 7, 4
+in the order 4, 7, 3, 2, 1, which the port does not reproduce. A repeated JSON key is kept and the first is
+read, as RapidJSON does. Documents are at most 1 MiB. In JavaScript use `readArchiveJson`
+(`rust/tests/archive_in.rs`, `.mjs`).
 
 `chrono_serialization::binary` reads and writes ChArchiveOutBinary streams.
 The layout is little endian with a 64-bit `size_t`: one byte for `bool` and
@@ -2388,37 +2437,6 @@ force, torque, displacement and small rotation. The element coordinate
 `distributedLoad(element, perUnitLength)` for the equivalent pair
 of endpoint loads. The uniform rule samples the midpoint.
 
-### Frictional bins
-
-`createMulticoreSliding(module, {spheres, boxes, friction, partitions})`
-uses a normal pass followed by sliding APGD. Supply a position, mass
-and radius per sphere, with optional velocity and angular velocity.
-Boxes take `center` and `half` triples plus optional scalar-first
-orientation and constant velocity. `step(dt)` returns the updated state,
-contacts, iteration counts and residual. Rust assembles contacts in
-up to eight workers. Wasm processes the same partitions serially.
-The [native comparison](tests/multicore_bin.rs) replays the same 271
-rows with `SystemNsc` from shapes to motion, with a largest error of
-4.4 × 10⁻¹⁶. The [Wasm comparison](tests/multicore_bin.mjs) still replays this older
-step. The solver uses one friction
-coefficient. Optional `angularVelocity` rotates each box about its
-translating center. Add `resistance: {rolling, spinning, iterations}`
-for a third APGD pass. `angularImpulse` is the direct contact couple
-on a sphere and excludes the moment of the force. Omit `resistance`
-to disable these couples. In Chrono's spinning mode a zero spinning
-coefficient leaves the twist impulse unclamped.
-
-Supply `dynamicBox` instead of `boxes` to couple a single free box to
-the spheres. Add positive `mass` and a diagonal `inertia` triple to the
-shape. Optional `inertiaXY` supplies signed local XY, XZ and YZ entries.
-The complete inertia must be positive definite. See the [144-step
-comparison](tests/multicore_inertia.rs) for angular impulse balance.
-
-For several free boxes use `dynamicBoxes` with one to 64 entries
-and an optional sphere batch. Supply only one box representation.
-In `boxContacts`, witness coordinates use incoming poses. Impulses
-act on the second listed box. The angular impulse excludes force arms.
-
 ### Multicore primitive narrowphase
 
 `collidePrimitives(module, pairs, {compiledQuirks})` runs the PRIMS
@@ -2634,15 +2652,28 @@ of three boxes and two spheres that settles and 50 of a sphere with rolling
 and spinning friction, a spinning box with a full inertia tensor and a second
 sphere on a slope; contacts, iterations, residual and every position,
 quaternion and velocity agree bit for bit, natively and through
-`createMulticoreSystem` in Wasm. ChSettings.h documents `solver_type` as the
+`createMulticoreSystem` in Wasm. `RigidBody::set_pose` (`setBody` in Wasm,
+which also sets the velocity and the world angular velocity after the pose)
+prescribes a body for the next step, and the `narrowphase` option selects
+MPR, PRIMS or the hybrid dispatch. The record parsers of the multicore
+exports (settings, bodies, shapes, mesh bodies, families, links, bilateral
+rows, particles, fluids and the SMC kernel codes) are checked case by case
+against the raw exports in [multicore_parsers](tests/multicore_parsers.mjs).
+Four more compiled scenes replay the same
+way natively and in Wasm within 1.1e-14: the bins of demo_MCORE_ballsNSC
+([multicore_bin](tests/multicore_bin.rs)), rotating walls with contact
+couples ([multicore_resistance](tests/multicore_resistance.rs)), a free box
+with a full inertia tensor ([multicore_inertia](tests/multicore_inertia.rs))
+and changing box manifolds ([multicore_assembly](tests/multicore_assembly.rs)).
+ChSettings.h documents `solver_type` as the
 solver of the step, but the compiled step runs the solver of the last
 `ChangeSolverType` (APGD by default); the port follows the field unless the
 system is built with `compiled_quirks`, and accepts CG and MINRES, for which
 `ChangeSolverType` creates no solver. A step that fails leaves the system
 unchanged; contact forces of the last step follow `CalculateContactForces`.
 A Wasm step takes at most 8192 contacts: 2048 boxes on a floor use 39.6 MiB.
-Bilateral constraints, shafts, motors and 3-DOF containers are not part of
-the step.
+Shafts and motors are not part of the step; links and particle containers
+are described below.
 
 ### Multicore SMC time step
 
@@ -2664,9 +2695,20 @@ and velocity and `GetBodyContactForce` and `GetBodyContactTorque` of every
 body agree bit for bit natively; through `createMulticoreSmcSystem` in Wasm,
 whose math functions come from another library, the largest
 difference is 4.4e-16. In the compiled kernel all contact points of one
-shape pair share one history slot, so a box on a floor counts its contact
-duration and tangential displacement once per point; the port keeps that
-behavior. A step that fails leaves the system unchanged. A Wasm step takes
+shape pair share one history slot, so a box on a floor counts its
+tangential displacement once per point, as the port does. The kernel also
+adds a step to the contact duration for every point
+(ChIterativeSolverMulticoreSMC.cpp:207): with k points the duration grows
+k steps per step, and rolling and spinning friction, held back while the
+duration is below the collision time (:372-381, :490-498), start k times
+too early. The port advances the duration once per pair and step;
+`SystemSmc::with_quirks(true)` (`compiledQuirks` in Wasm, and
+`smc::Settings::compiled_quirks` of the kernel alone) gives the compiled
+growth. [80 compiled steps](tests/multicore_smc_step.rs) of a box spinning
+on four corners with rolling and spinning friction agree bit for bit
+natively and in Wasm with the compiled growth, and the documented growth
+moves the box differently from the second step. A step that fails leaves
+the system unchanged. A Wasm step takes
 at most 8192 contacts: 2048 boxes on a floor use 14.6 MiB.
 
 ### Multicore link constraints
@@ -2690,10 +2732,120 @@ stabilization iterations, BB in SPINNING without stabilization or clamp,
 Gauss-Seidel with diagonal inertia, and the SMC step with 50 stabilization
 iterations. Contacts, iterations, residual, every state and the Lagrange
 multipliers agree bit for bit natively and through `setBilaterals` of
-`createMulticoreSystem` and `createMulticoreSmcSystem` in Wasm. Link
-kinematics stay with the caller: the rows of ChLinkLock, ChLinkMate or
-ChLinkDistance are computed outside the step. Rows of shafts and motors are
-not part of the port. A step takes at most 16384 rows.
+`createMulticoreSystem` and `createMulticoreSmcSystem` in Wasm.
+
+`SystemNsc::add_link` and `SystemSmc::add_link` take `ChLinkLock` links
+(`multicore_contact::links::LinkLock`: lock, spherical, point-plane,
+point-line, revolute, cylindrical, prismatic, planar, Oldham, align,
+parallel, perpendicular and revolute-prismatic masks), whose rows every step
+computes from the poses at its start as `UpdateLinks` does
+(`UpdateRelMarkerCoords`, `UpdateState`, `Transform_Cq_to_Cqw`,
+`ConstraintsBiLoad_C` with `bilateral_clamp_speed` and `clamp_bilaterals`),
+ahead of the rows of `set_bilaterals`. `LinkLock::initialize` places the
+markers as `Initialize(body1, body2, false, frame1, frame2)`;
+`LinkLock::from_joint` takes the spherical, revolute and lock joints of
+`joints`. The same chain built from its initial state and three links runs
+the 200 steps with every row, state and multiplier bit for bit natively and
+through the `links` option, `addLink` and `bilateralRows` in Wasm. The
+compiled sum of two products in `UpdateState` evaluates rows 0 and 1 of its
+second term in Eigen packets (`mbd_matrix::eigen_mul_packed`). Rows of
+shafts, motors and the other link families are not part of the port. A step
+takes at most 4096 links and 16384 rows.
+
+### Multicore moving meshes
+
+`SystemNsc::set_body_triangles` and `SystemSmc::set_body_triangles`
+(`CollisionSystem::set_body_triangles`) move the triangle shapes of a body
+between steps: the vertices of each, relative to the body frame, in the
+order the body added them. They are the writes into
+`shape_data.triangle_rigid` with which
+`ChVehicleCosimTerrainNodeGranularOMP::UpdateMeshProxy` moves a tire mesh:
+one proxy body per triangle (`CreateMeshProxy`), set to the centroid, the
+identity rotation and the mean vertex velocity with `body_mut`, its
+vertices relative to the centroid. `CollisionSystem::set_family` gives the
+proxies their family (`SetFamily`, `DisallowCollisionsWith`). The [C++
+comparison](tests/multicore_mesh_proxy.rs) replays 60 compiled steps of a
+rising mesh of 8 triangles under three falling spheres, with free proxies
+in the NSC system and fixed ones in the SMC system, bit for bit natively
+and through `createMulticoreSystem` and `createMulticoreSmcSystem` in Wasm
+(bodies with `triangles` and `material` in place of shapes, `family`, and
+`setTriangles`). A mesh body holds at most 4096 triangles in Wasm; the
+step keeps the bounds of the broadphase, which refuses a grid of zero
+extent on an axis (a flat mesh alone) and more than 2^20 pair tests in the
+bins (4096 triangles in one bin). Moving
+a body to another triangle count, a vertex that is not finite or a
+degenerate triangle is refused with the mesh unchanged.
+
+### Multicore particle containers
+
+`multicore_contact::particles::ParticleContainer` is the
+`ChParticleContainer` of `Add3DOFContainer`: points of one mass with the
+settings of `Ch3DOFContainer` (kernel radius as the contact distance,
+collision envelope, recovery speed, rigid-particle friction, cohesion and
+compliance, speed limit, alpha, collision family) and of the particle
+container (friction, cohesion and compliance between particles).
+`SystemNsc::set_particles` adds it to every later step:
+`particle_neighbors` is `ProcessParticles` (a grid over the particle box of
+`ParticleBoundingBox`, a stable sort by cell, 27-cell neighbour lists with
+the particle itself), `CollisionSystem::rigid_particle` is
+`ProcessRigidParticle` (each particle a sphere of half the kernel radius on
+the rigid grid, which the particle box widens; PRIMS with MPR fallback), and
+`ParticleContainer::rows` builds the rigid-particle rows of
+ChConstraintUtils and the particle-particle rows after the bilateral rows,
+with three velocity columns per particle in sorted order and the projection
+of `ChParticleContainer::Project`. `UpdatePosition` limits the speed and
+moves the particles back in insertion order. `ParticleContainer::fluid`
+with `FluidSettings` gives the rows of `ChFluidContainer` in place of the
+particle-particle rows: one density row per particle (poly6 densities,
+normalized, with the compiled gradient `container_spiky_gradient`, the
+`KGSPIKY * xij` of ChFluidContainer.cpp:229 and :297 without the 1/d of the
+header gradient), three viscous rows per particle with viscosity, the
+compliance of epsilon and tau, the warm start of `PreSolve` and the
+artificial pressure of `PostSolve`. The [C++
+comparison](tests/multicore_particles.rs) replays four compiled scenes of 27
+particles (alone without friction and with a speed limit, alone with
+friction, cohesion and compliance, on a floor box under a falling sphere,
+and that scene with a normal stage below SLIDING): every body and particle
+state and the impulses of all rows agree bit for bit natively and through
+the `particles` option, `setParticles`, `particles` and `impulses` of
+`createMulticoreSystem` in Wasm. [Three fluid scenes](tests/multicore_fluid.rs)
+after demo_MCORE_fluidNSC (artificial pressure, viscous rows, a floor and a
+sphere) agree with the compiled steps to 1.4e-17 on every state, impulse
+and density natively. With the `fluid` field of `particles` and `density`
+in Wasm the first five steps agree bit for bit and later ones within a few
+ulps (at most 6.8e-13 on densities near 1000 kg/m³); the cause is not
+established, the Wasm `pow` being the likely one.
+
+Three compiled defects are not reproduced unless `compiled_quirks` is set,
+or are refused: particles without any rigid shape crash the compiled step
+(ChNarrowphase.cpp:71 clears the rigid-particle counts that
+ChConstraintUtils.cpp:126 reads), where the documented step runs; a stage
+below `solver_mode` leaves the particle rows out of its product and keeps
+`3 nfc + particles` of their right-hand side (ChSchurProduct.cpp:81,
+ChIterativeSolverMulticoreNSC.cpp:327-330), which `compiled_quirks` gives
+and the documented step replaces by the whole rows; when that count passes
+the rows, the compiled copy runs past R and corrupts the heap, and the step
+is refused. A neighbour list that would pass 64 entries (C++ cuts it and
+miscounts its rows) refuses the step. Jacobi and Gauss-Seidel refuse
+particle rows. `Normalize_Density_Fluid` divides the densities in place
+while later sums read them, a race between threads that one thread turns
+into reading lower neighbours already normalized
+(ChFluidContainer.cpp:242-257): the documented sums read the raw
+densities, and `compiled_quirks` gives the one-thread order the fluid
+replays use. With a collision envelope the neighbour list reaches past the
+kernel radius h, where the KPOLY6 and KGSPIKY macros have no cutoff
+(ChFluidContainer.cpp:227, :229, :256, :297): the documented rows give such
+a neighbour zero coefficients, and `compiled_quirks` gives the compiled
+values. A container holds at most 4096 particles.
+
+After a step, `SystemNsc::particle_contact_forces` gives
+`CalculateContactForces` of the container (`D γ / h` over the
+rigid-particle rows: force in the world frame and torque in the body frame
+for each body, as `GetBodyContactForce` and `GetBodyContactTorque` read
+them, `particle_body_contact`), `fluid_forces` gives `GetFluidForce` and
+`pressure_forces` gives `GetPressureForce` (one force per sorted particle).
+The fixtures compare them after every step (error 0 for particles,
+4.2e-17 for the fluid).
 
 ### Multicore contact reports
 
@@ -8052,9 +8204,9 @@ The returned `nodes`, `horizon` and `contact` can be edited before creating a sy
 
 Box `randomness` from 0 to 1 adds a positive random offset along each local axis, scaled by spacing. The 32-bit `seed` restarts the ported ChRandom stream as `ChRandom::SetSeed(seed)` does, and each node draws z, y, then x, the order in which GCC evaluates the C++ vector arguments. [peri-fill](tests/peri-fill.csv) replays FillBox (plain and jittered), FillSphere and Fill from the compiled class. Fill leaves the volume size at its 0.01 default and marks no boundary. Clouds are limited to 100,000 distinct nodes. Sphere and cylinder grids allow up to 800,000 candidates before clipping.
 
-`Fill::layered_box(lengths, randomness, seed, thicknesses, compiled_quirks)` (JS `fillPeridynamicsLayers`) is the layered FillBox: the box nodes split along local x into layers of the given thicknesses, each node with its layer and, when its cell overlaps the end of its layer, the next layer, with half the node volume. The C++ keeps the full mass on such a node, while `System` derives mass from volume. By default the layer ends are the summed thicknesses and a cell must cross an end to be shared. `compiled_quirks` gives the compiled C++: the end of layer i is thickness i - 1 plus thickness i (ChPeridynamics.cpp:294), a cell that only touches an end is shared (ChPeridynamics.cpp:308), and nodes past every end keep the layer of the previous cell. A last-layer cell that reaches its end makes the C++ read past its layer list (ChPeridynamics.cpp:311), so that input is rejected. [peri-fill-layers](tests/peri-fill-layers.csv) replays three layers. `System::new_composite` runs the layers as one matter each.
+`Fill::layered_box(lengths, randomness, seed, thicknesses, compiled_quirks)` (JS `fillPeridynamicsLayers`) is the layered FillBox: the box nodes split along local x into layers of the given thicknesses, each node with its layer and, when its cell overlaps the end of its layer, the next layer, with half the node volume. The C++ keeps the full mass on such a node: `Cloud::masses(total)` (JS `density` option of `fillPeridynamicsLayers`, `mass` option of `fillPeridynamics`) gives each node the total over the node count, as ChPeridynamics::Fill divides its mass argument and FillBox the box mass `lengths.x * lengths.y * lengths.z * density`, for the per-node masses of `System::new_composite`; a single-law `System` derives mass from volume. `System::force_to_rest()` (JS `forceToRest()`) is ChPeridynamics::ForceToRest: every node stops in place and the forces are evaluated anew. The [cloud test](tests/peri_cloud.rs) replays both node masses exactly and two runs stopped midway within 1e-12 (measured 2.6e-14). By default the layer ends are the summed thicknesses and a cell must cross an end to be shared. `compiled_quirks` gives the compiled C++: the end of layer i is thickness i - 1 plus thickness i (ChPeridynamics.cpp:294), a cell that only touches an end is shared (ChPeridynamics.cpp:308), and nodes past every end keep the layer of the previous cell. A last-layer cell that reaches its end makes the C++ read past its layer list (ChPeridynamics.cpp:311), so that input is rejected. [peri-fill-layers](tests/peri-fill-layers.csv) replays three layers. `System::new_composite` runs the layers as one matter each.
 
-`System::new_composite(nodes, masses, parts, horizon, gravity)` (JS `createPeridynamicsComposite`) runs several ChMatterPeriBB matters on one cloud, as `ChPeridynamics::AddMatter` does: each `Part` holds a micro-brittle `Material` and the indices of its nodes, and bonds only the pairs of its own nodes within its horizon (`Part::horizon`, the horizon of its nodes as `ChPeridynamics::Fill` sets it from the spacing, or else the system horizon), so a node shared by two parts (the interface of the layered FillBox) carries the bonds of both, a pair of shared nodes is bonded once per part, and nodes of different parts interact only through contact. Each part normalizes its stiffness with its own intact family volumes, and each node has its own mass in kg (FillBox keeps the full mass on a half-volume shared node); `Bond::material` and `System::parts` name the part of each bond. At most 64 parts. The C++ also lets two exposed nodes joined by an intact bond collide, which double-counts the compression the bond already carries; by default the port excludes such pairs, for one matter as for several, and `System::set_contact_quirks(true)` (JS `contact.compiledQuirks`) gives the compiled contact. The Wasm export takes at most 1,000,000 node indices in all parts together. The [test](tests/peri_composite.rs) replays 50 steps of four scenes against the compiled ChPeridynamics; the fourth fills two matters with horizons of 0.375 and 0.775 m. A composite has one contact material and one collision radius for all its parts, where the C++ keeps one contact surface per matter (a node shared by two matters takes the surface of the first matter added) and one collision radius per node.
+`System::new_composite(nodes, masses, parts, horizon, gravity)` (JS `createPeridynamicsComposite`) runs several matters on one cloud, as `ChPeridynamics::AddMatter` does: each `Part` holds a `Matter` (ChMatterPeriBB as `Matter::Brittle`, ChMatterPeriLinearElastic as `Matter::Linear`, ChMatterPeriSprings or, with a stretch limit, ChMatterPeriSpringsBreakable as `Matter::Springs`, ChMatterPeriLiquid as `Matter::Liquid`) and the indices of its nodes, and the matters add their forces in part order as `ChPeridynamics::IntLoadResidual_F` calls them. A solid part bonds only the pairs of its own nodes within its horizon (`Part::horizon`, the horizon of its nodes as `ChPeridynamics::Fill` sets it from the spacing, or else the system horizon), so a node shared by two parts (the interface of the layered FillBox) carries the bonds of both, a pair of shared nodes is bonded once per part, and nodes of different parts interact only through contact. A liquid part has no bonds: its nodes interact with the nodes of the same part within its horizon, found anew at every evaluation (the C++ keeps a bond beyond the horizon, where its kernels are zero), and it shares no node with another part, since ChMatterPeriLiquid overwrites the node volume the other matter reads. With `System::set_compiled_quirks(true)` (JS `springs.compiledQuirks` on every breakable part) a breaking spring zeroes the whole force of both nodes, including the forces of the matters before it, as ChMatterPeriSprings.cpp:58-60 does; by default only that spring stops acting. A bond-based part normalizes its stiffness with its own intact family volumes, a linear elastic part weights with its own horizon, and each node has its own mass in kg (FillBox keeps the full mass on a half-volume shared node); `Bond::material` and `System::parts` name the part of each bond. At most 64 parts. The C++ also lets two exposed nodes joined by an intact bond collide, which double-counts the compression the bond already carries; by default the port excludes such pairs, for one matter as for several, and `System::set_contact_quirks(true)` (JS `contact.compiledQuirks`) gives the compiled contact. The Wasm export takes at most 1,000,000 node indices in all parts together. The [test](tests/peri_composite.rs) replays 50 steps of four scenes against the compiled ChPeridynamics; the fourth fills two matters with horizons of 0.375 and 0.775 m. The [kinds test](tests/peri_kinds.rs) replays five scenes of linear elastic, spring, breakable spring, liquid and bond-based matters together within 1e-11 (measured 8.5e-15); since the endpoints of a C++ bond are ordered by node address, which the viscous term of the liquid depends on, its replay numbers the nodes by address rank. A `Matter::Implicit { material, break_stretch }` part is a ChMatterPeriBBimplicit: its bonds are compliant constraints of a linearly implicit step, as in Chrono's EULER_IMPLICIT_LINEARIZED, with the stiffness over the active bonds of the part and its own damping in the compliance interval, while the forces of the other parts at the start of the step enter the free motion; a bond beyond `material.max_stretch` only pushes and one beyond `break_stretch` is removed. `System::set_solver(tolerance, max_iterations)` (JS `implicit: { tolerance, maxIterations }`) sets the PSOR solve, 1e-12 m/s and 1000 sweeps by default. Each implicit bond is a constraint row of every step, so Wasm limits the bonds of an implicit system, or of all implicit parts of a composite, to 100,000, which keep one step with 900,000 explicit bonds on 100,000 nodes below 96 MiB (250,000 took 106 MiB), and the bonds times the PSOR sweeps to 1e8, about 8 s per step. The [implicit test](tests/peri_implicit.rs) replays the matter alone without damping and in two composites within 1e-12 (measured 2.6e-15). In the C++ the horizon belongs to the node, and ChMatterPeri::AddProximity bonds a pair within the horizon of its lower-address node once the Bullet broadphase reported it, which needs their boxes of half size horizon/2 to overlap on every axis; nodes of different horizons in one matter therefore get a bond set that depends on the allocation order. `System::new_composite_with_horizons(nodes, masses, parts, horizons, gravity)` (JS: a `horizon` on every node) takes one horizon per node and applies that rule with the node index in place of the address; a linear elastic part weights each bond with the horizon of its lower-index node, and a liquid part is not supported. The box test of the C++ is single precision, so a pair within about 1e-7 of the mean horizon on an axis may differ. The [horizons test](tests/peri_horizons.rs) replays both allocation orders of one matter, bond lists exactly and motion within 1e-12 (measured 1.3e-14). The Bullet envelope of a node is max(0, h/2 - r) with its collision radius r, so its box has the half size max(r, h/2): `System::new_composite_with_radii(nodes, masses, parts, horizons, radii, gravity)` (JS: a `collisionRadius` on every node besides its `horizon`) takes the radius that the node has when the bonds are made, as ChPeridynamics::Fill sets it; the [radius test](tests/peri_horizons_radius.rs) replays radii above h/2 in both allocation orders, where a mixed pair at 0.95 m along x bonds only through the wider box (bond lists exactly, motion within 1e-12). `System::set_surfaces(materials, radii)` (JS `contact.surfaces` and `contact.radii`) gives each part its own contact surface (`ChMatterPeri::SetContactMaterial`, a `ContactMaterialNsc`) and each node its own collision radius: a node takes the surface of the first part that holds it, a node of no part never collides, the Bullet envelope of a node is max(0, h/2 - r) with the horizon of its first part, and a pair collides with the composite surface of ChContactMaterialCompositeNSC (the smaller friction, restitution, cohesion and damping, the sum of the compliances). A compliant pair gets compliant normal and tangent rows, and a cohesive one may pull, with the impulse bound cohesion × dt (the compiled projection compares the cohesion in N with the impulse; `set_contact_quirks(true)` gives that). Contacts of every system are solved by ChSolverPSOR with the cone projection of ChConstraintContactNormal::Project (`solver::ChronoPsor`), as in Chrono, so a sliding contact also separates the normal speeds by friction times the slip. The [test](tests/peri_surfaces.rs) replays 50 steps of three scenes of two and three matters against the compiled classes within 1e-12 (measured 2.5e-16).
 
 Rust provides `peridynamics::Fill::new(spacing).generate(shape)` with `Shape::Box`, `Sphere`, `Cylinder` and `Points`. Pass the returned nodes and horizon to the system constructor. Use `cloud.collision_radius` when enabling contact.
 
@@ -8072,7 +8224,7 @@ const damage = {
 ```
 
 - Rust uses `System::new_implicit(nodes, material, horizon, gravity, options)` with `peridynamics::Implicit { break_stretch, tolerance, max_iterations }`. In JavaScript, `implicit: {}` defaults to complete breakage at `maxStretch` and the solver settings shown above.
-- This mode follows the compliant constraints in `ChMatterPeriBBimplicit`. It fixes the bond direction for one step of length h. A bond of stiffness K and damping coefficient d uses compliance `1 / (K h (h + d))` and velocity bias `extension / (h + d)`. Projected successive over-relaxation solves for impulses. The tolerance is an absolute velocity residual in m/s. Failure to converge leaves motion, damage and time unchanged. [peri-bb-implicit](tests/peri-bb-implicit.csv) replays the compiled class (Euler implicit linearized, PSOR to 1e-15) on twelve nodes without fracture and through fracture and breaks; native and Wasm agree to 6e-17 m and 8e-16 m/s. The compiled run with breaks crashes one step later, where Setup erases broken bonds inside its range loop (ChMatterPeriBBimplicit.cpp:131); here broken bonds stay in the list.
+- This mode follows the compliant constraints in `ChMatterPeriBBimplicit`. It fixes the bond direction for one step of length h. A bond of stiffness K and damping coefficient d uses compliance `1 / (K h (h + d))` and velocity bias `extension / (h + d)`. Projected successive over-relaxation solves for impulses. The tolerance is an absolute velocity residual in m/s. Failure to converge leaves motion, damage and time unchanged. [peri-bb-implicit](tests/peri-bb-implicit.csv) replays the compiled class (Euler implicit linearized, PSOR to 1e-15) on twelve nodes without fracture and through fracture and breaks; native and Wasm agree to 6e-17 m and 8e-16 m/s. The compiled run with breaks crashes one step later, where Setup erases broken bonds inside its range loop (ChMatterPeriBBimplicit.cpp:131); here broken bonds stay in the list. A bond that breaks has no row from that step on. The compiled class marks it BROKEN in ComputeForces but keeps its push-only row in the descriptor until the Setup of the next step (ChMatterPeriBBimplicit.cpp:109-133), so in its breaking step the bond still resists closure; `System::set_compiled_quirks(true)` (JS `implicit: { compiledQuirks: true }`, or `compiledQuirks` on each implicit part of a composite) keeps that row. [peri-implicit-break](tests/peri-implicit-break.csv) breaks a bond beside a stiff spring, which closes the nodes 0.38 m/s slower in the C++ than without the row; the `compiled_quirks` replay agrees within 1e-12.
 - At the start of a step, stretching beyond `maxStretch` permanently removes tensile strength. The bond can still resist compression. Stretching beyond `breakStretch` removes its constraint altogether. Both transitions can happen together. With the default normalization, fractured neighbors drop out of the next neighborhood volume calculation. Only complete breaks mark boundary nodes and count toward the return value of `step`.
 - `state()` adds `pendingBreaks` and a `fractured` flag per bond. A fully broken bond has both flags set. Forces are instantaneous estimates from current extension and axial velocity. They can differ from the average force exerted by the implicit impulse over a step.
 
@@ -9449,6 +9601,21 @@ The port replaces MPI, DDS and a ROS 2 installation with open web standards. The
 
 - `WheeledVehicleNode` is the model of `ChVehicleCosimWheeledVehicleNode`: a `VehicleSpec` with an optional `ShaftPowertrainSpec`, stepped by `WheeledVehicle` on a node system with the Chrono Barzilai-Borwein solver (100 sweeps) and a 0.6 m/s recovery clamp. `InitializeMBS` places the vehicle at `init_loc` above the terrain height with `init_yaw` and gives each spindle a quarter of the vehicle mass as its load. `ApplyTireInfo` mounts the node's dummy tire, which adds the tire mass and 0.1 kg·m² per axis to each spindle. Each step applies the received spindle forces through the spindle accumulators and drives with throttle 0.5. `createCosimWheeledVehicle(source, manifestJson, parts, { engine, transmission, initLoc, initYaw })` exposes it in its own instance, with `initialize(height)`, `applyTireInfo`, `step(forces, h)` and `state()`. The drawbar-pull rig of this node is not ported. `tests/vehicle_cosim_wheeled.rs` and `.mjs` replay `vehicle-cosim-wheeled.csv` from `src/tests/rust/vehicle-cosim-wheeled.sh`, which runs the node sequence without MPI, with spindle forces from a stand-in terrain law. The law pulls each contact point against its slip velocity with `0.8 Fz tanh(slip / 1 m/s)`. Over 1.5 s the forward speed (4.0e-3 m/s), spindle speeds (0.038 rad/s) and gearbox output torque (16 N·m of up to 1191) stay within the spread of Chrono runs with 100 to 300 solver sweeps. The pose and the engine speed depart beyond that spread: by 6.9 mm and 5.1e-3 rad in yaw, against 1.8e-4 m and 4.9e-5 rad between the Chrono runs, and by 3.5e-2 rad/s on the engine. The same yaw drift appears in the wheeled-sync replay of the stepped vehicle.
 
+### ROS 2 CDR streams
+
+`ros::CdrWriter` and `ros::CdrReader` are core::CdrWriter and core::CdrReader:
+little-endian XCDR1 with the 4-byte encapsulation header (`new`) or without it
+(`without_encapsulation`), alignment counted from the first byte of the body,
+strings with their NUL, `bytes`, `blob` (a uint32 length and the bytes),
+`bytes_written`, `position`, `remaining` and `skip`. A string of length 0 reads
+as the empty string, as in C++. `string_bytes` gives the bytes that C++ keeps (a
+NUL inside, text that is not UTF-8); `string` refuses only text that is not UTF-8.
+A string without its NUL is refused with the position after its length. In
+JavaScript `rosCdrWrite(source, [[type, value]])` returns the stream in
+hexadecimal and `rosCdrRead(source, hex, [[type]])` the values with their
+positions (`stringBytes` reads a string as hexadecimal bytes); 64-bit integers are
+decimal strings; one call takes at most 65536 fields (`rust/tests/ros_cdr.rs`, `.mjs`).
+
 ### ROS 2 IMU messages
 
 ```js
@@ -9580,7 +9747,7 @@ LD_LIBRARY_PATH="$PWD/target/debug" bash rust/bindings/checkpoint-exchange.sh \
 - `fmi3::Exporter` builds FMI 2.0 and FMI 3.0 model descriptions with fmu-forge's attribute rules, value references and vector, quaternion, coordinate-system and moving-frame families; `Description::parse` and `await readModelDescription(source, xml)` read a `modelDescription.xml` back into rows. `fmi2::driver::PathFollowerCosim` and `PathFollowerModex` run the two path-follower units through `fmi2::units::Component`; in JavaScript `await createFmiPathFollower(source, pathText, { modelExchange })` returns the same lifecycle with `setReal`, `getReal`, `doStep` and `derivatives`. Set `compiledQuirks` to reproduce the compiled model-exchange unit, whose derivatives equal its states.
 - `fmi2::tire::ForceElementTire` (JS `await createFmiForceElementTire(source, tireJson, { compiledQuirks })`) is the co-simulation unit `FMU_ForceElementTire`: a TMeasy tire on a spindle whose position, rotation and velocities are inputs, over a locally flat terrain given by `terrain_height`, `terrain_normal` and `terrain_mu`. Call `enterInitializationMode()`, optionally `setReal("step_size", h)`, `exitInitializationMode()`, then at each communication point set the inputs, call `doStep(t, dt)` and read `wheel_load.point`, `wheel_load.force` and `wheel_load.moment` (N, N m, world axes). Each step places the spindle and advances the tire once; the spindle never moves. By default the contact plane passes through `terrain_height` and each step integrates the bristles over its own length. With `compiledQuirks` the unit behaves as compiled: the plane and the contact point lie at height 0, because the unit's terrain does not override `ChTerrain::GetPoint`, and every step integrates the bristles over 1 ms, because `ChTMeasyTire::Advance` ignores its step. Every input starts at 0, as in the variable table, so set `wheel_state.rot` and `terrain_normal` before the first step; a zero rotation or normal is refused. Only TMeasy tire files are accepted. 1320 compiled DoSteps match to 6.5e-11 N natively and in Wasm. The default matches the same 1320 DoSteps through the real `ChTMeasyTire` with a terrain whose `GetPoint` passes through `terrain_height` and with `SetStepsize(h)` before each `Advance(h)` ([fmu-tire-plane.sh](../src/tests/rust/fmu-tire-plane.sh)) to 6.9e-11 N. With a tilted normal the contact point is the terrain query at the projected wheel center, at `terrain_height` (0 with `compiledQuirks`), not on the tilted plane, as `DiscTerrainCollision1pt` queries `GetPoint` there.
 - `fmi3::external::ExternalFmu` (JS `await createExternalFmu(source, "vdp2" | "vdp3", { compiledQuirks })`) is `ChExternalFmu`: a model-exchange FMU, FMI 2.0 or 3.0, as an ODE item whose states the system integrates. An FMU is a Rust trait object (`ModelExchange`, implemented by `fmi2::units::Component` of any `Model`), never a native library; `fmi3::vdp::VanDerPol` holds the Van der Pol units of the demos. The setters check names as `ChFmu2Wrapper` and `ChFmu3Wrapper` do (states, continuous Real inputs, Real, integer and string parameters, with the derivative declarations deciding which variables are states) and are refused after `initialize`; inputs are a `std::function` or a `ChFunction` (in JS a sine) evaluated at each update; `step(dt)` is the step of a `ChSystemSMC` holding only the item, the explicit Euler step `y += dt f` with the derivatives computed at the end of the previous step, so a variable set between steps reaches the states one step later, as in the C++. As in the C++ (`unordered_map::insert`), a name set twice keeps its first value and a `std::function` input wins over a `ChFunction` of the same name. With `compiledQuirks` every name passes the string-parameter check of an FMI 3 unit (`ChFmu3Wrapper::checkParamString` is a TODO that returns true); by default the FMI 2 check applies. The [replay](tests/fmi_external.rs) compares the lists, the 70 checks and 1754 steps of four scenes with the real class on the demo FMUs, bit-identical; `der(v)` before the first step is not compared, as the C++ unit leaves it uninitialized. The class lives in a system of its own: adding the item to `physics::System` with bodies is not ported.
-- `fmi_output::write_members` is ChOutputFMU of FMI 2: each archived member (`Member` of bool, int, char, unsigned, real, float, string, enum, array or object, with the causality and variability of its `Entry`) becomes one variable of an `fmi3::Exporter`, named by its path as the C++ names it (`outer.nested[0].list[1]`, a root member with a leading dot), with unsigned values cast to 32 bits. `fmi_output::VisualShapes::add` is AddFmuVisualShapes: for each shape instance `VISUALIZER[i].frame.pos.x|y|z` and `frame.rot.e0..e3` hold the global shape frame, `shape.type`, `shape.owner_id` and `shape.owner` the class and the owner; `update` moves the frames of an item, as the comment of the C++ class documents (its compiled getters keep the frame of registration). The shape-specific archive members are not written. Every call is all or nothing. With `compiled_quirks` the function refuses every shape, as the compiled class throws on the class version it archives. In JavaScript `await fmi2ArchiveVariables(source, entries)` and `await fmi2VisualShapes(source, items, { moves, compiledQuirks })` return `{ rows, values }` (`rust/tests/fmi2_visual_shapes.rs`, `.mjs`).
+- `fmi_output::write_members` is ChOutputFMU of FMI 2: each archived member (`Member` of bool, int, char, unsigned, real, float, string, enum, array or object, with the causality and variability of its `Entry`) becomes one variable of an `fmi3::Exporter`, named by its path as the C++ names it (`outer.nested[0].list[1]`, a root member with a leading dot), with unsigned values cast to 32 bits. `fmi_output::VisualShapes::add` is AddFmuVisualShapes: for each shape instance `VISUALIZER[i].frame.pos.x|y|z` and `frame.rot.e0..e3` hold the global shape frame, `shape.type`, `shape.owner_id` and `shape.owner` the class and the owner; Before these, a shape with a `ShapeArchive` (box, sphere, ellipsoid, cylinder, capsule, barrel) writes the members of its `ArchiveOut` under `VISUALIZER[i].shape` (`is_visible`, `gbox.lengths.x`, ...); the flags are discrete Booleans, since FMI 2 allows only a Real to be continuous, and the second write of the shape under the same name is left out. `update` moves the frames of an item, as the comment of the C++ class documents (its compiled getters keep the frame of registration). Every call is all or nothing. With `compiled_quirks` the function refuses every shape with archived members, as the compiled class throws on the class version it archives and, without versions, on the continuous `is_visible`. In JavaScript `await fmi2ArchiveVariables(source, entries)` and `await fmi2VisualShapes(source, items, { moves, compiledQuirks })` return `{ rows, values }` (`rust/tests/fmi2_visual_shapes.rs`, `.mjs`).
 - `tdpf::Heave::new(HeaveModel::sphere_5m(), HeaveConfig::default())` and `await createHeave(source)` simulate a guided sphere in regular waves. `step(dt)` uses incoming hydrostatic, excitation, radiation and damper forces. JS defaults to 0.015 s. Use zero amplitude and damping for free decay. `regularResponse(dt)` estimates the periodic mean, amplitude and phase lag after transients decay. It assumes more than two samples per cycle and supports up to 100,000 retained velocity samples including the current one. It does not guarantee stability.
 - `tdpf::bemio::BemioData::read(bytes, bodies)` reads a BEMIO hydrodynamic file as SEA-Stack's `H5FileInfo::ReadH5Data` does for `ChFsiFluidSystemTDPF`, with the same `rho` and `rho g` scaling, through the library-free HDF5 reader. `HeaveModel::from_bemio(&data, body)` builds the heave model of one body; for the 5 m sphere it equals `HeaveModel::sphere_5m()` exactly. A scalar stored as a string is parsed with the rules of `std::stod`, as the C++ parses it: `0x10` is 16, a number followed by other text leaves 0. The compiled C++ reads a variable-length string as the bytes of a `char` pointer and leaves 0; Rust parses the text, and `BemioData::read_with(bytes, bodies, true)` keeps the compiled 0. In JavaScript use `readBemio(source, bytes, { bodies, compiledQuirks })` and pass `readBemioHeaveModel(source, bytes)` as the `model` option of `createHeave`.
 - `tdpf::hydro::HydroModel::new(&bemio, bodies, &HydroOptions)` and `await createTdpfHydro(source, bytes, bodies, options)` are the six-axis hydrodynamic loads of `ChFsiFluidSystemTDPF` on several bodies (SEA-Stack's `HydroModel` as `HydroModelBuilder::Build` assembles it): linear hydrostatics about the centers of gravity of the file with the gravity of the fluid system, radiation by convolution of the impulse response functions with truncation, Savitzky-Golay or moving-average smoothing and a half-cosine taper, and wave excitation in the frequency domain (Cartesian or polar interpolation over frequencies and headings, wrapping past the last heading) or by convolution of the excitation impulse response, which `AUTO` selects for irregular seas of one heading. The sea state is a `ChTdpfSeaState` (`mbs_yaml::tdpf::SeaState`, so `HydroOptions::from_description` takes a parsed `ChParserTdpfYAML` file): regular waves, JONSWAP and Pierson-Moskowitz partitions with cos-2s spreading and MT19937 phases drawn as libstdc++ draws them, or the DFT of an elevation record (`tdpf::waves::parse_eta`). Wave numbers solve the finite-depth dispersion relation with a nonzero `SeaState::g`, as `ChTdpfSeaState` documents, or else with the gravity of the file; `HydroOptions::compiled_quirks` (JS `compiledQuirks`) gives the compiled C++, which replaces a gravity of 9.81 m/s² too and recomputes the wave numbers with the gravity of the file whenever that differs from 9.81 m/s² (`LinearDirectionalWaveField::ApplySimulationEnvironment`). `evaluate(states, time)` refuses a repeated time with the model unchanged (the C++ throws). The [replay](tests/tdpf_hydro.rs) compares 535 load samples and 445 wave samples of seven scenes on the 5 m sphere and the two-body OSWEC with the real `Chrono_fsitdpf` (largest relative load error 5.5e-16, largest wave error 1.0e-15 m). State-space radiation is the item below; nonlinear hydrostatics are not ported.

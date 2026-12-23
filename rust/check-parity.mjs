@@ -189,6 +189,12 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 `Invalid data in ${name}`);
             continue;
         }
+        if (name === "ros-cdr") {
+            // A row kind and a case, then a size and hexadecimal bytes, a value read, or an error text.
+            assert.ok(/^(write|read|error)$/.test(fields[0]) && /^[a-z-]+$/.test(fields[1]) && fields.length >= 4,
+                "Invalid CDR row");
+            continue;
+        }
         if (name === "ros-handlers") {
             const [label, index, size] = fields;
             assert.ok(/^[a-z0-9_]+$/.test(label) && /^\d+$/.test(index) && /^\d+$/.test(size),
@@ -246,10 +252,22 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid OpenSim stand-in row");
             continue;
         }
+        if (name === "archive-in") {
+            // A row kind and a case, then a document, settings, dump text, an exception or the reader state.
+            assert.ok(/^(doc|set|result|state|reject)$/.test(fields[0]) && fields.length >= 3 ||
+                fields[0] === "binary" && /^[01]$/.test(fields[1]), "Invalid archive reader row");
+            continue;
+        }
+        if (name === "archive-model") {
+            // A row kind and a case, a search path or a label, then dump text, names, typeid names or numbers.
+            assert.ok(/^(ascii|ascii-reject|ascii-crash|fetch|isobject|reuse|subfetch|pointermap|tags)$/.test(fields[0]) &&
+                fields.length >= 3, "Invalid archive model row");
+            continue;
+        }
         if (name === "fmi2-visual-shapes") {
             // A case and a row kind, then description fields, names, shape classes or numbers.
-            assert.ok(/^(archive|archive-integer|visual|visual-real)$/.test(fields[0]) &&
-                /^(item|shape|var|move|value|get|reject)$/.test(fields[1]), "Invalid FMI 2 output row");
+            assert.ok(/^(archive|archive-integer|visual|visual-real|visual-unversioned|members)$/.test(fields[0]) &&
+                /^(item|shape|var|move|value|get|reject|member)$/.test(fields[1]), "Invalid FMI 2 output row");
             continue;
         }
         if (name === "gnuplot-script") {
@@ -926,6 +944,7 @@ for (const path of [
     "src/chrono_multicore/ChSettings.h",
     "src/chrono_multicore/ChMeasures.h",
     "src/chrono_multicore/physics/ChFluidKernels.h",
+    "src/chrono_multicore/physics/Ch3DOFContainer.h",
     "src/chrono_multicore/constraints/ChConstraintBilateral.h",
     "src/chrono_multicore/constraints/ChConstraintRigidRigid.h",
     "src/chrono_multicore/constraints/ChConstraintUtils.h",
@@ -1972,7 +1991,6 @@ const unauditedHeaders = new Set([
     "src/chrono_multicore/ChDataManager.h",
     "src/chrono_multicore/ChMulticoreDefines.h",
     "src/chrono_multicore/ChTimerMulticore.h",
-    "src/chrono_multicore/physics/Ch3DOFContainer.h",
     "src/chrono_multicore/visualization/ChMulticoreVisualizationVSG.h",
     "src/chrono_ros/tests_dev/ChROSTestUtils.h",
     "src/chrono_synchrono/SynChronoManager.h",

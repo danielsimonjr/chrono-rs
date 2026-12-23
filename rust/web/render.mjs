@@ -278,7 +278,9 @@ export async function createRenderScene(source) {
         },
         /** Five texts for a color bar. */
         legend: (low, high, bimodal = false) => string(wasm.render_legend(low, high, bimodal)).split("\n"),
-        /** A PNG file from RGBA8 pixels. */
+        /** Bytes of Wasm memory, for the limit tests of the encoders. */
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+        /** A PNG file from RGBA8 pixels, at most 1024 x 1024 of them (the limit of `sensorSave`). */
         png({ width, height, data }) {
             const pointer = wasm.render_bytes(data.length) >>> 0;
             check(pointer);

@@ -11,7 +11,7 @@
 # 4 liquid with pressure and viscosity. The last column is the rank of the
 # node address, which orders each bond's endpoints. Boundary flags are cleared before
 # the collision models exist, so nodes bond through point shapes and no
-# contact constraint acts.
+# contact constraint acts; the generator stops if a contact appears.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -75,6 +75,9 @@ static void run(std::ostream& csv, int id, std::shared_ptr<ChMatterPeriBase> mat
             rank[i] += nodes[j].get() < nodes[i].get();
     for (int step = 1; step <= steps; ++step) {
         system.DoStepDynamics(dt);
+        // A broken bond marks its nodes as boundary; no contact may follow.
+        if (system.GetNumContacts() != 0)
+            throw std::runtime_error("contact");
         for (size_t i = 0; i < nodes.size(); ++i) {
             auto& n = nodes[i];
             auto p = n->GetPos();
