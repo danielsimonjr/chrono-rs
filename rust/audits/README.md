@@ -1197,7 +1197,7 @@ item or a test that never names the item.
 | [ChassisConnectorTorsion.h](ChassisConnectorTorsion.h.tsv) | 6 | 1 | 1 | 1 | 2 |
 | [RigidChassis.h](RigidChassis.h.tsv) | 10 | 2 | 2 | 2 | 0 |
 | [ChVehicleCosimBaseNode.h](ChVehicleCosimBaseNode.h.tsv) | 17 | 6 | 12 | 9 | 2 |
-| [ChVehicleCosimDBPRig.h](ChVehicleCosimDBPRig.h.tsv) | 18 | 0 | 12 | 0 | 1 |
+| [ChVehicleCosimDBPRig.h](ChVehicleCosimDBPRig.h.tsv) | 18 | 0 | 0 | 0 | 1 |
 | [ChVehicleCosimOtherNode.h](ChVehicleCosimOtherNode.h.tsv) | 2 | 0 | 0 | 0 | 0 |
 | [ChVehicleCosimTerrainNode.h](ChVehicleCosimTerrainNode.h.tsv) | 11 | 0 | 6 | 1 | 8 |
 | [ChVehicleCosimTireNode.h](ChVehicleCosimTireNode.h.tsv) | 16 | 4 | 14 | 7 | 3 |
@@ -1444,7 +1444,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27796 | 10594 | 12392 | 11856 | 2396 |
+| **All reviewed declarations** | 27796 | 10594 | 12380 | 11856 | 2396 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

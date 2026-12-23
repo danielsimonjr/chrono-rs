@@ -13,7 +13,7 @@ use chrono_rs::vehicle_cosim::tracked_vehicle::{
     InitialTrackedVehicle, TrackedReplay, TrackedVehicleModel, TrackedVehicleNode,
 };
 use chrono_rs::vehicle_cosim::{
-    serial, DbpRig, DbpRigKind, ImposedSlipActuation, TerrainNode, TrackedMbsNode,
+    serial, DbpRig, DbpRigKind, ImposedSlipActuation, TerrainNode, TrackedMbs, TrackedMbsNode,
 };
 
 const TABLE: &str = include_str!("vehicle-cosim-tracked.csv");
@@ -60,6 +60,13 @@ fn initialization_and_step_zero_match_the_compiled_node() {
     assert_eq!((v.num_shoes(0), v.num_shoes(1)), (63, 64));
     // No driver: throttle 0.5 reaches the vehicle before the refused step.
     assert_eq!(v.inputs().throttle, 0.5);
+    // GetNumTracks and GetNumTrackShoes: initialize_mbs returns the shoes of
+    // two tracks, 127 in all, as the census of the trace.
+    let mut node = TrackedVehicleNode::new(vehicle());
+    node.init_loc = loc;
+    let counts = node.initialize_mbs([10., 4.], 0., &[]).unwrap();
+    assert_eq!(counts, vec![63, 64]);
+    assert_eq!(counts.iter().sum::<usize>(), 127);
 }
 
 #[test]

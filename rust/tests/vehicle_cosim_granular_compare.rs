@@ -66,6 +66,11 @@ fn settled_beds_of_both_nodes() {
     // Floor reactions: the container of the OMP node, the lower Z wall of the DEM.
     let fo = -omp.system().unwrap().contact_load(0).0.z;
     let fd = -dem.dem().unwrap().wall_forces()[4].z;
+    // GetNumContacts counts grain pairs: the grains of the one close-packed
+    // layer, placed 0.1 % farther apart than their diameter, settle onto the
+    // floor without touching each other.
+    let contacts = dem.dem().unwrap().contact_count();
+    assert_eq!(contacts, 0);
     let (eo, ed) = ((fo - weight).abs() / weight, (fd - weight).abs() / weight);
     // Overlaps: radius minus the height of the centers above each floor.
     let delta_o = r - omp.current_height().unwrap();
