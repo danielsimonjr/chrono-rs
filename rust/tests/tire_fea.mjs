@@ -136,6 +136,53 @@ for (let id = 0; id < 10; id++) {
 }
 console.log(report.join("\n"));
 
+// Tire 10: the full-size ReissnerTire file, 400 lug links with the compiled triangles.
+{
+    const t = await createFeaTire(module, await data("hmmwv/tire/HMMWV_ReissnerTire.json"));
+    const f = rows(10, 11)[0][1];
+    const count = t.build({ position: f.slice(0, 3), rotation: f.slice(3, 7), velocity: f.slice(7, 10),
+        angularVelocity: f.slice(10, 13) }, true);
+    assert.equal(count, rows(10, 0)[0][1][0]);
+    const lugs = t.links().lugs;
+    assert.equal(lugs.length, 400);
+    // The Wasm sine and cosine may differ from the native ones by one ulp, which can flip a
+    // lug point in the mirror plane of two triangles that share an edge. Accept the other
+    // triangle only for such a tie: a shared edge and fits of AttachNodeToShell (computed
+    // as utils::PointTrianglePlaneDistance does) equal within 1e-12.
+    const nodes = t.nodes();
+    const pos = i => Array.from(nodes[i].slice(1, 4));
+    const sub = (a, b) => a.map((v, k) => v - b[k]);
+    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    const fit = (tri, b) => {
+        const [a1, a2, a3] = tri.map(pos);
+        const dx = sub(a2, a1), dy = sub(a3, a1);
+        let n = cross(dx, dy);
+        const inv = 1 / Math.sqrt(dot(n, n));
+        n = n.map(v => v * inv);
+        const dist = dot(sub(b, a1), n);
+        const wp = sub(sub(b, n.map(v => v * dist)), a1);
+        const d00 = dot(dx, dx), d01 = dot(dx, dy), d11 = dot(dy, dy), d20 = dot(wp, dx), d21 = dot(wp, dy);
+        const den = d00 * d11 - d01 * d01;
+        const u = (d11 * d20 - d01 * d21) / den, v = (d00 * d21 - d01 * d20) / den, w = 1 - u - v;
+        const inside = u >= 0 && v >= 0 && u + v <= 1;
+        return Math.abs(dist) + (inside ? 0 : Math.max(0, -u) + Math.max(0, -v) + Math.max(0, -w));
+    };
+    let ties = 0;
+    rows(10, 4).forEach(([, r], k) => {
+        const [node, ...tri] = lugs[k];
+        assert.equal(node, r[0], `tire 10 lug link ${k} node`);
+        const want = r.slice(1, 4);
+        if (tri.every((n, q) => n === want[q])) return;
+        assert.equal(tri.filter(n => want.includes(n)).length, 2, `tire 10 lug link ${k}`);
+        close(fit(tri, pos(node)), fit(want, pos(node)), 1e-12, `tire 10 lug link ${k} fit`);
+        ties++;
+    });
+    console.log(`tire 10: ${ties} of 400 lug links take the mirror triangle of a tie`);
+    // Five measured with the Wasm build of this crate; the native replay has none.
+    assert.ok(ties <= 5, `${ties} lug links differ from the compiled triangles`);
+}
+
 // Rejections leave the tire and its mesh unchanged.
 {
     const t = await createFeaTire(module, "hmmwv-ancf4-lumped");

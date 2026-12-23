@@ -322,3 +322,34 @@ fn tire_meshes_masses_and_loads_match_cpp() {
     }
     println!("{}", report.join("\n"));
 }
+
+/// Tire 10: the full-size `ReissnerTire` file, 20 lug copies and 400 lug
+/// links, each with the triangle of the compiled `AttachNodeToShell`.
+#[test]
+fn full_size_lug_links_match_cpp() {
+    let t = table();
+    let text = include_str!("../../data/vehicle/hmmwv/tire/HMMWV_ReissnerTire.json");
+    let s = TireSpec::from_reissner_json(text).unwrap();
+    let mesh = s.build(&frame(&t, 10), true).unwrap();
+    let summary = &t[&(10, 0)][0].1;
+    let counts = [
+        mesh.nodes.len(),
+        mesh.elements.len(),
+        mesh.rim_nodes.len(),
+        mesh.lug_links.len(),
+    ];
+    for (k, n) in counts.iter().enumerate() {
+        assert_eq!(*n, summary[k] as usize, "tire 10 summary {k}");
+    }
+    let links = &t[&(10, 4)];
+    assert_eq!(links.len(), 400);
+    for (k, (_, r)) in links.iter().enumerate() {
+        let (node, tri) = mesh.lug_links[k];
+        assert_eq!(node, r[0] as usize, "tire 10 lug link {k} node");
+        assert_eq!(
+            tri,
+            [r[1], r[2], r[3]].map(|v| v as usize),
+            "tire 10 lug link {k} triangle"
+        );
+    }
+}

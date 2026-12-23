@@ -21,6 +21,7 @@
 #      velocity, slope rate (and curvature rate) or local angular velocity
 #   8 internal forces of the shells per node at the perturbed state
 #   11 wheel frame: position, rotation wxyz, velocity, angular velocity
+# Tire 10, the full-size ReissnerTire file, writes records 0, 11 and 4 only.
 # The full-size HMMWV tires write records 0, 5, 11, every 97th row of 1, 6 and 7,
 # record 10 for their first 100 nodes (the only ones perturbed) and record 8 for
 # their first 150 and last 50 nodes.
@@ -312,6 +313,30 @@ static void Report(int id, ChFEATire& tire, bool full) {
     }
 }
 
+// Records 0, 11 and 4 of a tire: the summary, the wheel frame and the lug links.
+static void Links(int id, ChFEATire& tire) {
+    auto sys = chrono_types::make_shared<ChSystemSMC>();
+    auto frame = Wheel();
+    tire.m_mesh = chrono_types::make_shared<ChMesh>();
+    sys->Add(tire.m_mesh);
+    tire.CreateMesh(frame, VehicleSide::LEFT);
+    auto mesh = tire.m_mesh;
+    std::vector<ChLinkNodeFace*> links;
+    for (auto& l : sys->GetLinks())
+        if (auto f = dynamic_cast<ChLinkNodeFace*>(l.get()))
+            links.push_back(f);
+    Row(id, 0, 0) << mesh->GetNumNodes() << mesh->GetNumElements() << tire.GetConnectedNodes().size()
+                  << links.size() << tire.GetRadius() << tire.GetRimRadius() << tire.GetWidth()
+                  << tire.GetDefaultPressure();
+    Row(id, 11, 0) << frame.GetPos() << frame.GetRot() << frame.GetPosDt() << frame.GetAngVelParent();
+    for (size_t k = 0; k < links.size(); k++) {
+        auto t = static_cast<TriangleMirror*>(links[k]->m_triangle.get());
+        auto p = static_cast<PointMirror*>(links[k]->m_point.get());
+        Row(id, 4, k) << Index(mesh, p->node.get()) << Index(mesh, t->node1.get()) << Index(mesh, t->node2.get())
+                      << Index(mesh, t->node3.get());
+    }
+}
+
 int main(int argc, char** argv) {
     std::string data = argv[1];
     std::ofstream file(argv[2]);
@@ -376,6 +401,12 @@ int main(int argc, char** argv) {
         hmmwv::HMMWV_ANCF4LumpedTire tire("lumped");
         tire.SetMeshResolution(5, 1, 1, 2);
         Report(9, tire, false);
+    }
+    {
+        // The full-size ReissnerTire file: 20 lug copies, 400 lug links.
+        auto d = Load(data + "/vehicle/hmmwv/tire/HMMWV_ReissnerTire.json");
+        ReissnerTire tire(d);
+        Links(10, tire);
     }
     return 0;
 }
