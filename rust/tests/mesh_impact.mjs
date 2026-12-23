@@ -4,6 +4,8 @@ import { createSystem } from "../web/chrono.mjs";
 
 const world = await createSystem(await readFile(process.argv[2] ??
     "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
+// This test checks the analytic contact path, not the Bullet default.
+world.setMeshContactMode("auto");
 const csv = await readFile(new URL("mesh-impact.csv", import.meta.url), "utf8");
 const patch = { vertices: [[-.5,-.25,.125], [.75,-.25,0], [-.5,.75,-.25], [.75,.75,.25]],
     triangles: [[0,1,2], [1,3,2]] };
@@ -16,6 +18,7 @@ for (const row of csv.trim().split("\n")) {
     const p = k => v.slice(k,k+3);
     const pose = k => ({ position: p(k), orientation: v.slice(k+3,k+7) });
     world.reset([0,0,-9.81]);
+    world.setMeshContactMode("auto");
     for (const k of [2,24]) {
         const com = pose(k+2);
         const body = world.addBody({ fixed: !!v[k], position: com.position, mesh: { ...patch, sweepRadius: v[k+1] } });
@@ -58,6 +61,7 @@ peak.forEach((x,i) => assert.ok(x < [2.5e-11,1e-9,1e-9,5e-9,1e-8][i]));
 // A capped spin moves the displaced REF origin on an arc. Splitting the
 // gravity-free step at upper leaves the regular contact solver in charge.
 world.reset([0,0,0]);
+world.setMeshContactMode("auto");
 const tri = vertices => ({ vertices, triangles: [[0,1,2]], sweepRadius: .0625 });
 const base = world.addBody({ fixed: true, mesh: tri([[0,-4,-4],[0,4,-4],[0,0,4]]) });
 const blade = world.addBody({ position: [.625,0,0], mesh: tri([[0,0,0],[-.5,0,.25],[-.5,0,-.25]]) });
@@ -87,6 +91,7 @@ world.setFixed(blade, true);
 assert.equal(world.meshImpact(base, blade, 1), null);
 
 world.reset([0,0,0]);
+world.setMeshContactMode("auto");
 const same = { mesh: { ...patch, sweepRadius: .0625 } };
 world.addBody(same);
 world.addBody(same);

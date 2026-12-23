@@ -88,6 +88,7 @@ mod tests {
             yield_force: None,
             plastic: Vec3::ZERO,
             consistent_damping: false,
+            compiled_quirks: false,
         };
         let mut a = Body::new(1., Vec3::new(2., 3., -1.)).unwrap();
         let mut b = Body::new(2., Vec3::new(-2., 0., 4.)).unwrap();

@@ -3,6 +3,13 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
 
+// The generator of this scene uses no envelope unless a case sets one.
+function addSharp(world, spec = {}) {
+    const id = world.addBody(spec);
+    world.setCollisionEnvelope(id, 0);
+    return id;
+}
+
 const world = await createSystem(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const dt = .125, h = 1/1024;
@@ -18,7 +25,7 @@ function scene(z, spin, reverse) {
     for (const plate of [!reverse, !!reverse]) {
         const vertices = plate ? [[-2,-2,0],[2,-2,0],[0,2,0]]
             : [[spin ? .25 : 0,0,0],[-.25,.25,.25],[.25,.25,.25]];
-        const id = world.addBody({ mass: 2, inertia: [2,2,2], position: [0,0,plate ? 0 : z], mesh: mesh(vertices) });
+        const id = addSharp(world, { mass: 2, inertia: [2,2,2], position: [0,0,plate ? 0 : z], mesh: mesh(vertices) });
         world.setVelocity(id, [0,0,plate ? 1 : -3]);
         if (!plate && spin) world.setAngularVelocity(id, [0,0,2]);
     }
@@ -97,8 +104,8 @@ assert.deepEqual(world.checkpoint(), pending);
 
 // The displaced tip's x coordinate is 5/8 + cos(t) after speed limiting.
 setup();
-world.addBody({ fixed: true, mesh: mesh([[0,-4,-4],[0,4,-4],[0,0,4]]) });
-const blade = world.addBody({ mass: 2, inertia: [2,2,2], position: [.625,0,0],
+addSharp(world, { fixed: true, mesh: mesh([[0,-4,-4],[0,4,-4],[0,0,4]]) });
+const blade = addSharp(world, { mass: 2, inertia: [2,2,2], position: [.625,0,0],
     mesh: mesh([[0,0,0],[-.5,0,.25],[-.5,0,-.25]]) });
 world.setReferenceToCom(blade, { position: [1,0,0] });
 world.setAngularVelocity(blade, [0,0,4]);

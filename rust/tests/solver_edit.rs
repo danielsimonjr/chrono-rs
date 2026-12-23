@@ -1,5 +1,5 @@
 use chrono_rs::{
-    descriptor::{DescriptorRow, SystemDescriptor},
+    descriptor::{ConstraintFlags, ConstraintMode, DescriptorRow, SystemDescriptor},
     variables::Variables,
 };
 
@@ -21,10 +21,10 @@ fn sample(d: &SystemDescriptor, i: usize) -> Vec<f64> {
     }
     for c in d.constraints() {
         values.extend([
-            u8::from(c.disabled) as f64,
-            u8::from(c.unilateral) as f64,
+            u8::from(c.flags.is_disabled()) as f64,
+            u8::from(c.flags.is_unilateral()) as f64,
             c.bias,
-            c.compliance,
+            c.flags.compliance(),
             c.lambda,
         ]);
         for j in &c.jacobian {
@@ -65,7 +65,7 @@ fn edit_full_rows_and_variables_before_repacking() {
     batch.insert_constraint(DescriptorRow {
         variables: [1, 0],
         jacobian: [vec![-1.], vec![-2., 1.]],
-        unilateral: true,
+        flags: ConstraintFlags::valid().with_mode(ConstraintMode::Unilateral),
         ..Default::default()
     });
     batch.end_insertion().unwrap();
@@ -79,9 +79,9 @@ fn edit_full_rows_and_variables_before_repacking() {
             .set_force(&[0.625 * i as f64])
             .unwrap();
         for (j, c) in edit.constraints_mut().iter_mut().enumerate() {
-            c.disabled = (i + j).is_multiple_of(4);
+            c.flags.set_disabled((i + j).is_multiple_of(4));
             c.bias = -2. * i as f64 + j as f64;
-            c.compliance = (2 * i + j) as f64 / 32.;
+            assert!(c.flags.set_compliance((2 * i + j) as f64 / 32.));
             c.lambda = i as f64 * 0.125 + j as f64;
         }
         edit.constraints_mut()[0].jacobian[0][0] = 0.25 * i as f64;

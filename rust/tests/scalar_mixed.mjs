@@ -4,6 +4,13 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
 
+// The generator of this scene uses no envelope unless a case sets one.
+function addSharp(world, spec = {}) {
+    const id = world.addBody(spec);
+    world.setCollisionEnvelope(id, 0);
+    return id;
+}
+
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const csv = await readFile(new URL("./scalar-mixed.csv", import.meta.url), "utf8");
@@ -19,9 +26,9 @@ for (const name of ["stick", "stress"]) {
     world.setMeshContactMode("scalar");
     world.setNsc({ friction: 0.5, restitution: 0, recovery: 0, maxRecoverySpeed: 0 });
     world.setJointSolver("bb-contact");
-    const floor = world.addBody({ fixed: true, box: [4, 4, 0.25], position: [0, 0, -0.125] });
+    const floor = addSharp(world, { fixed: true, box: [4, 4, 0.25], position: [0, 0, -0.125] });
     world.setMeshBoxMargin(floor, 0.01);
-    const ball = world.addBody({ mass: 2, position: [0, 0, 0.499], radius: 0.5 });
+    const ball = addSharp(world, { mass: 2, position: [0, 0, 0.499], radius: 0.5 });
     world.setInertia(ball, [0.2, 0.2, 0.2]);
     world.setVelocity(ball, stick ? [-0.002, 0.001, 0] : [1, 0, 0]);
     world.setAngularVelocity(ball, stick ? [0.005, 0.01, 0.00001] : [0, 2, 0.5]);

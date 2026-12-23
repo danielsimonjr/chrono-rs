@@ -16,6 +16,7 @@ use super::description::{
 };
 use super::utils::FunctionSpec;
 use super::YamlError;
+use crate::coupled::Spindle;
 use crate::drive::Drive;
 use crate::function_operator::Operator;
 use crate::functions::{self, Interpolator};
@@ -27,6 +28,7 @@ use crate::physics::{Body, System};
 use crate::shaft::MotorFunction;
 use crate::tsda::{ForceLaw, Response};
 use std::collections::BTreeMap;
+use std::f64::consts::FRAC_PI_2;
 use std::fmt;
 
 /// The kind of description part that a [`BuildError`] refers to.
@@ -202,6 +204,8 @@ enum Drives {
     Speed(usize),
     /// Index of a position drive in the joint list; its law is fixed when built.
     Position(usize),
+    /// Index of a ChLinkMotorRotationSpeed in the joint list, set from the function at each step.
+    RotationSpeed(usize),
     /// Index of a link load in the link-load list, set at each step.
     Force(usize),
 }
@@ -774,6 +778,7 @@ impl Builder<'_> {
             point_local: l.local_point,
             reaction: None,
             modulation,
+            compiled_frame: None,
         };
         match self.system.add_load(load) {
             Some(id) => Ok(id),
@@ -829,14 +834,14 @@ impl Builder<'_> {
                 fail("the actuation function cannot be evaluated")?;
             }
             // The guide or spindle constraint, then the motor row; body 2 carries the motor frame.
-            let guide = if m.linear { m.guide } else { m.spindle };
+            // A SPEED rotation motor is one ChLinkMotorRotationSpeed with its spindle rows (below).
+            let speed_rotation = !m.linear && m.actuation == MotorActuation::Speed;
             let bodies = self.system.bodies();
-            let constraint = match (m.linear, guide) {
+            let constraint = match (m.linear, m.guide) {
+                _ if !m.linear => None,
                 (_, 0) => None,
                 (true, 1) => Some(Joint::prismatic(b2, b1, p, axis, bodies)),
                 (true, 2) => Some(Joint::spherical(b2, b1, p, bodies)),
-                (false, 1) => Some(Joint::revolute(b2, b1, p, axis, bodies)),
-                (false, 2) => Some(Joint::cylindrical(b2, b1, p, axis, bodies)),
                 _ => None,
             };
             if let Some(c) = constraint {
@@ -852,8 +857,33 @@ impl Builder<'_> {
                     fail("no actuation type")?;
                     unreachable!()
                 }
-                (false, MotorActuation::Speed) => Drive::rotation(b2, b1, axis, 0., None, bodies)
-                    .map(|d| (Joint::Drive(d), false)),
+                (false, MotorActuation::Speed) => {
+                    // ChParserMbsYAML: the frame is SetFromAxisX(axis) * QuatFromAngleY(pi/2), whose Z is the axis.
+                    let spindle = match m.spindle {
+                        0 => Spindle::Free,
+                        2 => Spindle::Cylindrical,
+                        _ => Spindle::Revolute,
+                    };
+                    let rotation =
+                        super::utils::quat_from_axis_x(super::description::unit_or_x(m.axis))
+                            .ok()
+                            .map(|q| {
+                                self.frame.rotation * q * Quat::from_axis_angle(Vec3::Y, FRAC_PI_2)
+                            });
+                    rotation
+                        .and_then(|q| {
+                            Joint::rotation_speed_spindle(
+                                b1,
+                                b2,
+                                Frame::new(p, q),
+                                0.,
+                                0.,
+                                spindle,
+                                bodies,
+                            )
+                        })
+                        .map(|j| (j, false))
+                }
                 (false, _) => {
                     fail("only SPEED rotation motors are supported")?;
                     unreachable!()
@@ -917,6 +947,8 @@ impl Builder<'_> {
                 function: m.function.clone(),
                 drive: if position {
                     Drives::Position(index)
+                } else if speed_rotation {
+                    Drives::RotationSpeed(index)
                 } else {
                     Drives::Speed(index)
                 },
@@ -1068,6 +1100,12 @@ impl Model {
             Drives::Speed(i) | Drives::Position(i) => {
                 self.system.drive_reaction(i).unwrap_or_default()
             }
+            // GetMotorTorque: the torque on body 1 about Z of frame 2.
+            Drives::RotationSpeed(i) => self
+                .system
+                .link_reaction(i)
+                .and_then(|r| self.system.joints[i].rotation_speed_torque(r, self.system.bodies()))
+                .unwrap_or_default(),
             Drives::Force(_) => f64::NAN,
         }
     }
@@ -1119,6 +1157,11 @@ impl Model {
                         return None;
                     };
                     if !drive.set_speed(value) {
+                        return None;
+                    }
+                }
+                Drives::RotationSpeed(i) => {
+                    if !trial.joints.get_mut(i)?.set_rotation_speed(value) {
                         return None;
                     }
                 }

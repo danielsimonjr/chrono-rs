@@ -144,6 +144,9 @@ impl RigidTire {
             }
             None => {
                 result.cylinder = Some(crate::geometry::Cylinder::new(self.radius, self.width)?);
+                // The collision model of the spindle has the suggested safe margin, which
+                // ChCollisionModelBullet::Populate applies to the cylinder.
+                result.set_safe_margin(Body::SAFE_MARGIN);
                 let center = if self.compiled_quirks {
                     Vec3::new(0., 0., offset)
                 } else {

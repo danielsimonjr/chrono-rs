@@ -8,6 +8,7 @@ mod projection;
 pub use output::Diagnostic;
 pub use projection::ProjectionRule;
 mod schur;
+pub use crate::physics::link_mask::{ConstraintFlags, ConstraintMode};
 use crate::{linear::LinearError, sparsity::SparseMatrix, variables::Variables};
 use LinearError::{InvalidInput, NumericalBreakdown};
 
@@ -35,15 +36,32 @@ impl Default for KrmBlock {
 
 /// A two-variable scalar constraint with the sign convention of
 /// ChConstraintTwoGeneric. Each Jacobian side spans the full local block.
-#[derive(Clone, Debug, Default)]
+/// The compliance, the mode and the flags of its ChConstraint base are the
+/// [ConstraintFlags] of a link mask row: the descriptor reads only the rows
+/// that are active, and the bilateral selections only the LOCK rows.
+#[derive(Clone, Debug)]
 pub struct DescriptorRow {
     pub variables: [usize; 2],
     pub jacobian: [Vec<f64>; 2],
+    /// `b_i`.
     pub bias: f64,
-    pub compliance: f64,
+    /// `l_i`.
     pub lambda: f64,
-    pub disabled: bool,
-    pub unilateral: bool,
+    pub flags: ConstraintFlags,
+}
+
+impl Default for DescriptorRow {
+    /// A LOCK row with zero compliance whose variables are set: valid and active, as
+    /// `ChConstraintTwoGeneric::SetVariables` leaves it.
+    fn default() -> Self {
+        Self {
+            variables: [0; 2],
+            jacobian: Default::default(),
+            bias: 0.,
+            lambda: 0.,
+            flags: ConstraintFlags::valid(),
+        }
+    }
 }
 
 /// A selected part of the assembled matrix. Bilateral-only selection
@@ -195,7 +213,7 @@ impl SystemDescriptor {
                 return Err(InvalidInput);
             }
         }
-        let k = rows.iter().filter(|r| !r.disabled).count();
+        let k = rows.iter().filter(|r| r.flags.is_active()).count();
         if n == 0 || k > 250_000 - n {
             return Err(InvalidInput);
         }
@@ -215,7 +233,7 @@ impl SystemDescriptor {
             }
         }
         for r in &rows {
-            if r.variables[0] == r.variables[1] || !finite(&[r.bias, r.compliance, r.lambda]) {
+            if r.variables[0] == r.variables[1] || !finite(&[r.bias, r.lambda]) {
                 return Err(InvalidInput);
             }
             for (&id, j) in r.variables.iter().zip(&r.jacobian) {
@@ -266,7 +284,7 @@ impl SystemDescriptor {
         self.variables.iter().filter(|v| v.is_active())
     }
     fn active_rows(&self) -> impl Iterator<Item = &DescriptorRow> {
-        self.rows.iter().filter(|r| !r.disabled)
+        self.rows.iter().filter(|r| r.flags.is_active())
     }
     pub fn state(&self) -> Vec<f64> {
         self.active().flat_map(Variables::state).copied().collect()
@@ -313,7 +331,7 @@ impl SystemDescriptor {
         if x.len() != self.k || !finite(x) {
             return Err(InvalidInput);
         }
-        for (r, &b) in self.rows.iter_mut().filter(|r| !r.disabled).zip(x) {
+        for (r, &b) in self.rows.iter_mut().filter(|r| r.flags.is_active()).zip(x) {
             r.bias = b;
         }
         Ok(())
@@ -322,7 +340,7 @@ impl SystemDescriptor {
         if x.len() != self.k || !finite(x) {
             return Err(InvalidInput);
         }
-        for (r, &l) in self.rows.iter_mut().filter(|r| !r.disabled).zip(x) {
+        for (r, &l) in self.rows.iter_mut().filter(|r| r.flags.is_active()).zip(x) {
             r.lambda = l;
         }
         Ok(())
@@ -397,11 +415,11 @@ impl SystemDescriptor {
         for v in self.active() {
             v.add_mass_diagonal_into(&mut y, self.mass_factor)?;
         }
-        y.extend(self.active_rows().map(|r| -r.compliance));
+        y.extend(self.active_rows().map(|r| -r.flags.compliance()));
         checked(y)
     }
     pub fn lower_diagonal(&self) -> Vec<f64> {
-        self.active_rows().map(|r| r.compliance).collect()
+        self.active_rows().map(|r| r.flags.compliance()).collect()
     }
     fn sides<'a>(&'a self, r: &'a DescriptorRow) -> impl Iterator<Item = (usize, &'a [f64])> + 'a {
         r.variables.iter().zip(&r.jacobian).filter_map(|(&id, j)| {
@@ -437,7 +455,7 @@ impl SystemDescriptor {
                 }
                 y[self.n + i] += sum;
             }
-            y[self.n + i] -= r.compliance * l;
+            y[self.n + i] -= r.flags.compliance() * l;
         }
         checked(y)
     }
@@ -535,7 +553,7 @@ impl SystemDescriptor {
             } => {
                 for (i, row) in self
                     .active_rows()
-                    .filter(|a| !bilateral_only || !a.unilateral)
+                    .filter(|a| !bilateral_only || a.flags.mode() == ConstraintMode::Lock)
                     .enumerate()
                 {
                     for (start, side) in self.sides(row) {
@@ -556,10 +574,16 @@ impl SystemDescriptor {
                 }
                 for (i, row) in self
                     .active_rows()
-                    .filter(|a| !bilateral_only || !a.unilateral)
+                    .filter(|a| !bilateral_only || a.flags.mode() == ConstraintMode::Lock)
                     .enumerate()
                 {
-                    m.set_element(r + i, c + i, -scale.recip() * row.compliance, 0., true)?;
+                    m.set_element(
+                        r + i,
+                        c + i,
+                        -scale.recip() * row.flags.compliance(),
+                        0.,
+                        true,
+                    )?;
                 }
             }
         }

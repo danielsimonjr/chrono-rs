@@ -6,7 +6,7 @@ use crate::{
     math::{Quat, Vec3},
     peridynamics::{
         Contact, Error, Implicit, LinearElastic, Liquid, Material, Node, Normalization, Obstacle,
-        Springs, System,
+        Part, Springs, System, MAX_PARTS,
     },
     physics::Nsc,
 };
@@ -184,6 +184,117 @@ pub extern "C" fn peri_fill_layers(
             data.extend([layer as f64, shared.map_or(-1., |l| l as f64)]);
         }
         data.len() as i32
+    })
+}
+
+/// Most node indices of all parts of [peri_new_composite] together.
+const MAX_MEMBERS: usize = 1_000_000;
+
+/// Several ChMatterPeriBB matters in one network ([System::new_composite]).
+/// The buffer holds `nodes` rows of peri_new, one mass (kg) per node, then
+/// per part its Young's modulus (Pa), damping (s), stretch limit, horizon
+/// (m; 0 takes `horizon`), node count and node indices. At most 100,000 nodes, [MAX_PARTS] parts and
+/// [MAX_MEMBERS] indices in all parts together, checked before any
+/// allocation; Wasm limits the bonds to 1,000,000. Returns the bond count,
+/// or -1 for invalid input with the previous network kept.
+#[no_mangle]
+pub extern "C" fn peri_new_composite(nodes: u32, horizon: f64, gx: f64, gy: f64, gz: f64) -> i32 {
+    let n = nodes as usize;
+    let model = DATA.with_borrow(|data| {
+        if n == 0 || n > 100_000 || data.len() < 9 * n {
+            return None;
+        }
+        let (rows, rest) = data.split_at(8 * n);
+        let (masses, mut rest) = rest.split_at(n);
+        // The part headers first: counts, then the total, before allocating.
+        let (mut scan, mut members) = (rest, 0usize);
+        for _ in 0..=MAX_PARTS {
+            let Some(&count) = scan.get(4) else { break };
+            if !(count >= 0. && count <= n as f64 && count.fract() == 0.)
+                || scan.len() < 5 + count as usize
+            {
+                return None;
+            }
+            members += count as usize;
+            scan = &scan[5 + count as usize..];
+        }
+        if !scan.is_empty() || members > MAX_MEMBERS {
+            return None;
+        }
+        let mut parts = Vec::new();
+        while !rest.is_empty() {
+            if parts.len() == MAX_PARTS || rest.len() < 5 {
+                return None;
+            }
+            let count = rest[4];
+            if !(count >= 0. && count <= n as f64 && count.fract() == 0.)
+                || rest.len() < 5 + count as usize
+            {
+                return None;
+            }
+            let (head, tail) = rest.split_at(5 + count as usize);
+            let mut indices = Vec::new();
+            indices.try_reserve_exact(count as usize).ok()?;
+            for &i in &head[5..] {
+                if !(i >= 0. && i < n as f64 && i.fract() == 0.) {
+                    return None;
+                }
+                indices.push(i as usize);
+            }
+            let material = Material {
+                young: head[0],
+                density: 1.,
+                damping: head[1],
+                max_stretch: head[2],
+            };
+            parts.push(Part {
+                material,
+                nodes: indices,
+                horizon: (head[3] != 0.).then_some(head[3]),
+            });
+            rest = tail;
+        }
+        let mut list = Vec::new();
+        list.try_reserve_exact(n).ok()?;
+        for row in rows.as_chunks::<8>().0 {
+            list.push(Node {
+                position: xyz(row),
+                velocity: xyz(&row[3..]),
+                volume: row[6],
+                fixed: flag(row[7])?,
+                boundary: false,
+            });
+        }
+        System::new_composite(list, masses.to_vec(), parts, horizon, Vec3::new(gx, gy, gz)).ok()
+    });
+    let Some(model) = model else {
+        return -1;
+    };
+    let count = model.bonds().len() as i32;
+    MODEL.with(|slot| slot.replace(Some(model)));
+    count
+}
+
+/// Write the part index of each bond in bond order (0 for one law).
+/// Returns the bond count, or -1 without a network.
+#[no_mangle]
+pub extern "C" fn peri_bond_parts() -> i32 {
+    MODEL.with_borrow(|slot| {
+        let Some(model) = slot else {
+            return -1;
+        };
+        DATA.with_borrow_mut(|out| {
+            let bonds = model.bonds();
+            if out
+                .try_reserve_exact(bonds.len().saturating_sub(out.len()))
+                .is_err()
+            {
+                return -1;
+            }
+            out.clear();
+            out.extend(bonds.iter().map(|b| b.material as f64));
+            bonds.len() as i32
+        })
     })
 }
 
@@ -386,6 +497,17 @@ pub extern "C" fn peri_contact(
             };
             model.set_contact(contact, &flags).map_or(-1, |()| 0)
         })
+    })
+}
+
+/// [System::set_contact_quirks]: 1 lets nodes joined by an intact bond
+/// collide, as compiled; 0 restores the default. Returns 0, or -1 without
+/// contact, after the first step or for another value.
+#[no_mangle]
+pub extern "C" fn peri_contact_quirks(on: i32) -> i32 {
+    MODEL.with_borrow_mut(|slot| match (slot, on) {
+        (Some(model), 0 | 1) => model.set_contact_quirks(on == 1).map_or(-1, |()| 0),
+        _ => -1,
     })
 }
 

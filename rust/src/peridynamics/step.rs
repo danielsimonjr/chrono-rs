@@ -86,7 +86,7 @@ impl System {
                 node.velocity = Vec3::ZERO;
                 continue;
             }
-            let mass = self.density() * node.volume;
+            let mass = self.node_mass(i);
             if !mass.is_finite() || mass <= 0. {
                 return Err(Error::NumericalFailure);
             }

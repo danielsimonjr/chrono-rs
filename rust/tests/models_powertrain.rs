@@ -1,8 +1,9 @@
 //! Replay of the EngineSimpleMap, EngineSimple and
 //! AutomaticTransmissionSimpleMap classes of the ARTcar, BMW E90, CityBus,
 //! FEDA, Gator, G500, Generic, HMMWV, Jeep Cherokee and Sedan models, then of
-//! the Kraz, MTV and Unimog U401 models, in a ChPowertrainAssembly.
-//! Generator: src/tests/rust/models-powertrain.sh.
+//! the Kraz, MTV and Unimog U401 models, then of the HMMWV, MAN, mrole and
+//! UAZBUS models with HMMWV_AutomaticTransmissionSimpleCVT, in a
+//! ChPowertrainAssembly. Generator: src/tests/rust/models-powertrain.sh.
 //! Columns: variant (the engine and transmission pairs of [VARIANTS]), step, drive mode (0 forward, 1 neutral, 2 reverse), throttle,
 //! driveshaft speed [rad/s], then gear, gear ratio, motorshaft speed [rad/s],
 //! engine torque [N.m] and driveshaft torque [N.m]. Each pair is built from its
@@ -28,10 +29,10 @@ use chrono_rs::{
 const COLUMNS: usize = 10;
 /// Forward gear changes in models-powertrain-shift.csv, as the C++ rows give
 /// them (the gear of every row is also compared).
-const SHIFTS: usize = 146;
+const SHIFTS: usize = 210;
 const TOLERANCE: f64 = 1e-11;
 /// Engine and transmission classes of each variant, in the order of the generator.
-const VARIANTS: [(&str, &str); 16] = [
+const VARIANTS: [(&str, &str); 25] = [
     (
         "ARTcar_EngineSimpleMap",
         "ARTcar_AutomaticTransmissionSimpleMap",
@@ -90,6 +91,28 @@ const VARIANTS: [(&str, &str); 16] = [
         "U401_EngineSimpleMap",
         "U401_AutomaticTransmissionSimpleMap",
     ),
+    // Block of the HMMWV, MAN, mrole and UAZBUS pairs.
+    ("HMMWV_EngineSimple", "HMMWV_AutomaticTransmissionSimpleMap"),
+    (
+        "MAN_5t_EngineSimpleMap",
+        "MAN_5t_AutomaticTransmissionSimpleMap",
+    ),
+    ("MAN_5t_EngineSimple", "MAN_5t_AutomaticTransmissionSimple"),
+    (
+        "MAN_7t_EngineSimpleMap",
+        "MAN_7t_AutomaticTransmissionSimpleMap",
+    ),
+    ("MAN_7t_EngineSimple", "MAN_7t_AutomaticTransmissionSimple"),
+    (
+        "mrole_EngineSimpleMap",
+        "mrole_AutomaticTransmissionSimpleMap",
+    ),
+    ("mrole_EngineSimple", "mrole_AutomaticTransmissionSimpleMap"),
+    (
+        "UAZBUS_EngineSimpleMap",
+        "UAZBUS_AutomaticTransmissionSimpleMap",
+    ),
+    ("HMMWV_EngineSimple", "HMMWV_AutomaticTransmissionSimpleCVT"),
 ];
 
 fn powertrain((engine, gearbox): (&str, &str)) -> ConfiguredPowertrain {
@@ -155,16 +178,17 @@ fn replay(text: &str, expected: &[usize]) -> usize {
 fn model_powertrains_match_cpp() {
     // The sweep shifts up and down through the forward gears of every box.
     let all: Vec<usize> = (0..VARIANTS.len()).collect();
-    assert_eq!(replay(include_str!("models-powertrain.csv"), &all), 292);
+    assert_eq!(replay(include_str!("models-powertrain.csv"), &all), 417);
 }
 
 #[test]
 fn model_shift_points_match_cpp() {
     // Every upshift and downshift of each gearbox; the one-gear boxes of
-    // ARTcar, Gator_AutomaticTransmissionSimple and
-    // FMTV_AutomaticTransmissionSimple (variants 0, 4 and 14) have none.
+    // ARTcar, Gator_AutomaticTransmissionSimple, FMTV_AutomaticTransmissionSimple,
+    // MAN_5t_AutomaticTransmissionSimple and MAN_7t_AutomaticTransmissionSimple
+    // (variants 0, 4, 14, 18 and 20) and the HMMWV CVT (variant 24) have none.
     let shifting: Vec<usize> = (0..VARIANTS.len())
-        .filter(|v| ![0, 4, 14].contains(v))
+        .filter(|v| ![0, 4, 14, 18, 20, 24].contains(v))
         .collect();
     assert_eq!(
         replay(include_str!("models-powertrain-shift.csv"), &shifting),
@@ -188,6 +212,8 @@ fn one_gear_boxes_have_no_shift_points() {
         "ARTcar_AutomaticTransmissionSimpleMap",
         "Gator_AutomaticTransmissionSimple",
         "FMTV_AutomaticTransmissionSimple",
+        "MAN_5t_AutomaticTransmissionSimple",
+        "MAN_7t_AutomaticTransmissionSimple",
     ] {
         let text = vehicle_models::json(class).unwrap();
         assert!(text.contains(r#""Shift Points Map RPM":[]"#), "{text}");
@@ -239,7 +265,9 @@ fn compare_shafts(engine: &str, transmission: &str, e: &[f64], t: &[f64], label:
     assert_eq!(at, t.len());
     let spec = ShaftPowertrainSpec::from_json(engine, transmission).unwrap();
     // The fields of ShaftPowertrainSpec are private: its Debug text lists
-    // their numbers in declaration order.
+    // their numbers in declaration order: the engine and transmission motor
+    // inertias, the engine and transmission block inertias, then the input and
+    // drive shaft inertias.
     let mut expected = vec![e[1], t[2], e[0], t[0], t[1], t[3]];
     expected.extend(&torque);
     expected.extend(&losses);
