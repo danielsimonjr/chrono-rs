@@ -236,6 +236,16 @@ impl Mat {
         x.is_finite().then_some(x)
     }
 
+    /// Sparse QR factors of this square matrix.
+    pub fn factor_qr(&self) -> Option<crate::linear::SparseQr> {
+        let entries = (0..self.rows).flat_map(|i| {
+            (0..self.cols)
+                .filter(move |&j| self.get(i, j) != 0.)
+                .map(move |j| (i, j, self.get(i, j)))
+        });
+        crate::linear::SparseQr::from_triplets(self.rows, self.cols, entries).ok()
+    }
+
     /// Sparse LU factors of this square matrix.
     pub fn factor(&self) -> Option<crate::linear::SparseLu> {
         let entries = (0..self.rows).flat_map(|i| {

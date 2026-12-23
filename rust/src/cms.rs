@@ -22,8 +22,8 @@ pub use items::{
 pub use matrix::Mat;
 pub use reduction::archive::MAX_REDUCED_MODEL_BYTES;
 pub use reduction::{
-    CmsAssembly, CmsError, CmsSettings, FloatingFrame, FullModel, LocalDeformations, Modes,
-    ReductionType, TangentMatrices,
+    CmsAssembly, CmsError, CmsSettings, FloatingFrame, FullModel, LocalDeformations, ModalSolver,
+    Modes, ReductionType, TangentMatrices,
 };
 pub use system::CmsSystem;
 

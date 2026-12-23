@@ -7,29 +7,37 @@
 //! forces their gravity (with the modal automatic gravity) and their inertial forces, so the
 //! boundary items add nothing of their own. No boundary links: the boundary items move freely.
 //! SI units.
+use super::items::ItemKind;
 use super::{
     items::{CmsItems, CmsNode},
     matrix::Mat,
     reduction::{CmsAssembly, CmsError},
 };
-use crate::{math::Vec3, rotation_spline::from_rot_vec};
+use crate::math::Vec3;
 
 /// The reduced assembly in a system: its boundary items, the gravity, the loads on its internal
-/// items, the time and the modal accelerations of the last step.
+/// items and the time.
 #[derive(Clone, Debug)]
 pub struct CmsSystem {
     assembly: CmsAssembly,
     gravity: Vec3,
     applied: Vec<f64>,
     time: f64,
-    accelerations: Vec<f64>,
 }
 
 impl CmsSystem {
     /// The reduced assembly of the items, with the gravity (m/s²). The free boundary nodes of the
     /// items, in their order, are the boundary items of the assembly. The velocities of the boundary
-    /// nodes of the items are the initial velocities.
+    /// nodes of the items are the initial velocities. Rejects active boundary links and active
+    /// boundary items of other kinds: the step moves the boundary items freely and has no rows for
+    /// them (the constraint hooks of `ChAssembly` are not ported here).
     pub fn new(assembly: CmsAssembly, items: &CmsItems, gravity: Vec3) -> Result<Self, CmsError> {
+        for id in items.links().into_iter().chain(items.other_items()) {
+            let (item, internal) = items.item(id).ok_or(CmsError::InvalidInput)?;
+            if !internal && item.is_active() && item.kind() != ItemKind::Mesh {
+                return Err(CmsError::InvalidInput);
+            }
+        }
         let mut own: Vec<CmsNode> = Vec::new();
         for id in items.bodies().into_iter().chain(items.meshes()) {
             let (item, internal) = items.item(id).ok_or(CmsError::InvalidInput)?;
@@ -38,7 +46,7 @@ impl CmsSystem {
             }
             own.extend(item.nodes().iter().filter(|n| !n.fixed));
         }
-        let (nb, ni, nm) = assembly.sizes();
+        let (nb, ni, _) = assembly.sizes();
         if own.len() != nb || !gravity.is_finite() {
             return Err(CmsError::InvalidInput);
         }
@@ -47,7 +55,6 @@ impl CmsSystem {
             gravity,
             applied: vec![0.; 6 * ni],
             time: 0.,
-            accelerations: vec![0.; nm],
         };
         let (mut x, mut v) = system.assembly.state();
         for (i, o) in own.iter().enumerate() {
@@ -59,17 +66,19 @@ impl CmsSystem {
         Ok(system)
     }
 
+    /// The reduced assembly in its current state.
     pub fn assembly(&self) -> &CmsAssembly {
         &self.assembly
     }
 
+    /// Time of the system (s).
     pub fn time(&self) -> f64 {
         self.time
     }
 
-    /// Replace the reduced assembly, for one loaded by [CmsAssembly::load_reduced_model]. Rejects
-    /// an assembly of other sizes (boundary items, internal items, modal coordinates); the time,
-    /// the applied loads and the gravity are kept.
+    /// Replace the reduced assembly, for one loaded by [CmsAssembly::load_reduced_model], with its
+    /// state and modal accelerations. Rejects an assembly of other sizes (boundary items, internal
+    /// items, modal coordinates); the time, the applied loads and the gravity are kept.
     pub fn set_assembly(&mut self, assembly: CmsAssembly) -> Result<(), CmsError> {
         if assembly.sizes() != self.assembly.sizes() {
             return Err(CmsError::InvalidInput);
@@ -81,15 +90,13 @@ impl CmsSystem {
     /// Stop the assembly (`ChCmsAssembly::ForceToRest`): zero velocities of the boundary items,
     /// zero modal velocities and accelerations.
     pub fn force_to_rest(&mut self) -> Result<(), CmsError> {
-        self.assembly.force_to_rest()?;
-        self.accelerations.fill(0.);
-        Ok(())
+        self.assembly.force_to_rest()
     }
 
     /// Modal accelerations of the last step, `(q_dt(new) - q_dt(old)) / dt`
     /// (`IntStateGatherAcceleration`, `GetModalCoordinatesAccLevel`).
     pub fn accelerations(&self) -> &[f64] {
-        &self.accelerations
+        self.assembly.modal_accelerations()
     }
 
     /// Loads on the internal items, 6 per item (force in the absolute frame, torque in the item
@@ -120,21 +127,13 @@ impl CmsSystem {
         result
     }
 
-    // The time, the modal accelerations and the changing members of the assembly.
-    pub(crate) fn snapshot(&self) -> (f64, Vec<f64>, super::reduction::Snapshot) {
-        (
-            self.time,
-            self.accelerations.clone(),
-            self.assembly.snapshot(),
-        )
+    // The time and the changing members of the assembly.
+    pub(crate) fn snapshot(&self) -> (f64, super::reduction::Snapshot) {
+        (self.time, self.assembly.snapshot())
     }
 
-    pub(crate) fn restore(
-        &mut self,
-        (time, accelerations, assembly): (f64, Vec<f64>, super::reduction::Snapshot),
-    ) {
+    pub(crate) fn restore(&mut self, (time, assembly): (f64, super::reduction::Snapshot)) {
         self.time = time;
-        self.accelerations = accelerations;
         self.assembly.restore(assembly);
     }
 
@@ -159,24 +158,14 @@ impl CmsSystem {
             return Err(CmsError::Singular);
         }
         // x += v_new dt (IntStateIncrement).
-        let mut x_new = x.clone();
-        for i in 0..nb {
-            for a in 0..3 {
-                x_new[7 * i + a] += v_new[6 * i + a] * dt;
-            }
-            let q = crate::math::Quat::new(x[7 * i + 3], x[7 * i + 4], x[7 * i + 5], x[7 * i + 6]);
-            let w = Vec3::new(v_new[6 * i + 3], v_new[6 * i + 4], v_new[6 * i + 5]);
-            let q = q * from_rot_vec(w * dt);
-            x_new[7 * i + 3..7 * i + 7].copy_from_slice(&[q.w, q.x, q.y, q.z]);
-        }
-        let nb7 = 7 * nb;
-        for k in 0..n - nb6 {
-            x_new[nb7 + k] += v_new[nb6 + k] * dt;
-        }
+        let dv: Vec<f64> = v_new.iter().map(|v| v * dt).collect();
+        let x_new = self.assembly.state_add(&x, &dv)?;
         self.assembly.set_state(&x_new, &v_new)?;
-        self.accelerations = (0..n - nb6)
-            .map(|k| (v_new[nb6 + k] - v[nb6 + k]) / dt)
-            .collect();
+        self.assembly.set_modal_accelerations(
+            (0..n - nb6)
+                .map(|k| (v_new[nb6 + k] - v[nb6 + k]) / dt)
+                .collect(),
+        );
         self.time += dt;
         Ok(())
     }

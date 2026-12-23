@@ -14,7 +14,14 @@
 #   4,settings, F0, x0, eigenvalues, eigenvectors, frequencies, the reduced model (Psi, M, K, R);
 #   5,step,time,state x,state v,modal accelerations,floating frame, after each DoStepDynamics;
 #   6,fill,Md,err: IntLoadLumpedMass_Md with c = 0.7 into Md filled with `fill`, err from 0.5;
-#   7,state x,state v,modal accelerations: after ForceToRest.
+#   7,state x,state v,modal accelerations: after ForceToRest;
+#   8,step,L: the multipliers of the active internal links after each step, recovered by
+#     IntStateScatterReactions in the reduced state (IntStateGatherReactions of each link);
+#   9,x_new,x,Dv: IntStateGetIncrement from the state of step 39 to that of step 40;
+#   10,before,after: SupportsCheckpoint before and after the reduction;
+#   11,v_loc,J: ComputeQuadraticVelocityJacobian(v_loc) at step 40, v_loc the corotated velocities;
+#   12,lu,Psi,M,K,R: the reduction with SetModalSolver(ChSolverSparseLU) and the same modes
+#     (lu: GetModalSolver is a ChSolverSparseLU).
 set -euo pipefail
 build=$(realpath "${1:?Provide a Chrono_core and Chrono_modal shared build directory}")
 mkdir -p "${2:?Provide an output directory}"
@@ -66,14 +73,15 @@ using namespace chrono::fea;
 using namespace chrono::modal;
 
 std::ofstream out;
+std::ostream* sink = &out;  // where emit writes
 
 template <class M>
 void emit(const M& m) {
     const Eigen::MatrixXd d = m;
-    out << ',' << d.rows() << ',' << d.cols();
+    *sink << ',' << d.rows() << ',' << d.cols();
     for (int i = 0; i < d.rows(); i++)
         for (int j = 0; j < d.cols(); j++)
-            out << ',' << d(i, j);
+            *sink << ',' << d(i, j);
 }
 void emit(const ChSparseMatrix& m) { emit(Eigen::MatrixXd(m)); }
 void emit(const ChVector3d& v) { emit(v.eigen()); }
@@ -270,12 +278,19 @@ void Items(Scene& s) {
         }
 }
 
+std::ostringstream extra;
+ChMatrixDynamic<std::complex<double>> saved_eigvect;
+ChVectorDynamic<std::complex<double>> saved_eigvals;
+ChVectorDynamic<double> saved_freq;
+
 void Run() {
     Scene s = Build();
     ChCmsAssembly& a = *s.a;
     a.SetInternalNodesUpdate(true);
     s.sys->Setup();
     s.sys->Update(UpdateFlags::UPDATE_ALL);
+    const bool checkpoint_before = a.SupportsCheckpoint();
+    extra << std::setprecision(17);
     Items(s);
     ChSparseMatrix K, R, M, Cq;
     a.GetSubassemblyMatrices(&K, &R, &M, &Cq);
@@ -310,6 +325,9 @@ void Run() {
     emit(a.m_modal_eigvals.real());
     emit(a.m_modal_eigvect.real());
     emit(a.m_modal_freq);
+    saved_eigvect = a.m_modal_eigvect;
+    saved_eigvals = a.m_modal_eigvals;
+    saved_freq = a.m_modal_freq;
     a.FlagModelAsReduced();
     a.SetupModalData(a.m_modal_eigvect.cols());
     a.UpdateTransformationMatrix();
@@ -332,6 +350,7 @@ void Run() {
     s.sys->Setup();
     s.sys->Update(UpdateFlags::UPDATE_ALL);
     const unsigned int nb = a.m_num_coords_vel_boundary / 6, nm = a.m_num_coords_modal;
+    ChState x39(7 * nb + nm, nullptr);
     for (int step = 0; step <= 40; step++) {
         if (step > 0)
             s.sys->DoStepDynamics(2e-3);
@@ -347,6 +366,39 @@ void Run() {
         emit(F.GetPos());
         emit(F.GetRot());
         out << '\n';
+        if (step > 0) {
+            extra << 8 << ',' << step;
+            for (auto& link : a.m_internal_links) {
+                if (!link->IsActive())
+                    continue;
+                ChVectorDynamic<> L(link->GetNumConstraints());
+                link->IntStateGatherReactions(0, L);
+                for (int i = 0; i < L.size(); i++)
+                    extra << ',' << L(i);
+            }
+            extra << '\n';
+        }
+        if (step == 39)
+            x39 = x;
+        if (step == 40) {
+            ChStateDelta Dv(6 * nb + nm, nullptr);
+            Dv.setZero(6 * nb + nm, nullptr);
+            a.IntStateGetIncrement(0, x, x39, 0, Dv);
+            ChVectorDynamic<> xn = x, xo = x39, dv = Dv;
+            sink = &extra;
+            extra << 9;
+            emit(xn);
+            emit(xo);
+            emit(dv);
+            extra << '\n';
+            ChVectorDynamic<> vv = v;
+            ChVectorDynamic<> v_loc = a.TransformAbsToCorotational(vv);
+            extra << 11;
+            emit(v_loc);
+            emit(a.ComputeQuadraticVelocityJacobian(v_loc));
+            extra << '\n';
+            sink = &out;
+        }
     }
     // Lumped mass of the reduced assembly, scaled by c = 0.7, into a zero vector and into one
     // that already holds 0.25 per entry, with err starting at 0.5; then ForceToRest.
@@ -369,6 +421,47 @@ void Run() {
     emit(v);
     emit(a.m_modal_q_dtdt);
     out << '\n';
+    out << extra.str();
+    out << 10 << ',' << checkpoint_before << ',' << a.SupportsCheckpoint() << '\n';
+}
+
+// The same reduction with the sparse LU solver of K_IIc and the modes of Run.
+void RunLu() {
+    Scene s = Build();
+    ChCmsAssembly& a = *s.a;
+    a.SetInternalNodesUpdate(true);
+    a.SetModalSolver(chrono_types::make_shared<ChSolverSparseLU>());
+    s.sys->Setup();
+    s.sys->Update(UpdateFlags::UPDATE_ALL);
+    ChCmsDampingRayleigh damping(0.01, 2e-4);
+    a.InitializeItems();
+    a.Setup();
+    a.Update(a.ChTime, UpdateFlags::UPDATE_ALL);
+    a.Initialize();
+    for (auto& mesh : a.meshlist)
+        mesh->SetAutomaticGravity(false);
+    for (auto& mesh : a.m_internal_meshes)
+        mesh->SetAutomaticGravity(false);
+    ChSparseMatrix K, R, M, Cq;
+    a.GetSubassemblyMatrices(&K, &R, &M, &Cq);
+    a.ComputeLocalFullKMCqMatrices(M, K, Cq);
+    a.PartitionLocalSystemMatrices();
+    a.m_modal_eigvect = saved_eigvect;
+    a.m_modal_eigvals = saved_eigvals;
+    a.m_modal_freq = saved_freq;
+    a.FlagModelAsReduced();
+    a.SetupModalData(a.m_modal_eigvect.cols());
+    a.UpdateTransformationMatrix();
+    a.ApplyModeAccelerationTransformation(damping);
+    a.ComputeProjectionMatrix();
+    a.ComputeInertiaInvariants();
+    a.ComputeModalKRMmatricesGlobal();
+    out << 12 << ',' << (std::dynamic_pointer_cast<ChSolverSparseLU>(a.GetModalSolver()) != nullptr);
+    emit(a.m_Psi);
+    emit(a.m_M_red);
+    emit(a.m_K_red);
+    emit(a.m_R_red);
+    out << '\n';
 }
 
 int main(int argc, char** argv) {
@@ -376,6 +469,7 @@ int main(int argc, char** argv) {
     out << std::setprecision(17);
     ListOperations();
     Run();
+    RunLu();
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O1 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \

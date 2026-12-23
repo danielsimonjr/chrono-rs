@@ -587,6 +587,15 @@ impl CmsItems {
         Self::ids(&self.internal[slot(ItemKind::Other)])
     }
 
+    /// Whether the unreduced items can be saved by a `ChSystem` checkpoint
+    /// (`ChCmsAssembly::SupportsCheckpoint` before the reduction, `ChAssembly::SupportsCheckpoint`):
+    /// true, as every item supports it when no body can sleep (`ChBody::SupportsCheckpoint`); the
+    /// items have no sleeping state. A reduced assembly does not
+    /// ([super::CmsAssembly::supports_checkpoint]).
+    pub fn supports_checkpoint(&self) -> bool {
+        true
+    }
+
     /// Sizes of all lists, boundary and internal, active or not.
     pub fn list_sizes(&self) -> ListSizes {
         let size = |k: ItemKind| self.boundary[slot(k)].len() + self.internal[slot(k)].len();

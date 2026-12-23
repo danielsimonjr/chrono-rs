@@ -18,8 +18,71 @@ use crate::{
     modal_eigen::{KrylovSchurSolver, ModalError, ModeRequest, SparseMatrix},
     rotation::raw_quat_matrix,
     rotation_spline::from_rot_vec,
+    timer::Timer,
+    timestepper::StateLayout,
 };
 use std::f64::consts::TAU;
+
+/// Direct solver of the internal stiffness with the internal constraints, `K_IIc`, for the static
+/// modes, the mode-acceleration shapes and the static correction mode (`SetModalSolver`,
+/// `GetModalSolver`). The default is that of `ChCmsAssembly`, `ChSolverSparseQR`
+/// (ChCmsAssembly.cpp:74). Both give the same solution up to roundoff.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ModalSolver {
+    /// Sparse QR (`ChSolverSparseQR`), [crate::linear::SparseQr].
+    #[default]
+    SparseQr,
+    /// Sparse LU (`ChSolverSparseLU`), [crate::linear::SparseLu].
+    SparseLu,
+}
+
+/// Factors of `K_IIc` by the chosen [ModalSolver].
+#[derive(Clone, Debug)]
+enum InteriorFactor {
+    Qr(crate::linear::SparseQr),
+    Lu(crate::linear::SparseLu),
+}
+
+impl PartialEq for InteriorFactor {
+    // The factors are a cache of the stored matrices; two factors of one kind compare equal.
+    fn eq(&self, other: &Self) -> bool {
+        matches!(
+            (self, other),
+            (Self::Qr(_), Self::Qr(_)) | (Self::Lu(_), Self::Lu(_))
+        )
+    }
+}
+
+impl InteriorFactor {
+    fn solve(&self, rhs: &[f64]) -> Result<Vec<f64>, CmsError> {
+        let x = match self {
+            Self::Qr(qr) => qr.solve(rhs).map(|ls| ls.x),
+            Self::Lu(lu) => lu.solve(rhs),
+        }
+        .map_err(|_| CmsError::Singular)?;
+        if x.iter().all(|v| v.is_finite()) {
+            Ok(x)
+        } else {
+            Err(CmsError::Singular)
+        }
+    }
+}
+
+/// The timers of a reduction (`GetTimeMatrixAssembly`, `GetTimeSetup`, `GetTimeModalSolver`), in
+/// seconds, read from a clock that the caller gives in nanoseconds ([crate::timer::Timer]).
+#[derive(Clone, Copy, Debug, Default)]
+struct CmsTimers {
+    matrix_assembly: Timer,
+    setup: Timer,
+    modal_solver: Timer,
+}
+
+impl PartialEq for CmsTimers {
+    // Wall-clock diagnostics, not part of the model.
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
 
 /// Modal basis of the reduction (`ChCmsAssembly::ReductionType`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -82,6 +145,8 @@ pub struct CmsSettings {
     pub internal_nodes_update: bool,
     /// Gravity on all items in the reduced state (`SetModalAutomaticGravity`).
     pub automatic_gravity: bool,
+    /// Direct solver of `K_IIc` (`SetModalSolver`).
+    pub modal_solver: ModalSolver,
     pub quirks: CmsQuirks,
 }
 
@@ -92,6 +157,7 @@ impl Default for CmsSettings {
             static_correction: false,
             internal_nodes_update: false,
             automatic_gravity: true,
+            modal_solver: ModalSolver::default(),
             quirks: CmsQuirks::default(),
         }
     }
@@ -231,7 +297,7 @@ pub struct CmsAssembly {
     m_loc: Mat,
     m_ii: Mat,
     k_ii: Mat,
-    k_iic: crate::linear::SparseLu,
+    k_iic: InteriorFactor,
     // Scaled rows of the internal constraints on the internal coordinates, nonzero entries.
     cq_ii: Vec<(usize, usize, f64)>,
     scale_cq: f64,
@@ -261,6 +327,8 @@ pub struct CmsAssembly {
     vb: Vec<f64>,
     q: Vec<f64>,
     qd: Vec<f64>,
+    qdd: Vec<f64>,
+    timers: CmsTimers,
 }
 
 /// The members of a [CmsAssembly] that its state, updates, forces and tangent matrices change; the
@@ -289,6 +357,7 @@ pub(crate) struct Snapshot {
     vb: Vec<f64>,
     q: Vec<f64>,
     qd: Vec<f64>,
+    qdd: Vec<f64>,
 }
 
 impl CmsAssembly {
@@ -315,6 +384,7 @@ impl CmsAssembly {
             vb: self.vb.clone(),
             q: self.q.clone(),
             qd: self.qd.clone(),
+            qdd: self.qdd.clone(),
         }
     }
 
@@ -340,6 +410,7 @@ impl CmsAssembly {
         self.vb = s.vb;
         self.q = s.q;
         self.qd = s.qd;
+        self.qdd = s.qdd;
     }
 
     /// Reduce the full model with `num_modes` modes (`DoModalReduction` with
@@ -353,7 +424,41 @@ impl CmsAssembly {
         num_modes: usize,
         solver: &KrylovSchurSolver,
     ) -> Result<Self, CmsError> {
+        Self::reduce_with_clock(model, settings, damping, num_modes, solver, &mut || 0)
+    }
+
+    /// [Self::reduce] with the timers read from `clock` (nanoseconds, not decreasing; natively
+    /// from `std::time::Instant`, in JavaScript from `performance.now`): the modal solver times the
+    /// eigenvalue solve (`GetTimeModalSolver`), the matrix assembly the full matrices in F
+    /// (`GetTimeMatrixAssembly`) and the setup the reduction after the solve (`GetTimeSetup`).
+    /// Chrono declares the last two timers but never starts them (ChCmsAssembly.h:773-775,
+    /// started only at ChCmsAssembly.h:793); `compiled_quirks` keeps them at zero. A clock that
+    /// runs backwards is rejected.
+    pub fn reduce_with_clock(
+        model: &FullModel,
+        settings: CmsSettings,
+        damping: &CmsDamping,
+        num_modes: usize,
+        solver: &KrylovSchurSolver,
+        clock: &mut dyn FnMut() -> u64,
+    ) -> Result<Self, CmsError> {
+        let mut timers = CmsTimers::default();
+        let quirks = settings.quirks.compiled_quirks;
+        let lap = |timer: &mut Timer, at: u64, start: bool| -> Result<(), CmsError> {
+            if start {
+                timer.start_at(at, false);
+                Ok(())
+            } else {
+                timer.stop_at(at).ok_or(CmsError::InvalidInput)
+            }
+        };
+        let t0 = clock();
         let parts = Parts::new(model)?;
+        let t1 = clock();
+        if !quirks {
+            lap(&mut timers.matrix_assembly, t0, true)?;
+            lap(&mut timers.matrix_assembly, t1, false)?;
+        }
         if settings.reduction == ReductionType::Herting && num_modes < 6 {
             return Err(CmsError::TooFewModes);
         }
@@ -373,9 +478,13 @@ impl CmsAssembly {
             count: num_modes,
             frequency: 0.,
         }];
+        let t2 = clock();
         let solution = solver
             .solve_undamped(&sparse(m)?, &sparse(k)?, &sparse(cq)?, &request, true, true)
             .map_err(CmsError::Modes)?;
+        let t3 = clock();
+        lap(&mut timers.modal_solver, t2, true)?;
+        lap(&mut timers.modal_solver, t3, false)?;
         let modes = Modes {
             eigenvalues: solution.eigenvalues.iter().map(|z| z.re).collect(),
             vectors: solution
@@ -384,7 +493,15 @@ impl CmsAssembly {
                 .map(|v| v.iter().map(|z| z.re).collect())
                 .collect(),
         };
-        Self::from_parts(model, parts, settings, damping, modes)
+        let t4 = clock();
+        let mut assembly = Self::from_parts(model, parts, settings, damping, modes)?;
+        let t5 = clock();
+        if !quirks {
+            lap(&mut timers.setup, t4, true)?;
+            lap(&mut timers.setup, t5, false)?;
+        }
+        assembly.timers = timers;
+        Ok(assembly)
     }
 
     /// Reduce the full model with given modes, as `DoModalReduction` does after its modal analysis.
@@ -440,15 +557,8 @@ impl CmsAssembly {
                 (v != 0.).then_some((i, j, v))
             })
             .collect();
-        let lu = interior_factor(&p.k_ii, nci, &cq_ii)?;
-        let solve = |rhs: &[f64]| -> Result<Vec<f64>, CmsError> {
-            let x = lu.solve(rhs).map_err(|_| CmsError::Singular)?;
-            if x.iter().all(|v| v.is_finite()) {
-                Ok(x)
-            } else {
-                Err(CmsError::Singular)
-            }
-        };
+        let lu = interior_factor(&p.k_ii, nci, &cq_ii, settings.modal_solver)?;
+        let solve = |rhs: &[f64]| -> Result<Vec<f64>, CmsError> { lu.solve(rhs) };
         // 1) Static modes.
         let mut rhs_static = Mat::zeros(ni6 + nci, nb6);
         rhs_static.set_block(0, 0, &p.k_ib);
@@ -580,6 +690,8 @@ impl CmsAssembly {
             vb: vec![0.; nb6],
             q: vec![0.; nm],
             qd: vec![0.; nm],
+            qdd: vec![0.; nm],
+            timers: CmsTimers::default(),
         };
         assembly.static_correction_blocks();
         let mut r_red = damping
@@ -788,13 +900,13 @@ impl CmsAssembly {
         {
             return Err(CmsError::InvalidInput);
         }
-        let saved = self.clone();
+        let saved = self.snapshot();
         self.xb.copy_from_slice(&x[..nb7]);
         self.q.copy_from_slice(&x[nb7..]);
         self.vb.copy_from_slice(&v[..nb6]);
         self.qd.copy_from_slice(&v[nb6..]);
         if let Err(e) = self.update() {
-            *self = saved;
+            self.restore(saved);
             return Err(e);
         }
         Ok(())
@@ -1318,7 +1430,7 @@ impl CmsAssembly {
         let ni6 = 6 * self.ni;
         let mut rhs = f_loc.to_vec();
         rhs.resize(ni6 + self.nci, 0.);
-        let x = self.k_iic.solve(&rhs).map_err(|_| CmsError::Singular)?;
+        let x = self.k_iic.solve(&rhs)?;
         let nb6 = 6 * self.nb;
         let expected = self.m_red.block(0, 0, nb6, nb6).diagonal_mean();
         let mut cor = Mat::zeros(ni6, 1);
@@ -1398,14 +1510,118 @@ impl CmsAssembly {
     /// modal velocities, positions kept, then the update of [Self::set_state].
     pub fn force_to_rest(&mut self) -> Result<(), CmsError> {
         let (x, v) = self.state();
-        self.set_state(&x, &vec![0.; v.len()])
+        self.set_state(&x, &vec![0.; v.len()])?;
+        self.qdd.fill(0.);
+        Ok(())
+    }
+
+    /// Modal accelerations, the static correction coordinate last (`GetModalCoordinatesAccLevel`):
+    /// those of the last step of [super::CmsSystem], zero after a reduction and [Self::force_to_rest].
+    pub fn modal_accelerations(&self) -> &[f64] {
+        &self.qdd
+    }
+
+    // Set by the step of the system; the length is that of the modal coordinates.
+    pub(crate) fn set_modal_accelerations(&mut self, qdd: Vec<f64>) {
+        if qdd.len() == self.nm {
+            self.qdd = qdd;
+        }
+    }
+
+    /// Whether the assembly can be saved by a `ChSystem` checkpoint (`SupportsCheckpoint`): never
+    /// for a reduced assembly (ChCmsAssembly.cpp:1904-1906); it is saved by
+    /// [Self::save_reduced_model]. [super::CmsItems::supports_checkpoint] answers for the items
+    /// before the reduction.
+    pub fn supports_checkpoint(&self) -> bool {
+        false
+    }
+
+    /// Increment `Dv` from the reduced state `x` to `x_new` (`IntStateGetIncrement`, with
+    /// `ChBody::IntStateGetIncrement` for the boundary items): position differences, the rotation
+    /// vector of `q⁻¹ q_new` in the item frame for each boundary item, and the differences of the
+    /// modal coordinates. Both states have [Self::state] layout; rejects other lengths and
+    /// non-finite values.
+    pub fn state_increment(&self, x_new: &[f64], x: &[f64]) -> Result<Vec<f64>, CmsError> {
+        if x.len() != 7 * self.nb + self.nm {
+            return Err(CmsError::InvalidInput);
+        }
+        self.layout()?
+            .get_increment(x_new, x)
+            .map_err(|_| CmsError::InvalidInput)
+    }
+
+    /// Reduced state `x` advanced by the increment `dv` (`IntStateIncrement`): positions added,
+    /// rotations of the boundary items by `q exp(dv)`, modal coordinates added.
+    pub fn state_add(&self, x: &[f64], dv: &[f64]) -> Result<Vec<f64>, CmsError> {
+        if x.len() != 7 * self.nb + self.nm {
+            return Err(CmsError::InvalidInput);
+        }
+        self.layout()?
+            .increment(x, dv)
+            .map_err(|_| CmsError::InvalidInput)
+    }
+
+    fn layout(&self) -> Result<StateLayout, CmsError> {
+        let offsets: Vec<usize> = (0..self.nb).map(|i| 6 * i).collect();
+        StateLayout::new(6 * self.nb + self.nm, &offsets).map_err(|_| CmsError::InvalidInput)
+    }
+
+    /// Multipliers of the internal constraints recovered from the reduced state, in the order of
+    /// the internal constraint rows (`IntStateScatterReactions` in the reduced state,
+    /// ChCmsAssembly.cpp:2398-2437): `-s Psi_L e`, with `Psi_L` the multiplier rows
+    /// `[Psi_S_LambdaI, Psi_D_LambdaI, Psi_Cor_LambdaI]` of [Self::reduction_matrix], `e` the
+    /// elastic coordinates of [Self::local_deformations] and `s` [Self::constraint_scale]. `None`
+    /// without internal update or without internal constraints, where Chrono leaves the reactions
+    /// of the internal links unchanged.
+    pub fn internal_reactions(&self) -> Option<Vec<f64>> {
+        if !self.settings.internal_nodes_update || self.nci == 0 {
+            return None;
+        }
+        let e = self.local_deformations().elastic;
+        let first = 6 * (self.nb + self.ni);
+        Some(
+            (0..self.nci)
+                .map(|i| {
+                    -self.scale_cq
+                        * (0..e.len())
+                            .map(|j| self.psi.get(first + i, j) * e[j])
+                            .sum::<f64>()
+                })
+                .collect(),
+        )
+    }
+
+    /// Cumulative time of the eigenvalue solve, in seconds (`GetTimeModalSolver`).
+    pub fn time_modal_solver(&self) -> f64 {
+        self.timers
+            .modal_solver
+            .read_at(0)
+            .map_or(0., |r| r.seconds)
+    }
+
+    /// Cumulative time of the full matrices in F, in seconds (`GetTimeMatrixAssembly`).
+    pub fn time_matrix_assembly(&self) -> f64 {
+        self.timers
+            .matrix_assembly
+            .read_at(0)
+            .map_or(0., |r| r.seconds)
+    }
+
+    /// Cumulative time of the reduction after the solve, in seconds (`GetTimeSetup`).
+    pub fn time_setup(&self) -> f64 {
+        self.timers.setup.read_at(0).map_or(0., |r| r.seconds)
+    }
+
+    /// Set the three timers to zero (`ResetTimers`).
+    pub fn reset_timers(&mut self) {
+        self.timers = CmsTimers::default();
     }
 
     /// Add the lumped mass of the reduced assembly, `c` times the diagonal of the modal mass
     /// matrix of the last tangent, to `md` from `offset` (`IntLoadLumpedMass_Md`, boundary
-    /// velocities then modal ones), and add to `err` the sum of the off-diagonal entries of the
-    /// modal mass matrix, which the lumping drops (unscaled, as `ChBody` adds its off-diagonal
-    /// inertia). Chrono adds `Md.sum() - Md.diagonal().sum()` instead (ChCmsAssembly.cpp:2812):
+    /// velocities then modal ones), and add to `err` the sum of the upper off-diagonal entries of
+    /// the modal mass matrix, which the lumping drops (unscaled, as `ChBody` adds the upper
+    /// off-diagonal entries of its inertia, ChBody.cpp:250). Chrono adds `Md.sum() - Md.diagonal().sum()` instead (ChCmsAssembly.cpp:2812):
     /// the diagonal of a vector is its first entry, so `err` grows by the sum of every entry of
     /// `md` but the first, the masses of all other items included; `compiled_quirks` keeps that.
     /// Rejects an `md` too short, a non-finite `c` or `err`, and leaves both unchanged then.
@@ -1432,7 +1648,7 @@ impl CmsAssembly {
             md.iter().sum::<f64>() - md[0]
         } else {
             (0..n)
-                .flat_map(|i| (0..n).filter(move |&j| j != i).map(move |j| m.get(i, j)))
+                .flat_map(|i| (i + 1..n).map(move |j| m.get(i, j)))
                 .sum::<f64>()
         };
         Ok(())
@@ -1465,7 +1681,8 @@ fn interior_factor(
     k_ii: &Mat,
     nci: usize,
     cq_ii: &[(usize, usize, f64)],
-) -> Result<crate::linear::SparseLu, CmsError> {
+    solver: ModalSolver,
+) -> Result<InteriorFactor, CmsError> {
     let ni6 = k_ii.rows();
     let mut kiic = Mat::zeros(ni6 + nci, ni6 + nci);
     kiic.set_block(0, 0, k_ii);
@@ -1473,7 +1690,11 @@ fn interior_factor(
         kiic.set(ni6 + i, j, v);
         kiic.set(j, ni6 + i, v);
     }
-    kiic.factor().ok_or(CmsError::Singular)
+    match solver {
+        ModalSolver::SparseLu => kiic.factor().map(InteriorFactor::Lu),
+        ModalSolver::SparseQr => kiic.factor_qr().map(InteriorFactor::Qr),
+    }
+    .ok_or(CmsError::Singular)
 }
 
 /// Columns `-K⁻¹ b` for each column `b` of `rhs`: the static modes (`b` from `[K_IB; s Cq_IB]`)

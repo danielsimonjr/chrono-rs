@@ -9,7 +9,7 @@
 //! 1e7).
 use chrono_rs::cms::{
     CmsAssembly, CmsBlock, CmsDamping, CmsError, CmsItem, CmsItems, CmsNode, CmsRow, CmsSettings,
-    ItemCounts, ItemError, ItemId, ListSizes, Mat, Modes, NodeRef,
+    ItemCounts, ItemError, ItemId, ListSizes, Mat, ModalSolver, Modes, NodeRef,
 };
 use chrono_rs::math::{Quat, Vec3};
 
@@ -699,9 +699,11 @@ fn lumped_mass_and_rest_as_ch_cms_assembly() {
     let a = system.assembly();
     let mass = &a.modal_matrices().mass;
     let n = mass.rows();
+    // The upper off-diagonal entries, as ChBody::IntLoadLumpedMass_Md adds those of its inertia
+    // (ChBody.cpp:250).
     let off_diagonal: f64 = (0..n)
         .flat_map(|i| (0..n).map(move |j| (i, j)))
-        .filter(|(i, j)| i != j)
+        .filter(|(i, j)| i < j)
         .map(|(i, j)| mass.get(i, j))
         .sum();
     assert!(off_diagonal.abs() > 1e-3);
@@ -804,6 +806,246 @@ fn reduced_model_archive_restores_the_assembly() {
     let before = format!("{:?}", restored.assembly());
     assert_eq!(restored.set_assembly(small), Err(CmsError::InvalidInput));
     assert_eq!(format!("{:?}", restored.assembly()), before);
+}
+
+#[test]
+fn loaded_assembly_keeps_the_modal_accelerations() {
+    let mut system = stepped();
+    for _ in 0..5 {
+        system.step(2e-3).unwrap();
+    }
+    let accelerations = system.accelerations().to_vec();
+    assert!(accelerations.iter().any(|a| *a != 0.));
+    let loaded =
+        CmsAssembly::load_reduced_model(&system.assembly().save_reduced_model().unwrap()).unwrap();
+    assert_eq!(loaded.modal_accelerations(), &accelerations[..]);
+    let mut restored = stepped();
+    restored.set_assembly(loaded).unwrap();
+    assert_eq!(restored.accelerations(), &accelerations[..]);
+    system.step(2e-3).unwrap();
+    restored.step(2e-3).unwrap();
+    assert_eq!(restored.assembly().state(), system.assembly().state());
+    assert_eq!(restored.accelerations(), system.accelerations());
+}
+
+// The internal reactions (IntStateScatterReactions in the reduced state) after each step, as
+// IntStateGatherReactions of the two active internal links gives them. Tolerance: the multipliers
+// are linear in the elastic coordinates through the multiplier rows of Psi, so they carry the
+// 1e-8 relative roundoff of the reduction and of the steps.
+#[test]
+fn internal_reactions_are_those_of_ch_cms_assembly() {
+    let mut system = stepped();
+    assert_eq!(
+        system.assembly().internal_reactions().map(|l| l.len()),
+        Some(12)
+    );
+    let mut worst = 0_f64;
+    for line in rows("8") {
+        let mut r = Reader::new(line);
+        r.next();
+        let _step = r.next();
+        let expected = r.v[r.at..].to_vec();
+        system.step(2e-3).unwrap();
+        let e = error(&system.assembly().internal_reactions().unwrap(), &expected);
+        worst = worst.max(e);
+        assert!(e <= 1e-8, "{e:e}");
+    }
+    println!("worst {worst:e}");
+    // Without the internal update Chrono recovers nothing.
+    let (s, _, _) = reduction();
+    let model = s
+        .items
+        .full_model(Vec3::ZERO, Quat::new(1., 0., 0., 0.))
+        .unwrap();
+    let (_, a, _) = reduction();
+    let off = CmsAssembly::reduce_with_modes(
+        &model,
+        CmsSettings::default(),
+        &CmsDamping::None,
+        Modes {
+            eigenvalues: a.eigenvalues().to_vec(),
+            vectors: a.eigenvectors().to_vec(),
+        },
+    )
+    .unwrap();
+    assert_eq!(off.internal_reactions(), None);
+}
+
+// IntStateGetIncrement between the states of steps 39 and 40, from the states of the table: a
+// closed form (differences and the rotation vector of q⁻¹ q_new), 1e-14 absolute.
+#[test]
+fn state_increment_is_that_of_ch_cms_assembly() {
+    let (_, a, _) = reduction();
+    let mut r = Reader::new(rows("9").next().unwrap());
+    r.next();
+    let (x_new, x, dv) = (r.vec(), r.vec(), r.vec());
+    r.done();
+    let ours = a.state_increment(&x_new, &x).unwrap();
+    assert!(
+        error(&ours, &dv) <= 1e-14 || ours.iter().zip(&dv).all(|(p, q)| (p - q).abs() <= 1e-14)
+    );
+    // The increment applied to x gives x_new back.
+    let back = a.state_add(&x, &ours).unwrap();
+    assert!(back.iter().zip(&x_new).all(|(p, q)| (p - q).abs() <= 1e-14));
+    assert!(a.state_increment(&x_new[1..], &x).is_err());
+    assert!(a.state_increment(&x_new, &x[1..]).is_err());
+    let mut bad = x.clone();
+    bad[0] = f64::NAN;
+    assert!(a.state_increment(&x_new, &bad).is_err());
+    assert!(a.state_add(&x, &ours[1..]).is_err());
+}
+
+// ComputeQuadraticVelocityJacobian at the state of step 40 for the corotated velocities of the
+// table. The state matches to 1e-8 (the steps), so the Jacobian is compared at 1e-8 relative.
+#[test]
+fn quadratic_velocity_jacobian_is_that_of_ch_cms_assembly() {
+    let mut system = stepped();
+    for _ in 0..40 {
+        system.step(2e-3).unwrap();
+    }
+    let mut r = Reader::new(rows("11").next().unwrap());
+    r.next();
+    let (v_loc, jacobian) = (r.vec(), r.mat());
+    r.done();
+    let a = system.assembly();
+    assert!(error(&a.local_velocities(), &v_loc) <= 1e-8);
+    let ours = a.quadratic_velocity_jacobian(&v_loc).unwrap();
+    let e = error(ours.data(), jacobian.data());
+    println!("Jacobian {e:e}");
+    assert!(e <= 1e-8, "{e:e}");
+    assert!(a.quadratic_velocity_jacobian(&v_loc[1..]).is_err());
+}
+
+#[test]
+fn supports_checkpoint_only_before_the_reduction() {
+    let mut r = Reader::new(rows("10").next().unwrap());
+    r.next();
+    let (before, after) = (r.next() == 1., r.next() == 1.);
+    r.done();
+    let (s, a, _) = reduction();
+    assert_eq!(s.items.supports_checkpoint(), before);
+    assert_eq!(a.supports_checkpoint(), after);
+}
+
+// SetModalSolver(ChSolverSparseLU) against the default ChSolverSparseQR, with the same modes: both
+// reductions match their C++ rows to 1e-8 relative (the roundoff of the solves with K_IIc).
+#[test]
+fn modal_solver_choice_matches_ch_cms_assembly() {
+    let (s, qr, _) = reduction();
+    assert_eq!(qr.settings().modal_solver, ModalSolver::SparseQr);
+    let mut r = Reader::new(rows("12").next().unwrap());
+    r.next();
+    assert_eq!(r.next(), 1.);
+    let (psi, m, k, d) = (r.mat(), r.mat(), r.mat(), r.mat());
+    r.done();
+    let mut r4 = Reader::new(rows("4").next().unwrap());
+    r4.at = 4;
+    let _gravity = r4.vec3();
+    let (fp, fq) = (r4.vec3(), r4.quat());
+    let model = s.items.full_model(fp, fq).unwrap();
+    let settings = CmsSettings {
+        internal_nodes_update: true,
+        modal_solver: ModalSolver::SparseLu,
+        ..CmsSettings::default()
+    };
+    let lu = CmsAssembly::reduce_with_modes(
+        &model,
+        settings,
+        &CmsDamping::Rayleigh {
+            alpha: 0.01,
+            beta: 2e-4,
+        },
+        Modes {
+            eigenvalues: qr.eigenvalues().to_vec(),
+            vectors: qr.eigenvectors().to_vec(),
+        },
+    )
+    .unwrap();
+    assert_eq!(lu.settings().modal_solver, ModalSolver::SparseLu);
+    let (m_rs, k_rs, d_rs) = lu.reduced_matrices();
+    for (name, x, y) in [
+        ("Psi", lu.reduction_matrix(), &psi),
+        ("M", m_rs, &m),
+        ("K", k_rs, &k),
+        ("R", d_rs, &d),
+    ] {
+        let e = error(x.data(), y.data());
+        assert!(e <= 1e-8, "{name}: {e:e}");
+    }
+    let archived = CmsAssembly::load_reduced_model(&lu.save_reduced_model().unwrap()).unwrap();
+    assert_eq!(archived.settings().modal_solver, ModalSolver::SparseLu);
+}
+
+// The timers of a reduction with a clock that counts its calls (1 ns per call): each phase spans
+// one tick; Chrono times the eigenvalue solve only.
+#[test]
+fn timers_read_the_clock_of_the_caller() {
+    let (s, _, _) = reduction();
+    let model = s
+        .items
+        .full_model(Vec3::ZERO, Quat::new(1., 0., 0., 0.))
+        .unwrap();
+    let solver = chrono_rs::modal_eigen::KrylovSchurSolver::default();
+    for quirks in [false, true] {
+        let mut settings = CmsSettings::default();
+        settings.quirks.compiled_quirks = quirks;
+        let mut tick = 0_u64;
+        let mut clock = || {
+            tick += 1;
+            tick
+        };
+        let mut a = CmsAssembly::reduce_with_clock(
+            &model,
+            settings,
+            &CmsDamping::None,
+            4,
+            &solver,
+            &mut clock,
+        )
+        .unwrap();
+        let other = if quirks { 0. } else { 1e-9 };
+        assert_eq!(a.time_modal_solver(), 1e-9);
+        assert_eq!(a.time_matrix_assembly(), other);
+        assert_eq!(a.time_setup(), other);
+        a.reset_timers();
+        assert_eq!(
+            (
+                a.time_modal_solver(),
+                a.time_matrix_assembly(),
+                a.time_setup()
+            ),
+            (0., 0., 0.)
+        );
+    }
+    let mut backwards = 10_u64;
+    let mut clock = || {
+        backwards -= 1;
+        backwards
+    };
+    assert_eq!(
+        CmsAssembly::reduce_with_clock(
+            &model,
+            CmsSettings::default(),
+            &CmsDamping::None,
+            4,
+            &solver,
+            &mut clock
+        )
+        .err(),
+        Some(CmsError::InvalidInput)
+    );
+}
+
+#[test]
+fn system_refuses_active_boundary_links() {
+    let (s, a, _) = reduction();
+    let mut items = s.items.clone();
+    items
+        .update_item(s.links[0], |l| {
+            l.set_disabled(false);
+        })
+        .unwrap();
+    assert!(chrono_rs::cms::CmsSystem::new(a, &items, Vec3::ZERO).is_err());
 }
 
 // Rotation matrix (rows) of a unit quaternion.

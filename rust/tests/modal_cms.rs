@@ -148,6 +148,7 @@ fn parse_model(line: &str) -> Input {
         static_correction: correction,
         internal_nodes_update: correction || kind == 1,
         automatic_gravity: kind == 1,
+        modal_solver: Default::default(),
         // Chrono's Jacobian of the floating frame; no damping input of the fixture is rejected.
         quirks: CmsQuirks {
             compiled_quirks: true,

@@ -5,8 +5,8 @@
 //! `K_IIc` are rebuilt from the internal stiffness and the scaled constraint rows, as Chrono
 //! refactors the matrix it archives (`m_solver_invKIIc_MATRIX`).
 use super::{
-    interior_factor, CmsAssembly, CmsError, CmsSettings, FloatingFrame, Modes, ReductionType,
-    TangentMatrices,
+    interior_factor, CmsAssembly, CmsError, CmsSettings, CmsTimers, FloatingFrame, ModalSolver,
+    Modes, ReductionType, TangentMatrices,
 };
 use crate::{
     archive::{Reader, Writer},
@@ -70,6 +70,7 @@ impl CmsAssembly {
         w.bool(s.internal_nodes_update)?;
         w.bool(s.automatic_gravity)?;
         w.bool(s.quirks.compiled_quirks)?;
+        w.bool(s.modal_solver == ModalSolver::SparseLu)?;
         for n in [
             self.nb,
             self.ni,
@@ -105,6 +106,7 @@ impl CmsAssembly {
             &self.vb,
             &self.q,
             &self.qd,
+            &self.qdd,
         ] {
             write_list(&mut w, v)?;
         }
@@ -176,6 +178,11 @@ impl CmsAssembly {
             quirks: CmsQuirks {
                 compiled_quirks: r.bool()?,
             },
+            modal_solver: if r.bool()? {
+                ModalSolver::SparseLu
+            } else {
+                ModalSolver::SparseQr
+            },
         };
         let [nb, ni, nci, count, nsc] =
             [r.usize()?, r.usize()?, r.usize()?, r.usize()?, r.usize()?];
@@ -213,9 +220,20 @@ impl CmsAssembly {
         let f0 = read_frame(&mut r)?;
         let f = read_frame(&mut r)?;
         let (scale_cq, tol_cf) = (r.f64()?, r.f64()?);
-        let lists = [7 * items, 7 * items, 6 * items, 6, ni6, 7 * nb, nb6, nm, nm]
-            .map(|n| read_list(&mut r, n));
-        let [x0, full_x, full_v, res_cf, forces_internal, xb, vb, q, qd] = lists;
+        let lists = [
+            7 * items,
+            7 * items,
+            6 * items,
+            6,
+            ni6,
+            7 * nb,
+            nb6,
+            nm,
+            nm,
+            nm,
+        ]
+        .map(|n| read_list(&mut r, n));
+        let [x0, full_x, full_v, res_cf, forces_internal, xb, vb, q, qd, qdd] = lists;
         let n = 6 * items;
         let shapes = [
             (n, n),
@@ -270,7 +288,7 @@ impl CmsAssembly {
         }
         let mut next = || m.next();
         let (m_loc, m_ii, k_ii) = (next()?, next()?, next()?);
-        let k_iic = match interior_factor(&k_ii, nci, &cq_ii) {
+        let k_iic = match interior_factor(&k_ii, nci, &cq_ii, settings.modal_solver) {
             Ok(lu) => lu,
             Err(e) => return Some(Err(e)),
         };
@@ -326,6 +344,8 @@ impl CmsAssembly {
             vb: vb?,
             q: q?,
             qd: qd?,
+            qdd: qdd?,
+            timers: CmsTimers::default(),
         }))
     }
 }
@@ -370,6 +390,35 @@ mod tests {
         };
         CmsAssembly::reduce_with_modes(&model, CmsSettings::default(), &CmsDamping::None, modes)
             .unwrap()
+    }
+
+    // Every truncation is refused; every byte changed, with the checksum made valid again, gives an
+    // error or an assembly that saves to the same bytes, never a panic.
+    #[test]
+    fn truncated_and_corrupted_archives_at_every_length() {
+        let mut a = tiny();
+        a.qdd = vec![0.25, -0.5];
+        let bytes = a.save_reduced_model().unwrap();
+        let loaded = CmsAssembly::load_reduced_model(&bytes).unwrap();
+        assert_eq!(loaded.modal_accelerations(), [0.25, -0.5]);
+        for cut in 0..bytes.len() {
+            assert!(
+                CmsAssembly::load_reduced_model(&bytes[..cut]).is_err(),
+                "{cut}"
+            );
+        }
+        let content = bytes.len() - 4;
+        for k in 0..content {
+            for flip in [0x01_u8, 0x80, 0xff] {
+                let mut damaged = bytes[..content].to_vec();
+                damaged[k] ^= flip;
+                let crc = crate::archive::crc32(&damaged);
+                damaged.extend(crc.to_le_bytes());
+                if let Ok(other) = CmsAssembly::load_reduced_model(&damaged) {
+                    assert_eq!(other.save_reduced_model().unwrap(), damaged, "{k}");
+                }
+            }
+        }
     }
 
     #[test]
