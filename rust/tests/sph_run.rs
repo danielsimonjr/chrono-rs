@@ -28,7 +28,8 @@
 //! SetActiveDomain(0.2, 0.2, 0.2) and a free-flow duration of 2e-4 s: from the third step the
 //! particles outside the box sleep and those outside the extended box take no part in the step.
 //! Case 18 is a tank read from the fluid files of sphere_drop with use_variable_time_step: each
-//! step takes the size that computeTimeStep gives after the step before.
+//! step takes the size that computeTimeStep gives after the step before. Case 19 is that tank with
+//! the implicit step, use_density_based_projection and shifting_beta_implicit 0.5.
 //!
 //! Tolerance, declared before the comparison: |value - reference| at most 1e-11 max(1,
 //! |reference|) for every state, rate and load. The driver evaluates the same kernels in the same
@@ -146,11 +147,14 @@ fn config(r: &[f64]) -> Config {
         shifting: (!crm).then_some((Method::Xsph, [0.5, 3., 1., 1., 3., 2.])),
         granular,
         // The implicit cases of sph-run.sh: case 10 stops the pressure iteration at 1e-5 Pa s,
-        // case 11 after 2 iterations; the others keep the defaults of ChFsiFluidSystemSPH.
+        // case 11 after 2 iterations, case 19 projects on the density with half the shifting; the
+        // others keep the defaults of ChFsiFluidSystemSPH.
         integrator: if r[4] == 3. {
             Integrator::Implicit(Implicit {
                 abs_tol: if r[1] == 10. { 1e-5 } else { 0. },
                 max_iter: if r[1] == 11. { 2 } else { 1000 },
+                density_projection: r[1] == 19.,
+                shifting_beta: if r[1] == 19. { 0.5 } else { 1. },
                 ..Implicit::default()
             })
         } else if r[4] == 2. {
@@ -841,6 +845,19 @@ fn crm_terrain_advances_a_vehicle_with_a_moving_active_domain() {
     assert!(!t.set_active_domain(&mut fluid, Vec3::splat(0.1), f64::NAN));
     assert_eq!(fluid.active_domains(), before.active_domains());
     assert!(t.set_active_domain(&mut fluid, Vec3::new(0.08, 0.06, 0.06), 0.));
+    // SetFreeFlowDuration: every particle stays active before it, so a step equals the one without a
+    // domain; without the duration the particles outside the box sleep.
+    let advance = |mut s: System| {
+        for _ in 0..3 {
+            s.step(head[9]).unwrap();
+        }
+        s.state().velocity.clone()
+    };
+    let mut free = before.clone();
+    assert!(t.set_active_domain(&mut free, Vec3::new(0.08, 0.06, 0.06), 1.));
+    let plain = advance(before);
+    assert_eq!(advance(free), plain);
+    assert_ne!(advance(fluid.clone()), plain);
     let wheel = body_state(&first[3..]);
     let mut mbs = Mbs::new(Vec3::new(0., 0., -9.81));
     let mut b = Body::new(1., wheel.position).unwrap();
@@ -895,6 +912,12 @@ fn crm_terrain_advances_a_vehicle_with_a_moving_active_domain() {
 fn fluid_tank_of_a_yaml_file_with_the_variable_time_step() {
     let n = replay_case(&rows(), 18., usize::MAX);
     println!("case 18: {n} rows, largest relative error {:e}", largest());
+}
+
+#[test]
+fn fluid_tank_implicit_density_projection() {
+    let n = replay_case(&rows(), 19., usize::MAX);
+    println!("case 19: {n} rows, largest relative error {:e}", largest());
 }
 
 /// AdvanceCFD with the variable time step: the first fluid step takes the fixed step, the next

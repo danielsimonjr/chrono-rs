@@ -62,7 +62,8 @@ function options(r, shape, first, patch = false) {
         velocity: r[1] === 16 ? [12, -11, 0] : [0, 0, 0],
         // The implicit cases (row 18): case 10 stops the pressure iteration at 1e-5 Pa s, case 11 after 2 iterations with
         // the compiled self term of the shifting; 9 and 10 take the default without it.
-        implicit: { absTol: r[1] === 10 ? 1e-5 : 0, maxIter: r[1] === 11 ? 2 : 1000 },
+        implicit: { absTol: r[1] === 10 ? 1e-5 : 0, maxIter: r[1] === 11 ? 2 : 1000,
+            beta: r[1] === 19 ? 0.5 : 1, densityProjection: r[1] === 19 },
         // Case 12 searches at every fifth step.
         proximitySearchSteps: r[1] === 12 ? 5 : 1,
         compiledQuirks: r[4] !== 3 || r[1] === 11,
@@ -126,7 +127,7 @@ async function replayCase(id) {
     // Row 18 of an implicit case: the settings of options() and num_neighbors (27 lattice points within 2 h = 2 d0).
     for (const r of mine.filter(r => r[0] === 18)) {
         const o = options(head);
-        assert.deepEqual(r.slice(2), [o.implicit.absTol, o.implicit.maxIter, 1, 0.5, Number(o.compiledQuirks), 27], `case ${id} settings`);
+        assert.deepEqual(r.slice(2), [o.implicit.absTol, o.implicit.maxIter, o.implicit.beta, 0.5, Number(o.compiledQuirks), 27], `case ${id} settings`);
         checked++;
     }
     const shape = mine.find(r => r[0] === 16);
@@ -252,7 +253,7 @@ async function replayCase(id) {
 
 let checked = 0;
 // Case 2 (d0 = 0.01 m, 131099 markers) is above the Wasm marker limit of 2^15 and is rejected; the native replay covers it.
-for (const id of [0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]) checked += await replayCase(id);
+for (const id of [0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]) checked += await replayCase(id);
 const caseRows = id => all.filter(r => r[1] === id);
 const caseOptions = id => options(caseRows(id).find(r => r[0] === 1), caseRows(id).find(r => r[0] === 16));
 // Refused active domains leave the system unchanged: a negative size, an inverted box, an unknown body, a negative

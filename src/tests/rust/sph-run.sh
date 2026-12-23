@@ -78,7 +78,8 @@ eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 #   activity, CheckActivityArrayResize), and the kernels run over the listed markers only. Case 18 is a fluid tank
 #   without a body that runs with use_variable_time_step, as a sph_solver.yaml of ChParserSphYAML sets it: the first
 #   step takes dt, each later one GetCurrentStepSize (computeTimeStep of the step before) and at least the 1e-6 s of
-#   ChFsiSystem::AdvanceCFD.
+#   ChFsiSystem::AdvanceCFD. Case 19 is the tank of case 18 with the implicit step, use_density_based_projection and
+#   shifting_beta_implicit 0.5.
 cat > "$tmp/cases.txt" <<'TXT'
 0 0 0 1 0.04 4 1e-4 20 0.4 0.4 0.5 0.25 0.12 0.5 1 1
 1 0 0 1 0.02 4 1e-4 20 0.4 0.4 0.5 0.25 0.12 0.5 0 0
@@ -99,6 +100,7 @@ cat > "$tmp/cases.txt" <<'TXT'
 16 0 0 1 0.04 4 1e-4 20 0.32 0.32 0.2 0 0 0.2 1 1
 17 0 0 1 0.02 4 1e-4 20 0.4 0.4 0.5 0.25 0.06 0.5 0 4
 18 0 0 1 0.04 4 1e-4 20 0.24 0.24 0.32 0 0 0.32 0 1
+19 0 0 3 0.04 4 1e-4 3 0.24 0.24 0.32 0 0 0.32 0 1
 TXT
 
 # 1. The body markers of the sphere (body frame, generator order).
@@ -483,7 +485,7 @@ int main(int, char** argv) {
         // PPE_relaxation 1, no pressure constraint, Alpha the default h of 1.2 x 0.01 m, shifting_beta_implicit 1) with
         // the Jacobi tolerance and limit of the case: 9 the defaults (absolute tolerance 0, 1000 iterations), 10 a
         // tolerance that stops the pressure iteration early, 11 a limit of 2 iterations below the minimum of 3, with
-        // the compiled self term of Shifting.
+        // the compiled self term of Shifting; 19 the density-based projection with shifting_beta_implicit 0.5.
         paramsD.d0_multiplier = paramsD.h / paramsD.d0;  // SetKernelMultiplier (h = d0 for the fluid cases)
         paramsD.Conservative_Form = true;
         paramsD.gradient_type = 0;
@@ -492,10 +494,10 @@ int main(int, char** argv) {
         paramsD.Pressure_Constraint = false;
         paramsD.ClampPressure = false;
         paramsD.non_newtonian = false;
-        paramsD.use_density_based_projection = false;
+        paramsD.use_density_based_projection = k.id == 19;
         paramsD.Alpha = Real(1.2) * Real(0.01);
         paramsD.Apply_BC_U = false;
-        paramsD.shifting_beta_implicit = 1;
+        paramsD.shifting_beta_implicit = k.id == 19 ? 0.5 : 1;
         paramsD.LinearSolver_Abs_Tol = k.id == 10 ? 1e-5 : 0;
         paramsD.LinearSolver_Max_Iter = k.id == 11 ? 2 : 1000;
         isph_compiled = k.id == 11;
