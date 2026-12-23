@@ -1,4 +1,9 @@
 import assert from "node:assert/strict";
+// Write values to the DATA buffer of the module, as writeVectors of chrono.mjs does.
+function writeData(w, values) {
+    const at = w.mesh_values(values.length) >>> 0;
+    new Float64Array(w.memory.buffer, at, values.length).set(values);
+}
 import { readFile } from "node:fs/promises";
 import { createCmsItems } from "../web/chrono.mjs";
 
@@ -384,6 +389,24 @@ const s = await scene();
     assert.deepEqual(Array.from(m.items.step(2e-3).x), Array.from(first.x));
     const bytes = instances.at(-1).memory.buffer.byteLength;
     assert.ok(bytes < 96 * 1024 * 1024, `${bytes} bytes`);
+    // Hostile arguments to every cms export with a live system: no trap, and the system still steps.
+    {
+        const w = instances.at(-1);
+        const vals = [0, 1, -1, 2 ** 31, 2 ** 32 - 1, NaN, Infinity, -Infinity, 1e300, 0.5];
+        const live = ["cms_system_increment", "cms_system_jacobian", "cms_system_reactions", "cms_system_lumped_mass",
+            "cms_system_step", "cms_system_set_applied", "cms_supports_checkpoint", "cms_items_mass_center"];
+        for (const name of live) {
+            for (let k = 0; k < 40; k++) {
+                const args = Array.from({ length: w[name].length }, (_, i) => vals[(k * 7 + i * 3) % vals.length]);
+                for (const data of [[], [NaN], new Array(53).fill(1e308), new Array(54).fill(0)]) {
+                    writeData(w, data);
+                    try { w[name](...args); } catch (e) { assert.fail(`${name}(${args}) trapped: ${e.message}`); }
+                }
+            }
+        }
+        m.items.loadReducedModel(archive);
+        assert.ok(m.items.step(2e-3).x.every(Number.isFinite));
+    }
     // SetModalSolver(ChSolverSparseLU) with the same modes (row 12, 1e-8).
     {
         const q = reader(rows("12")[0]);
