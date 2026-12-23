@@ -17,7 +17,7 @@
 //! behind `compiled_quirks`:
 //! - `AddCylindricalContainer` sizes its side-wall rings with `round(2 pi ir)` while
 //!   `Grid2Point` divides the circle by `floor(2 pi ir)`. When the two differ (ir = 2, 3,
-//!   5, ...) the last angular index lands on angle 2 pi, a second marker on top of index
+//!   6, 7, ...) the last angular index lands on angle 2 pi, a second marker on top of index
 //!   0. The default uses `floor`, as the floors, roofs and fluid rings do.
 //! - The height-map `Construct` reads pixel `ceil(x / dx)` for the last column and row,
 //!   which can be one past the image when `x / dx` rounds up; the index is clamped to the
@@ -1485,6 +1485,37 @@ mod tests {
         );
         assert_eq!(p, before);
         assert_eq!(p.remove_inside(Frame::IDENTITY, &shapes[..1], &bce), Ok(0));
+    }
+
+    #[test]
+    fn crm_description_takes_the_sound_speed_of_get_sound_speed() {
+        use crate::mbs_yaml::sph::{BoxDomain, SoilProperties};
+        // GetSoundSpeed of ChFsiFluidSystemSPH for CRM: sqrt(K / rho0), K = E / (3 (1 - 2 nu)).
+        let soil = SoilProperties {
+            density: 1700.,
+            young_modulus: 1e6,
+            poisson_ratio: 0.3,
+            rheology_model: Rheology::Mcc,
+            ..SoilProperties::default()
+        };
+        let d = SphDescription {
+            physics_problem: Physics::Crm,
+            soil_props: soil,
+            fluid_domain: Some(Domain::Box(BoxDomain {
+                dimensions: Vec3::new(0.2, 0.2, 0.1),
+                origin: Vec3::ZERO,
+                wall_code: 0,
+            })),
+            depth_based_pressure: true,
+            zero_height: Some(0.1),
+            ..SphDescription::default()
+        };
+        let (p, props) = Problem::from_description(&d).unwrap();
+        let k: f64 = 1e6 / (3. * (1. - 2. * 0.3));
+        assert!((props.sound_speed - (k / 1700.).sqrt()).abs() < 1e-12);
+        assert_eq!(props.viscosity, 0.001);
+        assert_eq!(props.density, 1700.);
+        assert_eq!(props.mcc_spacing, Some(p.spacing()));
     }
 
     #[test]

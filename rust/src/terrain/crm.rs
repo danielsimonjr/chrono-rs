@@ -324,6 +324,15 @@ mod tests {
     }
 
     #[test]
+    fn patch_holds_at_exactly_the_buffer_distance() {
+        // Synchronize returns when dist >= m_buffer: 1.0 - 0.75 is exactly 0.25.
+        let mut t =
+            CrmTerrain::moving_patch(0.1, 2, PROPS, Vec3::new(1., 0.3, 0.2), 0.25, 0.3).unwrap();
+        assert!(!t.synchronize(0.75));
+        assert!(t.synchronize(0.7500001));
+    }
+
+    #[test]
     fn invalid_patches_are_rejected() {
         assert!(
             CrmTerrain::moving_patch(0.1, 2, PROPS, Vec3::new(1., 0.3, 0.2), 0.3, -1.).is_err()
