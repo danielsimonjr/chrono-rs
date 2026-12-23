@@ -1,12 +1,14 @@
-//! One `ChSystemMulticoreNSC` per instance ([`SystemNsc`]). Inputs and
-//! outputs pass through DATA.
+//! One `ChSystemMulticoreNSC` ([`SystemNsc`]) and one
+//! `ChSystemMulticoreSMC` ([`SystemSmc`]) per instance. Inputs and outputs
+//! pass through DATA.
 use super::geometry::DATA;
 use crate::collision::system::{ModelShape, ShapeInstance};
 use crate::math::{Quat, Vec3};
 use crate::multicore_contact::settings::SolverType;
-use crate::multicore_contact::system::{RigidBody, SystemNsc};
+use crate::multicore_contact::smc::{AdhesionModel, Displacement, ForceModel};
+use crate::multicore_contact::system::{RigidBody, SystemNsc, SystemSmc};
 use crate::multicore_contact::Mode;
-use crate::physics::contact_material::ContactMaterialNsc;
+use crate::physics::contact_material::{ContactMaterialNsc, ContactMaterialSmc};
 use std::cell::RefCell;
 
 /// Values of one body record and of one shape record of
@@ -15,11 +17,16 @@ use std::cell::RefCell;
 /// step within the Wasm memory.
 const BODY: usize = 22;
 const SHAPE: usize = 20;
+/// Values of one shape record of [`multicore_smc_system_add_body`]: the 12 values
+/// of the geometry and 13 of the material.
+const SMC_SHAPE: usize = 25;
+const GEOMETRY: usize = 12;
 const MAX_SHAPES: usize = 64;
 const WASM_CONTACTS: usize = 8192;
 
 thread_local! {
     static SYSTEM: RefCell<Option<SystemNsc>> = const { RefCell::new(None) };
+    static SMC: RefCell<Option<SystemSmc>> = const { RefCell::new(None) };
 }
 
 const KINDS: [SolverType; 8] = [
@@ -134,49 +141,11 @@ pub extern "C" fn multicore_nsc_add_body(shapes: usize) -> i32 {
             return None;
         }
         let (b, rest) = data.split_at(BODY);
-        let v3 = |s: &[f64]| Vec3::new(s[0], s[1], s[2]);
-        let q4 = |s: &[f64]| Quat::new(s[0], s[1], s[2], s[3]);
-        let mut body = RigidBody::new(b[0], v3(&b[1..]), v3(&b[4..]), v3(&b[7..]), q4(&b[10..]))?;
-        if !body.set_velocity(v3(&b[14..])) || !body.set_angular_velocity_parent(v3(&b[17..])) {
-            return None;
-        }
-        body.set_fixed([false, true][code(b[20], 2)?]);
-        body.enable_collision([false, true][code(b[21], 2)?]);
+        let body = body(b)?;
         let mut list = Vec::with_capacity(shapes);
         for r in rest.as_chunks::<SHAPE>().0 {
-            let p = &r[1..5];
-            let shape = match code(r[0], 15)? {
-                0 => ModelShape::Sphere { radius: p[0] },
-                1 => ModelShape::Ellipsoid { semi_axes: v3(p) },
-                2 => ModelShape::Box { half: v3(p) },
-                3 => ModelShape::RoundedBox {
-                    half: v3(p),
-                    sweep: p[3],
-                },
-                4 => ModelShape::Cylinder {
-                    radius: p[0],
-                    height: p[1],
-                },
-                5 => ModelShape::RoundedCylinder {
-                    radius: p[0],
-                    height: p[1],
-                    sweep: p[2],
-                },
-                6 => ModelShape::Capsule {
-                    radius: p[0],
-                    height: p[1],
-                },
-                14 => ModelShape::Cone {
-                    radius: p[0],
-                    height: p[1],
-                },
-                _ => return None,
-            };
-            let m = &r[12..20];
-            if !m
-                .iter()
-                .all(|x| x.is_finite() && *x >= 0. && *x <= f64::from(f32::MAX))
-            {
+            let m = &r[GEOMETRY..];
+            if !m.iter().all(|&x| material_value(x)) {
                 return None;
             }
             let mut material = ContactMaterialNsc::default();
@@ -188,16 +157,72 @@ pub extern "C" fn multicore_nsc_add_body(shapes: usize) -> i32 {
             material.friction.spinning_friction = m[5] as f32;
             material.compliance_rolling = m[6] as f32;
             material.compliance_spinning = m[7] as f32;
-            let instance = ShapeInstance {
-                shape,
-                position: v3(&r[5..]),
-                rotation: q4(&r[8..]),
-            };
-            list.push((instance, material));
+            list.push((shape(r)?, material));
         }
         SYSTEM.with_borrow_mut(|slot| slot.as_mut()?.add_body(body, &list))
     });
     added.map_or(-1, |i| i as i32)
+}
+
+fn v3(s: &[f64]) -> Vec3 {
+    Vec3::new(s[0], s[1], s[2])
+}
+
+fn q4(s: &[f64]) -> Quat {
+    Quat::new(s[0], s[1], s[2], s[3])
+}
+
+fn material_value(x: f64) -> bool {
+    x.is_finite() && x >= 0. && x <= f64::from(f32::MAX)
+}
+
+// The body record of the add_body exports.
+fn body(b: &[f64]) -> Option<RigidBody> {
+    let mut body = RigidBody::new(b[0], v3(&b[1..]), v3(&b[4..]), v3(&b[7..]), q4(&b[10..]))?;
+    if !body.set_velocity(v3(&b[14..])) || !body.set_angular_velocity_parent(v3(&b[17..])) {
+        return None;
+    }
+    body.set_fixed([false, true][code(b[20], 2)?]);
+    body.enable_collision([false, true][code(b[21], 2)?]);
+    Some(body)
+}
+
+// The first 12 values of a shape record: type, four sizes, position and
+// rotation in the body frame.
+fn shape(r: &[f64]) -> Option<ShapeInstance> {
+    let p = &r[1..5];
+    let shape = match code(r[0], 15)? {
+        0 => ModelShape::Sphere { radius: p[0] },
+        1 => ModelShape::Ellipsoid { semi_axes: v3(p) },
+        2 => ModelShape::Box { half: v3(p) },
+        3 => ModelShape::RoundedBox {
+            half: v3(p),
+            sweep: p[3],
+        },
+        4 => ModelShape::Cylinder {
+            radius: p[0],
+            height: p[1],
+        },
+        5 => ModelShape::RoundedCylinder {
+            radius: p[0],
+            height: p[1],
+            sweep: p[2],
+        },
+        6 => ModelShape::Capsule {
+            radius: p[0],
+            height: p[1],
+        },
+        14 => ModelShape::Cone {
+            radius: p[0],
+            height: p[1],
+        },
+        _ => return None,
+    };
+    Some(ShapeInstance {
+        shape,
+        position: v3(&r[5..]),
+        rotation: q4(&r[8..]),
+    })
 }
 
 /// `DoStepDynamics(dt)`. On success DATA receives the contact count, the
@@ -220,17 +245,7 @@ pub extern "C" fn multicore_nsc_step(dt: f64) -> i32 {
                 report.residual,
                 sys.time(),
             ]);
-            for b in sys.bodies() {
-                let (p, q, v, w) = (
-                    b.position(),
-                    b.rotation(),
-                    b.velocity(),
-                    b.angular_velocity_local(),
-                );
-                out.extend([
-                    p.x, p.y, p.z, q.w, q.x, q.y, q.z, v.x, v.y, v.z, w.x, w.y, w.z,
-                ]);
-            }
+            states(sys.bodies(), &mut out);
             DATA.set(out);
             Some(size as i32)
         })
@@ -253,4 +268,158 @@ pub extern "C" fn multicore_nsc_forces() -> i32 {
             Some(n)
         })
         .unwrap_or(-1)
+}
+
+// 13 values per body: position, rotation wxyz, velocity and angular
+// velocity in the body frame.
+fn states(bodies: &[RigidBody], out: &mut Vec<f64>) {
+    for b in bodies {
+        let (p, q, v, w) = (
+            b.position(),
+            b.rotation(),
+            b.velocity(),
+            b.angular_velocity_local(),
+        );
+        out.extend([
+            p.x, p.y, p.z, q.w, q.x, q.y, q.z, v.x, v.y, v.z, w.x, w.y, w.z,
+        ]);
+    }
+}
+
+/// Replace the smooth-contact system by an empty one ([`SystemSmc::new`]).
+#[no_mangle]
+pub extern "C" fn multicore_smc_system_create() {
+    let mut sys = SystemSmc::new();
+    sys.set_contact_limit(WASM_CONTACTS);
+    SMC.set(Some(sys));
+}
+
+/// DATA: gravity (3), grid bins per axis (3), full inertia flag (0 or 1),
+/// force model (0 Hooke, 1 Hertz, 2 plain Coulomb, 3 Flores), adhesion model
+/// (0 constant, 1 DMT, 2 Perko), tangential displacement (0 none,
+/// 1 OneStep, 2 MultiStep), material properties flag (0 or 1),
+/// characteristic speed, minimum slip, roll and spin speeds. False, with
+/// nothing changed, without a system or for an invalid value.
+#[no_mangle]
+pub extern "C" fn multicore_smc_system_configure() -> bool {
+    DATA.with_borrow(|data| {
+        let &[gx, gy, gz, bx, by, bz, full, model, adhesion, displacement, properties, characteristic, slip, roll, spin] = &data[..]
+        else {
+            return None;
+        };
+        let bin = |v: f64| code(v, 1 << 16).map(|n| n as u32);
+        let bins = [bin(bx)?, bin(by)?, bin(bz)?];
+        let full = [false, true][code(full, 2)?];
+        let model = [ForceModel::Hooke, ForceModel::Hertz, ForceModel::PlainCoulomb, ForceModel::Flores][code(model, 4)?];
+        let adhesion = [AdhesionModel::Constant, AdhesionModel::Dmt, AdhesionModel::Perko][code(adhesion, 3)?];
+        let displacement = [Displacement::None, Displacement::OneStep, Displacement::MultiStep][code(displacement, 3)?];
+        let properties = [false, true][code(properties, 2)?];
+        let g = Vec3::new(gx, gy, gz);
+        if !g.is_finite() {
+            return None;
+        }
+        SMC.with_borrow_mut(|slot| {
+            let sys = slot.as_mut()?;
+            let mut collision = sys.collision_mut().clone();
+            collision.set_grid_resolution(bins)?;
+            let mut s = *sys.solver_settings();
+            s.use_full_inertia_tensor = full;
+            s.smc.model = model;
+            s.smc.adhesion = adhesion;
+            s.smc.displacement = displacement;
+            s.smc.use_material_properties = properties;
+            s.smc.characteristic_velocity = characteristic;
+            s.smc.min_slip_velocity = slip;
+            s.smc.min_roll_velocity = roll;
+            s.smc.min_spin_velocity = spin;
+            if !sys.set_solver_settings(s) {
+                return None;
+            }
+            *sys.collision_mut() = collision;
+            sys.set_gravity(g);
+            Some(())
+        })
+    })
+    .is_some()
+}
+
+/// Add one body: DATA holds the body record of [`multicore_nsc_add_body`],
+/// then `shapes` records of 25 values: the 12 values of the geometry of
+/// [`multicore_nsc_add_body`] and the `ChContactMaterialSMC`: friction,
+/// restitution, Young's modulus, Poisson ratio, rolling and spinning
+/// friction, constant, DMT and Perko adhesion, kn, kt, gn, gt. Returns the
+/// body index, or -1 with nothing added.
+#[no_mangle]
+pub extern "C" fn multicore_smc_system_add_body(shapes: usize) -> i32 {
+    if shapes > MAX_SHAPES {
+        return -1;
+    }
+    let added = DATA.with_borrow(|data| {
+        if data.len() != BODY + SMC_SHAPE * shapes {
+            return None;
+        }
+        let (b, rest) = data.split_at(BODY);
+        let body = body(b)?;
+        let mut list = Vec::with_capacity(shapes);
+        for r in rest.as_chunks::<SMC_SHAPE>().0 {
+            let m = &r[GEOMETRY..];
+            if !m.iter().all(|&x| material_value(x)) {
+                return None;
+            }
+            let f = |x: f64| x as f32;
+            let mut material = ContactMaterialSmc::default();
+            material.friction.set_friction(f(m[0]));
+            material.friction.restitution = f(m[1]);
+            material.young_modulus = f(m[2]);
+            material.poisson_ratio = f(m[3]);
+            material.friction.rolling_friction = f(m[4]);
+            material.friction.spinning_friction = f(m[5]);
+            material.constant_adhesion = f(m[6]);
+            material.adhesion_mult_dmt = f(m[7]);
+            material.adhesion_s_perko = f(m[8]);
+            [material.kn, material.kt, material.gn, material.gt] =
+                [f(m[9]), f(m[10]), f(m[11]), f(m[12])];
+            list.push((shape(r)?, material));
+        }
+        SMC.with_borrow_mut(|slot| slot.as_mut()?.add_body(body, &list))
+    });
+    added.map_or(-1, |i| i as i32)
+}
+
+/// `DoStepDynamics(dt)` of the smooth-contact system. On success DATA
+/// receives the contact count, the history overflows and the time, then 13
+/// values per body as [`multicore_nsc_step`]; the function returns the DATA
+/// length. It returns -1 and leaves the system and DATA as they were on any
+/// error.
+#[no_mangle]
+pub extern "C" fn multicore_smc_system_step(dt: f64) -> i32 {
+    SMC.with_borrow_mut(|slot| {
+        let sys = slot.as_mut()?;
+        let size = 3 + 13 * sys.bodies().len();
+        let mut out = Vec::new();
+        out.try_reserve_exact(size).ok()?;
+        let report = sys.step(dt)?;
+        out.extend([report.contacts as f64, report.overflows as f64, sys.time()]);
+        states(sys.bodies(), &mut out);
+        DATA.set(out);
+        Some(size as i32)
+    })
+    .unwrap_or(-1)
+}
+
+/// `GetBodyContactForce` and `GetBodyContactTorque` of the last smooth
+/// contact step: DATA receives six values per body; returns the DATA length,
+/// or -1 without a system or bodies.
+#[no_mangle]
+pub extern "C" fn multicore_smc_system_forces() -> i32 {
+    SMC.with_borrow(|slot| {
+        let forces = slot.as_ref()?.contact_forces();
+        if forces.is_empty() {
+            return None;
+        }
+        let n = forces.len() as i32;
+        DATA.set(forces);
+        Some(n)
+    })
+    .unwrap_or(-1)
 }

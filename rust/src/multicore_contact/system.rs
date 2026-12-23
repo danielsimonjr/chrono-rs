@@ -20,13 +20,16 @@
 
 use super::constraints::{Body as RowBody, RigidRigid, MAX_BODIES};
 use super::settings::{SolverSettings, SolverType};
+use super::smc;
 use super::solver::Outcome;
 use super::{Contact, Mode};
 use crate::collision::system::{
     BodyState, CollisionSystem, ModelShape, RigidContact, ShapeInstance,
 };
 use crate::math::{Quat, Vec3};
-use crate::physics::contact_material::{CompositeNsc, CompositionLaws, ContactMaterialNsc};
+use crate::physics::contact_material::{
+    CompositeNsc, CompositeSmc, CompositionLaws, ContactMaterialNsc, ContactMaterialSmc,
+};
 
 type Matrix3 = [[f64; 3]; 3];
 
@@ -282,26 +285,7 @@ impl SystemNsc {
         if index >= MAX_BODIES || shapes.iter().any(|(_, m)| !m.valid()) {
             return None;
         }
-        let mut collision = self.collision.clone();
-        let instances: Vec<ShapeInstance> = shapes.iter().map(|(s, _)| s.clone()).collect();
-        let first = if instances.is_empty() {
-            collision.shapes().len()
-        } else {
-            collision.add(index, FAMILY, MASK, &instances)?
-        };
-        let stored = collision.shapes().len() - first;
-        let mut materials = self.materials.clone();
-        // A mesh stores one shape per face, all with the material of the mesh.
-        for (shape, material) in shapes {
-            let count = match &shape.shape {
-                ModelShape::TriangleMesh(faces) => faces.len(),
-                _ => 1,
-            };
-            materials.extend(std::iter::repeat_n(*material, count));
-        }
-        if materials.len() != self.materials.len() + stored {
-            return None;
-        }
+        let (collision, materials) = add_shapes(&self.collision, &self.materials, index, shapes)?;
         self.collision = collision;
         self.materials = materials;
         self.bodies.push(body);
@@ -409,33 +393,9 @@ impl SystemNsc {
         let mut solver = self.solver;
         // Setup: the tolerance at impulse level.
         solver.tol_speed = dt * solver.tolerance;
-        let nb = self.bodies.len();
 
-        // UpdateRigidBodies: v from VariablesQbLoadSpeed, hf from
-        // VariablesFbLoadForces into a cleared force vector.
-        let mut v = Vec::with_capacity(6 * nb);
-        let mut hf = Vec::with_capacity(6 * nb);
-        let mut states = Vec::with_capacity(nb);
-        for b in &self.bodies {
-            let w = b.angular_velocity_local();
-            let gyro = w.cross(mat_vec(&b.inertia, w));
-            let force = self.gravity * b.mass;
-            v.extend([b.velocity.x, b.velocity.y, b.velocity.z, w.x, w.y, w.z]);
-            hf.extend([
-                0. + dt * force.x,
-                0. + dt * force.y,
-                0. + dt * force.z,
-                0. + dt * (0. - gyro.x),
-                0. + dt * (0. - gyro.y),
-                0. + dt * (0. - gyro.z),
-            ]);
-            states.push(BodyState {
-                position: b.position,
-                rotation: b.rotation,
-                active: !b.fixed,
-                collide: b.collide,
-            });
-        }
+        // UpdateRigidBodies.
+        let (v, hf, states) = load(&self.bodies, self.gravity, dt);
 
         // Collision and ReportContacts.
         let outcome = self.collision.run(&states)?;
@@ -465,18 +425,7 @@ impl SystemNsc {
         }
 
         // RunTimeStep.
-        let row_bodies: Vec<RowBody> = self
-            .bodies
-            .iter()
-            .zip(&outcome.active)
-            .map(|(b, &active)| RowBody {
-                position: b.position,
-                rotation: b.rotation,
-                active,
-                inverse_mass: 1. / b.mass,
-                inverse_inertia: b.inverse_inertia,
-            })
-            .collect();
+        let row_bodies = row_bodies(&self.bodies, &outcome.active);
         let mode = solver.solver_mode;
         let rows = RigidRigid::new(
             mode,
@@ -524,27 +473,8 @@ impl SystemNsc {
             m_invk
         };
 
-        // AdvanceDynamics: scatter to the active bodies.
-        let mut bodies = self.bodies.clone();
-        for (i, b) in bodies.iter_mut().enumerate() {
-            if !outcome.active[i] {
-                continue;
-            }
-            let lin = Vec3::new(velocity[6 * i], velocity[6 * i + 1], velocity[6 * i + 2]);
-            let w = Vec3::new(
-                velocity[6 * i + 3],
-                velocity[6 * i + 4],
-                velocity[6 * i + 5],
-            );
-            if !b.fixed {
-                increment_position(b, lin, w, dt);
-            }
-            b.velocity = lin;
-            b.rotation_dt = half(cross_q(b.rotation, Quat::new(0., w.x, w.y, w.z)));
-            if !b.position.is_finite() || !b.rotation.is_finite() || !b.rotation_dt.is_finite() {
-                return None;
-            }
-        }
+        // AdvanceDynamics.
+        let bodies = advance(&self.bodies, &outcome.active, &velocity, dt)?;
         self.bodies = bodies;
         self.solver.tol_speed = solver.tol_speed;
         self.residual = report.residual;
@@ -558,6 +488,432 @@ impl SystemNsc {
         });
         Some(report)
     }
+}
+
+/// Counters of one smooth-contact step: the rigid contacts that the
+/// collision system reported (`cd_data->num_rigid_contacts`) and the
+/// contacts that found no free history slot
+/// (`GetNumContactHistoryOverflows`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SmcReport {
+    pub contacts: usize,
+    pub overflows: usize,
+}
+
+/// `ChSystemMulticoreSMC` with its `ChCollisionSystemChronoMulticore` and
+/// `ChContactContainerMulticoreSMC`: penalty forces of
+/// [`smc::body_forces`] at the poses and velocities of the start of the
+/// step, added to the generalized forces as impulses (`hf += h F`), then
+/// `v = v + M^-1 hf` and the integration of [`SystemNsc`]. The SMC settings
+/// are those of [`SolverSettings::smc`]; the step sets their `step` to the
+/// step size. `Setup` keeps the collision envelope at zero, and with the
+/// MultiStep model gives every body [`smc::MAX_SHEAR`] history slots.
+///
+/// The history key of the compiled kernel is the body and shape pair
+/// (ChIterativeSolverMulticoreSMC.cpp:206), so all contact points of one
+/// shape pair, such as the four corners of a box on a floor, share one
+/// slot: each point adds its tangential displacement to the slot and its
+/// step to the contact duration. The step keeps that behavior.
+#[derive(Clone, Debug)]
+pub struct SystemSmc {
+    bodies: Vec<RigidBody>,
+    // Material of each stored collision shape, in storage order.
+    materials: Vec<ContactMaterialSmc>,
+    collision: CollisionSystem,
+    solver: SolverSettings,
+    gravity: Vec3,
+    time: f64,
+    // MAX_SHEAR slots per body; all free unless the model is MultiStep.
+    history: Vec<smc::Slot>,
+    contact_limit: usize,
+    contacts: Vec<RigidContact>,
+    contact_materials: Vec<smc::Material>,
+    // Six values per body of the last step: force (world) and torque (body).
+    forces: Vec<f64>,
+    total_overflows: u64,
+}
+
+impl Default for SystemSmc {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SystemSmc {
+    /// An empty system with the defaults of `ChSystemMulticoreSMC`: the
+    /// solver settings of ChSettings.h (Hertz from material properties,
+    /// OneStep, constant adhesion), gravity (0, 0, -9.81) and the collision
+    /// settings with a zero envelope.
+    pub fn new() -> Self {
+        let mut collision = CollisionSystem::new(false);
+        collision.set_envelope(0.).expect("zero envelope");
+        Self {
+            bodies: Vec::new(),
+            materials: Vec::new(),
+            collision,
+            solver: SolverSettings::default(),
+            gravity: Vec3::new(0., 0., -9.81),
+            time: 0.,
+            history: Vec::new(),
+            contact_limit: smc::MAX_SMC_CONTACTS,
+            contacts: Vec::new(),
+            contact_materials: Vec::new(),
+            forces: Vec::new(),
+            total_overflows: 0,
+        }
+    }
+
+    /// `AddBody` with the collision model of the body: each shape with its
+    /// `ChContactMaterialSMC` (family 1, mask 0x7fff). Returns the body
+    /// index, or `None` with nothing added for more than 4096 bodies or a
+    /// shape or material that the collision system or the material rejects.
+    pub fn add_body(
+        &mut self,
+        body: RigidBody,
+        shapes: &[(ShapeInstance, ContactMaterialSmc)],
+    ) -> Option<usize> {
+        let index = self.bodies.len();
+        if index >= MAX_BODIES || shapes.iter().any(|(_, m)| !m.valid()) {
+            return None;
+        }
+        let (collision, materials) = add_shapes(&self.collision, &self.materials, index, shapes)?;
+        self.collision = collision;
+        self.materials = materials;
+        self.bodies.push(body);
+        Some(index)
+    }
+
+    /// The bodies, indexed as `ChBody::GetIndex`.
+    pub fn bodies(&self) -> &[RigidBody] {
+        &self.bodies
+    }
+
+    /// The body `index` for editing between steps.
+    pub fn body_mut(&mut self, index: usize) -> Option<&mut RigidBody> {
+        self.bodies.get_mut(index)
+    }
+
+    /// The collision system, for its grid and narrowphase. The step sets
+    /// its envelope back to zero, as `Setup` does.
+    pub fn collision_mut(&mut self) -> &mut CollisionSystem {
+        &mut self.collision
+    }
+
+    /// `GetSettings()->solver`: [`SolverSettings::smc`] and
+    /// `use_full_inertia_tensor` act on this step.
+    pub fn solver_settings(&self) -> &SolverSettings {
+        &self.solver
+    }
+
+    /// Replace the solver settings. False, with the settings unchanged, for
+    /// SMC settings that [`smc::body_forces`] refuses (a negative or
+    /// non-finite speed, Flores with a zero characteristic speed); their
+    /// `step` is ignored.
+    pub fn set_solver_settings(&mut self, settings: SolverSettings) -> bool {
+        let mut check = settings.smc;
+        check.step = 1.;
+        let ok = smc::settings_valid(&check);
+        if ok {
+            self.solver = settings;
+        }
+        ok
+    }
+
+    /// Largest number of rigid contacts that a step accepts, at most and by
+    /// default [`smc::MAX_SMC_CONTACTS`]. A step with more contacts is
+    /// refused. False, with the limit unchanged, above the default.
+    pub fn set_contact_limit(&mut self, limit: usize) -> bool {
+        let ok = limit <= smc::MAX_SMC_CONTACTS;
+        if ok {
+            self.contact_limit = limit;
+        }
+        ok
+    }
+
+    /// `SetGravitationalAcceleration`, m/s². False for a non-finite value.
+    pub fn set_gravity(&mut self, g: Vec3) -> bool {
+        let ok = g.is_finite();
+        if ok {
+            self.gravity = g;
+        }
+        ok
+    }
+
+    /// Simulation time, s.
+    pub fn time(&self) -> f64 {
+        self.time
+    }
+
+    /// The rigid contacts of the last step, in the order of the collision
+    /// system.
+    pub fn contacts(&self) -> &[RigidContact] {
+        &self.contacts
+    }
+
+    /// The composite material of each contact of the last step
+    /// (`fric_rigid_rigid`, `modulus_rigid_rigid`, `adhesion_rigid_rigid`,
+    /// `cr_rigid_rigid`, `smc_rigid_rigid`).
+    pub fn contact_materials(&self) -> &[smc::Material] {
+        &self.contact_materials
+    }
+
+    /// The contact history (`shear_neigh`, `shear_disp`,
+    /// `contact_relvel_init`, `contact_duration`): `MAX_SHEAR` slots per
+    /// body as of the last step, all free unless the model is MultiStep.
+    pub fn history(&self) -> &[smc::Slot] {
+        &self.history
+    }
+
+    /// `GetTotalContactHistoryOverflows`.
+    pub fn total_overflows(&self) -> u64 {
+        self.total_overflows
+    }
+
+    /// `GetBodyContactForce` and `GetBodyContactTorque` of every body: six
+    /// values per body, the contact force in the world frame (N) and the
+    /// contact torque in the body frame (N·m) of the last step. Zero before
+    /// the first step, for a body without contacts and for a body added
+    /// after the step.
+    pub fn contact_forces(&self) -> Vec<f64> {
+        let mut out = self.forces.clone();
+        out.resize(6 * self.bodies.len(), 0.);
+        out
+    }
+
+    /// `DoStepDynamics(dt)`: one step of `AdvanceDynamics`. On any error
+    /// (invalid step, too many contacts, a contact or body that the force
+    /// kernel refuses, a non-finite result) the system is left unchanged
+    /// and `None` is returned.
+    pub fn step(&mut self, dt: f64) -> Option<SmcReport> {
+        if !(dt.is_finite() && dt > 0.) {
+            return None;
+        }
+        let mut settings = self.solver.smc;
+        settings.step = dt;
+        let nb = self.bodies.len();
+
+        // Setup: zero envelope; MAX_SHEAR history slots per body with
+        // MultiStep, none (here: all free) otherwise.
+        let mut collision = self.collision.clone();
+        collision.set_envelope(0.)?;
+        let multistep = settings.displacement == smc::Displacement::MultiStep;
+        let mut history = if multistep {
+            let mut h = self.history.clone();
+            h.resize(nb * smc::MAX_SHEAR, smc::Slot::default());
+            h
+        } else {
+            smc::new_history(nb)?
+        };
+
+        // UpdateRigidBodies, collision and ReportContacts.
+        let (v, mut hf, states) = load(&self.bodies, self.gravity, dt);
+        let outcome = collision.run(&states)?;
+        if outcome.contacts.len() > self.contact_limit {
+            return None;
+        }
+        let laws = CompositionLaws::default();
+        let mut materials = Vec::with_capacity(outcome.contacts.len());
+        for c in &outcome.contacts {
+            let (s1, s2) = c.shapes;
+            let m = CompositeSmc::new(&laws, self.materials.get(s1)?, self.materials.get(s2)?)?;
+            let f = f64::from;
+            materials.push(smc::Material {
+                friction: [f(m.mu_eff), f(m.mu_roll_eff), f(m.mu_spin_eff)],
+                young: f(m.e_eff),
+                shear: f(m.g_eff),
+                adhesion: [
+                    f(m.adhesion_eff),
+                    f(m.adhesion_mult_dmt_eff),
+                    f(m.adhesion_s_perko_eff),
+                ],
+                restitution: f(m.cr_eff),
+                user: [f(m.kn), f(m.kt), f(m.gn), f(m.gt)],
+            });
+        }
+
+        // RunTimeStep: ProcessContacts and host_AddContactForces.
+        let mut forces = vec![0.; 6 * nb];
+        let mut overflows = 0;
+        if !outcome.contacts.is_empty() {
+            let bodies: Vec<smc::Body> = self
+                .bodies
+                .iter()
+                .map(|b| smc::Body {
+                    mass: b.mass,
+                    position: b.position,
+                    rotation: b.rotation,
+                    velocity: b.velocity,
+                    angular_velocity: b.angular_velocity_local(),
+                })
+                .collect();
+            let contacts: Vec<smc::Contact> = outcome
+                .contacts
+                .iter()
+                .zip(&materials)
+                .map(|(c, m)| smc::Contact {
+                    bodies: [c.bodies.0, c.bodies.1],
+                    shapes: [c.shapes.0, c.shapes.1],
+                    point_a: c.point_a,
+                    point_b: c.point_b,
+                    normal: c.normal,
+                    depth: c.depth,
+                    effective_radius: c.effective_radius,
+                    material: *m,
+                })
+                .collect();
+            let out = smc::body_forces(&settings, &bodies, &contacts, &mut history)?;
+            overflows = out.overflows;
+            for ((&b, f), t) in out.body.iter().zip(&out.force).zip(&out.torque) {
+                let (hf_f, hf_t) = (*f * dt, *t * dt);
+                for (k, x) in [hf_f.x, hf_f.y, hf_f.z, hf_t.x, hf_t.y, hf_t.z]
+                    .into_iter()
+                    .enumerate()
+                {
+                    hf[6 * b + k] += x;
+                }
+                forces[6 * b..6 * b + 6].copy_from_slice(&[f.x, f.y, f.z, t.x, t.y, t.z]);
+            }
+        } else if multistep {
+            // No contact persists through a step without contacts.
+            history.iter_mut().for_each(|h| h.neighbor = [-1, -1, -1]);
+        }
+
+        // ComputeInvMassMatrix: M_invk = v + M^-1 hf, the new velocity.
+        let rows = RigidRigid::new(
+            self.solver.solver_mode,
+            &[],
+            &[],
+            &row_bodies(&self.bodies, &outcome.active),
+            dt,
+            self.solver.alpha,
+            self.solver.contact_recovery_speed,
+            self.solver.use_full_inertia_tensor,
+        )?;
+        let velocity = rows.free_velocity(&v, &hf)?;
+        if !forces.iter().all(|x| x.is_finite()) {
+            return None;
+        }
+
+        // AdvanceDynamics.
+        let bodies = advance(&self.bodies, &outcome.active, &velocity, dt)?;
+        self.bodies = bodies;
+        self.collision = collision;
+        self.history = history;
+        self.time += dt;
+        self.contacts = outcome.contacts;
+        self.contact_materials = materials;
+        self.forces = forces;
+        self.total_overflows += overflows as u64;
+        Some(SmcReport {
+            contacts: self.contacts.len(),
+            overflows,
+        })
+    }
+}
+
+// The collision shapes of body `index` with one material per stored shape:
+// a mesh stores one shape per face, all with the material of the mesh.
+fn add_shapes<M: Copy>(
+    collision: &CollisionSystem,
+    materials: &[M],
+    index: usize,
+    shapes: &[(ShapeInstance, M)],
+) -> Option<(CollisionSystem, Vec<M>)> {
+    let mut collision = collision.clone();
+    let instances: Vec<ShapeInstance> = shapes.iter().map(|(s, _)| s.clone()).collect();
+    let first = if instances.is_empty() {
+        collision.shapes().len()
+    } else {
+        collision.add(index, FAMILY, MASK, &instances)?
+    };
+    let stored = collision.shapes().len() - first;
+    let mut out = materials.to_vec();
+    for (shape, material) in shapes {
+        let count = match &shape.shape {
+            ModelShape::TriangleMesh(faces) => faces.len(),
+            _ => 1,
+        };
+        out.extend(std::iter::repeat_n(*material, count));
+    }
+    (out.len() == materials.len() + stored).then_some((collision, out))
+}
+
+// UpdateRigidBodies: v from VariablesQbLoadSpeed, hf from
+// VariablesFbLoadForces into a cleared force vector, and the poses for the
+// collision system.
+fn load(bodies: &[RigidBody], gravity: Vec3, dt: f64) -> (Vec<f64>, Vec<f64>, Vec<BodyState>) {
+    let nb = bodies.len();
+    let mut v = Vec::with_capacity(6 * nb);
+    let mut hf = Vec::with_capacity(6 * nb);
+    let mut states = Vec::with_capacity(nb);
+    for b in bodies {
+        let w = b.angular_velocity_local();
+        let gyro = w.cross(mat_vec(&b.inertia, w));
+        let force = gravity * b.mass;
+        v.extend([b.velocity.x, b.velocity.y, b.velocity.z, w.x, w.y, w.z]);
+        hf.extend([
+            0. + dt * force.x,
+            0. + dt * force.y,
+            0. + dt * force.z,
+            0. + dt * (0. - gyro.x),
+            0. + dt * (0. - gyro.y),
+            0. + dt * (0. - gyro.z),
+        ]);
+        states.push(BodyState {
+            position: b.position,
+            rotation: b.rotation,
+            active: !b.fixed,
+            collide: b.collide,
+        });
+    }
+    (v, hf, states)
+}
+
+// The bodies as the rows and M^-1 read them.
+fn row_bodies(bodies: &[RigidBody], active: &[bool]) -> Vec<RowBody> {
+    bodies
+        .iter()
+        .zip(active)
+        .map(|(b, &active)| RowBody {
+            position: b.position,
+            rotation: b.rotation,
+            active,
+            inverse_mass: 1. / b.mass,
+            inverse_inertia: b.inverse_inertia,
+        })
+        .collect()
+}
+
+// AdvanceDynamics: scatter the new velocities to the active bodies, then
+// VariablesQbIncrementPosition and VariablesQbSetSpeed. None for a
+// non-finite state.
+fn advance(
+    bodies: &[RigidBody],
+    active: &[bool],
+    velocity: &[f64],
+    dt: f64,
+) -> Option<Vec<RigidBody>> {
+    let mut bodies = bodies.to_vec();
+    for (i, b) in bodies.iter_mut().enumerate() {
+        if !active[i] {
+            continue;
+        }
+        let lin = Vec3::new(velocity[6 * i], velocity[6 * i + 1], velocity[6 * i + 2]);
+        let w = Vec3::new(
+            velocity[6 * i + 3],
+            velocity[6 * i + 4],
+            velocity[6 * i + 5],
+        );
+        if !b.fixed {
+            increment_position(b, lin, w, dt);
+        }
+        b.velocity = lin;
+        b.rotation_dt = half(cross_q(b.rotation, Quat::new(0., w.x, w.y, w.z)));
+        if !b.position.is_finite() || !b.rotation.is_finite() || !b.rotation_dt.is_finite() {
+            return None;
+        }
+    }
+    Some(bodies)
 }
 
 // ChBody::VariablesQbIncrementPosition: pos' = pos + dt v and

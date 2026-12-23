@@ -182,7 +182,7 @@ fn finite(v: Vec3) -> bool {
     v.x.is_finite() && v.y.is_finite() && v.z.is_finite()
 }
 
-fn settings_valid(s: &Settings) -> bool {
+pub(super) fn settings_valid(s: &Settings) -> bool {
     [
         s.characteristic_velocity,
         s.min_slip_velocity,

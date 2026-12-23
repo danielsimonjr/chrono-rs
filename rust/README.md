@@ -2583,6 +2583,31 @@ A Wasm step takes at most 8192 contacts: 2048 boxes on a floor use 39.6 MiB.
 Bilateral constraints, shafts, motors and 3-DOF containers are not part of
 the step.
 
+### Multicore SMC time step
+
+`multicore_contact::system::SystemSmc` is the time step of
+ChSystemMulticoreSMC: `Setup` (the collision envelope kept at zero and, with
+the MultiStep model, 20 contact history slots per body, freed by any other
+model), `UpdateRigidBodies` as in the NSC step, the composite material of
+`ChContactContainerMulticoreSMC::AddContact`, `ProcessContacts` with the
+force kernel of `multicore_contact::smc`, `host_AddContactForces`
+(hf += h F), `v = v + M^-1 hf` and the same scatter. The
+[C++ comparison](tests/multicore_smc_step.rs) replays 50 compiled steps of a
+stack of three boxes and two spheres (Hertz from material properties,
+MultiStep, constant adhesion), 50 of a sphere, a spinning box with products
+of inertia and a second sphere on a slope (Hooke from user coefficients,
+OneStep, DMT adhesion, diagonal inertia) and 50 of two spheres that bounce
+off a floor (Flores, Perko adhesion, the history freed in the first step
+without contacts). Contacts, history overflows, every position, quaternion
+and velocity and `GetBodyContactForce` and `GetBodyContactTorque` of every
+body agree bit for bit natively; through `createMulticoreSmcSystem` in Wasm,
+whose `powf` comes from another math library, the largest
+difference is 4.4e-16. In the compiled kernel all contact points of one
+shape pair share one history slot, so a box on a floor counts its contact
+duration and tangential displacement once per point; the port keeps that
+behavior. A step that fails leaves the system unchanged. A Wasm step takes
+at most 8192 contacts: 2048 boxes on a floor use 14.6 MiB.
+
 ### Blender scene options
 
 To show mate axes, provide `frameLinks` with a list for each frame.
