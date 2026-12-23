@@ -532,6 +532,7 @@ test evidence can still have an implementation.
 | [ChApiVehicle.h](ChApiVehicle.h.tsv) | 4 | 4 | 4 | 4 |
 | [ChChassis.h](ChChassis.h.tsv) | 62 | 25 | 36 | 34 |
 | [ChDriveline.h](ChDriveline.h.tsv) | 8 | 6 | 7 | 6 |
+| [ChDriver.h](ChDriver.h.tsv) | 18 | 4 | 4 | 4 |
 | [ChEngine.h](ChEngine.h.tsv) | 11 | 7 | 7 | 7 |
 | [ChPart.h](ChPart.h.tsv) | 43 | 34 | 34 | 34 |
 | [ChPowertrainAssembly.h](ChPowertrainAssembly.h.tsv) | 8 | 4 | 4 | 4 |
@@ -539,6 +540,9 @@ test evidence can still have an implementation.
 | [ChTerrain.h](ChTerrain.h.tsv) | 17 | 11 | 11 | 11 |
 | [ChTransmission.h](ChTransmission.h.tsv) | 52 | 15 | 15 | 15 |
 | [ChVehicle.h](ChVehicle.h.tsv) | 70 | 33 | 43 | 43 |
+| [ChVehicleDataPath.h](ChVehicleDataPath.h.tsv) | 3 | 3 | 3 | 3 |
+| [ChVehicleOutput.h](ChVehicleOutput.h.tsv) | 2 | 2 | 2 | 2 |
+| [ChVehicleVisualSystem.h](ChVehicleVisualSystem.h.tsv) | 22 | 17 | 18 | 17 |
 | [ChWorldFrame.h](ChWorldFrame.h.tsv) | 14 | 2 | 2 | 2 |
 | [ChChassisConnectorArticulated.h](ChChassisConnectorArticulated.h.tsv) | 8 | 1 | 1 | 1 |
 | [ChChassisConnectorFifthWheel.h](ChChassisConnectorFifthWheel.h.tsv) | 6 | 1 | 1 | 1 |
@@ -709,7 +713,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 15256 | 4752 | 5608 | 5067 |
+| **All reviewed declarations** | 15301 | 4778 | 5635 | 5093 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

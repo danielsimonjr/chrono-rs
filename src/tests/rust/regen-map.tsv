@@ -84,6 +84,7 @@ vehicle-part.csv	vehicle-part		cpp.csv
 vehicle-world-frame.csv	vehicle-world-frame		cpp.csv
 vehicle-transmission.csv	vehicle-transmission		cpp.csv
 vehicle-chassis.csv	vehicle-chassis		cpp.csv
+vehicle-driver-inputs.csv	vehicle-driver-inputs		cpp.csv
 vehicle-balancer.csv	vehicle-balancer		cpp.csv
 vehicle-balancer-stop.csv	vehicle-balancer-stop		cpp.csv
 vehicle-balancer-inertia.csv	vehicle-balancer-inertia		cpp.csv

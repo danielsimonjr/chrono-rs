@@ -3,7 +3,8 @@
 //! `src/chrono_vehicle`: the object tags of `ChSubsysDefs.h`, the inertia
 //! composition of `ChPart`, the world frame of `ChWorldFrame`, the default
 //! queries of `ChTerrain`, the gear state machine of `ChTransmission` and the
-//! kinematic queries of `ChChassis` and `ChVehicle`.
+//! kinematic queries of `ChChassis` and `ChVehicle`, and the input state of
+//! `ChDriver`.
 //!
 //! The derived subsystems live in [crate::chassis], [crate::wheeled],
 //! [crate::driveline], [crate::powertrain] and [crate::driver]. The enumerated
@@ -14,6 +15,7 @@
 //! quaternions or proper rotation matrices.
 
 mod chassis;
+mod driver;
 mod part;
 mod tag;
 mod terrain;
@@ -22,6 +24,7 @@ mod world_frame;
 
 pub use crate::driveline::track::part_tag;
 pub use chassis::ChassisKinematics;
+pub use driver::{DriverCommands, LOG_HEADER};
 pub use part::{transform_inertia_matrix, InertiaSum, PartInertia};
 pub use tag::{extract_part_tag, extract_vehicle_tag, generate_tag};
 pub use terrain::{BaseTerrain, DEFAULT_FRICTION};

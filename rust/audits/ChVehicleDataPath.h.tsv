@@ -1,0 +1,4 @@
+name	line	rust	js	evidence
+SetVehicleDataPath(const std::string& path)	33	missing	missing	missing — String prefix state (default "../data/vehicle/"); rust/src/data_path.rs DataPaths holds the core data path and is the place for a vehicle prefix. Its outputs are strings, which the numeric fixture format cannot carry.
+GetVehicleDataPath()	36	missing	missing	missing — See SetVehicleDataPath.
+GetVehicleDataFile(const std::string& filename)	41	missing	missing	missing — Prefix concatenation; see SetVehicleDataPath. Vehicle JSON files are read from caller-given text in this port.

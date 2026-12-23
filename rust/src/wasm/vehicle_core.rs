@@ -1,6 +1,6 @@
 // Copyright (c) 2014 projectchrono.org. BSD license, see LICENSE.
 //! Stateless operations of [crate::vehicle_core] on the shared value buffer.
-use super::geometry::DATA;
+use super::geometry::{DATA, INPUT};
 use crate::{
     kinematics::MovingFrame,
     math::{Frame, Quat, Vec3},
@@ -8,14 +8,15 @@ use crate::{
     powertrain::DriveMode,
     vehicle_core::{
         extract_part_tag, extract_vehicle_tag, generate_tag, transform_inertia_matrix, BaseTerrain,
-        ChassisKinematics, GearBox, InertiaSum, PartInertia, ShiftEvent, ShiftMode,
-        TransmissionKind, WorldFrame, MAX_FORWARD_GEARS,
+        ChassisKinematics, DriverCommands, GearBox, InertiaSum, PartInertia, ShiftEvent, ShiftMode,
+        TransmissionKind, WorldFrame, LOG_HEADER, MAX_FORWARD_GEARS,
     },
 };
 use std::cell::RefCell;
 
 thread_local! {
     static GEARBOX: RefCell<Option<GearBox>> = const { RefCell::new(None) };
+    static DRIVER: RefCell<DriverCommands> = RefCell::new(DriverCommands::default());
 }
 
 /// Largest number of parts of one inertia composition (24 doubles each).
@@ -375,4 +376,69 @@ pub extern "C" fn transmission_gear_state() -> usize {
         data.extend(state);
         data.len()
     })
+}
+
+/// `ChDriver::SetSteering`, `SetThrottle`, `SetBraking` and `SetClutch`, all
+/// or none: false and no change if any value is NaN.
+#[no_mangle]
+pub extern "C" fn driver_commands_set(
+    steering: f64,
+    throttle: f64,
+    braking: f64,
+    clutch: f64,
+) -> bool {
+    if [steering, throttle, braking, clutch]
+        .iter()
+        .any(|x| x.is_nan())
+    {
+        return false;
+    }
+    DRIVER.with_borrow_mut(|d| {
+        d.set_steering(steering)
+            && d.set_throttle(throttle)
+            && d.set_braking(braking)
+            && d.set_clutch(clutch)
+    })
+}
+
+/// `GetInputs`: steering, throttle, braking and clutch in the shared buffer.
+#[no_mangle]
+pub extern "C" fn driver_commands_inputs() -> usize {
+    let i = DRIVER.with_borrow(DriverCommands::inputs);
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([i.steering, i.throttle, i.brake, i.clutch]);
+        data.len()
+    })
+}
+
+/// Text in the byte buffer: 0 the log header, 1 the log line at `time`, 2
+/// the ASCII checkpoint. Returns the byte count, 0 for another kind or a
+/// non-finite time.
+#[no_mangle]
+pub extern "C" fn driver_commands_text(kind: u32, time: f64) -> usize {
+    let text = DRIVER.with_borrow(|d| match kind {
+        0 => Some(LOG_HEADER.to_owned()),
+        1 if time.is_finite() => Some(d.log_line(time)),
+        2 => Some(d.checkpoint_text()),
+        _ => None,
+    });
+    let Some(text) = text else { return 0 };
+    INPUT.with_borrow_mut(|bytes| {
+        bytes.clear();
+        bytes.extend_from_slice(text.as_bytes());
+        bytes.len()
+    })
+}
+
+/// `ReadCheckpoint` from the text in the byte buffer.
+#[no_mangle]
+pub extern "C" fn driver_commands_read() -> bool {
+    let Some(ok) = INPUT.with_borrow(|bytes| {
+        let text = std::str::from_utf8(bytes).ok()?;
+        Some(DRIVER.with_borrow_mut(|d| d.read_checkpoint(text)))
+    }) else {
+        return false;
+    };
+    ok
 }

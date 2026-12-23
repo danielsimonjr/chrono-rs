@@ -9712,6 +9712,39 @@ export async function createGearBox(source, { manual = false, forward, reverse }
     };
 }
 
+// Input state of ChDriver: steering clamped to [-1, 1], throttle, braking and clutch to
+// [0, 1]; the log file lines and the ASCII checkpoint (six significant digits).
+export async function createDriverCommands(source) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.driver_commands_set === "function");
+    const text = (kind, time = 0) => {
+        const size = wasm.driver_commands_text(kind, time);
+        check(size > 0);
+        return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size));
+    };
+    const inputs = () => {
+        const [steering, throttle, braking, clutch] = geometryResult(wasm, wasm.driver_commands_inputs());
+        return { steering, throttle, braking, clutch };
+    };
+    return {
+        inputs,
+        set(values) {
+            check(values && typeof values === "object");
+            const { steering, throttle, braking, clutch } = { ...inputs(), ...values };
+            check([steering, throttle, braking, clutch].every(x => typeof x === "number"));
+            check(wasm.driver_commands_set(steering, throttle, braking, clutch));
+        },
+        logHeader: () => text(0),
+        logLine(time) { check(Number.isFinite(time)); return text(1, time); },
+        checkpoint: () => text(2),
+        readCheckpoint(checkpoint) {
+            check(typeof checkpoint === "string" && checkpoint.length > 0 && checkpoint.length <= 1 << 20);
+            writeText(wasm, checkpoint);
+            check(wasm.driver_commands_read());
+        },
+    };
+}
+
 export async function createVehicle(source, { position = [0, 0, 0], yaw = 0, speed = 0, friction = 0.8 } = {}) {
     const wasm = await instantiate(source);
     const scene = rigidApi(wasm, [0, 0, 0], { vehicleMounted: true });
