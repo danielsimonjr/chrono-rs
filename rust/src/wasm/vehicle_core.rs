@@ -175,9 +175,15 @@ fn operation(op: u32, d: &[f64]) -> Option<Vec<f64>> {
         // The ChChassis and ChVehicle queries: world, COM frame (7), REF in COM
         // (7), COM velocity, angular velocity, acceleration and angular
         // acceleration in world axes, terrain normal, a REF point, drag
-        // coefficient, area and air density.
-        (6, [w, rest @ ..]) if rest.len() == 35 => {
+        // coefficient, area, air density and the compiled quirks flag (0 or
+        // 1) of the attitude angles. The yaw follows the terrain pitch.
+        (6, [w, rest @ ..]) if rest.len() == 36 => {
             let (world, _) = world(*w, &[])?;
+            let quirks = match rest[35] {
+                0. => false,
+                1. => true,
+                _ => return None,
+            };
             let k = ChassisKinematics {
                 com: MovingFrame {
                     frame: frame(rest)?,
@@ -212,9 +218,16 @@ fn operation(op: u32, d: &[f64]) -> Option<Vec<f64>> {
             ] {
                 out.extend([u.x, u.y, u.z]);
             }
-            let (roll, pitch) = k.roll_pitch()?;
+            let (roll, pitch, yaw) = k.roll_pitch_yaw(&world, quirks)?;
             let (terrain_roll, terrain_pitch) = k.roll_pitch_on(v(&rest[26..]))?;
-            out.extend([roll, pitch, k.slip_angle(), terrain_roll, terrain_pitch]);
+            out.extend([
+                roll,
+                pitch,
+                k.slip_angle(),
+                terrain_roll,
+                terrain_pitch,
+                yaw,
+            ]);
             Some(out)
         }
         // ChChassisRear::Initialize behind a front chassis at rest or moving:

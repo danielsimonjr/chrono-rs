@@ -42,7 +42,7 @@ for (const r of rows) {
         const s = states.get(`${r[1]},${r[2]}`);
         const motion = { velocity: r.slice(4, 7), angularVelocity: r.slice(7, 10), acceleration: r.slice(10, 13),
             angularAcceleration: r.slice(13, 16) };
-        const out = POINTS.map(point => core.chassisQueries(s, motion, { yUp, point, normal: r.slice(16, 19), drag: [0.5, 2.5, 1.2] }));
+        const out = POINTS.map(point => core.chassisQueries(s, motion, { yUp, point, normal: r.slice(16, 19), drag: [0.5, 2.5, 1.2], compiledQuirks: true }));
         const a = out[0];
         const actual = [...a.linearVelocity, ...a.rates, a.speed, a.comSpeed, ...a.rates, a.turnRate];
         for (const o of out) actual.push(...o.pointLocation, ...o.pointVelocity, ...o.pointAcceleration);
@@ -68,4 +68,15 @@ assert.throws(() => core.chassisQueries(s, { velocity: [Infinity, 0, 0] }), Rang
 assert.throws(() => core.chassisQueries(s, {}, { drag: [1, NaN, 1] }), RangeError);
 assert.throws(() => core.initializeRearChassis(s, [0, 0], [0, 0, 0], { position: [0, 0, 0], rotation: [1, 0, 0, 0] }), RangeError);
 assert.ok(core.chassisQueries(s, {}, { drag: [0.5, 2, 1.2] }).dragForce[0] === 0);
+// A level vehicle yawed 0.5 rad about the world vertical: the attitude angles are
+// those of the ISO world in a Y-up world too, and C++ gives a roll of -π/2 there.
+{
+    const yaw = [Math.cos(0.25), 0, Math.sin(0.25), 0];
+    const level = core.initializeChassis({ yUp: true, com: { position: [0, 0, 0], rotation: [1, 0, 0, 0] },
+        position: [1, 2, 3], rotation: yaw, speed: 1 });
+    const q = core.chassisQueries(level, {}, { yUp: true });
+    assert.ok(Math.abs(q.roll) < 1e-15 && Math.abs(q.pitch) < 1e-15 && Math.abs(q.yaw - 0.5) < 1e-15, `${q.roll} ${q.pitch} ${q.yaw}`);
+    const c = core.chassisQueries(level, {}, { yUp: true, compiledQuirks: true });
+    assert.ok(Math.abs(c.roll + Math.PI / 2) < 1e-15, `${c.roll}`);
+}
 console.log(`vehicle-chassis: largest error ${worst}`);

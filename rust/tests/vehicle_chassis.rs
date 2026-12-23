@@ -135,7 +135,7 @@ fn chassis_queries_match_cpp() {
                 push(&mut out, k.drag_force(0.5, 2.5, 1.2).unwrap());
                 // The drag acts at the COM with no torque.
                 out.extend([0.; 6]);
-                let (roll, pitch) = k.roll_pitch().unwrap();
+                let (roll, pitch, _) = k.roll_pitch_yaw(&w, true).unwrap();
                 let (troll, tpitch) = k.roll_pitch_on(normal).unwrap();
                 out.extend([roll, pitch, k.slip_angle(), troll, tpitch]);
                 worst = worst.max(close(&out, &r[19..], &format!("motion {:?}", &r[..4])));
@@ -226,4 +226,82 @@ fn rigid_chassis_feeds_the_same_queries() {
     assert!((k.point_location(Vec3::X) - direct.point_location(Vec3::X)).norm() < 1e-12);
     assert!(k.slip_angle().abs() < 1e-12);
     assert!(chassis.kinematics(&System::new(Vec3::ZERO)).is_none());
+}
+
+/// The same tilted, turning chassis in the ISO world and in a Y-up world
+/// (positions, axes and motion re-expressed with `FromISO`) has the same
+/// attitude, slope, rates and accelerations. `ChVehicle::GetRoll` and
+/// `GetPitch` read the Cardan angles of the raw REF rotation, which in a
+/// Y-up world holds the world rotation as well: `compiled_quirks` gives
+/// that result, which the C++ table holds for world 1.
+#[test]
+fn y_up_world_gives_the_iso_attitude_and_motion() {
+    let iso = WorldFrame::iso();
+    let y_up = WorldFrame::y_up();
+    let to_y = |v: Vec3| y_up.from_iso(v);
+    // Yaw 0.7, pitch -0.2 (nose up), roll 0.15 (left side up): ZYX order.
+    let attitude = Quat::from_axis_angle(Vec3::Z, 0.7)
+        * Quat::from_axis_angle(Vec3::Y, -0.2)
+        * Quat::from_axis_angle(Vec3::X, 0.15);
+    let com = Frame::new(Vec3::new(0.4, 0.1, 0.3), Quat::IDENTITY);
+    let p = Vec3::new(3., -2., 1.5);
+    let a = ChassisKinematics::initialize(&iso, p, attitude, 6., com).unwrap();
+    // C++ takes the initial rotation in the world frame: R^T A R.
+    let wq = y_up.quaternion();
+    let b = ChassisKinematics::initialize(&y_up, to_y(p), wq.conjugate() * attitude * wq, 6., com)
+        .unwrap();
+    let mut a = a;
+    a.com.angular_velocity = Vec3::new(0.1, -0.05, 0.6);
+    a.com.acceleration = Vec3::new(1.5, 4., -0.3);
+    a.com.angular_acceleration = Vec3::new(0.2, 0.1, -0.4);
+    let mut b = b;
+    b.com.velocity = to_y(a.com.velocity);
+    b.com.angular_velocity = to_y(a.com.angular_velocity);
+    b.com.acceleration = to_y(a.com.acceleration);
+    b.com.angular_acceleration = to_y(a.com.angular_acceleration);
+    let near = |x: f64, y: f64, what: &str| assert!((x - y).abs() < 1e-14, "{what}: {x} vs {y}");
+    let nearv =
+        |x: Vec3, y: Vec3, what: &str| assert!((x - y).norm() < 1e-14, "{what}: {x:?} vs {y:?}");
+    let (ra, pa, ya) = a.roll_pitch_yaw(&iso, false).unwrap();
+    let (rb, pb, yb) = b.roll_pitch_yaw(&y_up, false).unwrap();
+    near(ra, 0.15, "roll");
+    near(pa, -0.2, "pitch");
+    near(ya, 0.7, "yaw");
+    near(rb, ra, "y-up roll");
+    near(pb, pa, "y-up pitch");
+    near(yb, ya, "y-up yaw");
+    // The compiled angles agree in ISO and differ in Y-up.
+    assert_eq!(a.roll_pitch_yaw(&iso, true), a.roll_pitch_yaw(&iso, false));
+    let (rq, _, _) = b.roll_pitch_yaw(&y_up, true).unwrap();
+    assert!((rq - rb).abs() > 1.);
+    // Slope: a terrain tilted 0.1 rad about the ISO X axis.
+    let normal = Quat::from_axis_angle(Vec3::X, 0.1).rotate(Vec3::Z);
+    let (sa, ta) = a.roll_pitch_on(normal).unwrap();
+    let (sb, tb) = b.roll_pitch_on(to_y(normal)).unwrap();
+    near(sa, sb, "terrain roll");
+    near(ta, tb, "terrain pitch");
+    // Lateral acceleration and the other REF-frame quantities.
+    for local in [Vec3::ZERO, Vec3::new(-2., 1., -0.5)] {
+        nearv(
+            a.point_acceleration(local),
+            b.point_acceleration(local),
+            "acceleration",
+        );
+        nearv(
+            to_y(a.point_location(local)),
+            b.point_location(local),
+            "location",
+        );
+        nearv(
+            to_y(a.point_velocity(local)),
+            b.point_velocity(local),
+            "velocity",
+        );
+    }
+    nearv(a.rates(), b.rates(), "rates");
+    near(a.turn_rate(&iso), b.turn_rate(&y_up), "turn rate");
+    near(a.slip_angle(), b.slip_angle(), "slip angle");
+    near(a.speed(), b.speed(), "speed");
+    let (ga, gb) = (a.rotation(&iso), b.rotation(&y_up));
+    nearv(to_y(ga.rotate(Vec3::X)), gb.rotate(Vec3::X), "GetRot axes");
 }

@@ -9666,19 +9666,22 @@ export async function createVehicleCore(source) {
         },
         // ChChassis and ChVehicle queries for a chassis state with COM motion in world axes
         // {velocity, angularVelocity, acceleration, angularAcceleration}, a REF point,
-        // a terrain normal and the drag [Cd, area m², air density kg/m³].
-        chassisQueries(state, motion, { yUp = false, point = [0, 0, 0], normal = [0, 0, 1], drag = [0, 0, 0] } = {}) {
-            check(typeof yUp === "boolean" && motion && typeof motion === "object");
+        // a terrain normal and the drag [Cd, area m², air density kg/m³]. Roll, pitch and
+        // yaw are the ISO attitude angles in every world frame; `compiledQuirks` gives the
+        // C++ GetRoll and GetPitch, the angles of the raw REF rotation.
+        chassisQueries(state, motion, { yUp = false, point = [0, 0, 0], normal = [0, 0, 1], drag = [0, 0, 0], compiledQuirks = false } = {}) {
+            check(typeof yUp === "boolean" && typeof compiledQuirks === "boolean" && motion && typeof motion === "object");
             const m = k => quaternionTuple(motion[k] ?? [0, 0, 0], 3);
             const r = run(6, [Number(yUp), ...frame(state.com), ...frame(state.referenceInCom), ...m("velocity"),
                 ...m("angularVelocity"), ...m("acceleration"), ...m("angularAcceleration"),
-                ...quaternionTuple(normal, 3), ...quaternionTuple(point, 3), ...quaternionTuple(drag, 3)]);
+                ...quaternionTuple(normal, 3), ...quaternionTuple(point, 3), ...quaternionTuple(drag, 3),
+                Number(compiledQuirks)]);
             return {
                 position: r.slice(0, 3), linearVelocity: r.slice(3, 6), rates: r.slice(6, 9),
                 rotation: r.slice(9, 13), speed: r[13], comSpeed: r[14], turnRate: r[15],
                 pointLocation: r.slice(16, 19), pointVelocity: r.slice(19, 22), pointAcceleration: r.slice(22, 25),
                 dragForce: r.slice(25, 28), roll: r[28], pitch: r[29], slipAngle: r[30],
-                terrainRoll: r[31], terrainPitch: r[32],
+                terrainRoll: r[31], terrainPitch: r[32], yaw: r[33],
             };
         },
     };

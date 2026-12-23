@@ -193,11 +193,34 @@ impl ChassisKinematics {
         Some(Vec3::new(-fx * signum(vx), 0., 0.))
     }
 
-    /// `ChVehicle::GetRoll` and `GetPitch`: the X (roll) and Y (pitch) angles
-    /// of the Z-Y-X Cardan sequence of the REF rotation.
-    pub fn roll_pitch(&self) -> Option<(f64, f64)> {
-        let angles = self.reference().frame.rotation.cardan_zyx()?;
-        Some((angles.y, angles.x))
+    /// The REF rotation seen from the ISO frame: `R_world q_REF`, which maps
+    /// the vehicle axes (X forward, Y left, Z up) to ISO axes.
+    pub fn attitude(&self, world: &WorldFrame) -> Quat {
+        world.quaternion() * self.reference().frame.rotation
+    }
+
+    /// `ChVehicle::GetRoll` and `GetPitch`, and the yaw: the rotations about
+    /// X (roll, left side up is positive), Y (pitch, front down is positive)
+    /// and Z (yaw) of the Z-Y-X Cardan sequence of [Self::attitude], in rad.
+    ///
+    /// C++ takes the Cardan angles of the raw REF rotation, which in a world
+    /// frame other than ISO holds the world rotation too: in a Y-up world a
+    /// level vehicle has a roll of -π/2 (ChVehicle.cpp:287 and :292). The
+    /// header documents the ISO angles, which this function returns in
+    /// every world frame; `compiled_quirks` gives the C++ angles. Both agree
+    /// in an ISO world.
+    pub fn roll_pitch_yaw(
+        &self,
+        world: &WorldFrame,
+        compiled_quirks: bool,
+    ) -> Option<(f64, f64, f64)> {
+        let rotation = if compiled_quirks {
+            self.reference().frame.rotation
+        } else {
+            self.attitude(world)
+        };
+        let angles = rotation.cardan_zyx()?;
+        Some((angles.y, angles.x, angles.z))
     }
 
     /// `ChVehicle::GetRoll(terrain)` and `GetPitch(terrain)`: the signed
