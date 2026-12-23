@@ -33,6 +33,7 @@ fn eight_falling_spheres_load_the_fixed_floor() {
     let weight = 8. * 5. * gravity;
     for nsc in [false, true] {
         let mut world = System::new(gravity);
+        world.joint_solver = chrono_rs::joints::Solver::Psor;
         world.contact_stiffness = 2e4;
         world.contact_damping = 500.;
         assert!(world.set_friction(0.4, 0.2));
@@ -70,6 +71,7 @@ fn oblique_sliding_impact_reports_world_force_and_torque_at_each_center() {
     let velocity = 10. * slip - Vec3::Z;
     for nsc in [false, true] {
         let mut world = System::new(Vec3::ZERO);
+        world.joint_solver = chrono_rs::joints::Solver::Psor;
         world.contact_stiffness = 1000.;
         world.contact_damping = 0.;
         assert!(world.set_friction(0.2, 0.1));
@@ -114,6 +116,7 @@ fn oblique_sliding_impact_reports_world_force_and_torque_at_each_center() {
 fn only_successful_steps_publish_reports_and_restart_clears_them() {
     for nsc in [false, true] {
         let mut world = System::new(-9.81 * Vec3::Z);
+        world.joint_solver = chrono_rs::joints::Solver::Psor;
         let ground = world.add_body(floor());
         // The penalty law needs an overlap to carry the ball. NSC corrects any overlap in one
         // step, as ChContactNSC, so its ball starts at rest on the floor, inside the envelope.
@@ -174,6 +177,7 @@ fn scalar_smc_ignores_envelopes_and_keeps_sharp_and_rounded_supports() {
     for margin in [0., 1. / 128.] {
         for cylinder in [false, true] {
             let mut world = System::new(Vec3::ZERO);
+            world.joint_solver = chrono_rs::joints::Solver::Psor;
             world.mesh_contact_mode = MeshContactMode::Scalar;
             assert!(world.set_smc(Some(Smc::default())));
             let mut support = if cylinder {

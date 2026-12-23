@@ -64,6 +64,7 @@ fn bodies(id: usize) -> (System, [Frame; 2]) {
         ),
     };
     let mut world = System::new(Vec3::Z * -9.80665);
+    world.joint_solver = chrono_rs::joints::Solver::Psor;
     for i in 0..2 {
         let mut body = Body::new([2., 5.][i], x[i]).unwrap();
         body.inertia = [v(0.05, 0.06, 0.1), v(0.2, 0.15, 0.12)][i];

@@ -13,7 +13,7 @@ CreatePathShape	111	rust/src/render/model.rs Scene::add_path	createRenderScene.l
 CreateUnitSegment	116	rust/src/render/shapes.rs unit_segment	createRenderScene.lines	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — One segment along Y.
 CreateSpringShape	121	rust/src/render/shapes.rs unit_spring	createRenderScene.lines	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — The helix ends one step before the end point, as in the C++.
 CreateGrid	127	rust/src/render/shapes.rs grid	createRenderScene.lines	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Integer half of an odd count, as in the C++.
-assignCompileTraversal	129	missing	missing	missing — Vulkan resource compilation.
+assignCompileTraversal	129	missing — n/a: compile traversal of the replaced Vulkan scene graph; rust/gpu/src/render.rs Renderer builds its own pipelines	missing — n/a: compile traversal of the replaced Vulkan scene graph; rust/gpu/src/render.rs Renderer builds its own pipelines	missing — n/a: compile traversal of the replaced Vulkan scene graph; rust/gpu/src/render.rs Renderer builds its own pipelines
 struct ShapeData	132	rust/src/render/shapes.rs Geometry	createRenderScene.mesh	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Indices have 32 bits.
 BoxShapeData	139	rust/src/render/shapes.rs unit_box	createRenderScene.shape	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Equal buffers.
 DieShapeData	143	rust/src/render/shapes.rs unit_die	createRenderScene.shape	rust/tests/vsg_shapes.rs + rust/tests/render_scene.mjs — Equal buffers.

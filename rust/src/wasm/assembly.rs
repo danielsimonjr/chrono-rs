@@ -843,6 +843,12 @@ pub extern "C" fn set_nsc(
     WORLD.with_borrow_mut(|system| system.set_nsc(material))
 }
 
+/// `System::set_spring_damper`: the linear penalty contact law, without NSC or SMC contacts.
+#[no_mangle]
+pub extern "C" fn set_spring_damper() {
+    WORLD.with_borrow_mut(System::set_spring_damper);
+}
+
 #[no_mangle]
 pub extern "C" fn set_hertz(enabled: u32) -> bool {
     enabled <= 1 && WORLD.with_borrow_mut(|system| system.set_hertz(enabled == 1))

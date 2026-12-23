@@ -426,9 +426,9 @@ fn vehicle_root(
     {
         return None;
     }
-    if root.number_or("Minimum Turning Radius", 1.)? <= 0. {
-        return None;
-    }
+    // WheeledVehicle::Create takes any number for both limits.
+    root.number_or("Minimum Turning Radius", 20.)?;
+    root.number_or("Maximum Steering Angle (deg)", 0.)?;
     let base = root.object("Chassis")?;
     let drive = root.object("Driveline")?;
     if !base.only_keys(&["Input File"]) || !drive.only_keys(&["Input File", "Suspension Indexes"]) {
@@ -437,6 +437,18 @@ fn vehicle_root(
     let chassis = chassis(base, parts, omit_contact)?;
     chassis.driver?;
     Some((root, chassis))
+}
+
+/// `Minimum Turning Radius` in metres (20 when absent) and `Maximum Steering
+/// Angle (deg)` in radians (None when absent), as WheeledVehicle::Create
+/// reads them: any number, CH_DEG_TO_RAD being CH_PI / 180.
+fn steering_limits(root: &Object) -> Option<(f64, Option<f64>)> {
+    let radius = root.number_or("Minimum Turning Radius", 20.)?;
+    let angle = match root.contains("Maximum Steering Angle (deg)") {
+        true => Some(root.number("Maximum Steering Angle (deg)")? * (std::f64::consts::PI / 180.)),
+        false => None,
+    };
+    Some((radius, angle))
 }
 
 // Avoid truncating fractional indices or saturating negative values to zero.
@@ -505,7 +517,6 @@ impl<D> MultiAxleDefinition<D> {
         if root.contains("Rear Chassis")
             || !(2..=4).contains(&entries.len())
             || !(1..=entries.len()).contains(&mounts.len())
-            || root.number_or("Maximum Steering Angle (deg)", 1.)? <= 0.
         {
             return None;
         }
@@ -531,6 +542,7 @@ impl<D> MultiAxleDefinition<D> {
             "Wheelbase",
             axles.first()?.location.x - axles.last()?.location.x,
         )?;
+        let (turning_radius, steering_angle) = steering_limits(&root)?;
         let result = Self {
             chassis,
             steering,
@@ -540,6 +552,8 @@ impl<D> MultiAxleDefinition<D> {
             driven,
             tire: None,
             wheelbase,
+            turning_radius,
+            steering_angle,
         };
         result.valid_layout().then_some(result)
     }
@@ -580,7 +594,6 @@ impl WalkingBeamSpec {
             || back.number("Chassis Index")? != -1.
             || !beam.only_keys(&["Input File", "Subchassis Location", "Chassis Index"])
             || beam.number("Chassis Index")? != 0.
-            || root.number_or("Maximum Steering Angle (deg)", 1.)? <= 0.
         {
             return None;
         }
@@ -595,6 +608,7 @@ impl WalkingBeamSpec {
             axle(last, parts, Mount::WalkingRear(inertia), brake_part, None)?,
         ];
         let spacing = axles[0].location.x - (main.rear.x - rear.front?.x + axles[2].location.x);
+        let (turning_radius, steering_angle) = steering_limits(&root)?;
         let result = Self {
             vehicle: MultiAxleSpec {
                 chassis: main,
@@ -605,6 +619,8 @@ impl WalkingBeamSpec {
                 driven: driven_axles(drive, wheels, 3)?,
                 tire: None,
                 wheelbase: root.number_or("Wheelbase", spacing)?,
+                turning_radius,
+                steering_angle,
             },
             rear,
             connector,
@@ -634,15 +650,11 @@ impl<D, B> VehicleDefinition<D, B> {
         let articulated = root.contains("Rear Chassis");
         let simple = matches!(kind, LineKind::Simple);
         let (steering, mount) = if articulated {
-            // The connector, not a steering subsystem, defines the yaw limit.
-            if simple || root.number_or("Maximum Steering Angle (deg)", 0.)? != 0. {
+            if simple {
                 return None;
             }
             (articulation(&root, parts, omit_contact)?, Frame::IDENTITY)
         } else {
-            if root.number_or("Maximum Steering Angle (deg)", 1.)? <= 0. {
-                return None;
-            }
             let [mounting] = root.objects("Steering Subsystems")? else {
                 return None;
             };
@@ -687,13 +699,7 @@ impl<D, B> VehicleDefinition<D, B> {
         };
         let (line, wheels) = driveline(resolve(drive, "Input File", parts)?)?;
         let driven = driven_axles(drive, Some(wheels), axles.len())?;
-        // WheeledVehicle::Create: CH_DEG_TO_RAD is CH_PI / 180.
-        let steering_angle = match root.contains("Maximum Steering Angle (deg)") {
-            true => {
-                Some(root.number("Maximum Steering Angle (deg)")? * (std::f64::consts::PI / 180.))
-            }
-            false => None,
-        };
+        let (turning_radius, steering_angle) = steering_limits(&root)?;
         Some(Self {
             chassis,
             steering,
@@ -703,7 +709,7 @@ impl<D, B> VehicleDefinition<D, B> {
             driven,
             tire: None,
             wheelbase,
-            turning_radius: root.number_or("Minimum Turning Radius", 20.)?,
+            turning_radius,
             steering_angle,
         })
     }
@@ -889,7 +895,7 @@ mod tests {
             VEHICLE.replace("WheeledVehicle", "TrackedVehicle"),
             VEHICLE.replace("3.378", "0"),
             VEHICLE.replace("7.62", r#""7.62""#),
-            VEHICLE.replace("30.23", "-1"),
+            VEHICLE.replace("30.23", r#""30.23""#),
             VEHICLE.replace("0.98699637, 0, 0.16074256, 0", "0, 0, 0, 0"),
             VEHICLE.replace("0.98699637, 0, 0.16074256, 0", "1, 0, 0"),
             VEHICLE.replace("-1.688965", "2"),
@@ -913,6 +919,9 @@ mod tests {
         ] {
             assert!(VehicleSpec::from_json(&text, &files).is_none(), "{text}");
         }
+        // WheeledVehicle::Create keeps a negative angle.
+        let spec = VehicleSpec::from_json(&VEHICLE.replace("30.23", "-1"), &files).unwrap();
+        assert_eq!(spec.steering_angle, Some(-std::f64::consts::PI / 180.));
     }
 
     #[test]
@@ -1052,10 +1061,6 @@ mod tests {
             ACV.replace(r#""Rear Chassis": ["#, r#""Rear Chassis": [{},"#),
             ACV.replacen('{', r#"{"Steering Subsystems":[{}],"#, 1),
             ACV.replace(
-                r#""Maximum Steering Angle (deg)": 0"#,
-                r#""Maximum Steering Angle (deg)": 2"#,
-            ),
-            ACV.replace(
                 r#""Suspension Input File":"#,
                 r#""Steering Index":0,"Suspension Input File":"#,
             ),
@@ -1068,6 +1073,17 @@ mod tests {
             assert_ne!(bad, ACV);
             assert!(VehicleSpec::from_json(&bad, &files).is_none(), "{bad}");
         }
+        // WheeledVehicle::Create keeps any declared angle of an articulated vehicle.
+        let edited = ACV.replace(
+            r#""Maximum Steering Angle (deg)": 0"#,
+            r#""Maximum Steering Angle (deg)": 2"#,
+        );
+        assert_ne!(edited, ACV);
+        let spec = VehicleSpec::from_json(&edited, &files).unwrap();
+        assert_eq!(
+            spec.steering_angle,
+            Some(2. * (std::f64::consts::PI / 180.))
+        );
         let connector = "articulated_chassis/ACV_Connector.json";
         let original = files
             .insert(

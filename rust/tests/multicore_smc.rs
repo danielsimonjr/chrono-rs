@@ -65,6 +65,8 @@ fn settings(r: &[f64]) -> Settings {
         min_slip_velocity: r[7],
         min_roll_velocity: r[8],
         min_spin_velocity: r[9],
+        // The compiled duration growth of the replayed kernel.
+        compiled_quirks: true,
         step: r[10],
     }
 }
