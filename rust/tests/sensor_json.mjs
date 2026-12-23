@@ -105,6 +105,14 @@ for (const [k, [file, differs]] of optical.entries()) {
 }
 assert.equal(differing, 2);
 assert.equal((await readSensorJson(module, optical[1][0])).settings.lens, "fov");
+// A file without a filter list whose text holds "Filters" as a value is
+// read as natively; the export does not search the text for the key.
+{
+    const named = optical[1][0].replace('"Lens Model"', '"Name": "Filters", "Lens Model"');
+    const read = await readSensorJson(module, named);
+    assert.equal(read.settings.lens, "fov");
+    assert.equal(read.filters.length, 0);
+}
 assert.equal((await readSensorJson(module, optical[9][0])).settings.returnMode, 4);
 // Rejections: another template for a typed reader, an unknown filter, a bad
 // size, a lidar beyond the ray limit, and the text limit.

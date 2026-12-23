@@ -933,7 +933,7 @@ pub extern "C" fn dynamics_add_json(parent: usize, time: f64, seed: u32, quirks:
             .map_or((text, None), |(t, n)| (t, Some(n)));
         let offset = offset.ok_or(sensor::json::JsonError::Invalid("offset"))?;
         let s = sensor::json::read_sensor_json(text, template, parent, offset, seed, time)?;
-        if text.contains("\"Filters\"") {
+        if has_filter_list(text) {
             sensor::json::check_filter_list_json(text, s.kind())?;
         }
         Ok(s)
@@ -946,6 +946,13 @@ pub extern "C" fn dynamics_add_json(parent: usize, time: f64, seed: u32, quirks:
         Err(sensor::json::JsonError::Unsupported(_)) => -2,
         Err(_) => -1,
     }
+}
+
+/// True when the sensor file has a top-level `Filters` member, the list
+/// that ReadFilterListJSON reads. A `"Filters"` text inside a value is not
+/// a list.
+fn has_filter_list(text: &str) -> bool {
+    crate::json::Value::parse(text).is_some_and(|d| d.get("Filters").is_some())
 }
 
 /// Read the camera, lidar or radar file in INPUT with ReadCameraSensorJSON,
@@ -975,7 +982,7 @@ pub extern "C" fn sensor_json_read(quirks: u32) -> usize {
             (t, Some(n).filter(|n| !n.is_empty()))
         });
         let s = sensor::json::read_optical_sensor_json(text, template, quirks == 1).ok()?;
-        let filters = if text.contains("\"Filters\"") {
+        let filters = if has_filter_list(text) {
             sensor::json::read_filter_list_json(text).ok()?
         } else {
             Vec::new()
