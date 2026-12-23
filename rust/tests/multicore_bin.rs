@@ -1,272 +1,199 @@
-// Compare the original ChSystemMulticoreNSC simulated by multicore-bin.sh.
-use chrono_rs::{
-    math::{Quat, Vec3},
-    multicore_contact::{
-        sliding::{Ball, Sliding, Wall},
-        spheres::{FixedBox, Partner, Settings, Sphere},
-    },
-};
+//! The tilted bin of demo_MCORE_ballsNSC.cpp and a translating bin, each a
+//! compiled ChSystemMulticoreNSC run (src/tests/rust/multicore-bin.sh),
+//! replayed by `SystemNsc` from shapes to motion: the multicore collision
+//! system finds the contacts, the step solves and integrates them.
+use chrono_rs::collision::system::{ModelShape, ShapeInstance};
+use chrono_rs::math::{Quat, Vec3};
+use chrono_rs::multicore_contact::settings::SolverSettings;
+use chrono_rs::multicore_contact::system::{RigidBody, SystemNsc};
+use chrono_rs::multicore_contact::Mode;
+use chrono_rs::physics::contact_material::ContactMaterialNsc;
+
+/// Largest absolute difference of the contact force on the bin (N), its
+/// torque (N·m), and the position (m), linear velocity (m/s) and angular
+/// velocity (rad/s) of the probed balls, declared before any comparison,
+/// for the tilted bin and the translating bin. They are the limits of the
+/// earlier replay of this table. The replay is not bit for bit: the forces
+/// differ at contact onset by about 1e-12 relative (step 383 of the tilted
+/// bin, step 1 of the translating bin), and the APGD of 100 iterations at a
+/// tolerance of 1e-6 m/s keeps the best iterate, whose choice amplifies the
+/// difference in the pile. Measured: 8.2e-4, 2.1e-4, 1.3e-11, 2.5e-8,
+/// 4.6e-8 (tilted) and 1.2e-7, 2.3e-7, 1.3e-12, 7.8e-11, 1.3e-9
+/// (translating).
+const TILTED: [f64; 5] = [1e-3, 1e-3, 1e-9, 2e-7, 2e-7];
+const TRANSLATING: [f64; 5] = [1e-6, 1e-6, 1e-10, 1e-9, 1e-8];
 const DT: f64 = 0.001;
 const BELT: Vec3 = Vec3::new(0.5, 0.125, 0.0625);
-fn ball(position: Vec3) -> Ball {
-    Ball {
-        sphere: Sphere {
-            position,
-            velocity: Vec3::ZERO,
-            mass: 1.,
-            radius: 0.15,
-        },
-        angular_velocity: Vec3::ZERO,
-    }
+
+fn material() -> ContactMaterialNsc {
+    let mut m = ContactMaterialNsc::default();
+    m.friction.set_friction(0.4);
+    m
 }
-fn scene(moving: bool) -> (Vec<Ball>, Vec<Wall>) {
-    let angle = if moving {
+
+fn about_y(angle: f64) -> Quat {
+    Quat::new((angle / 2.).cos(), 0., (angle / 2.).sin(), 0.)
+}
+
+// AddContainer: utils::AddBoxContainer of a 4 × 4 × 1 bin with 0.2 walls
+// at (0, 0, 0.5) in the body frame, faces Z-, X-, X+, Y-, Y+ in that order.
+fn bin(position: Vec3, rotation: Quat, velocity: Vec3) -> RigidBody {
+    let mut b = RigidBody::new(1., Vec3::new(1., 1., 1.), Vec3::ZERO, position, rotation).unwrap();
+    b.set_fixed(true);
+    assert!(b.set_velocity(velocity));
+    b
+}
+
+fn walls() -> Vec<(ShapeInstance, ContactMaterialNsc)> {
+    let wall = |center: Vec3, size: Vec3| {
+        let shape = ShapeInstance {
+            shape: ModelShape::Box { half: size * 0.5 },
+            position: center,
+            rotation: Quat::IDENTITY,
+        };
+        (shape, material())
+    };
+    vec![
+        wall(Vec3::new(0., 0., -0.1), Vec3::new(4., 4., 0.2)),
+        wall(Vec3::new(-2.1, 0., 0.5), Vec3::new(0.2, 4., 1.)),
+        wall(Vec3::new(2.1, 0., 0.5), Vec3::new(0.2, 4., 1.)),
+        wall(Vec3::new(0., -2.1, 0.5), Vec3::new(4., 0.2, 1.)),
+        wall(Vec3::new(0., 2.1, 0.5), Vec3::new(4., 0.2, 1.)),
+    ]
+}
+
+fn ball(sys: &mut SystemNsc, mass: f64, position: Vec3, velocity: Vec3, omega: Vec3) {
+    let inertia = 2.0 / 5.0 * mass * 0.15 * 0.15;
+    let mut b = RigidBody::new(
+        mass,
+        Vec3::new(inertia, inertia, inertia),
+        Vec3::ZERO,
+        position,
+        Quat::IDENTITY,
+    )
+    .unwrap();
+    assert!(b.set_velocity(velocity));
+    assert!(b.set_angular_velocity_parent(omega));
+    let sphere = ShapeInstance {
+        shape: ModelShape::Sphere { radius: 0.15 },
+        position: Vec3::ZERO,
+        rotation: Quat::IDENTITY,
+    };
+    sys.add_body(b, &[(sphere, material())]).unwrap();
+}
+
+fn scene(moving: bool) -> SystemNsc {
+    let mut sys = SystemNsc::new();
+    sys.collision_mut().set_envelope(0.01).unwrap();
+    sys.collision_mut()
+        .set_grid_resolution([10, 10, 10])
+        .unwrap();
+    let s = SolverSettings {
+        solver_mode: Mode::Sliding,
+        max_iteration_normal: 100,
+        max_iteration_sliding: 100,
+        max_iteration_spinning: 0,
+        tolerance: 0.001,
+        alpha: 0.,
+        contact_recovery_speed: 10000.,
+        ..SolverSettings::default()
+    };
+    sys.set_solver_settings(s);
+    let tilt = if moving {
         0.
     } else {
         std::f64::consts::PI / 20.
     };
-    let orientation = Quat::from_axis_angle(Vec3::Y, angle);
-    let wall = |center: Vec3, half: Vec3| Wall {
-        shape: FixedBox {
-            center: orientation.rotate(center),
-            half,
-        },
-        orientation,
-        velocity: if moving { BELT } else { Vec3::ZERO },
-    };
-    let walls = vec![
-        wall(Vec3::new(0., 0., -0.1), Vec3::new(2., 2., 0.1)),
-        wall(Vec3::new(-2.1, 0., 0.5), Vec3::new(0.1, 2., 0.5)),
-        wall(Vec3::new(2.1, 0., 0.5), Vec3::new(0.1, 2., 0.5)),
-        wall(Vec3::new(0., -2.1, 0.5), Vec3::new(2., 0.1, 0.5)),
-        wall(Vec3::new(0., 2.1, 0.5), Vec3::new(2., 0.1, 0.5)),
-    ];
-    let mut balls = Vec::new();
+    sys.add_body(bin(Vec3::ZERO, about_y(tilt), Vec3::ZERO), &walls())
+        .unwrap();
     if moving {
-        balls.push(ball(0.15 * Vec3::Z));
-        balls[0].angular_velocity = 0.5 * Vec3::Y;
-        balls.push(ball(0.45 * Vec3::Z));
-        balls[1].sphere.mass = 1.5;
-        balls.push(ball(Vec3::new(1.85, 0., 0.15)));
-        balls[2].sphere.velocity = 0.75 * Vec3::X;
+        ball(
+            &mut sys,
+            1.,
+            Vec3::new(0., 0., 0.15),
+            Vec3::ZERO,
+            Vec3::new(0., 0.5, 0.),
+        );
+        ball(
+            &mut sys,
+            1.5,
+            Vec3::new(0., 0., 0.45),
+            Vec3::ZERO,
+            Vec3::ZERO,
+        );
+        let v = Vec3::new(0.75, 0., 0.);
+        ball(&mut sys, 1., Vec3::new(1.85, 0., 0.15), v, Vec3::ZERO);
     } else {
-        for i in -2..=2 {
-            for j in -2..=2 {
-                balls.push(ball(Vec3::new(0.4 * f64::from(i), 0.4 * f64::from(j), 1.)));
+        for ix in -2..=2 {
+            for iy in -2..=2 {
+                let p = Vec3::new(0.4 * f64::from(ix), 0.4 * f64::from(iy), 1.);
+                ball(&mut sys, 1., p, Vec3::ZERO, Vec3::ZERO);
             }
         }
     }
-    (balls, walls)
-}
-
-fn csv_vec(row: &[f64], i: usize) -> Vec3 {
-    Vec3::new(row[i], row[i + 1], row[i + 2])
+    sys
 }
 
 #[test]
-fn chrono_multicore_tilted_bin_and_prescribed_translation() {
+fn tilted_bin_and_translating_bin_follow_the_compiled_system() {
     let mut csv = include_str!("multicore-bin.csv").lines();
-    let solver = Sliding::default();
+    let mut worst = [[0_f64; 5]; 2];
+    let mut rows = 0;
     for moving in [false, true] {
-        let (mut balls, mut walls) = scene(moving);
-        let (mut parallel, mut split) = (balls.clone(), walls.clone());
-        let mut peaks = [0_f64; 5];
+        let limits = if moving { TRANSLATING } else { TILTED };
+        let mut sys = scene(moving);
         for step in 1..=if moving { 128 } else { 512 } {
-            let before = balls.clone();
-            let result = solver.step(&mut balls, &mut walls, DT, 1).unwrap();
-            assert_eq!(
-                result,
-                solver.step(&mut parallel, &mut split, DT, 8).unwrap()
-            );
-            assert_eq!(balls, parallel);
-            assert_eq!(walls, split);
-            assert!(result.residual.is_finite());
-            assert_eq!(result.iterations == [0, 0], result.hits.is_empty());
             if moving {
-                let expected = Vec3::new(0., 0., -0.1) + (step as f64 * DT) * BELT;
-                assert!((walls[0].shape.center - expected).norm() < 1e-14);
+                // bin->SetPos((step - 1) dt belt) and SetPosDt(belt).
+                let p = BELT * ((step - 1) as f64 * DT);
+                *sys.body_mut(0).unwrap() = bin(p, Quat::IDENTITY, BELT);
             }
-            let mut force = Vec3::ZERO;
-            let mut torque = Vec3::ZERO;
-            let center = if moving {
-                BELT * ((step - 1) as f64 * DT)
-            } else {
-                Vec3::ZERO
-            };
-            let mut p = vec![Vec3::ZERO; balls.len()];
-            let mut spin = vec![Vec3::ZERO; balls.len()];
-            for h in &result.hits {
-                let c = h.contact;
-                let s = before[c.sphere].sphere;
-                assert!(c.impulse >= 0.);
-                let tangent = h.impulse - c.impulse * c.normal;
-                assert!(tangent.norm() <= f64::from(0.4_f32) * c.impulse + 1e-13);
-                p[c.sphere] += h.impulse;
-                spin[c.sphere] -= s.radius * c.normal.cross(h.impulse);
-                match c.partner {
-                    Partner::Sphere(j) => {
-                        p[j] -= h.impulse;
-                        spin[j] -= before[j].sphere.radius * c.normal.cross(h.impulse);
-                    }
-                    Partner::Box(_) => {
-                        let arm = s.position - (s.radius + c.gap) * c.normal - center;
-                        force -= h.impulse / DT;
-                        torque -= arm.cross(h.impulse) / DT;
-                    }
-                }
-            }
-            for (i, b) in balls.iter().enumerate() {
-                let s = before[i].sphere;
-                let dv = b.sphere.velocity - s.velocity - DT * solver.settings.gravity;
-                let dw = b.angular_velocity - before[i].angular_velocity;
-                assert!((dv * s.mass - p[i]).norm() < 1e-13);
-                assert!((dw * (0.4 * s.mass * s.radius * s.radius) - spin[i]).norm() < 1e-13);
-            }
+            let report = sys.step(DT).unwrap();
             if !moving && step < 376 && step != 1 && step % 64 != 0 {
                 continue;
             }
-            let values = csv
+            let values: Vec<f64> = csv
                 .next()
                 .unwrap()
                 .split(',')
-                .map(|x| x.parse::<f64>().unwrap())
-                .collect::<Vec<_>>();
+                .map(|x| x.parse().unwrap())
+                .collect();
             assert_eq!(values.len(), 36);
-            assert!(values.iter().all(|v| v.is_finite()));
+            let what = format!("moving {moving} step {step}");
             assert_eq!(
                 values[..3],
                 [
-                    u8::from(moving) as f64,
+                    f64::from(u8::from(moving)),
                     step as f64,
-                    result.hits.len() as f64
-                ]
+                    report.contacts as f64
+                ],
+                "{what}"
             );
-            peaks[0] = peaks[0].max((force - csv_vec(&values, 3)).norm_inf());
-            peaks[1] = peaks[1].max((torque - csv_vec(&values, 6)).norm_inf());
-            for (probe, i) in [0, balls.len() / 2, balls.len() - 1]
-                .into_iter()
-                .enumerate()
-            {
-                let b = balls[i];
-                for (k, v) in [b.sphere.position, b.sphere.velocity, b.angular_velocity]
-                    .into_iter()
-                    .enumerate()
-                {
-                    let diff = (v - csv_vec(&values, 9 + 9 * probe + 3 * k)).norm_inf();
-                    peaks[k + 2] = peaks[k + 2].max(diff);
+            let forces = sys.contact_forces().unwrap();
+            let q = sys.bodies()[0].rotation();
+            let torque = q.rotate(Vec3::new(forces[3], forces[4], forces[5]));
+            let mut got = vec![
+                forces[0], forces[1], forces[2], torque.x, torque.y, torque.z,
+            ];
+            let n = sys.bodies().len();
+            for i in [1, n / 2, n - 1] {
+                let b = &sys.bodies()[i];
+                let w = b.rotation().rotate(b.angular_velocity_local());
+                for v in [b.position(), b.velocity(), w] {
+                    got.extend([v.x, v.y, v.z]);
                 }
             }
+            for (j, (a, e)) in got.iter().zip(&values[3..]).enumerate() {
+                let kind = if j < 6 { j / 3 } else { 2 + (j - 6) % 9 / 3 };
+                let err = (a - e).abs();
+                let peak = &mut worst[usize::from(moving)][kind];
+                *peak = peak.max(err);
+                assert!(err < limits[kind], "{what} value {j}: {a} vs {e}");
+            }
+            rows += 1;
         }
-        // C++ accumulates sparse products in a rotated body basis.
-        // Dot-product rounding can select different best APGD iterates.
-        // The C++ stop threshold is 1e-6 m/s at dt=1e-3 s.
-        let limits = if moving {
-            [1e-6, 1e-6, 1e-10, 1e-9, 1e-8]
-        } else {
-            [1e-3, 1e-3, 1e-9, 2e-7, 2e-7]
-        };
-        assert!(
-            peaks.into_iter().zip(limits).all(|(p, t)| p < t),
-            "moving={moving}, peak errors {peaks:?}"
-        );
     }
     assert_eq!(csv.next(), None);
-}
-
-#[test]
-fn two_spheres_along_y_hit_the_orthogonalization_fallback() {
-    let solver = Sliding {
-        normal_iterations: 0,
-        settings: Settings {
-            gravity: Vec3::ZERO,
-            ..Settings::default()
-        },
-        tolerance: 1e-7,
-        ..Sliding::default()
-    };
-    let mut balls = [ball(Vec3::ZERO), ball(0.3 * Vec3::Y)];
-    balls[1].sphere.velocity = Vec3::X * 0.7 - Vec3::Y;
-    let result = solver.step(&mut balls, &mut [], DT, 4).unwrap();
-    assert_eq!(result.hits.len(), 1);
-    let h = result.hits[0];
-    // Equal mass pair at zero gap. Normal mobility 2, tangent mobility
-    // 2*(1 + 5/2) = 7. Sticking impulse is inside the friction cone.
-    assert!((h.impulse - Vec3::new(-0.1, 0.5, 0.)).norm() < 1e-8);
-    assert_eq!(result.iterations[0], 0);
-    assert!(result.iterations[1] > 0);
-    assert!(result.residual < 2e-8);
-}
-
-#[test]
-fn failure_does_not_advance_balls_or_boxes() {
-    let (mut balls, mut walls) = scene(true);
-    let initial = (balls.clone(), walls.clone());
-    for bad in [
-        Sliding {
-            friction: -1.,
-            ..Default::default()
-        },
-        Sliding {
-            tolerance: f64::NAN,
-            ..Default::default()
-        },
-        Sliding {
-            normal_iterations: 1025,
-            ..Default::default()
-        },
-    ] {
-        assert!(bad.step(&mut balls, &mut walls, DT, 1).is_none());
-    }
-    assert!(Sliding::default()
-        .step(&mut balls, &mut walls, DT, 9)
-        .is_none());
-    assert!(Sliding::default()
-        .step(&mut balls, &mut walls, f64::MAX, 1)
-        .is_none());
-    walls[0].orientation = Quat::new(0., 0., 0., 0.);
-    assert!(Sliding::default()
-        .step(&mut balls, &mut walls, DT, 1)
-        .is_none());
-    walls[0] = initial.1[0];
-    assert_eq!((balls, walls), initial);
-}
-
-#[test]
-fn one_iteration_exposes_the_apgd_line_search_and_residual() {
-    // Inverse mass 3. Backtracking doubles L from 1 to 2 to 4,
-    // so the first trial accepted is 2/4, leaving 0.5 m/s closing.
-    let mut b = ball(0.125 * Vec3::Z);
-    b.sphere.radius = 0.125;
-    b.sphere.mass = 1. / 3.;
-    b.sphere.velocity = -2. * Vec3::Z;
-    let mut floor = Wall {
-        shape: FixedBox {
-            center: -0.5 * Vec3::Z,
-            half: Vec3::new(1., 1., 0.5),
-        },
-        orientation: Quat::IDENTITY,
-        velocity: Vec3::ZERO,
-    };
-    let solver = Sliding {
-        settings: Settings {
-            gravity: Vec3::ZERO,
-            iterations: 1,
-            ..Settings::default()
-        },
-        normal_iterations: 0,
-        friction: 0.,
-        ..Sliding::default()
-    };
-    let result = solver
-        .step(
-            core::slice::from_mut(&mut b),
-            core::slice::from_mut(&mut floor),
-            DT,
-            1,
-        )
-        .unwrap();
-    assert_eq!(result.iterations, [0, 1]);
-    assert_eq!(result.hits[0].impulse, 0.5 * Vec3::Z);
-    assert_eq!(b.sphere.velocity, -0.5 * Vec3::Z);
-    assert!((result.residual - 0.5).abs() < 1e-14);
+    assert_eq!(rows, 143 + 128);
+    eprintln!("multicore bin: {rows} rows, largest errors {worst:?}");
 }
