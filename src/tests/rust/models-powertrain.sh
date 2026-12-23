@@ -1,22 +1,41 @@
 #!/usr/bin/env bash
 # Usage: bash models-powertrain.sh BUILD OUT
-# Reads the EngineSimpleMap and AutomaticTransmissionSimpleMap classes of the
-# HMMWV, Sedan and CityBus models (chrono_models/vehicle) and writes into OUT:
+# Reads the EngineSimpleMap, EngineSimple and AutomaticTransmissionSimpleMap
+# classes of the ARTcar, BMW E90, CityBus, FEDA, Gator, G500, Generic, HMMWV,
+# Jeep Cherokee and Sedan models, then of the Kraz, MTV and Unimog U401 models,
+# and the EngineShafts and AutomaticTransmissionShafts classes of the Duro and
+# FMTV (chrono_models/vehicle), and writes into OUT:
 #  - models.tsv: their parameters after Initialize, as the JSON keys of the
-#    templates EngineSimpleMap and AutomaticTransmissionSimpleMap (see
-#    models-doc.h for the columns). Speeds are in RPM, as the templates read
-#    them. This is rust/src/vehicle_models/powertrain.tsv.
+#    templates EngineSimpleMap, EngineSimple and AutomaticTransmissionSimpleMap
+#    (see models-doc.h for the columns). Map speeds are in RPM, as the
+#    templates read them; the EngineSimple speed is in rad/s. This is
+#    rust/src/vehicle_models/powertrain.tsv.
 #  - powertrain.csv: each engine and transmission pair in a ChPowertrainAssembly
 #    on a prescribed sweep of drive mode, throttle and driveshaft speed.
-#    Columns: variant (0 HMMWV, 1 Sedan, 2 CityBus), step, drive mode (0
+#    Columns: variant (the pairs in the order of main, from 0), step, drive mode (0
 #    forward, 1 neutral, 2 reverse), throttle, driveshaft speed [rad/s], then
 #    after Synchronize: gear, gear ratio, motorshaft speed [rad/s], engine
 #    torque [N.m] and driveshaft torque [N.m].
 #  - shift.csv: the same columns with the engine speed 1e-9 (relative) below and
 #    above each upshift point, then above and below each downshift point.
+#  - shafts.csv: the EngineShafts and AutomaticTransmissionShafts classes of
+#    the Duro and FMTV, one row each: index (0 Duro_EngineShafts, 1
+#    Duro_AutomaticTransmissionShafts, 2 FMTV_EngineShafts, 3
+#    FMTV_AutomaticTransmissionShafts, 4 FMTV_AutomaticTransmissionShafts with
+#    the capacity factor map of the C++ JSON template read from
+#    data/vehicle/mtv/powertrain/FMTV_AutomaticTransmissionShafts.json), then
+#    the numbers of engine_values and transmission_values of
+#    models-powertrain.h. The class fills its capacity factor map, documented
+#    as a function of the speed ratio, with an engine torque map in rad/s; the
+#    description of FMTV_AutomaticTransmissionShafts holds the map of the data
+#    file and a compiled row (models-doc.h) the map of the class, and its round
+#    trip compares row 4. Their descriptions, in the
+#    EngineShafts and AutomaticTransmissionShafts templates, follow the pairs
+#    in models.tsv.
 #  - roundtrip.csv: per variant, the largest difference, relative to
 #    max(1, |value|), between the rows of the classes and the rows of the C++
-#    JSON templates built from the exported keys.
+#    JSON templates built from the exported keys; the shaft classes follow
+#    the pairs.
 # The program reads private members of the compiled objects, so it is built
 # with -fno-access-control. The build needs Chrono_vehicle; the model sources
 # are compiled here.
@@ -37,131 +56,71 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include <iomanip>
 #include <iostream>
 #include <memory>
+#include <set>
 #include <sstream>
 #include "models-doc.h"
+#include "models-powertrain.h"
 
 #include "chrono_vehicle/ChPowertrainAssembly.h"
+#include "chrono_vehicle/powertrain/AutomaticTransmissionShafts.h"
 #include "chrono_vehicle/powertrain/AutomaticTransmissionSimpleMap.h"
+#include "chrono_vehicle/powertrain/EngineShafts.h"
+#include "chrono_vehicle/powertrain/EngineSimple.h"
 #include "chrono_vehicle/powertrain/EngineSimpleMap.h"
+#include "chrono_models/vehicle/artcar/ARTcar_AutomaticTransmissionSimpleMap.h"
+#include "chrono_models/vehicle/artcar/ARTcar_EngineSimpleMap.h"
+#include "chrono_models/vehicle/bmw/BMW_E90_AutomaticTransmissionSimpleMap.h"
+#include "chrono_models/vehicle/bmw/BMW_E90_EngineSimpleMap.h"
 #include "chrono_models/vehicle/citybus/CityBus_AutomaticTransmissionSimpleMap.h"
 #include "chrono_models/vehicle/citybus/CityBus_EngineSimpleMap.h"
+#include "chrono_models/vehicle/feda/FEDA_AutomaticTransmissionSimpleMap.h"
+#include "chrono_models/vehicle/feda/FEDA_EngineSimpleMap.h"
+#include "chrono_models/vehicle/gator/Gator_AutomaticTransmissionSimple.h"
+#include "chrono_models/vehicle/gator/Gator_AutomaticTransmissionSimpleMap.h"
+#include "chrono_models/vehicle/gator/Gator_EngineSimple.h"
+#include "chrono_models/vehicle/gator/Gator_EngineSimpleMap.h"
+#include "chrono_models/vehicle/gclass/G500_AutomaticTransmissionSimpleMap.h"
+#include "chrono_models/vehicle/gclass/G500_EngineSimpleMap.h"
+#include "chrono_models/vehicle/generic/powertrain/Generic_AutomaticTransmissionSimpleMap.h"
+#include "chrono_models/vehicle/generic/powertrain/Generic_EngineSimple.h"
+#include "chrono_models/vehicle/generic/powertrain/Generic_EngineSimpleMap.h"
 #include "chrono_models/vehicle/hmmwv/powertrain/HMMWV_AutomaticTransmissionSimpleMap.h"
 #include "chrono_models/vehicle/hmmwv/powertrain/HMMWV_EngineSimpleMap.h"
+#include "chrono_models/vehicle/jeep/Cherokee_AutomaticTransmissionSimpleMap.h"
+#include "chrono_models/vehicle/jeep/Cherokee_EngineSimpleMap.h"
 #include "chrono_models/vehicle/sedan/Sedan_AutomaticTransmissionSimpleMap.h"
 #include "chrono_models/vehicle/sedan/Sedan_EngineSimpleMap.h"
+#include "chrono_models/vehicle/duro/Duro_AutomaticTransmissionShafts.h"
+#include "chrono_models/vehicle/duro/Duro_EngineShafts.h"
+#include "chrono_models/vehicle/kraz/Kraz_tractor_AutomaticTransmissionSimpleMap.h"
+#include "chrono_models/vehicle/kraz/Kraz_tractor_EngineSimpleMap.h"
+#include "chrono_models/vehicle/mtv/powertrain/FMTV_AutomaticTransmissionShafts.h"
+#include "chrono_models/vehicle/mtv/powertrain/FMTV_AutomaticTransmissionSimple.h"
+#include "chrono_models/vehicle/mtv/powertrain/FMTV_AutomaticTransmissionSimpleMap.h"
+#include "chrono_models/vehicle/mtv/powertrain/FMTV_EngineShafts.h"
+#include "chrono_models/vehicle/mtv/powertrain/FMTV_EngineSimple.h"
+#include "chrono_models/vehicle/mtv/powertrain/FMTV_EngineSimpleMap.h"
+#include "chrono_models/vehicle/unimog/U401_AutomaticTransmissionSimpleMap.h"
+#include "chrono_models/vehicle/unimog/U401_EngineSimpleMap.h"
 
 using namespace chrono;
 using namespace chrono::vehicle;
 using modeldoc::Doc;
 
-static const double rpm = CH_RPM_TO_RAD_S;
+using namespace modelpower;
 
-static std::vector<std::pair<double, double>> in_rpm(const ChFunctionInterp& f) {
-    std::vector<std::pair<double, double>> p;
-    for (auto& [x, y] : f.GetTable())
-        p.push_back({x / rpm, y});
-    return p;
+// Top engine speed [rad/s] and the C++ template read from a description.
+static double max_speed(ChEngineSimpleMap& e) {
+    return e.GetMaxEngineSpeed();
 }
-
-static Doc engine(const std::string& vehicle, const std::string& name, ChEngineSimpleMap& e) {
-    Doc d;
-    modeldoc::header(d, vehicle, name, "Engine", "EngineSimpleMap");
-    d.n("Maximal Engine Speed RPM", e.GetMaxEngineSpeed() / rpm);
-    d.t("Map Full Throttle", in_rpm(e.m_full_throttle_map));
-    d.t("Map Zero Throttle", in_rpm(e.m_zero_throttle_map));
-    return d;
+static double max_speed(ChEngineSimple& e) {
+    return e.GetMaxSpeed();
 }
-
-static Doc transmission(const std::string& vehicle, const std::string& name, ChAutomaticTransmissionSimpleMap& t) {
-    Doc d;
-    modeldoc::header(d, vehicle, name, "Transmission", "AutomaticTransmissionSimpleMap");
-    const auto& g = t.m_gear_ratios;
-    d.n("Gear Box|Reverse Gear Ratio", g[0]);
-    d.v("Gear Box|Forward Gear Ratios", std::vector<double>(g.begin() + 1, g.end()));
-    std::vector<std::pair<double, double>> shifts;
-    for (auto& [down, up] : t.m_shift_points)
-        shifts.push_back({down / rpm, up / rpm});
-    d.t("Gear Box|Shift Points Map RPM", shifts);
-    return d;
+static std::shared_ptr<ChEngine> reread(ChEngineSimpleMap&, const std::string& file) {
+    return std::make_shared<EngineSimpleMap>(file);
 }
-
-struct Row {
-    int mode;
-    double throttle, speed;
-};
-
-// Up through every gear at full throttle, coasting down, a stop, reverse,
-// neutral, negative driveshaft speed and the return to forward. `top` is the
-// driveshaft speed that puts the engine at its maximum speed in top gear.
-static std::vector<Row> sweep(double top) {
-    std::vector<Row> rows;
-    auto ramp = [&](int n, int mode, double t0, double t1, double s0, double s1) {
-        for (int i = 0; i < n; i++) {
-            const double a = double(i) / n;
-            rows.push_back({mode, t0 + (t1 - t0) * a, s0 + (s1 - s0) * a});
-        }
-    };
-    ramp(120, 0, 1, 1, 0, 1.1 * top);
-    ramp(40, 0, 1, 0, 1.1 * top, 0.6 * top);
-    ramp(100, 0, 0, 0.3, 0.6 * top, 0);
-    ramp(6, 0, 0.5, 0.5, 0, 0);
-    ramp(20, 2, 0.8, 0.8, 0, -0.2 * top);
-    ramp(10, 1, 0.4, 0.4, -0.2 * top, 0.3 * top);
-    ramp(30, 0, 0.7, 0.7, 0.3 * top, 0.9 * top);
-    ramp(10, 0, 0.2, 0.2, -0.1 * top, -0.1 * top);
-    ramp(20, 0, 1, 0.6, 0.5 * top, 0.2 * top);
-    return rows;
-}
-
-// Two rows on each side of every shift point. The gearbox compares the engine
-// speed of the row before, so the second row past a point has the new gear.
-static std::vector<Row> probe(const ChAutomaticTransmissionSimpleMap& t) {
-    std::vector<Row> rows;
-    const int gears = int(t.m_shift_points.size());
-    auto hold = [&](int gear, double speed) {
-        for (int i = 0; i < 2; i++)
-            rows.push_back({0, 0.5, t.m_gear_ratios[gear] * speed});
-    };
-    for (int g = 1; g < gears; g++) {
-        hold(g, t.m_shift_points[g - 1].second * (1 - 1e-9));
-        hold(g, t.m_shift_points[g - 1].second * (1 + 1e-9));
-    }
-    for (int g = gears; g > 1; g--) {
-        hold(g, t.m_shift_points[g - 1].first * (1 + 1e-9));
-        hold(g, t.m_shift_points[g - 1].first * (1 - 1e-9));
-    }
-    return rows;
-}
-
-static std::string run(int variant,
-                       std::shared_ptr<ChEngine> e,
-                       std::shared_ptr<ChAutomaticTransmission> t,
-                       const std::vector<Row>& rows) {
-    auto p = chrono_types::make_shared<ChPowertrainAssembly>(e, t);
-    p->Initialize(nullptr);
-    std::ostringstream o;
-    o << std::setprecision(17);
-    int step = 0;
-    for (const Row& r : rows) {
-        t->SetDriveMode(r.mode == 0   ? ChAutomaticTransmission::DriveMode::FORWARD
-                        : r.mode == 1 ? ChAutomaticTransmission::DriveMode::NEUTRAL
-                                      : ChAutomaticTransmission::DriveMode::REVERSE);
-        DriverInputs in{0, r.throttle, 0, 0};
-        p->Synchronize(0.01 * step, in, r.speed);
-        o << variant << ',' << step++ << ',' << r.mode << ',' << r.throttle << ',' << r.speed << ','
-          << t->GetCurrentGear() << ',' << t->m_current_gear_ratio << ',' << t->GetOutputMotorshaftSpeed()
-          << ',' << e->GetOutputMotorshaftTorque() << ',' << t->GetOutputDriveshaftTorque() << '\n';
-    }
-    return o.str();
-}
-
-static double difference(const std::string& a, const std::string& b) {
-    std::istringstream x(a), y(b);
-    double worst = 0;
-    std::string p, q;
-    while (std::getline(x, p, ',') && std::getline(y, q, ','))
-        worst = std::max(worst, std::abs(std::stod(p) - std::stod(q)) / std::max(1.0, std::abs(std::stod(q))));
-    return (x.good() || y.good()) ? 1e300 : worst;
+static std::shared_ptr<ChEngine> reread(ChEngineSimple&, const std::string& file) {
+    return std::make_shared<EngineSimple>(file);
 }
 
 int main(int, char** argv) {
@@ -170,6 +129,7 @@ int main(int, char** argv) {
     std::ofstream shift(dir + "/shift.csv");
     trip << std::setprecision(17);
     int variant = 0;
+    std::set<std::string> written;
     auto pair = [&](const std::string& vehicle, auto engine_class, auto gearbox_class, const std::string& en,
                     const std::string& tn) {
         auto e = std::make_shared<decltype(engine_class)>("engine");
@@ -177,9 +137,11 @@ int main(int, char** argv) {
         e->Initialize(nullptr);
         t->Initialize(nullptr);
         Doc de = engine(vehicle, en, *e), dt = transmission(vehicle, tn, *t);
-        de.tsv(table);
-        dt.tsv(table);
-        const double top = e->GetMaxEngineSpeed() * t->m_gear_ratios.back();
+        // A class shared by two pairs has its rows once.
+        for (const Doc* d : {&de, &dt})
+            if (written.insert(d->name).second)
+                d->tsv(table);
+        const double top = max_speed(*e) * t->m_gear_ratios.back();
         std::ofstream(dir + "/engine.json") << de.json();
         std::ofstream(dir + "/transmission.json") << dt.json();
         double worst = 0;
@@ -187,36 +149,121 @@ int main(int, char** argv) {
             const std::string a = run(variant, std::make_shared<decltype(engine_class)>("engine"),
                                       std::make_shared<decltype(gearbox_class)>("transmission"), rows);
             const std::string b =
-                run(variant, std::make_shared<EngineSimpleMap>(dir + "/engine.json"),
+                run(variant, reread(*e, dir + "/engine.json"),
                     std::make_shared<AutomaticTransmissionSimpleMap>(dir + "/transmission.json"), rows);
             out << a;
-            worst = std::max(worst, difference(a, b));
+            // A gearbox with one forward gear has no shift points and no probe
+            // rows; modelpower::difference reads no row of either and reports
+            // a length mismatch for two empty texts.
+            if (!a.empty() || !b.empty())
+                worst = std::max(worst, difference(a, b));
         };
         both(csv, sweep(top));
         both(shift, probe(*t));
         trip << variant++ << ',' << vehicle << ',' << worst << '\n';
     };
-    pair("hmmwv", hmmwv::HMMWV_EngineSimpleMap("e"), hmmwv::HMMWV_AutomaticTransmissionSimpleMap("t"),
-         "HMMWV_EngineSimpleMap", "HMMWV_AutomaticTransmissionSimpleMap");
-    pair("sedan", sedan::Sedan_EngineSimpleMap("e"), sedan::Sedan_AutomaticTransmissionSimpleMap("t"),
-         "Sedan_EngineSimpleMap", "Sedan_AutomaticTransmissionSimpleMap");
+    // Engine and transmission of each pair, in alphabetical order of the folder.
+    pair("artcar", artcar::ARTcar_EngineSimpleMap("e"), artcar::ARTcar_AutomaticTransmissionSimpleMap("t"),
+         "ARTcar_EngineSimpleMap", "ARTcar_AutomaticTransmissionSimpleMap");
+    pair("bmw", bmw::BMW_E90_EngineSimpleMap("e"), bmw::BMW_E90_AutomaticTransmissionSimpleMap("t"),
+         "BMW_E90_EngineSimpleMap", "BMW_E90_AutomaticTransmissionSimpleMap");
     pair("citybus", citybus::CityBus_EngineSimpleMap("e"), citybus::CityBus_AutomaticTransmissionSimpleMap("t"),
          "CityBus_EngineSimpleMap", "CityBus_AutomaticTransmissionSimpleMap");
+    pair("feda", feda::FEDA_EngineSimpleMap("e"), feda::FEDA_AutomaticTransmissionSimpleMap("t"),
+         "FEDA_EngineSimpleMap", "FEDA_AutomaticTransmissionSimpleMap");
+    pair("gator", gator::Gator_EngineSimple("e"), gator::Gator_AutomaticTransmissionSimple("t"),
+         "Gator_EngineSimple", "Gator_AutomaticTransmissionSimple");
+    pair("gator", gator::Gator_EngineSimpleMap("e"), gator::Gator_AutomaticTransmissionSimpleMap("t"),
+         "Gator_EngineSimpleMap", "Gator_AutomaticTransmissionSimpleMap");
+    pair("gclass", gclass::G500_EngineSimpleMap("e"), gclass::G500_AutomaticTransmissionSimpleMap("t"),
+         "G500_EngineSimpleMap", "G500_AutomaticTransmissionSimpleMap");
+    pair("generic", generic::Generic_EngineSimpleMap("e"), generic::Generic_AutomaticTransmissionSimpleMap("t"),
+         "Generic_EngineSimpleMap", "Generic_AutomaticTransmissionSimpleMap");
+    pair("generic", generic::Generic_EngineSimple("e"), generic::Generic_AutomaticTransmissionSimpleMap("t"),
+         "Generic_EngineSimple", "Generic_AutomaticTransmissionSimpleMap");
+    pair("hmmwv", hmmwv::HMMWV_EngineSimpleMap("e"), hmmwv::HMMWV_AutomaticTransmissionSimpleMap("t"),
+         "HMMWV_EngineSimpleMap", "HMMWV_AutomaticTransmissionSimpleMap");
+    pair("jeep", jeep::Cherokee_EngineSimpleMap("e"), jeep::Cherokee_AutomaticTransmissionSimpleMap("t"),
+         "Cherokee_EngineSimpleMap", "Cherokee_AutomaticTransmissionSimpleMap");
+    pair("sedan", sedan::Sedan_EngineSimpleMap("e"), sedan::Sedan_AutomaticTransmissionSimpleMap("t"),
+         "Sedan_EngineSimpleMap", "Sedan_AutomaticTransmissionSimpleMap");
+    // Kraz, MTV and Unimog U401, after the pairs above.
+    pair("kraz", kraz::Kraz_tractor_EngineSimpleMap("e"), kraz::Kraz_tractor_AutomaticTransmissionSimpleMap("t"),
+         "Kraz_tractor_EngineSimpleMap", "Kraz_tractor_AutomaticTransmissionSimpleMap");
+    pair("mtv", fmtv::FMTV_EngineSimpleMap("e"), fmtv::FMTV_AutomaticTransmissionSimpleMap("t"), "FMTV_EngineSimpleMap",
+         "FMTV_AutomaticTransmissionSimpleMap");
+    pair("mtv", fmtv::FMTV_EngineSimple("e"), fmtv::FMTV_AutomaticTransmissionSimple("t"), "FMTV_EngineSimple",
+         "FMTV_AutomaticTransmissionSimple");
+    pair("unimog", unimog::U401_EngineSimpleMap("e"), unimog::U401_AutomaticTransmissionSimpleMap("t"),
+         "U401_EngineSimpleMap", "U401_AutomaticTransmissionSimpleMap");
+    // The shaft classes of the Duro and FMTV: their numbers, against the C++ templates built from the
+    // descriptions. Rows of shafts.csv count from 0; roundtrip.csv goes on with the variants.
+    std::ofstream shafts(dir + "/shafts.csv");
+    shafts << std::setprecision(17);
+    int index = 0;
+    auto shaft_row = [&](const std::string& vehicle, const std::string& name, const Doc& d, const Values& v,
+                         const Values& j) {
+        d.tsv(table);
+        shafts << index++;
+        for (double x : v)
+            shafts << ',' << x;
+        shafts << '\n';
+        trip << variant++ << ',' << vehicle << ',' << name << ',' << values_difference(v, j) << '\n';
+    };
+    auto engine_row = [&](const std::string& vehicle, ChEngineShafts& e, const std::string& name) {
+        Doc d = shafts_engine(vehicle, name, e);
+        std::ofstream(dir + "/engine.json") << d.json();
+        EngineShafts j(dir + "/engine.json");
+        shaft_row(vehicle, name, d, engine_values(e), engine_values(j));
+    };
+    auto gearbox_row = [&](const std::string& vehicle, ChAutomaticTransmissionShafts& t, const std::string& name,
+                           const std::vector<std::pair<double, double>>* capacity = nullptr) {
+        Doc d = shafts_transmission(vehicle, name, t, capacity);
+        std::ofstream(dir + "/transmission.json") << d.json();
+        AutomaticTransmissionShafts j(dir + "/transmission.json");
+        shaft_row(vehicle, name, d, transmission_values(t, capacity), transmission_values(j));
+    };
+    duro::Duro_EngineShafts de("e");
+    duro::Duro_AutomaticTransmissionShafts dt("t");
+    fmtv::FMTV_EngineShafts fe("e");
+    fmtv::FMTV_AutomaticTransmissionShafts ft("t");
+    engine_row("duro", de, "Duro_EngineShafts");
+    gearbox_row("duro", dt, "Duro_AutomaticTransmissionShafts");
+    engine_row("mtv", fe, "FMTV_EngineShafts");
+    {
+        // Row 3: the class as compiled; row 4 and the description: the map of the data file.
+        shafts << index++;
+        for (double x : transmission_values(ft))
+            shafts << ',' << x;
+        shafts << '\n';
+        AutomaticTransmissionShafts data(std::string(argv[2]) + "/data/vehicle/mtv/powertrain/FMTV_AutomaticTransmissionShafts.json");
+        const auto map = modelpower::table([&](auto& m) { data.SetTorqueConverterCapacityFactorMap(m); });
+        gearbox_row("mtv", ft, "FMTV_AutomaticTransmissionShafts", &map);
+    }
     std::remove((dir + "/engine.json").c_str());
     std::remove((dir + "/transmission.json").c_str());
-    if (!table || !csv || !trip || !shift)
+    if (!table || !csv || !trip || !shift || !shafts)
         throw std::runtime_error("failed to write the outputs");
 }
 CPP
 models="$root/src/chrono_models/vehicle"
 sources=()
-for class in hmmwv/powertrain/HMMWV_{EngineSimpleMap,AutomaticTransmissionSimpleMap} \
-    sedan/Sedan_{EngineSimpleMap,AutomaticTransmissionSimpleMap} \
-    citybus/CityBus_{EngineSimpleMap,AutomaticTransmissionSimpleMap}; do
+for class in artcar/ARTcar_{EngineSimpleMap,AutomaticTransmissionSimpleMap} \
+    bmw/BMW_E90_{EngineSimpleMap,AutomaticTransmissionSimpleMap} citybus/CityBus_{EngineSimpleMap,AutomaticTransmissionSimpleMap} \
+    feda/FEDA_{EngineSimpleMap,AutomaticTransmissionSimpleMap} \
+    gator/Gator_{EngineSimple,EngineSimpleMap,AutomaticTransmissionSimple,AutomaticTransmissionSimpleMap} \
+    gclass/G500_{EngineSimpleMap,AutomaticTransmissionSimpleMap} \
+    generic/powertrain/Generic_{EngineSimple,EngineSimpleMap,AutomaticTransmissionSimpleMap} \
+    hmmwv/powertrain/HMMWV_{EngineSimpleMap,AutomaticTransmissionSimpleMap} \
+    jeep/Cherokee_{EngineSimpleMap,AutomaticTransmissionSimpleMap} sedan/Sedan_{EngineSimpleMap,AutomaticTransmissionSimpleMap} \
+    duro/Duro_{EngineShafts,AutomaticTransmissionShafts} kraz/Kraz_tractor_{EngineSimpleMap,AutomaticTransmissionSimpleMap} \
+    mtv/powertrain/FMTV_{EngineShafts,EngineSimple,EngineSimpleMap,AutomaticTransmissionShafts} \
+    mtv/powertrain/FMTV_{AutomaticTransmissionSimple,AutomaticTransmissionSimpleMap} \
+    unimog/U401_{EngineSimpleMap,AutomaticTransmissionSimpleMap}; do
     sources+=("$models/$class.cpp")
 done
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -fno-access-control \
     -DCH_API_COMPILE_MODELS -I"$here" -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" \
     -isystem "$eigen" "$tmp/reference.cpp" "${sources[@]}" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/reference"
-"$tmp/reference" "$out"
+"$tmp/reference" "$out" "$root"

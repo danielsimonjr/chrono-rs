@@ -14,5 +14,5 @@ SetStartVal(double y0)	45	rust/src/chrono_archive/functions/library.rs FunctionL
 GetStartVal()	48	missing	missing	missing — The stateless law takes the intercept as an argument.
 SetAngularCoeff(double ang_coeff)	51	rust/src/chrono_archive/functions/library.rs FunctionLibrary::set_ramp	createFunctionLibrary.setRamp	rust/tests/core_rebind.rs + rust/tests/core_rebind.mjs — Edits intercept and slope together.
 GetAngularCoeff()	54	missing	missing	missing — The stateless law takes the slope as an argument.
-ArchiveOut(ChArchiveOut& archive_out)	57	rust/src/chrono_archive/functions/library.rs Law::payload	missing	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Writes m_y0 and m_ang_coeff.
-ArchiveIn(ChArchiveIn& archive_in)	60	rust/src/chrono_archive/functions.rs Functions::read	missing	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Reads m_y0 and m_ang_coeff.
+ArchiveOut(ChArchiveOut& archive_out)	57	rust/src/chrono_archive/functions/library.rs Law::payload	missing	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Writes m_y0 and m_ang_coeff.
+ArchiveIn(ChArchiveIn& archive_in)	60	rust/src/chrono_archive/functions.rs Functions::read	missing	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Reads m_y0 and m_ang_coeff.

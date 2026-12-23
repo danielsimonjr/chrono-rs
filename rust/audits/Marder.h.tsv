@@ -1,0 +1,33 @@
+name	line	rust	js	evidence
+Marder()	41	missing	missing	missing — The wrapper that builds a Marder_Vehicle, its powertrain and its options is not ported; the vehicle description covers the configuration it builds.
+Marder(ChSystem* system)	42	missing	missing	missing — The wrapper that builds a Marder_Vehicle, its powertrain and its options is not ported; the vehicle description covers the configuration it builds.
+~Marder()	44	missing	missing	missing — The wrapper that builds a Marder_Vehicle, its powertrain and its options is not ported; the vehicle description covers the configuration it builds.
+SetContactMethod(ChContactMethod val)	46	missing	missing	missing — The wrapper that builds a Marder_Vehicle, its powertrain and its options is not ported; the vehicle description covers the configuration it builds.
+SetCollisionSystemType(ChCollisionSystem::Type collsys_type)	47	missing	missing	missing — The wrapper that builds a Marder_Vehicle, its powertrain and its options is not ported; the vehicle description covers the configuration it builds.
+SetChassisFixed(bool val)	49	missing	missing	missing — The wrapper that builds a Marder_Vehicle, its powertrain and its options is not ported; the vehicle description covers the configuration it builds.
+SetChassisCollisionType(CollisionType val)	50	missing	missing	missing — The wrapper that builds a Marder_Vehicle, its powertrain and its options is not ported; the vehicle description covers the configuration it builds.
+SetBrakeType(BrakeType brake_type)	52	missing	missing	missing — The wrapper that builds a Marder_Vehicle, its powertrain and its options is not ported; the vehicle description covers the configuration it builds.
+SetInitPosition(const ChCoordsys<>& pos)	56	missing	missing	missing — The wrapper that builds a Marder_Vehicle, its powertrain and its options is not ported; the vehicle description covers the configuration it builds.
+SetInitFwdVel(double fwdVel)	57	missing	missing	missing — The wrapper that builds a Marder_Vehicle, its powertrain and its options is not ported; the vehicle description covers the configuration it builds.
+CreateTrack(bool val)	59	missing	missing	missing — The descriptions always assemble the track shoes, as CreateTrack(true).
+SetEngineType(EngineModelType val)	60	missing	missing	missing — The wrapper that builds a Marder_Vehicle, its powertrain and its options is not ported; the vehicle description covers the configuration it builds.
+SetTransmissionType(TransmissionModelType val)	61	missing	missing	missing — The wrapper that builds a Marder_Vehicle, its powertrain and its options is not ported; the vehicle description covers the configuration it builds.
+GetSystem()	63	missing	missing	missing — The wrapper that builds a Marder_Vehicle, its powertrain and its options is not ported; the vehicle description covers the configuration it builds.
+GetVehicle()	64	missing	missing	missing — The wrapper that builds a Marder_Vehicle, its powertrain and its options is not ported; the vehicle description covers the configuration it builds.
+GetChassis()	65	missing	missing	missing — The wrapper that builds a Marder_Vehicle, its powertrain and its options is not ported; the vehicle description covers the configuration it builds.
+GetChassisBody()	66	missing	missing	missing — The wrapper that builds a Marder_Vehicle, its powertrain and its options is not ported; the vehicle description covers the configuration it builds.
+GetDriveline()	67	missing	missing	missing — The wrapper that builds a Marder_Vehicle, its powertrain and its options is not ported; the vehicle description covers the configuration it builds.
+Initialize()	69	missing	missing	missing — The wrapper that builds a Marder_Vehicle, its powertrain and its options is not ported; the vehicle description covers the configuration it builds.
+SetAerodynamicDrag(double Cd, double area, double air_density)	71	missing	missing	missing — The wrapper that builds a Marder_Vehicle, its powertrain and its options is not ported; the vehicle description covers the configuration it builds.
+SetChassisVisualizationType(VisualizationType vis)	73	missing	missing	missing — The wrapper that builds a Marder_Vehicle, its powertrain and its options is not ported; the vehicle description covers the configuration it builds.
+SetSprocketVisualizationType(VisualizationType vis)	74	missing	missing	missing — The wrapper that builds a Marder_Vehicle, its powertrain and its options is not ported; the vehicle description covers the configuration it builds.
+SetIdlerVisualizationType(VisualizationType vis)	75	missing	missing	missing — The wrapper that builds a Marder_Vehicle, its powertrain and its options is not ported; the vehicle description covers the configuration it builds.
+SetRollerVisualizationType(VisualizationType vis)	76	missing	missing	missing — The wrapper that builds a Marder_Vehicle, its powertrain and its options is not ported; the vehicle description covers the configuration it builds.
+SetSuspensionVisualizationType(VisualizationType vis)	77	missing	missing	missing — The wrapper that builds a Marder_Vehicle, its powertrain and its options is not ported; the vehicle description covers the configuration it builds.
+SetIdlerWheelVisualizationType(VisualizationType vis)	78	missing	missing	missing — The wrapper that builds a Marder_Vehicle, its powertrain and its options is not ported; the vehicle description covers the configuration it builds.
+SetRoadWheelVisualizationType(VisualizationType vis)	79	missing	missing	missing — The wrapper that builds a Marder_Vehicle, its powertrain and its options is not ported; the vehicle description covers the configuration it builds.
+SetTrackShoeVisualizationType(VisualizationType vis)	80	missing	missing	missing — The wrapper that builds a Marder_Vehicle, its powertrain and its options is not ported; the vehicle description covers the configuration it builds.
+Synchronize(double time, const DriverInputs& driver_inputs)	82	missing	missing	missing — The wrapper that builds a Marder_Vehicle, its powertrain and its options is not ported; the vehicle description covers the configuration it builds.
+Synchronize(double time, ...)	83	missing	missing	missing — The wrapper that builds a Marder_Vehicle, its powertrain and its options is not ported; the vehicle description covers the configuration it builds.
+Advance(double step)	87	missing	missing	missing — The wrapper that builds a Marder_Vehicle, its powertrain and its options is not ported; the vehicle description covers the configuration it builds.
+LogConstraintViolations()	89	missing	missing	missing — The wrapper that builds a Marder_Vehicle, its powertrain and its options is not ported; the vehicle description covers the configuration it builds.

@@ -121,7 +121,8 @@ fn rotated_parallelogram_closes_at_both_locks_and_during_reversal() {
         world.step(dt).unwrap();
         let state = steering_state(&world, steering.actuator).unwrap();
         let rate = before.map_or(0., |t| (target - t) / dt);
-        let half = 0.5 * (held - target);
+        // The residual of the last Update holds the previous target; the first step updates afresh.
+        let half = 0.5 * (held - before.unwrap_or(target));
         let speed = (rate - 2. * (half.sin() / dt).clamp(-0.6, 0.6)) / half.cos();
         held += dt * speed;
         before = Some(target);
@@ -208,4 +209,62 @@ fn invalid_mounts_and_commands_leave_existing_assembly_unchanged() {
         assert!(!set_steering(&mut world, id, 0.));
     }
     assert_eq!(world.checkpoint().unwrap(), before);
+}
+
+/// ChPitmanArm sets the moments and products of each body in the steering
+/// frame (SetInertiaXX and SetInertiaXY). The link takes a principal frame that
+/// reproduces the full tensor; the arm keeps the steering frame.
+#[test]
+fn link_products_of_inertia_give_the_full_tensor() {
+    let products = r#""Products of Inertia": [0.0005, -0.0002, 0.0001]"#;
+    let text = HMMWV.replacen(r#""Products of Inertia":      [0, 0, 0]"#, products, 1);
+    let spec = PitmanSpec::from_json(&text).unwrap();
+    assert_eq!(spec.link.products, Vec3::new(0.0005, -0.0002, 0.0001));
+    assert_eq!(spec.arm.products, Vec3::ZERO);
+    let (mut world, mount) = scene(true);
+    let frame = world.body(0).unwrap().frame() * mount;
+    let steering = spec.install(&mut world, 0, mount).unwrap();
+    let link = world.body(steering.link).unwrap();
+    near(
+        link.position,
+        frame.transform_point(Vec3::new(0.129, 0., 0.)),
+        1e-12,
+    );
+    let (d, p) = (Vec3::new(0.252, 0.00233, 0.254), spec.link.products);
+    let tensor = [[d.x, p.x, p.y], [p.x, d.y, p.z], [p.y, p.z, d.z]];
+    let axes = [Vec3::X, Vec3::Y, Vec3::Z];
+    for (i, &u) in axes.iter().enumerate() {
+        for (j, &v) in axes.iter().enumerate() {
+            // u' T v in the steering frame equals the body tensor in world axes.
+            let (wu, wv) = (frame.rotation.rotate(u), frame.rotation.rotate(v));
+            let world_value: f64 = axes
+                .iter()
+                .zip([link.inertia.x, link.inertia.y, link.inertia.z])
+                .map(|(&e, m)| {
+                    let e = link.direction_to_world(e);
+                    m * e.dot(wu) * e.dot(wv)
+                })
+                .sum();
+            assert!((world_value - tensor[i][j]).abs() < 1e-15, "{i}{j}");
+        }
+    }
+    // The arm keeps the steering frame, in which Chrono writes its hinge rows.
+    let arm = world.body(steering.arm).unwrap();
+    near(
+        arm.direction_to_world(Vec3::X),
+        frame.rotation.rotate(Vec3::X),
+        1e-12,
+    );
+}
+
+#[test]
+fn rejects_indefinite_link_products_and_arm_products() {
+    let first = r#""Products of Inertia":      [0, 0, 0]"#;
+    for invalid in [
+        // Ixz above the geometric mean of Ixx and Izz: not positive definite.
+        HMMWV.replacen(first, r#""Products of Inertia": [0, 0.3, 0]"#, 1),
+        HMMWV.replace(first, r#""Products of Inertia": [0, 0.0001, 0]"#),
+    ] {
+        assert!(PitmanSpec::from_json(&invalid).is_none(), "{invalid}");
+    }
 }

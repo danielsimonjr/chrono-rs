@@ -1,0 +1,10 @@
+name	line	rust	js	evidence
+ChAxle(	42	rust/src/wheeled.rs AxleSpec	missing	missing — not compared with the compiled class; rust/tests/citybus.rs assembles axles.
+~ChAxle(	44	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
+SetOutput(	47	missing (output database)	missing	missing — Changes no number.
+Initialize(	57	rust/src/wheeled.rs AxleSpec::install_suspension and AxleSpec::install_wheels	missing	missing — not compared with the compiled class; rust/tests/citybus.rs assembles axles.
+Synchronize(	68	missing: AxleSpec holds data; no per-axle synchronize call	missing	missing — no Rust counterpart.
+Advance(	73	missing: AxleSpec holds data; no per-axle advance call	missing	missing — no Rust counterpart.
+GetWheels(	79	rust/src/wheeled.rs VehicleAssembly fields wheels and outer_wheels	missing	missing — not compared with the compiled class; rust/tests/citybus.rs assembles axles.
+GetWheel(	82	rust/src/wheeled.rs VehicleAssembly fields wheels and outer_wheels	missing	missing — not compared with the compiled class; rust/tests/citybus.rs assembles axles.
+GetBrake(	85	rust/src/wheeled.rs VehicleAssembly field brakes	missing	missing — not compared with the compiled class; rust/tests/citybus.rs assembles axles.

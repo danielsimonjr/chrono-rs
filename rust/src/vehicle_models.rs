@@ -3,19 +3,40 @@
 //! the compiled C++ classes by the `src/tests/rust/models-*.sh` generators into
 //! tables, and rendered as descriptions in the JSON schema of the matching
 //! template: the tires `FialaTire`, `TMeasyTire`, `TMsimpleTire`, `Pac89Tire`,
-//! `Pac02Tire` and `RigidTire` (`models-tires.sh`), and `EngineSimpleMap` and
-//! `AutomaticTransmissionSimpleMap` (`models-powertrain.sh`), `RigidChassis`,
-//! `Wheel` and `BrakeSimple` (`models-parts.sh`), the drivelines
+//! `Pac02Tire` and `RigidTire` (`models-tires.sh`), `EngineSimpleMap`,
+//! `EngineSimple` and `AutomaticTransmissionSimpleMap` (`models-powertrain.sh`),
+//! `RigidChassis`, `RigidChassisRear`, `ChassisConnectorTorsion`,
+//! `ChassisConnectorFifthWheel`, `Wheel`, `BrakeSimple` and `BrakeShafts`
+//! (`models-parts.sh`), `EngineShafts` and `AutomaticTransmissionShafts`
+//! (`models-powertrain.sh`), the drivelines
 //! `ShaftsDriveline2WD`, `ShaftsDriveline4WD` and `SimpleDriveline`
 //! (`models-drivelines.sh`), the steering mechanisms `PitmanArm`, `RackPinion`
 //! and `RotaryArm` (`models-steering.sh`), the `DoubleWishbone` suspensions
 //! (`models-wishbones.sh`), the `MultiLink` suspension
-//! (`models-multilink.sh`) and the `LeafspringAxle` of the CityBus rear
-//! (`models-leafsprings.sh`). The descriptions
+//! (`models-multilink.sh`), the tube axles `LeafspringAxle`,
+//! `ToeBarLeafspringAxle`, `DeDionAxle`, `ToeBarDeDionAxle`, `PushPipeAxle`,
+//! `ToeBarPushPipeAxle` and `SolidThreeLinkAxle` (`models-leafsprings.sh`),
+//! the anti-roll bar `AntirollBarRSD` and the `Balancer` subchassis
+//! (`models-subsystems.sh`), the vehicles `Duro_Vehicle`, `U401_Vehicle`,
+//! `Kraz_tractor`, `Kraz_trailer` and `MTV_Vehicle` as `WheeledVehicle` and
+//! `WheeledTrailer` descriptions whose `Input File` keys name the part classes
+//! of the tables (`models-vehicles.sh`; see [compiled_json]),
+//! for the ARTcar, BMW E90, CityBus, FEDA, Gator, G500, Generic, HMMWV, Jeep
+//! Cherokee and Sedan models, then for the Duro, Kraz, MTV (FMTV, LMTV, MTV)
+//! and Unimog U401 models, and the tracked
+//! parts, track assemblies and vehicles of the M113 and Marder models
+//! (`models-tracked.sh`), whose `Input File` keys name other descriptions of
+//! the table, and their engines and transmissions
+//! (`models-tracked-powertrain.sh`). The descriptions
 //! feed the existing readers, for example [crate::wheel::TMeasyModel::from_json]
 //! or [crate::powertrain::ConfiguredPowertrain::from_json], so each template
-//! keeps one implementation. Units are those named by the keys; engine and
-//! shift speeds are in RPM, as the templates read them.
+//! keeps one implementation. Units are those named by the keys; map engine
+//! speeds and shift speeds are in RPM, as the templates read them, and the
+//! `EngineSimple` speed in rad/s. A one-gear box (ARTcar, Gator, M113, Marder)
+//! has no shift points, because ChAutomaticTransmissionSimpleMap::Initialize
+//! asks for bands only with more than one forward gear; its description holds
+//! an empty shift map. A quadratic tire spring fitted from a curve
+//! (FEDA) is written as ten points of the fitted parabola.
 //!
 //! The descriptions differ from the hand-written files of `data/vehicle`, which
 //! do not always hold the numbers of the classes: `HMMWV_FialaTire` has a
@@ -24,26 +45,40 @@
 //!
 //! The Pac02 classes load a TIR file of `data/vehicle`; [tir] returns its text.
 //!
+//! Where a class contradicts its documentation (the driven axles and the
+//! wheelbase of `Duro_Vehicle` and `U401_Vehicle`, the converter capacity
+//! factor map of `FMTV_AutomaticTransmissionShafts`), the description holds
+//! the documented value and [compiled_json] gives the compiled one.
+//!
 //! The descriptions leave out what the C++ classes also hold: the chassis
 //! contact shapes and their material, the `use_mesh` option of the rigid tires,
 //! the collision cylinder that `HMMWV_Wheel` adds to the spindle for the rim,
-//! and the visualization meshes. `HMMWV_PitmanArmShafts` has no JSON template:
+//! and the visualization meshes. The roll stabilizer that
+//! `Duro_Vehicle::Initialize` adds outside its subsystems (two rockers and four
+//! rods, 90 kg) has no key. `LMTV_Vehicle` and `MTV_Vehicle` with leaf springs
+//! are not in the table: no reader takes a rear chassis on a torsion connector
+//! with a steering subsystem and plain axles, or leaf spring axles on a rear
+//! chassis. `HMMWV_PitmanArmShafts` has no JSON template:
 //! its description is the `PitmanArm` of its arm and link, with the arm limit
 //! (the steering wheel limit over the column gear ratio); the column is
 //! [crate::hmmwv::pitman_arm_shafts], which reads its arm from this table.
 //! Three suspension force laws have no key of the C++ JSON template and take
 //! port keys of [crate::tsda]: the linear stops of `Sedan_DoubleWishbone`
-//! (twice the spring rate) and the stop curve of `CityBus_LeafspringAxle`,
-//! which ends at 12500 N for 0.05 m, as "Bump Stop Curve Data" and "Rebound
-//! Stop Curve Data"; `HMMWV_ShockForce` (other damping rates outside 12.76 to
+//! (twice the spring rate) and the stop curve of `CityBus_LeafspringAxle` and
+//! of the other tube axles, which ends at 12500 N for 0.05 m, as "Bump Stop
+//! Curve Data" and "Rebound Stop Curve Data"; `HMMWV_ShockForce` (other damping rates outside 12.76 to
 //! 16.48 in) as its six constructor arguments. The C++ template ignores the
 //! stop tables and applies its default curve.
 
 /// The tables, one row per key: vehicle, class, key path with `|` between
 /// object levels, kind (`s` string, `n` number, `v` numeric array, `t`
 /// two-column table flattened row by row, `b` boolean) and value. A key that
-/// ends in `[]` holds an array with one object.
-const TABLES: [&str; 8] = [
+/// ends in `[]` holds an array with one object; keys `name[0]`, `name[1]`, ...
+/// in order hold the objects of one array. A row whose kind is an upper case
+/// letter (`N`, `V`, `T`) holds the value that the compiled C++ class gives
+/// where the class contradicts its documentation: [json] leaves it out and
+/// [compiled_json] puts it in place of the row of the same key.
+const TABLES: [&str; 12] = [
     include_str!("vehicle_models/tires.tsv"),
     include_str!("vehicle_models/powertrain.tsv"),
     include_str!("vehicle_models/parts.tsv"),
@@ -52,10 +87,14 @@ const TABLES: [&str; 8] = [
     include_str!("vehicle_models/wishbones.tsv"),
     include_str!("vehicle_models/multilink.tsv"),
     include_str!("vehicle_models/leafsprings.tsv"),
+    include_str!("vehicle_models/tracked.tsv"),
+    include_str!("vehicle_models/tracked-powertrain.tsv"),
+    include_str!("vehicle_models/subsystems.tsv"),
+    include_str!("vehicle_models/vehicles.tsv"),
 ];
 
 /// TIR files named by the Pac02 descriptions, by their `data/vehicle` path.
-const TIR: [(&str, &str); 3] = [
+const TIR: [(&str, &str); 4] = [
     (
         "hmmwv/tire/HMMWV_Pac02Tire.tir",
         include_str!("../../data/vehicle/hmmwv/tire/HMMWV_Pac02Tire.tir"),
@@ -67,6 +106,10 @@ const TIR: [(&str, &str); 3] = [
     (
         "citybus/tire/CityBus_Pac02Tire.tir",
         include_str!("../../data/vehicle/citybus/tire/CityBus_Pac02Tire.tir"),
+    ),
+    (
+        "generic/tire/Generic_Pac02Tire.tir",
+        include_str!("../../data/vehicle/generic/tire/Generic_Pac02Tire.tir"),
     ),
 ];
 
@@ -131,6 +174,7 @@ fn value(row: &Row) -> Option<String> {
             _ => return None,
         },
         b'v' => list(numbers(row.value)?.iter().map(|x| format!("{x:?}"))),
+        b't' if row.value.is_empty() => "[]".to_owned(),
         b't' => {
             let v = numbers(row.value)?;
             if v.len() % 2 != 0 {
@@ -142,10 +186,34 @@ fn value(row: &Row) -> Option<String> {
     })
 }
 
+// How a key holds its value: plain, an array with one object (`name[]`) or
+// element `i` of an array of objects (`name[i]`, elements in order from 0). Any
+// other text in brackets is part of a plain key, as the units of `Mass [kg]`.
+fn split_key(key: &str) -> (&str, Option<Option<usize>>) {
+    let Some((name, index)) = key.strip_suffix(']').and_then(|h| h.rsplit_once('[')) else {
+        return (key, None);
+    };
+    if name.is_empty() {
+        return (key, None);
+    }
+    if index.is_empty() {
+        return (name, Some(None));
+    }
+    let digits =
+        index.bytes().all(|b| b.is_ascii_digit()) && (index == "0" || !index.starts_with('0'));
+    match index.parse() {
+        Ok(i) if digits => (name, Some(Some(i))),
+        _ => (key, None),
+    }
+}
+
 // Nested object of rows[first..last] at a key depth; rows of one object are contiguous.
 fn object(rows: &[(Vec<&str>, String)], depth: usize) -> Option<String> {
-    let mut parts = Vec::new();
+    // Name, text and whether the text is an array of objects left open.
+    let mut parts: Vec<(&str, String, bool)> = Vec::new();
     let mut i = 0;
+    // The open array of objects: its name and the next index.
+    let mut open: Option<(&str, usize)> = None;
     while i < rows.len() {
         let key = *rows[i].0.get(depth)?;
         if key.contains(['"', '\\']) {
@@ -155,15 +223,9 @@ fn object(rows: &[(Vec<&str>, String)], depth: usize) -> Option<String> {
             .iter()
             .take_while(|(path, _)| path.get(depth) == Some(&key))
             .count();
-        let (name, array) = match key.strip_suffix("[]") {
-            Some(name) if !name.is_empty() => (name, true),
-            _ => (key, false),
-        };
+        let (name, array) = split_key(key);
         let text = if rows[i].0.len() == depth + 1 {
-            if array {
-                return None;
-            }
-            if end != i + 1 {
+            if array.is_some() || end != i + 1 {
                 return None;
             }
             rows[i].1.clone()
@@ -171,34 +233,157 @@ fn object(rows: &[(Vec<&str>, String)], depth: usize) -> Option<String> {
             if rows[i..end].iter().any(|(path, _)| path.len() == depth + 1) {
                 return None;
             }
-            let inner = object(&rows[i..end], depth + 1)?;
-            if array {
-                format!("[{inner}]")
-            } else {
-                inner
-            }
+            object(&rows[i..end], depth + 1)?
         };
-        if parts.iter().any(|(k, _)| *k == name) {
-            return None;
+        match array {
+            Some(Some(index)) => match open {
+                Some((open_name, next)) if open_name == name && next == index => {
+                    let (_, list, _) = parts.last_mut()?;
+                    list.push(',');
+                    list.push_str(&text);
+                    open = Some((name, index + 1));
+                    i = end;
+                    continue;
+                }
+                _ if index == 0 => {
+                    open = Some((name, 1));
+                    if parts.iter().any(|(k, _, _)| *k == name) {
+                        return None;
+                    }
+                    parts.push((name, format!("[{text}"), true));
+                    i = end;
+                    continue;
+                }
+                _ => return None,
+            },
+            _ => {
+                if parts.iter().any(|(k, _, _)| *k == name) {
+                    return None;
+                }
+                let text = if array.is_some() {
+                    format!("[{text}]")
+                } else {
+                    text
+                };
+                parts.push((name, text, false));
+            }
         }
-        parts.push((name, text));
+        open = None;
         i = end;
     }
-    let body: Vec<String> = parts.iter().map(|(k, v)| format!("\"{k}\":{v}")).collect();
+    let body: Vec<String> = parts
+        .iter()
+        .map(|(k, v, open)| format!("\"{k}\":{v}{}", if *open { "]" } else { "" }))
+        .collect();
     Some(format!("{{{}}}", body.join(",")))
 }
 
 /// The description of one class (e.g. `"HMMWV_TMeasyTire"`) as JSON text in
 /// the schema of its template, or `None` for a name not in the table.
 pub fn json(class: &str) -> Option<String> {
-    let rows: Vec<(Vec<&str>, String)> = rows()
-        .filter(|r| r.class == class)
-        .map(|r| Some((r.path.split('|').collect(), value(&r)?)))
+    render(class, false, |_| None)
+}
+
+// The description of `class`, with the value of a row replaced where `edit`
+// returns one, else by the compiled row of the same key when `compiled` is
+// set. Compiled rows (upper case kind) are not keys of their own; one without
+// a plain row of the same key makes the table invalid.
+fn render(class: &str, compiled: bool, edit: impl Fn(&Row) -> Option<String>) -> Option<String> {
+    let all: Vec<Row> = rows().filter(|r| r.class == class).collect();
+    let (quirks, plain): (Vec<Row>, Vec<Row>) =
+        all.into_iter().partition(|r| r.kind.is_ascii_uppercase());
+    if quirks
+        .iter()
+        .any(|q| !plain.iter().any(|r| r.path == q.path))
+    {
+        return None;
+    }
+    let rows: Vec<(Vec<&str>, String)> = plain
+        .iter()
+        .map(|r| {
+            let quirk = quirks.iter().find(|q| compiled && q.path == r.path);
+            let text = match (edit(r), quirk) {
+                (Some(text), _) => text,
+                (None, Some(q)) => value(&Row {
+                    kind: q.kind.to_ascii_lowercase(),
+                    ..*q
+                })?,
+                (None, None) => value(r)?,
+            };
+            Some((r.path.split('|').collect(), text))
+        })
         .collect::<Option<_>>()?;
     if rows.is_empty() {
         return None;
     }
     object(&rows, 0)
+}
+
+/// The brake template of a track assembly (`BrakeType` of ChSubsysDefs.h).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BrakeType {
+    /// `BrakeType::SHAFTS`: a clutch between two shafts (ChTrackBrakeShafts).
+    Shafts,
+    /// `BrakeType::SIMPLE`: a speed-dependent torque (ChTrackBrakeSimple).
+    Simple,
+}
+
+/// The description of `class` as [json] gives it, with the brake of a track
+/// assembly of the M113 or Marder models chosen by `brake`.
+///
+/// The constructors of `M113_TrackAssemblySinglePin`, `_DoublePin`,
+/// `_BandBushing` and `Marder_TrackAssemblySinglePin` take a `BrakeType` and
+/// ignore it: the M113 assemblies always build `M113_BrakeSimple` and the
+/// Marder assembly always builds `Marder_BrakeShafts`. The table, and so
+/// [json], names the brake of `BrakeType::SIMPLE`, the default of `M113` and
+/// `Marder`. By default the brake follows `brake`, as `M113::SetBrakeType` and
+/// `Marder::SetBrakeType` document; with `compiled_quirks` the description
+/// names the brake that the compiled classes build, whatever `brake` is.
+/// Other descriptions are returned unchanged; `None` for a name not in the table.
+pub fn tracked_json(class: &str, brake: BrakeType, compiled_quirks: bool) -> Option<String> {
+    render(class, false, |r| {
+        let prefix = match r.vehicle {
+            "m113" => "M113",
+            "marder" => "Marder",
+            _ => return None,
+        };
+        let template = match (compiled_quirks, r.vehicle, brake) {
+            (true, "m113", _) | (false, _, BrakeType::Simple) => "BrakeSimple",
+            (true, _, _) | (false, _, BrakeType::Shafts) => "BrakeShafts",
+        };
+        (r.path == "Brake|Input File").then(|| format!("\"{prefix}_{template}\""))
+    })
+}
+
+/// The description of `class` as [json] gives it or, with `compiled_quirks`,
+/// with the values of the compiled C++ class where the class contradicts its
+/// documentation (the upper case rows of the tables):
+///
+/// - `Duro_Vehicle` and `U401_Vehicle` declare a 4WD shaft driveline
+///   (`Duro_Driveline4WD`, `U401_Driveline4WD`), whose
+///   ChShaftsDriveline4WD::Initialize connects the front differential to the
+///   first driven suspension and the rear differential to the second.
+///   `Duro_Vehicle::Initialize` and `U401_Vehicle::Initialize` pass the
+///   indexes [1, 1], which connect both differentials to the rear axle and
+///   leave the front axle undriven. The default holds the front and rear axles
+///   [0, 1]; the compiled [1, 1] is refused by
+///   [crate::wheeled::ShaftVehicleSpec::from_json], because a driveline drives
+///   each axle once.
+/// - Their `GetWheelbase` returns 2.3 m, the ChWheeledVehicle "vehicle
+///   wheelbase", while the axles are 3.88 m (Duro) and 1.72 m (U401) apart.
+///   The default holds the axle distance; the compiled value is 2.3 m.
+/// - `FMTV_AutomaticTransmissionShafts` fills its torque converter capacity
+///   factor map, documented as a function of the speed ratio, with the engine
+///   torque map of `FMTV_EngineShafts` (speeds of -100 to 2700 RPM in rad/s,
+///   factors 200 to -400). The default holds the capacity factor map of
+///   `data/vehicle/mtv/powertrain/FMTV_AutomaticTransmissionShafts.json`, read
+///   by the C++ JSON template; the compiled map gives a capacity factor of
+///   200 to 202 over the speed ratios 0 to 1.
+///
+/// Other descriptions are returned unchanged; `None` for a name not in the
+/// table.
+pub fn compiled_json(class: &str, compiled_quirks: bool) -> Option<String> {
+    render(class, compiled_quirks, |_| None)
 }
 
 #[cfg(test)]
@@ -208,13 +393,15 @@ mod tests {
     #[test]
     fn every_class_renders() {
         let names = classes();
-        assert_eq!(names.len(), 44);
+        assert_eq!(names.len(), 280);
         // [rows] skips a line that it cannot split, so count the lines.
         let lines: usize = TABLES.iter().map(|t| t.lines().count()).sum();
         assert_eq!(rows().count(), lines);
         for (_, class) in names {
             let text = json(class).unwrap();
             assert!(text.starts_with(&format!("{{\"Name\":\"{class}\",\"Type\":\"")));
+            assert_eq!(compiled_json(class, false).unwrap(), text);
+            assert!(compiled_json(class, true).is_some());
         }
     }
 
@@ -238,6 +425,9 @@ mod tests {
             value,
         };
         assert_eq!(value(&row(b'n', "1,2")), None);
+        // A gearbox with one forward gear has an empty shift map.
+        assert_eq!(value(&row(b't', "")).as_deref(), Some("[]"));
+        assert_eq!(value(&row(b't', "1,")), None);
         assert_eq!(value(&row(b'n', "nan")), None);
         assert_eq!(value(&row(b't', "1,2,3")), None);
         assert_eq!(value(&row(b's', "a\"b")), None);
@@ -259,6 +449,29 @@ mod tests {
         assert_eq!(object(&[leaf("a[]|b")], 0).unwrap(), "{\"a\":[{\"b\":1}]}");
         assert_eq!(object(&[leaf("a[]")], 0), None);
         assert_eq!(object(&[leaf("a[]|b"), leaf("a|c")], 0), None);
+        // Arrays of several objects: consecutive indices from 0.
+        assert_eq!(
+            object(
+                &[leaf("a[0]|b"), leaf("a[0]|c"), leaf("a[1]|b"), leaf("d")],
+                0
+            )
+            .unwrap(),
+            "{\"a\":[{\"b\":1,\"c\":1},{\"b\":1}],\"d\":1}"
+        );
+        assert_eq!(object(&[leaf("a[1]|b")], 0), None);
+        assert_eq!(object(&[leaf("a[0]|b"), leaf("a[2]|b")], 0), None);
+        assert_eq!(
+            object(&[leaf("a[0]|b"), leaf("c"), leaf("a[1]|b")], 0),
+            None
+        );
+        assert_eq!(object(&[leaf("a[0]|b"), leaf("a|b")], 0), None);
+        assert_eq!(object(&[leaf("a[0]")], 0), None);
+        assert_eq!(
+            object(&[leaf("a[01]|b")], 0).unwrap(),
+            "{\"a[01]\":{\"b\":1}}"
+        );
+        assert_eq!(object(&[leaf("a [kg]")], 0).unwrap(), "{\"a [kg]\":1}");
+        assert_eq!(object(&[leaf("[0]|b")], 0).unwrap(), "{\"[0]\":{\"b\":1}}");
         assert_eq!(value(&row(b'b', "false")).unwrap(), "false");
         assert_eq!(value(&row(b'b', "no")), None);
     }

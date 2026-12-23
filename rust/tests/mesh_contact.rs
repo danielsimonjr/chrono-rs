@@ -275,6 +275,7 @@ fn sliding_impact_on_the_diagonal_has_one_normal_load_and_a_friction_moment() {
         assert!(world.set_nsc(nsc.then_some(Nsc {
             friction: 0.2,
             recovery: 0.,
+            restitution: 0.,
             ..Nsc::default()
         })));
         let sheet = world.add_body(surface(SHEET));
@@ -403,6 +404,8 @@ fn swept_vertex_face_reaction_is_independent_of_body_order() {
             world.contact_damping = 0.;
             assert!(world.set_nsc(nsc.then_some(Nsc {
                 recovery: 0.,
+                friction: 0.5,
+                restitution: 0.,
                 ..Nsc::default()
             })));
             let mut floor = surface(FACE);

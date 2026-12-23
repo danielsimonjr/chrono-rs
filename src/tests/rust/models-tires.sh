@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Usage: bash models-tires.sh BUILD OUT
-# Reads the compiled tire classes of chrono_models/vehicle (HMMWV, Sedan and
-# CityBus) and writes six files into OUT:
+# Reads the compiled tire classes of chrono_models/vehicle (ARTcar, BMW E90,
+# CityBus, FEDA, Gator, G500, Generic, HMMWV, Jeep Cherokee and Sedan, then
+# Duro, Kraz, MTV and Unimog U401) and
+# writes six files into OUT:
 #  - models.tsv: the parameters of each class after Initialize, as the JSON keys
 #    of its template (FialaTire, TMeasyTire, TMsimpleTire, Pac89Tire, Pac02Tire,
 #    RigidTire). Columns: vehicle, class, key path ('|' between levels), kind
@@ -22,10 +24,16 @@
 #  - roundtrip.csv: per variant, the largest difference, relative to max(1, |value|),
 #    between the rows of the class and the rows of the C++ JSON template built from the exported keys.
 #    Zero means that the description reproduces the class exactly.
-# Variants: 0 HMMWV_FialaTire, 1 HMMWV_TMeasyTire, 2 HMMWV_TMsimpleTire,
-# 3 HMMWV_Pac89Tire, 4 HMMWV_Pac02Tire, 5 Sedan_TMeasyTire, 6 Sedan_TMsimpleTire,
-# 7 Sedan_Pac02Tire, 8 CityBus_TMeasyTire, 9 CityBus_Pac02Tire. On the left side, except right.csv.
-# mount.csv also has 10 HMMWV_RigidTire, 11 Sedan_RigidTire and 12 CityBus_RigidTire.
+# Variants count the classes from 0 in the order of main: the handling tires,
+# then the rigid tires, each in alphabetical order of the folder, then the
+# handling and rigid tires of the Duro, Kraz, MTV and Unimog U401 models. On the left
+# side, except right.csv. Only mount.csv has rows of the rigid tires.
+# FEDA_Pac02Tire is left out. With the 40 psi TIR file of the class default
+# (0 Pa) and with the 60 psi file that FEDA sets, the combined slip of
+# ChPac02Tire.cpp:262-269 divides 0 by 0 at zero slip and gives NaN forces in
+# 16 standstill rows of the sweep (steps 7 to 21 and 61). The C++ rig steps
+# through them; the port refuses to report or step a non-finite wrench, and
+# its first row after them differs (Fy 350 against 330.568 N at step 22).
 # The program reads private members of the compiled objects, so it is built
 # with -fno-access-control. The build needs Chrono_vehicle (CH_ENABLE_MODULE_VEHICLE);
 # the model sources are compiled here, with CH_ENABLE_MODULE_VEHICLE_MODELS in the cache.
@@ -60,24 +68,62 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_vehicle/wheeled_vehicle/tire/RigidTire.h"
 #include "chrono_vehicle/wheeled_vehicle/tire/TMeasyTire.h"
 #include "chrono_vehicle/wheeled_vehicle/tire/TMsimpleTire.h"
+#include "chrono_models/vehicle/artcar/ARTcar_RigidTire.h"
+#include "chrono_models/vehicle/artcar/ARTcar_TMeasyTire.h"
+#include "chrono_models/vehicle/bmw/BMW_E90_TMeasyTireFront.h"
+#include "chrono_models/vehicle/bmw/BMW_E90_TMeasyTireRear.h"
+#include "chrono_models/vehicle/bmw/BMW_E90_TMsimpleTireFront.h"
+#include "chrono_models/vehicle/bmw/BMW_E90_TMsimpleTireRear.h"
 #include "chrono_models/vehicle/citybus/CityBus_Pac02Tire.h"
 #include "chrono_models/vehicle/citybus/CityBus_RigidTire.h"
 #include "chrono_models/vehicle/citybus/CityBus_TMeasyTire.h"
+#include "chrono_models/vehicle/feda/FEDA_RigidTire.h"
+#include "chrono_models/vehicle/feda/FEDA_TMeasyTire.h"
+#include "chrono_models/vehicle/feda/FEDA_TMsimpleTire.h"
+#include "chrono_models/vehicle/gator/Gator_RigidTire.h"
+#include "chrono_models/vehicle/gator/Gator_TMeasyTire.h"
+#include "chrono_models/vehicle/gclass/G500_RigidTire.h"
+#include "chrono_models/vehicle/gclass/G500_TMeasyTire.h"
+#include "chrono_models/vehicle/generic/tire/Generic_FialaTire.h"
+#include "chrono_models/vehicle/generic/tire/Generic_Pac02Tire.h"
+#include "chrono_models/vehicle/generic/tire/Generic_Pac89Tire.h"
+#include "chrono_models/vehicle/generic/tire/Generic_RigidMeshTire.h"
+#include "chrono_models/vehicle/generic/tire/Generic_RigidTire.h"
+#include "chrono_models/vehicle/generic/tire/Generic_TMeasyTire.h"
+#include "chrono_models/vehicle/generic/tire/Generic_TMsimpleTire.h"
 #include "chrono_models/vehicle/hmmwv/tire/HMMWV_FialaTire.h"
 #include "chrono_models/vehicle/hmmwv/tire/HMMWV_Pac02Tire.h"
 #include "chrono_models/vehicle/hmmwv/tire/HMMWV_Pac89Tire.h"
 #include "chrono_models/vehicle/hmmwv/tire/HMMWV_RigidTire.h"
 #include "chrono_models/vehicle/hmmwv/tire/HMMWV_TMeasyTire.h"
 #include "chrono_models/vehicle/hmmwv/tire/HMMWV_TMsimpleTire.h"
+#include "chrono_models/vehicle/jeep/Cherokee_RigidTire.h"
+#include "chrono_models/vehicle/jeep/Cherokee_TMeasyTire.h"
 #include "chrono_models/vehicle/sedan/Sedan_Pac02Tire.h"
 #include "chrono_models/vehicle/sedan/Sedan_RigidTire.h"
 #include "chrono_models/vehicle/sedan/Sedan_TMeasyTire.h"
 #include "chrono_models/vehicle/sedan/Sedan_TMsimpleTire.h"
+#include "chrono_models/vehicle/duro/Duro_RigidTire.h"
+#include "chrono_models/vehicle/duro/Duro_TMeasyTire.h"
+#include "chrono_models/vehicle/duro/Duro_TMsimpleTire.h"
+#include "chrono_models/vehicle/kraz/Kraz_tractor_Tire.h"
+#include "chrono_models/vehicle/kraz/Kraz_trailer_Tire.h"
+#include "chrono_models/vehicle/mtv/FMTV_RigidTire.h"
+#include "chrono_models/vehicle/mtv/FMTV_TMeasyTire.h"
+#include "chrono_models/vehicle/unimog/U401_FialaTire.h"
+#include "chrono_models/vehicle/unimog/U401_RigidTire.h"
+#include "chrono_models/vehicle/unimog/U401_TMeasyTire.h"
+#include "chrono_models/vehicle/unimog/U401_TMsimpleTire.h"
 
 using namespace chrono;
 using namespace chrono::vehicle;
 
 using modeldoc::Doc;
+
+template <class T>
+struct Tag {
+    using type = T;
+};
 
 static void header(Doc& d, const std::string& vehicle, const std::string& name, const std::string& templ) {
     modeldoc::header(d, vehicle, name, "Tire", templ);
@@ -102,10 +148,11 @@ static std::vector<std::pair<double, double>> points(const ChFunctionInterp& f) 
     return p;
 }
 
-// Fiala: the curve and its extrapolation slope come from the HMMWV class. The
-// template extrapolates with the slope of the last segment, so the class slope
-// becomes one more point 0.05 m past the table.
-static Doc fiala(const std::string& vehicle, const std::string& name, hmmwv::HMMWV_FialaTire& t) {
+// Fiala: the curve and its extrapolation slope come from the class (HMMWV or
+// Generic). The template extrapolates with the slope of the last segment, so
+// the class slope becomes one more point 0.05 m past the table.
+template <class T>
+static Doc fiala(const std::string& vehicle, const std::string& name, T& t) {
     Doc d;
     header(d, vehicle, name, "FialaTire");
     d.n("Mass", t.GetTireMass());
@@ -128,10 +175,25 @@ static Doc fiala(const std::string& vehicle, const std::string& name, hmmwv::HMM
     return d;
 }
 
-// TMeasy with full parameters. Every model class uses a linear spring (m_d2 = 0).
+// The vertical spring: a linear rate, or for a quadratic spring fitted from a
+// curve (FEDA) ten points of the fitted parabola at 0.01 to 0.1 m, which the
+// template fits again.
+template <class T>
+static void vertical_spring(Doc& d, const std::string& p, const std::string& key, T& t) {
+    if (t.m_d2 == 0) {
+        d.n(p + key, t.m_d1);
+        return;
+    }
+    std::vector<std::pair<double, double>> curve;
+    for (int k = 1; k <= 10; k++) {
+        const double z = 0.01 * k;
+        curve.push_back({z, t.m_d1 * z + t.m_d2 * z * z});
+    }
+    d.t(p + "Tire Spring Curve Data", curve);
+}
+
+// TMeasy with full parameters.
 static Doc tmeasy(const std::string& vehicle, const std::string& name, ChTMeasyTire& t) {
-    if (t.m_d2 != 0)
-        throw std::runtime_error(name + ": quadratic TMeasy spring");
     Doc d;
     header(d, vehicle, name, "TMeasyTire");
     d.n("Design|Mass [kg]", t.GetTireMass());
@@ -143,7 +205,7 @@ static Doc tmeasy(const std::string& vehicle, const std::string& name, ChTMeasyT
     std::string p = "Parameters|Vertical|";
     d.n(p + "Nominal Vertical Force [N]", m.pn);
     d.n(p + "Maximum Vertical Force [N]", m.pn_max);
-    d.n(p + "Vertical Tire Stiffness [N/m]", t.m_d1);
+    vertical_spring(d, p, "Vertical Tire Stiffness [N/m]", t);
     d.n(p + "Tire Vertical Damping [Ns/m]", m.dz);
     d.n(p + "Tire Bottoming Radius [m]", t.m_bottom_radius);
     d.n(p + "Tire Bottoming Stiffness [N/m]", t.m_bottom_stiffness);
@@ -169,8 +231,6 @@ static Doc tmeasy(const std::string& vehicle, const std::string& name, ChTMeasyT
 }
 
 static Doc tmsimple(const std::string& vehicle, const std::string& name, ChTMsimpleTire& t) {
-    if (t.m_d2 != 0)
-        throw std::runtime_error(name + ": quadratic TMsimple spring");
     Doc d;
     header(d, vehicle, name, "TMsimpleTire");
     d.n("Design|Mass [kg]", t.GetTireMass());
@@ -182,7 +242,7 @@ static Doc tmsimple(const std::string& vehicle, const std::string& name, ChTMsim
     std::string p = "Parameters|Vertical|";
     d.n(p + "Nominal Vertical Force [N]", m.pn);
     d.n(p + "Maximum Vertical Force [N]", m.pn_max);
-    d.n(p + "Vertical Tire Stiffness [N/m]", t.m_d1);
+    vertical_spring(d, p, "Vertical Tire Stiffness [N/m]", t);
     d.n(p + "Vertical Tire Damping [Ns/m]", m.dz);
     d.n(p + "Tire Bottoming Radius [m]", t.m_bottom_radius);
     d.n(p + "Tire Bottoming Stiffness [N/m]", t.m_bottom_stiffness);
@@ -199,7 +259,8 @@ static Doc tmsimple(const std::string& vehicle, const std::string& name, ChTMsim
     return d;
 }
 
-static Doc pac89(const std::string& vehicle, const std::string& name, hmmwv::HMMWV_Pac89Tire& t) {
+template <class T>
+static Doc pac89(const std::string& vehicle, const std::string& name, T& t) {
     Doc d;
     header(d, vehicle, name, "Pac89Tire");
     d.n("Mass", t.GetTireMass());
@@ -357,59 +418,79 @@ int main(int, char** argv) {
     struct Pac89T { using type = Pac89Tire; };
     struct Pac02T { using type = Pac02Tire; };
     struct RigidT { using type = RigidTire; };
-    {
-        auto t = initialized(make_shared<hmmwv::HMMWV_FialaTire>("tire"), keep);
-        both(fiala("hmmwv", "HMMWV_FialaTire", *t), make_shared<hmmwv::HMMWV_FialaTire>("tire"), json(FialaT{}));
-    }
-    {
-        auto t = initialized(make_shared<hmmwv::HMMWV_TMeasyTire>("tire"), keep);
-        both(tmeasy("hmmwv", "HMMWV_TMeasyTire", *t), make_shared<hmmwv::HMMWV_TMeasyTire>("tire"), json(TMeasyT{}));
-    }
-    {
-        auto t = initialized(make_shared<hmmwv::HMMWV_TMsimpleTire>("tire"), keep);
-        both(tmsimple("hmmwv", "HMMWV_TMsimpleTire", *t), make_shared<hmmwv::HMMWV_TMsimpleTire>("tire"),
-             json(TMsimpleT{}));
-    }
-    {
-        auto t = initialized(make_shared<hmmwv::HMMWV_Pac89Tire>("tire"), keep);
-        both(pac89("hmmwv", "HMMWV_Pac89Tire", *t), make_shared<hmmwv::HMMWV_Pac89Tire>("tire"), json(Pac89T{}));
-    }
-    {
-        auto t = initialized(make_shared<hmmwv::HMMWV_Pac02Tire>("tire"), keep);
-        both(pac02("hmmwv", "HMMWV_Pac02Tire", *t, "hmmwv/tire/HMMWV_Pac02Tire.tir"),
-             make_shared<hmmwv::HMMWV_Pac02Tire>("tire"), json(Pac02T{}));
-    }
-    {
-        auto t = initialized(make_shared<sedan::Sedan_TMeasyTire>("tire"), keep);
-        both(tmeasy("sedan", "Sedan_TMeasyTire", *t), make_shared<sedan::Sedan_TMeasyTire>("tire"), json(TMeasyT{}));
-    }
-    {
-        auto t = initialized(make_shared<sedan::Sedan_TMsimpleTire>("tire"), keep);
-        both(tmsimple("sedan", "Sedan_TMsimpleTire", *t), make_shared<sedan::Sedan_TMsimpleTire>("tire"),
-             json(TMsimpleT{}));
-    }
-    {
-        auto t = initialized(make_shared<sedan::Sedan_Pac02Tire>("tire"), keep);
-        both(pac02("sedan", "Sedan_Pac02Tire", *t, "sedan/tire/Sedan_Pac02Tire.tir"),
-             make_shared<sedan::Sedan_Pac02Tire>("tire"), json(Pac02T{}));
-    }
-    {
-        auto t = initialized(make_shared<citybus::CityBus_TMeasyTire>("tire"), keep);
-        both(tmeasy("citybus", "CityBus_TMeasyTire", *t), make_shared<citybus::CityBus_TMeasyTire>("tire"),
-             json(TMeasyT{}));
-    }
-    {
-        auto t = initialized(make_shared<citybus::CityBus_Pac02Tire>("tire"), keep);
-        both(pac02("citybus", "CityBus_Pac02Tire", *t, "citybus/tire/CityBus_Pac02Tire.tir"),
-             make_shared<citybus::CityBus_Pac02Tire>("tire"), json(Pac02T{}));
-    }
-    // Rigid tires have no force law of their own: the mounted values only.
-    auto stiff = [&](const std::string& vehicle, const std::string& name, auto cls) {
-        both(rigid(vehicle, name, *make_shared<typename decltype(cls)::element_type>("tire")), cls, json(RigidT{}));
+    // A new object of a tagged class.
+    auto mk = [](auto tag) { return make_shared<typename decltype(tag)::type>("tire"); };
+    // One handling class: its description from an initialized object, then
+    // the runs of a second object and of the template.
+    auto fia = [&](const std::string& v, const std::string& n, auto tag) {
+        both(fiala(v, n, *initialized(mk(tag), keep)), mk(tag), json(FialaT{}));
     };
-    stiff("hmmwv", "HMMWV_RigidTire", make_shared<hmmwv::HMMWV_RigidTire>("tire"));
-    stiff("sedan", "Sedan_RigidTire", make_shared<sedan::Sedan_RigidTire>("tire"));
-    stiff("citybus", "CityBus_RigidTire", make_shared<citybus::CityBus_RigidTire>("tire"));
+    auto tme = [&](const std::string& v, const std::string& n, auto tag) {
+        both(tmeasy(v, n, *initialized(mk(tag), keep)), mk(tag), json(TMeasyT{}));
+    };
+    auto tms = [&](const std::string& v, const std::string& n, auto tag) {
+        both(tmsimple(v, n, *initialized(mk(tag), keep)), mk(tag), json(TMsimpleT{}));
+    };
+    auto p89 = [&](const std::string& v, const std::string& n, auto tag) {
+        both(pac89(v, n, *initialized(mk(tag), keep)), mk(tag), json(Pac89T{}));
+    };
+    auto p02 = [&](const std::string& v, const std::string& n, auto tag, const std::string& tir) {
+        both(pac02(v, n, *initialized(mk(tag), keep), tir), mk(tag), json(Pac02T{}));
+    };
+    tme("artcar", "ARTcar_TMeasyTire", Tag<artcar::ARTcar_TMeasyTire>{});
+    tme("bmw", "BMW_E90_TMeasyTireFront", Tag<bmw::BMW_E90_TMeasyTireFront>{});
+    tme("bmw", "BMW_E90_TMeasyTireRear", Tag<bmw::BMW_E90_TMeasyTireRear>{});
+    tms("bmw", "BMW_E90_TMsimpleTireFront", Tag<bmw::BMW_E90_TMsimpleTireFront>{});
+    tms("bmw", "BMW_E90_TMsimpleTireRear", Tag<bmw::BMW_E90_TMsimpleTireRear>{});
+    tme("citybus", "CityBus_TMeasyTire", Tag<citybus::CityBus_TMeasyTire>{});
+    p02("citybus", "CityBus_Pac02Tire", Tag<citybus::CityBus_Pac02Tire>{}, "citybus/tire/CityBus_Pac02Tire.tir");
+    tme("feda", "FEDA_TMeasyTire", Tag<feda::FEDA_TMeasyTire>{});
+    tms("feda", "FEDA_TMsimpleTire", Tag<feda::FEDA_TMsimpleTire>{});
+    tme("gator", "Gator_TMeasyTire_Front", Tag<gator::Gator_TMeasyTire_Front>{});
+    tme("gator", "Gator_TMeasyTire_Rear", Tag<gator::Gator_TMeasyTire_Rear>{});
+    tme("gclass", "G500_TMeasyTireFront", Tag<gclass::G500_TMeasyTireFront>{});
+    tme("gclass", "G500_TMeasyTireRear", Tag<gclass::G500_TMeasyTireRear>{});
+    fia("generic", "Generic_FialaTire", Tag<generic::Generic_FialaTire>{});
+    tme("generic", "Generic_TMeasyTire", Tag<generic::Generic_TMeasyTire>{});
+    tms("generic", "Generic_TMsimpleTire", Tag<generic::Generic_TMsimpleTire>{});
+    p89("generic", "Generic_Pac89Tire", Tag<generic::Generic_Pac89Tire>{});
+    p02("generic", "Generic_Pac02Tire", Tag<generic::Generic_Pac02Tire>{}, "generic/tire/Generic_Pac02Tire.tir");
+    fia("hmmwv", "HMMWV_FialaTire", Tag<hmmwv::HMMWV_FialaTire>{});
+    tme("hmmwv", "HMMWV_TMeasyTire", Tag<hmmwv::HMMWV_TMeasyTire>{});
+    tms("hmmwv", "HMMWV_TMsimpleTire", Tag<hmmwv::HMMWV_TMsimpleTire>{});
+    p89("hmmwv", "HMMWV_Pac89Tire", Tag<hmmwv::HMMWV_Pac89Tire>{});
+    p02("hmmwv", "HMMWV_Pac02Tire", Tag<hmmwv::HMMWV_Pac02Tire>{}, "hmmwv/tire/HMMWV_Pac02Tire.tir");
+    tme("jeep", "Cherokee_TMeasyTire", Tag<jeep::Cherokee_TMeasyTire>{});
+    tme("sedan", "Sedan_TMeasyTire", Tag<sedan::Sedan_TMeasyTire>{});
+    tms("sedan", "Sedan_TMsimpleTire", Tag<sedan::Sedan_TMsimpleTire>{});
+    p02("sedan", "Sedan_Pac02Tire", Tag<sedan::Sedan_Pac02Tire>{}, "sedan/tire/Sedan_Pac02Tire.tir");
+    // Rigid tires have no force law of their own: the mounted values only.
+    auto stiff = [&](const std::string& vehicle, const std::string& name, auto tag) {
+        both(rigid(vehicle, name, *mk(tag)), mk(tag), json(RigidT{}));
+    };
+    stiff("artcar", "ARTcar_RigidTire", Tag<artcar::ARTcar_RigidTire>{});
+    stiff("citybus", "CityBus_RigidTire", Tag<citybus::CityBus_RigidTire>{});
+    stiff("feda", "FEDA_RigidTire", Tag<feda::FEDA_RigidTire>{});
+    stiff("gator", "Gator_RigidTire_Front", Tag<gator::Gator_RigidTire_Front>{});
+    stiff("gator", "Gator_RigidTire_Rear", Tag<gator::Gator_RigidTire_Rear>{});
+    stiff("gclass", "G500_RigidTire", Tag<gclass::G500_RigidTire>{});
+    stiff("generic", "Generic_RigidTire", Tag<generic::Generic_RigidTire>{});
+    stiff("generic", "Generic_RigidMeshTire", Tag<generic::Generic_RigidMeshTire>{});
+    stiff("hmmwv", "HMMWV_RigidTire", Tag<hmmwv::HMMWV_RigidTire>{});
+    stiff("jeep", "Cherokee_RigidTire", Tag<jeep::Cherokee_RigidTire>{});
+    stiff("sedan", "Sedan_RigidTire", Tag<sedan::Sedan_RigidTire>{});
+    // Duro, Kraz, MTV and Unimog U401, after the classes above: handling, then rigid tires.
+    tme("duro", "Duro_TMeasyTire", Tag<duro::Duro_TMeasyTire>{});
+    tms("duro", "Duro_TMsimpleTire", Tag<duro::Duro_TMsimpleTire>{});
+    tme("kraz", "Kraz_tractor_Tire", Tag<kraz::Kraz_tractor_Tire>{});
+    tme("kraz", "Kraz_trailer_Tire", Tag<kraz::Kraz_trailer_Tire>{});
+    tme("mtv", "FMTV_TMeasyTire", Tag<fmtv::FMTV_TMeasyTire>{});
+    fia("unimog", "U401_FialaTire", Tag<unimog::U401_FialaTire>{});
+    tme("unimog", "U401_TMeasyTire", Tag<unimog::U401_TMeasyTire>{});
+    tms("unimog", "U401_TMsimpleTire", Tag<unimog::U401_TMsimpleTire>{});
+    stiff("duro", "Duro_RigidTire", Tag<duro::Duro_RigidTire>{});
+    stiff("mtv", "FMTV_RigidTire", Tag<fmtv::FMTV_RigidTire>{});
+    stiff("unimog", "U401_RigidTire", Tag<unimog::U401_RigidTire>{});
     std::remove((dir + "/doc.json").c_str());
     if (!table || !csv || !trip || !deep || !right || !mounts)
         throw std::runtime_error("failed to write the outputs");
@@ -418,8 +499,12 @@ CPP
 # The model classes are compiled from source; the build needs Chrono_vehicle only.
 models="$root/src/chrono_models/vehicle"
 sources=()
-for class in hmmwv/tire/HMMWV_{Fiala,TMeasy,TMsimple,Pac89,Pac02,Rigid}Tire \
-    sedan/Sedan_{TMeasy,TMsimple,Pac02,Rigid}Tire citybus/CityBus_{TMeasy,Pac02,Rigid}Tire; do
+for class in artcar/ARTcar_{TMeasy,Rigid}Tire bmw/BMW_E90_{TMeasyTireFront,TMeasyTireRear,TMsimpleTireFront,TMsimpleTireRear} \
+    citybus/CityBus_{TMeasy,Pac02,Rigid}Tire feda/FEDA_{TMeasy,TMsimple,Rigid}Tire gator/Gator_{TMeasy,Rigid}Tire \
+    gclass/G500_{TMeasy,Rigid}Tire generic/tire/Generic_{Fiala,TMeasy,TMsimple,Pac89,Pac02,Rigid,RigidMesh}Tire \
+    hmmwv/tire/HMMWV_{Fiala,TMeasy,TMsimple,Pac89,Pac02,Rigid}Tire jeep/Cherokee_{TMeasy,Rigid}Tire \
+    sedan/Sedan_{TMeasy,TMsimple,Pac02,Rigid}Tire duro/Duro_{TMeasy,TMsimple,Rigid}Tire kraz/Kraz_{tractor,trailer}_Tire \
+    mtv/FMTV_{TMeasy,Rigid}Tire unimog/U401_{Fiala,TMeasy,TMsimple,Rigid}Tire; do
     sources+=("$models/$class.cpp")
 done
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -fno-access-control \

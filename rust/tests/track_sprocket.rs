@@ -64,7 +64,7 @@ fn m113_gear_planes_and_lateral_guide() {
 #[test]
 fn assembled_tracks_and_invalid_frames() {
     for left in [true, false] {
-        let spec = SinglePinSpec::m113(left);
+        let spec = SinglePinSpec::m113(left).unwrap();
         let chain = spec.assemble().unwrap();
         for (angle, count) in [(0., 8), (0.2, 22)] {
             let gear = Frame::new(spec.sprocket, Quat::from_axis_angle(Vec3::Y, angle));

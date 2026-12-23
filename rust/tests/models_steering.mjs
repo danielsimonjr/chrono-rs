@@ -1,4 +1,5 @@
-// The steering classes of the HMMWV, Sedan and CityBus models against the
+// The steering classes of the ARTcar, BMW E90, CityBus, FEDA, Gator, G500, Generic, HMMWV, Jeep
+// Cherokee and Sedan models, then the rotary arms of the Duro, Kraz, MTV and Unimog U401 models, against the
 // descriptions that createVehicleModels returns through Wasm: the same CSV as
 // models_steering.rs. Generator: src/tests/rust/models-steering.sh.
 // Each description is installed on a free chassis body of 1000 kg at the
@@ -20,8 +21,11 @@ import { createShaftCoupledSystem, createSystem, createVehicleModels } from "../
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const models = await createVehicleModels(module);
-const classes = ["HMMWV_PitmanArm", "HMMWV_RackPinion", "Sedan_RackPinion", "CityBus_RackPinion",
-    "CityBus_RotaryArm", "HMMWV_PitmanArmShafts"];
+// Classes in the order of the generator: Pitman arms, rack-pinions, rotary arms, Pitman arm shafts.
+const classes = ["ARTcar_PitmanArm", "FEDA_PitmanArm", "Generic_PitmanArm", "HMMWV_PitmanArm", "BMW_E90_Steering",
+    "CityBus_RackPinion", "Gator_RackPinion", "Generic_RackPinion", "HMMWV_RackPinion", "Sedan_RackPinion",
+    "CityBus_RotaryArm", "G500_RotaryArm", "Cherokee_Steering", "HMMWV_PitmanArmShafts", "Duro_RotaryArm",
+    "Kraz_tractor_Steering", "FMTV_RotaryArm", "U401_RotaryArm"];
 const rows = (await readFile(new URL("models-steering.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
 assert.equal(rows.length, classes.length);

@@ -1,0 +1,26 @@
+name	line	rust	js	evidence
+GranularTerrain	49	missing — granular terrain needs a DEM contact engine with moving-patch body relocation, not ported	missing	missing
+GranularTerrain()	56	missing — granular terrain needs a DEM contact engine with moving-patch body relocation, not ported	missing	missing
+SetContactMaterial(std::shared_ptr<ChContactMaterial> material)	59	missing — granular terrain needs a DEM contact engine with moving-patch body relocation, not ported	missing	missing
+GetContactMaterial()	62	missing — granular terrain needs a DEM contact engine with moving-patch body relocation, not ported	missing	missing
+SetCollisionEnvelope(double envelope)	69	missing — granular terrain needs a DEM contact engine with moving-patch body relocation, not ported	missing	missing
+SetMinNumParticles(unsigned int min_num_particles)	72	missing — granular terrain needs a DEM contact engine with moving-patch body relocation, not ported	missing	missing
+EnableVerbose(bool val)	75	missing — granular terrain needs a DEM contact engine with moving-patch body relocation, not ported	missing	missing
+EnableRoughSurface(...)	78	missing — granular terrain needs a DEM contact engine with moving-patch body relocation, not ported	missing	missing
+EnableMovingPatch(...)	83	missing — granular terrain needs a DEM contact engine with moving-patch body relocation, not ported	missing	missing
+EnableVisualization(bool val)	90	missing — granular terrain needs a DEM contact engine with moving-patch body relocation, not ported	missing	missing
+IsVisualizationEnabled()	91	missing — granular terrain needs a DEM contact engine with moving-patch body relocation, not ported	missing	missing
+GetGroundBody()	94	missing — granular terrain needs a DEM contact engine with moving-patch body relocation, not ported	missing	missing
+Initialize(...)	100	missing — granular terrain needs a DEM contact engine with moving-patch body relocation, not ported	missing	missing
+Synchronize(double time)	110	missing — granular terrain needs a DEM contact engine with moving-patch body relocation, not ported	missing	missing
+GetPatchFront()	113	missing — granular terrain needs a DEM contact engine with moving-patch body relocation, not ported	missing	missing
+GetPatchRear()	115	missing — granular terrain needs a DEM contact engine with moving-patch body relocation, not ported	missing	missing
+GetPatchLeft()	117	missing — granular terrain needs a DEM contact engine with moving-patch body relocation, not ported	missing	missing
+GetPatchRight()	119	missing — granular terrain needs a DEM contact engine with moving-patch body relocation, not ported	missing	missing
+GetPatchBottom()	121	missing — granular terrain needs a DEM contact engine with moving-patch body relocation, not ported	missing	missing
+PatchMoved()	124	missing — granular terrain needs a DEM contact engine with moving-patch body relocation, not ported	missing	missing
+GetNumParticles()	127	missing — granular terrain needs a DEM contact engine with moving-patch body relocation, not ported	missing	missing
+GetPoint(const ChVector3d& loc)	131	missing — granular terrain needs a DEM contact engine with moving-patch body relocation, not ported	missing	missing
+GetHeight(const ChVector3d& loc)	135	missing — granular terrain needs a DEM contact engine with moving-patch body relocation, not ported	missing	missing
+GetNormal(const ChVector3d& loc)	138	missing — granular terrain needs a DEM contact engine with moving-patch body relocation, not ported	missing	missing
+GetCoefficientFriction(const ChVector3d& loc)	146	missing — granular terrain needs a DEM contact engine with moving-patch body relocation, not ported	missing	missing

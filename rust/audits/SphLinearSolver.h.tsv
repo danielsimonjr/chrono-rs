@@ -1,0 +1,12 @@
+name	line	rust	js	evidence
+LinearSolver	43	rust/src/linear/krylov.rs KrylovOptions (the upstream class is excluded from the build: src/chrono_fsi/sph/CMakeLists.txt:154-161)	missing	rust/tests/krylov.rs + rust/tests/krylov.mjs — General sparse solves; no SPH matrix, since the implicit step never constructs a solver.
+LinearSolver(SolverType msolver, Real mrel_res, Real mabs_res, int mmax_iter, bool mverbose)	46	rust/src/linear/krylov.rs KrylovOptions	missing	rust/tests/krylov.rs + rust/tests/krylov.mjs
+GetType()	58	rust/src/linear/krylov.rs KrylovMethod	missing	rust/tests/krylov.rs + rust/tests/krylov.mjs
+SetVerbose(bool mv)	61	missing	missing	missing
+GetResidual()	67	rust/src/linear/krylov.rs KrylovSolution::relative_residual	solveSparse result relativeResidual	rust/tests/krylov.rs + rust/tests/krylov.mjs — reported residual equals the residual measured from the returned vector and meets the tolerance. Differs: C++ stores the absolute 2-norm of the recursive residual; Rust reports the relative residual recomputed in the original system.
+GetNumIterations()	70	rust/src/linear/krylov.rs KrylovSolution::iterations	solveSparse result iterations	rust/tests/krylov.rs + rust/tests/krylov.mjs — iteration count between one and the limit.
+SetIterationLimit(int numIter)	73	rust/src/linear/krylov.rs KrylovOptions	missing	rust/tests/krylov.rs + rust/tests/krylov.mjs
+SetAbsRes(Real mabs_res)	79	rust/src/linear/krylov.rs KrylovOptions	missing	rust/tests/krylov.rs + rust/tests/krylov.mjs
+SetRelRes(Real mrel_res)	85	rust/src/linear/krylov.rs KrylovOptions	missing	rust/tests/krylov.rs + rust/tests/krylov.mjs
+GetSolverStatus()	93	rust/src/linear/krylov.rs CsrMatrix::solve_krylov (Ok or LinearError::NoConvergence)	solveSparse rejects when it does not converge	rust/tests/krylov.rs + rust/tests/krylov.mjs — a solve without convergence returns LinearError::NoConvergence (Rust) or rejects (JavaScript) instead of status 0.
+Solve(int SIZE, size_t NNZ, Real* A, unsigned int* ArowIdx, unsigned int* AcolIdx, Real* x, Real* b)	96	rust/src/linear/krylov.rs (the upstream class is excluded from the build: src/chrono_fsi/sph/CMakeLists.txt:154-161)	missing	rust/tests/krylov.rs + rust/tests/krylov.mjs — The derived classes declare Solve(int, int NNZ, ...), which hides this pure virtual instead of overriding it.

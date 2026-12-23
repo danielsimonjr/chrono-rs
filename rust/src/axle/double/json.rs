@@ -1,5 +1,6 @@
-//! Chrono DoubleWishbone::Create with diagonal inertia in each
-//! body's centroidal frame. Left-side hardpoints are
+//! Chrono DoubleWishbone::Create. The upright and both arms take moments
+//! and products of inertia in their own centroidal frames, or in the
+//! chassis frame with "Vehicle-Frame Inertia". Left-side hardpoints are
 //! expressed in metres relative to the suspension frame.
 use crate::{
     axle::{positive, Arm, Spindle, Upright},
@@ -12,6 +13,11 @@ use crate::{
 pub struct DoubleSpec {
     pub spindle: Spindle,
     pub upright: Upright,
+    /// Products of inertia (Ixy, Ixz, Iyz) of the upright in kg·m².
+    pub upright_products: Vec3,
+    /// Moments and products of the upright and arms are in the chassis
+    /// frame (ChPart::TransformInertiaMatrix) instead of the body frames.
+    pub vehicle_frame_inertia: bool,
     pub upper: ControlArm,
     pub lower: ControlArm,
     /// Inboard and outboard tie rod endpoints.
@@ -33,6 +39,9 @@ pub struct ControlArm {
     pub mass: f64,
     pub com: Vec3,
     pub inertia: Vec3,
+    /// Products of inertia (Ixy, Ixz, Iyz) in kg·m². Only DoubleWishbone
+    /// reads them; the other suspensions sharing the arm require zero.
+    pub products: Vec3,
     pub radius: f64,
     pub points: Arm,
     /// Omit for a rigid revolute joint.
@@ -102,21 +111,36 @@ pub struct Element {
     pub law: ForceLaw,
 }
 
-fn diagonal(part: &Object) -> Option<Vec3> {
+/// Moments and products (Ixy, Ixz, Iyz) of a centroidal inertia in kg·m².
+fn moments_and_products(part: &Object) -> Option<(Vec3, Vec3)> {
     if part.contains("Inertia") {
         if part.contains("Products of Inertia") || part.contains("Moments of Inertia") {
             return None;
         }
-        return part.vector("Inertia");
+        return Some((part.vector("Inertia")?, Vec3::ZERO));
     }
-    if part.vector("Products of Inertia")? != Vec3::ZERO {
-        return None;
-    }
-    part.vector("Moments of Inertia")
+    Some((
+        part.vector("Moments of Inertia")?,
+        part.vector("Products of Inertia")?,
+    ))
+}
+
+/// ChMatrix33(moments, products): the symmetric tensor with the products
+/// as the off-diagonal entries.
+pub(in crate::axle) fn tensor(moments: Vec3, products: Vec3) -> [[f64; 3]; 3] {
+    let (d, p) = (moments, products);
+    [[d.x, p.x, p.y], [p.x, d.y, p.z], [p.y, p.z, d.z]]
 }
 
 fn valid_body(mass: f64, com: Vec3, inertia: Vec3, radius: f64) -> bool {
     com.is_finite() && positive(&[mass, radius, inertia.x, inertia.y, inertia.z])
+}
+
+/// Positive moments and a positive definite tensor.
+fn valid_tensor(moments: Vec3, products: Vec3) -> bool {
+    products.is_finite()
+        && (products == Vec3::ZERO
+            || crate::dense::Cholesky::new(tensor(moments, products).as_flattened()).is_ok())
 }
 
 impl TierodSpec {
@@ -140,16 +164,25 @@ impl TierodSpec {
 }
 
 impl Upright {
+    /// An upright with diagonal inertia.
     pub(in crate::axle) fn from_object(part: &Object) -> Option<Self> {
+        let (upright, products) = Self::with_products(part)?;
+        (products == Vec3::ZERO).then_some(upright)
+    }
+
+    /// An upright and its products of inertia.
+    pub(in crate::axle) fn with_products(part: &Object) -> Option<(Self, Vec3)> {
         if part.contains("Bushing Data") {
             return None;
         }
-        Some(Self {
+        let (inertia, products) = moments_and_products(part)?;
+        let upright = Self {
             mass: part.number("Mass")?,
             com: part.vector("COM")?,
-            inertia: diagonal(part)?,
+            inertia,
             radius: part.number("Radius")?,
-        })
+        };
+        Some((upright, products))
     }
 
     pub(in crate::axle) fn valid(self) -> bool {
@@ -159,10 +192,12 @@ impl Upright {
 
 impl ControlArm {
     pub(in crate::axle) fn from_object(part: &Object) -> Option<Self> {
+        let (inertia, products) = moments_and_products(part)?;
         Some(Self {
             mass: part.number("Mass")?,
             com: part.vector("COM")?,
-            inertia: diagonal(part)?,
+            inertia,
+            products,
             radius: part.number("Radius")?,
             points: Arm::from_object(part)?,
             bushing: if part.contains("Bushing Data") {
@@ -177,6 +212,7 @@ impl ControlArm {
         self.points.valid()
             && self.bushing.is_none_or(PivotSpec::valid)
             && valid_body(self.mass, self.com, self.inertia, self.radius)
+            && valid_tensor(self.inertia, self.products)
     }
 }
 
@@ -201,28 +237,33 @@ impl DoubleSpec {
     }
 
     pub(crate) fn from_object(part: &Object) -> Option<Self> {
-        if part.part()? != ("Suspension", "DoubleWishbone")
-            || (part.contains("Vehicle-Frame Inertia") && part.boolean("Vehicle-Frame Inertia")?)
-        {
+        if part.part()? != ("Suspension", "DoubleWishbone") {
             return None;
         }
+        let vehicle_frame_inertia = if part.contains("Vehicle-Frame Inertia") {
+            part.boolean("Vehicle-Frame Inertia")?
+        } else {
+            false
+        };
         let spindle = part.object("Spindle")?;
         let upright = part.object("Upright")?;
         let tierod = part.object("Tierod")?;
         if [spindle, tierod].iter().any(|p| p.contains("Bushing Data")) {
             return None;
         }
-        let tierod_body = if ["Mass", "Radius", "Inertia"]
-            .iter()
-            .any(|k| tierod.contains(k))
-        {
+        // DoubleWishbone::Create builds tie rod bodies when "Mass" is
+        // present, and then requires "Inertia" and "Radius".
+        let tierod_body = if tierod.contains("Mass") {
             Some(TierodSpec::from_object(tierod)?)
         } else {
             None
         };
+        let (upright, upright_products) = Upright::with_products(upright)?;
         let spec = Self {
             spindle: Spindle::from_object(spindle)?,
-            upright: Upright::from_object(upright)?,
+            upright,
+            upright_products,
+            vehicle_frame_inertia,
             upper: ControlArm::from_object(part.object("Upper Control Arm")?)?,
             lower: ControlArm::from_object(part.object("Lower Control Arm")?)?,
             tierod_body,
@@ -242,6 +283,7 @@ impl DoubleSpec {
     pub fn valid(&self) -> bool {
         self.spindle.valid()
             && self.upright.valid()
+            && valid_tensor(self.upright.inertia, self.upright_products)
             && self.tierod_body.is_none_or(TierodSpec::valid)
             && self.upper.valid()
             && self.lower.valid()
@@ -369,13 +411,44 @@ mod tests {
         assert_eq!(spec.shock.law.force(0.3, 1.), -19015.5692);
     }
 
+    /// DoubleWishbone::Create reads "Products of Inertia" of the upright and
+    /// both arms and the "Vehicle-Frame Inertia" flag. A tie rod body needs
+    /// "Mass"; a "Radius" alone is ignored.
+    #[test]
+    fn products_of_inertia_and_the_vehicle_frame_flag() {
+        let products = FRONT.replace("[ 0, 0, 0 ]", "[ 0.005, -0.004, 0.003 ]");
+        let spec = DoubleSpec::from_json(&products).unwrap();
+        let p = Vec3::new(0.005, -0.004, 0.003);
+        assert_eq!(
+            [
+                spec.upright_products,
+                spec.upper.products,
+                spec.lower.products
+            ],
+            [p; 3]
+        );
+        assert!(!spec.vehicle_frame_inertia);
+        let flag = FRONT.replace("false", "true");
+        assert!(DoubleSpec::from_json(&flag).unwrap().vehicle_frame_inertia);
+        let radius = FRONT.replace(r#""Tierod": {"#, r#""Tierod": {"Radius":0.02,"#);
+        assert!(DoubleSpec::from_json(&radius)
+            .unwrap()
+            .tierod_body
+            .is_none());
+        // Suspensions that read a diagonal "Inertia" refuse arm products.
+        let plain = DoubleSpec::from_json(FRONT).unwrap();
+        assert_eq!(plain.upper.products, Vec3::ZERO);
+    }
+
     #[test]
     fn rejects_unsupported_options_and_degenerate_geometry() {
         for text in [
             FRONT.replace("DoubleWishbone", "DoubleWishboneReduced"),
-            FRONT.replace("false", "true"),
             FRONT.replace("false", "0"),
-            FRONT.replacen("[ 0, 0, 0 ]", "[ 0, 0, 0.01 ]", 1),
+            // Indefinite tensors of the upright and of an arm.
+            FRONT.replacen("[ 0, 0, 0 ]", "[ 0.2, 0, 0 ]", 1),
+            FRONT.replace("[ 0, 0, 0 ]", "[ 0, 0, 0.1 ]"),
+            FRONT.replacen("[ 0, 0, 0 ]", "[ 0, 0, NaN ]", 1),
             FRONT.replace(r#""Tierod": {"#, r#""Tierod": {"Mass":1,"#),
             FRONT.replace(
                 r#""Lower Control Arm": {"#,

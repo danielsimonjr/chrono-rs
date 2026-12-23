@@ -25,7 +25,7 @@ fn m113_chains_and_tooth_profile() {
             .collect::<Vec<_>>()
     });
     for (case, count) in [63, 64, 63, 62].into_iter().enumerate() {
-        let mut spec = SinglePinSpec::m113(case != 1);
+        let mut spec = SinglePinSpec::m113(case != 1).unwrap();
         if case == 2 {
             spec.idler.x *= -1.;
             for wheel in &mut spec.road_wheels {
@@ -88,7 +88,7 @@ fn m113_chains_and_tooth_profile() {
 
 #[test]
 fn reject_invalid_dimensions_and_bound_shoe_storage() {
-    let good = SinglePinSpec::m113(true);
+    let good = SinglePinSpec::m113(true).unwrap();
     for count in [0, 4097, usize::MAX] {
         assert!(SinglePinSpec {
             count,

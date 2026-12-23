@@ -1,0 +1,1258 @@
+m113	M113_SprocketSinglePinLeft	Name	s	M113_SprocketSinglePinLeft
+m113	M113_SprocketSinglePinLeft	Type	s	Sprocket
+m113	M113_SprocketSinglePinLeft	Template	s	SprocketSinglePin
+m113	M113_SprocketSinglePinLeft	Number Teeth	n	10
+m113	M113_SprocketSinglePinLeft	Gear Mass	n	27.68
+m113	M113_SprocketSinglePinLeft	Gear Inertia	v	0.64600000000000002,0.88300000000000001,0.64600000000000002
+m113	M113_SprocketSinglePinLeft	Axle Inertia	n	0.40000000000000002
+m113	M113_SprocketSinglePinLeft	Gear Separation	n	0.22500000000000001
+m113	M113_SprocketSinglePinLeft	Lateral Backlash	n	0.02
+m113	M113_SprocketSinglePinLeft	Profile|Addendum Radius	n	0.26050000000000001
+m113	M113_SprocketSinglePinLeft	Profile|Arc Radius	n	0.088999999999999996
+m113	M113_SprocketSinglePinLeft	Profile|Arc Centers Radius	n	0.29999999999999999
+m113	M113_SprocketSinglePinLeft	Profile|Assembly Radius	n	0.245
+m113	M113_SprocketSinglePinLeft	Contact Material|Coefficient of Friction	n	0.40000000596046448
+m113	M113_SprocketSinglePinLeft	Contact Material|Coefficient of Restitution	n	0.75
+m113	M113_SprocketSinglePinLeft	Contact Material|Properties|Young Modulus	n	1000000000
+m113	M113_SprocketSinglePinLeft	Contact Material|Properties|Poisson Ratio	n	0.30000001192092896
+m113	M113_SprocketSinglePinLeft	Contact Material|Coefficients|Normal Stiffness	n	200000
+m113	M113_SprocketSinglePinLeft	Contact Material|Coefficients|Normal Damping	n	40
+m113	M113_SprocketSinglePinLeft	Contact Material|Coefficients|Tangential Stiffness	n	200000
+m113	M113_SprocketSinglePinLeft	Contact Material|Coefficients|Tangential Damping	n	20
+m113	M113_BrakeSimple	Name	s	M113_BrakeSimple
+m113	M113_BrakeSimple	Type	s	TrackBrake
+m113	M113_BrakeSimple	Template	s	TrackBrakeSimple
+m113	M113_BrakeSimple	Maximum Torque	n	10000
+m113	M113_IdlerWheelLeft	Name	s	M113_IdlerWheelLeft
+m113	M113_IdlerWheelLeft	Type	s	TrackWheel
+m113	M113_IdlerWheelLeft	Template	s	DoubleTrackWheel
+m113	M113_IdlerWheelLeft	Wheel|Radius	n	0.255
+m113	M113_IdlerWheelLeft	Wheel|Width	n	0.18099999999999999
+m113	M113_IdlerWheelLeft	Wheel|Gap	n	0.050999999999999997
+m113	M113_IdlerWheelLeft	Wheel|Mass	n	25.760000000000002
+m113	M113_IdlerWheelLeft	Wheel|Inertia	v	0.61799999999999999,1.1200000000000001,0.61799999999999999
+m113	M113_IdlerWheelLeft	Contact Material|Coefficient of Friction	n	0.40000000596046448
+m113	M113_IdlerWheelLeft	Contact Material|Coefficient of Restitution	n	0.75
+m113	M113_IdlerWheelLeft	Contact Material|Properties|Young Modulus	n	10000000
+m113	M113_IdlerWheelLeft	Contact Material|Properties|Poisson Ratio	n	0.30000001192092896
+m113	M113_IdlerWheelLeft	Contact Material|Coefficients|Normal Stiffness	n	200000
+m113	M113_IdlerWheelLeft	Contact Material|Coefficients|Normal Damping	n	40
+m113	M113_IdlerWheelLeft	Contact Material|Coefficients|Tangential Stiffness	n	200000
+m113	M113_IdlerWheelLeft	Contact Material|Coefficients|Tangential Damping	n	20
+m113	M113_Idler_Left	Name	s	M113_Idler_Left
+m113	M113_Idler_Left	Type	s	Idler
+m113	M113_Idler_Left	Template	s	TranslationalIdler
+m113	M113_Idler_Left	Carrier|Mass	n	10
+m113	M113_Idler_Left	Carrier|COM	v	0,-0.10000000000000001,0
+m113	M113_Idler_Left	Carrier|Inertia	v	0.040000000000000001,0.040000000000000001,0.040000000000000001
+m113	M113_Idler_Left	Carrier|Location Wheel	v	0,0,0
+m113	M113_Idler_Left	Carrier|Location Chassis	v	0,-0.20000000000000001,0
+m113	M113_Idler_Left	Carrier|Visualization Radius	n	0.02
+m113	M113_Idler_Left	Carrier|Pitch Angle	n	0
+m113	M113_Idler_Left	Tensioner|Location Carrier	v	0,-0.20000000000000001,0
+m113	M113_Idler_Left	Tensioner|Location Chassis	v	0.5,-0.20000000000000001,0
+m113	M113_Idler_Left	Tensioner|Preload	n	20000
+m113	M113_Idler_Left	Tensioner|Free Length	n	0.75
+m113	M113_Idler_Left	Tensioner|Spring Coefficient	n	1000000
+m113	M113_Idler_Left	Tensioner|Damping Coefficient	n	14000
+m113	M113_Idler_Left	Idler Wheel Input File	s	M113_IdlerWheelLeft
+m113	M113_RoadWheelLeft	Name	s	M113_RoadWheelLeft
+m113	M113_RoadWheelLeft	Type	s	TrackWheel
+m113	M113_RoadWheelLeft	Template	s	DoubleTrackWheel
+m113	M113_RoadWheelLeft	Wheel|Radius	n	0.30499999999999999
+m113	M113_RoadWheelLeft	Wheel|Width	n	0.18099999999999999
+m113	M113_RoadWheelLeft	Wheel|Gap	n	0.050999999999999997
+m113	M113_RoadWheelLeft	Wheel|Mass	n	35.560000000000002
+m113	M113_RoadWheelLeft	Wheel|Inertia	v	1.1399999999999999,2.1600000000000001,1.1399999999999999
+m113	M113_RoadWheelLeft	Contact Material|Coefficient of Friction	n	0.40000000596046448
+m113	M113_RoadWheelLeft	Contact Material|Coefficient of Restitution	n	0.75
+m113	M113_RoadWheelLeft	Contact Material|Properties|Young Modulus	n	10000000
+m113	M113_RoadWheelLeft	Contact Material|Properties|Poisson Ratio	n	0.30000001192092896
+m113	M113_RoadWheelLeft	Contact Material|Coefficients|Normal Stiffness	n	200000
+m113	M113_RoadWheelLeft	Contact Material|Coefficients|Normal Damping	n	40
+m113	M113_RoadWheelLeft	Contact Material|Coefficients|Tangential Stiffness	n	200000
+m113	M113_RoadWheelLeft	Contact Material|Coefficients|Tangential Damping	n	20
+m113	M113_Suspension_Left	Name	s	M113_Suspension_Left
+m113	M113_Suspension_Left	Type	s	TrackSuspension
+m113	M113_Suspension_Left	Template	s	TranslationalDamperSuspension
+m113	M113_Suspension_Left	Suspension Arm|Mass	n	75.260000000000005
+m113	M113_Suspension_Left	Suspension Arm|COM	v	0.14399999999999999,-0.12,0.067000000000000004
+m113	M113_Suspension_Left	Suspension Arm|Inertia	v	0.37,0.77000000000000002,0.77000000000000002
+m113	M113_Suspension_Left	Suspension Arm|Location Chassis	v	0.28799999999999998,-0.12,0.13400000000000001
+m113	M113_Suspension_Left	Suspension Arm|Location Wheel	v	0,-0.12,0
+m113	M113_Suspension_Left	Suspension Arm|Radius	n	0.029999999999999999
+m113	M113_Suspension_Left	Torsional Spring|Free Angle	n	0
+m113	M113_Suspension_Left	Torsional Spring|Spring Constant	n	25000
+m113	M113_Suspension_Left	Torsional Spring|Damping Coefficient	n	500
+m113	M113_Suspension_Left	Torsional Spring|Preload	n	-10000
+m113	M113_Suspension_Left	Damper|Location Chassis	v	-0.29999999999999999,-0.12,0.29999999999999999
+m113	M113_Suspension_Left	Damper|Location Arm	v	0.184,-0.12,-0.106
+m113	M113_Suspension_Left	Damper|Damping Coefficient	n	100
+m113	M113_Suspension_Left	Road Wheel Input File	s	M113_RoadWheelLeft
+m113	M113_TrackShoeSinglePin	Name	s	M113_TrackShoeSinglePin
+m113	M113_TrackShoeSinglePin	Type	s	TrackShoe
+m113	M113_TrackShoeSinglePin	Template	s	TrackShoeSinglePin
+m113	M113_TrackShoeSinglePin	Shoe|Height	n	0.059999999999999998
+m113	M113_TrackShoeSinglePin	Shoe|Pitch	n	0.154
+m113	M113_TrackShoeSinglePin	Shoe|Mass	n	18.02
+m113	M113_TrackShoeSinglePin	Shoe|Inertia	v	0.22,0.040000000000000001,0.25
+m113	M113_TrackShoeSinglePin	Guide Pin Center	v	0.044999999999999998,0,0.037499999999999999
+m113	M113_TrackShoeSinglePin	Contact|Cylinder Material|Coefficient of Friction	n	0.80000001192092896
+m113	M113_TrackShoeSinglePin	Contact|Cylinder Material|Coefficient of Restitution	n	0.75
+m113	M113_TrackShoeSinglePin	Contact|Cylinder Material|Properties|Young Modulus	n	1000000000
+m113	M113_TrackShoeSinglePin	Contact|Cylinder Material|Properties|Poisson Ratio	n	0.30000001192092896
+m113	M113_TrackShoeSinglePin	Contact|Cylinder Material|Coefficients|Normal Stiffness	n	200000
+m113	M113_TrackShoeSinglePin	Contact|Cylinder Material|Coefficients|Normal Damping	n	40
+m113	M113_TrackShoeSinglePin	Contact|Cylinder Material|Coefficients|Tangential Stiffness	n	200000
+m113	M113_TrackShoeSinglePin	Contact|Cylinder Material|Coefficients|Tangential Damping	n	20
+m113	M113_TrackShoeSinglePin	Contact|Cylinder Shape|Radius	n	0.014999999999999999
+m113	M113_TrackShoeSinglePin	Contact|Cylinder Shape|Front Offset	n	0.053499999999999999
+m113	M113_TrackShoeSinglePin	Contact|Cylinder Shape|Rear Offset	n	-0.060999999999999999
+m113	M113_TrackShoeSinglePin	Contact|Shoe Materials[0]|Coefficient of Friction	n	0.80000001192092896
+m113	M113_TrackShoeSinglePin	Contact|Shoe Materials[0]|Coefficient of Restitution	n	0.75
+m113	M113_TrackShoeSinglePin	Contact|Shoe Materials[0]|Properties|Young Modulus	n	10000000
+m113	M113_TrackShoeSinglePin	Contact|Shoe Materials[0]|Properties|Poisson Ratio	n	0.30000001192092896
+m113	M113_TrackShoeSinglePin	Contact|Shoe Materials[0]|Coefficients|Normal Stiffness	n	200000
+m113	M113_TrackShoeSinglePin	Contact|Shoe Materials[0]|Coefficients|Normal Damping	n	40
+m113	M113_TrackShoeSinglePin	Contact|Shoe Materials[0]|Coefficients|Tangential Stiffness	n	200000
+m113	M113_TrackShoeSinglePin	Contact|Shoe Materials[0]|Coefficients|Tangential Damping	n	20
+m113	M113_TrackShoeSinglePin	Contact|Shoe Materials[1]|Coefficient of Friction	n	0.80000001192092896
+m113	M113_TrackShoeSinglePin	Contact|Shoe Materials[1]|Coefficient of Restitution	n	0.75
+m113	M113_TrackShoeSinglePin	Contact|Shoe Materials[1]|Properties|Young Modulus	n	10000000
+m113	M113_TrackShoeSinglePin	Contact|Shoe Materials[1]|Properties|Poisson Ratio	n	0.30000001192092896
+m113	M113_TrackShoeSinglePin	Contact|Shoe Materials[1]|Coefficients|Normal Stiffness	n	200000
+m113	M113_TrackShoeSinglePin	Contact|Shoe Materials[1]|Coefficients|Normal Damping	n	40
+m113	M113_TrackShoeSinglePin	Contact|Shoe Materials[1]|Coefficients|Tangential Stiffness	n	200000
+m113	M113_TrackShoeSinglePin	Contact|Shoe Materials[1]|Coefficients|Tangential Damping	n	20
+m113	M113_TrackShoeSinglePin	Contact|Shoe Materials[2]|Coefficient of Friction	n	0.80000001192092896
+m113	M113_TrackShoeSinglePin	Contact|Shoe Materials[2]|Coefficient of Restitution	n	0.75
+m113	M113_TrackShoeSinglePin	Contact|Shoe Materials[2]|Properties|Young Modulus	n	10000000
+m113	M113_TrackShoeSinglePin	Contact|Shoe Materials[2]|Properties|Poisson Ratio	n	0.30000001192092896
+m113	M113_TrackShoeSinglePin	Contact|Shoe Materials[2]|Coefficients|Normal Stiffness	n	200000
+m113	M113_TrackShoeSinglePin	Contact|Shoe Materials[2]|Coefficients|Normal Damping	n	40
+m113	M113_TrackShoeSinglePin	Contact|Shoe Materials[2]|Coefficients|Tangential Stiffness	n	200000
+m113	M113_TrackShoeSinglePin	Contact|Shoe Materials[2]|Coefficients|Tangential Damping	n	20
+m113	M113_TrackShoeSinglePin	Contact|Shoe Shapes[0]|Type	s	BOX
+m113	M113_TrackShoeSinglePin	Contact|Shoe Shapes[0]|Ground Contact	b	true
+m113	M113_TrackShoeSinglePin	Contact|Shoe Shapes[0]|Location	v	0,0,-0.014999999999999999
+m113	M113_TrackShoeSinglePin	Contact|Shoe Shapes[0]|Orientation	v	1,0,0,0
+m113	M113_TrackShoeSinglePin	Contact|Shoe Shapes[0]|Dimensions	v	0.11,0.19,0.029999999999999999
+m113	M113_TrackShoeSinglePin	Contact|Shoe Shapes[0]|Material Index	n	0
+m113	M113_TrackShoeSinglePin	Contact|Shoe Shapes[1]|Type	s	BOX
+m113	M113_TrackShoeSinglePin	Contact|Shoe Shapes[1]|Ground Contact	b	false
+m113	M113_TrackShoeSinglePin	Contact|Shoe Shapes[1]|Location	v	0,0,0.014999999999999999
+m113	M113_TrackShoeSinglePin	Contact|Shoe Shapes[1]|Orientation	v	1,0,0,0
+m113	M113_TrackShoeSinglePin	Contact|Shoe Shapes[1]|Dimensions	v	0.10000000000000001,0.17999999999999999,0.029999999999999999
+m113	M113_TrackShoeSinglePin	Contact|Shoe Shapes[1]|Material Index	n	1
+m113	M113_TrackShoeSinglePin	Contact|Shoe Shapes[2]|Type	s	BOX
+m113	M113_TrackShoeSinglePin	Contact|Shoe Shapes[2]|Ground Contact	b	false
+m113	M113_TrackShoeSinglePin	Contact|Shoe Shapes[2]|Location	v	0.044999999999999998,0,0.037499999999999999
+m113	M113_TrackShoeSinglePin	Contact|Shoe Shapes[2]|Orientation	v	1,0,0,0
+m113	M113_TrackShoeSinglePin	Contact|Shoe Shapes[2]|Dimensions	v	0.028400000000000002,0.0114,0.074999999999999997
+m113	M113_TrackShoeSinglePin	Contact|Shoe Shapes[2]|Material Index	n	2
+m113	M113_TrackShoeSinglePin	Contact|Shoe Shapes[3]|Type	s	BOX
+m113	M113_TrackShoeSinglePin	Contact|Shoe Shapes[3]|Ground Contact	b	true
+m113	M113_TrackShoeSinglePin	Contact|Shoe Shapes[3]|Location	v	0,0.16245000000000001,0
+m113	M113_TrackShoeSinglePin	Contact|Shoe Shapes[3]|Orientation	v	1,0,0,0
+m113	M113_TrackShoeSinglePin	Contact|Shoe Shapes[3]|Dimensions	v	0.13150000000000001,0.054199999999999998,0.02
+m113	M113_TrackShoeSinglePin	Contact|Shoe Shapes[3]|Material Index	n	0
+m113	M113_TrackShoeSinglePin	Contact|Shoe Shapes[4]|Type	s	BOX
+m113	M113_TrackShoeSinglePin	Contact|Shoe Shapes[4]|Ground Contact	b	true
+m113	M113_TrackShoeSinglePin	Contact|Shoe Shapes[4]|Location	v	0,-0.16245000000000001,0
+m113	M113_TrackShoeSinglePin	Contact|Shoe Shapes[4]|Orientation	v	1,0,0,0
+m113	M113_TrackShoeSinglePin	Contact|Shoe Shapes[4]|Dimensions	v	0.13150000000000001,0.054199999999999998,0.02
+m113	M113_TrackShoeSinglePin	Contact|Shoe Shapes[4]|Material Index	n	0
+m113	M113_TrackAssemblySinglePinLeft	Name	s	M113_TrackAssemblySinglePinLeft
+m113	M113_TrackAssemblySinglePinLeft	Type	s	TrackAssembly
+m113	M113_TrackAssemblySinglePinLeft	Template	s	TrackAssemblySinglePin
+m113	M113_TrackAssemblySinglePinLeft	Sprocket|Input File	s	M113_SprocketSinglePinLeft
+m113	M113_TrackAssemblySinglePinLeft	Sprocket|Location	v	0,0,0
+m113	M113_TrackAssemblySinglePinLeft	Brake|Input File	s	M113_BrakeSimple
+m113	M113_TrackAssemblySinglePinLeft	Idler|Input File	s	M113_Idler_Left
+m113	M113_TrackAssemblySinglePinLeft	Idler|Location	v	-3.9500000000000002,0,-0.12
+m113	M113_TrackAssemblySinglePinLeft	Suspension Subsystems[0]|Input File	s	M113_Suspension_Left
+m113	M113_TrackAssemblySinglePinLeft	Suspension Subsystems[0]|Has Shock	b	true
+m113	M113_TrackAssemblySinglePinLeft	Suspension Subsystems[0]|Location	v	-0.65500000000000003,0,-0.215
+m113	M113_TrackAssemblySinglePinLeft	Suspension Subsystems[1]|Input File	s	M113_Suspension_Left
+m113	M113_TrackAssemblySinglePinLeft	Suspension Subsystems[1]|Has Shock	b	true
+m113	M113_TrackAssemblySinglePinLeft	Suspension Subsystems[1]|Location	v	-1.3220000000000001,0,-0.215
+m113	M113_TrackAssemblySinglePinLeft	Suspension Subsystems[2]|Input File	s	M113_Suspension_Left
+m113	M113_TrackAssemblySinglePinLeft	Suspension Subsystems[2]|Has Shock	b	false
+m113	M113_TrackAssemblySinglePinLeft	Suspension Subsystems[2]|Location	v	-1.9890000000000001,0,-0.215
+m113	M113_TrackAssemblySinglePinLeft	Suspension Subsystems[3]|Input File	s	M113_Suspension_Left
+m113	M113_TrackAssemblySinglePinLeft	Suspension Subsystems[3]|Has Shock	b	false
+m113	M113_TrackAssemblySinglePinLeft	Suspension Subsystems[3]|Location	v	-2.6560000000000001,0,-0.215
+m113	M113_TrackAssemblySinglePinLeft	Suspension Subsystems[4]|Input File	s	M113_Suspension_Left
+m113	M113_TrackAssemblySinglePinLeft	Suspension Subsystems[4]|Has Shock	b	true
+m113	M113_TrackAssemblySinglePinLeft	Suspension Subsystems[4]|Location	v	-3.3220000000000001,0,-0.215
+m113	M113_TrackAssemblySinglePinLeft	Track Shoes|Input File	s	M113_TrackShoeSinglePin
+m113	M113_TrackAssemblySinglePinLeft	Track Shoes|Number Shoes	n	63
+m113	M113_SprocketSinglePinRight	Name	s	M113_SprocketSinglePinRight
+m113	M113_SprocketSinglePinRight	Type	s	Sprocket
+m113	M113_SprocketSinglePinRight	Template	s	SprocketSinglePin
+m113	M113_SprocketSinglePinRight	Number Teeth	n	10
+m113	M113_SprocketSinglePinRight	Gear Mass	n	27.68
+m113	M113_SprocketSinglePinRight	Gear Inertia	v	0.64600000000000002,0.88300000000000001,0.64600000000000002
+m113	M113_SprocketSinglePinRight	Axle Inertia	n	0.40000000000000002
+m113	M113_SprocketSinglePinRight	Gear Separation	n	0.22500000000000001
+m113	M113_SprocketSinglePinRight	Lateral Backlash	n	0.02
+m113	M113_SprocketSinglePinRight	Profile|Addendum Radius	n	0.26050000000000001
+m113	M113_SprocketSinglePinRight	Profile|Arc Radius	n	0.088999999999999996
+m113	M113_SprocketSinglePinRight	Profile|Arc Centers Radius	n	0.29999999999999999
+m113	M113_SprocketSinglePinRight	Profile|Assembly Radius	n	0.245
+m113	M113_SprocketSinglePinRight	Contact Material|Coefficient of Friction	n	0.40000000596046448
+m113	M113_SprocketSinglePinRight	Contact Material|Coefficient of Restitution	n	0.75
+m113	M113_SprocketSinglePinRight	Contact Material|Properties|Young Modulus	n	1000000000
+m113	M113_SprocketSinglePinRight	Contact Material|Properties|Poisson Ratio	n	0.30000001192092896
+m113	M113_SprocketSinglePinRight	Contact Material|Coefficients|Normal Stiffness	n	200000
+m113	M113_SprocketSinglePinRight	Contact Material|Coefficients|Normal Damping	n	40
+m113	M113_SprocketSinglePinRight	Contact Material|Coefficients|Tangential Stiffness	n	200000
+m113	M113_SprocketSinglePinRight	Contact Material|Coefficients|Tangential Damping	n	20
+m113	M113_IdlerWheelRight	Name	s	M113_IdlerWheelRight
+m113	M113_IdlerWheelRight	Type	s	TrackWheel
+m113	M113_IdlerWheelRight	Template	s	DoubleTrackWheel
+m113	M113_IdlerWheelRight	Wheel|Radius	n	0.255
+m113	M113_IdlerWheelRight	Wheel|Width	n	0.18099999999999999
+m113	M113_IdlerWheelRight	Wheel|Gap	n	0.050999999999999997
+m113	M113_IdlerWheelRight	Wheel|Mass	n	25.760000000000002
+m113	M113_IdlerWheelRight	Wheel|Inertia	v	0.61799999999999999,1.1200000000000001,0.61799999999999999
+m113	M113_IdlerWheelRight	Contact Material|Coefficient of Friction	n	0.40000000596046448
+m113	M113_IdlerWheelRight	Contact Material|Coefficient of Restitution	n	0.75
+m113	M113_IdlerWheelRight	Contact Material|Properties|Young Modulus	n	10000000
+m113	M113_IdlerWheelRight	Contact Material|Properties|Poisson Ratio	n	0.30000001192092896
+m113	M113_IdlerWheelRight	Contact Material|Coefficients|Normal Stiffness	n	200000
+m113	M113_IdlerWheelRight	Contact Material|Coefficients|Normal Damping	n	40
+m113	M113_IdlerWheelRight	Contact Material|Coefficients|Tangential Stiffness	n	200000
+m113	M113_IdlerWheelRight	Contact Material|Coefficients|Tangential Damping	n	20
+m113	M113_Idler_Right	Name	s	M113_Idler_Right
+m113	M113_Idler_Right	Type	s	Idler
+m113	M113_Idler_Right	Template	s	TranslationalIdler
+m113	M113_Idler_Right	Carrier|Mass	n	10
+m113	M113_Idler_Right	Carrier|COM	v	0,0.10000000000000001,0
+m113	M113_Idler_Right	Carrier|Inertia	v	0.040000000000000001,0.040000000000000001,0.040000000000000001
+m113	M113_Idler_Right	Carrier|Location Wheel	v	0,-0,0
+m113	M113_Idler_Right	Carrier|Location Chassis	v	0,0.20000000000000001,0
+m113	M113_Idler_Right	Carrier|Visualization Radius	n	0.02
+m113	M113_Idler_Right	Carrier|Pitch Angle	n	0
+m113	M113_Idler_Right	Tensioner|Location Carrier	v	0,0.20000000000000001,0
+m113	M113_Idler_Right	Tensioner|Location Chassis	v	0.5,0.20000000000000001,0
+m113	M113_Idler_Right	Tensioner|Preload	n	20000
+m113	M113_Idler_Right	Tensioner|Free Length	n	0.75
+m113	M113_Idler_Right	Tensioner|Spring Coefficient	n	1000000
+m113	M113_Idler_Right	Tensioner|Damping Coefficient	n	14000
+m113	M113_Idler_Right	Idler Wheel Input File	s	M113_IdlerWheelRight
+m113	M113_RoadWheelRight	Name	s	M113_RoadWheelRight
+m113	M113_RoadWheelRight	Type	s	TrackWheel
+m113	M113_RoadWheelRight	Template	s	DoubleTrackWheel
+m113	M113_RoadWheelRight	Wheel|Radius	n	0.30499999999999999
+m113	M113_RoadWheelRight	Wheel|Width	n	0.18099999999999999
+m113	M113_RoadWheelRight	Wheel|Gap	n	0.050999999999999997
+m113	M113_RoadWheelRight	Wheel|Mass	n	35.560000000000002
+m113	M113_RoadWheelRight	Wheel|Inertia	v	1.1399999999999999,2.1600000000000001,1.1399999999999999
+m113	M113_RoadWheelRight	Contact Material|Coefficient of Friction	n	0.40000000596046448
+m113	M113_RoadWheelRight	Contact Material|Coefficient of Restitution	n	0.75
+m113	M113_RoadWheelRight	Contact Material|Properties|Young Modulus	n	10000000
+m113	M113_RoadWheelRight	Contact Material|Properties|Poisson Ratio	n	0.30000001192092896
+m113	M113_RoadWheelRight	Contact Material|Coefficients|Normal Stiffness	n	200000
+m113	M113_RoadWheelRight	Contact Material|Coefficients|Normal Damping	n	40
+m113	M113_RoadWheelRight	Contact Material|Coefficients|Tangential Stiffness	n	200000
+m113	M113_RoadWheelRight	Contact Material|Coefficients|Tangential Damping	n	20
+m113	M113_Suspension_Right	Name	s	M113_Suspension_Right
+m113	M113_Suspension_Right	Type	s	TrackSuspension
+m113	M113_Suspension_Right	Template	s	TranslationalDamperSuspension
+m113	M113_Suspension_Right	Suspension Arm|Mass	n	75.260000000000005
+m113	M113_Suspension_Right	Suspension Arm|COM	v	0.14399999999999999,0.12,0.067000000000000004
+m113	M113_Suspension_Right	Suspension Arm|Inertia	v	0.37,0.77000000000000002,0.77000000000000002
+m113	M113_Suspension_Right	Suspension Arm|Location Chassis	v	0.28799999999999998,0.12,0.13400000000000001
+m113	M113_Suspension_Right	Suspension Arm|Location Wheel	v	0,0.12,0
+m113	M113_Suspension_Right	Suspension Arm|Radius	n	0.029999999999999999
+m113	M113_Suspension_Right	Torsional Spring|Free Angle	n	0
+m113	M113_Suspension_Right	Torsional Spring|Spring Constant	n	25000
+m113	M113_Suspension_Right	Torsional Spring|Damping Coefficient	n	500
+m113	M113_Suspension_Right	Torsional Spring|Preload	n	-10000
+m113	M113_Suspension_Right	Damper|Location Chassis	v	-0.29999999999999999,0.12,0.29999999999999999
+m113	M113_Suspension_Right	Damper|Location Arm	v	0.184,0.12,-0.106
+m113	M113_Suspension_Right	Damper|Damping Coefficient	n	100
+m113	M113_Suspension_Right	Road Wheel Input File	s	M113_RoadWheelRight
+m113	M113_TrackAssemblySinglePinRight	Name	s	M113_TrackAssemblySinglePinRight
+m113	M113_TrackAssemblySinglePinRight	Type	s	TrackAssembly
+m113	M113_TrackAssemblySinglePinRight	Template	s	TrackAssemblySinglePin
+m113	M113_TrackAssemblySinglePinRight	Sprocket|Input File	s	M113_SprocketSinglePinRight
+m113	M113_TrackAssemblySinglePinRight	Sprocket|Location	v	0,0,0
+m113	M113_TrackAssemblySinglePinRight	Brake|Input File	s	M113_BrakeSimple
+m113	M113_TrackAssemblySinglePinRight	Idler|Input File	s	M113_Idler_Right
+m113	M113_TrackAssemblySinglePinRight	Idler|Location	v	-3.9500000000000002,0,-0.12
+m113	M113_TrackAssemblySinglePinRight	Suspension Subsystems[0]|Input File	s	M113_Suspension_Right
+m113	M113_TrackAssemblySinglePinRight	Suspension Subsystems[0]|Has Shock	b	true
+m113	M113_TrackAssemblySinglePinRight	Suspension Subsystems[0]|Location	v	-0.73999999999999999,0,-0.215
+m113	M113_TrackAssemblySinglePinRight	Suspension Subsystems[1]|Input File	s	M113_Suspension_Right
+m113	M113_TrackAssemblySinglePinRight	Suspension Subsystems[1]|Has Shock	b	true
+m113	M113_TrackAssemblySinglePinRight	Suspension Subsystems[1]|Location	v	-1.407,0,-0.215
+m113	M113_TrackAssemblySinglePinRight	Suspension Subsystems[2]|Input File	s	M113_Suspension_Right
+m113	M113_TrackAssemblySinglePinRight	Suspension Subsystems[2]|Has Shock	b	false
+m113	M113_TrackAssemblySinglePinRight	Suspension Subsystems[2]|Location	v	-2.0739999999999998,0,-0.215
+m113	M113_TrackAssemblySinglePinRight	Suspension Subsystems[3]|Input File	s	M113_Suspension_Right
+m113	M113_TrackAssemblySinglePinRight	Suspension Subsystems[3]|Has Shock	b	false
+m113	M113_TrackAssemblySinglePinRight	Suspension Subsystems[3]|Location	v	-2.7400000000000002,0,-0.215
+m113	M113_TrackAssemblySinglePinRight	Suspension Subsystems[4]|Input File	s	M113_Suspension_Right
+m113	M113_TrackAssemblySinglePinRight	Suspension Subsystems[4]|Has Shock	b	true
+m113	M113_TrackAssemblySinglePinRight	Suspension Subsystems[4]|Location	v	-3.407,0,-0.215
+m113	M113_TrackAssemblySinglePinRight	Track Shoes|Input File	s	M113_TrackShoeSinglePin
+m113	M113_TrackAssemblySinglePinRight	Track Shoes|Number Shoes	n	64
+m113	M113_Chassis	Name	s	M113_Chassis
+m113	M113_Chassis	Type	s	Chassis
+m113	M113_Chassis	Template	s	RigidChassis
+m113	M113_Chassis	Components[]|Centroidal Frame|Location	v	-2.0059999999999998,0,0.40600000000000003
+m113	M113_Chassis	Components[]|Centroidal Frame|Orientation	v	1,0,0,0
+m113	M113_Chassis	Components[]|Mass	n	7819.2399999999998
+m113	M113_Chassis	Components[]|Moments of Inertia	v	13983.08,27287.610000000001,28805.57
+m113	M113_Chassis	Components[]|Products of Inertia	v	0,0,0
+m113	M113_Chassis	Components[]|Void	b	false
+m113	M113_Chassis	Driver Position|Location	v	0,0.5,1.2
+m113	M113_Chassis	Driver Position|Orientation	v	1,0,0,0
+m113	M113_SimpleDriveline	Name	s	M113_SimpleDriveline
+m113	M113_SimpleDriveline	Type	s	TrackDriveline
+m113	M113_SimpleDriveline	Template	s	SimpleTrackDriveline
+m113	M113_SimpleDriveline	Differential Max Bias	n	1
+m113	M113_Vehicle_SinglePin	Name	s	M113_Vehicle_SinglePin
+m113	M113_Vehicle_SinglePin	Type	s	Vehicle
+m113	M113_Vehicle_SinglePin	Template	s	TrackedVehicle
+m113	M113_Vehicle_SinglePin	Chassis|Input File	s	M113_Chassis
+m113	M113_Vehicle_SinglePin	Track Assemblies[0]|Input File	s	M113_TrackAssemblySinglePinLeft
+m113	M113_Vehicle_SinglePin	Track Assemblies[0]|Offset	n	1.0794999999999999
+m113	M113_Vehicle_SinglePin	Track Assemblies[1]|Input File	s	M113_TrackAssemblySinglePinRight
+m113	M113_Vehicle_SinglePin	Track Assemblies[1]|Offset	n	-1.0794999999999999
+m113	M113_Vehicle_SinglePin	Driveline|Input File	s	M113_SimpleDriveline
+m113	M113_SprocketDoublePinLeft	Name	s	M113_SprocketDoublePinLeft
+m113	M113_SprocketDoublePinLeft	Type	s	Sprocket
+m113	M113_SprocketDoublePinLeft	Template	s	SprocketDoublePin
+m113	M113_SprocketDoublePinLeft	Number Teeth	n	10
+m113	M113_SprocketDoublePinLeft	Gear Mass	n	27.68
+m113	M113_SprocketDoublePinLeft	Gear Inertia	v	0.64600000000000002,0.88300000000000001,0.64600000000000002
+m113	M113_SprocketDoublePinLeft	Axle Inertia	n	0.40000000000000002
+m113	M113_SprocketDoublePinLeft	Gear Separation	n	0.27800000000000002
+m113	M113_SprocketDoublePinLeft	Lateral Backlash	n	0.02
+m113	M113_SprocketDoublePinLeft	Profile|Addendum Radius	n	0.27150000000000002
+m113	M113_SprocketDoublePinLeft	Profile|Arc Radius	n	0.0223
+m113	M113_SprocketDoublePinLeft	Profile|Assembly Radius	n	0.24199999999999999
+m113	M113_SprocketDoublePinLeft	Profile|Arc Center Height	n	0.23710000000000001
+m113	M113_SprocketDoublePinLeft	Profile|Arc Center Offset	n	0.046399999999999997
+m113	M113_SprocketDoublePinLeft	Contact Material|Coefficient of Friction	n	0.40000000596046448
+m113	M113_SprocketDoublePinLeft	Contact Material|Coefficient of Restitution	n	0.75
+m113	M113_SprocketDoublePinLeft	Contact Material|Properties|Young Modulus	n	1000000000
+m113	M113_SprocketDoublePinLeft	Contact Material|Properties|Poisson Ratio	n	0.30000001192092896
+m113	M113_SprocketDoublePinLeft	Contact Material|Coefficients|Normal Stiffness	n	200000
+m113	M113_SprocketDoublePinLeft	Contact Material|Coefficients|Normal Damping	n	40
+m113	M113_SprocketDoublePinLeft	Contact Material|Coefficients|Tangential Stiffness	n	200000
+m113	M113_SprocketDoublePinLeft	Contact Material|Coefficients|Tangential Damping	n	20
+m113	M113_TrackShoeDoublePin	Name	s	M113_TrackShoeDoublePin
+m113	M113_TrackShoeDoublePin	Type	s	TrackShoe
+m113	M113_TrackShoeDoublePin	Template	s	TrackShoeDoublePin
+m113	M113_TrackShoeDoublePin	Topology	s	One Connector
+m113	M113_TrackShoeDoublePin	Shoe|Length	n	0.098400000000000001
+m113	M113_TrackShoeDoublePin	Shoe|Width	n	0.27810000000000001
+m113	M113_TrackShoeDoublePin	Shoe|Height	n	0.059999999999999998
+m113	M113_TrackShoeDoublePin	Shoe|Mass	n	18.02
+m113	M113_TrackShoeDoublePin	Shoe|Inertia	v	0.22,0.040000000000000001,0.25
+m113	M113_TrackShoeDoublePin	Guide Pin Center	v	0.044999999999999998,0,0.037499999999999999
+m113	M113_TrackShoeDoublePin	Connector|Radius	n	0.02
+m113	M113_TrackShoeDoublePin	Connector|Length	n	0.053999999999999999
+m113	M113_TrackShoeDoublePin	Connector|Width	n	0.02
+m113	M113_TrackShoeDoublePin	Connector|Mass	n	2
+m113	M113_TrackShoeDoublePin	Connector|Inertia	v	0.10000000000000001,0.10000000000000001,0.10000000000000001
+m113	M113_TrackShoeDoublePin	Contact|Connector Material|Coefficient of Friction	n	0.80000001192092896
+m113	M113_TrackShoeDoublePin	Contact|Connector Material|Coefficient of Restitution	n	0.75
+m113	M113_TrackShoeDoublePin	Contact|Connector Material|Properties|Young Modulus	n	1000000000
+m113	M113_TrackShoeDoublePin	Contact|Connector Material|Properties|Poisson Ratio	n	0.30000001192092896
+m113	M113_TrackShoeDoublePin	Contact|Connector Material|Coefficients|Normal Stiffness	n	200000
+m113	M113_TrackShoeDoublePin	Contact|Connector Material|Coefficients|Normal Damping	n	40
+m113	M113_TrackShoeDoublePin	Contact|Connector Material|Coefficients|Tangential Stiffness	n	200000
+m113	M113_TrackShoeDoublePin	Contact|Connector Material|Coefficients|Tangential Damping	n	20
+m113	M113_TrackShoeDoublePin	Contact|Shoe Materials[0]|Coefficient of Friction	n	0.80000001192092896
+m113	M113_TrackShoeDoublePin	Contact|Shoe Materials[0]|Coefficient of Restitution	n	0.75
+m113	M113_TrackShoeDoublePin	Contact|Shoe Materials[0]|Properties|Young Modulus	n	10000000
+m113	M113_TrackShoeDoublePin	Contact|Shoe Materials[0]|Properties|Poisson Ratio	n	0.30000001192092896
+m113	M113_TrackShoeDoublePin	Contact|Shoe Materials[0]|Coefficients|Normal Stiffness	n	200000
+m113	M113_TrackShoeDoublePin	Contact|Shoe Materials[0]|Coefficients|Normal Damping	n	40
+m113	M113_TrackShoeDoublePin	Contact|Shoe Materials[0]|Coefficients|Tangential Stiffness	n	200000
+m113	M113_TrackShoeDoublePin	Contact|Shoe Materials[0]|Coefficients|Tangential Damping	n	20
+m113	M113_TrackShoeDoublePin	Contact|Shoe Materials[1]|Coefficient of Friction	n	0.80000001192092896
+m113	M113_TrackShoeDoublePin	Contact|Shoe Materials[1]|Coefficient of Restitution	n	0.75
+m113	M113_TrackShoeDoublePin	Contact|Shoe Materials[1]|Properties|Young Modulus	n	10000000
+m113	M113_TrackShoeDoublePin	Contact|Shoe Materials[1]|Properties|Poisson Ratio	n	0.30000001192092896
+m113	M113_TrackShoeDoublePin	Contact|Shoe Materials[1]|Coefficients|Normal Stiffness	n	200000
+m113	M113_TrackShoeDoublePin	Contact|Shoe Materials[1]|Coefficients|Normal Damping	n	40
+m113	M113_TrackShoeDoublePin	Contact|Shoe Materials[1]|Coefficients|Tangential Stiffness	n	200000
+m113	M113_TrackShoeDoublePin	Contact|Shoe Materials[1]|Coefficients|Tangential Damping	n	20
+m113	M113_TrackShoeDoublePin	Contact|Shoe Materials[2]|Coefficient of Friction	n	0.80000001192092896
+m113	M113_TrackShoeDoublePin	Contact|Shoe Materials[2]|Coefficient of Restitution	n	0.75
+m113	M113_TrackShoeDoublePin	Contact|Shoe Materials[2]|Properties|Young Modulus	n	10000000
+m113	M113_TrackShoeDoublePin	Contact|Shoe Materials[2]|Properties|Poisson Ratio	n	0.30000001192092896
+m113	M113_TrackShoeDoublePin	Contact|Shoe Materials[2]|Coefficients|Normal Stiffness	n	200000
+m113	M113_TrackShoeDoublePin	Contact|Shoe Materials[2]|Coefficients|Normal Damping	n	40
+m113	M113_TrackShoeDoublePin	Contact|Shoe Materials[2]|Coefficients|Tangential Stiffness	n	200000
+m113	M113_TrackShoeDoublePin	Contact|Shoe Materials[2]|Coefficients|Tangential Damping	n	20
+m113	M113_TrackShoeDoublePin	Contact|Shoe Shapes[0]|Type	s	BOX
+m113	M113_TrackShoeDoublePin	Contact|Shoe Shapes[0]|Ground Contact	b	true
+m113	M113_TrackShoeDoublePin	Contact|Shoe Shapes[0]|Location	v	0,0,-0.014999999999999999
+m113	M113_TrackShoeDoublePin	Contact|Shoe Shapes[0]|Orientation	v	1,0,0,0
+m113	M113_TrackShoeDoublePin	Contact|Shoe Shapes[0]|Dimensions	v	0.11,0.19,0.029999999999999999
+m113	M113_TrackShoeDoublePin	Contact|Shoe Shapes[0]|Material Index	n	0
+m113	M113_TrackShoeDoublePin	Contact|Shoe Shapes[1]|Type	s	BOX
+m113	M113_TrackShoeDoublePin	Contact|Shoe Shapes[1]|Ground Contact	b	false
+m113	M113_TrackShoeDoublePin	Contact|Shoe Shapes[1]|Location	v	0,0,0.014999999999999999
+m113	M113_TrackShoeDoublePin	Contact|Shoe Shapes[1]|Orientation	v	1,0,0,0
+m113	M113_TrackShoeDoublePin	Contact|Shoe Shapes[1]|Dimensions	v	0.10000000000000001,0.17999999999999999,0.029999999999999999
+m113	M113_TrackShoeDoublePin	Contact|Shoe Shapes[1]|Material Index	n	1
+m113	M113_TrackShoeDoublePin	Contact|Shoe Shapes[2]|Type	s	BOX
+m113	M113_TrackShoeDoublePin	Contact|Shoe Shapes[2]|Ground Contact	b	false
+m113	M113_TrackShoeDoublePin	Contact|Shoe Shapes[2]|Location	v	0.044999999999999998,0,0.037499999999999999
+m113	M113_TrackShoeDoublePin	Contact|Shoe Shapes[2]|Orientation	v	1,0,0,0
+m113	M113_TrackShoeDoublePin	Contact|Shoe Shapes[2]|Dimensions	v	0.028400000000000002,0.0114,0.074999999999999997
+m113	M113_TrackShoeDoublePin	Contact|Shoe Shapes[2]|Material Index	n	2
+m113	M113_TrackAssemblyDoublePinLeft	Name	s	M113_TrackAssemblyDoublePinLeft
+m113	M113_TrackAssemblyDoublePinLeft	Type	s	TrackAssembly
+m113	M113_TrackAssemblyDoublePinLeft	Template	s	TrackAssemblyDoublePin
+m113	M113_TrackAssemblyDoublePinLeft	Sprocket|Input File	s	M113_SprocketDoublePinLeft
+m113	M113_TrackAssemblyDoublePinLeft	Sprocket|Location	v	0,0,0
+m113	M113_TrackAssemblyDoublePinLeft	Brake|Input File	s	M113_BrakeSimple
+m113	M113_TrackAssemblyDoublePinLeft	Idler|Input File	s	M113_Idler_Left
+m113	M113_TrackAssemblyDoublePinLeft	Idler|Location	v	-3.8300000000000001,0,-0.12
+m113	M113_TrackAssemblyDoublePinLeft	Suspension Subsystems[0]|Input File	s	M113_Suspension_Left
+m113	M113_TrackAssemblyDoublePinLeft	Suspension Subsystems[0]|Has Shock	b	true
+m113	M113_TrackAssemblyDoublePinLeft	Suspension Subsystems[0]|Location	v	-0.65500000000000003,0,-0.215
+m113	M113_TrackAssemblyDoublePinLeft	Suspension Subsystems[1]|Input File	s	M113_Suspension_Left
+m113	M113_TrackAssemblyDoublePinLeft	Suspension Subsystems[1]|Has Shock	b	true
+m113	M113_TrackAssemblyDoublePinLeft	Suspension Subsystems[1]|Location	v	-1.3220000000000001,0,-0.215
+m113	M113_TrackAssemblyDoublePinLeft	Suspension Subsystems[2]|Input File	s	M113_Suspension_Left
+m113	M113_TrackAssemblyDoublePinLeft	Suspension Subsystems[2]|Has Shock	b	false
+m113	M113_TrackAssemblyDoublePinLeft	Suspension Subsystems[2]|Location	v	-1.9890000000000001,0,-0.215
+m113	M113_TrackAssemblyDoublePinLeft	Suspension Subsystems[3]|Input File	s	M113_Suspension_Left
+m113	M113_TrackAssemblyDoublePinLeft	Suspension Subsystems[3]|Has Shock	b	false
+m113	M113_TrackAssemblyDoublePinLeft	Suspension Subsystems[3]|Location	v	-2.6560000000000001,0,-0.215
+m113	M113_TrackAssemblyDoublePinLeft	Suspension Subsystems[4]|Input File	s	M113_Suspension_Left
+m113	M113_TrackAssemblyDoublePinLeft	Suspension Subsystems[4]|Has Shock	b	true
+m113	M113_TrackAssemblyDoublePinLeft	Suspension Subsystems[4]|Location	v	-3.3220000000000001,0,-0.215
+m113	M113_TrackAssemblyDoublePinLeft	Track Shoes|Input File	s	M113_TrackShoeDoublePin
+m113	M113_TrackAssemblyDoublePinLeft	Track Shoes|Number Shoes	n	63
+m113	M113_SprocketDoublePinRight	Name	s	M113_SprocketDoublePinRight
+m113	M113_SprocketDoublePinRight	Type	s	Sprocket
+m113	M113_SprocketDoublePinRight	Template	s	SprocketDoublePin
+m113	M113_SprocketDoublePinRight	Number Teeth	n	10
+m113	M113_SprocketDoublePinRight	Gear Mass	n	27.68
+m113	M113_SprocketDoublePinRight	Gear Inertia	v	0.64600000000000002,0.88300000000000001,0.64600000000000002
+m113	M113_SprocketDoublePinRight	Axle Inertia	n	0.40000000000000002
+m113	M113_SprocketDoublePinRight	Gear Separation	n	0.27800000000000002
+m113	M113_SprocketDoublePinRight	Lateral Backlash	n	0.02
+m113	M113_SprocketDoublePinRight	Profile|Addendum Radius	n	0.27150000000000002
+m113	M113_SprocketDoublePinRight	Profile|Arc Radius	n	0.0223
+m113	M113_SprocketDoublePinRight	Profile|Assembly Radius	n	0.24199999999999999
+m113	M113_SprocketDoublePinRight	Profile|Arc Center Height	n	0.23710000000000001
+m113	M113_SprocketDoublePinRight	Profile|Arc Center Offset	n	0.046399999999999997
+m113	M113_SprocketDoublePinRight	Contact Material|Coefficient of Friction	n	0.40000000596046448
+m113	M113_SprocketDoublePinRight	Contact Material|Coefficient of Restitution	n	0.75
+m113	M113_SprocketDoublePinRight	Contact Material|Properties|Young Modulus	n	1000000000
+m113	M113_SprocketDoublePinRight	Contact Material|Properties|Poisson Ratio	n	0.30000001192092896
+m113	M113_SprocketDoublePinRight	Contact Material|Coefficients|Normal Stiffness	n	200000
+m113	M113_SprocketDoublePinRight	Contact Material|Coefficients|Normal Damping	n	40
+m113	M113_SprocketDoublePinRight	Contact Material|Coefficients|Tangential Stiffness	n	200000
+m113	M113_SprocketDoublePinRight	Contact Material|Coefficients|Tangential Damping	n	20
+m113	M113_TrackAssemblyDoublePinRight	Name	s	M113_TrackAssemblyDoublePinRight
+m113	M113_TrackAssemblyDoublePinRight	Type	s	TrackAssembly
+m113	M113_TrackAssemblyDoublePinRight	Template	s	TrackAssemblyDoublePin
+m113	M113_TrackAssemblyDoublePinRight	Sprocket|Input File	s	M113_SprocketDoublePinRight
+m113	M113_TrackAssemblyDoublePinRight	Sprocket|Location	v	0,0,0
+m113	M113_TrackAssemblyDoublePinRight	Brake|Input File	s	M113_BrakeSimple
+m113	M113_TrackAssemblyDoublePinRight	Idler|Input File	s	M113_Idler_Right
+m113	M113_TrackAssemblyDoublePinRight	Idler|Location	v	-3.8300000000000001,0,-0.12
+m113	M113_TrackAssemblyDoublePinRight	Suspension Subsystems[0]|Input File	s	M113_Suspension_Right
+m113	M113_TrackAssemblyDoublePinRight	Suspension Subsystems[0]|Has Shock	b	true
+m113	M113_TrackAssemblyDoublePinRight	Suspension Subsystems[0]|Location	v	-0.73999999999999999,0,-0.215
+m113	M113_TrackAssemblyDoublePinRight	Suspension Subsystems[1]|Input File	s	M113_Suspension_Right
+m113	M113_TrackAssemblyDoublePinRight	Suspension Subsystems[1]|Has Shock	b	true
+m113	M113_TrackAssemblyDoublePinRight	Suspension Subsystems[1]|Location	v	-1.407,0,-0.215
+m113	M113_TrackAssemblyDoublePinRight	Suspension Subsystems[2]|Input File	s	M113_Suspension_Right
+m113	M113_TrackAssemblyDoublePinRight	Suspension Subsystems[2]|Has Shock	b	false
+m113	M113_TrackAssemblyDoublePinRight	Suspension Subsystems[2]|Location	v	-2.0739999999999998,0,-0.215
+m113	M113_TrackAssemblyDoublePinRight	Suspension Subsystems[3]|Input File	s	M113_Suspension_Right
+m113	M113_TrackAssemblyDoublePinRight	Suspension Subsystems[3]|Has Shock	b	false
+m113	M113_TrackAssemblyDoublePinRight	Suspension Subsystems[3]|Location	v	-2.7400000000000002,0,-0.215
+m113	M113_TrackAssemblyDoublePinRight	Suspension Subsystems[4]|Input File	s	M113_Suspension_Right
+m113	M113_TrackAssemblyDoublePinRight	Suspension Subsystems[4]|Has Shock	b	true
+m113	M113_TrackAssemblyDoublePinRight	Suspension Subsystems[4]|Location	v	-3.407,0,-0.215
+m113	M113_TrackAssemblyDoublePinRight	Track Shoes|Input File	s	M113_TrackShoeDoublePin
+m113	M113_TrackAssemblyDoublePinRight	Track Shoes|Number Shoes	n	64
+m113	M113_DrivelineBDS	Name	s	M113_DrivelineBDS
+m113	M113_DrivelineBDS	Type	s	TrackDriveline
+m113	M113_DrivelineBDS	Template	s	TrackDrivelineBDS
+m113	M113_DrivelineBDS	Driveshaft Inertia	n	0.5
+m113	M113_DrivelineBDS	Differential Box Inertia	n	0.59999999999999998
+m113	M113_DrivelineBDS	Conical Gear Ratio	n	0.5
+m113	M113_DrivelineBDS	Differential Locking Limit	n	100
+m113	M113_Vehicle_DoublePin	Name	s	M113_Vehicle_DoublePin
+m113	M113_Vehicle_DoublePin	Type	s	Vehicle
+m113	M113_Vehicle_DoublePin	Template	s	TrackedVehicle
+m113	M113_Vehicle_DoublePin	Chassis|Input File	s	M113_Chassis
+m113	M113_Vehicle_DoublePin	Track Assemblies[0]|Input File	s	M113_TrackAssemblyDoublePinLeft
+m113	M113_Vehicle_DoublePin	Track Assemblies[0]|Offset	n	1.0794999999999999
+m113	M113_Vehicle_DoublePin	Track Assemblies[1]|Input File	s	M113_TrackAssemblyDoublePinRight
+m113	M113_Vehicle_DoublePin	Track Assemblies[1]|Offset	n	-1.0794999999999999
+m113	M113_Vehicle_DoublePin	Driveline|Input File	s	M113_DrivelineBDS
+m113	M113_SprocketBandLeft	Name	s	M113_SprocketBandLeft
+m113	M113_SprocketBandLeft	Type	s	Sprocket
+m113	M113_SprocketBandLeft	Template	s	SprocketBand
+m113	M113_SprocketBandLeft	Number Teeth	n	17
+m113	M113_SprocketBandLeft	Gear Mass	n	27.68
+m113	M113_SprocketBandLeft	Gear Inertia	v	0.64600000000000002,0.88300000000000001,0.64600000000000002
+m113	M113_SprocketBandLeft	Axle Inertia	n	0.40000000000000002
+m113	M113_SprocketBandLeft	Gear Separation	n	0.27800000000000002
+m113	M113_SprocketBandLeft	Lateral Backlash	n	0.02
+m113	M113_SprocketBandLeft	Profile|Outer Radius	n	0.239928
+m113	M113_SprocketBandLeft	Profile|Base Width	n	0.055120000000000002
+m113	M113_SprocketBandLeft	Profile|Tip Width	n	0.013312000000000001
+m113	M113_SprocketBandLeft	Profile|Tooth Depth	n	0.040247999999999999
+m113	M113_SprocketBandLeft	Profile|Arc Radius	n	0.056368000000000001
+m113	M113_SprocketBandLeft	Profile|Assembly Radius	n	0.239928
+m113	M113_SprocketBandLeft	Profile|Addendum Radius	n	0.22
+m113	M113_SprocketBandLeft	Contact Material|Coefficient of Friction	n	0.40000000596046448
+m113	M113_SprocketBandLeft	Contact Material|Coefficient of Restitution	n	0.75
+m113	M113_SprocketBandLeft	Contact Material|Properties|Young Modulus	n	1000000000
+m113	M113_SprocketBandLeft	Contact Material|Properties|Poisson Ratio	n	0.30000001192092896
+m113	M113_SprocketBandLeft	Contact Material|Coefficients|Normal Stiffness	n	200000
+m113	M113_SprocketBandLeft	Contact Material|Coefficients|Normal Damping	n	40
+m113	M113_SprocketBandLeft	Contact Material|Coefficients|Tangential Stiffness	n	200000
+m113	M113_SprocketBandLeft	Contact Material|Coefficients|Tangential Damping	n	20
+m113	M113_TrackShoeBandBushing	Name	s	M113_TrackShoeBandBushing
+m113	M113_TrackShoeBandBushing	Type	s	TrackShoe
+m113	M113_TrackShoeBandBushing	Template	s	TrackShoeBandBushing
+m113	M113_TrackShoeBandBushing	Belt Width	n	0.3175
+m113	M113_TrackShoeBandBushing	Shoe Height	n	0.059999999999999998
+m113	M113_TrackShoeBandBushing	Tread|Mass	n	1.8
+m113	M113_TrackShoeBandBushing	Tread|Inertia	v	0.014999999999999999,0.001,0.016
+m113	M113_TrackShoeBandBushing	Tread|Length	n	0.075296000000000016
+m113	M113_TrackShoeBandBushing	Tread|Thickness	n	0.016327999999999999
+m113	M113_TrackShoeBandBushing	Tread|Tooth Tip Length	n	0.013104000000000001
+m113	M113_TrackShoeBandBushing	Tread|Tooth Base Length	n	0.055016000000000002
+m113	M113_TrackShoeBandBushing	Tread|Tooth Width	n	0.050799999999999998
+m113	M113_TrackShoeBandBushing	Tread|Tooth Height	n	0.040039999999999999
+m113	M113_TrackShoeBandBushing	Tread|Tooth Arc Radius	n	0.056160000000000002
+m113	M113_TrackShoeBandBushing	Web|Number Segments	n	1
+m113	M113_TrackShoeBandBushing	Web|Mass	n	0.33000000000000002
+m113	M113_TrackShoeBandBushing	Web|Inertia	v	0.0030000000000000001,0.001,0.0030000000000000001
+m113	M113_TrackShoeBandBushing	Web|Length	n	0.034840000000000003
+m113	M113_TrackShoeBandBushing	Web|Thickness	n	0.019552
+m113	M113_TrackShoeBandBushing	Guide Pin|Dimensions	v	0.052900000000000003,0.0114,0.074999999999999997
+m113	M113_TrackShoeBandBushing	Guide Pin|Offset	n	0
+m113	M113_TrackShoeBandBushing	Bushing Data|Stiffness Linear	n	70000000
+m113	M113_TrackShoeBandBushing	Bushing Data|Damping Linear	n	3500000
+m113	M113_TrackShoeBandBushing	Bushing Data|Stiffness Rotational	n	100000
+m113	M113_TrackShoeBandBushing	Bushing Data|Damping Rotational	n	5000
+m113	M113_TrackShoeBandBushing	Bushing Data|DOF|Stiffness Linear	n	0
+m113	M113_TrackShoeBandBushing	Bushing Data|DOF|Damping Linear	n	0
+m113	M113_TrackShoeBandBushing	Bushing Data|DOF|Stiffness Rotational	n	500
+m113	M113_TrackShoeBandBushing	Bushing Data|DOF|Damping Rotational	n	25
+m113	M113_TrackShoeBandBushing	Contact Materials|Pad Material|Coefficient of Friction	n	0.80000001192092896
+m113	M113_TrackShoeBandBushing	Contact Materials|Pad Material|Coefficient of Restitution	n	0.75
+m113	M113_TrackShoeBandBushing	Contact Materials|Pad Material|Properties|Young Modulus	n	10000000
+m113	M113_TrackShoeBandBushing	Contact Materials|Pad Material|Properties|Poisson Ratio	n	0.30000001192092896
+m113	M113_TrackShoeBandBushing	Contact Materials|Pad Material|Coefficients|Normal Stiffness	n	200000
+m113	M113_TrackShoeBandBushing	Contact Materials|Pad Material|Coefficients|Normal Damping	n	40
+m113	M113_TrackShoeBandBushing	Contact Materials|Pad Material|Coefficients|Tangential Stiffness	n	200000
+m113	M113_TrackShoeBandBushing	Contact Materials|Pad Material|Coefficients|Tangential Damping	n	20
+m113	M113_TrackShoeBandBushing	Contact Materials|Body Material|Coefficient of Friction	n	0.80000001192092896
+m113	M113_TrackShoeBandBushing	Contact Materials|Body Material|Coefficient of Restitution	n	0.75
+m113	M113_TrackShoeBandBushing	Contact Materials|Body Material|Properties|Young Modulus	n	10000000
+m113	M113_TrackShoeBandBushing	Contact Materials|Body Material|Properties|Poisson Ratio	n	0.30000001192092896
+m113	M113_TrackShoeBandBushing	Contact Materials|Body Material|Coefficients|Normal Stiffness	n	200000
+m113	M113_TrackShoeBandBushing	Contact Materials|Body Material|Coefficients|Normal Damping	n	40
+m113	M113_TrackShoeBandBushing	Contact Materials|Body Material|Coefficients|Tangential Stiffness	n	200000
+m113	M113_TrackShoeBandBushing	Contact Materials|Body Material|Coefficients|Tangential Damping	n	20
+m113	M113_TrackShoeBandBushing	Contact Materials|Guide Material|Coefficient of Friction	n	0.80000001192092896
+m113	M113_TrackShoeBandBushing	Contact Materials|Guide Material|Coefficient of Restitution	n	0.75
+m113	M113_TrackShoeBandBushing	Contact Materials|Guide Material|Properties|Young Modulus	n	10000000
+m113	M113_TrackShoeBandBushing	Contact Materials|Guide Material|Properties|Poisson Ratio	n	0.30000001192092896
+m113	M113_TrackShoeBandBushing	Contact Materials|Guide Material|Coefficients|Normal Stiffness	n	200000
+m113	M113_TrackShoeBandBushing	Contact Materials|Guide Material|Coefficients|Normal Damping	n	40
+m113	M113_TrackShoeBandBushing	Contact Materials|Guide Material|Coefficients|Tangential Stiffness	n	200000
+m113	M113_TrackShoeBandBushing	Contact Materials|Guide Material|Coefficients|Tangential Damping	n	20
+m113	M113_TrackShoeBandBushing	Contact Materials|Tooth Material|Coefficient of Friction	n	0.80000001192092896
+m113	M113_TrackShoeBandBushing	Contact Materials|Tooth Material|Coefficient of Restitution	n	0.75
+m113	M113_TrackShoeBandBushing	Contact Materials|Tooth Material|Properties|Young Modulus	n	1000000000
+m113	M113_TrackShoeBandBushing	Contact Materials|Tooth Material|Properties|Poisson Ratio	n	0.30000001192092896
+m113	M113_TrackShoeBandBushing	Contact Materials|Tooth Material|Coefficients|Normal Stiffness	n	200000
+m113	M113_TrackShoeBandBushing	Contact Materials|Tooth Material|Coefficients|Normal Damping	n	40
+m113	M113_TrackShoeBandBushing	Contact Materials|Tooth Material|Coefficients|Tangential Stiffness	n	200000
+m113	M113_TrackShoeBandBushing	Contact Materials|Tooth Material|Coefficients|Tangential Damping	n	20
+m113	M113_TrackAssemblyBandBushingLeft	Name	s	M113_TrackAssemblyBandBushingLeft
+m113	M113_TrackAssemblyBandBushingLeft	Type	s	TrackAssembly
+m113	M113_TrackAssemblyBandBushingLeft	Template	s	TrackAssemblyBandBushing
+m113	M113_TrackAssemblyBandBushingLeft	Sprocket|Input File	s	M113_SprocketBandLeft
+m113	M113_TrackAssemblyBandBushingLeft	Sprocket|Location	v	0,0,0
+m113	M113_TrackAssemblyBandBushingLeft	Brake|Input File	s	M113_BrakeSimple
+m113	M113_TrackAssemblyBandBushingLeft	Idler|Input File	s	M113_Idler_Left
+m113	M113_TrackAssemblyBandBushingLeft	Idler|Location	v	-3.8300000000000001,0,-0.12
+m113	M113_TrackAssemblyBandBushingLeft	Suspension Subsystems[0]|Input File	s	M113_Suspension_Left
+m113	M113_TrackAssemblyBandBushingLeft	Suspension Subsystems[0]|Has Shock	b	true
+m113	M113_TrackAssemblyBandBushingLeft	Suspension Subsystems[0]|Location	v	-0.65500000000000003,0,-0.215
+m113	M113_TrackAssemblyBandBushingLeft	Suspension Subsystems[1]|Input File	s	M113_Suspension_Left
+m113	M113_TrackAssemblyBandBushingLeft	Suspension Subsystems[1]|Has Shock	b	true
+m113	M113_TrackAssemblyBandBushingLeft	Suspension Subsystems[1]|Location	v	-1.3220000000000001,0,-0.215
+m113	M113_TrackAssemblyBandBushingLeft	Suspension Subsystems[2]|Input File	s	M113_Suspension_Left
+m113	M113_TrackAssemblyBandBushingLeft	Suspension Subsystems[2]|Has Shock	b	false
+m113	M113_TrackAssemblyBandBushingLeft	Suspension Subsystems[2]|Location	v	-1.9890000000000001,0,-0.215
+m113	M113_TrackAssemblyBandBushingLeft	Suspension Subsystems[3]|Input File	s	M113_Suspension_Left
+m113	M113_TrackAssemblyBandBushingLeft	Suspension Subsystems[3]|Has Shock	b	false
+m113	M113_TrackAssemblyBandBushingLeft	Suspension Subsystems[3]|Location	v	-2.6560000000000001,0,-0.215
+m113	M113_TrackAssemblyBandBushingLeft	Suspension Subsystems[4]|Input File	s	M113_Suspension_Left
+m113	M113_TrackAssemblyBandBushingLeft	Suspension Subsystems[4]|Has Shock	b	true
+m113	M113_TrackAssemblyBandBushingLeft	Suspension Subsystems[4]|Location	v	-3.3220000000000001,0,-0.215
+m113	M113_TrackAssemblyBandBushingLeft	Track Shoes|Input File	s	M113_TrackShoeBandBushing
+m113	M113_TrackAssemblyBandBushingLeft	Track Shoes|Number Shoes	n	105
+m113	M113_SprocketBandRight	Name	s	M113_SprocketBandRight
+m113	M113_SprocketBandRight	Type	s	Sprocket
+m113	M113_SprocketBandRight	Template	s	SprocketBand
+m113	M113_SprocketBandRight	Number Teeth	n	17
+m113	M113_SprocketBandRight	Gear Mass	n	27.68
+m113	M113_SprocketBandRight	Gear Inertia	v	0.64600000000000002,0.88300000000000001,0.64600000000000002
+m113	M113_SprocketBandRight	Axle Inertia	n	0.40000000000000002
+m113	M113_SprocketBandRight	Gear Separation	n	0.27800000000000002
+m113	M113_SprocketBandRight	Lateral Backlash	n	0.02
+m113	M113_SprocketBandRight	Profile|Outer Radius	n	0.239928
+m113	M113_SprocketBandRight	Profile|Base Width	n	0.055120000000000002
+m113	M113_SprocketBandRight	Profile|Tip Width	n	0.013312000000000001
+m113	M113_SprocketBandRight	Profile|Tooth Depth	n	0.040247999999999999
+m113	M113_SprocketBandRight	Profile|Arc Radius	n	0.056368000000000001
+m113	M113_SprocketBandRight	Profile|Assembly Radius	n	0.239928
+m113	M113_SprocketBandRight	Profile|Addendum Radius	n	0.22
+m113	M113_SprocketBandRight	Contact Material|Coefficient of Friction	n	0.40000000596046448
+m113	M113_SprocketBandRight	Contact Material|Coefficient of Restitution	n	0.75
+m113	M113_SprocketBandRight	Contact Material|Properties|Young Modulus	n	1000000000
+m113	M113_SprocketBandRight	Contact Material|Properties|Poisson Ratio	n	0.30000001192092896
+m113	M113_SprocketBandRight	Contact Material|Coefficients|Normal Stiffness	n	200000
+m113	M113_SprocketBandRight	Contact Material|Coefficients|Normal Damping	n	40
+m113	M113_SprocketBandRight	Contact Material|Coefficients|Tangential Stiffness	n	200000
+m113	M113_SprocketBandRight	Contact Material|Coefficients|Tangential Damping	n	20
+m113	M113_TrackAssemblyBandBushingRight	Name	s	M113_TrackAssemblyBandBushingRight
+m113	M113_TrackAssemblyBandBushingRight	Type	s	TrackAssembly
+m113	M113_TrackAssemblyBandBushingRight	Template	s	TrackAssemblyBandBushing
+m113	M113_TrackAssemblyBandBushingRight	Sprocket|Input File	s	M113_SprocketBandRight
+m113	M113_TrackAssemblyBandBushingRight	Sprocket|Location	v	0,0,0
+m113	M113_TrackAssemblyBandBushingRight	Brake|Input File	s	M113_BrakeSimple
+m113	M113_TrackAssemblyBandBushingRight	Idler|Input File	s	M113_Idler_Right
+m113	M113_TrackAssemblyBandBushingRight	Idler|Location	v	-3.8300000000000001,0,-0.12
+m113	M113_TrackAssemblyBandBushingRight	Suspension Subsystems[0]|Input File	s	M113_Suspension_Right
+m113	M113_TrackAssemblyBandBushingRight	Suspension Subsystems[0]|Has Shock	b	true
+m113	M113_TrackAssemblyBandBushingRight	Suspension Subsystems[0]|Location	v	-0.73999999999999999,0,-0.215
+m113	M113_TrackAssemblyBandBushingRight	Suspension Subsystems[1]|Input File	s	M113_Suspension_Right
+m113	M113_TrackAssemblyBandBushingRight	Suspension Subsystems[1]|Has Shock	b	true
+m113	M113_TrackAssemblyBandBushingRight	Suspension Subsystems[1]|Location	v	-1.407,0,-0.215
+m113	M113_TrackAssemblyBandBushingRight	Suspension Subsystems[2]|Input File	s	M113_Suspension_Right
+m113	M113_TrackAssemblyBandBushingRight	Suspension Subsystems[2]|Has Shock	b	false
+m113	M113_TrackAssemblyBandBushingRight	Suspension Subsystems[2]|Location	v	-2.0739999999999998,0,-0.215
+m113	M113_TrackAssemblyBandBushingRight	Suspension Subsystems[3]|Input File	s	M113_Suspension_Right
+m113	M113_TrackAssemblyBandBushingRight	Suspension Subsystems[3]|Has Shock	b	false
+m113	M113_TrackAssemblyBandBushingRight	Suspension Subsystems[3]|Location	v	-2.7400000000000002,0,-0.215
+m113	M113_TrackAssemblyBandBushingRight	Suspension Subsystems[4]|Input File	s	M113_Suspension_Right
+m113	M113_TrackAssemblyBandBushingRight	Suspension Subsystems[4]|Has Shock	b	true
+m113	M113_TrackAssemblyBandBushingRight	Suspension Subsystems[4]|Location	v	-3.407,0,-0.215
+m113	M113_TrackAssemblyBandBushingRight	Track Shoes|Input File	s	M113_TrackShoeBandBushing
+m113	M113_TrackAssemblyBandBushingRight	Track Shoes|Number Shoes	n	106
+m113	M113_Vehicle_BandBushing	Name	s	M113_Vehicle_BandBushing
+m113	M113_Vehicle_BandBushing	Type	s	Vehicle
+m113	M113_Vehicle_BandBushing	Template	s	TrackedVehicle
+m113	M113_Vehicle_BandBushing	Chassis|Input File	s	M113_Chassis
+m113	M113_Vehicle_BandBushing	Track Assemblies[0]|Input File	s	M113_TrackAssemblyBandBushingLeft
+m113	M113_Vehicle_BandBushing	Track Assemblies[0]|Offset	n	1.0794999999999999
+m113	M113_Vehicle_BandBushing	Track Assemblies[1]|Input File	s	M113_TrackAssemblyBandBushingRight
+m113	M113_Vehicle_BandBushing	Track Assemblies[1]|Offset	n	-1.0794999999999999
+m113	M113_Vehicle_BandBushing	Driveline|Input File	s	M113_SimpleDriveline
+m113	M113_TrackAssemblySinglePinBushingsRSDALeft	Name	s	M113_TrackAssemblySinglePinBushingsRSDALeft
+m113	M113_TrackAssemblySinglePinBushingsRSDALeft	Type	s	TrackAssembly
+m113	M113_TrackAssemblySinglePinBushingsRSDALeft	Template	s	TrackAssemblySinglePin
+m113	M113_TrackAssemblySinglePinBushingsRSDALeft	Sprocket|Input File	s	M113_SprocketSinglePinLeft
+m113	M113_TrackAssemblySinglePinBushingsRSDALeft	Sprocket|Location	v	0,0,0
+m113	M113_TrackAssemblySinglePinBushingsRSDALeft	Brake|Input File	s	M113_BrakeSimple
+m113	M113_TrackAssemblySinglePinBushingsRSDALeft	Idler|Input File	s	M113_Idler_Left
+m113	M113_TrackAssemblySinglePinBushingsRSDALeft	Idler|Location	v	-3.9500000000000002,0,-0.12
+m113	M113_TrackAssemblySinglePinBushingsRSDALeft	Suspension Subsystems[0]|Input File	s	M113_Suspension_Left
+m113	M113_TrackAssemblySinglePinBushingsRSDALeft	Suspension Subsystems[0]|Has Shock	b	true
+m113	M113_TrackAssemblySinglePinBushingsRSDALeft	Suspension Subsystems[0]|Location	v	-0.65500000000000003,0,-0.215
+m113	M113_TrackAssemblySinglePinBushingsRSDALeft	Suspension Subsystems[1]|Input File	s	M113_Suspension_Left
+m113	M113_TrackAssemblySinglePinBushingsRSDALeft	Suspension Subsystems[1]|Has Shock	b	true
+m113	M113_TrackAssemblySinglePinBushingsRSDALeft	Suspension Subsystems[1]|Location	v	-1.3220000000000001,0,-0.215
+m113	M113_TrackAssemblySinglePinBushingsRSDALeft	Suspension Subsystems[2]|Input File	s	M113_Suspension_Left
+m113	M113_TrackAssemblySinglePinBushingsRSDALeft	Suspension Subsystems[2]|Has Shock	b	false
+m113	M113_TrackAssemblySinglePinBushingsRSDALeft	Suspension Subsystems[2]|Location	v	-1.9890000000000001,0,-0.215
+m113	M113_TrackAssemblySinglePinBushingsRSDALeft	Suspension Subsystems[3]|Input File	s	M113_Suspension_Left
+m113	M113_TrackAssemblySinglePinBushingsRSDALeft	Suspension Subsystems[3]|Has Shock	b	false
+m113	M113_TrackAssemblySinglePinBushingsRSDALeft	Suspension Subsystems[3]|Location	v	-2.6560000000000001,0,-0.215
+m113	M113_TrackAssemblySinglePinBushingsRSDALeft	Suspension Subsystems[4]|Input File	s	M113_Suspension_Left
+m113	M113_TrackAssemblySinglePinBushingsRSDALeft	Suspension Subsystems[4]|Has Shock	b	true
+m113	M113_TrackAssemblySinglePinBushingsRSDALeft	Suspension Subsystems[4]|Location	v	-3.3220000000000001,0,-0.215
+m113	M113_TrackAssemblySinglePinBushingsRSDALeft	Track Shoes|Input File	s	M113_TrackShoeSinglePin
+m113	M113_TrackAssemblySinglePinBushingsRSDALeft	Track Shoes|Number Shoes	n	63
+m113	M113_TrackAssemblySinglePinBushingsRSDALeft	Track Shoes|RSDA Data|Stiffness Rotational	n	1000
+m113	M113_TrackAssemblySinglePinBushingsRSDALeft	Track Shoes|RSDA Data|Damping Rotational	n	10
+m113	M113_TrackAssemblySinglePinBushingsRSDALeft	Track Shoes|Bushing Data|Stiffness Linear	n	35000000
+m113	M113_TrackAssemblySinglePinBushingsRSDALeft	Track Shoes|Bushing Data|Damping Linear	n	100
+m113	M113_TrackAssemblySinglePinBushingsRSDALeft	Track Shoes|Bushing Data|Stiffness Rotational	n	300
+m113	M113_TrackAssemblySinglePinBushingsRSDALeft	Track Shoes|Bushing Data|Damping Rotational	n	100
+m113	M113_TrackAssemblySinglePinBushingsRSDALeft	Track Shoes|Bushing Data|DOF|Stiffness Linear	n	0
+m113	M113_TrackAssemblySinglePinBushingsRSDALeft	Track Shoes|Bushing Data|DOF|Damping Linear	n	0
+m113	M113_TrackAssemblySinglePinBushingsRSDALeft	Track Shoes|Bushing Data|DOF|Stiffness Rotational	n	0
+m113	M113_TrackAssemblySinglePinBushingsRSDALeft	Track Shoes|Bushing Data|DOF|Damping Rotational	n	0
+m113	M113_TrackShoeDoublePinTwoConnectors	Name	s	M113_TrackShoeDoublePinTwoConnectors
+m113	M113_TrackShoeDoublePinTwoConnectors	Type	s	TrackShoe
+m113	M113_TrackShoeDoublePinTwoConnectors	Template	s	TrackShoeDoublePin
+m113	M113_TrackShoeDoublePinTwoConnectors	Topology	s	Two Connectors
+m113	M113_TrackShoeDoublePinTwoConnectors	Shoe|Length	n	0.098400000000000001
+m113	M113_TrackShoeDoublePinTwoConnectors	Shoe|Width	n	0.27810000000000001
+m113	M113_TrackShoeDoublePinTwoConnectors	Shoe|Height	n	0.059999999999999998
+m113	M113_TrackShoeDoublePinTwoConnectors	Shoe|Mass	n	18.02
+m113	M113_TrackShoeDoublePinTwoConnectors	Shoe|Inertia	v	0.22,0.040000000000000001,0.25
+m113	M113_TrackShoeDoublePinTwoConnectors	Guide Pin Center	v	0.044999999999999998,0,0.037499999999999999
+m113	M113_TrackShoeDoublePinTwoConnectors	Connector|Radius	n	0.02
+m113	M113_TrackShoeDoublePinTwoConnectors	Connector|Length	n	0.053999999999999999
+m113	M113_TrackShoeDoublePinTwoConnectors	Connector|Width	n	0.02
+m113	M113_TrackShoeDoublePinTwoConnectors	Connector|Mass	n	2
+m113	M113_TrackShoeDoublePinTwoConnectors	Connector|Inertia	v	0.10000000000000001,0.10000000000000001,0.10000000000000001
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Connector Material|Coefficient of Friction	n	0.80000001192092896
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Connector Material|Coefficient of Restitution	n	0.75
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Connector Material|Properties|Young Modulus	n	1000000000
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Connector Material|Properties|Poisson Ratio	n	0.30000001192092896
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Connector Material|Coefficients|Normal Stiffness	n	200000
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Connector Material|Coefficients|Normal Damping	n	40
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Connector Material|Coefficients|Tangential Stiffness	n	200000
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Connector Material|Coefficients|Tangential Damping	n	20
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Materials[0]|Coefficient of Friction	n	0.80000001192092896
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Materials[0]|Coefficient of Restitution	n	0.75
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Materials[0]|Properties|Young Modulus	n	10000000
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Materials[0]|Properties|Poisson Ratio	n	0.30000001192092896
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Materials[0]|Coefficients|Normal Stiffness	n	200000
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Materials[0]|Coefficients|Normal Damping	n	40
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Materials[0]|Coefficients|Tangential Stiffness	n	200000
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Materials[0]|Coefficients|Tangential Damping	n	20
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Materials[1]|Coefficient of Friction	n	0.80000001192092896
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Materials[1]|Coefficient of Restitution	n	0.75
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Materials[1]|Properties|Young Modulus	n	10000000
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Materials[1]|Properties|Poisson Ratio	n	0.30000001192092896
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Materials[1]|Coefficients|Normal Stiffness	n	200000
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Materials[1]|Coefficients|Normal Damping	n	40
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Materials[1]|Coefficients|Tangential Stiffness	n	200000
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Materials[1]|Coefficients|Tangential Damping	n	20
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Materials[2]|Coefficient of Friction	n	0.80000001192092896
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Materials[2]|Coefficient of Restitution	n	0.75
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Materials[2]|Properties|Young Modulus	n	10000000
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Materials[2]|Properties|Poisson Ratio	n	0.30000001192092896
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Materials[2]|Coefficients|Normal Stiffness	n	200000
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Materials[2]|Coefficients|Normal Damping	n	40
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Materials[2]|Coefficients|Tangential Stiffness	n	200000
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Materials[2]|Coefficients|Tangential Damping	n	20
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Shapes[0]|Type	s	BOX
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Shapes[0]|Ground Contact	b	true
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Shapes[0]|Location	v	0,0,-0.014999999999999999
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Shapes[0]|Orientation	v	1,0,0,0
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Shapes[0]|Dimensions	v	0.11,0.19,0.029999999999999999
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Shapes[0]|Material Index	n	0
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Shapes[1]|Type	s	BOX
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Shapes[1]|Ground Contact	b	false
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Shapes[1]|Location	v	0,0,0.014999999999999999
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Shapes[1]|Orientation	v	1,0,0,0
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Shapes[1]|Dimensions	v	0.10000000000000001,0.17999999999999999,0.029999999999999999
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Shapes[1]|Material Index	n	1
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Shapes[2]|Type	s	BOX
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Shapes[2]|Ground Contact	b	false
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Shapes[2]|Location	v	0.044999999999999998,0,0.037499999999999999
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Shapes[2]|Orientation	v	1,0,0,0
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Shapes[2]|Dimensions	v	0.028400000000000002,0.0114,0.074999999999999997
+m113	M113_TrackShoeDoublePinTwoConnectors	Contact|Shoe Shapes[2]|Material Index	n	2
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDALeft	Name	s	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDALeft
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDALeft	Type	s	TrackAssembly
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDALeft	Template	s	TrackAssemblyDoublePin
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDALeft	Sprocket|Input File	s	M113_SprocketDoublePinLeft
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDALeft	Sprocket|Location	v	0,0,0
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDALeft	Brake|Input File	s	M113_BrakeSimple
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDALeft	Idler|Input File	s	M113_Idler_Left
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDALeft	Idler|Location	v	-3.8300000000000001,0,-0.12
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDALeft	Suspension Subsystems[0]|Input File	s	M113_Suspension_Left
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDALeft	Suspension Subsystems[0]|Has Shock	b	true
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDALeft	Suspension Subsystems[0]|Location	v	-0.65500000000000003,0,-0.215
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDALeft	Suspension Subsystems[1]|Input File	s	M113_Suspension_Left
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDALeft	Suspension Subsystems[1]|Has Shock	b	true
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDALeft	Suspension Subsystems[1]|Location	v	-1.3220000000000001,0,-0.215
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDALeft	Suspension Subsystems[2]|Input File	s	M113_Suspension_Left
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDALeft	Suspension Subsystems[2]|Has Shock	b	false
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDALeft	Suspension Subsystems[2]|Location	v	-1.9890000000000001,0,-0.215
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDALeft	Suspension Subsystems[3]|Input File	s	M113_Suspension_Left
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDALeft	Suspension Subsystems[3]|Has Shock	b	false
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDALeft	Suspension Subsystems[3]|Location	v	-2.6560000000000001,0,-0.215
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDALeft	Suspension Subsystems[4]|Input File	s	M113_Suspension_Left
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDALeft	Suspension Subsystems[4]|Has Shock	b	true
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDALeft	Suspension Subsystems[4]|Location	v	-3.3220000000000001,0,-0.215
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDALeft	Track Shoes|Input File	s	M113_TrackShoeDoublePinTwoConnectors
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDALeft	Track Shoes|Number Shoes	n	63
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDALeft	Track Shoes|RSDA Data|Stiffness Rotational	n	100
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDALeft	Track Shoes|RSDA Data|Damping Rotational	n	1
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDALeft	Track Shoes|Bushing Data|Stiffness Linear	n	35000000
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDALeft	Track Shoes|Bushing Data|Damping Linear	n	100
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDALeft	Track Shoes|Bushing Data|Stiffness Rotational	n	300
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDALeft	Track Shoes|Bushing Data|Damping Rotational	n	100
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDALeft	Track Shoes|Bushing Data|DOF|Stiffness Linear	n	0
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDALeft	Track Shoes|Bushing Data|DOF|Damping Linear	n	0
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDALeft	Track Shoes|Bushing Data|DOF|Stiffness Rotational	n	0
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDALeft	Track Shoes|Bushing Data|DOF|Damping Rotational	n	0
+m113	M113_TrackAssemblySinglePinBushingsRSDARight	Name	s	M113_TrackAssemblySinglePinBushingsRSDARight
+m113	M113_TrackAssemblySinglePinBushingsRSDARight	Type	s	TrackAssembly
+m113	M113_TrackAssemblySinglePinBushingsRSDARight	Template	s	TrackAssemblySinglePin
+m113	M113_TrackAssemblySinglePinBushingsRSDARight	Sprocket|Input File	s	M113_SprocketSinglePinRight
+m113	M113_TrackAssemblySinglePinBushingsRSDARight	Sprocket|Location	v	0,0,0
+m113	M113_TrackAssemblySinglePinBushingsRSDARight	Brake|Input File	s	M113_BrakeSimple
+m113	M113_TrackAssemblySinglePinBushingsRSDARight	Idler|Input File	s	M113_Idler_Right
+m113	M113_TrackAssemblySinglePinBushingsRSDARight	Idler|Location	v	-3.9500000000000002,0,-0.12
+m113	M113_TrackAssemblySinglePinBushingsRSDARight	Suspension Subsystems[0]|Input File	s	M113_Suspension_Right
+m113	M113_TrackAssemblySinglePinBushingsRSDARight	Suspension Subsystems[0]|Has Shock	b	true
+m113	M113_TrackAssemblySinglePinBushingsRSDARight	Suspension Subsystems[0]|Location	v	-0.73999999999999999,0,-0.215
+m113	M113_TrackAssemblySinglePinBushingsRSDARight	Suspension Subsystems[1]|Input File	s	M113_Suspension_Right
+m113	M113_TrackAssemblySinglePinBushingsRSDARight	Suspension Subsystems[1]|Has Shock	b	true
+m113	M113_TrackAssemblySinglePinBushingsRSDARight	Suspension Subsystems[1]|Location	v	-1.407,0,-0.215
+m113	M113_TrackAssemblySinglePinBushingsRSDARight	Suspension Subsystems[2]|Input File	s	M113_Suspension_Right
+m113	M113_TrackAssemblySinglePinBushingsRSDARight	Suspension Subsystems[2]|Has Shock	b	false
+m113	M113_TrackAssemblySinglePinBushingsRSDARight	Suspension Subsystems[2]|Location	v	-2.0739999999999998,0,-0.215
+m113	M113_TrackAssemblySinglePinBushingsRSDARight	Suspension Subsystems[3]|Input File	s	M113_Suspension_Right
+m113	M113_TrackAssemblySinglePinBushingsRSDARight	Suspension Subsystems[3]|Has Shock	b	false
+m113	M113_TrackAssemblySinglePinBushingsRSDARight	Suspension Subsystems[3]|Location	v	-2.7400000000000002,0,-0.215
+m113	M113_TrackAssemblySinglePinBushingsRSDARight	Suspension Subsystems[4]|Input File	s	M113_Suspension_Right
+m113	M113_TrackAssemblySinglePinBushingsRSDARight	Suspension Subsystems[4]|Has Shock	b	true
+m113	M113_TrackAssemblySinglePinBushingsRSDARight	Suspension Subsystems[4]|Location	v	-3.407,0,-0.215
+m113	M113_TrackAssemblySinglePinBushingsRSDARight	Track Shoes|Input File	s	M113_TrackShoeSinglePin
+m113	M113_TrackAssemblySinglePinBushingsRSDARight	Track Shoes|Number Shoes	n	64
+m113	M113_TrackAssemblySinglePinBushingsRSDARight	Track Shoes|RSDA Data|Stiffness Rotational	n	1000
+m113	M113_TrackAssemblySinglePinBushingsRSDARight	Track Shoes|RSDA Data|Damping Rotational	n	10
+m113	M113_TrackAssemblySinglePinBushingsRSDARight	Track Shoes|Bushing Data|Stiffness Linear	n	35000000
+m113	M113_TrackAssemblySinglePinBushingsRSDARight	Track Shoes|Bushing Data|Damping Linear	n	100
+m113	M113_TrackAssemblySinglePinBushingsRSDARight	Track Shoes|Bushing Data|Stiffness Rotational	n	300
+m113	M113_TrackAssemblySinglePinBushingsRSDARight	Track Shoes|Bushing Data|Damping Rotational	n	100
+m113	M113_TrackAssemblySinglePinBushingsRSDARight	Track Shoes|Bushing Data|DOF|Stiffness Linear	n	0
+m113	M113_TrackAssemblySinglePinBushingsRSDARight	Track Shoes|Bushing Data|DOF|Damping Linear	n	0
+m113	M113_TrackAssemblySinglePinBushingsRSDARight	Track Shoes|Bushing Data|DOF|Stiffness Rotational	n	0
+m113	M113_TrackAssemblySinglePinBushingsRSDARight	Track Shoes|Bushing Data|DOF|Damping Rotational	n	0
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDARight	Name	s	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDARight
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDARight	Type	s	TrackAssembly
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDARight	Template	s	TrackAssemblyDoublePin
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDARight	Sprocket|Input File	s	M113_SprocketDoublePinRight
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDARight	Sprocket|Location	v	0,0,0
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDARight	Brake|Input File	s	M113_BrakeSimple
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDARight	Idler|Input File	s	M113_Idler_Right
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDARight	Idler|Location	v	-3.8300000000000001,0,-0.12
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDARight	Suspension Subsystems[0]|Input File	s	M113_Suspension_Right
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDARight	Suspension Subsystems[0]|Has Shock	b	true
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDARight	Suspension Subsystems[0]|Location	v	-0.73999999999999999,0,-0.215
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDARight	Suspension Subsystems[1]|Input File	s	M113_Suspension_Right
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDARight	Suspension Subsystems[1]|Has Shock	b	true
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDARight	Suspension Subsystems[1]|Location	v	-1.407,0,-0.215
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDARight	Suspension Subsystems[2]|Input File	s	M113_Suspension_Right
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDARight	Suspension Subsystems[2]|Has Shock	b	false
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDARight	Suspension Subsystems[2]|Location	v	-2.0739999999999998,0,-0.215
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDARight	Suspension Subsystems[3]|Input File	s	M113_Suspension_Right
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDARight	Suspension Subsystems[3]|Has Shock	b	false
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDARight	Suspension Subsystems[3]|Location	v	-2.7400000000000002,0,-0.215
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDARight	Suspension Subsystems[4]|Input File	s	M113_Suspension_Right
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDARight	Suspension Subsystems[4]|Has Shock	b	true
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDARight	Suspension Subsystems[4]|Location	v	-3.407,0,-0.215
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDARight	Track Shoes|Input File	s	M113_TrackShoeDoublePinTwoConnectors
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDARight	Track Shoes|Number Shoes	n	64
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDARight	Track Shoes|RSDA Data|Stiffness Rotational	n	100
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDARight	Track Shoes|RSDA Data|Damping Rotational	n	1
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDARight	Track Shoes|Bushing Data|Stiffness Linear	n	35000000
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDARight	Track Shoes|Bushing Data|Damping Linear	n	100
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDARight	Track Shoes|Bushing Data|Stiffness Rotational	n	300
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDARight	Track Shoes|Bushing Data|Damping Rotational	n	100
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDARight	Track Shoes|Bushing Data|DOF|Stiffness Linear	n	0
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDARight	Track Shoes|Bushing Data|DOF|Damping Linear	n	0
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDARight	Track Shoes|Bushing Data|DOF|Stiffness Rotational	n	0
+m113	M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDARight	Track Shoes|Bushing Data|DOF|Damping Rotational	n	0
+m113	M113_BrakeShafts	Name	s	M113_BrakeShafts
+m113	M113_BrakeShafts	Type	s	TrackBrake
+m113	M113_BrakeShafts	Template	s	TrackBrakeShafts
+m113	M113_BrakeShafts	Maximum Torque	n	10000
+m113	M113_BrakeShafts	Shaft Inertia	n	0.40000000000000002
+marder	Marder_BrakeSimple	Name	s	Marder_BrakeSimple
+marder	Marder_BrakeSimple	Type	s	TrackBrake
+marder	Marder_BrakeSimple	Template	s	TrackBrakeSimple
+marder	Marder_BrakeSimple	Maximum Torque	n	30000
+marder	Marder_SprocketSinglePinLeft	Name	s	Marder_SprocketSinglePinLeft
+marder	Marder_SprocketSinglePinLeft	Type	s	Sprocket
+marder	Marder_SprocketSinglePinLeft	Template	s	SprocketSinglePin
+marder	Marder_SprocketSinglePinLeft	Number Teeth	n	12
+marder	Marder_SprocketSinglePinLeft	Gear Mass	n	27.68
+marder	Marder_SprocketSinglePinLeft	Gear Inertia	v	0.64600000000000002,0.88300000000000001,0.64600000000000002
+marder	Marder_SprocketSinglePinLeft	Axle Inertia	n	0.40000000000000002
+marder	Marder_SprocketSinglePinLeft	Gear Separation	n	0.22500000000000001
+marder	Marder_SprocketSinglePinLeft	Lateral Backlash	n	0.01
+marder	Marder_SprocketSinglePinLeft	Profile|Addendum Radius	n	0.29999999999999999
+marder	Marder_SprocketSinglePinLeft	Profile|Arc Radius	n	0.070000000000000007
+marder	Marder_SprocketSinglePinLeft	Profile|Arc Centers Radius	n	0.32841478099999999
+marder	Marder_SprocketSinglePinLeft	Profile|Assembly Radius	n	0.27500000000000002
+marder	Marder_SprocketSinglePinLeft	Contact Material|Coefficient of Friction	n	0.40000000596046448
+marder	Marder_SprocketSinglePinLeft	Contact Material|Coefficient of Restitution	n	0.75
+marder	Marder_SprocketSinglePinLeft	Contact Material|Properties|Young Modulus	n	100000000
+marder	Marder_SprocketSinglePinLeft	Contact Material|Properties|Poisson Ratio	n	0.30000001192092896
+marder	Marder_SprocketSinglePinLeft	Contact Material|Coefficients|Normal Stiffness	n	200000
+marder	Marder_SprocketSinglePinLeft	Contact Material|Coefficients|Normal Damping	n	40
+marder	Marder_SprocketSinglePinLeft	Contact Material|Coefficients|Tangential Stiffness	n	200000
+marder	Marder_SprocketSinglePinLeft	Contact Material|Coefficients|Tangential Damping	n	20
+marder	Marder_BrakeShafts	Name	s	Marder_BrakeShafts
+marder	Marder_BrakeShafts	Type	s	TrackBrake
+marder	Marder_BrakeShafts	Template	s	TrackBrakeShafts
+marder	Marder_BrakeShafts	Maximum Torque	n	30000
+marder	Marder_BrakeShafts	Shaft Inertia	n	0.40000000000000002
+marder	Marder_IdlerWheelLeft	Name	s	Marder_IdlerWheelLeft
+marder	Marder_IdlerWheelLeft	Type	s	TrackWheel
+marder	Marder_IdlerWheelLeft	Template	s	DoubleTrackWheel
+marder	Marder_IdlerWheelLeft	Wheel|Radius	n	0.33400000000000002
+marder	Marder_IdlerWheelLeft	Wheel|Width	n	0.22
+marder	Marder_IdlerWheelLeft	Wheel|Gap	n	0.050999999999999997
+marder	Marder_IdlerWheelLeft	Wheel|Mass	n	25.760000000000002
+marder	Marder_IdlerWheelLeft	Wheel|Inertia	v	0.61799999999999999,1.1200000000000001,0.61799999999999999
+marder	Marder_IdlerWheelLeft	Contact Material|Coefficient of Friction	n	0.40000000596046448
+marder	Marder_IdlerWheelLeft	Contact Material|Coefficient of Restitution	n	0.75
+marder	Marder_IdlerWheelLeft	Contact Material|Properties|Young Modulus	n	10000000
+marder	Marder_IdlerWheelLeft	Contact Material|Properties|Poisson Ratio	n	0.30000001192092896
+marder	Marder_IdlerWheelLeft	Contact Material|Coefficients|Normal Stiffness	n	200000
+marder	Marder_IdlerWheelLeft	Contact Material|Coefficients|Normal Damping	n	40
+marder	Marder_IdlerWheelLeft	Contact Material|Coefficients|Tangential Stiffness	n	200000
+marder	Marder_IdlerWheelLeft	Contact Material|Coefficients|Tangential Damping	n	20
+marder	Marder_Idler_Left	Name	s	Marder_Idler_Left
+marder	Marder_Idler_Left	Type	s	Idler
+marder	Marder_Idler_Left	Template	s	TranslationalIdler
+marder	Marder_Idler_Left	Carrier|Mass	n	10
+marder	Marder_Idler_Left	Carrier|COM	v	0,-0.10000000000000001,0
+marder	Marder_Idler_Left	Carrier|Inertia	v	0.040000000000000001,0.040000000000000001,0.040000000000000001
+marder	Marder_Idler_Left	Carrier|Location Wheel	v	0,0,0
+marder	Marder_Idler_Left	Carrier|Location Chassis	v	0,-0.20000000000000001,0
+marder	Marder_Idler_Left	Carrier|Visualization Radius	n	0.02
+marder	Marder_Idler_Left	Carrier|Pitch Angle	n	0
+marder	Marder_Idler_Left	Tensioner|Location Carrier	v	0,-0.20000000000000001,0
+marder	Marder_Idler_Left	Tensioner|Location Chassis	v	0.5,-0.20000000000000001,0
+marder	Marder_Idler_Left	Tensioner|Preload	n	24525
+marder	Marder_Idler_Left	Tensioner|Free Length	n	0.75
+marder	Marder_Idler_Left	Tensioner|Spring Coefficient	n	2000000
+marder	Marder_Idler_Left	Tensioner|Damping Coefficient	n	100000
+marder	Marder_Idler_Left	Idler Wheel Input File	s	Marder_IdlerWheelLeft
+marder	Marder_RoadWheelLeft	Name	s	Marder_RoadWheelLeft
+marder	Marder_RoadWheelLeft	Type	s	TrackWheel
+marder	Marder_RoadWheelLeft	Template	s	DoubleTrackWheel
+marder	Marder_RoadWheelLeft	Wheel|Radius	n	0.34999999999999998
+marder	Marder_RoadWheelLeft	Wheel|Width	n	0.22
+marder	Marder_RoadWheelLeft	Wheel|Gap	n	0.050999999999999997
+marder	Marder_RoadWheelLeft	Wheel|Mass	n	35.560000000000002
+marder	Marder_RoadWheelLeft	Wheel|Inertia	v	1.1399999999999999,2.1600000000000001,1.1399999999999999
+marder	Marder_RoadWheelLeft	Contact Material|Coefficient of Friction	n	0.40000000596046448
+marder	Marder_RoadWheelLeft	Contact Material|Coefficient of Restitution	n	0.75
+marder	Marder_RoadWheelLeft	Contact Material|Properties|Young Modulus	n	10000000
+marder	Marder_RoadWheelLeft	Contact Material|Properties|Poisson Ratio	n	0.30000001192092896
+marder	Marder_RoadWheelLeft	Contact Material|Coefficients|Normal Stiffness	n	200000
+marder	Marder_RoadWheelLeft	Contact Material|Coefficients|Normal Damping	n	40
+marder	Marder_RoadWheelLeft	Contact Material|Coefficients|Tangential Stiffness	n	200000
+marder	Marder_RoadWheelLeft	Contact Material|Coefficients|Tangential Damping	n	20
+marder	Marder_Suspension_Left	Name	s	Marder_Suspension_Left
+marder	Marder_Suspension_Left	Type	s	TrackSuspension
+marder	Marder_Suspension_Left	Template	s	TranslationalDamperSuspension
+marder	Marder_Suspension_Left	Suspension Arm|Mass	n	75.260000000000005
+marder	Marder_Suspension_Left	Suspension Arm|COM	v	0.20000000000000001,-0.16800000000000001,0.032500000000000001
+marder	Marder_Suspension_Left	Suspension Arm|Inertia	v	0.37,0.77000000000000002,0.77000000000000002
+marder	Marder_Suspension_Left	Suspension Arm|Location Chassis	v	0.40000000000000002,-0.16800000000000001,0.065000000000000002
+marder	Marder_Suspension_Left	Suspension Arm|Location Wheel	v	0,-0.16800000000000001,0
+marder	Marder_Suspension_Left	Suspension Arm|Radius	n	0.029999999999999999
+marder	Marder_Suspension_Left	Torsional Spring|Free Angle	n	0
+marder	Marder_Suspension_Left	Torsional Spring|Spring Constant	n	84220.624219999998
+marder	Marder_Suspension_Left	Torsional Spring|Damping Coefficient	n	500
+marder	Marder_Suspension_Left	Torsional Spring|Preload	n	-27000
+marder	Marder_Suspension_Left	Damper|Location Chassis	v	-0.128,-0.16800000000000001,0.54200000000000004
+marder	Marder_Suspension_Left	Damper|Location Arm	v	-0.034000000000000002,-0.16800000000000001,0.152
+marder	Marder_Suspension_Left	Damper|Damping Coefficient	n	17771.531749999998
+marder	Marder_Suspension_Left	Road Wheel Input File	s	Marder_RoadWheelLeft
+marder	Marder_SupportRollerLeft	Name	s	Marder_SupportRollerLeft
+marder	Marder_SupportRollerLeft	Type	s	TrackWheel
+marder	Marder_SupportRollerLeft	Template	s	DoubleTrackWheel
+marder	Marder_SupportRollerLeft	Wheel|Radius	n	0.11799999999999999
+marder	Marder_SupportRollerLeft	Wheel|Width	n	0.18099999999999999
+marder	Marder_SupportRollerLeft	Wheel|Gap	n	0.050999999999999997
+marder	Marder_SupportRollerLeft	Wheel|Mass	n	10.56
+marder	Marder_SupportRollerLeft	Wheel|Inertia	v	0.14000000000000001,1.1599999999999999,0.14000000000000001
+marder	Marder_SupportRollerLeft	Contact Material|Coefficient of Friction	n	0.40000000596046448
+marder	Marder_SupportRollerLeft	Contact Material|Coefficient of Restitution	n	0.75
+marder	Marder_SupportRollerLeft	Contact Material|Properties|Young Modulus	n	10000000
+marder	Marder_SupportRollerLeft	Contact Material|Properties|Poisson Ratio	n	0.30000001192092896
+marder	Marder_SupportRollerLeft	Contact Material|Coefficients|Normal Stiffness	n	200000
+marder	Marder_SupportRollerLeft	Contact Material|Coefficients|Normal Damping	n	40
+marder	Marder_SupportRollerLeft	Contact Material|Coefficients|Tangential Stiffness	n	200000
+marder	Marder_SupportRollerLeft	Contact Material|Coefficients|Tangential Damping	n	20
+marder	Marder_TrackShoeSinglePin	Name	s	Marder_TrackShoeSinglePin
+marder	Marder_TrackShoeSinglePin	Type	s	TrackShoe
+marder	Marder_TrackShoeSinglePin	Template	s	TrackShoeSinglePin
+marder	Marder_TrackShoeSinglePin	Shoe|Height	n	0.059999999999999998
+marder	Marder_TrackShoeSinglePin	Shoe|Pitch	n	0.17000000000000001
+marder	Marder_TrackShoeSinglePin	Shoe|Mass	n	18.02
+marder	Marder_TrackShoeSinglePin	Shoe|Inertia	v	0.22,0.040000000000000001,0.25
+marder	Marder_TrackShoeSinglePin	Guide Pin Center	v	0.044999999999999998,0,0.037499999999999999
+marder	Marder_TrackShoeSinglePin	Contact|Cylinder Material|Coefficient of Friction	n	0.80000001192092896
+marder	Marder_TrackShoeSinglePin	Contact|Cylinder Material|Coefficient of Restitution	n	0.75
+marder	Marder_TrackShoeSinglePin	Contact|Cylinder Material|Properties|Young Modulus	n	100000000
+marder	Marder_TrackShoeSinglePin	Contact|Cylinder Material|Properties|Poisson Ratio	n	0.30000001192092896
+marder	Marder_TrackShoeSinglePin	Contact|Cylinder Material|Coefficients|Normal Stiffness	n	200000
+marder	Marder_TrackShoeSinglePin	Contact|Cylinder Material|Coefficients|Normal Damping	n	40
+marder	Marder_TrackShoeSinglePin	Contact|Cylinder Material|Coefficients|Tangential Stiffness	n	200000
+marder	Marder_TrackShoeSinglePin	Contact|Cylinder Material|Coefficients|Tangential Damping	n	20
+marder	Marder_TrackShoeSinglePin	Contact|Cylinder Shape|Radius	n	0.014999999999999999
+marder	Marder_TrackShoeSinglePin	Contact|Cylinder Shape|Front Offset	n	0.053499999999999999
+marder	Marder_TrackShoeSinglePin	Contact|Cylinder Shape|Rear Offset	n	-0.060999999999999999
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Materials[0]|Coefficient of Friction	n	0.80000001192092896
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Materials[0]|Coefficient of Restitution	n	0.75
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Materials[0]|Properties|Young Modulus	n	10000000
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Materials[0]|Properties|Poisson Ratio	n	0.30000001192092896
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Materials[0]|Coefficients|Normal Stiffness	n	200000
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Materials[0]|Coefficients|Normal Damping	n	40
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Materials[0]|Coefficients|Tangential Stiffness	n	200000
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Materials[0]|Coefficients|Tangential Damping	n	20
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Materials[1]|Coefficient of Friction	n	0.80000001192092896
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Materials[1]|Coefficient of Restitution	n	0.75
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Materials[1]|Properties|Young Modulus	n	10000000
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Materials[1]|Properties|Poisson Ratio	n	0.30000001192092896
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Materials[1]|Coefficients|Normal Stiffness	n	200000
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Materials[1]|Coefficients|Normal Damping	n	40
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Materials[1]|Coefficients|Tangential Stiffness	n	200000
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Materials[1]|Coefficients|Tangential Damping	n	20
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Materials[2]|Coefficient of Friction	n	0.80000001192092896
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Materials[2]|Coefficient of Restitution	n	0.75
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Materials[2]|Properties|Young Modulus	n	10000000
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Materials[2]|Properties|Poisson Ratio	n	0.30000001192092896
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Materials[2]|Coefficients|Normal Stiffness	n	200000
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Materials[2]|Coefficients|Normal Damping	n	40
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Materials[2]|Coefficients|Tangential Stiffness	n	200000
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Materials[2]|Coefficients|Tangential Damping	n	20
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Shapes[0]|Type	s	BOX
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Shapes[0]|Ground Contact	b	true
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Shapes[0]|Location	v	0,0,-0.014999999999999999
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Shapes[0]|Orientation	v	1,0,0,0
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Shapes[0]|Dimensions	v	0.11,0.40000000000000002,0.029999999999999999
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Shapes[0]|Material Index	n	0
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Shapes[1]|Type	s	BOX
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Shapes[1]|Ground Contact	b	false
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Shapes[1]|Location	v	0,0,0.014999999999999999
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Shapes[1]|Orientation	v	1,0,0,0
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Shapes[1]|Dimensions	v	0.10000000000000001,0.40000000000000002,0.029999999999999999
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Shapes[1]|Material Index	n	1
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Shapes[2]|Type	s	BOX
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Shapes[2]|Ground Contact	b	false
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Shapes[2]|Location	v	0.044999999999999998,0,0.037499999999999999
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Shapes[2]|Orientation	v	1,0,0,0
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Shapes[2]|Dimensions	v	0.028400000000000002,0.0114,0.074999999999999997
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Shapes[2]|Material Index	n	2
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Shapes[3]|Type	s	BOX
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Shapes[3]|Ground Contact	b	true
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Shapes[3]|Location	v	0,0.215,0
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Shapes[3]|Orientation	v	1,0,0,0
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Shapes[3]|Dimensions	v	0.13150000000000001,0.054199999999999998,0.02
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Shapes[3]|Material Index	n	0
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Shapes[4]|Type	s	BOX
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Shapes[4]|Ground Contact	b	true
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Shapes[4]|Location	v	0,-0.215,0
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Shapes[4]|Orientation	v	1,0,0,0
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Shapes[4]|Dimensions	v	0.13150000000000001,0.054199999999999998,0.02
+marder	Marder_TrackShoeSinglePin	Contact|Shoe Shapes[4]|Material Index	n	0
+marder	Marder_TrackAssemblySinglePinLeft	Name	s	Marder_TrackAssemblySinglePinLeft
+marder	Marder_TrackAssemblySinglePinLeft	Type	s	TrackAssembly
+marder	Marder_TrackAssemblySinglePinLeft	Template	s	TrackAssemblySinglePin
+marder	Marder_TrackAssemblySinglePinLeft	Sprocket|Input File	s	Marder_SprocketSinglePinLeft
+marder	Marder_TrackAssemblySinglePinLeft	Sprocket|Location	v	0,0,0
+marder	Marder_TrackAssemblySinglePinLeft	Brake|Input File	s	Marder_BrakeSimple
+marder	Marder_TrackAssemblySinglePinLeft	Idler|Input File	s	Marder_Idler_Left
+marder	Marder_TrackAssemblySinglePinLeft	Idler|Location	v	-5.4000000000000004,0,-0.064699999999999994
+marder	Marder_TrackAssemblySinglePinLeft	Suspension Subsystems[0]|Input File	s	Marder_Suspension_Left
+marder	Marder_TrackAssemblySinglePinLeft	Suspension Subsystems[0]|Has Shock	b	true
+marder	Marder_TrackAssemblySinglePinLeft	Suspension Subsystems[0]|Location	v	-0.8458,0,-0.37590000000000001
+marder	Marder_TrackAssemblySinglePinLeft	Suspension Subsystems[1]|Input File	s	Marder_Suspension_Left
+marder	Marder_TrackAssemblySinglePinLeft	Suspension Subsystems[1]|Has Shock	b	true
+marder	Marder_TrackAssemblySinglePinLeft	Suspension Subsystems[1]|Location	v	-1.6257999999999999,0,-0.37590000000000001
+marder	Marder_TrackAssemblySinglePinLeft	Suspension Subsystems[2]|Input File	s	Marder_Suspension_Left
+marder	Marder_TrackAssemblySinglePinLeft	Suspension Subsystems[2]|Has Shock	b	false
+marder	Marder_TrackAssemblySinglePinLeft	Suspension Subsystems[2]|Location	v	-2.4058000000000002,0,-0.37590000000000001
+marder	Marder_TrackAssemblySinglePinLeft	Suspension Subsystems[3]|Input File	s	Marder_Suspension_Left
+marder	Marder_TrackAssemblySinglePinLeft	Suspension Subsystems[3]|Has Shock	b	false
+marder	Marder_TrackAssemblySinglePinLeft	Suspension Subsystems[3]|Location	v	-3.1858,0,-0.37590000000000001
+marder	Marder_TrackAssemblySinglePinLeft	Suspension Subsystems[4]|Input File	s	Marder_Suspension_Left
+marder	Marder_TrackAssemblySinglePinLeft	Suspension Subsystems[4]|Has Shock	b	true
+marder	Marder_TrackAssemblySinglePinLeft	Suspension Subsystems[4]|Location	v	-3.9658000000000002,0,-0.37590000000000001
+marder	Marder_TrackAssemblySinglePinLeft	Suspension Subsystems[5]|Input File	s	Marder_Suspension_Left
+marder	Marder_TrackAssemblySinglePinLeft	Suspension Subsystems[5]|Has Shock	b	true
+marder	Marder_TrackAssemblySinglePinLeft	Suspension Subsystems[5]|Location	v	-4.7458,0,-0.37590000000000001
+marder	Marder_TrackAssemblySinglePinLeft	Rollers[0]|Input File	s	Marder_SupportRollerLeft
+marder	Marder_TrackAssemblySinglePinLeft	Rollers[0]|Location	v	-1.2358,0,0.17609999999999998
+marder	Marder_TrackAssemblySinglePinLeft	Rollers[1]|Input File	s	Marder_SupportRollerLeft
+marder	Marder_TrackAssemblySinglePinLeft	Rollers[1]|Location	v	-2.7957999999999998,0,0.17609999999999998
+marder	Marder_TrackAssemblySinglePinLeft	Rollers[2]|Input File	s	Marder_SupportRollerLeft
+marder	Marder_TrackAssemblySinglePinLeft	Rollers[2]|Location	v	-4.3106,0,0.17609999999999998
+marder	Marder_TrackAssemblySinglePinLeft	Track Shoes|Input File	s	Marder_TrackShoeSinglePin
+marder	Marder_TrackAssemblySinglePinLeft	Track Shoes|Number Shoes	n	77
+marder	Marder_SprocketSinglePinRight	Name	s	Marder_SprocketSinglePinRight
+marder	Marder_SprocketSinglePinRight	Type	s	Sprocket
+marder	Marder_SprocketSinglePinRight	Template	s	SprocketSinglePin
+marder	Marder_SprocketSinglePinRight	Number Teeth	n	12
+marder	Marder_SprocketSinglePinRight	Gear Mass	n	27.68
+marder	Marder_SprocketSinglePinRight	Gear Inertia	v	0.64600000000000002,0.88300000000000001,0.64600000000000002
+marder	Marder_SprocketSinglePinRight	Axle Inertia	n	0.40000000000000002
+marder	Marder_SprocketSinglePinRight	Gear Separation	n	0.22500000000000001
+marder	Marder_SprocketSinglePinRight	Lateral Backlash	n	0.01
+marder	Marder_SprocketSinglePinRight	Profile|Addendum Radius	n	0.29999999999999999
+marder	Marder_SprocketSinglePinRight	Profile|Arc Radius	n	0.070000000000000007
+marder	Marder_SprocketSinglePinRight	Profile|Arc Centers Radius	n	0.32841478099999999
+marder	Marder_SprocketSinglePinRight	Profile|Assembly Radius	n	0.27500000000000002
+marder	Marder_SprocketSinglePinRight	Contact Material|Coefficient of Friction	n	0.40000000596046448
+marder	Marder_SprocketSinglePinRight	Contact Material|Coefficient of Restitution	n	0.75
+marder	Marder_SprocketSinglePinRight	Contact Material|Properties|Young Modulus	n	100000000
+marder	Marder_SprocketSinglePinRight	Contact Material|Properties|Poisson Ratio	n	0.30000001192092896
+marder	Marder_SprocketSinglePinRight	Contact Material|Coefficients|Normal Stiffness	n	200000
+marder	Marder_SprocketSinglePinRight	Contact Material|Coefficients|Normal Damping	n	40
+marder	Marder_SprocketSinglePinRight	Contact Material|Coefficients|Tangential Stiffness	n	200000
+marder	Marder_SprocketSinglePinRight	Contact Material|Coefficients|Tangential Damping	n	20
+marder	Marder_IdlerWheelRight	Name	s	Marder_IdlerWheelRight
+marder	Marder_IdlerWheelRight	Type	s	TrackWheel
+marder	Marder_IdlerWheelRight	Template	s	DoubleTrackWheel
+marder	Marder_IdlerWheelRight	Wheel|Radius	n	0.33400000000000002
+marder	Marder_IdlerWheelRight	Wheel|Width	n	0.22
+marder	Marder_IdlerWheelRight	Wheel|Gap	n	0.050999999999999997
+marder	Marder_IdlerWheelRight	Wheel|Mass	n	25.760000000000002
+marder	Marder_IdlerWheelRight	Wheel|Inertia	v	0.61799999999999999,1.1200000000000001,0.61799999999999999
+marder	Marder_IdlerWheelRight	Contact Material|Coefficient of Friction	n	0.40000000596046448
+marder	Marder_IdlerWheelRight	Contact Material|Coefficient of Restitution	n	0.75
+marder	Marder_IdlerWheelRight	Contact Material|Properties|Young Modulus	n	10000000
+marder	Marder_IdlerWheelRight	Contact Material|Properties|Poisson Ratio	n	0.30000001192092896
+marder	Marder_IdlerWheelRight	Contact Material|Coefficients|Normal Stiffness	n	200000
+marder	Marder_IdlerWheelRight	Contact Material|Coefficients|Normal Damping	n	40
+marder	Marder_IdlerWheelRight	Contact Material|Coefficients|Tangential Stiffness	n	200000
+marder	Marder_IdlerWheelRight	Contact Material|Coefficients|Tangential Damping	n	20
+marder	Marder_Idler_Right	Name	s	Marder_Idler_Right
+marder	Marder_Idler_Right	Type	s	Idler
+marder	Marder_Idler_Right	Template	s	TranslationalIdler
+marder	Marder_Idler_Right	Carrier|Mass	n	10
+marder	Marder_Idler_Right	Carrier|COM	v	0,0.10000000000000001,0
+marder	Marder_Idler_Right	Carrier|Inertia	v	0.040000000000000001,0.040000000000000001,0.040000000000000001
+marder	Marder_Idler_Right	Carrier|Location Wheel	v	0,-0,0
+marder	Marder_Idler_Right	Carrier|Location Chassis	v	0,0.20000000000000001,0
+marder	Marder_Idler_Right	Carrier|Visualization Radius	n	0.02
+marder	Marder_Idler_Right	Carrier|Pitch Angle	n	0
+marder	Marder_Idler_Right	Tensioner|Location Carrier	v	0,0.20000000000000001,0
+marder	Marder_Idler_Right	Tensioner|Location Chassis	v	0.5,0.20000000000000001,0
+marder	Marder_Idler_Right	Tensioner|Preload	n	24525
+marder	Marder_Idler_Right	Tensioner|Free Length	n	0.75
+marder	Marder_Idler_Right	Tensioner|Spring Coefficient	n	2000000
+marder	Marder_Idler_Right	Tensioner|Damping Coefficient	n	100000
+marder	Marder_Idler_Right	Idler Wheel Input File	s	Marder_IdlerWheelRight
+marder	Marder_RoadWheelRight	Name	s	Marder_RoadWheelRight
+marder	Marder_RoadWheelRight	Type	s	TrackWheel
+marder	Marder_RoadWheelRight	Template	s	DoubleTrackWheel
+marder	Marder_RoadWheelRight	Wheel|Radius	n	0.34999999999999998
+marder	Marder_RoadWheelRight	Wheel|Width	n	0.22
+marder	Marder_RoadWheelRight	Wheel|Gap	n	0.050999999999999997
+marder	Marder_RoadWheelRight	Wheel|Mass	n	35.560000000000002
+marder	Marder_RoadWheelRight	Wheel|Inertia	v	1.1399999999999999,2.1600000000000001,1.1399999999999999
+marder	Marder_RoadWheelRight	Contact Material|Coefficient of Friction	n	0.40000000596046448
+marder	Marder_RoadWheelRight	Contact Material|Coefficient of Restitution	n	0.75
+marder	Marder_RoadWheelRight	Contact Material|Properties|Young Modulus	n	10000000
+marder	Marder_RoadWheelRight	Contact Material|Properties|Poisson Ratio	n	0.30000001192092896
+marder	Marder_RoadWheelRight	Contact Material|Coefficients|Normal Stiffness	n	200000
+marder	Marder_RoadWheelRight	Contact Material|Coefficients|Normal Damping	n	40
+marder	Marder_RoadWheelRight	Contact Material|Coefficients|Tangential Stiffness	n	200000
+marder	Marder_RoadWheelRight	Contact Material|Coefficients|Tangential Damping	n	20
+marder	Marder_Suspension_Right	Name	s	Marder_Suspension_Right
+marder	Marder_Suspension_Right	Type	s	TrackSuspension
+marder	Marder_Suspension_Right	Template	s	TranslationalDamperSuspension
+marder	Marder_Suspension_Right	Suspension Arm|Mass	n	75.260000000000005
+marder	Marder_Suspension_Right	Suspension Arm|COM	v	0.20000000000000001,0.16800000000000001,0.032500000000000001
+marder	Marder_Suspension_Right	Suspension Arm|Inertia	v	0.37,0.77000000000000002,0.77000000000000002
+marder	Marder_Suspension_Right	Suspension Arm|Location Chassis	v	0.40000000000000002,0.16800000000000001,0.065000000000000002
+marder	Marder_Suspension_Right	Suspension Arm|Location Wheel	v	0,0.16800000000000001,0
+marder	Marder_Suspension_Right	Suspension Arm|Radius	n	0.029999999999999999
+marder	Marder_Suspension_Right	Torsional Spring|Free Angle	n	0
+marder	Marder_Suspension_Right	Torsional Spring|Spring Constant	n	84220.624219999998
+marder	Marder_Suspension_Right	Torsional Spring|Damping Coefficient	n	500
+marder	Marder_Suspension_Right	Torsional Spring|Preload	n	-27000
+marder	Marder_Suspension_Right	Damper|Location Chassis	v	-0.128,0.16800000000000001,0.54200000000000004
+marder	Marder_Suspension_Right	Damper|Location Arm	v	-0.034000000000000002,0.16800000000000001,0.152
+marder	Marder_Suspension_Right	Damper|Damping Coefficient	n	17771.531749999998
+marder	Marder_Suspension_Right	Road Wheel Input File	s	Marder_RoadWheelRight
+marder	Marder_SupportRollerRight	Name	s	Marder_SupportRollerRight
+marder	Marder_SupportRollerRight	Type	s	TrackWheel
+marder	Marder_SupportRollerRight	Template	s	DoubleTrackWheel
+marder	Marder_SupportRollerRight	Wheel|Radius	n	0.11799999999999999
+marder	Marder_SupportRollerRight	Wheel|Width	n	0.18099999999999999
+marder	Marder_SupportRollerRight	Wheel|Gap	n	0.050999999999999997
+marder	Marder_SupportRollerRight	Wheel|Mass	n	10.56
+marder	Marder_SupportRollerRight	Wheel|Inertia	v	0.14000000000000001,1.1599999999999999,0.14000000000000001
+marder	Marder_SupportRollerRight	Contact Material|Coefficient of Friction	n	0.40000000596046448
+marder	Marder_SupportRollerRight	Contact Material|Coefficient of Restitution	n	0.75
+marder	Marder_SupportRollerRight	Contact Material|Properties|Young Modulus	n	10000000
+marder	Marder_SupportRollerRight	Contact Material|Properties|Poisson Ratio	n	0.30000001192092896
+marder	Marder_SupportRollerRight	Contact Material|Coefficients|Normal Stiffness	n	200000
+marder	Marder_SupportRollerRight	Contact Material|Coefficients|Normal Damping	n	40
+marder	Marder_SupportRollerRight	Contact Material|Coefficients|Tangential Stiffness	n	200000
+marder	Marder_SupportRollerRight	Contact Material|Coefficients|Tangential Damping	n	20
+marder	Marder_TrackAssemblySinglePinRight	Name	s	Marder_TrackAssemblySinglePinRight
+marder	Marder_TrackAssemblySinglePinRight	Type	s	TrackAssembly
+marder	Marder_TrackAssemblySinglePinRight	Template	s	TrackAssemblySinglePin
+marder	Marder_TrackAssemblySinglePinRight	Sprocket|Input File	s	Marder_SprocketSinglePinRight
+marder	Marder_TrackAssemblySinglePinRight	Sprocket|Location	v	0,0,0
+marder	Marder_TrackAssemblySinglePinRight	Brake|Input File	s	Marder_BrakeSimple
+marder	Marder_TrackAssemblySinglePinRight	Idler|Input File	s	Marder_Idler_Right
+marder	Marder_TrackAssemblySinglePinRight	Idler|Location	v	-5.4000000000000004,0,-0.064699999999999994
+marder	Marder_TrackAssemblySinglePinRight	Suspension Subsystems[0]|Input File	s	Marder_Suspension_Right
+marder	Marder_TrackAssemblySinglePinRight	Suspension Subsystems[0]|Has Shock	b	true
+marder	Marder_TrackAssemblySinglePinRight	Suspension Subsystems[0]|Location	v	-0.74580000000000002,0,-0.37590000000000001
+marder	Marder_TrackAssemblySinglePinRight	Suspension Subsystems[1]|Input File	s	Marder_Suspension_Right
+marder	Marder_TrackAssemblySinglePinRight	Suspension Subsystems[1]|Has Shock	b	true
+marder	Marder_TrackAssemblySinglePinRight	Suspension Subsystems[1]|Location	v	-1.5257999999999998,0,-0.37590000000000001
+marder	Marder_TrackAssemblySinglePinRight	Suspension Subsystems[2]|Input File	s	Marder_Suspension_Right
+marder	Marder_TrackAssemblySinglePinRight	Suspension Subsystems[2]|Has Shock	b	false
+marder	Marder_TrackAssemblySinglePinRight	Suspension Subsystems[2]|Location	v	-2.3058000000000001,0,-0.37590000000000001
+marder	Marder_TrackAssemblySinglePinRight	Suspension Subsystems[3]|Input File	s	Marder_Suspension_Right
+marder	Marder_TrackAssemblySinglePinRight	Suspension Subsystems[3]|Has Shock	b	false
+marder	Marder_TrackAssemblySinglePinRight	Suspension Subsystems[3]|Location	v	-3.0857999999999999,0,-0.37590000000000001
+marder	Marder_TrackAssemblySinglePinRight	Suspension Subsystems[4]|Input File	s	Marder_Suspension_Right
+marder	Marder_TrackAssemblySinglePinRight	Suspension Subsystems[4]|Has Shock	b	true
+marder	Marder_TrackAssemblySinglePinRight	Suspension Subsystems[4]|Location	v	-3.8658000000000001,0,-0.37590000000000001
+marder	Marder_TrackAssemblySinglePinRight	Suspension Subsystems[5]|Input File	s	Marder_Suspension_Right
+marder	Marder_TrackAssemblySinglePinRight	Suspension Subsystems[5]|Has Shock	b	true
+marder	Marder_TrackAssemblySinglePinRight	Suspension Subsystems[5]|Location	v	-4.6458000000000004,0,-0.37590000000000001
+marder	Marder_TrackAssemblySinglePinRight	Rollers[0]|Input File	s	Marder_SupportRollerRight
+marder	Marder_TrackAssemblySinglePinRight	Rollers[0]|Location	v	-1.1357999999999999,0,0.17609999999999998
+marder	Marder_TrackAssemblySinglePinRight	Rollers[1]|Input File	s	Marder_SupportRollerRight
+marder	Marder_TrackAssemblySinglePinRight	Rollers[1]|Location	v	-2.6957999999999998,0,0.17609999999999998
+marder	Marder_TrackAssemblySinglePinRight	Rollers[2]|Input File	s	Marder_SupportRollerRight
+marder	Marder_TrackAssemblySinglePinRight	Rollers[2]|Location	v	-4.2106000000000003,0,0.17609999999999998
+marder	Marder_TrackAssemblySinglePinRight	Track Shoes|Input File	s	Marder_TrackShoeSinglePin
+marder	Marder_TrackAssemblySinglePinRight	Track Shoes|Number Shoes	n	78
+marder	Marder_Chassis	Name	s	Marder_Chassis
+marder	Marder_Chassis	Type	s	Chassis
+marder	Marder_Chassis	Template	s	RigidChassis
+marder	Marder_Chassis	Components[]|Centroidal Frame|Location	v	-2.7957999999999998,0,0
+marder	Marder_Chassis	Components[]|Centroidal Frame|Orientation	v	1,0,0,0
+marder	Marder_Chassis	Components[]|Mass	n	25000
+marder	Marder_Chassis	Components[]|Moments of Inertia	v	13653.385420000001,98182.708329999994,101954.4271
+marder	Marder_Chassis	Components[]|Products of Inertia	v	0,0,0
+marder	Marder_Chassis	Components[]|Void	b	false
+marder	Marder_Chassis	Driver Position|Location	v	0,0.5,0
+marder	Marder_Chassis	Driver Position|Orientation	v	1,0,0,0
+marder	Marder_SimpleDriveline	Name	s	Marder_SimpleDriveline
+marder	Marder_SimpleDriveline	Type	s	TrackDriveline
+marder	Marder_SimpleDriveline	Template	s	SimpleTrackDriveline
+marder	Marder_SimpleDriveline	Differential Max Bias	n	1
+marder	Marder_Vehicle	Name	s	Marder_Vehicle
+marder	Marder_Vehicle	Type	s	Vehicle
+marder	Marder_Vehicle	Template	s	TrackedVehicle
+marder	Marder_Vehicle	Chassis|Input File	s	Marder_Chassis
+marder	Marder_Vehicle	Track Assemblies[0]|Input File	s	Marder_TrackAssemblySinglePinLeft
+marder	Marder_Vehicle	Track Assemblies[0]|Offset	n	1.3600000000000001
+marder	Marder_Vehicle	Track Assemblies[1]|Input File	s	Marder_TrackAssemblySinglePinRight
+marder	Marder_Vehicle	Track Assemblies[1]|Offset	n	-1.3600000000000001
+marder	Marder_Vehicle	Driveline|Input File	s	Marder_SimpleDriveline

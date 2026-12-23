@@ -9,6 +9,6 @@ WrapTimeLaw(bool mmod)	51	rust/src/joints/marker.rs Joint::trajectory	world.addT
 GetTrajectory() const	54	missing	missing	missing — No line getter.
 SetTrajectory(std::shared_ptr<ChLine> mline)	57	rust/src/joints/marker.rs Joint::trajectory	world.addTrajectory	rust/tests/joint_marker_lines.rs — ChLineSegment only: Joint is Copy, so a longer line needs a side table (open).
 Initialize(std::shared_ptr<ChBody> body1, std::shared_ptr<ChBody> body2, const ChVector3d& pos1, std::shared_ptr<ChLine> line)	62	rust/src/joints/marker.rs Joint::trajectory	world.addTrajectory	rust/tests/joint_marker_lines.rs — Marker 1 at pos1 in body 1 axes, marker 2 at body 2's frame.
-UpdateTime(double time)	69	rust/src/joints/marker.rs append	world.step	rust/tests/joint_marker_lines.rs — C = marker 1 in body 2 axes minus line(s(t)); Ct from the central difference over 1e-4 s; only C/dt clamped.
-ArchiveOut(ChArchiveOut& archive_out)	72	rust/src/joints/checkpoint.rs Joint::write	world.checkpoint	rust/tests/joint_marker_lines.rs — Restart at step 150 of each scene.
+UpdateTime(double time)	69	rust/src/joints/marker.rs append	world.step	rust/tests/joint_marker_lines.rs (not named) — C = marker 1 in body 2 axes minus line(s(t)); Ct from the central difference over 1e-4 s; only C/dt clamped.
+ArchiveOut(ChArchiveOut& archive_out)	72	rust/src/joints/checkpoint.rs Joint::write	world.checkpoint	rust/tests/joint_marker_lines.rs (not named) — Restart at step 150 of each scene.
 ArchiveIn(ChArchiveIn& archive_in)	75	rust/src/joints/checkpoint.rs Joint::read	world.restore	rust/tests/joint_marker_lines.rs — Restore through the system checkpoint.

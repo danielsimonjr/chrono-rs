@@ -17,14 +17,22 @@ const rim = JSON.stringify({ Type: "Wheel", Template: "Wheel", Mass: 1, Inertia:
 const models = await createVehicleModels(module);
 const tolerance = 1e-12;
 
-// Variant numbers of models-tires.sh.
-const variants = ["HMMWV_FialaTire", "HMMWV_TMeasyTire", "HMMWV_TMsimpleTire", "HMMWV_Pac89Tire",
-    "HMMWV_Pac02Tire", "Sedan_TMeasyTire", "Sedan_TMsimpleTire", "Sedan_Pac02Tire", "CityBus_TMeasyTire",
-    "CityBus_Pac02Tire", "HMMWV_RigidTire", "Sedan_RigidTire", "CityBus_RigidTire"];
-const swept = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], pac02 = [4, 7, 9];
-
-assert.deepEqual(models.classes().map(c => c.name).filter(name => name.endsWith("Tire")), variants);
-assert.deepEqual(models.classes()[0], { vehicle: "hmmwv", name: "HMMWV_FialaTire" });
+// Variant numbers of models-tires.sh: in each block the handling tires come first.
+const variants = ["ARTcar_TMeasyTire", "BMW_E90_TMeasyTireFront", "BMW_E90_TMeasyTireRear",
+    "BMW_E90_TMsimpleTireFront", "BMW_E90_TMsimpleTireRear", "CityBus_TMeasyTire", "CityBus_Pac02Tire",
+    "FEDA_TMeasyTire", "FEDA_TMsimpleTire", "Gator_TMeasyTire_Front",
+    "Gator_TMeasyTire_Rear", "G500_TMeasyTireFront", "G500_TMeasyTireRear", "Generic_FialaTire",
+    "Generic_TMeasyTire", "Generic_TMsimpleTire", "Generic_Pac89Tire", "Generic_Pac02Tire",
+    "HMMWV_FialaTire", "HMMWV_TMeasyTire", "HMMWV_TMsimpleTire", "HMMWV_Pac89Tire", "HMMWV_Pac02Tire",
+    "Cherokee_TMeasyTire", "Sedan_TMeasyTire", "Sedan_TMsimpleTire", "Sedan_Pac02Tire", "ARTcar_RigidTire",
+    "CityBus_RigidTire", "FEDA_RigidTire", "Gator_RigidTire_Front", "Gator_RigidTire_Rear", "G500_RigidTire",
+    "Generic_RigidTire", "Generic_RigidMeshTire", "HMMWV_RigidTire", "Cherokee_RigidTire", "Sedan_RigidTire",
+    // Duro, Kraz, MTV and Unimog U401: handling tires (variants 38 to 45), then rigid tires.
+    "Duro_TMeasyTire", "Duro_TMsimpleTire", "Kraz_tractor_Tire", "Kraz_trailer_Tire", "FMTV_TMeasyTire",
+    "U401_FialaTire", "U401_TMeasyTire", "U401_TMsimpleTire", "Duro_RigidTire", "FMTV_RigidTire", "U401_RigidTire"];
+const swept = [...Array(27).keys(), ...Array.from({ length: 8 }, (_, i) => 38 + i)], pac02 = [6, 17, 22, 26];
+assert.deepEqual(models.classes().map(c => c.name).filter(name => name.includes("Tire")), variants);
+assert.deepEqual(models.classes()[0], { vehicle: "artcar", name: "ARTcar_TMeasyTire" });
 const unknown = { name: "RangeError", message: /^unknown vehicle model entry/ };
 assert.throws(() => models.json("HMMWV_Unknown"), unknown);
 assert.throws(() => models.tir("hmmwv/tire/missing.tir"), unknown);
@@ -73,7 +81,8 @@ for (const [file, tires, side] of [["models-tires.csv", swept, "left"], ["models
         world.step(dt);
         const b = template === "FialaTire" ? [0, 0]
             : template === "TMeasyTire" ? world.tmeasyBristles(wheel) : world.handlingBristles(wheel);
-        const actual = [state.depth, ...state.force, ...state.moment, ...b,
+        // The C++ rig writes the deflection of a loaded tire only.
+        const actual = [state.force[2] > 0 ? state.depth : 0, ...state.force, ...state.moment, ...b,
             template === "FialaTire" ? radius : k.effectiveRadius];
         // The C++ rig writes the slips of a loaded tire only.
         if (state.force[2] > 0) actual.push(k.longitudinalSlip, k.slipAngle, k.camber, k.internalSlip, k.internalAngle);

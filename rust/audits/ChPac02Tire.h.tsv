@@ -1,17 +1,17 @@
 name	line	rust	js	evidence
 ChPac02Tire(const std::string& name)	55	rust/src/wheel/pac02.rs Pac02Tire::from_json_with	addHandlingWheel	rust/tests/tire_handling_model.rs + rust/tests/tire_handling_model.mjs — Parameter files and replay.
-~ChPac02Tire()	57	rust/src/wheel/pac02.rs drop	addHandlingWheel	rust/tests/tire_handling_model.rs + rust/tests/tire_handling_model.mjs — Automatic cleanup.
-SetGammaLimit(double gamma_limit)	66	rust/src/wheel/pac02.rs Pac02Tire::gamma_limit	addHandlingWheel	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Camber rows beyond the limit.
-GetNormalStiffnessForce(double depth) const override	86	rust/src/wheel/pac02.rs Pac02Tire::vertical_force	wheelState	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Force column; the stale camber and pressure ratio of the C++ with compiled_quirks.
-GetNormalDampingForce(double depth, double velocity) const override	87	rust/src/wheel/pac02.rs Pac02Tire::vertical_force	wheelState	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Fast unloading rows of the sweep.
+~ChPac02Tire()	57	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
+SetGammaLimit(double gamma_limit)	66	rust/src/wheel/pac02.rs Pac02Tire::gamma_limit	addHandlingWheel	rust/tests/tire_handling.rs (not named) + rust/tests/tire_handling.mjs — Camber rows beyond the limit.
+GetNormalStiffnessForce(double depth) const override	86	rust/src/wheel/pac02.rs Pac02Tire::vertical_force	wheelState	rust/tests/tire_handling.rs (not named) + rust/tests/tire_handling.mjs — Force column; the stale camber and pressure ratio of the C++ with compiled_quirks.
+GetNormalDampingForce(double depth, double velocity) const override	87	rust/src/wheel/pac02.rs Pac02Tire::vertical_force	wheelState	rust/tests/tire_handling.rs (not named) + rust/tests/tire_handling.mjs — Fast unloading rows of the sweep.
 GetLongitudinalGripSaturation()	93	missing	missing	missing — Output value only; the saturation is not exposed.
 GetLateralGripSaturation()	94	missing	missing	missing — Output value only; the saturation is not exposed.
-CalcMx(double Fy, double Fz, double gamma)	97	rust/src/wheel/pac02.rs Pac02Tire::mx	wheelState	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Moment columns.
-CalcMy(double Fx, double Fz, double gamma)	98	rust/src/wheel/pac02.rs Pac02Tire::my	wheelState	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Moment columns.
-CalcFxyMz(double& Fx, double& Fy, double& Mz, double kappa, double alpha, double Fz, double gamma)	99	rust/src/wheel/pac02.rs Pac02Tire::fxy_mz	wheelState	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Use modes 1-4, with and without the friction ellipse.
-CalcSigmaK(double Fz)	100	rust/src/wheel/pac02.rs Pac02Tire::fxy_mz	wheelState	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Bristle relaxation rows.
-CalcSigmaA(double Fz)	101	rust/src/wheel/pac02.rs Pac02Tire::fxy_mz	wheelState	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Bristle relaxation rows.
-CombinedCoulombForces(double& fx, double& fy, double fz)	102	rust/src/wheel/handling.rs HandlingModel::exchange	wheelState	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Standstill and creep rows.
+CalcMx(double Fy, double Fz, double gamma)	97	rust/src/wheel/pac02.rs Pac02Tire::mx	wheelState	rust/tests/tire_handling.rs (not named) + rust/tests/tire_handling.mjs — Moment columns.
+CalcMy(double Fx, double Fz, double gamma)	98	rust/src/wheel/pac02.rs Pac02Tire::my	wheelState	rust/tests/tire_handling.rs (not named) + rust/tests/tire_handling.mjs — Moment columns.
+CalcFxyMz(double& Fx, double& Fy, double& Mz, double kappa, double alpha, double Fz, double gamma)	99	rust/src/wheel/pac02.rs Pac02Tire::fxy_mz	wheelState	rust/tests/tire_handling.rs (not named) + rust/tests/tire_handling.mjs — Use modes 1-4, with and without the friction ellipse.
+CalcSigmaK(double Fz)	100	rust/src/wheel/pac02.rs Pac02Tire::fxy_mz	wheelState	rust/tests/tire_handling.rs (not named) + rust/tests/tire_handling.mjs — Bristle relaxation rows.
+CalcSigmaA(double Fz)	101	rust/src/wheel/pac02.rs Pac02Tire::fxy_mz	wheelState	rust/tests/tire_handling.rs (not named) + rust/tests/tire_handling.mjs — Bristle relaxation rows.
+CombinedCoulombForces(double& fx, double& fy, double fz)	102	rust/src/wheel/handling.rs HandlingModel::exchange	wheelState	rust/tests/tire_handling.rs (not named) + rust/tests/tire_handling.mjs — Standstill and creep rows.
 SetMFParamsByFile(const std::string& tirFileName)	105	rust/src/wheel/pac02.rs Pac02Tire::from_tir	addHandlingWheel	rust/tests/tire_handling_model.rs + rust/tests/tire_handling_model.mjs — TIR reader, HMMWV file, variants 0-12.
 LoadSectionUnits(FILE* fp)	106	rust/src/wheel/pac02.rs Pac02Tire::from_tir	addHandlingWheel	rust/tests/tire_handling_model.rs + rust/tests/tire_handling_model.mjs — TIR reader, HMMWV file.
 LoadSectionModel(FILE* fp)	107	rust/src/wheel/pac02.rs Pac02Tire::from_tir	addHandlingWheel	rust/tests/tire_handling_model.rs + rust/tests/tire_handling_model.mjs — TIR reader, HMMWV file.
@@ -29,7 +29,7 @@ LoadBottomingTable(FILE* fp)	118	rust/src/wheel/pac02.rs Pac02Tire::from_tir	add
 FindSectionStart(const std::string& sectName, FILE* fp)	120	rust/src/wheel/pac02.rs Pac02Tire::from_tir	addHandlingWheel	rust/tests/tire_handling_model.rs + rust/tests/tire_handling_model.mjs — TIR section lookup and its reader quirks.
 SetMFParams()	125	rust/src/wheel/pac02.rs Pac02Tire::from_json_with	addHandlingWheel	rust/tests/tire_handling_model.rs + rust/tests/tire_handling_model.mjs — Parameters come from the description.
 Initialize(std::shared_ptr<ChWheel> wheel)	368	rust/src/wheel.rs System::add_handling_wheel	addHandlingWheel	rust/tests/tire_handling_model.rs + rust/tests/tire_handling_model.mjs — Mounting on a wheel, mirroring by side.
-Synchronize(double time, const ChTerrain& terrain)	371	rust/src/wheel/handling.rs HandlingModel::exchange	wheelState	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Kinematics and depth of every row.
-Advance(double step)	376	rust/src/wheel/handling.rs HandlingModel::exchange	wheelState	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Forces and bristles of every row.
+Synchronize(double time, const ChTerrain& terrain)	371	rust/src/wheel/handling.rs HandlingModel::exchange	wheelState	rust/tests/tire_handling.rs (not named) + rust/tests/tire_handling.mjs — Kinematics and depth of every row.
+Advance(double step)	376	rust/src/wheel/handling.rs HandlingModel::exchange	wheelState	rust/tests/tire_handling.rs (not named) + rust/tests/tire_handling.mjs — Forces and bristles of every row.
 GetInternalStates(ChVector2d& states)	379	rust/src/wheel.rs System::handling_bristles	handlingBristles	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Bristle columns.
-SetInternalStates(const ChVector2d& states)	385	rust/src/wheel/checkpoint.rs wheel record	checkpoint	rust/tests/tire_handling_model.rs + rust/tests/tire_handling_model.mjs — Checkpoint round trip.
+SetInternalStates(const ChVector2d& states)	385	rust/src/wheel/checkpoint.rs Wheel (the tire record of the System checkpoint)	checkpoint	rust/tests/tire_handling_model.rs (not named) + rust/tests/tire_handling_model.mjs — Checkpoint round trip.

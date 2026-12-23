@@ -20,14 +20,14 @@ GetShearModulus()	89	missing: not on the ChContinuumElastic port (hexa.rs Materi
 GetLameFirstParam()	93	missing: not on the ChContinuumElastic port (hexa.rs Material); the sibling ChMaterial3DStressStVenant has it as stress.rs Elastic	missing	missing: no port; rust/tests/field_materials.rs replays the sibling class, not this one
 GetBulkModulus()	96	missing: not on the ChContinuumElastic port (hexa.rs Material); the sibling ChMaterial3DStressStVenant has it as stress.rs Elastic	missing	missing: no port; rust/tests/field_materials.rs replays the sibling class, not this one
 GetPWaveModulus()	100	missing: not on the ChContinuumElastic port (hexa.rs Material); the sibling ChMaterial3DStressStVenant has it as stress.rs Elastic; the same misplaced parentheses are reproduced by Elastic::p_wave_modulus (compiled_quirks)	missing	missing: no port; rust/tests/field_materials.rs replays the sibling class, not this one
-ComputeStressStrainMatrix()	104	rust/src/hexa.rs Material::stress_strain_matrix	createHexahedra element	rust/src/hexa/tests.rs — Called directly; the stiffness replay in rust/tests/fea_hexa.rs uses it.
+ComputeStressStrainMatrix()	104	rust/src/hexa.rs Material::stress_strain_matrix	createHexahedra element	rust/src/hexa/tests.rs — Called directly; the stiffness replay in rust/tests/fea_hexa.rs (not named) uses it.
 GetStressStrainMatrix()	107	rust/src/hexa.rs Material::stress_strain_matrix	createHexahedra element	rust/src/hexa/tests.rs — Returned by value.
 ComputeElasticStress(ChStressTensor<>& stress, const ChStrainTensor<>& strain)	111	rust/src/plasticity.rs VonMises::update_increment	createVonMises updateIncrement	rust/tests/field_plasticity.rs + rust/tests/field_plasticity.mjs — State stress from the elastic strain; field-plasticity.sh calls ComputeElasticStress.
 ComputeElasticStrain(ChStrainTensor<>& strain, const ChStressTensor<>& stress)	115	missing: the inverse law is not ported	missing	missing: no port
 SetRayleighDampingAlpha(double alpha)	119	rust/src/hexa.rs Material::with_damping	createHexahedra element	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — Rayleigh alpha.
-GetRayleighDampingAlpha()	122	rust/src/hexa.rs Material::damping	createHexahedra element	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — Public field.
+GetRayleighDampingAlpha()	122	rust/src/hexa.rs Material::damping	createHexahedra element	rust/tests/fea_hexa.rs (not named) + rust/tests/fea_hexa.mjs — Public field.
 SetRayleighDampingBeta(double beta)	126	rust/src/hexa.rs Material::with_damping	createHexahedra element	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — Rayleigh beta.
-GetRayleighDampingBeta()	129	rust/src/hexa.rs Material::damping	createHexahedra element	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — Public field.
+GetRayleighDampingBeta()	129	rust/src/hexa.rs Material::damping	createHexahedra element	rust/tests/fea_hexa.rs (not named) + rust/tests/fea_hexa.mjs — Public field.
 ArchiveOut(ChArchiveOut& archive_out)	131	missing: no archive	missing	missing: no archive
 ArchiveIn(ChArchiveIn& archive_in)	132	missing: no archive	missing	missing: no archive
 class ChApi ChContinuumElastoplastic	139	rust/src/plasticity.rs YieldLaw	missing: not exposed as a type	rust/tests/pressure_mesh.rs — Von Mises or Drucker-Prager per element; no common trait.

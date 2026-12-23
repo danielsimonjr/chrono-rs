@@ -1,4 +1,5 @@
-// The driveline classes of the HMMWV, Sedan and CityBus models against the
+// The driveline classes of the ARTcar, BMW E90, CityBus, FEDA, Gator, G500, Generic, HMMWV, Jeep
+// Cherokee and Sedan models, then of the Duro, Kraz, MTV and Unimog U401 models, against the
 // descriptions that createVehicleModels returns through Wasm: the same CSV as
 // models_drivelines.rs. Generator: src/tests/rust/models-drivelines.sh.
 // Each shaft driveline is installed by addDrivelineJSON on a fixed chassis with
@@ -12,7 +13,7 @@
 // Tolerance, declared before the comparison: 1e-12 relative for the torque
 // split, which is closed form; 1e-8 relative for the speeds of the one-step
 // solve, whose gear and differential constraints the shaft-coupled step
-// solves iteratively (it leaves up to 9.7e-11).
+// solves iteratively (it leaves up to 1.04e-10).
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createShaftCoupledSystem, createVehicleModels } from "../web/chrono.mjs";
@@ -20,8 +21,13 @@ import { createShaftCoupledSystem, createVehicleModels } from "../web/chrono.mjs
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const models = await createVehicleModels(module);
-const classes = ["HMMWV_Driveline2WD", "Sedan_Driveline2WD", "CityBus_Driveline2WD", "HMMWV_Driveline4WD",
-    "HMMWV_SimpleDriveline"];
+// Classes in the order of the generator: 2WD, 4WD, simple, then those of the Duro, Kraz, MTV and Unimog U401
+// in the same order.
+const classes = ["BMW_E90_Driveline", "CityBus_Driveline2WD", "Gator_Driveline2WD", "Generic_Driveline2WD",
+    "HMMWV_Driveline2WD", "Sedan_Driveline2WD", "ARTcar_Driveline4WD", "FEDA_Driveline4WD", "G500_Driveline4WD",
+    "Generic_Driveline4WD", "HMMWV_Driveline4WD", "Cherokee_Driveline4WD", "Generic_SimpleDriveline",
+    "HMMWV_SimpleDriveline", "U401_Driveline2WD", "Duro_Driveline4WD", "Kraz_tractor_Driveline", "FMTV_Driveline4WD",
+    "U401_Driveline4WD", "FMTV_SimpleDriveline"];
 const rows = (await readFile(new URL("models-drivelines.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
 assert.equal(rows.length, classes.length);

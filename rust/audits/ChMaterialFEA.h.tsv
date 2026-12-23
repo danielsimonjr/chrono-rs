@@ -1,4 +1,4 @@
 name	line	rust	js	evidence
 ChMaterialFEA	27	missing — no shared material base; each element material carries its density, e.g. rust/src/shell_ancf.rs density and rust/src/beam/ancf.rs linear_density	missing — an abstract base without numbers of its own	missing — an abstract base without numbers of its own
-SetDensity()	30	rust/src/shell_ancf.rs and rust/src/tetra.rs take the density (kg/m³) at construction, per element family	missing — per element family	rust/tests/fea_ancf_shell.rs and rust/tests/fea_corotated.rs replay elements with the density of the material
-GetDensity()	33	rust/src/shell_ancf.rs density	missing — per element family	rust/tests/fea_ancf_shell.rs
+SetDensity()	30	rust/src/shell_ancf.rs Material::isotropic and rust/src/tetra.rs Tetra::new take the density (kg/m³) at construction, per element family	createMesh().addTetra and addBar take density	rust/tests/fea_ancf_shell.rs and rust/tests/fea_corotated.rs replay elements with the density of the material; rust/tests/fea_corotated.mjs
+GetDensity()	33	rust/src/shell_ancf.rs Material::density	missing — per element family	rust/tests/fea_ancf_shell.rs

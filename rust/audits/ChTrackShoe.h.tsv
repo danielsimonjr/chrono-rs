@@ -11,7 +11,7 @@ GetGroundContactGeometry()	70	rust/src/driveline/track/shoe.rs ShoeContact::grou
 EnableCollision(	73	missing	missing	missing — No collision switch on a shoe value.
 Initialize(	79	rust/src/driveline/track/single_pin.rs SinglePinSpec::assemble	singlePinTrack	rust/tests/track_single_pin.rs + rust/tests/track_single_pin.mjs — Shoe poses of the assembled single-pin chain. No bodies or object tags.
 SetIndex(	85	missing	missing	missing — No setter. The index is the position in TrackState::shoes.
-Connect(	89	rust/src/driveline/track/drive.rs M113Track::advance	createM113Track().step	rust/tests/track_drive.rs + rust/tests/track_drive.mjs — The pin solve joins adjacent shoes with two planar translation constraints each. No bushings or bending springs.
+Connect(	89	rust/src/driveline/track/drive.rs M113Track::advance	createM113Track().step	rust/tests/track_drive.rs (not named) + rust/tests/track_drive.mjs — The pin solve joins adjacent shoes with two planar translation constraints each. No bushings or bending springs.
 ChTrackShoe(	97	missing	missing	missing — C++ subsystem construction has no standalone object in the value API.
 Construct(	102	rust/src/driveline/track/drive.rs M113Track::new	createM113Track	rust/tests/track_drive.rs + rust/tests/track_drive.mjs — Single-pin M113 shoe poses. No full collision-family registry.
 m_index	107	missing	missing	missing — not needed: the index is the position in the shoe list; the C++ default is 0.

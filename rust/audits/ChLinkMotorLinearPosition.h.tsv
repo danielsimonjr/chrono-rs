@@ -8,8 +8,8 @@ GetMotionFunction() const	48	missing	missing	missing — No law getter.
 SetMotionOffset(double mo)	53	rust/src/drive.rs Drive::linear_position	world.addLinearPositionMotor	rust/tests/motor_linear.rs — Fold the offset into the law's intercept or shift.
 GetMotionOffset()	56	missing	missing	missing — Offset is part of the law.
 GetMotorForce() const	59	rust/src/physics.rs System::drive_reaction	missing	rust/tests/motor_linear.rs — Compared with the C++ value in two scenes.
-ArchiveOut(ChArchiveOut& archive_out)	62	rust/src/drive/checkpoint.rs Drive::write	world.checkpoint	rust/tests/motor_linear.rs — Restart at steps 3 and 11.
-ArchiveIn(ChArchiveIn& archive_in)	65	rust/src/drive/checkpoint.rs Drive::read	world.restore	rust/tests/motor_linear.rs — Restore through the system checkpoint.
+ArchiveOut(ChArchiveOut& archive_out)	62	rust/src/drive/checkpoint.rs Drive::write	world.checkpoint	rust/tests/motor_linear.rs (not named) — Restart at steps 3 and 11.
+ArchiveIn(ChArchiveIn& archive_in)	65	rust/src/drive/checkpoint.rs Drive::read	world.restore	rust/tests/motor_linear.rs (not named) — Restore through the system checkpoint.
 Update(double time, UpdateFlags update_flags)	70	rust/src/drive.rs Drive::linear_position	world.step · addLinearSetpointMotor · setPositionSetpoint · setStaleResidual	rust/tests/motor_linear.rs — Residual C = z - f(t) - offset at the start of the step + rust/tests/motor_setpoint_residual.rs + rust/tests/motor_setpoint_residual.mjs — with `Drive::set_stale_residual` the residual of the last Update: a ChFunctionSetpoint that changes between steps is corrected toward its previous value with the rate of the new one (first step fresh and clamped at 0.6), against the compiled class.
 IntLoadConstraint_Ct(const unsigned int off, ChVectorDynamic<>& Qc, const double c, const double c_vel)	71	rust/src/drive.rs Drive::linear_position	world.step	rust/tests/motor_linear.rs — Rate term -f'(t).
 ConstraintsBiLoad_Ct(double factor = 1)	72	missing	missing	missing — No legacy descriptor hook.

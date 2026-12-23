@@ -1,0 +1,42 @@
+name	line	rust	js	evidence
+ChFsiInterface	42	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes and state-vector exchange are not ported	missing	missing
+ChFsiInterface()	44	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes and state-vector exchange are not ported	missing	missing
+SetVerbose(bool verbose)	46	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes and state-vector exchange are not ported	missing	missing
+AttachMultibodySystem(ChSystem* sys)	48	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes and state-vector exchange are not ported	missing	missing
+AddRigidBody(std::shared_ptr<ChBody> body, std::shared_ptr<utils::ChBodyGeometry> geometry, bool check_embedded)	55	missing — BCE from a body geometry is not generated; rust/src/fsi.rs Coupling::attach takes marker points	missing	missing
+AddFeaMesh1D(std::shared_ptr<fea::ChContactSurfaceSegmentSet> surface, bool check_embedded)	59	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes and state-vector exchange are not ported	missing	missing
+AddFeaMesh2D(std::shared_ptr<fea::ChContactSurfaceMesh> surface, bool check_embedded)	62	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes and state-vector exchange are not ported	missing	missing
+Initialize()	67	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes and state-vector exchange are not ported	missing	missing
+GetNumBodies()	72	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes and state-vector exchange are not ported	missing	missing
+GetNumMeshes1D()	76	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes and state-vector exchange are not ported	missing	missing
+GetNumElements1D()	79	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes and state-vector exchange are not ported	missing	missing
+GetNumNodes1D()	82	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes and state-vector exchange are not ported	missing	missing
+GetNumMeshes2D()	85	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes and state-vector exchange are not ported	missing	missing
+GetNumElements2D()	88	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes and state-vector exchange are not ported	missing	missing
+GetNumNodes2D()	91	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes and state-vector exchange are not ported	missing	missing
+GetBodies()	97	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes and state-vector exchange are not ported	missing	missing
+GetBodies()	100	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes and state-vector exchange are not ported	missing	missing
+GetMeshes1D()	104	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes and state-vector exchange are not ported	missing	missing
+GetMeshes2D()	107	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes and state-vector exchange are not ported	missing	missing
+GetFsiBodyForce(size_t i)	114	rust/src/fsi.rs Coupling::load	fluidLoad	rust/tests/fluid_density.rs — the wall marker force is negative along x and unchanged by a rejected step.
+GetFsiBodyTorque(size_t i)	118	missing — rust/src/fsi.rs Coupling::load returns the torque, but no replay checks it	missing	missing
+AllocateStateVectors(std::vector<FsiBodyState>& body_states)	123	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes and state-vector exchange are not ported	missing	missing
+AllocateForceVectors(std::vector<FsiBodyForce>& body_forces)	126	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes and state-vector exchange are not ported	missing	missing
+CheckStateVectors(const std::vector<FsiBodyState>& body_states)	129	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes and state-vector exchange are not ported	missing	missing
+CheckForceVectors(const std::vector<FsiBodyForce>& body_forces)	132	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes and state-vector exchange are not ported	missing	missing
+StoreSolidStates(std::vector<FsiBodyState>& body_states)	138	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes and state-vector exchange are not ported	missing	missing
+LoadSolidForces(std::vector<FsiBodyForce>& body_forces)	143	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes and state-vector exchange are not ported	missing	missing
+UseNodeDirections(NodeDirectionsMode mode)	147	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes and state-vector exchange are not ported	missing	missing
+AllocateStateVectors(std::vector<FsiBodyState>& body_states, std::vector<FsiMeshState>& mesh1D_states, std::vector<FsiMeshState>& mesh2D_states)	151	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes and state-vector exchange are not ported	missing	missing
+AllocateForceVectors(std::vector<FsiBodyForce>& body_forces, std::vector<FsiMeshForce>& mesh_forces1D, std::vector<FsiMeshForce>& mesh_forces2D)	154	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes and state-vector exchange are not ported	missing	missing
+CheckStateVectors(const std::vector<FsiBodyState>& body_states, const std::vector<FsiMeshState>& mesh1D_states, const std::vector<FsiMeshState>& mesh2D_states)	157	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes and state-vector exchange are not ported	missing	missing
+CheckForceVectors(const std::vector<FsiBodyForce>& body_forces, const std::vector<FsiMeshForce>& mesh_forces1D, const std::vector<FsiMeshForce>& mesh_forces2D)	160	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes and state-vector exchange are not ported	missing	missing
+StoreSolidStates(std::vector<FsiBodyState>& body_states, std::vector<FsiMeshState>& mesh1D_states, std::vector<FsiMeshState>& mesh2D_states)	166	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes and state-vector exchange are not ported	missing	missing
+LoadSolidForces(std::vector<FsiBodyForce>& body_forces, std::vector<FsiMeshForce>& mesh1D_forces, std::vector<FsiMeshForce>& mesh2D_forces)	171	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes and state-vector exchange are not ported	missing	missing
+ExchangeSolidStates()	179	rust/src/fsi.rs Coupling::step	step	rust/tests/fluid_density.rs — a marker on a fixed wall: the coupled step pushes the particle back and leaves a negative x load on the wall.
+ExchangeSolidForces()	184	rust/src/fsi.rs Coupling::step	step	rust/tests/fluid_density.rs — a marker on a fixed wall: the coupled step pushes the particle back and leaves a negative x load on the wall.
+ChFsiInterfaceGeneric	206	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes and state-vector exchange are not ported	missing	missing
+ChFsiInterfaceGeneric()	209	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes and state-vector exchange are not ported	missing	missing
+Initialize()	212	missing — the coupled rigid step is rust/src/fsi.rs Coupling; FEA meshes and state-vector exchange are not ported	missing	missing
+ExchangeSolidStates()	217	rust/src/fsi.rs Coupling::step	step	rust/tests/fluid_density.rs — a marker on a fixed wall: the coupled step pushes the particle back and leaves a negative x load on the wall.
+ExchangeSolidForces()	221	rust/src/fsi.rs Coupling::step	step	rust/tests/fluid_density.rs — a marker on a fixed wall: the coupled step pushes the particle back and leaves a negative x load on the wall.

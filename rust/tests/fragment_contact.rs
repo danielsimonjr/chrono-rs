@@ -34,6 +34,7 @@ fn contact(radius: f64) -> Contact {
         material: Nsc {
             friction: 0.,
             recovery: 0.,
+            restitution: 0.,
             ..Nsc::default()
         },
     }

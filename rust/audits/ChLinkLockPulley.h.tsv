@@ -3,7 +3,7 @@ ChLinkLockPulley()	49	rust/src/joints/marker.rs Joint::pulley	world.addPulley	ru
 ChLinkLockPulley(const ChLinkLockPulley& other)	50	missing	missing	missing — No individual copy API.
 ~ChLinkLockPulley()	51	missing	missing	missing — Rust and Wasm own assembly lifetimes.
 Clone() const	54	missing	missing	missing — No virtual clone API.
-Update(double time, UpdateFlags update_flags)	57	rust/src/joints/marker.rs append	world.step	rust/tests/joint_lock_pulley.rs — Belt tangent points on the upper side, markers re-placed from the body poses every step; the belt length is held (C++ resets it, see the doc comment of MarkerRule::Pulley).
+Update(double time, UpdateFlags update_flags)	57	rust/src/joints/marker.rs append	world.step	rust/tests/joint_lock_pulley.rs (not named) — Belt tangent points on the upper side, markers re-placed from the body poses every step; the belt length is held (C++ resets it, see the doc comment of MarkerRule::Pulley).
 SetRadius1(double mr)	60	rust/src/joints/marker.rs Joint::pulley	world.addPulley	rust/tests/joint_lock_pulley.rs — Radii 0.3, 0.25 and 0.3.
 SetRadius2(double mr)	63	rust/src/joints/marker.rs Joint::pulley	world.addPulley	rust/tests/joint_lock_pulley.rs — Radii 0.2, 0.4 and 0.3.
 GetRadius1() const	66	missing	missing	missing — No radius getter.
@@ -29,7 +29,7 @@ GetBeltUpPos2() const	138	missing	missing	missing — The tangent points are int
 GetBeltBottomPos1() const	142	missing	missing	missing — Only the upper belt side carries the constraint.
 GetBeltBottomPos2() const	146	missing	missing	missing — Only the upper belt side carries the constraint.
 GetShaftsDistance() const	149	missing	missing	missing — The distance is internal to the row.
-SaveInternalState(ChCheckpointWriter& writer) const	153	rust/src/joints/checkpoint.rs Joint::write	world.checkpoint	rust/tests/joint_lock_pulley.rs — Restart at step 150 of each scene. The Rust link keeps no belt state: the markers follow from the body poses.
+SaveInternalState(ChCheckpointWriter& writer) const	153	rust/src/joints/checkpoint.rs Joint::write	world.checkpoint	rust/tests/joint_lock_pulley.rs (not named) — Restart at step 150 of each scene. The Rust link keeps no belt state: the markers follow from the body poses.
 LoadInternalState(ChCheckpointReader& reader)	156	rust/src/joints/checkpoint.rs Joint::read	world.restore	rust/tests/joint_lock_pulley.rs — Restore through the system checkpoint.
-ArchiveOut(ChArchiveOut& archive_out)	159	rust/src/joints/checkpoint.rs Joint::write	world.checkpoint	rust/tests/joint_lock_pulley.rs — Same checkpoint record.
+ArchiveOut(ChArchiveOut& archive_out)	159	rust/src/joints/checkpoint.rs Joint::write	world.checkpoint	rust/tests/joint_lock_pulley.rs (not named) — Same checkpoint record.
 ArchiveIn(ChArchiveIn& archive_in)	162	rust/src/joints/checkpoint.rs Joint::read	world.restore	rust/tests/joint_lock_pulley.rs — Same checkpoint record.

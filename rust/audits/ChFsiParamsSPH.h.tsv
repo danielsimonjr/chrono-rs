@@ -1,0 +1,61 @@
+name	line	rust	js	evidence
+ChFsiParamsSPH	39	rust/src/mbs_yaml/sph.rs SphParameters (solver file); rust/src/sph/crm.rs Params (CRM kernels)	describeMbsYaml (rows of the sph kind)	rust/tests/parser_fluid_yaml.rs (not named) + rust/tests/parser_fluid_yaml.mjs + rust/tests/sph_crm.rs — parsed solver parameters against ChParserSphYAML in parser-fluid-yaml.csv; CRM parameter blocks in sph_crm.rs. Reached through SphDescription::load. partial: split by use, no single struct.
+physics_problem	40	rust/src/sph/boundary.rs Problem	createSph problem names	rust/tests/sph_boundary.rs + rust/tests/sph_boundary.mjs
+rheology_model_crm	41	rust/src/sph/crm.rs Params::rheology	createSph rheology names	rust/tests/sph_crm.rs + rust/tests/sph_crm.mjs
+integration_scheme	43	rust/src/mbs_yaml/sph.rs SphParameters::integration_scheme	missing	rust/tests/parser_fluid_yaml.rs (not named) + rust/tests/parser_fluid_yaml.mjs
+eos_type	44	rust/src/mbs_yaml/sph.rs SphParameters::eos_type	missing	rust/tests/parser_fluid_yaml.rs (not named) + rust/tests/parser_fluid_yaml.mjs
+viscosity_method	45	rust/src/sph/crm.rs Params::viscosity	missing	rust/tests/sph_crm.rs (not named) + rust/tests/sph_crm.mjs
+boundary_method	46	rust/src/mbs_yaml/sph.rs SphParameters::boundary_method	missing	rust/tests/parser_fluid_yaml.rs (not named) + rust/tests/parser_fluid_yaml.mjs
+kernel_type	47	rust/src/sph/crm.rs Params::kernel	missing	rust/tests/sph_crm.rs (not named) + rust/tests/sph_crm.mjs
+shifting_method	48	rust/src/mbs_yaml/sph.rs SphParameters::shifting_method	missing	rust/tests/parser_fluid_yaml.rs (not named) + rust/tests/parser_fluid_yaml.mjs
+gridSize	50	rust/src/sph/grid.rs (grid size of the neighbor search)	createSph().neighborSearch size	rust/tests/sph_grid.rs + rust/tests/sph_grid.mjs
+worldOrigin	51	rust/src/sph/grid.rs (grid origin)	createSph().neighborSearch origin	rust/tests/sph_grid.rs + rust/tests/sph_grid.mjs
+cellSize	52	rust/src/sph/grid.rs (cell size)	createSph().neighborSearch cellSize	rust/tests/sph_grid.rs + rust/tests/sph_grid.mjs
+d0	57	rust/src/sph/crm.rs Params::d0; rust/src/sph/problem.rs Problem::spacing	buildSphProblem spacing	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs
+d0_multiplier	59	rust/src/mbs_yaml/sph.rs SphParameters::d0_multiplier	missing	rust/tests/parser_fluid_yaml.rs (not named) + rust/tests/parser_fluid_yaml.mjs
+h	60	rust/src/sph/crm.rs Params::h	missing	rust/tests/sph_crm.rs + rust/tests/sph_crm.mjs
+h_multiplier	62	rust/src/sph/crm.rs Params::h_multiplier	missing	rust/tests/sph_crm.rs + rust/tests/sph_crm.mjs
+epsMinMarkersDis	64	rust/src/sph/crm.rs Params::eps_min_dis	missing	rust/tests/sph_crm.rs (not named) + rust/tests/sph_crm.mjs
+num_bce_layers	65	rust/src/sph/problem.rs Problem::num_bce_layers; rust/src/mbs_yaml/sph.rs SphParameters::num_bce_layers	buildSphProblem layers	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs
+base_pressure	69	rust/src/sph/dynamics.rs State::base_pressure; rust/src/fluid.rs Fluid::configure (base pressure of the Tait law)	createSph basePressure parameter	rust/tests/sph_dynamics.rs + rust/tests/sph_dynamics.mjs — EulerStep_D and MidpointStep_D with and without a base pressure against the host reference.
+gravity	75	rust/src/sph/crm.rs Params::gravity; rust/src/mbs_yaml/sph.rs SphDescription::gravity	missing	rust/tests/sph_crm.rs (not named) + rust/tests/sph_crm.mjs
+bodyForce3	76	rust/src/sph/crm.rs Params::body_force	missing	rust/tests/sph_crm.rs (not named) + rust/tests/sph_crm.mjs
+rho0	78	rust/src/sph/crm.rs Params::rho0; rust/src/sph/dynamics.rs State::rho0; rust/src/sph/problem.rs ParticleProperties::density	createCrmTerrain rho0	rust/tests/sph_crm.rs (not named) + rust/tests/sph_dynamics.rs + rust/tests/crm_terrain.mjs — reference density in the CRM parameter blocks and the fluid step cases against the host reference; createCrmTerrain rho0 for relocated particles. Reached through Params::from_values.
+markerMass	82	rust/src/sph/crm.rs Params::marker_mass	missing	rust/tests/sph_crm.rs (not named) + rust/tests/sph_crm.mjs
+mu0	83	rust/src/sph/problem.rs ParticleProperties::viscosity; rust/src/sph/relocator.rs DefaultProperties::mu0	createCrmTerrain mu0	rust/tests/crm_terrain.rs + rust/tests/crm_terrain.mjs
+v_Max	84	rust/src/mbs_yaml/sph.rs SphParameters::max_velocity	missing	rust/tests/parser_fluid_yaml.rs (not named) + rust/tests/parser_fluid_yaml.mjs
+shifting_xsph_eps	85	rust/src/mbs_yaml/sph.rs SphParameters::shifting_xsph_eps	missing	rust/tests/parser_fluid_yaml.rs (not named) + rust/tests/parser_fluid_yaml.mjs
+shifting_ppst_push	86	rust/src/mbs_yaml/sph.rs SphParameters::shifting_ppst_push	missing	rust/tests/parser_fluid_yaml.rs (not named) + rust/tests/parser_fluid_yaml.mjs
+shifting_ppst_pull	88	rust/src/mbs_yaml/sph.rs SphParameters::shifting_ppst_pull	missing	rust/tests/parser_fluid_yaml.rs (not named) + rust/tests/parser_fluid_yaml.mjs
+shifting_beta_implicit	89	rust/src/mbs_yaml/sph.rs SphParameters::shifting_beta_implicit	missing	rust/tests/parser_fluid_yaml.rs (not named) + rust/tests/parser_fluid_yaml.mjs
+shifting_diffusion_A	90	rust/src/mbs_yaml/sph.rs SphParameters::shifting_diffusion_a	describeMbsYaml (row shifting_diffusion_A of the sph kind)	rust/tests/parser_fluid_yaml.rs (not named) + rust/tests/parser_fluid_yaml.mjs — shifting_diffusion_A of every SPH file against ChParserSphYAML in parser-fluid-yaml.csv. Reached through SphDescription::load.
+density_reinit_steps	121	rust/src/mbs_yaml/sph.rs SphParameters::density_reinit_steps	missing	rust/tests/parser_fluid_yaml.rs + rust/tests/parser_fluid_yaml.mjs
+use_consistent_gradient_discretization	127	rust/src/mbs_yaml/sph.rs SphParameters::use_consistent_gradient_discretization	missing	rust/tests/parser_fluid_yaml.rs (not named) + rust/tests/parser_fluid_yaml.mjs
+use_consistent_laplacian_discretization	128	rust/src/mbs_yaml/sph.rs SphParameters::use_consistent_laplacian_discretization	missing	rust/tests/parser_fluid_yaml.rs (not named) + rust/tests/parser_fluid_yaml.mjs
+use_delta_sph	129	rust/src/sph/crm.rs Params::use_delta_sph	missing	rust/tests/sph_crm.rs (not named) + rust/tests/sph_crm.mjs
+density_delta	130	rust/src/sph/crm.rs Params::density_delta	missing	rust/tests/sph_crm.rs (not named) + rust/tests/sph_crm.mjs
+use_density_based_projection	132	rust/src/mbs_yaml/sph.rs SphParameters::use_density_based_projection	missing	rust/tests/parser_fluid_yaml.rs (not named) + rust/tests/parser_fluid_yaml.mjs
+LinearSolver	135	missing — the implicit step is not ported; only JACOBI runs upstream	missing	missing
+LinearSolver_Abs_Tol	139	missing	missing	missing
+LinearSolver_Max_Iter	141	missing	missing	missing
+Cs	148	rust/src/sph/crm.rs Params::sound_speed; rust/src/sph/problem.rs ParticleProperties::sound_speed	missing	rust/tests/sph_crm.rs (not named) + rust/tests/sph_crm.mjs
+ave_diam	155	rust/src/sph/crm.rs Params::ave_diam	missing	rust/tests/sph_crm.rs (not named) + rust/tests/sph_crm.mjs
+cohesion	156	rust/src/sph/crm.rs Params::cohesion	missing	rust/tests/sph_crm.rs (not named) + rust/tests/sph_crm.mjs
+mu_fric_s	159	rust/src/sph/crm.rs Params::mu_fric_s	missing	rust/tests/sph_crm.rs (not named) + rust/tests/sph_crm.mjs
+mu_fric_2	160	rust/src/sph/crm.rs Params::mu_fric_2	missing	rust/tests/sph_crm.rs (not named) + rust/tests/sph_crm.mjs
+mu_I0	161	rust/src/sph/crm.rs Params::mu_i0	missing	rust/tests/sph_crm.rs (not named) + rust/tests/sph_crm.mjs
+E_young	169	rust/src/mbs_yaml/sph.rs SoilProperties::young_modulus	missing	rust/tests/parser_fluid_yaml.rs + rust/tests/parser_fluid_yaml.mjs
+G_shear	170	rust/src/sph/crm.rs Params::g_shear	missing	rust/tests/sph_crm.rs (not named) + rust/tests/sph_crm.mjs
+K_bulk	172	rust/src/sph/crm.rs Params::k_bulk; rust/src/sph/problem.rs Problem::from_description (sound speed)	missing	rust/tests/sph_crm.rs (not named) + rust/tests/sph_crm.mjs
+Nu_poisson	173	rust/src/sph/crm.rs Params::poisson	missing	rust/tests/sph_crm.rs (not named) + rust/tests/sph_crm.mjs
+artificial_viscosity	174	rust/src/sph/crm.rs Params::artificial_viscosity	missing	rust/tests/sph_crm.rs (not named) + rust/tests/sph_crm.mjs
+free_surface_threshold	176	rust/src/sph/crm.rs Params::free_surface_threshold	missing	rust/tests/sph_crm.rs (not named) + rust/tests/sph_crm.mjs
+mcc_M	181	rust/src/sph/crm.rs Params::mcc_m	missing	rust/tests/sph_crm.rs (not named) + rust/tests/sph_crm.mjs
+mcc_kappa	182	rust/src/sph/crm.rs Params::mcc_kappa	missing	rust/tests/sph_crm.rs (not named) + rust/tests/sph_crm.mjs
+mcc_lambda	185	rust/src/sph/crm.rs Params::mcc_lambda	missing	rust/tests/sph_crm.rs (not named) + rust/tests/sph_crm.mjs
+bc_type	194	rust/src/sph/problem.rs Markers::bc	buildSphProblem().bc	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs
+cMin	202	rust/src/sph/problem.rs Markers::domain (min)	buildSphProblem().domain	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs
+cMax	203	rust/src/sph/problem.rs Markers::domain (max)	buildSphProblem().domain	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs
+free_flow_duration	208	rust/src/sph/dynamics.rs Domain::free_flow_duration	missing	rust/tests/sph_dynamics.rs + rust/tests/sph_dynamics.mjs
+num_proximity_search_steps	210	rust/src/mbs_yaml/sph.rs SphParameters::num_proximity_search_steps	missing	rust/tests/parser_fluid_yaml.rs + rust/tests/parser_fluid_yaml.mjs
+use_variable_time_step	211	rust/src/mbs_yaml/sph.rs SphParameters::use_variable_time_step	missing	rust/tests/parser_fluid_yaml.rs (not named) + rust/tests/parser_fluid_yaml.mjs
