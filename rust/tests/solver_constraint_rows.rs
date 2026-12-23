@@ -250,6 +250,7 @@ fn cone_projections_match_compiled_chrono() {
             rows[k].set_lagrange_multiplier(line[3 + k]).unwrap();
         }
         rows[0].set_links([Some(1), Some(2), None]).unwrap();
+        assert_eq!(rows[0].links(), [Some(1), Some(2), None]);
         project_rows(&mut rows, 0).unwrap();
         let got: Vec<f64> = rows
             .iter()
@@ -271,6 +272,7 @@ fn cone_projections_match_compiled_chrono() {
         rows[1].set_lagrange_multiplier(line[5]).unwrap();
         rows[2].set_lagrange_multiplier(line[6]).unwrap();
         rows[0].set_links([Some(1), Some(2), Some(3)]).unwrap();
+        assert_eq!(rows[0].links(), [Some(1), Some(2), Some(3)]);
         project_rows(&mut rows, 0).unwrap();
         let got = [3, 0, 1, 2].map(|k| rows[k].lagrange_multiplier());
         assert_eq!(got, line[7..], "rolling {line:?}");

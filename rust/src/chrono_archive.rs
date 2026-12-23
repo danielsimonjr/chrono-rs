@@ -50,6 +50,7 @@ mod settings;
 mod simulation;
 mod smc;
 mod spring;
+mod stepper;
 mod sweep;
 mod tsda;
 mod vi;

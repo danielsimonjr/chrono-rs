@@ -390,6 +390,7 @@ mod terrain;
 mod tetra10_corot;
 mod triangle;
 mod turtlebot;
+mod user_system;
 mod vehicle_core;
 mod vehicle_cosim;
 mod vehicle_cosim_granular;

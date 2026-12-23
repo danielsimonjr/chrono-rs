@@ -24499,6 +24499,156 @@ export function parseConnectedStl(source, asset, {loadNormals = true} = {}) {
     return importConnected(source,asset,true,loadNormals,false);
 }
 
+const networkConstraints = ["position", "distance", "velocity"];
+const jacobianUpdates = ["EVERY_ITERATION", "EVERY_STEP", "NEVER", "AUTOMATIC"];
+
+// A system given by data, as timestepper::Network: masses on scalar coordinates, links { first, second, stiffness, cubic, damping }
+// (no second: the ground), loads { coordinate, constant, amplitude, angularFrequency }, and constraints { type: "position", terms:
+// [[coordinate, factor], ...], offset, rate }, { type: "distance", coordinates, length } or { type: "velocity", terms, speed }.
+function networkInput({ masses, links = [], loads = [], constraints = [], position, velocity, time = 0, ...rest } = {}) {
+    check(!Object.keys(rest).length && masses?.length > 0 && masses.length <= 512);
+    for (const list of [links, loads, constraints]) check(Array.isArray(list) && list.length <= 10000);
+    const n = masses.length, state = v => {
+        check(v === undefined || v.length === n);
+        return v ?? new Array(n).fill(0);
+    };
+    const data = [n, ...masses, links.length];
+    for (const { first, second = -1, stiffness = 0, cubic = 0, damping = 0 } of links) data.push(first, second, stiffness, cubic, damping);
+    data.push(loads.length);
+    for (const { coordinate, constant = 0, amplitude = 0, angularFrequency = 0 } of loads) data.push(coordinate, constant, amplitude, angularFrequency);
+    data.push(constraints.length);
+    for (const c of constraints) {
+        const type = networkConstraints.indexOf(c.type), terms = type === 1 ? c.coordinates?.map(i => [i, 1]) : c.terms;
+        check(type >= 0 && Array.isArray(terms) && terms.length <= 512 && terms.every(t => t?.length === 2));
+        data.push(type, terms.length, ...terms.flat(), type === 0 ? c.offset ?? 0 : type === 1 ? c.length : c.speed ?? 0, type === 0 ? c.rate ?? 0 : 0);
+    }
+    data.push(time, ...state(position), ...state(velocity));
+    check(data.every(v => typeof v === "number"));
+    return data;
+}
+function networkState(v) {
+    const [n, m, time, steps] = v, part = (k, size = n) => Array.from(v.slice(4 + k * n, 4 + k * n + size));
+    return { time, steps, position: part(0), velocity: part(1), acceleration: part(2), multipliers: part(3, m) };
+}
+
+// ChTimestepper on a system of networkInput. type is a name of ChTimestepper::Type; "CUSTOM" is ChTimestepperExplicitProjected over the
+// semi-implicit Euler method. gamma and beta belong to NEWMARK, alpha to HHT, stabilization and recoverySpeed to CUSTOM.
+export async function createTimestepper(source, { type = "HHT", system, gamma = 0.6, beta = 0.3, alpha = -0.2, stabilization = 0.8,
+    recoverySpeed = 0, ...rest } = {}) {
+    check(!Object.keys(rest).length && typeof type === "string" && type.length <= 64);
+    const wasm = await instantiate(source);
+    const [a, b] = type === "HHT" ? [alpha, 0] : type === "CUSTOM" ? [stabilization, recoverySpeed] : [gamma, beta];
+    check([a, b].every(Number.isFinite));
+    writeVectors(wasm, wasm.mesh_values, networkInput(system));
+    writeText(wasm, type);
+    check(wasm.user_stepper_new(a, b));
+    const get = field => geometryResult(wasm, wasm.user_stepper_get(field));
+    const vector = field => Array.from(get(field).slice(1));
+    const set = (field, value, second = 0) => check(Number.isFinite(value) && Number.isFinite(second) && wasm.user_stepper_set(field, value, second));
+    const flag = field => value => {
+        check(typeof value === "boolean");
+        set(field, Number(value));
+    };
+    const controls = ["maxIterations", "relativeTolerance", "stateTolerance", "multiplierTolerance", "jacobianUpdate", "acceptTerminated",
+        "stepControl", "minStep", "maxIterationsSuccess", "successfulSteps", "increaseFactor", "decreaseFactor"];
+    return {
+        type,
+        // The setters of ChTimestepperImplicit by field name.
+        setControls(values) {
+            for (const [name, value] of Object.entries(values)) {
+                const field = controls.indexOf(name);
+                check(field >= 0 && (field === 4 ? jacobianUpdates.includes(value) : typeof value === (field === 5 || field === 6 ? "boolean" : "number")));
+                set(field, field === 4 ? jacobianUpdates.indexOf(value) : Number(value));
+            }
+        },
+        // SetConstraintsAsPenaltyON with a stiffness, or null for OFF.
+        setConstraintsAsPenalty: stiffness => set(12, stiffness ?? -1),
+        // Limit of the speed that closes a constraint violation, or null.
+        setRecoverySpeed: limit => set(13, limit ?? -1),
+        setVerbose: flag(14),
+        isVerbose: () => get(1)[10] === 1,
+        setModified: flag(15),
+        setInternalState: (h, successes) => set(16, h, successes),
+        // Advance by dt seconds. False when the iteration did not converge; the system then keeps its state.
+        advance(dt) {
+            const status = wasm.user_stepper_advance(dt);
+            check(status > 0);
+            return status === 1;
+        },
+        // GetIntegrable: the state of the system.
+        integrable: () => networkState(get(0)),
+        // SetIntegrable.
+        setIntegrable(next) {
+            writeVectors(wasm, wasm.mesh_values, networkInput(next));
+            check(wasm.user_stepper_replace());
+        },
+        time: () => get(1)[11],
+        // GetStatePos, GetStateVel and GetStateAcc of the second-order methods; GetState and GetStateDt of the first-order ones.
+        statePos: () => vector(2),
+        stateVel: () => vector(3),
+        stateAcc: () => vector(4),
+        state: () => vector(5),
+        stateDt: () => vector(6),
+        lagrangeMultipliers: () => vector(7),
+        // ChIntegrableIIorder::StateGatherDerivative.
+        stateGatherDerivative: () => vector(8),
+        counts() {
+            const v = Array.from(get(1));
+            return { step: v.slice(0, 3), total: v.slice(3, 6), terminated: v[6], convergenceRate: v[7], stepSize: v[8], successfulSteps: v[9] };
+        },
+        log: () => matrixText(wasm, wasm.user_stepper_text(0)),
+        // ChTimestepper::ArchiveOut and ArchiveIn: the type and the verbosity.
+        archiveJSON: () => matrixText(wasm, wasm.user_stepper_text(1)),
+        readArchive(json) {
+            check(typeof json === "string" && json.length <= 65536);
+            writeText(wasm, json);
+            check(wasm.user_stepper_read());
+        },
+    };
+}
+
+const staticKinds = ["linear", "nonlinear", "rheonomic", "automaticRheonomic", "incremental"];
+const assemblyExits = ["NOT_CONVERGED", "SUCCESS", "ABSTOL_RESIDUAL", "RELTOL_UPDATE", "ABSTOL_UPDATE"];
+
+// The ChStaticAnalysis classes and ChAssemblyAnalysis on a system of networkInput. test is "correction" or "residual". A "rheonomic"
+// analysis takes its velocities and accelerations in solve({ velocity, acceleration }); an "incremental" one scales the loads. adaptive
+// is { delay, growth } or null.
+export async function createStaticSolver(source, { type = "nonlinear", system, maxIterations = type === "incremental" ? 5 : 20, steps = 6,
+    damping = 1, adaptive = { delay: 1, growth: 1 }, test = "correction", relativeTolerance = 1e-4, absoluteTolerance = 1e-8,
+    verbose = false, compiledQuirks = false, ...rest } = {}) {
+    const kind = staticKinds.indexOf(type);
+    check(!Object.keys(rest).length && kind >= 0 && ["correction", "residual"].includes(test));
+    check([maxIterations, steps, adaptive?.delay ?? 0].every(n => Number.isInteger(n) && n >= 0 && n <= 1000));
+    check([damping, adaptive?.growth ?? 1, relativeTolerance, absoluteTolerance].every(Number.isFinite));
+    check(typeof verbose === "boolean" && typeof compiledQuirks === "boolean");
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, networkInput(system));
+    check(wasm.user_static_new(kind, maxIterations, steps, adaptive ? adaptive.delay : -1, adaptive?.growth ?? 1, damping));
+    check(wasm.user_static_set(test === "residual", relativeTolerance, absoluteTolerance, verbose, compiledQuirks));
+    const get = field => geometryResult(wasm, wasm.user_static_get(field));
+    const report = () => ({ iterations: get(1)[0], converged: get(1)[1] === 1, multipliers: Array.from(get(2).slice(1)) });
+    return {
+        type,
+        solve({ velocity = [], acceleration = [] } = {}) {
+            writeVectors(wasm, wasm.mesh_values, velocity, acceleration);
+            check(wasm.user_static_solve());
+            return report();
+        },
+        // ChAssemblyAnalysis::AssemblyAnalysis: level is the mask 1 position, 2 velocity, 4 acceleration.
+        assemble(level = 7, { dt = 1e-7, maxIterations = 10, relativeToleranceUpdate = 1e-6, absoluteToleranceUpdate = 1e-6,
+            absoluteToleranceResidual = 1e-10, biasInterval = 0 } = {}) {
+            check([level, maxIterations].every(n => Number.isInteger(n) && n >= 0));
+            const exit = wasm.user_static_assemble(level, dt, maxIterations, relativeToleranceUpdate, absoluteToleranceUpdate,
+                absoluteToleranceResidual, biasInterval);
+            check(exit > 0);
+            const { iterations, multipliers } = report();
+            return { exit: assemblyExits[exit - 1], iterations, multipliers };
+        },
+        integrable: () => networkState(get(0)),
+        log: () => matrixText(wasm, wasm.user_static_log()),
+    };
+}
+
 // Each instance owns a separate interval accumulator. The optional clock
 // returns a monotonic BigInt nanosecond reading. Await spin() in a loop
 // to yield to the browser until the same native step deadline is reached.

@@ -5,11 +5,19 @@
 //! in Euclidean coordinates. Arrays keep small systems allocation-free.
 
 mod explicit;
+mod integrable;
+mod network;
 mod state;
+mod statics;
+mod stepper;
 pub use explicit::{ConstraintPenalty, ExplicitMethod, ExplicitStepper, Projection};
+pub use integrable::{load_constraint_bias, state_solve_a, Correction, Integrable};
+pub use network::{Network, NetworkConstraint, NetworkLink, NetworkLoad, MAX_NETWORK};
 pub use state::{StateDelta, StateLayout, StateVector};
+pub use statics::{StaticEvent, StaticKind, StaticSolver};
 use std::array::from_fn;
 use std::convert::Infallible;
+pub use stepper::{ImplicitControls, StepError, Timestepper, TimestepperKind};
 
 /// First-order methods for `dy/dt = f(t, y)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

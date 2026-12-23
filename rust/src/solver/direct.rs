@@ -241,9 +241,19 @@ pub(super) fn norm(x: impl Iterator<Item = f64>) -> f64 {
 }
 
 /// `x` as a C++ stream prints it with six significant digits.
-pub(super) fn general(x: f64) -> String {
+pub(crate) fn general(x: f64) -> String {
     if x == 0. {
-        return "0".into();
+        return if x.is_sign_negative() { "-0" } else { "0" }.into();
+    }
+    if !x.is_finite() {
+        return if x.is_nan() {
+            "nan"
+        } else if x > 0. {
+            "inf"
+        } else {
+            "-inf"
+        }
+        .into();
     }
     let raw = format!("{x:.5e}");
     let (digits, exponent) = raw.split_once('e').unwrap_or((&raw, "0"));

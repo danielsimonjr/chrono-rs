@@ -140,6 +140,7 @@ for (const line of lines(3)) {
     n.setFrictionCohesion(line[1], line[2]);
     [n, u, v].forEach((r, k) => r.setLagrangeMultiplier(line[3 + k]));
     n.setLinks([u.index, v.index]);
+    assert.deepEqual(n.links(), [u.index, v.index, null]);
     n.projectRows();
     assert.deepEqual([n, u, v].map(r => r.lagrangeMultiplier()), line.slice(6));
 }
@@ -150,6 +151,7 @@ for (const line of lines(4)) {
     s.setRollingSpinning(line[1], line[2]);
     [n, s, u, v].forEach((r, k) => r.setLagrangeMultiplier(line[3 + k]));
     s.setLinks([u.index, v.index, n.index]);
+    assert.deepEqual(s.links(), [u.index, v.index, n.index]);
     s.projectRows();
     assert.deepEqual([n, s, u, v].map(r => r.lagrangeMultiplier()), line.slice(7));
 }

@@ -517,6 +517,25 @@ iteration as a sequence of requests. The returned residual belongs to the
 returned unknowns; C++ returns the one before the last correction when the
 iterations run out, and 0 without iterations (`compiled_quirks`).
 
+### Timesteppers for user-made systems
+
+`timestepper::Integrable` is ChIntegrableIIorder as a trait: a system gives
+its state, forces, masses, constraints and a linear solve. A
+`timestepper::Timestepper` owns such a system and advances it with one of the
+13 methods of ChTimestepper::Type or with ChTimestepperExplicitProjected. It
+keeps the states, multipliers, counters, step size control and printed text
+of the C++ classes. `timestepper::StaticSolver` runs the ChStaticAnalysis
+classes and ChAssemblyAnalysis on the same trait.
+
+`timestepper::Network` is a system given by data: masses, springs, dampers,
+loads, and constraints on positions or velocities. JavaScript uses it through
+`createTimestepper(source, { type, system })` and `createStaticSolver`.
+
+A step that fails leaves the system in its state from before the call; C++
+leaves the last iterate. One call makes at most `max_trials` trial steps.
+ChTimestepperExplicitProjected of C++ crashes for a system that is not a
+ChSystem; here it works. `physics::System` has its own steppers.
+
 ### Active-set correction of singular joint sets
 
 `solver::refine` and `solveRefine` correct the impulses of scalar rows

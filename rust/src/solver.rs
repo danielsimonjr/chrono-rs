@@ -24,6 +24,7 @@ mod eigen;
 mod kinds;
 mod lumped;
 mod newton;
+pub(crate) use direct::general as print_number;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use direct::Prepared as PreparedSetup;
 pub use direct::{
