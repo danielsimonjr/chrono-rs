@@ -120,6 +120,28 @@ fn plot_files_match_cpp() {
 }
 
 #[test]
+fn plot_text_stays_bounded() {
+    // 64 axles with 64 forces and 64 torques a side: about 3.3 kB a line and
+    // 0.43 MB a row, so 200 rows would take 86 MB without the byte bound.
+    let side = RigPlotSample {
+        time: -1.2345678901234567e-300,
+        forces: vec![-1.2345678901234567e-300; 64],
+        torques: vec![-1.2345678901234567e-300; 64],
+        ..Default::default()
+    };
+    let samples = vec![[side.clone(), side]; 64];
+    let mut plot = RigPlot::new(64, 0.).unwrap();
+    for _ in 0..200 {
+        assert!(plot.collect(&samples).is_some());
+    }
+    let files = plot.files("p");
+    let total: usize = files.iter().map(|(_, text)| text.len()).sum();
+    assert!(total <= RigPlot::MAX_BYTES, "{total} bytes");
+    let lines = files[0].1.lines().count();
+    assert!(lines > 0 && files.iter().all(|(_, t)| t.lines().count() == lines));
+}
+
+#[test]
 fn shapes_and_terrain_match_cpp() {
     for id in 0..2 {
         let mut rig = build(id);

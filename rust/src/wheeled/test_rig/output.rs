@@ -176,12 +176,16 @@ pub struct RigPlot {
     step: f64,
     next: f64,
     rows: usize,
+    bytes: usize,
     files: Vec<[String; 2]>,
 }
 
 impl RigPlot {
     /// Largest row count of one file; later rows are dropped.
     pub const MAX_ROWS: usize = 1 << 16;
+    /// Largest text length of all files together, in bytes: a row that would
+    /// pass it is dropped in every file. The C++ rig keeps every row.
+    pub const MAX_BYTES: usize = 32 << 20;
 
     /// `SetPlotOutput(step)` for a rig with `axles` tested axles. `None` for a
     /// step in s that is negative or not finite, or an axle count of 0 or above
@@ -192,6 +196,7 @@ impl RigPlot {
             step,
             next: 0.,
             rows: 0,
+            bytes: 0,
             files: vec![Default::default(); axles],
         })
     }
@@ -218,12 +223,22 @@ impl RigPlot {
         if samples.len() != self.files.len() {
             return None;
         }
-        if self.rows < Self::MAX_ROWS {
-            self.rows += 1;
-            for (file, [left, right]) in self.files.iter_mut().zip(samples) {
-                file[0].push_str(&left.line(Side::Left));
-                file[1].push_str(&right.line(Side::Right));
-            }
+        if self.rows >= Self::MAX_ROWS {
+            return Some(());
+        }
+        let lines: Vec<[String; 2]> = samples
+            .iter()
+            .map(|[left, right]| [left.line(Side::Left), right.line(Side::Right)])
+            .collect();
+        let added: usize = lines.iter().flatten().map(String::len).sum();
+        if self.bytes + added > Self::MAX_BYTES {
+            return Some(());
+        }
+        self.rows += 1;
+        self.bytes += added;
+        for (file, [left, right]) in self.files.iter_mut().zip(lines) {
+            file[0].push_str(&left);
+            file[1].push_str(&right);
         }
         Some(())
     }
