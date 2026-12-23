@@ -77,6 +77,7 @@ assert.deepEqual(smc2.forces({}, pair, [touch]), ok);
 const still = smc2.forces({ model: "plainCoulomb", minSlipVelocity: 0 }, pair, [touch]).forces[0].force;
 assert.ok(still[0] === 0 && still[1] === 0);
 assert.ok(Number.isFinite(still[2]));
+assert.ok(Number.isFinite(smc2.forces({ model: "hertz", characteristicVelocity: 0 }, pair, [touch]).forces[0].force[2]));
 // Largest accepted call and one above it.
 const many = Array.from({ length: 65536 }, () => touch);
 assert.equal(smc2.forces({}, pair, many).forces.length, 65536);

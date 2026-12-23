@@ -2434,8 +2434,8 @@ and overflow the 20 slots of one body; it compares the per-body totals, the
 overflow counts and every slot in use at 1e-11 (native results match
 exactly). A request takes at most 16384 bodies and 65536 contacts;
 invalid input is rejected with the history unchanged. So are the inputs
-for which Chrono computes a NaN or infinite result: a characteristic
-velocity of 0 (Flores divides by it), Hooke from material properties with
+for which Chrono computes a NaN or infinite result: Flores with a
+characteristic velocity of 0 (it divides by it), Hooke from material properties with
 E = 0, and user coefficients with kt = 0 and gt > 0 under the multistep
 model (the Coulomb clipping of the history divides by kt). Plain Coulomb
 friction at zero slip speed with a zero slip threshold gives the limit, no

@@ -394,7 +394,7 @@ fn degenerate_coefficients_are_rejected() {
         displacement: Displacement::MultiStep,
         ..base
     };
-    // Hooke with E = 0, and a characteristic velocity of 0 for every model.
+    // Hooke with E = 0, and Flores with a characteristic velocity of 0.
     let limp = Contact {
         material: Material {
             young: 0.,
@@ -412,12 +412,7 @@ fn degenerate_coefficients_are_rejected() {
             limp,
         ),
     ];
-    for model in [
-        ForceModel::Hooke,
-        ForceModel::Hertz,
-        ForceModel::PlainCoulomb,
-        ForceModel::Flores,
-    ] {
+    for model in [ForceModel::Flores] {
         for displacement in [Displacement::OneStep, Displacement::MultiStep] {
             cases.push((
                 Settings {
@@ -523,4 +518,24 @@ fn coulomb_at_rest_with_zero_slip_threshold_has_no_friction() {
         .0[0];
     assert!(f.force.z.is_finite() && f.force.z < 0.);
     assert_eq!((f.force.x, f.force.y), (0., 0.));
+}
+
+#[test]
+fn zero_characteristic_velocity_is_valid_unless_flores_divides_by_it() {
+    let (base, b, c) = pair(-1e-3, ForceModel::Hertz);
+    for model in [
+        ForceModel::Hooke,
+        ForceModel::Hertz,
+        ForceModel::PlainCoulomb,
+    ] {
+        let s = Settings {
+            model,
+            characteristic_velocity: 0.,
+            ..base
+        };
+        let f = contact_forces(&s, &b, &[c], &mut new_history(2).unwrap())
+            .unwrap()
+            .0[0];
+        assert!(f.force.z.is_finite(), "{model:?}");
+    }
 }

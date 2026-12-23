@@ -52,8 +52,8 @@ pub struct Settings {
     pub displacement: Displacement,
     /// Derive the coefficients from Young's modulus, Poisson ratio and restitution.
     pub use_material_properties: bool,
-    /// Characteristic impact velocity of the Hooke and Flores laws, m/s; must be positive, as
-    /// Flores divides by it.
+    /// Characteristic impact velocity of the Hooke and Flores laws, m/s; must be positive for
+    /// Flores, which divides by it.
     pub characteristic_velocity: f64,
     /// Tangential speed below which plain Coulomb friction is off, m/s.
     pub min_slip_velocity: f64,
@@ -193,7 +193,7 @@ fn settings_valid(s: &Settings) -> bool {
     .iter()
     .all(|v| v.is_finite() && *v >= 0.)
         && s.step > 0.
-        && s.characteristic_velocity > 0.
+        && !(s.model == ForceModel::Flores && s.characteristic_velocity == 0.)
 }
 
 fn body_valid(b: &Body) -> bool {
