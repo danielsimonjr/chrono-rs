@@ -40,6 +40,7 @@ fn impact(radius: f64) -> System {
         &[],
     )
     .unwrap();
+    sim.set_contact_quirks(true).unwrap();
     // ChMatterPeri::ComputeCollisionStateChanges uses h/2 minus particle radius.
     sim.set_projectile_envelopes([cloud.horizon / 2. - cloud.collision_radius, 0.0002])
         .unwrap();
