@@ -100,12 +100,13 @@ fn solve(
         out.clear();
         out.extend([result.iterations as f64, result.relative_residual]);
         out.extend(result.x);
+        out.push(result.residual);
         Ok(out.len() as i32)
     })
 }
 
 /// Read triplets, RHS and optional initial guess. Return iterations, relative
-/// residual and solution in DATA.
+/// residual, solution and absolute residual `||b - A x||` in DATA.
 #[no_mangle]
 pub extern "C" fn sparse_solve(
     method: u32,

@@ -73,6 +73,13 @@ fn check_solution(matrix_scale: f64, solution_scale: f64, options: KrylovOptions
         "reported {}, measured {residual}",
         result.relative_residual
     );
+    // The absolute residual ||b - A x|| of GetResidual (SphLinearSolver.h:67).
+    let absolute = residual * norm(rhs);
+    assert!(
+        (result.residual - absolute).abs() <= 1e-14 * norm(rhs),
+        "reported absolute {}, measured {absolute}",
+        result.residual
+    );
     result.iterations
 }
 
@@ -129,6 +136,7 @@ fn exact_initial_state_and_zero_rhs_take_no_iterations() {
         assert_eq!(exact.iterations, 0);
         assert_eq!(exact.x, EXACT);
         assert_eq!(exact.relative_residual, 0.);
+        assert_eq!(exact.residual, 0.);
         let zero = a.solve_krylov(&[0.; N], Some(&EXACT), options).unwrap();
         assert_eq!(zero.iterations, 0);
         assert_eq!(zero.x, [0.; N]);

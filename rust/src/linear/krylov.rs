@@ -40,6 +40,10 @@ pub struct KrylovSolution {
     pub iterations: usize,
     /// Recomputed from the returned vector in the original system.
     pub relative_residual: f64,
+    /// The absolute residual `||b - A x||` of the returned vector, the value that
+    /// `LinearSolver::GetResidual` of Chrono::FSI reports (SphLinearSolver.h:67); the
+    /// relative residual is this over `||b||`.
+    pub residual: f64,
 }
 
 impl CsrMatrix {
@@ -72,10 +76,13 @@ impl CsrMatrix {
                 x: vec![0.; n],
                 iterations: 0,
                 relative_residual: 0.,
+                residual: 0.,
             });
         }
         let b: Vec<_> = rhs.iter().map(|v| v / scale).collect();
         let b_norm = norm(&b);
+        // ||b|| of the unscaled right-hand side: the absolute residual is the relative one times it.
+        let rhs_norm = b_norm * scale;
         let residual = |x: &[f64]| {
             let mut r = vec![0.; n];
             self.multiply(x, &mut r);
@@ -91,6 +98,7 @@ impl CsrMatrix {
                 x,
                 iterations: 0,
                 relative_residual: error,
+                residual: error * rhs_norm,
             });
         }
         // Iterate on (c A) z = b with c = 1 / max |a_ij|, so that norms of
@@ -160,6 +168,7 @@ impl CsrMatrix {
                     x,
                     iterations,
                     relative_residual,
+                    residual: relative_residual * rhs_norm,
                 });
             }
             if report.iterations == 0 || iterations >= max_iterations {

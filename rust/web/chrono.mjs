@@ -6979,9 +6979,10 @@ export async function solveSparse(source, { entries, rhs, initial, method = "gmr
     const wasm = await instantiate(source);
     const nnz = writeSparse(wasm, n, n, entries, rhs, ...(guess ? [initial] : []));
     const count = sparseCount(wasm.sparse_solve(solver, n, nnz, guess, tolerance, maxIterations, restart, precondition));
-    check(count === n + 2);
+    check(count === n + 3);
     const result = geometryResult(wasm, count);
-    return { x: result.subarray(2), iterations: result[0], relativeResidual: result[1] };
+    // residual is the absolute ||b - A x|| (LinearSolver::GetResidual of Chrono::FSI), relativeResidual that over ||b||.
+    return { x: result.subarray(2, n + 2), iterations: result[0], relativeResidual: result[1], residual: result[n + 2] };
 }
 
 // Each instance retains its own LU factorization for repeated right-hand sides.
