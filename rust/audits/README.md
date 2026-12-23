@@ -131,8 +131,8 @@ item or a test that never names the item.
 | src/chrono_sensor | 5 | 88 | 59 | 0 | 29 | 33.0% |
 | src/chrono_sensor/cuda | 13 | 42 | 42 | 0 | 0 | 0.0% |
 | src/chrono_sensor/filters | 28 | 406 | 275 | 0 | 131 | 32.3% |
-| src/chrono_sensor/metal | 13 | 115 | 115 | 0 | 0 | 0.0% |
-| src/chrono_sensor/metal/shaders | 2 | 22 | 22 | 0 | 0 | 0.0% |
+| src/chrono_sensor/metal | 13 | 115 | 5 | 86 | 24 | 82.8% |
+| src/chrono_sensor/metal/shaders | 2 | 22 | 17 | 5 | 0 | 0.0% |
 | src/chrono_sensor/optix | 9 | 196 | 42 | 123 | 31 | 42.5% |
 | src/chrono_sensor/optix/shaders | 22 | 111 | 9 | 101 | 1 | 10.0% |
 | src/chrono_sensor/sensors | 18 | 425 | 271 | 0 | 154 | 36.2% |
@@ -186,7 +186,7 @@ item or a test that never names the item.
 | src/chrono_vehicle/wheeled_vehicle/wheel | 1 | 13 | 1 | 0 | 12 | 92.3% |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 1 | 24 | 11 | 0 | 13 | 54.2% |
-| **All folders** | 1426 | 27699 | 13486 | 302 | 13911 | 50.8% |
+| **All folders** | 1426 | 27699 | 13371 | 393 | 13935 | 51.0% |
 
 ## Entries by header
 
@@ -1245,20 +1245,20 @@ item or a test that never names the item.
 | [ChFilterVisualize.h](ChFilterVisualize.h.tsv) | 9 | 9 | 0 | 0 | 9 / 0 / 0 | 9 / 0 / 0 | 9 / 0 / 0 | 0.0% | 0.0% | 0.0% |
 | [ChFilterVisualizeGuards.h](ChFilterVisualizeGuards.h.tsv) | 9 | 9 | 0 | 0 | 9 / 0 / 0 | 9 / 0 / 0 | 9 / 0 / 0 | 0.0% | 0.0% | 0.0% |
 | [ChFilterVisualizePointCloud.h](ChFilterVisualizePointCloud.h.tsv) | 4 | 4 | 0 | 0 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChFilterMetalRTRender.h](ChFilterMetalRTRender.h.tsv) | 5 | 5 | 0 | 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChFilterMetalVisualize.h](ChFilterMetalVisualize.h.tsv) | 5 | 5 | 0 | 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChFilterMetalVisualizePointCloud.h](ChFilterMetalVisualizePointCloud.h.tsv) | 4 | 4 | 0 | 0 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChMetalPerfOverlay.h](ChMetalPerfOverlay.h.tsv) | 5 | 5 | 0 | 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChMetalPhysCamOps.h](ChMetalPhysCamOps.h.tsv) | 4 | 4 | 0 | 0 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChMetalRTDefinitions.h](ChMetalRTDefinitions.h.tsv) | 2 | 2 | 0 | 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChMetalRTDevice.h](ChMetalRTDevice.h.tsv) | 5 | 5 | 0 | 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChMetalRTEngine.h](ChMetalRTEngine.h.tsv) | 8 | 8 | 0 | 0 | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChMetalRTRenderer.h](ChMetalRTRenderer.h.tsv) | 8 | 8 | 0 | 0 | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChMetalRTScene.h](ChMetalRTScene.h.tsv) | 53 | 53 | 0 | 0 | 53 / 0 / 0 | 53 / 0 / 0 | 53 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChMetalRenderTypes.h](ChMetalRenderTypes.h.tsv) | 5 | 5 | 0 | 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChMetalSceneBuilder.h](ChMetalSceneBuilder.h.tsv) | 7 | 7 | 0 | 0 | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChOrbitCameraControl.h](ChOrbitCameraControl.h.tsv) | 4 | 4 | 0 | 0 | 0 / 0 / 4 | 0 / 0 / 4 | 4 / 0 / 0 | 100.0% | 100.0% | 0.0% |
-| [ChMetalPhysCamOpsMSL.h](ChMetalPhysCamOpsMSL.h.tsv) | 5 | 5 | 0 | 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 0.0% | 0.0% | 0.0% |
+| [ChFilterMetalRTRender.h](ChFilterMetalRTRender.h.tsv) | 5 | 0 | 4 | 1 | 0 / 4 / 1 | 0 / 4 / 1 | 0 / 4 / 1 | 100.0% | 100.0% | 100.0% |
+| [ChFilterMetalVisualize.h](ChFilterMetalVisualize.h.tsv) | 5 | 0 | 5 | 0 | 0 / 5 / 0 | 0 / 5 / 0 | 0 / 5 / 0 | — | — | — |
+| [ChFilterMetalVisualizePointCloud.h](ChFilterMetalVisualizePointCloud.h.tsv) | 4 | 0 | 4 | 0 | 0 / 4 / 0 | 0 / 4 / 0 | 0 / 4 / 0 | — | — | — |
+| [ChMetalPerfOverlay.h](ChMetalPerfOverlay.h.tsv) | 5 | 0 | 5 | 0 | 0 / 5 / 0 | 0 / 5 / 0 | 0 / 5 / 0 | — | — | — |
+| [ChMetalPhysCamOps.h](ChMetalPhysCamOps.h.tsv) | 4 | 0 | 4 | 0 | 0 / 4 / 0 | 0 / 4 / 0 | 0 / 4 / 0 | — | — | — |
+| [ChMetalRTDefinitions.h](ChMetalRTDefinitions.h.tsv) | 2 | 0 | 2 | 0 | 0 / 2 / 0 | 0 / 2 / 0 | 0 / 2 / 0 | — | — | — |
+| [ChMetalRTDevice.h](ChMetalRTDevice.h.tsv) | 5 | 0 | 5 | 0 | 0 / 5 / 0 | 0 / 5 / 0 | 0 / 5 / 0 | — | — | — |
+| [ChMetalRTEngine.h](ChMetalRTEngine.h.tsv) | 8 | 1 | 6 | 1 | 1 / 6 / 1 | 1 / 6 / 1 | 1 / 6 / 1 | 50.0% | 50.0% | 50.0% |
+| [ChMetalRTRenderer.h](ChMetalRTRenderer.h.tsv) | 8 | 0 | 8 | 0 | 0 / 8 / 0 | 0 / 8 / 0 | 0 / 8 / 0 | — | — | — |
+| [ChMetalRTScene.h](ChMetalRTScene.h.tsv) | 53 | 4 | 27 | 22 | 2 / 27 / 24 | 2 / 27 / 24 | 4 / 27 / 22 | 92.3% | 92.3% | 84.6% |
+| [ChMetalRenderTypes.h](ChMetalRenderTypes.h.tsv) | 5 | 0 | 5 | 0 | 0 / 5 / 0 | 0 / 5 / 0 | 0 / 5 / 0 | — | — | — |
+| [ChMetalSceneBuilder.h](ChMetalSceneBuilder.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
+| [ChOrbitCameraControl.h](ChOrbitCameraControl.h.tsv) | 4 | 0 | 4 | 0 | 0 / 4 / 0 | 0 / 4 / 0 | 0 / 4 / 0 | — | — | — |
+| [ChMetalPhysCamOpsMSL.h](ChMetalPhysCamOpsMSL.h.tsv) | 5 | 0 | 5 | 0 | 0 / 5 / 0 | 0 / 5 / 0 | 0 / 5 / 0 | — | — | — |
 | [ChMetalRTShaderMSL.h](ChMetalRTShaderMSL.h.tsv) | 17 | 17 | 0 | 0 | 17 / 0 / 0 | 17 / 0 / 0 | 17 / 0 / 0 | 0.0% | 0.0% | 0.0% |
 | [ChFilterOptixRender.h](ChFilterOptixRender.h.tsv) | 7 | 3 | 4 | 0 | 3 / 4 / 0 | 3 / 4 / 0 | 3 / 4 / 0 | 0.0% | 0.0% | 0.0% |
 | [ChNVDBVolume.h](ChNVDBVolume.h.tsv) | 6 | 6 | 0 | 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 0.0% | 0.0% | 0.0% |
@@ -1618,7 +1618,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 22 | 0 / 0 / 22 | 0 / 0 / 22 | 0 / 0 / 22 | 100.0% | 100.0% | 100.0% |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 17 | 0 / 0 / 17 | 0 / 0 / 17 | 0 / 0 / 17 | 100.0% | 100.0% | 100.0% |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 11 | 0 | 13 | 1 / 0 / 23 | 2 / 0 / 22 | 11 / 0 / 13 | 95.8% | 91.7% | 54.2% |
-| **All reviewed declarations** | 27699 | 13486 | 302 | 13911 | 10410 / 303 / 16986 | 12151 / 307 / 15241 | 12394 / 320 / 14985 | 62.0% | 55.6% | 54.7% |
+| **All reviewed declarations** | 27699 | 13371 | 393 | 13935 | 10297 / 394 / 17008 | 12038 / 398 / 15263 | 12279 / 411 / 15009 | 62.3% | 55.9% | 55.0% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
