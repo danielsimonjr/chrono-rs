@@ -82,7 +82,7 @@ fn append_state(out: &mut Vec<f64>, model: &SliderPendulum, state: &State<4, 2>)
     out.extend([
         state.time,
         model.energy(state),
-        c[0].value.hypot(c[1].value),
+        crate::math::hypot(c[0].value, c[1].value),
     ]);
     out.extend(state.position);
     out.extend(state.velocity);

@@ -36,6 +36,16 @@ pub struct BlenderScene {
     pub asset_axes: Option<f64>,
     pub cameras: Vec<BlenderCamera>,
     pub lights: Vec<BlenderLight>,
+    /// ChBlender::SetBackground, RGB in [0, 1], white by default. Written to
+    /// the assets script as ChBlender.h:140 documents.
+    pub background: Color,
+    /// ChBlender::SetCustomBlenderCommandsScript: Python written verbatim to
+    /// the assets script before the symbol settings, at most
+    /// MAX_COMMAND_BYTES. Empty writes nothing.
+    pub custom_script: String,
+    /// The compiled ChBlender stores the background (ChBlender.cpp:47) but
+    /// never writes it: with this flag no background is written.
+    pub compiled_quirks: bool,
 }
 
 impl Default for BlenderScene {
@@ -48,6 +58,9 @@ impl Default for BlenderScene {
             asset_axes: None,
             cameras: Vec::new(),
             lights: Vec::new(),
+            background: Color::new(1., 1., 1.),
+            custom_script: String::new(),
+            compiled_quirks: false,
         }
     }
 }
@@ -107,8 +120,15 @@ impl BlenderScene {
             || self.lights.len() > 1024
             || !positive(self.wireframe_thickness)
             || !point_ok(base.position)
+            || self.custom_script.len() > super::commands::MAX_COMMAND_BYTES
         {
             return None;
+        }
+        super::commands::custom_block(text, &self.custom_script);
+        let mut background = String::new();
+        super::commands::background(&mut background, self.background)?;
+        if !self.compiled_quirks {
+            text.push_str(&background);
         }
         if let Some([width, height]) = self.resolution {
             if !(4..=65536).contains(&width) || !(4..=65536).contains(&height) {

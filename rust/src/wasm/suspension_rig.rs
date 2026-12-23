@@ -1,8 +1,8 @@
 //! The drivers of the suspension test rig of a wheeled vehicle. Each export reads
 //! its numbers from DATA and, for the data driver, the table from the text input,
 //! and returns rows of [crate::wheeled::SuspensionRigInputs::to_numbers]; zero numbers
-//! mean that the input was rejected.
-use super::geometry::{DATA, INPUT};
+//! mean that the input was rejected. A rejected call leaves DATA as it was ([Input]).
+use super::geometry::{Input, DATA, INPUT};
 use crate::wheeled::{SuspensionRigDataDriver, SuspensionRigInteractiveDriver};
 
 /// The largest table text of [suspension_rig_data] in bytes.
@@ -34,8 +34,8 @@ fn axles(value: f64) -> Option<usize> {
 /// table or a time is rejected or the output would pass 2^22 numbers.
 #[no_mangle]
 pub extern "C" fn suspension_rig_data() -> usize {
-    let input = DATA.with_borrow_mut(std::mem::take);
-    let [axles, delay, times @ ..] = input.as_slice() else {
+    let input = Input::take();
+    let [axles, delay, times @ ..] = &input[..] else {
         return 0;
     };
     let Some(axles) = self::axles(*axles) else {
@@ -60,7 +60,7 @@ pub extern "C" fn suspension_rig_data() -> usize {
         }
         out.extend(driver.inputs().to_numbers(*delay));
     }
-    publish(out)
+    input.publish_within(out, OUTPUT_LIMIT)
 }
 
 /// Run a suspension test rig interactive driver through a script. The numbers are
@@ -77,8 +77,8 @@ pub extern "C" fn suspension_rig_data() -> usize {
 /// more than 2^24.
 #[no_mangle]
 pub extern "C" fn suspension_rig_interactive() -> usize {
-    let input = DATA.with_borrow_mut(std::mem::take);
-    let [axles, delay, script @ ..] = input.as_slice() else {
+    let input = Input::take();
+    let [axles, delay, script @ ..] = &input[..] else {
         return 0;
     };
     let Some(axles) = self::axles(*axles) else {
@@ -110,7 +110,7 @@ pub extern "C" fn suspension_rig_interactive() -> usize {
         out.extend([driver.active_axle() as f64, driver.left(), driver.right()]);
         out.extend(driver.inputs().to_numbers(driver.delay()));
     }
-    publish(out)
+    input.publish_within(out, OUTPUT_LIMIT)
 }
 
 fn run(driver: &mut SuspensionRigInteractiveDriver, op: i64, arg: f64) -> Option<()> {
@@ -135,21 +135,6 @@ fn run(driver: &mut SuspensionRigInteractiveDriver, op: i64, arg: f64) -> Option
     Some(())
 }
 
-/// Build a suspension test rig and run its input stage. The numbers are the kind
-/// (0 platform, 1 pushrod), 1 for the wheel travel reference of the C++ code
-/// ([crate::wheeled::SuspensionTestRig::compiled_quirks]) or 0, the axle count n
-/// (1 to 64), the displacement limit, the ride height, per axle the left and right
-/// spindle xyz and the tire radius, and then per step the time, the time after the
-/// step, the driver steering and per axle the driver left and right inputs and
-/// rates, the left and right spindle z before the step, the left and right post z
-/// before the step, the left and right spindle z after the step, the two heights
-/// of `GetRideHeight` (posts or spindles) after the step and the tire radius after
-/// the step. Return the delay, per axle the offset and the left and right post xyz,
-/// and then per step the steering passed to the vehicle and per axle the left and
-/// right inputs kept, the left and right setpoints, their rates, the left and right
-/// wheel travel, the ride height and the terrain height under the left and right
-/// spindle. No numbers when an input is rejected or the output would pass 2^22
-/// numbers.
 /// `ChSuspensionTestRig` file constructor: read the `SuspensionTestRig` JSON text of the
 /// text input (at most 1 MiB). DATA receives the displacement limit in m, the ride height in
 /// m (-1 when absent), the length in bytes of the vehicle file name, then the count and the
@@ -185,8 +170,8 @@ pub extern "C" fn suspension_rig_spec() -> usize {
 #[no_mangle]
 pub extern "C" fn suspension_rig_log() -> usize {
     use crate::wheeled::SuspensionRigInteractiveDriver;
-    let input = DATA.with_borrow_mut(std::mem::take);
-    let [time, steering, n, values @ ..] = input.as_slice() else {
+    let input = Input::take();
+    let [time, steering, n, values @ ..] = &input[..] else {
         return 0;
     };
     let Some(n) = axles(*n) else {
@@ -216,14 +201,29 @@ pub extern "C" fn suspension_rig_log() -> usize {
     size
 }
 
+/// Build a suspension test rig and run its input stage. The numbers are the kind
+/// (0 platform, 1 pushrod), 1 for the wheel travel reference of the C++ code
+/// ([crate::wheeled::SuspensionTestRig::compiled_quirks]) or 0, the axle count n
+/// (1 to 64), the displacement limit, the ride height, per axle the left and right
+/// spindle xyz and the tire radius, and then per step the time, the time after the
+/// step, the driver steering and per axle the driver left and right inputs and
+/// rates, the left and right spindle z before the step, the left and right post z
+/// before the step, the left and right spindle z after the step, the two heights
+/// of `GetRideHeight` (posts or spindles) after the step and the tire radius after
+/// the step. Return the delay, per axle the offset and the left and right post xyz,
+/// and then per step the steering passed to the vehicle and per axle the left and
+/// right inputs kept, the left and right setpoints, their rates, the left and right
+/// wheel travel, the ride height and the terrain height under the left and right
+/// spindle. No numbers when an input is rejected or the output would pass 2^22
+/// numbers.
 #[no_mangle]
 pub extern "C" fn suspension_test_rig() -> usize {
     use crate::math::Vec3;
     use crate::wheeled::{
         SuspensionRigAxle, SuspensionRigInputs, SuspensionRigKind, SuspensionTestRig,
     };
-    let input = DATA.with_borrow_mut(std::mem::take);
-    let [kind, quirks, n, limit, ride, rest @ ..] = input.as_slice() else {
+    let input = Input::take();
+    let [kind, quirks, n, limit, ride, rest @ ..] = &input[..] else {
         return 0;
     };
     let Some(n) = axles(*n) else {
@@ -304,5 +304,5 @@ pub extern "C" fn suspension_test_rig() -> usize {
             }
         }
     }
-    publish(out)
+    input.publish_within(out, OUTPUT_LIMIT)
 }

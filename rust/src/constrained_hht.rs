@@ -729,8 +729,12 @@ impl<const N: usize, const M: usize> State<N, M> {
             // Chrono checks pre-correction residuals but always applies
             // this iteration's update, including on the last allowed try.
             let residual_norms = adaptive.map(|settings| {
-                let dynamics = residual.iter().fold(0_f64, |r, &x| r.hypot(x));
-                let violation = rows.iter().fold(0_f64, |r, row| r.hypot(row.value));
+                let dynamics = residual
+                    .iter()
+                    .fold(0_f64, |r, &x| crate::math::hypot(r, x));
+                let violation = rows
+                    .iter()
+                    .fold(0_f64, |r, row| crate::math::hypot(r, row.value));
                 (settings, dynamics, violation)
             });
             for (l, d) in next.multipliers.iter_mut().zip(dl) {

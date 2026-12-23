@@ -90,3 +90,8 @@ try {
     port1.close();
     port2.close();
 }
+// ChLidarSensor stores the field of view as a float: one turn is 6.2831854820251465.
+for (const [fov, accepted] of [[Math.fround(2 * Math.PI), true], [2 * Math.PI, true], [6.2831858, false]]) {
+    const made = createRosVehicle(source, {...config, fov});
+    if (accepted) await made; else await assert.rejects(made, RangeError);
+}

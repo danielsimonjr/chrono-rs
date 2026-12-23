@@ -5,17 +5,19 @@
 //! ChMaterial3DThermalStress, and the loaders ChLoaderHeatFlux,
 //! ChLoaderHeatConvection, ChLoaderHeatRadiation and
 //! ChLoaderHeatVolumetricSource on the faces and volume of a
-//! ChFieldElementTetrahedron4.
+//! ChFieldElementTetrahedron4 and of a ChFieldElementHexahedron8 (with the
+//! faces of ChFieldHexahedron8Face).
 //!
 //! SI units: temperature in K, conductivity in W/(m K), specific heat in
 //! J/(kg K), density in kg/m³, flux in W/m², volumetric source in W/m³,
 //! nodal heat in W (positive into the body).
 
+use super::deformation::{FieldElement, MAX_HEXAHEDRON_ORDER};
 use super::stress::{Error, StressMaterial};
 use crate::functions::Interpolator;
 use crate::hexa::Matrix3;
 use crate::math::Vec3;
-use crate::quadrature::{tetrahedron_rule, triangle_rule};
+use crate::quadrature::{tetrahedron_rule, triangle_rule, GaussLegendre};
 
 /// Stefan–Boltzmann constant of ChLoaderHeatRadiation, in W/(m² K⁴).
 pub const STEFAN_BOLTZMANN: f64 = 5.670374419e-8;
@@ -464,6 +466,183 @@ pub fn tetra_volume_source(
         }
     }
     Ok(q)
+}
+
+// ChFieldHexahedron8Face::GetFaceNodeMapping.
+const HEX_FACE_NODES: [[usize; 4]; 6] = [
+    [0, 4, 7, 3],
+    [1, 5, 6, 2],
+    [0, 1, 5, 4],
+    [2, 3, 7, 6],
+    [0, 3, 2, 1],
+    [4, 5, 6, 7],
+];
+
+/// Global node indices of a face of ChFieldElementHexahedron8, in the order
+/// of the face shape functions (ChFieldHexahedron8Face::GetNode).
+pub fn hexa_face_nodes(face: usize) -> Option<[usize; 4]> {
+    HEX_FACE_NODES.get(face).copied()
+}
+
+// ConvertFaceToVolumeCoords and the two volume axes of ComputeJ.
+fn hexa_face_coords(face: usize, u: f64, v: f64) -> Option<([f64; 3], [usize; 2])> {
+    Some(match face {
+        0 => ([-1., u, v], [1, 2]),
+        1 => ([1., u, v], [1, 2]),
+        2 => ([u, -1., v], [0, 2]),
+        3 => ([u, 1., v], [0, 2]),
+        4 => ([u, v, -1.], [0, 1]),
+        5 => ([u, v, 1.], [0, 1]),
+        _ => return None,
+    })
+}
+
+/// ChFieldHexahedron8Face::ComputeN at the face coordinates (u, v) ∈
+/// [−1, 1]²: the weights of the four face nodes.
+pub fn hexa_face_shape(face: usize, u: f64, v: f64) -> Option<[f64; 4]> {
+    let (eta, _) = hexa_face_coords(face, u, v)?;
+    let n = FieldElement::Hexahedron8([Vec3::ZERO; 8]).shape(eta);
+    Some(HEX_FACE_NODES[face].map(|i| n[i]))
+}
+
+// The two tangent columns of the volume Jacobian on a face.
+fn hexa_face_axes(nodes: &[Vec3; 8], face: usize, u: f64, v: f64) -> Option<(Vec3, Vec3)> {
+    let (eta, [a, b]) = hexa_face_coords(face, u, v)?;
+    let (j, _) = FieldElement::Hexahedron8(*nodes).jacobian(eta);
+    let column = |c: usize| Vec3::new(j[0][c], j[1][c], j[2][c]);
+    Some((column(a), column(b)))
+}
+
+/// ChFieldHexahedron8Face::ComputeJ: the area scale |∂X/∂a × ∂X/∂b| of the
+/// face parameterization at (u, v), in m².
+pub fn hexa_face_jacobian(nodes: &[Vec3; 8], face: usize, u: f64, v: f64) -> Option<f64> {
+    let (a, b) = hexa_face_axes(nodes, face, u, v)?;
+    Some(a.cross(b).norm())
+}
+
+/// ChFieldHexahedron8Face::ComputeNormal: the outward unit normal of the
+/// face at (u, v) for a positively oriented hexahedron.
+pub fn hexa_face_normal(nodes: &[Vec3; 8], face: usize, u: f64, v: f64) -> Result<Vec3, Error> {
+    if nodes.iter().any(|n| !n.is_finite()) || !(u.is_finite() && v.is_finite()) {
+        return Err(Error::InvalidDeformation);
+    }
+    let (a, b) = hexa_face_axes(nodes, face, u, v).ok_or(Error::InvalidParameter)?;
+    let n = a.cross(b);
+    if n.norm() == 0. {
+        return Err(Error::InvalidDeformation);
+    }
+    let n = n.normalized();
+    Ok(if matches!(face, 0 | 3 | 4) { -n } else { n })
+}
+
+/// ChLoaderUVdistributed::ComputeQ with `order` Gauss–Legendre points per
+/// axis (1 to [MAX_HEXAHEDRON_ORDER]) on a ChFieldElementLoadableSurface of
+/// a ChFieldHexahedron8Face: Σ N F(T) detJ wᵤ wᵥ. Returns the heat into the
+/// four face nodes, in W.
+pub fn hexa_face_load(
+    nodes: &[Vec3; 8],
+    temperatures: &[f64; 8],
+    face: usize,
+    load: HeatLoad,
+    order: usize,
+    compiled_quirks: bool,
+) -> Result<[f64; 4], Error> {
+    if nodes.iter().any(|n| !n.is_finite()) || temperatures.iter().any(|t| !t.is_finite()) {
+        return Err(Error::InvalidDeformation);
+    }
+    load.validate()?;
+    let ids = hexa_face_nodes(face).ok_or(Error::InvalidParameter)?;
+    if order > MAX_HEXAHEDRON_ORDER {
+        return Err(Error::InvalidParameter);
+    }
+    let rule = GaussLegendre::new(order).ok_or(Error::InvalidParameter)?;
+    let mut q = [0.; 4];
+    for &[u, wu] in rule.points() {
+        for &[v, wv] in rule.points() {
+            let n = hexa_face_shape(face, u, v).ok_or(Error::InvalidParameter)?;
+            let t: f64 = ids
+                .iter()
+                .zip(&n)
+                .map(|(&i, ni)| temperatures[i] * ni)
+                .sum();
+            let f = load.flux(t, compiled_quirks);
+            let det = hexa_face_jacobian(nodes, face, u, v).ok_or(Error::InvalidParameter)?;
+            for (qi, ni) in q.iter_mut().zip(n) {
+                *qi += ni * f * (det * wu * wv);
+            }
+        }
+    }
+    Ok(q)
+}
+
+/// The heat of a face load on either field element, as (element node,
+/// W) pairs: [tetra_face_load] or [hexa_face_load].
+pub fn face_load(
+    element: &FieldElement,
+    temperatures: &[f64],
+    face: usize,
+    load: HeatLoad,
+    order: usize,
+    compiled_quirks: bool,
+) -> Result<Vec<(usize, f64)>, Error> {
+    match element {
+        FieldElement::Tetrahedron4(x) => {
+            let t: &[f64; 4] = temperatures
+                .try_into()
+                .map_err(|_| Error::InvalidParameter)?;
+            let q = tetra_face_load(x, t, face, load, order, compiled_quirks)?;
+            Ok(tetra_face_nodes(face)
+                .ok_or(Error::InvalidParameter)?
+                .into_iter()
+                .zip(q)
+                .collect())
+        }
+        FieldElement::Hexahedron8(x) => {
+            let t: &[f64; 8] = temperatures
+                .try_into()
+                .map_err(|_| Error::InvalidParameter)?;
+            let q = hexa_face_load(x, t, face, load, order, compiled_quirks)?;
+            Ok(hexa_face_nodes(face)
+                .ok_or(Error::InvalidParameter)?
+                .into_iter()
+                .zip(q)
+                .collect())
+        }
+    }
+}
+
+/// ChLoaderHeatVolumetricSource on a ChFieldElementLoadableVolume of either
+/// field element: [tetra_volume_source], or on a hexahedron
+/// ChLoaderUVWdistributed::ComputeQ with `order` Gauss–Legendre points per
+/// axis, Σ N q detJ wᵤ wᵥ w_w (detJ signed). Heat per element node, in W.
+pub fn volume_source(element: &FieldElement, source: f64, order: usize) -> Result<Vec<f64>, Error> {
+    match element {
+        FieldElement::Tetrahedron4(x) => Ok(tetra_volume_source(x, source, order)?.to_vec()),
+        FieldElement::Hexahedron8(x) => {
+            if x.iter().any(|n| !n.is_finite()) {
+                return Err(Error::InvalidDeformation);
+            }
+            if !source.is_finite() || order > MAX_HEXAHEDRON_ORDER {
+                return Err(Error::InvalidParameter);
+            }
+            let rule = GaussLegendre::new(order).ok_or(Error::InvalidParameter)?;
+            let mut q = vec![0.; 8];
+            for &[a, wa] in rule.points() {
+                for &[b, wb] in rule.points() {
+                    for &[c, wc] in rule.points() {
+                        let (_, det) = element.jacobian([a, b, c]);
+                        if det == 0. || !det.is_finite() {
+                            return Err(Error::InvalidDeformation);
+                        }
+                        for (qi, ni) in q.iter_mut().zip(element.shape([a, b, c])) {
+                            *qi += ni * source * (det * wa * wb * wc);
+                        }
+                    }
+                }
+            }
+            Ok(q)
+        }
+    }
 }
 
 #[cfg(test)]

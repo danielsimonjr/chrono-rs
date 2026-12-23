@@ -2,7 +2,7 @@
 use crate::math::Vec3;
 
 fn project(p: Vec3, r: f64, h: f64) -> Vec3 {
-    let rho = p.x.hypot(p.y);
+    let rho = crate::math::hypot(p.x, p.y);
     let scale = if rho > r { r / rho } else { 1. };
     Vec3::new(p.x * scale, p.y * scale, p.z.clamp(-h, h))
 }
@@ -33,7 +33,7 @@ fn edge(a: Vec3, b: Vec3, r: f64, h: f64, tol: f64) -> Option<(Vec3, Vec3)> {
     let axial = point(tz);
     let p = if radial.z.abs() <= h {
         radial
-    } else if axial.x.hypot(axial.y) <= r {
+    } else if crate::math::hypot(axial.x, axial.y) <= r {
         axial
     } else {
         // Both features active. The derivative is monotone, with a
@@ -46,7 +46,7 @@ fn edge(a: Vec3, b: Vec3, r: f64, h: f64, tol: f64) -> Option<(Vec3, Vec3)> {
                 break;
             }
             let p = point(mid);
-            let rho = p.x.hypot(p.y);
+            let rho = crate::math::hypot(p.x, p.y);
             let dr = if rho > r {
                 (rho - r) * ((p.x * d.x + p.y * d.y) / rho)
             } else {
@@ -80,7 +80,7 @@ fn edge(a: Vec3, b: Vec3, r: f64, h: f64, tol: f64) -> Option<(Vec3, Vec3)> {
                 tr.clamp(t0.min(t1), t0.max(t1))
             };
             let s = point(t);
-            if s.x.hypot(s.y) < r - tol {
+            if crate::math::hypot(s.x, s.y) < r - tol {
                 return None;
             }
         }
@@ -121,7 +121,7 @@ pub(super) fn closest(
     // An interior minimizer projects a cylinder support point along
     // the face normal. For parallel supports prefer their center, treating
     // components at roundoff scale as zero after a frame transformation.
-    let xy = n.x.hypot(n.y);
+    let xy = crate::math::hypot(n.x, n.y);
     let mut q = if xy > 8. * f64::EPSILON {
         Vec3::new(n.x / xy * r, n.y / xy * r, 0.)
     } else {

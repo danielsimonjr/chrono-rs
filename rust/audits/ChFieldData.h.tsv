@@ -1,12 +1,12 @@
 name	line	rust	js	evidence
-class ChFieldData	40	missing: no polymorphic per-point data tree	missing	missing: no port
+class ChFieldData	40	rust/src/field/model.rs DeformationModel::point_data	createFieldStressMaterial newton pointData	rust/tests/field_point_data.rs + rust/tests/field_point_data.mjs — The per-point tree flattens to point_width values per point, leaves A before B; the replay reads the committed plastic strain of every point.
 ~ChFieldData()	42	missing: automatic cleanup	missing	missing: no state
-GetNthSubData(int n)	52	missing: no polymorphic per-point data tree	missing	missing: no port
-VisitTree(VisitorFunc&& visitor)	57	missing: no polymorphic per-point data tree	missing	missing: no port
-ForEach(VisitorFunc&& visitor)	67	missing: no polymorphic per-point data tree	missing	missing: no port
-visit_tree_recursive(VisitorFunc&& visitor)	74	missing: no polymorphic per-point data tree	missing	missing: no port
-visit_each_recursive(VisitorFunc&& visitor)	84	missing: no polymorphic per-point data tree	missing	missing: no port
-class ChApi ChFieldDataStateless	103	missing: no polymorphic per-point data tree	missing	missing: no port
+GetNthSubData(int n)	52	rust/src/field/stress.rs StressMaterial::stress_at	createFieldStressMaterial newton pointData	rust/tests/field_point_data.rs (not named) + rust/tests/field_point_data.mjs — A parallel material splits the slice of a point at the width of part A, as GetNthSubData(0) and (1).
+VisitTree(VisitorFunc&& visitor)	57	rust/src/field/stress.rs StressMaterial::point_width	createFieldStressMaterial newton pointData	rust/tests/field_point_data.rs (not named) + rust/tests/field_point_data.mjs — The flat layout visits the leaves in the order of the tree; the early stop has no use without state offsets.
+ForEach(VisitorFunc&& visitor)	67	rust/src/field/stress.rs StressMaterial::point_width	createFieldStressMaterial newton pointData	rust/tests/field_point_data.rs (not named) + rust/tests/field_point_data.mjs — The flat layout visits the leaves in the order of the tree.
+visit_tree_recursive(VisitorFunc&& visitor)	74	rust/src/field/stress.rs StressMaterial::point_width	createFieldStressMaterial newton pointData	rust/tests/field_point_data.rs (not named) + rust/tests/field_point_data.mjs — Private helper of VisitTree.
+visit_each_recursive(VisitorFunc&& visitor)	84	rust/src/field/stress.rs StressMaterial::point_width	createFieldStressMaterial newton pointData	rust/tests/field_point_data.rs (not named) + rust/tests/field_point_data.mjs — Private helper of ForEach.
+class ChApi ChFieldDataStateless	103	rust/src/field/stress/plastic.rs VonMisesPlastic	createFieldStressMaterial newton pointData	rust/tests/field_point_data.rs + rust/tests/field_point_data.mjs — The plastic strain of a point is stateless data; the generator derives its point data from this class.
 class ChApi ChFieldDataNONE	112	missing: no polymorphic per-point data tree	missing	missing: no port
 class ChFieldDataState	125	missing: no polymorphic per-point data tree	missing	missing: no port
 IsFirstOrder()	131	missing: no runtime flag; ThermalMesh is first order by construction	missing	missing: no port

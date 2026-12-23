@@ -9,11 +9,12 @@
 //! angles in rad, velocities in m/s and rad/s, times in s. Each body is described by its
 //! position, its Cardan angles XYZ (`ChQuaternion::GetCardanAnglesXYZ`) and its linear and
 //! angular velocity in the absolute frame, as `ChFsiInterfaceTDPF::ExchangeSolidStates`
-//! passes them. The state-space radiation method (`STATE_SPACE`) is not ported and is
-//! refused with an error that names it. Nonlinear hydrostatics (SEA-Stack's mesh-based
+//! passes them. The state-space radiation method (`STATE_SPACE`) fits every kernel with
+//! [super::state_space::StateSpace]. Nonlinear hydrostatics (SEA-Stack's mesh-based
 //! `NonlinearHydrostaticsComponent`) are not ported; `ChFsiFluidSystemTDPF` gives no way to
 //! select them, so no input requests them.
 use super::bemio::{BemioBody, BemioData};
+use super::state_space::StateSpace;
 use super::waves::{self, WaveComponent, WaveField};
 use crate::math::{Quat, Vec3};
 use crate::mbs_yaml::tdpf::{
@@ -372,6 +373,12 @@ pub struct HydroModel {
     added_mass: Vec<Vec<f64>>,
     wave: WaveField,
     radiation: Option<RadiationMemory>,
+    /// `RadiationStateSpaceComponent`, in place of `radiation` with `STATE_SPACE`.
+    state_space: Option<StateSpace>,
+    /// Interval of the first state-space evaluation (s): the step of [Self::set_step], or
+    /// `kFallbackDt` with `compiled_quirks` or without a step.
+    first_step: Option<f64>,
+    compiled_quirks: bool,
     excitation: Excitation,
     /// True after the first evaluation of the current exchange (`m_state_refreshed`).
     time: f64,
@@ -586,8 +593,12 @@ impl HydroModel {
                 depth: def.depth,
             };
         }
-        if options.radiation.method == RadiationMethod::StateSpace {
-            return Err("state-space radiation is not ported".into());
+        let state_space_method = options.radiation.method == RadiationMethod::StateSpace;
+        if state_space_method
+            && (options.radiation.smoothing_type != "none" || options.radiation.taper_enabled)
+        {
+            // HydroModelBuilder::Build throws.
+            return Err("kernel smoothing and taper apply only to RIRF convolution".into());
         }
         // Radiation: kernels truncated at the first time above the truncation time.
         let times = files[0].rirf_time.clone();
@@ -606,7 +617,7 @@ impl HydroModel {
         let mut widths = waves::widths(&times);
         let mut times = times;
         let truncation = options.radiation.truncation_time;
-        if truncation > 0. {
+        if truncation > 0. && !state_space_method {
             if let Some(keep) = times.iter().position(|&t| t > truncation) {
                 times.truncate(keep);
                 widths.truncate(keep);
@@ -646,11 +657,17 @@ impl HydroModel {
                 }
             }
         }
-        let radiation =
-            RadiationMemory::new(times, widths, kernel, n6, (MAX_TABLE / (n6 + 4)).max(2));
-        if radiation.is_none() {
-            return Err("the radiation kernels do not match the RIRF times".into());
-        }
+        let (radiation, state_space) = if state_space_method {
+            let fitted = StateSpace::new(&kernel, n6, &times, &options.radiation)?;
+            (None, Some(fitted))
+        } else {
+            let memory =
+                RadiationMemory::new(times, widths, kernel, n6, (MAX_TABLE / (n6 + 4)).max(2));
+            if memory.is_none() {
+                return Err("the radiation kernels do not match the RIRF times".into());
+            }
+            (memory, None)
+        };
         // Excitation method (HydroModelBuilder::Build).
         let mut excitation = Excitation::None;
         if !still {
@@ -744,6 +761,9 @@ impl HydroModel {
             added_mass,
             wave,
             radiation,
+            state_space,
+            first_step: None,
+            compiled_quirks: options.compiled_quirks,
             excitation,
             time: f64::NEG_INFINITY,
         })
@@ -767,6 +787,23 @@ impl HydroModel {
     /// The wave field (no component in still water).
     pub fn wave(&self) -> &WaveField {
         &self.wave
+    }
+
+    /// The co-simulation step (s) of `OnDoStepDynamics(time, step)`: the state-space radiation
+    /// integrates its first evaluation after a reset over it (radiation_ss_component.cpp:189
+    /// uses 0.001 s whatever the step; `compiled_quirks` keeps that). `false`, with the model
+    /// unchanged, for a step that is not positive and finite.
+    pub fn set_step(&mut self, step: f64) -> bool {
+        if !(step > 0. && step.is_finite()) {
+            return false;
+        }
+        self.first_step = Some(step);
+        true
+    }
+
+    /// The fitted state-space radiation (`STATE_SPACE`), if selected.
+    pub fn state_space(&self) -> Option<&StateSpace> {
+        self.state_space.as_ref()
     }
 
     /// True if the excitation is the convolution of the excitation IRF.
@@ -795,6 +832,9 @@ impl HydroModel {
         if let Some(r) = &mut self.radiation {
             r.clear();
         }
+        if let Some(r) = &mut self.state_space {
+            r.reset();
+        }
         self.time = f64::NEG_INFINITY;
     }
 
@@ -803,7 +843,7 @@ impl HydroModel {
     /// count, nonfinite input, a time not after the previous one (the C++ throws for an
     /// equal time) or a radiation history above [MAX_TABLE] values.
     pub fn evaluate(&mut self, states: &[BodyState], time: f64) -> Option<Vec<BodyForce>> {
-        let (forces, pending) = self.prepare(states, time)?;
+        let (forces, pending) = self.prepare(states, time, self.first_step)?;
         self.commit(pending);
         Some(forces)
     }
@@ -813,14 +853,19 @@ impl HydroModel {
         if let (Some(memory), Some((keep, velocities))) = (&mut self.radiation, pending.history) {
             memory.commit(pending.time, velocities, keep);
         }
+        if let (Some(ss), Some(states)) = (&mut self.state_space, pending.modes) {
+            ss.commit(pending.time, states);
+        }
         self.time = pending.time;
     }
 
     /// [Self::evaluate] without changing the model: the loads and the sample to commit.
+    /// `step` is the co-simulation step (s) of `OnDoStepDynamics(time, step)`.
     pub(crate) fn prepare(
         &self,
         states: &[BodyState],
         time: f64,
+        step: Option<f64>,
     ) -> Option<(Vec<BodyForce>, Pending)> {
         if states.len() != self.bodies || !time.is_finite() || time <= self.time {
             return None;
@@ -873,6 +918,32 @@ impl HydroModel {
                 f.torque -= Vec3::new(forces[6 * b + 3], forces[6 * b + 4], forces[6 * b + 5]);
             }
             history = Some((keep, velocities));
+        }
+        let mut modes = None;
+        if let Some(ss) = &self.state_space {
+            let velocities: Vec<f64> = states
+                .iter()
+                .flat_map(|s| {
+                    [
+                        s.velocity.x,
+                        s.velocity.y,
+                        s.velocity.z,
+                        s.angular_velocity.x,
+                        s.angular_velocity.y,
+                        s.angular_velocity.z,
+                    ]
+                })
+                .collect();
+            let first = match step {
+                Some(h) if !self.compiled_quirks && h > 0. && h.is_finite() => h,
+                _ => super::state_space::FALLBACK_DT,
+            };
+            let (forces, next) = ss.compute(time, &velocities, first);
+            for (b, f) in out.iter_mut().enumerate() {
+                f.force -= Vec3::new(forces[6 * b], forces[6 * b + 1], forces[6 * b + 2]);
+                f.torque -= Vec3::new(forces[6 * b + 3], forces[6 * b + 4], forces[6 * b + 5]);
+            }
+            modes = Some(next);
         }
         // Excitation.
         let comps = &self.wave.components;
@@ -969,7 +1040,14 @@ impl HydroModel {
         {
             return None;
         }
-        Some((out, Pending { time, history }))
+        Some((
+            out,
+            Pending {
+                time,
+                history,
+                modes,
+            },
+        ))
     }
 }
 
@@ -977,6 +1055,7 @@ impl HydroModel {
 pub(crate) struct Pending {
     time: f64,
     history: Option<(usize, Vec<f64>)>,
+    modes: Option<Vec<f64>>,
 }
 
 /// `result - Σ a(j)·x[j]` with the blocking of [eigen_gemv] (Eigen's `-=` of a product).

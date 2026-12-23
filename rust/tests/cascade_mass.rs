@@ -23,10 +23,40 @@ const SPREAD: f64 = 2.;
 const FLOOR: f64 = 1e-7;
 // The inertia bound uses the largest spread over the six tensor entries.
 
-// Both files parsed once: the robot takes about 5 s natively in release.
+// Both files parsed once, with the work units of their volume integration.
+fn parsed(file: usize) -> &'static (Vec<step::Shape>, usize) {
+    static SHAPES: OnceLock<[(Vec<step::Shape>, usize); 2]> = OnceLock::new();
+    &SHAPES.get_or_init(|| FILES.map(|f| step::parse_counted(f).unwrap()))[file]
+}
+
 fn shapes(file: usize) -> &'static [step::Shape] {
-    static SHAPES: OnceLock<[Vec<step::Shape>; 2]> = OnceLock::new();
-    &SHAPES.get_or_init(|| FILES.map(|f| step::parse(f).unwrap()))[file]
+    &parsed(file).0
+}
+
+// The robot with 50 more solids on the shell of IRB…-6, as cascade_mass.mjs: the shell is measured once, so the
+// import spends exactly the work units of the robot, and IRB…-6 holds 51 times its volume.
+#[test]
+fn a_shared_shell_is_measured_once() {
+    let ids: Vec<String> = (0..50).map(|i| format!("#{}", 3_000_001 + i)).collect();
+    let shared = FILES[1].replacen(
+        "( #1024 ), #94 );",
+        &format!("( #1024, {} ), #94 );", ids.join(", ")),
+        1,
+    );
+    assert_ne!(shared, FILES[1]);
+    let stop = shared.rfind("ENDSEC;").unwrap();
+    let solids: String = ids
+        .iter()
+        .map(|id| format!("{id} = MANIFOLD_SOLID_BREP( 'x', #1920 );\n"))
+        .collect();
+    let text = format!("{}{solids}{}", &shared[..stop], &shared[stop..]);
+    let (robot, robot_work) = parsed(1);
+    let (after, work) = step::parse_counted(&text).unwrap();
+    assert!(*robot_work > 0);
+    assert_eq!(work, *robot_work);
+    let six = robot.iter().position(|s| s.path.ends_with("-6")).unwrap();
+    assert!((after[six].volume / robot[six].volume - 51.).abs() < 1e-9);
+    eprintln!("robot work units {robot_work} of 40,000,000");
 }
 
 fn bound(default: f64, adaptive: f64, scale: f64) -> f64 {
