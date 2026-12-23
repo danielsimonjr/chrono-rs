@@ -1,7 +1,9 @@
 // Keep the migration summary and its reference links in sync with the inventory.
-// Run with --write to refresh the counts, or --csv to export the inventory.
+// Run with --write to refresh the counts, --csv to export the inventory or
+// --rows to list the audit rows that name absent items or tests.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { auditFindings } from "./audit-rows.mjs";
 import { csv, declarationRows, fileRows, reviewSummary } from "./parity-files.mjs";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 
@@ -1534,6 +1536,29 @@ if (process.argv[2] === "--write") {
     writeFileSync(file(auditIndex), reviews);
 } else {
     assert.equal(read(auditIndex), reviews, "Refresh the declaration reviews with node rust/check-parity.mjs --write");
+}
+// Rows that name an absent Rust item, JavaScript function or test file, or a
+// test that never names the item. --rows lists them for every audit and
+// fails on any; the default run fails on the reviewed headers below.
+const reviewedAudits = [
+];
+{
+    const walk = (dir, ext) => readdirSync(file(dir), { withFileTypes: true }).flatMap(entry =>
+        entry.isDirectory() ? walk(`${dir}/${entry.name}`, ext) : entry.name.endsWith(ext) ? [`${dir}/${entry.name}`] : []);
+    const texts = (dir, ext) => new Map(walk(dir, ext).map(path => [path, read(path)]));
+    const findings = auditFindings(declarations, texts("rust/src", ".rs"), texts("rust/web", ".mjs"),
+        path => existsSync(file(path)) ? read(path) : undefined);
+    const reviewed = new Set(reviewedAudits);
+    const listed = process.argv[2] === "--rows" ? findings : findings.filter(f => reviewed.has(f.source));
+    for (const f of listed) console.log(`${f.source}:${f.line}\t${f.name}\t${f.kind}\t${f.detail}`);
+    if (process.argv[2] === "--rows") {
+        const kinds = new Map();
+        for (const f of findings) kinds.set(f.kind, (kinds.get(f.kind) ?? 0) + 1);
+        console.log(`${findings.length} findings in ${new Set(findings.map(f => f.source + ":" + f.line)).size} of ` +
+            `${declarations.length} rows: ${[...kinds].map(([k, n]) => `${k} ${n}`).join(", ")}`);
+    }
+    assert.equal(listed.length, 0, "Correct the audit rows above");
+    for (const path of reviewed) assert.ok(audits.has(path), `No audit for reviewed header ${path}`);
 }
 const checkout = full && existsSync(file(".git"));
 if (process.argv[2] === "--files") assert.ok(checkout, "--files requires a full Git checkout");
