@@ -1,0 +1,23 @@
+name	line	rust	js	evidence
+class ChApi ChLinkBase : public ChPhysicsItem	23	rust/src/joints.rs Joint (enum of the link kinds)	missing	missing — No base-class behaviour of its own.
+ChLinkBase()	25	rust/src/chrono_archive/distance.rs DistanceArchive::capture (disabled false, valid true, broken false)	missing	rust/tests/distance_archive.rs — Capture of a bound link; the three flags of the snapshot are not asserted.
+ChLinkBase(const ChLinkBase& other)	26	rust/src/joints.rs Joint (Copy)	missing	missing — Value copy; no test.
+~ChLinkBase()	27	missing	missing	missing — Rust and Wasm own the system lifetime; no explicit destruction.
+IsValid()	31	rust/src/chrono_archive/distance.rs DistanceArchive::valid	readDistanceArchive	rust/tests/distance_archive.rs + rust/tests/distance_archive.mjs — Read and written back for archived ChLinkDistance records only.
+SetValid(bool mon)	34	rust/src/chrono_archive/distance.rs DistanceArchive::valid	writeDistanceArchive	rust/tests/distance_archive.rs + rust/tests/distance_archive.mjs — Archived flag only; a live link has no validity state.
+IsDisabled()	37	rust/src/chrono_archive/distance.rs DistanceArchive::disabled	readDistanceArchive	rust/tests/distance_archive.rs + rust/tests/distance_archive.mjs — Archived flag only.
+SetDisabled(bool mdis)	40	rust/src/chrono_archive/distance.rs DistanceArchive::disabled	writeDistanceArchive	rust/tests/distance_archive.rs + rust/tests/distance_archive.mjs — Archived flag only; live joints cannot be disabled.
+IsBroken()	43	rust/src/chrono_archive/distance.rs DistanceArchive::broken	readDistanceArchive	rust/tests/distance_archive.rs + rust/tests/distance_archive.mjs — Archived flag only.
+SetBroken(bool mon)	46	rust/src/chrono_archive/distance.rs DistanceArchive::broken	writeDistanceArchive	rust/tests/distance_archive.rs + rust/tests/distance_archive.mjs — Archived flag only; no breaking.
+IsActive() const	51	rust/src/chrono_archive/distance.rs DistanceArchive::bind (refuses disabled, broken or invalid)	missing	rust/tests/distance_archive.rs — Records 3-5 (disabled, broken, invalid) do not bind and add no joint. SystemArchive::parse also refuses such motors.
+GetNumAffectedCoords()	54	missing	missing	missing — No count of affected coordinates.
+GetConstraintViolation() const	57	rust/src/joints/prismatic.rs System::prismatic_violation (prismatic only)	prismaticViolation	rust/tests/joint_prismatic_limits.rs + rust/tests/joint_prismatic_limits.mjs — Prismatic guide only; other links have no residual getter.
+IsRequiringWaking()	62	missing	missing	missing — No body sleeping.
+GetFrame1Abs() const	65	rust/src/chrono_archive/simulation.rs Simulation::marker_frame	markerFrame	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — World frames of archived markers only.
+GetFrame2Abs() const	68	rust/src/chrono_archive/simulation.rs Simulation::marker_frame	markerFrame	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — World frames of archived markers only.
+GetReaction1() const	71	rust/src/joints/link.rs LinkReaction::loads, rust/src/physics.rs System::universal_reactions	linkReactions, universalReactions	rust/tests/universal_swing.rs + rust/tests/universal_swing.mjs — World axes about each anchor, not link frame 1.
+GetReaction2() const	74	rust/src/joints/link.rs LinkReaction::loads, rust/src/physics.rs System::universal_reaction	linkReactions, universalReaction	rust/tests/joint_universal.rs + rust/tests/joint_universal.mjs — World axes; the C++ value in marker axes is rotated to world in the generator before comparison.
+GetVisualModelFrame(unsigned int nclone = 0) const	78	missing	missing	missing — Visual only: no numeric effect.
+SupportsCheckpoint() const	81	rust/src/joints/checkpoint.rs (every Joint in System::checkpoint)	checkpoint, restore	rust/tests/joint_universal.rs + rust/tests/joint_universal.mjs — Restart at step 500 reproduces the next steps bit for bit.
+ArchiveOut(ChArchiveOut& archive_out)	84	rust/src/chrono_archive/distance.rs DistanceArchive::to_json	writeDistanceArchive	rust/tests/distance_archive.rs + rust/tests/distance_archive.mjs — disabled, valid, broken and version keys written for ChLinkDistance records.
+ArchiveIn(ChArchiveIn& archive_in)	87	rust/src/chrono_archive/distance.rs DistanceArchive::from_json	readDistanceArchive	rust/tests/distance_archive.rs + rust/tests/distance_archive.mjs — Rejects extra keys and changed versions.

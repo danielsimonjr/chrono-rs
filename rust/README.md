@@ -154,6 +154,34 @@ const load = smooth.contactLoad(slider); // force [-1.375, 0, 66.5] N
 - `effectiveRadius` defaults to `null` for the radius reported by geometry. Supply a positive radius in metres to override it for force calculations only. Impacts can differ across collision backends that choose different radii.
 - In Rust use `System::set_smc(Some(settings))` with `physics::Smc`, `SmcModel` and `SmcAdhesion`. Assign `physics::SmcMaterial` to `Body::smc_material`. Checkpoints with custom settings or coefficients require an SMC-aware reader.
 
+### Loads between two nodes
+
+`createNodeLoads(source)` evaluates the node-to-node loads of ChLoadsNodeXYZ for node positions `[A, B]` and velocities `[A, B]` and returns `[load on A, load on B]` in N; in Rust use `loads::NodeSpring`, `loads::NodeBushing`, `loads::node_pair_loads` and `loads::node_force`.
+
+```js
+const node = await createNodeLoads(source);
+node.spring({ stiffness: 100, damping: 2, restLength: 1 }, [[3, 0, 0], [0, 0, 0]], [[1.5, 7, 0], [0, 0, 0]]); // [[-203, 0, 0], [203, 0, 0]]
+node.bushing({ laws: [{ type: "ramp", values: [1, -10] }], damping: [1, 2, 3] }, [[0.5, 9, 1], [0, 0, 0]]);
+node.force([1, -2, 3], { type: "ramp", values: [0.25, -0.75] }, 1.25); // ChLoadNodeXYZForceAbs::GetForce
+```
+
+- The spring acts along B→A with `-K (|r| - d0) - R (v · r̂)`. Coincident nodes push along +X, as `ChVector3::GetNormalized` does.
+- Each bushing law is a function of the displacement along its world axis (constant, ramp or sine), minus the damping times the relative velocity on that axis. The defaults are zero.
+- The table replays bit for bit natively and in Wasm. These are force evaluations: the node-to-body variants and stepping inside a mesh are not ported yet.
+
+### Mass-independent smooth contact
+
+ChContactForcePhysicalSMC evaluates a Hooke or Hertz contact force from the composite coefficients alone, without the masses of the two objects, which matters for deformable node clouds. `createPhysicalSmcForce(source).evaluate(input)` returns the force in N on object 2; in Rust call `physics::physical_smc_force`.
+
+```js
+const law = await createPhysicalSmcForce(source);
+const force = law.evaluate({ law: "hooke", tangential: "oneStep", step: 0.01, kn: 1e5, gn: 10, kt: 2e4, gt: 5,
+    mu: 0.5, delta: 1e-3, normal: [0, 0, 1], vel1: [0, 0, 0], vel2: [0.1, 0, -0.2] }); // [-20.5, 0, 102]
+```
+
+- The normal force is `s · max(0, kn δ − gn vn)` with `s = 1` (Hooke) or `√δ` (Hertz); the friction `min(s (kt h + gt) |vt|, μ · normal)` acts from the slip threshold on (default 1e-4 m/s, never below machine epsilon), with `h = step` for `"oneStep"` and 0 for `"none"`.
+- The coefficients are rounded to float as in ChContactMaterialCompositeSMC. The call throws, in the C++ order, for a negative `mu`, a non-positive `kn`, a negative `gn`, `kt` or `gt`, any adhesion, rolling or spinning value, or `"multiStep"`. Inputs that are not finite throw as well. The law is not yet selectable for the rigid SMC step.
+
 ### Non-smooth rigid contact
 
 The default contact model uses springs and dampers (10,000 N/m, 10 N s/m, no friction). It is not the default of ChSystemNSC or ChSystemSMC. For hard contact with static and sliding Coulomb friction, enable the impulse solver on a rigid world.
@@ -8907,6 +8935,7 @@ console.log(move.evaluate(2.5)); // X position 5.5 and X velocity -1
 
 - On a shaft system, `gearLoad(radiusA, radiusB, torqueB, pressure, helix, stiffness)` calculates external gear loads with A held fixed. Supply metres, N·m, angles in radians and normal tooth stiffness in N/m. The last three values default to zero. Zero stiffness selects the rigid calculation. Results include signed ratio, force components in newtons, tangential and torsional stiffness, deformation in metres and slip in radians.
 - Use `addCompliantGear(a, b, ratio, stiffness, damping = 0)` for an implicit torsional spring and damper. Supply positive stiffness in N·m/rad, such as the `torsionalStiffness` from the load calculation, and damping in N·m·s/rad. The initial shaft angles define the unloaded position. As with the ideal shaft gear, negate `reaction(linkId)` for the torque applied to B.
+- `addElasticGear(a, b, stiffness, damping, radiusA, ratio = -1, rest = 0)` is ChShaftsElasticGear: tooth stiffness in N/m and damping in N·s/m along the primitive tangent, the radius of gear A in m, the signed ratio and a rest phase on A. It installs the compliant gear with `k (Ra / ratio)²` and `d (Ra / ratio)²`; `elasticGearState(id, radiusA)` adds `contactForce` in N. In Rust use `Link::elastic_gear` with `shaft::ElasticGear`, whose `ratio_from_radii` mirrors SetTransmissionRatioFromRadii. A zero ratio or radius is rejected (C++ returns NaN loads). The ComputeQ loads match C++ to 6e-16; the steps use the backward Euler gear row and are not compared with the C++ stiff load.
 
 ### Shaft springs and dampers
 

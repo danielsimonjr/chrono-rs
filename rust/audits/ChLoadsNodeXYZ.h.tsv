@@ -1,0 +1,82 @@
+name	line	rust	js	evidence
+class ChLoaderNodeXYZ	35	rust/src/fea.rs Mesh::set_load	createMesh().setLoad	rust/tests/fea_corotated.rs + rust/tests/fea_explicit.mjs — Persistent absolute nodal force.
+ChLoaderNodeXYZ(std::shared_ptr<ChLoadableUVW> loadable)	37	rust/src/fea.rs Mesh::set_load	createMesh().setLoad	rust/tests/fea_corotated.rs + rust/tests/fea_explicit.mjs — Zero until set, as force(VNULL).
+ComputeF(double U, double V, double W, ChVectorDynamic<>& F, ChVectorDynamic<>* state_x, ChVectorDynamic<>* state_w)	40	rust/src/fea.rs Mesh::set_load	createMesh().setLoad	rust/tests/fea_corotated.rs + rust/tests/fea_explicit.mjs — Force copied to the node.
+SetForce(const ChVector3d& mf)	52	rust/src/fea.rs Mesh::set_load	createMesh().setLoad	rust/tests/fea_corotated.rs + rust/tests/fea_explicit.mjs — Nonfinite loads rejected.
+GetForce() const	55	rust/src/fea.rs Node::load	missing	missing — Public field; no dedicated test.
+class ChLoadNodeXYZ	62	rust/src/fea.rs Mesh::set_load	createMesh().setLoad	rust/tests/fea_corotated.rs + rust/tests/fea_explicit.mjs — No wrapper object.
+ChLoadNodeXYZ(std::shared_ptr<ChNodeXYZ> node)	64	rust/src/fea.rs Mesh::set_load	createMesh().setLoad	rust/tests/fea_corotated.rs + rust/tests/fea_explicit.mjs — No wrapper object.
+ChLoadNodeXYZ(std::shared_ptr<ChNodeXYZ> node, const ChVector3d& force)	65	rust/src/fea.rs Mesh::set_load	createMesh().setLoad	rust/tests/fea_corotated.rs + rust/tests/fea_explicit.mjs — Force set at once.
+Clone() const	70	missing — No polymorphic copy; Rust values are cloned with Clone where they derive it.	missing	missing — No polymorphic copy; Rust values are cloned with Clone where they derive it.
+class ChApi ChLoadNodeXYZForce	82	missing — No custom force callback on XYZ nodes.	missing	missing — Not ported.
+ChLoadNodeXYZForce(std::shared_ptr<ChNodeXYZ> node)	84	missing — Not ported.	missing	missing — Not ported.
+SupportsCheckpoint() const	87	missing — Not ported.	missing	missing — Not ported.
+ComputeForce(const ChVector3d& abs_pos, const ChVector3d& abs_vel, ChVector3d& abs_force)	90	missing — Not ported.	missing	missing — Not ported.
+ComputeQ(ChState* state_x, ChStateDelta* state_w)	98	missing — Not ported.	missing	missing — Not ported.
+GetForce() const	104	missing — Not ported.	missing	missing — Not ported.
+class ChApi ChLoadNodeXYZForceAbs	117	rust/src/fea.rs Mesh::set_load	createMesh().setLoad	rust/tests/fea_corotated.rs + rust/tests/fea_explicit.mjs — Constant absolute force; no time modulation.
+ChLoadNodeXYZForceAbs(std::shared_ptr<ChNodeXYZ> node, const ChVector3d& force)	119	rust/src/fea.rs Mesh::set_load	createMesh().setLoad	rust/tests/fea_corotated.rs + rust/tests/fea_explicit.mjs — Constant absolute force.
+Clone() const	124	missing — No polymorphic copy; Rust values are cloned with Clone where they derive it.	missing	missing — No polymorphic copy; Rust values are cloned with Clone where they derive it.
+ComputeForce(const ChVector3d& abs_pos, const ChVector3d& abs_vel, ChVector3d& abs_force)	127	rust/src/fea.rs Mesh::set_load	createMesh().setLoad	rust/tests/fea_corotated.rs + rust/tests/fea_explicit.mjs — Independent of node position and velocity.
+SetForceBase(const ChVector3d& force)	131	rust/src/fea.rs Mesh::set_load	createMesh().setLoad	rust/tests/fea_corotated.rs + rust/tests/fea_explicit.mjs — Replaces the stored load.
+GetForce() const	134	rust/src/fea.rs Node::load	missing	missing — Public field without modulation; no dedicated test.
+SetModulationFunction(std::shared_ptr<ChFunction> modulation)	139	rust/src/loads/node.rs node_force (Modulation)	createNodeLoads force	rust/tests/loads_node.rs + rust/tests/loads_node.mjs — Constant, ramp, sine and sine step modulations at five times including a negative one; bit-identical.
+class ChApi ChLoadNodeXYZNodeXYZ	160	rust/src/loads/node.rs NodeSpring, NodeBushing, node_pair_loads	createNodeLoads	rust/tests/loads_node.rs + rust/tests/loads_node.mjs — Stateless force evaluations; no node-to-node load is stepped in a mesh.
+ChLoadNodeXYZNodeXYZ(std::shared_ptr<ChNodeXYZ> nodeA, std::shared_ptr<ChNodeXYZ> nodeB)	162	rust/src/loads/node.rs NodeSpring, NodeBushing	createNodeLoads spring, bushing	rust/tests/loads_node.rs + rust/tests/loads_node.mjs — Nodes are passed as positions and velocities.
+SupportsCheckpoint() const	167	missing — No node-to-node load; ChElementBar in rust/src/fea.rs is the closest element.	missing	missing — No node-to-node load; ChElementBar in rust/src/fea.rs is the closest element.
+ComputeForce(const ChVector3d& rel_pos, const ChVector3d& rel_vel, ChVector3d& abs_force)	170	rust/src/loads/node.rs NodeSpring::force, NodeBushing::force	spring, bushing	rust/tests/loads_node.rs + rust/tests/loads_node.mjs — Relative position and velocity of A with respect to B.
+ComputeQ(ChState* state_x, ChStateDelta* state_w)	178	rust/src/loads/node.rs node_pair_loads	spring, bushing	rust/tests/loads_node.rs + rust/tests/loads_node.mjs — Q = (f, -f) on A and B, bit-identical at six motions.
+GetForce() const	184	missing — No node-to-node load; ChElementBar in rust/src/fea.rs is the closest element.	missing	missing — No node-to-node load; ChElementBar in rust/src/fea.rs is the closest element.
+class ChApi ChLoadNodeXYZNodeXYZSpring	197	rust/src/loads/node.rs NodeSpring	createNodeLoads spring	rust/tests/loads_node.rs + rust/tests/loads_node.mjs — Four coefficient sets including zero stiffness and damping.
+ChLoadNodeXYZNodeXYZSpring(std::shared_ptr<ChNodeXYZ> nodeA, std::shared_ptr<ChNodeXYZ> nodeB, double stiffness, double damping, double rest_length = 0)	199	rust/src/loads/node.rs NodeSpring	spring	rust/tests/loads_node.rs + rust/tests/loads_node.mjs — Negative or non-finite coefficients are rejected (C++ accepts them).
+Clone() const	207	missing — No node-to-node load; ChElementBar in rust/src/fea.rs is the closest element.	missing	missing — No node-to-node load; ChElementBar in rust/src/fea.rs is the closest element.
+ComputeForce(const ChVector3d& rel_pos, const ChVector3d& rel_vel, ChVector3d& abs_force)	210	rust/src/loads/node.rs NodeSpring::force	spring	rust/tests/loads_node.rs + rust/tests/loads_node.mjs — Coincident nodes push along +X with K d0, and a length of 1e-160 normalizes with the reciprocal as in ChVector3::Normalize.
+SetStiffness(const double stiffness)	213	rust/src/loads/node.rs NodeSpring::stiffness	spring stiffness	rust/tests/loads_node.rs + rust/tests/loads_node.mjs — Field; set at evaluation.
+GetStiffness() const	214	missing — No node-to-node load; ChElementBar in rust/src/fea.rs is the closest element.	missing	missing — No node-to-node load; ChElementBar in rust/src/fea.rs is the closest element.
+SetDamping(const double damping)	217	rust/src/loads/node.rs NodeSpring::damping	spring damping	rust/tests/loads_node.rs + rust/tests/loads_node.mjs — Field; set at evaluation.
+GetDamping() const	218	missing — No node-to-node load; ChElementBar in rust/src/fea.rs is the closest element.	missing	missing — No node-to-node load; ChElementBar in rust/src/fea.rs is the closest element.
+SetRestLength(const double mrest)	221	rust/src/loads/node.rs NodeSpring::rest_length	spring restLength	rust/tests/loads_node.rs + rust/tests/loads_node.mjs — Rest lengths 0, 0.25 and 1 m.
+GetRestLength() const	222	missing — No node-to-node load; ChElementBar in rust/src/fea.rs is the closest element.	missing	missing — No node-to-node load; ChElementBar in rust/src/fea.rs is the closest element.
+SetStiff(bool stiff)	226	missing — No node-to-node load; ChElementBar in rust/src/fea.rs is the closest element.	missing	missing — No node-to-node load; ChElementBar in rust/src/fea.rs is the closest element.
+class ChApi ChLoadNodeXYZNodeXYZBushing	239	rust/src/loads/node.rs NodeBushing	createNodeLoads bushing	rust/tests/loads_node.rs + rust/tests/loads_node.mjs — Default constant-zero laws and zero damping, then ramp, constant and sine laws.
+ChLoadNodeXYZNodeXYZBushing(std::shared_ptr<ChNodeXYZ> nodeA, std::shared_ptr<ChNodeXYZ> nodeB)	241	rust/src/loads/node.rs NodeBushing::default	bushing	rust/tests/loads_node.rs + rust/tests/loads_node.mjs — Default laws are the constant 0 as in C++.
+Clone() const	246	missing — No node-to-node load; ChElementBar in rust/src/fea.rs is the closest element.	missing	missing — No node-to-node load; ChElementBar in rust/src/fea.rs is the closest element.
+ComputeForce(const ChVector3d& rel_pos, const ChVector3d& rel_vel, ChVector3d& abs_force)	249	rust/src/loads/node.rs NodeBushing::force	bushing	rust/tests/loads_node.rs + rust/tests/loads_node.mjs — f_i(r_i) - R_i v_i per world axis.
+SetFunctionForceX(std::shared_ptr<ChFunction> fx)	252	rust/src/loads/node.rs NodeBushing::force[0] (Modulation)	bushing laws[0]	rust/tests/loads_node.rs + rust/tests/loads_node.mjs — A Modulation of the displacement: constant, ramp or sine; other ChFunction types are missing.
+SetFunctionForceY(std::shared_ptr<ChFunction> fy)	255	rust/src/loads/node.rs NodeBushing::force[1] (Modulation)	bushing laws[1]	rust/tests/loads_node.rs + rust/tests/loads_node.mjs — As for X.
+SetFunctionForceZ(std::shared_ptr<ChFunction> fz)	258	rust/src/loads/node.rs NodeBushing::force[2] (Modulation)	bushing laws[2]	rust/tests/loads_node.rs + rust/tests/loads_node.mjs — As for X.
+SetDamping(const ChVector3d damping)	261	rust/src/loads/node.rs NodeBushing::damping	bushing damping	rust/tests/loads_node.rs + rust/tests/loads_node.mjs — Per-axis damping including zero.
+GetDamping() const	264	missing — No node-to-node load; ChElementBar in rust/src/fea.rs is the closest element.	missing	missing — No node-to-node load; ChElementBar in rust/src/fea.rs is the closest element.
+SetStiff(bool ms)	268	missing — No node-to-node load; ChElementBar in rust/src/fea.rs is the closest element.	missing	missing — No node-to-node load; ChElementBar in rust/src/fea.rs is the closest element.
+class ChApi ChLoadNodeXYZBody	290	missing — No node-to-body load.	missing	missing — No node-to-body load.
+ChLoadNodeXYZBody(std::shared_ptr<ChNodeXYZ> node, std::shared_ptr<ChBody> body)	292	missing — No node-to-body load.	missing	missing — No node-to-body load.
+SupportsCheckpoint() const	297	missing — No node-to-body load.	missing	missing — No node-to-body load.
+ComputeForce(const ChFrameMoving<>& rel_AB, ChVector3d& loc_force)	301	missing — No node-to-body load.	missing	missing — No node-to-body load.
+GetForce() const	309	missing — No node-to-body load.	missing	missing — No node-to-body load.
+SetApplicationFrameB(const ChFrame<>& application_frame)	312	missing — No node-to-body load.	missing	missing — No node-to-body load.
+GetApplicationFrameB() const	315	missing — No node-to-body load.	missing	missing — No node-to-body load.
+GetAbsoluteFrameB() const	318	missing — No node-to-body load.	missing	missing — No node-to-body load.
+GetNode() const	320	missing — No node-to-body load.	missing	missing — No node-to-body load.
+GetBody() const	321	missing — No node-to-body load.	missing	missing — No node-to-body load.
+ComputeQ(ChState* state_x, ChStateDelta* state_w)	332	missing — No node-to-body load.	missing	missing — No node-to-body load.
+class ChApi ChLoadNodeXYZBodySpring	339	missing — No node-to-body load.	missing	missing — No node-to-body load.
+ChLoadNodeXYZBodySpring(std::shared_ptr<ChNodeXYZ> mnodeA, std::shared_ptr<ChBody> mbodyB, double stiffness, double damping, double rest_length = 0)	341	missing — No node-to-body load.	missing	missing — No node-to-body load.
+Clone() const	349	missing — No node-to-body load.	missing	missing — No node-to-body load.
+ComputeForce(const ChFrameMoving<>& rel_AB, ChVector3d& loc_force)	353	missing — No node-to-body load.	missing	missing — No node-to-body load.
+SetStiffness(const double stiffness)	356	missing — No node-to-body load.	missing	missing — No node-to-body load.
+GetStiffness() const	357	missing — No node-to-body load.	missing	missing — No node-to-body load.
+SetDamping(const double damping)	360	missing — No node-to-body load.	missing	missing — No node-to-body load.
+GetDamping() const	361	missing — No node-to-body load.	missing	missing — No node-to-body load.
+SetRestLength(const double mrest)	364	missing — No node-to-body load.	missing	missing — No node-to-body load.
+GetRestLength() const	365	missing — No node-to-body load.	missing	missing — No node-to-body load.
+SetStiff(bool ms)	369	missing — No node-to-body load.	missing	missing — No node-to-body load.
+class ChApi ChLoadNodeXYZBodyBushing	383	missing — No node-to-body load.	missing	missing — No node-to-body load.
+ChLoadNodeXYZBodyBushing(std::shared_ptr<ChNodeXYZ> nodeA, std::shared_ptr<ChBody> bodyB)	385	missing — No node-to-body load.	missing	missing — No node-to-body load.
+Clone() const	390	missing — No node-to-body load.	missing	missing — No node-to-body load.
+ComputeForce(const ChFrameMoving<>& rel_AB, ChVector3d& loc_force)	394	missing — No node-to-body load.	missing	missing — No node-to-body load.
+SetFunctionForceX(std::shared_ptr<ChFunction> fx)	397	missing — No node-to-body load.	missing	missing — No node-to-body load.
+SetFunctionForceY(std::shared_ptr<ChFunction> fy)	400	missing — No node-to-body load.	missing	missing — No node-to-body load.
+SetFunctionForceZ(std::shared_ptr<ChFunction> fz)	403	missing — No node-to-body load.	missing	missing — No node-to-body load.
+SetDamping(const ChVector3d damping)	407	missing — No node-to-body load.	missing	missing — No node-to-body load.
+GetDamping() const	410	missing — No node-to-body load.	missing	missing — No node-to-body load.
+SetStiff(bool ms)	414	missing — No node-to-body load.	missing	missing — No node-to-body load.
