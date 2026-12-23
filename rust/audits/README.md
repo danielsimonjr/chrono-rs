@@ -797,7 +797,7 @@ test evidence can still have an implementation.
 | [ChPeridynamics.h](ChPeridynamics.h.tsv) | 56 | 36 | 38 | 39 |
 | [ChApiPostProcess.h](ChApiPostProcess.h.tsv) | 1 | 1 | 1 | 1 |
 | [ChBlender.h](ChBlender.h.tsv) | 50 | 5 | 5 | 5 |
-| [ChGnuPlot.h](ChGnuPlot.h.tsv) | 44 | 2 | 4 | 22 |
+| [ChGnuPlot.h](ChGnuPlot.h.tsv) | 44 | 2 | 2 | 2 |
 | [ChPostProcessBase.h](ChPostProcessBase.h.tsv) | 7 | 6 | 7 | 7 |
 | [ChPovRay.h](ChPovRay.h.tsv) | 46 | 3 | 11 | 3 |
 | [ChApiPrecice.h](ChApiPrecice.h.tsv) | 1 | 1 | 1 | 1 |
@@ -1256,7 +1256,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 25052 | 9665 | 11404 | 10961 |
+| **All reviewed declarations** | 25052 | 9665 | 11402 | 10941 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

@@ -17422,10 +17422,12 @@ export async function createOutput(source, { format = "hdf5", mode = "frames", c
 // The result is text. Nothing starts gnuplot.
 export async function writeGnuPlot(source, operations) {
     check(Array.isArray(operations) && operations.length > 0 && operations.length <= 100000);
+    // String(-0) is "0": keep the sign that std::to_string prints.
+    const number = v => Object.is(v, -0) ? "-0" : String(v);
     const cell = a => {
-        if (Array.isArray(a)) { check(a.every(Number.isFinite)); return a.join(" "); }
+        if (Array.isArray(a)) { check(a.every(Number.isFinite)); return a.map(number).join(" "); }
         if (typeof a === "boolean") return a ? "1" : "0";
-        if (typeof a === "number") { check(Number.isFinite(a)); return String(a); }
+        if (typeof a === "number") { check(Number.isFinite(a)); return number(a); }
         check(typeof a === "string" && !/[\t\n\r\0\uD800-\uDFFF]/u.test(a));
         return a;
     };

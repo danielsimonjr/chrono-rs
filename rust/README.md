@@ -1144,6 +1144,12 @@ script. These types return text and never write files or start processes.
 JavaScript use `writeCsv`, `writeMeshPovray`, `writeCurvePovray` and
 `writeGnuPlot`.
 
+Every ChGnuPlot command matches the compiled class byte for byte
+(`gnuplot_script.rs`). The compiled `SetColorSequence(2)` sets linetype 6
+twice and never linetype 7; `GnuPlot::set_compiled_quirks(true)`, or the
+program line `compiled_quirks 1`, writes it so. A rejected output call keeps
+the script and the pending plots.
+
 ### HDF5 files without the HDF5 library
 
 `hdf5::File::parse` reads an HDF5 file held in memory: superblock versions 0 to 3,

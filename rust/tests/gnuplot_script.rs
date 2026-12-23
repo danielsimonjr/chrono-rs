@@ -1,0 +1,183 @@
+//! Every ChGnuPlot command against the compiled class (gnuplot-script.sh).
+//! The script text must match byte for byte.
+use chrono_rs::chrono_postprocess::gnuplot::{GnuPlot, Terminal};
+use chrono_rs::color::Color;
+
+fn expected() -> Vec<String> {
+    include_str!("gnuplot-script.csv")
+        .lines()
+        .enumerate()
+        .map(|(i, row)| {
+            let (number, hex) = row.split_once(',').unwrap();
+            assert_eq!(number.parse::<usize>().unwrap(), i);
+            let bytes: Vec<u8> = (0..hex.len())
+                .step_by(2)
+                .map(|k| u8::from_str_radix(&hex[k..k + 2], 16).unwrap())
+                .collect();
+            String::from_utf8(bytes).unwrap()
+        })
+        .collect()
+}
+
+/// `Plot(ChFunction, der_order, xmin, xmax, dx)` of ChFunctionPoly 1 - 2x + x²/2.
+fn poly(der: u32) -> impl Fn(f64) -> f64 {
+    move |x| match der {
+        0 => 1. - 2. * x + 0.5 * x * x,
+        1 => -2. + x,
+        2 => 1.,
+        _ => 0.,
+    }
+}
+
+/// The command sequence of gnuplot-script.sh.
+fn script(quirks: bool) -> String {
+    let mut g = GnuPlot::new(Terminal::Wxt);
+    g.set_compiled_quirks(quirks);
+    let lines = " with lines ";
+    let points = " with points ";
+    g.command("set samples 50").unwrap();
+    g.command("set key left").unwrap();
+    g.command("set border 3").unwrap();
+    g.set_color_sequence(0).unwrap();
+    g.set_color_sequence(1).unwrap();
+    g.set_title("All commands").unwrap();
+    g.set_label_x("t [s]").unwrap();
+    g.set_label_y("y [m]").unwrap();
+    g.set_label_y2("v [m/s]").unwrap();
+    g.set_label_z("z").unwrap();
+    g.set_legend("bottom right box opaque").unwrap();
+    g.hide_legend().unwrap();
+    g.set_grid(false, 2.5, Color::new(0.25, 1., 0.)).unwrap();
+    g.set_grid(true, 1., Color::new(0., 0., 0.)).unwrap();
+    g.set_range("x", -1.5, 2.25, false, false).unwrap();
+    g.set_range("y", -0.0, 1e20, true, false).unwrap();
+    g.set_range("y2", 0.125, -3., false, true).unwrap();
+    g.set_range("z", 0., 0., true, true).unwrap();
+    g.set_aspect_ratio(-1.).unwrap();
+    g.set_aspect_ratio(0.6180339887).unwrap();
+    g.set_axes_square(true).unwrap();
+    g.set_axes_square(false).unwrap();
+    g.set_axes_equal().unwrap();
+    g.set_output_window_title("Window").unwrap();
+    g.set_canvas_size(800, 600).unwrap();
+    g.plot(
+        &[-0.0, 1e-7, 123456.7890125],
+        &[-2.5e-7, 5e-7, -1.],
+        "vector",
+        points,
+    )
+    .unwrap();
+    g.plot_file("data.dat", 1, 3, "file", points).unwrap();
+    g.plot_lines(&[1., 2.], &[3., 4.], "").unwrap();
+    g.replot().unwrap();
+    g.output_window(1, false).unwrap();
+    // Columns 2 and 0 of the matrix [1 2 3; 4 5 6].
+    g.plot_lines(&[3., 6.], &[1., 4.], "matrix").unwrap();
+    g.output_window(2, true).unwrap();
+    // ChFunctionInterp keeps its points sorted by x.
+    g.plot(
+        &[-1., 0.5, 3.],
+        &[0.25, 2., -4.],
+        "table",
+        " with linespoints ",
+    )
+    .unwrap();
+    g.output_png("a.png", 640, 480).unwrap();
+    g.plot_function(poly(0), (0., 1.), 0.1, "poly", lines)
+        .unwrap();
+    g.plot_function(poly(1), (-0.5, 0.25), 0.25, "der1", lines)
+        .unwrap();
+    g.plot_function(poly(2), (0., 0.3), 0.1, "der2", lines)
+        .unwrap();
+    g.plot_function(poly(5), (0., 0.2), 0.1, "der5", lines)
+        .unwrap();
+    g.plot_function(poly(0), (1., 1.), 0.5, "empty", lines)
+        .unwrap();
+    g.output_pdf("b.pdf").unwrap();
+    g.output_eps("c.eps", 5., 2.5, false).unwrap();
+    g.output_eps("d.eps", 4., 3., true).unwrap();
+    g.output_custom_terminal("e.svg", "set terminal svg size 350,262\n")
+        .unwrap();
+    g.output_png("f.png", 400, 300).unwrap();
+    g.start_subplot(2, 2, 0).unwrap();
+    g.plot_lines(&[0.], &[0.], "s0").unwrap();
+    g.start_subplot(2, 2, 1).unwrap();
+    g.plot_lines(&[1.], &[1.], "s1").unwrap();
+    g.plot_lines(&[1.], &[2.], "s1b").unwrap();
+    g.start_subplot(2, 2, 2).unwrap();
+    // The C++ ignores an index behind the current one or out of range.
+    assert!(g.start_subplot(2, 2, 1).is_none());
+    assert!(g.start_subplot(2, 2, 4).is_none());
+    g.plot_lines(&[2.], &[2.], "s2").unwrap();
+    g.start_subplot(2, 2, 3).unwrap();
+    g.plot_lines(&[3.], &[3.], "s3").unwrap();
+    g.end_subplot().unwrap();
+    g.end_subplot().unwrap();
+    g.set_color_sequence(2).unwrap();
+    g.set_color_sequence(3).unwrap();
+    g.finish().unwrap()
+}
+
+#[test]
+fn compiled_quirks_match_the_compiled_script() {
+    let expected = expected();
+    assert_eq!(expected.len(), 162);
+    let text = script(true);
+    let lines: Vec<&str> = text.split('\n').collect();
+    assert_eq!(lines.len(), expected.len());
+    for (i, (a, b)) in lines.iter().zip(&expected).enumerate() {
+        assert_eq!(a, b, "line {i}");
+    }
+}
+
+#[test]
+fn default_sets_the_seventh_matlab_linetype() {
+    // ChGnuPlot.h:128 writes linetype 6 for dark red, the seventh colour.
+    let mut expected = expected();
+    let at = expected
+        .iter()
+        .position(|l| l == "set linetype 6 lc rgb '#a2142f'")
+        .unwrap();
+    expected[at] = "set linetype 7 lc rgb '#a2142f'".into();
+    let text = script(false);
+    assert_eq!(text.split('\n').collect::<Vec<_>>(), expected);
+}
+
+#[test]
+fn rejected_commands_keep_the_script() {
+    let mut g = GnuPlot::new(Terminal::Qt);
+    g.set_label_y2("v").unwrap();
+    let before = g.clone().finish().unwrap();
+    assert!(g.command("a\0b").is_none());
+    for text in ["a\nb", "a\rb", "\u{7}"] {
+        assert!(g.set_label_x(text).is_none());
+        assert!(g.set_label_y(text).is_none());
+        assert!(g.set_label_y2(text).is_none());
+        assert!(g.set_label_z(text).is_none());
+        assert!(g.set_legend(text).is_none());
+        assert!(g.set_output_window_title(text).is_none());
+        assert!(g.plot_file(text, 1, 2, "t", "").is_none());
+        assert!(g.plot_file("f", 1, 2, text, "").is_none());
+        assert!(g.plot_file("f", 1, 2, "t", text).is_none());
+    }
+    assert!(g.set_range("w", 0., 1., false, false).is_none());
+    assert!(g.set_range("x", f64::NAN, 1., false, false).is_none());
+    assert!(g.set_aspect_ratio(f64::INFINITY).is_none());
+    assert_eq!(g.clone().finish().unwrap(), before);
+    // The flushing outputs reject a bad name before they write.
+    for bad in [
+        g.output_png("a\nb", 1, 1),
+        g.output_pdf("a\nb"),
+        g.output_eps("a\nb", 1., 1., true),
+        g.output_eps("e", f64::NAN, 1., true),
+        g.output_custom_terminal("a\nb", "set terminal svg\n"),
+    ] {
+        assert!(bad.is_none());
+    }
+    assert_eq!(g.clone().finish().unwrap(), before);
+    // The Qt terminal names of the Apple build.
+    g.set_output_window_title("w").unwrap();
+    g.output_window(3, false).unwrap();
+    let text = g.finish().unwrap();
+    assert!(text.contains("set term qt title 'w'\n\n# Figure 3\nset terminal qt 3\n"));
+}
