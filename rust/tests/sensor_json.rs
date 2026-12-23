@@ -420,3 +420,26 @@ fn optical_readers_reject_bad_files() {
         Err(JsonError::Invalid("Name"))
     );
 }
+
+#[test]
+fn a_camera_whose_ray_count_overflows_is_invalid() {
+    // 2^31 x 2^31 pixels times 2 x 2 rays is 2^64: the count must not wrap
+    // to zero, and 4294967295 x 4294967295 must not overflow an i64.
+    let camera = optical_files()[0].0.clone();
+    for (side, factor) in [(2_147_483_648_u64, 2), (4_294_967_295, 1), (65_536, 1)] {
+        let text = camera
+            .replace(
+                "1280,\n    \"Height\": 720",
+                &format!("{side},\n    \"Height\": {side}"),
+            )
+            .replace(
+                "\"Supersample Factor\": 2",
+                &format!("\"Supersample Factor\": {factor}"),
+            );
+        assert_eq!(
+            read_optical_sensor_json(&text, None, false),
+            Err(JsonError::Invalid("Width")),
+            "{side} {factor}"
+        );
+    }
+}

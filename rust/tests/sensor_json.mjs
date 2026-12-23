@@ -111,6 +111,9 @@ assert.equal((await readSensorJson(module, optical[9][0])).settings.returnMode, 
 await assert.rejects(readSensorJson(module, optical[3][0], { template: "Camera" }), RangeError);
 await assert.rejects(readSensorJson(module, optical[0][0].replace("ChFilterGrayscale", "ChFilterSobel")), RangeError);
 await assert.rejects(readSensorJson(module, optical[0][0].replace('"Width": 1280', '"Width": 0')), RangeError);
+// A ray count of 2^31 x 2^31 x 2 x 2 = 2^64 must not wrap to zero.
+await assert.rejects(readSensorJson(module, optical[0][0].replace('"Width": 1280', '"Width": 2147483648')
+    .replace('"Height": 720', '"Height": 2147483648')), RangeError);
 await assert.rejects(readSensorJson(module, optical[3][0].replace('"Sample Radius": 2', '"Sample Radius": 3')), RangeError);
 await assert.rejects(readSensorJson(module, optical[0][0], { compiledQuirks: 1 }), RangeError);
 await assert.rejects(readSensorJson(module, " ".repeat((1 << 20) + 1)), RangeError);

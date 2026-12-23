@@ -362,8 +362,10 @@ pub fn read_optical_sensor_json(
             } else {
                 LensModel::Pinhole
             };
-            let rays = (width * height) as u64 * (supersample * supersample) as u64;
-            if rays > MAX_CAMERA_RAYS {
+            // Width and height are below 2^32 and the factor below 2^13, so
+            // the count is formed in u128 without overflow.
+            let rays = (width as u128) * (height as u128) * (supersample as u128).pow(2);
+            if rays > u128::from(MAX_CAMERA_RAYS) {
                 return Err(JsonError::Invalid("Width"));
             }
             collection_window = optional(p, "Exposure Time")?;
