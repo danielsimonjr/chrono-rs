@@ -144,6 +144,8 @@ item or a test that never names the item.
 | src/chrono_swig/interface/core | 1 | 22 | 15 | 2 | 5 | 25.0% |
 | src/chrono_synchrono | 1 | 3 | 2 | 0 | 1 | 33.3% |
 | src/chrono_synchrono/agent | 6 | 83 | 46 | 0 | 37 | 44.6% |
+| src/chrono_synchrono/communication/dds | 5 | 70 | 0 | 70 | 0 | — |
+| src/chrono_synchrono/communication/dds/idl | 2 | 40 | 0 | 40 | 0 | — |
 | src/chrono_synchrono/controller | 1 | 9 | 0 | 0 | 9 | 100.0% |
 | src/chrono_synchrono/controller/driver | 1 | 22 | 12 | 0 | 10 | 45.5% |
 | src/chrono_synchrono/flatbuffer | 1 | 15 | 10 | 0 | 5 | 33.3% |
@@ -192,7 +194,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1511 | 29770 | 13948 | 1856 | 13966 | 50.0% |
+| **All folders** | 1518 | 29880 | 13948 | 1966 | 13966 | 50.0% |
 
 ## Entries by header
 
@@ -1399,6 +1401,13 @@ item or a test that never names the item.
 | [SynEnvironmentAgent.h](SynEnvironmentAgent.h.tsv) | 19 | 4 | 0 | 15 | 0 / 0 / 19 | 3 / 0 / 16 | 1 / 0 / 18 | 100.0% | 84.2% | 94.7% |
 | [SynSCMTerrainAgent.h](SynSCMTerrainAgent.h.tsv) | 17 | 15 | 0 | 2 | 2 / 0 / 15 | 15 / 0 / 2 | 3 / 0 / 14 | 88.2% | 11.8% | 82.4% |
 | [SynTrackedVehicleAgent.h](SynTrackedVehicleAgent.h.tsv) | 16 | 7 | 0 | 9 | 1 / 0 / 15 | 7 / 0 / 9 | 5 / 0 / 11 | 93.8% | 56.3% | 68.8% |
+| [SynDDSCommunicator.h](SynDDSCommunicator.h.tsv) | 18 | 0 | 18 | 0 | 0 / 18 / 0 | 0 / 18 / 0 | 0 / 18 / 0 | — | — | — |
+| [SynDDSListener.h](SynDDSListener.h.tsv) | 22 | 0 | 22 | 0 | 0 / 22 / 0 | 0 / 22 / 0 | 0 / 22 / 0 | — | — | — |
+| [SynDDSPublisher.h](SynDDSPublisher.h.tsv) | 8 | 0 | 8 | 0 | 0 / 8 / 0 | 0 / 8 / 0 | 0 / 8 / 0 | — | — | — |
+| [SynDDSSubscriber.h](SynDDSSubscriber.h.tsv) | 12 | 0 | 12 | 0 | 0 / 12 / 0 | 0 / 12 / 0 | 0 / 12 / 0 | — | — | — |
+| [SynDDSTopic.h](SynDDSTopic.h.tsv) | 10 | 0 | 10 | 0 | 0 / 10 / 0 | 0 / 10 / 0 | 0 / 10 / 0 | — | — | — |
+| [SynDDSMessage.h](SynDDSMessage.h.tsv) | 27 | 0 | 27 | 0 | 0 / 27 / 0 | 0 / 27 / 0 | 0 / 27 / 0 | — | — | — |
+| [SynDDSMessagePubSubTypes.h](SynDDSMessagePubSubTypes.h.tsv) | 13 | 0 | 13 | 0 | 0 / 13 / 0 | 0 / 13 / 0 | 0 / 13 / 0 | — | — | — |
 | [SynControllerFunctions.h](SynControllerFunctions.h.tsv) | 9 | 0 | 0 | 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 | 100.0% | 100.0% | 100.0% |
 | [SynMultiPathDriver.h](SynMultiPathDriver.h.tsv) | 22 | 12 | 0 | 10 | 10 / 0 / 12 | 11 / 0 / 11 | 11 / 0 / 11 | 54.5% | 50.0% | 50.0% |
 | [SynFlatBuffersManager.h](SynFlatBuffersManager.h.tsv) | 15 | 10 | 0 | 5 | 10 / 0 / 5 | 10 / 0 / 5 | 10 / 0 / 5 | 33.3% | 33.3% | 33.3% |
@@ -1709,7 +1718,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 29770 | 13948 | 1856 | 13966 | 10875 / 1860 / 17035 | 12663 / 1861 / 15246 | 12858 / 1874 / 15038 | 61.0% | 54.6% | 53.9% |
+| **All reviewed declarations** | 29880 | 13948 | 1966 | 13966 | 10875 / 1970 / 17035 | 12663 / 1971 / 15246 | 12858 / 1984 / 15038 | 61.0% | 54.6% | 53.9% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

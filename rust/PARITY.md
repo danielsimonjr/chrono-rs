@@ -35,12 +35,12 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 13948 | 1856 | 13966 | 50.0% |
-| Rust items | 10875 | 1860 | 17035 | 61.0% |
-| JavaScript items | 12663 | 1861 | 15246 | 54.6% |
-| Tests | 12858 | 1874 | 15038 | 53.9% |
+| Entries | 13948 | 1966 | 13966 | 50.0% |
+| Rust items | 10875 | 1970 | 17035 | 61.0% |
+| JavaScript items | 12663 | 1971 | 15246 | 54.6% |
+| Tests | 12858 | 1984 | 15038 | 53.9% |
 
-The audits of 1511 headers have 29770 entries.
+The audits of 1518 headers have 29880 entries.
 <!-- audits:end -->
 
 The inventory below names the Rust evidence and the next gap of each area.

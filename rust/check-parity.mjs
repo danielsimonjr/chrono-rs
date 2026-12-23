@@ -1867,6 +1867,13 @@ for (const path of [
     "src/chrono_parsers/yaml/ChParserCfdYAML.h",
     "src/chrono_swig/chrono_csharp/ChChronoCsharp.h",
     "src/chrono/ChCorePCH.h",
+    "src/chrono_synchrono/communication/dds/SynDDSCommunicator.h",
+    "src/chrono_synchrono/communication/dds/SynDDSListener.h",
+    "src/chrono_synchrono/communication/dds/SynDDSPublisher.h",
+    "src/chrono_synchrono/communication/dds/SynDDSSubscriber.h",
+    "src/chrono_synchrono/communication/dds/SynDDSTopic.h",
+    "src/chrono_synchrono/communication/dds/idl/SynDDSMessage.h",
+    "src/chrono_synchrono/communication/dds/idl/SynDDSMessagePubSubTypes.h",
 ]) {
     const audit = auditFile(path);
     const rows = declarationRows(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));
@@ -1917,13 +1924,6 @@ const unauditedHeaders = new Set([
     "src/chrono_synchrono/SynChronoManager.h",
     "src/chrono_synchrono/agent/SynWheeledVehicleAgent.h",
     "src/chrono_synchrono/communication/SynCommunicator.h",
-    "src/chrono_synchrono/communication/dds/SynDDSCommunicator.h",
-    "src/chrono_synchrono/communication/dds/SynDDSListener.h",
-    "src/chrono_synchrono/communication/dds/SynDDSPublisher.h",
-    "src/chrono_synchrono/communication/dds/SynDDSSubscriber.h",
-    "src/chrono_synchrono/communication/dds/SynDDSTopic.h",
-    "src/chrono_synchrono/communication/dds/idl/SynDDSMessage.h",
-    "src/chrono_synchrono/communication/dds/idl/SynDDSMessagePubSubTypes.h",
     "src/chrono_synchrono/communication/mpi/SynMPICommunicator.h",
     "src/chrono_synchrono/flatbuffer/message/SynFlatBuffers_generated.h",
     "src/chrono_synchrono/utils/SynDataPath.h",
