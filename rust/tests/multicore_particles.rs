@@ -433,3 +433,48 @@ fn container_masses_positions_and_force_queries() {
     assert!(sys.particle_body_contact(2).is_none());
     assert!(SystemNsc::new().particle_contact_forces().is_none());
 }
+
+#[test]
+fn rigid_particle_cohesion_keeps_separated_contacts_and_takes_the_smaller_value() {
+    // CorrectionRigidParticleBoundary: with contact_cohesion the depth is
+    // clamped to at most 0 before the bias max(depth / (h + alpha),
+    // -recovery); the cohesion of a contact is std::min<float> of the body
+    // and container values (ProjectRigidParticleBoundary).
+    use chrono_rs::collision::system::ParticleContact;
+    use chrono_rs::multicore_contact::constraints::Body;
+    let body = Body {
+        position: Vec3::ZERO,
+        rotation: Quat::IDENTITY,
+        active: true,
+        inverse_mass: 1.,
+        inverse_inertia: [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+    };
+    let contact = |depth: f64| ParticleContact {
+        particle: 0,
+        body: 0,
+        normal: Vec3::new(0., 0., 1.),
+        point: Vec3::new(0., 0., 0.1),
+        depth,
+    };
+    let pos = [Vec3::new(0., 0., 0.15)];
+    let rows = |cohesion: f64, depth: f64| {
+        let s = ParticleSettings {
+            contact_cohesion: cohesion,
+            contact_recovery_speed: 1.,
+            ..ParticleSettings::default()
+        };
+        let mut c = ParticleContainer::new(s).unwrap();
+        assert!(c.add(&pos, &[]));
+        let n = particle_neighbors(&pos, &s).unwrap();
+        c.rows(&n, &[contact(depth)], &[body], &[(0.5, 0.03)], 0.01, false)
+            .unwrap()
+    };
+    // Separated by 1 mm: without cohesion the row lets the gap close at
+    // 0.1 m/s; with cohesion it holds the particle (bias 0).
+    assert_eq!(rows(0., 0.001).bias[0], 0.001 / 0.01);
+    assert_eq!(rows(0.01, 0.001).bias[0], 0.);
+    // Penetrating: the bias is the same with and without cohesion.
+    assert_eq!(rows(0.01, -0.001).bias[0], rows(0., -0.001).bias[0]);
+    assert_eq!(rows(0.01, 0.001).block.boundary[0][1], 0.01f32 as f64);
+    assert_eq!(rows(0.05, 0.001).block.boundary[0][1], 0.03f32 as f64);
+}
