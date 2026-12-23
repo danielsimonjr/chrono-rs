@@ -6,7 +6,7 @@ ChLineBezier(filename)	37	rust/src/line_bezier.rs LineBezier::parse	parseLineBez
 ChLineBezier(source)	38	rust/src/line_bezier.rs LineBezier::clone	readLineBezierArchive	rust/tests/line_bezier.rs + rust/tests/line_bezier.mjs — Native shared copy, JS archive copy.
 ~ChLineBezier()	39	missing	missing	missing — Managed lifetimes.
 Clone	42	rust/src/line_bezier.rs LineBezier::clone	readLineBezierArchive	rust/tests/line_bezier.rs + rust/tests/line_bezier.mjs — Native shared copy, JS archive copy.
-GetType	45	rust/src/chrono_archive/bezier.rs LineBezier::to_archive	createLineBezier.type	rust/tests/line_bezier.rs + rust/tests/line_bezier.mjs — LINE_BEZIER.
+GetType	45	rust/src/chrono_archive/bezier.rs LineBezier::to_archive	createLineBezier.type	rust/tests/line_bezier.rs + rust/tests/line_bezier.mjs (not named) — LINE_BEZIER.
 SetClosed	47	missing	missing	missing — No-op upstream.
 SetComplexity	48	missing	missing	missing — No-op upstream.
 GetBoundingBox	51	rust/src/line_bezier.rs LineBezier::knot_bounds	createLineBezier.knotBounds	rust/tests/line_bezier.rs + rust/tests/line_bezier.mjs — Knot box can exclude interior curve points.

@@ -67,7 +67,7 @@ SetPosDt(const ChVector3d mposdt)	338	rust/src/field/deformation.rs internal_loa
 GetPosDt2()	340	missing: accelerations are not used by the element functions	missing	missing: no port
 SetPosDt2(const ChVector3d mposdtdt)	341	missing: accelerations are not used by the element functions	missing	missing: no port
 GetLoad()	343	missing: nodal loads of field models are not ported	missing	missing: no port
-SetLoad(const ChVector3d mF)	344	missing: nodal loads of field models are not ported	missing	missing: no port
+SetLoad(const ChVector3d mF)	344	rust/src/field/model.rs DeformationModel::set_load	missing	rust/tests/field_model.rs — A constant nodal force in N on a deformation field model.
 Vpos()	347	missing: collision auxiliary, not ported	missing	missing: no port
 State()	351	rust/src/field/deformation.rs internal_loads	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — x is the positions argument.
 StateDt()	353	rust/src/field/deformation.rs internal_loads	createFieldStressMaterial element	rust/tests/field_deformation.rs + rust/tests/field_deformation.mjs — dx/dt is the velocities argument.

@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 class CH_SENSOR_API ChDynamicsManager	41	rust/src/sensor/dynamic.rs DynamicsManager	createDynamicsManager	rust/tests/sensor_dynamics.rs + rust/tests/sensor_dynamics.mjs — 14 sensors on three bodies over 300 steps.
 ChDynamicsManager(ChSystem* chrono_system)	45	rust/src/sensor/dynamic.rs DynamicsManager::new	createDynamicsManager	rust/tests/sensor_dynamics.rs + rust/tests/sensor_dynamics.mjs — No system pointer: each update receives the time, the gravity and the bodies.
-~ChDynamicsManager()	47	rust/src/sensor/dynamic.rs DynamicsManager drop	createDynamicsManager	rust/tests/sensor_dynamics.rs + rust/tests/sensor_dynamics.mjs — Automatic cleanup.
+~ChDynamicsManager()	47	rust/src/sensor/dynamic.rs DynamicsManager drop	createDynamicsManager	missing — Rust drop; nothing to compare.
 void UpdateSensors()	50	rust/src/sensor/dynamic.rs DynamicsManager::update	createDynamicsManager update	rust/tests/sensor_dynamics.rs + rust/tests/sensor_dynamics.mjs + rust/src/sensor/dynamic.rs unit tests — Single precision launch times with a 1e-7 slack. Invalid input leaves every sensor unchanged.
 void AssignSensor(std::shared_ptr<ChSensor> sensor)	55	rust/src/sensor/dynamic.rs DynamicsManager::add	createDynamicsManager addSensor	rust/tests/sensor_dynamics.rs + rust/tests/sensor_dynamics.mjs — Sizes the lag queue as 1 + ceil((lag + window) rate). Duplicate checks are not needed: the manager owns each sensor.

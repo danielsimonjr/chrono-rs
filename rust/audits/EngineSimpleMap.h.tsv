@@ -1,10 +1,10 @@
 name	line	rust	js	evidence
 EngineSimpleMap(const std::string& filename)	35	rust/src/powertrain/engine.rs EngineModel::from_json	createPowertrain	rust/tests/powertrain_json.rs — Reads the file text.
 EngineSimpleMap(const rapidjson::Document& d)	36	rust/src/powertrain/engine.rs EngineModel::from_json	createPowertrain	rust/tests/powertrain_json.rs — Parsed document form.
-~EngineSimpleMap()	37	rust/src/powertrain/engine.rs drop	createPowertrain	rust/tests/powertrain_json.rs — Automatic cleanup.
-GetMaxEngineSpeed()	40	rust/src/powertrain/engine.rs EngineMap max_speed	createPowertrain	rust/tests/models_powertrain.rs + rust/tests/models_powertrain.mjs — Maximal Engine Speed RPM in rad/s; nonpositive values are rejected.
-SetEngineTorqueMaps(ChFunctionInterp& map0, ChFunctionInterp& mapF)	43	rust/src/powertrain/engine.rs curve	createPowertrain	rust/tests/models_powertrain.rs + rust/tests/models_powertrain.mjs — Map Zero Throttle and Map Full Throttle, RPM to rad/s.
+~EngineSimpleMap()	37	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
+GetMaxEngineSpeed()	40	rust/src/powertrain/engine.rs EngineMap max_speed	createPowertrain	rust/tests/models_powertrain.rs (not named) + rust/tests/models_powertrain.mjs — Maximal Engine Speed RPM in rad/s; nonpositive values are rejected. Reached through ConfiguredPowertrain::from_json.
+SetEngineTorqueMaps(ChFunctionInterp& map0, ChFunctionInterp& mapF)	43	rust/src/powertrain/engine.rs curve	createPowertrain	rust/tests/models_powertrain.rs (not named) + rust/tests/models_powertrain.mjs — Map Zero Throttle and Map Full Throttle, RPM to rad/s. Reached through ConfiguredPowertrain::from_json.
 Create(const rapidjson::Document& d)	48	rust/src/powertrain/engine.rs EngineModel::from_json	createPowertrain	rust/tests/powertrain_json.rs — Type Engine, Template EngineSimpleMap.
-m_max_engine_speed	50	rust/src/powertrain/engine.rs EngineMap max_speed	createPowertrain	rust/tests/models_powertrain.rs + rust/tests/models_powertrain.mjs — See GetMaxEngineSpeed.
-m_engine_map_full	52	rust/src/powertrain/engine.rs EngineMap full	createPowertrain	rust/tests/models_powertrain.rs + rust/tests/models_powertrain.mjs — Full-throttle knots.
-m_engine_map_zero	53	rust/src/powertrain/engine.rs EngineMap zero	createPowertrain	rust/tests/models_powertrain.rs + rust/tests/models_powertrain.mjs — Zero-throttle knots.
+m_max_engine_speed	50	rust/src/powertrain/engine.rs EngineMap max_speed	createPowertrain	rust/tests/models_powertrain.rs (not named) + rust/tests/models_powertrain.mjs — See GetMaxEngineSpeed. Reached through ConfiguredPowertrain::from_json.
+m_engine_map_full	52	rust/src/powertrain/engine.rs EngineMap full	createPowertrain	rust/tests/models_powertrain.rs (not named) + rust/tests/models_powertrain.mjs — Full-throttle knots. Reached through ConfiguredPowertrain::from_json.
+m_engine_map_zero	53	rust/src/powertrain/engine.rs EngineMap zero	createPowertrain	rust/tests/models_powertrain.rs (not named) + rust/tests/models_powertrain.mjs — Zero-throttle knots. Reached through ConfiguredPowertrain::from_json.

@@ -198,7 +198,21 @@ impl Mount<'_> {
         speed: f64,
         hinge_sign: f64,
     ) -> Option<(usize, Hub)> {
-        let upright = trial.add_body(self.component(u.mass, u.inertia, mirror(u.com, side))?);
+        let body = self.component(u.mass, u.inertia, mirror(u.com, side))?;
+        self.add_upright_body(trial, body, side, [toe, camber], speed, hinge_sign)
+    }
+
+    /// Add a finished upright body with its spindle, hub joint and axle shaft.
+    fn add_upright_body(
+        &self,
+        trial: &mut System,
+        body: Body,
+        side: f64,
+        [toe, camber]: [f64; 2],
+        speed: f64,
+        hinge_sign: f64,
+    ) -> Option<(usize, Hub)> {
+        let upright = trial.add_body(body);
         // The upright follows the chassis. Toe and camber apply to the spindle.
         let orientation = self.base.frame().rotation
             * Quat::from_axis_angle(Vec3::Z, -side * toe)

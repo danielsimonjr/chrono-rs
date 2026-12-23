@@ -121,7 +121,8 @@ fn rotated_parallelogram_closes_at_both_locks_and_during_reversal() {
         world.step(dt).unwrap();
         let state = steering_state(&world, steering.actuator).unwrap();
         let rate = before.map_or(0., |t| (target - t) / dt);
-        let half = 0.5 * (held - target);
+        // The residual of the last Update holds the previous target; the first step updates afresh.
+        let half = 0.5 * (held - before.unwrap_or(target));
         let speed = (rate - 2. * (half.sin() / dt).clamp(-0.6, 0.6)) / half.cos();
         held += dt * speed;
         before = Some(target);

@@ -6,7 +6,7 @@ GetFiberAngle()	102	rust/src/shell_ancf_3443.rs rotated_matrix	createAncfShell34
 GetMaterial()	105	rust/src/shell_ancf_3443.rs Layer::material	createAncfShell3443.element	rust/tests/fea_ancf_3443.rs + rust/tests/fea_ancf_3443.mjs — Public field of a layer.
 Layer(double thickness,	109	rust/src/shell_ancf_3443.rs new	createAncfShell3443.element	rust/tests/fea_ancf_3443.rs + rust/tests/fea_ancf_3443.mjs — A layer exists only inside an element, as in Chrono.
 GetNumNodes()	125	rust/src/ancf_core/solid.rs Solid::node_count	createAncfShell3443.mesh	rust/tests/fea_ancf_3443.rs + rust/tests/fea_ancf_3443.mjs — Four nodes.
-GetNumCoordsPosLevel()	128	rust/src/ancf_core/solid.rs Solid::size	createAncfShell3443.element	rust/tests/fea_ancf_3443.rs + rust/tests/fea_ancf_3443.mjs — 48 coordinates.
+GetNumCoordsPosLevel()	128	rust/src/ancf_core/solid.rs Solid::size	createAncfShell3443.element	rust/tests/fea_ancf_3443.rs (not named) + rust/tests/fea_ancf_3443.mjs — 48 coordinates.
 GetNumCoordsPosLevelActive()	131	rust/src/ancf_core.rs Mesh	createAncfShell3443.mesh	rust/tests/fea_ancf_3443.rs + rust/tests/fea_ancf_3443.mjs — The mesh drops the coordinates of fixed nodes from its system.
 GetNodeNumCoordsPosLevel(	134	rust/src/ancf_core.rs Mesh::node	createAncfShell3443.mesh	rust/tests/fea_ancf_3443.rs + rust/tests/fea_ancf_3443.mjs — Twelve coordinates per node.
 GetNodeNumCoordsPosLevelActive(	139	rust/src/ancf_core.rs Mesh::node	createAncfShell3443.mesh	rust/tests/fea_ancf_3443.rs + rust/tests/fea_ancf_3443.mjs — Fixed nodes keep their state in the mesh.
@@ -18,7 +18,7 @@ GetNodeB()	159	rust/src/ancf_core.rs Mesh::node	createAncfShell3443.mesh	rust/te
 GetNodeC()	162	rust/src/ancf_core.rs Mesh::node	createAncfShell3443.mesh	rust/tests/fea_ancf_3443.rs + rust/tests/fea_ancf_3443.mjs — Node access by number.
 GetNodeD()	165	rust/src/ancf_core.rs Mesh::node	createAncfShell3443.mesh	rust/tests/fea_ancf_3443.rs + rust/tests/fea_ancf_3443.mjs — Node access by number.
 AddLayer(	169	rust/src/shell_ancf_3443.rs new	createAncfShell3443.element	rust/tests/fea_ancf_3443.rs + rust/tests/fea_ancf_3443.mjs — The layers are an argument of the constructor; Chrono's later AddLayer after SetupInitial has no counterpart.
-GetNumLayers()	175	rust/src/ancf_core/solid.rs Solid::section_count	createAncfShell3443.element.properties	rust/tests/fea_ancf_3443.rs + rust/tests/fea_ancf_3443.mjs — Number of layers.
+GetNumLayers()	175	rust/src/ancf_core/solid.rs Solid::section_count	createAncfShell3443.element.properties	rust/tests/fea_ancf_3443.rs (not named) + rust/tests/fea_ancf_3443.mjs — Number of layers.
 GetLayer(size_t i)	178	rust/src/shell_ancf_3443.rs new	createAncfShell3443.element	rust/tests/fea_ancf_3443.rs + rust/tests/fea_ancf_3443.mjs — Layers are not read back.
 SetMidsurfaceOffset(	182	rust/src/shell_ancf_3443.rs new	createAncfShell3443.element	rust/tests/fea_ancf_3443.rs + rust/tests/fea_ancf_3443.mjs — Argument of the constructor; case 1 of the fixture has an offset.
 SetAlphaDamp(	185	rust/src/shell_ancf_3443.rs new	createAncfShell3443.element	rust/tests/fea_ancf_3443.rs + rust/tests/fea_ancf_3443.mjs — Argument of the constructor; case 4 of the fixture is below the threshold of Chrono.
@@ -41,8 +41,8 @@ EvaluateSectionDisplacement(	257	missing — empty in Chrono.	missing — empty 
 EvaluateSectionFrame(	268	missing — the quaternion of the section frame is for visualisation.	missing — the quaternion of the section frame is for visualisation.	missing — the quaternion of the section frame is for visualisation.
 EvaluateSectionPoint(	274	rust/src/ancf_core/solid.rs Solid::point	createAncfShell3443.element.point	rust/tests/fea_ancf_3443.rs + rust/tests/fea_ancf_3443.mjs — Four points per case.
 EvaluateSectionVelNorm(	277	rust/src/ancf_core/solid.rs Solid::point	createAncfShell3443.element.point	rust/tests/fea_ancf_3443.rs + rust/tests/fea_ancf_3443.mjs — The same map applied to the velocities.
-GetLoadableNumCoordsPosLevel()	283	rust/src/ancf_core/solid.rs Solid::size	createAncfShell3443.element	rust/tests/fea_ancf_3443.rs + rust/tests/fea_ancf_3443.mjs — 48 coordinates.
-GetLoadableNumCoordsVelLevel()	286	rust/src/ancf_core/solid.rs Solid::size	createAncfShell3443.element	rust/tests/fea_ancf_3443.rs + rust/tests/fea_ancf_3443.mjs — 48 coordinates.
+GetLoadableNumCoordsPosLevel()	283	rust/src/ancf_core/solid.rs Solid::size	createAncfShell3443.element	rust/tests/fea_ancf_3443.rs (not named) + rust/tests/fea_ancf_3443.mjs — 48 coordinates.
+GetLoadableNumCoordsVelLevel()	286	rust/src/ancf_core/solid.rs Solid::size	createAncfShell3443.element	rust/tests/fea_ancf_3443.rs (not named) + rust/tests/fea_ancf_3443.mjs — 48 coordinates.
 LoadableGetStateBlockPosLevel(	289	missing — ChLoadable solver interface; the Rust mesh assembles through its own dense index.	missing — ChLoadable solver interface; the Rust mesh assembles through its own dense index.	missing — ChLoadable solver interface; the Rust mesh assembles through its own dense index.
 LoadableGetStateBlockVelLevel(	292	missing — ChLoadable solver interface; the Rust mesh assembles through its own dense index.	missing — ChLoadable solver interface; the Rust mesh assembles through its own dense index.	missing — ChLoadable solver interface; the Rust mesh assembles through its own dense index.
 LoadableStateIncrement(	295	missing — ChLoadable solver interface; the Rust mesh assembles through its own dense index.	missing — ChLoadable solver interface; the Rust mesh assembles through its own dense index.	missing — ChLoadable solver interface; the Rust mesh assembles through its own dense index.
@@ -64,20 +64,20 @@ PrecomputeInternalForceMatricesWeightsPreInt()	381	rust/src/shell_ancf_3443.rs n
 ComputeInternalForcesContIntDamping(	385	rust/src/ancf_core/solid.rs Engine::internal_forces	createAncfShell3443.element.state	rust/tests/fea_ancf_3443.rs + rust/tests/fea_ancf_3443.mjs — Damped states of cases 1, 2 and 4.
 ComputeInternalForcesContIntNoDamping(	389	rust/src/ancf_core/solid.rs Engine::internal_forces	createAncfShell3443.element.state	rust/tests/fea_ancf_3443.rs + rust/tests/fea_ancf_3443.mjs — Undamped states of cases 0 and 3.
 ComputeInternalForcesContIntPreInt(	394	rust/src/ancf_core/solid.rs Engine::internal_forces	createAncfShell3443.element.state	rust/tests/fea_ancf_3443.rs + rust/tests/fea_ancf_3443.mjs — The pre-integration method of every case.
-ComputeInternalJacobianContIntDamping(	403	rust/src/ancf_core/solid.rs Engine::jacobian	createAncfShell3443.element.krm	rust/tests/fea_ancf_3443.rs + rust/tests/fea_ancf_3443.mjs — Damped Jacobians.
-ComputeInternalJacobianContIntNoDamping(	411	rust/src/ancf_core/solid.rs Engine::jacobian	createAncfShell3443.element.krm	rust/tests/fea_ancf_3443.rs + rust/tests/fea_ancf_3443.mjs — Undamped Jacobians.
+ComputeInternalJacobianContIntDamping(	403	rust/src/ancf_core/solid.rs Engine::jacobian	createAncfShell3443.element.krm	rust/tests/fea_ancf_3443.rs (not named) + rust/tests/fea_ancf_3443.mjs — Damped Jacobians.
+ComputeInternalJacobianContIntNoDamping(	411	rust/src/ancf_core/solid.rs Engine::jacobian	createAncfShell3443.element.krm	rust/tests/fea_ancf_3443.rs (not named) + rust/tests/fea_ancf_3443.mjs — Undamped Jacobians.
 ComputeInternalJacobianPreInt(	420	rust/src/ancf_core/solid.rs Solid::krm	createAncfShell3443.element.krm	rust/tests/fea_ancf_3443.rs + rust/tests/fea_ancf_3443.mjs — Keeps the damping coefficient below the threshold, as Chrono.
-CalcCoordVector(	423	rust/src/ancf_core/solid.rs columns	createAncfShell3443.element	rust/tests/fea_ancf_3443.rs + rust/tests/fea_ancf_3443.mjs — Coordinates are passed as one array.
-CalcCoordMatrix(	426	rust/src/ancf_core/solid.rs columns	createAncfShell3443.element	rust/tests/fea_ancf_3443.rs + rust/tests/fea_ancf_3443.mjs — Coordinates are passed as one array.
-CalcCoordDtVector(	429	rust/src/ancf_core/solid.rs columns	createAncfShell3443.element	rust/tests/fea_ancf_3443.rs + rust/tests/fea_ancf_3443.mjs — Velocities are passed as one array.
-CalcCoordDtMatrix(	432	rust/src/ancf_core/solid.rs columns	createAncfShell3443.element	rust/tests/fea_ancf_3443.rs + rust/tests/fea_ancf_3443.mjs — Velocities are passed as one array.
-CalcCombinedCoordMatrix(	436	rust/src/ancf_core/solid.rs columns	createAncfShell3443.element	rust/tests/fea_ancf_3443.rs + rust/tests/fea_ancf_3443.mjs — Coordinates and velocities are passed as arrays.
+CalcCoordVector(	423	rust/src/ancf_core/solid.rs columns	createAncfShell3443.element	rust/tests/fea_ancf_3443.rs (not named) + rust/tests/fea_ancf_3443.mjs — Coordinates are passed as one array.
+CalcCoordMatrix(	426	rust/src/ancf_core/solid.rs columns	createAncfShell3443.element	rust/tests/fea_ancf_3443.rs (not named) + rust/tests/fea_ancf_3443.mjs — Coordinates are passed as one array.
+CalcCoordDtVector(	429	rust/src/ancf_core/solid.rs columns	createAncfShell3443.element	rust/tests/fea_ancf_3443.rs (not named) + rust/tests/fea_ancf_3443.mjs — Velocities are passed as one array.
+CalcCoordDtMatrix(	432	rust/src/ancf_core/solid.rs columns	createAncfShell3443.element	rust/tests/fea_ancf_3443.rs (not named) + rust/tests/fea_ancf_3443.mjs — Velocities are passed as one array.
+CalcCombinedCoordMatrix(	436	rust/src/ancf_core/solid.rs columns	createAncfShell3443.element	rust/tests/fea_ancf_3443.rs (not named) + rust/tests/fea_ancf_3443.mjs — Coordinates and velocities are passed as arrays.
 Calc_Sxi_compact(	439	rust/src/shell_ancf_3443.rs Shell3443::shape	createAncfShell3443.element.shape	rust/tests/fea_ancf_3443.rs + rust/tests/fea_ancf_3443.mjs — Shape functions at six points of two slabs per case.
 Calc_Sxi_xi_compact(	442	rust/src/shell_ancf_3443.rs Shell3443::shape	createAncfShell3443.element.shape	rust/tests/fea_ancf_3443.rs + rust/tests/fea_ancf_3443.mjs — Derivative with respect to xi.
 Calc_Sxi_eta_compact(	450	rust/src/shell_ancf_3443.rs Shell3443::shape	createAncfShell3443.element.shape	rust/tests/fea_ancf_3443.rs + rust/tests/fea_ancf_3443.mjs — Derivative with respect to eta.
 Calc_Sxi_zeta_compact(	458	rust/src/shell_ancf_3443.rs Shell3443::shape	createAncfShell3443.element.shape	rust/tests/fea_ancf_3443.rs + rust/tests/fea_ancf_3443.mjs — Derivative with respect to zeta.
 Calc_Sxi_D(	467	rust/src/shell_ancf_3443.rs Shell3443::shape	createAncfShell3443.element.shape	rust/tests/fea_ancf_3443.rs + rust/tests/fea_ancf_3443.mjs — The three derivative blocks.
-Calc_J_0xi(	470	rust/src/ancf_core/solid.rs reference_gradient	createAncfShell3443.element.shape	rust/tests/fea_ancf_3443.rs + rust/tests/fea_ancf_3443.mjs — Reference Jacobian inside the determinant and the gradients.
+Calc_J_0xi(	470	rust/src/ancf_core/solid.rs reference_gradient	createAncfShell3443.element.shape	rust/tests/fea_ancf_3443.rs (not named) + rust/tests/fea_ancf_3443.mjs — Reference Jacobian inside the determinant and the gradients.
 Calc_det_J_0xi(	474	rust/src/ancf_core/solid.rs Solid::shape_at	createAncfShell3443.element.shape	rust/tests/fea_ancf_3443.rs + rust/tests/fea_ancf_3443.mjs — Determinant at six points of two slabs per case.
 RotateReorderStiffnessMatrix(	478	rust/src/shell_ancf_3443.rs rotated_matrix	createAncfShell3443.element	rust/tests/fea_ancf_3443.rs + rust/tests/fea_ancf_3443.mjs — Rotated matrix of every layer.
-GetStaticGQTables()	481	rust/src/ancf_core/solid.rs tensor_rule	createAncfShell3443.element	rust/tests/fea_ancf_3443.rs + rust/tests/fea_ancf_3443.mjs — Gauss rules of order 4, 2 and 7, 3.
+GetStaticGQTables()	481	rust/src/ancf_core/solid.rs tensor_rule	createAncfShell3443.element	rust/tests/fea_ancf_3443.rs (not named) + rust/tests/fea_ancf_3443.mjs — Gauss rules of order 4, 2 and 7, 3.

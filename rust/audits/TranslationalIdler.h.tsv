@@ -4,7 +4,7 @@ TranslationalIdler(document)	37	rust/src/driveline/track/idler.rs Idler::from_js
 ~TranslationalIdler()	38	missing	missing	missing — C++ subsystem ownership and destruction have no standalone object in the value API.
 GetCarrierMass()	40	rust/src/driveline/track/idler.rs Idler::carrier_mass	trackIdler().carrierMass	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — Read from the JSON description.
 GetCarrierInertia()	41	rust/src/driveline/track/idler.rs Idler::carrier_inertia	trackIdler().carrierInertia	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — Read from the JSON description.
-GetCarrierVisRadius()	42	rust/src/driveline/track/idler.rs Idler::carrier_vis_radius	trackIdler()	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — Read from the JSON description.
+GetCarrierVisRadius()	42	rust/src/driveline/track/idler.rs Idler::carrier_vis_radius	trackIdler()	rust/tests/track_idler.rs (not named) + rust/tests/track_idler.mjs — Read from the JSON description.
 GetPrismaticPitchAngle()	44	rust/src/driveline/track/idler.rs Idler::pitch_angle	trackIdler().pitchAngle	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — Read from the JSON description.
 GetTensionerForceCallback()	46	rust/src/driveline/track/idler.rs Idler::tension	trackIdlerTension()	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — A spring coefficient and damping coefficient, or spring and damper curve data, with the preload.
 GetTensionerFreeLength()	49	rust/src/driveline/track/idler.rs Tensioner::Spring	trackIdler().tensioner.freeLength	rust/tests/track_idler.rs + rust/tests/track_idler.mjs — Read from the JSON description.

@@ -1,11 +1,11 @@
 name	line	rust	js	evidence
-class ChApi ChLinkLockBrake : public ChLinkLock	28	rust/src/drive.rs Drive::brake, rust/src/driveline/track/drive/pair.rs M113TrackPair::step_driven	addSimpleBrake, stepDriven	rust/tests/track_pair.rs + rust/tests/track_pair.mjs + rust/tests/simple_brake.rs — Brake torque of ChTrackBrakeSimple compared with the C++ in track-brakes.csv; wheel brake self-tested.
+class ChApi ChLinkLockBrake : public ChLinkLock	28	rust/src/drive.rs Drive::brake, rust/src/driveline/track/drive/pair.rs M113TrackPair::step_driven	addSimpleBrake, stepDriven	rust/tests/track_pair.rs + rust/tests/track_pair.mjs (not named) + rust/tests/simple_brake.rs — Brake torque of ChTrackBrakeSimple compared with the C++ in track-brakes.csv; wheel brake self-tested.
 enum class Mode { ROTATION, TRANSLATEX }	30	rust/src/drive.rs Drive::brake (ROTATION only)	addSimpleBrake	rust/tests/simple_brake.rs — ROTATION only; TRANSLATEX missing.
 ChLinkLockBrake()	32	rust/src/drive.rs Drive::brake (starts released, modulation 0)	addSimpleBrake	rust/tests/simple_brake.rs — Zero command after install, as brake_torque 0. A brake row on an existing revolute; the C++ link is a free ChLinkLock.
 ChLinkLockBrake(const ChLinkLockBrake& other)	33	rust/src/drive.rs Drive (Copy)	missing	missing — Value copy; no test.
 ~ChLinkLockBrake()	34	missing	missing	missing — Rust and Wasm own the system lifetime; no explicit destruction.
 Clone() const	37	rust/src/drive.rs Drive (Copy)	missing	missing — No virtual clone API.
-UpdateForces(double time)	39	rust/src/drive.rs Drive::append (Brake branch), rust/src/driveline/track/drive/pair.rs M113TrackPair::step_driven	step, stepDriven	rust/tests/track_pair.rs + rust/tests/track_pair.mjs + rust/tests/simple_brake.rs — Torque opposed to the pre-step relative spin, compared with the C++ for the M113 track brake; the positive torque at exactly zero spin is self-tested only. Applied as an equal-bound impulse row.
+UpdateForces(double time)	39	rust/src/drive.rs Drive::append (Brake branch), rust/src/driveline/track/drive/pair.rs M113TrackPair::step_driven	step, stepDriven	rust/tests/track_pair.rs + rust/tests/track_pair.mjs (not named) + rust/tests/simple_brake.rs (not named) — Torque opposed to the pre-step relative spin, compared with the C++ for the M113 track brake; the positive torque at exactly zero spin is self-tested only. Applied as an equal-bound impulse row.
 SetDisabled(bool mdis)	41	missing	missing	missing — No disable flag.
 GetBrakeTorque() const	43	rust/src/drive.rs Drive::brake_state (capacity)	brakeState	rust/tests/simple_brake.rs — capacity = max_torque * modulation.
 SetBrakeTorque(double mset)	45	rust/src/drive.rs Drive::set_braking, rust/src/brake/simple.rs set_braking	setBraking	rust/tests/simple_brake.rs — Set as a command in [0, 1] times the maximum torque; negative torques refused.
@@ -13,5 +13,5 @@ GetStickingCoeff() const	47	missing	missing	missing — Sticking is never applie
 SetStickingCoeff(double mset)	51	missing	missing	missing — No numeric effect in the C++; the 0.99 lock of ChBrakeSimple is a different feature.
 GetBrakeMode() const	53	missing	missing	missing — ROTATION only.
 SetBrakeMode(Mode mmode)	55	missing	missing	missing — No TRANSLATEX brake force along X.
-ArchiveOut(ChArchiveOut& archive_out)	58	rust/src/drive/checkpoint.rs Drive::write (Brake)	checkpoint	rust/tests/simple_brake.rs — Binary checkpoint of max torque, modulation and lock flag; no C++ JSON archive.
-ArchiveIn(ChArchiveIn& archive_in)	61	rust/src/drive/checkpoint.rs Drive::read (Brake)	restore	rust/tests/simple_brake.rs — Replay from a checkpoint matches the original.
+ArchiveOut(ChArchiveOut& archive_out)	58	rust/src/drive/checkpoint.rs Drive::write (Brake)	checkpoint	rust/tests/simple_brake.rs (not named) — Binary checkpoint of max torque, modulation and lock flag; no C++ JSON archive.
+ArchiveIn(ChArchiveIn& archive_in)	61	rust/src/drive/checkpoint.rs Drive::read (Brake)	restore	rust/tests/simple_brake.rs (not named) — Replay from a checkpoint matches the original.
