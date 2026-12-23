@@ -1,13 +1,12 @@
 // MeshSphericalDecomposition through Wasm against dem-sphere-decomp.csv, with
-// the tolerance of dem_sphere_decomp.rs: counts exact, coordinates within 3
-// f32 steps (8 of 1281 coordinates differ, for a cause not found).
+// the tolerance of dem_sphere_decomp.rs: every count and coordinate exact.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { demSphereDecomposition } from "../web/chrono.mjs";
 
 const source = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
-const STEPS = 3;
+const STEPS = 0;
 const rows = (await readFile(new URL("dem-sphere-decomp.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
 const mesh = "v 0 0 0\nv 4 0 0\nv 0 4 0\nv 10 0 0\nv 13 0 0\nv 11.5 2.598076211353316 0\nv 20 0 0\n" +

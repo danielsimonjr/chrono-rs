@@ -5,8 +5,9 @@
 //! The arithmetic follows the compiled template in single precision: vector
 //! operations of `ChVector3<float>`, `Normalize` as a multiplication by the
 //! inverse length, and the products with the double literals `2.0` and `1.5`
-//! where the C++ widens them. The mesh is scaled and moved in double
-//! precision first, as `ChTriangleMeshConnected::Transform` does.
+//! where the C++ widens them. The coordinates of the mesh are rounded to
+//! single precision, as tinyobjloader reads them, then scaled and moved in
+//! double precision, as `ChTriangleMeshConnected::Transform` does.
 //!
 //! The C++ has no bound on its loops: a degenerate triangle or a radius far
 //! below the size of the mesh can run it out of memory, and the last row
@@ -55,8 +56,8 @@ fn normalize(a: V) -> V {
 
 /// The sphere centres of `MeshSphericalDecomposition` for the triangles
 /// `faces` over `vertices` (in the order of the mesh file), after each
-/// vertex `v` becomes `scaling * v + offset` component by component in
-/// double precision. All spheres have the radius `radius` (same length
+/// coordinate is rounded to f32, as tinyobjloader reads it, and becomes
+/// `scaling * v + offset` in double precision. All spheres have the radius `radius` (same length
 /// unit). Returns `None` for an empty face list, a face index out of range,
 /// a non-finite value, a radius that is not positive, more than `limit`
 /// centres, or a last row that would not end.
@@ -75,8 +76,12 @@ pub fn sphere_decomposition(
     {
         return None;
     }
+    // tinyobjloader stores the coordinates of the file as float (`real_t`)
+    // before Transform scales and moves them in double.
     let moved = |v: [f64; 3]| -> V {
-        std::array::from_fn(|k| (f64::from(scaling[k]) * v[k] + f64::from(offset[k])) as f32)
+        std::array::from_fn(|k| {
+            (f64::from(scaling[k]) * f64::from(v[k] as f32) + f64::from(offset[k])) as f32
+        })
     };
     let r = radius;
     let mut points: Vec<V> = Vec::new();

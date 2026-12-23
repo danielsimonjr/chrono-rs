@@ -1,19 +1,14 @@
 //! MeshSphericalDecomposition<float> of ChDemSphereDecomp.h against
 //! dem-sphere-decomp.csv. The centres are computed in single precision with
 //! the operations of the template in the same order and printed with nine
-//! digits. The counts of every case agree exactly and 1273 of the 1281
-//! coordinates agree bit for bit; 8 coordinates of cases 2 and 3 differ by up
-//! to 3 f32 steps, for a cause not found (every vector operation of the
-//! template is reproduced term by term). The tolerance below is that
-//! measured difference.
+//! digits, so they must agree exactly. The coordinates of the mesh are
+//! rounded to f32 first, as tinyobjloader stores them.
 use chrono_rs::{
     dem::decomp::{sphere_decomposition, MAX_SPHERES},
     surface::TriangleMesh,
 };
 
 const TABLE: &str = include_str!("dem-sphere-decomp.csv");
-/// Tolerance in f32 steps of each coordinate, declared before the comparison.
-const STEPS: u64 = 3;
 /// The mesh of the generator without its comments.
 pub const MESH: &str = "v 0 0 0\nv 4 0 0\nv 0 4 0\nv 10 0 0\nv 13 0 0\nv 11.5 2.598076211353316 0\nv 20 0 0\n\
 v 26 0 0\nv 21 1 0\nv 30 0 0\nv 38 0 0\nv 34 0.6 0\nv 0 10 1\nv 3 10 4\nv 0 13 2.5\nv 1 1 1\nv 2.5 1.2 1.1\n\
@@ -55,7 +50,7 @@ fn decomposition_matches_cpp() {
                 let steps =
                     (p[k].to_bits() as i64 - (r[3 + k] as f32).to_bits() as i64).unsigned_abs();
                 assert!(
-                    steps <= STEPS,
+                    steps == 0,
                     "case {c} centre {} axis {k}: {} vs {}",
                     r[2],
                     p[k],
