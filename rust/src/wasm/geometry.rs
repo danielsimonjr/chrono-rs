@@ -35,7 +35,6 @@ impl Input {
         DATA.set(numbers);
         count
     }
-
 }
 
 impl std::ops::Deref for Input {
