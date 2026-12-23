@@ -429,11 +429,14 @@ pub extern "C" fn motor_angle_setpoint_add(
     qz: f64,
     travel: f64,
 ) -> i32 {
+    // Frame::new normalizes, which would turn a zero or NaN rotation into a
+    // valid one: refuse it before.
+    let rotation = crate::math::Quat::new(qw, qx, qy, qz);
+    if !rotation.is_finite() || !rotation.norm().is_normal() {
+        return -1;
+    }
     WORLD.with_borrow_mut(|w| {
-        let frame = crate::math::Frame::new(
-            Vec3::new(px, py, pz),
-            crate::math::Quat::new(qw, qx, qy, qz),
-        );
+        let frame = crate::math::Frame::new(Vec3::new(px, py, pz), rotation);
         let axis = frame.rotation.normalized().rotate(Vec3::Z);
         let (Some(hinge), Some(drive)) = (
             Joint::lock_revolute(a, b, frame, w.bodies()),

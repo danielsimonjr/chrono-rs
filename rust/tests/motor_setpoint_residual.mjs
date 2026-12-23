@@ -1,5 +1,5 @@
 // Setpoint motors through Wasm: the table of motor_setpoint_residual.rs (compiled ChLinkMotorRotationAngle and
-// ChLinkMotorLinearPosition with a ChFunctionSetpoint, corrected toward the setpoint of the last step). Tolerance 1e-11
+// ChLinkMotorLinearPosition with a ChFunctionSetpoint, corrected toward the setpoint of the last step, the default). Tolerance 1e-11
 // relative to the larger of one and the expected value. Rejected calls leave the motor as it was.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -24,6 +24,9 @@ for (let scene = 0; scene < 2; scene++) {
     if (scene === 0) {
         assert.throws(() => world.addAngleSetpointMotor(body, truss, [0, 0, 0], [1, 0, 0, 0], 4), RangeError);
         assert.throws(() => world.addAngleSetpointMotor(body, body, [0, 0, 0], [1, 0, 0, 0], TRAVEL), RangeError);
+        assert.throws(() => world.addAngleSetpointMotor(body, truss, [0, 0, 0], [0, 0, 0, 0], TRAVEL), RangeError);
+        assert.throws(() => world.addAngleSetpointMotor(body, truss, [0, 0, 0], [1, 0, 0, 0], NaN), RangeError);
+        assert.throws(() => world.addAngleSetpointMotor(body, truss, [Infinity, 0, 0], [1, 0, 0, 0], TRAVEL), RangeError);
         motor = world.addAngleSetpointMotor(body, truss, [0, 0, 0], [1, 0, 0, 0], TRAVEL);
         assert.equal(motor, 1);
         assert.throws(() => world.setPositionSetpoint(motor, 0.1), RangeError);
@@ -32,10 +35,13 @@ for (let scene = 0; scene < 2; scene++) {
         motor = world.addLinearSetpointMotor(truss, body, [0, 0, 0], [0, 0, 1]);
         assert.equal(motor, 0);
         assert.throws(() => world.setPositionSetpoint(motor, NaN), RangeError);
+        assert.throws(() => world.setPositionSetpoint(motor, Infinity), RangeError);
         assert.throws(() => world.setSteering(motor, 0.1), RangeError);
     }
     assert.throws(() => world.setStaleResidual(motor, 1), RangeError);
     assert.throws(() => world.setStaleResidual(motor + 1, true), RangeError);
+    // The residual of the last Update is the default; switching off and on again changes nothing.
+    world.setStaleResidual(motor, false);
     world.setStaleResidual(motor, true);
     for (const v of rows.filter(r => r[0] === scene)) {
         if (scene === 0) world.setSteering(motor, -v[3] / TRAVEL);
