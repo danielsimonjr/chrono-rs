@@ -20,8 +20,9 @@ use mesh::{bounds, grid_size, FaceTree, Grid, Triangles, Welder};
 const MIN_EDGE: u32 = 2;
 /// Most parts, as `MaxConvexHullFragments`.
 const MAX_PARTS: usize = 100_000;
-/// Cells along the longest side fit a 10-bit coordinate.
-const MAX_CELLS: usize = 1022;
+/// Cells along the longest side. The other sides can have two more, and the
+/// far corner of the last cell must fit a 10-bit coordinate.
+const MAX_CELLS: usize = 1021;
 
 /// The settings of `ChConvexDecompositionVHACD::SetParameters`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -375,18 +376,20 @@ impl HullMap {
 /// `VHACD::Compute`: hulls as points and outward triangles. Points closer
 /// than a thousandth of the mesh size are welded first. No hulls for a mesh
 /// that welds to nothing. The triangles must index the points and the
-/// parameters must be valid.
+/// parameters must be valid. None if the splitting makes more than
+/// `max_parts` parts; merging needs memory for each pair of them.
 pub(super) fn decompose(
     points: &[Vec3],
     triangles: &[[u32; 3]],
     parameters: &DecompositionParameters,
-) -> Vec<(Vec<Vec3>, Triangles)> {
+    max_parts: usize,
+) -> Option<Vec<(Vec<Vec3>, Triangles)>> {
     let [lower, upper] = bounds(points.iter().copied());
     let center = (upper + lower) * 0.5;
     let d = upper - lower;
     let size = d.x.max(d.y).max(d.z);
     if !size.is_finite() || size <= 0. {
-        return Vec::new();
+        return Some(Vec::new());
     }
     let mut welder = Welder::default();
     let inverse = 1. / size;
@@ -398,10 +401,10 @@ pub(super) fn decompose(
         }
     }
     let Some(tree) = FaceTree::new(welder.points, welded) else {
-        return Vec::new();
+        return Some(Vec::new());
     };
     let grid = Grid::new(&tree, parameters.cells());
-    let hulls = split(&grid, parameters);
+    let hulls = split(&grid, parameters, max_parts)?;
     let mut output = Vec::new();
     let vertices = parameters.max_hull_vertices as usize;
     let reach = grid.scale * 4.;
@@ -423,16 +426,19 @@ pub(super) fn decompose(
         }
         output.push((hull.points, hull.triangles));
     }
-    output
+    Some(output)
 }
 
 /// `PerformConvexDecomposition` up to the final hulls in unit scale.
-fn split(grid: &Grid, parameters: &DecompositionParameters) -> Vec<Hull> {
+fn split(grid: &Grid, parameters: &DecompositionParameters, max_parts: usize) -> Option<Vec<Hull>> {
     let whole = Part::whole(grid);
     let overall = whole.volume;
     let mut pending = vec![whole];
     let mut done: Vec<Hull> = Vec::new();
     while !pending.is_empty() {
+        if pending.len() + done.len() > max_parts {
+            return None;
+        }
         let full = pending.len() + done.len() > MAX_PARTS;
         for part in std::mem::take(&mut pending) {
             if full || part.complete(parameters) {
@@ -444,7 +450,7 @@ fn split(grid: &Grid, parameters: &DecompositionParameters) -> Vec<Hull> {
     }
     let limit = parameters.max_hulls as usize;
     if done.len() <= limit {
-        return done;
+        return Some(done);
     }
     let hulls: Vec<Candidate> = done.into_iter().map(Candidate::new).collect();
     let mut queue = Queue::default();
@@ -487,8 +493,8 @@ fn split(grid: &Grid, parameters: &DecompositionParameters) -> Vec<Hull> {
         map.insert(next, combined);
     }
     let order = std::mem::take(&mut map.order);
-    order
+    let hulls = order
         .into_iter()
-        .filter_map(|id| map.remove(id).map(|c| c.hull))
-        .collect()
+        .filter_map(|id| map.remove(id).map(|c| c.hull));
+    Some(hulls.collect())
 }

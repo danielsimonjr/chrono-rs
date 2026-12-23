@@ -81,18 +81,25 @@ impl ConvexDecomposition {
     /// can merge other hulls, because `VHACDImpl::Clean` (VHACD.h:7018) keeps
     /// the queue of merge costs of the first.
     pub fn compute(&mut self) -> usize {
+        self.compute_within(usize::MAX).unwrap_or(0)
+    }
+
+    /// `compute` with at most `max_parts` parts before merging, which bounds
+    /// the memory: merging keeps a cost for each pair of parts. None, with the
+    /// previous hulls kept, if the splitting makes more.
+    pub fn compute_within(&mut self, max_parts: usize) -> Option<usize> {
         if self.points.is_empty() {
-            return 0;
+            return Some(0);
         }
         let triangles: Vec<[u32; 3]> = (0..self.points.len() as u32)
             .step_by(3)
             .map(|i| [i, i + 1, i + 2])
             .collect();
-        self.hulls = decompose(&self.points, &triangles, &self.parameters)
+        self.hulls = decompose(&self.points, &triangles, &self.parameters, max_parts)?
             .into_iter()
             .map(|(points, triangles)| DecompositionHull { points, triangles })
             .collect();
-        self.hulls.len()
+        Some(self.hulls.len())
     }
 
     /// `GetHullCount` and `GetConvexHullResult`.

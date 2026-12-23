@@ -1009,7 +1009,7 @@ Archives cover the solids, triangle, segment, arc, path, B-spline, NURBS line an
 
 ### Convex decomposition
 
-`collision::ConvexDecomposition` is `ChConvexDecompositionVHACD`: it approximates a closed mesh with outward triangles by convex hulls. It is a Rust port of the V-HACD 4.1 library that Chrono bundles and returns the same hulls, vertices and triangles in the same order. Points closer than a thousandth of the mesh size are welded first. `DecompositionParameters` holds the arguments of `SetParameters`; a resolution that needs more than 1022 cells along the longest side is rejected, and the Wasm export stops at 110 cells and 131,072 triangles to bound its memory. `ChConvexDecompositionHACDv2`, the older library behind the same interface, is not ported.
+`collision::ConvexDecomposition` is `ChConvexDecompositionVHACD`: it approximates a closed mesh with outward triangles by convex hulls. It is a Rust port of the V-HACD 4.1 library that Chrono bundles and returns the same hulls, vertices and triangles in the same order. Points closer than a thousandth of the mesh size are welded first. `DecompositionParameters` holds the arguments of `SetParameters`; a resolution that needs more than 1021 cells along the longest side is rejected. To bound its memory, the Wasm export stops at 110 cells, 131,072 triangles and 1024 parts before merging; `compute_within` sets such a limit in Rust. `ChConvexDecompositionHACDv2`, the older library behind the same interface, is not ported.
 
 ```js
 const d = await createConvexDecomposition(module);

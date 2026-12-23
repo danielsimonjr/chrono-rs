@@ -6,10 +6,11 @@ use crate::math::Vec3;
 use crate::surface::Triangle;
 use std::cell::RefCell;
 
-/// Triangles and grid cells that keep one computation within the memory of a
-/// Wasm call.
+/// Triangles, grid cells and parts before merging that keep one computation
+/// within the memory of a Wasm call.
 const MAX_TRIANGLES: usize = 1 << 17;
 const MAX_CELLS: usize = 110;
+const MAX_PARTS: usize = 1024;
 
 thread_local! {
     static VALUE: RefCell<ConvexDecomposition> = RefCell::default();
@@ -32,7 +33,7 @@ pub extern "C" fn convex_decomposition_add() -> bool {
                 && value.triangle_count() + data.len() / 9 <= MAX_TRIANGLES
                 && data.iter().all(|x| x.is_finite());
             if ok {
-                for t in data.chunks_exact(9) {
+                for t in data.as_chunks::<9>().0 {
                     let corner = |i: usize| Vec3::new(t[i], t[i + 1], t[i + 2]);
                     value.add_triangle(Triangle([corner(0), corner(3), corner(6)]));
                 }
@@ -65,15 +66,16 @@ pub extern "C" fn convex_decomposition_set_parameters(
         && VALUE.with_borrow_mut(|value| value.set_parameters(parameters))
 }
 
-/// `ComputeConvexDecomposition`: the number of hulls, or -1 without
-/// triangles, with the previous hulls kept.
+/// `ComputeConvexDecomposition`: the number of hulls, or -1, with the
+/// previous hulls kept, without triangles or if the splitting makes more than
+/// 1024 parts.
 #[no_mangle]
 pub extern "C" fn convex_decomposition_compute() -> i32 {
     VALUE.with_borrow_mut(|value| {
         if value.triangle_count() == 0 {
             return -1;
         }
-        value.compute() as i32
+        value.compute_within(MAX_PARTS).map_or(-1, |n| n as i32)
     })
 }
 

@@ -1,5 +1,9 @@
 //! The incremental convex hull of V-HACD (`ConvexHull` and `QuickHull`), with
 //! the vertex tree that finds the farthest point in a direction.
+//!
+//! `surface::ConvexHull` is the general hull of the library. This one exists
+//! because the split and merge decisions depend on V-HACD's own tolerances,
+//! face order and exact side test.
 use super::googol::Googol;
 use crate::math::Vec3;
 use std::{collections::VecDeque, sync::OnceLock};

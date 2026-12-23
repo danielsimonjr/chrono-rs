@@ -127,6 +127,12 @@ fn mesh_input_limits_and_reset() {
     assert!((volume - 1.21875).abs() < 0.05, "{volume}");
     assert!(whole.hull_mesh(99).is_none() && whole.hull_corners(99).is_none());
 
+    // Too many parts leave the hulls as they were.
+    let hulls = whole.hulls().to_vec();
+    assert_eq!(whole.compute_within(3), None);
+    assert_eq!(whole.hulls(), hulls);
+    assert_eq!(whole.compute_within(1024), Some(hulls.len()));
+
     let before = whole.parameters();
     let base = DecompositionParameters::default();
     for bad in [
@@ -158,6 +164,13 @@ fn mesh_input_limits_and_reset() {
         assert!(!whole.set_parameters(bad), "{bad:?}");
     }
     assert_eq!(whole.parameters(), before);
+    // 1022 cells would put a corner of the last cell past ten bits.
+    let cells = |resolution| {
+        let p = DecompositionParameters { resolution, ..base };
+        p.valid().then(|| p.cells())
+    };
+    let finest = (300_000_000..600_000_000).step_by(100_000).map_while(cells);
+    assert_eq!(finest.last(), Some(1021));
     let nan = Vec3::new(f64::NAN, 0., 0.);
     assert!(!whole.add_triangle(Triangle([nan, Vec3::X, Vec3::Y])));
     whole.reset();

@@ -18935,14 +18935,16 @@ export async function createCollisionModels(source) {
 export async function createConvexDecomposition(source) {
     const wasm = await instantiate(source);
     const count = n => (check(Number.isInteger(n) && n >= 0 && n <= 0xffffffff), n);
+    let triangleCount = 0;
     return {
         // Drop the triangles and hulls and keep the parameters.
-        reset() { wasm.convex_decomposition_reset(); },
+        reset() { wasm.convex_decomposition_reset(); triangleCount = 0; },
         // Triangles as [[a, b, c], ...] with xyz corners.
         addTriangles(triangles) {
             check(Array.isArray(triangles) && triangles.length <= 2 ** 17 && triangles.every(t => Array.isArray(t) && t.length === 3));
             writeVectors(wasm, wasm.mesh_values, triangles.flat().flatMap(vector));
             check(wasm.convex_decomposition_add());
+            triangleCount += triangles.length;
         },
         addMesh({ vertices, faces }) {
             check(Array.isArray(vertices) && Array.isArray(faces));
@@ -18954,8 +18956,14 @@ export async function createConvexDecomposition(source) {
             check(wasm.convex_decomposition_set_parameters(count(maxHulls), count(maxHullVertices), count(resolution),
                 volumeErrorPercent, count(maxRecursionDepth), shrinkWrap));
         },
-        // Replace the hulls; returns their number, 0 without triangles.
-        compute() { return Math.max(0, wasm.convex_decomposition_compute()); },
+        // Replace the hulls; returns their number, 0 without triangles. Throws, with the hulls kept, where the splitting
+        // makes more than 1024 parts: allow a larger error, a lower depth or a coarser grid.
+        compute() {
+            if (triangleCount === 0) return 0;
+            const n = wasm.convex_decomposition_compute();
+            check(n >= 0);
+            return n;
+        },
         get hullCount() { return wasm.convex_decomposition_count(); },
         // {vertices, faces} of one hull with outward faces, or null past the end.
         hull(index) {

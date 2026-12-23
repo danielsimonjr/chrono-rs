@@ -72,7 +72,17 @@ const offset = wasm.mesh_values(box.length) >>> 0;
 new Float64Array(wasm.memory.buffer, offset, box.length).set(box);
 assert.equal(wasm.convex_decomposition_add(), 1);
 assert.equal(wasm.convex_decomposition_set_parameters(256, 64, 440000, 0, 2, 1), 1);
-assert.ok(wasm.convex_decomposition_compute() > 0);
+const parts = wasm.convex_decomposition_compute();
+assert.ok(parts > 0);
+// Unlimited splitting makes more parts than one call may merge or keep.
+for (const hulls of [1, 0xffffffff]) {
+    assert.equal(wasm.convex_decomposition_set_parameters(hulls, 64, 440000, 0, 32, 1), 1);
+    assert.equal(wasm.convex_decomposition_compute(), -1);
+    assert.equal(wasm.convex_decomposition_count(), parts);
+}
+// A few hundred parts merged into one.
+assert.equal(wasm.convex_decomposition_set_parameters(1, 64, 440000, 0, 8, 1), 1);
+assert.equal(wasm.convex_decomposition_compute(), 1);
 const memory = wasm.memory.buffer.byteLength / 2 ** 20;
 assert.ok(memory < 96, `${memory} MiB`);
 console.log(`convex-decomposition: ${cases.length} cases, ${count} triangles, largest error ${worst}, block ${memory} MiB`);
