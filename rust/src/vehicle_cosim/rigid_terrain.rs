@@ -62,13 +62,8 @@ impl Default for TerrainMaterial {
     }
 }
 
-/// Tangential displacement model of `ChSystemSMC`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TangentialModel {
-    None,
-    OneStep,
-    MultiStep,
-}
+/// Tangential displacement model of `ChSystemSMC`, shared with the physical SMC law.
+pub use crate::physics::TangentialModel;
 
 /// `ChVehicleCosimTerrainNodeRigid` (SMC).
 #[derive(Clone, Debug)]

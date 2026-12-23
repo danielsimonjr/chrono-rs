@@ -146,3 +146,11 @@ fn coulomb_cap_and_threshold_branches_are_exercised() {
     assert_eq!(edge.len(), 4);
     assert!(edge.iter().all(|r| (r[2] == 0.5) == (r[25] != 0.)));
 }
+
+#[test]
+fn one_tangential_model_for_the_physical_law_and_the_cosimulation_terrain() {
+    // ChSystemSMC::TangentialDisplacementModel has one Rust type: the co-simulation terrain re-exports it.
+    let terrain = chrono_rs::vehicle_cosim::RigidTerrain::default();
+    let model: TangentialModel = terrain.tangential;
+    assert_eq!(model, TangentialModel::OneStep);
+}
