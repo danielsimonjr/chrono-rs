@@ -13,7 +13,7 @@ struct CH_MODELS_API BoxShape	120	missing: collision shapes	missing	missing — 
 struct CH_MODELS_API SphereShape	127	missing: collision shapes	missing	missing — Collision and visualization shapes are not modeled.
 struct CH_MODELS_API CylinderShape	133	missing: collision shapes	missing	missing — Collision and visualization shapes are not modeled.
 struct CH_MODELS_API MeshShape	141	missing: collision shapes	missing	missing — Collision and visualization shapes are not modeled.
-class CH_MODELS_API RS_Part	152	rust/src/robot/part.rs centroidal_body	createRoboSimian().parts	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — partial: mass, reference frame, center of mass and world inertia of each body are compared with the C++ fixture; there is no part object with visualization type or collision shapes. Reached through RoboSimian::parts.
+class CH_MODELS_API RS_Part	152	rust/src/robot/part.rs centroidal_body	createRoboSimian().parts	rust/tests/robot_robosimian.rs (not named) + rust/tests/robot_robosimian.mjs — partial: mass, reference frame, center of mass and world inertia of each body are compared with the C++ fixture; there is no part object with visualization type or collision shapes. Reached through RoboSimian::parts.
 GetName()	157	rust/src/robot/robosimian.rs RoboSimian::part_names	missing	rust/tests/robot_robosimian.rs — Body names in creation order.
 SetName()	158	missing: renaming	missing	missing — Names are fixed at construction.
 SetVisualizationType()	159	missing: visualization assets	missing	missing — Assets are not modeled.
@@ -23,13 +23,13 @@ GetRot()	163	rust/src/robot/robosimian.rs RoboSimian::parts	parts()	rust/tests/r
 class CH_MODELS_API RS_Chassis	189	rust/src/robot/robosimian.rs RoboSimian::new	parts()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Chassis mass and frame.
 Initialize()	195	rust/src/robot/robosimian.rs RoboSimian::new	createRoboSimian	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Chassis at the base pose.
 EnableCollision()	198	missing: collision shapes	missing	missing — Collision shapes are not modeled.
-class CH_MODELS_API RS_Sled	214	rust/src/robot/robosimian.rs RoboSimian::new	sled option	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Sled mass, frame and weld.
-Initialize()	220	rust/src/robot/robosimian.rs RoboSimian::new	sled option	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Sled pose relative to the chassis.
+class CH_MODELS_API RS_Sled	214	rust/src/robot/robosimian.rs RoboSimian::new	createRoboSimian (sled option)	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Sled mass, frame and weld.
+Initialize()	220	rust/src/robot/robosimian.rs RoboSimian::new	createRoboSimian (sled option)	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Sled pose relative to the chassis.
 EnableCollision()	226	missing: collision shapes	missing	missing — Collision shapes are not modeled.
 class CH_MODELS_API RS_WheelDD	243	missing: unused part	missing	missing — The C++ model does not create the direct-drive wheels.
-class CH_MODELS_API Link	261	rust/src/robot/robosimian.rs LinkMass	createRoboSimian().parts	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — partial: the tabulated mass, center of mass, moments and products of inertia reach the compared body mass properties; the mesh name, offset and color of the C++ Link are absent. Reached through RoboSimian::parts.
-struct CH_MODELS_API LinkData	287	rust/src/robot/robosimian.rs LINK_NAMES	createRoboSimian().parts	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Names and order of the ten included limb bodies; link0, which the C++ table does not include, is not a body. The compared body order follows it. Reached through RoboSimian::parts.
-struct CH_MODELS_API JointData	296	rust/src/robot/robosimian.rs JointData	createRoboSimian().links	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — The C++ joint table rows (name, parent, child, weld flag, xyz, rpy, axis) give the joint frames and kinds compared with the C++ fixture. Reached through RoboSimian::joints.
+class CH_MODELS_API Link	261	rust/src/robot/robosimian.rs LinkMass	createRoboSimian().parts	rust/tests/robot_robosimian.rs (not named) + rust/tests/robot_robosimian.mjs — partial: the tabulated mass, center of mass, moments and products of inertia reach the compared body mass properties; the mesh name, offset and color of the C++ Link are absent. Reached through RoboSimian::parts.
+struct CH_MODELS_API LinkData	287	rust/src/robot/robosimian.rs LINK_NAMES	createRoboSimian().parts	rust/tests/robot_robosimian.rs (not named) + rust/tests/robot_robosimian.mjs — Names and order of the ten included limb bodies; link0, which the C++ table does not include, is not a body. The compared body order follows it. Reached through RoboSimian::parts.
+struct CH_MODELS_API JointData	296	rust/src/robot/robosimian.rs JointData	createRoboSimian().links	rust/tests/robot_robosimian.rs (not named) + rust/tests/robot_robosimian.mjs — The C++ joint table rows (name, parent, child, weld flag, xyz, rpy, axis) give the joint frames and kinds compared with the C++ fixture. Reached through RoboSimian::joints.
 class CH_MODELS_API RS_Limb	308	rust/src/robot/robosimian.rs RoboSimian::new	parts() links()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Ten bodies and ten joints per limb.
 Initialize()	320	rust/src/robot/robosimian.rs RoboSimian::new	createRoboSimian	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Chain traversal from the chassis.
 SetVisualizationType()	328	missing: visualization assets	missing	missing — Assets are not modeled.
@@ -71,7 +71,7 @@ GetChassisPos()	469	rust/src/robot/robosimian.rs RoboSimian::parts	parts()	rust/
 GetChassisRot()	472	rust/src/robot/robosimian.rs RoboSimian::parts	parts()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Body 0 at assembly.
 GetSled()	475	rust/src/robot/robosimian.rs RoboSimian::parts	parts()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Body 1 when the robot has a sled.
 GetSledBody()	478	rust/src/robot/robosimian.rs RoboSimian::parts	parts()	rust/tests/robot_robosimian.rs + rust/tests/robot_robosimian.mjs — Body 1 when the robot has a sled.
-GetLimb()	481	rust/src/robot/robosimian.rs RoboSimian::limb_first_body	missing	rust/tests/robot_robosimian.rs — First body of a limb.
+GetLimb()	481	rust/src/robot/robosimian.rs RoboSimian::limb_first_body	missing	rust/tests/robot_robosimian.rs (not named) — First body of a limb.
 GetWheelBody()	484	rust/src/robot/robosimian.rs RoboSimian::wheel_body	missing	rust/tests/robot_robosimian.rs — Wheel body index.
 GetWheelPos()	487	missing: robot dynamics	missing	missing — Stepping and the motor state are not modeled.
 GetWheelAngVelocity()	490	missing: robot dynamics	missing	missing — Stepping and the motor state are not modeled.

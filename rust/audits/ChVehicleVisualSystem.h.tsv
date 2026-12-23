@@ -6,10 +6,10 @@ AttachDriver(ChDriver* driver)	45	missing	missing	missing — Pointer bookkeepin
 AttachTerrain(ChTerrain* terrain)	48	missing	missing	missing — Pointer bookkeeping.
 SetStepsize(double val)	58	missing	missing	missing — The chase camera step size; see Chase::update.
 SetChaseCameraState(utils::ChChaseCamera::State state)	61	rust/src/render/camera.rs Chase::set_mode	createRenderScene.chaseCamera().mode	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Forwards to ChChaseCamera::SetState.
-SetChaseCameraPosition(const ChVector3d& pos)	65	rust/src/render/camera.rs Chase::fix	createRenderScene.chaseCamera().fix	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Forwards to ChChaseCamera::SetCameraPos.
-SetChaseCameraPosition(const ChVector3d& camera_pos, const ChVector3d& camera_target)	69	rust/src/render/camera.rs Chase::fix	createRenderScene.chaseCamera().fix	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Forwards to ChChaseCamera::SetCameraPos with a target.
+SetChaseCameraPosition(const ChVector3d& pos)	65	rust/src/render/camera.rs Chase::fix	createRenderScene.chaseCamera().fix	rust/tests/vsg_display.rs (not named) + rust/tests/vsg_display.mjs — Forwards to ChChaseCamera::SetCameraPos.
+SetChaseCameraPosition(const ChVector3d& camera_pos, const ChVector3d& camera_target)	69	rust/src/render/camera.rs Chase::fix	createRenderScene.chaseCamera().fix	rust/tests/vsg_display.rs (not named) + rust/tests/vsg_display.mjs — Forwards to ChChaseCamera::SetCameraPos with a target.
 SetChaseCameraAngle(double angle)	72	rust/src/render/camera.rs Chase::set_angle	createRenderScene.chaseCamera().angle	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Forwards to ChChaseCamera::SetCameraAngle.
-SetChaseCameraMultipliers(double minMult, double maxMult)	75	rust/src/render/camera.rs Chase::limits	missing	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Forwards to ChChaseCamera::SetMultLimits; JavaScript uses the default limits.
+SetChaseCameraMultipliers(double minMult, double maxMult)	75	rust/src/render/camera.rs Chase::limits	missing	rust/tests/vsg_display.rs (not named) + rust/tests/vsg_display.mjs — Forwards to ChChaseCamera::SetMultLimits; JavaScript uses the default limits.
 Synchronize(double time, const DriverInputs& driver_inputs)	78	missing	missing	missing — Stores the driver inputs for the on-screen display.
 Advance(double step)	81	missing	missing	missing — Virtual no-op in the base class.
 GetStepRTF() const	85	missing	missing	missing — Wall-clock real-time factor; not deterministic.

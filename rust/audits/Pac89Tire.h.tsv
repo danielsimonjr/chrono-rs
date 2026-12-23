@@ -2,8 +2,8 @@ name	line	rust	js	evidence
 Pac89Tire(const std::string& filename)	36	rust/src/wheel/pac89.rs Pac89Tire::from_json	addHandlingWheel	rust/tests/tire_handling_model.rs + rust/tests/tire_handling_model.mjs — Parameter files and replay.
 Pac89Tire(const rapidjson::Document& d)	37	rust/src/wheel/pac89.rs Pac89Tire::from_json	addHandlingWheel	rust/tests/tire_handling_model.rs + rust/tests/tire_handling_model.mjs — Parameter files and replay.
 ~Pac89Tire()	38	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
-GetNormalStiffnessForce(double depth) const override	40	rust/src/wheel/pac89.rs Pac89Tire::vertical_force	wheelState	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Force column of the sweep.
-GetNormalDampingForce(double depth, double velocity) const override	47	rust/src/wheel/pac89.rs Pac89Tire::vertical_force	wheelState	rust/tests/tire_handling.rs + rust/tests/tire_handling.mjs — Fast unloading rows of the sweep.
+GetNormalStiffnessForce(double depth) const override	40	rust/src/wheel/pac89.rs Pac89Tire::vertical_force	wheelState	rust/tests/tire_handling.rs (not named) + rust/tests/tire_handling.mjs — Force column of the sweep.
+GetNormalDampingForce(double depth, double velocity) const override	47	rust/src/wheel/pac89.rs Pac89Tire::vertical_force	wheelState	rust/tests/tire_handling.rs (not named) + rust/tests/tire_handling.mjs — Fast unloading rows of the sweep.
 SetPac89Params()	56	rust/src/wheel/pac89.rs Pac89Tire::from_json	addHandlingWheel	rust/tests/tire_handling_model.rs + rust/tests/tire_handling_model.mjs — Parameters come from the description.
 AddVisualizationAssets(VisualizationType vis)	58	missing — render assets only	missing	missing — Visualization only; the Rust port has no render assets.
 RemoveVisualizationAssets()	59	missing — render assets only	missing	missing — Visualization only; the Rust port has no render assets.

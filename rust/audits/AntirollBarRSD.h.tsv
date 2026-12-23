@@ -4,18 +4,18 @@ AntirollBarRSD(const rapidjson::Document& d)	37	rust/src/antiroll.rs AntirollBar
 ~AntirollBarRSD()	38	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
 getArmMass()	40	rust/src/antiroll.rs AntirollBarSpec::mass	addAntirollBar	rust/tests/antiroll_inertia.rs + rust/tests/antiroll_inertia.mjs — Arm Mass.
 getArmInertia()	41	rust/src/antiroll.rs AntirollBarSpec::inertia	addAntirollBar	rust/tests/antiroll_inertia.rs + rust/tests/antiroll_inertia.mjs — Arm Inertia.
-getArmLength()	43	rust/src/antiroll.rs AntirollBarSpec::length	addAntirollBar	rust/tests/antiroll_inertia.rs + rust/tests/antiroll_inertia.mjs — Arm Length.
-getArmWidth()	44	rust/src/antiroll.rs AntirollBarSpec::width	addAntirollBar	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Arm Width.
-getDroplinkHeight()	45	rust/src/antiroll.rs AntirollBarSpec::height	addAntirollBar	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Droplink Height.
+getArmLength()	43	rust/src/antiroll.rs AntirollBarSpec::length	addAntirollBar	rust/tests/antiroll_inertia.rs (not named) + rust/tests/antiroll_inertia.mjs — Arm Length.
+getArmWidth()	44	rust/src/antiroll.rs AntirollBarSpec::width	addAntirollBar	rust/tests/axle_replay.rs (not named) + rust/tests/axle_replay.mjs — Arm Width.
+getDroplinkHeight()	45	rust/src/antiroll.rs AntirollBarSpec::height	addAntirollBar	rust/tests/axle_replay.rs (not named) + rust/tests/axle_replay.mjs — Droplink Height.
 getArmRadius()	46	rust/src/antiroll.rs AntirollBarSpec::radius	addAntirollBar	rust/src/antiroll/tests.rs — Arm Radius.
 getSpringCoefficient()	48	rust/src/antiroll.rs AntirollBarSpec::stiffness	addAntirollBar	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — RSD Spring Coefficient.
 getDampingCoefficient()	49	rust/src/antiroll.rs AntirollBarSpec::damping	addAntirollBar	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — RSD Damping Coefficient.
 Create(const rapidjson::Document& d)	52	rust/src/antiroll.rs AntirollBarSpec::from_json	addAntirollBar	rust/src/antiroll/tests.rs — Type Antirollbar, Template AntirollBarRSD; nonpositive mass, inertia, length or radius and a zero width or height are rejected.
 m_arm_mass	54	rust/src/antiroll.rs AntirollBarSpec::mass	addAntirollBar	rust/tests/antiroll_inertia.rs + rust/tests/antiroll_inertia.mjs — See getArmMass.
 m_arm_inertia	55	rust/src/antiroll.rs AntirollBarSpec::inertia	addAntirollBar	rust/tests/antiroll_inertia.rs + rust/tests/antiroll_inertia.mjs — See getArmInertia.
-m_arm_length	57	rust/src/antiroll.rs AntirollBarSpec::length	addAntirollBar	rust/tests/antiroll_inertia.rs + rust/tests/antiroll_inertia.mjs — See getArmLength.
-m_arm_width	58	rust/src/antiroll.rs AntirollBarSpec::width	addAntirollBar	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — See getArmWidth.
-m_link_height	59	rust/src/antiroll.rs AntirollBarSpec::height	addAntirollBar	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — See getDroplinkHeight.
+m_arm_length	57	rust/src/antiroll.rs AntirollBarSpec::length	addAntirollBar	rust/tests/antiroll_inertia.rs (not named) + rust/tests/antiroll_inertia.mjs — See getArmLength.
+m_arm_width	58	rust/src/antiroll.rs AntirollBarSpec::width	addAntirollBar	rust/tests/axle_replay.rs (not named) + rust/tests/axle_replay.mjs — See getArmWidth.
+m_link_height	59	rust/src/antiroll.rs AntirollBarSpec::height	addAntirollBar	rust/tests/axle_replay.rs (not named) + rust/tests/axle_replay.mjs — See getDroplinkHeight.
 m_arm_radius	60	rust/src/antiroll.rs AntirollBarSpec::radius	addAntirollBar	rust/src/antiroll/tests.rs — See getArmRadius.
 m_spring_coef	62	rust/src/antiroll.rs AntirollBarSpec::stiffness	addAntirollBar	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — See getSpringCoefficient.
 m_damping_coef	63	rust/src/antiroll.rs AntirollBarSpec::damping	addAntirollBar	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — See getDampingCoefficient.

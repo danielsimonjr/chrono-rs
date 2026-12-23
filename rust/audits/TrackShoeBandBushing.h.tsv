@@ -3,24 +3,24 @@ TrackShoeBandBushing(const std::string& filename)	37	rust/src/driveline/track/ba
 TrackShoeBandBushing(const rapidjson::Document& d)	38	rust/src/driveline/track/band.rs BandShoe::from_json	trackBandShoe()	rust/tests/track_band.rs + rust/tests/track_band.mjs — The real document constructor builds the shoe of every row.
 ~TrackShoeBandBushing()	39	missing	missing	missing — C++ object ownership and destruction have no standalone object in the value API.
 GetType()	41	missing	missing	missing — The guide pin type is always the central pin for this template; the Rust shoe has no enum for it.
-GetHeight()	44	rust/src/driveline/track/band.rs BandShoe::shoe_height	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Read from the JSON description.
-GetTreadMass()	47	rust/src/driveline/track/band.rs BandShoe::tread_mass	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Read from the JSON description.
-GetWebMass()	51	rust/src/driveline/track/band.rs BandShoe::web_mass	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Read from the JSON description.
-GetTreadInertia()	54	rust/src/driveline/track/band.rs BandShoe::tread_inertia	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Read from the JSON description.
-GetWebInertia()	58	rust/src/driveline/track/band.rs BandShoe::web_inertia	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Read from the JSON description.
-GetGuideBoxDimensions()	63	rust/src/driveline/track/band.rs BandShoe::guide_dimensions	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Read from the JSON description.
-GetGuideBoxOffsetX()	66	rust/src/driveline/track/band.rs BandShoe::guide_offset_x	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Read from the JSON description.
-GetBeltWidth()	69	rust/src/driveline/track/band.rs BandShoe::belt_width	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Read from the JSON description.
+GetHeight()	44	rust/src/driveline/track/band.rs BandShoe::shoe_height	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Read from the JSON description.
+GetTreadMass()	47	rust/src/driveline/track/band.rs BandShoe::tread_mass	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Read from the JSON description.
+GetWebMass()	51	rust/src/driveline/track/band.rs BandShoe::web_mass	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Read from the JSON description.
+GetTreadInertia()	54	rust/src/driveline/track/band.rs BandShoe::tread_inertia	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Read from the JSON description.
+GetWebInertia()	58	rust/src/driveline/track/band.rs BandShoe::web_inertia	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Read from the JSON description.
+GetGuideBoxDimensions()	63	rust/src/driveline/track/band.rs BandShoe::guide_dimensions	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Read from the JSON description.
+GetGuideBoxOffsetX()	66	rust/src/driveline/track/band.rs BandShoe::guide_offset_x	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Read from the JSON description.
+GetBeltWidth()	69	rust/src/driveline/track/band.rs BandShoe::belt_width	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Read from the JSON description.
 GetToothTipLength()	72	rust/src/driveline/track/band.rs BandShoe::tooth_tip_length	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Read from the JSON description.
 GetToothBaseLength()	74	rust/src/driveline/track/band.rs BandShoe::tooth_base_length	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Read from the JSON description.
-GetToothWidth()	76	rust/src/driveline/track/band.rs BandShoe::tooth_width	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Read from the JSON description.
+GetToothWidth()	76	rust/src/driveline/track/band.rs BandShoe::tooth_width	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Read from the JSON description.
 GetToothHeight()	78	rust/src/driveline/track/band.rs BandShoe::tooth_height	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Read from the JSON description.
 GetToothArcRadius()	80	rust/src/driveline/track/band.rs BandShoe::tooth_arc_radius	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Read from the JSON description.
 GetNumWebSegments()	83	rust/src/driveline/track/band.rs BandShoe::web_segments	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Read from the JSON description.
-GetWebLength()	85	rust/src/driveline/track/band.rs BandShoe::web_length	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Read from the JSON description.
+GetWebLength()	85	rust/src/driveline/track/band.rs BandShoe::web_length	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Read from the JSON description.
 GetWebThickness()	87	rust/src/driveline/track/band.rs BandShoe::web_thickness	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Read from the JSON description.
-GetTreadLength()	90	rust/src/driveline/track/band.rs BandShoe::tread_length	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Read from the JSON description.
-GetTreadThickness()	92	rust/src/driveline/track/band.rs BandShoe::tread_thickness	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Read from the JSON description.
+GetTreadLength()	90	rust/src/driveline/track/band.rs BandShoe::tread_length	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Read from the JSON description.
+GetTreadThickness()	92	rust/src/driveline/track/band.rs BandShoe::tread_thickness	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Read from the JSON description.
 GetBushingData()	95	rust/src/driveline/track/band.rs BandShoe::bushing	trackBandShoe().numbers	rust/tests/track_band.rs + rust/tests/track_band.mjs — Read from the JSON description.
 GetTreadVisualizationMeshName()	98	missing	missing	missing — Visualisation has no Rust counterpart.
 Create(	101	rust/src/driveline/track/band.rs BandShoe::from_json	trackBandShoe()	rust/tests/track_band.rs + rust/tests/track_band.mjs — Rejects a wrong template, nonpositive sizes, a zero or fractional segment count, negative bushing values and a missing section.

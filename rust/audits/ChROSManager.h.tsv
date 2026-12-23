@@ -3,7 +3,7 @@ class CH_ROS_API ChROSManager	51	rust/src/ros/handlers.rs publish	createRosHandl
 explicit ChROSManager	55	rust/src/net/node.rs Node::new	createRosHandler	rust/tests/net_group.rs — See ChROSBridge.
 void SetChannelCapacity	64	missing: the shared-memory ring sizes; replaced by the group transport	missing: the shared-memory ring sizes; replaced by the group transport	missing — the shared-memory ring sizes; replaced by the group transport
 void Initialize	70	rust/src/net/node.rs Node::join	missing: internal	rust/tests/net_group.rs — See ChROSBridge.
-bool Update	78	rust/src/ros/handlers.rs the advance function of each handler	createRosHandler	rust/tests/ros_handlers.rs — Each handler keeps its own rate clock.
+bool Update	78	missing — no manager Update; each handler of rust/src/ros/handlers.rs advances on its own rate clock	missing	missing — No manager to compare; rust/tests/ros_handlers.rs checks the rate clock of each handler.
 void RegisterHandler	82	missing: the caller keeps its handlers	missing: the caller keeps its handlers	missing — the caller keeps its handlers
 std::shared_ptr<ChROSBridge> GetBridge	86	missing: no bridge object	missing: no bridge object	missing — no bridge object
 bool IsInitialized	89	rust/src/net/node.rs Node::admitted	missing: internal	rust/tests/net_group.rs — See ChROSBridge.

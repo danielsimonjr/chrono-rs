@@ -46,7 +46,7 @@ Assemble()	212	rust/src/driveline/track/single_pin.rs SinglePinSpec::assemble	si
 RemoveTrackShoes()	215	missing	missing	missing — No removal of shoes while the pair exists.
 InitializeOutput()	217	missing	missing	missing — No Chrono output-database integration in the track rig.
 WriteOutput()	223	missing	missing	missing — No Chrono output-database integration in the track rig.
-GetBodyList()	225	rust/src/driveline/track/components.rs M113Side	createSystem().m113Components, left and right	rust/tests/m113_components.rs + rust/tests/m113_components.mjs — partial: read-only component snapshots grouped by subsystem (sprocket, idler, suspensions, shoes), compared with m113-components.csv, without a flat list of body handles. Reached through m113_components.
+GetBodyList()	225	rust/src/driveline/track/components.rs M113Side	createSystem().m113Components, left and right	rust/tests/m113_components.rs (not named) + rust/tests/m113_components.mjs — partial: read-only component snapshots grouped by subsystem (sprocket, idler, suspensions, shoes), compared with m113-components.csv, without a flat list of body handles. Reached through m113_components.
 ExportComponentList()	226	missing	missing	missing — No component-list JSON exporter.
 SaveCheckpoint()	227	missing	missing	missing — No track checkpoint format.
 LoadCheckpoint()	228	missing	missing	missing — No track checkpoint format.

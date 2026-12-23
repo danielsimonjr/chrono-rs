@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-class CH_VEHICLE_API ChWheel	50	rust/src/wheel.rs Wheel and WheelSpec	createSystem().addWheel	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — A rim mounted on a spindle with an optional tire. Reached through System::add_wheel.
+class CH_VEHICLE_API ChWheel	50	rust/src/wheel.rs Wheel and WheelSpec	createSystem().addWheel	rust/tests/tire_methods.rs (not named) + rust/tests/tire_methods.mjs — A rim mounted on a spindle with an optional tire. Reached through System::add_wheel.
 virtual ~ChWheel()	52	missing — no Drop impl; wheels belong to the System	missing — no explicit destruction	missing — automatic cleanup; no test compares it.
 GetTemplateName()	55	rust/src/wheel/json.rs WheelSpec::from_json Template Wheel	addWheel	rust/src/wheel/json.rs tests — Another template is rejected.
 GetRadius()	58	rust/src/wheel.rs WheelSpec::radius	addWheel	rust/tests/models_parts.rs + rust/tests/models_parts.mjs — Display radius, zero without visualization.

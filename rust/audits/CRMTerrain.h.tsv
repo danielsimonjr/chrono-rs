@@ -11,7 +11,7 @@ GetHeight(const ChVector3d& loc) const	83	missing — returns 0 upstream	missing
 GetPoint(const ChVector3d& loc) const	84	missing	missing	missing
 GetNormal(const ChVector3d& loc) const	89	missing	missing	missing
 GetCoefficientFriction(const ChVector3d& loc) const	90	missing	missing	missing
-UpdateAABBs()	93	rust/src/terrain/crm.rs CrmTerrain::update_boxes	createCrmTerrain().state() rearBox, frontBox, frontGrid	rust/tests/crm_terrain.rs + rust/tests/crm_terrain.mjs
+UpdateAABBs()	93	rust/src/terrain/crm.rs CrmTerrain::update_boxes	createCrmTerrain().state() rearBox, frontBox, frontGrid	rust/tests/crm_terrain.rs (not named) + rust/tests/crm_terrain.mjs
 m_Ishift	100	rust/src/terrain/crm.rs MovingPatch::shift	createCrmTerrain().state().shift	rust/tests/crm_terrain.rs + rust/tests/crm_terrain.mjs
 m_Irear	101	rust/src/terrain/crm.rs MovingPatch::rear	createCrmTerrain().state().rear	rust/tests/crm_terrain.rs + rust/tests/crm_terrain.mjs
 m_Ifront	102	rust/src/terrain/crm.rs MovingPatch::front	createCrmTerrain().state().front	rust/tests/crm_terrain.rs + rust/tests/crm_terrain.mjs

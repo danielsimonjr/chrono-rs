@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
-class CH_VEHICLE_API ChForceElementTire	41	rust/src/wheel.rs Tire	createSystem().addWheel	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — Fiala, TMeasy, TMsimple, Pac89, Pac02 and the rigid tire share the spindle load path; the replays mount Fiala and TMeasy tires. Reached through System::add_wheel.
-struct ContactData	47	rust/src/terrain/disc.rs DiscContact	createSystem().discTerrainContact	rust/tests/tire_sweep.rs + rust/tests/tire_sweep.mjs — Contact point, axes, depth and friction; in_contact is the presence of a patch. Reached through Terrain::disc_contact.
-ChVector3d vel	51	rust/src/wheel.rs FialaTire::patch_wrench velocity	addWheel	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — Wheel center velocity in the contact frame.
+class CH_VEHICLE_API ChForceElementTire	41	rust/src/wheel.rs Tire	createSystem().addWheel	rust/tests/tire_methods.rs (not named) + rust/tests/tire_methods.mjs — Fiala, TMeasy, TMsimple, Pac89, Pac02 and the rigid tire share the spindle load path; the replays mount Fiala and TMeasy tires. Reached through System::add_wheel.
+struct ContactData	47	rust/src/terrain/disc.rs DiscContact	createSystem().discTerrainContact	rust/tests/tire_sweep.rs (not named) + rust/tests/tire_sweep.mjs — Contact point, axes, depth and friction; in_contact is the presence of a patch. Reached through Terrain::disc_contact.
+ChVector3d vel	51	rust/src/wheel.rs FialaTire::patch_wrench velocity	addWheel	rust/tests/tire_methods.rs (not named) + rust/tests/tire_methods.mjs — Wheel center velocity in the contact frame.
 double normal_force	52	rust/src/wheel.rs WheelState::force	wheelState	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — Clamped at zero; the vertical component of the reported force.
 double depth	53	rust/src/wheel.rs WheelState::depth	wheelState	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — Penetration in m.
 virtual ~ChForceElementTire()	56	missing — no Drop impl; the tire model is a plain value	missing — no explicit destruction	missing — automatic cleanup; no test compares it.
@@ -9,19 +9,19 @@ ReportTireForce(ChTerrain* terrain)	60	rust/src/wheel.rs WheelState::force and m
 ReportTireForceLocal(ChTerrain* terrain, ChCoordsys<>& tire_frame)	66	missing: no contact frame report	missing	missing: See ChTire.h.
 ReportTireContactData()	70	rust/src/wheel.rs System::fiala_kinematics and tmeasy_kinematics	fialaKinematics	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — in_contact and the slip quantities; depth comes from wheelState, the contact frame velocity and normal force are not reported separately.
 SetVerbose(bool verbose)	73	missing: no console output	missing	missing: Diagnostic printing only.
-WriteCheckpoint(ChCheckpoint::Format format, const std::string& filename)	76	rust/src/wheel/checkpoint.rs write	createSystem().checkpoint	rust/tests/tire_braking.rs — partial: internal states inside the binary System checkpoint, not the ChCheckpoint file formats; a restored copy continues identically. Reached through System::checkpoint.
-ReadCheckpoint(ChCheckpoint::Format format, const std::string& filename)	79	rust/src/wheel/checkpoint.rs read	addWheel	rust/tests/tire_braking.rs — Restarts reproduce the original run.
-ChForceElementTire(const std::string& name)	83	rust/src/wheel.rs Tire	createSystem().addWheel	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — The name is not stored. Reached through System::add_wheel.
-GetNormalStiffnessForce(double depth) = 0	86	rust/src/wheel/fiala.rs FialaTire::contact_validated spring	addWheel	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Per model: table or linear (Fiala), polynomial and bottoming (TMeasy).
-GetNormalDampingForce(double depth, double velocity) = 0	89	rust/src/wheel/fiala.rs FialaTire::contact_validated damping	addWheel	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Damping times the approach speed.
+WriteCheckpoint(ChCheckpoint::Format format, const std::string& filename)	76	rust/src/wheel/checkpoint.rs write	createSystem().checkpoint	rust/tests/tire_braking.rs (not named) — partial: internal states inside the binary System checkpoint, not the ChCheckpoint file formats; a restored copy continues identically. Reached through System::checkpoint.
+ReadCheckpoint(ChCheckpoint::Format format, const std::string& filename)	79	rust/src/wheel/checkpoint.rs read	addWheel	rust/tests/tire_braking.rs (not named) — Restarts reproduce the original run.
+ChForceElementTire(const std::string& name)	83	rust/src/wheel.rs Tire	createSystem().addWheel	rust/tests/tire_methods.rs (not named) + rust/tests/tire_methods.mjs — The name is not stored. Reached through System::add_wheel.
+GetNormalStiffnessForce(double depth) = 0	86	rust/src/wheel/fiala.rs FialaTire::contact_validated spring	addWheel	rust/tests/models_tires.rs (not named) + rust/tests/models_tires.mjs — Per model: table or linear (Fiala), polynomial and bottoming (TMeasy).
+GetNormalDampingForce(double depth, double velocity) = 0	89	rust/src/wheel/fiala.rs FialaTire::contact_validated damping	addWheel	rust/tests/models_tires.rs (not named) + rust/tests/models_tires.mjs — Damping times the approach speed.
 GetTireForce()	95	rust/src/wheel.rs WheelState::force	wheelState	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — The load applied to the spindle in the step.
 GetVisualizationWidth() = 0	98	missing (visualization is out of scope)	missing	missing: Display only.
 AddVisualizationAssets(VisualizationType vis)	101	missing (visualization is out of scope)	missing	missing: Cylinder or mesh display.
 RemoveVisualizationAssets()	104	missing (visualization is out of scope)	missing	missing: Display only.
 GetInternalStates(ChVector2d& states)	107	rust/src/wheel.rs System::tmeasy_bristles and handling_bristles	tmeasyBristles	rust/tests/tire_braking.rs + rust/tests/tire_braking.mjs — Zero for memoryless models.
-SetInternalStates(const ChVector2d& states)	110	rust/src/wheel/checkpoint.rs read	addWheel	rust/tests/tire_braking.rs — Restored from a checkpoint.
+SetInternalStates(const ChVector2d& states)	110	rust/src/wheel/checkpoint.rs read	addWheel	rust/tests/tire_braking.rs (not named) — Restored from a checkpoint.
 m_tireforce	113	rust/src/wheel.rs WheelState::force and WheelState::moment	createSystem().wheelState	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — C++ keeps it in the contact frame; the port in world axes. Compared with tire-methods.csv.
-m_areaDep	114	rust/src/terrain/disc.rs equivalent_depth	createSystem().discTerrainContact	rust/tests/tire_sweep.rs + rust/tests/tire_sweep.mjs — Area-depth table of the envelope method, interpolated on the fly instead of stored. Reached through Terrain::disc_contact.
+m_areaDep	114	rust/src/terrain/disc.rs equivalent_depth	createSystem().discTerrainContact	rust/tests/tire_sweep.rs (not named) + rust/tests/tire_sweep.mjs — Area-depth table of the envelope method, interpolated on the fly instead of stored. Reached through Terrain::disc_contact.
 m_cyl_shape	116	missing (visualization is out of scope)	missing	missing: Display only.
 m_verbose	118	missing: no console output	missing	missing: See SetVerbose.
 InitializeInertiaProperties()	121	rust/src/wheel.rs System::add_wheel mass	createSystem().addWheel	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Tire mass. models-tires-mount.csv holds the spindle mass and inertia after mounting each of the 38 tire classes.

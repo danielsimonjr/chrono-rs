@@ -1,9 +1,9 @@
 name	line	rust	js	evidence
-ChChassisConnectorTorsion(const std::string& name)	37	rust/src/chassis/connector.rs ConnectorSpec::Torsion	addRearChassis	rust/tests/connectors.rs — The name is not stored.
+ChChassisConnectorTorsion(const std::string& name)	37	rust/src/chassis/connector.rs ConnectorSpec::Torsion	addRearChassis	rust/tests/connectors.rs (not named) — The name is not stored.
 ~ChChassisConnectorTorsion()	38	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
 GetTemplateName()	41	rust/src/chassis/connector.rs ConnectorSpec::from_json Template ChassisConnectorTorsion	addRearChassis	rust/tests/connectors.rs — Another template is rejected.
 Initialize(std::shared_ptr<ChChassis> front, std::shared_ptr<ChChassisRear> rear)	46	rust/src/chassis/connector.rs ChassisSpec::attach	addRearChassis	rust/tests/connectors.rs — Revolute about X with a rotational spring-damper of damping stiffness / 100. Analytic tests only: no C++ table.
-GetTorsionStiffness() = 0	52	rust/src/chassis/connector.rs ConnectorSpec::Torsion stiffness	addRearChassis	rust/tests/connectors.rs — N m/rad; nonpositive values are rejected.
+GetTorsionStiffness() = 0	52	rust/src/chassis/connector.rs ConnectorSpec::Torsion stiffness	addRearChassis	rust/tests/connectors.rs (not named) — N m/rad; nonpositive values are rejected.
 PopulateComponentList()	54	missing: no component list output	missing	missing: Output of the joint and spring in the vehicle JSON report.
 m_joint	56	rust/src/chassis/connector.rs ConnectedChassis::joint	addRearChassis	rust/tests/connectors.rs — Revolute handle.
 m_spring	57	rust/src/chassis/connector.rs ChassisSpec::attach torsion	addRearChassis	rust/tests/connectors.rs — Torsional spring-damper.

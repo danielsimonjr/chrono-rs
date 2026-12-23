@@ -6,6 +6,6 @@ size_t GetPublisherCount	59	rust/src/net/node.rs Node::peers	missing: internal	r
 uint64_t GetReceivedCount	62	missing: no per-topic counter	missing: no per-topic counter	missing — no per-topic counter
 bool WaitForMessage	68	missing: blocking wait; the port polls events	missing: blocking wait; the port polls events	missing — blocking wait; the port polls events
 const std::string& GetTopic	71	rust/src/ros/handlers.rs topic of each reading handler	createRosHandler	rust/tests/ros_handlers.rs — Constructor argument.
-const std::string& GetTypeName	73	rust/src/ros/handlers.rs type of each reading handler	createRosHandler	rust/tests/ros_handlers.rs — Fixed per handler.
+const std::string& GetTypeName	73	missing — no subscription object; each reading handler of rust/src/ros/handlers.rs fixes its message type	missing	missing — Nothing to compare.
 std::string DescribeType	75	rust/src/ros/message.rs Schema::describe	missing — not exported to JavaScript	rust/src/ros/message.rs tests::describe_type_lists_the_root_then_the_nested_types — analytic: the field layout text of a standard and a parsed schema; not compared with a C++ run.
 ChROSSubscription(std::shared_ptr<ChROSBridge> bridge	84	missing: private constructor of the bridge	missing: private constructor of the bridge	missing — private constructor of the bridge
