@@ -63,3 +63,15 @@ fn invalid_sizes_and_durations_leave_the_state_unchanged() {
     assert_eq!(d.advance_simulation(0.), Ok(0.));
     assert_eq!(d.checkpoint().unwrap(), before);
 }
+
+#[test]
+fn the_step_count_divides_in_f32_as_the_cpp_does() {
+    // ChDemSMC.cu:623-624: float duration over float step, then
+    // std::round. 0.00075 / 3e-4 is exactly 2.5 in f32 (three steps) and
+    // 2.4999999 in f64.
+    let mut d = system();
+    assert!(d.set_fixed_step_size(3e-4));
+    assert_eq!(0.00075_f32 / 3e-4_f32, 2.5);
+    assert!(0.00075 / f64::from(3e-4_f32) < 2.5);
+    assert_eq!(d.advance_steps(0.00075), Some(3));
+}

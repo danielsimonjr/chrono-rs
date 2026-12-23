@@ -24,13 +24,14 @@ impl Dem {
     }
 
     /// The step count of `AdvanceSimulation`: the duration over the fixed
-    /// step, rounded half away from zero. None for a negative or non-finite
-    /// duration or more than [MAX_ADVANCE_STEPS] steps.
+    /// step, both in f32 as `ChDemSMC.cu` divides them, rounded half away
+    /// from zero. None for a negative or non-finite duration or more than
+    /// [MAX_ADVANCE_STEPS] steps.
     pub fn advance_steps(&self, duration: f64) -> Option<usize> {
         if !(duration.is_finite() && duration >= 0.) {
             return None;
         }
-        let steps = (duration / self.fixed_step_size()).round();
+        let steps = f64::from((duration as f32 / self.fixed_step).round());
         (steps <= MAX_ADVANCE_STEPS as f64).then_some(steps as usize)
     }
 
