@@ -64,7 +64,8 @@ pub const MAX_LAYERS: usize = 16;
 pub const MAX_MATERIALS: usize = 64;
 /// Largest number of profile points.
 pub const MAX_PROFILE_POINTS: usize = 4096;
-/// Largest number of lug points (copies times ribbons times points).
+/// Largest number of lug points (copies times points of all ribbons), and
+/// of lug ribbons (copies times ribbons, empty ribbons included).
 pub const MAX_LUG_POINTS: usize = 4096;
 /// Largest number of point-triangle fits of `AttachNodeToShell` (two per lug
 /// node on the tread and shell element).
@@ -402,6 +403,7 @@ impl TireSpec {
             if lugs.copies > MAX_LUG_POINTS
                 || points > MAX_LUG_POINTS
                 || lugs.copies.saturating_mul(points) > MAX_LUG_POINTS
+                || lugs.copies.saturating_mul(lugs.ribbons.len()) > MAX_LUG_POINTS
                 || shell_nodes + 4 * lugs.copies * points > MAX_NODES
                 || 4 * lugs.copies * points * circumference * width > MAX_ATTACH_FITS
             {

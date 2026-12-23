@@ -202,7 +202,10 @@ fn lugs(d: &Value) -> Result<Option<Lugs>, Error> {
         .get("Lugs")
         .and_then(Value::as_array)
         .ok_or(Error::InvalidInput)?;
-    let mut ribbons = Vec::with_capacity(list.len().min(MAX_LUG_POINTS));
+    if list.len() > MAX_LUG_POINTS {
+        return Err(Error::TooLarge);
+    }
+    let mut ribbons = Vec::with_capacity(list.len());
     let mut count = 0usize;
     for ribbon in list {
         let points = ribbon.as_array().ok_or(Error::InvalidInput)?;

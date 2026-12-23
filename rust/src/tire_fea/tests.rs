@@ -248,3 +248,37 @@ fn default_reissner_mass_includes_the_lugs() {
     assert_eq!(compiled.mass, 0.);
     assert_eq!(compiled.element_masses.len(), mesh.elements.len());
 }
+
+#[test]
+fn empty_lug_ribbons_count_against_the_lug_limit() {
+    // Empty ribbons add no nodes, but build still visits every copy of every
+    // ribbon: 4096 copies of 330000 empty ribbons pass the point limits and
+    // take seconds in one call.
+    let text = include_str!("../../../data/vehicle/hmmwv/tire/HMMWV_ReissnerTire.json");
+    let mut s = TireSpec::from_reissner_json(text).unwrap();
+    s.set_divisions(3, 1, 0, 0).unwrap();
+    let before = s.clone();
+    let lugs = s.lugs.as_mut().unwrap();
+    lugs.ribbons = vec![Vec::new(); MAX_LUG_POINTS + 1];
+    lugs.copies = 1;
+    assert_eq!(s.build(&WheelFrame::default(), false), Err(Error::TooLarge));
+    let lugs = s.lugs.as_mut().unwrap();
+    lugs.ribbons = vec![Vec::new(); 2];
+    lugs.copies = MAX_LUG_POINTS;
+    assert_eq!(s.build(&WheelFrame::default(), false), Err(Error::TooLarge));
+    s.lugs.as_mut().unwrap().copies = MAX_LUG_POINTS / 2;
+    assert!(s.build(&WheelFrame::default(), false).is_ok());
+    // The JSON reader refuses the same table.
+    let hostile = text.replacen(
+        "\"Number Lugs Copies\"",
+        "\"Number Lugs Copies\": 4096, \"Unused\"",
+        1,
+    );
+    let ribbons = format!("\"Lugs\": [{}],", vec!["[]"; 5000].join(","));
+    let hostile = hostile.replacen("\"Lugs\"", &format!("{ribbons} \"Unused Lugs\""), 1);
+    assert_eq!(TireSpec::from_reissner_json(&hostile), Err(Error::TooLarge));
+    assert_eq!(
+        before.build(&WheelFrame::default(), false).map(|_| ()),
+        Ok(())
+    );
+}
