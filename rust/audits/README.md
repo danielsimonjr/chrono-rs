@@ -373,8 +373,8 @@ test evidence can still have an implementation.
 | [ChFsiBenchmark.h](ChFsiBenchmark.h.tsv) | 15 | 15 | 15 | 15 |
 | [ChFsiDefinitions.h](ChFsiDefinitions.h.tsv) | 8 | 3 | 3 | 3 |
 | [ChFsiFluidSystem.h](ChFsiFluidSystem.h.tsv) | 19 | 3 | 7 | 3 |
-| [ChFsiInterface.h](ChFsiInterface.h.tsv) | 41 | 34 | 34 | 34 |
-| [ChFsiSystem.h](ChFsiSystem.h.tsv) | 44 | 39 | 39 | 39 |
+| [ChFsiInterface.h](ChFsiInterface.h.tsv) | 41 | 36 | 36 | 36 |
+| [ChFsiSystem.h](ChFsiSystem.h.tsv) | 44 | 42 | 42 | 42 |
 | [ChFsiDataTypesSPH.h](ChFsiDataTypesSPH.h.tsv) | 12 | 6 | 6 | 6 |
 | [ChFsiDefinitionsSPH.h](ChFsiDefinitionsSPH.h.tsv) | 23 | 6 | 9 | 5 |
 | [ChFsiFluidSystemSPH.h](ChFsiFluidSystemSPH.h.tsv) | 19 | 0 | 0 | 0 |
@@ -724,7 +724,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 15469 | 4884 | 5796 | 5175 |
+| **All reviewed declarations** | 15469 | 4889 | 5801 | 5180 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
