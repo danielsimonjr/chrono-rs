@@ -319,6 +319,13 @@ fn mesh_faces_edges_and_motion() {
         let mut cpu = scenes::solver(2048., 8., -8. * Vec3::Z);
         assert!(cpu.set_attraction(0., 1.) && cpu.set_mesh_rolling_resistance(Some(1. / 64.)));
         let position = v(0.25 + GAP, -0.375, 1.125);
+        // Rolling resistance needs a friction mode; without tangential
+        // stiffness or damping the single-step law adds no sliding force.
+        assert!(cpu.set_friction(Friction {
+            coefficient: 0.6,
+            stiffness: 0.,
+            damping: 0.,
+        }));
         if sliding {
             // The torque acts at the full radius, not at the overlap midpoint.
             assert!(cpu.set_multi_step_friction(Friction {

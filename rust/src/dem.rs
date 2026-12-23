@@ -358,8 +358,11 @@ impl Dem {
     }
 
     /// Set dimensionless Schwartz rolling resistance for sphere pairs and
-    /// walls independently of sliding friction. Both default to zero.
-    /// Changing these values preserves any tangential spring displacement.
+    /// walls. Both default to zero. As in the C++ kernels, resistance acts
+    /// only outside the frictionless mode ([Dem::friction_mode]); a friction
+    /// coefficient with zero tangential stiffness and damping gives rolling
+    /// resistance without a sliding force. Changing these values preserves
+    /// any tangential spring displacement.
     pub fn set_rolling_resistance(&mut self, pair: f64, wall: f64) -> bool {
         if !pair.is_finite() || !wall.is_finite() || pair < 0. || wall < 0. {
             return false;
@@ -532,8 +535,8 @@ impl Dem {
         ];
         let materials = self.materials.is_some();
         // History slots shared by grains and boundaries (findContactPairInfo).
-        let boundary_slots = self.friction_mode() != json::FrictionMode::Frictionless
-            && (materials || self.multi_step);
+        let frictional = self.friction_mode() != json::FrictionMode::Frictionless;
+        let boundary_slots = frictional && (materials || self.multi_step);
         self.trial_spheres.clear();
         for (i, sphere) in self.spheres.iter().enumerate() {
             // An inactive sphere stays where it is (setBCOffset).
@@ -579,6 +582,7 @@ impl Dem {
             multi_step: self.multi_step,
             rolling: self.rolling,
             mesh_rolling: self.mesh_rolling.unwrap_or(self.rolling[1]),
+            frictional,
             attraction,
             materials: self
                 .effective

@@ -671,6 +671,10 @@ impl Dem {
         };
         let (low, high) = bounds().ok_or(DeviceError::Range("box"))?;
         let rolling = || {
+            // The frictionless mode has no rolling resistance.
+            if self.friction_mode() == super::json::FrictionMode::Frictionless {
+                return Some([0.; 3]);
+            }
             let mesh = self.mesh_rolling.unwrap_or(self.rolling[1]);
             let [pair, wall] = self.rolling;
             Some([optional(pair)?, optional(wall)?, optional(mesh)?])

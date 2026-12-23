@@ -85,6 +85,9 @@ pub(super) struct ContactSolver<'a> {
     pub multi_step: bool,
     pub rolling: [f64; 2],
     pub mesh_rolling: f64,
+    // False in the frictionless mode, where the C++ kernels skip rolling
+    // resistance with the friction branch.
+    pub frictional: bool,
     pub attraction: [f64; 2],
     pub materials: Option<([Effective; 2], f64)>,
     pub dt: f64,
@@ -129,7 +132,9 @@ impl ContactSolver<'_> {
             _ => other,
         };
         let wall = usize::from(!matches!(key, Contact::Pair(..)));
-        let coefficient = if matches!(key, Contact::Mesh(..)) {
+        let coefficient = if !self.frictional {
+            0.
+        } else if matches!(key, Contact::Mesh(..)) {
             self.mesh_rolling
         } else {
             self.rolling[wall]
