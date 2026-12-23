@@ -324,6 +324,37 @@ pub extern "C" fn hexa_mesh_load(id: usize, fx: f64, fy: f64, fz: f64) -> bool {
     })
 }
 
+/// A `ChLoaderPressure` of `pressure` Pa on face `face` of element `element` with `points` Gauss points per
+/// direction; `flags` bit 0 makes it stiff and bit 1 gives the compiled load. Returns the load number, or -1.
+#[no_mangle]
+pub extern "C" fn hexa_mesh_face_pressure(
+    element: u32,
+    face: u32,
+    pressure: f64,
+    points: u32,
+    flags: u32,
+) -> i32 {
+    if flags > 3 {
+        return -1;
+    }
+    MESH.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .and_then(|m| {
+                m.add_face_pressure(
+                    element as usize,
+                    face as usize,
+                    pressure,
+                    points as usize,
+                    flags & 1 != 0,
+                    flags & 2 != 0,
+                )
+                .ok()
+            })
+            .and_then(|id| i32::try_from(id).ok())
+            .unwrap_or(-1)
+    })
+}
+
 /// One linear static step (`DoStaticLinear`) with the sparse LU of the mixed mesh.
 #[no_mangle]
 pub extern "C" fn hexa_mesh_static() -> bool {

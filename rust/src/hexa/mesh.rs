@@ -98,6 +98,27 @@ impl Mesh {
             .map_err(to_hexa)
     }
 
+    /// Add a `ChLoaderPressure` of `pressure` Pa on face `face` (0 to 5) of element `element`, with `points` Gauss
+    /// points per direction (1 to 64), as `ancf_core::Mesh::add_face_pressure`: the load follows the face, `stiff`
+    /// adds its backward-difference Jacobian to the steps, and `compiled_quirks` gives the compiled load, four times
+    /// the pressure times the area, with no Jacobian. Returns the load number; a refusal leaves the mesh unchanged.
+    pub fn add_face_pressure(
+        &mut self,
+        element: usize,
+        face: usize,
+        pressure: f64,
+        points: usize,
+        stiff: bool,
+        compiled_quirks: bool,
+    ) -> Result<usize, Error> {
+        if !pressure.is_finite() {
+            return Err(Error::InvalidInput);
+        }
+        self.inner
+            .add_face_pressure(element, face, pressure, points, stiff, compiled_quirks)
+            .map_err(to_hexa)
+    }
+
     /// External force on a node in newtons.
     pub fn set_load(&mut self, id: usize, force: Vec3) -> Result<(), Error> {
         if !force.is_finite() || id >= self.node_count() {

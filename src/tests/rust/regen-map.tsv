@@ -317,6 +317,7 @@ fea-lu.csv	fea-lu		fea-lu.csv
 fea-ffrf-rotation.csv	fea-ffrf-rotation		fea-ffrf-rotation.csv
 fea-ffrf-rotation.txt	fea-ffrf-rotation		fea-ffrf-rotation.txt
 fea-hexa-ancf-material.csv	fea-hexa-corot		hexa-ancf-material.csv
+fea-hexa-pressure.csv	fea-hexa-pressure		fea-hexa-pressure.csv
 fea-hexa20-mesh.csv	fea-hexa-corot		hexa20-mesh.csv
 fea-hexa20.csv	fea-hexa-corot		hexa20.csv
 fea-hexa8-mesh.csv	fea-hexa-corot		hexa8-mesh.csv

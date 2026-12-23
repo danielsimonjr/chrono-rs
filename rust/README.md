@@ -6833,12 +6833,13 @@ const { strain, stress } = e.strain([0, 0, 0]);             // element frame, en
 const weight = e.gravity(1, [0, 0, -9.81]);                 // one Gauss point, as ChMesh gravity
 const pressure = e.face(5, 2, 1e3);                         // four corner forces of face 5, total = pressure x area
 const mesh = hexa.mesh([0, 0, -9.81]);
-// mesh.addNode, mesh.addElement, mesh.setLoad, mesh.solveStatic, mesh.step, mesh.state
+// mesh.addNode, mesh.addElement, mesh.setLoad, mesh.addFacePressure, mesh.solveStatic, mesh.step, mesh.state
 ```
 
 - The element frame is built from the average edge directions of the first eight nodes, not from a polar decomposition. The rotation is `A = R_current R_reference^T`.
 - Mass is lumped, `V rho / n` on every node. Gravity integrates the shape functions with `detJ = V / 8`, so the 20-node element puts negative forces on its corner nodes when one Gauss point is used.
 - `hexa::Mesh` wraps the mixed mesh `fea::step::Mesh` (`mixed()` gives it). `Mesh::solve_static_linear` is one linear step `K dx = F` at the current shape, as `DoStaticLinear`. `Mesh::step_chrono_implicit` is linearized implicit Euler. Both are the steps of the mixed mesh, with its sparse LU. A static solve whose relative residual exceeds `ancf_core::STATIC_RESIDUAL_LIMIT` (1e-6), as for a free mesh under a net load, fails and leaves the mesh unchanged. The limits of the mixed mesh apply: in WebAssembly a 40 × 2 × 2 beam of twenty-node hexahedra solves, and a 16 × 8 × 8 cube (1,024 elements) exceeds `MAX_MATRIX_ENTRIES` and is refused, both below 96 MiB.
+- `mesh.addFacePressure(element, face, pressure, points, { stiff, chrono })` and Rust `Mesh::add_face_pressure` add a `ChLoaderPressure` on a `ChHexahedronFace` that follows the face in the steps. `stiff` adds its backward-difference Jacobian; `chrono` (`compiled_quirks`) gives the compiled load, four times the true one, and no Jacobian, since the compiled face ignores the differenced state. The fixture `fea-hexa-pressure` replays a static solve and 20 implicit steps of hexahedra of 8 and 20 nodes within 1.1e-13.
 - A second call of `ComputeStiffnessMatrix` doubles the matrix in Chrono. The Rust element builds the matrix once in its constructor.
 - `ChHexahedronFace::ComputeNF` returns the face area as the Jacobian determinant of a rectangle, which is four times the true value for natural coordinates in [-1, 1], so a Chrono pressure load sums to four times the pressure times the area. `face` returns the correct load by default. `face(…, { chrono: true })` and Rust `Jacobian::Chrono` reproduce Chrono.
 - `createMesh` bars are `ChElementBar`: `mesh.bar(i)` gives lengths, strain, stress and force, `mesh.barForces(i)` the two nodal forces and `mesh.barMatrix(i, k, r, m)` the 6 x 6 matrix with geometric stiffness and lumped mass. Rust rejects the negative Rayleigh ratios that Chrono accepts.

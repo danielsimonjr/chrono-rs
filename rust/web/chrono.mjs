@@ -13049,6 +13049,15 @@ export async function createHexahedra(source) {
                     vector3(force);
                     check(Number.isInteger(node) && wasm.hexa_mesh_load(node, ...force));
                 },
+                // ChLoaderPressure on face 0-5 of an element, `points` Gauss points per direction (1 to 64);
+                // `stiff` adds its Jacobian, `chrono` gives the compiled load (four times pressure x area).
+                addFacePressure(element, face, pressure, points = 1, { stiff = false, chrono = false } = {}) {
+                    check([element, face, points].every(v => Number.isInteger(v) && v >= 0 && v < 2 ** 32));
+                    check(Number.isFinite(pressure) && typeof stiff === "boolean" && typeof chrono === "boolean");
+                    const id = wasm.hexa_mesh_face_pressure(element, face, pressure, points, (stiff ? 1 : 0) | (chrono ? 2 : 0));
+                    check(id >= 0);
+                    return id;
+                },
                 // DoStaticLinear and the linearized implicit Euler step, both by the sparse LU of the mixed mesh.
                 solveStatic() {
                     check(wasm.hexa_mesh_static());

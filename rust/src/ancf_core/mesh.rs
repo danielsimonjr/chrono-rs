@@ -520,7 +520,7 @@ impl<E: Element> Mesh<E> {
     /// Add a `ChLoad<ChLoaderPressure>` of `pressure` Pa on face `face` of a solid element: a `ChTetrahedronFace` of a
     /// `ChElementTetraCorot_4` (faces 0 to 3) with a triangle rule of order `points` (1 to 5), or a `ChHexahedronFace`
     /// of a `ChElementHexaCorot_8` or `_20` (faces 0 to 5, on the corner nodes) with `points` Gauss points per
-    /// direction (1 to 10); `stiff` adds the backward-difference Jacobian of `ChLoad::ComputeJacobian` to the step
+    /// direction (1 to 64); `stiff` adds the backward-difference Jacobian of `ChLoad::ComputeJacobian` to the step
     /// (`SetStiff`). `compiled_quirks` gives the compiled load and no Jacobian, as both compiled faces ignore the
     /// differenced state: on a tetrahedron the normal in node order (`element_load::Pressure::compiled_quirks`), on a
     /// hexahedron the constant determinant of `ChHexahedronFace::ComputeNF`, four times the load
