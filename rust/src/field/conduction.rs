@@ -1,0 +1,96 @@
+//! Element residual and Jacobian of ChFEModelThermal (and the thermal
+//! block of ChFEModelThermoDeformation) on the field elements
+//! ChFieldElementTetrahedron4 and ChFieldElementHexahedron8, with a
+//! [ThermalMaterial].
+//!
+//! Temperatures in K. The internal heat Σ dNdXᵀ q w |J| with
+//! q = −k(T) ∇T is in W per node, positive into the node. The Jacobian
+//! H = r R + m M holds the conduction tangent dNdXᵀ k(T) dNdX (dk/dT is
+//! left out, as in the class) and the capacity ρ c(T) Nᵢ Nⱼ; the class has
+//! no K block. The default quadrature of the element applies unless an
+//! order is given.
+
+use super::deformation::FieldElement;
+use super::heat::ThermalMaterial;
+use super::stress::Error;
+use crate::math::Vec3;
+
+fn check(element: &FieldElement, temperatures: &[f64]) -> Result<(), Error> {
+    if temperatures.len() != element.nodes().len() {
+        return Err(Error::InvalidParameter);
+    }
+    if temperatures.iter().any(|t| !t.is_finite()) {
+        return Err(Error::InvalidDeformation);
+    }
+    Ok(())
+}
+
+// T = N T_h and ∇T = dNdX T_h at one point.
+fn sample(n: &[f64], dndx: &[[f64; 3]], temperatures: &[f64]) -> (f64, Vec3) {
+    let t = n.iter().zip(temperatures).map(|(n, t)| n * t).sum();
+    let g = |a: usize| dndx.iter().zip(temperatures).map(|(d, t)| d[a] * t).sum();
+    (t, Vec3::new(g(0), g(1), g(2)))
+}
+
+/// ElementComputeInternalLoads of ChFEModelThermal: Σ dNdXᵀ q w |J| per
+/// node, in W. `order` None uses the default order.
+pub fn heat_loads(
+    element: &FieldElement,
+    material: &ThermalMaterial,
+    temperatures: &[f64],
+    order: Option<usize>,
+) -> Result<Vec<f64>, Error> {
+    check(element, temperatures)?;
+    let points = element.points(order.unwrap_or(element.default_order()))?;
+    let mut fi = vec![0.; temperatures.len()];
+    for p in &points {
+        let (t, gradient) = sample(&p.n, &p.dndx, temperatures);
+        let q = material.heat_flux(gradient, t)?;
+        for (value, d) in fi.iter_mut().zip(&p.dndx) {
+            *value += (d[0] * q.x + d[1] * q.y + d[2] * q.z) * p.s;
+        }
+    }
+    Ok(fi)
+}
+
+/// ElementComputeKRMmatrices of ChFEModelThermal: r R + m M, n² values
+/// row-major, in W/K and J/K. `order` None uses the default order.
+pub fn heat_krm(
+    element: &FieldElement,
+    material: &ThermalMaterial,
+    temperatures: &[f64],
+    r: f64,
+    m: f64,
+    order: Option<usize>,
+) -> Result<Vec<f64>, Error> {
+    check(element, temperatures)?;
+    if !(r.is_finite() && m.is_finite()) {
+        return Err(Error::InvalidParameter);
+    }
+    let points = element.points(order.unwrap_or(element.default_order()))?;
+    let size = temperatures.len();
+    let mut h = vec![0.; size * size];
+    for p in &points {
+        let (t, _) = sample(&p.n, &p.dndx, temperatures);
+        let (rp, mp) = (r * p.s, m * p.s);
+        if rp != 0. {
+            let k = material.tangent(t);
+            for (i, a) in p.dndx.iter().enumerate() {
+                // dNdXᵢᵀ k, then times dNdXⱼ.
+                let ak: [f64; 3] = std::array::from_fn(|c| (0..3).map(|b| a[b] * k[b][c]).sum());
+                for (j, b) in p.dndx.iter().enumerate() {
+                    h[i * size + j] += rp * (ak[0] * b[0] + ak[1] * b[1] + ak[2] * b[2]);
+                }
+            }
+        }
+        if mp != 0. {
+            let c = mp * material.dt_multiplier(t);
+            for (i, ni) in p.n.iter().enumerate() {
+                for (j, nj) in p.n.iter().enumerate() {
+                    h[i * size + j] += c * (ni * nj);
+                }
+            }
+        }
+    }
+    Ok(h)
+}

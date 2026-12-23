@@ -7487,11 +7487,54 @@ to 5 points). `residual` gives the system residual per node.
 LU, so repeated calls converge as a modified Newton method.
 `step_euler_implicit_linearized` is one step of
 ChTimestepperEulerImplicitLinearized with the consistent mass. A failed
-solve leaves the state unchanged. At most 4,000 nodes, 2,000 elements and
-1.5 million stored factor entries bound one solve; the estimate is 28 MB of
-triplets, 18 MB of matrix and 24 MB of factors (not measured). The
+solve leaves the state unchanged. The sparse LU factors in the
+approximate minimum degree order of the system, so its fill follows the
+mesh and not the node numbers. At most 4,000 nodes, 2,000 elements and
+2 million stored factor entries bound one solve. Through WebAssembly a
+block of 70 × 4 × 4 hexahedra with the plastic material is accepted and a
+cube of 11 × 11 × 11 is refused, both below 96 MiB
+(`rust/tests/field_memory.mjs`), and one call of the Newton exports takes
+at most 6e8 solves times the square of the unknowns. The
 [field-model](PARITY.md) replay compares a static and two 50-step
 transient runs of a compiled ChSystemNSC within 1e-11.
+
+`solve_static` takes the `truss::StaticAnalysis` of ChSystem::DoStaticAnalysis:
+the nonlinear variant is the Newton loop of ChStaticNonLinearAnalysis, with
+the weighted RMS correction test of DoStaticNonlinear or the residual test,
+and keeps the last iterate when it runs out of iterations.
+`step_euler_implicit` is one step of ChTimestepperEulerImplicit: Newton
+iterations on the velocity from the prediction x₀ + dt v₀, with the
+absolute residual test and the iteration limit of `ImplicitSettings`; a
+step that does not converge is kept, or refused with the state unchanged
+when `accept_terminated` is off. Both return the solves and whether the
+test passed. The tangent has no geometric stiffness, so the loops converge
+linearly. The [field-newton](PARITY.md) replay matches the iteration
+counts and converged flags of 67 compiled Newton loops exactly and the states
+within 1e-11; `newton` in chrono.mjs runs a list of such operations.
+
+A material with history keeps it in the point data of the model, one
+range per element as the `matpoints_data` of ChFEModel:
+`StressMaterial::Plastic` (`field::stress::plastic`) is St Venant–Kirchhoff
+elasticity with von Mises flow on the Green–Lagrange strain, its plastic
+strain stored per integration point and its tangent the elastic C. The
+framework ships no plastic stress class, so the replay uses one written in
+its generator through the hooks of ChMaterial3DStress: ComputeStress keeps
+a trial and ComputeUpdateEndStep commits it. StateOnEndStep is documented
+as called after the state has been updated (ChSystem.h:795), so each
+commit holds the point data of the final state; the nonlinear statics also
+commit after every iteration that does not stop the loop. The compiled
+solvers commit the trial of their last residual instead, so a step that
+ends without a fresh residual (a terminated implicit step, a linear or
+linearized step, a correction test that stops) commits the state one
+correction behind; `set_compiled_quirks(true)` (`compiledQuirks` in
+chrono.mjs) gives that result, and the replay uses it. A solve whose final
+state the material cannot evaluate is refused by default. `point_data` returns the committed
+values; changing the quadrature order of an element resets them, where the
+class keeps the arrays sized at the first solve and writes past them. At
+most 2¹⁷ stored values (1 MiB committed, 1 MiB trial) bound one model. The
+[field-point-data](PARITY.md) replay matches 50 compiled Newton loops and
+the committed plastic strain of every point within 1e-10, with the plastic
+part alone and on both sides of a parallel sum.
 
 ```js
 const { model } = await createFieldStressMaterial(wasmBytes);
@@ -7500,6 +7543,72 @@ const states = model(material, nodes, elements, { fixed: [0, 1, 2, 3],
     steps: 50, dt: 5e-3 });
 // states[k].time, .positions, .velocities, .residual
 ```
+
+### Thermal and thermo-deformation models
+
+`field::thermal_model::ThermalModel` is ChFEModelThermal over the field
+elements: hexahedra and tetrahedra of any quadrature order, one
+`ThermalMaterial`, fixed temperatures and nodal heat in W.
+`ThermoDeformationModel` is ChFEModelThermoDeformation: a
+`DeformationModel` and a `ThermalModel` on the same nodes and elements,
+coupled by the thermal stretch F_m = F / (1 + α (T − T₀)) of
+`deformation::internal_loads_expanded` and `krm_expanded`; the element
+conduction terms are in `field::conduction`. Both advance by
+`step_euler_implicit`, the Newton loop of ChTimestepperEulerImplicit shared
+with `DeformationModel`, with the temperature as a velocity-level state.
+The class leaves out the cross blocks of the tangent, so each iteration
+solves the thermal and the mechanical block at the same iterate, and the
+stopping test takes the largest entry over both. The
+[field-thermo-model](PARITY.md) replay matches the iteration counts of 60
+compiled steps exactly, the states within 1e-11 and the compiled element
+matrices, whose cross blocks are exactly zero. `model` and `thermoModel`
+of `createFieldHeat` run them in chrono.mjs.
+
+`ElementLoad` puts ChLoaderHeatFlux, ChLoaderHeatConvection and
+ChLoaderHeatRadiation on a face, and ChLoaderHeatVolumetricSource in the
+volume, of any element of a model, as a ChLoad in a ChLoadContainer: the
+loaders are not stiff, so they enter the residual at each Newton iterate
+and leave the tangent alone. `heat::hexa_face_load` and its companions are
+ChFieldHexahedron8Face (node mapping, shape functions, area scale and
+outward normal) with the Gauss rule of ChLoaderUVdistributed. The compiled
+ChLoad scatter shifts the heat of a face past a fixed node onto the wrong
+nodes; the default gives each node its own heat and `compiled_quirks`
+repeats the compiled rows. The [field-faces](PARITY.md) replay compares the
+six faces with three loaders and three orders within 1e-13 and a loaded
+15-step model within 1e-11.
+
+`field::builder::VolumeBox` is ChBuilderVolumeBox (one hexahedron per
+cell) and ChBuilderVolumeBoxTetra (the six tetrahedra of a Kuhn
+decomposition), placed by a frame, with the boundary faces of each side;
+`add_to` puts the nodes and elements into any `VolumeModel` (the
+deformation, thermal and thermo-deformation models) in the order of
+AddToModel, so the side lists feed `ElementLoad::Face`.
+`faces_from_node_set` and `faces_from_boundary` are the face searches of
+ChSurfaceOfModel. The class keys each face for the boundary search by its
+first node repeated, not its node set, so it keeps only faces whose first
+node no other face starts with (14 of the 32 faces of a 3 × 2 × 2 box of
+hexahedra); the default returns the whole boundary and `compiled_quirks`
+the compiled set. The [field-builder](PARITY.md) replay compares both
+builders, both searches and a loaded 8-step model within 1e-11;
+`volumeBox` and `surfaceFaces` of `createFieldHeat` run them in
+chrono.mjs.
+
+`field::thermal_model::TemperatureLink` is ChLinkField (T(node) = offset +
+rate t) and ChLinkFieldField (T(a) − T(b) = offset + rate t) on the
+temperature field. The field is first order, so the link holds at the
+velocity level: each Newton iteration of EULER_IMPLICIT adds dt Cqᵀ L to
+the residual, tests dt |C| with it and solves the saddle-point system
+[H Cqᵀ; Cq 0] for the change of temperature and multiplier; the multipliers
+restart from zero each step. The fill-reducing order of the factorization
+places the link rows: 2,000 nodes held by 2,000 chained links solve within
+the factor limit (`field_memory.mjs`). `link_reaction` is the heat the link puts into
+its node. Two reports of the class disagree with its own equations:
+ChLinkField::GetReactionOnNode returns −react (the pair's node 1 gets
++react), and ChLinkFieldField::GetConstraintViolation adds the offset that
+IntLoadConstraint_C subtracts, so a satisfied pair with offset 4 reports 8
+(`link_violation(_, true)` repeats it). The [field-links](PARITY.md) replay
+matches six steps within 1e-11 and the reactions within 1e-12; the `links`
+option of `model` in `createFieldHeat` runs it in chrono.mjs.
 
 ### Thermal materials and heat loads
 
