@@ -22,8 +22,10 @@
 //! move toward A (the x axis of a degenerate `Normalize`) rejects the mesh.
 
 /// Largest count of centres that [sphere_decomposition] accepts by default:
-/// 2^21 centres of 12 bytes stay far below the 96 MiB of one Wasm call.
-pub const MAX_SPHERES: usize = 1 << 21;
+/// 2^20 centres. The Wasm export holds them in f32 while the vector grows
+/// (up to 24 MiB with the old block) and copies them to f64 (24 MiB), which
+/// stays within the 96 MiB of one call; 2^21 centres took 98 MiB.
+pub const MAX_SPHERES: usize = 1 << 20;
 
 type V = [f32; 3];
 
@@ -189,6 +191,15 @@ mod tests {
             sphere_decomposition(&v, &[[0, 1, 3]], [1.; 3], [0.; 3], 0.5, MAX_SPHERES).is_none()
         );
         assert!(sphere_decomposition(&v, &[], [1.; 3], [0.; 3], 0.5, MAX_SPHERES).is_none());
+        // The right triangle of side 2890 at radius 1 stays below the limit,
+        // side 2896 gives 1 049 075 centres and passes it.
+        let side = |s: f64| [[0., 0., 0.], [s, 0., 0.], [0., s, 0.]];
+        assert!(
+            sphere_decomposition(&side(2890.), &f, [1.; 3], [0.; 3], 1., MAX_SPHERES).is_some()
+        );
+        assert!(
+            sphere_decomposition(&side(2896.), &f, [1.; 3], [0.; 3], 1., MAX_SPHERES).is_none()
+        );
         // A tiny radius on a large triangle passes the limit instead of
         // filling the memory.
         assert!(sphere_decomposition(&v, &f, [1e3; 3], [0.; 3], 1e-3, MAX_SPHERES).is_none());

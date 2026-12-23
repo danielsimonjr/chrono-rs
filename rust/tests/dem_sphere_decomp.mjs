@@ -38,7 +38,7 @@ for (const radius of [0.21, 0.35, 0.02, 0.2357, 0.2854])
     await assert.rejects(demSphereDecomposition(source, sliver, { radius }), RangeError);
 await assert.rejects(demSphereDecomposition(source, mesh, { radius: 0 }), RangeError);
 await assert.rejects(demSphereDecomposition(source, "v 0 0 0\nf 1 2 3\n", { radius: 1 }), RangeError);
-// A tiny radius on a large mesh passes 2^21 centres and is refused within the memory of one call.
+// A tiny radius on a large mesh passes 2^20 centres and is refused within the memory of one call.
 {
     const { exports: raw } = await WebAssembly.instantiate(source, {});
     const bytes = new TextEncoder().encode(mesh);
@@ -47,5 +47,15 @@ await assert.rejects(demSphereDecomposition(source, "v 0 0 0\nf 1 2 3\n", { radi
     assert.equal(raw.dem_sphere_decomposition(0.0005, 1, 1, 1, 0, 0, 0), 0);
     assert.ok(raw.dem_sphere_decomposition(0.5, 1, 1, 1, 0, 0, 0) > 0);
     assert.ok(raw.memory.buffer.byteLength <= 96 << 20, `${raw.memory.buffer.byteLength >> 20} MiB`);
+    // The largest accepted mesh, and a larger one, stay within the memory of
+    // one call: the centres in f32 while they grow and their f64 copy.
+    for (const side of [2890, 4090]) {
+        const tri = new TextEncoder().encode(`v 0 0 0\nv ${side} 0 0\nv 0 ${side} 0\nf 1 2 3\n`);
+        const p = raw.input_buffer(tri.length) >>> 0;
+        new Uint8Array(raw.memory.buffer, p, tri.length).set(tri);
+        const size = raw.dem_sphere_decomposition(1, 1, 1, 1, 0, 0, 0);
+        assert.equal(size > 0, side === 2890, `side ${side}`);
+        assert.ok(raw.memory.buffer.byteLength <= 96 << 20, `side ${side}: ${raw.memory.buffer.byteLength >> 20} MiB`);
+    }
 }
 console.log(`${checked} centres, largest error ${largest} f32 steps`);
