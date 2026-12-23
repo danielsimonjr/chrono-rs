@@ -197,36 +197,32 @@ impl Bushing {
         };
         let generalized = |bodies: &[Body; 2]| local.generalized(bodies).map(|(q, _)| q);
         let q = generalized(&pair)?;
-        let mut stiffness = [[0.; 12]; 12];
-        let mut damping = [[0.; 12]; 12];
-        for j in 0..12 {
+        let (k, r) = crate::fea::jacobian::backward_jacobians(&q, 12, true, DELTA, |j, rate| {
             let (k, axis) = (j / 6, j % 6);
             let unit = [Vec3::X, Vec3::Y, Vec3::Z][axis % 3];
-            for rate in [false, true] {
-                let mut work = pair.each_ref().map(Body::snapshot);
-                let body = &mut work[k];
-                match (axis < 3, rate) {
-                    (true, false) => body.position += unit * DELTA,
-                    (false, false) => {
-                        // Chrono's velocity state holds the angular velocity in the body frame, which stays fixed.
-                        let local = body.orientation.conjugate().rotate(body.angular_velocity);
-                        body.orientation = (body.orientation
-                            * crate::math::Quat::from_axis_angle(unit, DELTA))
-                        .normalized();
-                        body.angular_velocity = body.orientation.rotate(local);
-                    }
-                    (true, true) => body.velocity += unit * DELTA,
-                    (false, true) => {
-                        body.angular_velocity += body.orientation.rotate(unit) * DELTA;
-                    }
+            let mut work = pair.each_ref().map(Body::snapshot);
+            let body = &mut work[k];
+            match (axis < 3, rate) {
+                (true, false) => body.position += unit * DELTA,
+                (false, false) => {
+                    // Chrono's velocity state holds the angular velocity in the body frame, which stays fixed.
+                    let local = body.orientation.conjugate().rotate(body.angular_velocity);
+                    body.orientation = (body.orientation
+                        * crate::math::Quat::from_axis_angle(unit, DELTA))
+                    .normalized();
+                    body.angular_velocity = body.orientation.rotate(local);
                 }
-                let moved = generalized(&work)?;
-                let matrix = if rate { &mut damping } else { &mut stiffness };
-                for (row, (m, b)) in matrix.iter_mut().zip(moved.iter().zip(&q)) {
-                    row[j] = -(m - b) / DELTA;
+                (true, true) => body.velocity += unit * DELTA,
+                (false, true) => {
+                    body.angular_velocity += body.orientation.rotate(unit) * DELTA;
                 }
             }
-        }
+            generalized(&work).map(|q| q.to_vec())
+        })?;
+        let square = |m: Vec<f64>| -> [[f64; 12]; 12] {
+            std::array::from_fn(|i| std::array::from_fn(|j| m[12 * i + j]))
+        };
+        let (stiffness, damping) = (square(k), square(r));
         Some(BushingJacobians {
             q,
             stiffness,

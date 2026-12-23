@@ -107,35 +107,30 @@ impl Joint {
     fn jacobians(&self, nodes: &[State]) -> Option<HingeSpringJacobians> {
         const STEP: f64 = 1e-8;
         let q = self.nodes.map(|i| nodes[i].rotation);
-        let mut spin = self.nodes.map(|i| nodes[i].spin);
+        let spin = self.nodes.map(|i| nodes[i].spin);
         let base = self.spring_torques(q, spin)?;
-        let mut stiffness = [[0.; 6]; 6];
-        let mut damping = [[0.; 6]; 6];
-        for (angular, block) in [(true, &mut stiffness), (false, &mut damping)] {
-            for j in 0..6 {
+        let flat = |t: [Vec3; 2]| -> Vec<f64> { t.iter().flat_map(|v| [v.x, v.y, v.z]).collect() };
+        let (k, r) =
+            crate::fea::jacobian::backward_jacobians(&flat(base), 6, true, STEP, |j, rate| {
                 let (body, component) = (j / 3, j % 3);
-                let sample = if angular {
+                let mut dv = Vec3::ZERO;
+                dv[component] = STEP;
+                let sample = if rate {
+                    let mut moved = spin;
+                    moved[body] += dv;
+                    self.spring_torques(q, moved)?
+                } else {
+                    // ChBody::IntStateIncrement right multiplies by a rotation in the node's local velocity basis.
                     let mut displaced = q;
-                    let mut dv = Vec3::ZERO;
-                    dv[component] = STEP;
-                    // ChBody::IntStateIncrement right multiplies by
-                    // a rotation in the node's local velocity basis.
                     displaced[body] = q[body] * Quat::from_rotation_vector(dv)?;
                     self.spring_torques(displaced, spin)?
-                } else {
-                    spin[body][component] += STEP;
-                    let sample = self.spring_torques(q, spin)?;
-                    spin[body][component] -= STEP;
-                    sample
                 };
-                for (i, row) in block.iter_mut().enumerate() {
-                    row[j] = (base[i / 3][i % 3] - sample[i / 3][i % 3]) * (1. / STEP);
-                    if !row[j].is_finite() {
-                        return None;
-                    }
-                }
-            }
-        }
+                Some(flat(sample))
+            })?;
+        let square = |m: Vec<f64>| -> [[f64; 6]; 6] {
+            std::array::from_fn(|i| std::array::from_fn(|j| m[6 * i + j]))
+        };
+        let (stiffness, damping) = (square(k), square(r));
         Some(HingeSpringJacobians { stiffness, damping })
     }
 

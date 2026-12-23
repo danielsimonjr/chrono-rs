@@ -7,6 +7,7 @@
 //! increment of each node, rotations by a local rotation vector).
 use super::{Error, MeshNode};
 use crate::beam::euler::State;
+use crate::fea::jacobian::backward_jacobians;
 use crate::fea::node_load::{node_state, NodeBushing, NodeBushingLaw, Partner};
 use crate::functions::Interpolator;
 use crate::math::{Frame, Quat, Vec3};
@@ -322,7 +323,7 @@ impl BodyLoad {
         let (q0, output) = self.q(a, b, na).ok_or(Error::NumericalFailure)?;
         let n = q0.len();
         let (k, r) = if self.stiff {
-            backward_jacobians(&q0, n, true, |col, velocity| {
+            backward_jacobians(&q0, n, true, DELTA, |col, velocity| {
                 let (pa, pb) = if col < na {
                     (a.incremented(col, DELTA, velocity, rotates), b)
                 } else {
@@ -345,35 +346,6 @@ impl BodyLoad {
             Err(Error::NumericalFailure)
         }
     }
-}
-
-/// `K = -dQ/dx` and `R = -dQ/dv` of `ChLoad::ComputeJacobian` and `ChLoadCustomMultiple::ComputeJacobian`: each
-/// column is `(Q1 - Q0) * (-1 / 1e-8)` with `Q1 = q(column, velocity)` evaluated after an increment of 1e-8 of that
-/// position-level (`velocity` false) or velocity-level coordinate, row-major `n x n`. Without `rates`, `R` is left
-/// empty for a load that does not depend on velocities, whose differences would vanish.
-pub(super) fn backward_jacobians(
-    q0: &[f64],
-    n: usize,
-    rates: bool,
-    mut q: impl FnMut(usize, bool) -> Option<Vec<f64>>,
-) -> Option<(Vec<f64>, Vec<f64>)> {
-    let mut k = vec![0.; n * n];
-    let mut r = if rates { vec![0.; n * n] } else { Vec::new() };
-    for (matrix, velocity) in [(&mut k, false), (&mut r, true)] {
-        if matrix.is_empty() {
-            continue;
-        }
-        for col in 0..n {
-            let q1 = q(col, velocity)?;
-            if q1.len() != q0.len() || q0.len() != n {
-                return None;
-            }
-            for row in 0..n {
-                matrix[row * n + col] = (q1[row] - q0[row]) * (-1.0 / DELTA);
-            }
-        }
-    }
-    Some((k, r))
 }
 
 /// `ChLoad<ChLoaderPressure>` on face `face` of a solid element, with `SetStiff` (`stiff`).
@@ -401,7 +373,7 @@ impl FacePressure {
         let q0 = q(x)?;
         let k = if self.stiff && !self.compiled_quirks {
             let mut moved = x.to_vec();
-            backward_jacobians(&q0, x.len(), false, |col, _| {
+            backward_jacobians(&q0, x.len(), false, DELTA, |col, _| {
                 moved[col] = x[col] + DELTA;
                 let q1 = q(&moved).ok();
                 moved[col] = x[col];
