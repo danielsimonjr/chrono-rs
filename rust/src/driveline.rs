@@ -97,6 +97,10 @@ struct Parameters {
     axle_axis: Vec3,
     axle_limit: f64,
     center_limit: f64,
+    /// 8WD only: GetGroupDiffInputShaftInertia, in kg·m².
+    group_inertia: f64,
+    /// 8WD only: GetGroupDifferentialLockingLimit, in N·m.
+    group_limit: f64,
 }
 
 const WHEELED: Parameters = Parameters {
@@ -108,6 +112,8 @@ const WHEELED: Parameters = Parameters {
     axle_axis: Vec3::Y,
     axle_limit: 100.,
     center_limit: 100.,
+    group_inertia: 0.5,
+    group_limit: 100.,
 };
 
 impl ShaftDriveline {
@@ -145,6 +151,8 @@ impl ShaftDriveline {
                 ratios: [-0.1; 4],
                 axle_limit: 3000.,
                 center_limit: 5000.,
+                group_inertia: 0.5,
+                group_limit: 5000.,
                 ..WHEELED
             },
             _ => return None,
@@ -195,7 +203,7 @@ impl ShaftDriveline {
         let inertias = std::iter::once(p.shaft_inertia)
             .chain(p.branch_inertias[..branch_count].iter().copied())
             .chain(p.box_inertias[..n].iter().copied())
-            .chain(groups.iter().map(|_| p.shaft_inertia));
+            .chain(groups.iter().map(|_| p.group_inertia));
         for (speed, inertia) in speeds.into_iter().zip(inertias) {
             train.shafts.push(Shaft {
                 inertia,
@@ -230,7 +238,7 @@ impl ShaftDriveline {
             4 => {
                 differential(drive, groups[1], groups[0], p.center_limit);
                 for (&group, pair) in groups.iter().zip(branches.as_chunks::<2>().0) {
-                    differential(group, pair[1], pair[0], p.center_limit);
+                    differential(group, pair[1], pair[0], p.group_limit);
                 }
             }
             _ => {}
