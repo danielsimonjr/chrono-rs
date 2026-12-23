@@ -1,9 +1,12 @@
 name	line	rust	js	evidence
 class CH_ROS_API ChROSManager	51	rust/src/ros/handlers.rs publish	createRosHandler	rust/tests/ros_handlers.rs — partial: no manager object, no Initialize and no Update. The caller advances each handler and sends each Publication with publish, as handlers_publish_and_subscribe_through_a_node does.
-explicit ChROSManager	55	rust/src/net/node.rs Node::new	createRosHandler	rust/tests/net_group.rs — See ChROSBridge.
+explicit ChROSManager	55	rust/src/net/node.rs Node::new	createRosHandler	rust/tests/net_group.rs — partial: Node::new takes a group Config (rank, founders, frame limit) and joins a group transport; there is no node name (C++ default "chrono_ros_node") and no bridge to a separate ROS node process. The test checks the group protocol against hand-written expectations (analytic), not against the C++ manager.
 void SetChannelCapacity	64	missing: the shared-memory ring sizes; replaced by the group transport	missing: the shared-memory ring sizes; replaced by the group transport	missing — the shared-memory ring sizes; replaced by the group transport
-void Initialize	70	rust/src/net/node.rs Node::join	missing: internal	rust/tests/net_group.rs — See ChROSBridge.
+void Initialize	70	rust/src/net/node.rs Node::join	missing: internal	rust/tests/net_group.rs — partial: Node::join asks the group to admit this node; C++ Initialize starts the bridge, installs SIGINT and SIGTERM handlers and initializes every registered handler, throwing if one fails, and returns at once on a second call. No handler list exists in the port. Analytic group test only.
 bool Update	78	missing — no manager Update; each handler of rust/src/ros/handlers.rs advances on its own rate clock	missing	missing — No manager to compare; rust/tests/ros_handlers.rs checks the rate clock of each handler.
 void RegisterHandler	82	missing: the caller keeps its handlers	missing: the caller keeps its handlers	missing — the caller keeps its handlers
 std::shared_ptr<ChROSBridge> GetBridge	86	missing: no bridge object	missing: no bridge object	missing — no bridge object
-bool IsInitialized	89	rust/src/net/node.rs Node::admitted	missing: internal	rust/tests/net_group.rs — See ChROSBridge.
+bool IsInitialized	89	rust/src/net/node.rs Node::admitted	missing: internal	rust/tests/net_group.rs — partial: Node::admitted reports admission to the group, where C++ reports that Initialize ran; checked analytically in the group test.
+~ChROSManager	57	missing — no manager object; a Node is dropped automatically	missing — no explicit destruction	missing — automatic cleanup; no test compares it.
+ChROSManager(const ChROSManager&) = delete	59	missing — deleted in C++; no manager object, and rust/src/net/node.rs Node does not implement Clone	missing — no manager object	missing — deleted copy constructor; nothing to compare.
+ChROSManager& operator=	60	missing — deleted in C++; no manager object, and rust/src/net/node.rs Node does not implement Clone	missing — no manager object	missing — deleted copy assignment; nothing to compare.

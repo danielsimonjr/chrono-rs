@@ -4,7 +4,7 @@ ChVehicleVisualSystem()	38	missing	missing	missing — An abstract interface for
 AttachVehicle(ChVehicle* vehicle)	42	missing	missing	missing — Pointer bookkeeping and chase camera creation; the camera is rust/src/render/camera.rs Chase (audited in ChUtilsChaseCamera.h).
 AttachDriver(ChDriver* driver)	45	missing	missing	missing — Pointer bookkeeping.
 AttachTerrain(ChTerrain* terrain)	48	missing	missing	missing — Pointer bookkeeping.
-SetStepsize(double val)	58	missing	missing	missing — The chase camera step size; see Chase::update.
+SetStepsize(double val)	58	rust/src/render/camera.rs Chase::update	createRenderScene.chaseCamera().update	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — partial: the port passes the step to each Chase::update call instead of storing it (C++ default m_stepsize 1e-3 s); update(0.02) is compared with ChChaseCamera::Update(0.02) of vsg-display.csv, positions and targets to 1e-12 m.
 SetChaseCameraState(utils::ChChaseCamera::State state)	61	rust/src/render/camera.rs Chase::set_mode	createRenderScene.chaseCamera().mode	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Forwards to ChChaseCamera::SetState.
 SetChaseCameraPosition(const ChVector3d& pos)	65	rust/src/render/camera.rs Chase::fix	createRenderScene.chaseCamera().fix	rust/tests/vsg_display.rs (not named) + rust/tests/vsg_display.mjs — Forwards to ChChaseCamera::SetCameraPos.
 SetChaseCameraPosition(const ChVector3d& camera_pos, const ChVector3d& camera_target)	69	rust/src/render/camera.rs Chase::fix	createRenderScene.chaseCamera().fix	rust/tests/vsg_display.rs (not named) + rust/tests/vsg_display.mjs — Forwards to ChChaseCamera::SetCameraPos with a target.
@@ -21,3 +21,5 @@ GetSteering() const	91	missing	missing	missing — Display copy of the driver in
 GetThrottle() const	92	missing	missing	missing — Display copy of the driver input.
 GetBraking() const	93	missing	missing	missing — Display copy of the driver input.
 GetClutch() const	94	missing	missing	missing — Display copy of the driver input.
+SetChaseCamera	51	rust/src/render/camera.rs Chase::new	createRenderScene.chaseCamera	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — partial: target point, chase distance and height are given once to Chase::new (compared with ChChaseCamera::Initialize in vsg-display.csv); there is no setter afterwards and no angle argument: the angle in degrees of SetChaseCamera (default 0) maps to set_angle in radians. The C++ defaults (point (1, 0, 0), distance 5, height 0.5) are not provided.
+class CH_VEHICLE_API ChVehicleVisualSystem	36	rust/src/render/camera.rs Chase	createRenderScene.chaseCamera	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — partial: only the chase camera is ported (compared with ChChaseCamera in vsg-display.csv); there is no vehicle visual system object, no attached vehicle, driver or terrain and no display copy of the driver inputs.
