@@ -50,7 +50,7 @@ pub struct DataDriver {
 /// skip white space, then take the longest prefix of the form
 /// `[+-]digits[.digits][(e|E)[+-]digits]`. A prefix without mantissa digits,
 /// an exponent marker without digits, or a value that overflows fails.
-fn istream_double(text: &str) -> Option<(f64, &str)> {
+pub(crate) fn istream_double(text: &str) -> Option<(f64, &str)> {
     let text = text.trim_start_matches([' ', '\t', '\n', '\x0b', '\x0c', '\r']);
     let bytes = text.as_bytes();
     let digits = |from: usize| {

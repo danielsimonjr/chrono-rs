@@ -43,7 +43,7 @@ fn numbers(line: &str, count: usize) -> Option<Vec<f64>> {
 
 /// The rows of a table with `count` numbers per row. Reading stops at the first
 /// row that does not have them, as the stream loop of Chrono does.
-pub(crate) fn rows(text: &str, count: usize) -> Vec<Vec<f64>> {
+fn rows(text: &str, count: usize) -> Vec<Vec<f64>> {
     text.lines()
         .map_while(|line| numbers(line, count))
         .collect()

@@ -22,7 +22,7 @@
 
 use crate::cubic_spline::CubicSpline;
 use crate::cxx_text::stream;
-use crate::driveline::track::rig_table_rows;
+use crate::driver::istream_double;
 use crate::json::Value;
 use crate::math::Vec3;
 
@@ -135,11 +135,31 @@ fn clamp(value: f64, min: f64, max: f64) -> Option<f64> {
     Some(value.clamp(min, max))
 }
 
+/// The rows of `text` with `count` numbers each, read as the `std::istream >> double`
+/// loop of `ChSuspensionTestRigDataDriver::Initialize` reads them: each number is the
+/// longest numeric prefix of what follows (`-0.1abc` gives -0.1, `0.5.3` gives 0.5
+/// and 0.3), the rest of a row is ignored, and reading stops at the first row that
+/// does not give `count` numbers.
+fn stream_rows(text: &str, count: usize) -> Vec<Vec<f64>> {
+    text.lines()
+        .map_while(|line| {
+            let mut rest = line;
+            (0..count)
+                .map(|_| {
+                    let (value, tail) = istream_double(rest)?;
+                    rest = tail;
+                    Some(value)
+                })
+                .collect()
+        })
+        .collect()
+}
+
 /// `ChSuspensionTestRigDataDriver`.
 ///
 /// Each row of the table holds the time, the steering and the left and right
 /// input of each axle; further columns are ignored. Reading stops at the first
-/// row with fewer numbers. The rows are sorted by time and each column is
+/// row with fewer numbers, as [stream_rows] reads them. The rows are sorted by time and each column is
 /// interpolated by a natural cubic spline that starts one second before the first
 /// row at zero. Before the delay all inputs and rates are zero. After the last row
 /// the inputs keep their last values, the rates are zero and the driver has
@@ -166,7 +186,7 @@ impl SuspensionRigDataDriver {
         if axles == 0 || axles > Self::MAX_AXLES || !delay.is_finite() {
             return None;
         }
-        let mut table = rig_table_rows(text, 2 + 2 * axles);
+        let mut table = stream_rows(text, 2 + 2 * axles);
         table.sort_by(|a, b| a[0].total_cmp(&b[0]));
         let first = table.first()?[0];
         let mut times = vec![first - 1.];

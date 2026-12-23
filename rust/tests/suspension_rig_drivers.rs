@@ -5,7 +5,9 @@
 //! actions and setter calls. The splines run through the same arithmetic as ChCubicSpline and
 //! the key actions add the same steps in the same order, so the tolerance is 1e-13 relative to
 //! max(1, |value|).
-use chrono_rs::wheeled::{SuspensionRigDataDriver, SuspensionRigInteractiveDriver};
+use chrono_rs::wheeled::{
+    SuspensionRigDataDriver, SuspensionRigInputs, SuspensionRigInteractiveDriver,
+};
 
 const TOLERANCE: f64 = 1e-13;
 const TABLES: [&str; 5] = [
@@ -135,4 +137,47 @@ fn rejected_calls_keep_the_state() {
     assert!(i.set_displacement_delta(f64::NAN).is_none());
     assert_eq!(i.inputs(), &before);
     assert_eq!(i.displacement_delta(), 0.01);
+}
+
+/// `ChSuspensionTestRigDataDriver::Initialize` reads each row with `std::istream >> double`,
+/// which takes the longest numeric prefix of a token: `-0.1abc` in the last column gives
+/// -0.1 and `0.5.3` gives 0.5 and 0.3. The last times are those of the compiled class
+/// (a probe of `Initialize` on each table).
+#[test]
+fn data_driver_reads_rows_as_the_stream_of_chrono() {
+    for (text, last) in [
+        ("0 0 0 0\n1 0.5 0.2 -0.1abc\n2 1 1 1\n", 2.),
+        ("0 0 0 0\n1 0.5.3 0.2\n2 1 1 1\n", 2.),
+        ("0 0 0 0\n1 nan 0 0\n2 1 1 1\n", 0.),
+        ("0 0 0 0\r\n1 0.5 0.2 0.1\r\n2 1 1 1\r\n", 2.),
+    ] {
+        let driver = SuspensionRigDataDriver::from_text(text, 1, 0.).unwrap();
+        assert_eq!(driver.last_time(), last, "{text:?}");
+    }
+}
+
+/// `ChSuspensionTestRigDriver::Log` of the compiled class for two axles after
+/// `SetDisplacementLeft(1, 0.123456789)`, `SetDisplacementRight(0, -1e-7)` and
+/// `SetSteering(1.0 / 3)`, at three times.
+#[test]
+fn log_line_matches_the_compiled_text() {
+    let mut driver = SuspensionRigInteractiveDriver::new(2, 0.).unwrap();
+    driver.set_left(1, 0.123456789, -1., 1.).unwrap();
+    driver.set_right(0, -1e-7, -1., 1.).unwrap();
+    driver.set_steering(1. / 3., -1., 1.).unwrap();
+    let inputs = driver.inputs();
+    assert_eq!(
+        SuspensionRigInputs::LOG_HEADER,
+        "Time\tDisplLeft\tDisplRight\tSteering\n"
+    );
+    for (time, line) in [
+        (0.5, "0.5\t0.333333\t0\t-1e-07\t0.123457\t0\t\n"),
+        (
+            123456789.,
+            "1.23457e+08\t0.333333\t0\t-1e-07\t0.123457\t0\t\n",
+        ),
+        (1e-5, "1e-05\t0.333333\t0\t-1e-07\t0.123457\t0\t\n"),
+    ] {
+        assert_eq!(inputs.log_line(time), line);
+    }
 }

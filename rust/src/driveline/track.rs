@@ -59,8 +59,6 @@ pub use single_pin::{
     SprocketTooth,
 };
 pub use sprocket::{SprocketProfile, TrackSprocket};
-/// The table reader of the rig data drivers, shared with the suspension test rig.
-pub(crate) use test_rig::rows as rig_table_rows;
 pub use test_rig::{
     RigCommand, RigInputs, TestRigDataDriver, TestRigInteractiveDriver, TestRigRoadDriver,
     TrackTestRig,
