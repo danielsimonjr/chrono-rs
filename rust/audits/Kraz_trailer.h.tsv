@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 Kraz_trailer(ChSystem* system, CollisionType chassis_collision_type = CollisionType::NONE)	37	rust/src/vehicle_models.rs json	createVehicleModels json	rust/tests/models_vehicles.rs + rust/tests/models_vehicles.mjs — The description Kraz_trailer holds the parts, mounts and driveline that the constructor builds (it has no options), read by TrailerSpec::from_json.
 ~Kraz_trailer()	39	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_vehicles.rs + rust/tests/models_vehicles.mjs — Automatic cleanup.
-GetNumberAxles()	41	rust/src/wheeled/json.rs TrailerSpec::from_json	createVehicleModels json	rust/tests/models_vehicles.rs + rust/tests/models_vehicles.mjs — The description lists the axles; the axle count is compared.
+GetNumberAxles()	41	rust/src/wheeled/trailer.rs TrailerSpec::from_json	createVehicleModels json	rust/tests/models_vehicles.rs + rust/tests/models_vehicles.mjs — The description lists the axles; the axle count is compared.
 GetSpringForce(int axle, VehicleSide side)	43	missing	missing	missing — No per-vehicle query of spring and shock lengths, forces or velocities; the force laws are compared in models_leafsprings.
 GetSpringLength(int axle, VehicleSide side)	44	missing	missing	missing — No per-vehicle query of spring and shock lengths, forces or velocities; the force laws are compared in models_leafsprings.
 GetSpringDeformation(int axle, VehicleSide side)	45	missing	missing	missing — No per-vehicle query of spring and shock lengths, forces or velocities; the force laws are compared in models_leafsprings.
