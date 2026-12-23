@@ -197,6 +197,12 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 i === label ? /^[A-Za-z0-9_ ]+$/.test(x) : x.trim() && Number.isFinite(Number(x))), "Invalid suspension query row");
             continue;
         }
+        if (name === "driveline-sync" || name === "driveline-simple") {
+            // Variant and GetTemplateName, then the numeric rows of the variant.
+            assert.ok(/^\d+$/.test(fields[0]) && (fields.length === 2 ? /^(ShaftsDriveline[2468]WD|SimpleDriveline(XWD)?)$/.test(fields[1])
+                : fields.every(x => x.trim() && Number.isFinite(Number(x)))), "Invalid driveline row");
+            continue;
+        }
         if (name === "suspension-getters") {
             // Case, C++ getter name, then numbers or "none" for an empty functor or bushing pointer.
             const [index, getter, ...values] = fields;

@@ -100,7 +100,7 @@ item or a test that never names the item.
 | src/chrono_models/vehicle/man/tire | 3 | 24 | 8 | 0 | 16 | 66.7% |
 | src/chrono_models/vehicle/marder | 14 | 168 | 79 | 0 | 89 | 53.0% |
 | src/chrono_models/vehicle/marder/powertrain | 6 | 33 | 5 | 0 | 28 | 84.8% |
-| src/chrono_models/vehicle/mrole/driveline | 6 | 50 | 22 | 0 | 28 | 56.0% |
+| src/chrono_models/vehicle/mrole/driveline | 6 | 50 | 0 | 2 | 48 | 100.0% |
 | src/chrono_models/vehicle/mrole | 15 | 246 | 119 | 0 | 127 | 51.6% |
 | src/chrono_models/vehicle/mrole/powertrain | 5 | 29 | 0 | 0 | 29 | 100.0% |
 | src/chrono_models/vehicle/mtv | 24 | 319 | 104 | 0 | 215 | 67.4% |
@@ -182,7 +182,7 @@ item or a test that never names the item.
 | src/chrono_vehicle/wheeled_vehicle | 14 | 239 | 113 | 12 | 114 | 50.2% |
 | src/chrono_vehicle/wheeled_vehicle/antirollbar | 2 | 43 | 7 | 2 | 34 | 82.9% |
 | src/chrono_vehicle/wheeled_vehicle/brake | 4 | 41 | 3 | 4 | 34 | 91.9% |
-| src/chrono_vehicle/wheeled_vehicle/driveline | 10 | 103 | 52 | 10 | 41 | 44.1% |
+| src/chrono_vehicle/wheeled_vehicle/driveline | 10 | 103 | 0 | 10 | 93 | 100.0% |
 | src/chrono_vehicle/wheeled_vehicle/steering | 7 | 161 | 27 | 7 | 127 | 82.5% |
 | src/chrono_vehicle/wheeled_vehicle/subchassis | 2 | 41 | 6 | 2 | 33 | 84.6% |
 | src/chrono_vehicle/wheeled_vehicle/suspension | 48 | 1085 | 120 | 30 | 935 | 88.6% |
@@ -194,7 +194,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1522 | 30014 | 13507 | 2021 | 14486 | 51.7% |
+| **All folders** | 1522 | 30014 | 13433 | 2023 | 14558 | 52.0% |
 
 ## Entries by header
 
@@ -1076,8 +1076,8 @@ item or a test that never names the item.
 | [Marder_EngineSimpleMap.h](Marder_EngineSimpleMap.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [mrole_Driveline2WD.h](mrole_Driveline2WD.h.tsv) | 6 | 0 | 0 | 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 | 100.0% | 100.0% | 100.0% |
 | [mrole_Driveline4WD.h](mrole_Driveline4WD.h.tsv) | 12 | 0 | 0 | 12 | 0 / 0 / 12 | 0 / 0 / 12 | 0 / 0 / 12 | 100.0% | 100.0% | 100.0% |
-| [mrole_Driveline6WD.h](mrole_Driveline6WD.h.tsv) | 12 | 12 | 0 | 0 | 12 / 0 / 0 | 12 / 0 / 0 | 12 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [mrole_Driveline8WD.h](mrole_Driveline8WD.h.tsv) | 10 | 10 | 0 | 0 | 10 / 0 / 0 | 10 / 0 / 0 | 10 / 0 / 0 | 0.0% | 0.0% | 0.0% |
+| [mrole_Driveline6WD.h](mrole_Driveline6WD.h.tsv) | 12 | 0 | 1 | 11 | 0 / 1 / 11 | 0 / 1 / 11 | 0 / 1 / 11 | 100.0% | 100.0% | 100.0% |
+| [mrole_Driveline8WD.h](mrole_Driveline8WD.h.tsv) | 10 | 0 | 1 | 9 | 0 / 1 / 9 | 0 / 1 / 9 | 0 / 1 / 9 | 100.0% | 100.0% | 100.0% |
 | [mrole_SimpleDriveline.h](mrole_SimpleDriveline.h.tsv) | 7 | 0 | 0 | 7 | 0 / 0 / 7 | 0 / 0 / 7 | 0 / 0 / 7 | 100.0% | 100.0% | 100.0% |
 | [mrole_SimpleDrivelineXWD.h](mrole_SimpleDrivelineXWD.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [mrole.h](mrole.h.tsv) | 46 | 46 | 0 | 0 | 46 / 0 / 0 | 46 / 0 / 0 | 46 / 0 / 0 | 0.0% | 0.0% | 0.0% |
@@ -1604,16 +1604,16 @@ item or a test that never names the item.
 | [BrakeSimple.h](BrakeSimple.h.tsv) | 6 | 0 | 1 | 5 | 0 / 1 / 5 | 0 / 1 / 5 | 0 / 1 / 5 | 100.0% | 100.0% | 100.0% |
 | [ChBrakeShafts.h](ChBrakeShafts.h.tsv) | 13 | 2 | 1 | 10 | 2 / 1 / 10 | 2 / 1 / 10 | 2 / 1 / 10 | 83.3% | 83.3% | 83.3% |
 | [ChBrakeSimple.h](ChBrakeSimple.h.tsv) | 14 | 1 | 1 | 12 | 1 / 1 / 12 | 1 / 1 / 12 | 1 / 1 / 12 | 92.3% | 92.3% | 92.3% |
-| [ChShaftsDriveline2WD.h](ChShaftsDriveline2WD.h.tsv) | 13 | 5 | 1 | 7 | 1 / 1 / 11 | 5 / 1 / 7 | 1 / 1 / 11 | 91.7% | 58.3% | 91.7% |
-| [ChShaftsDriveline4WD.h](ChShaftsDriveline4WD.h.tsv) | 13 | 5 | 1 | 7 | 1 / 1 / 11 | 5 / 1 / 7 | 1 / 1 / 11 | 91.7% | 58.3% | 91.7% |
-| [ChShaftsDriveline6WD.h](ChShaftsDriveline6WD.h.tsv) | 13 | 11 | 1 | 1 | 2 / 1 / 10 | 11 / 1 / 1 | 11 / 1 / 1 | 83.3% | 8.3% | 8.3% |
-| [ChShaftsDriveline8WD.h](ChShaftsDriveline8WD.h.tsv) | 13 | 11 | 1 | 1 | 2 / 1 / 10 | 11 / 1 / 1 | 11 / 1 / 1 | 83.3% | 8.3% | 8.3% |
-| [ChSimpleDriveline.h](ChSimpleDriveline.h.tsv) | 10 | 9 | 1 | 0 | 3 / 1 / 6 | 9 / 1 / 0 | 8 / 1 / 1 | 66.7% | 0.0% | 11.1% |
-| [ChSimpleDrivelineXWD.h](ChSimpleDrivelineXWD.h.tsv) | 9 | 8 | 1 | 0 | 1 / 1 / 7 | 8 / 1 / 0 | 8 / 1 / 0 | 87.5% | 0.0% | 0.0% |
+| [ChShaftsDriveline2WD.h](ChShaftsDriveline2WD.h.tsv) | 13 | 0 | 1 | 12 | 0 / 1 / 12 | 0 / 1 / 12 | 0 / 1 / 12 | 100.0% | 100.0% | 100.0% |
+| [ChShaftsDriveline4WD.h](ChShaftsDriveline4WD.h.tsv) | 13 | 0 | 1 | 12 | 0 / 1 / 12 | 0 / 1 / 12 | 0 / 1 / 12 | 100.0% | 100.0% | 100.0% |
+| [ChShaftsDriveline6WD.h](ChShaftsDriveline6WD.h.tsv) | 13 | 0 | 1 | 12 | 0 / 1 / 12 | 0 / 1 / 12 | 0 / 1 / 12 | 100.0% | 100.0% | 100.0% |
+| [ChShaftsDriveline8WD.h](ChShaftsDriveline8WD.h.tsv) | 13 | 0 | 1 | 12 | 0 / 1 / 12 | 0 / 1 / 12 | 0 / 1 / 12 | 100.0% | 100.0% | 100.0% |
+| [ChSimpleDriveline.h](ChSimpleDriveline.h.tsv) | 10 | 0 | 1 | 9 | 0 / 1 / 9 | 0 / 1 / 9 | 0 / 1 / 9 | 100.0% | 100.0% | 100.0% |
+| [ChSimpleDrivelineXWD.h](ChSimpleDrivelineXWD.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
 | [ShaftsDriveline2WD.h](ShaftsDriveline2WD.h.tsv) | 7 | 0 | 1 | 6 | 0 / 1 / 6 | 0 / 1 / 6 | 0 / 1 / 6 | 100.0% | 100.0% | 100.0% |
 | [ShaftsDriveline4WD.h](ShaftsDriveline4WD.h.tsv) | 13 | 0 | 1 | 12 | 0 / 1 / 12 | 0 / 1 / 12 | 0 / 1 / 12 | 100.0% | 100.0% | 100.0% |
 | [SimpleDriveline.h](SimpleDriveline.h.tsv) | 8 | 0 | 1 | 7 | 0 / 1 / 7 | 0 / 1 / 7 | 0 / 1 / 7 | 100.0% | 100.0% | 100.0% |
-| [SimpleDrivelineXWD.h](SimpleDrivelineXWD.h.tsv) | 4 | 3 | 1 | 0 | 0 / 1 / 3 | 3 / 1 / 0 | 3 / 1 / 0 | 100.0% | 0.0% | 0.0% |
+| [SimpleDrivelineXWD.h](SimpleDrivelineXWD.h.tsv) | 4 | 0 | 1 | 3 | 0 / 1 / 3 | 0 / 1 / 3 | 0 / 1 / 3 | 100.0% | 100.0% | 100.0% |
 | [ChPitmanArm.h](ChPitmanArm.h.tsv) | 27 | 6 | 1 | 20 | 6 / 1 / 20 | 6 / 1 / 20 | 6 / 1 / 20 | 76.9% | 76.9% | 76.9% |
 | [ChPitmanArmShafts.h](ChPitmanArmShafts.h.tsv) | 30 | 6 | 1 | 23 | 6 / 1 / 23 | 6 / 1 / 23 | 6 / 1 / 23 | 79.3% | 79.3% | 79.3% |
 | [ChRackPinion.h](ChRackPinion.h.tsv) | 19 | 6 | 1 | 12 | 6 / 1 / 12 | 6 / 1 / 12 | 6 / 1 / 12 | 66.7% | 66.7% | 66.7% |
@@ -1722,7 +1722,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30014 | 13507 | 2021 | 14486 | 10600 / 2025 / 17389 | 12409 / 2026 / 15579 | 12384 / 2039 / 15591 | 62.1% | 55.7% | 55.7% |
+| **All reviewed declarations** | 30014 | 13433 | 2023 | 14558 | 10568 / 2027 / 17419 | 12335 / 2028 / 15651 | 12319 / 2041 / 15654 | 62.2% | 55.9% | 56.0% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

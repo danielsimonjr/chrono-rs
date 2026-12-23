@@ -1,11 +1,11 @@
 name	line	rust	js	evidence
-ChSimpleDriveline(	38	rust/src/driveline/simple.rs SimpleDriveline::from_json	missing	rust/tests/models_drivelines.rs + rust/tests/models_drivelines.mjs — The HMMWV SimpleDriveline parameters compared exactly; the torque split is checked in the Wasm test without a C++ step.
+ChSimpleDriveline(	38	rust/src/driveline/simple.rs SimpleLine::new	createShaftCoupledSystem system.addSimpleDriveline	rust/tests/driveline_simple.rs + rust/tests/driveline_simple.mjs — the HMMWV and MAN 5t files
 ~ChSimpleDriveline(	40	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
-GetTemplateName(	43	missing (a name)	missing	missing — Changes no number.
-GetNumDrivenAxles(	46	rust/src/driveline/simple.rs SimpleDriveline	missing	missing — not compared with the compiled class.
-Initialize(	50	rust/src/driveline/simple.rs SimpleDriveline	missing	missing — not compared with the compiled class.
-Synchronize(	57	rust/src/driveline/simple.rs SimpleDriveline::evaluate	missing	missing — not compared with the compiled class.
-GetSpindleTorque(	63	rust/src/driveline/simple.rs SimpleDriveline::evaluate	missing	missing — not compared with the compiled class.
-Disconnect(	66	missing	missing	missing — Not ported.
-GetOutputDriveshaftSpeed(	70	rust/src/driveline/simple.rs SimpleDriveline::evaluate	missing	missing — not compared with the compiled class.
-SetZeroTorqueBand(	72	missing	missing	missing — Not ported.
+GetTemplateName(	43	rust/src/driveline/simple.rs SimpleLine::template_name	createShaftCoupledSystem system.addSimpleDriveline	rust/tests/driveline_simple.rs + rust/tests/driveline_simple.mjs — the class name
+GetNumDrivenAxles(	46	rust/src/driveline/simple.rs SimpleLine::num_driven_axles	createShaftCoupledSystem system.addSimpleDriveline	rust/tests/driveline_simple.rs + rust/tests/driveline_simple.mjs — the count of every row
+Initialize(	50	rust/src/driveline/simple.rs SimpleLine::new	createShaftCoupledSystem system.addSimpleDriveline	rust/tests/driveline_simple.rs + rust/tests/driveline_simple.mjs — the axle shafts of RigidSuspension axles; the browser test also uses free shafts
+Synchronize(	57	rust/src/driveline/simple.rs SimpleLine::synchronize	createShaftCoupledSystem system.addSimpleDriveline	rust/tests/driveline_simple.rs + rust/tests/driveline_simple.mjs — probes under both torque signs, then 200 steps through four torques
+GetSpindleTorque(	63	rust/src/driveline/simple.rs SimpleLine::spindle_torques	createShaftCoupledSystem system.addSimpleDriveline	rust/tests/driveline_simple.rs + rust/tests/driveline_simple.mjs — every wheel, 5.2e-13 relative
+Disconnect(	66	rust/src/driveline/simple.rs SimpleLine::disconnect	createShaftCoupledSystem system.addSimpleDriveline	rust/tests/driveline_simple.rs + rust/tests/driveline_simple.mjs — the loads left on the shafts as compiled; removed by default
+GetOutputDriveshaftSpeed(	70	rust/src/driveline/simple.rs SimpleLine::output_driveshaft_speed	createShaftCoupledSystem system.addSimpleDriveline	rust/tests/driveline_simple.rs + rust/tests/driveline_simple.mjs — held below the torque band, 5.9e-14 relative
+SetZeroTorqueBand(	72	rust/src/driveline/simple.rs SimpleLine::set_zero_torque_band	createShaftCoupledSystem system.addSimpleDriveline	rust/tests/driveline_simple.rs + rust/tests/driveline_simple.mjs — the band lowered from 20 to 10 N·m under 15 N·m

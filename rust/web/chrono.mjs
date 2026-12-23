@@ -9716,6 +9716,13 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         if (compiledQuirks) check(wasm.driveline_compiled_quirks());
         return readDriveline();
     }
+    // The run-time handles of the shaft drivelines, keyed by the objects that addDriveline returns.
+    const lineHandles = new WeakMap();
+    function lineHandle(line) {
+        const handle = lineHandles.get(line);
+        check(handle !== undefined && handle >= 0);
+        return handle;
+    }
     // Copy the IDs before another installation replaces the Wasm handle table.
     function readDriveline() {
         const handles = field => {
@@ -9733,6 +9740,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             groups: handles(3), differentials: handles(4), locks: handles(5),
             gears: handles(6), hangOn: hangOn < 0 ? undefined : hangOn,
         };
+        lineHandles.set(driveline, wasm.driveline_handle());
         refreshTrain();
         return driveline;
     }
@@ -10279,13 +10287,50 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         addDriveline,
         addDrivelineJSON(chassis, axles, json, { compiledQuirks = false } = {}) {
             const n = axles?.length;
-            check((n === 2 || n === 4) && typeof compiledQuirks === "boolean");
+            check([2, 4, 6, 8].includes(n) && typeof compiledQuirks === "boolean");
             const ids = axleIds(axles, n);
-            if (n === 2) ids.push(0, 0);
+            while (ids.length < 8) ids.push(0);
             writeText(wasm, json);
             check(wasm.driveline_json(index(chassis, counts.bodies), n, ...ids));
             if (compiledQuirks) check(wasm.driveline_compiled_quirks());
             return readDriveline();
+        },
+        // GetTemplateName, GetNumDrivenAxles and GetOutputDriveshaftSpeed (rad/s) of a driveline from addDriveline or
+        // addDrivelineJSON.
+        drivelineInfo(line) {
+            const d = geometryResult(wasm, wasm.driveline_info(lineHandle(line)));
+            const names = ["ShaftsDriveline2WD", "ShaftsDriveline4WD", "ShaftsDriveline6WD", "ShaftsDriveline8WD"];
+            return { template: names[d[0]], numDrivenAxles: d[1], outputDriveshaftSpeed: d[2] };
+        },
+        // Synchronize: the driveshaft torque (N·m) of the next steps.
+        synchronizeDriveline(line, torque) {
+            check(Number.isFinite(torque) && wasm.driveline_synchronize(lineHandle(line), torque));
+        },
+        // LockAxleDifferential(axle, lock): the index among the driven axles, front first, or -1 for all.
+        lockDrivelineAxle(line, axle, lock) {
+            check(Number.isInteger(axle) && axle >= -1 && typeof lock === "boolean");
+            check(wasm.driveline_lock(lineHandle(line), false, axle, lock));
+        },
+        // LockCentralDifferential(which, lock): 4WD the central clutch, 6WD 0 hang-on and 1 central, 8WD 0 and 1 the
+        // group clutches and 2 the central one, -1 all. Throws for a 2WD driveline.
+        lockDrivelineCentral(line, which, lock) {
+            check(Number.isInteger(which) && which >= -1 && typeof lock === "boolean");
+            check(wasm.driveline_lock(lineHandle(line), true, which, lock));
+        },
+        // Disconnect: frees the wheels of the driveshaft. Returns the spindle torques (N·m) that the compiled
+        // GetSpindleTorque keeps reporting afterwards.
+        disconnectShaftDriveline(line) {
+            const count = wasm.driveline_disconnect(lineHandle(line));
+            check(count > 0);
+            return Array.from(geometryResult(wasm, count));
+        },
+        // GetSpindleTorque of every driven axle, left then right (N·m); compiledQuirks gives the ChShaftsDriveline8WD
+        // reactions as compiled.
+        drivelineSpindleTorques(line, { compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean");
+            const count = wasm.driveline_spindle_torques(lineHandle(line), compiledQuirks);
+            check(count > 0);
+            return Array.from(geometryResult(wasm, count));
         },
         // Read-only torque split. A null result for torques leaves existing loads unchanged.
         simpleDriveline(axles, torque, json) {
@@ -10296,6 +10341,33 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             writeText(wasm, json);
             writeVectors(wasm, wasm.mesh_values, speeds);
             return splitResult(wasm.simple_driveline(n, torque), n);
+        },
+        // ChSimpleDriveline (two axles) or ChSimpleDrivelineXWD on the axle shafts, left then right per driven axle, with
+        // the state of the C++ class: synchronize(torque, N·m) holds the loads until the next call, setZeroTorqueBand
+        // (N·m, SimpleDriveline only) sets the torque below which it does nothing, disconnect({compiledQuirks}) ends the
+        // drive and with compiledQuirks leaves the last loads on the shafts, as compiled. info() gives template,
+        // numDrivenAxles, outputDriveshaftSpeed (rad/s), spindleTorques (N·m) and maxBias (one value per differential).
+        addSimpleDriveline(axles, json) {
+            const n = axles?.length;
+            check(Number.isInteger(n) && n > 0 && n <= 32 && n % 2 === 0);
+            writeText(wasm, json);
+            writeVectors(wasm, wasm.mesh_values, axleIds(axles, n));
+            const handle = wasm.simple_line_add();
+            check(handle >= 0);
+            return {
+                info() {
+                    const d = Array.from(geometryResult(wasm, wasm.simple_line_info(handle)));
+                    return {
+                        template: ["SimpleDriveline", "SimpleDrivelineXWD"][d[0]], numDrivenAxles: d[1],
+                        outputDriveshaftSpeed: d[2], spindleTorques: d.slice(3, 3 + n), maxBias: d.slice(3 + n),
+                    };
+                },
+                synchronize(torque) { check(Number.isFinite(torque) && wasm.simple_line_synchronize(handle, torque)); },
+                setZeroTorqueBand(band) { check(Number.isFinite(band) && wasm.simple_line_band(handle, band)); },
+                disconnect({ compiledQuirks = false } = {}) {
+                    check(typeof compiledQuirks === "boolean" && wasm.simple_line_disconnect(handle, compiledQuirks));
+                },
+            };
         },
         addTrackDriveline(chassis, axles, json) {
             index(chassis, counts.bodies);
