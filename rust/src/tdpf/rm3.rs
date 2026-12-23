@@ -172,8 +172,9 @@ impl Rm3 {
             rho * g * volume - rho * g * (area * (start.position[i] - z))
         });
         let (keep, total, cross) = self.memory.compute_split(start.time, &start.velocity)?;
-        let radiation = [-total[0], -total[1]];
-        let cross_radiation = [-cross[0], -cross[1]];
+        // 0 - x keeps +0 for an empty sum, as the subtraction loop of the C++ does.
+        let radiation = [0. - total[0], 0. - total[1]];
+        let cross_radiation = [0. - cross[0], 0. - cross[1]];
         // Both HHT force evaluations see the same hydrodynamic and gravity loads.
         // The TSDA sees both old and new relative speeds. Eliminate its
         // velocity dependence in the 2x2 mass system, retaining A01 != A10.

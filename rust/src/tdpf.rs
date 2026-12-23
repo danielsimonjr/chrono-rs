@@ -348,7 +348,7 @@ impl Heave {
             None => Some((0., 0)),
             Some(m) => {
                 let (keep, out) = m.compute(self.state.time, &[self.state.velocity])?;
-                Some((-out[0], keep))
+                Some((0. - out[0], keep))
             }
         }
     }
