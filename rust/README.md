@@ -2852,7 +2852,9 @@ of the data manager writes for the last step (`exportCurrentSystem()`), and
 `print_matrix` the text of `PrintMatrix`. The [C++
 comparison](tests/multicore_export.rs) matches the compiled helpers byte for
 byte; the compiled `ExportCurrentSystem` itself throws `std::bad_alloc`
-before its first file (ChDataManager.cpp:85). `timers::TimerSet` holds the
+before its first file (ChDataManager.cpp:85), so a system built with
+`compiled_quirks` refuses the call and the default writes the friction
+vector that the comment asks for. `timers::TimerSet` holds the
 named timers of `ChTimerMulticore` with a clock that the caller supplies
 (`createMulticoreTimers`); the steps themselves read no clock.
 

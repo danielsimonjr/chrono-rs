@@ -76,8 +76,13 @@ pub struct SystemExport {
 /// first. The compiled function never writes a file: `VectorType
 /// fric(num_constraints, -2)` (ChDataManager.cpp:85) gives Eigen a size of
 /// `num_constraints` by -2, whose allocation throws `std::bad_alloc`, where
-/// the comment asks for a vector filled with -2.
+/// the comment asks for a vector filled with -2. Here the friction file
+/// holds that vector; a system built with `compiled_quirks` refuses the
+/// call (`None`), as the compiled one fails.
 pub fn export_current_system(system: &SystemNsc) -> Option<SystemExport> {
+    if system.compiled_quirks() {
+        return None;
+    }
     let rows = system.last_rows()?;
     let problem = rows.problem();
     let width = system.last_mode()?.width();

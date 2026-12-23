@@ -29,7 +29,11 @@ fn text(kind: usize) -> String {
 }
 
 fn scene() -> SystemNsc {
-    let mut sys = SystemNsc::new();
+    scene_with(false)
+}
+
+fn scene_with(compiled_quirks: bool) -> SystemNsc {
+    let mut sys = SystemNsc::with_quirks(compiled_quirks);
     sys.set_solver_settings(SolverSettings {
         max_iteration_sliding: 20,
         ..SolverSettings::default()
@@ -150,4 +154,23 @@ fn timers_count_runs_and_intervals() {
     assert!(!full.add_timer("more"));
     assert!(full.add_timer("0"));
     assert_eq!(full.total_timers(), MAX_TIMERS + 1);
+}
+
+#[test]
+fn the_compiled_export_is_refused() {
+    // ExportCurrentSystem throws std::bad_alloc before it writes a file:
+    // `VectorType fric(num_constraints, -2)` (ChDataManager.cpp:85) is a
+    // size of n by -2. With `compiled_quirks` the call is refused and the
+    // system keeps its state; without it the friction file holds the
+    // values that the comment asks for.
+    let mut sys = scene_with(true);
+    for _ in 0..3 {
+        sys.step(0.002).unwrap();
+    }
+    let before = sys.bodies().to_vec();
+    assert!(export_current_system(&sys).is_none());
+    assert_eq!(sys.bodies(), &before[..]);
+    let mut documented = scene_with(false);
+    documented.step(0.002).unwrap();
+    assert!(export_current_system(&documented).is_some());
 }

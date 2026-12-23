@@ -29,6 +29,12 @@ assert.deepEqual([out.r, out.b, out.dT, out.mInv, sim.printMassInverse()], [0, 1
 // The sliding friction of each contact, then -1 for its two sliding rows.
 const number = v => `${v.toExponential(16).replace(/e([+-])(\d)$/, "e$10$2")}\n`;
 assert.equal(out.friction, (number(material.friction) + number(-1) + number(-1)).repeat(2));
+// With compiledQuirks ExportCurrentSystem is refused: the compiled call
+// throws std::bad_alloc (ChDataManager.cpp:85). PrintMatrix still runs.
+const compiled = await createMulticoreSystem(wasm, { compiledQuirks: true, bodies: [{ shapes: [{ type: "sphere", size: [.1] }] }] });
+compiled.step(.002);
+assert.throws(() => compiled.exportCurrentSystem(), RangeError);
+compiled.printMassInverse();
 
 let ns = 0n;
 const timers = await createMulticoreTimers(wasm, { now: () => ns });
