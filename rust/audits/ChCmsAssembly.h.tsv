@@ -32,96 +32,96 @@ GetDeformedState()	239	rust/src/cms/reduction.rs CmsAssembly::full_state	reduceC
 GetInitialState()	242	rust/src/cms/reduction.rs CmsAssembly::initial_state	missing	rust/tests/modal_cms.rs — Checked after reset.
 GetModalCoordinatesPosLevel()	245	rust/src/cms/reduction.rs CmsAssembly::state	reduceCms	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs
 GetModalCoordinatesVelLevel()	248	rust/src/cms/reduction.rs CmsAssembly::state	reduceCms	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs
-GetModalCoordinatesAccLevel()	251	missing	missing	missing — No modal accelerations: the reduced state has positions and velocities.
-Clear()	258	missing	missing	missing — Build a new CmsAssembly.
-AddInternalBody(std::shared_ptr<ChBody> body)	261	rust/src/cms/reduction.rs FullModel::internal_items	reduceCms	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs — Items enter as matrices and positions; the free floating beam has an internal body.
-AddInternalLink(std::shared_ptr<ChLinkBase> link)	268	rust/src/cms/reduction.rs FullModel::internal_constraints	reduceCms	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs — Rows of the Jacobian; a boundary row on internal coordinates is rejected.
-AddInternalOtherPhysicsItem(std::shared_ptr<ChPhysicsItem> item)	271	missing	missing	missing — The reduction takes the full matrices of rust/src/cms/reduction.rs FullModel; no item lists.
-AddInternal(std::shared_ptr<ChPhysicsItem> item)	275	missing	missing	missing — No item lists.
-RemoveInternalBody(std::shared_ptr<ChBody> body)	278	missing	missing	missing — No item lists.
-RemoveInternalLink(std::shared_ptr<ChLinkBase> link)	280	missing	missing	missing — No item lists.
-RemoveInternalOtherPhysicsItem(std::shared_ptr<ChPhysicsItem> item)	282	missing	missing	missing — No item lists.
-RemoveInternal(std::shared_ptr<ChPhysicsItem> item)	285	missing	missing	missing — No item lists.
-RemoveAllInternalBodies()	288	missing	missing	missing — No item lists.
-RemoveAllInternalLinks()	290	missing	missing	missing — No item lists.
-RemoveAllInternalMeshes()	292	missing	missing	missing — No item lists.
-RemoveAllInternalOtherPhysicsItems()	294	missing	missing	missing — No item lists.
-GetBodies() const override	297	missing	missing	missing — No item lists.
-GetLinks() const override	299	missing	missing	missing — No item lists.
-GetOtherPhysicsItems() const override	301	missing	missing	missing — No item lists.
-GetBodiesInternal() const	304	missing	missing	missing — No item lists.
-GetLinksInternal() const	306	missing	missing	missing — No item lists.
-GetOtherPhysicsItemsInternal() const	308	missing	missing	missing — No item lists.
-AddInternalMesh(std::shared_ptr<fea::ChMesh> mesh)	312	rust/src/cms/reduction.rs FullModel::internal_items	reduceCms	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs — Beam and shell nodes as items.
-RemoveInternalMesh(std::shared_ptr<fea::ChMesh> mesh)	315	missing	missing	missing — No item lists.
-GetMeshes() const override	318	missing	missing	missing — No item lists.
-GetMeshesInternal() const	321	missing	missing	missing — No item lists.
-GetNumBodiesInternal() const	327	rust/src/cms/reduction.rs CmsAssembly::sizes	missing	missing — The count of internal items, not of bodies; no test reads it.
-GetNumLinksInternal() const	330	missing	missing	missing — No item lists.
-GetNumMeshesInternal() const	333	missing	missing	missing — No item lists.
-GetNumOtherPhysicsItemsInternal() const	336	missing	missing	missing — No item lists.
-GetNumCoordinatesPosInternal() const	340	missing	missing	missing — No coordinate count accessor.
-GetNumCoordinatesVelInternal() const	344	missing	missing	missing — No coordinate count accessor.
-GetNumConstraintsInternal() const	347	missing	missing	missing — No constraint count accessor.
-GetNumConstraintsBilateralInternal() const	350	missing	missing	missing — No constraint count accessor.
-GetNumConstraintsUnilateralInternal() const	353	missing	missing	missing — No unilateral constraints.
-GetNumBodiesBoundary() const	356	rust/src/cms/reduction.rs CmsAssembly::sizes	missing	missing — The count of boundary items, not of bodies; no test reads it.
-GetNumLinksBoundary() const	359	missing	missing	missing — No item lists.
-GetNumMeshesBoundary() const	362	missing	missing	missing — No item lists.
-GetNumOtherPhysicsItemsBoundary() const	365	missing	missing	missing — No item lists.
-GetNumCoordinatesPosBoundary() const	369	missing	missing	missing — No coordinate count accessor.
-GetNumCoordinatesVelBoundary() const	373	missing	missing	missing — No coordinate count accessor.
-GetNumConstraintsBoundary() const	376	missing	missing	missing — No constraint count accessor.
-GetNumConstraintsBilateralBoundary() const	379	missing	missing	missing — No constraint count accessor.
-GetNumConstraintsUnilateralBoundary() const	382	missing	missing	missing — No unilateral constraints.
-GetNumCoordinatesModal() const	385	rust/src/cms/reduction.rs CmsAssembly::sizes	missing	missing — Third value, static correction included; no test reads it.
-WriteSubassemblyMatrices(bool save_M, bool save_K, bool save_R, bool save_Cq, const std::string& path, bool one_indexed = true)	394	missing	missing	missing — No matrix files.
-GetSubassemblyMatrices(ChSparseMatrix* K, ChSparseMatrix* R, ChSparseMatrix* M, ChSparseMatrix* Cq)	401	missing — The full matrices are the input.	missing	missing — Assembly of matrices from physics items belongs to the system port.
+GetModalCoordinatesAccLevel()	251	rust/src/cms/system.rs CmsSystem::accelerations	items.step	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs
+Clear()	258	rust/src/cms/items.rs CmsItems::clear	items.clear	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs
+AddInternalBody(std::shared_ptr<ChBody> body)	261	rust/src/cms/items.rs CmsItems::add_internal_body	items.addInternalBody	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs
+AddInternalLink(std::shared_ptr<ChLinkBase> link)	268	rust/src/cms/items.rs CmsItems::add_internal_link	items.addInternalLink	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs
+AddInternalOtherPhysicsItem(std::shared_ptr<ChPhysicsItem> item)	271	rust/src/cms/items.rs CmsItems::add_internal_other_item	items.addInternalOtherItem	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs
+AddInternal(std::shared_ptr<ChPhysicsItem> item)	275	rust/src/cms/items.rs CmsItems::add_internal	items.addInternal	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs
+RemoveInternalBody(std::shared_ptr<ChBody> body)	278	rust/src/cms/items.rs CmsItems::remove_internal_body	items.removeInternalBody	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs
+RemoveInternalLink(std::shared_ptr<ChLinkBase> link)	280	rust/src/cms/items.rs CmsItems::remove_internal_link	items.removeInternalLink	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs
+RemoveInternalOtherPhysicsItem(std::shared_ptr<ChPhysicsItem> item)	282	rust/src/cms/items.rs CmsItems::remove_internal_other_item	items.removeInternalOtherItem	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs
+RemoveInternal(std::shared_ptr<ChPhysicsItem> item)	285	rust/src/cms/items.rs CmsItems::remove_internal	items.removeInternal	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs
+RemoveAllInternalBodies()	288	rust/src/cms/items.rs CmsItems::remove_all_internal_bodies	items.removeAllInternalBodies	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs
+RemoveAllInternalLinks()	290	rust/src/cms/items.rs CmsItems::remove_all_internal_links	items.removeAllInternalLinks	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs
+RemoveAllInternalMeshes()	292	rust/src/cms/items.rs CmsItems::remove_all_internal_meshes	items.removeAllInternalMeshes	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs
+RemoveAllInternalOtherPhysicsItems()	294	rust/src/cms/items.rs CmsItems::remove_all_internal_other_items	items.removeAllInternalOtherItems	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs
+GetBodies() const override	297	rust/src/cms/items.rs CmsItems::bodies	items.bodies	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs
+GetLinks() const override	299	rust/src/cms/items.rs CmsItems::links	items.links	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs
+GetOtherPhysicsItems() const override	301	rust/src/cms/items.rs CmsItems::other_items	items.otherItems	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs
+GetBodiesInternal() const	304	rust/src/cms/items.rs CmsItems::bodies_internal	items.bodiesInternal	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs
+GetLinksInternal() const	306	rust/src/cms/items.rs CmsItems::links_internal	items.linksInternal	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs
+GetOtherPhysicsItemsInternal() const	308	rust/src/cms/items.rs CmsItems::other_items_internal	items.otherItemsInternal	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs
+AddInternalMesh(std::shared_ptr<fea::ChMesh> mesh)	312	rust/src/cms/items.rs CmsItems::add_internal_mesh	items.addInternalMesh	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs
+RemoveInternalMesh(std::shared_ptr<fea::ChMesh> mesh)	315	rust/src/cms/items.rs CmsItems::remove_internal_mesh	items.removeInternalMesh	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs
+GetMeshes() const override	318	rust/src/cms/items.rs CmsItems::meshes	items.meshes	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs
+GetMeshesInternal() const	321	rust/src/cms/items.rs CmsItems::meshes_internal	items.meshesInternal	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs
+GetNumBodiesInternal() const	327	rust/src/cms/items.rs CmsItems::counts_internal	items.counts	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs — ItemCounts::bodies.
+GetNumLinksInternal() const	330	rust/src/cms/items.rs CmsItems::counts_internal	items.counts	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs — ItemCounts::links.
+GetNumMeshesInternal() const	333	rust/src/cms/items.rs CmsItems::counts_internal	items.counts	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs — ItemCounts::meshes.
+GetNumOtherPhysicsItemsInternal() const	336	rust/src/cms/items.rs CmsItems::counts_internal	items.counts	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs — ItemCounts::other_items.
+GetNumCoordinatesPosInternal() const	340	rust/src/cms/items.rs CmsItems::counts_internal	items.counts	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs — ItemCounts::coords_pos.
+GetNumCoordinatesVelInternal() const	344	rust/src/cms/items.rs CmsItems::counts_internal	items.counts	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs — ItemCounts::coords_vel.
+GetNumConstraintsInternal() const	347	rust/src/cms/items.rs CmsItems::counts_internal	items.counts	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs — ItemCounts::constraints.
+GetNumConstraintsBilateralInternal() const	350	rust/src/cms/items.rs CmsItems::counts_internal	items.counts	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs — ItemCounts::constraints_bilateral.
+GetNumConstraintsUnilateralInternal() const	353	rust/src/cms/items.rs CmsItems::counts_internal	items.counts	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs — ItemCounts::constraints_unilateral.
+GetNumBodiesBoundary() const	356	rust/src/cms/items.rs CmsItems::counts_boundary	items.counts	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs — ItemCounts::bodies.
+GetNumLinksBoundary() const	359	rust/src/cms/items.rs CmsItems::counts_boundary	items.counts	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs — ItemCounts::links.
+GetNumMeshesBoundary() const	362	rust/src/cms/items.rs CmsItems::counts_boundary	items.counts	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs — ItemCounts::meshes.
+GetNumOtherPhysicsItemsBoundary() const	365	rust/src/cms/items.rs CmsItems::counts_boundary	items.counts	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs — ItemCounts::other_items.
+GetNumCoordinatesPosBoundary() const	369	rust/src/cms/items.rs CmsItems::counts_boundary	items.counts	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs — ItemCounts::coords_pos.
+GetNumCoordinatesVelBoundary() const	373	rust/src/cms/items.rs CmsItems::counts_boundary	items.counts	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs — ItemCounts::coords_vel.
+GetNumConstraintsBoundary() const	376	rust/src/cms/items.rs CmsItems::counts_boundary	items.counts	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs — ItemCounts::constraints.
+GetNumConstraintsBilateralBoundary() const	379	rust/src/cms/items.rs CmsItems::counts_boundary	items.counts	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs — ItemCounts::constraints_bilateral.
+GetNumConstraintsUnilateralBoundary() const	382	rust/src/cms/items.rs CmsItems::counts_boundary	items.counts	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs — ItemCounts::constraints_unilateral.
+GetNumCoordinatesModal() const	385	rust/src/cms/reduction.rs CmsAssembly::sizes	items.reduce	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs
+WriteSubassemblyMatrices(bool save_M, bool save_K, bool save_R, bool save_Cq, const std::string& path, bool one_indexed = true)	394	rust/src/cms/items.rs CmsItems::write_subassembly_matrices	items.writeSubassemblyMatrices	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs
+GetSubassemblyMatrices(ChSparseMatrix* K, ChSparseMatrix* R, ChSparseMatrix* M, ChSparseMatrix* Cq)	401	rust/src/cms/items.rs CmsItems::subassembly_matrices	items.subassemblyMatrices	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs
 SetSystem(ChSystem* m_system) override	407	missing	missing	missing — The reduced assembly is not an item of physics::System.
 SyncCollisionModels() override	409	missing	missing	missing — No collision models.
 ResetInitialization() override	412	missing	missing	missing — No initialization flag.
 SupportsCheckpoint() const override	416	missing	missing	missing — No checkpoint of a reduced assembly.
-Setup() override	422	missing	missing	missing — No setup phase.
+Setup() override	422	rust/src/cms/items.rs CmsItems::counts	items.counts	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs — The counts of Setup; the offsets are those of the full matrices.
 Update(double time, UpdateFlags update_flags)	426	rust/src/cms/reduction.rs CmsAssembly::update	reduceCms	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs
 ForceToRest() override	429	missing	missing	missing — No rest call; set_state with zero velocities.
-GetNumCoordsPosLevel() override	432	missing	missing	missing — No coordinate count accessor.
-GetNumCoordsVelLevel() override	434	missing	missing	missing — No coordinate count accessor.
-GetNumConstraints() override	436	missing	missing	missing — No constraint count accessor.
-GetNumConstraintsBilateral() override	438	missing	missing	missing — No constraint count accessor.
-GetNumConstraintsUnilateral() override	440	missing	missing	missing — No unilateral constraints.
+GetNumCoordsPosLevel() override	432	rust/src/cms/items.rs ItemCounts::coords_pos	items.counts	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs — Full state: boundary plus internal.
+GetNumCoordsVelLevel() override	434	rust/src/cms/items.rs ItemCounts::coords_vel	items.counts	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs — Full state: boundary plus internal.
+GetNumConstraints() override	436	rust/src/cms/items.rs ItemCounts::constraints	items.counts	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs — Full state: boundary plus internal.
+GetNumConstraintsBilateral() override	438	rust/src/cms/items.rs ItemCounts::constraints_bilateral	items.counts	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs — Full state: boundary plus internal.
+GetNumConstraintsUnilateral() override	440	rust/src/cms/items.rs ItemCounts::constraints_unilateral	items.counts	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs — Full state: boundary plus internal.
 IntStateGather(const unsigned int off_x, ChState& x, ...)	443	rust/src/cms/reduction.rs CmsAssembly::state	reduceCms	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs
 IntStateScatter(const unsigned int off_x, const ChState& x, ...)	444	rust/src/cms/reduction.rs CmsAssembly::set_state	reduceCms	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs — Invalid states leave the assembly unchanged.
-IntStateGatherAcceleration(const unsigned int off_a, ChStateDelta& a) override	445	missing	missing	missing — No modal accelerations.
-IntStateScatterAcceleration(const unsigned int off_a, const ChStateDelta& a) override	446	missing	missing	missing — No modal accelerations.
-IntStateGatherReactions(const unsigned int off_L, ChVectorDynamic<>& L) override	447	missing	missing	missing — The reduced assembly is not stepped by a system: no reactions vector.
-IntStateScatterReactions(const unsigned int off_L, const ChVectorDynamic<>& L) override	448	missing	missing	missing — No reactions vector.
-IntStateIncrement(const unsigned int off_x, ChState& x_new, const ChState& x, const unsigned int off_v, const ChStateDelta& Dv) override	449	missing	missing	missing — No state increment; set_state takes the new state.
+IntStateGatherAcceleration(const unsigned int off_a, ChStateDelta& a) override	445	rust/src/cms/system.rs CmsSystem::accelerations	items.step	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs
+IntStateScatterAcceleration(const unsigned int off_a, const ChStateDelta& a) override	446	rust/src/cms/system.rs CmsSystem::accelerations	items.step	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs — The step stores (v_new - v) / dt.
+IntStateGatherReactions(const unsigned int off_L, ChVectorDynamic<>& L) override	447	missing — n/a: solver hook	missing — n/a: solver hook	missing — n/a: a solver hook; the reduced state has no internal constraint rows, and the rows of the boundary links come from their own items (CmsItems::subassembly_matrices in the full state)
+IntStateScatterReactions(const unsigned int off_L, const ChVectorDynamic<>& L) override	448	missing — n/a: solver hook	missing — n/a: solver hook	missing — n/a: a solver hook; the reduced state has no internal constraint rows, and the rows of the boundary links come from their own items (CmsItems::subassembly_matrices in the full state)
+IntStateIncrement(const unsigned int off_x, ChState& x_new, const ChState& x, const unsigned int off_v, const ChStateDelta& Dv) override	449	rust/src/cms/system.rs CmsSystem::step	items.step	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs — Boundary items by q exp(w dt), modal coordinates added.
 IntStateGetIncrement(const unsigned int off_x, const ChState& x_new, const ChState& x, const unsigned int off_v, ChStateDelta& Dv) override	450	missing	missing	missing — No state increment.
 IntLoadResidual_F(const unsigned int off, ChVectorDynamic<>& R, const double c)	451	rust/src/cms/reduction.rs CmsAssembly::forces	reduceCms().states[].forces	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs — The reduced part: elastic, damping, quadratic, gravity and internal loads.
-IntLoadResidual_Mv(const unsigned int off, ChVectorDynamic<>& R, const ChVectorDynamic<>& w, const double c)	452	missing — Product with the tangent mass of tangent_matrices.	missing	missing — Needs the system integrator.
+IntLoadResidual_Mv(const unsigned int off, ChVectorDynamic<>& R, const ChVectorDynamic<>& w, const double c)	452	rust/src/cms/system.rs CmsSystem::step	items.step	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs — The residual M v with the modal mass of the last tangent matrices.
 IntLoadLumpedMass_Md(const unsigned int off, ChVectorDynamic<>& Md, double& err, const double c) override	453	missing	missing	missing — No lumped mass.
-IntLoadResidual_CqL(const unsigned int off_L, ChVectorDynamic<>& R, const ChVectorDynamic<>& L, const double c) override	454	missing	missing	missing — No constraint residual: the reduced assembly is not stepped by a system.
-IntLoadConstraint_C(const unsigned int off, ChVectorDynamic<>& Qc, const double c, bool do_clamp, double recovery_clamp) override	455	missing	missing	missing — No constraint residual.
-IntLoadConstraint_Ct(const unsigned int off, ChVectorDynamic<>& Qc, const double c) override	456	missing	missing	missing — No constraint residual.
-IntToDescriptor(const unsigned int off_v,	457	missing	missing	missing — No descriptor.
-IntFromDescriptor(const unsigned int off_v, ChStateDelta& v, const unsigned int off_L, ChVectorDynamic<>& L) override	463	missing	missing	missing — No descriptor.
-InjectVariables(ChSystemDescriptor& descriptor) override	465	missing	missing	missing — No descriptor.
-InjectConstraints(ChSystemDescriptor& descriptor) override	467	missing	missing	missing — No descriptor.
-LoadConstraintJacobians() override	468	missing	missing	missing — No descriptor.
-InjectKRMMatrices(ChSystemDescriptor& descriptor) override	470	missing	missing	missing — No descriptor; tangent_matrices returns the blocks.
+IntLoadResidual_CqL(const unsigned int off_L, ChVectorDynamic<>& R, const ChVectorDynamic<>& L, const double c) override	454	missing — n/a: solver hook	missing — n/a: solver hook	missing — n/a: a solver hook; the reduced state has no internal constraint rows, and the rows of the boundary links come from their own items (CmsItems::subassembly_matrices in the full state)
+IntLoadConstraint_C(const unsigned int off, ChVectorDynamic<>& Qc, const double c, bool do_clamp, double recovery_clamp) override	455	missing — n/a: solver hook	missing — n/a: solver hook	missing — n/a: a solver hook; the reduced state has no internal constraint rows, and the rows of the boundary links come from their own items (CmsItems::subassembly_matrices in the full state)
+IntLoadConstraint_Ct(const unsigned int off, ChVectorDynamic<>& Qc, const double c) override	456	missing — n/a: solver hook	missing — n/a: solver hook	missing — n/a: a solver hook; the reduced state has no internal constraint rows, and the rows of the boundary links come from their own items (CmsItems::subassembly_matrices in the full state)
+IntToDescriptor(const unsigned int off_v,	457	missing — n/a: solver hook	missing — n/a: solver hook	missing — n/a: a solver hook whose work CmsSystem::step does (the solve of the modal H block with the reduced residual)
+IntFromDescriptor(const unsigned int off_v, ChStateDelta& v, const unsigned int off_L, ChVectorDynamic<>& L) override	463	missing — n/a: solver hook	missing — n/a: solver hook	missing — n/a: a solver hook whose work CmsSystem::step does (the solve of the modal H block with the reduced residual)
+InjectVariables(ChSystemDescriptor& descriptor) override	465	missing — n/a: solver hook	missing — n/a: solver hook	missing — n/a: a solver hook whose work CmsSystem::step does (the solve of the modal H block with the reduced residual)
+InjectConstraints(ChSystemDescriptor& descriptor) override	467	missing — n/a: solver hook	missing — n/a: solver hook	missing — n/a: a solver hook; the reduced state has no internal constraint rows, and the rows of the boundary links come from their own items (CmsItems::subassembly_matrices in the full state)
+LoadConstraintJacobians() override	468	missing — n/a: solver hook	missing — n/a: solver hook	missing — n/a: a solver hook; the reduced state has no internal constraint rows, and the rows of the boundary links come from their own items (CmsItems::subassembly_matrices in the full state)
+InjectKRMMatrices(ChSystemDescriptor& descriptor) override	470	missing — n/a: solver hook	missing — n/a: solver hook	missing — n/a: a solver hook whose work CmsSystem::step does (the solve of the modal H block with the reduced residual)
 LoadKRMMatrices(double Kfactor, double Rfactor, double Mfactor)	471	rust/src/cms/reduction.rs CmsAssembly::tangent_matrices	reduceCms().states[].modal	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs
-VariablesFbReset() override	475	missing	missing	missing — No descriptor.
-VariablesFbLoadForces(double factor = 1) override	476	missing	missing	missing — No descriptor.
-VariablesQbLoadSpeed() override	477	missing	missing	missing — No descriptor.
-VariablesFbIncrementMq() override	478	missing	missing	missing — No descriptor.
-VariablesQbSetSpeed(double step = 0) override	479	missing	missing	missing — No descriptor.
-VariablesQbIncrementPosition(double step) override	480	missing	missing	missing — No descriptor.
-ConstraintsBiReset() override	481	missing	missing	missing — No descriptor.
-ConstraintsBiLoad_C(double factor = 1, double recovery_clamp = 0.1, bool do_clamp = false) override	482	missing	missing	missing — No descriptor.
-ConstraintsBiLoad_Ct(double factor = 1) override	483	missing	missing	missing — No descriptor.
-ConstraintsBiLoad_Qc(double factor = 1) override	484	missing	missing	missing — No descriptor.
-ConstraintsFbLoadForces(double factor = 1) override	485	missing	missing	missing — No descriptor.
-ConstraintsFetch_react(double factor = 1) override	486	missing	missing	missing — No descriptor.
+VariablesFbReset() override	475	missing — n/a: solver hook	missing — n/a: solver hook	missing — n/a: a solver hook whose work CmsSystem::step does (the solve of the modal H block with the reduced residual)
+VariablesFbLoadForces(double factor = 1) override	476	missing — n/a: solver hook	missing — n/a: solver hook	missing — n/a: a solver hook whose work CmsSystem::step does (the solve of the modal H block with the reduced residual)
+VariablesQbLoadSpeed() override	477	missing — n/a: solver hook	missing — n/a: solver hook	missing — n/a: a solver hook whose work CmsSystem::step does (the solve of the modal H block with the reduced residual)
+VariablesFbIncrementMq() override	478	missing — n/a: solver hook	missing — n/a: solver hook	missing — n/a: a solver hook whose work CmsSystem::step does (the solve of the modal H block with the reduced residual)
+VariablesQbSetSpeed(double step = 0) override	479	missing — n/a: solver hook	missing — n/a: solver hook	missing — n/a: a solver hook whose work CmsSystem::step does (the solve of the modal H block with the reduced residual)
+VariablesQbIncrementPosition(double step) override	480	missing — n/a: solver hook	missing — n/a: solver hook	missing — n/a: a solver hook whose work CmsSystem::step does (the solve of the modal H block with the reduced residual)
+ConstraintsBiReset() override	481	missing — n/a: solver hook	missing — n/a: solver hook	missing — n/a: a solver hook; the reduced state has no internal constraint rows, and the rows of the boundary links come from their own items (CmsItems::subassembly_matrices in the full state)
+ConstraintsBiLoad_C(double factor = 1, double recovery_clamp = 0.1, bool do_clamp = false) override	482	missing — n/a: solver hook	missing — n/a: solver hook	missing — n/a: a solver hook; the reduced state has no internal constraint rows, and the rows of the boundary links come from their own items (CmsItems::subassembly_matrices in the full state)
+ConstraintsBiLoad_Ct(double factor = 1) override	483	missing — n/a: solver hook	missing — n/a: solver hook	missing — n/a: a solver hook; the reduced state has no internal constraint rows, and the rows of the boundary links come from their own items (CmsItems::subassembly_matrices in the full state)
+ConstraintsBiLoad_Qc(double factor = 1) override	484	missing — n/a: solver hook	missing — n/a: solver hook	missing — n/a: a solver hook; the reduced state has no internal constraint rows, and the rows of the boundary links come from their own items (CmsItems::subassembly_matrices in the full state)
+ConstraintsFbLoadForces(double factor = 1) override	485	missing — n/a: solver hook	missing — n/a: solver hook	missing — n/a: a solver hook; the reduced state has no internal constraint rows, and the rows of the boundary links come from their own items (CmsItems::subassembly_matrices in the full state)
+ConstraintsFetch_react(double factor = 1) override	486	missing — n/a: solver hook	missing — n/a: solver hook	missing — n/a: a solver hook; the reduced state has no internal constraint rows, and the rows of the boundary links come from their own items (CmsItems::subassembly_matrices in the full state)
 GetTimeMatrixAssembly() const	490	missing	missing	missing — No timers.
 GetTimeSetup() const	493	missing	missing	missing — No timers.
 GetTimeModalSolver() const	496	missing	missing	missing — No timers.

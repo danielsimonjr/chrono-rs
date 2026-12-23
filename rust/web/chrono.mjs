@@ -22508,6 +22508,167 @@ export async function reduceCms(source, model, options = {}) {
     return result;
 }
 
+// The item lists of ChCmsAssembly (boundary and internal bodies, links, meshes and other items) with the counts
+// of its Setup and the matrices of GetSubassemblyMatrices, and the reduced assembly stepped with its boundary
+// items. An item is { nodes, blocks, rows }: a node is { position, rotation (w, x, y, z), velocity,
+// angularVelocity, mass, inertia (9, by rows), fixed }, a block { nodes: [[item, node], ...], stiffness, damping,
+// mass } (6k x 6k, row-major) and a row { nodes: [[item, node], [item, node]], jacobian (12), unilateral }.
+const CMS_KINDS = ["body", "link", "mesh", "other"];
+export async function createCmsItems(source) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.cms_items_add === "function");
+    wasm.cms_items_remove_all(4);
+    const kindIndex = kind => {
+        const k = CMS_KINDS.indexOf(kind);
+        check(k >= 0);
+        return k;
+    };
+    const encode = item => {
+        check(item && typeof item === "object");
+        const { nodes = [], blocks = [], rows = [] } = item;
+        check(Array.isArray(nodes) && nodes.length <= 120 && Array.isArray(blocks) && blocks.length <= 1000
+            && Array.isArray(rows) && rows.length <= 720);
+        const v = [nodes.length];
+        const fixed3 = (x, n) => { check(x?.length === n); for (let i = 0; i < n; i++) v.push(x[i]); };
+        for (const n of nodes) {
+            fixed3(n.position, 3); fixed3(n.rotation, 4); fixed3(n.velocity ?? [0, 0, 0], 3);
+            fixed3(n.angularVelocity ?? [0, 0, 0], 3); v.push(n.mass); fixed3(n.inertia, 9); v.push(n.fixed ? 1 : 0);
+        }
+        v.push(blocks.length);
+        for (const b of blocks) {
+            check(Array.isArray(b.nodes) && b.nodes.length >= 1 && b.nodes.length <= 120);
+            v.push(b.nodes.length);
+            for (const r of b.nodes) fixed3(r, 2);
+            const size = 36 * b.nodes.length ** 2;
+            fixed3(b.stiffness, size); fixed3(b.damping, size); fixed3(b.mass, size);
+        }
+        v.push(rows.length);
+        for (const r of rows) {
+            check(r.nodes?.length === 2);
+            fixed3(r.nodes[0], 2); fixed3(r.nodes[1], 2); fixed3(r.jacobian, 12); v.push(r.unilateral ? 1 : 0);
+        }
+        return v;
+    };
+    const add = (kind, internal, item) => {
+        writeVectors(wasm, wasm.mesh_values, encode(item));
+        const id = wasm.cms_items_add(kindIndex(kind), internal, !!item.disabled);
+        check(id >= 0);
+        return id;
+    };
+    const remove = (id, kind) => check(Number.isInteger(id) && wasm.cms_items_remove(id, kind));
+    const list = (kind, internalOnly) => {
+        const n = wasm.cms_items_list(kindIndex(kind), internalOnly);
+        check(n >= 0);
+        return n === 0 ? [] : Array.from(geometryResult(wasm, n));
+    };
+    const counts = () => {
+        const d = geometryResult(wasm, wasm.cms_items_counts());
+        const part = at => ({
+            bodies: d[at], links: d[at + 1], meshes: d[at + 2], otherItems: d[at + 3], coordsPos: d[at + 4],
+            coordsVel: d[at + 5], constraints: d[at + 6], constraintsBilateral: d[at + 7], constraintsUnilateral: d[at + 8],
+        });
+        const sizes = at => ({ bodies: d[at], links: d[at + 1], meshes: d[at + 2], otherItems: d[at + 3] });
+        return { internal: part(0), boundary: part(9), all: part(18), lists: sizes(27), internalLists: sizes(31) };
+    };
+    const reader = data => {
+        let at = 0;
+        const matrix = () => {
+            const r = data[at], c = data[at + 1];
+            at += 2;
+            return { rows: r, cols: c, data: data.subarray(at, at += r * c) };
+        };
+        const vector = () => data.subarray(at + 1, at += 1 + data[at]);
+        return { matrix, vector, next: () => data[at++], done: () => check(at === data.length) };
+    };
+    const state = r => {
+        const time = r.next(), x = r.vector(), v = r.vector(), accelerations = r.vector();
+        const f = Array.from({ length: 7 }, () => r.next());
+        r.done();
+        return { time, x, v, accelerations, framePosition: f.slice(0, 3), frameRotation: f.slice(3) };
+    };
+    let system = null;
+    return {
+        addBody(item) { return add("body", false, item); },
+        addLink(item) { return add("link", false, item); },
+        addMesh(item) { return add("mesh", false, item); },
+        addOtherItem(item) { return add("other", false, item); },
+        addInternalBody(item) { return add("body", true, item); },
+        addInternalLink(item) { return add("link", true, item); },
+        addInternalMesh(item) { return add("mesh", true, item); },
+        addInternalOtherItem(item) { return add("other", true, item); },
+        addInternal(kind, item) { return add(kind, true, item); },
+        removeInternalBody(id) { remove(id, 0); },
+        removeInternalLink(id) { remove(id, 1); },
+        removeInternalMesh(id) { remove(id, 2); },
+        removeInternalOtherItem(id) { remove(id, 3); },
+        removeInternal(id) { remove(id, 4); },
+        remove(id) { remove(id, 5); },
+        removeAllInternalBodies() { wasm.cms_items_remove_all(0); },
+        removeAllInternalLinks() { wasm.cms_items_remove_all(1); },
+        removeAllInternalMeshes() { wasm.cms_items_remove_all(2); },
+        removeAllInternalOtherItems() { wasm.cms_items_remove_all(3); },
+        clear() { wasm.cms_items_remove_all(4); },
+        setDisabled(id, disabled) { check(wasm.cms_items_set_disabled(id, disabled)); },
+        bodies() { return list("body", false); },
+        links() { return list("link", false); },
+        meshes() { return list("mesh", false); },
+        otherItems() { return list("other", false); },
+        bodiesInternal() { return list("body", true); },
+        linksInternal() { return list("link", true); },
+        meshesInternal() { return list("mesh", true); },
+        otherItemsInternal() { return list("other", true); },
+        counts,
+        subassemblyMatrices() {
+            const size = wasm.cms_items_matrices();
+            check(size > 0);
+            const r = reader(geometryResult(wasm, size));
+            const [stiffness, damping, mass, jacobian] = [r.matrix(), r.matrix(), r.matrix(), r.matrix()];
+            r.done();
+            return { stiffness, damping, mass, jacobian };
+        },
+        writeSubassemblyMatrices({ mass = true, stiffness = true, damping = true, jacobian = true, oneIndexed = true } = {}) {
+            const size = wasm.cms_items_write((mass ? 1 : 0) | (stiffness ? 2 : 0) | (damping ? 4 : 0) | (jacobian ? 8 : 0), oneIndexed);
+            check(size >= 0);
+            const text = new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size));
+            return Object.fromEntries(text.length === 0 ? [] : text.split("\0").map(f => {
+                const cut = f.indexOf("\n");
+                return [f.slice(0, cut), f.slice(cut + 1)];
+            }));
+        },
+        // Reduce with the Craig-Bampton modes { eigenvalues, vectors } of the internal coordinates and start the
+        // system: returns the frequencies, Psi, M_red, K_red, R_red and the state.
+        reduce({ modes, framePosition, frameRotation, gravity = [0, 0, 0], alpha = 0, beta = 0, internalNodesUpdate = false }) {
+            const count = modes?.eigenvalues?.length;
+            check(Number.isInteger(count) && count >= 1 && count <= 100 && modes.vectors?.length === count);
+            const values = [count, ...modes.eigenvalues];
+            for (const v of modes.vectors) for (const x of v) values.push(x);
+            const frame = values.length;
+            check(framePosition?.length === 3 && frameRotation?.length === 4 && gravity?.length === 3);
+            values.push(...framePosition, ...frameRotation, ...gravity);
+            check([alpha, beta].every(Number.isFinite));
+            writeVectors(wasm, wasm.mesh_values, values);
+            const size = wasm.cms_system_start(frame, frame + 7, alpha, beta, internalNodesUpdate);
+            check(size > 0);
+            const r = reader(geometryResult(wasm, size));
+            const frequencies = r.vector();
+            const [psi, mass, stiffness, damping] = [r.matrix(), r.matrix(), r.matrix(), r.matrix()];
+            system = { frequencies, psi, mass, stiffness, damping, state: state(r) };
+            return system;
+        },
+        setApplied(loads) {
+            check(system && Array.isArray(loads) || ArrayBuffer.isView(loads));
+            writeVectors(wasm, wasm.mesh_values, loads);
+            check(wasm.cms_system_set_applied());
+        },
+        step(dt, steps = 1) {
+            check(system && Number.isFinite(dt) && dt > 0 && Number.isInteger(steps) && steps >= 1 && steps <= 10000);
+            const size = wasm.cms_system_step(dt, steps);
+            check(size > 0);
+            return state(reader(geometryResult(wasm, size)));
+        },
+    };
+}
+
 // ffrf_rotation of ChFfrfRotation.h at the rotation vector theta (rad): the coefficients a and b of the inverse
 // SO(3) left Jacobian I - [theta]/2 + a [theta]^2 (da = b theta . dtheta), and the row-major matrices skew and
 // inverseLeft.

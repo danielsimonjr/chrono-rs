@@ -2227,6 +2227,21 @@ iteration alone. A reduced beam moves in time as its full linear model
 positions agree to 2.4e-7 of the elastic amplitude, with 6 modes to
 2.1e-4.
 
+`createCmsItems(source)` holds the item lists of `ChCmsAssembly` (natively
+`cms::CmsItems`): boundary and internal bodies, links, meshes and other items,
+each given by its nodes (6 velocity and 7 position coordinates, own mass and
+inertia), its stiffness, damping and mass blocks on nodes of any item and its
+constraint rows. It adds, removes and clears items of each list, reports the
+counts of `ChCmsAssembly::Setup`, and assembles the full matrices of
+`GetSubassemblyMatrices` (and the files of `WriteSubassemblyMatrices`) in the
+order of Chrono's descriptor; the [system replay](tests/modal_cms_system.rs)
+matches them to 1e-15 for a scene with a beam mesh, bodies, fixed and disabled
+items. `reduce` then reduces the items with given Craig-Bampton modes and
+starts `cms::CmsSystem`, the reduced assembly with its free boundary items:
+`step` advances `ChTimestepperEulerImplicitLinearized` with the modal H block
+of the reduced descriptor and replays 40 compiled steps of a spinning boundary
+body to 4e-10. At most 120 nodes, 720 rows and 2^21 block entries.
+
 ### Damped modes by Krylov-Schur
 
 `modal.dampedModes(system, options)` solves

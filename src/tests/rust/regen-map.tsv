@@ -492,6 +492,7 @@ mixed-emitter.csv	mixed-emitter		cpp.csv
 modal-ffrf.csv	modal-ffrf		cpp.csv
 modal-generic.csv	modal-generic		modal-generic.csv
 modal-cms.csv	modal-cms		modal-cms.csv
+modal-cms-system.csv	modal-cms-system		modal-cms-system.csv
 modal-slew.csv	modal-slew		cpp.csv
 models-drivelines.csv	models-drivelines		drivelines.csv
 models-leafsprings-forces.csv	models-leafsprings		leafsprings-forces.csv

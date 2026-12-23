@@ -8,15 +8,22 @@
 //! the dynamic-only basis without boundary coordinates.
 
 mod damping;
+mod items;
 mod matrix;
 mod reduction;
+mod system;
 
 pub use damping::{CmsDamping, CmsQuirks};
+pub use items::{
+    CmsBlock, CmsItem, CmsItems, CmsNode, CmsRow, ItemCounts, ItemError, ItemId, ItemKind,
+    ListSizes, NodeRef, MAX_BLOCKS, MAX_BLOCK_ENTRIES, MAX_NODES, MAX_ROWS,
+};
 pub use matrix::Mat;
 pub use reduction::{
     CmsAssembly, CmsError, CmsSettings, FloatingFrame, FullModel, LocalDeformations, Modes,
     ReductionType, TangentMatrices,
 };
+pub use system::CmsSystem;
 
 use crate::{
     dense::{self, Cholesky},

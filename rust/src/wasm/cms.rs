@@ -15,6 +15,7 @@
 //! each state the frame F (position, rotation, velocity, angular velocity), its residual, the
 //! local deformations u, e and edt, the quadratic velocity terms, the reduced forces, the internal
 //! forces, Psi, M_red, K_red, the modal M, K, R, and the full positions and velocities.
+mod items;
 use super::geometry::DATA;
 use crate::{
     cms::{CmsAssembly, CmsDamping, CmsQuirks, CmsSettings, FullModel, Mat, Modes, ReductionType},

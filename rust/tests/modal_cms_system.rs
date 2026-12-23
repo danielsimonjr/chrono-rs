@@ -1,0 +1,688 @@
+//! Replay of the item lists of `ChCmsAssembly` and of its reduced assembly stepped in a
+//! `ChSystemNSC` (modal-cms-system.sh): the counts after each list operation, the full matrices of
+//! `GetSubassemblyMatrices` assembled from the items, the reduction of those matrices and the time
+//! steps of the reduced assembly with a boundary body.
+//!
+//! Tolerances: the counts are exact. The full matrices sum the same blocks in the same order as the
+//! descriptor of Chrono: 1e-15 relative to the largest entry. The reduction follows modal_cms.rs
+//! (1e-8 relative, the roundoff of the solves with the internal stiffness, condition number up to
+//! 1e7).
+use chrono_rs::cms::{
+    CmsAssembly, CmsBlock, CmsDamping, CmsItem, CmsItems, CmsNode, CmsRow, CmsSettings, ItemCounts,
+    ItemError, ItemId, ListSizes, Mat, Modes, NodeRef,
+};
+use chrono_rs::math::{Quat, Vec3};
+
+const TABLE: &str = include_str!("modal-cms-system.csv");
+
+struct Reader {
+    v: Vec<f64>,
+    at: usize,
+}
+
+impl Reader {
+    fn new(line: &str) -> Self {
+        Self {
+            v: line.split(',').map(|x| x.parse().unwrap()).collect(),
+            at: 0,
+        }
+    }
+    fn next(&mut self) -> f64 {
+        self.at += 1;
+        self.v[self.at - 1]
+    }
+    fn mat(&mut self) -> Mat {
+        let (r, c) = (self.next() as usize, self.next() as usize);
+        let m = Mat::from_rows(r, c, &self.v[self.at..self.at + r * c]).unwrap();
+        self.at += r * c;
+        m
+    }
+    fn vec(&mut self) -> Vec<f64> {
+        self.mat().data().to_vec()
+    }
+    fn vec3(&mut self) -> Vec3 {
+        let v = self.vec();
+        Vec3::new(v[0], v[1], v[2])
+    }
+    fn quat(&mut self) -> Quat {
+        let v = self.vec();
+        Quat::new(v[0], v[1], v[2], v[3])
+    }
+    fn m33(&mut self) -> [[f64; 3]; 3] {
+        let m = self.mat();
+        [0, 1, 2].map(|i| [0, 1, 2].map(|j| m.get(i, j)))
+    }
+    fn done(&self) {
+        assert_eq!(self.at, self.v.len());
+    }
+}
+
+fn error(a: &[f64], b: &[f64]) -> f64 {
+    assert_eq!(a.len(), b.len());
+    let scale = b.iter().fold(0_f64, |s, x| s.max(x.abs()));
+    let diff = a
+        .iter()
+        .zip(b)
+        .fold(0_f64, |s, (x, y)| s.max((x - y).abs()));
+    if scale > 0. {
+        diff / scale
+    } else {
+        diff
+    }
+}
+
+fn rows(tag: &str) -> impl Iterator<Item = &'static str> + '_ {
+    TABLE
+        .lines()
+        .filter(move |l| l.split(',').next() == Some(tag))
+}
+
+/// The scene of the generator, built from its item rows: the identifiers of b1, the fixed boundary
+/// body, b3, the fixed internal body, the boundary mesh, the internal mesh, the links (boundary,
+/// then internal) and the load container.
+struct Scene {
+    items: CmsItems,
+    bodies: Vec<ItemId>,
+    boundary_mesh: ItemId,
+    internal_mesh: ItemId,
+    links: Vec<ItemId>,
+    loads: ItemId,
+}
+
+fn scene() -> Scene {
+    let mut items = CmsItems::new();
+    // Bodies in the order of the table, then nodes: the frames that elements and links name.
+    let mut bodies = Vec::new();
+    let mut frames: Vec<(bool, usize, NodeRef)> = Vec::new();
+    let mut boundary_nodes = Vec::new();
+    let mut internal_nodes = Vec::new();
+    for line in rows("2") {
+        let mut r = Reader::new(line);
+        r.next();
+        match r.next() as usize {
+            0 => {
+                let boundary = r.next() == 1.;
+                let fixed = r.next() == 1.;
+                let mass = r.next();
+                let inertia = r.m33();
+                let (p, q) = (r.vec3(), r.quat());
+                r.done();
+                let mut node = CmsNode::new(p, q, mass, inertia);
+                node.fixed = fixed;
+                let item = CmsItem::body(node);
+                let id = if boundary {
+                    items.add_body(item)
+                } else {
+                    items.add_internal_body(item)
+                }
+                .unwrap();
+                frames.push((true, 0, NodeRef { item: id, node: 0 }));
+                bodies.push(id);
+            }
+            1 => {
+                let boundary = r.next() == 1.;
+                let (p, q) = (r.vec3(), r.quat());
+                let mass = r.next();
+                let inertia = r.m33();
+                r.done();
+                let list = if boundary {
+                    &mut boundary_nodes
+                } else {
+                    &mut internal_nodes
+                };
+                frames.push((
+                    false,
+                    usize::from(!boundary),
+                    NodeRef {
+                        item: 0,
+                        node: list.len(),
+                    },
+                ));
+                list.push(CmsNode::new(p, q, mass, inertia));
+            }
+            _ => {}
+        }
+    }
+    let boundary_mesh = items
+        .add_mesh(CmsItem::mesh(boundary_nodes, vec![]))
+        .unwrap();
+    let internal_mesh = items.next_id();
+    let node = |frames: &[(bool, usize, NodeRef)], k: usize| {
+        let (body, mesh, r) = frames[k];
+        if body {
+            r
+        } else {
+            NodeRef {
+                item: [boundary_mesh, internal_mesh][mesh],
+                node: r.node,
+            }
+        }
+    };
+    let mut elements = Vec::new();
+    let mut links = Vec::new();
+    for line in rows("2") {
+        let mut r = Reader::new(line);
+        r.next();
+        match r.next() as usize {
+            2 => {
+                let (a, b) = (r.next() as usize, r.next() as usize);
+                let (k, d, m) = (r.vec(), r.vec(), r.vec());
+                r.done();
+                elements.push(CmsBlock {
+                    nodes: vec![node(&frames, a), node(&frames, b)],
+                    stiffness: k,
+                    damping: d,
+                    mass: m,
+                });
+            }
+            3 => {
+                let boundary = r.next() == 1.;
+                let active = r.next() == 1.;
+                let (a, b) = (r.next() as usize, r.next() as usize);
+                let cq = r.mat();
+                r.done();
+                let rows = (0..cq.rows())
+                    .map(|i| CmsRow {
+                        nodes: [node(&frames, a), node(&frames, b)],
+                        jacobian: [
+                            std::array::from_fn(|j| cq.get(i, j)),
+                            std::array::from_fn(|j| cq.get(i, 6 + j)),
+                        ],
+                        unilateral: false,
+                    })
+                    .collect();
+                let mut link = CmsItem::link(rows);
+                link.set_disabled(!active);
+                links.push((boundary, link));
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(
+        items
+            .add_internal_mesh(CmsItem::mesh(internal_nodes, elements))
+            .unwrap(),
+        internal_mesh
+    );
+    let links = links
+        .into_iter()
+        .map(|(boundary, link)| {
+            if boundary {
+                items.add_link(link)
+            } else {
+                items.add_internal_link(link)
+            }
+            .unwrap()
+        })
+        .collect();
+    let loads = items
+        .add_internal_other_item(CmsItem::other(vec![]))
+        .unwrap();
+    Scene {
+        items,
+        bodies,
+        boundary_mesh,
+        internal_mesh,
+        links,
+        loads,
+    }
+}
+
+fn counts_row(items: &CmsItems) -> Vec<usize> {
+    let part = |c: ItemCounts| {
+        vec![
+            c.bodies,
+            c.links,
+            c.meshes,
+            c.other_items,
+            c.coords_pos,
+            c.coords_vel,
+            c.constraints,
+            c.constraints_bilateral,
+            c.constraints_unilateral,
+        ]
+    };
+    let mut row = part(items.counts_internal());
+    row.extend(part(items.counts_boundary()));
+    let c = items.counts();
+    row.extend([
+        c.coords_pos,
+        c.coords_vel,
+        c.constraints,
+        c.constraints_bilateral,
+        c.constraints_unilateral,
+        0,
+    ]);
+    let ListSizes {
+        bodies,
+        links,
+        meshes,
+        other_items,
+    } = items.list_sizes();
+    assert_eq!(
+        (bodies, links, meshes, other_items),
+        (
+            items.bodies().len(),
+            items.links().len(),
+            items.meshes().len(),
+            items.other_items().len()
+        )
+    );
+    row.extend([bodies, links, meshes, other_items]);
+    row.extend([
+        items.bodies_internal().len(),
+        items.links_internal().len(),
+        items.meshes_internal().len(),
+        items.other_items_internal().len(),
+    ]);
+    row
+}
+
+#[test]
+fn item_lists_count_as_ch_cms_assembly_after_each_operation() {
+    let s = scene();
+    let mut items = s.items.clone();
+    let (b3, fix3, off, loads, mesh) = (
+        s.bodies[2],
+        s.links[2],
+        s.links[3],
+        s.loads,
+        s.internal_mesh,
+    );
+    let expected: Vec<Vec<usize>> = rows("1")
+        .map(|l| l.split(',').skip(2).map(|x| x.parse().unwrap()).collect())
+        .collect();
+    assert_eq!(expected.len(), 12);
+    let check =
+        |op: usize, items: &CmsItems| assert_eq!(counts_row(items), expected[op], "operation {op}");
+    check(0, &items);
+    let body = items.remove_internal_body(b3).unwrap();
+    check(1, &items);
+    let link = items.remove_internal_link(fix3).unwrap();
+    check(2, &items);
+    items.add_internal(body).unwrap();
+    items.add_internal(link).unwrap();
+    check(3, &items);
+    let container = items.remove_internal(loads).unwrap();
+    check(4, &items);
+    items.add_internal(container).unwrap();
+    let interior = items.remove_internal_mesh(mesh).unwrap();
+    check(5, &items);
+    items.add_internal(interior).unwrap();
+    items.remove_internal(off).unwrap();
+    check(6, &items);
+    items.remove_all_internal_bodies();
+    check(7, &items);
+    items.remove_all_internal_links();
+    check(8, &items);
+    items.remove_all_internal_meshes();
+    check(9, &items);
+    items.remove_all_internal_other_items();
+    check(10, &items);
+    items.clear();
+    check(11, &items);
+}
+
+#[test]
+fn rejected_list_operations_leave_the_lists_unchanged() {
+    let s = scene();
+    let mut items = s.items.clone();
+    let before = items.clone();
+    // A removed identifier, an item of another kind, a boundary item and an unknown identifier.
+    assert_eq!(
+        items.remove_internal_link(s.bodies[2]),
+        Err(ItemError::NotFound)
+    );
+    assert_eq!(
+        items.remove_internal_body(s.bodies[0]),
+        Err(ItemError::NotFound)
+    );
+    assert_eq!(items.remove_internal(9999), Err(ItemError::NotFound));
+    assert_eq!(
+        items.add_body(CmsItem::link(vec![])),
+        Err(ItemError::WrongKind)
+    );
+    let mut node = CmsNode::new(Vec3::ZERO, Quat::new(1., 0., 0., 0.), 1., [[0.; 3]; 3]);
+    node.rotation = Quat::new(2., 0., 0., 0.);
+    assert_eq!(
+        items.add_internal_body(CmsItem::body(node)),
+        Err(ItemError::InvalidItem)
+    );
+    node.rotation = Quat::new(1., 0., 0., 0.);
+    node.mass = -1.;
+    assert_eq!(
+        items.add_internal(CmsItem::body(node)),
+        Err(ItemError::InvalidItem)
+    );
+    node.mass = f64::NAN;
+    assert_eq!(
+        items.add_internal(CmsItem::body(node)),
+        Err(ItemError::InvalidItem)
+    );
+    node.mass = 1.;
+    let bad_block = CmsBlock {
+        nodes: vec![NodeRef {
+            item: s.bodies[0],
+            node: 0,
+        }],
+        stiffness: vec![0.; 35],
+        damping: vec![0.; 36],
+        mass: vec![0.; 36],
+    };
+    assert_eq!(
+        items.add_internal(CmsItem::other(vec![bad_block])),
+        Err(ItemError::InvalidItem)
+    );
+    // The largest accepted number of nodes, and one more.
+    let nodes: usize = items
+        .bodies()
+        .into_iter()
+        .chain(items.meshes())
+        .map(|id| items.item(id).unwrap().0.nodes().len())
+        .sum();
+    let room = chrono_rs::cms::MAX_NODES - nodes;
+    assert_eq!(
+        items.add_internal(CmsItem::mesh(vec![node; room + 1], vec![])),
+        Err(ItemError::TooLarge)
+    );
+    assert_eq!(items, before);
+    assert!(items
+        .add_internal(CmsItem::mesh(vec![node; room], vec![]))
+        .is_ok());
+    // The load container leaves its own list only.
+    let mut items = before.clone();
+    assert_eq!(
+        items.remove_internal_body(s.loads),
+        Err(ItemError::NotFound)
+    );
+    let container = items.remove_internal_other_item(s.loads).unwrap();
+    assert_eq!(items.counts_internal().other_items, 0);
+    assert_eq!(
+        items.remove_internal_other_item(s.loads),
+        Err(ItemError::NotFound)
+    );
+    items.add_internal_other_item(container).unwrap();
+    assert_eq!(items.counts_internal(), before.counts_internal());
+    // A change that alters the kind or the shape of an item is rejected.
+    let mut items = before.clone();
+    assert_eq!(
+        items.update_item(s.links[2], |l| *l = CmsItem::other(vec![])),
+        Err(ItemError::InvalidItem)
+    );
+    assert_eq!(items, before);
+    assert!(items
+        .update_item(s.links[2], |l| assert!(l.set_disabled(true)))
+        .is_ok());
+    assert_eq!(
+        items.counts_internal().links,
+        before.counts_internal().links - 1
+    );
+    // A row on a node that is not in the assembly: the matrices are refused.
+    let mut items = before.clone();
+    items.remove_internal_body(s.bodies[2]).unwrap();
+    assert_eq!(
+        items.subassembly_matrices().err(),
+        Some(ItemError::UnknownNode)
+    );
+}
+
+#[test]
+fn subassembly_matrices_assemble_the_items_as_the_descriptor_of_chrono() {
+    let s = scene();
+    let mut r = Reader::new(rows("3").next().unwrap());
+    r.next();
+    let (m, k, d, cq) = (r.mat(), r.mat(), r.mat(), r.mat());
+    r.done();
+    let [k_rs, d_rs, m_rs, cq_rs] = s.items.subassembly_matrices().unwrap();
+    for (name, a, b) in [
+        ("M", &m_rs, &m),
+        ("K", &k_rs, &k),
+        ("R", &d_rs, &d),
+        ("Cq", &cq_rs, &cq),
+    ] {
+        assert_eq!((a.rows(), a.cols()), (b.rows(), b.cols()), "{name}");
+        let e = error(a.data(), b.data());
+        assert!(e <= 1e-15, "{name}: {e:e}");
+    }
+    // The written files: one line per nonzero entry, from index 1, 12 digits in scientific notation.
+    let files = s
+        .items
+        .write_subassembly_matrices([true, false, false, true], true)
+        .unwrap();
+    assert_eq!(
+        files.iter().map(|f| f.0).collect::<Vec<_>>(),
+        ["_M.dat", "_Cq.dat"]
+    );
+    let first = files[0].1.lines().next().unwrap();
+    assert_eq!(
+        first,
+        format!(
+            "1 1 {}",
+            chrono_rs::cxx_text::scientific_point(m.get(0, 0), 12)
+        )
+    );
+    let nonzero = m.data().iter().filter(|v| **v != 0.).count();
+    assert_eq!(files[0].1.lines().count(), nonzero);
+    // An empty assembly writes nothing but keeps the constraint count of its links.
+    let empty = CmsItems::new();
+    assert!(empty
+        .subassembly_matrices()
+        .unwrap()
+        .iter()
+        .all(|m| m.data().is_empty()));
+}
+
+/// The reduction of the full model of the items, with the modes of Chrono.
+fn reduction() -> (Scene, CmsAssembly, Reader) {
+    let s = scene();
+    let mut r = Reader::new(rows("4").next().unwrap());
+    r.next();
+    let _num_modes = r.next();
+    let (alpha, beta) = (r.next(), r.next());
+    let _gravity = r.vec3();
+    let (fp, fq) = (r.vec3(), r.quat());
+    let x0 = r.vec();
+    let model = s.items.full_model(fp, fq).unwrap();
+    assert!(error(&model.positions, &x0) <= 1e-15);
+    let eigenvalues = r.vec();
+    let vectors = r.mat();
+    let modes = Modes {
+        eigenvalues,
+        vectors: (0..vectors.cols()).map(|j| vectors.col(j)).collect(),
+    };
+    let frequencies = r.vec();
+    let settings = CmsSettings {
+        internal_nodes_update: true,
+        ..CmsSettings::default()
+    };
+    let a = CmsAssembly::reduce_with_modes(
+        &model,
+        settings,
+        &CmsDamping::Rayleigh { alpha, beta },
+        modes,
+    )
+    .unwrap();
+    assert!(error(a.frequencies(), &frequencies) <= 1e-12);
+    // One boundary body and one boundary node, the internal body and four internal nodes, 4 modes.
+    assert_eq!(a.sizes(), (2, 5, 4));
+    (s, a, r)
+}
+
+#[test]
+fn reduction_of_the_items_matches_ch_cms_assembly() {
+    let (_, a, mut r) = reduction();
+    let (psi, m, k, d) = (r.mat(), r.mat(), r.mat(), r.mat());
+    r.done();
+    let (m_rs, k_rs, d_rs) = a.reduced_matrices();
+    for (name, x, y) in [
+        ("Psi", a.reduction_matrix(), &psi),
+        ("M", m_rs, &m),
+        ("K", k_rs, &k),
+        ("R", d_rs, &d),
+    ] {
+        let e = error(x.data(), y.data());
+        assert!(e <= 1e-8, "{name}: {e:e}");
+    }
+}
+
+fn stepped() -> chrono_rs::cms::CmsSystem {
+    let (s, a, _) = reduction();
+    let mut items = s.items.clone();
+    let spin = Vec3::new(0.3, -0.5, 1.2);
+    let drift = Vec3::new(0.2, 0.1, -0.05);
+    items
+        .update_item(s.bodies[0], |b| {
+            let mut node = b.nodes()[0];
+            node.velocity = drift;
+            node.angular_velocity = spin;
+            *b = CmsItem::body(node);
+        })
+        .unwrap();
+    items
+        .update_item(s.boundary_mesh, |m| {
+            let mut node = m.nodes()[0];
+            node.velocity = drift + spin.cross(node.position);
+            node.angular_velocity = Vec3::new(0.31, -0.48, 1.19);
+            *m = CmsItem::mesh(vec![node], vec![]);
+        })
+        .unwrap();
+    let mut r = Reader::new(rows("4").next().unwrap());
+    r.at = 4;
+    let gravity = r.vec3();
+    let mut system = chrono_rs::cms::CmsSystem::new(a, &items, gravity).unwrap();
+    let mut applied = vec![0.; 30];
+    applied[..3].copy_from_slice(&[0.8, -0.3, 0.5]);
+    system.set_applied(&applied).unwrap();
+    system
+}
+
+#[test]
+fn reduced_assembly_steps_as_ch_system_with_its_boundary_body() {
+    let mut system = stepped();
+    let mut worst = (0_f64, String::new());
+    for line in rows("5") {
+        let mut r = Reader::new(line);
+        r.next();
+        let step = r.next() as usize;
+        let time = r.next();
+        let (x, v, acc) = (r.vec(), r.vec(), r.vec());
+        let (fp, fq) = (r.vec3(), r.quat());
+        r.done();
+        if step > 0 {
+            system.step(2e-3).unwrap();
+        }
+        assert!((system.time() - time).abs() < 1e-15);
+        let (xs, vs) = system.assembly().state();
+        let (frame, _) = system.assembly().floating_frame();
+        let f = [fp.x, fp.y, fp.z, fq.w, fq.x, fq.y, fq.z];
+        let fs = [
+            frame.position.x,
+            frame.position.y,
+            frame.position.z,
+            frame.rotation.w,
+            frame.rotation.x,
+            frame.rotation.y,
+            frame.rotation.z,
+        ];
+        let mut parts = vec![
+            ("x", error(&xs, &x)),
+            ("v", error(&vs, &v)),
+            ("F", error(&fs, &f)),
+        ];
+        if step > 0 {
+            parts.push(("acceleration", error(system.accelerations(), &acc)));
+        }
+        for (name, e) in parts {
+            if e > worst.0 {
+                worst = (e, format!("step {step} {name}"));
+            }
+            assert!(e <= 1e-8, "step {step} {name}: {e:e}");
+        }
+    }
+    println!("worst {:e} at {}", worst.0, worst.1);
+}
+
+#[test]
+fn largest_block_over_all_nodes_assembles() {
+    let s = scene();
+    let mut items = s.items.clone();
+    let unit = CmsNode::new(
+        Vec3::ZERO,
+        Quat::new(1., 0., 0., 0.),
+        1.,
+        [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+    );
+    let mesh = items
+        .add_internal_mesh(CmsItem::mesh(vec![unit; 111], vec![]))
+        .unwrap();
+    let mut refs: Vec<NodeRef> = s
+        .bodies
+        .iter()
+        .map(|&b| NodeRef { item: b, node: 0 })
+        .collect();
+    refs.push(NodeRef {
+        item: s.boundary_mesh,
+        node: 0,
+    });
+    refs.extend((0..4).map(|k| NodeRef {
+        item: s.internal_mesh,
+        node: k,
+    }));
+    refs.extend((0..111).map(|k| NodeRef {
+        item: mesh,
+        node: k,
+    }));
+    let mut diagonal = vec![0.; 720 * 720];
+    (0..720).for_each(|i| diagonal[i * 721] = 1.);
+    let big = CmsItem::other(vec![CmsBlock {
+        nodes: refs,
+        stiffness: diagonal.clone(),
+        damping: vec![0.; 720 * 720],
+        mass: diagonal,
+    }]);
+    items.add_internal_other_item(big.clone()).unwrap();
+    let before = items.clone();
+    assert_eq!(items.add_internal_other_item(big), Err(ItemError::TooLarge));
+    assert_eq!(items, before);
+    let [k, _, m, _] = items.subassembly_matrices().unwrap();
+    assert_eq!(m.rows(), 6 * 118);
+    assert_eq!(k.get(0, 0), 1.);
+}
+
+#[test]
+fn fixed_mesh_nodes_have_no_coordinates() {
+    // ChMesh::Setup counts the free nodes only; their variables are disabled in the descriptor.
+    let s = scene();
+    let mut items = s.items.clone();
+    let before = items.counts_internal();
+    let mut node = CmsNode::new(
+        Vec3::new(2., 0., 0.),
+        Quat::new(1., 0., 0., 0.),
+        0.5,
+        [[0.1, 0., 0.], [0., 0.1, 0.], [0., 0., 0.1]],
+    );
+    let free = node;
+    node.fixed = true;
+    let id = items.next_id();
+    let block = CmsBlock {
+        nodes: vec![NodeRef { item: id, node: 0 }, NodeRef { item: id, node: 1 }],
+        stiffness: (0..144)
+            .map(|i| if i % 13 == 0 { 2. } else { 0. })
+            .collect(),
+        damping: vec![0.; 144],
+        mass: vec![0.; 144],
+    };
+    items
+        .add_internal_mesh(CmsItem::mesh(vec![free, node], vec![block]))
+        .unwrap();
+    let after = items.counts_internal();
+    assert_eq!(after.meshes, before.meshes + 1);
+    assert_eq!(after.coords_vel, before.coords_vel + 6);
+    assert_eq!(after.coords_pos, before.coords_pos + 7);
+    let [k, _, m, cq] = items.subassembly_matrices().unwrap();
+    let n = items.counts().coords_vel;
+    assert_eq!((k.rows(), cq.cols()), (n, n));
+    // The free node is last: its mass and its part of the element; the fixed node drops out.
+    assert_eq!(m.get(n - 6, n - 6), 0.5);
+    assert_eq!(k.get(n - 1, n - 1), 2.);
+}
