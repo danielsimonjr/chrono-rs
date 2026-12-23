@@ -2719,11 +2719,13 @@ ChSettings.h documents `solver_type` as the
 solver of the step, but the compiled step runs the solver of the last
 `ChangeSolverType` (APGD by default); the port follows the field unless the
 system is built with `compiled_quirks`, and accepts CG and MINRES, for which
-`ChangeSolverType` creates no solver. A step that fails leaves the system
+`ChangeSolverType` creates no solver. The seven `SolverType` values without
+a solver class (steepest descent, gradient descent, CGS, BiCG, BiCGStab,
+QMR, PDIP) are refused by `change_solver_type`, and a step whose settings
+name one of them is refused. A step that fails leaves the system
 unchanged; contact forces of the last step follow `CalculateContactForces`.
 A Wasm step takes at most 8192 contacts: 2048 boxes on a floor use 39.6 MiB.
-Shafts and motors are not part of the step; links and particle containers
-are described below.
+Links, shafts, motors and particle containers are described below.
 
 ### Multicore SMC time step
 

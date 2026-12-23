@@ -179,4 +179,12 @@ for (let i = 0; i < 16384; ++i) {
 assert.equal(raw.multicore_system_mass_matrix(0), 3 * 12 * 16384);
 const bytes = raw.memory.buffer.byteLength;
 assert.ok(bytes < 96 * 2 ** 20, `${bytes} bytes`);
+// SolverType values that name no solver class (steepest-descent,
+// gradient-descent, cgs, bicg, bicgstab, qmr, pdip) are refused by
+// ChangeSolverType; cg and minres select ChSolverMulticoreCG and
+// ChSolverMulticoreMinRes.
+for (const solver of ["steepest-descent", "gradient-descent", "cgs", "bicg", "bicgstab", "qmr", "pdip"]) {
+    await assert.rejects(createMulticoreSystem(wasm, { solver }), RangeError);
+}
+for (const solver of ["cg", "minres"]) await createMulticoreSystem(wasm, { solver, compiledQuirks: true });
 console.log(`multicore measures: ${steps} steps, largest error ${worst}; the mass matrix of 16384 bodies in ${(bytes / 2 ** 20).toFixed(1)} MiB`);

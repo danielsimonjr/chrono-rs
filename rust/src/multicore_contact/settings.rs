@@ -12,9 +12,8 @@ use super::Mode;
 use crate::collision::system::{BodyState, CollisionOutcome, CollisionSystem};
 use crate::math::Vec3;
 
-/// `SolverType` of ChMulticoreDefines.h, restricted to the iterations that
-/// `ChIterativeSolverMulticoreNSC::ChangeSolverType` and the
-/// `ChSolverMulticore*` classes provide.
+/// `SolverType` of ChMulticoreDefines.h: the iterations of the
+/// `ChSolverMulticore*` classes, then the values that name no solver class.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SolverType {
     /// ChSolverMulticoreAPGD.
@@ -33,6 +32,39 @@ pub enum SolverType {
     ConjugateGradient,
     /// ChSolverMulticoreMinRes (no projection).
     MinRes,
+    /// `STEEPEST_DESCENT`: names no solver (see [`Self::has_solver`]).
+    SteepestDescent,
+    /// `GRADIENT_DESCENT`: names no solver.
+    GradientDescent,
+    /// `CONJUGATE_GRADIENT_SQUARED`: names no solver.
+    ConjugateGradientSquared,
+    /// `BICONJUGATE_GRADIENT`: names no solver.
+    BiconjugateGradient,
+    /// `BICONJUGATE_GRADIENT_STAB`: names no solver.
+    BiconjugateGradientStab,
+    /// `QUASI_MINIMUM_RESIDUAL`: names no solver.
+    QuasiMinimumResidual,
+    /// `PDIP`: names no solver.
+    Pdip,
+}
+
+impl SolverType {
+    /// False for the values of the C++ enum that name no solver class:
+    /// `ChangeSolverType` creates no solver for them
+    /// (ChIterativeSolverMulticoreNSC.cpp:371-397) and the step would run
+    /// the solver it deleted. A system refuses them.
+    pub fn has_solver(self) -> bool {
+        !matches!(
+            self,
+            Self::SteepestDescent
+                | Self::GradientDescent
+                | Self::ConjugateGradientSquared
+                | Self::BiconjugateGradient
+                | Self::BiconjugateGradientStab
+                | Self::QuasiMinimumResidual
+                | Self::Pdip
+        )
+    }
 }
 
 /// `solver_settings` of ChSettings.h. Speeds in m/s, the step in s.

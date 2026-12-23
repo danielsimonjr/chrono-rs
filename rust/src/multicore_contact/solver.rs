@@ -1342,7 +1342,8 @@ pub fn run_with(
         SolverType::Spgqp => Some(spgqp(op, max_iter, r, gamma, s, memory)),
         SolverType::ConjugateGradient => Some(cg(op, max_iter, r, gamma)),
         SolverType::MinRes => Some(minres(op, max_iter, r, gamma, s)),
-        SolverType::Jacobi | SolverType::GaussSeidel => None,
+        // The node solvers run elsewhere; the other values name no solver.
+        _ => None,
     }
 }
 

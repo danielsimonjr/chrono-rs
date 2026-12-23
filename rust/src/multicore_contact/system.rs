@@ -728,14 +728,23 @@ impl SystemNsc {
     }
 
     /// `ChangeSolverType`: the solver of the step and `solver_type` of the
-    /// settings. ChIterativeSolverMulticoreNSC.cpp:375 creates no solver
-    /// for CONJUGATE_GRADIENT and MINRES and keeps the pointer it deleted;
-    /// here every type is accepted.
-    /// The new solver object starts its power iteration from ones.
-    pub fn change_solver_type(&mut self, kind: SolverType) {
+    /// settings. The new solver object starts its power iteration from
+    /// ones. ChIterativeSolverMulticoreNSC.cpp:371-397 creates no solver
+    /// for CONJUGATE_GRADIENT, MINIMUM_RESIDUAL and the values without a
+    /// solver class ([`SolverType::has_solver`]) and keeps the pointer it
+    /// deleted. False, with the system unchanged, for a type without a
+    /// solver class. [`SolverType::ConjugateGradient`] and
+    /// [`SolverType::MinRes`] select ChSolverMulticoreCG and
+    /// ChSolverMulticoreMinRes, as a C++ caller that sets the solver object
+    /// itself gets them, also with `compiled_quirks`.
+    pub fn change_solver_type(&mut self, kind: SolverType) -> bool {
+        if !kind.has_solver() {
+            return false;
+        }
         self.kind = kind;
         self.solver.solver_type = kind;
         self.memory.reset_power_vector();
+        true
     }
 
     /// Largest number of rigid contacts that a step accepts, at most and by

@@ -39,7 +39,9 @@ thread_local! {
     pub(super) static SMC: RefCell<Option<SystemSmc>> = const { RefCell::new(None) };
 }
 
-pub(super) const KINDS: [SolverType; 8] = [
+/// The solver codes of the exports: the iterations, then the values that
+/// name no solver ([`SolverType::has_solver`]), which a system refuses.
+pub(super) const KINDS: [SolverType; 15] = [
     SolverType::Apgd,
     SolverType::ApgdRef,
     SolverType::Bb,
@@ -48,6 +50,13 @@ pub(super) const KINDS: [SolverType; 8] = [
     SolverType::GaussSeidel,
     SolverType::ConjugateGradient,
     SolverType::MinRes,
+    SolverType::SteepestDescent,
+    SolverType::GradientDescent,
+    SolverType::ConjugateGradientSquared,
+    SolverType::BiconjugateGradient,
+    SolverType::BiconjugateGradientStab,
+    SolverType::QuasiMinimumResidual,
+    SolverType::Pdip,
 ];
 
 pub(super) fn code(v: f64, limit: usize) -> Option<usize> {
@@ -100,7 +109,7 @@ pub extern "C" fn multicore_nsc_configure() -> bool {
         if !power_tolerance.is_finite() {
             return None;
         }
-        let kind = KINDS[code(kind, 8)?];
+        let kind = KINDS[code(kind, KINDS.len())?];
         if !(alpha.is_finite() && alpha >= 0. && recovery.is_finite() && tolerance.is_finite() && tolerance >= 0.) {
             return None;
         }
@@ -163,7 +172,8 @@ pub extern "C" fn multicore_nsc_measures() -> i32 {
     })
 }
 
-/// `ChangeSolverType` with the codes of [`multicore_nsc_configure`].
+/// `ChangeSolverType` with the codes of [`multicore_nsc_configure`]. False,
+/// with the system unchanged, as [`SystemNsc::change_solver_type`] refuses.
 #[no_mangle]
 pub extern "C" fn multicore_nsc_change_solver(kind: u32) -> bool {
     let Some(&kind) = KINDS.get(kind as usize) else {
@@ -171,8 +181,7 @@ pub extern "C" fn multicore_nsc_change_solver(kind: u32) -> bool {
     };
     SYSTEM.with_borrow_mut(|slot| {
         slot.as_mut()
-            .map(|sys| sys.change_solver_type(kind))
-            .is_some()
+            .is_some_and(|sys| sys.change_solver_type(kind))
     })
 }
 

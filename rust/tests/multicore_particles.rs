@@ -411,7 +411,7 @@ fn neighbours_are_symmetric_and_include_the_particle() {
 fn jacobi_and_gauss_seidel_refuse_particle_rows() {
     for kind in [SolverType::Jacobi, SolverType::GaussSeidel] {
         let mut sys = scene(1);
-        sys.change_solver_type(kind);
+        assert!(sys.change_solver_type(kind));
         let mut s = *sys.solver_settings();
         s.solver_type = kind;
         sys.set_solver_settings(s);

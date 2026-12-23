@@ -22641,7 +22641,7 @@ export async function solveMulticoreContacts(source, {
     iterations = 100, tolSpeed = 1e-4,
 } = {}) {
     const modes = ["normal", "sliding", "spinning"];
-    const solvers = ["apgd", "apgdref", "bb", "spgqp", "jacobi", "gauss-seidel", "cg", "minres"];
+    const solvers = MULTICORE_SOLVER_TYPES;
     const layout = modes.indexOf(mode), pass = modes.indexOf(stage), kind = solvers.indexOf(solver);
     check(layout >= 0 && pass >= 0 && pass <= layout && kind >= 0);
     check(Array.isArray(contacts) && contacts.length <= 2048 && Number.isInteger(dof) && dof >= 0 && dof <= 24576);
@@ -26142,8 +26142,13 @@ const MULTICORE_SETTINGS = ["tolerance", "tolSpeed", "toleranceObjective", "upda
     "contactForceModel", "adhesionForceModel", "tangentialDisplacementMode", "useMaterialProperties", "characteristicVelocity",
     "minSlipVelocity", "minRollVelocity", "minSpinVelocity", "cacheStepLength", "precondition", "usePowerIteration",
     "maxPowerIteration", "powerIterationTolerance", "skipResidual"];
+// SolverType of ChMulticoreDefines.h by the codes of the multicore exports:
+// the solvers, then the values that name no solver class (a system refuses
+// them).
+const MULTICORE_SOLVER_TYPES = ["apgd", "apgdref", "bb", "spgqp", "jacobi", "gauss-seidel", "cg", "minres",
+    "steepest-descent", "gradient-descent", "cgs", "bicg", "bicgstab", "qmr", "pdip"];
 const MULTICORE_ENUMS = {
-    solverType: ["apgd", "apgdref", "bb", "spgqp", "jacobi", "gauss-seidel", "cg", "minres"],
+    solverType: MULTICORE_SOLVER_TYPES,
     solverMode: ["normal", "sliding", "spinning"], localSolverMode: ["normal", "sliding", "spinning"],
     contactForceModel: ["hooke", "hertz", "coulomb", "flores"], adhesionForceModel: ["constant", "dmt", "perko"],
     tangentialDisplacementMode: ["none", "onestep", "multistep"],
@@ -26573,7 +26578,7 @@ export async function createMulticoreSystem(source, {
     check(narrowphases.includes(narrowphase));
     // use_power_iteration with max_power_iteration and power_iter_tolerance.
     const { iterations: powerCount = 15, tolerance: powerTolerance = .1 } = powerIteration || {};
-    const solvers = ["apgd", "apgdref", "bb", "spgqp", "jacobi", "gauss-seidel", "cg", "minres"];
+    const solvers = MULTICORE_SOLVER_TYPES;
     const shapes = { sphere: 0, ellipsoid: 1, box: 2, roundedBox: 3, cylinder: 4, roundedCylinder: 5, capsule: 6, cone: 14 };
     const { normal = 0, sliding = 100, spinning = 0 } = iterations;
     const kind = solvers.indexOf(settingsSolver ?? solver ?? "apgd");

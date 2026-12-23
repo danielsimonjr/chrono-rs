@@ -228,21 +228,13 @@ pub extern "C" fn multicore_solve(
     iterations: u32,
     tol_speed: f64,
 ) -> i32 {
-    use crate::multicore_contact::settings::{SolverSettings, SolverType};
+    use crate::multicore_contact::settings::SolverSettings;
     use crate::multicore_contact::solver::SchurProblem;
-    let kinds = [
-        SolverType::Apgd,
-        SolverType::ApgdRef,
-        SolverType::Bb,
-        SolverType::Spgqp,
-        SolverType::Jacobi,
-        SolverType::GaussSeidel,
-        SolverType::ConjugateGradient,
-        SolverType::MinRes,
-    ];
-    let (Some(layout), Some(stage), Some(&kind)) =
-        (mode(layout), mode(stage), kinds.get(kind as usize))
-    else {
+    let (Some(layout), Some(stage), Some(&kind)) = (
+        mode(layout),
+        mode(stage),
+        super::multicore_system::KINDS.get(kind as usize),
+    ) else {
         return -1;
     };
     let (nc, nd, nm) = (contacts as usize, nd as usize, nm as usize);
