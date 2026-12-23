@@ -117,19 +117,31 @@ impl Mesh {
             .map_err(to_hexa)
     }
 
-    /// Internal (with Rayleigh damping), gravity and external force on every node (N); zero on a fixed node, whose
-    /// force the reaction takes. The mesh is unchanged.
+    /// Internal (with Rayleigh damping), gravity and external force on every node (N), fixed nodes included. The
+    /// mesh is unchanged.
     pub fn forces(&self) -> Result<Vec<Vec3>, Error> {
-        let free = self.inner.residual_forces().map_err(to_hexa)?;
-        let mut next = 0;
-        let mut out = vec![Vec3::ZERO; self.node_count()];
-        for (id, force) in out.iter_mut().enumerate() {
-            if self.inner.node_fixed(id) == Some(false) {
-                *force = vec3(&free[next..next + 3]);
-                next += 3;
+        let mut total: Vec<Vec3> = (0..self.node_count())
+            .map(|id| self.inner.force(id).map_or(Vec3::ZERO, |f| vec3(&f)))
+            .collect();
+        let gravity = vec3(&self.inner.gravity());
+        for e in 0..self.element_count() {
+            if let Some((ids, step::Element::Hexa(h))) = self.inner.element(e) {
+                let positions: Vec<Vec3> = ids
+                    .iter()
+                    .map(|&id| self.position(id).unwrap_or(Vec3::ZERO))
+                    .collect();
+                let velocities: Vec<Vec3> = ids
+                    .iter()
+                    .map(|&id| self.velocity(id).unwrap_or(Vec3::ZERO))
+                    .collect();
+                let internal = h.element().corotated(&positions, &velocities)?.forces;
+                let weight = h.element().gravity_forces(gravity, 1)?;
+                for ((&id, f), g) in ids.iter().zip(internal).zip(weight) {
+                    total[id] += f + g;
+                }
             }
         }
-        Ok(out)
+        Ok(total)
     }
 
     /// Lumped mass of every node in kilograms.

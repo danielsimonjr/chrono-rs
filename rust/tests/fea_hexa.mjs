@@ -1,11 +1,22 @@
 // ChElementHexaCorot_8 and _20, the hexahedron face loader and two mesh
 // problems, replayed through WebAssembly from the CSV files of fea_hexa.rs.
 // Tolerances match the native test: 1e-11 scaled by (1 + |expected|) for
-// element values and 1e-9 for the mesh solves.
+// element values and 1e-9 for the mesh solves. Blocks of twenty-node
+// hexahedra at the 1,024-element limit stay below 96 MiB: a 40 x 2 x 2
+// beam solves, a 16 x 8 x 8 cube exceeds the sparse matrix limit of the
+// mixed mesh and is refused.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createHexahedra } from "../web/chrono.mjs";
 
+let memory;
+const instantiate = WebAssembly.instantiate;
+WebAssembly.instantiate = async (...args) => {
+    const result = await instantiate(...args);
+    memory = (result.exports ?? result.instance.exports).memory;
+    return result;
+};
+const LIMIT = 96 << 20;
 const wasm = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const ELEMENT_TOLERANCE = 1e-11;
 const MESH_TOLERANCE = 1e-9;
@@ -193,4 +204,31 @@ assert.throws(() => m.addNode([0, NaN, 0]));
 assert.throws(() => m.addElement("hexa8", [0, 1, 2, 3, 4, 5, 6, 7], base));
 assert.throws(() => m.setLoad(0, [0, 0, 1]));
 assert.throws(() => m.solveStatic());
+// Twenty-node hexahedra of 0.1 m on an a x b x c block, the x = 0 face fixed.
+async function block20(a, b, c) {
+    const hexa = await createHexahedra(wasm);
+    const m = hexa.mesh([0, 0, -9.81]);
+    const ids = new Map();
+    const node = (x, y, z) => {
+        const key = `${x},${y},${z}`;
+        if (!ids.has(key)) ids.set(key, m.addNode([0.05 * x, 0.05 * y, 0.05 * z], x === 0));
+        return ids.get(key);
+    };
+    const corners = [[0, 0, 0], [2, 0, 0], [2, 2, 0], [0, 2, 0], [0, 0, 2], [2, 0, 2], [2, 2, 2], [0, 2, 2]];
+    const edges = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]];
+    for (let i = 0; i < a; i++) for (let j = 0; j < b; j++) for (let k = 0; k < c; k++) {
+        const p = corners.map(([x, y, z]) => [2 * i + x, 2 * j + y, 2 * k + z]);
+        const mid = edges.map(([u, v]) => p[u].map((q, d) => (q + p[v][d]) / 2));
+        m.addElement("hexa20", [...p, ...mid].map(q => node(...q)), base);
+    }
+    return m;
+}
+const beam = await block20(40, 2, 2);
+beam.solveStatic();
+beam.step(0.01);
+assert.ok(memory.buffer.byteLength < LIMIT, `${memory.buffer.byteLength >> 20} MiB`);
+const cube = await block20(16, 8, 8);
+assert.throws(() => cube.solveStatic());
+assert.throws(() => cube.step(0.01));
+assert.ok(memory.buffer.byteLength < LIMIT, `${memory.buffer.byteLength >> 20} MiB`);
 console.log(`${stats.compared} values compared through WebAssembly, largest scaled error ${stats.worst.toExponential(2)}`);

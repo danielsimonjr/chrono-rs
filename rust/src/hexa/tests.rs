@@ -457,6 +457,15 @@ fn static_and_transient_beam_solves_are_consistent() {
             .map(|i| residual[i].norm())
             .fold(0., f64::max);
         assert!(free < 5e-3, "{kind:?} residual {free}");
+        // Fixed nodes carry the reaction: internal forces balance, so all the forces sum to the loads and weight.
+        let sum = residual.iter().fold(Vec3::ZERO, |s, &f| s + f);
+        let mass: f64 = stat.node_masses().iter().sum();
+        let applied =
+            Vec3::new(0., 0.01, -0.02) * tip.len() as f64 + Vec3::new(0., 0., -9.81) * mass;
+        assert!(
+            (sum - applied).norm() < 1e-9 * applied.norm(),
+            "{kind:?} {sum:?} {applied:?}"
+        );
         for _ in 0..4 {
             mesh.step_chrono_implicit(0.01).unwrap();
         }
@@ -503,6 +512,18 @@ fn mesh_rejections_leave_the_mesh_unchanged() {
     let mass = free.node_masses();
     let momentum: f64 = (0..8).map(|i| mass[i] * free.velocity(i).unwrap().x).sum();
     assert!((momentum - 8. * 0.01).abs() < 1e-12, "{momentum}");
+    // Its static solve has no equilibrium: the rigid modes leave a residual of the order of the load.
+    let before = mesh.clone();
+    assert_eq!(mesh.solve_static_linear().unwrap_err(), Error::SolveFailed);
+    assert_eq!(mesh.position(0), before.position(0));
+    // A self-balanced load has equilibria, and the solve returns one of them.
+    let mut balanced = mesh.clone();
+    for i in 0..8 {
+        balanced
+            .set_load(i, Vec3::X * if i % 2 == 0 { 1. } else { -1. })
+            .unwrap();
+    }
+    assert!(balanced.solve_static_linear().is_ok());
     // A mesh without a free node has nothing to solve.
     let mut fixed = Mesh::new(Vec3::ZERO).unwrap();
     fixed.add_node(Vec3::ZERO, true).unwrap();

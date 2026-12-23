@@ -85,6 +85,7 @@ pub const MAX_DENSE: usize = 1536;
 /// The matrix of one step: dense row-major with `stride` columns, or compressed rows on the pattern of the mesh.
 /// Both add the contributions of each entry in the same order, from zero. A sparse system that was given an entry
 /// outside its pattern (`missed`) refuses to solve.
+#[derive(Clone)]
 enum System {
     Dense {
         h: Vec<f64>,
@@ -170,6 +171,12 @@ pub const MAX_ELEMENTS: usize = 65536;
 /// Largest number of elements of one mesh (an element keeps up to some 20 kB of matrices and integration data).
 #[cfg(target_arch = "wasm32")]
 pub const MAX_ELEMENTS: usize = 1024;
+
+/// Largest relative residual `|K dx - F| / |F|` of a static solve. A mesh with rigid or mechanism modes that the
+/// load excites has no equilibrium, and the LU, which refuses only an exact zero pivot, returns a solution whose
+/// residual is of the order of the load (48 for a free hexahedron under a net force); the static replays stay below
+/// 2e-11.
+pub const STATIC_RESIDUAL_LIMIT: f64 = 1e-6;
 
 /// Largest recovery speed of a link row in a linearized implicit step, `ChSystem::max_penetration_recovery_speed`
 /// (m/s), which `ChSystem::Advance` hands to `ChTimestepperEulerImplicitLinearized` as `Qc_clamping`.
@@ -761,6 +768,16 @@ impl<E: Element> Mesh<E> {
     /// Whether node `id` is fixed.
     pub fn node_fixed(&self, id: usize) -> Option<bool> {
         self.nodes.get(id).map(|n| n.fixed)
+    }
+
+    /// The external force on node `id` (N), as `set_force` gave it.
+    pub fn force(&self, id: usize) -> Option<[f64; 3]> {
+        self.nodes.get(id).map(|n| n.force)
+    }
+
+    /// The gravity of the mesh (m/s²).
+    pub fn gravity(&self) -> [f64; 3] {
+        self.gravity
     }
 
     /// The element `id` and its nodes.
@@ -1644,7 +1661,7 @@ impl<E: Element + Clone> Mesh<E> {
     }
 
     /// One linear static step `K dx = F` from the current state, as `ChSystem::DoStaticLinear`, with the link rows
-    /// `Cq dx = -C`. A failure leaves the mesh, the internal state of its elements included, unchanged.
+    /// `Cq dx = -C`. A failure leaves the mesh, the internal state of its elements included, unchanged. A solution whose relative residual exceeds [`STATIC_RESIDUAL_LIMIT`] fails with `SolveFailed`.
     pub fn solve_static_linear(&mut self) -> Result<(), Error> {
         let (offsets, size) = self.check_steppable()?;
         self.keep_on_failure(|m| m.static_step(&offsets, size))
@@ -1679,9 +1696,20 @@ impl<E: Element> Mesh<E> {
         let mut rhs = f;
         rhs.resize(stride, 0.);
         Self::add_rows(&rows, offsets, size, &mut k, &mut rhs, |c| c);
+        let check = k.clone();
+        let b = rhs.clone();
         let dx = k.solve(rhs)?;
         if !dx.iter().all(|a| a.is_finite()) {
             return Err(Error::NumericalFailure);
+        }
+        let residual = check
+            .product(&dx)
+            .iter()
+            .zip(&b)
+            .fold(0., |s: f64, (x, y)| s + (x - y) * (x - y));
+        let load = b.iter().fold(0., |s: f64, y| s + y * y);
+        if residual > STATIC_RESIDUAL_LIMIT * STATIC_RESIDUAL_LIMIT * load {
+            return Err(Error::SolveFailed);
         }
         for (node, offset) in self.nodes.iter_mut().zip(offsets) {
             if let Some(o) = offset {
