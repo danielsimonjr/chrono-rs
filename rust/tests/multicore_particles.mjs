@@ -100,6 +100,13 @@ assert.equal(big.particles().length, 4096);
 assert(big.impulses().length > 0);
 const bytes = big.memory();
 assert(bytes < 96 * 2 ** 20, `${bytes} bytes`);
+// A new container of another size after a step: zero forces, no trap.
+const swapped = await createMulticoreSystem(wasm, scene(2));
+swapped.step(dt);
+swapped.setParticles({ positions: [[0, 0, 1], [0, 0, 2]], kernelRadius: .1 });
+assert.deepEqual(swapped.particleContactForces().map(b => [...b.force, ...b.torque]).flat(), Array(12).fill(0));
+assert.deepEqual(swapped.pressureForces(), [[0, 0, 0], [0, 0, 0]]);
+
 // A dense 16³ lattice, about 58 neighbours per particle: the frictionless
 // pair rows are the most entries a step accepts; with friction, or as a
 // viscous fluid, the rows pass MAX_ROW_ENTRIES and the step is refused

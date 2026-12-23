@@ -217,6 +217,8 @@ fn fluid_scenes_follow_the_compiled_steps() {
                 _ => {
                     // CalculateContactForces, GetBodyContactForce and
                     // GetBodyContactTorque, then GetFluidForce.
+                    let all = sys.particle_contact_forces().unwrap();
+                    assert_eq!(all.len(), 6 * sys.bodies().len() + 3 * 27);
                     let mut got = Vec::new();
                     for b in 0..sys.bodies().len() {
                         let (f, t) = sys.particle_body_contact(b).unwrap();

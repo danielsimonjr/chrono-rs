@@ -521,3 +521,18 @@ fn rows_past_the_entry_limit_are_refused_before_they_are_built() {
     let fluid = ParticleContainer::fluid(frictionless, viscous).unwrap();
     assert!(rows(fluid, &frictionless).is_none());
 }
+
+#[test]
+fn container_forces_after_a_change_of_container_are_zero() {
+    // The rows of the last step belong to 27 particles and two bodies; a
+    // new container of another size gives zero forces, sized for it.
+    let mut sys = scene(2);
+    assert!(sys.step(0.005).is_some());
+    let mut fewer = ParticleContainer::new(settings(2)).unwrap();
+    let (pos, vel) = lattice();
+    assert!(fewer.add(&pos[..5], &vel[..5]));
+    sys.set_particles(fewer);
+    assert_eq!(sys.particle_contact_forces(), Some(vec![0.; 6 * 2 + 15]));
+    assert_eq!(sys.particle_body_contact(1), Some((Vec3::ZERO, Vec3::ZERO)));
+    assert_eq!(sys.pressure_forces(), Some(vec![Vec3::ZERO; 5]));
+}

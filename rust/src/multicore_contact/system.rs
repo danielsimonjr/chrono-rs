@@ -532,13 +532,17 @@ impl SystemNsc {
     }
 
     // The 3-DOF rows of the last step: the step data, the first container
-    // row, the body count and the particle count of that step.
+    // row, the body count and the particle count of that step. `None`
+    // before the first step and when the bodies or the particle count
+    // changed since (the rows then belong to another system).
     fn last_nodes(&self) -> Option<(&StepData, usize, usize, usize)> {
         let d = self.last.as_ref()?;
         let problem = d.rows.problem();
         let np = problem.nodes().particles;
         let nb = (d.rows.m_inv_rows().checked_sub(3 * np)?) / 6;
-        Some((d, problem.unilaterals() + problem.bilaterals(), nb, np))
+        let current = self.particles.as_ref().map_or(0, ParticleContainer::len);
+        (nb == self.bodies.len() && np == current)
+            .then(|| (d, problem.unilaterals() + problem.bilaterals(), nb, np))
     }
 
     /// `Ch3DOFContainer::CalculateContactForces` of the particle or fluid
@@ -547,8 +551,8 @@ impl SystemNsc {
     /// rows when `contact_mu` is not zero, one value per velocity column of
     /// that step (six per body: force in the world frame in N, torque in
     /// the body frame in N·m; then three per particle). Zero without
-    /// rigid-particle contacts or before the first step; `None` without a
-    /// container.
+    /// rigid-particle contacts, before the first step and after a change
+    /// of the bodies or of the particle count; `None` without a container.
     pub fn particle_contact_forces(&self) -> Option<Vec<f64>> {
         let c = self.particles.as_ref()?;
         let zero = || Some(vec![0.; 6 * self.bodies.len() + 3 * c.len()]);
@@ -577,8 +581,7 @@ impl SystemNsc {
     pub fn particle_body_contact(&self, body: usize) -> Option<(Vec3, Vec3)> {
         let f = self.particle_contact_forces()?;
         let at = |k: usize| Vec3::new(f[k], f[k + 1], f[k + 2]);
-        let nb = (f.len() - 3 * self.particles.as_ref()?.len()) / 6;
-        (body < nb && body < self.bodies.len()).then(|| (at(6 * body), at(6 * body + 3)))
+        (body < self.bodies.len()).then(|| (at(6 * body), at(6 * body + 3)))
     }
 
     // The particle columns of `D γ / h` over `count` container rows from

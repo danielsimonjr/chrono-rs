@@ -731,8 +731,7 @@ pub extern "C" fn multicore_nsc_particle_forces(kind: u32) -> i32 {
             let out: Vec<f64> = match kind {
                 0 => {
                     let f = sys.particle_contact_forces()?;
-                    let nb = (f.len() - 3 * sys.particles()?.len()) / 6;
-                    f[..6 * nb].to_vec()
+                    f[..6 * sys.bodies().len()].to_vec()
                 }
                 1 | 2 => {
                     let list = if kind == 1 {
