@@ -19679,9 +19679,10 @@ export async function cosimRoverExchange(source, { rover, initLoc, initYaw = 0, 
 // `rig: { location: [x, y, z], mass }` gives rank 0 the physics of ChVehicleCosimRigNode,
 // `rigidTerrain: { spec, length, width, stepSize, compiledQuirks }` gives rank 1 that of
 // ChVehicleCosimTerrainNodeRigid (spec: the JSON text), `scmTerrain: { spec, length, width,
-// stepSize }` that of ChVehicleCosimTerrainNodeSCM; errors() then measures them against
-// the recording.
-export async function createCosimReplay(source, trace, rank, { tireJSON, tireOBJ, bypassTire, rig, rigidTerrain, scmTerrain, ...options } = {}) {
+// stepSize }` that of ChVehicleCosimTerrainNodeSCM, `granularTerrain: { spec, stepSize,
+// settlingTime, compiledQuirks }` that of ChVehicleCosimTerrainNodeGranularOMP (SMC, settled
+// before the exchange); errors() then measures them against the recording.
+export async function createCosimReplay(source, trace, rank, { tireJSON, tireOBJ, bypassTire, rig, rigidTerrain, scmTerrain, granularTerrain, ...options } = {}) {
     const wasm = await instantiate(source);
     const {
         actuation = 1, baseVel = 2, slip = 0.25, dbpWindow = 0.02, slipWindow = 0.05, delay = 0.05, ramp = 0.1,
@@ -19711,6 +19712,12 @@ export async function createCosimReplay(source, trace, rank, { tireJSON, tireOBJ
         check(typeof t.spec === "string");
         put(new TextEncoder().encode(t.spec));
         check(wasm.cosim_use_scm_terrain(t.length, t.width, t.stepSize));
+    }
+    if (granularTerrain !== undefined) {
+        const t = granularTerrain;
+        check(typeof t.spec === "string");
+        put(new TextEncoder().encode(t.spec));
+        check(wasm.cosim_use_granular_omp_terrain(t.stepSize, t.settlingTime, t.compiledQuirks === true));
     }
     const status = code => {
         if (code !== 0) throw Object.assign(new Error(`cosim error ${code}`), { code });
@@ -19754,6 +19761,49 @@ export async function createCosimReplay(source, trace, rank, { tireJSON, tireOBJ
         dbpOutputLine(time) {
             const n = wasm.cosim_dbp_output(time);
             return n === 0 ? null : pathString(wasm, n - 1);
+        },
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
+// ChVehicleCosimTerrainNodeGranularOMP (SMC): a granular bed from the text of a GRANULAR_OMP
+// specification, constructed at once (at most 16,000 particles), with the terrain step
+// `stepSize` and the settling time `settlingTime` (s). settle() returns the steps taken;
+// body(i) gives { tag, position, rotation [w, x, y, z], velocity, angularVelocity (body
+// frame), force, torque (last step) }.
+export async function createGranularTerrain(source, spec, { stepSize = 1e-4, settlingTime = 0.4, compiledQuirks = false } = {}) {
+    check(typeof spec === "string" && Number.isFinite(stepSize) && Number.isFinite(settlingTime) && typeof compiledQuirks === "boolean");
+    const wasm = await geometryInput(source, spec);
+    check(wasm.granular_omp_open(stepSize, settlingTime, compiledQuirks));
+    const read = count => geometryResult(wasm, count);
+    return {
+        /** Replace the bed in this instance; false, with the bed kept, for invalid input. */
+        reopen(text, options = {}) {
+            const o = { stepSize, settlingTime, compiledQuirks, ...options };
+            if (typeof text !== "string" || text.length === 0) return false;
+            writeText(wasm, text);
+            return wasm.granular_omp_open(o.stepSize, o.settlingTime, o.compiledQuirks === true) !== 0;
+        },
+        settle() {
+            const steps = wasm.granular_omp_settle();
+            check(steps >= 0);
+            return steps;
+        },
+        advance(dt) {
+            check(Number.isFinite(dt) && wasm.granular_omp_advance(dt));
+        },
+        bodyCount: () => wasm.granular_omp_bodies(),
+        summary() {
+            const v = read(wasm.granular_omp_summary());
+            return { time: v[0], particles: v[1], contacts: v[2], kineticEnergy: v[3], height: v[4], initHeight: v[5], packingDensity: v[6], depth: v[7] };
+        },
+        body(i) {
+            check(Number.isInteger(i) && i >= 0);
+            const v = read(wasm.granular_omp_body(i));
+            return {
+                tag: v[0], position: [v[1], v[2], v[3]], rotation: [v[4], v[5], v[6], v[7]], velocity: [v[8], v[9], v[10]],
+                angularVelocity: [v[11], v[12], v[13]], force: [v[14], v[15], v[16]], torque: [v[17], v[18], v[19]],
+            };
         },
         memoryBytes: () => wasm.memory.buffer.byteLength,
     };

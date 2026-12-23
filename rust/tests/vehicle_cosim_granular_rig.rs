@@ -1,0 +1,148 @@
+//! ChVehicleCosimTerrainNodeGranularOMP in the single-wheel rig against the
+//! C++ run of src/tests/rust/vehicle-cosim-granular-omp.sh
+//! (vehicle-cosim-granular-rig.csv): the rig node, the rigid tire and a bed
+//! of 2 m x 0.6 m with particles of 4 cm (case 4), settled for 0.02 s, then 150
+//! steps of 1 ms with a terrain step of 0.1 ms. The tire meets the bed at
+//! step 42 and presses it with up to 0.8 kN; its 612 faces touch more
+//! particles than the 20 history slots of the proxy body hold, so the C++ run
+//! reports history overflows. Open loop the terrain computes against the
+//! recorded spindle states; closed loop the rig, tire and terrain all compute.
+use chrono_rs::math::Vec3;
+use chrono_rs::vehicle_cosim::replay::{
+    rig_replay, traffic_error, Recorder, ReplayTire, RigReplayNode, Trace, TraceTolerance, Traffic,
+};
+use chrono_rs::vehicle_cosim::*;
+
+const TABLE: &str = include_str!("vehicle-cosim-granular-rig.csv");
+
+/// The terrain follows the compiled arithmetic: every message of the open
+/// loop is exact, forces included.
+const OPEN: TraceTolerance = TraceTolerance {
+    pose: 0.,
+    velocity: 0.,
+    force: 0.,
+    other: 0.,
+};
+/// Closed loop the rig and tire nodes add the differences that
+/// vehicle_cosim_rig.rs measures for them (the C++ Barzilai-Borwein solve of
+/// the rig leaves 3.6e-10 m/s in the recorded speeds); the granular contact
+/// carries them into the forces (measured: 2.1e-13 m, 3.0e-10 m/s, 3.7e-7 N).
+const CLOSED: TraceTolerance = TraceTolerance {
+    pose: 2e-12,
+    velocity: 2e-9,
+    force: 1e-6,
+    other: 2e-12,
+};
+
+fn spec() -> String {
+    let hex = TABLE.lines().next().unwrap().rsplit(',').next().unwrap();
+    let bytes: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    String::from_utf8(bytes).unwrap()
+}
+
+fn trace() -> Trace {
+    let body: String = TABLE.lines().skip(1).map(|l| format!("{l}\n")).collect();
+    Trace::parse(&body).unwrap()
+}
+
+fn rig() -> DbpRig {
+    let mut rig = DbpRig::new(DbpRigKind::ImposedSlip {
+        actuation: ImposedSlipActuation::SetAngVel,
+        base_vel: 2.0,
+        slip: 0.25,
+    })
+    .unwrap();
+    rig.dbp_filter_window = 0.02;
+    rig.slip_filter_window = 0.05;
+    assert!(rig.set_ramping_intervals(0.05, 0.1));
+    rig
+}
+
+fn rigid_tire() -> ReplayTire {
+    let json = include_str!("../../data/vehicle/cosim/tire/RigidTire_mesh_coarse.json");
+    let obj = include_str!("../../data/vehicle/cosim/tire/tire_coarse.obj");
+    let mut tire = RigidMeshTire::from_json(json, obj).unwrap();
+    tire.compiled_quirks = true;
+    ReplayTire::Rigid(Box::new(tire))
+}
+
+fn terrain() -> TerrainNode<GranularOmpTerrain> {
+    let mut t = GranularOmpTerrain::from_json(&spec(), true).unwrap();
+    t.step_size = 1e-4;
+    t.settling_time = 0.02;
+    let stats = t.settle().unwrap();
+    // 200 additions of 1e-4 stay below 0.02, as in the C++ loop: 201 steps.
+    assert_eq!(stats.steps, 201);
+    let (l, w) = (t.length, t.width);
+    let mut node = TerrainNode::new(t, l, w).unwrap();
+    node.path = straight_path(l);
+    node
+}
+
+fn forces(traffic: &[Traffic]) -> Vec<Vec<f64>> {
+    traffic
+        .iter()
+        .filter_map(|t| match t {
+            Traffic::Sent(m) if m.count() == 6 && m.tag >= 0 => m.as_doubles(),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn granular_terrain_against_recorded_spindle_states() {
+    let trace = trace();
+    let r = rig_replay(
+        &trace,
+        Some(rig()),
+        rigid_tire(),
+        0.,
+        [2., 0.6],
+        straight_path(2.),
+        1e-3,
+    )
+    .unwrap();
+    let mut terrain = Recorder::new(terrain());
+    let (mut mbs, mut tire) = (r.mbs, r.tire);
+    serial(&mut [&mut mbs, &mut terrain, &mut tire], r.steps, 1e-3).unwrap();
+    assert_eq!(r.steps, 150);
+    let e = traffic_error(&terrain.traffic, &trace.ranks[1]).unwrap();
+    assert!(OPEN.admits(&e), "{e:?}");
+    // Contact starts at step 42 (from 0) and reaches 0.8 kN.
+    let f = forces(&terrain.traffic);
+    assert_eq!(f.iter().position(|v| v[2] != 0.), Some(42));
+    assert!(f.iter().map(|v| v[2]).fold(0., f64::max) > 800.);
+    let sys = terrain.node.physics.system().unwrap();
+    assert!(sys.history_overflows() > 0);
+}
+
+#[test]
+fn rig_tire_and_granular_terrain_without_a_recording() {
+    let trace = trace();
+    let r = rig_replay(
+        &trace,
+        Some(rig()),
+        rigid_tire(),
+        0.,
+        [2., 0.6],
+        straight_path(2.),
+        1e-3,
+    )
+    .unwrap();
+    let rig = TestRig::new(Vec3::new(1., 0., 0.425), 100.).unwrap();
+    let mut nodes = r.into_nodes_with_rig(rig).unwrap();
+    nodes[1] = RigReplayNode::GranularOmpTerrain(Box::new(Recorder::new(terrain())));
+    {
+        let [a, b, c] = &mut nodes[..] else {
+            unreachable!()
+        };
+        serial(&mut [a, b, c], 150, 1e-3).unwrap();
+    }
+    for (k, node) in nodes.iter().enumerate() {
+        let e = traffic_error(node.traffic(), &trace.ranks[k]).unwrap();
+        assert!(CLOSED.admits(&e), "rank {k}: {e:?}");
+    }
+}

@@ -933,6 +933,7 @@ test evidence can still have an implementation.
 | [ChVehicleCosimRigNode.h](ChVehicleCosimRigNode.h.tsv) | 14 | 1 | 3 | 2 |
 | [ChVehicleCosimViperNode.h](ChVehicleCosimViperNode.h.tsv) | 19 | 5 | 7 | 5 |
 | [ChVehicleCosimTerrainNodeChrono.h](ChVehicleCosimTerrainNodeChrono.h.tsv) | 20 | 5 | 10 | 5 |
+| [ChVehicleCosimTerrainNodeGranularOMP.h](ChVehicleCosimTerrainNodeGranularOMP.h.tsv) | 39 | 11 | 24 | 13 |
 | [ChVehicleCosimTerrainNodeRigid.h](ChVehicleCosimTerrainNodeRigid.h.tsv) | 20 | 7 | 13 | 7 |
 | [ChVehicleCosimTerrainNodeSCM.h](ChVehicleCosimTerrainNodeSCM.h.tsv) | 20 | 9 | 13 | 9 |
 | [ChVehicleCosimTireNodeBypass.h](ChVehicleCosimTireNodeBypass.h.tsv) | 3 | 0 | 3 | 3 |
@@ -1166,7 +1167,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 23742 | 8782 | 10451 | 9655 |
+| **All reviewed declarations** | 23781 | 8793 | 10475 | 9668 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

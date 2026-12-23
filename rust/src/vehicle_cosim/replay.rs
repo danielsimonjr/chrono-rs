@@ -14,6 +14,7 @@
 //! for the rig after each step.
 
 use super::geometry::CosimGeometry;
+use super::granular_omp::GranularOmpTerrain;
 use super::message::{Datatype, Message};
 use super::nodes::{BypassTire, Terrain, TerrainSetup, Tire, WheeledMbs};
 use super::rig::TestRig;
@@ -455,6 +456,8 @@ pub enum RigReplayNode {
     RigidTerrain(Recorder<TerrainNode<RigidTerrain>>),
     /// The terrain rank with the physics of `ChVehicleCosimTerrainNodeSCM`.
     ScmTerrain(Box<Recorder<TerrainNode<ScmTerrain>>>),
+    /// The terrain rank with the physics of `ChVehicleCosimTerrainNodeGranularOMP`.
+    GranularOmpTerrain(Box<Recorder<TerrainNode<GranularOmpTerrain>>>),
     Tire(Recorder<TireNode<ReplayTire>>),
     /// `ChVehicleCosimOtherNode` on an extra terrain rank.
     Other(Recorder<OtherNode>),
@@ -572,6 +575,7 @@ impl RigReplayNode {
             Self::Terrain(n) => n,
             Self::RigidTerrain(n) => n,
             Self::ScmTerrain(n) => n.as_ref(),
+            Self::GranularOmpTerrain(n) => n.as_ref(),
             Self::Tire(n) => n,
             Self::Other(n) => n,
         }
@@ -584,6 +588,7 @@ impl RigReplayNode {
             Self::Terrain(n) => n,
             Self::RigidTerrain(n) => n,
             Self::ScmTerrain(n) => n.as_mut(),
+            Self::GranularOmpTerrain(n) => n.as_mut(),
             Self::Tire(n) => n,
             Self::Other(n) => n,
         }
@@ -596,6 +601,7 @@ impl RigReplayNode {
             Self::Terrain(n) => &n.traffic,
             Self::RigidTerrain(n) => &n.traffic,
             Self::ScmTerrain(n) => &n.traffic,
+            Self::GranularOmpTerrain(n) => &n.traffic,
             Self::Tire(n) => &n.traffic,
             Self::Other(n) => &n.traffic,
         }

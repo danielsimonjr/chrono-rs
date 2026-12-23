@@ -13,8 +13,8 @@ use crate::vehicle_cosim::replay::{
 };
 use crate::vehicle_cosim::{
     spec_size, spec_type, straight_path, BypassTire, ChronoTerrainType, CosimError, DbpRig,
-    DbpRigKind, ImposedSlipActuation, Input, Message, Op, Participant, RigidMeshTire, RigidTerrain,
-    ScmTerrain, TerrainNode, TestRig, WheeledMbsNode,
+    DbpRigKind, GranularOmpTerrain, ImposedSlipActuation, Input, Message, Op, Participant,
+    RigidMeshTire, RigidTerrain, ScmTerrain, TerrainNode, TestRig, WheeledMbsNode,
 };
 use std::cell::RefCell;
 
@@ -245,6 +245,46 @@ pub extern "C" fn cosim_use_scm_terrain(length: f64, width: f64, step_size: f64)
         node.path = old.node.path.clone();
         if let Some((slot, _)) = n {
             *slot = RigReplayNode::ScmTerrain(Box::new(Recorder::new(node)));
+        }
+        true
+    })
+}
+
+/// Give rank 1, before `cosim_initialize`, the physics of
+/// `ChVehicleCosimTerrainNodeGranularOMP` (SMC) from the specification text
+/// in INPUT (at most 64 KiB, at most 16,000 particles), with the terrain step
+/// size in s, settled for `settling_time` s; the path is the straight path
+/// of the patch length, as the C++ node gives it. False on another rank,
+/// after initialization or for an invalid specification or failed settling;
+/// the node is then unchanged.
+#[no_mangle]
+pub extern "C" fn cosim_use_granular_omp_terrain(
+    step_size: f64,
+    settling_time: f64,
+    compiled_quirks: bool,
+) -> bool {
+    let Some(mut terrain) = INPUT.with_borrow(|b| {
+        let text = std::str::from_utf8(b).ok()?;
+        GranularOmpTerrain::from_json(text, compiled_quirks).ok()
+    }) else {
+        return false;
+    };
+    terrain.step_size = step_size;
+    terrain.settling_time = settling_time;
+    NODE.with_borrow_mut(|n| {
+        let Some((RigReplayNode::Terrain(old), _)) = n else {
+            return false;
+        };
+        if !old.traffic.is_empty() || terrain.settle().is_err() {
+            return false;
+        }
+        let (length, width) = (terrain.length, terrain.width);
+        let Some(mut node) = TerrainNode::new(terrain, length, width) else {
+            return false;
+        };
+        node.path = straight_path(length);
+        if let Some((slot, _)) = n {
+            *slot = RigReplayNode::GranularOmpTerrain(Box::new(Recorder::new(node)));
         }
         true
     })
