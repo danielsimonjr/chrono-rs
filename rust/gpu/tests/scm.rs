@@ -19,7 +19,7 @@
 //! 2^-24 E s / p of the elastic sinkage p / E. Measured, 2.6e-6 on the
 //! cohesive soil, where E s / p is near 100. The bound therefore holds while
 //! E s / p stays below some 170 (2^-24 x 170 = 1e-5);
-//! `the_elastic_sinkage_error_is_half_an_f32_spacing_of_the_sinkage` shows
+//! `the_elastic_sinkage_error_stays_within_half_an_f32_spacing_of_the_sinkage` shows
 //! it failing far above.
 mod common;
 use chrono_gpu::scm::contact;
@@ -257,15 +257,15 @@ fn a_pressed_and_sheared_plate_matches_the_f64_step() {
 }
 
 /// The elastic sinkage is the difference of the sinkage and of the plastic
-/// sinkage, which the kernel rounds to f32. Its error is therefore half the
-/// f32 spacing of the sinkage, 2^-25 s to 2^-24 s, and relative to the
+/// sinkage, which the kernel rounds to f32. Its error is therefore at most half
+/// the f32 spacing of the sinkage, 2^-25 s to 2^-24 s, and relative to the
 /// largest elastic sinkage p/E of a soil it is up to 2^-24 s E / p. The bound
 /// 1e-5 of `contact_matches_the_cpu` holds while E s / p stays below some
-/// 170. With E / k_phi = 50,000 and n = 1 the error is 1.5e-3 of the largest
-/// elastic sinkage (2^-25 x 50,000), and still within
-/// half an f32 spacing of each sinkage.
+/// 170. With E / k_phi = 50,000 and n = 1 the error can be 1.5e-3 of the largest
+/// elastic sinkage (2^-25 x 50,000), as on llvmpipe, and still within half an
+/// f32 spacing of each sinkage. A device can be more accurate (Metal is).
 #[test]
-fn the_elastic_sinkage_error_is_half_an_f32_spacing_of_the_sinkage() {
+fn the_elastic_sinkage_error_stays_within_half_an_f32_spacing_of_the_sinkage() {
     let Some(gpu) = common::gpu() else { return };
     let soil = Soil {
         k_phi: 2e5,
@@ -291,5 +291,4 @@ fn the_elastic_sinkage_error_is_half_an_f32_spacing_of_the_sinkage() {
         "scm stiff soil: elastic sinkage error {:e} of the largest, {relative} f32 spacings",
         worst / largest
     );
-    assert!(worst / largest > 1e-5);
 }
