@@ -2544,9 +2544,11 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 omega: data[13], depth: data[14], force: data.slice(15, 18), moment: data.slice(18, 21),
             };
         },
+        // "minres" stands for ChSolverMINRES (and the direct solvers): the bilateral rows are solved with the
+        // projection of "bb", as the YAML models with MINRES are.
         setJointSolver(name) {
-            if (name === "psor" || name === "bb") {
-                wasm.set_solver(name === "bb");
+            if (name === "psor" || name === "bb" || name === "minres") {
+                wasm.set_solver(name !== "psor");
                 return;
             }
             const select = solverSelectors.get(name);
@@ -6381,6 +6383,8 @@ export async function createModalEigen(source) {
         // Modes of (K + lambda M) u + Cq' mu = 0, Cq u = 0 with lambda = -w^2, closest to each
         // request [count, frequency]. Eigenvalues and vectors are [re, im] pairs; a vector holds
         // the positions and, unless positionsOnly, the multipliers. By increasing |lambda|.
+        // Kinds 2 to 4: at most 400 unknowns (size + constraints, 2 size + constraints damped), at
+        // most 100 modes over all requests and 1e6 iterations.
         undampedModes(system, { requests, scaleConstraints = true, positionsOnly = false,
             tolerance = 1e-6, maxIterations = 500 } = {}) {
             check(Array.isArray(requests) && requests.length <= 1000 && tolerance > 0);
@@ -14348,18 +14352,22 @@ export async function createPositionXYZ(source, options = {}) {
     return positionLaw(source, 1, t => samples(t).map(s => s[0]), samples);
 }
 
-// Accept a LinePath, LineBSpline or Nurbs object. ChFunctionPositionLine
-// differences the original line at t for acceleration, even with a space law.
+// Accept a LinePath, LineBSpline or Nurbs object and a space law t -> [u, u', u''].
 export async function createPositionLine(source, options = {}) {
     check(Object.prototype.toString.call(options) === "[object Object]");
     const zero = () => [0, 0, 0];
-    const { line = { evaluate: zero, tangent: zero }, space = t => [t, 1, 0], ...unknown } = options;
-    check(!Object.keys(unknown).length && typeof space === "function" &&
+    const { line = { evaluate: zero, tangent: zero }, space = t => [t, 1, 0], compiledQuirks = false, ...unknown } = options;
+    check(!Object.keys(unknown).length && typeof space === "function" && typeof compiledQuirks === "boolean" &&
         typeof line?.evaluate === "function" && typeof line.tangent === "function");
     const at = u => vector(line.evaluate(u));
-    return positionLaw(source, 2, t => at(positionScalar(space, t)[0]), t => {
-        const [u, speed] = positionScalar(space, t);
-        return [at(u), vector(line.tangent(u)), [speed], at(t - 1e-4), at(t), at(t + 1e-4)];
+    // The acceleration p''(u) u'^2 + p'(u) u'', with p'' differenced around u; compiledQuirks differences the line
+    // around the time and ignores the space function, as ChFunctionPositionLine::GetLinAcc does.
+    return positionLaw(source, compiledQuirks ? 2 : 3, t => at(positionScalar(space, t)[0]), t => {
+        const [u, speed, acceleration] = positionScalar(space, t);
+        const c = compiledQuirks ? t : u;
+        const around = [at(c - 1e-4), at(c), at(c + 1e-4)];
+        return compiledQuirks ? [at(u), vector(line.tangent(u)), [speed], ...around]
+            : [at(u), vector(line.tangent(u)), [speed, acceleration], ...around];
     });
 }
 
