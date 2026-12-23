@@ -159,7 +159,7 @@ fn stream_rows(text: &str, count: usize) -> Vec<Vec<f64>> {
 ///
 /// Each row of the table holds the time, the steering and the left and right
 /// input of each axle; further columns are ignored. Reading stops at the first
-/// row with fewer numbers, as [stream_rows] reads them. The rows are sorted by time and each column is
+/// row with fewer numbers, as `std::istream >> double` reads them. The rows are sorted by time and each column is
 /// interpolated by a natural cubic spline that starts one second before the first
 /// row at zero. Before the delay all inputs and rates are zero. After the last row
 /// the inputs keep their last values, the rates are zero and the driver has
