@@ -5007,6 +5007,12 @@ beyond the assembled distance; `RigDynamics` with `compiled_quirks` sets that of
 `TensionerLink::set_offset` changes it. `src/tests/rust/track-rig-distance.sh` steps the
 M113_RS distance assembly; the rig matches three steps in a row (8.4e-11 m/s after step 0,
 6.0e-6 m/s after step 2, the actuator force of step 0 to 1.2e-10 of its 27.9 kN).
+A rotational damper suspension (`ChRotationalDamperSuspension`) adds, with its shock, a
+`ChLinkRSDA` damper about the arm axis (`ShockLink::Torsion`); its torsion spring has no
+damping. `src/tests/rust/track-rig-rotational.sh` replaces the five M113 suspensions by
+rotational ones (`rust/tests/track-rig-rotational.json`); the rig matches three steps in a row
+(3.4e-13 m/s after step 0, 1.1e-6 m/s after step 2). The damping torque comes from the speeds at
+the start of each step, so the shocks act from step 1 on.
 `RigDynamics::actuator_force` and `actuator_marker_dist` give `GetActuatorForce` and
 `GetActuatorMarkerDist` of each post (the motor force and the rise of the post), matched after
 each step of `track-rig-moving.sh`. `RigDynamics::mass` is the sum of the assembly masses;

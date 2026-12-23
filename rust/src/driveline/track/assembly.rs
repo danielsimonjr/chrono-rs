@@ -30,7 +30,9 @@ use core::f64::consts::FRAC_PI_2;
 /// * Each arm turns on a `ChLinkLockRevolute` at the chassis pin about the suspension Y
 ///   axis, with the torsional spring (`ChLinkRSDA`: preload, stiffness and damping
 ///   about the same axis) and, when the suspension has its shock, the translational
-///   damper from the chassis point to the arm point (`ChLinkTSDA`).
+///   damper from the chassis point to the arm point (`ChLinkTSDA`) of
+///   `ChTranslationalDamperSuspension`, or the rotational damper about the arm axis
+///   (`ChLinkRSDA`) of `ChRotationalDamperSuspension`, whose spring has no damping.
 /// * The carrier slides on a `ChLinkLockPrismatic` along the pitched X axis of the idler
 ///   frame, with the guide on the carrier (marker 2 of the C++ joint), pushed by the tensioner (`ChLinkTSDA` with preload, free length, stiffness
 ///   and damping, from the chassis point to the carrier point).
@@ -54,8 +56,8 @@ use core::f64::consts::FRAC_PI_2;
 /// The bodies have no collision shapes: the contacts of the track come from
 /// [crate::physics::System::set_custom_contacts].
 ///
-/// Not supported (the installer returns `None`): a locked arm, rotational
-/// damper suspensions, curve spring or damper laws, single track
+/// Not supported (the installer returns `None`): a locked arm, curve spring or
+/// damper laws, single track
 /// wheels, and the bending RSDA or bushings between shoes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SinglePinAssembly {
@@ -73,8 +75,8 @@ pub struct SinglePinAssembly {
     pub shoes: Vec<usize>,
     /// The tensioner of the idler.
     pub tensioner: TensionerLink,
-    /// The spring index of the shock of each suspension, if it has one.
-    pub shocks: Vec<Option<usize>>,
+    /// The shock of each suspension, if it has one.
+    pub shocks: Vec<Option<ShockLink>>,
     /// The joint index of the gear revolute.
     pub sprocket_joint: usize,
     /// The coupling of the axle shaft (the shaft index given to the installer) to
@@ -84,6 +86,17 @@ pub struct SinglePinAssembly {
     pub axle_inertia: f64,
     /// The chain runs counter-clockwise seen from +Y: the sprocket is in front.
     pub ccw: bool,
+}
+
+/// The shock of an installed suspension.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ShockLink {
+    /// `ChTranslationalDamperSuspension`: the spring index ([System::spring_state]) of its
+    /// `ChLinkTSDA` from the chassis point to the arm point.
+    Spring(usize),
+    /// `ChRotationalDamperSuspension`: the torsion index ([System::torsion]) of its
+    /// `ChLinkRSDA` about the arm axis.
+    Torsion(usize),
 }
 
 /// The tensioner of an installed idler.
@@ -195,7 +208,13 @@ impl SinglePinAssembly {
         let mut shocks = Vec::new();
         for (r, p) in d.suspensions.iter().zip(&parts.suspensions) {
             let susp = &p.suspension;
-            if r.lock_arm || susp.spring_damper.is_none() {
+            // The torsion spring of RotationalDamperSuspension (LinearSpringTorque) has no
+            // damping; that of TranslationalDamperSuspension (LinearSpringDamperTorque) has.
+            let spring_damping = match susp.shock {
+                Shock::Rotational(_) => susp.spring_damper.unwrap_or(0.),
+                Shock::Translational { .. } => susp.spring_damper?,
+            };
+            if r.lock_arm {
                 return None;
             }
             let pose = susp.arm_pose(chassis_frame, location + r.location)?;
@@ -212,7 +231,7 @@ impl SinglePinAssembly {
                     arm,
                     axis,
                     linear(&susp.spring)?,
-                    susp.spring_damper?,
+                    spring_damping,
                     susp.preload,
                 )
                 .ok()?;
@@ -232,9 +251,19 @@ impl SinglePinAssembly {
                         stop_curves: None,
                     };
                     let (lc, la) = local(world, chassis, arm, c, a)?;
-                    Some(world.add_tsda(chassis, arm, lc, la, law).ok()?)
+                    Some(ShockLink::Spring(
+                        world.add_tsda(chassis, arm, lc, la, law).ok()?,
+                    ))
                 }
-                (Shock::Rotational(_), true) => return None,
+                (Shock::Rotational(law), true) => {
+                    // ChRotationalDamperSuspension: a ChLinkRSDA about the arm axis with
+                    // the LinearDamperTorque of the description.
+                    let id = world.torsion_count();
+                    world
+                        .add_torsion(chassis, arm, axis, 0., linear(law)?, 0.)
+                        .ok()?;
+                    Some(ShockLink::Torsion(id))
+                }
             };
             let wheel = wheel(world, &p.wheel, chassis_frame, location + r.location, arm)?;
             arms.push(arm);

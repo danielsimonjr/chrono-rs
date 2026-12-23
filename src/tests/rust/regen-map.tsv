@@ -813,6 +813,7 @@ track-rig-distance.csv	track-rig-distance		cpp.csv
 track-rig-log.txt	track-rig-log		log.txt
 track-rig-moving.csv	track-rig-moving		cpp.csv
 track-rig-rollers.csv	track-rig-rollers		cpp.csv
+track-rig-rotational.csv	track-rig-rotational		cpp.csv
 track-vehicle.csv	track-vehicle		cpp.csv
 track-wheels.csv	track-drive	?	-
 triangle-soup.csv	triangle-soup		triangle-soup.csv

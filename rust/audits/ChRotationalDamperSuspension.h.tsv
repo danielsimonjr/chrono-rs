@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 ~ChRotationalDamperSuspension()	45	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetTemplateName()	48	rust/src/driveline/track/damper.rs DamperSuspension::template_name	trackDamperSuspension().template	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — RotationalDamperSuspension of a suspension file with that template.
-GetCarrierBody()	51	rust/src/driveline/track/damper.rs ArmPose::arm	trackDamperSuspension().arm	rust/tests/track_damper_suspension.rs + rust/tests/track_damper_suspension.mjs — The arm body frame, 75.26 kg for the M113. No body object.
+GetCarrierBody()	51	rust/src/driveline/track/assembly.rs SinglePinAssembly::arms	trackRigStep().steps[i].bodies	rust/tests/track_rig_rotational.rs + rust/tests/track_rig_rotational.mjs — The arm body on its revolute with the torsion spring and the rotational shock, compared after Initialize and after three compiled steps.
 GetCarrierAngle()	56	rust/src/driveline/track/damper.rs DamperSuspension::spring_torque	trackDamperLoads()	rust/tests/track_damper_suspension.rs + rust/tests/track_damper_suspension.mjs — The angle enters the torsional spring law. A moving arm and its joint are not solved.
 ReportSuspensionForce()	71	rust/src/driveline/track/damper.rs DamperSuspension::loads	trackDamperLoads()	rust/tests/track_damper_suspension.rs + rust/tests/track_damper_suspension.mjs — Spring torque and shock torque from the angle and rate. Displacement and velocity are inputs.
 AddVisualizationAssets()	74	missing	missing	missing — Visualization is out of scope.
