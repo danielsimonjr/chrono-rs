@@ -487,7 +487,7 @@ test evidence can still have an implementation.
 | [ChROSMagnetometerHandler.h](ChROSMagnetometerHandler.h.tsv) | 6 | 1 | 1 | 1 |
 | [ChROSSensorHandlerUtilities.h](ChROSSensorHandlerUtilities.h.tsv) | 3 | 1 | 1 | 2 |
 | [ChROSDriverInputsHandler.h](ChROSDriverInputsHandler.h.tsv) | 5 | 1 | 1 | 1 |
-| [ChROSNodeTypeSupport.h](ChROSNodeTypeSupport.h.tsv) | 1 | 1 | 1 | 1 |
+| [ChROSNodeTypeSupport.h](ChROSNodeTypeSupport.h.tsv) | 1 | 0 | 1 | 1 |
 | [ChApiSensor.h](ChApiSensor.h.tsv) | 3 | 2 | 2 | 2 |
 | [ChDynamicsManager.h](ChDynamicsManager.h.tsv) | 5 | 0 | 0 | 0 |
 | [ChFsiSphRender.h](ChFsiSphRender.h.tsv) | 8 | 8 | 8 | 8 |
@@ -733,7 +733,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 15388 | 4759 | 5659 | 5086 |
+| **All reviewed declarations** | 15388 | 4758 | 5659 | 5086 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
