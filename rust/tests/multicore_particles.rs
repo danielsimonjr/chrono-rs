@@ -478,3 +478,46 @@ fn rigid_particle_cohesion_keeps_separated_contacts_and_takes_the_smaller_value(
     assert_eq!(rows(0.01, 0.001).block.boundary[0][1], 0.01f32 as f64);
     assert_eq!(rows(0.05, 0.001).block.boundary[0][1], 0.03f32 as f64);
 }
+
+#[test]
+fn rows_past_the_entry_limit_are_refused_before_they_are_built() {
+    // A 16³ lattice with about 58 neighbours per particle: the frictionless
+    // pair rows fit, three rows per pair with friction pass
+    // MAX_ROW_ENTRIES, and so do the viscous rows of a fluid. The count is
+    // made before any row is allocated.
+    use chrono_rs::multicore_contact::particles::{FluidSettings, MAX_ROW_ENTRIES};
+    let s = 0.01;
+    let mut pos = Vec::new();
+    for k in 0..16 {
+        for j in 0..16 {
+            for i in 0..16 {
+                pos.push(Vec3::new(i as f64 * s, j as f64 * s, k as f64 * s));
+            }
+        }
+    }
+    let settings = |mu: f64| ParticleSettings {
+        kernel_radius: 2.4 * s,
+        mu,
+        mass: 0.001,
+        ..ParticleSettings::default()
+    };
+    let rows = |c: ParticleContainer, st: &ParticleSettings| {
+        let mut c = c;
+        assert!(c.add(&pos, &[]));
+        let n = particle_neighbors(&pos, st).unwrap();
+        c.rows(&n, &[], &[], &[], 1e-3, false)
+    };
+    let frictionless = settings(0.);
+    let few = rows(ParticleContainer::new(frictionless).unwrap(), &frictionless).unwrap();
+    let entries: usize = few.rows.iter().map(Vec::len).sum();
+    assert!(entries <= MAX_ROW_ENTRIES, "{entries}");
+    let friction = settings(0.3);
+    assert!(rows(ParticleContainer::new(friction).unwrap(), &friction).is_none());
+    let viscous = FluidSettings {
+        enable_viscosity: true,
+        viscosity: 0.01,
+        ..FluidSettings::default()
+    };
+    let fluid = ParticleContainer::fluid(frictionless, viscous).unwrap();
+    assert!(rows(fluid, &frictionless).is_none());
+}

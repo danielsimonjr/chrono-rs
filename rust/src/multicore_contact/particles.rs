@@ -39,6 +39,12 @@ pub const MAX_PARTICLES: usize = 4096;
 pub const MAX_NEIGHBORS: usize = 64;
 /// Most cells of the particle grid (`ff_bin_starts` of C++).
 pub const MAX_PARTICLE_CELLS: i64 = i32::MAX as i64;
+/// Most entries of the rows of one container in one step (nine per
+/// rigid-particle row, six per particle-particle row, three per neighbour
+/// in a density row and nine per neighbour in the three viscous rows of a
+/// particle), counted before the rows are built so that one step of the
+/// largest accepted container stays below 96 MiB in Wasm.
+pub const MAX_ROW_ENTRIES: usize = 3 << 18;
 
 /// The public fields of `Ch3DOFContainer` and `ChParticleContainer`, with
 /// their C++ defaults.
@@ -669,7 +675,8 @@ impl ParticleContainer {
     /// columns first (six per body). `friction[k]` is the sliding friction
     /// and cohesion of the first shape of body k
     /// (`UpdateMaterialSurfaceData`, zero without shapes). `None` for a
-    /// body or particle index out of range or a non-finite value.
+    /// body or particle index out of range, a non-finite value or more than
+    /// [`MAX_ROW_ENTRIES`] entries (counted before any row is built).
     pub fn rows(
         &self,
         neighbors: &ParticleNeighbors,
@@ -698,6 +705,13 @@ impl ParticleContainer {
         let nb_rows = if boundary_friction { 3 * nfc } else { nfc };
         let npp = pairs.len();
         let total = nb_rows + if pair_friction { 3 * npp } else { npp } + free;
+        let listed: usize = neighbors.lists.iter().map(Vec::len).sum();
+        let fluid_entries =
+            fluid.map_or(0, |f| 3 * listed * if f.enable_viscosity { 4 } else { 1 });
+        let entries = 9 * nb_rows + 6 * (total - nb_rows - free) + fluid_entries;
+        if entries > MAX_ROW_ENTRIES {
+            return None;
+        }
         let mut rows: Vec<Vec<(usize, f64)>> = vec![Vec::new(); total];
         let mut bias = vec![0.; total];
         let mut compliance = vec![0.; total];

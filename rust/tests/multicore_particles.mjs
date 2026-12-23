@@ -100,4 +100,20 @@ assert.equal(big.particles().length, 4096);
 assert(big.impulses().length > 0);
 const bytes = big.memory();
 assert(bytes < 96 * 2 ** 20, `${bytes} bytes`);
-console.log(`multicore particles: ${index} rows, largest error ${worst}; 4096 particles in ${(bytes / 2 ** 20).toFixed(1)} MiB`);
+// A dense 16³ lattice, about 58 neighbours per particle: the frictionless
+// pair rows are the most entries a step accepts; with friction, or as a
+// viscous fluid, the rows pass MAX_ROW_ENTRIES and the step is refused
+// before they are built. Each system stays below 96 MiB.
+const dense = [];
+for (let i = 0; i < 4096; ++i) dense.push([.01 * (i % 16), .01 * (Math.floor(i / 16) % 16), 1 + .01 * Math.floor(i / 256)]);
+const anchor = [{ position: [0, 0, -5], fixed: true, shapes: [{ type: "sphere", size: [.01] }] }];
+let denseMib = 0;
+for (const [mu, fluid, accepted] of [[0, undefined, true], [.3, undefined, false], [0, { enableViscosity: true, viscosity: .01 }, false]]) {
+    const d = await createMulticoreSystem(wasm, { bodies: anchor, particles: { positions: dense, kernelRadius: .024, mu, mass: .001, fluid }, iterations: { sliding: 10 } });
+    if (accepted) d.step(.001);
+    else assert.throws(() => d.step(.001));
+    const mib = d.memory() / 2 ** 20;
+    assert(mib < 96, `${mib} MiB`);
+    denseMib = Math.max(denseMib, mib);
+}
+console.log(`multicore particles: ${index} rows, largest error ${worst}; 4096 particles in ${(bytes / 2 ** 20).toFixed(1)} MiB; dense lattice in ${denseMib.toFixed(1)} MiB`);
