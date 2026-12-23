@@ -1355,7 +1355,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             returnsPerBeam = mode === "dual" ? 2 : 1;
             args.push(sampleRadius, horizontal, vertical, shapeCode, modeCode + 5 * formulaCode);
         }
-        // One scan in Wasm returns at most 2^19 values (MAX_WASM_RETURNS of rust/src/wasm/sensors.rs).
+        // One scan in Wasm returns at most 2^19 returns (MAX_WASM_RETURNS of rust/src/wasm/sensors.rs).
         check(returnsPerBeam * width * height <= 2 ** 19);
         return { args, geometry: args.slice(0, 5), returnsPerBeam,
             multi: beam !== undefined, count: 6 * returnsPerBeam * width * height };

@@ -9044,7 +9044,7 @@ advance the simulation and read `scan.finish()`. The result includes
 `columnTimes` in seconds. The corresponding Rust entry points are
 `LidarWindow::capture` and `Lidar::scan_window`. The last beam fires
 before the end of the window. A reset or restore invalidates open scans.
-One lidar or radar call through Wasm returns at most 2^19 values (`world.scan`, `scanHost`, `beginScan`,
+One lidar or radar call through Wasm returns at most 2^19 returns of six numbers each (`world.scan`, `scanHost`, `beginScan`,
 `radar` and the ray exports), so that the returns and their rows stay below 96 MiB; `lidar_occlusion.mjs`
 measures the largest scans. Natively a grid holds up to 2^21 rays.
 

@@ -77,7 +77,7 @@ assert.equal(world.scanHost({ near: 2.5, far: 4 }).hit(0), null);
 assert.equal(world.scanHost({ near: 2.5, far: 4, mount: 0, position: [-2, 0, 0] }).hit(0).body, 1);
 for (const bad of [{ far: Number.MAX_VALUE }, { beam: {} }, { near: 1, far: 1 }, { mount: 2 }])
     assert.throws(() => world.scanHost(bad), RangeError);
-// One scan in Wasm returns at most 2^19 values: the largest scans of each export stay below 96 MiB of memory, and
+// One scan in Wasm returns at most 2^19 returns: the largest scans of each export stay below 96 MiB of memory, and
 // one more beam is refused, also by the raw exports (at the native limit of 2^21 rays a scan took 194 MiB).
 {
     let memory;
