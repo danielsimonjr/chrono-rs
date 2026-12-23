@@ -31,6 +31,7 @@ use crate::ancf_core::solid::{
     Slab, Solid, Voigt,
 };
 pub use crate::ancf_core::Error;
+use crate::math::Vec3;
 use std::sync::Arc;
 
 /// Which shear correction factor scales which shear modulus in `D0(4)` and `D0(5)`.
@@ -204,6 +205,87 @@ impl MaterialBeamAncf {
     pub fn e_eps_nu(&self) -> &[[f64; 6]; 6] {
         &self.e_eps_nu
     }
+}
+
+/// The straight segment of a beam builder (`ChBuilderBeamANCF_3243` and `ChBuilderBeamANCF_3333`): `n` elements from
+/// `a` to `b` (m); `fix_first` fixes the node at `a` (`GetLastBeamNodes().front()->SetFixed(true)`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Segment {
+    pub n: usize,
+    pub a: Vec3,
+    pub b: Vec3,
+    pub fix_first: bool,
+}
+
+/// The nodes and elements of a built beam (`GetLastBeamNodes`, `GetLastBeamElements`), in the builder's order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BuiltBeam {
+    pub nodes: Vec<usize>,
+    pub elements: Vec<usize>,
+}
+
+/// The most elements of one built beam.
+pub const MAX_BUILT_ELEMENTS: usize = 4096;
+
+/// The node layout of both ANCF beam builders: the nodes carry the position and the `directions`, each normalized as
+/// `ChVector3::Normalize`; with `middle` each element also gets a middle node, added before its end node, and its node
+/// list is (start, end, middle). `make` builds an element from its reference coordinates and the length
+/// `|b - a| / n`. The mesh is changed only when every node and element is accepted.
+pub(crate) fn build_segment(
+    mesh: &mut crate::fea::step::Mesh,
+    Segment { n, a, b, fix_first }: Segment,
+    directions: &[Vec3],
+    middle: bool,
+    make: impl Fn(&[f64], f64) -> Result<Solid, Error>,
+) -> Result<BuiltBeam, Error> {
+    use crate::{ancf_core::chrono_normalized, fea::step::Element};
+    let finite = a.is_finite() && b.is_finite() && directions.iter().all(|d| d.is_finite());
+    if n == 0 || n > MAX_BUILT_ELEMENTS || !finite {
+        return Err(Error::InvalidInput);
+    }
+    let directions: Vec<Vec3> = directions.iter().map(|&d| chrono_normalized(d)).collect();
+    let length = (b - a).norm_squared().sqrt() / n as f64;
+    let mut next = mesh.clone();
+    let mut built = BuiltBeam {
+        nodes: Vec::new(),
+        elements: Vec::with_capacity(n),
+    };
+    let add = |next: &mut crate::fea::step::Mesh, p: Vec3, fixed: bool| {
+        let x: Vec<f64> = std::iter::once(p)
+            .chain(directions.iter().copied())
+            .flat_map(|q| [q.x, q.y, q.z])
+            .collect();
+        next.add_node(&x, &vec![0.; x.len()], fixed)
+    };
+    let mut start = add(&mut next, a, fix_first)?;
+    built.nodes.push(start);
+    for i in 1..=n {
+        let end_point = a + (b - a) * (i as f64 / n as f64);
+        let mut ids = vec![start];
+        let centre = if middle {
+            // ChVector3::operator/ scales by the reciprocal.
+            let c = add(
+                &mut next,
+                end_point - (b - a) * (1. / (2. * n as f64)),
+                false,
+            )?;
+            built.nodes.push(c);
+            Some(c)
+        } else {
+            None
+        };
+        let end = add(&mut next, end_point, false)?;
+        built.nodes.push(end);
+        ids.push(end);
+        ids.extend(centre);
+        let element = make(&next.gather(&ids)?, length)?;
+        built
+            .elements
+            .push(next.add_element(&ids, Element::Solid(Box::new(element)))?);
+        start = end;
+    }
+    *mesh = next;
+    Ok(built)
 }
 
 /// Assemble a beam element from its shape functions. `mass_points` is the number of Gauss points along the

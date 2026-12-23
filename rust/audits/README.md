@@ -112,10 +112,10 @@ item or a test that never names the item.
 | [ChBeamSectionShape.h](ChBeamSectionShape.h.tsv) | 27 | 4 | 4 | 10 | 0 |
 | [ChBeamSectionTaperedTimoshenko.h](ChBeamSectionTaperedTimoshenko.h.tsv) | 5 | 0 | 0 | 0 | 0 |
 | [ChBeamSectionTaperedTimoshenkoFPM.h](ChBeamSectionTaperedTimoshenkoFPM.h.tsv) | 23 | 4 | 6 | 4 | 0 |
-| [ChBuilderBeam.h](ChBuilderBeam.h.tsv) | 45 | 37 | 37 | 37 | 0 |
+| [ChBuilderBeam.h](ChBuilderBeam.h.tsv) | 45 | 29 | 29 | 29 | 0 |
 | [ChContactSurface.h](ChContactSurface.h.tsv) | 10 | 7 | 7 | 7 | 3 |
 | [ChContactSurfaceMesh.h](ChContactSurfaceMesh.h.tsv) | 151 | 141 | 147 | 141 | 0 |
-| [ChContactSurfaceNodeCloud.h](ChContactSurfaceNodeCloud.h.tsv) | 97 | 92 | 97 | 92 | 0 |
+| [ChContactSurfaceNodeCloud.h](ChContactSurfaceNodeCloud.h.tsv) | 97 | 85 | 86 | 85 | 3 |
 | [ChContactSurfaceSegmentSet.h](ChContactSurfaceSegmentSet.h.tsv) | 69 | 63 | 67 | 63 | 0 |
 | [ChContinuumElectrostatics.h](ChContinuumElectrostatics.h.tsv) | 8 | 0 | 2 | 0 | 0 |
 | [ChContinuumMaterial.h](ChContinuumMaterial.h.tsv) | 82 | 53 | 55 | 53 | 3 |
@@ -167,7 +167,7 @@ item or a test that never names the item.
 | [ChLinkNodeSlopeFrame.h](ChLinkNodeSlopeFrame.h.tsv) | 11 | 3 | 7 | 3 | 0 |
 | [ChLoadContactSurfaceMesh.h](ChLoadContactSurfaceMesh.h.tsv) | 10 | 10 | 10 | 10 | 0 |
 | [ChLoaderGravity.h](ChLoaderGravity.h.tsv) | 10 | 0 | 0 | 0 | 1 |
-| [ChLoaderPressure.h](ChLoaderPressure.h.tsv) | 10 | 0 | 2 | 0 | 0 |
+| [ChLoaderPressure.h](ChLoaderPressure.h.tsv) | 10 | 0 | 0 | 0 | 0 |
 | [ChLoadsBeam.h](ChLoadsBeam.h.tsv) | 19 | 8 | 8 | 8 | 0 |
 | [ChLoadsNodeXYZRot.h](ChLoadsNodeXYZRot.h.tsv) | 106 | 7 | 41 | 48 | 2 |
 | [ChMaterialBeamANCF.h](ChMaterialBeamANCF.h.tsv) | 10 | 0 | 0 | 0 | 0 |
@@ -388,10 +388,10 @@ item or a test that never names the item.
 | [ChLoadable.h](ChLoadable.h.tsv) | 27 | 16 | 20 | 17 | 0 |
 | [ChLoader.h](ChLoader.h.tsv) | 4 | 1 | 2 | 1 | 1 |
 | [ChLoaderU.h](ChLoaderU.h.tsv) | 12 | 4 | 4 | 4 | 0 |
-| [ChLoaderUV.h](ChLoaderUV.h.tsv) | 18 | 12 | 12 | 12 | 2 |
+| [ChLoaderUV.h](ChLoaderUV.h.tsv) | 18 | 4 | 4 | 4 | 2 |
 | [ChLoaderUVW.h](ChLoaderUVW.h.tsv) | 14 | 4 | 4 | 4 | 2 |
 | [ChLoadsBody.h](ChLoadsBody.h.tsv) | 87 | 21 | 41 | 48 | 6 |
-| [ChLoadsNodeXYZ.h](ChLoadsNodeXYZ.h.tsv) | 81 | 50 | 52 | 52 | 0 |
+| [ChLoadsNodeXYZ.h](ChLoadsNodeXYZ.h.tsv) | 81 | 37 | 39 | 39 | 0 |
 | [ChMarker.h](ChMarker.h.tsv) | 37 | 12 | 16 | 11 | 13 |
 | [ChMassProperties.h](ChMassProperties.h.tsv) | 25 | 1 | 1 | 1 | 3 |
 | [ChModalAnalysis.h](ChModalAnalysis.h.tsv) | 19 | 10 | 10 | 10 | 3 |
@@ -1435,7 +1435,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27639 | 10798 | 12566 | 12070 | 2300 |
+| **All reviewed declarations** | 27639 | 10762 | 12524 | 12034 | 2303 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
