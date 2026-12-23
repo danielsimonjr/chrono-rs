@@ -7,12 +7,12 @@
 //! Tolerances, declared before the comparison. The bushing is evaluated as the compiled class leaves it
 //! (`Bushing::compiled_quirks`), as the generator uses the real ChLoadBodyBodyBushingGeneric.
 //! - 1e-11 absolute on every value of the scenes without a stored angular velocity (measured: 1.2e-25 and 1.9e-13).
-//! - 1e-8 absolute with a stored angular velocity (measured: 2.6e-9 after 300 steps). The damping matrix of the step
-//!   is a difference quotient over 1e-8 of `Q` (ChLoad.cpp:419), and the transport velocity of the spinning frame
-//!   rounds differently in the two implementations: the quotients differ by about `eps |Q| / 1e-8`, as in
-//!   loads_body_jacobian.rs. Measured after the first step of scene 2: R(7, 7) is 4.0000000645079581 in C++ and
-//!   3.999999975690116 here, one rounding of |Q| = 3.98 over 1e-8; the other entries differ by 4.4e-8 or less. The
-//!   first step differs by 1.8e-13 m/s (4.4e-11 of the velocity); the gap grows with the displacement.
+//! - 1e-8 absolute with a stored angular velocity (measured: 2.6e-9 after 300 steps). An open gap of the port, not
+//!   rounding noise: the R loop of ChLoadCustomMultiple::ComputeJacobian (ChLoad.cpp:450-454) adds and then
+//!   subtracts 1e-8 on each velocity coordinate, and `1 + 1e-8 - 1e-8` is not 1. The spin of the fixed body (1 rad/s)
+//!   stays one rounding off for the later columns, so every velocity column of B in C++ carries 4.4e-8 more
+//!   (row 7 of R after step 1: C++ 4.44e-8, 4.0000000645, 4.44e-8, ..., Rust 0, 3.9999999757, 0, ...). The
+//!   bushing's compiled quirk does not reproduce that drift yet.
 use chrono_rs::{
     loads::Bushing,
     math::{Frame, Quat, Vec3},
