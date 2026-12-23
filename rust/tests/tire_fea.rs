@@ -196,7 +196,6 @@ fn compare_forces(
 fn tire_meshes_masses_and_loads_match_cpp() {
     let t = table();
     let mut report = Vec::new();
-    let mut ties = 0;
     for id in 0..10 {
         let s = spec(id);
         let mesh = s.build(&frame(&t, id), true).unwrap();
@@ -270,47 +269,7 @@ fn tire_meshes_masses_and_loads_match_cpp() {
                     let (node, tri) = mesh.lug_links[k];
                     let want = [r[1], r[2], r[3]].map(|v| v as usize);
                     assert_eq!(node, r[0] as usize, "tire {id} lug link {k} node");
-                    if tri != want {
-                        // A lug point in the mirror plane of two triangles
-                        // that share an edge fits both equally (tire 3, link
-                        // 10: 0.028 m from both, the fits differ by 8e-15);
-                        // rounding decides. Accept the other triangle only
-                        // when it shares an edge with the reference triangle,
-                        // both fits are equal and no triangle fits better.
-                        let p = mesh.nodes[node].position;
-                        let shared: Vec<usize> =
-                            tri.iter().copied().filter(|n| want.contains(n)).collect();
-                        assert_eq!(
-                            shared.len(),
-                            2,
-                            "tire {id} lug link {k}: {tri:?} vs {want:?}"
-                        );
-                        let ours = mesh.attachment_fit(tri, p).unwrap();
-                        let theirs = mesh.attachment_fit(want, p).unwrap();
-                        close(
-                            ours,
-                            theirs,
-                            GEOMETRY,
-                            &format!("tire {id} lug link {k} fit"),
-                        );
-                        let best = mesh
-                            .elements
-                            .iter()
-                            .filter(|e| e.region != Region::Lug)
-                            .flat_map(|e| {
-                                let [a, b, c, d] = [0, 1, 2, 3].map(|q| e.nodes[q]);
-                                [[a, b, c], [c, d, a]]
-                            })
-                            .filter_map(|t| mesh.attachment_fit(t, p))
-                            .fold(f64::INFINITY, f64::min);
-                        close(
-                            ours,
-                            best,
-                            GEOMETRY,
-                            &format!("tire {id} lug link {k} best fit"),
-                        );
-                        ties += 1;
-                    }
+                    assert_eq!(tri, want, "tire {id} lug link {k} triangle");
                 }
             }
         }
@@ -361,14 +320,5 @@ fn tire_meshes_masses_and_loads_match_cpp() {
             "tire {id}: geometry {geometry:.1e}, mass {mass_error:.1e}, pressure {pressure_error:.1e}, force {force_error:.1e}"
         ));
     }
-    println!(
-        "{}\nlug links decided by rounding: {ties} of 40",
-        report.join("\n")
-    );
-    // One lug node of tire 3 is such a tie; any other tie means that the
-    // triangle search changed.
-    assert!(
-        ties <= 1,
-        "{ties} lug links differ from the compiled triangles"
-    );
+    println!("{}", report.join("\n"));
 }

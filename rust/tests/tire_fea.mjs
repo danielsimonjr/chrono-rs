@@ -84,7 +84,6 @@ function compareForces(nodes, q, reference, relative, what) {
 }
 
 const report = [];
-let ties = 0;
 for (let id = 0; id < 10; id++) {
     const t = await tire(id);
     const f = rows(id, 11)[0][1];
@@ -115,17 +114,8 @@ for (let id = 0; id < 10; id++) {
         assert.equal(e.layers, r[e.nodes.length + 2]);
     }
     if (rows(id, 3).length) assert.deepEqual(links.rim, rows(id, 3).map(([, r]) => r[0]));
-    // Lug links: the node must match. A different triangle must share an edge with the
-    // compiled one: the single rounding tie of tire_fea.rs (tire 3, link 10).
-    rows(id, 4).forEach(([, r], k) => {
-        const [node, ...tri] = links.lugs[k];
-        assert.equal(node, r[0]);
-        const want = r.slice(1, 4);
-        if (tri.some((n, q) => n !== want[q])) {
-            assert.equal(tri.filter(n => want.includes(n)).length, 2, `tire ${id} lug link ${k}`);
-            ties++;
-        }
-    });
+    // Lug links: the node and the triangle of each ChLinkNodeFace.
+    rows(id, 4).forEach(([, r], k) => assert.deepEqual(links.lugs[k], r, `tire ${id} lug link ${k}`));
     const mp = t.mass(true);
     const m = rows(id, 5)[0][1];
     const scale = Math.max(1e-300, ...m.map(Math.abs));
@@ -145,7 +135,6 @@ for (let id = 0; id < 10; id++) {
         `pressure ${pressure.toExponential(1)}, force ${force.toExponential(1)}`);
 }
 console.log(report.join("\n"));
-assert.ok(ties <= 1, `${ties} lug links differ from the compiled triangles`);
 
 // Rejections leave the tire and its mesh unchanged.
 {

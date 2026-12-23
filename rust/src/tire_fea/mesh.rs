@@ -460,7 +460,9 @@ fn triangle_fit([a1, a2, a3]: [Vec3; 3], b: Vec3) -> f64 {
     if len < 1e-10 {
         return f64::MAX;
     }
-    let normal = normal / len;
+    // ChVector3::operator/(Real) multiplies by the reciprocal; a division
+    // flips the choice between two mirror triangles of equal fit.
+    let normal = normal * (1. / len);
     let distance = (b - a1).dot(normal);
     let projected = b - normal * distance;
     let [u, v] = crate::geometry::triangle_uv([a1, a2, a3], projected);
