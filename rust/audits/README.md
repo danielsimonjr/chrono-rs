@@ -108,11 +108,12 @@ item or a test that never names the item.
 | src/chrono_models/vehicle/sedan | 17 | 174 | 78 | 3 | 93 | 54.4% |
 | src/chrono_models/vehicle/uaz | 20 | 300 | 139 | 0 | 161 | 53.7% |
 | src/chrono_models/vehicle/unimog | 17 | 193 | 55 | 0 | 138 | 71.5% |
-| src/chrono_multicore | 2 | 11 | 0 | 0 | 11 | 100.0% |
+| src/chrono_multicore | 6 | 216 | 0 | 78 | 138 | 100.0% |
 | src/chrono_multicore/collision | 4 | 30 | 0 | 0 | 30 | 100.0% |
 | src/chrono_multicore/constraints | 3 | 46 | 0 | 1 | 45 | 100.0% |
 | src/chrono_multicore/physics | 3 | 159 | 0 | 2 | 157 | 100.0% |
 | src/chrono_multicore/solver | 2 | 33 | 0 | 0 | 33 | 100.0% |
+| src/chrono_multicore/visualization | 1 | 50 | 0 | 21 | 29 | 100.0% |
 | src/chrono_mumps | 3 | 31 | 0 | 18 | 13 | 100.0% |
 | src/chrono_pardisomkl | 2 | 14 | 3 | 8 | 3 | 50.0% |
 | src/chrono_parsers | 5 | 508 | 26 | 464 | 18 | 40.9% |
@@ -194,7 +195,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1523 | 30136 | 13840 | 1969 | 14327 | 50.9% |
+| **All folders** | 1528 | 30391 | 13840 | 2068 | 14483 | 51.1% |
 
 ## Entries by header
 
@@ -1184,8 +1185,12 @@ item or a test that never names the item.
 | [U401_ToeBarPushPipeAxle.h](U401_ToeBarPushPipeAxle.h.tsv) | 30 | 0 | 0 | 30 | 0 / 0 / 30 | 0 / 0 / 30 | 0 / 0 / 30 | 100.0% | 100.0% | 100.0% |
 | [U401_Vehicle.h](U401_Vehicle.h.tsv) | 18 | 8 | 0 | 10 | 8 / 0 / 10 | 8 / 0 / 10 | 8 / 0 / 10 | 55.6% | 55.6% | 55.6% |
 | [U401_Wheel.h](U401_Wheel.h.tsv) | 6 | 0 | 0 | 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 | 100.0% | 100.0% | 100.0% |
+| [ChApiMulticore.h](ChApiMulticore.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
+| [ChDataManager.h](ChDataManager.h.tsv) | 136 | 0 | 52 | 84 | 0 / 52 / 84 | 0 / 52 / 84 | 0 / 52 / 84 | 100.0% | 100.0% | 100.0% |
 | [ChMeasures.h](ChMeasures.h.tsv) | 4 | 0 | 0 | 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 | 100.0% | 100.0% | 100.0% |
+| [ChMulticoreDefines.h](ChMulticoreDefines.h.tsv) | 40 | 0 | 17 | 23 | 0 / 17 / 23 | 0 / 17 / 23 | 0 / 17 / 23 | 100.0% | 100.0% | 100.0% |
 | [ChSettings.h](ChSettings.h.tsv) | 7 | 0 | 0 | 7 | 0 / 0 / 7 | 0 / 0 / 7 | 0 / 0 / 7 | 100.0% | 100.0% | 100.0% |
+| [ChTimerMulticore.h](ChTimerMulticore.h.tsv) | 22 | 0 | 2 | 20 | 0 / 2 / 20 | 0 / 2 / 20 | 0 / 2 / 20 | 100.0% | 100.0% | 100.0% |
 | [ChCollisionSystemChronoMulticore.h](ChCollisionSystemChronoMulticore.h.tsv) | 6 | 0 | 0 | 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 | 100.0% | 100.0% | 100.0% |
 | [ChContactContainerMulticore.h](ChContactContainerMulticore.h.tsv) | 12 | 0 | 0 | 12 | 0 / 0 / 12 | 0 / 0 / 12 | 0 / 0 / 12 | 100.0% | 100.0% | 100.0% |
 | [ChContactContainerMulticoreNSC.h](ChContactContainerMulticoreNSC.h.tsv) | 6 | 0 | 0 | 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 | 100.0% | 100.0% | 100.0% |
@@ -1198,6 +1203,7 @@ item or a test that never names the item.
 | [ChSystemMulticore.h](ChSystemMulticore.h.tsv) | 24 | 0 | 0 | 24 | 0 / 0 / 24 | 0 / 0 / 24 | 0 / 0 / 24 | 100.0% | 100.0% | 100.0% |
 | [ChIterativeSolverMulticore.h](ChIterativeSolverMulticore.h.tsv) | 15 | 0 | 0 | 15 | 0 / 0 / 15 | 0 / 0 / 15 | 0 / 0 / 15 | 100.0% | 100.0% | 100.0% |
 | [ChSolverMulticore.h](ChSolverMulticore.h.tsv) | 18 | 0 | 0 | 18 | 0 / 0 / 18 | 0 / 0 / 18 | 0 / 0 / 18 | 100.0% | 100.0% | 100.0% |
+| [ChMulticoreVisualizationVSG.h](ChMulticoreVisualizationVSG.h.tsv) | 50 | 0 | 21 | 29 | 0 / 21 / 29 | 0 / 21 / 29 | 0 / 21 / 29 | 100.0% | 100.0% | 100.0% |
 | [ChApiMumps.h](ChApiMumps.h.tsv) | 2 | 0 | 2 | 0 | 0 / 2 / 0 | 0 / 2 / 0 | 0 / 2 / 0 | — | — | — |
 | [ChMumpsEngine.h](ChMumpsEngine.h.tsv) | 20 | 0 | 12 | 8 | 0 / 12 / 8 | 0 / 12 / 8 | 0 / 12 / 8 | 100.0% | 100.0% | 100.0% |
 | [ChSolverMumps.h](ChSolverMumps.h.tsv) | 9 | 0 | 4 | 5 | 0 / 4 / 5 | 0 / 4 / 5 | 0 / 4 / 5 | 100.0% | 100.0% | 100.0% |
@@ -1723,7 +1729,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30136 | 13840 | 1969 | 14327 | 10709 / 1973 / 17454 | 12547 / 1974 / 15615 | 12721 / 1987 / 15428 | 62.0% | 55.4% | 54.8% |
+| **All reviewed declarations** | 30391 | 13840 | 2068 | 14483 | 10709 / 2072 / 17610 | 12547 / 2073 / 15771 | 12721 / 2086 / 15584 | 62.2% | 55.7% | 55.1% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

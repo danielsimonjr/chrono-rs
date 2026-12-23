@@ -2740,6 +2740,26 @@ ChConstraintUtils.h for a caller that builds rows of its own
 (`createConstraintMatrix`), and `compute_jacobian_rolling` the rolling axes
 of a contact (`multicoreRollingJacobian`).
 
+### Multicore export, timers and force network
+
+`export::export_current_system` gives the texts that `ExportCurrentSystem`
+of the data manager writes for the last step (`exportCurrentSystem()`), and
+`print_matrix` the text of `PrintMatrix`. The [C++
+comparison](tests/multicore_export.rs) matches the compiled helpers byte for
+byte; the compiled `ExportCurrentSystem` itself throws `std::bad_alloc`
+before its first file (ChDataManager.cpp:85). `timers::TimerSet` holds the
+named timers of `ChTimerMulticore` with a clock that the caller supplies
+(`createMulticoreTimers`); the steps themselves read no clock.
+
+`force_network` of both systems selects the contacts that
+`ChMulticoreVisualizationVSG` draws: those past a force threshold and inside
+a slab or box, as half-segments from the bodies or shapes to the contact
+point, with the normal force, Coulomb ratio or stored tangential
+displacement as the value. `forceNetwork()` returns them for
+`createRenderScene().forceNetwork().set`. The plugin needs a window, so the
+[test](tests/multicore_force_network.rs) compares the segments with the
+contact reports instead of a compiled run.
+
 ### Multicore shafts and motor variables
 
 `SystemNsc` and `SystemSmc` hold `ChShaft` elements

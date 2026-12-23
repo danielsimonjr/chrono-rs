@@ -558,6 +558,7 @@ multicore-fluid-kernels.csv	multicore-fluid-kernels		multicore-fluid-kernels.csv
 multicore-mesh-proxy.csv	multicore-mesh-proxy		multicore-mesh-proxy.csv
 multicore-callbacks.csv	multicore-callbacks		multicore-callbacks.csv
 multicore-constraint-utils.csv	multicore-constraint-utils		multicore-constraint-utils.csv
+multicore-export.csv	multicore-export		multicore-export.csv
 multicore-measures.csv	multicore-measures		multicore-measures.csv
 multicore-container.csv	multicore-container		multicore-container.csv
 multicore-particles.csv	multicore-particles		multicore-particles.csv

@@ -24897,6 +24897,37 @@ function multicoreHooks(wasm, smooth) {
                 effectiveRadius], (materials ?? []).flatMap(material));
             check(wasm.multicore_system_add_contact(smooth));
         },
+        // UpdateNetwork of ChMulticoreVisualizationVSG after the last step:
+        // the contact forces as half-segments from the center of each body to
+        // the contact point, {segments: [{from, to, value, radius}], range,
+        // contacts, medianBodySize}, for forceNetwork().set(segments, {range})
+        // of createRenderScene. Options with the defaults of the plugin:
+        // coloring "normalForce", "coulombRatio" or "tangentialDisplacement",
+        // range, radius (a number, or {radius: [r0, r1], force: [f0, f1]}),
+        // threshold with relative (to the mean force), maxHalfLength, anchor
+        // "body" or "shape", sizeFactor, slab {point, normal, halfThickness}
+        // and box [lower, upper].
+        forceNetwork({ coloring = "normalForce", range, radius = 0, threshold = 0, relative = false, maxHalfLength = 0, anchor = "body",
+            sizeFactor = 10, slab, box } = {}) {
+            const colorings = ["normalForce", "coulombRatio", "tangentialDisplacement"];
+            const anchors = ["body", "shape"];
+            const pair = v => (check(Array.isArray(v) && v.length === 2), v);
+            check(colorings.includes(coloring) && anchors.includes(anchor) && typeof relative === "boolean");
+            const radii = typeof radius === "number" ? [radius > 0 ? 1 : 0, radius, 0, 0, 0] : [2, ...pair(radius.radius), ...pair(radius.force)];
+            writeVectors(wasm, wasm.mesh_values, [colorings.indexOf(coloring), range ? 1 : 0, ...range ? pair(range) : [0, 0], ...radii,
+                threshold, relative ? 1 : 0, maxHalfLength, anchors.indexOf(anchor), sizeFactor,
+                ...slab ? [1, ...vector(slab.point), ...vector(slab.normal), slab.halfThickness] : [0, 0, 0, 0, 0, 0, 0, 0],
+                ...box ? [1, ...pair(box).flatMap(vector)] : [0, 0, 0, 0, 0, 0, 0]]);
+            const v = list(wasm.multicore_system_force_network(smooth));
+            check(v.length >= 4);
+            return {
+                segments: Array.from({ length: (v.length - 4) / 8 }, (_, i) => {
+                    const s = v.slice(4 + 8 * i, 12 + 8 * i);
+                    return { from: s.slice(0, 3), to: s.slice(3, 6), value: s[6], radius: s[7] };
+                }),
+                range: v.slice(1, 3), contacts: v[0], medianBodySize: v[3],
+            };
+        },
         // SetNumThreads of the collision system: empty in C++, and every run
         // here uses one thread. ReportProximities reports no pair.
         setNumThreads(threads) {
@@ -24937,6 +24968,45 @@ export async function createConstraintMatrix(source, rows, cols) {
             const v = n ? Array.from(geometryResult(wasm, n)) : [];
             return Array.from({ length: v.length / 3 }, (_, i) => v.slice(3 * i, 3 * i + 3));
         },
+    };
+}
+
+// ChTimerMulticore: timers by name that count their runs. `now` gives the
+// clock in nanoseconds (BigInt). start and stop throw for an unknown name,
+// which reads as zero; report is the text of PrintReport.
+export async function createMulticoreTimers(source, { now = () => BigInt(Math.trunc(performance.now() * 1e6)) } = {}) {
+    check(typeof now === "function");
+    const wasm = await instantiate(source);
+    const clock = () => {
+        const ns = now();
+        check(typeof ns === "bigint" && ns >= 0n && ns <= 18446744073709551615n);
+        return ns;
+    };
+    const named = (name, call) => {
+        check(typeof name === "string");
+        writeText(wasm, name);
+        return call();
+    };
+    const read = name => {
+        const ns = clock();
+        const [seconds, runs, totalTimers] = named(name, () => geometryResult(wasm, wasm.multicore_timer_read(ns)));
+        return { seconds, runs, totalTimers };
+    };
+    return {
+        addTimer(name) { check(named(name, () => wasm.multicore_timer_add())); },
+        start(name) {
+            const ns = clock();
+            check(named(name, () => wasm.multicore_timer_start(ns)));
+        },
+        stop(name) {
+            const ns = clock();
+            check(named(name, () => wasm.multicore_timer_stop(ns)));
+        },
+        reset() { wasm.multicore_timer_reset(); },
+        getTime: name => read(name).seconds,
+        getRuns: name => read(name).runs,
+        totalTimers: () => read(" ").totalTimers,
+        report: () => matrixText(wasm, wasm.multicore_timer_report(clock())),
     };
 }
 
@@ -25181,6 +25251,14 @@ export async function createMulticoreSystem(source, {
                 velocity: v.slice(at + nr, at + nr + nc), force: v.slice(at + nr + nc),
             };
         },
+        // ExportCurrentSystem after the last step: the texts of dump_r.dat,
+        // dump_b.dat, dump_fric.dat, dump_D.dat and dump_Minv.dat.
+        // printMassInverse is PrintMatrix of M^-1.
+        exportCurrentSystem() {
+            const [r, b, friction, dT, mInv] = [0, 1, 2, 3, 4].map(file => matrixText(wasm, wasm.multicore_nsc_export(file)));
+            return { r, b, friction, dT, mInv };
+        },
+        printMassInverse: () => matrixText(wasm, wasm.multicore_nsc_export(5)),
         // Dx of the impulses of the last step (six values per body) and D_Tx
         // of its velocities (the normal rows, then two sliding rows each).
         contactProducts() {

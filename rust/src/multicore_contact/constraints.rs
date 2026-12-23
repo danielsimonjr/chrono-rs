@@ -562,6 +562,15 @@ impl RigidRigid {
         self.problem.m_inv_d()
     }
 
+    /// Entries of M^-1 as (row, column, value) in storage order.
+    pub fn m_inv(&self) -> Vec<(usize, usize, f64)> {
+        self.m_inv
+            .iter()
+            .enumerate()
+            .flat_map(|(r, row)| row.iter().map(move |&(c, v)| (r, c, v)))
+            .collect()
+    }
+
     /// `M_invk = v + M^-1 hf`: the free velocity from the velocity `v` and
     /// the impulse `hf` of the applied forces over the step (N·s, N·m·s).
     pub fn free_velocity(&self, v: &[f64], hf: &[f64]) -> Option<Vec<f64>> {

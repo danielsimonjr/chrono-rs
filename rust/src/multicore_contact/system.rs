@@ -23,6 +23,7 @@ use super::constraints::{
     BilateralRow, Body as RowBody, NodeInput, RigidRigid, ShaftColumns, MAX_BODIES,
 };
 use super::contacts::{AddContactCallback, AddedContact, ContactHooks};
+use super::force_network::{network, ContactLoad, ForceNetwork, NetworkBodies, NetworkOptions};
 use super::links::{link_rows, LinkLock, MAX_LINKS};
 use super::particles::{particle_neighbors, ParticleContainer, ParticleNeighbors};
 use super::settings::{CollisionMeasures, MeasuresContainer, Settings, SolverSettings, SolverType};
@@ -291,6 +292,11 @@ struct StepData {
     neighbors: usize,
     // The velocities of the solve (`host_data.v`).
     velocity: Vec<f64>,
+    // The right-hand side of the last stage (`host_data.R`) and the layout.
+    stage_rhs: Vec<f64>,
+    mode: Mode,
+    // The centers of the shapes in the collision run.
+    shape_position: Vec<Vec3>,
 }
 
 /// `ChSystemMulticoreNSC` with its `ChCollisionSystemChronoMulticore` and
@@ -478,6 +484,48 @@ impl SystemNsc {
         };
         let outcome = self.collision.run_bounded(&states, bounds)?;
         self.hooks.candidates(outcome.contacts, &self.materials)
+    }
+
+    /// The right-hand side of the last stage of the last step
+    /// (`host_data.R`, one value per constraint); empty before a step and
+    /// when no stage ran.
+    pub fn stage_rhs(&self) -> &[f64] {
+        self.last.as_ref().map_or(&[], |d| &d.stage_rhs)
+    }
+
+    /// The layout of the rows of the last step (`solver_mode`).
+    pub fn last_mode(&self) -> Option<Mode> {
+        self.last.as_ref().map(|d| d.mode)
+    }
+
+    /// The force network of the last step (`UpdateNetwork` of
+    /// ChMulticoreVisualizationVSG): the contacts with a normal force past
+    /// the threshold as half-segments from each body or shape center to the
+    /// contact point. Body centers are the current ones and shape centers
+    /// those of the collision run, as in C++. `None` for invalid options.
+    pub fn force_network(&self, options: &NetworkOptions) -> Option<ForceNetwork> {
+        let reports = self.report_contacts()?;
+        let (contacts, materials, shapes): (&[_], &[_], &[_]) = match &self.last {
+            Some(d) => (&d.contacts, &d.materials, &d.shape_position),
+            None => (&[], &[], &[]),
+        };
+        let loads: Vec<ContactLoad> = contacts
+            .iter()
+            .zip(materials)
+            .zip(&reports)
+            .map(|((c, m), r)| ContactLoad {
+                contact: *c,
+                normal: r.force.x,
+                tangential: (r.force.y * r.force.y + r.force.z * r.force.z).sqrt(),
+                friction: m.friction[0],
+                displacement: 0.,
+            })
+            .collect();
+        network(
+            options,
+            &loads,
+            &network_bodies(&self.bodies, &self.collision, shapes)?,
+        )
     }
 
     /// The velocity of every column after the last solve (`host_data.v`):
@@ -1041,10 +1089,14 @@ impl SystemNsc {
             solver.use_full_inertia_tensor,
         )?;
         let CollisionOutcome {
-            active, contacts, ..
+            active,
+            contacts,
+            shape_position,
+            ..
         } = outcome;
         Some(Prepared {
             v,
+            shape_position,
             hf,
             active,
             contacts,
@@ -1134,6 +1186,7 @@ impl SystemNsc {
         let particles = self.particles.as_ref().filter(|p| !p.is_empty());
         let Prepared {
             v,
+            shape_position,
             hf,
             active,
             contacts,
@@ -1161,6 +1214,7 @@ impl SystemNsc {
             solver: self.measures.solver.restarted(),
         };
         let mut iterations = 0;
+        let mut last_rhs = Vec::new();
         let mut fluid = None;
         let velocity = if n > 0 {
             let r_full = rows.rhs(&m_invk)?;
@@ -1204,6 +1258,7 @@ impl SystemNsc {
                 )?;
                 iterations += out.performed;
                 measures.solver.add(&out, kind);
+                last_rhs = r;
             }
             // PostSolve of a fluid, before ComputeImpulses.
             if let (Some(p), Some(nb)) = (particles, &neighbors) {
@@ -1273,6 +1328,9 @@ impl SystemNsc {
             rows,
             gamma,
             velocity,
+            stage_rhs: last_rhs,
+            mode,
+            shape_position,
             step: dt,
             neighbors: neighbors.map_or(0, |n| n.lists.iter().map(Vec::len).sum()),
         });
@@ -1284,6 +1342,7 @@ impl SystemNsc {
 struct Prepared {
     // The velocities and the impulses of the applied forces.
     v: Vec<f64>,
+    shape_position: Vec<Vec3>,
     hf: Vec<f64>,
     active: Vec<bool>,
     contacts: Vec<RigidContact>,
@@ -1307,6 +1366,49 @@ pub struct AssembledSystem {
     pub velocity: Vec<f64>,
     /// `h f + M v` of every velocity column (N·s, N·m·s).
     pub force: Vec<f64>,
+}
+
+// GetBodySize of ChInstancedShapesVSG for the collision source: the largest
+// side of the box around the shapes of a body, in the body frame.
+fn network_bodies<'a>(
+    bodies: &[RigidBody],
+    collision: &CollisionSystem,
+    shapes: &'a [Vec3],
+) -> Option<NetworkBodies<'a>> {
+    let mut collision = collision.clone();
+    collision.set_envelope(0.)?;
+    let rest = BodyState {
+        position: Vec3::ZERO,
+        rotation: Quat::IDENTITY,
+        active: true,
+        collide: false,
+    };
+    let boxes = collision.run(&vec![rest; bodies.len()])?;
+    let shape_body: Vec<usize> = collision.shapes().iter().map(|s| s.body).collect();
+    let mut around: Vec<Option<(Vec3, Vec3)>> = vec![None; bodies.len()];
+    for (&b, (lo, hi)) in shape_body
+        .iter()
+        .zip(boxes.aabb_min.iter().zip(&boxes.aabb_max))
+    {
+        let (a, c) = around[b].unwrap_or((*lo, *hi));
+        around[b] = Some((
+            Vec3::new(a.x.min(lo.x), a.y.min(lo.y), a.z.min(lo.z)),
+            Vec3::new(c.x.max(hi.x), c.y.max(hi.y), c.z.max(hi.z)),
+        ));
+    }
+    let side = |b: &Option<(Vec3, Vec3)>| {
+        b.map_or(0., |(lo, hi)| {
+            let d = hi - lo;
+            d.x.max(d.y).max(d.z)
+        })
+    };
+    Some(NetworkBodies {
+        center: bodies.iter().map(|b| b.position).collect(),
+        size: around.iter().map(side).collect(),
+        active: bodies.iter().map(|b| !b.fixed).collect(),
+        shapes,
+        shape_body,
+    })
 }
 
 fn smc_contact(m: &CompositeSmc) -> smc::Material {
@@ -1456,6 +1558,8 @@ pub struct SystemSmc {
     bilateral_impulses: Vec<f64>,
     measures: MeasuresContainer,
     hooks: ContactHooks<ContactMaterialSmc>,
+    // The centers of the shapes in the last collision run.
+    shape_position: Vec<Vec3>,
     // `ct_body_map` of the last step.
     contact_map: Vec<Option<usize>>,
     compiled_quirks: bool,
@@ -1502,6 +1606,7 @@ impl SystemSmc {
             measures: MeasuresContainer::default(),
             hooks: ContactHooks::default(),
             contact_map: Vec::new(),
+            shape_position: Vec::new(),
             compiled_quirks: false,
             contact_loads: Vec::new(),
             poses: Vec::new(),
@@ -1610,6 +1715,49 @@ impl SystemSmc {
         collision.set_envelope(0.)?;
         let outcome = collision.run(&states)?;
         self.hooks.candidates(outcome.contacts, &self.materials)
+    }
+
+    /// The force network of the last step, as
+    /// [`SystemNsc::force_network`], from the force on the second body of
+    /// every contact.
+    pub fn force_network(&self, options: &NetworkOptions) -> Option<ForceNetwork> {
+        let multistep = self.solver.smc.displacement == smc::Displacement::MultiStep;
+        let stored = |c: &RigidContact| {
+            let (low, high) = (c.bodies.0.min(c.bodies.1), c.bodies.0.max(c.bodies.1));
+            let (s1, s2) = (c.shapes.0.max(c.shapes.1), c.shapes.0.min(c.shapes.1));
+            let key = [low as i64, s1 as i64, s2 as i64];
+            let slots = self.history.get(smc::MAX_SHEAR * high..)?;
+            let slot = slots
+                .iter()
+                .take(smc::MAX_SHEAR)
+                .find(|h| h.neighbor == key)?;
+            let d = slot.displacement;
+            Some((d.x * d.x + d.y * d.y + d.z * d.z).sqrt())
+        };
+        let loads: Vec<ContactLoad> = self
+            .contacts
+            .iter()
+            .zip(&self.contact_materials)
+            .zip(&self.contact_loads)
+            .map(|((c, m), f)| {
+                let force = -f.force;
+                let normal = force.dot(c.normal);
+                let t = force - c.normal * normal;
+                ContactLoad {
+                    contact: *c,
+                    normal,
+                    tangential: (t.x * t.x + t.y * t.y + t.z * t.z).sqrt(),
+                    friction: m.friction[0],
+                    displacement: multistep.then(|| stored(c)).flatten().unwrap_or(0.),
+                }
+            })
+            .collect();
+        let shapes = &self.shape_position;
+        network(
+            options,
+            &loads,
+            &network_bodies(&self.bodies, &self.collision, shapes)?,
+        )
     }
 
     /// `ComputeMassMatrix`, as [`SystemNsc::mass_matrix`].
@@ -2102,6 +2250,7 @@ impl SystemSmc {
         self.total_overflows += overflows as u64;
         self.bilateral_impulses = gamma;
         self.contact_map = contact_map;
+        self.shape_position = outcome.shape_position;
         // Setup: the tolerance at impulse level.
         self.solver.tol_speed = dt * self.solver.tolerance;
         self.step_size = dt;

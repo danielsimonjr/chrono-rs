@@ -370,6 +370,7 @@ fn container_functions_give_the_hand_computed_values() {
         // UpdatePosition: the speed limit, then x += h v.
         let n = particle_neighbors(&pos, &settings).unwrap();
         assert_eq!(n.order, [0, 1]);
+        assert_eq!(c.sorted_velocities(&n), [0.; 6]);
         let mut moved = c.clone();
         assert!(moved.advance(&n, &[0., 0., 1., 0., 6., 8.], 0.5));
         assert_eq!(
@@ -381,6 +382,11 @@ fn container_functions_give_the_hand_computed_values() {
             [Vec3::new(0., 0., 0.5), Vec3::new(0.08, 0.6, 0.8)]
         );
         assert!(!moved.advance(&n, &[0.; 3], 0.5));
+        // PostProcess: the velocities in the order of the cells.
+        let swapped = [pos[1] + Vec3::new(1., 0., 0.), pos[0]];
+        let back = particle_neighbors(&swapped, &settings).unwrap();
+        assert_eq!(back.order, [1, 0]);
+        assert_eq!(moved.sorted_velocities(&back), [0., 1.2, 1.6, 0., 0., 1.]);
 
         // ParticleRows: the boundary row starts the block, then the pair
         // rows (normal, two tangents) or one density row per particle.
