@@ -26,3 +26,117 @@ citybus	CityBus_LeafspringAxle	Shock|Damping Coefficient	n	76070.351758793971
 citybus	CityBus_LeafspringAxle	Shock|Degressivity Compression	n	3
 citybus	CityBus_LeafspringAxle	Shock|Degressivity Expansion	n	1
 citybus	CityBus_LeafspringAxle	Axle|Inertia	n	2.6240000000000001
+uaz	UAZBUS_LeafspringAxle	Name	s	UAZBUS_LeafspringAxle
+uaz	UAZBUS_LeafspringAxle	Type	s	Suspension
+uaz	UAZBUS_LeafspringAxle	Template	s	LeafspringAxle
+uaz	UAZBUS_LeafspringAxle	Camber Angle (deg)	n	0
+uaz	UAZBUS_LeafspringAxle	Toe Angle (deg)	n	0
+uaz	UAZBUS_LeafspringAxle	Spindle|Mass	n	14.705
+uaz	UAZBUS_LeafspringAxle	Spindle|COM	v	0,0.73250000000000004,0
+uaz	UAZBUS_LeafspringAxle	Spindle|Inertia	v	0.041169999999999998,0.073520000000000002,0.041169999999999998
+uaz	UAZBUS_LeafspringAxle	Spindle|Radius	n	0.10000000000000001
+uaz	UAZBUS_LeafspringAxle	Spindle|Width	n	0.059999999999999998
+uaz	UAZBUS_LeafspringAxle	Axle Tube|Mass	n	124
+uaz	UAZBUS_LeafspringAxle	Axle Tube|COM	v	0,0,0
+uaz	UAZBUS_LeafspringAxle	Axle Tube|Inertia	v	22.210000000000001,0.077499999999999999,22.210000000000001
+uaz	UAZBUS_LeafspringAxle	Axle Tube|Radius	n	0.047600000000000003
+uaz	UAZBUS_LeafspringAxle	Spring|Location Chassis	v	0,0.51419999999999999,0.24760000000000001
+uaz	UAZBUS_LeafspringAxle	Spring|Location Axle	v	0,0.51419999999999999,0.047600000000000003
+uaz	UAZBUS_LeafspringAxle	Spring|Free Length	n	0.26212255072070839
+uaz	UAZBUS_LeafspringAxle	Spring|Spring Coefficient	n	102643.88577132901
+uaz	UAZBUS_LeafspringAxle	Spring|Minimum Length	n	0.12000000000000001
+uaz	UAZBUS_LeafspringAxle	Spring|Maximum Length	n	0.28000000000000003
+uaz	UAZBUS_LeafspringAxle	Spring|Bump Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+uaz	UAZBUS_LeafspringAxle	Spring|Rebound Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+uaz	UAZBUS_LeafspringAxle	Shock|Location Chassis	v	-0.36480000000000001,0.41930000000000001,0.42980000000000002
+uaz	UAZBUS_LeafspringAxle	Shock|Location Axle	v	-0.125,0.441,-0.050700000000000002
+uaz	UAZBUS_LeafspringAxle	Shock|Damping Coefficient	n	16336.2817986669
+uaz	UAZBUS_LeafspringAxle	Shock|Degressivity Compression	n	3
+uaz	UAZBUS_LeafspringAxle	Shock|Degressivity Expansion	n	1
+uaz	UAZBUS_LeafspringAxle	Axle|Inertia	n	0.40000000000000002
+citybus	CityBus_ToeBarLeafspringAxle	Name	s	CityBus_ToeBarLeafspringAxle
+citybus	CityBus_ToeBarLeafspringAxle	Type	s	Suspension
+citybus	CityBus_ToeBarLeafspringAxle	Template	s	ToeBarLeafspringAxle
+citybus	CityBus_ToeBarLeafspringAxle	Camber Angle (deg)	n	0
+citybus	CityBus_ToeBarLeafspringAxle	Toe Angle (deg)	n	0
+citybus	CityBus_ToeBarLeafspringAxle	Spindle|Mass	n	60.290499999999994
+citybus	CityBus_ToeBarLeafspringAxle	Spindle|COM	v	0,1.0075000000000001,0
+citybus	CityBus_ToeBarLeafspringAxle	Spindle|Inertia	v	0.27007519999999996,0.48229119999999998,0.27007519999999996
+citybus	CityBus_ToeBarLeafspringAxle	Spindle|Radius	n	0.10000000000000001
+citybus	CityBus_ToeBarLeafspringAxle	Spindle|Width	n	0.059999999999999998
+citybus	CityBus_ToeBarLeafspringAxle	Axle Tube|Mass	n	508.39999999999998
+citybus	CityBus_ToeBarLeafspringAxle	Axle Tube|COM	v	0,0,0
+citybus	CityBus_ToeBarLeafspringAxle	Axle Tube|Inertia	v	145.69759999999999,0.50839999999999996,145.69759999999999
+citybus	CityBus_ToeBarLeafspringAxle	Axle Tube|Radius	n	0.047600000000000003
+citybus	CityBus_ToeBarLeafspringAxle	Knuckle|Mass	n	41
+citybus	CityBus_ToeBarLeafspringAxle	Knuckle|COM	v	0,0.8125,0
+citybus	CityBus_ToeBarLeafspringAxle	Knuckle|Inertia	v	0.65600000000000003,0.65600000000000003,0.65600000000000003
+citybus	CityBus_ToeBarLeafspringAxle	Knuckle|Radius	n	0.050000000000000003
+citybus	CityBus_ToeBarLeafspringAxle	Knuckle|Location Lower	v	0,0.82230580675690923,-0.10000000000000001
+citybus	CityBus_ToeBarLeafspringAxle	Knuckle|Location Upper	v	0,0.80269419324309077,0.10000000000000001
+citybus	CityBus_ToeBarLeafspringAxle	Knuckle|Location Draglink	v	0.058184560000000003,0.51569083000000004,0.20000000000000001
+citybus	CityBus_ToeBarLeafspringAxle	Tierod|Mass	n	20.5
+citybus	CityBus_ToeBarLeafspringAxle	Tierod|Inertia	v	6.5599999999999996,0.65600000000000003,6.5599999999999996
+citybus	CityBus_ToeBarLeafspringAxle	Tierod|Radius	n	0.02
+citybus	CityBus_ToeBarLeafspringAxle	Tierod|Location Knuckle	v	-0.49553999999999998,0.76251550000000001,0
+citybus	CityBus_ToeBarLeafspringAxle	Draglink|Mass	n	20.5
+citybus	CityBus_ToeBarLeafspringAxle	Draglink|Inertia	v	0.65600000000000003,6.5599999999999996,0.65600000000000003
+citybus	CityBus_ToeBarLeafspringAxle	Draglink|Radius	n	0.02
+citybus	CityBus_ToeBarLeafspringAxle	Draglink|Location Chassis	v	1.6000000000000001,0.51569083000000004,0.10000000000000001
+citybus	CityBus_ToeBarLeafspringAxle	Spring|Location Chassis	v	0,0.38240000000000002,0.34760000000000002
+citybus	CityBus_ToeBarLeafspringAxle	Spring|Location Axle	v	0,0.38240000000000002,0.047600000000000003
+citybus	CityBus_ToeBarLeafspringAxle	Spring|Free Length	n	0.4621225507207084
+citybus	CityBus_ToeBarLeafspringAxle	Spring|Spring Coefficient	n	565480
+citybus	CityBus_ToeBarLeafspringAxle	Spring|Minimum Length	n	0.30000000000000004
+citybus	CityBus_ToeBarLeafspringAxle	Spring|Maximum Length	n	0.5
+citybus	CityBus_ToeBarLeafspringAxle	Spring|Bump Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+citybus	CityBus_ToeBarLeafspringAxle	Spring|Rebound Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+citybus	CityBus_ToeBarLeafspringAxle	Shock|Location Chassis	v	-0.20000000000000001,0.41930000000000001,0.42980000000000007
+citybus	CityBus_ToeBarLeafspringAxle	Shock|Location Axle	v	-0.125,0.441,-0.050700000000000002
+citybus	CityBus_ToeBarLeafspringAxle	Shock|Damping Coefficient	n	60552
+citybus	CityBus_ToeBarLeafspringAxle	Shock|Degressivity Compression	n	3
+citybus	CityBus_ToeBarLeafspringAxle	Shock|Degressivity Expansion	n	1
+citybus	CityBus_ToeBarLeafspringAxle	Axle|Inertia	n	2.6240000000000001
+uaz	UAZBUS_ToeBarLeafspringAxle	Name	s	UAZBUS_ToeBarLeafspringAxle
+uaz	UAZBUS_ToeBarLeafspringAxle	Type	s	Suspension
+uaz	UAZBUS_ToeBarLeafspringAxle	Template	s	ToeBarLeafspringAxle
+uaz	UAZBUS_ToeBarLeafspringAxle	Camber Angle (deg)	n	0
+uaz	UAZBUS_ToeBarLeafspringAxle	Toe Angle (deg)	n	0
+uaz	UAZBUS_ToeBarLeafspringAxle	Spindle|Mass	n	14.705
+uaz	UAZBUS_ToeBarLeafspringAxle	Spindle|COM	v	0,0.73250000000000004,0
+uaz	UAZBUS_ToeBarLeafspringAxle	Spindle|Inertia	v	0.041169999999999998,0.073520000000000002,0.041169999999999998
+uaz	UAZBUS_ToeBarLeafspringAxle	Spindle|Radius	n	0.10000000000000001
+uaz	UAZBUS_ToeBarLeafspringAxle	Spindle|Width	n	0.059999999999999998
+uaz	UAZBUS_ToeBarLeafspringAxle	Axle Tube|Mass	n	124
+uaz	UAZBUS_ToeBarLeafspringAxle	Axle Tube|COM	v	0,0,0
+uaz	UAZBUS_ToeBarLeafspringAxle	Axle Tube|Inertia	v	22.210000000000001,0.077499999999999999,22.210000000000001
+uaz	UAZBUS_ToeBarLeafspringAxle	Axle Tube|Radius	n	0.047600000000000003
+uaz	UAZBUS_ToeBarLeafspringAxle	Knuckle|Mass	n	10
+uaz	UAZBUS_ToeBarLeafspringAxle	Knuckle|COM	v	0,0.66250000000000009,0
+uaz	UAZBUS_ToeBarLeafspringAxle	Knuckle|Inertia	v	0.10000000000000001,0.10000000000000001,0.10000000000000001
+uaz	UAZBUS_ToeBarLeafspringAxle	Knuckle|Radius	n	0.050000000000000003
+uaz	UAZBUS_ToeBarLeafspringAxle	Knuckle|Location Lower	v	0,0.67230580675690932,-0.10000000000000001
+uaz	UAZBUS_ToeBarLeafspringAxle	Knuckle|Location Upper	v	0,0.65269419324309086,0.10000000000000001
+uaz	UAZBUS_ToeBarLeafspringAxle	Knuckle|Location Draglink	v	0,0.53249999999999997,0.20000000000000001
+uaz	UAZBUS_ToeBarLeafspringAxle	Tierod|Mass	n	5
+uaz	UAZBUS_ToeBarLeafspringAxle	Tierod|Inertia	v	1,0.10000000000000001,1
+uaz	UAZBUS_ToeBarLeafspringAxle	Tierod|Radius	n	0.02
+uaz	UAZBUS_ToeBarLeafspringAxle	Tierod|Location Knuckle	v	-0.19056882661979799,0.60180797152217314,0.10000000000000001
+uaz	UAZBUS_ToeBarLeafspringAxle	Draglink|Mass	n	5
+uaz	UAZBUS_ToeBarLeafspringAxle	Draglink|Inertia	v	0.10000000000000001,1,0.10000000000000001
+uaz	UAZBUS_ToeBarLeafspringAxle	Draglink|Radius	n	0.02
+uaz	UAZBUS_ToeBarLeafspringAxle	Draglink|Location Chassis	v	0.59999999999999998,0.53249999999999997,0.20000000000000001
+uaz	UAZBUS_ToeBarLeafspringAxle	Spring|Location Chassis	v	0,0.38240000000000002,0.24760000000000001
+uaz	UAZBUS_ToeBarLeafspringAxle	Spring|Location Axle	v	0,0.38240000000000002,0.047600000000000003
+uaz	UAZBUS_ToeBarLeafspringAxle	Spring|Free Length	n	0.26212255072070839
+uaz	UAZBUS_ToeBarLeafspringAxle	Spring|Spring Coefficient	n	94748.202250457805
+uaz	UAZBUS_ToeBarLeafspringAxle	Spring|Minimum Length	n	0.12000000000000001
+uaz	UAZBUS_ToeBarLeafspringAxle	Spring|Maximum Length	n	0.28000000000000003
+uaz	UAZBUS_ToeBarLeafspringAxle	Spring|Bump Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+uaz	UAZBUS_ToeBarLeafspringAxle	Spring|Rebound Stop Curve Data	t	0,0,0.002,200,0.0040000000000000001,400,0.0060000000000000001,600,0.0080000000000000002,800,0.01,1000,0.02,2500,0.029999999999999999,4500,0.040000000000000001,7500,0.050000000000000003,12500
+uaz	UAZBUS_ToeBarLeafspringAxle	Shock|Location Chassis	v	-0.36480000000000001,0.41930000000000001,0.32979999999999998
+uaz	UAZBUS_ToeBarLeafspringAxle	Shock|Location Axle	v	-0.125,0.441,-0.050700000000000002
+uaz	UAZBUS_ToeBarLeafspringAxle	Shock|Damping Coefficient	n	15079.644737230999
+uaz	UAZBUS_ToeBarLeafspringAxle	Shock|Degressivity Compression	n	3
+uaz	UAZBUS_ToeBarLeafspringAxle	Shock|Degressivity Expansion	n	1
+uaz	UAZBUS_ToeBarLeafspringAxle	Axle|Inertia	n	0.40000000000000002

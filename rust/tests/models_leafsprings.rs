@@ -1,13 +1,17 @@
-//! CityBus_LeafspringAxle against its description in
-//! [chrono_rs::vehicle_models], read by the existing LeafSpec reader.
-//! Generator: src/tests/rust/models-leafsprings.sh. models-leafsprings.csv:
-//! variant, then 33 values (see the generator). models-leafsprings-forces.csv:
+//! CityBus_LeafspringAxle, and the block of UAZBUS_LeafspringAxle,
+//! CityBus_ToeBarLeafspringAxle and UAZBUS_ToeBarLeafspringAxle, against their
+//! descriptions in [chrono_rs::vehicle_models], read by the existing LeafSpec
+//! reader. Generator: src/tests/rust/models-leafsprings.sh.
+//! models-leafsprings.csv: variant, then 33 values (see the generator).
+//! models-leafsprings-toebar.csv: variant, then the 33 values of the knuckle,
+//! tierod and draglink of a toe-bar class. models-leafsprings-forces.csv:
 //! variant, element (0 spring, 1 shock), length, velocity, force of the class
 //! functor and force of the functor that the C++ JSON template builds from
 //! the description.
 //!
 //! The port force law must give the class force at every sample. The stop
-//! curve of CityBus_SpringForceRear, which ends at 12500 N for 0.05 m, is in
+//! curve of CityBus_SpringForceRear (and of its copies in the other three
+//! classes), which ends at 12500 N for 0.05 m, is in
 //! the port keys "Bump Stop Curve Data" and "Rebound Stop Curve Data" of
 //! [chrono_rs::tsda]; the C++ JSON template ignores them and applies its
 //! default curve, which rises to 125000 N at 0.06 m. The template force,
@@ -18,9 +22,16 @@
 use chrono_rs::{axle::LeafSpec, math::Vec3, vehicle_models};
 
 const TOLERANCE: f64 = 1e-12;
+/// Classes of the variants, in the order of the generator.
+const CLASSES: [&str; 4] = [
+    "CityBus_LeafspringAxle",
+    "UAZBUS_LeafspringAxle",
+    "CityBus_ToeBarLeafspringAxle",
+    "UAZBUS_ToeBarLeafspringAxle",
+];
 
-fn spec() -> LeafSpec {
-    LeafSpec::from_json(&vehicle_models::json("CityBus_LeafspringAxle").unwrap()).unwrap()
+fn spec(variant: usize) -> LeafSpec {
+    LeafSpec::from_json(&vehicle_models::json(CLASSES[variant]).unwrap()).unwrap()
 }
 
 fn xyz(v: &mut Vec<f64>, x: Vec3) {
@@ -28,7 +39,6 @@ fn xyz(v: &mut Vec<f64>, x: Vec3) {
 }
 
 fn values(s: &LeafSpec) -> Vec<f64> {
-    assert!(s.steering.is_none());
     let mut v = vec![s.spindle.mass];
     xyz(&mut v, s.spindle.com);
     xyz(&mut v, s.spindle.inertia);
@@ -48,29 +58,76 @@ fn values(s: &LeafSpec) -> Vec<f64> {
     v
 }
 
+fn toebar_values(s: &LeafSpec) -> Vec<f64> {
+    let t = s.steering.unwrap();
+    let mut v = vec![t.knuckle.mass];
+    xyz(&mut v, t.knuckle.com);
+    xyz(&mut v, t.knuckle.inertia);
+    v.push(t.knuckle.radius);
+    for p in [
+        t.lower,
+        t.upper,
+        t.drag_knuckle,
+        t.drag_chassis,
+        t.tierod_knuckle,
+    ] {
+        xyz(&mut v, p);
+    }
+    for part in [t.tierod, t.draglink] {
+        v.extend([part.mass, part.radius]);
+        xyz(&mut v, part.inertia);
+    }
+    v
+}
+
+fn rows(text: &str) -> Vec<Vec<f64>> {
+    text.lines()
+        .map(|line| line.split(',').map(|v| v.parse().unwrap()).collect())
+        .collect()
+}
+
 #[test]
 fn model_leafspring_matches_cpp() {
-    let text = include_str!("models-leafsprings.csv");
-    assert_eq!(text.lines().count(), 1);
-    let row: Vec<f64> = text.trim().split(',').map(|v| v.parse().unwrap()).collect();
-    assert_eq!(row.len(), 34);
-    assert_eq!(row[0], 0.);
-    let actual = values(&spec());
-    assert_eq!(actual.len(), 33);
-    for (i, a) in actual.iter().enumerate() {
-        assert_eq!(*a, row[1 + i], "value {i}");
+    let rows = rows(include_str!("models-leafsprings.csv"));
+    assert_eq!(rows.len(), CLASSES.len());
+    for (n, row) in rows.iter().enumerate() {
+        assert_eq!(row.len(), 34);
+        assert_eq!(row[0], n as f64);
+        let s = spec(n);
+        // Variants 2 and 3 are the toe-bar classes.
+        assert_eq!(s.steering.is_some(), n >= 2, "{}", CLASSES[n]);
+        let actual = values(&s);
+        assert_eq!(actual.len(), 33);
+        for (i, a) in actual.iter().enumerate() {
+            assert_eq!(*a, row[1 + i], "{} value {i}", CLASSES[n]);
+        }
+    }
+}
+
+#[test]
+fn model_toebar_parts_match_cpp() {
+    let rows = rows(include_str!("models-leafsprings-toebar.csv"));
+    assert_eq!(rows.len(), 2);
+    for row in &rows {
+        assert_eq!(row.len(), 34);
+        let n = row[0] as usize;
+        let actual = toebar_values(&spec(n));
+        for (i, a) in actual.iter().enumerate() {
+            assert_eq!(*a, row[1 + i], "{} value {i}", CLASSES[n]);
+        }
     }
 }
 
 #[test]
 fn model_leafspring_forces_match_cpp() {
-    let s = spec();
+    let specs: Vec<LeafSpec> = (0..CLASSES.len()).map(spec).collect();
     let text = include_str!("models-leafsprings-forces.csv");
     let (mut worst, mut gaps) = (0_f64, 0);
     for line in text.lines() {
         let row: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
         assert_eq!(row.len(), 6);
         let [length, velocity, class, template] = [row[2], row[3], row[4], row[5]];
+        let s = &specs[row[0] as usize];
         let law = if row[1] == 0. {
             &s.spring.law
         } else {
@@ -86,7 +143,7 @@ fn model_leafspring_forces_match_cpp() {
         );
         gaps += usize::from((class - template).abs() > TOLERANCE * class.abs().max(1.));
     }
-    assert_eq!(text.lines().count(), 65);
+    assert_eq!(text.lines().count(), 4 * 65);
     eprintln!(
         "{} forces, largest relative error {worst:e}; the C++ template differs at {gaps} samples",
         text.lines().count()
