@@ -1254,7 +1254,7 @@ pub(crate) fn project_stiff(
             // A newly inserted spinning mesh needs the same quaternion
             // derivative as in free flight, even if other bodies collide.
             || (coupled
-                && (old.rotation_state().is_some()
+                && (old.raw_quaternion().is_some()
                     || (old.mesh.is_some() && old.angular_velocity != Vec3::ZERO)));
         if !body.fixed {
             let velocity = Vec3::new(v[0], v[1], v[2]);
