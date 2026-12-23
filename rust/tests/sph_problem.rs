@@ -529,9 +529,11 @@ fn kernel_load(dr: &Drop, center: Vec3) -> (Vec3, Vec3) {
     kernel_load_with(dr, center, None)
 }
 
-/// [kernel_load] with, for `Some(zero_height)`, the initial particle pressure of
+/// The load of the compared kernels on the particles of the hand-off: with `None` the
+/// equation-of-state pressure of each particle density (the state of the midpoint evaluation,
+/// whose load the hand-off reports), with `Some(zero_height)` the initial particle pressure of
 /// DepthPressurePropertiesCallback (`rho0 g (zero_height - z)`, the pressure that the C++ hands to
-/// AddSphParticle) in place of the equation-of-state pressure of the running fluid.
+/// AddSphParticle and the first evaluation reads).
 fn kernel_load_with(dr: &Drop, center: Vec3, depth_pressure: Option<f64>) -> (Vec3, Vec3) {
     use chrono_rs::sph::boundary::{self, Markers, Method, Problem as Physics};
     use chrono_rs::sph::cfd::{self, State};
@@ -546,9 +548,16 @@ fn kernel_load_with(dr: &Drop, center: Vec3, depth_pressure: Option<f64>) -> (Ve
     let mu0 = d.fluid_props.viscosity;
     for q in s.fluid.particles() {
         if (q.position - center).norm() < radius + 2. * support {
-            let pressure = depth_pressure.map_or(q.pressure, |zero| {
-                rho0 * gravity.z.abs() * (zero - q.position.z)
-            });
+            // The midpoint evaluation of the hand-off takes the equation-of-state pressure of
+            // the density, as DensityEulerStep sets it in the half step.
+            let pressure = depth_pressure.map_or_else(
+                || {
+                    settings
+                        .eos
+                        .pressure(q.density, rho0, d.sph.max_velocity * 10., 0.)
+                },
+                |zero| rho0 * gravity.z.abs() * (zero - q.position.z),
+            );
             pos.push(q.position);
             rpm.push([q.density, pressure, mu0, -1.]);
         }
@@ -640,6 +649,30 @@ fn kernel_load_with(dr: &Drop, center: Vec3, depth_pressure: Option<f64>) -> (Ve
     (force, torque)
 }
 
+/// `build_fsi` hands each particle the state of DepthPressurePropertiesCallback, as
+/// ChFsiFluidSystemSPH::AddSPHParticle passes `props_cb->p0` to FsiDataManager::AddSphParticle:
+/// the pressure is `rho0 g (zero_height - z)`, not the equation-of-state pressure of the density
+/// (6679 Pa against 6615 Pa at z = 0.525 m for sphere_drop). Exact: one product and one sum.
+#[test]
+fn build_fsi_hands_each_particle_the_depth_pressure() {
+    use chrono_rs::mbs_yaml::fsi::FluidModel;
+    let dr = drop_setup(0.6);
+    let FluidModel::Sph(d) = sphere_drop().fluid_model else {
+        panic!("sphere_drop is an SPH case")
+    };
+    let (_, props) = Problem::from_description(&d).unwrap();
+    let zero = props.zero_height.unwrap();
+    let particles = dr.s.fluid.particles();
+    assert_eq!(particles.len(), dr.s.markers.sph.len());
+    for (q, &p) in particles.iter().zip(&dr.s.markers.sph) {
+        let depth = props.density * props.gravity.z.abs() * (zero - p.z);
+        let st = props.state(p).unwrap();
+        assert_eq!(st.pressure, depth);
+        assert_eq!(q.pressure, depth, "particle at {p:?}");
+        assert_eq!(q.density, st.density, "particle at {p:?}");
+    }
+}
+
 /// The body load of the first step against [kernel_load]. The step lasts 1e-12 s, so the state
 /// that the fluid uses is the initial one to about 1e-12 relative.
 ///
@@ -662,15 +695,13 @@ fn sphere_drop_first_load_matches_the_compared_kernels() {
 /// fluid and solver settings of sphere_drop, d0 = 0.025 m, h = d0), whose step `sph_run.rs`
 /// replays against the real kernels: its first body load equals the compared kernels of
 /// [kernel_load] started from the initial pressure of DepthPressurePropertiesCallback, 39 % of
-/// the buoyancy. The hand-off of `build_fsi` starts from the equation-of-state pressure of the
-/// particle density instead (6679 Pa against 6615 Pa at z = 0.525 m) and reports 40 %. Both are
-/// far below the buoyancy for the same reason: ProcessBody clears the fluid within one spacing of
+/// the buoyancy, and so does the hand-off of `build_fsi`, which starts from the same pressure.
+/// Both are far below the buoyancy: ProcessBody clears the fluid within one spacing of
 /// the sphere surface, so the fluid starts one to two spacings off the outer body markers (the
 /// test checks the gap), at the edge of the kernel support of 2h.
 ///
 /// Tolerance, declared before the comparison: 1e-9 relative, as the hand-off comparison above
-/// (measured difference printed); the hand-off load lies between 1 and 1.03 times the explicit
-/// one.
+/// (measured difference printed), for the explicit step and for the hand-off.
 #[test]
 fn sphere_drop_first_load_of_the_explicit_step_matches_the_kernels() {
     use chrono_rs::mbs_yaml::fsi::FluidModel;
@@ -685,7 +716,13 @@ fn sphere_drop_first_load_of_the_explicit_step_matches_the_kernels() {
     };
     let (mut p, props) = Problem::from_description(&d).unwrap();
     let zero = props.zero_height.unwrap();
-    let (hand_off, _) = kernel_load(&dr, Vec3::new(0., 0., 0.6));
+    let hand_off = {
+        let mut dr = drop_setup(0.6);
+        dr.s.coupling
+            .step(&mut dr.s.fluid, &mut dr.system, 1e-12)
+            .unwrap();
+        dr.s.coupling.load(dr.id).unwrap().force
+    };
     let (expected, _) = kernel_load_with(&dr, Vec3::new(0., 0., 0.6), Some(zero));
     let d0 = p.spacing();
     let sph = &d.sph;
@@ -762,8 +799,13 @@ fn sphere_drop_first_load_of_the_explicit_step_matches_the_kernels() {
         hand_off.z / buoyancy
     );
     assert!(error < 1e-9, "{got:?} against {expected:?}");
-    // The hand-off starts from the equation-of-state pressure and reports 2 % more.
-    assert!(hand_off.z > got.z && hand_off.z < 1.03 * got.z);
+    // The hand-off reports the load of the midpoint evaluation, as OnExchangeSolidForces reports
+    // the rates of the last force evaluation of the RK2 step.
+    let (last, _) = rec.loads[1][0];
+    println!("explicit step last-stage load {last:?}");
+    let hand_off_error = (hand_off - last).norm() / last.norm();
+    println!("hand-off relative difference {hand_off_error}");
+    assert!(hand_off_error < 1e-9, "{hand_off:?} against {last:?}");
 }
 
 /// Coupling::load reports the torque about the center of mass. The sphere sits 0.05 m off the

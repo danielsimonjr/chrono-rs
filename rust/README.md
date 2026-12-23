@@ -8070,8 +8070,9 @@ ChFsiFluidSystemSPH (`sph::problem::marker_mass`) and the initial state of the d
 a new fixed ground body and the body markers of CreateRigidBodyBce to their bodies, relative to the center of mass, in
 an `fsi::Coupling`. `sph_problem.rs` runs sphere_drop of `data/yaml/fsi` for 20 steps with the sphere in the fluid and
 compares the first body force and its torque about the center of mass with the Adami state and CfdCalcRHS_D of
-`sph::boundary` and `sph::cfd` (2.4e-11 and 8.7e-12 relative). At `d0_multiplier = 1` that load is 40 % of the
-buoyancy of the sphere. Particle shifting is not handed on.
+`sph::boundary` and `sph::cfd` (2.4e-11 and 8.7e-12 relative). Each particle starts with the pressure of
+DepthPressurePropertiesCallback, as AddSPHParticle stores it. At `d0_multiplier = 1` the load of the midpoint
+evaluation, which the coupling hands on, is 40 % of the buoyancy of the sphere. Particle shifting is not handed on.
 
 `createSphRun(source, options)` is the explicit step of ChFsiFluidSystemSPH (`sph::run::System` natively, built by
 `System::from_problem`): SphFluidDynamics::DoStepDynamics with the Euler or RK2 scheme for a fluid (`problem: "cfd"`) or
@@ -8084,8 +8085,10 @@ sets the body state of SphBceManager: position, quaternion, velocity and acceler
 acceleration in body axes). In its first step that sphere feels -5.8, 57.2 and 24.6 N at d0 = 0.04, 0.02 and
 0.01 m against its 70.9 N of buoyancy, in the C++ as in the port, and the load does not settle within the 20 steps
 (-13.8 N at 0.04 m, 36.2 N at 0.02 m). At the 0.025 m of sphere_drop the first load is 27.6 N, 39 % of the buoyancy
-(`sph_problem.rs`); the 28.1 N of `build_fsi` differs by its initial pressure, taken from the equation of state
-instead of the depth pressure of DepthPressurePropertiesCallback. ProcessBody removes the fluid within one spacing of
+(`sph_problem.rs`). That is the load of the first force evaluation, which reads the depth pressure of
+DepthPressurePropertiesCallback. ChFsiFluidSystemSPH::OnExchangeSolidForces hands on the rates of the last force
+evaluation of the step, which reads the equation-of-state pressure of the half step: 28.1 N for RK2, in the explicit
+step and in `build_fsi`, which both start from the depth pressure. ProcessBody removes the fluid within one spacing of
 the body (`InsidePoint(..., m_spacing)` in ChFsiProblemSPH.cpp), so the fluid starts one to two spacings off the
 outer body markers, at the edge of the kernel support of 2h with h = d0, and the load depends on how the lattice
 meets the sphere. A system holds at most 2^15 markers in Wasm.

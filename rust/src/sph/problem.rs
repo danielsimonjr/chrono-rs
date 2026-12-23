@@ -1282,7 +1282,7 @@ impl Problem {
         for &p in &markers.sph {
             let st = props.state(p).ok_or(Error::InvalidInput)?;
             fluid
-                .add_particle(p, st.velocity, st.density)
+                .add_particle_with_pressure(p, st.velocity, st.density, st.pressure)
                 .ok_or(Error::InvalidInput)?;
         }
         // The ground and the bodies go to a copy, which replaces the system on success.
