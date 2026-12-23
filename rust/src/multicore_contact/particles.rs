@@ -39,11 +39,13 @@ pub const MAX_PARTICLES: usize = 4096;
 pub const MAX_NEIGHBORS: usize = 64;
 /// Most cells of the particle grid (`ff_bin_starts` of C++).
 pub const MAX_PARTICLE_CELLS: i64 = i32::MAX as i64;
-/// Most entries of the rows of one container in one step (nine per
+/// Most entries of the rows of a step with a container: nine per
 /// rigid-particle row, six per particle-particle row, three per neighbour
 /// in a density row and nine per neighbour in the three viscous rows of a
-/// particle), counted before the rows are built so that one step of the
-/// largest accepted container stays below 96 MiB in Wasm.
+/// particle, counted before these rows are built, and with them the entries
+/// of the contact, bilateral and shaft rows. A system keeps the rows of its
+/// last step while it builds the next, and at this limit repeated steps stay
+/// below 96 MiB in Wasm.
 pub const MAX_ROW_ENTRIES: usize = 3 << 18;
 
 /// The public fields of `Ch3DOFContainer` and `ChParticleContainer`, with
@@ -500,6 +502,7 @@ fn fluid_rows(
     let put = |row: &mut Vec<(usize, f64)>, values: &[(usize, Vec3)]| {
         let mut values = values.to_vec();
         values.sort_by_key(|e| e.0);
+        row.reserve_exact(3 * values.len());
         for (b, v) in values {
             let col = offset + 3 * b;
             row.extend([(col, v.x), (col + 1, v.y), (col + 2, v.z)]);
@@ -887,6 +890,7 @@ impl ParticleContainer {
             let rigid = 6 * c.body;
             let particle = offset + 3 * c.particle;
             let mut set = |row: usize, d: Vec3, t: Vec3| {
+                rows[row].reserve_exact(9);
                 put(&mut rows[row], rigid, neg(d));
                 put(&mut rows[row], rigid + 3, t);
                 put(&mut rows[row], particle, d);
@@ -913,11 +917,14 @@ impl ParticleContainer {
             let len = length(xij);
             let u = neg(Vec3::new(xij.x / len, xij.y / len, xij.z / len));
             let row = nb_rows + i;
+            rows[row].reserve_exact(6);
             put(&mut rows[row], offset + 3 * a, neg(u));
             put(&mut rows[row], offset + 3 * b, u);
             if pair_friction {
                 let (v, w) = orthogonalize(u);
                 let t = nb_rows + npp + 2 * i;
+                rows[t].reserve_exact(6);
+                rows[t + 1].reserve_exact(6);
                 put(&mut rows[t], offset + 3 * a, neg(v));
                 put(&mut rows[t], offset + 3 * b, v);
                 put(&mut rows[t + 1], offset + 3 * a, neg(w));

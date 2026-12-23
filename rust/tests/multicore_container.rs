@@ -413,7 +413,7 @@ fn container_functions_give_the_hand_computed_values() {
             let input = NodeInput {
                 particles: 2,
                 mass,
-                rows: &rows,
+                rows: rows.clone(),
             };
             let nodes = Some(input);
             RigidRigid::with_nodes(
@@ -468,4 +468,62 @@ fn container_functions_give_the_hand_computed_values() {
             assert_eq!(start, [5.; 3]);
         }
     }
+}
+
+#[test]
+fn a_step_with_a_container_bounds_the_entries_of_all_rows() {
+    // 2^18 free rows of three entries hold MAX_ROW_ENTRIES; a bilateral row
+    // beside them passes it, and one container entry less makes no room for
+    // its twelve.
+    use chrono_rs::multicore_contact::constraints::BilateralRow;
+    use chrono_rs::multicore_contact::particles::MAX_ROW_ENTRIES;
+    let body = Body {
+        position: Vec3::ZERO,
+        rotation: Quat::IDENTITY,
+        active: true,
+        inverse_mass: 1.,
+        inverse_inertia: [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+    };
+    let count = MAX_ROW_ENTRIES / 3;
+    let row = BilateralRow {
+        bodies: [0, 1],
+        jacobian: [[1.; 6]; 2],
+        rhs: 0.,
+    };
+    let build = |short: usize, links: &[BilateralRow]| {
+        let mut rows = vec![vec![(12, 1.), (13, 1.), (14, 1.)]; count];
+        rows[..short].iter_mut().for_each(Vec::clear);
+        let block = NodeRows {
+            free: count,
+            particles: 1,
+            ..NodeRows::default()
+        };
+        let input = NodeInput {
+            particles: 1,
+            mass: 1.,
+            rows: ParticleRows {
+                rows,
+                bias: vec![0.; count],
+                compliance: vec![0.; count],
+                block,
+                ..ParticleRows::default()
+            },
+        };
+        let (mode, bodies) = (Mode::Normal, [body; 2]);
+        RigidRigid::with_nodes(
+            mode,
+            &[],
+            &[],
+            links,
+            Some(input),
+            &bodies,
+            0.1,
+            0.,
+            1.,
+            true,
+        )
+    };
+    assert!(build(0, &[]).is_some());
+    assert!(build(3, &[row]).is_none());
+    assert!(build(4, &[row]).is_some());
 }

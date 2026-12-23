@@ -200,8 +200,8 @@ pub extern "C" fn multicore_rigid_rigid(
         data.extend_from_slice(built.bias());
         data.extend_from_slice(built.problem().compliance());
         data.extend_from_slice(&m_invk);
-        data.extend(flat(built.d_t()));
-        data.extend(flat(built.m_inv_d()));
+        data.extend(flat(&built.d_t()));
+        data.extend(flat(&built.m_inv_d()));
         data.extend_from_slice(&forces);
         built.d_t().len() as i32
     })

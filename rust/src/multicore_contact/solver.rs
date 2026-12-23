@@ -43,7 +43,7 @@ pub const MAX_ITERATIONS: usize = 10_000;
 
 // Row-major sparse matrix in Eigen storage order.
 #[derive(Clone, Debug)]
-struct Csr {
+pub(super) struct Csr {
     start: Vec<usize>,
     col: Vec<usize>,
     val: Vec<f64>,
@@ -72,6 +72,100 @@ impl Csr {
             col: entries.iter().map(|e| e.1).collect(),
             val: entries.iter().map(|e| e.2).collect(),
         })
+    }
+
+    // The rows of `rows`, each ascending by column, with every column below
+    // `cols`: `None` for a value that is not finite or too many entries.
+    pub(super) fn from_rows<'a>(
+        cols: usize,
+        rows: impl Iterator<Item = &'a [(usize, f64)]> + Clone,
+    ) -> Option<Self> {
+        let count = rows.clone().try_fold(0usize, |n, r| {
+            let n = n.checked_add(r.len())?;
+            let sorted = r.windows(2).all(|w| w[0].0 < w[1].0);
+            let valid = r.iter().all(|e| e.0 < cols && e.1.is_finite());
+            (n <= MAX_ENTRIES && sorted && valid).then_some(n)
+        })?;
+        let mut out = Self {
+            start: vec![0],
+            col: Vec::with_capacity(count),
+            val: Vec::with_capacity(count),
+        };
+        for r in rows {
+            out.col.extend(r.iter().map(|e| e.0));
+            out.val.extend(r.iter().map(|e| e.1));
+            out.start.push(out.col.len());
+        }
+        Some(out)
+    }
+
+    // The transposed matrix, `cols` rows; each row keeps ascending columns.
+    fn transposed(&self, cols: usize) -> Self {
+        let mut start = vec![0; cols + 1];
+        for &c in &self.col {
+            start[c + 1] += 1;
+        }
+        for c in 0..cols {
+            start[c + 1] += start[c];
+        }
+        let mut next = start.clone();
+        let mut col = vec![0; self.col.len()];
+        let mut val = vec![0.; self.val.len()];
+        for r in 0..self.start.len() - 1 {
+            for (c, v) in self.row(r) {
+                col[next[c]] = r;
+                val[next[c]] = v;
+                next[c] += 1;
+            }
+        }
+        Self { start, col, val }
+    }
+
+    // `M^-1 D` for this `D^T` and the rows of `m_inv`: the conservative
+    // sparse product of Eigen (each value sums its terms in the order of the
+    // row of M^-1; `full`) or the scaled copy of D (a diagonal M^-1).
+    // `None` for a value that is not finite or too many entries.
+    pub(super) fn m_inv_d(&self, m_inv: &[Vec<(usize, f64)>], full: bool) -> Option<Self> {
+        let d = self.transposed(m_inv.len());
+        let total = self.start.len() - 1;
+        let mut out = Self {
+            start: vec![0],
+            col: Vec::with_capacity(d.col.len()),
+            val: Vec::with_capacity(d.col.len()),
+        };
+        let mut values = vec![0.; total];
+        let mut mark = vec![usize::MAX; total];
+        let mut cols = Vec::new();
+        for (i, row) in m_inv.iter().enumerate() {
+            cols.clear();
+            for &(k, y) in row {
+                for (j, x) in d.row(k) {
+                    if !full || mark[j] != i {
+                        mark[j] = i;
+                        values[j] = x * y;
+                        cols.push(j);
+                    } else {
+                        values[j] += x * y;
+                    }
+                }
+            }
+            cols.sort_unstable();
+            if out.col.len() + cols.len() > MAX_ENTRIES
+                || cols.iter().any(|&j| !values[j].is_finite())
+            {
+                return None;
+            }
+            out.col.extend_from_slice(&cols);
+            out.val.extend(cols.iter().map(|&j| values[j]));
+            out.start.push(out.col.len());
+        }
+        Some(out)
+    }
+
+    fn entries(&self) -> Vec<(usize, usize, f64)> {
+        (0..self.start.len() - 1)
+            .flat_map(|r| self.row(r).map(move |(c, v)| (r, c, v)))
+            .collect()
     }
 
     fn row(&self, r: usize) -> impl Iterator<Item = (usize, f64)> + '_ {
@@ -411,12 +505,35 @@ impl SchurProblem {
             || dof > MAX_DOF
             || bilaterals > super::constraints::MAX_BILATERALS
             || nodes.rows() > MAX_NODE_ROWS
+        {
+            return None;
+        }
+        let rows = mode.width() * contacts.len() + bilaterals + nodes.rows();
+        let d_t = Csr::new(rows, dof, d_t)?;
+        let m_inv_d = Csr::new(dof, rows, m_inv_d)?;
+        Self::from_csr(mode, contacts, bilaterals, nodes, d_t, m_inv_d, e.to_vec())
+    }
+
+    // [`Self::with_nodes`] with the matrices as stored.
+    pub(super) fn from_csr(
+        mode: Mode,
+        contacts: &[[f64; 4]],
+        bilaterals: usize,
+        nodes: NodeRows,
+        d_t: Csr,
+        m_inv_d: Csr,
+        e: Vec<f64>,
+    ) -> Option<Self> {
+        if contacts.len() > MAX_CONTACTS
+            || m_inv_d.start.len() - 1 > MAX_DOF
+            || bilaterals > super::constraints::MAX_BILATERALS
+            || nodes.rows() > MAX_NODE_ROWS
             || !nodes.valid()
         {
             return None;
         }
         let rows = mode.width() * contacts.len() + bilaterals + nodes.rows();
-        if e.len() != rows || !e.iter().all(|v| v.is_finite()) {
+        if e.len() != rows || d_t.start.len() - 1 != rows || !e.iter().all(|v| v.is_finite()) {
             return None;
         }
         let mut list = Vec::with_capacity(contacts.len());
@@ -440,15 +557,37 @@ impl SchurProblem {
             contacts: list,
             bilaterals,
             nodes,
-            d_t: Csr::new(rows, dof, d_t)?,
-            m_inv_d: Csr::new(dof, rows, m_inv_d)?,
-            e: e.to_vec(),
+            d_t,
+            m_inv_d,
+            e,
         })
     }
 
     /// Number of constraint rows.
     pub fn size(&self) -> usize {
         self.e.len()
+    }
+
+    /// Entries of D^T as (row, column, value) in storage order.
+    pub fn d_t(&self) -> Vec<(usize, usize, f64)> {
+        self.d_t.entries()
+    }
+
+    /// Entries of M^-1 D as (row, column, value) in storage order.
+    pub fn m_inv_d(&self) -> Vec<(usize, usize, f64)> {
+        self.m_inv_d.entries()
+    }
+
+    // D.middleCols(rows) times x.segment(rows), one sum per velocity column
+    // over the rows in ascending order.
+    pub(super) fn transposed_product(&self, rows: std::ops::Range<usize>, x: &[f64]) -> Vec<f64> {
+        let mut sums = vec![0.; self.m_inv_d.start.len() - 1];
+        for k in rows {
+            for (d, v) in self.d_t.row(k) {
+                sums[d] += v * x[k];
+            }
+        }
+        sums
     }
 
     /// The compliance diagonal E.

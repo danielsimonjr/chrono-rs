@@ -916,12 +916,19 @@ impl SystemNsc {
             }
             _ => None,
         };
-        let nodes = match (particles, &node_rows) {
-            (Some(p), Some(rows)) => Some(NodeInput {
-                particles: p.len(),
-                mass: p.settings().mass,
-                rows,
-            }),
+        // The first density row in the block and the densities of a fluid.
+        let mut density_offset = 0;
+        let mut density = Vec::new();
+        let nodes = match (particles, node_rows) {
+            (Some(p), Some(mut rows)) => {
+                density_offset = rows.density_start;
+                density = std::mem::take(&mut rows.density);
+                Some(NodeInput {
+                    particles: p.len(),
+                    mass: p.settings().mass,
+                    rows,
+                })
+            }
             _ => None,
         };
         let inverse_inertia = self.shafts.inverse_inertia(self.compiled_quirks);
@@ -949,9 +956,7 @@ impl SystemNsc {
         let n = problem.size();
         let mut gamma = vec![0.; n];
         // PreSolve of a fluid: the warm start of its density rows.
-        let density_start = problem.unilaterals()
-            + problem.bilaterals()
-            + node_rows.as_ref().map_or(0, |r| r.density_start);
+        let density_start = problem.unilaterals() + problem.bilaterals() + density_offset;
         if let Some(p) = particles {
             p.warm_start(&mut gamma, density_start);
         }
@@ -1007,9 +1012,8 @@ impl SystemNsc {
                 report.residual = out.residual;
             }
             // PostSolve of a fluid, before ComputeImpulses.
-            if let (Some(p), Some(nb), Some(r)) = (particles, &neighbors, &node_rows) {
+            if let (Some(p), Some(nb)) = (particles, &neighbors) {
                 if p.fluid_settings().is_some() {
-                    let density = r.density.clone();
                     fluid = Some(p.post_solve(
                         nb,
                         &mut gamma,

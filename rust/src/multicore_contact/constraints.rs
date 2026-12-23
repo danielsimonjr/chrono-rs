@@ -10,7 +10,7 @@
 //! frame (rad/s).
 
 use super::particles::ParticleRows;
-use super::solver::SchurProblem;
+use super::solver::{Csr, SchurProblem};
 use super::{Contact, ContactBatch, Mode};
 use crate::collision::system::RigidContact;
 use crate::math::{Quat, Vec3};
@@ -159,8 +159,6 @@ pub struct RigidRigid {
     bias: Vec<f64>,
     // Rows of M^-1 in storage order.
     m_inv: Vec<Vec<(usize, f64)>>,
-    d_t: Vec<(usize, usize, f64)>,
-    m_inv_d: Vec<(usize, usize, f64)>,
     // Rows of the contacts (`num_unilaterals`).
     unilaterals: usize,
     // Velocity columns of the bodies.
@@ -170,12 +168,13 @@ pub struct RigidRigid {
 }
 
 /// The particles of a 3-DOF container in one build: their number, the
-/// particle mass (kg) and the rows of the container.
-#[derive(Clone, Copy, Debug)]
-pub struct NodeInput<'a> {
+/// particle mass (kg) and the rows of the container, whose entries the
+/// build frees once D^T holds them.
+#[derive(Clone, Debug)]
+pub struct NodeInput {
     pub particles: usize,
     pub mass: f64,
-    pub rows: &'a ParticleRows,
+    pub rows: ParticleRows,
 }
 
 // Cross and Rotate of multicore_math (real3.h, real4.cpp) round as
@@ -272,7 +271,8 @@ impl RigidRigid {
     /// three velocity columns per particle after those of the bodies, with
     /// the inverse mass `1 / mass` of `ComputeInvMass`, and the rows of the
     /// container after the bilateral rows. `None` also for a row column
-    /// out of range or a mass whose inverse is not finite.
+    /// out of range, a mass whose inverse is not finite or more than
+    /// [`super::particles::MAX_ROW_ENTRIES`] entries in all rows.
     #[allow(clippy::too_many_arguments)]
     pub fn with_nodes(
         mode: Mode,
@@ -338,7 +338,7 @@ impl RigidRigid {
         {
             return None;
         }
-        let np = nodes.map_or(0, |n| n.particles);
+        let np = nodes.as_ref().map_or(0, |n| n.particles);
         let rigid_dof = 6 * nb;
         let shaft_base = rigid_dof;
         let particle_base = rigid_dof + shafts.len();
@@ -348,8 +348,8 @@ impl RigidRigid {
             .iter()
             .map(|r| r.entries(nb, shafts.inverse_inertia.len(), shaft_base))
             .collect::<Option<_>>()?;
-        if let Some(n) = nodes {
-            let r = n.rows;
+        if let Some(n) = &nodes {
+            let r = &n.rows;
             let rows = r.block.rows();
             if np > super::particles::MAX_PARTICLES
                 || !(n.mass.is_finite() && n.mass > 0. && (1.0 / n.mass).is_finite())
@@ -417,10 +417,8 @@ impl RigidRigid {
         let conj = |q: Quat| Quat::new(q.w, -q.x, -q.y, -q.z);
         let width = mode.width();
         let unilaterals = width * nc;
-        let node_rows = nodes.map_or(0, |n| n.rows.rows.len());
         let links = bilaterals.len() + shaft_entries.len();
-        let total = unilaterals + links + node_rows;
-        let mut rows: Vec<Vec<(usize, f64)>> = vec![Vec::new(); total];
+        let mut rows: Vec<Vec<(usize, f64)>> = vec![Vec::new(); unilaterals + links];
         for (i, c) in contacts.iter().enumerate() {
             let (a, b) = c.bodies;
             let (qa, qb) = (conj(bodies[a].rotation), conj(bodies[b].rotation));
@@ -471,14 +469,19 @@ impl RigidRigid {
         }
         let first = unilaterals + bilaterals.len();
         rows[first..first + shaft_entries.len()].clone_from_slice(&shaft_entries);
-        if let Some(n) = nodes {
-            rows[unilaterals + links..].clone_from_slice(&n.rows.rows);
+        let mut nodes = nodes;
+        let container = nodes
+            .as_mut()
+            .map_or(Vec::new(), |n| std::mem::take(&mut n.rows.rows));
+        // The container and the other rows of the step share one limit.
+        if !container.is_empty() {
+            let entries: usize = rows.iter().chain(&container).map(Vec::len).sum();
+            if entries > super::particles::MAX_ROW_ENTRIES {
+                return None;
+            }
         }
-        let d_t: Vec<_> = rows
-            .iter()
-            .enumerate()
-            .flat_map(|(i, r)| r.iter().map(move |&(c, v)| (i, c, v)))
-            .collect();
+        let d_t = Csr::from_rows(dof, rows.iter().chain(&container).map(Vec::as_slice))?;
+        drop((rows, container));
 
         // ComputeInvMassMatrix: zero values (kept as entries) when inactive.
         let mut m_inv = Vec::with_capacity(6 * nb);
@@ -506,39 +509,12 @@ impl RigidRigid {
         }
         let motors = shaft_base + shafts.inverse_inertia.len();
         m_inv.extend((motors..particle_base).map(|k| vec![(k, 1.0)]));
-        if let Some(n) = nodes {
+        if let Some(n) = &nodes {
             let inv = 1.0 / n.mass;
             m_inv.extend((particle_base..dof).map(|k| vec![(k, inv)]));
         }
 
-        // M^-1 D: the conservative sparse product (full tensor) or the
-        // scaled copy of D (diagonal), in storage order.
-        let mut d_rows: Vec<Vec<(usize, f64)>> = vec![Vec::new(); dof];
-        for &(i, c, v) in &d_t {
-            d_rows[c].push((i, v));
-        }
-        let mut m_inv_d = Vec::with_capacity(d_t.len());
-        let mut values = vec![0.; total];
-        let mut mark = vec![usize::MAX; total];
-        for (i, row) in m_inv.iter().enumerate() {
-            let mut cols = Vec::new();
-            for &(k, y) in row {
-                for &(j, x) in &d_rows[k] {
-                    if !full_inertia {
-                        values[j] = x * y;
-                        cols.push(j);
-                    } else if mark[j] != i {
-                        mark[j] = i;
-                        values[j] = x * y;
-                        cols.push(j);
-                    } else {
-                        values[j] += x * y;
-                    }
-                }
-            }
-            cols.sort_unstable();
-            m_inv_d.extend(cols.iter().map(|&j| (i, j, values[j])));
-        }
+        let m_inv_d = d_t.m_inv_d(&m_inv, full_inertia)?;
         let friction: Vec<[f64; 4]> = materials
             .iter()
             .map(|m| [m.friction[0], m.friction[1], m.friction[2], m.cohesion])
@@ -549,19 +525,16 @@ impl RigidRigid {
         bias.extend(bilaterals.iter().map(|r| r.rhs));
         // Build_b: GetRightHandSide of a shaft row, 0 + (1/h) 0.
         bias.resize(unilaterals + links, 0.);
-        if let Some(n) = nodes {
+        if let Some(n) = &nodes {
             e.extend_from_slice(&n.rows.compliance);
             bias.extend_from_slice(&n.rows.bias);
         }
-        let block = nodes.map(|n| n.rows.block.clone()).unwrap_or_default();
-        let problem =
-            SchurProblem::with_nodes(mode, &friction, links, block, dof, &d_t, &m_inv_d, &e)?;
+        let block = nodes.map(|n| n.rows.block).unwrap_or_default();
+        let problem = SchurProblem::from_csr(mode, &friction, links, block, d_t, m_inv_d, e)?;
         Some(Self {
             problem,
             bias,
             m_inv,
-            d_t,
-            m_inv_d,
             unilaterals,
             rigid_dof,
             particle_base,
@@ -580,13 +553,13 @@ impl RigidRigid {
     }
 
     /// Entries of D^T in storage order.
-    pub fn d_t(&self) -> &[(usize, usize, f64)] {
-        &self.d_t
+    pub fn d_t(&self) -> Vec<(usize, usize, f64)> {
+        self.problem.d_t()
     }
 
     /// Entries of M^-1 D in storage order.
-    pub fn m_inv_d(&self) -> &[(usize, usize, f64)] {
-        &self.m_inv_d
+    pub fn m_inv_d(&self) -> Vec<(usize, usize, f64)> {
+        self.problem.m_inv_d()
     }
 
     /// `M_invk = v + M^-1 hf`: the free velocity from the velocity `v` and
@@ -624,10 +597,7 @@ impl RigidRigid {
         if gamma.len() != self.problem.size() || !(step.is_finite() && step > 0.) {
             return None;
         }
-        let mut sums = vec![0.; self.m_inv.len()];
-        for &(k, d, v) in self.d_t.iter().take_while(|e| e.0 < self.unilaterals) {
-            sums[d] += v * gamma[k];
-        }
+        let mut sums = self.problem.transposed_product(0..self.unilaterals, gamma);
         sums.truncate(self.rigid_dof);
         let out: Vec<f64> = sums.iter().map(|f| f / step).collect();
         out.iter().all(|v| v.is_finite()).then_some(out)
@@ -653,11 +623,7 @@ impl RigidRigid {
         {
             return None;
         }
-        let mut sums = vec![0.; self.m_inv.len()];
-        let first = self.d_t.partition_point(|e| e.0 < rows.start);
-        for &(k, d, v) in self.d_t[first..].iter().take_while(|e| e.0 < rows.end) {
-            sums[d] += v * gamma[k];
-        }
+        let sums = self.problem.transposed_product(rows, gamma);
         let out: Vec<f64> = sums.iter().map(|f| f / step).collect();
         out.iter().all(|v| v.is_finite()).then_some(out)
     }
