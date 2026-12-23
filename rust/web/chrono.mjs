@@ -24788,8 +24788,63 @@ function multicoreParticleForces(wasm, kind) {
     return Array.from({ length: n / 3 }, (_, i) => Array.from(out.subarray(3 * i, 3 * i + 3)));
 }
 
-function setMulticoreParticles(wasm, { positions, velocities = [], fluid, ...settings }) {
+// The fields of the container that no step reads, with the values of both
+// constructors: {elastic: {yieldStress, nu, youngsModulus,
+// hardeningCoefficient, lameLambda, lameMu, thetaS, thetaC, alphaFlip},
+// shearTensor (3 × 3 rows per particle of a fluid, or []), shearTrace (one
+// value per particle of a fluid, or []), startRow}. C++ leaves yield_stress
+// and start_row unset; they start at 0. startRow is replaced by each step.
+const MULTICORE_CONTAINER = {
+    elastic: {
+        yieldStress: 0, nu: .2, youngsModulus: 1.4e5, hardeningCoefficient: 10, lameLambda: 1.4e5 * .2 / ((1 + .2) * (1 - 2 * .2)),
+        lameMu: 1.4e5 / (2 * (1 + .2)), thetaS: 7.5e-3, thetaC: 2.5e-2, alphaFlip: .95,
+    },
+    shearTensor: [], shearTrace: [], startRow: 0,
+};
+
+// The record of multicore_nsc_set_container for a container of `count`
+// particles: `fields` over `current`, refused before anything is written.
+function multicoreContainerRecord(count, fluid, current, fields) {
+    const { elastic = {}, shearTensor = current.shearTensor, shearTrace = current.shearTrace, startRow = current.startRow } = fields;
+    const names = Object.keys(MULTICORE_CONTAINER.elastic);
+    check(Object.keys(elastic).every(k => names.includes(k)));
+    const values = names.map(k => elastic[k] ?? current.elastic[k]);
+    for (const list of [shearTensor, shearTrace]) check(Array.isArray(list) && (list.length === 0 || (fluid && list.length === count)));
+    const tensors = shearTensor.flatMap(m => {
+        check(Array.isArray(m) && m.length === 3);
+        return m.flatMap(vector);
+    });
+    check(Number.isInteger(startRow) && startRow >= 0 && startRow <= 0xffffffff);
+    const record = [...values, ...tensors, ...shearTrace];
+    check(record.every(Number.isFinite));
+    return { record, tensors: shearTensor.length, traces: shearTrace.length, startRow };
+}
+
+function writeMulticoreContainer(wasm, { record, tensors, traces, startRow }) {
+    writeVectors(wasm, wasm.mesh_values, record);
+    check(wasm.multicore_nsc_set_container(tensors, traces, startRow));
+}
+
+// The container fields above with the rigid-particle contacts, the particle
+// pairs and the neighbour entries (the particle itself included) of the last
+// step.
+function multicoreContainer(wasm) {
+    const n = wasm.multicore_nsc_container();
+    check(n >= 15);
+    const out = Array.from(geometryResult(wasm, n));
+    const [startRow, rigidContacts, pairs, neighbors, tensors, traces] = out.slice(9, 15);
+    const at = 15 + 9 * tensors;
+    return {
+        elastic: Object.fromEntries(Object.keys(MULTICORE_CONTAINER.elastic).map((k, i) => [k, out[i]])),
+        shearTensor: Array.from({ length: tensors }, (_, i) => [0, 3, 6].map(r => out.slice(15 + 9 * i + r, 18 + 9 * i + r))),
+        shearTrace: out.slice(at, at + traces), startRow, rigidContacts, pairs, neighbors,
+    };
+}
+
+function setMulticoreParticles(wasm, { positions, velocities = [], fluid, elastic, shearTensor, shearTrace, startRow, ...settings }) {
     check(Array.isArray(positions) && positions.length <= 4096 && Array.isArray(velocities) && velocities.length <= positions.length);
+    const fields = multicoreContainerRecord(positions.length, fluid !== undefined, MULTICORE_CONTAINER,
+        { elastic, shearTensor, shearTrace, startRow });
     const {
         kernelRadius = .04, collisionEnvelope = 0, contactRecoverySpeed = 10, contactCohesion = 0, contactCompliance = 0,
         contactMu = 0, maxVelocity = 20, alpha = 0, family = [1, 0x7fff], mass = fluid ? 1 : .037037, mu = 0, cohesion = 0,
@@ -24802,6 +24857,7 @@ function setMulticoreParticles(wasm, { positions, velocities = [], fluid, ...set
     if (fluid === undefined) {
         writeVectors(wasm, wasm.mesh_values, base, records);
         check(wasm.multicore_nsc_set_particles(positions.length));
+        writeMulticoreContainer(wasm, fields);
         return;
     }
     const {
@@ -24812,6 +24868,7 @@ function setMulticoreParticles(wasm, { positions, velocities = [], fluid, ...set
     writeVectors(wasm, wasm.mesh_values, [...base, rho, viscosity, epsilon, tau, artificialPressure ? 1 : 0,
         artificialPressureK, artificialPressureDq, artificialPressureN, enableViscosity ? 1 : 0], records);
     check(wasm.multicore_nsc_set_fluid(positions.length));
+    writeMulticoreContainer(wasm, fields);
 }
 
 // The ChContactMaterialNSC values of a multicore shape record.
@@ -24942,6 +24999,29 @@ export async function createMulticoreSystem(source, {
                 position: Array.from(out.subarray(6 * i, 6 * i + 3)), velocity: Array.from(out.subarray(6 * i + 3, 6 * i + 6)),
             }));
         },
+        // SetPos and SetPosDt of one particle (insertion order) before the
+        // next step; a value left out is kept.
+        setParticle(index, { position, velocity }) {
+            const n = wasm.multicore_nsc_particles();
+            check(n >= 0 && Number.isInteger(index) && index >= 0 && 6 * index < n);
+            const now = Array.from(geometryResult(wasm, n).subarray(6 * index, 6 * index + 6));
+            writeVectors(wasm, wasm.mesh_values, [...vector(position ?? now.slice(0, 3)), ...vector(velocity ?? now.slice(3))]);
+            check(wasm.multicore_nsc_set_particle(index));
+        },
+        // The container fields that no step reads, startRow, and the
+        // rigid-particle contacts and particle pairs of the last step (see
+        // MULTICORE_CONTAINER); setContainer changes the fields given.
+        container: () => multicoreContainer(wasm),
+        setContainer(fields) {
+            const current = multicoreContainer(wasm);
+            const particles = wasm.multicore_nsc_particles() / 6;
+            writeMulticoreContainer(wasm, multicoreContainerRecord(particles, wasm.multicore_nsc_particle_forces(1) >= 0, current, fields));
+        },
+        // The virtual functions of Ch3DOFContainer that are empty in C++ and
+        // that no step calls; they change nothing.
+        computeDof: () => check(wasm.multicore_nsc_container_hook(0)),
+        innerSolve: () => check(wasm.multicore_nsc_container_hook(1)),
+        updateRhs: () => check(wasm.multicore_nsc_container_hook(2)),
         // GetFluidDensity: the densities of a fluid after the last step (sorted order).
         density() {
             const n = wasm.multicore_nsc_density();

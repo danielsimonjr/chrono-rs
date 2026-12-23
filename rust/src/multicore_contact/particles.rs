@@ -181,6 +181,69 @@ impl FluidSettings {
     }
 }
 
+/// The fields of `ChFluidContainer` and `ChParticleContainer` for an
+/// elastoplastic material. Both constructors set them alike and no step
+/// reads them: they are stored for the caller, one value apart from the
+/// other (changing `youngs_modulus` or `nu` leaves the Lamé parameters).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ElasticSettings {
+    /// Yield stress, Pa. Neither constructor sets it, so the compiled value
+    /// is indeterminate; it starts at 0 here.
+    pub yield_stress: f64,
+    /// Poisson ratio (0.2).
+    pub nu: f64,
+    /// Young's modulus, Pa (1.4e5).
+    pub youngs_modulus: f64,
+    /// Hardening coefficient (10).
+    pub hardening_coefficient: f64,
+    /// First Lamé parameter, Pa (E ν / ((1 + ν) (1 − 2 ν)) of the defaults).
+    pub lame_lambda: f64,
+    /// Second Lamé parameter, Pa (E / (2 (1 + ν)) of the defaults).
+    pub lame_mu: f64,
+    /// Critical stretch (7.5e-3).
+    pub theta_s: f64,
+    /// Critical compression (2.5e-2).
+    pub theta_c: f64,
+    /// Share of the FLIP velocity update (0.95).
+    pub alpha_flip: f64,
+}
+
+impl Default for ElasticSettings {
+    fn default() -> Self {
+        let (nu, e) = (0.2, 1.4e5);
+        Self {
+            yield_stress: 0.,
+            nu,
+            youngs_modulus: e,
+            hardening_coefficient: 10.,
+            lame_lambda: e * nu / ((1. + nu) * (1. - 2. * nu)),
+            lame_mu: e / (2. * (1. + nu)),
+            theta_s: 7.5e-3,
+            theta_c: 2.5e-2,
+            alpha_flip: 0.95,
+        }
+    }
+}
+
+impl ElasticSettings {
+    /// Every value finite.
+    pub fn valid(&self) -> bool {
+        [
+            self.yield_stress,
+            self.nu,
+            self.youngs_modulus,
+            self.hardening_coefficient,
+            self.lame_lambda,
+            self.lame_mu,
+            self.theta_s,
+            self.theta_c,
+            self.alpha_flip,
+        ]
+        .iter()
+        .all(|v| v.is_finite())
+    }
+}
+
 /// `Ch3DOFContainer` of one system, with the rows of `ChParticleContainer`
 /// or, given [`FluidSettings`], of `ChFluidContainer`: settings, positions
 /// (m) and velocities (m/s) in insertion order (`pos_3dof`, `vel_3dof`),
@@ -194,6 +257,10 @@ pub struct ParticleContainer {
     velocities: Vec<Vec3>,
     gamma_old: Vec<f64>,
     density: Vec<f64>,
+    elastic: ElasticSettings,
+    shear_tensor: Vec<[[f64; 3]; 3]>,
+    shear_trace: Vec<f64>,
+    start_row: u32,
 }
 
 /// Result of [`particle_neighbors`]: `particle_indices_3dof` (insertion
@@ -588,6 +655,81 @@ impl ParticleContainer {
         self.settings = settings;
         true
     }
+
+    /// The elastoplastic fields.
+    pub fn elastic(&self) -> &ElasticSettings {
+        &self.elastic
+    }
+
+    /// Replace the elastoplastic fields; false, with nothing changed, for a
+    /// value that is not finite.
+    pub fn set_elastic(&mut self, elastic: ElasticSettings) -> bool {
+        let ok = elastic.valid();
+        if ok {
+            self.elastic = elastic;
+        }
+        ok
+    }
+
+    /// `shear_tensor` of `ChFluidContainer`, row by row: empty until set.
+    /// No step reads or sizes it.
+    pub fn shear_tensor(&self) -> &[[[f64; 3]; 3]] {
+        &self.shear_tensor
+    }
+
+    /// Replace `shear_tensor` by one tensor per particle, or by none.
+    /// False, with nothing changed, for another count, a value that is not
+    /// finite or tensors on a particle container, which has no such field.
+    pub fn set_shear_tensor(&mut self, tensors: &[[[f64; 3]; 3]]) -> bool {
+        let ok = self.shear_count(tensors.len())
+            && tensors.iter().flatten().flatten().all(|v| v.is_finite());
+        if ok {
+            self.shear_tensor = tensors.to_vec();
+        }
+        ok
+    }
+
+    /// `shear_trace` of `ChFluidContainer`: empty until set. No step reads
+    /// or sizes it.
+    pub fn shear_trace(&self) -> &[f64] {
+        &self.shear_trace
+    }
+
+    /// Replace `shear_trace` by one value per particle, or by none; refused
+    /// as [`Self::set_shear_tensor`].
+    pub fn set_shear_trace(&mut self, traces: &[f64]) -> bool {
+        let ok = self.shear_count(traces.len()) && traces.iter().all(|v| v.is_finite());
+        if ok {
+            self.shear_trace = traces.to_vec();
+        }
+        ok
+    }
+
+    fn shear_count(&self, count: usize) -> bool {
+        count == 0 || (self.fluid.is_some() && count == self.len())
+    }
+
+    /// `start_row`: the first row of the container in the constraints of
+    /// the last step, after the contact and bilateral rows (`Setup3DOF`).
+    /// 0 before the first step, where the compiled value is indeterminate.
+    pub fn start_row(&self) -> u32 {
+        self.start_row
+    }
+
+    /// Set `start_row`. No row depends on it: the next step replaces it.
+    pub fn set_start_row(&mut self, row: u32) {
+        self.start_row = row;
+    }
+
+    /// `ComputeDOF`: empty in `Ch3DOFContainer`, overridden by neither
+    /// container and called by no step. Changes nothing.
+    pub fn compute_dof(&mut self) {}
+
+    /// `InnerSolve`: empty, as [`Self::compute_dof`].
+    pub fn inner_solve(&mut self) {}
+
+    /// `UpdateRhs`: empty, as [`Self::compute_dof`].
+    pub fn update_rhs(&mut self) {}
 
     /// Positions in insertion order, m.
     pub fn positions(&self) -> &[Vec3] {

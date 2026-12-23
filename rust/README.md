@@ -2811,6 +2811,23 @@ in Wasm the first five steps agree bit for bit and later ones within a few
 ulps (at most 6.8e-13 on densities near 1000 kg/m³); the cause is not
 established, the Wasm `pow` being the likely one.
 
+`SystemNsc::particles_mut` gives the installed container between steps, so
+`set_position` and `set_velocity` (`SetPos`, `SetPosDt`; `setParticle` in
+Wasm) act on the next step, and `container_counts` its rigid-particle
+contacts and particle pairs. The container also holds the fields that C++
+declares and no step reads: `ElasticSettings` (yield stress, Poisson ratio,
+Young's modulus, hardening coefficient, Lamé parameters, `theta_s`,
+`theta_c`, `alpha_flip`, stored apart from each other), `shear_tensor` and
+`shear_trace` (none or one per fluid particle) and `start_row`, the first
+container row of the last step. Wasm takes them in the `particles` option
+(`elastic`, `shearTensor`, `shearTrace`, `startRow`) and in `setContainer`,
+and `container()` returns them with the two counts. No C++ constructor sets
+`yield_stress` and `start_row`; both start at 0 here. `ComputeDOF`,
+`InnerSolve` and `UpdateRhs` are empty and nothing calls them; they are
+no-ops here. The [C++ comparison](tests/multicore_container.rs) checks the
+constructor values and 40 steps with moved particles bit for bit, natively
+and in Wasm.
+
 Three compiled defects are not reproduced unless `compiled_quirks` is set,
 or are refused: particles without any rigid shape crash the compiled step
 (ChNarrowphase.cpp:71 clears the rigid-particle counts that

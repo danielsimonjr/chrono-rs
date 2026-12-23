@@ -7,7 +7,7 @@ use crate::math::{Quat, Vec3};
 use crate::multicore_contact::constraints::{BilateralRow, MAX_BILATERALS};
 use crate::multicore_contact::links::{LinkLock, LockKind};
 use crate::multicore_contact::particles::{
-    FluidSettings, ParticleContainer, ParticleSettings, MAX_PARTICLES,
+    ElasticSettings, FluidSettings, ParticleContainer, ParticleSettings, MAX_PARTICLES,
 };
 use crate::multicore_contact::settings::SolverType;
 use crate::multicore_contact::shafts::{MotorVariable, Shaft, ShaftLink, ShaftSet};
@@ -882,6 +882,146 @@ pub extern "C" fn multicore_nsc_particles() -> i32 {
             Some(n)
         })
         .unwrap_or(-1)
+}
+
+/// Values of the elastoplastic fields of a container record.
+const ELASTIC: usize = 9;
+
+fn with_container<T>(f: impl FnOnce(&mut ParticleContainer) -> Option<T>) -> Option<T> {
+    SYSTEM.with_borrow_mut(|slot| f(slot.as_mut()?.particles_mut()?))
+}
+
+/// The fields of the installed container that no step reads
+/// ([`ElasticSettings`], [`ParticleContainer::set_shear_tensor`],
+/// [`ParticleContainer::set_shear_trace`]) and `start_row`, which the next
+/// step replaces. DATA holds the yield stress, Poisson ratio, Young's
+/// modulus, hardening coefficient, the Lamé parameters lambda and mu,
+/// theta_s, theta_c and alpha_flip, then `tensors` shear tensors of 9
+/// values row by row, then `traces` shear traces; both counts are 0 or, for
+/// a fluid, the particle count. False, with nothing changed, without a
+/// container, for another count or DATA length or a value that is not
+/// finite.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_set_container(
+    tensors: usize,
+    traces: usize,
+    start_row: u32,
+) -> bool {
+    if tensors > MAX_PARTICLES || traces > MAX_PARTICLES {
+        return false;
+    }
+    with_container(|c| {
+        DATA.with_borrow(|d| {
+            if d.len() != ELASTIC + 9 * tensors + traces {
+                return None;
+            }
+            let (e, rest) = d.split_at(ELASTIC);
+            let (shear, trace) = rest.split_at(9 * tensors);
+            let shear: Vec<[[f64; 3]; 3]> = shear
+                .as_chunks::<9>()
+                .0
+                .iter()
+                .map(|m| [[m[0], m[1], m[2]], [m[3], m[4], m[5]], [m[6], m[7], m[8]]])
+                .collect();
+            let elastic = ElasticSettings {
+                yield_stress: e[0],
+                nu: e[1],
+                youngs_modulus: e[2],
+                hardening_coefficient: e[3],
+                lame_lambda: e[4],
+                lame_mu: e[5],
+                theta_s: e[6],
+                theta_c: e[7],
+                alpha_flip: e[8],
+            };
+            let mut next = c.clone();
+            let ok = next.set_elastic(elastic)
+                && next.set_shear_tensor(&shear)
+                && next.set_shear_trace(trace);
+            ok.then(|| {
+                next.set_start_row(start_row);
+                *c = next;
+            })
+        })
+    })
+    .is_some()
+}
+
+/// The record of [`multicore_nsc_set_container`] with the counts of the
+/// last step: DATA receives the 9 elastoplastic values, `start_row`, the
+/// rigid-particle contacts, the particle pairs and the neighbour entries
+/// ([`SystemNsc::container_counts`]), the numbers of shear tensors and of
+/// shear traces, then the tensors and the traces; returns the DATA length,
+/// or -1 without a container.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_container() -> i32 {
+    SYSTEM
+        .with_borrow(|slot| {
+            let sys = slot.as_ref()?;
+            let c = sys.particles()?;
+            let counts = sys.container_counts()?;
+            let (e, tensors, traces) = (c.elastic(), c.shear_tensor(), c.shear_trace());
+            let mut out = Vec::new();
+            out.try_reserve_exact(ELASTIC + 6 + 9 * tensors.len() + traces.len())
+                .ok()?;
+            out.extend([
+                e.yield_stress,
+                e.nu,
+                e.youngs_modulus,
+                e.hardening_coefficient,
+                e.lame_lambda,
+                e.lame_mu,
+                e.theta_s,
+                e.theta_c,
+                e.alpha_flip,
+                f64::from(c.start_row()),
+                counts.rigid_contacts as f64,
+                counts.pairs as f64,
+                counts.neighbors as f64,
+                tensors.len() as f64,
+                traces.len() as f64,
+            ]);
+            out.extend(tensors.iter().flatten().flatten());
+            out.extend(traces);
+            Some(put(out))
+        })
+        .unwrap_or(-1)
+}
+
+/// `SetPos` and `SetPosDt` of particle `index` (insertion order) of the
+/// installed container: DATA holds the position (m) and the velocity (m/s).
+/// False, with nothing changed, without a container, for an index out of
+/// range or a value that is not finite.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_set_particle(index: usize) -> bool {
+    with_container(|c| {
+        DATA.with_borrow(|d| {
+            let &[x, y, z, u, v, w] = &d[..] else {
+                return None;
+            };
+            let velocity = Vec3::new(u, v, w);
+            let ok = velocity.is_finite() && c.set_position(index, Vec3::new(x, y, z));
+            (ok && c.set_velocity(index, velocity)).then_some(())
+        })
+    })
+    .is_some()
+}
+
+/// The empty virtual functions of `Ch3DOFContainer`, by `kind`: 0
+/// `ComputeDOF`, 1 `InnerSolve`, 2 `UpdateRhs`. They change nothing.
+/// False without a container or for another `kind`.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_container_hook(kind: u32) -> bool {
+    with_container(|c| {
+        match kind {
+            0 => c.compute_dof(),
+            1 => c.inner_solve(),
+            2 => c.update_rhs(),
+            _ => return None,
+        }
+        Some(())
+    })
+    .is_some()
 }
 
 /// `GetFluidDensity`: DATA receives the density of every particle of a

@@ -265,6 +265,17 @@ pub struct StepReport {
     pub residual: f64,
 }
 
+/// Contacts of the 3-DOF container in one step: with rigid shapes and
+/// between two particles (each pair once; a fluid has none).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ContainerCounts {
+    pub rigid_contacts: usize,
+    pub pairs: usize,
+    /// Entries of all neighbour lists, each particle itself included
+    /// (`num_particle_contacts`).
+    pub neighbors: usize,
+}
+
 /// What the last step left in the data manager: the contacts, the impulses
 /// and the rows they act on.
 #[derive(Clone, Debug)]
@@ -274,6 +285,8 @@ struct StepData {
     rows: RigidRigid,
     gamma: Vec<f64>,
     step: f64,
+    // Entries of the neighbour lists of the particles.
+    neighbors: usize,
 }
 
 /// `ChSystemMulticoreNSC` with its `ChCollisionSystemChronoMulticore` and
@@ -374,6 +387,33 @@ impl SystemNsc {
     /// The particle container, if any.
     pub fn particles(&self) -> Option<&ParticleContainer> {
         self.particles.as_ref()
+    }
+
+    /// The installed container for editing between steps: `SetPos` and
+    /// `SetPosDt` ([`ParticleContainer::set_position`],
+    /// [`ParticleContainer::set_velocity`]) act on the next step.
+    pub fn particles_mut(&mut self) -> Option<&mut ParticleContainer> {
+        self.particles.as_mut()
+    }
+
+    /// The counts of the container in the last step
+    /// (`num_rigid_particle_contacts` and `num_particle_contacts` of the
+    /// collision data and the particle pairs of `ChParticleContainer`); zero before the first step and after
+    /// a change of container or bodies, as [`Self::particle_contact_forces`].
+    /// `None` without a container.
+    pub fn container_counts(&self) -> Option<ContainerCounts> {
+        self.particles.as_ref()?;
+        Some(
+            self.last_nodes()
+                .map_or_else(ContainerCounts::default, |(d, ..)| {
+                    let n = d.rows.problem().nodes();
+                    ContainerCounts {
+                        rigid_contacts: n.boundary.len(),
+                        pairs: n.pairs,
+                        neighbors: d.neighbors,
+                    }
+                }),
+        )
     }
 
     /// `AddBody` with the collision model of the body: each shape with its
@@ -617,16 +657,23 @@ impl SystemNsc {
 
     // The 3-DOF rows of the last step: the step data, the first container
     // row, the body count and the particle count of that step. `None`
-    // before the first step and when the bodies or the particle count
-    // changed since (the rows then belong to another system).
+    // before the first step and when the bodies, the particle count or the
+    // kind of the container changed since (the rows then belong to another
+    // system).
     fn last_nodes(&self) -> Option<(&StepData, usize, usize, usize)> {
         let d = self.last.as_ref()?;
         let problem = d.rows.problem();
         let np = problem.nodes().particles;
         let nb = d.rows.body_columns() / 6;
         let current = self.particles.as_ref().map_or(0, ParticleContainer::len);
+        // Only a fluid has rows without a projection.
+        let fluid = self.particles.as_ref()?.fluid_settings().is_some();
+        let same_kind = np == 0 || fluid == (problem.nodes().free > 0);
         let offset = 6 * self.bodies.len() + self.shafts.columns();
-        (nb == self.bodies.len() && np == current && d.rows.particle_offset() == offset)
+        (nb == self.bodies.len()
+            && np == current
+            && same_kind
+            && d.rows.particle_offset() == offset)
             .then(|| (d, problem.unilaterals() + problem.bilaterals(), nb, np))
     }
 
@@ -978,6 +1025,7 @@ impl SystemNsc {
         };
 
         // AdvanceDynamics, then UpdatePosition of the particles.
+        let start_row = u32::try_from(problem.unilaterals() + problem.bilaterals()).ok()?;
         let bodies = advance(&self.bodies, &outcome.active, &velocity, dt)?;
         let first = rows.body_columns();
         let links = problem.unilaterals() + bilaterals.len();
@@ -1000,6 +1048,10 @@ impl SystemNsc {
         if moved.is_some() {
             self.particles = moved;
         }
+        if let Some(p) = self.particles.as_mut() {
+            // Setup3DOF.
+            p.set_start_row(start_row);
+        }
         self.solver.tol_speed = solver.tol_speed;
         self.solver.local_solver_mode = local;
         self.memory = memory;
@@ -1011,6 +1063,7 @@ impl SystemNsc {
             rows,
             gamma,
             step: dt,
+            neighbors: neighbors.map_or(0, |n| n.lists.iter().map(Vec::len).sum()),
         });
         Some(report)
     }

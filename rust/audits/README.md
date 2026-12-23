@@ -111,7 +111,7 @@ item or a test that never names the item.
 | src/chrono_multicore | 2 | 11 | 7 | 0 | 4 | 36.4% |
 | src/chrono_multicore/collision | 4 | 30 | 9 | 0 | 21 | 70.0% |
 | src/chrono_multicore/constraints | 3 | 46 | 10 | 0 | 36 | 78.3% |
-| src/chrono_multicore/physics | 3 | 159 | 49 | 0 | 110 | 69.2% |
+| src/chrono_multicore/physics | 3 | 159 | 4 | 2 | 153 | 97.5% |
 | src/chrono_multicore/solver | 2 | 33 | 6 | 0 | 27 | 81.8% |
 | src/chrono_mumps | 3 | 31 | 0 | 18 | 13 | 100.0% |
 | src/chrono_pardisomkl | 2 | 14 | 3 | 8 | 3 | 50.0% |
@@ -194,7 +194,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1523 | 30136 | 13921 | 1966 | 14249 | 50.6% |
+| **All folders** | 1523 | 30136 | 13876 | 1968 | 14292 | 50.7% |
 
 ## Entries by header
 
@@ -1193,7 +1193,7 @@ item or a test that never names the item.
 | [ChConstraintBilateral.h](ChConstraintBilateral.h.tsv) | 7 | 1 | 0 | 6 | 1 / 0 / 6 | 1 / 0 / 6 | 1 / 0 / 6 | 85.7% | 85.7% | 85.7% |
 | [ChConstraintRigidRigid.h](ChConstraintRigidRigid.h.tsv) | 20 | 2 | 0 | 18 | 2 / 0 / 18 | 2 / 0 / 18 | 2 / 0 / 18 | 90.0% | 90.0% | 90.0% |
 | [ChConstraintUtils.h](ChConstraintUtils.h.tsv) | 19 | 7 | 0 | 12 | 6 / 0 / 13 | 6 / 0 / 13 | 7 / 0 / 12 | 68.4% | 68.4% | 63.2% |
-| [Ch3DOFContainer.h](Ch3DOFContainer.h.tsv) | 118 | 45 | 0 | 73 | 24 / 0 / 94 | 24 / 0 / 94 | 45 / 0 / 73 | 79.7% | 79.7% | 61.9% |
+| [Ch3DOFContainer.h](Ch3DOFContainer.h.tsv) | 118 | 0 | 2 | 116 | 0 / 2 / 116 | 0 / 2 / 116 | 0 / 2 / 116 | 100.0% | 100.0% | 100.0% |
 | [ChFluidKernels.h](ChFluidKernels.h.tsv) | 17 | 0 | 0 | 17 | 0 / 0 / 17 | 0 / 0 / 17 | 0 / 0 / 17 | 100.0% | 100.0% | 100.0% |
 | [ChSystemMulticore.h](ChSystemMulticore.h.tsv) | 24 | 4 | 0 | 20 | 3 / 0 / 21 | 3 / 0 / 21 | 4 / 0 / 20 | 87.5% | 87.5% | 83.3% |
 | [ChIterativeSolverMulticore.h](ChIterativeSolverMulticore.h.tsv) | 15 | 4 | 0 | 11 | 4 / 0 / 11 | 4 / 0 / 11 | 4 / 0 / 11 | 73.3% | 73.3% | 73.3% |
@@ -1723,7 +1723,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30136 | 13921 | 1966 | 14249 | 10758 / 1970 / 17408 | 12602 / 1971 / 15563 | 12797 / 1984 / 15355 | 61.8% | 55.3% | 54.5% |
+| **All reviewed declarations** | 30136 | 13876 | 1968 | 14292 | 10734 / 1972 / 17430 | 12578 / 1973 / 15585 | 12752 / 1986 / 15398 | 61.9% | 55.3% | 54.7% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
