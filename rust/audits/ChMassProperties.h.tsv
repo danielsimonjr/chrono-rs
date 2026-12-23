@@ -3,7 +3,7 @@ struct ChApi ChMassProperties	26	rust/src/composite.rs MassProperties	compositeI
 double mass	27	rust/src/composite.rs MassProperties::mass	compositeInertia().mass	rust/tests/core_inertia.rs + rust/tests/core_inertia.mjs — Net mass after voids.
 ChVector3d com	28	rust/src/composite.rs MassProperties::com	compositeInertia().center	rust/tests/core_inertia.rs + rust/tests/core_inertia.mjs — World coordinates.
 ChMatrix33d inertia	29	rust/src/composite.rs MassProperties::inertia	compositeInertia().inertia	rust/tests/core_inertia.rs + rust/tests/core_inertia.mjs — About the COM in world axes.
-ChMassProperties()	30	missing — No default value; the C++ default leaves the tensor uninitialised (see findings).	missing	missing — No default.
+ChMassProperties()	30	missing — No default value; the C++ default constructor leaves the inertia tensor uninitialised (ChMassProperties.h:30; read, not run).	missing	missing — No default.
 ChMassProperties(double mass, const ChVector3d& com, const ChMatrix33d& inertia)	31	rust/src/composite.rs MassProperties (struct literal)	missing	rust/src/composite.rs unit tests — Literal values with validation deferred to principal_body and inertia_about.
 ChMassProperties(double mass, const ChVector3d& com, const ChVector3d& inertia_diag, const ChVector3d& inertia_offdiag = VNULL)	32	rust/src/physics.rs Body::from_local_inertia	world.addBody({mesh, inertia, inertiaXY})	rust/tests/mesh_torque.rs — Diagonal plus signed off-diagonal (xy, xz, yz) in the same order as inertia_offdiag.
 class ChApi ChInertiaUtils	36	rust/src/composite.rs (free functions and MassProperties methods)	compositeInertia	rust/tests/core_inertia.rs + rust/tests/core_inertia.mjs — No utility class.

@@ -91,7 +91,8 @@ pub enum PhysicalSmcError {
     TangentialDamping,
     /// Adhesion, rolling or spinning resistance, or the MultiStep model.
     Unsupported,
-    /// An input that is not finite, or a step or threshold that is NaN. C++ has no such check: it returns NaN.
+    /// An input that is not finite, or a step or threshold that is NaN. C++ has no such check: a NaN overlap gives a
+    /// zero force under Hooke (`std::max(0, NaN)`) and NaN under Hertz.
     NotFinite,
 }
 
