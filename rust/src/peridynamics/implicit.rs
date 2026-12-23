@@ -93,10 +93,7 @@ pub(super) fn advance(
             joint_rows,
             &friction,
         )
-        .map_err(|e| {
-            eprintln!("DEBUG {e:?}");
-            Error::NumericalFailure
-        })
+        .map_err(|_| Error::NumericalFailure)
         .map(|r| (r.velocity, r.converged))
     }?;
     let (velocity, converged) = result;
