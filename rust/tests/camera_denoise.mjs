@@ -59,4 +59,18 @@ const frame = await sensors.colorCamera({ ...large, denoise: true });
 assert.equal(frame.data.length, 10 * 2 ** 19);
 const memory = sensors.memoryBytes();
 assert.ok(memory < 96 * 2 ** 20, `${memory}`);
-console.log(`camera_denoise.mjs: spread of a wall ${before.toFixed(4)} -> ${after.toFixed(4)}, ${(memory / 2 ** 20).toFixed(1)} MiB at 2^19 pixels`);
+// The same largest denoised frame in a world of 200 bodies, as boxes and spheres in front of the wall.
+const crowd = await createSystem(source);
+crowd.reset([0, 0, 0]);
+for (let i = 0; i < 200; i++) {
+    const position = [3 + (i % 5) * 0.4, -4 + ((i / 5) % 8) * 1.1, -2 + Math.floor(i / 40) * 0.9];
+    const shape = i % 2 ? { box: [0.15, 0.15, 0.15] } : { radius: 0.15 };
+    crowd.setCollisionFilter(crowd.addBody({ ...shape, position }), 0, 0);
+}
+const crowded = await crowd.raySensors({ materials: [{ specular: [0, 0, 0] }] });
+const busy = await crowded.colorCamera({ ...large, denoise: true });
+assert.equal(busy.data.length, 10 * 2 ** 19);
+assert.ok(busy.data.some((v, i) => i % 10 < 3 && v > 0));
+const crowdMemory = crowded.memoryBytes();
+assert.ok(crowdMemory < 96 * 2 ** 20, `${crowdMemory}`);
+console.log(`camera_denoise.mjs: spread of a wall ${before.toFixed(4)} -> ${after.toFixed(4)}, ${(memory / 2 ** 20).toFixed(1)} MiB at 2^19 pixels, ${(crowdMemory / 2 ** 20).toFixed(1)} MiB with 200 bodies`);
