@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-class ChApi ChLoadJacobians	35	rust/src/loads/bushing.rs ImplicitTerms (crate-visible)	missing	rust/tests/bushing_contact.rs + rust/tests/bushing_contact.mjs — Holds dt R + dt^2 K of a bushing on twelve coordinates.
+class ChApi ChLoadJacobians	35	rust/src/loads/bushing.rs ImplicitTerms (crate-visible)	missing	rust/tests/bushing_contact.rs (not named) + rust/tests/bushing_contact.mjs — Holds dt R + dt^2 K of a bushing on twelve coordinates.
 ChKRMBlock KRM	37	missing — No KRM block object.	missing	missing — No KRM block object.
 ChMatrixDynamic<double> K	38	rust/src/loads/bushing.rs ImplicitTerms::matrix	missing	rust/tests/bushing_contact.rs + rust/tests/bushing_contact.mjs — Combined with R as dt R + dt^2 K; K alone is not kept.
 ChMatrixDynamic<double> R	39	rust/src/loads/bushing.rs ImplicitTerms::matrix	missing	rust/tests/bushing_contact.rs + rust/tests/bushing_contact.mjs — Combined with K.
@@ -20,12 +20,12 @@ ComputeJacobian(ChState* state_x, ChStateDelta* state_w)	92	rust/src/loads/bushi
 GetJacobians()	97	missing — Jacobians are built inside the step and not exposed.	missing	missing — Not exposed.
 CreateJacobianMatrices()	100	missing — Built on demand inside the step.	missing	missing — Not exposed.
 Update(double time, UpdateFlags update_flags)	106	rust/src/loads/body.rs BodyLoad::apply (crate-visible), rust/src/loads.rs Bushing::compiled_quirks	world.step, addBushing compiledQuirks	rust/src/loads/body.rs unit tests + rust/web/test.mjs + rust/tests/loads_update_state.rs + rust/tests/loads_update_state.mjs + rust/tests/shafts_elastic_gear_step.rs — Modulation sampled at the step start time; no separate update call. A stiff load is left at its last Jacobian evaluation (ChLoad.cpp:45-51, :449-457): Bushing::compiled_quirks and ElasticGear::compiled_quirks apply Q there (angular velocity or speed of B plus 1e-8), checked analytically for a bushing and against GetContactForce of a stepped elastic gear; the default evaluates at the state.
-IsStiff()	110	rust/src/loads/bushing.rs Bushing::implicit_terms (crate-visible)	missing	rust/tests/bushing_contact.rs + rust/tests/bushing_contact.mjs — Bushings always enter the step matrix; body loads never do.
+IsStiff()	110	rust/src/loads/bushing.rs Bushing::implicit_terms (crate-visible)	missing	rust/tests/bushing_contact.rs (not named) + rust/tests/bushing_contact.mjs — Bushings always enter the step matrix; body loads never do.
 LoadIntLoadResidual_F(ChVectorDynamic<>& R, double c)	116	rust/src/physics/residuals.rs System::load_residual_f	world.loadResidualF	missing — rust/src/physics/applied.rs includes loads and bushings in the residual; rust/tests/system_residuals.rs adds neither.
 LoadIntLoadResidual_Mv(ChVectorDynamic<>& R, const ChVectorDynamic<>& w, double c)	121	missing — Rust loads carry no mass.	missing	missing — Rust loads carry no mass.
 LoadIntLoadLumpedMass_Md(ChVectorDynamic<>& Md, double& err, const double c)	130	missing — Rust loads carry no mass.	missing	missing — Rust loads carry no mass.
-InjectKRMMatrices(ChSystemDescriptor& descriptor)	137	rust/src/loads/bushing.rs Bushing::implicit_terms (crate-visible)	missing	rust/tests/bushing_contact.rs + rust/tests/bushing_contact.mjs — Bushing blocks only.
-LoadKRMMatrices(double Kfactor, double Rfactor, double Mfactor)	142	rust/src/loads/bushing.rs Bushing::implicit_terms (crate-visible)	missing	rust/tests/bushing_contact.rs + rust/tests/bushing_contact.mjs — Bushing blocks only.
+InjectKRMMatrices(ChSystemDescriptor& descriptor)	137	rust/src/loads/bushing.rs Bushing::implicit_terms (crate-visible)	missing	rust/tests/bushing_contact.rs (not named) + rust/tests/bushing_contact.mjs — Bushing blocks only.
+LoadKRMMatrices(double Kfactor, double Rfactor, double Mfactor)	142	rust/src/loads/bushing.rs Bushing::implicit_terms (crate-visible)	missing	rust/tests/bushing_contact.rs (not named) + rust/tests/bushing_contact.mjs — Bushing blocks only.
 class ChApi ChLoad	154	rust/src/element_load.rs Gravity, Pressure	tetraGravity, tetraPressure	rust/tests/fea_element_load.rs + rust/tests/fea_element_load.mjs — Loader values evaluated directly on element state; no ChLoad wrapper.
 std::shared_ptr<ChLoader> loader	156	missing — No loader pointer.	missing	missing — No wrapper object.
 ChLoad()	158	missing — No wrapper object.	missing	missing — No wrapper object.
