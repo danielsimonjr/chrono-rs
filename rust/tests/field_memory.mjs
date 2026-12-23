@@ -99,12 +99,15 @@ report.push(memory.buffer.byteLength >> 20);
 {
     const big = block(124, 3, 3);
     const { newton } = await createFieldStressMaterial(module);
-    const t0 = Date.now();
-    assert.throws(() => newton(plastic, big.nodes, big.elements, { fixed: big.fixed,
-        operations: [{ kind: "implicit", maxIterations: 17, tolerance: 1e-30, dt: 1e-3 }] }), RangeError);
+    const run = n => newton(plastic, big.nodes, big.elements, { fixed: big.fixed,
+        operations: [{ kind: "implicit", maxIterations: n, tolerance: 1e-30, dt: 1e-3 }] });
+    assert.throws(() => run(17), RangeError);
+    assert.equal(run(16).length, 2);
     const heat = await createFieldHeat(module);
-    assert.throws(() => heat.model({ conductivity: 45, specificHeat: 480, density: 7800 }, big.nodes, big.elements,
-        { temperatures: big.nodes.map(() => 300), steps: 1, dt: 10, maxIterations: 151, tolerance: 1e-30 }), RangeError);
-    assert.ok(Date.now() - t0 < 2000, `${Date.now() - t0} ms`);
+    const warm = n => heat.model({ conductivity: 45, specificHeat: 480, density: 7800 }, big.nodes, big.elements,
+        { temperatures: big.nodes.map(() => 300), steps: 1, dt: 10, maxIterations: n, tolerance: 1e-30 });
+    assert.throws(() => warm(151), RangeError);
+    assert.equal(warm(150).length, 2);
+    assert.ok(memory.buffer.byteLength < LIMIT, `${memory.buffer.byteLength >> 20} MiB`);
 }
 console.log(`field memory: ${report.join(", ")} MiB (accepted block, refused block, refused count, stacked, thermo, linked, dependent links), limit 96 MiB`);
