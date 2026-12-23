@@ -5,8 +5,12 @@
 // Each vehicle description names the class of each part in its "Input File"
 // keys; the parts are the descriptions of those classes. addWheeledVehicle
 // installs the vehicle at the origin, and the spindle and wheel positions,
-// the wheelbase and the mass of the world must be those of the C++ vehicle
-// initialized at the origin.
+// the steering link position, the wheelbase and the mass of the world must be
+// those of the C++ vehicle initialized at the origin, and the capacity of each
+// brake, built from the description with compiledQuirks, that of the class.
+// The driven axles must be the compiled ones, except those of UAZBUS_Vehicle
+// (UAZBUS_Vehicle.cpp:127 drives the rear axle twice; the description drives
+// axles 0 and 1).
 // Tolerance, declared before the comparison: 1e-12 relative to max(1, |value|).
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -30,8 +34,9 @@ const close = (actual, expected, label) => {
     count++;
 };
 
-for (const [variant, mass, wheelbase, , , axleCount] of vehicles) {
-    const name = variants[variant], manifest = models.json(name), parts = {};
+for (const [variant, mass, wheelbase, , , axleCount, ...rest] of vehicles) {
+    const name = variants[variant], manifest = models.wheeledJson(name, true), parts = {};
+    const [link, compiled] = [rest.slice(0, 3), rest.slice(3, 5)];
     assert.equal(axleCount, 2);
     for (const [, part] of manifest.matchAll(/Input File":"([^"]+)"/g)) parts[part] = models.json(part);
     const system = await createShaftCoupledSystem(module, [0, 0, 0]);
@@ -39,9 +44,29 @@ for (const [variant, mass, wheelbase, , , axleCount] of vehicles) {
     const car = system.addWheeledVehicle(manifest, parts, { position: [0, 0, 0] });
     close(car.wheelbase, wheelbase, `${name} wheelbase`);
     close(world.massProperties().mass, mass, `${name} mass`);
+    world.state(car.steering.link).position.forEach((x, k) => close(x, link[k], `${name} steering link ${k}`));
+    const driven = [0, 1].map(i => car.driven[i] ?? -1);
+    if (name.startsWith("UAZBUS_Vehicle")) {
+        assert.deepEqual(compiled, [1, 1]);
+        assert.deepEqual(driven, [0, 1]);
+    } else {
+        assert.deepEqual(driven, compiled, name);
+    }
     const spindles = [car.front.spindles, car.rear.spindles];
     let seen = 0;
     for (const [, axle, wheel, ...p] of wheels.filter(w => w[0] === variant)) {
+        // A hub brake is a brake ID; a shaft brake is a clutch whose limit is its capacity.
+        const brake = car.brakes[2 * axle + (wheel % 2)], shaft = typeof brake === "object";
+        assert.equal(Number(shaft), p[6], `${name} brake kind ${axle} ${wheel}`);
+        let capacity;
+        if (shaft) {
+            system.train.setClutchModulation(brake.clutch, 1);
+            capacity = system.train.clutchState(brake.clutch).limits[1];
+        } else {
+            world.setBraking(brake, 1);
+            capacity = world.brakeState(brake).capacity;
+        }
+        close(capacity, p[7], `${name} brake ${axle} ${wheel}`);
         const side = wheel % 2;
         const id = wheel < 2 ? car.wheels[2 * axle + side] : car.outerWheels[axle][side];
         world.state(spindles[axle][side]).position.forEach((x, k) => close(x, p[k], `${name} spindle ${axle} ${wheel} ${k}`));

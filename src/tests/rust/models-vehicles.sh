@@ -21,10 +21,12 @@
 #    compiled_quirks.
 #  - vehicles.csv: per variant: variant, total mass of the bodies of the
 #    system [kg], wheelbase [m], minimum turning radius [m], maximum steering
-#    angle [rad], number of axles.
+#    angle [rad], number of axles, position xyz [m] of the steering link body
+#    after Initialize, and the driven axle indexes as compiled (-1 for none).
 #  - vehicles-wheels.csv: per wheel: variant, axle, wheel (0 left, 1 right, 2
 #    outer left, 3 outer right), spindle position xyz [m] of its side, wheel
-#    position xyz [m].
+#    position xyz [m], kind of the brake of its side as compiled (0 simple, 1
+#    shafts) and its maximum torque [N.m].
 # Variants:
 #   0 CityBus_Vehicle, simple brakes
 #   1 HMMWV_VehicleFull, AWD, simple brakes, Pitman arm
@@ -59,6 +61,8 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include <typeinfo>
 #include "models-doc.h"
 
+#include "chrono_vehicle/wheeled_vehicle/brake/ChBrakeShafts.h"
+#include "chrono_vehicle/wheeled_vehicle/brake/ChBrakeSimple.h"
 #include "chrono_models/vehicle/citybus/CityBus_Vehicle.h"
 #include "chrono_models/vehicle/hmmwv/HMMWV_VehicleFull.h"
 #include "chrono_models/vehicle/hmmwv/HMMWV_VehicleReduced.h"
@@ -154,6 +158,13 @@ int main(int, char** argv) {
                 wheels << variant << ',' << i << ',' << j;
                 push(wheels, v.GetSpindlePos((int)i, w[j]->GetSide()));
                 push(wheels, w[j]->GetPos());
+                auto brake = w[j]->GetSide() == LEFT ? a->m_brake_left : a->m_brake_right;
+                if (auto* b = dynamic_cast<ChBrakeSimple*>(brake.get()))
+                    wheels << ",0," << b->GetMaxBrakingTorque();
+                else if (auto* b = dynamic_cast<ChBrakeShafts*>(brake.get()))
+                    wheels << ",1," << b->GetMaxBrakingTorque();
+                else
+                    throw std::runtime_error("unexpected brake");
                 wheels << '\n';
             }
         }
@@ -188,7 +199,12 @@ int main(int, char** argv) {
         for (const auto& b : v.GetSystem()->GetBodies())
             mass += b->GetMass();
         csv << variant << ',' << mass << ',' << v.GetWheelbase() << ',' << v.GetMinTurningRadius() << ','
-            << v.GetMaxSteeringAngle() << ',' << axles.size() << '\n';
+            << v.GetMaxSteeringAngle() << ',' << axles.size();
+        push(csv, steerings.at(0)->GetSteeringLink()->GetPos());
+        const auto& compiled = driveline->GetDrivenAxleIndexes();
+        for (size_t i = 0; i < 2; i++)
+            csv << ',' << (i < compiled.size() ? compiled[i] : -1);
+        csv << '\n';
         variant++;
     };
     const auto nsc = ChContactMethod::NSC;

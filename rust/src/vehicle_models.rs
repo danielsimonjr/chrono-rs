@@ -26,7 +26,9 @@
 //! `AutomaticTransmissionShafts` of the HMMWV and mrole
 //! (`models-tracked-powertrain.sh`), and the wheeled vehicles of the CityBus,
 //! HMMWV, mrole and UAZBUS (`models-vehicles.sh`), whose `Input File` keys
-//! name the part classes; [input_files] gives their part catalog. The descriptions
+//! name the part classes; [input_files] gives their part catalog. Two of
+//! these names are not C++ classes but other constructor arguments of one:
+//! `HMMWV_VehicleFull_RWD_Shafts_RackPinion` and `UAZBUS_Vehicle_Shafts`. The descriptions
 //! feed the existing readers, for example [crate::wheel::TMeasyModel::from_json]
 //! or [crate::powertrain::ConfiguredPowertrain::from_json], so each template
 //! keeps one implementation. Units are those named by the keys; map engine

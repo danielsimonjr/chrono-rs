@@ -612,7 +612,7 @@ test evidence can still have an implementation.
 | [CityBus_SolidAxle.h](CityBus_SolidAxle.h.tsv) | 64 | 64 | 64 | 64 |
 | [CityBus_TMeasyTire.h](CityBus_TMeasyTire.h.tsv) | 9 | 4 | 4 | 4 |
 | [CityBus_ToeBarLeafspringAxle.h](CityBus_ToeBarLeafspringAxle.h.tsv) | 24 | 0 | 0 | 0 |
-| [CityBus_Vehicle.h](CityBus_Vehicle.h.tsv) | 17 | 8 | 8 | 11 |
+| [CityBus_Vehicle.h](CityBus_Vehicle.h.tsv) | 17 | 8 | 8 | 9 |
 | [CityBus_Wheel.h](CityBus_Wheel.h.tsv) | 6 | 0 | 0 | 0 |
 | [FEDA_AutomaticTransmissionSimpleMap.h](FEDA_AutomaticTransmissionSimpleMap.h.tsv) | 3 | 0 | 0 | 0 |
 | [FEDA_BrakeShafts.h](FEDA_BrakeShafts.h.tsv) | 4 | 0 | 0 | 0 |
@@ -670,7 +670,7 @@ test evidence can still have an implementation.
 | [Generic_TMsimpleTire.h](Generic_TMsimpleTire.h.tsv) | 9 | 4 | 4 | 4 |
 | [HMMWV.h](HMMWV.h.tsv) | 46 | 46 | 46 | 46 |
 | [HMMWV_Chassis.h](HMMWV_Chassis.h.tsv) | 4 | 0 | 0 | 0 |
-| [HMMWV_Vehicle.h](HMMWV_Vehicle.h.tsv) | 8 | 0 | 0 | 3 |
+| [HMMWV_Vehicle.h](HMMWV_Vehicle.h.tsv) | 8 | 0 | 0 | 1 |
 | [HMMWV_VehicleFull.h](HMMWV_VehicleFull.h.tsv) | 12 | 8 | 8 | 8 |
 | [HMMWV_VehicleReduced.h](HMMWV_VehicleReduced.h.tsv) | 4 | 0 | 0 | 0 |
 | [HMMWV_Wheel.h](HMMWV_Wheel.h.tsv) | 7 | 1 | 1 | 1 |
@@ -806,7 +806,7 @@ test evidence can still have an implementation.
 | [mrole_RackPinion.h](mrole_RackPinion.h.tsv) | 18 | 0 | 0 | 0 |
 | [mrole_RigidTire.h](mrole_RigidTire.h.tsv) | 6 | 0 | 0 | 0 |
 | [mrole_TMeasyTire.h](mrole_TMeasyTire.h.tsv) | 27 | 12 | 12 | 12 |
-| [mrole_Vehicle.h](mrole_Vehicle.h.tsv) | 8 | 0 | 0 | 3 |
+| [mrole_Vehicle.h](mrole_Vehicle.h.tsv) | 8 | 0 | 0 | 1 |
 | [mrole_VehicleFull.h](mrole_VehicleFull.h.tsv) | 12 | 12 | 12 | 12 |
 | [mrole_VehicleReduced.h](mrole_VehicleReduced.h.tsv) | 4 | 0 | 0 | 0 |
 | [mrole_Wheel.h](mrole_Wheel.h.tsv) | 6 | 0 | 0 | 0 |
@@ -846,7 +846,7 @@ test evidence can still have an implementation.
 | [UAZBUS_SAEVehicle.h](UAZBUS_SAEVehicle.h.tsv) | 17 | 17 | 17 | 17 |
 | [UAZBUS_TMeasyTire.h](UAZBUS_TMeasyTire.h.tsv) | 18 | 8 | 8 | 8 |
 | [UAZBUS_ToeBarLeafspringAxle.h](UAZBUS_ToeBarLeafspringAxle.h.tsv) | 26 | 0 | 0 | 0 |
-| [UAZBUS_Vehicle.h](UAZBUS_Vehicle.h.tsv) | 17 | 8 | 8 | 11 |
+| [UAZBUS_Vehicle.h](UAZBUS_Vehicle.h.tsv) | 17 | 8 | 8 | 9 |
 | [UAZBUS_Wheel.h](UAZBUS_Wheel.h.tsv) | 6 | 0 | 0 | 0 |
 | [ChIterativeSolverMulticore.h](ChIterativeSolverMulticore.h.tsv) | 14 | 10 | 10 | 10 |
 | [ChSolverMulticore.h](ChSolverMulticore.h.tsv) | 13 | 10 | 10 | 10 |
@@ -1260,7 +1260,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 25005 | 9474 | 11143 | 10359 |
+| **All reviewed declarations** | 25005 | 9474 | 11143 | 10351 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

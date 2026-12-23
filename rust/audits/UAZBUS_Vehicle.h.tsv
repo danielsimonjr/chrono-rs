@@ -4,8 +4,8 @@ UAZBUS_Vehicle(ChSystem* system, const bool fixed, BrakeType brake_type, Steerin
 ~UAZBUS_Vehicle()	49	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_vehicles.rs + rust/tests/models_vehicles.mjs — Automatic cleanup.
 GetNumberAxles()	51	rust/src/vehicle_models.rs json	addWheeledVehicle	rust/tests/models_vehicles.rs + rust/tests/models_vehicles.mjs — Compared with the installed vehicle.
 GetWheelbase()	53	rust/src/vehicle_models.rs json	addWheeledVehicle	rust/tests/models_vehicles.rs + rust/tests/models_vehicles.mjs — Compared with the installed vehicle.
-GetMinTurningRadius()	54	rust/src/vehicle_models.rs json	createVehicleModels	missing — Copied into the description; the port readers do not use the key.
-GetMaxSteeringAngle()	55	rust/src/vehicle_models.rs json	createVehicleModels	missing — Copied into the description; the port readers do not use the key.
+GetMinTurningRadius()	54	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_vehicles.rs + rust/tests/models_vehicles.mjs — Compared with the description key, which the port readers do not use.
+GetMaxSteeringAngle()	55	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_vehicles.rs + rust/tests/models_vehicles.mjs — Compared with the description key, which the port readers do not use.
 SetInitWheelAngVel(const std::vector<double>& omega)	57	rust/src/wheeled.rs install spin	addWheeledVehicle	missing — The spin argument of the install; not replayed against the class.
 GetSpringForce(int axle, VehicleSide side)	62	missing — a query of the running C++ vehicle	missing	missing — The port vehicle has its own spring and shock state queries; not replayed against the class.
 GetSpringLength(int axle, VehicleSide side)	63	missing — a query of the running C++ vehicle	missing	missing — The port vehicle has its own spring and shock state queries; not replayed against the class.
