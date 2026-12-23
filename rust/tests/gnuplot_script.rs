@@ -115,13 +115,58 @@ fn script(quirks: bool) -> String {
     g.end_subplot().unwrap();
     g.set_color_sequence(2).unwrap();
     g.set_color_sequence(3).unwrap();
+    // Plot 11 of subplot 1 and plot 1 of subplot 11: both $x111 in C++.
+    g.start_subplot(4, 3, 0).unwrap();
+    g.start_subplot(4, 3, 1).unwrap();
+    for k in 0..12 {
+        g.plot_lines(&[f64::from(k)], &[1.], &format!("p{k}"))
+            .unwrap();
+    }
+    for k in 2..=11 {
+        g.start_subplot(4, 3, k).unwrap();
+    }
+    g.plot_lines(&[0.], &[9.], "q0").unwrap();
+    g.plot_lines(&[1.], &[9.], "q1").unwrap();
+    g.end_subplot().unwrap();
     g.finish().unwrap()
+}
+
+/// The expected default script: the seventh Matlab linetype, and the data
+/// blocks with a two-digit name get an underscore between the subplot and
+/// the plot index.
+fn expected_default() -> Vec<String> {
+    let mut expected = expected();
+    let at = expected
+        .iter()
+        .position(|l| l == "set linetype 6 lc rgb '#a2142f'")
+        .unwrap();
+    expected[at] = "set linetype 7 lc rgb '#a2142f'".into();
+    // Subplot 1 ends with the plot line of p11; subplot 11 follows it.
+    let start = expected
+        .iter()
+        .position(|l| l == "set multiplot layout 4,3")
+        .unwrap();
+    let split = expected
+        .iter()
+        .position(|l| l.contains("title 'p11'"))
+        .unwrap();
+    for (i, line) in expected.iter_mut().enumerate().skip(start) {
+        let names = if i <= split {
+            [("$x110", "$x1_10"), ("$x111", "$x1_11")]
+        } else {
+            [("$x110", "$x11_0"), ("$x111", "$x11_1")]
+        };
+        for (from, to) in names {
+            *line = line.replace(from, to);
+        }
+    }
+    expected
 }
 
 #[test]
 fn compiled_quirks_match_the_compiled_script() {
     let expected = expected();
-    assert_eq!(expected.len(), 162);
+    assert_eq!(expected.len(), 232);
     let text = script(true);
     let lines: Vec<&str> = text.split('\n').collect();
     assert_eq!(lines.len(), expected.len());
@@ -131,16 +176,35 @@ fn compiled_quirks_match_the_compiled_script() {
 }
 
 #[test]
-fn default_sets_the_seventh_matlab_linetype() {
-    // ChGnuPlot.h:128 writes linetype 6 for dark red, the seventh colour.
-    let mut expected = expected();
-    let at = expected
-        .iter()
-        .position(|l| l == "set linetype 6 lc rgb '#a2142f'")
-        .unwrap();
-    expected[at] = "set linetype 7 lc rgb '#a2142f'".into();
+fn default_sets_the_seventh_matlab_linetype_and_unique_block_names() {
+    // ChGnuPlot.h:128 writes linetype 6 for dark red, the seventh colour, and
+    // ChGnuPlot.h:145, :449 name a data block $x<idx><i>.
     let text = script(false);
-    assert_eq!(text.split('\n').collect::<Vec<_>>(), expected);
+    assert_eq!(text.split('\n').collect::<Vec<_>>(), expected_default());
+}
+
+/// Within the 4 x 3 layout the compiled script defines $x110 and $x111
+/// twice: once in subplot 1 and once in subplot 11. The default names are
+/// unique there. (Blocks of different flushes outside one layout reuse
+/// names in both, as the C++ does.)
+#[test]
+fn compiled_block_names_collide_and_default_names_do_not() {
+    let blocks = |lines: &[String]| {
+        let start = lines
+            .iter()
+            .position(|l| l == "set multiplot layout 4,3")
+            .unwrap();
+        let mut names: Vec<String> = lines[start..]
+            .iter()
+            .filter_map(|l| l.strip_suffix(" << EOD").map(str::to_owned))
+            .collect();
+        let all = names.len();
+        names.sort();
+        names.dedup();
+        all - names.len()
+    };
+    assert_eq!(blocks(&expected()), 2);
+    assert_eq!(blocks(&expected_default()), 0);
 }
 
 #[test]

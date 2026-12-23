@@ -4,7 +4,8 @@
 # three colour sequences and an unknown one, labels, legend, grid, ranges
 # with automatic bounds, aspect, window title, canvas, data, matrix, table,
 # function and derivative plots, file plots, replot, the output terminals,
-# subplots with ignored indices, and the flush. OUT/gnuplot-script.csv has
+# subplots with ignored indices, data block names that collide across
+# subplots, and the flush. OUT/gnuplot-script.csv has
 # one row per script line: line number and the bytes in hexadecimal.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
@@ -103,6 +104,17 @@ int main(int argc, char** argv) {
         g.EndSubplot();
         g.SetColorSequence(2);
         g.SetColorSequence(3);
+        // Data block names $x<idx><i> collide: plot 11 of subplot 1 and plot 1
+        // of subplot 11 are both $x111.
+        g.StartSubplot(4, 3, 0);
+        g.StartSubplot(4, 3, 1);
+        for (int k = 0; k < 12; ++k)
+            g.Plot(std::vector<double>{double(k)}, std::vector<double>{1}, "p" + std::to_string(k));
+        for (int k = 2; k <= 11; ++k)  // FlushPlots throws on a skipped index
+            g.StartSubplot(4, 3, k);
+        g.Plot(std::vector<double>{0}, std::vector<double>{9}, "q0");
+        g.Plot(std::vector<double>{1}, std::vector<double>{9}, "q1");
+        g.EndSubplot();
         text = g.Finish();
     }
     std::ofstream(std::string(argv[1]) + "/script.gpl") << text;

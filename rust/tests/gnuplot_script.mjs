@@ -11,7 +11,7 @@ const expected = (await readFile(new URL("gnuplot-script.csv", import.meta.url),
         assert.equal(Number(number), i);
         return Buffer.from(hex, "hex").toString("utf8");
     });
-assert.equal(expected.length, 162);
+assert.equal(expected.length, 232);
 
 // Plot(ChFunction, der_order, xmin, xmax, dx) of ChFunctionPoly 1 - 2x + x²/2:
 // floor((xmax - xmin) / dx) samples, x accumulated by repeated addition.
@@ -52,13 +52,27 @@ const program = quirks => [
     ["subplot", 2, 2, 2], ["plot", "s2", " with lines ", [2], [2]],
     ["subplot", 2, 2, 3], ["plot", "s3", " with lines ", [3], [3]],
     ["end_subplot"], ["end_subplot"], ["color_sequence", 2], ["color_sequence", 3],
+    // Plot 11 of subplot 1 and plot 1 of subplot 11: both $x111 in C++.
+    ["subplot", 4, 3, 0], ["subplot", 4, 3, 1],
+    ...Array.from({ length: 12 }, (_, k) => ["plot", `p${k}`, " with lines ", [k], [1]]),
+    ...Array.from({ length: 10 }, (_, k) => ["subplot", 4, 3, k + 2]),
+    ["plot", "q0", " with lines ", [0], [9]], ["plot", "q1", " with lines ", [1], [9]], ["end_subplot"],
 ];
 const quirks = (await writeGnuPlot(module, program(true))).split("\n");
 assert.equal(quirks.length, expected.length);
 quirks.forEach((line, i) => assert.equal(line, expected[i], `line ${i}`));
 const fixed = (await writeGnuPlot(module, program(false))).split("\n");
+// The default sets the seventh Matlab linetype and names the two-digit data
+// blocks with an underscore, so the names of subplots 1 and 11 differ.
 const seventh = [...expected];
 seventh[seventh.indexOf("set linetype 6 lc rgb '#a2142f'")] = "set linetype 7 lc rgb '#a2142f'";
+// Subplot 1 ends with the plot line of p11; subplot 11 follows it.
+const start = seventh.indexOf("set multiplot layout 4,3");
+const split = seventh.findIndex(l => l.includes("title 'p11'"));
+for (let i = start; i < seventh.length; i++) {
+    const names = i <= split ? [["$x110", "$x1_10"], ["$x111", "$x1_11"]] : [["$x110", "$x11_0"], ["$x111", "$x11_1"]];
+    for (const [from, to] of names) seventh[i] = seventh[i].replace(from, to);
+}
 assert.deepEqual(fixed, seventh);
 // Rejections: a control character, an unknown axis, a subplot behind the current one.
 for (const bad of [[["xlabel", "a\nb"]], [["range", "w", 0, 1, false, false]], [["png", "a\rb", 1, 1]],

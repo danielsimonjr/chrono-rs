@@ -19,6 +19,11 @@
 //!   [GnuPlot::set_compiled_quirks] writes 6 twice as the C++ does.
 //! - `StartSubplot` with a skipped index leaves a gap in the plot map, and `FlushPlots` then
 //!   throws `std::out_of_range`. The Rust class flushes the subplots in index order.
+//! - The data block of plot `i` of subplot `idx` is `$x<idx><i>` (ChGnuPlot.h:145, :449),
+//!   so plot 11 of subplot 1 and plot 1 of subplot 11 are both `$x111`, and a later block
+//!   replaces the data of an earlier plot that gnuplot draws again (a resized window
+//!   redraws a multiplot). The Rust class writes `$x<idx>_<i>` when either index has two
+//!   digits or more; [GnuPlot::set_compiled_quirks] writes the C++ names.
 //! - `StartSubplot` ignores an index out of range or behind the current one. The Rust method
 //!   returns `None` and keeps the state.
 
@@ -94,6 +99,17 @@ fn hex(color: Color) -> Option<String> {
     ))
 }
 
+/// The data block of plot `i` of subplot `index`: `$x<index><i>` as in C++ when both
+/// indices have one digit (or under `compiled_quirks`), else `$x<index>_<i>`, so that no
+/// two blocks share a name.
+fn block_name(index: usize, i: usize, compiled_quirks: bool) -> String {
+    if compiled_quirks || (index < 10 && i < 10) {
+        format!("$x{index}{i}")
+    } else {
+        format!("$x{index}_{i}")
+    }
+}
+
 impl GnuPlot {
     /// Largest script, in bytes.
     pub const MAX_BYTES: usize = 16 * 1024 * 1024;
@@ -127,7 +143,8 @@ impl GnuPlot {
     }
 
     /// Write the linetype numbers of the compiled `SetColorSequence(2)`, which sets linetype 6
-    /// twice and linetype 7 never.
+    /// twice and linetype 7 never, and the data block names `$x<idx><i>` of the C++, which
+    /// can collide.
     pub fn set_compiled_quirks(&mut self, on: bool) {
         self.compiled_quirks = on;
     }
@@ -177,11 +194,12 @@ impl GnuPlot {
         plain(settings)?;
         (data.len() <= Self::MAX_POINTS && data.iter().flatten().all(|v| v.is_finite()))
             .then_some(())?;
-        let plots = self.plots.entry(self.current).or_default();
+        let current = self.current;
+        let quirks = self.compiled_quirks;
+        let plots = self.plots.entry(current).or_default();
         let command = format!(
-            "$x{}{} using 1:2 {settings} title '{title}' ",
-            self.current,
-            plots.len()
+            "{} using 1:2 {settings} title '{title}' ",
+            block_name(current, plots.len(), quirks)
         );
         plots.push(DataPlot { data, command });
         Some(())
@@ -438,7 +456,7 @@ impl GnuPlot {
                 if plot.data.is_empty() {
                     continue;
                 }
-                writeln!(out, "$x{index}{i} << EOD").ok()?;
+                writeln!(out, "{} << EOD", block_name(*index, i, self.compiled_quirks)).ok()?;
                 for [x, y] in &plot.data {
                     writeln!(out, "{} {} ", real(*x)?, real(*y)?).ok()?;
                 }
