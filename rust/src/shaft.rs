@@ -926,7 +926,7 @@ pub use gear_chain::{GearChain, GearMesh};
 mod gear_pair;
 pub use gear_pair::{ElasticGear, GearPair, GearState};
 mod drive;
-pub use drive::{DrivenMotor, DrivenMotorState, MotorFunction, SpeedReference};
+pub use drive::{DrivenMotor, DrivenMotorState, MotorFunction, SetpointState, SpeedReference};
 mod motor;
 pub use motor::MotorMode;
 mod phase;

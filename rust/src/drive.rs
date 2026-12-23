@@ -8,21 +8,13 @@
 use crate::{
     math::{Frame, Quat, Vec3},
     physics::Body,
-    shaft::MotorFunction,
+    shaft::{MotorFunction, SetpointState},
     solver::Constraint,
 };
 
 /// Largest rate at which Chrono's non-smooth solver removes a constraint error, as the change of the residual per second
 /// (`max_penetration_recovery`, 0.6 by default).
 const ANGULAR_RECOVERY_SPEED: f64 = 0.6;
-
-/// The last setpoint of a steering motor and the length of the step that followed it, which is what the backward
-/// difference of ChFunctionSetpoint needs. A motor that did not step yet has a zero step and so a zero rate.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Setpoint {
-    input: f64,
-    dt: f64,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
@@ -58,7 +50,7 @@ enum Kind {
         travel: f64,
         input: f64,
         /// History of a ChFunctionSetpoint, or None for a ChFunctionConst, which has no rate.
-        setpoint: Option<Setpoint>,
+        setpoint: Option<SetpointState>,
     },
     Gear {
         axis_b: Vec3,
@@ -251,7 +243,7 @@ impl Drive {
             law,
             recovery_speed,
         };
-        drive.stale = matches!(law, MotorFunction::Setpoint { .. });
+        drive.stale = matches!(law, MotorFunction::Setpoint(_));
         Some(drive)
     }
 
@@ -273,7 +265,7 @@ impl Drive {
                 setpoint: Some(_),
                 ..
             } | Kind::PositionLinear {
-                law: MotorFunction::Setpoint { .. },
+                law: MotorFunction::Setpoint(_),
                 ..
             }
         );
@@ -281,6 +273,19 @@ impl Drive {
             self.stale = enabled;
         }
         allowed
+    }
+
+    /// The state of the ChFunctionSetpoint of [Self::angular_steering] (in units of the steering input) or of
+    /// [Self::linear_position] with a [MotorFunction::Setpoint] (metres); None for the other drives.
+    pub fn setpoint(&self) -> Option<SetpointState> {
+        match self.kind {
+            Kind::AngularSteering { setpoint, .. } => setpoint,
+            Kind::PositionLinear {
+                law: MotorFunction::Setpoint(setpoint),
+                ..
+            } => Some(setpoint),
+            _ => None,
+        }
     }
 
     /// Whether the drive loads the residual of the last Update.
@@ -295,12 +300,9 @@ impl Drive {
     pub fn set_position_setpoint(&mut self, setpoint: f64) -> bool {
         match &mut self.kind {
             Kind::PositionLinear {
-                law: MotorFunction::Setpoint { value, .. },
+                law: MotorFunction::Setpoint(value),
                 ..
-            } if setpoint.is_finite() => {
-                *value = setpoint;
-                true
-            }
+            } => value.command(setpoint),
             _ => false,
         }
     }
@@ -320,19 +322,13 @@ impl Drive {
                 *target += self.speed * dt;
             }
             Kind::AngularSteering {
-                input,
                 setpoint: Some(setpoint),
                 ..
-            } => *setpoint = Setpoint { input: *input, dt },
-            Kind::PositionLinear {
-                law:
-                    MotorFunction::Setpoint {
-                        value,
-                        last,
-                        dt: step,
-                    },
+            }
+            | Kind::PositionLinear {
+                law: MotorFunction::Setpoint(setpoint),
                 ..
-            } => (*last, *step) = (*value, dt),
+            } => setpoint.advance(dt),
             _ => {}
         }
     }
@@ -372,7 +368,7 @@ impl Drive {
         travel: f64,
         bodies: &[Body],
     ) -> Option<Self> {
-        Self::angular(a, b, axis, travel, bodies, Some(Setpoint::default()))
+        Self::angular(a, b, axis, travel, bodies, Some(SetpointState::default()))
     }
 
     /// As [Self::angular_steering] for a ChFunctionConst, which the articulated chassis connector uses: the command
@@ -393,7 +389,7 @@ impl Drive {
         axis: Vec3,
         travel: f64,
         bodies: &[Body],
-        setpoint: Option<Setpoint>,
+        setpoint: Option<SetpointState>,
     ) -> Option<Self> {
         if !travel.is_finite() || travel == 0. || travel.abs() >= std::f64::consts::PI {
             return None;
@@ -412,14 +408,29 @@ impl Drive {
 
     /// Change the target for the next step without moving the mechanism immediately.
     pub fn set_steering(&mut self, input: f64) -> bool {
-        let command = match &mut self.kind {
-            Kind::Steering { input, .. } | Kind::AngularSteering { input, .. } => input,
-            _ => return false,
-        };
         if !(-1.0..=1.).contains(&input) {
             return false;
         }
-        *command = input;
+        match &mut self.kind {
+            Kind::Steering { input: command, .. }
+            | Kind::AngularSteering {
+                input: command,
+                setpoint: None,
+                ..
+            } => *command = input,
+            // A ChFunctionSetpoint takes the rate at the call.
+            Kind::AngularSteering {
+                input: command,
+                setpoint: Some(setpoint),
+                ..
+            } => {
+                if !setpoint.command(input) {
+                    return false;
+                }
+                *command = input;
+            }
+            _ => return false,
+        }
         true
     }
 
@@ -637,10 +648,8 @@ impl Drive {
             // C = z - f(t) and Ct = -f'(t), both at the start of the step. A
             // setpoint keeps in C the value of the last Update.
             let [mut target, rate] = law.sample(time).ok_or(())?;
-            if let MotorFunction::Setpoint { last, dt: step, .. } = law {
-                if step > 0. && self.stale && !fresh {
-                    target = last;
-                }
+            if let MotorFunction::Setpoint(setpoint) = law {
+                target = setpoint.residual_value(self.stale && !fresh);
             }
             let error =
                 (second.transform_point(local_b) - first.transform_point(local_a)).dot(n) - target;
@@ -669,10 +678,7 @@ impl Drive {
             }
             speed
         } else if let Kind::AngularSteering {
-            travel,
-            input,
-            setpoint,
-            ..
+            travel, setpoint, ..
         } = self.kind
         {
             // ChLinkMotorRotationAngle with a ChFunctionSetpoint: the position residual is the vector part of the
@@ -682,13 +688,10 @@ impl Drive {
             // scalar part of the residual quaternion, and the rate enters as half of the setpoint rate with no such
             // factor (ChLinkMotorRotationAngle::IntLoadConstraint_Ct), so the whole speed is divided by that scalar part.
             let state = self.steering_state(previous).ok_or(())?;
-            let rate = match setpoint {
-                Some(last) if last.dt > 0. => travel * (input - last.input) / last.dt,
-                _ => 0.,
-            };
+            let rate = setpoint.map_or(0., |s| travel * s.rate);
             let held = match setpoint {
-                Some(last) if last.dt > 0. && self.stale && !fresh => travel * last.input,
-                _ => state.target,
+                Some(s) => travel * s.residual_value(self.stale && !fresh),
+                None => state.target,
             };
             let half = 0.5 * (state.displacement - held);
             let limit = global_limit.unwrap_or(ANGULAR_RECOVERY_SPEED);
@@ -827,11 +830,7 @@ mod tests {
         let mut system = setup();
         system.body_mut(1).unwrap().position = Vec3::new(0.3, 0.1, -0.2);
         let bodies = system.bodies();
-        let law = MotorFunction::Setpoint {
-            value: 0.,
-            last: 0.,
-            dt: 0.,
-        };
+        let law = MotorFunction::Setpoint(SetpointState::default());
         let point = Vec3::new(0.3, 0.1, -0.2);
         let linear = Drive::linear_position(0, 1, point, Vec3::Z, law, 0.6, bodies).unwrap();
         let angular = Drive::angular_steering(0, 1, Vec3::Z, 1., bodies).unwrap();

@@ -439,6 +439,26 @@ pub extern "C" fn motor_position_setpoint(id: usize, value: f64) -> bool {
     })
 }
 
+/// Write the state of the ChFunctionSetpoint of a drive (`Drive::setpoint`) to the shared buffer: value, rate, seconds
+/// since the last command, 1 when it stepped and then the value of the last Update (else 0 and 0). Returns 5, or 0 for
+/// another joint.
+#[no_mangle]
+pub extern "C" fn drive_setpoint_state(id: usize) -> usize {
+    let state = WORLD.with_borrow(|w| match w.joints.get(id) {
+        Some(Joint::Drive(drive)) => drive.setpoint(),
+        _ => None,
+    });
+    let Some(s) = state else {
+        return 0;
+    };
+    let stepped = f64::from(u8::from(s.updated.is_some()));
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend([s.value, s.rate, s.since, stepped, s.updated.unwrap_or(0.)]);
+    });
+    5
+}
+
 /// Load the residual of the last Update (see `Drive::set_stale_residual`).
 #[no_mangle]
 pub extern "C" fn drive_stale_residual(id: usize, enabled: u32) -> bool {

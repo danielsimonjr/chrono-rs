@@ -3796,6 +3796,15 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(handle >= 0);
             return handle;
         },
+        // The ChFunctionSetpoint of a setpoint motor: { value, rate, since, updated }, in the units of its command (the
+        // steering input for addAngleSetpointMotor, metres for addLinearSetpointMotor). SetSetpoint takes the rate over
+        // the seconds since the last command, and the function holds value and rate through steps without a command;
+        // updated is the value of the last Update, which the residual holds, or null before the first step.
+        setpointState(handle) {
+            check(wasm.drive_setpoint_state(index(handle, wasm.joint_count())) === 5);
+            const [value, rate, since, stepped, updated] = geometryResult(wasm, 5);
+            return { value, rate, since, updated: stepped ? updated : null };
+        },
         // Correct toward the setpoint of the last step, as a ChSystem stepped by DoStepDynamics alone does (the
         // default); false corrects toward the new setpoint, as after a ChSystem::Update.
         setStaleResidual(handle, enabled) {
@@ -8782,7 +8791,12 @@ function shaftApi(wasm, coupled) {
     function driveLaw(law) {
         if (Number.isFinite(law)) return [0, law, 0, 0, 0];
         check(["ramp", "sine", "setpoint"].includes(law?.kind));
-        const values = law.kind === "setpoint" ? [3, law.value ?? 0, law.last ?? 0, law.step ?? 0, 0] :
+        // A setpoint is either the state drivenMotorState returns ({ value, rate, since, updated }) or the record of one
+        // command per step ({ value, last, step }).
+        const state = law.kind === "setpoint" && (law.rate !== undefined || law.since !== undefined || law.updated !== undefined);
+        const values = state ? [law.updated === null || law.updated === undefined ? 5 : 4, law.value ?? 0, law.rate ?? 0,
+            law.since ?? 0, law.updated ?? 0] :
+            law.kind === "setpoint" ? [3, law.value ?? 0, law.last ?? 0, law.step ?? 0, 0] :
             law.kind === "ramp" ? [1, law.intercept, law.slope, 0, 0] :
             [2, law.amplitude, law.frequency, law.phase === undefined ? 0 : law.phase, law.shift === undefined ? 0 : law.shift];
         check(values.every(Number.isFinite));
@@ -8866,8 +8880,8 @@ function shaftApi(wasm, coupled) {
         setMotorFunction(id, law) {
             check(wasm.shaft_drive_function(index(id, counts.links), ...driveLaw(law)));
         },
-        // Command a motor with the law { kind: "setpoint" } for the next step. Its rate is the backward difference over the
-        // last step, as in ChFunctionSetpoint.
+        // Command a motor with the law { kind: "setpoint" } for the next step. As ChFunctionSetpoint does, its rate is the
+        // difference over the time since the last command, and it holds value and rate through steps without a command.
         setMotorSetpoint(id, value) {
             check(Number.isFinite(value) && wasm.shaft_drive_setpoint(index(id, counts.links), value));
         },
@@ -8896,7 +8910,7 @@ function shaftApi(wasm, coupled) {
             const [a, b, mode, kind, x, y, z, w, time, offset, integrated, avoid, value, derivative, angle, speed,
                 tracked, acceleration, turns, wrapped, load, reactionA, reactionB, violation] = geometryResult(wasm, size);
             const law = kind === 0 ? x : kind === 1 ? { kind: "ramp", intercept: x, slope: y } :
-                kind === 3 ? { kind: "setpoint", value: x, last: y, step: z } :
+                kind === 4 || kind === 5 ? { kind: "setpoint", value: x, rate: y, since: z, updated: kind === 4 ? w : null } :
                 { kind: "sine", amplitude: x, frequency: y, phase: z, shift: w };
             return {
                 shafts: [a, b], mode: motorModes[mode], law, time, offset, integrated: mode === 0 ? integrated : null,

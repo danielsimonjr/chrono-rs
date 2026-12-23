@@ -1,0 +1,58 @@
+// Setpoint motors commanded every fourth step through Wasm: the table of motor_setpoint_substeps.rs (compiled
+// ChLinkMotorRotationAngle and ChLinkMotorLinearPosition with a ChFunctionSetpoint that holds its value and rate through
+// the steps without a call; a second call at the same time keeps the rate). setpointState gives the value and rate of
+// the function. Tolerance 1e-11 relative to the larger of one and the expected value. Rejected calls leave the motor
+// as it was.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createSystem } from "../web/chrono.mjs";
+
+const module = await WebAssembly.compile(await readFile(
+    process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
+const rows = (await readFile(new URL("motor-setpoint-substeps.csv", import.meta.url), "utf8")).trim().split("\n")
+    .map(l => l.split(",").map(Number));
+assert.equal(rows.length, 120);
+assert.ok(rows.every(r => r.length === 19));
+const TOLERANCE = 1e-11, TRAVEL = 1, DT = 1e-3;
+const called = step => (step - 1) % 4 === 0 && step < 49;
+let worst = 0;
+for (let scene = 0; scene < 2; scene++) {
+    const scale = scene === 0 ? 1 : 0.5;
+    const world = await createSystem(module, [0, 0, 0]);
+    world.setNsc();
+    world.setJointSolver("chrono-psor");
+    world.setChronoPsorSettings({ maxIterations: 2000, tolerance: 0 });
+    const body = world.addBody({ mass: scene === 0 ? 2 : 3 });
+    world.setInertia(body, [0.1, 0.1, 0.2]);
+    const truss = world.addBody({ mass: 1, fixed: true });
+    const motor = scene === 0 ? world.addAngleSetpointMotor(body, truss, [0, 0, 0], [1, 0, 0, 0], TRAVEL) :
+        world.addLinearSetpointMotor(truss, body, [0, 0, 0], [0, 0, 1]);
+    const command = value => scene === 0 ? world.setSteering(motor, -value / TRAVEL) :
+        world.setPositionSetpoint(motor, value);
+    assert.deepEqual(world.setpointState(motor), { value: 0, rate: 0, since: 0, updated: null });
+    if (scene === 0) assert.throws(() => world.setpointState(0), RangeError);
+    assert.throws(() => world.setpointState(motor + 1), RangeError);
+    for (const v of rows.filter(r => r[0] === scene)) {
+        if (called(v[1])) {
+            if (v[1] === 21) command(scale * 0.9);
+            command(v[3]);
+        }
+        world.step(DT);
+        const before = world.setpointState(motor);
+        assert.throws(() => command(NaN), RangeError);
+        assert.deepEqual(world.setpointState(motor), before);
+        const s = world.state(body);
+        const q = s.orientation[0] * v[6] < 0 ? s.orientation.map(x => -x) : s.orientation;
+        const sign = scene === 0 ? -TRAVEL : 1;
+        const actual = [world.time, sign * before.value, sign * before.rate,
+            scene === 0 ? 2 * Math.atan2(q[3], q[0]) : s.position[2], ...q, ...s.position, ...s.velocity,
+            ...s.angularVelocity];
+        actual.forEach((a, i) => {
+            const e = v[2 + i];
+            const error = Math.abs(a - e) / Math.max(1, Math.abs(e));
+            worst = Math.max(worst, error);
+            assert.ok(error < TOLERANCE, `scene ${scene} step ${v[1]} field ${i}: ${a} vs ${e}`);
+        });
+    }
+}
+console.log(`motor-setpoint-substeps: ${rows.length} samples, largest error ${worst}`);
