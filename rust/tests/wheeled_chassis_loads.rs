@@ -259,3 +259,20 @@ fn chassis_loads_stop_at_the_limit() {
         .is_none());
     assert!((world.checkpoint().unwrap(), format!("{car:?}")) == before);
 }
+
+/// A drag whose coefficient `½ cd area air_density` overflows gives a NaN
+/// force even at rest (∞ · 0) and no call removes it, so every later step
+/// would fail: it is refused with the world and the vehicle unchanged.
+#[test]
+fn a_drag_coefficient_that_overflows_is_refused() {
+    let (mut world, _, _, mut car) = scene();
+    let before = (world.checkpoint().unwrap(), format!("{car:?}"));
+    assert!(car
+        .set_aerodynamic_drag(&mut world, 1e308, 1e308, 1e308)
+        .is_none());
+    assert!(car
+        .set_aerodynamic_drag(&mut world, 1e200, 1e200, 1.)
+        .is_none());
+    assert!((world.checkpoint().unwrap(), format!("{car:?}")) == before);
+    assert_eq!(car.set_aerodynamic_drag(&mut world, -0.5, 5., 1.2), Some(0));
+}

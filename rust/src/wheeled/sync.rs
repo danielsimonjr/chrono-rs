@@ -193,7 +193,8 @@ impl WheeledVehicle {
     /// load of `½ cd area air_density Vx²` N against the COM velocity along
     /// the COM X axis, applied at the COM. Each call adds another load, as in
     /// C++. Returns the load index, or None, with the world and the vehicle
-    /// unchanged, for a value that is not finite, a chassis that no longer
+    /// unchanged, for a value or a coefficient `½ cd area air_density` that
+    /// is not finite (it would give a NaN force at rest), a chassis that no longer
     /// matches the world or a vehicle with [MAX_CHASSIS_LOADS] loads.
     pub fn set_aerodynamic_drag(
         &mut self,
@@ -202,7 +203,7 @@ impl WheeledVehicle {
         area: f64,
         air_density: f64,
     ) -> Option<usize> {
-        if ![cd, area, air_density].iter().all(|x| x.is_finite()) {
+        if !(0.5 * cd * area * air_density).is_finite() {
             return None;
         }
         self.add_load(world, Ok([cd, area, air_density]))

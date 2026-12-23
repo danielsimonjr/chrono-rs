@@ -284,8 +284,8 @@ pub extern "C" fn wheeled_sync_relocate(x: f64, y: f64, yaw: f64) -> bool {
 
 /// `GetChassis()->SetAerodynamicDrag(cd, area, air_density)`: returns the
 /// index of the new chassis load, or -1, with the world unchanged, without a
-/// vehicle, for a value that is not finite or after
-/// [crate::wheeled::MAX_CHASSIS_LOADS] loads.
+/// vehicle, for a value or a coefficient `½ cd area air_density` that is not
+/// finite or after [crate::wheeled::MAX_CHASSIS_LOADS] loads.
 #[no_mangle]
 pub extern "C" fn wheeled_sync_aerodynamic_drag(cd: f64, area: f64, air_density: f64) -> i32 {
     with_vehicle(|car| {
