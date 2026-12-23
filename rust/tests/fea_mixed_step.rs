@@ -309,7 +309,7 @@ fn mate_fix_links_of_rotation_nodes_match_chrono() {
     assert!(mesh.mate_fix_link(5, 0).is_err() && mesh.mate_fix_link(0, 0).is_err());
 }
 
-/// The same mesh with ChLoaderPressure loads of the system (src/tests/rust/fea-mixed-step.sh --pressure): 2000 Pa
+/// The same mesh with ChLoaderPressure loads of the system (src/tests/rust/fea-mixed-step.sh --pressure): 200 Pa
 /// on the 3423 shell (two points per direction), -1500 Pa on the 3833 shell (one point), 800 Pa on the Reissner
 /// shell (two points), follower loads without a Jacobian.
 #[test]

@@ -6574,9 +6574,9 @@ const { x, v } = mesh.node(node, "xyz"), force = mesh.reaction(link);
 - `addPressure(element, pressure, points)` (`Mesh::add_pressure`) adds a `ChLoaderPressure` on an ANCF 3423, ANCF
   3833 or Reissner shell, evaluated at the state of the step without a Jacobian. `fea-mixed-pressure` loads all three:
   1e-10 on the states and 3e-10 on the reactions. `ChLoad::LoadIntLoadResidual_F` (`ChLoad.cpp:144-151`) advances its
-  row counter only over active sub-blocks, so a free node behind a fixed one receives the rows of the node before it
-  (on the 3833 shell with fixed nodes 0, 3 and 7, a midside node receives a corner share); each node receiving its
-  own rows is the default, `compiledQuirks` gives the compiled shift.
+  row counter only over active sub-blocks, so a free node receives the rows of an earlier node, shifted by the number
+  of fixed nodes ahead of it (on the 3833 shell with fixed nodes 0, 3 and 7, a midside node receives a corner share);
+  each node receiving its own rows is the default, `compiledQuirks` gives the compiled shift.
 - `ChElementShellReissner4` takes `detJ = lx ly / 4 * thickness` over the volume coordinates in [-1, 1]
   (`ChElementShellReissner4.cpp:1228-1229`), so the automatic gravity of `ChMesh` gives it twice its weight. The
   weight is the default; `ReissnerShell::with_compiled_quirks` (`compiledQuirks`) gives the compiled force.

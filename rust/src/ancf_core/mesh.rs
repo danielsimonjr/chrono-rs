@@ -404,7 +404,8 @@ impl<E: Element> Mesh<E> {
     ///
     /// Each node receives its own rows of the load. `compiled_quirks` reproduces `ChLoad::LoadIntLoadResidual_F`
     /// (ChLoad.cpp:144-151), whose row counter advances only over active sub-blocks: behind every fixed node of the
-    /// element the free nodes receive the rows of the node before them, and the last rows are dropped.
+    /// element the free nodes receive the rows of an earlier node, shifted by the number of fixed nodes ahead, and the
+    /// last rows are dropped.
     pub fn add_pressure(
         &mut self,
         element: usize,

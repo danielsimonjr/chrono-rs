@@ -135,4 +135,9 @@ const kinds = rows.filter(r => r[0] === 1).map(r => r[2]);
     for (let i = 0; i < 1024; i++) mesh.addReissner(nodes, { layers });
     assert.throws(() => mesh.addReissner(nodes, { layers }));
     assert.ok(mesh.memoryBytes() < 96 * 2 ** 20, `memory ${mesh.memoryBytes()}`);
+    // The limit of pressure loads (1024) with the largest Gauss order (10), then one step.
+    for (let i = 0; i < 1024; i++) assert.equal(mesh.addPressure(i, 100, 10), i);
+    assert.throws(() => mesh.addPressure(0, 100, 10));
+    mesh.step(1e-3);
+    assert.ok(mesh.memoryBytes() < 96 * 2 ** 20, `memory ${mesh.memoryBytes()}`);
 }
