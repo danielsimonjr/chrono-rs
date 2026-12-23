@@ -1,5 +1,5 @@
 // Replays fmu-tire.csv through Wasm: the compiled FMU_ForceElementTire (compiledQuirks) on every
-// scene and the documented unit on scene 0, where both agree. Tolerances as in fmu_tire.rs:
+// scene and the documented unit on scenes 0 and 4, where both agree. Tolerances as in fmu_tire.rs:
 // 1e-9 N or N m absolute on the wheel load, 1e-13 m on the points.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -26,7 +26,7 @@ async function unit(compiledQuirks, stepSize) {
 }
 
 let worstLoad = 0, worstPoint = 0, samples = 0;
-for (const [quirks, scenes] of [[true, [0, 1, 2, 3]], [false, [0]]]) {
+for (const [quirks, scenes] of [[true, [0, 1, 2, 3, 4]], [false, [0, 4]]]) {
     for (const scene of scenes) {
         const table = rows.filter(r => r[0] === scene);
         const u = await unit(quirks, table[0][4]);
@@ -43,10 +43,16 @@ for (const [quirks, scenes] of [[true, [0, 1, 2, 3]], [false, [0]]]) {
         }
     }
 }
-assert.equal(samples, rows.length + rows.filter(r => r[0] === 0).length);
+assert.equal(samples, rows.length + rows.filter(r => r[0] === 0 || r[0] === 4).length);
 
 // Refusals leave the unit as it was.
 const u = await unit(true, 1e-3);
+// Every input starts at 0: the zero rotation and normal are refused.
+assert.throws(() => u.doStep(0, 0.01));
+assert.equal(u.time(), 0);
+u.setReal("wheel_state.rot.e0", 1);
+u.setReal("terrain_normal.z", 1);
+u.setReal("terrain_mu", 0.8);
 u.setReal("wheel_state.pos.z", 0.45);
 u.setReal("wheel_state.lin_vel.x", 5);
 u.setReal("wheel_state.ang_vel.y", 10);

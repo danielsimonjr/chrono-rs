@@ -16,6 +16,7 @@
 #   scene 2: step_size 4 ms, intervals of 10 ms and 3 ms.
 #   scene 3: as scene 2 on level terrain at height 0, creeping through standstill, where the
 #            bristles and the friction coefficient shape the force.
+#   scene 4: as scene 3 with step_size 1 ms and intervals of 1 ms.
 set -euo pipefail
 build=$(realpath "${1:?Provide the static Chrono FMI build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -84,7 +85,7 @@ def state(scene, t):
     # rotation: yaw about Z, then camber about X
     cy, sy, cc, sc = math.cos(yaw / 2), math.sin(yaw / 2), math.cos(camber / 2), math.sin(camber / 2)
     rot = [cy * cc, cy * sc, sy * sc, sy * cc]
-    speed = 0.3 * math.sin(6.0 * t) if scene == 3 else 6.0 + 2.0 * math.sin(0.9 * t)
+    speed = 0.3 * math.sin(6.0 * t) if scene in (3, 4) else 6.0 + 2.0 * math.sin(0.9 * t)
     lin = [speed, 0.6 * math.sin(8.0 * t), 0.05 * math.cos(3.0 * t)]
     # spin: driving slip, then braking slip
     slip = 0.08 * math.sin(9.0 * t)
@@ -113,7 +114,8 @@ def g(v):
 rows = []
 for scene, step_size, intervals in ((0, 1e-3, [1e-3] * 600), (1, 1e-3, [2.5e-3] * 240),
                                      (2, 4e-3, [1e-2 if k % 3 else 3e-3 for k in range(90)]),
-                                     (3, 4e-3, [1e-2 if k % 3 else 3e-3 for k in range(90)])):
+                                     (3, 4e-3, [1e-2 if k % 3 else 3e-3 for k in range(90)]),
+                                     (4, 1e-3, [1e-3] * 300)):
     call, set_real, get_real = unit()
     call("SetupExperiment", 0, 0.0, 0.0, 0, 0.0)
     call("EnterInitializationMode")

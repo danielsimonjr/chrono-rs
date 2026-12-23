@@ -48,7 +48,9 @@ pub struct ForceElementTire {
     pub step_size: f64,
     pub out_path: String,
     /// Wheel center (m), rotation, velocity (m/s) and angular velocity in
-    /// world axes (rad/s): `wheel_state`.
+    /// world axes (rad/s): `wheel_state`. Every input starts at 0, as in the
+    /// variable table, so a step before the rotation and the terrain normal
+    /// are set is refused.
     pub position: Vec3,
     pub rotation: Quat,
     pub velocity: Vec3,
@@ -83,11 +85,11 @@ impl ForceElementTire {
             step_size: 1e-3,
             out_path: ".".into(),
             position: Vec3::ZERO,
-            rotation: Quat::IDENTITY,
+            rotation: Quat::new(0., 0., 0., 0.),
             velocity: Vec3::ZERO,
             angular_velocity: Vec3::ZERO,
             terrain_height: 0.,
-            terrain_normal: Vec3::Z,
+            terrain_normal: Vec3::ZERO,
             terrain_mu: 0.,
             load: [Vec3::ZERO; 3],
             query_point: Vec3::ZERO,
@@ -129,6 +131,10 @@ impl ForceElementTire {
             self.terrain_height
         };
         let normal = self.terrain_normal;
+        let length = normal.norm();
+        if length.is_nan() || length <= 0. {
+            return None;
+        }
         let point = if self.position.z <= self.terrain_height {
             // A plane four radii away along its normal leaves the disc clear.
             self.position - 4. * radius * normal.normalized()

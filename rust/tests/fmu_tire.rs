@@ -3,7 +3,8 @@
 //!
 //! With `compiled_quirks` every scene is compared. The default follows the documentation (contact
 //! plane at `terrain_height`, bristles integrated over each step), which equals the compiled unit
-//! only where the terrain height is 0 and every step is 1 ms: scene 0.
+//! only where the terrain height is 0 and every step is 1 ms: scenes 0 and 4. A shifted copy of
+//! scene 0 pins the documented terrain height.
 use chrono_rs::{
     fmi2::{
         tire::{ForceElementTire, TIRE_FILE},
@@ -120,14 +121,14 @@ fn replay(quirks: bool, scenes: &[f64]) -> (f64, f64, usize) {
 
 #[test]
 fn compiled_unit_matches_every_scene() {
-    let (load, point, n) = replay(true, &[0., 1., 2., 3.]);
+    let (load, point, n) = replay(true, &[0., 1., 2., 3., 4.]);
     assert_eq!(n, rows().len());
     println!("fmu-tire quirks: {n} steps, load {load:.1e} N, point {point:.1e} m");
 }
 
 #[test]
 fn documented_unit_matches_where_both_agree() {
-    let (load, point, n) = replay(false, &[0.]);
+    let (load, point, n) = replay(false, &[0., 4.]);
     println!("fmu-tire default: {n} steps, load {load:.1e} N, point {point:.1e} m");
 }
 
@@ -180,6 +181,14 @@ fn documented_terrain_and_steps_differ_from_the_compiled_unit() {
 #[test]
 fn invalid_input_is_refused_with_the_state_unchanged() {
     let mut c = unit(true, 1e-3);
+    // Every input starts at 0: a zero rotation and a zero normal are refused.
+    assert!(c.do_step(0., 0.01).is_none());
+    assert_eq!(c.time(), 0.);
+    assert!(OUTPUTS.iter().all(|n| read(&c, n) == 0.));
+    put(&mut c, "wheel_state.rot.e0", 1.).unwrap();
+    assert!(c.do_step(0., 0.01).is_none());
+    put(&mut c, "terrain_normal.z", 1.).unwrap();
+    put(&mut c, "terrain_mu", 0.8).unwrap();
     put(&mut c, "wheel_state.pos.z", 0.45).unwrap();
     put(&mut c, "wheel_state.lin_vel.x", 5.).unwrap();
     put(&mut c, "wheel_state.ang_vel.y", 10.).unwrap();
@@ -203,6 +212,9 @@ fn invalid_input_is_refused_with_the_state_unchanged() {
     // Determinism: a fresh unit fed the same inputs repeats the outputs.
     let mut d = unit(true, 1e-3);
     for (n, v) in [
+        ("wheel_state.rot.e0", 1.),
+        ("terrain_normal.z", 1.),
+        ("terrain_mu", 0.8),
         ("wheel_state.pos.z", 0.45),
         ("wheel_state.lin_vel.x", 5.),
         ("wheel_state.ang_vel.y", 10.),
@@ -236,4 +248,53 @@ fn bad_parameters_and_files_are_refused() {
     // Stepping before initialization is refused.
     let mut c = Component::new(ForceElementTire::new(Vec::new()).unwrap()).unwrap();
     assert!(c.do_step(0., 0.01).is_none());
+}
+
+#[test]
+fn variables_start_at_their_description_values() {
+    let m = ForceElementTire::new(vec![(TIRE_FILE.into(), TIRE.into())]).unwrap();
+    let table = m.table().unwrap();
+    let c = Component::new(m).unwrap();
+    for name in INPUTS.iter().chain(&OUTPUTS).chain(&["step_size"]) {
+        assert_eq!(
+            Some(&Value::Real(read(&c, name))),
+            table.value(name),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn documented_terrain_height_lifts_the_contact_plane() {
+    // Scene 0 (level terrain at height 0) raised by d with terrain_height = d: the same load,
+    // with the points raised by d.
+    let d = 0.25;
+    let rows: Vec<_> = rows().into_iter().filter(|r| r[0] == 0.).collect();
+    let mut c = unit(false, rows[0][4]);
+    let mut largest = 0f64;
+    for r in &rows {
+        for (name, &v) in INPUTS.iter().zip(&r[5..23]) {
+            let v = match *name {
+                "wheel_state.pos.z" => v + d,
+                "terrain_height" => d,
+                _ => v,
+            };
+            put(&mut c, name, v).unwrap();
+        }
+        c.do_step(r[2], r[3]).unwrap();
+        for (i, (name, &e)) in OUTPUTS.iter().zip(&r[23..35]).enumerate() {
+            let shift = if (i == 2 && r[28] > 0.) || i == 11 {
+                d
+            } else {
+                0.
+            };
+            let err = (read(&c, name) - (e + shift)).abs();
+            assert!(err <= TOL_LOAD, "k {} {name}", r[1]);
+            largest = largest.max(err);
+        }
+    }
+    println!(
+        "fmu-tire shifted: {} steps, largest error {largest:.1e}",
+        rows.len()
+    );
 }
