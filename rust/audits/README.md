@@ -616,7 +616,7 @@ test evidence can still have an implementation.
 | [Duro_DeDionAxle.h](Duro_DeDionAxle.h.tsv) | 22 | 0 | 0 | 0 |
 | [Duro_Driveline4WD.h](Duro_Driveline4WD.h.tsv) | 12 | 0 | 0 | 0 |
 | [Duro_EngineShafts.h](Duro_EngineShafts.h.tsv) | 6 | 0 | 0 | 0 |
-| [Duro_RigidTire.h](Duro_RigidTire.h.tsv) | 9 | 3 | 3 | 3 |
+| [Duro_RigidTire.h](Duro_RigidTire.h.tsv) | 9 | 2 | 2 | 2 |
 | [Duro_RotaryArm.h](Duro_RotaryArm.h.tsv) | 9 | 0 | 0 | 0 |
 | [Duro_TMeasyTire.h](Duro_TMeasyTire.h.tsv) | 9 | 4 | 4 | 4 |
 | [Duro_TMsimpleTire.h](Duro_TMsimpleTire.h.tsv) | 9 | 4 | 4 | 4 |
@@ -778,7 +778,7 @@ test evidence can still have an implementation.
 | [FMTV_BrakeSimple.h](FMTV_BrakeSimple.h.tsv) | 3 | 0 | 0 | 0 |
 | [FMTV_ChassisFront.h](FMTV_ChassisFront.h.tsv) | 7 | 0 | 0 | 0 |
 | [FMTV_Driveline4WD.h](FMTV_Driveline4WD.h.tsv) | 12 | 0 | 0 | 0 |
-| [FMTV_RigidTire.h](FMTV_RigidTire.h.tsv) | 9 | 3 | 3 | 3 |
+| [FMTV_RigidTire.h](FMTV_RigidTire.h.tsv) | 9 | 2 | 2 | 2 |
 | [FMTV_RotaryArm.h](FMTV_RotaryArm.h.tsv) | 9 | 0 | 0 | 0 |
 | [FMTV_SimpleDriveline.h](FMTV_SimpleDriveline.h.tsv) | 7 | 0 | 0 | 0 |
 | [FMTV_TMeasyTire.h](FMTV_TMeasyTire.h.tsv) | 9 | 4 | 4 | 4 |
@@ -826,7 +826,7 @@ test evidence can still have an implementation.
 | [U401_EngineSimpleMap.h](U401_EngineSimpleMap.h.tsv) | 3 | 0 | 0 | 0 |
 | [U401_FialaTire.h](U401_FialaTire.h.tsv) | 10 | 3 | 3 | 3 |
 | [U401_PushPipeAxle.h](U401_PushPipeAxle.h.tsv) | 21 | 0 | 0 | 0 |
-| [U401_RigidTire.h](U401_RigidTire.h.tsv) | 9 | 3 | 3 | 3 |
+| [U401_RigidTire.h](U401_RigidTire.h.tsv) | 9 | 2 | 2 | 2 |
 | [U401_RotaryArm.h](U401_RotaryArm.h.tsv) | 9 | 0 | 0 | 0 |
 | [U401_TMeasyTire.h](U401_TMeasyTire.h.tsv) | 9 | 4 | 4 | 4 |
 | [U401_TMsimpleTire.h](U401_TMsimpleTire.h.tsv) | 9 | 4 | 4 | 4 |
@@ -1245,7 +1245,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 24660 | 9044 | 10713 | 9917 |
+| **All reviewed declarations** | 24660 | 9041 | 10710 | 9914 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
