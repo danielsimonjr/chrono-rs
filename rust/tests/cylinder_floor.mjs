@@ -1,5 +1,5 @@
 // Replay the C++ Bullet contacts of a cylinder on a box floor through Wasm. Same file and tolerance as
-// cylinder_floor.rs: the pose of every row is set as recorded, and the points must agree to 1e-12.
+// cylinder_floor.rs: the pose of every row is set as recorded, and the points must agree to 2.2e-15.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
@@ -8,7 +8,7 @@ const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const csv = await readFile(new URL("./cylinder-floor.csv", import.meta.url), "utf8");
 const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
-const TOLERANCE = 1e-12;
+const TOLERANCE = 2.2e-15;
 const STEPS = 120;
 
 async function scene(mode = "scalar") {
@@ -97,18 +97,22 @@ for (const g of staticPoses) {
         assert.ok(Math.abs(outside) < 1e-8 && Math.abs(point[5]) < 1e-8, `${name}: ${outside} ${point[5]}`);
     }
 }
-// The rolling sequences are replayed without a comparison of the points: the Rust test marks that
-// comparison as open (the new witness of a flat rolling contact differs from step 3 on). The replay must
-// still run through the persistent manifold without error.
+// Every step of both rolling sequences: count, points, normal and distance, as in cylinder_floor.rs.
 const rolling = groups.filter(g => g.part === 1);
 assert.equal(rolling.length, 2 * STEPS);
+worst = 0;
 for (const scenario of [0, 1]) {
     const world = await scene();
     let most = 0;
     for (let k = 0; k < STEPS; k++) {
         const g = rolling[scenario * STEPS + k];
         assert.deepEqual([g.id, g.extra], [scenario, k]);
-        most = Math.max(most, contacts(world, g.pose).length);
+        const found = contacts(world, g.pose);
+        const diff = largestDifference(found, g.points);
+        assert.ok(diff < TOLERANCE, `scenario ${scenario} step ${k}: ${diff}`);
+        worst = Math.max(worst, diff);
+        most = Math.max(most, found.length);
     }
     assert.ok(most >= 3);
 }
+console.log(`rolling: largest difference ${worst}`);

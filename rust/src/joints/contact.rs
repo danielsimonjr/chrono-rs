@@ -766,6 +766,7 @@ mod tests {
         let material = Nsc {
             friction: 0.,
             recovery: 0.,
+            restitution: 0.,
             ..Nsc::default()
         };
         let dt = 0.1;
@@ -831,6 +832,7 @@ mod tests {
         let material = Nsc {
             friction: 0.,
             recovery: 0.,
+            restitution: 0.,
             ..Nsc::default()
         };
         let dt = 0.1;
@@ -868,6 +870,8 @@ mod tests {
         let dt = 0.1;
         let material = Nsc {
             recovery: 0.,
+            friction: 0.5,
+            restitution: 0.,
             ..Nsc::default()
         };
         for (solver, arm) in [(Solver::Psor, 1.), (Solver::BarzilaiBorweinContact, 1.05)] {

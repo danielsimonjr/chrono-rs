@@ -717,14 +717,19 @@ impl SpringLink {
 
 /// Non-smooth rigid contact parameters shared by all collision pairs.
 ///
-/// [Nsc::default] is a choice of this crate. It differs from Chrono in three
-/// fields. ChContactMaterialNSC starts with friction 0.6 and restitution 0.4.
-/// The minimum bounce speed defaults to 0.15 m/s, the value that
-/// ChSystemNSC::SetMinBounceSpeed documents. ChContactContainerNSC never
-/// sets that member, so the C++ value is indeterminate until
-/// `SetMinBounceSpeed` is called. Chrono also corrects the
-/// whole gap in one step, which is `recovery = 1.0`. Its recovery speed limit
-/// of 0.6 m/s equals the default here. Set each field to replay a C++ scene.
+/// [Nsc::default] holds the ChContactMaterialCompositeNSC of two default
+/// ChContactMaterialNSC surfaces: friction `0.6f` and restitution `0.4f`
+/// (ChContactMaterial.cpp:32) combined by the minimum of
+/// ChContactMaterialCompositionStrategy. ChContactNSC reads the single
+/// precision values, so the defaults are `f64::from(0.6f32)` and
+/// `f64::from(0.4f32)`, not the decimal 0.6 and 0.4. The minimum bounce speed
+/// defaults to 0.15 m/s, the value that ChSystemNSC::SetMinBounceSpeed
+/// documents. ChContactContainerNSC never sets that member, so the C++ value
+/// is indeterminate until `SetMinBounceSpeed` is called. Penetration recovery
+/// follows ChContactNSC::ContIntLoadConstraint_C (ChContactNSC.cpp:166-174):
+/// the whole gap in one step (`recovery = 1.0`), clamped by the recovery speed
+/// limit of 0.6 m/s that ChSystem::SetMaxPenetrationRecoverySpeed defaults to.
+/// Set each field to replay a C++ scene.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Nsc {
     /// Coulomb coefficient for both sticking and sliding.
@@ -734,20 +739,40 @@ pub struct Nsc {
     /// Minimum rebound speed (restitution times the incident speed) for a bounce, in metres per second
     /// (`min_rebounce_speed` of ChContactNSC).
     pub bounce_threshold: f64,
-    /// Fraction of penetration corrected per step.
+    /// Fraction of penetration corrected per step; Chrono corrects all of it (1.0).
     pub recovery: f64,
     /// Limit on the separation speed used for penetration correction.
     pub max_recovery_speed: f64,
 }
 impl Default for Nsc {
     fn default() -> Self {
+        use contact_material::{CompositionStrategy, DefaultComposition, SurfaceFriction};
+        let surface = SurfaceFriction::default();
+        let (mu, e) = (surface.static_friction, surface.restitution);
         Self {
-            friction: 0.5,
-            restitution: 0.,
+            friction: f64::from(DefaultComposition.combine_friction(mu, mu)),
+            restitution: f64::from(DefaultComposition.combine_restitution(e, e)),
             bounce_threshold: 0.15,
-            recovery: 0.2,
+            recovery: 1.,
             max_recovery_speed: 0.6,
         }
+    }
+}
+#[cfg(test)]
+mod default_material_tests {
+    use super::contact_material::{CompositeNsc, ContactMaterialNsc, DefaultComposition};
+    use super::Nsc;
+
+    #[test]
+    fn default_is_the_composite_of_two_default_chrono_surfaces() {
+        // ChContactMaterial.cpp:32: 0.6f and 0.4f, min of two equal surfaces, widened by ChContactNSC::Reset.
+        let surface = ContactMaterialNsc::default();
+        let pair = CompositeNsc::new(&DefaultComposition, &surface, &surface).unwrap();
+        let nsc = Nsc::default();
+        assert_eq!(nsc.friction, f64::from(pair.static_friction));
+        assert_eq!(nsc.restitution, f64::from(pair.restitution));
+        assert_eq!(nsc.friction, 0.6000000238418579);
+        assert_eq!(nsc.restitution, 0.4000000059604645);
     }
 }
 #[cfg(test)]
@@ -765,15 +790,53 @@ mod bounce_rule_tests {
         };
         // Approach 0.2 m/s: rebound 0.1 m/s is below the threshold, so the contact settles at the recovery speed.
         let settle = nsc.separation_speed(-0.2, 1e-4, 0.01).unwrap();
-        assert!((settle - (1e-4 - 1e-6) / 0.01).abs() < 1e-15);
+        assert_eq!(settle, (1e-4 - Nsc::RESTING_OVERLAP) * 0.01f64.recip());
         // Approach 0.4 m/s: rebound 0.2 m/s bounces, even where the recovery speed would be larger.
         assert_eq!(nsc.separation_speed(-0.4, 0.1, 0.01), Some(0.2));
     }
 }
 
+#[cfg(test)]
+mod recovery_rule_tests {
+    use super::Nsc;
+
+    #[test]
+    fn default_recovery_corrects_the_whole_gap_up_to_the_clamp() {
+        // ChContactNSC.cpp:166-174: max(c * norm_dist, -recovery_clamp) with c = 1 / h, here beyond the
+        // resting micrometre of the disk solver.
+        let nsc = Nsc::default();
+        let dt = 1. / 128.;
+        let gap = 1. / 512. + Nsc::RESTING_OVERLAP;
+        assert_eq!(nsc.separation_speed(0., gap, dt), Some((gap - 1e-6) * 128.));
+        assert_eq!(nsc.separation_speed(0., 1. / 64., dt), Some(0.6));
+        assert_eq!(nsc.separation_speed(0., 0., dt), Some(0.));
+        assert_eq!(nsc.separation_speed(0., 1e-6, 0.01), Some(0.));
+        // A fraction below one scales the gap before the clamp.
+        let partial = Nsc {
+            recovery: 0.5,
+            ..nsc
+        };
+        assert_eq!(
+            partial.separation_speed(0., gap, dt),
+            Some(0.5 * (gap - 1e-6) * 128.)
+        );
+        assert_eq!(nsc.separation_speed(0., 1e-3, 0.), None);
+    }
+}
+
 impl Nsc {
-    /// Target normal velocity for rigid and particle contacts. Allow a
-    /// micrometer of overlap to avoid repeatedly losing resting contacts.
+    /// Overlap in metres that the disk solver does not correct. It replaces
+    /// contact persistence: with a zero collision envelope, a face that rests
+    /// at an overlap that rounds to zero loses corners from the contact set.
+    pub(crate) const RESTING_OVERLAP: f64 = 1e-6;
+
+    /// Target normal velocity for rigid and particle contacts of the disk
+    /// solver: the rebound of a bounce, else the recovery of `penetration`
+    /// (in metres) over one step, clamped by `max_recovery_speed`. As in
+    /// ChContactNSC, the gap is multiplied by the reciprocal of the step.
+    /// Unlike ChContactNSC, the first micrometre of overlap is left: without
+    /// it a face stack at a zero envelope stands on single edges and the
+    /// step fails (see [Self::RESTING_OVERLAP]).
     pub(crate) fn separation_speed(self, speed: f64, penetration: f64, dt: f64) -> Option<f64> {
         if !speed.is_finite() || !penetration.is_finite() || !dt.is_finite() || dt <= 0. {
             return None;
@@ -781,8 +844,8 @@ impl Nsc {
         // ChContactNSC.cpp:131-137: a penetrating contact bounces when the rebound speed e·|v| exceeds the
         // threshold, and the bounce replaces the settle term.
         let rebound = -speed * self.restitution;
-        let overlap = (penetration - 1e-6).max(0.);
-        let recovery = (overlap * self.recovery / dt).min(self.max_recovery_speed);
+        let recovery = ((penetration - Self::RESTING_OVERLAP).max(0.) * self.recovery * dt.recip())
+            .min(self.max_recovery_speed);
         let target = if rebound > self.bounce_threshold {
             rebound
         } else {
@@ -2061,6 +2124,10 @@ impl System {
             return Err(Error::InvalidEnvironment);
         }
         self.next.clone_from(&self.bodies);
+        // ChSystem collides at the quaternions as ChBody stores them, without
+        // a normalization; the dynamics below use the normalized ones.
+        let set_orientations: Vec<Quat> =
+            self.bodies.iter().map(Body::collision_rotation).collect();
         for body in &mut self.next {
             body.validate()?;
             body.rotation_state = None;
@@ -2124,6 +2191,10 @@ impl System {
             .map(|grid| grid.trial(&mut self.next, dt).ok_or(Error::InvalidBody))
             .transpose()?;
         self.sweep.callbacks = self.callbacks.active().then(Vec::new);
+        let normalized: Vec<Quat> = self.next.iter().map(|b| b.orientation).collect();
+        for (body, &q) in self.next.iter_mut().zip(&set_orientations) {
+            body.orientation = q;
+        }
         let child_pairs = contact::detect(
             &mut self.sweep,
             &self.next,
@@ -2132,7 +2203,11 @@ impl System {
             self.smc.is_some(),
             self.mesh_contact_mode,
             &self.child_pairs,
-        )?;
+        );
+        for (body, q) in self.next.iter_mut().zip(normalized) {
+            body.orientation = q;
+        }
+        let child_pairs = child_pairs?;
         // As in ReportContacts, filter solver input after generating the
         // persistent geometry and before allocating per-contact reactions.
         select(

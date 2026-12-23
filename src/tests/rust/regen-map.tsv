@@ -286,6 +286,10 @@ fea-envelope.csv	fea-bullet		envelope.csv
 fea-explicit.csv	fea-explicit		cpp.csv
 fea-gravity.csv	fea-gravity		cpp.csv
 fea-element-load.csv	fea-element-load		cpp.csv
+fea-mixed-mate.csv	fea-mixed-step	--mate	fea-mixed-mate.csv
+fea-mixed-pressure.csv	fea-mixed-step	--pressure	fea-mixed-pressure.csv
+fea-mixed-rows.csv	fea-mixed-step	--rows	fea-mixed-rows.csv
+fea-mixed-step.csv	fea-mixed-step		fea-mixed-step.csv
 fea-node-bushing-step.csv	fea-node-bushing-step		fea-node-bushing-step.csv
 fea-node-loads.csv	fea-node-loads		fea-node-loads.csv
 fea-rotutils.csv	fea-rotutils		fea-rotutils.csv
@@ -429,6 +433,7 @@ mesh-ray.csv	mesh-ray		mesh-ray.csv
 mesh-refine.csv	mesh-refine		mesh-refine.csv
 mesh-repair.csv	mesh-repair		mesh-repair.csv
 mesh-response.csv	mesh-response		mesh-response.csv
+nsc-default.csv	nsc-default		nsc-default.csv
 mesh-rounded-drop-cohesive.csv	mesh-rounded-drop	--cohesive	summary.csv (CHRONO_ROUNDED_TRACE=OUT/native.csv cargo test --test mesh_rounded_drop, then python3 src/tests/rust/mesh-rounded-drop.py OUT --fixture OUT/summary.csv)
 mesh-rounded-drop-compliant.csv	mesh-rounded-drop	--compliant	summary.csv (CHRONO_ROUNDED_TRACE=OUT/native.csv cargo test --test mesh_rounded_drop, then python3 src/tests/rust/mesh-rounded-drop.py OUT --fixture OUT/summary.csv)
 mesh-rounded-drop-filtered.csv	mesh-rounded-drop	--filtered	summary.csv (CHRONO_ROUNDED_TRACE=OUT/native.csv cargo test --test mesh_rounded_drop, then python3 src/tests/rust/mesh-rounded-drop.py OUT --fixture OUT/summary.csv)
@@ -777,5 +782,6 @@ vsg-perspective.csv	vsg-offscreen	?	-
 vsg-wave-pixels.csv	vsg-offscreen	?	-
 vsg-wave.csv	vsg-wave		cpp.csv
 wheel-carrier.csv	wheel-rig	--carrier	cpp.csv
+wheel-patch.csv	wheel-patch		wheel-patch.csv
 wheel-test-rig.csv	wheel-test-rig		wheel-test-rig.csv
 wheel-rig.csv	wheel-rig		cpp.csv

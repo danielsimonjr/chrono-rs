@@ -19,7 +19,7 @@ const properties = { nodes, horizon, density: 1000, young: 3e9, damping: 1e-5,
 for (const [radius, remaining] of [[0.7, 258], [0.2, 297]]) {
     const sim = await createPeridynamics(wasm, {
         ...properties,
-        contact: { ...contact, friction: 0, recovery: 0,
+        contact: { ...contact, friction: 0, restitution: 0, recovery: 0,
             projectileEnvelopes: [horizon / 2 - contact.radius, 0.0002] },
         obstacles: [{ type: "sphere", radius, mass: 23000 * 4 * Math.PI * radius ** 3 / 3,
             position: [0, radius + 0.1675, 0], velocity: [0, -40.5, 0] }],

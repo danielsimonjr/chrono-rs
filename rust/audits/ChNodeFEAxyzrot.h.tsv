@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-ChNodeFEAxyzrot	34	rust/src/beam/euler.rs State: position, rotation, velocity and the angular velocity in node axes; rust/src/fea/node_load.rs node_state builds one	createEulerBeam nodes	rust/tests/euler_beam.rs and rust/tests/euler_beam.mjs replay ChElementBeamEuler meshes of ChNodeFEAxyzrot nodes
+ChNodeFEAxyzrot	34	rust/src/beam/euler.rs State: position, rotation, velocity and the angular velocity in node axes; rust/src/fea/node_load.rs node_state builds one	createEulerBeam().state().nodes	rust/tests/euler_beam.rs and rust/tests/euler_beam.mjs replay ChElementBeamEuler meshes of ChNodeFEAxyzrot nodes
 ChNodeFEAxyzrot()	38	rust/src/beam/euler.rs State with its reaction field zero	missing — built by the beam meshes	rust/tests/euler_beam.rs and rust/tests/euler_beam.mjs replay ChElementBeamEuler meshes of ChNodeFEAxyzrot nodes
 ChNodeFEAxyzrot()	39	missing — a copy constructor; State is Copy	missing — a copy constructor	missing — a copy constructor
 ~ChNodeFEAxyzrot()	40	missing — a destructor	missing — a destructor	missing — a destructor
@@ -7,19 +7,19 @@ operator=()	42	missing — an interface of the C++ state and solver; the Rust me
 Variables()	44	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
 Relax()	47	missing — the Euler beam meshes take their reference from the initial nodes	missing — not ported	missing — not ported
 ForceToRest()	53	missing — not ported for rotating nodes	missing — not ported	missing — not ported
-SetFixed()	57	rust/src/beam/euler.rs clamps nodes through the beam mesh supports	missing — mesh supports	missing — no separate test
-IsFixed()	60	rust/src/beam/euler.rs clamps nodes through the beam mesh supports	missing — mesh supports	missing — no separate test
+SetFixed()	57	rust/src/beam/euler.rs Motion::new, with_placement and assemble take the fixed (clamped) node indices	createEulerBeam(source, {fixed})	rust/tests/euler_beam.rs and rust/tests/euler_beam.mjs
+IsFixed()	60	missing — the clamps are given at assembly; no query	missing — no query	missing — no query
 GetMass()	63	missing — the beam meshes lump the section mass; no nodal point mass	missing — not ported	missing — not ported
 SetMass()	66	missing — no nodal point mass on rotating nodes	missing — not ported	missing — not ported
 GetInertia()	69	missing — no nodal inertia on rotating nodes	missing — not ported	missing — not ported
 SetX0()	72	missing — the reference is the initial node frame	missing — not ported	missing — not ported
 GetX0()	75	missing — the reference is the initial node frame	missing — not ported	missing — not ported
 GetX0ref()	78	missing — the reference is the initial node frame	missing — not ported	missing — not ported
-SetForce()	81	rust/src/beam/euler.rs Load::force (world axes)	missing — through the beam API	rust/tests/euler_beam.rs and rust/tests/euler_beam.mjs replay ChElementBeamEuler meshes of ChNodeFEAxyzrot nodes
+SetForce()	81	rust/src/beam/euler.rs Load::force (world axes)	createEulerBeam().step loads {force, torque}	rust/tests/euler_beam.rs and rust/tests/euler_beam.mjs replay ChElementBeamEuler meshes of ChNodeFEAxyzrot nodes
 GetForce()	84	rust/src/beam/euler.rs Load::force (world axes)	missing — through the beam API	rust/tests/euler_beam.rs and rust/tests/euler_beam.mjs replay ChElementBeamEuler meshes of ChNodeFEAxyzrot nodes
-SetTorque()	87	rust/src/beam/euler.rs Load::torque (node axes)	missing — through the beam API	rust/tests/euler_beam.rs and rust/tests/euler_beam.mjs replay ChElementBeamEuler meshes of ChNodeFEAxyzrot nodes
+SetTorque()	87	rust/src/beam/euler.rs Load::torque (node axes)	createEulerBeam().step loads {force, torque}	rust/tests/euler_beam.rs and rust/tests/euler_beam.mjs replay ChElementBeamEuler meshes of ChNodeFEAxyzrot nodes
 GetTorque()	90	rust/src/beam/euler.rs Load::torque (node axes)	missing — through the beam API	rust/tests/euler_beam.rs and rust/tests/euler_beam.mjs replay ChElementBeamEuler meshes of ChNodeFEAxyzrot nodes
-Frame()	94	rust/src/beam/euler.rs State position and rotation	missing — through the beam API	rust/tests/euler_beam.rs and rust/tests/euler_beam.mjs replay ChElementBeamEuler meshes of ChNodeFEAxyzrot nodes
+Frame()	94	rust/src/beam/euler.rs State position and rotation	createEulerBeam().state().nodes position and rotation	rust/tests/euler_beam.rs and rust/tests/euler_beam.mjs replay ChElementBeamEuler meshes of ChNodeFEAxyzrot nodes
 GetNumCoordsPosLevel()	97	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
 GetNumCoordsVelLevel()	100	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
 SaveInternalState()	105	missing — no checkpoint of FEA meshes	missing — no checkpoint	missing — no checkpoint
