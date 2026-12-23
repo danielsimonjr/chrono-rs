@@ -23931,6 +23931,15 @@ function multicoreRows(wasm, n) {
 // A fluid takes {fluid: {rho, viscosity, epsilon, tau, artificialPressure,
 // artificialPressureK, artificialPressureDq, artificialPressureN,
 // enableViscosity}} with the ChFluidContainer defaults, and mass 1 by default.
+// GetFluidForce (kind 1) or GetPressureForce (kind 2) of the container of a
+// multicore system after the last step: one [x, y, z] force per sorted particle.
+function multicoreParticleForces(wasm, kind) {
+    const n = wasm.multicore_nsc_particle_forces(kind);
+    check(n >= 0);
+    const out = n ? geometryResult(wasm, n) : new Float64Array(0);
+    return Array.from({ length: n / 3 }, (_, i) => Array.from(out.subarray(3 * i, 3 * i + 3)));
+}
+
 function setMulticoreParticles(wasm, { positions, velocities = [], fluid, ...settings }) {
     check(Array.isArray(positions) && positions.length <= 4096 && Array.isArray(velocities) && velocities.length <= positions.length);
     const {
@@ -24079,6 +24088,21 @@ export async function createMulticoreSystem(source, {
             check(n >= 0);
             return n ? Array.from(geometryResult(wasm, n)) : [];
         },
+        // CalculateContactForces of the particle container after the last step:
+        // per body, the force of the particles (world frame) and its torque
+        // (body frame), as GetBodyContactForce and GetBodyContactTorque read them.
+        particleContactForces() {
+            const n = wasm.multicore_nsc_particle_forces(0);
+            check(n >= 0);
+            const out = n ? geometryResult(wasm, n) : new Float64Array(0);
+            return Array.from({ length: n / 6 }, (_, i) => ({
+                force: Array.from(out.subarray(6 * i, 6 * i + 3)), torque: Array.from(out.subarray(6 * i + 3, 6 * i + 6)),
+            }));
+        },
+        // GetFluidForce of a fluid and GetPressureForce of particles: the force of
+        // the density rows or of the normal particle rows on each sorted particle.
+        fluidForces: () => multicoreParticleForces(wasm, 1),
+        pressureForces: () => multicoreParticleForces(wasm, 2),
         // The impulses of all rows of the last step (contacts, bilateral rows, particle rows).
         impulses() {
             const n = wasm.multicore_nsc_impulses();

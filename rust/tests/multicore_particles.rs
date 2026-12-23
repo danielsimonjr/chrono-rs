@@ -190,6 +190,7 @@ fn particle_scenes_follow_the_compiled_steps() {
         .collect();
     let mut worst = 0f64;
     let mut checked = 0;
+    let mut forces = 0;
     for index in 0..4 {
         let mut sys = scene(index);
         for r in rows.iter().filter(|r| r[0] as usize == index) {
@@ -210,18 +211,37 @@ fn particle_scenes_follow_the_compiled_steps() {
                     &mut worst,
                 );
                 checked += 1;
-            } else {
+            } else if r[2] == 1. {
                 compare(
                     sys.impulses(),
                     &r[3..],
                     &format!("scene {index} step {step} impulses"),
                     &mut worst,
                 );
+            } else {
+                // CalculateContactForces, GetBodyContactForce and
+                // GetBodyContactTorque, then GetPressureForce.
+                let mut got = Vec::new();
+                for b in 0..sys.bodies().len() {
+                    let (f, t) = sys.particle_body_contact(b).unwrap();
+                    got.extend([f.x, f.y, f.z, t.x, t.y, t.z]);
+                }
+                for f in sys.pressure_forces().unwrap() {
+                    got.extend([f.x, f.y, f.z]);
+                }
+                compare(
+                    &got,
+                    &r[3..],
+                    &format!("scene {index} step {step} forces"),
+                    &mut worst,
+                );
+                forces += 1;
             }
         }
     }
     assert_eq!(checked, 127);
-    println!("127 states, largest error {worst:.1e}");
+    assert_eq!(forces, 123);
+    println!("127 states and 123 force rows, largest error {worst:.1e}");
 }
 
 #[test]
@@ -383,4 +403,33 @@ fn jacobi_and_gauss_seidel_refuse_particle_rows() {
         assert!(sys.step(0.005).is_none());
         assert_eq!(state(&sys), before);
     }
+}
+
+#[test]
+fn container_masses_positions_and_force_queries() {
+    // ComputeMass and ComputeInvMass: three diagonal entries per particle.
+    let mut p = ParticleContainer::new(settings(0)).unwrap();
+    let (pos, vel) = lattice();
+    assert!(p.add(&pos, &vel));
+    assert_eq!(p.mass_diagonal(), vec![0.05; 81]);
+    assert_eq!(p.inverse_mass_diagonal(), vec![1.0 / 0.05; 81]);
+    // SetPos and SetPosDt; invalid input leaves the container unchanged.
+    assert!(p.set_position(3, Vec3::new(1., 2., 3.)));
+    assert!(p.set_velocity(3, Vec3::new(-1., 0., 0.)));
+    assert_eq!(p.positions()[3], Vec3::new(1., 2., 3.));
+    assert_eq!(p.velocities()[3], Vec3::new(-1., 0., 0.));
+    let before = p.clone();
+    assert!(!p.set_position(27, Vec3::ZERO));
+    assert!(!p.set_velocity(0, Vec3::new(f64::NAN, 0., 0.)));
+    assert_eq!(p, before);
+    // Before the first step the forces are zero; a fluid query on particles,
+    // a pressure query on a fluid and a body past the system are refused.
+    let mut sys = scene(2);
+    assert_eq!(sys.particle_contact_forces(), Some(vec![0.; 6 * 2 + 81]));
+    assert_eq!(sys.pressure_forces(), Some(vec![Vec3::ZERO; 27]));
+    assert!(sys.fluid_forces().is_none());
+    assert!(sys.step(0.005).is_some());
+    assert!(sys.particle_body_contact(1).is_some());
+    assert!(sys.particle_body_contact(2).is_none());
+    assert!(SystemNsc::new().particle_contact_forces().is_none());
 }

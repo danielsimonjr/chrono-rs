@@ -29,7 +29,10 @@
 #   order: contacts, boundary rows, density rows, viscous rows, after the
 #   artificial pressure of PostSolve), for steps 1 and on;
 #   scene,step,2,density of every sorted particle (GetFluidDensity), for
-#   steps 1 and on.
+#   steps 1 and on;
+#   scene,step,3,GetBodyContactForce and GetBodyContactTorque of every body
+#   after CalculateContactForces (6 values per body), then GetFluidForce of
+#   every sorted particle (3 values each), for steps 1 and on.
 set -euo pipefail
 build=$(realpath "${1:?Chrono build directory}")
 mkdir -p "${2:?output directory}"
@@ -172,6 +175,18 @@ int main(int argc, char** argv) {
             out << scene << ',' << k << ",2";
             for (real d : density)
                 out << ',' << d;
+            out << '\n';
+            fluid->CalculateContactForces();
+            out << scene << ',' << k << ",3";
+            for (auto& b : sys.GetBodies()) {
+                const real3 f = fluid->GetBodyContactForce(b);
+                const real3 t = fluid->GetBodyContactTorque(b);
+                out << ',' << f.x << ',' << f.y << ',' << f.z << ',' << t.x << ',' << t.y << ',' << t.z;
+            }
+            custom_vector<real3> force;
+            fluid->GetFluidForce(force);
+            for (const real3& f : force)
+                out << ',' << f.x << ',' << f.y << ',' << f.z;
             out << '\n';
         }
     }

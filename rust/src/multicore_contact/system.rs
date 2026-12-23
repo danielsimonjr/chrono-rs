@@ -531,6 +531,110 @@ impl SystemNsc {
         }
     }
 
+    // The 3-DOF rows of the last step: the step data, the first container
+    // row, the body count and the particle count of that step.
+    fn last_nodes(&self) -> Option<(&StepData, usize, usize, usize)> {
+        let d = self.last.as_ref()?;
+        let problem = d.rows.problem();
+        let np = problem.nodes().particles;
+        let nb = (d.rows.m_inv_rows().checked_sub(3 * np)?) / 6;
+        Some((d, problem.unilaterals() + problem.bilaterals(), nb, np))
+    }
+
+    /// `Ch3DOFContainer::CalculateContactForces` of the particle or fluid
+    /// container after the last step (`contact_forces`): `D γ / h` over
+    /// the rigid-particle normal rows, plus the same over their tangent
+    /// rows when `contact_mu` is not zero, one value per velocity column of
+    /// that step (six per body: force in the world frame in N, torque in
+    /// the body frame in N·m; then three per particle). Zero without
+    /// rigid-particle contacts or before the first step; `None` without a
+    /// container.
+    pub fn particle_contact_forces(&self) -> Option<Vec<f64>> {
+        let c = self.particles.as_ref()?;
+        let zero = || Some(vec![0.; 6 * self.bodies.len() + 3 * c.len()]);
+        let Some((d, start, nb, np)) = self.last_nodes() else {
+            return zero();
+        };
+        let nodes = d.rows.problem().nodes();
+        let nfc = nodes.boundary.len();
+        if nfc == 0 {
+            return Some(vec![0.; 6 * nb + 3 * np]);
+        }
+        let mut out = d.rows.column_forces(&d.gamma, d.step, start..start + nfc)?;
+        if nodes.boundary_friction {
+            let tangent = start + nfc..start + 3 * nfc;
+            let t = d.rows.column_forces(&d.gamma, d.step, tangent)?;
+            out.iter_mut().zip(t).for_each(|(a, b)| *a += b);
+        }
+        Some(out)
+    }
+
+    /// `Ch3DOFContainer::GetBodyContactForce` and `GetBodyContactTorque`
+    /// of body `body` from [`Self::particle_contact_forces`]: the force of
+    /// the particles on the body (N, world frame) and its torque (N·m,
+    /// body frame). `None` without a container or for a body that the
+    /// last step did not hold.
+    pub fn particle_body_contact(&self, body: usize) -> Option<(Vec3, Vec3)> {
+        let f = self.particle_contact_forces()?;
+        let at = |k: usize| Vec3::new(f[k], f[k + 1], f[k + 2]);
+        let nb = (f.len() - 3 * self.particles.as_ref()?.len()) / 6;
+        (body < nb && body < self.bodies.len()).then(|| (at(6 * body), at(6 * body + 3)))
+    }
+
+    // The particle columns of `D γ / h` over `count` container rows from
+    // `offset`, one vector per sorted particle; zero before the first step.
+    fn particle_forces(&self, offset: usize, count: usize) -> Option<Vec<Vec3>> {
+        let c = self.particles.as_ref()?;
+        let Some((d, start, nb, np)) = self.last_nodes() else {
+            return Some(vec![Vec3::ZERO; c.len()]);
+        };
+        let rows = start + offset..start + offset + count;
+        let f = d.rows.column_forces(&d.gamma, d.step, rows)?;
+        let p = &f[6 * nb..];
+        Some(
+            (0..np)
+                .map(|i| Vec3::new(p[3 * i], p[3 * i + 1], p[3 * i + 2]))
+                .collect(),
+        )
+    }
+
+    /// `ChFluidContainer::GetFluidForce`: the force of the density rows on
+    /// every sorted particle after the last step, `D γ / h` over those rows
+    /// with the artificial pressure of `PostSolve` in their impulses, N.
+    /// `None` without a fluid container.
+    pub fn fluid_forces(&self) -> Option<Vec<Vec3>> {
+        self.particles.as_ref()?.fluid_settings()?;
+        let (boundary, np) = match self.last_nodes() {
+            Some((d, ..)) => {
+                let n = d.rows.problem().nodes();
+                let width = if n.boundary_friction { 3 } else { 1 };
+                (width * n.boundary.len(), n.particles)
+            }
+            None => (0, 0),
+        };
+        self.particle_forces(boundary, np)
+    }
+
+    /// `ChParticleContainer::GetPressureForce`: the force of the normal
+    /// particle-particle rows on every sorted particle after the last step,
+    /// `D γ / h` over those rows, N. `None` without a particle container
+    /// (a fluid has no such rows).
+    pub fn pressure_forces(&self) -> Option<Vec<Vec3>> {
+        let c = self.particles.as_ref()?;
+        if c.fluid_settings().is_some() {
+            return None;
+        }
+        let (boundary, pairs) = match self.last_nodes() {
+            Some((d, ..)) => {
+                let n = d.rows.problem().nodes();
+                let width = if n.boundary_friction { 3 } else { 1 };
+                (width * n.boundary.len(), n.pairs)
+            }
+            None => (0, 0),
+        };
+        self.particle_forces(boundary, pairs)
+    }
+
     /// `ReportAllContacts` after the last step: the force is (normal,
     /// u, v) of the impulses divided by the step, the torque the spinning
     /// and rolling impulses so divided, as far as the layout of the last

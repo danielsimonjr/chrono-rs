@@ -2750,7 +2750,20 @@ while later sums read them, a race between threads that one thread turns
 into reading lower neighbours already normalized
 (ChFluidContainer.cpp:242-257): the documented sums read the raw
 densities, and `compiled_quirks` gives the one-thread order the fluid
-replays use. A container holds at most 4096 particles.
+replays use. With a collision envelope the neighbour list reaches past the
+kernel radius h, where the KPOLY6 and KGSPIKY macros have no cutoff
+(ChFluidContainer.cpp:227, :229, :256, :297): the documented rows give such
+a neighbour zero coefficients, and `compiled_quirks` gives the compiled
+values. A container holds at most 4096 particles.
+
+After a step, `SystemNsc::particle_contact_forces` gives
+`CalculateContactForces` of the container (`D γ / h` over the
+rigid-particle rows: force in the world frame and torque in the body frame
+for each body, as `GetBodyContactForce` and `GetBodyContactTorque` read
+them, `particle_body_contact`), `fluid_forces` gives `GetFluidForce` and
+`pressure_forces` gives `GetPressureForce` (one force per sorted particle).
+The fixtures compare them after every step (error 0 for particles,
+4.2e-17 for the fluid).
 
 ### Multicore contact reports
 

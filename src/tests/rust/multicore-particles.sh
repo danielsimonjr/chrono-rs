@@ -32,7 +32,10 @@
 #   wxyz, linear velocity, angular velocity in the body frame), then 6 per
 #   particle in insertion order (position, velocity), after the step;
 #   scene,step,1,gamma (all constraint impulses of the step in system
-#   order: contacts, 3-DOF rows), for steps 1 and on.
+#   order: contacts, 3-DOF rows), for steps 1 and on;
+#   scene,step,2,GetBodyContactForce and GetBodyContactTorque of every body
+#   after CalculateContactForces (6 values per body), then GetPressureForce
+#   of every sorted particle (3 values each), for steps 1 and on.
 set -euo pipefail
 build=$(realpath "${1:?Chrono build directory}")
 mkdir -p "${2:?output directory}"
@@ -171,6 +174,18 @@ int main(int argc, char** argv) {
         for (int k = 1; k <= (scene == 3 ? 3 : 40); ++k) {
             sys.DoStepDynamics(0.005);
             row(out, sys, scene, k);
+            particles->CalculateContactForces();
+            out << scene << ',' << k << ",2";
+            for (auto& b : sys.GetBodies()) {
+                const real3 f = particles->GetBodyContactForce(b);
+                const real3 t = particles->GetBodyContactTorque(b);
+                out << ',' << f.x << ',' << f.y << ',' << f.z << ',' << t.x << ',' << t.y << ',' << t.z;
+            }
+            custom_vector<real3> force;
+            particles->GetPressureForce(force);
+            for (const real3& f : force)
+                out << ',' << f.x << ',' << f.y << ',' << f.z;
+            out << '\n';
         }
     }
     out.close();

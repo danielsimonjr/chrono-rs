@@ -716,6 +716,41 @@ pub extern "C" fn multicore_nsc_density() -> i32 {
         .unwrap_or(-1)
 }
 
+/// The forces of the particle container after the last step, by `kind`:
+/// 0 `CalculateContactForces` (six values per body, force in the world
+/// frame and torque in the body frame, as `GetBodyContactForce` and
+/// `GetBodyContactTorque` read them), 1 `GetFluidForce` and 2
+/// `GetPressureForce` (three values per sorted particle). DATA receives
+/// the values; returns the DATA length, or -1 without a system, without
+/// the container that `kind` needs or for another `kind`.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_particle_forces(kind: u32) -> i32 {
+    SYSTEM
+        .with_borrow(|slot| {
+            let sys = slot.as_ref()?;
+            let out: Vec<f64> = match kind {
+                0 => {
+                    let f = sys.particle_contact_forces()?;
+                    let nb = (f.len() - 3 * sys.particles()?.len()) / 6;
+                    f[..6 * nb].to_vec()
+                }
+                1 | 2 => {
+                    let list = if kind == 1 {
+                        sys.fluid_forces()?
+                    } else {
+                        sys.pressure_forces()?
+                    };
+                    list.iter().flat_map(|v| [v.x, v.y, v.z]).collect()
+                }
+                _ => return None,
+            };
+            let n = out.len() as i32;
+            DATA.set(out);
+            Some(n)
+        })
+        .unwrap_or(-1)
+}
+
 /// The impulses of all rows of the last step (`host_data.gamma`: contact
 /// rows in the packed layout, bilateral rows, 3-DOF rows): DATA receives
 /// one value per row; returns the DATA length, or -1 without a system.

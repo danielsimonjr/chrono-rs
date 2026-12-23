@@ -12,7 +12,7 @@ import { compare, rows as parse } from "./common/multicore_replay.mjs";
 const wasm = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const rows = parse(await readFile(new URL("multicore-fluid.csv", import.meta.url), "utf8"));
-assert.equal(rows.length, 363);
+assert.equal(rows.length, 483);
 // Largest absolute difference of any column (m, m/s, rad/s, N·s, kg/m³
 // ratio), declared before the comparison, as in the native replay.
 const TOL = 1e-12;
@@ -71,6 +71,13 @@ for (let k = 0; k < 3; ++k) {
         const density = rows[index++];
         assert.deepEqual(density.slice(0, 3), [k, step, 2]);
         worst = Math.max(worst, compare(sim.density(), density.slice(3), TOL, `scene ${k} step ${step} density`));
+        // CalculateContactForces with GetBodyContactForce and GetBodyContactTorque,
+        // then the forces on the particles.
+        const forces = rows[index++];
+        assert.deepEqual(forces.slice(0, 3), [k, step, 3]);
+        const got = sim.particleContactForces().flatMap(b => [...b.force, ...b.torque]);
+        for (const f of sim.fluidForces()) got.push(...f);
+        worst = Math.max(worst, compare(got, forces.slice(3), TOL, `scene ${k} step ${step} forces`));
     }
 }
 assert.equal(index, rows.length);

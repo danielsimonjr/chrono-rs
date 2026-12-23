@@ -478,6 +478,41 @@ impl RigidRigid {
         out.iter().all(|v| v.is_finite()).then_some(out)
     }
 
+    /// `D.middleCols(rows) γ.segment(rows) / h` of the 3-DOF containers
+    /// (`CalculateContactForces`, `GetFluidForce`, `GetPressureForce`):
+    /// one value per velocity column, each the sum over the rows in
+    /// ascending order (the row-major `D` of Eigen) divided by the step
+    /// `step` (s); N for the linear columns, N·m in the body frame for the
+    /// rotational ones. `None` for a size mismatch, rows past the problem,
+    /// a step that is not finite and positive or a non-finite result.
+    pub fn column_forces(
+        &self,
+        gamma: &[f64],
+        step: f64,
+        rows: std::ops::Range<usize>,
+    ) -> Option<Vec<f64>> {
+        if gamma.len() != self.problem.size()
+            || rows.end > gamma.len()
+            || rows.start > rows.end
+            || !(step.is_finite() && step > 0.)
+        {
+            return None;
+        }
+        let mut sums = vec![0.; self.m_inv.len()];
+        let first = self.d_t.partition_point(|e| e.0 < rows.start);
+        for &(k, d, v) in self.d_t[first..].iter().take_while(|e| e.0 < rows.end) {
+            sums[d] += v * gamma[k];
+        }
+        let out: Vec<f64> = sums.iter().map(|f| f / step).collect();
+        out.iter().all(|v| v.is_finite()).then_some(out)
+    }
+
+    /// Number of velocity columns (rows of `M^-1`): six per body, three
+    /// per particle.
+    pub fn m_inv_rows(&self) -> usize {
+        self.m_inv.len()
+    }
+
     /// `ComputeImpulses`: `v = M_invk + M^-1 D γ`.
     pub fn velocity(&self, m_invk: &[f64], gamma: &[f64]) -> Option<Vec<f64>> {
         self.problem.velocity(m_invk, gamma)

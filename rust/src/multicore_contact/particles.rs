@@ -603,6 +603,46 @@ impl ParticleContainer {
         self.positions.is_empty()
     }
 
+    /// `ComputeMass` of `ChParticleContainer` and `ChFluidContainer`: the
+    /// diagonal of M on the particle columns, the particle mass (kg) three
+    /// times per particle. M enters the CG and MINRES stabilization of
+    /// C++ only.
+    pub fn mass_diagonal(&self) -> Vec<f64> {
+        vec![self.settings.mass; 3 * self.len()]
+    }
+
+    /// `ComputeInvMass`: the diagonal of M⁻¹ on the particle columns,
+    /// `1 / mass` (1/kg) three times per particle.
+    pub fn inverse_mass_diagonal(&self) -> Vec<f64> {
+        vec![1.0 / self.settings.mass; 3 * self.len()]
+    }
+
+    /// `SetPos`: move particle `i` (insertion order) to `position` (m).
+    /// False, with nothing changed, for an index out of range or a
+    /// non-finite position.
+    pub fn set_position(&mut self, i: usize, position: Vec3) -> bool {
+        match self.positions.get_mut(i) {
+            Some(p) if position.is_finite() => {
+                *p = position;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// `SetPosDt`: set the velocity of particle `i` (insertion order),
+    /// m/s. False, with nothing changed, for an index out of range or a
+    /// non-finite velocity.
+    pub fn set_velocity(&mut self, i: usize, velocity: Vec3) -> bool {
+        match self.velocities.get_mut(i) {
+            Some(v) if velocity.is_finite() => {
+                *v = velocity;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// The velocities in the sorted order of `neighbors`, three values per
     /// particle (`PostProcess` of ChCollisionSystemChronoMulticore).
     pub fn sorted_velocities(&self, neighbors: &ParticleNeighbors) -> Vec<f64> {

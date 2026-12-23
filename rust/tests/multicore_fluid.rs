@@ -182,6 +182,7 @@ fn compare(got: &[f64], expected: &[f64], what: &str, worst: &mut f64) {
 fn fluid_scenes_follow_the_compiled_steps() {
     let mut worst = 0f64;
     let mut checked = 0;
+    let mut forces = 0;
     let table = rows();
     for index in 0..3 {
         let mut sys = scene(index, true);
@@ -207,17 +208,32 @@ fn fluid_scenes_follow_the_compiled_steps() {
                     &format!("{what} impulses"),
                     &mut worst,
                 ),
-                _ => compare(
+                2 => compare(
                     sys.particles().unwrap().density(),
                     &r[3..],
                     &format!("{what} density"),
                     &mut worst,
                 ),
+                _ => {
+                    // CalculateContactForces, GetBodyContactForce and
+                    // GetBodyContactTorque, then GetFluidForce.
+                    let mut got = Vec::new();
+                    for b in 0..sys.bodies().len() {
+                        let (f, t) = sys.particle_body_contact(b).unwrap();
+                        got.extend([f.x, f.y, f.z, t.x, t.y, t.z]);
+                    }
+                    for f in sys.fluid_forces().unwrap() {
+                        got.extend([f.x, f.y, f.z]);
+                    }
+                    compare(&got, &r[3..], &format!("{what} forces"), &mut worst);
+                    forces += 1;
+                }
             }
         }
     }
     assert_eq!(checked, 123);
-    println!("123 states, largest error {worst:.1e}");
+    assert_eq!(forces, 120);
+    println!("123 states and 120 force rows, largest error {worst:.1e}");
 }
 
 #[test]
