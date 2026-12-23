@@ -621,6 +621,37 @@ mod tests {
     }
 
     #[test]
+    fn each_coefficient_follows_its_own_law() {
+        use CombineLaw::{Max, Mean, Min, Sum};
+        let codes = [0., 1., 2., 3.].map(|c| CombineLaw::from_code(c).unwrap());
+        assert_eq!(codes, [Min, Max, Sum, Mean]);
+        // Cohesion takes Max and the adhesion multipliers Sum, so the SMC
+        // constant adhesion must use CombineCohesion, as in C++.
+        let laws = CompositionLaws([Min, Max, Min, Min, Sum, Sum, Mean, Mean]);
+        let a = ContactMaterialSmc {
+            constant_adhesion: 1.,
+            adhesion_mult_dmt: 1.,
+            adhesion_s_perko: 1.,
+            ..ContactMaterialSmc::default()
+        };
+        let b = ContactMaterialSmc {
+            constant_adhesion: 3.,
+            adhesion_mult_dmt: 3.,
+            adhesion_s_perko: 3.,
+            ..a
+        };
+        let c = CompositeSmc::new(&laws, &a, &b).unwrap();
+        assert_eq!(c.adhesion_eff, 3.);
+        assert_eq!([c.adhesion_mult_dmt_eff, c.adhesion_s_perko_eff], [4., 4.]);
+        let n1 = ContactMaterialNsc {
+            cohesion: 1.,
+            ..ContactMaterialNsc::default()
+        };
+        let n2 = ContactMaterialNsc { cohesion: 3., ..n1 };
+        assert_eq!(CompositeNsc::new(&laws, &n1, &n2).unwrap().cohesion, 3.);
+    }
+
+    #[test]
     fn series_compliance_and_effective_moduli() {
         let d = DefaultComposition;
         let smc = ContactMaterialSmc::default();
