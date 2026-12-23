@@ -142,5 +142,12 @@ await assert.rejects(readSensorJson(module, " ".repeat((1 << 20) + 1)), RangeErr
     const list = n => optical[0][0].replace(/"Filters":\s*\[[^]*\]/, `"Filters": [${Array(n).fill('{"Filter": "ChFilterGrayscale"}').join(",")}]`);
     assert.equal((await readSensorJson(module, list(256))).filters.length, 256);
     await assert.rejects(readSensorJson(module, list(257)), RangeError);
+    // 50,000 keys in one object (0.6 MiB): the duplicate check sorts the keys once, so the call is accepted, and one
+    // repeated key, also the first one at the end, is still a rejected file.
+    const keys = Array.from({ length: 50000 }, (_, i) => `"k${i}":${i}`).join(",");
+    const many = optical[0][0].replace(/^\{/, `{"Junk": {${keys}},`);
+    assert.ok(many.length > 600000 && many.length <= 1 << 20, `${many.length}`);
+    assert.equal((await readSensorJson(module, many)).settings.width, 1280);
+    await assert.rejects(readSensorJson(module, many.replace(`"k49999":49999}`, `"k49999":49999,"k0":0}`)), RangeError);
 }
 console.log(`${optical.length} optical sensor files`);
