@@ -5897,7 +5897,8 @@ export async function buildSphProblem(source, { grid = "cartesian", spacing, lay
 
 // ChFsiFluidSystemSPH explicit step (sph::run): the WCSPH (problem "cfd") or CRM (problem "crm") step of
 // SphFluidDynamics::DoStepDynamics with the Euler, RK2, symplectic or implicit integrator (`implicit: { absTol, maxIter,
-// beta, densityProjection }`: SphForceISPH::ForceSPH) on a ChFsiProblemCartesian box (box.sides: the
+// beta, densityProjection }`: SphForceISPH::ForceSPH); proximitySearchSteps is num_proximity_search_steps (the neighbor
+// search at every n-th step only) on a ChFsiProblemCartesian box (box.sides: the
 // wall flags of Construct) holding rigid bodies of primitive shapes (ProcessBody). SI units; body angular velocity and
 // acceleration in body axes. step(dt, { record }) keeps the intermediate results for record(part, stage): "boundary"
 // (state after the boundary kernel), "rates", "half" (RK2 half step), "loads" or "solves" (the Jacobi iterations of
@@ -5913,8 +5914,8 @@ export async function createSphRun(source, {
     problem = "cfd", kernel = "cubic", spacing, h = spacing, density = 1000, viscosity = 0.001, soundSpeed = 10, eos = "tait",
     basePressure = 0, viscosityMethod = "laminar", artificialViscosity = 0, densityDelta = null, epsMinDistance = 0.01,
     gravity = [0, 0, -9.81], bodyForce = [0, 0, 0], freeSurfaceThreshold = 0.8, shifting = null, granular = {},
-    integrator = "rk2", implicit = {}, layers = 3, zeroHeight = null, velocity = [0, 0, 0], box, bodies = [], patch = null,
-    compiledQuirks = false,
+    integrator = "rk2", implicit = {}, proximitySearchSteps = 1, layers = 3, zeroHeight = null, velocity = [0, 0, 0], box,
+    bodies = [], patch = null, compiledQuirks = false,
 }) {
     const wasm = await instantiate(source);
     check(typeof wasm.sph_run_create === "function");
@@ -5937,7 +5938,7 @@ export async function createSphRun(source, {
         freeSurfaceThreshold, pick(shifts, shifting === null ? null : shifting.method), s.xsph, s.push, s.pull, s.a, s.afsm, s.afst,
         pick(["muOfI", "mcc"], g.rheology), g.youngModulus, g.poissonRatio, g.muS, g.mu2, g.i0, g.diameter, g.cohesion,
         g.mccM, g.mccKappa, g.mccLambda, g.mccVLambda, pick(["euler", "rk2", "symplectic", "implicit"], integrator), im.absTol, im.maxIter,
-        im.beta, Number(im.densityProjection)];
+        im.beta, Number(im.densityProjection), proximitySearchSteps];
     const kinds = ["sphere", "box", "cylinder"];
     const bodyRows = [], shapeRows = [];
     for (const b of bodies) {

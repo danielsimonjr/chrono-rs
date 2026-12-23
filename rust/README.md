@@ -8214,7 +8214,8 @@ reports them, as ChFsiInterfaceSPH does.
 MidpointStep_D), or the implicit step of SphForceISPH (`integrator: "implicit"`, `implicit: { absTol, maxIter, beta,
 densityProjection }`: the velocity and pressure equations solved by Jacobi iteration, then the velocity correction and
 the shifting; `record("solves")` gives the iterations; at most 2^19 neighbor entries in Wasm; the compiled self term of
-the shifting with `compiledQuirks`) for a fluid (`problem: "cfd"`) or
+the shifting with `compiledQuirks`; `proximitySearchSteps: n` searches neighbors at every n-th step only, as
+`num_proximity_search_steps`) for a fluid (`problem: "cfd"`) or
 CRM granular material (`"crm"`, mu(I) or Cam-Clay), the Adami walls, the rigid-body markers of ProcessBody and the load
 of CalcRigidForces_D on each body, on a ChFsiProblemCartesian box. `sph-run` composes the real kernels on the host and
 the port follows them to rounding over 20 steps (8.7e-18 for the held sphere and bit for bit for the still block natively, 4.6e-13

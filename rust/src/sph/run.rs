@@ -158,6 +158,10 @@ pub struct Config {
     /// the density of each fluid particle by its Shepard sum (`DensityReinitialization`,
     /// SphForceWCSPH.cu:570). The default of `ChFsiParamsSPH` is `i32::MAX`.
     pub density_reinit_steps: u32,
+    /// `num_proximity_search_steps`: the neighbor search runs at every step whose count is a
+    /// multiple of this (at least 1, the default), and after a change of the markers or the domain;
+    /// the steps between reuse the sorted order and the neighbor lists of the last search.
+    pub proximity_search_steps: u32,
 }
 
 /// A marker state in the layout of the C++ marker arrays.
@@ -291,6 +295,10 @@ pub struct System {
     compiled_quirks: bool,
     /// Force evaluations since the last density re-initialisation (`density_initialization`).
     density_counter: u32,
+    /// Steps taken (`m_frame`) and the sorted order and neighbor lists of the last proximity
+    /// search, which the steps between searches reuse; None forces a search.
+    frame: u64,
+    neighbors: Option<grid::Neighbors>,
 }
 
 fn h_multiplier(kernel: Kernel) -> f64 {
@@ -346,6 +354,7 @@ impl Config {
             _ => true,
         };
         implicit
+            && self.proximity_search_steps >= 1
             && positive.iter().all(|x| x.is_finite() && *x > 0.)
             && finite.iter().all(|x| x.is_finite())
             && self.gravity.is_finite()
@@ -592,6 +601,8 @@ impl System {
             search,
             compiled_quirks: false,
             density_counter: 0,
+            frame: 0,
+            neighbors: None,
         })
     }
 
@@ -614,6 +625,7 @@ impl System {
         self.search.box_dims = new;
         self.config.domain_min = min;
         self.config.domain_max = max;
+        self.neighbors = None;
         true
     }
 
@@ -687,6 +699,7 @@ impl System {
         if !a.position[..n_move].iter().all(|p| p.is_finite()) {
             return None;
         }
+        next.neighbors = None;
         *self = next;
         Some(n_move)
     }
@@ -724,6 +737,7 @@ impl System {
         });
         self.loads.push((Vec3::ZERO, Vec3::ZERO));
         self.place_body(id);
+        self.neighbors = None;
         Some(id)
     }
 
@@ -830,8 +844,15 @@ impl System {
             .map(|r| super::is_fluid(r[3]))
             .collect();
         let active: Vec<u32> = (0..n as u32).collect();
-        let nb = grid::neighbor_search(&search, &self.state.position, &fluid, &active)
-            .map_err(Error::Search)?;
+        // ProximitySearch at every num_proximity_search_steps-th step (or when forced); the
+        // steps between keep the sorted order and the lists. The sorted arrays that the C++ keeps
+        // equal the original ones gathered in that order: CopySortedToOriginal copies every field
+        // back and UpdateBodyMarkerState places the body markers in both.
+        let nb = match &self.neighbors {
+            Some(nb) if !self.frame.is_multiple_of(u64::from(c.proximity_search_steps)) => nb.clone(),
+            _ => grid::neighbor_search(&search, &self.state.position, &fluid, &active)
+                .map_err(Error::Search)?,
+        };
         let order = &nb.order;
         let mut sorted_of = vec![0usize; n];
         for (k, &i) in order.iter().enumerate() {
@@ -991,6 +1012,8 @@ impl System {
         }
         self.state = next;
         self.density_counter = counter;
+        self.frame += 1;
+        self.neighbors = Some(nb);
         for id in 0..self.bodies.len() {
             self.place_body(id);
         }
@@ -1377,7 +1400,6 @@ impl Config {
         };
         if sph.boundary_method != Method::Adami
             || sph.use_variable_time_step
-            || sph.num_proximity_search_steps != 1
             || sph.use_consistent_gradient_discretization
             || sph.use_consistent_laplacian_discretization
         {
@@ -1437,6 +1459,10 @@ impl Config {
             domain_max: Vec3::ZERO,
             periodic: [false; 3],
             density_reinit_steps,
+            proximity_search_steps: u32::try_from(sph.num_proximity_search_steps)
+                .ok()
+                .filter(|&n| n >= 1)
+                .ok_or(problem::Error::InvalidInput)?,
         };
         if !config.valid() {
             return Err(problem::Error::InvalidInput);
@@ -1524,6 +1550,7 @@ mod tests {
             domain_max: Vec3::ZERO,
             periodic: [false; 3],
             density_reinit_steps: i32::MAX as u32,
+            proximity_search_steps: 1,
         }
     }
 
@@ -1833,11 +1860,10 @@ mod tests {
             Some((shifting::Method::Xsph, [0.5, 3., 1., 1., 2.9, 2.]))
         );
         assert_eq!(c.density_reinit_steps, 200_000_000);
-        let refused: [fn(&mut SphDescription); 6] = [
+        let refused: [fn(&mut SphDescription); 5] = [
             |d| d.sph.boundary_method = Method::Holmes,
             |d| d.sph.integration_scheme = IntegrationScheme::Verlet,
             |d| d.sph.use_variable_time_step = true,
-            |d| d.sph.num_proximity_search_steps = 2,
             |d| d.sph.use_consistent_gradient_discretization = true,
             |d| d.sph.use_consistent_laplacian_discretization = true,
         ];
@@ -1864,6 +1890,23 @@ mod tests {
                 ..Implicit::default()
             })
         );
+        // num_proximity_search_steps: at least 1.
+        let mut e = d.clone();
+        e.sph.num_proximity_search_steps = 3;
+        assert_eq!(
+            Config::from_description(&e, &props())
+                .unwrap()
+                .proximity_search_steps,
+            3
+        );
+        e.sph.num_proximity_search_steps = 0;
+        assert_eq!(
+            Config::from_description(&e, &props()),
+            Err(problem::Error::InvalidInput)
+        );
+        let mut c = Config::from_description(&d, &props()).unwrap();
+        c.proximity_search_steps = 0;
+        assert!(!c.valid());
         let mut e = d.clone();
         e.sph.density_reinit_steps = -1;
         assert!(Config::from_description(&e, &props()).is_err());

@@ -11,7 +11,9 @@
 //! sentinel: the real Synchronize moves the patch before the first two steps (as compiled, the
 //! rear index advances by the shift only, so the second slab overlaps the particles of the first
 //! move: `CrmTerrain::set_compiled_quirks`), through `CrmTerrain::synchronize_system`.
-//! Cases 7 and 8 take the SYMPLECTIC scheme (the RK2 half step, then MidpointStep_D with the rates
+//! Case 12 rolls the wheel of case 5 with a proximity search at every fifth step only
+//! (num_proximity_search_steps): the stale lists move the loads by 4e-6 relative from case 5. Cases 9 to 11 take the implicit step (IMPLICIT_SPH) on that
+//! tank. Cases 7 and 8 take the SYMPLECTIC scheme (the RK2 half step, then MidpointStep_D with the rates
 //! of the half step): a smaller tank (0.24 x 0.24 x 0.3 m, sphere of radius 0.08 m at z = 0.15 m)
 //! and the mu(I) block of case 3.
 //!
@@ -148,6 +150,8 @@ fn config(r: &[f64]) -> Config {
         domain_max: Vec3::ZERO,
         periodic: [false; 3],
         density_reinit_steps: i32::MAX as u32,
+        // Case 12 searches at every fifth step.
+        proximity_search_steps: if r[1] == 12. { 5 } else { 1 },
     }
 }
 
@@ -533,6 +537,12 @@ fn sphere_tank_implicit_tolerance() {
 fn sphere_tank_implicit_iteration_limit() {
     let n = replay_case(&rows(), 11., usize::MAX);
     println!("case 11: {n} rows, largest relative error {:e}", largest());
+}
+
+#[test]
+fn rolling_wheel_search_every_fifth_step() {
+    let n = replay_case(&rows(), 12., usize::MAX);
+    println!("case 12: {n} rows, largest relative error {:e}", largest());
 }
 
 #[test]

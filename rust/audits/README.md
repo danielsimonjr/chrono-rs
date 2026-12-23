@@ -548,7 +548,7 @@ item or a test that never names the item.
 | [ChFsiDefinitionsSPH.h](ChFsiDefinitionsSPH.h.tsv) | 23 | 6 | 7 | 5 | 6 |
 | [ChFsiFluidSystemSPH.h](ChFsiFluidSystemSPH.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChFsiInterfaceSPH.h](ChFsiInterfaceSPH.h.tsv) | 4 | 2 | 2 | 2 | 0 |
-| [ChFsiParamsSPH.h](ChFsiParamsSPH.h.tsv) | 60 | 3 | 45 | 3 | 39 |
+| [ChFsiParamsSPH.h](ChFsiParamsSPH.h.tsv) | 60 | 3 | 44 | 3 | 39 |
 | [ChFsiPrintUtilsSPH.h](ChFsiPrintUtilsSPH.h.tsv) | 6 | 6 | 6 | 6 | 0 |
 | [ChFsiProblemSPH.h](ChFsiProblemSPH.h.tsv) | 48 | 18 | 27 | 17 | 1 |
 | [ChFsiSplashsurfSPH.h](ChFsiSplashsurfSPH.h.tsv) | 8 | 0 | 0 | 0 | 0 |
@@ -1263,7 +1263,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 25473 | 9908 | 11697 | 11216 | 2266 |
+| **All reviewed declarations** | 25473 | 9908 | 11696 | 11216 | 2266 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

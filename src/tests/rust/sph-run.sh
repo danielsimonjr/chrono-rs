@@ -69,6 +69,7 @@ cat > "$tmp/cases.txt" <<'TXT'
 9 0 0 3 0.04 4 1e-4 3 0.24 0.24 0.3 0.15 0.08 0.3 0 1
 10 0 0 3 0.04 4 1e-4 3 0.24 0.24 0.3 0.15 0.08 0.3 0 1
 11 0 0 3 0.04 4 1e-4 3 0.24 0.24 0.3 0.15 0.08 0.3 0 1
+12 1 0 1 0.01 3 1e-4 20 0.2 0.1 0.08 0 0.04 0.08 0 2
 TXT
 
 # 1. The body markers of the sphere (body frame, generator order).
@@ -758,30 +759,37 @@ cat <<'CPP'
                 r.insert(r.end(), b.begin(), b.end());
                 rowv(15, r);
             }
-            // ProximitySearch: ArrangeData and NeighborSearch of SphCollisionSystem (every marker active).
-            std::exclusive_scan(act.begin(), act.end(), prefix.begin(), 0u);
-            launch((uint)n, [&] { fillActiveListD(prefix.data(), act.data(), activeList.data(), (uint)n); });
+            // ProximitySearch: ArrangeData and NeighborSearch of SphCollisionSystem (every marker active), at every
+            // num_proximity_search_steps-th step (5 for case 12, else 1); between searches the sorted arrays and the lists
+            // stay, and UpdateBodyMarkerState refreshes the body markers in the sorted arrays.
             const uint na = (uint)n;
-            launch(na, [&] { calcHashD(hash.data(), index.data(), activeList.data(), orig.pos.data(), orig.rpm.data(), na, &err); });
-            if (err) fail("calcHashD failed");
-            std::vector<uint> perm(na);
-            std::iota(perm.begin(), perm.end(), 0u);
-            std::stable_sort(perm.begin(), perm.end(), [&](uint a, uint b) { return hash[a] < hash[b]; });
-            for (uint q = 0; q < na; q++) { sh[q] = hash[perm[q]]; si[q] = index[perm[q]]; }
-            std::fill(cellStart.begin(), cellStart.end(), 0);
-            std::fill(cellEnd.begin(), cellEnd.end(), 0);
-            sharedHash[0] = 0;
-            launch(na, [&] { findCellStartEndD(cellStart.data(), cellEnd.data(), sh.data(), si.data(), na); });
-            launch(na, [&] { OriginalToSortedD(toSorted.data(), si.data(), na); });
-            launch(na, [&] {
-                reorderDataD(si.data(), y.pos.data(), y.vel.data(), y.rpm.data(), y.td.data(), y.to.data(), y.pc.data(), sortedAct.data(), orig.pos.data(), orig.vel.data(),
-                             orig.rpm.data(), orig.td.data(), orig.to.data(), orig.pc.data(), act.data(), na);
-            });
-            std::fill(num.begin(), num.end(), 0);
-            launch(na, [&] { neighborSearchNum(y.pos.data(), y.rpm.data(), cellStart.data(), cellEnd.data(), na, num.data()); });
-            std::exclusive_scan(num.begin(), num.end(), num.begin(), 0u);
-            list.assign(num.back() + 1, 0);
-            launch(na, [&] { neighborSearchID(y.pos.data(), y.rpm.data(), cellStart.data(), cellEnd.data(), na, num.data(), list.data()); });
+            const int prox = k.id == 12 ? 5 : 1;
+            if (step % prox == 0) {
+                std::exclusive_scan(act.begin(), act.end(), prefix.begin(), 0u);
+                launch((uint)n, [&] { fillActiveListD(prefix.data(), act.data(), activeList.data(), (uint)n); });
+                launch(na, [&] { calcHashD(hash.data(), index.data(), activeList.data(), orig.pos.data(), orig.rpm.data(), na, &err); });
+                if (err) fail("calcHashD failed");
+                std::vector<uint> perm(na);
+                std::iota(perm.begin(), perm.end(), 0u);
+                std::stable_sort(perm.begin(), perm.end(), [&](uint a, uint b) { return hash[a] < hash[b]; });
+                for (uint q = 0; q < na; q++) { sh[q] = hash[perm[q]]; si[q] = index[perm[q]]; }
+                std::fill(cellStart.begin(), cellStart.end(), 0);
+                std::fill(cellEnd.begin(), cellEnd.end(), 0);
+                sharedHash[0] = 0;
+                launch(na, [&] { findCellStartEndD(cellStart.data(), cellEnd.data(), sh.data(), si.data(), na); });
+                launch(na, [&] { OriginalToSortedD(toSorted.data(), si.data(), na); });
+                launch(na, [&] {
+                    reorderDataD(si.data(), y.pos.data(), y.vel.data(), y.rpm.data(), y.td.data(), y.to.data(), y.pc.data(), sortedAct.data(), orig.pos.data(), orig.vel.data(),
+                                 orig.rpm.data(), orig.td.data(), orig.to.data(), orig.pc.data(), act.data(), na);
+                });
+                std::fill(num.begin(), num.end(), 0);
+                launch(na, [&] { neighborSearchNum(y.pos.data(), y.rpm.data(), cellStart.data(), cellEnd.data(), na, num.data()); });
+                std::exclusive_scan(num.begin(), num.end(), num.begin(), 0u);
+                list.assign(num.back() + 1, 0);
+                launch(na, [&] { neighborSearchID(y.pos.data(), y.rpm.data(), cellStart.data(), cellEnd.data(), na, num.data(), list.data()); });
+            } else if (nb > 0) {
+                launch((uint)nb, [&] { UpdateBodyMarkerState_D(y.pos.data(), y.vel.data(), body.data(), bodyIds.data(), bPos, bRot, bVel, bW, toSorted.data()); });
+            }
             // ResetData, then updateBCEAcc (CalcRigidBodyBceAcceleration with the sorted map).
             std::fill(deriv.begin(), deriv.end(), mR4(0));
             std::fill(xsph.begin(), xsph.end(), mR3(0));

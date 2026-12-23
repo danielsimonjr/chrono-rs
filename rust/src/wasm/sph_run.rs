@@ -26,7 +26,7 @@ use crate::{
 use std::cell::RefCell;
 
 /// Values of the configuration block of [sph_run_create].
-pub const CONFIG_VALUES: usize = 45;
+pub const CONFIG_VALUES: usize = 46;
 /// Values per body row and per shape row.
 const BODY_WIDTH: usize = 21;
 const SHAPE_WIDTH: usize = 11;
@@ -58,7 +58,7 @@ fn v3(a: &[f64]) -> Vec3 {
 /// 5 DIFFUSION_XSPH) with its six coefficients, rheology (0 mu(I), 1 MCC), E, nu, mu_s, mu_2,
 /// I0, diameter, cohesion, M, kappa, lambda, v_lambda, integrator (0 Euler, 1 RK2, 2 SYMPLECTIC,
 /// 3 IMPLICIT_SPH), and for the implicit step the absolute tolerance, the iteration limit,
-/// shifting_beta_implicit and the density-projection flag.
+/// shifting_beta_implicit and the density-projection flag, then num_proximity_search_steps.
 fn config(v: &[f64]) -> Option<Config> {
     let v: &[f64; CONFIG_VALUES] = v.try_into().ok()?;
     if !v.iter().all(|x| x.is_finite()) {
@@ -134,6 +134,7 @@ fn config(v: &[f64]) -> Option<Config> {
         domain_max: Vec3::ZERO,
         periodic: [false; 3],
         density_reinit_steps: i32::MAX as u32,
+        proximity_search_steps: u32::try_from(index(v[45])?).ok().filter(|&n| n >= 1)?,
     })
 }
 
