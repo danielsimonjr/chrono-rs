@@ -81,6 +81,9 @@ collision-pair.csv	collision-pair		collision-pair.csv
 collision-archive.txt	geometry-any		collision-archive.txt
 collision-model.csv	collision-model		collision-model.csv
 collision-shapes.csv	collision-shapes		collision-shapes.csv
+convex-decomposition.csv	convex-decomposition		convex-decomposition.csv
+convex-decomposition.chulls	convex-decomposition		convex-decomposition.chulls
+convex-decomposition.obj	convex-decomposition		convex-decomposition.obj
 collision-mpr.csv	collision-prims		collision-mpr.csv
 collision-prims.csv	collision-prims		collision-prims.csv
 collision-system.csv	collision-system		collision-system.csv

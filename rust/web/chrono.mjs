@@ -18930,6 +18930,47 @@ export async function createCollisionModels(source) {
     };
 }
 
+// ChConvexDecompositionVHACD: convex hulls that approximate a closed mesh with outward triangles. Coordinates keep the
+// units of the input. The defaults of setParameters are those of the C++ call; a new object allows 512 hulls.
+export async function createConvexDecomposition(source) {
+    const wasm = await instantiate(source);
+    const count = n => (check(Number.isInteger(n) && n >= 0 && n <= 0xffffffff), n);
+    return {
+        // Drop the triangles and hulls and keep the parameters.
+        reset() { wasm.convex_decomposition_reset(); },
+        // Triangles as [[a, b, c], ...] with xyz corners.
+        addTriangles(triangles) {
+            check(Array.isArray(triangles) && triangles.length <= 2 ** 17 && triangles.every(t => Array.isArray(t) && t.length === 3));
+            writeVectors(wasm, wasm.mesh_values, triangles.flat().flatMap(vector));
+            check(wasm.convex_decomposition_add());
+        },
+        addMesh({ vertices, faces }) {
+            check(Array.isArray(vertices) && Array.isArray(faces));
+            this.addTriangles(faces.map(f => Array.from(f, i => (check(Number.isInteger(i) && i >= 0 && i < vertices.length), vertices[i]))));
+        },
+        setParameters({ maxHulls = 256, maxHullVertices = 64, resolution = 1000, volumeErrorPercent = 1, maxRecursionDepth = 10,
+            shrinkWrap = true } = {}) {
+            check(Number.isFinite(volumeErrorPercent) && typeof shrinkWrap === "boolean");
+            check(wasm.convex_decomposition_set_parameters(count(maxHulls), count(maxHullVertices), count(resolution),
+                volumeErrorPercent, count(maxRecursionDepth), shrinkWrap));
+        },
+        // Replace the hulls; returns their number, 0 without triangles.
+        compute() { return Math.max(0, wasm.convex_decomposition_compute()); },
+        get hullCount() { return wasm.convex_decomposition_count(); },
+        // {vertices, faces} of one hull with outward faces, or null past the end.
+        hull(index) {
+            const n = wasm.convex_decomposition_hull(count(index));
+            if (n === 0) return null;
+            const d = geometryResult(wasm, n), end = 1 + 3 * d[0];
+            const triples = (from, to) => Array.from({ length: (to - from) / 3 }, (_, i) => Array.from(d.subarray(from + 3 * i, from + 3 * i + 3)));
+            return { vertices: triples(1, end), faces: triples(end, n) };
+        },
+        // WriteConvexHullsAsChullsFile, which parseConvexHulls reads, and WriteConvexHullsAsWavefrontObj.
+        toChulls: () => readText(wasm, wasm.convex_decomposition_text(true)),
+        toObj: () => readText(wasm, wasm.convex_decomposition_text(false)),
+    };
+}
+
 // ChCollisionInfo: one record {modelA, modelB, shapeA, shapeB (indices or
 // null), vpA, vpB, vN, distance, effRadius, reactionCache (six values or
 // null)} and the default effective radius of curvature in meters, which

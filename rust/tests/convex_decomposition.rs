@@ -1,0 +1,170 @@
+//! `ChConvexDecompositionVHACD` against compiled C++
+//! (src/tests/rust/convex-decomposition.sh): the number, order, vertices and
+//! triangles of the hulls and both text formats.
+use chrono_rs::{
+    collision::{ConvexDecomposition, DecompositionParameters},
+    math::Vec3,
+    surface::{HullPoints, Triangle, TriangleMesh},
+};
+
+type Rows = Vec<Vec<f64>>;
+
+fn rows() -> [Rows; 3] {
+    let mut out = [Vec::new(), Vec::new(), Vec::new()];
+    for line in include_str!("convex-decomposition.csv").lines() {
+        let row: Vec<f64> = line.split(',').map(|x| x.parse().unwrap()).collect();
+        out[row[0] as usize].push(row);
+    }
+    out
+}
+
+fn vector(d: &[f64]) -> Vec3 {
+    Vec3::new(d[0], d[1], d[2])
+}
+
+fn input(rows: &Rows, mesh: f64) -> ConvexDecomposition {
+    let mut d = ConvexDecomposition::default();
+    for r in rows.iter().filter(|r| r[1] == mesh) {
+        assert!(d.add_triangle(Triangle([
+            vector(&r[2..]),
+            vector(&r[5..]),
+            vector(&r[8..])
+        ])));
+    }
+    d
+}
+
+fn parameters(r: &[f64]) -> DecompositionParameters {
+    DecompositionParameters {
+        max_hulls: r[3] as u32,
+        max_hull_vertices: r[4] as u32,
+        resolution: r[5] as u32,
+        volume_error_percent: r[6],
+        max_recursion_depth: r[7] as u32,
+        shrink_wrap: r[8] == 1.,
+    }
+}
+
+#[test]
+fn hulls_match_cpp() {
+    let [triangles, cases, corners] = rows();
+    assert_eq!(cases.len(), 9);
+    let (mut worst, mut count) = (0f64, 0);
+    for case in &cases {
+        let mut d = input(&triangles, case[2]);
+        assert!(d.set_parameters(parameters(case)));
+        assert_eq!(d.compute(), case[9] as usize, "case {}", case[1]);
+        if case[1] == 4. {
+            // A merged result does not depend on an earlier call.
+            let first = d.hulls().to_vec();
+            d.compute();
+            assert_eq!(d.hulls(), first);
+        }
+        for index in 0..d.hulls().len() {
+            let want: Vec<Vec3> = corners
+                .iter()
+                .filter(|r| r[1] == case[1] && r[2] == index as f64)
+                .map(|r| vector(&r[3..]))
+                .collect();
+            let got = d.hull_corners(index).unwrap();
+            assert_eq!(got.len(), want.len(), "case {} hull {index}", case[1]);
+            for (a, b) in got.iter().zip(&want) {
+                let error = (*a - *b).norm();
+                worst = worst.max(error);
+                assert!(error <= 1e-14, "case {} hull {index}: {a:?} {b:?}", case[1]);
+            }
+            count += want.len() / 3;
+        }
+    }
+    assert_eq!(count * 3, corners.len());
+    eprintln!(
+        "convex-decomposition: {} cases, {count} triangles, largest error {worst:e}",
+        cases.len()
+    );
+}
+
+#[test]
+fn text_formats_match_cpp() {
+    let [triangles, cases, _] = rows();
+    let mut d = input(&triangles, 0.);
+    assert!(d.set_parameters(parameters(&cases[0])));
+    let count = d.compute();
+    assert_eq!(d.to_chulls(), include_str!("convex-decomposition.chulls"));
+    assert_eq!(d.to_obj(), include_str!("convex-decomposition.obj"));
+    assert_eq!(HullPoints::read(&d.to_chulls()).unwrap().len(), count);
+}
+
+#[test]
+fn mesh_input_limits_and_reset() {
+    let [triangles, _, _] = rows();
+    let mut single = input(&triangles, 0.);
+    let corners: Vec<Vec3> = triangles
+        .iter()
+        .filter(|r| r[1] == 0.)
+        .flat_map(|r| [vector(&r[2..]), vector(&r[5..]), vector(&r[8..])])
+        .collect();
+    let faces = (0..corners.len()).step_by(3).map(|i| [i, i + 1, i + 2]);
+    let mesh = TriangleMesh::new(corners, faces.collect()).unwrap();
+    let mut whole = ConvexDecomposition::default();
+    assert_eq!(whole.compute(), 0);
+    assert!(whole.add_mesh(&mesh));
+    assert_eq!(whole.triangle_count(), single.triangle_count());
+    assert_eq!(whole.parameters().max_hulls, 512);
+    assert_eq!(DecompositionParameters::SET_PARAMETERS.max_hulls, 256);
+    assert_eq!(whole.compute(), single.compute());
+    assert_eq!(whole.hulls(), single.hulls());
+    // Each hull is closed, and together they hold about the volume of the L.
+    let volume: f64 = (0..whole.hulls().len())
+        .map(|i| {
+            whole
+                .hull_mesh(i)
+                .unwrap()
+                .mass_properties(false, 1.)
+                .unwrap()
+                .mass
+        })
+        .sum();
+    assert!((volume - 1.21875).abs() < 0.05, "{volume}");
+    assert!(whole.hull_mesh(99).is_none() && whole.hull_corners(99).is_none());
+
+    let before = whole.parameters();
+    let base = DecompositionParameters::default();
+    for bad in [
+        DecompositionParameters {
+            max_hulls: 0,
+            ..base
+        },
+        DecompositionParameters {
+            max_hull_vertices: 3,
+            ..base
+        },
+        DecompositionParameters {
+            resolution: u32::MAX,
+            ..base
+        },
+        DecompositionParameters {
+            volume_error_percent: f64::NAN,
+            ..base
+        },
+        DecompositionParameters {
+            volume_error_percent: -1.,
+            ..base
+        },
+        DecompositionParameters {
+            max_recursion_depth: 33,
+            ..base
+        },
+    ] {
+        assert!(!whole.set_parameters(bad), "{bad:?}");
+    }
+    assert_eq!(whole.parameters(), before);
+    let nan = Vec3::new(f64::NAN, 0., 0.);
+    assert!(!whole.add_triangle(Triangle([nan, Vec3::X, Vec3::Y])));
+    whole.reset();
+    assert_eq!((whole.triangle_count(), whole.hulls().len()), (0, 0));
+    // A flat sheet and a single point have no hull with a volume.
+    assert!(single.set_parameters(base));
+    single.reset();
+    assert!(single.add_triangle(Triangle([Vec3::X; 3])));
+    assert_eq!(single.compute(), 0);
+}

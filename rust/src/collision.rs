@@ -4,6 +4,7 @@
 
 mod archive;
 pub mod broadphase;
+pub mod convex_decomposition;
 pub mod info;
 pub mod model;
 pub mod mpr;
@@ -12,9 +13,12 @@ pub mod prims;
 pub mod ray;
 pub mod shape;
 pub mod system;
+mod vhacd;
 
+pub use convex_decomposition::{ConvexDecomposition, DecompositionHull};
 pub use info::CollisionInfo;
 pub use model::{CollisionModel, CollisionShapeInstance};
 pub use pair::CollisionPair;
 pub use prims::{ConvexBody, ConvexShape};
 pub use shape::{CollisionShape, CollisionShapeType, ShapeGeometry, UnsupportedShapes};
+pub use vhacd::DecompositionParameters;

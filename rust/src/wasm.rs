@@ -274,6 +274,7 @@ mod constrained_hht;
 mod contact_material;
 mod contact_solver;
 mod controller;
+mod convex_decomposition;
 mod copter;
 mod coupled;
 mod coupling;

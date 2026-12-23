@@ -1,37 +1,37 @@
 name	line	rust	js	evidence
-class ChApi ChConvexDecomposition	31	missing	missing	missing — No convex decomposition.
-ChConvexDecomposition()	34	missing	missing	missing — No convex decomposition.
+class ChApi ChConvexDecomposition	31	rust/src/collision/convex_decomposition.rs ConvexDecomposition	createConvexDecomposition	rust/tests/convex_decomposition.rs + rust/tests/convex_decomposition.mjs — One type: V-HACD is the only method behind the interface here.
+ChConvexDecomposition()	34	rust/src/collision/convex_decomposition.rs ConvexDecomposition::default	createConvexDecomposition	rust/tests/convex_decomposition.rs + rust/tests/convex_decomposition.mjs
 ~ChConvexDecomposition()	37	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
-Reset	40	missing	missing	missing — No convex decomposition.
-AddTriangle(v1, v2, v3)	44	missing	missing	missing — No convex decomposition.
-AddTriangle(t1)	48	missing	missing	missing — No convex decomposition.
-AddTriangleMesh	52	missing	missing	missing — No convex decomposition.
-ComputeConvexDecomposition	55	missing	missing	missing — No convex decomposition.
-GetHullCount	58	missing	missing	missing — No convex decomposition.
-GetConvexHullResult(hull_index, convextrimesh)	61	missing	missing	missing — No convex decomposition.
-GetConvexHullResult(hull_index, convexhull)	64	missing	missing	missing — No convex decomposition.
-WriteConvexHullsAsChullsFile	67	missing	missing	missing — No .chulls writer. rust/src/surface/hull.rs HullPoints::read only reads the format.
-WriteConvexHullsAsWavefrontObj	70	missing	missing	missing — No convex decomposition, so no hull OBJ output.
-class ChApi ChConvexDecompositionHACDv2	74	missing	missing	missing — No HACD library.
-ChConvexDecompositionHACDv2()	77	missing	missing	missing — No convex decomposition.
+Reset	40	rust/src/collision/convex_decomposition.rs ConvexDecomposition::reset	createConvexDecomposition.reset	rust/tests/convex_decomposition.rs + rust/tests/convex_decomposition.mjs — The parameters stay.
+AddTriangle(v1, v2, v3)	44	rust/src/collision/convex_decomposition.rs ConvexDecomposition::add_triangle	createConvexDecomposition.addTriangles	rust/tests/convex_decomposition.rs + rust/tests/convex_decomposition.mjs
+AddTriangle(t1)	48	rust/src/collision/convex_decomposition.rs ConvexDecomposition::add_triangle	createConvexDecomposition.addTriangles	rust/tests/convex_decomposition.rs + rust/tests/convex_decomposition.mjs
+AddTriangleMesh	52	rust/src/collision/convex_decomposition.rs ConvexDecomposition::add_mesh	createConvexDecomposition.addMesh	rust/tests/convex_decomposition.rs + rust/tests/convex_decomposition.mjs
+ComputeConvexDecomposition	55	rust/src/collision/convex_decomposition.rs ConvexDecomposition::compute	createConvexDecomposition.compute	rust/tests/convex_decomposition.rs + rust/tests/convex_decomposition.mjs — Every hull equals the compiled one bit for bit.
+GetHullCount	58	rust/src/collision/convex_decomposition.rs ConvexDecomposition::hulls	createConvexDecomposition.hullCount	rust/tests/convex_decomposition.rs + rust/tests/convex_decomposition.mjs
+GetConvexHullResult(hull_index, convextrimesh)	61	rust/src/collision/convex_decomposition.rs ConvexDecomposition::hull_mesh	createConvexDecomposition.hull	rust/tests/convex_decomposition.rs + rust/tests/convex_decomposition.mjs
+GetConvexHullResult(hull_index, convexhull)	64	rust/src/collision/convex_decomposition.rs ConvexDecomposition::hull_corners	createConvexDecomposition.hull	rust/tests/convex_decomposition.rs + rust/tests/convex_decomposition.mjs — Corners of the triangles in the C++ order.
+WriteConvexHullsAsChullsFile	67	rust/src/collision/convex_decomposition.rs ConvexDecomposition::to_chulls	createConvexDecomposition.toChulls	rust/tests/convex_decomposition.rs + rust/tests/convex_decomposition.mjs — Text equal to the compiled output.
+WriteConvexHullsAsWavefrontObj	70	rust/src/collision/convex_decomposition.rs ConvexDecomposition::to_obj	createConvexDecomposition.toObj	rust/tests/convex_decomposition.rs + rust/tests/convex_decomposition.mjs — Text equal to the compiled output.
+class ChApi ChConvexDecompositionHACDv2	74	missing	missing	missing — The HACDv2 library (src/chrono_thirdparty/HACDv2) is not ported; the V-HACD class has the same interface.
+ChConvexDecompositionHACDv2()	77	missing	missing	missing — The HACDv2 library (src/chrono_thirdparty/HACDv2) is not ported; the V-HACD class has the same interface.
 ~ChConvexDecompositionHACDv2()	80	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
-Reset	83	missing	missing	missing — No convex decomposition.
-AddTriangle(v1, v2, v3)	87	missing	missing	missing — No convex decomposition.
-AddTriangleMesh	93	missing	missing	missing — No convex decomposition.
-SetParameters	98	missing	missing	missing — No convex decomposition.
-ComputeConvexDecomposition	110	missing	missing	missing — No convex decomposition.
-GetHullCount	113	missing	missing	missing — No convex decomposition.
-GetConvexHullResult(hull_index, convextrimesh)	118	missing	missing	missing — No convex decomposition.
-GetConvexHullResult(hull_index, convexhull)	122	missing	missing	missing — No convex decomposition.
-WriteConvexHullsAsWavefrontObj	125	missing	missing	missing — No convex decomposition, so no hull OBJ output.
-class ChApi ChConvexDecompositionVHACD	137	missing	missing	missing — No V-HACD library.
-ChConvexDecompositionVHACD()	140	missing	missing	missing — No convex decomposition.
+Reset	83	missing	missing	missing — The HACDv2 library (src/chrono_thirdparty/HACDv2) is not ported; the V-HACD class has the same interface.
+AddTriangle(v1, v2, v3)	87	missing	missing	missing — The HACDv2 library (src/chrono_thirdparty/HACDv2) is not ported; the V-HACD class has the same interface.
+AddTriangleMesh	93	missing	missing	missing — The HACDv2 library (src/chrono_thirdparty/HACDv2) is not ported; the V-HACD class has the same interface.
+SetParameters	98	missing	missing	missing — The HACDv2 library (src/chrono_thirdparty/HACDv2) is not ported; the V-HACD class has the same interface.
+ComputeConvexDecomposition	110	missing	missing	missing — The HACDv2 library (src/chrono_thirdparty/HACDv2) is not ported; the V-HACD class has the same interface.
+GetHullCount	113	missing	missing	missing — The HACDv2 library (src/chrono_thirdparty/HACDv2) is not ported; the V-HACD class has the same interface.
+GetConvexHullResult(hull_index, convextrimesh)	118	missing	missing	missing — The HACDv2 library (src/chrono_thirdparty/HACDv2) is not ported; the V-HACD class has the same interface.
+GetConvexHullResult(hull_index, convexhull)	122	missing	missing	missing — The HACDv2 library (src/chrono_thirdparty/HACDv2) is not ported; the V-HACD class has the same interface.
+WriteConvexHullsAsWavefrontObj	125	missing	missing	missing — The HACDv2 library (src/chrono_thirdparty/HACDv2) is not ported; the V-HACD class has the same interface.
+class ChApi ChConvexDecompositionVHACD	137	rust/src/collision/convex_decomposition.rs ConvexDecomposition	createConvexDecomposition	rust/tests/convex_decomposition.rs + rust/tests/convex_decomposition.mjs — V-HACD 4.1 as bundled, in rust/src/collision/vhacd.rs.
+ChConvexDecompositionVHACD()	140	rust/src/collision/convex_decomposition.rs ConvexDecomposition::default	createConvexDecomposition	rust/tests/convex_decomposition.rs + rust/tests/convex_decomposition.mjs — The default parameters differ from those of SetParameters.
 ~ChConvexDecompositionVHACD()	143	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
-Reset	146	missing	missing	missing — No convex decomposition.
-AddTriangle(v1, v2, v3)	150	missing	missing	missing — No convex decomposition.
-SetParameters	154	missing	missing	missing — No convex decomposition.
-ComputeConvexDecomposition	166	missing	missing	missing — No convex decomposition.
-GetHullCount	169	missing	missing	missing — No convex decomposition.
-GetConvexHullResult(hull_index, convextrimesh)	174	missing	missing	missing — No convex decomposition.
-GetConvexHullResult(hull_index, convexhull)	178	missing	missing	missing — No convex decomposition.
-WriteConvexHullsAsWavefrontObj	181	missing	missing	missing — No convex decomposition, so no hull OBJ output.
+Reset	146	rust/src/collision/convex_decomposition.rs ConvexDecomposition::reset	createConvexDecomposition.reset	rust/tests/convex_decomposition.rs + rust/tests/convex_decomposition.mjs — The parameters stay.
+AddTriangle(v1, v2, v3)	150	rust/src/collision/convex_decomposition.rs ConvexDecomposition::add_triangle	createConvexDecomposition.addTriangles	rust/tests/convex_decomposition.rs + rust/tests/convex_decomposition.mjs
+SetParameters	154	rust/src/collision/convex_decomposition.rs ConvexDecomposition::set_parameters	createConvexDecomposition.setParameters	rust/tests/convex_decomposition.rs + rust/tests/convex_decomposition.mjs — Values out of range are refused.
+ComputeConvexDecomposition	166	rust/src/collision/convex_decomposition.rs ConvexDecomposition::compute	createConvexDecomposition.compute	rust/tests/convex_decomposition.rs + rust/tests/convex_decomposition.mjs — Every hull equals the compiled one bit for bit.
+GetHullCount	169	rust/src/collision/convex_decomposition.rs ConvexDecomposition::hulls	createConvexDecomposition.hullCount	rust/tests/convex_decomposition.rs + rust/tests/convex_decomposition.mjs
+GetConvexHullResult(hull_index, convextrimesh)	174	rust/src/collision/convex_decomposition.rs ConvexDecomposition::hull_mesh	createConvexDecomposition.hull	rust/tests/convex_decomposition.rs + rust/tests/convex_decomposition.mjs
+GetConvexHullResult(hull_index, convexhull)	178	rust/src/collision/convex_decomposition.rs ConvexDecomposition::hull_corners	createConvexDecomposition.hull	rust/tests/convex_decomposition.rs + rust/tests/convex_decomposition.mjs — Corners of the triangles in the C++ order.
+WriteConvexHullsAsWavefrontObj	181	rust/src/collision/convex_decomposition.rs ConvexDecomposition::to_obj	createConvexDecomposition.toObj	rust/tests/convex_decomposition.rs + rust/tests/convex_decomposition.mjs — Text equal to the compiled output.

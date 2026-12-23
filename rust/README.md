@@ -1007,6 +1007,20 @@ Archives cover the solids, triangle, segment, arc, path, B-spline, NURBS line an
 
 [geometry-any](tests/geometry-any.csv) and [geometry-archive](tests/geometry-archive.txt) replay the compiled calls within 1e-14 relative error and the documents field for field.
 
+### Convex decomposition
+
+`collision::ConvexDecomposition` is `ChConvexDecompositionVHACD`: it approximates a closed mesh with outward triangles by convex hulls. It is a Rust port of the V-HACD 4.1 library that Chrono bundles and returns the same hulls, vertices and triangles in the same order. Points closer than a thousandth of the mesh size are welded first. `DecompositionParameters` holds the arguments of `SetParameters`; a resolution that needs more than 1022 cells along the longest side is rejected, and the Wasm export stops at 110 cells and 131,072 triangles to bound its memory. `ChConvexDecompositionHACDv2`, the older library behind the same interface, is not ported.
+
+```js
+const d = await createConvexDecomposition(module);
+d.addMesh({vertices, faces});
+d.setParameters({maxHulls: 16});
+for (let i = 0, n = d.compute(); i < n; i++) console.log(d.hull(i).vertices.length);
+const text = d.toChulls();  // parseConvexHulls reads it back
+```
+
+[convex-decomposition](tests/convex-decomposition.csv) replays nine compiled decompositions of three meshes, five of them with merging, and both text formats exactly. A second `compute` on one object gives the same hulls; in C++ it can give others, because the merge queue of the first call is kept.
+
 ### Collision info records and the default curvature radius
 
 `collision::CollisionInfo` (`ChCollisionInfo`) is the record a collision system reports for one contact: optional model and shape indices, the two absolute points in metres, the normal with respect to A, the signed distance, the effective radius of curvature used by smooth contact, and an optional six-value reaction cache. `copied(true)` and `swap_models` exchange A and B and negate the normal. `CollisionInfo::set_default_effective_curvature_radius` sets the radius that new records start with (0.1 m in C++); the scalar Bullet mesh-primitive contacts and the connected mesh-mesh contacts read it (tested in [collision_info.rs](tests/collision_info.rs)). The multicore `CollisionSystem` keeps its own radius, set with `set_radii`. It is kept per thread, so a Wasm instance has one value. A radius that is not positive and finite is rejected.
