@@ -13167,7 +13167,7 @@ export async function createMixedMesh(source, { gravity = [0, 0, 0] } = {}) {
     const triple = v => (check(v?.length === 3 && Array.from(v).every(Number.isFinite)), Array.from(v));
     const ids = (nodes, n) => (check(Array.isArray(nodes) && nodes.length === n && nodes.every(i => Number.isInteger(i) && i >= 0)), nodes);
     const id = value => (check(value >= 0, `mixed mesh error ${-value}`), value);
-    const kinds = { xyz: 0, xyzD: 1, xyzDD: 2, xyzrot: 3 };
+    const kinds = { xyz: 0, xyzD: 1, xyzDD: 2, xyzrot: 3, xyzDDD: 4 };
     const ancfLayers = layers => (check(Array.isArray(layers) && layers.length > 0),
         layers.flatMap(({ thickness, angle = 0, density, young, poisson }) => [thickness, angle, density, young, poisson]));
     check(wasm.fea_step_new(...triple(gravity)));
@@ -13197,6 +13197,18 @@ export async function createMixedMesh(source, { gravity = [0, 0, 0] } = {}) {
             write([...ids(nodes, 8), ...ancfLayers(layers)]);
             return id(wasm.fea_step_shell_3833(alpha, offset, layers.length));
         },
+        // ChBuilderBeamANCF_3243::BuildBeam (gradients [u, v, w], xyzDDD nodes) or ChBuilderBeamANCF_3333::BuildBeam
+        // (gradients [d r / d y, d r / d z], xyzDD nodes, a middle node per element): `count` elements from a to b with
+        // a height x width section and a ChMaterialBeamANCF. Returns { nodes, elements } in the builder's order.
+        buildAncfBeam({ type = 3243, count, a, b, height, width, gradients, density, young, poisson, k1 = 1, k2 = 1, alpha = 0, preInt = false, fixFirst = false }) {
+            check((type === 3243 || type === 3333) && Number.isInteger(count) && count > 0);
+            check(Array.isArray(gradients) && gradients.length === (type === 3243 ? 3 : 2));
+            write([...triple(a), ...triple(b), height, width, ...gradients.flatMap(triple), density, young, poisson, k1, k2]);
+            const n = id(wasm.fea_step_build_ancf_beam(type === 3243 ? 0 : 1, count, alpha, preInt ? 1 : 0, fixFirst ? 1 : 0));
+            const d = Array.from(read(n));
+            const nodes = type === 3243 ? count + 1 : 2 * count + 1;
+            return { nodes: d.slice(0, nodes), elements: d.slice(nodes) };
+        },
         addReissner(nodes, { layers, compiledQuirks = false }) {
             check(Array.isArray(layers) && layers.length > 0);
             write(layers.flatMap(({ thickness, angle = 0, density, young, poisson, shearFactor = 1, torqueFactor = 0.1, damping = 0 }) =>
@@ -13219,6 +13231,88 @@ export async function createMixedMesh(source, { gravity = [0, 0, 0] } = {}) {
             check(Number.isInteger(element) && element >= 0 && Number.isFinite(pressure) && Number.isInteger(points) && points >= 0);
             return id(wasm.fea_step_pressure(element, pressure, points, compiledQuirks ? 1 : 0));
         },
+        // ChLoaderForceOnSurface: the world force (N) at the surface coordinates u, v in [-1, 1] of a shell;
+        // `compiledQuirks` shifts the rows behind fixed nodes as addPressure does. Shares the ids of addPressure.
+        addSurfaceForce(element, u, v, force, compiledQuirks = false) {
+            check(Number.isInteger(element) && element >= 0 && Number.isFinite(u) && Number.isFinite(v));
+            return id(wasm.fea_step_surface_force(element, u, v, ...triple(force), compiledQuirks ? 1 : 0));
+        },
+        // ChLoaderPressure of `pressure` Pa on face 0-3 of a tetrahedron (ChTetrahedronFace), triangle rule of order
+        // `points`; `stiff` adds its Jacobian, `compiledQuirks` the compiled inward normal and no Jacobian.
+        addFacePressure(element, face, pressure, points, { stiff = false, compiledQuirks = false } = {}) {
+            check([element, face, points].every(i => Number.isInteger(i) && i >= 0) && Number.isFinite(pressure));
+            return id(wasm.fea_step_face_pressure(element, face, pressure, points, stiff ? 1 : 0, compiledQuirks ? 1 : 0));
+        },
+        // ChLoadNodeXYZBodySpring between an xyz node and a body (an xyzrot node with a mass); application in body
+        // axes, by default the node position. Returns the load id.
+        addBodySpring(node, body, { stiffness, damping = 0, rest = 0, stiff = false, application }) {
+            check(Number.isInteger(node) && node >= 0 && Number.isInteger(body) && body >= 0);
+            write(application === undefined ? [] : triple(application));
+            return id(wasm.fea_step_body_spring(node, body, stiffness, damping, rest, stiff ? 1 : 0));
+        },
+        // ChLoadNodeXYZRotBodyBushing* between an xyzrot node and a body at the world frame { position, rotation }:
+        // { kind: "spherical", stiffness, damping }, { kind: "mate", ..., rotationalStiffness, rotationalDamping }
+        // or { kind: "generic", stiffness: 6 x 6, damping: 6 x 6 }. Returns the load id.
+        addBodyBushing(node, body, { kind, position, rotation = [1, 0, 0, 0], stiffness, damping, rotationalStiffness, rotationalDamping }) {
+            check(Number.isInteger(node) && node >= 0 && Number.isInteger(body) && body >= 0 && rotation?.length === 4);
+            const k = ["spherical", "mate", "generic"].indexOf(kind);
+            check(k >= 0);
+            const six = m => (check(m?.length === 6 && m.every(row => row?.length === 6)), m.flat());
+            const law = k === 0 ? [...triple(stiffness), ...triple(damping)]
+                : k === 1 ? [...triple(stiffness), ...triple(damping), ...triple(rotationalStiffness), ...triple(rotationalDamping)]
+                : [...six(stiffness), ...six(damping)];
+            write([...triple(position), ...rotation, ...law]);
+            return id(wasm.fea_step_body_bushing(node, body, k));
+        },
+        // { force, torque } of a node-to-body load at the start of the last step, in its frame on the body.
+        bodyLoadOutput(load) {
+            check(Number.isInteger(load) && load >= 0);
+            const d = Array.from(read(wasm.fea_step_body_load_output(load)));
+            return { force: d.slice(0, 3), torque: d.slice(3) };
+        },
+        // Smooth contact (ChSystemSMC defaults) with the collision envelope and the safe margin of boxes (m).
+        setContact({ envelope, margin }) {
+            check(Number.isFinite(envelope) && Number.isFinite(margin) && wasm.fea_step_contact(envelope, margin));
+        },
+        // A box of side lengths (m) on an xyzrot node; material { friction, restitution, young, poisson }.
+        addContactBox(node, lengths, { friction, restitution, young, poisson }) {
+            check(Number.isInteger(node) && node >= 0);
+            write([friction, restitution, young, poisson]);
+            return id(wasm.fea_step_contact_box(node, ...triple(lengths)));
+        },
+        // A ChContactSurfaceNodeCloud of point radius (m) on distinct nodes.
+        addNodeCloud(nodes, radius, { friction, restitution, young, poisson }) {
+            check(Array.isArray(nodes) && nodes.length > 0 && nodes.every(i => Number.isInteger(i) && i >= 0));
+            write([friction, restitution, young, poisson, ...nodes]);
+            return id(wasm.fea_step_node_cloud(radius));
+        },
+        // The contacts of the last step: { cloud, node, box, pointSurface, pointBox, normal, distance, radius, force }.
+        contacts() {
+            const count = wasm.fea_step_contacts();
+            const d = count > 0 ? Array.from(read(count)) : [];
+            const out = [];
+            for (let k = 0; k < d.length; k += 17) {
+                out.push({
+                    cloud: d[k], node: d[k + 1], box: d[k + 2],
+                    pointSurface: d.slice(k + 3, k + 6), pointBox: d.slice(k + 6, k + 9), normal: d.slice(k + 9, k + 12),
+                    distance: d[k + 12], radius: d[k + 13], force: d.slice(k + 14, k + 17),
+                });
+            }
+            return out;
+        },
+        // ChBody::GetContactForce and GetContactTorque of an xyzrot node: { force, torque } in world axes.
+        contactForce(node) {
+            check(Number.isInteger(node) && node >= 0);
+            const d = Array.from(read(wasm.fea_step_contact_force(node)));
+            check(d.length === 6);
+            return { force: d.slice(0, 3), torque: d.slice(3) };
+        },
+        // The direct solver of the steps: "automatic" (dense below 1024 unknowns, the sparse LU from there),
+        // "dense" (at most 1536 unknowns) or "sparse" (the LU after its approximate minimum degree order).
+        setLinearSolver(solver) {
+            const kind = ["automatic", "dense", "sparse"].indexOf(solver);
+            check(kind >= 0 && wasm.fea_step_solver(kind));
+        },
         step(dt) {
             check(Number.isFinite(dt) && wasm.fea_step_step(dt));
         },
@@ -13226,7 +13320,7 @@ export async function createMixedMesh(source, { gravity = [0, 0, 0] } = {}) {
         node(node, kind) {
             check(Number.isInteger(node) && Object.hasOwn(kinds, kind));
             const d = read(wasm.fea_step_state(node));
-            const np = [3, 6, 9, 7][kinds[kind]];
+            const np = [3, 6, 9, 7, 12][kinds[kind]];
             return { time: d[0], x: d.slice(1, 1 + np), v: d.slice(1 + np) };
         },
         // GetReactionOnNode of a link: the force in the link frame of a frame link, the torque of a slope link.

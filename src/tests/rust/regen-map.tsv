@@ -292,10 +292,16 @@ fea-envelope.csv	fea-bullet		envelope.csv
 fea-explicit.csv	fea-explicit		cpp.csv
 fea-gravity.csv	fea-gravity		cpp.csv
 fea-element-load.csv	fea-element-load		cpp.csv
+fea-builder-ancf-3333.csv	fea-builder-ancf	--3333	fea-builder-ancf-3333.csv
+fea-builder-ancf.csv	fea-builder-ancf		fea-builder-ancf.csv
+fea-mesh-contact.csv	fea-mesh-contact		fea-mesh-contact.csv
+fea-mixed-face.csv	fea-mixed-face		fea-mixed-face.csv
+fea-mixed-loads.csv	fea-mixed-loads		fea-mixed-loads.csv
 fea-mixed-mate.csv	fea-mixed-step	--mate	fea-mixed-mate.csv
 fea-mixed-pressure.csv	fea-mixed-step	--pressure	fea-mixed-pressure.csv
 fea-mixed-rows.csv	fea-mixed-step	--rows	fea-mixed-rows.csv
 fea-mixed-step.csv	fea-mixed-step		fea-mixed-step.csv
+fea-mixed-surface.csv	fea-mixed-surface		fea-mixed-surface.csv
 fea-node-bushing-step.csv	fea-node-bushing-step		fea-node-bushing-step.csv
 fea-node-loads.csv	fea-node-loads		fea-node-loads.csv
 fea-rotutils.csv	fea-rotutils		fea-rotutils.csv

@@ -5006,7 +5006,8 @@ console.log(lu.storedEntries);
 ```
 
 - Each call to `factorSparse` creates an independent Wasm instance. Both solve methods are synchronous and return a fresh Float64Array. In Rust use `CsrMatrix::factor_lu()` followed by `SparseLu::solve` or `solve_transpose`.
-- The factorization uses partial row pivoting in natural column order. Fill-in can substantially increase storage. `storedEntries` counts the nonzero factor entries, excluding the implicit unit diagonal of L. The optional `maxEntries` budget applies throughout elimination, including temporary fill. The Wasm default and maximum are 1,000,000 entries, in addition to index and workspace memory. The input limits match `solveSparse`. Native Rust offers `factor_lu_with_limit` for a caller-specified budget.
+- The factorization is left-looking (Gilbert-Peierls: a depth-first search finds the rows that each column reaches, so the work follows the arithmetic) with partial row pivoting in natural column order. Fill-in can substantially increase storage. `storedEntries` counts the nonzero factor entries, excluding the implicit unit diagonal of L. The optional `maxEntries` budget applies to the stored factors as they grow; the factors keep their columns, so no second packed copy is made.
+- Rust's `CsrMatrix::factor_lu_ordered` first applies `linear::minimum_degree_order`, an approximate minimum degree order (Amestoy, Davis and Duff) of the pattern of `A + Aᵀ` that merges the coordinates of one node and orders dense rows last, and pivots on the diagonal while it is at least `ORDERED_PIVOT_THRESHOLD` (10⁻³, UMFPACK's symmetric value) times the largest candidate. On a 40 × 40 grid the order removes 44 % of the fill of the natural order. The Wasm default and maximum are 1,000,000 entries, in addition to index and workspace memory. The input limits match `solveSparse`. Native Rust offers `factor_lu_with_limit` for a caller-specified budget.
 - Singular pivots, nonfinite arithmetic and storage exhaustion return errors. Near-singular matrices can still give inaccurate results. Check the residual for sensitive applications.
 
 ### Sparse harmonic response and complex systems
@@ -6884,8 +6885,8 @@ const mesh = shell.mesh(); // addNode, addElement, setLoad, setVelocity, solveSt
 - Like Chrono, the matrices use the orientations that the last force evaluation left. Call `state` first.
   The geometric stiffness has blocks that Chrono never fills, so `K` is not symmetric once the element is stressed.
 - `Mesh::solve_static_linear` is one step `K dx = F`, and `Mesh::step_chrono_implicit` is linearized implicit
-  Euler: the Reissner mesh is a view of the mixed mesh of `fea::step` (below), which solves a dense system with
-  partial pivoting. Rotations advance by right multiplication with the node-frame rotation vector.
+  Euler: the Reissner mesh is a view of the mixed mesh of `fea::step` (below), which solves its system densely with
+  partial pivoting, and sparsely from 1024 unknowns. Rotations advance by right multiplication with the node-frame rotation vector.
 - The enhanced assumed strain of the C++ class is compiled out there and not ported. The shell has no rigid-motion
   invariance on a warped element: the average rotation comes from the mean of the nodal rotation matrices.
 
@@ -6923,16 +6924,85 @@ const { x, v } = mesh.node(node, "xyz"), force = mesh.reaction(link);
   row counter only over active sub-blocks, so a free node receives the rows of an earlier node, shifted by the number
   of fixed nodes ahead of it (on the 3833 shell with fixed nodes 0, 3 and 7, a midside node receives a corner share);
   each node receiving its own rows is the default, `compiledQuirks` gives the compiled shift.
+- `addBodySpring(node, body, { stiffness, damping, rest, stiff, application })` (`Mesh::add_node_body_spring`) adds a
+  `ChLoadNodeXYZBodySpring` between an xyz node and a body, and `addBodyBushing(node, body, { kind, position, rotation,
+  ... })` (`Mesh::add_node_body_bushing`) a spherical, mate or generic `ChLoadNodeXYZRotBodyBushing*` between an
+  xyzrot node and a body, as loads of a `ChLoadContainer`: `Q` at the start of the step and, for a stiff load, the
+  backward differences of `ChLoadCustomMultiple::ComputeJacobian` (increments of 1e-8) in the matrix of the step and
+  in the sparse pattern. `fea-mixed-loads` hangs a tetrahedron by three springs (two stiff) and two rotation nodes by
+  a mate and a generic bushing from a free, spinning body for 60 steps: 8.3e-9 on the states and 6.2e-9 on the load
+  outputs natively (5.1e-9 in WebAssembly), where the differences of 1e-8 magnify the last bits of `Q` by 1e8. The
+  plastic bushing, whose history moves at each differenced call in Chrono, is refused. `ChLoadNodeXYZBody` reads
+  the body pose from coordinates 3 to 9 of its loadable state (`ChLoadsNodeXYZ.cpp:192-193`, `220-224`), which on a
+  `ChNodeFEAxyzD` (six coordinates) are the slope and the body position: a spring on an xyzD node takes the slope as
+  the body position and puts the body force on the slope rows. The mesh accepts springs on xyz nodes only.
+- `addFacePressure(element, face, pressure, points, { stiff, compiledQuirks })` (`Mesh::add_face_pressure`) adds a
+  `ChLoad<ChLoaderPressure>` on a `ChTetrahedronFace` of a tetrahedron (`element_load::Pressure`), with the
+  backward-difference Jacobian of `ChLoad::ComputeJacobian` when stiff. `fea-mixed-face` loads two tetrahedra with
+  a stiff and a plain face pressure for 50 steps: 1.7e-15 on the states, natively and in WebAssembly. The compiled
+  `ChTetrahedronFace` reads the stored node positions in `ComputeNF` and `ComputeNormal` and ignores the differenced
+  state (`ChTetrahedronFace.h:139-141`, `161-163`), so `SetStiff(true)` adds a zero Jacobian, and its node-order
+  normal points into a right-handed element. The outward normal and the Jacobian of the load are the default;
+  `compiledQuirks` gives both compiled results.
+- `addSurfaceForce(element, u, v, force, compiledQuirks)` (`Mesh::add_surface_force`) adds a
+  `ChLoad<ChLoaderForceOnSurface>` at the surface coordinates `(u, v)` of an ANCF 3423, ANCF 3833 or Reissner shell:
+  `ChLoaderUVatomic::ComputeQ`, `N(u, v)^T F` of the same `ComputeNF` as the pressure, without an area factor. As a
+  `ChLoad` it shares the row shift of `addPressure` behind fixed nodes. `fea-mixed-surface` puts three point forces
+  on an ANCF 3423 and a Reissner shell with two fixed nodes each for 40 steps: 2.5e-12 on the states with the
+  compiled shift.
 - `ChElementShellReissner4` takes `detJ = lx ly / 4 * thickness` over the volume coordinates in [-1, 1]
   (`ChElementShellReissner4.cpp:1228-1229`), so the automatic gravity of `ChMesh` gives it twice its weight. The
   weight is the default; `ReissnerShell::with_compiled_quirks` (`compiledQuirks`) gives the compiled force.
-- A mesh holds at most 4096 unknowns (velocity coordinates plus the rows of the links: three for a frame link, two
-  for a slope link, six for a mate) and 65536 elements natively, 1536 and 1024 in WebAssembly, where the shells of
-  one mesh hold at most 1024 layers together and one step keeps the memory below 96 MiB (64 MiB with 1024 Reissner
-  shells). The system is dense: a step takes 0.06 s at 200 xyzD
-  nodes and 0.9 s at 680 natively. The sparse LU of `linear` (natural order, no fill-reducing ordering) is slower at
-  these sizes (0.76 s and 10.8 s) and takes 28 s for 2000 nodes, so the dense solve stays. A link whose node and body
-  are both fixed, or a second link of the same kind between the same node and body, is refused.
+- A mesh holds at most 131072 unknowns (velocity coordinates plus the rows of the links: three for a frame link, two
+  for a slope link, six for a mate) and 65536 elements natively, 16384 and 1024 in WebAssembly, where the shells of
+  one mesh hold at most 1024 layers together. A link whose node and body are both fixed, or a second link of the
+  same kind between the same node and body, is refused.
+- Below 1024 unknowns the step solves its system densely with partial pivoting; from there it assembles compressed
+  rows on the pattern of the elements and links and solves them with the sparse LU of `linear` after its
+  approximate minimum degree order (`setLinearSolver("automatic" | "dense" | "sparse")`,
+  `Mesh::set_linear_solver`). Both replay the three tables above within the same bounds (sparse: 9.4e-11 on the
+  states, 3.6e-10 on the reactions). Measured on grids of ANCF 3423 shells with one edge fixed, natively: 20 × 20
+  nodes (2400 unknowns) 0.18 s per step dense and 0.08 s sparse, 26 × 26 (4056) 0.73 s and 0.16 s with 133 MB and
+  40 MB of peak memory, 50 × 40 (12000) 0.86 s and 129 MB, a strip of 1001 × 2 nodes 0.17 s and 47 MB, 100 × 100
+  (60000) 11.2 s and 715 MB. Before the order, the sparse LU took 28 s for one factorization of the 50 × 40 grid.
+  The order also counts the fill of its Cholesky pattern, which the factors reserve at once.
+- In WebAssembly the matrix of a step holds at most 786432 entries and its factors 3 Mi entries (32 Mi and 64 Mi
+  natively); a larger step fails, before it allocates the matrix, with the mesh unchanged. The largest grid of 3423
+  shells (32 × 32 elements, 6534 unknowns) steps in 0.41 s with 50 MiB of memory, the strip of 1001 × 2 nodes in
+  0.24 s with 39 MiB, and a grid of 15 × 14 ANCF 3833 shells (779382 matrix and 2262096 factor entries), the largest
+  of its kind, in 0.95 s with 55 MiB; 15 × 15 exceeds the matrix budget. The dense solver accepts at most 1536
+  unknowns in WebAssembly and 4096 natively.
+
+### Node clouds of a mesh on rigid boxes
+
+`Mesh::set_contact` turns on the smooth contact of `ChSystemSMC` with Bullet collision in the mixed mesh:
+`add_node_cloud` adds a `ChContactSurfaceNodeCloud` (each node a sphere of the point radius, `ChCollisionShapePoint`)
+and `add_contact_box` a `ChCollisionShapeBox` on a rotation node that stands for a `ChBody`, each with a
+`ContactMaterial` (friction, restitution, Young's modulus, Poisson ratio). At the start of each step every pair whose
+broad-phase boxes overlap goes through the single-precision Bullet query of `geometry` with its persistent manifold
+(box first, as the body precedes the mesh), separated pairs are dropped as `ChContactContainerSMC::AddContact` does,
+and the force of `ChContactSMC` (`physics::smc`, contact mass 1 for a cloud node and the body mass for the box)
+enters the step explicitly: on the node translation, and as force and torque on the body.
+
+```js
+mesh.setContact({ envelope: 0.002, margin: 0.001 });
+const material = { friction: 0.3, restitution: 0.8, young: 2e5, poisson: 0.3 };
+mesh.addContactBox(body, [1, 1, 0.1], material);
+mesh.addNodeCloud([0, 1, 2, 3, 4, 5, 6, 7, 8], 0.005, material);
+mesh.step(1e-3);
+const contacts = mesh.contacts(), { force, torque } = mesh.contactForce(body);
+```
+
+- The fixture `fea-mesh-contact` drops a tilted, sliding 2 × 2 grid of ANCF 3423 shells on the box of a fixed body
+  for 100 steps of 1 ms. The number of contacts agrees at every step (none until step 10, up to nine), and before the
+  first contact the states agree to 1.4e-12. From the first contact on, the witness points differ from Bullet's by
+  one or two single-precision ulps: the scalar GJK of the port and `cbtGjkPairDetector` reach the box face through
+  different simplices, with different f32 noise on the normal. Through the Hertz stiffness that changes the forces
+  by about 1e-5 of their size: the largest errors over the 100 steps are 1.8e-7 m on positions, 8.3e-5 m/s on
+  velocities, 1.2e-7 m on the points, 2.5e-5 on the normals, 3.2e-5 N on the contact forces and 8.0e-5 on the force
+  and torque of the box, the same natively and in WebAssembly.
+- A mesh holds at most 64 clouds and 64 boxes; a cloud lists distinct nodes. Invalid settings, surfaces or boxes,
+  and surfaces before `set_contact`, are refused with the mesh unchanged; a failed step keeps the contact history.
 
 ### ANCF shell
 
@@ -7021,6 +7091,26 @@ const e = beam.element(reference, { lengthX: 0.8, thicknessY: 0.05, thicknessZ: 
 const { forces, stiffness, damping, mass } = e.state(coordinates, velocities);   // 24 coordinates, row-major 24 x 24 matrices
 const { generalizedForce, jacobian } = e.lineLoad(coordinates, 0.2, [0, 0, -1, 0, 0, 0]);
 const { d0, dv } = beam.material(steel);                                          // matrices of the material
+```
+
+`buildAncfBeam` of `createMixedMesh` is `ChBuilderBeamANCF_3243::BuildBeam` (`beam_ancf_3243::build_beam`, the
+default `type: 3243`) and `ChBuilderBeamANCF_3333::BuildBeam` (`beam_ancf_3333::build_beam`, `type: 3333`); both lay
+out the nodes with `beam_ancf::build_segment`. A 3243 beam of `count` elements from `a` to `b` has new xyzDDD nodes at
+`a + (b - a) i / count` with the three `gradients` normalized as `ChVector3::Normalize`, and the element length
+`|b - a| / count`. A 3333 beam has xyzDD nodes in the builder's order: `a`, then the middle and the end node of each
+element. Its two `gradients` are the cross-section gradients `d r / d y` and `d r / d z`, which the builder calls the
+"direction" and the "curvature"; an axis direction there makes the system singular in Chrono and is refused here.
+The call returns the node and element ids. The mesh gravity stands in for the builders' gravity switch.
+`fea-builder-ancf` builds four 3243 and three 3333 elements with the first node fixed and steps them 30 times under
+gravity: the nodes are exact, and the states agree within 4.3e-13 and 1.0e-12.
+
+```js
+const mesh = await createMixedMesh(source, { gravity: [0, 0, -9.81] });
+const { nodes, elements } = mesh.buildAncfBeam({ type: 3243, count: 4, a: [0, 0, 0], b: [1, 0.2, 0], height: 0.02,
+    width: 0.03, gradients: [[1, 0.2, 0], [-0.2, 1, 0], [0, 0, 1]], density: 1000, young: 1e7, poisson: 0.3,
+    k1: 0.83, k2: 0.83, alpha: 0.01, fixFirst: true });
+mesh.step(1e-3);
+const { x, v } = mesh.node(nodes[4], "xyzDDD");
 ```
 
 ### ANCF bricks

@@ -194,7 +194,12 @@ pub fn solve_dense(mut a: Vec<f64>, mut b: Vec<f64>, n: usize) -> Result<Vec<f64
 }
 
 mod mesh;
-pub use mesh::{Element, Link, Mesh, MAX_ELEMENTS, MAX_UNKNOWNS, RECOVERY_CLAMP};
+pub(crate) use mesh::chrono_normalized;
+pub use mesh::{
+    ContactMaterial, ContactSettings, Element, LinearSolver, Link, Mesh, MeshContact,
+    MAX_BODY_LOADS, MAX_CONTACT_BOXES, MAX_DENSE, MAX_ELEMENTS, MAX_FACTOR_ENTRIES,
+    MAX_NODE_CLOUDS, MAX_UNKNOWNS, RECOVERY_CLAMP, SPARSE_FROM,
+};
 
 #[cfg(test)]
 mod tests {

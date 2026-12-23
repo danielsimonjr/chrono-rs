@@ -1,7 +1,8 @@
 //! The finite element mesh of the port, `ChMesh` in a `ChSystemSMC` with rigid bodies, solved like
 //! `ChTimestepperEulerImplicitLinearized` and `ChSystem::DoStaticLinear` with a direct solver
 //! (`ChSolverSparseLU`, `ChSolverSparseQR`): the free coordinates of all nodes and bodies and the multipliers of the
-//! bilateral links form one linear system, solved densely.
+//! bilateral links form one linear system. A system of fewer than [`SPARSE_FROM`] unknowns is solved densely; a larger
+//! one by the sparse LU of [`crate::linear`] after its fill-reducing order ([`LinearSolver`]).
 //!
 //! A node has a position level (`x`) and a velocity level (`v`):
 //! - an additive node (`ChNodeFEAxyz`, `ChNodeFEAxyzD`, `ChNodeFEAxyzDD`, ...) has as many of both, the position
@@ -16,20 +17,152 @@
 //!
 //! Units: metres, kilograms, seconds, newtons, radians.
 use super::{solve_dense, Error};
+use crate::linear::CsrMatrix;
 use crate::math::{Quat, Vec3};
 use crate::rotation::raw_quat_matrix;
 use crate::shell_reissner::advance_rotation;
 
-/// Largest number of coordinates (velocity level, fixed nodes included) plus three per link of one mesh. The dense
-/// system of a step needs two matrices of 8 n² bytes: 256 MiB natively, 36 MiB in WebAssembly, whose memory one call
-/// keeps below 96 MiB.
+mod contact;
+mod loads;
+pub use contact::{
+    ContactMaterial, ContactSettings, MeshContact, MAX_CONTACT_BOXES, MAX_NODE_CLOUDS,
+};
+pub(crate) use loads::chrono_normalized;
+pub use loads::MAX_BODY_LOADS;
+
+/// Largest number of coordinates (velocity level, fixed nodes included) plus three per link of one mesh. A system of
+/// [`SPARSE_FROM`] unknowns or more is solved by the sparse LU, whose factors [`MAX_FACTOR_ENTRIES`] bounds.
 #[cfg(not(target_arch = "wasm32"))]
-pub const MAX_UNKNOWNS: usize = 4096;
-/// Largest number of coordinates (velocity level, fixed nodes included) plus three per link of one mesh. The dense
-/// system of a step needs two matrices of 8 n² bytes: 256 MiB natively, 36 MiB in WebAssembly, whose memory one call
-/// keeps below 96 MiB.
+pub const MAX_UNKNOWNS: usize = 131_072;
+/// Largest number of coordinates (velocity level, fixed nodes included) plus three per link of one mesh. A system of
+/// [`SPARSE_FROM`] unknowns or more is solved by the sparse LU, whose factors [`MAX_FACTOR_ENTRIES`] bounds.
 #[cfg(target_arch = "wasm32")]
-pub const MAX_UNKNOWNS: usize = 1536;
+pub const MAX_UNKNOWNS: usize = 16_384;
+
+/// Largest number of stored entries of the sparse LU factors of one step (16 bytes each natively, with the index:
+/// 1 GiB). A step whose factors need more fails with [`Error::SolveFailed`] and leaves the mesh unchanged.
+#[cfg(not(target_arch = "wasm32"))]
+pub const MAX_FACTOR_ENTRIES: usize = 1 << 26;
+/// Largest number of stored entries of the sparse LU factors of one step (12 bytes each in WebAssembly, with the
+/// index: 36 MiB). A step whose factors need more fails with [`Error::SolveFailed`] and leaves the mesh unchanged.
+#[cfg(target_arch = "wasm32")]
+pub const MAX_FACTOR_ENTRIES: usize = 3 << 20;
+
+/// Largest number of entries of the sparse matrix of one step, explicit zeros of its pattern included (the matrix
+/// and its columns take 32 bytes each natively). A larger step fails with [`Error::SolveFailed`] before it
+/// allocates the matrix and leaves the mesh unchanged.
+#[cfg(not(target_arch = "wasm32"))]
+pub const MAX_MATRIX_ENTRIES: usize = 1 << 25;
+/// Largest number of entries of the sparse matrix of one step, explicit zeros of its pattern included (the matrix
+/// and its columns take 24 bytes each in WebAssembly: 18 MiB). A larger step fails with [`Error::SolveFailed`]
+/// before it allocates the matrix and leaves the mesh unchanged.
+#[cfg(target_arch = "wasm32")]
+pub const MAX_MATRIX_ENTRIES: usize = 768 << 10;
+
+/// Smallest number of unknowns (free coordinates plus link rows) that [`LinearSolver::Automatic`] solves with the
+/// sparse LU; below it the dense elimination is faster.
+pub const SPARSE_FROM: usize = 1024;
+
+/// The direct solver of the linear system of a step, as the choice between `ChSolverSparseLU` and a dense solve.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LinearSolver {
+    /// Dense below [`SPARSE_FROM`] unknowns, sparse from there.
+    #[default]
+    Automatic,
+    /// Dense Gaussian elimination with partial pivoting (8 n² bytes), at most [`MAX_DENSE`] unknowns.
+    Dense,
+    /// Sparse LU after the approximate minimum degree order.
+    Sparse,
+}
+
+/// Largest dense system of [`LinearSolver::Dense`]: two matrices of 8 n² bytes, 256 MiB natively.
+#[cfg(not(target_arch = "wasm32"))]
+pub const MAX_DENSE: usize = 4096;
+/// Largest dense system of [`LinearSolver::Dense`]: two matrices of 8 n² bytes, 36 MiB in WebAssembly.
+#[cfg(target_arch = "wasm32")]
+pub const MAX_DENSE: usize = 1536;
+
+/// The matrix of one step: dense row-major with `stride` columns, or compressed rows on the pattern of the mesh.
+/// Both add the contributions of each entry in the same order, from zero. A sparse system that was given an entry
+/// outside its pattern (`missed`) refuses to solve.
+enum System {
+    Dense {
+        h: Vec<f64>,
+        stride: usize,
+    },
+    Sparse {
+        offsets: Vec<usize>,
+        columns: Vec<usize>,
+        values: Vec<f64>,
+        missed: bool,
+    },
+}
+
+impl System {
+    fn dense(size: usize) -> Self {
+        Self::Dense {
+            h: vec![0.; size * size],
+            stride: size,
+        }
+    }
+
+    /// Add `value` at row `i`, column `j`, which the pattern of a sparse system holds.
+    fn add(&mut self, i: usize, j: usize, value: f64) {
+        match self {
+            Self::Dense { h, stride } => h[i * *stride + j] += value,
+            Self::Sparse {
+                offsets,
+                columns,
+                values,
+                missed,
+            } => {
+                let start = offsets[i];
+                match columns[start..offsets[i + 1]].binary_search(&j) {
+                    Ok(k) => values[start + k] += value,
+                    Err(_) => *missed = true,
+                }
+            }
+        }
+    }
+
+    /// `A x` for the first `x.len()` rows and columns (the matrix has at least as many).
+    fn product(&self, x: &[f64]) -> Vec<f64> {
+        match self {
+            Self::Dense { h, stride } => (0..x.len())
+                .map(|i| (0..x.len()).map(|j| h[i * stride + j] * x[j]).sum::<f64>())
+                .collect(),
+            Self::Sparse {
+                offsets,
+                columns,
+                values,
+                ..
+            } => (0..x.len())
+                .map(|i| {
+                    (offsets[i]..offsets[i + 1])
+                        .filter(|&k| columns[k] < x.len())
+                        .map(|k| values[k] * x[columns[k]])
+                        .sum::<f64>()
+                })
+                .collect(),
+        }
+    }
+
+    fn solve(self, rhs: Vec<f64>) -> Result<Vec<f64>, Error> {
+        match self {
+            Self::Dense { h, stride } => solve_dense(h, rhs, stride),
+            Self::Sparse { missed: true, .. } => Err(Error::NumericalFailure),
+            Self::Sparse {
+                offsets,
+                columns,
+                values,
+                ..
+            } => CsrMatrix::from_sorted_parts(offsets, columns, values)
+                .and_then(|a| a.factor_lu_ordered(MAX_FACTOR_ENTRIES))
+                .and_then(|lu| lu.solve(&rhs))
+                .map_err(|_| Error::SolveFailed),
+        }
+    }
+}
 
 /// Largest number of elements of one mesh (an element keeps up to some 20 kB of matrices and integration data).
 #[cfg(not(target_arch = "wasm32"))]
@@ -72,6 +205,32 @@ pub trait Element {
         _x: &[f64],
         _pressure: f64,
         _points: usize,
+    ) -> Result<Vec<f64>, Error> {
+        Err(Error::InvalidInput)
+    }
+    /// Generalized load of `ChLoaderForceOnSurface` (a `ChLoaderUVatomic`): `N(u, v)^T F` of `ComputeNF` for the world
+    /// force `force` (N) at the surface coordinates `(u, v)`, without an area factor, at the element coordinates `x`.
+    /// Elements without a loadable surface refuse it.
+    fn surface_force(
+        &self,
+        _x: &[f64],
+        _u: f64,
+        _v: f64,
+        _force: [f64; 3],
+    ) -> Result<Vec<f64>, Error> {
+        Err(Error::InvalidInput)
+    }
+    /// Generalized load of `ChLoaderPressure` on face `face` of a solid element (a `ChTetrahedronFace`, pressure in
+    /// Pa, `points` the order of the triangle rule) at the element coordinates `x`, in velocity coordinates;
+    /// `compiled_quirks` takes the face normal in node order as the compiled `ComputeNormal`. Elements without
+    /// loadable faces refuse it.
+    fn face_pressure_forces(
+        &self,
+        _x: &[f64],
+        _face: usize,
+        _pressure: f64,
+        _points: usize,
+        _compiled_quirks: bool,
     ) -> Result<Vec<f64>, Error> {
         Err(Error::InvalidInput)
     }
@@ -146,6 +305,26 @@ impl MeshNode {
     }
 }
 
+/// A `ChLoad` on a shell: `ChLoaderPressure` or `ChLoaderForceOnSurface`, with the row shift of
+/// `ChLoad::LoadIntLoadResidual_F` behind fixed nodes when `compiled_quirks` is set.
+#[derive(Clone, Copy, Debug)]
+struct ShellLoad {
+    element: usize,
+    kind: ShellLoadKind,
+    compiled_quirks: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum ShellLoadKind {
+    /// Pressure (Pa) with `points` Gauss points per direction.
+    Pressure { pressure: f64, points: usize },
+    /// A world force (N) at the surface coordinates `(u, v)` (`ChLoaderUVatomic::SetApplication`).
+    Point { u: f64, v: f64, force: [f64; 3] },
+}
+
+/// The element of a face pressure, its `Q` and, when it is stiff, its `K` (row-major, element coordinates).
+type FaceTerms = (usize, Vec<f64>, Vec<f64>);
+
 /// One row of a link: the value of the constraint and its Jacobian as (node, velocity coordinate, value).
 struct Row {
     link: usize,
@@ -163,9 +342,13 @@ pub struct Mesh<E: Element> {
     elements: Vec<(Vec<usize>, E)>,
     links: Vec<Link>,
     reactions: Vec<Vec<f64>>,
-    pressures: Vec<(usize, f64, usize, bool)>,
+    pressures: Vec<ShellLoad>,
     gravity: [f64; 3],
     time: f64,
+    solver: LinearSolver,
+    contact: Option<contact::Contacts>,
+    body_loads: Vec<loads::BodyLoad>,
+    face_pressures: Vec<loads::FacePressure>,
 }
 
 /// The rotation matrix of a quaternion as `ChMatrix33(q)`, rows first.
@@ -234,7 +417,293 @@ impl<E: Element> Mesh<E> {
             pressures: Vec::new(),
             gravity,
             time: 0.,
+            solver: LinearSolver::Automatic,
+            contact: None,
+            body_loads: Vec::new(),
+            face_pressures: Vec::new(),
         })
+    }
+
+    /// Choose the direct solver of the steps. [`LinearSolver::Dense`] refuses a mesh of more than [`MAX_DENSE`]
+    /// unknowns at the step, with the mesh unchanged.
+    pub fn set_linear_solver(&mut self, solver: LinearSolver) {
+        self.solver = solver;
+    }
+
+    /// The direct solver of the steps.
+    pub fn linear_solver(&self) -> LinearSolver {
+        self.solver
+    }
+
+    /// Add a `ChLoadNodeXYZBodySpring` between xyz node `node` and body `body` (a rotation node): the application
+    /// point in body axes (m), by default the node position at this call (as the constructor sets it), and
+    /// `[stiffness (N/m), damping (N s/m), rest length (m)]`; `stiff` adds its Jacobians to the step
+    /// (`SetStiff`). Returns the load id; a refusal leaves the mesh unchanged.
+    pub fn add_node_body_spring(
+        &mut self,
+        node: usize,
+        body: usize,
+        application: Option<[f64; 3]>,
+        coefficients: [f64; 3],
+        stiff: bool,
+    ) -> Result<usize, Error> {
+        if self.body_loads.len() >= MAX_BODY_LOADS {
+            return Err(Error::InvalidInput);
+        }
+        let load =
+            loads::BodyLoad::spring(&self.nodes, node, body, application, coefficients, stiff)?;
+        self.body_loads.push(load);
+        Ok(self.body_loads.len() - 1)
+    }
+
+    /// Add a `ChLoadNodeXYZRotBodyBushingSpherical`, `Mate` or `Generic` between rotation node `node` and body
+    /// `body` at the world application frame `frame`; always stiff. The plastic law, whose history moves at each
+    /// evaluation of the Jacobian in Chrono, is refused. Returns the load id; a refusal leaves the mesh unchanged.
+    pub fn add_node_body_bushing(
+        &mut self,
+        node: usize,
+        body: usize,
+        law: crate::fea::node_load::NodeBushingLaw,
+        frame: crate::math::Frame,
+    ) -> Result<usize, Error> {
+        if self.body_loads.len() >= MAX_BODY_LOADS {
+            return Err(Error::InvalidInput);
+        }
+        let load = loads::BodyLoad::bushing(&self.nodes, node, body, law, frame)?;
+        self.body_loads.push(load);
+        Ok(self.body_loads.len() - 1)
+    }
+
+    /// `GetForce` and `GetTorque` of a node-to-body load at the start of the last step (N, N m, in the axes of its
+    /// application frame on the body; a spring has no torque).
+    pub fn body_load_output(&self, id: usize) -> Option<([f64; 3], [f64; 3])> {
+        let (f, t) = self.body_loads.get(id)?.output;
+        Some(([f.x, f.y, f.z], [t.x, t.y, t.z]))
+    }
+
+    /// Add a `ChLoad<ChLoaderPressure>` of `pressure` Pa on face `face` of a solid element (a `ChTetrahedronFace` of a
+    /// `ChElementTetraCorot_4`, faces 0 to 3) with a triangle rule of order `points` (1 to 5); `stiff` adds the
+    /// backward-difference Jacobian of `ChLoad::ComputeJacobian` to the step (`SetStiff`). `compiled_quirks` gives the
+    /// compiled load: the normal in node order (`element_load::Pressure::compiled_quirks`) and no Jacobian, as the
+    /// compiled face ignores the differenced state. Returns the load id; a refusal leaves the mesh unchanged.
+    pub fn add_face_pressure(
+        &mut self,
+        element: usize,
+        face: usize,
+        pressure: f64,
+        points: usize,
+        stiff: bool,
+        compiled_quirks: bool,
+    ) -> Result<usize, Error> {
+        let (ids, e) = self.elements.get(element).ok_or(Error::InvalidInput)?;
+        if self.face_pressures.len() >= MAX_ELEMENTS || ids.iter().any(|&i| self.nodes[i].rotates) {
+            return Err(Error::InvalidInput);
+        }
+        let (x, _) = self.element_state(ids);
+        e.face_pressure_forces(&x, face, pressure, points, compiled_quirks)?;
+        self.face_pressures.push(loads::FacePressure {
+            element,
+            face,
+            pressure,
+            points,
+            stiff,
+            compiled_quirks,
+        });
+        Ok(self.face_pressures.len() - 1)
+    }
+
+    /// `Q` and, for a stiff load, `K` of every face pressure at the current state, with the element of each.
+    fn face_pressure_terms(&self) -> Result<Vec<FaceTerms>, Error> {
+        self.face_pressures
+            .iter()
+            .map(|p| {
+                let (ids, e) = &self.elements[p.element];
+                let (x, _) = self.element_state(ids);
+                let (q, k) = p.evaluate(&x, |x| {
+                    e.face_pressure_forces(x, p.face, p.pressure, p.points, p.compiled_quirks)
+                })?;
+                Ok((p.element, q, k))
+            })
+            .collect()
+    }
+
+    /// Add `Q` of each face pressure to `f` and, with `system`, `factors[0] K` of the stiff ones.
+    fn add_face_pressures(
+        &self,
+        offsets: &[Option<usize>],
+        terms: &[FaceTerms],
+        factors: [f64; 3],
+        f: Option<&mut [f64]>,
+        system: Option<&mut System>,
+    ) {
+        let coordinates = |element: usize| -> Vec<Option<usize>> {
+            self.elements[element]
+                .0
+                .iter()
+                .flat_map(|&n| (0..self.nodes[n].v.len()).map(move |j| offsets[n].map(|o| o + j)))
+                .collect()
+        };
+        if let Some(f) = f {
+            for (element, q, _) in terms {
+                for (row, value) in coordinates(*element).into_iter().zip(q) {
+                    if let Some(r) = row {
+                        f[r] += value;
+                    }
+                }
+            }
+        }
+        if let Some(system) = system {
+            for (element, _, k) in terms.iter().filter(|t| !t.2.is_empty()) {
+                let c = coordinates(*element);
+                let n = c.len();
+                for (i, row) in c.iter().enumerate() {
+                    for (j, col) in c.iter().enumerate() {
+                        if let (Some(r), Some(cc)) = (row, col) {
+                            system.add(*r, *cc, factors[0] * k[i * n + j]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Evaluate every node-to-body load at the current state.
+    fn body_load_evaluations(&self) -> Result<Vec<loads::Evaluation>, Error> {
+        self.body_loads
+            .iter()
+            .map(|l| l.evaluate(&self.nodes))
+            .collect()
+    }
+
+    /// The free coordinates of the two nodes of load `id`, node first.
+    fn load_coordinates(&self, offsets: &[Option<usize>], id: usize) -> Vec<Option<usize>> {
+        let load = &self.body_loads[id];
+        [load.node, load.body]
+            .into_iter()
+            .flat_map(|n| (0..self.nodes[n].v.len()).map(move |j| offsets[n].map(|o| o + j)))
+            .collect()
+    }
+
+    /// Add `Q` of each load to `f`.
+    fn add_load_forces(
+        &self,
+        offsets: &[Option<usize>],
+        evaluations: &[loads::Evaluation],
+        f: &mut [f64],
+    ) {
+        for (id, e) in evaluations.iter().enumerate() {
+            for (row, q) in self.load_coordinates(offsets, id).into_iter().zip(&e.q) {
+                if let Some(r) = row {
+                    f[r] += q;
+                }
+            }
+        }
+    }
+
+    /// Add `factors[0] K + factors[1] R` of each stiff load to `system`.
+    fn add_load_jacobians(
+        &self,
+        offsets: &[Option<usize>],
+        evaluations: &[loads::Evaluation],
+        factors: [f64; 3],
+        system: &mut System,
+    ) {
+        for (id, e) in evaluations.iter().enumerate() {
+            if e.k.is_empty() {
+                continue;
+            }
+            let coordinates = self.load_coordinates(offsets, id);
+            let n = coordinates.len();
+            for (i, row) in coordinates.iter().enumerate() {
+                for (j, col) in coordinates.iter().enumerate() {
+                    if let (Some(r), Some(c)) = (row, col) {
+                        system.add(
+                            *r,
+                            *c,
+                            factors[0] * e.k[i * n + j] + factors[1] * e.r[i * n + j],
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    fn commit_load_outputs(&mut self, evaluations: Vec<loads::Evaluation>) {
+        for (load, e) in self.body_loads.iter_mut().zip(evaluations) {
+            load.output = e.output;
+        }
+    }
+
+    /// Turn on smooth contact (`ChSystemSMC` with Bullet collision) with `settings`, keeping the surfaces and boxes
+    /// already added and clearing the contact history. Invalid settings leave the mesh unchanged.
+    pub fn set_contact(&mut self, settings: ContactSettings) -> Result<(), Error> {
+        let mut next = contact::Contacts::new(settings)?;
+        if let Some(old) = self.contact.take() {
+            next.keep_shapes(old);
+        }
+        self.contact = Some(next);
+        Ok(())
+    }
+
+    /// The contact settings, once [`Mesh::set_contact`] was called.
+    pub fn contact_settings(&self) -> Option<ContactSettings> {
+        self.contact.as_ref().map(|c| c.settings())
+    }
+
+    /// Add a `ChContactSurfaceNodeCloud` on the distinct nodes `ids` with the point radius `radius` (m) and its
+    /// material; returns its index. It needs [`Mesh::set_contact`] first and at most [`MAX_NODE_CLOUDS`] clouds;
+    /// a refusal leaves the mesh unchanged.
+    pub fn add_node_cloud(
+        &mut self,
+        ids: &[usize],
+        radius: f64,
+        material: ContactMaterial,
+    ) -> Result<usize, Error> {
+        let contact = self.contact.as_mut().ok_or(Error::InvalidInput)?;
+        contact.add_cloud(&self.nodes, ids, radius, material)
+    }
+
+    /// Add a box of side lengths `lengths` (m) centred on rotation node `node` in its frame, the
+    /// `ChCollisionShapeBox` of a `ChBody`, with its material; returns its index. Its contact mass is the node
+    /// mass (`ChBody::GetMass`, also when fixed). It needs [`Mesh::set_contact`] first and at most
+    /// [`MAX_CONTACT_BOXES`] boxes; a refusal leaves the mesh unchanged.
+    pub fn add_contact_box(
+        &mut self,
+        node: usize,
+        lengths: [f64; 3],
+        material: ContactMaterial,
+    ) -> Result<usize, Error> {
+        let contact = self.contact.as_mut().ok_or(Error::InvalidInput)?;
+        contact.add_box(&self.nodes, node, lengths, material)
+    }
+
+    /// The contacts of the last step, found at its start.
+    pub fn contacts(&self) -> &[MeshContact] {
+        self.contact.as_ref().map_or(&[], |c| c.reports())
+    }
+
+    /// `ChBody::GetContactForce` and `GetContactTorque` of rotation node `node` after the last step: the sum of its
+    /// contact forces (N) and of their torques about the node (N m), in world axes.
+    pub fn contact_force(&self, node: usize) -> Option<([f64; 3], [f64; 3])> {
+        let n = self.nodes.get(node)?;
+        if !n.rotates {
+            return None;
+        }
+        Some(
+            self.contact
+                .as_ref()
+                .map_or(([0.; 3], [0.; 3]), |c| c.resultant(&self.nodes, node)),
+        )
+    }
+
+    /// Whether a system of `unknowns` unknowns is solved sparsely, or `None` when the dense solver is chosen for a
+    /// system larger than [`MAX_DENSE`].
+    fn sparse(&self, unknowns: usize) -> Option<bool> {
+        match self.solver {
+            LinearSolver::Automatic => Some(unknowns >= SPARSE_FROM),
+            LinearSolver::Dense => (unknowns <= MAX_DENSE).then_some(false),
+            LinearSolver::Sparse => Some(true),
+        }
     }
 
     /// Time reached by `step_chrono_implicit`.
@@ -422,8 +891,42 @@ impl<E: Element> Mesh<E> {
         }
         let (x, _) = self.element_state(ids);
         e.pressure_forces(&x, pressure, points)?;
-        self.pressures
-            .push((element, pressure, points, compiled_quirks));
+        self.pressures.push(ShellLoad {
+            element,
+            kind: ShellLoadKind::Pressure { pressure, points },
+            compiled_quirks,
+        });
+        Ok(self.pressures.len() - 1)
+    }
+
+    /// Add a `ChLoad<ChLoaderForceOnSurface>`: the world force `force` (N) at the surface coordinates `(u, v)` (each in
+    /// [-1, 1]) of a shell (ANCF 3423, ANCF 3833 or Reissner), applied through `ChLoaderUVatomic::ComputeQ` at the state
+    /// of each step; `compiled_quirks` shifts the rows behind fixed nodes as [`Mesh::add_pressure`] does. It shares the
+    /// load ids of [`Mesh::add_pressure`]; a refusal leaves the mesh unchanged.
+    pub fn add_surface_force(
+        &mut self,
+        element: usize,
+        u: f64,
+        v: f64,
+        force: [f64; 3],
+        compiled_quirks: bool,
+    ) -> Result<usize, Error> {
+        let (ids, e) = self.elements.get(element).ok_or(Error::InvalidInput)?;
+        let inside = |a: f64| (-1.0..=1.0).contains(&a);
+        if !inside(u)
+            || !inside(v)
+            || !force.iter().all(|f| f.is_finite())
+            || self.pressures.len() >= MAX_ELEMENTS
+        {
+            return Err(Error::InvalidInput);
+        }
+        let (x, _) = self.element_state(ids);
+        e.surface_force(&x, u, v, force)?;
+        self.pressures.push(ShellLoad {
+            element,
+            kind: ShellLoadKind::Point { u, v, force },
+            compiled_quirks,
+        });
         Ok(self.pressures.len() - 1)
     }
 
@@ -859,10 +1362,20 @@ impl<E: Element> Mesh<E> {
                 }
             }
         }
-        for &(element, pressure, points, compiled_quirks) in &self.pressures {
+        for &ShellLoad {
+            element,
+            kind,
+            compiled_quirks,
+        } in &self.pressures
+        {
             let (ids, e) = &self.elements[element];
             let (x, _) = self.element_state(ids);
-            let q = e.pressure_forces(&x, pressure, points)?;
+            let q = match kind {
+                ShellLoadKind::Pressure { pressure, points } => {
+                    e.pressure_forces(&x, pressure, points)?
+                }
+                ShellLoadKind::Point { u, v, force } => e.surface_force(&x, u, v, force)?,
+            };
             let mut local = 0;
             for &id in ids.iter() {
                 let len = self.nodes[id].v.len();
@@ -883,24 +1396,112 @@ impl<E: Element> Mesh<E> {
         }
     }
 
-    /// `factors[0] K + factors[1] R + factors[2] M` of the free coordinates, with `stride` columns.
-    fn assemble(
+    /// The empty system of `size` free coordinates and the link `rows`: dense, or compressed rows that hold every
+    /// coordinate pair of two free nodes of one element or of one node, and the coordinates of the free nodes of each
+    /// link row in its row and column. A sparse pattern larger than [`MAX_MATRIX_ENTRIES`] fails before it is
+    /// allocated.
+    fn system(
         &self,
         offsets: &[Option<usize>],
         size: usize,
-        stride: usize,
+        rows: &[Row],
+        sparse: bool,
+    ) -> Result<System, Error> {
+        let stride = size + rows.len();
+        if !sparse {
+            return Ok(System::dense(stride));
+        }
+        let mut neighbours: Vec<Vec<usize>> = (0..self.nodes.len()).map(|a| vec![a]).collect();
+        for (ids, _) in &self.elements {
+            for &a in ids.iter().filter(|&&a| offsets[a].is_some()) {
+                neighbours[a].extend(ids.iter().filter(|&&b| offsets[b].is_some()));
+            }
+        }
+        for load in self.body_loads.iter().filter(|l| l.stiff) {
+            if offsets[load.node].is_some() && offsets[load.body].is_some() {
+                neighbours[load.node].push(load.body);
+                neighbours[load.body].push(load.node);
+            }
+        }
+        let mut row_nodes: Vec<Vec<usize>> = Vec::with_capacity(rows.len());
+        let mut node_rows: Vec<Vec<usize>> = vec![Vec::new(); self.nodes.len()];
+        for (r, row) in rows.iter().enumerate() {
+            let mut nodes: Vec<usize> = row
+                .jacobian
+                .iter()
+                .map(|&(node, _, _)| node)
+                .filter(|&n| offsets[n].is_some())
+                .collect();
+            nodes.sort_unstable();
+            nodes.dedup();
+            for &node in &nodes {
+                node_rows[node].push(r);
+            }
+            row_nodes.push(nodes);
+        }
+        let mut total = 0usize;
+        for (a, list) in neighbours.iter_mut().enumerate() {
+            list.sort_unstable();
+            list.dedup();
+            if offsets[a].is_some() {
+                let width: usize =
+                    list.iter().map(|&b| self.nodes[b].v.len()).sum::<usize>() + node_rows[a].len();
+                total = total.saturating_add(width.saturating_mul(self.nodes[a].v.len()));
+            }
+        }
+        for nodes in &row_nodes {
+            total = total.saturating_add(nodes.iter().map(|&b| self.nodes[b].v.len()).sum());
+        }
+        if total > MAX_MATRIX_ENTRIES {
+            return Err(Error::SolveFailed);
+        }
+        let mut row_offsets = Vec::with_capacity(stride + 1);
+        let mut columns = Vec::with_capacity(total);
+        row_offsets.push(0);
+        let block = |nodes: &[usize], columns: &mut Vec<usize>| {
+            for &b in nodes {
+                if let Some(o) = offsets[b] {
+                    columns.extend(o..o + self.nodes[b].v.len());
+                }
+            }
+        };
+        for (a, offset) in offsets.iter().enumerate() {
+            if offset.is_some() {
+                for _ in 0..self.nodes[a].v.len() {
+                    block(&neighbours[a], &mut columns);
+                    columns.extend(node_rows[a].iter().map(|&r| size + r));
+                    row_offsets.push(columns.len());
+                }
+            }
+        }
+        for nodes in &row_nodes {
+            block(nodes, &mut columns);
+            row_offsets.push(columns.len());
+        }
+        Ok(System::Sparse {
+            offsets: row_offsets,
+            values: vec![0.; columns.len()],
+            columns,
+            missed: false,
+        })
+    }
+
+    /// Add `factors[0] K + factors[1] R + factors[2] M` of the free coordinates to `system`.
+    fn assemble(
+        &self,
+        offsets: &[Option<usize>],
         factors: [f64; 3],
-    ) -> Result<Vec<f64>, Error> {
-        let mut h = vec![0.; stride * stride];
+        system: &mut System,
+    ) -> Result<(), Error> {
         for (node, offset) in self.nodes.iter().zip(offsets) {
             if let Some(o) = offset {
                 for j in 0..3 {
-                    h[(o + j) * stride + o + j] += factors[2] * node.mass;
+                    system.add(o + j, o + j, factors[2] * node.mass);
                 }
                 if node.rotates {
                     for i in 0..3 {
                         for j in 0..3 {
-                            h[(o + 3 + i) * stride + o + 3 + j] += factors[2] * node.inertia[i][j];
+                            system.add(o + 3 + i, o + 3 + j, factors[2] * node.inertia[i][j]);
                         }
                     }
                 }
@@ -921,7 +1522,7 @@ impl<E: Element> Mesh<E> {
                         if let Some(ob) = offsets[ib] {
                             for i in 0..lens[a] {
                                 for j in 0..lens[b] {
-                                    h[(oa + i) * stride + ob + j] += local[(la + i) * n + lb + j];
+                                    system.add(oa + i, ob + j, local[(la + i) * n + lb + j]);
                                 }
                             }
                         }
@@ -931,8 +1532,7 @@ impl<E: Element> Mesh<E> {
                 la += lens[a];
             }
         }
-        debug_assert!(size <= stride);
-        Ok(h)
+        Ok(())
     }
 
     /// Add the link rows to the system of `size` free coordinates: `Cq` below and `Cq^T` to the right, and `rhs` of
@@ -941,16 +1541,15 @@ impl<E: Element> Mesh<E> {
         rows: &[Row],
         offsets: &[Option<usize>],
         size: usize,
-        h: &mut [f64],
+        system: &mut System,
         rhs: &mut [f64],
         constant: impl Fn(f64) -> f64,
     ) {
-        let stride = size + rows.len();
         for (r, row) in rows.iter().enumerate() {
             for &(node, j, value) in &row.jacobian {
                 if let Some(o) = offsets[node] {
-                    h[(size + r) * stride + o + j] += value;
-                    h[(o + j) * stride + size + r] += value;
+                    system.add(size + r, o + j, value);
+                    system.add(o + j, size + r, value);
                 }
             }
             rhs[size + r] = -constant(row.value);
@@ -991,7 +1590,12 @@ impl<E: Element + Clone> Mesh<E> {
     /// the internal state of its elements included, is unchanged.
     pub fn residual_forces(&self) -> Result<Vec<f64>, Error> {
         let (offsets, size) = self.offsets();
-        self.clone().forces(&offsets, size)
+        let mut f = self.clone().forces(&offsets, size)?;
+        let evaluations = self.body_load_evaluations()?;
+        self.add_load_forces(&offsets, &evaluations, &mut f);
+        let faces = self.face_pressure_terms()?;
+        self.add_face_pressures(&offsets, &faces, [0.; 3], Some(&mut f), None);
+        Ok(f)
     }
 
     fn check_steppable(&self) -> Result<(Vec<Option<usize>>, usize), Error> {
@@ -1025,12 +1629,20 @@ impl<E: Element> Mesh<E> {
     fn static_step(&mut self, offsets: &[Option<usize>], size: usize) -> Result<(), Error> {
         let rows = self.rows();
         let stride = size + rows.len();
-        let f = self.forces(offsets, size)?;
-        let mut k = self.assemble(offsets, size, stride, [1., 0., 0.])?;
+        let sparse = self.sparse(stride).ok_or(Error::InvalidInput)?;
+        let mut f = self.forces(offsets, size)?;
+        let evaluations = self.body_load_evaluations()?;
+        self.add_load_forces(offsets, &evaluations, &mut f);
+        let faces = self.face_pressure_terms()?;
+        self.add_face_pressures(offsets, &faces, [1., 0., 0.], Some(&mut f), None);
+        let mut k = self.system(offsets, size, &rows, sparse)?;
+        self.assemble(offsets, [1., 0., 0.], &mut k)?;
+        self.add_load_jacobians(offsets, &evaluations, [1., 0., 0.], &mut k);
+        self.add_face_pressures(offsets, &faces, [1., 0., 0.], None, Some(&mut k));
         let mut rhs = f;
         rhs.resize(stride, 0.);
         Self::add_rows(&rows, offsets, size, &mut k, &mut rhs, |c| c);
-        let dx = solve_dense(k, rhs, stride)?;
+        let dx = k.solve(rhs)?;
         if !dx.iter().all(|a| a.is_finite()) {
             return Err(Error::NumericalFailure);
         }
@@ -1041,6 +1653,7 @@ impl<E: Element> Mesh<E> {
             }
         }
         self.store_reactions(&rows, &dx[size..], 1.);
+        self.commit_load_outputs(evaluations);
         Ok(())
     }
 
@@ -1052,23 +1665,48 @@ impl<E: Element> Mesh<E> {
     ) -> Result<(), Error> {
         let rows = self.rows();
         let stride = size + rows.len();
-        let f = self.forces(offsets, size)?;
-        let mass = self.assemble(offsets, size, size, [0., 0., 1.])?;
+        let sparse = self.sparse(stride).ok_or(Error::InvalidInput)?;
+        let mut f = self.forces(offsets, size)?;
+        let evaluations = self.body_load_evaluations()?;
+        self.add_load_forces(offsets, &evaluations, &mut f);
+        let faces = self.face_pressure_terms()?;
+        self.add_face_pressures(offsets, &faces, [0.; 3], Some(&mut f), None);
+        let contact = match &self.contact {
+            Some(c) => Some(c.evaluate(&self.nodes, dt)?),
+            None => None,
+        };
+        for (id, load) in contact.iter().flat_map(|c| &c.loads) {
+            if let Some(o) = offsets[*id] {
+                let len = if self.nodes[*id].rotates { 6 } else { 3 };
+                for (j, l) in load[..len].iter().enumerate() {
+                    f[o + j] += l;
+                }
+            }
+        }
+        let mut mass = self.system(offsets, size, &[], sparse)?;
+        self.assemble(offsets, [0., 0., 1.], &mut mass)?;
         let mut v0 = vec![0.; size];
         for (node, offset) in self.nodes.iter().zip(offsets) {
             if let Some(o) = offset {
                 v0[*o..*o + node.v.len()].copy_from_slice(&node.v);
             }
         }
-        let mut rhs: Vec<f64> = (0..size)
-            .map(|i| (0..size).map(|j| mass[i * size + j] * v0[j]).sum::<f64>() + dt * f[i])
+        let mut rhs: Vec<f64> = mass
+            .product(&v0)
+            .into_iter()
+            .zip(&f)
+            .map(|(m, f)| m + dt * f)
             .collect();
+        drop(mass);
         rhs.resize(stride, 0.);
-        let mut h = self.assemble(offsets, size, stride, [dt * dt, dt, 1.])?;
+        let mut h = self.system(offsets, size, &rows, sparse)?;
+        self.assemble(offsets, [dt * dt, dt, 1.], &mut h)?;
+        self.add_load_jacobians(offsets, &evaluations, [dt * dt, dt, 1.], &mut h);
+        self.add_face_pressures(offsets, &faces, [dt * dt, dt, 1.], None, Some(&mut h));
         Self::add_rows(&rows, offsets, size, &mut h, &mut rhs, |c| {
             (c / dt).clamp(-RECOVERY_CLAMP, RECOVERY_CLAMP)
         });
-        let v = solve_dense(h, rhs, stride)?;
+        let v = h.solve(rhs)?;
         if !v.iter().all(|a| a.is_finite()) {
             return Err(Error::NumericalFailure);
         }
@@ -1081,6 +1719,10 @@ impl<E: Element> Mesh<E> {
             }
         }
         self.store_reactions(&rows, &v[size..], dt);
+        if let (Some(c), Some(e)) = (self.contact.as_mut(), contact) {
+            c.commit(e);
+        }
+        self.commit_load_outputs(evaluations);
         self.time += dt;
         Ok(())
     }
@@ -1089,6 +1731,25 @@ impl<E: Element> Mesh<E> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_entry_outside_the_sparse_pattern_refuses_the_solve() {
+        let system = || System::Sparse {
+            offsets: vec![0, 1, 2],
+            columns: vec![0, 1],
+            values: vec![0.; 2],
+            missed: false,
+        };
+        let mut inside = system();
+        inside.add(0, 0, 2.);
+        inside.add(1, 1, 4.);
+        assert_eq!(inside.solve(vec![2., 2.]).unwrap(), [1., 0.5]);
+        let mut outside = system();
+        outside.add(0, 0, 2.);
+        outside.add(1, 1, 4.);
+        outside.add(0, 1, 1.);
+        assert_eq!(outside.solve(vec![2., 2.]), Err(Error::NumericalFailure));
+    }
 
     /// An element whose force evaluation counts its calls, as a plastic element stores its state, and whose matrix
     /// is singular when `singular` is set, so that a step fails after the forces were evaluated.
