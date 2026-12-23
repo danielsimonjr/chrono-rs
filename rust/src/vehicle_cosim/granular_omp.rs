@@ -41,7 +41,7 @@ use crate::physics::contact_material::{
     ContactMaterial, ContactMaterialNsc, ContactMaterialSmc, ContactMethod,
 };
 
-/// Most particles of one bed: the 4096 bodies of [SystemSmc] less the
+/// Most particles of one bed: the 4096 bodies of [GranularSystem] less the
 /// container and room for 255 proxies (a tracked vehicle has one per shoe).
 pub const MAX_PARTICLES: usize = 3840;
 
