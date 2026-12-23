@@ -13668,6 +13668,25 @@ export async function createMixedMesh(source, { gravity = [0, 0, 0] } = {}) {
             const d = Array.from(read(wasm.fea_step_body_load_output(load)));
             return { force: d.slice(0, 3), torque: d.slice(3) };
         },
+        // GetDamping of a ChLoadNodeXYZBodyBushing: [x, y, z] in N s/m on the axes of its application frame.
+        xyzBushingDamping(load) {
+            check(Number.isInteger(load) && load >= 0 && load < 2 ** 32);
+            const d = Array.from(read(wasm.fea_step_xyz_bushing_damping(load)));
+            check(d.length === 3);
+            return d;
+        },
+        // GetStiffness, GetDamping and GetRestLength of a ChLoadNodeXYZBodySpring: { stiffness, damping, rest }.
+        bodySpringLaw(load) {
+            check(Number.isInteger(load) && load >= 0 && load < 2 ** 32);
+            const d = Array.from(read(wasm.fea_step_body_spring_law(load)));
+            check(d.length === 3);
+            return { stiffness: d[0], damping: d[1], rest: d[2] };
+        },
+        // Clone of a node-to-body load, added to the mesh on the same node and body. Returns the id of the copy.
+        copyBodyLoad(load) {
+            check(Number.isInteger(load) && load >= 0 && load < 2 ** 32);
+            return id(wasm.fea_step_copy_body_load(load));
+        },
         // Smooth contact (ChSystemSMC defaults) with the collision envelope and the safe margin of boxes (m).
         setContact({ envelope, margin }) {
             check(Number.isFinite(envelope) && Number.isFinite(margin) && wasm.fea_step_contact(envelope, margin));

@@ -37,6 +37,8 @@ thread_local! {
     static MESH: RefCell<Option<Mesh>> = const { RefCell::new(None) };
     static LAYERS: Cell<usize> = const { Cell::new(0) };
     static TABLE_POINTS: Cell<usize> = const { Cell::new(0) };
+    /// The table points of each `ChLoadNodeXYZBodyBushing` by load id, for the budget of its copies.
+    static LOAD_POINTS: RefCell<Vec<(usize, usize)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Add the element built by `add` if its `count` layers fit in the budget of the mesh.
@@ -133,6 +135,7 @@ pub extern "C" fn fea_step_new(gx: f64, gy: f64, gz: f64) -> bool {
             MESH.with_borrow_mut(|slot| *slot = Some(mesh));
             LAYERS.set(0);
             TABLE_POINTS.set(0);
+            LOAD_POINTS.with_borrow_mut(Vec::clear);
             true
         }
         Err(_) => false,
@@ -538,6 +541,7 @@ pub extern "C" fn fea_step_xyz_body_bushing(node: u32, body: u32, stiff: u32) ->
             stiff == 1,
         )?;
         TABLE_POINTS.set(TABLE_POINTS.get() + points);
+        LOAD_POINTS.with_borrow_mut(|l| l.push((id, points)));
         Ok(id)
     }))
 }
@@ -590,6 +594,53 @@ pub extern "C" fn fea_step_body_load_output(load: u32) -> usize {
         Ok(publish(f.into_iter().chain(t)))
     })
     .unwrap_or(0)
+}
+
+/// `GetDamping` of a `ChLoadNodeXYZBodyBushing`: the three damping coefficients (N s/m), or nothing for another load.
+#[no_mangle]
+pub extern "C" fn fea_step_xyz_bushing_damping(load: u32) -> usize {
+    with_mesh(|mesh| {
+        let d = mesh
+            .xyz_bushing_damping(index(load))
+            .ok_or(Error::InvalidInput)?;
+        Ok(publish(d))
+    })
+    .unwrap_or(0)
+}
+
+/// `GetStiffness`, `GetDamping` and `GetRestLength` of a `ChLoadNodeXYZBodySpring`, or nothing for another load.
+#[no_mangle]
+pub extern "C" fn fea_step_body_spring_law(load: u32) -> usize {
+    with_mesh(|mesh| {
+        let law = mesh
+            .body_spring_law(index(load))
+            .ok_or(Error::InvalidInput)?;
+        Ok(publish(law))
+    })
+    .unwrap_or(0)
+}
+
+/// `Clone` of a node-to-body load, added to the mesh; the tables of a copied bushing count against the table budget
+/// of the mesh. Returns the id of the copy, or a negative error code.
+#[no_mangle]
+pub extern "C" fn fea_step_copy_body_load(load: u32) -> i32 {
+    let source = index(load);
+    let points = LOAD_POINTS.with_borrow(|l| {
+        l.iter()
+            .find(|&&(id, _)| id == source)
+            .map_or(0, |&(_, p)| p)
+    });
+    id_result(with_mesh(|mesh| {
+        if TABLE_POINTS.get() + points > MAX_TOTAL_TABLE_POINTS {
+            return Err(Error::InvalidInput);
+        }
+        let id = mesh.copy_body_load(source)?;
+        TABLE_POINTS.set(TABLE_POINTS.get() + points);
+        if points > 0 {
+            LOAD_POINTS.with_borrow_mut(|l| l.push((id, points)));
+        }
+        Ok(id)
+    }))
 }
 
 /// A contact material from friction, restitution, Young's modulus (Pa) and Poisson ratio.

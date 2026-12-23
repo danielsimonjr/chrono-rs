@@ -310,6 +310,27 @@ impl BodyLoad {
         }
     }
 
+    /// `GetDamping` of a `ChLoadNodeXYZBodyBushing` (N s/m on each axis of its application frame).
+    pub(super) fn xyz_bushing_damping(&self) -> Option<[f64; 3]> {
+        match &self.kind {
+            Kind::XyzBushing { damping, .. } => Some([damping.x, damping.y, damping.z]),
+            _ => None,
+        }
+    }
+
+    /// `GetStiffness`, `GetDamping` and `GetRestLength` of a `ChLoadNodeXYZBodySpring` (N/m, N s/m, m).
+    pub(super) fn spring_law(&self) -> Option<[f64; 3]> {
+        match &self.kind {
+            Kind::Spring {
+                stiffness,
+                damping,
+                rest,
+                ..
+            } => Some([*stiffness, *damping, *rest]),
+            _ => None,
+        }
+    }
+
     fn dofs(nodes: &[MeshNode], id: usize) -> usize {
         nodes[id].v.len()
     }

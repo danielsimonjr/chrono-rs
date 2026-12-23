@@ -572,6 +572,31 @@ impl<E: Element> Mesh<E> {
         Some(([f.x, f.y, f.z], [t.x, t.y, t.z]))
     }
 
+    /// `ChLoadNodeXYZBodyBushing::GetDamping` of load `id` (N s/m on each axis of its application frame); `None` for
+    /// another load or an unknown id.
+    pub fn xyz_bushing_damping(&self, id: usize) -> Option<[f64; 3]> {
+        self.body_loads.get(id)?.xyz_bushing_damping()
+    }
+
+    /// `ChLoadNodeXYZBodySpring::GetStiffness`, `GetDamping` and `GetRestLength` of load `id`: `[stiffness (N/m),
+    /// damping (N s/m), rest length (m)]`; `None` for another load or an unknown id.
+    pub fn body_spring_law(&self, id: usize) -> Option<[f64; 3]> {
+        self.body_loads.get(id)?.spring_law()
+    }
+
+    /// `Clone` of the node-to-body load `id` (`ChLoadNodeXYZBodySpring`, `ChLoadNodeXYZBodyBushing`,
+    /// `ChLoadNodeXYZRotBodyBushing*`), added to the mesh as a new load on the same node and body with the same
+    /// parameters, stiffness setting and last output. Returns the id of the copy; an unknown id or a full load list
+    /// ([`MAX_BODY_LOADS`]) is refused with the mesh unchanged.
+    pub fn copy_body_load(&mut self, id: usize) -> Result<usize, Error> {
+        if self.body_loads.len() >= MAX_BODY_LOADS {
+            return Err(Error::InvalidInput);
+        }
+        let load = self.body_loads.get(id).ok_or(Error::InvalidInput)?.clone();
+        self.body_loads.push(load);
+        Ok(self.body_loads.len() - 1)
+    }
+
     /// Add a `ChLoad<ChLoaderPressure>` of `pressure` Pa on face `face` of a solid element: a `ChTetrahedronFace` of a
     /// `ChElementTetraCorot_4` (faces 0 to 3) with a triangle rule of order `points` (1 to 5), or a `ChHexahedronFace`
     /// of a `ChElementHexaCorot_8` or `_20` (faces 0 to 5, on the corner nodes) with `points` Gauss points per

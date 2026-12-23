@@ -166,3 +166,50 @@ fn rejected_bushings_leave_the_mesh_unchanged() {
     idle.step_chrono_implicit(2e-3).unwrap();
     assert_eq!(record(&idle)[..37], record(&reference)[..37]);
 }
+
+#[test]
+fn damping_rest_length_and_copies_of_the_loads() {
+    let rows = csv::rows(FIXTURE);
+    // mesh() adds the two bushings as loads 0 and 1: ChLoadNodeXYZBodyBushing::GetDamping.
+    let mut m = mesh(&rows[0], true);
+    assert_eq!(m.xyz_bushing_damping(0), Some([1., 2., 3.]));
+    assert_eq!(m.xyz_bushing_damping(1), Some([0.5; 3]));
+    assert_eq!(m.xyz_bushing_damping(2), None);
+    let spring = m
+        .add_node_body_spring(4, 0, None, [100., 0.5, 0.125], false, false)
+        .unwrap();
+    assert_eq!(m.body_spring_law(spring), Some([100., 0.5, 0.125]));
+    assert_eq!(m.body_spring_law(0), None);
+    assert_eq!(m.xyz_bushing_damping(spring), None);
+    // Clone: a copy of bushing 1 steps as bushing 1 added a second time, bit for bit.
+    assert_eq!(m.copy_body_load(1), Ok(3));
+    assert_eq!(m.xyz_bushing_damping(3), Some([0.5; 3]));
+    assert_eq!(
+        m.copy_body_load(9),
+        Err(chrono_rs::ancf_core::Error::InvalidInput)
+    );
+    let mut copied = mesh(&rows[0], true);
+    let mut added = mesh(&rows[0], true);
+    assert_eq!(copied.copy_body_load(1), Ok(2));
+    let frame = Frame {
+        position: Vec3::new(0.1, -0.1, -0.2),
+        rotation: Quat::from_axis_angle(Vec3::Z, 0.4),
+    };
+    let forces = [
+        table(&[(-1., 100.), (1., -100.)], true),
+        table(&[(-0.02, 3.), (0.02, -3.)], false),
+        table(&[(-0.5, 30.), (-0.3, 10.), (-0.2, 0.)], true),
+    ];
+    added
+        .add_node_xyz_body_bushing(2, 0, Some(frame), forces, [0.5; 3], false)
+        .unwrap();
+    let mut single = mesh(&rows[0], true);
+    for _ in 0..5 {
+        copied.step_chrono_implicit(2e-3).unwrap();
+        added.step_chrono_implicit(2e-3).unwrap();
+        single.step_chrono_implicit(2e-3).unwrap();
+    }
+    assert_eq!(record(&copied), record(&added));
+    assert_eq!(copied.body_load_output(2), added.body_load_output(2));
+    assert_ne!(record(&copied), record(&single));
+}

@@ -88,4 +88,37 @@ assert.deepEqual(state(mesh), state(reference));
     const fresh = await build(rows[0], false);
     fresh.addXyzBodyBushing(1, 0, { forceX: table, forceY: table, forceZ: table });
 }
+// GetDamping, GetStiffness, GetRestLength and Clone: a copy of bushing 1 steps as bushing 1 added a second time.
+{
+    const m = await build(rows[0], true);
+    assert.deepEqual(m.xyzBushingDamping(0), [1, 2, 3]);
+    assert.deepEqual(m.xyzBushingDamping(1), [0.5, 0.5, 0.5]);
+    assert.throws(() => m.xyzBushingDamping(2), RangeError);
+    const spring = m.addBodySpring(4, 0, { stiffness: 100, damping: 0.5, rest: 0.125 });
+    assert.deepEqual(m.bodySpringLaw(spring), { stiffness: 100, damping: 0.5, rest: 0.125 });
+    assert.throws(() => m.bodySpringLaw(0), RangeError);
+    assert.throws(() => m.copyBodyLoad(9), RangeError);
+    const copied = await build(rows[0], true);
+    const added = await build(rows[0], true);
+    assert.equal(copied.copyBodyLoad(1), 2);
+    added.addXyzBodyBushing(2, 0, {
+        frame: { position: [0.1, -0.1, -0.2], rotation: [Math.cos(0.2), 0, 0, Math.sin(0.2)] },
+        forceX: { points: [[-1, 100], [1, -100]], extrapolate: true },
+        forceY: { points: [[-0.02, 3], [0.02, -3]] },
+        forceZ: { points: [[-0.5, 30], [-0.3, 10], [-0.2, 0]], extrapolate: true },
+        damping: [0.5, 0.5, 0.5],
+    });
+    for (let i = 0; i < 5; i++) {
+        copied.step(2e-3);
+        added.step(2e-3);
+    }
+    assert.deepEqual(state(copied), state(added));
+    // The copies of a bushing count against the table budget of the mesh.
+    const big = await build(rows[0], false);
+    const table = { points: Array.from({ length: 4096 }, (_, i) => [i * 1e-4 - 0.2, 10 * Math.sin(i)]) };
+    const first = big.addXyzBodyBushing(1, 0, { forceX: table, forceY: table, forceZ: table });
+    for (let i = 0; i < 20; i++) big.copyBodyLoad(first);
+    assert.throws(() => big.copyBodyLoad(first), RangeError);
+    assert.equal(big.copyBodyLoad(0), 23);
+}
 console.log("fea_xyz_body_bushing.mjs: ok");
