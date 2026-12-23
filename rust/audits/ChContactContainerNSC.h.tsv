@@ -20,7 +20,7 @@ GetContactableTorque(ChContactable* contactable) override	89	rust/src/physics/co
 IntStateGatherReactions(const unsigned int off_L, ChVectorDynamic<>& L) override	93	missing	missing	missing — Contact multipliers are internal to the step.
 IntStateScatterReactions(const unsigned int off_L, const ChVectorDynamic<>& L) override	94	missing	missing	missing — Contact multipliers are internal to the step.
 IntLoadResidual_CqL(const unsigned int off_L,	95	missing	missing	missing — No state-space contact interface.
-IntLoadConstraint_C(const unsigned int off,	99	rust/src/joints/contact.rs append (target normal speed)	missing	rust/src/joints/contact.rs (unit tests) — uses_larger_of_restitution..., separated_contacts_allow_gap_closure..., only_rigid_cohesive_contacts_clamp_a_positive_gap_to_zero.
+IntLoadConstraint_C(const unsigned int off,	99	rust/src/joints/contact.rs append (target normal speed)	missing	rust/src/joints/contact.rs (unit tests) — uses_larger_of_restitution..., separated_contacts_allow_gap_closure..., only_rigid_cohesive_contacts_clamp_a_positive_gap_to_zero. Rigid penetration is corrected by Nsc.recovery (default 0.2; C++ corrects the whole gap, ChContactNSC.cpp:166-174) with 1e-6 of slop on the uncoupled path; set recovery 1 to replay C++.
 IntToDescriptor(const unsigned int off_v,	105	missing	missing	missing — Rows go straight to rust/src/solver; no descriptor round trip.
 IntFromDescriptor(const unsigned int off_v,	111	missing	missing	missing — No descriptor round trip.
 InjectConstraints(ChSystemDescriptor& descriptor) override	118	rust/src/joints/contact.rs append	missing	rust/src/joints/contact.rs (unit tests) — Rows appended in contact order.
