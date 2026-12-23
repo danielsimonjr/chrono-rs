@@ -3903,6 +3903,25 @@ const mesh = road.getMesh(); // vertices, uv and faces of GenerateMesh
 
 Native Rust provides `terrain::CrgRoad::{parse, uv_to_xy, uv_to_z, xy_to_uv, heading}` and `terrain::CrgTerrain::{new, height, point, normal, coefficient_friction, center_line, boundary_left, boundary_right, mesh, posts, export_mesh_povray, export_mesh_wavefront, export_curves_povray}`.
 
+### FEA soil
+
+`createFeaTerrain(source)` ports `FEATerrain`: a box of 9-node ANCF bricks (`ChElementHexaANCF_3813_9`) with Hencky strain and Drucker-Prager plasticity, its bottom layer and its sides below the top layer fixed.
+
+```js
+const soil = await createFeaTerrain(source);
+soil.setSoilParametersFEA({ density: 1800, young: 2e6, frictionAngle: 20 });
+soil.initialize([0, 0, 0], [0.4, 0.4, 0.4], [2, 2, 2]);
+soil.setForce(22, [0, 0, -3000]);
+soil.step(0.002);
+```
+
+- The height, point and normal queries are the flat stubs of the C++ class (height 0, the vertical normal).
+- The compiled class names the y-side nodes with `(iy + iz N_y) N_y` and `N_x - 1 + iz N_x N_y + iy N_y` (FEATerrain.cpp:147, 151), right only when N_x = N_y; the port fixes the side nodes, and `setOptions({compiledQuirks: true})` gives the compiled set (an index past the corner nodes, where the C++ reads a curvature node as a corner, is refused).
+- The compiled Drucker-Prager bricks give a NaN linear solve on the first step (`terrain-fea.csv` scenes 0 and 1): the nodes never move. The port steps them; under its own weight the default soil stays elastic and moves as elastic bricks do. `setOptions({plasticity: false})` builds elastic bricks; their steps match the compiled class within 1.5e-14 m.
+- At most 1024 elements; the largest box and one step stay under 96 MiB of Wasm memory (61.6 MiB measured).
+
+Native Rust provides `terrain::FeaTerrain::{new, set_soil, initialize, mesh, mesh_mut, fixed, height, point, normal, coefficient_friction}` and `terrain::FeaSoil`.
+
 ### Random road surfaces
 
 `createRandomSurfaceTerrain(source, {length, width, height, friction})` ports Chrono's `RandomSurfaceTerrain`: a plane at `height` with an uneven lane from X = 0 to `floor(length)` m and |Y| ≤ `ceil(width / 2)` m. Length and width are limited to 1000 m: the cosine synthesis grows as the square of the length (2·10⁸ terms at 1000 m). Two tracks follow ISO 8608 spectra as cosine sums whose phases come from libstdc++'s `std::default_random_engine`, so a surface matches Chrono built with GCC.

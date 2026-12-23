@@ -11435,6 +11435,64 @@ export async function createCrgTerrain(source, bytes, options = {}) {
     };
 }
 
+// FEATerrain: a soil box of 9-node ANCF bricks with Hencky strain and
+// Drucker-Prager plasticity. `soil` takes the SetSoilParametersFEA values;
+// lengths are metres, stresses pascals, angles degrees.
+export async function createFeaTerrain(source) {
+    const wasm = await instantiate(source);
+    wasm.fea_terrain_new();
+    const result = count => geometryResult(wasm, count);
+    const SOIL = ["density", "young", "poisson", "yieldStress", "hardeningSlope", "frictionAngle", "dilatancyAngle"];
+    let functor = null, corners = 0;
+    return {
+        wasm,
+        // The soil, the plasticity of the next initialize and the compiled side indices.
+        settings() {
+            const v = result(wasm.fea_terrain_settings());
+            return { soil: Object.fromEntries(SOIL.map((k, i) => [k, v[i]])), plasticity: v[7] === 1, compiledQuirks: v[8] === 1 };
+        },
+        setSoilParametersFEA(soil) {
+            check(soil && typeof soil === "object" && Object.keys(soil).every(k => SOIL.includes(k)));
+            const current = this.settings().soil;
+            check(wasm.fea_terrain_set_soil(...SOIL.map(k => soil[k] ?? current[k])));
+        },
+        setOptions({ plasticity = true, compiledQuirks = false } = {}) {
+            check(typeof plasticity === "boolean" && typeof compiledQuirks === "boolean");
+            wasm.fea_terrain_options(plasticity, compiledQuirks);
+        },
+        // Initialize(start, size, divisions) under gravity along Z; returns the node count.
+        initialize(start, size, divisions, gravity = -9.81) {
+            check(divisions?.length === 3 && divisions.every(n => Number.isInteger(n) && n > 0 && n <= 0xffffffff));
+            const n = wasm.fea_terrain_initialize(...vector(start), ...vector(size), ...divisions, gravity);
+            check(n > 0);
+            corners = (divisions[0] + 1) * (divisions[1] + 1) * (divisions[2] + 1);
+            return n;
+        },
+        getHeight: loc => result(wasm.fea_terrain_query(...vector(loc)))[0],
+        getPoint: loc => Array.from(result(wasm.fea_terrain_query(...vector(loc))).slice(1, 4)),
+        getNormal: loc => Array.from(result(wasm.fea_terrain_query(...vector(loc))).slice(4, 7)),
+        getCoefficientFriction(loc) {
+            const v = result(wasm.fea_terrain_query(...vector(loc)));
+            return functor ? Math.fround(functor(vector(loc))) : v[7];
+        },
+        registerFrictionFunctor(fn) { check(fn === null || typeof fn === "function"); functor = fn; },
+        // GetMesh: corner nodes with their fixed flag, then the nine node indices of every element.
+        getMesh() {
+            const n = wasm.fea_terrain_corners();
+            check(n > 0);
+            const c = result(n), e = result(wasm.fea_terrain_elements());
+            return {
+                corners: Array.from({ length: n / 4 }, (_, i) => ({ position: [c[4 * i], c[4 * i + 1], c[4 * i + 2]], fixed: c[4 * i + 3] === 1 })),
+                elements: Array.from({ length: e.length / 9 }, (_, i) => Array.from(e.slice(9 * i, 9 * i + 9))),
+            };
+        },
+        // Coordinates: 3 per corner node, then 9 per curvature node.
+        state: () => result(wasm.fea_terrain_state()),
+        setForce(node, force) { check(Number.isInteger(node) && node >= 0 && node < corners && wasm.fea_terrain_set_force(node, ...vector(force))); },
+        step(dt) { check(Number.isFinite(dt) && wasm.fea_terrain_step(dt)); },
+    };
+}
+
 // RandomSurfaceTerrain: an ISO 8608 lane from X = 0 to floor(length) on a
 // plane at `height`, with length and width at most 1000 m. `preset` is a SurfaceType name or index; otherwise give
 // `unevenness` (m^3, with `waviness`) or `iri` (mm/m). Lengths are metres.

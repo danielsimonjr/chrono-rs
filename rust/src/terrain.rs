@@ -9,6 +9,7 @@ mod checkpoint;
 mod crg;
 pub mod crm;
 mod disc;
+mod fea;
 mod obstacle;
 mod patches;
 mod point_cloud;
@@ -19,6 +20,7 @@ pub use crg::{
     MAX_CRG_MESH_VERTICES, MAX_CRG_NODES, MAX_CRG_VALUES,
 };
 pub use disc::{DiscContact, DiscError, DiscMethod};
+pub use fea::{FeaSoil, FeaTerrain, MAX_FEA_TERRAIN_ELEMENTS};
 use obstacle::Obstacle;
 pub use obstacle::ObstacleDimensions;
 pub use patches::{
