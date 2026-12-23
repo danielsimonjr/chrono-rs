@@ -10,11 +10,11 @@ const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const csv = await readFile(new URL("core-inactive-body.csv", import.meta.url), "utf8");
 const table = csv.trim().split("\n").map(line => line.split(",").map(Number));
-assert.equal(table.length, 3690);
+assert.equal(table.length, 4490);
 const dt = 1e-3;
 
 async function scene(id) {
-    const world = await createSystem(module, id >= 1 && id <= 4 ? [0, 0, -9.81] : [0, 0, 0]);
+    const world = await createSystem(module, (id >= 1 && id <= 4) || id === 7 ? [0, 0, -9.81] : [0, 0, 0]);
     if (id === 2) {
         world.setJointSolver("chrono-psor");
         world.setNsc({ friction: 0.4, restitution: 0 });
@@ -34,17 +34,18 @@ async function scene(id) {
         world.addSpringAt(0, 1, [0, 0.2, 0], zero, 1, 50, 4);
         return { world, shown: [1], steps: 300 };
     }
-    if (id === 1 || id === 2) {
-        if (id === 1) world.setSmcForceLaw("hooke");
-        const floor = body([0, 0, -0.5], [1, 0, 0], zero, { fixed: true, box: [8, 8, 1] });
+    if (id === 1 || id === 2 || id === 7) {
+        world.setSleepingAllowed(id === 7);
+        if (id !== 2) world.setSmcForceLaw("hooke");
+        const floor = body([0, 0, -0.5], id === 7 ? zero : [1, 0, 0], zero, { fixed: true, box: [8, 8, 1] });
         world.setSmcMaterial(floor, { kn: 3e4, kt: 1.2e4, gn: 30, gt: 12 });
-        world.setMaterial(floor, { friction: id === 1 ? 0.5 : 0.4 });
+        world.setMaterial(floor, { friction: id === 2 ? 0.4 : 0.5 });
         world.setCollisionEnvelope(floor, 0.01);
         const sphere = body([0, 0, 0.5 - 1 / 2048], zero, zero, { radius: 0.5, inertia: [0.1, 0.1, 0.1] });
         world.setCollisionEnvelope(sphere, 0.01);
         world.setSmcMaterial(sphere, { kn: 1e4, kt: 8e3, gn: 10, gt: 8 });
         world.setMaterial(sphere, { friction: 0.4 });
-        return { world, shown: [1], steps: 300 };
+        return { world, shown: [1], steps: id === 7 ? 800 : 300 };
     }
     if (id === 3 || id === 4) {
         body(zero, [1, 0, 2], [0, 0, 1]);
@@ -65,7 +66,7 @@ async function scene(id) {
     return { world, shown: [0, 1], steps: 300 };
 }
 
-for (let id = 0; id < 7; ++id) {
+for (let id = 0; id < 8; ++id) {
     const { world, shown, steps } = await scene(id);
     const rows = table.filter(r => r[0] === id);
     let next = 0, worst = 0, fixed = false;

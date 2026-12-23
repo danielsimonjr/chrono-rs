@@ -46,7 +46,7 @@ fn smc_material(kn: f64, kt: f64, gn: f64, gt: f64) -> SmcMaterial {
 
 /// The world of one scene, the bodies it prints and its step count.
 fn scene(id: usize) -> (System, Vec<usize>, usize) {
-    let gravity = if (1..=4).contains(&id) {
+    let gravity = if (1..=4).contains(&id) || id == 7 {
         Vec3::new(0., 0., -9.81)
     } else {
         Vec3::ZERO
@@ -73,17 +73,20 @@ fn scene(id: usize) -> (System, Vec<usize>, usize) {
             spring(&mut world, 0, 1, Vec3::new(0., 0.2, 0.), 50., 4.);
             (world, vec![1], 300)
         }
-        1 | 2 => {
-            if id == 1 {
+        1 | 2 | 7 => {
+            world.set_sleeping_allowed(id == 7);
+            if id != 2 {
                 assert!(world.set_smc_force_law(Some(PhysicalSmcLaw::Hooke)));
             }
             let mut floor =
                 Body::cuboid(1., Vec3::new(0., 0., -0.5), Vec3::new(8., 8., 1.)).unwrap();
             floor.fixed = true;
-            floor.velocity = Vec3::new(1., 0., 0.);
+            if id != 7 {
+                floor.velocity = Vec3::new(1., 0., 0.);
+            }
             floor.smc_material = smc_material(3e4, 1.2e4, 30., 12.);
             floor.material = Material {
-                friction: Some(if id == 1 { 0.5 } else { 0.4 }),
+                friction: Some(if id == 2 { 0.4 } else { 0.5 }),
                 ..Material::default()
             };
             floor.collision_envelope = 0.01;
@@ -98,7 +101,7 @@ fn scene(id: usize) -> (System, Vec<usize>, usize) {
                 ..Material::default()
             };
             world.add_body(sphere);
-            (world, vec![1], 300)
+            (world, vec![1], if id == 7 { 800 } else { 300 })
         }
         3 | 4 => {
             world.add_body(body(Vec3::ZERO, Vec3::new(1., 0., 2.), Vec3::Z));
@@ -196,8 +199,8 @@ fn inactive_bodies_match_chsystem() {
         .lines()
         .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
         .collect();
-    assert_eq!(rows.len(), 3690);
-    for id in 0..7 {
+    assert_eq!(rows.len(), 4490);
+    for id in 0..8 {
         let block: Vec<Vec<f64>> = rows.iter().filter(|r| r[0] == id as f64).cloned().collect();
         let worst = replay(id, &block);
         println!("scene {id}: {} rows, largest error {worst:e}", block.len());
@@ -241,4 +244,43 @@ fn rejected_sleep_settings_leave_the_state_unchanged() {
     world.body_mut(0).unwrap().sleep.asleep = false;
     world.set_sleeping_allowed(true);
     assert!(world.checkpoint().is_none());
+}
+
+#[test]
+fn a_sphere_asleep_on_a_fixed_floor_stays_and_reports_no_contact() {
+    for nsc in [false, true] {
+        let mut world = System::new(Vec3::new(0., 0., -9.81));
+        if nsc {
+            world.joint_solver = Solver::ChronoPsor;
+            assert!(world.set_nsc(Some(Nsc::default())));
+        } else {
+            assert!(world.set_smc(Some(Smc::default())));
+        }
+        world.set_sleeping_allowed(true);
+        let mut floor = Body::cuboid(1., Vec3::new(0., 0., -0.5), Vec3::new(8., 8., 1.)).unwrap();
+        floor.fixed = true;
+        floor.collision_envelope = 0.01;
+        world.add_body(floor);
+        let mut sphere = Body::new(1., Vec3::new(0., 0., 0.5)).unwrap();
+        sphere.radius = 0.5;
+        sphere.collision_envelope = 0.01;
+        world.add_body(sphere);
+        let mut asleep_at = None;
+        for step in 0..1500 {
+            world.step(DT).unwrap();
+            if asleep_at.is_none() && world.body(1).unwrap().sleep.asleep {
+                asleep_at = Some(step);
+            }
+        }
+        let step = asleep_at.expect("the sphere falls asleep");
+        assert!(step > 600, "nsc {nsc}: asleep at step {step}");
+        let rest = world.body(1).unwrap().position;
+        world.step(DT).unwrap();
+        assert_eq!(world.body(1).unwrap().position, rest, "nsc {nsc}");
+        assert!(world.body(1).unwrap().sleep.asleep, "nsc {nsc}");
+        assert!(world.contact_reports().is_empty(), "nsc {nsc}");
+        // State vectors leave the asleep body out, as ChAssembly::IntStateGather.
+        assert!(world.state_gather().unwrap().x.is_empty(), "nsc {nsc}");
+        assert!(world.step_explicit(DT, Default::default()).is_err());
+    }
 }

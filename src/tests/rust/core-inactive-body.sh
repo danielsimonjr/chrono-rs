@@ -19,6 +19,8 @@
 #     neither asleep nor a candidate. 800 steps.
 #   6 SMC with sleeping allowed, no gravity: body 0 asleep at the origin is woken through a TSDA (rest 1 m, k 10 N/m,
 #     c 1 N s/m) by body 1 at (1, 0, 0) moving at (0.5, 0, 0) m/s. 300 steps.
+#   7 Scene 1 with sleeping allowed and the floor at rest: the sphere settles and falls asleep on the fixed floor, a
+#     contact that does not keep it awake; the pair of two inactive bodies leaves the contact container. 800 steps.
 # Bodies of 1 kg and unit inertia unless stated. Columns: scene, step, body, asleep, position (3), rotation (w, x,
 # y, z), velocity (3), angular velocity in world axes (3). SI units, no header, 17 significant digits.
 set -euo pipefail
@@ -99,7 +101,7 @@ void print(int scene, int step, int id, const ChBody& b) {
 void contact(int scene) {
     std::unique_ptr<ChSystem> sys;
     std::shared_ptr<ChContactMaterial> floor_material, sphere_material;
-    if (scene == 1) {
+    if (scene != 2) {
         auto smc = std::make_unique<ChSystemSMC>();
         smc->SetContactForceTorqueAlgorithm(
             std::make_unique<ChContactForcePhysicalSMC>(ChContactForcePhysicalSMC::Law::Hooke));
@@ -126,10 +128,11 @@ void contact(int scene) {
     ChCollisionModel::SetDefaultSuggestedEnvelope(0.01);
     ChCollisionModel::SetDefaultSuggestedMargin(0);
     sys->SetGravitationalAcceleration(V(0, 0, -9.81));
+    sys->SetSleepingAllowed(scene == 7);
     auto floor = chrono_types::make_shared<ChBody>();
     floor->SetFixed(true);
     floor->SetPos(V(0, 0, -0.5));
-    floor->SetPosDt(V(1, 0, 0));
+    floor->SetPosDt(scene == 7 ? VNULL : V(1, 0, 0));
     floor->EnableCollision(true);
     utils::AddBoxGeometry(floor.get(), floor_material, V(8, 8, 1), VNULL, QUNIT, false);
     sys->AddBody(floor);
@@ -143,7 +146,7 @@ void contact(int scene) {
     auto exact = chrono_types::make_shared<Exact>();
     exact->sphere = b.get();
     sys->GetCollisionSystem()->RegisterNarrowphaseCallback(exact);
-    for (int step = 0; step < 300; ++step) {
+    for (int step = 0; step < (scene == 7 ? 800 : 300); ++step) {
         exact->calls = 0;
         if (!sys->DoStepDynamics(dt))
             throw std::runtime_error("step failed");
@@ -210,6 +213,7 @@ int main() {
     contact(2);
     for (int scene = 3; scene < 7; ++scene)
         free_bodies(scene);
+    contact(7);
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O2 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" \

@@ -1148,6 +1148,12 @@ impl System {
         self.sleeping
     }
 
+    // Sleeping allowed or a body asleep: the steppers without the
+    // inactive-body handling of the implicit step reject the state.
+    pub(crate) fn sleeping_in_use(&self) -> bool {
+        self.sleeping || self.bodies.iter().any(|b| b.sleep.asleep)
+    }
+
     /// `ChSystemSMC::SetContactForceTorqueAlgorithm` with a `ChContactForcePhysicalSMC` of the given law, or the
     /// default ChContactSMC force with `None`. The physical law uses the `kn`, `kt`, `gn` and `gt` of each body's
     /// [SmcMaterial] as given, without masses or effective radius, and the `one_step` and `slip_threshold` of the
@@ -2333,6 +2339,43 @@ impl System {
         // collision system has reported its contacts: the broadphase and narrowphase
         // callbacks of the collision system do not see them.
         self.hits.extend_from_slice(&self.custom_hits);
+        if self.next.iter().any(|b| b.sleep.asleep) {
+            // ChContactContainer::AddContact drops a pair whose bodies are both inactive.
+            let bodies = &self.next;
+            self.hits
+                .retain(|h| bodies[h.a].is_active() || bodies[h.b].is_active());
+        }
+        if self.sleeping {
+            if !self.joints.is_empty() || !self.torsion.is_empty() {
+                return Err(Error::InvalidEnvironment);
+            }
+            let links: Vec<[usize; 2]> = self
+                .springs
+                .iter()
+                .map(|s| [s.geometry.a, s.geometry.b])
+                .collect();
+            sleep::manage(
+                &mut self.next,
+                self.time,
+                links,
+                self.hits.iter().map(|h| [h.a, h.b]),
+            );
+            // A body put to sleep by this pass keeps no contact row: the solver
+            // cannot load a row between two inactive bodies.
+            let bodies = &self.next;
+            self.hits
+                .retain(|h| bodies[h.a].is_active() || bodies[h.b].is_active());
+            // A woken body enters the dynamics with its stored velocities.
+            for (body, old) in self.next.iter_mut().zip(&self.bodies) {
+                if body.is_active() && !old.is_active() {
+                    body.velocity = old.velocity;
+                    body.angular_velocity = old.angular_velocity;
+                    if body.limit_speed {
+                        body.limit_velocities();
+                    }
+                }
+            }
+        }
         // Most mechanisms have no collision geometry. Use an empty load
         // buffer in contact-free steps, including the first after separation.
         self.trial_contact_loads.clear();
@@ -2352,32 +2395,6 @@ impl System {
                 .map_err(|_| Error::InvalidBody)?;
             self.trial_contact_loads
                 .resize(self.bodies.len(), ContactLoad::default());
-        }
-        if self.sleeping {
-            if !self.joints.is_empty() || !self.torsion.is_empty() {
-                return Err(Error::InvalidEnvironment);
-            }
-            let links: Vec<[usize; 2]> = self
-                .springs
-                .iter()
-                .map(|s| [s.geometry.a, s.geometry.b])
-                .collect();
-            sleep::manage(
-                &mut self.next,
-                self.time,
-                links,
-                self.hits.iter().map(|h| [h.a, h.b]),
-            );
-            // A woken body enters the dynamics with its stored velocities.
-            for (body, old) in self.next.iter_mut().zip(&self.bodies) {
-                if body.is_active() && !old.is_active() {
-                    body.velocity = old.velocity;
-                    body.angular_velocity = old.angular_velocity;
-                    if body.limit_speed {
-                        body.limit_velocities();
-                    }
-                }
-            }
         }
         if self.nsc.is_none() {
             self.apply_contacts(dt)?;
@@ -2626,8 +2643,6 @@ impl System {
             body.fixed = fixed;
             body.velocity = old.velocity;
             body.angular_velocity = old.angular_velocity;
-            body.acceleration = old.acceleration;
-            body.angular_acceleration = old.angular_acceleration;
         }
         self.time = time;
         self.custom_hits.clear();

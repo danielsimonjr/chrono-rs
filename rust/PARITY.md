@@ -153,7 +153,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [core-contact-material](tests/core-contact-material.csv) | 102 × 28/37/45/99 | NSC and SMC composites under the default and an all-override strategy, defaults and CreateMaterial | [Rust](tests/core_contact_material.rs) · [Wasm](tests/core_contact_material.mjs) | [Generator](../src/tests/rust/core-contact-material.sh) |
 | [core-mass-properties](tests/core-mass-properties.csv) | 79 × 7/13/23/24/28/37/59/81/125 | ChInertiaUtils rotation, translation and clusters, the shift matrix and a void that cancels the mass | [Rust](tests/core_mass_properties.rs) · [Wasm](tests/core_mass_properties.mjs) | [Generator](../src/tests/rust/core-mass-properties.sh) |
 | [core-body-identity](tests/core-body-identity.csv) | 38 × 6 | ChObj identity of ChBody objects in a system: identifiers, default names, tags, the ChBody copy constructor, a step, SearchBody and SearchBodyID | [Rust](tests/core_body_identity.rs) · [Wasm](tests/core_body_identity.mjs) | [Generator](../src/tests/rust/core-body-identity.sh) |
-| [core-inactive-body](tests/core-inactive-body.csv) | 3690 × 17 | Fixed and sleeping ChBody objects in a ChSystem: stored velocities of a fixed body read by a TSDA and by SMC contacts (conveyor) and ignored by NSC, fix and release, SetSleeping, TrySleeping after 0.6 s and ManageSleepingBodies waking through a spring | [Rust](tests/core_inactive_body.rs) · [Wasm](tests/core_inactive_body.mjs) | [Generator](../src/tests/rust/core-inactive-body.sh) |
+| [core-inactive-body](tests/core-inactive-body.csv) | 4490 × 17 | Fixed and sleeping ChBody objects in a ChSystem: stored velocities of a fixed body read by a TSDA and by SMC contacts (conveyor) and ignored by NSC, fix and release, SetSleeping, TrySleeping after 0.6 s, ManageSleepingBodies waking through a spring, and a sphere asleep on a fixed floor | [Rust](tests/core_inactive_body.rs) · [Wasm](tests/core_inactive_body.mjs) | [Generator](../src/tests/rust/core-inactive-body.sh) |
 | [core-link-mask](tests/core-link-mask.csv) | 15 × 23/31/39/63 | ChLinkMask and ChLinkMaskLF rows through setters, counts, copies and resizing | [Rust](tests/core_link_mask.rs) · [Wasm](tests/core_link_mask.mjs) | [Generator](../src/tests/rust/core-link-mask.sh) |
 | [core-body-frame](tests/core-body-frame.csv) | 9 × 53 | ChBodyFrame of a ChBody: both applied-force wrenches, points and directions in both frames, and an accumulator after local and world forces and torques | [Rust](tests/core_body_frame.rs) · [Wasm](tests/core_body_frame.mjs) | [Generator](../src/tests/rust/core-body-frame.sh) |
 | [core-checkpoint](tests/core-checkpoint.csv) | 4 × 21/23 | Four bodies and two shafts from an ASCII component checkpoint | [Rust](tests/core_checkpoint.rs) · [Wasm](tests/core_checkpoint.mjs) | [#158](https://github.com/danielsimonjr/chrono_rs/pull/158) |
@@ -1255,7 +1255,7 @@ expressions against Chrono with Eigen. Rust borrows scalar slices.
 JavaScript exposes typed views of a private Wasm allocation. Neither
 requires Eigen or depends on object layout.
 
-The [core reference tables](#reference-replays) contain 9073 samples from
+The [core reference tables](#reference-replays) contain 9873 samples from
 the repository C++ implementation. Each has a native Rust test and a
 JavaScript test using the compiled Wasm module. See the
 [public API](README.md#core-numerics) for limits. These checks use finite inputs. The 64 [single-precision cases](tests/core_single.rs)
