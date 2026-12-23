@@ -276,6 +276,27 @@ fn render(class: &str, edit: impl Fn(&Row) -> Option<String>) -> Option<String> 
     object(&rows, 0)
 }
 
+/// The steering column of a Pitman arm with shafts (`hmmwv::HMMWV_PitmanArmShafts`,
+/// `mrole::mrole_PitmanArmShafts`, from ChPitmanArmShafts), from the port keys
+/// "Steering Column|Gear Ratio", "Inertia" [kg.m2] and "Compliance" of its
+/// description; the arm itself is the `PitmanArm` description that [json]
+/// gives. The compliance is the stiffness in N.m/rad of the torsional spring
+/// of the column, as Chrono names it; a `rigid` column has none, as with
+/// `rigid_connection` in the C++ constructor. `None` for a class without
+/// these keys or with a ratio or inertia that is not positive and finite.
+pub fn pitman_column(class: &str, rigid: bool) -> Option<crate::steering::ColumnSpec> {
+    let get = |key: &str| {
+        let row = rows().find(|r| r.class == class && r.path == key && r.kind == b'n')?;
+        row.value.parse::<f64>().ok().filter(|x| x.is_finite() && *x > 0.)
+    };
+    let stiffness = get("Steering Column|Compliance")?;
+    Some(crate::steering::ColumnSpec {
+        ratio: get("Steering Column|Gear Ratio")?,
+        inertia: get("Steering Column|Inertia")?,
+        stiffness: (!rigid).then_some(stiffness),
+    })
+}
+
 /// The brake template of a track assembly (`BrakeType` of ChSubsysDefs.h).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BrakeType {
@@ -327,6 +348,17 @@ mod tests {
             let text = json(class).unwrap();
             assert!(text.starts_with(&format!("{{\"Name\":\"{class}\",\"Type\":\"")));
         }
+    }
+
+    #[test]
+    fn pitman_columns_need_their_keys() {
+        let column = pitman_column("mrole_PitmanArmShafts", false).unwrap();
+        assert!(column.ratio > 0. && column.inertia > 0. && column.stiffness.unwrap() > 0.);
+        assert_eq!(pitman_column("mrole_PitmanArmShafts", true).unwrap().stiffness, None);
+        // A Pitman arm without shafts, a missing class and a tire have no column.
+        assert_eq!(pitman_column("mrole_PitmanArm", false), None);
+        assert_eq!(pitman_column("mrole_Unknown", false), None);
+        assert_eq!(pitman_column("HMMWV_TMeasyTire", true), None);
     }
 
     #[test]

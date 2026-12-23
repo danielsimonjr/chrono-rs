@@ -30,6 +30,9 @@
 #    arms, then HMMWV_PitmanArmShafts, each kind in alphabetical order of the
 #    folder; then one block of the MAN, mrole and UAZBUS classes, kinds 0 to 3
 #    in turn. mrole_PitmanArmShafts is described as HMMWV_PitmanArmShafts.
+#    The column of a PitmanArmShafts class is written in the port keys
+#    "Steering Column|Gear Ratio", "Inertia" and "Compliance" [N.m/rad] of
+#    rust/src/vehicle_models.rs (pitman_column); the C++ template ignores them.
 #  - roundtrip.csv: per variant, the largest difference, relative to
 #    max(1, |value|), between the class and the C++ JSON template built from
 #    the exported keys (the column values of HMMWV_PitmanArmShafts are left
@@ -261,6 +264,10 @@ int main(int, char** argv) {
     auto shafts = [&](const std::string& v, const std::string& n, ChPitmanArmShafts& x) {
         const double arm = x.getMaxAngle() / x.getGearRatio();
         Doc d = pitman_doc(v, n, x, arm);
+        // Port keys of the column, which the C++ PitmanArm template ignores.
+        d.n("Steering Column|Gear Ratio", x.getGearRatio());
+        d.n("Steering Column|Inertia", x.getSteeringColumnInertia());
+        d.n("Steering Column|Compliance", x.getSteeringCompliance());
         std::ofstream(file) << d.json();
         PitmanArm j(file);
         auto values = pitman_values(x, arm);

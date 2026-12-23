@@ -219,6 +219,9 @@ hmmwv	HMMWV_PitmanArmShafts	Revolute-Spherical Joint|Location Link	v	0.129,-0.32
 hmmwv	HMMWV_PitmanArmShafts	Revolute-Spherical Joint|Direction	v	0,0,1
 hmmwv	HMMWV_PitmanArmShafts	Tierod Locations|Pitman Side	v	0.19500000000000001,0.44800000000000001,0.035000000000000003
 hmmwv	HMMWV_PitmanArmShafts	Tierod Locations|Idler Side	v	0.19500000000000001,-0.44800000000000001,0.035000000000000003
+hmmwv	HMMWV_PitmanArmShafts	Steering Column|Gear Ratio	n	26
+hmmwv	HMMWV_PitmanArmShafts	Steering Column|Inertia	n	0.050000000000000003
+hmmwv	HMMWV_PitmanArmShafts	Steering Column|Compliance	n	114.59155902616465
 mrole	mrole_PitmanArm	Name	s	mrole_PitmanArm
 mrole	mrole_PitmanArm	Type	s	Steering
 mrole	mrole_PitmanArm	Template	s	PitmanArm
@@ -325,3 +328,6 @@ mrole	mrole_PitmanArmShafts	Revolute-Spherical Joint|Location Link	v	0.129,-0.32
 mrole	mrole_PitmanArmShafts	Revolute-Spherical Joint|Direction	v	0,0,1
 mrole	mrole_PitmanArmShafts	Tierod Locations|Pitman Side	v	0.19500000000000001,0.44800000000000001,0.035000000000000003
 mrole	mrole_PitmanArmShafts	Tierod Locations|Idler Side	v	0.19500000000000001,-0.44800000000000001,0.035000000000000003
+mrole	mrole_PitmanArmShafts	Steering Column|Gear Ratio	n	26
+mrole	mrole_PitmanArmShafts	Steering Column|Inertia	n	0.050000000000000003
+mrole	mrole_PitmanArmShafts	Steering Column|Compliance	n	114.59155902616465

@@ -10,7 +10,9 @@
 //! PitmanArm description, and its column (gear ratio, inertia and stiffness)
 //! is checked against [chrono_rs::hmmwv::pitman_arm_shafts], the built-in
 //! description of that class. mrole_PitmanArmShafts is described the same
-//! way; the port has no description of its column.
+//! way. The column of both classes is read by
+//! [chrono_rs::vehicle_models::pitman_column] from port keys of the
+//! description.
 //!
 //! Tolerance, declared before the comparison: exact, except for the maximum
 //! angles. The descriptions hold them in degrees, as the templates read them,
@@ -119,26 +121,25 @@ fn model_steering_matches_cpp() {
         assert_eq!(kind, KINDS[n]);
         let class = CLASSES[variant];
         let (mut actual, angle) = values(kind, &vehicle_models::json(class).unwrap());
-        // The column of mrole_PitmanArmShafts has no description in the port:
-        // only its arm is compared, and its three column values are skipped.
-        let skipped = if kind == 3 && class != "HMMWV_PitmanArmShafts" {
-            assert!(row[55..58].iter().all(|&x| x > 0.), "{class} column");
-            3
-        } else {
-            0
-        };
-        if kind == 3 && skipped == 0 {
-            // The built-in HMMWV_PitmanArmShafts reads its arm from this
-            // description and adds the column of the class.
-            let (arm, column) = hmmwv::pitman_arm_shafts(false).unwrap();
-            assert_eq!(pitman_values(&arm).0, actual, "{class}");
+        if kind == 3 {
+            // The column of a PitmanArmShafts class is read from the port keys
+            // of its description.
+            let column = vehicle_models::pitman_column(class, false).unwrap();
             actual.extend([column.ratio, column.inertia, column.stiffness.unwrap()]);
-            assert_eq!(hmmwv::pitman_arm_shafts(true).unwrap().1.stiffness, None);
+            if class == "HMMWV_PitmanArmShafts" {
+                // The built-in HMMWV_PitmanArmShafts reads its arm from this
+                // description and holds the same column.
+                let (arm, built_in) = hmmwv::pitman_arm_shafts(false).unwrap();
+                assert_eq!(
+                    pitman_values(&arm).0[..],
+                    actual[..actual.len() - 3],
+                    "{class}"
+                );
+                assert_eq!(built_in, column, "{class}");
+                assert_eq!(hmmwv::pitman_arm_shafts(true).unwrap().1.stiffness, None);
+            }
         }
-        assert!(
-            row[2 + actual.len() + skipped..].iter().all(|&x| x == 0.),
-            "{class}"
-        );
+        assert!(row[2 + actual.len()..].iter().all(|&x| x == 0.), "{class}");
         for (i, a) in actual.iter().enumerate() {
             let e = row[2 + i];
             if i == angle {
