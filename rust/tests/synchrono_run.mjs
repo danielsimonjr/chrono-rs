@@ -13,6 +13,14 @@ import { NetRunner, createPortLink, createSabGroup, createSabLink, sabAvailable 
 const read = name => readFileSync(new URL(name, import.meta.url), "utf8").trim().split("\n");
 const STEPS = 3;
 
+// Wait until each other rank has ended its exchanges, or has passed `rounds` of them, instead of for a fixed time: then
+// no frame of this rank is still on its way when its ports or rings go away. -1 marks a rank that has ended.
+async function settle(progress, index, rounds = Infinity) {
+    Atomics.store(progress, index, -1);
+    const passed = i => i === index || Atomics.load(progress, i) === -1 || Atomics.load(progress, i) >= rounds;
+    while (!progress.every((_, i) => passed(i))) await new Promise(resolve => setTimeout(resolve, 1));
+}
+
 if (!isMainThread) {
     const data = workerData;
     const packets = new Map(read("synchrono-run.hex").map(l => {
@@ -34,7 +42,7 @@ if (!isMainThread) {
         for (const packet of others(await runner.allGather(own(step), { timeoutMs: 20000 }))) syn.synchronize(packet);
         result.steps.push(syn.zombies());
     }
-    await new Promise(resolve => setTimeout(resolve, 200));
+    await settle(data.progress, data.ranks.indexOf(data.rank));
     runner.shutdown();
     node.close();
     parentPort.postMessage(result);
@@ -45,6 +53,7 @@ if (!isMainThread) {
     const rows = read("synchrono-run.csv").map(r => r.split(",").map(Number));
     const spawn = (run, ranks, transport) => {
         const group = transport === "sab" ? createSabGroup(ranks) : null;
+        const progress = new Int32Array(new SharedArrayBuffer(4 * ranks.length));
         const ports = Object.fromEntries(ranks.map(r => [r, {}]));
         const transfer = Object.fromEntries(ranks.map(r => [r, []]));
         if (transport === "port") {
@@ -57,7 +66,7 @@ if (!isMainThread) {
         }
         return Promise.all(ranks.map(rank => new Promise((resolve, reject) => {
             const worker = new Worker(new URL(import.meta.url), {
-                workerData: { wasm, run, rank, ranks, transport, group, ports: ports[rank] },
+                workerData: { wasm, run, rank, ranks, transport, group, ports: ports[rank], progress },
                 transferList: transfer[rank],
             });
             worker.once("message", resolve);
