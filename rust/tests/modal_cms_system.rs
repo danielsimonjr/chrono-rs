@@ -8,8 +8,8 @@
 //! (1e-8 relative, the roundoff of the solves with the internal stiffness, condition number up to
 //! 1e7).
 use chrono_rs::cms::{
-    CmsAssembly, CmsBlock, CmsDamping, CmsItem, CmsItems, CmsNode, CmsRow, CmsSettings, ItemCounts,
-    ItemError, ItemId, ListSizes, Mat, Modes, NodeRef,
+    CmsAssembly, CmsBlock, CmsDamping, CmsError, CmsItem, CmsItems, CmsNode, CmsRow, CmsSettings,
+    ItemCounts, ItemError, ItemId, ListSizes, Mat, Modes, NodeRef,
 };
 use chrono_rs::math::{Quat, Vec3};
 
@@ -685,4 +685,123 @@ fn fixed_mesh_nodes_have_no_coordinates() {
     // The free node is last: its mass and its part of the element; the fixed node drops out.
     assert_eq!(m.get(n - 6, n - 6), 0.5);
     assert_eq!(k.get(n - 1, n - 1), 2.);
+}
+
+// IntLoadLumpedMass_Md after the 40 steps: the diagonal of the modal mass, and Chrono's error
+// estimate, which sums every entry of Md but the first (the defect kept by compiled_quirks); the
+// documented default adds the off-diagonal sum of the modal mass. Then ForceToRest.
+#[test]
+fn lumped_mass_and_rest_as_ch_cms_assembly() {
+    let mut system = stepped();
+    for _ in 0..40 {
+        system.step(2e-3).unwrap();
+    }
+    let a = system.assembly();
+    let mass = &a.modal_matrices().mass;
+    let n = mass.rows();
+    let off_diagonal: f64 = (0..n)
+        .flat_map(|i| (0..n).map(move |j| (i, j)))
+        .filter(|(i, j)| i != j)
+        .map(|(i, j)| mass.get(i, j))
+        .sum();
+    assert!(off_diagonal.abs() > 1e-3);
+    for line in rows("6") {
+        let mut r = Reader::new(line);
+        r.next();
+        let fill = r.next();
+        let (md_cpp, err_cpp) = (r.vec(), r.next());
+        r.done();
+        let mut md = vec![fill; n];
+        let mut err = 0.5;
+        a.load_lumped_mass(&mut md, 0, &mut err, 0.7, true).unwrap();
+        assert!(error(&md, &md_cpp) <= 1e-8, "Md {:e}", error(&md, &md_cpp));
+        assert!((err - err_cpp).abs() <= 1e-8 * err_cpp, "{err} {err_cpp}");
+        let mut own = vec![fill; n];
+        let mut own_err = 0.5;
+        a.load_lumped_mass(&mut own, 0, &mut own_err, 0.7, false)
+            .unwrap();
+        assert_eq!(own, md);
+        assert!((own_err - 0.5 - off_diagonal).abs() <= 1e-14 * off_diagonal.abs().max(1.));
+    }
+    // At an offset, into a longer vector; rejected calls leave Md and err unchanged.
+    let mut md = vec![1.; n + 3];
+    let mut err = 0.;
+    a.load_lumped_mass(&mut md, 3, &mut err, 2., false).unwrap();
+    assert_eq!(&md[..3], &[1.; 3]);
+    assert_eq!(md[3], 1. + 2. * mass.get(0, 0));
+    let before = (md.clone(), err);
+    for (offset, c, e) in [
+        (4, 1., 0.),
+        (usize::MAX, 1., 0.),
+        (0, f64::NAN, 0.),
+        (0, 1., f64::INFINITY),
+    ] {
+        let mut e = if e == 0. { err } else { e };
+        assert_eq!(
+            a.load_lumped_mass(&mut md, offset, &mut e, c, false),
+            Err(CmsError::InvalidInput)
+        );
+    }
+    assert_eq!((md, err), before);
+    // ForceToRest: positions kept, velocities and modal accelerations zero.
+    let mut r = Reader::new(rows("7").next().unwrap());
+    r.next();
+    let (x, v, acc) = (r.vec(), r.vec(), r.vec());
+    r.done();
+    system.force_to_rest().unwrap();
+    let (xs, vs) = system.assembly().state();
+    assert!(error(&xs, &x) <= 1e-8, "x {:e}", error(&xs, &x));
+    assert!(v.iter().chain(&acc).all(|&z| z == 0.));
+    assert!(vs.iter().chain(system.accelerations()).all(|&z| z == 0.));
+}
+
+// SaveReducedModel and LoadReducedModel: the loaded assembly equals the saved one in every member
+// (the factors of K_IIc rebuilt), and steps on as the saved one, bit for bit. Damaged, truncated
+// and foreign archives are rejected, and so is an assembly of other sizes in a system.
+#[test]
+fn reduced_model_archive_restores_the_assembly() {
+    let mut system = stepped();
+    for _ in 0..20 {
+        system.step(2e-3).unwrap();
+    }
+    let bytes = system.assembly().save_reduced_model().unwrap();
+    let loaded = CmsAssembly::load_reduced_model(&bytes).unwrap();
+    assert_eq!(format!("{loaded:?}"), format!("{:?}", system.assembly()));
+    let mut restored = stepped();
+    restored.set_assembly(loaded).unwrap();
+    for _ in 0..20 {
+        system.step(2e-3).unwrap();
+        restored.step(2e-3).unwrap();
+        assert_eq!(restored.assembly().state(), system.assembly().state());
+        assert_eq!(restored.accelerations(), system.accelerations());
+    }
+    for k in [0, 12, bytes.len() / 2, bytes.len() - 1] {
+        let mut damaged = bytes.clone();
+        damaged[k] ^= 0x10;
+        assert_eq!(
+            CmsAssembly::load_reduced_model(&damaged).err(),
+            Some(CmsError::InvalidInput)
+        );
+    }
+    for cut in [0, 3, 16, bytes.len() - 5] {
+        assert!(CmsAssembly::load_reduced_model(&bytes[..cut]).is_err());
+    }
+    // The archive of another reduction does not fit the system.
+    let (_, other, _) = reduction();
+    let small = CmsAssembly::reduce_with_modes(
+        &scene()
+            .items
+            .full_model(Vec3::ZERO, Quat::new(1., 0., 0., 0.))
+            .unwrap(),
+        CmsSettings::default(),
+        &CmsDamping::None,
+        Modes {
+            eigenvalues: other.eigenvalues()[..2].to_vec(),
+            vectors: other.eigenvectors()[..2].to_vec(),
+        },
+    )
+    .unwrap();
+    let before = format!("{:?}", restored.assembly());
+    assert_eq!(restored.set_assembly(small), Err(CmsError::InvalidInput));
+    assert_eq!(format!("{:?}", restored.assembly()), before);
 }

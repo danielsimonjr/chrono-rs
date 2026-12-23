@@ -2249,6 +2249,14 @@ starts `cms::CmsSystem`, the reduced assembly with its free boundary items:
 `step` advances `ChTimestepperEulerImplicitLinearized` with the modal H block
 of the reduced descriptor and replays 40 compiled steps of a spinning boundary
 body to 4e-10. At most 120 nodes, 720 rows and 2^21 block entries.
+`forceToRest` stops the system (`ForceToRest`); `lumpedMass` gives the diagonal
+of the modal mass (`IntLoadLumpedMass_Md`) and its error estimate, with
+`compiledQuirks` Chrono's, which sums every entry of the vector but the first,
+otherwise the off-diagonal sum of the modal mass. `saveReducedModel` and
+`loadReducedModel` (natively `CmsAssembly::save_reduced_model` and
+`load_reduced_model`, `SaveReducedModel` and `LoadReducedModel`) archive the
+reduced assembly with its state in the shared checkpoint envelope; the loaded
+assembly equals the saved one in every member and steps on bit for bit.
 
 ### Damped modes by Krylov-Schur
 

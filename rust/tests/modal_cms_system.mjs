@@ -273,6 +273,40 @@ const s = await scene();
         compare(`step ${step} frame`, [...state.framePosition, ...state.frameRotation], [...fp, ...fq], 1e-8);
         if (step > 0) compare(`step ${step} acceleration`, state.accelerations, acc, 1e-8);
     }
+    // SaveReducedModel after the steps, IntLoadLumpedMass_Md (Chrono's error estimate with compiledQuirks, the
+    // off-diagonal sum of the modal mass otherwise), ForceToRest, then LoadReducedModel brings the state back.
+    const archive = m.items.saveReducedModel();
+    for (const line of rows("6")) {
+        const q = reader(line);
+        q.next();
+        const fill = q.next(), md = q.vec(), err = q.next();
+        q.done();
+        const quirk = m.items.lumpedMass({ c: 0.7, fill, err: 0.5, compiledQuirks: true });
+        compare(`lumped mass ${fill}`, quirk.md, md, 1e-8);
+        compare(`lumped mass error ${fill}`, [quirk.err], [err], 1e-8);
+        const own = m.items.lumpedMass({ c: 0.7, fill, err: 0.5 });
+        assert.deepEqual(own.md, quirk.md);
+        assert.ok(Math.abs(own.err - err) > 1);
+    }
+    assert.throws(() => m.items.lumpedMass({ c: NaN }));
+    {
+        const q = reader(rows("7")[0]);
+        q.next();
+        const x = q.vec(), v = q.vec(), acc = q.vec();
+        q.done();
+        const rest = m.items.forceToRest();
+        compare("rest x", rest.x, x, 1e-8);
+        assert.ok([...rest.v, ...rest.accelerations, ...v, ...acc].every(z => z === 0));
+    }
+    const loaded = m.items.loadReducedModel(archive);
+    assert.deepEqual(Array.from(loaded.x), Array.from(state.x));
+    assert.deepEqual(Array.from(loaded.v), Array.from(state.v));
+    const damaged = archive.slice();
+    damaged[damaged.length >> 1] ^= 0x10;
+    assert.throws(() => m.items.loadReducedModel(damaged));
+    const first = m.items.step(2e-3);
+    m.items.loadReducedModel(archive);
+    assert.deepEqual(Array.from(m.items.step(2e-3).x), Array.from(first.x));
     const bytes = instances.at(-1).memory.buffer.byteLength;
     assert.ok(bytes < 96 * 1024 * 1024, `${bytes} bytes`);
 }

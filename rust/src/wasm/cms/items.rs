@@ -416,10 +416,94 @@ pub extern "C" fn cms_system_step(dt: f64, steps: u32) -> usize {
         let Some(system) = s else {
             return 0;
         };
+        let start = system.clone();
         for _ in 0..steps {
             if system.step(dt).is_err() {
+                *system = start;
                 return 0;
             }
+        }
+        output(state_output(system))
+    })
+}
+
+/// Stop the system (`ForceToRest`). DATA receives the state as [cms_system_step] gives it.
+/// Returns the length, or 0 without a system.
+#[no_mangle]
+pub extern "C" fn cms_system_rest() -> usize {
+    SYSTEM.with_borrow_mut(|s| {
+        let Some(system) = s else {
+            return 0;
+        };
+        let start = system.clone();
+        if system.force_to_rest().is_err() {
+            *system = start;
+            return 0;
+        }
+        output(state_output(system))
+    })
+}
+
+/// Lumped mass of the reduced assembly (`IntLoadLumpedMass_Md`) with the factor `c` into a vector
+/// that holds `fill` per entry, the error estimate starting from `err`. DATA receives the vector
+/// then the error. Returns the length, or 0 without a system or for non-finite inputs.
+#[no_mangle]
+pub extern "C" fn cms_system_lumped_mass(
+    c: f64,
+    fill: f64,
+    err: f64,
+    compiled_quirks: bool,
+) -> usize {
+    SYSTEM.with_borrow(|s| {
+        let Some(system) = s else {
+            return 0;
+        };
+        if !fill.is_finite() {
+            return 0;
+        }
+        let a = system.assembly();
+        let (nb, _, nm) = a.sizes();
+        let mut md = vec![fill; 6 * nb + nm];
+        let mut err = err;
+        if a.load_lumped_mass(&mut md, 0, &mut err, c, compiled_quirks)
+            .is_err()
+        {
+            return 0;
+        }
+        md.push(err);
+        output(md)
+    })
+}
+
+/// Save the reduced assembly of the system (`SaveReducedModel`) to the byte buffer read by
+/// `checkpoint_buffer`. Returns the byte count, or 0 without a system.
+#[no_mangle]
+pub extern "C" fn cms_system_save() -> usize {
+    let Some(bytes) = SYSTEM.with_borrow(|s| s.as_ref()?.assembly().save_reduced_model().ok())
+    else {
+        return 0;
+    };
+    let len = bytes.len();
+    super::super::geometry::INPUT.with(|input| input.replace(bytes));
+    len
+}
+
+/// Replace the reduced assembly of the system by the one archived in the byte buffer
+/// (`LoadReducedModel`). DATA receives the state as [cms_system_step] gives it. Returns the
+/// length, or 0 with the system unchanged for a damaged archive or one of other sizes.
+#[no_mangle]
+pub extern "C" fn cms_system_load() -> usize {
+    let Ok(assembly) =
+        super::super::geometry::INPUT.with_borrow(|bytes| CmsAssembly::load_reduced_model(bytes))
+    else {
+        return 0;
+    };
+    SYSTEM.with_borrow_mut(|s| {
+        let Some(system) = s else {
+            return 0;
+        };
+        if system.set_assembly(assembly).is_err() {
+            return 0;
         }
         output(state_output(system))
     })

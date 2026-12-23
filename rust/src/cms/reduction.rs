@@ -10,6 +10,8 @@ use super::{
     damping::{CmsDamping, CmsQuirks},
     matrix::Mat,
 };
+mod archive;
+
 use crate::{
     math::{Quat, Vec3},
     mbd_matrix::Matrix,
@@ -230,6 +232,8 @@ pub struct CmsAssembly {
     m_ii: Mat,
     k_ii: Mat,
     k_iic: crate::linear::SparseLu,
+    // Scaled rows of the internal constraints on the internal coordinates, nonzero entries.
+    cq_ii: Vec<(usize, usize, f64)>,
     scale_cq: f64,
     psi: Mat,
     psi_s: Mat,
@@ -351,13 +355,14 @@ impl CmsAssembly {
                 return Err(CmsError::BoundaryLinkOnInternalItem);
             }
         }
-        // K_IIc = [K_II, s Cq_II'; s Cq_II, 0].
-        let mut kiic = Mat::zeros(ni6 + nci, ni6 + nci);
-        kiic.set_block(0, 0, &p.k_ii);
-        let cs = p.cq_ii.scale(p.scale_cq);
-        kiic.set_block(ni6, 0, &cs);
-        kiic.set_block(0, ni6, &cs.transpose());
-        let lu = kiic.factor().ok_or(CmsError::Singular)?;
+        let cq_ii: Vec<(usize, usize, f64)> = (0..nci)
+            .flat_map(|i| (0..ni6).map(move |j| (i, j)))
+            .filter_map(|(i, j)| {
+                let v = p.cq_ii.get(i, j) * p.scale_cq;
+                (v != 0.).then_some((i, j, v))
+            })
+            .collect();
+        let lu = interior_factor(&p.k_ii, nci, &cq_ii)?;
         let solve = |rhs: &[f64]| -> Result<Vec<f64>, CmsError> {
             let x = lu.solve(rhs).map_err(|_| CmsError::Singular)?;
             if x.iter().all(|v| v.is_finite()) {
@@ -462,6 +467,7 @@ impl CmsAssembly {
             m_ii: p.m_ii,
             k_ii: p.k_ii,
             k_iic: lu,
+            cq_ii,
             scale_cq: p.scale_cq,
             psi,
             psi_s,
@@ -1310,6 +1316,50 @@ impl CmsAssembly {
         &self.x0
     }
 
+    /// Stop the reduced assembly (`ForceToRest`): zero velocities of the boundary items and zero
+    /// modal velocities, positions kept, then the update of [Self::set_state].
+    pub fn force_to_rest(&mut self) -> Result<(), CmsError> {
+        let (x, v) = self.state();
+        self.set_state(&x, &vec![0.; v.len()])
+    }
+
+    /// Add the lumped mass of the reduced assembly, `c` times the diagonal of the modal mass
+    /// matrix of the last tangent, to `md` from `offset` (`IntLoadLumpedMass_Md`, boundary
+    /// velocities then modal ones), and add to `err` the sum of the off-diagonal entries of the
+    /// modal mass matrix, which the lumping drops (unscaled, as `ChBody` adds its off-diagonal
+    /// inertia). Chrono adds `Md.sum() - Md.diagonal().sum()` instead (ChCmsAssembly.cpp:2812):
+    /// the diagonal of a vector is its first entry, so `err` grows by the sum of every entry of
+    /// `md` but the first, the masses of all other items included; `compiled_quirks` keeps that.
+    /// Rejects an `md` too short, a non-finite `c` or `err`, and leaves both unchanged then.
+    pub fn load_lumped_mass(
+        &self,
+        md: &mut [f64],
+        offset: usize,
+        err: &mut f64,
+        c: f64,
+        compiled_quirks: bool,
+    ) -> Result<(), CmsError> {
+        let m = &self.tangent.mass;
+        let n = m.rows();
+        if offset.checked_add(n).is_none_or(|end| end > md.len())
+            || !c.is_finite()
+            || !err.is_finite()
+        {
+            return Err(CmsError::InvalidInput);
+        }
+        for (i, value) in md[offset..offset + n].iter_mut().enumerate() {
+            *value += c * m.get(i, i);
+        }
+        *err += if compiled_quirks {
+            md.iter().sum::<f64>() - md[0]
+        } else {
+            (0..n)
+                .flat_map(|i| (0..n).filter(move |&j| j != i).map(move |j| m.get(i, j)))
+                .sum::<f64>()
+        };
+        Ok(())
+    }
+
     /// Reset the reduced state to the initial configuration at rest: boundary items at their initial
     /// positions, zero modal coordinates, F = F0 and the internal items at their initial positions.
     /// `SetFullStateReset` of Chrono does nothing in the reduced state, where the size of its
@@ -1329,6 +1379,23 @@ impl CmsAssembly {
         self.full_v.fill(0.);
         self.res_cf = vec![0.; 6];
     }
+}
+
+/// Factors of `K_IIc = [K_II, s Cq_II'; s Cq_II, 0]` from the internal stiffness and the nonzero
+/// entries `(row, column, s Cq)` of the scaled internal constraint rows.
+fn interior_factor(
+    k_ii: &Mat,
+    nci: usize,
+    cq_ii: &[(usize, usize, f64)],
+) -> Result<crate::linear::SparseLu, CmsError> {
+    let ni6 = k_ii.rows();
+    let mut kiic = Mat::zeros(ni6 + nci, ni6 + nci);
+    kiic.set_block(0, 0, k_ii);
+    for &(i, j, v) in cq_ii {
+        kiic.set(ni6 + i, j, v);
+        kiic.set(j, ni6 + i, v);
+    }
+    kiic.factor().ok_or(CmsError::Singular)
 }
 
 /// Columns `-K⁻¹ b` for each column `b` of `rhs`: the static modes (`b` from `[K_IB; s Cq_IB]`)

@@ -67,6 +67,25 @@ impl CmsSystem {
         self.time
     }
 
+    /// Replace the reduced assembly, for one loaded by [CmsAssembly::load_reduced_model]. Rejects
+    /// an assembly of other sizes (boundary items, internal items, modal coordinates); the time,
+    /// the applied loads and the gravity are kept.
+    pub fn set_assembly(&mut self, assembly: CmsAssembly) -> Result<(), CmsError> {
+        if assembly.sizes() != self.assembly.sizes() {
+            return Err(CmsError::InvalidInput);
+        }
+        self.assembly = assembly;
+        Ok(())
+    }
+
+    /// Stop the assembly (`ChCmsAssembly::ForceToRest`): zero velocities of the boundary items,
+    /// zero modal velocities and accelerations.
+    pub fn force_to_rest(&mut self) -> Result<(), CmsError> {
+        self.assembly.force_to_rest()?;
+        self.accelerations.fill(0.);
+        Ok(())
+    }
+
     /// Modal accelerations of the last step, `(q_dt(new) - q_dt(old)) / dt`
     /// (`IntStateGatherAcceleration`, `GetModalCoordinatesAccLevel`).
     pub fn accelerations(&self) -> &[f64] {

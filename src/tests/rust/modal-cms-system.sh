@@ -12,7 +12,9 @@
 #   2,3,boundary,active,item 1,item 2,Cq: a link, Cq with 12 columns (item 1, then item 2);
 #   3,M,K,R,Cq: GetSubassemblyMatrices;
 #   4,settings, F0, x0, eigenvalues, eigenvectors, frequencies, the reduced model (Psi, M, K, R);
-#   5,step,time,state x,state v,modal accelerations,floating frame, after each DoStepDynamics.
+#   5,step,time,state x,state v,modal accelerations,floating frame, after each DoStepDynamics;
+#   6,fill,Md,err: IntLoadLumpedMass_Md with c = 0.7 into Md filled with `fill`, err from 0.5;
+#   7,state x,state v,modal accelerations: after ForceToRest.
 set -euo pipefail
 build=$(realpath "${1:?Provide a Chrono_core and Chrono_modal shared build directory}")
 mkdir -p "${2:?Provide an output directory}"
@@ -346,6 +348,27 @@ void Run() {
         emit(F.GetRot());
         out << '\n';
     }
+    // Lumped mass of the reduced assembly, scaled by c = 0.7, into a zero vector and into one
+    // that already holds 0.25 per entry, with err starting at 0.5; then ForceToRest.
+    const unsigned int nv = 6 * nb + nm;
+    for (double fill : {0.0, 0.25}) {
+        ChVectorDynamic<> Md = ChVectorDynamic<>::Constant(nv, fill);
+        double err = 0.5;
+        a.IntLoadLumpedMass_Md(a.GetOffset_w(), Md, err, 0.7);
+        out << 6 << ',' << fill;
+        emit(Md);
+        out << ',' << err << '\n';
+    }
+    a.ForceToRest();
+    ChState x(7 * nb + nm, nullptr);
+    ChStateDelta v(nv, nullptr);
+    double t;
+    a.IntStateGather(0, x, 0, v, t);
+    out << 7;
+    emit(x);
+    emit(v);
+    emit(a.m_modal_q_dtdt);
+    out << '\n';
 }
 
 int main(int argc, char** argv) {

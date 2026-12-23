@@ -22679,6 +22679,35 @@ export async function createCmsItems(source) {
             check(size > 0);
             return state(reader(geometryResult(wasm, size)));
         },
+        // ForceToRest: zero velocities of the boundary items, modal velocities and accelerations.
+        forceToRest() {
+            check(system);
+            const size = wasm.cms_system_rest();
+            check(size > 0);
+            return state(reader(geometryResult(wasm, size)));
+        },
+        // IntLoadLumpedMass_Md with factor c into a vector holding `fill` per entry, err from `err`; compiledQuirks
+        // keeps Chrono's error estimate (the sum of every entry of the vector but the first).
+        lumpedMass({ c = 1, fill = 0, err = 0, compiledQuirks = false } = {}) {
+            check(system && [c, fill, err].every(Number.isFinite) && typeof compiledQuirks === "boolean");
+            const size = wasm.cms_system_lumped_mass(c, fill, err, compiledQuirks);
+            check(size > 0);
+            const data = geometryResult(wasm, size);
+            return { md: data.slice(0, size - 1), err: data[size - 1] };
+        },
+        // SaveReducedModel: the reduced assembly with its state, as bytes; LoadReducedModel puts such an archive
+        // (of the same sizes) in place of the reduced assembly and returns the state.
+        saveReducedModel() {
+            check(system);
+            return readBytes(wasm, wasm.cms_system_save());
+        },
+        loadReducedModel(bytes) {
+            check(system && bytes instanceof Uint8Array && bytes.length >= 16);
+            writeBytes(wasm, bytes);
+            const size = wasm.cms_system_load();
+            check(size > 0);
+            return state(reader(geometryResult(wasm, size)));
+        },
     };
 }
 
