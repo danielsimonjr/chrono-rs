@@ -2558,6 +2558,31 @@ of the tables: the restart of CG every 100 iterations lies beyond the longest
 run, and the product has no sub-block of a SPINNING stage below its layout.
 `ComputeImpulses` has no Wasm export.
 
+### Multicore NSC time step
+
+`multicore_contact::system::SystemNsc` is the time step of
+ChSystemMulticoreNSC: `UpdateRigidBodies` (the velocity read through Gl of
+the stored quaternion derivative, hf with gravity and the gyroscopic torque),
+the multicore collision system, the composite material of
+`ChContactContainerMulticoreNSC::AddContact` (the default composition laws),
+the rows of ChConstraintRigidRigid, the NORMAL, SLIDING and SPINNING stages
+of `RunTimeStep` with `SetR`, `ComputeImpulses` and the scatter with
+`VariablesQbIncrementPosition` and `VariablesQbSetSpeed`. The
+[C++ comparison](tests/multicore_nsc.rs) replays 50 compiled steps of a stack
+of three boxes and two spheres that settles and 50 of a sphere with rolling
+and spinning friction, a spinning box with a full inertia tensor and a second
+sphere on a slope; contacts, iterations, residual and every position,
+quaternion and velocity agree bit for bit, natively and through
+`createMulticoreSystem` in Wasm. ChSettings.h documents `solver_type` as the
+solver of the step, but the compiled step runs the solver of the last
+`ChangeSolverType` (APGD by default); the port follows the field unless the
+system is built with `compiled_quirks`, and accepts CG and MINRES, for which
+`ChangeSolverType` creates no solver. A step that fails leaves the system
+unchanged; contact forces of the last step follow `CalculateContactForces`.
+A Wasm step takes at most 8192 contacts: 2048 boxes on a floor use 39.6 MiB.
+Bilateral constraints, shafts, motors and 3-DOF containers are not part of
+the step.
+
 ### Blender scene options
 
 To show mate axes, provide `frameLinks` with a list for each frame.

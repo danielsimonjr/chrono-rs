@@ -23047,6 +23047,71 @@ export async function createM113TrackPair(source, options = {}) {
     };
 }
 
+// ChSystemMulticoreNSC: rigid bodies with primitive collision shapes, the
+// multicore collision system and the staged NSC solve. Settings follow
+// ChSettings.h; `solver` is ChangeSolverType, `settingsSolver` the field
+// of the settings (used by the step unless compiledQuirks is set).
+export async function createMulticoreSystem(source, {
+    gravity = [0, 0, -9.81], envelope = 0, bins = [10, 10, 10], mode = "sliding", iterations = {}, alpha = .2, recoverySpeed = .6,
+    tolerance = 1e-4, fullInertia = true, solver, settingsSolver, compiledQuirks = false, bodies = [],
+} = {}) {
+    const modes = ["normal", "sliding", "spinning"];
+    const solvers = ["apgd", "apgdref", "bb", "spgqp", "jacobi", "gauss-seidel", "cg", "minres"];
+    const shapes = { sphere: 0, ellipsoid: 1, box: 2, roundedBox: 3, cylinder: 4, roundedCylinder: 5, capsule: 6, cone: 14 };
+    const { normal = 0, sliding = 100, spinning = 0 } = iterations;
+    const kind = solvers.indexOf(settingsSolver ?? solver ?? "apgd");
+    check(modes.includes(mode) && kind >= 0 && (solver === undefined || solvers.includes(solver)));
+    check(Array.isArray(bodies) && bodies.length <= 4096);
+    const wasm = await instantiate(source);
+    wasm.multicore_nsc_create(Boolean(compiledQuirks));
+    writeVectors(wasm, wasm.mesh_values, [...vector(gravity), envelope, ...vector(bins), modes.indexOf(mode), normal, sliding, spinning,
+        alpha, recoverySpeed, tolerance, fullInertia ? 1 : 0, kind]);
+    check(wasm.multicore_nsc_configure());
+    if (solver !== undefined) check(wasm.multicore_nsc_change_solver(solvers.indexOf(solver)));
+    for (const b of bodies) {
+        const {
+            mass = 1, inertia = [1, 1, 1], products = [0, 0, 0], position = [0, 0, 0], rotation = [1, 0, 0, 0],
+            velocity = [0, 0, 0], angularVelocity = [0, 0, 0], fixed = false, collide = true, shapes: list = [],
+        } = b;
+        check(Array.isArray(list) && list.length <= 64 && rotation.length === 4);
+        const records = list.flatMap(({ type, size = [], position: p = [0, 0, 0], rotation: q = [1, 0, 0, 0], material = {} }) => {
+            check(type in shapes && size.length <= 4 && q.length === 4);
+            const {
+                friction = .6, cohesion = 0, compliance = 0, complianceT = 0, rolling = 0, spinning = 0,
+                complianceRolling = 0, complianceSpinning = 0,
+            } = material;
+            return [shapes[type], ...[0, 1, 2, 3].map(i => size[i] ?? 0), ...vector(p), ...q, friction, cohesion,
+                compliance, complianceT, rolling, spinning, complianceRolling, complianceSpinning];
+        });
+        writeVectors(wasm, wasm.mesh_values, [mass, ...vector(inertia), ...vector(products), ...vector(position),
+            ...rotation, ...vector(velocity), ...vector(angularVelocity), fixed ? 1 : 0, collide ? 1 : 0], records);
+        check(wasm.multicore_nsc_add_body(list.length) >= 0);
+    }
+    const count = bodies.length;
+    return {
+        step(dt) {
+            check(Number.isFinite(dt) && dt > 0);
+            const out = geometryResult(wasm, wasm.multicore_nsc_step(dt));
+            check(out.length === 4 + 13 * count);
+            const state = Array.from({ length: count }, (_, i) => {
+                const k = 4 + 13 * i;
+                return {
+                    position: Array.from(out.subarray(k, k + 3)), rotation: Array.from(out.subarray(k + 3, k + 7)),
+                    velocity: Array.from(out.subarray(k + 7, k + 10)), angularVelocity: Array.from(out.subarray(k + 10, k + 13)),
+                };
+            });
+            return { contacts: out[0], iterations: out[1], residual: out[2], time: out[3], bodies: state };
+        },
+        contactForces() {
+            const out = geometryResult(wasm, wasm.multicore_nsc_forces());
+            return Array.from({ length: count }, (_, i) => ({
+                force: Array.from(out.subarray(6 * i, 6 * i + 3)), torque: Array.from(out.subarray(6 * i + 3, 6 * i + 6)),
+            }));
+        },
+        memory: () => wasm.memory.buffer.byteLength,
+    };
+}
+
 // Frictionless NSC spheres. Wasm runs contact partitions serially, with
 // the same canonical impulse accumulation order as native worker threads.
 export async function createMulticoreSpheres(source, {

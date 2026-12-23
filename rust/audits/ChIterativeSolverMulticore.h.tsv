@@ -1,12 +1,12 @@
 name	line	rust	js	evidence
 ChIterativeSolverMulticore	37	missing: the shared multicore solver base is not ported as a type; its NSC pieces live in rust/src/multicore_contact.rs	missing	missing: no fixture of the base class itself.
-RunTimeStep	44	missing: no full multicore time step yet	missing	missing: the settled NSC and SMC stacks are not ported.
-ComputeImpulses	46	rust/src/multicore_contact/constraints.rs RigidRigid::velocity	missing: no export returns the velocity	rust/tests/multicore_solvers.rs — v = M_invk + M^-1 D γ with the built rows of three compiled steps, entry by entry; the integration is not ported.
+RunTimeStep	44	rust/src/multicore_contact/system.rs SystemNsc::step (NSC)	createMulticoreSystem step	rust/tests/multicore_nsc.rs + rust/tests/multicore_nsc.mjs — NORMAL, SLIDING and SPINNING stages with SetR and the iteration count of maxd_hist; the SMC step remains.
+ComputeImpulses	46	rust/src/multicore_contact/constraints.rs RigidRigid::velocity, called by SystemNsc::step	createMulticoreSystem step	rust/tests/multicore_nsc.rs + rust/tests/multicore_nsc.mjs — the velocities of 100 compiled steps; rust/tests/multicore_solvers.rs entry by entry.
 ComputeInvMassMatrix	49	rust/src/multicore_contact/constraints.rs RigidRigid::new and free_velocity	buildMulticoreContacts	rust/tests/multicore_solvers.rs + rust/tests/multicore_solvers.mjs — M^-1 with the full tensor and M_invk = v + M^-1 hf of three compiled steps.
 ComputeMassMatrix	51	missing	missing	missing: not used by the ported paths.
 PerformStabilization	53	missing	missing	missing: bilateral stabilization is not ported.
 GetResidual	55	missing	missing	missing: not exposed.
-ChIterativeSolverMulticoreNSC	70	rust/src/multicore_contact/sliding.rs	createMulticoreSliding	rust/tests/multicore_bin.rs + rust/tests/multicore_bin.mjs — the APGD rigid contact scenes of the existing multicore tables.
+ChIterativeSolverMulticoreNSC	70	rust/src/multicore_contact/system.rs SystemNsc::step	createMulticoreSystem	rust/tests/multicore_nsc.rs + rust/tests/multicore_nsc.mjs — the compiled step; rust/tests/multicore_bin.rs covers the older sliding scenes.
 ChangeSolverType	90	rust/src/multicore_contact/settings.rs SolverType with rust/src/multicore_contact/solver.rs SchurProblem::solve	solveMulticoreContacts	rust/tests/multicore_solvers.rs + rust/tests/multicore_solvers.mjs — every solver of ChSolverMulticore.h, compared after 1, 10 and 100 iterations.
 ChIterativeSolverMulticoreSMC	98	rust/src/multicore_contact/smc.rs body_forces	createMulticoreSmc	rust/tests/multicore_smc.rs + rust/tests/multicore_smc.mjs and rust/tests/multicore_smc_history.rs — forces of every model and ProcessContacts steps; hf += h·F and the full SMC step remain.
 ProcessContacts	112	rust/src/multicore_contact/smc.rs body_forces	createMulticoreSmc step	rust/tests/multicore_smc_history.rs + rust/tests/multicore_smc_history.mjs — 36 steps of the compiled ProcessContacts with multistep histories: touch reset, slot release of contacts that end or separate, overflow and refill of 20 slots, per-body totals sorted stably by body.

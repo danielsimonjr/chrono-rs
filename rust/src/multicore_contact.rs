@@ -10,6 +10,7 @@ pub mod sliding;
 pub mod smc;
 pub mod solver;
 pub mod spheres;
+pub mod system;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
