@@ -9641,6 +9641,17 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                     const code = ["forward", "neutral", "reverse"].indexOf(mode);
                     check(code >= 0 && wasm.wheeled_sync_drive_mode(code));
                 },
+                // ChWheeledVehicle::LockAxleDifferential: axle 0 (front), 1 (rear) or -1 (every driven axle);
+                // after disconnectDriveline the axle clutches stay open.
+                lockAxleDifferential(axle, lock) {
+                    check(Number.isInteger(axle) && axle >= -1 && typeof lock === "boolean");
+                    check(wasm.wheeled_sync_lock_differential(0, axle, lock ? 1 : 0));
+                },
+                // ChWheeledVehicle::LockCentralDifferential of a two-axle driveline.
+                lockCentralDifferential(lock) {
+                    check(typeof lock === "boolean");
+                    check(wasm.wheeled_sync_lock_differential(1, 0, lock ? 1 : 0));
+                },
                 // ChWheeledVehicle::ApplyParkingBrake: lock (true) or free the spindles of the axles whose
                 // suspension is not steerable; returns ParkingBrake.
                 applyParkingBrake(lock) {

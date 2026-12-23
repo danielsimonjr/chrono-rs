@@ -1146,7 +1146,7 @@ item or a test that never names the item.
 | [ChAntirollBar.h](ChAntirollBar.h.tsv) | 7 | 2 | 2 | 2 | 0 |
 | [ChAxle.h](ChAxle.h.tsv) | 9 | 4 | 9 | 9 | 0 |
 | [ChBrake.h](ChBrake.h.tsv) | 12 | 2 | 2 | 2 | 0 |
-| [ChDrivelineWV.h](ChDrivelineWV.h.tsv) | 8 | 1 | 7 | 3 | 0 |
+| [ChDrivelineWV.h](ChDrivelineWV.h.tsv) | 8 | 1 | 5 | 3 | 0 |
 | [ChSpindle.h](ChSpindle.h.tsv) | 7 | 2 | 2 | 2 | 5 |
 | [ChSteering.h](ChSteering.h.tsv) | 11 | 2 | 2 | 2 | 2 |
 | [ChSubchassis.h](ChSubchassis.h.tsv) | 8 | 0 | 0 | 1 | 0 |
@@ -1154,15 +1154,15 @@ item or a test that never names the item.
 | [ChTire.h](ChTire.h.tsv) | 51 | 14 | 14 | 14 | 6 |
 | [ChWheel.h](ChWheel.h.tsv) | 33 | 14 | 15 | 14 | 3 |
 | [ChWheeledTrailer.h](ChWheeledTrailer.h.tsv) | 16 | 9 | 9 | 9 | 0 |
-| [ChWheeledVehicle.h](ChWheeledVehicle.h.tsv) | 51 | 21 | 41 | 41 | 0 |
+| [ChWheeledVehicle.h](ChWheeledVehicle.h.tsv) | 51 | 21 | 39 | 39 | 0 |
 | [AntirollBarRSD.h](AntirollBarRSD.h.tsv) | 20 | 1 | 1 | 1 | 6 |
 | [ChAntirollBarRSD.h](ChAntirollBarRSD.h.tsv) | 23 | 4 | 4 | 4 | 6 |
 | [BrakeShafts.h](BrakeShafts.h.tsv) | 8 | 1 | 1 | 1 | 0 |
 | [BrakeSimple.h](BrakeSimple.h.tsv) | 6 | 1 | 1 | 1 | 0 |
 | [ChBrakeShafts.h](ChBrakeShafts.h.tsv) | 13 | 3 | 3 | 3 | 0 |
 | [ChBrakeSimple.h](ChBrakeSimple.h.tsv) | 14 | 2 | 2 | 2 | 0 |
-| [ChShaftsDriveline2WD.h](ChShaftsDriveline2WD.h.tsv) | 13 | 4 | 9 | 5 | 0 |
-| [ChShaftsDriveline4WD.h](ChShaftsDriveline4WD.h.tsv) | 13 | 3 | 9 | 3 | 0 |
+| [ChShaftsDriveline2WD.h](ChShaftsDriveline2WD.h.tsv) | 13 | 2 | 6 | 2 | 0 |
+| [ChShaftsDriveline4WD.h](ChShaftsDriveline4WD.h.tsv) | 13 | 2 | 6 | 2 | 0 |
 | [ChShaftsDriveline6WD.h](ChShaftsDriveline6WD.h.tsv) | 13 | 3 | 12 | 12 | 0 |
 | [ChShaftsDriveline8WD.h](ChShaftsDriveline8WD.h.tsv) | 13 | 3 | 12 | 12 | 0 |
 | [ChSimpleDriveline.h](ChSimpleDriveline.h.tsv) | 10 | 4 | 10 | 9 | 0 |
@@ -1261,7 +1261,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 25437 | 9910 | 11679 | 11218 | 2266 |
+| **All reviewed declarations** | 25437 | 9907 | 11669 | 11212 | 2266 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

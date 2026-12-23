@@ -178,6 +178,25 @@ pub extern "C" fn wheeled_sync_disconnect() -> bool {
         .unwrap_or(false)
 }
 
+/// `LockAxleDifferential(axle, lock != 0)` with `axle` -1 for every driven
+/// axle, or `LockCentralDifferential(0, lock != 0)` when `central` is 1.
+/// False, with the train unchanged, without a vehicle, for an axle that is
+/// not driven, a driveline without a central differential or a flag above 1.
+#[no_mangle]
+pub extern "C" fn wheeled_sync_lock_differential(central: u32, axle: i32, lock: u32) -> bool {
+    if central > 1 || lock > 1 || axle < -1 {
+        return false;
+    }
+    let axle = usize::try_from(axle).ok();
+    with_vehicle(|car| {
+        TRAIN.with_borrow_mut(|train| match central {
+            1 => car.lock_central_differential(train, lock == 1).is_some(),
+            _ => car.lock_axle_differential(train, axle, lock == 1).is_some(),
+        })
+    })
+    .unwrap_or(false)
+}
+
 /// `ApplyParkingBrake(lock != 0)`: locks or frees the spindles of the axles
 /// whose suspension is not steerable. Returns 1 for a brake that is now on,
 /// 0 for one that is now off, -1 without a vehicle or when a hub joint no

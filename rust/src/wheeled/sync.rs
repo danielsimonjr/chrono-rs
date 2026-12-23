@@ -193,6 +193,61 @@ impl WheeledVehicle {
         Some(())
     }
 
+    /// `LockAxleDifferential(axle, lock)`: engage (modulation 1) or release
+    /// (0) the locking clutch of the differential of axle `axle` (0 front, 1
+    /// rear), or of every driven axle for None (`axle = -1`). Each clutch
+    /// transmits at most the locking torque of the driveline file. A single
+    /// driven axle has one differential, which any index addresses, as
+    /// ChShaftsDriveline2WD ignores the argument. With two driven axles, an
+    /// axle that is not driven is refused, where ChShaftsDriveline4WD prints a
+    /// warning and changes nothing. After [Self::disconnect_driveline] the
+    /// axle clutches are disabled and stay open. None, with the train
+    /// unchanged, for such an axle or IDs that do not match the train.
+    pub fn lock_axle_differential(
+        &self,
+        train: &mut Train,
+        axle: Option<usize>,
+        lock: bool,
+    ) -> Option<()> {
+        let line = &self.car.line;
+        let first = line.differentials.len().checked_sub(line.carriers.len())?;
+        let clutches = line.locks.get(first..)?;
+        let chosen: Vec<usize> = match (clutches, axle) {
+            ([one], _) => vec![*one],
+            (all, None) => all.to_vec(),
+            (all, Some(axle)) => {
+                let k = self.car.driven.iter().position(|&a| a == axle)?;
+                vec![*all.get(k)?]
+            }
+        };
+        let modulation = if lock && !self.disconnected { 1. } else { 0. };
+        Self::set_clutches(train, &chosen, modulation)
+    }
+
+    /// `LockCentralDifferential(0, lock)`: engage or release the locking
+    /// clutch of the central differential of a two-axle driveline, which
+    /// [Self::disconnect_driveline] leaves enabled, as the compiled
+    /// ChShaftsDriveline4WD::Disconnect does. None, with the train unchanged,
+    /// for a driveline without a central differential (ChShaftsDriveline2WD
+    /// prints a warning) or IDs that do not match the train.
+    pub fn lock_central_differential(&self, train: &mut Train, lock: bool) -> Option<()> {
+        let line = &self.car.line;
+        if line.carriers.len() != 2 || line.differentials.len() != 3 || !line.groups.is_empty() {
+            return None;
+        }
+        Self::set_clutches(train, &line.locks[..1], if lock { 1. } else { 0. })
+    }
+
+    /// `ChShaftsClutch::SetModulation` on each clutch, all or none.
+    fn set_clutches(train: &mut Train, clutches: &[usize], value: f64) -> Option<()> {
+        let mut trial = train.clone();
+        for &id in clutches {
+            trial.set_clutch_modulation(id, value).then_some(())?;
+        }
+        *train = trial;
+        Some(())
+    }
+
     /// True after [Self::disconnect_driveline].
     pub fn is_driveline_disconnected(&self) -> bool {
         self.disconnected
