@@ -982,7 +982,7 @@ item or a test that never names the item.
 | [ChMetalSceneBuilder.h](ChMetalSceneBuilder.h.tsv) | 7 | 7 | 7 | 7 | 0 |
 | [ChOrbitCameraControl.h](ChOrbitCameraControl.h.tsv) | 4 | 0 | 0 | 4 | 0 |
 | [ChMetalPhysCamOpsMSL.h](ChMetalPhysCamOpsMSL.h.tsv) | 5 | 5 | 5 | 5 | 0 |
-| [ChMetalRTShaderMSL.h](ChMetalRTShaderMSL.h.tsv) | 18 | 18 | 18 | 18 | 0 |
+| [ChMetalRTShaderMSL.h](ChMetalRTShaderMSL.h.tsv) | 18 | 17 | 17 | 17 | 0 |
 | [ChFilterOptixRender.h](ChFilterOptixRender.h.tsv) | 7 | 7 | 7 | 7 | 0 |
 | [ChNVDBVolume.h](ChNVDBVolume.h.tsv) | 6 | 6 | 6 | 6 | 0 |
 | [ChOptixDefinitions.h](ChOptixDefinitions.h.tsv) | 32 | 32 | 32 | 32 | 0 |
@@ -1341,7 +1341,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 26377 | 10083 | 11873 | 11359 | 2300 |
+| **All reviewed declarations** | 26377 | 10082 | 11872 | 11358 | 2300 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

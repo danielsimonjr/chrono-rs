@@ -6,7 +6,10 @@ use super::{
     sensors::decode_lens,
 };
 use crate::{
-    camera::{sensor_fov, PhysCamera, PhysControl, PhysFilters, PhysGains, PhysModel, PhysNoise},
+    camera::{
+        despeckle, sensor_fov, PhysCamera, PhysControl, PhysFilters, PhysGains, PhysModel,
+        PhysNoise,
+    },
     image::{physical::Curve, unit16},
 };
 use std::cell::RefCell;
@@ -42,6 +45,16 @@ pub extern "C" fn camera_intrinsics(
 #[no_mangle]
 pub extern "C" fn camera_sensor_fov(sensor_width: f32, focal_length: f32) -> f32 {
     sensor_fov(sensor_width, focal_length).unwrap_or(f32::NAN)
+}
+
+/// `denoiseMain` of the Metal back-end, see [despeckle], on the RGBA floats
+/// of the image input, in place. Returns the number of values in the image
+/// output, 0 for an invalid image with the input unchanged.
+#[no_mangle]
+pub extern "C" fn camera_despeckle(width: usize, height: usize, compiled_quirks: bool) -> usize {
+    FLOATS.with_borrow_mut(|rgba| {
+        despeckle(width, height, rgba, compiled_quirks).map_or(0, |()| rgba.len())
+    })
 }
 
 thread_local! {

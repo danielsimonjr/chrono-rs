@@ -10620,6 +10620,27 @@ export async function cameraIntrinsicMatrix(source, options) {
     return { matrix: [0, 1, 2].map(i => Array.from(k.subarray(3 * i, 3 * i + 3))), fov: Math.fround(fov) };
 }
 
+// denoiseMain, the despeckle pass of the Metal back-end of Chrono::Sensor, on
+// `rgba` (width * height pixels of four numbers, rows in either order): each
+// color moves toward the mean of its 3 x 3 neighbourhood by a factor that
+// grows with the range of the neighbourhood; the fourth value passes. The
+// documented default first clamps a color to the range of its neighbours;
+// compiledQuirks leaves it, as the compiled kernel does. Returns a
+// Float32Array.
+export async function despeckleImage(source, { width, height, rgba, compiledQuirks = false, ...unknown }) {
+    check(Object.keys(unknown).length === 0 && typeof compiledQuirks === "boolean");
+    check([width, height].every(v => Number.isInteger(v) && v >= 1) && width * height <= 2 ** 21);
+    check((rgba instanceof Float32Array || rgba instanceof Float64Array || Array.isArray(rgba))
+        && rgba.length === 4 * width * height);
+    const wasm = await instantiate(source);
+    const at = wasm.image_input(true, rgba.length) >>> 0;
+    check(at !== 0);
+    new Float32Array(wasm.memory.buffer, at, rgba.length).set(rgba);
+    const size = wasm.camera_despeckle(width, height, compiledQuirks);
+    check(size === rgba.length);
+    return new Float32Array(wasm.memory.buffer, wasm.image_output(true) >>> 0, size).slice();
+}
+
 // Read a camera, lidar or radar file of ChSensorUtilsJSON (at most 1 MiB, at
 // most 256 filters): { template, updateRate, lag, collectionWindow (null when
 // the file sets none), settings, filters: [{ filter, arguments, named }] }.

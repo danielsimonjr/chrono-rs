@@ -137,6 +137,83 @@ impl Denoiser {
     }
 }
 
+/// `denoiseMain` of the Metal back-end of Chrono::Sensor
+/// (metal/shaders/ChMetalRTShaderMSL.h), the despeckle pass that its color
+/// camera runs with `use_denoiser`. Each pixel takes the range and the mean
+/// of itself and its 8 neighbours (edges repeat the border pixels) and moves
+/// toward the mean by `k = clamp((r - 0.05) 3.5, 0, 0.9)`, with `r` the
+/// largest range of the three channels: flat regions keep their colors,
+/// noisy ones are smoothed. The fourth value of each pixel passes unchanged.
+/// The arithmetic is the one of the kernel in f32, in its order.
+///
+/// `rgba` holds `width` times `height` pixels of four f32 values, rows in
+/// either order. The comment of the kernel says that it clamps each pixel to
+/// the range of its neighbours to remove isolated speckles; the code does
+/// not, so a speckle in a flat region stays and spreads into its neighbours.
+/// The documented default clamps the colors of the pixel to the range of its
+/// neighbours before the blend; `compiled_quirks` gives the compiled result.
+/// `None`, with the image unchanged, for another size, more than
+/// [crate::lidar::MAX_RAYS] pixels, a value that is not finite or a lack of
+/// memory. One copy of the image is the extra memory.
+pub fn despeckle(
+    width: usize,
+    height: usize,
+    rgba: &mut [f32],
+    compiled_quirks: bool,
+) -> Option<()> {
+    let count = width.checked_mul(height)?;
+    let valid = (1..=crate::lidar::MAX_RAYS).contains(&count)
+        && count.checked_mul(4) == Some(rgba.len())
+        && rgba.iter().all(|v| v.is_finite());
+    if !valid {
+        return None;
+    }
+    let mut source = Vec::new();
+    source.try_reserve_exact(rgba.len()).ok()?;
+    source.extend_from_slice(rgba);
+    let read = |x: usize, y: usize| {
+        let i = 4 * (y * width + x);
+        [source[i], source[i + 1], source[i + 2]]
+    };
+    for y in 0..height {
+        for x in 0..width {
+            let centre = read(x, y);
+            let (mut low, mut high, mut sum) = ([1e9_f32; 3], [-1e9_f32; 3], centre);
+            let mut count = 1;
+            for dy in -1..=1_isize {
+                for dx in -1..=1_isize {
+                    if dx == 0 && dy == 0 {
+                        continue;
+                    }
+                    let qx = x.saturating_add_signed(dx).min(width - 1);
+                    let qy = y.saturating_add_signed(dy).min(height - 1);
+                    let s = read(qx, qy);
+                    for c in 0..3 {
+                        low[c] = low[c].min(s[c]);
+                        high[c] = high[c].max(s[c]);
+                        sum[c] += s[c];
+                    }
+                    count += 1;
+                }
+            }
+            let mean = sum.map(|v| v / count as f32);
+            let range = [0, 1, 2].map(|c| high[c] - low[c]);
+            let r = range[0].max(range[1].max(range[2]));
+            let k = ((r - 0.05) * 3.5).max(0.).min(0.9);
+            let i = 4 * (y * width + x);
+            for c in 0..3 {
+                let own = if compiled_quirks {
+                    centre[c]
+                } else {
+                    centre[c].max(low[c]).min(high[c])
+                };
+                rgba[i + c] = own + (mean[c] - own) * k;
+            }
+        }
+    }
+    Some(())
+}
+
 // One pixel of one pass.
 fn filtered(
     width: usize,
