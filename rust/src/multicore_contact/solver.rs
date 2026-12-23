@@ -17,17 +17,21 @@
 //! `lambda_max` and the vector of the power iteration) is a
 //! [`SolverMemory`]; `cache_step_length`, `use_power_iteration`,
 //! `update_rhs` and `compute_N` act through [`SchurProblem::solve_with`].
-//! 3-DOF nodes are not ported.
+//! The rows of a 3-DOF particle container follow the bilateral rows
+//! ([`NodeRows`]); Jacobi and Gauss-Seidel refuse them.
 
 use super::settings::{SolverMeasures, SolverSettings, SolverType};
-use super::{project_one, Contact, Mode};
+use super::{cone, project_one, Contact, Mode};
 use crate::utils_validation::{eigen_dot as dot, eigen_sum};
 
 /// Largest number of contacts that [`SchurProblem::new`] accepts (the
 /// contact limit of the sphere step).
 pub const MAX_CONTACTS: usize = 65_536;
-/// Largest number of velocity unknowns.
-pub const MAX_DOF: usize = 6 * 4096;
+/// Largest number of velocity unknowns: six per body and three per
+/// particle.
+pub const MAX_DOF: usize = 6 * super::constraints::MAX_BODIES + 3 * super::particles::MAX_PARTICLES;
+/// Largest number of rows of a 3-DOF container.
+pub const MAX_NODE_ROWS: usize = 1 << 18;
 /// Largest number of stored entries of each input matrix.
 pub const MAX_ENTRIES: usize = 1 << 20;
 /// Largest work of one Jacobi or Gauss-Seidel solve: the iteration count
@@ -240,6 +244,107 @@ fn largest_eigenvalue(
     lambda
 }
 
+/// The rows of a 3-DOF container after the bilateral rows, as
+/// `ChParticleContainer::Project` reads them: one rigid-particle contact
+/// per entry of `boundary` (composed friction and cohesion) with two
+/// tangent rows each when `boundary_friction`, then `pairs`
+/// particle-particle contacts with the container's friction and cohesion
+/// (two tangent rows each when the friction is not zero), then `free` rows
+/// without projection (the density and viscous rows of
+/// `ChFluidContainer`). `particles` is the particle count that `SetR`
+/// reads.
+///
+/// With `compiled_quirks` false a stage below `solver_mode` keeps these
+/// rows in its product and right-hand side; with true it gives the
+/// compiled result: `ChSchurProduct` leaves them out of a sub-stage
+/// product (their output is zero, ChSchurProduct.cpp:81) and `SetR`
+/// keeps `3 nfc + particles` rows from their start, whatever their number
+/// (ChIterativeSolverMulticoreNSC.cpp:327-330); a stage that would read
+/// past the rows is refused.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NodeRows {
+    pub boundary: Vec<[f64; 2]>,
+    pub boundary_friction: bool,
+    pub pairs: usize,
+    pub pair_friction: f64,
+    pub pair_cohesion: f64,
+    /// Rows after the pairs that no projection acts on (the density and
+    /// viscous rows of a fluid).
+    pub free: usize,
+    pub particles: usize,
+    pub compiled_quirks: bool,
+}
+
+impl NodeRows {
+    fn boundary_rows(&self) -> usize {
+        self.boundary.len() * if self.boundary_friction { 3 } else { 1 }
+    }
+
+    /// Number of rows.
+    pub fn rows(&self) -> usize {
+        self.boundary_rows() + self.pairs * if self.pair_friction != 0. { 3 } else { 1 } + self.free
+    }
+
+    fn valid(&self) -> bool {
+        let ok = |v: f64| v.is_finite() && v >= 0. && (v * v).is_finite();
+        self.boundary.iter().flatten().all(|&v| ok(v))
+            && ok(self.pair_friction)
+            && ok(self.pair_cohesion)
+    }
+
+    // ProjectRigidParticleBoundary, then the pair projection of
+    // ChParticleContainer::Project, on the rows from `start`.
+    fn project(&self, start: usize, x: &mut [f64]) {
+        let nfc = self.boundary.len();
+        let clamp = |g: f64, coh: f64| {
+            let g = g + coh;
+            if g < 0. {
+                0.
+            } else {
+                g - coh
+            }
+        };
+        for (i, &[mu, coh]) in self.boundary.iter().enumerate() {
+            let n = start + i;
+            if !self.boundary_friction {
+                x[n] = clamp(x[n], coh);
+                continue;
+            }
+            let t = start + nfc + 2 * i;
+            if mu == 0. {
+                x[n] = clamp(x[n], coh);
+                x[t] = 0.;
+                x[t + 1] = 0.;
+                continue;
+            }
+            let g = x[n] + coh;
+            let mut out = g;
+            let mut tangent = [x[t], x[t + 1]];
+            cone(g, &mut out, &mut tangent, mu);
+            x[n] = out - coh;
+            x[t] = tangent[0];
+            x[t + 1] = tangent[1];
+        }
+        let first = start + self.boundary_rows();
+        let (mu, coh) = (self.pair_friction, self.pair_cohesion);
+        for i in 0..self.pairs {
+            let n = first + i;
+            if mu == 0. {
+                x[n] = clamp(x[n], coh);
+                continue;
+            }
+            let t = first + self.pairs + 2 * i;
+            let g = x[n] + coh;
+            let mut out = g;
+            let mut tangent = [x[t], x[t + 1]];
+            cone(g, &mut out, &mut tangent, mu);
+            x[n] = out - coh;
+            x[t] = tangent[0];
+            x[t + 1] = tangent[1];
+        }
+    }
+}
+
 /// The rigid contact problem that `ChIterativeSolverMulticoreNSC` builds:
 /// `D^T` and `M^-1 D` (Eigen row-major storage), the compliance diagonal
 /// `E` and the friction and cohesion of each contact. Impulses in N·s,
@@ -250,6 +355,8 @@ pub struct SchurProblem {
     contacts: Vec<Contact>,
     // Bilateral rows after the contact rows.
     bilaterals: usize,
+    // 3-DOF rows after the bilateral rows.
+    nodes: NodeRows,
     d_t: Csr,
     m_inv_d: Csr,
     e: Vec<f64>,
@@ -283,13 +390,32 @@ impl SchurProblem {
         m_inv_d: &[(usize, usize, f64)],
         e: &[f64],
     ) -> Option<Self> {
+        let nodes = NodeRows::default();
+        Self::with_nodes(mode, contacts, bilaterals, nodes, dof, d_t, m_inv_d, e)
+    }
+
+    /// [`Self::with_bilaterals`] with the rows of a 3-DOF container after
+    /// the bilateral rows.
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_nodes(
+        mode: Mode,
+        contacts: &[[f64; 4]],
+        bilaterals: usize,
+        nodes: NodeRows,
+        dof: usize,
+        d_t: &[(usize, usize, f64)],
+        m_inv_d: &[(usize, usize, f64)],
+        e: &[f64],
+    ) -> Option<Self> {
         if contacts.len() > MAX_CONTACTS
             || dof > MAX_DOF
             || bilaterals > super::constraints::MAX_BILATERALS
+            || nodes.rows() > MAX_NODE_ROWS
+            || !nodes.valid()
         {
             return None;
         }
-        let rows = mode.width() * contacts.len() + bilaterals;
+        let rows = mode.width() * contacts.len() + bilaterals + nodes.rows();
         if e.len() != rows || !e.iter().all(|v| v.is_finite()) {
             return None;
         }
@@ -313,6 +439,7 @@ impl SchurProblem {
             mode,
             contacts: list,
             bilaterals,
+            nodes,
             d_t: Csr::new(rows, dof, d_t)?,
             m_inv_d: Csr::new(dof, rows, m_inv_d)?,
             e: e.to_vec(),
@@ -337,7 +464,17 @@ impl SchurProblem {
     /// Number of contact rows (`num_unilaterals`), where the bilateral rows
     /// start.
     pub fn unilaterals(&self) -> usize {
-        self.size() - self.bilaterals
+        self.size() - self.bilaterals - self.nodes.rows()
+    }
+
+    /// The rows of the 3-DOF container.
+    pub fn nodes(&self) -> &NodeRows {
+        &self.nodes
+    }
+
+    // The rows of the 3-DOF container in the vector.
+    fn node_range(&self) -> std::ops::Range<usize> {
+        self.unilaterals() + self.bilaterals..self.size()
     }
 
     /// `ChIterativeSolverMulticoreNSC::SetR`: rows of the stage and the
@@ -347,12 +484,26 @@ impl SchurProblem {
             return None;
         }
         let keep = stage.width() * self.contacts.len();
-        let bilateral = self.unilaterals();
+        let bilateral = self.unilaterals()..self.unilaterals() + self.bilaterals;
+        let mut nodes = self.node_range();
+        if self.nodes.compiled_quirks && stage != self.mode {
+            let end = nodes.start + 3 * self.nodes.boundary.len() + self.nodes.particles;
+            if self.nodes.rows() > 0 && end > self.size() {
+                return None;
+            }
+            nodes.end = end.min(nodes.end);
+        }
         Some(
             r_full
                 .iter()
                 .enumerate()
-                .map(|(i, &v)| if i < keep || i >= bilateral { v } else { 0. })
+                .map(|(i, &v)| {
+                    if i < keep || bilateral.contains(&i) || nodes.contains(&i) {
+                        v
+                    } else {
+                        0.
+                    }
+                })
                 .collect(),
         )
     }
@@ -402,10 +553,17 @@ impl SchurProblem {
             Mode::Sliding => 2,
             Mode::Spinning => 3,
         };
-        let bilateral = self.unilaterals()..self.size();
+        let bilateral = self.unilaterals()..self.unilaterals() + self.bilaterals;
+        let nodes = if self.nodes.compiled_quirks {
+            0..0
+        } else {
+            self.node_range()
+        };
         let mut blocks: Vec<_> = (0..used).map(|b| edges[b]..edges[b + 1]).collect();
-        if !bilateral.is_empty() {
-            blocks.push(bilateral.clone());
+        for block in [&bilateral, &nodes] {
+            if !block.is_empty() {
+                blocks.push(block.clone());
+            }
         }
         for (j, t) in tmp.iter_mut().enumerate() {
             *t = 0.;
@@ -419,7 +577,7 @@ impl SchurProblem {
                 *t += sum;
             }
         }
-        for i in (0..edges[used]).chain(bilateral) {
+        for i in (0..edges[used]).chain(bilateral).chain(nodes) {
             out[i] = self.d_t.dot_row(i, tmp) + self.e[i] * x[i];
         }
     }
@@ -449,6 +607,9 @@ impl SchurProblem {
     pub fn project(&self, stage: Mode, x: &mut [f64]) {
         for i in 0..self.contacts.len() {
             self.project_single(stage, i, x);
+        }
+        if self.nodes.rows() > 0 {
+            self.nodes.project(self.node_range().start, x);
         }
     }
 
@@ -573,9 +734,12 @@ impl SchurProblem {
         {
             return None;
         }
-        if (stored || matches!(kind, SolverType::Jacobi | SolverType::GaussSeidel))
-            && self.row_work()?.checked_mul(max_iter as u64)? > MAX_ROW_WORK
-        {
+        let iterative = matches!(kind, SolverType::Jacobi | SolverType::GaussSeidel);
+        if (stored || iterative) && self.row_work()?.checked_mul(max_iter as u64)? > MAX_ROW_WORK {
+            return None;
+        }
+        // The 3-DOF rows of Jacobi and Gauss-Seidel are not part of the port.
+        if iterative && self.nodes.rows() > 0 {
             return None;
         }
         let mut x = gamma.to_vec();

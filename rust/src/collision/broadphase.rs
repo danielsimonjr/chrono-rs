@@ -128,6 +128,26 @@ pub fn grid_broadphase(
     grid: GridType,
     compiled_quirks: bool,
 ) -> Option<GridOutcome> {
+    grid_broadphase_bounded(shapes, bodies, grid, compiled_quirks, None)
+}
+
+/// [`grid_broadphase`] with the box of the 3-DOF particles
+/// (`part_min_bounding_point`, `part_max_bounding_point`) merged into the
+/// bounds before the inflation, as `DetermineBoundingBox` does when the
+/// system holds particles. The box takes part only when a colliding shape
+/// makes a grid. `None` also for a non-finite or inverted box.
+pub fn grid_broadphase_bounded(
+    shapes: &[GridShape],
+    bodies: &[GridBody],
+    grid: GridType,
+    compiled_quirks: bool,
+    particles: Option<(Vec3, Vec3)>,
+) -> Option<GridOutcome> {
+    if let Some((a, b)) = particles {
+        if !valid_vec(a) || !valid_vec(b) || a.x > b.x || a.y > b.y || a.z > b.z {
+            return None;
+        }
+    }
     if shapes.len() > MAX_GRID_SHAPES || bodies.len() > MAX_GRID_BODIES {
         return None;
     }
@@ -158,6 +178,13 @@ pub fn grid_broadphase(
     for s in shapes.iter().filter(|s| colliding(s)) {
         any = true;
         let (a, b) = (axes(s.aabb_min), axes(s.aabb_max));
+        for i in 0..3 {
+            lo[i] = lo[i].min(a[i]);
+            hi[i] = hi[i].max(b[i]);
+        }
+    }
+    if let (true, Some((a, b))) = (any, particles) {
+        let (a, b) = (axes(a), axes(b));
         for i in 0..3 {
             lo[i] = lo[i].min(a[i]);
             hi[i] = hi[i].max(b[i]);

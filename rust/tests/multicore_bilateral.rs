@@ -1,12 +1,15 @@
 //! 200 compiled steps of a chain of link constraints with contacts
 //! (src/tests/rust/multicore-bilateral.sh), each replayed from the state
-//! before it with the rows that the links injected into the descriptor:
-//! ChConstraintBilateral, the bilateral block of ChSchurProduct and the
-//! MINRES stabilization on ChSchurProductBilateral, in ChSystemMulticoreNSC
-//! (three solvers) and ChSystemMulticoreSMC.
+//! before it: the rows of the ChLinkLockSpherical and ChLinkLockRevolute
+//! links that `UpdateLinks` injects into the descriptor, computed by the
+//! step and compared with the compiled rows, ChConstraintBilateral, the
+//! bilateral block of ChSchurProduct and the MINRES stabilization on
+//! ChSchurProductBilateral, in ChSystemMulticoreNSC (three solvers) and
+//! ChSystemMulticoreSMC.
 use chrono_rs::collision::system::{ModelShape, ShapeInstance};
 use chrono_rs::math::{Quat, Vec3};
 use chrono_rs::multicore_contact::constraints::BilateralRow;
+use chrono_rs::multicore_contact::links::{LinkLock, LockKind};
 use chrono_rs::multicore_contact::settings::{SolverSettings, SolverType};
 use chrono_rs::multicore_contact::system::{RigidBody, SystemNsc, SystemSmc};
 use chrono_rs::multicore_contact::Mode;
@@ -88,6 +91,46 @@ fn instance(shape: ModelShape, i: usize) -> ShapeInstance {
         position: offset(i),
         rotation: Quat::IDENTITY,
     }
+}
+
+/// The links of `chain` in the generator, initialized at the poses of the
+/// first row of a scene: a spherical joint of box 1 to the fixed body at
+/// the anchor, a revolute joint of box 2 to box 1 with its axis along world
+/// Y, and a spherical joint of the sphere to box 2 with a gap between its
+/// two marker frames.
+fn links(scene: usize, first: &[f64]) -> Vec<LinkLock> {
+    let bodies: Vec<RigidBody> = bodies(first).into_iter().map(|(b, _)| b).collect();
+    let clearance = if scene == 3 { -0.0002 } else { 0.0001 };
+    let (top, reach): (f64, f64) = (0.5, 0.68);
+    let a = ((top - 0.08 - clearance) / reach).asin();
+    let anchor = Vec3::new(0., 0., top);
+    let d = Vec3::new(a.cos(), 0., -a.sin());
+    let at = |k: f64| anchor + d * k;
+    let id = Quat::IDENTITY;
+    let half = std::f64::consts::FRAC_PI_2 / 2.;
+    let about_x = Quat::new(half.cos(), half.sin(), 0., 0.);
+    let gap = at(0.6) + Vec3::new(0.01, 0.005, 0.002);
+    vec![
+        LinkLock::initialize(
+            LockKind::Spherical,
+            1,
+            0,
+            (anchor, id),
+            (anchor, id),
+            &bodies,
+        )
+        .unwrap(),
+        LinkLock::initialize(
+            LockKind::Revolute,
+            2,
+            1,
+            (at(0.3), about_x),
+            (at(0.3), about_x),
+            &bodies,
+        )
+        .unwrap(),
+        LinkLock::initialize(LockKind::Spherical, 3, 2, (gap, id), (at(0.6), id), &bodies).unwrap(),
+    ]
 }
 
 fn bilaterals(row: &[f64]) -> Vec<BilateralRow> {
@@ -203,18 +246,35 @@ fn close(a: &[f64], b: &[f64], what: &str) -> f64 {
 fn a_chain_with_contacts_follows_the_compiled_steps() {
     let rows = rows();
     assert_eq!(rows.len(), 4 * (STEPS + 1));
-    let mut worst: f64 = 0.;
+    let (mut worst, mut worst_row): (f64, f64) = (0., 0.);
     for (scene, chunk) in rows.chunks(STEPS + 1).enumerate() {
+        let joints = links(scene, &chunk[0]);
         for k in 1..=STEPS {
             let (before, row) = (&chunk[k - 1], &chunk[k]);
             assert_eq!(row[..2], [scene as f64, k as f64]);
             let what = format!("scene {scene} step {k}");
-            let rows = bilaterals(row);
-            assert_eq!(rows.len(), 11);
+            let expected = bilaterals(row);
+            assert_eq!(expected.len(), 11);
+            let dt = if scene < 3 { 0.005 } else { 5e-4 };
+            let check = |got: Vec<BilateralRow>| {
+                assert_eq!(got.len(), expected.len(), "{what}");
+                let mut e: f64 = 0.;
+                for (g, x) in got.iter().zip(&expected) {
+                    assert_eq!(g.bodies, x.bodies, "{what}");
+                    let a = g.jacobian.iter().flatten().chain([&g.rhs]);
+                    let b = x.jacobian.iter().flatten().chain([&x.rhs]);
+                    e = a.zip(b).fold(e, |m, (p, q)| m.max((p - q).abs()));
+                }
+                assert!(e < TOL, "{what}: row error {e}");
+                e
+            };
             let (contacts, iterations, residual, s, lambda) = if scene < 3 {
                 let mut sys = nsc(scene, before);
-                assert!(sys.set_bilaterals(&rows));
-                let r = sys.step(0.005).unwrap();
+                for l in &joints {
+                    sys.add_link(*l).unwrap();
+                }
+                worst_row = worst_row.max(check(sys.bilateral_rows(dt).unwrap()));
+                let r = sys.step(dt).unwrap();
                 let lambda = sys.bilateral_impulses().to_vec();
                 (
                     r.contacts,
@@ -225,8 +285,11 @@ fn a_chain_with_contacts_follows_the_compiled_steps() {
                 )
             } else {
                 let mut sys = smc(before);
-                assert!(sys.set_bilaterals(&rows));
-                let r = sys.step(5e-4).unwrap();
+                for l in &joints {
+                    sys.add_link(*l).unwrap();
+                }
+                worst_row = worst_row.max(check(sys.bilateral_rows(dt).unwrap()));
+                let r = sys.step(dt).unwrap();
                 let lambda = sys.bilateral_impulses().to_vec();
                 (
                     r.contacts,
@@ -247,7 +310,7 @@ fn a_chain_with_contacts_follows_the_compiled_steps() {
             worst = worst.max(close(&lambda, &multipliers(row), &what));
         }
     }
-    eprintln!("multicore bilateral: 200 steps, largest error {worst:e}");
+    eprintln!("multicore bilateral: 200 steps, largest error {worst:e}, rows from the links {worst_row:e}");
 }
 
 #[test]
@@ -374,6 +437,43 @@ fn contact_forces_leave_out_the_bilateral_impulses() {
     );
     assert_eq!(both.problem().compliance()[3], 0.);
     assert_eq!(both.bias()[3], 0.);
+    // MAX_BILATERALS rows are the most accepted, through with_bilaterals
+    // and the with_nodes it delegates to; one more is refused.
+    use chrono_rs::multicore_contact::constraints::MAX_BILATERALS;
+    let most = vec![joint; MAX_BILATERALS];
+    let over = vec![joint; MAX_BILATERALS + 1];
+    let with_nodes = |rows: &[BilateralRow]| {
+        RigidRigid::with_nodes(
+            Mode::Sliding,
+            &[contact],
+            &[material],
+            rows,
+            None,
+            &bodies,
+            0.01,
+            0.2,
+            0.6,
+            true,
+        )
+    };
+    assert_eq!(build(&most).problem().size(), 3 + MAX_BILATERALS);
+    assert_eq!(
+        with_nodes(&most).unwrap().problem().bilaterals(),
+        MAX_BILATERALS
+    );
+    assert!(with_nodes(&over).is_none());
+    assert!(RigidRigid::with_bilaterals(
+        Mode::Sliding,
+        &[contact],
+        &[material],
+        &over,
+        &bodies,
+        0.01,
+        0.2,
+        0.6,
+        true,
+    )
+    .is_none());
 }
 
 #[test]
@@ -456,20 +556,23 @@ fn settings_that_gauss_seidel_never_reads_leave_the_chain_unchanged() {
 
 #[test]
 fn a_chain_with_contacts_runs_free_from_the_initial_state() {
-    // One system per scene, built from row 0 and stepped 50 times. Only the
-    // link rows of each step come from the table (the link kinematics are
-    // not part of the multicore step); state, solver memory, the kept
-    // residual and the contact history carry over between steps.
+    // One system per scene, built from row 0 with its three links and
+    // stepped 50 times: nothing comes from the table but the initial state;
+    // state, solver memory, the kept residual and the contact history carry
+    // over between steps.
     let rows = rows();
     let mut worst: f64 = 0.;
     for (scene, chunk) in rows.chunks(STEPS + 1).enumerate() {
+        let joints = links(scene, &chunk[0]);
         let mut nsc_sys = (scene < 3).then(|| nsc(scene, &chunk[0]));
         let mut smc_sys = (scene == 3).then(|| smc(&chunk[0]));
+        for l in &joints {
+            nsc_sys.as_mut().map(|s| s.add_link(*l).unwrap());
+            smc_sys.as_mut().map(|s| s.add_link(*l).unwrap());
+        }
         for (k, row) in chunk.iter().enumerate().skip(1) {
             let what = format!("free run scene {scene} step {k}");
-            let links = bilaterals(row);
             let (contacts, iterations, residual, s, lambda) = if let Some(sys) = &mut nsc_sys {
-                assert!(sys.set_bilaterals(&links));
                 let r = sys.step(0.005).unwrap();
                 (
                     r.contacts,
@@ -480,7 +583,6 @@ fn a_chain_with_contacts_runs_free_from_the_initial_state() {
                 )
             } else {
                 let sys = smc_sys.as_mut().unwrap();
-                assert!(sys.set_bilaterals(&links));
                 let r = sys.step(5e-4).unwrap();
                 (
                     r.contacts,
@@ -502,4 +604,215 @@ fn a_chain_with_contacts_runs_free_from_the_initial_state() {
         }
     }
     eprintln!("multicore bilateral free run: 200 steps, largest error {worst:e}");
+}
+
+#[test]
+fn links_of_the_joints_module_give_the_same_rows() {
+    // A crate::joints joint of the ChLinkLockSpherical or ChLinkLockRevolute
+    // form that carries the marker frames of a link gives that link: body A
+    // is C++ body 1, marker 2 measures the rows.
+    use chrono_rs::joints::{Joint, Rotation};
+    let rows = rows();
+    let exact = links(0, &rows[0]);
+    let bodies: Vec<RigidBody> = bodies(&rows[0]).into_iter().map(|(b, _)| b).collect();
+    for l in &exact {
+        let [(p1, q1), (p2, q2)] = l.markers();
+        let [a, b] = l.bodies();
+        let rotation = match l.kind() {
+            LockKind::Spherical => Rotation::LockSpherical { marker_b: q2 },
+            _ => Rotation::LockRevolute {
+                marker_a: q1,
+                marker_b: q2,
+            },
+        };
+        let joint = Joint::Anchored {
+            a,
+            b,
+            local_a: p1,
+            local_b: p2,
+            rotation,
+        };
+        let from = LinkLock::from_joint(&joint).unwrap();
+        let (mut x, mut y) = (Vec::new(), Vec::new());
+        l.rows(&bodies, 0.005, 0.6, true, &mut x).unwrap();
+        from.rows(&bodies, 0.005, 0.6, true, &mut y).unwrap();
+        assert_eq!(x, y);
+    }
+    // Joints without a ChLinkLock form are refused.
+    let free = Joint::Anchored {
+        a: 1,
+        b: 0,
+        local_a: Vec3::ZERO,
+        local_b: Vec3::ZERO,
+        rotation: Rotation::Free,
+    };
+    assert!(LinkLock::from_joint(&free).is_none());
+}
+
+#[test]
+fn refused_links_leave_the_system_unchanged() {
+    use chrono_rs::multicore_contact::links::link_rows;
+    let rows = rows();
+    let mut sys = nsc(0, &rows[0]);
+    let good = links(0, &rows[0]);
+    let bad = LinkLock::from_markers(LockKind::Spherical, [1, 7], good[0].markers()).unwrap();
+    assert!(sys.add_link(bad).is_none());
+    assert!(sys.links().is_empty());
+    assert_eq!(sys.add_link(good[0]), Some(0));
+    assert!(LinkLock::from_markers(LockKind::Lock, [2, 2], good[0].markers()).is_none());
+    let nan = [
+        (Vec3::new(f64::NAN, 0., 0.), Quat::IDENTITY),
+        good[0].markers()[1],
+    ];
+    assert!(LinkLock::from_markers(LockKind::Lock, [1, 2], nan).is_none());
+    let bodies = sys.bodies().to_vec();
+    let unit = Quat::new(1., 1., 0., 0.);
+    assert!(LinkLock::initialize(
+        LockKind::Lock,
+        1,
+        2,
+        (Vec3::ZERO, unit),
+        (Vec3::ZERO, Quat::IDENTITY),
+        &bodies
+    )
+    .is_none());
+    assert!(LinkLock::initialize(
+        LockKind::Lock,
+        1,
+        9,
+        (Vec3::ZERO, Quat::IDENTITY),
+        (Vec3::ZERO, Quat::IDENTITY),
+        &bodies
+    )
+    .is_none());
+    for dt in [0., -1., f64::NAN] {
+        assert!(link_rows(&good, &bodies, dt, 0.6, true).is_none());
+        assert!(sys.bilateral_rows(dt).is_none());
+    }
+    // A failed step leaves the links and the bodies as they were.
+    let before = state(sys.bodies());
+    assert!(sys.step(-1.).is_none());
+    assert_eq!(state(sys.bodies()), before);
+    assert_eq!(sys.links().len(), 1);
+    // The clamp of ConstraintsBiLoad_C: the gap of the third link (1.1 cm)
+    // over one step exceeds 0.6 m/s.
+    let mut out = Vec::new();
+    good[2].rows(&bodies, 0.005, 0.6, true, &mut out).unwrap();
+    assert!(out.iter().any(|r| r.rhs.abs() == 0.6));
+    out.clear();
+    good[2].rows(&bodies, 0.005, 0.6, false, &mut out).unwrap();
+    assert!(
+        out.iter().all(|r| r.rhs.abs() < 2.5 && r.rhs.abs() != 0.6)
+            && out.iter().any(|r| r.rhs.abs() > 0.6)
+    );
+}
+
+#[test]
+fn every_lock_mask_gives_its_rows() {
+    // The masks of BuildLink: rows in X, Y, Z, E1, E2, E3 order.
+    let rows = rows();
+    let bodies: Vec<RigidBody> = bodies(&rows[0]).into_iter().map(|(b, _)| b).collect();
+    let revolute = links(0, &rows[0])[1];
+    let mut full = Vec::new();
+    LinkLock::from_markers(LockKind::Lock, [2, 1], revolute.markers())
+        .unwrap()
+        .rows(&bodies, 0.005, 0.6, true, &mut full)
+        .unwrap();
+    for kind in [
+        LockKind::Lock,
+        LockKind::Spherical,
+        LockKind::PointPlane,
+        LockKind::PointLine,
+        LockKind::Revolute,
+        LockKind::Cylindrical,
+        LockKind::Prismatic,
+        LockKind::Planar,
+        LockKind::Oldham,
+        LockKind::Align,
+        LockKind::Parallel,
+        LockKind::Perpend,
+        LockKind::RevolutePrismatic,
+    ] {
+        let mut out = Vec::new();
+        LinkLock::from_markers(kind, [2, 1], revolute.markers())
+            .unwrap()
+            .rows(&bodies, 0.005, 0.6, true, &mut out)
+            .unwrap();
+        let picked: Vec<_> = kind
+            .mask()
+            .iter()
+            .zip(&full)
+            .filter(|(m, _)| **m)
+            .map(|(_, r)| *r)
+            .collect();
+        assert_eq!(out, picked, "{kind:?}");
+        assert_eq!(out.len(), kind.rows());
+    }
+}
+
+#[test]
+fn each_lock_kind_constrains_the_coordinates_of_its_build_link() {
+    // ChLinkLock::ChangeType (ChLinkLock.cpp:303-339): the BuildLink flags
+    // X, Y, Z, E1, E2, E3 of each type (E0 is free for all). A small
+    // displacement or rotation of body 1 along each marker coordinate
+    // changes the right-hand side of a row exactly when the coordinate is
+    // locked, and the rows follow the flag order.
+    let (t, f) = (true, false);
+    let table = [
+        (LockKind::Lock, [t, t, t, t, t, t]),
+        (LockKind::Spherical, [t, t, t, f, f, f]),
+        (LockKind::PointPlane, [f, f, t, f, f, f]),
+        (LockKind::PointLine, [f, t, t, f, f, f]),
+        (LockKind::Revolute, [t, t, t, t, t, f]),
+        (LockKind::Cylindrical, [t, t, f, t, t, f]),
+        (LockKind::Prismatic, [t, t, f, t, t, t]),
+        (LockKind::Planar, [f, f, t, t, t, f]),
+        (LockKind::Oldham, [f, f, t, t, t, t]),
+        (LockKind::Align, [f, f, f, t, t, t]),
+        (LockKind::Parallel, [f, f, f, t, t, f]),
+        (LockKind::Perpend, [f, f, f, t, f, t]),
+        (LockKind::RevolutePrismatic, [f, t, t, t, t, f]),
+    ];
+    let body = || {
+        RigidBody::new(
+            1.,
+            Vec3::new(1., 1., 1.),
+            Vec3::ZERO,
+            Vec3::ZERO,
+            Quat::IDENTITY,
+        )
+        .unwrap()
+    };
+    let frame = (Vec3::ZERO, Quat::IDENTITY);
+    let a: f64 = 1e-3;
+    for (kind, mask) in table {
+        assert_eq!(kind.mask(), mask, "{kind:?}");
+        let link = LinkLock::initialize(kind, 0, 1, frame, frame, &[body(), body()]).unwrap();
+        for coordinate in 0..6 {
+            let mut moved = body();
+            let (s, c) = ((a / 2.).sin(), (a / 2.).cos());
+            let pose = match coordinate {
+                0 => (Vec3::new(a, 0., 0.), Quat::IDENTITY),
+                1 => (Vec3::new(0., a, 0.), Quat::IDENTITY),
+                2 => (Vec3::new(0., 0., a), Quat::IDENTITY),
+                3 => (Vec3::ZERO, Quat::new(c, s, 0., 0.)),
+                4 => (Vec3::ZERO, Quat::new(c, 0., s, 0.)),
+                _ => (Vec3::ZERO, Quat::new(c, 0., 0., s)),
+            };
+            assert!(moved.set_pose(pose.0, pose.1));
+            let mut out = Vec::new();
+            link.rows(&[moved, body()], 0.01, 1e9, false, &mut out)
+                .unwrap();
+            assert_eq!(out.len(), mask.iter().filter(|&&m| m).count());
+            let active: Vec<usize> = (0..6).filter(|&k| mask[k]).collect();
+            for (row, &k) in out.iter().zip(&active) {
+                let moved_k = row.rhs.abs() > 1e-6;
+                assert_eq!(
+                    moved_k,
+                    k == coordinate,
+                    "{kind:?} coordinate {coordinate} row {k}"
+                );
+            }
+        }
+    }
 }
