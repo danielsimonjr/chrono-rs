@@ -6,10 +6,7 @@
 //! follows SEA-Stack's unprocessed RIRF convolution. This model assumes a
 //! single wave heading and omits all coupling to the other five rigid DOFs.
 
-use std::{
-    collections::VecDeque,
-    f64::consts::{PI, TAU},
-};
+use std::f64::consts::{PI, TAU};
 
 // The heave model follows SEA-Stack c02556b563fa7f52209afca38f350637edd57848,
 // Copyright (c) 2026 Simocean Ltd. and The National Laboratory of the Rockies
@@ -26,8 +23,9 @@ mod rm3_data;
 mod sphere;
 pub mod waves;
 
-/// Limit on retained velocity samples, including the extra interpolation
-/// point before the start of the kernel's time horizon.
+/// Limit on the velocity samples within the kernel's time horizon, including the
+/// interpolation point before its start. The memory keeps one more sample when a
+/// sample lies exactly on the horizon, as `PruneHistory` does.
 const MAX_HISTORY: usize = 100_000;
 
 /// Dimensional, single-heading hydrodynamic coefficients for heave.
@@ -174,7 +172,8 @@ pub struct Heave {
     transfer: [f64; 2],
     widths: Vec<f64>,
     state: HeaveState,
-    history: VecDeque<(f64, f64)>,
+    /// The shared radiation convolution; `None` without a kernel.
+    memory: Option<hydro::RadiationMemory>,
 }
 
 impl Heave {
@@ -228,6 +227,18 @@ impl Heave {
         // Trapezoid widths belong to the kernel grid, not the solver step.
         let lags: Vec<f64> = kernel.iter().map(|r| r[0]).collect();
         let widths = waves::widths(&lags);
+        let memory = if kernel.is_empty() {
+            None
+        } else {
+            let values = kernel.iter().map(|r| r[1]).collect();
+            Some(hydro::RadiationMemory::new(
+                lags,
+                widths.clone(),
+                values,
+                1,
+                MAX_HISTORY + 1,
+            )?)
+        };
         Some(Self {
             model,
             config,
@@ -239,7 +250,7 @@ impl Heave {
                 position: c.position,
                 velocity: c.velocity,
             },
-            history: VecDeque::new(),
+            memory,
         })
     }
 
@@ -251,8 +262,15 @@ impl Heave {
         self.state
     }
 
+    #[cfg(test)]
+    fn history_len(&self) -> usize {
+        self.memory.as_ref().map_or(0, |m| m.len())
+    }
+
     pub fn reset(&mut self) {
-        self.history.clear();
+        if let Some(m) = &mut self.memory {
+            m.clear();
+        }
         self.state = HeaveState {
             time: 0.,
             position: self.config.position,
@@ -323,36 +341,21 @@ impl Heave {
         })
     }
 
-    fn radiation_force(&self) -> f64 {
-        // Newest first. Treat the incoming sample as part of the history
-        // without committing it until the entire update has succeeded.
-        let mut newer = (self.state.time, self.state.velocity);
-        let mut older = self.history.iter().copied().peekable();
-        let mut force = 0.;
-        for (&[lag, k], &width) in self.model.radiation.iter().zip(&self.widths) {
-            let query = self.state.time - lag;
-            while older.peek().is_some_and(|sample| sample.0 > query) {
-                newer = older.next().unwrap();
+    /// The radiation force at the current state (N) and the number of older samples to
+    /// keep, by the shared convolution of [hydro::RadiationMemory].
+    fn radiation_force(&self) -> Option<(f64, usize)> {
+        match &self.memory {
+            None => Some((0., 0)),
+            Some(m) => {
+                let (keep, out) = m.compute(self.state.time, &[self.state.velocity])?;
+                Some((-out[0], keep))
             }
-            let Some(&(t, v)) = older.peek() else {
-                break;
-            };
-            let speed = if query == t {
-                v
-            } else if query == newer.0 {
-                newer.1
-            } else {
-                let weight = (newer.0 - query) / (newer.0 - t);
-                weight * v + (1. - weight) * newer.1
-            };
-            force -= k * (speed * width);
         }
-        force
     }
 
     /// Advance the guided body with the incoming hydrodynamic force held
     /// constant and a semi-implicit velocity update. Invalid steps, numerical
-    /// overflow and more than 100,000 retained samples leave state unchanged.
+    /// overflow and more than 100,001 retained samples leave state unchanged.
     pub fn step(&mut self, dt: f64) -> Option<HeaveStep> {
         let start = self.state;
         let time = start.time + dt;
@@ -371,7 +374,7 @@ impl Heave {
             (self.transfer[0] * elevation - self.transfer[1] * (c.amplitude * theta.sin())) * ramp;
         let hydrostatic =
             self.model.buoyancy - self.model.stiffness * (start.position - self.model.reference_z);
-        let radiation = self.radiation_force();
+        let (radiation, keep) = self.radiation_force()?;
         let damping = -c.damping * start.velocity;
         let force = hydrostatic + radiation + excitation + damping + c.mass * c.gravity;
         let acceleration = force / (c.mass + self.model.added_mass);
@@ -383,18 +386,8 @@ impl Heave {
         {
             return None;
         }
-        if let Some([last, _]) = self.model.radiation.last() {
-            // Preserve an older bracket unless the horizon itself was sampled.
-            let cutoff = start.time - last;
-            let mut keep = self.history.len();
-            while keep > 1 && self.history[keep - 2].0 <= cutoff {
-                keep -= 1;
-            }
-            if keep >= MAX_HISTORY {
-                return None;
-            }
-            self.history.truncate(keep);
-            self.history.push_front((start.time, start.velocity));
+        if let Some(m) = &mut self.memory {
+            m.commit(start.time, vec![start.velocity], keep);
         }
         let end = HeaveState {
             time,
@@ -412,5 +405,39 @@ impl Heave {
             damping,
             acceleration,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn model(radiation: Vec<[f64; 2]>) -> HeaveModel {
+        HeaveModel {
+            reference_z: 0.,
+            buoyancy: 0.,
+            stiffness: 1e3,
+            added_mass: 10.,
+            excitation: vec![],
+            radiation,
+        }
+    }
+
+    /// `RadiationRirfConvolution::PruneHistory` drops the oldest sample while the one
+    /// after it is strictly older than the horizon, so a sample exactly on the horizon
+    /// keeps one older sample.
+    #[test]
+    fn heave_prunes_history_as_seastack() {
+        let config = HeaveConfig {
+            amplitude: 0.,
+            mass: 100.,
+            ..HeaveConfig::default()
+        };
+        let mut heave = Heave::new(model(vec![[0., 1.], [0.5, 2.], [1., 3.]]), config).unwrap();
+        for _ in 0..9 {
+            heave.step(0.25).unwrap();
+        }
+        // Recorded at 2.0 with the horizon at 1.0: samples 2.0, 1.75, ..., 1.0 and 0.75.
+        assert_eq!(heave.history_len(), 6);
     }
 }

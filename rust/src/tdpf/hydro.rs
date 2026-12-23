@@ -111,29 +111,87 @@ fn eigen_gemv(n: usize, rows: usize, a: impl Fn(usize) -> f64, x: &[f64]) -> f64
     result
 }
 
-/// The radiation memory of `RadiationRirfConvolution` with the kernels of
+/// The radiation memory of `RadiationRirfConvolution` (SEA-Stack) for any number of
+/// coupled degrees of freedom: the six of each body of [HydroModel], the heave of
+/// [super::Heave] and the two heaves of [super::rm3::Rm3]. The kernels are those of
 /// `RadiationComponent` (truncated, then smoothed and tapered by `ProcessRirfKernels`).
 #[derive(Clone, Debug)]
-struct RadiationMemory {
+pub(crate) struct RadiationMemory {
     /// Kernel time and trapezoid width (s).
     times: Vec<f64>,
     widths: Vec<f64>,
-    /// Kernel `[body][row][column][step]` flattened, in N/(m/s)·s⁻¹ (times rho).
+    /// Kernel `[row][column][step]` flattened, in N/(m/s)·s⁻¹ or the angular analogue.
     kernel: Vec<f64>,
     dofs: usize,
-    /// Newest first: time and the 6N velocities.
+    /// Newest first: time and the velocities of the degrees of freedom.
     history: VecDeque<(f64, Vec<f64>)>,
+    /// Largest number of samples, the new one included.
     limit: usize,
 }
 
 impl RadiationMemory {
+    /// `None` unless the kernel holds `dofs × dofs × times.len()` values, the widths match
+    /// the times and the limit keeps two samples.
+    pub(crate) fn new(
+        times: Vec<f64>,
+        widths: Vec<f64>,
+        kernel: Vec<f64>,
+        dofs: usize,
+        limit: usize,
+    ) -> Option<Self> {
+        let size = dofs.checked_mul(dofs)?.checked_mul(times.len())?;
+        (dofs > 0 && kernel.len() == size && widths.len() == times.len() && limit >= 2).then(|| {
+            Self {
+                times,
+                widths,
+                kernel,
+                dofs,
+                history: VecDeque::new(),
+                limit,
+            }
+        })
+    }
+
     fn kernel(&self, row: usize, col: usize, step: usize) -> f64 {
         self.kernel[(row * self.dofs + col) * self.times.len() + step]
     }
 
     /// `RecordVelocities` with `PruneHistory`, then `ComputeForces`, on a copy: returns the
-    /// number of older samples kept and the 6N radiation forces.
-    fn compute(&self, time: f64, velocities: &[f64]) -> Option<(usize, Vec<f64>)> {
+    /// number of older samples kept and the convolution `Σ K·v·width` of each row (the
+    /// radiation force is its negative).
+    pub(crate) fn compute(&self, time: f64, velocities: &[f64]) -> Option<(usize, Vec<f64>)> {
+        let mut out = vec![0.; self.dofs];
+        let keep = self.convolve(time, velocities, |row, _, term| out[row] += term)?;
+        Some((keep, out))
+    }
+
+    /// [Self::compute] with, for each row, the part due to the other columns.
+    pub(crate) fn compute_split(
+        &self,
+        time: f64,
+        velocities: &[f64],
+    ) -> Option<(usize, Vec<f64>, Vec<f64>)> {
+        let mut out = vec![0.; self.dofs];
+        let mut cross = vec![0.; self.dofs];
+        let keep = self.convolve(time, velocities, |row, col, term| {
+            out[row] += term;
+            if row != col {
+                cross[row] += term;
+            }
+        })?;
+        Some((keep, out, cross))
+    }
+
+    /// Calls `add(row, column, term)` in the order of the C++ loops (step, column, row).
+    fn convolve(
+        &self,
+        time: f64,
+        velocities: &[f64],
+        mut add: impl FnMut(usize, usize, f64),
+    ) -> Option<usize> {
+        if velocities.len() != self.dofs {
+            return None;
+        }
         let min_time = time - self.times.last().copied().unwrap_or(0.);
         // Entry 0 is the new sample, entry i > 0 the older sample i - 1.
         let mut len = self.history.len() + 1;
@@ -151,9 +209,8 @@ impl RadiationMemory {
         if len > self.limit {
             return None;
         }
-        let mut out = vec![0.; self.dofs];
         if len <= 1 {
-            return Some((len - 1, out));
+            return Some(len - 1);
         }
         let mut index = 0;
         for (step, (&lag, &width)) in self.times.iter().zip(&self.widths).enumerate() {
@@ -164,48 +221,54 @@ impl RadiationMemory {
             if index + 1 >= len {
                 break;
             }
+            if width == 0. {
+                continue;
+            }
             let (newer_time, newer) = at(index);
             let (older_time, older) = at(index + 1);
-            for body in 0..self.dofs / 6 {
-                let mut v = [0.; 6];
-                for (d, v) in v.iter_mut().enumerate() {
-                    let (o, n) = (older[6 * body + d], newer[6 * body + d]);
-                    *v = if query == older_time {
-                        o
-                    } else if query == newer_time {
-                        n
-                    } else if query > older_time && query < newer_time {
-                        let delta = newer_time - older_time;
-                        let w = if delta != 0. {
-                            (newer_time - query) / delta
-                        } else {
-                            0.
-                        };
-                        w * o + (1. - w) * n
+            for col in 0..self.dofs {
+                let (o, n) = (older[col], newer[col]);
+                // InterpolateVelocity6D
+                let v = if query == older_time {
+                    o
+                } else if query == newer_time {
+                    n
+                } else if query > older_time && query < newer_time {
+                    let delta = newer_time - older_time;
+                    let w = if delta != 0. {
+                        (newer_time - query) / delta
                     } else {
                         0.
                     };
-                }
-                if width == 0. {
+                    w * o + (1. - w) * n
+                } else {
+                    0.
+                };
+                let scale = v * width;
+                if scale == 0. {
                     continue;
                 }
-                for (d, &v) in v.iter().enumerate() {
-                    let scale = v * width;
-                    if scale == 0. {
-                        continue;
-                    }
-                    for (row, out) in out.iter_mut().enumerate() {
-                        *out += self.kernel(row, 6 * body + d, step) * scale;
-                    }
+                for row in 0..self.dofs {
+                    add(row, col, self.kernel(row, col, step) * scale);
                 }
             }
         }
-        Some((len - 1, out))
+        Some(len - 1)
     }
 
-    fn commit(&mut self, time: f64, velocities: Vec<f64>, keep: usize) {
+    /// Records the sample of a successful [Self::compute] that kept `keep` older samples.
+    pub(crate) fn commit(&mut self, time: f64, velocities: Vec<f64>, keep: usize) {
         self.history.truncate(keep);
         self.history.push_front((time, velocities));
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.history.clear();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.history.len()
     }
 }
 
@@ -566,14 +629,11 @@ impl HydroModel {
                 }
             }
         }
-        let radiation = Some(RadiationMemory {
-            times,
-            widths,
-            kernel,
-            dofs: n6,
-            history: VecDeque::new(),
-            limit: (MAX_TABLE / (n6 + 4)).max(2),
-        });
+        let radiation =
+            RadiationMemory::new(times, widths, kernel, n6, (MAX_TABLE / (n6 + 4)).max(2));
+        if radiation.is_none() {
+            return Err("the radiation kernels do not match the RIRF times".into());
+        }
         // Excitation method (HydroModelBuilder::Build).
         let mut excitation = Excitation::None;
         if !still {
@@ -713,7 +773,7 @@ impl HydroModel {
     /// Resets the radiation history and the exchange time.
     pub fn reset(&mut self) {
         if let Some(r) = &mut self.radiation {
-            r.history.clear();
+            r.clear();
         }
         self.time = f64::NEG_INFINITY;
     }
