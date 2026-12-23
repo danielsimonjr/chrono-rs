@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 class CH_VEHICLE_API ChBrake	33	rust/src/brake.rs BrakeSpec and rust/src/brake/simple.rs SimpleBrakeSpec	addSimpleBrake	rust/tests/tire_locking.rs + rust/tests/tire_locking.mjs — Shaft clutch brake and hub brake.
-virtual ~ChBrake()	35	missing — no Drop impl; brakes are joints or links owned by the System	missing — no explicit destruction	missing — automatic cleanup; no test compares it.
+virtual ~ChBrake()	35	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 Initialize(std::shared_ptr<ChChassis> chassis, ...)	38	rust/src/brake/simple.rs SimpleBrakeSpec::install and rust/src/brake.rs BrakeSpec::install	addSimpleBrake	rust/tests/tire_locking.rs + rust/tests/tire_locking.mjs — Attached to the hub revolute or to the axle shaft of a side.
 Synchronize(double time, double braking) = 0	49	rust/src/brake/simple.rs set_braking	setBraking	rust/tests/tire_locking.rs + rust/tests/tire_locking.mjs — Driver braking input in [0, 1]; values outside are rejected and leave the brake unchanged.
 Advance(double step)	52	rust/src/physics.rs System step	setBraking	rust/tests/tire_locking.rs + rust/tests/tire_locking.mjs — Brakes have no own state to advance.

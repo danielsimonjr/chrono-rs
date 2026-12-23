@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ChTMeasyTire(const std::string& name)	66	rust/src/wheel/tmeasy.rs TMeasyModel	createSystem().addWheel	rust/tests/tire_tmeasy.rs (not named) + rust/tests/tire_tmeasy.mjs — The name is not stored. Defaults vnum 0.01, blend 1 to 3 m/s and mu_0 0.8 are used by the replays; the full-form rolling resistance default 0.01 is read by the full-form reader but no table omits the key. Reached through System::fit_tmeasy.
-virtual ~ChTMeasyTire()	68	missing — no Drop impl; the TMeasy model is a plain value	missing — no explicit destruction	missing — automatic cleanup; no test compares it.
+virtual ~ChTMeasyTire()	68	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetTemplateName()	71	rust/src/wheel/tmeasy.rs TMeasyTire::from_json Template TMeasyTire	addWheel	rust/tests/tire_tmeasy.rs + rust/tests/tire_tmeasy.mjs — Another template is rejected.
 GetRadius()	74	rust/src/wheel/tmeasy.rs TMeasyKinematics::effective_radius	tmeasyKinematics	rust/tests/tire_braking.rs + rust/tests/tire_braking.mjs — Effective rolling radius R_eff, compared each step.
 GetWidth()	77	rust/src/wheel/tmeasy.rs TMeasyTire::width	addWheel	rust/tests/tire_tmeasy.rs (not named) + rust/tests/tire_tmeasy.mjs — Sets the camber moment and the contact span.

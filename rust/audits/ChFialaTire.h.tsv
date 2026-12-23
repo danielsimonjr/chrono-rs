@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ChFialaTire(const std::string& name)	41	rust/src/wheel/fiala.rs FialaTire	addWheel	rust/tests/tire_methods.rs + rust/tests/tire_methods.mjs — Built from FialaTire JSON; the name is not stored.
-virtual ~ChFialaTire()	43	missing — no Drop impl; FialaTire is a plain value	missing — no explicit destruction	missing — automatic cleanup; no test compares it.
+virtual ~ChFialaTire()	43	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetTemplateName()	46	rust/src/wheel/json.rs FialaTire::from_json Template FialaTire	addWheel	rust/src/wheel/json.rs tests bundled_tires and rejects — Another template is rejected.
 GetRadius()	50	rust/src/wheel/fiala.rs FialaTire::radius	addWheel	rust/tests/models_tires.rs + rust/tests/models_tires.mjs — Unloaded radius in m, read from the compiled HMMWV class and from JSON.
 GetWidth()	53	rust/src/tire.rs Fiala::width	createSystem().addWheel	rust/tests/tire_methods.rs (not named) + rust/tests/tire_methods.mjs — Width in m sets the four-point and envelope contact span and the Mz lever. Reached through FialaTire::from_json.
