@@ -18,7 +18,12 @@ const STEPS = 3;
 async function settle(progress, index, rounds = Infinity) {
     Atomics.store(progress, index, -1);
     const passed = i => i === index || Atomics.load(progress, i) === -1 || Atomics.load(progress, i) >= rounds;
-    while (!progress.every((_, i) => passed(i))) await new Promise(resolve => setTimeout(resolve, 1));
+    // A hang guard, not a time assertion: a rank that never ends fails the run instead of stopping it.
+    const guard = Date.now() + 60000;
+    while (!progress.every((_, i) => passed(i))) {
+        if (Date.now() > guard) throw new Error(`ranks still running: ${Array.from(progress)}`);
+        await new Promise(resolve => setTimeout(resolve, 1));
+    }
 }
 
 if (!isMainThread) {
