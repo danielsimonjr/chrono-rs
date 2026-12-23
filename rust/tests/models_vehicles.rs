@@ -17,6 +17,9 @@ const CSV: &str = include_str!("models-vehicles.csv");
 const MASS: f64 = 1e-12;
 // Positions are sums of the mounts and hardpoints of each subsystem [m].
 const POSITION: f64 = 1e-12;
+// The turning radius [m] and the steering angle limit pass through %.17g text; the angle is converted from degrees
+// in the description to radians in the CSV, one rounding [rad].
+const LIMIT: f64 = 1e-15;
 
 struct Reference {
     axles: usize,
@@ -24,6 +27,8 @@ struct Reference {
     added: f64,
     com: Vec3,
     wheelbase: f64,
+    radius: f64,
+    angle: f64,
     driven: [f64; 2],
     spindles: Vec<Vec3>,
 }
@@ -42,6 +47,8 @@ fn rows() -> Vec<Reference> {
                 added: v[3],
                 com: Vec3::new(v[4], v[5], v[6]),
                 wheelbase: v[7],
+                radius: v[8],
+                angle: v[9],
                 driven: [v[10], v[11]],
                 spindles: (0..2 * axles)
                     .map(|k| Vec3::new(v[12 + 3 * k], v[13 + 3 * k], v[14 + 3 * k]))
@@ -82,6 +89,22 @@ impl Scene {
     fn position(&self, body: usize) -> Vec3 {
         self.world.body(body).unwrap().position
     }
+}
+
+// A number of the top level of a description, e.g. `"Wheelbase":2.3`.
+fn number(text: &str, key: &str) -> f64 {
+    let tail = &text[text.find(&format!("\"{key}\":")).unwrap() + key.len() + 3..];
+    tail[..tail.find([',', '}']).unwrap()].parse().unwrap()
+}
+
+// The minimum turning radius and the maximum steering angle of the description of `name` against the getters.
+fn compare_limits(name: &str, r: &Reference) -> f64 {
+    let text = vehicle_models::json(name).unwrap();
+    let radius = (number(&text, "Minimum Turning Radius") - r.radius).abs();
+    let angle = (number(&text, "Maximum Steering Angle (deg)").to_radians() - r.angle).abs();
+    assert!(radius <= LIMIT, "{name} turning radius {radius:e}");
+    assert!(angle <= LIMIT, "{name} steering angle {angle:e}");
+    radius.max(angle)
 }
 
 fn origin() -> Frame {
@@ -128,6 +151,14 @@ fn model_vehicles_match_cpp() {
     let list = catalog();
     let parts = parts(&list);
     let mut worst = 0f64;
+    for (variant, name) in [
+        (0, "Duro_Vehicle"),
+        (1, "U401_Vehicle"),
+        (2, "Kraz_tractor"),
+        (4, "MTV_Vehicle"),
+    ] {
+        worst = worst.max(compare_limits(name, &rows[variant]));
+    }
     // Duro_Vehicle::Initialize adds a 90 kg roll stabilizer outside the subsystems, which the port does not
     // install. ChPushPipeAxle and ChToeBarPushPipeAxle leave their Panhard rod (15 kg) out of GetMass, though they
     // add it to the system: ChVehicle::GetMass of U401_Vehicle is short of its bodies by two rods.

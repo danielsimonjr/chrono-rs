@@ -9,7 +9,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createShaftCoupledSystem, createVehicleModels } from "../web/chrono.mjs";
 
-const MASS = 1e-12, POSITION = 1e-12;
+// Steering limits: the turning radius [m] and the angle limit, degrees in the description and radians in the CSV
+// (one rounding) [rad].
+const MASS = 1e-12, POSITION = 1e-12, LIMIT = 1e-15;
 const module = await readFile(process.argv[2]);
 const models = await createVehicleModels(module);
 const parts = Object.fromEntries(models.classes().map(({ name }) => [name, models.json(name)]));
@@ -32,6 +34,14 @@ function compare(name, r, outside, mass, com, spindles) {
         worst = Math.max(worst, d);
         count += 3;
     });
+}
+for (const [variant, name] of [[0, "Duro_Vehicle"], [1, "U401_Vehicle"], [2, "Kraz_tractor"], [4, "MTV_Vehicle"]]) {
+    const d = JSON.parse(models.json(name)), r = rows[variant];
+    const radius = Math.abs(d["Minimum Turning Radius"] - r[8]);
+    const angle = Math.abs(d["Maximum Steering Angle (deg)"] * (Math.PI / 180) - r[9]);
+    assert.ok(radius <= LIMIT && angle <= LIMIT, `${name} steering limits ${radius} ${angle}`);
+    worst = Math.max(worst, radius, angle);
+    count += 2;
 }
 const position = [0, 0, 0.5];
 const where = (world, axles) => axles.flatMap(a => a.spindles.map(b => world.state(b).position));
