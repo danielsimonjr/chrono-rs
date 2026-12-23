@@ -7302,10 +7302,12 @@ function periRotation(rotation) {
 }
 
 // Generate a configuration for createPeridynamics. For supplied points,
-// volume is the total volume shared equally among the samples.
+// volume is the total volume shared equally among the samples. An optional
+// total mass in kg gives each node mass / count, as ChPeridynamics::Fill, for
+// createPeridynamicsComposite (for a box, lengths product times density).
 export async function fillPeridynamics(source, { type, lengths, radius, height, points, volume,
     spacing, position = [0, 0, 0], rotation = [1, 0, 0, 0], horizonFactor = 1.6,
-    collisionFactor = 0.3, randomness = 0, seed = 0 } = {}) {
+    collisionFactor = 0.3, randomness = 0, seed = 0, mass } = {}) {
     check([spacing, horizonFactor, collisionFactor].every(x => Number.isFinite(x) && x > 0));
     check(Number.isFinite(randomness) && randomness >= 0 && randomness <= 1);
     check(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff);
@@ -7338,20 +7340,32 @@ export async function fillPeridynamics(source, { type, lengths, radius, height, 
     const count = (size - 2) / 5;
     check(Number.isInteger(count) && count > 0 && count <= 100000);
     const data = geometryResult(wasm, size);
+    const each = nodeMass(mass, count);
     const nodes = Array.from({ length: count }, (_, i) => {
         const k = 2 + 5 * i;
-        return { position: Array.from(data.subarray(k, k + 3)), volume: data[k + 3], boundary: data[k + 4] !== 0 };
+        return { position: Array.from(data.subarray(k, k + 3)), volume: data[k + 3], boundary: data[k + 4] !== 0,
+            ...(each === undefined ? {} : { mass: each }) };
     });
     return { nodes, horizon: data[0], contact: { radius: data[1] } };
+}
+
+// Cloud::masses: the node mass of a total mass shared by count nodes, or undefined without a total.
+function nodeMass(total, count) {
+    if (total === undefined) return undefined;
+    const each = total / count;
+    check(Number.isFinite(total) && Number.isFinite(each) && each > 0);
+    return each;
 }
 
 // Layered ChPeridynamics::FillBox: thicknesses (m) of the layers along local
 // x from the negative face. Each node reports its layer and the next layer
 // that shares its cell (null for none). compiledQuirks gives the compiled
-// layer ends and the shared cells that only touch an end.
+// layer ends and the shared cells that only touch an end. An optional
+// density in kg/m³ gives each node the mass of FillBox, the box mass over the
+// node count, which a shared node keeps on half the volume.
 export async function fillPeridynamicsLayers(source, { lengths, thicknesses, spacing, position = [0, 0, 0],
     rotation = [1, 0, 0, 0], horizonFactor = 1.6, collisionFactor = 0.3, randomness = 0, seed = 0,
-    compiledQuirks = false } = {}) {
+    compiledQuirks = false, density } = {}) {
     check([spacing, horizonFactor, collisionFactor].every(x => Number.isFinite(x) && x > 0));
     check(Number.isFinite(randomness) && randomness >= 0 && randomness <= 1);
     check(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff && typeof compiledQuirks === "boolean");
@@ -7365,10 +7379,12 @@ export async function fillPeridynamicsLayers(source, { lengths, thicknesses, spa
     const count = (size - 2) / 7;
     check(Number.isInteger(count) && count > 0 && count <= 100000);
     const data = geometryResult(wasm, size);
+    check(density === undefined || (Number.isFinite(density) && density > 0));
+    const each = density === undefined ? undefined : nodeMass(shape[0] * shape[1] * shape[2] * density, count);
     const nodes = Array.from({ length: count }, (_, i) => {
         const k = 2 + 7 * i;
         return { position: Array.from(data.subarray(k, k + 3)), volume: data[k + 3], boundary: data[k + 4] !== 0,
-            layer: data[k + 5], shared: data[k + 6] < 0 ? null : data[k + 6] };
+            layer: data[k + 5], shared: data[k + 6] < 0 ? null : data[k + 6], ...(each === undefined ? {} : { mass: each }) };
     });
     return { nodes, horizon: data[0], contact: { radius: data[1] } };
 }
@@ -7394,14 +7410,19 @@ function packObstacles(obstacles) {
     return data;
 }
 
-// Several ChMatterPeriBB matters in one ChPeridynamics (createPeridynamics with `parts`). Each part is
+// Several matters in one ChPeridynamics (createPeridynamics with `parts`). Each part is a ChMatterPeriBB
 // { young, damping, maxStretch, horizon, nodes } with Young's modulus in Pa, damping in s, an optional horizon of its
-// nodes in m (the cloud horizon by default) and the indices of its nodes; each
+// nodes in m (the cloud horizon by default) and the indices of its nodes, or carries one of linearElastic, springs,
+// liquid and implicit instead of young (see createPeridynamics). With an implicit part (ChMatterPeriBBimplicit) each
+// step is linearly implicit and `implicit` may set its PSOR { tolerance, maxIterations }. A `horizon` (m) on every
+// node, with no cloud or part horizon, gives each node its own (System::new_composite_with_horizons): a pair bonds
+// within the horizon of its lower-index node and its per-axis broadphase boxes; each
 // node carries its `mass` in kg, as a shared node of the layered FillBox keeps the full mass on half the volume.
 // Bonds join only nodes of one part, and `state().bonds[i].part` names it. At most 64 parts.
-export async function createPeridynamicsComposite(source, { nodes, parts, horizon, gravity, contact } = {}) {
+export async function createPeridynamicsComposite(source, { nodes, parts, horizon, gravity, contact, implicit } = {}) {
+    // Without a cloud horizon every node carries its own.
     check(Array.isArray(parts));
-    return createPeridynamics(source, { nodes, parts, horizon, gravity, contact });
+    return createPeridynamics(source, { nodes, parts, horizon, gravity, contact, implicit });
 }
 
 // Solid or liquid peridynamics. Loads are packed XYZ forces in node
@@ -7412,9 +7433,16 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
     check(Array.isArray(nodes) && nodes.length > 0 && nodes.length <= 100000);
     check(normalization === "intact" || normalization === "reference");
     const composite = parts !== undefined;
-    check((composite || (Number.isFinite(density) && density > 0)) && Number.isFinite(horizon) && horizon > 0);
+    check(composite || (Number.isFinite(density) && density > 0 &&
+        nodes.every(node => node?.horizon === undefined && node?.collisionRadius === undefined)));
+    check((composite && nodes.some(node => node?.horizon !== undefined) && horizon === undefined) ||
+        (Number.isFinite(horizon) && horizon > 0));
     let properties, constructor, quirks;
     const useImplicit = implicit !== undefined;
+    // Fracture flags and pending breaks are read for implicit bonds.
+    let extended = useImplicit && !composite;
+    let perNode = false;
+    let withRadii = false;
     const linear = linearElastic !== undefined;
     const fluid = liquid !== undefined;
     const partData = [];
@@ -7422,8 +7450,10 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
         check(Array.isArray(parts) && parts.length >= 1 && parts.length <= 64 && density === undefined);
         // At most 1,000,000 node indices in all parts together.
         check(parts.every(p => Array.isArray(p?.nodes)) && parts.reduce((s, p) => s + p.nodes.length, 0) <= 1000000);
-        check([young, damping, maxStretch, implicit, linearElastic, springs, liquid].every(v => v === undefined));
+        check([young, damping, maxStretch, linearElastic, springs, liquid].every(v => v === undefined));
         check(normalization === "intact");
+        // `implicit` holds the PSOR settings { tolerance, maxIterations } of a composite with an implicit part.
+        check(!useImplicit || parts.some(p => p?.implicit !== undefined));
     } else if (springs !== undefined || fluid) {
         check(!linear && !useImplicit && normalization === "intact");
         check(young === undefined && damping === undefined && maxStretch === undefined);
@@ -7434,14 +7464,73 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
         for (const part of parts) {
             check(part && typeof part === "object" && Array.isArray(part.nodes) && part.nodes.length <= nodes.length);
             // The horizon of the part's nodes in m; the cloud horizon by default.
-            const { young: e, damping: c = 0, maxStretch: limit = 1e30, horizon: reach } = part;
-            check([e, c, limit].every(Number.isFinite) && e > 0 && c >= 0 && limit >= 0);
+            const { horizon: reach } = part;
             check(reach === undefined || (Number.isFinite(reach) && reach > 0));
             check(part.nodes.every(i => Number.isInteger(i) && i >= 0 && i < nodes.length));
-            partData.push(e, c, limit, reach ?? 0, part.nodes.length, ...part.nodes);
+            // A ChMatterPeriBB part by default, or one of linearElastic { young, poisson }, springs { stiffness,
+            // damping, maxStretch } (breakable with a stretch limit), liquid { density, viscosity,
+            // pressureStiffness, compiledQuirks } and implicit { young, damping, maxStretch, breakStretch,
+            // compiledQuirks } (ChMatterPeriBBimplicit, with the fracture and break stretches).
+            const kinds = ["linearElastic", "springs", "liquid", "implicit"].filter(k => part[k] !== undefined);
+            check(kinds.length <= 1);
+            let head;
+            if (kinds[0] === "linearElastic") {
+                const { young: e, poisson } = part.linearElastic;
+                check(Number.isFinite(e) && e > 0 && Number.isFinite(poisson) && poisson > -1 && poisson < 0.5);
+                head = [1, e, poisson, 0, 0];
+            } else if (kinds[0] === "springs") {
+                const { stiffness = 100, damping: r = 10, maxStretch: limit, compiledQuirks = false } = part.springs;
+                check(Number.isFinite(stiffness) && stiffness > 0 && Number.isFinite(r) && r >= 0);
+                check(limit === undefined || (Number.isFinite(limit) && limit >= 0));
+                // The compiled ChMatterPeriSpringsBreakable applies to every breakable part alike.
+                check(typeof compiledQuirks === "boolean" && (!compiledQuirks || limit !== undefined));
+                if (limit !== undefined) {
+                    check(quirks === undefined || quirks === Number(compiledQuirks));
+                    quirks = Number(compiledQuirks);
+                }
+                head = [2, stiffness, r, limit ?? -1, 0];
+            } else if (kinds[0] === "liquid") {
+                const { density: rho = 1000, viscosity = 0.01, pressureStiffness = 100, compiledQuirks = false } =
+                    part.liquid;
+                check([rho, viscosity, pressureStiffness].every(x => Number.isFinite(x) && x >= 0) && rho > 0);
+                check(typeof compiledQuirks === "boolean");
+                head = [3, rho, viscosity, pressureStiffness, Number(compiledQuirks)];
+            } else if (kinds[0] === "implicit") {
+                const { young: e, damping: c = 0.001, maxStretch: fracture = 1e30, breakStretch = fracture,
+                    compiledQuirks } = part.implicit;
+                check([e, c, fracture, breakStretch].every(Number.isFinite) && e > 0 && c >= 0 && fracture >= 0);
+                check(breakStretch >= fracture);
+                // The compiled breaking step (System::set_compiled_quirks) is one switch with the compiled
+                // breakable springs: when given, it must agree with every other part that gives it.
+                if (compiledQuirks !== undefined) {
+                    check(typeof compiledQuirks === "boolean");
+                    check(quirks === undefined || quirks === Number(compiledQuirks));
+                    quirks = Number(compiledQuirks);
+                }
+                extended = true;
+                head = [4, e, c, fracture, breakStretch];
+            } else {
+                const { young: e, damping: c = 0, maxStretch: limit = 1e30 } = part;
+                check([e, c, limit].every(Number.isFinite) && e > 0 && c >= 0 && limit >= 0);
+                head = [0, e, c, limit, 0];
+            }
+            partData.push(...head, reach ?? 0, part.nodes.length, ...part.nodes);
         }
-        constructor = "peri_new_composite";
-        properties = [nodes.length, horizon];
+        // A horizon on every node (ChNodePeri::SetHorizonRadius) replaces the part horizons. With it, a
+        // collision radius on every node (ChNodePeri::SetCollisionRadius, m) widens the broadphase box of a
+        // node to max(collisionRadius, horizon / 2) for the bond search.
+        perNode = nodes.some(node => node?.horizon !== undefined);
+        withRadii = nodes.some(node => node?.collisionRadius !== undefined);
+        if (perNode) {
+            check(nodes.every(node => Number.isFinite(node?.horizon) && node.horizon > 0));
+            check(parts.every(p => p.horizon === undefined) && horizon === undefined);
+        }
+        if (withRadii) {
+            check(perNode && nodes.every(node => Number.isFinite(node.collisionRadius) && node.collisionRadius > 0));
+        }
+        constructor = withRadii ? "peri_new_composite_radii"
+            : perNode ? "peri_new_composite_horizons" : "peri_new_composite";
+        properties = perNode ? [nodes.length] : [nodes.length, horizon];
     } else if (fluid) {
         check(springs === undefined && liquid && typeof liquid === "object" && !Array.isArray(liquid));
         const { viscosity = 0.01, pressureStiffness = 100, compiledQuirks = false } = liquid;
@@ -7477,10 +7566,14 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
     }
     properties.push(...vector(gravity));
     if (fluid || springs !== undefined) properties.push(quirks);
-    if (useImplicit) {
+    if (useImplicit && !composite) {
         check(implicit && typeof implicit === "object" && !Array.isArray(implicit));
-        const { breakStretch = maxStretch, tolerance = 1e-10, maxIterations = 200 } = implicit;
+        const { breakStretch = maxStretch, tolerance = 1e-10, maxIterations = 200, compiledQuirks = false } =
+            implicit;
         check(Number.isFinite(breakStretch) && breakStretch >= maxStretch);
+        // The breaking step as compiled (System::set_compiled_quirks).
+        check(typeof compiledQuirks === "boolean");
+        quirks = Number(compiledQuirks);
         check(Number.isFinite(tolerance) && tolerance > 0);
         check(Number.isInteger(maxIterations) && maxIterations >= 1 && maxIterations <= 100000);
         properties.push(breakStretch, tolerance, maxIterations);
@@ -7493,7 +7586,8 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
     check(obstacles === undefined || material);
     const obstacleData = obstacles === undefined ? null : packObstacles(obstacles);
     const obstacleCount = obstacleData ? obstacleData.length / 12 : 0;
-    const input = new Float64Array((composite ? 9 : 8) * n + partData.length);
+    const columns = composite ? 9 + Number(perNode) + Number(withRadii) : 8;
+    const input = new Float64Array(columns * n + partData.length);
     for (const [i, node] of nodes.entries()) {
         check(node && typeof node === "object");
         const { position, velocity = [0, 0, 0], volume, fixed = false, boundary = false, mass } = node;
@@ -7503,13 +7597,23 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
         if (flags) flags[i] = Number(boundary);
         input.set([...vector(position), ...vector(velocity), volume, Number(fixed)], 8 * i);
         if (composite) input[8 * n + i] = mass;
+        if (perNode) input[9 * n + i] = node.horizon;
+        if (withRadii) input[10 * n + i] = node.collisionRadius;
     }
-    if (composite) input.set(partData, 9 * n);
+    if (composite) input.set(partData, columns * n);
     const wasm = await instantiate(source);
     writeVectors(wasm, wasm.mesh_values, input);
-    const read = useImplicit ? wasm.peri_state_implicit : wasm.peri_state;
+    const read = extended ? wasm.peri_state_implicit : wasm.peri_state;
     const bonds = wasm[constructor](...properties);
     check(bonds >= 0);
+    if ((composite || useImplicit) && quirks === 1) check(wasm.peri_compiled_quirks(1) === 0);
+    if (composite && useImplicit) {
+        check(typeof implicit === "object" && !Array.isArray(implicit));
+        const { tolerance = 1e-12, maxIterations = 1000, ...unknown } = implicit;
+        check(!Object.keys(unknown).length && Number.isFinite(tolerance) && tolerance > 0);
+        check(Number.isInteger(maxIterations) && maxIterations >= 1 && maxIterations <= 100000);
+        check(wasm.peri_solver(tolerance, maxIterations) === 0);
+    }
     if (normalization === "reference") check(wasm.peri_normalization(1) === 0);
     if (flags) {
         writeVectors(wasm, wasm.mesh_values, flags);
@@ -7532,13 +7636,30 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
                 fragments.every(v => Number.isFinite(v) && v >= 0));
             check(wasm.peri_fragment_envelopes?.(...fragments) === 0);
         }
+        // One contact surface per matter (ChMatterPeri::SetContactMaterial) and one collision radius per
+        // node (m): surfaces[k] = { friction, restitution, cohesion, damping, compliance, complianceT }.
+        if (contact.surfaces !== undefined || contact.radii !== undefined) {
+            const { surfaces, radii } = contact;
+            check(Array.isArray(surfaces) && surfaces.length === (composite ? parts.length : 1));
+            check(Array.isArray(radii) && radii.length === n && radii.every(r => Number.isFinite(r) && r > 0));
+            const rows = surfaces.flatMap(s => {
+                check(s && typeof s === "object");
+                const { friction = 0.6, restitution = 0, cohesion = 0, damping = 0, compliance = 0,
+                    complianceT = 0 } = s;
+                const row = [friction, restitution, cohesion, damping, compliance, complianceT];
+                check(row.every(v => Number.isFinite(v) && v >= 0) && restitution <= 1);
+                return row;
+            });
+            writeVectors(wasm, wasm.mesh_values, rows, radii);
+            check(wasm.peri_surfaces(surfaces.length) === 0);
+        }
         if (obstacleCount) {
             writeVectors(wasm, wasm.mesh_values, obstacleData);
             check(wasm.peri_obstacles() === obstacleCount);
         }
     }
-    const header = useImplicit ? 4 : 3;
-    const stride = useImplicit ? 5 : 4;
+    const header = extended ? 4 : 3;
+    const stride = extended ? 5 : 4;
     const bondStart = header + 10 * n;
     return {
         step(dt, loads = []) {
@@ -7548,6 +7669,10 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
             if (broken === -2) throw new RangeError("Peridynamics solver did not converge");
             check(broken >= 0);
             return broken;
+        },
+        // ChPeridynamics::ForceToRest: stop every node in place.
+        forceToRest() {
+            check(wasm.peri_force_to_rest() === 0);
         },
         // Committed damage only. Fractured includes broken bonds.
         damage() {
@@ -7611,14 +7736,16 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
             });
         },
         state() {
-            const part = composite && (check(wasm.peri_bond_parts() === bonds), geometryResult(wasm, bonds).slice());
+            // A composite without bonds has no part list to read.
+            const part = composite && (check(wasm.peri_bond_parts() === bonds),
+                bonds ? geometryResult(wasm, bonds).slice() : []);
             const size = read();
             check(size === bondStart + stride * bonds);
             const data = geometryResult(wasm, size);
             const xyz = start => Array.from(data.subarray(start, start + 3));
             return {
                 time: data[0], elasticEnergy: data[1], pendingFractures: data[2],
-                ...(useImplicit ? { pendingBreaks: data[3] } : {}),
+                ...(extended ? { pendingBreaks: data[3] } : {}),
                 nodes: Array.from({ length: n }, (_, i) => {
                     const k = header + 10 * i;
                     return { position: xyz(k), velocity: xyz(k + 3), force: xyz(k + 6), boundary: data[k + 9] !== 0 };
@@ -7626,7 +7753,7 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
                 bonds: Array.from({ length: bonds }, (_, i) => {
                     const k = bondStart + stride * i;
                     return { a: data[k], b: data[k + 1], rest: data[k + 2], broken: data[k + 3] !== 0,
-                        ...(useImplicit ? { fractured: data[k + 4] !== 0 } : {}), ...(part ? { part: part[i] } : {}) };
+                        ...(extended ? { fractured: data[k + 4] !== 0 } : {}), ...(part ? { part: part[i] } : {}) };
                 }),
             };
         },

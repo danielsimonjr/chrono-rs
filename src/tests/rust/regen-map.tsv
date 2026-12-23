@@ -603,7 +603,14 @@ peri-bb-implicit.csv	peri-bb-implicit		peri-bb-implicit.csv
 peri-materials.csv	peri-materials		peri-materials.csv
 peri-springs-breakable.csv	peri-springs-breakable		peri-springs-breakable.csv
 peri-fragments.csv	peri-fragments		peri-fragments.csv
+peri-cloud.csv	peri-cloud		peri-cloud.csv
 peri-composite.csv	peri-composite		peri-composite.csv
+peri-kinds.csv	peri-kinds		peri-kinds.csv
+peri-implicit.csv	peri-implicit		peri-implicit.csv
+peri-implicit-break.csv	peri-implicit-break		peri-implicit-break.csv
+peri-horizons.csv	peri-horizons		peri-horizons.csv
+peri-horizons-radius.csv	peri-horizons-radius		peri-horizons-radius.csv
+peri-surfaces.csv	peri-surfaces		peri-surfaces.csv
 pjacobi-boxed.csv	pjacobi		boxed.csv
 pjacobi-contact.csv	pjacobi-contact		cpp.csv
 pjacobi-custom.csv	pjacobi-multiple	--custom	cpp.csv
