@@ -2752,6 +2752,27 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         setFixed(body, fixed) {
             check(typeof fixed === "boolean" && wasm.body_set_fixed?.(id(body), fixed));
         },
+        // ChSystem::SetSleepingAllowed: slow bodies fall asleep; springs and contacts wake them.
+        setSleepingAllowed(allowed) {
+            check(typeof allowed === "boolean" && wasm.set_sleeping_allowed(allowed));
+        },
+        sleepingAllowed() {
+            return wasm.sleeping_allowed() === 1;
+        },
+        // ChBody::SetSleeping: an asleep body keeps its pose and stored motion, as a fixed one.
+        setAsleep(body, asleep) {
+            check(typeof asleep === "boolean" && wasm.body_set_asleep(id(body), asleep));
+        },
+        asleep(body) {
+            const flag = wasm.body_asleep(id(body));
+            check(flag >= 0);
+            return flag === 1;
+        },
+        // ChBody sleeping thresholds: time in s, speed in m/s, twice the largest quaternion rate in 1/s.
+        setSleepLimits(body, { allowed = true, time = 0.6, minSpeed = 0.1, minAngularSpeed = 0.04 } = {}) {
+            check(typeof allowed === "boolean");
+            check(wasm.body_set_sleep_limits(id(body), allowed, time, minSpeed, minAngularSpeed));
+        },
         // Move the center of mass in place, keeping velocities and orientation.
         setPosition: (i, v) => set(i, 8, v),
         setVelocity: (i, v) => set(i, 0, v),
@@ -2911,6 +2932,47 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(wasm.hertz_material?.(id(body)) === 2);
             const [young, poisson] = geometryResult(wasm, 2);
             return { young, poisson };
+        },
+        // The ChObj identity of a body: identifiers from one counter per Wasm instance, the default name
+        // `_obj_<identifier>` and tag -1. Names are UTF-8 of at most 4096 bytes.
+        bodyIdentifier(body) {
+            return wasm.body_identifier(id(body));
+        },
+        // The ChBody copy constructor: a body like `body` with a new identifier and tag -1, added to the world.
+        duplicateBody(body) {
+            const i = wasm.duplicate_body(id(body));
+            check(i >= 0);
+            counts.bodies++;
+            return i;
+        },
+        bodyTag(body) {
+            return wasm.body_tag(id(body));
+        },
+        setBodyTag(body, tag) {
+            check(Number.isInteger(tag) && tag >= -(2 ** 31) && tag < 2 ** 31);
+            check(wasm.set_body_tag(id(body), tag));
+        },
+        bodyName(body) {
+            const size = wasm.body_name(id(body));
+            check(size >= 0);
+            return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size));
+        },
+        setBodyName(body, name) {
+            check(typeof name === "string");
+            writeBytes(wasm, new TextEncoder().encode(name));
+            check(wasm.set_body_name(id(body)));
+        },
+        // ChAssembly::SearchBody and SearchBodyID: the index of the body, or null.
+        searchBody(name) {
+            check(typeof name === "string");
+            writeBytes(wasm, new TextEncoder().encode(name));
+            const i = wasm.search_body();
+            return i < 0 ? null : i;
+        },
+        searchBodyId(identifier) {
+            check(Number.isInteger(identifier) && identifier >= 0 && identifier < 2 ** 32);
+            const i = wasm.search_body_id(identifier);
+            return i < 0 ? null : i;
         },
         // Direct SMC stiffness and damping coefficients, plus adhesion for either mode.
         setSmcMaterial(body, material = {}) {
@@ -3285,6 +3347,16 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         },
         smc() {
             return smcResult(wasm, wasm.smc?.());
+        },
+        // ChSystemSMC::SetContactForceTorqueAlgorithm with ChContactForcePhysicalSMC: "hooke" or "hertz" use the
+        // kn, kt, gn and gt of setSmcMaterial as given; null restores the default force. Needs setSmc first.
+        setSmcForceLaw(law) {
+            const code = { hooke: 1, hertz: 2 }[law] ?? (law === null ? 0 : -1);
+            check(code >= 0 && wasm.set_smc_force_law?.(code));
+        },
+        smcForceLaw() {
+            check(typeof wasm.smc_force_law === "function");
+            return [null, "hooke", "hertz"][wasm.smc_force_law()];
         },
         setFriction(coefficient, slipSpeed = 0.2) {
             check([coefficient, slipSpeed].every(Number.isFinite) && wasm.friction(coefficient, slipSpeed));
@@ -14828,70 +14900,6 @@ export async function combineContactMaterials(source, method, a = {}, b = {}, la
     const out = method === "nsc" ? CONTACT_MATERIAL_FIELDS.nscComposite : CONTACT_MATERIAL_FIELDS.smcComposite;
     check(count === out.length);
     return contactMaterialObject(out, geometryResult(wasm, count));
-}
-
-// UpdateFlags bit sets as numbers 0 to 255: NONE 0, DYNAMICS 1, JACOBIANS 2,
-// VISUAL_ASSETS 4, UPDATE_ALL 7, UPDATE_ALL_NO_VISUAL 3. `op` is "or", "and",
-// "xor", "not" or "has"; "has" is has_flag, true when any bit is shared.
-export const UPDATE_FLAGS = Object.freeze({ NONE: 0, DYNAMICS: 1, JACOBIANS: 2, VISUAL_ASSETS: 4,
-    UPDATE_ALL: 7, UPDATE_ALL_NO_VISUAL: 3 });
-export async function updateFlags(source, op, a, b = 0) {
-    const code = ["or", "and", "xor", "not", "has"].indexOf(op);
-    check(code >= 0 && [a, b].every(v => Number.isInteger(v) && v >= 0 && v <= 255));
-    const wasm = await instantiate(source);
-    check(typeof wasm.update_flags === "function");
-    const result = wasm.update_flags(code, a, b);
-    check(result >= 0);
-    return op === "has" ? result === 1 : result;
-}
-
-// ChObj identity records: create() and duplicate(i) return record indices.
-// Identifiers come from one counter per Wasm instance, starting at 1; a new
-// record is named `_obj_<identifier>` with tag -1, and a duplicate takes a new
-// identifier, keeps the name and time and resets the tag. At most 4096 records.
-export async function createObjectRegistry(source) {
-    const wasm = await instantiate(source);
-    check(typeof wasm.object_create === "function");
-    const index = i => {
-        check(Number.isInteger(i) && i >= 0 && Number.isFinite(wasm.object_identifier(i)));
-        return i;
-    };
-    return {
-        create() {
-            const i = wasm.object_create();
-            check(i >= 0);
-            return i;
-        },
-        duplicate(i) {
-            const j = wasm.object_duplicate(index(i));
-            check(j >= 0);
-            return j;
-        },
-        identifier: i => wasm.object_identifier(index(i)),
-        tag: i => wasm.object_tag(index(i)),
-        setTag(i, tag) {
-            check(Number.isInteger(tag) && tag >= -(2 ** 31) && tag < 2 ** 31);
-            check(wasm.object_set_tag(index(i), tag));
-        },
-        name(i) {
-            const size = wasm.object_name(index(i));
-            check(size >= 0);
-            return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size));
-        },
-        setName(i, name) {
-            check(typeof name === "string");
-            writeBytes(wasm, new TextEncoder().encode(name));
-            check(wasm.object_set_name(index(i)));
-        },
-        time: i => wasm.object_time(index(i)),
-        // ChObj::Update: true when the C++ would refresh visual models and cameras.
-        update(i, time, flags) {
-            check(Number.isFinite(time) && Number.isInteger(flags) && flags >= 0 && flags <= 255);
-            const result = wasm.object_update(index(i), time, flags);
-            check(result >= 0);
-            return result === 1;
-        },
-    };
 }
 
 // Two ChLinkMask objects in one instance, so that one can be copied into or

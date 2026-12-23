@@ -2,7 +2,10 @@
 mod distance;
 use super::geometry::{index, DATA, INPUT};
 use crate::{
-    descriptor::{DescriptorRow, KrmBlock, MatrixPart, ProjectionRule, SystemDescriptor},
+    descriptor::{
+        ConstraintFlags, ConstraintMode, DescriptorRow, KrmBlock, MatrixPart, ProjectionRule,
+        SystemDescriptor,
+    },
     sparsity::SparseMatrix,
     variables::Variables,
 };
@@ -114,14 +117,23 @@ impl<'a> Reader<'a> {
             for (side, id) in jacobian.iter_mut().zip(ids) {
                 *side = self.take(variables.get(id)?.dof())?.to_vec();
             }
+            let mode = if unilateral {
+                ConstraintMode::Unilateral
+            } else {
+                ConstraintMode::Lock
+            };
+            let mut flags = ConstraintFlags::valid()
+                .with_mode(mode)
+                .with_disabled(disabled);
+            if !flags.set_compliance(compliance) {
+                return None;
+            }
             rows.push(DescriptorRow {
                 variables: ids,
                 jacobian,
                 bias,
-                compliance,
                 lambda,
-                disabled,
-                unilateral,
+                flags,
             });
         }
         if !self.0.is_empty() {
@@ -251,10 +263,10 @@ pub extern "C" fn descriptor_vector(kind: u32, scale: f64, index: usize, split: 
                         r.variables[0] as f64,
                         r.variables[1] as f64,
                         r.bias,
-                        r.compliance,
+                        r.flags.compliance(),
                         r.lambda,
-                        u8::from(r.disabled) as f64,
-                        u8::from(r.unilateral) as f64,
+                        u8::from(r.flags.is_disabled()) as f64,
+                        u8::from(r.flags.is_unilateral()) as f64,
                         r.jacobian[0].len() as f64,
                     ];
                     out.extend_from_slice(&r.jacobian[0]);

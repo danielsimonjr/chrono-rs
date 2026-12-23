@@ -6,7 +6,7 @@ mod hydraulic;
 use super::contact_work::{read_contact_work, write_contact_work, CONTACT_WORK_TAG};
 use super::{
     nonnegative, Body, BodyAccumulator, ContactCompliance, Cuboid, HertzMaterial, Material,
-    MeshContactMode, Nsc, Smc, SmcAdhesion, SmcMaterial, SmcModel, Spring, System,
+    MeshContactMode, Nsc, PhysicalSmcLaw, Smc, SmcAdhesion, SmcMaterial, SmcModel, Spring, System,
 };
 use crate::{
     archive::{Reader, Writer},
@@ -42,6 +42,7 @@ const TSDA_TAG: [u8; 4] = *b"TS01";
 const SCM_TAG: [u8; 4] = *b"SC01";
 const HERTZ_TAG: [u8; 4] = *b"HZ01";
 const SMC_TAG: [u8; 4] = *b"SM01";
+const SMC_FORCE_TAG: [u8; 4] = *b"SP01";
 const MESH_MODE_TAG: [u8; 4] = *b"MC01";
 const MOTION_TAG: [u8; 4] = *b"MO01";
 const ACCUMULATOR_TAG: [u8; 4] = *b"AC01";
@@ -80,6 +81,8 @@ const LINK_LOAD_TAG: [u8; 4] = *b"LL01";
 // the last manifold. RH01 stores the live lists verbatim only when the
 // filtered sections would restore different ones.
 const RAW_HISTORY_TAG: [u8; 4] = *b"RH01";
+/// Names and tags of bodies that set them (`ChObj::ArchiveOut` writes `m_name` and `m_tag`).
+const OBJECT_TAG: [u8; 4] = *b"OB01";
 /// The explicit proximity report: its reporting tree, the order it keeps and the reported pairs.
 const PROXIMITY_TAG: [u8; 4] = *b"PX01";
 
@@ -2047,8 +2050,18 @@ impl System {
     /// spring force laws, speed limits and gyroscopic torque settings are preserved.
     /// Jacobi settings persist even when another solver is selected.
     /// Retained quaternion derivatives are saved while they agree with the current pose and spin.
-    /// Returns None for an invalid state.
+    /// Returns None for an invalid state, with sleeping allowed, or with a body
+    /// whose sleep state or thresholds differ from the defaults.
     pub fn checkpoint(&self) -> Option<Vec<u8>> {
+        // As ChBody::SupportsCheckpoint, the format holds no sleep state.
+        if self.sleeping
+            || self
+                .bodies
+                .iter()
+                .any(|b| b.sleep != super::Sleep::default())
+        {
+            return None;
+        }
         let mut w = Writer::new(TAG);
         w.f64(self.time)?;
         w.vec3(self.gravity)?;
@@ -2256,6 +2269,15 @@ impl System {
                 }
             }
         }
+        if let Some(law) = self.smc_force {
+            for byte in SMC_FORCE_TAG {
+                w.u8(byte)?;
+            }
+            w.u8(match law {
+                PhysicalSmcLaw::Hooke => 0,
+                PhysicalSmcLaw::Hertz => 1,
+            })?;
+        }
         // Auto is encoded by omission, even if the system has mesh colliders.
         let mode = match self.mesh_contact_mode {
             MeshContactMode::Auto => None,
@@ -2451,6 +2473,27 @@ impl System {
                 }
             }
         }
+        // The identifier is not stored: a restored body is a new object, as after a C++ archive.
+        let named = self
+            .bodies
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.tag() != -1 || b.info.has_name());
+        let count = named.clone().count();
+        if count != 0 {
+            for byte in OBJECT_TAG {
+                w.u8(byte)?;
+            }
+            w.usize(count)?;
+            for (id, body) in named {
+                w.usize(id)?;
+                w.i64(body.tag().into())?;
+                w.bool(body.info.has_name())?;
+                if body.info.has_name() {
+                    w.bytes(body.name().as_bytes())?;
+                }
+            }
+        }
         let bytes = w.finish();
         // Use the same validation for both directions, including references
         // in public joint definitions which may have been edited since stepping.
@@ -2549,6 +2592,7 @@ impl System {
             SCM_TAG,
             HERTZ_TAG,
             SMC_TAG,
+            SMC_FORCE_TAG,
             MESH_MODE_TAG,
             MOTION_TAG,
             ACCUMULATOR_TAG,
@@ -2585,6 +2629,7 @@ impl System {
             BB_CONTACT_TAG,
             LINK_LOAD_TAG,
             PROXIMITY_TAG,
+            OBJECT_TAG,
             RAW_HISTORY_TAG,
         ]
         .into_iter();
@@ -2811,6 +2856,16 @@ impl System {
                         Some(())
                     })?;
                 }
+                SMC_FORCE_TAG => {
+                    let law = match r.u8()? {
+                        0 => PhysicalSmcLaw::Hooke,
+                        1 => PhysicalSmcLaw::Hertz,
+                        _ => return None,
+                    };
+                    if !system.set_smc_force_law(Some(law)) {
+                        return None;
+                    }
+                }
                 MESH_MODE_TAG => {
                     system.mesh_contact_mode = match r.u8()? {
                         1 => MeshContactMode::Patch,
@@ -2998,6 +3053,25 @@ impl System {
                             crate::loads::LinkLoad::read(&mut r, &system.joints, &system.bodies)?;
                         system.link_loads.push(load);
                     }
+                }
+                OBJECT_TAG => {
+                    read_body_overrides(&mut r, &mut system.bodies, false, 8 + 1, |r, body| {
+                        let tag = i32::try_from(r.i64()?).ok()?;
+                        let named = r.bool()?;
+                        if !named && tag == -1 {
+                            return None;
+                        }
+                        body.set_tag(tag);
+                        if named {
+                            let bytes = r.bytes()?;
+                            if bytes.len() > super::object::MAX_NAME {
+                                return None;
+                            }
+                            body.set_name(std::str::from_utf8(bytes).ok()?)
+                                .then_some(())?;
+                        }
+                        Some(())
+                    })?;
                 }
                 RAW_HISTORY_TAG => {
                     let raw = RawHistory::read(&mut r, system.bodies.len())?;
@@ -7162,6 +7236,118 @@ mod tests {
         }
         world.smc = Some(Smc::default());
         assert!(world.checkpoint().is_none());
+    }
+
+    #[test]
+    fn names_and_tags_persist_without_identifiers() {
+        let seal = |mut bytes: Vec<u8>| {
+            bytes.truncate(bytes.len() - 4);
+            bytes.extend(crate::archive::crc32(&bytes).to_le_bytes());
+            bytes
+        };
+        let legacy = legacy_bodies(3).finish();
+        let mut world = System::from_checkpoint(&legacy).unwrap();
+        // Default names and tags write nothing, so older files stay byte for byte.
+        assert_eq!(world.checkpoint().unwrap(), legacy);
+        world.bodies[0].set_tag(7);
+        assert!(world.bodies[2].set_name("wheel"));
+        let saved = world.checkpoint().unwrap();
+        let restored = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), saved);
+        assert_eq!(
+            (restored.bodies[0].tag(), restored.bodies[2].tag()),
+            (7, -1)
+        );
+        assert_eq!(restored.bodies[2].name(), "wheel");
+        assert_eq!(
+            restored.bodies[1].name(),
+            format!("_obj_{}", restored.bodies[1].identifier())
+        );
+        assert_ne!(
+            restored.bodies[0].identifier(),
+            world.bodies[0].identifier()
+        );
+        assert_eq!(restored.search_body("wheel"), Some(2));
+        // A record of the defaults is not canonical; an unknown body and a long name are rejected.
+        let end = saved.windows(4).position(|w| w == b"OB01").unwrap();
+        let record = |id: u32, tag: i64| {
+            let mut bytes = saved[..end + 4].to_vec();
+            bytes.extend(1u32.to_le_bytes());
+            bytes.extend(id.to_le_bytes());
+            bytes.extend(tag.to_le_bytes());
+            bytes.push(0);
+            bytes.extend([0; 4]);
+            seal(bytes)
+        };
+        assert_eq!(
+            System::from_checkpoint(&record(1, 5)).unwrap().bodies[1].tag(),
+            5
+        );
+        assert!(System::from_checkpoint(&record(1, -1)).is_none());
+        assert!(System::from_checkpoint(&record(9, 5)).is_none());
+        assert!(System::from_checkpoint(&record(1, i64::from(i32::MAX) + 1)).is_none());
+        assert!(world.bodies[1].set_name(&"x".repeat(super::super::object::MAX_NAME)));
+        let long = world.checkpoint().unwrap();
+        assert!(System::from_checkpoint(&long).is_some());
+        let position = long.windows(4).position(|w| w == b"xxxx").unwrap();
+        let mut longer = long[..position].to_vec();
+        longer.push(b'x');
+        longer.extend_from_slice(&long[position..]);
+        let size = position - 4;
+        let n = u32::from_le_bytes(longer[size..size + 4].try_into().unwrap());
+        longer[size..size + 4].copy_from_slice(&(n + 1).to_le_bytes());
+        assert!(System::from_checkpoint(&seal(longer)).is_none());
+    }
+
+    #[test]
+    fn smc_force_law_section_needs_smc_and_a_known_law() {
+        // Replace the checksum after an edit of the content.
+        let seal = |mut bytes: Vec<u8>| {
+            bytes.truncate(bytes.len() - 4);
+            bytes.extend(crate::archive::crc32(&bytes).to_le_bytes());
+            bytes
+        };
+        let legacy = legacy_bodies(3).finish();
+        let mut world = System::from_checkpoint(&legacy).unwrap();
+        world.smc = Some(Smc::default());
+        assert!(world.set_smc_force_law(Some(PhysicalSmcLaw::Hooke)));
+        let saved = world.checkpoint().unwrap();
+        let end = saved.windows(4).position(|w| w == b"SP01").unwrap();
+        assert_eq!(&saved[end..end + 5], b"SP01\0");
+        let restored = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(restored.smc_force_law(), Some(PhysicalSmcLaw::Hooke));
+        assert_eq!(restored.checkpoint().unwrap(), saved);
+        let mut hertz = saved.clone();
+        hertz[end + 4] = 1;
+        assert_eq!(
+            System::from_checkpoint(&seal(hertz))
+                .unwrap()
+                .smc_force_law(),
+            Some(PhysicalSmcLaw::Hertz)
+        );
+        let mut unknown = saved.clone();
+        unknown[end + 4] = 2;
+        assert!(System::from_checkpoint(&seal(unknown)).is_none());
+        // Without SMC the law has no system to belong to: the same file with SMC disabled.
+        // The sections after the law and the checksum make the same number of bytes in each file.
+        let tail = saved.len() - end - 5;
+        let insert = |bytes: Vec<u8>| {
+            let at = bytes.len() - tail;
+            assert_eq!(bytes[at..bytes.len() - 4], saved[end + 5..saved.len() - 4]);
+            seal([&bytes[..at], b"SP01\0", &bytes[at..]].concat())
+        };
+        world.smc_force = None;
+        world.smc = None;
+        let plain = world.checkpoint().unwrap();
+        assert!(plain.windows(4).all(|w| w != b"SP01"));
+        assert!(System::from_checkpoint(&insert(plain)).is_none());
+        // The same insertion with SMC enabled loads, so the rejection above is the missing SMC.
+        world.smc = Some(Smc::default());
+        let with_law = insert(world.checkpoint().unwrap());
+        assert_eq!(
+            System::from_checkpoint(&with_law).unwrap().smc_force_law(),
+            Some(PhysicalSmcLaw::Hooke)
+        );
     }
 
     #[test]

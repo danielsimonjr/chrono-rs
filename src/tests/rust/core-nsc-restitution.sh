@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# Usage: bash src/tests/rust/core-nsc-restitution.sh BUILD OUT (shared Chrono_core)
+# Restitution of ChContactNSC::ContIntLoadConstraint_C (ChContactNSC.cpp:117-175) in a compiled ChSystemNSC, step
+# 1e-3 s, default timestepper and PSOR solver, gravity 9.81 m/s^2. A sphere of radius 0.5 m, 1 kg, inertia 0.1 kg m^2,
+# with velocity (0.2, 0, vz) m/s over a fixed 8 x 8 x 1 m box (top face z = 0). Both surfaces: friction 0.4 and the
+# default restitution 0.4f. Envelope 0.01 m, margin 0; the sphere-plane point is exact. 300 steps per scene:
+#   0 drop from centre height 0.6 m, minimum bounce speed 0.15 m/s.
+#   1 the same drop with minimum bounce speed 0, the value that an uninitialized
+#     ChContactContainerNSC::min_bounce_speed takes in this build.
+#   2 at rest with overlap 1/2048 m, minimum bounce speed 0.15 m/s.
+#   3 at rest with overlap 1/2048 m, minimum bounce speed 0.
+#   4 gap 0.005 m within the envelope, vz -2 m/s, minimum bounce speed 0.15 m/s: the contact bounces only in the
+#     step where the gap would close at the rebound speed (norm_dist + e vn h < 0).
+# Columns: scene, step, position (3), rotation (w, x, y, z), velocity (3), angular velocity in world axes (3). SI
+# units, no header, 17 significant digits.
+set -euo pipefail
+build=$(realpath "${1:?Chrono_core build directory}")
+mkdir -p "${2:?output directory}"
+out=$(realpath "$2")
+setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
+root=$(setting CMAKE_HOME_DIRECTORY)
+compiler=$(setting CMAKE_CXX_COMPILER)
+eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+cat > "$tmp/restitution.cpp" <<'CPP'
+#include <iomanip>
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+#include <vector>
+#include "chrono/collision/ChCollisionSystem.h"
+#include "chrono/physics/ChContactContainerNSC.h"
+#include "chrono/physics/ChSystemNSC.h"
+#include "chrono/utils/ChUtilsCreators.h"
+using namespace chrono;
+using V = ChVector3d;
+constexpr double dt = 1e-3;
+constexpr double radius = 0.5;
+
+// Exact sphere-plane contact for the pairs that Bullet finds: the floor top is z = 0.
+struct Exact : ChCollisionSystem::NarrowphaseCallback {
+    ChBody* sphere = nullptr;
+    int calls = 0;
+    bool OnNarrowphase(ChCollisionInfo& c) override {
+        if (++calls > 1)
+            throw std::runtime_error("more than one Bullet point for the pair");
+        const V p = sphere->GetPos();
+        const bool sphere_is_b = c.modelB->GetContactable() == sphere;
+        const V n = sphere_is_b ? V(0, 0, 1) : V(0, 0, -1);
+        const V on_sphere(p.x(), p.y(), p.z() - radius), on_floor(p.x(), p.y(), 0);
+        c.vN = n;
+        c.vpA = sphere_is_b ? on_floor : on_sphere;
+        c.vpB = sphere_is_b ? on_sphere : on_floor;
+        c.distance = p.z() - radius;
+        c.eff_radius = radius;
+        return true;
+    }
+};
+
+void print(int scene, int step, const ChBody& b) {
+    const V p = b.GetPos(), v = b.GetPosDt(), w = b.GetAngVelParent();
+    const auto& q = b.GetRot();
+    std::cout << scene << ',' << step << ',' << p.x() << ',' << p.y() << ',' << p.z() << ',' << q.e0() << ','
+              << q.e1() << ',' << q.e2() << ',' << q.e3() << ',' << v.x() << ',' << v.y() << ',' << v.z() << ','
+              << w.x() << ',' << w.y() << ',' << w.z() << '\n';
+}
+
+void drop(int scene, double bounce, double z, double vz) {
+    ChSystemNSC sys;
+    // ChContactContainerNSC leaves min_bounce_speed uninitialized; set it in every scene.
+    sys.SetMinBounceSpeed(bounce);
+    auto m = chrono_types::make_shared<ChContactMaterialNSC>();
+    m->SetFriction(0.4f);
+    sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
+    ChCollisionModel::SetDefaultSuggestedEnvelope(0.01);
+    ChCollisionModel::SetDefaultSuggestedMargin(0);
+    sys.SetGravitationalAcceleration(V(0, 0, -9.81));
+    auto floor = chrono_types::make_shared<ChBody>();
+    floor->SetFixed(true);
+    floor->SetPos(V(0, 0, -0.5));
+    floor->EnableCollision(true);
+    utils::AddBoxGeometry(floor.get(), m, V(8, 8, 1), VNULL, QUNIT, false);
+    sys.AddBody(floor);
+    auto b = chrono_types::make_shared<ChBody>();
+    b->SetMass(1);
+    b->SetInertiaXX(V(0.1, 0.1, 0.1));
+    b->SetPos(V(0, 0, z));
+    b->SetPosDt(V(0.2, 0, vz));
+    b->EnableCollision(true);
+    utils::AddSphereGeometry(b.get(), m, radius, VNULL, QUNIT, false);
+    sys.AddBody(b);
+    auto exact = chrono_types::make_shared<Exact>();
+    exact->sphere = b.get();
+    sys.GetCollisionSystem()->RegisterNarrowphaseCallback(exact);
+    for (int step = 0; step < 300; ++step) {
+        exact->calls = 0;
+        if (!sys.DoStepDynamics(dt))
+            throw std::runtime_error("step failed");
+        print(scene, step, *b);
+    }
+}
+
+int main() {
+    std::cout << std::setprecision(17);
+    drop(0, 0.15, 0.6, 0);
+    drop(1, 0, 0.6, 0);
+    drop(2, 0.15, radius - 1. / 2048, 0);
+    drop(3, 0, radius - 1. / 2048, 0);
+    drop(4, 0.15, radius + 0.005, -2);
+}
+CPP
+"${CXX:-$compiler}" -std=c++17 -O2 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -I"$root/src" \
+    -I"$root/src/chrono/collision/bullet" -I"$build" -isystem "$eigen" "$tmp/restitution.cpp" \
+    -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/restitution"
+"$tmp/restitution" > "$out/core-nsc-restitution.csv"
