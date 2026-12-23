@@ -2580,6 +2580,8 @@ impl System {
         for _ in 0..r.count(18)? {
             system.joints.push(Joint::read(&mut r, &system.bodies)?);
         }
+        // The record holds no order across the link lists: the springs and torsion links come after the joints.
+        system.link_order.clear();
         // A user may have appended new joints since the last successful step.
         let count = r.count(8)?;
         if count > system.joints.len() {

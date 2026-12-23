@@ -1050,6 +1050,19 @@ struct WeightCache {
     items: Option<[usize; 9]>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LinkKind {
+    Spring,
+    Torsion,
+}
+
+// A spring or torsion link and the number of joints the system held when it was added.
+#[derive(Clone, Copy, Debug)]
+struct LinkMark {
+    kind: LinkKind,
+    joints: usize,
+}
+
 #[derive(Clone, Debug)]
 pub struct System {
     // Only accepted steps advance Bullet's compound child allocation order.
@@ -1081,6 +1094,9 @@ pub struct System {
     springs: Vec<SpringLink>,
     sleeping: bool,
     torsion: Vec<crate::links::Link>,
+    // The joint count when each spring and torsion link was added, in the order they were added, so that the sleeping
+    // pass visits every link in the order of ChAssembly::linklist.
+    link_order: Vec<LinkMark>,
     pub(crate) loads: Vec<BodyLoad>,
     pub(crate) link_loads: Vec<crate::loads::LinkLoad>,
     pub(crate) bushings: Vec<Bushing>,
@@ -1158,6 +1174,7 @@ impl System {
             springs: Vec::new(),
             sleeping: false,
             torsion: Vec::new(),
+            link_order: Vec::new(),
             loads: Vec::new(),
             link_loads: Vec::new(),
             bushings: Vec::new(),
@@ -1924,7 +1941,51 @@ impl System {
             geometry: link,
             law,
         });
+        self.mark_link(LinkKind::Spring);
         Ok(id)
+    }
+
+    fn mark_link(&mut self, kind: LinkKind) {
+        let joints = self.joints.len();
+        self.link_order.push(LinkMark { kind, joints });
+    }
+
+    /// The links of the sleeping pass, as (body, partner) with `None` for the world, in the order they were added
+    /// (ChAssembly::linklist): a spring or torsion link comes after the joints that the system held when it was
+    /// added. Joints are a public list without such a record: a joint removed from it moves the later links one
+    /// place, and springs and torsion links of a restored checkpoint, which holds no order, come after the joints.
+    fn sleeping_links(&self) -> Vec<(usize, Option<usize>)> {
+        let joint = |joint: &crate::joints::Joint| match (joint, joint.bodies()) {
+            (crate::joints::Joint::Guide { .. }, [body, _]) => (body, None),
+            (_, [a, b]) => (a, Some(b)),
+        };
+        let spring = |s: &SpringLink| (s.geometry.a, Some(s.geometry.b));
+        let torsion = |link: &crate::links::Link| {
+            let [a, b] = link.bodies();
+            (a, Some(b))
+        };
+        let mut links =
+            Vec::with_capacity(self.joints.len() + self.springs.len() + self.torsion.len());
+        let (mut joints, mut springs, mut torsions) = (0, 0, 0);
+        for mark in &self.link_order {
+            let next = match mark.kind {
+                LinkKind::Spring => self.springs.get(springs).map(spring),
+                LinkKind::Torsion => self.torsion.get(torsions).map(torsion),
+            };
+            let Some(next) = next else { continue };
+            let until = mark.joints.min(self.joints.len()).max(joints);
+            links.extend(self.joints[joints..until].iter().map(joint));
+            joints = until;
+            links.push(next);
+            match mark.kind {
+                LinkKind::Spring => springs += 1,
+                LinkKind::Torsion => torsions += 1,
+            }
+        }
+        links.extend(self.joints[joints..].iter().map(joint));
+        links.extend(self.springs[springs..].iter().map(spring));
+        links.extend(self.torsion[torsions..].iter().map(torsion));
+        links
     }
 
     /// Number of rotational springs installed in this system.
@@ -1952,6 +2013,7 @@ impl System {
             .and_then(|l| l.with_preload(preload))
             .ok_or(Error::InvalidSpring)?;
         self.torsion.push(link);
+        self.mark_link(LinkKind::Torsion);
         Ok(())
     }
 
@@ -1978,6 +2040,7 @@ impl System {
         .with_preload(preload)?;
         let id = self.torsion.len();
         self.torsion.push(link);
+        self.mark_link(LinkKind::Torsion);
         Some(id)
     }
 
@@ -2546,24 +2609,8 @@ impl System {
                 .retain(|h| bodies[h.a].is_active() || bodies[h.b].is_active());
         }
         if self.sleeping {
-            // Every ChLink requires waking: joints, then springs, then torsion links (C++ follows the order they were added).
-            let links: Vec<(usize, Option<usize>)> = self
-                .joints
-                .iter()
-                .map(|joint| match (joint, joint.bodies()) {
-                    (crate::joints::Joint::Guide { .. }, [body, _]) => (body, None),
-                    (_, [a, b]) => (a, Some(b)),
-                })
-                .chain(
-                    self.springs
-                        .iter()
-                        .map(|s| (s.geometry.a, Some(s.geometry.b))),
-                )
-                .chain(self.torsion.iter().map(|link| {
-                    let [a, b] = link.bodies();
-                    (a, Some(b))
-                }))
-                .collect();
+            // Every ChLink requires waking, in the order the links were added.
+            let links = self.sleeping_links();
             sleep::manage(
                 &mut self.next,
                 self.time,
