@@ -505,3 +505,56 @@ fn reported_contacts_and_body_forces_follow_the_compiled_container() {
     assert_eq!(seen, 110);
     eprintln!("multicore NSC contacts: {seen} reports, largest error {worst:e}");
 }
+
+#[test]
+fn bodies_outside_the_active_box_stay_asleep() {
+    // use_aabb_active: a body whose bounding box (shape plus envelope)
+    // misses the active box is inactive and keeps its pose; touching the
+    // box face counts as overlap (GetOverlappingAABB compares with <=).
+    let (x_touch, x_left) = (3.0, -3.0);
+    let r = 0.1;
+    let env = 0.005;
+    let build = |active: bool| {
+        let mut sys = SystemNsc::new();
+        sys.collision_mut().set_envelope(env).unwrap();
+        let ball = (
+            shape(ModelShape::Sphere { radius: r }, Vec3::ZERO, Quat::IDENTITY),
+            material(0.5, 0., 0., 0.),
+        );
+        let i = Vec3::new(0.002, 0.002, 0.002);
+        for x in [0., 10., x_touch, x_left] {
+            let p = Vec3::new(x, 0., 1.);
+            body(
+                &mut sys,
+                1.,
+                i,
+                Vec3::ZERO,
+                p,
+                Quat::IDENTITY,
+                Vec3::ZERO,
+                Vec3::ZERO,
+                &[ball.clone()],
+            );
+        }
+        if active {
+            // The box ends where the bounding box of the third ball starts
+            // and starts where that of the fourth ends.
+            let (lo, hi) = (x_left + (r + env), x_touch - (r + env));
+            sys.collision_mut()
+                .enable_active_box(Vec3::new(lo, -1., 0.), Vec3::new(hi, 1., 2.))
+                .unwrap();
+        }
+        sys.step(STEP).unwrap();
+        sys.bodies()
+            .iter()
+            .map(|b| b.position().z)
+            .collect::<Vec<_>>()
+    };
+    let free = build(false);
+    let boxed = build(true);
+    assert!(free.iter().all(|&z| z < 1.));
+    assert_eq!(boxed[0], free[0]);
+    assert_eq!(boxed[1], 1.);
+    assert_eq!(boxed[2], free[2]);
+    assert_eq!(boxed[3], free[3]);
+}
