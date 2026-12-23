@@ -18,7 +18,18 @@ pub use constraint_row::{
     project_rows, ConstraintClass, ConstraintRow, MAX_SIDES as CONSTRAINT_ROW_MAX_SIDES,
 };
 mod descriptor;
+mod direct;
+mod direct_complex;
+mod kinds;
 mod lumped;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use direct::Prepared as PreparedSetup;
+pub use direct::{
+    ComputationInfo, DirectKind, DirectLs, DirectTimer, MatrixSymmetry, SetupReport,
+    DIRECT_LS_MAX_ENTRIES, MAX_SINGULAR_QR,
+};
+pub use direct_complex::ComplexDirectLs;
+pub use kinds::{check_solution, write_matrices, MatrixDump, SolverType, MAX_DUMP};
 pub use lumped::{lumped_acceleration, LumpedSolver};
 mod pjacobi;
 mod refine;

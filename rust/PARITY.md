@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 13701 | 1997 | 14316 | 51.1% |
-| Rust items | 10580 | 2001 | 17433 | 62.2% |
-| JavaScript items | 12423 | 2002 | 15589 | 55.7% |
-| Tests | 12572 | 2015 | 15427 | 55.1% |
+| Entries | 13604 | 2015 | 14395 | 51.4% |
+| Rust items | 10516 | 2019 | 17479 | 62.4% |
+| JavaScript items | 12330 | 2020 | 15664 | 56.0% |
+| Tests | 12504 | 2033 | 15477 | 55.3% |
 
 The audits of 1522 headers have 30014 entries.
 <!-- audits:end -->
@@ -516,6 +516,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [solver-sweep-archive](tests/solver-sweep-archive.csv) | 10 × 19 | Warm starts, relaxation and stopping controls after loading solver JSON | [Rust](tests/solver_sweep_archive.rs) · [Wasm](tests/solver_sweep_archive.mjs) | [Generator](../src/tests/rust/solver-sweep-archive.sh) |
 | [solver-variable-kinds](tests/solver-variable-kinds.csv) | 13 × 32/41/92 | ChVariablesBodyOwnMass, ChVariablesBodySharedMass with ChSharedMassBody, ChVariablesNode and ChVariablesShaft: getters, the four mass products, the paste, assignment (with the shaft inverse that C++ keeps) and JSON archives | [Rust](tests/solver_variable_kinds.rs) · [Wasm](tests/solver_variable_kinds.mjs) | [Generator](../src/tests/rust/solver-variable-kinds.sh) |
 | [solver-constraint-rows](tests/solver-constraint-rows.csv) | 180 × 6/7/8/9/10/11/90/98/111/133/147/154/161/174 | ChConstraintNgeneric, TwoGeneric, ThreeGeneric, TwoBodies, ThreeBBShaft, TwoGenericBoxed, TwoTuples and the contact and rolling rows: auxiliary terms, products, pastes, projections, violations, flags and JSON archives | [Rust](tests/solver_constraint_rows.rs) · [Wasm](tests/solver_constraint_rows.mjs) | [Generator](../src/tests/rust/solver-constraint-rows.sh) |
+| [solver-direct-ls](tests/solver-direct-ls.csv) | 96 × 2/4/7/12/21/25/52/55 | ChDirectSolverLS with ChSolverSparseLU and ChSolverSparseQR over six sequences of set-ups (pattern lock, learner, permutation, conditioning factor, singular systems), ChDirectSolverLScomplex, the solver types, CheckSolution, WriteMatrices, EnableWrite files, printed text and archives | [Rust](tests/solver_direct_ls.rs) · [Wasm](tests/solver_direct_ls.mjs) | [Generator](../src/tests/rust/solver-direct-ls.sh) |
 | [solver-variables](tests/solver-variables.csv) | 6 × 27/41/49/60/64 | Dense and diagonal variable blocks, mass products, sparse assembly and metadata | [Rust](tests/solver_variables.rs) · [Wasm](tests/solver_variables.mjs) | [Generator](../src/tests/rust/solver-variables.sh) |
 | [core-data-path](tests/core-data-path.csv) | 8 × 5 | Chrono path concatenation and independent data and output directories | [Rust](tests/core_data_path.rs) · [Wasm](tests/core_data_path.mjs) | [Generator](../src/tests/rust/core-data-path.sh) |
 | [core-data-samples](tests/core-data-samples.csv) | 14 × 3/4 | Loading a single OBJ face and sampling a Bézier path by resource name | [Rust](tests/core_data_path.rs) · [Wasm](tests/core_data_path.mjs) | [Generator](../src/tests/rust/core-data-path.sh) |

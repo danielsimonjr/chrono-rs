@@ -470,6 +470,28 @@ unchanged. ChConstraintTwoTuples::operator= of C++ skips the ChConstraint
 base; `assign_from(other, true)` reproduces that, `false` copies the flags
 and the multiplier. `solver_constraint_rows.rs` replays 1849 C++ values.
 
+### Direct solvers with the ChDirectSolverLS settings
+
+`solver::DirectLs` (JS: `createDescriptor(...).createDirectSolver({ type })`)
+is ChSolverSparseLU or ChSolverSparseQR with the state of ChDirectSolverLS:
+the pattern lock and learner, the sparsity estimate, the conditioning factor,
+call counters, four timers, the printed text (`log`), the files of
+EnableWrite (`files`) and the archive. `setup` and `solve` work on a
+`SystemDescriptor`; `setup_current` and `solve_current` on a given matrix.
+`linear::DirectSolver` stays the plain factorization without this state.
+
+A singular matrix fails in the LU. The QR solves it: the velocities agree
+with ChSolverSparseQR, and the multipliers of dependent rows are the ones of
+least norm (C++ sets some of them to zero). Up to 1024 unknowns can be
+singular. A solve after a failed set-up is refused; C++ writes its undefined
+result into the system. In Wasm the host clock drives the timers.
+
+`solver::ComplexDirectLs` (`createComplexDirectSolver`) is the complex LU or
+QR of ChDirectSolverLScomplex. `solver::SolverType` (`solverTypes`) answers
+IsIterative, IsDirect and SolveRequiresMatrix for each ChSolver type.
+`solver::check_solution` and `write_matrices` (`checkSolution`,
+`writeMatrices`) are the debugging checks of ChIterativeSolver.
+
 ### Active-set correction of singular joint sets
 
 `solver::refine` and `solveRefine` correct the impulses of scalar rows

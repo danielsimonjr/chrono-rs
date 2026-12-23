@@ -278,6 +278,7 @@ mod cubic_spline;
 mod data_path;
 mod delaunay;
 mod descriptor;
+mod direct_complex;
 mod display;
 mod distribution;
 mod double;

@@ -15642,6 +15642,21 @@ function descriptorApi(wasm, options, rigid) {
             revision++;
             return { iterations, error, converged: Boolean(converged), residual };
         },
+        // ChIterativeSolver::CheckSolution: |Z x - b| with the assembled matrix and with the products.
+        checkSolution(x) {
+            check(integer(x?.length));
+            writeVectors(wasm, wasm.mesh_values, x);
+            const [assembled, products] = geometryResult(wasm, wasm.descriptor_check_solution());
+            return { assembled, products };
+        },
+        // ChIterativeSolver::WriteMatrices: the text of its four files, for up to 1024 unknowns.
+        writeMatrices(oneIndexed = true) {
+            check(typeof oneIndexed === "boolean");
+            const file = k => matrixText(wasm, wasm.descriptor_write_matrices(k, oneIndexed));
+            return { Z1: file(0), Z2: file(1), rhs1: file(2), rhs2: file(3) };
+        },
+        // ChSolverSparseLU ("SPARSE_LU") or ChSolverSparseQR ("SPARSE_QR") on this descriptor, up to four per descriptor.
+        createDirectSolver: options => directLsApi(wasm, options, () => revision++),
         assemble(scale = 1) {
             check(Number.isFinite(scale));
             const data = geometryResult(wasm, wasm.descriptor_assemble(scale));
@@ -15665,6 +15680,195 @@ function descriptorApi(wasm, options, rigid) {
             writeBytes(target, new TextEncoder().encode("target\0"), json);
             check(target.sparse_matrix_read(0));
         }
+    };
+}
+
+const matrixSymmetries = ["GENERAL", "SYMMETRIC_POSDEF", "SYMMETRIC_INDEF", "STRUCTURAL_SYMMETRIC"];
+const computationInfo = ["Success", "NumericalIssue", "NoConvergence", "InvalidInput"];
+
+// ChDirectSolverLS on the descriptor of an instance. now returns nanoseconds as a BigInt for the four timers.
+function directLsApi(wasm, options = {}, changed) {
+    check(Object.prototype.toString.call(options) === "[object Object]");
+    const { type = "SPARSE_LU", now = () => BigInt(Math.trunc(performance.now() * 1e6)), ...rest } = options;
+    const kind = ["SPARSE_LU", "SPARSE_QR"].indexOf(type);
+    check(!Object.keys(rest).length && kind >= 0 && typeof now === "function");
+    const id = wasm.direct_ls_new(kind);
+    check(id >= 0);
+    const clock = () => {
+        const ns = now();
+        check(typeof ns === "bigint" && ns >= 0n && ns <= 18446744073709551615n);
+        return ns;
+    };
+    // Run one phase between two clock readings.
+    const timed = (timer, phase) => {
+        check(wasm.direct_ls_time(id, timer, clock(), true));
+        try {
+            return phase();
+        } finally {
+            check(wasm.direct_ls_time(id, timer, clock(), false));
+        }
+    };
+    const set = (field, a = 0, b = 0) => {
+        check(Number.isFinite(a) && Number.isFinite(b));
+        check(wasm.direct_ls_set(id, field, a, b));
+    };
+    const flag = field => value => {
+        check(typeof value === "boolean");
+        set(field, Number(value));
+    };
+    const get = field => geometryResult(wasm, wasm.direct_ls_get(id, field)).slice(1);
+    const text = field => matrixText(wasm, wasm.direct_ls_text(id, field));
+    const numbers = (v, limit) => {
+        check((Array.isArray(v) || ArrayBuffer.isView(v)) && v.length <= limit);
+        writeVectors(wasm, wasm.mesh_values, v);
+    };
+    // The report of ChDirectSolverLS::Setup. ok is false after a failed factorization.
+    const setup = (analyze, current) => {
+        check(typeof analyze === "boolean");
+        check(timed(0, () => wasm.direct_ls_prepare(id, analyze, current)));
+        const status = timed(1, () => wasm.direct_ls_factorize(id));
+        check(status > 0);
+        const [size, nonzeros, analyzed, learned, reserved] = geometryResult(wasm, wasm.direct_ls_report(id, status === 2));
+        return { ok: status === 1, size, nonzeros, analyzed: Boolean(analyzed), learned: Boolean(learned),
+            reserved: reserved < 0 ? null : reserved };
+    };
+    return {
+        type,
+        lockSparsityPattern: flag(0),
+        useSparsityPatternLearner: flag(1),
+        forceSparsityPatternUpdate: () => set(2),
+        setSparsityEstimate: sparsity => set(3, sparsity),
+        setMatrixSymmetryType(symmetry) {
+            check(matrixSymmetries.includes(symmetry));
+            set(4, matrixSymmetries.indexOf(symmetry));
+        },
+        usePermutationVector: flag(5),
+        leverageRhsSparsity: flag(6),
+        enableNullPivotDetection(value, threshold = 0) {
+            check(typeof value === "boolean");
+            set(7, Number(value), threshold);
+        },
+        setConditioningFactor: factor => set(8, factor),
+        setVerbose: flag(9),
+        setCompiledQuirks: flag(10),
+        settings() {
+            const v = get(5);
+            return { lock: Boolean(v[0]), learner: Boolean(v[1]), sparsity: v[2], symmetry: matrixSymmetries[v[3]],
+                permutation: Boolean(v[4]), rhsSparsity: Boolean(v[5]), nullPivotThreshold: v[6] < 0 ? null : v[6],
+                conditioningFactor: v[7], verbose: Boolean(v[8]) };
+        },
+        enableWrite(value, frame, directory = ".") {
+            check(typeof value === "boolean" && [frame, directory].every(s => typeof s === "string" && s.length <= 4096 && !s.includes("\0")));
+            writeText(wasm, frame + "\0" + directory);
+            check(wasm.direct_ls_enable_write(id, value));
+        },
+        files() {
+            const files = {};
+            for (let k = 0; ; k++) {
+                const n = wasm.direct_ls_text(id, 3 + 2 * k);
+                if (n < 0) return files;
+                const path = matrixText(wasm, n);
+                files[path] = text(4 + 2 * k);
+            }
+        },
+        setup: (analyze = true) => setup(analyze, false),
+        solve() {
+            check(timed(2, () => wasm.direct_ls_solve(id, 0)));
+            check(timed(3, () => wasm.direct_ls_solve(id, 1)));
+            check(timed(2, () => wasm.direct_ls_solve(id, 2)));
+            changed();
+        },
+        // A of size rows from [row, column, value] entries; repeated coordinates add.
+        setMatrix(size, entries) {
+            check(Number.isInteger(size) && size > 0 && size <= 250000);
+            check(Array.isArray(entries) && entries.length <= 100000 && entries.every(e => e?.length === 3));
+            numbers(entries.flatMap(e => Array.from(e)), 300000);
+            set(12, size);
+        },
+        matrix() {
+            const v = get(3), entries = [];
+            for (let k = 1; k < v.length; k += 3) entries.push([v[k], v[k + 1], v[k + 2]]);
+            return { size: v[0], entries };
+        },
+        setRhs(b) {
+            numbers(b, 250000);
+            set(13);
+        },
+        rhs: () => get(2),
+        setupCurrent: (analyze = true) => setup(analyze, true),
+        solveCurrent() {
+            check(timed(3, () => wasm.direct_ls_solve(id, 1)));
+            check(wasm.direct_ls_solve(id, 3));
+        },
+        solution: () => get(1),
+        nullPivots: () => Array.from(get(4)),
+        setupCalls: () => get(0)[0],
+        solveCalls: () => get(0)[1],
+        // Cumulative seconds since resetTimers.
+        times() {
+            const [, , setupAssembly, setupSolverCall, solveAssembly, solveSolverCall] = get(0);
+            return { setupAssembly, setupSolverCall, solveAssembly, solveSolverCall };
+        },
+        resetTimers: () => set(11),
+        rankDeficient: () => get(0)[6] === 1,
+        computationInfo: () => computationInfo[get(0)[7]],
+        residualNorm: () => get(0)[8],
+        log: () => text(0),
+        errorMessage: () => text(1),
+        archiveJSON: () => text(2),
+        readArchive(json) {
+            check(typeof json === "string" && json.length <= 65536);
+            writeText(wasm, json);
+            check(wasm.direct_ls_read(id));
+        },
+    };
+}
+
+// ChSolver::Type with IsIterative, IsDirect and SolveRequiresMatrix, in the order of the C++ enumeration.
+export async function solverTypes(source) {
+    const wasm = await instantiate(source);
+    const types = [];
+    for (;;) {
+        const n = wasm.solver_type_info(types.length);
+        if (n < 0) return types;
+        const bits = n >> 8;
+        types.push({ name: matrixText(wasm, n & 255), isIterative: Boolean(bits & 1), isDirect: Boolean(bits & 2),
+            solveRequiresMatrix: Boolean(bits & 4) });
+    }
+}
+
+// ChSolverSparseComplexLU ("LU") or ChSolverSparseComplexQR ("QR").
+export async function createComplexDirectSolver(source, { type = "LU", verbose = false, compiledQuirks = false } = {}) {
+    const kind = ["LU", "QR"].indexOf(type);
+    check(kind >= 0 && typeof verbose === "boolean" && typeof compiledQuirks === "boolean");
+    const wasm = await instantiate(source);
+    check(wasm.complex_ls_new(kind, verbose, compiledQuirks));
+    return {
+        type,
+        // A of size rows from [row, column, real, imaginary] entries; repeated coordinates add.
+        setMatrix(size, entries) {
+            check(Number.isInteger(size) && size > 0 && size <= 250000);
+            check(Array.isArray(entries) && entries.length <= 100000 && entries.every(e => e?.length === 4));
+            writeVectors(wasm, wasm.mesh_values, entries.flatMap(e => Array.from(e)));
+            check(wasm.complex_ls_matrix(size));
+        },
+        // False after a failed factorization.
+        setup() {
+            const status = wasm.complex_ls_setup();
+            check(status > 0);
+            return status === 1;
+        },
+        solve(real, imaginary) {
+            check(real?.length === imaginary?.length && real.length > 0 && real.length <= 250000);
+            writeVectors(wasm, wasm.mesh_values, real, imaginary);
+            const n = wasm.complex_ls_solve();
+            check(n > 0);
+            const v = geometryResult(wasm, n).slice(), size = real.length;
+            return { real: v.slice(0, size), imaginary: v.slice(size, 2 * size), residual: v[2 * size],
+                rankDeficient: v[2 * size + 1] === 1 };
+        },
+        log: () => matrixText(wasm, wasm.complex_ls_text(0)),
+        errorMessage: () => matrixText(wasm, wasm.complex_ls_text(1)),
     };
 }
 
