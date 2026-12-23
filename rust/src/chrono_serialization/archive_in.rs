@@ -25,8 +25,8 @@
 //! `std::map` sorts and a `std::unordered_map` or `std::unordered_set` hashes its items,
 //! and the merging of repeated keys, are not part of the model.
 //!
-//! The JSON reader is the one of [crate::json]: unlike RapidJSON it refuses a document
-//! that repeats a key in one object, and its syntax errors do not quote the text.
+//! The JSON reader is the one of [crate::json]: as RapidJSON, it keeps a repeated key and
+//! finds the first; its syntax errors do not quote the text.
 
 use super::model::{Archive, ClassObject, NameValue, Value, MAX_DEPTH, MAX_STEPS, MAX_VALUES};
 use crate::json::Value as Json;
@@ -183,7 +183,8 @@ impl ArchiveIn {
         if text.len() > MAX_DOCUMENT {
             return Err("the document is over 1 MiB".into());
         }
-        let document = Json::parse(text).ok_or("ERROR: the file has bad JSON syntax")?;
+        let document =
+            Json::parse_keep_duplicates(text).ok_or("ERROR: the file has bad JSON syntax")?;
         if !matches!(document, Json::Object(_)) {
             return Err("ERROR: the file is not a valid JSON document".into());
         }

@@ -29,20 +29,28 @@ impl Value {
     /// Parse one complete document. `None` for any syntax error, trailing
     /// text, a duplicate key or a document nested deeper than 64 levels.
     pub fn parse(text: &str) -> Option<Self> {
-        Self::document(text, false)
+        Self::document(text, false, false)
+    }
+
+    /// [`Value::parse`] that keeps a repeated key, as RapidJSON parses with
+    /// `kParseDefaultFlags`: every member stays in the object and [`Value::get`] finds the
+    /// first, as the linear `FindMember` of RapidJSON does (`ChArchiveInJSON`).
+    pub fn parse_keep_duplicates(text: &str) -> Option<Self> {
+        Self::document(text, false, true)
     }
 
     /// [`Value::parse`] with `//` line and `/* */` block comments wherever whitespace may stand, as rapidjson
     /// parses with `kParseCommentsFlag` (Chrono's `ReadFileJSON`). An unterminated block comment is an error.
     pub fn parse_with_comments(text: &str) -> Option<Self> {
-        Self::document(text, true)
+        Self::document(text, true, false)
     }
 
-    fn document(text: &str, comments: bool) -> Option<Self> {
+    fn document(text: &str, comments: bool, duplicates: bool) -> Option<Self> {
         let mut p = Parser {
             bytes: text.as_bytes(),
             at: 0,
             comments,
+            duplicates,
         };
         let value = p.value(0)?;
         p.space();
@@ -164,6 +172,7 @@ pub(crate) fn lex_string(text: &str) -> Option<(String, usize)> {
         bytes: text.as_bytes(),
         at: 0,
         comments: false,
+        duplicates: false,
     };
     let value = p.string()?;
     Some((value, p.at))
@@ -176,6 +185,7 @@ pub(crate) fn lex_number(text: &str) -> Option<(usize, bool)> {
         bytes: text.as_bytes(),
         at: 0,
         comments: false,
+        duplicates: false,
     };
     let integer = p.number_token()?;
     Some((p.at, integer))
@@ -230,6 +240,8 @@ struct Parser<'a> {
     bytes: &'a [u8],
     at: usize,
     comments: bool,
+    /// Keep a repeated key instead of refusing the document.
+    duplicates: bool,
 }
 
 impl Parser<'_> {
@@ -291,7 +303,8 @@ impl Parser<'_> {
                     self.space();
                     if self.eat(b',').is_none() {
                         self.eat(b'}')?;
-                        return (!has_duplicate_key(&fields).0).then_some(Value::Object(fields));
+                        return (self.duplicates || !has_duplicate_key(&fields).0)
+                            .then_some(Value::Object(fields));
                     }
                 }
             }
@@ -413,6 +426,17 @@ impl Parser<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_keys_are_kept_on_request_and_the_first_is_found() {
+        let text = r#"{"a":1,"b":{"c":2,"c":3},"a":4}"#;
+        assert_eq!(Value::parse(text), None);
+        let v = Value::parse_keep_duplicates(text).unwrap();
+        assert_eq!(v.get("a"), Some(&Value::Int(1)));
+        assert_eq!(v.get("b").and_then(|b| b.get("c")), Some(&Value::Int(2)));
+        let Value::Object(fields) = &v else { panic!() };
+        assert_eq!(fields.len(), 3);
+    }
 
     #[test]
     fn duplicate_keys_are_found_in_n_log_n_comparisons() {

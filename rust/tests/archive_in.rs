@@ -160,9 +160,9 @@ fn documents_read_as_the_compiled_chachivein_json_reads_them() {
             }
             (Some(message), Err(e)) => {
                 rejects += 1;
-                // The syntax error of the compiled reader quotes the text; a repeated key
-                // is refused here.
-                if c.name != "syntax" && c.name != "duplicate-root" {
+                // The syntax error of the compiled reader quotes the text and names the
+                // RapidJSON error code.
+                if c.name != "syntax" {
                     assert_eq!(&e, message, "{}", c.name);
                 }
                 // A refused read leaves the model and the reader as they were.

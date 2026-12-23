@@ -35,7 +35,7 @@ for (const [name, c] of cases) {
     if (c.reject !== undefined) {
         await assert.rejects(readArchiveJson(wasm, model, c.doc, c.options), e => {
             assert.ok(e instanceof RangeError, name);
-            if (name !== "syntax" && name !== "duplicate-root") assert.equal(e.message, c.reject, name);
+            if (name !== "syntax") assert.equal(e.message, c.reject, name);
             return true;
         });
         continue;
