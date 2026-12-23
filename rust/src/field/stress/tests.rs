@@ -259,3 +259,50 @@ fn inverse_and_determinant() {
     assert_eq!(determinant(&IDENTITY), 1.);
     assert_eq!(from_voigt(&to_voigt(&IDENTITY)), IDENTITY);
 }
+
+#[test]
+fn plastic_shear_order_and_history() {
+    use crate::plasticity::VonMises;
+    let elastic = Elastic::new(1e7, 0.3, 800.).unwrap();
+    let m = StressMaterial::Plastic(VonMisesPlastic::new(elastic, 1e-3).unwrap());
+    assert_eq!(m.point_width(), 6);
+    assert!(VonMisesPlastic::new(elastic, 0.).is_err());
+    assert!(VonMisesPlastic::new(elastic, f64::NAN).is_err());
+    // Simple shear in xy: E holds γ / 2 in xy and γ² / 2 in yy.
+    let gamma = 0.002;
+    let f = [[1., gamma, 0.], [0., 1., 0.], [0., 0., 1.]];
+    let mut trial = [0.; 6];
+    let s = m.stress_at(&f, None, &[0.; 6], &mut trial).unwrap();
+    // The plastic flow is the engineering xy entry (index 3 of `plasticity`)
+    // and the stress the xy entry of the field Voigt order (index 5).
+    assert!(trial[3] > 0. && trial[4] == 0. && trial[5] == 0.);
+    assert!(trial[..3].iter().all(|v| v.abs() < 0.1 * trial[3]));
+    assert!(s[5] > 0. && s[3].abs() < 1e-9 && s[4].abs() < 1e-9);
+    let mut law = VonMises::new(1e7, 0.3, 1e-3).unwrap();
+    let state = law
+        .update([0., 0.5 * gamma * gamma, 0., gamma, 0., 0.])
+        .unwrap();
+    assert!((state.plastic[3] - trial[3]).abs() < 1e-15);
+    assert!((state.stress[3] - s[5]).abs() < 1e-6 * s[5]);
+    // Without history the plain stress equals the trial of an empty point.
+    assert_eq!(m.stress(&f, None).unwrap(), s);
+    // From the committed flow, the same shape is elastic: no new flow.
+    let mut again = [0.; 6];
+    let s2 = m.stress_at(&f, None, &trial, &mut again).unwrap();
+    assert_eq!(again, trial);
+    assert!((s2[5] - s[5]).abs() < 1e-9 * s[5]);
+    // Unloaded to F = I the history leaves a residual stress −C εp.
+    let identity = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
+    let r = m.stress_at(&identity, None, &trial, &mut again).unwrap();
+    assert!((r[5] + elastic.shear_modulus() * trial[3]).abs() < 1e-9);
+    // Slices of the wrong length are refused.
+    assert!(m.stress_at(&f, None, &[0.; 5], &mut [0.; 6]).is_err());
+    assert!(StressMaterial::StVenant(elastic)
+        .stress_at(&f, None, &[], &mut [])
+        .is_ok());
+    // The tangent stays elastic, as ChMaterial3DStressStVenant.
+    assert_eq!(
+        m.tangent(&f, None).unwrap().0,
+        elastic.stress_strain_matrix()
+    );
+}

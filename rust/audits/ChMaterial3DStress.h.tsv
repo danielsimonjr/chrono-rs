@@ -6,5 +6,5 @@ ChMaterial3DStress()	40	rust/src/field/stress.rs StressMaterial	createFieldStres
 ~ChMaterial3DStress()	42	rust/src/field/stress.rs drop	createFieldStressMaterial	rust/src/field/stress/tests.rs — Automatic cleanup.
 ComputeStress(ChStressTensor<>& S_stress	50	rust/src/field/stress.rs StressMaterial::stress	createFieldStressMaterial evaluate	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — det F ≤ 0, nonfinite input and a missing l are rejected.
 ComputeTangentModulus(ChMatrixNM<double, 6, 6>& C	62	rust/src/field/stress.rs StressMaterial::tangent	createFieldStressMaterial evaluate	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — C and D.
-ComputeUpdateEndStep(ChFieldData* data_per_point	72	missing: no ported material has end-of-step state	missing	missing: the default does nothing
+ComputeUpdateEndStep(ChFieldData* data_per_point	72	rust/src/field/model.rs DeformationModel::end_step	createFieldStressMaterial newton	rust/tests/field_point_data.rs + rust/tests/field_point_data.mjs — The plastic material commits its trial plastic strain; the other materials have no data.
 IsSpatialVelocityGradientNeeded()	83	rust/src/field/stress.rs StressMaterial::needs_velocity_gradient	createFieldStressMaterial evaluate	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — Flag column.

@@ -235,3 +235,184 @@ fn nonlinear_static_clears_free_velocities_only() {
         }
     );
 }
+
+fn plastic() -> StressMaterial {
+    StressMaterial::Plastic(
+        stress::VonMisesPlastic::new(Elastic::new(1e7, 0.3, 800.).unwrap(), 1e-3).unwrap(),
+    )
+}
+
+// The clamped cube with a plastic material, loaded at node 6.
+fn plastic_cube(material: StressMaterial) -> DeformationModel {
+    let mut m = cube(true);
+    m = DeformationModel { material, ..m };
+    m.committed = vec![0.; m.material.point_width() * 8];
+    m.trial.clone_from(&m.committed);
+    m.elements[0].data = 0..m.committed.len();
+    m
+}
+
+fn pull(m: &mut DeformationModel, force: Vec3) -> NewtonReport {
+    m.set_load(6, force).unwrap();
+    m.solve_static(StaticAnalysis::Nonlinear {
+        max_iterations: 200,
+        tolerance: StaticTolerance::Residual(1e-6),
+    })
+    .unwrap()
+}
+
+#[test]
+fn point_data_follows_the_quadrature() {
+    let m = plastic_cube(plastic());
+    assert_eq!(m.point_data(0).unwrap(), &[0.; 48][..]);
+    assert_eq!(m.point_data(1), None);
+    let mut m = m;
+    m.set_quadrature_order(0, Some(3)).unwrap();
+    assert_eq!(m.point_data(0).unwrap().len(), 6 * 27);
+    // A material without history stores nothing.
+    assert_eq!(cube(true).point_data(0).unwrap().len(), 0);
+}
+
+#[test]
+fn plastic_strain_survives_unloading() {
+    let mut m = plastic_cube(plastic());
+    let elastic = pull(&mut m, Vec3::new(0., 1e3, 0.));
+    assert!(elastic.converged);
+    assert!(m.point_data(0).unwrap().iter().all(|&p| p == 0.));
+    let r = pull(&mut m, Vec3::new(0., 2e3, 0.));
+    assert!(r.converged, "{r:?}");
+    let loaded = m.point_data(0).unwrap().to_vec();
+    assert!(loaded.iter().any(|p| p.abs() > 1e-4), "{loaded:?}");
+    // Unloading is elastic: the plastic strain stays and the cube keeps a
+    // permanent set.
+    let r = pull(&mut m, Vec3::ZERO);
+    assert!(r.converged);
+    // Points left on the yield surface may flow by rounding only.
+    for (p, q) in m.point_data(0).unwrap().iter().zip(&loaded) {
+        assert!((p - q).abs() < 1e-15, "{p} {q}");
+    }
+    assert!(m.positions()[6].y - 1. > 1e-4);
+    // An elastic material returns to the reference shape.
+    let mut e = cube(true);
+    pull(&mut e, Vec3::new(0., 2e3, 0.));
+    pull(&mut e, Vec3::ZERO);
+    assert!((e.positions()[6].y - 1.).abs() < 1e-9);
+}
+
+#[test]
+fn parallel_order_permutes_the_point_data() {
+    let visco = || StressMaterial::ViscoNewton(stress::Viscous::new(20., 8.).unwrap());
+    let elastic = || StressMaterial::StVenant(Elastic::new(1e7, 0.3, 800.).unwrap());
+    let ab = StressMaterial::parallel(
+        plastic(),
+        StressMaterial::parallel(visco(), plastic()).unwrap(),
+    )
+    .unwrap();
+    let ba = StressMaterial::parallel(
+        StressMaterial::parallel(plastic(), visco()).unwrap(),
+        plastic(),
+    )
+    .unwrap();
+    assert_eq!(ab.point_width(), 12);
+    assert_eq!(
+        StressMaterial::parallel(visco(), elastic())
+            .unwrap()
+            .point_width(),
+        0
+    );
+    let mut m = [plastic_cube(ab), plastic_cube(ba)];
+    // Two plastic parts double the force at yield.
+    for m in &mut m {
+        assert!(pull(m, Vec3::new(0., 4e3, 0.)).converged);
+    }
+    for (p, q) in m[0].positions().iter().zip(m[1].positions()) {
+        assert!((*p - *q).norm() < 1e-12, "{p:?} {q:?}");
+    }
+    let (a, b) = (m[0].point_data(0).unwrap(), m[1].point_data(0).unwrap());
+    assert!(a.iter().any(|p| p.abs() > 1e-5));
+    for (x, y) in a.iter().zip(b) {
+        assert!((x - y).abs() < 1e-12);
+    }
+    // Two equal plastic parts carry equal histories.
+    for point in a.chunks(12) {
+        assert_eq!(point[..6], point[6..]);
+    }
+}
+
+#[test]
+fn rejected_solves_keep_the_point_data() {
+    let mut m = plastic_cube(plastic());
+    pull(&mut m, Vec3::new(0., 2e3, 0.));
+    let before = (m.positions().to_vec(), m.committed.clone(), m.trial.clone());
+    let same = |m: &DeformationModel| {
+        assert_eq!(
+            (m.positions().to_vec(), m.committed.clone(), m.trial.clone()),
+            before
+        )
+    };
+    m.set_load(6, Vec3::new(0., 3e3, 0.)).unwrap();
+    let refuse = ImplicitSettings {
+        max_iterations: 1,
+        state_tolerance: 1e-300,
+        accept_terminated: false,
+        ..ImplicitSettings::default()
+    };
+    assert_eq!(
+        m.step_euler_implicit(1e-3, refuse),
+        Err(Error::NotConverged)
+    );
+    same(&m);
+    assert!(m
+        .step_euler_implicit(f64::NAN, ImplicitSettings::default())
+        .is_err());
+    same(&m);
+    // A load that turns an element inside out fails in the residual.
+    m.set_load(6, Vec3::new(-1e12, 0., 0.)).unwrap();
+    assert!(m.solve_static_linear().is_ok());
+    let mut n = m.clone();
+    assert!(n.solve_static_linear().is_err() || n.positions() != m.positions());
+    // An order above the limit of the element is refused unchanged.
+    let mut m = plastic_cube(plastic());
+    pull(&mut m, Vec3::new(0., 2e3, 0.));
+    let kept = m.committed.clone();
+    assert!(m.set_quadrature_order(0, Some(11)).is_err());
+    assert_eq!(m.committed, kept);
+    // A new order starts without history.
+    m.set_quadrature_order(0, Some(2)).unwrap();
+    assert!(m.committed.iter().all(|&p| p == 0.));
+}
+
+#[test]
+fn point_data_is_bounded_before_allocation() {
+    let mut m = DeformationModel::new(plastic()).unwrap();
+    let mut hexes = Vec::new();
+    for i in 0..22 {
+        let x = i as f64;
+        let base = m.node_count();
+        for c in [
+            [0., 0., 0.],
+            [1., 0., 0.],
+            [1., 1., 0.],
+            [0., 1., 0.],
+            [0., 0., 1.],
+            [1., 0., 1.],
+            [1., 1., 1.],
+            [0., 1., 1.],
+        ] {
+            m.add_node(Vec3::new(c[0] + 2. * x, c[1], c[2])).unwrap();
+        }
+        hexes.push(m.add_hexahedron(std::array::from_fn(|k| base + k)).unwrap());
+    }
+    // 6 values for each of 1000 points: 21 elements fit, the 22nd does not.
+    for &h in &hexes[..21] {
+        m.set_quadrature_order(h, Some(10)).unwrap();
+    }
+    let before = m.committed.len();
+    assert_eq!(
+        m.set_quadrature_order(hexes[21], Some(10)),
+        Err(Error::InvalidInput)
+    );
+    assert_eq!(m.committed.len(), before);
+    assert_eq!(m.point_data(hexes[21]).unwrap().len(), 48);
+    assert!(before + 6000 - 48 > MAX_POINT_VALUES && before <= MAX_POINT_VALUES);
+}

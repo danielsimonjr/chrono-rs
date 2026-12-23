@@ -120,3 +120,44 @@ fn gravity_uses_the_density_of_the_wrapper() {
     m.set_temperature_fixed(0, false).unwrap();
     assert_eq!(m.heat().residual().unwrap()[0], 5.);
 }
+
+#[test]
+fn end_of_step_commits_the_plastic_strain() {
+    // The mechanical part keeps the point data of a plastic stress
+    // material; each step ends with its commit, at the expanded F_m.
+    let plastic = StressMaterial::Plastic(
+        crate::field::stress::VonMisesPlastic::new(Elastic::new(1e7, 0.3, 800.).unwrap(), 1e-3)
+            .unwrap(),
+    );
+    let mut thermal = ThermoelasticMaterial::new(plastic, ThermalMaterial::default());
+    thermal.set_expansion(1e-4).unwrap();
+    thermal.set_rest_temperature(290.).unwrap();
+    let mut m = ThermoDeformationModel::new(&thermal).unwrap();
+    for c in cube_nodes() {
+        m.add_node(Vec3::new(c[0], c[1], c[2]), 290.).unwrap();
+    }
+    m.add_hexahedron([0, 1, 2, 3, 4, 5, 6, 7]).unwrap();
+    for n in [0, 3, 4, 7] {
+        m.set_fixed(n, true).unwrap();
+    }
+    m.set_load(6, Vec3::new(0., 2e3, 0.)).unwrap();
+    assert!(m
+        .mechanics()
+        .point_data(0)
+        .unwrap()
+        .iter()
+        .all(|&p| p == 0.));
+    let settings = ImplicitSettings {
+        max_iterations: 50,
+        state_tolerance: 1e-6,
+        ..ImplicitSettings::default()
+    };
+    for _ in 0..5 {
+        m.step_euler_implicit(1e-2, settings).unwrap();
+    }
+    let committed = m.mechanics().point_data(0).unwrap().to_vec();
+    assert!(committed.iter().any(|p| p.abs() > 1e-5), "{committed:?}");
+    // A residual alone records nothing.
+    m.residual().unwrap();
+    assert_eq!(m.mechanics().point_data(0).unwrap(), &committed[..]);
+}

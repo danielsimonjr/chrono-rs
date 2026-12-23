@@ -191,12 +191,12 @@ test evidence can still have an implementation.
 | [ChUtilsFEA.h](ChUtilsFEA.h.tsv) | 2 | 0 | 0 | 0 |
 | [ChBuilderVolume.h](ChBuilderVolume.h.tsv) | 22 | 22 | 22 | 22 |
 | [ChDrawer.h](ChDrawer.h.tsv) | 36 | 36 | 36 | 36 |
-| [ChFEModel.h](ChFEModel.h.tsv) | 98 | 80 | 80 | 80 |
-| [ChFEModelDeformation.h](ChFEModelDeformation.h.tsv) | 18 | 10 | 10 | 10 |
+| [ChFEModel.h](ChFEModel.h.tsv) | 98 | 72 | 72 | 72 |
+| [ChFEModelDeformation.h](ChFEModelDeformation.h.tsv) | 18 | 9 | 9 | 9 |
 | [ChFEModelThermal.h](ChFEModelThermal.h.tsv) | 9 | 4 | 4 | 4 |
-| [ChFEModelThermoDeformation.h](ChFEModelThermoDeformation.h.tsv) | 28 | 20 | 20 | 20 |
+| [ChFEModelThermoDeformation.h](ChFEModelThermoDeformation.h.tsv) | 28 | 19 | 20 | 19 |
 | [ChField.h](ChField.h.tsv) | 59 | 54 | 54 | 54 |
-| [ChFieldData.h](ChFieldData.h.tsv) | 100 | 83 | 83 | 83 |
+| [ChFieldData.h](ChFieldData.h.tsv) | 100 | 76 | 76 | 76 |
 | [ChFieldElement.h](ChFieldElement.h.tsv) | 40 | 18 | 19 | 18 |
 | [ChFieldElementHexahedron8.h](ChFieldElementHexahedron8.h.tsv) | 22 | 5 | 7 | 5 |
 | [ChFieldElementHexahedron8Face.h](ChFieldElementHexahedron8Face.h.tsv) | 16 | 6 | 6 | 6 |
@@ -209,13 +209,13 @@ test evidence can still have an implementation.
 | [ChLoaderHeatFlux.h](ChLoaderHeatFlux.h.tsv) | 8 | 0 | 1 | 0 |
 | [ChLoaderHeatRadiation.h](ChLoaderHeatRadiation.h.tsv) | 10 | 0 | 2 | 0 |
 | [ChLoaderHeatVolumetricSource.h](ChLoaderHeatVolumetricSource.h.tsv) | 9 | 0 | 1 | 0 |
-| [ChMaterial.h](ChMaterial.h.tsv) | 4 | 1 | 1 | 1 |
+| [ChMaterial.h](ChMaterial.h.tsv) | 4 | 0 | 0 | 0 |
 | [ChMaterial3DDensity.h](ChMaterial3DDensity.h.tsv) | 5 | 0 | 1 | 0 |
 | [ChMaterial3DHyperelastic.h](ChMaterial3DHyperelastic.h.tsv) | 8 | 0 | 0 | 0 |
-| [ChMaterial3DStress.h](ChMaterial3DStress.h.tsv) | 9 | 3 | 3 | 3 |
+| [ChMaterial3DStress.h](ChMaterial3DStress.h.tsv) | 9 | 2 | 2 | 2 |
 | [ChMaterial3DStressNeoHookean.h](ChMaterial3DStressNeoHookean.h.tsv) | 18 | 0 | 5 | 0 |
 | [ChMaterial3DStressOgden.h](ChMaterial3DStressOgden.h.tsv) | 9 | 0 | 0 | 0 |
-| [ChMaterial3DStressParallel.h](ChMaterial3DStressParallel.h.tsv) | 15 | 5 | 7 | 5 |
+| [ChMaterial3DStressParallel.h](ChMaterial3DStressParallel.h.tsv) | 15 | 0 | 2 | 0 |
 | [ChMaterial3DStressStVenant.h](ChMaterial3DStressStVenant.h.tsv) | 19 | 0 | 5 | 0 |
 | [ChMaterial3DStressViscoLinear.h](ChMaterial3DStressViscoLinear.h.tsv) | 12 | 2 | 4 | 2 |
 | [ChMaterial3DStressViscoNewton.h](ChMaterial3DStressViscoNewton.h.tsv) | 12 | 2 | 4 | 2 |
@@ -1166,7 +1166,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 23742 | 8760 | 10429 | 9633 |
+| **All reviewed declarations** | 23742 | 8736 | 10406 | 9609 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

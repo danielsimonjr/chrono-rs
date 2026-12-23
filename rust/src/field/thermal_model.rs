@@ -203,6 +203,7 @@ impl ThermalModel {
             shape,
             nodes: nodes.to_vec(),
             order: None,
+            data: 0..0,
         });
         Ok(self.elements.len() - 1)
     }
@@ -375,7 +376,7 @@ impl Implicit for ThermalModel {
             }
         }
     }
-    fn newton_residual(&self, dt: f64, w: &[f64]) -> Result<Vec<f64>, Error> {
+    fn newton_residual(&mut self, dt: f64, w: &[f64]) -> Result<Vec<f64>, Error> {
         let (offsets, size) = self.offsets();
         let f = self.residual()?;
         // M w element by element, fixed nodes left out.
@@ -572,7 +573,7 @@ impl Implicit for ThermoDeformationModel {
         Implicit::scatter(&mut self.mechanics, &x[n..], &v[n..]);
         self.couple();
     }
-    fn newton_residual(&self, dt: f64, w: &[f64]) -> Result<Vec<f64>, Error> {
+    fn newton_residual(&mut self, dt: f64, w: &[f64]) -> Result<Vec<f64>, Error> {
         let n = self.heat.offsets().1;
         let mut r = self.heat.newton_residual(dt, &w[..n])?;
         r.extend(self.mechanics.newton_residual(dt, &w[n..])?);
@@ -597,6 +598,9 @@ impl Implicit for ThermoDeformationModel {
     fn set_time(&mut self, time: f64) {
         self.heat.time = time;
         Implicit::set_time(&mut self.mechanics, time);
+    }
+    fn end_step(&mut self) {
+        Implicit::end_step(&mut self.mechanics);
     }
 }
 

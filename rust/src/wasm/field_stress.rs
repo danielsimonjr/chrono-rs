@@ -3,14 +3,16 @@
 //!
 //! A material is a list of numbers: `[1 or 2, E, ν, density]` for St Venant
 //! or Neo-Hookean, `[3, κ, n, μ₀, α₀, …]` for Ogden, `[4 or 5, ζ, μ]` for
-//! the linear or Newtonian viscous law and `[6, A…, B…]` for two materials
-//! in parallel.
+//! the linear or Newtonian viscous law, `[6, A…, B…]` for two materials
+//! in parallel and `[7, E, ν, density, yield strain]` for the von Mises
+//! material with point data (its stress alone starts from an empty
+//! history).
 use super::geometry::{DATA, INPUT};
 use crate::constrained_hht::ImplicitSettings;
 use crate::field::deformation::{internal_loads, krm, FieldElement};
-use crate::field::model::{DeformationModel, MAX_NEWTON_ITERATIONS};
+use crate::field::model::{DeformationModel, NewtonReport, MAX_NEWTON_ITERATIONS};
 use crate::field::stress::{
-    Elastic, Ogden, StressMaterial, Viscous, MAX_OGDEN_TERMS, MAX_PARALLEL_DEPTH,
+    Elastic, Ogden, StressMaterial, Viscous, VonMisesPlastic, MAX_OGDEN_TERMS, MAX_PARALLEL_DEPTH,
 };
 use crate::math::Vec3;
 use crate::truss::{StaticAnalysis, StaticTolerance};
@@ -67,6 +69,11 @@ pub(super) fn parse(
             let a = parse(values, depth + 1, compiled_quirks)?;
             let b = parse(values, depth + 1, compiled_quirks)?;
             StressMaterial::parallel(a, b).ok()?
+        }
+        7. => {
+            let p = take(4)?;
+            let e = Elastic::new(p[0], p[1], p[2]).ok()?;
+            StressMaterial::Plastic(VonMisesPlastic::new(e, p[3]).ok()?)
         }
         _ => return None,
     })
@@ -366,9 +373,13 @@ pub const MAX_NEWTON_TOTAL: usize = 10_000;
 /// the correction test (tolerance unused), 2 ChStaticNonLinearAnalysis with
 /// the residual tolerance in N, 3 a step of ChTimestepperEulerImplicit of
 /// `dt` with abstolS = tolerance in N s, 4 the same refusing a step that
-/// does not converge. Output per state (the initial one, then after each
+/// does not converge, 5 DoStaticLinear and 6 a step of
+/// ChTimestepperEulerImplicitLinearized of `dt` (both report one converged
+/// iteration). Output per state (the initial one, then after each
 /// operation): time, iterations, converged (1 or 0), positions, velocities
-/// and residual (3n values each). Zero means rejected or failed.
+/// and residual (3n values each), then the committed point data of each
+/// element in order (none without a plastic material). Zero means rejected
+/// or failed.
 #[no_mangle]
 pub extern "C" fn field_deformation_newton(operations: usize, compiled_quirks: bool) -> usize {
     let Some(out) = INPUT.with_borrow(|bytes| {
@@ -382,7 +393,7 @@ pub extern "C" fn field_deformation_newton(operations: usize, compiled_quirks: b
         let records = records.as_chunks::<8>().0;
         let mut total = 0usize;
         for r in records {
-            let ok = (1. ..=4.).contains(&r[0])
+            let ok = (1. ..=6.).contains(&r[0])
                 && r[0].fract() == 0.
                 && r[1] >= 0.
                 && r[1] <= MAX_NEWTON_ITERATIONS as f64
@@ -396,7 +407,10 @@ pub extern "C" fn field_deformation_newton(operations: usize, compiled_quirks: b
             return None;
         }
         let mut m = model(values, compiled_quirks)?;
-        let width = 3 + 9 * m.node_count();
+        let points: usize = (0..m.element_count())
+            .map(|e| m.point_data(e).map_or(0, <[f64]>::len))
+            .sum();
+        let width = 3 + 9 * m.node_count() + points;
         if operations.saturating_add(1).checked_mul(width)? > MAX_MODEL_OUTPUT {
             return None;
         }
@@ -405,6 +419,9 @@ pub extern "C" fn field_deformation_newton(operations: usize, compiled_quirks: b
             out.extend([m.time(), iterations as f64, f64::from(u8::from(converged))]);
             for list in [m.positions(), m.velocities(), &m.residual().ok()?] {
                 out.extend(list.iter().flat_map(|p| [p.x, p.y, p.z]));
+            }
+            for e in 0..m.element_count() {
+                out.extend_from_slice(m.point_data(e)?);
             }
             Some(())
         };
@@ -418,6 +435,10 @@ pub extern "C" fn field_deformation_newton(operations: usize, compiled_quirks: b
                     .ok()?;
             }
             let max_iterations = r[1] as usize;
+            let one = NewtonReport {
+                iterations: 1,
+                converged: true,
+            };
             let report = match r[0] {
                 1. | 2. => m
                     .solve_static(StaticAnalysis::Nonlinear {
@@ -429,6 +450,14 @@ pub extern "C" fn field_deformation_newton(operations: usize, compiled_quirks: b
                         },
                     })
                     .ok()?,
+                5. => {
+                    m.solve_static_linear().ok()?;
+                    one
+                }
+                6. => {
+                    m.step_euler_implicit_linearized(r[3]).ok()?;
+                    one
+                }
                 _ => {
                     let settings = ImplicitSettings {
                         max_iterations,

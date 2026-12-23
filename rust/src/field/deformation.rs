@@ -159,6 +159,13 @@ impl FieldElement {
         }
     }
 
+    /// GetNumMaterialPoints at a quadrature order.
+    pub fn point_count(&self, order: usize) -> Result<usize, Error> {
+        self.quadrature(order)
+            .map(|rule| rule.len())
+            .ok_or(Error::InvalidParameter)
+    }
+
     pub(super) fn points(&self, order: usize) -> Result<Vec<Point>, Error> {
         if self.nodes().iter().any(|p| !p.is_finite()) {
             return Err(Error::InvalidDeformation);
@@ -330,12 +337,64 @@ pub fn internal_loads_expanded(
         expansion,
     };
     state.check()?;
-    let points = element.points(order.unwrap_or(element.default_order()))?;
-    let mut fi = vec![0.; 3 * positions.len()];
-    for p in &points {
+    let order = order.unwrap_or(element.default_order());
+    let width = material.point_width() * element.point_count(order)?;
+    point_loads(&state, order, &vec![0.; width], &mut vec![0.; width])
+}
+
+/// [internal_loads_expanded] with the point data of the element:
+/// `committed` holds [StressMaterial::point_width] values per integration
+/// point, in the order of the quadrature, and `trial` receives the data
+/// that the end of the step commits. On error `trial` is unspecified.
+#[allow(clippy::too_many_arguments)]
+pub fn internal_loads_with_data(
+    element: &FieldElement,
+    material: &StressMaterial,
+    positions: &[Vec3],
+    velocities: &[Vec3],
+    expansion: Option<Expansion>,
+    order: Option<usize>,
+    committed: &[f64],
+    trial: &mut [f64],
+) -> Result<Vec<f64>, Error> {
+    let state = State {
+        element,
+        material,
+        positions,
+        velocities,
+        expansion,
+    };
+    state.check()?;
+    point_loads(
+        &state,
+        order.unwrap_or(element.default_order()),
+        committed,
+        trial,
+    )
+}
+
+fn point_loads(
+    state: &State,
+    order: usize,
+    committed: &[f64],
+    trial: &mut [f64],
+) -> Result<Vec<f64>, Error> {
+    let points = state.element.points(order)?;
+    let width = state.material.point_width();
+    if committed.len() != width * points.len() || trial.len() != committed.len() {
+        return Err(Error::InvalidParameter);
+    }
+    let mut fi = vec![0.; 3 * state.positions.len()];
+    for (i, p) in points.iter().enumerate() {
         let (f, l) = state.kinematics(p)?;
         let f = state.mechanical(p, f)?;
-        let s = material.stress(&f, l.as_ref())?;
+        let range = i * width..(i + 1) * width;
+        let s = state.material.stress_at(
+            &f,
+            l.as_ref(),
+            &committed[range.clone()],
+            &mut trial[range],
+        )?;
         for (value, row) in fi.iter_mut().zip(strain_matrix(&p.dndx, &f)) {
             *value += -(row.iter().zip(&s).map(|(b, s)| b * s).sum::<f64>()) * p.s;
         }

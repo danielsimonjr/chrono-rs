@@ -13537,9 +13537,16 @@ function encodeStressMaterial(m, depth = 0) {
         return [m.kind === "viscolinear" ? 4 : 5, m.volumetric, m.deviatoric];
     case "parallel":
         return [6, ...encodeStressMaterial(m.a, depth + 1), ...encodeStressMaterial(m.b, depth + 1)];
+    case "plastic":
+        return [7, m.young, m.poisson, m.density ?? 1000, m.yieldStrain];
     default:
         check(false, "material kind");
     }
+}
+
+// Plastic parts of a stress material: point data hold 6 values for each.
+function plasticParts(m) {
+    return m.kind === "plastic" ? 1 : m.kind === "parallel" ? plasticParts(m.a) + plasticParts(m.b) : 0;
 }
 
 // The model values of field_deformation_model and field_deformation_newton,
@@ -13563,8 +13570,10 @@ function modelValues(material, nodes, elements, { fixed, loads, gravity, density
 // St Venant, Neo-Hookean, Ogden, linear and Newtonian viscous laws and
 // parallel sums. A material is {kind: "stvenant" | "neohookean", young,
 // poisson, density}, {kind: "ogden", kappa, terms: [[mu, alpha], ...]},
-// {kind: "viscolinear" | "visconewton", volumetric, deviatoric} or
-// {kind: "parallel", a, b}. evaluate(material, F, l) takes F and the spatial
+// {kind: "viscolinear" | "visconewton", volumetric, deviatoric},
+// {kind: "parallel", a, b} or {kind: "plastic", young, poisson, density,
+// yieldStrain} (von Mises flow on the Green-Lagrange strain, its plastic
+// strain kept per integration point by the models). evaluate(material, F, l) takes F and the spatial
 // velocity gradient l as three rows each (l only for viscous laws) and returns
 // the PK2 stress in Voigt order xx, yy, zz, yz, xz, xy (Pa), the tangents C and
 // D on engineering strain, the forward-difference tangent (null unless
@@ -13633,12 +13642,16 @@ export async function createFieldStressMaterial(source) {
         // tolerance, dt, load: [node, [fx, fy, fz]]}] with kind "static"
         // (DoStaticNonlinear, correction test), "residual" (residual tolerance in
         // N), "implicit" (a ChTimestepperEulerImplicit step of dt, abstolS =
-        // tolerance) or "implicitStrict" (the same, failing when Newton does not
-        // converge). Returns every state with time, iterations, converged,
-        // positions, velocities and residual per node.
+        // tolerance), "implicitStrict" (the same, failing when Newton does not
+        // converge), "linear" (DoStaticLinear) or "linearized" (a
+        // ChTimestepperEulerImplicitLinearized step of dt). Returns every state
+        // with time, iterations, converged, positions, velocities and residual
+        // per node, and pointData: per element and integration point the
+        // committed plastic strain [xx, yy, zz, xy, yz, xz] (engineering shear)
+        // of each plastic part, A before B.
         newton(material, nodes, elements, { fixed = [], loads = [], gravity = null, density = 0,
             operations = [], compiledQuirks = false } = {}) {
-            const kinds = { static: 1, residual: 2, implicit: 3, implicitStrict: 4 };
+            const kinds = { static: 1, residual: 2, implicit: 3, implicitStrict: 4, linear: 5, linearized: 6 };
             check(Array.isArray(operations) && operations.length <= 1000);
             const records = operations.flatMap(({ kind, maxIterations = 10, tolerance = 0, dt = 0, load = null }) => {
                 check(kind in kinds && Number.isInteger(maxIterations) && maxIterations >= 0 && maxIterations <= 1000);
@@ -13650,11 +13663,14 @@ export async function createFieldStressMaterial(source) {
             check(values.length <= 1 << 20 && values.every(v => typeof v === "number"));
             writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
             const d = geometryResult(wasm, wasm.field_deformation_newton(operations.length, compiledQuirks));
-            const n = nodes.length, width = 3 + 9 * n;
+            const parts = 6 * plasticParts(material), counts = elements.map(e => parts * (e.length === 4 ? 1 : 8));
+            const n = nodes.length, width = 3 + 9 * n + counts.reduce((a, b) => a + b, 0);
             const points = at => Array.from({ length: n }, (_, i) => Array.from(d.slice(at + 3 * i, at + 3 * i + 3)));
+            const pointData = at => counts.map(c => (at += c, Array.from({ length: c / 6 }, (_, i) =>
+                Array.from(d.slice(at - c + 6 * i, at - c + 6 * i + 6)))));
             return Array.from({ length: d.length / width }, (_, k) => ({ time: d[k * width], iterations: d[k * width + 1],
                 converged: d[k * width + 2] === 1, positions: points(k * width + 3), velocities: points(k * width + 3 + 3 * n),
-                residual: points(k * width + 3 + 6 * n) }));
+                residual: points(k * width + 3 + 6 * n), pointData: pointData(k * width + 3 + 9 * n) }));
         },
         // SetAsEquivalentNeoHookean: Ogden terms [[mu, alpha], ...] and kappa.
         ogdenEquivalent(young, poisson) {

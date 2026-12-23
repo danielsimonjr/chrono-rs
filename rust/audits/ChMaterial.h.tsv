@@ -2,4 +2,4 @@ name	line	rust	js	evidence
 class ChMaterial	31	rust/src/field/stress.rs StressMaterial	createFieldStressMaterial	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — The material tree is an enum; thermal materials are not ported yet.
 ChMaterial()	33	rust/src/field/stress.rs StressMaterial	createFieldStressMaterial	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — Built by the variant constructors.
 ~ChMaterial()	34	rust/src/field/stress.rs drop	createFieldStressMaterial	rust/src/field/stress/tests.rs — Automatic cleanup.
-CreateMaterialPointData()	39	missing: no ported material has per-point data	missing	missing: the stress materials keep no state per point
+CreateMaterialPointData()	39	rust/src/field/stress.rs StressMaterial::point_width	createFieldStressMaterial newton pointData	rust/tests/field_point_data.rs + rust/tests/field_point_data.mjs — Zero for the materials without history, 6 for the plastic material.

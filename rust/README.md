@@ -7106,6 +7106,26 @@ linearly. The [field-newton](PARITY.md) replay matches the iteration
 counts and converged flags of 67 compiled Newton loops exactly and the states
 within 1e-11; `newton` in chrono.mjs runs a list of such operations.
 
+A material with history keeps it in the point data of the model, one
+range per element as the `matpoints_data` of ChFEModel:
+`StressMaterial::Plastic` (`field::stress::plastic`) is St Venant–Kirchhoff
+elasticity with von Mises flow on the Green–Lagrange strain, its plastic
+strain stored per integration point and its tangent the elastic C. The
+framework ships no plastic stress class, so the replay uses one written in
+its generator through the hooks of ChMaterial3DStress: ComputeStress keeps
+a trial and ComputeUpdateEndStep commits it. As in the compiled solvers,
+the commit takes the trial of the last residual, so a step that ends
+without a fresh residual (a terminated implicit step, a linear or
+linearized step, a correction test that stops) commits the state one
+correction behind, and the nonlinear statics also commit after every
+iteration that does not stop the loop. `point_data` returns the committed
+values; changing the quadrature order of an element resets them, where the
+class keeps the arrays sized at the first solve and writes past them. At
+most 2¹⁷ stored values (1 MiB committed, 1 MiB trial) bound one model. The
+[field-point-data](PARITY.md) replay matches 50 compiled Newton loops and
+the committed plastic strain of every point within 1e-10, with the plastic
+part alone and on both sides of a parallel sum.
+
 ```js
 const { model } = await createFieldStressMaterial(wasmBytes);
 const states = model(material, nodes, elements, { fixed: [0, 1, 2, 3],

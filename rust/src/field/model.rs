@@ -15,11 +15,20 @@
 //! zero mass): the consistent element mass ρ Nᵢ Nⱼ supplies all inertia.
 //! Positions in m, velocities in m/s, forces in N, time in s.
 //!
+//! A material with history (see [stress::plastic]) keeps its point data
+//! here, as the `matpoints_data` of the class. Every residual of a solve
+//! stores the trial data of each point, and the end of the solve commits
+//! the trial of the last residual (StateOnEndStep after
+//! LoadResidual_F), so a step that ends without a fresh residual commits
+//! the state one correction behind. The nonlinear static analysis also
+//! commits after each iteration that does not stop the loop
+//! (ChStaticAnalysis.cpp:207-210).
+//!
 //! [crate::fea::Mesh] holds bars and corotational tetrahedra of ChMesh with
 //! their own node type and explicit steps; the field elements live here.
 
 use super::deformation::{
-    internal_loads, internal_loads_expanded, krm, krm_expanded, Expansion, FieldElement,
+    internal_loads, internal_loads_with_data, krm, krm_expanded, Expansion, FieldElement,
 };
 use super::stress::{self, StressMaterial};
 use crate::constrained_hht::ImplicitSettings;
@@ -44,6 +53,10 @@ pub const MAX_GRAVITY_POINTS: usize = 5;
 /// Most Newton iterations of one static analysis or one implicit step: each
 /// one assembles and factors the system matrix.
 pub const MAX_NEWTON_ITERATIONS: usize = 1_000;
+/// Most stored values of point data in one model (1 MiB for the committed
+/// and 1 MiB for the trial data): 2 730 hexahedra at the default order with
+/// one plastic material.
+pub const MAX_POINT_VALUES: usize = 1 << 17;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -81,6 +94,8 @@ pub(super) struct Element {
     pub(super) shape: FieldElement,
     pub(super) nodes: Vec<usize>,
     pub(super) order: Option<usize>,
+    // Range of the point data of the element.
+    pub(super) data: std::ops::Range<usize>,
 }
 
 // The thermal stretch of ChFEModelThermoDeformation: coefficient, rest
@@ -104,6 +119,9 @@ pub struct DeformationModel {
     elements: Vec<Element>,
     gravity: Option<(Vec3, usize)>,
     time: f64,
+    // Committed and trial point data of every element.
+    committed: Vec<f64>,
+    trial: Vec<f64>,
     // Set by the thermo-deformation model only.
     pub(super) stretch: Option<Stretch>,
     pub(super) gravity_density: Option<f64>,
@@ -124,6 +142,8 @@ impl DeformationModel {
             elements: Vec::new(),
             gravity: None,
             time: 0.,
+            committed: Vec::new(),
+            trial: Vec::new(),
             stretch: None,
             gravity_density: None,
         })
@@ -217,13 +237,23 @@ impl DeformationModel {
         )
     }
 
-    /// SetQuadratureOrder of one element; `None` restores the default.
+    /// SetQuadratureOrder of one element; `None` restores the default. The
+    /// points of the new order start without history. The class sizes its
+    /// point arrays once, at the first solve (InitialDataSetup,
+    /// ChFEModel.h:305), so a higher order after it writes past their end
+    /// (ChFEModelDeformation.h:142); here they follow the order.
     pub fn set_quadrature_order(
         &mut self,
         element: usize,
         order: Option<usize>,
     ) -> Result<(), Error> {
         let e = self.elements.get(element).ok_or(Error::InvalidInput)?;
+        let width = self.material.point_width()
+            * e.shape
+                .point_count(order.unwrap_or(e.shape.default_order()))?;
+        if self.committed.len() - e.data.len() + width > MAX_POINT_VALUES {
+            return Err(Error::InvalidInput);
+        }
         // Reject the order before storing it: the reference state must pass.
         internal_loads(
             &e.shape,
@@ -232,8 +262,29 @@ impl DeformationModel {
             &vec![Vec3::ZERO; e.nodes.len()],
             order,
         )?;
-        self.elements[element].order = order;
+        // The points of the new order start without history.
+        let old = e.data.clone();
+        let shift = width as isize - old.len() as isize;
+        self.committed
+            .splice(old.clone(), std::iter::repeat_n(0., width));
+        self.trial.clone_from(&self.committed);
+        for e in &mut self.elements[element + 1..] {
+            e.data =
+                e.data.start.saturating_add_signed(shift)..e.data.end.saturating_add_signed(shift);
+        }
+        let e = &mut self.elements[element];
+        e.order = order;
+        e.data = old.start..old.start + width;
         Ok(())
+    }
+
+    /// Committed point data of one element: [StressMaterial::point_width]
+    /// values per integration point, in quadrature order (for a plastic
+    /// material the plastic strain in engineering order xx, yy, zz, xy, yz,
+    /// xz).
+    pub fn point_data(&self, element: usize) -> Option<&[f64]> {
+        let e = self.elements.get(element)?;
+        Some(&self.committed[e.data.clone()])
     }
 
     fn corners(&self, nodes: &[usize]) -> Result<Vec<Vec3>, Error> {
@@ -247,6 +298,10 @@ impl DeformationModel {
     }
 
     fn add(&mut self, shape: FieldElement, nodes: &[usize]) -> Result<usize, Error> {
+        let width = self.material.point_width() * shape.point_count(shape.default_order())?;
+        if self.committed.len() + width > MAX_POINT_VALUES {
+            return Err(Error::InvalidInput);
+        }
         // A nonpositive reference Jacobian is rejected here, not in a step.
         internal_loads(
             &shape,
@@ -255,10 +310,14 @@ impl DeformationModel {
             &vec![Vec3::ZERO; nodes.len()],
             None,
         )?;
+        let start = self.committed.len();
+        self.committed.resize(start + width, 0.);
+        self.trial.resize(start + width, 0.);
         self.elements.push(Element {
             shape,
             nodes: nodes.to_vec(),
             order: None,
+            data: start..start + width,
         });
         Ok(self.elements.len() - 1)
     }
@@ -306,7 +365,7 @@ impl DeformationModel {
             .map(|s| element.nodes.iter().map(|&n| s.temperatures[n]).collect())
     }
 
-    fn element_loads(&self, e: &Element) -> Result<Vec<f64>, Error> {
+    fn element_loads(&self, e: &Element, trial: &mut [f64]) -> Result<Vec<f64>, Error> {
         let (x, v) = self.gather(e);
         let t = self.element_temperatures(e);
         let expansion = self
@@ -318,13 +377,15 @@ impl DeformationModel {
                 coefficient: s.coefficient,
                 rest: s.rest,
             });
-        Ok(internal_loads_expanded(
+        Ok(internal_loads_with_data(
             &e.shape,
             &self.material,
             &x,
             &v,
             expansion,
             e.order,
+            &self.committed[e.data.clone()],
+            trial,
         )?)
     }
 
@@ -361,6 +422,12 @@ impl DeformationModel {
     /// IntLoadResidual_F of the system: per node the internal loads, the
     /// automatic gravity and the nodal load, in N; zero at fixed nodes.
     pub fn residual(&self) -> Result<Vec<Vec3>, Error> {
+        Ok(self.evaluate()?.0)
+    }
+
+    // The residual and the trial point data it computes.
+    fn evaluate(&self) -> Result<(Vec<Vec3>, Vec<f64>), Error> {
+        let mut trial = self.committed.clone();
         let mut r: Vec<Vec3> = self
             .loads
             .iter()
@@ -368,7 +435,7 @@ impl DeformationModel {
             .map(|(&l, &fixed)| if fixed { Vec3::ZERO } else { l })
             .collect();
         for e in &self.elements {
-            let fi = self.element_loads(e)?;
+            let fi = self.element_loads(e, &mut trial[e.data.clone()])?;
             let q = self.gravity_loads(e)?;
             for (i, &n) in e.nodes.iter().enumerate() {
                 if !self.fixed[n] {
@@ -376,7 +443,19 @@ impl DeformationModel {
                 }
             }
         }
+        Ok((r, trial))
+    }
+
+    // LoadResidual_F inside a solve: keeps the trial point data.
+    pub(super) fn record_residual(&mut self) -> Result<Vec<Vec3>, Error> {
+        let (r, trial) = self.evaluate()?;
+        self.trial = trial;
         Ok(r)
+    }
+
+    // StateOnEndStep: ComputeUpdateEndStep commits the trial point data.
+    pub(super) fn end_step(&mut self) {
+        self.committed.clone_from(&self.trial);
     }
 
     // Offsets of the free nodes in the system vector.
@@ -470,7 +549,7 @@ impl DeformationModel {
                 *v = Vec3::ZERO;
             }
         }
-        let f = next.residual()?;
+        let f = next.record_residual()?;
         let rhs = Self::free_vector(&offsets, size, |n| f[n]);
         let k = next.assemble(&offsets, size, 1., 0., 0.)?;
         let dx = Self::solve(&k, &rhs)?;
@@ -479,6 +558,7 @@ impl DeformationModel {
                 *x += Vec3::new(dx[*o], dx[*o + 1], dx[*o + 2]);
             }
         }
+        next.end_step();
         *self = next;
         Ok(())
     }
@@ -577,7 +657,7 @@ impl DeformationModel {
             converged: false,
         };
         for _ in 0..max_iterations {
-            let f = next.residual()?;
+            let f = next.record_residual()?;
             let rhs = Self::free_vector(&offsets, size, |n| f[n]);
             if let StaticTolerance::Residual(tol) = tolerance {
                 if rhs.iter().fold(0f64, |a, r| a.max(r.abs())) < tol {
@@ -603,7 +683,9 @@ impl DeformationModel {
             if report.converged {
                 break;
             }
+            next.end_step();
         }
+        next.end_step();
         *self = next;
         Ok(report)
     }
@@ -638,7 +720,7 @@ impl DeformationModel {
         if size == 0 {
             return Err(Error::SolveFailed);
         }
-        let f = self.residual()?;
+        let (f, trial) = self.evaluate()?;
         let mut rhs = Self::free_vector(&offsets, size, |n| f[n] * dt);
         // IntLoadResidual_Mv, velocities of fixed nodes taken as zero.
         let v0 = Self::free_vector(&offsets, size, |n| self.velocities[n]);
@@ -654,6 +736,9 @@ impl DeformationModel {
             }
         }
         self.time += dt;
+        // The trial of the residual at the start of the step.
+        self.trial = trial;
+        self.end_step();
         Ok(())
     }
 }
@@ -664,12 +749,15 @@ pub(crate) trait Implicit: Clone {
     /// Free coordinates at position and velocity level.
     fn gather(&self) -> (Vec<f64>, Vec<f64>);
     fn scatter(&mut self, x: &[f64], v: &[f64]);
-    /// dt F + M w at the current state (LoadResidual_F and LoadResidual_Mv).
-    fn newton_residual(&self, dt: f64, w: &[f64]) -> Result<Vec<f64>, Error>;
+    /// dt F + M w at the current state (LoadResidual_F and LoadResidual_Mv);
+    /// keeps the trial point data.
+    fn newton_residual(&mut self, dt: f64, w: &[f64]) -> Result<Vec<f64>, Error>;
     /// (M + dt R + dt² K)⁻¹ rhs with the tangents at the current state.
     fn newton_solve(&self, dt: f64, rhs: &[f64]) -> Result<Vec<f64>, Error>;
     fn time(&self) -> f64;
     fn set_time(&mut self, time: f64);
+    /// StateOnEndStep: commits the trial point data of the last residual.
+    fn end_step(&mut self) {}
 }
 
 /// ChTimestepperEulerImplicit::OnAdvance on any [Implicit] model; see
@@ -717,6 +805,7 @@ pub(crate) fn euler_implicit<T: Implicit>(
     }
     next.scatter(&x, &v);
     next.set_time(model.time() + dt);
+    next.end_step();
     *model = next;
     Ok(report)
 }
@@ -733,9 +822,9 @@ impl Implicit for DeformationModel {
         let (offsets, _) = self.offsets();
         DeformationModel::scatter(self, &offsets, x, Some(v));
     }
-    fn newton_residual(&self, dt: f64, w: &[f64]) -> Result<Vec<f64>, Error> {
+    fn newton_residual(&mut self, dt: f64, w: &[f64]) -> Result<Vec<f64>, Error> {
         let (offsets, size) = self.offsets();
-        let f = self.residual()?;
+        let f = self.record_residual()?;
         let mut rhs = self.mass_times(&offsets, size, w)?;
         for (n, offset) in offsets.iter().enumerate() {
             if let Some(o) = *offset {
@@ -757,6 +846,9 @@ impl Implicit for DeformationModel {
     }
     fn set_time(&mut self, time: f64) {
         self.time = time;
+    }
+    fn end_step(&mut self) {
+        DeformationModel::end_step(self);
     }
 }
 
