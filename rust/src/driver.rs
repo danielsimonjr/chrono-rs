@@ -93,6 +93,31 @@ pub(crate) fn istream_double(text: &str) -> Option<(f64, &str)> {
     value.is_finite().then_some((value, &text[end..]))
 }
 
+/// The rows of `text` with `count` numbers each, as a `std::getline` loop that reads each line with
+/// `std::istringstream >> double` and stops at the first line that fails (the data and road drivers of the test
+/// rigs): each number is the token of [istream_double], the rest of a line is ignored. `None` when the rows would hold
+/// more than `max_numbers` numbers.
+pub(crate) fn istream_rows(text: &str, count: usize, max_numbers: usize) -> Option<Vec<Vec<f64>>> {
+    let mut rows = Vec::new();
+    let mut total = 0usize;
+    for line in text.lines() {
+        let mut rest = line;
+        let Some(row) = (0..count)
+            .map(|_| {
+                let (value, tail) = istream_double(rest)?;
+                rest = tail;
+                Some(value)
+            })
+            .collect::<Option<Vec<f64>>>()
+        else {
+            break;
+        };
+        total = total.checked_add(count).filter(|&t| t <= max_numbers)?;
+        rows.push(row);
+    }
+    Some(rows)
+}
+
 impl DataDriver {
     /// The entry constructor with `sorted = false`: sort by time, keeping the
     /// given order of entries with equal times, which form a step. Rejects
