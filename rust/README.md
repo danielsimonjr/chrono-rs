@@ -6358,12 +6358,16 @@ const { solution, pivots } = await luSolve(source, [[0, 2, 1], [1, 1, 0], [3, 0,
   header documents (ChUtilsFEA.h:33); the compiled function replaces it by
   1e-20 and returns true, which `lu_factor_with(a, true)` and
   `compiledQuirks: true` reproduce. The matrix with a zero column of the
-  table is the failing input.
+  table is a failing input, and so is `[[1, 1], [1, 1 + 1e-16]]`, whose
+  second pivot cancels to exactly zero: the compiled solution of `[1, 0]` is
+  `[-1e20, 1e20]`. A pivot that is small but not zero (`[[1, 1], [1, 1 +
+  1e-12]]`) is kept, and rows scaled by 1e10 and 1e-10 are solved as
+  compiled: the header gives no threshold for "close to singular".
 - The header does not compile as written: it includes the missing
   `chrono/core/ChMatrixNM.h` (ChUtilsFEA.h:24), and its `ChMatrixNM<T, N, 1>`
   arguments are row-major column vectors that Eigen rejects. The generator
   supplies a shim header and column-major vectors and keeps the algorithms.
-- [fea_lu.rs](tests/fea_lu.rs) and [fea_lu.mjs](tests/fea_lu.mjs) replay 18
+- [fea_lu.rs](tests/fea_lu.rs) and [fea_lu.mjs](tests/fea_lu.mjs) replay 26
   compiled factorizations and solutions bitwise with the compiled quirks,
   check the default on each, and test the order limit of the export.
 

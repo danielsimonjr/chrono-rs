@@ -20,19 +20,23 @@ fn input(case: usize) -> Vec<f64> {
         4 => vec![
             1e-8, 3., -2., 1., 2e3, -1., 0.5, 4., -0.25, 7., 1e-3, -6., 5., 5., 5., 5.0000001,
         ],
-        _ => (0..36)
+        5 => (0..36)
             .map(|k| (1.3 * k as f64 + 0.7).sin() * 10f64.powi(k % 5 - 2))
             .collect(),
+        6 => vec![1., 1., 1., 1. + 1e-16],
+        7 => vec![1., 1., 1., 1. + 1e-12],
+        _ => vec![1e10, 2e10, -1e10, 3e-10, 1e-10, 2e-10, 1., 0., 4.],
     }
 }
 
 fn check<const N: usize>(row: &[f64], worst: &mut f64) {
     let case = row[0] as usize;
     let factor: Option<LuFactor<N>> = lu_factor_with(&matrix::<N>(&input(case)), true);
-    // Case 1 has a zero column: the documented default rejects it; the others factorize either way.
+    // Case 1 has a zero column and the second pivot of case 6 cancels to exactly zero: the documented default
+    // rejects both; the others factorize either way.
     assert_eq!(
         lu_factor(&matrix::<N>(&input(case))).is_some(),
-        row[2] == 1. && case != 1,
+        row[2] == 1. && case != 1 && case != 6,
         "case {case}"
     );
     assert_eq!(factor.is_some(), row[2] == 1., "case {case}");
@@ -66,6 +70,7 @@ fn replays_compiled_lu() {
     for line in include_str!("fea-lu.csv").lines() {
         let row: Vec<f64> = line.split(',').map(|x| x.parse().unwrap()).collect();
         match row[1] as usize {
+            2 => check::<2>(&row, &mut worst),
             3 => check::<3>(&row, &mut worst),
             4 => check::<4>(&row, &mut worst),
             6 => check::<6>(&row, &mut worst),
@@ -73,6 +78,30 @@ fn replays_compiled_lu() {
         }
         rows += 1;
     }
-    assert_eq!(rows, 18);
+    assert_eq!(rows, 26);
     eprintln!("largest error {worst:e}");
+}
+
+#[test]
+fn solves_almost_singular_and_badly_scaled_matrices() {
+    // A pivot of 1e-12 stays: the default accepts the matrix and solves it as compiled.
+    let near = lu_factor(&[[1., 1.], [1., 1. + 1e-12]]).unwrap();
+    let x = near.solve(&[2., 2. + 1e-12]).unwrap();
+    assert!((x[0] - 1.).abs() < 1e-3 && (x[1] - 1.).abs() < 1e-3);
+    // Rows scaled by 1e10 and 1e-10: the implicit row scaling keeps the relative residual of each row at rounding level.
+    let a = [[1e10, 2e10, -1e10], [3e-10, 1e-10, 2e-10], [1., 0., 4.]];
+    let f = lu_factor(&a).unwrap();
+    let b = [3., 2., 4.];
+    let x = f.solve(&b).unwrap();
+    for (row, b) in a.iter().zip(b) {
+        let scale: f64 = row.iter().zip(&x).map(|(p, q)| (p * q).abs()).sum();
+        let r: f64 = row.iter().zip(&x).map(|(p, q)| p * q).sum();
+        assert!((r - b).abs() <= 1e-14 * scale, "{r} vs {b}");
+    }
+    // An exact zero pivot after cancellation: rejected by default, 1e-20 with the compiled quirk.
+    let singular = [[1., 1.], [1., 1. + 1e-16]];
+    assert!(lu_factor(&singular).is_none());
+    let q = lu_factor_with(&singular, true).unwrap();
+    assert_eq!(q.lu[1][1], 1e-20);
+    assert_eq!(q.solve(&[1., 0.]).unwrap(), [-1e20, 1e20]);
 }

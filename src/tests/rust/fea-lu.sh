@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Usage: bash src/tests/rust/fea-lu.sh BUILD OUT (shared Chrono_core)
-# LU_factor and LU_solve of ChUtilsFEA.h on fixed-size matrices of orders 3, 4 and 6: a matrix that needs pivoting,
+# LU_factor and LU_solve of ChUtilsFEA.h on fixed-size matrices of orders 2, 3, 4 and 6: a matrix that needs pivoting,
 # a singular matrix with a zero column (the pivot becomes 1e-20), a matrix with a zero row (LU_factor returns false),
-# a diagonally dominant matrix (no pivoting), a 6x6 matrix of mixed signs and scales, and right-hand sides with
-# leading zeros (LU_solve skips them).
+# a diagonally dominant matrix (no pivoting), a 6x6 matrix of mixed signs and scales, right-hand sides with
+# leading zeros (LU_solve skips them), a 2x2 matrix whose pivot cancels to exactly zero, an almost singular 2x2
+# matrix and a 3x3 matrix with rows scaled by 1e10 and 1e-10.
 # Headerless OUT/fea-lu.csv, one row per (matrix, right-hand side): case, order N, returned flag, pivoting flag,
 # the N*N factors row-major, the N pivots, the N right-hand side values, the N solution values (rows of a matrix
 # with a zero row stop after the flags).
@@ -83,6 +84,12 @@ int main() {
     for (int k = 0; k < 36; k++)
         a6[k] = std::sin(1.3 * k + 0.7) * std::pow(10.0, (k % 5) - 2);
     Case<6>(5, a6, {{1, 2, 3, 4, 5, 6}, {0, 0, 0, -1, 0, 2}, {0, 0, 0, 0, 0, 1e-9}});
+    // 1 + 1e-16 rounds to 1: the second pivot cancels to exactly zero and becomes 1e-20.
+    Case<2>(6, {1, 1, 1, 1 + 1e-16}, {{2, 2}, {1, 0}});
+    // Almost singular, with a pivot of about 1e-12 that stays.
+    Case<2>(7, {1, 1, 1, 1 + 1e-12}, {{2, 2 + 1e-12}, {1, 0}});
+    // Rows scaled by 1e10, 1e-10 and 1: the implicit row scaling picks the pivots of the unscaled matrix.
+    Case<3>(8, {1e10, 2e10, -1e10, 3e-10, 1e-10, 2e-10, 1, 0, 4}, r3);
 }
 CPP
 "$compiler" -std=c++17 -O2 -I"$tmp/shim" -I"$root/src" -I"$build" -I"$eigen" ${CPATH:+-I"$CPATH"} "$tmp/lu.cpp" \
