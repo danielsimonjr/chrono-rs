@@ -313,6 +313,34 @@ impl NodeBushing {
         Some(evaluation)
     }
 
+    /// The terms of one step of `ChTimestepperEulerImplicitLinearized` with the bushing between two nodes in a
+    /// `ChLoadContainer`: `Q` at the states, the matrix `dt R + dt² K` of the forward differences of 1e-8 of
+    /// `ChLoadCustomMultiple::ComputeJacobian` (`R = -dQ/dv`, `K = -dQ/dx`, both computed in `ChLoadBase::Update`)
+    /// and the trial plastic deformation. The compiled load applies the `Q` of its last `ComputeQ` call, at the angular
+    /// velocity of B (node axes, z) plus 1e-8 rad/s, because `ChLoadBase::Update` does not evaluate `Q` again after
+    /// the Jacobian; that relative change of about 1e-8 is below the rounding noise of the forward differences, so the
+    /// port applies `Q` at the state.
+    pub(crate) fn step_terms(
+        &self,
+        a: &State,
+        b: &State,
+        dt: f64,
+    ) -> Option<([f64; 12], [[f64; 12]; 12], Vec3)> {
+        let pair = [node_body(a)?, node_body(b)?];
+        let terms = self.bushing.implicit_terms(&pair, dt)?;
+        let (q, plastic) = self.bushing.generalized(&pair)?;
+        terms
+            .matrix
+            .iter()
+            .flatten()
+            .all(|x| x.is_finite())
+            .then_some((q, terms.matrix, plastic))
+    }
+
+    pub(crate) fn commit_plastic(&mut self, plastic: Vec3) {
+        self.bushing.plastic = plastic;
+    }
+
     fn trial(&self, a: &State, b: Partner<'_>) -> Option<(NodeBushingEvaluation, Vec3)> {
         let pair = [node_body(a)?, b.body()?];
         let response = self.bushing.response(&pair)?;

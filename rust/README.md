@@ -6297,9 +6297,32 @@ const { q, force, plastic } = mount.evaluate({ ...a, position: [0.7, 0, 0] }, b)
 - A plastic law needs positive stiffness and yield force on each axis. The
   C++ class divides by a zero stiffness when the damping force alone
   reaches the yield limit; Rust rejects such a law and keeps the bushing.
-- The loads act on states that the caller passes: no Rust mesh step applies
-  them yet, and the finite-difference Jacobian of these stiff loads
-  (`ChLoadCustomMultiple::ComputeJacobian`) is not ported.
+- `beam::euler::Motion::add_node_bushing` puts a spherical, plastic, mate or
+  generic bushing between two beam nodes (`addNodeBushing` and `nodeBushing`
+  on `createEulerBeam` and `createEulerFrame` take the spherical and mate
+  laws), as a
+  stiff load in a `ChLoadContainer`: each step of the linearized implicit
+  Euler method adds `Q` and `dt R + dt² K` of the forward differences of
+  1e-8 of `ChLoadCustomMultiple::ComputeJacobian`. A plastic history moves
+  once per step; the compiled class also moves it in the 24 perturbed
+  `ComputeQ` calls of its Jacobian. The compiled load applies the `Q` of the
+  last of those calls (angular velocity of B larger by 1e-8 rad/s), because
+  `ChLoadBase::Update` does not evaluate `Q` again; the port applies `Q` at
+  the state. The bushings between a node and a body still act only on
+  states that the caller passes.
+- [fea_node_bushing_step.rs](tests/fea_node_bushing_step.rs) and
+  [fea_node_bushing_step.mjs](tests/fea_node_bushing_step.mjs) replay 50
+  steps of a cantilever of three Euler beams with a spherical and a mate
+  bushing between nodes 1 and 3, with and without damping. The forward
+  differences make each run sensitive to the last bit of its input: one ulp
+  of the tip force moves the angular velocity by 4e-8 rad/s without damping
+  and by 2e-6 rad/s with it. The largest errors against the compiled table
+  are 3.4e-11 m and 1.4e-7 rad/s without damping, 8.5e-10 m and 4.7e-6 rad/s
+  with it.
+- `Clone()` of a stiff load copies the raw pointer `m_jacobians`
+  (ChLoad.h:145) and the destructor of each copy deletes it (ChLoad.cpp:32):
+  a clone of an updated bushing frees the Jacobian of the original, and the
+  next step crashes in `ChLoadBase::LoadKRMMatrices`.
 - `ComputeQ(nullptr, nullptr)` of `ChLoadNodeXYZRotNodeXYZRot` casts the
   nodes to `ChBody` (ChLoadsNodeXYZRot.cpp:106) and dereferences the null
   result: the generator records the crash. Rust always takes the states.

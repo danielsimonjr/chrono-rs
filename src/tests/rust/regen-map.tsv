@@ -271,6 +271,7 @@ fea-envelope.csv	fea-bullet		envelope.csv
 fea-explicit.csv	fea-explicit		cpp.csv
 fea-gravity.csv	fea-gravity		cpp.csv
 fea-element-load.csv	fea-element-load		cpp.csv
+fea-node-bushing-step.csv	fea-node-bushing-step		fea-node-bushing-step.csv
 fea-node-loads.csv	fea-node-loads		fea-node-loads.csv
 fea-rotutils.csv	fea-rotutils		fea-rotutils.csv
 fea-lu.csv	fea-lu		fea-lu.csv

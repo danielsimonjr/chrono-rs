@@ -22247,6 +22247,30 @@ function eulerMotion(wasm, count, elements, hinges = 0) {
             }
             check(wasm.euler_set_member_options(element, flags));
         },
+        // A stiff bushing of ChLoadsNodeXYZRot.h between nodes a and b, as in a ChLoadContainer: law {kind:
+        // "spherical" or "mate", stiffness, damping, rotationalStiffness, rotationalDamping} (N/m, N s/m, N m/rad,
+        // N m s/rad), frame {position, rotation: [w, x, y, z]} in world axes at the current poses. Returns its index.
+        addNodeBushing(a, b, law, frame) {
+            for (const node of [a, b]) check(Number.isInteger(node) && node >= 0 && node < count);
+            check(law && typeof law === "object" && frame && typeof frame === "object");
+            const {kind, stiffness, damping = [0, 0, 0], rotationalStiffness = [0, 0, 0],
+                rotationalDamping = [0, 0, 0], ...other} = law;
+            check(Object.keys(other).length === 0 && (kind === "spherical" || kind === "mate"));
+            const rotation = frame.rotation ?? [1, 0, 0, 0];
+            check((Array.isArray(rotation) || ArrayBuffer.isView(rotation)) && rotation.length === 4);
+            const index = wasm.euler_add_node_bushing(a, b, kind === "mate" ? 1 : 0, ...vector(stiffness),
+                ...vector(damping), ...vector(rotationalStiffness), ...vector(rotationalDamping),
+                ...vector(frame.position), ...Array.from(rotation, Number));
+            check(index >= 0);
+            return index;
+        },
+        // GetForce and GetTorque at the current state, in the axes of the application frame on B.
+        nodeBushing(index) {
+            check(Number.isInteger(index) && index >= 0);
+            const data = geometryResult(wasm, wasm.euler_node_bushing(index));
+            check(data.length === 6);
+            return {force: Array.from(data.subarray(0, 3)), torque: Array.from(data.subarray(3, 6))};
+        },
         memberOptions(element) {
             location(element, 0);
             check(typeof wasm.euler_member_options === "function");
