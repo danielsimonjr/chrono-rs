@@ -4,7 +4,8 @@
 //! records hold the edge radius, the separation and two shapes (44 values).
 //! MPR records hold the envelope and two shapes, each followed by a point
 //! count and the points of a hull (local) or tetrahedron (global, four).
-//! The grid broadphase takes AABB records; see `collision_grid`.
+//! The grid broadphase takes AABB records; see `collision_grid`. The
+//! whole multicore collision system with its ray test is `collision_system`.
 use super::geometry::DATA;
 use crate::collision::prims::{
     prims_collision, ConvexBody, ConvexShape, PrimsOptions, MAX_CONTACTS,
@@ -244,5 +245,221 @@ pub extern "C" fn collision_grid(quirks: bool) -> i32 {
         out.extend(g.pairs.iter().flat_map(|&(a, b)| [a as f64, b as f64]));
         *data = out;
         data.len() as i32
+    })
+}
+
+/// Input values of one `collision_system` call (8 MiB).
+pub(super) const MAX_SYSTEM_VALUES: usize = 1 << 20;
+
+// One shape instance of a `collision_system` record at `at`, advanced past it.
+fn system_shape(data: &[f64], at: &mut usize) -> Option<crate::collision::system::ShapeInstance> {
+    use crate::collision::system::{ModelShape, ShapeInstance};
+    let head = data.get(*at..*at + 9)?;
+    let n = head[8];
+    if n.fract() != 0. || !(0. ..=(9 * MAX_SYSTEM_VALUES) as f64).contains(&n) {
+        return None;
+    }
+    let p = data.get(*at + 9..*at + 9 + n as usize)?;
+    *at += 9 + n as usize;
+    let need = |k: usize| (p.len() == k).then_some(());
+    let shape = match head[0] {
+        0. => need(1).map(|_| ModelShape::Sphere { radius: p[0] }),
+        1. => need(3).map(|_| ModelShape::Ellipsoid { semi_axes: v(p) }),
+        2. => need(3).map(|_| ModelShape::Box { half: v(p) }),
+        3. => need(4).map(|_| ModelShape::RoundedBox {
+            half: v(p),
+            sweep: p[3],
+        }),
+        4. => need(2).map(|_| ModelShape::Cylinder {
+            radius: p[0],
+            height: p[1],
+        }),
+        5. => need(3).map(|_| ModelShape::RoundedCylinder {
+            radius: p[0],
+            height: p[1],
+            sweep: p[2],
+        }),
+        6. => need(2).map(|_| ModelShape::Capsule {
+            radius: p[0],
+            height: p[1],
+        }),
+        7. if p.len() % 3 == 0 => Some(ModelShape::ConvexHull(
+            p.as_chunks::<3>().0.iter().map(|c| v(c)).collect(),
+        )),
+        8. if p.len() % 9 == 0 => Some(ModelShape::TriangleMesh(
+            p.as_chunks::<9>()
+                .0
+                .iter()
+                .map(|t| [v(&t[0..3]), v(&t[3..6]), v(&t[6..9])])
+                .collect(),
+        )),
+        12. => need(9).map(|_| ModelShape::Triangle([v(&p[0..3]), v(&p[3..6]), v(&p[6..9])])),
+        14. => need(2).map(|_| ModelShape::Cone {
+            radius: p[0],
+            height: p[1],
+        }),
+        _ => None,
+    }?;
+    Some(ShapeInstance {
+        shape,
+        position: v(&head[1..4]),
+        rotation: Quat::new(head[4], head[5], head[6], head[7]),
+    })
+}
+
+/// ChCollisionSystemMulticore with ChRayTest on one scene. Input: the
+/// algorithm (0 MPR, 1 PRIMS, 2 hybrid), envelope, grid type (0 bins, 1 bin
+/// size, 2 density) with three parameters, an active-box flag with its
+/// corners (13 values); the body count and per body the position,
+/// quaternion, active and collide flags (9 values); the model count and per
+/// model the body, family, mask and shape count, then per shape its type
+/// (as in `collisionSystem`), position, quaternion, parameter count and
+/// parameters; the ray count and per ray its start and end. Output: contact
+/// count and per contact the bodies, shapes, normal, points, depth and
+/// effective radius (15 values); shape count and per shape the AABB minus
+/// the grid origin (6); the bins, bin size, origin, top, pair count and the
+/// pairs; the body count and active flags; per ray the hit flag, shape,
+/// body, point, normal, fraction and distance (11). Returns the output
+/// length, or -1 with DATA unchanged for more than 2^20 input values, a
+/// malformed record or a rejected scene.
+#[no_mangle]
+pub extern "C" fn collision_system(quirks: bool) -> i32 {
+    use crate::collision::broadphase::MAX_GRID_BODIES;
+    use crate::collision::ray::{ray_hits, MAX_RAYS};
+    use crate::collision::system::{BodyState, CollisionSystem, Narrowphase};
+    DATA.with_borrow_mut(|data| {
+        let run = || -> Option<Vec<f64>> {
+            if data.len() > MAX_SYSTEM_VALUES {
+                return None;
+            }
+            let int = |x: f64, hi: usize| {
+                (x.fract() == 0. && (0. ..=hi as f64).contains(&x)).then_some(x as usize)
+            };
+            let s = data.get(..13)?;
+            let mut sys = CollisionSystem::new(quirks);
+            sys.set_narrowphase(match s[0] {
+                0. => Narrowphase::Mpr,
+                1. => Narrowphase::Prims,
+                2. => Narrowphase::Hybrid,
+                _ => return None,
+            });
+            sys.set_envelope(s[1])?;
+            match s[2] {
+                0. => {
+                    let b = [
+                        int(s[3], u32::MAX as usize)?,
+                        int(s[4], u32::MAX as usize)?,
+                        int(s[5], u32::MAX as usize)?,
+                    ];
+                    sys.set_grid_resolution(b.map(|x| x as u32))?
+                }
+                1. => sys.set_grid_size(v(&s[3..6]))?,
+                2. => sys.set_grid_density(s[3])?,
+                _ => return None,
+            }
+            if s[6] != 0. {
+                sys.enable_active_box(v(&s[7..10]), v(&s[10..13]))?;
+            }
+            let mut at = 13;
+            let nb = int(*data.get(at)?, MAX_GRID_BODIES)?;
+            at += 1;
+            let mut bodies = Vec::with_capacity(nb);
+            for r in data.get(at..at + 9 * nb)?.as_chunks::<9>().0 {
+                bodies.push(BodyState {
+                    position: v(&r[0..3]),
+                    rotation: Quat::new(r[3], r[4], r[5], r[6]),
+                    active: r[7] != 0.,
+                    collide: r[8] != 0.,
+                });
+            }
+            at += 9 * nb;
+            let nm = int(*data.get(at)?, MAX_SYSTEM_VALUES)?;
+            at += 1;
+            for _ in 0..nm {
+                let h = data.get(at..at + 4)?;
+                let family = |x: f64| {
+                    (x.fract() == 0. && (-32768. ..=32767.).contains(&x)).then_some(x as i16)
+                };
+                let (body, fam, mask) = (int(h[0], MAX_GRID_BODIES)?, family(h[1])?, family(h[2])?);
+                let count = int(h[3], MAX_SYSTEM_VALUES)?;
+                at += 4;
+                let mut shapes = Vec::new();
+                for _ in 0..count {
+                    shapes.push(system_shape(data, &mut at)?);
+                }
+                sys.add(body, fam, mask, &shapes)?;
+            }
+            let nr = int(*data.get(at)?, MAX_RAYS)?;
+            at += 1;
+            let rays: Vec<(Vec3, Vec3)> = data
+                .get(at..at + 6 * nr)?
+                .as_chunks::<6>()
+                .0
+                .iter()
+                .map(|r| (v(&r[0..3]), v(&r[3..6])))
+                .collect();
+            if at + 6 * nr != data.len() {
+                return None;
+            }
+            let out = sys.run(&bodies)?;
+            let hits = ray_hits(&sys, &out, &rays, quirks)?;
+            let pairs = out.grid.as_ref().map_or(0, |g| g.pairs.len());
+            let mut o = Vec::with_capacity(
+                17 + 15 * out.contacts.len()
+                    + 6 * out.aabb_min.len()
+                    + 2 * pairs
+                    + out.active.len()
+                    + 11 * hits.len(),
+            );
+            o.push(out.contacts.len() as f64);
+            for c in &out.contacts {
+                o.extend([c.bodies.0, c.bodies.1, c.shapes.0, c.shapes.1].map(|x| x as f64));
+                o.extend(
+                    [c.normal, c.point_a, c.point_b]
+                        .iter()
+                        .flat_map(|p| [p.x, p.y, p.z]),
+                );
+                o.extend([c.depth, c.effective_radius]);
+            }
+            let origin = out.grid.as_ref().map_or(Vec3::ZERO, |g| g.origin);
+            o.push(out.aabb_min.len() as f64);
+            for (lo, hi) in out.aabb_min.iter().zip(&out.aabb_max) {
+                let (lo, hi) = (*lo - origin, *hi - origin);
+                o.extend([lo.x, lo.y, lo.z, hi.x, hi.y, hi.z]);
+            }
+            match &out.grid {
+                Some(g) => {
+                    o.extend(g.bins_per_axis.map(f64::from));
+                    o.extend(
+                        [g.bin_size, g.origin, g.top]
+                            .iter()
+                            .flat_map(|p| [p.x, p.y, p.z]),
+                    );
+                    o.push(g.pairs.len() as f64);
+                    o.extend(g.pairs.iter().flat_map(|&(a, b)| [a as f64, b as f64]));
+                }
+                None => o.extend([0.; 13]),
+            }
+            o.push(out.active.len() as f64);
+            o.extend(out.active.iter().map(|&a| f64::from(u8::from(a))));
+            for h in &hits {
+                match h {
+                    Some(h) => {
+                        o.extend([1., h.shape as f64, h.body as f64]);
+                        o.extend([h.point, h.normal].iter().flat_map(|p| [p.x, p.y, p.z]));
+                        o.extend([h.fraction, h.distance]);
+                    }
+                    None => o.extend([0.; 11]),
+                }
+            }
+            Some(o)
+        };
+        match run() {
+            Some(o) => {
+                *data = o;
+                data.len() as i32
+            }
+            None => -1,
+        }
     })
 }

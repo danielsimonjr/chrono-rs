@@ -38,7 +38,7 @@ struct Simplex {
     s4: Support,
 }
 
-fn normalize(v: Vec3) -> Vec3 {
+pub(super) fn normalize(v: Vec3) -> Vec3 {
     v / v.dot(v).sqrt()
 }
 

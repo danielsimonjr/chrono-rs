@@ -360,6 +360,15 @@ fn exposure_correction_matches_the_kernels() {
             }
         }
         assert_eq!(saturated, documented != compiled);
+        // The R8 path: each channel of the kernels is independent, so the red
+        // bytes alone as a gray image give the red bytes of the kernels.
+        let red = |bytes: &[u8]| bytes.iter().step_by(4).copied().collect::<Vec<u8>>();
+        let mut gray = red(&image);
+        quirks.apply_gray(&mut gray).unwrap();
+        assert_eq!(gray, red(&expected));
+        let mut gray = red(&image);
+        correct.apply_gray(&mut gray).unwrap();
+        assert_eq!(gray, red(&documented));
         runs += 1;
     }
     assert_eq!(runs, 6);

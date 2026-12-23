@@ -7,7 +7,7 @@ pub mod cable;
 pub mod description;
 pub mod fsi;
 pub mod sph;
-mod syntax;
+pub(crate) mod syntax;
 pub mod tdpf;
 pub mod utils;
 pub mod vehicle;

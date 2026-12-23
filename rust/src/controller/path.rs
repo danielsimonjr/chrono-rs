@@ -47,9 +47,11 @@ fn valid_step(step: f64) -> bool {
     step.is_finite() && step > 0.
 }
 
-/// `ChWorldFrame::Project` for the ISO frame.
+/// `ChWorldFrame::Project` for the ISO frame: `v - (Z·v) Z`, with the
+/// arithmetic of the C++ function. A non-finite vertical component makes the
+/// horizontal components NaN, as in C++.
 fn project(v: Vec3) -> Vec3 {
-    Vec3::new(v.x, v.y, 0.)
+    crate::vehicle_core::WorldFrame::iso().project(v)
 }
 
 /// Sentinel point at a signed look-ahead distance along the vehicle X axis.
@@ -1099,5 +1101,13 @@ mod tests {
         assert!(any
             .advance(moving(Vec3::ZERO, 0., Vec3::new(f64::NAN, 0., 0.)), 0., 0.1)
             .is_none());
+    }
+
+    #[test]
+    fn project_uses_the_world_frame_arithmetic() {
+        let p = project(Vec3::new(-0., 2., 5.));
+        assert_eq!(p, Vec3::new(0., 2., 0.));
+        assert!(p.x.is_sign_negative());
+        assert!(project(Vec3::new(1., 2., f64::INFINITY)).x.is_nan());
     }
 }

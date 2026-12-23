@@ -61,10 +61,15 @@ pub struct GridOutcome {
     pub bins_per_axis: [u32; 3],
     pub bin_size: Vec3,
     pub origin: Vec3,
+    /// Upper grid corner (`max_bounding_point`).
+    pub top: Vec3,
     pub pairs: Vec<(usize, usize)>,
+    /// Shape–bin intersections sorted by bin, then shape (`bin_number`
+    /// and `bin_aabb_number` after the sort), as (bin index, shape).
+    pub entries: Vec<(u64, usize)>,
 }
 
-fn axes(v: Vec3) -> [f64; 3] {
+pub(super) fn axes(v: Vec3) -> [f64; 3] {
     [v.x, v.y, v.z]
 }
 
@@ -73,7 +78,7 @@ fn vec(a: [f64; 3]) -> Vec3 {
 }
 
 // HashMin: floor of the scaled position.
-fn hash_min(p: [f64; 3], inv: [f64; 3]) -> [i64; 3] {
+pub(super) fn hash_min(p: [f64; 3], inv: [f64; 3]) -> [i64; 3] {
     [0, 1, 2].map(|i| (p[i] * inv[i]).floor() as i32 as i64)
 }
 
@@ -83,7 +88,7 @@ fn hash_max(p: [f64; 3], inv: [f64; 3]) -> [i64; 3] {
 }
 
 // Hash_Index.
-fn hash_index(c: [i64; 3], bins: [u32; 3]) -> u64 {
+pub(super) fn hash_index(c: [i64; 3], bins: [u32; 3]) -> u64 {
     let b = bins.map(u64::from);
     (c[2] as u64 * b[1]) * b[0] + c[1] as u64 * b[0] + c[0] as u64
 }
@@ -163,7 +168,9 @@ pub fn grid_broadphase(
             bins_per_axis: [0; 3],
             bin_size: Vec3::default(),
             origin: Vec3::default(),
+            top: Vec3::default(),
             pairs: Vec::new(),
+            entries: Vec::new(),
         });
     }
     let size = [0, 1, 2].map(|i| hi[i] - lo[i]);
@@ -287,7 +294,9 @@ pub fn grid_broadphase(
         bins_per_axis: bins,
         bin_size: vec(bin_size),
         origin: vec(origin),
+        top: vec(top),
         pairs,
+        entries,
     })
 }
 

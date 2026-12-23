@@ -1,19 +1,19 @@
 //! JSON powertrain assembly following ChPowertrainAssembly and
 //! ChAutomaticTransmissionSimpleMap. Each control update reads the
-//! other component's previous result.
+//! other component's previous result. The gear state is the
+//! `ChTransmission` state machine of [GearBox].
 use super::{Cvt, DriveMode, DriveOutput, EngineModel};
+use crate::vehicle_core::{GearBox, ShiftMode, TransmissionKind};
 use crate::vehicle_json::Object;
 
 #[derive(Clone, Debug)]
-struct Gear {
-    ratio: f64,
-    down: f64,
-    up: f64,
-}
-
-#[derive(Clone, Debug)]
 enum Transmission {
-    Map { reverse: f64, forward: Vec<Gear> },
+    /// The gear box of `ChTransmission::Initialize` and the shift points
+    /// (downshift, upshift) of each forward gear, in rad/s.
+    Map {
+        gears: GearBox,
+        shifts: Vec<(f64, f64)>,
+    },
     Cvt(Cvt),
 }
 
@@ -36,65 +36,70 @@ impl TransmissionModel {
                 g.number("Efficiency")?.clamp(0.8, 1.),
             )?),
             ("Transmission", "AutomaticTransmissionSimpleMap") => {
+                // ChTransmission::Initialize negates a positive reverse ratio.
                 let reverse = g.number("Reverse Gear Ratio")?;
                 let ratios = g.numbers("Forward Gear Ratios")?;
                 let shifts = g.pairs("Shift Points Map RPM")?;
-                if reverse >= 0.
-                    || ratios.is_empty()
-                    || ratios.len() != shifts.len()
-                    || ratios.len() > i32::MAX as usize
-                {
+                if reverse == 0. || ratios.len() != shifts.len() {
                     return None;
                 }
                 let rpm = std::f64::consts::TAU / 60.;
-                let mut forward = Vec::with_capacity(ratios.len());
+                let mut points = Vec::with_capacity(ratios.len());
                 for (&ratio, &[down, up]) in ratios.iter().zip(shifts) {
                     if ratio <= 0. || down < 0. || down >= up {
                         return None;
                     }
-                    forward.push(Gear {
-                        ratio,
-                        down: down * rpm,
-                        up: up * rpm,
-                    });
+                    points.push((down * rpm, up * rpm));
                 }
-                Transmission::Map { reverse, forward }
+                Transmission::Map {
+                    gears: GearBox::new(TransmissionKind::Automatic, ratios, reverse)?,
+                    shifts: points,
+                }
             }
             _ => return None,
         };
         Some(Self(model))
     }
 
+    /// The gear box in first gear: the map ratios, or the single forward
+    /// ratio 1 and reverse ratio -1 of `ChAutomaticTransmissionSimpleCVT`.
+    fn gear_box(&self) -> GearBox {
+        match &self.0 {
+            Transmission::Map { gears, .. } => gears.clone(),
+            Transmission::Cvt(_) => GearBox::new(TransmissionKind::Automatic, &[1.], -1.)
+                .expect("one finite forward ratio"),
+        }
+    }
+
+    /// `SetDriveMode`, then the automatic shift of
+    /// `ChAutomaticTransmissionSimpleMap::Synchronize` on the motorshaft speed
+    /// of the previous update: at most one gear per update, strict thresholds.
+    /// Returns the ratio of the selected gear.
     fn select(
         &self,
+        gears: &mut GearBox,
         mode: DriveMode,
-        gear: i32,
         previous_speed: f64,
         shaft_speed: f64,
-    ) -> (i32, f64) {
-        let requested = match mode {
-            DriveMode::Reverse => -1,
-            DriveMode::Neutral => 0,
-            DriveMode::Forward => 1,
-        };
+    ) -> f64 {
+        gears.set_drive_mode(mode);
         match &self.0 {
-            Transmission::Cvt(cvt) => (requested, cvt.ratio(shaft_speed)),
-            Transmission::Map { reverse, forward } => match mode {
-                DriveMode::Reverse => (-1, *reverse),
-                // Match CHRONO_NEUTRAL_GEAR_RATIO in ChTransmission.cpp.
-                DriveMode::Neutral => (0, 1e20),
-                DriveMode::Forward => {
-                    let mut i = (gear.max(1) - 1) as usize;
-                    // ChTransmission selects first on entry to forward mode.
-                    // Use strict thresholds and at most one shift per update.
-                    if previous_speed > forward[i].up && i + 1 < forward.len() {
-                        i += 1;
-                    } else if previous_speed < forward[i].down && i > 0 {
-                        i -= 1;
+            Transmission::Cvt(cvt) => cvt.ratio(shaft_speed),
+            Transmission::Map { shifts, .. } => {
+                let gear = gears.gear();
+                if gears.shift_mode() == Some(ShiftMode::Automatic)
+                    && mode == DriveMode::Forward
+                    && gear > 0
+                {
+                    let (down, up) = shifts[(gear - 1) as usize];
+                    if gear < gears.max_gear() && previous_speed > up {
+                        gears.set_gear(gear + 1);
+                    } else if gear > 1 && previous_speed < down {
+                        gears.set_gear(gear - 1);
                     }
-                    (i as i32 + 1, forward[i].ratio)
                 }
-            },
+                gears.ratio()
+            }
         }
     }
 }
@@ -104,7 +109,7 @@ impl TransmissionModel {
 pub struct ConfiguredPowertrain {
     engine: EngineModel,
     transmission: TransmissionModel,
-    gear: i32,
+    gears: GearBox,
     speed: f64,
     torque: f64,
 }
@@ -120,14 +125,13 @@ impl ConfiguredPowertrain {
             max_speed: 10_000.,
         });
         let transmission = TransmissionModel(Transmission::Map {
-            reverse: -0.151,
-            forward: [0.240, 0.427, 0.685, 0.962]
-                .map(|ratio| Gear {
-                    ratio,
-                    down: 750. * rpm,
-                    up: 1500. * rpm,
-                })
-                .into(),
+            gears: GearBox::new(
+                TransmissionKind::Automatic,
+                &[0.240, 0.427, 0.685, 0.962],
+                -0.151,
+            )
+            .expect("four finite forward ratios"),
+            shifts: vec![(750. * rpm, 1500. * rpm); 4],
         });
         Self::new(engine, transmission)
     }
@@ -142,8 +146,8 @@ impl ConfiguredPowertrain {
     pub fn new(engine: EngineModel, transmission: TransmissionModel) -> Self {
         Self {
             engine,
+            gears: transmission.gear_box(),
             transmission,
-            gear: 1,
             speed: 0.,
             torque: 0.,
         }
@@ -151,14 +155,20 @@ impl ConfiguredPowertrain {
 
     /// Return to first gear with the initial zero engine and transmission outputs.
     pub fn reset(&mut self) {
-        self.gear = 1;
+        self.gears = self.transmission.gear_box();
         self.speed = 0.;
         self.torque = 0.;
     }
 
     /// Positive forward gear, zero for neutral or −1 for reverse.
     pub fn gear(&self) -> i32 {
-        self.gear
+        self.gears.gear()
+    }
+
+    /// The `ChTransmission` gear state. `None` for a CVT, whose ratio does
+    /// not come from the gear box.
+    pub fn gear_box(&self) -> Option<&GearBox> {
+        matches!(self.transmission.0, Transmission::Map { .. }).then_some(&self.gears)
     }
 
     /// Supply driveshaft speed in rad/s and throttle in [0, 1]. The first
@@ -173,9 +183,10 @@ impl ConfiguredPowertrain {
             return None;
         }
         let motor_torque = self.engine.torque(self.speed, throttle)?;
-        let (gear, ratio) = self
+        let mut gears = self.gears.clone();
+        let ratio = self
             .transmission
-            .select(mode, self.gear, self.speed, shaft_speed);
+            .select(&mut gears, mode, self.speed, shaft_speed);
         let motor_speed = shaft_speed.abs() / ratio;
         let shaft_torque = match &self.transmission.0 {
             Transmission::Map { .. } => self.torque / ratio,
@@ -184,7 +195,7 @@ impl ConfiguredPowertrain {
         if !motor_speed.is_finite() || !shaft_torque.is_finite() {
             return None;
         }
-        self.gear = gear;
+        self.gears = gears;
         self.torque = motor_torque;
         self.speed = motor_speed;
         Some(DriveOutput {
