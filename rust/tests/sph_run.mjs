@@ -22,6 +22,17 @@ const all = parse(await readFile(new URL("sph-run.csv", import.meta.url), "utf8"
 const SIDES = 0xFFFF & ~(1 << 4);
 
 // The body state of row 15 (after the leading fields).
+// The prescribed motion of the wheel of sph-run.sh (rows 15): constant linear and angular accelerations, the orientation
+// QuatFromAngleX(-pi/2) * QuatFromAngleZ(w0.z t + alpha.z t^2 / 2).
+function wheelMotion(p0, step, dt) {
+    const t = step * dt, v0 = [0.3, 0, -0.05], a = [2, 0.5, -1], w0 = [0.5, -0.2, 5], alpha = [1, 2, 30];
+    const p = p0.map((x, k) => x + v0[k] * t + a[k] * (0.5 * t * t));
+    const half = (w0[2] * t + 0.5 * alpha[2] * t * t) / 2, [c, s] = [Math.cos(half), Math.sin(half)];
+    const [cx, sx] = [Math.cos(-Math.PI / 4), Math.sin(-Math.PI / 4)];
+    const q = [cx * c, sx * c, -sx * s, cx * s];
+    return [...p, ...q, ...v0.map((x, k) => x + a[k] * t), ...a, ...w0.map((x, k) => x + alpha[k] * t), ...alpha];
+}
+
 const bodyState = b => ({ pos: b.slice(0, 3), rot: b.slice(3, 7), velocity: b.slice(7, 10), acceleration: b.slice(10, 13),
     angularVelocity: b.slice(13, 16), angularAcceleration: b.slice(16, 19) });
 
@@ -66,7 +77,28 @@ async function replayCase(id) {
     assert.deepEqual([s0.fluid, s0.wall, s0.markers.length - s0.fluid - s0.wall], head.slice(11, 14), `case ${id} counts`);
     assert.equal(run.markers, s0.markers.length);
     close(s0.markerMass, head[14], `case ${id} marker mass`);
-    let checked = 0;
+    close3(s0.domain.min, head.slice(26, 29), `case ${id} domain`);
+    close3(s0.domain.max, head.slice(29, 32), `case ${id} domain`);
+    // The settings of the case row, the body shape and the prescribed motion, as in sph_run.rs.
+    close(head[6], (crm ? 1.2 : 1) * head[5], "h");
+    assert.equal(head[8], 1);
+    close(head[15], crm ? 22.140372138502382 : 45.38, "sound speed");
+    assert.deepEqual(head.slice(16, 18), crm ? [1700, 1e-3] : [1000, 1]);
+    assert.ok(Number.isInteger(head[10]));
+    let checked = 1;
+    const shape = mine.find(r => r[0] === 16);
+    if (shape) {
+        const wheel = shape[2] === 1;
+        assert.equal(wheel, motion.length > 0);
+        close(shape[6], head[25], "shape radius");
+        close(shape[7], wheel ? 0.04 : 0, "shape length");
+        close3(shape.slice(3, 6), wheel ? [0.004, -0.003, 0.002] : [-0.03, 0.02, -0.01], "shape center");
+        checked++;
+    }
+    for (const b of motion) {
+        close3(b.slice(3), wheelMotion(head.slice(22, 25), b[2], head[9]), `case ${id} step ${b[2]} motion`);
+        checked++;
+    }
     for (const r of mine.filter(r => r[0] === 2)) {
         const m = s0.markers[r[2]], what = `case ${id} initial marker ${r[2]}`;
         assert.equal(m.code, r[3], what);
@@ -87,8 +119,14 @@ async function replayCase(id) {
         const b = motion.find(r => r[2] === step);
         if (step > 0 && b) run.setBody(0, bodyState(b.slice(3)));
         if (moves.length > 0) {
-            assert.equal(run.synchronize(b[3]), moves.some(m => m[2] === step), `case ${id} step ${step} patch move`);
-            checked++;
+            const m = moves.find(m => m[2] === step);
+            assert.equal(run.synchronize(b[3]), m !== undefined, `case ${id} step ${step} patch move`);
+            if (m) {
+                const { domain } = run.state();
+                close3(domain.min, m.slice(18, 21), `case ${id} step ${step} patch domain`);
+                close3(domain.max, m.slice(21, 24), `case ${id} step ${step} patch domain`);
+                checked++;
+            }
         }
         run.step(dt, { record: true });
         const at = tag => mine.filter(r => r[0] === tag && r[2] === step);
@@ -135,6 +173,7 @@ async function replayCase(id) {
             checked++;
         }
     }
+    assert.equal(checked, mine.length, `case ${id}: rows left unchecked`);
     return checked;
 }
 

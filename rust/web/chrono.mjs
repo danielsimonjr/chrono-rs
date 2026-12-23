@@ -5927,7 +5927,8 @@ export async function createSphRun(source, {
         state() {
             const d = geometryResult(wasm, wasm.sph_run_state());
             const [time, markerMass, fluid, wall, nb] = d;
-            return { time, markerMass, fluid, wall, bodies: nb, loads: loads(d, 5, nb), markers: markerList(d, 5 + 6 * nb) };
+            const domain = { min: Array.from(d.subarray(5, 8)), max: Array.from(d.subarray(8, 11)) };
+            return { time, markerMass, fluid, wall, bodies: nb, domain, loads: loads(d, 11, nb), markers: markerList(d, 11 + 6 * nb) };
         },
         record(part, stage = 0) {
             const p = pick(["boundary", "rates", "half", "loads"], part);

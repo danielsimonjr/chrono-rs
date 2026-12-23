@@ -306,7 +306,8 @@ fn state_values(out: &mut Vec<f64>, a: &Arrays, i: usize) {
     out.extend([d.x, d.y, d.z, o.x, o.y, o.z, c.x, c.y, c.z]);
 }
 
-/// Publish the system: time, marker mass, fluid, wall and body counts, the load of each body
+/// Publish the system: time, marker mass, fluid, wall and body counts, the computational domain
+/// (minimum and maximum corner, m), the load of each body
 /// (force and torque, 6 values), then 19 values per marker in original order (position,
 /// velocity, density, pressure, viscosity, code, diagonal and off-diagonal stress, MCC state).
 /// Returns the number of values, or -1 without a system.
@@ -317,14 +318,21 @@ pub extern "C" fn sph_run_state() -> i32 {
         let a = s.state();
         let n = a.position.len();
         let mut out = Vec::new();
-        out.try_reserve_exact(5 + 6 * s.num_bodies() + 19 * n)
+        out.try_reserve_exact(11 + 6 * s.num_bodies() + 19 * n)
             .ok()?;
+        let (lo, hi) = (s.config().domain_min, s.config().domain_max);
         out.extend([
             s.time(),
             s.marker_mass(),
             s.num_fluid() as f64,
             s.num_wall() as f64,
             s.num_bodies() as f64,
+            lo.x,
+            lo.y,
+            lo.z,
+            hi.x,
+            hi.y,
+            hi.z,
         ]);
         for id in 0..s.num_bodies() {
             let (f, t) = s.body_load(id)?;

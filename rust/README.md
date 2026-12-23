@@ -8078,8 +8078,9 @@ evaluation, which the coupling hands on, is 40 % of the buoyancy of the sphere. 
 `System::from_problem`): SphFluidDynamics::DoStepDynamics with the Euler or RK2 scheme for a fluid (`problem: "cfd"`) or
 CRM granular material (`"crm"`, mu(I) or Cam-Clay), the Adami walls, the rigid-body markers of ProcessBody and the load
 of CalcRigidForces_D on each body, on a ChFsiProblemCartesian box. `sph-run` composes the real kernels on the host and
-the port follows them to rounding over 20 steps (bit for bit for the held bodies natively, 4.6e-13 relative at
-most), for the sphere of sphere_drop held in a tank
+the port follows them to rounding over 20 steps (8.7e-18 for the held sphere and bit for bit for the still block natively, 4.6e-13
+relative at most with the wheel; every row of the table is checked natively, all but the 10 rows of the case above
+the Wasm limit in Wasm), for the sphere of sphere_drop held in a tank
 at three spacings and for a granular block, still and with a wheel driven through it (`setBody` before each step
 sets the body state of SphBceManager: position, quaternion, velocity and acceleration, angular velocity and
 acceleration in body axes). In its first step that sphere feels -5.8, 57.2 and 24.6 N at d0 = 0.04, 0.02 and

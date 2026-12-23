@@ -14,10 +14,12 @@
 //!
 //! Tolerance, declared before the comparison: |value - reference| at most 1e-11 max(1,
 //! |reference|) for every state, rate and load. The driver evaluates the same kernels in the same
-//! order over the same sorted neighbor lists, so a step agrees to rounding: the held cases agree
-//! bit for bit natively, and the marker rotations of the wheel (the quaternion product of the port
-//! against the rotation matrix of RotationMatrixFromQuaternion) leave 5e-13 after 20 steps, as do
-//! the libm functions in Wasm. Counts are exact.
+//! order over the same sorted neighbor lists, so a step agrees to rounding: the still granular
+//! block agrees bit for bit natively and the held sphere to 8.7e-18, and the marker rotations of
+//! the wheel (the quaternion product of the port against the rotation matrix of
+//! RotationMatrixFromQuaternion) leave 5e-13 after 20 steps, as do the libm functions in Wasm.
+//! Counts are exact. Every row is checked: the case rows, the body shapes and the prescribed
+//! wheel motion (rows 1, 16, 15) against the settings and closed forms of sph-run.sh.
 use chrono_rs::{
     math::{Quat, Vec3},
     sph::{
@@ -36,16 +38,43 @@ mod replay;
 use replay::{vec3, Replay};
 
 const TOLERANCE: f64 = 1e-11;
-static REPLAY: Replay = Replay::new(TOLERANCE);
+
+thread_local! {
+    // One comparison per test: the tests run on their own threads, so each test reports the
+    // largest error of its own case.
+    static REPLAY: Replay = const { Replay::new(TOLERANCE) };
+}
 
 fn close(a: f64, e: f64, what: &str) {
-    REPLAY.close(a, e, what);
+    REPLAY.with(|r| r.close(a, e, what));
 }
 
 fn close3(a: Vec3, e: &[f64], what: &str) {
     close(a.x, e[0], what);
     close(a.y, e[1], what);
     close(a.z, e[2], what);
+}
+
+fn largest() -> f64 {
+    REPLAY.with(Replay::largest)
+}
+
+/// The prescribed motion of the wheel of sph-run.sh at step `step` (rows 15): constant linear
+/// and angular accelerations from the initial position `p0` (m), the orientation
+/// `QuatFromAngleX(-pi/2) * QuatFromAngleZ(w0.z t + alpha.z t^2 / 2)`.
+fn wheel_motion(p0: Vec3, step: f64, dt: f64) -> [f64; 19] {
+    let t = step * dt;
+    let (v0, a) = (Vec3::new(0.3, 0., -0.05), Vec3::new(2., 0.5, -1.));
+    let (w0, alpha) = (Vec3::new(0.5, -0.2, 5.), Vec3::new(1., 2., 30.));
+    let p = p0 + v0 * t + a * (0.5 * t * t);
+    let v = v0 + a * t;
+    let w = w0 + alpha * t;
+    let q = Quat::from_axis_angle(Vec3::new(1., 0., 0.), -std::f64::consts::FRAC_PI_2)
+        * Quat::from_axis_angle(Vec3::new(0., 0., 1.), w0.z * t + 0.5 * alpha.z * t * t);
+    [
+        p.x, p.y, p.z, q.w, q.x, q.y, q.z, v.x, v.y, v.z, a.x, a.y, a.z, w.x, w.y, w.z, alpha.x,
+        alpha.y, alpha.z,
+    ]
 }
 
 fn rows() -> Vec<Vec<f64>> {
@@ -223,7 +252,44 @@ fn replay_case(all: &[Vec<f64>], case: f64, max_steps: usize) -> usize {
     let c = sys.config();
     close3(c.domain_min, &head[26..29], "domain");
     close3(c.domain_max, &head[29..32], "domain");
-    let mut checked = 0;
+    // The settings of the case row: h = d0 for the fluid and 1.2 d0 for CRM, the cubic spline
+    // (KernelType 1), the sound speed and density of the fluid of sphere_drop or the granular
+    // material, a whole number of steps.
+    close(head[6], if crm { 1.2 } else { 1. } * head[5], "h");
+    assert_eq!(head[8], 1., "kernel");
+    let (cs, rho0) = if crm {
+        (22.140372138502382, 1700.)
+    } else {
+        (45.38, 1000.)
+    };
+    close(head[15], cs, "sound speed");
+    assert_eq!((head[16], head[17]), (rho0, if crm { 1e-3 } else { 1. }));
+    assert_eq!(head[10].fract(), 0.);
+    let mut checked = 1;
+    // The body shape: the sphere of sphere_drop off the body position, or the wheel of the
+    // radius of the case row, 0.04 m long.
+    if let Some(s) = shape {
+        let wheel = s[2] == 1.;
+        assert_eq!(wheel, motion.len() > 0, "case {case} shape kind");
+        close(s[6], head[25], "shape radius");
+        close(s[7], if wheel { 0.04 } else { 0. }, "shape length");
+        let center = if wheel {
+            [0.004, -0.003, 0.002]
+        } else {
+            [-0.03, 0.02, -0.01]
+        };
+        close3(vec3(&s[3..6]), &center, "shape center");
+        checked += 1;
+    }
+    // The prescribed motion of the wheel against its closed form.
+    for b in &motion {
+        let what = format!("case {case} step {} motion", b[2]);
+        let m = wheel_motion(vec3(&head[22..25]), b[2], head[9]);
+        for (k, &x) in m.iter().enumerate() {
+            close(b[3 + k], x, &what);
+        }
+        checked += 1;
+    }
     for r in mine.iter().filter(|r| r[0] == 2.) {
         let i = r[2] as usize;
         let what = format!("case {case} initial marker {i}");
@@ -327,68 +393,50 @@ fn replay_case(all: &[Vec<f64>], case: f64, max_steps: usize) -> usize {
             checked += 1;
         }
     }
+    if steps <= max_steps {
+        assert_eq!(checked, mine.len(), "case {case}: rows left unchecked");
+    }
     checked
 }
 
 #[test]
 fn sphere_tank_coarse() {
     let n = replay_case(&rows(), 0., usize::MAX);
-    println!(
-        "case 0: {n} rows, largest relative error {:e}",
-        REPLAY.largest()
-    );
+    println!("case 0: {n} rows, largest relative error {:e}", largest());
 }
 
 #[test]
 fn sphere_tank_fine() {
     let n = replay_case(&rows(), 1., usize::MAX);
-    println!(
-        "case 1: {n} rows, largest relative error {:e}",
-        REPLAY.largest()
-    );
+    println!("case 1: {n} rows, largest relative error {:e}", largest());
 }
 
 #[test]
 fn sphere_tank_finest() {
     let n = replay_case(&rows(), 2., usize::MAX);
-    println!(
-        "case 2: {n} rows, largest relative error {:e}",
-        REPLAY.largest()
-    );
+    println!("case 2: {n} rows, largest relative error {:e}", largest());
 }
 
 #[test]
 fn granular_block_mu_of_i_rk2() {
     let n = replay_case(&rows(), 3., usize::MAX);
-    println!(
-        "case 3: {n} rows, largest relative error {:e}",
-        REPLAY.largest()
-    );
+    println!("case 3: {n} rows, largest relative error {:e}", largest());
 }
 
 #[test]
 fn granular_block_rolling_wheel() {
     let n = replay_case(&rows(), 5., usize::MAX);
-    println!(
-        "case 5: {n} rows, largest relative error {:e}",
-        REPLAY.largest()
-    );
+    println!("case 5: {n} rows, largest relative error {:e}", largest());
 }
 
 #[test]
 fn granular_moving_patch_under_a_wheel() {
     let n = replay_case(&rows(), 6., usize::MAX);
-    println!(
-        "case 6: {n} rows, largest relative error {:e}",
-        REPLAY.largest()
-    );
+    println!("case 6: {n} rows, largest relative error {:e}", largest());
 }
 
 #[test]
 fn granular_block_cam_clay_euler() {
     let n = replay_case(&rows(), 4., usize::MAX);
-    println!(
-        "case 4: {n} rows, largest relative error {:e}",
-        REPLAY.largest()
-    );
+    println!("case 4: {n} rows, largest relative error {:e}", largest());
 }
