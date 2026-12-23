@@ -297,4 +297,63 @@ mod tests {
             assert_eq!(restored, before, "{name}");
         }
     }
+
+    // Every truncation fails, and every changed byte with the checksum recomputed gives an error or
+    // lists that archive to the same bytes. The lists are unchanged after every failure.
+    #[test]
+    fn truncated_and_corrupted_archives_at_every_length() {
+        let mut base = CmsItems::new();
+        let body = base.add_body(CmsItem::body(node())).unwrap();
+        let mesh = base.next_id();
+        let block = CmsBlock {
+            nodes: vec![NodeRef {
+                item: mesh,
+                node: 0,
+            }],
+            stiffness: vec![2.; 36],
+            damping: vec![0.5; 36],
+            mass: vec![1.; 36],
+        };
+        base.add_internal_mesh(CmsItem::mesh(vec![node()], vec![block]))
+            .unwrap();
+        base.add_internal_link(CmsItem::link(vec![CmsRow {
+            nodes: [
+                NodeRef {
+                    item: body,
+                    node: 0,
+                },
+                NodeRef {
+                    item: mesh,
+                    node: 0,
+                },
+            ],
+            jacobian: [[1.; 6], [-1.; 6]],
+            unilateral: true,
+        }]))
+        .unwrap();
+        let bytes = base.archive_out().unwrap();
+        let mut restored = CmsItems::new();
+        restored.archive_in(&bytes).unwrap();
+        assert_eq!(restored, base);
+        let before = items();
+        let mut target = before.clone();
+        for cut in 0..bytes.len() {
+            assert!(target.archive_in(&bytes[..cut]).is_err(), "{cut}");
+            assert_eq!(target, before, "{cut}");
+        }
+        let content = bytes.len() - 4;
+        for k in 0..content {
+            for flip in [0x01_u8, 0x80, 0xff] {
+                let mut damaged = bytes[..content].to_vec();
+                damaged[k] ^= flip;
+                let crc = crate::archive::crc32(&damaged);
+                damaged.extend(crc.to_le_bytes());
+                let mut target = before.clone();
+                match target.archive_in(&damaged) {
+                    Ok(()) => assert_eq!(target.archive_out().unwrap(), damaged, "{k}"),
+                    Err(_) => assert_eq!(target, before, "{k}"),
+                }
+            }
+        }
+    }
 }
