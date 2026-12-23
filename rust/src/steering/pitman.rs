@@ -6,8 +6,8 @@ mod json;
 #[cfg(test)]
 mod tests;
 
-/// Link or arm of ChPitmanArm: mass [kg], center of mass [m], and the moments
-/// and products (Ixy, Ixz, Iyz) of its centroidal inertia [kg.m2] in the
+/// Link or arm of ChPitmanArm: mass in kg, center of mass in m, and the moments
+/// and products (Ixy, Ixz, Iyz) of its centroidal inertia in kg.m2 in the
 /// steering frame, as ChPitmanArm passes them to SetInertiaXX and SetInertiaXY.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PitmanPart {
