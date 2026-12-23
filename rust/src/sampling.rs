@@ -4,7 +4,11 @@
 //! a disk or rectangle. Invalid geometry or spacing returns None.
 
 use crate::math::Vec3;
-use std::{collections::HashMap, f64::consts::TAU};
+use std::{
+    collections::HashMap,
+    f64::consts::TAU,
+    ops::{Add, Div, Mul, Sub},
+};
 
 #[derive(Debug, Clone, Copy)]
 pub enum Axis {
@@ -50,30 +54,152 @@ impl Volume {
         .then_some(s)
     }
 
+    /// `ChSampler::accept` for the offset `d` of a point from the center
+    /// and `half` the bounding half dimensions.
     fn contains(self, d: Vec3, half: Vec3) -> bool {
-        let fuzz = 1e-6 * half.x.min(1.0);
+        accept(self.kind(), [d.x, d.y, d.z], [half.x, half.y, half.z])
+    }
+
+    fn kind(self) -> Kind {
         match self {
-            Self::Box(_) => {
-                d.x.abs() <= half.x + fuzz
-                    && d.y.abs() <= half.y + fuzz
-                    && d.z.abs() <= half.z + fuzz
+            Self::Box(_) => Kind::Box,
+            Self::Sphere(_) => Kind::Sphere,
+            Self::Cylinder { axis, .. } => Kind::Cylinder(axis),
+        }
+    }
+}
+
+/// The scalar type `T` of `ChSampler<T>`: the samplers of `double` and
+/// `float` run the same arithmetic in their own precision.
+trait Real:
+    Copy
+    + PartialOrd
+    + Add<Output = Self>
+    + Sub<Output = Self>
+    + Mul<Output = Self>
+    + Div<Output = Self>
+{
+    const ZERO: Self;
+    const ONE: Self;
+    const TWO: Self;
+    const THREE: Self;
+    /// The C++ cast `(T)x` from `double`.
+    fn of(x: f64) -> Self;
+    /// The C++ conversion of a loop index in `int * T`.
+    fn index(i: usize) -> Self;
+    fn wide(self) -> f64;
+    fn abs(self) -> Self;
+    fn sqrt(self) -> Self;
+    fn round(self) -> Self;
+    /// The C++ cast `(int)x` of a finite non-negative value.
+    fn count(self) -> usize;
+    fn is_finite(self) -> bool;
+}
+
+macro_rules! real {
+    ($t:ty) => {
+        impl Real for $t {
+            const ZERO: Self = 0.;
+            const ONE: Self = 1.;
+            const TWO: Self = 2.;
+            const THREE: Self = 3.;
+            fn of(x: f64) -> Self {
+                x as $t
             }
-            // ChSampler::accept: the length of the offset as sqrt(x² + y² + z²), and the
-            // squared radial distance against the squared fuzzed radius, in the C++ order.
-            Self::Sphere(r) => (d.x * d.x + d.y * d.y + d.z * d.z).sqrt() <= r + fuzz,
-            Self::Cylinder {
-                axis,
-                radius,
-                half_height,
-            } => {
-                let (height, radial2) = match axis {
-                    Axis::X => (d.x, d.y * d.y + d.z * d.z),
-                    Axis::Y => (d.y, d.z * d.z + d.x * d.x),
-                    Axis::Z => (d.z, d.x * d.x + d.y * d.y),
-                };
-                let r = radius + fuzz;
-                radial2 <= r * r && height.abs() <= half_height + fuzz
+            fn index(i: usize) -> Self {
+                i as $t
             }
+            fn wide(self) -> f64 {
+                f64::from(self)
+            }
+            fn abs(self) -> Self {
+                <$t>::abs(self)
+            }
+            fn sqrt(self) -> Self {
+                <$t>::sqrt(self)
+            }
+            fn round(self) -> Self {
+                <$t>::round(self)
+            }
+            fn count(self) -> usize {
+                self as usize
+            }
+            fn is_finite(self) -> bool {
+                <$t>::is_finite(self)
+            }
+        }
+    };
+}
+real!(f32);
+real!(f64);
+
+#[derive(Debug, Clone, Copy)]
+enum Kind {
+    Box,
+    Sphere,
+    Cylinder(Axis),
+}
+
+/// `ChSampler::accept` against the half dimensions only, as the C++ reads
+/// them (a sphere radius is `half[0]`, a cylinder radius the half dimension
+/// of an axis across it), with `SetFuzz` in the same precision.
+fn accept<T: Real>(kind: Kind, d: [T; 3], half: [T; 3]) -> bool {
+    let fuzz = if half[0] < T::ONE {
+        T::of(1e-6) * half[0]
+    } else {
+        T::of(1e-6)
+    };
+    let within = |i: usize| d[i].abs() <= half[i] + fuzz;
+    // The squared radial distance against the squared fuzzed radius.
+    let disk = |a: usize, b: usize, r: usize| {
+        let r = half[r] + fuzz;
+        d[a] * d[a] + d[b] * d[b] <= r * r
+    };
+    match kind {
+        Kind::Box => within(0) && within(1) && within(2),
+        // The length of the offset as sqrt(x² + y² + z²).
+        Kind::Sphere => (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() <= half[0] + fuzz,
+        Kind::Cylinder(Axis::X) => disk(1, 2, 1) && within(0),
+        Kind::Cylinder(Axis::Y) => disk(2, 0, 2) && within(1),
+        Kind::Cylinder(Axis::Z) => disk(0, 1, 0) && within(2),
+    }
+}
+
+/// The center, half dimensions and shape of one sampling in `T`, after the
+/// checks of [Volume::bounds] in `double` and again in `T`.
+struct Domain<T> {
+    center: [T; 3],
+    half: [T; 3],
+    kind: Kind,
+}
+
+impl<T: Real> Domain<T> {
+    fn new(center: Vec3, volume: Volume) -> Option<Self> {
+        let half = volume.bounds(center)?;
+        let center = [T::of(center.x), T::of(center.y), T::of(center.z)];
+        let half = [T::of(half.x), T::of(half.y), T::of(half.z)];
+        (0..3)
+            .all(|i| {
+                (half[i] * T::TWO).is_finite()
+                    && (center[i] + half[i]).is_finite()
+                    && (center[i] - half[i]).is_finite()
+            })
+            .then_some(Self {
+                center,
+                half,
+                kind: volume.kind(),
+            })
+    }
+
+    /// Appends `p` when accepted, widened to `double`.
+    fn push(&self, out: &mut Vec<Vec3>, p: [T; 3]) {
+        let c = self.center;
+        if accept(
+            self.kind,
+            [p[0] - c[0], p[1] - c[1], p[2] - c[2]],
+            self.half,
+        ) {
+            out.push(Vec3::new(p[0].wide(), p[1].wide(), p[2].wide()));
         }
     }
 }
@@ -93,30 +219,48 @@ fn capacity([nx, ny, nz]: [usize; 3]) -> Option<usize> {
 /// ChGridSampler adjusts spacing on each axis to reach both faces, or
 /// centers a single layer when the extent is less than half a spacing.
 pub fn grid(center: Vec3, volume: Volume, spacing: Vec3) -> Option<Vec<Vec3>> {
-    let half = volume.bounds(center)?;
-    if !spacing.is_finite() || spacing.x <= 0. || spacing.y <= 0. || spacing.z <= 0. {
+    grid_in::<f64>(center, volume, spacing)
+}
+
+/// `ChGridSampler<float>`: [grid] with the inputs rounded to `float` and
+/// every step in `float`; the points are widened to `double` exactly.
+pub fn grid_single(center: Vec3, volume: Volume, spacing: Vec3) -> Option<Vec<Vec3>> {
+    grid_in::<f32>(center, volume, spacing)
+}
+
+fn grid_in<T: Real>(center: Vec3, volume: Volume, spacing: Vec3) -> Option<Vec<Vec3>> {
+    let domain = Domain::<T>::new(center, volume)?;
+    let step = [T::of(spacing.x), T::of(spacing.y), T::of(spacing.z)];
+    if !step.iter().all(|&s| s.is_finite() && s > T::ZERO) {
         return None;
     }
-    let axis = |c: f64, h: f64, step: f64| {
-        let n = (2.0 * h / step).round();
-        if n == 0.0 {
-            (1, c, 0.0)
+    let axis = |i: usize| {
+        let d = T::TWO * domain.half[i];
+        let n = (d / step[i]).round();
+        if n == T::ZERO {
+            (1, domain.center[i], T::ZERO)
         } else {
-            ((n as usize).saturating_add(1), c - h, 2.0 * h / n)
+            (
+                n.count().saturating_add(1),
+                domain.center[i] - domain.half[i],
+                d / n,
+            )
         }
     };
-    let (nx, x, dx) = axis(center.x, half.x, spacing.x);
-    let (ny, y, dy) = axis(center.y, half.y, spacing.y);
-    let (nz, z, dz) = axis(center.z, half.z, spacing.z);
+    let (nx, x, dx) = axis(0);
+    let (ny, y, dy) = axis(1);
+    let (nz, z, dz) = axis(2);
     let mut out = Vec::new();
     out.try_reserve_exact(capacity([nx, ny, nz])?).ok()?;
     for i in 0..nx {
         for j in 0..ny {
             for k in 0..nz {
-                let p = Vec3::new(x + i as f64 * dx, y + j as f64 * dy, z + k as f64 * dz);
-                if volume.contains(p - center, half) {
-                    out.push(p);
-                }
+                let p = [
+                    x + T::index(i) * dx,
+                    y + T::index(j) * dy,
+                    z + T::index(k) * dz,
+                ];
+                domain.push(&mut out, p);
             }
         }
     }
@@ -125,32 +269,44 @@ pub fn grid(center: Vec3, volume: Volume, spacing: Vec3) -> Option<Vec<Vec3>> {
 
 /// ChHCPSampler stacks staggered triangular lattices starting at the low corner.
 pub fn hcp(center: Vec3, volume: Volume, spacing: f64) -> Option<Vec<Vec3>> {
-    let half = volume.bounds(center)?;
-    if !spacing.is_finite() || spacing <= 0.0 {
+    hcp_in::<f64>(center, volume, spacing)
+}
+
+/// `ChHCPSampler<float>`: [hcp] with the inputs rounded to `float` and
+/// every step in `float`; the points are widened to `double` exactly.
+pub fn hcp_single(center: Vec3, volume: Volume, spacing: f64) -> Option<Vec<Vec3>> {
+    hcp_in::<f32>(center, volume, spacing)
+}
+
+fn hcp_in<T: Real>(center: Vec3, volume: Volume, spacing: f64) -> Option<Vec<Vec3>> {
+    let domain = Domain::<T>::new(center, volume)?;
+    let dx = T::of(spacing);
+    if !dx.is_finite() || dx <= T::ZERO {
         return None;
     }
-    let corner = center - half;
-    let dx = spacing;
-    let dy = spacing * (3.0_f64.sqrt() / 2.0);
-    let dz = spacing * (2.0_f64 / 3.0).sqrt();
-    let count = |h: f64, d: f64| ((2.0 * h / d) as usize).saturating_add(1);
-    let [nx, ny, nz] = [count(half.x, dx), count(half.y, dy), count(half.z, dz)];
+    let (c, h) = (domain.center, domain.half);
+    let corner = [c[0] - h[0], c[1] - h[1], c[2] - h[2]];
+    let dy = dx * T::of(3.0_f64.sqrt() / 2.0);
+    let dz = dx * T::of((2.0_f64 / 3.0).sqrt());
+    let count = |h: T, d: T| (T::TWO * h / d).count().saturating_add(1);
+    let [nx, ny, nz] = [count(h[0], dx), count(h[1], dy), count(h[2], dz)];
     let mut out = Vec::new();
     out.try_reserve_exact(capacity([nx, ny, nz])?).ok()?;
     for k in 0..nz {
-        let offset_y = (k % 2) as f64 * dy / 3.0;
+        let offset_y = if k % 2 == 0 { T::ZERO } else { dy / T::THREE };
         for j in 0..ny {
-            let offset_x = ((j + k) % 2) as f64 * dx / 2.0;
+            let offset_x = if (j + k) % 2 == 0 {
+                T::ZERO
+            } else {
+                dx / T::TWO
+            };
             for i in 0..nx {
-                let p = corner
-                    + Vec3::new(
-                        offset_x + i as f64 * dx,
-                        offset_y + j as f64 * dy,
-                        k as f64 * dz,
-                    );
-                if volume.contains(p - center, half) {
-                    out.push(p);
-                }
+                let p = [
+                    corner[0] + (offset_x + T::index(i) * dx),
+                    corner[1] + (offset_y + T::index(j) * dy),
+                    corner[2] + T::index(k) * dz,
+                ];
+                domain.push(&mut out, p);
             }
         }
     }
@@ -322,6 +478,52 @@ mod tests {
             Vec3::new(0.5, 3_f64.sqrt() / 6., (2_f64 / 3.).sqrt())
         );
         check_spacing(&points, 1.);
+    }
+
+    #[test]
+    fn single_precision_samplers_round_every_step_to_float() {
+        // A layer of a granular bed: the float lattice drifts from the
+        // double lattice rounded at the end.
+        let (c, h, d) = (Vec3::new(0., 0., -0.1), Vec3::new(0.18, 0.08, 0.), 0.0402);
+        let box_ = Volume::Box(h);
+        let f = |x: f64| x as f32;
+        let wide = |p: &Vec3| Vec3::new(f64::from(f(p.x)), f64::from(f(p.y)), f64::from(f(p.z)));
+        let points = hcp_single(c, box_, d).unwrap();
+        let double = hcp(c, box_, d).unwrap();
+        assert_eq!(points.len(), double.len());
+        let (dx, dy) = (f(d), f(d) * f(3f64.sqrt() / 2.));
+        let corner = [f(c.x) - f(h.x), f(c.y) - f(h.y), f(c.z) - f(h.z)];
+        // Row 1 of layer 0 is shifted by half a spacing along X.
+        let nx = (2. * f(h.x) / dx) as usize + 1;
+        for (n, p) in points.iter().enumerate() {
+            let (j, i) = (n / nx, n % nx);
+            let offset = if j % 2 == 0 { 0. } else { dx / 2. };
+            let x = corner[0] + (offset + i as f32 * dx);
+            let y = corner[1] + (0. + j as f32 * dy);
+            assert_eq!(
+                [p.x, p.y, p.z],
+                [x, y, corner[2]].map(f64::from),
+                "point {n}"
+            );
+        }
+        assert!(points.iter().zip(&double).any(|(p, q)| *p != wide(q)));
+        let grid = grid_single(c, box_, Vec3::new(d, d, d)).unwrap();
+        // X outermost, then Y; the Z extent is one centered layer.
+        let n = |h: f32| (2. * h / dx).round();
+        let ny = n(f(h.y)) as usize + 1;
+        let (sx, sy) = (2. * f(h.x) / n(f(h.x)), 2. * f(h.y) / n(f(h.y)));
+        assert_eq!(grid[ny + 3].x, f64::from(corner[0] + 1. * sx));
+        assert_eq!(grid[ny + 3].y, f64::from(corner[1] + 3. * sy));
+        assert!(grid.iter().all(|p| p.z == f64::from(f(c.z))));
+        // Values beyond float range, or a spacing that rounds to zero.
+        assert!(grid_single(
+            Vec3::ZERO,
+            Volume::Box(Vec3::new(1e39, 1., 1.)),
+            Vec3::new(1., 1., 1.)
+        )
+        .is_none());
+        assert!(hcp_single(Vec3::new(1e39, 0., 0.), box_, d).is_none());
+        assert!(hcp_single(c, box_, 1e-50).is_none());
     }
 
     #[test]
