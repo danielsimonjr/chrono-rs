@@ -3,9 +3,12 @@
 //! with the FREE guide (scene 1, `Drive::linear_position` with a `MotorFunction::Setpoint`). SetSetpoint takes the rate
 //! over the time since its previous call, the function holds value and rate through the steps without a call, and a
 //! second call at the same time keeps the rate (step 21); no call from step 49 on. The residual is the one of the last
-//! Update, as in motor_setpoint_residual.rs. 60 steps of 1 ms. Each row also holds the value and rate of the function,
+//! Update, as in motor_setpoint_residual.rs. Scene 2 is scene 0 with 6.5 times the schedule (travel 6 rad): the motor
+//! turns beyond pi, which the residual of the quaternion holds. 60 steps of 1 ms. Each row also holds the value and rate of the function,
 //! compared with `Drive::setpoint`. The tolerance, declared before the comparison, is 1e-11 relative to the larger of
 //! one and the expected value.
+use std::f64::consts::TAU;
+
 use chrono_rs::{
     drive::Drive,
     joints::{Joint, Solver},
@@ -20,7 +23,18 @@ const TOLERANCE: f64 = 1e-11;
 const DT: f64 = 1e-3;
 /// Steering travel of the angle drive in radians: the command is minus the setpoint over it, because
 /// ChLinkMotorRotationAngle turns frame 1 by the function and the drive measures B relative to A.
-const TRAVEL: f64 = 1.;
+fn travel(scene: usize) -> f64 {
+    if scene == 2 {
+        6.
+    } else {
+        1.
+    }
+}
+
+/// The schedule of the generator is scaled per scene.
+fn scale(scene: usize) -> f64 {
+    [1., 0.5, 6.5][scene]
+}
 
 fn world(scene: usize) -> System {
     let mut w = System::new(Vec3::ZERO);
@@ -31,16 +45,16 @@ fn world(scene: usize) -> System {
     };
     assert!(w.set_nsc(Some(Nsc::default())) && w.set_chrono_psor_settings(settings));
     w.joint_solver = Solver::ChronoPsor;
-    let mut body = Body::new(if scene == 0 { 2. } else { 3. }, Vec3::ZERO).unwrap();
+    let mut body = Body::new(if scene == 1 { 3. } else { 2. }, Vec3::ZERO).unwrap();
     body.inertia = Vec3::new(0.1, 0.1, 0.2);
     w.add_body(body);
     let mut truss = Body::new(1., Vec3::ZERO).unwrap();
     truss.fixed = true;
     w.add_body(truss);
-    if scene == 0 {
+    if scene != 1 {
         let frame = Frame::new(Vec3::ZERO, Quat::IDENTITY);
         let hinge = Joint::lock_revolute(0, 1, frame, w.bodies()).unwrap();
-        let motor = Drive::angular_steering(0, 1, Vec3::Z, TRAVEL, w.bodies()).unwrap();
+        let motor = Drive::angular_steering(0, 1, Vec3::Z, travel(scene), w.bodies()).unwrap();
         w.joints.extend([hinge, Joint::Drive(motor)]);
     } else {
         let law = MotorFunction::Setpoint(SetpointState::default());
@@ -60,8 +74,8 @@ fn motor(w: &mut System) -> &mut Drive {
 
 fn command(w: &mut System, scene: usize, setpoint: f64) {
     let drive = motor(w);
-    if scene == 0 {
-        assert!(drive.set_steering(-setpoint / TRAVEL));
+    if scene != 1 {
+        assert!(drive.set_steering(-setpoint / travel(scene)));
     } else {
         assert!(drive.set_position_setpoint(setpoint));
     }
@@ -70,7 +84,7 @@ fn command(w: &mut System, scene: usize, setpoint: f64) {
 /// The value and rate of the function in the units of the C++ (radians or metres).
 fn function(w: &mut System, scene: usize) -> [f64; 2] {
     let state = motor(w).setpoint().unwrap();
-    let scale = if scene == 0 { -TRAVEL } else { 1. };
+    let scale = if scene == 1 { 1. } else { -travel(scene) };
     [scale * state.value, scale * state.rate]
 }
 
@@ -88,17 +102,16 @@ fn called(step: usize) -> bool {
 #[test]
 fn replays_the_cpp_setpoint_motors_between_commands() {
     let rows = rows();
-    assert_eq!(rows.len(), 120);
+    assert_eq!(rows.len(), 180);
     assert!(rows.iter().all(|v| v.len() == 19));
     let mut worst = 0f64;
-    for scene in 0..2 {
-        let scale = if scene == 0 { 1. } else { 0.5 };
+    for scene in 0..3 {
         let mut w = world(scene);
         for v in rows.iter().filter(|v| v[0] as usize == scene) {
             let step = v[1] as usize;
             if called(step) {
                 if step == 21 {
-                    command(&mut w, scene, scale * 0.9);
+                    command(&mut w, scene, scale(scene) * 0.9);
                 }
                 command(&mut w, scene, v[3]);
             }
@@ -109,11 +122,13 @@ fn replays_the_cpp_setpoint_motors_between_commands() {
             let mut actual = vec![w.time()];
             actual.extend(function(&mut w, scene));
             let b = &w.bodies()[0];
-            // The motor coordinate: the rotor angle about Z, or the slider travel along Z.
-            actual.push(if scene == 0 {
-                2. * (q.z * sign).atan2(q.w * sign)
-            } else {
+            // The motor coordinate: the rotor angle about Z, or the slider travel along Z. GetMotorAngle counts the
+            // turns, so the angle takes the turn of the expected value.
+            actual.push(if scene == 1 {
                 b.position.z
+            } else {
+                let angle = 2. * (q.z * sign).atan2(q.w * sign);
+                angle + TAU * ((v[5] - angle) / TAU).round()
             });
             actual.extend([q.w, q.x, q.y, q.z].map(|x| sign * x));
             actual.extend([b.position.x, b.position.y, b.position.z]);
@@ -165,7 +180,7 @@ fn a_command_takes_the_rate_over_the_time_since_the_last_one() {
 
 #[test]
 fn a_rejected_command_leaves_the_drive_unchanged() {
-    for scene in 0..2 {
+    for scene in 0..3 {
         let mut w = world(scene);
         command(&mut w, scene, 0.1);
         w.step(DT).unwrap();

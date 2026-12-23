@@ -22,7 +22,7 @@ for (let scene = 0; scene < 2; scene++) {
     const truss = world.addBody({ mass: 1, fixed: true });
     let motor;
     if (scene === 0) {
-        assert.throws(() => world.addAngleSetpointMotor(body, truss, [0, 0, 0], [1, 0, 0, 0], 4), RangeError);
+        assert.throws(() => world.addAngleSetpointMotor(body, truss, [0, 0, 0], [1, 0, 0, 0], 7), RangeError);
         assert.throws(() => world.addAngleSetpointMotor(body, body, [0, 0, 0], [1, 0, 0, 0], TRAVEL), RangeError);
         assert.throws(() => world.addAngleSetpointMotor(body, truss, [0, 0, 0], [0, 0, 0, 0], TRAVEL), RangeError);
         assert.throws(() => world.addAngleSetpointMotor(body, truss, [0, 0, 0], [1, 0, 0, 0], NaN), RangeError);

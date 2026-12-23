@@ -11,6 +11,7 @@ use crate::{
     shaft::{MotorFunction, SetpointState},
     solver::Constraint,
 };
+use std::f64::consts::{PI, TAU};
 
 /// Largest rate at which Chrono's non-smooth solver removes a constraint error, as the change of the residual per second
 /// (`max_penetration_recovery`, 0.6 by default).
@@ -373,7 +374,9 @@ impl Drive {
 
     /// Position body B relative to A about a moving revolute axis, following a ChFunctionSetpoint. Used for Pitman and
     /// rotary steering. The motor rate is the backward difference of the commanded input. The drive starts with
-    /// [Self::set_stale_residual] on.
+    /// [Self::set_stale_residual] on. The travel (radians at full input) is below 2 pi in size: the residual of
+    /// ChLinkMotorRotationAngle is half the turn read from the quaternion, which holds the angle modulo 4 pi, so a
+    /// target beyond pi is held as in the C++ ([SteeringState::displacement] still reports the angle in (-pi, pi]).
     pub fn angular_steering(
         a: usize,
         b: usize,
@@ -404,7 +407,7 @@ impl Drive {
         bodies: &[Body],
         setpoint: Option<SetpointState>,
     ) -> Option<Self> {
-        if !travel.is_finite() || travel == 0. || travel.abs() >= std::f64::consts::PI {
+        if !travel.is_finite() || travel == 0. || travel.abs() >= TAU {
             return None;
         }
         let mut drive = Self::rotation(a, b, axis, 0., None, bodies)?;
@@ -691,7 +694,10 @@ impl Drive {
             }
             speed
         } else if let Kind::AngularSteering {
-            travel, setpoint, ..
+            neutral,
+            travel,
+            setpoint,
+            ..
         } = self.kind
         {
             // ChLinkMotorRotationAngle with a ChFunctionSetpoint: the position residual is the vector part of the
@@ -706,7 +712,17 @@ impl Drive {
                 Some(s) => travel * s.residual_value(self.stale && !fresh),
                 None => state.target,
             };
-            let half = 0.5 * (state.displacement - held);
+            // Half the turn from the quaternion as it is, without the choice of sign of the reported angle: the
+            // quaternion holds the angle modulo 4 pi, so a target beyond pi is reached as in the C++.
+            let delta = first.rotation.conjugate() * second.rotation * neutral.conjugate();
+            let raw = self.axis_a.dot(delta.vector()).atan2(delta.w) - 0.5 * held;
+            let half = if raw > PI {
+                raw - TAU
+            } else if raw <= -PI {
+                raw + TAU
+            } else {
+                raw
+            };
             let limit = global_limit.unwrap_or(ANGULAR_RECOVERY_SPEED);
             let speed = (rate - 2. * (half.sin() / dt).clamp(-limit, limit)) / half.cos();
             if !speed.is_finite() {
@@ -1062,9 +1078,11 @@ mod tests {
     fn rejects_invalid_motors() {
         let system = setup();
         let bodies = system.bodies();
-        for travel in [0., std::f64::consts::PI, -4., f64::INFINITY, f64::NAN] {
+        for travel in [0., TAU, -7., f64::INFINITY, f64::NAN] {
             assert!(Drive::pitman(0, 1, Vec3::Z, travel, bodies).is_none());
         }
+        // The largest travel below 2 pi is accepted.
+        assert!(Drive::pitman(0, 1, Vec3::Z, TAU.next_down(), bodies).is_some());
         for travel in [0., f64::INFINITY, f64::NAN] {
             assert!(Drive::steering(0, 1, Vec3::Y, travel, bodies).is_none());
         }

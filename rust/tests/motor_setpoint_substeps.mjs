@@ -11,26 +11,28 @@ const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const rows = (await readFile(new URL("motor-setpoint-substeps.csv", import.meta.url), "utf8")).trim().split("\n")
     .map(l => l.split(",").map(Number));
-assert.equal(rows.length, 120);
+assert.equal(rows.length, 180);
 assert.ok(rows.every(r => r.length === 19));
-const TOLERANCE = 1e-11, TRAVEL = 1, DT = 1e-3;
+// Scene 2 is the angle motor with 6.5 times the schedule and a travel of 6 rad: it turns beyond pi.
+const TOLERANCE = 1e-11, DT = 1e-3, TAU = 2 * Math.PI;
+const travel = scene => scene === 2 ? 6 : 1;
 const called = step => (step - 1) % 4 === 0 && step < 49;
 let worst = 0;
-for (let scene = 0; scene < 2; scene++) {
-    const scale = scene === 0 ? 1 : 0.5;
+for (let scene = 0; scene < 3; scene++) {
+    const scale = [1, 0.5, 6.5][scene];
     const world = await createSystem(module, [0, 0, 0]);
     world.setNsc();
     world.setJointSolver("chrono-psor");
     world.setChronoPsorSettings({ maxIterations: 2000, tolerance: 0 });
-    const body = world.addBody({ mass: scene === 0 ? 2 : 3 });
+    const body = world.addBody({ mass: scene === 1 ? 3 : 2 });
     world.setInertia(body, [0.1, 0.1, 0.2]);
     const truss = world.addBody({ mass: 1, fixed: true });
-    const motor = scene === 0 ? world.addAngleSetpointMotor(body, truss, [0, 0, 0], [1, 0, 0, 0], TRAVEL) :
+    const motor = scene !== 1 ? world.addAngleSetpointMotor(body, truss, [0, 0, 0], [1, 0, 0, 0], travel(scene)) :
         world.addLinearSetpointMotor(truss, body, [0, 0, 0], [0, 0, 1]);
-    const command = value => scene === 0 ? world.setSteering(motor, -value / TRAVEL) :
+    const command = value => scene !== 1 ? world.setSteering(motor, -value / travel(scene)) :
         world.setPositionSetpoint(motor, value);
     assert.deepEqual(world.setpointState(motor), { value: 0, rate: 0, since: 0, updated: null });
-    if (scene === 0) assert.throws(() => world.setpointState(0), RangeError);
+    if (scene !== 1) assert.throws(() => world.setpointState(0), RangeError);
     assert.throws(() => world.setpointState(motor + 1), RangeError);
     for (const v of rows.filter(r => r[0] === scene)) {
         if (called(v[1])) {
@@ -43,10 +45,12 @@ for (let scene = 0; scene < 2; scene++) {
         assert.deepEqual(world.setpointState(motor), before);
         const s = world.state(body);
         const q = s.orientation[0] * v[6] < 0 ? s.orientation.map(x => -x) : s.orientation;
-        const sign = scene === 0 ? -TRAVEL : 1;
+        const sign = scene !== 1 ? -travel(scene) : 1;
+        // GetMotorAngle counts the turns: the angle takes the turn of the expected value.
+        const angle = 2 * Math.atan2(q[3], q[0]);
         const actual = [world.time, sign * before.value, sign * before.rate,
-            scene === 0 ? 2 * Math.atan2(q[3], q[0]) : s.position[2], ...q, ...s.position, ...s.velocity,
-            ...s.angularVelocity];
+            scene !== 1 ? angle + TAU * Math.round((v[5] - angle) / TAU) : s.position[2], ...q, ...s.position,
+            ...s.velocity, ...s.angularVelocity];
         actual.forEach((a, i) => {
             const e = v[2 + i];
             const error = Math.abs(a - e) / Math.max(1, Math.abs(e));

@@ -310,7 +310,7 @@ impl Drive {
                 };
                 if (neutral.norm() - 1.).abs() > 1e-10
                     || travel == 0.
-                    || travel.abs() >= std::f64::consts::PI
+                    || travel.abs() >= std::f64::consts::TAU
                     || !(-1.0..=1.).contains(&input)
                 {
                     return None;
@@ -636,7 +636,7 @@ mod tests {
                 ..arm
             },
             Drive {
-                kind: kind(Quat::IDENTITY, std::f64::consts::PI, 0.),
+                kind: kind(Quat::IDENTITY, std::f64::consts::TAU, 0.),
                 ..arm
             },
             Drive {

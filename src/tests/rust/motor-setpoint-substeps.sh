@@ -12,7 +12,9 @@
 # half of it in metres. No gravity, PSOR with 2000 sweeps and tolerance zero, steps of 1 ms, 60 steps.
 # Scene 0: ChLinkMotorRotationAngle between a rotor (body 1, mass 2, inertia 0.1, 0.1, 0.2) and a fixed truss
 # (body 2), frame at the origin, axis Z. Scene 1: ChLinkMotorLinearPosition with the FREE guide between a slider
-# (body 1, mass 3) and the truss, frame at the origin, axis Z.
+# (body 1, mass 3) and the truss, frame at the origin, axis Z. Scene 2: the angle motor of scene 0 with 6.5 times the
+# schedule, 1.3 to 3.9 rad (5.85 rad for the first call before step 21): the residual, the vector part of the
+# quaternion error, holds angles beyond pi.
 # Headerless cpp.csv, one row per step: scene, step, time, held value and rate of the function after the step,
 # motor angle or position, body 1 rotation[wxyz], position[3], velocity[3], world angular velocity[3].
 set -euo pipefail
@@ -50,7 +52,7 @@ void run(int scene) {
     sys.GetSolver()->AsIterative()->SetMaxIterations(2000);
     sys.GetSolver()->AsIterative()->SetTolerance(0);
     auto body = chrono_types::make_shared<ChBody>();
-    body->SetMass(scene == 0 ? 2 : 3);
+    body->SetMass(scene != 1 ? 2 : 3);
     body->SetInertiaXX({0.1, 0.1, 0.2});
     sys.AddBody(body);
     auto truss = chrono_types::make_shared<ChBody>();
@@ -59,7 +61,7 @@ void run(int scene) {
     auto f = chrono_types::make_shared<ChFunctionSetpoint>();
     std::shared_ptr<ChLinkMotorRotationAngle> angle;
     std::shared_ptr<ChLinkMotorLinearPosition> linear;
-    if (scene == 0) {
+    if (scene != 1) {
         angle = chrono_types::make_shared<ChLinkMotorRotationAngle>();
         angle->Initialize(body, truss, ChFramed(VNULL));
         angle->SetAngleFunction(f);
@@ -72,7 +74,7 @@ void run(int scene) {
         sys.AddLink(linear);
     }
     auto vec = [](ChVector3d v) { std::cout << ',' << v.x() << ',' << v.y() << ',' << v.z(); };
-    const double scale = scene == 0 ? 1 : 0.5;
+    const double scale = scene == 0 ? 1 : (scene == 1 ? 0.5 : 6.5);
     for (int k = 1; k <= 60; ++k) {
         const double y = scale * schedule(k);
         if ((k - 1) % 4 == 0 && k < 49) {
@@ -84,7 +86,7 @@ void run(int scene) {
             throw std::runtime_error("integration failed");
         const ChQuaterniond q = body->GetRot();
         std::cout << scene << ',' << k << ',' << sys.GetChTime() << ',' << f->GetVal(0) << ',' << f->GetDer(0) << ','
-                  << (scene == 0 ? angle->GetMotorAngle() : linear->GetMotorPos()) << ',' << q.e0() << ','
+                  << (scene != 1 ? angle->GetMotorAngle() : linear->GetMotorPos()) << ',' << q.e0() << ','
                   << q.e1() << ',' << q.e2() << ',' << q.e3();
         vec(body->GetPos());
         vec(body->GetPosDt());
@@ -95,7 +97,7 @@ void run(int scene) {
 
 int main() {
     std::cout << std::setprecision(17);
-    for (int i = 0; i < 2; i++)
+    for (int i = 0; i < 3; i++)
         run(i);
 }
 CPP
