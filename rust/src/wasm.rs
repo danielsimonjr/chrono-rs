@@ -342,6 +342,7 @@ mod sampling;
 mod scalar;
 mod scara;
 mod scara_model;
+mod scm_gpu;
 mod sequence;
 mod setpoint;
 mod solids;
