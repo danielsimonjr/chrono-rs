@@ -17176,6 +17176,80 @@ export async function gridBroadphase(source, {grid, bodies, shapes}, {compiledQu
     return {binsPerAxis: [...out.subarray(0, 3)], binSize: [...out.subarray(3, 6)], origin: [...out.subarray(6, 9)], pairs};
 }
 
+// The multicore collision system (ChCollisionSystemMulticore with its
+// models, AABBs, grid broadphase and MPR, PRIMS or hybrid narrowphase) and
+// its ray test (ChRayTest). bodies are {position, rotation [w, x, y, z],
+// active, collide}; models are {body, family, mask, shapes}, each shape
+// {type, position, rotation, params}: 0 sphere [r], 1 ellipsoid [semi-axes],
+// 2 box [half-lengths], 3 rounded box [half-lengths, sweep], 4 cylinder [r,
+// h], 5 rounded cylinder [r, h, sweep], 6 capsule [r, h], 7 hull [points],
+// 8 mesh [triangles], 12 triangle [three points], 14 cone [r, h]. rays are
+// [start, end]. Returns the contacts, each shape's AABB minus the grid
+// origin, the grid with its pairs, the body active flags and one hit or
+// null per ray. compiledQuirks gives the C++ results (see the Rust docs).
+export async function collisionSystem(source, {algorithm = "hybrid", envelope = 0.03, grid = {bins: [10, 10, 10]},
+    activeBox = null, bodies, models, rays = []}, {compiledQuirks = false} = {}) {
+    const wasm = await instantiate(source);
+    const algorithms = {mpr: 0, prims: 1, hybrid: 2};
+    check(algorithm in algorithms && Array.isArray(bodies) && Array.isArray(models) && Array.isArray(rays));
+    check(grid && typeof grid === "object" && typeof compiledQuirks === "boolean");
+    check(bodies.length <= 1 << 16 && models.length <= 1 << 20 && rays.length <= 1 << 16);
+    const head = grid.bins ? [0, ...grid.bins] : grid.binSize ? [1, ...grid.binSize] : [2, grid.density, 0, 0];
+    check(head.length === 4);
+    const box = activeBox ? [1, ...activeBox.min, ...activeBox.max] : [0, 0, 0, 0, 0, 0, 0];
+    check(box.length === 7);
+    const values = [algorithms[algorithm], envelope, ...head, ...box, bodies.length];
+    for (const b of bodies) {
+        check(b && b.position?.length === 3 && b.rotation?.length === 4);
+        values.push(...b.position, ...b.rotation, b.active ? 1 : 0, b.collide ? 1 : 0);
+    }
+    values.push(models.length);
+    for (const m of models) {
+        check(m && Array.isArray(m.shapes) && m.shapes.length <= 1 << 20);
+        values.push(m.body, m.family ?? 1, m.mask ?? 0x7fff, m.shapes.length);
+        for (const s of m.shapes) {
+            const params = s.params.flat(2);
+            check(s.position?.length === 3 && s.rotation?.length === 4 && params.length <= 1 << 20);
+            values.push(s.type, ...s.position, ...s.rotation, params.length, ...params);
+            check(values.length <= 1 << 20);
+        }
+    }
+    values.push(rays.length);
+    for (const [start, end] of rays) {
+        check(start?.length === 3 && end?.length === 3);
+        values.push(...start, ...end);
+    }
+    check(values.length <= 1 << 20);
+    writeVectors(wasm, wasm.mesh_values, values);
+    const size = wasm.collision_system(compiledQuirks);
+    check(size >= 0);
+    const out = geometryResult(wasm, size);
+    let at = 0;
+    const take = (n) => [...out.subarray(at, (at += n))];
+    const contacts = [];
+    for (let i = 0, n = take(1)[0]; i < n; i++) {
+        const c = take(15);
+        contacts.push({bodies: c.slice(0, 2), shapes: c.slice(2, 4), normal: c.slice(4, 7), pointA: c.slice(7, 10),
+            pointB: c.slice(10, 13), depth: c[13], effectiveRadius: c[14]});
+    }
+    const aabbs = [];
+    for (let i = 0, n = take(1)[0]; i < n; i++) {
+        const a = take(6);
+        aabbs.push({min: a.slice(0, 3), max: a.slice(3)});
+    }
+    const g = take(12);
+    const pairs = [];
+    for (let i = 0, n = take(1)[0]; i < n; i++) pairs.push(take(2));
+    const active = take(take(1)[0]).map((a) => a !== 0);
+    const hits = rays.map(() => {
+        const h = take(11);
+        return h[0] ? {shape: h[1], body: h[2], point: h.slice(3, 6), normal: h.slice(6, 9), fraction: h[9], distance: h[10]}
+            : null;
+    });
+    return {contacts, aabbs, grid: {binsPerAxis: g.slice(0, 3), binSize: g.slice(3, 6), origin: g.slice(6, 9),
+        top: g.slice(9, 12), pairs}, active, hits};
+}
+
 // Compact column-major Mat33 batches, with no SIMD padding. Each method
 // returns a flat Float64Array. normalEquations returns 11,21,31,22,32,33.
 // Chrono's inverse and inverseTranspose return zero for determinant <= 0.
@@ -23083,6 +23157,74 @@ export async function createCableElement(source) {
 // Omit resistance to disable direct torques. With resistance enabled,
 // Chrono's zero spinning coefficient leaves the twist impulse unclamped.
 // Contacts use the incoming pose. Box orientation maps local axes to world.
+// Smooth contact forces of Chrono::Multicore (function_CalcContactForces in
+// ChIterativeSolverMulticoreSMC.cpp). The multistep contact history persists
+// between calls until reset(). forces() keeps every history slot; step() is one
+// ProcessContacts step: it releases the slots of the contacts that end and sums
+// the forces per body. Forces act on body A (body B gets the negative); torques
+// are in each body's frame. SI units.
+export async function createMulticoreSmc(source, { bodies } = {}) {
+    check(Number.isInteger(bodies) && bodies >= 0 && bodies <= 16384);
+    const wasm = await instantiate(source);
+    check(wasm.multicore_smc_reset(bodies));
+    const pick = (names, name) => {
+        const code = names.indexOf(name);
+        check(code >= 0);
+        return code;
+    };
+    return {
+        reset() {
+            check(wasm.multicore_smc_reset(bodies));
+        },
+        forces(settings, states, contacts) {
+            const out = run("multicore_smc_forces", settings, states, contacts);
+            const xyz = (k) => Array.from(out.subarray(k, k + 3));
+            return {
+                forces: contacts.map((_, i) => ({ force: xyz(9 * i), torque: [xyz(9 * i + 3), xyz(9 * i + 6)] })),
+                overflows: out[out.length - 1],
+            };
+        },
+        step(settings, states, contacts) {
+            const out = run("multicore_smc_step", settings, states, contacts);
+            const totals = [];
+            for (let k = 0; k + 1 < out.length; k += 7)
+                totals.push({ body: out[k], force: Array.from(out.subarray(k + 1, k + 4)), torque: Array.from(out.subarray(k + 4, k + 7)) });
+            return { bodies: totals, overflows: out[out.length - 1] };
+        },
+    };
+    function run(name, {
+        model = "hertz", adhesion = "constant", displacement = "oneStep", materialProperties = true,
+        characteristicVelocity = 1, minSlipVelocity = 1e-4, minRollVelocity = 1e-4, minSpinVelocity = 1e-4, step = 1e-3,
+    } = {}, states, contacts) {
+        check(Array.isArray(states) && states.length === bodies && Array.isArray(contacts) && contacts.length <= 65536);
+        check(typeof materialProperties === "boolean");
+        const data = new Float64Array(1 + 14 * bodies + 28 * contacts.length);
+        data[0] = bodies;
+        states.forEach((b, i) => {
+            check(b != null);
+            const { mass, position, rotation = [1, 0, 0, 0], velocity = [0, 0, 0], angularVelocity = [0, 0, 0] } = b;
+            data.set([mass, ...vector(position), ...quaternionTuple(rotation, 4), ...vector(velocity), ...vector(angularVelocity)], 1 + 14 * i);
+        });
+        contacts.forEach((c, i) => {
+            check(c != null && Array.isArray(c.points) && c.points.length === 2);
+            const {
+                bodies: pair, shapes = [0, 1], friction = [0, 0, 0], young = 0, shear = 0, adhesion: glue = [0, 0, 0],
+                restitution = 0, user = [0, 0, 0, 0], points, normal, depth, radius,
+            } = c;
+            check([pair, shapes, friction, glue, user].every(Array.isArray) && pair.length === 2 && shapes.length === 2);
+            check(friction.length === 3 && glue.length === 3 && user.length === 4);
+            data.set([...pair, ...shapes, ...friction, young, shear, ...glue, restitution, ...user,
+                ...vector(points[0]), ...vector(points[1]), ...vector(normal), depth, radius], 1 + 14 * bodies + 28 * i);
+        });
+        writeVectors(wasm, wasm.mesh_values, data);
+        const size = wasm[name](
+            pick(["hooke", "hertz", "plainCoulomb", "flores"], model), pick(["constant", "dmt", "perko"], adhesion),
+            pick(["none", "oneStep", "multiStep"], displacement), materialProperties ? 1 : 0,
+            characteristicVelocity, minSlipVelocity, minRollVelocity, minSpinVelocity, step);
+        return geometryResult(wasm, size);
+    }
+}
+
 export async function createMulticoreSliding(source, {
     spheres, boxes = [], dynamicBox, dynamicBoxes, gravity = [0, 0, -9.81], envelope = .01, recoverySpeed = 10000,
     friction = .4, tolerance = .001, normalIterations = 100, iterations = 100, partitions = 1, resistance,
