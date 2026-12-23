@@ -13641,6 +13641,10 @@ export async function createMixedMesh(source, { gravity = [0, 0, 0] } = {}) {
         addTetra(nodes, { density, young, poisson, alpha = 0, beta = 0 }) {
             return id(wasm.fea_step_tetra(...ids(nodes, 4), density, young, poisson, alpha, beta));
         },
+        // ChElementBar between two xyz nodes: area m², density kg/m³, young Pa, damping (ratio to the stiffness) s.
+        addBar(nodes, { area, density, young, damping = 0 }) {
+            return id(wasm.fea_step_bar(...ids(nodes, 2), area, density, young, damping));
+        },
         addShellAncf(nodes, { lengthX, lengthY, alpha = 0, layers }) {
             write(ancfLayers(layers));
             return id(wasm.fea_step_shell_ancf(...ids(nodes, 4), lengthX, lengthY, alpha, layers.length));

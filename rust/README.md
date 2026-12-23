@@ -7258,7 +7258,7 @@ const mesh = shell.mesh(); // addNode, addElement, setLoad, setVelocity, solveSt
 
 `fea::step::Mesh` (`ancf_core::Mesh` with the elements of `fea::step::Element`) is one `ChMesh` in a `ChSystemSMC`
 with rigid bodies, advanced like `ChTimestepperEulerImplicitLinearized` with a direct solver (`ChSolverSparseLU`) or
-`DoStaticLinear`. It holds xyz nodes (`ChElementTetraCorot_4`), xyzD nodes (`ChElementShellANCF_3423`), xyzDD nodes
+`DoStaticLinear`. It holds xyz nodes (`ChElementTetraCorot_4`, `ChElementBar`), xyzD nodes (`ChElementShellANCF_3423`), xyzDD nodes
 (`ChElementShellANCF_3833` and the other ANCF elements of the solid kit), xyzrot nodes (`ChElementShellReissner4`)
 and bodies (rotation nodes with a mass and an inertia tensor, with the gyroscopic torque of `ChBody`), and the links
 `ChLinkNodeFrame`, `ChLinkNodeSlopeFrame` and `ChLinkMateFix` (an xyzrot node on a body) as rows of the same linear system, with the position recovery
@@ -7268,7 +7268,7 @@ and bodies (rotation nodes with a mass and an inertia tensor, with the gyroscopi
 const mesh = await createMixedMesh(source, { gravity: [0, 0, -9.81] });
 const body = mesh.addNode("xyzrot", { x: [0, 0, 1, 1, 0, 0, 0], v: [0, 0, 0, 0, 0, 0] });
 mesh.setMass(body, 1, [[0.02, 0, 0], [0, 0.03, 0], [0, 0, 0.04]]);
-// addNode("xyz" | "xyzD" | "xyzDD", { x, v }, fixed), addTetra, addShellAncf, addShell3833, addReissner
+// addNode("xyz" | "xyzD" | "xyzDD", { x, v }, fixed), addTetra, addBar, addShellAncf, addShell3833, addReissner
 const link = mesh.addFrameLink(node, body);  // addSlopeLink (xyzD slope), addMateLink (xyzrot node)
 mesh.addPressure(shell, 1500, 2);            // ChLoaderPressure, 2 Gauss points per direction
 mesh.step(1e-3);
@@ -7281,6 +7281,11 @@ const { x, v } = mesh.node(node, "xyz"), force = mesh.reaction(link);
   `fea-mixed-mate` holds the Reissner edge to the body by two `ChLinkMateFix` instead: 1.7e-10 on the states and
   3.6e-10 on the reactions. A finite-difference
   test checks every link row with offset frames, which `Initialize(node, body)` never builds.
+- `addBar(nodes, { area, density, young, damping })` (`Element::Bar` with `AxialBar`) adds a `ChElementBar` between two
+  xyz nodes, the element of `fea::Mesh` with the same force and matrix. It has mass but no weight, as in Chrono.
+  `fea-bar-step` holds a node with a body on a `ChLinkNodeFrame` by three bars, one of them to a tetrahedron, for 60
+  steps, and solves a tripod of bars with `DoStaticLinear`: 1.3e-13 on the states and 3.2e-14 of the largest force
+  on the bar forces. The node-to-node, node-to-face and partial body links of `fea::Mesh` stay with that mesh.
 - `addPressure(element, pressure, points)` (`Mesh::add_pressure`) adds a `ChLoaderPressure` on an ANCF 3423, ANCF
   3833 or Reissner shell, evaluated at the state of the step without a Jacobian. `fea-mixed-pressure` loads all three:
   1e-10 on the states and 3e-10 on the reactions; `fea-mixed-rows` checks the rows of one shell with one fixed node

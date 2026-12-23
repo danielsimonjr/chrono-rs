@@ -17,7 +17,7 @@ use super::geometry::{DATA, INPUT};
 use crate::{
     ancf_core::{solid::Method, ContactMaterial, ContactSettings, Error, LinearSolver},
     beam_ancf, beam_ancf_3243, beam_ancf_3333,
-    fea::step::{CorotTetra, Element, Mesh, ReissnerShell},
+    fea::step::{AxialBar, CorotTetra, Element, Mesh, ReissnerShell},
     math::{Quat, Vec3},
     physics::{HertzMaterial, Material, Smc},
     shell_ancf, shell_ancf_3833, shell_reissner,
@@ -237,6 +237,29 @@ pub extern "C" fn fea_step_tetra(
         let reference = std::array::from_fn(|i| Vec3::new(x[3 * i], x[3 * i + 1], x[3 * i + 2]));
         let tetra = CorotTetra::new(reference, density, young, poisson, Rayleigh { alpha, beta })?;
         mesh.add_element(&ids, Element::Tetra(Box::new(tetra)))
+    }))
+}
+
+/// A `ChElementBar` between two xyz nodes (area m², density kg/m³, Young's modulus Pa, damping ratio s), set up on
+/// their current positions.
+#[no_mangle]
+pub extern "C" fn fea_step_bar(
+    a: u32,
+    b: u32,
+    area: f64,
+    density: f64,
+    young: f64,
+    damping: f64,
+) -> i32 {
+    id_result(with_mesh(|mesh| {
+        let ids = [a, b].map(index);
+        let x = mesh.gather(&ids)?;
+        if x.len() != 6 {
+            return Err(Error::InvalidInput);
+        }
+        let reference = std::array::from_fn(|i| Vec3::new(x[3 * i], x[3 * i + 1], x[3 * i + 2]));
+        let bar = AxialBar::new(reference, area, density, young, damping)?;
+        mesh.add_element(&ids, Element::Bar(Box::new(bar)))
     }))
 }
 

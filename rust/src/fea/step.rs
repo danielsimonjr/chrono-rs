@@ -11,6 +11,8 @@
 //! - [`Element::Hexa`]: `ChElementHexaCorot_8` and `ChElementHexaCorot_20` with Rayleigh damping, the corotated
 //!   matrices of the positions of the last force evaluation, a lumped mass and the gravity of `ChLoaderGravity` with
 //!   one point per axis, as `ChMesh` applies it automatically;
+//! - [`Element::Bar`]: `ChElementBar`, the axial bar of [`crate::fea::Mesh`] with its viscous force, its geometric
+//!   stiffness and a lumped mass. It has no weight, as in Chrono, where it is no `ChLoadableUVW`;
 //! - [`Element::Reissner`]: the Reissner shell, whose nodes have the position and rotation (seven coordinates) and
 //!   the velocity and angular velocity in the node frame (six), with the gravity of
 //!   [`shell_reissner::Element::gravity_forces`]: its weight by default, twice its weight as compiled
@@ -18,6 +20,7 @@
 //!
 //! Units: metres, kilograms, seconds, newtons, pascals.
 use crate::ancf_core::{self, solid::Solid, Element as MeshElement, Error};
+use crate::fea::{self, Bar, BarState};
 use crate::hexa;
 use crate::math::{Quat, Vec3};
 use crate::shell_reissner::{self, Matrices, Node};
@@ -33,6 +36,8 @@ pub enum Element {
     Tetra(Box<CorotTetra>),
     /// `ChElementHexaCorot_8` on eight or `ChElementHexaCorot_20` on twenty `ChNodeFEAxyz` nodes.
     Hexa(Box<CorotHexa>),
+    /// `ChElementBar` on two `ChNodeFEAxyz` nodes.
+    Bar(Box<AxialBar>),
     /// `ChElementShellANCF_3423` on four `ChNodeFEAxyzD` nodes.
     ShellAncf(Box<crate::shell_ancf::Element>),
     /// An ANCF element of the solid kit (`ChElementShellANCF_3833` on eight `ChNodeFEAxyzDD` nodes and the others).
@@ -92,6 +97,63 @@ impl CorotHexa {
     /// The wrapped element.
     pub fn element(&self) -> &hexa::Element {
         &self.element
+    }
+}
+
+/// `ChElementBar` as the mesh steps it: the state of the last force evaluation gives the matrices of the step.
+#[derive(Clone, Debug)]
+pub struct AxialBar {
+    bar: Bar,
+    nodes: Option<[fea::Node; 2]>,
+}
+
+impl AxialBar {
+    /// A bar between the reference positions of its nodes (m) with a section area (m²), density (kg/m³), Young's
+    /// modulus (Pa) and the ratio of damping to stiffness (s, `SetRayleighDamping`, not negative).
+    pub fn new(
+        reference: [Vec3; 2],
+        area: f64,
+        density: f64,
+        young: f64,
+        damping: f64,
+    ) -> Result<Self, Error> {
+        let rest = fea::chrono_length(reference[1] - reference[0]);
+        if !rest.is_finite() {
+            return Err(Error::InvalidInput);
+        }
+        if rest == 0. {
+            return Err(Error::InvalidGeometry);
+        }
+        Ok(Self {
+            bar: Bar::new([0, 1], rest, area, density, young, damping).map_err(from_bar)?,
+            nodes: None,
+        })
+    }
+
+    /// Length, strain, stress, force and mass of the bar at the positions (m) and velocities (m/s) of its nodes.
+    pub fn state(&self, positions: [Vec3; 2], velocities: [Vec3; 2]) -> Result<BarState, Error> {
+        let nodes = bar_nodes(positions, velocities);
+        Ok(self.bar.evaluate(&nodes).map_err(from_bar)?.1)
+    }
+}
+
+/// The nodes of a bar as [`Bar`] reads them: only the position and the velocity enter.
+fn bar_nodes(positions: [Vec3; 2], velocities: [Vec3; 2]) -> [fea::Node; 2] {
+    std::array::from_fn(|i| fea::Node {
+        reference: positions[i],
+        position: positions[i],
+        velocity: velocities[i],
+        load: Vec3::ZERO,
+        fixed: false,
+        mass: 0.,
+    })
+}
+
+fn from_bar(e: fea::Error) -> Error {
+    match e {
+        fea::Error::InvalidBar => Error::InvalidMaterial,
+        fea::Error::DegenerateBar => Error::Degenerate,
+        _ => Error::NumericalFailure,
     }
 }
 
@@ -286,6 +348,7 @@ impl ancf_core::Element for Element {
         match self {
             Self::Tetra(_) | Self::Reissner(_) => 4,
             Self::Hexa(h) => h.element.kind().nodes(),
+            Self::Bar(_) => 2,
             Self::ShellAncf(e) => MeshElement::node_count(&**e),
             Self::Solid(e) => MeshElement::node_count(&**e),
         }
@@ -293,7 +356,7 @@ impl ancf_core::Element for Element {
 
     fn node_dofs(&self) -> usize {
         match self {
-            Self::Tetra(_) | Self::Hexa(_) => 3,
+            Self::Tetra(_) | Self::Hexa(_) | Self::Bar(_) => 3,
             Self::Reissner(_) => 7,
             Self::ShellAncf(e) => MeshElement::node_dofs(&**e),
             Self::Solid(e) => MeshElement::node_dofs(&**e),
@@ -345,6 +408,15 @@ impl ancf_core::Element for Element {
                 h.positions = Some(positions);
                 Ok(state.forces.iter().flat_map(|f| [f.x, f.y, f.z]).collect())
             }
+            Self::Bar(b) => {
+                if x.len() != 6 || v.len() != 6 {
+                    return Err(Error::InvalidInput);
+                }
+                let nodes = bar_nodes(vec3s(x), vec3s(v));
+                let (axis, state) = b.bar.evaluate(&nodes).map_err(from_bar)?;
+                b.nodes = Some(nodes);
+                Ok(flatten([axis * state.force, -axis * state.force]))
+            }
             Self::ShellAncf(e) => MeshElement::internal_forces(&mut **e, x, v),
             Self::Solid(e) => MeshElement::internal_forces(&mut **e, x, v),
             Self::Reissner(s) => {
@@ -382,6 +454,11 @@ impl ancf_core::Element for Element {
             Self::Hexa(h) => {
                 let positions = h.positions.as_ref().ok_or(Error::NotEvaluated)?;
                 h.element.krm(positions, k, r, m).map_err(from_hexa)
+            }
+            Self::Bar(b) => {
+                let nodes = b.nodes.as_ref().ok_or(Error::NotEvaluated)?;
+                let h = b.bar.krm(nodes, k, r, m).map_err(from_bar)?;
+                Ok(h.concat())
             }
             Self::ShellAncf(e) => MeshElement::krm(&**e, k, r, m),
             Self::Solid(e) => MeshElement::krm(&**e, k, r, m),
@@ -503,6 +580,7 @@ impl ancf_core::Element for Element {
                     .map_err(from_hexa)?;
                 Ok(w.iter().flat_map(|f| [f.x, f.y, f.z]).collect())
             }
+            Self::Bar(_) => Ok(vec![0.; 6]),
             Self::ShellAncf(e) => MeshElement::gravity_forces(&**e, g),
             Self::Solid(e) => MeshElement::gravity_forces(&**e, g),
             Self::Reissner(s) => {
