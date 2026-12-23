@@ -380,6 +380,7 @@ fn scatter(out: &mut [f64], offsets: &[usize], mesh: &TireMesh, ids: &[usize], f
 
 /// Generalised forces of the pressure loads of `CreatePressureLoad` for the
 /// node state `state` (pressure in pascals, positive inflates). Lug nodes get no load.
+/// A load that overflows is refused with [`Error::Element`].
 pub fn pressure_forces(
     mesh: &TireMesh,
     state: &[TireNode],
@@ -446,7 +447,11 @@ pub fn pressure_forces(
         }
         scatter(&mut out, &offsets, mesh, ids, &q);
     }
-    Ok(out)
+    if out.iter().all(|v| v.is_finite()) {
+        Ok(out)
+    } else {
+        Err(Error::Element)
+    }
 }
 
 /// Internal forces `ComputeInternalForces` of the shells for the node state

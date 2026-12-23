@@ -411,3 +411,13 @@ fn a_malformed_mesh_is_refused_by_the_analysis() {
         Err(Error::InvalidMaterial)
     );
 }
+
+#[test]
+fn an_overflowing_pressure_load_is_refused() {
+    let s = TireSpec::hmmwv_ancf4_lumped(5, 1, 1, 2);
+    let mesh = s.build(&WheelFrame::default(), false).unwrap();
+    assert_eq!(
+        analysis::pressure_forces(&mesh, &mesh.nodes, 1e308).map(|q| q.len()),
+        Err(Error::Element)
+    );
+}
