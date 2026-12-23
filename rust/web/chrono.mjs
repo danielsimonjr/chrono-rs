@@ -22437,11 +22437,11 @@ export async function reduceCms(source, model, options = {}) {
     const n = 6 * (nb + ni);
     const { reduction = "craig-bampton", staticCorrection = false, internalNodesUpdate = false,
         automaticGravity = true, compiledQuirks = false, damping = { kind: "none" },
-        modes, gravity = [0, 0, 0], states = [] } = options;
+        modes, gravity = [0, 0, 0], states = [], reset = false } = options;
     check(reduction === "craig-bampton" || reduction === "herting");
     const herting = reduction === "herting";
     const flags = (herting ? 1 : 0) | (staticCorrection ? 2 : 0) | (internalNodesUpdate ? 4 : 0)
-        | (automaticGravity ? 8 : 0) | (compiledQuirks ? 16 : 0);
+        | (automaticGravity ? 8 : 0) | (compiledQuirks ? 16 : 0) | (reset ? 32 : 0);
     const count = modes?.eigenvalues?.length;
     check(Number.isInteger(count) && count >= 1 && count <= 100 && Array.isArray(modes.vectors) && modes.vectors.length === count);
     const rows = herting ? n : 6 * ni;
@@ -22494,6 +22494,17 @@ export async function reduceCms(source, model, options = {}) {
         mass: matrix(), stiffness: matrix(), damping: matrix(), q0: matrix(), pPerp: matrix(),
         inertiaInvariants: [matrix(), matrix(), matrix()], cRed: matrix(), modal: tangent(),
     };
+    // The modal analysis the reduction was built on (GetEigenValues, GetEigenVectors), the damping
+    // ratios (GetDampingRatios, null where there is none, empty with compiledQuirks as in Chrono),
+    // IsUsingStaticCorrection, GetModalAutomaticGravity and GetInitialState.
+    result.eigenvalues = list();
+    const ev = matrix();
+    result.eigenvectors = Array.from({ length: ev.rows }, (_, j) => ev.data.subarray(j * ev.cols, (j + 1) * ev.cols));
+    result.dampingRatios = Array.from(list(), z => (Number.isNaN(z) ? null : z));
+    const [usesStatic, gravityOn] = read(2);
+    result.usingStaticCorrection = usesStatic === 1;
+    result.automaticGravity = gravityOn === 1;
+    result.initialState = list();
     result.states = states.map(() => {
         const f = read(13);
         return {
@@ -22504,6 +22515,8 @@ export async function reduceCms(source, model, options = {}) {
             mass: matrix(), stiffness: matrix(), modal: tangent(), fullPositions: list(), fullVelocities: list(),
         };
     });
+    // SetFullStateReset after the states: the reduced and the full state.
+    if (reset) result.reset = { x: list(), v: list(), fullPositions: list(), fullVelocities: list() };
     check(offset === size);
     return result;
 }

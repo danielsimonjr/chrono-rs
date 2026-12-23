@@ -577,6 +577,73 @@ fn damping_quirks() {
 
 // SetFullStateReset does nothing in the reduced state (ChCmsAssembly.cpp:1457); the default puts
 // the reduced state back to the initial configuration at rest.
+// The results of the modal analysis that Chrono computes in DoModalReduction (and clears after it)
+// are those printed by the generator before the reduction; the damping ratios follow from the
+// diagonal of the reduced matrices: alpha / (2 w) + beta w / 2 for Rayleigh damping of
+// Craig-Bampton modes, whose K_jj / M_jj is the eigenvalue.
+#[test]
+fn getters_of_the_modal_analysis_and_the_settings() {
+    let mut rayleigh = 0;
+    for input in inputs() {
+        let settings = CmsSettings {
+            quirks: CmsQuirks::default(),
+            ..input.settings
+        };
+        let a = CmsAssembly::reduce_with_modes(
+            &input.model,
+            settings,
+            &input.damping,
+            input.modes.clone(),
+        )
+        .unwrap();
+        assert_eq!(a.eigenvalues(), &input.modes.eigenvalues[..]);
+        assert_eq!(a.eigenvectors(), &input.modes.vectors[..]);
+        assert_eq!(*a.settings(), settings);
+        assert_eq!(
+            a.settings().automatic_gravity,
+            input.settings.automatic_gravity
+        );
+        let correction = input.settings.static_correction && input.settings.internal_nodes_update;
+        assert_eq!(a.uses_static_correction(), correction);
+        let (nb, _, nm) = a.sizes();
+        let (x, v) = a.state();
+        let (q, qd) = a.modal_coordinates();
+        assert_eq!((q, qd), (&x[7 * nb..], &v[6 * nb..]));
+        assert_eq!(q.len(), nm);
+        let count = input.modes.eigenvalues.len();
+        let ratios = a.damping_ratios();
+        assert_eq!(ratios.len(), count);
+        match input.damping {
+            CmsDamping::None => assert!(ratios.iter().all(|z| *z == Some(0.))),
+            CmsDamping::Rayleigh { alpha, beta }
+                if input.settings.reduction == ReductionType::CraigBampton =>
+            {
+                rayleigh += 1;
+                for (z, f) in ratios.iter().zip(a.frequencies()) {
+                    let w = std::f64::consts::TAU * f;
+                    let expected = alpha / (2. * w) + beta * w / 2.;
+                    assert!(
+                        (z.unwrap() - expected).abs() <= 1e-10 * expected,
+                        "{z:?} {expected}"
+                    );
+                }
+            }
+            _ => assert!(ratios.iter().all(|z| z.is_some_and(f64::is_finite))),
+        }
+        // Chrono returns no damping ratios (the fixture settings keep its quirks).
+        assert!(input.settings.quirks.compiled_quirks);
+        let b = CmsAssembly::reduce_with_modes(
+            &input.model,
+            input.settings,
+            &input.damping,
+            input.modes,
+        )
+        .unwrap();
+        assert!(b.damping_ratios().is_empty());
+    }
+    assert!(rayleigh > 0);
+}
+
 #[test]
 fn reset_to_the_initial_state() {
     let beam = &inputs()[0];

@@ -11,10 +11,14 @@
 //!
 //! Output, each vector preceded by its length and each matrix by its rows and columns (row-major):
 //! the frequencies, the constraint scale, Psi, M_red, K_red, R_red, Q_0, P_perp, the
-//! inertia invariants N_0, N_1, N_2 and C_red, the modal M, K, R of the initial state, then for
+//! inertia invariants N_0, N_1, N_2 and C_red, the modal M, K, R of the initial state, the
+//! eigenvalues and the eigenvectors (one per row) of the modal analysis, the damping ratios (NaN
+//! where there is none), whether the static correction is used and the automatic gravity, the
+//! initial full positions, then for
 //! each state the frame F (position, rotation, velocity, angular velocity), its residual, the
 //! local deformations u, e and edt, the quadratic velocity terms, the reduced forces, the internal
-//! forces, Psi, M_red, K_red, the modal M, K, R, and the full positions and velocities.
+//! forces, Psi, M_red, K_red, the modal M, K, R, and the full positions and velocities. With the
+//! reset flag, the reduced positions and velocities and the full ones after the reset follow.
 mod items;
 use super::geometry::DATA;
 use crate::{
@@ -39,9 +43,13 @@ fn output_length(nb: usize, ni: usize, nci: usize, nm: usize, states: usize) -> 
     let square = 2 + n_red * n_red;
     let psi = 2 + (6 * items + nci) * n_red;
     let reduction = (1 + nm) + 1 + psi + 10 * square + (2 + 6 * n_red) + (2 + 9 * n_red);
+    // The modal analysis (at most nm modes of at most 6 items rows), the damping ratios, two flags
+    // and the initial state.
+    let analysis = (1 + nm) + (2 + nm * 6 * items) + (1 + nm) + 2 + (1 + 7 * items);
     let state =
         19 + 5 * (1 + n_red) + (1 + 6 * ni) + psi + 5 * square + (1 + 7 * items) + (1 + 6 * items);
-    reduction + states * state
+    let reset = (1 + 7 * nb + nm) + (1 + n_red) + (1 + 7 * items) + (1 + 6 * items);
+    reduction + analysis + states * state + reset
 }
 
 fn reduce_and_replay(input: &[f64], sizes: [usize; 6], flags: u32) -> Option<Vec<f64>> {
@@ -164,6 +172,20 @@ fn reduce_and_replay(input: &[f64], sizes: [usize; 6], flags: u32) -> Option<Vec
     for m in [&t.mass, &t.stiffness, &t.damping] {
         push(&mut out, m);
     }
+    list(&mut out, a.eigenvalues());
+    out.extend([a.eigenvectors().len() as f64, rows as f64]);
+    out.extend(a.eigenvectors().iter().flatten());
+    let ratios: Vec<f64> = a
+        .damping_ratios()
+        .iter()
+        .map(|z| z.unwrap_or(f64::NAN))
+        .collect();
+    list(&mut out, &ratios);
+    out.extend([
+        f64::from(u8::from(a.uses_static_correction())),
+        f64::from(u8::from(a.settings().automatic_gravity)),
+    ]);
+    list(&mut out, a.initial_state());
     let (x0, v0) = a.state();
     for _ in 0..states {
         let applied = take(6 * ni)?;
@@ -204,12 +226,22 @@ fn reduce_and_replay(input: &[f64], sizes: [usize; 6], flags: u32) -> Option<Vec
         list(&mut out, full_x);
         list(&mut out, full_v);
     }
+    if flags & 32 != 0 {
+        a.reset(settings.quirks.compiled_quirks);
+        let (x, v) = a.state();
+        list(&mut out, &x);
+        list(&mut out, &v);
+        let (full_x, full_v) = a.full_state();
+        list(&mut out, full_x);
+        list(&mut out, full_v);
+    }
     input.is_empty().then_some(out)
 }
 
 /// Reduce the model on DATA and replay its reduced states; replace DATA by the results. `flags`:
 /// 1 Herting, 2 static correction, 4 update of the internal nodes, 8 automatic gravity,
-/// 16 compiled quirks (damping inputs and the floating frame iteration of Chrono). Returns the number of results, or zero for invalid input or a failed
+/// 16 compiled quirks (damping inputs and the floating frame iteration of Chrono), 32 reset to the
+/// initial state after the states (`SetFullStateReset`). Returns the number of results, or zero for invalid input or a failed
 /// reduction.
 #[no_mangle]
 pub extern "C" fn cms_reduce(

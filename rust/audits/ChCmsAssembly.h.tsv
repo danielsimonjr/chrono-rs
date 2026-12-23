@@ -1,37 +1,37 @@
 name	line	rust	js	evidence
 ChCmsAssembly()	70	rust/src/cms/reduction.rs CmsAssembly::reduce	reduceCms	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs — Built from a FullModel of matrices and item positions instead of attached physics items.
-ChCmsAssembly(const ChCmsAssembly& other)	71	rust/src/cms/reduction.rs CmsAssembly::clone	missing	missing — The reduced assembly is a value; no test compares a copy.
-~ChCmsAssembly()	72	missing	missing	missing — Value lifetime. Not needed in Rust.
-Clone() const	75	rust/src/cms/reduction.rs CmsAssembly::clone	missing	missing — Copy by value; no test compares a copy.
-operator=(const ChCmsAssembly& other) = delete	78	missing	missing	missing — Deleted in C++.
+ChCmsAssembly(const ChCmsAssembly& other)	71	rust/src/cms/reduction.rs CmsAssembly::clone	missing — n/a: copy of a value type	missing — n/a: copy of a value type; CmsAssembly derives Clone, and the Wasm state is a value of it
+~ChCmsAssembly()	72	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor; Rust drops the value
+Clone() const	75	rust/src/cms/reduction.rs CmsAssembly::clone	missing — n/a: copy of a value type	missing — n/a: copy of a value type; CmsAssembly derives Clone
+operator=(const ChCmsAssembly& other) = delete	78	missing — n/a: copy/assignment of value type	missing — n/a: copy/assignment of value type	missing — n/a: assignment, deleted in C++; a Rust value is moved or cloned
 SetReductionType(ReductionType type)	88	rust/src/cms/reduction.rs CmsSettings::reduction	reduceCms({reduction})	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs — Craig-Bampton and Herting.
 GetReductionType()	91	rust/src/cms/reduction.rs CmsSettings::reduction	reduceCms({reduction})	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs — A plain field of the settings.
 DoModalReduction(const ChModalAnalysisUndamped<EigensolverType>& modal_solver, ...)	100	rust/src/cms/reduction.rs CmsAssembly::reduce	missing — The Wasm export takes the modes.	rust/tests/modal_cms.rs — The Rust Krylov-Schur modes give the same frequencies and mode-independent blocks; Chrono starts the iteration from std::rand.
 DoModalReduction(ChSparseMatrix& full_M, ChSparseMatrix& full_K, ChSparseMatrix& full_Cq, ...)	113	rust/src/cms/reduction.rs CmsAssembly::reduce_with_modes	reduceCms	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs — The matrices of the full model with the modes of Chrono.
-SetModalSolver(std::shared_ptr<ChDirectSolverLS> newsolver)	121	missing — The internal stiffness is always factorized by the sparse LU of the crate.	missing	missing — Chrono defaults to sparse QR; the results agree to roundoff.
-GetModalSolver() const	124	missing	missing	missing — The internal stiffness is always factorized by the portable sparse LU.
+SetModalSolver(std::shared_ptr<ChDirectSolverLS> newsolver)	121	missing — n/a: handle of a replaced back-end	missing — n/a: handle of a replaced back-end	missing — n/a: handle of the replaced direct solver of K_IIc; the port factorizes it with linear::SparseLu in CmsAssembly::reduce_with_modes (kept as CmsAssembly field k_iic)
+GetModalSolver() const	124	missing — n/a: handle of a replaced back-end	missing — n/a: handle of a replaced back-end	missing — n/a: handle of the replaced direct solver of K_IIc; the port factorizes it with linear::SparseLu in CmsAssembly::reduce_with_modes (kept as CmsAssembly field k_iic)
 GetFloatingFrameOfReference()	127	rust/src/cms/reduction.rs CmsAssembly::floating_frame	reduceCms().states[].frame	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs
 GetConstraintsResidualF()	132	rust/src/cms/reduction.rs CmsAssembly::floating_frame	reduceCms().states[].residual	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs — Both below 1e-8 |M_red|.
-SetVerbose(bool verbose)	135	missing	missing	missing — No console output.
+SetVerbose(bool verbose)	135	missing — n/a: console output	missing — n/a: console output	missing — n/a: switches console output of timings and sizes only (ChCmsAssembly.cpp:431, 539); the library prints nothing, and the sizes are CmsAssembly::sizes and CmsItems::counts
 SetUseStaticCorrection(bool flag)	143	rust/src/cms/reduction.rs CmsSettings::static_correction	reduceCms({staticCorrection})	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs
-IsUsingStaticCorrection() const	146	rust/src/cms/reduction.rs CmsSettings::static_correction	missing	rust/tests/modal_cms.rs — The setting that the reduction was built with.
+IsUsingStaticCorrection() const	146	rust/src/cms/reduction.rs CmsAssembly::uses_static_correction	reduceCms().usingStaticCorrection	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs
 UpdateInternalState(UpdateFlags update_flags)	159	rust/src/cms/reduction.rs CmsAssembly::update_internal_state	reduceCms	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs
-SetFullStateReset()	163	rust/src/cms/reduction.rs CmsAssembly::reset	missing	rust/tests/modal_cms.rs — Chrono does nothing in the reduced state (ChCmsAssembly.cpp:1457); reset(true) keeps that.
+SetFullStateReset()	163	rust/src/cms/reduction.rs CmsAssembly::reset	reduceCms({reset})	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs — Chrono does nothing in the reduced state (ChCmsAssembly.cpp:1457); reset(true) keeps that.
 SetInternalNodesUpdate(bool flag)	172	rust/src/cms/reduction.rs CmsSettings::internal_nodes_update	reduceCms({internalNodesUpdate})	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs
 SetModalAutomaticGravity(bool gravity)	186	rust/src/cms/reduction.rs CmsSettings::automatic_gravity	reduceCms({automaticGravity})	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs
-GetModalAutomaticGravity() const	190	rust/src/cms/reduction.rs CmsSettings::automatic_gravity	missing	rust/tests/modal_cms.rs (not named) — The setting that the reduction was built with.
+GetModalAutomaticGravity() const	190	rust/src/cms/reduction.rs CmsAssembly::settings	reduceCms().automaticGravity	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs
 GetModalMassMatrix()	193	rust/src/cms/reduction.rs CmsAssembly::modal_matrices	reduceCms().modal.mass	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs
 GetModalStiffnessMatrix()	196	rust/src/cms/reduction.rs CmsAssembly::modal_matrices	reduceCms().modal.stiffness	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs
 GetModalDampingMatrix()	199	rust/src/cms/reduction.rs CmsAssembly::modal_matrices	reduceCms().modal.damping	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs
 GetModalReductionMatrix()	210	rust/src/cms/reduction.rs CmsAssembly::reduction_matrix	reduceCms().psi	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs
-GetEigenVectors()	217	missing — The modes are an input of reduce_with_modes or come from KrylovSchurSolver.	missing	missing — Not kept after the reduction.
-GetEigenValues()	224	missing — The modes are an input of reduce_with_modes or come from KrylovSchurSolver.	missing	missing — Not kept after the reduction.
+GetEigenVectors()	217	rust/src/cms/reduction.rs CmsAssembly::eigenvectors	reduceCms().eigenvectors	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs — Kept after the reduction; Chrono clears them (ChCmsAssembly.cpp:899-902).
+GetEigenValues()	224	rust/src/cms/reduction.rs CmsAssembly::eigenvalues	reduceCms().eigenvalues	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs — Kept after the reduction; Chrono clears them (ChCmsAssembly.cpp:899-902).
 GetUndampedFrequencies()	231	rust/src/cms/reduction.rs CmsAssembly::frequencies	reduceCms().frequencies	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs
-GetDampingRatios()	236	missing — No damped modal analysis of the reduced model.	missing	missing — Needs the damped eigenvalue solve of the reduced matrices.
+GetDampingRatios()	236	rust/src/cms/reduction.rs CmsAssembly::damping_ratios	reduceCms().dampingRatios	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs — Chrono never computes them (ChCmsAssembly.h:233): empty with compiled_quirks; analytic Rayleigh ratios otherwise.
 GetDeformedState()	239	rust/src/cms/reduction.rs CmsAssembly::full_state	reduceCms().states[].fullPositions	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs
-GetInitialState()	242	rust/src/cms/reduction.rs CmsAssembly::initial_state	missing	rust/tests/modal_cms.rs — Checked after reset.
-GetModalCoordinatesPosLevel()	245	rust/src/cms/reduction.rs CmsAssembly::state	reduceCms	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs
-GetModalCoordinatesVelLevel()	248	rust/src/cms/reduction.rs CmsAssembly::state	reduceCms	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs
+GetInitialState()	242	rust/src/cms/reduction.rs CmsAssembly::initial_state	reduceCms().initialState	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs
+GetModalCoordinatesPosLevel()	245	rust/src/cms/reduction.rs CmsAssembly::modal_coordinates	reduceCms({reset}).reset.x	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs
+GetModalCoordinatesVelLevel()	248	rust/src/cms/reduction.rs CmsAssembly::modal_coordinates	reduceCms({reset}).reset.v	rust/tests/modal_cms.rs + rust/tests/modal_cms.mjs
 GetModalCoordinatesAccLevel()	251	rust/src/cms/system.rs CmsSystem::accelerations	items.step	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs
 Clear()	258	rust/src/cms/items.rs CmsItems::clear	items.clear	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs
 AddInternalBody(std::shared_ptr<ChBody> body)	261	rust/src/cms/items.rs CmsItems::add_internal_body	items.addInternalBody	rust/tests/modal_cms_system.rs + rust/tests/modal_cms_system.mjs
@@ -122,10 +122,10 @@ ConstraintsBiLoad_Ct(double factor = 1) override	483	missing — n/a: solver hoo
 ConstraintsBiLoad_Qc(double factor = 1) override	484	missing — n/a: solver hook	missing — n/a: solver hook	missing — n/a: a solver hook; the reduced state has no internal constraint rows, and the rows of the boundary links come from their own items (CmsItems::subassembly_matrices in the full state)
 ConstraintsFbLoadForces(double factor = 1) override	485	missing — n/a: solver hook	missing — n/a: solver hook	missing — n/a: a solver hook; the reduced state has no internal constraint rows, and the rows of the boundary links come from their own items (CmsItems::subassembly_matrices in the full state)
 ConstraintsFetch_react(double factor = 1) override	486	missing — n/a: solver hook	missing — n/a: solver hook	missing — n/a: a solver hook; the reduced state has no internal constraint rows, and the rows of the boundary links come from their own items (CmsItems::subassembly_matrices in the full state)
-GetTimeMatrixAssembly() const	490	missing	missing	missing — No timers.
-GetTimeSetup() const	493	missing	missing	missing — No timers.
-GetTimeModalSolver() const	496	missing	missing	missing — No timers.
-ResetTimers()	499	missing	missing	missing — No timers.
+GetTimeMatrixAssembly() const	490	missing — n/a: wall-clock timer	missing — n/a: wall-clock timer	missing — n/a: diagnostic wall-clock timer (ChTimer); std::time::Instant panics on wasm32-unknown-unknown, so the portable library keeps no clock
+GetTimeSetup() const	493	missing — n/a: wall-clock timer	missing — n/a: wall-clock timer	missing — n/a: diagnostic wall-clock timer (ChTimer); std::time::Instant panics on wasm32-unknown-unknown, so the portable library keeps no clock
+GetTimeModalSolver() const	496	missing — n/a: wall-clock timer	missing — n/a: wall-clock timer	missing — n/a: diagnostic wall-clock timer (ChTimer); std::time::Instant panics on wasm32-unknown-unknown, so the portable library keeps no clock
+ResetTimers()	499	missing — n/a: wall-clock timer	missing — n/a: wall-clock timer	missing — n/a: diagnostic wall-clock timer (ChTimer); std::time::Instant panics on wasm32-unknown-unknown, so the portable library keeps no clock
 ArchiveOut(ChArchiveOut& archive_out) override	510	missing	missing	missing — No archive of a reduced assembly.
 ArchiveIn(ChArchiveIn& archive_in) override	513	missing	missing	missing — No archive of a reduced assembly.
 LoadReducedModel(ChArchiveIn& archive_in)	517	missing — No archive of a reduced model.	missing	missing — Needs the archive port of the assembly.

@@ -47,6 +47,7 @@ const compareMatrix = (what, a, b, tol) => {
 };
 
 const tol = 1e-8;
+let rayleigh = false;
 for (let first = 0; first < lines.length; first += 4) {
     const r = reader(lines[first]);
     const id = r.next(), kind = r.next(), herting = r.next() === 1, numModes = r.next();
@@ -109,6 +110,30 @@ for (let first = 0; first < lines.length; first += 4) {
         compareMatrix(tag(name), value, r.mat(), tol);
     }
     r.done();
+    // GetEigenValues and GetEigenVectors: the modal analysis printed before Chrono clears it; the
+    // damping ratios that Chrono never computes (empty with compiledQuirks).
+    assert.deepEqual(Array.from(result.eigenvalues), eigenvalues);
+    result.eigenvectors.forEach((v, j) => assert.deepEqual(Array.from(v), columns[j]));
+    assert.equal(result.usingStaticCorrection, correction);
+    assert.equal(result.automaticGravity, kind === 1);
+    assert.deepEqual(Array.from(result.initialState), positions);
+    assert.deepEqual(result.dampingRatios, []);
+    if (dampingKind === 1 && !herting) {
+        // Rayleigh damping of Craig-Bampton modes: alpha / (2 w) + beta w / 2; SetFullStateReset after the states.
+        const own = await reduceCms(module, fullModel, { ...settings, compiledQuirks: false, reset: true });
+        assert.equal(own.dampingRatios.length, numModes);
+        own.dampingRatios.forEach((z, j) => {
+            const w = 2 * Math.PI * own.frequencies[j];
+            const expected = alpha / (2 * w) + beta * w / 2;
+            assert.ok(Math.abs(z - expected) <= 1e-10 * expected, `${z} ${expected}`);
+        });
+        assert.deepEqual(Array.from(own.reset.x), [...positions.slice(0, 7 * nb), ...Array(numModes + (correction ? 1 : 0)).fill(0)]);
+        assert.ok(own.reset.v.every(v => v === 0));
+        assert.deepEqual(Array.from(own.reset.fullPositions), positions);
+        const kept = await reduceCms(module, fullModel, { ...settings, reset: true });
+        assert.deepEqual(Array.from(kept.reset.x), states.at(-1).x);
+        rayleigh = true;
+    }
     states.forEach(({ state, expected: x }, i) => {
         const s = result.states[i];
         const t = what => `model ${id} state ${state} ${what}`;
@@ -155,9 +180,10 @@ for (let first = 0; first < lines.length; first += 4) {
     await assert.rejects(run({ eigenvalues, vectors: columns.map((c, j) => j ? c : c.slice(1)) }));
     await assert.rejects(run({ eigenvalues, vectors: columns }, [{ x: [1], v: [0] }]));
 }
+assert.ok(rayleigh);
 // Bounded work: at most 120 items, 720 constraints, 100 modes and an output of 2^20 values. The
 // largest accepted models, 120 items with 720 constraints and either 100 modes with 3 states or
-// 4 modes with 59 states (the most of 2^20 values), stay below 96 MiB of Wasm memory in each call.
+// 4 modes with 58 states (the most of 2^20 values), stay below 96 MiB of Wasm memory in each call.
 {
     const model = (nb, ni, ncb, nci) => {
         const n = 6 * (nb + ni);
@@ -185,9 +211,9 @@ for (let first = 0; first < lines.length; first += 4) {
     await assert.rejects(reduceCms(module, model(1, 120, 0, 0), options(120, 4, 1)), RangeError);
     await assert.rejects(reduceCms(module, model(1, 119, 121, 600), options(119, 4, 1)), RangeError);
     await assert.rejects(reduceCms(module, model(1, 119, 120, 600), options(119, 101, 1)), RangeError);
-    await assert.rejects(reduceCms(module, model(1, 119, 120, 600), options(119, 4, 60)), RangeError);
+    await assert.rejects(reduceCms(module, model(1, 119, 120, 600), options(119, 4, 59)), RangeError);
     await assert.rejects(reduceCms(module, model(1, 119, 120, 600), options(119, 100, 4)), RangeError);
-    for (const [count, states] of [[100, 3], [4, 59], [100, 3]]) {
+    for (const [count, states] of [[100, 3], [4, 58], [100, 3]]) {
         const result = await reduceCms(module, model(1, 119, 120, 600), options(119, count, states));
         assert.equal(result.states.length, states);
         const bytes = instances.at(-1).memory.buffer.byteLength;

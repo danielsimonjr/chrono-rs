@@ -2210,7 +2210,15 @@ deformations, quadratic velocity terms, reduced forces, tangent matrices
 with corotation and gyroscopic terms, and the full state recovered from
 the reduced one. `compiledQuirks` rejects the damping inputs on which
 Chrono reads past its vectors; `reset(true)` keeps Chrono's
-`SetFullStateReset`, which does nothing in the reduced state.
+`SetFullStateReset`, which does nothing in the reduced state (option
+`reset` gives the state after it). The result also keeps the modal
+analysis the basis was built on (`eigenvalues`, `eigenvectors`, which
+Chrono clears after the reduction), `usingStaticCorrection`,
+`automaticGravity`, `initialState`, and the damping ratios of the modal
+coordinates, `R_jj / (2 sqrt(K_jj M_jj))` of the reduced matrices
+(`alpha / (2 w) + beta w / 2` for Rayleigh damping of Craig-Bampton
+modes); Chrono never computes them, and `compiledQuirks` leaves them
+empty.
 
 The floating frame comes from Chrono's Newton iteration, whose Jacobian
 takes the rigid-body modes of the boundary: it is exact at the root of a

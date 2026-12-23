@@ -225,6 +225,7 @@ pub struct CmsAssembly {
     full_x: Vec<f64>,
     full_v: Vec<f64>,
     frequencies: Vec<f64>,
+    modes: Modes,
     m_loc: Mat,
     m_ii: Mat,
     k_ii: Mat,
@@ -456,6 +457,7 @@ impl CmsAssembly {
             full_x: model.positions.clone(),
             full_v: vec![0.; nb6 + ni6],
             frequencies,
+            modes,
             m_loc: p.m_loc,
             m_ii: p.m_ii,
             k_ii: p.k_ii,
@@ -607,6 +609,62 @@ impl CmsAssembly {
     /// Undamped frequencies (Hz) of the modes of the reduction.
     pub fn frequencies(&self) -> &[f64] {
         &self.frequencies
+    }
+
+    /// Eigenvalues of the modal analysis the reduction was built on, of the internal items with the
+    /// boundary clamped (Craig-Bampton) or of the whole assembly (Herting) (`GetEigenValues`). The
+    /// undamped analysis gives real values; Chrono stores them as complex numbers with zero
+    /// imaginary parts. Chrono clears them once the reduction is complete
+    /// (ChCmsAssembly.cpp:899-902), as they are not the modes of the reduced assembly; they are kept
+    /// here, as [Self::frequencies], to describe the basis.
+    pub fn eigenvalues(&self) -> &[f64] {
+        &self.modes.eigenvalues
+    }
+
+    /// Position parts of the eigenvectors of the same modal analysis, one vector per mode, before
+    /// the mode-acceleration transformation scales them into the reduction matrix
+    /// (`GetEigenVectors`, cleared by Chrono after the reduction as [Self::eigenvalues]).
+    pub fn eigenvectors(&self) -> &[Vec<f64>] {
+        &self.modes.vectors
+    }
+
+    /// Damping ratios of the modal coordinates (`GetDampingRatios`):
+    /// `zeta_j = R_jj / (2 sqrt(K_jj M_jj))` from the diagonal of the reduced matrices in the
+    /// floating frame, one per dynamic mode (the static correction coordinate has none). For
+    /// Craig-Bampton modes `K_jj / M_jj` is the eigenvalue, so Rayleigh damping gives
+    /// `alpha / (2 w) + beta w / 2`. `None` where `K_jj M_jj` is not positive. Chrono never computes
+    /// them and returns an empty vector (ChCmsAssembly.h:233); with `compiled_quirks` the result is
+    /// empty as well.
+    pub fn damping_ratios(&self) -> Vec<Option<f64>> {
+        if self.settings.quirks.compiled_quirks {
+            return Vec::new();
+        }
+        let nb6 = 6 * self.nb;
+        (nb6..nb6 + self.nm - self.nsc)
+            .map(|j| {
+                let km = self.k_red.get(j, j) * self.m_red.get(j, j);
+                (km > 0. && km.is_finite()).then(|| self.r_red.get(j, j) / (2. * km.sqrt()))
+            })
+            .collect()
+    }
+
+    /// Settings the reduction was built with (`GetModalAutomaticGravity` is
+    /// `settings().automatic_gravity`).
+    pub fn settings(&self) -> &CmsSettings {
+        &self.settings
+    }
+
+    /// Whether the reduced assembly has the static correction coordinate
+    /// (`IsUsingStaticCorrection`): it was asked for and the internal items are updated, as
+    /// `SetUseStaticCorrection` keeps it only with `SetInternalNodesUpdate(true)`.
+    pub fn uses_static_correction(&self) -> bool {
+        self.nsc > 0
+    }
+
+    /// Modal coordinates and their rates, the static correction coordinate last
+    /// (`GetModalCoordinatesPosLevel`, `GetModalCoordinatesVelLevel`).
+    pub fn modal_coordinates(&self) -> (&[f64], &[f64]) {
+        (&self.q, &self.qd)
     }
 
     /// Scale of the internal constraint rows (the mean diagonal of the stiffness in F).
