@@ -168,7 +168,7 @@ mod tests {
             let x = (i % 5) as f64 - 2.;
             let y = (i / 5) as f64 - 2.;
             close(
-                (theta / beam.horizontal).hypot(phi / beam.vertical),
+                crate::math::hypot(theta / beam.horizontal, phi / beam.vertical),
                 x.abs().max(y.abs()) / 5.,
             );
             close(theta * y, phi * x);
@@ -198,7 +198,7 @@ mod tests {
             ..beam(BeamShape::Elliptical)
         };
         let (x, y) = b.offsets(1).unwrap()[8];
-        close(x.hypot(y) / b.horizontal, 1. / 3.);
+        close(crate::math::hypot(x, y) / b.horizontal, 1. / 3.);
     }
 
     #[test]

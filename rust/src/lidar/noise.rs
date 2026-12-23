@@ -87,7 +87,7 @@ mod tests {
         let azimuth = 4_f64.atan2(3.) - 0.1 * 1.5605735521211155;
         let elevation = 12_f64.atan2(5.) + 0.2 * 0.9015714962987873;
         assert!((p.y.atan2(p.x) - azimuth).abs() < 1e-13);
-        assert!((p.z.atan2(p.x.hypot(p.y)) - elevation).abs() < 1e-13);
+        assert!((p.z.atan2(crate::math::hypot(p.x, p.y)) - elevation).abs() < 1e-13);
         assert!((intensity - (0.5 - 0.3 * 0.20207126942264278)).abs() < 1e-13);
     }
 
