@@ -204,6 +204,14 @@ const PAIR_LIMIT: usize = if cfg!(target_arch = "wasm32") {
     usize::MAX
 };
 
+/// Most implicit bonds, each a constraint row of every step: on Wasm the
+/// rows of one step then stay below 96 MiB of memory.
+const IMPLICIT_LIMIT: usize = if cfg!(target_arch = "wasm32") {
+    250_000
+} else {
+    usize::MAX
+};
+
 /// The law of one matter of a composite system ([Part::matter]). The
 /// densities inside the laws are not used: a composite system takes one
 /// mass per node.
@@ -226,7 +234,8 @@ pub enum Matter {
     /// `material.damping` (s); it adds no explicit force. A bond whose
     /// stretch exceeds `material.max_stretch` (max_stretch_fracture) only
     /// pushes from then on, and one beyond `break_stretch`
-    /// (max_stretch_break, at least the fracture stretch) is removed.
+    /// (max_stretch_break, at least the fracture stretch) is removed. Wasm
+    /// limits the bonds of all implicit parts together to 250,000.
     Implicit {
         material: Material,
         break_stretch: f64,
@@ -462,6 +471,7 @@ impl System {
 
     /// Use compliant axial constraints. Fractured bonds can transmit
     /// compression until their stretch exceeds the complete break threshold.
+    /// Wasm limits the bonds to 250,000.
     pub fn new_implicit(
         nodes: Vec<Node>,
         material: Material,
@@ -845,6 +855,17 @@ impl System {
         } else {
             Self::reference_bonds(&nodes, &mut law, horizon, horizons.as_deref())?
         };
+        let rows = match &law {
+            _ if implicit.is_none() => 0,
+            Law::Composite(parts, _) => bonds
+                .iter()
+                .filter(|b| matches!(parts[b.material].matter, Matter::Implicit { .. }))
+                .count(),
+            _ => bonds.len(),
+        };
+        if rows.saturating_sub(IMPLICIT_LIMIT) > 0 {
+            return Err(Error::InvalidInput);
+        }
         let mut model = Self {
             implicit,
             law,

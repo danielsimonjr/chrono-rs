@@ -115,4 +115,30 @@ assert.equal(raw.peri_solver(0, 10), -1);
 assert.equal(raw.peri_solver(1e-12, 0), -1);
 assert.equal(raw.peri_solver(1e-12, 100001), -1);
 assert.equal(raw.peri_solver(1e-12, 100000), 0);
+
+// Limits: the implicit bonds of all implicit parts together are at most 250,000, checked at construction. Part k
+// lists the nodes 0 to sizes[k] - 1 of a chain at 0.25 m with a horizon of 1 m, which bonds each node to its next
+// four (4 m - 10 bonds for m nodes, 1 for two). The largest network steps once below 96 MiB; one bond more is
+// rejected with the previous network kept.
+function chain(n, sizes) {
+    const data = new Float64Array(9 * n + sizes.reduce((s, m) => s + 7 + m, 0));
+    for (let i = 0; i < n; i++) data.set([0.25 * i, 0, 0, 0, 0, 0, 1, 0], 8 * i);
+    data.fill(1, 8 * n, 9 * n);
+    let at = 9 * n;
+    for (const m of sizes) {
+        data.set([4, 1, 0, 1, 1, 0, m], at);
+        for (let i = 0; i < m; i++) data[at + 7 + i] = i;
+        at += 7 + m;
+    }
+    const offset = raw.mesh_values(data.length) >>> 0;
+    new Float64Array(raw.memory.buffer, offset, data.length).set(data);
+    return raw.peri_new_composite(n, 1, 0, 0, 0);
+}
+const largest = [62500, ...Array(10).fill(2)];
+assert.equal(chain(62500, largest), 250000);
+raw.mesh_values(0);
+assert.equal(raw.peri_step(1e-3), 0);
+assert.ok(raw.memory.buffer.byteLength < 96 * 2 ** 20, `${raw.memory.buffer.byteLength}`);
+assert.equal(chain(62500, [...largest, 2]), -1);
+assert.equal(raw.peri_bond_parts(), 250000);
 console.log(`peri_implicit: ok, largest error ${worst.toExponential(2)}`);
