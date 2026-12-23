@@ -1,0 +1,241 @@
+//! The denoiser of the color cameras.
+//!
+//! `ChCameraSensor` and `ChPhysCameraSensor` take `use_denoiser` to run the
+//! OptiX AI denoiser, a trained network that ships with the OptiX driver and
+//! not with Chrono. This is not that network. It is the edge-avoiding à-trous
+//! wavelet filter of Dammertz, Sewtz, Hanika and Lensch (High Performance
+//! Graphics 2010), guided by the albedo and normal buffers that the OptiX
+//! denoiser also takes. `rust/gpu/shaders/denoise.wgsl` is its GPU form.
+
+use crate::{math::Vec3, rays::ColorPixel};
+
+/// The most passes: the last one reaches 2^(passes + 1) pixels away.
+pub const MAX_PASSES: u32 = 8;
+
+/// The B3 spline of the five taps of a pass in each direction.
+pub const TAPS: [f64; 5] = [1. / 16., 1. / 4., 3. / 8., 1. / 4., 1. / 16.];
+
+/// An edge-avoiding à-trous filter of linear colors.
+///
+/// Pass `i` mixes a pixel with its 5 × 5 neighbours `2^i` pixels apart, with
+/// the weight of [TAPS] in each direction times
+/// `exp(-|Δcolor|² / (σ_color² 4^-i) - |Δalbedo|² / σ_albedo² - |Δnormal|² / σ_normal²)`,
+/// and divides by the sum of the weights. Neighbours outside the image are
+/// left out. The color sigma halves with each pass, as in the paper. An
+/// infinite sigma turns its term off. Colors are linear light, before the
+/// gamma of the camera.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Denoiser {
+    /// 1 to [MAX_PASSES].
+    pub passes: u32,
+    /// In linear color, above 0.
+    pub sigma_color: f64,
+    /// In albedo, above 0.
+    pub sigma_albedo: f64,
+    /// In units of the normal vector, above 0.
+    pub sigma_normal: f64,
+}
+
+impl Default for Denoiser {
+    /// Five passes, a footprint of 125 pixels, guided by albedo and normal
+    /// only: at one sample per pixel the color term keeps the outliers of a
+    /// path tracer (rust/tests/camera_denoise.rs measures both).
+    fn default() -> Self {
+        Self {
+            passes: 5,
+            sigma_color: f64::INFINITY,
+            sigma_albedo: 0.1,
+            sigma_normal: 0.3,
+        }
+    }
+}
+
+/// The parameters of one pass: step in pixels and the inverse squares of the
+/// three sigmas.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pass {
+    pub step: usize,
+    pub color: f64,
+    pub albedo: f64,
+    pub normal: f64,
+}
+
+impl Denoiser {
+    /// Passes in range and sigmas above 0, infinity included.
+    pub fn valid(&self) -> bool {
+        let sigmas = [self.sigma_color, self.sigma_albedo, self.sigma_normal];
+        (1..=MAX_PASSES).contains(&self.passes) && sigmas.iter().all(|&s| s > 0.)
+    }
+
+    /// The passes in order, or `None` for an invalid denoiser.
+    pub fn schedule(&self) -> Option<Vec<Pass>> {
+        let inverse = |s: f64| 1. / (s * s);
+        self.valid().then(|| {
+            (0..self.passes)
+                .map(|i| Pass {
+                    step: 1 << i,
+                    color: inverse(self.sigma_color) * 4f64.powi(i as i32),
+                    albedo: inverse(self.sigma_albedo),
+                    normal: inverse(self.sigma_normal),
+                })
+                .collect()
+        })
+    }
+
+    /// Whether the filter accepts an image: a valid denoiser, `width` times
+    /// `height` pixels and finite colors, albedos and normals.
+    pub fn accepts(&self, width: usize, height: usize, pixels: &[ColorPixel]) -> bool {
+        self.valid()
+            && width.checked_mul(height) == Some(pixels.len())
+            && !pixels.is_empty()
+            && (pixels.iter())
+                .all(|p| p.color.is_finite() && p.albedo.is_finite() && p.normal.is_finite())
+    }
+
+    /// Filter the colors of an image in place, rows from the bottom as
+    /// [crate::rays::ColorCamera::render] gives them. `None` with the image
+    /// unchanged unless [Self::accepts] holds or for a lack of memory. One
+    /// [Vec3] per pixel is the extra memory.
+    pub fn apply(&self, width: usize, height: usize, pixels: &mut [ColorPixel]) -> Option<()> {
+        if !self.accepts(width, height, pixels) {
+            return None;
+        }
+        // The pixels hold the output of a pass, a copy of their colors its input.
+        let mut source = Vec::new();
+        source.try_reserve_exact(pixels.len()).ok()?;
+        source.extend(pixels.iter().map(|p| p.color));
+        for (k, pass) in self.schedule()?.into_iter().enumerate() {
+            if k > 0 {
+                source
+                    .iter_mut()
+                    .zip(pixels.iter())
+                    .for_each(|(s, p)| *s = p.color);
+            }
+            for i in 0..pixels.len() {
+                pixels[i].color = filtered(width, height, pixels, &source, pass, i);
+            }
+        }
+        Some(())
+    }
+}
+
+// One pixel of one pass.
+fn filtered(
+    width: usize,
+    height: usize,
+    guide: &[ColorPixel],
+    source: &[Vec3],
+    pass: Pass,
+    i: usize,
+) -> Vec3 {
+    let (x, y) = (i % width, i / width);
+    let (color, albedo, normal) = (source[i], guide[i].albedo, guide[i].normal);
+    let (mut sum, mut total) = (Vec3::ZERO, 0.);
+    for (dy, ky) in TAPS.iter().enumerate() {
+        let Some(qy) = (y + dy * pass.step)
+            .checked_sub(2 * pass.step)
+            .filter(|&v| v < height)
+        else {
+            continue;
+        };
+        for (dx, kx) in TAPS.iter().enumerate() {
+            let Some(qx) = (x + dx * pass.step)
+                .checked_sub(2 * pass.step)
+                .filter(|&v| v < width)
+            else {
+                continue;
+            };
+            let q = qy * width + qx;
+            let square = |v: Vec3| v.dot(v);
+            let distance = square(source[q] - color) * pass.color
+                + square(guide[q].albedo - albedo) * pass.albedo
+                + square(guide[q].normal - normal) * pass.normal;
+            let weight = kx * ky * (-distance).exp();
+            sum += source[q] * weight;
+            total += weight;
+        }
+    }
+    sum / total
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn image(width: usize, height: usize, color: impl Fn(usize) -> Vec3) -> Vec<ColorPixel> {
+        (0..width * height)
+            .map(|i| ColorPixel {
+                color: color(i),
+                albedo: Vec3::splat(0.5),
+                normal: Vec3::Z,
+                ..ColorPixel::default()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_constant_image_stays_constant() {
+        let mut pixels = image(37, 23, |_| Vec3::new(0.25, 0.5, 0.75));
+        Denoiser::default().apply(37, 23, &mut pixels).unwrap();
+        assert!(pixels
+            .iter()
+            .all(|p| (p.color - Vec3::new(0.25, 0.5, 0.75)).norm() <= 1e-15));
+    }
+
+    #[test]
+    fn a_tiny_color_sigma_keeps_the_image() {
+        let noise = |i: usize| Vec3::splat(((i * 7919) % 101) as f64 / 100.);
+        let mut pixels = image(16, 9, noise);
+        let sharp = Denoiser {
+            sigma_color: 1e-6,
+            ..Denoiser::default()
+        };
+        sharp.apply(16, 9, &mut pixels).unwrap();
+        assert!(pixels
+            .iter()
+            .enumerate()
+            .all(|(i, p)| (p.color - noise(i)).norm() <= 1e-12));
+    }
+
+    #[test]
+    fn invalid_input_leaves_the_image_unchanged() {
+        let original = image(4, 3, |i| Vec3::splat(i as f64));
+        let mut pixels = original.clone();
+        let base = Denoiser::default();
+        for denoiser in [
+            Denoiser { passes: 0, ..base },
+            Denoiser {
+                passes: MAX_PASSES + 1,
+                ..base
+            },
+            Denoiser {
+                sigma_color: 0.,
+                ..base
+            },
+            Denoiser {
+                sigma_albedo: f64::NAN,
+                ..base
+            },
+            Denoiser {
+                sigma_normal: -1.,
+                ..base
+            },
+        ] {
+            assert!(denoiser.apply(4, 3, &mut pixels).is_none());
+            assert_eq!(pixels, original);
+        }
+        assert!(base.apply(3, 3, &mut pixels).is_none());
+        assert!(base.apply(usize::MAX, 2, &mut pixels).is_none());
+        assert!(base.apply(0, 0, &mut []).is_none());
+        pixels[5].normal.x = f64::NAN;
+        let marked = pixels.clone();
+        assert!(base.apply(4, 3, &mut pixels).is_none());
+        assert_eq!(format!("{pixels:?}"), format!("{marked:?}"));
+        let infinite = Denoiser {
+            sigma_albedo: f64::INFINITY,
+            sigma_normal: f64::INFINITY,
+            ..base
+        };
+        assert!(infinite.apply(4, 3, &mut original.clone()).is_some());
+    }
+}

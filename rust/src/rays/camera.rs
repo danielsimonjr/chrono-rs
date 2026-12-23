@@ -5,7 +5,7 @@ use super::{
     Hapke, Light, Material, Random, Ray, Reflectance, Scene, Shot, Surface, Texture,
 };
 use crate::{
-    camera::{Lens, Projection},
+    camera::{Denoiser, Lens, Projection},
     lidar::MAX_RAYS,
     math::Vec3,
 };
@@ -221,6 +221,10 @@ pub struct ColorCamera {
     /// the integrators that the shaders do not dispatch render surfaces black
     /// (see [Integrator::Volumetric]). The documented default follows `fog`.
     pub compiled_quirks: bool,
+    /// Filter the linear colors of each image before `gamma`, with the
+    /// albedo and normal of its pixels. Not the OptiX AI denoiser that
+    /// `use_denoiser` of ChCameraSensor selects: see [Denoiser].
+    pub denoiser: Option<Denoiser>,
 }
 
 /// One pixel. The colors are linear until `gamma` is applied.
@@ -254,6 +258,7 @@ impl ColorCamera {
             fog: false,
             physical: false,
             compiled_quirks: false,
+            denoiser: None,
         };
         // The corner of the image must be in the domain of the lens.
         camera
@@ -364,7 +369,7 @@ impl ColorCamera {
     ) -> Option<(Vec<ColorPixel>, Vec<Vec3>)> {
         let samples = self.samples()?;
         let size = self.width * self.height;
-        if !shot.valid() {
+        if !shot.valid() || self.denoiser.is_some_and(|d| !d.valid()) {
             return None;
         }
         let mut tracer = Tracer::new(self, scene, lighting)?;
@@ -431,14 +436,25 @@ impl ColorCamera {
                     }
                     film.bins.fill(Vec3::ZERO);
                 }
-                let pixel = self.encode(pixel);
-                if !pixel.color.is_finite() {
-                    return None;
-                }
                 image.push(pixel);
             }
         }
-        Some((image, kept))
+        Some((self.finish(image)?, kept))
+    }
+
+    /// Denoise linear pixels, apply `gamma` and check that every color is
+    /// finite.
+    pub(super) fn finish(&self, mut image: Vec<ColorPixel>) -> Option<Vec<ColorPixel>> {
+        if let Some(denoiser) = &self.denoiser {
+            denoiser.apply(self.width, self.height, &mut image)?;
+        }
+        for pixel in &mut image {
+            *pixel = self.encode(*pixel);
+            if !pixel.color.is_finite() {
+                return None;
+            }
+        }
+        Some(image)
     }
 }
 

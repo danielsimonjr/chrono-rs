@@ -930,7 +930,7 @@ test evidence can still have an implementation.
 | [segment_cam_shader.cuh](segment_cam_shader.cuh.tsv) | 2 | 0 | 0 | 2 |
 | [shader_utils.cuh](shader_utils.cuh.tsv) | 23 | 0 | 0 | 23 |
 | [shadow_shader.cuh](shadow_shader.cuh.tsv) | 2 | 0 | 0 | 2 |
-| [ChCameraSensor.h](ChCameraSensor.h.tsv) | 43 | 12 | 23 | 22 |
+| [ChCameraSensor.h](ChCameraSensor.h.tsv) | 43 | 10 | 21 | 20 |
 | [ChDepthCamera.h](ChDepthCamera.h.tsv) | 19 | 9 | 13 | 13 |
 | [ChGPSSensor.h](ChGPSSensor.h.tsv) | 7 | 0 | 4 | 1 |
 | [ChIMUSensor.h](ChIMUSensor.h.tsv) | 19 | 0 | 10 | 3 |
@@ -939,7 +939,7 @@ test evidence can still have an implementation.
 | [ChNoiseModel.h](ChNoiseModel.h.tsv) | 27 | 0 | 11 | 5 |
 | [ChNormalCamera.h](ChNormalCamera.h.tsv) | 15 | 8 | 11 | 11 |
 | [ChOptixSensor.h](ChOptixSensor.h.tsv) | 11 | 5 | 4 | 4 |
-| [ChPhysCameraSensor.h](ChPhysCameraSensor.h.tsv) | 85 | 13 | 51 | 50 |
+| [ChPhysCameraSensor.h](ChPhysCameraSensor.h.tsv) | 85 | 11 | 49 | 48 |
 | [ChRadarSensor.h](ChRadarSensor.h.tsv) | 21 | 12 | 11 | 11 |
 | [ChSegmentationCamera.h](ChSegmentationCamera.h.tsv) | 15 | 8 | 11 | 11 |
 | [ChSensor.h](ChSensor.h.tsv) | 56 | 31 | 37 | 35 |
@@ -1256,7 +1256,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 25052 | 9646 | 11399 | 10952 |
+| **All reviewed declarations** | 25052 | 9642 | 11395 | 10948 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

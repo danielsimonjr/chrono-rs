@@ -3891,8 +3891,12 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             // The arguments of rays_color without gamma, seed and gpu; sets the time axis.
             function colorArgs(options) {
                 const { factor = 1, integrator = "legacy", indirect = false, fog = false, seed = 0,
-                    compiledQuirks = false, physical = false, bins = {} } = options;
+                    compiledQuirks = false, physical = false, bins = {}, denoise = false } = options;
                 const { start = 0, width: binWidth = 1e-9, count = 100 } = bins;
+                // The defaults of camera::Denoiser.
+                check(typeof denoise === "boolean" || (denoise && typeof denoise === "object" && !Array.isArray(denoise)));
+                const { passes = 5, sigmaColor = Infinity, sigmaAlbedo = 0.1, sigmaNormal = 0.3 } = denoise === true ? {} : denoise || {};
+                check(Number.isInteger(passes) && passes > 0 && [sigmaColor, sigmaAlbedo, sigmaNormal].every(s => s > 0));
                 check(typeof compiledQuirks === "boolean" && typeof physical === "boolean");
                 // The last four run on the CPU only; compiledQuirks makes their surfaces black as in C++.
                 const code = ["legacy", "path", "volumetric", "transient", "timegated", "mitransient"].indexOf(integrator);
@@ -3903,7 +3907,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                     16 * Number(physical) + 32 * Math.max(code - 1, 0);
                 const [width, height, fov, , , ...lens] = cameraArgs(options).slice(0, 9);
                 return { args: [width, height, fov, ...lens, factor, flags], seed, lighting: rayLighting(options), count,
-                    axis: [start, binWidth, count] };
+                    cpu: code >= 2, axis: [start, binWidth, count], denoiser: denoise ? [passes, sigmaColor, sigmaAlbedo, sigmaNormal] : [0, 1, 1, 1] };
             }
             // The Wasm module holds one job at a time. `cpu` keeps a job off the GPU.
             function image(entry, call, cpu = false) {
@@ -3971,17 +3975,19 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 },
                 // The color camera of OptiX. `factor` squared samples make a pixel, and `gamma`
                 // encodes the color: 2.2 as in ChCameraSensor; use 1 and `physical: true` for ChPhysCameraSensor. A light has one of the types point, spot, directional,
-                // rectangle, disk and environment. `bins` is the time axis of the timed integrators.
+                // rectangle, disk and environment. `bins` is the time axis of the timed integrators. `denoise: true`
+                // or `{ passes, sigmaColor, sigmaAlbedo, sigmaNormal }` filters the linear colors with the albedo
+                // and normal (camera::Denoiser, not the OptiX AI denoiser). At most 2^19 pixels.
                 colorCamera(options = {}) {
                     const { gamma = 2.2 } = options;
                     check(Number.isFinite(gamma));
-                    const { args, seed, lighting, axis } = colorArgs(options);
+                    const { args, seed, lighting, axis, denoiser, cpu } = colorArgs(options);
                     return image(options.integrator ?? "legacy", gpu => {
                         place(options);
-                        check(wasm.rays_time_bins(...axis));
+                        check(wasm.rays_time_bins(...axis) && wasm.rays_denoiser(...denoiser));
                         writeVectors(wasm, wasm.mesh_values, ...lighting);
                         return wasm.rays_color(...args.slice(0, 8), gamma, args[8], seed, gpu);
-                    }).then(data => colorFrame(data, args[0], args[1]));
+                    }, cpu).then(data => colorFrame(data, args[0], args[1]));
                 },
                 // The light of each pixel of `colorCamera` in each bin of `bins`, on the CPU: `light(column, row)`
                 // gives `count + 1` colors, the one outside the axis (and of the background, the

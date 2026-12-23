@@ -6,7 +6,7 @@ use super::{
     WORLD,
 };
 use crate::{
-    camera::{DepthCamera, Label, SurfacePixel},
+    camera::{Denoiser, DepthCamera, Label, SurfacePixel},
     lidar::{Beam, Lidar, LidarWindow, Return, ReturnMode},
     math::{f32_from_bytes, Frame, Quat, Vec3},
     radar::{mount_velocity, Radar},
@@ -48,6 +48,8 @@ thread_local! {
     static RAYS: RefCell<Option<State>> = const { RefCell::new(None) };
     // The time axis of the timed integrators of rays_color and rays_transient.
     static BINS: Cell<TimeBins> = Cell::new(TimeBins::default());
+    // The denoiser of rays_color.
+    static DENOISER: Cell<Option<Denoiser>> = const { Cell::new(None) };
 }
 
 // Values in a material row and in a light row.
@@ -532,7 +534,34 @@ pub extern "C" fn rays_time_bins(start: f64, width: f64, count: usize) -> i32 {
     1
 }
 
-/// The camera of rays_color and rays_transient, `None` for invalid flags.
+/// Set the denoiser of rays_color, [Denoiser]: 0 passes turn it off. 1, or 0
+/// with the denoiser unchanged for invalid values.
+#[no_mangle]
+pub extern "C" fn rays_denoiser(
+    passes: u32,
+    sigma_color: f64,
+    sigma_albedo: f64,
+    sigma_normal: f64,
+) -> i32 {
+    let denoiser = Denoiser {
+        passes,
+        sigma_color,
+        sigma_albedo,
+        sigma_normal,
+    };
+    if passes != 0 && !denoiser.valid() {
+        return 0;
+    }
+    DENOISER.set((passes != 0).then_some(denoiser));
+    1
+}
+
+/// The most pixels of rays_color: 160 bytes a pixel for the image and its
+/// copy in the shared output, 80 MiB.
+const COLOR_PIXELS: usize = 1 << 19;
+
+/// The camera of rays_color and rays_transient, `None` for invalid flags or
+/// more than [COLOR_PIXELS].
 fn color_camera(
     (width, height, fov): (usize, usize, f64),
     (lens, k1, k2, k3): (i32, f64, f64, f64),
@@ -540,6 +569,9 @@ fn color_camera(
     gamma: f64,
     flags: u32,
 ) -> Option<ColorCamera> {
+    if width.checked_mul(height)? > COLOR_PIXELS {
+        return None;
+    }
     let lens = decode_lens(lens, [k1, k2, k3])?;
     let mut camera = ColorCamera::new(width, height, fov, lens)?;
     camera.factor = factor;
@@ -561,6 +593,7 @@ fn color_camera(
     camera.compiled_quirks = flags & 8 != 0;
     camera.physical = flags & 16 != 0;
     camera.bins = BINS.get();
+    camera.denoiser = DENOISER.get();
     Some(camera)
 }
 
@@ -570,7 +603,8 @@ fn color_camera(
 /// [ColorCamera::compiled_quirks] and [ColorCamera::physical] in bits 0 to 4,
 /// and in bits 5 to 7 the volumetric (1), transient (2), time-gated (3) or
 /// mitransient (4) integrator, which run on the CPU only, on the axis of
-/// rays_time_bins.
+/// rays_time_bins. The denoiser of rays_denoiser filters the image on the
+/// CPU. At most 2^19 pixels.
 #[no_mangle]
 pub extern "C" fn rays_color(
     width: usize,
