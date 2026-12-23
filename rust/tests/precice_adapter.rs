@@ -462,3 +462,79 @@ fn readers_reject_malformed_and_oversized_input() {
     );
     assert!(script(1e-6, 1., 1000).is_some() && script(0.1, 1., 1001).is_none());
 }
+
+/// A probe whose body count changes after initialization, or whose
+/// OnWriteData fails.
+struct Fickle {
+    inner: Probe,
+    bodies: std::cell::Cell<usize>,
+    fail_write: bool,
+}
+
+impl<P: chrono_rs::precice::Participant> chrono_rs::precice::Solver<P> for Fickle {
+    fn initialize(&mut self, adapter: &mut Adapter<P>) -> Result<(), Error> {
+        self.inner.initialize(adapter)
+    }
+    fn on_read_data(&mut self, adapter: &Adapter<P>) {
+        self.inner.on_read_data(adapter)
+    }
+    fn on_write_data(&mut self, adapter: &mut Adapter<P>) -> Result<(), Error> {
+        if self.fail_write {
+            return Err(Error::InvalidInput);
+        }
+        self.inner.on_write_data(adapter)
+    }
+    fn on_read_checkpoint(&mut self, time: f64) {
+        chrono_rs::precice::Solver::<P>::on_read_checkpoint(&mut self.inner, time)
+    }
+    fn on_write_checkpoint(&mut self, time: f64) {
+        chrono_rs::precice::Solver::<P>::on_write_checkpoint(&mut self.inner, time)
+    }
+    fn time_step(&self, max: f64) -> f64 {
+        chrono_rs::precice::Solver::<P>::time_step(&self.inner, max)
+    }
+    fn advance(&mut self, time: f64, dt: f64) {
+        chrono_rs::precice::Solver::<P>::advance(&mut self.inner, time, dt)
+    }
+    fn fsi_bodies(&self) -> usize {
+        // One body less at every call after the first.
+        let n = self.bodies.get();
+        self.bodies.set(n.saturating_sub(1));
+        n
+    }
+    fn on_read_added_mass(&mut self, blocks: &[chrono_rs::precice::Block]) {
+        chrono_rs::precice::Solver::<P>::on_read_added_mass(&mut self.inner, blocks)
+    }
+    fn on_write_added_mass(&mut self, blocks: &mut [chrono_rs::precice::Block]) {
+        chrono_rs::precice::Solver::<P>::on_write_added_mass(&mut self.inner, blocks)
+    }
+}
+
+#[test]
+fn added_mass_blocks_keep_the_body_count_of_initialization() {
+    // A solver that reports more bodies after RegisterMeshAM must not index
+    // past the registered pseudo-mesh (the sending side panicked here).
+    for (participant, bodies) in [("Fluid", 1), ("Solid", 2)] {
+        let trace: Trace = Rc::new(RefCell::new(Vec::new()));
+        let options = ProbeOptions {
+            participant: participant.into(),
+            bodies,
+            step: 0.1,
+            ..ProbeOptions::default()
+        };
+        let mut solver = Fickle {
+            inner: Probe::new(options, trace.clone()),
+            bodies: std::cell::Cell::new(bodies),
+            fail_write: false,
+        };
+        let mut adapter = Adapter::new(XML_ADDED_MASS, "").unwrap();
+        solver.inner.configure(&mut adapter).unwrap();
+        let partner =
+            ScriptedPartner::new(Script::reference(0.1, 0.2, 1, false), trace.clone()).unwrap();
+        adapter.initialize(partner, &mut solver).unwrap();
+        assert_eq!(adapter.run(&mut solver, 100), Ok(2));
+        for row in trace.borrow().iter().filter(|r| r[0] == 9.) {
+            assert_eq!(row.len(), 1 + bodies, "{row:?}");
+        }
+    }
+}

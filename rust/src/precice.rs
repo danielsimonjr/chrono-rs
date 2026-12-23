@@ -329,7 +329,8 @@ pub trait Solver<P: Participant> {
     }
     /// SetSolverGravity.
     fn set_gravity(&mut self, _gravity: Vec3) {}
-    /// GetNumFsiBodies of a dynamic added-mass exchange.
+    /// GetNumFsiBodies of a dynamic added-mass exchange, read once at
+    /// initialization.
     fn fsi_bodies(&self) -> usize {
         0
     }
@@ -397,6 +398,9 @@ pub struct Adapter<P> {
     checkpoint_time: f64,
     compiled_quirks: bool,
     am_meshes: Vec<(String, Vec<i32>)>,
+    /// GetNumFsiBodies at initialization; the added-mass pseudo-meshes
+    /// hold 36 vertices per body.
+    am_bodies: usize,
     am_read: Vec<Channel>,
     am_write: Vec<Channel>,
 }
@@ -430,6 +434,7 @@ impl<P: Participant> Adapter<P> {
             checkpoint_time: 0.,
             compiled_quirks: false,
             am_meshes: Vec::new(),
+            am_bodies: 0,
             am_read: Vec::new(),
             am_write: Vec::new(),
         })
@@ -560,6 +565,7 @@ impl<P: Participant> Adapter<P> {
             checkpoint_time: 0.,
             compiled_quirks: false,
             am_meshes: Vec::new(),
+            am_bodies: 0,
             am_read: Vec::new(),
             am_write: Vec::new(),
         };
@@ -669,6 +675,7 @@ impl<P: Participant> Adapter<P> {
         let saved = std::mem::replace(&mut self.meshes, meshes);
         self.participant = Some(participant);
         self.am_meshes = am_meshes;
+        self.am_bodies = bodies;
         self.am_read = am_read;
         self.am_write = am_write;
         let result = self
@@ -678,6 +685,7 @@ impl<P: Participant> Adapter<P> {
             self.meshes = saved;
             self.participant = None;
             self.am_meshes.clear();
+            self.am_bodies = 0;
             self.am_read.clear();
             self.am_write.clear();
             return Err(error);
@@ -951,10 +959,12 @@ impl<P: Participant> Adapter<P> {
         Ok(())
     }
 
-    /// ReadDataAM: sum all channels into one block per body.
+    /// ReadDataAM: sum all channels into one block per body. The body
+    /// count is the one of initialization (the C++ asks GetNumFsiBodies
+    /// again and indexes the registered channel with it).
     fn read_added_mass<S: Solver<P>>(&mut self, solver: &mut S) {
         let offset = self.read_offset();
-        let bodies = solver.fsi_bodies();
+        let bodies = self.am_bodies;
         let mut blocks = vec![[[0.; 6]; 6]; bodies];
         let Self {
             participant,
@@ -975,7 +985,7 @@ impl<P: Participant> Adapter<P> {
 
     /// WriteDataAM.
     fn write_added_mass<S: Solver<P>>(&mut self, solver: &mut S) {
-        let mut blocks = vec![[[0.; 6]; 6]; solver.fsi_bodies()];
+        let mut blocks = vec![[[0.; 6]; 6]; self.am_bodies];
         solver.on_write_added_mass(&mut blocks);
         let Self {
             participant,
