@@ -21682,9 +21682,14 @@ export async function fmi2ArchiveVariables(source, entries) {
 // AddFmuVisualShapes: items are { name, identifier, customName, frame, shapes }
 // in the order of the assembly (bodies, links, shafts, meshes, others); frame
 // is GetVisualModelFrame as [x, y, z, e0, e1, e2, e3] (m), shapes null for no
-// visual model or a list of { class, frame } with the Chrono shape class name.
-// moves [{ identifier, frame }] then move items: their VISUALIZER frames
-// follow. compiledQuirks gives the throw of the compiled function.
+// visual model or a list of { class, frame, archive } with the Chrono shape class
+// name. An archive { visible, mutable, doubleFaced, parameters } of a box,
+// sphere, ellipsoid, cylinder, capsule or barrel writes the shape members first;
+// parameters are the archived geometry members (m): box lengths (3), sphere
+// radius, ellipsoid semi-axes (3), cylinder or capsule radius and height, barrel
+// Hlow, Hsup, Rvert, Rhor and Roffset. moves [{ identifier, frame }] then move
+// items: their VISUALIZER frames follow. compiledQuirks gives the throw of the
+// compiled function for a shape with an archive.
 export async function fmi2VisualShapes(source, items, { moves = [], compiledQuirks = false } = {}) {
     check(Array.isArray(items) && Array.isArray(moves) && typeof compiledQuirks === "boolean");
     return fmi2Output(await instantiate(source), 1, { items, moves }, compiledQuirks);

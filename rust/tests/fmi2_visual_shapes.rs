@@ -1,6 +1,7 @@
 //! ChOutputFMU and AddFmuVisualShapes of chrono_fmi/fmi2/ChFmuForgeExport.h
 //! against fmi2-visual-shapes.sh: the exported description rows, the values of
-//! the getters, the moved frames and the refusals of the compiled class.
+//! the getters, the moved frames, the archived members of the real shapes and
+//! the refusals of the compiled class.
 //! Frames agree within 1e-15 m (or 1e-15 for quaternion components); the
 //! description rows and archived values agree exactly.
 use chrono_rs::fmi3::{Causality as C, Exporter, Value, Variability as V, Version};
@@ -146,6 +147,7 @@ fn items() -> (Vec<VisualItem>, Vec<String>) {
                 .map(|s| ShapeInstance {
                     kind: ShapeKind::of_class(&s[1]),
                     frame: frame(&s[2..]),
+                    archive: None,
                 })
                 .collect();
             let count: i32 = r[4].parse().unwrap();
@@ -203,6 +205,156 @@ fn visual_shapes_match_addfmuvisualshapes_and_follow_their_items() {
     assert_eq!(shapes.update(&mut e, -5, Frame::IDENTITY), Ok(0));
 }
 
+/// The real shapes of the "members" case: the archives that the generator builds, with the semi-axes of the
+/// ellipsoid and the half axes of the barrel that the C++ constructors store.
+fn member_shapes() -> Vec<ShapeInstance> {
+    let hidden = ShapeArchive {
+        visible: false,
+        mutable: true,
+        double_faced: true,
+        geometry: ShapeGeometry::Box {
+            lengths: Vec3::new(0.5, 1.25, 4.),
+        },
+    };
+    [
+        ShapeArchive::new(ShapeGeometry::Box {
+            lengths: Vec3::new(1., 2., 3.),
+        }),
+        hidden,
+        ShapeArchive::new(ShapeGeometry::Sphere { radius: 0.7 }),
+        ShapeArchive::new(ShapeGeometry::Ellipsoid {
+            semiaxes: Vec3::new(0.5, 1.25, -1.5),
+        }),
+        ShapeArchive::new(ShapeGeometry::Cylinder {
+            radius: 0.4,
+            height: 1.5,
+        }),
+        ShapeArchive::new(ShapeGeometry::Capsule {
+            radius: 0.3,
+            height: 0.8,
+        }),
+        ShapeArchive::new(ShapeGeometry::Barrel {
+            h_low: -0.5,
+            h_sup: 0.75,
+            r_vert: 0.75,
+            r_hor: 0.125,
+            r_offset: -0.125,
+        }),
+    ]
+    .into_iter()
+    .map(|a| ShapeInstance {
+        kind: a.kind(),
+        frame: Frame::IDENTITY,
+        archive: Some(a),
+    })
+    .collect()
+}
+
+#[test]
+fn shape_members_match_the_archive_of_the_real_shapes() {
+    let want = rows("members", "member");
+    assert_eq!(want.len(), 46);
+    let shapes = member_shapes();
+    let item = VisualItem {
+        name: "real".into(),
+        identifier: 3,
+        model_frame: Frame::IDENTITY,
+        shapes: Some(shapes.clone()),
+    };
+    let mut e = exporter();
+    assert_eq!(VisualShapes::new().add(&mut e, &[(&item, "")]), Ok(7));
+    let vars = var_rows(&e);
+    let var = |name: &str| {
+        vars.iter()
+            .find(|v| v[1] == name)
+            .unwrap_or_else(|| panic!("{name}"))
+    };
+    // The members of each shape come first, then its seven frame variables and its type, owner id and owner: the
+    // value reference of each type counts in that order (time is Real 1).
+    let mut next = std::collections::HashMap::from([
+        ("Real", 1),
+        ("Boolean", 0),
+        ("Integer", 0),
+        ("String", 0),
+    ]);
+    let mut reference = |kind: &'static str| {
+        let n = next.get_mut(kind).unwrap();
+        *n += 1;
+        n.to_string()
+    };
+    for (index, shape) in shapes.iter().enumerate() {
+        let class = shape.kind.type_name();
+        let mine: Vec<&Vec<String>> = want
+            .iter()
+            .filter(|r| r[0] == class && r[1].starts_with(&format!("VISUALIZER[{index}].")))
+            .collect();
+        assert!(!mine.is_empty());
+        for row in mine {
+            // ChCausalityType 4 and ChVariabilityType 4: local and continuous.
+            assert_eq!((row[3].as_str(), row[4].as_str()), ("4", "4"));
+            if row[2] == "Enum" {
+                assert!(vars.iter().all(|v| v[1] != row[1]), "{row:?}");
+                continue;
+            }
+            let v = var(&row[1]);
+            assert_eq!((&v[3], &v[4]), (&row[2], &"local".to_owned()), "{row:?}");
+            match e.value(&row[1]).unwrap() {
+                Value::Real(x) => {
+                    assert_eq!(
+                        (v[2].clone(), v[5].as_str()),
+                        (reference("Real"), "continuous")
+                    );
+                    assert_eq!(*x, row[5].parse::<f64>().unwrap(), "{row:?}");
+                }
+                // FMI 2 allows only a Real to be continuous: the flags are discrete.
+                Value::Boolean(b) => {
+                    assert_eq!(
+                        (v[2].clone(), v[5].as_str()),
+                        (reference("Boolean"), "discrete")
+                    );
+                    assert_eq!(u8::from(*b).to_string(), row[5], "{row:?}");
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        for part in [
+            "pos.x", "pos.y", "pos.z", "rot.e0", "rot.e1", "rot.e2", "rot.e3",
+        ] {
+            assert_eq!(
+                var(&format!("VISUALIZER[{index}].frame.{part}"))[2],
+                reference("Real")
+            );
+        }
+        assert_eq!(
+            var(&format!("VISUALIZER[{index}].shape.type"))[2],
+            reference("String")
+        );
+        assert_eq!(
+            var(&format!("VISUALIZER[{index}].shape.owner_id"))[2],
+            reference("Integer")
+        );
+        assert_eq!(
+            var(&format!("VISUALIZER[{index}].shape.owner"))[2],
+            reference("String")
+        );
+    }
+    assert_eq!(vars.len(), 1 + 40 + 7 * 10);
+    // The compiled call throws at is_visible, also without class versions.
+    let message = &rows("visual-unversioned", "reject")[0][0];
+    let mut quirks = VisualShapes::new();
+    quirks.compiled_quirks = true;
+    let mut fresh = exporter();
+    assert_eq!(quirks.add(&mut fresh, &[(&item, "")]), Err(message.clone()));
+    assert_eq!((fresh.len(), quirks.len()), (1, 0));
+    // An archive of another class than the shape kind is refused, with the exporter unchanged.
+    let mut wrong = item.clone();
+    wrong.shapes.as_mut().unwrap()[2].kind = ShapeKind::Box;
+    assert!(VisualShapes::new()
+        .add(&mut fresh, &[(&wrong, "")])
+        .is_err());
+    assert_eq!(fresh.len(), 1);
+}
+
 #[test]
 fn compiled_quirks_give_the_refusal_of_the_real_shapes() {
     let message = &rows("visual-real", "reject")[0][0];
@@ -213,6 +365,9 @@ fn compiled_quirks_give_the_refusal_of_the_real_shapes() {
         shapes: Some(vec![ShapeInstance {
             kind: ShapeKind::Box,
             frame: Frame::IDENTITY,
+            archive: Some(ShapeArchive::new(ShapeGeometry::Box {
+                lengths: Vec3::new(1., 2., 3.),
+            })),
         }]),
     };
     let bare = VisualItem {
@@ -227,15 +382,25 @@ fn compiled_quirks_give_the_refusal_of_the_real_shapes() {
         Err(message.clone())
     );
     assert_eq!((e.len(), quirks.len()), (1, 0));
+    // The stand-in shapes of the "visual" case archive nothing: the compiled function runs to its end for them.
+    let (stand_ins, custom) = items();
+    let list: Vec<(&VisualItem, &str)> = stand_ins
+        .iter()
+        .zip(&custom)
+        .map(|(i, c)| (i, c.as_str()))
+        .collect();
+    let mut all = exporter();
+    assert_eq!(quirks.clone().add(&mut all, &list), Ok(13));
+    assert_eq!(var_rows(&all), rows("visual", "var"));
     // An item without a visual model adds nothing either way.
     assert_eq!(quirks.add(&mut e, &[(&bare, "")]), Ok(0));
     let mut shapes = VisualShapes::new();
     assert_eq!(shapes.add(&mut e, &[(&item, "")]), Ok(1));
-    assert_eq!(e.len(), 1 + 7 + 3);
+    assert_eq!(e.len(), 1 + 6 + 7 + 3);
     // A second component numbering from zero would repeat the names: refused.
     assert!(VisualShapes::new().add(&mut e, &[(&item, "")]).is_err());
     assert_eq!(
         (e.len(), ShapeKind::of_class("ChVisualShapeCone")),
-        (11, ShapeKind::Unknown)
+        (17, ShapeKind::Unknown)
     );
 }

@@ -227,8 +227,8 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
         }
         if (name === "fmi2-visual-shapes") {
             // A case and a row kind, then description fields, names, shape classes or numbers.
-            assert.ok(/^(archive|archive-integer|visual|visual-real)$/.test(fields[0]) &&
-                /^(item|shape|var|move|value|get|reject)$/.test(fields[1]), "Invalid FMI 2 output row");
+            assert.ok(/^(archive|archive-integer|visual|visual-real|visual-unversioned|members)$/.test(fields[0]) &&
+                /^(item|shape|var|move|value|get|reject|member)$/.test(fields[1]), "Invalid FMI 2 output row");
             continue;
         }
         if (name === "gnuplot-script") {
