@@ -52,6 +52,7 @@ beam-sections.csv	beam-sections		beam-sections.csv
 beam-spin.csv	beam-spin		beam-spin.csv
 beam-transient.csv	beam-transient		beam-transient.csv
 binding-pendulum.csv	binding-pendulum		binding-pendulum.csv
+blender-commands.csv	blender-commands		blender-commands.csv
 blender-contacts.csv	blender-contacts		blender-contacts.csv
 blender-deform.csv	blender-deform		blender-deform.csv
 blender-export.csv	blender-export		cpp.csv

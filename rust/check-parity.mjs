@@ -211,6 +211,13 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 fields.slice(texts + 1).every(x => x.trim() && Number.isFinite(Number(x))), "Invalid output program row");
             continue;
         }
+        if (name === "blender-commands") {
+            // File, owner before the custom line (-1 for none), its key and its number.
+            const [script, owner, key, value] = fields;
+            assert.ok(fields.length === 4 && /^\d$/.test(script) && /^-?\d$/.test(owner) && /^[a-z0-9]+$/.test(key) &&
+                value.trim() && Number.isFinite(Number(value)), "Invalid Blender command row");
+            continue;
+        }
         if (name === "exchange-povray-program") {
             // ChPovRay scene rows: a keyword; geometry, camera and contact rows are all numbers.
             assert.ok(/^(set|items|item|material|shape|vertex|normal|color|uv|face|nface|uvface|camera|commands|contact|script|data)$/.test(fields[0]) &&

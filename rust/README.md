@@ -2575,6 +2575,14 @@ and `energy` in watts. Add `body` to either to follow a visual owner.
 Use `itemAxes` and `assetAxes` for axis lengths. Only import trusted
 export scripts into Blender.
 
+The ChBlender command hooks take Python text, written verbatim:
+`customScript` goes to the assets script, `frameData[i]` to frame `i`
+before the first owner, and `frameCommands[i][body]` after the state of
+a selected owner (`BlenderExport::set_custom_commands`). `background`
+is the RGB world colour, white by default. The compiled ChBlender never
+writes it although its header says so; `compiledQuirks: true` leaves it
+out as the C++ does. Each text holds at most 1 MiB and all texts 4 MiB.
+
 Pass `frameContacts` containing `world.contactReports()` from each frame.
 Set `contactStyle.type` to `"arrow"`, `"bar"` or `"sphere"`. Use lengths
 in metres or `{perNewton: factor}`. Contact force glyphs omit pure couples.

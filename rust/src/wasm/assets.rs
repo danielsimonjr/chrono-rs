@@ -7,6 +7,7 @@ use crate::{
     math::{Frame, Quat, Vec3},
 };
 use std::cell::RefCell;
+mod commands;
 mod contacts;
 mod dynamic;
 mod items;
@@ -202,6 +203,7 @@ fn export_blender(
 ) -> usize {
     use super::geometry::{index, INPUT};
     use crate::assets::{BlenderExport, BlenderMaterial};
+    let custom = commands::take();
     DATA.with_borrow(|data| {
         if (bodies == 0 && contact_values == 0)
             || bodies > VisualModel::MAX_ITEMS
@@ -230,11 +232,19 @@ fn export_blender(
                 frames?,
             )?)
         };
-        let options = if with_scene {
+        let mut options = if with_scene {
             scene::read(&mut data)?
         } else {
-            Default::default()
+            crate::assets::BlenderScene::default()
         };
+        let mut custom_frames = None;
+        if let Some(custom) = &custom {
+            let (script, frames) = custom.split();
+            script.clone_into(&mut options.custom_script);
+            options.background = custom.background;
+            options.compiled_quirks = custom.compiled_quirks;
+            custom_frames = Some(frames);
+        }
         let (ids, mut poses) = data.split_at_checked(owners)?;
         let owners = ids.iter().copied().map(index).collect::<Option<Vec<_>>>()?;
         let width = bodies * 7;
@@ -277,7 +287,11 @@ fn export_blender(
             }
             poses.len() / width
         };
-        if !(1..=1_000_000).contains(&frame_count) {
+        if !(1..=1_000_000).contains(&frame_count)
+            || custom
+                .as_ref()
+                .is_some_and(|c| !c.fits(frame_count, bodies))
+        {
             return None;
         }
         let mut scene = MODEL.with_borrow(|model| {
@@ -301,6 +315,18 @@ fn export_blender(
                 items.apply(&mut scene, i, bodies)?;
                 if let Some(links) = &mut links {
                     links.apply(&mut scene)?;
+                }
+                if let Some(frames) = &mut custom_frames {
+                    let (data, texts) = frames.next()?;
+                    scene.set_custom_data(data).then_some(())?;
+                    for (owner, text) in texts.enumerate() {
+                        let ok = if text.is_empty() {
+                            scene.clear_custom_commands(owner)
+                        } else {
+                            scene.set_custom_commands(owner, text)
+                        };
+                        ok.then_some(())?;
+                    }
                 }
                 let row = &poses[i * width..(i + 1) * width];
                 let frames: Vec<_> = row

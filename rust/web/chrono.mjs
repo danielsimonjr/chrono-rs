@@ -18493,7 +18493,40 @@ export async function createVisualModel(source) {
         }
         return packet;
     }
-    function mappedExport(owners, count, yUp, data, frames, maps, materials, scene, glyphs, geometry, items, links) {
+    // ChBlender custom command hooks: one assets script, frame data and one
+    // command text per body for each frame, written verbatim as Python.
+    function blenderCommands(frames, count, customScript = "", frameData, frameCommands, background = [1, 1, 1],
+        compiledQuirks = false) {
+        const encoder = new TextEncoder();
+        const parts = [];
+        let size = 0;
+        const text = value => {
+            check(typeof value === "string" && !value.includes("\0"));
+            const bytes = encoder.encode(value);
+            size += bytes.length + 1;
+            check(bytes.length <= 1024 * 1024 && size <= 4 * 1024 * 1024);
+            parts.push(bytes);
+        };
+        text(customScript);
+        check(frameData === undefined || (Array.isArray(frameData) && frameData.length === frames));
+        check(frameCommands === undefined || (Array.isArray(frameCommands) && frameCommands.length === frames));
+        for (let i = 0; i < frames; i++) {
+            text(frameData?.[i] ?? "");
+            const row = frameCommands?.[i] ?? [];
+            check(Array.isArray(row) && row.length <= count);
+            for (let j = 0; j < count; j++) text(row[j] ?? "");
+        }
+        const rgb = vector(background);
+        check(rgb.every(x => Number.isFinite(x) && x >= 0 && x <= 1) && typeof compiledQuirks === "boolean");
+        const bytes = new Uint8Array(size);
+        let offset = 0;
+        for (const part of parts) {
+            bytes.set(part, offset);
+            offset += part.length + 1;
+        }
+        return { bytes, args: [frames, count, ...rgb, Number(compiledQuirks)] };
+    }
+    function mappedExport(owners, count, yUp, data, frames, maps, materials, scene, glyphs, geometry, items, links, custom) {
         check(typeof wasm.visual_blender_mapped === "function");
         check(materials.length === 0 || Array.isArray(materials[0]));
         const width = materials[0]?.length ?? 0;
@@ -18548,8 +18581,12 @@ export async function createVisualModel(source) {
             }
         }
         paths.push("");
-        writeBytes(wasm, new TextEncoder().encode(paths.join("\0")));
         const header = scene === undefined && !glyphs && !geometry && !items && !links ? [] : blenderScene(scene === undefined ? {} : scene);
+        if (custom) {
+            writeBytes(wasm, custom.bytes);
+            check(wasm.visual_blender_commands(...custom.args));
+        }
+        writeBytes(wasm, new TextEncoder().encode(paths.join("\0")));
         writeVectors(wasm, wasm.mesh_values, links ?? [], items ?? [], geometry ?? [], glyphs ?? [], header, owners, data, [layers.length, width], uv, values);
         if (links) return wasm.visual_blender_links(owners.length, count, yUp, frames, glyphs?.length ?? 0,
             geometry?.length ?? 0, items?.length ?? 0, links.length);
@@ -18771,7 +18808,8 @@ export async function createVisualModel(source) {
         // frameContacts[i] accepts the result of world.contactReports().
         exportBlender(frames, { owners = [], up = "Y", startFrame = 0, uvMaps = [], frameMaterials = [],
             scene, frameContacts, contactStyle, frameMeshes, frameBodies, rank = -1, bodyTags, visibleOnly = false,
-            frameLinks, linkSize } = {}) {
+            frameLinks, linkSize, customScript, frameData, frameCommands, background, compiledQuirks } = {}) {
+            wasm.visual_blender_commands(0, 0, 1, 1, 1, 0);
             check(Array.isArray(uvMaps) && uvMaps.length <= 100_000 && Array.isArray(frameMaterials));
             check(Array.isArray(frames) && frames.length > 0 && Array.isArray(frames[0]));
             const count = frames[0].length;
@@ -18783,6 +18821,8 @@ export async function createVisualModel(source) {
             const items = blenderItems(frames.length, count, rank, visibleOnly, bodyTags, frameBodies);
             const geometry = frameMeshes === undefined ? null : blenderMeshes(frames.length, frameMeshes);
             const glyphs = frameContacts === undefined ? null : blenderContacts(frames.length, frameContacts, contactStyle);
+            const custom = [customScript, frameData, frameCommands, background, compiledQuirks].every(v => v === undefined)
+                ? null : blenderCommands(frames.length, count, customScript, frameData, frameCommands, background, compiledQuirks);
             check(Number.isInteger(startFrame) && startFrame >= 0 &&
                 startFrame + frames.length <= 0x100000000 && (up === "Y" || up === "Z"));
             check(Array.isArray(owners) && owners.length <= 100_000 && owners.every(validId));
@@ -18798,8 +18838,9 @@ export async function createVisualModel(source) {
                 }
             }
             let n;
-            if (uvMaps.length || frameMaterials.length || scene !== undefined || glyphs || geometry || items || links) {
-                n = mappedExport(owners, count, up === "Y", data, frames.length, uvMaps, frameMaterials, scene, glyphs, geometry, items, links);
+            if (uvMaps.length || frameMaterials.length || scene !== undefined || glyphs || geometry || items || links || custom) {
+                n = mappedExport(owners, count, up === "Y", data, frames.length, uvMaps, frameMaterials, scene, glyphs, geometry,
+                    items, links, custom);
             } else {
                 writeVectors(wasm, wasm.mesh_values, owners, data);
                 n = wasm.visual_blender(owners.length, count, up === "Y");

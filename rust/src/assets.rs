@@ -216,6 +216,7 @@ mod blender;
 pub use blender::{
     BlenderCamera, BlenderContact, BlenderContacts, BlenderExport, BlenderItems, BlenderLight,
     BlenderLink, BlenderMaterial, BlenderMesh, BlenderScene, BlenderUv, ContactGlyph, GlyphScale,
+    MAX_COMMAND_BYTES,
 };
 
 mod mutable;
