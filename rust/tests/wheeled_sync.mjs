@@ -104,4 +104,19 @@ console.log("wheeled sync upshift", shift, "compiled", rows.at(-1)[20]);
     assert.equal(raw.memory.buffer.byteLength, start);
     assert.ok(start <= 96 * 2 ** 20, `${start} bytes`);
 }
+// One vehicle in a world: 400 more installations are refused, add no body and keep the memory; a new world takes
+// a vehicle again.
+{
+    const one = await createShaftCoupledSystem(module, [0, 0, -9.81]);
+    one.addSyncedWheeledVehicle(manifest, parts, { engine, transmission });
+    const next = one.world.addBody();
+    const s = await createShaftCoupledSystem(module, [0, 0, -9.81]);
+    s.addSyncedWheeledVehicle(manifest, parts, { engine, transmission });
+    assert.throws(() => s.addSyncedWheeledVehicle(manifest, parts, { engine, transmission }), RangeError);
+    const start = s.memoryBytes();
+    for (let i = 0; i < 400; ++i) assert.throws(() => s.addSyncedWheeledVehicle(manifest, parts), RangeError);
+    assert.equal(s.memoryBytes(), start);
+    assert.ok(start <= 96 * 2 ** 20, `${start} bytes`);
+    assert.equal(s.world.addBody(), next);
+}
 console.log("wheeled sync largest errors", worst.slice(2, 19).map(v => v.toPrecision(2)).join(" "));

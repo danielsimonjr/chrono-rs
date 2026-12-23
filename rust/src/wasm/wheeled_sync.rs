@@ -1,5 +1,7 @@
 //! ChWheeledVehicle::Synchronize and Advance of [crate::wheeled::WheeledVehicle]
-//! in the shared system: one vehicle at a time, replaced by each installation.
+//! in the shared system: one vehicle in a world. A second installation is
+//! refused while the bodies of the first are in the world that `reset` or an
+//! importer installed, so that repeated calls cannot fill the memory.
 use super::{
     chassis::read_parts,
     coupled::COUPLINGS,
@@ -16,7 +18,8 @@ use crate::{
 use std::cell::RefCell;
 
 thread_local! {
-    static VEHICLE: RefCell<Option<WheeledVehicle>> = const { RefCell::new(None) };
+    // The installed vehicle and the number of its world (super::world_source).
+    static VEHICLE: RefCell<Option<(WheeledVehicle, u64)>> = const { RefCell::new(None) };
 }
 
 /// Values of [wheeled_sync_state].
@@ -46,7 +49,8 @@ pub(super) fn read_vehicle() -> Option<(VehicleSpec, Option<ShaftPowertrainSpec>
 /// forward at `speed` m/s; the spindles start at rest. DATA receives the
 /// body count, the chassis body, the four wheels (front left to rear right),
 /// the four hub brakes, the steering actuator and 1 with a powertrain or 0.
-/// Returns the number of values, or 0 with the system unchanged.
+/// Returns the number of values, or 0 with the system unchanged, also while
+/// the bodies of an installed vehicle are in the world.
 #[no_mangle]
 pub extern "C" fn wheeled_sync_add(
     x: f64,
@@ -58,6 +62,15 @@ pub extern "C" fn wheeled_sync_add(
     qz: f64,
     speed: f64,
 ) -> usize {
+    let source = super::world_source();
+    let occupied = VEHICLE.with_borrow(|car| {
+        car.as_ref().is_some_and(|(car, world)| {
+            *world == source && WORLD.with_borrow(|w| car.body_range().end <= w.bodies().len())
+        })
+    });
+    if occupied {
+        return 0;
+    }
     let Some((spec, power)) = read_vehicle() else {
         return 0;
     };
@@ -87,7 +100,7 @@ pub extern "C" fn wheeled_sync_add(
         data.extend(car.car.brakes.map(|id| id as f64));
         data.push(car.car.steering.actuator() as f64);
         data.push(f64::from(u8::from(car.power.is_some())));
-        VEHICLE.set(Some(car));
+        VEHICLE.set(Some((car, source)));
         data.len()
     })
 }
@@ -111,7 +124,7 @@ pub extern "C" fn wheeled_sync_synchronize(
         return false;
     }
     VEHICLE.with_borrow(|car| {
-        let Some(car) = car else {
+        let Some((car, _)) = car else {
             return false;
         };
         WORLD.with_borrow_mut(|world| {
@@ -125,7 +138,7 @@ pub extern "C" fn wheeled_sync_synchronize(
 #[no_mangle]
 pub extern "C" fn wheeled_sync_advance(step: f64) -> bool {
     VEHICLE.with_borrow(|car| {
-        let Some(car) = car else {
+        let Some((car, _)) = car else {
             return false;
         };
         WORLD.with_borrow_mut(|world| {
@@ -142,7 +155,7 @@ pub extern "C" fn wheeled_sync_advance(step: f64) -> bool {
 #[no_mangle]
 pub extern "C" fn wheeled_sync_disconnect() -> bool {
     VEHICLE.with_borrow_mut(|car| {
-        let Some(car) = car else {
+        let Some((car, _)) = car else {
             return false;
         };
         TRAIN.with_borrow_mut(|train| car.disconnect_driveline(train).is_some())
@@ -155,7 +168,7 @@ pub extern "C" fn wheeled_sync_disconnect() -> bool {
 #[no_mangle]
 pub extern "C" fn wheeled_sync_limits() -> usize {
     VEHICLE.with_borrow(|car| {
-        let Some(car) = car else {
+        let Some((car, _)) = car else {
             return 0;
         };
         DATA.with_borrow_mut(|data| {
@@ -176,7 +189,7 @@ pub extern "C" fn wheeled_sync_limits() -> usize {
 #[no_mangle]
 pub extern "C" fn wheeled_sync_state() -> usize {
     VEHICLE.with_borrow(|car| {
-        let Some(car) = car else {
+        let Some((car, _)) = car else {
             return 0;
         };
         WORLD.with_borrow(|world| {

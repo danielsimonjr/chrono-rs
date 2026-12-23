@@ -170,6 +170,11 @@ impl WheeledVehicle {
         self.disconnected
     }
 
+    /// IDs of the bodies that the installation added to the system.
+    pub fn body_range(&self) -> Range<usize> {
+        self.bodies.clone()
+    }
+
     /// `GetMinTurningRadius`: the declared minimum turning radius in metres,
     /// or 20 when the vehicle file has none.
     pub fn min_turning_radius(&self) -> f64 {

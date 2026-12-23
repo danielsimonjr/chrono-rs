@@ -9468,6 +9468,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
     return {
         world, train,
         get time() { return world.time; },
+        // Bytes of the instance memory, for the memory limits of the exports.
+        memoryBytes() { return wasm.memory.buffer.byteLength; },
         // ChPitmanArmShafts: a motor turns shaft C1 against the fixed shaft C, the column joins C1 to A1, a reduction gear
         // joins A1 to A, and A turns with the arm. A null stiffness is a rigid column, else N m/rad. Shaft C is fixed in the
         // world, so the column holds the absolute angle of the arm. The defaults are those of the HMMWV and the mrole.
@@ -9591,7 +9593,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         },
         // ChWheeledVehicle stepped by Synchronize and Advance: a WheeledVehicle manifest with 2WD or 4WD shaft
         // driveline and hub brakes, and optionally the texts of an EngineShafts and a shafts transmission file for
-        // a ChPowertrainAssembly. One such vehicle exists at a time; a new one replaces the old one in this role.
+        // a ChPowertrainAssembly. One such vehicle exists in a world: a second one is refused until reset() or a
+        // checkpoint restore removes the bodies of the first.
         // Fit tires on the bare rims with fitTMeasy and setTireForceLag before the first step.
         addSyncedWheeledVehicle(manifestJson, parts, options = {}) {
             check(typeof wasm.wheeled_sync_add === "function");
