@@ -87,4 +87,30 @@ assert.equal(largestOk.sph.length, 65536);
 const peak = memory.buffer.byteLength;
 assert.ok(peak < 96 * 2 ** 20, `memory ${peak}`);
 await assert.rejects(buildSphProblem(module, { spacing: 1, ops: [{ op: "box", size: [64, 31, 31], pos: [0, 0, 0] }] }));
+
+// Hostile sizes: each request is rejected at once, below 96 MiB, and repeated requests keep the memory bounded.
+const sphere = { kind: "sphere", center: [100, 0, 0], rot: [1, 0, 0, 0], radius: 0.001, dims: [0, 0, 0], length: 0 };
+const hostile = [
+    // A 2x2 image over 1e12 grid columns.
+    { spacing: 1e-6, ops: [{ op: "heightMap", columns: 2, levels: [0, 0, 0, 0], length: 1, width: 1, heightRange: [0, 0], depth: 0, pos: [0, 0, 0] }] },
+    // A depth of 2^31 cells and a height range of -2^31 cells.
+    { spacing: 1, ops: [{ op: "heightMap", columns: 2, levels: [0, 0, 0, 0], length: 1, width: 1, heightRange: [0, 0], depth: 2 ** 31 - 1, pos: [0, 0, 0] }] },
+    { spacing: 1, ops: [{ op: "heightMap", columns: 2, levels: [0, 0, 0, 0], length: 1, width: 1, heightRange: [-(2 ** 31 - 1), 0], depth: 0, uniformDepth: false,
+        pos: [0, 0, 0], sides: 0xFFFF }] },
+    // A cylinder of 2^65 points and a box container of 2^31 cells in Z.
+    { grid: "cylindrical", spacing: 1, ops: [{ op: "cylinder", innerRadius: 0, outerRadius: 2 ** 20 - 2, height: 2 ** 24 - 1, pos: [0, 0, 0], sides: 0xFFFF }] },
+    { spacing: 1, ops: [{ op: "boxContainer", size: [1, 1, 2 ** 31 - 1], pos: [0, 0, 0], sides: 2 }] },
+    // 1024 shapes over 2^20 grid cells.
+    { spacing: 0.01, ops: [{ op: "box", size: [0.1, 0.1, 0.1], pos: [0, 0, 0] },
+        { op: "body", pos: [0, 0, 0], rot: [1, 0, 0, 0], bce: [[0, 0, 0], [1.27, 1.27, 0.63]], shapes: Array(1024).fill(sphere) }] },
+];
+for (let round = 0; round < 3; round++) {
+    for (const h of hostile) {
+        const start = performance.now();
+        await assert.rejects(buildSphProblem(module, h));
+        const ms = performance.now() - start;
+        assert.ok(ms < 2000, `hostile request took ${ms} ms`);
+        assert.ok(memory.buffer.byteLength < 96 * 2 ** 20, `memory ${memory.buffer.byteLength}`);
+    }
+}
 console.log(`sph_problem: ${checked} cases, largest relative error ${largest()}, memory at the largest problem ${peak} bytes`);
