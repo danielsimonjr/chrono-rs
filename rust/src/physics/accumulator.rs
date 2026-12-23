@@ -106,3 +106,41 @@ impl Body {
         self.add_wrench(index, Vec3::ZERO, torque)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Body, System};
+    use crate::math::Vec3;
+
+    fn loaded_body() -> Body {
+        let mut body = Body::new(2., Vec3::ZERO).unwrap();
+        let k = body.add_accumulator().unwrap();
+        assert!(body.accumulate_force(k, Vec3::new(1., 2., 3.), Vec3::ZERO, false));
+        body
+    }
+
+    #[test]
+    fn a_copied_body_starts_without_accumulators() {
+        // ChBodyFrame(const ChBodyFrame&): accumulators are not copied.
+        let body = loaded_body();
+        let copy = body.clone();
+        assert_eq!(copy.accumulator_count(), 0);
+        assert_eq!(body.accumulator_count(), 1);
+        assert_eq!(copy.mass(), body.mass());
+        assert_eq!(copy.position, body.position);
+    }
+
+    #[test]
+    fn a_system_snapshot_keeps_the_accumulators() {
+        let mut system = System::new(Vec3::new(0., 0., -9.81));
+        let id = system.add_body(loaded_body());
+        let snapshot = system.clone();
+        let body = snapshot.body(id).unwrap();
+        assert_eq!(body.accumulator_count(), 1);
+        assert_eq!(body.accumulator(0).unwrap().force, Vec3::new(1., 2., 3.));
+        system.step(1e-3).unwrap();
+        let load = system.applied_load(id).unwrap();
+        assert_eq!(load.force.x, 1.);
+        assert_eq!(load.force.z, 3. - 2. * 9.81);
+    }
+}
