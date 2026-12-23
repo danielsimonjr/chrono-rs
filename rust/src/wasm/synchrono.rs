@@ -797,15 +797,8 @@ pub extern "C" fn syn_point_cloud_proximity(min_range: f64) -> f64 {
         let (pairs, []) = data.as_chunks::<2>() else {
             return f64::NAN;
         };
-        let returns: Vec<_> = pairs
-            .iter()
-            .map(|&[range, intensity]| crate::lidar::Return {
-                range,
-                intensity,
-                ..Default::default()
-            })
-            .collect();
-        lanes::proximity_to_point_cloud(&returns, min_range)
+        // The pairs are read in place: the buffer can hold millions of them.
+        lanes::proximity_to_pairs(pairs.iter().map(|&[r, i]| (r, i)), min_range)
     })
 }
 
