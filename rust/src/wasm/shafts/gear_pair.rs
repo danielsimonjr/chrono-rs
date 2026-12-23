@@ -71,6 +71,30 @@ pub extern "C" fn shaft_elastic_gear(
     })
 }
 
+/// ChShaftsTorsionSpringDamper as compiled in a ChSystem (`Link::torsion_damper_compiled`): stiffness in N m/rad,
+/// damping in N m s/rad and rest phase in rad. Read it with `shaft_elastic_gear_state` at radius 1.
+#[no_mangle]
+pub extern "C" fn shaft_torsion_compiled_add(
+    a: usize,
+    b: usize,
+    stiffness: f64,
+    damping: f64,
+    rest: f64,
+) -> bool {
+    if !TRAIN.with_borrow(has_room) {
+        return false;
+    }
+    TRAIN.with_borrow_mut(|train| {
+        let Some(link) =
+            Link::torsion_damper_compiled(a, b, stiffness, damping, rest, &train.shafts)
+        else {
+            return false;
+        };
+        train.links.push(link);
+        true
+    })
+}
+
 /// The compliant gear fields of link `id`, then `GetContactForce` in N for the radius of A in m given at creation.
 /// Returns 8, or 0 for another link or an invalid radius.
 #[no_mangle]

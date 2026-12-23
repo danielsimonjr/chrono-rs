@@ -49,7 +49,8 @@ pub struct ElasticGear {
     /// the damper acts at the start speeds and again at the end speeds; `ChLoadBase::Update` leaves `Q` and
     /// `GetContactForce` at the speed of B plus 1e-8 rad/s, the last evaluation of the numerical Jacobian
     /// (ChLoad.cpp:45-51, :449-457); and `ComputeQ` reads the stored speed of a fixed shaft. False, the default, takes one
-    /// Newton iteration of the implicit Euler method (`-dt R v0` included), at the state, with a fixed shaft at rest.
+    /// Newton iteration of the implicit Euler method (`-dt R v0` included), at the state, with a fixed shaft at rest
+    /// for the step; the loads still read its stored speed.
     pub compiled_quirks: bool,
 }
 

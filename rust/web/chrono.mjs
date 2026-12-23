@@ -8940,10 +8940,15 @@ function shaftApi(wasm, coupled) {
                 reactions: [ta, tb], bilateralConstraints, spring: size === 11 ? [stiffness, damping] : null };
         },
         // Rest is the unloaded angle of shaft A relative to B in radians.
-        addTorsion(a, b, stiffness, damping = 0, rest = 0) {
+        // ChShaftsTorsionSpringDamper. With compiledQuirks it steps as in a compiled ChSystem (the load of the last
+        // evaluation of its numerical Jacobian, at the speed of B plus 1e-8 rad/s, and no -dt R v0 term); read that link
+        // with elasticGearState(id, 1), whose torques[0] is GetTorque.
+        addTorsion(a, b, stiffness, damping = 0, rest = 0, { compiledQuirks = false } = {}) {
             endpoints(a, b);
-            check([stiffness, damping, rest].every(Number.isFinite) && stiffness >= 0 && damping >= 0);
-            check(wasm.shaft_torsion_add(a, b, stiffness, damping, rest) === counts.links);
+            check([stiffness, damping, rest].every(Number.isFinite) && stiffness >= 0 && damping >= 0 &&
+                typeof compiledQuirks === "boolean");
+            if (compiledQuirks) check(wasm.shaft_torsion_compiled_add(a, b, stiffness, damping, rest));
+            else check(wasm.shaft_torsion_add(a, b, stiffness, damping, rest) === counts.links);
             return counts.links++;
         },
         torsionState(id) {
