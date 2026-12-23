@@ -119,7 +119,10 @@ template <class P, class V, class F> void property(int kind, V a, V b, F print) 
 // vectors N_u and N_v with BasisEvaluate and then read N_u(1, i) and N_u(2, i)
 // out of bounds (ChBasisToolsBSpline.h:273, :310, ChBasisToolsNurbs.h:215, :270),
 // so only R of BasisEvaluate is a usable reference. The derivatives here use
-// the C++ formulas with the tables of the compiled curve function.
+// the C++ formulas with the tables of the compiled curve function, except the
+// mixed NURBS term: ChBasisToolsNurbs.h:310-313 pairs N_u' N_v with dW/du and
+// N_u N_v' with dW/dv; here each takes the other weight derivative, as the
+// quotient rule gives.
 void bases(bool rational, double u, double v) {
     const int p = 2, n = 3;
     ChVectorDynamic<> ku(7), kv(7);

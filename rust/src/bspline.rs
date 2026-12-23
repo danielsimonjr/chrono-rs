@@ -234,8 +234,11 @@ pub struct SurfaceBasis {
 ///
 /// The compiled derivative overloads fill one-row vectors and read rows 1 and
 /// 2 of them (ChBasisToolsBSpline.h:273 and :310, ChBasisToolsNurbs.h:215 and
-/// :270), so there is no compiled result to
-/// match: these are the derivatives that C++ documents.
+/// :270), so there is no compiled result to match: these are the exact
+/// derivatives of `R`. They follow the C++ formulas except the mixed NURBS
+/// term, where ChBasisToolsNurbs.h:310-313 multiplies `N_u' N_v` by `dW/du`
+/// and `N_u N_v'` by `dW/dv`; the derivative of the quotient pairs each with
+/// the other weight derivative, as here.
 pub fn surface_basis(
     [bu, bv]: [&Basis; 2],
     [u, v]: [f64; 2],
@@ -365,7 +368,43 @@ impl Basis {
 
 #[cfg(test)]
 mod tests {
-    use super::Basis;
+    use super::{surface_basis, Basis};
+
+    /// The first and second derivatives of a rational surface basis against
+    /// central differences of `R` and of the first derivatives. This checks
+    /// the mixed term, where the C++ text pairs the weight derivatives the
+    /// other way (ChBasisToolsNurbs.h:310-313).
+    #[test]
+    fn surface_derivatives_match_finite_differences() {
+        let b = Basis::new(2, 4, None).unwrap();
+        let weights: Vec<f64> = (0..16).map(|k| 0.5 + f64::from(k * 7 % 5) * 0.4).collect();
+        let at = |u: f64, v: f64, d| surface_basis([&b, &b], [u, v], Some(&weights), d).unwrap();
+        let (u, v, h) = (0.3, 0.7, 1e-5);
+        let exact = at(u, v, 2);
+        let central = |row: usize, du: f64, dv: f64| -> Vec<f64> {
+            let (p, m) = (at(u + du, v + dv, 1), at(u - du, v - dv, 1));
+            p.rows[row]
+                .iter()
+                .zip(&m.rows[row])
+                .map(|(a, b)| (a - b) / (2. * h))
+                .collect()
+        };
+        let cases = [
+            (1, central(0, h, 0.)),
+            (2, central(0, 0., h)),
+            (3, central(1, h, 0.)),
+            (4, central(2, 0., h)),
+            (5, central(1, 0., h)),
+            (5, central(2, h, 0.)),
+        ];
+        let mut worst = 0_f64;
+        for (row, want) in cases {
+            for (a, b) in exact.rows[row].iter().zip(&want) {
+                worst = worst.max((a - b).abs());
+            }
+        }
+        assert!(worst < 1e-6, "{worst:e}");
+    }
 
     #[test]
     fn cubic_bernstein_and_higher_derivatives() {
