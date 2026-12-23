@@ -555,6 +555,9 @@ impl System {
         balance: &mut [MeshBodyImpulse],
     ) -> Result<MeshGroupStep, MeshStepError> {
         self.step_failure = None;
+        if self.sleeping_in_use() {
+            return Err(UnsupportedScene);
+        }
         let end = self.time + dt;
         if !end.is_finite()
             || end <= self.time

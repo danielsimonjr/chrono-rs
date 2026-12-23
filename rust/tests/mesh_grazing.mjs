@@ -2,6 +2,13 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
 
+// The generator of this scene uses no envelope unless a case sets one.
+function addSharp(world, spec = {}) {
+    const id = world.addBody(spec);
+    world.setCollisionEnvelope(id, 0);
+    return id;
+}
+
 const wasm = new WebAssembly.Module(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const rows = (await readFile(new URL("mesh-grazing.csv", import.meta.url), "utf8"))
@@ -23,7 +30,7 @@ function setup(w, reverse, sign, scenario) {
     w.setMeshContactMode("scalar");
     w.setJointSolver("bb-contact");
     w.setNsc({ friction: .0625, restitution: 0, recovery: 1, maxRecoverySpeed: .02 });
-    for (const body of reverse ? [rotor, plate] : [plate, rotor]) w.addBody(body);
+    for (const body of reverse ? [rotor, plate] : [plate, rotor]) addSharp(w, body);
     const halfAngle = -sign * (scenario === 2 ? .8 : .625) * 16 * dt;
     w.setReferenceToWorld(1 - reverse, { position: [0, 0, .1875 - [4e-6, -4e-6, 1.25e-6][scenario]],
         rotation: [Math.cos(halfAngle), 0, Math.sin(halfAngle), 0] });
@@ -108,8 +115,8 @@ ordinary.reset([0, 0, 0]);
 ordinary.setMeshContactMode("scalar");
 ordinary.setJointSolver("bb-contact");
 ordinary.setNsc({});
-ordinary.addBody(plate);
-const tiny = ordinary.addBody({mass:3, position:[0, 0, 2], inertia:[1, 1, 1],
+addSharp(ordinary, plate);
+const tiny = addSharp(ordinary, {mass:3, position:[0, 0, 2], inertia:[1, 1, 1],
     mesh:shape([[0, 0, 0], [-1e-7, 0, 0], [0, 1e-7, 0]])});
 ordinary.setAngularVelocity(tiny, [0, 0, 1025*2*Math.PI/dt]);
 ordinary.applyForceAt(tiny, load, add([0, 0, 2], arm));

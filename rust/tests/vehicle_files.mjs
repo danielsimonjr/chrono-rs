@@ -143,6 +143,8 @@ async function probeChassis(sim, id, point, recess) {
     restored.restore(sim.checkpoint());
     assert.deepEqual(restored.checkpoint(), sim.checkpoint());
     const { world } = restored;
+    // The analytic contact of the probe sphere with the chassis mesh, as the native chassis test.
+    world.setMeshContactMode("auto");
     const gap = world.addBody({ radius: 0.01, position: recess });
     const probe = world.addBody({ radius: 0.01, position: point });
     const hits = world.contacts();

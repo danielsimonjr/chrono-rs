@@ -1,10 +1,12 @@
 //! The driveline classes of the ARTcar, BMW E90, CityBus, FEDA, Gator, G500,
 //! Generic, HMMWV, Jeep Cherokee and Sedan models, then of the Duro, Kraz, MTV
-//! and Unimog U401 models, against their
+//! and Unimog U401 models, then of the MAN, mrole and UAZBUS
+//! models, against their
 //! descriptions in [chrono_rs::vehicle_models], read by the existing
 //! ShaftSpec and SimpleDriveline readers. Generator:
 //! src/tests/rust/models-drivelines.sh. Columns: variant, kind (0
-//! ShaftsDriveline2WD, 1 ShaftsDriveline4WD, 2 SimpleDriveline), then 16
+//! ShaftsDriveline2WD, 1 ShaftsDriveline4WD, 2 SimpleDriveline, 3
+//! SimpleDrivelineXWD), then 16
 //! values, zero padded (see the generator).
 //!
 //! The shaft drivelines are installed on a fixed chassis and read back from
@@ -26,7 +28,7 @@ use chrono_rs::{
     vehicle_models,
 };
 
-const CLASSES: [&str; 20] = [
+const CLASSES: [&str; 29] = [
     "BMW_E90_Driveline",
     "CityBus_Driveline2WD",
     "Gator_Driveline2WD",
@@ -48,8 +50,20 @@ const CLASSES: [&str; 20] = [
     "FMTV_Driveline4WD",
     "U401_Driveline4WD",
     "FMTV_SimpleDriveline",
+    // Block of the MAN, mrole and UAZBUS drivelines.
+    "mrole_Driveline2WD",
+    "UAZBUS_Driveline2WD",
+    "MAN_5t_Driveline4WD",
+    "mrole_Driveline4WD",
+    "UAZBUS_Driveline4WD",
+    "MAN_5t_SimpleDriveline",
+    "mrole_SimpleDriveline",
+    "MAN_5t_SimpleDrivelineXWD",
+    "mrole_SimpleDrivelineXWD",
 ];
-const KINDS: [usize; 20] = [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 2, 2, 0, 1, 1, 1, 1, 2];
+const KINDS: [usize; 29] = [
+    0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 2, 2, 0, 1, 1, 1, 1, 2, 0, 0, 1, 1, 1, 2, 2, 3, 3,
+];
 
 fn capacity(train: &Train, id: usize) -> f64 {
     let Link::Clutch { capacity, .. } = train.links[id] else {
@@ -125,6 +139,13 @@ fn shaft_values(text: &str, wheels: usize) -> Vec<f64> {
     v
 }
 
+fn xwd_values(text: &str) -> Vec<f64> {
+    let SimpleDriveline::Xwd { bias } = SimpleDriveline::from_json(text).unwrap() else {
+        panic!("not an XWD simple driveline")
+    };
+    vec![bias]
+}
+
 fn simple_values(text: &str) -> Vec<f64> {
     let SimpleDriveline::Simple(model) = SimpleDriveline::from_json(text).unwrap() else {
         panic!("not a two-axle simple driveline")
@@ -148,7 +169,8 @@ fn model_drivelines_match_cpp() {
         let mut actual = match kind {
             0 => shaft_values(&json, 2),
             1 => shaft_values(&json, 4),
-            _ => simple_values(&json),
+            2 => simple_values(&json),
+            _ => xwd_values(&json),
         };
         if kind == 1 {
             actual[9] = row[2 + 9];

@@ -2,6 +2,13 @@ import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {createSystem} from "../web/chrono.mjs";
 
+// The generator of this scene uses no envelope unless a case sets one.
+function addSharp(world, spec = {}) {
+    const id = world.addBody(spec);
+    world.setCollisionEnvelope(id, 0);
+    return id;
+}
+
 const source=await WebAssembly.compile(await readFile(process.argv[2] ??
     "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const world=await createSystem(source);
@@ -21,7 +28,7 @@ function scene(mode,reverse) {
         if(!role && mode) triangles.push([0,2,3]);
         if(role && mode===2) {vertices.push([-.25,0,.25]);triangles.push([1,0,3]);}
         const shape=role && mode===3 ? {radius:.0625} : {mesh:{vertices,triangles,sweepRadius:.0625}};
-        world.addBody({mass:1,position:[0,0,0],fixed:!role,...shape});
+        addSharp(world, {mass:1,position:[0,0,0],fixed:!role,...shape});
     }
     world.registerBroadphaseCallback((a,b)=>{events.push([a,b,0]);return true;});
     world.registerNarrowphaseCallback(({a,b})=>{

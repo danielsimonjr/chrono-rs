@@ -51,15 +51,15 @@ impl SystemDescriptor {
                 .get(cursor..row)
                 .ok_or(InvalidInput)?
                 .iter()
-                .filter(|r| !r.disabled)
+                .filter(|r| r.flags.is_active())
             {
-                if r.unilateral {
+                if r.flags.is_unilateral() {
                     values[offset] = values[offset].max(0.);
                 }
                 offset += 1;
             }
             let first = self.rows.get(row).ok_or(InvalidInput)?;
-            if first.disabled {
+            if !first.flags.is_active() {
                 return Err(InvalidInput);
             }
             let width = match rule {
@@ -81,7 +81,7 @@ impl SystemDescriptor {
                     let group = self.rows[row..].get(..width).ok_or(InvalidInput)?;
                     if group
                         .iter()
-                        .any(|r| r.disabled || r.variables != first.variables)
+                        .any(|r| !r.flags.is_active() || r.variables != first.variables)
                     {
                         return Err(InvalidInput);
                     }
@@ -100,8 +100,8 @@ impl SystemDescriptor {
             cursor = row + width;
             offset += width;
         }
-        for r in self.rows[cursor..].iter().filter(|r| !r.disabled) {
-            if r.unilateral {
+        for r in self.rows[cursor..].iter().filter(|r| r.flags.is_active()) {
+            if r.flags.is_unilateral() {
                 values[offset] = values[offset].max(0.);
             }
             offset += 1;

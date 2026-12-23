@@ -26,6 +26,8 @@ f 7 10 11 8
 f 8 11 12 9`);
 const g = 9.81, dt = 0.001, initial = 0.65, radius = 0.125;
 const world = await createSystem(source, [0, 0, -g]);
+// One merged patch per groove face: the analytic contact of the spring-damper law, not the per-triangle default.
+world.setMeshContactMode("auto");
 world.setFriction(0.25, 0.015);
 const track = world.addBody({ fixed: true, mesh });
 world.setOrientation(track, [10, 0, 1, 0]);

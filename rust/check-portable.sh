@@ -83,6 +83,8 @@ assert.equal(world.scmLoad(body).force[2], 8);
 assert.equal(world.scmNode(0, 0).level, 0.5);
 
 const shellWorld = await createSystem(wasm, [0, 0, 0]);
+// One merged patch under the sphere: the analytic contact path, not the per-triangle Bullet default.
+shellWorld.setMeshContactMode("auto");
 const floorMesh = shellWorld.addBody({
     fixed: true,
     mesh: {
@@ -100,6 +102,7 @@ assert.ok(Math.abs(meshHits[0].depth + 0.125) < 1e-14);
 assert.ok(Math.abs(meshReaction - 1250) < 1e-10);
 
 const rollers = await createSystem(wasm, [0, 0, 0]);
+rollers.setMeshContactMode("auto");
 rollers.addBody({
     fixed: true,
     mesh: {

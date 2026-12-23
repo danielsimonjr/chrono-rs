@@ -36,6 +36,8 @@ fn simultaneous_spins_and_offset_origins_match_chrono_auxref() {
         let p = |k: usize| Vec3::new(v[k], v[k + 1], v[k + 2]);
         let pose = |k: usize| Frame::new(p(k), Quat::new(v[k + 3], v[k + 4], v[k + 5], v[k + 6]));
         let mut world = System::new(-9.81 * Z);
+        // This test checks the analytic contact path, not the Bullet default.
+        world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
         for k in [2, 24] {
             let mut body = Body::new(1., p(k + 2)).unwrap();
             body.fixed = v[k] != 0.;
@@ -98,6 +100,7 @@ fn simultaneous_spins_and_offset_origins_match_chrono_auxref() {
 
 fn scene() -> System {
     let mut world = System::new(O);
+    world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
     for points in [[-X, X, Y - Z], [-Y, Y, X + Z]] {
         let mut body = Body::new(1., O).unwrap();
         body.mesh = Some(surface(points.to_vec(), vec![[0, 1, 2]]));
@@ -174,6 +177,7 @@ fn intersecting_cores_and_invalid_requests() {
 #[test]
 fn stepping_to_a_rotating_reference_hit_preserves_discrete_response() {
     let mut world = System::new(O);
+    world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
     let mut floor = Body::new(1., O).unwrap();
     floor.mesh = Some(surface(
         vec![-4. * Y - 4. * Z, 4. * Y - 4. * Z, 4. * Z],

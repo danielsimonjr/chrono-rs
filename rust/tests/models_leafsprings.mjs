@@ -1,5 +1,6 @@
 // The tube axle classes (CityBus_LeafspringAxle, then the leaf spring, toe-bar leaf spring, De Dion, push
-// pipe and solid three-link axles of the Duro, Kraz, MTV and Unimog U401) against the descriptions that
+// pipe and solid three-link axles of the Duro, Kraz, MTV and Unimog U401, then UAZBUS_LeafspringAxle, the
+// toe-bar axles of the CityBus and UAZBUS and UAZBUS_SAELeafspringAxle) against the descriptions that
 // createVehicleModels returns through Wasm: the same CSVs as models_leafsprings.rs. Generator:
 // src/tests/rust/models-leafsprings.sh.
 // Geometry: addLeafspringAxle, addGuidedAxle or addTruckAxle on a fixed chassis puts the spindles at their
@@ -8,7 +9,9 @@
 // or triangle and longitudinal links to the world (a toe-bar axle steers from a body of 1 kg at the chassis
 // point of its drag link). The
 // spring and shock lengths at installation are the distances between their
-// hardpoints.
+// hardpoints. The SAE axle (addSaeAxle) also puts its leaves, clamps and
+// shackle at the middles of their points, and its rotational springs give the
+// torques of the class at the sampled angles and rates.
 // Forces: the Spring and Shock objects of the description are installed by
 // addTsda between a fixed body and a free body at the sampled length, moving
 // apart at the sampled speed; springState gives the force, which must be that
@@ -26,12 +29,16 @@ const read = name => readFile(new URL(name, import.meta.url), "utf8")
     .then(text => text.trim().split("\n").map(line => line.split(",").map(Number)));
 const rows = await read("models-leafsprings.csv"), forces = await read("models-leafsprings-forces.csv");
 const steering = await read("models-leafsprings-steering.csv"), guides = await read("models-leafsprings-guides.csv");
+const sae = new Map((await read("models-leafsprings-sae.csv")).map(([n, ...t]) => [n, t]));
+const torques = await read("models-leafsprings-sae-torques.csv");
 // Classes in the order of the generator.
 const classes = ["CityBus_LeafspringAxle", "Kraz_tractor_FrontSuspension", "Kraz_tractor_RearSuspension",
     "Kraz_trailer_Suspension", "FMTV_ToebarLeafspringAxle", "LMTV_LeafspringAxle", "MTV_LeafspringAxle1",
     "MTV_LeafspringAxle2", "Duro_DeDionAxle", "Duro_ToeBarDeDionAxle", "U401_PushPipeAxle", "U401_ToeBarPushPipeAxle",
-    "MTV_Solid3LinkAxle1", "MTV_Solid3LinkAxle2"];
+    "MTV_Solid3LinkAxle1", "MTV_Solid3LinkAxle2", "UAZBUS_LeafspringAxle", "CityBus_ToeBarLeafspringAxle",
+    "UAZBUS_ToeBarLeafspringAxle", "UAZBUS_SAELeafspringAxle"];
 assert.equal(rows.length, classes.length);
+assert.deepEqual([...sae.keys()], [17]);
 const tolerance = 1e-12;
 let worst = 0, count = 0;
 const close = (actual, expected, label) => {
@@ -52,7 +59,7 @@ for (const [n, row] of rows.entries()) {
     const bare = world.massProperties().mass;
     const template = d.Template.replace(/^ToeBar/, "");
     const add = { LeafspringAxle: "addLeafspringAxle", PushPipeAxle: "addGuidedAxle", DeDionAxle: "addGuidedAxle",
-        SolidThreeLinkAxle: "addTruckAxle" }[template];
+        SolidThreeLinkAxle: "addTruckAxle", SAELeafspringAxle: "addSaeAxle" }[template];
     // A toe-bar axle needs the steering link of a rotary arm on the chassis side.
     const link = d.Draglink ? world.addBody({ mass: 1, position: d.Draglink["Location Chassis"] }) : undefined;
     const linkMass = link === undefined ? 0 : 1;
@@ -65,7 +72,41 @@ for (const [n, row] of rows.entries()) {
     let mass = 2 * v[0] + v[9];
     const s = steering.find(r => r[0] === n), g = guides.find(r => r[0] === n);
     assert.equal(s !== undefined, d.Knuckle !== undefined, name);
-    if (s) mass += 2 * s[1] + s[21] + s[29];
+    if (s) {
+        mass += 2 * s[1] + s[21] + s[29];
+        // Knuckle COM at 2 to 4, mirrored in Y on the right side.
+        const [kl, kr] = axle.steering.knuckles, com = s.slice(2, 5);
+        world.state(kl).position.forEach((x, k) => close(x, com[k], `${name} left knuckle ${k}`));
+        world.state(kr).position.forEach((x, k) => close(x, k === 1 ? -com[k] : com[k], `${name} right knuckle ${k}`));
+    }
+    const l = sae.get(n);
+    assert.equal(l !== undefined, template === "SAELeafspringAxle", name);
+    if (l) {
+        // Front hanger 0, rear hanger 3, clamps 6 and 9, shackle 12; masses of
+        // the front and rear leaves, the half clamp and the shackle at 15, 19, 23, 27.
+        mass += 2 * (l[15] + l[19] + 2 * l[23] + l[27]);
+        const at = i => l.slice(i, i + 3), mid = (a, b) => a.map((x, k) => (x + b[k]) / 2);
+        const side = axle.sides[0], middle = mid(at(6), at(9));
+        const places = [[side.leaves[0], mid(at(6), at(0))], [side.leaves[1], mid(at(9), at(12))],
+            [side.clamps[0], mid(at(6), middle)], [side.clamps[1], mid(at(9), middle)],
+            [side.shackle, mid(at(12), at(3))]];
+        for (const [body, point] of places)
+            world.state(body).position.forEach((x, k) => close(x, point[k], `${name} body ${body} ${k}`));
+        const springs = [[side.lateral[0], axle.tube, [0, 0, 1]], [side.lateral[1], axle.tube, [0, 0, 1]],
+            [side.vertical[0], side.leaves[0], [0, -1, 0]], [side.vertical[1], side.leaves[1], [0, -1, 0]]];
+        for (const [variant, spring, angle, rate, cls] of torques) {
+            assert.equal(variant, n);
+            const [id, other, axis] = springs[spring];
+            const sin = Math.sin(angle / 2);
+            world.setOrientation(other, [Math.cos(angle / 2), ...axis.map(a => a * sin)]);
+            world.setAngularVelocity(other, axis.map(a => a * rate));
+            const torque = world.torsionState(id).torques[1].reduce((sum, t, k) => sum + t * axis[k], 0);
+            close(torque, cls, `${name} spring ${spring} at ${angle} rad, ${rate} rad/s`);
+            world.setOrientation(other, [1, 0, 0, 0]);
+            world.setAngularVelocity(other, [0, 0, 0]);
+        }
+        assert.equal(torques.length, 48);
+    }
     if (g) mass += [g[6], g[5] + 2 * g[6], g[2] + 2 * g[12]][g[1]];
     close(world.massProperties().mass - bare - linkMass, mass, `${name} mass`);
     // Spring chassis and axle points at 17 and 20, shock at 23 and 26.
@@ -77,7 +118,8 @@ for (const [n, row] of rows.entries()) {
 
 let gaps = 0;
 for (const [variant, element, length, velocity, cls, template] of forces) {
-    const d = JSON.parse(models.json(classes[variant])), laws = [JSON.stringify(d.Spring), JSON.stringify(d.Shock)];
+    const d = JSON.parse(models.json(classes[variant]));
+    const laws = [JSON.stringify(d.Spring ?? d["Auxiliary Spring"]), JSON.stringify(d.Shock)];
     const w = await createSystem(module, [0, 0, 0]);
     const a = w.addBody({ fixed: true });
     const b = w.addBody({ mass: 1, position: [0, 0, length] });

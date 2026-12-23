@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<precice-configuration>
+  <mesh name="BodyRefs" dimensions="3" />
+  <mesh name="BodyPoints" dimensions="3" />
+  <mesh name="PlaneRefs" dimensions="2" />
+  <mesh name="PlanePoints" dimensions="2" />
+  <mesh name="FluidMesh" dimensions="3" />
+  <participant name="Fluid">
+    <provide-mesh name="FluidMesh" />
+  </participant>
+  <participant name="Solid3">
+    <provide-mesh name="BodyRefs" />
+    <provide-mesh name="BodyPoints" />
+    <read-data name="Force" mesh="BodyRefs" />
+    <read-data name="Torque" mesh="BodyRefs" />
+    <write-data name="Position" mesh="BodyRefs" />
+    <write-data name="Rotation" mesh="BodyRefs" />
+    <write-data name="Displacement" mesh="BodyRefs" />
+    <write-data name="Velocity" mesh="BodyRefs" />
+    <write-data name="AngularVelocity" mesh="BodyRefs" />
+    <write-data name="Acceleration" mesh="BodyRefs" />
+    <write-data name="AngularAcceleration" mesh="BodyRefs" />
+    <read-data name="Force" mesh="BodyPoints" />
+    <read-data name="Torque" mesh="BodyPoints" />
+    <write-data name="Position" mesh="BodyPoints" />
+    <write-data name="Rotation" mesh="BodyPoints" />
+    <write-data name="Displacement" mesh="BodyPoints" />
+    <write-data name="Velocity" mesh="BodyPoints" />
+    <write-data name="Acceleration" mesh="BodyPoints" />
+  </participant>
+  <participant name="Solid2">
+    <provide-mesh name="PlaneRefs" />
+    <provide-mesh name="PlanePoints" />
+    <read-data name="Force2D" mesh="PlaneRefs" />
+    <read-data name="Torque2D" mesh="PlaneRefs" />
+    <write-data name="Position2D" mesh="PlaneRefs" />
+    <write-data name="Rotation2D" mesh="PlaneRefs" />
+    <write-data name="Displacement2D" mesh="PlaneRefs" />
+    <write-data name="Velocity2D" mesh="PlaneRefs" />
+    <write-data name="AngularVelocity2D" mesh="PlaneRefs" />
+    <write-data name="Acceleration2D" mesh="PlaneRefs" />
+    <write-data name="AngularAcceleration2D" mesh="PlaneRefs" />
+    <read-data name="Force2D" mesh="PlanePoints" />
+    <read-data name="Torque2D" mesh="PlanePoints" />
+    <write-data name="Position2D" mesh="PlanePoints" />
+    <write-data name="Displacement2D" mesh="PlanePoints" />
+    <write-data name="Velocity2D" mesh="PlanePoints" />
+    <write-data name="Acceleration2D" mesh="PlanePoints" />
+  </participant>
+  <coupling-scheme:serial-implicit>
+    <participants first="Fluid" second="Solid3" />
+    <time-window-size value="0.05" />
+  </coupling-scheme:serial-implicit>
+  <coupling-scheme:serial-explicit>
+    <participants first="Fluid" second="Solid2" />
+    <time-window-size value="0.05" />
+  </coupling-scheme:serial-explicit>
+</precice-configuration>

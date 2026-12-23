@@ -32,6 +32,8 @@ fn triangle(z: f64, fixed: bool, radius: f64) -> Body {
 
 fn scene(mut support: Body, mut probe: Body, reverse: bool) -> System {
     let mut system = System::new(Vec3::ZERO);
+    // This test checks the analytic contact path, not the Bullet default.
+    system.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
     system.set_nsc(Some(Nsc {
         friction: 0.,
         recovery: 1.,
@@ -47,6 +49,56 @@ fn scene(mut support: Body, mut probe: Body, reverse: bool) -> System {
     system.add_body(support);
     system.add_body(probe);
     system
+}
+
+#[test]
+fn bodies_start_with_the_suggested_envelope_and_clamped_margin_of_chsystemnsc() {
+    // ChSystemNSC.cpp:41-42 suggest an envelope of 0.03 m and a safe margin of 0.01 m.
+    // Bullet rounds boxes and cylinders by the unclamped margin; a shape whose
+    // shortest half-extent does not exceed it keeps the clamps of
+    // ChCollisionModelBullet.cpp:137 (a tenth of the shortest box side) and :147
+    // (a fifth of the smaller of radius and half-height).
+    assert_eq!(Body::NSC_ENVELOPE, 0.03);
+    assert_eq!(Body::SAFE_MARGIN, 0.01);
+    let plain = Body::new(1., Vec3::ZERO).unwrap();
+    assert_eq!(plain.collision_envelope, 0.03);
+    assert_eq!(
+        (plain.mesh_box_margin, plain.mesh_cylinder_margin),
+        (0., 0.)
+    );
+    let wide = Body::cuboid(1., Vec3::ZERO, Vec3::new(1., 2., 0.5)).unwrap();
+    assert_eq!(wide.mesh_box_margin, 0.01);
+    let thin = Body::cuboid(1., Vec3::ZERO, Vec3::new(1., 0.04, 0.5)).unwrap();
+    assert_eq!(thin.mesh_box_margin, 0.01);
+    let plate = Body::cuboid(1., Vec3::ZERO, Vec3::new(1., 0.02, 0.5)).unwrap();
+    assert_eq!(plate.mesh_box_margin, 0.1 * 0.02);
+    let wheel = Body::cylinder(1., Vec3::ZERO, 0.5, 0.25).unwrap();
+    assert_eq!(wheel.mesh_cylinder_margin, 0.01);
+    let disk = Body::cylinder(1., Vec3::ZERO, 0.5, 0.02).unwrap();
+    assert_eq!(disk.mesh_cylinder_margin, 0.2 * 0.01);
+    let rod = Body::cylinder(1., Vec3::ZERO, 0.008, 1.).unwrap();
+    assert_eq!(rod.mesh_cylinder_margin, 0.2 * 0.008);
+    for body in [&wide, &thin, &plate, &wheel, &disk, &rod] {
+        assert_eq!(body.collision_envelope, 0.03);
+    }
+    // Spheres and capsules keep their radius as the Bullet margin.
+    let capsule = Body::capsule(1., Vec3::ZERO, 0.25, 0.5).unwrap();
+    assert_eq!(
+        (capsule.mesh_box_margin, capsule.mesh_cylinder_margin),
+        (0., 0.)
+    );
+    // The SMC envelope of ChSystemSMC.cpp:50 is zero: the envelope acts in NSC only.
+    let mut world = System::new(-9.81 * Vec3::Z);
+    world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
+    let mut floor = Body::cuboid(1., -0.5 * Vec3::Z, Vec3::new(4., 4., 1.)).unwrap();
+    floor.fixed = true;
+    world.add_body(floor);
+    world.add_body(sphere(0.5 + 0.02));
+    world.step(1e-3).unwrap();
+    assert!(world.contact_reports().is_empty());
+    assert!(world.set_nsc(Some(Nsc::default())));
+    world.step(1e-3).unwrap();
+    assert_eq!(world.contact_reports().len(), 1);
 }
 
 #[test]
@@ -116,6 +168,7 @@ fn zero_envelope_tangency_rebounds_only_in_coupled_nsc() {
     let floor = Body::cuboid(2., -0.5 * Vec3::Z, Vec3::new(8., 4., 1.)).unwrap();
     for mut support in [sphere(-0.5), floor] {
         support.fixed = true;
+        support.collision_envelope = 0.;
         for reverse in [false, true] {
             for (solver, material, gap, rebound) in [
                 (coupled, Some(nsc), 0., true),
@@ -125,9 +178,11 @@ fn zero_envelope_tangency_rebounds_only_in_coupled_nsc() {
                 (Solver::Psor, None, 0., false),
             ] {
                 let mut world = System::new(Vec3::ZERO);
+                world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
                 world.joint_solver = solver;
                 assert!(world.set_nsc(material));
                 let mut ball = sphere(0.5 + gap);
+                ball.collision_envelope = 0.;
                 ball.velocity = -Vec3::Z;
                 let mut pair = [support.clone(), ball];
                 if reverse {
@@ -256,10 +311,16 @@ fn swept_mesh_capsule_end_cap_on_a_shared_edge() {
 #[test]
 fn mesh_breaking_threshold_requires_overlapping_child_bounds() {
     let mut world = System::new(Vec3::ZERO);
+    world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
     world.set_nsc(Some(Nsc::default()));
     world.joint_solver = Solver::BarzilaiBorweinContact;
-    world.add_body(triangle(0., true, 4. * E));
-    let id = world.add_body(sphere(0.5 + 5. * E));
+    // The breaking distance of a zero envelope: 0.3 times the sweep.
+    let mut fixed = triangle(0., true, 4. * E);
+    fixed.collision_envelope = 0.;
+    world.add_body(fixed);
+    let mut ball = sphere(0.5 + 5. * E);
+    ball.collision_envelope = 0.;
+    let id = world.add_body(ball);
     assert!(world.contacts().unwrap().is_empty());
     // Approach the lower edge obliquely. A gap of E is inside 0.3 * 4E.
     let edge = Vec3::new(0., -2., 0.);
@@ -285,6 +346,7 @@ fn parallel_capsule_uses_bullet_support_order_for_the_moment_arm() {
     probe.velocity = -2. * Vec3::Z;
     for (reverse, arm) in [(false, 0.25), (true, 0.1)] {
         let mut system = System::new(Vec3::ZERO);
+        system.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
         system.set_nsc(Some(Nsc {
             friction: 0.,
             recovery: 1.,

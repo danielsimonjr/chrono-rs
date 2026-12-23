@@ -3,6 +3,15 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
 
+// The generator of this scene uses no envelope and no margin unless a case sets them.
+function addSharp(world, spec = {}) {
+    const id = world.addBody(spec);
+    world.setCollisionEnvelope(id, 0);
+    if (spec.box !== undefined) world.setMeshBoxMargin(id, 0);
+    if (spec.cylinder !== undefined) world.setMeshCylinderMargin(id, 0);
+    return id;
+}
+
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-7, a + " != " + b);
@@ -15,10 +24,12 @@ const tilted = [2 / Math.sqrt(5), 0, 1 / Math.sqrt(5), 0];
 
 async function scene(rotation, height) {
     const world = await createSystem(module);
-    const floor = world.addBody({ fixed: true, mesh: {
+    // This test checks the analytic contact path, not the Bullet default.
+    world.setMeshContactMode("auto");
+    const floor = addSharp(world, { fixed: true, mesh: {
         vertices: [[-4, -4, 0], [4, -4, 0], [0, 4, 0]], triangles: [[0, 1, 2]], sweepRadius,
     } });
-    const id = world.addBody({ cylinder: [radius, 2 * half], mass: 2, position: [0, 0, height] });
+    const id = addSharp(world, { cylinder: [radius, 2 * half], mass: 2, position: [0, 0, height] });
     world.setOrientation(id, rotation);
     return { world, floor, id };
 }
@@ -51,6 +62,7 @@ const support = (4 * radius + 3 * half) / 5;
     assert.deepEqual(world.checkpoint(), sharp);
     world.restore(rounded);
     const replay = await createSystem(module);
+    replay.setMeshContactMode("auto");
     replay.restore(rounded);
     for (const sim of [world, replay]) {
         assert.equal(sim.meshCylinderMargin(id), margin);
