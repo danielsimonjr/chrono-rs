@@ -3,12 +3,12 @@
 use super::geometry::{DATA, INPUT};
 use crate::{
     math::Vec3,
-    rays::{Material, TextureMap, MAX_TEXTURE_NAME},
+    rays::{BsdfType, Material, TextureMap, MAX_TEXTURE_NAME},
 };
 use std::cell::RefCell;
 
 /// Values written by `visual_material_get`.
-const VALUES: usize = 27;
+const VALUES: usize = 36;
 
 thread_local! {
     static MATERIAL: RefCell<Material> = RefCell::new(Material::default());
@@ -25,7 +25,7 @@ pub extern "C" fn visual_material_reset() {
 /// 7 illumination model, 8 Fresnel exponent, 9 Fresnel maximum,
 /// 10 Fresnel minimum, 11 roughness, 12 metallic, 13 anisotropy,
 /// 14 specular workflow (a ≠ 0), 15 texture scale (a, b), 16 class id,
-/// 17 instance id. Returns 1, or 0 with the material unchanged when
+/// 17 instance id, 18 BSDF type (index of ChVisualBSDFType). Returns 1, or 0 with the material unchanged when
 /// ChVisualMaterial ignores the value.
 #[no_mangle]
 pub extern "C" fn visual_material_set(field: u32, a: f64, b: f64, c: f64) -> u32 {
@@ -54,14 +54,18 @@ pub extern "C" fn visual_material_set(field: u32, a: f64, b: f64, c: f64) -> u32
             15 => m.set_texture_scale(a, b),
             16 => id(a).map(|v| m.label.class_id = v),
             17 => id(a).map(|v| m.label.instance_id = v),
+            18 => (a.fract() == 0.0 && a >= 0.0)
+                .then(|| BsdfType::ALL.get(a as usize).copied())
+                .flatten()
+                .map(|t| m.set_bsdf(t)),
             _ => None,
         };
         done.is_some() as u32
     })
 }
 
-/// Writes the 27 values of a row of the assets-material table, without its
-/// step: Ka, Kd, Ks, Ke, emissive power, Ns, opacity, illumination,
+/// Writes the 36 values of a row of the assets-material table, without its
+/// step and with 0 for GetUseHapke: Ka, Kd, Ks, Ke, emissive power, Ns, opacity, illumination,
 /// Fresnel exponent, maximum and minimum, roughness, metallic, anisotropy,
 /// workflow, texture scale, class id and instance id.
 #[no_mangle]
@@ -87,7 +91,10 @@ pub extern "C" fn visual_material_get() -> usize {
             m.texture_scale[1],
             m.label.class_id as f64,
             m.label.instance_id as f64,
+            BsdfType::ALL.iter().position(|&t| t == m.bsdf).unwrap_or(0) as f64,
+            0.,
         ]);
+        r.extend(m.hapke_parameters);
         r
     });
     DATA.with(|d| d.replace(row));
@@ -124,4 +131,21 @@ pub extern "C" fn visual_material_texture(map: u32) -> u32 {
     let n = name.len() as u32;
     INPUT.with(|p| p.replace(name.into_bytes()));
     n
+}
+
+/// SetHapkeParameters(w, b, c, B_s0, h_s, phi, theta_p). Returns 1, or 0
+/// with the material unchanged for a value that is not finite.
+#[no_mangle]
+pub extern "C" fn visual_material_set_hapke(
+    w: f64,
+    b: f64,
+    c: f64,
+    bs0: f64,
+    hs: f64,
+    phi: f64,
+    theta: f64,
+) -> u32 {
+    MATERIAL
+        .with_borrow_mut(|m| m.set_hapke_parameters([w, b, c, bs0, hs, phi, theta]))
+        .is_some() as u32
 }

@@ -42,6 +42,47 @@ pub struct Material {
     pub anisotropy: f64,
     /// The file names of the texture maps, empty for none.
     pub texture_files: TextureFiles,
+    /// The BSDF label of ChVisualMaterial (SetBSDF). The renderer follows
+    /// [Material::reflectance]; this label is kept as the asset gives it.
+    pub bsdf: BsdfType,
+    /// SetHapkeParameters in single precision: w, b, c, B_s0, h_s, phi
+    /// and theta_p, all 0 by default. [Reflectance::Hapke] carries the
+    /// values the renderer uses.
+    pub hapke_parameters: [f64; 7],
+}
+
+/// ChVisualBSDFType: the BSDF types a material can name.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BsdfType {
+    Diffuse,
+    Specular,
+    Dielectric,
+    Glossy,
+    SimplePrincipled,
+    #[default]
+    Principled,
+    Hapke,
+    Retroreflective,
+    Vdb,
+    VdbHapke,
+    VdbVol,
+}
+
+impl BsdfType {
+    /// Same order as the C++ enum.
+    pub const ALL: [Self; 11] = [
+        Self::Diffuse,
+        Self::Specular,
+        Self::Dielectric,
+        Self::Glossy,
+        Self::SimplePrincipled,
+        Self::Principled,
+        Self::Hapke,
+        Self::Retroreflective,
+        Self::Vdb,
+        Self::VdbHapke,
+        Self::VdbVol,
+    ];
 }
 
 /// The texture maps of ChVisualMaterial, in the order of its setters.
@@ -154,6 +195,8 @@ impl Default for Material {
             fresnel_min: 0.,
             anisotropy: 0.,
             texture_files: TextureFiles::default(),
+            bsdf: BsdfType::Principled,
+            hapke_parameters: [0.; 7],
         }
     }
 }
@@ -251,6 +294,17 @@ impl Material {
     pub fn set_texture_file(&mut self, map: TextureMap, name: &str) -> Option<()> {
         (!name.is_empty() && name.len() <= MAX_TEXTURE_NAME && !name.contains('\0'))
             .then(|| self.texture_files.names[map as usize] = name.to_owned())
+    }
+    /// SetBSDF: the label only; see [Material::bsdf].
+    pub fn set_bsdf(&mut self, bsdf: BsdfType) {
+        self.bsdf = bsdf;
+    }
+    /// SetHapkeParameters(w, b, c, B_s0, h_s, phi, theta_p), stored in
+    /// single precision; finite values only.
+    pub fn set_hapke_parameters(&mut self, p: [f64; 7]) -> Option<()> {
+        p.iter()
+            .all(|v| v.is_finite())
+            .then(|| self.hapke_parameters = p.map(single))
     }
     /// GetKdTexture and the other texture getters; empty when unset.
     pub fn texture_file(&self, map: TextureMap) -> &str {

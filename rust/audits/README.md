@@ -20,8 +20,8 @@ item or a test that never names the item.
 | [ChColormap.h](ChColormap.h.tsv) | 13 | 2 | 2 | 2 | 0 |
 | [ChGlyphs.h](ChGlyphs.h.tsv) | 20 | 7 | 7 | 7 | 0 |
 | [ChTexture.h](ChTexture.h.tsv) | 14 | 4 | 4 | 4 | 0 |
-| [ChVisualBSDFType.h](ChVisualBSDFType.h.tsv) | 12 | 7 | 7 | 7 | 0 |
-| [ChVisualMaterial.h](ChVisualMaterial.h.tsv) | 72 | 2 | 11 | 2 | 0 |
+| [ChVisualBSDFType.h](ChVisualBSDFType.h.tsv) | 12 | 0 | 0 | 0 | 0 |
+| [ChVisualMaterial.h](ChVisualMaterial.h.tsv) | 72 | 2 | 3 | 2 | 0 |
 | [ChVisualModel.h](ChVisualModel.h.tsv) | 30 | 14 | 14 | 14 | 0 |
 | [ChVisualShape.h](ChVisualShape.h.tsv) | 26 | 3 | 3 | 3 | 0 |
 | [ChVisualShapeBarrel.h](ChVisualShapeBarrel.h.tsv) | 17 | 3 | 3 | 3 | 0 |
@@ -1441,7 +1441,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27699 | 10472 | 12149 | 11683 | 2381 |
+| **All reviewed declarations** | 27699 | 10465 | 12134 | 11676 | 2381 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

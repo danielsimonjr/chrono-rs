@@ -2,7 +2,7 @@
 // src/tests/rust/assets-material.sh.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createVisualMaterial, textureMaps } from "../web/chrono.mjs";
+import { bsdfTypes, createVisualMaterial, textureMaps } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"
@@ -59,6 +59,16 @@ m.set("opacity", 0);
 m.set("illumination", 0);
 m.set("illumination", 10);
 row(4);
+m.set("bsdf", "HAPKE");
+m.setHapkeParameters(0.3, 0.25, 0.6, 1.1, 0.06, 0.4, 0.35);
+row(5);
+m.set("bsdf", "VDBVOL");
+assert.throws(() => m.setHapkeParameters(NaN, 0, 0, 0, 0, 0, 0), RangeError);
+assert.throws(() => m.set("bsdf", "PHONG"), RangeError);
+row(6);
+assert.equal(m.values().bsdf, "VDBVOL");
+assert.equal(bsdfTypes.length, 11);
+assert.equal(m.values().hapke.roughness, Math.fround(0.35));
 assert.equal(rows.length, expected.length);
 // Single precision values agree to the bit.
 rows.forEach((r, i) => assert.deepEqual(r, expected[i], `row ${i}`));

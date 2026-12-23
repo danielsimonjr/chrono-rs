@@ -19129,7 +19129,9 @@ export async function createVisualShape(source) {
 // A setter that C++ ignores throws and leaves the material unchanged.
 export const visualMaterialFields = ["ambient", "diffuse", "specular", "emissive", "emissivePower", "specularExponent",
     "opacity", "illumination", "fresnelExp", "fresnelMax", "fresnelMin", "roughness", "metallic", "anisotropy",
-    "specularWorkflow", "textureScale", "classId", "instanceId"];
+    "specularWorkflow", "textureScale", "classId", "instanceId", "bsdf"];
+export const bsdfTypes = ["DIFFUSE", "SPECULAR", "DIELECTRIC", "GLOSSY", "SIMPLEPRINCIPLED", "PRINCIPLED", "HAPKE",
+    "RETROREFLECTIVE", "VDB", "VDBHAPKE", "VDBVOL"];
 export const textureMaps = ["kd", "ks", "ke", "normalMap", "metallic", "roughness", "opacity", "weight",
     "displacement", "ambientOcclusion"];
 
@@ -19149,6 +19151,10 @@ export async function createVisualMaterial(source) {
         memoryBytes() { return wasm.memory.buffer.byteLength; },
         reset() { wasm.visual_material_reset(); },
         set(name, a, b = 0, c = 0) {
+            if (name === "bsdf") {
+                check(bsdfTypes.includes(a));
+                a = bsdfTypes.indexOf(a);
+            }
             const value = typeof a === "boolean" ? Number(a) : a;
             check([value, b, c].every(v => typeof v === "number"));
             check(wasm.visual_material_set(field(name), value, b, c) === 1);
@@ -19160,8 +19166,14 @@ export async function createVisualMaterial(source) {
                 ambient: rgb(0), diffuse: rgb(3), specular: rgb(6), emissive: rgb(9), emissivePower: v[12],
                 specularExponent: v[13], opacity: v[14], illumination: v[15], fresnelExp: v[16], fresnelMax: v[17],
                 fresnelMin: v[18], roughness: v[19], metallic: v[20], anisotropy: v[21], specularWorkflow: v[22] === 1,
-                textureScale: v.slice(23, 25), classId: v[25], instanceId: v[26], row: v,
+                textureScale: v.slice(23, 25), classId: v[25], instanceId: v[26], bsdf: bsdfTypes[v[27]],
+                hapke: { w: v[29], b: v[30], c: v[31], bs0: v[32], hs: v[33], phi: v[34], roughness: v[35] }, row: v,
             };
+        },
+        setHapkeParameters(w, b, c, bs0, hs, phi, roughness) {
+            const p = [w, b, c, bs0, hs, phi, roughness];
+            check(p.every(v => typeof v === "number"));
+            check(wasm.visual_material_set_hapke(...p) === 1);
         },
         setTexture(name, file) {
             const index = map(name);

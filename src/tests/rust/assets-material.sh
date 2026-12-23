@@ -4,7 +4,7 @@
 #   step, ambient rgb, diffuse rgb, specular rgb, emissive rgb, emissive power,
 #   specular exponent, opacity, illumination, fresnel exp, max, min,
 #   roughness, metallic, anisotropy, specular workflow, texture scale xy,
-#   class id, instance id
+#   class id, instance id, BSDF type, use Hapke, Hapke w, b, c, B_s0, h_s, phi, theta_p
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -31,7 +31,10 @@ void row(int step, const ChVisualMaterial& m) {
                      (double)m.GetIllumination(), (double)m.GetFresnelExp(), (double)m.GetFresnelMax(),
                      (double)m.GetFresnelMin(), (double)m.GetRoughness(), (double)m.GetMetallic(),
                      (double)m.GetAnisotropy(), (double)m.GetUseSpecularWorkflow(), (double)s.x(), (double)s.y(),
-                     (double)m.GetClassID(), (double)m.GetInstanceID()})
+                     (double)m.GetClassID(), (double)m.GetInstanceID(), (double)(int)m.GetBSDF(),
+                     (double)m.GetUseHapke(), (double)m.GetHapkeW(), (double)m.GetHapkeB(), (double)m.GetHapkeC(),
+                     (double)m.GetHapkeBs0(), (double)m.GetHapkeHs(), (double)m.GetHapkePhi(),
+                     (double)m.GetHapkeRoughness()})
         std::cout << ',' << v;
     std::cout << '\n';
 }
@@ -86,6 +89,11 @@ int main() {
     m.SetIllumination(0);
     m.SetIllumination(10);
     row(4, m);
+    m.SetBSDF(BSDFType::HAPKE);
+    m.SetHapkeParameters(0.3f, 0.25f, 0.6f, 1.1f, 0.06f, 0.4f, 0.35f);
+    row(5, m);
+    m.SetBSDF(BSDFType::VDBVOL);
+    row(6, m);
 }
 CPP
 "$compiler" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \

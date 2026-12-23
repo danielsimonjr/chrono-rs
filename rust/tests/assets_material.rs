@@ -2,7 +2,7 @@
 //! src/tests/rust/assets-material.sh, through rays::Material.
 use chrono_rs::{
     math::Vec3,
-    rays::{Material, TextureMap, MAX_TEXTURE_NAME},
+    rays::{BsdfType, Material, TextureMap, MAX_TEXTURE_NAME},
 };
 
 fn row(step: u32, m: &Material) -> Vec<f64> {
@@ -27,7 +27,12 @@ fn row(step: u32, m: &Material) -> Vec<f64> {
         m.texture_scale[1],
         m.label.class_id as f64,
         m.label.instance_id as f64,
+        BsdfType::ALL.iter().position(|&t| t == m.bsdf).unwrap() as f64,
+        // GetUseHapke: the C++ never sets the flag, so it reads false even
+        // after SetBSDF(HAPKE); the port has no such flag.
+        0.,
     ]);
+    r.extend(m.hapke_parameters);
     r
 }
 
@@ -84,6 +89,15 @@ fn rows() -> Vec<Vec<f64>> {
     m.set_illumination(0).unwrap();
     m.set_illumination(10).unwrap();
     out.push(row(4, &m));
+    m.set_bsdf(BsdfType::Hapke);
+    m.set_hapke_parameters([0.3, 0.25, 0.6, 1.1, 0.06, 0.4, 0.35])
+        .unwrap();
+    out.push(row(5, &m));
+    m.set_bsdf(BsdfType::VdbVol);
+    assert!(m
+        .set_hapke_parameters([f64::NAN, 0., 0., 0., 0., 0., 0.])
+        .is_none());
+    out.push(row(6, &m));
     out
 }
 

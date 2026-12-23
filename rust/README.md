@@ -9511,7 +9511,9 @@ before the end of the window. A reset or restore invalidates open scans.
   others): a value the C++ setter ignores is refused with the material
   unchanged, a clamped value is clamped, and values are kept in single
   precision. `set_texture_file` and `texture_file` keep the file name of
-  each texture map. `await createVisualMaterial(source)` sets fields by
+  each texture map; `set_bsdf` and `set_hapke_parameters` keep the BSDF
+  label and the Hapke values of the asset (the renderer follows
+  `reflectance`). `await createVisualMaterial(source)` sets fields by
   name (`m.set("fresnelExp", 12.5)`), reads them with `values()`, and
   keeps texture names with `setTexture` and `texture`. The replay
   assets-material checks them.
