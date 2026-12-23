@@ -28,8 +28,9 @@
 //! fluid after each Euler step, and the density re-initialisation of `ForceSPH` runs on its
 //! schedule ([Config::density_reinit_steps]). [Config::from_description] takes the settings of a
 //! fluid file of `ChParserSphYAML`, and [crate::fsi::FsiSystem] couples the step with a
-//! multibody system. Upstream behaviour not ported: the variable time step, the active domains,
-//! inlet boundaries, the Holmes boundary, the implicit (ISPH) scheme and FEA solids.
+//! multibody system. [Integrator::Implicit] runs the implicit step of [super::isph] for the fluid
+//! problem. Upstream behaviour not ported: the variable time step, the active domains, inlet
+//! boundaries, the Holmes boundary and FEA solids.
 //!
 //! `SphForceWCSPH::ForceSPH` passes its evaluation counter, not zero, to `calcRho_kernel`, which
 //! writes the density only for zero (SphForceWCSPH.cu:644 and :655): the compiled
@@ -763,15 +764,15 @@ impl System {
         start..start + self.bodies[id].local.len()
     }
 
-    // UpdateBodyMarkerState_D: position and velocity of each marker from the body state.
+    // UpdateBodyMarkerState_D: position and velocity of each marker from the body state, turned
+    // into absolute axes by the rows of RotationMatrixFromQuaternion.
     fn place_body(&mut self, id: usize) {
         let range = self.body_range(id);
         let b = &self.bodies[id];
-        let q = b.state.orientation;
+        let turn = turn_by(b.state.orientation);
         for (k, &local) in range.zip(&b.local) {
-            self.state.position[k] = b.state.position + q.rotate(local);
-            self.state.velocity[k] =
-                b.state.velocity + q.rotate(b.state.angular_velocity.cross(local));
+            self.state.position[k] = b.state.position + turn(local);
+            self.state.velocity[k] = b.state.velocity + turn(b.state.angular_velocity.cross(local));
         }
     }
 
@@ -868,15 +869,17 @@ impl System {
             sorted_of[i as usize] = k;
         }
         let mut y = self.state.gather(order);
-        // updateBCEAcc: the acceleration of each body marker, zero for the others.
+        // updateBCEAcc (CalcRigidBceAcceleration_D): the acceleration of each body marker, zero
+        // for the others; the centripetal term first, then the tangential one.
         let mut acc = vec![Vec3::ZERO; n];
         for id in 0..self.bodies.len() {
             let b = &self.bodies[id].state;
+            let turn = turn_by(b.orientation);
             for (k, &local) in self.body_range(id).zip(&self.bodies[id].local) {
                 let w = b.angular_velocity;
                 let a = b.acceleration
-                    + b.orientation.rotate(w.cross(w.cross(local)))
-                    + b.orientation.rotate(b.angular_acceleration.cross(local));
+                    + turn(w.cross(w.cross(local)))
+                    + turn(b.angular_acceleration.cross(local));
                 acc[sorted_of[k]] = a;
             }
         }
@@ -904,16 +907,20 @@ impl System {
                     // CheckSPHParameters: "ISPH not supported for granular CRM problems."
                     return Err(Error::InvalidInput);
                 }
-                // BCE_Vel_Acc: zero for the walls, the rigid motion of the body for its markers.
+                // BCE_Vel_Acc: zero for the walls, the rigid motion of the body for its markers,
+                // turned into absolute axes by the rows of RotationMatrixFromQuaternion and summed
+                // in its order, a + R (alpha x s) + R (w x (w x s)), not in that of updateBCEAcc.
                 let mut prescribed = vec![super::isph::Prescribed::default(); n];
                 for id in 0..self.bodies.len() {
                     let b = &self.bodies[id].state;
+                    let turn = turn_by(b.orientation);
+                    let w = b.angular_velocity;
                     for (k, &local) in self.body_range(id).zip(&self.bodies[id].local) {
-                        let velocity =
-                            b.velocity + b.orientation.rotate(b.angular_velocity.cross(local));
                         prescribed[sorted_of[k]] = super::isph::Prescribed {
-                            velocity,
-                            acceleration: acc[sorted_of[k]],
+                            velocity: b.velocity + turn(w.cross(local)),
+                            acceleration: b.acceleration
+                                + turn(b.angular_acceleration.cross(local))
+                                + turn(w.cross(w.cross(local))),
                         };
                     }
                 }
@@ -1388,8 +1395,8 @@ impl Config {
     /// speed and base pressure of `props` ([Problem::from_description]). The computational
     /// domain is left empty for [System::from_problem]. A setting that this driver does not
     /// honour is refused: a boundary method other than Adami, the VERLET scheme (which has no
-    /// step), the variable time step, a proximity search other than at every step, and
-    /// the consistent discretizations.
+    /// step), the variable time step and the consistent discretizations. A
+    /// `num_proximity_search_steps` below 1 is invalid.
     ///
     /// [Problem::from_description]: super::problem::Problem::from_description
     pub fn from_description(
@@ -1482,6 +1489,13 @@ impl Config {
         }
         Ok(config)
     }
+}
+
+/// A vector of body axes in absolute axes, as the kernels turn it: the dot products with the rows
+/// of `RotationMatrixFromQuaternion` ([grid::rotation_matrix]).
+fn turn_by(q: Quat) -> impl Fn(Vec3) -> Vec3 {
+    let rows = grid::rotation_matrix([q.w, q.x, q.y, q.z]);
+    move |v: Vec3| Vec3::new(rows[0].dot(v), rows[1].dot(v), rows[2].dot(v))
 }
 
 fn body_state_valid(s: &BodyState) -> bool {

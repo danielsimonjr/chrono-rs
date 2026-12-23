@@ -55,7 +55,15 @@ eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 #   slides through the granular block. Case 6 (detail 3: rows 10 as detail 2, rows 13 of steps 1 and 19) builds the
 #   block as the moving patch of CRMTerrain (ConstructMovingPatch with a buffer of 0.07 m and a shift of 0.02 m, the
 #   wheel as sentinel) with Cam-Clay; the real Synchronize, called before each step with the wheel position, moves
-#   the patch at the first two steps.
+#   the patch at the first two steps. Case 13 takes the implicit step with the moving and rotating wheel of case 5 in
+#   the fluid of case 9, so that BCE_Vel_Acc sees a body velocity, acceleration, angular velocity and angular
+#   acceleration. Case 14 is a fluid block without walls in a domain periodic along x, y and z (SYMPLECTIC, so the
+#   final stage applies no boundary condition, SphFluidDynamics.cu:164), whose lowest layer sits 1e-9 m above the
+#   lower z side and crosses it; neighbors reach across faces, edges and corners. It re-initializes the density
+#   after 5 force evaluations (density_reinit_steps 5). Case 15 is a tank with a floor only, periodic along x and y
+#   (RK2), with density_reinit_steps 0. The domain of cases 14 and 15 is set with SetComputationalDomain: half a
+#   spacing beyond the fluid lattice on each periodic axis, and the markers' AABB grown by the BCE layers (as
+#   Initialize computes it) along z of case 15.
 cat > "$tmp/cases.txt" <<'TXT'
 0 0 0 1 0.04 4 1e-4 20 0.4 0.4 0.5 0.25 0.12 0.5 1 1
 1 0 0 1 0.02 4 1e-4 20 0.4 0.4 0.5 0.25 0.12 0.5 0 0
@@ -70,6 +78,9 @@ cat > "$tmp/cases.txt" <<'TXT'
 10 0 0 3 0.04 4 1e-4 3 0.24 0.24 0.3 0.15 0.08 0.3 0 1
 11 0 0 3 0.04 4 1e-4 3 0.24 0.24 0.3 0.15 0.08 0.3 0 1
 12 1 0 1 0.01 3 1e-4 20 0.2 0.1 0.08 0 0.04 0.08 0 2
+13 0 0 3 0.04 4 1e-4 3 0.24 0.24 0.3 0.15 0.06 0.3 0 2
+14 0 0 2 0.04 4 1e-4 20 0.32 0.32 0.32 0 0 0.32 1 1
+15 0 0 1 0.04 4 1e-4 20 0.32 0.32 0.2 0 0 0.2 1 1
 TXT
 
 # 1. The body markers of the sphere (body frame, generator order).
@@ -148,7 +159,7 @@ int main(int, char** argv) {
         if (patch)
             terrain.ConstructMovingPatch(ChVector3d(tx, ty, tz), sentinel, 0.07, 0.02);
         else
-            p.Construct(ChVector3d(tx, ty, tz), ChVector3d(0, 0, 0), BoxSide::ALL & ~BoxSide::Z_POS);
+            p.Construct(ChVector3d(tx, ty, tz), ChVector3d(0, 0, 0), id == 14 ? BoxSide::NONE : id == 15 ? BoxSide::Z_NEG : BoxSide::ALL & ~BoxSide::Z_POS);
         std::vector<ChVector3d> path;
         if (radius > 0) {
             const bool wheel = detail >= 2;
@@ -193,6 +204,20 @@ int main(int, char** argv) {
             p.ProcessBody(b);
             out << id << " c " << ref.x() << ' ' << ref.y() << ' ' << ref.z() << '\n';
             out << id << " o " << offset.x() << ' ' << offset.y() << ' ' << offset.z() << '\n';
+        }
+        if (id == 14 || id == 15) {
+            ChAABB fluid_box, all;
+            for (const auto& q : p.m_sph) { fluid_box += p.Grid2Point(q) + p.m_offset_sph; all += p.Grid2Point(q) + p.m_offset_sph; }
+            for (const auto& q : p.m_bce) all += p.Grid2Point(q) + p.m_offset_bce;
+            ChAABB dom(fluid_box.min - ChVector3d(d0 / 2), fluid_box.max + ChVector3d(d0 / 2));
+            if (id == 14) {
+                dom.min.z() = fluid_box.min.z() - 1e-9;
+                dom.max.z() = dom.min.z() + (fluid_box.max.z() - fluid_box.min.z()) + d0;
+            } else {
+                dom.min.z() = all.min.z() - layers * d0;
+                dom.max.z() = all.max.z() + layers * d0;
+            }
+            p.SetComputationalDomain(dom, id == 14 ? BC_ALL_PERIODIC : BoundaryConditions{BCType::PERIODIC, BCType::PERIODIC, BCType::NONE});
         }
         p.Initialize();
         auto& s = *p.m_sysSPH;
@@ -266,9 +291,11 @@ sed -n '/^__global__ void Calc_Shifting_D(/,/^}/p' "$sph/SphForceWCSPH.cu"
 for f in PositionEulerStep PositionMidpointStep VelocityEulerStep DensityEulerStep TauEulerStep; do
     sed -n "/^__device__ void $f(/,/^}/p" "$sph/SphFluidDynamics.cu"
 done
-for k in EulerStep_D MidpointStep_D CopySortedToOriginalWCSPH_D CopySortedToOriginalISPH_D; do
+for k in EulerStep_D MidpointStep_D CopySortedToOriginalWCSPH_D CopySortedToOriginalISPH_D ApplyPeriodicBoundaryX_D ApplyPeriodicBoundaryY_D ApplyPeriodicBoundaryZ_D; do
     sed -n "/^__global__ void $k(/,/^}/p" "$sph/SphFluidDynamics.cu"
 done
+# The density re-initialization of SphForceWCSPH (an overload of the calcRho_kernel of SphGeneral.cu).
+sed -n '/^__global__ void calcRho_kernel(/,/^}/p' "$sph/SphForceWCSPH.cu"
 # The implicit step: SphGeneral.cu (operators, Jacobi iteration) and SphForceISPH.cu (the stages of ForceSPH); the
 # guard of the inner sum of Shifting gains the runtime switch isph_compiled.
 for k in calcRho_kernel Function_Gradient_Laplacian_Operator Jacobi_SOR_Iter Update_AND_Calc_Res; do
@@ -525,7 +552,11 @@ cat <<'CPP'
             launch((uint)nb, [&] { UpdateBodyMarkerStateUnsorted_D(orig.pos.data(), orig.vel.data(), body.data(), bodyIds.data(), bPos, bRot, bVel, bW); });
         }
         // SetComputationalDomain and the grid quantities of ChFsiFluidSystemSPH::Initialize.
-        paramsD.x_periodic = paramsD.y_periodic = paramsD.z_periodic = false;
+        // DeriveDomainGridQuantities: the periodic flags of the case, unbounded cell indices on a periodic axis.
+        paramsD.x_periodic = k.id == 14 || k.id == 15;
+        paramsD.y_periodic = k.id == 14 || k.id == 15;
+        paramsD.z_periodic = k.id == 14;
+        paramsD.delta_pressure = mR3(0);
         paramsD.boxDims = dmax - dmin;
         Real support = paramsD.h_multiplier * paramsD.h;
         paramsD.gridSize.x = (int)floor(paramsD.boxDims.x / support);
@@ -533,10 +564,12 @@ cat <<'CPP'
         paramsD.gridSize.z = (int)floor(paramsD.boxDims.z / support);
         paramsD.worldOrigin = dmin;
         paramsD.cellSize = mR3(paramsD.boxDims.x / paramsD.gridSize.x, paramsD.boxDims.y / paramsD.gridSize.y, paramsD.boxDims.z / paramsD.gridSize.z);
-        paramsD.minBounds.x = paramsD.minBounds.y = paramsD.minBounds.z = 0;
-        paramsD.maxBounds.x = paramsD.gridSize.x - 1;
-        paramsD.maxBounds.y = paramsD.gridSize.y - 1;
-        paramsD.maxBounds.z = paramsD.gridSize.z - 1;
+        paramsD.minBounds.x = paramsD.x_periodic ? INT_MIN : 0;
+        paramsD.minBounds.y = paramsD.y_periodic ? INT_MIN : 0;
+        paramsD.minBounds.z = paramsD.z_periodic ? INT_MIN : 0;
+        paramsD.maxBounds.x = paramsD.x_periodic ? INT_MAX : paramsD.gridSize.x - 1;
+        paramsD.maxBounds.y = paramsD.y_periodic ? INT_MAX : paramsD.gridSize.y - 1;
+        paramsD.maxBounds.z = paramsD.z_periodic ? INT_MAX : paramsD.gridSize.z - 1;
         row(1, {double(k.id), double(k.problem), double(k.rheology), double(k.integrator), k.d0, paramsD.h, double(k.layers), double(int(paramsD.kernel_type)), k.dt,
                 double(k.steps), double(nf), double(nw), double(nb), paramsD.markerMass, paramsD.Cs, paramsD.rho0, paramsD.mu0, k.zero, k.tank[0], k.tank[1], k.tank[2],
                 center.x, center.y, center.z, k.radius, dmin.x, dmin.y, dmin.z, dmax.x, dmax.y, dmax.z});
@@ -569,8 +602,25 @@ cat <<'CPP'
         std::vector<Real> div(n), courant(n), accdt(n);
         std::vector<Real4> derivOrig(n);
         bool err = false;
+        // ApplyBoundaryConditions: the periodic kernel of each periodic axis, x, y, z in turn.
+        auto apply_bc = [&](Markers& m) {
+            const uint na = (uint)n;
+            if (paramsD.x_periodic) launch(na, [&] { ApplyPeriodicBoundaryX_D(m.pos.data(), m.rpm.data(), na); });
+            if (paramsD.y_periodic) launch(na, [&] { ApplyPeriodicBoundaryY_D(m.pos.data(), m.rpm.data(), na); });
+            if (paramsD.z_periodic) launch(na, [&] { ApplyPeriodicBoundaryZ_D(m.pos.data(), m.rpm.data(), na); });
+        };
+        // SphForceWCSPH::ForceSPH: the counter density_initialization (0 at construction) and density_reinit_steps
+        // (5 for case 14, 0 for case 15, else the default INT_MAX of ChFsiParamsSPH).
+        int density_initialization = 0;
+        const int density_reinit_steps = k.id == 14 ? 5 : k.id == 15 ? 0 : INT_MAX;
         auto force_sph = [&](Markers& m, int step, int stage, bool dump) {
             const uint na = (uint)n;
+            if (density_initialization >= density_reinit_steps) {
+                std::vector<Real4> old = m.rpm;  // rhoPresMuD_old
+                launch(na, [&] { calcRho_kernel(m.pos.data(), m.rpm.data(), old.data(), num.data(), list.data(), na, density_initialization); });
+                density_initialization = 0;
+            }
+            density_initialization++;
             if (crm)
                 launch(na, [&] { CrmAdamiBC_D(num.data(), list.data(), m.pos.data(), na, bceAcc.data(), m.rpm.data(), m.vel.data(), m.td.data(), m.to.data(), &err); });
             else
@@ -802,6 +852,7 @@ cat <<'CPP'
                 launch((uint)nb, [&] { CalcRigidBceAcceleration_D(bceAcc.data(), body.data(), bodyIds.data(), bRot, bW, bAcc, bAlpha, toSorted.data(), 0); });
             if (paramsD.integration_scheme == IntegrationScheme::IMPLICIT_SPH) {
                 isph_force(step, stages);
+                apply_bc(y);
             } else if (paramsD.integration_scheme == IntegrationScheme::RK2 || paramsD.integration_scheme == IntegrationScheme::SYMPLECTIC) {
                 ytmp = y;  // CopySortedMarkers(y, y_tmp)
                 force_sph(y, step, 0, stages);
@@ -810,6 +861,7 @@ cat <<'CPP'
                                 dto.data(), fs.data(), sortedAct.data(), na, Real(k.dt / 2), &err);
                 });
                 if (err) fail("EulerStep_D failed");
+                apply_bc(ytmp);
                 if (stages && k.detail == 1)
                     for (size_t i = 0; i < nf; i++) state_row(12, k.id, step, int(i), ytmp, toSorted[i]);
                 force_sph(ytmp, step, 1, false);
@@ -818,17 +870,20 @@ cat <<'CPP'
                         MidpointStep_D(y.pos.data(), y.vel.data(), y.rpm.data(), y.td.data(), y.to.data(), y.pc.data(), xsph.data(), deriv.data(), dtd.data(), dto.data(),
                                        fs.data(), sortedAct.data(), na, Real(k.dt), &err);
                     });
-                else
+                else {
                     launch(na, [&] {
                         EulerStep_D(y.pos.data(), y.vel.data(), y.rpm.data(), y.td.data(), y.to.data(), y.pc.data(), xsph.data(), deriv.data(), dtd.data(), dto.data(),
                                     fs.data(), sortedAct.data(), na, Real(k.dt), &err);
                     });
+                    apply_bc(y);
+                }
             } else {
                 force_sph(y, step, 0, stages);
                 launch(na, [&] {
                     EulerStep_D(y.pos.data(), y.vel.data(), y.rpm.data(), y.td.data(), y.to.data(), y.pc.data(), xsph.data(), deriv.data(), dtd.data(), dto.data(), fs.data(),
                                 sortedAct.data(), na, Real(k.dt), &err);
                 });
+                apply_bc(y);
             }
             if (err) fail("EulerStep_D failed");
             if (isph)
