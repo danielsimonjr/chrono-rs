@@ -804,6 +804,39 @@ fn boundary_limits_the_rays_and_a_box_inverted_on_x_stops_them_all() {
 }
 
 #[test]
+fn set_modified_nodes_clears_the_stress_and_history_of_a_loaded_node() {
+    // SetModifiedNodes replaces the node record: NodeRecord(level, level, n).
+    let world = pressed_box(|_| {});
+    let mut grid = world.scm().unwrap().clone();
+    let loaded = grid.node(5, 5).unwrap();
+    assert!(loaded.stress.pressure > 0. && loaded.history.plastic_sinkage > 0.);
+    assert!(grid.set_modified_nodes(&[NodeLevel {
+        x: 0,
+        y: 0,
+        level: -0.01
+    }]));
+    let reset = grid.node(5, 5).unwrap();
+    assert_eq!(reset.level, -0.01);
+    assert_eq!(reset.stress, Default::default());
+    assert_eq!(reset.history, Default::default());
+}
+
+#[test]
+fn each_side_of_the_boundary_limits_its_own_axis() {
+    // Distinct limits on the four sides: x in [-0.25, 0.32] keeps columns
+    // -0.2 to 0.3 (6), y in [-0.15, 0.12] rows -0.1 to 0.1 (3).
+    let boxed = pressed_box(|g| {
+        assert!(g.set_boundary(Vec3::new(-0.25, -0.15, -1.), Vec3::new(0.32, 0.12, 1.)))
+    });
+    let grid = boxed.scm().unwrap();
+    assert_eq!(grid.stats().ray_casts, 18);
+    assert!(grid.modified_nodes(true).unwrap().iter().all(|n| {
+        let (x, y) = (f64::from(n.x) * 0.1, f64::from(n.y) * 0.1);
+        (-0.25..=0.32).contains(&x) && (-0.15..=0.12).contains(&y)
+    }));
+}
+
+#[test]
 fn a_higher_test_height_records_nodes_under_a_body_further_above() {
     // The box bottom is 2 cm below the surface: a 1 cm test height still
     // casts from below it, a -3 cm one starts the rays under the box.
