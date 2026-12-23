@@ -9,14 +9,15 @@
 //! the last place (PERTURB=2 of track-rig-dynamics.sh). Step 0 was declared at the 1e-13, 1e-11 and
 //! 1e-10 of track_rig_moving.rs first, which is below that sensitivity; the Wasm replay failed at
 //! 1.1e-11 m/s. Step 0 now holds ten times the sensitivity, position dt times the velocity: 2e-13,
-//! 1e-10 and 1e-9. Steps 1 and 2 hold those of track_rig_moving.rs, which carry the open joint
-//! difference of the shoe rig: 4e-10, 2e-7 and 4e-6, then 2e-8, 1e-5 and 2e-4. Measured natively:
-//! step 0 3.8e-15, 1.9e-12 and 1.3e-11; step 1 1.3e-11, 6.6e-9 and 5.0e-8; step 2 8.1e-11, 3.9e-8
-//! and 2.5e-7; through Wasm step 0 2.2e-14, 1.1e-11 and 7.4e-11.
+//! 1e-10 and 1e-9. Steps 1 and 2 were declared as those of track_rig_moving.rs: 4e-10, 2e-7 and 4e-6,
+//! then 2e-8, 1e-5 and 2e-4.
 //!
-//! Tightened after the measurement with `Joint::lock_spherical` to about three times the larger of
-//! the native and Wasm errors (position dt times velocity): step 1 4e-11, 2e-8, 2e-7, step 2 3e-10,
-//! 1.5e-7, 1e-6.
+//! Tightened to about three to five times the largest native or Wasm error with the arm springs
+//! in the convention of ChLinkRSDA::CalcAngle (the arc sine in the spring frame, see
+//! TrackAssembly::install) and shoe 0 on Joint::lock_spherical: step 1 6.3e-11, step 2 9.6e-11
+//! m/s. With the angle in the plane of rotation instead, step 1 differs by 6e-9 m/s, because the
+//! arm revolutes tilt by the error that the solver leaves. Per step: step 1 1e-12, 4e-10, 3e-9,
+//! step 2 2e-12, 6e-10, 4e-9.
 use chrono_rs::{
     driveline::track::{
         RigCommand, RigDynamics, TrackAssemblyDescription, TrackAssemblyParts, TrackTestRig,
@@ -29,8 +30,8 @@ use chrono_rs::{
 /// Per step: position, velocity and angular velocity tolerances.
 const TOLERANCE: [[f64; 3]; 3] = [
     [2e-13, 1e-10, 1e-9],
-    [4e-11, 2e-8, 2e-7],
-    [3e-10, 1.5e-7, 1e-6],
+    [1e-12, 4e-10, 3e-9],
+    [2e-12, 6e-10, 4e-9],
 ];
 
 fn data(path: &str) -> Option<String> {

@@ -1,13 +1,13 @@
-//! Inertia properties of the parts of an installed single-pin track assembly:
+//! Inertia properties of the parts of an installed track assembly:
 //! `ChPart::GetMass`, `GetTransform`, `GetCOMFrame` and `GetInertia` after the
 //! `InitializeInertiaProperties` and `UpdateInertiaProperties` of `ChSprocket`,
 //! `ChTrackBrake`, `ChTranslationalIdler`, `ChDistanceIdler`, `ChTrackWheel`,
 //! `ChTranslationalDamperSuspension`, `ChRotationalDamperSuspension`,
-//! `ChTrackShoeSinglePin` and `ChTrackAssembly`, from the bodies of a [System].
+//! `ChTrackShoeSinglePin`, `ChTrackShoeDoublePin` and `ChTrackAssembly`, from the bodies of a [System].
 //!
 //! Composites are formed by [crate::composite::from_components]. Masses are in kg,
 //! lengths in m and inertias in kg·m².
-use super::SinglePinAssembly;
+use super::TrackAssembly;
 use crate::{
     composite::{self, Component, Tensor},
     math::{Frame, Quat, Vec3},
@@ -107,7 +107,7 @@ impl PartInertia {
     }
 }
 
-impl SinglePinAssembly {
+impl TrackAssembly {
     fn part_frame(&self, world: &System, location: Vec3) -> Option<Frame> {
         let c = world.body(self.chassis)?;
         let chassis = Frame::new(c.position, c.orientation);
@@ -162,9 +162,18 @@ impl SinglePinAssembly {
         PartInertia::body(world, *self.rollers.get(index)?)
     }
 
-    /// `ChTrackShoeSinglePin` `index`.
+    /// `ChTrackShoeSinglePin` `index`, or `ChTrackShoeDoublePin` `index`: the shoe body with
+    /// its connectors, at the shoe body frame.
     pub fn shoe_inertia(&self, world: &System, index: usize) -> Option<PartInertia> {
-        PartInertia::body(world, *self.shoes.get(index)?)
+        let shoe = *self.shoes.get(index)?;
+        let connectors = self.connectors.get(index)?;
+        if connectors.is_empty() {
+            return PartInertia::body(world, shoe);
+        }
+        let b = world.body(shoe)?;
+        let mut ids = vec![shoe];
+        ids.extend(connectors);
+        PartInertia::bodies(world, &ids, Frame::new(b.position, b.orientation))
     }
 
     /// `ChTrackAssembly`: the composite of the sprocket, the idler, the suspensions, the

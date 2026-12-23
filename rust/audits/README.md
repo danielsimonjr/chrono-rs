@@ -1264,7 +1264,7 @@ item or a test that never names the item.
 | [ChTrackedVehicle.h](ChTrackedVehicle.h.tsv) | 52 | 28 | 32 | 29 | 1 |
 | [ChTrackedVehicleVisualSystemIrrlicht.h](ChTrackedVehicleVisualSystemIrrlicht.h.tsv) | 9 | 9 | 9 | 9 | 0 |
 | [ChTrackedVehicleVisualSystemVSG.h](ChTrackedVehicleVisualSystemVSG.h.tsv) | 5 | 5 | 5 | 5 | 0 |
-| [ChTrackBrakeShafts.h](ChTrackBrakeShafts.h.tsv) | 8 | 2 | 2 | 2 | 2 |
+| [ChTrackBrakeShafts.h](ChTrackBrakeShafts.h.tsv) | 8 | 1 | 2 | 1 | 2 |
 | [ChTrackBrakeSimple.h](ChTrackBrakeSimple.h.tsv) | 8 | 2 | 2 | 2 | 0 |
 | [TrackBrakeShafts.h](TrackBrakeShafts.h.tsv) | 6 | 1 | 1 | 1 | 0 |
 | [TrackBrakeSimple.h](TrackBrakeSimple.h.tsv) | 5 | 1 | 1 | 1 | 0 |
@@ -1306,8 +1306,8 @@ item or a test that never names the item.
 | [ChTrackShoeBand.h](ChTrackShoeBand.h.tsv) | 40 | 10 | 10 | 10 | 16 |
 | [ChTrackShoeBandANCF.h](ChTrackShoeBandANCF.h.tsv) | 18 | 18 | 18 | 18 | 0 |
 | [ChTrackShoeBandBushing.h](ChTrackShoeBandBushing.h.tsv) | 18 | 14 | 15 | 15 | 0 |
-| [ChTrackShoeDoublePin.h](ChTrackShoeDoublePin.h.tsv) | 27 | 15 | 15 | 15 | 0 |
-| [ChTrackShoeSegmented.h](ChTrackShoeSegmented.h.tsv) | 7 | 7 | 7 | 7 | 0 |
+| [ChTrackShoeDoublePin.h](ChTrackShoeDoublePin.h.tsv) | 27 | 8 | 8 | 8 | 0 |
+| [ChTrackShoeSegmented.h](ChTrackShoeSegmented.h.tsv) | 7 | 5 | 5 | 5 | 0 |
 | [ChTrackShoeSinglePin.h](ChTrackShoeSinglePin.h.tsv) | 15 | 3 | 3 | 3 | 4 |
 | [TrackShoeBandANCF.h](TrackShoeBandANCF.h.tsv) | 8 | 8 | 8 | 8 | 0 |
 | [TrackShoeBandBushing.h](TrackShoeBandBushing.h.tsv) | 26 | 4 | 4 | 4 | 12 |
@@ -1441,7 +1441,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27699 | 10574 | 12323 | 11827 | 2378 |
+| **All reviewed declarations** | 27699 | 10564 | 12314 | 11817 | 2378 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

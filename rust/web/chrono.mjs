@@ -2126,7 +2126,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             });
             return { posts, offset: d[0], rideHeight: d[1], postRadius: d[2], commands };
         },
-        // Build the solved ChTrackTestRig of a single-pin assembly with its shoes (parts as for trackAssembly)
+        // Build the solved ChTrackTestRig of a single-pin or double-pin assembly with its shoes (parts as for trackAssembly)
         // and take steps of dt s in a row from its initial state with the Chrono vehicle solver (ChSolverBB, 150
         // iterations). options: rideHeight, limit, delay and maxTorque as for trackTestRig, axleSpeed (the
         // initial axle speed) in rad/s, minBounceSpeed (ChSystemNSC::SetMinBounceSpeed, default 0.15) in m/s,
@@ -2139,10 +2139,12 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // { length, rate, force } (the spring of a translational idler, or for a distance idler the distance
         // of the actuator points, its rate and the actuator force, positive when it pushes them apart), the axle speed, the rig mass (ChTrackTestRig::GetMass, 0 as compiled) and per
         // post actuatorMarkerDist in m and actuatorForce in N; the fields of the last step are also at the top level.
-        // compiledQuirks selects the compiled behaviour: the mass 0 of ChTrackTestRig::GetMass and the 0.1 m offset
-        // that ChDistanceIdler leaves on its actuator.
+        // compiledQuirks selects the compiled behaviour: the mass 0 of ChTrackTestRig::GetMass, the 0.1 m offset
+        // that ChDistanceIdler leaves on its actuator, and the parallel-axis term that a one-connector double-pin
+        // shoe adds to the wrong moment. maxIterations (1 to 4,096) is the iteration count of the solver. A chain
+        // with bushings adds tensions, the force of ChTrackShoe::GetTension of each shoe in N.
         trackRigStep(json, parts, { rideHeight = -1, limit = 0, delay = 0, maxTorque = 0, dt, axleSpeed = 0,
-            minBounceSpeed = 0.15, compiledQuirks = false, setpoint, setpointSpeed, axleLoad = 0, contacts = [],
+            minBounceSpeed = 0.15, compiledQuirks = false, maxIterations = 150, setpoint, setpointSpeed, axleLoad = 0, contacts = [],
             steps } = {}) {
             check(typeof compiledQuirks === "boolean");
             steps ??= [{ setpoint, setpointSpeed, axleLoad, contacts }];
@@ -2157,13 +2159,13 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(total <= 4096);
             writePartCatalog(wasm, json, parts);
             writeVectors(wasm, wasm.mesh_values, [rideHeight, limit, delay, maxTorque, dt, axleSpeed,
-                minBounceSpeed, compiledQuirks ? 1 : 0, n, steps.length], ...steps.flatMap(({ setpoint: p, setpointSpeed: r, axleLoad: load = 0,
+                minBounceSpeed, compiledQuirks ? 1 : 0, maxIterations, n, steps.length], ...steps.flatMap(({ setpoint: p, setpointSpeed: r, axleLoad: load = 0,
                 contacts: c = [] }) => [p, r, [load, c.length],
                 c.flatMap(x => [x.a, x.b, ...x.pointA, ...x.pointB, ...x.normal, x.distance, x.radius])]));
             const d = Array.from(geometryResult(wasm, wasm.track_rig_step()));
-            const size = d.length / steps.length;
-            check(Number.isInteger(size) && (size - 5 - 2 * n) % 13 === 0);
-            const count = (size - 5 - 2 * n) / 13;
+            const [count, tensions] = d.splice(0, 2);
+            const size = 13 * count + 5 + 2 * n + 3 * tensions;
+            check(d.length === size * steps.length);
             const results = steps.map((_, k) => {
                 const s = d.slice(k * size, (k + 1) * size);
                 const bodies = Array.from({ length: count }, (_, i) => {
@@ -2172,8 +2174,10 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                         angularVelocity: r.slice(10, 13) };
                 });
                 const [length, rate, force, axle, mass] = s.slice(13 * count, 13 * count + 5);
-                const posts = s.slice(13 * count + 5);
-                return { bodies, tensioner: { length, rate, force }, axleSpeed: axle, mass,
+                const posts = s.slice(13 * count + 5, 13 * count + 5 + 2 * n);
+                const pull = s.slice(13 * count + 5 + 2 * n);
+                return { ...(tensions && { tensions: Array.from({ length: tensions }, (_, i) =>
+                    pull.slice(3 * i, 3 * i + 3)) }), bodies, tensioner: { length, rate, force }, axleSpeed: axle, mass,
                     actuatorMarkerDist: posts.filter((_, i) => i % 2 === 0),
                     actuatorForce: posts.filter((_, i) => i % 2 === 1) };
             });

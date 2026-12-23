@@ -15,18 +15,19 @@
 //! declared the same way first (6e-13, 3e-10, 3e-9 and 4e-10, 2e-7, 4e-6) and step 1 failed at
 //! 2.5e-10 m, 1.2e-7 m/s and 1.9e-6 rad/s, with shoe 0 then on a world-axis spherical joint. Steps
 //! 1 and 2 therefore hold the tolerances of track_rig_moving.rs, declared there before this table
-//! existed: 4e-10, 2e-7 and 4e-6, then 2e-8, 1e-5 and 2e-4. With `Joint::lock_spherical` for shoe
-//! 0 they measure: step 0 1.7e-13, 8.4e-11 and 6.9e-10; step 1 7.2e-12, 3.7e-9 and 3.8e-8; step 2
-//! 2.2e-9, 1.1e-6 and 2.1e-5. The tensioner length and rate enter the position and velocity
+//! existed: 4e-10, 2e-7 and 4e-6, then 2e-8, 1e-5 and 2e-4. The tensioner length and rate enter the position and velocity
 //! errors. The actuator force of step 0 (27.9 kN) is held to 1e-8 of its size; that bound was set
 //! after the first comparison, which measured 1.2e-10.
 //!
-//! Tightened after the measurement with `Joint::lock_spherical` to about three times the larger of
-//! the native and Wasm errors (position dt times velocity): step 1 4e-11, 2e-8, 2e-7, step 2 8e-9,
-//! 4e-6, 8e-5.
+//! Tightened to about three to five times the largest native or Wasm error with the arm springs
+//! in the convention of ChLinkRSDA::CalcAngle (the arc sine in the spring frame, see
+//! TrackAssembly::install) and shoe 0 on Joint::lock_spherical: step 1 8.8e-11, step 2 5.3e-8
+//! m/s. With the angle in the plane of rotation instead, step 1 differs by 6e-9 m/s, because the
+//! arm revolutes tilt by the error that the solver leaves. Per step: step 1 2e-12, 5e-10, 4e-9,
+//! step 2 5e-10, 3e-7, 5e-6.
 use chrono_rs::{
     driveline::track::{
-        RigCommand, RigDynamics, SinglePinAssembly, TensionerLink, TrackAssemblyDescription,
+        RigCommand, RigDynamics, TensionerLink, TrackAssembly, TrackAssemblyDescription,
         TrackAssemblyParts, TrackTestRig,
     },
     geometry::Contact,
@@ -37,8 +38,8 @@ use chrono_rs::{
 /// Per step: position, velocity and angular velocity tolerances.
 const TOLERANCE: [[f64; 3]; 3] = [
     [6e-13, 3e-10, 3e-9],
-    [4e-11, 2e-8, 2e-7],
-    [8e-9, 4e-6, 8e-5],
+    [2e-12, 5e-10, 4e-9],
+    [5e-10, 3e-7, 5e-6],
 ];
 
 fn data(path: &str) -> Option<String> {
@@ -168,8 +169,8 @@ fn the_documented_actuator_follows_the_ramp() {
         let mut chassis = Body::new(1., Vec3::ZERO).unwrap();
         chassis.fixed = true;
         let chassis = world.add_body(chassis);
-        let mut a = SinglePinAssembly::install(&mut world, &parts(), chassis, Vec3::ZERO, false, 0)
-            .unwrap();
+        let mut a =
+            TrackAssembly::install(&mut world, &parts(), chassis, Vec3::ZERO, false, 0).unwrap();
         if let Some(v) = offset {
             a.tensioner.set_offset(&mut world, v).unwrap();
         }
@@ -201,8 +202,7 @@ fn the_actuator_holds_the_final_distance() {
     let mut chassis = Body::new(1., Vec3::ZERO).unwrap();
     chassis.fixed = true;
     let chassis = world.add_body(chassis);
-    let mut a =
-        SinglePinAssembly::install(&mut world, &parts, chassis, Vec3::ZERO, false, 0).unwrap();
+    let mut a = TrackAssembly::install(&mut world, &parts, chassis, Vec3::ZERO, false, 0).unwrap();
     let TensionerLink::Actuator { joint, initial, .. } = a.tensioner else {
         panic!("not a distance idler");
     };
@@ -236,8 +236,7 @@ fn bad_offsets_are_refused() {
     let mut chassis = Body::new(1., Vec3::ZERO).unwrap();
     chassis.fixed = true;
     let chassis = world.add_body(chassis);
-    let mut a =
-        SinglePinAssembly::install(&mut world, &parts, chassis, Vec3::ZERO, false, 0).unwrap();
+    let mut a = TrackAssembly::install(&mut world, &parts, chassis, Vec3::ZERO, false, 0).unwrap();
     let (link, joints) = (a.tensioner, world.joints.clone());
     for v in [f64::NAN, f64::INFINITY] {
         assert!(a.tensioner.set_offset(&mut world, v).is_none());

@@ -813,6 +813,9 @@ track-rig-distance.csv	track-rig-distance		cpp.csv
 track-rig-inertia.csv	track-rig-inertia		cpp.csv
 track-rig-log.txt	track-rig-log		log.txt
 track-rig-locked.csv	track-rig-locked		cpp.csv
+track-rig-double.csv	track-rig-double		cpp.csv
+track-rig-double-two.csv	track-rig-double-two		cpp.csv
+track-rig-marder.csv	track-rig-marder		cpp.csv
 track-rig-moving.csv	track-rig-moving		cpp.csv
 track-rig-rollers.csv	track-rig-rollers		cpp.csv
 track-rig-rotational.csv	track-rig-rotational		cpp.csv

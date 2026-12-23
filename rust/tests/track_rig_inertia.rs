@@ -11,7 +11,7 @@
 //! order of 1e7 kg·m² and is held to 1e-13 of its largest entry.
 use chrono_rs::{
     driveline::track::{
-        PartInertia, RigDynamics, SinglePinAssembly, TrackAssemblyDescription, TrackTestRig,
+        PartInertia, RigDynamics, TrackAssembly, TrackAssemblyDescription, TrackTestRig,
     },
     math::{Frame, Quat, Vec3},
     physics::{Body, System},
@@ -154,7 +154,7 @@ fn the_documented_assembly_inertia_is_about_its_centre() {
     );
 }
 
-fn installed(position: Vec3, rotation: Quat) -> (System, SinglePinAssembly) {
+fn installed(position: Vec3, rotation: Quat) -> (System, TrackAssembly) {
     let parts = TrackAssemblyDescription::from_json(&data(ASSEMBLIES[0]).unwrap())
         .unwrap()
         .load(data)
@@ -165,7 +165,7 @@ fn installed(position: Vec3, rotation: Quat) -> (System, SinglePinAssembly) {
     chassis.fixed = true;
     let chassis = world.add_body(chassis);
     let offset = Vec3::new(0.2, 0.5, -0.1);
-    let a = SinglePinAssembly::install(&mut world, &parts, chassis, offset, true, 0).unwrap();
+    let a = TrackAssembly::install(&mut world, &parts, chassis, offset, true, 0).unwrap();
     (world, a)
 }
 

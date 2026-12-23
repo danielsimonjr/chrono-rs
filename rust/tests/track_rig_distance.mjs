@@ -3,8 +3,11 @@
 // 2 ms in a row with the contacts of each C++ step. Tolerances, as in the native test, per step (m, m/s,
 // rad/s): 6e-13, 3e-10, 3e-9; 4e-10, 2e-7, 4e-6; 2e-8, 1e-5, 2e-4. The tensioner record holds the
 // distance of the actuator points, its rate and the actuator force (minus the C++ reaction on marker 2).
-// Tightened after the measurement with Joint::lock_spherical to about three times the larger of the native
-// and Wasm errors (position dt times velocity): step 1 4e-11, 2e-8, 2e-7, step 2 8e-9, 4e-6, 8e-5.
+// Tightened to about three to five times the largest native or Wasm error with the arm springs in the
+// convention of ChLinkRSDA::CalcAngle (the arc sine in the spring frame, see TrackAssembly::install) and shoe 0
+// on Joint::lock_spherical: step 1 8.8e-11, step 2 5.3e-8 m/s. With the angle in the plane of rotation instead,
+// step 1 differs by 6e-9 m/s, because the arm revolutes tilt by the error that the solver leaves. Per step:
+// step 1 2e-12, 5e-10, 4e-9, step 2 5e-10, 3e-7, 5e-6.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
@@ -14,7 +17,7 @@ const world = await createSystem(await readFile(
 const data = path => readFile(new URL(`../../data/vehicle/${path}`, import.meta.url), "utf8");
 const rows = (await readFile(new URL("track-rig-distance.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
-const TOLERANCE = [[6e-13, 3e-10, 3e-9], [4e-11, 2e-8, 2e-7], [8e-9, 4e-6, 8e-5]];
+const TOLERANCE = [[6e-13, 3e-10, 3e-9], [2e-12, 5e-10, 4e-9], [5e-10, 3e-7, 5e-6]];
 
 async function catalog(text, parts = {}) {
     for (const [, name] of text.matchAll(/"(?:Input File|Idler Wheel Input File|Road Wheel Input File)"\s*:\s*"([^"]+)"/g)) {

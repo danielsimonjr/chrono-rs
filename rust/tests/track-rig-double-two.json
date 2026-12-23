@@ -1,0 +1,91 @@
+{
+  "Name": "Two-connector DoublePin TrackAssembly",
+  "Type": "TrackAssembly",
+  "Template": "TrackAssemblyDoublePin",
+  "Sprocket": {
+    "Input File": "M113/sprocket/M113_SprocketDoublePin_Left.json",
+    "Location": [
+      0,
+      0,
+      0
+    ]
+  },
+  "Brake": {
+    "Input File": "M113/brake/M113_TrackBrakeSimple.json"
+  },
+  "Idler": {
+    "Input File": "M113/idler/M113_DoubleIdler_Left.json",
+    "Location": [
+      -3.83,
+      0,
+      -0.12
+    ]
+  },
+  "Suspension Subsystems": [
+    {
+      "Input File": "M113/suspension/M113_TranslationalDamperSuspension_Left.json",
+      "Has Shock": true,
+      "Location": [
+        -0.655,
+        0,
+        -0.215
+      ]
+    },
+    {
+      "Input File": "M113/suspension/M113_TranslationalDamperSuspension_Left.json",
+      "Has Shock": true,
+      "Location": [
+        -1.322,
+        0,
+        -0.215
+      ]
+    },
+    {
+      "Input File": "M113/suspension/M113_TranslationalDamperSuspension_Left.json",
+      "Has Shock": false,
+      "Location": [
+        -1.989,
+        0,
+        -0.215
+      ]
+    },
+    {
+      "Input File": "M113/suspension/M113_TranslationalDamperSuspension_Left.json",
+      "Has Shock": false,
+      "Location": [
+        -2.656,
+        0,
+        -0.215
+      ]
+    },
+    {
+      "Input File": "M113/suspension/M113_TranslationalDamperSuspension_Left.json",
+      "Has Shock": true,
+      "Location": [
+        -3.322,
+        0,
+        -0.215
+      ]
+    }
+  ],
+  "Track Shoes": {
+    "Input File": "../../rust/tests/track-rig-double-two-shoe.json",
+    "Number Shoes": 63,
+    "RSDA Data": {
+      "Stiffness Rotational": 1000,
+      "Damping Rotational": 10
+    },
+    "Bushing Data": {
+      "Stiffness Linear": 200000.0,
+      "Damping Linear": 100.0,
+      "Stiffness Rotational": 2000.0,
+      "Damping Rotational": 4.0,
+      "DOF": {
+        "Stiffness Linear": 0,
+        "Damping Linear": 0,
+        "Stiffness Rotational": 10,
+        "Damping Rotational": 0.5
+      }
+    }
+  }
+}

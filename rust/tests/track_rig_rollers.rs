@@ -11,16 +11,18 @@
 //! 3.7e-12). It is now 1e-11 times the largest body speed (3.9 m/s). The compiled rig moves by
 //! 5.3e-12 m/s in step 0 when one arm moves by one unit in the last place (PERTURB=2 of
 //! track-rig-dynamics.sh): the error is of the size of the rounding that ChSolverBB amplifies
-//! (it stops at 150 iterations with an error of 2.5). The rollers themselves match to 6e-14 m/s. Measured with
-//! `Joint::lock_spherical` for shoe 0: step 0 2.8e-14, 1.4e-11 and 9.0e-11; step 1 2.4e-11, 1.4e-8
-//! and 5.3e-8; step 2 2.2e-9, 1.1e-6 and 7.2e-6.
+//! (it stops at 150 iterations with an error of 2.5). The rollers
+//! themselves match to 6e-14 m/s.
 //!
-//! Tightened after the measurement with `Joint::lock_spherical` to about three times the larger of
-//! the native and Wasm errors (position dt times velocity): step 1 8e-11, 4e-8, 2e-7, step 2 8e-9,
-//! 4e-6, 3e-5.
+//! Tightened to about three to five times the largest native or Wasm error with the arm springs
+//! in the convention of ChLinkRSDA::CalcAngle (the arc sine in the spring frame, see
+//! TrackAssembly::install) and shoe 0 on Joint::lock_spherical: step 1 1.1e-9, step 2 1.1e-7 m/s.
+//! With the angle in the plane of rotation instead, step 1 differs by 6e-9 m/s, because the arm
+//! revolutes tilt by the error that the solver leaves. Per step: step 1 1e-11, 5e-9, 2e-8, step 2
+//! 1e-9, 5e-7, 4e-6.
 use chrono_rs::{
     driveline::track::{
-        RigCommand, RigDynamics, SinglePinAssembly, TrackAssemblyDescription, TrackTestRig,
+        RigCommand, RigDynamics, TrackAssembly, TrackAssemblyDescription, TrackTestRig,
     },
     geometry::Contact,
     math::{Frame, Quat, Vec3},
@@ -30,8 +32,8 @@ use chrono_rs::{
 /// Per step: position, velocity and angular velocity tolerances.
 const TOLERANCE: [[f64; 3]; 3] = [
     [1e-13, 4e-11, 1e-10],
-    [8e-11, 4e-8, 2e-7],
-    [8e-9, 4e-6, 3e-5],
+    [1e-11, 5e-9, 2e-8],
+    [1e-9, 5e-7, 4e-6],
 ];
 
 fn data(path: &str) -> Option<String> {
@@ -137,7 +139,7 @@ fn rollers_follow_the_assembly_location() {
     let frame = Frame::new(chassis.position, chassis.orientation);
     let chassis = world.add_body(chassis);
     let offset = Vec3::new(0.5, 0.7, 0.1);
-    let a = SinglePinAssembly::install(&mut world, &parts, chassis, offset, false, 0).unwrap();
+    let a = TrackAssembly::install(&mut world, &parts, chassis, offset, false, 0).unwrap();
     assert_eq!(a.rollers.len(), 2);
     assert!(a.shoes.is_empty());
     for (&r, d) in a.rollers.iter().zip(&parts.description.rollers) {

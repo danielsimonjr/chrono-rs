@@ -58,6 +58,24 @@ impl BushingData {
         result.valid().then_some(result)
     }
 
+    /// Stiffness and damping matrices of the bushing of a revolute joint in the joint frame
+    /// (`ChJoint::CreateBushing`): the free rotation about Z has the rotational values of
+    /// the `DOF` block, or none.
+    pub(super) fn revolute(&self) -> [[[f64; 6]; 6]; 2] {
+        let free = self.dof.unwrap_or_default();
+        [0, 1].map(|n| {
+            let mut m = [[0.; 6]; 6];
+            for (i, row) in m.iter_mut().enumerate() {
+                row[i] = match i {
+                    0..=2 => self.linear[n],
+                    3 | 4 => self.rotational[n],
+                    _ => free[2 + n],
+                };
+            }
+            m
+        })
+    }
+
     pub fn valid(&self) -> bool {
         self.linear
             .into_iter()

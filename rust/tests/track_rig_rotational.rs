@@ -8,18 +8,19 @@
 //!
 //! Tolerances, per step (position in m, velocity in m/s, angular velocity in rad/s), those of
 //! track_rig_moving.rs, declared before this table was compared: step 0 1e-13, 1e-11 and 1e-10;
-//! step 1 4e-10, 2e-7 and 4e-6; step 2 2e-8, 1e-5 and 2e-4. From step 1 on the shoe rig carries
-//! the open difference that track_rig_moving.rs states. The compiled rig moves by 3.7e-13
+//! step 1 4e-10, 2e-7 and 4e-6; step 2 2e-8, 1e-5 and 2e-4. The compiled rig moves by 3.7e-13
 //! m/s, 4.7e-13 m/s and 1.7e-11 m/s in steps 0 to 2 when one arm moves by one unit in the last
-//! place (PERTURB=2 of track-rig-dynamics.sh). Measured: step 0 1.0e-15, 3.4e-13 and 2.2e-12;
-//! step 1 1.3e-11, 6.4e-9 and 4.9e-8; step 2 3.2e-11, 1.5e-8 and 1.0e-7.
+//! place (PERTURB=2 of track-rig-dynamics.sh).
 //!
-//! Tightened after the measurement with `Joint::lock_spherical` to about three times the larger of
-//! the native and Wasm errors (position dt times velocity): step 1 4e-11, 2e-8, 2e-7, step 2
-//! 1.2e-10, 6e-8, 4e-7.
+//! Tightened to about three to five times the largest native or Wasm error with the arm springs
+//! in the convention of ChLinkRSDA::CalcAngle (the arc sine in the spring frame, see
+//! TrackAssembly::install) and shoe 0 on Joint::lock_spherical: step 1 4.4e-13, step 2 2.2e-11
+//! m/s. With the angle in the plane of rotation instead, step 1 differs by 6e-9 m/s, because the
+//! arm revolutes tilt by the error that the solver leaves. Per step: step 1 1e-14, 3e-12, 3e-11,
+//! step 2 2e-13, 1e-10, 6e-10.
 use chrono_rs::{
     driveline::track::{
-        RateLaw, RigCommand, RigDynamics, Shock, ShockLink, SinglePinAssembly,
+        RateLaw, RigCommand, RigDynamics, Shock, ShockLink, TrackAssembly,
         TrackAssemblyDescription, TrackAssemblyParts, TrackTestRig,
     },
     geometry::Contact,
@@ -30,8 +31,8 @@ use chrono_rs::{
 /// Per step: position, velocity and angular velocity tolerances.
 const TOLERANCE: [[f64; 3]; 3] = [
     [1e-13, 1e-11, 1e-10],
-    [4e-11, 2e-8, 2e-7],
-    [1.2e-10, 6e-8, 4e-7],
+    [1e-14, 3e-12, 3e-11],
+    [2e-13, 1e-10, 6e-10],
 ];
 
 fn data(path: &str) -> Option<String> {
@@ -171,7 +172,7 @@ fn unsupported_suspensions_are_refused() {
         let mut chassis = Body::new(1., Vec3::ZERO).unwrap();
         chassis.fixed = true;
         let chassis = world.add_body(chassis);
-        SinglePinAssembly::install(&mut world, parts, chassis, Vec3::ZERO, false, 0)
+        TrackAssembly::install(&mut world, parts, chassis, Vec3::ZERO, false, 0)
     };
     assert!(install(&base).is_some());
     let mut curve = base.clone();

@@ -4,9 +4,11 @@
 // 2e-8, 1e-5, 2e-4; 2e-7, 1e-4, 2e-3. The minimum bounce speed of 0.15 m/s decides step 3: with 0, the value
 // that the compiled container reads, step 3 differs by 0.12 m/s. The raw export refuses counts that would wrap a 32-bit length and more than 4,096
 // contacts in one call.
-// Tightened after the measurement with Joint::lock_spherical to about three times the larger of the native
-// and Wasm errors (position dt times velocity): step 1 4e-11, 2e-8, 2e-7, step 2 2e-10, 1e-7, 1e-6, step 3
-// 4e-9, 2e-6, 2e-5.
+// Tightened to about three to five times the largest native or Wasm error with the arm springs in the
+// convention of ChLinkRSDA::CalcAngle (the arc sine in the spring frame, see TrackAssembly::install) and shoe 0
+// on Joint::lock_spherical: step 1 4.2e-13, step 2 9.3e-12, step 3 1.4e-10 m/s. With the angle in the plane of
+// rotation instead, step 1 differs by 6e-9 m/s, because the arm revolutes tilt by the error that the solver
+// leaves. Per step: step 1 1e-14, 3e-12, 3e-11, step 2 1e-13, 4e-11, 3e-10, step 3 2e-12, 1e-9, 1e-8.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
@@ -25,7 +27,7 @@ const data = path => readFile(new URL(`../../data/vehicle/${path}`, import.meta.
 const FILE = "M113/track_assembly/M113_TrackAssemblySinglePin_Left.json";
 const rows = (await readFile(new URL("track-rig-moving.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
-const TOLERANCE = [[1e-13, 1e-11, 1e-10], [4e-11, 2e-8, 2e-7], [2e-10, 1e-7, 1e-6], [4e-9, 2e-6, 2e-5]];
+const TOLERANCE = [[1e-13, 1e-11, 1e-10], [1e-14, 3e-12, 3e-11], [1e-13, 4e-11, 3e-10], [2e-12, 1e-9, 1e-8]];
 
 async function catalog(path, parts = {}) {
     const text = await data(path);
@@ -119,14 +121,17 @@ const call = values => {
     new Float64Array(raw.memory.buffer, offset, values.length).set(values);
     return raw.track_rig_step();
 };
-const head = [0.55, 0.15, 0.02, 5000, 2e-3, 0, 0.15, 1];
+const head = [0.55, 0.15, 0.02, 5000, 2e-3, 0, 0.15, 1, 150];
 const contact = [0, 14, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0];
 const block = (count, rows = count) => [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, count,
     ...Array.from({ length: rows }, () => contact).flat()];
 const M = 4294967295;
 assert.notEqual(call([...head, 5, 1, ...block(1)]), 0);
 // A compiled-quirks flag other than 0 or 1 is refused.
-assert.equal(call([...head.slice(0, 7), 2, 5, 1, ...block(1)]), 0);
+assert.equal(call([...head.slice(0, 7), 2, 150, 5, 1, ...block(1)]), 0);
+// An iteration count of 0, of 4,097 or with a fraction is refused.
+for (const bad of [0, 4097, 1.5])
+    assert.equal(call([...head.slice(0, 8), bad, 5, 1, ...block(1)]), 0);
 for (const values of [
     [...head, M, 1, ...block(1)],
     [...head, 5, M, ...block(1)],

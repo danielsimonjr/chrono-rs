@@ -392,29 +392,36 @@ fn rig_step_input<'a>(
     Some((command, hits, rest))
 }
 
-/// Build the solved track test rig ([track::RigDynamics]) of a single-pin assembly with
+/// Build the solved track test rig ([track::RigDynamics]) of a single-pin or double-pin assembly with
 /// its shoes, from the text input of [track_test_rig], and take k steps in a row from its
 /// initial state. The numbers are the ride height, the displacement limit, the delay,
 /// the maximum torque, the step in s, the initial axle shaft speed in rad/s, the minimum
 /// bounce speed in m/s ([track::RigDynamics::set_min_bounce_speed]), 1 for the compiled
 /// behaviour or 0 for the documented one ([track::TrackTestRig::compiled_quirks]: the mass,
-/// the actuator offset of a distance idler), the post count n, the step count k (1 to 64),
+/// the actuator offset of a distance idler, the inertia of a double connector), the solver
+/// iterations ([track::RigDynamics::set_max_iterations]), the post count n, the step count k (1 to 64),
 /// then per step the n setpoints in m, their n rates
 /// in m/s, the axle load in N·m, the contact count m and per contact the two body indices,
 /// the witness points on A and B, the unit normal from A to B, the signed distance and the
-/// effective radius (13 numbers). One call takes at most 4,096 contacts in all. Return per
+/// effective radius (13 numbers). One call takes at most 4,096 contacts in all. Return the body
+/// count and the tension count (the shoe count for a chain with bushings, otherwise 0), then per
 /// step, per body its position, rotation (w, x, y, z), velocity and angular velocity in
 /// world axes (13 numbers), then the tensioner length, rate and force
 /// ([track::TensionerLink::state]), the axle speed, the
 /// rig mass ([track::RigDynamics::mass], 0 when compiled), and per post the marker distance
-/// and the actuator force. Returns 0 for invalid input or a failed step.
+/// and the actuator force, and the tension of each shoe ([track::RigDynamics::tension]) as 3
+/// numbers in N. Returns 0 for invalid input or a failed step.
 #[no_mangle]
 pub extern "C" fn track_rig_step() -> usize {
     let input = Input::take();
-    let [ride, limit, delay, torque, dt, speed, bounce, quirks, n, k, rest @ ..] = &input[..]
+    let [ride, limit, delay, torque, dt, speed, bounce, quirks, iterations, n, k, rest @ ..] =
+        &input[..]
     else {
         return 0;
     };
+    if iterations.fract() != 0. || !(1. ..=4096.).contains(iterations) {
+        return 0;
+    }
     if *quirks != 0. && *quirks != 1. {
         return 0;
     }
@@ -448,8 +455,10 @@ pub extern "C" fn track_rig_step() -> usize {
         let mut rig = track::RigDynamics::new(&parts, rig, true)?;
         (rig.posts.len() == n && speed.is_finite()).then_some(())?;
         rig.set_min_bounce_speed(*bounce)?;
+        rig.set_max_iterations(*iterations as usize)?;
         rig.train.shafts[0].speed = *speed;
-        let mut out = Vec::new();
+        let tensions = rig.tension(0).map_or(0, |_| rig.assembly.shoes.len());
+        let mut out = vec![rig.world.bodies().len() as f64, tensions as f64];
         for (command, hits) in &steps {
             rig.advance(*dt, command, hits)?;
             for b in rig.world.bodies() {
@@ -464,6 +473,10 @@ pub extern "C" fn track_rig_step() -> usize {
             for i in 0..n {
                 out.extend([rig.actuator_marker_dist(i)?, rig.actuator_force(i)?]);
             }
+            for i in 0..tensions {
+                let f = rig.tension(i)?;
+                out.extend([f.x, f.y, f.z]);
+            }
         }
         Some(out)
     });
@@ -472,8 +485,9 @@ pub extern "C" fn track_rig_step() -> usize {
 
 /// ChPart inertia properties of the parts of the track assembly of the rig of the catalog
 /// text input (as for [track_rig_step]), after Initialize. The number input is one flag:
-/// 1 for the compiled assembly inertia ([track::SinglePinAssembly::inertia] with
-/// `compiled_quirks`), 0 for the documented one. Return per part 26 numbers: the kind (0
+/// 1 for the compiled assembly inertia ([track::TrackAssembly::inertia] with
+/// `compiled_quirks`) and connector inertia ([track::DoublePinShoeSpec::connector_body]), 0 for
+/// the documented ones. Return per part 26 numbers: the kind (0
 /// sprocket, 1 brake, 2 idler, 3 idler wheel, 4 suspension, 5 road wheel, 6 roller, 7 shoe,
 /// 8 track assembly), the index, the mass in kg, the transform position in m and rotation
 /// (w, x, y, z), the COM frame in the part frame (position and rotation) and the inertia in
@@ -488,7 +502,8 @@ pub extern "C" fn track_rig_inertia() -> usize {
         return 0;
     }
     let out = parse(catalog).and_then(|parts| {
-        let rig = track::TrackTestRig::new(&parts, true)?;
+        let mut rig = track::TrackTestRig::new(&parts, true)?;
+        rig.compiled_quirks = quirks == 1.;
         let rig = track::RigDynamics::new(&parts, rig, true)?;
         let (a, w) = (&rig.assembly, &rig.world);
         let mut list = vec![

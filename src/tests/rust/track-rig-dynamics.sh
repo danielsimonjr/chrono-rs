@@ -20,6 +20,7 @@
 #      after its own InitializeInertiaProperties and UpdateInertiaProperties (only with INERTIA=1, after
 #      Initialize; nothing calls those of a track wheel in C++). Kinds: 0 sprocket, 1 brake, 2 idler, 3 idler wheel, 4 suspension, 5 road wheel, 6 roller,
 #      7 shoe, 8 track assembly.
+#   6, step, shoe index, ChTrackShoe::GetTension xyz (only with TENSION=1, after each recorded step).
 #   3, step, body A, body B, pA xyz, pB xyz, normal xyz (first column of the contact plane), second and third columns,
 #      distance, effective radius, force in the contact plane xyz, torque in the contact plane xyz.
 # BOUNCE (default 0.15, the value that ChSystemNSC::SetMinBounceSpeed documents) is passed to
@@ -33,6 +34,10 @@
 # ASSEMBLY (default the M113 single-pin left assembly) names another track assembly file of data/vehicle,
 # or an absolute path.
 # INERTIA=1 adds the records 5 of the parts after Initialize.
+# TENSION=1 adds the records 6.
+# SOLVER=lu replaces ChSolverBB by ChSolverSparseLU, which solves the equations of a rig without contacts to
+# rounding (its records have 0 iterations and error 0). COLLISION=0 builds the rig without a collision system, as
+# a ChSystem does by default. ChSolverBB throws for the stiffness matrices of bushings.
 # PERTURB=i moves body i by one unit in the last place along X after Initialize (the sensitivity of the
 # compiled rig to rounding); the default -1 moves nothing.
 # RECORD_FROM (default -1) skips the body and input records of the steps before it (the header stays).
@@ -45,7 +50,7 @@ mkdir -p "${2:?Provide the output directory}"
 out=$(realpath "$2")
 iterations=${3:-150}
 steps=${STEPS:-1}
-contact_steps=${CONTACT_STEPS:-0}
+contact_steps=${CONTACT_STEPS-0}
 bounce=${BOUNCE-0.15}
 track=${TRACK:-1}
 restitution=${RESTITUTION:-1}
@@ -56,6 +61,9 @@ inputs=${INPUTS:-$repo/data/vehicle/M113/test_rig/TTR_inputs.dat}
 record_from=${RECORD_FROM:--1}
 perturb=${PERTURB:--1}
 inertia=${INERTIA:-0}
+tension=${TENSION:-0}
+solver=${SOLVER:-bb}
+collision=${COLLISION:-1}
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
 root=$(setting CMAKE_HOME_DIRECTORY)
 compiler=$(setting CMAKE_CXX_COMPILER)
@@ -77,6 +85,7 @@ cat > "$out/rig.cpp" <<'CPP'
 #include "chrono/physics/ChContactContainerNSC.h"
 #include "chrono/physics/ChSystemNSC.h"
 #include <iostream>
+#include "chrono/solver/ChDirectSolverLS.h"
 #include "chrono/solver/ChIterativeSolverVI.h"
 #include "chrono_vehicle/ChVehicleDataPath.h"
 #include "chrono_vehicle/tracked_vehicle/test_rig/ChTrackTestRig.h"
@@ -157,7 +166,8 @@ int main(int argc, char** argv) {
     const std::string assembly = argv[7];
     ChTrackTestRig rig(assembly[0] == '/' ? assembly : GetVehicleDataFile(assembly), track, ChContactMethod::NSC);
     // As demo_VEH_TrackTestRig: Bullet collision detection (a ChSystem has none by default).
-    rig.GetSystem()->SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
+    if (std::atoi(argv[16]))
+        rig.GetSystem()->SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     auto driver = chrono_types::make_shared<ChTrackTestRigDataDriver>(argv[10]);
     rig.SetDriver(driver);
     rig.SetInitialRideHeight(0.55);
@@ -176,7 +186,10 @@ int main(int argc, char** argv) {
             if (b->GetCollisionModel())
                 for (const auto& s : b->GetCollisionModel()->GetShapeInstances())
                     std::static_pointer_cast<ChContactMaterialNSC>(s.shape->GetMaterial())->SetRestitution(0);
-    sys->GetSolver()->AsIterative()->SetMaxIterations(iterations);
+    if (std::string(argv[15]) == "lu")
+        sys->SetSolver(chrono_types::make_shared<ChSolverSparseLU>());
+    else
+        sys->GetSolver()->AsIterative()->SetMaxIterations(iterations);
     auto solver = std::dynamic_pointer_cast<ChIterativeSolverVI>(sys->GetSolver());
     const auto& bodies = sys->GetBodies();
     const size_t n = rig.m_post.size();
@@ -256,7 +269,7 @@ int main(int argc, char** argv) {
         sys->GetContactContainer()->ReportAllContacts(report);
         csv << 2 << ',' << s << ',' << time << ',' << rig.GetThrottleInput() << ',' << axle->GetAppliedLoad() << ','
             << axle->GetPosDt() << ',' << tensioner()[0] << ',' << tensioner()[1] << ',' << tensioner()[2] << ','
-            << solver->GetIterations() << ',' << solver->GetError()
+            << (solver ? solver->GetIterations() : 0) << ',' << (solver ? solver->GetError() : 0)
             << ',' << report->count;
         for (size_t i = 0; i < n; i++) {
             auto f = rig.m_post_linact[i]->GetMotionFunction();
@@ -265,10 +278,15 @@ int main(int argc, char** argv) {
         }
         csv << '\n';
         actuators(s);
+        if (std::atoi(argv[14]))
+            for (size_t i = 0; i < rig.GetTrackAssembly()->GetNumTrackShoes(); i++) {
+                const auto f = rig.GetTrackAssembly()->GetTrackShoe(i)->GetTension();
+                csv << 6 << ',' << s << ',' << i << ',' << f.x() << ',' << f.y() << ',' << f.z() << '\n';
+            }
     }
 }
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG $abi -fno-access-control -I"$root/src" -I"$here" -I"$build" \
     -I"$root/src/chrono/collision/bullet" -isystem "$eigen" "$out/rig.cpp" -L"$build/lib" \
     -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$out/rig"
-"$out/rig" "$out/cpp.csv" "$repo/data" "$iterations" "$steps" "$contact_steps" "$bounce" "$assembly" "$track" "$restitution" "$inputs" "$record_from" "$perturb" "$inertia" > "$out/log.txt"
+"$out/rig" "$out/cpp.csv" "$repo/data" "$iterations" "$steps" "$contact_steps" "$bounce" "$assembly" "$track" "$restitution" "$inputs" "$record_from" "$perturb" "$inertia" "$tension" "$solver" "$collision" > "$out/log.txt"

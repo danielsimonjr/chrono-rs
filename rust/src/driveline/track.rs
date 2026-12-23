@@ -25,7 +25,7 @@ mod single_pin;
 mod sprocket;
 mod test_rig;
 mod wheel;
-pub use assembly::{ShockLink, SinglePinAssembly, TensionerLink};
+pub use assembly::{PinLink, ShockLink, TensionerLink, TrackAssembly};
 pub use band::{BandBox, BandShoe, BendingSpring, ToothArc, ToothArcs};
 pub use components::{
     m113_components, AxialLoad, M113Components, M113Idler, M113Side, M113Suspension, M113Travel,

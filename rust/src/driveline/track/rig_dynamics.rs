@@ -1,5 +1,9 @@
-use super::{assembly::SinglePinAssembly, RigCommand, TrackAssemblyParts, TrackShoe, TrackTestRig};
+use super::{
+    assembly::{PinLink, TrackAssembly},
+    RigCommand, TrackAssemblyParts, TrackBrake, TrackShoe, TrackTestRig,
+};
 use crate::{
+    brake::ShaftBrake,
     coupled::Couplings,
     drive::Drive,
     joints::{Joint, Solver},
@@ -50,11 +54,15 @@ pub struct RigDynamics {
     pub rig: TrackTestRig,
     /// The multibody system.
     pub world: System,
-    /// The axle shaft (shaft 0).
+    /// The axle shaft (shaft 0) and, with a `ChTrackBrakeShafts`, the brake shaft (shaft 1)
+    /// with its open clutch.
     pub train: Train,
     couplings: Couplings,
+    /// The released `ChTrackBrakeShafts` between the chassis and the axle, if the assembly has
+    /// one. A `ChTrackBrakeSimple` adds no element without a braking input.
+    pub brake: Option<ShaftBrake>,
     /// The installed track assembly.
-    pub assembly: SinglePinAssembly,
+    pub assembly: TrackAssembly,
     /// The post bodies.
     pub posts: Vec<usize>,
     /// Joint index of the motor of each post.
@@ -75,12 +83,16 @@ fn float(m: Material) -> Material {
 }
 
 impl RigDynamics {
-    /// Build the rig of a single-pin assembly with the settings of `rig` (made by
+    /// Build the rig of a single-pin or double-pin assembly with the settings of `rig` (made by
     /// [TrackTestRig::new] with the same `create_track`). `None` for an assembly that
-    /// [SinglePinAssembly::install] does not build.
+    /// [TrackAssembly::install] does not build. With "Bushing Data" the compiled rig throws in
+    /// its first step, because `ChSolverBB` refuses stiffness matrices; this one solves the
+    /// bushings with the other rows ([System::step]).
     pub fn new(parts: &TrackAssemblyParts, rig: TrackTestRig, create_track: bool) -> Option<Self> {
-        let TrackShoe::SinglePin(shoe) = &parts.shoe else {
-            return None;
+        let (contact, connector) = match &parts.shoe {
+            TrackShoe::SinglePin(shoe) => (&shoe.contact, None),
+            TrackShoe::DoublePin(shoe) => (&shoe.contact, Some(shoe)),
+            _ => return None,
         };
         let mut world = System::new(Vec3::new(0., 0., -9.81));
         world.set_nsc(Some(Nsc {
@@ -104,7 +116,7 @@ impl RigDynamics {
             ..Shaft::default()
         });
         let mut assembly =
-            SinglePinAssembly::install(&mut world, parts, chassis, Vec3::ZERO, create_track, 0)?;
+            TrackAssembly::install(&mut world, parts, chassis, Vec3::ZERO, create_track, 0)?;
         // ChDistanceIdler::Construct keeps the default offset of ChLinkLockLinActuator
         // (0.1 m), so the compiled actuator drives the points 0.1 m beyond the documented
         // tensioner distance from the first step on.
@@ -113,9 +125,17 @@ impl RigDynamics {
         }
         let mut couplings = Couplings::default();
         couplings.add(assembly.coupling, &world, &train)?;
+        // ChTrackBrakeShafts::Construct: the brake shaft on the chassis, and its open clutch
+        // to the axle.
+        let brake = match &parts.brake {
+            TrackBrake::Shafts(brake) => {
+                Some(brake.install(&world, &mut train, &mut couplings, chassis, 0)?)
+            }
+            TrackBrake::Simple(_) => None,
+        };
         // Materials.
-        let pad = shoe.contact.shapes.first()?.material;
-        let shoe_material = *shoe.contact.materials.get(pad)?;
+        let pad = contact.shapes.first()?.material;
+        let shoe_material = *contact.materials.get(pad)?;
         let set = |world: &mut System, id: usize, m: Material| -> Option<()> {
             world.body_mut(id)?.material = float(m);
             Some(())
@@ -130,6 +150,14 @@ impl RigDynamics {
         }
         for &s in &assembly.shoes {
             set(&mut world, s, shoe_material)?;
+        }
+        if let Some(shoe) = connector {
+            for &c in assembly.connectors.iter().flatten() {
+                set(&mut world, c, shoe.connector_material)?;
+                if rig.compiled_quirks {
+                    world.body_mut(c)?.inertia = shoe.connector_body(true).1;
+                }
+            }
         }
         // Posts.
         let post_material = Material {
@@ -167,6 +195,7 @@ impl RigDynamics {
             world,
             train,
             couplings,
+            brake,
             assembly,
             posts,
             motors,
@@ -210,6 +239,17 @@ impl RigDynamics {
             .ok()?;
         *self = next;
         Some(())
+    }
+
+    /// `ChIterativeSolver::SetMaxIterations`: the iterations of the solver in each step
+    /// ([VEHICLE_BB_ITERATIONS] by default). A count of 0 or above 4,096 is refused with the
+    /// rig unchanged.
+    pub fn set_max_iterations(&mut self, iterations: usize) -> Option<()> {
+        let settings = BbContactSettings {
+            max_iterations: iterations,
+            record_violation: false,
+        };
+        self.world.set_bb_contact_settings(settings).then_some(())
     }
 
     /// `ChSystemNSC::SetMinBounceSpeed`: the smallest rebound speed (restitution times the
@@ -277,10 +317,36 @@ impl RigDynamics {
         for (&arm, &wheel) in a.arms.iter().zip(&a.road_wheels) {
             total += m(arm) + m(wheel);
         }
-        for &b in a.rollers.iter().chain(&a.shoes) {
+        for &b in a
+            .rollers
+            .iter()
+            .chain(&a.shoes)
+            .chain(a.connectors.iter().flatten())
+        {
             total += m(b);
         }
         total
+    }
+
+    /// `ChTrackShoe::GetTension` of shoe `index` of a chain with bushings: the force of its
+    /// pin bushing on the shoe in N, in the axes of the pin frame of the shoe
+    /// (`ChLoadBodyBodyBushingGeneric::GetForce`), or the sum over its left and right pins, at
+    /// the current state. `None` for an unknown shoe and for a chain with joints, whose
+    /// reaction forces the [System] does not report.
+    pub fn tension(&self, index: usize) -> Option<Vec3> {
+        let mut total = Vec3::ZERO;
+        for &pin in self.assembly.pins.get(index)? {
+            let PinLink::Bushing(id) = pin else {
+                return None;
+            };
+            let [x, y, z, ..] = self
+                .world
+                .bushing(id)?
+                .response(self.world.bodies())?
+                .wrench;
+            total += Vec3::new(x, y, z);
+        }
+        Some(total)
     }
 
     /// The shoe bodies with their pose: position and rotation, in assembly order.

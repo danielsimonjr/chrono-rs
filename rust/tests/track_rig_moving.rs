@@ -14,11 +14,8 @@
 //!
 //! With shoe 0 on a world-axis spherical joint (rows without the -omega_B x C term of
 //! ChLinkLockSpherical), steps 1 to 3 measured 4.1e-8, 1.9e-6 and 3.4e-5 m/s, largest on shoe 1.
-//! With `Joint::lock_spherical`, as ChTrackShoeSinglePin::Connect builds it, they measure: step 1
-//! 1.3e-11, 6.4e-9 and 4.9e-8; step 2 7.7e-11, 3.2e-8 and 2.9e-7; step 3 8.4e-10, 4.4e-7 and
-//! 5.2e-6 in a row and 5.8e-11, 2.9e-8 and 9.9e-8 from the exact C++ state after step 2. The
-//! largest errors of step 1 are now on the last arm and road wheel and on shoes 53 to 55, still
-//! above the sensitivity of the compiled rig (4.6e-13 m/s in step 1); their cause is open.
+//! `Joint::lock_spherical` has the rows of ChTrackShoeSinglePin::Connect. The sensitivity of the
+//! compiled rig is 4.6e-13 m/s in step 1.
 //!
 //! In step 3 shoes hit the idler wheel slower than the minimum bounce speed over the
 //! restitution. The generator sets the 0.15 m/s that ChSystemNSC::SetMinBounceSpeed documents:
@@ -26,9 +23,12 @@
 //! build), and with 0 the C++ step 3 itself moves by 0.0995 m/s. A rig with 0 differs from the
 //! table by 0.12 m/s in step 3, which the test checks.
 //!
-//! Tightened after the measurement with `Joint::lock_spherical` to about three times the larger of
-//! the native and Wasm errors (position dt times velocity): step 1 4e-11, 2e-8, 2e-7, step 2 2e-10,
-//! 1e-7, 1e-6, step 3 4e-9, 2e-6, 2e-5.
+//! Tightened to about three to five times the largest native or Wasm error with the arm springs
+//! in the convention of ChLinkRSDA::CalcAngle (the arc sine in the spring frame, see
+//! TrackAssembly::install) and shoe 0 on Joint::lock_spherical: step 1 4.2e-13, step 2 9.3e-12,
+//! step 3 1.4e-10 m/s. With the angle in the plane of rotation instead, step 1 differs by 6e-9
+//! m/s, because the arm revolutes tilt by the error that the solver leaves. Per step: step 1
+//! 1e-14, 3e-12, 3e-11, step 2 1e-13, 4e-11, 3e-10, step 3 2e-12, 1e-9, 1e-8.
 use chrono_rs::{
     driveline::track::{RigCommand, RigDynamics, TrackAssemblyDescription, TrackTestRig},
     geometry::Contact,
@@ -40,9 +40,9 @@ const FILE: &str = "M113/track_assembly/M113_TrackAssemblySinglePin_Left.json";
 /// Per step: position, velocity and angular velocity tolerances.
 const TOLERANCE: [[f64; 3]; 4] = [
     [1e-13, 1e-11, 1e-10],
-    [4e-11, 2e-8, 2e-7],
-    [2e-10, 1e-7, 1e-6],
-    [4e-9, 2e-6, 2e-5],
+    [1e-14, 3e-12, 3e-11],
+    [1e-13, 4e-11, 3e-10],
+    [2e-12, 1e-9, 1e-8],
 ];
 const STEPS: usize = TOLERANCE.len();
 

@@ -4964,7 +4964,7 @@ driver values, which `compiled_quirks` keeps. The rig dynamics are not part of i
 In JavaScript call `world.trackTestRig(json, parts, steps, options)`.
 `src/tests/rust/track-test-rig.sh` advances the real rig with its dynamics.
 
-`RigDynamics` is the solved rig. `SinglePinAssembly::install` builds a single-pin
+`RigDynamics` is the solved rig. `TrackAssembly::install` builds a single-pin
 assembly in a `physics::System` in the body order of `ChTrackAssembly::Initialize`:
 the gear on its revolute with the axle shaft coupled about -Y, each trailing arm on
 its revolute with the torsional spring and the shock, the idler carrier on its
@@ -4981,13 +4981,12 @@ of `demo_VEH_TrackTestRig` (case 0 of `track-test-rig.sh` has none, so no contac
 construction matches every body to 2.8e-17 m, and one step from rest with the 209 C++
 contacts matches every body to 1.2e-15 m, 6.6e-13 m/s and 4.2e-12 rad/s, though ChSolverBB
 stops far from convergence. `src/tests/rust/track-rig-moving.sh` takes four steps in a
-row, with shoes that bounce on the wheels: after step 1 the rig matches to 6.4e-9 m/s and
-4.9e-8 rad/s, after step 2 to 3.2e-8 m/s and 2.9e-7 rad/s, after step 3 to 4.4e-7 m/s and
-5.2e-6 rad/s. Shoe 0 joins shoe 1 with `Joint::lock_spherical` (the rows of
-`ChLinkLockSpherical` in the axes of a marker on the next shoe, with the -omega x C term); with a
-world-axis spherical joint the errors were 4.1e-8, 1.9e-6 and 3.4e-5 m/s. The remaining errors
-of step 1 are largest on the last arm and road wheel and on shoes 53 to 55, above the
-sensitivity of the compiled rig (4.6e-13 m/s); their cause is open. In step 3 shoes hit the idler wheel
+row, with shoes that bounce on the wheels: the rig matches to 4.2e-13 m/s after step 1, 7.1e-13 m/s
+after step 2 and 6.4e-11 m/s after step 3 (native). Two details of the rows decide this. Shoe 0 joins
+shoe 1 with `Joint::lock_spherical` (the rows of `ChLinkLockSpherical` in the axes of a marker on the next
+shoe, with the -omega x C term). The springs about the arm axes measure their angle as
+`ChLinkRSDA::CalcAngle` does, by the arc sine of a projection on the spring frame of the chassis; the angle in
+the plane of rotation differs while the arm revolute is tilted by the error that the solver leaves. In step 3 shoes hit the idler wheel
 slower than the minimum bounce speed over the restitution, so that speed decides the step.
 `RigDynamics` uses the 0.15 m/s that `ChSystemNSC::SetMinBounceSpeed` documents
 (`set_min_bounce_speed` changes it); the compiled `ChContactContainerNSC` leaves the member
@@ -4997,9 +4996,27 @@ Rollers turn on revolutes to the chassis, after the idler wheel in the body orde
 out of the chain layout as in `ChTrackAssemblySinglePin::Assemble`.
 `src/tests/rust/track-rig-rollers.sh` puts two Marder rollers under the upper run of the M113
 assembly (`rust/tests/track-rig-rollers.json`); with 3 to 4 kN on the rollers the rig matches
-three steps in a row (1.4e-11 m/s after step 0, the rollers to 6e-14 m/s, 2.4e-6 m/s after
-step 2). The Marder assemblies, whose chain starts with the last road wheel 7.8 cm inside a
-shoe, are not a reference: the compiled rig diverges within 30 steps.
+three steps in a row (6.5e-12 m/s after step 0, the rollers to 6e-14 m/s, 8.8e-8 m/s after
+step 2). `src/tests/rust/track-rig-marder.sh` steps the Marder assembly (77 shoes, six suspensions, three
+rollers and a `ChTrackBrakeShafts`) with 30 solver iterations: three steps in a row match to 7.6e-10
+m/s. The rig adds the brake shaft and its open clutch (`RigDynamics::brake`), whose rows carry no torque but
+change the iterates of the truncated solver. The Marder chain starts with the last road wheel 7.8 cm
+inside a shoe; at the 150 iterations of `ChVehicle` one unit in the last place moves its compiled step 1 by
+0.23 m/s and the compiled rig diverges within 30 steps, so that count is no reference.
+A double-pin assembly (`ChTrackShoeDoublePin`) adds after each shoe its one connector body, or its left
+and right connectors. With one connector, shoe 0 has a spherical and a universal joint and the others two
+revolutes; with "Bushing Data" (required for two connectors) every pin is a
+`ChLoadBodyBodyBushingGeneric`; with "RSDA Data" every pin has a `ChLinkRSDA` that is relaxed when the
+two bodies are parallel. Both also work for single-pin shoes. `src/tests/rust/track-rig-double.sh` steps the M113
+double-pin assembly with 60 iterations: 1.7e-11 m/s after step 1 and 5.2e-8 m/s after step 2, the size of
+the compiled rounding. `src/tests/rust/track-rig-double-two.sh` steps two connectors with 252 bushings; the
+compiled `ChSolverBB` throws for the matrices of bushings, so the reference uses `ChSolverSparseLU` without
+contacts. Four steps match to 4.3e-5 m/s at 15 m/s, again the size of the compiled rounding, which the finite
+differences of the bushing matrices magnify; `RigDynamics::tension` (`ChTrackShoe::GetTension` of a chain
+with bushings) matches to 0.04 N of 8.8 kN. ChTrackShoeDoublePin.cpp:124 adds the parallel-axis term of the one
+connector body to its moment about Y, along which the two halves are offset; the term belongs to the moments
+about X and Z, which `DoublePinShoeSpec::connector_body(false)` gives and the rig uses unless `compiled_quirks`
+is set.
 A distance idler (`ChDistanceIdler`) turns its carrier on a revolute to the chassis, and a
 linear actuator from the last suspension arm to the carrier ramps the distance of its points to
 the tensioner distance over the extension time, then holds it (`TensionerLink::Actuator`;
@@ -5007,18 +5024,18 @@ the tensioner distance over the extension time, then holds it (`TensionerLink::A
 sets the actuator offset, so the compiled actuator keeps the default of 0.1 m and starts 0.1 m
 beyond the assembled distance; `RigDynamics` with `compiled_quirks` sets that offset, and
 `TensionerLink::set_offset` changes it. `src/tests/rust/track-rig-distance.sh` steps the
-M113_RS distance assembly; the rig matches three steps in a row (8.4e-11 m/s after step 0,
-6.0e-6 m/s after step 2, the actuator force of step 0 to 1.2e-10 of its 27.9 kN).
+M113_RS distance assembly; the rig matches three steps in a row (6.2e-11 m/s after step 0,
+4.3e-8 m/s after step 2, the actuator force of step 0 to 1.2e-10 of its 27.9 kN).
 A rotational damper suspension (`ChRotationalDamperSuspension`) adds, with its shock, a
 `ChLinkRSDA` damper about the arm axis (`ShockLink::Torsion`); its torsion spring has no
 damping. `src/tests/rust/track-rig-rotational.sh` replaces the five M113 suspensions by
 rotational ones (`rust/tests/track-rig-rotational.json`); the rig matches three steps in a row
-(3.4e-13 m/s after step 0, 1.1e-6 m/s after step 2). The damping torque comes from the speeds at
+(2.1e-13 m/s after step 0, 1.0e-11 m/s after step 2). The damping torque comes from the speeds at
 the start of each step, so the shocks act from step 1 on.
 A suspension with "Lock Arm" holds its arm with a `ChLinkLockLock` in the frame of the revolute
-(`src/tests/rust/track-rig-locked.sh`, the third M113 arm locked: 1.9e-12 m/s after step 0,
-2.9e-6 m/s after step 2).
-`SinglePinAssembly::sprocket_inertia`, `idler_inertia`, `suspension_inertia`, the wheel, roller,
+(`src/tests/rust/track-rig-locked.sh`, the third M113 arm locked: 8.3e-12 m/s after step 0,
+7.0e-11 m/s after step 2).
+`TrackAssembly::sprocket_inertia`, `idler_inertia`, `suspension_inertia`, the wheel, roller,
 shoe and brake variants and `inertia` give the `ChPart` inertia properties of each part from the
 bodies of the system (`PartInertia`: mass, transform, COM frame in the part frame and inertia about
 the centre of mass), matched with `src/tests/rust/track-rig-inertia.sh` on four assemblies (1e-12
@@ -5035,8 +5052,9 @@ the compiled `GetMass` returns 0 because the rig never initializes the inertia p
 which `compiled_quirks` keeps. `RigInputs::log_header` and `log_line` write the log of
 `ChTrackTestRigDriver::LogInit` and `Log`, byte for byte with `track-rig-log.sh`.
 In JavaScript call `world.trackRigStep(json, parts, options)`: up to 64 steps in a row with
-up to 4,096 contacts in all; `minBounceSpeed` sets the minimum bounce speed. Each step also
-returns `mass`, `actuatorMarkerDist` and `actuatorForce`. `world.trackRigLog(text, posts, delay,
+up to 4,096 contacts in all; `minBounceSpeed` sets the minimum bounce speed and
+`maxIterations` (1 to 4,096) the solver iterations. Each step also
+returns `mass`, `actuatorMarkerDist`, `actuatorForce` and, for a chain with bushings, `tensions`. `world.trackRigLog(text, posts, delay,
 times)` returns the driver log.
 
 `TestRigInteractiveDriver` is `ChTrackTestRigInteractiveDriver`, the keyboard
