@@ -295,7 +295,7 @@ fn upshift_needs_a_motor_speed_above_the_threshold() {
         shaft = shaft.next_down();
     }
     assert_eq!(shaft / 0.240, up);
-    let mut drive = ConfiguredPowertrain::m113();
+    let mut drive = ConfiguredPowertrain::m113().unwrap();
     drive.synchronize(shaft, 0., Forward).unwrap();
     drive.synchronize(shaft, 0., Forward).unwrap();
     assert_eq!(drive.gear(), 1);

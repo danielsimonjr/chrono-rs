@@ -2291,6 +2291,22 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const side = j => ({ shoes: d[j], sprocket: d.slice(j + 1, j + 4), idlerWheel: d.slice(j + 4, j + 7) });
             return { offsets: d.slice(0, 2), chassisMass: d[2], driveline, left: side(k), right: side(k + 7), numbers: d };
         },
+        // Every body of the tracked vehicle of trackedVehicle after Initialize at the chassis reference frame, read
+        // from the files by the port: { side (-1 chassis, 0 left, 1 right), kind, index, mass [kg], com [m],
+        // position [m], rotation [e0, e1, e2, e3] }. The shoes of a band-bushing track are left out.
+        trackedVehicleBodies(json, parts, chassis = { position: [0, 0, 0], rotation: [1, 0, 0, 0] }) {
+            writePartCatalog(wasm, json, parts);
+            writeVectors(wasm, wasm.mesh_values, chassis.position, chassis.rotation);
+            const d = Array.from(geometryResult(wasm, wasm.track_vehicle_bodies()));
+            check(d.length > 0 && d.length % 14 === 0);
+            const kinds = ["chassis", "gear", "idlerCarrier", "idlerWheel", "arm", "roadWheel", "roller", "shoe",
+                "connectorLeft", "connectorRight"];
+            return Array.from({ length: d.length / 14 }, (_, i) => {
+                const b = d.slice(14 * i, 14 * i + 14);
+                return { side: b[0], kind: kinds[b[1]], index: b[2], mass: b[3], com: b.slice(4, 7),
+                    position: b.slice(7, 10), rotation: b.slice(10, 14) };
+            });
+        },
         // Seven pieces per tooth of a ChSprocketDoublePin gear outline, clockwise.
         // An arc keeps the angles that Chrono stores, without wrapping.
         doublePinSprocketProfile(sprocket = "m113") {
@@ -21865,8 +21881,10 @@ export async function createDataPaths(source, {readText, createDirectory} = {}) 
 }
 
 // Descriptions of the chrono_models/vehicle classes (HMMWV, Sedan and CityBus
-// tires, engines, transmissions, chassis, wheels and simple brakes), read from
-// the compiled C++ classes, in the JSON schema of their template. classes()
+// tires, engines, transmissions, chassis, wheels and simple brakes; M113 and
+// Marder track parts, track assemblies and vehicles, whose "Input File" keys
+// name other descriptions for the parts of trackAssembly and trackedVehicle),
+// read from the compiled C++ classes, in the JSON schema of their template. classes()
 // lists { vehicle, name }; json(name) returns the text for addChassis, addWheel,
 // fitTMeasy, addHandlingWheel, addRigidWheel or createPowertrain; tir(file)
 // returns the TIR file that a Pac02 description names. Unknown names throw a
@@ -21893,6 +21911,13 @@ export async function createVehicleModels(source) {
             });
         },
         json(name) { return get(1, name); },
+        // The description with the track brake of brake ("shafts" or "simple"); the M113 and Marder
+        // assemblies build one brake whatever their brake type, which compiledQuirks gives.
+        trackedJson(name, brake, compiledQuirks = false) {
+            check(brake === "shafts" || brake === "simple");
+            check(typeof compiledQuirks === "boolean");
+            return get(3 + (brake === "simple" ? 1 : 0) + (compiledQuirks ? 2 : 0), name);
+        },
         tir(file) { return get(2, file); },
     };
 }

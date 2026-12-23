@@ -484,18 +484,7 @@ pub extern "C" fn track_vehicle() -> usize {
         position: crate::math::Vec3::new(x, y, z),
         rotation: crate::math::Quat::new(e0, e1, e2, e3),
     };
-    let parts = parse(|text| {
-        let mut fields = text.split('\0');
-        let description = track::TrackedVehicleDescription::from_json(fields.next()?)?;
-        let rest: Vec<&str> = fields.collect();
-        let (pairs, odd) = rest.as_chunks::<2>();
-        let files: BTreeMap<&str, &str> = pairs.iter().map(|&[name, text]| (name, text)).collect();
-        if !odd.is_empty() || files.len() != pairs.len() {
-            return None;
-        }
-        description.load(|name| files.get(name).map(|&text| text.to_owned()))
-    });
-    let Some(parts) = parts else {
+    let Some(parts) = vehicle_parts() else {
         return 0;
     };
     let Some(placed) = parts.placed(chassis) else {
@@ -507,6 +496,53 @@ pub extern "C" fn track_vehicle() -> usize {
     for (side, [gear, wheel]) in placed.into_iter().enumerate() {
         out.push(parts.tracks[side].description.shoes.count as f64);
         out.extend([gear.x, gear.y, gear.z, wheel.x, wheel.y, wheel.z]);
+    }
+    publish(out)
+}
+
+// The vehicle file and its part files in the text input, as for [track_vehicle].
+fn vehicle_parts() -> Option<track::TrackedVehicleParts> {
+    parse(|text| {
+        let mut fields = text.split('\0');
+        let description = track::TrackedVehicleDescription::from_json(fields.next()?)?;
+        let rest: Vec<&str> = fields.collect();
+        let (pairs, odd) = rest.as_chunks::<2>();
+        let files: BTreeMap<&str, &str> = pairs.iter().map(|&[name, text]| (name, text)).collect();
+        if !odd.is_empty() || files.len() != pairs.len() {
+            return None;
+        }
+        description.load(|name| files.get(name).map(|&text| text.to_owned()))
+    })
+}
+
+/// Every body of the vehicle of [track_vehicle] after Initialize at the chassis
+/// reference frame of the numbers, from
+/// [track::TrackedVehicleParts::bodies]: per body the side (-1 chassis, 0 left,
+/// 1 right), the kind (the order of [track::BodyKind] from 0), the index, the mass
+/// in kg, the world centre of mass xyz and the reference frame position xyz in m
+/// and rotation e0 e1 e2 e3. Return 0 for invalid input.
+#[no_mangle]
+pub extern "C" fn track_vehicle_bodies() -> usize {
+    let pose = DATA.with_borrow(|data| data.clone());
+    let &[x, y, z, e0, e1, e2, e3] = pose.as_slice() else {
+        return 0;
+    };
+    let chassis = crate::math::Frame {
+        position: crate::math::Vec3::new(x, y, z),
+        rotation: crate::math::Quat::new(e0, e1, e2, e3),
+    };
+    let Some(bodies) = vehicle_parts().and_then(|parts| parts.bodies(chassis)) else {
+        return 0;
+    };
+    let mut out = Vec::with_capacity(14 * bodies.len());
+    for b in bodies {
+        let (p, q, c) = (b.frame.position, b.frame.rotation, b.com);
+        out.extend([
+            b.side.map_or(-1., |s| s as f64),
+            b.kind as usize as f64,
+            b.index as f64,
+        ]);
+        out.extend([b.mass, c.x, c.y, c.z, p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
     }
     publish(out)
 }
