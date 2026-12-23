@@ -31,7 +31,7 @@ macro_rules! with_unit {
     };
 }
 
-fn input_text(limit: usize) -> Option<String> {
+pub(super) fn input_text(limit: usize) -> Option<String> {
     INPUT.with_borrow(|b| {
         (b.len() <= limit)
             .then(|| std::str::from_utf8(b).ok().map(str::to_owned))
@@ -39,7 +39,7 @@ fn input_text(limit: usize) -> Option<String> {
     })
 }
 
-fn put_text(text: String) -> usize {
+pub(super) fn put_text(text: String) -> usize {
     let n = text.len();
     INPUT.with(|b| b.replace(text.into_bytes()));
     n

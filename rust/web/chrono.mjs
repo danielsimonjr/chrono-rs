@@ -20696,6 +20696,66 @@ export async function createFmiPathFollower(source, path, { modelExchange = fals
     };
 }
 
+// ChExternalFmu: a model-exchange FMU wrapped as an ODE item of a ChSystemSMC that holds only
+// it (explicit Euler on the FMU derivatives). `model` is "vdp2" or "vdp3", the Van der Pol
+// units FMU2me_vdp and FMU3me_vdp of the Chrono::FMI demos. Inputs are sines { amplitude,
+// rate (rad/s), phase, shift } given as a std::function (`function`) or a ChFunctionSine
+// (`chFunction`). With compiledQuirks a name set twice keeps its first value and FMI 3 string
+// parameters pass every name, as compiled.
+export async function createExternalFmu(source, model = "vdp2", { compiledQuirks = false } = {}) {
+    const index = ["vdp2", "vdp3"].indexOf(model);
+    check(index >= 0 && typeof compiledQuirks === "boolean");
+    const wasm = await instantiate(source);
+    check(typeof wasm.fmi_external_load === "function");
+    const numStates = wasm.fmi_external_load(index, compiledQuirks);
+    check(numStates >= 0);
+    const named = name => { check(typeof name === "string" && name.length <= 4096); writeText(wasm, name); };
+    const kinds = ["state", "input", "real", "int", "string"];
+    const kind = k => { const i = kinds.indexOf(k); check(i >= 0); return i; };
+    const finite = (...values) => check(values.every(Number.isFinite));
+    const input = (name, code, { amplitude = 1, rate = 1, phase = 0, shift = 0 } = {}) => {
+        finite(amplitude, rate, phase, shift);
+        named(name);
+        check(wasm.fmi_external_input(code, amplitude, rate, phase, shift));
+    };
+    const states = read => Array.from({ length: numStates }, (_, i) => {
+        const y = read(i);
+        check(!Number.isNaN(y));
+        return y;
+    });
+    return {
+        numStates,
+        // "state", "input", "real", "int" or "string": the names that the setter accepts, sorted.
+        list(k) {
+            const size = wasm.fmi_external_list(kind(k));
+            return size === 0 ? [] : fmiText(wasm, size).split("\n");
+        },
+        check(k, name) { const code = kind(k); named(name); return wasm.fmi_external_check(code) === 1; },
+        setInitialCondition(name, value) { finite(value); named(name); check(wasm.fmi_external_set(0, value)); },
+        setRealParameterValue(name, value) { finite(value); named(name); check(wasm.fmi_external_set(1, value)); },
+        setIntParameterValue(name, value) { check(Number.isInteger(value)); named(name); check(wasm.fmi_external_set(2, value)); },
+        setStringParameterValue(name, value) {
+            check(typeof name === "string" && typeof value === "string" && !name.includes("\0") && name.length + value.length <= 8192);
+            writeText(wasm, `${name}\0${value}`);
+            check(wasm.fmi_external_set_string());
+        },
+        setRealInputFunction(name, sine) { input(name, 0, sine); },
+        setRealInputChFunction(name, sine) { input(name, 1, sine); },
+        initialize() { check(wasm.fmi_external_initialize()); },
+        initialStates: () => states(i => wasm.fmi_external_initial_state(i)),
+        states: () => states(i => wasm.fmi_external_state(i)),
+        step(dt) { finite(dt); check(wasm.fmi_external_step(dt)); },
+        time: () => wasm.fmi_external_time(),
+        getRealVariable(name) {
+            named(name);
+            const value = wasm.fmi_external_get_real();
+            check(!Number.isNaN(value));
+            return value;
+        },
+        setRealVariable(name, value) { finite(value); named(name); check(wasm.fmi_external_set_real(value)); },
+    };
+}
+
 // Read a bounded ASCII STEP mapped assembly. Paths are product names joined
 // with a slash. Each occurrence has a parent index (null at a root), world
 // XYZ and WXYZ placement, volume in m³ and world volume centroid in metres.
