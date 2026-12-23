@@ -419,3 +419,16 @@ fn the_shift_transient_matches_on_the_compiled_shift_step() {
     }
     eprintln!("largest errors after the shift: {worst:?}");
 }
+
+#[test]
+fn probe_errors_at_steps() {
+    let cpp = reference();
+    let rust = run(true, STEPS, None);
+    for (r, c) in rust.iter().zip(&cpp) {
+        let step = c[0] as usize;
+        if [20, 40, 60, 100, 200, 400, 1000, 1500, 1840].contains(&step) {
+            let e: Vec<String> = (2..19).map(|k| format!("{:.3e}", (r[k] - c[k]).abs())).collect();
+            println!("ERR {step} {}", e.join(" "));
+        }
+    }
+}

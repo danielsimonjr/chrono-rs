@@ -104,26 +104,28 @@ impl Drive {
                 setpoint,
             } => {
                 // A constant function has tag 12. A motor without history and without the residual of the last Update
-                // keeps the original tag 7. Tags 15 and 16 (with the residual of the last Update) store the rate, the
-                // time since the last command and the value of the last Update; tags 11 and 13 are the records of one
-                // command per step and are only read.
+                // keeps the original tag 7. Tags 17 and 18 (with the residual of the last Update) store the rate, the
+                // clock, the time of the last command and the value of the last Update, the angles in radians; tags 11
+                // and 13 are the records of one command per step and are only read. Tags 15 and 16 held the time since
+                // the last command and the input in steering units, and are refused.
                 let fresh = SetpointState {
-                    value: input,
+                    value: travel * input,
                     ..SetpointState::default()
                 };
                 let history = setpoint.filter(|s| self.stale || *s != fresh);
                 w.u8(match (setpoint, history) {
                     (None, _) => 12,
                     (Some(_), None) => 7,
-                    (Some(_), Some(_)) if self.stale => 16,
-                    (Some(_), Some(_)) => 15,
+                    (Some(_), Some(_)) if self.stale => 18,
+                    (Some(_), Some(_)) => 17,
                 })?;
                 w.quat(neutral)?;
                 w.f64(travel)?;
                 w.f64(input)?;
                 if let Some(history) = history {
                     w.f64(history.rate)?;
-                    w.f64(history.since)?;
+                    w.f64(history.clock)?;
+                    w.f64(history.last_x)?;
                     w.bool(history.updated.is_some())?;
                     w.f64(history.updated.unwrap_or(0.))?;
                 }
@@ -269,11 +271,11 @@ impl Drive {
                     updated,
                 }
             }
-            tag @ (7 | 11 | 12 | 13 | 15 | 16) if speed == 0. && limit.is_none() => {
+            tag @ (7 | 11 | 12 | 13 | 17 | 18) if speed == 0. && limit.is_none() => {
                 let neutral = r.quat()?;
                 let travel = r.f64()?;
                 let input = r.f64()?;
-                stale = tag == 13 || tag == 16;
+                stale = tag == 13 || tag == 18;
                 let setpoint = match tag {
                     12 => None,
                     11 | 13 => {
@@ -282,29 +284,31 @@ impl Drive {
                         if !(-1.0..=1.).contains(&last) || !(dt > 0. || (stale && dt == 0.)) {
                             return None;
                         }
-                        Some(SetpointState::from_last_step(input, last, dt)?)
+                        Some(SetpointState::from_last_step(travel * input, travel * last, dt)?)
                     }
-                    15 | 16 => {
+                    17 | 18 => {
                         let rate = r.f64()?;
-                        let since = r.f64()?;
+                        let clock = r.f64()?;
+                        let last_x = r.f64()?;
                         let stepped = r.bool()?;
                         let updated = r.f64()?;
                         let state = SetpointState {
-                            value: input,
+                            value: travel * input,
                             rate,
-                            since,
+                            clock,
+                            last_x,
                             updated: stepped.then_some(updated),
                         };
                         if !state.valid()
                             || (!stepped && updated != 0.)
-                            || !state.updated.is_none_or(|u| (-1.0..=1.).contains(&u))
+                            || !state.updated.is_none_or(|u| u.abs() <= travel.abs())
                         {
                             return None;
                         }
                         Some(state)
                     }
                     _ => Some(SetpointState {
-                        value: input,
+                        value: travel * input,
                         ..SetpointState::default()
                     }),
                 };
@@ -743,10 +747,10 @@ mod tests {
                 continue;
             };
             assert_eq!(stale, tag == 13);
-            let rate = if dt > 0. { (0.5 - last) / dt } else { 0. };
+            let rate = if dt > 0. { (travel * 0.5 - travel * last) / dt } else { 0. };
             assert_eq!(state.rate, rate);
-            assert_eq!(state.updated, (dt > 0.).then_some(last));
-            assert_eq!(state.since, if dt > 0. && last == 0.5 { dt } else { 0. });
+            assert_eq!(state.updated, (dt > 0.).then_some(travel * last));
+            assert_eq!(state.since(), if dt > 0. && last == 0.5 { dt } else { 0. });
         }
     }
 
@@ -774,10 +778,11 @@ mod tests {
         else {
             unreachable!()
         };
-        let history = |rate, since, updated| SetpointState {
-            value: input,
+        let history = |rate, clock, updated| SetpointState {
+            value: travel * input,
             rate,
-            since,
+            clock,
+            last_x: clock,
             updated,
         };
         for setpoint in [
