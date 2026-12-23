@@ -28,9 +28,8 @@ fn row(step: u32, m: &Material) -> Vec<f64> {
         m.label.class_id as f64,
         m.label.instance_id as f64,
         BsdfType::ALL.iter().position(|&t| t == m.bsdf).unwrap() as f64,
-        // GetUseHapke: the C++ never sets the flag, so it reads false even
-        // after SetBSDF(HAPKE); the port has no such flag.
-        0.,
+        // GetUseHapke reads false even after SetBSDF(HAPKE), as in C++.
+        m.use_hapke() as u8 as f64,
     ]);
     r.extend(m.hapke_parameters);
     r
@@ -98,6 +97,11 @@ fn rows() -> Vec<Vec<f64>> {
         .set_hapke_parameters([f64::NAN, 0., 0., 0., 0., 0., 0.])
         .is_none());
     out.push(row(6, &m));
+    m.set_emissive_power(-1.5).unwrap();
+    m.set_specular_exponent(1000.00001).unwrap();
+    m.set_opacity(1.00000001).unwrap();
+    m.set_ambient_color(rgb(1.00000001, 0.5, -1e-50)).unwrap();
+    out.push(row(7, &m));
     out
 }
 
@@ -135,7 +139,7 @@ fn texture_files() {
         .is_none());
     m.set_texture_file(TextureMap::Ks, &"x".repeat(MAX_TEXTURE_NAME))
         .unwrap();
-    assert!(m.set_emissive_power(-1.).is_none() && m.set_fresnel_max(f64::NAN).is_none());
+    assert!(m.set_emissive_power(f64::NAN).is_none() && m.set_fresnel_max(f64::NAN).is_none());
 }
 
 #[test]

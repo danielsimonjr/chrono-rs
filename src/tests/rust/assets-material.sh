@@ -94,6 +94,13 @@ int main() {
     row(5, m);
     m.SetBSDF(BSDFType::VDBVOL);
     row(6, m);
+    // SetEmissivePower checks nothing; the other setters check the single
+    // precision value, so a double just outside a limit can round onto it.
+    m.SetEmissivePower(-1.5f);
+    m.SetSpecularExponent(1000.00001);
+    m.SetOpacity(1.00000001);
+    m.SetAmbientColor(ChColor((float)1.00000001, 0.5f, (float)-1e-50));
+    row(7, m);
 }
 CPP
 "$compiler" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE \

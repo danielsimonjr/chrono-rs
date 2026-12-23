@@ -65,9 +65,10 @@ pub extern "C" fn visual_material_set(field: u32, a: f64, b: f64, c: f64) -> u32
 }
 
 /// Writes the 36 values of a row of the assets-material table, without its
-/// step and with 0 for GetUseHapke: Ka, Kd, Ks, Ke, emissive power, Ns, opacity, illumination,
+/// step: Ka, Kd, Ks, Ke, emissive power, Ns, opacity, illumination,
 /// Fresnel exponent, maximum and minimum, roughness, metallic, anisotropy,
-/// workflow, texture scale, class id and instance id.
+/// workflow, texture scale, class id, instance id, BSDF type, GetUseHapke
+/// and the seven Hapke parameters.
 #[no_mangle]
 pub extern "C" fn visual_material_get() -> usize {
     let row = MATERIAL.with_borrow(|m| {
@@ -92,7 +93,7 @@ pub extern "C" fn visual_material_get() -> usize {
             m.label.class_id as f64,
             m.label.instance_id as f64,
             BsdfType::ALL.iter().position(|&t| t == m.bsdf).unwrap_or(0) as f64,
-            0.,
+            m.use_hapke() as u8 as f64,
         ]);
         r.extend(m.hapke_parameters);
         r

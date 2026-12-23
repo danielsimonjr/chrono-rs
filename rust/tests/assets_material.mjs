@@ -32,11 +32,12 @@ m.set("textureScale", 2.5, 0.75);
 m.set("classId", 12);
 m.set("instanceId", 345);
 row(1);
-// Values C++ ignores: each call throws and leaves the material unchanged.
+// Values C++ ignores, and values that are not finite: each call throws and
+// leaves the material unchanged.
 const before = m.values().row;
 for (const [name, ...v] of [["ambient", 1.5, 0, 0], ["diffuse", -0.1, 0, 0], ["specular", 0, 2, 0],
     ["emissive", 0, 0, -1], ["specularExponent", 1001], ["opacity", 1.2], ["illumination", 11],
-    ["illumination", -1], ["illumination", 2.5], ["emissivePower", -1], ["fresnelMax", NaN],
+    ["illumination", -1], ["illumination", 2.5], ["emissivePower", NaN], ["fresnelMax", NaN],
     ["classId", -1], ["classId", 65536], ["textureScale", Infinity, 1]]) {
     assert.throws(() => m.set(name, ...v), RangeError, name);
 }
@@ -66,7 +67,15 @@ m.set("bsdf", "VDBVOL");
 assert.throws(() => m.setHapkeParameters(NaN, 0, 0, 0, 0, 0, 0), RangeError);
 assert.throws(() => m.set("bsdf", "PHONG"), RangeError);
 row(6);
+m.set("emissivePower", -1.5);
+m.set("specularExponent", 1000.00001);
+m.set("opacity", 1.00000001);
+m.set("ambient", 1.00000001, 0.5, -1e-50);
+row(7);
 assert.equal(m.values().bsdf, "VDBVOL");
+m.set("bsdf", "HAPKE");
+assert.equal(m.values().useHapke, false);
+m.set("bsdf", "VDBVOL");
 assert.deepEqual(bsdfTypes, ["DIFFUSE", "SPECULAR", "DIELECTRIC", "GLOSSY", "SIMPLEPRINCIPLED", "PRINCIPLED", "HAPKE",
     "RETROREFLECTIVE", "VDB", "VDBHAPKE", "VDBVOL"]);
 for (const [i, name] of bsdfTypes.entries()) {

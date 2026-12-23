@@ -9718,8 +9718,10 @@ measures the largest scans. Natively a grid holds up to 2^21 rays.
 - `rays::Material` carries the appearance values of ChVisualMaterial
   with its setters (`set_ambient_color`, `set_fresnel_exp` and the
   others): a value the C++ setter ignores is refused with the material
-  unchanged, a clamped value is clamped, and values are kept in single
-  precision. `set_texture_file` and `texture_file` keep the file name of
+  unchanged, a clamped value is clamped, and values are rounded to single
+  precision before the check, as the C++ setters take floats. Any finite
+  emissive power is accepted, as in C++. `use_hapke` is GetUseHapke, which
+  reads false because the C++ never sets the flag. `set_texture_file` and `texture_file` keep the file name of
   each texture map; `set_bsdf` and `set_hapke_parameters` keep the BSDF
   label and the Hapke values of the asset (the renderer follows
   `reflectance`). `await createVisualMaterial(source)` sets fields by

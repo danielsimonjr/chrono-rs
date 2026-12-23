@@ -206,14 +206,20 @@ fn single(x: f64) -> f64 {
     x as f32 as f64
 }
 
+// ChColor holds floats, so C++ checks the rounded channels: 1 + 1e-8 rounds
+// to 1 and is accepted.
 fn unit_color(c: Vec3) -> Option<Vec3> {
-    let ok = [c.x, c.y, c.z].iter().all(|v| (0.0..=1.0).contains(v));
-    ok.then(|| Vec3::new(single(c.x), single(c.y), single(c.z)))
+    let c = Vec3::new(single(c.x), single(c.y), single(c.z));
+    [c.x, c.y, c.z]
+        .iter()
+        .all(|v| (0.0..=1.0).contains(v))
+        .then_some(c)
 }
 
 /// The setters of ChVisualMaterial. A value that the C++ setter ignores is
 /// refused with None and the material unchanged; a value that it clamps is
-/// clamped. Values are rounded to single precision, as C++ stores them.
+/// clamped. Values are rounded to single precision before the check, as the
+/// C++ setters take floats. A value that is not finite is refused.
 impl Material {
     /// SetAmbientColor: each channel in `[0, 1]`.
     pub fn set_ambient_color(&mut self, c: Vec3) -> Option<()> {
@@ -235,20 +241,30 @@ impl Material {
         self.emissive = unit_color(c)?;
         Some(())
     }
-    /// SetEmissivePower: C++ takes any value; a negative or non-finite one
-    /// is refused here, since the renderer needs a power of zero or more.
+    /// GetUseHapke: false. ChVisualMaterial initializes the flag to false
+    /// and no member sets it, not even SetBSDF(HAPKE); the renderer reads
+    /// [Material::reflectance] instead.
+    pub fn use_hapke(&self) -> bool {
+        false
+    }
+    /// SetEmissivePower: any finite value, a negative one included, as the
+    /// C++ setter checks nothing.
     pub fn set_emissive_power(&mut self, power: f64) -> Option<()> {
-        (power.is_finite() && power >= 0.).then(|| self.emissive_power = single(power))
+        power
+            .is_finite()
+            .then(|| self.emissive_power = single(power))
     }
     /// SetSpecularExponent: from 0 to 1000.
     pub fn set_specular_exponent(&mut self, e: f64) -> Option<()> {
+        let e = single(e);
         (0.0..=1000.0)
             .contains(&e)
-            .then(|| self.specular_exponent = single(e))
+            .then(|| self.specular_exponent = e)
     }
     /// SetOpacity: from 0 (transparent) to 1 (opaque).
     pub fn set_opacity(&mut self, o: f64) -> Option<()> {
-        (0.0..=1.0).contains(&o).then(|| self.opacity = single(o))
+        let o = single(o);
+        (0.0..=1.0).contains(&o).then(|| self.opacity = o)
     }
     /// SetIllumination: an OBJ illumination model from 0 to 10.
     pub fn set_illumination(&mut self, i: i32) -> Option<()> {
