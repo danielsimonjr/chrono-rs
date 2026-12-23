@@ -512,13 +512,13 @@ test evidence can still have an implementation.
 | [ChApiDem.h](ChApiDem.h.tsv) | 6 | 5 | 5 | 5 |
 | [ChDemDefines.h](ChDemDefines.h.tsv) | 30 | 18 | 18 | 23 |
 | [ChDemBoundaryConditions.cuh](ChDemBoundaryConditions.cuh.tsv) | 11 | 0 | 0 | 11 |
-| [ChDemBoxTriangle.cuh](ChDemBoxTriangle.cuh.tsv) | 2 | 0 | 0 | 2 |
-| [ChDemCollision.cuh](ChDemCollision.cuh.tsv) | 4 | 0 | 0 | 4 |
+| [ChDemBoxTriangle.cuh](ChDemBoxTriangle.cuh.tsv) | 2 | 2 | 2 | 2 |
+| [ChDemCollision.cuh](ChDemCollision.cuh.tsv) | 4 | 2 | 2 | 4 |
 | [ChDemGpuAlloc.h](ChDemGpuAlloc.h.tsv) | 4 | 4 | 4 | 4 |
-| [ChDemGpuMathUtils.cuh](ChDemGpuMathUtils.cuh.tsv) | 11 | 0 | 0 | 11 |
+| [ChDemGpuMathUtils.cuh](ChDemGpuMathUtils.cuh.tsv) | 11 | 5 | 5 | 11 |
 | [ChDemHelpers.cuh](ChDemHelpers.cuh.tsv) | 10 | 0 | 0 | 0 |
 | [ChDemSMC.cuh](ChDemSMC.cuh.tsv) | 23 | 0 | 0 | 0 |
-| [ChDemSMCtrimesh.cuh](ChDemSMCtrimesh.cuh.tsv) | 8 | 0 | 0 | 8 |
+| [ChDemSMCtrimesh.cuh](ChDemSMCtrimesh.cuh.tsv) | 8 | 6 | 6 | 8 |
 | [ChDemBoundaryConditions.h](ChDemBoundaryConditions.h.tsv) | 20 | 6 | 6 | 6 |
 | [ChSystemDem.h](ChSystemDem.h.tsv) | 139 | 0 | 0 | 139 |
 | [ChSystemDemMesh_impl.h](ChSystemDemMesh_impl.h.tsv) | 16 | 0 | 0 | 16 |
@@ -1189,7 +1189,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 23739 | 9085 | 10559 | 10032 |
+| **All reviewed declarations** | 23739 | 9100 | 10574 | 10032 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
