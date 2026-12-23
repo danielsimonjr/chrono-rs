@@ -35,6 +35,49 @@ pub extern "C" fn dem_parse_json() -> usize {
     })
 }
 
+/// MeshSphericalDecomposition of ChDemSphereDecomp.h on the OBJ text in
+/// INPUT (at most `dem::json::MAX_TEXT` bytes), scaled by `s` and moved by
+/// `o`, with spheres of radius `radius`. Writes three values per centre and
+/// returns the count of values, or 0 for a rejected mesh, more than
+/// `dem::decomp::MAX_SPHERES` centres or a last row that would not end.
+#[no_mangle]
+pub extern "C" fn dem_sphere_decomposition(
+    radius: f32,
+    sx: f32,
+    sy: f32,
+    sz: f32,
+    ox: f32,
+    oy: f32,
+    oz: f32,
+) -> usize {
+    let points = INPUT.with_borrow(|bytes| {
+        if bytes.len() > crate::dem::json::MAX_TEXT {
+            return None;
+        }
+        let mesh = crate::surface::TriangleMesh::from_obj(std::str::from_utf8(bytes).ok()?).ok()?;
+        let vertices: Vec<[f64; 3]> = mesh.vertices().iter().map(|v| [v.x, v.y, v.z]).collect();
+        crate::dem::decomp::sphere_decomposition(
+            &vertices,
+            mesh.faces(),
+            [sx, sy, sz],
+            [ox, oy, oz],
+            radius,
+            crate::dem::decomp::MAX_SPHERES,
+        )
+    });
+    let Some(points) = points else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        if out.try_reserve_exact(3 * points.len()).is_err() {
+            return 0;
+        }
+        out.extend(points.iter().flatten().map(|&c| f64::from(c)));
+        out.len()
+    })
+}
+
 // Inputs in the order of the rows of dem-units.csv, then compiled_quirks.
 const INPUTS: usize = 40;
 

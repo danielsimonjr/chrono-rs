@@ -8,6 +8,7 @@
 
 mod contact;
 mod curved;
+pub mod decomp;
 pub mod device;
 mod integration;
 pub mod json;

@@ -524,7 +524,7 @@ test evidence can still have an implementation.
 | [ChSystemDemMesh_impl.h](ChSystemDemMesh_impl.h.tsv) | 16 | 0 | 0 | 0 |
 | [ChSystemDem_impl.h](ChSystemDem_impl.h.tsv) | 12 | 0 | 0 | 0 |
 | [ChDemJsonParser.h](ChDemJsonParser.h.tsv) | 6 | 1 | 1 | 1 |
-| [ChDemSphereDecomp.h](ChDemSphereDecomp.h.tsv) | 1 | 1 | 1 | 1 |
+| [ChDemSphereDecomp.h](ChDemSphereDecomp.h.tsv) | 1 | 0 | 0 | 0 |
 | [ChDemUtilities.h](ChDemUtilities.h.tsv) | 2 | 0 | 0 | 0 |
 | [ChDemVisualizationVSG.h](ChDemVisualizationVSG.h.tsv) | 41 | 41 | 41 | 41 |
 | [ChApiFMI.h](ChApiFMI.h.tsv) | 2 | 2 | 2 | 2 |
@@ -1021,7 +1021,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 21669 | 8366 | 9735 | 8920 |
+| **All reviewed declarations** | 21669 | 8365 | 9734 | 8919 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

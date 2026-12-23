@@ -10535,6 +10535,24 @@ export async function parseDemJson(source, text) {
         outputDir: v[39], checkpointFile: v[40], writeMode: v[41], values: v };
 }
 
+// MeshSphericalDecomposition of ChDemSphereDecomp.h: sphere centres [x, y, z]
+// that cover the triangles of an OBJ text (at most 1 MiB) after each vertex
+// becomes scaling * v + offset, in single precision. At most 2^21 centres; a
+// mesh whose last row would never end, as a flat obtuse sliver at a small
+// radius in the C++, is rejected. See rust/src/dem/decomp.rs.
+export async function demSphereDecomposition(source, obj, { scaling = [1, 1, 1], offset = [0, 0, 0], radius } = {}) {
+    const wasm = await instantiate(source);
+    check(typeof obj === "string" && Number.isFinite(radius) && radius > 0);
+    const [s, o] = [vector(scaling), vector(offset)];
+    const bytes = new TextEncoder().encode(obj);
+    check(bytes.length > 0 && bytes.length <= 1 << 20);
+    const at = wasm.input_buffer(bytes.length) >>> 0;
+    check(at !== 0);
+    new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+    const v = geometryResult(wasm, wasm.dem_sphere_decomposition(radius, ...s, ...o));
+    return Array.from({ length: v.length / 3 }, (_, i) => [v[3 * i], v[3 * i + 1], v[3 * i + 2]]);
+}
+
 // Simulation units and subdomain partition of ChSystemDem_impl, in user units.
 // Pairs are sphere-to-sphere, then sphere-to-wall. See rust/src/dem/units.rs.
 export async function createDemUnits(source, { radius, density, size, origin = [0, 0, 0], gravity,
