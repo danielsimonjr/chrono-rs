@@ -2,7 +2,7 @@ name	line	rust	js	evidence
 BodyIdentifier(	63	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
 BodyIdentifier(	68	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
 ChassisIdentifier(	78	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
-SubchassisIdentifier(	83	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
+SubchassisIdentifier(	83	missing: the reader rejects a body named Subchassis	missing	missing — rejected by the reader; nothing is built or compared.
 SteeringIdentifier(	88	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
 ~ChGenericWheeledSuspension(	91	missing	missing	missing — C++ object lifetime.
 GetTemplateName(	94	missing (a name)	missing	missing — Changes no number.
@@ -18,7 +18,7 @@ GetTrack(	172	rust/src/axle/generic.rs GenericSpec::install, spindle separation	
 ReportSuspensionForce(	175	rust/src/physics.rs System::spring_state	world.springState	missing — not compared with the compiled class.
 ReportSuspensionTorque(	178	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
 LogConstraintViolations(	181	missing (diagnostic output)	missing	missing — Not replayed.
-GetAntirollBody(	185	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
+GetAntirollBody(	185	rust/src/wheeled.rs Axle::antiroll_supports	missing	missing — not compared with the compiled class.
 operator(	279	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
 Name(	289	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.
 TransformPosition(	292	rust/src/axle/generic.rs GenericSpec	missing	missing — not compared with the compiled class.

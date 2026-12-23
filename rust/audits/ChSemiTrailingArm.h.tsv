@@ -18,5 +18,5 @@ GetShockForce(	113	rust/src/physics.rs System::spring_state	world.springState	ru
 GetShockLength(	116	rust/src/physics.rs System::spring_state	world.springState	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Length, rate and force of every spring-damper.
 GetShockVelocity(	119	rust/src/physics.rs System::spring_state	world.springState	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Length, rate and force of every spring-damper.
 LogConstraintViolations(	122	missing (diagnostic output)	missing	missing — Not replayed.
-GetAntirollBody(	126	rust/src/axle/semi.rs SemiSpec	missing	missing — not compared with the compiled class.
+GetAntirollBody(	126	rust/src/wheeled.rs Axle::antiroll_supports	missing	missing — not compared with the compiled class.
 LogHardpointLocations(	132	missing (diagnostic output)	missing	missing — Not replayed.

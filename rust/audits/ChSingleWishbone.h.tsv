@@ -13,6 +13,6 @@ GetShockForce(	99	rust/src/physics.rs System::spring_state	world.springState	rus
 GetShockLength(	102	rust/src/physics.rs System::spring_state	world.springState	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Length, rate and force of every spring-damper.
 GetShockVelocity(	105	rust/src/physics.rs System::spring_state	world.springState	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Length, rate and force of every spring-damper.
 LogConstraintViolations(	108	missing (diagnostic output)	missing	missing — Not replayed.
-GetAntirollBody(	112	rust/src/axle/single.rs SingleSpec	missing	missing — not compared with the compiled class.
+GetAntirollBody(	112	rust/src/wheeled.rs Axle::antiroll_supports	missing	missing — not compared with the compiled class.
 LogHardpointLocations(	118	missing (diagnostic output)	missing	missing — Not replayed.
 ChSingleWishbone(	136	rust/src/axle/single.rs SingleSpec::install	addSingleWishbone(chassis, json, location)	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — The template value; the files of the template assembled on a tilted chassis against the real class.
