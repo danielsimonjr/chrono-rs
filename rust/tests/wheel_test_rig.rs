@@ -283,3 +283,48 @@ fn documented_defaults_and_rejections() {
     );
     assert_eq!((f, m), (Vec3::new(0., 1., 1.), Vec3::new(1., -1., 0.)));
 }
+
+// The C++ rig creates the carrier and wheel motors in Initialize (TEST mode,
+// with a function set), and at the end of the drop gives each motor a
+// DelayedFun that holds the function and the delay of that time. Later
+// settings change neither.
+#[test]
+fn motors_and_functions_are_fixed_by_initialize_and_the_drop() {
+    let hub = Vec3::new(0., 0.3, 0.6);
+    // A speed function set after Initialize adds no motor.
+    let mut rig = WheelTestRig::new(false);
+    assert!(rig.initialize(WheelRigMode::Test, 0.5, hub, 0.47));
+    rig.set_long_speed_function(Rc::new(|_: f64| 1.));
+    rig.set_ang_speed_function(Rc::new(|_: f64| 2.));
+    assert!(!rig.carrier_actuated());
+    let touch = hub.z - 0.011;
+    assert!(rig.advance(0.1, touch).unwrap().drop_done);
+    assert_eq!((rig.carrier_speed(1.), rig.wheel_speed(1.)), (None, None));
+    // Functions and delay are those of the end of the drop.
+    let mut rig = WheelTestRig::new(false);
+    rig.set_long_speed_function(Rc::new(|t: f64| t));
+    rig.set_ang_speed_function(Rc::new(|t: f64| 2. * t));
+    rig.set_slip_angle_function(Rc::new(|t: f64| 3. * t));
+    assert!(rig.set_time_delay(0.1));
+    assert!(rig.initialize(WheelRigMode::Test, 0.5, hub, 0.47));
+    assert!(rig.carrier_actuated());
+    assert!(rig.advance(0.2, touch).unwrap().drop_done);
+    assert_eq!(rig.time_delay(), 0.30000000000000004);
+    let before = (
+        rig.carrier_speed(1.),
+        rig.wheel_speed(1.),
+        rig.slip_angle_motion(1.),
+    );
+    assert_eq!(before, (Some(0.7), Some(1.4), 3. * 0.7));
+    assert!(rig.set_time_delay(0.5));
+    rig.set_long_speed_function(Rc::new(|_: f64| -9.));
+    rig.set_ang_speed_function(Rc::new(|_: f64| -9.));
+    rig.set_slip_angle_function(Rc::new(|_: f64| -9.));
+    let after = (
+        rig.carrier_speed(1.),
+        rig.wheel_speed(1.),
+        rig.slip_angle_motion(1.),
+    );
+    assert_eq!(after, before);
+    assert_eq!(rig.time_delay(), 0.5);
+}
