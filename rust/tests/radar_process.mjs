@@ -1,7 +1,9 @@
 // Replay of ChFilterRadarProcess::Apply through Wasm, from the table of
-// src/tests/rust/radar-process.sh. Tolerance: four f32 steps relative to the
-// larger of the value and one, as in radar_process.rs (glibc's cosf and sinf
-// are not always correctly rounded). Orders and counts must match exactly.
+// src/tests/rust/radar-process.sh. Tolerance in f32 steps, as in
+// radar_process.rs: 2 steps for a coordinate (glibc's cosf and sinf are not
+// always correctly rounded), 2 steps of the mean absolute member coordinate
+// for a centroid, none for velocities and amplitudes. Orders and counts must
+// match exactly.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { processRadarReturns, radarDbscan } from "../web/chrono.mjs";
@@ -10,7 +12,7 @@ const source = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const rows = (await readFile(new URL("radar-process.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
-const TOLERANCE = 4 * 2 ** -23;
+const [POINT_STEPS, MEAN_STEPS] = [2, 2];
 const f = Math.fround;
 // Keep the memory of the last instance that processRadarReturns creates.
 let memory;
@@ -44,11 +46,24 @@ function scan(s) {
     return Array.from({ length: [0, 0, 600, 10000, 40001, 50000][s] }, (_, i) => input(s, i));
 }
 
-let [checked, largest] = [0, 0];
-const close = (a, b, what) => {
-    const error = Math.abs(a - b) / Math.max(Math.abs(b), 1);
-    assert.ok(error <= TOLERANCE, `${what}: ${a} vs ${b}`);
-    largest = Math.max(largest, error);
+let [checked, largest, largestMean] = [0, 0, 0];
+// Key of an f32 on a line where neighbouring values differ by one.
+const key = (v, what) => {
+    assert.equal(f(v), v, `${what}: ${v} is not an f32 value`);
+    const bits = new Int32Array(Float32Array.of(v).buffer)[0];
+    return bits < 0 ? -2147483648 - bits : bits;
+};
+const steps = (a, b, limit, what) => {
+    const n = Math.abs(key(a, what) - key(b, what));
+    assert.ok(n <= limit, `${what}: ${a} vs ${b}, ${n} f32 steps`);
+    return n;
+};
+// The difference of two sums in f32 steps of `scale`.
+const scaled = (a, b, scale, what) => {
+    const step = 2 ** Math.floor(Math.log2(2 ** -23 * Math.max(f(scale), 2 ** -126)));
+    const n = Math.abs(a - b) / step;
+    assert.ok(n <= MEAN_STEPS, `${what}: ${a} vs ${b}, ${n} steps of ${scale}`);
+    return n;
 };
 for (const [, s, count, invalid, clusterCount] of rows.filter(r => r[0] === 0)) {
     const out = await processRadarReturns(source, scan(s));
@@ -56,13 +71,22 @@ for (const [, s, count, invalid, clusterCount] of rows.filter(r => r[0] === 0)) 
     for (const r of rows.filter(r => r[0] === 1 && r[1] === s)) {
         const p = out.points[r[2]];
         assert.equal(p.ray, r[3], `member order of scan ${s}`);
-        [...p.position, p.velocity[0], p.velocity[1]].forEach((v, k) => close(v, r[4 + k], `scan ${s} slot ${r[2]}`));
+        const what = `scan ${s} slot ${r[2]}`;
+        p.position.forEach((v, k) => { largest = Math.max(largest, steps(v, r[4 + k], POINT_STEPS, what)); });
+        steps(p.velocity[0], r[7], 0, what);
+        steps(p.velocity[1], r[8], 0, what);
         assert.equal(p.cluster, r[9]);
         checked++;
     }
     for (const r of rows.filter(r => r[0] === 2 && r[1] === s)) {
         const c = out.clusters[r[2]];
-        [...c.centroid, ...c.velocity, c.amplitude].forEach((v, k) => close(v, r[3 + k], `scan ${s} cluster ${r[2]}`));
+        const what = `scan ${s} cluster ${r[2]}`;
+        const members = rows.filter(m => m[0] === 1 && m[1] === s && m[9] === r[2] + 1);
+        c.centroid.forEach((v, k) => {
+            const scale = members.reduce((sum, m) => sum + Math.abs(m[4 + k]), 0) / members.length;
+            largestMean = Math.max(largestMean, scaled(v, r[3 + k], scale, what));
+        });
+        [...c.velocity, c.amplitude].forEach((v, k) => steps(v, r[6 + k], 0, what));
         checked++;
     }
 }
@@ -82,7 +106,7 @@ const largestCall = await processRadarReturns(source, many.slice(1));
 assert.deepEqual([largestCall.points.length, largestCall.invalid], [0, Math.floor(2 ** 18 * 0.1)]);
 assert.ok(memory.buffer.byteLength <= 96 << 20, `${memory.buffer.byteLength >> 20} MiB`);
 assert.deepEqual(await processRadarReturns(source, []), { invalid: 0, points: [], clusters: [] });
-console.log(`${checked} rows, largest relative error ${largest}`);
+console.log(`${checked} rows, largest error ${largest} f32 steps, ${largestMean} steps of the mean`);
 
 // DBSCAN::Run on the ten points of the generator, including an empty input
 // and a zero minimum, which return FAILED and no cluster in C++.

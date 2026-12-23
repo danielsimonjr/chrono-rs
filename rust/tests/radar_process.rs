@@ -1,19 +1,27 @@
 //! Replay of ChFilterRadarProcess::Apply and DBSCAN::Run from
 //! rust/tests/radar-process.csv (src/tests/rust/radar-process.sh).
 //!
-//! Tolerance: four f32 steps relative to the larger of the value and one
-//! metre. The C++ works in f32 and the Rust port repeats each f32 operation
-//! in the same order. The exception is cosf and sinf: glibc's are not always
-//! correctly rounded and the port rounds them from f64, so a coordinate can
-//! differ by one f32 step and a sum by the steps of its terms. Indices,
-//! counts, cluster numbers and the order of the members must match exactly.
+//! Tolerance, counted in f32 steps (units in the last place of f32): the C++
+//! works in f32 and the Rust port repeats each f32 operation in the same
+//! order. The exception is cosf and sinf: glibc's are not always correctly
+//! rounded and the port rounds them from f64. A coordinate is a product of
+//! two of them, so it can differ by [POINT_STEPS] steps (the largest
+//! measured is 2). A centroid sums such coordinates; where the terms cancel,
+//! its own steps say nothing, so its difference is bounded by [MEAN_STEPS]
+//! steps of the mean absolute member coordinate, the bound of a mean of
+//! terms within [POINT_STEPS] (the largest measured is 1 step of the mean;
+//! 26 steps of the centroid itself). Velocities and amplitudes
+//! are copies, and their sums run in the same order: they match exactly.
+//! Indices, counts, cluster numbers and the order of the members must match
+//! exactly.
 use chrono_rs::{
     math::Vec3,
     radar::{process, Processed, Return, SAMPLE_THRESHOLD},
 };
 
 const TABLE: &str = include_str!("radar-process.csv");
-const TOLERANCE: f64 = 4. * f32::EPSILON as f64;
+const POINT_STEPS: u64 = 2;
+const MEAN_STEPS: f64 = 2.;
 
 fn rows(kind: &str) -> Vec<Vec<f64>> {
     TABLE
@@ -97,15 +105,42 @@ fn scan(index: usize) -> Vec<Return> {
     (0..count).map(|i| input(index as i64, i)).collect()
 }
 
-fn close(a: f64, b: f64, what: &str) -> f64 {
-    let error = (a - b).abs() / b.abs().max(1.);
-    assert!(error <= TOLERANCE, "{what}: {a} vs {b}");
+/// Key of an f32 on a line where neighbouring values differ by one; +0 and
+/// -0 share a key.
+fn key(v: f64, what: &str) -> i64 {
+    let x = v as f32;
+    assert_eq!(f64::from(x), v, "{what}: {v} is not an f32 value");
+    let bits = i64::from(x.to_bits() as i32);
+    if bits < 0 {
+        i64::from(i32::MIN) - bits
+    } else {
+        bits
+    }
+}
+
+/// The distance between two f32 values in f32 steps, at most `limit`.
+fn steps(a: f64, b: f64, limit: u64, what: &str) -> u64 {
+    let steps = key(a, what).abs_diff(key(b, what));
+    assert!(steps <= limit, "{what}: {a} vs {b}, {steps} f32 steps");
+    steps
+}
+
+/// The difference of two sums in f32 steps of `scale`, at most [MEAN_STEPS].
+fn scaled(a: f64, b: f64, scale: f64, what: &str) -> f64 {
+    let step = f64::from(f32::EPSILON) * f64::from((scale as f32).max(f32::MIN_POSITIVE));
+    let step = 2f64.powi(step.log2().floor() as i32);
+    let error = (a - b).abs() / step;
+    assert!(
+        error <= MEAN_STEPS,
+        "{what}: {a} vs {b}, {error} steps of {scale}"
+    );
     error
 }
 
 #[test]
 fn apply_matches_the_compiled_filter() {
-    let (mut checked, mut largest) = (0, 0f64);
+    let (mut checked, mut largest, mut largest_mean) = (0, 0u64, 0f64);
+    let slots = rows("1");
     for header in rows("0") {
         let s = header[0] as usize;
         let out = process(&scan(s), 1., 1).unwrap();
@@ -114,36 +149,43 @@ fn apply_matches_the_compiled_filter() {
             [header[1] as usize, header[2] as usize, header[3] as usize],
             "scan {s}"
         );
-        for r in rows("1").iter().filter(|r| r[0] == s as f64) {
+        for r in slots.iter().filter(|r| r[0] == s as f64) {
             let p = &out.points[r[1] as usize];
             assert_eq!(p.ray, r[2] as usize, "member order of scan {s}");
             let what = format!("scan {s} slot {}", r[1]);
-            for (value, k) in [
-                p.position.x,
-                p.position.y,
-                p.position.z,
-                p.velocity.x,
-                p.velocity.y,
-            ]
-            .into_iter()
-            .zip(3..)
+            for (k, value) in [p.position.x, p.position.y, p.position.z]
+                .into_iter()
+                .enumerate()
             {
-                largest = largest.max(close(value, r[k], &what));
+                largest = largest.max(steps(value, r[3 + k], POINT_STEPS, &what));
             }
+            steps(p.velocity.x, r[6], 0, &what);
+            steps(p.velocity.y, r[7], 0, &what);
             assert_eq!(p.cluster as f64, r[8], "{what}");
             checked += 1;
         }
         for r in rows("2").iter().filter(|r| r[0] == s as f64) {
             let c = &out.clusters[r[1] as usize];
             let what = format!("scan {s} cluster {}", r[1]);
-            for (k, v) in [c.centroid, c.velocity]
+            // The mean absolute coordinate of the C++ members of the cluster.
+            let members: Vec<_> = slots
                 .iter()
-                .flat_map(|v| [v.x, v.y, v.z])
+                .filter(|m| m[0] == s as f64 && m[8] == r[1] + 1.)
+                .collect();
+            for (k, v) in [c.centroid.x, c.centroid.y, c.centroid.z]
+                .into_iter()
                 .enumerate()
             {
-                largest = largest.max(close(v, r[2 + k], &what));
+                let scale =
+                    members.iter().map(|m| m[3 + k].abs()).sum::<f64>() / members.len() as f64;
+                largest_mean = largest_mean.max(scaled(v, r[2 + k], scale, &what));
             }
-            largest = largest.max(close(c.amplitude, r[8], &what));
+            for (k, v) in [c.velocity.x, c.velocity.y, c.velocity.z, c.amplitude]
+                .into_iter()
+                .enumerate()
+            {
+                steps(v, r[5 + k], 0, &what);
+            }
             // The count is the number of output points of the cluster.
             let members = out
                 .points
@@ -154,7 +196,7 @@ fn apply_matches_the_compiled_filter() {
             checked += 1;
         }
     }
-    println!("{checked} rows, largest relative error {largest:e}");
+    println!("{checked} rows, largest error {largest} f32 steps, {largest_mean} steps of the mean");
     assert_eq!(
         checked,
         TABLE
