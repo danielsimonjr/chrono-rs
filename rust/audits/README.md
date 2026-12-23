@@ -530,10 +530,13 @@ test evidence can still have an implementation.
 | [SynWheeledVehicleMessage.h](SynWheeledVehicleMessage.h.tsv) | 20 | 1 | 2 | 2 |
 | [SynGPSTools.h](SynGPSTools.h.tsv) | 13 | 2 | 2 | 3 |
 | [ChApiVehicle.h](ChApiVehicle.h.tsv) | 4 | 4 | 4 | 4 |
+| [ChDriveline.h](ChDriveline.h.tsv) | 8 | 6 | 7 | 6 |
+| [ChEngine.h](ChEngine.h.tsv) | 11 | 7 | 7 | 7 |
 | [ChPart.h](ChPart.h.tsv) | 43 | 34 | 34 | 34 |
 | [ChPowertrainAssembly.h](ChPowertrainAssembly.h.tsv) | 8 | 4 | 4 | 4 |
 | [ChSubsysDefs.h](ChSubsysDefs.h.tsv) | 29 | 11 | 16 | 14 |
 | [ChTerrain.h](ChTerrain.h.tsv) | 17 | 11 | 11 | 11 |
+| [ChTransmission.h](ChTransmission.h.tsv) | 52 | 15 | 15 | 15 |
 | [ChWorldFrame.h](ChWorldFrame.h.tsv) | 14 | 2 | 2 | 2 |
 | [ChChassisConnectorArticulated.h](ChChassisConnectorArticulated.h.tsv) | 8 | 1 | 1 | 1 |
 | [ChChassisConnectorFifthWheel.h](ChChassisConnectorFifthWheel.h.tsv) | 6 | 1 | 1 | 1 |
@@ -704,7 +707,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 15053 | 4666 | 5500 | 4962 |
+| **All reviewed declarations** | 15124 | 4694 | 5529 | 4990 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

@@ -1,0 +1,9 @@
+name	line	rust	js	evidence
+ChDriveline	33	rust/src/driveline.rs	missing	rust/tests/track_pair.rs — The base class has no numbers of its own; the wheeled and tracked drivelines derive from it.
+~ChDriveline()	35	missing	missing	missing — No separate destruction API.
+Synchronize(double time,	40	missing	missing	missing — Pure virtual; the derived drivelines take the driveshaft torque.
+Disconnect()	46	missing	missing	missing — Pure virtual; disconnects the driveline from the wheels in the derived classes. Not ported.
+GetOutputDriveshaftSpeed()	50	missing	missing	missing — Pure virtual; computed by the derived drivelines.
+ChDriveline(const std::string& name)	53	missing	missing	missing — Name only; no number.
+InitializeInertiaProperties()	55	rust/src/vehicle_core/part.rs PartInertia::ZERO	createVehicleCore.composeInertia	rust/tests/vehicle_part.rs — Zero mass and inertia, identity frames.
+UpdateInertiaProperties()	56	missing	missing	missing — No-op in C++.

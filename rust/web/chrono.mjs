@@ -9641,6 +9641,41 @@ export async function createVehicleCore(source) {
     };
 }
 
+// Gear state machine of ChTransmission: gear -1 reverse, 0 neutral, 1.. forward.
+// `forward` holds 1 to 255 ratios; a positive `reverse` is negated as in C++.
+// Each change returns "unchanged", "gear" (OnGearShift) or "neutral" (OnNeutralShift).
+export async function createGearBox(source, { manual = false, forward, reverse } = {}) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.transmission_gears_init === "function" && typeof manual === "boolean" && Number.isFinite(reverse));
+    check(Array.isArray(forward) && forward.length > 0 && forward.length <= 255);
+    writeVectors(wasm, wasm.mesh_values, forward);
+    check(wasm.transmission_gears_init(manual, reverse));
+    const EVENTS = ["unchanged", "gear", "neutral"];
+    const changed = code => { check(code >= 0); return EVENTS[code]; };
+    const DRIVE = ["forward", "neutral", "reverse"];
+    const SHIFT = ["automatic", "manual"];
+    return {
+        state() {
+            const [gear, ratio, maxGear, drive, shift] = geometryResult(wasm, wasm.transmission_gear_state());
+            return { gear, ratio, maxGear, driveMode: DRIVE[drive] ?? null, shiftMode: SHIFT[shift] ?? null };
+        },
+        setGear(gear) {
+            check(Number.isInteger(gear) && gear >= -0x80000000 && gear <= 0x7fffffff);
+            return changed(wasm.transmission_set_gear(gear));
+        },
+        shiftUp: () => changed(wasm.transmission_shift(true)),
+        shiftDown: () => changed(wasm.transmission_shift(false)),
+        setDriveMode(mode) {
+            check(DRIVE.includes(mode));
+            return changed(wasm.transmission_set_drive_mode(DRIVE.indexOf(mode)));
+        },
+        setShiftMode(mode) {
+            check(SHIFT.includes(mode));
+            check(wasm.transmission_set_shift_mode(SHIFT.indexOf(mode)));
+        },
+    };
+}
+
 export async function createVehicle(source, { position = [0, 0, 0], yaw = 0, speed = 0, friction = 0.8 } = {}) {
     const wasm = await instantiate(source);
     const scene = rigidApi(wasm, [0, 0, 0], { vehicleMounted: true });

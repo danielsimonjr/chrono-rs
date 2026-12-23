@@ -4,11 +4,18 @@ use super::geometry::DATA;
 use crate::{
     math::{Frame, Quat, Vec3},
     mbd_matrix::{Matrix, Matrix33},
+    powertrain::DriveMode,
     vehicle_core::{
         extract_part_tag, extract_vehicle_tag, generate_tag, transform_inertia_matrix, BaseTerrain,
-        InertiaSum, PartInertia, WorldFrame,
+        GearBox, InertiaSum, PartInertia, ShiftEvent, ShiftMode, TransmissionKind, WorldFrame,
+        MAX_FORWARD_GEARS,
     },
 };
+use std::cell::RefCell;
+
+thread_local! {
+    static GEARBOX: RefCell<Option<GearBox>> = const { RefCell::new(None) };
+}
 
 /// Largest number of parts of one inertia composition (24 doubles each).
 pub const MAX_INERTIA_PARTS: usize = 1024;
@@ -162,6 +169,110 @@ pub extern "C" fn vehicle_core(op: u32) -> usize {
             return 0;
         };
         *data = out;
+        data.len()
+    })
+}
+
+/// `ChTransmission::Initialize` with the forward ratios in the shared buffer
+/// (1 to 255 values) and the given reverse ratio. Replaces the previous gear
+/// box only on success.
+#[no_mangle]
+pub extern "C" fn transmission_gears_init(manual: bool, reverse: f64) -> bool {
+    let kind = if manual {
+        TransmissionKind::Manual
+    } else {
+        TransmissionKind::Automatic
+    };
+    let Some(gearbox) = DATA.with_borrow(|forward| {
+        if forward.len() > MAX_FORWARD_GEARS {
+            return None;
+        }
+        GearBox::new(kind, forward, reverse)
+    }) else {
+        return false;
+    };
+    GEARBOX.with(|g| g.replace(Some(gearbox)));
+    true
+}
+
+fn event(e: Option<ShiftEvent>) -> i32 {
+    match e {
+        None => -1,
+        Some(ShiftEvent::Unchanged) => 0,
+        Some(ShiftEvent::Gear) => 1,
+        Some(ShiftEvent::Neutral) => 2,
+    }
+}
+
+fn with_gearbox(f: impl FnOnce(&mut GearBox) -> Option<ShiftEvent>) -> i32 {
+    event(GEARBOX.with_borrow_mut(|g| f(g.as_mut()?)))
+}
+
+/// `SetGear`: 0 unchanged, 1 `OnGearShift`, 2 `OnNeutralShift`, -1 rejected.
+#[no_mangle]
+pub extern "C" fn transmission_set_gear(gear: i32) -> i32 {
+    with_gearbox(|g| g.set_gear(gear))
+}
+
+/// `ShiftUp` (`up`) or `ShiftDown`, with the codes of [transmission_set_gear].
+#[no_mangle]
+pub extern "C" fn transmission_shift(up: bool) -> i32 {
+    with_gearbox(|g| Some(if up { g.shift_up() } else { g.shift_down() }))
+}
+
+/// `SetDriveMode`: 0 forward, 1 neutral, 2 reverse. -1 for a manual gear box.
+#[no_mangle]
+pub extern "C" fn transmission_set_drive_mode(mode: u32) -> i32 {
+    let mode = match mode {
+        0 => DriveMode::Forward,
+        1 => DriveMode::Neutral,
+        2 => DriveMode::Reverse,
+        _ => return -1,
+    };
+    with_gearbox(|g| g.set_drive_mode(mode))
+}
+
+/// `SetShiftMode`: 0 automatic, 1 manual. False for a manual gear box.
+#[no_mangle]
+pub extern "C" fn transmission_set_shift_mode(mode: u32) -> bool {
+    let mode = match mode {
+        0 => ShiftMode::Automatic,
+        1 => ShiftMode::Manual,
+        _ => return false,
+    };
+    GEARBOX.with_borrow_mut(|g| g.as_mut().is_some_and(|g| g.set_shift_mode(mode)))
+}
+
+/// Gear, ratio, maximum gear, drive mode and shift mode (-1 for a manual
+/// gear box) in the shared buffer. Returns 5, or 0 without a gear box.
+#[no_mangle]
+pub extern "C" fn transmission_gear_state() -> usize {
+    let Some(state) = GEARBOX.with_borrow(|g| {
+        let g = g.as_ref()?;
+        let drive = match g.drive_mode() {
+            None => -1.,
+            Some(DriveMode::Forward) => 0.,
+            Some(DriveMode::Neutral) => 1.,
+            Some(DriveMode::Reverse) => 2.,
+        };
+        let shift = match g.shift_mode() {
+            None => -1.,
+            Some(ShiftMode::Automatic) => 0.,
+            Some(ShiftMode::Manual) => 1.,
+        };
+        Some([
+            f64::from(g.gear()),
+            g.ratio(),
+            f64::from(g.max_gear()),
+            drive,
+            shift,
+        ])
+    }) else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend(state);
         data.len()
     })
 }
