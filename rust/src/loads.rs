@@ -65,7 +65,8 @@ pub struct Bushing {
     /// velocity of B about its own z axis plus 1e-8 rad/s and is not undone: the step applies that `Q`, and
     /// the stored force and torque are those of that evaluation. True applies and reports the wrench there; a plastic
     /// history moves from one evaluation there, which agrees with C++ inside the yield limit only (C++ also moves it in the
-    /// other 24 `ComputeQ` calls of the update). [Bushing::jacobians] still differentiates at the state. False (the default)
+    /// other 24 `ComputeQ` calls of the update). [Bushing::jacobians] still differentiates at the state,
+    /// with the rounding that the compiled loop leaves in the velocities. False (the default)
     /// evaluates at the state. The change is the damping column of that coordinate times 1e-8.
     pub compiled_quirks: bool,
 }

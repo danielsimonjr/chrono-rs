@@ -182,6 +182,10 @@ impl Bushing {
     /// in ChBody::IntStateIncrement, with the angular velocity in the body frame held. All differences start from one
     /// plastic history. ChLoadBodyBodyBushingPlastic moves its history in each evaluation, so its matrices at the yield
     /// limit depend on the order of the evaluations in C++; inside the limit they agree.
+    ///
+    /// With [Bushing::compiled_quirks], `R` follows the loop of ChLoad.cpp:449-457: each column adds 1e-8 to its velocity
+    /// and subtracts it again, and `1 + 1e-8 - 1e-8` is not 1. The later columns read a velocity one rounding off, which
+    /// moves every entry of a column by up to a rounding of the force over 1e-8.
     pub fn jacobians(&self, bodies: &[Body]) -> Option<BushingJacobians> {
         const DELTA: f64 = super::JACOBIAN_DELTA;
         let pair = [
@@ -197,6 +201,7 @@ impl Bushing {
         };
         let generalized = |bodies: &[Body; 2]| local.generalized(bodies).map(|(q, _)| q);
         let q = generalized(&pair)?;
+        let mut state = Self::velocity_state([&pair[0], &pair[1]]);
         let mut stiffness = [[0.; 12]; 12];
         let mut damping = [[0.; 12]; 12];
         for j in 0..12 {
@@ -214,6 +219,16 @@ impl Bushing {
                             * crate::math::Quat::from_axis_angle(unit, DELTA))
                         .normalized();
                         body.angular_velocity = body.orientation.rotate(local);
+                    }
+                    // Every column of the compiled loop reads the velocity state that the earlier columns left behind.
+                    (_, true) if self.compiled_quirks => {
+                        state[j] += DELTA;
+                        for (body, v) in work.iter_mut().zip(state.as_chunks::<6>().0) {
+                            body.velocity = Vec3::new(v[0], v[1], v[2]);
+                            body.angular_velocity =
+                                body.orientation.rotate(Vec3::new(v[3], v[4], v[5]));
+                        }
+                        state[j] -= DELTA;
                     }
                     (true, true) => body.velocity += unit * DELTA,
                     (false, true) => {
@@ -234,6 +249,19 @@ impl Bushing {
         })
     }
 
+    /// `LoadGetStateBlock_w` of the pair: per body, the world velocity, then the angular velocity in the body frame.
+    fn velocity_state(pair: [&Body; 2]) -> [f64; 12] {
+        let mut state = [0.; 12];
+        for (part, body) in state.as_chunks_mut::<6>().0.iter_mut().zip(pair) {
+            let (v, w) = (
+                body.velocity,
+                body.orientation.conjugate().rotate(body.angular_velocity),
+            );
+            *part = [v.x, v.y, v.z, w.x, w.y, w.z];
+        }
+        state
+    }
+
     /// The matrix `dt R + dt² K` that ChTimestepperEulerImplicitLinearized adds to the mass matrix, from
     /// [Bushing::jacobians]. A plastic bushing is stiff too (ChLoadBodyBodyBushingPlastic inherits IsStiff): at its yield
     /// limit, a further displacement does not change the force. Without damping, two free bodies then gain energy in C++
@@ -241,19 +269,7 @@ impl Bushing {
     pub(crate) fn implicit_terms(&self, bodies: &[Body], dt: f64) -> Option<ImplicitTerms> {
         let jacobians = self.jacobians(bodies)?;
         let pair = [bodies.get(self.a)?, bodies.get(self.b)?];
-        // The velocity state: per body, the world velocity, then the angular velocity in the body frame.
-        let mut start = [0.; 12];
-        for (k, body) in pair.iter().enumerate() {
-            let spin = body.orientation.conjugate().rotate(body.angular_velocity);
-            start[6 * k..6 * k + 6].copy_from_slice(&[
-                body.velocity.x,
-                body.velocity.y,
-                body.velocity.z,
-                spin.x,
-                spin.y,
-                spin.z,
-            ]);
-        }
+        let start = Self::velocity_state(pair);
         let mut matrix = [[0.; 12]; 12];
         let mut momentum = [0.; 12];
         for i in 0..12 {
