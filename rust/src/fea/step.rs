@@ -8,6 +8,9 @@
 //!   of each solve, a lumped mass, and the gravity of `ChLoaderGravity` with one point (a quarter of the mass at each
 //!   node), as `ChMesh` applies it automatically;
 //! - [`Element::ShellAncf`] and [`Element::Solid`]: the ANCF elements, with their own gravity;
+//! - [`Element::Hexa`]: `ChElementHexaCorot_8` and `ChElementHexaCorot_20` with Rayleigh damping, the corotated
+//!   matrices of the positions of the last force evaluation, a lumped mass and the gravity of `ChLoaderGravity` with
+//!   one point per axis, as `ChMesh` applies it automatically;
 //! - [`Element::Reissner`]: the Reissner shell, whose nodes have the position and rotation (seven coordinates) and
 //!   the velocity and angular velocity in the node frame (six), with the gravity of
 //!   [`shell_reissner::Element::gravity_forces`]: its weight by default, twice its weight as compiled
@@ -15,6 +18,7 @@
 //!
 //! Units: metres, kilograms, seconds, newtons, pascals.
 use crate::ancf_core::{self, solid::Solid, Element as MeshElement, Error};
+use crate::hexa;
 use crate::math::{Quat, Vec3};
 use crate::shell_reissner::{self, Matrices, Node};
 use crate::tetra::{Rayleigh, Tetra};
@@ -27,6 +31,8 @@ pub type Mesh = ancf_core::Mesh<Element>;
 pub enum Element {
     /// `ChElementTetraCorot_4` on four `ChNodeFEAxyz` nodes.
     Tetra(Box<CorotTetra>),
+    /// `ChElementHexaCorot_8` on eight or `ChElementHexaCorot_20` on twenty `ChNodeFEAxyz` nodes.
+    Hexa(Box<CorotHexa>),
     /// `ChElementShellANCF_3423` on four `ChNodeFEAxyzD` nodes.
     ShellAncf(Box<crate::shell_ancf::Element>),
     /// An ANCF element of the solid kit (`ChElementShellANCF_3833` on eight `ChNodeFEAxyzDD` nodes and the others).
@@ -63,6 +69,53 @@ impl CorotTetra {
             damping,
             frozen: None,
         })
+    }
+}
+
+/// `ChElementHexaCorot_8` or `ChElementHexaCorot_20` with Rayleigh damping, as the mesh steps it: the positions of
+/// the last force evaluation give the corotated stiffness of the step.
+#[derive(Clone, Debug)]
+pub struct CorotHexa {
+    element: hexa::Element,
+    positions: Option<Vec<Vec3>>,
+}
+
+impl CorotHexa {
+    /// Wrap an element set up on the reference positions of its nodes.
+    pub fn new(element: hexa::Element) -> Self {
+        Self {
+            element,
+            positions: None,
+        }
+    }
+
+    /// The wrapped element.
+    pub fn element(&self) -> &hexa::Element {
+        &self.element
+    }
+}
+
+/// The error of the hexahedron as an error of the mesh.
+pub(crate) fn from_hexa(e: hexa::Error) -> Error {
+    match e {
+        hexa::Error::InvalidMaterial => Error::InvalidMaterial,
+        hexa::Error::InvalidGeometry => Error::InvalidGeometry,
+        hexa::Error::InvalidRule | hexa::Error::InvalidInput => Error::InvalidInput,
+        hexa::Error::Degenerate => Error::Degenerate,
+        hexa::Error::NumericalFailure => Error::NumericalFailure,
+        hexa::Error::SolveFailed => Error::SolveFailed,
+    }
+}
+
+/// The error of the mesh as an error of the hexahedron.
+pub(crate) fn to_hexa(e: Error) -> hexa::Error {
+    match e {
+        Error::InvalidMaterial => hexa::Error::InvalidMaterial,
+        Error::InvalidGeometry | Error::InvalidLayer => hexa::Error::InvalidGeometry,
+        Error::InvalidInput | Error::NotEvaluated => hexa::Error::InvalidInput,
+        Error::Degenerate => hexa::Error::Degenerate,
+        Error::NumericalFailure => hexa::Error::NumericalFailure,
+        Error::SolveFailed => hexa::Error::SolveFailed,
     }
 }
 
@@ -232,6 +285,7 @@ impl ancf_core::Element for Element {
     fn node_count(&self) -> usize {
         match self {
             Self::Tetra(_) | Self::Reissner(_) => 4,
+            Self::Hexa(h) => h.element.kind().nodes(),
             Self::ShellAncf(e) => MeshElement::node_count(&**e),
             Self::Solid(e) => MeshElement::node_count(&**e),
         }
@@ -239,7 +293,7 @@ impl ancf_core::Element for Element {
 
     fn node_dofs(&self) -> usize {
         match self {
-            Self::Tetra(_) => 3,
+            Self::Tetra(_) | Self::Hexa(_) => 3,
             Self::Reissner(_) => 7,
             Self::ShellAncf(e) => MeshElement::node_dofs(&**e),
             Self::Solid(e) => MeshElement::node_dofs(&**e),
@@ -278,6 +332,19 @@ impl ancf_core::Element for Element {
                     state.forces[i] + damping[i]
                 })))
             }
+            Self::Hexa(h) => {
+                let n = h.element.kind().dofs();
+                if x.len() != n || v.len() != n {
+                    return Err(Error::InvalidInput);
+                }
+                let (positions, velocities) = (point_list(x), point_list(v));
+                let state = h
+                    .element
+                    .corotated(&positions, &velocities)
+                    .map_err(from_hexa)?;
+                h.positions = Some(positions);
+                Ok(state.forces.iter().flat_map(|f| [f.x, f.y, f.z]).collect())
+            }
             Self::ShellAncf(e) => MeshElement::internal_forces(&mut **e, x, v),
             Self::Solid(e) => MeshElement::internal_forces(&mut **e, x, v),
             Self::Reissner(s) => {
@@ -311,6 +378,10 @@ impl ancf_core::Element for Element {
                     );
                 }
                 Ok(h)
+            }
+            Self::Hexa(h) => {
+                let positions = h.positions.as_ref().ok_or(Error::NotEvaluated)?;
+                h.element.krm(positions, k, r, m).map_err(from_hexa)
             }
             Self::ShellAncf(e) => MeshElement::krm(&**e, k, r, m),
             Self::Solid(e) => MeshElement::krm(&**e, k, r, m),
@@ -360,6 +431,19 @@ impl ancf_core::Element for Element {
         points: usize,
         compiled_quirks: bool,
     ) -> Result<Vec<f64>, Error> {
+        if let Self::Hexa(h) = self {
+            let positions = point_list(x);
+            let jacobian = if compiled_quirks {
+                hexa::Jacobian::Chrono
+            } else {
+                hexa::Jacobian::Exact
+            };
+            let q = h
+                .element
+                .face_pressure(face, &positions, pressure, points, jacobian)
+                .map_err(from_hexa)?;
+            return Ok(q.iter().flat_map(|f| [f.x, f.y, f.z]).collect());
+        }
         let Self::Tetra(_) = self else {
             return Err(Error::InvalidInput);
         };
@@ -412,6 +496,13 @@ impl ancf_core::Element for Element {
                 let w = Vec3::new(g[0], g[1], g[2]) * t.tetra.nodal_mass();
                 Ok(flatten([w; 4]))
             }
+            Self::Hexa(h) => {
+                let w = h
+                    .element
+                    .gravity_forces(Vec3::new(g[0], g[1], g[2]), 1)
+                    .map_err(from_hexa)?;
+                Ok(w.iter().flat_map(|f| [f.x, f.y, f.z]).collect())
+            }
             Self::ShellAncf(e) => MeshElement::gravity_forces(&**e, g),
             Self::Solid(e) => MeshElement::gravity_forces(&**e, g),
             Self::Reissner(s) => {
@@ -420,4 +511,13 @@ impl ancf_core::Element for Element {
             }
         }
     }
+}
+
+/// Points of a flat coordinate list, three values each.
+fn point_list(a: &[f64]) -> Vec<Vec3> {
+    a.as_chunks::<3>()
+        .0
+        .iter()
+        .map(|&[x, y, z]| Vec3::new(x, y, z))
+        .collect()
 }

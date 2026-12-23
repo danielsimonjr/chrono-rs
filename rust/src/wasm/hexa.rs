@@ -324,21 +324,21 @@ pub extern "C" fn hexa_mesh_load(id: usize, fx: f64, fy: f64, fz: f64) -> bool {
     })
 }
 
+/// One linear static step (`DoStaticLinear`) with the sparse LU of the mixed mesh.
 #[no_mangle]
-pub extern "C" fn hexa_mesh_static(tolerance: f64, max_iterations: usize) -> bool {
+pub extern "C" fn hexa_mesh_static() -> bool {
     MESH.with_borrow_mut(|slot| {
         slot.as_mut()
-            .is_some_and(|m| m.solve_static_linear(tolerance, max_iterations).is_ok())
+            .is_some_and(|m| m.solve_static_linear().is_ok())
     })
 }
 
+/// One linearized implicit Euler step of `dt` seconds.
 #[no_mangle]
-pub extern "C" fn hexa_mesh_step(dt: f64, tolerance: f64, max_iterations: usize) -> bool {
+pub extern "C" fn hexa_mesh_step(dt: f64) -> bool {
     MESH.with_borrow_mut(|slot| {
-        slot.as_mut().is_some_and(|m| {
-            m.step_chrono_implicit(dt, tolerance, max_iterations)
-                .is_ok()
-        })
+        slot.as_mut()
+            .is_some_and(|m| m.step_chrono_implicit(dt).is_ok())
     })
 }
 

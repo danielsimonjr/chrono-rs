@@ -447,7 +447,7 @@ fn static_and_transient_beam_solves_are_consistent() {
         }
         let before = mesh.position(*tip.last().unwrap()).unwrap();
         let mut stat = mesh.clone();
-        stat.solve_static_linear(1e-12, 10000).unwrap();
+        stat.solve_static_linear().unwrap();
         let after = stat.position(*tip.last().unwrap()).unwrap();
         assert!(after.z < before.z, "{kind:?} the tip sinks");
         // Equilibrium residual of the linear step is second order in the displacement.
@@ -458,7 +458,7 @@ fn static_and_transient_beam_solves_are_consistent() {
             .fold(0., f64::max);
         assert!(free < 5e-3, "{kind:?} residual {free}");
         for _ in 0..4 {
-            mesh.step_chrono_implicit(0.01, 1e-12, 10000).unwrap();
+            mesh.step_chrono_implicit(0.01).unwrap();
         }
         assert!((mesh.time() - 0.04).abs() < 1e-15);
         let moved = mesh.position(*tip.last().unwrap()).unwrap();
@@ -492,12 +492,26 @@ fn mesh_rejections_leave_the_mesh_unchanged() {
     mesh.add_element(Kind::Hexa8, &ids, m, None).unwrap();
     assert!(mesh.set_load(8, Vec3::X).is_err());
     assert!(mesh.set_load(0, Vec3::new(f64::NAN, 0., 0.)).is_err());
-    assert!(mesh.step_chrono_implicit(0., 1e-12, 10).is_err());
+    assert!(mesh.step_chrono_implicit(0.).is_err());
     assert!(Mesh::new(Vec3::new(f64::NAN, 0., 0.)).is_err());
-    // A mesh with no constraint has rigid modes, so an unbalanced load cannot be solved.
-    mesh.set_load(0, Vec3::X).unwrap();
+    // A free mesh under an unbalanced load moves rigidly in a transient step: the momentum grows by F dt.
+    for i in 0..8 {
+        mesh.set_load(i, Vec3::X).unwrap();
+    }
+    let mut free = mesh.clone();
+    free.step_chrono_implicit(0.01).unwrap();
+    let mass = free.node_masses();
+    let momentum: f64 = (0..8).map(|i| mass[i] * free.velocity(i).unwrap().x).sum();
+    assert!((momentum - 8. * 0.01).abs() < 1e-12, "{momentum}");
+    // A mesh without a free node has nothing to solve.
+    let mut fixed = Mesh::new(Vec3::ZERO).unwrap();
+    fixed.add_node(Vec3::ZERO, true).unwrap();
     assert_eq!(
-        mesh.clone().solve_static_linear(1e-12, 50).unwrap_err(),
-        Error::SolveFailed
+        fixed.solve_static_linear().unwrap_err(),
+        Error::InvalidInput
+    );
+    assert_eq!(
+        fixed.step_chrono_implicit(0.01).unwrap_err(),
+        Error::InvalidInput
     );
 }

@@ -220,10 +220,11 @@ pub trait Element {
     ) -> Result<Vec<f64>, Error> {
         Err(Error::InvalidInput)
     }
-    /// Generalized load of `ChLoaderPressure` on face `face` of a solid element (a `ChTetrahedronFace`, pressure in
-    /// Pa, `points` the order of the triangle rule) at the element coordinates `x`, in velocity coordinates;
-    /// `compiled_quirks` takes the face normal in node order as the compiled `ComputeNormal`. Elements without
-    /// loadable faces refuse it.
+    /// Generalized load of `ChLoaderPressure` on face `face` of a solid element (pressure in Pa) at the element
+    /// coordinates `x`, in velocity coordinates: a `ChTetrahedronFace` with a triangle rule of order `points`, where
+    /// `compiled_quirks` takes the face normal in node order as the compiled `ComputeNormal`, or a `ChHexahedronFace`
+    /// with `points` Gauss points per direction, where `compiled_quirks` takes the constant determinant of the
+    /// compiled `ComputeNF` (four times the load). Elements without loadable faces refuse it.
     fn face_pressure_forces(
         &self,
         _x: &[f64],
@@ -509,11 +510,14 @@ impl<E: Element> Mesh<E> {
         Some(([f.x, f.y, f.z], [t.x, t.y, t.z]))
     }
 
-    /// Add a `ChLoad<ChLoaderPressure>` of `pressure` Pa on face `face` of a solid element (a `ChTetrahedronFace` of a
-    /// `ChElementTetraCorot_4`, faces 0 to 3) with a triangle rule of order `points` (1 to 5); `stiff` adds the
-    /// backward-difference Jacobian of `ChLoad::ComputeJacobian` to the step (`SetStiff`). `compiled_quirks` gives the
-    /// compiled load: the normal in node order (`element_load::Pressure::compiled_quirks`) and no Jacobian, as the
-    /// compiled face ignores the differenced state. Returns the load id; a refusal leaves the mesh unchanged.
+    /// Add a `ChLoad<ChLoaderPressure>` of `pressure` Pa on face `face` of a solid element: a `ChTetrahedronFace` of a
+    /// `ChElementTetraCorot_4` (faces 0 to 3) with a triangle rule of order `points` (1 to 5), or a `ChHexahedronFace`
+    /// of a `ChElementHexaCorot_8` or `_20` (faces 0 to 5, on the corner nodes) with `points` Gauss points per
+    /// direction (1 to 10); `stiff` adds the backward-difference Jacobian of `ChLoad::ComputeJacobian` to the step
+    /// (`SetStiff`). `compiled_quirks` gives the compiled load and no Jacobian, as both compiled faces ignore the
+    /// differenced state: on a tetrahedron the normal in node order (`element_load::Pressure::compiled_quirks`), on a
+    /// hexahedron the constant determinant of `ChHexahedronFace::ComputeNF`, four times the load
+    /// (`hexa::Jacobian::Chrono`). Returns the load id; a refusal leaves the mesh unchanged.
     pub fn add_face_pressure(
         &mut self,
         element: usize,
@@ -752,6 +756,11 @@ impl<E: Element> Mesh<E> {
     /// Position-level and velocity-level coordinates of a node.
     pub fn node(&self, id: usize) -> Option<(&[f64], &[f64])> {
         self.nodes.get(id).map(|n| (n.x.as_slice(), n.v.as_slice()))
+    }
+
+    /// Whether node `id` is fixed.
+    pub fn node_fixed(&self, id: usize) -> Option<bool> {
+        self.nodes.get(id).map(|n| n.fixed)
     }
 
     /// The element `id` and its nodes.

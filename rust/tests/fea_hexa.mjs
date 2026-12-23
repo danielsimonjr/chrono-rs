@@ -140,11 +140,11 @@ async function mesh(name, csv) {
         return m;
     }
     const statics = await build();
-    statics.solveStatic(1e-12, 10000);
+    statics.solveStatic();
     statics.state().nodes.forEach((node, id) => all("static", node.position, solution[id], MESH_TOLERANCE));
     const transient = await build();
     history.forEach((row, step) => {
-        transient.step(0.01, 1e-12, 10000);
+        transient.step(0.01);
         const state = transient.state();
         assert.equal(row[1], step + 1);
         close("time", state.time, row[2], 1e-14);

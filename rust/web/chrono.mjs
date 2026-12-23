@@ -13049,11 +13049,12 @@ export async function createHexahedra(source) {
                     vector3(force);
                     check(Number.isInteger(node) && wasm.hexa_mesh_load(node, ...force));
                 },
-                solveStatic(tolerance = 1e-12, maxIterations = 10000) {
-                    check(wasm.hexa_mesh_static(tolerance, maxIterations));
+                // DoStaticLinear and the linearized implicit Euler step, both by the sparse LU of the mixed mesh.
+                solveStatic() {
+                    check(wasm.hexa_mesh_static());
                 },
-                step(dt, tolerance = 1e-12, maxIterations = 10000) {
-                    check(Number.isFinite(dt) && wasm.hexa_mesh_step(dt, tolerance, maxIterations));
+                step(dt) {
+                    check(Number.isFinite(dt) && wasm.hexa_mesh_step(dt));
                 },
                 state() {
                     const d = read(wasm.hexa_mesh_state());
