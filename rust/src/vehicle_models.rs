@@ -25,7 +25,7 @@
 //! (`models-subsystems.sh`), the vehicles `Duro_Vehicle`, `U401_Vehicle`,
 //! `Kraz_tractor`, `Kraz_trailer` and `MTV_Vehicle` as `WheeledVehicle` and
 //! `WheeledTrailer` descriptions whose `Input File` keys name the part classes
-//! of the tables (`models-vehicles.sh`; see [wheeled_json]),
+//! of the tables (`models-vehicles.sh`; see [compiled_json]),
 //! for the ARTcar, BMW E90, CityBus, FEDA, Gator, G500, Generic, HMMWV, Jeep
 //! Cherokee and Sedan models, then for the Duro, Kraz, MTV (FMTV, LMTV, MTV)
 //! and Unimog U401 models, then for the MAN (5t, 7t, 10t), mrole and UAZBUS
@@ -57,11 +57,10 @@
 //!
 //! The Pac02 classes load a TIR file of `data/vehicle`; [tir] returns its text.
 //!
-//! `FMTV_AutomaticTransmissionShafts` fills its torque converter capacity
-//! factor map with the engine torque map of `FMTV_EngineShafts` (speeds of
-//! -100 to 2700 RPM, factors down to -400); its description holds the map as
-//! compiled, and [crate::powertrain::ShaftPowertrainSpec::from_json] refuses
-//! it, because a capacity factor map takes speed ratios from 0 to 1.
+//! Where a class contradicts its documentation (the driven axles and the
+//! wheelbase of `Duro_Vehicle` and `U401_Vehicle`, the converter capacity
+//! factor map of `FMTV_AutomaticTransmissionShafts`), the description holds
+//! the documented value and [compiled_json] gives the compiled one.
 //!
 //! The descriptions leave out what the C++ classes also hold: the chassis
 //! contact shapes and their material, the `use_mesh` option of the rigid tires,
@@ -90,7 +89,10 @@
 /// object levels, kind (`s` string, `n` number, `v` numeric array, `t`
 /// two-column table flattened row by row, `b` boolean) and value. A key that
 /// ends in `[]` holds an array with one object; keys `name[0]`, `name[1]`, ...
-/// in order hold the objects of one array.
+/// in order hold the objects of one array. A row whose kind is an upper case
+/// letter (`N`, `V`, `T`, `S`) holds the value that the compiled C++ class gives
+/// where the class contradicts its documentation: [json] leaves it out and
+/// [compiled_json] puts it in place of the row of the same key.
 const TABLES: [&str; 13] = [
     include_str!("vehicle_models/tires.tsv"),
     include_str!("vehicle_models/powertrain.tsv"),
@@ -299,15 +301,37 @@ fn object(rows: &[(Vec<&str>, String)], depth: usize) -> Option<String> {
 /// The description of one class (e.g. `"HMMWV_TMeasyTire"`) as JSON text in
 /// the schema of its template, or `None` for a name not in the table.
 pub fn json(class: &str) -> Option<String> {
-    render(class, |_| None)
+    render(class, false, |_| None)
 }
 
 // The description of `class`, with the value of a row replaced where `edit`
-// returns one.
-fn render(class: &str, edit: impl Fn(&Row) -> Option<String>) -> Option<String> {
-    let rows: Vec<(Vec<&str>, String)> = rows()
-        .filter(|r| r.class == class)
-        .map(|r| Some((r.path.split('|').collect(), edit(&r).or_else(|| value(&r))?)))
+// returns one, else by the compiled row of the same key when `compiled` is
+// set. Compiled rows (upper case kind) are not keys of their own; one without
+// a plain row of the same key makes the table invalid.
+fn render(class: &str, compiled: bool, edit: impl Fn(&Row) -> Option<String>) -> Option<String> {
+    let all: Vec<Row> = rows().filter(|r| r.class == class).collect();
+    let (quirks, plain): (Vec<Row>, Vec<Row>) =
+        all.into_iter().partition(|r| r.kind.is_ascii_uppercase());
+    if quirks
+        .iter()
+        .any(|q| !plain.iter().any(|r| r.path == q.path))
+    {
+        return None;
+    }
+    let rows: Vec<(Vec<&str>, String)> = plain
+        .iter()
+        .map(|r| {
+            let quirk = quirks.iter().find(|q| compiled && q.path == r.path);
+            let text = match (edit(r), quirk) {
+                (Some(text), _) => text,
+                (None, Some(q)) => value(&Row {
+                    kind: q.kind.to_ascii_lowercase(),
+                    ..*q
+                })?,
+                (None, None) => value(r)?,
+            };
+            Some((r.path.split('|').collect(), text))
+        })
         .collect::<Option<_>>()?;
     if rows.is_empty() {
         return None;
@@ -379,7 +403,7 @@ pub enum BrakeType {
 /// names the brake that the compiled classes build, whatever `brake` is.
 /// Other descriptions are returned unchanged; `None` for a name not in the table.
 pub fn tracked_json(class: &str, brake: BrakeType, compiled_quirks: bool) -> Option<String> {
-    render(class, |r| {
+    render(class, false, |r| {
         let prefix = match r.vehicle {
             "m113" => "M113",
             "marder" => "Marder",
@@ -393,48 +417,44 @@ pub fn tracked_json(class: &str, brake: BrakeType, compiled_quirks: bool) -> Opt
     })
 }
 
-/// The description of a wheeled vehicle class of the table, as [json] gives
-/// it or, with `compiled_quirks`, with what the C++ class builds where the
-/// description holds the documented default.
+/// The description of `class` as [json] gives it or, with `compiled_quirks`,
+/// with the values of the compiled C++ class where the class contradicts its
+/// documentation (the upper case rows of the tables):
 ///
-/// Driven axles: `Duro_Vehicle`, `U401_Vehicle` and `UAZBUS_Vehicle` (with
-/// `UAZBUS_Vehicle_Shafts`) declare a 4WD shaft driveline, whose
-/// ChShaftsDriveline4WD::Initialize connects the front differential to the
-/// first driven suspension and the rear differential to the second
-/// (ChShaftsDriveline4WD.h: "connects to two axles"); their `Initialize`
-/// passes the indexes [1, 1] (UAZBUS_Vehicle.cpp:125-127), which connect both
-/// differentials to the rear axle and leave the front axle undriven. The
-/// table, and so [json], holds the front and rear axles [0, 1]; with
-/// `compiled_quirks` the description holds [1, 1], which
-/// [crate::wheeled::ShaftVehicleSpec::from_json] refuses because a driveline
-/// drives each axle once.
-///
-/// Rear brakes: `UAZBUS_Vehicle` builds the front brake classes on its rear
-/// axle (UAZBUS_Vehicle.cpp:89-90 and 95-96), where the description has the
-/// rear classes (UAZBUS_BrakeSimple.h and UAZBUS_BrakeShafts.h declare front
-/// and rear models), as `UAZBUS_SAEVehicle` does; `compiled_quirks` gives the
-/// front classes there.
+/// - `Duro_Vehicle` and `U401_Vehicle` declare a 4WD shaft driveline
+///   (`Duro_Driveline4WD`, `U401_Driveline4WD`), whose
+///   ChShaftsDriveline4WD::Initialize connects the front differential to the
+///   first driven suspension and the rear differential to the second.
+///   `Duro_Vehicle::Initialize` and `U401_Vehicle::Initialize` pass the
+///   indexes [1, 1], which connect both differentials to the rear axle and
+///   leave the front axle undriven. The default holds the front and rear axles
+///   [0, 1]; the compiled [1, 1] is refused by
+///   [crate::wheeled::ShaftVehicleSpec::from_json], because a driveline drives
+///   each axle once.
+/// - Their `GetWheelbase` returns 2.3 m, the ChWheeledVehicle "vehicle
+///   wheelbase", while the axles are 3.88 m (Duro) and 1.72 m (U401) apart.
+///   The default holds the axle distance; the compiled value is 2.3 m.
+///   `mrole_VehicleReduced` returns 4.225 m (mrole_Vehicle.h) with the axles
+///   3.378 m apart.
+/// - `UAZBUS_Vehicle` and `UAZBUS_Vehicle_Shafts` declare a 4WD shaft
+///   driveline and pass the driven indexes [1, 1] as above
+///   (UAZBUS_Vehicle.cpp:125-127). They also build the front brake classes on
+///   the rear axle (UAZBUS_Vehicle.cpp:89-90 and 95-96), where the
+///   description has the rear classes (UAZBUS_BrakeSimple.h and
+///   UAZBUS_BrakeShafts.h declare front and rear models), as
+///   `UAZBUS_SAEVehicle` does; the compiled rows (`S`) name the front classes.
+/// - `FMTV_AutomaticTransmissionShafts` fills its torque converter capacity
+///   factor map, documented as a function of the speed ratio, with the engine
+///   torque map of `FMTV_EngineShafts` (speeds of -100 to 2700 RPM in rad/s,
+///   factors 200 to -400). The default holds the capacity factor map of
+///   `data/vehicle/mtv/powertrain/FMTV_AutomaticTransmissionShafts.json`, read
+///   by the C++ JSON template; the compiled map gives a capacity factor of
+///   200 to 202 over the speed ratios 0 to 1.
 ///
 /// Other descriptions are returned unchanged; `None` for a name not in the
 /// table.
-pub fn wheeled_json(class: &str, compiled_quirks: bool) -> Option<String> {
-    render(class, |r| {
-        if !compiled_quirks {
-            return None;
-        }
-        let uaz = r.class.starts_with("UAZBUS_Vehicle");
-        if r.path == "Driveline|Suspension Indexes"
-            && (uaz || matches!(r.class, "Duro_Vehicle" | "U401_Vehicle"))
-        {
-            return Some("[1.0,1.0]".to_owned());
-        }
-        let rear = matches!(
-            r.path,
-            "Axles[1]|Left Brake Input File" | "Axles[1]|Right Brake Input File"
-        );
-        let class = r.value.strip_suffix("Rear").filter(|_| uaz && rear)?;
-        Some(format!("\"{class}Front\""))
-    })
+pub fn compiled_json(class: &str, compiled_quirks: bool) -> Option<String> {
+    render(class, compiled_quirks, |_| None)
 }
 
 #[cfg(test)]
@@ -451,6 +471,8 @@ mod tests {
         for (_, class) in names {
             let text = json(class).unwrap();
             assert!(text.starts_with(&format!("{{\"Name\":\"{class}\",\"Type\":\"")));
+            assert_eq!(compiled_json(class, false).unwrap(), text);
+            assert!(compiled_json(class, true).is_some());
         }
     }
 

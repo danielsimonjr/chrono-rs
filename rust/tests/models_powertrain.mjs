@@ -82,7 +82,7 @@ assert.throws(() => models.json("Sedan_EngineShafts"),
 // Tolerance, declared before the comparison: 1e-12 relative to max(1, |value|).
 const shaftRows = (await readFile(new URL("models-powertrain-shafts.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
-assert.equal(shaftRows.length, 4);
+assert.equal(shaftRows.length, 5);
 const rpm = 2 * Math.PI / 60;
 const flat = (map, scale = 1) => [map.length, ...map.flatMap(([x, y]) => [x * scale, y])];
 let worstShaft = 0;
@@ -94,36 +94,41 @@ const compare = (actual, expected, label) => {
         assert.ok(error < 1e-12, [label, i, a, expected[i]].join(" "));
     });
 };
-for (const [k, prefix] of ["Duro", "FMTV"].entries()) {
-    const e = JSON.parse(models.json(`${prefix}_EngineShafts`)), t = JSON.parse(models.json(`${prefix}_AutomaticTransmissionShafts`));
-    assert.deepEqual([shaftRows[2 * k][0], shaftRows[2 * k + 1][0]], [2 * k, 2 * k + 1]);
-    compare([e["Motor Block Inertia"], e["Motorshaft Inertia"], ...flat(e["Torque Map"], rpm), ...flat(e["Losses Map"], rpm)],
-        shaftRows[2 * k].slice(1), `${prefix} engine`);
+// Rows: 0 and 1 the Duro engine and gearbox, 2 the FMTV engine, 3 the FMTV gearbox as compiled, 4 the FMTV gearbox
+// with the capacity factor map of its data file, which the description holds.
+const gearbox = (t, row, label) => {
     const g = t["Gear Box"], c = t["Torque Converter"];
     compare([t["Transmission Block Inertia"], t["Input Shaft Inertia"], t["Motorshaft Inertia"], t["Driveshaft Inertia"],
         g["Reverse Gear Ratio"], g["Forward Gear Ratios"].length, ...g["Forward Gear Ratios"], g["Upshift RPM"],
         g["Downshift RPM"], g["Shift Latency"], ...flat(c["Capacity Factor Map"]), ...flat(c["Torque Ratio Map"])],
-        shaftRows[2 * k + 1].slice(1), `${prefix} gearbox`);
+        shaftRows[row].slice(1), label);
+};
+for (const [k, prefix] of ["Duro", "FMTV"].entries()) {
+    const e = JSON.parse(models.json(`${prefix}_EngineShafts`)), t = JSON.parse(models.json(`${prefix}_AutomaticTransmissionShafts`));
+    const box = k === 0 ? 1 : 4;
+    assert.deepEqual([shaftRows[2 * k][0], shaftRows[box][0]], [2 * k, box]);
+    compare([e["Motor Block Inertia"], e["Motorshaft Inertia"], ...flat(e["Torque Map"], rpm), ...flat(e["Losses Map"], rpm)],
+        shaftRows[2 * k].slice(1), `${prefix} engine`);
+    gearbox(t, box, `${prefix} gearbox`);
 }
+gearbox(JSON.parse(models.compiledJson("FMTV_AutomaticTransmissionShafts", true)), 3, "FMTV gearbox as compiled");
 console.log(`shaft classes: largest relative error ${worstShaft.toExponential(2)}`);
-const drive = async (engine, gearbox) => {
+const drive = async (engine, gearbox, steps = 50) => {
     const system = await createShaftCoupledSystem(module);
     const chassis = system.world.addBody({ fixed: true });
     const shaft = system.train.addShaft({ inertia: 5 });
     const p = system.addShaftPowertrain(chassis, shaft, engine, gearbox);
     assert.notEqual(p.converter, null);
     system.controlShaftPowertrain(p, 1, "auto");
-    for (let i = 0; i < 50; i++) system.step(0.001);
+    for (let i = 0; i < steps; i++) system.step(0.001);
     return system.train.state(shaft).speed;
 };
 assert.ok(await drive(models.json("Duro_EngineShafts"), models.json("Duro_AutomaticTransmissionShafts")) > 0);
 // FMTV_AutomaticTransmissionShafts.cpp fills its capacity factor map with the engine torque map (speeds of -10.5 to
-// 283 rad/s, factors down to -400), which the reader refuses; with the Duro converter map the gearbox installs.
-const fmtvBox = JSON.parse(models.json("FMTV_AutomaticTransmissionShafts"));
-const refused = await createShaftCoupledSystem(module);
-assert.throws(() => refused.addShaftPowertrain(refused.world.addBody({ fixed: true }), refused.train.addShaft({ inertia: 5 }),
-    models.json("FMTV_EngineShafts"), JSON.stringify(fmtvBox)));
-fmtvBox["Torque Converter"]["Capacity Factor Map"] =
-    JSON.parse(models.json("Duro_AutomaticTransmissionShafts"))["Torque Converter"]["Capacity Factor Map"];
-assert.ok(await drive(models.json("FMTV_EngineShafts"), JSON.stringify(fmtvBox)) > 0);
-console.log("shaft powertrains: Duro installed and driven; FMTV refused, driven with the Duro converter map");
+// 283 rad/s, factors 200 to -400), which reads 200 to 202 over the speed ratios 0 to 1: the converter passes about
+// (speed / 200)^2 N.m. Both maps run for 200 steps; the compiled one turns the output shaft far less.
+const fmtvDefault = await drive(models.json("FMTV_EngineShafts"), models.json("FMTV_AutomaticTransmissionShafts"), 200);
+const fmtvCompiled = await drive(models.json("FMTV_EngineShafts"),
+    models.compiledJson("FMTV_AutomaticTransmissionShafts", true), 200);
+assert.ok(fmtvDefault > 0 && fmtvCompiled >= 0 && fmtvCompiled < 0.01 * fmtvDefault, `${fmtvDefault} ${fmtvCompiled}`);
+console.log(`shaft powertrains: Duro, FMTV and FMTV as compiled driven; output speed after 200 steps ${fmtvDefault.toExponential(3)} and ${fmtvCompiled.toExponential(3)} rad/s`);

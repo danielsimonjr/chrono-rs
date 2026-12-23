@@ -18,11 +18,13 @@ duro	Duro_Vehicle	Axles[1]|Right Brake Input File	s	Duro_BrakeShafts
 duro	Duro_Vehicle	Steering Subsystems[0]|Input File	s	Duro_RotaryArm
 duro	Duro_Vehicle	Steering Subsystems[0]|Location	v	0,0,0
 duro	Duro_Vehicle	Steering Subsystems[0]|Orientation	v	1,0,0,0
-duro	Duro_Vehicle	Wheelbase	n	2.2999999999999998
+duro	Duro_Vehicle	Wheelbase	n	3.8799999999999999
+duro	Duro_Vehicle	Wheelbase	N	2.2999999999999998
 duro	Duro_Vehicle	Minimum Turning Radius	n	5.7999999999999998
 duro	Duro_Vehicle	Maximum Steering Angle (deg)	n	27
 duro	Duro_Vehicle	Driveline|Input File	s	Duro_Driveline4WD
 duro	Duro_Vehicle	Driveline|Suspension Indexes	v	0,1
+duro	Duro_Vehicle	Driveline|Suspension Indexes	V	1,1
 unimog	U401_Vehicle	Name	s	U401_Vehicle
 unimog	U401_Vehicle	Type	s	Vehicle
 unimog	U401_Vehicle	Template	s	WheeledVehicle
@@ -43,11 +45,13 @@ unimog	U401_Vehicle	Axles[1]|Right Brake Input File	s	U401_BrakeShafts
 unimog	U401_Vehicle	Steering Subsystems[0]|Input File	s	U401_RotaryArm
 unimog	U401_Vehicle	Steering Subsystems[0]|Location	v	0,0,0
 unimog	U401_Vehicle	Steering Subsystems[0]|Orientation	v	1,0,0,0
-unimog	U401_Vehicle	Wheelbase	n	2.2999999999999998
+unimog	U401_Vehicle	Wheelbase	n	1.72
+unimog	U401_Vehicle	Wheelbase	N	2.2999999999999998
 unimog	U401_Vehicle	Minimum Turning Radius	n	5.7999999999999998
 unimog	U401_Vehicle	Maximum Steering Angle (deg)	n	27
 unimog	U401_Vehicle	Driveline|Input File	s	U401_Driveline4WD
 unimog	U401_Vehicle	Driveline|Suspension Indexes	v	0,1
+unimog	U401_Vehicle	Driveline|Suspension Indexes	V	1,1
 kraz	Kraz_tractor	Name	s	Kraz_tractor
 kraz	Kraz_tractor	Type	s	Vehicle
 kraz	Kraz_tractor	Template	s	WheeledVehicle
@@ -272,7 +276,8 @@ mrole	mrole_VehicleReduced	Axles[1]|Right Brake Input File	s	mrole_BrakeSimple
 mrole	mrole_VehicleReduced	Steering Subsystems[0]|Input File	s	mrole_RackPinion1
 mrole	mrole_VehicleReduced	Steering Subsystems[0]|Location	v	1.4410689999999999,0,0.0806196
 mrole	mrole_VehicleReduced	Steering Subsystems[0]|Orientation	v	1,0,0,0
-mrole	mrole_VehicleReduced	Wheelbase	n	4.2249999999999996
+mrole	mrole_VehicleReduced	Wheelbase	n	3.3779460000000001
+mrole	mrole_VehicleReduced	Wheelbase	N	4.2249999999999996
 mrole	mrole_VehicleReduced	Minimum Turning Radius	n	9.0999999999999996
 mrole	mrole_VehicleReduced	Maximum Steering Angle (deg)	n	24.66
 mrole	mrole_VehicleReduced	Driveline|Input File	s	mrole_Driveline4WD
@@ -293,7 +298,9 @@ uaz	UAZBUS_Vehicle	Axles[1]|Suspension Location	v	-2.2999999999999998,0,0
 uaz	UAZBUS_Vehicle	Axles[1]|Left Wheel Input File	s	UAZBUS_Wheel
 uaz	UAZBUS_Vehicle	Axles[1]|Right Wheel Input File	s	UAZBUS_Wheel
 uaz	UAZBUS_Vehicle	Axles[1]|Left Brake Input File	s	UAZBUS_BrakeSimpleRear
+uaz	UAZBUS_Vehicle	Axles[1]|Left Brake Input File	S	UAZBUS_BrakeSimpleFront
 uaz	UAZBUS_Vehicle	Axles[1]|Right Brake Input File	s	UAZBUS_BrakeSimpleRear
+uaz	UAZBUS_Vehicle	Axles[1]|Right Brake Input File	S	UAZBUS_BrakeSimpleFront
 uaz	UAZBUS_Vehicle	Steering Subsystems[0]|Input File	s	UAZBUS_RotaryArm
 uaz	UAZBUS_Vehicle	Steering Subsystems[0]|Location	v	0,0,0
 uaz	UAZBUS_Vehicle	Steering Subsystems[0]|Orientation	v	1,0,0,0
@@ -302,6 +309,7 @@ uaz	UAZBUS_Vehicle	Minimum Turning Radius	n	5.7999999999999998
 uaz	UAZBUS_Vehicle	Maximum Steering Angle (deg)	n	27
 uaz	UAZBUS_Vehicle	Driveline|Input File	s	UAZBUS_Driveline4WD
 uaz	UAZBUS_Vehicle	Driveline|Suspension Indexes	v	0,1
+uaz	UAZBUS_Vehicle	Driveline|Suspension Indexes	V	1,1
 uaz	UAZBUS_Vehicle_Shafts	Name	s	UAZBUS_Vehicle_Shafts
 uaz	UAZBUS_Vehicle_Shafts	Type	s	Vehicle
 uaz	UAZBUS_Vehicle_Shafts	Template	s	WheeledVehicle
@@ -318,7 +326,9 @@ uaz	UAZBUS_Vehicle_Shafts	Axles[1]|Suspension Location	v	-2.2999999999999998,0,0
 uaz	UAZBUS_Vehicle_Shafts	Axles[1]|Left Wheel Input File	s	UAZBUS_Wheel
 uaz	UAZBUS_Vehicle_Shafts	Axles[1]|Right Wheel Input File	s	UAZBUS_Wheel
 uaz	UAZBUS_Vehicle_Shafts	Axles[1]|Left Brake Input File	s	UAZBUS_BrakeShaftsRear
+uaz	UAZBUS_Vehicle_Shafts	Axles[1]|Left Brake Input File	S	UAZBUS_BrakeShaftsFront
 uaz	UAZBUS_Vehicle_Shafts	Axles[1]|Right Brake Input File	s	UAZBUS_BrakeShaftsRear
+uaz	UAZBUS_Vehicle_Shafts	Axles[1]|Right Brake Input File	S	UAZBUS_BrakeShaftsFront
 uaz	UAZBUS_Vehicle_Shafts	Steering Subsystems[0]|Input File	s	UAZBUS_RotaryArm
 uaz	UAZBUS_Vehicle_Shafts	Steering Subsystems[0]|Location	v	0,0,0
 uaz	UAZBUS_Vehicle_Shafts	Steering Subsystems[0]|Orientation	v	1,0,0,0
@@ -327,3 +337,4 @@ uaz	UAZBUS_Vehicle_Shafts	Minimum Turning Radius	n	5.7999999999999998
 uaz	UAZBUS_Vehicle_Shafts	Maximum Steering Angle (deg)	n	27
 uaz	UAZBUS_Vehicle_Shafts	Driveline|Input File	s	UAZBUS_Driveline4WD
 uaz	UAZBUS_Vehicle_Shafts	Driveline|Suspension Indexes	v	0,1
+uaz	UAZBUS_Vehicle_Shafts	Driveline|Suspension Indexes	V	1,1

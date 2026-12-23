@@ -27,8 +27,15 @@
 #  - shafts.csv: the EngineShafts and AutomaticTransmissionShafts classes of
 #    the Duro and FMTV, one row each: index (0 Duro_EngineShafts, 1
 #    Duro_AutomaticTransmissionShafts, 2 FMTV_EngineShafts, 3
-#    FMTV_AutomaticTransmissionShafts), then the numbers of engine_values and
-#    transmission_values of models-powertrain.h. Their descriptions, in the
+#    FMTV_AutomaticTransmissionShafts, 4 FMTV_AutomaticTransmissionShafts with
+#    the capacity factor map of the C++ JSON template read from
+#    data/vehicle/mtv/powertrain/FMTV_AutomaticTransmissionShafts.json), then
+#    the numbers of engine_values and transmission_values of
+#    models-powertrain.h. The class fills its capacity factor map, documented
+#    as a function of the speed ratio, with an engine torque map in rad/s; the
+#    description of FMTV_AutomaticTransmissionShafts holds the map of the data
+#    file and a compiled row (models-doc.h) the map of the class, and its round
+#    trip compares row 4. Their descriptions, in the
 #    EngineShafts and AutomaticTransmissionShafts templates, follow the pairs
 #    in models.tsv.
 #  - roundtrip.csv: per variant, the largest difference, relative to
@@ -289,11 +296,12 @@ int main(int, char** argv) {
         EngineShafts j(dir + "/engine.json");
         shaft_row(vehicle, name, d, engine_values(e), engine_values(j));
     };
-    auto gearbox_row = [&](const std::string& vehicle, ChAutomaticTransmissionShafts& t, const std::string& name) {
-        Doc d = shafts_transmission(vehicle, name, t);
+    auto gearbox_row = [&](const std::string& vehicle, ChAutomaticTransmissionShafts& t, const std::string& name,
+                           const std::vector<std::pair<double, double>>* capacity = nullptr) {
+        Doc d = shafts_transmission(vehicle, name, t, capacity);
         std::ofstream(dir + "/transmission.json") << d.json();
         AutomaticTransmissionShafts j(dir + "/transmission.json");
-        shaft_row(vehicle, name, d, transmission_values(t), transmission_values(j));
+        shaft_row(vehicle, name, d, transmission_values(t, capacity), transmission_values(j));
     };
     duro::Duro_EngineShafts de("e");
     duro::Duro_AutomaticTransmissionShafts dt("t");
@@ -302,7 +310,16 @@ int main(int, char** argv) {
     engine_row("duro", de, "Duro_EngineShafts");
     gearbox_row("duro", dt, "Duro_AutomaticTransmissionShafts");
     engine_row("mtv", fe, "FMTV_EngineShafts");
-    gearbox_row("mtv", ft, "FMTV_AutomaticTransmissionShafts");
+    {
+        // Row 3: the class as compiled; row 4 and the description: the map of the data file.
+        shafts << index++;
+        for (double x : transmission_values(ft))
+            shafts << ',' << x;
+        shafts << '\n';
+        AutomaticTransmissionShafts data(std::string(argv[2]) + "/data/vehicle/mtv/powertrain/FMTV_AutomaticTransmissionShafts.json");
+        const auto map = modelpower::table([&](auto& m) { data.SetTorqueConverterCapacityFactorMap(m); });
+        gearbox_row("mtv", ft, "FMTV_AutomaticTransmissionShafts", &map);
+    }
     std::remove((dir + "/engine.json").c_str());
     std::remove((dir + "/transmission.json").c_str());
     if (!table || !csv || !trip || !shift || !shafts)
@@ -333,4 +350,4 @@ done
     -DCH_API_COMPILE_MODELS -I"$here" -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" \
     -isystem "$eigen" "$tmp/reference.cpp" "${sources[@]}" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/reference"
-"$tmp/reference" "$out"
+"$tmp/reference" "$out" "$root"

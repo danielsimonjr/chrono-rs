@@ -546,7 +546,7 @@ item or a test that never names the item.
 | [ChFsiSystem.h](ChFsiSystem.h.tsv) | 44 | 42 | 42 | 42 | 0 |
 | [ChFsiDataTypesSPH.h](ChFsiDataTypesSPH.h.tsv) | 12 | 7 | 7 | 7 | 0 |
 | [ChFsiDefinitionsSPH.h](ChFsiDefinitionsSPH.h.tsv) | 23 | 6 | 7 | 5 | 6 |
-| [ChFsiFluidSystemSPH.h](ChFsiFluidSystemSPH.h.tsv) | 19 | 0 | 0 | 0 | 0 |
+| [ChFsiFluidSystemSPH.h](ChFsiFluidSystemSPH.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChFsiInterfaceSPH.h](ChFsiInterfaceSPH.h.tsv) | 4 | 2 | 2 | 2 | 0 |
 | [ChFsiParamsSPH.h](ChFsiParamsSPH.h.tsv) | 60 | 3 | 45 | 3 | 39 |
 | [ChFsiPrintUtilsSPH.h](ChFsiPrintUtilsSPH.h.tsv) | 6 | 6 | 6 | 6 | 0 |
@@ -557,8 +557,9 @@ item or a test that never names the item.
 | [SphLinearSolver.h](SphLinearSolver.h.tsv) | 11 | 1 | 8 | 1 | 0 |
 | [SphLinearSolverBiCGStab.h](SphLinearSolverBiCGStab.h.tsv) | 3 | 0 | 3 | 0 | 0 |
 | [SphLinearSolverGMRES.h](SphLinearSolverGMRES.h.tsv) | 3 | 0 | 3 | 0 | 0 |
+| [SphBceManager.cu](SphBceManager.cu.tsv) | 15 | 10 | 10 | 10 | 0 |
 | [SphCollisionSystem.cu](SphCollisionSystem.cu.tsv) | 9 | 1 | 1 | 1 | 0 |
-| [SphFluidDynamics.cu](SphFluidDynamics.cu.tsv) | 15 | 0 | 0 | 0 | 0 |
+| [SphFluidDynamics.cu](SphFluidDynamics.cu.tsv) | 17 | 1 | 1 | 1 | 0 |
 | [SphForceWCSPH.cu](SphForceWCSPH.cu.tsv) | 21 | 2 | 2 | 2 | 0 |
 | [SphGeneral.cuh](SphGeneral.cuh.tsv) | 55 | 19 | 21 | 19 | 2 |
 | [ChFsiFluidSystemTDPF.h](ChFsiFluidSystemTDPF.h.tsv) | 30 | 4 | 7 | 5 | 0 |
@@ -1434,7 +1435,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27618 | 10864 | 12633 | 12176 | 2266 |
+| **All reviewed declarations** | 27638 | 10875 | 12644 | 12187 | 2266 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

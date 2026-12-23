@@ -5,26 +5,52 @@
 #  - models.tsv: each vehicle as the keys of the WheeledVehicle template (the
 #    trailer as WheeledTrailer), whose Input File keys name the part classes of
 #    the other tables (see models-doc.h for the columns). This is
-#    rust/src/vehicle_models/vehicles.tsv. Locations, the wheel separation,
-#    the steering limits and the driven axles come from the getters.
+#    rust/src/vehicle_models/vehicles.tsv. The part names of variants 0 to 4
+#    are checked against the compiled subsystems with dynamic_cast; those of
+#    variants 5 to 11 are the class names of the compiled subsystems (C++ type
+#    without its namespace). Locations, the wheel separation and the steering
+#    limits come from the getters. Where a compiled vehicle contradicts its
+#    documentation, the description holds the documented value and a compiled
+#    row (models-doc.h) holds the compiled value:
+#    - Duro_Vehicle, U401_Vehicle and UAZBUS_Vehicle drive the suspension
+#      indexes [1, 1] (Duro_Vehicle.cpp, U401_Vehicle.cpp,
+#      UAZBUS_Vehicle.cpp:125-127): both differentials of the 4WD driveline on
+#      the rear axle. The description holds the front and rear axles [0, 1]
+#      that a 4WD driveline drives.
+#    - Duro_Vehicle and U401_Vehicle return a wheelbase of 2.3 m with the axles
+#      3.88 m and 1.72 m apart, mrole_VehicleReduced returns 4.225 m (the
+#      comment of mrole_Vehicle.h names the four-axle mrole) with the axles
+#      3.378 m apart. The description holds the axle distance. Variants 5 to
+#      11 apply this rule where GetWheelbase and the axle distance differ by
+#      more than 1 %; the others keep GetWheelbase (HMMWV 3.378 m with the
+#      axles 3.37793 m apart).
+#    - UAZBUS_Vehicle puts the front brake classes on the rear axle
+#      (UAZBUS_Vehicle.cpp:89-90, 95-96); the description has
+#      UAZBUS_BrakeSimpleRear or UAZBUS_BrakeShaftsRear there, as
+#      UAZBUS_SAEVehicle does.
 #  - vehicles.csv: one row per variant, in two layouts.
-#    Variants 0 to 4 (Duro, Unimog, Kraz, MTV), after Initialize at
-#    (0, 0, 0.5) without tires: variant, axle count, mass [kg]
-#    (ChVehicle::GetMass; for the trailer the masses of the bodies it adds),
-#    mass of every body the vehicle adds to the system [kg], center of mass of
-#    the main chassis xyz [m], wheelbase [m], minimum turning radius [m],
-#    maximum steering angle [rad], the two driven suspension indexes as
-#    compiled (0 padded), then per axle (three, zero padded) the left and right
-#    spindle positions xyz [m] (30 columns).
-#    Variants 5 to 11 (CityBus, HMMWV, mrole, UAZBUS), after Initialize at the
-#    origin: variant, total mass of the bodies of the system [kg], wheelbase
-#    [m], minimum turning radius [m], maximum steering angle [rad], number of
-#    axles, position xyz [m] of the steering link body, and the two driven
-#    axle indexes as compiled (-1 for none) (11 columns).
+#    Variants 0 to 4, after Initialize at (0, 0, 0.5) without tires: variant,
+#    axle count, mass [kg] (ChVehicle::GetMass; for the trailer the masses of
+#    the bodies it adds), mass of every body the vehicle adds to the system
+#    [kg], center of mass of the main chassis xyz [m], wheelbase [m]
+#    (GetWheelbase), minimum turning radius [m], maximum steering angle [rad],
+#    the two driven suspension indexes as compiled (0 padded), then per axle
+#    (three, zero padded) the left and right spindle positions xyz [m]
+#    (30 columns).
+#    Variants 5 to 11, after Initialize at the origin: variant, total mass of
+#    the bodies of the system [kg], wheelbase [m] (GetWheelbase), minimum
+#    turning radius [m], maximum steering angle [rad], number of axles,
+#    position xyz [m] of the steering link body, and the two driven axle
+#    indexes as compiled (-1 for none) (11 columns).
 #  - vehicles-wheels.csv: per wheel of variants 5 to 11: variant, axle, wheel
 #    (0 left, 1 right, 2 outer left, 3 outer right), spindle position xyz [m]
 #    of its side, wheel position xyz [m], kind of the brake of its side as
 #    compiled (0 simple, 1 shafts) and its maximum torque [N.m].
+#  - bodies.csv: every body that the vehicle adds to the system after
+#    Initialize, in system order. Columns: variant (as vehicles.csv; 12 is
+#    LMTV_Vehicle, which no reader takes), body index, mass [kg], 1 for a body
+#    of the roll stabilizer that Duro_Vehicle::Initialize adds outside its
+#    subsystems (rockers and rods) else 0, then ChVehicle::GetMass [kg].
 # Variants:
 #   0 Duro_Vehicle, 1 U401_Vehicle, 2 Kraz_tractor, 3 Kraz_trailer on the
 #   Kraz_tractor of variant 2 (no wheelbase, steering or driveline),
@@ -36,21 +62,9 @@
 #   9 mrole_VehicleReduced, AWD, simple brakes
 #   10 UAZBUS_Vehicle, simple brakes
 #   11 UAZBUS_Vehicle, shaft brakes
-# The part names of variants 0 to 4 are checked against the compiled
-# subsystems with dynamic_cast; those of variants 5 to 11 are the class names
-# of the compiled subsystems (C++ type without its namespace). Two names of
-# the table are not C++ classes but other constructor arguments of one:
-# HMMWV_VehicleFull_RWD_Shafts_RackPinion and UAZBUS_Vehicle_Shafts.
-# Driven axles: Duro_Vehicle, U401_Vehicle and UAZBUS_Vehicle drive the
-# suspension indexes [1, 1] (Duro_Vehicle.cpp, U401_Vehicle.cpp,
-# UAZBUS_Vehicle.cpp:125-127): both differentials of the 4WD driveline on the
-# rear axle. The descriptions hold the front and rear axles [0, 1] that a 4WD
-# driveline drives; the CSV holds the compiled indexes, and
-# vehicle_models::wheeled_json gives [1, 1] with compiled_quirks.
-# UAZBUS_Vehicle also puts the front brake classes on the rear axle
-# (UAZBUS_Vehicle.cpp:89-90, 95-96); the description has UAZBUS_BrakeSimpleRear
-# or UAZBUS_BrakeShaftsRear there, as UAZBUS_SAEVehicle does, and
-# vehicle_models::wheeled_json gives the compiled brakes with compiled_quirks.
+#   12 LMTV_Vehicle (bodies.csv only).
+# Two names of the table are not C++ classes but other constructor arguments
+# of one: HMMWV_VehicleFull_RWD_Shafts_RackPinion and UAZBUS_Vehicle_Shafts.
 # LMTV_Vehicle and MTV_Vehicle with leaf springs are left out: no reader takes
 # a torsion rear chassis with two plain axles, or leaf spring axles on a rear
 # chassis. The roll stabilizer that Duro_Vehicle::Initialize adds (rockers and
@@ -114,6 +128,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_models/vehicle/kraz/Kraz_trailer_Wheel.h"
 #include "chrono_models/vehicle/kraz/Kraz_trailer_Brake.h"
 #include "chrono_models/vehicle/mtv/MTV_Vehicle.h"
+#include "chrono_models/vehicle/mtv/LMTV_Vehicle.h"
 #include "chrono_models/vehicle/mtv/FMTV_ChassisFront.h"
 #include "chrono_models/vehicle/mtv/MTV_ChassisRear.h"
 #include "chrono_models/vehicle/mtv/MTV_Balancer.h"
@@ -202,7 +217,19 @@ static void driveline(Doc& d, const std::string& name, std::vector<double> drive
 }
 
 static std::ofstream csv;
+static std::ofstream bodies;
 static int variant = 0;
+
+// The bodies of `sys` from index `first`, with the mass `mass` that GetMass reports.
+static void body_rows(int v, ChSystem& sys, size_t first, double mass) {
+    const auto& list = sys.GetBodies();
+    for (size_t i = first; i < list.size(); i++) {
+        const std::string& n = list[i]->GetName();
+        const bool outside = n == "rockerL" || n == "rockerR" || n == "frontRodL" || n == "frontRodR" || n == "rearRodL" ||
+                             n == "rearRodR";
+        bodies << v << ',' << i - first << ',' << list[i]->GetMass() << ',' << outside << ',' << mass << '\n';
+    }
+}
 
 static void row(size_t axles, double mass, double added, const ChVector3d& chassis, double wheelbase, double radius, double angle,
                 std::vector<int> driven, const std::vector<ChVector3d>& spindles) {
@@ -226,6 +253,7 @@ static std::vector<ChVector3d> spindles(const std::vector<std::shared_ptr<ChAxle
 }
 
 static void vehicle_row(ChWheeledVehicle& v) {
+    body_rows(variant, *v.GetSystem(), 0, v.GetMass());
     row(v.GetNumberAxles(), v.GetMass(), body_mass(*v.GetSystem()), v.GetChassisBody()->GetFrameCOMToAbs().GetPos(), v.GetWheelbase(),
         v.GetMinTurningRadius(), v.GetMaxSteeringAngle(), v.GetDriveline()->GetDrivenAxleIndexes(), spindles(v.GetAxles()));
 }
@@ -246,9 +274,14 @@ static void two_axle(std::ostream& table, const std::string& vehicle, const std:
     axle<A, W, B>(d, 1, *v.GetAxle(1), rear, p + "_Wheel", p + "_BrakeShafts", -1);
     is<R>(v.GetSteering(0), (p + "_RotaryArm").c_str());
     steering(d, *v.GetSteering(0), p + "_RotaryArm");
-    limits(d, v);
+    d.n("Wheelbase", v.GetAxle(0)->m_suspension->GetRelPosition().x() - v.GetAxle(1)->m_suspension->GetRelPosition().x());
+    d.compiled("Wheelbase", 'n', {v.GetWheelbase()});
+    d.n("Minimum Turning Radius", v.GetMinTurningRadius());
+    d.n("Maximum Steering Angle (deg)", v.GetMaxSteeringAngle() * CH_RAD_TO_DEG);
     is<D>(v.GetDriveline(), (p + "_Driveline4WD").c_str());
     driveline(d, p + "_Driveline4WD", {0, 1});
+    const auto& driven = v.GetDriveline()->GetDrivenAxleIndexes();
+    d.compiled("Driveline|Suspension Indexes", 'v', std::vector<double>(driven.begin(), driven.end()));
     d.tsv(table);
     vehicle_row(v);
 }
@@ -293,6 +326,8 @@ int main(int, char** argv) {
     const std::string dir = argv[1];
     std::ofstream table(dir + "/models.tsv");
     csv.open(dir + "/vehicles.csv");
+    bodies.open(dir + "/bodies.csv");
+    bodies << std::setprecision(17);
     csv << std::setprecision(17);
     two_axle<duro::Duro_Vehicle, duro::Duro_Chassis, duro::Duro_RotaryArm, duro::Duro_ToeBarDeDionAxle, duro::Duro_DeDionAxle,
              duro::Duro_Wheel, duro::Duro_BrakeShafts, duro::Duro_Driveline4WD>(table, "duro", "Duro", "Duro_ToeBarDeDionAxle",
@@ -323,6 +358,7 @@ int main(int, char** argv) {
         vehicle_row(v);
 
         const double before = body_mass(*v.GetSystem());
+        const size_t count = v.GetSystem()->GetBodies().size();
         Kraz_trailer t(v.GetSystem());
         t.Initialize(v.GetChassis());
         const double added = body_mass(*v.GetSystem()) - before;
@@ -335,6 +371,7 @@ int main(int, char** argv) {
             axle<Kraz_trailer_Suspension, Kraz_trailer_Wheel, Kraz_trailer_Brake>(
                 e, i, *t.GetAxles()[i], "Kraz_trailer_Suspension", "Kraz_trailer_Wheel", "Kraz_trailer_Brake", -1);
         e.tsv(table);
+        body_rows(variant, *v.GetSystem(), count, added);
         row(t.GetAxles().size(), added, added, t.GetChassis()->GetBody()->GetFrameCOMToAbs().GetPos(), 0, 0, 0, {}, spindles(t.GetAxles()));
     }
     {
@@ -397,19 +434,22 @@ int main(int, char** argv) {
                 d.s(k + "Left Wheel Input File", cls(w[0]));
                 d.s(k + "Right Wheel Input File", cls(w[1]));
             }
-            std::string brakes[2] = {cls(a->m_brake_left), cls(a->m_brake_right)};
             // UAZBUS_Vehicle.cpp:89-90 and 95-96 put the front brake classes
             // (1600 N.m) on the rear axle, where UAZBUS_SAEVehicle has the rear
             // classes (1500 N.m). The description holds the rear classes, the
-            // documented default; vehicle_models::wheeled_json gives the
-            // compiled brakes with compiled_quirks.
-            for (auto& b : brakes)
+            // documented default, and a compiled row the class built.
+            const char* sides[2] = {"Left", "Right"};
+            const std::string built[2] = {cls(a->m_brake_left), cls(a->m_brake_right)};
+            for (int sd = 0; sd < 2; sd++) {
+                const std::string& b = built[sd];
+                const std::string key = k + sides[sd] + " Brake Input File";
                 if (i == 1 && b.rfind("UAZBUS_Brake", 0) == 0 && b.size() > 5 && b.compare(b.size() - 5, 5, "Front") == 0) {
-                    b = b.substr(0, b.size() - 5) + "Rear";
-                    std::cerr << name << ": rear brakes " << b << "\n";
+                    d.s(key, b.substr(0, b.size() - 5) + "Rear");
+                    d.compiled_s(key, b);
+                } else {
+                    d.s(key, b);
                 }
-            d.s(k + "Left Brake Input File", brakes[0]);
-            d.s(k + "Right Brake Input File", brakes[1]);
+            }
             for (size_t j = 0; j < w.size(); j++) {
                 wheels << variant << ',' << i << ',' << j;
                 push(wheels, v.GetSpindlePos((int)i, w[j]->GetSide()));
@@ -432,7 +472,13 @@ int main(int, char** argv) {
             const auto q = x.GetRot();
             d.v(k + "Orientation", {q.e0(), q.e1(), q.e2(), q.e3()});
         }
-        d.n("Wheelbase", v.GetWheelbase());
+        const double distance = axles.front()->m_suspension->GetRelPosition().x() - axles.back()->m_suspension->GetRelPosition().x();
+        if (std::abs(v.GetWheelbase() - distance) > 0.01 * distance) {
+            d.n("Wheelbase", distance);
+            d.compiled("Wheelbase", 'n', {v.GetWheelbase()});
+        } else {
+            d.n("Wheelbase", v.GetWheelbase());
+        }
         d.n("Minimum Turning Radius", v.GetMinTurningRadius());
         d.n("Maximum Steering Angle (deg)", v.GetMaxSteeringAngle() * CH_RAD_TO_DEG);
         const auto driveline = v.GetDriveline();
@@ -443,14 +489,19 @@ int main(int, char** argv) {
         // UAZBUS_Vehicle.cpp:127 sets both driven indexes of its 4WD driveline to
         // 1, so both differentials drive the rear axle and the front wheels are
         // free. The description holds the documented default, one index per
-        // axle in order, which the readers require (strictly increasing).
+        // axle in order, which the readers require (strictly increasing), and a
+        // compiled row the compiled indexes.
         if (!std::is_sorted(driven.begin(), driven.end(), std::less_equal<double>())) {
-            std::cerr << name << ": driven axles corrected to 0..n-1\n";
+            std::vector<double> documented(driven.size());
             for (size_t i = 0; i < driven.size(); i++)
-                driven[i] = (double)i;
+                documented[i] = (double)i;
+            d.v("Driveline|Suspension Indexes", documented);
+            d.compiled("Driveline|Suspension Indexes", 'v', driven);
+        } else {
+            d.v("Driveline|Suspension Indexes", driven);
         }
-        d.v("Driveline|Suspension Indexes", driven);
         d.tsv(table);
+        body_rows(variant, *v.GetSystem(), 0, v.GetMass());
         double mass = 0;
         for (const auto& b : v.GetSystem()->GetBodies())
             mass += b->GetMass();
@@ -496,7 +547,12 @@ int main(int, char** argv) {
         uaz::UAZBUS_Vehicle v(false, BrakeType::SHAFTS, SteeringTypeWV::PITMAN_ARM, nsc, none);
         record("uaz", "UAZBUS_Vehicle_Shafts", v);
     }
-    if (!table || !csv || !wheels)
+    {
+        fmtv::LMTV_Vehicle v(false, BrakeType::SIMPLE, SteeringTypeWV::PITMAN_ARM, ChContactMethod::NSC);
+        v.Initialize(origin, 0);
+        body_rows(12, *v.GetSystem(), 0, v.GetMass());
+    }
+    if (!table || !csv || !bodies || !wheels)
         throw std::runtime_error("failed to write the outputs");
 }
 CPP

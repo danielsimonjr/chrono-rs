@@ -10,12 +10,14 @@
 //! Driven axles: Duro_Vehicle, U401_Vehicle and UAZBUS_Vehicle connect both
 //! differentials of their 4WD driveline to the rear axle
 //! (UAZBUS_Vehicle.cpp:125-127); their descriptions drive axles 0 and 1, the
-//! documented default, and [chrono_rs::vehicle_models::wheeled_json] gives
+//! documented default, and [chrono_rs::vehicle_models::compiled_json] gives
 //! [1, 1] with `compiled_quirks`, which the readers refuse. The positions and
 //! masses do not depend on it. UAZBUS_Vehicle also builds the front brake
 //! classes on its rear axle (UAZBUS_Vehicle.cpp:89-90, 95-96); the description
-//! has the rear classes, and `wheeled_json` gives the compiled brakes with
-//! `compiled_quirks`.
+//! has the rear classes, and `compiled_json` gives the compiled brakes with
+//! `compiled_quirks`. Duro_Vehicle, U401_Vehicle and mrole_VehicleReduced
+//! return a wheelbase that is not their axle distance; the descriptions hold
+//! the axle distance and `compiled_json` the compiled value.
 use chrono_rs::{
     coupled::Couplings,
     math::{Frame, Quat, Vec3},
@@ -32,6 +34,8 @@ use std::collections::BTreeMap;
 const CSV: &str = include_str!("models-vehicles.csv");
 // Variants 0 to 4 hold 30 columns; the later variants have their own layout.
 const FIRST_LAYOUT: usize = 5;
+// Every body that each vehicle adds: variant, index, mass [kg], 1 for the roll stabilizer of Duro_Vehicle, GetMass.
+const BODIES: &str = include_str!("models-vehicles-bodies.csv");
 // Masses are sums over tens of bodies in another order: relative to the mass.
 const MASS: f64 = 1e-12;
 // Positions are sums of the mounts and hardpoints of each subsystem [m].
@@ -50,6 +54,21 @@ struct Reference {
     angle: f64,
     driven: [f64; 2],
     spindles: Vec<Vec3>,
+    // The mass of each body that the C++ vehicle adds [kg] and whether it lies outside every subsystem.
+    bodies: Vec<(f64, bool)>,
+}
+
+fn bodies(variant: usize) -> Vec<(f64, bool)> {
+    BODIES
+        .lines()
+        .map(|line| {
+            line.split(',')
+                .map(|x| x.parse().unwrap())
+                .collect::<Vec<f64>>()
+        })
+        .filter(|v| v[0] == variant as f64)
+        .map(|v| (v[2], v[3] == 1.))
+        .collect()
 }
 
 fn rows() -> Vec<Reference> {
@@ -73,6 +92,7 @@ fn rows() -> Vec<Reference> {
                 spindles: (0..2 * axles)
                     .map(|k| Vec3::new(v[12 + 3 * k], v[13 + 3 * k], v[14 + 3 * k]))
                     .collect(),
+                bodies: bodies(i),
             }
         })
         .collect()
@@ -103,8 +123,8 @@ impl Scene {
             links: Couplings::default(),
         }
     }
-    fn mass(&self) -> f64 {
-        self.world.bodies().iter().map(|b| b.mass()).sum()
+    fn masses(&self) -> Vec<f64> {
+        self.world.bodies().iter().map(|b| b.mass()).collect()
     }
     fn position(&self, body: usize) -> Vec3 {
         self.world.body(body).unwrap().position
@@ -131,19 +151,26 @@ fn origin() -> Frame {
     Frame::new(Vec3::new(0., 0., 0.5), Quat::IDENTITY)
 }
 
-// Compare the installed mass (every body the port adds, against the bodies the C++ vehicle adds less `outside`, the
-// mass of bodies outside its subsystems), chassis center and spindles with the reference; return the largest error.
-fn compare(
-    name: &str,
-    r: &Reference,
-    outside: f64,
-    mass: f64,
-    com: Vec3,
-    spindles: &[Vec3],
-) -> f64 {
-    let expected = r.added - outside;
-    let mut worst = ((mass - expected) / expected).abs();
-    assert!(worst <= MASS, "{name} mass {mass} against {expected}");
+// Compare the installed bodies (the mass of every body the port adds, in increasing order, against those of the bodies
+// that the C++ vehicle adds in its subsystems), chassis center and spindles with the reference; return the largest
+// error.
+fn compare(name: &str, r: &Reference, masses: &[f64], com: Vec3, spindles: &[Vec3]) -> f64 {
+    let sorted = |mut v: Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        v
+    };
+    let inside = sorted(r.bodies.iter().filter(|b| !b.1).map(|b| b.0).collect());
+    let port = sorted(masses.to_vec());
+    assert_eq!(port.len(), inside.len(), "{name} body count");
+    let mut worst = 0f64;
+    for (a, b) in port.iter().zip(&inside) {
+        let e = (a - b).abs() / b.max(1.);
+        assert!(e <= MASS, "{name} body mass {a} against {b}");
+        worst = worst.max(e);
+    }
+    // The bodies of the CSV sum to the mass column of the vehicle table.
+    let total: f64 = r.bodies.iter().map(|b| b.0).sum();
+    assert!(((total - r.added) / r.added).abs() <= MASS, "{name}");
     assert_eq!(spindles.len(), 2 * r.axles, "{name}");
     for (k, (a, b)) in std::iter::once((com, r.com))
         .chain(spindles.iter().copied().zip(r.spindles.iter().copied()))
@@ -188,13 +215,25 @@ fn model_vehicles_match_cpp() {
         .iter()
         .all(|r| ((r.added - r.mass) / r.mass).abs() <= MASS));
     // Variants 0 and 1: two axles with a 4WD shaft driveline.
-    for (variant, name, outside) in [(0, "Duro_Vehicle", 90.), (1, "U401_Vehicle", 0.)] {
+    // The roll stabilizer: two 25 kg rockers and four 10 kg rods, only in Duro_Vehicle.
+    let outside = |r: &Reference| {
+        r.bodies
+            .iter()
+            .filter(|b| b.1)
+            .map(|b| b.0)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(outside(&rows[0]), [25., 25., 10., 10., 10., 10.]);
+    assert!(rows[1..].iter().all(|r| outside(r).is_empty()));
+    for (variant, name) in [(0, "Duro_Vehicle"), (1, "U401_Vehicle")] {
         let r = &rows[variant];
         let spec =
             ShaftVehicleSpec::from_json(&vehicle_models::json(name).unwrap(), &parts).unwrap();
         assert_eq!(spec.driven, [0, 1]);
         assert_eq!(r.driven, [1., 1.]);
-        assert_eq!(spec.wheelbase, r.wheelbase);
+        // GetWheelbase returns 2.3 m for both classes; the description holds the distance of the axles.
+        assert_eq!(r.wheelbase, 2.3);
+        assert_eq!(spec.wheelbase, r.spindles[0].x - r.spindles[2].x);
         let mut s = Scene::new();
         let car = spec
             .install(
@@ -210,8 +249,7 @@ fn model_vehicles_match_cpp() {
         worst = worst.max(compare(
             name,
             r,
-            outside,
-            s.mass(),
+            &s.masses(),
             s.position(car.chassis.body),
             &spindles,
         ));
@@ -240,12 +278,11 @@ fn model_vehicles_match_cpp() {
     worst = worst.max(compare(
         "Kraz_tractor",
         &rows[2],
-        0.,
-        s.mass(),
+        &s.masses(),
         s.position(tractor.chassis.body),
         &spindles,
     ));
-    let before = s.mass();
+    let before = s.world.bodies().len();
     let trailer =
         TrailerSpec::from_json(&vehicle_models::json("Kraz_trailer").unwrap(), &parts).unwrap();
     let hitched = trailer
@@ -261,8 +298,7 @@ fn model_vehicles_match_cpp() {
     worst = worst.max(compare(
         "Kraz_trailer",
         &rows[3],
-        0.,
-        s.mass() - before,
+        &s.masses()[before..],
         s.position(hitched.chassis.body),
         &spindles,
     ));
@@ -294,8 +330,7 @@ fn model_vehicles_match_cpp() {
     worst = worst.max(compare(
         "MTV_Vehicle",
         r,
-        0.,
-        s.mass(),
+        &s.masses(),
         s.position(truck.vehicle.chassis.body),
         &spindles,
     ));
@@ -303,27 +338,36 @@ fn model_vehicles_match_cpp() {
 }
 
 #[test]
-fn compiled_driven_axles_are_refused() {
+fn compiled_vehicle_values_are_refused() {
+    let rows = rows();
     let list = catalog();
     let parts = parts(&list);
-    for name in ["Duro_Vehicle", "U401_Vehicle"] {
-        let compiled = vehicle_models::wheeled_json(name, true).unwrap();
+    for (variant, name) in [(0, "Duro_Vehicle"), (1, "U401_Vehicle")] {
+        let r = &rows[variant];
+        let compiled = vehicle_models::compiled_json(name, true).unwrap();
+        // The driven indexes and the wheelbase of the compiled class.
         assert!(compiled.contains("\"Suspension Indexes\":[1.0,1.0]"));
+        assert_eq!(number(&compiled, "Wheelbase"), r.wheelbase);
+        let default = vehicle_models::json(name).unwrap();
         assert_eq!(
-            compiled.replace("[1.0,1.0]", "[0.0,1.0]"),
-            vehicle_models::json(name).unwrap()
+            number(&default, "Wheelbase"),
+            r.spindles[0].x - r.spindles[2].x
+        );
+        assert_eq!(
+            compiled.replace("[1.0,1.0]", "[0.0,1.0]").replace(
+                &format!("\"Wheelbase\":{:?}", r.wheelbase),
+                &format!("\"Wheelbase\":{:?}", r.spindles[0].x - r.spindles[2].x)
+            ),
+            default
         );
         assert!(ShaftVehicleSpec::from_json(&compiled, &parts).is_none());
-        assert_eq!(
-            vehicle_models::wheeled_json(name, false),
-            vehicle_models::json(name)
-        );
+        assert_eq!(vehicle_models::compiled_json(name, false), Some(default));
     }
     assert_eq!(
-        vehicle_models::wheeled_json("Kraz_tractor", true),
+        vehicle_models::compiled_json("Kraz_tractor", true),
         vehicle_models::json("Kraz_tractor")
     );
-    assert_eq!(vehicle_models::wheeled_json("Unknown_Vehicle", true), None);
+    assert_eq!(vehicle_models::compiled_json("Unknown_Vehicle", true), None);
 }
 
 #[test]
@@ -370,7 +414,7 @@ fn table(text: &str) -> Vec<Vec<f64>> {
 /// builds, with the driven axles of the description: the readers refuse the
 /// compiled [1, 1], which the test checks on its own.
 fn spec(name: &str, compiled_quirks: bool) -> ShaftVehicleSpec {
-    let text = vehicle_models::wheeled_json(name, compiled_quirks)
+    let text = vehicle_models::compiled_json(name, compiled_quirks)
         .unwrap()
         .replace(
             "\"Suspension Indexes\":[1.0,1.0]",
@@ -420,7 +464,19 @@ fn model_vehicles_at_the_origin_match_cpp() {
         assert_eq!((row.len(), row[0], row[5]), (11, variant, 2.), "{name}");
         let (spec, compiled) = (spec(name, false), spec(name, true));
         let (world, car) = install(&spec);
-        close(car.wheelbase, row[2], &format!("{name} wheelbase"));
+        // GetWheelbase is the compiled value; the description holds the axle
+        // distance, which differs by more than 1 % only for mrole_VehicleReduced.
+        close(compiled.wheelbase, row[2], &format!("{name} wheelbase"));
+        let distance = spec.axles[0].location.x - spec.axles[1].location.x;
+        assert_eq!(car.wheelbase, spec.wheelbase);
+        if name == "mrole_VehicleReduced" {
+            close(spec.wheelbase, distance, name);
+            close(distance, (66.59 + 66.4) * 0.0254, name);
+            assert_eq!(row[2], 4.225);
+        } else {
+            assert_eq!(spec.wheelbase, compiled.wheelbase, "{name}");
+            assert!((row[2] - distance).abs() < 0.01 * distance, "{name}");
+        }
         let text = vehicle_models::json(name).unwrap();
         close(number(&text, "Minimum Turning Radius"), row[3], name);
         close(
@@ -446,6 +502,17 @@ fn model_vehicles_at_the_origin_match_cpp() {
         assert_eq!(driven, expected, "{name}");
         let mass: f64 = world.bodies().iter().map(|b| b.mass()).sum();
         close(mass, row[1], &format!("{name} mass"));
+        // Every body of the C++ vehicle, by mass in increasing order.
+        let sorted = |mut v: Vec<f64>| {
+            v.sort_by(f64::total_cmp);
+            v
+        };
+        let reference = sorted(bodies(FIRST_LAYOUT + n).iter().map(|b| b.0).collect());
+        let port = sorted(world.bodies().iter().map(|b| b.mass()).collect());
+        assert_eq!(port.len(), reference.len(), "{name} body count");
+        for (a, b) in port.iter().zip(&reference) {
+            close(*a, *b, &format!("{name} body mass"));
+        }
         let axles = [car.front.spindles(), car.rear.spindles()];
         for w in wheels.iter().filter(|w| w[0] == variant) {
             let (axle, wheel) = (w[1] as usize, w[2] as usize);
@@ -526,7 +593,7 @@ fn vehicle_descriptions_name_table_parts() {
             BrakePart::Shaft(_) => f64::NAN,
         })
     };
-    let quirk = vehicle_models::wheeled_json("UAZBUS_Vehicle", true).unwrap();
+    let quirk = vehicle_models::compiled_json("UAZBUS_Vehicle", true).unwrap();
     // The compiled driven axles [1, 1] are refused; the brakes are read with
     // the driven axles of the description.
     assert_eq!(quirk.matches("\"Suspension Indexes\":[1.0,1.0]").count(), 1);
@@ -536,21 +603,47 @@ fn vehicle_descriptions_name_table_parts() {
         "\"Suspension Indexes\":[0.0,1.0]",
     );
     assert_eq!(
-        vehicle_models::wheeled_json("UAZBUS_Vehicle", false).unwrap(),
+        vehicle_models::compiled_json("UAZBUS_Vehicle", false).unwrap(),
         text
     );
     assert_eq!(text.matches("UAZBUS_BrakeSimpleRear").count(), 2);
     assert_eq!(quirk.matches("UAZBUS_BrakeSimpleFront").count(), 4);
     assert_eq!(torques(&text), [1600., 1500.]);
     assert_eq!(torques(&quirk), [1600., 1600.]);
-    let shafts = vehicle_models::wheeled_json("UAZBUS_Vehicle_Shafts", true).unwrap();
+    let shafts = vehicle_models::compiled_json("UAZBUS_Vehicle_Shafts", true).unwrap();
     assert_eq!(shafts.matches("UAZBUS_BrakeShaftsFront").count(), 4);
     // Other classes have no quirk to give.
     assert_eq!(
-        vehicle_models::wheeled_json("CityBus_Vehicle", true),
+        vehicle_models::compiled_json("CityBus_Vehicle", true),
         vehicle_models::json("CityBus_Vehicle")
     );
-    assert!(vehicle_models::wheeled_json("UAZBUS_Unknown", true).is_none());
+    assert!(vehicle_models::compiled_json("UAZBUS_Unknown", true).is_none());
     parts.remove("UAZBUS_RotaryArm");
     assert!(ShaftVehicleSpec::from_json(&text, &parts).is_none());
+}
+
+// The compiled Duro_Vehicle and U401_Vehicle stepped 200 times (settle, throttle from step 50, steering from step
+// 120) by models-vehicles-run.sh. The port has no ChWheeledVehicle step yet, so the table is not replayed; it shows
+// what the driven indexes [1, 1] do: both differentials of ChShaftsDriveline4WD sit on the rear axle shafts.
+#[test]
+fn compiled_run_drives_only_the_rear_axle() {
+    let rows: Vec<Vec<f64>> = include_str!("models-vehicles-run.csv")
+        .lines()
+        .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
+        .collect();
+    assert_eq!(rows.len(), 402);
+    for variant in [0., 1.] {
+        let run: Vec<&Vec<f64>> = rows.iter().filter(|r| r[0] == variant).collect();
+        assert_eq!(run.len(), 201);
+        for r in &run {
+            assert_eq!(r.len(), 26);
+            // Front spindle torques of the driveline are zero; the two differential boxes turn together and the
+            // two differentials apply the same torque to the same shafts, which the rear spindles carry.
+            assert_eq!([r[20], r[21]], [0., 0.]);
+            assert_eq!(r[16], r[17]);
+            assert_eq!(r[18], r[19]);
+            assert_eq!([r[22], r[23]], [-r[18], -r[19]]);
+        }
+        assert!(run[200][22] > 600.);
+    }
 }

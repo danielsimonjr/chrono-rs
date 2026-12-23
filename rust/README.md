@@ -3813,7 +3813,7 @@ The same generators also read the parts of the MAN 5t, 7t and 10t, mrole and UAZ
 - `models-leafsprings.sh`: `UAZBUS_LeafspringAxle` and the toe-bar axles of CityBus and UAZBUS (`ToeBarSpec`), with their knuckles, draglink and tierod in `models-leafsprings-steering.csv` (the layout of the toe-bar axles of the four models above), and `UAZBUS_SAELeafspringAxle` as an `SAELeafspringAxle` description for `SaeSpec::from_json` and `addSaeAxle`. Its leaf stiffness, bias and preload are read back from the four rotational spring functors of the class, and the generator stops if the template cannot rebuild them. The 48 torques of the four left springs that `SaeSpec` installs equal those of the class (4.4e-16 relative).
 - `models-reduced.sh`: `HMMWV_DoubleWishboneReducedFront` and `Rear` and `mrole_DoubleWishboneReducedFront` and `Rear` as `DoubleWishboneReduced` descriptions for `ReducedSpec::from_json`. The 212 values equal the getters. These classes do not hold the numbers of `hmmwv/suspension/HMMWV_DoubleWishboneReduced*.json`.
 
-- `models-vehicles.sh` (the same generator and table as the Duro, Kraz, MTV and U401 vehicles below, variants 5 to 11): `CityBus_Vehicle`, `HMMWV_VehicleFull` (AWD, Pitman arm, simple brakes; and RWD, rack and pinion, shaft brakes as `HMMWV_VehicleFull_RWD_Shafts_RackPinion`), `HMMWV_VehicleReduced`, `mrole_VehicleReduced` and `UAZBUS_Vehicle` (simple brakes; shaft brakes as `UAZBUS_Vehicle_Shafts`) as `WheeledVehicle` descriptions. The generator builds and initializes each C++ vehicle and reads its parts from the object: each `Input File` is the class of the part, and the locations, wheel separation and driven axles come from the object. `vehicle_models::input_files(name)` returns the part catalog that `ShaftVehicleSpec::from_json` and `addWheeledVehicle` take. Installed at the origin, the 30 spindle and wheel positions, the steering link position and the mass of all bodies equal the C++ vehicle (1.5e-16 relative), the driven axles are those of the class, and each brake has the kind and capacity of the class brake (with the compiled quirks below). `UAZBUS_Vehicle.cpp:125-127` connects both differentials of the 4WD driveline to the rear axle, as `Duro_Vehicle` and `U401_Vehicle` do; the description drives axles 0 and 1, the two axles that a 4WD driveline connects, and `vehicle_models::wheeled_json(name, true)` gives the compiled [1, 1], which the readers refuse because a driveline drives each axle once. `UAZBUS_Vehicle.cpp:89-90` and `95-96` also put the front brake classes (1600 N·m) on the rear axle, where `UAZBUS_SAEVehicle` has the rear classes (1500 N·m); the description has the rear classes, and `vehicle_models::wheeled_json(name, true)` (`wheeledJson(name, true)` in JavaScript) gives the compiled brakes.
+- `models-vehicles.sh` (the same generator and table as the Duro, Kraz, MTV and U401 vehicles below, variants 5 to 11): `CityBus_Vehicle`, `HMMWV_VehicleFull` (AWD, Pitman arm, simple brakes; and RWD, rack and pinion, shaft brakes as `HMMWV_VehicleFull_RWD_Shafts_RackPinion`), `HMMWV_VehicleReduced`, `mrole_VehicleReduced` and `UAZBUS_Vehicle` (simple brakes; shaft brakes as `UAZBUS_Vehicle_Shafts`) as `WheeledVehicle` descriptions. The generator builds and initializes each C++ vehicle and reads its parts from the object: each `Input File` is the class of the part, and the locations, wheel separation and driven axles come from the object. `vehicle_models::input_files(name)` returns the part catalog that `ShaftVehicleSpec::from_json` and `addWheeledVehicle` take. Installed at the origin, the 30 spindle and wheel positions, the steering link position and the mass of all bodies equal the C++ vehicle (1.5e-16 relative), the driven axles are those of the class, and each brake has the kind and capacity of the class brake (with the compiled quirks below). `UAZBUS_Vehicle.cpp:125-127` connects both differentials of the 4WD driveline to the rear axle, as `Duro_Vehicle` and `U401_Vehicle` do; the description drives axles 0 and 1, the two axles that a 4WD driveline connects, and `vehicle_models::compiled_json(name, true)` gives the compiled [1, 1], which the readers refuse because a driveline drives each axle once. `UAZBUS_Vehicle.cpp:89-90` and `95-96` also put the front brake classes (1600 N·m) on the rear axle, where `UAZBUS_SAEVehicle` has the rear classes (1500 N·m); the description has the rear classes, and `vehicle_models::compiled_json(name, true)` (`compiledJson(name, true)` in JavaScript) gives the compiled brakes. The compiled values are rows of their own (`V` for the driven indexes, `S` for the rear brake classes). `mrole_VehicleReduced::GetWheelbase` returns 4.225 m, the value of the four-axle mrole (mrole_Vehicle.h), while its axles are 3.378 m apart; the description holds the axle distance and `compiled_json(name, true)` the compiled 4.225 m. The bodies of each vehicle are in `models-vehicles-bodies.csv` (variants 5 to 11) and match the installed bodies one by one.
 
 Not in the tables: the MAN suspensions (`MAN_10t_Front1Axle`, `MAN_10t_Front2Axle`, `MAN_5t_BellcrankSolid3LinkAxle`, `MAN_5t_Solid3LinkAxle`, `MAN_7t_Solid3LinkAxle`) and `mrole_DoubleWishbone`. Their shocks use the four-argument `DegressiveDamperForce`, which has separate compression and expansion coefficients; `tsda::Response::Degressive` holds one. `mrole_Driveline6WD` and `8WD` have no C++ JSON template and no reader. `CityBus_SolidAxleFront` and `Rear` are abstract: they do not override the trackbar getters of `ChSolidAxle`. `mrole_VehicleFull`, the MAN vehicles and `UAZBUS_SAEVehicle` need those suspensions; the top-level wrappers (`HMMWV`, `CityBus`, `UAZBUS`, `mrole`, `MAN_5t` and the others) add an engine, a transmission and tires, which no reader combines with a vehicle. `UAZBUS_SAEToeBarLeafspringAxle` damps its rotational springs at 0.05 times their stiffness, and its lateral B spring at 0.05 times the stiffness of A (`UAZBUS_SAEToeBarLeafspringAxle.cpp:219`). The C++ template and `SaeSpec` hard-code 0.01 and have no key for it.
 
@@ -3844,7 +3844,7 @@ const parts = Object.fromEntries(models.classes().map(({ name }) => [name, model
 const truck = sim.addWalkingBeamVehicle(models.json("MTV_Vehicle"), parts, { position: [0, 0, 0.5] });
 ```
 
-`tests/models_vehicles.{rs,mjs}` install the five vehicles and compare the mass, the chassis center of mass and the spindles with the C++ vehicles after `Initialize` (3.3e-16). `Duro_Vehicle` and `U401_Vehicle` pass the driven suspension indexes [1, 1] to their 4WD driveline, which connects both differentials to the rear axle; the descriptions hold the front and rear axles [0, 1], and `vehicle_models::wheeled_json(name, true)` (`wheeledJson(name, true)`) gives the compiled [1, 1], which the reader refuses. `ChPushPipeAxle` and `ChToeBarPushPipeAxle` leave their Panhard rod out of `GetMass`, so `ChVehicle::GetMass` of `U401_Vehicle` is 30 kg short of the bodies it adds; the tests compare the bodies. The roll stabilizer that `Duro_Vehicle::Initialize` adds (two rockers and four rods, 90 kg, outside every subsystem) is not installed. `LMTV_Vehicle` and `MTV_Vehicle` with leaf springs are left out: no reader takes a rear chassis on a torsion connector with a steering subsystem and plain axles, or leaf spring axles on a rear chassis. The wrappers `Duro`, `Kraz`, `LMTV`, `MTV` and `U401`, which pick a vehicle, a powertrain and tires by option, have no port.
+`tests/models_vehicles.{rs,mjs}` install the five vehicles and compare the mass, the chassis center of mass and the spindles with the C++ vehicles after `Initialize` (3.3e-16). They also compare the steering limits, and the mass of every body against `models-vehicles-bodies.csv`, one by one natively and as a sum through Wasm. `Duro_Vehicle` and `U401_Vehicle` pass the driven suspension indexes [1, 1] to their 4WD driveline, which connects both differentials to the rear axle (`models-vehicles-run.csv`, 200 compiled steps of settle, throttle and steering: the front spindle torques stay 0), and their `GetWheelbase` returns 2.3 m with the axles 3.88 m and 1.72 m apart. The descriptions hold the front and rear axles [0, 1] and the axle distance; `vehicle_models::compiled_json(name, true)` (`compiledJson(name, true)`) gives the compiled [1, 1] and 2.3 m from the upper case rows of the table, and the reader refuses [1, 1]. The same function gives the compiled converter map of `FMTV_AutomaticTransmissionShafts`. `ChPushPipeAxle` and `ChToeBarPushPipeAxle` leave their Panhard rod out of `GetMass`, so `ChVehicle::GetMass` of `U401_Vehicle` is 30 kg short of the bodies it adds; the tests compare the bodies. The roll stabilizer that `Duro_Vehicle::Initialize` adds (two rockers and four rods, 90 kg, outside every subsystem) is not installed. `LMTV_Vehicle` and `MTV_Vehicle` with leaf springs are left out: no reader takes a rear chassis on a torsion connector with a steering subsystem and plain axles, or leaf spring axles on a rear chassis. The wrappers `Duro`, `Kraz`, `LMTV`, `MTV` and `U401`, which pick a vehicle, a powertrain and tires by option, have no port.
 
 With these parts the HMMWV 4WD, the Sedan and the CityBus of `data/vehicle` assemble with class descriptions for every part that the table holds; the CityBus toe-bar front axle still comes from the files, and the Sedan file has double wishbones on both axles where `Sedan_Vehicle` has `Sedan_MultiLink` at the rear. To build a vehicle, take the manifest from `data/vehicle`, give the class descriptions where the table has the class, then fit the tires:
 
@@ -8209,7 +8209,8 @@ problems of the real member functions; the C++ keeps its grid points in hash set
 `AddCylindricalContainer` gives its side-wall rings `round(2 pi ir)` points while `Grid2Point` divides the circle by
 `floor(2 pi ir)`, so for ir = 2, 3, 6, ... the last point sits on the first; the port uses `floor`, and
 `{ compiledQuirks: true }` keeps the coincident markers. The height map reads pixel `ceil(x / dx)` for its last column,
-one past the image when `x / dx` rounds up (length 0.6 m, spacing 0.05 m, 5 columns); the port clamps it. A problem
+one past the image when `x / dx` rounds up (length 0.14 m, spacing 0.02 m, 8 columns: ceil(7 · 0.02 / 0.02) =
+ceil(7.000000000000001) = 8); the port clamps it. A problem
 holds at most 2^16 grid points in Wasm.
 
 ```js
@@ -8225,8 +8226,56 @@ ChFsiFluidSystemSPH (`sph::problem::marker_mass`) and the initial state of the d
 a new fixed ground body and the body markers of CreateRigidBodyBce to their bodies, relative to the center of mass, in
 an `fsi::Coupling`. `sph_problem.rs` runs sphere_drop of `data/yaml/fsi` for 20 steps with the sphere in the fluid and
 compares the first body force and its torque about the center of mass with the Adami state and CfdCalcRHS_D of
-`sph::boundary` and `sph::cfd` (2.4e-11 and 8.7e-12 relative). At `d0_multiplier = 1` that load is 40 % of the
-buoyancy of the sphere: the coarse kernel, not the hand-off. Particle shifting is not handed on.
+`sph::boundary` and `sph::cfd` (2.4e-11 and 8.7e-12 relative). Each particle starts with the pressure of
+DepthPressurePropertiesCallback, as AddSPHParticle stores it. At `d0_multiplier = 1` the load of the midpoint
+evaluation, which the coupling hands on, is 40 % of the buoyancy of the sphere. Particle shifting is not handed on.
+
+`createSphRun(source, options)` is the explicit step of ChFsiFluidSystemSPH (`sph::run::System` natively, built by
+`System::from_problem`): SphFluidDynamics::DoStepDynamics with the Euler or RK2 scheme for a fluid (`problem: "cfd"`) or
+CRM granular material (`"crm"`, mu(I) or Cam-Clay), the Adami walls, the rigid-body markers of ProcessBody and the load
+of CalcRigidForces_D on each body, on a ChFsiProblemCartesian box. `sph-run` composes the real kernels on the host and
+the port follows them to rounding over 20 steps (8.7e-18 for the held sphere and bit for bit for the still block natively, 4.6e-13
+relative at most with the wheel; every row of the table is checked natively, all but the 10 rows of the case above
+the Wasm limit in Wasm), for the sphere of sphere_drop held in a tank
+at three spacings and for a granular block, still and with a wheel driven through it (`setBody` before each step
+sets the body state of SphBceManager: position, quaternion, velocity and acceleration, angular velocity and
+acceleration in body axes). In its first step that sphere feels -5.8, 57.2 and 24.6 N at d0 = 0.04, 0.02 and
+0.01 m against its 70.9 N of buoyancy, in the C++ as in the port, and the load does not settle within the 20 steps
+(-13.8 N at 0.04 m, 36.2 N at 0.02 m). At the 0.025 m of sphere_drop the first load is 27.6 N, 39 % of the buoyancy
+(`sph_problem.rs`). That is the load of the first force evaluation, which reads the depth pressure of
+DepthPressurePropertiesCallback. ChFsiFluidSystemSPH::OnExchangeSolidForces hands on the rates of the last force
+evaluation of the step, which reads the equation-of-state pressure of the half step: 28.1 N for RK2, in the explicit
+step and in `build_fsi`, which both start from the depth pressure. ProcessBody removes the fluid within one spacing of
+the body (`InsidePoint(..., m_spacing)` in ChFsiProblemSPH.cpp), so the fluid starts one to two spacings off the
+outer body markers, at the edge of the kernel support of 2h with h = d0, and the load depends on how the lattice
+meets the sphere. A system holds at most 2^15 markers in Wasm.
+
+With `patch: { buffer, shift, compiledQuirks }` the box is the moving patch of CRMTerrain
+(`CrmTerrain::system` and `synchronize_system` natively), and `synchronize(bodyX)` before a step moves the walls, the
+rear slab of particles and the computational domain ahead of the monitored body. `sph-run` drives a wheel over a
+Cam-Clay patch that the real Synchronize moves twice; with `compiledQuirks: true` the port moves it as compiled, and
+the step stays finite even though the second slab lands on particles of the first move. By default the moved
+particles also lose their Cam-Clay state (pcEvSv), as the relocator functors of SphParticleRelocator.cu say they reset
+every other marker property; as compiled they keep it, so a particle from the rear lands at another depth with the
+consolidation pressure of its old place. The RK2 stages of a Cam-Clay system integrate the specific volume with the
+strain rate of the evaluation whose rates they apply, as the comment of SphFluidDynamics::DoStepDynamics says; as
+compiled (`compiledQuirks: true`, `System::set_compiled_quirks`) the half step reads the rate of the previous step and
+the full step the rate of the first evaluation, because CrmCalcRHS_D writes the rate into the array that it evaluates
+after `y_tmp` was copied. Run `node crm-wheel.mjs chrono_rs.wasm > crm-wheel.csv` in
+the Wasm package to drive a wheel at 2 m/s over a 0.3 m mu(I) patch for 200 steps (two patch moves, the force and
+torque on the wheel every 10 steps); `cargo run --locked --example crm_wheel -- crm-wheel.csv` runs the same steps
+natively and compares the rows to 1e-9 (measured 5.6e-15).
+
+```js
+const run = await createSphRun(wasm, {
+    problem: "cfd", spacing: 0.04, soundSpeed: 45, viscosityMethod: "artificialUnilateral", artificialViscosity: 0.03,
+    densityDelta: 0.1, shifting: { method: "xsph", xsph: 0.5 }, layers: 4, zeroHeight: 0.5,
+    box: { size: [0.4, 0.4, 0.5], sides: 0xffff & ~16 },
+    bodies: [{ pos: [0, 0, 0.25], shapes: [{ kind: "sphere", radius: 0.12 }] }],
+});
+run.step(1e-4);
+const { loads: [{ force, torque }] } = run.state();  // N, N m about the body position
+```
 
 `createCrmTerrain(source, { spacing, layers, rho0, mu0, size, buffer, shift })` is CRMTerrain with a moving patch
 (`terrain::crm::CrmTerrain` natively): a block of granular particles with walls on every side but the top, built by the
