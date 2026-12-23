@@ -19,7 +19,7 @@ pub use lumped::{lumped_acceleration, LumpedSolver};
 mod pjacobi;
 mod refine;
 pub use pjacobi::{ChronoPsor, JacobiSolution, PJacobi, ProjectedSweep, SweepHistory};
-pub(crate) use refine::refine;
+pub use refine::{refine, MAX_ROWS as REFINE_MAX_ROWS};
 pub mod coulomb;
 pub use admm::{Admm, AdmmHistory, AdmmMass, AdmmOptions, AdmmSolution, AdmmStepPolicy, AdmmSteps};
 pub use admm_warm::{AdmmContactKey, AdmmRowKeys, AdmmWarmStart};
@@ -55,7 +55,7 @@ struct Response {
 
 impl Constraint {
     /// Sparse Jacobian entries as (variable index, coefficient).
-    pub(crate) fn jacobian(&self) -> &[(usize, f64)] {
+    pub fn jacobian(&self) -> &[(usize, f64)] {
         &self.jacobian
     }
 

@@ -441,6 +441,31 @@ Armijo window and retry limit. Set `recordViolation` to inspect the
 iteration histories. Use the dedicated contact wrapper for contact triples
 alone.
 
+### Active-set correction of singular joint sets
+
+`solver::refine` and `solveRefine` correct the impulses of scalar rows
+after a projected solve stalls. The free rows are solved by Cholesky
+factorization with complete pivoting, which reveals the rank of a
+consistent singular set; of its solutions it takes the one of least norm,
+so duplicate rows share their impulse. `solver_refine_ladder.rs` replays
+ladders of four-bar cells with parallel revolute axes (3 dependent rows
+per cell). Largest row residual against compiled C++:
+
+| Cells, rung mass ratio | Rows | `refine` | ChSolverSparseQR | ChSolverMINRES | ChSolverSparseLU |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 3, 1e5 | 60 | 5.8e-11 | 6.4e-11 | 2.5e-11 | refuses |
+| 1, 1e8 | 20 | 4.6e-8 | 0.81 | 5.8e-11 | refuses |
+| 8, 1e4 | 160 | 2.9e-11 | 8.1e-12 | 1.5e-11 | refuses |
+| 3, 1 | 60 | 8.0e-15 | 5.5e-16 | 1.1e-14 | refuses |
+
+The velocities agree with the C++ solve of least residual within
+16 ε max|λ|. At a mass ratio of 1e8 the impulses that hold the rung are
+5e7 and each post velocity is the free velocity plus such impulses of
+opposite sign, so the residual stops at their rounding error; C++ MINRES
+solves for the velocities themselves. `refine` accepts a residual at the
+rounding error of the terms of each row and refuses rows that contradict
+each other or more than 512 rows, with the impulses unchanged.
+
 ### Krylov linear solvers of ChIterativeSolverLS
 
 `linear::IterativeLsOptions::solve_descriptor` and the descriptor method

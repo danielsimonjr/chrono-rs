@@ -727,6 +727,7 @@ solver-edit.csv	solver-edit		cpp.csv
 solver-history.csv	solver-history		cpp.csv
 solver-insertion.csv	solver-insertion		cpp.csv
 solver-krylov.csv	solver-krylov		solver-krylov.csv
+solver-refine-ladder.csv	solver-refine-ladder		solver-refine-ladder.csv
 solver-lumped-archive.csv	solver-lumped-archive		cpp.csv
 solver-mixed.csv	solver-mixed		cpp.csv
 solver-precondition.csv	solver-precondition		cpp.csv

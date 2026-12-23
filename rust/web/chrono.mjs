@@ -6811,6 +6811,23 @@ export async function solveChronoPsor(source, inverseMass, freeVelocity, rows, o
     return solveSweeps("chrono-psor", source, inverseMass, freeVelocity, rows, options);
 }
 
+// Active-set correction of scalar rows (no friction) by a rank-revealing direct solve, as the joint world uses after a
+// projected solve stalls. tolerance bounds each row residual J v + bias + compliance lambda; at most 512 rows. Throws a
+// RangeError when the rows have no consistent active set; the input arrays stay unchanged.
+export async function solveRefine(source, inverseMass, freeVelocity, rows, options = {}) {
+    check(Object.prototype.toString.call(options) === "[object Object]");
+    const { tolerance = 1e-10, ...unknown } = options;
+    check(Object.keys(unknown).length === 0 && Number.isFinite(tolerance) && tolerance >= 0);
+    check(Array.isArray(rows) && rows.length <= 512);
+    const { wasm, n, size, entries } = await projectedInput(source, inverseMass, freeVelocity, rows, [], 1, "refine");
+    check(typeof wasm.solve_refine === "function");
+    const count = wasm.solve_refine(n, size, entries, tolerance);
+    if (count === -2) throw new RangeError("No consistent active set");
+    check(count === n + size);
+    const data = geometryResult(wasm, count);
+    return { velocity: data.slice(0, n), lambda: data.slice(n) };
+}
+
 // Build free velocities and inverse masses in the native lumped solver.
 export async function solveLumpedPsor(source, mass, rhs, rows, options = {}) {
     return solveSweeps("lumped-psor", source, mass, rhs, rows, options);

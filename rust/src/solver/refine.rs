@@ -8,11 +8,18 @@ use crate::dense::{solve_general, Cholesky};
 // Four solid axles alone contribute 296 rows, before steering and
 // driveline constraints. Bound each dense f64 matrix to 2 MiB without
 // changing the coordinate limit used by modal and structural models.
-const MAX_ROWS: usize = 512;
+pub const MAX_ROWS: usize = 512;
 
 /// Correct the active set, leaving every impulse untouched on failure.
 /// Only independent scalar bounds are supported, never Coulomb triples.
-pub(crate) fn refine(
+///
+/// `inverse` is the diagonal inverse mass (per degree of freedom), `free` the velocity without impulses and `tolerance` the
+/// absolute limit on each row residual `J v + bias + compliance λ`, in the units of the row. A consistent singular set of
+/// rows, such as a closed loop of revolute joints with parallel axes, is solved by Cholesky factorization with complete
+/// pivoting, which reveals its rank: the dependent rows share their impulse. Rows that stall at the rounding error of their own
+/// terms (light and heavy bodies in one loop) are accepted there. Returns the velocity and writes each `lambda`, or returns
+/// None with the impulses unchanged: more than [MAX_ROWS] rows, an invalid row or tolerance, rows that contradict each other.
+pub fn refine(
     inverse: &[f64],
     free: &[f64],
     constraints: &mut [Constraint],
@@ -47,14 +54,7 @@ pub(crate) fn refine(
             .map(|(i, &(diagonal, _))| (i, diagonal.abs().sqrt()))
             .collect();
         if !unknown.is_empty() {
-            let values = free_step(
-                inverse,
-                constraints,
-                &unknown,
-                &velocity,
-                &impulse,
-                tolerance,
-            )?;
+            let values = free_step(inverse, constraints, &unknown, &velocity, &impulse)?;
             // Stop at the first bound on the path to the free minimizer.
             // Stepping all the way then clamping individual impulses would
             // leave the other rows unsatisfied.
@@ -123,10 +123,37 @@ pub(crate) fn refine(
             // No bound changes. The linear solution meets a target relative to its right side, so a poor start leaves rows
             // above the absolute tolerance. Solve again for the rest. Rows that contradict each other do not improve.
             error = largest;
+        } else if largest <= roundoff(inverse, free, constraints, &impulse) {
+            // The rows stall at the rounding error of their own terms: heavy and light bodies in one loop give impulses whose
+            // velocity changes cancel. No arithmetic in double precision gets below this floor.
+            for (c, lambda) in constraints.iter_mut().zip(impulse) {
+                c.lambda = lambda;
+            }
+            return Some(velocity);
         } else {
             return None;
         }
     }
+}
+
+/// The rounding error of the largest row residual: ε times the sum of `|J|` and the magnitudes that make up each velocity,
+/// the free velocity and the change from each impulse.
+fn roundoff(inverse: &[f64], free: &[f64], constraints: &[Constraint], impulse: &[f64]) -> f64 {
+    let mut magnitude: Vec<f64> = free.iter().map(|x| x.abs()).collect();
+    for (c, &lambda) in constraints.iter().zip(impulse) {
+        for (k, x) in c.column(inverse) {
+            magnitude[k] += (x * lambda).abs();
+        }
+    }
+    let row = |c: &Constraint| -> f64 {
+        let terms: f64 = c
+            .jacobian
+            .iter()
+            .map(|&(k, j)| (j * magnitude[k]).abs())
+            .sum();
+        terms + (c.bias.abs() + (c.compliance * c.lambda).abs())
+    };
+    f64::EPSILON * constraints.iter().map(row).fold(0., f64::max)
 }
 
 fn free_step(
@@ -135,7 +162,6 @@ fn free_step(
     unknown: &[(usize, f64)],
     velocity: &[f64],
     impulse: &[f64],
-    tolerance: f64,
 ) -> Option<Vec<f64>> {
     let n = unknown.len();
     // Scale to a unit diagonal before factoring. Bodies and shafts
@@ -176,11 +202,10 @@ fn free_step(
         // Redundant rows are consistent up to rounding. The caller checks every row.
         return solve_general(&matrix, &rhs, n);
     }
-    let max_scale = unknown.iter().map(|&(_, scale)| scale).fold(0., f64::max);
-    correction(&matrix, &rhs, tolerance / max_scale)
+    correction(&matrix, &rhs)
 }
 
-fn correction(matrix: &[f64], rhs: &[f64], scaled_tolerance: f64) -> Option<Vec<f64>> {
+fn correction(matrix: &[f64], rhs: &[f64]) -> Option<Vec<f64>> {
     let n = rhs.len();
     if let Ok(factor) = Cholesky::with_limit(matrix, MAX_ROWS) {
         // Reject tiny pivots that could yield large cancelling reactions.
@@ -189,29 +214,13 @@ fn correction(matrix: &[f64], rhs: &[f64], scaled_tolerance: f64) -> Option<Vec<
         }
     }
 
-    // Differential locks become redundant when all hubs are locked.
-    // MINRES can solve a consistent singular system without requiring
-    // unique reactions. The caller still checks every original row.
-    let entries = matrix
-        .iter()
-        .enumerate()
-        .filter_map(|(i, &x)| (x != 0.).then_some((i / n, i % n, x)));
-    let system = crate::linear::CsrMatrix::from_triplets(n, entries).ok()?;
-    system
-        .solve_minres(rhs, 1e-9, n * 2)
-        .or_else(|_| {
-            // Redundant joints can leave a roundoff-sized residual in the
-            // null space. A relative target can fall below that floor as
-            // the projected solve approaches the solution. Retry with more
-            // iterations and an absolute target in scaled coordinates.
-            // A large residual stalls near a relative 1e-9 on a singular
-            // matrix. The caller repeats the correction for what is left
-            // and checks every original row in unscaled units above.
-            let norm = rhs.iter().fold(0_f64, |r, &v| crate::math::hypot(r, v));
-            let relative = (scaled_tolerance / norm).clamp(1e-6, 1.);
-            system.solve_minres(rhs, relative, n * 4)
-        })
+    // Differential locks become redundant when all hubs are locked, and a closed loop of revolute joints with parallel axes
+    // repeats its out-of-plane rows. Cholesky with complete pivoting reveals the rank of the consistent singular system and
+    // leaves the impulses of dependent rows at zero, even for badly scaled masses where an iterative solve stalls. The caller
+    // checks every original row and repeats the correction for what is left.
+    crate::dense::solve_semidefinite(matrix, rhs, MAX_ROWS)
         .ok()
+        .map(|(x, _)| x)
 }
 
 #[cfg(test)]
@@ -315,14 +324,19 @@ mod tests {
 
     #[test]
     fn redundant_rows_can_have_roundoff_below_the_absolute_tolerance() {
-        // A tiny correction with an irreducible 5e-13 velocity residual.
-        // The first MINRES pass asks for a relative accuracy of 1e-9.
+        // Two copies of a row whose targets differ by 1e-12: no velocity meets both. The pivoted factorization meets the
+        // row that it pivots on, which leaves 1e-12 on the other, below the absolute tolerance, and the copies share the impulse.
         let row = Constraint::bilateral(vec![(0, 1.)], -1e-6);
         let mut rows = [row.clone(), row];
         rows[1].bias += 1e-12;
         let v = refine(&[1.], &[0.], &mut rows, 1e-10).unwrap();
-        assert!((v[0] - (1e-6 - 5e-13)).abs() < 1e-15);
-        assert!((rows[0].lambda - rows[1].lambda).abs() < 1e-12);
+        let errors = rows.each_ref().map(|r| r.residual(&v, 0.).unwrap().abs());
+        assert!(
+            errors.iter().all(|&e| e < 1e-12 + 1e-18) && errors.iter().any(|&e| e < 1e-18),
+            "{errors:?}"
+        );
+        assert!((rows[0].lambda - rows[1].lambda).abs() < 1e-18);
+        assert!((rows[0].lambda + rows[1].lambda - v[0]).abs() < 1e-18);
     }
 
     #[test]
@@ -381,5 +395,81 @@ mod tests {
         let v = refine(&[1.], &[3.], &mut rows, 1e-10).unwrap();
         assert_eq!(rows.map(|c| c.lambda), [-1., -1.]);
         assert_eq!(v, [1.]);
+    }
+}
+
+#[cfg(test)]
+mod ladder {
+    use super::*;
+    /// Spatial ladder of `cells` four-bar cells with parallel revolute axes.
+    fn ladder(cells: usize, ratio: f64) -> (Vec<f64>, Vec<f64>, Vec<Constraint>) {
+        // bodies: per cell a left post, a right post and a top rung; the bottom rung of cell 0 is the ground.
+        let mut centers = vec![];
+        let mut masses = vec![];
+        for c in 0..cells {
+            let y = c as f64;
+            centers.push([0., y + 0.5, 0.]);
+            masses.push(1.);
+            centers.push([2., y + 0.5, 0.]);
+            masses.push(1.);
+            centers.push([1., y + 1., 0.]);
+            masses.push(ratio);
+        }
+        let mut inverse = vec![];
+        for &m in &masses {
+            inverse.extend([1. / m; 3]);
+            inverse.extend([12. / m, 12. / m, 6. / m]);
+        }
+        let mut rows = vec![];
+        let mut pin = |a: Option<usize>, b: usize, p: [f64; 3]| {
+            for k in 0..5 {
+                let mut jac = vec![];
+                for (body, sign) in [(a, 1.), (Some(b), -1.)] {
+                    let Some(i) = body else { continue };
+                    let x: [f64; 3] = centers[i];
+                    let r = [p[0] - x[0], p[1] - x[1], p[2] - x[2]];
+                    if k < 3 {
+                        jac.push((6 * i + k, sign));
+                        // (w x r)_k
+                        let w = match k {
+                            0 => [0., r[2], -r[1]],
+                            1 => [-r[2], 0., r[0]],
+                            _ => [r[1], -r[0], 0.],
+                        };
+                        for (j, v) in w.into_iter().enumerate() {
+                            if v != 0. {
+                                jac.push((6 * i + 3 + j, sign * v));
+                            }
+                        }
+                    } else {
+                        jac.push((6 * i + k, sign));
+                    }
+                }
+                rows.push(Constraint::bilateral(jac, 0.));
+            }
+        };
+        for c in 0..cells {
+            let y = c as f64;
+            let below = if c == 0 { None } else { Some(3 * c - 1) };
+            pin(below, 3 * c, [0., y, 0.]);
+            pin(below, 3 * c + 1, [2., y, 0.]);
+            pin(Some(3 * c), 3 * c + 2, [0., y + 1., 0.]);
+            pin(Some(3 * c + 1), 3 * c + 2, [2., y + 1., 0.]);
+        }
+        let free = (0..inverse.len()).map(|i| (1.7 * i as f64).sin()).collect();
+        (inverse, free, rows)
+    }
+
+    /// Closed loops of revolute joints with parallel axes repeat 3 rows of each cell, and the rungs are 1e4 to 1e8 times
+    /// heavier than the posts. An iterative solve of the singular Schur system stalls there.
+    #[test]
+    fn singular_badly_scaled_ladders_of_four_bar_cells() {
+        for (cells, ratio) in [(3, 1e5), (1, 1e8), (8, 1e4), (3, 1.)] {
+            let (inverse, free, mut rows) = ladder(cells, ratio);
+            assert!(
+                refine(&inverse, &free, &mut rows, 1e-10).is_some(),
+                "{cells} {ratio}"
+            );
+        }
     }
 }
