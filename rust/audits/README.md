@@ -167,7 +167,7 @@ test evidence can still have an implementation.
 | [ChMaterialShellKirchhoff.h](ChMaterialShellKirchhoff.h.tsv) | 65 | 41 | 65 | 65 |
 | [ChMaterialShellReissner.h](ChMaterialShellReissner.h.tsv) | 61 | 0 | 11 | 0 |
 | [ChMatrixCorotation.h](ChMatrixCorotation.h.tsv) | 5 | 2 | 2 | 2 |
-| [ChMesh.h](ChMesh.h.tsv) | 80 | 62 | 64 | 62 |
+| [ChMesh.h](ChMesh.h.tsv) | 80 | 60 | 64 | 60 |
 | [ChMeshExporter.h](ChMeshExporter.h.tsv) | 3 | 0 | 0 | 3 |
 | [ChMeshFileLoader.h](ChMeshFileLoader.h.tsv) | 5 | 1 | 1 | 2 |
 | [ChMeshSurface.h](ChMeshSurface.h.tsv) | 9 | 5 | 5 | 5 |
@@ -876,7 +876,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 19800 | 7374 | 8589 | 7878 |
+| **All reviewed declarations** | 19800 | 7372 | 8589 | 7876 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
