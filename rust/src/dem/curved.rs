@@ -39,7 +39,7 @@ pub struct Cone {
 // The axis has no preferred azimuth. Fix +X there for deterministic
 // normals, including for narrow cylinders and grains at a cone tip.
 fn radial(offset: Vec3) -> Result<(f64, Vec3), Error> {
-    let rho = offset.x.hypot(offset.y);
+    let rho = crate::math::hypot(offset.x, offset.y);
     if !rho.is_finite() {
         return Err(Error::NonFinite);
     }
@@ -112,7 +112,7 @@ impl Cone {
         let (rho, radial) = radial(offset)?;
         // Project in the radial/Z plane. Computing the unit normal
         // directly avoids dividing by zero on the generator itself.
-        let length = self.slope.hypot(1.);
+        let length = crate::math::hypot(self.slope, 1.);
         let sine = self.slope / length;
         // Subtract the generator height before normalization. Exactly
         // coincident centers must take the same side for every slope.

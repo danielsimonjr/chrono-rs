@@ -63,7 +63,7 @@ impl Fiala {
         }
 
         let tangent = alpha.tan().abs();
-        let slip = kappa.hypot(tangent).min(1.0);
+        let slip = crate::math::hypot(kappa, tangent).min(1.0);
         let u = self.u_max - (self.u_max - self.u_min) * slip;
         // Chrono computes both thresholds before scaling by local friction.
         let critical_slip = u * fz / (2.0 * self.c_slip);

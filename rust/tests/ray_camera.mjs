@@ -47,6 +47,7 @@ for (const [tag, ...cells] of table) {
         run = { i: 0 };
         frame = await sensors.colorCamera({ ...lighting, width: v[1], height: v[2], fov, factor, gamma, seed,
             integrator: integrator === 0 ? "path" : "legacy", indirect: indirect === 1, fog: fog === 1, compiledQuirks: v[0] === 7,
+            physical: v[0] === 7,
             position: triple(v, 3), rotation: v.slice(6, 10) });
     } else if (tag === "r") {
         const at = [run.i % frame.width, Math.floor(run.i++ / frame.width)];
@@ -60,6 +61,35 @@ for (const [tag, ...cells] of table) {
 }
 assert.equal(pixels, 616);
 assert.ok(differ <= 6, `${differ} pixels differ`);
+// The integrators that camera_shader.cuh does not dispatch leave a surface black under compiledQuirks, as
+// optix-integrators.csv shows for camera_raygen.cu (optix_camera.rs); misses keep the background.
+{
+    const view = { ...lighting, width: 22, height: 14, fov: 1.5, position: [0.2, -0.1, 0.3], fog: true };
+    const legacy = await sensors.colorCamera(view);
+    let hits = 0;
+    for (const integrator of ["volumetric", "transient", "timegated", "mitransient"]) {
+        const frame = await sensors.colorCamera({ ...view, integrator, compiledQuirks: true });
+        for (let i = 0; i < 22 * 14; i++) {
+            const at = [i % 22, Math.floor(i / 22)];
+            if (legacy.distance(...at) > 0) {
+                // The normal of the payload is zero (a sign may remain from the turn to screen axes).
+                assert.ok([...frame.color(...at), ...frame.albedo(...at), ...frame.normal(...at)].every(x => x === 0));
+                hits++;
+            } else {
+                assert.deepEqual(frame.color(...at), legacy.color(...at));
+            }
+        }
+        // The documented estimators see the surfaces.
+        const lit = await sensors.colorCamera({ ...view, integrator });
+        let seen = 0;
+        for (let i = 0; i < 22 * 14; i++) {
+            const at = [i % 22, Math.floor(i / 22)];
+            seen += legacy.distance(...at) > 0 && lit.color(...at).some(x => x > 0);
+        }
+        assert.ok(seen > 0, integrator);
+    }
+    assert.ok(hits > 100, `${hits} hits`);
+}
 sensors.dispose();
 
 // Images, a sky and a seed in the wrapper.
@@ -75,13 +105,14 @@ assert.equal(options.gamma, 2.2);
 assert.deepEqual((await camera.colorCamera(defaultGamma)).data, first.data);
 assert.notDeepEqual((await camera.colorCamera({ ...options, gamma: 1 })).data, first.data);
 assert.notDeepEqual(first.data, seeded.data);
-// compiledQuirks applies the fog of the scene whatever `fog` says, as phys_cam_raygen.cu:32 does. The
+// compiledQuirks applies the fog of the scene to a physical camera whatever `fog` says, as phys_cam_raygen.cu:32 does. The
 // table replay above reads the first world only, whose fog scattering is zero.
 {
     const foggy = { ...options, fog: false, fogScattering: 0.2, fogColor: [0.9, 0.9, 0.9] };
     const fogged = await camera.colorCamera({ ...foggy, fog: true });
     assert.notDeepEqual(fogged.data, (await camera.colorCamera(foggy)).data);
-    assert.deepEqual(fogged.data, (await camera.colorCamera({ ...foggy, compiledQuirks: true })).data);
+    assert.deepEqual(fogged.data, (await camera.colorCamera({ ...foggy, compiledQuirks: true, physical: true })).data);
+    assert.notDeepEqual(fogged.data, (await camera.colorCamera({ ...foggy, compiledQuirks: true })).data);
 }
 assert.equal(first.rgba().length, 4 * options.width * options.height);
 assert.ok(first.data.every(Number.isFinite));

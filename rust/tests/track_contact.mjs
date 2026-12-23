@@ -181,5 +181,19 @@ console.log("track contact rejections: ok");
     const contact = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 1, 0, -1e-3, 1, 0, 0, 0, 0, 0];
     r = raw("track_contact_manager", [0, 0, 0, 0, 1, 1, ...frame, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0xFFFF, 0, 1, ...contact]);
     assert.equal(r.n, 0, "parts that share a body");
+    // One call writes at most 2^20 numbers. A contact manager step of three numbers writes 28 and a collision round of
+    // one number writes three: the largest scripts are run, one step or round more is refused and leaves the input.
+    const header = [0, 0, 0, 0, 0, 1, ...frame, 0, -1, -1, -1, -1, 0, 0];
+    const steps = n => [...header, ...Array.from({ length: n }, (_, i) => [0, 1e-3 * i, 0]).flat()];
+    const most = Math.floor(2 ** 20 / 28);
+    assert.equal(raw("track_contact_manager", steps(most)).n, 28 * most);
+    const refused = steps(most + 1);
+    assert.equal(raw("track_contact_manager", refused).n, 0);
+    assert.deepEqual(Array.from(new Float64Array(ex.memory.buffer, ex.output_buffer() >>> 0, refused.length)), refused);
+    const rounds = n => [1, 0, 0, 0, ...Array(n).fill(0)];
+    const third = Math.floor(2 ** 20 / 3);
+    assert.equal(raw("track_collision_manager", rounds(third)).n, 3 * third);
+    assert.equal(raw("track_collision_manager", rounds(third + 1)).n, 0);
+    assert.ok(ex.memory.buffer.byteLength < 96 * MiB, `${ex.memory.buffer.byteLength / MiB} MiB`);
     console.log("track contact hostile sizes: ok");
 }

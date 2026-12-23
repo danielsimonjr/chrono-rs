@@ -26,7 +26,7 @@ struct Complex {
 
 impl Complex {
     fn magnitude(self) -> f64 {
-        self.re.hypot(self.im)
+        crate::math::hypot(self.re, self.im)
     }
 
     fn checked(self) -> Result<Self, LinearError> {

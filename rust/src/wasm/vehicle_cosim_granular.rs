@@ -1,0 +1,287 @@
+//! Wasm exports of the granular terrain nodes of the vehicle co-simulation
+//! (`ChVehicleCosimTerrainNodeGranularOMP`, [GranularOmpTerrain], and
+//! `ChVehicleCosimTerrainNodeGranularDEM`, [GranularDemTerrain]): one bed of
+//! each per instance, built from a specification text, settled and stepped,
+//! with its bodies or particles, contact count, kinetic energy and contact
+//! loads read back through the DATA buffer (`output_buffer`).
+use super::geometry::{DATA, INPUT};
+use crate::physics::contact_material::ContactMaterialSmc;
+use crate::vehicle_cosim::{DemFriction, GranularDemTerrain, GranularOmpTerrain, Terrain};
+use std::cell::RefCell;
+
+thread_local! {
+    static BED: RefCell<Option<GranularOmpTerrain>> = const { RefCell::new(None) };
+    static DEM_BED: RefCell<Option<GranularDemTerrain>> = const { RefCell::new(None) };
+}
+
+fn publish(values: &[f64]) -> usize {
+    DATA.with_borrow_mut(|d| {
+        d.clear();
+        d.extend_from_slice(values);
+        d.len()
+    })
+}
+
+/// Build a bed from the GRANULAR_OMP specification text in INPUT (at most
+/// 64 KiB), with terrain step `step_size` (s) and settling time
+/// `settling_time` (s); `compiled_quirks` reproduces the compiled reader.
+/// The bed is constructed at once (at most 3840 particles). False, with
+/// the previous bed kept, for an invalid text or value.
+#[no_mangle]
+pub extern "C" fn granular_omp_open(
+    step_size: f64,
+    settling_time: f64,
+    compiled_quirks: bool,
+) -> bool {
+    let Some(mut bed) = INPUT.with_borrow(|b| {
+        let text = std::str::from_utf8(b).ok()?;
+        GranularOmpTerrain::from_json(text, compiled_quirks).ok()
+    }) else {
+        return false;
+    };
+    bed.step_size = step_size;
+    bed.settling_time = settling_time;
+    if bed.construct().is_err() {
+        return false;
+    }
+    BED.with(|s| s.replace(Some(bed)));
+    true
+}
+
+/// `Settle`: the number of steps taken, or -1 with the bed unchanged (no
+/// bed, more than 2^20 steps, a failed step).
+#[no_mangle]
+pub extern "C" fn granular_omp_settle() -> i32 {
+    BED.with_borrow_mut(|b| match b.as_mut().map(GranularOmpTerrain::settle) {
+        Some(Ok(s)) => i32::try_from(s.steps).unwrap_or(-1),
+        _ => -1,
+    })
+}
+
+/// Advance the bed by `step` s in terrain steps (at most 2^20). False, with
+/// the bed of the last completed terrain step, on failure.
+#[no_mangle]
+pub extern "C" fn granular_omp_advance(step: f64) -> bool {
+    BED.with_borrow_mut(|b| b.as_mut().is_some_and(|b| b.advance(step).is_ok()))
+}
+
+/// Number of bodies (container, particles, proxies), or 0 without a bed.
+#[no_mangle]
+pub extern "C" fn granular_omp_bodies() -> usize {
+    BED.with_borrow(|b| {
+        b.as_ref()
+            .and_then(|b| b.system())
+            .map_or(0, |s| s.bodies().len())
+    })
+}
+
+/// Into DATA: time (s), number of particles, contacts of the last step,
+/// kinetic energy (J), highest particle center (m), initial height (m),
+/// packing density and depth (m). Returns the count (8), or 0 without a bed.
+#[no_mangle]
+pub extern "C" fn granular_omp_summary() -> usize {
+    BED.with_borrow(|b| {
+        let Some(b) = b.as_ref() else { return 0 };
+        let (Some(sys), Some(ke), Some(z), Some((eta, depth))) = (
+            b.system(),
+            b.kinetic_energy(),
+            b.current_height(),
+            b.packing_density(),
+        ) else {
+            return 0;
+        };
+        publish(&[
+            sys.time(),
+            b.num_particles() as f64,
+            sys.contacts().len() as f64,
+            ke,
+            z,
+            b.init_height(),
+            eta,
+            depth,
+        ])
+    })
+}
+
+/// Into DATA, body `i`: tag, position (m), rotation (w, x, y, z), velocity
+/// (m/s), angular velocity in the body frame (rad/s), then the contact force
+/// (N, absolute frame) and torque (N m, body frame) of the last step.
+/// Returns the count (20), or 0 for no such body.
+#[no_mangle]
+pub extern "C" fn granular_omp_body(i: usize) -> usize {
+    BED.with_borrow(|b| {
+        let Some(b) = b.as_ref() else { return 0 };
+        let (Some(sys), Some(tag)) = (b.system(), b.tag(i)) else {
+            return 0;
+        };
+        let Some(body) = sys.bodies().get(i) else {
+            return 0;
+        };
+        let (p, q, v, w) = (
+            body.position(),
+            body.rotation(),
+            body.velocity(),
+            body.angular_velocity_local(),
+        );
+        let (f, t) = sys.contact_load(i);
+        publish(&[
+            f64::from(tag),
+            p.x,
+            p.y,
+            p.z,
+            q.w,
+            q.x,
+            q.y,
+            q.z,
+            v.x,
+            v.y,
+            v.z,
+            w.x,
+            w.y,
+            w.z,
+            f.x,
+            f.y,
+            f.z,
+            t.x,
+            t.y,
+            t.z,
+        ])
+    })
+}
+
+/// Build a DEM bed from the GRANULAR_DEM specification text in INPUT (at
+/// most 64 KiB), with DEM step `step_size` (s) and settling time
+/// `settling_time` (s); `compiled_quirks` reproduces the compiled reader.
+/// The bed is constructed at once (at most 16,000 particles). False, with
+/// the previous bed kept, for an invalid text or value.
+#[no_mangle]
+pub extern "C" fn granular_dem_open(
+    step_size: f64,
+    settling_time: f64,
+    compiled_quirks: bool,
+) -> bool {
+    let Some(mut bed) = INPUT.with_borrow(|b| {
+        let text = std::str::from_utf8(b).ok()?;
+        GranularDemTerrain::from_json(text, compiled_quirks).ok()
+    }) else {
+        return false;
+    };
+    bed.step_size = step_size;
+    bed.settling_time = settling_time;
+    if bed.construct().is_err() {
+        return false;
+    }
+    DEM_BED.with(|s| s.replace(Some(bed)));
+    true
+}
+
+/// `Settle` of the DEM bed: the number of steps taken, or -1 with the bed
+/// unchanged (no bed, more than 2^20 steps, a failed step).
+#[no_mangle]
+pub extern "C" fn granular_dem_settle() -> i32 {
+    DEM_BED.with_borrow_mut(|b| match b.as_mut().map(GranularDemTerrain::settle) {
+        Some(Ok(s)) => i32::try_from(s.steps).unwrap_or(-1),
+        _ => -1,
+    })
+}
+
+/// Advance the DEM bed by `step` s in DEM steps (at most 2^20). False on
+/// failure, with the bed of the last completed step.
+#[no_mangle]
+pub extern "C" fn granular_dem_advance(step: f64) -> bool {
+    DEM_BED.with_borrow_mut(|b| b.as_mut().is_some_and(|b| b.advance(step).is_ok()))
+}
+
+/// Into DATA: time (s), number of particles, contacts of the last step,
+/// kinetic energy (J), highest particle center (m), initial height (m),
+/// packing density, depth (m), friction mode (0 frictionless, 1 single
+/// step, 2 multi-step), the `float` inflated radius, separation and domain
+/// height (m), then Kn, Gn, Kt, Gt and the friction of grain contacts.
+/// Returns the count (17), or 0 without a bed.
+#[no_mangle]
+pub extern "C" fn granular_dem_summary() -> usize {
+    DEM_BED.with_borrow(|b| {
+        let Some(b) = b.as_ref() else { return 0 };
+        let (Some(dem), Some(ke), Some(z), Some((eta, depth))) = (
+            b.dem(),
+            b.kinetic_energy(),
+            b.current_height(),
+            b.packing_density(),
+        ) else {
+            return 0;
+        };
+        let mode = match b.tangential {
+            DemFriction::Frictionless => 0.,
+            DemFriction::SingleStep => 1.,
+            DemFriction::MultiStep => 2.,
+        };
+        let [r, delta, dim_z] = b.construct_lengths();
+        let mut v = vec![
+            dem.time(),
+            b.num_particles() as f64,
+            dem.contact_count() as f64,
+            ke,
+            z,
+            b.init_height(),
+            eta,
+            depth,
+            mode,
+            r,
+            delta,
+            dim_z,
+        ];
+        v.extend(b.grain_coefficients());
+        publish(&v)
+    })
+}
+
+/// Into DATA, particle `i` of the DEM bed: position (m), velocity (m/s) and
+/// angular velocity (rad/s). Returns the count (9), or 0 for no such particle.
+#[no_mangle]
+pub extern "C" fn granular_dem_particle(i: usize) -> usize {
+    DEM_BED.with_borrow(|b| {
+        let Some(dem) = b.as_ref().and_then(|b| b.dem()) else {
+            return 0;
+        };
+        let (Some(p), Some(w)) = (dem.particle(i), dem.angular_velocity(i)) else {
+            return 0;
+        };
+        let (x, v) = (p.position, p.velocity);
+        publish(&[x.x, x.y, x.z, v.x, v.y, v.z, w.x, w.y, w.z])
+    })
+}
+
+/// Into DATA: Kn, Gn, Kt, Gt and friction of the mesh contacts of the DEM
+/// bed with an object of the given SMC material (friction, restitution,
+/// Young modulus (Pa), Poisson ratio, kn (N/m), gn (1/s), kt (N/m),
+/// gt (1/s)). Returns the count (5), or 0 without a bed or for an invalid
+/// material.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn granular_dem_mesh_coefficients(
+    friction: f32,
+    restitution: f32,
+    young_modulus: f32,
+    poisson_ratio: f32,
+    kn: f32,
+    gn: f32,
+    kt: f32,
+    gt: f32,
+) -> usize {
+    DEM_BED.with_borrow(|b| {
+        let Some(b) = b.as_ref() else { return 0 };
+        let mut m = ContactMaterialSmc::default();
+        if !m.friction.set_friction(friction) {
+            return 0;
+        }
+        m.friction.restitution = restitution;
+        m.young_modulus = young_modulus;
+        m.poisson_ratio = poisson_ratio;
+        m.kn = kn;
+        m.gn = gn;
+        m.kt = kt;
+        m.gt = gt;
+        // mesh_coefficients refuses an invalid material.
+        b.mesh_coefficients(&m).map_or(0, |c| publish(&c))
+    })
+}

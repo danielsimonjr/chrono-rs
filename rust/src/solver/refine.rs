@@ -207,7 +207,7 @@ fn correction(matrix: &[f64], rhs: &[f64], scaled_tolerance: f64) -> Option<Vec<
             // A large residual stalls near a relative 1e-9 on a singular
             // matrix. The caller repeats the correction for what is left
             // and checks every original row in unscaled units above.
-            let norm = rhs.iter().fold(0_f64, |r, &v| r.hypot(v));
+            let norm = rhs.iter().fold(0_f64, |r, &v| crate::math::hypot(r, v));
             let relative = (scaled_tolerance / norm).clamp(1e-6, 1.);
             system.solve_minres(rhs, relative, n * 4)
         })

@@ -28,7 +28,7 @@ pub(super) fn aligned(
     // Nearest point on the rectangle to the center of the disk.
     let px = x - x.clamp(-hx, hx);
     let py = y - y.clamp(-hy, hy);
-    let dist = px.hypot(py);
+    let dist = crate::math::hypot(px, py);
     if !dist.is_finite() || r - dist + separation <= EPS * r {
         return Some(hits);
     }
@@ -41,7 +41,7 @@ pub(super) fn aligned(
     };
     if axial < 0. && radial < 0. {
         // The rim faces an edge or a corner across a gap.
-        let gap = axial.hypot(radial);
+        let gap = crate::math::hypot(axial, radial);
         let normal = n * (-radial / gap) + w * (z.signum() * (-axial / gap));
         let point_a = a.position + (n * r + w * (z.signum() * l));
         let point_b = point_a + normal * gap;

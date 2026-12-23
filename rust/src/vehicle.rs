@@ -128,7 +128,7 @@ impl Vehicle {
     }
 
     pub fn speed(&self) -> f64 {
-        self.velocity.x.hypot(self.velocity.y)
+        crate::math::hypot(self.velocity.x, self.velocity.y)
     }
 
     /// Activate vertical dynamics at static equilibrium relative to the supplied
@@ -280,7 +280,7 @@ fn patch(velocity: Vec3, ground_speed: f64, load: f64, mu: f64) -> [f64; 3] {
     let alpha = velocity.y.atan2(denominator);
     let tire = Fiala::HMMWV;
     let [fx, fy, mz] = tire.patch_forces(kappa, alpha, load * mu / tire.mu_0, tire.mu_0);
-    let demand = fx.hypot(fy);
+    let demand = crate::math::hypot(fx, fy);
     let scale = if demand > 0.0 {
         (mu * load / demand).min(1.0)
     } else {

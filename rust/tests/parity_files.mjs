@@ -1,6 +1,7 @@
 // Exercise the inventory checker without depending on a full C++ checkout.
 import assert from "node:assert/strict";
-import { csv, declarationRows, fileRows, reviewSummary, sourceArea } from "../parity-files.mjs";
+import { auditCounts, auditTotals, cellState, checkCompleteAreas, csv, declarationRows, entryStates, fileRows, folderRows, openListing,
+    reviewSummary, rowState, sourceArea } from "../parity-files.mjs";
 
 const inventory = new Map([
     ["core, functions", { track: "Core", status: "Partial P0" }],
@@ -36,14 +37,93 @@ assert.throws(() => declarationRows(audit.replace("angle()", ""), undefined, () 
 
 const entry = declarationRows(audit, undefined, () => true);
 const summary = reviewSummary(new Map([[path, { file: "rust/audits/a.tsv", rows: entry }]]));
-assert.ok(summary.includes("| [ChValue.h](a.tsv) | 1 | 0 | 0 | 1 | 0 |"));
-assert.ok(summary.includes("| **All reviewed declarations** | 1 | 0 | 0 | 1 | 0 |"));
+assert.ok(summary.includes("| [ChValue.h](a.tsv) | 1 | 1 | 0 | 0 | 0 / 0 / 1 | 0 / 0 / 1 | 1 / 0 / 0 | 100.0% | 100.0% | 0.0% |"));
+assert.ok(summary.includes("| **All reviewed declarations** | 1 | 1 | 0 | 0 |"));
+assert.ok(summary.includes("| src/chrono/core | 1 | 1 | 1 | 0 | 0 | 0.0% |"));
+// A test marked (not named) leaves the test column open.
 const indirect = reviewSummary(new Map([[path, { file: "rust/audits/a.tsv",
     rows: [["angle()", "1", "missing", "missing", "rust/tests/a.rs (not named) — Through a step."]] }]]));
-assert.ok(indirect.includes("| [ChValue.h](a.tsv) | 1 | 1 | 1 | 0 | 1 |"));
+assert.ok(indirect.includes("| [ChValue.h](a.tsv) | 1 | 1 | 0 | 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 0.0% | 0.0% | 0.0% |"));
+
+// Not applicable cells: the exact form with a reason, and nothing else.
+const na = "missing — n/a: destructor";
+assert.equal(cellState(na), "na");
+assert.equal(cellState("missing"), "open");
+assert.equal(cellState("missing — not compared"), "open");
+assert.equal(cellState("rust/src/math.rs Frame"), "closed");
+for (const broken of ["missing — n/a:", "missing — n/a:  . ", "missing — n/a: not ported", "missing — n/a: No port of the class",
+    "missing — n/a: no getter", "missing - n/a: destructor", "missing — N/A: destructor", "missing — n/a destructor",
+    "n/a: destructor", "missing: n/a: destructor"]) {
+    assert.throws(() => cellState(broken), /n\/a|reason/, broken);
+}
+assert.equal(cellState("missing — n/a: a solver hook; rust/src/solver.rs Solver::solve does its work"), "na");
+// A reason that cites a file of the port must name an existing one.
+const naAudit = `name\tline\trust\tjs\tevidence\n~ChValue()\t1\t${na}; rust/src/gone.rs\t${na}\t${na}\n`;
+assert.throws(() => declarationRows(naAudit, undefined, p => p !== "rust/src/gone.rs"), /Check paths/);
+assert.equal(declarationRows(naAudit, undefined, () => true).length, 1);
+assert.throws(() => declarationRows(naAudit.replaceAll(na, "missing — n/a: not ported"), undefined, () => true), /no reason/);
+// Row states: open beats n/a and closed; all n/a is n/a.
+const named = "rust/tests/a.rs + rust/tests/a.mjs";
+assert.deepEqual(entryStates(["x", "1", na, na, na]), ["na", "na", "na"]);
+assert.deepEqual(entryStates(["x", "1", "rust/src/a.rs A", "createA", named]), ["closed", "closed", "closed"]);
+assert.deepEqual(entryStates(["x", "1", "rust/src/a.rs A", "createA", "rust/tests/a.rs (not named) + rust/tests/a.mjs"]),
+    ["closed", "closed", "closed"]);
+assert.deepEqual(entryStates(["x", "1", "rust/src/a.rs A", "createA", named], new Set(["rust", "tests"])), ["open", "closed", "open"]);
+assert.equal(rowState(["na", "na", "na"]), "na");
+assert.equal(rowState(["closed", "na", "closed"]), "closed");
+assert.equal(rowState(["closed", "na", "open"]), "open");
+{
+    const rows = [["a", "1", na, na, na], ["b", "2", "rust/src/a.rs A", na, named], ["c", "3", "rust/src/a.rs A", "missing", named]];
+    const audits = new Map([[path, { file: "rust/audits/a.tsv", rows }]]);
+    const { total } = auditCounts(audits, new Map([[`${path}:2`, new Set(["rust"])]]));
+    assert.deepEqual(total.row, { open: 2, na: 1, closed: 0 });
+    assert.deepEqual(total.js, { open: 1, na: 2, closed: 0 });
+    assert.deepEqual(auditCounts(audits).total.row, { open: 1, na: 1, closed: 1 });
+    const totals = auditTotals(audits);
+    assert.ok(totals.includes("| Entries | 1 | 1 | 1 | 50.0% |"));
+    assert.ok(totals.includes("| JavaScript items | 1 | 2 | 0 | 0.0% |"));
+    // Complete in both directions: a closed area must read Complete, and a
+    // Complete area needs an audit without open entries for each header.
+    const areas = status => new Map([["core, functions", { status }], ["chrono_thirdparty", { status: "External" }]]);
+    const closedAudits = new Map([[path, { file: "rust/audits/a.tsv", rows: rows.slice(0, 2) }]]);
+    const headers = [path, "src/chrono_thirdparty/x.h"];
+    assert.throws(() => checkCompleteAreas(areas("Partial P0"), headers, auditCounts(closedAudits)), /mark it Complete/);
+    checkCompleteAreas(areas("Complete P0"), headers, auditCounts(closedAudits));
+    assert.throws(() => checkCompleteAreas(areas("Complete P0"), headers, auditCounts(audits)), /open entries/);
+    assert.throws(() => checkCompleteAreas(areas("Complete P0"), [...headers, "src/chrono/core/ChNew.h"],
+        auditCounts(closedAudits)), /no audit for src\/chrono\/core\/ChNew.h/);
+    assert.throws(() => checkCompleteAreas(areas("Complete P0"), [], auditCounts(closedAudits)), /no headers/);
+    checkCompleteAreas(areas("Partial P0"), headers, auditCounts(audits));
+    // The open listing: whole path segments, open columns and folder totals.
+    const two = new Map([...audits, ["src/chrono/coreX/ChOther.h", { file: "rust/audits/b.tsv", rows: rows.slice(2) }]]);
+    const listing = openListing(two, new Map([[`${path}:2`, new Set(["tests"])]]), "src/chrono/core/");
+    assert.deepEqual(listing.slice(0, 3), [`${path} (2 of 3 open)`, "  2\tb\topen: tests", "  3\tc\topen: js"]);
+    assert.ok(!listing.some(l => l.includes("coreX")));
+    assert.ok(listing.includes("| src/chrono/core | 1 | 2 | 3 |"));
+    assert.ok(openListing(two).includes("| **All** | 2 | 2 | 4 |"));
+    assert.throws(() => openListing(two, new Map(), "src/chrono/cor"), /No audited header/);
+}
 assert.throws(() => declarationRows(audit.replace("angle()", "}"), "};", () => true), /named declaration/);
 
 assert.equal(csv([["a", 'say "b"']], ["x", "y"]), '"x","y"\r\n"a","say ""b"""\r\n');
+
+// A folder audit: one entry for each class, located by relative path and line.
+{
+    const head = "name\tsource\trust\tjs\tevidence\n";
+    const good = "cbtBox\tShapes/cbtBox.h:2\trust/src/function.rs Box\tcreateBox\trust/tests/a.rs — A box.\n";
+    const headers = new Map([["src/x/Shapes/cbtBox.h", "// box\nclass cbtBox {\n"]]);
+    const rows = text => folderRows(head + text, "src/x", p => headers.get(p), p => p === "rust/src/function.rs" || p === "rust/tests/a.rs");
+    assert.deepEqual(rows(good)[0].slice(0, 2), ["cbtBox", "Shapes/cbtBox.h:2"]);
+    assert.throws(() => rows(good.replace(":2", ":1")), /Check class/);
+    assert.throws(() => rows(good.replace("Shapes/cbtBox.h:2", "Shapes/cbtBox.h")), /relative\/path/);
+    assert.throws(() => rows(good.replace("Shapes/", "../")), /relative\/path/);
+    assert.throws(() => rows(good.replace("cbtBox.h:2", "cbtGone.h:2")), /No header/);
+    assert.throws(() => rows(good + good), /new named class/);
+    assert.throws(() => rows(good.replace("rust/tests/a.rs", "rust/tests/b.rs")), /Check paths/);
+    assert.throws(() => rows(good.replace("createBox", "missing — n/a: not ported")), /no reason/);
+    assert.throws(() => folderRows(head, "src/x", undefined, () => true), /Empty folder audit/);
+    assert.equal(folderRows(head + good, "src/x", undefined, () => true).length, 1);
+}
 
 // Each kind of wrong row must be found, and the correct row must pass.
 {
@@ -61,6 +141,7 @@ assert.equal(csv([["a", 'say "b"']], ["x", "y"]), '"x","y"\r\n"a","say ""b"""\r\
         ["rust/tests/frame.mjs", "import { run } from \"./common/run.mjs\";\n"],
         ["rust/tests/common/run.mjs", "export const run = ops => ops.inverse([]);\n"],
         ["rust/tests/other.rs", "fn t() { Pose; }\n"],
+        ["rust/gpu/tests/frame.rs", "fn t() { Frame::new().inverse(); }\n"],
     ]);
     const row = (rustField, js, evidence, name = "Inverse()") => ["src/chrono/core/ChFrame.h", "9", name, rustField, js, evidence];
     const good = row("rust/src/math.rs Frame::inverse", "createFrameOps.inverse", "rust/tests/frame.rs + rust/tests/frame.mjs — Inverse.");
@@ -81,6 +162,12 @@ assert.equal(csv([["a", 'say "b"']], ["x", "y"]), '"x","y"\r\n"a","say ""b"""\r\
     assert.deepEqual(kinds([row("missing", "createFrameOps.compose", "rust/tests/frame.mjs — Unrelated.")]), ["test-unnamed"]);
     assert.deepEqual(kinds([row("rust/src/math.rs Frame::inverse", "missing", "rust/tests/other.rs (not named) — Runs a step.")]), []);
     assert.deepEqual(kinds([row("rust/src/math.rs Frame::inverse", "missing", "rust/tests/absent.rs (not named) — No file.")]), ["test-file"]);
+    // Tests of the GPU crate must name the item too.
+    assert.deepEqual(kinds([row("rust/src/math.rs Frame::inverse", "missing", "rust/gpu/tests/frame.rs — On a GPU.")]), []);
+    assert.deepEqual(kinds([row("rust/src/math.rs Frame::far_member", "missing", "missing")]), ["rust-member-elsewhere"]);
+    assert.deepEqual(kinds([row("rust/src/other.rs Body::far_member", "missing", "rust/gpu/tests/frame.rs — Other.")]), ["test-unnamed"]);
+    assert.deepEqual(kinds([row("rust/src/other.rs Body::far_member", "missing", "rust/gpu/tests/frame.rs (not named) — Runs.")]), []);
+    assert.deepEqual(kinds([row("missing", "missing", "rust/gpu/tests/absent.rs — No file.")]), ["test-file"]);
     // A generic member needs the type in the test too.
     assert.deepEqual(kinds([row("rust/src/other.rs Body::new", "missing", "rust/tests/frame.rs — Other type.")]), ["test-unnamed"]);
     // Evidence that starts with missing claims no test; a destructor may use prose.

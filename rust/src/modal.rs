@@ -83,7 +83,7 @@ fn diagonalize(a: &mut [f64], n: usize) -> Result<Vec<f64>, LinearError> {
                 changed = true;
                 // Use the smaller rotation, avoiding cancellation for close eigenvalues.
                 let delta = 0.5 * (aqq - app);
-                let t = off / (delta + delta.hypot(off).copysign(delta));
+                let t = off / (delta + crate::math::hypot(delta, off).copysign(delta));
                 let c = 1.0 / (1.0 + t * t).sqrt();
                 let s = t * c;
                 a[p * n + p] = app - t * off;

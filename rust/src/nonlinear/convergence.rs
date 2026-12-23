@@ -79,7 +79,7 @@ impl Update<'_> {
             if !scale.is_finite() {
                 return Err(LinearError::NumericalBreakdown);
             }
-            norm = norm.hypot(d / scale);
+            norm = crate::math::hypot(norm, d / scale);
         }
         Ok(norm / (self.delta.len() as f64).sqrt())
     }
@@ -104,7 +104,10 @@ impl ConvergenceHistory {
         let state_wrms = state.wrms(relative)?;
         let multiplier_wrms = multipliers.wrms(relative)?;
         // Estimate the order from *unweighted* state update norms only.
-        let norm = state.delta.iter().fold(0_f64, |r, &x| r.hypot(x));
+        let norm = state
+            .delta
+            .iter()
+            .fold(0_f64, |r, &x| crate::math::hypot(r, x));
         let estimated_rate = if let [Some(a), Some(b)] = self.previous {
             let rate = (norm / b).ln() / (b / a).ln();
             rate.is_finite().then_some(rate)

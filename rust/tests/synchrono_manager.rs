@@ -8,7 +8,7 @@ use chrono_rs::synchrono::manager::{
 use chrono_rs::synchrono::messages::{
     AgentKey, Envelope, Payload, WheeledDescription, WheeledState,
 };
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 #[derive(Default)]
@@ -28,6 +28,9 @@ struct Car {
 impl Agent for Car {
     fn set_key(&mut self, key: AgentKey) {
         self.key = key;
+    }
+    fn key(&self) -> AgentKey {
+        self.key
     }
     fn update(&mut self) {
         self.steps += 1;
@@ -84,7 +87,29 @@ struct Outcome {
     skipped: usize,
 }
 
-fn node(hub: &LocalHub, rank: u32, quitter: bool) -> Outcome {
+/// The count of nodes that have ended their rounds. A node that waits more than the 20 s timeout of the communicator
+/// for the other one fails instead of hanging.
+#[derive(Default)]
+struct Ended(Mutex<u32>, Condvar);
+
+impl Ended {
+    fn arrive(&self) {
+        let mut count = self.0.lock().unwrap();
+        *count += 1;
+        self.1.notify_all();
+        let (count, wait) = self
+            .1
+            .wait_timeout_while(count, Duration::from_secs(20), |c| *c < 2)
+            .unwrap();
+        assert!(
+            !wait.timed_out(),
+            "the other node ended {} rounds",
+            *count - 1
+        );
+    }
+}
+
+fn node(hub: &LocalHub, rank: u32, quitter: bool, ended: &Ended) -> Outcome {
     let link = hub.join(rank).unwrap();
     let runner = Runner::new(link, Config::new(rank, vec![0, 1])).unwrap();
     let communicator = NodeCommunicator::new(runner, rank, Duration::from_secs(20));
@@ -124,7 +149,8 @@ fn node(hub: &LocalHub, rank: u32, quitter: bool) -> Outcome {
     } else {
         manager.synchronize(10.).unwrap();
     }
-    std::thread::sleep(Duration::from_millis(200));
+    // Keep the link until the other node has ended its last round too, instead of for a fixed time.
+    ended.arrive();
     let other = AgentKey::new(1 - rank as i32, 1);
     let outcome = Outcome {
         zombie: manager.zombie(other).cloned(),
@@ -140,10 +166,12 @@ fn node(hub: &LocalHub, rank: u32, quitter: bool) -> Outcome {
 #[test]
 fn two_nodes_create_zombies_follow_the_heartbeat_and_quit_together() {
     let hub = LocalHub::new(1024);
+    let ended = Arc::new(Ended::default());
     let handles: Vec<_> = (0..2u32)
         .map(|rank| {
             let hub = hub.clone();
-            std::thread::spawn(move || node(&hub, rank, rank == 0))
+            let ended = ended.clone();
+            std::thread::spawn(move || node(&hub, rank, rank == 0, &ended))
         })
         .collect();
     let out: Vec<Outcome> = handles.into_iter().map(|h| h.join().unwrap()).collect();

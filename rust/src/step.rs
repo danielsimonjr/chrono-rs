@@ -289,6 +289,12 @@ fn visit(
 /// Assemblies add their components without boolean union. Returns None on
 /// malformed input, unsupported geometry, or resource limits.
 pub fn parse(text: &str) -> Option<Vec<Shape>> {
+    parse_counted(text).map(|(shapes, _)| shapes)
+}
+
+/// [parse], and the work units that the volume integration of the solids spent, at most 40,000,000. A shell that
+/// several solids use is measured once, so its units are counted once.
+pub fn parse_counted(text: &str) -> Option<(Vec<Shape>, usize)> {
     parse_document(&reader::read(text)?, true)
 }
 
@@ -297,7 +303,7 @@ pub fn parse(text: &str) -> Option<Vec<Shape>> {
 /// BREP_WITH_VOIDS, are accepted without reading their geometry, so
 /// `volume` and `center` are NaN.
 pub fn parse_tree(text: &str) -> Option<Vec<Shape>> {
-    parse_document(&reader::read(text)?, false)
+    parse_document(&reader::read(text)?, false).map(|(shapes, _)| shapes)
 }
 
 /// Tessellate the shape at `index` in [parse_tree] order, with its
@@ -317,7 +323,7 @@ pub fn parse_tree(text: &str) -> Option<Vec<Shape>> {
 /// triangles or the work bound.
 pub fn tessellate(text: &str, index: usize, settings: &Triangulate) -> Option<TriangleMesh> {
     let doc = reader::read(text)?;
-    let rep = parse_document(&doc, false)?.get(index)?.representation;
+    let rep = parse_document(&doc, false)?.0.get(index)?.representation;
     let mut shells = vec![];
     collect_shells(&doc, rep, Frame::IDENTITY, 0, &mut shells)?;
     let mut deflection = settings.deflection;
@@ -416,7 +422,7 @@ fn collect_shells(
     Some(())
 }
 
-fn parse_document(doc: &Document<'_>, measure: bool) -> Option<Vec<Shape>> {
+fn parse_document(doc: &Document<'_>, measure: bool) -> Option<(Vec<Shape>, usize)> {
     let mut representations = BTreeMap::new();
     let mut mapped = BTreeSet::new();
     let mut geometry = BTreeSet::new();
@@ -582,5 +588,6 @@ fn parse_document(doc: &Document<'_>, measure: bool) -> Option<Vec<Shape>> {
             )?;
         }
     }
-    (!shapes.is_empty() && seen.len() == representations.len()).then_some(shapes)
+    (!shapes.is_empty() && seen.len() == representations.len())
+        .then_some((shapes, flux::BUDGET - work))
 }

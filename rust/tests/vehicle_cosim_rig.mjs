@@ -55,6 +55,19 @@ async function drive(cosim, runner, net) {
     await runner.barrier();
 }
 
+// Wait until each other rank has ended its exchanges, or has passed `rounds` of them, instead of for a fixed time: then
+// no frame of this rank is still on its way when its ports or rings go away. -1 marks a rank that has ended.
+async function settle(progress, index, rounds = Infinity) {
+    Atomics.store(progress, index, -1);
+    const passed = i => i === index || Atomics.load(progress, i) === -1 || Atomics.load(progress, i) >= rounds;
+    // A hang guard, not a time assertion: a rank that never ends fails the run instead of stopping it.
+    const guard = Date.now() + 60000;
+    while (!progress.every((_, i) => passed(i))) {
+        if (Date.now() > guard) throw new Error(`ranks still running: ${Array.from(progress)}`);
+        await new Promise(resolve => setTimeout(resolve, 1));
+    }
+}
+
 if (!isMainThread) {
     const d = workerData;
     const net = await createNetNode(d.wasm, { rank: d.rank, founders: d.ranks, keepaliveMs: 200, timeoutMs: 30000 });
@@ -68,7 +81,7 @@ if (!isMainThread) {
     if (d.rank === 1 && d.physics.scm) options.scmTerrain = { spec: d.scmSpec, length: 6, width: 2, stepSize: 1e-3 };
     const cosim = await createCosimReplay(d.wasm, d.physics.scm ? d.scmTrace : d.trace, d.rank, options);
     await drive(cosim, runner, net);
-    await new Promise(resolve => setTimeout(resolve, 200));
+    await settle(d.progress, d.ranks.indexOf(d.rank));
     runner.shutdown();
     net.close();
     const lastD = d.trace.trim().split("\n").filter(l => l.startsWith("D,")).pop().split(",").map(Number);
@@ -97,15 +110,18 @@ if (!isMainThread) {
                 }
             }
         }
+        const progress = new Int32Array(new SharedArrayBuffer(4 * ranks.length));
         const workers = [];
         const ended = [];
+        // Set once the run starts to end its workers; each exit records whether it came after.
+        let terminating = false;
         const done = Promise.all(ranks.map(rank => new Promise((resolve, reject) => {
             const worker = new Worker(new URL(import.meta.url), {
-                workerData: { wasm, rank, ranks, ports: ports[rank], trace, scmTrace, tireJSON, tireOBJ, spec, scmSpec, physics },
+                workerData: { wasm, rank, ranks, ports: ports[rank], trace, scmTrace, tireJSON, tireOBJ, spec, scmSpec, physics, progress },
                 transferList: transfer[rank],
             });
             workers.push(worker);
-            ended.push(new Promise(end => worker.once("exit", end)));
+            ended.push(new Promise(end => worker.once("exit", code => end({ rank, code, terminated: terminating }))));
             worker.once("message", resolve);
             worker.once("error", reject);
             // A worker that ends without its result fails the run.
@@ -113,6 +129,7 @@ if (!isMainThread) {
         })));
         // A failed rank ends every worker: the others would wait for its messages.
         return Object.assign(done.catch(async e => {
+            terminating = true;
             await Promise.all(workers.map(w => w.terminate()));
             throw e;
         }), { ended: Promise.all(ended) });
@@ -156,12 +173,13 @@ if (!isMainThread) {
     for (const r of ranks) within(`SCM rank ${r}`, out[r].errors, SCM);
     for (const r of ranks) assert.ok(out[r].memory < 96 * MIB, `rank ${r}: ${out[r].memory} bytes`);
 
-    // A rank that refuses its options fails the run, and every worker ends at once.
+    // A rank that refuses its options fails the run with its own error, and the run ends every
+    // other worker: ranks 0 and 2 wait for messages of rank 1 that never come, so they can only
+    // end by the termination (not by a timeout of their own), whatever the speed of the machine.
     const refused = run({ terrain: true, refuse: true });
-    const start = Date.now();
-    await assert.rejects(refused);
-    await refused.ended;
-    assert.ok(Date.now() - start < 10000, `workers ended after ${Date.now() - start} ms`);
+    await assert.rejects(refused, e => !/time/i.test(e.message));
+    const exits = await refused.ended;
+    for (const x of exits.filter(x => x.rank !== 1)) assert.ok(x.terminated, `rank ${x.rank} ended before the termination (code ${x.code})`);
 
     // Rejections leave the node as it was.
     const node = (rank, options = {}) => createCosimReplay(wasm, trace, rank, { tireJSON, tireOBJ, ...options });

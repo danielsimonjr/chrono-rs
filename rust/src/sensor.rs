@@ -32,20 +32,82 @@ fn wrap_longitude(degrees: f64) -> f64 {
     }
 }
 
-pub fn cartesian_to_gps(coords: Vec3, reference: Vec3) -> Vec3 {
-    let lat = reference.y + (coords.y / EARTH_RADIUS).to_degrees();
-    let lon = reference.x + (coords.x / (EARTH_RADIUS * lat.to_radians().cos())).to_degrees();
-    Vec3::new(wrap_longitude(lon), lat, reference.z + coords.z)
+/// The single turn that ChGPSUtils.cpp:25-29 adds or subtracts.
+fn wrap_longitude_once(degrees: f64) -> f64 {
+    if degrees < -180.0 {
+        degrees + 360.0
+    } else if degrees > 180.0 {
+        degrees - 360.0
+    } else {
+        degrees
+    }
 }
 
-/// Use the shortest longitude difference, including across the antimeridian.
+/// Cartesian2GPS of ChGPSUtils: Cartesian (x east, y north, z up, m) to
+/// longitude, latitude (degrees) and altitude (m) on a sphere of
+/// [EARTH_RADIUS] around `reference`. The longitude is wrapped into
+/// [-180, 180].
+pub fn cartesian_to_gps(coords: Vec3, reference: Vec3) -> Vec3 {
+    cartesian_to_gps_with(coords, reference, false)
+}
+
+/// [cartesian_to_gps]; with `compiled_quirks` the longitude moves by one
+/// turn at most, as the C++ does, and can stay outside [-180, 180].
+pub fn cartesian_to_gps_with(coords: Vec3, reference: Vec3, compiled_quirks: bool) -> Vec3 {
+    let lat = reference.y + (coords.y / EARTH_RADIUS).to_degrees();
+    let lon = reference.x + (coords.x / (EARTH_RADIUS * lat.to_radians().cos())).to_degrees();
+    let lon = if compiled_quirks {
+        wrap_longitude_once(lon)
+    } else {
+        wrap_longitude(lon)
+    };
+    Vec3::new(lon, lat, reference.z + coords.z)
+}
+
+/// GPS2Cartesian of ChGPSUtils, the inverse of [cartesian_to_gps]. Uses the
+/// shortest longitude difference, including across the antimeridian.
 pub fn gps_to_cartesian(coords: Vec3, reference: Vec3) -> Vec3 {
-    let longitude_delta = wrap_longitude(coords.x - reference.x);
+    gps_to_cartesian_with(coords, reference, false)
+}
+
+/// [gps_to_cartesian]; with `compiled_quirks` the raw longitude difference
+/// of ChGPSUtils.cpp:38, which is a turn too long across the antimeridian.
+pub fn gps_to_cartesian_with(coords: Vec3, reference: Vec3, compiled_quirks: bool) -> Vec3 {
+    let longitude_delta = if compiled_quirks {
+        coords.x - reference.x
+    } else {
+        wrap_longitude(coords.x - reference.x)
+    };
     Vec3::new(
         longitude_delta.to_radians() * (EARTH_RADIUS * coords.y.to_radians().cos()),
         (coords.y - reference.y).to_radians() * EARTH_RADIUS,
         coords.z - reference.z,
     )
+}
+
+/// The six conversions of ChGPSUtils by number: 0 Cartesian2GPS,
+/// 1 GPS2Cartesian, 2 Cartesian2ENU, 3 ENU2Cartesian, 4 ENU2GPS, 5 GPS2ENU.
+/// `None` for another number or an input that is not finite.
+pub fn convert_gps(
+    kind: u32,
+    coords: Vec3,
+    reference: Vec3,
+    compiled_quirks: bool,
+) -> Option<Vec3> {
+    let finite = |v: Vec3| v.x.is_finite() && v.y.is_finite() && v.z.is_finite();
+    if !finite(coords) || !finite(reference) {
+        return None;
+    }
+    let q = compiled_quirks;
+    Some(match kind {
+        0 => cartesian_to_gps_with(coords, reference, q),
+        1 => gps_to_cartesian_with(coords, reference, q),
+        2 => cartesian_to_enu(coords, reference),
+        3 => enu_to_cartesian(coords, reference),
+        4 => cartesian_to_gps_with(enu_to_cartesian(coords, reference), reference, q),
+        5 => cartesian_to_enu(gps_to_cartesian_with(coords, reference, q), reference),
+        _ => return None,
+    })
 }
 
 // ChGPSUtils uses the reference triple as both the numeric origin and the

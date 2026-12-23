@@ -102,7 +102,7 @@ impl Element {
     fn forces(&self, q: &[f64], v: &[f64], half: f64) -> Option<([f64; 6], [[f64; 6]; 6])> {
         let dx = q[3] - q[0];
         let dy = q[4] - q[1];
-        let length = dx.hypot(dy);
+        let length = crate::math::hypot(dx, dy);
         if !length.is_finite() || length <= self.length * 1e-10 {
             return None;
         }

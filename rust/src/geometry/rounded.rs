@@ -201,7 +201,7 @@ impl RoundedCylinder {
         let volume = v1 + 2. * (v2 + v3);
         let x = x1 + 2. * (x2 + x3);
         let moments = Vec3::new(x, x, z1 + 2. * (z2 + z3));
-        let bound = (radius - sweep).hypot(half - sweep) + sweep;
+        let bound = crate::math::hypot(radius - sweep, half - sweep) + sweep;
         let properties = RoundedProperties::scaled(
             scale,
             volume,
