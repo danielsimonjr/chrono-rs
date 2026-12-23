@@ -16,7 +16,7 @@ WebAssembly.instantiate = async (...args) => {
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const lines = (await readFile(new URL("modal-cms.csv", import.meta.url), "utf8")).trim().split("\n");
-assert.equal(lines.length, 28);
+assert.equal(lines.length, 40);
 
 function reader(line) {
     const v = line.split(",").map(Number);
@@ -221,4 +221,4 @@ assert.ok(rayleigh);
         console.log(`largest model, ${count} modes, ${states} states: ${(bytes / 2 ** 20).toFixed(1)} MiB`);
     }
 }
-console.log(`modal-cms: 7 reductions, 21 states; worst fraction of the tolerance ${worst.toExponential(3)} (${worstName})`);
+console.log(`modal-cms: 10 reductions, 30 states; worst fraction of the tolerance ${worst.toExponential(3)} (${worstName})`);

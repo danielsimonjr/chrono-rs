@@ -1,5 +1,6 @@
-//! Replay of `ChCmsAssembly` (modal-cms.sh): seven reductions of a slewing-beam part, a free
-//! floating beam with an internal body and a Reissner shell, each followed by three reduced states.
+//! Replay of `ChCmsAssembly` (modal-cms.sh): ten reductions of a slewing-beam part, a free
+//! floating beam with an internal body and a Reissner shell (the last three with the static
+//! correction mode, two of them in the Herting basis), each followed by three reduced states.
 //! The reductions take Chrono's modes (`CmsAssembly::reduce_with_modes`), so the algebra is compared
 //! directly; `reduce` with the Rust eigenvalue solver is compared separately.
 //!
@@ -47,7 +48,6 @@ impl Reader {
 
 struct Model {
     id: usize,
-    kind: usize,
     assembly: CmsAssembly,
     gravity: Vec3,
 }
@@ -194,7 +194,7 @@ fn parse_model(line: &str) -> Input {
 fn read_model(line: &str, check: &mut Check, compiled_quirks: bool) -> Model {
     let Input {
         id,
-        kind,
+        kind: _,
         model,
         settings,
         damping,
@@ -238,7 +238,6 @@ fn read_model(line: &str, check: &mut Check, compiled_quirks: bool) -> Model {
     r.done();
     Model {
         id,
-        kind,
         assembly: a,
         gravity,
     }
@@ -296,7 +295,9 @@ fn replay_state(model: &mut Model, line: &str, check: &mut Check) {
     check.compare(&tag("modal M"), t.mass.data(), r.mat().data(), tol);
     check.compare(&tag("modal K"), t.stiffness.data(), r.mat().data(), tol);
     check.compare(&tag("modal R"), t.damping.data(), r.mat().data(), tol);
-    if model.kind != 1 && !matches!(model.id, 5) {
+    // As the generator: the internal items are recovered in the update when SetInternalNodesUpdate
+    // is on (before the forces update the static correction mode), and on request otherwise.
+    if !a.settings().internal_nodes_update {
         a.update_internal_state();
     }
     let (full_x, full_v) = a.full_state();
@@ -321,7 +322,7 @@ fn reductions_and_states_match_chrono() {
             }
             models += 1;
         }
-        assert_eq!(models, 7);
+        assert_eq!(models, 10);
     }
     eprintln!(
         "worst fraction of the tolerance {:.3e} ({})",
