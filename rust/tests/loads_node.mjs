@@ -1,7 +1,7 @@
 // Replay the ChLoadsNodeXYZ node loads of loads-node.csv through Wasm; see loads_node.rs for the columns.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createNodeLoads } from "../web/chrono.mjs";
+import { createPointNodeLoads } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -10,7 +10,7 @@ const rows = (await readFile(new URL("loads-node.csv", import.meta.url), "utf8")
 // Same tolerance as loads_node.rs: 1e-11 relative to max(1 N, |load|).
 const TOLERANCE = 1e-11;
 const laws = ["constant", "ramp", "sine", "sineStep"];
-const loads = await createNodeLoads(module);
+const loads = await createPointNodeLoads(module);
 assert.equal(rows.length, 67);
 let worst = 0;
 for (const r of rows) {

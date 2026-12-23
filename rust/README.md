@@ -156,10 +156,10 @@ const load = smooth.contactLoad(slider); // force [-1.375, 0, 66.5] N
 
 ### Loads between two nodes
 
-`createNodeLoads(source)` evaluates the node-to-node loads of ChLoadsNodeXYZ for node positions `[A, B]` and velocities `[A, B]` and returns `[load on A, load on B]` in N; in Rust use `loads::NodeSpring`, `loads::NodeBushing`, `loads::node_pair_loads` and `loads::node_force`.
+`createPointNodeLoads(source)` evaluates the node-to-node loads of ChLoadsNodeXYZ for node positions `[A, B]` and velocities `[A, B]` and returns `[load on A, load on B]` in N; in Rust use `loads::NodeSpring`, `loads::NodeBushing`, `loads::node_pair_loads` and `loads::node_force`.
 
 ```js
-const node = await createNodeLoads(source);
+const node = await createPointNodeLoads(source);
 node.spring({ stiffness: 100, damping: 2, restLength: 1 }, [[3, 0, 0], [0, 0, 0]], [[1.5, 7, 0], [0, 0, 0]]); // [[-203, 0, 0], [203, 0, 0]]
 node.bushing({ laws: [{ type: "ramp", values: [1, -10] }], damping: [1, 2, 3] }, [[0.5, 9, 1], [0, 0, 0]]);
 node.force([1, -2, 3], { type: "ramp", values: [0.25, -0.75] }, 1.25); // ChLoadNodeXYZForceAbs::GetForce
