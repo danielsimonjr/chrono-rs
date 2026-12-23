@@ -293,7 +293,7 @@ fn settings(max_iterations: usize, tolerance: f64, accept_terminated: bool) -> I
 
 // Steps and iterations within the limits of one call.
 fn budget(steps: usize, max_iterations: usize) -> bool {
-    max_iterations <= MAX_NEWTON_ITERATIONS
+    (1..=MAX_NEWTON_ITERATIONS).contains(&max_iterations)
         && steps
             .checked_mul(max_iterations)
             .is_some_and(|t| t <= MAX_NEWTON_TOTAL)
@@ -328,7 +328,7 @@ pub extern "C" fn field_thermal_model(
         let (n, (nodes, elements, mut rest)) = mesh(&v, 6)?;
         let loads = element_loads(&mut rest)?;
         let material = thermal_material(&mut rest)?;
-        if !rest.is_empty() || (steps + 1).checked_mul(3 + 2 * n)? > MAX_MODEL_OUTPUT {
+        if !rest.is_empty() || steps.saturating_add(1).checked_mul(3 + 2 * n)? > MAX_MODEL_OUTPUT {
             return None;
         }
         let mut m = ThermalModel::new(material);
@@ -350,7 +350,7 @@ pub extern "C" fn field_thermal_model(
         for load in loads {
             m.add_element_load(load).ok()?;
         }
-        let mut out = Vec::with_capacity((steps + 1) * (3 + 2 * n));
+        let mut out = Vec::with_capacity(steps.saturating_add(1) * (3 + 2 * n));
         let mut record = |m: &ThermalModel, iterations: usize, converged: bool| -> Option<()> {
             out.extend([m.time(), iterations as f64, f64::from(u8::from(converged))]);
             out.extend_from_slice(m.temperatures());
@@ -409,7 +409,7 @@ pub extern "C" fn field_thermo_model(
         let thermal = thermal_material(&mut rest)?;
         let stress = parse(&mut rest, 0, compiled_quirks)?;
         let width = 3 + 11 * n;
-        if !rest.is_empty() || (steps + 1).checked_mul(width)? > MAX_MODEL_OUTPUT {
+        if !rest.is_empty() || steps.saturating_add(1).checked_mul(width)? > MAX_MODEL_OUTPUT {
             return None;
         }
         let mut material = ThermoelasticMaterial::new(stress, thermal);
@@ -444,7 +444,7 @@ pub extern "C" fn field_thermo_model(
             m.set_automatic_gravity(Some((Vec3::new(head[1], head[2], head[3]), points)))
                 .ok()?;
         }
-        let mut out = Vec::with_capacity((steps + 1) * width);
+        let mut out = Vec::with_capacity(steps.saturating_add(1) * width);
         let mut record =
             |m: &ThermoDeformationModel, iterations: usize, converged: bool| -> Option<()> {
                 out.extend([m.time(), iterations as f64, f64::from(u8::from(converged))]);

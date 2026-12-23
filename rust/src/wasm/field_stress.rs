@@ -397,10 +397,10 @@ pub extern "C" fn field_deformation_newton(operations: usize, compiled_quirks: b
         }
         let mut m = model(values, compiled_quirks)?;
         let width = 3 + 9 * m.node_count();
-        if (operations + 1).checked_mul(width)? > MAX_MODEL_OUTPUT {
+        if operations.saturating_add(1).checked_mul(width)? > MAX_MODEL_OUTPUT {
             return None;
         }
-        let mut out = Vec::with_capacity((operations + 1) * width);
+        let mut out = Vec::with_capacity(operations.saturating_add(1) * width);
         let mut record = |m: &DeformationModel, iterations: usize, converged: bool| -> Option<()> {
             out.extend([m.time(), iterations as f64, f64::from(u8::from(converged))]);
             for list in [m.positions(), m.velocities(), &m.residual().ok()?] {
