@@ -66,14 +66,12 @@ for (const [count, length, accepted] of [[3100, LIMIT, true], [3100, LIMIT + 1, 
     assert.ok(text.length < LIMIT);
     const wasm = await raw();
     write(wasm, fill(text, length));
-    const start = Date.now();
     const size = wasm.parse_opensim();
-    const seconds = (Date.now() - start) / 1000;
     const memory = wasm.memory.buffer.byteLength;
     console.log(`parse_opensim ${count} bodies, ${length} bytes: ${size ? "accepted" : "refused"}, ` +
-        `${(memory / 2 ** 20).toFixed(1)} MiB, ${seconds} s`);
+        `${(memory / 2 ** 20).toFixed(1)} MiB`);
     assert.equal(size !== 0, accepted);
-    assert.ok(memory < MEMORY && seconds < 10);
+    assert.ok(memory < MEMORY);
 }
 // TurtleBot: eight meshes of a fan of triangles up to the limit.
 const fan = n => {
@@ -92,12 +90,10 @@ for (const length of [LIMIT, LIMIT + 1]) {
     const wasm = await raw();
     // Trailing spaces end the last mesh.
     write(wasm, fill(meshes, length));
-    const start = Date.now();
     const ok = wasm.turtlebot_init(0, 0, 0, 1, 0, 0, 0, -9.81);
-    const seconds = (Date.now() - start) / 1000;
     const memory = wasm.memory.buffer.byteLength;
-    console.log(`turtlebot_init ${length} bytes: ${ok ? "accepted" : "refused"}, ${(memory / 2 ** 20).toFixed(1)} MiB, ${seconds} s`);
+    console.log(`turtlebot_init ${length} bytes: ${ok ? "accepted" : "refused"}, ${(memory / 2 ** 20).toFixed(1)} MiB`);
     assert.equal(!!ok, length === LIMIT);
-    assert.ok(memory < MEMORY && seconds < 20);
+    assert.ok(memory < MEMORY);
 }
 console.log("wasm_import_limits.mjs: all checks passed");

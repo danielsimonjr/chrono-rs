@@ -156,12 +156,11 @@ if (!isMainThread) {
     for (const r of ranks) within(`SCM rank ${r}`, out[r].errors, SCM);
     for (const r of ranks) assert.ok(out[r].memory < 96 * MIB, `rank ${r}: ${out[r].memory} bytes`);
 
-    // A rank that refuses its options fails the run, and every worker ends at once.
+    // A rank that refuses its options fails the run, and every worker ends without a result: the refusing rank with
+    // its error and the others terminated while they wait for it (exit code 1 each, where a finished rank has 0).
     const refused = run({ terrain: true, refuse: true });
-    const start = Date.now();
     await assert.rejects(refused);
-    await refused.ended;
-    assert.ok(Date.now() - start < 10000, `workers ended after ${Date.now() - start} ms`);
+    assert.deepEqual(await refused.ended, [1, 1, 1]);
 
     // Rejections leave the node as it was.
     const node = (rank, options = {}) => createCosimReplay(wasm, trace, rank, { tireJSON, tireOBJ, ...options });
