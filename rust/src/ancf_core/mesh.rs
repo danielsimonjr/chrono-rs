@@ -985,6 +985,15 @@ impl<E: Element + Clone> Mesh<E> {
         result
     }
 
+    /// The generalized forces of the free coordinates at the current state, `ChSystem::LoadResidual_F` with the
+    /// factor 1: applied node forces and torques, gravity, gyroscopic torques, element internal forces and the
+    /// pressure loads, in velocity coordinates (N, N m), node after node with the fixed nodes left out. The mesh,
+    /// the internal state of its elements included, is unchanged.
+    pub fn residual_forces(&self) -> Result<Vec<f64>, Error> {
+        let (offsets, size) = self.offsets();
+        self.clone().forces(&offsets, size)
+    }
+
     fn check_steppable(&self) -> Result<(Vec<Option<usize>>, usize), Error> {
         let (offsets, size) = self.offsets();
         if size == 0 || (self.elements.is_empty() && self.nodes.iter().all(|n| n.mass == 0.)) {
@@ -1164,73 +1173,6 @@ mod tests {
         }
     }
 
-    /// `ChLoad::LoadIntLoadResidual_F` of a `ChLoaderPressure` (1000 Pa, two points) on an ANCF 3423 shell whose
-    /// second node is fixed, compiled (src/tests/rust/fea-mixed-step.sh --rows): record 3 is the load `Q` of the four
-    /// nodes, record 4 the residual rows of the three free nodes. As compiled, the free nodes 0, 2 and 3 receive the
-    /// rows of the nodes 0, 1 and 2; by default each receives its own. With no fixed node both scatters are the same.
-    #[test]
-    fn pressure_rows_behind_one_fixed_node_match_the_compiled_chload() {
-        use crate::fea::step::Element as Mixed;
-        let rows: Vec<Vec<f64>> = include_str!("../../tests/fea-mixed-rows.csv")
-            .lines()
-            .map(|l| l.split(',').map(|v| v.parse().unwrap()).collect())
-            .collect();
-        let (q, r) = (&rows[0][1..], &rows[1][1..]);
-        let layer = crate::shell_ancf::Layer {
-            thickness: 0.01,
-            angle: 0.,
-            material: crate::shell_ancf::Material::isotropic(500., 1e6, 0.3).unwrap(),
-        };
-        let load = |fixed: usize, pressure: Option<bool>| {
-            let mut mesh: Mesh<Mixed> = Mesh::new_mixed([0.; 3]).unwrap();
-            for (i, p) in [
-                [0., 0., 0.],
-                [0.3, 0., 0.02],
-                [0.3, 0.3, 0.],
-                [0., 0.3, -0.01],
-            ]
-            .iter()
-            .enumerate()
-            {
-                let x = [p[0], p[1], p[2], 0., 0., 1.];
-                mesh.add_node(&x, &[0.; 6], i == fixed).unwrap();
-            }
-            let reference: [f64; 24] = mesh.gather(&[0, 1, 2, 3]).unwrap().try_into().unwrap();
-            let shell =
-                crate::shell_ancf::Element::new(&reference, 0.3, 0.3, &[layer], 0.).unwrap();
-            mesh.add_element(&[0, 1, 2, 3], Mixed::ShellAncf(Box::new(shell)))
-                .unwrap();
-            if let Some(compiled_quirks) = pressure {
-                mesh.add_pressure(0, 1000., 2, compiled_quirks).unwrap();
-            }
-            let (offsets, size) = mesh.offsets();
-            mesh.forces(&offsets, size).unwrap()
-        };
-        // The pressure rows alone: the forces of the loaded mesh less those of the unloaded one.
-        let rows_of = |fixed: usize, compiled_quirks: bool| -> Vec<f64> {
-            let (with, without) = (load(fixed, Some(compiled_quirks)), load(fixed, None));
-            with.iter().zip(&without).map(|(a, b)| a - b).collect()
-        };
-        let compiled = rows_of(1, true);
-        let own = rows_of(1, false);
-        assert_eq!(compiled.len(), 18);
-        for (k, (a, e)) in compiled.iter().zip(&r[..18]).enumerate() {
-            assert!((a - e).abs() < 1e-12, "compiled row {k}: {a} {e}");
-        }
-        let expected: Vec<f64> = [0, 2, 3]
-            .iter()
-            .flat_map(|&n| q[6 * n..6 * n + 6].to_vec())
-            .collect();
-        for (k, (a, e)) in own.iter().zip(&expected).enumerate() {
-            assert!((a - e).abs() < 1e-12, "own row {k}: {a} {e}");
-        }
-        // The two scatters differ exactly in the rows of the nodes behind the fixed one.
-        assert_eq!(compiled[..6], own[..6]);
-        assert!(compiled[6..].iter().zip(&own[6..]).any(|(a, b)| a != b));
-        // Without a fixed node they are the same.
-        assert_eq!(rows_of(9, true), rows_of(9, false));
-    }
-
     fn counting_mesh(singular: bool) -> Mesh<Counting> {
         let mut mesh = Mesh::new(3, [0.; 3]).unwrap();
         let id = mesh.add_node(&[0.; 3], &[0.; 3], false).unwrap();
@@ -1400,6 +1342,47 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// A node 10 mm off its link point: the implicit step asks `Cq v1 = -clamp(C / dt)` with the recovery speed
+    /// `C / dt` = 10 m/s clamped at `RECOVERY_CLAMP` (0.6 m/s, `ChSystem::max_penetration_recovery_speed`), while the
+    /// static solve `Cq dx = -C` removes the whole violation.
+    #[test]
+    fn link_recovery_is_clamped_in_the_step_and_whole_in_the_static_solve() {
+        for implicit in [true, false] {
+            let mut mesh: Mesh<Counting> = Mesh::new_mixed([0.; 3]).unwrap();
+            let body = mesh
+                .add_rotation_node([0.; 3], [1., 0., 0., 0.], [0.; 3], [0.; 3], true)
+                .unwrap();
+            let node = mesh.add_node(&[0.01, 0., 0.], &[0.; 3], false).unwrap();
+            mesh.set_node_mass(node, 2., [[0.; 3]; 3]).unwrap();
+            mesh.add_link(Link::NodeFrame {
+                node,
+                body,
+                position: [0.; 3],
+                rotation: [1., 0., 0., 0.],
+            })
+            .unwrap();
+            let (x, v) = if implicit {
+                mesh.step_chrono_implicit(1e-3).unwrap();
+                let (x, v) = mesh.node(node).unwrap();
+                (x.to_vec(), v.to_vec())
+            } else {
+                mesh.solve_static_linear().unwrap();
+                let (x, v) = mesh.node(node).unwrap();
+                (x.to_vec(), v.to_vec())
+            };
+            let (xe, ve) = if implicit {
+                (0.01 - RECOVERY_CLAMP * 1e-3, -RECOVERY_CLAMP)
+            } else {
+                (0., 0.)
+            };
+            assert!(
+                (x[0] - xe).abs() < 1e-15 && (v[0] - ve).abs() < 1e-15,
+                "{x:?} {v:?}"
+            );
+            assert!(x[1..].iter().chain(&v[1..]).all(|a| *a == 0.));
         }
     }
 

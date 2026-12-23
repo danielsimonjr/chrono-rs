@@ -12428,6 +12428,10 @@ export async function createMixedMesh(source, { gravity = [0, 0, 0] } = {}) {
             check(Number.isInteger(link));
             return read(wasm.fea_step_reaction(link));
         },
+        // The generalized forces of the free coordinates at the current state, node after node (ChSystem::LoadResidual_F).
+        residual() {
+            return read(wasm.fea_step_residual());
+        },
         memoryBytes() {
             return wasm.memory.buffer.byteLength;
         },

@@ -374,6 +374,12 @@ pub extern "C" fn fea_step_state(node: u32) -> usize {
     .unwrap_or(0)
 }
 
+/// The generalized forces of the free coordinates at the current state (`Mesh::residual_forces`), node after node.
+#[no_mangle]
+pub extern "C" fn fea_step_residual() -> usize {
+    with_mesh(|mesh| Ok(publish(mesh.residual_forces()?))).unwrap_or(0)
+}
+
 /// `GetReactionOnNode` of a link after the last step (three values): the force in the link frame of a frame link,
 /// the torque of a slope link.
 #[no_mangle]

@@ -3,11 +3,11 @@
 //! ChTimestepperEulerImplicitLinearized with ChSolverSparseLU (src/tests/rust/fea-mixed-step.sh), replayed by
 //! the mixed mesh of `fea::step`.
 //!
-//! Tolerances, declared before the comparison: the state is solved from a system whose stiffest rows (the 3833
-//! shell, E = 5e7 Pa, 0.02 m) and the link rows make Eigen's SparseLU and the dense LU of the port pivot
-//! differently; the shell meshes of the port already need 1e-8 against Chrono for that reason
-//! (fea_ancf_3833.rs, fea_reissner.rs). Positions and velocities use 1e-9 absolute, the reactions (forces of
-//! about 1 to 10 N) 1e-7 absolute.
+//! Tolerances, declared before the comparison: 1e-9 absolute on positions and velocities and on the reactions
+//! (forces of about 1 to 10 N). The largest errors are 1.7e-10 on the states and 3.8e-10 on the reactions over the
+//! three tables. They come from the order of elimination: the same steps solved in the reversed order of the unknowns
+//! give errors of the same size (step 1: 1.8e-11 and 1.2e-11 on the states, step 40: 2.8e-10 and 3.0e-10 on the
+//! reactions), as Eigen's SparseLU and the dense LU of the port pivot differently on the stiff rows of the 3833 shell.
 use chrono_rs::{
     ancf_core::{solid::Method, Link},
     fea::step::{CorotTetra, Element, Mesh, ReissnerShell},
@@ -20,10 +20,11 @@ use chrono_rs::{
 mod csv;
 
 const STATE_TOL: f64 = 1e-9;
-const REACTION_TOL: f64 = 1e-7;
+const REACTION_TOL: f64 = 1e-9;
 const FIXTURE: &str = include_str!("fea-mixed-step.csv");
 const MATE_FIXTURE: &str = include_str!("fea-mixed-mate.csv");
 const PRESSURE_FIXTURE: &str = include_str!("fea-mixed-pressure.csv");
+const ROWS_FIXTURE: &str = include_str!("fea-mixed-rows.csv");
 
 /// Position-level and velocity-level sizes of a node kind (0 xyz, 1 xyzD, 2 xyzDD, 3 xyzrot, 4 body).
 fn sizes(kind: f64) -> (usize, usize) {
@@ -384,4 +385,65 @@ fn singular_links_are_refused_and_a_singular_step_leaves_the_state() {
     }
     mesh.set_node_mass(lone, 1., [[0.; 3]; 3]).unwrap();
     mesh.step_chrono_implicit(1e-3).unwrap();
+}
+
+/// `ChLoad::LoadIntLoadResidual_F` of a `ChLoaderPressure` (1000 Pa, two points) on an ANCF 3423 shell whose second
+/// node is fixed, compiled (src/tests/rust/fea-mixed-step.sh --rows): record 3 is the load `Q` of the four nodes,
+/// record 4 the residual rows of the three free nodes. As compiled, the free nodes 0, 2 and 3 receive the rows of the
+/// nodes 0, 1 and 2; by default each receives its own. With no fixed node both scatters are the same.
+#[test]
+fn pressure_rows_behind_one_fixed_node_match_the_compiled_chload() {
+    let rows = csv::rows(ROWS_FIXTURE);
+    let (q, r) = (&rows[0][1..], &rows[1][1..]);
+    let layer = shell_ancf::Layer {
+        thickness: 0.01,
+        angle: 0.,
+        material: shell_ancf::Material::isotropic(500., 1e6, 0.3).unwrap(),
+    };
+    let residual = |fixed: usize, pressure: Option<bool>| {
+        let mut mesh = Mesh::new_mixed([0.; 3]).unwrap();
+        let corners = [
+            [0., 0., 0.],
+            [0.3, 0., 0.02],
+            [0.3, 0.3, 0.],
+            [0., 0.3, -0.01],
+        ];
+        for (i, p) in corners.iter().enumerate() {
+            let x = [p[0], p[1], p[2], 0., 0., 1.];
+            mesh.add_node(&x, &[0.; 6], i == fixed).unwrap();
+        }
+        let reference: [f64; 24] = mesh.gather(&[0, 1, 2, 3]).unwrap().try_into().unwrap();
+        let shell = shell_ancf::Element::new(&reference, 0.3, 0.3, &[layer], 0.).unwrap();
+        mesh.add_element(&[0, 1, 2, 3], Element::ShellAncf(Box::new(shell)))
+            .unwrap();
+        if let Some(compiled_quirks) = pressure {
+            mesh.add_pressure(0, 1000., 2, compiled_quirks).unwrap();
+        }
+        mesh.residual_forces().unwrap()
+    };
+    // The pressure rows alone: the residual of the loaded mesh less that of the unloaded one.
+    let rows_of = |fixed: usize, compiled_quirks: bool| -> Vec<f64> {
+        let (with, without) = (
+            residual(fixed, Some(compiled_quirks)),
+            residual(fixed, None),
+        );
+        with.iter().zip(&without).map(|(a, b)| a - b).collect()
+    };
+    let (compiled, own) = (rows_of(1, true), rows_of(1, false));
+    assert_eq!(compiled.len(), 18);
+    for (k, (a, e)) in compiled.iter().zip(&r[..18]).enumerate() {
+        assert!((a - e).abs() < 1e-12, "compiled row {k}: {a} {e}");
+    }
+    let expected: Vec<f64> = [0, 2, 3]
+        .iter()
+        .flat_map(|&n| q[6 * n..6 * n + 6].to_vec())
+        .collect();
+    for (k, (a, e)) in own.iter().zip(&expected).enumerate() {
+        assert!((a - e).abs() < 1e-12, "own row {k}: {a} {e}");
+    }
+    // The two scatters differ exactly in the rows of the nodes behind the fixed one.
+    assert_eq!(compiled[..6], own[..6]);
+    assert!(compiled[6..].iter().zip(&own[6..]).any(|(a, b)| a != b));
+    // Without a fixed node they are the same.
+    assert_eq!(rows_of(9, true), rows_of(9, false));
 }

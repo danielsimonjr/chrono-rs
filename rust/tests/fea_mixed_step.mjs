@@ -2,14 +2,14 @@
 // shell, an ANCF 3833 shell, a Reissner shell and a rigid body joined by ChLinkNodeFrame and ChLinkNodeSlopeFrame,
 // src/tests/rust/fea-mixed-step.sh, with the ChLinkMateFix and ChLoaderPressure variants), the limits of the export
 // and the state after rejected calls.
-// Tolerances as in fea_mixed_step.rs: 1e-9 on positions and velocities, 1e-7 on the reactions (Eigen's SparseLU and
-// the dense LU of the port pivot differently on the stiff shell and link rows).
+// Tolerances as in fea_mixed_step.rs: 1e-9 on positions, velocities and reactions (largest errors 1.7e-10 and 3.8e-10:
+// Eigen's SparseLU and the dense LU of the port eliminate the stiff shell and link rows in another order).
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createMixedMesh } from "../web/chrono.mjs";
 
 const STATE_TOL = 1e-9;
-const REACTION_TOL = 1e-7;
+const REACTION_TOL = 1e-9;
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const table = async name => (await readFile(new URL(name, import.meta.url), "utf8"))
@@ -83,6 +83,27 @@ for (const name of ["fea-mixed-step.csv", "fea-mixed-mate.csv", "fea-mixed-press
     assert.ok(state < STATE_TOL, `state error ${state}`);
     assert.ok(reaction < REACTION_TOL, `reaction error ${reaction}`);
 }
+// ChLoad::LoadIntLoadResidual_F behind one fixed node (fea-mixed-rows.csv): the compiled row shift and the own rows.
+{
+    const [q, r] = (await table("fea-mixed-rows.csv")).map(row => row.slice(1));
+    const residual = async (fixed, compiledQuirks) => {
+        const mesh = await createMixedMesh(module);
+        [[0, 0, 0], [0.3, 0, 0.02], [0.3, 0.3, 0], [0, 0.3, -0.01]].forEach((p, i) =>
+            mesh.addNode("xyzD", { x: [...p, 0, 0, 1], v: [0, 0, 0, 0, 0, 0] }, i === fixed));
+        const layers = [{ thickness: 0.01, angle: 0, density: 500, young: 1e6, poisson: 0.3 }];
+        mesh.addShellAncf([0, 1, 2, 3], { lengthX: 0.3, lengthY: 0.3, layers });
+        const without = mesh.residual();
+        if (compiledQuirks !== undefined) mesh.addPressure(0, 1000, 2, compiledQuirks);
+        return mesh.residual().map((a, k) => a - without[k]);
+    };
+    const compiled = await residual(1, true);
+    const own = await residual(1, false);
+    const expected = [0, 2, 3].flatMap(n => q.slice(6 * n, 6 * n + 6));
+    compiled.forEach((a, k) => assert.ok(Math.abs(a - r[k]) < 1e-12, `compiled row ${k}: ${a} ${r[k]}`));
+    own.forEach((a, k) => assert.ok(Math.abs(a - expected[k]) < 1e-12, `own row ${k}: ${a} ${expected[k]}`));
+    assert.deepEqual(await residual(9, true), await residual(9, false));
+}
+
 const rows = await table("fea-mixed-step.csv");
 const kinds = rows.filter(r => r[0] === 1).map(r => r[2]);
 
