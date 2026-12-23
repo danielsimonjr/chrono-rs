@@ -55,7 +55,7 @@ async function replay(mode, id, solver, psor, steps) {
     return worst;
 }
 
-// Windows end before a body lands again (see nsc_default.rs).
+// Windows end where single-precision Bullet parts from the exact geometry (see nsc_default.rs).
 const [stack, slide, tilt] = [19, [15, 13], 1];
 const closed = 1e-11;
 for (const [id, steps] of [[0, stack], [1, slide[0]], [2, tilt]]) {
@@ -66,7 +66,7 @@ for (const [id, steps] of [[0, stack], [1, slide[1]], [2, tilt]]) {
     const error = await replay(1, id, "chrono-psor", converged, steps);
     assert.ok(error < closed, `converged, scene ${id}: ${error}`);
 }
-// The tilt scene through step 26 at the measured impact deviation of 3.65e-7 (see nsc_default.rs).
+// The tilt scene through step 26 at the 3.65e-7 of the single-precision normal (see nsc_default.rs).
 for (const [mode, psor] of [[0, {}], [1, converged]]) {
     const error = await replay(mode, 2, "chrono-psor", psor, 27);
     assert.ok(error < 3.7e-7, `tilt, mode ${mode}: ${error}`);

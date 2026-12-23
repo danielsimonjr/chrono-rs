@@ -825,7 +825,9 @@ mod recovery_rule_tests {
 }
 
 impl Nsc {
-    /// Overlap in metres that the disk solver does not correct.
+    /// Overlap in metres that the disk solver does not correct. It replaces
+    /// contact persistence: with a zero collision envelope, a face that rests
+    /// at an overlap that rounds to zero loses corners from the contact set.
     pub(crate) const RESTING_OVERLAP: f64 = 1e-6;
 
     /// Target normal velocity for rigid and particle contacts of the disk
@@ -833,7 +835,8 @@ impl Nsc {
     /// (in metres) over one step, clamped by `max_recovery_speed`. As in
     /// ChContactNSC, the gap is multiplied by the reciprocal of the step.
     /// Unlike ChContactNSC, the first micrometre of overlap is left: without
-    /// it the disk solver does not converge on face stacks at exact tangency.
+    /// it a face stack at a zero envelope stands on single edges and the
+    /// step fails (see [Self::RESTING_OVERLAP]).
     pub(crate) fn separation_speed(self, speed: f64, penetration: f64, dt: f64) -> Option<f64> {
         if !speed.is_finite() || !penetration.is_finite() || !dt.is_finite() || dt <= 0. {
             return None;

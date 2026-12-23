@@ -132,8 +132,12 @@ fn converged() -> ChronoPsor {
     }
 }
 
-// Steps compared at 1e-11 in each scene. The stack and the slide diverge where a body lands
-// again (C++ steps 19 and 13 to 15). The impact of the tilt scene (step 1) differs by 3.65e-7.
+// Steps compared at 1e-11 in each scene. The C++ table is unchanged when an initial position
+// changes by one unit in the last place, so the windows do not end at a sensitivity of the C++.
+// At stack step 19 the single-precision Bullet depth is 9.6e-9 m from the exact depth (1.2e-6 m/s).
+// At slide steps 13 (converged) and 15 (50 sweeps), and at tilt step 27, Bullet with zero margin
+// and zero envelope reports no contact for a sphere that overlaps the floor by 1.1 to 3.3 mm.
+// The impact of the tilt scene (step 1) differs by 3.65e-7.
 const STACK: usize = 19;
 const SLIDE: [usize; 2] = [15, 13];
 const TILT: usize = 1;
@@ -190,10 +194,12 @@ fn default_solver_replays_the_converged_stack() {
     assert!(error < TOLERANCE, "{error:e}");
 }
 
-/// The tilt scene through step 26, before its second landing (step 27, where the trajectories
-/// part by 1.09). From the impact at step 1 on, both ChSolverPSOR modes differ from ChronoPsor by
-/// 3.65e-7 (largest at the velocities), with binary inputs and one contact on both sides; the cause
-/// is not identified. The tolerance states that measured deviation.
+/// The tilt scene through step 26, before its second landing (step 27, where the C++ misses the
+/// contact and the trajectories part by 1.09). From the impact at step 1 on, both ChSolverPSOR
+/// modes differ from ChronoPsor by 3.65e-7 rad/s in the spin, 2.8e-7 m/s along x and 7.0e-8 m/s
+/// along z. The cause is the single-precision Bullet of the C++ build: its contact normal is
+/// (-1.2028e-7, 0, 1), so the normal impulse of 2.95 N s has a sideways part and the sticking
+/// condition holds in a tilted frame. The tolerance states that measured deviation.
 #[test]
 fn tilt_replay_within_the_measured_impact_deviation() {
     const TOLERANCE: f64 = 3.7e-7;
@@ -206,7 +212,7 @@ fn tilt_replay_within_the_measured_impact_deviation() {
 /// The impact of the tilt scene bounces with the default restitution: the normal speed after
 /// the step is 0.4f times the approach speed of the start of the step (ChContactNSC.cpp:131-137),
 /// above the 0.15 m/s threshold. ChSolverPSOR returns 0.82500008269090996 m/s here, 7e-8 above
-/// that rebound.
+/// that rebound, because its single-precision contact normal is tilted by 1.2e-7 rad.
 #[test]
 fn tilt_impact_rebounds_with_the_default_restitution() {
     let (mut world, _) = scene(2, Solver::ChronoPsor, converged());
