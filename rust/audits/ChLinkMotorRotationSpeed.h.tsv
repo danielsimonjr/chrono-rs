@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-ChLinkMotorRotationSpeed()	28	rust/src/joints/motor_rotation.rs Joint::rotation_speed	addRotationSpeedMotor, createCopter	rust/tests/motor_rotation_speed.rs + rust/tests/motor_rotation_speed.mjs — Fixed and free stators on a tilted frame; Six-row motor with a frame at Initialize; 240 stepped Little_Hexy steps against the C++.
+ChLinkMotorRotationSpeed()	28	rust/src/joints/motor_rotation.rs Joint::rotation_speed, Joint::rotation_speed_spindle	addRotationSpeedMotor, createCopter	rust/tests/motor_rotation_speed.rs + rust/tests/motor_rotation_speed.mjs + rust/tests/motor_rotation_spindle.rs (not named) — Every spindle constraint; fixed and free stators on a tilted frame; Six-row motor with a frame at Initialize; 240 stepped Little_Hexy steps against the C++.
 ChLinkMotorRotationSpeed(const ChLinkMotorRotationSpeed& other)	29	rust/src/joints/motor_rotation.rs RotationSpeedLink (Copy)	missing	rust/src/joints/motor_rotation.rs tests — Value copy of the link; no JavaScript copy API.
 ~ChLinkMotorRotationSpeed()	30	missing	missing	missing — Rust and Wasm own the system lifetime; no explicit destruction.
 Clone() const	33	rust/src/joints/motor_rotation.rs RotationSpeedLink (Copy)	missing	missing — No virtual clone API.
@@ -7,7 +7,7 @@ SetSpeedFunction(const std::shared_ptr<ChFunction> function)	37	rust/src/joints/
 GetSpeedFunction() const	40	missing	missing	missing — Only a constant speed is held.
 SetAngleOffset(double mo)	43	rust/src/joints/motor_rotation.rs Joint::rotation_speed offset	addRotationSpeedMotor offset	rust/tests/motor_rotation_speed.rs + rust/tests/motor_rotation_speed.mjs — Offsets 0.3 and -0.2 rad, which start the motor at the recovery clamp; kept by the checkpoint.
 GetAngleOffset() const	46	rust/src/joints/motor_rotation.rs Joint::rotation_speed_target	missing	rust/src/joints/motor_rotation.rs tests — Read as part of aux_dt + rot_offset.
-AvoidAngleDrift(bool avoid)	50	rust/src/joints/motor_rotation.rs Joint::rotation_speed (true only)	missing	missing — Drift avoidance off is not ported as such; Drive::rotation with a revolute is the nearest velocity-only drive and is not compared with it.
+AvoidAngleDrift(bool avoid)	50	rust/src/joints/motor_rotation.rs Joint::rotation_speed (true only)	missing	missing — Drift avoidance off is not ported.
 GetMotorTorque() const	53	rust/src/joints/motor_rotation.rs Joint::rotation_speed_torque, Joint::rotation_speed_reaction	rotationSpeedTorque	rust/tests/motor_rotation_torque.rs + rust/tests/motor_rotation_torque.mjs — -react_torque.z with P and r12 at the state after the step, against the compiled table to 7.7e-11 relative.
 Variables()	55	rust/src/joints/motor_rotation.rs RotationSpeedLink::target	missing	rust/tests/robot_copter.rs (not named) — The hidden variable is the integrated angle, advanced by h * speed after each accepted step.
 ArchiveOut(ChArchiveOut& archive_out)	58	rust/src/joints/checkpoint.rs Joint::write, tag 15	missing	rust/src/joints/motor_rotation.rs tests — Binary checkpoint of mate, speed and angle; no C++ JSON archive of this joint.

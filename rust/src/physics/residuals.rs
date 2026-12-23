@@ -32,7 +32,11 @@ impl System {
         mut terms: impl FnMut(usize, usize, &Body) -> [f64; 6],
     ) -> Result<(), Error> {
         let mut next = r.to_vec();
-        let active = self.bodies.iter().enumerate().filter(|(_, b)| !b.fixed);
+        let active = self
+            .bodies
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.is_active());
         for (row, ((id, body), block)) in active.zip(next.as_chunks_mut::<6>().0).enumerate() {
             body.validate()?;
             for (entry, term) in block.iter_mut().zip(terms(id, row, body)) {

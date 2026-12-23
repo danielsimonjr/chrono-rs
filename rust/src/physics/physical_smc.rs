@@ -6,7 +6,8 @@
 //! overlap in m and `vn` the normal component of `vel2 − vel1` in m/s. Above the slip threshold of ChSystemSMC the
 //! tangential force opposes the slip velocity `vt`: `min(s (kt h + gt) |vt|, μ · normal)`, with `h` the step of the
 //! OneStep model in s or zero for the None model. The torque is always zero. The composite coefficients are the
-//! `float` fields of ChContactMaterialCompositeSMC, so every value is rounded to f32 before use, as in C++.
+//! `float` fields of ChContactMaterialCompositeSMC, the record [CompositeSmc].
+use super::contact_material::CompositeSmc;
 use crate::math::Vec3;
 
 /// `ChContactForcePhysicalSMC::Law`: the dependence of the force on the overlap.
@@ -51,31 +52,6 @@ impl Default for PhysicalSmcSettings {
     }
 }
 
-/// The fields of ChContactMaterialCompositeSMC that the law reads. Each is stored as f32 in C++; the law rounds them.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct PhysicalSmcComposite {
-    /// Normal stiffness `kn`, positive.
-    pub kn: f64,
-    /// Normal damping `gn`, not negative.
-    pub gn: f64,
-    /// Tangential stiffness `kt`, not negative.
-    pub kt: f64,
-    /// Tangential damping `gt`, not negative.
-    pub gt: f64,
-    /// Friction coefficient `mu_eff`, not negative.
-    pub mu: f64,
-    /// `adhesion_eff` in N; must round to zero.
-    pub adhesion: f64,
-    /// `adhesionMultDMT_eff`; must round to zero.
-    pub adhesion_dmt: f64,
-    /// `adhesionSPerko_eff`; must round to zero.
-    pub adhesion_perko: f64,
-    /// `muRoll_eff`; must round to zero.
-    pub rolling: f64,
-    /// `muSpin_eff`; must round to zero.
-    pub spinning: f64,
-}
-
 /// The `std::invalid_argument` cases of `CalculateForceTorque`, in the order in which C++ checks them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PhysicalSmcError {
@@ -96,10 +72,6 @@ pub enum PhysicalSmcError {
     NotFinite,
 }
 
-fn single(value: f64) -> f64 {
-    f64::from(value as f32)
-}
-
 /// `ChContactForcePhysicalSMC::CalculateForceTorque`: the force in N on object 2, along `normal` (from object 1 to
 /// object 2, used as given without normalization), for the overlap `delta` in m and the velocities of the two contact
 /// points in m/s. The torque of C++ is always zero and is not returned. Positions, effective radius and masses are
@@ -107,13 +79,13 @@ fn single(value: f64) -> f64 {
 pub fn physical_smc_force(
     law: PhysicalSmcLaw,
     settings: PhysicalSmcSettings,
-    composite: PhysicalSmcComposite,
+    composite: &CompositeSmc,
     normal: Vec3,
     vel1: Vec3,
     vel2: Vec3,
     delta: f64,
 ) -> Result<Vec3, PhysicalSmcError> {
-    let mu = single(composite.mu);
+    let mu = f64::from(composite.mu_eff);
     if !mu.is_finite() || mu < 0. {
         return Err(PhysicalSmcError::Friction);
     }
@@ -124,20 +96,19 @@ pub fn physical_smc_force(
         (composite.gt, false, PhysicalSmcError::TangentialDamping),
     ];
     for (value, positive, error) in checks {
-        let value = single(value);
+        let value = f64::from(value);
         if !value.is_finite() || if positive { value <= 0. } else { value < 0. } {
             return Err(error);
         }
     }
     let extras = [
-        composite.adhesion,
-        composite.adhesion_dmt,
-        composite.adhesion_perko,
-        composite.rolling,
-        composite.spinning,
+        composite.adhesion_eff,
+        composite.adhesion_mult_dmt_eff,
+        composite.adhesion_s_perko_eff,
+        composite.mu_roll_eff,
+        composite.mu_spin_eff,
     ];
-    if settings.tangential == TangentialModel::MultiStep || extras.iter().any(|&v| single(v) != 0.)
-    {
+    if settings.tangential == TangentialModel::MultiStep || extras.iter().any(|&v| v != 0.) {
         return Err(PhysicalSmcError::Unsupported);
     }
     if !(normal.is_finite() && vel1.is_finite() && vel2.is_finite() && delta.is_finite())
@@ -150,10 +121,10 @@ pub fn physical_smc_force(
         return Ok(Vec3::ZERO);
     }
     let (kn, gn, kt, gt) = (
-        single(composite.kn),
-        single(composite.gn),
-        single(composite.kt),
-        single(composite.gt),
+        f64::from(composite.kn),
+        f64::from(composite.gn),
+        f64::from(composite.kt),
+        f64::from(composite.gt),
     );
     let relative = vel2 - vel1;
     let vn = relative.dot(normal);
@@ -181,13 +152,13 @@ pub fn physical_smc_force(
 mod tests {
     use super::*;
 
-    fn composite() -> PhysicalSmcComposite {
-        PhysicalSmcComposite {
+    fn composite() -> CompositeSmc {
+        CompositeSmc {
             kn: 1e5,
             gn: 10.,
             kt: 2e4,
             gt: 5.,
-            mu: 0.5,
+            mu_eff: 0.5,
             ..Default::default()
         }
     }
@@ -202,7 +173,7 @@ mod tests {
         let hooke = physical_smc_force(
             PhysicalSmcLaw::Hooke,
             settings,
-            composite(),
+            &composite(),
             n,
             Vec3::ZERO,
             v2,
@@ -214,7 +185,7 @@ mod tests {
         let hertz = physical_smc_force(
             PhysicalSmcLaw::Hertz,
             settings,
-            composite(),
+            &composite(),
             n,
             Vec3::ZERO,
             v2,
@@ -224,14 +195,14 @@ mod tests {
         // √δ = 0.02: normal 0.02 * (40 + 2) = 0.84 N; friction 0.02 * 205 * 0.1 = 0.41 N, below the cap of 0.42 N.
         assert!((hertz - Vec3::new(-0.41, 0., 0.84)).norm() < 1e-11);
         // A friction of 0.125 (exact in f32) caps the slip force at 0.105 N.
-        let low = PhysicalSmcComposite {
-            mu: 0.125,
+        let low = CompositeSmc {
+            mu_eff: 0.125,
             ..composite()
         };
         let capped = physical_smc_force(
             PhysicalSmcLaw::Hertz,
             settings,
-            low,
+            &low,
             n,
             Vec3::ZERO,
             v2,
@@ -244,11 +215,11 @@ mod tests {
     #[test]
     fn rejections_follow_the_order_of_cpp() {
         let s = PhysicalSmcSettings::default();
-        let call = |c: PhysicalSmcComposite| {
+        let call = |c: CompositeSmc| {
             physical_smc_force(
                 PhysicalSmcLaw::Hooke,
                 s,
-                c,
+                &c,
                 Vec3::Z,
                 Vec3::ZERO,
                 Vec3::X,
@@ -257,23 +228,29 @@ mod tests {
         };
         let c = composite();
         assert_eq!(
-            call(PhysicalSmcComposite {
-                mu: -1.,
+            call(CompositeSmc {
+                mu_eff: -1.,
                 kn: 0.,
                 ..c
             }),
             Err(PhysicalSmcError::Friction)
         );
         assert_eq!(
-            call(PhysicalSmcComposite { kn: 1e-46, ..c }),
+            call(CompositeSmc {
+                kn: 1e-46_f64 as f32,
+                ..c
+            }),
             Err(PhysicalSmcError::NormalStiffness)
         );
         assert_eq!(
-            call(PhysicalSmcComposite { kn: 1e39, ..c }),
+            call(CompositeSmc {
+                kn: 1e39_f64 as f32,
+                ..c
+            }),
             Err(PhysicalSmcError::NormalStiffness)
         );
         assert_eq!(
-            call(PhysicalSmcComposite {
+            call(CompositeSmc {
                 gn: -1.,
                 kt: -1.,
                 ..c
@@ -281,24 +258,27 @@ mod tests {
             Err(PhysicalSmcError::NormalDamping)
         );
         assert_eq!(
-            call(PhysicalSmcComposite {
-                kt: f64::INFINITY,
+            call(CompositeSmc {
+                kt: f32::INFINITY,
                 ..c
             }),
             Err(PhysicalSmcError::TangentialStiffness)
         );
         assert_eq!(
-            call(PhysicalSmcComposite { gt: f64::NAN, ..c }),
+            call(CompositeSmc { gt: f32::NAN, ..c }),
             Err(PhysicalSmcError::TangentialDamping)
         );
         assert_eq!(
-            call(PhysicalSmcComposite { spinning: 0.1, ..c }),
+            call(CompositeSmc {
+                mu_spin_eff: 0.1,
+                ..c
+            }),
             Err(PhysicalSmcError::Unsupported)
         );
         // -1e-50 rounds to -0 in f32, which equals zero.
         assert_eq!(
-            call(PhysicalSmcComposite {
-                adhesion: -1e-50,
+            call(CompositeSmc {
+                adhesion_eff: -1e-50_f64 as f32,
                 ..c
             }),
             Ok(Vec3::ZERO)
@@ -311,7 +291,7 @@ mod tests {
             physical_smc_force(
                 PhysicalSmcLaw::Hertz,
                 multi,
-                c,
+                &c,
                 Vec3::Z,
                 Vec3::ZERO,
                 Vec3::X,
@@ -323,7 +303,7 @@ mod tests {
             physical_smc_force(
                 PhysicalSmcLaw::Hertz,
                 s,
-                c,
+                &c,
                 Vec3::Z,
                 Vec3::ZERO,
                 Vec3::X,

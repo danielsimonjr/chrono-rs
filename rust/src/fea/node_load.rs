@@ -317,9 +317,11 @@ impl NodeBushing {
     /// `ChLoadContainer`: `Q` at the states, the matrix `dt R + dt² K` of the forward differences of 1e-8 of
     /// `ChLoadCustomMultiple::ComputeJacobian` (`R = -dQ/dv`, `K = -dQ/dx`, both computed in `ChLoadBase::Update`)
     /// and the trial plastic deformation. The compiled load applies the `Q` of its last `ComputeQ` call, at the angular
-    /// velocity of B (node axes, z) plus 1e-8 rad/s, because `ChLoadBase::Update` does not evaluate `Q` again after
-    /// the Jacobian; that relative change of about 1e-8 is below the rounding noise of the forward differences, so the
-    /// port applies `Q` at the state.
+    /// velocity of B (node axes, z) plus 1e-8 rad/s, because `ChLoadBase::Update` (ChLoad.cpp:45-51) does not evaluate
+    /// `Q` again after the Jacobian. That change is observable: GetContactForce of a stepped ChShaftsElasticGear shows
+    /// it (tests/shafts_elastic_gear_step.rs), and a damper turns a body at rest by it (tests/loads_update_state.rs).
+    /// [crate::loads::Bushing::compiled_quirks] applies `Q` there; the node bushing leaves that option false, so `Q` is
+    /// at the state.
     pub(crate) fn step_terms(
         &self,
         a: &State,

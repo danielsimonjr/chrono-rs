@@ -36,6 +36,11 @@ fn orientation(body: &Body) -> Option<Quat> {
 }
 
 impl Link {
+    /// The bodies A and B of the torsion link (ChLink::GetBody1 and GetBody2), as given to the constructor.
+    pub fn bodies(&self) -> [usize; 2] {
+        [self.a, self.b]
+    }
+
     /// Set zero deflection at the supplied pose. The world axis follows body A
     /// thereafter. Stiffness is in N m/rad and damping is in N m s/rad.
     pub fn torsion(

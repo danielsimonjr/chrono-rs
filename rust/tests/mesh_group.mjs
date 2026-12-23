@@ -3,6 +3,13 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
 
+// The generator of this scene uses no envelope unless a case sets one.
+function addSharp(world, spec = {}) {
+    const id = world.addBody(spec);
+    world.setCollisionEnvelope(id, 0);
+    return id;
+}
+
 const world = await createSystem(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const h = 1/2048;
@@ -36,7 +43,7 @@ function scene(mode, order, radii = [1/16,1/16,1/16]) {
             if (mode === 2) speed = -8;
         }
         const triangles = points.map((_,i) => [3*i,3*i+1,3*i+2]);
-        const id = world.addBody({ mass: 2, inertia: [2,2,2], fixed: moving && role !== 1,
+        const id = addSharp(world, { mass: 2, inertia: [2,2,2], fixed: moving && role !== 1,
             position: [0,0,z], mesh: { vertices: points.flat(), triangles, sweepRadius: radii[role] } });
         if (speed) world.setVelocity(id, [0,0,speed]);
         if (mode === 3 && role === 1) world.setCollisionFilter(id, 0, 0xfffd);

@@ -14,6 +14,8 @@ const ELASTICITY: HertzMaterial = HertzMaterial {
 
 fn scene() -> System {
     let mut world = System::new(Vec3::ZERO);
+    // The closed form uses the radius of the sphere pair (the analytic path).
+    world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
     assert!(world.set_hertz(true));
     for sign in [1., -1.] {
         let mut ball = Body::new(1., (sign * 0.625) * Vec3::Y).unwrap();

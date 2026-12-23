@@ -1094,3 +1094,251 @@ unimog	U401_RigidTire	Contact Material|Coefficients|Normal Stiffness	n	200000
 unimog	U401_RigidTire	Contact Material|Coefficients|Normal Damping	n	40
 unimog	U401_RigidTire	Contact Material|Coefficients|Tangential Stiffness	n	200000
 unimog	U401_RigidTire	Contact Material|Coefficients|Tangential Damping	n	20
+man	MAN_TMeasyTire	Name	s	MAN_TMeasyTire
+man	MAN_TMeasyTire	Type	s	Tire
+man	MAN_TMeasyTire	Template	s	TMeasyTire
+man	MAN_TMeasyTire	Design|Mass [kg]	n	104
+man	MAN_TMeasyTire	Design|Inertia [kg.m2]	v	17.859999999999999,31.66,17.859999999999999
+man	MAN_TMeasyTire	Design|Unloaded Radius [m]	n	0.629
+man	MAN_TMeasyTire	Design|Rim Radius [m]	n	0.254
+man	MAN_TMeasyTire	Design|Width [m]	n	0.38500000000000001
+man	MAN_TMeasyTire	Parameters|Vertical|Nominal Vertical Force [N]	n	16126.055615054249
+man	MAN_TMeasyTire	Parameters|Vertical|Maximum Vertical Force [N]	n	56441.194652689868
+man	MAN_TMeasyTire	Parameters|Vertical|Vertical Tire Stiffness [N/m]	n	817500
+man	MAN_TMeasyTire	Parameters|Vertical|Tire Vertical Damping [Ns/m]	n	9220.6290457864106
+man	MAN_TMeasyTire	Parameters|Vertical|Tire Bottoming Radius [m]	n	0.26400000000000001
+man	MAN_TMeasyTire	Parameters|Vertical|Tire Bottoming Stiffness [N/m]	n	4087500
+man	MAN_TMeasyTire	Parameters|Longitudinal|Initial Slopes dFx/dsx [N]	v	286663.21503545035,468626.40138459945
+man	MAN_TMeasyTire	Parameters|Longitudinal|Maximum Fx Load [N]	v	14507.805934083553,25076.339002521658
+man	MAN_TMeasyTire	Parameters|Longitudinal|Sliding Fx Load [N]	v	7447.4962647005041,13658.446584838646
+man	MAN_TMeasyTire	Parameters|Longitudinal|Slip sx at Maximum Fx	v	0.10811,0.12389
+man	MAN_TMeasyTire	Parameters|Longitudinal|Slip sx where sliding begins	v	0.66666999999999998,0.66666999999999998
+man	MAN_TMeasyTire	Parameters|Lateral|Initial Slopes dFy/dsy [N]	v	119353.77542370101,220943.08798185826
+man	MAN_TMeasyTire	Parameters|Lateral|Maximum Fy Load [N]	v	12235.805958478562,23424.063344203201
+man	MAN_TMeasyTire	Parameters|Lateral|Sliding Fy Load [N]	v	11010.225731734439,21066.756534394572
+man	MAN_TMeasyTire	Parameters|Lateral|Slip sy at Maximum Fy	v	0.33167000000000002,0.33216000000000001
+man	MAN_TMeasyTire	Parameters|Lateral|Slip sy where sliding begins	v	1.0296000000000001,1.0296000000000001
+man	MAN_TMeasyTire	Parameters|Aligning|Normalized Trail at Zero Slip sy	v	0.17799999999999999,0.19
+man	MAN_TMeasyTire	Parameters|Aligning|Slip sy where Trail Changes Sign	v	0.36484,0.36537999999999998
+man	MAN_TMeasyTire	Parameters|Aligning|Slip sy where Trail Tends to Zero	v	1.0296000000000001,1.0296000000000001
+man	MAN_TMeasyTire	Coefficient of Friction	n	0.80000000000000004
+man	MAN_TMeasyTire	Rolling Resistance Coefficient	n	0.014999999999999999
+man	MAN_TMsimpleTire	Name	s	MAN_TMsimpleTire
+man	MAN_TMsimpleTire	Type	s	Tire
+man	MAN_TMsimpleTire	Template	s	TMsimpleTire
+man	MAN_TMsimpleTire	Design|Mass [kg]	n	104
+man	MAN_TMsimpleTire	Design|Inertia [kg.m2]	v	17.859999999999999,31.66,17.859999999999999
+man	MAN_TMsimpleTire	Design|Unloaded Radius [m]	n	0.629
+man	MAN_TMsimpleTire	Design|Rim Radius [m]	n	0.254
+man	MAN_TMsimpleTire	Design|Width [m]	n	0.38500000000000001
+man	MAN_TMsimpleTire	Parameters|Vertical|Nominal Vertical Force [N]	n	16126.055615054249
+man	MAN_TMsimpleTire	Parameters|Vertical|Maximum Vertical Force [N]	n	56441.194652689868
+man	MAN_TMsimpleTire	Parameters|Vertical|Vertical Tire Stiffness [N/m]	n	817500
+man	MAN_TMsimpleTire	Parameters|Vertical|Vertical Tire Damping [Ns/m]	n	9220.6290457864106
+man	MAN_TMsimpleTire	Parameters|Vertical|Tire Bottoming Radius [m]	n	0.26400000000000001
+man	MAN_TMsimpleTire	Parameters|Vertical|Tire Bottoming Stiffness [N/m]	n	4087500
+man	MAN_TMsimpleTire	Parameters|Longitudinal|Initial Slopes dFx/dsx [N]	v	309099.39621267532,487926.06474469643
+man	MAN_TMsimpleTire	Parameters|Longitudinal|Maximum Fx Load [N]	v	14744.375169956402,25652.684230203697
+man	MAN_TMsimpleTire	Parameters|Longitudinal|Sliding Fx Load [N]	v	8429.5730516573076,15647.756805511739
+man	MAN_TMsimpleTire	Parameters|Lateral|Initial Slopes dFy/dsy [N]	v	110289.31956247902,207171.43648660192
+man	MAN_TMsimpleTire	Parameters|Lateral|Maximum Fy Load [N]	v	12247.416718521401,23451.800159861094
+man	MAN_TMsimpleTire	Parameters|Lateral|Sliding Fy Load [N]	v	11084.88936923214,21155.449840277368
+man	MAN_TMsimpleTire	Coefficient of Friction	n	0.80000000000000004
+man	MAN_TMsimpleTire	Rolling Resistance Coefficient	n	0.014999999999999999
+mrole	mrole_TMeasyTire	Name	s	mrole_TMeasyTire
+mrole	mrole_TMeasyTire	Type	s	Tire
+mrole	mrole_TMeasyTire	Template	s	TMeasyTire
+mrole	mrole_TMeasyTire	Design|Mass [kg]	n	105
+mrole	mrole_TMeasyTire	Design|Inertia [kg.m2]	v	21.719999999999999,38.740000000000002,21.719999999999999
+mrole	mrole_TMeasyTire	Design|Unloaded Radius [m]	n	0.67490000000000006
+mrole	mrole_TMeasyTire	Design|Rim Radius [m]	n	0.34289999999999998
+mrole	mrole_TMeasyTire	Design|Width [m]	n	0.41499999999999998
+mrole	mrole_TMeasyTire	Parameters|Vertical|Nominal Vertical Force [N]	n	22072.5
+mrole	mrole_TMeasyTire	Parameters|Vertical|Maximum Vertical Force [N]	n	77253.75
+mrole	mrole_TMeasyTire	Parameters|Vertical|Vertical Tire Stiffness [N/m]	n	831042.92168674699
+mrole	mrole_TMeasyTire	Parameters|Vertical|Tire Vertical Damping [Ns/m]	n	9341.2797183848652
+mrole	mrole_TMeasyTire	Parameters|Vertical|Tire Bottoming Radius [m]	n	0.35289999999999999
+mrole	mrole_TMeasyTire	Parameters|Vertical|Tire Bottoming Stiffness [N/m]	n	4155214.6084337351
+mrole	mrole_TMeasyTire	Parameters|Longitudinal|Initial Slopes dFx/dsx [N]	v	392369.58899999998,641431.26449999993
+mrole	mrole_TMeasyTire	Parameters|Longitudinal|Maximum Fx Load [N]	v	19857.524624999998,34323.178950000001
+mrole	mrole_TMeasyTire	Parameters|Longitudinal|Sliding Fx Load [N]	v	10193.742675,18694.966049999999
+mrole	mrole_TMeasyTire	Parameters|Longitudinal|Slip sx at Maximum Fx	v	0.10811,0.12389
+mrole	mrole_TMeasyTire	Parameters|Longitudinal|Slip sx where sliding begins	v	0.66666999999999998,0.66666999999999998
+mrole	mrole_TMeasyTire	Parameters|Lateral|Initial Slopes dFy/dsy [N]	v	163365.19425,302415.32250000001
+mrole	mrole_TMeasyTire	Parameters|Lateral|Maximum Fy Load [N]	v	16747.730100000001,32061.6306
+mrole	mrole_TMeasyTire	Parameters|Lateral|Sliding Fy Load [N]	v	15070.2201,28835.072550000001
+mrole	mrole_TMeasyTire	Parameters|Lateral|Slip sy at Maximum Fy	v	0.33167000000000002,0.33216000000000001
+mrole	mrole_TMeasyTire	Parameters|Lateral|Slip sy where sliding begins	v	1.0296000000000001,1.0296000000000001
+mrole	mrole_TMeasyTire	Parameters|Aligning|Normalized Trail at Zero Slip sy	v	0.17799999999999999,0.19
+mrole	mrole_TMeasyTire	Parameters|Aligning|Slip sy where Trail Changes Sign	v	0.36484,0.36537999999999998
+mrole	mrole_TMeasyTire	Parameters|Aligning|Slip sy where Trail Tends to Zero	v	1.0296000000000001,1.0296000000000001
+mrole	mrole_TMeasyTire	Coefficient of Friction	n	0.80000000000000004
+mrole	mrole_TMeasyTire	Rolling Resistance Coefficient	n	0.014999999999999999
+mrole	mrole_TMeasyTireSoil	Name	s	mrole_TMeasyTireSoil
+mrole	mrole_TMeasyTireSoil	Type	s	Tire
+mrole	mrole_TMeasyTireSoil	Template	s	TMeasyTire
+mrole	mrole_TMeasyTireSoil	Design|Mass [kg]	n	105
+mrole	mrole_TMeasyTireSoil	Design|Inertia [kg.m2]	v	21.719999999999999,38.740000000000002,21.719999999999999
+mrole	mrole_TMeasyTireSoil	Design|Unloaded Radius [m]	n	0.67490000000000006
+mrole	mrole_TMeasyTireSoil	Design|Rim Radius [m]	n	0.34289999999999998
+mrole	mrole_TMeasyTireSoil	Design|Width [m]	n	0.41499999999999998
+mrole	mrole_TMeasyTireSoil	Parameters|Vertical|Nominal Vertical Force [N]	n	14316.714647944287
+mrole	mrole_TMeasyTireSoil	Parameters|Vertical|Maximum Vertical Force [N]	n	50108.501267805004
+mrole	mrole_TMeasyTireSoil	Parameters|Vertical|Vertical Tire Stiffness [N/m]	n	831042.92168674699
+mrole	mrole_TMeasyTireSoil	Parameters|Vertical|Tire Vertical Damping [Ns/m]	n	9341.2797183848652
+mrole	mrole_TMeasyTireSoil	Parameters|Vertical|Tire Bottoming Radius [m]	n	0.35289999999999999
+mrole	mrole_TMeasyTireSoil	Parameters|Vertical|Tire Bottoming Stiffness [N/m]	n	4155214.6084337351
+mrole	mrole_TMeasyTireSoil	Parameters|Longitudinal|Initial Slopes dFx/dsx [N]	v	254499.6462677168,416046.59101219056
+mrole	mrole_TMeasyTireSoil	Parameters|Longitudinal|Maximum Fx Load [N]	v	12880.032333023077,22262.777611846326
+mrole	mrole_TMeasyTireSoil	Parameters|Longitudinal|Sliding Fx Load [N]	v	6611.8883258601109,12125.970972515852
+mrole	mrole_TMeasyTireSoil	Parameters|Longitudinal|Slip sx at Maximum Fx	v	0.10811,0.12389
+mrole	mrole_TMeasyTireSoil	Parameters|Longitudinal|Slip sx where sliding begins	v	0.66666999999999998,0.66666999999999998
+mrole	mrole_TMeasyTireSoil	Parameters|Lateral|Initial Slopes dFy/dsy [N]	v	105962.30012383005,196153.30739148468
+mrole	mrole_TMeasyTireSoil	Parameters|Lateral|Maximum Fy Load [N]	v	10862.950406274207,20795.887029017955
+mrole	mrole_TMeasyTireSoil	Parameters|Lateral|Sliding Fy Load [N]	v	9774.8800930304424,18703.069681781461
+mrole	mrole_TMeasyTireSoil	Parameters|Lateral|Slip sy at Maximum Fy	v	0.33167000000000002,0.33216000000000001
+mrole	mrole_TMeasyTireSoil	Parameters|Lateral|Slip sy where sliding begins	v	1.0296000000000001,1.0296000000000001
+mrole	mrole_TMeasyTireSoil	Parameters|Aligning|Normalized Trail at Zero Slip sy	v	0.17799999999999999,0.19
+mrole	mrole_TMeasyTireSoil	Parameters|Aligning|Slip sy where Trail Changes Sign	v	0.36484,0.36537999999999998
+mrole	mrole_TMeasyTireSoil	Parameters|Aligning|Slip sy where Trail Tends to Zero	v	1.0296000000000001,1.0296000000000001
+mrole	mrole_TMeasyTireSoil	Coefficient of Friction	n	0.80000000000000004
+mrole	mrole_TMeasyTireSoil	Rolling Resistance Coefficient	n	0.014999999999999999
+mrole	mrole_TMeasyTireSand	Name	s	mrole_TMeasyTireSand
+mrole	mrole_TMeasyTireSand	Type	s	Tire
+mrole	mrole_TMeasyTireSand	Template	s	TMeasyTire
+mrole	mrole_TMeasyTireSand	Design|Mass [kg]	n	105
+mrole	mrole_TMeasyTireSand	Design|Inertia [kg.m2]	v	21.719999999999999,38.740000000000002,21.719999999999999
+mrole	mrole_TMeasyTireSand	Design|Unloaded Radius [m]	n	0.67490000000000006
+mrole	mrole_TMeasyTireSand	Design|Rim Radius [m]	n	0.34289999999999998
+mrole	mrole_TMeasyTireSand	Design|Width [m]	n	0.41499999999999998
+mrole	mrole_TMeasyTireSand	Parameters|Vertical|Nominal Vertical Force [N]	n	10030.987524192653
+mrole	mrole_TMeasyTireSand	Parameters|Vertical|Maximum Vertical Force [N]	n	35108.456334674287
+mrole	mrole_TMeasyTireSand	Parameters|Vertical|Vertical Tire Stiffness [N/m]	n	831042.92168674699
+mrole	mrole_TMeasyTireSand	Parameters|Vertical|Tire Vertical Damping [Ns/m]	n	9341.2797183848652
+mrole	mrole_TMeasyTireSand	Parameters|Vertical|Tire Bottoming Radius [m]	n	0.35289999999999999
+mrole	mrole_TMeasyTireSand	Parameters|Vertical|Tire Bottoming Stiffness [N/m]	n	4155214.6084337351
+mrole	mrole_TMeasyTireSand	Parameters|Longitudinal|Initial Slopes dFx/dsx [N]	v	178314.84662505827,291502.50365054334
+mrole	mrole_TMeasyTireSand	Parameters|Longitudinal|Maximum Fx Load [N]	v	9024.3779261399195,15598.386219870059
+mrole	mrole_TMeasyTireSand	Parameters|Longitudinal|Sliding Fx Load [N]	v	4632.6109682978931,8496.045813240693
+mrole	mrole_TMeasyTireSand	Parameters|Longitudinal|Slip sx at Maximum Fx	v	0.10811,0.12389
+mrole	mrole_TMeasyTireSand	Parameters|Longitudinal|Slip sx where sliding begins	v	0.66666999999999998,0.66666999999999998
+mrole	mrole_TMeasyTireSand	Parameters|Lateral|Initial Slopes dFy/dsy [N]	v	74242.347962807078,137434.56006896353
+mrole	mrole_TMeasyTireSand	Parameters|Lateral|Maximum Fy Load [N]	v	7611.1120938564172,14570.61123814128
+mrole	mrole_TMeasyTireSand	Parameters|Lateral|Sliding Fy Load [N]	v	6848.7570420177763,13104.281481854799
+mrole	mrole_TMeasyTireSand	Parameters|Lateral|Slip sy at Maximum Fy	v	0.33167000000000002,0.33216000000000001
+mrole	mrole_TMeasyTireSand	Parameters|Lateral|Slip sy where sliding begins	v	1.0296000000000001,1.0296000000000001
+mrole	mrole_TMeasyTireSand	Parameters|Aligning|Normalized Trail at Zero Slip sy	v	0.17799999999999999,0.19
+mrole	mrole_TMeasyTireSand	Parameters|Aligning|Slip sy where Trail Changes Sign	v	0.36484,0.36537999999999998
+mrole	mrole_TMeasyTireSand	Parameters|Aligning|Slip sy where Trail Tends to Zero	v	1.0296000000000001,1.0296000000000001
+mrole	mrole_TMeasyTireSand	Coefficient of Friction	n	0.80000000000000004
+mrole	mrole_TMeasyTireSand	Rolling Resistance Coefficient	n	0.014999999999999999
+uaz	UAZBUS_TMeasyTireFront	Name	s	UAZBUS_TMeasyTireFront
+uaz	UAZBUS_TMeasyTireFront	Type	s	Tire
+uaz	UAZBUS_TMeasyTireFront	Template	s	TMeasyTire
+uaz	UAZBUS_TMeasyTireFront	Design|Mass [kg]	n	37.600000000000001
+uaz	UAZBUS_TMeasyTireFront	Design|Inertia [kg.m2]	v	3.8399999999999999,6.6900000000000004,3.8399999999999999
+uaz	UAZBUS_TMeasyTireFront	Design|Unloaded Radius [m]	n	0.37195
+uaz	UAZBUS_TMeasyTireFront	Design|Rim Radius [m]	n	0.20319999999999999
+uaz	UAZBUS_TMeasyTireFront	Design|Width [m]	n	0.22500000000000001
+uaz	UAZBUS_TMeasyTireFront	Parameters|Vertical|Nominal Vertical Force [N]	n	3230.4539107717214
+uaz	UAZBUS_TMeasyTireFront	Parameters|Vertical|Maximum Vertical Force [N]	n	11306.588687701025
+uaz	UAZBUS_TMeasyTireFront	Parameters|Vertical|Vertical Tire Stiffness [N/m]	n	526833.33333333326
+uaz	UAZBUS_TMeasyTireFront	Parameters|Vertical|Tire Vertical Damping [Ns/m]	n	4450.7227877428331
+uaz	UAZBUS_TMeasyTireFront	Parameters|Vertical|Tire Bottoming Radius [m]	n	0.2132
+uaz	UAZBUS_TMeasyTireFront	Parameters|Vertical|Tire Bottoming Stiffness [N/m]	n	2634166.666666666
+uaz	UAZBUS_TMeasyTireFront	Parameters|Longitudinal|Initial Slopes dFx/dsx [N]	v	57425.840899442424,93877.636737808367
+uaz	UAZBUS_TMeasyTireFront	Parameters|Longitudinal|Maximum Fx Load [N]	v	2906.277860825779,5023.4204403282429
+uaz	UAZBUS_TMeasyTireFront	Parameters|Longitudinal|Sliding Fx Load [N]	v	1491.9205296117041,2736.1298533454324
+uaz	UAZBUS_TMeasyTireFront	Parameters|Longitudinal|Slip sx at Maximum Fx	v	0.10811,0.12389
+uaz	UAZBUS_TMeasyTireFront	Parameters|Longitudinal|Slip sx where sliding begins	v	0.66666999999999998,0.66666999999999998
+uaz	UAZBUS_TMeasyTireFront	Parameters|Lateral|Initial Slopes dFy/dsy [N]	v	23909.558529794744,44260.44903148336
+uaz	UAZBUS_TMeasyTireFront	Parameters|Lateral|Maximum Fy Load [N]	v	2451.1392093371514,4692.4281326305718
+uaz	UAZBUS_TMeasyTireFront	Parameters|Lateral|Sliding Fy Load [N]	v	2205.6247121185006,4220.2003799539616
+uaz	UAZBUS_TMeasyTireFront	Parameters|Lateral|Slip sy at Maximum Fy	v	0.33167000000000002,0.33216000000000001
+uaz	UAZBUS_TMeasyTireFront	Parameters|Lateral|Slip sy where sliding begins	v	1.0296000000000001,1.0296000000000001
+uaz	UAZBUS_TMeasyTireFront	Parameters|Aligning|Normalized Trail at Zero Slip sy	v	0.17799999999999999,0.19
+uaz	UAZBUS_TMeasyTireFront	Parameters|Aligning|Slip sy where Trail Changes Sign	v	0.36484,0.36537999999999998
+uaz	UAZBUS_TMeasyTireFront	Parameters|Aligning|Slip sy where Trail Tends to Zero	v	1.0296000000000001,1.0296000000000001
+uaz	UAZBUS_TMeasyTireFront	Coefficient of Friction	n	0.80000000000000004
+uaz	UAZBUS_TMeasyTireFront	Rolling Resistance Coefficient	n	0.014999999999999999
+uaz	UAZBUS_TMeasyTireRear	Name	s	UAZBUS_TMeasyTireRear
+uaz	UAZBUS_TMeasyTireRear	Type	s	Tire
+uaz	UAZBUS_TMeasyTireRear	Template	s	TMeasyTire
+uaz	UAZBUS_TMeasyTireRear	Design|Mass [kg]	n	37.600000000000001
+uaz	UAZBUS_TMeasyTireRear	Design|Inertia [kg.m2]	v	3.8399999999999999,6.6900000000000004,3.8399999999999999
+uaz	UAZBUS_TMeasyTireRear	Design|Unloaded Radius [m]	n	0.37195
+uaz	UAZBUS_TMeasyTireRear	Design|Rim Radius [m]	n	0.20319999999999999
+uaz	UAZBUS_TMeasyTireRear	Design|Width [m]	n	0.22500000000000001
+uaz	UAZBUS_TMeasyTireRear	Parameters|Vertical|Nominal Vertical Force [N]	n	3463.3341720161884
+uaz	UAZBUS_TMeasyTireRear	Parameters|Vertical|Maximum Vertical Force [N]	n	12121.66960205666
+uaz	UAZBUS_TMeasyTireRear	Parameters|Vertical|Vertical Tire Stiffness [N/m]	n	526833.33333333326
+uaz	UAZBUS_TMeasyTireRear	Parameters|Vertical|Tire Vertical Damping [Ns/m]	n	4450.7227877428331
+uaz	UAZBUS_TMeasyTireRear	Parameters|Vertical|Tire Bottoming Radius [m]	n	0.2132
+uaz	UAZBUS_TMeasyTireRear	Parameters|Vertical|Tire Bottoming Stiffness [N/m]	n	2634166.666666666
+uaz	UAZBUS_TMeasyTireRear	Parameters|Longitudinal|Initial Slopes dFx/dsx [N]	v	61565.613575428564,100645.18370562483
+uaz	UAZBUS_TMeasyTireRear	Parameters|Longitudinal|Maximum Fx Load [N]	v	3115.7885878543639,5385.5539041686134
+uaz	UAZBUS_TMeasyTireRear	Parameters|Longitudinal|Sliding Fx Load [N]	v	1599.4716206622363,2933.3747770142709
+uaz	UAZBUS_TMeasyTireRear	Parameters|Longitudinal|Slip sx at Maximum Fx	v	0.10811,0.12389
+uaz	UAZBUS_TMeasyTireRear	Parameters|Longitudinal|Slip sx where sliding begins	v	0.66666999999999998,0.66666999999999998
+uaz	UAZBUS_TMeasyTireRear	Parameters|Lateral|Initial Slopes dFy/dsy [N]	v	25633.175207343415,47451.141490793801
+uaz	UAZBUS_TMeasyTireRear	Parameters|Lateral|Maximum Fy Load [N]	v	2627.8394363590032,5030.7006849038353
+uaz	UAZBUS_TMeasyTireRear	Parameters|Lateral|Sliding Fy Load [N]	v	2364.626039285773,4524.4304956385085
+uaz	UAZBUS_TMeasyTireRear	Parameters|Lateral|Slip sy at Maximum Fy	v	0.33167000000000002,0.33216000000000001
+uaz	UAZBUS_TMeasyTireRear	Parameters|Lateral|Slip sy where sliding begins	v	1.0296000000000001,1.0296000000000001
+uaz	UAZBUS_TMeasyTireRear	Parameters|Aligning|Normalized Trail at Zero Slip sy	v	0.17799999999999999,0.19
+uaz	UAZBUS_TMeasyTireRear	Parameters|Aligning|Slip sy where Trail Changes Sign	v	0.36484,0.36537999999999998
+uaz	UAZBUS_TMeasyTireRear	Parameters|Aligning|Slip sy where Trail Tends to Zero	v	1.0296000000000001,1.0296000000000001
+uaz	UAZBUS_TMeasyTireRear	Coefficient of Friction	n	0.80000000000000004
+uaz	UAZBUS_TMeasyTireRear	Rolling Resistance Coefficient	n	0.014999999999999999
+uaz	UAZBUS_Pac02Tire	Name	s	UAZBUS_Pac02Tire
+uaz	UAZBUS_Pac02Tire	Type	s	Tire
+uaz	UAZBUS_Pac02Tire	Template	s	Pac02Tire
+uaz	UAZBUS_Pac02Tire	Mass	n	19.800000000000001
+uaz	UAZBUS_Pac02Tire	Inertia	v	1.2369000000000001,2.22357,1.2369000000000001
+uaz	UAZBUS_Pac02Tire	Coefficient of Friction	n	0.80000000000000004
+uaz	UAZBUS_Pac02Tire	TIR Specification File	s	uaz/tire/UAZBUS_Pac02Tire.tir
+man	MAN_RigidTire	Name	s	MAN_RigidTire
+man	MAN_RigidTire	Type	s	Tire
+man	MAN_RigidTire	Template	s	RigidTire
+man	MAN_RigidTire	Radius	n	0.629
+man	MAN_RigidTire	Width	n	0.38500000000000001
+man	MAN_RigidTire	Mass	n	104
+man	MAN_RigidTire	Inertia	v	17.859999999999999,31.66,17.859999999999999
+man	MAN_RigidTire	Contact Material|Coefficient of Friction	n	0.89999997615814209
+man	MAN_RigidTire	Contact Material|Coefficient of Restitution	n	0.10000000149011612
+man	MAN_RigidTire	Contact Material|Properties|Young Modulus	n	20000000
+man	MAN_RigidTire	Contact Material|Properties|Poisson Ratio	n	0.30000001192092896
+man	MAN_RigidTire	Contact Material|Coefficients|Normal Stiffness	n	200000
+man	MAN_RigidTire	Contact Material|Coefficients|Normal Damping	n	40
+man	MAN_RigidTire	Contact Material|Coefficients|Tangential Stiffness	n	200000
+man	MAN_RigidTire	Contact Material|Coefficients|Tangential Damping	n	20
+mrole	mrole_RigidTire	Name	s	mrole_RigidTire
+mrole	mrole_RigidTire	Type	s	Tire
+mrole	mrole_RigidTire	Template	s	RigidTire
+mrole	mrole_RigidTire	Radius	n	0.67500000000000004
+mrole	mrole_RigidTire	Width	n	0.33200000000000002
+mrole	mrole_RigidTire	Mass	n	105
+mrole	mrole_RigidTire	Inertia	v	21.719999999999999,38.740000000000002,21.719999999999999
+mrole	mrole_RigidTire	Contact Material|Coefficient of Friction	n	0.89999997615814209
+mrole	mrole_RigidTire	Contact Material|Coefficient of Restitution	n	0.10000000149011612
+mrole	mrole_RigidTire	Contact Material|Properties|Young Modulus	n	20000000
+mrole	mrole_RigidTire	Contact Material|Properties|Poisson Ratio	n	0.30000001192092896
+mrole	mrole_RigidTire	Contact Material|Coefficients|Normal Stiffness	n	200000
+mrole	mrole_RigidTire	Contact Material|Coefficients|Normal Damping	n	40
+mrole	mrole_RigidTire	Contact Material|Coefficients|Tangential Stiffness	n	200000
+mrole	mrole_RigidTire	Contact Material|Coefficients|Tangential Damping	n	20
+uaz	UAZBUS_RigidTire	Name	s	UAZBUS_RigidTire
+uaz	UAZBUS_RigidTire	Type	s	Tire
+uaz	UAZBUS_RigidTire	Template	s	RigidTire
+uaz	UAZBUS_RigidTire	Radius	n	0.372
+uaz	UAZBUS_RigidTire	Width	n	0.22800000000000001
+uaz	UAZBUS_RigidTire	Mass	n	19.800000000000001
+uaz	UAZBUS_RigidTire	Inertia	v	1.2369000000000001,2.22357,1.2369000000000001
+uaz	UAZBUS_RigidTire	Contact Material|Coefficient of Friction	n	0.89999997615814209
+uaz	UAZBUS_RigidTire	Contact Material|Coefficient of Restitution	n	0.10000000149011612
+uaz	UAZBUS_RigidTire	Contact Material|Properties|Young Modulus	n	20000000
+uaz	UAZBUS_RigidTire	Contact Material|Properties|Poisson Ratio	n	0.30000001192092896
+uaz	UAZBUS_RigidTire	Contact Material|Coefficients|Normal Stiffness	n	200000
+uaz	UAZBUS_RigidTire	Contact Material|Coefficients|Normal Damping	n	40
+uaz	UAZBUS_RigidTire	Contact Material|Coefficients|Tangential Stiffness	n	200000
+uaz	UAZBUS_RigidTire	Contact Material|Coefficients|Tangential Damping	n	20

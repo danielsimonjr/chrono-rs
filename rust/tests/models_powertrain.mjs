@@ -1,6 +1,7 @@
 // Replay the EngineSimpleMap, EngineSimple and AutomaticTransmissionSimpleMap classes of the ARTcar,
 // BMW E90, CityBus, FEDA, Gator, G500, Generic, HMMWV, Jeep Cherokee and Sedan models, then of the Kraz, MTV
-// and Unimog U401 models, through Wasm: the same CSV as models_powertrain.rs. Generator: src/tests/rust/models-powertrain.sh. Each pair
+// and Unimog U401 models, then of the HMMWV, MAN, mrole and UAZBUS models, through Wasm: the same CSV as
+// models_powertrain.rs. Generator: src/tests/rust/models-powertrain.sh. Each pair
 // is built from the descriptions that createVehicleModels returns.
 // Tolerance, declared before the comparison: 1e-11 relative to max(1, |value|);
 // gears exactly. The descriptions hold speeds in RPM, as the templates read them.
@@ -30,6 +31,16 @@ const variants = [
     ["FMTV_EngineSimpleMap", "FMTV_AutomaticTransmissionSimpleMap"],
     ["FMTV_EngineSimple", "FMTV_AutomaticTransmissionSimple"],
     ["U401_EngineSimpleMap", "U401_AutomaticTransmissionSimpleMap"],
+    // Block of the HMMWV, MAN, mrole and UAZBUS pairs.
+    ["HMMWV_EngineSimple", "HMMWV_AutomaticTransmissionSimpleMap"],
+    ["MAN_5t_EngineSimpleMap", "MAN_5t_AutomaticTransmissionSimpleMap"],
+    ["MAN_5t_EngineSimple", "MAN_5t_AutomaticTransmissionSimple"],
+    ["MAN_7t_EngineSimpleMap", "MAN_7t_AutomaticTransmissionSimpleMap"],
+    ["MAN_7t_EngineSimple", "MAN_7t_AutomaticTransmissionSimple"],
+    ["mrole_EngineSimpleMap", "mrole_AutomaticTransmissionSimpleMap"],
+    ["mrole_EngineSimple", "mrole_AutomaticTransmissionSimpleMap"],
+    ["UAZBUS_EngineSimpleMap", "UAZBUS_AutomaticTransmissionSimpleMap"],
+    ["HMMWV_EngineSimple", "HMMWV_AutomaticTransmissionSimpleCVT"],
 ];
 const modes = ["forward", "neutral", "reverse"];
 for (const file of ["models-powertrain.csv", "models-powertrain-shift.csv"]) {
@@ -55,10 +66,11 @@ for (const file of ["models-powertrain.csv", "models-powertrain-shift.csv"]) {
             assert.ok(error < 1e-11, [variants[variant], n, 6 + i, a, e].join(" "));
         });
     }
-    // The one-gear boxes of ARTcar, Gator_AutomaticTransmissionSimple and FMTV_AutomaticTransmissionSimple
-    // (variants 0, 4 and 14) have no shift points to probe.
+    // The one-gear boxes of ARTcar, Gator_AutomaticTransmissionSimple, FMTV_AutomaticTransmissionSimple,
+    // MAN_5t_AutomaticTransmissionSimple and MAN_7t_AutomaticTransmissionSimple (variants 0, 4, 14, 18 and
+    // 20) and the HMMWV CVT (variant 24) have no shift points to probe.
     const expected = variants.map((_, i) => i)
-        .filter(i => file === "models-powertrain.csv" || ![0, 4, 14].includes(i));
+        .filter(i => file === "models-powertrain.csv" || ![0, 4, 14, 18, 20, 24].includes(i));
     assert.deepEqual(seen, expected);
     console.log(`${file}: ${rows.length} rows, largest relative error ${worst.toExponential(2)}`);
 }
