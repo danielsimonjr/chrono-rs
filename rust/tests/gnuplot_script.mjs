@@ -65,4 +65,8 @@ for (const bad of [[["xlabel", "a\nb"]], [["range", "w", 0, 1, false, false]], [
     [["subplot", 1, 2, 1], ["subplot", 1, 2, 0]], [["compiled_quirks", 2]]]) {
     await assert.rejects(writeGnuPlot(module, bad), RangeError);
 }
+// A quote stays inside its gnuplot string: doubled in '...', escaped in "...".
+const quoted = await writeGnuPlot(module, [["title", "a' ; system('x') ; '"], ["plot_file", 'd" ; system("y")', 1, 2, "t\\", ""]]);
+assert.ok(quoted.includes("set title 'a'' ; system(''x'') ; '''\n"));
+assert.ok(quoted.includes(' "d\\" ; system(\\"y\\")" using 1:2  title "t\\\\" '));
 console.log(`gnuplot script: ${expected.length} lines identical to C++`);

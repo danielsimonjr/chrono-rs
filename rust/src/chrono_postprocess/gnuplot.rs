@@ -6,8 +6,12 @@
 //! returns it. Numbers print like `std::to_string(double)`, with six decimals.
 //!
 //! Gnuplot scripts can run shell commands, so text arguments (titles, labels, settings, file
-//! names) reject control characters. [GnuPlot::command] writes a raw command and is the
-//! caller's responsibility. Colors must lie in [0, 1].
+//! names) reject control characters, and a title, label or file name stays inside its
+//! quoted gnuplot string: a single quote is doubled in `'...'`, a double quote or a
+//! backslash is escaped with a backslash in `"..."`. The C++ class writes these texts
+//! raw, so a quote there ends the string and the rest of the line runs as commands.
+//! [GnuPlot::command], the plot settings and the legend settings are gnuplot syntax and
+//! are written raw: they are the caller's responsibility. Colors must lie in [0, 1].
 //!
 //! Differences from the C++ class:
 //! - `SetColorSequence(2)` writes `set linetype 6` twice and never sets linetype 7, although
@@ -60,6 +64,16 @@ const DEFAULT_SETTINGS: &str = " with lines ";
 
 fn plain(text: &str) -> Option<&str> {
     text.chars().all(|c| !c.is_control()).then_some(text)
+}
+
+/// TEXT for a single-quoted gnuplot string: a quote is doubled.
+fn single(text: &str) -> Option<String> {
+    Some(plain(text)?.replace('\'', "''"))
+}
+
+/// TEXT for a double-quoted gnuplot string: a backslash or a quote is escaped.
+fn double(text: &str) -> Option<String> {
+    Some(plain(text)?.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
 fn real(value: f64) -> Option<String> {
@@ -159,7 +173,7 @@ impl GnuPlot {
     }
 
     fn series(&mut self, data: Vec<[f64; 2]>, title: &str, settings: &str) -> Option<()> {
-        plain(title)?;
+        let title = single(title)?;
         plain(settings)?;
         (data.len() <= Self::MAX_POINTS && data.iter().flatten().all(|v| v.is_finite()))
             .then_some(())?;
@@ -219,8 +233,7 @@ impl GnuPlot {
         title: &str,
         settings: &str,
     ) -> Option<()> {
-        plain(file)?;
-        plain(title)?;
+        let (file, title) = (double(file)?, double(title)?);
         plain(settings)?;
         let command =
             format!(" \"{file}\" using {column_x}:{column_y} {settings} title \"{title}\" ");
@@ -258,7 +271,7 @@ impl GnuPlot {
     }
 
     fn label(&mut self, keyword: &str, text: &str) -> Option<()> {
-        self.add(&format!("set {keyword} '{}'\n", plain(text)?))
+        self.add(&format!("set {keyword} '{}'\n", single(text)?))
     }
 
     pub fn set_title(&mut self, text: &str) -> Option<()> {
@@ -339,7 +352,7 @@ impl GnuPlot {
         self.add(&format!(
             "set term {} title '{}'\n",
             self.terminal.name(),
-            plain(text)?
+            single(text)?
         ))
     }
 
@@ -373,7 +386,7 @@ impl GnuPlot {
             "",
             &format!(
                 "set terminal png size {width},{height}\nset output '{}'\n",
-                plain(file)?
+                single(file)?
             ),
         )
     }
@@ -381,7 +394,7 @@ impl GnuPlot {
     pub fn output_pdf(&mut self, file: &str) -> Option<()> {
         self.write_flush(
             "",
-            &format!("set terminal pdf\nset output '{}'\n", plain(file)?),
+            &format!("set terminal pdf\nset output '{}'\n", single(file)?),
         )
     }
 
@@ -399,7 +412,7 @@ impl GnuPlot {
                 if color { " color " } else { "" },
                 real(width_in)?,
                 real(height_in)?,
-                plain(file)?
+                single(file)?
             ),
         )
     }
@@ -407,7 +420,7 @@ impl GnuPlot {
     /// `OutputCustomTerminal`: the terminal setting is a raw gnuplot command.
     pub fn output_custom_terminal(&mut self, file: &str, terminal_setting: &str) -> Option<()> {
         (!terminal_setting.contains('\0')).then_some(())?;
-        let text = format!("{terminal_setting}set output '{}'\n", plain(file)?);
+        let text = format!("{terminal_setting}set output '{}'\n", single(file)?);
         self.write_flush("", &text)
     }
 

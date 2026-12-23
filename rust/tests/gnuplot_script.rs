@@ -181,3 +181,46 @@ fn rejected_commands_keep_the_script() {
     let text = g.finish().unwrap();
     assert!(text.contains("set term qt title 'w'\n\n# Figure 3\nset terminal qt 3\n"));
 }
+
+/// A quote in a title, a label or a file name stays inside its gnuplot
+/// string: a single quote is doubled in '...' and a double quote or a
+/// backslash is escaped in "...", so no text can end the string and start a
+/// command (`;` separates gnuplot commands on one line).
+#[test]
+fn quotes_cannot_end_a_string() {
+    let mut g = GnuPlot::new(Terminal::Wxt);
+    let attack = "a' ; system('touch x') ; '";
+    g.set_title(attack).unwrap();
+    g.set_label_x(attack).unwrap();
+    g.set_output_window_title(attack).unwrap();
+    g.plot_lines(&[1.], &[2.], attack).unwrap();
+    g.plot_file("d\\\" ; system(\"y\") ; \"", 1, 2, "t\\", " with points ")
+        .unwrap();
+    g.output_png("o'k.png", 10, 10).unwrap();
+    let text = g.finish().unwrap();
+    let doubled = "a'' ; system(''touch x'') ; ''";
+    assert!(text.contains(&format!("set title '{doubled}'\n")));
+    assert!(text.contains(&format!("set xlabel '{doubled}'\n")));
+    assert!(text.contains(&format!("set term wxt title '{doubled}'\n")));
+    assert!(text.contains(&format!("title '{doubled}' ")));
+    assert!(text.contains(r#" "d\\\" ; system(\"y\") ; \"" using 1:2  with points  title "t\\" "#));
+    assert!(text.contains("set output 'o''k.png'\n"));
+    // Every quoted string of every line closes on the same line.
+    for line in text.lines().filter(|l| !l.starts_with('#')) {
+        let (mut quote, mut chars) = (None, line.chars().peekable());
+        while let Some(c) = chars.next() {
+            match (quote, c) {
+                (None, '\'' | '"') => quote = Some(c),
+                (Some('\''), '\'') if chars.peek() == Some(&'\'') => {
+                    chars.next();
+                }
+                (Some('"'), '\\') => {
+                    chars.next();
+                }
+                (Some(q), c) if c == q => quote = None,
+                _ => {}
+            }
+        }
+        assert_eq!(quote, None, "{line}");
+    }
+}
