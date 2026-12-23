@@ -11,8 +11,8 @@ use crate::{
 use std::cell::RefCell;
 
 thread_local! {
-    static BYTES: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
-    static FLOATS: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) };
+    pub(super) static BYTES: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    pub(super) static FLOATS: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) };
 }
 
 fn reserve<T: Copy + Default>(data: &mut Vec<T>, length: usize) -> *mut T {
@@ -44,7 +44,7 @@ pub extern "C" fn image_output(floats: bool) -> *const u8 {
 
 // Commands return a count of output samples, or zero on invalid input.
 // Store the new image only after the input borrow has ended.
-fn replace<T>(
+pub(super) fn replace<T>(
     cell: &'static std::thread::LocalKey<RefCell<Vec<T>>>,
     result: Option<Vec<T>>,
 ) -> usize {

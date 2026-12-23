@@ -939,7 +939,7 @@ test evidence can still have an implementation.
 | [ChNoiseModel.h](ChNoiseModel.h.tsv) | 27 | 0 | 11 | 5 |
 | [ChNormalCamera.h](ChNormalCamera.h.tsv) | 15 | 8 | 11 | 11 |
 | [ChOptixSensor.h](ChOptixSensor.h.tsv) | 11 | 5 | 4 | 4 |
-| [ChPhysCameraSensor.h](ChPhysCameraSensor.h.tsv) | 85 | 35 | 60 | 59 |
+| [ChPhysCameraSensor.h](ChPhysCameraSensor.h.tsv) | 85 | 13 | 51 | 50 |
 | [ChRadarSensor.h](ChRadarSensor.h.tsv) | 21 | 12 | 11 | 11 |
 | [ChSegmentationCamera.h](ChSegmentationCamera.h.tsv) | 15 | 8 | 11 | 11 |
 | [ChSensor.h](ChSensor.h.tsv) | 56 | 31 | 37 | 35 |
@@ -1256,7 +1256,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 25052 | 9666 | 11406 | 10962 |
+| **All reviewed declarations** | 25052 | 9644 | 11397 | 10953 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

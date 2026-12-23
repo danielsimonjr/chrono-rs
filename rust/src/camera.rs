@@ -7,9 +7,11 @@ use crate::{
     physics::System,
 };
 mod lens;
+mod physical;
 mod rgb;
 pub(crate) use lens::Projection;
 pub use lens::{sensor_fov, Lens};
+pub use physical::{PhysCamera, PhysControl, PhysFilters, PhysGains, PhysModel, PhysNoise};
 pub use rgb::Lighting;
 
 /// Semantic class and instance IDs for one body's collision geometry.

@@ -191,6 +191,12 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid sensor filter row");
             continue;
         }
+        if (name === "phys-camera") {
+            // The gamma curve of the physics-based camera has no finite value for a dark pixel.
+            assert.ok(fields.every(x => (x.trim() && Number.isFinite(Number(x))) || (fields[0] === "2" && x === "-nan")),
+                "Invalid physics-based camera row");
+            continue;
+        }
         if (name === "sensor-dynamics") {
             // The compiled magnetometer divides by zero at the magnetic pole (sensor 8).
             assert.ok(fields.every(x => (x.trim() && Number.isFinite(Number(x))) ||

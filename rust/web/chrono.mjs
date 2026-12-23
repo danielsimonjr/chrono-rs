@@ -1,5 +1,5 @@
 import { loadApi } from "./loads.mjs";
-export { createImageFilters } from "./image.mjs";
+export { createImageFilters, createPhysCamera } from "./image.mjs";
 
 const stateVectors = new WeakMap();
 const stateLayouts = new WeakSet();
