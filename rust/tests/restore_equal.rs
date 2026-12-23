@@ -41,7 +41,8 @@ fn random_body(g: &mut Rng) -> Body {
     let mut b = match g.i(5) {
         0 => {
             let mut b = Body::new(1., p).unwrap();
-            // This scene uses no envelope unless a case sets one.
+            // Spheres and meshes take no envelope; boxes, capsules and cylinders keep the
+            // envelope and margin of their constructors.
             b.collision_envelope = 0.;
             b.radius = g.r(0.1, 0.4);
             b
@@ -56,7 +57,8 @@ fn random_body(g: &mut Rng) -> Body {
         3 => Body::cylinder(1., p, g.r(0.1, 0.3), g.r(0.1, 0.5)).unwrap(),
         _ => {
             let mut b = Body::new(1., p).unwrap();
-            // This scene uses no envelope unless a case sets one.
+            // Spheres and meshes take no envelope; boxes, capsules and cylinders keep the
+            // envelope and margin of their constructors.
             b.collision_envelope = 0.;
             b.mesh = Some(fan(1 + g.i(3), g.r(0.5, 1.5)));
             b.mesh_sweep_radius = 0.02;

@@ -141,7 +141,7 @@ fn breaking_distance_cannot_create_a_separated_triangle_proxy() {
             world.joint_solver = Solver::BarzilaiBorweinContact;
             assert!(world.set_nsc(Some(Nsc::default())));
             let mut floor = Body::new(1., Vec3::ZERO).unwrap();
-            // mesh-rounded-repeat.sh uses no envelope unless the case sets one.
+            // mesh-sphere.sh and mesh-capsule.sh set the envelope of each case; these cases use 0.
             floor.collision_envelope = 0.;
             floor.fixed = true;
             floor.mesh_sweep_radius = 1. / 32.;
@@ -155,12 +155,12 @@ fn breaking_distance_cannot_create_a_separated_triangle_proxy() {
             let center = Vec3::new(0.5, 0.5, z + 5. / 128.);
             let probe = if capsule {
                 let mut capsule = Body::capsule(2., center, 0.25, 0.5).unwrap();
-                // mesh-rounded-repeat.sh uses no envelope unless the case sets one.
+                // mesh-sphere.sh and mesh-capsule.sh set the envelope of each case; these cases use 0.
                 capsule.collision_envelope = 0.;
                 capsule
             } else {
                 let mut sphere = Body::new(2., center).unwrap();
-                // mesh-rounded-repeat.sh uses no envelope unless the case sets one.
+                // mesh-sphere.sh and mesh-capsule.sh set the envelope of each case; these cases use 0.
                 sphere.collision_envelope = 0.;
                 sphere.radius = 0.25;
                 sphere
