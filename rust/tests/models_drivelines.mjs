@@ -25,7 +25,10 @@ const models = await createVehicleModels(module);
 const classes = ["BMW_E90_Driveline", "CityBus_Driveline2WD", "Gator_Driveline2WD", "Generic_Driveline2WD",
     "HMMWV_Driveline2WD", "Sedan_Driveline2WD", "ARTcar_Driveline4WD", "FEDA_Driveline4WD", "G500_Driveline4WD",
     "Generic_Driveline4WD", "HMMWV_Driveline4WD", "Cherokee_Driveline4WD", "Generic_SimpleDriveline",
-    "HMMWV_SimpleDriveline"];
+    "HMMWV_SimpleDriveline",
+    // Block of the MAN, mrole and UAZBUS drivelines.
+    "mrole_Driveline2WD", "UAZBUS_Driveline2WD", "MAN_5t_Driveline4WD", "mrole_Driveline4WD", "UAZBUS_Driveline4WD",
+    "MAN_5t_SimpleDriveline", "mrole_SimpleDriveline", "MAN_5t_SimpleDrivelineXWD", "mrole_SimpleDrivelineXWD"];
 const rows = (await readFile(new URL("models-drivelines.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
 assert.equal(rows.length, classes.length);
@@ -42,6 +45,21 @@ for (const [n, row] of rows.entries()) {
     assert.equal(row.length, 18, `row ${n}`);
     const [variant, kind, ...v] = row;
     const json = models.json(classes[variant]);
+    if (kind === 3) {
+        // SimpleDrivelineXWD: equal torque per driven axle, split by the one maximum bias.
+        const [bias] = v;
+        assert.equal(JSON.parse(json)["Differential Max Bias"], bias);
+        const system = await createShaftCoupledSystem(module);
+        const run = speeds => system.simpleDriveline(
+            speeds.map(speed => system.train.addShaft({ speed })), torque, json);
+        const equal = run([4, 4, 4, 4]);
+        close(equal.speed, 4, "XWD speed");
+        equal.torques.forEach((t, i) => close(t, torque / 4, `XWD ${i}`));
+        const slip = run([8, 4, 4, 4]), share = bias / (1 + bias);
+        close(slip.torques[0], (1 - share) * torque / 2, "XWD slipping wheel");
+        close(slip.torques[1], share * torque / 2, "XWD gripping wheel");
+        continue;
+    }
     if (kind === 2) {
         const [fraction, frontBias, rearBias, frontRatio, rearRatio] = v;
         const system = await createShaftCoupledSystem(module);
