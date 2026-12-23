@@ -2682,6 +2682,26 @@ that read it, bit for bit natively and through the `cacheStepLength`,
 `powerIteration`, `updateRhs` and `computeN` options and `measures()` of
 `createMulticoreSystem` in Wasm.
 
+### Multicore fluid kernels
+
+`multicore_contact::fluid_kernels` holds the smoothing kernels of
+ChFluidKernels.h: the cubic B-spline weight `N` of the MPM grid, the cubic
+spline (the SPH module's) and its gradient, poly6 with its gradient and
+Laplacian, spiky and its gradient, the unnormalized spiky pair that the
+fluid constraints use, the viscosity kernel and its Laplacian, and the
+constraint-fluid kernel. The compiled poly6 has no cutoff
+(ChFluidKernels.h:91) and the compiled `grad_spiky` is the gradient times
+the distance (ChFluidKernels.h:102); by default poly6 is zero past h and
+`grad_spiky` is the gradient, and `compiled_quirks` gives the compiled
+values. The [C++ comparison](tests/multicore_fluid_kernels.rs) checks 81
+points at three smoothing lengths, the boundaries h and 2 h included.
+Natively the functions written after the header agree bit for bit and the
+SPH cubic spline within 2.3e-15 of the largest value of its column; through
+`multicoreFluidKernels` in Wasm, where the math functions differ in the
+last bits, every value is within 2.3e-15. The 3-DOF containers that use them are not
+part of the port: they need the particle passes of the multicore
+narrowphase.
+
 ### Blender scene options
 
 To show mate axes, provide `frameLinks` with a list for each frame.

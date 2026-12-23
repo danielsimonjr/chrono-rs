@@ -5,6 +5,7 @@
 //! present, then N torque triples (spin, roll-U, roll-V) where present.
 
 pub mod constraints;
+pub mod fluid_kernels;
 pub mod settings;
 pub mod sliding;
 pub mod smc;

@@ -786,6 +786,7 @@ for (const path of [
     "src/chrono_multicore/solver/ChSolverMulticore.h",
     "src/chrono_multicore/ChSettings.h",
     "src/chrono_multicore/ChMeasures.h",
+    "src/chrono_multicore/physics/ChFluidKernels.h",
     "src/chrono_multicore/constraints/ChConstraintBilateral.h",
     "src/chrono_multicore/constraints/ChConstraintRigidRigid.h",
     "src/chrono_multicore/constraints/ChConstraintUtils.h",

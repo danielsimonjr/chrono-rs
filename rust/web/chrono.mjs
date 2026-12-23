@@ -20128,6 +20128,21 @@ export async function buildMulticoreContacts(source, {
     return result;
 }
 
+// The smoothing kernels of ChFluidKernels.h at smoothing length `h`, the
+// distance and the displacement xij of two nodes. `compiledQuirks` gives
+// poly6 without its cutoff and grad_spiky without its division by the
+// distance, as compiled. Gradients and the viscosity terms are arrays.
+export async function multicoreFluidKernels(source, { h, distance, displacement, compiledQuirks = false } = {}) {
+    const wasm = await instantiate(source);
+    check(wasm.multicore_fluid_kernels(h, distance, ...vector(displacement), Boolean(compiledQuirks)) === 25);
+    const r = Array.from(geometryResult(wasm, 25));
+    return {
+        mpmWeight: r[0], cubicSpline: r[1], gradCubicSpline: r.slice(2, 5), poly6: r[5], gradPoly6: r.slice(6, 9), spiky: r[9],
+        gradSpiky: r.slice(10, 13), unormalizedSpiky: r[13], unormalizedGradSpiky: r.slice(14, 17), viscosity: r.slice(17, 20),
+        grad2Viscosity: r.slice(20, 23), kernel: r[23], grad2Poly6: r[24],
+    };
+}
+
 // One ChSolverMulticore* solve of a rigid contact Schur problem in the same
 // packed layout. `dt` and `mInvD` are [row, column, value] entries of D^T
 // and M^-1 D in row-major storage order; `r` is the right-hand side of the

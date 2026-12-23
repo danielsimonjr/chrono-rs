@@ -634,3 +634,47 @@ pub extern "C" fn multicore_smc_system_contacts() -> i32 {
     })
     .unwrap_or(-1)
 }
+
+/// Every function of ChFluidKernels.h (`multicore_contact::fluid_kernels`)
+/// at smoothing length `h`, distance `dist` and displacement (x, y, z):
+/// DATA receives 25 values, `N`, `cubic_spline`, `grad_cubic_spline` (3),
+/// `poly6`, `grad_poly6` (3), `spiky`, `grad_spiky` (3),
+/// `unormalized_spiky`, `unormalized_grad_spiky` (3), `viscosity` (3),
+/// `grad2_viscosity` (3), `kernel` and `grad2_poly6`, with `poly6` and
+/// `grad_spiky` as compiled when `compiled_quirks` is set. Returns 25, or
+/// -1 with DATA unchanged when any function refuses the input.
+#[no_mangle]
+pub extern "C" fn multicore_fluid_kernels(
+    h: f64,
+    dist: f64,
+    x: f64,
+    y: f64,
+    z: f64,
+    compiled_quirks: bool,
+) -> i32 {
+    use crate::multicore_contact::fluid_kernels as k;
+    let xij = Vec3::new(x, y, z);
+    let all = || -> Option<Vec<f64>> {
+        let v = |v: Vec3| [v.x, v.y, v.z];
+        let mut out = vec![k::mpm_weight(dist, h)?, k::cubic_spline(dist, h)?];
+        out.extend(v(k::grad_cubic_spline(xij, h)?));
+        out.push(k::poly6(dist, h, compiled_quirks)?);
+        out.extend(v(k::grad_poly6(xij, dist, h)?));
+        out.push(k::spiky(dist, h)?);
+        out.extend(v(k::grad_spiky(xij, dist, h, compiled_quirks)?));
+        out.push(k::unormalized_spiky(dist, h)?);
+        out.extend(v(k::unormalized_grad_spiky(xij, dist, h)?));
+        out.extend(v(k::viscosity(xij, dist, h)?));
+        out.extend(v(k::grad2_viscosity(xij, dist, h)?));
+        out.push(k::kernel(dist, h)?);
+        out.push(k::grad2_poly6(dist, h)?);
+        Some(out)
+    };
+    match all() {
+        Some(out) => {
+            DATA.set(out);
+            25
+        }
+        None => -1,
+    }
+}
