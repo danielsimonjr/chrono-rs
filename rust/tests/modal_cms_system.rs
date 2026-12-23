@@ -1197,3 +1197,47 @@ fn scene_body() -> CmsItem {
         [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
     ))
 }
+
+// Setup counts the unilateral constraints apart from the bilateral ones (ChAssembly::Setup).
+#[test]
+fn unilateral_rows_are_counted_apart() {
+    let mut items = CmsItems::new();
+    let a = items.add_body(scene_body()).unwrap();
+    let b = items.add_internal_body(scene_body()).unwrap();
+    let row = |unilateral| CmsRow {
+        nodes: [NodeRef { item: a, node: 0 }, NodeRef { item: b, node: 0 }],
+        jacobian: [[1.; 6], [-1.; 6]],
+        unilateral,
+    };
+    items
+        .add_internal_link(CmsItem::link(vec![row(false), row(true), row(false)]))
+        .unwrap();
+    for c in [items.counts_internal(), items.counts()] {
+        assert_eq!(
+            (
+                c.constraints,
+                c.constraints_bilateral,
+                c.constraints_unilateral
+            ),
+            (3, 2, 1)
+        );
+    }
+    assert_eq!(items.counts_boundary().constraints, 0);
+}
+
+// A wrong length or a non-finite load is refused and the loads of the next step are the old ones.
+#[test]
+fn rejected_loads_leave_the_system_unchanged() {
+    let (mut a, mut b) = (stepped(), stepped());
+    let dt = 1e-3;
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let mut loads = vec![0.; 30];
+        loads[29] = bad;
+        assert!(a.set_applied(&loads).is_err());
+    }
+    assert!(a.set_applied(&[0.; 29]).is_err());
+    a.step(dt).unwrap();
+    b.step(dt).unwrap();
+    assert_eq!(a.accelerations(), b.accelerations());
+    assert_eq!(a.assembly().state(), b.assembly().state());
+}
