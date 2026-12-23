@@ -324,6 +324,7 @@ impl Drive {
     }
 
     pub(crate) fn advance_target(&mut self, dt: f64) {
+        let stale = self.stale;
         match &mut self.kind {
             Kind::TrackedLinear { target, .. } => {
                 // Already checked for overflow during row assembly.
@@ -337,7 +338,9 @@ impl Drive {
                 law: MotorFunction::Setpoint(setpoint),
                 ..
             } => setpoint.advance(dt),
-            Kind::Steering { input, updated, .. } => *updated = Some(*input),
+            // Only a rack with the residual of the last Update keeps its input, so that the others restore exactly
+            // from the original records; one switched on uses the new input in its first step.
+            Kind::Steering { input, updated, .. } => *updated = stale.then_some(*input),
             _ => {}
         }
     }

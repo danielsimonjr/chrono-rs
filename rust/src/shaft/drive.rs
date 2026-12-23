@@ -508,4 +508,46 @@ mod tests {
             );
         }
     }
+
+    /// A train position motor keeps value and rate through steps without a command, and a command after three steps
+    /// takes the rate over those three steps, as ChFunctionSetpoint::SetSetpoint at the system time does.
+    #[test]
+    fn a_train_motor_holds_its_rate_between_commands() {
+        let shaft = Shaft {
+            inertia: 1.,
+            angle: 0.,
+            speed: 0.,
+            torque: 0.,
+            fixed: false,
+        };
+        let mut train = Train::default();
+        train.shafts.extend([
+            shaft,
+            Shaft {
+                fixed: true,
+                ..shaft
+            },
+        ]);
+        let law = MotorFunction::Setpoint(SetpointState::default());
+        let motor = train
+            .add_driven_motor(0, 1, MotorMode::Position, law)
+            .unwrap();
+        let dt = 1e-3;
+        assert!(train.set_motor_setpoint(motor, 0.1));
+        train.step(dt).unwrap();
+        assert!(train.set_motor_setpoint(motor, 0.2));
+        let rate = (0.2 - 0.1) / dt;
+        for _ in 0..3 {
+            train.step(dt).unwrap();
+            assert_eq!(
+                train.driven_motor_state(motor).unwrap().command,
+                [0.2, rate]
+            );
+        }
+        assert!(train.set_motor_setpoint(motor, 0.5));
+        let state = train.driven_motor_state(motor).unwrap();
+        assert_eq!(state.command, [0.5, (0.5 - 0.2) / (dt + dt + dt)]);
+        assert!(!train.set_motor_setpoint(motor, f64::NAN));
+        assert_eq!(train.driven_motor_state(motor).unwrap(), state);
+    }
 }

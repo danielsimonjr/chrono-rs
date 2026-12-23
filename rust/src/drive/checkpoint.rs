@@ -554,10 +554,11 @@ mod tests {
         stepped.advance_target(1e-3);
         assert!(stepped.set_steering(0.5));
         assert_eq!(restore(stepped, &bodies), Some(stepped));
-        let mut fresh = stepped;
-        assert!(fresh.set_stale_residual(false));
-        let restored = restore(fresh, &bodies).unwrap();
-        assert!(!restored.stale_residual());
+        // A rack without the residual of the last Update keeps no input and restores exactly after a step.
+        let mut fresh = Drive::steering(0, 1, Vec3::Y, -0.25, &bodies).unwrap();
+        assert!(fresh.set_steering(0.5));
+        fresh.advance_target(1e-3);
+        assert_eq!(restore(fresh, &bodies), Some(fresh));
         let mut bad = stepped;
         if let Kind::Steering {
             ref mut updated, ..

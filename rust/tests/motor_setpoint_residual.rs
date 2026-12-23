@@ -200,7 +200,7 @@ fn the_stale_residual_is_kept_by_checkpoints_and_refused_elsewhere() {
                 w.step(1e-3).unwrap();
             }
             let bytes = w.checkpoint().unwrap();
-            // Drive tags 13 and 14: every cut file is refused.
+            // Drive tags 16 and 14: every cut file is refused.
             for n in 0..bytes.len() {
                 assert!(System::from_checkpoint(&bytes[..n]).is_none());
             }

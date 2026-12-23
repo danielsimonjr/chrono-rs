@@ -26,6 +26,8 @@ assert.equal(raw.shaft_link(0, 1, true, 1, 1), 0);
 assert.equal(raw.shaft_motor_add(0, 1, 0, 1, Infinity), -1);
 assert.equal(raw.shaft_torsion_load_add(0, 1, 1, 1), -1);
 assert.equal(raw.shaft_clutch_add(0, 1), -1);
+assert.equal(raw.shaft_torsion_compiled_add(0, 1, 1, 1, 0), 0);
+assert.equal(raw.shaft_elastic_gear(0, 1, 1, 1, 1, 1, 0, 1), 0);
 assert.equal(raw.phased_gear_add(0, 1, 2), -1);
 assert.equal(raw.shaft_link_count(), limit - 2);
 assert.equal(raw.shaft_read(1, 0), 0);

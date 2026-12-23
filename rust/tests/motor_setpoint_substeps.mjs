@@ -5,7 +5,7 @@
 // as it was.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createSystem } from "../web/chrono.mjs";
+import { createShaftSystem, createSystem } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
@@ -54,5 +54,29 @@ for (let scene = 0; scene < 2; scene++) {
             assert.ok(error < TOLERANCE, `scene ${scene} step ${v[1]} field ${i}: ${a} vs ${e}`);
         });
     }
+}
+// A train position motor with the law { kind: "setpoint" } holds value and rate through steps without a command; its
+// state round-trips through setMotorFunction, and records that are not a valid state are refused.
+{
+    const t = await createShaftSystem(module);
+    const a = t.addShaft({ inertia: 1 }), b = t.addShaft({ inertia: 1, fixed: true });
+    const id = t.addDrivenMotor(a, b, "position", { kind: "setpoint" });
+    t.setMotorSetpoint(id, 0.1);
+    t.step(DT);
+    t.setMotorSetpoint(id, 0.2);
+    for (let k = 0; k < 3; k++) {
+        t.step(DT);
+        assert.deepEqual(t.drivenMotorState(id).command, [0.2, (0.2 - 0.1) / DT]);
+    }
+    const { law } = t.drivenMotorState(id);
+    assert.deepEqual(law, { kind: "setpoint", value: 0.2, rate: (0.2 - 0.1) / DT, since: DT + DT + DT, updated: 0.2 });
+    t.setMotorFunction(id, law);
+    assert.deepEqual(t.drivenMotorState(id).law, law);
+    t.setMotorFunction(id, { ...law, updated: null });
+    assert.equal(t.drivenMotorState(id).law.updated, null);
+    for (const bad of [{ rate: NaN }, { since: -1 }, { updated: Infinity }, { value: Infinity }]) {
+        assert.throws(() => t.setMotorFunction(id, { ...law, ...bad }), RangeError);
+    }
+    assert.throws(() => t.setMotorSetpoint(id, NaN), RangeError);
 }
 console.log(`motor-setpoint-substeps: ${rows.length} samples, largest error ${worst}`);
