@@ -346,6 +346,7 @@ pub struct Mesh<E: Element> {
     gravity: [f64; 3],
     time: f64,
     solver: LinearSolver,
+    consistent_damping: bool,
     contact: Option<contact::Contacts>,
     body_loads: Vec<loads::BodyLoad>,
     face_pressures: Vec<loads::FacePressure>,
@@ -418,6 +419,7 @@ impl<E: Element> Mesh<E> {
             gravity,
             time: 0.,
             solver: LinearSolver::Automatic,
+            consistent_damping: false,
             contact: None,
             body_loads: Vec::new(),
             face_pressures: Vec::new(),
@@ -433,6 +435,21 @@ impl<E: Element> Mesh<E> {
     /// The direct solver of the steps.
     pub fn linear_solver(&self) -> LinearSolver {
         self.solver
+    }
+
+    /// Add `dt R v` to the right-hand side of [`Mesh::step_chrono_implicit`], with `R` the damping Jacobians of the
+    /// elements and of the stiff loads: the first Newton iteration of implicit Euler from the old velocities, which
+    /// the description of `ChTimestepperEulerImplicitLinearized` promises. Off by default, as compiled: the class
+    /// solves `[M + dt R + dt² K] v₁ = M v₀ + dt f` (ChTimestepperImplicit.cpp:557-566), whose `f` already holds
+    /// the damping force at `v₀`, so a force with a damping Jacobian is damped twice and the steps do not converge
+    /// to those of the same force without its Jacobian as `dt` falls.
+    pub fn set_consistent_damping(&mut self, on: bool) {
+        self.consistent_damping = on;
+    }
+
+    /// Whether [`Mesh::set_consistent_damping`] is on.
+    pub fn consistent_damping(&self) -> bool {
+        self.consistent_damping
     }
 
     /// Add a `ChLoadNodeXYZBodySpring` between the additive node `node` (an xyz node, or one with slopes) and body
@@ -1709,6 +1726,14 @@ impl<E: Element> Mesh<E> {
             .map(|(m, f)| m + dt * f)
             .collect();
         drop(mass);
+        if self.consistent_damping {
+            let mut damping = self.system(offsets, size, &[], sparse)?;
+            self.assemble(offsets, [0., dt, 0.], &mut damping)?;
+            self.add_load_jacobians(offsets, &evaluations, [0., dt, 0.], &mut damping);
+            for (r, d) in rhs.iter_mut().zip(damping.product(&v0)) {
+                *r += d;
+            }
+        }
         rhs.resize(stride, 0.);
         let mut h = self.system(offsets, size, &rows, sparse)?;
         self.assemble(offsets, [dt * dt, dt, 1.], &mut h)?;

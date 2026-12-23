@@ -7184,6 +7184,16 @@ const { x, v } = mesh.node(node, "xyz"), force = mesh.reaction(link);
   The fixture `fea-mixed-gradient` records it: the compiled body turns free of the spring torque (the port matches
   that rotation to 5e-15), and with 300 N/m the compiled steps reach NaN within 9 steps. That compiled result is not
   ported: `compiled_quirks` is refused on a node with slopes.
+- The step is compiled `ChTimestepperEulerImplicitLinearized`: `[M + dt R + dt² K] v₁ = M v₀ + dt f`
+  (ChTimestepperImplicit.cpp:557-566). Its `f` already holds the damping force at `v₀`, so every force whose damping
+  Jacobian `R` enters the matrix (a stiff spring, Rayleigh damping) is damped twice, and the steps do not converge as
+  `dt` falls to those of the same force without its Jacobian. The fixture `fea-linearized-damping` records it in
+  Chrono: a stiff and a plain spring of 300 N/m, 2 N s/m and rest length 0.1 m end 0.797 m/s apart after 60 ms in
+  steps of 1 ms and still 0.751 m/s apart in steps of 0.1 ms (the port matches the four runs within 1.1e-7, the plain
+  ones within 7.7e-12). `Mesh::set_consistent_damping(true)` (`setConsistentDamping(true)` in chrono.mjs) adds
+  `dt R v₀`, the first Newton iteration of implicit Euler that the class description promises; the difference then
+  falls with the step: 0.123, 0.0122 and 0.00122 m/s at 1, 0.1 and 0.01 ms. The rigid-body stepper of
+  `constrained_hht` keeps the compiled right-hand side.
 
 ### Node clouds of a mesh on rigid boxes
 

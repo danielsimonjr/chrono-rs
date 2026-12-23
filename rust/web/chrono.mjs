@@ -13435,6 +13435,12 @@ export async function createMixedMesh(source, { gravity = [0, 0, 0] } = {}) {
             const kind = ["automatic", "dense", "sparse"].indexOf(solver);
             check(kind >= 0 && wasm.fea_step_solver(kind));
         },
+        // true adds dt R v to the right-hand side of the steps, the first Newton iteration of implicit Euler that
+        // ChTimestepperEulerImplicitLinearized documents; false (default) keeps the compiled step, which damps a
+        // force with a damping Jacobian twice.
+        setConsistentDamping(on) {
+            check(typeof on === "boolean" && wasm.fea_step_consistent_damping(on ? 1 : 0));
+        },
         step(dt) {
             check(Number.isFinite(dt) && wasm.fea_step_step(dt));
         },
