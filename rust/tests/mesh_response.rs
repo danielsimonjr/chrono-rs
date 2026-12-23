@@ -24,6 +24,8 @@ fn scene(z: f64, spin: bool, reverse: bool) -> System {
     })));
     for plate in [!reverse, reverse] {
         let mut body = Body::new(2., Vec3::ZERO).unwrap();
+        // mesh-response.sh uses no envelope unless the case sets one.
+        body.collision_envelope = 0.;
         body.inertia = Vec3::new(2., 2., 2.);
         body.mesh_sweep_radius = 1. / 16.;
         let vertices = if plate {

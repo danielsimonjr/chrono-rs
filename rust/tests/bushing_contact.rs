@@ -27,6 +27,8 @@ struct Scene {
 
 fn world(friction: f64, solver: Solver) -> System {
     let mut world = System::new(Vec3::Z * -9.81);
+    // This test checks the analytic contact path, not the Bullet default.
+    world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
     assert!(world.set_nsc(Some(Nsc {
         friction,
         restitution: 0.,
@@ -347,6 +349,7 @@ fn a_long_chain_of_bushings_stays_implicit() {
     const N: usize = 50;
     let (mass, k, c) = (2., 4e7, 3e4);
     let mut world = System::new(Vec3::Z * -9.81);
+    world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
     for i in 0..=N {
         let mut body = Body::new(mass, Vec3::Z * -(i as f64)).unwrap();
         body.fixed = i == 0;
@@ -397,6 +400,7 @@ fn a_long_chain_of_bushings_stays_implicit() {
 fn many_joints_beside_a_bushing_change_nothing() {
     let run = |pinned: usize| {
         let mut world = System::new(Vec3::Z * -9.81);
+        world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
         let mut ground = Body::new(1., Vec3::ZERO).unwrap();
         ground.fixed = true;
         world.add_body(ground);
@@ -475,6 +479,7 @@ fn a_limit_on_a_welded_body_stays_without_load() {
         let sweeps = matches!(solver, Solver::PJacobi | Solver::ChronoPsor);
         for (length, holds) in [(0.5, true), (1., true), (1. + 1e-9, sweeps)] {
             let mut world = System::new(Vec3::Z * -9.81);
+            world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
             world.joint_solver = solver;
             let mut base = Body::new(1., Vec3::ZERO).unwrap();
             base.fixed = true;
@@ -511,6 +516,7 @@ fn a_limit_on_a_welded_body_stays_without_load() {
 fn a_limit_on_an_unstable_mount_is_an_error() {
     for solver in SOLVERS {
         let mut world = System::default();
+        world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
         world.joint_solver = solver;
         let mut base = Body::new(1., Vec3::ZERO).unwrap();
         base.fixed = true;

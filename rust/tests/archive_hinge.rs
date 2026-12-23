@@ -165,6 +165,8 @@ fn reaction(sim: &Simulation, case: usize, name: &str) -> Wrench {
 // The C++ reference evaluates the original force algorithm on the loaded sys.
 fn sphere_probe(smc: Smc, step: usize) -> ContactLoad {
     let mut world = System::new(Vec3::ZERO);
+    // This test checks the analytic contact path, not the Bullet default.
+    world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
     assert!(world.set_smc(Some(smc)));
     for i in 0..2 {
         let mut sphere = Body::new(

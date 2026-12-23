@@ -20,6 +20,8 @@ class TestMesh {
         int id = world.AddBody(mass: plate ? 5 : 3,
             position: plate ? new double[3] : new double[] {-1.0/16, 0, 2*Sweep-Dt});
         world.AttachMesh(id, vertices, faces, Sweep);
+        // mesh-vertex-spin.sh calls SetEnvelope(0).
+        world.SetCollisionEnvelope(id, 0);
         world.SetVelocity(id, plate ? new double[] {-0.25, 0.125, 0} : new double[] {1.25, -0.25, -0.125},
             plate ? new double[] {-0.125, 0.25, -0.5} : new double[] {0.5, 1, 2});
         return id;
@@ -165,6 +167,9 @@ class TestMesh {
             Reject(() => world.GetRotation(id + 1));
             Reject(() => world.SetContactResistance(id, -1, 0));
             Reject(() => world.SetContactResistance(id, 0, Double.NaN));
+            Reject(() => world.SetCollisionEnvelope(id, -1));
+            Reject(() => world.SetCollisionEnvelope(id, Double.NaN));
+            Reject(() => world.SetCollisionEnvelope(id + 1, 0));
             world.Step(Dt);
             Motion m = world.GetMotion(id);
             if (m.X != Dt || m.Vx != 1 || m.Vz != 0) throw new Exception("Unexpected body state");

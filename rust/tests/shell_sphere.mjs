@@ -66,8 +66,8 @@ async function replay(mode, count, columns, total, unloaded, scalar) {
     const seam = mode === "seam", mixed = mode === "mixed";
     const system = await scene(mode);
     const { world, shell } = system;
+    world.setMeshContactMode(scalar ? "scalar" : "auto");
     if (scalar) {
-        world.setMeshContactMode("scalar");
         if (mixed) shell.setScalarContacts(true);
     }
     const csv = await readFile(new URL(`./shell-${mode}.csv`, import.meta.url), "utf8");

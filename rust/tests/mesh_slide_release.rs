@@ -37,6 +37,8 @@ fn scenario(nsc: bool, reverse: bool, sweep: f64) -> (System, usize, usize) {
             ]
         };
         let mut body = Body::new(if fixed { 1. } else { 3. }, Vec3::ZERO).unwrap();
+        // mesh-slide-release.sh uses no envelope.
+        body.collision_envelope = 0.;
         body.fixed = fixed;
         if !fixed {
             body.position.z = 2. * sweep - 1. / 1024.;
