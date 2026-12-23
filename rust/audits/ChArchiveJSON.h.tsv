@@ -1,10 +1,10 @@
 name	line	rust	js	evidence
 class ChApi ChArchiveOutJSON	32	rust/src/vehicle_json.rs Object::to_archive	writeMathArchive · loadSystemArchive().toJson	rust/tests/archive_math.rs + rust/tests/archive_math.mjs — Per-class writers build the archive model; C++ reads the written text back. Compact layout without the C++ tabs.
-using ChArchiveOut::out	34	missing	missing	missing — not needed: C++ overload visibility
+using ChArchiveOut::out	34	missing	missing	missing — open: the JSON writer has no getter and setter pairs to make visible; ChArchiveOutJSON ignores the FunGetSet overloads of ChArchiveOut
 ChArchiveOutJSON(std::ostream& stream_out, bool full_precision = true)	36	rust/src/vehicle_json.rs Object::to_archive	writeMathArchive	rust/tests/archive_math.rs + rust/tests/archive_math.mjs — Always full precision: shortest text that reads back exactly. The six-digit mode (full_precision false) is missing.
 ~ChArchiveOutJSON()	38	missing	missing	missing — n/a: destructor
-indent()	40	missing	missing	missing — not needed: compact output without indentation
-comma_cr()	42	missing	missing	missing — not needed: compact output without line breaks
+indent()	40	missing	missing	missing — open: ChArchiveOutJSON indents each line with tabs (ChArchiveJSON.cpp:24); the Rust writer writes compact text, so its text differs
+comma_cr()	42	missing	missing	missing — open: ChArchiveOutJSON writes ",\n" between items (comma_cr); the Rust writer writes compact text, so its text differs
 out(ChNameValue<bool> bVal)	44	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — true and false.
 out(ChNameValue<int> bVal)	45	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Signed integers such as m_tag.
 out(ChNameValue<double> bVal)	46	rust/src/vehicle_json.rs Object::to_archive	loadSystemArchive().toJson	rust/tests/core_archive.rs + rust/tests/core_archive.mjs — Finite reals only; non-finite values are rejected.
