@@ -13,6 +13,7 @@ use crate::{
     archive::{Reader, Writer},
     brake::{set_brake_locking, set_braking},
     coupled::Couplings,
+    driveline::ShaftDriveline,
     joints::{Joint, Rotation},
     kinematics::MovingFrame,
     loads::{BodyLoad, Modulation},
@@ -20,7 +21,7 @@ use crate::{
     mbd_matrix::Matrix33,
     physics::{Body, System},
     powertrain::{DriveMode, ShaftPowertrainAssembly, ShaftPowertrainSpec},
-    shaft::{checkpoint::Train, Error, Link},
+    shaft::{checkpoint::Train, Error},
     steering::set_steering,
     vehicle_core::collision_family,
     vehicle_core::{DriverCommands, InertiaSum, PartInertia},
@@ -393,25 +394,7 @@ impl WheeledVehicle {
         if self.disconnected {
             return Some(());
         }
-        let line = &self.car.line;
-        let axles = line.carriers.len();
-        let first = line.differentials.len().checked_sub(axles)?;
-        let mut trial = train.clone();
-        for (&planetary, &clutch) in line.differentials[first..].iter().zip(&line.locks[first..]) {
-            let Some(&Link::Planetary { a, b, c, ratios }) = trial.links.get(planetary) else {
-                return None;
-            };
-            let id = trial.add_phased_planetary([a, b, c], ratios)?;
-            if !trial.set_planetary_disabled(id, true) {
-                return None;
-            }
-            let disabled = trial.links.pop()?;
-            trial.links[planetary] = disabled;
-            if !trial.set_clutch_disabled(clutch, true) {
-                return None;
-            }
-        }
-        *train = trial;
+        self.car.line.disconnect(train)?;
         self.disconnected = true;
         Some(())
     }
@@ -433,18 +416,8 @@ impl WheeledVehicle {
         axle: Option<usize>,
         lock: bool,
     ) -> Option<()> {
-        let line = &self.car.line;
-        let first = line.differentials.len().checked_sub(line.carriers.len())?;
-        let clutches = line.locks.get(first..)?;
-        let chosen: Vec<usize> = match (clutches, axle) {
-            ([one], _) => vec![*one],
-            (all, None) => all.to_vec(),
-            (all, Some(axle)) => {
-                let k = self.car.driven.iter().position(|&a| a == axle)?;
-                vec![*all.get(k)?]
-            }
-        };
-        Self::set_clutches(train, &chosen, if lock { 1. } else { 0. })
+        let clutches = self.car.line.axle_locks(&self.car.driven, axle)?;
+        ShaftDriveline::lock(train, &clutches, lock)
     }
 
     /// `LockCentralDifferential(0, lock)`: engage or release the locking
@@ -454,21 +427,8 @@ impl WheeledVehicle {
     /// for a driveline without a central differential (ChShaftsDriveline2WD
     /// prints a warning) or IDs that do not match the train.
     pub fn lock_central_differential(&self, train: &mut Train, lock: bool) -> Option<()> {
-        let line = &self.car.line;
-        if line.carriers.len() != 2 || line.differentials.len() != 3 || !line.groups.is_empty() {
-            return None;
-        }
-        Self::set_clutches(train, &line.locks[..1], if lock { 1. } else { 0. })
-    }
-
-    /// `ChShaftsClutch::SetModulation` on each clutch, all or none.
-    fn set_clutches(train: &mut Train, clutches: &[usize], value: f64) -> Option<()> {
-        let mut trial = train.clone();
-        for &id in clutches {
-            trial.set_clutch_modulation(id, value).then_some(())?;
-        }
-        *train = trial;
-        Some(())
+        let clutches = self.car.line.central_locks(None)?;
+        ShaftDriveline::lock(train, &clutches, lock)
     }
 
     /// True after [Self::disconnect_driveline].

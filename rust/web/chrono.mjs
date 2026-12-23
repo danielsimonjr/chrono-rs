@@ -9848,6 +9848,14 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         if (compiledQuirks) check(wasm.driveline_compiled_quirks());
         return readDriveline();
     }
+    function drivelineLock(driveline, kind, which, lock, driven) {
+        const n = driveline?.carriers?.length;
+        const axles = driven ?? Array.from({ length: n ?? 0 }, (_, i) => i);
+        check([1, 2, 3, 4].includes(n) && typeof lock === "boolean" && axles.length === n);
+        check(which === null || (Number.isInteger(which) && which >= 0 && which < 2 ** 31));
+        writeVectors(wasm, wasm.mesh_values, [driveline.hangOn ?? -1], driveline.differentials, driveline.locks, axles);
+        return wasm.driveline_lock(n, kind, which ?? -1, lock) !== 0;
+    }
     // Copy the IDs before another installation replaces the Wasm handle table.
     function readDriveline() {
         const handles = field => {
@@ -10481,6 +10489,14 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             const { drive, branches, carriers, differentials, locks, gears } = addDriveline("hmmwv", chassis, axles);
             return { drive, branches, carriers, differentials, locks, gears };
         },
+        // LockAxleDifferential: `axle` is a vehicle axle or null for all; `driven` lists the driven vehicle axles, by
+        // default in order from 0. False, with nothing changed, for an axle that is not driven.
+        lockAxleDifferential(driveline, axle, lock, driven) { return drivelineLock(driveline, 0, axle, lock, driven); },
+        // LockCentralDifferential: `which` is null for all. Two axles: any index. Three: 0 the front hang-on clutch, 1 the
+        // center differential. Four: 0 and 1 the front and rear group, 2 the center.
+        lockCentralDifferential(driveline, which, lock) { return drivelineLock(driveline, 1, which, lock); },
+        // Disconnect: disable the axle differentials and their locking clutches. The wheels then turn free.
+        disconnectDriveline(driveline) { return drivelineLock(driveline, 2, null, false); },
         spindleTorques(driveline) {
             const n = driveline?.gears?.length;
             check([1, 2, 3, 4].includes(n));

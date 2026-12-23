@@ -330,10 +330,12 @@ impl ShaftPowertrainSpec {
 
 impl ShaftPowertrain {
     /// Select automatic forward shifting with None, or a fixed gear with
-    /// Some(-1) for reverse, Some(0) for neutral and Some(1) for first.
-    /// Throttle and clutch pedal are fractions. The manual clutch opens
-    /// in neutral and when fully depressed. Leave the pedal at zero for
-    /// a torque converter. Invalid controls leave the train unchanged.
+    /// Some(-1) for reverse, Some(0) for neutral and Some(1) for first. With a
+    /// manual clutch None keeps the gear. Throttle and clutch pedal are
+    /// fractions. The manual clutch opens in neutral and when fully
+    /// depressed; a torque converter ignores the pedal, as
+    /// ChAutomaticTransmissionShafts::Synchronize does. Invalid controls
+    /// leave the train unchanged.
     pub fn set_controls(
         &self,
         train: &mut Train,
@@ -378,13 +380,10 @@ pub(crate) fn shaft_controls(
         return false;
     }
     let pedal = match (converter, clutch) {
-        (Some(id), None)
-            if clutch_pedal == 0.
-                && matches!(train.converters.get(id), Some(c) if c.shafts[1..] == [input, housing]) =>
-        {
+        (Some(id), None) if matches!(train.converters.get(id), Some(c) if c.shafts[1..] == [input, housing]) => {
             None
         }
-        (None, Some(id)) if gear.is_some() => match train.links.get_mut(id) {
+        (None, Some(id)) => match train.links.get_mut(id) {
             Some(
                 Link::ControlledClutch { b, modulation, .. } | Link::Clutch { b, modulation, .. },
             ) if *b == input => Some(modulation),
@@ -392,8 +391,13 @@ pub(crate) fn shaft_controls(
         },
         _ => return false,
     };
-    let selected = gear.unwrap_or_else(|| gearbox.gear.max(1));
-    if !gearbox.select(selected, gear.is_none()) {
+    // ChManualTransmissionShafts never shifts by itself: without a gear it keeps its own.
+    let manual = pedal.is_some();
+    let selected = gear.unwrap_or(match manual {
+        true => gearbox.gear,
+        false => gearbox.gear.max(1),
+    });
+    if !gearbox.select(selected, gear.is_none() && !manual) {
         return false;
     }
     if let Some(modulation) = pedal {

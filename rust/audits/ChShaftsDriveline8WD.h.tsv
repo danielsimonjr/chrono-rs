@@ -4,11 +4,11 @@ ChShaftsDriveline8WD(	47	rust/src/driveline.rs ShaftDriveline::mrole	missing	mis
 GetTemplateName(	52	missing (a name)	missing	missing — Changes no number.
 SetMotorBlockDirection(	57	rust/src/driveline.rs ShaftDriveline::mrole (fixed motor axis X and axle axis Y)	missing	missing — not compared with the compiled class.
 SetAxleDirection(	62	rust/src/driveline.rs ShaftDriveline::mrole (fixed motor axis X and axle axis Y)	missing	missing — not compared with the compiled class.
-LockAxleDifferential(	69	rust/src/driveline.rs ShaftDriveline::locks	missing	missing — not compared with the compiled class; the clutch modulation is set on the link; rust/tests/driveline.rs locks it.
-LockCentralDifferential(	76	rust/src/driveline.rs ShaftDriveline::locks	missing	missing — not compared with the compiled class; rust/tests/driveline.rs locks it.
+LockAxleDifferential(	69	rust/src/driveline/locks.rs ShaftDriveline::axle_locks	createShaftCoupledSystem car.lockAxleDifferential	rust/tests/driveline_locks.rs + rust/tests/driveline_locks.mjs — The clutch modulations, speeds and torques of the compiled 8WD driveline over 300 steps, with an axle that is not driven.
+LockCentralDifferential(	76	rust/src/driveline/locks.rs ShaftDriveline::central_locks	createShaftCoupledSystem car.lockCentralDifferential	rust/tests/driveline_locks.rs + rust/tests/driveline_locks.mjs — Each index, all and an index out of range.
 GetNumDrivenAxles(	80	rust/src/driveline.rs ShaftDriveline::carriers (one per driven axle)	missing	missing — not compared with the compiled class.
 Initialize(	84	rust/src/driveline.rs ShaftDriveline::mrole + ShaftDriveline::compiled_quirks	addDriveline compiledQuirks	rust/tests/driveline_initial.rs + rust/tests/driveline_initial.mjs — mrole_Driveline8WD on spinning axles (variant 3), as for 4WD (ChShaftsDriveline8WD.cpp:166), with the group shafts.
 Synchronize(	92	rust/src/shaft/checkpoint.rs Train (torque of the drive shaft)	missing	missing — not compared with the compiled class.
-GetSpindleTorque(	98	rust/src/driveline/torque.rs spindle_torque	missing	missing — not compared with the compiled class.
-Disconnect(	101	missing	missing	missing — Disabling the differentials is not ported.
+GetSpindleTorque(	98	rust/src/driveline/torque.rs ShaftDriveline::spindle_torques	createShaftCoupledSystem car.spindleTorques	rust/tests/driveline_locks.rs + rust/tests/driveline_locks.mjs — Within 6.3e-8 N m of minus the reactions of the differential and the clutch. The compiled 8WD function adds a second differential reaction in place of the clutch (ChShaftsDriveline8WD.cpp:GetSpindleTorque).
+Disconnect(	101	rust/src/driveline/locks.rs ShaftDriveline::disconnect	createShaftCoupledSystem car.disconnectDriveline	rust/tests/driveline_locks.rs + rust/tests/driveline_locks.mjs — The wheels turn free after step 250, as compiled; the second call is refused.
 GetOutputDriveshaftSpeed(	105	rust/src/driveline.rs ShaftDriveline::drive speed in the shaft train	missing	missing — not compared with the compiled class.

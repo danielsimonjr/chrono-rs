@@ -406,16 +406,13 @@ impl ShaftPowertrainAssembly {
         let gearbox = &train.transmissions[self.transmission];
         let (current, automatic) = (gearbox.gear, gearbox.automatic);
         let mut trial = train.clone();
-        let pedal = if self.clutch.is_some() { clutch } else { 0. };
-        if !(0.0..=1.).contains(&clutch)
-            || !shaft_controls(
-                &mut trial,
-                (self.engine, self.transmission, self.converter, self.clutch),
-                throttle,
-                Some(gear.unwrap_or(current)),
-                pedal,
-            )
-        {
+        if !shaft_controls(
+            &mut trial,
+            (self.engine, self.transmission, self.converter, self.clutch),
+            throttle,
+            Some(gear.unwrap_or(current)),
+            clutch,
+        ) {
             return None;
         }
         if gear.is_none() {

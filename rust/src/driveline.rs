@@ -11,6 +11,7 @@ use crate::{
 };
 
 mod json;
+mod locks;
 mod simple;
 pub use json::ShaftSpec;
 pub use simple::SimpleDriveline;
