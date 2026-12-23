@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 pub mod dem;
+pub mod denoise;
 mod device;
 pub mod matrix;
 pub mod rays;

@@ -71,7 +71,8 @@ const put = data => {
 };
 put(bytes);
 // The regular wave of `options` in the layout of tdpfHydroInit.
-const head = [1, 0, 0, 0.8, 0.9, 30, -0.4, 512, 1, 0, 0, 42, 0, 0, 0, 0, 5, 0, 0.8, 1, 0, 0, 0, 0, 0, 0, 0, -9.8, 0];
+const head = [1, 0, 0, 0.8, 0.9, 30, -0.4, 512, 1, 0, 0, 42, 0, 0, 0, 0, 5, 0, 0.8, 1, 0, 0, 0, 0, 0, 0, 0, -9.8, 0,
+    0, 10, 0.95, 200, 50];
 const at = raw.mesh_values(head.length) >>> 0;
 new Float64Array(raw.memory.buffer, at, head.length).set(head);
 assert.ok(raw.tdpf_hydro_init(2) >= 0);

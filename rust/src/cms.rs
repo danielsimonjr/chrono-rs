@@ -35,13 +35,7 @@ pub struct Component {
     mass: Vec<f64>,
 }
 
-fn dot(a: &[f64], b: &[f64]) -> Result<f64, LinearError> {
-    let value: f64 = a.iter().zip(b).map(|(a, b)| a * b).sum();
-    value
-        .is_finite()
-        .then_some(value)
-        .ok_or(LinearError::NumericalBreakdown)
-}
+use crate::reduction::dot;
 
 // Form Tᵀ A T and retain the mass-weighted mode shapes for state projection.
 fn reduce(

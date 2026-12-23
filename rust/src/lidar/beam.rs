@@ -107,7 +107,7 @@ impl Beam {
                     // Intersect the ray (x,y) with the ellipse for its square
                     // ring. Factoring a*b avoids underflow for narrow beams.
                     let ring = x.abs().max(y.abs()) / width;
-                    let scale = a.max(b) / (b * x).hypot(a * y);
+                    let scale = a.max(b) / crate::math::hypot(b * x, a * y);
                     (a.min(b) * (x * scale * ring), a.min(b) * (y * scale * ring))
                 } else {
                     (a * (x / width), b * (y / width))
@@ -168,7 +168,7 @@ mod tests {
             let x = (i % 5) as f64 - 2.;
             let y = (i / 5) as f64 - 2.;
             close(
-                (theta / beam.horizontal).hypot(phi / beam.vertical),
+                crate::math::hypot(theta / beam.horizontal, phi / beam.vertical),
                 x.abs().max(y.abs()) / 5.,
             );
             close(theta * y, phi * x);
@@ -198,7 +198,7 @@ mod tests {
             ..beam(BeamShape::Elliptical)
         };
         let (x, y) = b.offsets(1).unwrap()[8];
-        close(x.hypot(y) / b.horizontal, 1. / 3.);
+        close(crate::math::hypot(x, y) / b.horizontal, 1. / 3.);
     }
 
     #[test]

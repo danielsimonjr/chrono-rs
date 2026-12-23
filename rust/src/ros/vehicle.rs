@@ -63,7 +63,7 @@ impl VehicleBridge {
         let duration = (1. / config.sensor_rate) as f32;
         if !valid_frame(&config.frame_id)
             || !(1..=65536).contains(&config.width)
-            || !(0. ..=std::f64::consts::TAU).contains(&config.horizontal_fov)
+            || !(0. ..=crate::lidar::MAX_H_FOV).contains(&config.horizontal_fov)
             || !distance.is_finite()
             || distance <= 0.
             || !duration.is_finite()

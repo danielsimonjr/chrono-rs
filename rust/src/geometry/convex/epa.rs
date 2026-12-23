@@ -73,7 +73,7 @@ impl Shape {
     fn support(self, n: Vec3) -> Vec3 {
         match self {
             Self::Cylinder(r, h) => {
-                let d = n.x.hypot(n.y);
+                let d = crate::math::hypot(n.x, n.y);
                 let s = if d > EPS { r / d } else { 0. };
                 Vec3::new(n.x * s, n.y * s, sign(n.z) * h)
             }
@@ -84,8 +84,10 @@ impl Shape {
 
     fn inside(self, p: Vec3) -> bool {
         match self {
-            Self::Cylinder(r, h) => p.x.hypot(p.y) < r && p.z.abs() < h,
-            Self::Capsule(r, h) => p.x.hypot(p.y).hypot((p.z.abs() - h).max(0.)) < r,
+            Self::Cylinder(r, h) => crate::math::hypot(p.x, p.y) < r && p.z.abs() < h,
+            Self::Capsule(r, h) => {
+                crate::math::hypot(crate::math::hypot(p.x, p.y), (p.z.abs() - h).max(0.)) < r
+            }
             Self::Box(h) => p.x.abs() < h.x && p.y.abs() < h.y && p.z.abs() < h.z,
         }
     }
@@ -114,7 +116,7 @@ impl Shape {
         let end = |h: f64| p.z.clamp(-h, h);
         match self {
             Self::Cylinder(r, h) => {
-                let s = r / p.x.hypot(p.y).max(r);
+                let s = r / crate::math::hypot(p.x, p.y).max(r);
                 Vec3::new(p.x * s, p.y * s, end(h))
             }
             Self::Capsule(r, h) => {
@@ -128,8 +130,10 @@ impl Shape {
 
     fn outside(self, p: Vec3) -> f64 {
         match self {
-            Self::Cylinder(r, h) => (p.x.hypot(p.y) - r).max(p.z.abs() - h),
-            Self::Capsule(r, h) => p.x.hypot(p.y).hypot((p.z.abs() - h).max(0.)) - r,
+            Self::Cylinder(r, h) => (crate::math::hypot(p.x, p.y) - r).max(p.z.abs() - h),
+            Self::Capsule(r, h) => {
+                crate::math::hypot(crate::math::hypot(p.x, p.y), (p.z.abs() - h).max(0.)) - r
+            }
             Self::Box(h) => (p.x.abs() - h.x).max(p.y.abs() - h.y).max(p.z.abs() - h.z),
         }
     }
@@ -278,7 +282,7 @@ impl Pair {
             Shape::Box(_) => return None,
         };
         let v = self.rotation.rotate(Vec3::Z);
-        let sin = v.x.hypot(v.y);
+        let sin = crate::math::hypot(v.x, v.y);
         if sin <= EPS {
             return None;
         }

@@ -252,6 +252,12 @@ fn scene_with(index: usize, mut sys: SystemSmc) -> SystemSmc {
                 &[(sphere(0.06), ball)],
             );
         }
+        3 => {
+            // The rolling box: bodies added by `rolling_box`.
+            s.smc.model = ForceModel::Hertz;
+            s.smc.displacement = Displacement::MultiStep;
+            s.smc.adhesion = AdhesionModel::Constant;
+        }
         _ => {
             s.smc.model = ForceModel::Flores;
             s.smc.displacement = Displacement::MultiStep;
@@ -427,6 +433,121 @@ fn rejected_steps_and_settings_leave_the_system_unchanged() {
 }
 
 #[test]
+fn free_bodies_follow_semi_implicit_euler_and_the_gyroscopic_torque() {
+    let unit = Quat::new(1., 0., 0., 0.);
+    let mut sys = SystemSmc::new();
+    // Free fall: v1 = -0.0981, z1 = 1 - 0.000981, v2 = -0.1962, z2 = z1 - 0.001962.
+    let mut b = RigidBody::new(
+        2.,
+        Vec3::new(1., 1., 1.),
+        Vec3::ZERO,
+        Vec3::new(0., 0., 1.),
+        unit,
+    )
+    .unwrap();
+    sys.add_body(b.clone(), &[]).unwrap();
+    // A spin of 2 rad/s about the parent Z axis turns 0.5 rad per 0.25 s step.
+    b = RigidBody::new(
+        1.,
+        Vec3::new(1., 1., 1.),
+        Vec3::ZERO,
+        Vec3::new(5., 0., 0.),
+        unit,
+    )
+    .unwrap();
+    assert!(b.set_angular_velocity_parent(Vec3::new(0., 0., 2.)));
+    sys.add_body(b, &[]).unwrap();
+    // Anisotropic inertia: w x Jw = (1, 1, 1) x (1, 2, 3) = (1, -2, 1).
+    b = RigidBody::new(
+        1.,
+        Vec3::new(1., 2., 3.),
+        Vec3::ZERO,
+        Vec3::new(-5., 0., 0.),
+        unit,
+    )
+    .unwrap();
+    assert!(b.set_angular_velocity_local(Vec3::new(1., 1., 1.)));
+    sys.add_body(b, &[]).unwrap();
+    sys.step(0.01).unwrap();
+    let w = sys.bodies()[2].angular_velocity_local();
+    let want = Vec3::new(1. - 0.01, 1. + 0.01, 1. - 0.01 / 3.);
+    assert!((w - want).norm() < 1e-13, "{w:?}");
+    sys.step(0.01).unwrap();
+    let f = &sys.bodies()[0];
+    assert!((f.velocity().z + 0.1962).abs() < 1e-15);
+    assert!((f.position().z - (1. - 0.000981 - 0.001962)).abs() < 1e-15);
+    assert!((sys.time() - 0.02).abs() < 1e-17);
+    let mut sys = SystemSmc::new();
+    assert!(sys.set_gravity(Vec3::ZERO));
+    let mut b = RigidBody::new(1., Vec3::new(1., 1., 1.), Vec3::ZERO, Vec3::ZERO, unit).unwrap();
+    assert!(b.set_angular_velocity_parent(Vec3::new(0., 0., 2.)));
+    sys.add_body(b, &[]).unwrap();
+    sys.step(0.25).unwrap();
+    let q = sys.bodies()[0].rotation();
+    assert!((q.w - 0.25f64.cos()).abs() < 1e-15 && (q.z - 0.25f64.sin()).abs() < 1e-15);
+    let w = sys.bodies()[0].angular_velocity_parent();
+    assert!((w.z - 2.).abs() < 1e-14 && w.x.abs() < 1e-15 && w.y.abs() < 1e-15);
+}
+
+#[test]
+fn poses_time_families_and_one_body_load() {
+    let unit = Quat::new(1., 0., 0., 0.);
+    let mut b = RigidBody::new(1., Vec3::new(1., 1., 1.), Vec3::ZERO, Vec3::ZERO, unit).unwrap();
+    // SetPos and SetRot refuse non-finite values and norms outside 0.5 to 1.5.
+    assert!(!b.set_position(Vec3::new(f64::NAN, 0., 0.)));
+    assert!(!b.set_rotation(Quat::new(1.6, 0., 0., 0.)));
+    assert!(!b.set_rotation(Quat::new(0.4, 0., 0., 0.)));
+    assert!(!b.set_rotation(Quat::new(f64::INFINITY, 0., 0., 0.)));
+    assert_eq!((b.position(), b.rotation()), (Vec3::ZERO, unit));
+    assert!(b.set_position(Vec3::new(0., 0., 0.18)));
+    let near = Quat::new(0.999999, 0., 0., 0.001);
+    assert!(b.set_rotation(near));
+    assert_eq!(
+        (b.position(), b.rotation()),
+        (Vec3::new(0., 0., 0.18), near)
+    );
+    let mut sys = SystemSmc::new();
+    assert!(!sys.set_time(f64::NAN));
+    assert!(sys.set_time(3.));
+    assert_eq!(sys.time(), 3.);
+    // Two spheres overlapping by 2 cm: family 2 that does not collide with
+    // family 2 gives no contact; the default family does.
+    let m = ContactMaterialSmc::default();
+    let ball = |x: f64| {
+        RigidBody::new(
+            1.,
+            Vec3::new(1., 1., 1.),
+            Vec3::ZERO,
+            Vec3::new(x, 0., 0.),
+            unit,
+        )
+        .unwrap()
+    };
+    for (family, mask, contacts) in [(2i16, 0x7fff & !2i16, 0usize), (1, 0x7fff, 1)] {
+        let mut sys = SystemSmc::new();
+        assert!(sys.set_gravity(Vec3::ZERO));
+        for x in [0., 0.18] {
+            sys.add_body_in_family(ball(x), family, mask, &[(sphere(0.1), m)])
+                .unwrap();
+        }
+        assert_eq!(sys.step(1e-4).unwrap().contacts, contacts);
+        let all = sys.contact_forces();
+        for i in 0..2 {
+            let (f, t) = sys.contact_load(i);
+            assert_eq!(
+                [f.x, f.y, f.z, t.x, t.y, t.z].as_slice(),
+                &all[6 * i..6 * i + 6]
+            );
+        }
+        assert_eq!(sys.contact_load(2), (Vec3::ZERO, Vec3::ZERO));
+        assert_eq!(sys.contact_load(usize::MAX), (Vec3::ZERO, Vec3::ZERO));
+        if contacts == 1 {
+            assert!(sys.contact_load(1).0.x > 0.);
+        }
+    }
+}
+
+#[test]
 fn history_follows_the_displacement_model_and_new_bodies() {
     // OneStep discards the history; MultiStep then starts from free slots:
     // every contact opens a slot with zero duration.
@@ -490,7 +611,88 @@ fn contact_points_of_one_shape_pair_share_a_history_slot() {
         .collect();
     assert_eq!(slots.len(), 1);
     assert_eq!(slots[0].neighbor, [0, 1, 0]);
-    assert_eq!(slots[0].duration, 3. * STEP);
+    // The documented duration advances once per pair and step: the slot
+    // opens with zero duration.
+    assert_eq!(slots[0].duration, 0.);
+    sys.step(STEP).unwrap();
+    assert_eq!(sys.history()[MAX_SHEAR].duration, STEP);
+    // The compiled kernel extends it for each of the other three corners.
+    let mut sys = scene_with(0, SystemSmc::with_quirks(true));
+    sys.step(STEP).unwrap();
+    assert_eq!(sys.history()[MAX_SHEAR].duration, 3. * STEP);
+    sys.step(STEP).unwrap();
+    assert_eq!(sys.history()[MAX_SHEAR].duration, 7. * STEP);
+}
+
+/// The box of src/tests/rust/multicore-smc-roll.sh on four corners, with
+/// rolling and spinning friction.
+fn rolling_box(sys: SystemSmc) -> SystemSmc {
+    let mut sys = scene_with(3, sys);
+    let floor = material([0.6, 0.3, 1e7, 0.3, 0.2, 0.1, 0., 0., 0., 2e5, 2e5, 40., 20.]);
+    let cube = material([
+        0.5, 0.4, 2e7, 0.25, 0.2, 0.1, 0., 0., 0., 2e5, 2e5, 40., 20.,
+    ]);
+    ground(&mut sys, floor, Vec3::new(4., 4., 0.2), Quat::IDENTITY);
+    let shapes = [(
+        shape(boxed(Vec3::new(0.2, 0.2, 0.2)), Vec3::ZERO, Quat::IDENTITY),
+        cube,
+    )];
+    body(
+        &mut sys,
+        1.,
+        Vec3::new(0.0067, 0.0067, 0.0067),
+        Vec3::ZERO,
+        Vec3::new(0., 0., 0.0998),
+        Quat::IDENTITY,
+        Vec3::new(0.05, 0., 0.),
+        Vec3::new(0.3, 0.2, 0.8),
+        &shapes,
+    );
+    sys
+}
+
+#[test]
+fn rolling_friction_of_a_box_on_four_corners_follows_the_compiled_duration() {
+    let rows: Vec<Vec<f64>> = include_str!("multicore-smc-roll.csv")
+        .lines()
+        .map(|l| l.split(',').map(|v| v.parse().unwrap()).collect())
+        .collect();
+    assert_eq!(rows.len(), 81);
+    let mut compiled = rolling_box(SystemSmc::with_quirks(true));
+    let mut documented = rolling_box(SystemSmc::new());
+    let mut worst = (0f64, 0f64);
+    let mut first_difference = None;
+    for (k, row) in rows.iter().enumerate() {
+        assert_eq!(row[..2], [0., k as f64]);
+        if k > 0 {
+            let report = compiled.step(STEP).unwrap();
+            assert_eq!(
+                (report.contacts as f64, report.overflows as f64),
+                (row[2], row[3]),
+                "step {k}"
+            );
+            documented.step(STEP).unwrap();
+            // One shared slot: 4k - 1 steps compiled, k - 1 documented.
+            let kf = k as f64;
+            let slot = |sys: &SystemSmc| sys.history()[MAX_SHEAR].duration;
+            assert!((slot(&compiled) - (4. * kf - 1.) * STEP).abs() < 1e-15);
+            assert!((slot(&documented) - (kf - 1.) * STEP).abs() < 1e-15);
+        }
+        let (s, f) = compare(&compiled, row, &format!("step {k}"));
+        worst = (worst.0.max(s), worst.1.max(f));
+        if first_difference.is_none() && state(&documented) != state(&compiled) {
+            first_difference = Some(k);
+        }
+    }
+    // Rolling and spinning friction start once the duration passes the
+    // collision time: four times later in the documented order, so the two
+    // agree over the first steps and then part.
+    let k = first_difference.expect("the documented duration changes the motion");
+    assert!(k > 1 && k < 80, "first difference at step {k}");
+    eprintln!(
+        "multicore SMC roll: 80 steps, largest state error {:e}, force error {:e}; documented order parts at step {k}",
+        worst.0, worst.1
+    );
 }
 
 #[test]
@@ -647,4 +849,30 @@ fn the_reported_torque_uses_the_frame_of_the_force() {
         // B, the x axis of the plane.
         assert!(d.force.x > 0.);
     }
+}
+
+#[test]
+fn a_system_takes_as_many_bodies_as_the_smc_step() {
+    // The SMC history holds MAX_SMC_BODIES bodies; the system takes as many
+    // and steps them, and refuses one more with nothing added.
+    use chrono_rs::multicore_contact::smc::MAX_SMC_BODIES;
+    let mut sys = SystemSmc::new();
+    let body = |i: usize| {
+        RigidBody::new(
+            1.,
+            Vec3::new(0.1, 0.1, 0.1),
+            Vec3::ZERO,
+            Vec3::new(i as f64, 0., 0.),
+            Quat::IDENTITY,
+        )
+        .unwrap()
+    };
+    for i in 0..MAX_SMC_BODIES {
+        assert_eq!(sys.add_body(body(i), &[]), Some(i), "body {i}");
+    }
+    assert_eq!(sys.add_body(body(MAX_SMC_BODIES), &[]), None);
+    assert_eq!(sys.bodies().len(), MAX_SMC_BODIES);
+    assert!(sys.step(STEP).is_some());
+    let v = sys.bodies()[MAX_SMC_BODIES - 1].velocity();
+    assert!((v.z + 9.81 * STEP).abs() < 1e-12, "{v:?}");
 }

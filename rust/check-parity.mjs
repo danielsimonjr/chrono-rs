@@ -1,10 +1,12 @@
 // Keep the migration summary and its reference links in sync with the inventory.
 // Run with --write to refresh the counts, --csv to export the inventory or
-// --rows to list the audit rows that name absent items or tests.
+// --rows to list the audit rows that name absent items or tests, or
+// --open [FOLDER] to list the open audit entries by C++ folder and header.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { auditFindings } from "./audit-rows.mjs";
-import { csv, declarationRows, fileRows, reviewSummary } from "./parity-files.mjs";
+import { auditCounts, auditTotals, checkCompleteAreas, closedShare, csv, declarationRows, fileRows, findingColumn,
+    folderRows, openListing, reviewSummary } from "./parity-files.mjs";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 
 const root = new URL("../", import.meta.url);
@@ -93,6 +95,13 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid SynChrono message row");
             continue;
         }
+        if (name === "synchrono-approach") {
+            // A case label, then the index, the factory flag and finite numbers.
+            const [label, ...numbers] = fields;
+            assert.ok(/^approach_[a-z]+$/.test(label) && numbers.every(x => x.trim() && Number.isFinite(Number(x))),
+                "Invalid SynChrono approach row");
+            continue;
+        }
         if (name === "synchrono-controller") {
             // A label, then numbers; NaN is the C++ result for a degenerate line or triangle.
             const [label, ...numbers] = fields;
@@ -135,6 +144,17 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid FMU unit row");
             continue;
         }
+        if (name === "fmi-external") {
+            // Row kind, FMI version, then a list or check kind with a variable name, or numbers.
+            const [kind, version, ...rest] = fields;
+            const number = x => x.trim() && Number.isFinite(Number(x));
+            const variable = /^[A-Za-z()]+$/;
+            assert.ok(/^[23]$/.test(version) && (
+                (kind === "list" && /^(states|real|int|inputs)$/.test(rest[0]) && variable.test(rest[1]) && rest.length === 2) ||
+                (kind === "check" && /^(state|input|real|int|string)$/.test(rest[0]) && variable.test(rest[1]) && /^[01]$/.test(rest[2])) ||
+                (/^(num|step|reject)$/.test(kind) && rest.every(number))), "Invalid external FMU row");
+            continue;
+        }
         if (name === "vehicle-cosim-terrain-types") {
             // N code,name / S name,code / F source,code,length,width; the source is a data path or hex text.
             const [kind, a, b, ...rest] = fields;
@@ -154,9 +174,11 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
         }
         if (name.startsWith("vehicle-cosim-")) {
             // Row kind, then numbers; C++ prints NaN and infinite speeds of a zero radius,
-            // and the A rows hold actuation names, the empty name included.
+            // and the A rows hold actuation names, the empty name included; a J row is a case
+            // number and the bytes of a specification file in hex.
             const [kind, ...values] = fields;
-            assert.ok(/^[A-Z]$/.test(kind) && values.every(x => (kind === "A" && /^[A-Za-z_]*$/.test(x)) ||
+            assert.ok(/^[A-Z]$/.test(kind) && values.every((x, i) => (kind === "A" && /^[A-Za-z_]*$/.test(x)) ||
+                (kind === "J" && i === 1 && /^[0-9a-f]+$/.test(x)) ||
                 (x.trim() && (Number.isFinite(Number(x)) || /^-?(nan|inf)$/.test(x)))), "Invalid co-simulation row");
             continue;
         }
@@ -192,6 +214,12 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid sensor filter row");
             continue;
         }
+        if (name === "phys-camera") {
+            // The gamma curve of the physics-based camera has no finite value for a dark pixel.
+            assert.ok(fields.every(x => (x.trim() && Number.isFinite(Number(x))) || (fields[0] === "2" && x === "-nan")),
+                "Invalid physics-based camera row");
+            continue;
+        }
         if (name === "sensor-dynamics") {
             // The compiled magnetometer divides by zero at the magnetic pole (sensor 8).
             assert.ok(fields.every(x => (x.trim() && Number.isFinite(Number(x))) ||
@@ -210,6 +238,30 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
             const texts = { assembly: 0, write: 0, channel: 2, couple: 4, node: 2 }[fields[0]] ?? 2;
             assert.ok(/^(assembly|write|channel|body|shaft|joint|couple|bushing|tsda|rsda|lin_motor|rot_motor|mesh|node)$/.test(fields[0]) &&
                 fields.slice(texts + 1).every(x => x.trim() && Number.isFinite(Number(x))), "Invalid output program row");
+            continue;
+        }
+        if (name === "parser-opensim-standin") {
+            // A deck, a row kind and an index, then names, joint types and numbers.
+            assert.ok(/^[0-8]$/.test(fields[0]) && /^(body|joint|force|mass)$/.test(fields[1]) && /^\d+$/.test(fields[2]),
+                "Invalid OpenSim stand-in row");
+            continue;
+        }
+        if (name === "fmi2-visual-shapes") {
+            // A case and a row kind, then description fields, names, shape classes or numbers.
+            assert.ok(/^(archive|archive-integer|visual|visual-real)$/.test(fields[0]) &&
+                /^(item|shape|var|move|value|get|reject)$/.test(fields[1]), "Invalid FMI 2 output row");
+            continue;
+        }
+        if (name === "gnuplot-script") {
+            // Script line number and its bytes in hexadecimal.
+            assert.ok(fields.length === 2 && /^\d+$/.test(fields[0]) && /^(?:[0-9a-f]{2})*$/.test(fields[1]), "Invalid script line row");
+            continue;
+        }
+        if (name === "blender-commands") {
+            // File, owner before the custom line (-1 for none), its key and its number.
+            const [script, owner, key, value] = fields;
+            assert.ok(fields.length === 4 && /^\d$/.test(script) && /^-?\d$/.test(owner) && /^[a-z0-9]+$/.test(key) &&
+                value.trim() && Number.isFinite(Number(value)), "Invalid Blender command row");
             continue;
         }
         if (name === "exchange-povray-program") {
@@ -318,9 +370,9 @@ const summary = [
     "",
 ].join("\n");
 const current = section("<!-- inventory:start -->", "<!-- inventory:end -->");
-if (process.argv[2] === "--write") {
-    writeFileSync(file("rust/PARITY.md"), report.replace(current, summary));
-} else {
+// rust/PARITY.md is written once, with the audit totals below.
+let parityText = report.replace(current, summary);
+if (process.argv[2] !== "--write") {
     assert.equal(current, summary, "Refresh the inventory with node rust/check-parity.mjs --write");
 }
 // Headers of src/ by file name, without hidden folders such as test stubs.
@@ -355,6 +407,97 @@ function auditFile(path) {
 const audits = new Map();
 const declarations = [];
 for (const path of [
+    "src/chrono_models/vehicle/jeep/Cherokee.h",
+    "src/chrono_models/vehicle/jeep/Cherokee_AutomaticTransmissionStafts.h",
+    "src/chrono_models/vehicle/jeep/Cherokee_EngineShafts.h",
+    "src/chrono_models/vehicle/jeep/Cherokee_SolidAxleFront.h",
+    "src/chrono_models/vehicle/jeep/Cherokee_SolidAxleRear.h",
+    "src/chrono_models/vehicle/jeep/Cherokee_Vehicle.h",
+    "src/chrono_models/vehicle/gator/Gator.h",
+    "src/chrono_models/vehicle/gator/Gator_RigidSuspension.h",
+    "src/chrono_models/vehicle/gator/Gator_SimpleDriveline.h",
+    "src/chrono_models/vehicle/gator/Gator_SingleWishbone.h",
+    "src/chrono_models/vehicle/gator/Gator_Vehicle.h",
+    "src/chrono_models/vehicle/feda/FEDA.h",
+    "src/chrono_models/vehicle/feda/FEDA_AntirollBarRSD.h",
+    "src/chrono_models/vehicle/feda/FEDA_DoubleWishbone.h",
+    "src/chrono_models/vehicle/feda/FEDA_Pac02Tire.h",
+    "src/chrono_models/vehicle/feda/FEDA_Vehicle.h",
+    "src/chrono_models/vehicle/bmw/BMW_E90.h",
+    "src/chrono_models/vehicle/bmw/BMW_E90_AntiRollBarFront.h",
+    "src/chrono_models/vehicle/bmw/BMW_E90_AntiRollBarRear.h",
+    "src/chrono_models/vehicle/bmw/BMW_E90_MacPhersonStrut.h",
+    "src/chrono_models/vehicle/bmw/BMW_E90_Vehicle.h",
+    "src/chrono_models/vehicle/sedan/Sedan.h",
+    "src/chrono_models/vehicle/sedan/Sedan_AIDriver.h",
+    "src/chrono_models/vehicle/sedan/Sedan_BrakeShafts.h",
+    "src/chrono_models/vehicle/sedan/Sedan_Vehicle.h",
+    "src/chrono_models/vehicle/gclass/G500.h",
+    "src/chrono_models/vehicle/gclass/G500_FrontAxle.h",
+    "src/chrono_models/vehicle/gclass/G500_RearAxle.h",
+    "src/chrono_models/vehicle/gclass/G500_Vehicle.h",
+    "src/chrono_models/vehicle/generic/Generic_AntirollBarRSD.h",
+    "src/chrono_models/vehicle/generic/Generic_Vehicle.h",
+    "src/chrono_models/vehicle/generic/powertrain/Generic_AutomaticTransmissionShafts.h",
+    "src/chrono_models/vehicle/generic/powertrain/Generic_EngineShafts.h",
+    "src/chrono_models/vehicle/generic/powertrain/Generic_ManualTransmissionShafts.h",
+    "src/chrono_models/vehicle/generic/suspension/Generic_DoubleWishboneReduced.h",
+    "src/chrono_models/vehicle/generic/suspension/Generic_HendricksonPRIMAXX.h",
+    "src/chrono_models/vehicle/generic/suspension/Generic_MacPhersonStrut.h",
+    "src/chrono_models/vehicle/generic/suspension/Generic_RigidPinnedAxle.h",
+    "src/chrono_models/vehicle/generic/suspension/Generic_RigidSuspension.h",
+    "src/chrono_models/vehicle/generic/suspension/Generic_SolidAxle.h",
+    "src/chrono_models/vehicle/artcar/ARTcar.h",
+    "src/chrono_models/vehicle/artcar/ARTcar_DoubleWishbone.h",
+    "src/chrono_models/vehicle/artcar/ARTcar_Vehicle.h",
+    "src/chrono_irrlicht/ChApiIrr.h",
+    "src/chrono_vsg/ChApiVSG.h",
+    "src/chrono_irrlicht/ChIrrEffects.h",
+    "src/chrono_irrlicht/ChIrrGUI.h",
+    "src/chrono_irrlicht/ChIrrMacOS.h",
+    "src/chrono_irrlicht/ChIrrMeshTools.h",
+    "src/chrono_irrlicht/ChIrrNodeModel.h",
+    "src/chrono_irrlicht/ChIrrSkyBoxSceneNode.h",
+    "src/chrono_irrlicht/ChIrrTools.h",
+    "src/chrono_irrlicht/ChVisualSystemIrrlicht.h",
+    "src/chrono_irrlicht/ChModalVisualSystemIrrlicht.h",
+    "src/chrono_vsg/ChEventHandlerVSG.h",
+    "src/chrono_vsg/ChGuiComponentVSG.h",
+    "src/chrono_vsg/ChVisualSystemVSG.h",
+    "src/chrono_vsg/impl/BaseEventHandlers.h",
+    "src/chrono_vsg/impl/BaseGuiComponents.h",
+    "src/chrono_vsg/impl/VSGnodes.h",
+    "src/chrono_vsg/impl/VSGvisitors.h",
+    "src/chrono_vsg/impl/cubemapShaders.h",
+    "src/chrono_vsg/impl/pcShader_frag.h",
+    "src/chrono_vsg/impl/pcShader_vert.h",
+    "src/chrono_vsg/impl/pcShaders.h",
+    "src/chrono_vsg/impl/quadmapShaders.h",
+    "src/chrono_vsg/utils/ChDataUtilsVSG.h",
+    "src/chrono_vsg/utils/ChInstancedShapesVSG.h",
+    "src/chrono_vsg/utils/ChShaderUtilsVSG.h",
+    "src/chrono_vehicle/visualization/ChScmVisualizationVSG.h",
+    "src/chrono_vehicle/visualization/ChVehicleVisualSystemIrrlicht.h",
+    "src/chrono_vehicle/visualization/ChVehicleVisualSystemVSG.h",
+    "src/chrono_vehicle/wheeled_vehicle/ChWheeledVehicleVisualSystemIrrlicht.h",
+    "src/chrono_vehicle/wheeled_vehicle/ChWheeledVehicleVisualSystemVSG.h",
+    "src/chrono_vehicle/wheeled_vehicle/test_rig/ChSuspensionTestRigVisualSystemIRR.h",
+    "src/chrono_vehicle/wheeled_vehicle/test_rig/ChSuspensionTestRigVisualSystemVSG.h",
+    "src/chrono_parsers/urdf/ChParserURDFVisualizationVSG.h",
+    "src/chrono_parsers/ChParserAdams.h",
+    "src/chrono_parsers/urdf/ChParserURDF.h",
+    "src/chrono_parsers/ChParserPython.h",
+    "src/chrono_parsers/ChSwigutils.h",
+    "src/chrono_parsers/yaml/ChParserCfdYAML.h",
+    "src/chrono_swig/chrono_csharp/ChChronoCsharp.h",
+    "src/chrono/ChCorePCH.h",
+    "src/chrono_synchrono/communication/dds/SynDDSCommunicator.h",
+    "src/chrono_synchrono/communication/dds/SynDDSListener.h",
+    "src/chrono_synchrono/communication/dds/SynDDSPublisher.h",
+    "src/chrono_synchrono/communication/dds/SynDDSSubscriber.h",
+    "src/chrono_synchrono/communication/dds/SynDDSTopic.h",
+    "src/chrono_synchrono/communication/dds/idl/SynDDSMessage.h",
+    "src/chrono_synchrono/communication/dds/idl/SynDDSMessagePubSubTypes.h",
     "src/chrono/core/ChQuaternion.h",
     "src/chrono/core/ChVector2.h",
     "src/chrono/core/ChVector3.h",
@@ -363,6 +506,7 @@ for (const path of [
     "src/chrono/solver/ChSolverADMM.h",
     "src/chrono_fsi/sph/physics/SphGeneral.cuh",
     "src/chrono_fsi/sph/physics/SphForceWCSPH.cu",
+    "src/chrono_fsi/sph/physics/SphForceISPH.cu",
     "src/chrono_fsi/sph/math/SphExactLinearSolvers.cuh",
     "src/chrono_fsi/sph/physics/SphFluidDynamics.cu",
     "src/chrono_fsi/sph/ChFsiFluidSystemSPH.h",
@@ -782,6 +926,7 @@ for (const path of [
     "src/chrono_multicore/ChSettings.h",
     "src/chrono_multicore/ChMeasures.h",
     "src/chrono_multicore/physics/ChFluidKernels.h",
+    "src/chrono_multicore/physics/Ch3DOFContainer.h",
     "src/chrono_multicore/constraints/ChConstraintBilateral.h",
     "src/chrono_multicore/constraints/ChConstraintRigidRigid.h",
     "src/chrono_multicore/constraints/ChConstraintUtils.h",
@@ -1197,6 +1342,9 @@ for (const path of [
     "src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeChrono.h",
     "src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeRigid.h",
     "src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeSCM.h",
+    "src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeGranularDEM.h",
+    "src/chrono_vehicle/cosim/mbs/ChVehicleCosimTrackedVehicleNode.h",
+    "src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeGranularOMP.h",
     "src/chrono_vehicle/cosim/ChVehicleCosimTerrainNode.h",
     "src/chrono_vehicle/cosim/ChVehicleCosimOtherNode.h",
     "src/chrono_vehicle/cosim/ChVehicleCosimDBPRig.h",
@@ -1790,6 +1938,63 @@ for (const path of [
         declarations.push([path, line, name, rust, js, evidence]);
     }
 }
+// The Bullet sources of src/chrono/collision/bullet are third-party code
+// inside Chrono: one folder audit has an entry for each Bullet class that
+// Chrono reaches, and it stands for each header of the folder without an
+// audit of its own.
+const bulletFolder = "src/chrono/collision/bullet";
+const bulletKey = `${bulletFolder}/(folder)`;
+{
+    const rows = folderRows(read("rust/audits/bullet.folder.tsv"), bulletFolder, full ? read : undefined, p => existsSync(file(p)));
+    audits.set(bulletKey, { file: "rust/audits/bullet.folder.tsv", count: rows.length, rows });
+    for (const [name, source, rust, js, evidence] of rows) declarations.push([bulletKey, source, name, rust, js, evidence]);
+}
+// Every header of src/chrono* has an audit, apart from the folder audit above,
+// the vendored libraries and the headers below, whose audits other work adds.
+// An entry with an audit, or without a header, fails: shorten the list.
+const unauditedHeaders = new Set([
+    "src/chrono/multicore_math/matrix.h",
+    "src/chrono/multicore_math/real.h",
+    "src/chrono/multicore_math/real2.h",
+    "src/chrono/multicore_math/real3.h",
+    "src/chrono/multicore_math/real4.h",
+    "src/chrono/multicore_math/simd.h",
+    "src/chrono/multicore_math/simd_avx.h",
+    "src/chrono/multicore_math/simd_non.h",
+    "src/chrono/multicore_math/simd_sse.h",
+    "src/chrono/multicore_math/thrust.h",
+    "src/chrono/multicore_math/types.h",
+    "src/chrono/multicore_math/utility.h",
+    "src/chrono_fsi/sph/visualization/ChSphVisualizationVSG.h",
+    "src/chrono_fsi/tdpf/visualization/ChTdpfVisualizationVSG.h",
+    "src/chrono_models/robot/robosimian/RoboSimianURDF.h",
+    "src/chrono_models/vehicle/ChVehicleModelDefs.h",
+    "src/chrono_multicore/ChApiMulticore.h",
+    "src/chrono_multicore/ChDataManager.h",
+    "src/chrono_multicore/ChMulticoreDefines.h",
+    "src/chrono_multicore/ChTimerMulticore.h",
+    "src/chrono_multicore/visualization/ChMulticoreVisualizationVSG.h",
+    "src/chrono_ros/tests_dev/ChROSTestUtils.h",
+    "src/chrono_synchrono/SynChronoManager.h",
+    "src/chrono_synchrono/agent/SynWheeledVehicleAgent.h",
+    "src/chrono_synchrono/communication/SynCommunicator.h",
+    "src/chrono_synchrono/communication/mpi/SynMPICommunicator.h",
+    "src/chrono_synchrono/flatbuffer/message/SynFlatBuffers_generated.h",
+    "src/chrono_synchrono/utils/SynDataPath.h",
+    "src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeGranularSPH.h",
+    "src/chrono_vehicle/cosim/tire/ChVehicleCosimTireNodeFlexible.h",
+    "src/chrono_vehicle/wheeled_vehicle/tire/ChSolidFEATire.h",
+    "src/chrono_vehicle/wheeled_vehicle/tire/SolidFEATire.h",
+]);
+if (full) {
+    const headers = [...headerPaths.values()].flat().filter(p => p.startsWith("src/chrono") &&
+        !p.startsWith("src/chrono_thirdparty/") && !p.startsWith(bulletFolder + "/"));
+    for (const path of unauditedHeaders) {
+        assert.ok(headers.includes(path) && !audits.has(path), `Remove ${path} from unauditedHeaders`);
+    }
+    const missing = headers.filter(p => !audits.has(p) && !unauditedHeaders.has(p));
+    assert.ok(!missing.length, `Add an audit for ${missing[0]}`);
+}
 if (full) {
     const core = "src/chrono/core/";
     const headers = readdirSync(file(core)).filter(name => name.endsWith(".h"));
@@ -1797,16 +2002,6 @@ if (full) {
         assert.ok(audits.has(core + header), `Add a declaration review for ${header}`);
     }
     assert.ok(report.replace(/\s+/g, " ").includes(`include all ${headers.length} headers in`), "Update the core header count");
-}
-const auditIndex = "rust/audits/README.md";
-assert.deepEqual([...audits.values()].map(a => a.file).sort(),
-    readdirSync(file("rust/audits")).filter(f => f.endsWith(".tsv")).map(f => "rust/audits/" + f).sort(),
-    "Register every declaration audit");
-const reviews = reviewSummary(audits);
-if (process.argv[2] === "--write") {
-    writeFileSync(file(auditIndex), reviews);
-} else {
-    assert.equal(read(auditIndex), reviews, "Refresh the declaration reviews with node rust/check-parity.mjs --write");
 }
 // Rows that name an absent Rust item, JavaScript function or test file, or a
 // test that never names the item. --rows lists them for every audit and
@@ -1820,34 +2015,31 @@ const pendingAudits = new Set([
     "src/chrono/fea/ChContactSurfaceMesh.h",
     "src/chrono/fea/ChContactSurfaceSegmentSet.h",
     "src/chrono/fea/ChElementBase.h",
-    "src/chrono/fea/ChElementGeneric.h",
     "src/chrono/fea/ChLinkNodeFrame.h",
     "src/chrono/fea/ChLinkNodeSlopeFrame.h",
     "src/chrono/fea/ChLoaderPressure.h",
     "src/chrono/fea/ChMaterialFEA.h",
     "src/chrono/fea/ChMesh.h",
-    "src/chrono/fea/ChNodeFEAbase.h",
     "src/chrono/fea/ChNodeFEAxyz.h",
-    "src/chrono/fea/ChNodeFEAxyzD.h",
     "src/chrono/fea/ChNodeFEAxyzrot.h",
     "src/chrono/fea/multiphysics/ChFEModelThermal.h",
     "src/chrono/fea/multiphysics/ChFEModelThermoDeformation.h",
     "src/chrono/physics/ChContactForcePhysicalSMC.h",
     "src/chrono/physics/ChContactMaterial.h",
-    "src/chrono/physics/ChContactMaterialNSC.h",
     "src/chrono/physics/ChContactMaterialSMC.h",
     "src/chrono/physics/ChContactNSC.h",
     "src/chrono/physics/ChLinkMate.h",
     "src/chrono/physics/ChSystemSMC.h",
     "src/chrono/solver/ChConstraint.h",
 ]);
+let findings = [];
 const reviewedAudits = [...audits.keys()].filter(path =>
     reviewedFolders.some(folder => path.startsWith(folder)) && !pendingAudits.has(path));
 {
     const walk = (dir, ext) => readdirSync(file(dir), { withFileTypes: true }).flatMap(entry =>
         entry.isDirectory() ? walk(`${dir}/${entry.name}`, ext) : entry.name.endsWith(ext) ? [`${dir}/${entry.name}`] : []);
     const texts = (dir, ext) => new Map(walk(dir, ext).map(path => [path, read(path)]));
-    const findings = auditFindings(declarations, texts("rust/src", ".rs"), texts("rust/web", ".mjs"),
+    findings = auditFindings(declarations, texts("rust/src", ".rs"), texts("rust/web", ".mjs"),
         path => existsSync(file(path)) ? read(path) : undefined);
     const reviewed = new Set(reviewedAudits);
     const listed = process.argv[2] === "--rows" ? findings : findings.filter(f => reviewed.has(f.source));
@@ -1866,6 +2058,37 @@ const reviewedAudits = [...audits.keys()].filter(path =>
     }
     for (const path of pendingAudits) assert.ok(audits.has(path), `No audit for pending header ${path}`);
 }
+// Columns that a finding reopens, by `source:line`.
+const flags = new Map();
+for (const f of findings) {
+    const key = `${f.source}:${f.line}`;
+    flags.set(key, (flags.get(key) ?? new Set()).add(findingColumn(f.kind)));
+}
+const auditIndex = "rust/audits/README.md";
+assert.deepEqual([...audits.values()].map(a => a.file).sort(),
+    readdirSync(file("rust/audits")).filter(f => f.endsWith(".tsv")).map(f => "rust/audits/" + f).sort(),
+    "Register every declaration audit");
+const reviews = reviewSummary(audits, flags);
+const auditSection = section("<!-- audits:start -->", "<!-- audits:end -->") + "<!-- audits:end -->";
+const auditTotalText = auditTotals(audits, flags);
+parityText = parityText.replace(auditSection, auditTotalText);
+if (process.argv[2] === "--write") {
+    writeFileSync(file(auditIndex), reviews);
+    writeFileSync(file("rust/PARITY.md"), parityText);
+} else {
+    assert.equal(read(auditIndex), reviews, "Refresh the declaration reviews with node rust/check-parity.mjs --write");
+    assert.equal(auditSection, auditTotalText, "Refresh the audit totals with node rust/check-parity.mjs --write");
+}
+const counts = auditCounts(audits, flags);
+if (process.argv[2] === "--open") console.log(openListing(audits, flags, process.argv[3]).join("\n"));
+// Areas read Complete exactly when their headers have no open entry. Without
+// src/ only the audited headers are known.
+const auditedHeaders = full ? [...headerPaths.values()].flat().filter(p => /^src\/chrono/.test(p)) : [];
+// The headers of the Bullet folder count with its folder audit.
+for (const path of auditedHeaders) {
+    if (path.startsWith(bulletFolder + "/") && !counts.headers.has(path)) counts.headers.set(path, counts.headers.get(bulletKey));
+}
+checkCompleteAreas(inventory, [...new Set([...auditedHeaders, ...audits.keys()].filter(p => p !== bulletKey))], counts);
 const checkout = full && existsSync(file(".git"));
 if (process.argv[2] === "--files") assert.ok(checkout, "--files requires a full Git checkout");
 let files;
@@ -1873,7 +2096,12 @@ if (checkout) {
     const paths = execFileSync("git", ["ls-files", "-z", "--", "src/chrono*/**"], {
         cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024,
     }).split("\0");
-    files = fileRows(paths, inventory, maps, audits);
+    // Each header of the Bullet folder without an audit of its own lists the folder audit.
+    const byFile = new Map([...audits].filter(([path]) => path !== bulletKey));
+    for (const path of paths) {
+        if (path.startsWith(bulletFolder + "/") && path.endsWith(".h") && !byFile.has(path)) byFile.set(path, audits.get(bulletKey));
+    }
+    files = fileRows(paths, inventory, maps, byFile);
 }
 if (process.argv[2] === "--files") {
     process.stdout.write(csv(files, ["Source", "Priority", "Area status", "Track", "Work queue",
@@ -1885,11 +2113,15 @@ if (process.argv[2] === "--files") {
         const [state, priority = ""] = status.split(" ");
         return [priority, state, track, area, evidence, next];
     }), ["Priority", "Status", "Track", "Area", "Rust evidence", "Next gap"]));
-} else if (!process.exitCode) {
+} else if (!process.exitCode && process.argv[2] !== "--open") {
     console.log(`Checked ${inventory.size} indexed areas and ${fixtures.size} paired reference fixtures. ` +
         `Mapped ${cppFiles.size} core files with ${samples} samples and ${robots.cppFiles.size} ` +
         `industrial robot files with ${robots.samples} samples. ` +
         `Checked ${declarations.length} declaration entries in ${audits.size} headers.`);
+    const { total } = counts;
+    console.log(`Audit entries: ${total.row.open} open, ${total.row.na} not applicable, ${total.row.closed} closed ` +
+        `(${closedShare(total.row)} of the applicable closed). Closed of the applicable: Rust ${closedShare(total.rust)}, ` +
+        `JavaScript ${closedShare(total.js)}, tests ${closedShare(total.tests)}.`);
 }
 if (process.argv[2] === "--list") {
     for (const [track, queue] of tracks) {

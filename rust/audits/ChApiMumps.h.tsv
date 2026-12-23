@@ -1,3 +1,3 @@
 name	line	rust	js	evidence
-ChApiMumps ChApiEXPORT	32	missing — export macro only: Rust items are public by visibility and Wasm exports are declared one by one in rust/src/wasm	missing — no JavaScript counterpart for a DLL linkage macro	missing — no number to test; the macro changes only symbol linkage
-CH_VERSION_MUMPS_MODULE	24	missing — module version constant; the Rust crate has one Cargo version	missing — no JavaScript counterpart	missing — a constant that changes no computed value
+ChApiMumps ChApiEXPORT	32	missing — n/a: export macro of the C++ library; Rust items are public by visibility	missing — n/a: export macro of the C++ library; Rust items are public by visibility	missing — n/a: export macro of the C++ library; Rust items are public by visibility
+CH_VERSION_MUMPS_MODULE	24	missing — n/a: version macro of the C++ module; the crate has one version	missing — n/a: version macro of the C++ module; the crate has one version	missing — n/a: version macro of the C++ module; the crate has one version

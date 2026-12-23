@@ -1,5 +1,6 @@
 //! ChBlender shared triangle assets and numbered poses for chrono_import.py.
-//! Only data, generated identifiers and quoted image paths enter the output.
+//! Only data, generated identifiers and quoted image paths enter the output,
+//! apart from the custom commands that a caller sets explicitly.
 use super::{checked_frame, VisualModel};
 use crate::math::{Frame, Quat, Vec3};
 use std::f64::consts::FRAC_1_SQRT_2 as S;
@@ -12,6 +13,8 @@ mod dynamic;
 pub use dynamic::BlenderMesh;
 mod contacts;
 pub use contacts::{BlenderContact, BlenderContacts, ContactGlyph, GlyphScale};
+mod commands;
+pub use commands::MAX_COMMAND_BYTES;
 mod scene;
 pub use scene::{BlenderCamera, BlenderLight, BlenderScene};
 
@@ -141,6 +144,8 @@ pub struct BlenderExport {
     y_up: bool,
     wireframe_thickness: f64,
     material_count: usize,
+    commands: Vec<Option<String>>,
+    custom_data: String,
 }
 
 fn pose(s: &mut String, frame: Frame) -> Option<()> {
@@ -369,6 +374,8 @@ impl BlenderExport {
             y_up,
             wireframe_thickness: options.wireframe_thickness,
             material_count: model.materials.len(),
+            commands: vec![None; body_count],
+            custom_data: String::new(),
         })
     }
 
@@ -453,6 +460,7 @@ impl BlenderExport {
                 mesh.check_dynamic()?;
             }
         }
+        commands::custom_block(&mut text, &self.custom_data);
         for (id, (&frame, children)) in poses.iter().zip(&self.children).enumerate() {
             let f = self.body_pose(frame)?;
             if !self.active[id] {
@@ -483,6 +491,10 @@ impl BlenderExport {
             }
             for mount in &self.mounts[id] {
                 mount.update(&mut text, f)?;
+            }
+            if let Some(commands) = &self.commands[id] {
+                text.push_str(commands);
+                text.push('\n');
             }
             if text.len() > Self::MAX_BYTES {
                 return None;

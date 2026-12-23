@@ -293,8 +293,8 @@ impl Model<'_> {
             for (i, &x) in scale.iter().enumerate() {
                 for (j, &y) in scale.iter().enumerate() {
                     let v = x * self.damping[i * n + j] * y;
-                    norm = norm.hypot(v);
-                    skew = skew.hypot(v - y * self.damping[j * n + i] * x);
+                    norm = crate::math::hypot(norm, v);
+                    skew = crate::math::hypot(skew, v - y * self.damping[j * n + i] * x);
                 }
             }
             if !norm.is_finite() || !skew.is_finite() || skew > 1e-12 * norm {
@@ -309,7 +309,7 @@ impl Model<'_> {
                 .iter()
                 .skip(i)
                 .step_by(6)
-                .fold(0_f64, |s, v| s.hypot(*v));
+                .fold(0_f64, |s, v| crate::math::hypot(s, *v));
             if norm == 0. || !norm.is_finite() {
                 return None;
             }

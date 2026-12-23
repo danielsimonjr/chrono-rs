@@ -6,18 +6,21 @@ use super::{
     WORLD,
 };
 use crate::{
-    camera::{DepthCamera, Label, SurfacePixel},
+    camera::{Denoiser, DepthCamera, Label, SurfacePixel},
     lidar::{Beam, Lidar, LidarWindow, Return, ReturnMode},
     math::{f32_from_bytes, Frame, Quat, Vec3},
     radar::{mount_velocity, Radar},
     rays::{
         device::{self, Error, Job, Setup, Words},
         Background, ColorCamera, ColorPixel, Hapke, Integrator, Light, Lighting, Material,
-        Reflectance, Scene, Shot, Texture, Textures,
+        Reflectance, Scene, Shot, Texture, Textures, TimeBins,
     },
     sensor::Formulas,
 };
-use std::{cell::RefCell, sync::Arc};
+use std::{
+    cell::{Cell, RefCell},
+    sync::Arc,
+};
 
 // A sensor of a job that waits for its image.
 enum Request {
@@ -43,6 +46,10 @@ struct State {
 
 thread_local! {
     static RAYS: RefCell<Option<State>> = const { RefCell::new(None) };
+    // The time axis of the timed integrators of rays_color and rays_transient.
+    static BINS: Cell<TimeBins> = Cell::new(TimeBins::default());
+    // The denoiser of rays_color.
+    static DENOISER: Cell<Option<Denoiser>> = const { Cell::new(None) };
 }
 
 // Values in a material row and in a light row.
@@ -397,13 +404,17 @@ pub extern "C" fn rays_lidar(
     mode: i32,
     gpu: bool,
 ) -> i32 {
-    let sensor = Lidar::new(width, height, fov, low, high, near, far).zip(decode_beam(
-        sample_radius,
-        horizontal,
-        vertical,
-        shape,
-        mode,
-    ));
+    let sensor = Lidar::new(width, height, fov, low, high, near, far)
+        .zip(decode_beam(
+            sample_radius,
+            horizontal,
+            vertical,
+            shape,
+            mode,
+        ))
+        .filter(|(_, beam)| {
+            super::sensors::wasm_returns(width, height, beam.0.mode.returns_per_beam())
+        });
     RAYS.with_borrow_mut(|slot| {
         let (Some(state), Some((lidar, beam))) = (slot, sensor) else {
             return 0;
@@ -439,7 +450,8 @@ pub extern "C" fn rays_radar(
     RAYS.with_borrow_mut(|slot| {
         let (Some(state), Some(mut radar), Some(compiled)) = (
             slot,
-            Radar::new(width, height, fov, vertical_fov, near, far),
+            Radar::new(width, height, fov, vertical_fov, near, far)
+                .filter(|_| super::sensors::wasm_returns(width, height, 1)),
             compiled_radar(quirks),
         ) else {
             return 0;
@@ -472,7 +484,7 @@ pub extern "C" fn rays_radar(
 }
 
 /// Trace depth, normal and label of each pixel on the CPU, or prepare the job
-/// of the entry point `surfaces`.
+/// of the entry point `surfaces`. At most 2^19 pixels.
 #[no_mangle]
 pub extern "C" fn rays_camera(
     width: usize,
@@ -487,6 +499,10 @@ pub extern "C" fn rays_camera(
     seed: u32,
     gpu: bool,
 ) -> i32 {
+    // The image and its rows in the shared output take 96 bytes a pixel.
+    if width.checked_mul(height).is_none_or(|n| n > COLOR_PIXELS) {
+        return 0;
+    }
     let camera = decode_lens(lens, [k1, k2, k3])
         .and_then(|lens| DepthCamera::new(width, height, fov, near, max_depth, lens));
     RAYS.with_borrow_mut(|slot| {
@@ -511,10 +527,94 @@ fn pack_surface(q: SurfacePixel) -> [f64; 6] {
     ]
 }
 
+/// Set the time axis of the timed integrators, [TimeBins] in seconds or, for
+/// the mitransient integrator, in metres. 1, or 0 with the axis unchanged for
+/// an invalid one.
+#[no_mangle]
+pub extern "C" fn rays_time_bins(start: f64, width: f64, count: usize) -> i32 {
+    let bins = TimeBins {
+        start,
+        width,
+        count,
+    };
+    if !bins.valid() {
+        return 0;
+    }
+    BINS.set(bins);
+    1
+}
+
+/// Set the denoiser of rays_color, [Denoiser]: 0 passes turn it off. 1, or 0
+/// with the denoiser unchanged for invalid values.
+#[no_mangle]
+pub extern "C" fn rays_denoiser(
+    passes: u32,
+    sigma_color: f64,
+    sigma_albedo: f64,
+    sigma_normal: f64,
+) -> i32 {
+    let denoiser = Denoiser {
+        passes,
+        sigma_color,
+        sigma_albedo,
+        sigma_normal,
+    };
+    if passes != 0 && !denoiser.valid() {
+        return 0;
+    }
+    DENOISER.set((passes != 0).then_some(denoiser));
+    1
+}
+
+/// The most pixels of rays_color and rays_camera: 160 bytes a pixel for a
+/// color image and its copy in the shared output, 80 MiB.
+const COLOR_PIXELS: usize = 1 << 19;
+
+/// The camera of rays_color and rays_transient, `None` for invalid flags or
+/// more than [COLOR_PIXELS].
+fn color_camera(
+    (width, height, fov): (usize, usize, f64),
+    (lens, k1, k2, k3): (i32, f64, f64, f64),
+    factor: usize,
+    gamma: f64,
+    flags: u32,
+) -> Option<ColorCamera> {
+    if width.checked_mul(height)? > COLOR_PIXELS {
+        return None;
+    }
+    let lens = decode_lens(lens, [k1, k2, k3])?;
+    let mut camera = ColorCamera::new(width, height, fov, lens)?;
+    camera.factor = factor;
+    camera.gamma = gamma;
+    let others = [
+        Integrator::Volumetric,
+        Integrator::Transient,
+        Integrator::TimeGated,
+        Integrator::MiTransient,
+    ];
+    camera.integrator = match (flags & 1, flags >> 5) {
+        (0, 0) => Integrator::Legacy,
+        (1, 0) => Integrator::Path,
+        (0, k @ 1..=4) => others[k as usize - 1],
+        _ => return None,
+    };
+    camera.indirect = flags & 2 != 0;
+    camera.fog = flags & 4 != 0;
+    camera.compiled_quirks = flags & 8 != 0;
+    camera.physical = flags & 16 != 0;
+    camera.bins = BINS.get();
+    camera.denoiser = DENOISER.get();
+    Some(camera)
+}
+
 /// Render colors, distance, material color and normal of each pixel on the CPU,
 /// or prepare the job of the entry point `camera`. The shared input holds the
-/// lighting. `flags` holds the path integrator, the indirect light, the fog and
-/// [ColorCamera::compiled_quirks] in bits 0 to 3.
+/// lighting. `flags` holds the path integrator, the indirect light, the fog,
+/// [ColorCamera::compiled_quirks] and [ColorCamera::physical] in bits 0 to 4,
+/// and in bits 5 to 7 the volumetric (1), transient (2), time-gated (3) or
+/// mitransient (4) integrator, which run on the CPU only, on the axis of
+/// rays_time_bins. The denoiser of rays_denoiser filters the image on the
+/// CPU. At most 2^19 pixels.
 #[no_mangle]
 pub extern "C" fn rays_color(
     width: usize,
@@ -530,26 +630,20 @@ pub extern "C" fn rays_color(
     seed: u32,
     gpu: bool,
 ) -> i32 {
-    let camera =
-        decode_lens(lens, [k1, k2, k3]).and_then(|lens| ColorCamera::new(width, height, fov, lens));
+    let camera = color_camera(
+        (width, height, fov),
+        (lens, k1, k2, k3),
+        factor,
+        gamma,
+        flags,
+    );
     RAYS.with_borrow_mut(|slot| {
-        let (Some(state), Some(mut camera)) = (slot, camera) else {
+        let (Some(state), Some(camera)) = (slot, camera) else {
             return 0;
         };
         let Some(lighting) = DATA.with_borrow(|data| read_lighting(&state.images, data)) else {
             return 0;
         };
-        camera.factor = factor;
-        camera.gamma = gamma;
-        if flags & 1 != 0 {
-            camera.integrator = Integrator::Path;
-        }
-        camera.indirect = flags & 2 != 0;
-        camera.fog = flags & 4 != 0;
-        camera.compiled_quirks = flags & 8 != 0;
-        if flags > 15 {
-            return 0;
-        }
         if gpu {
             let Some(setup) = &state.setup else { return 0 };
             let job = device::color(setup, &state.scene, &state.shot, &camera, &lighting, seed);
@@ -558,6 +652,39 @@ pub extern "C" fn rays_color(
         camera
             .render(&state.scene, &state.shot, &lighting, seed)
             .map_or(0, |pixels| write(pixels, pack_color))
+    })
+}
+
+/// Render the light of each pixel in each bin of the axis of rays_time_bins
+/// on the CPU, [ColorCamera::render_transient]: `count + 1` rows of three
+/// values for a pixel, the bin outside the axis last. The shared input holds
+/// the lighting and `flags` are the ones of rays_color with a timed
+/// integrator. The number of values, or 0 for invalid input or more than 2^20
+/// rows.
+#[no_mangle]
+pub extern "C" fn rays_transient(
+    width: usize,
+    height: usize,
+    fov: f64,
+    lens: i32,
+    k1: f64,
+    k2: f64,
+    k3: f64,
+    factor: usize,
+    flags: u32,
+    seed: u32,
+) -> i32 {
+    let camera = color_camera((width, height, fov), (lens, k1, k2, k3), factor, 1., flags);
+    RAYS.with_borrow(|slot| {
+        let (Some(state), Some(camera)) = (slot, camera) else {
+            return 0;
+        };
+        let Some(lighting) = DATA.with_borrow(|data| read_lighting(&state.images, data)) else {
+            return 0;
+        };
+        camera
+            .render_transient(&state.scene, &state.shot, &lighting, seed)
+            .map_or(0, |film| write(film, |v| [v.x, v.y, v.z]))
     })
 }
 

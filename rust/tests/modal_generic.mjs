@@ -109,7 +109,7 @@ for (const solver of ["krylov", "lanczos"]) {
 // Kinds 2 to 4 (undampedModes, lanczosModes, dampedModes) solve the augmented problem: its size (size +
 // constraints, or 2 size + constraints when damped) is at most 400 and all requests together ask for
 // at most 100 modes (an arrow stiffness of size 1000 took 55 s undamped, minutes damped). The largest
-// accepted problems, with an arrow stiffness that fills the factors, take seconds.
+// accepted problems have an arrow stiffness that fills the factors.
 const arrowSystem = (n, m = 0) => {
     const system = { size: n, constraints: m, mass: Array.from({ length: n }, (_, i) => [i, i, 1]),
         stiffness: Array.from({ length: n }, (_, i) => [i, i, i + 1]),
@@ -119,11 +119,12 @@ const arrowSystem = (n, m = 0) => {
     return system;
 };
 for (const [kind, n, m] of [["undampedModes", 390, 10], ["lanczosModes", 390, 10], ["dampedModes", 195, 10]]) {
-    const start = Date.now();
+    // The bound is on the size: the largest accepted augmented problem has exactly 400 unknowns.
+    const augmented = (kind === "dampedModes" ? 2 * n : n) + m;
+    assert.equal(augmented, 400, kind);
     const modes = modal[kind](arrowSystem(n, m), { requests: [[60, 0.5 / (2 * Math.PI)], [40, 3 / (2 * Math.PI)]] });
-    const seconds = (Date.now() - start) / 1000;
     assert.ok(modes.eigenvalues.length >= 1, kind);
-    console.log(`largest ${kind}: ${seconds.toFixed(1)} s`);
+    console.log(`largest ${kind}: ${augmented} unknowns, ${modes.eigenvalues.length} modes`);
     assert.throws(() => modal[kind](arrowSystem(n + 1, m), { requests: [[1, 0.5]] }), RangeError);
     assert.throws(() => modal[kind](arrowSystem(n, m), { requests: [[60, 0.5], [41, 3]] }), RangeError);
     assert.throws(() => modal[kind](arrowSystem(4), { requests: [[100000, 0.5]] }), RangeError);

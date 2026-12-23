@@ -381,8 +381,8 @@ function snapshot(exports) {
 // A call reports a rejection with false (0), -1, 0 items or NaN. A float result is a rejection only when it is NaN,
 // and the constructors (add_*) return the index 0 of the first item.
 const CONSTRUCTOR = /^(add|new|create|push|register|install|open|begin|build|make)_|_(add|new|create|install)(_|$)/;
-// These exports return a count and change the state on success: 0 is a valid result, only -1 refuses.
-const COUNT = new Set(["collision_proximities", "crm_patch_synchronize", "function_law_sine_step", "math_change_case", "sph_run_synchronize", "tdpf_hydro_init"]);
+// These exports return a count or an index and change the state on success: 0 is a valid result, only -1 refuses.
+const COUNT = new Set(["collision_proximities", "crm_patch_synchronize", "sph_run_synchronize", "tdpf_hydro_init", "object_update", "ros_manager_register", "granular_omp_settle", "granular_dem_settle", "fmi_external_load", "function_law_sine_step", "math_change_case"]);
 const rejected = (call, env, r) => {
     if (typeof r === "number" && Number.isNaN(r)) return true;
     if (env.resultTypes.get(call.name) !== I32) return false;

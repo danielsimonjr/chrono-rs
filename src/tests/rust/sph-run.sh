@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # bash sph-run.sh BUILD OUT   (shared Chrono_core build)
 # Reference steps of the explicit SPH solver of Chrono::FSI (ChFsiFluidSystemSPH::OnDoStepDynamics with the RK2 and
-# Euler schemes of SphFluidDynamics::DoStepDynamics and SphForceWCSPH::ForceSPH), for the fluid (CFD) and granular
+# Euler schemes of SphFluidDynamics::DoStepDynamics (and SYMPLECTIC, whose second stage is MidpointStep_D) and SphForceWCSPH::ForceSPH), for the fluid (CFD) and granular
 # (CRM) problems. CUDA cannot run here, so the generator compiles the REAL code on the host in three programs:
 #   1. the marker generators ChFsiFluidSystemSPH::CreatePointsSphereInterior and CreatePointsCylinderInterior (cut out
 #      of ChFsiFluidSystemSPH.cpp, see sph-bce-prelude.sh) write the body markers of the sphere and the wheel;
@@ -26,7 +26,7 @@
 # The particle mass is the kernel sum of ChFsiFluidSystemSPH::Initialize (cut out with sed); the initial state is the
 # DepthPressurePropertiesCallback of ChFsiFluidSystemSPH.h (transcribed) handed to FsiDataManager::AddSphParticle.
 # Rows (first field is the tag, c the case); the CRM rows carry the stress fields that the CFD rows leave out:
-#   1 c, problem (0 CFD, 1 CRM), rheology (0 mu(I), 1 MCC), integrator (0 Euler, 1 RK2), d0, h, layers, kernel, dt,
+#   1 c, problem (0 CFD, 1 CRM), rheology (0 mu(I), 1 MCC), integrator (0 Euler, 1 RK2, 2 SYMPLECTIC), d0, h, layers, kernel, dt,
 #     steps, n fluid, n wall, n body, marker mass, Cs, rho0, mu0, zero height, tank size(3), body position(3), radius,
 #     domain min(3), max(3)
 #   2 c, i, code (-1 fluid, 1 body), pos(3), vel(3), rho, p, mu [, tau diag(3), tau off(3), pcEvSv(3)]  initial state
@@ -55,7 +55,15 @@ eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 #   slides through the granular block. Case 6 (detail 3: rows 10 as detail 2, rows 13 of steps 1 and 19) builds the
 #   block as the moving patch of CRMTerrain (ConstructMovingPatch with a buffer of 0.07 m and a shift of 0.02 m, the
 #   wheel as sentinel) with Cam-Clay; the real Synchronize, called before each step with the wheel position, moves
-#   the patch at the first two steps.
+#   the patch at the first two steps. Case 13 takes the implicit step with the moving and rotating wheel of case 5 in
+#   the fluid of case 9, so that BCE_Vel_Acc sees a body velocity, acceleration, angular velocity and angular
+#   acceleration. Case 14 is a fluid block without walls in a domain periodic along x, y and z (SYMPLECTIC, so the
+#   final stage applies no boundary condition, SphFluidDynamics.cu:164), whose lowest layer sits 1e-9 m above the
+#   lower z side and crosses it; neighbors reach across faces, edges and corners. It re-initializes the density
+#   after 5 force evaluations (density_reinit_steps 5). Case 15 is a tank with a floor only, periodic along x and y
+#   (RK2), with density_reinit_steps 0. The domain of cases 14 and 15 is set with SetComputationalDomain: half a
+#   spacing beyond the fluid lattice on each periodic axis, and the markers' AABB grown by the BCE layers (as
+#   Initialize computes it) along z of case 15.
 cat > "$tmp/cases.txt" <<'TXT'
 0 0 0 1 0.04 4 1e-4 20 0.4 0.4 0.5 0.25 0.12 0.5 1 1
 1 0 0 1 0.02 4 1e-4 20 0.4 0.4 0.5 0.25 0.12 0.5 0 0
@@ -64,6 +72,15 @@ cat > "$tmp/cases.txt" <<'TXT'
 4 1 1 0 0.02 3 2.5e-4 20 0.2 0.1 0.08 0 0 0.08 1 1
 5 1 0 1 0.01 3 1e-4 20 0.2 0.1 0.08 0 0.04 0.08 0 2
 6 1 1 1 0.01 3 1e-4 20 0.2 0.1 0.08 0 0.03 0.08 0 3
+7 0 0 2 0.04 4 1e-4 20 0.24 0.24 0.3 0.15 0.08 0.3 0 1
+8 1 0 2 0.02 3 2.5e-4 20 0.2 0.1 0.08 0 0 0.08 1 1
+9 0 0 3 0.04 4 1e-4 3 0.24 0.24 0.3 0.15 0.08 0.3 0 1
+10 0 0 3 0.04 4 1e-4 3 0.24 0.24 0.3 0.15 0.08 0.3 0 1
+11 0 0 3 0.04 4 1e-4 3 0.24 0.24 0.3 0.15 0.08 0.3 0 1
+12 1 0 1 0.01 3 1e-4 20 0.2 0.1 0.08 0 0.04 0.08 0 2
+13 0 0 3 0.04 4 1e-4 3 0.24 0.24 0.3 0.15 0.06 0.3 0 2
+14 0 0 2 0.04 4 1e-4 20 0.32 0.32 0.32 0 0 0.32 1 1
+15 0 0 1 0.04 4 1e-4 20 0.32 0.32 0.2 0 0 0.2 1 1
 TXT
 
 # 1. The body markers of the sphere (body frame, generator order).
@@ -142,7 +159,7 @@ int main(int, char** argv) {
         if (patch)
             terrain.ConstructMovingPatch(ChVector3d(tx, ty, tz), sentinel, 0.07, 0.02);
         else
-            p.Construct(ChVector3d(tx, ty, tz), ChVector3d(0, 0, 0), BoxSide::ALL & ~BoxSide::Z_POS);
+            p.Construct(ChVector3d(tx, ty, tz), ChVector3d(0, 0, 0), id == 14 ? BoxSide::NONE : id == 15 ? BoxSide::Z_NEG : BoxSide::ALL & ~BoxSide::Z_POS);
         std::vector<ChVector3d> path;
         if (radius > 0) {
             const bool wheel = detail >= 2;
@@ -187,6 +204,20 @@ int main(int, char** argv) {
             p.ProcessBody(b);
             out << id << " c " << ref.x() << ' ' << ref.y() << ' ' << ref.z() << '\n';
             out << id << " o " << offset.x() << ' ' << offset.y() << ' ' << offset.z() << '\n';
+        }
+        if (id == 14 || id == 15) {
+            ChAABB fluid_box, all;
+            for (const auto& q : p.m_sph) { fluid_box += p.Grid2Point(q) + p.m_offset_sph; all += p.Grid2Point(q) + p.m_offset_sph; }
+            for (const auto& q : p.m_bce) all += p.Grid2Point(q) + p.m_offset_bce;
+            ChAABB dom(fluid_box.min - ChVector3d(d0 / 2), fluid_box.max + ChVector3d(d0 / 2));
+            if (id == 14) {
+                dom.min.z() = fluid_box.min.z() - 1e-9;
+                dom.max.z() = dom.min.z() + (fluid_box.max.z() - fluid_box.min.z()) + d0;
+            } else {
+                dom.min.z() = all.min.z() - layers * d0;
+                dom.max.z() = all.max.z() + layers * d0;
+            }
+            p.SetComputationalDomain(dom, id == 14 ? BC_ALL_PERIODIC : BoundaryConditions{BCType::PERIODIC, BCType::PERIODIC, BCType::NONE});
         }
         p.Initialize();
         auto& s = *p.m_sysSPH;
@@ -234,7 +265,9 @@ namespace chrono { namespace fsi { namespace sph {
 static uint sharedHash[2];  // the dynamic shared memory of findCellStartEndD, one thread per block
 static void __syncthreads() {}
 // SphGeneral.cuh declares countersD for device compilers only: a stand-in with the two counts the BCE kernels read.
-static struct { size_t numRigidMarkers, startRigidMarkers; } countersD;
+static struct { size_t numRigidMarkers, startRigidMarkers, numAllMarkers, numMesh1DMarkers; } countersD;
+// Shifting of the implicit step keeps the self entry of each list in its inner sum (compiled) or leaves it out (default).
+static bool isph_compiled = false;
 CPP
 for k in fillActiveListD calcHashD findCellStartEndD OriginalToSortedD reorderDataD neighborSearchNum neighborSearchID; do
     sed -n "/^__global__ void $k(/,/^}/p" "$sph/SphCollisionSystem.cu" | sed 's/extern __shared__ uint sharedHash\[\];.*//'
@@ -258,9 +291,21 @@ sed -n '/^__global__ void Calc_Shifting_D(/,/^}/p' "$sph/SphForceWCSPH.cu"
 for f in PositionEulerStep PositionMidpointStep VelocityEulerStep DensityEulerStep TauEulerStep; do
     sed -n "/^__device__ void $f(/,/^}/p" "$sph/SphFluidDynamics.cu"
 done
-for k in EulerStep_D CopySortedToOriginalWCSPH_D; do
+for k in EulerStep_D MidpointStep_D CopySortedToOriginalWCSPH_D CopySortedToOriginalISPH_D ApplyPeriodicBoundaryX_D ApplyPeriodicBoundaryY_D ApplyPeriodicBoundaryZ_D; do
     sed -n "/^__global__ void $k(/,/^}/p" "$sph/SphFluidDynamics.cu"
 done
+# The density re-initialization of SphForceWCSPH (an overload of the calcRho_kernel of SphGeneral.cu).
+sed -n '/^__global__ void calcRho_kernel(/,/^}/p' "$sph/SphForceWCSPH.cu"
+# The implicit step: SphGeneral.cu (operators, Jacobi iteration) and SphForceISPH.cu (the stages of ForceSPH); the
+# guard of the inner sum of Shifting gains the runtime switch isph_compiled.
+for k in calcRho_kernel Function_Gradient_Laplacian_Operator Jacobi_SOR_Iter Update_AND_Calc_Res; do
+    sed -n "/^__global__ void $k(/,/^}/p" "$sph/SphGeneral.cu"
+done
+sed -n '/^__device__ void BCE_Vel_Acc(/,/^}/p' "$sph/SphForceISPH.cu"
+for k in V_star_Predictor Pressure_Equation Velocity_Correction_and_update; do
+    sed -n "/^__global__ void $k(/,/^}/p" "$sph/SphForceISPH.cu"
+done
+sed -n '/^__global__ void Shifting(/,/^}/p' "$sph/SphForceISPH.cu" | sed 's/^        if (d > 0)$/        if (d > 0 \&\& (isph_compiled || j != i_idx))/'
 for k in CalcRigidBceAcceleration_D UpdateBodyMarkerState_D UpdateBodyMarkerStateUnsorted_D; do
     sed -n "/^__global__ void $k(/,/^}/p" "$sph/SphBceManager.cu"
 done
@@ -409,7 +454,27 @@ int main(int, char** argv) {
             paramsD.mcc_v_lambda = 1.8;
             paramsD.shifting_method = ShiftingMethod::NONE;
         }
-        paramsD.integration_scheme = k.integrator == 1 ? IntegrationScheme::RK2 : IntegrationScheme::EULER;
+        paramsD.integration_scheme = k.integrator == 3 ? IntegrationScheme::IMPLICIT_SPH : k.integrator == 2 ? IntegrationScheme::SYMPLECTIC : k.integrator == 1 ? IntegrationScheme::RK2 : IntegrationScheme::EULER;
+        // The implicit cases: the defaults of ChFsiFluidSystemSPH (Conservative_Form, gradient and Laplacian type 0,
+        // PPE_relaxation 1, no pressure constraint, Alpha the default h of 1.2 x 0.01 m, shifting_beta_implicit 1) with
+        // the Jacobi tolerance and limit of the case: 9 the defaults (absolute tolerance 0, 1000 iterations), 10 a
+        // tolerance that stops the pressure iteration early, 11 a limit of 2 iterations below the minimum of 3, with
+        // the compiled self term of Shifting.
+        paramsD.d0_multiplier = paramsD.h / paramsD.d0;  // SetKernelMultiplier (h = d0 for the fluid cases)
+        paramsD.Conservative_Form = true;
+        paramsD.gradient_type = 0;
+        paramsD.laplacian_type = 0;
+        paramsD.PPE_relaxation = 1;
+        paramsD.Pressure_Constraint = false;
+        paramsD.ClampPressure = false;
+        paramsD.non_newtonian = false;
+        paramsD.use_density_based_projection = false;
+        paramsD.Alpha = Real(1.2) * Real(0.01);
+        paramsD.Apply_BC_U = false;
+        paramsD.shifting_beta_implicit = 1;
+        paramsD.LinearSolver_Abs_Tol = k.id == 10 ? 1e-5 : 0;
+        paramsD.LinearSolver_Max_Iter = k.id == 11 ? 2 : 1000;
+        isph_compiled = k.id == 11;
         // Particle mass: the kernel sum of ChFsiFluidSystemSPH::Initialize.
         {
             ChFsiParamsSPH* m_paramsH = &paramsD;
@@ -487,7 +552,11 @@ cat <<'CPP'
             launch((uint)nb, [&] { UpdateBodyMarkerStateUnsorted_D(orig.pos.data(), orig.vel.data(), body.data(), bodyIds.data(), bPos, bRot, bVel, bW); });
         }
         // SetComputationalDomain and the grid quantities of ChFsiFluidSystemSPH::Initialize.
-        paramsD.x_periodic = paramsD.y_periodic = paramsD.z_periodic = false;
+        // DeriveDomainGridQuantities: the periodic flags of the case, unbounded cell indices on a periodic axis.
+        paramsD.x_periodic = k.id == 14 || k.id == 15;
+        paramsD.y_periodic = k.id == 14 || k.id == 15;
+        paramsD.z_periodic = k.id == 14;
+        paramsD.delta_pressure = mR3(0);
         paramsD.boxDims = dmax - dmin;
         Real support = paramsD.h_multiplier * paramsD.h;
         paramsD.gridSize.x = (int)floor(paramsD.boxDims.x / support);
@@ -495,10 +564,12 @@ cat <<'CPP'
         paramsD.gridSize.z = (int)floor(paramsD.boxDims.z / support);
         paramsD.worldOrigin = dmin;
         paramsD.cellSize = mR3(paramsD.boxDims.x / paramsD.gridSize.x, paramsD.boxDims.y / paramsD.gridSize.y, paramsD.boxDims.z / paramsD.gridSize.z);
-        paramsD.minBounds.x = paramsD.minBounds.y = paramsD.minBounds.z = 0;
-        paramsD.maxBounds.x = paramsD.gridSize.x - 1;
-        paramsD.maxBounds.y = paramsD.gridSize.y - 1;
-        paramsD.maxBounds.z = paramsD.gridSize.z - 1;
+        paramsD.minBounds.x = paramsD.x_periodic ? INT_MIN : 0;
+        paramsD.minBounds.y = paramsD.y_periodic ? INT_MIN : 0;
+        paramsD.minBounds.z = paramsD.z_periodic ? INT_MIN : 0;
+        paramsD.maxBounds.x = paramsD.x_periodic ? INT_MAX : paramsD.gridSize.x - 1;
+        paramsD.maxBounds.y = paramsD.y_periodic ? INT_MAX : paramsD.gridSize.y - 1;
+        paramsD.maxBounds.z = paramsD.z_periodic ? INT_MAX : paramsD.gridSize.z - 1;
         row(1, {double(k.id), double(k.problem), double(k.rheology), double(k.integrator), k.d0, paramsD.h, double(k.layers), double(int(paramsD.kernel_type)), k.dt,
                 double(k.steps), double(nf), double(nw), double(nb), paramsD.markerMass, paramsD.Cs, paramsD.rho0, paramsD.mu0, k.zero, k.tank[0], k.tank[1], k.tank[2],
                 center.x, center.y, center.z, k.radius, dmin.x, dmin.y, dmin.z, dmax.x, dmax.y, dmax.z});
@@ -531,8 +602,25 @@ cat <<'CPP'
         std::vector<Real> div(n), courant(n), accdt(n);
         std::vector<Real4> derivOrig(n);
         bool err = false;
+        // ApplyBoundaryConditions: the periodic kernel of each periodic axis, x, y, z in turn.
+        auto apply_bc = [&](Markers& m) {
+            const uint na = (uint)n;
+            if (paramsD.x_periodic) launch(na, [&] { ApplyPeriodicBoundaryX_D(m.pos.data(), m.rpm.data(), na); });
+            if (paramsD.y_periodic) launch(na, [&] { ApplyPeriodicBoundaryY_D(m.pos.data(), m.rpm.data(), na); });
+            if (paramsD.z_periodic) launch(na, [&] { ApplyPeriodicBoundaryZ_D(m.pos.data(), m.rpm.data(), na); });
+        };
+        // SphForceWCSPH::ForceSPH: the counter density_initialization (0 at construction) and density_reinit_steps
+        // (5 for case 14, 0 for case 15, else the default INT_MAX of ChFsiParamsSPH).
+        int density_initialization = 0;
+        const int density_reinit_steps = k.id == 14 ? 5 : k.id == 15 ? 0 : INT_MAX;
         auto force_sph = [&](Markers& m, int step, int stage, bool dump) {
             const uint na = (uint)n;
+            if (density_initialization >= density_reinit_steps) {
+                std::vector<Real4> old = m.rpm;  // rhoPresMuD_old
+                launch(na, [&] { calcRho_kernel(m.pos.data(), m.rpm.data(), old.data(), num.data(), list.data(), na, density_initialization); });
+                density_initialization = 0;
+            }
+            density_initialization++;
             if (crm)
                 launch(na, [&] { CrmAdamiBC_D(num.data(), list.data(), m.pos.data(), na, bceAcc.data(), m.rpm.data(), m.vel.data(), m.td.data(), m.to.data(), &err); });
             else
@@ -579,6 +667,107 @@ cat <<'CPP'
                 row(14, {double(k.id), double(step), double(stage), F.x, F.y, F.z, T.x, T.y, T.z});
             }
         };
+        // SphForceISPH::ForceSPH with the Jacobi iteration (the only solver it creates), its PreProcessor without
+        // calcNormalizedRho_Gi_fillInMatrixIndices (its normals and correction tensors feed no term of the conservative
+        // form), then ApplyBoundaryConditions (no periodic axis here). AMatrix starts zero, as after its clear().
+        const bool isph = paramsD.integration_scheme == IntegrationScheme::IMPLICIT_SPH;
+        if (isph) row(18, {double(k.id), paramsD.LinearSolver_Abs_Tol, double(paramsD.LinearSolver_Max_Iter), paramsD.shifting_beta_implicit, paramsD.shifting_xsph_eps,
+                           double(isph_compiled), double(paramsD.num_neighbors)});
+        countersD.numAllMarkers = n;
+        countersD.numMesh1DMarkers = 0;
+        std::vector<Real> sumW(n), Aval, AL, Af, qOld(n), qNew(n), b1(n), res(n), Gi(9 * n, 0), Li(6 * n, 0);
+        std::vector<Real3> AG, vOld(n), vNew(n), b3(n), normals(n, mR3(0)), visVel(n);
+        std::vector<Real4> srTau(n, mR4(0)), srTauOrig(n, mR4(0));
+        auto pre = [&](Markers& m) {
+            const uint na = (uint)n;
+            std::fill(sumW.begin(), sumW.end(), Real(1e-3));
+            launch(na, [&] { calcRho_kernel(m.pos.data(), m.rpm.data(), sumW.data(), list.data(), num.data(), &err); });
+            const size_t nnz = list.size();
+            if (Aval.size() != nnz) Aval.assign(nnz, 0);
+            AG.assign(nnz, mR3(0));
+            AL.assign(nnz, 0);
+            Af.assign(nnz, 0);
+            launch(na, [&] {
+                Function_Gradient_Laplacian_Operator(m.pos.data(), m.vel.data(), m.rpm.data(), sumW.data(), Gi.data(), Li.data(), AL.data(), AG.data(), Af.data(), list.data(),
+                                                     num.data(), &err);
+            });
+        };
+        auto isph_force = [&](int step, bool dump) {
+            const uint na = (uint)n;
+            int4 up;
+            up.x = (int)nf; up.y = (int)(nf + nw); up.z = (int)n; up.w = (int)n;
+            Real maxVel = 0;
+            for (uint q = 0; q < na; q++) maxVel = std::max(maxVel, length(y.vel[q]));
+            Aval.clear();
+            pre(y);
+            std::fill(vOld.begin(), vOld.end(), mR3(0));
+            std::fill(vNew.begin(), vNew.end(), mR3(0));
+            std::fill(b3.begin(), b3.end(), mR3(0));
+            std::fill(res.begin(), res.end(), Real(0));
+            launch(na, [&] {
+                V_star_Predictor(y.pos.data(), y.vel.data(), y.rpm.data(), y.td.data(), y.to.data(), Aval.data(), b3.data(), vOld.data(), AL.data(), AG.data(), Af.data(),
+                                 sumW.data(), normals.data(), list.data(), num.data(), bRot, body.data(), bPos, bVel, bW, bAcc, bAlpha, bodyIds.data(), nullptr, nullptr, nullptr,
+                                 nullptr, 0, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, up, si.data(), n, Real(k.dt), &err);
+            });
+            int itV = 0;
+            Real resV = 100;
+            while ((resV > 1e-10 || itV < 3) && itV < paramsD.LinearSolver_Max_Iter) {
+                launch(na, [&] { Jacobi_SOR_Iter(y.rpm.data(), Aval.data(), vOld.data(), vNew.data(), b3.data(), qOld.data(), qNew.data(), b1.data(), list.data(), num.data(), true, &err); });
+                launch(na, [&] { Update_AND_Calc_Res(y.rpm.data(), vOld.data(), vNew.data(), qOld.data(), qNew.data(), res.data(), true, &err); });
+                itV++;
+                resV = *std::max_element(res.begin(), res.end());
+            }
+            std::fill(Aval.begin(), Aval.end(), Real(0));
+            std::fill(b1.begin(), b1.end(), Real(0));
+            std::fill(qOld.begin(), qOld.end(), Real(0));
+            std::fill(qNew.begin(), qNew.end(), Real(0));
+            launch(na, [&] {
+                Pressure_Equation(y.pos.data(), y.vel.data(), y.rpm.data(), Aval.data(), b1.data(), vNew.data(), qNew.data(), Af.data(), AL.data(), AG.data(), sumW.data(),
+                                  normals.data(), list.data(), num.data(), bRot, body.data(), bPos, bVel, bW, bAcc, bAlpha, bodyIds.data(), nullptr, nullptr, nullptr, nullptr, 0,
+                                  nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, up, si.data(), n, nf, Real(k.dt), &err);
+            });
+            std::fill(res.begin(), res.end(), Real(0));
+            int itP = 0;
+            Real resP = 100;
+            while ((resP > paramsD.LinearSolver_Abs_Tol || itP < 3) && itP < paramsD.LinearSolver_Max_Iter) {
+                launch(na, [&] { Jacobi_SOR_Iter(y.rpm.data(), Aval.data(), vOld.data(), vNew.data(), b3.data(), qOld.data(), qNew.data(), b1.data(), list.data(), num.data(), false, &err); });
+                launch(na, [&] { Update_AND_Calc_Res(y.rpm.data(), vOld.data(), vNew.data(), qOld.data(), qNew.data(), res.data(), false, &err); });
+                itP++;
+                resP = *std::max_element(res.begin(), res.end());
+            }
+            row(19, {double(k.id), double(step), double(itV), resV, double(itP), resP});
+            Markers old = y;
+            std::fill(visVel.begin(), visVel.end(), mR3(0));
+            launch(na, [&] {
+                Velocity_Correction_and_update(y.pos.data(), old.pos.data(), y.rpm.data(), old.rpm.data(), y.vel.data(), old.vel.data(), y.td.data(), y.to.data(), srTau.data(),
+                                               visVel.data(), deriv.data(), vNew.data(), qNew.data(), Af.data(), AG.data(), AL.data(), list.data(), num.data(), n, maxVel,
+                                               Real(k.dt), &err);
+            });
+            pre(y);
+            old = y;
+            launch(na, [&] {
+                Shifting(y.pos.data(), old.pos.data(), y.rpm.data(), old.rpm.data(), y.vel.data(), old.vel.data(), visVel.data(), Af.data(), AG.data(), list.data(), num.data(), n,
+                         maxVel, Real(k.dt), &err);
+            });
+            if (err) fail("ForceSPH (ISPH) failed");
+            if (dump)
+                for (size_t i = 0; i < n; i++) {
+                    if (i >= nf && i < nf + nw) continue;
+                    uint q = toSorted[i];
+                    std::vector<double> r = {double(k.id), double(step), double(i), deriv[q].x, deriv[q].y, deriv[q].z, deriv[q].w, 0, 0, 0};
+                    rowv(11, r);
+                }
+            if (nb > 0) {
+                Real3 F = mR3(0), T = mR3(0);
+                for (size_t i = nf + nw; i < n; i++) {
+                    uint s = toSorted[i];
+                    Real3 f = mR3(deriv[s]);
+                    F += f;
+                    T += cross(mR3(y.pos[s]) - bPos[0], f);
+                }
+                row(14, {double(k.id), double(step), 0.0, F.x, F.y, F.z, T.x, T.y, T.z});
+            }
+        };
         for (int step = 0; step < k.steps; step++) {
             const bool stages = (k.detail == 1 && step == 0) || (k.detail >= 2 && (step == 0 || step == 10 || step == k.steps - 1));
             if (nb > 0) set_body(step);
@@ -620,30 +809,37 @@ cat <<'CPP'
                 r.insert(r.end(), b.begin(), b.end());
                 rowv(15, r);
             }
-            // ProximitySearch: ArrangeData and NeighborSearch of SphCollisionSystem (every marker active).
-            std::exclusive_scan(act.begin(), act.end(), prefix.begin(), 0u);
-            launch((uint)n, [&] { fillActiveListD(prefix.data(), act.data(), activeList.data(), (uint)n); });
+            // ProximitySearch: ArrangeData and NeighborSearch of SphCollisionSystem (every marker active), at every
+            // num_proximity_search_steps-th step (5 for case 12, else 1); between searches the sorted arrays and the lists
+            // stay, and UpdateBodyMarkerState refreshes the body markers in the sorted arrays.
             const uint na = (uint)n;
-            launch(na, [&] { calcHashD(hash.data(), index.data(), activeList.data(), orig.pos.data(), orig.rpm.data(), na, &err); });
-            if (err) fail("calcHashD failed");
-            std::vector<uint> perm(na);
-            std::iota(perm.begin(), perm.end(), 0u);
-            std::stable_sort(perm.begin(), perm.end(), [&](uint a, uint b) { return hash[a] < hash[b]; });
-            for (uint q = 0; q < na; q++) { sh[q] = hash[perm[q]]; si[q] = index[perm[q]]; }
-            std::fill(cellStart.begin(), cellStart.end(), 0);
-            std::fill(cellEnd.begin(), cellEnd.end(), 0);
-            sharedHash[0] = 0;
-            launch(na, [&] { findCellStartEndD(cellStart.data(), cellEnd.data(), sh.data(), si.data(), na); });
-            launch(na, [&] { OriginalToSortedD(toSorted.data(), si.data(), na); });
-            launch(na, [&] {
-                reorderDataD(si.data(), y.pos.data(), y.vel.data(), y.rpm.data(), y.td.data(), y.to.data(), y.pc.data(), sortedAct.data(), orig.pos.data(), orig.vel.data(),
-                             orig.rpm.data(), orig.td.data(), orig.to.data(), orig.pc.data(), act.data(), na);
-            });
-            std::fill(num.begin(), num.end(), 0);
-            launch(na, [&] { neighborSearchNum(y.pos.data(), y.rpm.data(), cellStart.data(), cellEnd.data(), na, num.data()); });
-            std::exclusive_scan(num.begin(), num.end(), num.begin(), 0u);
-            list.assign(num.back() + 1, 0);
-            launch(na, [&] { neighborSearchID(y.pos.data(), y.rpm.data(), cellStart.data(), cellEnd.data(), na, num.data(), list.data()); });
+            const int prox = k.id == 12 ? 5 : 1;
+            if (step % prox == 0) {
+                std::exclusive_scan(act.begin(), act.end(), prefix.begin(), 0u);
+                launch((uint)n, [&] { fillActiveListD(prefix.data(), act.data(), activeList.data(), (uint)n); });
+                launch(na, [&] { calcHashD(hash.data(), index.data(), activeList.data(), orig.pos.data(), orig.rpm.data(), na, &err); });
+                if (err) fail("calcHashD failed");
+                std::vector<uint> perm(na);
+                std::iota(perm.begin(), perm.end(), 0u);
+                std::stable_sort(perm.begin(), perm.end(), [&](uint a, uint b) { return hash[a] < hash[b]; });
+                for (uint q = 0; q < na; q++) { sh[q] = hash[perm[q]]; si[q] = index[perm[q]]; }
+                std::fill(cellStart.begin(), cellStart.end(), 0);
+                std::fill(cellEnd.begin(), cellEnd.end(), 0);
+                sharedHash[0] = 0;
+                launch(na, [&] { findCellStartEndD(cellStart.data(), cellEnd.data(), sh.data(), si.data(), na); });
+                launch(na, [&] { OriginalToSortedD(toSorted.data(), si.data(), na); });
+                launch(na, [&] {
+                    reorderDataD(si.data(), y.pos.data(), y.vel.data(), y.rpm.data(), y.td.data(), y.to.data(), y.pc.data(), sortedAct.data(), orig.pos.data(), orig.vel.data(),
+                                 orig.rpm.data(), orig.td.data(), orig.to.data(), orig.pc.data(), act.data(), na);
+                });
+                std::fill(num.begin(), num.end(), 0);
+                launch(na, [&] { neighborSearchNum(y.pos.data(), y.rpm.data(), cellStart.data(), cellEnd.data(), na, num.data()); });
+                std::exclusive_scan(num.begin(), num.end(), num.begin(), 0u);
+                list.assign(num.back() + 1, 0);
+                launch(na, [&] { neighborSearchID(y.pos.data(), y.rpm.data(), cellStart.data(), cellEnd.data(), na, num.data(), list.data()); });
+            } else if (nb > 0) {
+                launch((uint)nb, [&] { UpdateBodyMarkerState_D(y.pos.data(), y.vel.data(), body.data(), bodyIds.data(), bPos, bRot, bVel, bW, toSorted.data()); });
+            }
             // ResetData, then updateBCEAcc (CalcRigidBodyBceAcceleration with the sorted map).
             std::fill(deriv.begin(), deriv.end(), mR4(0));
             std::fill(xsph.begin(), xsph.end(), mR3(0));
@@ -654,7 +850,10 @@ cat <<'CPP'
             std::fill(div.begin(), div.end(), Real(0));
             if (nb > 0)
                 launch((uint)nb, [&] { CalcRigidBceAcceleration_D(bceAcc.data(), body.data(), bodyIds.data(), bRot, bW, bAcc, bAlpha, toSorted.data(), 0); });
-            if (paramsD.integration_scheme == IntegrationScheme::RK2) {
+            if (paramsD.integration_scheme == IntegrationScheme::IMPLICIT_SPH) {
+                isph_force(step, stages);
+                apply_bc(y);
+            } else if (paramsD.integration_scheme == IntegrationScheme::RK2 || paramsD.integration_scheme == IntegrationScheme::SYMPLECTIC) {
                 ytmp = y;  // CopySortedMarkers(y, y_tmp)
                 force_sph(y, step, 0, stages);
                 launch(na, [&] {
@@ -662,34 +861,56 @@ cat <<'CPP'
                                 dto.data(), fs.data(), sortedAct.data(), na, Real(k.dt / 2), &err);
                 });
                 if (err) fail("EulerStep_D failed");
+                apply_bc(ytmp);
                 if (stages && k.detail == 1)
                     for (size_t i = 0; i < nf; i++) state_row(12, k.id, step, int(i), ytmp, toSorted[i]);
                 force_sph(ytmp, step, 1, false);
-                launch(na, [&] {
-                    EulerStep_D(y.pos.data(), y.vel.data(), y.rpm.data(), y.td.data(), y.to.data(), y.pc.data(), xsph.data(), deriv.data(), dtd.data(), dto.data(), fs.data(),
-                                sortedAct.data(), na, Real(k.dt), &err);
-                });
+                if (paramsD.integration_scheme == IntegrationScheme::SYMPLECTIC)
+                    launch(na, [&] {
+                        MidpointStep_D(y.pos.data(), y.vel.data(), y.rpm.data(), y.td.data(), y.to.data(), y.pc.data(), xsph.data(), deriv.data(), dtd.data(), dto.data(),
+                                       fs.data(), sortedAct.data(), na, Real(k.dt), &err);
+                    });
+                else {
+                    launch(na, [&] {
+                        EulerStep_D(y.pos.data(), y.vel.data(), y.rpm.data(), y.td.data(), y.to.data(), y.pc.data(), xsph.data(), deriv.data(), dtd.data(), dto.data(),
+                                    fs.data(), sortedAct.data(), na, Real(k.dt), &err);
+                    });
+                    apply_bc(y);
+                }
             } else {
                 force_sph(y, step, 0, stages);
                 launch(na, [&] {
                     EulerStep_D(y.pos.data(), y.vel.data(), y.rpm.data(), y.td.data(), y.to.data(), y.pc.data(), xsph.data(), deriv.data(), dtd.data(), dto.data(), fs.data(),
                                 sortedAct.data(), na, Real(k.dt), &err);
                 });
+                apply_bc(y);
             }
             if (err) fail("EulerStep_D failed");
-            launch(na, [&] {
-                CopySortedToOriginalWCSPH_D(MarkerGroupImpl::NON_SOLID, y.pos.data(), y.vel.data(), y.rpm.data(), y.td.data(), y.to.data(), y.pc.data(), deriv.data(), na,
-                                            orig.pos.data(), orig.vel.data(), orig.rpm.data(), orig.td.data(), orig.to.data(), orig.pc.data(), derivOrig.data(), si.data());
-            });
+            if (isph)
+                launch(na, [&] {
+                    CopySortedToOriginalISPH_D(MarkerGroupImpl::NON_SOLID, y.pos.data(), y.vel.data(), y.rpm.data(), y.td.data(), y.to.data(), deriv.data(), srTau.data(), na,
+                                               orig.pos.data(), orig.vel.data(), orig.rpm.data(), orig.td.data(), orig.to.data(), derivOrig.data(), srTauOrig.data(), si.data());
+                });
+            else
+                launch(na, [&] {
+                    CopySortedToOriginalWCSPH_D(MarkerGroupImpl::NON_SOLID, y.pos.data(), y.vel.data(), y.rpm.data(), y.td.data(), y.to.data(), y.pc.data(), deriv.data(), na,
+                                                orig.pos.data(), orig.vel.data(), orig.rpm.data(), orig.td.data(), orig.to.data(), orig.pc.data(), derivOrig.data(), si.data());
+                });
             // The solid system advances to the next body state; OnExchangeSolidStates places the body markers in the
             // sorted arrays and copies the solid markers back (CopySortedToOriginal(SOLID)).
             if (nb > 0) {
                 set_body(step + 1);
                 launch((uint)nb, [&] { UpdateBodyMarkerState_D(y.pos.data(), y.vel.data(), body.data(), bodyIds.data(), bPos, bRot, bVel, bW, toSorted.data()); });
-                launch(na, [&] {
-                    CopySortedToOriginalWCSPH_D(MarkerGroupImpl::SOLID, y.pos.data(), y.vel.data(), y.rpm.data(), y.td.data(), y.to.data(), y.pc.data(), deriv.data(), na,
-                                                orig.pos.data(), orig.vel.data(), orig.rpm.data(), orig.td.data(), orig.to.data(), orig.pc.data(), derivOrig.data(), si.data());
-                });
+                if (isph)
+                    launch(na, [&] {
+                        CopySortedToOriginalISPH_D(MarkerGroupImpl::SOLID, y.pos.data(), y.vel.data(), y.rpm.data(), y.td.data(), y.to.data(), deriv.data(), srTau.data(), na,
+                                                   orig.pos.data(), orig.vel.data(), orig.rpm.data(), orig.td.data(), orig.to.data(), derivOrig.data(), srTauOrig.data(), si.data());
+                    });
+                else
+                    launch(na, [&] {
+                        CopySortedToOriginalWCSPH_D(MarkerGroupImpl::SOLID, y.pos.data(), y.vel.data(), y.rpm.data(), y.td.data(), y.to.data(), y.pc.data(), deriv.data(), na,
+                                                    orig.pos.data(), orig.vel.data(), orig.rpm.data(), orig.td.data(), orig.to.data(), orig.pc.data(), derivOrig.data(), si.data());
+                    });
             }
             const bool state = (k.detail == 1 && step == 0) || (k.detail == 3 && step == 1) || (k.detail != 0 && step == k.steps - 1);
             if (state)

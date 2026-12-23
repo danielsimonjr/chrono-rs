@@ -61,7 +61,7 @@ pub use single_pin::{
 pub use sprocket::{SprocketProfile, TrackSprocket};
 pub use test_rig::{
     RigCommand, RigInputs, TestRigDataDriver, TestRigInteractiveDriver, TestRigRoadDriver,
-    TrackTestRig,
+    TrackTestRig, MAX_TABLE_NUMBERS,
 };
 pub use wheel::{TrackWheel, WheelCylinder, WheelPose};
 

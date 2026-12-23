@@ -15,6 +15,7 @@ pub mod crm;
 pub mod device;
 pub mod dynamics;
 pub mod grid;
+pub mod isph;
 pub mod problem;
 pub mod relocator;
 pub mod run;
@@ -63,7 +64,7 @@ pub enum Kernel {
 }
 
 impl Kernel {
-    fn support(self) -> f64 {
+    pub(crate) fn support(self) -> f64 {
         match self {
             Self::QuinticSpline => 3.0,
             _ => 2.0,

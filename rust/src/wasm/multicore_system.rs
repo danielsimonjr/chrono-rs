@@ -2,9 +2,13 @@
 //! `ChSystemMulticoreSMC` ([`SystemSmc`]) per instance. Inputs and outputs
 //! pass through DATA.
 use super::geometry::DATA;
-use crate::collision::system::{ModelShape, ShapeInstance};
+use crate::collision::system::{ModelShape, Narrowphase, ShapeInstance};
 use crate::math::{Quat, Vec3};
 use crate::multicore_contact::constraints::{BilateralRow, MAX_BILATERALS};
+use crate::multicore_contact::links::{LinkLock, LockKind};
+use crate::multicore_contact::particles::{
+    FluidSettings, ParticleContainer, ParticleSettings, MAX_PARTICLES,
+};
 use crate::multicore_contact::settings::SolverType;
 use crate::multicore_contact::smc::{AdhesionModel, Displacement, ForceModel};
 use crate::multicore_contact::system::{ContactReport, RigidBody, SystemNsc, SystemSmc};
@@ -22,6 +26,8 @@ const SHAPE: usize = 20;
 /// of the geometry and 13 of the material.
 const SMC_SHAPE: usize = 25;
 const GEOMETRY: usize = 12;
+/// Material values of an NSC shape record.
+const NSC_MATERIAL: usize = SHAPE - GEOMETRY;
 /// Values of one row of [`multicore_nsc_bilaterals`].
 const BILATERAL: usize = 15;
 const MAX_SHAPES: usize = 64;
@@ -65,16 +71,23 @@ pub extern "C" fn multicore_nsc_create(compiled_quirks: bool) {
 /// bilateral stabilization, then `cache_step_length`,
 /// `use_power_iteration` (0 or 1 each), `max_power_iteration` (0 to
 /// 10000), `power_iter_tolerance` (finite), `update_rhs` and `compute_N`
-/// (0 or 1 each). False, with nothing changed, without a system or for an
-/// invalid value.
+/// (0 or 1 each), the narrowphase (0 MPR, 1 PRIMS, 2 hybrid),
+/// `bilateral_clamp_speed` (nonnegative, m/s) and `clamp_bilaterals` (0 or
+/// 1). False, with nothing changed, without a system or for an invalid
+/// value.
 #[no_mangle]
 pub extern "C" fn multicore_nsc_configure() -> bool {
     let Some(()) = DATA.with_borrow(|data| {
-        let &[gx, gy, gz, envelope, bx, by, bz, layout, normal, sliding, spinning, alpha, recovery, tolerance, full, kind, bilateral, cache, power, power_count, power_tolerance, update, stored] =
+        let &[gx, gy, gz, envelope, bx, by, bz, layout, normal, sliding, spinning, alpha, recovery, tolerance, full, kind, bilateral, cache, power, power_count, power_tolerance, update, stored, narrow, clamp_speed, clamp] =
             &data[..]
         else {
             return None;
         };
+        let narrow = [Narrowphase::Mpr, Narrowphase::Prims, Narrowphase::Hybrid][code(narrow, 3)?];
+        let clamp = [false, true][code(clamp, 2)?];
+        if !(clamp_speed >= 0. && clamp_speed.is_finite()) {
+            return None;
+        }
         let bin = |v: f64| code(v, 1 << 16).map(|n| n as u32);
         let bins = [bin(bx)?, bin(by)?, bin(bz)?];
         let mode = [Mode::Normal, Mode::Sliding, Mode::Spinning][code(layout, 3)?];
@@ -97,6 +110,7 @@ pub extern "C" fn multicore_nsc_configure() -> bool {
             let mut collision = sys.collision_mut().clone();
             collision.set_envelope(envelope)?;
             collision.set_grid_resolution(bins)?;
+            collision.set_narrowphase(narrow);
             let g = Vec3::new(gx, gy, gz);
             if !g.is_finite() {
                 return None;
@@ -118,6 +132,8 @@ pub extern "C" fn multicore_nsc_configure() -> bool {
             s.power_iter_tolerance = power_tolerance;
             s.update_rhs = update;
             s.compute_n = stored;
+            s.bilateral_clamp_speed = clamp_speed;
+            s.clamp_bilaterals = clamp;
             *sys.collision_mut() = collision;
             sys.set_gravity(g);
             sys.set_solver_settings(s);
@@ -183,24 +199,174 @@ pub extern "C" fn multicore_nsc_add_body(shapes: usize) -> i32 {
         let body = body(b)?;
         let mut list = Vec::with_capacity(shapes);
         for r in rest.as_chunks::<SHAPE>().0 {
-            let m = &r[GEOMETRY..];
-            if !m.iter().all(|&x| material_value(x)) {
-                return None;
-            }
-            let mut material = ContactMaterialNsc::default();
-            material.friction.set_friction(m[0] as f32);
-            material.cohesion = m[1] as f32;
-            material.compliance = m[2] as f32;
-            material.compliance_t = m[3] as f32;
-            material.friction.rolling_friction = m[4] as f32;
-            material.friction.spinning_friction = m[5] as f32;
-            material.compliance_rolling = m[6] as f32;
-            material.compliance_spinning = m[7] as f32;
-            list.push((shape(r)?, material));
+            list.push((shape(r)?, nsc_material(&r[GEOMETRY..])?));
         }
         SYSTEM.with_borrow_mut(|slot| slot.as_mut()?.add_body(body, &list))
     });
     added.map_or(-1, |i| i as i32)
+}
+
+// The NSC material of a shape record: friction, cohesion, compliance,
+// tangential compliance, rolling and spinning friction, rolling and
+// spinning compliance.
+fn nsc_material(m: &[f64]) -> Option<ContactMaterialNsc> {
+    if m.len() != NSC_MATERIAL || !m.iter().all(|&x| material_value(x)) {
+        return None;
+    }
+    let mut material = ContactMaterialNsc::default();
+    material.friction.set_friction(m[0] as f32);
+    material.cohesion = m[1] as f32;
+    material.compliance = m[2] as f32;
+    material.compliance_t = m[3] as f32;
+    material.friction.rolling_friction = m[4] as f32;
+    material.friction.spinning_friction = m[5] as f32;
+    material.compliance_rolling = m[6] as f32;
+    material.compliance_spinning = m[7] as f32;
+    Some(material)
+}
+
+// The SMC material of a shape record (see multicore_smc_system_add_body).
+fn smc_material(m: &[f64]) -> Option<ContactMaterialSmc> {
+    if m.len() != SMC_SHAPE - GEOMETRY || !m.iter().all(|&x| material_value(x)) {
+        return None;
+    }
+    let f = |x: f64| x as f32;
+    let mut material = ContactMaterialSmc::default();
+    material.friction.set_friction(f(m[0]));
+    material.friction.restitution = f(m[1]);
+    material.young_modulus = f(m[2]);
+    material.poisson_ratio = f(m[3]);
+    material.friction.rolling_friction = f(m[4]);
+    material.friction.spinning_friction = f(m[5]);
+    material.constant_adhesion = f(m[6]);
+    material.adhesion_mult_dmt = f(m[7]);
+    material.adhesion_s_perko = f(m[8]);
+    [material.kn, material.kt, material.gn, material.gt] = [f(m[9]), f(m[10]), f(m[11]), f(m[12])];
+    Some(material)
+}
+
+/// Triangles of a mesh body: at most this many per body.
+const MAX_MESH_TRIANGLES: usize = 4096;
+
+// The triangles of 9 values each (three vertices in the body frame).
+fn triangles(d: &[f64]) -> Vec<[Vec3; 3]> {
+    d.as_chunks::<9>()
+        .0
+        .iter()
+        .map(|t| [v3(&t[0..]), v3(&t[3..]), v3(&t[6..])])
+        .collect()
+}
+
+// The body, material and triangles of a mesh body record.
+fn mesh_body<M>(
+    count: usize,
+    material_len: usize,
+    material: impl Fn(&[f64]) -> Option<M>,
+) -> Option<(RigidBody, Vec<(ShapeInstance, M)>)> {
+    if count == 0 || count > MAX_MESH_TRIANGLES {
+        return None;
+    }
+    DATA.with_borrow(|d| {
+        if d.len() != BODY + material_len + 9 * count {
+            return None;
+        }
+        let body = body(&d[..BODY])?;
+        let m = material(&d[BODY..BODY + material_len])?;
+        let shape = ShapeInstance {
+            shape: ModelShape::TriangleMesh(triangles(&d[BODY + material_len..])),
+            position: Vec3::ZERO,
+            rotation: Quat::IDENTITY,
+        };
+        Some((body, vec![(shape, m)]))
+    })
+}
+
+/// Add one body with a triangle mesh (`ChCollisionShapeTriangleMesh`, one
+/// triangle shape per face, as the proxies of
+/// `ChVehicleCosimTerrainNodeGranularOMP::CreateMeshProxy`): DATA holds the
+/// body record of [`multicore_nsc_add_body`], the 8 material values of its
+/// shape records, then 9 values per triangle (three vertices in the body
+/// frame). Returns the body index, or -1 with nothing added for no or more
+/// than 4096 triangles or a record that `multicore_nsc_add_body` refuses.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_add_mesh_body(triangles: usize) -> i32 {
+    mesh_body(triangles, NSC_MATERIAL, nsc_material)
+        .and_then(|(body, list)| {
+            SYSTEM.with_borrow_mut(|slot| slot.as_mut()?.add_body(body, &list))
+        })
+        .map_or(-1, |i| i as i32)
+}
+
+/// [`multicore_nsc_add_mesh_body`] for the smooth-contact system, with the
+/// 13 material values of [`multicore_smc_system_add_body`].
+#[no_mangle]
+pub extern "C" fn multicore_smc_system_add_mesh_body(triangles: usize) -> i32 {
+    mesh_body(triangles, SMC_SHAPE - GEOMETRY, smc_material)
+        .and_then(|(body, list)| SMC.with_borrow_mut(|slot| slot.as_mut()?.add_body(body, &list)))
+        .map_or(-1, |i| i as i32)
+}
+
+/// `UpdateMeshProxy`: move the `count` triangle shapes of body `index`
+/// before the next step, DATA holding 9 values per triangle (three vertices
+/// relative to the body frame) in the order the body added them. False,
+/// with nothing changed, without the body, for another triangle count than
+/// the body has, or for a vertex that is not finite or a degenerate
+/// triangle.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_set_triangles(index: usize, count: usize) -> bool {
+    let Some(t) = triangle_data(count) else {
+        return false;
+    };
+    SYSTEM.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .is_some_and(|sys| sys.set_body_triangles(index, &t))
+    })
+}
+
+/// [`multicore_nsc_set_triangles`] for the smooth-contact system.
+#[no_mangle]
+pub extern "C" fn multicore_smc_system_set_triangles(index: usize, count: usize) -> bool {
+    let Some(t) = triangle_data(count) else {
+        return false;
+    };
+    SMC.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .is_some_and(|sys| sys.set_body_triangles(index, &t))
+    })
+}
+
+fn triangle_data(count: usize) -> Option<Vec<[Vec3; 3]>> {
+    if count > MAX_MESH_TRIANGLES {
+        return None;
+    }
+    DATA.with_borrow(|d| (d.len() == 9 * count).then(|| triangles(d)))
+}
+
+/// `SetFamily` and `SetFamilyMask` of the collision model of body `index`:
+/// the family group bits (family k is bit k) and mask of all its shapes.
+/// False, with nothing changed, without the body or for a body without
+/// shapes.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_set_family(index: usize, family: u32, mask: u32) -> bool {
+    let (Ok(f), Ok(m)) = (i16::try_from(family), i16::try_from(mask)) else {
+        return false;
+    };
+    SYSTEM.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .is_some_and(|sys| sys.collision_mut().set_family(index, f, m))
+    })
+}
+
+/// [`multicore_nsc_set_family`] for the smooth-contact system.
+#[no_mangle]
+pub extern "C" fn multicore_smc_system_set_family(index: usize, family: u32, mask: u32) -> bool {
+    let (Ok(f), Ok(m)) = (i16::try_from(family), i16::try_from(mask)) else {
+        return false;
+    };
+    SMC.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .is_some_and(|sys| sys.collision_mut().set_family(index, f, m))
+    })
 }
 
 fn v3(s: &[f64]) -> Vec3 {
@@ -304,6 +470,103 @@ pub extern "C" fn multicore_nsc_bilaterals(count: usize) -> bool {
     SYSTEM.with_borrow_mut(|slot| slot.as_mut().is_some_and(|sys| sys.set_bilaterals(&rows)))
 }
 
+const LOCKS: [LockKind; 13] = [
+    LockKind::Lock,
+    LockKind::Spherical,
+    LockKind::PointPlane,
+    LockKind::PointLine,
+    LockKind::Revolute,
+    LockKind::Cylindrical,
+    LockKind::Prismatic,
+    LockKind::Planar,
+    LockKind::Oldham,
+    LockKind::Align,
+    LockKind::Parallel,
+    LockKind::Perpend,
+    LockKind::RevolutePrismatic,
+];
+
+// LinkLock::initialize from DATA: the absolute frames of marker 1 and
+// marker 2, position (3) and rotation wxyz (4) each.
+fn link(kind: u32, body1: usize, body2: usize, bodies: &[RigidBody]) -> Option<LinkLock> {
+    let kind = *LOCKS.get(kind as usize)?;
+    DATA.with_borrow(|d| {
+        let &[a, b, c, d0, d1, d2, d3, e, f, g, h0, h1, h2, h3] = &d[..] else {
+            return None;
+        };
+        let f1 = (Vec3::new(a, b, c), Quat::new(d0, d1, d2, d3));
+        let f2 = (Vec3::new(e, f, g), Quat::new(h0, h1, h2, h3));
+        LinkLock::initialize(kind, body1, body2, f1, f2, bodies)
+    })
+}
+
+/// `AddLink` of a `ChLinkLock` initialized as `Initialize(body1, body2,
+/// false, frame1, frame2)`: `kind` 0 lock, 1 spherical, 2 point-plane,
+/// 3 point-line, 4 revolute, 5 cylindrical, 6 prismatic, 7 planar,
+/// 8 Oldham, 9 align, 10 parallel, 11 perpendicular, 12
+/// revolute-prismatic; DATA holds the absolute frames of the two markers,
+/// position (3) and rotation wxyz (4) each. Returns the link index, or -1
+/// with nothing added.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_add_link(kind: u32, body1: usize, body2: usize) -> i32 {
+    SYSTEM
+        .with_borrow_mut(|slot| {
+            let sys = slot.as_mut()?;
+            let l = link(kind, body1, body2, sys.bodies())?;
+            sys.add_link(l)
+        })
+        .map_or(-1, |i| i as i32)
+}
+
+/// [`multicore_nsc_add_link`] for the smooth-contact system.
+#[no_mangle]
+pub extern "C" fn multicore_smc_system_add_link(kind: u32, body1: usize, body2: usize) -> i32 {
+    SMC.with_borrow_mut(|slot| {
+        let sys = slot.as_mut()?;
+        let l = link(kind, body1, body2, sys.bodies())?;
+        sys.add_link(l)
+    })
+    .map_or(-1, |i| i as i32)
+}
+
+// 15 values per row: the bodies, Cq_a, Cq_b and the right-hand side.
+fn row_records(rows: &[BilateralRow]) -> Option<Vec<f64>> {
+    let mut out = Vec::new();
+    out.try_reserve_exact(15 * rows.len()).ok()?;
+    for r in rows {
+        out.extend([r.bodies[0] as f64, r.bodies[1] as f64]);
+        out.extend(r.jacobian.iter().flatten());
+        out.push(r.rhs);
+    }
+    Some(out)
+}
+
+/// The rows that the links and the given bilateral rows put into a step of
+/// `dt` from the current state, in descriptor order: DATA receives 15
+/// values per row as [`multicore_nsc_bilaterals`] takes them; returns the
+/// DATA length, or -1 with DATA unchanged without a system or for an
+/// invalid step.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_bilateral_rows(dt: f64) -> i32 {
+    let out = SYSTEM.with_borrow(|slot| row_records(&slot.as_ref()?.bilateral_rows(dt)?));
+    out.map_or(-1, |o| {
+        let n = o.len() as i32;
+        DATA.set(o);
+        n
+    })
+}
+
+/// [`multicore_nsc_bilateral_rows`] for the smooth-contact system.
+#[no_mangle]
+pub extern "C" fn multicore_smc_system_bilateral_rows(dt: f64) -> i32 {
+    let out = SMC.with_borrow(|slot| row_records(&slot.as_ref()?.bilateral_rows(dt)?));
+    out.map_or(-1, |o| {
+        let n = o.len() as i32;
+        DATA.set(o);
+        n
+    })
+}
+
 /// The Lagrange multipliers of the bilateral rows of the last step: DATA
 /// receives one value per row; returns the DATA length, or -1 without a
 /// system.
@@ -312,6 +575,189 @@ pub extern "C" fn multicore_nsc_bilateral_impulses() -> i32 {
     SYSTEM
         .with_borrow(|slot| {
             let out = slot.as_ref()?.bilateral_impulses().to_vec();
+            let n = out.len() as i32;
+            DATA.set(out);
+            Some(n)
+        })
+        .unwrap_or(-1)
+}
+
+/// Values of the settings record of [`multicore_nsc_set_particles`].
+const PARTICLE_SETTINGS: usize = 14;
+
+/// `Add3DOFContainer` with a `ChParticleContainer` of `count` particles
+/// ([`SystemNsc::set_particles`]). DATA holds the settings (kernel radius,
+/// collision envelope, contact recovery speed, contact cohesion, contact
+/// compliance, contact friction, maximum velocity, alpha, family group and
+/// mask bits as integers 0 to 32767, mass, friction, cohesion,
+/// compliance), then six values per particle: position and velocity.
+/// False, with the system unchanged, without a system, for more than
+/// [`MAX_PARTICLES`] particles, a DATA length other than 14 + 6 count or
+/// an invalid value.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_set_particles(count: usize) -> bool {
+    set_container(count, false)
+}
+
+/// `Add3DOFContainer` with a `ChFluidContainer` of `count` particles: DATA
+/// holds the record of [`multicore_nsc_set_particles`] (its friction,
+/// cohesion and compliance unused) with, after the 14 settings, the 9
+/// fluid settings (rest density, viscosity, epsilon, tau, artificial
+/// pressure 0 or 1, its k, dq and n, viscous rows 0 or 1), then six values
+/// per particle. False, with the system unchanged, as for
+/// [`multicore_nsc_set_particles`].
+#[no_mangle]
+pub extern "C" fn multicore_nsc_set_fluid(count: usize) -> bool {
+    set_container(count, true)
+}
+
+/// Values of the fluid record of [`multicore_nsc_set_fluid`].
+const FLUID_SETTINGS: usize = 9;
+
+fn set_container(count: usize, fluid: bool) -> bool {
+    if count > MAX_PARTICLES {
+        return false;
+    }
+    let extra = if fluid { FLUID_SETTINGS } else { 0 };
+    let Some(container) = DATA.with_borrow(|d| {
+        if d.len() != PARTICLE_SETTINGS + extra + 6 * count {
+            return None;
+        }
+        let flag = |v: f64| match code(v, 2)? {
+            0 => Some(false),
+            _ => Some(true),
+        };
+        let bits = |v: f64| code(v, 0x8000).map(|b| b as i16);
+        let settings = ParticleSettings {
+            kernel_radius: d[0],
+            collision_envelope: d[1],
+            contact_recovery_speed: d[2],
+            contact_cohesion: d[3],
+            contact_compliance: d[4],
+            contact_mu: d[5],
+            max_velocity: d[6],
+            alpha: d[7],
+            family: (bits(d[8])?, bits(d[9])?),
+            mass: d[10],
+            mu: d[11],
+            cohesion: d[12],
+            compliance: d[13],
+        };
+        let mut c = if fluid {
+            let f = &d[PARTICLE_SETTINGS..PARTICLE_SETTINGS + FLUID_SETTINGS];
+            let fluid = FluidSettings {
+                rho: f[0],
+                viscosity: f[1],
+                epsilon: f[2],
+                tau: f[3],
+                artificial_pressure: flag(f[4])?,
+                artificial_pressure_k: f[5],
+                artificial_pressure_dq: f[6],
+                artificial_pressure_n: f[7],
+                enable_viscosity: flag(f[8])?,
+            };
+            ParticleContainer::fluid(settings, fluid)?
+        } else {
+            ParticleContainer::new(settings)?
+        };
+        let records = d[PARTICLE_SETTINGS + extra..].as_chunks::<6>().0;
+        let pos: Vec<Vec3> = records
+            .iter()
+            .map(|r| Vec3::new(r[0], r[1], r[2]))
+            .collect();
+        let vel: Vec<Vec3> = records
+            .iter()
+            .map(|r| Vec3::new(r[3], r[4], r[5]))
+            .collect();
+        c.add(&pos, &vel).then_some(c)
+    }) else {
+        return false;
+    };
+    SYSTEM.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .map(|sys| sys.set_particles(container))
+            .is_some()
+    })
+}
+
+/// The particles: DATA receives six values per particle in insertion
+/// order (position, velocity); returns the DATA length, or -1 without a
+/// system or a particle container.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_particles() -> i32 {
+    SYSTEM
+        .with_borrow(|slot| {
+            let c = slot.as_ref()?.particles()?;
+            let mut out = Vec::new();
+            out.try_reserve_exact(6 * c.len()).ok()?;
+            for (p, v) in c.positions().iter().zip(c.velocities()) {
+                out.extend([p.x, p.y, p.z, v.x, v.y, v.z]);
+            }
+            let n = out.len() as i32;
+            DATA.set(out);
+            Some(n)
+        })
+        .unwrap_or(-1)
+}
+
+/// `GetFluidDensity`: DATA receives the density of every particle of a
+/// fluid container after the last step, in the sorted order of the
+/// neighbour pass; returns the DATA length, or -1 without a system or a
+/// container.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_density() -> i32 {
+    SYSTEM
+        .with_borrow(|slot| {
+            let out = slot.as_ref()?.particles()?.density().to_vec();
+            let n = out.len() as i32;
+            DATA.set(out);
+            Some(n)
+        })
+        .unwrap_or(-1)
+}
+
+/// The forces of the particle container after the last step, by `kind`:
+/// 0 `CalculateContactForces` (six values per body, force in the world
+/// frame and torque in the body frame, as `GetBodyContactForce` and
+/// `GetBodyContactTorque` read them), 1 `GetFluidForce` and 2
+/// `GetPressureForce` (three values per sorted particle). DATA receives
+/// the values; returns the DATA length, or -1 without a system, without
+/// the container that `kind` needs or for another `kind`.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_particle_forces(kind: u32) -> i32 {
+    SYSTEM
+        .with_borrow(|slot| {
+            let sys = slot.as_ref()?;
+            let out: Vec<f64> = match kind {
+                0 => {
+                    let f = sys.particle_contact_forces()?;
+                    f[..6 * sys.bodies().len()].to_vec()
+                }
+                1 | 2 => {
+                    let list = if kind == 1 {
+                        sys.fluid_forces()?
+                    } else {
+                        sys.pressure_forces()?
+                    };
+                    list.iter().flat_map(|v| [v.x, v.y, v.z]).collect()
+                }
+                _ => return None,
+            };
+            let n = out.len() as i32;
+            DATA.set(out);
+            Some(n)
+        })
+        .unwrap_or(-1)
+}
+
+/// The impulses of all rows of the last step (`host_data.gamma`: contact
+/// rows in the packed layout, bilateral rows, 3-DOF rows): DATA receives
+/// one value per row; returns the DATA length, or -1 without a system.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_impulses() -> i32 {
+    SYSTEM
+        .with_borrow(|slot| {
+            let out = slot.as_ref()?.impulses().to_vec();
             let n = out.len() as i32;
             DATA.set(out);
             Some(n)
@@ -394,15 +840,20 @@ pub extern "C" fn multicore_smc_system_create(compiled_quirks: bool) {
 /// (0 constant, 1 DMT, 2 Perko), tangential displacement (0 none,
 /// 1 OneStep, 2 MultiStep), material properties flag (0 or 1),
 /// characteristic speed, minimum slip, roll and spin speeds, the iterations
-/// of the bilateral stabilization and the tolerance. False, with nothing
+/// of the bilateral stabilization, the tolerance, `bilateral_clamp_speed`
+/// (nonnegative, m/s) and `clamp_bilaterals` (0 or 1). False, with nothing
 /// changed, without a system or for an invalid value.
 #[no_mangle]
 pub extern "C" fn multicore_smc_system_configure() -> bool {
     DATA.with_borrow(|data| {
-        let &[gx, gy, gz, bx, by, bz, full, model, adhesion, displacement, properties, characteristic, slip, roll, spin, bilateral, tolerance] = &data[..]
+        let &[gx, gy, gz, bx, by, bz, full, model, adhesion, displacement, properties, characteristic, slip, roll, spin, bilateral, tolerance, clamp_speed, clamp] = &data[..]
         else {
             return None;
         };
+        let clamp = [false, true][code(clamp, 2)?];
+        if !(clamp_speed >= 0. && clamp_speed.is_finite()) {
+            return None;
+        }
         let bin = |v: f64| code(v, 1 << 16).map(|n| n as u32);
         let bins = [bin(bx)?, bin(by)?, bin(bz)?];
         let full = [false, true][code(full, 2)?];
@@ -431,6 +882,8 @@ pub extern "C" fn multicore_smc_system_configure() -> bool {
             s.smc.min_spin_velocity = spin;
             s.max_iteration_bilateral = bilateral;
             s.tolerance = tolerance;
+            s.bilateral_clamp_speed = clamp_speed;
+            s.clamp_bilaterals = clamp;
             if !sys.set_solver_settings(s) {
                 return None;
             }
@@ -461,24 +914,7 @@ pub extern "C" fn multicore_smc_system_add_body(shapes: usize) -> i32 {
         let body = body(b)?;
         let mut list = Vec::with_capacity(shapes);
         for r in rest.as_chunks::<SMC_SHAPE>().0 {
-            let m = &r[GEOMETRY..];
-            if !m.iter().all(|&x| material_value(x)) {
-                return None;
-            }
-            let f = |x: f64| x as f32;
-            let mut material = ContactMaterialSmc::default();
-            material.friction.set_friction(f(m[0]));
-            material.friction.restitution = f(m[1]);
-            material.young_modulus = f(m[2]);
-            material.poisson_ratio = f(m[3]);
-            material.friction.rolling_friction = f(m[4]);
-            material.friction.spinning_friction = f(m[5]);
-            material.constant_adhesion = f(m[6]);
-            material.adhesion_mult_dmt = f(m[7]);
-            material.adhesion_s_perko = f(m[8]);
-            [material.kn, material.kt, material.gn, material.gt] =
-                [f(m[9]), f(m[10]), f(m[11]), f(m[12])];
-            list.push((shape(r)?, material));
+            list.push((shape(r)?, smc_material(&r[GEOMETRY..])?));
         }
         SMC.with_borrow_mut(|slot| slot.as_mut()?.add_body(body, &list))
     });
@@ -584,6 +1020,49 @@ pub extern "C" fn multicore_smc_system_set_rotation_dt(
         slot.as_mut()
             .and_then(|sys| sys.body_mut(index))
             .is_some_and(|b| b.set_rotation_dt(Quat::new(w, x, y, z)))
+    })
+}
+
+// A prescribed body state from DATA: position (3), rotation wxyz (4),
+// velocity (3) and angular velocity in the world frame (3), applied in the
+// order SetPos, SetRot, SetPosDt, SetAngVelParent to a copy of the body.
+fn prescribed(body: &RigidBody) -> Option<RigidBody> {
+    DATA.with_borrow(|d| {
+        let &[px, py, pz, qw, qx, qy, qz, vx, vy, vz, wx, wy, wz] = &d[..] else {
+            return None;
+        };
+        let mut b = body.clone();
+        let ok = b.set_pose(Vec3::new(px, py, pz), Quat::new(qw, qx, qy, qz))
+            && b.set_velocity(Vec3::new(vx, vy, vz))
+            && b.set_angular_velocity_parent(Vec3::new(wx, wy, wz));
+        ok.then_some(b)
+    })
+}
+
+/// A prescribed pose and velocity of body `index` of the NSC system for the
+/// next step: DATA holds the position (3), rotation wxyz (4), velocity (3)
+/// and angular velocity in the world frame (3), set as `SetPos`, `SetRot`,
+/// `SetPosDt` and then `SetAngVelParent`. False, with the body unchanged,
+/// without the body, for a non-finite value or a rotation that is not a unit
+/// quaternion.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_set_body(index: usize) -> bool {
+    SYSTEM.with_borrow_mut(|slot| {
+        let Some(body) = slot.as_mut().and_then(|sys| sys.body_mut(index)) else {
+            return false;
+        };
+        prescribed(body).map(|b| *body = b).is_some()
+    })
+}
+
+/// [`multicore_nsc_set_body`] for the smooth-contact system.
+#[no_mangle]
+pub extern "C" fn multicore_smc_system_set_body(index: usize) -> bool {
+    SMC.with_borrow_mut(|slot| {
+        let Some(body) = slot.as_mut().and_then(|sys| sys.body_mut(index)) else {
+            return false;
+        };
+        prescribed(body).map(|b| *body = b).is_some()
     })
 }
 

@@ -28,7 +28,7 @@ impl Material {
         let e = (compliance(self) + compliance(other)).recip();
         let g = (shear(self) + shear(other)).recip();
         let log = self.restitution.min(other.restitution).max(1e-7).ln();
-        let beta = log / log.hypot(std::f64::consts::PI);
+        let beta = log / crate::math::hypot(log, std::f64::consts::PI);
         (e.is_finite() && g.is_finite() && e > 0. && g > 0.).then_some(Effective { e, g, beta })
     }
 }

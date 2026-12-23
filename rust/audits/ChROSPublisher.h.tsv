@@ -1,10 +1,10 @@
 name	line	rust	js	evidence
-class CH_ROS_API ChROSPublisher	40	rust/src/ros/handlers.rs Publication	createRosHandler	rust/tests/ros_handlers.rs — A value per message instead of a long-lived publisher.
+class CH_ROS_API ChROSPublisher	40	rust/src/ros/handlers.rs Publication	createRosHandler	rust/tests/ros_handlers.rs + rust/tests/ros_handlers.mjs — A value per message instead of a long-lived publisher.
 ChROSMessage NewMessage	43	rust/src/ros/message.rs MessageBuilder::new	missing: internal	rust/tests/ros_handlers.rs — A builder of the type of the topic.
-bool Publish	49	rust/src/ros/handlers.rs publish(node, publication)	createRosHandler	rust/tests/ros_handlers.rs — Returns the peer count or a NetError.
-size_t GetSubscriptionCount	54	rust/src/ros/handlers.rs publish return value — partial: the number of peers that received the last publication, known only after publishing; there is no query of matched subscriptions before publishing	missing: internal	rust/tests/ros_handlers.rs — publish returns 1 for one connected peer.
-const std::string& GetTopic	57	rust/src/ros/handlers.rs Publication::topic	createRosHandler	rust/tests/ros_handlers.rs — Field.
-const std::string& GetTypeName	59	rust/src/ros/handlers.rs Publication::type_name	createRosHandler	rust/tests/ros_handlers.rs — Field.
+bool Publish	49	rust/src/ros/handlers.rs publish(node, publication)	createRosHandler	rust/tests/ros_handlers.rs + rust/tests/ros_handlers.mjs — Returns the peer count or a NetError.
+size_t GetSubscriptionCount	54	rust/src/net/node.rs Node::subscriber_count	createNetNode.subscribers	rust/tests/ros_manager.rs + rust/tests/ros_manager.mjs — The matched subscriptions of a topic before any publication: 0, then 1 once the subscribing manager has initialized.
+const std::string& GetTopic	57	rust/src/ros/handlers.rs Publication::topic	createRosHandler	rust/tests/ros_handlers.rs + rust/tests/ros_handlers.mjs — Field.
+const std::string& GetTypeName	59	rust/src/ros/handlers.rs Publication::type_name	createRosHandler	rust/tests/ros_handlers.rs + rust/tests/ros_handlers.mjs — Field.
 std::string DescribeType	62	rust/src/ros/message.rs Schema::describe	missing — not exported to JavaScript	rust/src/ros/message.rs tests::describe_type_lists_the_root_then_the_nested_types — analytic: the field layout text of a standard and a parsed schema; not compared with a C++ run.
 ChROSPublisher(std::shared_ptr<ChROSBridge> bridge	71	missing: private constructor of the bridge	missing: private constructor of the bridge	missing — private constructor of the bridge
 ~ChROSPublisher()	65	missing — no long-lived publisher and no unadvertise step; a Publication is a plain value dropped by Rust	missing	missing — nothing to compare.
