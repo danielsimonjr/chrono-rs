@@ -249,12 +249,26 @@ fn iround(x: f64) -> Option<i32> {
     (r.is_finite() && r >= f64::from(i32::MIN) && r <= f64::from(i32::MAX)).then_some(r as i32)
 }
 
-/// A count of `round(length / spacing) + 1` points along one axis.
-fn axis_count(length: f64, spacing: f64) -> Option<i64> {
-    if !length.is_finite() || length < 0. {
-        return None;
+/// `round(x / spacing)` as a cell count, [Error::TooLarge] beyond [MAX_POINTS] cells either way:
+/// no grid of the problem can hold such an axis, and the bound keeps every later `+ 1`, `- nz`
+/// and product inside `i32` and `i64`.
+fn cells(x: f64, spacing: f64) -> Result<i32, Error> {
+    let r = (x / spacing).round();
+    if !r.is_finite() {
+        return Err(Error::InvalidInput);
     }
-    Some(i64::from(iround(length / spacing)?) + 1)
+    if r.abs() > MAX_POINTS as f64 {
+        return Err(Error::TooLarge);
+    }
+    Ok(r as i32)
+}
+
+/// A count of `round(length / spacing) + 1` points along one axis.
+fn axis_count(length: f64, spacing: f64) -> Result<i64, Error> {
+    if !length.is_finite() || length < 0. {
+        return Err(Error::InvalidInput);
+    }
+    Ok(i64::from(cells(length, spacing)?) + 1)
 }
 
 fn checked_product(n: &[i64]) -> Option<i64> {
@@ -346,14 +360,14 @@ impl Problem {
     pub fn construct_box(&mut self, size: Vec3, pos: Vec3, side_flags: i32) -> Result<(), Error> {
         self.require(Grid::Cartesian)?;
         let s = self.spacing;
-        let (nx, ny, nz) = match (
-            axis_count(size.x, s),
-            axis_count(size.y, s),
-            axis_count(size.z, s),
-        ) {
-            (Some(a), Some(b), Some(c)) if pos.is_finite() && side_flags >= 0 => (a, b, c),
-            _ => return Err(Error::InvalidInput),
-        };
+        if !pos.is_finite() || side_flags < 0 {
+            return Err(Error::InvalidInput);
+        }
+        let (nx, ny, nz) = (
+            axis_count(size.x, s)?,
+            axis_count(size.y, s)?,
+            axis_count(size.z, s)?,
+        );
         let walls = if side_flags != 0 {
             self.container_count(size, side_flags)?
         } else {
@@ -380,14 +394,11 @@ impl Problem {
 
     fn container_count(&self, size: Vec3, side_flags: i32) -> Result<i64, Error> {
         let s = self.spacing;
-        let (nx, ny, nz) = match (
-            axis_count(size.x, s),
-            axis_count(size.y, s),
-            axis_count(size.z, s),
-        ) {
-            (Some(a), Some(b), Some(c)) => (a, b, c),
-            _ => return Err(Error::InvalidInput),
-        };
+        let (nx, ny, nz) = (
+            axis_count(size.x, s)?,
+            axis_count(size.y, s)?,
+            axis_count(size.z, s)?,
+        );
         let l = i64::from(self.layers);
         let mut n = 0i64;
         let faces = [
@@ -428,9 +439,9 @@ impl Problem {
 
     fn box_container(&mut self, size: Vec3, pos: Vec3, side_flags: i32) {
         let s = self.spacing;
-        let nx = iround(size.x / s).unwrap_or(0) + 1;
-        let ny = iround(size.y / s).unwrap_or(0) + 1;
-        let nz = iround(size.z / s).unwrap_or(0) + 1;
+        // container_count accepted the sizes, so every axis holds at most MAX_POINTS cells.
+        let n = |x: f64| cells(x, s).map_or(0, |c| c + 1);
+        let (nx, ny, nz) = (n(size.x), n(size.y), n(size.z));
         let l = self.layers;
         let on = |bit: i32| side_flags & bit != 0;
         let bce = &mut self.bce;
@@ -516,16 +527,20 @@ impl Problem {
         let g_max = levels.iter().copied().max().map_or(0., f64::from);
         let h_scale = (height_range[1] - height_range[0]) / crate::terrain::GRAY_RANGE;
         let s = self.spacing;
-        let iz_min = iround((height_range[0] + g_min * h_scale) / s).ok_or(Error::InvalidInput)?;
-        let iz_max = iround((height_range[0] + g_max * h_scale) / s).ok_or(Error::InvalidInput)?;
-        let nx0 = iround(length / s).ok_or(Error::InvalidInput)?;
-        let ny0 = iround(width / s).ok_or(Error::InvalidInput)?;
+        let iz_min = cells(height_range[0] + g_min * h_scale, s)?;
+        let iz_max = cells(height_range[0] + g_max * h_scale, s)?;
+        let nx0 = cells(length, s)?;
+        let ny0 = cells(width, s)?;
         if nx0 < 1 || ny0 < 1 {
             return Err(Error::InvalidInput);
         }
         let (step_x, step_y) = (length / f64::from(nx0), width / f64::from(ny0));
         let (nx, ny) = (nx0 + 1, ny0 + 1);
-        let nz = iround(depth / s).ok_or(Error::InvalidInput)? + 1;
+        // The column loop below runs nx ny times before the point count is known.
+        if i64::from(nx) * i64::from(ny) > MAX_POINTS as i64 {
+            return Err(Error::TooLarge);
+        }
+        let nz = cells(depth, s)? + 1;
         let l = self.layers;
         let on = |bit: i32| side_flags & bit != 0;
 
@@ -647,9 +662,9 @@ impl Problem {
             return Err(Error::InvalidInput);
         }
         let filled = radius_inner < 0.5 * s;
-        let ir_start = iround(radius_inner / s).ok_or(Error::InvalidInput)?;
-        let nr = iround((radius_outer - radius_inner) / s).ok_or(Error::InvalidInput)? + 1;
-        let nz = iround(height / s).ok_or(Error::InvalidInput)? + 1;
+        let ir_start = cells(radius_inner, s)?;
+        let nr = cells(radius_outer - radius_inner, s)? + 1;
+        let nz = cells(height, s)? + 1;
         if ir_start.checked_add(nr).is_none_or(|n| n > 1 << 20) {
             return Err(Error::TooLarge);
         }
@@ -687,16 +702,17 @@ impl Problem {
             return Err(Error::InvalidInput);
         }
         let (filled, ir_start, nr, nz) = self.rings(radius_inner, radius_outer, height)?;
-        let mut count = if filled { i64::from(nz) } else { 0 };
+        let mut disk = i64::from(filled);
         for ir in ir_start..ir_start + nr {
-            count += i64::from(Self::ring_points(ir)) * i64::from(nz);
+            disk += i64::from(Self::ring_points(ir));
         }
+        let count = disk.checked_mul(i64::from(nz)).ok_or(Error::TooLarge)?;
         let walls = if side_flags != 0 {
             self.cylinder_container_count(radius_inner, radius_outer, height, side_flags)?
         } else {
             0
         };
-        self.room(count.saturating_add(walls))?;
+        self.room(count.checked_add(walls).ok_or(Error::TooLarge)?)?;
         if filled {
             for iz in 0..nz {
                 self.sph.insert([0, 0, iz]);
@@ -730,27 +746,32 @@ impl Problem {
         for ir in ir_start..ir_start + nr {
             disk += i64::from(Self::ring_points(ir));
         }
-        let mut n = 0i64;
+        // Ring sums stay below 2^43; one height factor can reach 2^24, so the products and
+        // the total are checked.
+        let mut rings = 0i64;
+        let wall_height = i64::from(nz) + 2 * l;
         for bit in [cyl_side::Z_NEG, cyl_side::Z_POS] {
             if on(bit) {
-                n += disk * l;
+                rings += disk * l;
             }
         }
-        let wall_height = i64::from(nz) + 2 * l;
+        let mut wall = 0i64;
         if on(cyl_side::SIDE_EXT) {
             for ir in ir_start + nr..=ir_start + nr + self.layers {
-                n += i64::from(self.wall_ring_points(ir)) * wall_height;
+                wall += i64::from(self.wall_ring_points(ir));
             }
         }
         if on(cyl_side::SIDE_INT) && !filled {
             if ir_start <= self.layers {
-                n += wall_height;
+                wall += 1;
             }
             for ir in (ir_start - self.layers).max(1)..ir_start {
-                n += i64::from(self.wall_ring_points(ir)) * wall_height;
+                wall += i64::from(self.wall_ring_points(ir));
             }
         }
-        Ok(n)
+        wall.checked_mul(wall_height)
+            .and_then(|w| w.checked_add(rings))
+            .ok_or(Error::TooLarge)
     }
 
     /// `ChFsiProblemCylindrical::AddCylindricalContainer`. Returns the number of distinct
@@ -1154,6 +1175,62 @@ mod tests {
             q.add_cylindrical_container(0., 1., 0., Vec3::ZERO, cyl_side::SIDE_EXT),
             Ok((13 + 19) * 3)
         );
+    }
+
+    #[test]
+    fn hostile_grid_sizes_are_rejected_without_work() {
+        // A 2x2 image over a grid of 1e12 columns: rejected before the column loop.
+        let mut p = Problem::new(Grid::Cartesian, 1e-6, 1).unwrap();
+        let flat = [0u16; 4];
+        assert_eq!(
+            p.construct_height_map(2, &flat, 1., 1., [0., 0.], 0., true, Vec3::ZERO, 0),
+            Err(Error::TooLarge)
+        );
+        // Axis counts that round to i32::MAX: no overflow of the count plus one.
+        let mut p = Problem::new(Grid::Cartesian, 1., 1).unwrap();
+        let big = f64::from(i32::MAX);
+        assert_eq!(
+            p.construct_height_map(2, &flat, big, 1., [0., 0.], 0., true, Vec3::ZERO, 0),
+            Err(Error::TooLarge)
+        );
+        assert_eq!(
+            p.construct_height_map(2, &flat, 1., 1., [0., 0.], big, true, Vec3::ZERO, 0),
+            Err(Error::TooLarge)
+        );
+        assert_eq!(
+            p.construct_height_map(2, &flat, 1., 1., [-big, 0.], 0., false, Vec3::ZERO, ALL_SIDES),
+            Err(Error::TooLarge)
+        );
+        assert_eq!(
+            p.add_box_container(Vec3::new(1., 1., big), Vec3::ZERO, box_side::Z_POS),
+            Err(Error::TooLarge)
+        );
+        assert_eq!(
+            p.add_box_container(Vec3::new(big, 1., 1.), Vec3::ZERO, 0),
+            Err(Error::TooLarge)
+        );
+        assert_eq!(p.num_bce(), 0);
+        let mut c = Problem::new(Grid::Cylindrical, 1., 1).unwrap();
+        assert_eq!(
+            c.construct_cylinder(0., 1., big, Vec3::ZERO, 0),
+            Err(Error::TooLarge)
+        );
+        // About 2^72 points: the ring sum must not wrap into an accepted count.
+        assert_eq!(
+            c.construct_cylinder(0., f64::from((1 << 20) - 2), big - 2., Vec3::ZERO, 0),
+            Err(Error::TooLarge)
+        );
+        assert_eq!(
+            c.add_cylindrical_container(0., f64::from((1 << 20) - 2), big - 2., Vec3::ZERO, ALL_SIDES),
+            Err(Error::TooLarge)
+        );
+        // 2^24 levels on 2^20 rings: about 2^65 points, past i64.
+        let h = f64::from(1 << 24) - 1.;
+        assert_eq!(
+            c.construct_cylinder(0., f64::from((1 << 20) - 2), h, Vec3::ZERO, ALL_SIDES),
+            Err(Error::TooLarge)
+        );
+        assert_eq!(c.num_sph() + c.num_bce(), 0);
     }
 
     #[test]
