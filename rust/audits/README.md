@@ -944,7 +944,7 @@ test evidence can still have an implementation.
 | [ChInteractiveDriver.h](ChInteractiveDriver.h.tsv) | 29 | 2 | 2 | 2 |
 | [ChPathFollowerACCDriver.h](ChPathFollowerACCDriver.h.tsv) | 13 | 2 | 4 | 2 |
 | [ChPathFollowerDriver.h](ChPathFollowerDriver.h.tsv) | 40 | 3 | 5 | 3 |
-| [FMU_ForceElementTire.h](FMU_ForceElementTire.h.tsv) | 8 | 6 | 6 | 6 |
+| [FMU_ForceElementTire.h](FMU_ForceElementTire.h.tsv) | 8 | 0 | 0 | 0 |
 | [FMU_PathFollowerDriver.h](cosim.FMU_PathFollowerDriver.h.tsv) | 17 | 4 | 4 | 4 |
 | [FMU_Powertrain.h](FMU_Powertrain.h.tsv) | 7 | 5 | 5 | 5 |
 | [FMU_WheeledVehicle.h](FMU_WheeledVehicle.h.tsv) | 14 | 4 | 4 | 4 |
@@ -1166,7 +1166,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 23763 | 8773 | 10443 | 9645 |
+| **All reviewed declarations** | 23763 | 8767 | 10437 | 9639 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

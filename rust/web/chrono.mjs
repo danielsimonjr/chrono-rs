@@ -20665,8 +20665,21 @@ export async function fmiUnitDescription(source, model) {
 export async function createFmiPathFollower(source, path, { modelExchange = false, compiledQuirks = false } = {}) {
     check(typeof path === "string" && path.length <= 1048576);
     check(typeof modelExchange === "boolean" && typeof compiledQuirks === "boolean");
-    const wasm = await geometryInput(source, path);
-    check(wasm.fmi_unit_new(modelExchange ? 1 : 0, compiledQuirks));
+    return fmiUnit(await geometryInput(source, path), modelExchange ? 1 : 0, compiledQuirks);
+}
+
+// FMU_ForceElementTire (co-simulation): a TMeasy tire on a spindle whose state is an input, over
+// a locally flat terrain given by terrain_height, terrain_normal and terrain_mu. `tire` is the
+// text of the TMeasy tire JSON file that tire_JSON names. By default the contact plane passes
+// through terrain_height and the bristles integrate over each step; with compiledQuirks the
+// plane passes through height 0 and every step integrates the bristles over 1 ms, as compiled.
+export async function createFmiForceElementTire(source, tire, { compiledQuirks = false } = {}) {
+    check(typeof tire === "string" && tire.length <= 1048576 && typeof compiledQuirks === "boolean");
+    return fmiUnit(await geometryInput(source, tire), 2, compiledQuirks);
+}
+
+function fmiUnit(wasm, kind, compiledQuirks) {
+    check(wasm.fmi_unit_new(kind, compiledQuirks));
     const rows = fmiRows(fmiText(wasm, wasm.fmi_unit_rows()));
     const references = new Map(rows.filter(r => r[0] === "var" && r[4] === "Real").map(r => [r[2], Number(r[3])]));
     const reference = name => {
