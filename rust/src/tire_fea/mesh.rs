@@ -110,18 +110,6 @@ pub struct TireMesh {
 }
 
 impl TireMesh {
-    /// The fit value of `AttachNodeToShell` for a point and three nodes:
-    /// the distance to the triangle plane plus the barycentric excess outside
-    /// the triangle. The attachment takes the triangle of smallest value; a
-    /// point on an edge shared by two shells fits both equally.
-    pub fn attachment_fit(&self, triangle: [usize; 3], point: Vec3) -> Option<f64> {
-        let corners = triangle.map(|n| self.nodes.get(n).map(|n| n.position));
-        let [Some(a), Some(b), Some(c)] = corners else {
-            return None;
-        };
-        Some(triangle_fit([a, b, c], point))
-    }
-
     /// Offset of each node in the generalised coordinates and their total number.
     pub fn offsets(&self) -> (Vec<usize>, usize) {
         let mut offsets = Vec::with_capacity(self.nodes.len());
