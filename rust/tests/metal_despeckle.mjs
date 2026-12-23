@@ -33,3 +33,19 @@ for (const bad of [{ width: 0, height: 1, rgba: [] }, { width: 2, height: 1, rgb
     { width: 2048, height: 1025, rgba: new Float32Array(4) }])
     await assert.rejects(despeckleImage(source, bad), RangeError, JSON.stringify(Object.keys(bad)));
 console.log(`metal despeckle: ${compared} images`);
+// The largest image, 2^21 pixels, stays below 96 MiB of Wasm memory, and repeated calls on one instance do not grow it.
+{
+    const { exports: wasm } = await WebAssembly.instantiate(source);
+    const big = new Float32Array(4 * 2 ** 21).map((_, i) => (i * 7919 % 1000) / 1000);
+    const sizes = [];
+    for (let k = 0; k < 3; k++) {
+        const at = wasm.image_input(true, big.length) >>> 0;
+        assert.ok(at);
+        new Float32Array(wasm.memory.buffer, at, big.length).set(big);
+        assert.equal(wasm.camera_despeckle(2048, 1024, k === 1), big.length);
+        sizes.push(wasm.memory.buffer.byteLength);
+    }
+    assert.ok(sizes[0] < 96 * 2 ** 20 && sizes[2] === sizes[0], `${sizes}`);
+    assert.equal(wasm.camera_despeckle(2048, 1025, false), 0);
+    console.log(`metal despeckle: ${(sizes[0] / 2 ** 20).toFixed(1)} MiB at 2^21 pixels`);
+}
