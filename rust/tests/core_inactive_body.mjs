@@ -17,6 +17,7 @@ async function scene(id) {
     const world = await createSystem(module, (id >= 1 && id <= 4) || id === 7 ? [0, 0, -9.81] : [0, 0, 0]);
     if (id === 2) {
         world.setJointSolver("chrono-psor");
+        world.setMeshContactMode("auto");
         world.setNsc({ friction: 0.4, restitution: 0 });
     } else {
         world.setSmc({});
@@ -41,6 +42,7 @@ async function scene(id) {
         world.setSmcMaterial(floor, { kn: 3e4, kt: 1.2e4, gn: 30, gt: 12 });
         world.setMaterial(floor, { friction: id === 2 ? 0.4 : 0.5 });
         world.setCollisionEnvelope(floor, 0.01);
+        world.setMeshBoxMargin(floor, 0);
         const sphere = body([0, 0, 0.5 - 1 / 2048], zero, zero, { radius: 0.5, inertia: [0.1, 0.1, 0.1] });
         world.setCollisionEnvelope(sphere, 0.01);
         world.setSmcMaterial(sphere, { kn: 1e4, kt: 8e3, gn: 10, gt: 8 });

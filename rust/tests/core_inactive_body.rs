@@ -6,7 +6,7 @@
 use chrono_rs::{
     joints::Solver,
     math::Vec3,
-    physics::{Body, Material, Nsc, PhysicalSmcLaw, Smc, SmcMaterial, Spring, System},
+    physics::{Body, Material, MeshContactMode, Nsc, PhysicalSmcLaw, Smc, SmcMaterial, Spring, System},
 };
 
 const TOLERANCE: f64 = 1e-11;
@@ -54,6 +54,8 @@ fn scene(id: usize) -> (System, Vec<usize>, usize) {
     let mut world = System::new(gravity);
     if id == 2 {
         world.joint_solver = Solver::ChronoPsor;
+        // The generator replaces the Bullet point by the exact sphere-plane point in double precision.
+        world.mesh_contact_mode = MeshContactMode::Auto;
         assert!(world.set_nsc(Some(Nsc {
             friction: 0.4,
             restitution: 0.,
@@ -90,6 +92,8 @@ fn scene(id: usize) -> (System, Vec<usize>, usize) {
                 ..Material::default()
             };
             floor.collision_envelope = 0.01;
+            // SetDefaultSuggestedMargin(0) of the generator.
+            assert!(floor.set_safe_margin(0.));
             world.add_body(floor);
             let mut sphere = Body::new(1., Vec3::new(0., 0., 0.5 - 1. / 2048.)).unwrap();
             sphere.radius = 0.5;
@@ -252,6 +256,10 @@ fn a_sphere_asleep_on_a_fixed_floor_stays_and_reports_no_contact() {
         let mut world = System::new(Vec3::new(0., 0., -9.81));
         if nsc {
             world.joint_solver = Solver::ChronoPsor;
+            // The generator replaces the Bullet point by the exact sphere-plane point in double precision.
+            world.mesh_contact_mode = MeshContactMode::Auto;
+        // The generator replaces the Bullet point by the exact sphere-plane point in double precision.
+        world.mesh_contact_mode = MeshContactMode::Auto;
             assert!(world.set_nsc(Some(Nsc::default())));
         } else {
             assert!(world.set_smc(Some(Smc::default())));
@@ -260,6 +268,7 @@ fn a_sphere_asleep_on_a_fixed_floor_stays_and_reports_no_contact() {
         let mut floor = Body::cuboid(1., Vec3::new(0., 0., -0.5), Vec3::new(8., 8., 1.)).unwrap();
         floor.fixed = true;
         floor.collision_envelope = 0.01;
+        assert!(floor.set_safe_margin(0.));
         world.add_body(floor);
         let mut sphere = Body::new(1., Vec3::new(0., 0., 0.5)).unwrap();
         sphere.radius = 0.5;
