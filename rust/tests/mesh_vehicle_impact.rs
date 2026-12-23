@@ -118,10 +118,14 @@ fn setup(
     })));
     assert!(world.set_max_penetration_recovery_speed(Some(0.01)));
     let mut plate = Body::new(2., Vec3::ZERO).unwrap();
+    // mesh-vehicle-impact.sh uses no envelope unless the case sets one.
+    plate.collision_envelope = 0.;
     plate.fixed = true;
     plate.mesh = Some(vehicle);
     plate.mesh_sweep_radius = row[3];
     let mut tip = Body::new(2., v(10)).unwrap();
+    // mesh-vehicle-impact.sh uses no envelope unless the case sets one.
+    tip.collision_envelope = 0.;
     let probe = if closed {
         TriangleMesh::new(
             vec![Vec3::ZERO, v(4), v(7), v(19)],

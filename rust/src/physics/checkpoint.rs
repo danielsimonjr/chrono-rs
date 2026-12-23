@@ -2011,6 +2011,8 @@ impl Body {
 
     fn read(r: &mut Reader<'_>) -> Option<Self> {
         let mut body = Self::new(r.f64()?, r.vec3()?).ok()?;
+        // A record stores only nonzero envelopes: absent means zero.
+        body.collision_envelope = 0.;
         body.velocity = r.vec3()?;
         body.orientation = r.quat()?;
         body.angular_velocity = r.vec3()?;
@@ -2519,6 +2521,8 @@ impl System {
         let mut r = Reader::new(bytes, TAG)?;
         let time = r.f64()?;
         let mut system = Self::new(r.vec3()?);
+        // A record without the mesh mode tag is in the automatic mode.
+        system.mesh_contact_mode = MeshContactMode::Auto;
         system.time = time;
         system.contact_stiffness = r.f64()?;
         system.contact_damping = r.f64()?;
@@ -5367,6 +5371,8 @@ mod tests {
             body.fixed = id != 2;
             body.mesh = Some(mesh.clone());
             body.mesh_sweep_radius = 1. / 32.;
+            // Tangent at the sweep only: no envelope.
+            body.collision_envelope = 0.;
         }
         world.bodies[2].position.z = 1. / 16.;
         let dt = 1. / 256.;
@@ -6660,7 +6666,10 @@ mod tests {
     #[test]
     fn legacy_layout_and_loader_reject_unknown_or_partial_trailers() {
         let bytes = legacy_bodies(0).finish();
-        assert_eq!(System::new(Vec3::ZERO).checkpoint().unwrap(), bytes);
+        // The legacy layout has no mesh mode record: the automatic mode.
+        let mut automatic = System::new(Vec3::ZERO);
+        automatic.mesh_contact_mode = MeshContactMode::Auto;
+        assert_eq!(automatic.checkpoint().unwrap(), bytes);
         assert_eq!(
             System::from_checkpoint(&bytes)
                 .unwrap()
@@ -6893,7 +6902,10 @@ mod tests {
     #[test]
     fn mesh_box_margin_is_sparse_and_preserves_other_contact_settings() {
         let mut world = System::default();
-        world.add_body(Body::cuboid(1., Vec3::ZERO, Vec3::new(3., 1., 2.)).unwrap());
+        // A legacy record has neither margin nor envelope.
+        let mut sharp = Body::cuboid(1., Vec3::ZERO, Vec3::new(3., 1., 2.)).unwrap();
+        (sharp.mesh_box_margin, sharp.collision_envelope) = (0., 0.);
+        world.add_body(sharp);
         let legacy = world.checkpoint().unwrap();
         assert_eq!(
             System::from_checkpoint(&legacy).unwrap().bodies[0].mesh_box_margin,
@@ -6953,7 +6965,10 @@ mod tests {
     #[test]
     fn mesh_cylinder_margin_round_trips_and_zero_restores_legacy_bytes() {
         let mut world = System::default();
-        world.add_body(Body::cylinder(1., Vec3::ZERO, 0.5, 3.).unwrap());
+        // A legacy record has neither margin nor envelope.
+        let mut sharp = Body::cylinder(1., Vec3::ZERO, 0.5, 3.).unwrap();
+        (sharp.mesh_cylinder_margin, sharp.collision_envelope) = (0., 0.);
+        world.add_body(sharp);
         for mixed in [false, true] {
             if mixed {
                 world.bodies[0].collision_envelope = 0.02;
@@ -7550,7 +7565,12 @@ mod tests {
     #[test]
     fn nsc_trailer_is_independent_of_persistent_loads() {
         let mut system = System::new(Vec3::ZERO);
-        system.add_body(Body::new(2.0, Vec3::ZERO).unwrap());
+        // The legacy layout has no mesh mode record.
+        system.mesh_contact_mode = MeshContactMode::Auto;
+        let mut body = Body::new(2.0, Vec3::ZERO).unwrap();
+        // The legacy layout has no contact record.
+        body.collision_envelope = 0.;
+        system.add_body(body);
         for with_load in [false, true] {
             if with_load {
                 attach_load(&mut system);
