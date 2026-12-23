@@ -1,5 +1,5 @@
 //! Replays driveline-initial.csv (src/tests/rust/driveline-initial.sh): the initial shaft speeds of the 2WD, 4WD, 6WD and
-//! 8WD shaft drivelines on generic RigidSuspension axles that spin on a fixed chassis, and the speeds after one step.
+//! 8WD shaft drivelines on generic RigidSuspension axles that spin on a fixed chassis, and the speeds after one and 200 steps.
 use chrono_rs::{
     coupled::Couplings,
     driveline::{ShaftDriveline, ShaftSpec},
@@ -108,9 +108,9 @@ fn largest(actual: &[f64], expected: &[f64], scale: f64) -> f64 {
 #[test]
 fn compiled_quirks_reproduce_the_chrono_initial_speeds_and_first_step() {
     let rows = rows();
-    assert_eq!(rows.len(), 8);
+    assert_eq!(rows.len(), 12);
     for variant in 0..4 {
-        let [initial, stepped] = [0, 1].map(|phase| &rows[2 * variant + phase]);
+        let [initial, stepped, run] = [0, 1, 2].map(|phase| &rows[3 * variant + phase]);
         assert_eq!(
             (initial[0], initial[1], initial[2]),
             (variant as f64, 0., variant as f64 + 1.)
@@ -126,6 +126,16 @@ fn compiled_quirks_reproduce_the_chrono_initial_speeds_and_first_step() {
         let error = largest(&speeds(&b), &stepped[3..], scale);
         eprintln!("variant {variant}: step error {error:e}");
         assert!(error <= STEP, "variant {variant}: step error {error:e}");
+        for _ in 1..200 {
+            b.links.step(&mut b.world, &mut b.train, DT).unwrap();
+        }
+        let scale = run[3..].iter().fold(0_f64, |m, v| m.max(v.abs()));
+        let error = largest(&speeds(&b), &run[3..], scale);
+        eprintln!("variant {variant}: error after 200 steps {error:e}");
+        assert!(
+            error <= STEP,
+            "variant {variant}: error after 200 steps {error:e}"
+        );
     }
 }
 
@@ -135,7 +145,7 @@ fn compiled_quirks_reproduce_the_chrono_initial_speeds_and_first_step() {
 fn the_consistent_start_keeps_the_wheels_turning() {
     let rows = rows();
     for variant in 0..4 {
-        let [initial, stepped] = [0, 1].map(|phase| &rows[2 * variant + phase]);
+        let [initial, stepped] = [0, 1].map(|phase| &rows[3 * variant + phase]);
         let mut b = bench(variant, false);
         let n = variant + 1;
         let got = speeds(&b);

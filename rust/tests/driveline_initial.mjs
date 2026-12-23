@@ -15,7 +15,7 @@ const DT = 1e-3;
 const data = path => readFile(new URL(`../../data/vehicle/${path}`, here), "utf8");
 const rows = (await readFile(new URL("driveline-initial.csv", here), "utf8")).trim().split("\n")
     .map(line => line.split(",").map(Number));
-assert.equal(rows.length, 8);
+assert.equal(rows.length, 12);
 const rigid = await data("generic/suspension/RigidSuspension.json");
 const lines = [await data("hmmwv/driveline/HMMWV_Driveline2WD.json"), await data("hmmwv/driveline/HMMWV_Driveline4WD.json")];
 
@@ -43,7 +43,7 @@ const largest = (actual, expected, scale) => {
 
 let worst = 0;
 for (let variant = 0; variant < 4; variant++) {
-    const [initial, stepped] = [rows[2 * variant], rows[2 * variant + 1]];
+    const [initial, stepped] = [rows[3 * variant], rows[3 * variant + 1]];
     const quirks = await bench(variant, true);
     assert.ok(largest(speeds(quirks), initial.slice(3), 1) <= INITIAL, `variant ${variant}: initial`);
     quirks.system.step(DT);

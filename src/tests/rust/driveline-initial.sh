@@ -5,7 +5,7 @@
 # driveline then initializes its shafts from the axle shaft speeds (ChShaftsDriveline*WD::Initialize) and the system takes one
 # step of 1 ms with the sparse QR solver and the linearized implicit Euler stepper.
 # Variants: 0 HMMWV_Driveline2WD.json, 1 HMMWV_Driveline4WD.json, 2 mrole_Driveline6WD, 3 mrole_Driveline8WD.
-# Output OUT/initial.csv, one row per variant and phase (0 after Initialize, 1 after the step):
+# Output OUT/initial.csv, one row per variant and phase (0 after Initialize, 1 after the first step, 2 after 200 steps):
 #   variant, phase, axle count, then the axle shaft speeds (left, right per axle), the driveshaft, the axle input shafts
 #   (not for 2WD), the differential boxes, and for 8WD the two group input shafts [rad/s].
 # Each bevel gearbox gets the ratio -R (SetTransmissionRatio(-GetConicalGearRatio())) while the input shaft starts at box / R
@@ -101,8 +101,10 @@ int main(int argc, char** argv) {
             driven.push_back(i);
         }
         line->Initialize(chassis, axles, driven);
-        for (int phase = 0; phase < 2; phase++) {
+        for (int phase = 0; phase < 3; phase++) {
             if (phase == 1) sys.DoStepDynamics(1e-3);
+            if (phase == 2)
+                for (int k = 1; k < 200; k++) sys.DoStepDynamics(1e-3);
             csv << variant << ',' << phase << ',' << n;
             for (auto& axle : axles)
                 for (auto side : {LEFT, RIGHT}) csv << ',' << axle->m_suspension->GetAxleSpeed(side);
