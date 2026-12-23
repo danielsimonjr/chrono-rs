@@ -1,6 +1,6 @@
 //! Node-to-body loads of a mixed mesh, as `ChLoadCustomMultiple` loads in a `ChLoadContainer`: the spring of
-//! `ChLoadNodeXYZBodySpring` between an additive node (`ChNodeFEAxyz`, or a node with slopes such as
-//! `ChNodeFEAxyzD`) and a body, and the bushings of `ChLoadNodeXYZRotBody*` between a
+//! `ChLoadNodeXYZBodySpring` and the bushing of `ChLoadNodeXYZBodyBushing` between an additive node
+//! (`ChNodeFEAxyz`, or a node with slopes such as `ChNodeFEAxyzD`) and a body, and the bushings of `ChLoadNodeXYZRotBody*` between a
 //! rotation node and a body ([`crate::fea::node_load::NodeBushing`]). Each step evaluates the generalized force `Q`
 //! at its start (`ChLoadBase::Update`) and, for a stiff load, the Jacobians `K = -dQ/dx` and `R = -dQ/dv` by the
 //! backward differences of `ChLoadCustomMultiple::ComputeJacobian` with increments of 1e-8 (positions by the state
@@ -8,6 +8,7 @@
 use super::{Error, MeshNode};
 use crate::beam::euler::State;
 use crate::fea::node_load::{node_state, NodeBushing, NodeBushingLaw, Partner};
+use crate::functions::Interpolator;
 use crate::math::{Frame, Quat, Vec3};
 use crate::shell_reissner::advance_rotation;
 
@@ -26,6 +27,14 @@ pub(super) enum Kind {
         stiffness: f64,
         damping: f64,
         rest: f64,
+    },
+    /// `ChLoadNodeXYZBodyBushing`: application frame in body axes, the force on each local axis as a function of
+    /// the local displacement (`ChFunctionInterp`, `None` for the default `ChFunctionConst` of 0 N) and the damping
+    /// of each axis (N s/m).
+    XyzBushing {
+        application: Frame,
+        forces: Box<[Option<Interpolator>; 3]>,
+        damping: Vec3,
     },
     Bushing(Box<NodeBushing>),
 }
@@ -155,6 +164,51 @@ impl BodyLoad {
         })
     }
 
+    /// `ChLoadNodeXYZBodyBushing` on the additive node `node` and the body `body`, with the coordinates of the node
+    /// as in [`Self::spring`]. The application frame defaults to that of the constructor: at the node, with world
+    /// axes, in body coordinates.
+    pub(super) fn xyz_bushing(
+        nodes: &[MeshNode],
+        node: usize,
+        body: usize,
+        application: Option<Frame>,
+        forces: [Option<Interpolator>; 3],
+        damping: [f64; 3],
+        stiff: bool,
+    ) -> Result<Self, Error> {
+        let (a, b) = (
+            nodes.get(node).ok_or(Error::InvalidInput)?,
+            nodes.get(body).ok_or(Error::InvalidInput)?,
+        );
+        let unit = application
+            .is_none_or(|f| (f.rotation.norm() - 1.).abs() <= 1e-9 && f.position.is_finite());
+        let additive = !a.rotates && a.v.len() >= 3 && a.v.len() % 3 == 0 && a.x.len() == a.v.len();
+        if !additive
+            || !b.rotates
+            || (a.fixed && b.fixed)
+            || !unit
+            || !damping.iter().all(|d| d.is_finite())
+        {
+            return Err(Error::InvalidInput);
+        }
+        let pb = Pose::of(b);
+        let application = application.unwrap_or(Frame {
+            position: rotate_back(pb.q, Pose::of(a).p - pb.p),
+            rotation: pb.q.conjugate(),
+        });
+        Ok(Self {
+            node,
+            body,
+            stiff,
+            kind: Kind::XyzBushing {
+                application,
+                forces: Box::new(forces),
+                damping: Vec3::new(damping[0], damping[1], damping[2]),
+            },
+            output: (Vec3::ZERO, Vec3::ZERO),
+        })
+    }
+
     pub(super) fn bushing(
         nodes: &[MeshNode],
         node: usize,
@@ -214,6 +268,33 @@ impl BodyLoad {
                 let d_dt = relative_v.dot(direction);
                 let local = direction * (-stiffness * d - damping * d_dt);
                 let force = b.q.rotate(local);
+                let torque = rotate_back(b.q, (pw - b.p).cross(force));
+                let mut q = vec![0.; na + 6];
+                for (k, v) in [(0, force), (na, -force), (na + 3, -torque)] {
+                    q[k..k + 3].copy_from_slice(&[v.x, v.y, v.z]);
+                }
+                Some((q, (local, Vec3::ZERO)))
+            }
+            Kind::XyzBushing {
+                application,
+                forces,
+                damping,
+            } => {
+                // frame_Bw = loc_application_B >> bodycoordB, rel_AB = frame_Aw >> frame_Bw^-1.
+                let arm = b.q.rotate(application.position);
+                let pw = b.p + arm;
+                let axes = b.q * application.rotation;
+                let omega = b.q.rotate(b.w);
+                let vw = b.v + omega.cross(arm);
+                let relative = rotate_back(axes, a.p - pw);
+                let relative_v = rotate_back(axes, a.v - vw - omega.cross(a.p - pw));
+                let f = |i: usize, x: f64| forces[i].as_ref().map_or(0., |t| t.value_slope(x).0);
+                let local = Vec3::new(
+                    f(0, relative.x) - damping.x * relative_v.x,
+                    f(1, relative.y) - damping.y * relative_v.y,
+                    f(2, relative.z) - damping.z * relative_v.z,
+                );
+                let force = axes.rotate(local);
                 let torque = rotate_back(b.q, (pw - b.p).cross(force));
                 let mut q = vec![0.; na + 6];
                 for (k, v) in [(0, force), (na, -force), (na + 3, -torque)] {

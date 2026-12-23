@@ -7142,6 +7142,14 @@ const { x, v } = mesh.node(node, "xyz"), force = mesh.reaction(link);
   the body pose from coordinates 3 to 9 of its loadable state (`ChLoadsNodeXYZ.cpp:192-193`, `220-224`), which on a
   `ChNodeFEAxyzD` (six coordinates) are the slope and the body position: a spring on an xyzD node takes the slope as
   the body position and puts the body force on the slope rows. The mesh accepts springs on xyz nodes only.
+- `addXyzBodyBushing(node, body, { frame, forceX, forceY, forceZ, damping, stiff })` (`Mesh::add_node_xyz_body_bushing`)
+  adds a `ChLoadNodeXYZBodyBushing` between an additive node and a body: on each axis of the application frame
+  (in body axes; by default at the node with world axes, as the C++ constructor sets it) the force is a
+  `ChFunctionInterp` table of the displacement, `{ points: [[x, f], ...], extrapolate }` (`functions::Interpolator`;
+  a missing table is the zero function), minus the damping times the speed. `fea-xyz-body-bushing` replays two
+  bushings whose tables are clamped and extrapolated for 50 steps: 1.7e-13 with plain loads and 1.3e-7 with a stiff
+  one. `GetForce` after a compiled step is the force at the end of the step, which `bodyLoadOutput` reports after the
+  next step.
 - `addFacePressure(element, face, pressure, points, { stiff, compiledQuirks })` (`Mesh::add_face_pressure`) adds a
   `ChLoad<ChLoaderPressure>` on a `ChTetrahedronFace` of a tetrahedron (`element_load::Pressure`), with the
   backward-difference Jacobian of `ChLoad::ComputeJacobian` when stiff. `fea-mixed-face` loads two tetrahedra with

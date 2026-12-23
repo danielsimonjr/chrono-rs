@@ -298,6 +298,7 @@ fea-element-load.csv	fea-element-load		cpp.csv
 fea-builder-ancf-3333.csv	fea-builder-ancf	--3333	fea-builder-ancf-3333.csv
 fea-builder-ancf.csv	fea-builder-ancf		fea-builder-ancf.csv
 fea-linearized-damping.csv	fea-linearized-damping		fea-linearized-damping.csv
+fea-xyz-body-bushing.csv	fea-xyz-body-bushing		fea-xyz-body-bushing.csv
 fea-mesh-contact-free.csv	fea-mesh-contact	--free	fea-mesh-contact-free.csv
 fea-mesh-contact.csv	fea-mesh-contact		fea-mesh-contact.csv
 fea-mixed-face.csv	fea-mixed-face		fea-mixed-face.csv

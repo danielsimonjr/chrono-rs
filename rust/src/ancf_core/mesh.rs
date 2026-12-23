@@ -17,8 +17,9 @@
 //!
 //! Units: metres, kilograms, seconds, newtons, radians.
 use super::{solve_dense, Error};
+use crate::functions::Interpolator;
 use crate::linear::CsrMatrix;
-use crate::math::{Quat, Vec3};
+use crate::math::{Frame, Quat, Vec3};
 use crate::rotation::raw_quat_matrix;
 use crate::shell_reissner::advance_rotation;
 
@@ -487,6 +488,38 @@ impl<E: Element> Mesh<E> {
             coefficients,
             stiff,
             compiled_quirks,
+        )?;
+        self.body_loads.push(load);
+        Ok(self.body_loads.len() - 1)
+    }
+
+    /// Add a `ChLoadNodeXYZBodyBushing` between the additive node `node` (an xyz node, or one with slopes) and body
+    /// `body` (a rotation node): the force on the node in the axes of `application` (a frame in body coordinates; by
+    /// default at the node, with world axes, as the constructor sets it) is `forces[i](x_i) - damping[i] v_i` on each
+    /// axis, with the relative position `x` and speed `v` in those axes; a missing function gives 0 N. `stiff` adds
+    /// the backward-difference Jacobians (`SetStiff`). The body takes the opposite force and its torque; rows of a
+    /// node with slopes as in [`Self::add_node_body_spring`]. Returns the load id; a refusal leaves the mesh
+    /// unchanged.
+    pub fn add_node_xyz_body_bushing(
+        &mut self,
+        node: usize,
+        body: usize,
+        application: Option<Frame>,
+        forces: [Option<Interpolator>; 3],
+        damping: [f64; 3],
+        stiff: bool,
+    ) -> Result<usize, Error> {
+        if self.body_loads.len() >= MAX_BODY_LOADS {
+            return Err(Error::InvalidInput);
+        }
+        let load = loads::BodyLoad::xyz_bushing(
+            &self.nodes,
+            node,
+            body,
+            application,
+            forces,
+            damping,
+            stiff,
         )?;
         self.body_loads.push(load);
         Ok(self.body_loads.len() - 1)

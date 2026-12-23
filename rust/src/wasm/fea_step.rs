@@ -468,6 +468,64 @@ pub extern "C" fn fea_step_body_spring(
     }))
 }
 
+/// The most points of one force table of a `ChLoadNodeXYZBodyBushing`.
+const MAX_TABLE_POINTS: usize = 4096;
+
+/// A `ChLoadNodeXYZBodyBushing` between an additive node and a body (`Mesh::add_node_xyz_body_bushing`), `stiff` 1
+/// to add its Jacobians. The input holds 0, or 1 and the application frame in body axes (position, quaternion w x y
+/// z); the damping vector; then for each axis the number of points `n` of its `ChFunctionInterp` force table (0 for
+/// none), its extrapolation flag (0 or 1) and the `n` points as abscissa, value pairs.
+#[no_mangle]
+pub extern "C" fn fea_step_xyz_body_bushing(node: u32, body: u32, stiff: u32) -> i32 {
+    use crate::functions::Interpolator;
+    use crate::math::{Frame, Quat, Vec3};
+    let v = input();
+    id_result(with_mesh(|mesh| {
+        let bad = Error::InvalidInput;
+        if stiff > 1 || v.is_empty() {
+            return Err(bad);
+        }
+        let (frame, mut at) = match v[0] {
+            0. => (None, 1),
+            1. if v.len() >= 8 => (
+                Some(Frame {
+                    position: Vec3::new(v[1], v[2], v[3]),
+                    rotation: Quat::new(v[4], v[5], v[6], v[7]),
+                }),
+                8,
+            ),
+            _ => return Err(bad),
+        };
+        let damping: [f64; 3] = v.get(at..at + 3).ok_or(bad)?.try_into().map_err(|_| bad)?;
+        at += 3;
+        let mut forces = [None, None, None];
+        for force in &mut forces {
+            let (&n, &extrapolate) = (v.get(at).ok_or(bad)?, v.get(at + 1).ok_or(bad)?);
+            if !(n >= 0. && n.fract() == 0. && n <= MAX_TABLE_POINTS as f64)
+                || !(extrapolate == 0. || extrapolate == 1.)
+            {
+                return Err(bad);
+            }
+            let n = n as usize;
+            let points = v.get(at + 2..at + 2 + 2 * n).ok_or(bad)?;
+            at += 2 + 2 * n;
+            if n > 0 {
+                let pairs = points
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|&[x, y]| (x, y))
+                    .collect();
+                *force = Some(Interpolator::new(pairs, extrapolate == 1.).ok_or(bad)?);
+            }
+        }
+        if at != v.len() {
+            return Err(bad);
+        }
+        mesh.add_node_xyz_body_bushing(index(node), index(body), frame, forces, damping, stiff == 1)
+    }))
+}
+
 /// A `ChLoadNodeXYZRotBodyBushing*` between a rotation node and a body. The input holds the world application frame
 /// (position, quaternion w x y z), then for `kind` 0 (spherical) the stiffness and damping vectors, 1 (mate) those
 /// and the rotational stiffness and damping vectors, 2 (generic) the 6 x 6 stiffness and damping matrices, rows

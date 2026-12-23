@@ -13382,6 +13382,27 @@ export async function createMixedMesh(source, { gravity = [0, 0, 0] } = {}) {
             write(application === undefined ? [] : triple(application));
             return id(wasm.fea_step_body_spring(node, body, stiffness, damping, rest, (stiff ? 1 : 0) | (compiledQuirks ? 2 : 0)));
         },
+        // ChLoadNodeXYZBodyBushing between an additive node and a body: forces on the X, Y and Z axes of the
+        // application frame { position, rotation } in body axes (by default at the node, with world axes) as
+        // ChFunctionInterp tables { points: [[x, f], ...], extrapolate } of the displacement (missing: 0 N), minus
+        // damping times the speed; `stiff` adds its Jacobians. Returns the load id.
+        addXyzBodyBushing(node, body, { frame, forceX, forceY, forceZ, damping = [0, 0, 0], stiff = false } = {}) {
+            check(Number.isInteger(node) && node >= 0 && Number.isInteger(body) && body >= 0 && typeof stiff === "boolean");
+            const values = frame === undefined ? [0] : (check(frame?.rotation?.length === 4), [1, ...triple(frame.position), ...frame.rotation]);
+            values.push(...triple(damping));
+            for (const f of [forceX, forceY, forceZ]) {
+                if (f === undefined) { values.push(0, 0); continue; }
+                const { points, extrapolate = false } = f;
+                check(Array.isArray(points) && points.length > 0 && points.length <= 4096 && typeof extrapolate === "boolean");
+                values.push(points.length, extrapolate ? 1 : 0);
+                for (const p of points) {
+                    check(p?.length === 2);
+                    values.push(p[0], p[1]);
+                }
+            }
+            write(values);
+            return id(wasm.fea_step_xyz_body_bushing(node, body, stiff ? 1 : 0));
+        },
         // ChLoadNodeXYZRotBodyBushing* between an xyzrot node and a body at the world frame { position, rotation }:
         // { kind: "spherical", stiffness, damping }, { kind: "mate", ..., rotationalStiffness, rotationalDamping }
         // or { kind: "generic", stiffness: 6 x 6, damping: 6 x 6 }. Returns the load id.

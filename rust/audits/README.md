@@ -391,7 +391,7 @@ item or a test that never names the item.
 | [ChLoaderUV.h](ChLoaderUV.h.tsv) | 18 | 4 | 4 | 4 | 2 |
 | [ChLoaderUVW.h](ChLoaderUVW.h.tsv) | 14 | 4 | 4 | 4 | 2 |
 | [ChLoadsBody.h](ChLoadsBody.h.tsv) | 87 | 21 | 41 | 48 | 6 |
-| [ChLoadsNodeXYZ.h](ChLoadsNodeXYZ.h.tsv) | 81 | 37 | 39 | 39 | 0 |
+| [ChLoadsNodeXYZ.h](ChLoadsNodeXYZ.h.tsv) | 81 | 29 | 31 | 31 | 0 |
 | [ChMarker.h](ChMarker.h.tsv) | 37 | 12 | 16 | 11 | 13 |
 | [ChMassProperties.h](ChMassProperties.h.tsv) | 25 | 1 | 1 | 1 | 3 |
 | [ChModalAnalysis.h](ChModalAnalysis.h.tsv) | 19 | 10 | 10 | 10 | 3 |
@@ -1441,7 +1441,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27699 | 10645 | 12411 | 11920 | 2381 |
+| **All reviewed declarations** | 27699 | 10637 | 12403 | 11912 | 2381 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
