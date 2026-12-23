@@ -280,9 +280,7 @@ pub extern "C" fn granular_dem_mesh_coefficients(
         m.gn = gn;
         m.kt = kt;
         m.gt = gt;
-        if !m.valid() {
-            return 0;
-        }
+        // mesh_coefficients refuses an invalid material.
         b.mesh_coefficients(&m).map_or(0, |c| publish(&c))
     })
 }
