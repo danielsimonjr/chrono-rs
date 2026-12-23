@@ -28,29 +28,8 @@ pub fn pretty_format_bytes(bytes: u64) -> String {
     ] {
         let scaled = value / size;
         if scaled > 1. {
-            return format!("{} {unit}", general(f64::from(scaled)));
+            return format!("{} {unit}", crate::cxx_text::stream(f64::from(scaled)));
         }
     }
     format!("{bytes} B")
-}
-
-// printf("%g") with six significant digits, as the default ostream format.
-pub(super) fn general(v: f64) -> String {
-    let scientific = format!("{v:.5e}");
-    let (mantissa, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
-    let exponent: i32 = exponent.parse().unwrap_or(0);
-    let trim = |s: String| {
-        if s.contains('.') {
-            s.trim_end_matches('0').trim_end_matches('.').to_string()
-        } else {
-            s
-        }
-    };
-    if !(-4..6).contains(&exponent) {
-        let sign = if exponent < 0 { '-' } else { '+' };
-        format!("{}e{sign}{:02}", trim(mantissa.to_string()), exponent.abs())
-    } else {
-        let decimals = (5 - exponent).max(0) as usize;
-        trim(format!("{v:.decimals$}"))
-    }
 }

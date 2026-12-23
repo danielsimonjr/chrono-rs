@@ -4,7 +4,6 @@
 //! `SetParticleOutputMode`, `SetParticleOutputFlags`, `SetVerbosity`,
 //! `SetMeshVerbosity` and `WriteParticleFile` with its CSV and raw writers.
 use super::json::FrictionMode;
-use super::utilities::general;
 use super::Dem;
 
 /// `CHDEM_VERBOSITY`: what the system prints. The default is `Info`.
@@ -202,7 +201,7 @@ impl Dem {
             let row: Vec<String> = self
                 .particle_row(id, true)
                 .into_iter()
-                .map(|(v, _)| general(v))
+                .map(|(v, _)| crate::cxx_text::stream(v))
                 .collect();
             text.push_str(&row.join(","));
             text.push('\n');
