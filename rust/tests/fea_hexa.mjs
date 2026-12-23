@@ -231,6 +231,18 @@ const beam = await block20(8, 6, 6);
 beam.solveStatic();
 beam.step(0.01);
 assert.ok(memory.buffer.byteLength < LIMIT, `${memory.buffer.byteLength >> 20} MiB`);
+// The other order, with the damping matrix of the documented step, and a block whose matrix fits but whose factors
+// exceed the budget late in the elimination: the static solve keeps no copy of its matrix.
+for (const [a, refused] of [[8, false], [10, true]]) {
+    const block = await block20(a, 6, 6);
+    block.setCompiledQuirks(false);
+    for (const run of [() => block.step(0.01), () => block.solveStatic()]) {
+        if (refused) assert.throws(run);
+        else run();
+    }
+    assert.ok(memory.buffer.byteLength < LIMIT, `${a}: ${memory.buffer.byteLength >> 20} MiB`);
+    console.log(`${a} x 6 x 6 blocks of twenty-node hexahedra: ${memory.buffer.byteLength >> 20} MiB`);
+}
 const cube = await block20(16, 8, 8);
 assert.throws(() => cube.solveStatic());
 assert.throws(() => cube.step(0.01));

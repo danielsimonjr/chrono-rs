@@ -129,7 +129,8 @@ impl CsrMatrix {
             .map_or(0.0, |i| self.values[start + i])
     }
 
-    fn multiply(&self, x: &[f64], out: &mut [f64]) {
+    /// `A x`; `x` and `out` have one value per row.
+    pub(crate) fn multiply(&self, x: &[f64], out: &mut [f64]) {
         for (i, result) in out.iter_mut().enumerate() {
             *result = (self.offsets[i]..self.offsets[i + 1])
                 .map(|k| self.values[k] * x[self.columns[k]])

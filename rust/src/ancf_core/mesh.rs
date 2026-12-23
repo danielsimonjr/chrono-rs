@@ -55,8 +55,7 @@ pub const MAX_FACTOR_ENTRIES: usize = 3 << 20;
 #[cfg(not(target_arch = "wasm32"))]
 pub const MAX_MATRIX_ENTRIES: usize = 1 << 25;
 /// Largest number of entries of the sparse matrix of one step, explicit zeros of its pattern included (the matrix
-/// and its columns take 24 bytes each in WebAssembly: 18 MiB; a static solve keeps a copy of the values and columns
-/// for its residual check). A larger step fails with [`Error::SolveFailed`]
+/// and its columns take 24 bytes each in WebAssembly: 18 MiB). A larger step fails with [`Error::SolveFailed`]
 /// before it allocates the matrix and leaves the mesh unchanged.
 #[cfg(target_arch = "wasm32")]
 pub const MAX_MATRIX_ENTRIES: usize = 768 << 10;
@@ -172,17 +171,45 @@ impl System {
     fn solve(self, rhs: Vec<f64>) -> Result<Vec<f64>, Error> {
         match self {
             Self::Dense { h, stride } => solve_dense(h, rhs, stride),
-            Self::Sparse { missed: true, .. } => Err(Error::NumericalFailure),
-            Self::Sparse {
-                offsets,
-                columns,
-                values,
-                ..
-            } => CsrMatrix::from_sorted_parts(offsets, columns, values)
-                .and_then(|a| a.factor_lu_ordered(MAX_FACTOR_ENTRIES))
-                .and_then(|lu| lu.solve(&rhs))
-                .map_err(|_| Error::SolveFailed),
+            sparse => sparse.solve_sparse(&rhs).map(|(x, _)| x),
         }
+    }
+
+    /// The solution `x` and the product `A x`. A sparse system keeps no copy of its matrix: the factors are dropped
+    /// before the product.
+    fn solve_with_product(self, rhs: Vec<f64>) -> Result<(Vec<f64>, Vec<f64>), Error> {
+        match self {
+            Self::Dense { h, stride } => {
+                let x = solve_dense(h.clone(), rhs, stride)?;
+                let product = Self::Dense { h, stride }.product(&x);
+                Ok((x, product))
+            }
+            sparse => {
+                let (x, matrix) = sparse.solve_sparse(&rhs)?;
+                let mut product = vec![0.; x.len()];
+                matrix.multiply(&x, &mut product);
+                Ok((x, product))
+            }
+        }
+    }
+
+    fn solve_sparse(self, rhs: &[f64]) -> Result<(Vec<f64>, CsrMatrix), Error> {
+        let Self::Sparse {
+            offsets,
+            columns,
+            values,
+            missed: false,
+        } = self
+        else {
+            return Err(Error::NumericalFailure);
+        };
+        let matrix = CsrMatrix::from_sorted_parts(offsets, columns, values)
+            .map_err(|_| Error::SolveFailed)?;
+        let x = matrix
+            .factor_lu_ordered(MAX_FACTOR_ENTRIES)
+            .and_then(|lu| lu.solve(rhs))
+            .map_err(|_| Error::SolveFailed)?;
+        Ok((x, matrix))
     }
 }
 
@@ -1776,14 +1803,13 @@ impl<E: Element> Mesh<E> {
         let mut rhs = f;
         rhs.resize(stride, 0.);
         Self::add_rows(&rows, offsets, size, &mut k, &mut rhs, |c| c);
-        let check = k.clone();
+        // Link rows (m) are weighted by the largest stiffness on the diagonal, so that every row compares in newtons.
+        let stiffness = k.largest_diagonal(size);
         let b = rhs.clone();
-        let dx = k.solve(rhs)?;
+        let (dx, product) = k.solve_with_product(rhs)?;
         if !dx.iter().all(|a| a.is_finite()) {
             return Err(Error::NumericalFailure);
         }
-        // Link rows (m) are weighted by the largest stiffness on the diagonal, so that every row compares in newtons.
-        let stiffness = check.largest_diagonal(size);
         let weight = |i: usize| {
             if i < size || stiffness == 0. {
                 1.
@@ -1791,13 +1817,15 @@ impl<E: Element> Mesh<E> {
                 stiffness
             }
         };
-        let (residual, load) = check.product(&dx).iter().zip(&b).enumerate().fold(
-            (0., 0.),
-            |(r, l): (f64, f64), (i, (x, y))| {
-                let w = weight(i);
-                (r + (w * (x - y)).powi(2), l + (w * y).powi(2))
-            },
-        );
+        let (residual, load) =
+            product
+                .iter()
+                .zip(&b)
+                .enumerate()
+                .fold((0., 0.), |(r, l): (f64, f64), (i, (x, y))| {
+                    let w = weight(i);
+                    (r + (w * (x - y)).powi(2), l + (w * y).powi(2))
+                });
         if residual > STATIC_RESIDUAL_LIMIT * STATIC_RESIDUAL_LIMIT * load {
             return Err(Error::SolveFailed);
         }
