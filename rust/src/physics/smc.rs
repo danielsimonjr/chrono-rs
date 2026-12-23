@@ -32,13 +32,11 @@ impl HertzMaterial {
 
     // ChContactMaterialCompositeSMC stores and combines surfaces as floats.
     fn compliance(self) -> f32 {
-        let nu = self.poisson as f32;
-        (1. - nu * nu) / self.young as f32
+        super::contact_material::normal_compliance(self.young as f32, self.poisson as f32)
     }
 
     fn shear_compliance(self) -> f32 {
-        let nu = self.poisson as f32;
-        2. * (2. - nu) * (1. + nu) / self.young as f32
+        super::contact_material::shear_compliance(self.young as f32, self.poisson as f32)
     }
 }
 
@@ -187,7 +185,10 @@ fn coefficients(
     let mass = small / (1. + small / a.mass.max(b.mass));
     if !settings.use_material_properties {
         let (x, y) = (a.smc_material, b.smc_material);
-        let mean = |u: f64, v: f64| f64::from((u as f32 + v as f32) / 2.);
+        let mean = |u: f64, v: f64| {
+            use super::contact_material::{CompositionStrategy, DefaultComposition};
+            f64::from(DefaultComposition.combine_stiffness_coefficient(u as f32, v as f32))
+        };
         let (k, g) = match settings.model {
             SmcModel::Hooke | SmcModel::Flores => (1., mass),
             SmcModel::Hertz => {

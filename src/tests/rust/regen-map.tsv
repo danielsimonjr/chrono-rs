@@ -109,7 +109,13 @@ core-factory.csv	core-factory		cpp.csv
 core-frame.csv	core-frame		cpp.csv
 core-function.csv	core-function		cpp.csv
 core-gauss.csv	core-gauss		cpp.csv
+core-contact-material.csv	core-contact-material		cpp.csv
 core-inertia.csv	core-inertia		cpp.csv
+core-mass-properties.csv	core-mass-properties		cpp.csv
+core-update-flags.csv	core-update-flags		cpp.csv
+core-object.csv	core-object		cpp.csv
+core-link-mask.csv	core-link-mask		cpp.csv
+core-body-frame.csv	core-body-frame		cpp.csv
 core-integral.csv	core-integral		cpp.csv
 core-jerk.csv	core-jerk		cpp.csv
 core-lambda.csv	core-lambda		cpp.csv
@@ -300,6 +306,7 @@ fea-smc-face.csv	fea-smc-face		cpp.csv
 fea-smc-laws.csv	fea-smc-laws		cpp.csv
 fea-smc-linked.csv	fea-smc-linked		cpp.csv
 fea-smc.csv	fea-smc		cpp.csv
+smc-physical.csv	smc-physical		cpp.csv
 fea-spring.csv	fea-spring		cpp.csv
 fea-static-bodies.csv	fea-static-bodies		cpp.csv
 fea-static-body.csv	fea-static-body		cpp.csv
@@ -455,6 +462,7 @@ models-wishbones-forces.csv	models-wishbones		wishbones-forces.csv
 models-wishbones.csv	models-wishbones		wishbones.csv
 motor-linear.csv	motor-linear		cpp.csv
 motor-rotation-speed.csv	motor-rotation-speed		cpp.csv
+motor-rotation-torque.csv	motor-rotation-torque		cpp.csv
 moving-emitter.csv	moving-emitter		cpp.csv
 multicore-assembly.csv	multicore-assembly	?	-
 multicore-balls.csv	multicore-balls	?	-
@@ -553,6 +561,8 @@ shaft-body.csv	shaft-body		cpp.csv
 shaft-branch.csv	shaft-branch		cpp.csv
 shaft-chain.csv	shaft-chain		cpp.csv
 shaft-clutch.csv	shaft-clutch		cpp.csv
+shafts-loads.csv	shafts-loads		cpp.csv
+loads-node.csv	loads-node		cpp.csv
 shaft-coupled-sweep.csv	shaft-coupled-sweep		cpp.csv
 shaft-drive.csv	shaft-drive		cpp.csv
 shaft-gear.csv	shaft-gear		cpp.csv

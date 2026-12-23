@@ -154,6 +154,34 @@ const load = smooth.contactLoad(slider); // force [-1.375, 0, 66.5] N
 - `effectiveRadius` defaults to `null` for the radius reported by geometry. Supply a positive radius in metres to override it for force calculations only. Impacts can differ across collision backends that choose different radii.
 - In Rust use `System::set_smc(Some(settings))` with `physics::Smc`, `SmcModel` and `SmcAdhesion`. Assign `physics::SmcMaterial` to `Body::smc_material`. Checkpoints with custom settings or coefficients require an SMC-aware reader.
 
+### Loads between two nodes
+
+`createPointNodeLoads(source)` evaluates the node-to-node loads of ChLoadsNodeXYZ for node positions `[A, B]` and velocities `[A, B]` and returns `[load on A, load on B]` in N; in Rust use `loads::NodeSpring`, `loads::NodeBushing`, `loads::node_pair_loads` and `loads::node_force`.
+
+```js
+const node = await createPointNodeLoads(source);
+node.spring({ stiffness: 100, damping: 2, restLength: 1 }, [[3, 0, 0], [0, 0, 0]], [[1.5, 7, 0], [0, 0, 0]]); // [[-203, 0, 0], [203, 0, 0]]
+node.bushing({ laws: [{ type: "ramp", values: [1, -10] }], damping: [1, 2, 3] }, [[0.5, 9, 1], [0, 0, 0]]);
+node.force([1, -2, 3], { type: "ramp", values: [0.25, -0.75] }, 1.25); // ChLoadNodeXYZForceAbs::GetForce
+```
+
+- The spring acts along B→A with `-K (|r| - d0) - R (v · r̂)`. Coincident nodes push along +X, as `ChVector3::GetNormalized` does.
+- Each bushing law is a function of the displacement along its world axis (constant, ramp or sine), minus the damping times the relative velocity on that axis. The defaults are zero.
+- The table replays bit for bit natively and in Wasm. These are force evaluations: the node-to-body variants and stepping inside a mesh are not ported yet.
+
+### Mass-independent smooth contact
+
+ChContactForcePhysicalSMC evaluates a Hooke or Hertz contact force from the composite coefficients alone, without the masses of the two objects, which matters for deformable node clouds. `createPhysicalSmcForce(source).evaluate(input)` returns the force in N on object 2; in Rust call `physics::physical_smc_force`.
+
+```js
+const law = await createPhysicalSmcForce(source);
+const force = law.evaluate({ law: "hooke", tangential: "oneStep", step: 0.01, kn: 1e5, gn: 10, kt: 2e4, gt: 5,
+    mu: 0.5, delta: 1e-3, normal: [0, 0, 1], vel1: [0, 0, 0], vel2: [0.1, 0, -0.2] }); // [-20.5, 0, 102]
+```
+
+- The normal force is `s · max(0, kn δ − gn vn)` with `s = 1` (Hooke) or `√δ` (Hertz); the friction `min(s (kt h + gt) |vt|, μ · normal)` acts from the slip threshold on (default 1e-4 m/s, never below machine epsilon), with `h = step` for `"oneStep"` and 0 for `"none"`.
+- The coefficients are rounded to float as in ChContactMaterialCompositeSMC. The call throws, in the C++ order, for a negative `mu`, a non-positive `kn`, a negative `gn`, `kt` or `gt`, any adhesion, rolling or spinning value, or `"multiStep"`. Inputs that are not finite throw as well. The law is not yet selectable for the rigid SMC step.
+
 ### Non-smooth rigid contact
 
 The default contact model uses springs and dampers (10,000 N/m, 10 N s/m, no friction). It is not the default of ChSystemNSC or ChSystemSMC. For hard contact with static and sliding Coulomb friction, enable the impulse solver on a rigid world.
@@ -166,7 +194,7 @@ world.setNsc({
 ```
 
 - `setNsc()` uses the defaults above. They are a choice of this port. Chrono materials start with friction 0.6 and restitution 0.4, Chrono corrects the whole gap in one step (`recovery: 1`), and the minimum bounce speed of `ChContactContainerNSC` is never initialized in the C++ source. The 0.15 m/s default is the value that `ChSystemNSC::SetMinBounceSpeed` documents. Pass every field to replay a C++ scene. `setNsc(null)` restores the previous penalty settings. Native Rust exposes `System::set_nsc(Some(Nsc::default()))` and `System::set_nsc(None)`. Rigid checkpoints preserve both sets of parameters. Files saved with NSC enabled require an NSC-aware reader.
-- These settings supply the defaults for rigid pairs. The friction coefficient is nonnegative and the same for sticking and sliding. Restitution and recovery are fractions from zero to one. In the default solver a closing speed above the bounce threshold activates restitution. Recovery requests separation over one step by the selected fraction of penetration beyond a 1 µm resting allowance. The solver uses the larger of the bounce speed and the capped recovery speed. All speeds are in m/s.
+- These settings supply the defaults for rigid pairs. The friction coefficient is nonnegative and the same for sticking and sliding. Restitution and recovery are fractions from zero to one. In the default solver a contact bounces when the rebound speed, restitution times the closing speed, is above the bounce threshold, as in ChContactNSC; the bounce then replaces the recovery. Otherwise recovery requests separation over one step by the selected fraction of penetration beyond a 1 µm resting allowance, capped by the maximum recovery speed. All speeds are in m/s.
 - Each active contact adds a normal impulse and two tangential components. Without cohesion the solver limits their combined tangential magnitude to the friction coefficient times the normal impulse. The default `"psor"` and `"bb"` modes both use projected Gauss–Seidel for steps with active NSC contacts. They use their respective joint solvers on other steps. The projected Gauss–Seidel solver targets a maximum projected velocity residual of 1e-9 and accepts up to 1e-7 after 4,096 sweeps. Larger residuals fail the step without committing changes.
 - Collision detection checks overlap at the beginning of a step. With zero envelopes the default solver requires overlap. Coupled NSC (`bb-contact`, `pjacobi`, `chrono-psor` and `apgd`) accepts exact sphere tangency against spheres, boxes and triangle meshes. Choose small steps to avoid missing fast impacts. Deep stacks and redundant constraints can converge slowly.
 - Set rolling and spinning resistance on **both** bodies with `world.setContactResistance(id, { rolling: 0.01, spinning: 0.002 })` or Rust's `body.resistance = ContactResistance { rolling: 0.01, spinning: 0.002 };`. Read back the values with `world.contactResistance(id)`. Each setting is a length in metres. An omitted field resets to zero, and the smaller value on the two bodies applies independently to each mode. Checkpoints store nonzero settings even while NSC is disabled.
@@ -753,6 +781,38 @@ console.log(world.surfaceSettings(block), world.contacts());
 - `contacts()` returns an array of current geometric contacts, excluding fixed–fixed pairs. Each entry has body IDs `a` and `b`, a world `normal` from A toward B, witness points `pointA` and `pointB`, signed `depth` (negative during penetration, positive across a detected gap) and `effectiveRadius`. Multiple points can belong to one pair. Queries recompute geometry without stepping or applying forces.
 
 Rust callers can set `Body::material`, `family` and `mask` directly. Use `physics::Material::default()` to inherit all coefficients. `System::contacts()` returns a borrowed slice of `physics::Hit` records on success.
+
+### Contact material records and pair composites
+
+`physics::contact_material` holds the single-precision records of ChContactMaterialNSC, ChContactMaterialSMC and ChContactMaterialData, and the pair composites ChContactMaterialCompositeNSC and ChContactMaterialCompositeSMC. The defaults are those of the C++ constructors: friction 0.6, restitution 0.4, and for SMC a Young's modulus of 2e5 Pa, a Poisson ratio of 0.3, kn = kt = 2e5, gn = 40 and gt = 20.
+
+```js
+const pair = await combineContactMaterials(wasm, "smc", { youngModulus: 2e7, kn: 1e5 }, { poissonRatio: 0.25 });
+const custom = await combineContactMaterials(wasm, "nsc", { compliance: 1e-5 }, {}, { compliance: "min" });
+const fromData = await createContactMaterial(wasm, "smc", { mu: 0.35, Y: 3.5e8 });
+```
+
+- The default strategy takes the smaller friction, cohesion, restitution, damping factor and adhesion multiplier, adds the NSC compliances in series and averages the SMC stiffness and damping coefficients. `E` and `G` invert the summed surface compliances `(1 - nu^2) / E` and `2 (2 - nu)(1 + nu) / E`.
+- The SMC friction `mu` combines the static coefficients only.
+- The `laws` argument replaces the law of a group by `min`, `max`, `sum` or `mean`, as a derived ChContactMaterialCompositionStrategy would. In Rust, implement `CompositionStrategy` for any other law.
+- A negative or non-finite coefficient, a restitution above one, a Poisson ratio outside (-1, 0.5), a zero modulus and a composite that overflows single precision are rejected. ChContactMaterialData::CreateMaterial rejects data that makes such a material. The C++ stores these values.
+- The rigid solver's NSC compliance and damping laws, its SMC effective moduli and its user SMC coefficient means call the same functions; its per-body `physics::Material` friction, restitution and penalty means remain f64 laws of their own. [core_contact_material.rs](tests/core_contact_material.rs) and [its Wasm replay](tests/core_contact_material.mjs) compare 102 rows with the compiled classes with zero tolerance.
+
+### Update flags
+
+`physics::update_flags::UpdateFlags` and `updateFlags(source, op, a, b)` reproduce the ChUpdateFlags bit set and its operators, with `UPDATE_FLAGS` naming NONE 0, DYNAMICS 1, JACOBIANS 2, VISUAL_ASSETS 4, UPDATE_ALL 7 and UPDATE_ALL_NO_VISUAL 3. `has` is `has_flag`: true when any bit is shared, so it is false for NONE and true for DYNAMICS against UPDATE_ALL. Only VISUAL_ASSETS changes behaviour in Chrono; DYNAMICS and JACOBIANS are carried without effect. [core_update_flags.rs](tests/core_update_flags.rs) compares 64 operand pairs with the C++.
+
+### Object identity
+
+`physics::object::ObjectInfo` and `createObjectRegistry(source)` carry the ChObj identity: identifiers from one counter starting at 1 (one per process natively, one per Wasm instance), the default name `_obj_<identifier>`, the default tag -1 and the time stamp that `update(i, time, flags)` sets whatever the flags. `duplicate(i)` follows the C++ copy constructor: a new identifier, tag -1, and the name and time of the source. Names are limited to 4096 bytes and a registry to 4096 records. [core_object.rs](tests/core_object.rs) replays the C++ sequence.
+
+### Body frames
+
+`Body::applied_force_local_to_wrench_parent` and `Body::applied_force_parent_to_wrench_parent` are the two wrench functions of ChBodyFrame: a force in N at a point in m, both in body axes or both in world coordinates, becomes the force and its moment about the body origin in world axes. `Body::point_local_to_parent`, `point_parent_to_local`, `direction_local_to_parent` and `direction_parent_to_local` map points and directions between the body frame and the world. `accumulate_force` and `accumulate_torque` use the same functions, so an accumulator keeps the force in world axes and the torque in body axes, as in C++. A copied body starts with no accumulators, as ChBodyFrame documents; a `System` clone keeps them. In Wasm, `world.bodyFrame(body, force, point)` returns the same values. [core_body_frame.rs](tests/core_body_frame.rs) and [core_body_frame.mjs](tests/core_body_frame.mjs) replay 9 poses with a tolerance of 1e-14 times (1 + |value|); Chrono rotates with the frame matrix and Rust with the quaternion.
+
+### Link constraint masks
+
+`physics::link_mask::LinkMask` and `createLinkMasks(source)` hold the ChLinkMask rows of a link with the ChConstraint flags. A row is active when it is valid and not disabled, redundant, broken or FREE; the flag is cached and recomputed by every setter, so a new row is active before it is valid, and `SetLockMask` on new rows leaves none active until `setValid`. Bilateral counts include FRICTION rows. A copy keeps every flag. The C++ copy leaves the active flags uninitialized, so the table holds no read of them. [core_link_mask.rs](tests/core_link_mask.rs) replays 15 steps.
 
 ### Measuring contact forces and torques
 
@@ -8848,6 +8908,16 @@ The normal is undefined for degenerate patches.
   and optional `inertiaXY: [xy, xz, yz]` as signed matrix entries.
   `position` and `rotation` locate each centroid. Set `isVoid: true` to
   subtract a component with positive mass. The caller checks containment.
+  Unlike the incremental C++ class, whose COM stays NaN once a void
+  cancels the mass, the batch combines all components at once.
+- `composite::rotate_inertia`, `translate_inertia`, `inertia_from_cluster`
+  and `inertia_shift_matrix`, with `rotateInertia(source, J, R)`,
+  `translateInertia(source, J, offset, mass)`, `inertiaFromCluster(source,
+  bodies)` and `inertiaShiftMatrix(source, v)`, are the ChInertiaUtils and
+  CompositeInertia helpers. Tensors are 3×3 arrays of rows. A cluster takes
+  1 to 100000 bodies with positive masses and accumulates the barycenter
+  one body at a time; [core_mass_properties.rs](tests/core_mass_properties.rs)
+  compares 79 rows within 1e-12 of the row scale.
 - `sparsity::SparsityPattern::learn` and `createSparsity(source, rows, columns, entries)`
   learn a fixed pattern from zero-based index pairs. `assemble(values)`
   clears prior values and adds duplicate writes in the original order.
@@ -9096,6 +9166,7 @@ console.log(move.evaluate(2.5)); // X position 5.5 and X velocity -1
 
 - On a shaft system, `gearLoad(radiusA, radiusB, torqueB, pressure, helix, stiffness)` calculates external gear loads with A held fixed. Supply metres, N·m, angles in radians and normal tooth stiffness in N/m. The last three values default to zero. Zero stiffness selects the rigid calculation. Results include signed ratio, force components in newtons, tangential and torsional stiffness, deformation in metres and slip in radians.
 - Use `addCompliantGear(a, b, ratio, stiffness, damping = 0)` for an implicit torsional spring and damper. Supply positive stiffness in N·m/rad, such as the `torsionalStiffness` from the load calculation, and damping in N·m·s/rad. The initial shaft angles define the unloaded position. As with the ideal shaft gear, negate `reaction(linkId)` for the torque applied to B.
+- `addElasticGear(a, b, stiffness, damping, radiusA, ratio = -1, rest = 0)` is ChShaftsElasticGear: tooth stiffness in N/m and damping in N·s/m along the primitive tangent, the radius of gear A in m, the signed ratio and a rest phase on A. It installs the compliant gear with `k (Ra / ratio)²` and `d (Ra / ratio)²`; `elasticGearState(id, radiusA)` adds `contactForce` in N. In Rust use `Link::elastic_gear` with `shaft::ElasticGear`, whose `ratio_from_radii` mirrors SetTransmissionRatioFromRadii. A zero ratio or radius is rejected (C++ returns NaN loads). The ComputeQ loads match C++ to 6e-16; the steps use the backward Euler gear row and are not compared with the C++ stiff load.
 
 ### Shaft springs and dampers
 
@@ -9210,7 +9281,7 @@ Changing modes clears this history.
 
 ### One-way clutches and ratchets
 
-On a shaft system, `addFreewheel(a, b)` allows positive rotation of A relative to B and locks immediately against reverse motion. Use `{ forward: false }` as the third argument to reverse the allowed direction. A fixed B turns the coupling into a backstop.
+On a shaft system, `addFreewheel(a, b)` allows positive rotation of A relative to B. As in the ChShaftsFreewheel constructor, it is a ratchet of 24 teeth by default: reverse motion is free back to the last tooth passed. Pass `{ pitch: 0 }` to lock immediately against reverse motion, or `{ teeth }` or `{ pitch }` for another ratchet. Use `{ forward: false }` as the third argument to reverse the allowed direction. A fixed B turns the coupling into a backstop.
 
 For a toothed ratchet, pass `{ teeth: 24 }` or supply an angular `pitch` in radians. Zero pitch selects immediate locking. An optional `phase` in radians places a tooth at that relative angle. The ratchet permits reverse travel up to the last tooth passed. The solver applies an ideal one-sided torque with no compliance, friction or bounce.
 
@@ -10005,6 +10076,12 @@ so the rotor is held at the angle that the speed integrates and a drift is remov
 default). `setRotationSpeed(motor, speed)` changes the speed from the next step and `rotationSpeedRate(motor)` is
 `GetMotorAngleDt`. The [replay](tests/motor_rotation_speed.rs) covers a fixed and a free stator, an offset at the clamp
 and a speed reversal; the Little_Hexy copter uses the same joint. Drift avoidance off is not ported.
+
+`rotationSpeedTorque(motor)` (`Joint::rotation_speed_torque` and `Joint::rotation_speed_reaction` in Rust) is
+`GetMotorTorque`, the torque in N·m on the rotor about the Z axis of frame 2, with `GetReaction2` (force in N and torque
+in N·m, in the axes of frame 2). As in the compiled C++, whose timestepper updates the link at the new state before it
+stores the reactions, the matrix P of the rotation rows and the lever between the frames are those of the state after
+the step. The [replay](tests/motor_rotation_torque.rs) agrees with the C++ table to 7.7e-11 relative.
 
 ### Gear link
 

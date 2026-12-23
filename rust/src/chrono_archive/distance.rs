@@ -149,7 +149,8 @@ impl DistanceArchive {
     }
 
     /// Save active geometry by value using caller-assigned external body
-    /// IDs in endpoint order. Name and tag default to ChObj's empty values.
+    /// IDs in endpoint order. The name is empty, where a new C++ object is
+    /// named `_obj_` and its identifier; the tag is ChObj's default -1.
     pub fn capture(system: &System, id: usize, body_ids: [u32; 2]) -> Option<Self> {
         let link = system.distance_link(id).ok()?;
         let archive = Self {

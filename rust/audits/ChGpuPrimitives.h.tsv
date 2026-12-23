@@ -1,0 +1,36 @@
+name	line	rust	js	evidence
+static constexpr double double_max = std::numeric_limits<double>::max();	28	missing — no f64 on the device; host code uses f64::MAX	missing	missing — WGSL has no double type.
+static constexpr float float_max = std::numeric_limits<float>::max();	29	missing — no named constant in rust/gpu/shaders	missing	missing — Not used by the WGSL kernels.
+static constexpr int int_max = std::numeric_limits<int>::max();	30	missing — no named constant in rust/gpu/shaders	missing	missing — Not used by the WGSL kernels.
+#define __host__	50	missing — wgpu host code is plain Rust	missing	missing — CUDA qualifier shim; no numeric effect.
+#define __device__	53	missing — WGSL functions are device-only	missing	missing — CUDA qualifier shim; no numeric effect.
+#define __global__	56	missing in rust/src — wgpu crate: @compute entry points in rust/gpu/shaders/, compiled once by rust/gpu/src/device.rs Gpu::pipeline	missing	missing in rust/tests — rust/gpu/tests/device.rs compiles a kernel once per device; no numeric effect.
+#define __shared__	59	missing in rust/src — wgpu crate: var<workgroup> in rust/gpu/shaders/dem.wgsl	missing	missing — Qualifier shim; no numeric effect.
+#define __constant__	62	missing in rust/src — wgpu crate: uniform buffers written with rust/gpu/src/device.rs Gpu::write_bytes	missing	missing — Qualifier shim; no numeric effect.
+#define __forceinline__ inline	65	missing — no WGSL inline hint	missing	missing — No numeric effect.
+struct int2 {	68	missing — WGSL vec2<i32> exists but no kernel in rust/gpu/shaders uses it	missing	missing — Not used by the WGSL kernels.
+struct int3 {	71	missing in rust/src — wgpu crate: WGSL vec3<i32> in rust/gpu/shaders/ (dem.wgsl)	missing	missing in rust/tests — rust/gpu/tests/dem.rs compares DEM results with the CPU solver.
+struct int4 {	74	missing in rust/src — wgpu crate: WGSL vec4<i32> in rust/gpu/shaders/ (render.wgsl)	missing	missing — Renderer only; no physics test.
+struct uint2 {	77	missing in rust/src — wgpu crate: WGSL vec2<u32> in rust/gpu/shaders/ (rays.wgsl)	missing	missing in rust/tests — rust/gpu/tests/rays.rs against the f64 rays.
+struct uint3 {	80	missing in rust/src — wgpu crate: WGSL vec3<u32> in rust/gpu/shaders/ (dem.wgsl, matrix.wgsl, rays.wgsl, sph.wgsl)	missing	missing in rust/tests — rust/gpu/tests/dem.rs, sph.rs, rays.rs, matrix.rs.
+struct uint4 {	83	missing in rust/src — wgpu crate: WGSL vec4<u32> in rust/gpu/shaders/ (rays.wgsl, render.wgsl)	missing	missing in rust/tests — rust/gpu/tests/rays.rs against the f64 rays.
+struct longlong3 {	86	missing — WGSL has no 64-bit integers	missing	missing — No 64-bit integer vectors on the device.
+struct float2 {	89	missing in rust/src — wgpu crate: WGSL vec2<f32> in rust/gpu/shaders/ (dem.wgsl, rays.wgsl, render.wgsl, sph.wgsl)	missing	missing in rust/tests — rust/gpu/tests/dem.rs, sph.rs, rays.rs against f64 CPU paths.
+struct float3 {	92	missing in rust/src — wgpu crate: WGSL vec3<f32> in rust/gpu/shaders/ (dem.wgsl, matrix.wgsl, rays.wgsl, render.wgsl, sph.wgsl)	missing	missing in rust/tests — rust/gpu/tests/dem.rs, sph.rs, rays.rs, matrix.rs against f64 CPU paths.
+struct float4 {	95	missing in rust/src — wgpu crate: WGSL vec4<f32> in rust/gpu/shaders/ (dem.wgsl, rays.wgsl, render.wgsl, sph.wgsl)	missing	missing in rust/tests — rust/gpu/tests/dem.rs, sph.rs, rays.rs against f64 CPU paths.
+struct double3 {	98	missing — WGSL has no f64; device data is f32	missing	missing — Device values in single precision; tests compare to f64 CPU paths with f32 tolerances.
+constexpr inline int2 make_int2(int x, int y)	102	missing — vec2<i32>(x, y) constructor, unused	missing	missing — Not used.
+constexpr inline int3 make_int3(int x, int y, int z)	105	missing in rust/src — wgpu crate: WGSL vec3<i32>(x, y, z) in rust/gpu/shaders/dem.wgsl	missing	missing in rust/tests — rust/gpu/tests/dem.rs — DEM cells.
+constexpr inline int4 make_int4(int x, int y, int z, int w)	108	missing in rust/src — wgpu crate: WGSL vec4<i32>(...) in rust/gpu/shaders/render.wgsl	missing	missing — Renderer only; no physics test.
+constexpr inline uint2 make_uint2(unsigned int x, unsigned int y)	111	missing in rust/src — wgpu crate: WGSL vec2<u32>(...) in rust/gpu/shaders/rays.wgsl	missing	missing in rust/tests — rust/gpu/tests/rays.rs — Ray tracer.
+constexpr inline uint3 make_uint3(unsigned int x, unsigned int y, unsigned int z)	114	missing in rust/src — wgpu crate: WGSL vec3<u32>(...)	missing	missing in rust/tests — rust/gpu/tests/dem.rs — Built-in ids.
+constexpr inline uint4 make_uint4(unsigned int x, unsigned int y, unsigned int z, unsigned int w)	117	missing in rust/src — wgpu crate: WGSL vec4<u32>(...)	missing	missing in rust/tests — rust/gpu/tests/rays.rs — Ray tracer.
+constexpr inline longlong3 make_longlong3(long long x, long long y, long long z)	120	missing — WGSL has no 64-bit integers	missing	missing — Not available.
+constexpr inline float2 make_float2(float x, float y)	123	missing in rust/src — wgpu crate: WGSL vec2<f32>(...)	missing	missing in rust/tests — rust/gpu/tests/sph.rs — SPH kernels.
+constexpr inline float3 make_float3(float x, float y, float z)	126	missing in rust/src — wgpu crate: WGSL vec3<f32>(...)	missing	missing in rust/tests — rust/gpu/tests/dem.rs + rust/gpu/tests/sph.rs — DEM and SPH kernels.
+constexpr inline float4 make_float4(float x, float y, float z, float w)	129	missing in rust/src — wgpu crate: WGSL vec4<f32>(...)	missing	missing in rust/tests — rust/gpu/tests/sph.rs — SPH kernels.
+constexpr inline double3 make_double3(double x, double y, double z)	132	missing — WGSL has no f64	missing	missing — Not available on the device.
+namespace std = ::std;	141	missing — no cuda::std alias needed	missing	missing — Build shim; no numeric effect.
+static constexpr double double_max = std::numeric_limits<double>::max();	144	missing — no f64 on the device; host code uses f64::MAX	missing	missing — Host-only branch of the same constant; WGSL has no double.
+static constexpr float float_max = std::numeric_limits<float>::max();	145	missing — no named constant in rust/gpu/shaders	missing	missing — Host-only branch; not used by the WGSL kernels.
+static constexpr int int_max = std::numeric_limits<int>::max();	146	missing — no named constant in rust/gpu/shaders	missing	missing — Host-only branch; not used by the WGSL kernels.
