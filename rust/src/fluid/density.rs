@@ -172,7 +172,7 @@ impl Workspace {
                 DensityMethod::Summation => s.total,
             };
             *p = model
-                .particle(p.position, p.velocity, density)
+                .particle(p.position, p.velocity, density, None)
                 .ok_or(Error::InvalidState)?;
             count += 1;
         }

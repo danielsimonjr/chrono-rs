@@ -8175,7 +8175,8 @@ problems of the real member functions; the C++ keeps its grid points in hash set
 `AddCylindricalContainer` gives its side-wall rings `round(2 pi ir)` points while `Grid2Point` divides the circle by
 `floor(2 pi ir)`, so for ir = 2, 3, 6, ... the last point sits on the first; the port uses `floor`, and
 `{ compiledQuirks: true }` keeps the coincident markers. The height map reads pixel `ceil(x / dx)` for its last column,
-one past the image when `x / dx` rounds up (length 0.6 m, spacing 0.05 m, 5 columns); the port clamps it. A problem
+one past the image when `x / dx` rounds up (length 0.14 m, spacing 0.02 m, 8 columns: ceil(7 · 0.02 / 0.02) =
+ceil(7.000000000000001) = 8); the port clamps it. A problem
 holds at most 2^16 grid points in Wasm.
 
 ```js
@@ -8191,8 +8192,56 @@ ChFsiFluidSystemSPH (`sph::problem::marker_mass`) and the initial state of the d
 a new fixed ground body and the body markers of CreateRigidBodyBce to their bodies, relative to the center of mass, in
 an `fsi::Coupling`. `sph_problem.rs` runs sphere_drop of `data/yaml/fsi` for 20 steps with the sphere in the fluid and
 compares the first body force and its torque about the center of mass with the Adami state and CfdCalcRHS_D of
-`sph::boundary` and `sph::cfd` (2.4e-11 and 8.7e-12 relative). At `d0_multiplier = 1` that load is 40 % of the
-buoyancy of the sphere: the coarse kernel, not the hand-off. Particle shifting is not handed on.
+`sph::boundary` and `sph::cfd` (2.4e-11 and 8.7e-12 relative). Each particle starts with the pressure of
+DepthPressurePropertiesCallback, as AddSPHParticle stores it. At `d0_multiplier = 1` the load of the midpoint
+evaluation, which the coupling hands on, is 40 % of the buoyancy of the sphere. Particle shifting is not handed on.
+
+`createSphRun(source, options)` is the explicit step of ChFsiFluidSystemSPH (`sph::run::System` natively, built by
+`System::from_problem`): SphFluidDynamics::DoStepDynamics with the Euler or RK2 scheme for a fluid (`problem: "cfd"`) or
+CRM granular material (`"crm"`, mu(I) or Cam-Clay), the Adami walls, the rigid-body markers of ProcessBody and the load
+of CalcRigidForces_D on each body, on a ChFsiProblemCartesian box. `sph-run` composes the real kernels on the host and
+the port follows them to rounding over 20 steps (8.7e-18 for the held sphere and bit for bit for the still block natively, 4.6e-13
+relative at most with the wheel; every row of the table is checked natively, all but the 10 rows of the case above
+the Wasm limit in Wasm), for the sphere of sphere_drop held in a tank
+at three spacings and for a granular block, still and with a wheel driven through it (`setBody` before each step
+sets the body state of SphBceManager: position, quaternion, velocity and acceleration, angular velocity and
+acceleration in body axes). In its first step that sphere feels -5.8, 57.2 and 24.6 N at d0 = 0.04, 0.02 and
+0.01 m against its 70.9 N of buoyancy, in the C++ as in the port, and the load does not settle within the 20 steps
+(-13.8 N at 0.04 m, 36.2 N at 0.02 m). At the 0.025 m of sphere_drop the first load is 27.6 N, 39 % of the buoyancy
+(`sph_problem.rs`). That is the load of the first force evaluation, which reads the depth pressure of
+DepthPressurePropertiesCallback. ChFsiFluidSystemSPH::OnExchangeSolidForces hands on the rates of the last force
+evaluation of the step, which reads the equation-of-state pressure of the half step: 28.1 N for RK2, in the explicit
+step and in `build_fsi`, which both start from the depth pressure. ProcessBody removes the fluid within one spacing of
+the body (`InsidePoint(..., m_spacing)` in ChFsiProblemSPH.cpp), so the fluid starts one to two spacings off the
+outer body markers, at the edge of the kernel support of 2h with h = d0, and the load depends on how the lattice
+meets the sphere. A system holds at most 2^15 markers in Wasm.
+
+With `patch: { buffer, shift, compiledQuirks }` the box is the moving patch of CRMTerrain
+(`CrmTerrain::system` and `synchronize_system` natively), and `synchronize(bodyX)` before a step moves the walls, the
+rear slab of particles and the computational domain ahead of the monitored body. `sph-run` drives a wheel over a
+Cam-Clay patch that the real Synchronize moves twice; with `compiledQuirks: true` the port moves it as compiled, and
+the step stays finite even though the second slab lands on particles of the first move. By default the moved
+particles also lose their Cam-Clay state (pcEvSv), as the relocator functors of SphParticleRelocator.cu say they reset
+every other marker property; as compiled they keep it, so a particle from the rear lands at another depth with the
+consolidation pressure of its old place. The RK2 stages of a Cam-Clay system integrate the specific volume with the
+strain rate of the evaluation whose rates they apply, as the comment of SphFluidDynamics::DoStepDynamics says; as
+compiled (`compiledQuirks: true`, `System::set_compiled_quirks`) the half step reads the rate of the previous step and
+the full step the rate of the first evaluation, because CrmCalcRHS_D writes the rate into the array that it evaluates
+after `y_tmp` was copied. Run `node crm-wheel.mjs chrono_rs.wasm > crm-wheel.csv` in
+the Wasm package to drive a wheel at 2 m/s over a 0.3 m mu(I) patch for 200 steps (two patch moves, the force and
+torque on the wheel every 10 steps); `cargo run --locked --example crm_wheel -- crm-wheel.csv` runs the same steps
+natively and compares the rows to 1e-9 (measured 5.6e-15).
+
+```js
+const run = await createSphRun(wasm, {
+    problem: "cfd", spacing: 0.04, soundSpeed: 45, viscosityMethod: "artificialUnilateral", artificialViscosity: 0.03,
+    densityDelta: 0.1, shifting: { method: "xsph", xsph: 0.5 }, layers: 4, zeroHeight: 0.5,
+    box: { size: [0.4, 0.4, 0.5], sides: 0xffff & ~16 },
+    bodies: [{ pos: [0, 0, 0.25], shapes: [{ kind: "sphere", radius: 0.12 }] }],
+});
+run.step(1e-4);
+const { loads: [{ force, torque }] } = run.state();  // N, N m about the body position
+```
 
 `createCrmTerrain(source, { spacing, layers, rho0, mu0, size, buffer, shift })` is CRMTerrain with a moving patch
 (`terrain::crm::CrmTerrain` natively): a block of granular particles with walls on every side but the top, built by the
