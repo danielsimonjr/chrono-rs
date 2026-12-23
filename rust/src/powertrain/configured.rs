@@ -39,14 +39,21 @@ impl TransmissionModel {
                 // ChTransmission::Initialize negates a positive reverse ratio.
                 let reverse = g.number("Reverse Gear Ratio")?;
                 let ratios = g.numbers("Forward Gear Ratios")?;
+                // ChAutomaticTransmissionSimpleMap::Initialize asks for shift
+                // bands only with more than one forward gear; the JSON template
+                // reads the key in any case, so one gear may give an empty list.
                 let shifts = g.pairs("Shift Points Map RPM")?;
-                if reverse == 0. || ratios.len() != shifts.len() {
+                let bands =
+                    shifts.len() == ratios.len() || (ratios.len() == 1 && shifts.is_empty());
+                if reverse == 0. || !bands {
                     return None;
                 }
                 let rpm = std::f64::consts::TAU / 60.;
                 let mut points = Vec::with_capacity(ratios.len());
-                for (&ratio, &[down, up]) in ratios.iter().zip(shifts) {
-                    if ratio <= 0. || down < 0. || down >= up {
+                for (i, &ratio) in ratios.iter().enumerate() {
+                    // A single gear never shifts: no band.
+                    let [down, up] = shifts.get(i).copied().unwrap_or([0., f64::INFINITY]);
+                    if ratio <= 0. || down < 0. || down >= up || up.is_nan() {
                         return None;
                     }
                     points.push((down * rpm, up * rpm));
@@ -115,25 +122,15 @@ pub struct ConfiguredPowertrain {
 }
 
 impl ConfiguredPowertrain {
-    /// M113_EngineSimple and M113_AutomaticTransmissionSimpleMap as
-    /// specified in C++. The M113 JSON engine has different torque limits.
-    pub fn m113() -> Self {
-        let rpm = std::f64::consts::PI / 30.;
-        let engine = EngineModel::Simple(super::SimpleEngine {
-            max_torque: 445.,
-            max_power: 156_000.,
-            max_speed: 10_000.,
-        });
-        let transmission = TransmissionModel(Transmission::Map {
-            gears: GearBox::new(
-                TransmissionKind::Automatic,
-                &[0.240, 0.427, 0.685, 0.962],
-                -0.151,
-            )
-            .expect("four finite forward ratios"),
-            shifts: vec![(750. * rpm, 1500. * rpm); 4],
-        });
-        Self::new(engine, transmission)
+    /// `M113_EngineSimple` and `M113_AutomaticTransmissionSimpleMap`, read from
+    /// the model table ([crate::vehicle_models]). The M113 JSON engine of
+    /// `data/vehicle` has different torque limits.
+    pub fn m113() -> Option<Self> {
+        let read = crate::vehicle_models::json;
+        Self::from_json(
+            &read("M113_EngineSimple")?,
+            &read("M113_AutomaticTransmissionSimpleMap")?,
+        )
     }
 
     pub fn from_json(engine: &str, transmission: &str) -> Option<Self> {

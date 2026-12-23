@@ -57,7 +57,7 @@ impl M113TrackPair {
             shaft_torque: 0.,
             applied_torque: 0.,
         };
-        pair.engine = Some((ConfiguredPowertrain::m113(), initial));
+        pair.engine = Some((ConfiguredPowertrain::m113()?, initial));
         Some(pair)
     }
 

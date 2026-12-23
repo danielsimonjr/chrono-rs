@@ -61,6 +61,53 @@ fn install<const N: usize>(
     })
 }
 
+/// The largest chassis text of [chassis_spec] in bytes.
+const CHASSIS_TEXT_LIMIT: usize = 1 << 20;
+
+/// Read a RigidChassis or RigidChassisRear file from the text input (at most
+/// 1 MiB) without installing it. Return 1 for a rear chassis or 0, the mass, the
+/// COM position xyz and the inertia tensor about the COM (9, row major) in the
+/// chassis reference frame, the driver position xyz and rotation (w, x, y, z; the
+/// identity for a rear chassis), the rear connector xyz and the front connector
+/// xyz (zero for a front chassis), or 0 numbers for a rejected file.
+#[no_mangle]
+pub extern "C" fn chassis_spec() -> usize {
+    let spec = INPUT.with_borrow(|bytes| {
+        if bytes.len() > CHASSIS_TEXT_LIMIT {
+            return None;
+        }
+        ChassisSpec::from_json(std::str::from_utf8(bytes).ok()?)
+    });
+    let Some(spec) = spec else {
+        return 0;
+    };
+    let p = &spec.properties;
+    let driver = spec.driver.unwrap_or(Frame::IDENTITY);
+    let (d, q) = (driver.position, driver.rotation);
+    let front = spec.front.unwrap_or(Vec3::ZERO);
+    let mut out = vec![
+        f64::from(spec.front.is_some()),
+        p.mass,
+        p.com.x,
+        p.com.y,
+        p.com.z,
+    ];
+    out.extend(p.inertia.iter().flatten());
+    out.extend([d.x, d.y, d.z, q.w, q.x, q.y, q.z]);
+    out.extend([
+        spec.rear.x,
+        spec.rear.y,
+        spec.rear.z,
+        front.x,
+        front.y,
+        front.z,
+    ]);
+    DATA.with_borrow_mut(|data| {
+        *data = out;
+        data.len()
+    })
+}
+
 /// Mount the chassis reference frame at the requested world pose. Return
 /// the body ID followed by body-local reference and driver frames and
 /// front and rear connectors. Driver and front each have a presence flag.

@@ -70,7 +70,7 @@ for (const create of [createSystem, createShaftCoupledSystem]) {
         const sim = await create(module, [0, 0, -10]);
         const world = sim.world ?? sim;
         sim.train?.addShaft({ inertia: 1 });
-        world.setNsc({ friction: 0, recovery: 0 });
+        world.setNsc({ friction: 0, restitution: 0, recovery: 0 });
         const a = world.addBody({ fixed: true, radius: 0.5 });
         const b = world.addBody({ mass: 2, radius: 0.5, position: [0, 0, 0.99] });
         world.setInertia(b, [0.25, 0.25, 0.25]);
@@ -107,7 +107,7 @@ for (const create of [createSystem, createShaftCoupledSystem]) {
     const sim = await create(module, [0, 0, 0]);
     const world = sim.world ?? sim;
     sim.train?.addShaft({ inertia: 1 });
-    world.setNsc({ friction: 0, recovery: 0 });
+    world.setNsc({ friction: 0, restitution: 0, recovery: 0 });
     const a = world.addBody({ fixed: true, radius: 0.5 });
     const b = world.addBody({ mass: 2, radius: 0.5, position: [0, 0, 0.999] });
     world.setInertia(b, [0.2, 0.2, 0.2]);
@@ -164,7 +164,7 @@ for (const create of [createSystem, createShaftCoupledSystem]) {
 {
     const world = await createSystem(module, [0, 0, -10]);
     world.setJointSolver("bb-contact");
-    world.setNsc({ friction: 0.5, recovery: 0 });
+    world.setNsc({ friction: 0.5, recovery: 0, restitution: 0 });
     const floor = world.addBody({ fixed: true, box: [8, 4, 1], position: [0, 0, -0.5] });
     const ball = world.addBody({ mass: 2, radius: 0.5, position: [0, 0, 0.499] });
     world.setInertia(ball, [0.2, 0.2, 0.2]);
@@ -188,7 +188,7 @@ for (const create of [createSystem, createShaftCoupledSystem]) {
 // can still use the same material, including after checkpoint restore.
 for (const key of ["rolling", "spinning"]) {
     const world = await createSystem(module, [0, 0, 0]);
-    world.setNsc({ friction: 0, recovery: 0 });
+    world.setNsc({ friction: 0, restitution: 0, recovery: 0 });
     const a = world.addBody({ fixed: true, radius: 0.5 });
     const b = world.addBody({ mass: 2, radius: 0.5, position: [0, 0, 0.99] });
     world.setInertia(b, [0.2, 0.2, 0.2]);

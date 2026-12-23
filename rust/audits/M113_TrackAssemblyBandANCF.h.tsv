@@ -1,0 +1,6 @@
+name	line	rust	js	evidence
+M113_TrackAssemblyBandANCF(VehicleSide side, ...)	37	missing	missing	missing — No reader of the ANCF band assembly: it needs the ANCF band shoe, and TrackedVehicle::Initialize of the C++ band ANCF vehicle ends in a segmentation fault (track-vehicle.sh).
+GetSprocketLocation()	45	missing	missing	missing — No reader of the ANCF band assembly: it needs the ANCF band shoe, and TrackedVehicle::Initialize of the C++ band ANCF vehicle ends in a segmentation fault (track-vehicle.sh).
+GetIdlerLocation()	46	missing	missing	missing — No reader of the ANCF band assembly: it needs the ANCF band shoe, and TrackedVehicle::Initialize of the C++ band ANCF vehicle ends in a segmentation fault (track-vehicle.sh).
+GetRoadWhelAssemblyLocation(int which)	47	missing	missing	missing — No reader of the ANCF band assembly: it needs the ANCF band shoe, and TrackedVehicle::Initialize of the C++ band ANCF vehicle ends in a segmentation fault (track-vehicle.sh).
+CreateContactMaterial(ChContactMethod contact_method)	51	missing	missing	missing — No reader of the ANCF band assembly: it needs the ANCF band shoe, and TrackedVehicle::Initialize of the C++ band ANCF vehicle ends in a segmentation fault (track-vehicle.sh).

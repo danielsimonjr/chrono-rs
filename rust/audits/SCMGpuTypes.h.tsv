@@ -1,0 +1,5 @@
+name	line	rust	js	evidence
+SoilParams	27	missing — GPU SCM data layout, not ported; the CPU SCM soil is rust/src/scm.rs	missing	missing
+HitInput	41	missing — GPU SCM data layout, not ported; the CPU SCM soil is rust/src/scm.rs	missing	missing
+HitOutput	67	missing — GPU SCM data layout, not ported; the CPU SCM soil is rust/src/scm.rs	missing	missing
+BodyForceAccum	83	missing — GPU SCM data layout, not ported; the CPU SCM soil is rust/src/scm.rs	missing	missing

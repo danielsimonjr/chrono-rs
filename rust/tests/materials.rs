@@ -99,6 +99,8 @@ fn either_family_can_suppress_contact_in_both_models() {
             if nsc {
                 assert!(world.set_nsc(Some(Nsc {
                     recovery: 0.,
+                    friction: 0.5,
+                    restitution: 0.,
                     ..Nsc::default()
                 })));
             }

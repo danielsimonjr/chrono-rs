@@ -1,0 +1,5 @@
+name	line	rust	js	evidence
+SampleCDF_u16()	34	rust/src/rays/light.rs	scene lights	missing — mapped by module, not compared per function; the module is tested by rust/tests/optix_camera.rs: compiled for the host by optix-camera.sh and compared image by image with the CPU tracer
+CDFDelta_u16()	56	rust/src/rays/light.rs	scene lights	missing — mapped by module, not compared per function; the module is tested by rust/tests/optix_camera.rs: compiled for the host by optix-camera.sh and compared image by image with the CPU tracer
+SampleEnvironmentDirection()	67	rust/src/rays/light.rs	scene lights	missing — mapped by module, not compared per function; the module is tested by rust/tests/optix_camera.rs: compiled for the host by optix-camera.sh and compared image by image with the CPU tracer
+CheckVisibleAndSampleEnvironmentLight()	115	rust/src/rays/light.rs	scene lights	missing — mapped by module, not compared per function; the module is tested by rust/tests/optix_camera.rs: compiled for the host by optix-camera.sh and compared image by image with the CPU tracer

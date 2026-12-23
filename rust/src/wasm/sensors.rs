@@ -698,10 +698,11 @@ pub extern "C" fn lidar_clip(
 /// amplitude per cluster.
 ///
 /// At most [RADAR_INPUT] returns, as for radar_dbscan: one call stays below
-/// 96 MiB of Wasm memory.
+/// 96 MiB of Wasm memory. `compiled` 1 selects the compiled range test of
+/// the kd-tree, 0 the inclusive one; another value returns 0.
 #[no_mangle]
-pub extern "C" fn radar_process(epsilon: f64, min_neighbors: usize) -> usize {
-    if DATA.with_borrow(|data| data.len() > 9 * RADAR_INPUT) {
+pub extern "C" fn radar_process(epsilon: f64, min_neighbors: usize, compiled: u32) -> usize {
+    if compiled > 1 || DATA.with_borrow(|data| data.len() > 9 * RADAR_INPUT) {
         return 0;
     }
     let Some(result) = read_snapshot(9, 7, |row, body| Return {
@@ -713,7 +714,9 @@ pub extern "C" fn radar_process(epsilon: f64, min_neighbors: usize) -> usize {
         body,
         radial_speed: row[8],
     })
-    .and_then(|returns| crate::radar::process(&returns, epsilon, min_neighbors)) else {
+    .and_then(|returns| {
+        crate::radar::process_with(&returns, epsilon, min_neighbors, compiled == 1)
+    }) else {
         return 0;
     };
     let points = result.points.len();
@@ -758,17 +761,19 @@ const RADAR_INPUT: usize = 1 << 18;
 
 /// DBSCAN of Dbscan.cpp on the f32 points in the data buffer, three values
 /// each. Write the cluster count, then the size and the point indices of
-/// each cluster in member order. At most [RADAR_INPUT] points.
+/// each cluster in member order. At most [RADAR_INPUT] points. `compiled` 1
+/// selects the compiled range test of the kd-tree, 0 the inclusive one;
+/// another value returns 0.
 #[no_mangle]
-pub extern "C" fn radar_dbscan(epsilon: f64, minimum: u32) -> usize {
+pub extern "C" fn radar_dbscan(epsilon: f64, minimum: u32, compiled: u32) -> usize {
     let Some(clusters) = DATA.with_borrow(|data| {
-        if data.len() > 3 * RADAR_INPUT || !data.len().is_multiple_of(3) {
+        if compiled > 1 || data.len() > 3 * RADAR_INPUT || !data.len().is_multiple_of(3) {
             return None;
         }
         let mut points = Vec::new();
         points.try_reserve_exact(data.len() / 3).ok()?;
         points.extend(data.as_chunks::<3>().0.iter().map(|p| p.map(|c| c as f32)));
-        crate::radar::dbscan(&points, epsilon as f32, minimum)
+        crate::radar::dbscan_with(&points, epsilon as f32, minimum, compiled == 1)
     }) else {
         return 0;
     };
@@ -928,7 +933,7 @@ pub extern "C" fn dynamics_add_json(parent: usize, time: f64, seed: u32, quirks:
             .map_or((text, None), |(t, n)| (t, Some(n)));
         let offset = offset.ok_or(sensor::json::JsonError::Invalid("offset"))?;
         let s = sensor::json::read_sensor_json(text, template, parent, offset, seed, time)?;
-        if text.contains("\"Filters\"") {
+        if has_filter_list(text) {
             sensor::json::check_filter_list_json(text, s.kind())?;
         }
         Ok(s)
@@ -941,6 +946,107 @@ pub extern "C" fn dynamics_add_json(parent: usize, time: f64, seed: u32, quirks:
         Err(sensor::json::JsonError::Unsupported(_)) => -2,
         Err(_) => -1,
     }
+}
+
+/// True when the sensor file has a top-level `Filters` member, the list
+/// that ReadFilterListJSON reads. A `"Filters"` text inside a value is not
+/// a list.
+fn has_filter_list(text: &str) -> bool {
+    crate::json::Value::parse(text).is_some_and(|d| d.get("Filters").is_some())
+}
+
+/// Read the camera, lidar or radar file in INPUT with ReadCameraSensorJSON,
+/// ReadLidarSensorJSON or ReadRadarSensorJSON and its filter list. A
+/// non-empty template text after a NUL selects the typed reader. `quirks`
+/// 1 keeps the compiled key and return mode branches of the readers, 0 the
+/// documented ones. Writes: template (0 camera, 1 lidar, 2 radar), update
+/// rate, lag and collection window (NaN when not set), the settings
+/// (camera: width, height, field of view, supersample factor, lens 0 or 1;
+/// lidar: width, height, field of view, min and max elevation, near, far,
+/// sample radius, vertical and horizontal divergence, return mode 0
+/// strongest to 4 dual as `LidarReturnMode`; radar: width, height, field of
+/// view, vertical field of view, near, far), then the filter count and for
+/// each filter its index in `sensor::json::FILTER_NAMES`, its argument count, the
+/// arguments and 1 when it has a name or path. Returns the size, or 0 for
+/// a rejected file; the file is at most `MAX_TEXT` bytes and the list at
+/// most `MAX_FILTERS` filters.
+#[no_mangle]
+pub extern "C" fn sensor_json_read(quirks: u32) -> usize {
+    use sensor::json::OpticalKind;
+    if quirks > 1 {
+        return 0;
+    }
+    let read = INPUT.with_borrow(|bytes| {
+        let text = std::str::from_utf8(bytes).ok()?;
+        let (text, template) = text.split_once('\0').map_or((text, None), |(t, n)| {
+            (t, Some(n).filter(|n| !n.is_empty()))
+        });
+        let s = sensor::json::read_optical_sensor_json(text, template, quirks == 1).ok()?;
+        let filters = if has_filter_list(text) {
+            sensor::json::read_filter_list_json(text).ok()?
+        } else {
+            Vec::new()
+        };
+        Some((s, filters))
+    });
+    let Some((s, filters)) = read else {
+        return 0;
+    };
+    let mode = |m| f64::from(sensor::json::return_mode_code(m));
+    let mut values = vec![
+        0.,
+        s.update_rate.into(),
+        s.lag.map_or(f64::NAN, f64::from),
+        s.collection_window.map_or(f64::NAN, f64::from),
+    ];
+    match s.kind {
+        OpticalKind::Camera(c) => values.extend([
+            c.width.into(),
+            c.height.into(),
+            c.h_fov.into(),
+            c.supersample.into(),
+            f64::from(u8::from(c.lens == sensor::json::LensModel::FovLens)),
+        ]),
+        OpticalKind::Lidar(l, b) => {
+            values[0] = 1.;
+            values.extend([
+                l.width as f64,
+                l.height as f64,
+                l.h_fov,
+                l.min_elevation,
+                l.max_elevation,
+                l.near,
+                l.far,
+                b.sample_radius as f64,
+                b.vertical,
+                b.horizontal,
+                mode(b.mode),
+            ]);
+        }
+        OpticalKind::Radar(r) => {
+            values[0] = 2.;
+            values.extend([
+                r.width as f64,
+                r.height as f64,
+                r.fov,
+                r.vertical_fov,
+                r.near,
+                r.far,
+            ]);
+        }
+    }
+    values.push(filters.len() as f64);
+    for f in &filters {
+        let args = f.arguments();
+        values.extend([f.index() as f64, args.len() as f64]);
+        values.extend(args);
+        values.push(f64::from(u8::from(!f.text().is_empty())));
+    }
+    write_image(values.len(), |data| {
+        data.extend(values);
+        Some(())
+    })
+    .unwrap_or(0)
 }
 
 /// Sensor settings: kind, axis, parent, rate, lag, window, launch count,

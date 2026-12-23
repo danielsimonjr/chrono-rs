@@ -1,5 +1,5 @@
-// Replay the EngineSimpleMap and AutomaticTransmissionSimpleMap classes of the
-// HMMWV, Sedan and CityBus models through Wasm: the same CSV as
+// Replay the EngineSimpleMap, EngineSimple and AutomaticTransmissionSimpleMap classes of the ARTcar,
+// BMW E90, CityBus, FEDA, Gator, G500, Generic, HMMWV, Jeep Cherokee and Sedan models through Wasm: the same CSV as
 // models_powertrain.rs. Generator: src/tests/rust/models-powertrain.sh. Each pair
 // is built from the descriptions that createVehicleModels returns.
 // Tolerance, declared before the comparison: 1e-11 relative to max(1, |value|);
@@ -12,7 +12,21 @@ import { createPowertrain, createVehicleModels } from "../web/chrono.mjs";
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const models = await createVehicleModels(module);
-const variants = ["HMMWV", "Sedan", "CityBus"];
+// Engine and transmission classes of each variant, in the order of the generator.
+const variants = [
+    ["ARTcar_EngineSimpleMap", "ARTcar_AutomaticTransmissionSimpleMap"],
+    ["BMW_E90_EngineSimpleMap", "BMW_E90_AutomaticTransmissionSimpleMap"],
+    ["CityBus_EngineSimpleMap", "CityBus_AutomaticTransmissionSimpleMap"],
+    ["FEDA_EngineSimpleMap", "FEDA_AutomaticTransmissionSimpleMap"],
+    ["Gator_EngineSimple", "Gator_AutomaticTransmissionSimple"],
+    ["Gator_EngineSimpleMap", "Gator_AutomaticTransmissionSimpleMap"],
+    ["G500_EngineSimpleMap", "G500_AutomaticTransmissionSimpleMap"],
+    ["Generic_EngineSimpleMap", "Generic_AutomaticTransmissionSimpleMap"],
+    ["Generic_EngineSimple", "Generic_AutomaticTransmissionSimpleMap"],
+    ["HMMWV_EngineSimpleMap", "HMMWV_AutomaticTransmissionSimpleMap"],
+    ["Cherokee_EngineSimpleMap", "Cherokee_AutomaticTransmissionSimpleMap"],
+    ["Sedan_EngineSimpleMap", "Sedan_AutomaticTransmissionSimpleMap"],
+];
 const modes = ["forward", "neutral", "reverse"];
 for (const file of ["models-powertrain.csv", "models-powertrain-shift.csv"]) {
     const rows = (await readFile(new URL(file, import.meta.url), "utf8"))
@@ -24,9 +38,8 @@ for (const file of ["models-powertrain.csv", "models-powertrain-shift.csv"]) {
         if (row[0] !== variant) {
             variant = row[0];
             seen.push(variant);
-            const name = variants[variant];
-            power = await createPowertrain(module, models.json(`${name}_EngineSimpleMap`),
-                models.json(`${name}_AutomaticTransmissionSimpleMap`));
+            const [engine, gearbox] = variants[variant];
+            power = await createPowertrain(module, models.json(engine), models.json(gearbox));
         }
         const [, , mode, throttle, speed, gear] = row;
         const out = power.synchronize(speed, throttle, modes[mode]);
@@ -38,7 +51,10 @@ for (const file of ["models-powertrain.csv", "models-powertrain-shift.csv"]) {
             assert.ok(error < 1e-11, [variants[variant], n, 6 + i, a, e].join(" "));
         });
     }
-    assert.deepEqual(seen, [0, 1, 2]);
+    // The one-gear boxes of ARTcar and Gator_AutomaticTransmissionSimple (variants 0 and 4) have no
+    // shift points to probe.
+    const expected = variants.map((_, i) => i).filter(i => file === "models-powertrain.csv" || (i !== 0 && i !== 4));
+    assert.deepEqual(seen, expected);
     console.log(`${file}: ${rows.length} rows, largest relative error ${worst.toExponential(2)}`);
 }
 assert.throws(() => models.json("Sedan_EngineShafts"),

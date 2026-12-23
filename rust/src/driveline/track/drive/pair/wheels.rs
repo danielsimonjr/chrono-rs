@@ -55,10 +55,10 @@ pub(super) fn parts(mounts: [M113WheelMounts; 2]) -> Option<M113Components> {
     m113_components(Frame::IDENTITY, left, right)
 }
 
-pub(super) fn assemble(parts: &M113Components) -> Wheels {
+pub(super) fn assemble(parts: &M113Components) -> Option<Wheels> {
     let side = |parts: &M113Side, left: bool| {
-        let spec = SinglePinSpec::m113(left);
-        std::array::from_fn(|i| {
+        let spec = SinglePinSpec::m113(left)?;
+        Some(std::array::from_fn(|i| {
             let (wheel, radius) = if i == 5 {
                 (parts.idler.wheel, spec.idler_radius)
             } else {
@@ -72,9 +72,9 @@ pub(super) fn assemble(parts: &M113Components) -> Wheels {
                 radius,
                 ..M113Wheel::default()
             }
-        })
+        }))
     };
-    [side(&parts.left, true), side(&parts.right, false)]
+    Some([side(&parts.left, true)?, side(&parts.right, false)?])
 }
 
 // Sum the external and wheel forces about each incoming shoe center.
