@@ -55,7 +55,7 @@ pub const MAX_MARKERS: usize = if cfg!(target_arch = "wasm32") {
 };
 
 /// Integration schemes of `IntegrationScheme` that this driver runs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Integrator {
     /// `EULER`: one force evaluation, `y += dt f(y)`.
     Euler,
@@ -64,6 +64,35 @@ pub enum Integrator {
     /// `SYMPLECTIC`: `y_tmp = y + dt / 2 f(y)`, then the midpoint step `MidpointStep_D` of y with the rates of
     /// y_tmp: `x += dt (v + v_xsph) + dt^2 a / 2`, `v += dt a`, and an Euler step of the density or the stress.
     Symplectic,
+    /// `IMPLICIT_SPH`: one implicit step of [super::isph::force] (CFD only), with its settings.
+    Implicit(Implicit),
+}
+
+/// The settings of the implicit scheme in `ChFsiParamsSPH`, with the defaults of
+/// ChFsiFluidSystemSPH.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Implicit {
+    /// `LinearSolver_Abs_Tol` (Pa s, default 0) and `LinearSolver_Max_Iter` (default 1000) of the
+    /// Jacobi iteration of the pressure.
+    pub abs_tol: f64,
+    pub max_iter: u32,
+    /// `shifting_beta_implicit` (default 1) and `shifting_xsph_eps` (default 0.5).
+    pub shifting_beta: f64,
+    pub xsph_eps: f64,
+    /// `use_density_based_projection` (default false).
+    pub density_projection: bool,
+}
+
+impl Default for Implicit {
+    fn default() -> Self {
+        Self {
+            abs_tol: 0.,
+            max_iter: 1000,
+            shifting_beta: 1.,
+            xsph_eps: 0.5,
+            density_projection: false,
+        }
+    }
 }
 
 /// The granular material of a CRM problem (`ChFsiFluidSystemSPH::ElasticMaterialProperties`).
@@ -196,6 +225,8 @@ pub struct StepRecord {
     pub half_step: Option<Arrays>,
     /// Force (N) and torque about the body position (N m) of each body, per evaluation.
     pub loads: Vec<Vec<(Vec3, Vec3)>>,
+    /// The velocity and pressure solves of an implicit step.
+    pub solves: Option<(super::isph::Solve, super::isph::Solve)>,
 }
 
 /// The kinematic state of a body: position (m) and orientation of its frame, linear velocity
@@ -240,6 +271,8 @@ pub enum Error {
     Search(grid::SearchError),
     /// A kernel produced a non-finite state or failed its check.
     NotFinite,
+    /// The implicit step rejected the markers (more list entries than it holds).
+    Implicit(super::isph::Error),
 }
 
 /// A running SPH system.
@@ -300,7 +333,20 @@ impl Config {
         let shifting = self
             .shifting
             .is_none_or(|(_, v)| v.iter().all(|x| x.is_finite()));
-        positive.iter().all(|x| x.is_finite() && *x > 0.)
+        // The implicit step runs the fluid problem only (CheckSPHParameters).
+        let implicit = match self.integrator {
+            Integrator::Implicit(s) => {
+                self.problem == Problem::Cfd
+                    && s.abs_tol >= 0.
+                    && s.abs_tol.is_finite()
+                    && s.max_iter <= super::isph::MAX_ITERATIONS
+                    && s.shifting_beta.is_finite()
+                    && s.xsph_eps.is_finite()
+            }
+            _ => true,
+        };
+        implicit
+            && positive.iter().all(|x| x.is_finite() && *x > 0.)
             && finite.iter().all(|x| x.is_finite())
             && self.gravity.is_finite()
             && self.body_force.is_finite()
@@ -823,6 +869,85 @@ impl System {
             Ok(r)
         };
         match c.integrator {
+            Integrator::Implicit(s) => {
+                if c.problem == Problem::Crm {
+                    // CheckSPHParameters: "ISPH not supported for granular CRM problems."
+                    return Err(Error::InvalidInput);
+                }
+                // BCE_Vel_Acc: zero for the walls, the rigid motion of the body for its markers.
+                let mut prescribed = vec![super::isph::Prescribed::default(); n];
+                for id in 0..self.bodies.len() {
+                    let b = &self.bodies[id].state;
+                    for (k, &local) in self.body_range(id).zip(&self.bodies[id].local) {
+                        let velocity =
+                            b.velocity + b.orientation.rotate(b.angular_velocity.cross(local));
+                        prescribed[sorted_of[k]] = super::isph::Prescribed {
+                            velocity,
+                            acceleration: acc[sorted_of[k]],
+                        };
+                    }
+                }
+                let params = super::isph::Params {
+                    kernel: c.kernel,
+                    h: c.h,
+                    h_multiplier: c.kernel.support(),
+                    d0_multiplier: c.h / c.d0,
+                    rho0: c.rho0,
+                    marker_mass: self.marker_mass,
+                    eps_min_dis: c.eps_min_dis,
+                    gravity: c.gravity,
+                    body_force: c.body_force,
+                    base_pressure: c.base_pressure,
+                    abs_tol: s.abs_tol,
+                    max_iter: s.max_iter,
+                    shifting_beta: s.shifting_beta,
+                    xsph_eps: s.xsph_eps,
+                    num_neighbors: super::problem::num_neighbors(c.kernel, c.d0, c.h),
+                    density_projection: s.density_projection,
+                    alpha: 1.2 * 0.01,
+                    periods: c.periods(),
+                };
+                let mut markers = super::isph::Markers {
+                    position: &mut y.position,
+                    velocity: &mut y.velocity,
+                    rho_pres_mu: &mut y.rho_pres_mu,
+                };
+                let out = super::isph::force(
+                    &params,
+                    &mut markers,
+                    &prescribed,
+                    &nb.start,
+                    &nb.list,
+                    dt,
+                    self.compiled_quirks,
+                )
+                .map_err(Error::Implicit)?;
+                self.apply_periodic(&mut y);
+                let r = SortedRates {
+                    deriv: out.deriv.iter().map(|f| [f.x, f.y, f.z, 0.]).collect(),
+                    shift: vec![Vec3::ZERO; n],
+                    d_tau_diag: vec![Vec3::ZERO; n],
+                    d_tau_off: vec![Vec3::ZERO; n],
+                    free_surface: vec![false; n],
+                    volumetric_rate: vec![None; n],
+                };
+                record.rates.push(r.unsorted(&sorted_of));
+                // CalcRigidForces_D sums derivVelRho without the marker mass for ISPH.
+                let loads = (0..self.bodies.len())
+                    .map(|id| {
+                        let center = self.bodies[id].state.position;
+                        let (mut f, mut t) = (Vec3::ZERO, Vec3::ZERO);
+                        for k in self.body_range(id) {
+                            let s = sorted_of[k];
+                            f += out.deriv[s];
+                            t += (y.position[s] - center).cross(out.deriv[s]);
+                        }
+                        (f, t)
+                    })
+                    .collect();
+                record.loads.push(loads);
+                record.solves = Some((out.predictor, out.pressure));
+            }
             Integrator::Rk2 | Integrator::Symplectic => {
                 let mut half = y.clone();
                 let r1 = eval(&mut y, &mut record)?;
@@ -1226,8 +1351,8 @@ impl Config {
     /// of a CRM problem and the gravity of the description, with the density, viscosity, sound
     /// speed and base pressure of `props` ([Problem::from_description]). The computational
     /// domain is left empty for [System::from_problem]. A setting that this driver does not
-    /// honour is refused: a boundary method other than Adami, an integration scheme other than
-    /// Euler and RK2, the variable time step, a proximity search other than at every step, and
+    /// honour is refused: a boundary method other than Adami, the VERLET scheme (which has no
+    /// step), the variable time step, a proximity search other than at every step, and
     /// the consistent discretizations.
     ///
     /// [Problem::from_description]: super::problem::Problem::from_description
@@ -1241,6 +1366,13 @@ impl Config {
             IntegrationScheme::Euler => Integrator::Euler,
             IntegrationScheme::Rk2 => Integrator::Rk2,
             IntegrationScheme::Symplectic => Integrator::Symplectic,
+            // ChParserSphYAML reads no linear solver settings: the Jacobi defaults apply.
+            IntegrationScheme::ImplicitSph => Integrator::Implicit(Implicit {
+                shifting_beta: sph.shifting_beta_implicit,
+                xsph_eps: sph.shifting_xsph_eps,
+                density_projection: sph.use_density_based_projection,
+                ..Implicit::default()
+            }),
             _ => return Err(problem::Error::Unsupported),
         };
         if sph.boundary_method != Method::Adami
@@ -1701,10 +1833,9 @@ mod tests {
             Some((shifting::Method::Xsph, [0.5, 3., 1., 1., 2.9, 2.]))
         );
         assert_eq!(c.density_reinit_steps, 200_000_000);
-        let refused: [fn(&mut SphDescription); 7] = [
+        let refused: [fn(&mut SphDescription); 6] = [
             |d| d.sph.boundary_method = Method::Holmes,
             |d| d.sph.integration_scheme = IntegrationScheme::Verlet,
-            |d| d.sph.integration_scheme = IntegrationScheme::ImplicitSph,
             |d| d.sph.use_variable_time_step = true,
             |d| d.sph.num_proximity_search_steps = 2,
             |d| d.sph.use_consistent_gradient_discretization = true,
@@ -1718,6 +1849,21 @@ mod tests {
                 Err(problem::Error::Unsupported)
             );
         }
+        // IMPLICIT_SPH takes the Jacobi defaults and the shifting settings of the file.
+        let mut e = d.clone();
+        e.sph.integration_scheme = IntegrationScheme::ImplicitSph;
+        e.sph.shifting_beta_implicit = 0.7;
+        e.sph.use_density_based_projection = true;
+        let c = Config::from_description(&e, &props()).unwrap();
+        assert_eq!(
+            c.integrator,
+            Integrator::Implicit(Implicit {
+                shifting_beta: 0.7,
+                xsph_eps: e.sph.shifting_xsph_eps,
+                density_projection: true,
+                ..Implicit::default()
+            })
+        );
         let mut e = d.clone();
         e.sph.density_reinit_steps = -1;
         assert!(Config::from_description(&e, &props()).is_err());

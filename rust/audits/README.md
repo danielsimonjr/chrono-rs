@@ -560,8 +560,9 @@ item or a test that never names the item.
 | [SphBceManager.cu](SphBceManager.cu.tsv) | 15 | 10 | 10 | 10 | 0 |
 | [SphCollisionSystem.cu](SphCollisionSystem.cu.tsv) | 9 | 1 | 1 | 1 | 0 |
 | [SphFluidDynamics.cu](SphFluidDynamics.cu.tsv) | 17 | 1 | 1 | 1 | 0 |
+| [SphForceISPH.cu](SphForceISPH.cu.tsv) | 16 | 9 | 9 | 9 | 0 |
 | [SphForceWCSPH.cu](SphForceWCSPH.cu.tsv) | 21 | 2 | 2 | 2 | 0 |
-| [SphGeneral.cuh](SphGeneral.cuh.tsv) | 55 | 19 | 21 | 19 | 2 |
+| [SphGeneral.cuh](SphGeneral.cuh.tsv) | 55 | 16 | 17 | 16 | 2 |
 | [ChFsiFluidSystemTDPF.h](ChFsiFluidSystemTDPF.h.tsv) | 30 | 4 | 7 | 5 | 0 |
 | [ChFsiInterfaceTDPF.h](ChFsiInterfaceTDPF.h.tsv) | 4 | 1 | 1 | 1 | 0 |
 | [ChFsiSystemTDPF.h](ChFsiSystemTDPF.h.tsv) | 7 | 1 | 2 | 1 | 0 |
@@ -1262,7 +1263,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 25457 | 9902 | 11692 | 11210 | 2266 |
+| **All reviewed declarations** | 25473 | 9908 | 11697 | 11216 | 2266 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

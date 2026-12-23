@@ -1128,18 +1128,34 @@ impl Problem {
 /// length `h` (m). The kernel is [crate::sph::Kernel::value], the `W3h` of SphGeneral.cuh. None for
 /// a sum that is not positive.
 pub fn marker_mass(kernel: Kernel, d0: f64, h: f64, rho0: f64) -> Option<f64> {
+    let sum = lattice(kernel, d0, h).0;
+    let m = rho0 / sum;
+    (sum > 0. && m.is_finite() && m > 0.).then_some(m)
+}
+
+/// `num_neighbors` of `ChFsiFluidSystemSPH::Initialize`: the points of the lattice of
+/// [marker_mass] with a positive kernel value, the center included.
+pub fn num_neighbors(kernel: Kernel, d0: f64, h: f64) -> u32 {
+    lattice(kernel, d0, h).1
+}
+
+// The kernel sum and the count of positive kernel values over the lattice of Initialize.
+fn lattice(kernel: Kernel, d0: f64, h: f64) -> (f64, u32) {
     const IDX: i32 = 10;
-    let mut sum = 0.;
+    let (mut sum, mut count) = (0., 0);
     for i in -IDX..=IDX {
         for j in -IDX..=IDX {
             for k in -IDX..=IDX {
                 let pos = Vec3::new(f64::from(i), f64::from(j), f64::from(k)) * d0;
-                sum += kernel.value(crate::sph::length(pos), h);
+                let w = kernel.value(crate::sph::length(pos), h);
+                sum += w;
+                if w > 0. {
+                    count += 1;
+                }
             }
         }
     }
-    let m = rho0 / sum;
-    (sum > 0. && m.is_finite() && m > 0.).then_some(m)
+    (sum, count)
 }
 
 /// A rigid body of `ChFsiProblemSPH::AddRigidBody(body, geometry, check_embedded)`: the index of

@@ -50,8 +50,12 @@ function options(r, shape, first, patch = false) {
         densityDelta: crm ? null : 0.1, epsMinDistance: 0.01, gravity: [0, 0, crm ? -9.81 : -9.8], freeSurfaceThreshold: 2.4,
         shifting: crm ? null : { method: "xsph", xsph: 0.5 },
         granular: { rheology: r[3] === 1 ? "mcc" : "muOfI", muS: 0.7, mu2: 0.7 },
-        integrator: ["euler", "rk2", "symplectic"][r[4]], layers: r[7], zeroHeight: r[18], box: { size: r.slice(19, 22), sides: SIDES },
-        compiledQuirks: true,
+        integrator: ["euler", "rk2", "symplectic", "implicit"][r[4]], layers: r[7], zeroHeight: r[18],
+        box: { size: r.slice(19, 22), sides: SIDES },
+        // The implicit cases (row 18): case 10 stops the pressure iteration at 1e-5 Pa s, case 11 after 2 iterations with
+        // the compiled self term of the shifting; 9 and 10 take the default without it.
+        implicit: { absTol: r[1] === 10 ? 1e-5 : 0, maxIter: r[1] === 11 ? 2 : 1000 },
+        compiledQuirks: r[4] !== 3 || r[1] === 11,
         patch: patch ? { buffer: 0.07, shift: 0.02, compiledQuirks: true } : null,
         bodies: shape ? [{ ...(first ? bodyState(first.slice(3)) : { pos: r.slice(22, 25) }),
             shapes: [{ kind: shape[2] === 1 ? "cylinder" : "sphere", center: shape.slice(3, 6), radius: shape[6], length: shape[7] }] }] : [],
@@ -92,6 +96,12 @@ async function replayCase(id) {
     assert.deepEqual(head.slice(16, 18), crm ? [1700, 1e-3] : [1000, 1]);
     assert.ok(Number.isInteger(head[10]));
     let checked = 1;
+    // Row 18 of an implicit case: the settings of options() and num_neighbors (27 lattice points within 2 h = 2 d0).
+    for (const r of mine.filter(r => r[0] === 18)) {
+        const o = options(head);
+        assert.deepEqual(r.slice(2), [o.implicit.absTol, o.implicit.maxIter, 1, 0.5, Number(o.compiledQuirks), 27], `case ${id} settings`);
+        checked++;
+    }
     const shape = mine.find(r => r[0] === 16);
     if (shape) {
         const wheel = shape[2] === 1;
@@ -137,6 +147,13 @@ async function replayCase(id) {
         run.step(dt, { record: true });
         const at = tag => mine.filter(r => r[0] === tag && r[2] === step);
         const rows10 = at(10), rows11 = at(11), rows12 = at(12), rows13 = at(13), rows14 = at(14);
+        // The Jacobi solves: iteration counts exactly, the last change to 1e-6 of itself (a difference of near iterates).
+        for (const r of at(19)) {
+            const { velocity: v, pressure: p } = run.record("solves"), what = `case ${id} step ${step} solves`;
+            assert.deepEqual([v.iterations, p.iterations], [r[3], r[5]], what);
+            for (const [x, e] of [[v.residual, r[4]], [p.residual, r[6]]]) assert.ok(Math.abs(x - e) <= 1e-6 * Math.abs(e), `${what}: ${x} ${e}`);
+            checked++;
+        }
         if (rows10.length) {
             const b = run.record("boundary"), published = run.state().markers;
             for (const r of rows10) {
@@ -195,7 +212,7 @@ async function replayCase(id) {
 
 let checked = 0;
 // Case 2 (d0 = 0.01 m, 131099 markers) is above the Wasm marker limit of 2^15 and is rejected; the native replay covers it.
-for (const id of [0, 1, 3, 4, 5, 6, 7, 8]) checked += await replayCase(id);
+for (const id of [0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11]) checked += await replayCase(id);
 const caseRows = id => all.filter(r => r[1] === id);
 const caseOptions = id => options(caseRows(id).find(r => r[0] === 1), caseRows(id).find(r => r[0] === 16));
 await assert.rejects(createSphRun(module, caseOptions(2)));
@@ -273,4 +290,23 @@ for (const [h, accepted] of [[1.55, true], [1.6, false]]) {
         assert.ok(memory.buffer.byteLength < 96 * 2 ** 20);
     }
 }
-console.log(`sph_run: ${checked} rows, largest relative error ${largest()}, memory at the largest system ${peak} bytes, ${widest} at the widest support`);
+// The implicit step holds six values per neighbor entry and accepts 2^19 entries in Wasm (isph::MAX_ENTRIES). A 24^3
+// fluid box (13824 markers, at most 33 entries each at h = spacing) steps below 96 MiB; the largest system (2^15 markers,
+// about 2^20 entries) is refused at the step, before the operators are allocated, and keeps its state.
+let implicitPeak = 0;
+for (const [size, accepted] of [[23, true], [31, false]]) {
+    const run = await createSphRun(module, { ...big, integrator: "implicit", implicit: { maxIter: 20 }, box: { size: [size, size, size], sides: 0 } });
+    const start = JSON.stringify(run.state());
+    if (accepted) {
+        run.step(1e-3, { record: true });
+        assert.equal(run.record("solves").pressure.iterations, 20);
+        implicitPeak = memory.buffer.byteLength;
+        assert.ok(implicitPeak < 96 * 2 ** 20, `memory ${implicitPeak}`);
+    } else {
+        assert.throws(() => run.step(1e-3));
+        assert.equal(JSON.stringify(run.state()), start);
+    }
+}
+await assert.rejects(createSphRun(module, { ...big, integrator: "implicit", implicit: { maxIter: 10001 } }));
+await assert.rejects(createSphRun(module, { ...big, problem: "crm", integrator: "implicit" }));
+console.log(`sph_run: ${checked} rows, largest relative error ${largest()}, memory at the largest system ${peak} bytes, ${widest} at the widest support, ${implicitPeak} for the implicit step`);

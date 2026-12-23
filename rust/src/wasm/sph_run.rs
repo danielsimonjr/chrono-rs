@@ -15,7 +15,10 @@ use crate::{
         boundary::Problem as Physics,
         crm::{Rheology, Viscosity},
         problem::{Grid, ParticleProperties, Problem},
-        run::{Arrays, BodyState, Config, Granular, Integrator, ProblemBody, StepRecord, System},
+        run::{
+            Arrays, BodyState, Config, Granular, Implicit, Integrator, ProblemBody, StepRecord,
+            System,
+        },
         shifting::Method,
         Eos, Kernel,
     },
@@ -23,7 +26,7 @@ use crate::{
 use std::cell::RefCell;
 
 /// Values of the configuration block of [sph_run_create].
-pub const CONFIG_VALUES: usize = 41;
+pub const CONFIG_VALUES: usize = 45;
 /// Values per body row and per shape row.
 const BODY_WIDTH: usize = 21;
 const SHAPE_WIDTH: usize = 11;
@@ -53,7 +56,9 @@ fn v3(a: &[f64]) -> Vec3 {
 /// (0..2), artificial viscosity, delta-SPH flag, delta, eps, gravity (3), body force (3),
 /// free-surface threshold, shifting method (0 none, 1 PPST, 2 XSPH, 3 PPST_XSPH, 4 DIFFUSION,
 /// 5 DIFFUSION_XSPH) with its six coefficients, rheology (0 mu(I), 1 MCC), E, nu, mu_s, mu_2,
-/// I0, diameter, cohesion, M, kappa, lambda, v_lambda, integrator (0 Euler, 1 RK2, 2 SYMPLECTIC).
+/// I0, diameter, cohesion, M, kappa, lambda, v_lambda, integrator (0 Euler, 1 RK2, 2 SYMPLECTIC,
+/// 3 IMPLICIT_SPH), and for the implicit step the absolute tolerance, the iteration limit,
+/// shifting_beta_implicit and the density-projection flag.
 fn config(v: &[f64]) -> Option<Config> {
     let v: &[f64; CONFIG_VALUES] = v.try_into().ok()?;
     if !v.iter().all(|x| x.is_finite()) {
@@ -115,7 +120,16 @@ fn config(v: &[f64]) -> Option<Config> {
             mcc_lambda: v[38],
             mcc_v_lambda: v[39],
         },
-        integrator: [Integrator::Euler, Integrator::Rk2, Integrator::Symplectic][pick(v[40], 3)?],
+        integrator: match pick(v[40], 4)? {
+            3 => Integrator::Implicit(Implicit {
+                abs_tol: v[41],
+                max_iter: u32::try_from(index(v[42])?).ok()?,
+                shifting_beta: v[43],
+                xsph_eps: v[22],
+                density_projection: v[44] != 0.,
+            }),
+            k => [Integrator::Euler, Integrator::Rk2, Integrator::Symplectic][k],
+        },
         domain_min: Vec3::ZERO,
         domain_max: Vec3::ZERO,
         periodic: [false; 3],
@@ -527,7 +541,8 @@ pub extern "C" fn sph_run_state() -> i32 {
 /// `stage` (0 or 1), in original marker order: part 0 the state after the boundary kernel (19
 /// values per marker as [sph_run_state]), 1 the rates (acceleration and density rate, shifting
 /// velocity, stress rates: 13 values per marker), 2 the state after the RK2 half step (19 per
-/// marker, stage ignored), 3 the body loads (6 per body). Returns the number of values, or -1
+/// marker, stage ignored), 3 the body loads (6 per body), 4 the Jacobi solves of an implicit step
+/// (iterations and last change of the velocity, then of the pressure; stage ignored). Returns the number of values, or -1
 /// without a record or for a part or stage that the record lacks.
 #[no_mangle]
 pub extern "C" fn sph_run_record(part: u32, stage: usize) -> i32 {
@@ -559,6 +574,15 @@ pub extern "C" fn sph_run_record(part: u32, stage: usize) -> i32 {
                 for &(f, t) in r.loads.get(stage)? {
                     out.extend([f.x, f.y, f.z, t.x, t.y, t.z]);
                 }
+            }
+            4 => {
+                let (v, p) = r.solves?;
+                out.extend([
+                    f64::from(v.iterations),
+                    v.residual,
+                    f64::from(p.iterations),
+                    p.residual,
+                ]);
             }
             _ => return None,
         }

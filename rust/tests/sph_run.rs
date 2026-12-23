@@ -29,7 +29,7 @@ use chrono_rs::{
         boundary::Problem as Physics,
         crm::{Rheology, Viscosity},
         problem::{box_side, Grid, ParticleProperties, Problem, Shape, ALL_SIDES},
-        run::{BodyState, Config, Granular, Integrator, ProblemBody, System},
+        run::{BodyState, Config, Granular, Implicit, Integrator, ProblemBody, System},
         shifting::Method,
         Eos, Kernel,
     },
@@ -129,7 +129,15 @@ fn config(r: &[f64]) -> Config {
         free_surface_threshold: 2.4,
         shifting: (!crm).then_some((Method::Xsph, [0.5, 3., 1., 1., 3., 2.])),
         granular,
-        integrator: if r[4] == 2. {
+        // The implicit cases of sph-run.sh: case 10 stops the pressure iteration at 1e-5 Pa s,
+        // case 11 after 2 iterations; the others keep the defaults of ChFsiFluidSystemSPH.
+        integrator: if r[4] == 3. {
+            Integrator::Implicit(Implicit {
+                abs_tol: if r[1] == 10. { 1e-5 } else { 0. },
+                max_iter: if r[1] == 11. { 2 } else { 1000 },
+                ..Implicit::default()
+            })
+        } else if r[4] == 2. {
             Integrator::Symplectic
         } else if r[4] == 1. {
             Integrator::Rk2
@@ -254,6 +262,30 @@ fn replay_case(all: &[Vec<f64>], case: f64, max_steps: usize) -> usize {
     let mut terrain = (!moves.is_empty()).then(|| patch(head, &config(head)));
     let (mut sys, steps) = build(head, shape, motion.first().copied(), terrain.as_ref());
     let crm = sys.config().problem == Physics::Crm;
+    // Row 18 of an implicit case: its solver settings, the compiled self term of the shifting and
+    // num_neighbors of Initialize.
+    let mut checked = 1;
+    if let Some(r) = mine.iter().find(|r| r[0] == 18.) {
+        let Integrator::Implicit(s) = sys.config().integrator else {
+            panic!("case {case}: settings of an implicit step");
+        };
+        assert_eq!(
+            &r[2..6],
+            &[
+                s.abs_tol,
+                f64::from(s.max_iter),
+                s.shifting_beta,
+                s.xsph_eps
+            ]
+        );
+        let c = sys.config();
+        assert_eq!(
+            r[7],
+            f64::from(chrono_rs::sph::problem::num_neighbors(c.kernel, c.d0, c.h))
+        );
+        sys.set_compiled_quirks(r[6] == 1.);
+        checked += 1;
+    }
     let (nf, nw) = (sys.num_fluid(), sys.num_wall());
     assert_eq!(nf, head[11] as usize, "fluid count");
     assert_eq!(nw, head[12] as usize, "wall count");
@@ -275,7 +307,6 @@ fn replay_case(all: &[Vec<f64>], case: f64, max_steps: usize) -> usize {
     close(head[15], cs, "sound speed");
     assert_eq!((head[16], head[17]), (rho0, if crm { 1e-3 } else { 1. }));
     assert_eq!(head[10].fract(), 0.);
-    let mut checked = 1;
     // The body shape: the sphere of sphere_drop off the body position, or the wheel of the
     // radius of the case row, 0.04 m long.
     if let Some(s) = shape {
@@ -409,6 +440,21 @@ fn replay_case(all: &[Vec<f64>], case: f64, max_steps: usize) -> usize {
             );
             checked += 1;
         }
+        // The Jacobi solves of an implicit step: the iteration counts exactly; the largest change
+        // of the last iteration, a difference of nearly equal iterates, to 1e-6 of itself.
+        for r in at(19.) {
+            let (v, p) = rec.solves.unwrap();
+            let what = format!("case {case} step {step} solves");
+            assert_eq!(
+                (f64::from(v.iterations), f64::from(p.iterations)),
+                (r[3], r[5]),
+                "{what}"
+            );
+            for (x, e) in [(v.residual, r[4]), (p.residual, r[6])] {
+                assert!((x - e).abs() <= 1e-6 * e.abs(), "{what}: {x} against {e}");
+            }
+            checked += 1;
+        }
         for r in mine.iter().filter(|r| r[0] == 14. && r[2] == step as f64) {
             let (f, t) = rec.loads[r[3] as usize][0];
             let what = format!("case {case} step {step} load stage {}", r[3]);
@@ -469,6 +515,24 @@ fn sphere_tank_symplectic() {
 fn granular_block_symplectic() {
     let n = replay_case(&rows(), 8., usize::MAX);
     println!("case 8: {n} rows, largest relative error {:e}", largest());
+}
+
+#[test]
+fn sphere_tank_implicit() {
+    let n = replay_case(&rows(), 9., usize::MAX);
+    println!("case 9: {n} rows, largest relative error {:e}", largest());
+}
+
+#[test]
+fn sphere_tank_implicit_tolerance() {
+    let n = replay_case(&rows(), 10., usize::MAX);
+    println!("case 10: {n} rows, largest relative error {:e}", largest());
+}
+
+#[test]
+fn sphere_tank_implicit_iteration_limit() {
+    let n = replay_case(&rows(), 11., usize::MAX);
+    println!("case 11: {n} rows, largest relative error {:e}", largest());
 }
 
 #[test]
