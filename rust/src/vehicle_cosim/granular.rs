@@ -71,8 +71,12 @@ pub(crate) enum Layout {
 /// at most extent / delta + 2 points along each axis; a close packing (and a
 /// Poisson disk, which is sparser) rows at delta, delta sqrt(3)/2 and
 /// delta sqrt(2/3) along X, Y and Z. A bed without particles is refused.
+/// With `single` the grid and close-packing samplers run in `float`
+/// (`ChSampler<float>` of the DEM node), otherwise in `double`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn sample_bed(
     sampling: Sampling,
+    single: bool,
     seed: u64,
     delta: f64,
     center: [f64; 2],
@@ -102,7 +106,11 @@ pub(crate) fn sample_bed(
         let volume = Volume::Box(h);
         match sampling {
             Sampling::PoissonDisk => sampling::poisson(c, volume, delta, seed),
+            Sampling::HcpPack if single => sampling::hcp_single(c, volume, delta),
             Sampling::HcpPack => sampling::hcp(c, volume, delta),
+            Sampling::RegularGrid if single => {
+                sampling::grid_single(c, volume, Vec3::new(delta, delta, delta))
+            }
             Sampling::RegularGrid => sampling::grid(c, volume, Vec3::new(delta, delta, delta)),
         }
         .ok_or_else(spec_error)
@@ -312,6 +320,7 @@ mod tests {
         };
         let r = sample_bed(
             Sampling::RegularGrid,
+            false,
             0,
             0.01,
             [0., 0.],
@@ -335,6 +344,7 @@ mod tests {
         let half = [5e5, 5e5];
         let r = sample_bed(
             Sampling::HcpPack,
+            false,
             0,
             0.04,
             [0., 0.],

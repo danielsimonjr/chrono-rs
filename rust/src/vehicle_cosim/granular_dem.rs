@@ -11,8 +11,8 @@
 //! torque about its origin, both in the absolute frame
 //! (`CollectMeshContactForces`).
 //!
-//! As in the C++, the sampling runs on the `float` radius and separation and
-//! the particle positions are `float`. Grains and walls share the Hertz
+//! As in the C++, the grid and close-packing samplers run in `float` on the
+//! `float` radius and separation, and the particle positions are `float`. Grains and walls share the Hertz
 //! coefficients Kn, Gn, Kt, Gt and the static friction of the terrain material
 //! (`SetMatPropertiesInternal`); cohesion and adhesion are zero. The mesh
 //! contacts of the C++ use the composite of the terrain material and the first
@@ -252,8 +252,10 @@ impl GranularDemTerrain {
         [r, delta, dim_z].map(f64::from)
     }
 
-    /// The particle centers of `Construct` (rounded to `float`), after an
-    /// upper estimate of their number against [MAX_PARTICLES].
+    /// The particle centers of `Construct`, after an upper estimate of their
+    /// number against [MAX_PARTICLES]: the grid and close-packing samplers
+    /// run in `float` as `ChSampler<float>`; the Poisson disk (whose C++
+    /// random sequence is not reproduced) runs in `double`, rounded to `float`.
     pub fn sample(&self) -> Result<Vec<Vec3>, CosimError> {
         self.validate()?;
         let [r, delta, dim_z] = self.construct_lengths();
@@ -273,6 +275,7 @@ impl GranularDemTerrain {
         };
         let mut points = sample_bed(
             self.sampling,
+            true,
             self.seed,
             delta,
             [0., 0.],

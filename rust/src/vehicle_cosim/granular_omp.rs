@@ -280,6 +280,7 @@ impl GranularOmpTerrain {
         };
         sample_bed(
             self.sampling,
+            false,
             self.seed,
             self.delta(),
             [hx, 0.],

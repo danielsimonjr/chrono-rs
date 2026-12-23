@@ -9,7 +9,7 @@ import { createGranularDemTerrain } from "../web/chrono.mjs";
 const wasm = readFileSync(process.argv[2]);
 const table = readFileSync(new URL("vehicle-cosim-granular-dem.csv", import.meta.url), "utf8").trim().split("\n");
 // Declared before comparing; see vehicle_cosim_granular_dem.rs.
-const POSITION = 1.2e-7, DENSITY = 1e-6;
+const POSITION = 0, DENSITY = 1e-15;
 const MIB = 1 << 20;
 // The contact material of data/vehicle/cosim/tire/RigidTire_mesh_coarse.json.
 const TIRE = { friction: 0.9, restitution: 0.1, youngModulus: 2e7, poissonRatio: 0.3, kn: 2e5, gn: 40, kt: 2e5, gt: 20 };
