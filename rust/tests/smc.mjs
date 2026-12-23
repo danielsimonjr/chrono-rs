@@ -36,7 +36,11 @@ const upper = { kn: 10240, kt: 2176, gn: 12, gt: 6, adhesion: 0.75, adhesionDmt:
     assert.deepEqual(world.checkpoint(), legacy);
     world.setNsc();
     const hard = world.checkpoint();
-    assert.throws(() => world.setSmc({ model: "plainCoulomb" }), RangeError);
+    // SMC replaces NSC contacts, and NSC replaces SMC again.
+    world.setSmc({ model: "plainCoulomb" });
+    assert.equal(world.smc().model, "plainCoulomb");
+    world.setNsc();
+    assert.equal(world.smc(), null);
     assert.deepEqual(world.checkpoint(), hard);
     world.setNsc(null);
 
@@ -56,7 +60,11 @@ const upper = { kn: 10240, kt: 2176, gn: 12, gt: 6, adhesion: 0.75, adhesionDmt:
     world.smc().model = "plainCoulomb";
     assert.deepEqual(world.smc(), { ...defaults, model: "hooke" });
     const active = world.checkpoint();
-    assert.throws(() => world.setNsc(), RangeError);
+    // NSC makes the system a ChSystemNSC and replaces SMC; SMC replaces it again.
+    world.setNsc();
+    assert.equal(world.smc(), null);
+    world.setSmc({ model: "hooke" });
+    assert.deepEqual(world.checkpoint(), active);
     for (const bad of [0, false, "hertz", [], { model: null }, { model: "Hooke" }, { adhesion: "Perko" },
         { useMaterialProperties: 1 }, { oneStep: null }, { oneStep: 0 }, { kn: 1 }]) {
         assert.throws(() => world.setSmc(bad), RangeError);

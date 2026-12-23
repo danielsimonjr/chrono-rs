@@ -23,7 +23,6 @@ const near3 = (v, expected) => expected.forEach((x, i) => near(v[i], x));
     assert.deepEqual(world.hertzMaterial(i), defaults);
     world.setHertz(true);
     const active = world.checkpoint();
-    assert.throws(() => world.setNsc(), RangeError);
     for (const bad of [undefined, null, 0, 1, "true", {}, []]) {
         assert.throws(() => world.setHertz(bad), RangeError);
     }
@@ -42,7 +41,11 @@ const near3 = (v, expected) => expected.forEach((x, i) => near(v[i], x));
     assert.deepEqual(world.checkpoint(), legacy);
     world.setNsc();
     const hard = world.checkpoint();
-    assert.throws(() => world.setHertz(true), RangeError);
+    // Hertz forces make the system a ChSystemSMC and replace NSC; NSC replaces them again.
+    world.setHertz(true);
+    assert.deepEqual(world.checkpoint(), active);
+    world.setNsc();
+    assert.equal(world.hertz(), false);
     assert.deepEqual(world.checkpoint(), hard);
     world.setNsc(null);
 

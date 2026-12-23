@@ -3350,6 +3350,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const speed = wasm.max_penetration_recovery_speed();
             return speed < 0 ? null : speed;
         },
+        // A ChSystemNSC: replaces SMC contacts. null disables NSC contacts.
         setNsc(material = {}) {
             if (material === null) {
                 check(wasm.set_nsc(false, 0, 0, 0, 0, 0));
@@ -3357,6 +3358,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             }
             check(wasm.set_nsc(true, ...nscParameters(material)));
         },
+        // The linear penalty contact law, neither NSC nor SMC.
+        setSpringDamper() { wasm.set_spring_damper(); },
         setHertz(enabled) {
             check(typeof enabled === "boolean" && wasm.set_hertz?.(enabled));
         },

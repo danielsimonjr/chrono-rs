@@ -1192,9 +1192,8 @@ impl System {
         }
     }
 
-    /// Enable material-based Hertz forces with one-step tangential slip.
-    /// Disable hard contact with `set_nsc(None)` before enabling this law.
-    /// With both modes disabled, the original linear penalty law applies.
+    /// Enable material-based Hertz forces with one-step tangential slip ([Self::set_smc] with the default
+    /// settings), replacing NSC contacts. Disabling it leaves the linear penalty law of [Self::set_spring_damper].
     pub fn set_hertz(&mut self, enabled: bool) -> bool {
         self.set_smc(enabled.then(Smc::default))
     }
@@ -1204,18 +1203,28 @@ impl System {
         self.smc.is_some_and(|s| s.model == SmcModel::Hertz)
     }
 
-    /// Select a smooth contact law. Clear NSC before enabling SMC.
-    /// Invalid settings leave the active law unchanged.
-    /// Disabling SMC also removes the force law of [Self::set_smc_force_law].
+    /// Select a smooth contact law, which makes the system a ChSystemSMC: it replaces NSC contacts. Invalid settings
+    /// leave the active law unchanged. Disabling SMC also removes the force law of [Self::set_smc_force_law].
     pub fn set_smc(&mut self, settings: Option<Smc>) -> bool {
-        if settings.is_some_and(|s| self.nsc.is_some() || !s.valid()) {
+        if settings.is_some_and(|s| !s.valid()) {
             return false;
+        }
+        if settings.is_some() {
+            self.nsc = None;
         }
         self.smc = settings;
         if settings.is_none() {
             self.smc_force = None;
         }
         true
+    }
+
+    /// Select the linear penalty contact law of [Self::contact_stiffness] and [Self::contact_damping], with the
+    /// friction of [Self::set_friction]: no NSC and no SMC contacts. This law is neither ChSystemNSC nor ChSystemSMC.
+    pub fn set_spring_damper(&mut self) {
+        self.nsc = None;
+        self.smc = None;
+        self.smc_force = None;
     }
 
     pub fn smc(&self) -> Option<Smc> {
@@ -1271,11 +1280,16 @@ impl System {
         self.smc_force
     }
 
-    /// Use hard contact impulses. Passing None restores the existing penalty
-    /// settings. Invalid material values leave the current model unchanged.
+    /// Use hard contact impulses (a ChSystemNSC), replacing SMC contacts. Passing None disables NSC contacts: with
+    /// SMC disabled too, the linear penalty law of [Self::set_spring_damper] applies. Invalid material values leave
+    /// the current model unchanged.
     pub fn set_nsc(&mut self, material: Option<Nsc>) -> bool {
-        if material.is_some_and(|m| self.smc.is_some() || !m.valid()) {
+        if material.is_some_and(|m| !m.valid()) {
             return false;
+        }
+        if material.is_some() {
+            self.smc = None;
+            self.smc_force = None;
         }
         self.nsc = material;
         true

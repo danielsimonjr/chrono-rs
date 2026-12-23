@@ -2531,8 +2531,10 @@ impl System {
         let mut r = Reader::new(bytes, TAG)?;
         let time = r.f64()?;
         let mut system = Self::new(r.vec3()?);
-        // A record without the mesh mode tag is in the automatic mode.
+        // A record without the mesh mode tag is in the automatic mode, and one without the NSC or SMC section uses
+        // the linear penalty law.
         system.mesh_contact_mode = MeshContactMode::Auto;
+        system.set_spring_damper();
         system.time = time;
         system.contact_stiffness = r.f64()?;
         system.contact_damping = r.f64()?;
