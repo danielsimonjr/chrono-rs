@@ -16,7 +16,8 @@
 //! and the `DoubleWishboneReduced` of the HMMWV and mrole (`models-reduced.sh`)
 //! (`models-wishbones.sh`), the `MultiLink` suspension
 //! (`models-multilink.sh`), the `LeafspringAxle` and `ToeBarLeafspringAxle`
-//! of the CityBus and UAZBUS (`models-leafsprings.sh`), for the ARTcar, BMW
+//! of the CityBus and UAZBUS and the `SAELeafspringAxle` of the UAZBUS
+//! (`models-leafsprings.sh`), for the ARTcar, BMW
 //! E90, CityBus, FEDA, Gator, G500, Generic, HMMWV, Jeep Cherokee, Sedan, MAN
 //! (5t, 7t, 10t), mrole and UAZBUS models, and the tracked
 //! parts, track assemblies and vehicles of the M113 and Marder models
@@ -354,7 +355,7 @@ mod tests {
     #[test]
     fn every_class_renders() {
         let names = classes();
-        assert_eq!(names.len(), 276);
+        assert_eq!(names.len(), 277);
         // [rows] skips a line that it cannot split, so count the lines.
         let lines: usize = TABLES.iter().map(|t| t.lines().count()).sum();
         assert_eq!(rows().count(), lines);

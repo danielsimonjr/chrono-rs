@@ -841,7 +841,7 @@ test evidence can still have an implementation.
 | [UAZBUS_RigidTire.h](UAZBUS_RigidTire.h.tsv) | 6 | 0 | 0 | 0 |
 | [UAZBUS_RotaryArm.h](UAZBUS_RotaryArm.h.tsv) | 9 | 0 | 0 | 0 |
 | [UAZBUS_SAE.h](UAZBUS_SAE.h.tsv) | 30 | 30 | 30 | 30 |
-| [UAZBUS_SAELeafspringAxle.h](UAZBUS_SAELeafspringAxle.h.tsv) | 29 | 29 | 29 | 29 |
+| [UAZBUS_SAELeafspringAxle.h](UAZBUS_SAELeafspringAxle.h.tsv) | 29 | 0 | 0 | 0 |
 | [UAZBUS_SAEToeBarLeafspringAxle.h](UAZBUS_SAEToeBarLeafspringAxle.h.tsv) | 38 | 38 | 38 | 38 |
 | [UAZBUS_SAEVehicle.h](UAZBUS_SAEVehicle.h.tsv) | 17 | 17 | 17 | 17 |
 | [UAZBUS_TMeasyTire.h](UAZBUS_TMeasyTire.h.tsv) | 18 | 8 | 8 | 8 |
@@ -1260,7 +1260,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 25009 | 9553 | 11222 | 10426 |
+| **All reviewed declarations** | 25009 | 9524 | 11193 | 10397 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

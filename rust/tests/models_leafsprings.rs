@@ -1,13 +1,20 @@
 //! CityBus_LeafspringAxle, and the block of UAZBUS_LeafspringAxle,
-//! CityBus_ToeBarLeafspringAxle and UAZBUS_ToeBarLeafspringAxle, against their
-//! descriptions in [chrono_rs::vehicle_models], read by the existing LeafSpec
-//! reader. Generator: src/tests/rust/models-leafsprings.sh.
+//! CityBus_ToeBarLeafspringAxle, UAZBUS_ToeBarLeafspringAxle and
+//! UAZBUS_SAELeafspringAxle, against their descriptions in
+//! [chrono_rs::vehicle_models], read by the existing LeafSpec and SaeSpec
+//! readers. Generator: src/tests/rust/models-leafsprings.sh.
 //! models-leafsprings.csv: variant, then 33 values (see the generator).
 //! models-leafsprings-toebar.csv: variant, then the 33 values of the knuckle,
 //! tierod and draglink of a toe-bar class. models-leafsprings-forces.csv:
 //! variant, element (0 spring, 1 shock), length, velocity, force of the class
 //! functor and force of the functor that the C++ JSON template builds from
-//! the description.
+//! the description. models-leafsprings-sae.csv: variant, then the five leaf
+//! points, and the mass and inertia of the front and rear leaves, the half
+//! clamp and the shackle of an SAE class. models-leafsprings-sae-torques.csv:
+//! variant, spring (0 lateral A, 1 lateral B, 2 vertical A, 3 vertical B),
+//! angle [rad], rate [rad/s], torque of the class functor and of the functor
+//! that the C++ template builds [N.m]; the port torque is read from the
+//! rotational spring that SaeSpec installs on the left side.
 //!
 //! The port force law must give the class force at every sample. The stop
 //! curve of CityBus_SpringForceRear (and of its copies in the other three
@@ -18,19 +25,36 @@
 //! column 6, is reported where it differs; it is not compared.
 //!
 //! Tolerance, declared before the comparison: geometry exact (the numbers are
-//! copied); forces 1e-12 relative to max(1, |force|).
-use chrono_rs::{axle::LeafSpec, math::Vec3, vehicle_models};
+//! copied); forces and torques 1e-12 relative to max(1, |value|).
+use chrono_rs::{
+    axle::{LeafSpec, SaeSpec},
+    coupled::Couplings,
+    math::{Quat, Vec3},
+    physics::{Body, System},
+    shaft::checkpoint::Train,
+    vehicle_models,
+};
 
 const TOLERANCE: f64 = 1e-12;
 /// Classes of the variants, in the order of the generator.
-const CLASSES: [&str; 4] = [
+const CLASSES: [&str; 5] = [
     "CityBus_LeafspringAxle",
     "UAZBUS_LeafspringAxle",
     "CityBus_ToeBarLeafspringAxle",
     "UAZBUS_ToeBarLeafspringAxle",
+    "UAZBUS_SAELeafspringAxle",
 ];
+/// The SAE variant, read by SaeSpec, whose base is a LeafSpec.
+const SAE: usize = 4;
+
+fn sae() -> SaeSpec {
+    SaeSpec::from_json(&vehicle_models::json(CLASSES[SAE]).unwrap()).unwrap()
+}
 
 fn spec(variant: usize) -> LeafSpec {
+    if variant == SAE {
+        return sae().base;
+    }
     LeafSpec::from_json(&vehicle_models::json(CLASSES[variant]).unwrap()).unwrap()
 }
 
@@ -95,7 +119,7 @@ fn model_leafspring_matches_cpp() {
         assert_eq!(row[0], n as f64);
         let s = spec(n);
         // Variants 2 and 3 are the toe-bar classes.
-        assert_eq!(s.steering.is_some(), n >= 2, "{}", CLASSES[n]);
+        assert_eq!(s.steering.is_some(), n == 2 || n == 3, "{}", CLASSES[n]);
         let actual = values(&s);
         assert_eq!(actual.len(), 33);
         for (i, a) in actual.iter().enumerate() {
@@ -143,9 +167,84 @@ fn model_leafspring_forces_match_cpp() {
         );
         gaps += usize::from((class - template).abs() > TOLERANCE * class.abs().max(1.));
     }
-    assert_eq!(text.lines().count(), 4 * 65);
+    assert_eq!(text.lines().count(), CLASSES.len() * 65);
     eprintln!(
         "{} forces, largest relative error {worst:e}; the C++ template differs at {gaps} samples",
         text.lines().count()
     );
+}
+
+#[test]
+fn model_sae_parts_and_torques_match_cpp() {
+    let s = sae();
+    let rows = rows(include_str!("models-leafsprings-sae.csv"));
+    assert_eq!(rows.len(), 1);
+    assert_eq!((rows[0].len(), rows[0][0]), (32, SAE as f64));
+    let mut v = Vec::new();
+    for p in [
+        s.front_hanger,
+        s.rear_hanger,
+        s.clamps[0],
+        s.clamps[1],
+        s.shackle,
+    ] {
+        xyz(&mut v, p);
+    }
+    for part in [s.leaves[0], s.leaves[1], s.half_clamp, s.shackle_body] {
+        v.push(part.mass);
+        xyz(&mut v, part.inertia);
+    }
+    assert_eq!(v, rows[0][1..]);
+    // The SAE reader rejects a description without its leaf.
+    let text = vehicle_models::json(CLASSES[SAE]).unwrap();
+    assert!(SaeSpec::from_json(&text.replace("\"Leafspring\"", "\"Leaf\"")).is_none());
+
+    let mut world = System::new(Vec3::ZERO);
+    let mut chassis = Body::new(1500., Vec3::ZERO).unwrap();
+    chassis.fixed = true;
+    world.add_body(chassis);
+    let (mut train, mut links) = (Train::default(), Couplings::default());
+    let axle = s
+        .install(
+            &mut world,
+            &mut train,
+            &mut links,
+            0,
+            Vec3::ZERO,
+            [0.; 2],
+            None,
+        )
+        .unwrap();
+    let side = axle.sides[0];
+    let springs = [
+        (side.lateral[0], axle.base.tube, Vec3::Z),
+        (side.lateral[1], axle.base.tube, Vec3::Z),
+        (side.vertical[0], side.leaves[0], -Vec3::Y),
+        (side.vertical[1], side.leaves[1], -Vec3::Y),
+    ];
+    let text = include_str!("models-leafsprings-sae-torques.csv");
+    let mut worst = 0_f64;
+    for row in self::rows(text) {
+        assert_eq!((row.len(), row[0]), (6, SAE as f64));
+        let [angle, rate, class] = [row[2], row[3], row[4]];
+        assert_eq!(class, row[5], "the C++ template gives the class torque");
+        let (id, other, axis) = springs[row[1] as usize];
+        let body = world.body_mut(other).unwrap();
+        body.orientation = Quat::from_axis_angle(axis, angle);
+        body.angular_velocity = rate * axis;
+        let spring = *world.torsion(id).unwrap();
+        let torque = spring.loads(world.bodies()).unwrap()[1].2.dot(axis);
+        let err = (torque - class).abs() / class.abs().max(1.);
+        worst = worst.max(err);
+        assert!(
+            err < TOLERANCE,
+            "spring {} at {angle} rad, {rate} rad/s: {torque} against {class}",
+            row[1]
+        );
+        let body = world.body_mut(other).unwrap();
+        body.orientation = Quat::IDENTITY;
+        body.angular_velocity = Vec3::ZERO;
+    }
+    assert_eq!(text.lines().count(), 48);
+    eprintln!("48 SAE torques, largest relative error {worst:e}");
 }
