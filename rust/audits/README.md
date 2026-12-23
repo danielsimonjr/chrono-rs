@@ -953,7 +953,7 @@ item or a test that never names the item.
 | [ChConstraintRigidRigid.h](ChConstraintRigidRigid.h.tsv) | 20 | 2 | 2 | 2 | 12 |
 | [ChConstraintUtils.h](ChConstraintUtils.h.tsv) | 19 | 14 | 14 | 14 | 2 |
 | [ChFluidKernels.h](ChFluidKernels.h.tsv) | 17 | 0 | 0 | 0 | 1 |
-| [ChSystemMulticore.h](ChSystemMulticore.h.tsv) | 20 | 3 | 3 | 3 | 0 |
+| [ChSystemMulticore.h](ChSystemMulticore.h.tsv) | 22 | 3 | 3 | 3 | 0 |
 | [ChIterativeSolverMulticore.h](ChIterativeSolverMulticore.h.tsv) | 15 | 4 | 4 | 4 | 4 |
 | [ChSolverMulticore.h](ChSolverMulticore.h.tsv) | 18 | 0 | 0 | 0 | 14 |
 | [ChApiMumps.h](ChApiMumps.h.tsv) | 2 | 2 | 2 | 2 | 0 |
@@ -1441,7 +1441,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27699 | 10645 | 12411 | 11920 | 2381 |
+| **All reviewed declarations** | 27701 | 10645 | 12411 | 11920 | 2381 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

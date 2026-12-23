@@ -5,6 +5,7 @@ use super::geometry::DATA;
 use crate::collision::system::{ModelShape, Narrowphase, ShapeInstance};
 use crate::math::{Quat, Vec3};
 use crate::multicore_contact::constraints::{BilateralRow, MAX_BILATERALS};
+use crate::multicore_contact::links::{LinkLock, LockKind};
 use crate::multicore_contact::settings::SolverType;
 use crate::multicore_contact::smc::{AdhesionModel, Displacement, ForceModel};
 use crate::multicore_contact::system::{ContactReport, RigidBody, SystemNsc, SystemSmc};
@@ -65,17 +66,23 @@ pub extern "C" fn multicore_nsc_create(compiled_quirks: bool) {
 /// bilateral stabilization, then `cache_step_length`,
 /// `use_power_iteration` (0 or 1 each), `max_power_iteration` (0 to
 /// 10000), `power_iter_tolerance` (finite), `update_rhs` and `compute_N`
-/// (0 or 1 each), then the narrowphase (0 MPR, 1 PRIMS, 2 hybrid). False,
-/// with nothing changed, without a system or for an invalid value.
+/// (0 or 1 each), the narrowphase (0 MPR, 1 PRIMS, 2 hybrid),
+/// `bilateral_clamp_speed` (nonnegative, m/s) and `clamp_bilaterals` (0 or
+/// 1). False, with nothing changed, without a system or for an invalid
+/// value.
 #[no_mangle]
 pub extern "C" fn multicore_nsc_configure() -> bool {
     let Some(()) = DATA.with_borrow(|data| {
-        let &[gx, gy, gz, envelope, bx, by, bz, layout, normal, sliding, spinning, alpha, recovery, tolerance, full, kind, bilateral, cache, power, power_count, power_tolerance, update, stored, narrow] =
+        let &[gx, gy, gz, envelope, bx, by, bz, layout, normal, sliding, spinning, alpha, recovery, tolerance, full, kind, bilateral, cache, power, power_count, power_tolerance, update, stored, narrow, clamp_speed, clamp] =
             &data[..]
         else {
             return None;
         };
         let narrow = [Narrowphase::Mpr, Narrowphase::Prims, Narrowphase::Hybrid][code(narrow, 3)?];
+        let clamp = [false, true][code(clamp, 2)?];
+        if !(clamp_speed >= 0. && clamp_speed.is_finite()) {
+            return None;
+        }
         let bin = |v: f64| code(v, 1 << 16).map(|n| n as u32);
         let bins = [bin(bx)?, bin(by)?, bin(bz)?];
         let mode = [Mode::Normal, Mode::Sliding, Mode::Spinning][code(layout, 3)?];
@@ -120,6 +127,8 @@ pub extern "C" fn multicore_nsc_configure() -> bool {
             s.power_iter_tolerance = power_tolerance;
             s.update_rhs = update;
             s.compute_n = stored;
+            s.bilateral_clamp_speed = clamp_speed;
+            s.clamp_bilaterals = clamp;
             *sys.collision_mut() = collision;
             sys.set_gravity(g);
             sys.set_solver_settings(s);
@@ -306,6 +315,103 @@ pub extern "C" fn multicore_nsc_bilaterals(count: usize) -> bool {
     SYSTEM.with_borrow_mut(|slot| slot.as_mut().is_some_and(|sys| sys.set_bilaterals(&rows)))
 }
 
+const LOCKS: [LockKind; 13] = [
+    LockKind::Lock,
+    LockKind::Spherical,
+    LockKind::PointPlane,
+    LockKind::PointLine,
+    LockKind::Revolute,
+    LockKind::Cylindrical,
+    LockKind::Prismatic,
+    LockKind::Planar,
+    LockKind::Oldham,
+    LockKind::Align,
+    LockKind::Parallel,
+    LockKind::Perpend,
+    LockKind::RevolutePrismatic,
+];
+
+// LinkLock::initialize from DATA: the absolute frames of marker 1 and
+// marker 2, position (3) and rotation wxyz (4) each.
+fn link(kind: u32, body1: usize, body2: usize, bodies: &[RigidBody]) -> Option<LinkLock> {
+    let kind = *LOCKS.get(kind as usize)?;
+    DATA.with_borrow(|d| {
+        let &[a, b, c, d0, d1, d2, d3, e, f, g, h0, h1, h2, h3] = &d[..] else {
+            return None;
+        };
+        let f1 = (Vec3::new(a, b, c), Quat::new(d0, d1, d2, d3));
+        let f2 = (Vec3::new(e, f, g), Quat::new(h0, h1, h2, h3));
+        LinkLock::initialize(kind, body1, body2, f1, f2, bodies)
+    })
+}
+
+/// `AddLink` of a `ChLinkLock` initialized as `Initialize(body1, body2,
+/// false, frame1, frame2)`: `kind` 0 lock, 1 spherical, 2 point-plane,
+/// 3 point-line, 4 revolute, 5 cylindrical, 6 prismatic, 7 planar,
+/// 8 Oldham, 9 align, 10 parallel, 11 perpendicular, 12
+/// revolute-prismatic; DATA holds the absolute frames of the two markers,
+/// position (3) and rotation wxyz (4) each. Returns the link index, or -1
+/// with nothing added.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_add_link(kind: u32, body1: usize, body2: usize) -> i32 {
+    SYSTEM
+        .with_borrow_mut(|slot| {
+            let sys = slot.as_mut()?;
+            let l = link(kind, body1, body2, sys.bodies())?;
+            sys.add_link(l)
+        })
+        .map_or(-1, |i| i as i32)
+}
+
+/// [`multicore_nsc_add_link`] for the smooth-contact system.
+#[no_mangle]
+pub extern "C" fn multicore_smc_system_add_link(kind: u32, body1: usize, body2: usize) -> i32 {
+    SMC.with_borrow_mut(|slot| {
+        let sys = slot.as_mut()?;
+        let l = link(kind, body1, body2, sys.bodies())?;
+        sys.add_link(l)
+    })
+    .map_or(-1, |i| i as i32)
+}
+
+// 15 values per row: the bodies, Cq_a, Cq_b and the right-hand side.
+fn row_records(rows: &[BilateralRow]) -> Option<Vec<f64>> {
+    let mut out = Vec::new();
+    out.try_reserve_exact(15 * rows.len()).ok()?;
+    for r in rows {
+        out.extend([r.bodies[0] as f64, r.bodies[1] as f64]);
+        out.extend(r.jacobian.iter().flatten());
+        out.push(r.rhs);
+    }
+    Some(out)
+}
+
+/// The rows that the links and the given bilateral rows put into a step of
+/// `dt` from the current state, in descriptor order: DATA receives 15
+/// values per row as [`multicore_nsc_bilaterals`] takes them; returns the
+/// DATA length, or -1 with DATA unchanged without a system or for an
+/// invalid step.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_bilateral_rows(dt: f64) -> i32 {
+    let out = SYSTEM.with_borrow(|slot| row_records(&slot.as_ref()?.bilateral_rows(dt)?));
+    out.map_or(-1, |o| {
+        let n = o.len() as i32;
+        DATA.set(o);
+        n
+    })
+}
+
+/// [`multicore_nsc_bilateral_rows`] for the smooth-contact system.
+#[no_mangle]
+pub extern "C" fn multicore_smc_system_bilateral_rows(dt: f64) -> i32 {
+    let out = SMC.with_borrow(|slot| row_records(&slot.as_ref()?.bilateral_rows(dt)?));
+    out.map_or(-1, |o| {
+        let n = o.len() as i32;
+        DATA.set(o);
+        n
+    })
+}
+
 /// The Lagrange multipliers of the bilateral rows of the last step: DATA
 /// receives one value per row; returns the DATA length, or -1 without a
 /// system.
@@ -396,15 +502,20 @@ pub extern "C" fn multicore_smc_system_create(compiled_quirks: bool) {
 /// (0 constant, 1 DMT, 2 Perko), tangential displacement (0 none,
 /// 1 OneStep, 2 MultiStep), material properties flag (0 or 1),
 /// characteristic speed, minimum slip, roll and spin speeds, the iterations
-/// of the bilateral stabilization and the tolerance. False, with nothing
+/// of the bilateral stabilization, the tolerance, `bilateral_clamp_speed`
+/// (nonnegative, m/s) and `clamp_bilaterals` (0 or 1). False, with nothing
 /// changed, without a system or for an invalid value.
 #[no_mangle]
 pub extern "C" fn multicore_smc_system_configure() -> bool {
     DATA.with_borrow(|data| {
-        let &[gx, gy, gz, bx, by, bz, full, model, adhesion, displacement, properties, characteristic, slip, roll, spin, bilateral, tolerance] = &data[..]
+        let &[gx, gy, gz, bx, by, bz, full, model, adhesion, displacement, properties, characteristic, slip, roll, spin, bilateral, tolerance, clamp_speed, clamp] = &data[..]
         else {
             return None;
         };
+        let clamp = [false, true][code(clamp, 2)?];
+        if !(clamp_speed >= 0. && clamp_speed.is_finite()) {
+            return None;
+        }
         let bin = |v: f64| code(v, 1 << 16).map(|n| n as u32);
         let bins = [bin(bx)?, bin(by)?, bin(bz)?];
         let full = [false, true][code(full, 2)?];
@@ -433,6 +544,8 @@ pub extern "C" fn multicore_smc_system_configure() -> bool {
             s.smc.min_spin_velocity = spin;
             s.max_iteration_bilateral = bilateral;
             s.tolerance = tolerance;
+            s.bilateral_clamp_speed = clamp_speed;
+            s.clamp_bilaterals = clamp;
             if !sys.set_solver_settings(s) {
                 return None;
             }

@@ -1,7 +1,9 @@
 // 200 compiled steps of a chain of link constraints with contacts
 // (multicore-bilateral.csv) replayed through Wasm, each from the state
 // before it (position, rotation, its derivative and velocity) with the
-// rows that the links injected into the descriptor.
+// ChLinkLock links of the generator, whose rows the step computes and
+// bilateralRows compares with the rows of the descriptor; then each scene
+// runs free from its first row with the links alone.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createMulticoreSmcSystem, createMulticoreSystem } from "../web/chrono.mjs";
@@ -38,49 +40,103 @@ function chain(row, material, floor) {
     ];
 }
 
-async function system(scene, row) {
+// The links of the generator, initialized at the first row of a scene.
+function links(scene) {
+    const clearance = scene === 3 ? -.0002 : .0001;
+    const a = Math.asin((.5 - .08 - clearance) / .68);
+    const at = k => [Math.cos(a) * k, 0, .5 + -Math.sin(a) * k];
+    const half = Math.PI / 2 / 2;
+    const axis = [Math.cos(half), Math.sin(half), 0, 0];
+    const p = at(.6);
+    return [
+        { type: "spherical", bodies: [1, 0], frame: { position: [0, 0, .5] } },
+        { type: "revolute", bodies: [2, 1], frame: { position: at(.3), rotation: axis } },
+        { type: "spherical", bodies: [3, 2], frames: [{ position: [p[0] + .01, p[1] + .005, p[2] + .002] }, { position: p }] },
+    ];
+}
+
+async function system(scene, row, withLinks = []) {
     if (scene === 3) {
         const mat = { friction: .4, young: 1e7 };
         return createMulticoreSmcSystem(module, {
-            bilateralIterations: 50, bodies: chain(row, mat, { young: 1e7 }),
+            bilateralIterations: 50, bodies: chain(row, mat, { young: 1e7 }), links: withLinks,
         });
     }
     const options = [
         { mode: "sliding", iterations: { normal: 10, sliding: 30 }, bilateralIterations: 100 },
-        { mode: "spinning", iterations: { normal: 5, sliding: 10, spinning: 10 }, bilateralIterations: 0, solver: "bb" },
+        { mode: "spinning", iterations: { normal: 5, sliding: 10, spinning: 10 }, bilateralIterations: 0, solver: "bb", clampBilaterals: false },
         { mode: "sliding", iterations: { normal: 0, sliding: 20 }, bilateralIterations: 20, solver: "gauss-seidel", fullInertia: false },
     ][scene];
     const mat = scene === 1 ? { friction: .4, rolling: .01, spinning: .005 } : { friction: .4 };
-    return createMulticoreSystem(module, { envelope: .005, ...options, bodies: chain(row, mat, { friction: .5 }) });
+    return createMulticoreSystem(module, { envelope: .005, ...options, bodies: chain(row, mat, { friction: .5 }), links: withLinks });
 }
 
-let worst = 0;
-for (let scene = 0; scene < 4; ++scene) {
-    for (let k = 1; k <= 50; ++k) {
-        const [before, row] = [rows[51 * scene + k - 1], rows[51 * scene + k]];
-        const what = `scene ${scene} step ${k}`;
-        const sys = await system(scene, before);
-        sys.setBilaterals(bilaterals(row));
-        const out = sys.step(scene === 3 ? 5e-4 : .005);
-        assert.deepEqual([out.contacts, out.iterations], [row[2], row[3]], what);
-        assert.ok(Math.abs(out.residual - row[4]) <= TOL * Math.abs(row[4]), `${what}: ${out.residual} vs ${row[4]}`);
-        const state = out.bodies.flatMap((b, i) => {
-            // The step reports the angular velocity; the derivative is
-            // compared through the rotation of the next step's start.
-            return [...b.position, ...b.rotation, ...b.velocity];
-        });
-        const expected = Array.from({ length: BODIES }, (_, i) => {
-            const s = body(row, i);
-            return [...s.position, ...s.rotation, ...s.velocity];
-        }).flat();
-        const lambda = sys.bilateralImpulses();
-        [...state.map((v, j) => [v, expected[j]]), ...lambda.map((v, j) => [v, multipliers(row)[j]])].forEach(([a, b], j) => {
-            const e = Math.abs(a - b);
-            worst = Math.max(worst, e);
-            assert.ok(e < TOL, `${what} value ${j}: ${a} vs ${b}`);
-        });
-        assert.equal(lambda.length, 11);
+let worst = 0, worstRow = 0;
+const compare = (pairs, what) => pairs.forEach(([a, b], j) => {
+    const e = Math.abs(a - b);
+    worst = Math.max(worst, e);
+    assert.ok(e < TOL, `${what} value ${j}: ${a} vs ${b}`);
+});
+const stateOf = out => out.bodies.flatMap(b => [...b.position, ...b.rotation, ...b.velocity]);
+const expectedState = row => Array.from({ length: BODIES }, (_, i) => {
+    const s = body(row, i);
+    return [...s.position, ...s.rotation, ...s.velocity];
+}).flat();
+for (const free of [false, true]) {
+    for (let scene = 0; scene < 4; ++scene) {
+        const dt = scene === 3 ? 5e-4 : .005;
+        let sys = free ? await system(scene, rows[51 * scene], links(scene)) : null;
+        for (let k = 1; k <= 50; ++k) {
+            const [before, row] = [rows[51 * scene + k - 1], rows[51 * scene + k]];
+            const what = `${free ? "free " : ""}scene ${scene} step ${k}`;
+            if (!free) {
+                // Each step from the state before it, with the rows of the
+                // descriptor as input.
+                sys = await system(scene, before);
+                sys.setBilaterals(bilaterals(row));
+            } else {
+                const got = sys.bilateralRows(dt), want = bilaterals(row);
+                assert.equal(got.length, want.length, what);
+                got.forEach((r, i) => {
+                    assert.deepEqual(r.bodies, want[i].bodies, what);
+                    [...r.jacobian.flat(), r.rhs].forEach((v, j) => {
+                        const e = Math.abs(v - [...want[i].jacobian.flat(), want[i].rhs][j]);
+                        worstRow = Math.max(worstRow, e);
+                        assert.ok(e < TOL, `${what} row ${i} value ${j}: ${e}`);
+                    });
+                });
+            }
+            const out = sys.step(dt);
+            assert.deepEqual([out.contacts, out.iterations], [row[2], row[3]], what);
+            assert.ok(Math.abs(out.residual - row[4]) <= TOL * Math.abs(row[4]), `${what}: ${out.residual} vs ${row[4]}`);
+            const lambda = sys.bilateralImpulses();
+            assert.equal(lambda.length, 11);
+            compare([...stateOf(out).map((v, j) => [v, expectedState(row)[j]]), ...lambda.map((v, j) => [v, multipliers(row)[j]])], what);
+        }
     }
+}
+
+// Refused links leave the links unchanged; the largest link count.
+{
+    const s = await system(0, rows[0]);
+    assert.throws(() => s.addLink({ type: "hinge", bodies: [1, 0], frame: { position: [0, 0, 0] } }), RangeError);
+    assert.throws(() => s.addLink({ type: "lock", bodies: [1, 1], frame: { position: [0, 0, 0] } }), RangeError);
+    assert.throws(() => s.addLink({ type: "lock", bodies: [1, 9], frame: { position: [0, 0, 0] } }), RangeError);
+    assert.throws(() => s.addLink({ type: "lock", bodies: [1, 0], frame: { position: [0, 0, 0], rotation: [1, 1, 0, 0] } }), RangeError);
+    assert.deepEqual(s.bilateralRows(.005), []);
+    assert.equal(s.addLink(links(0)[0]), 0);
+    assert.equal(s.bilateralRows(.005).length, 3);
+    assert.throws(() => s.bilateralRows(0), RangeError);
+    // A ring of 4096 bodies (the largest body count) and 4096 links.
+    const bodies = Array.from({ length: 4096 }, (_, i) => ({ position: [i, 0, 10], collide: false }));
+    const chainLinks = Array.from({ length: 4096 }, (_, i) => ({ type: "spherical", bodies: [i, (i + 1) % 4096], frames: [{ position: [i + .5, 0, 10] }, { position: [i + .5, 0, 10.001] }],
+    }));
+    const big = await createMulticoreSystem(module, { bodies, links: chainLinks, iterations: { sliding: 0 }, bilateralIterations: 2 });
+    assert.throws(() => big.addLink({ type: "spherical", bodies: [0, 2], frame: { position: [1, 0, 10] } }), RangeError);
+    assert.equal(big.step(.005).iterations, 2);
+    const mib = big.memory() / 2 ** 20;
+    assert.ok(mib < 96, `${mib} MiB`);
+    console.log(`4096 links in ${mib} MiB`);
 }
 
 // Invalid rows are refused and leave the rows unchanged.
@@ -115,4 +171,4 @@ const mib = big.memory() / 2 ** 20;
 assert.ok(mib < 96, `${mib} MiB`);
 const [, over] = await many(16385);
 assert.throws(() => big.setBilaterals(over));
-console.log(`multicore bilateral: 200 steps, largest error ${worst}; 16384 rows in ${mib} MiB`);
+console.log(`multicore bilateral: 400 steps, largest error ${worst}, rows from the links ${worstRow}; 16384 rows in ${mib} MiB`);

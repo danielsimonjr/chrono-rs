@@ -2635,10 +2635,25 @@ stabilization iterations, BB in SPINNING without stabilization or clamp,
 Gauss-Seidel with diagonal inertia, and the SMC step with 50 stabilization
 iterations. Contacts, iterations, residual, every state and the Lagrange
 multipliers agree bit for bit natively and through `setBilaterals` of
-`createMulticoreSystem` and `createMulticoreSmcSystem` in Wasm. Link
-kinematics stay with the caller: the rows of ChLinkLock, ChLinkMate or
-ChLinkDistance are computed outside the step. Rows of shafts and motors are
-not part of the port. A step takes at most 16384 rows.
+`createMulticoreSystem` and `createMulticoreSmcSystem` in Wasm.
+
+`SystemNsc::add_link` and `SystemSmc::add_link` take `ChLinkLock` links
+(`multicore_contact::links::LinkLock`: lock, spherical, point-plane,
+point-line, revolute, cylindrical, prismatic, planar, Oldham, align,
+parallel, perpendicular and revolute-prismatic masks), whose rows every step
+computes from the poses at its start as `UpdateLinks` does
+(`UpdateRelMarkerCoords`, `UpdateState`, `Transform_Cq_to_Cqw`,
+`ConstraintsBiLoad_C` with `bilateral_clamp_speed` and `clamp_bilaterals`),
+ahead of the rows of `set_bilaterals`. `LinkLock::initialize` places the
+markers as `Initialize(body1, body2, false, frame1, frame2)`;
+`LinkLock::from_joint` takes the spherical, revolute and lock joints of
+`joints`. The same chain built from its initial state and three links runs
+the 200 steps with every row, state and multiplier bit for bit natively and
+through the `links` option, `addLink` and `bilateralRows` in Wasm. The
+compiled sum of two products in `UpdateState` evaluates rows 0 and 1 of its
+second term in Eigen packets (`mbd_matrix::eigen_mul_packed`). Rows of
+shafts, motors and the other link families are not part of the port. A step
+takes at most 4096 links and 16384 rows.
 
 ### Multicore contact reports
 

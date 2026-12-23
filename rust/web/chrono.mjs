@@ -23897,6 +23897,34 @@ function prescribeMulticoreBody(wasm, set, index, { position, rotation = [1, 0, 
     check(set(index));
 }
 
+// AddLink of a ChLinkLock: {type, bodies: [body1, body2], frame} or
+// {type, bodies, frames: [frame1, frame2]}, absolute frames {position,
+// rotation} as Initialize(body1, body2, false, frame1, frame2) takes them.
+const MULTICORE_LOCKS = ["lock", "spherical", "pointPlane", "pointLine", "revolute", "cylindrical", "prismatic", "planar",
+    "oldham", "align", "parallel", "perpendicular", "revolutePrismatic"];
+function addMulticoreLink(wasm, add, { type, bodies, frame, frames }) {
+    check(MULTICORE_LOCKS.includes(type) && Array.isArray(bodies) && bodies.length === 2 && bodies.every(Number.isInteger));
+    const [f1, f2] = frames ?? [frame, frame];
+    const record = ({ position, rotation = [1, 0, 0, 0] }) => {
+        check(Array.isArray(rotation) && rotation.length === 4);
+        return [...vector(position), ...rotation];
+    };
+    writeVectors(wasm, wasm.mesh_values, [...record(f1), ...record(f2)]);
+    const index = add(MULTICORE_LOCKS.indexOf(type), bodies[0], bodies[1]);
+    check(index >= 0);
+    return index;
+}
+
+// The rows of the links and of setBilaterals for a step of dt, as setBilaterals takes them.
+function multicoreRows(wasm, n) {
+    check(n >= 0);
+    const out = n ? geometryResult(wasm, n) : new Float64Array(0);
+    return Array.from({ length: n / 15 }, (_, i) => {
+        const r = Array.from(out.subarray(15 * i, 15 * i + 15));
+        return { bodies: r.slice(0, 2), jacobian: [r.slice(2, 8), r.slice(8, 14)], rhs: r[14] };
+    });
+}
+
 // ChSystemMulticoreNSC: rigid bodies with primitive collision shapes, the
 // multicore collision system and the staged NSC solve. Settings follow
 // ChSettings.h; `solver` is ChangeSolverType, `settingsSolver` the field
@@ -23904,7 +23932,8 @@ function prescribeMulticoreBody(wasm, set, index, { position, rotation = [1, 0, 
 export async function createMulticoreSystem(source, {
     gravity = [0, 0, -9.81], envelope = 0, bins = [10, 10, 10], mode = "sliding", iterations = {}, alpha = .2, recoverySpeed = .6,
     tolerance = 1e-4, fullInertia = true, solver, settingsSolver, compiledQuirks = false, bilateralIterations = 100,
-    cacheStepLength = false, powerIteration = false, updateRhs = false, computeN = false, narrowphase = "hybrid", bodies = [],
+    cacheStepLength = false, powerIteration = false, updateRhs = false, computeN = false, narrowphase = "hybrid", clampBilaterals = true, bilateralClampSpeed = .6,
+    bodies = [], links = [],
 } = {}) {
     const modes = ["normal", "sliding", "spinning"];
     const narrowphases = ["mpr", "prims", "hybrid"];
@@ -23921,7 +23950,8 @@ export async function createMulticoreSystem(source, {
     wasm.multicore_nsc_create(Boolean(compiledQuirks));
     writeVectors(wasm, wasm.mesh_values, [...vector(gravity), envelope, ...vector(bins), modes.indexOf(mode), normal, sliding, spinning,
         alpha, recoverySpeed, tolerance, fullInertia ? 1 : 0, kind, bilateralIterations, cacheStepLength ? 1 : 0, powerIteration ? 1 : 0,
-        powerCount, powerTolerance, updateRhs ? 1 : 0, computeN ? 1 : 0, narrowphases.indexOf(narrowphase)]);
+        powerCount, powerTolerance, updateRhs ? 1 : 0, computeN ? 1 : 0, narrowphases.indexOf(narrowphase), bilateralClampSpeed,
+        clampBilaterals ? 1 : 0]);
     check(wasm.multicore_nsc_configure());
     if (solver !== undefined) check(wasm.multicore_nsc_change_solver(solvers.indexOf(solver)));
     for (const b of bodies) {
@@ -23949,8 +23979,14 @@ export async function createMulticoreSystem(source, {
             check(wasm.multicore_nsc_set_rotation_dt(index, ...b.rotationDt));
         }
     }
+    check(Array.isArray(links) && links.length <= 4096);
+    for (const link of links) addMulticoreLink(wasm, wasm.multicore_nsc_add_link, link);
     const count = bodies.length;
     return {
+        // AddLink of a ChLinkLock (see addMulticoreLink); returns its index.
+        addLink: link => addMulticoreLink(wasm, wasm.multicore_nsc_add_link, link),
+        // The rows of the links and setBilaterals that a step of dt solves.
+        bilateralRows: dt => multicoreRows(wasm, wasm.multicore_nsc_bilateral_rows(dt)),
         step(dt) {
             check(Number.isFinite(dt) && dt > 0);
             const out = geometryResult(wasm, wasm.multicore_nsc_step(dt));
@@ -24002,7 +24038,8 @@ export async function createMulticoreSystem(source, {
 export async function createMulticoreSmcSystem(source, {
     gravity = [0, 0, -9.81], bins = [10, 10, 10], fullInertia = true, model = "hertz", adhesion = "constant",
     displacement = "onestep", materialProperties = true, characteristicSpeed = 1, minSlipSpeed = 1e-4, minRollSpeed = 1e-4,
-    minSpinSpeed = 1e-4, bilateralIterations = 100, tolerance = 1e-4, compiledQuirks = false, bodies = [],
+    minSpinSpeed = 1e-4, bilateralIterations = 100, tolerance = 1e-4, compiledQuirks = false, clampBilaterals = true,
+    bilateralClampSpeed = .6, bodies = [], links = [],
 } = {}) {
     const models = ["hooke", "hertz", "coulomb", "flores"];
     const adhesions = ["constant", "dmt", "perko"];
@@ -24014,7 +24051,7 @@ export async function createMulticoreSmcSystem(source, {
     wasm.multicore_smc_system_create(Boolean(compiledQuirks));
     writeVectors(wasm, wasm.mesh_values, [...vector(gravity), ...vector(bins), fullInertia ? 1 : 0, models.indexOf(model),
         adhesions.indexOf(adhesion), displacements.indexOf(displacement), materialProperties ? 1 : 0, characteristicSpeed,
-        minSlipSpeed, minRollSpeed, minSpinSpeed, bilateralIterations, tolerance]);
+        minSlipSpeed, minRollSpeed, minSpinSpeed, bilateralIterations, tolerance, bilateralClampSpeed, clampBilaterals ? 1 : 0]);
     check(wasm.multicore_smc_system_configure());
     for (const b of bodies) {
         const {
@@ -24041,8 +24078,12 @@ export async function createMulticoreSmcSystem(source, {
             check(wasm.multicore_smc_system_set_rotation_dt(index, ...b.rotationDt));
         }
     }
+    check(Array.isArray(links) && links.length <= 4096);
+    for (const link of links) addMulticoreLink(wasm, wasm.multicore_smc_system_add_link, link);
     const count = bodies.length;
     return {
+        addLink: link => addMulticoreLink(wasm, wasm.multicore_smc_system_add_link, link),
+        bilateralRows: dt => multicoreRows(wasm, wasm.multicore_smc_system_bilateral_rows(dt)),
         step(dt) {
             check(Number.isFinite(dt) && dt > 0);
             const out = geometryResult(wasm, wasm.multicore_smc_system_step(dt));

@@ -15,12 +15,12 @@
 //! and its angular velocity is read back through Gl, so a replay follows the
 //! compiled rounding. Units are SI: kg, m, s, N; linear velocities in the
 //! world frame (m/s), angular velocities in the body frame (rad/s) unless a
-//! name says otherwise. Bilateral rows of links enter the step as inputs
-//! ([`SystemNsc::set_bilaterals`]): the link kinematics that form them, the
-//! rows of shafts and motors and the 3-DOF containers are not part of this
-//! step.
+//! name says otherwise. The rows of `ChLinkLock` links are computed at the
+//! start of each step ([`SystemNsc::add_link`], [`super::links`]); other
+//! bilateral rows enter as inputs ([`SystemNsc::set_bilaterals`]).
 
 use super::constraints::{BilateralRow, Body as RowBody, RigidRigid, MAX_BODIES};
+use super::links::{link_rows, LinkLock, MAX_LINKS};
 use super::settings::{SolverSettings, SolverType};
 use super::smc;
 use super::solver::{Outcome, RhsUpdate, SolverMemory};
@@ -273,6 +273,8 @@ pub struct SystemNsc {
     contact_limit: usize,
     // The link constraints of the system descriptor for the next steps.
     bilaterals: Vec<BilateralRow>,
+    // The ChLinkLock links whose rows each step computes first.
+    links: Vec<LinkLock>,
     // Step lengths, lambda_max and the power vector between solves.
     memory: SolverMemory,
     last: Option<StepData>,
@@ -311,6 +313,7 @@ impl SystemNsc {
             residual: 0.,
             contact_limit: super::solver::MAX_CONTACTS,
             bilaterals: Vec::new(),
+            links: Vec::new(),
             memory: SolverMemory::default(),
             last: None,
         }
@@ -415,6 +418,33 @@ impl SystemNsc {
     /// The bilateral rows of the next step.
     pub fn bilaterals(&self) -> &[BilateralRow] {
         &self.bilaterals
+    }
+
+    /// `AddLink` of a [`LinkLock`]: every step computes its rows from the
+    /// poses at the start of the step (`UpdateLinks`), ahead of the rows of
+    /// [`Self::set_bilaterals`]. Returns the link index, or `None` with
+    /// nothing added for a body index out of range or more than
+    /// [`MAX_LINKS`] links.
+    pub fn add_link(&mut self, link: LinkLock) -> Option<usize> {
+        add_link(&mut self.links, link, self.bodies.len())
+    }
+
+    /// The links of the system, in the order of `AddLink`.
+    pub fn links(&self) -> &[LinkLock] {
+        &self.links
+    }
+
+    /// The rows that the links and [`Self::set_bilaterals`] give a step of
+    /// `dt` from the current poses, in descriptor order. `None` for an
+    /// invalid step or a non-finite row.
+    pub fn bilateral_rows(&self, dt: f64) -> Option<Vec<BilateralRow>> {
+        step_rows(
+            &self.links,
+            &self.bilaterals,
+            &self.bodies,
+            &self.solver,
+            dt,
+        )
     }
 
     /// `SetGravitationalAcceleration`, m/s². False for a non-finite value.
@@ -561,11 +591,12 @@ impl SystemNsc {
         // RunTimeStep.
         let row_bodies = row_bodies(&self.bodies, &outcome.active);
         let mode = solver.solver_mode;
+        let bilaterals = step_rows(&self.links, &self.bilaterals, &self.bodies, &solver, dt)?;
         let rows = RigidRigid::with_bilaterals(
             mode,
             &outcome.contacts,
             &materials,
-            &self.bilaterals,
+            &bilaterals,
             &row_bodies,
             dt,
             solver.alpha,
@@ -727,6 +758,7 @@ pub struct SystemSmc {
     forces: Vec<f64>,
     total_overflows: u64,
     bilaterals: Vec<BilateralRow>,
+    links: Vec<LinkLock>,
     bilateral_impulses: Vec<f64>,
     residual: f64,
     compiled_quirks: bool,
@@ -764,6 +796,7 @@ impl SystemSmc {
             forces: Vec::new(),
             total_overflows: 0,
             bilaterals: Vec::new(),
+            links: Vec::new(),
             bilateral_impulses: Vec::new(),
             residual: 0.,
             compiled_quirks: false,
@@ -870,6 +903,28 @@ impl SystemSmc {
     /// The bilateral rows of the next step.
     pub fn bilaterals(&self) -> &[BilateralRow] {
         &self.bilaterals
+    }
+
+    /// `AddLink`, as [`SystemNsc::add_link`].
+    pub fn add_link(&mut self, link: LinkLock) -> Option<usize> {
+        add_link(&mut self.links, link, self.bodies.len())
+    }
+
+    /// The links of the system, in the order of `AddLink`.
+    pub fn links(&self) -> &[LinkLock] {
+        &self.links
+    }
+
+    /// The rows of the links and of [`Self::set_bilaterals`] for a step of
+    /// `dt`, as [`SystemNsc::bilateral_rows`].
+    pub fn bilateral_rows(&self, dt: f64) -> Option<Vec<BilateralRow>> {
+        step_rows(
+            &self.links,
+            &self.bilaterals,
+            &self.bodies,
+            &self.solver,
+            dt,
+        )
     }
 
     /// The Lagrange multipliers of the bilateral rows of the last step, N·s.
@@ -1072,11 +1127,18 @@ impl SystemSmc {
         // ComputeInvMassMatrix: M_invk = v + M^-1 hf; with bilateral rows
         // PerformStabilization from R_full = -b - D^T M_invk and
         // ComputeImpulses v = M_invk + M^-1 D γ.
+        let bilaterals = step_rows(
+            &self.links,
+            &self.bilaterals,
+            &self.bodies,
+            &self.solver,
+            dt,
+        )?;
         let rows = RigidRigid::with_bilaterals(
             self.solver.solver_mode,
             &[],
             &[],
-            &self.bilaterals,
+            &bilaterals,
             &row_bodies(&self.bodies, &outcome.active),
             dt,
             self.solver.alpha,
@@ -1084,7 +1146,7 @@ impl SystemSmc {
             self.solver.use_full_inertia_tensor,
         )?;
         let m_invk = rows.free_velocity(&v, &hf)?;
-        let mut gamma = vec![0.; self.bilaterals.len()];
+        let mut gamma = vec![0.; bilaterals.len()];
         let (mut iterations, mut residual) = (0, self.residual);
         let velocity = if gamma.is_empty() {
             m_invk
@@ -1127,6 +1189,34 @@ impl SystemSmc {
             residual,
         })
     }
+}
+
+fn add_link(links: &mut Vec<LinkLock>, link: LinkLock, bodies: usize) -> Option<usize> {
+    let ok = links.len() < MAX_LINKS && link.bodies().iter().all(|&b| b < bodies);
+    ok.then(|| {
+        links.push(link);
+        links.len() - 1
+    })
+}
+
+// UpdateLinks: the rows of the links from the poses at the start of the
+// step, then the rows given as input; None past MAX_BILATERALS rows.
+fn step_rows(
+    links: &[LinkLock],
+    rows: &[BilateralRow],
+    bodies: &[RigidBody],
+    solver: &SolverSettings,
+    dt: f64,
+) -> Option<Vec<BilateralRow>> {
+    let mut out = link_rows(
+        links,
+        bodies,
+        dt,
+        solver.bilateral_clamp_speed,
+        solver.clamp_bilaterals,
+    )?;
+    out.extend_from_slice(rows);
+    (out.len() <= super::constraints::MAX_BILATERALS).then_some(out)
 }
 
 fn bilaterals_valid(rows: &[BilateralRow], bodies: usize) -> bool {
