@@ -125,5 +125,18 @@ for (const bad of [
     assert.deepEqual([...new Float64Array(wasm.memory.buffer, wasm.output_buffer() >>> 0, 3)], bad.slice(0, 3));
 }
 assert.ok(call(balls(4)) > 0);
+// Ray shape tests: rays times shape-bin entries at most 2^28. One ball in each bin of a
+// 64 x 64 x 1 grid and rays that miss them all.
+function grid(n, rays) {
+    const values = [2, 0, 0, 64, 64, 1, 0, 0, 0, 0, 0, 0, 0, n];
+    for (let i = 0; i < n; i++) values.push(i % 64, Math.floor(i / 64), 0, 1, 0, 0, 0, 1, 1);
+    values.push(n);
+    for (let i = 0; i < n; i++) values.push(i, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0.1);
+    values.push(rays);
+    for (let i = 0; i < rays; i++) values.push(-1, 0.5, 0.5, 70, 0.5, 0.5);
+    return values;
+}
+assert.equal(call(grid(4097, 65536)), -1);
+assert.ok(call(grid(4097, 1000)) > 0);
 console.log(`collision_system.mjs: ${wasm.memory.buffer.byteLength} bytes of memory at 2^17 contacts`);
 console.log("collision_system.mjs: ok");
