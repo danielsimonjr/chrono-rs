@@ -288,3 +288,48 @@ fn rolling_spheres_report_one_point_per_pass() {
     }
     eprintln!("rolling spheres: largest difference {worst:e}");
 }
+
+/// A plate 0.01 m thick, under twice the safe margin: ChCollisionModelBullet gives its cbtBoxShape a
+/// negative core half-height (0.005 - 0.01, ChCollisionModelBullet.cpp:136-139), against the
+/// header, which says that a margin too high for a thin shape "may be clamped". The signed core
+/// plus the whole margin still puts the support point of the face at half the side plus the
+/// envelope, so Bullet reports the distances of a plate with its top at 0.005 m. [Body::cuboid]
+/// clamps the rounding instead (a tenth of the side), the documented behaviour: the count equals the
+/// compiled rows and the distance and the face height are exact in both, while the normal tilts by
+/// up to 2.9e-7 against the compiled one and the point of a flat face lies elsewhere on that face
+/// (up to 6.3e-4 m along X and Y for the cylinder). The negative core of the compiled class is not
+/// ported.
+#[test]
+fn plates_thinner_than_twice_the_margin_keep_their_faces() {
+    let all = groups();
+    let poses: Vec<_> = all.iter().filter(|g| g.key[0] == 4).collect();
+    assert_eq!(poses.len(), 4 * 2 * 6);
+    let lifts = [-0.002, 0.002, 0.01, 0.02, 0.035, 0.05];
+    const FACE: f64 = 1e-7;
+    let mut worst = 0f64;
+    for g in poses {
+        let [_, moving, order, case] = g.key;
+        let mut plate = Body::cuboid(10., Vec3::ZERO, Vec3::new(2., 2., 0.01)).unwrap();
+        plate.fixed = true;
+        assert_eq!(plate.mesh_box_margin, 0.001);
+        let (mut world, id) = place(shape(moving, true), plate, order);
+        let rust = contacts(&mut world, id, g);
+        let what = format!("shape {moving} order {order} case {case}");
+        assert_eq!(rust.len(), g.points.len(), "{what}");
+        assert_eq!(rust.len(), [1, 4, 1, 1][moving], "{what}");
+        for (r, c) in rust.iter().zip(&g.points) {
+            // The plate face is at 0.005 m: the distance is the lift, and the fixed point lies on the face, to
+            // FACE, three units of the last place of a single-precision coordinate near 0.3 m.
+            for (value, exact) in [
+                (r[9], lifts[case]),
+                (r[5], 0.005),
+                (c[9], lifts[case]),
+                (c[5], 0.005),
+            ] {
+                assert!((value - exact).abs() < FACE, "{what}: {value}");
+            }
+            worst = worst.max((r[9] - c[9]).abs());
+        }
+    }
+    eprintln!("thin plate: largest distance difference {worst:e}");
+}

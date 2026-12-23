@@ -166,3 +166,35 @@ for (let order = 0; order < 2; ++order) {
     }
 }
 console.log(`rolling spheres: largest difference ${worst}`);
+
+// A plate thinner than twice the safe margin: the compiled class gives it a negative core, the port clamps the
+// rounding (see bullet_pairs.rs). Count as compiled, distance equal to the lift and fixed point on the face at 0.005.
+const plateLifts = [-0.002, 0.002, 0.01, 0.02, 0.035, 0.05];
+const FACE = 1e-7;
+const plates = groups.filter(g => g.key[0] === 4);
+assert.equal(plates.length, 4 * 2 * 6);
+for (const g of plates) {
+    const [, moving, order, kase] = g.key;
+    const world = await createSystem(module, [0, 0, 0]);
+    world.setMeshContactMode("scalar");
+    world.setJointSolver("chrono-psor");
+    world.setNsc({});
+    const plate = { fixed: true, mass: 10, inertia: [1, 1, 1], box: [2, 2, 0.01] };
+    let id;
+    if (order === 0) {
+        world.addBody(plate);
+        id = world.addBody(shape(moving, true));
+    } else {
+        id = world.addBody(shape(moving, true));
+        world.addBody(plate);
+    }
+    const wasm = contacts(world, id, g.pose);
+    const what = `plate shape ${moving} order ${order} case ${kase}`;
+    assert.equal(wasm.length, g.points.length, what);
+    assert.equal(wasm.length, [1, 4, 1, 1][moving], what);
+    for (const p of wasm) {
+        assert.ok(Math.abs(p[9] - plateLifts[kase]) < FACE, `${what}: ${p[9]}`);
+        assert.ok(Math.abs(p[5] - 0.005) < FACE, `${what}: ${p[5]}`);
+    }
+}
+console.log("thin plate: counts and faces as compiled");

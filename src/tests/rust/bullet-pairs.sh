@@ -16,6 +16,9 @@
 # part 3: the moving sphere rolls over the fixed sphere (pair 0) in one system per order, 8 steps; case is the step.
 #         Orbit angles a = 0, 0.05, 0.15, 0.3, 0.5, 0.75, 1.05, 1.4 in the XZ plane, center 0.749 (a sin, 0, a cos),
 #         rotation 3 a about Y (rolling without slip).
+# part 4: pair = moving shape over a fixed plate 2 x 2 x 0.01, thinner than twice the safe margin, at the origin;
+#         case = lift index, lifts -0.002, 0.002, 0.01, 0.02, 0.035, 0.05 between the lowest point and the top 0.005,
+#         at X 0.1, Y 0.05, unrotated.
 # A row with count 0 has no contact. The pose is the position and rotation of the moving body, which a replay sets as
 # written. The contacts of one pose are sorted by the moving point (y, then x, then z).
 # pair = 4 * moving shape + fixed shape, shapes 0 sphere, 1 box, 2 capsule, 3 cylinder.
@@ -263,6 +266,38 @@ int main(int, char** argv) {
             s.report(csv, 3, 0, order, k);
         }
     }
+    // Part 4: a fixed plate thinner than twice the safe margin. ChCollisionModelBullet::Populate gives its cbtBoxShape
+    // the core half-height 0.005 - 0.01 < 0 (ChCollisionModelBullet.cpp:136-139, the margin before the clamp); each
+    // moving shape of part 0, unrotated, over it at a range of lifts.
+    const double plate_lifts[] = {-0.002, 0.002, 0.01, 0.02, 0.035, 0.05};
+    for (int moving = 0; moving < 4; ++moving)
+        for (int order = 0; order < 2; ++order)
+            for (int l = 0; l < 6; ++l) {
+                ChSystemNSC sys;
+                sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
+                sys.SetGravitationalAcceleration({0, 0, 0});
+                auto material = chrono_types::make_shared<ChContactMaterialNSC>();
+                auto plate = chrono_types::make_shared<ChBody>();
+                plate->SetFixed(true);
+                plate->AddCollisionShape(chrono_types::make_shared<ChCollisionShapeBox>(material, 2, 2, 0.01));
+                plate->EnableCollision(true);
+                auto body = chrono_types::make_shared<ChBody>();
+                body->SetMass(10);
+                body->SetInertiaXX({1, 1, 1});
+                body->AddCollisionShape(shape(moving, true, material));
+                body->EnableCollision(true);
+                if (order == 0) {
+                    sys.AddBody(plate);
+                    sys.AddBody(body);
+                } else {
+                    sys.AddBody(body);
+                    sys.AddBody(plate);
+                }
+                const ChQuaternion<> q(1, 0, 0, 0);
+                body->SetRot(q);
+                body->SetPos({0.1, 0.05, 0.005 + support(moving, q) + plate_lifts[l]});
+                report(csv, sys, *body, 4, moving, order, l);
+            }
     if (!csv)
         throw std::runtime_error("failed to write the Bullet pair rows");
 }
