@@ -2118,9 +2118,16 @@ of redundant constraints are not unique. Compare the constraint force.
 
 `modal.undampedModes(system, options)` solves `(K + λ M) u + Cqᵀ μ = 0`
 with `Cq u = 0` and `λ = -w²`, as `ChGeneralizedEigenSolverKrylovSchur`
-does. `options.requests` lists `[count, frequency]` pairs. Each request
+does. `options.requests` lists `[count, frequency]` pairs with the angular
+frequency in rad/s, as the C++ eigensolvers take them. Each request
 returns the modes with eigenvalues closest to `-frequency²`, rigid-body
-modes included. Overlapping requests return each mode once.
+modes included. Overlapping requests return each mode once. In place of
+`requests`, `options.spans` lists `[count, frequency]` pairs in Hz, the
+`ChFreqSpan` of `ChModalAnalysis`; they are turned into requests at
+`2π frequency` inside the module, as `ChModalAnalysis::GetRequests` does
+(`modal_eigen::FreqSpan` and `FreqSpan::requests` in Rust). Pass exactly one
+of the two. The [test](tests/modal_krylov.rs) finds the upper mode of a
+two-mass chain from a span at `√3 / 2π` Hz with the three solvers.
 
 The result holds eigenvalues and vectors as `[re, im]` pairs, by
 increasing `|λ|`. A vector holds the positions, then the multipliers

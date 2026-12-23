@@ -5,7 +5,8 @@
 //! Kind 5: generic problem A x = λ B x with A in the place of K and B in that of M.
 use super::geometry::DATA;
 use crate::modal_eigen::{
-    KrylovSchurSolver, LanczosSolver, ModalProblem, ModeRequest, RigidBodyModes, SparseMatrix, C64,
+    FreqSpan, KrylovSchurSolver, LanczosSolver, ModalProblem, ModeRequest, RigidBodyModes,
+    SparseMatrix, C64,
 };
 
 const MAX_SIZE: usize = 5000;
@@ -114,15 +115,21 @@ fn problem(sys: &System) -> Option<Vec<f64>> {
 }
 
 // Input after the matrices: scale constraints, positions only, tolerance, maximum iterations (at most
-// 10^6), request count and (count, frequency) pairs, with at most 100 modes in all and an eigenproblem
+// 10^6), the unit of the frequencies (0 rad/s as ModeRequest, 1 Hz as ChFreqSpan, converted by FreqSpan::requests),
+// request count and (count, frequency) pairs, with at most 100 modes in all and an eigenproblem
 // size of at most 400. Output: mode count, eigenvalues as (re, im), for a
 // damped system the natural frequency, damped frequency and damping ratio of each mode, then each
 // eigenvector as (re, im) pairs.
 fn krylov(sys: &System, which: Solver) -> Option<Vec<f64>> {
     let damped = which == Solver::Damped;
-    let (&[scale, positions, tolerance, max_iterations, count], rest) =
-        sys.rest.split_first_chunk::<5>()?;
+    let (&[scale, positions, tolerance, max_iterations, hertz, count], rest) =
+        sys.rest.split_first_chunk::<6>()?;
     let count = flag_count(count)?;
+    let hertz = match hertz {
+        0. => false,
+        1. => true,
+        _ => return None,
+    };
     if rest.len() != 2 * count || !iterations_ok(max_iterations) {
         return None;
     }
@@ -143,6 +150,21 @@ fn krylov(sys: &System, which: Solver) -> Option<Vec<f64>> {
             })
         })
         .collect::<Option<_>>()?;
+    let requests = if hertz {
+        let spans: Vec<FreqSpan> = requests
+            .iter()
+            .map(|r| FreqSpan {
+                count: r.count,
+                frequency: r.frequency,
+            })
+            .collect();
+        FreqSpan::requests(&spans)
+    } else {
+        requests
+    };
+    if requests.iter().any(|r| !r.frequency.is_finite()) {
+        return None;
+    }
     if requests.iter().map(|r| r.count).sum::<usize>() > MAX_GENERIC_MODES {
         return None;
     }

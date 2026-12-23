@@ -20,6 +20,27 @@ pub struct ModeRequest {
     pub frequency: f64,
 }
 
+/// `ChModalAnalysis::ChFreqSpan`: `count` modes around the base frequency `frequency` in Hz, the unit of the C++
+/// analysis classes. [FreqSpan::requests] converts spans to the [ModeRequest] of the eigensolvers, in rad/s.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FreqSpan {
+    pub count: usize,
+    pub frequency: f64,
+}
+
+impl FreqSpan {
+    /// `ChModalAnalysis::GetRequests`: each span as a request at the angular frequency `2 pi frequency` in rad/s.
+    pub fn requests(spans: &[FreqSpan]) -> Vec<ModeRequest> {
+        spans
+            .iter()
+            .map(|s| ModeRequest {
+                count: s.count,
+                frequency: TAU * s.frequency,
+            })
+            .collect()
+    }
+}
+
 /// Modes found: eigenvalues and eigenvector columns in the original coordinates,
 /// by increasing magnitude of the eigenvalue. A vector holds the positions, followed
 /// by the Lagrange multipliers if they were requested.

@@ -389,7 +389,7 @@ test evidence can still have an implementation.
 | [ChLoadsNodeXYZ.h](ChLoadsNodeXYZ.h.tsv) | 81 | 50 | 52 | 52 |
 | [ChMarker.h](ChMarker.h.tsv) | 37 | 12 | 16 | 11 |
 | [ChMassProperties.h](ChMassProperties.h.tsv) | 25 | 1 | 1 | 1 |
-| [ChModalAnalysis.h](ChModalAnalysis.h.tsv) | 19 | 11 | 11 | 11 |
+| [ChModalAnalysis.h](ChModalAnalysis.h.tsv) | 19 | 10 | 10 | 10 |
 | [ChModalAnalysisDamped.h](ChModalAnalysisDamped.h.tsv) | 8 | 2 | 3 | 2 |
 | [ChModalAnalysisUndamped.h](ChModalAnalysisUndamped.h.tsv) | 10 | 2 | 4 | 2 |
 | [ChNodeBase.h](ChNodeBase.h.tsv) | 35 | 31 | 33 | 33 |
@@ -951,7 +951,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 21242 | 8054 | 9451 | 8632 |
+| **All reviewed declarations** | 21242 | 8053 | 9450 | 8631 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
