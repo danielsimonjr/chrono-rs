@@ -543,16 +543,16 @@ item or a test that never names the item.
 | [ChFsiDefinitions.h](ChFsiDefinitions.h.tsv) | 8 | 3 | 3 | 3 | 0 |
 | [ChFsiFluidSystem.h](ChFsiFluidSystem.h.tsv) | 19 | 3 | 7 | 3 | 5 |
 | [ChFsiInterface.h](ChFsiInterface.h.tsv) | 41 | 36 | 36 | 36 | 0 |
-| [ChFsiSystem.h](ChFsiSystem.h.tsv) | 44 | 42 | 42 | 42 | 0 |
+| [ChFsiSystem.h](ChFsiSystem.h.tsv) | 44 | 27 | 44 | 27 | 0 |
 | [ChFsiDataTypesSPH.h](ChFsiDataTypesSPH.h.tsv) | 12 | 7 | 7 | 7 | 0 |
 | [ChFsiDefinitionsSPH.h](ChFsiDefinitionsSPH.h.tsv) | 23 | 6 | 7 | 5 | 6 |
 | [ChFsiFluidSystemSPH.h](ChFsiFluidSystemSPH.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChFsiInterfaceSPH.h](ChFsiInterfaceSPH.h.tsv) | 4 | 2 | 2 | 2 | 0 |
-| [ChFsiParamsSPH.h](ChFsiParamsSPH.h.tsv) | 60 | 3 | 45 | 3 | 39 |
+| [ChFsiParamsSPH.h](ChFsiParamsSPH.h.tsv) | 60 | 3 | 44 | 3 | 39 |
 | [ChFsiPrintUtilsSPH.h](ChFsiPrintUtilsSPH.h.tsv) | 6 | 6 | 6 | 6 | 0 |
 | [ChFsiProblemSPH.h](ChFsiProblemSPH.h.tsv) | 48 | 18 | 27 | 17 | 1 |
 | [ChFsiSplashsurfSPH.h](ChFsiSplashsurfSPH.h.tsv) | 8 | 0 | 0 | 0 | 0 |
-| [ChFsiSystemSPH.h](ChFsiSystemSPH.h.tsv) | 13 | 11 | 8 | 10 | 0 |
+| [ChFsiSystemSPH.h](ChFsiSystemSPH.h.tsv) | 13 | 7 | 8 | 6 | 0 |
 | [SphExactLinearSolvers.cuh](SphExactLinearSolvers.cuh.tsv) | 1 | 0 | 0 | 0 | 0 |
 | [SphLinearSolver.h](SphLinearSolver.h.tsv) | 11 | 1 | 8 | 1 | 0 |
 | [SphLinearSolverBiCGStab.h](SphLinearSolverBiCGStab.h.tsv) | 3 | 0 | 3 | 0 | 0 |
@@ -560,8 +560,9 @@ item or a test that never names the item.
 | [SphBceManager.cu](SphBceManager.cu.tsv) | 15 | 10 | 10 | 10 | 0 |
 | [SphCollisionSystem.cu](SphCollisionSystem.cu.tsv) | 9 | 1 | 1 | 1 | 0 |
 | [SphFluidDynamics.cu](SphFluidDynamics.cu.tsv) | 17 | 1 | 1 | 1 | 0 |
+| [SphForceISPH.cu](SphForceISPH.cu.tsv) | 16 | 9 | 9 | 9 | 0 |
 | [SphForceWCSPH.cu](SphForceWCSPH.cu.tsv) | 21 | 2 | 2 | 2 | 0 |
-| [SphGeneral.cuh](SphGeneral.cuh.tsv) | 55 | 19 | 21 | 19 | 2 |
+| [SphGeneral.cuh](SphGeneral.cuh.tsv) | 55 | 16 | 17 | 16 | 2 |
 | [ChFsiFluidSystemTDPF.h](ChFsiFluidSystemTDPF.h.tsv) | 30 | 4 | 7 | 5 | 0 |
 | [ChFsiInterfaceTDPF.h](ChFsiInterfaceTDPF.h.tsv) | 4 | 1 | 1 | 1 | 0 |
 | [ChFsiSystemTDPF.h](ChFsiSystemTDPF.h.tsv) | 7 | 1 | 2 | 1 | 0 |
@@ -963,9 +964,9 @@ item or a test that never names the item.
 | [ChSolverPardisoMKL.h](ChSolverPardisoMKL.h.tsv) | 13 | 10 | 10 | 10 | 0 |
 | [ChApiParsers.h](ChApiParsers.h.tsv) | 3 | 2 | 2 | 2 | 0 |
 | [ChParserOpenSim.h](ChParserOpenSim.h.tsv) | 24 | 11 | 11 | 11 | 3 |
-| [ChParserFsiYAML.h](ChParserFsiYAML.h.tsv) | 17 | 6 | 6 | 6 | 3 |
+| [ChParserFsiYAML.h](ChParserFsiYAML.h.tsv) | 17 | 5 | 5 | 5 | 3 |
 | [ChParserMbsYAML.h](ChParserMbsYAML.h.tsv) | 84 | 29 | 29 | 30 | 32 |
-| [ChParserSphYAML.h](ChParserSphYAML.h.tsv) | 17 | 5 | 5 | 6 | 3 |
+| [ChParserSphYAML.h](ChParserSphYAML.h.tsv) | 17 | 3 | 3 | 4 | 3 |
 | [ChParserTdpfYAML.h](ChParserTdpfYAML.h.tsv) | 13 | 4 | 4 | 5 | 3 |
 | [ChParserVehicleYAML.h](ChParserVehicleYAML.h.tsv) | 15 | 6 | 6 | 6 | 3 |
 | [ChParserWheelRigYAML.h](ChParserWheelRigYAML.h.tsv) | 29 | 9 | 9 | 9 | 9 |
@@ -1444,7 +1445,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27796 | 10599 | 12402 | 11861 | 2396 |
+| **All reviewed declarations** | 27812 | 10583 | 12405 | 11845 | 2396 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

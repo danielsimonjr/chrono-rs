@@ -402,6 +402,7 @@ for (const path of [
     "src/chrono/solver/ChSolverADMM.h",
     "src/chrono_fsi/sph/physics/SphGeneral.cuh",
     "src/chrono_fsi/sph/physics/SphForceWCSPH.cu",
+    "src/chrono_fsi/sph/physics/SphForceISPH.cu",
     "src/chrono_fsi/sph/math/SphExactLinearSolvers.cuh",
     "src/chrono_fsi/sph/physics/SphFluidDynamics.cu",
     "src/chrono_fsi/sph/ChFsiFluidSystemSPH.h",
