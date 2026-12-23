@@ -481,6 +481,25 @@ mod tests {
     }
 
     #[test]
+    fn accept_fuzz_scales_with_a_half_dimension_below_one() {
+        // ChSampler::SetFuzz: 1e-6 times the first half dimension below 1,
+        // else 1e-6, in the precision of the sampler.
+        let (small, large) = ([0.5; 3], [2.0; 3]);
+        assert!(accept(Kind::Box, [0.5 + 0.4e-6, 0., 0.], small));
+        assert!(!accept(Kind::Box, [0.5 + 0.75e-6, 0., 0.], small));
+        assert!(accept(Kind::Box, [2.0 + 0.75e-6, 0., 0.], large));
+        assert!(!accept(Kind::Box, [2.0 + 1.5e-6, 0., 0.], large));
+        assert!(!accept(Kind::Sphere, [0., 0.5 + 0.75e-6, 0.], small));
+        assert!(accept(
+            Kind::Cylinder(Axis::Z),
+            [0., 2.0 + 0.75e-6, 0.],
+            large
+        ));
+        assert!(!accept::<f32>(Kind::Box, [0.5 + 1e-6, 0., 0.], [0.5; 3]));
+        assert!(accept::<f32>(Kind::Box, [2.0 + 0.5e-6, 0., 0.], [2.0; 3]));
+    }
+
+    #[test]
     fn single_precision_samplers_round_every_step_to_float() {
         // A layer of a granular bed: the float lattice drifts from the
         // double lattice rounded at the end.
