@@ -1837,3 +1837,67 @@ pub extern "C" fn contact_powers() -> i32 {
         })
     })
 }
+
+/// `ChSystem::SetSleepingAllowed` with a flag of 0 or 1.
+#[no_mangle]
+pub extern "C" fn set_sleeping_allowed(flag: u32) -> bool {
+    if flag > 1 {
+        return false;
+    }
+    WORLD.with_borrow_mut(|world| world.set_sleeping_allowed(flag != 0));
+    true
+}
+
+/// `ChSystem::IsSleepingAllowed`: 1 or 0.
+#[no_mangle]
+pub extern "C" fn sleeping_allowed() -> u32 {
+    WORLD.with_borrow(|world| u32::from(world.sleeping_allowed()))
+}
+
+/// `ChBody::SetSleeping` of body `id` with a flag of 0 or 1.
+#[no_mangle]
+pub extern "C" fn body_set_asleep(id: usize, flag: u32) -> bool {
+    flag <= 1
+        && WORLD.with_borrow_mut(|world| {
+            world
+                .body_mut(id)
+                .map(|b| b.sleep.asleep = flag != 0)
+                .is_some()
+        })
+}
+
+/// `ChBody::IsSleeping` of body `id`: 1 or 0, or -1 for a missing body.
+#[no_mangle]
+pub extern "C" fn body_asleep(id: usize) -> i32 {
+    WORLD.with_borrow(|world| world.body(id).map_or(-1, |b| i32::from(b.sleep.asleep)))
+}
+
+/// `ChBody::SetSleepingAllowed`, `SetSleepTime` (s), `SetSleepMinLinVel` (m/s) and `SetSleepMinAngVel` (1/s) of
+/// body `id`. Each threshold must be finite and nonnegative as a float; a rejected call changes nothing.
+#[no_mangle]
+pub extern "C" fn body_set_sleep_limits(
+    id: usize,
+    allowed: u32,
+    time: f64,
+    min_speed: f64,
+    min_angular_speed: f64,
+) -> bool {
+    let float = |x: f64| Some(x as f32).filter(|y| y.is_finite() && *y >= 0. && x.is_finite());
+    let (Some(time), Some(min_speed), Some(min_angular_speed)) =
+        (float(time), float(min_speed), float(min_angular_speed))
+    else {
+        return false;
+    };
+    allowed <= 1
+        && WORLD.with_borrow_mut(|world| {
+            world
+                .body_mut(id)
+                .map(|b| {
+                    b.sleep.allowed = allowed != 0;
+                    b.sleep.time = time;
+                    b.sleep.min_speed = min_speed;
+                    b.sleep.min_angular_speed = min_angular_speed;
+                })
+                .is_some()
+        })
+}

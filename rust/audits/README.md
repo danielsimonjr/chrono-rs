@@ -313,7 +313,7 @@ test evidence can still have an implementation.
 | [ChRandomParticleVelocity.h](ChRandomParticleVelocity.h.tsv) | 15 | 3 | 8 | 3 |
 | [ChRandomShapeCreator.h](ChRandomShapeCreator.h.tsv) | 57 | 31 | 34 | 30 |
 | [ChAssembly.h](ChAssembly.h.tsv) | 110 | 97 | 97 | 97 |
-| [ChBody.h](ChBody.h.tsv) | 19 | 0 | 0 | 0 |
+| [ChBody.h](ChBody.h.tsv) | 27 | 0 | 0 | 0 |
 | [ChBodyAuxRef.h](ChBodyAuxRef.h.tsv) | 25 | 7 | 12 | 11 |
 | [ChBodyEasy.h](ChBodyEasy.h.tsv) | 44 | 19 | 24 | 24 |
 | [ChBodyFrame.h](ChBodyFrame.h.tsv) | 17 | 7 | 7 | 7 |
@@ -418,7 +418,7 @@ test evidence can still have an implementation.
 | [ChShaftsTorque.h](ChShaftsTorque.h.tsv) | 12 | 5 | 5 | 5 |
 | [ChShaftsTorqueConverter.h](ChShaftsTorqueConverter.h.tsv) | 26 | 3 | 3 | 3 |
 | [ChShaftsTorsionSpring.h](ChShaftsTorsionSpring.h.tsv) | 11 | 3 | 3 | 3 |
-| [ChSystem.h](ChSystem.h.tsv) | 51 | 0 | 0 | 0 |
+| [ChSystem.h](ChSystem.h.tsv) | 53 | 0 | 0 | 0 |
 | [ChSystemNSC.h](ChSystemNSC.h.tsv) | 10 | 2 | 8 | 7 |
 | [ChSystemSMC.h](ChSystemSMC.h.tsv) | 26 | 7 | 7 | 7 |
 | [ChUpdateFlags.h](ChUpdateFlags.h.tsv) | 15 | 15 | 15 | 15 |
@@ -1166,7 +1166,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 23735 | 8813 | 10499 | 9681 |
+| **All reviewed declarations** | 23745 | 8813 | 10499 | 9681 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

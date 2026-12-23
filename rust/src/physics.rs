@@ -39,7 +39,9 @@ pub use physical_smc::{
 };
 mod material;
 pub mod object;
+mod sleep;
 pub use material::{ContactCompliance, ContactResistance, Material};
+pub use sleep::Sleep;
 
 use crate::broadphase::Sweep;
 use crate::geometry::{Capsule, CollisionMesh, Cuboid, Cylinder};
@@ -117,7 +119,11 @@ pub struct Body {
     pub use_gyro_torque: bool,
     /// Positive moments of inertia in the local frame.
     pub inertia: Vec3,
+    /// ChBody::SetFixed: the body is inactive and keeps its pose and stored
+    /// velocities, which SMC contacts and springs read (a conveyor surface).
     pub fixed: bool,
+    /// ChBody sleeping state and thresholds.
+    pub sleep: Sleep,
     /// Radius of a sphere centered at REF. Zero disables the sphere.
     pub radius: f64,
     /// Collision box centered and aligned with REF. Requires zero radius.
@@ -189,6 +195,7 @@ impl Body {
             use_gyro_torque,
             inertia,
             fixed,
+            sleep,
             radius,
             cuboid,
             capsule,
@@ -228,6 +235,7 @@ impl Body {
             use_gyro_torque: *use_gyro_torque,
             inertia: *inertia,
             fixed: *fixed,
+            sleep: *sleep,
             radius: *radius,
             cuboid: *cuboid,
             capsule: *capsule,
@@ -363,6 +371,7 @@ impl Body {
             use_gyro_torque: true,
             inertia: Vec3::new(1.0, 1.0, 1.0),
             fixed: false,
+            sleep: Sleep::default(),
             radius: 0.0,
             cuboid: None,
             capsule: None,
@@ -598,6 +607,7 @@ impl Body {
             && nonnegative(self.radius)
             && nonnegative(self.mesh_sweep_radius)
             && nonnegative(self.collision_envelope)
+            && self.sleep.is_valid()
             && self.valid_mesh_box_margin(self.mesh_box_margin)
             && self.valid_mesh_cylinder_margin(self.mesh_cylinder_margin)
             && (self.mesh_sweep_radius == 0. || self.mesh.is_some())
@@ -695,7 +705,13 @@ pub struct SpringState {
 impl SpringLink {
     // Step already normalizes all body rotations. A query normalizes just
     // the two endpoint orientations, which may have been edited by the user.
-    fn evaluate(&self, bodies: &[Body], [qa, qb]: [Quat; 2]) -> (SpringState, [Vec3; 2], Vec3) {
+    // `stored` holds the committed bodies, whose velocities an inactive body keeps.
+    fn evaluate(
+        &self,
+        bodies: &[Body],
+        stored: &[Body],
+        [qa, qb]: [Quat; 2],
+    ) -> (SpringState, [Vec3; 2], Vec3) {
         let a = &bodies[self.geometry.a];
         let b = &bodies[self.geometry.b];
         let ra = qa.rotate(self.geometry.local_a);
@@ -707,14 +723,16 @@ impl SpringLink {
             return (SpringState::default(), [pa, pb], Vec3::ZERO);
         }
         let axis = (pb - pa) / length;
-        let speed = |body: &Body, arm: Vec3| {
-            if body.fixed {
-                Vec3::ZERO
+        // ChLinkTSDA reads the stored speeds, also those of a fixed or asleep body.
+        let speed = |id: usize, arm: Vec3| {
+            let body = if bodies[id].is_active() {
+                &bodies[id]
             } else {
-                body.velocity + body.angular_velocity.cross(arm)
-            }
+                &stored[id]
+            };
+            body.velocity + body.angular_velocity.cross(arm)
         };
-        let velocity = axis.dot(speed(b, rb) - speed(a, ra));
+        let velocity = axis.dot(speed(self.geometry.b, rb) - speed(self.geometry.a, ra));
         let force = match &self.law {
             Some(law) => law.force(length, velocity),
             None => {
@@ -733,12 +751,12 @@ impl SpringLink {
         )
     }
 
-    fn apply(&self, bodies: &mut [Body]) {
+    fn apply(&self, bodies: &mut [Body], stored: &[Body]) {
         let rotations = [
             bodies[self.geometry.a].orientation,
             bodies[self.geometry.b].orientation,
         ];
-        let (state, [pa, pb], axis) = self.evaluate(bodies, rotations);
+        let (state, [pa, pb], axis) = self.evaluate(bodies, stored, rotations);
         if state.length == 0.0 {
             return;
         }
@@ -977,6 +995,7 @@ pub struct System {
     slip_speed: f64,
     bodies: Bodies,
     springs: Vec<SpringLink>,
+    sleeping: bool,
     torsion: Vec<crate::links::Link>,
     pub(crate) loads: Vec<BodyLoad>,
     pub(crate) link_loads: Vec<crate::loads::LinkLoad>,
@@ -1053,6 +1072,7 @@ impl System {
             slip_speed: 0.2,
             bodies: Bodies::default(),
             springs: Vec::new(),
+            sleeping: false,
             torsion: Vec::new(),
             loads: Vec::new(),
             link_loads: Vec::new(),
@@ -1113,6 +1133,19 @@ impl System {
 
     pub fn smc(&self) -> Option<Smc> {
         self.smc
+    }
+
+    /// ChSystem::SetSleepingAllowed: let slow bodies fall asleep and wake them
+    /// through springs and contacts (ChSystem::ManageSleepingBodies, before
+    /// each step). A step with sleeping allowed rejects joints and torsion
+    /// links, whose waking is not modelled, with [Error::InvalidEnvironment].
+    pub fn set_sleeping_allowed(&mut self, allowed: bool) {
+        self.sleeping = allowed;
+    }
+
+    /// ChSystem::IsSleepingAllowed.
+    pub fn sleeping_allowed(&self) -> bool {
+        self.sleeping
     }
 
     /// `ChSystemSMC::SetContactForceTorqueAlgorithm` with a `ChContactForcePhysicalSMC` of the given law, or the
@@ -1692,7 +1725,7 @@ impl System {
     }
 
     /// Sample a translational spring by zero-based insertion order without applying loads.
-    /// Fixed anchors are stationary. Coincident anchors have no defined axis,
+    /// A fixed or asleep body moves at its stored velocities. Coincident anchors have no defined axis,
     /// so their speed and force are zero. Unknown IDs or invalid states return None.
     pub fn spring_state(&self, id: usize) -> Option<SpringState> {
         let spring = self.springs.get(id)?;
@@ -1701,7 +1734,7 @@ impl System {
         a.validate().ok()?;
         b.validate().ok()?;
         let rotations = [a.orientation.normalized(), b.orientation.normalized()];
-        let (state, _, _) = spring.evaluate(&self.bodies, rotations);
+        let (state, _, _) = spring.evaluate(&self.bodies, &self.bodies, rotations);
         (state.length.is_finite() && state.velocity.is_finite() && state.force.is_finite())
             .then_some(state)
     }
@@ -2044,8 +2077,17 @@ impl System {
             } else {
                 Vec3::ZERO
             };
-            let va = a.velocity + a.angular_velocity.cross(ra);
-            let vb = b.velocity + b.angular_velocity.cross(rb);
+            // ChContactSMC reads the stored velocities of an inactive body (a conveyor).
+            let stored = |body: &Body, id: usize| {
+                if body.is_active() {
+                    (body.velocity, body.angular_velocity)
+                } else {
+                    (self.bodies[id].velocity, self.bodies[id].angular_velocity)
+                }
+            };
+            let ((va, wa), (vb, wb)) = (stored(a, i), stored(b, j));
+            let va = va + wa.cross(ra);
+            let vb = vb + wb.cross(rb);
             let relative = vb - va;
             let force = if let (Some(settings), Some(law)) = (self.smc, self.smc_force) {
                 smc::physical_force(law, settings, a, b, c, relative, dt)
@@ -2205,7 +2247,8 @@ impl System {
             body.rotation_state = None;
             body.scatter_qddot = None;
             body.orientation = body.orientation.normalized();
-            if body.fixed {
+            if !body.is_active() {
+                // Only springs and SMC contacts read the stored velocities.
                 body.velocity = Vec3::ZERO;
                 body.angular_velocity = Vec3::ZERO;
             } else if body.limit_speed {
@@ -2248,7 +2291,7 @@ impl System {
             self.trial_plastic.push(plastic);
         }
         for spring in &self.springs {
-            spring.apply(&mut self.next);
+            spring.apply(&mut self.next, &self.bodies);
         }
         for link in &self.torsion {
             let loads = link.loads(&self.next).ok_or(Error::InvalidSpring)?;
@@ -2310,8 +2353,45 @@ impl System {
             self.trial_contact_loads
                 .resize(self.bodies.len(), ContactLoad::default());
         }
+        if self.sleeping {
+            if !self.joints.is_empty() || !self.torsion.is_empty() {
+                return Err(Error::InvalidEnvironment);
+            }
+            let links: Vec<[usize; 2]> = self
+                .springs
+                .iter()
+                .map(|s| [s.geometry.a, s.geometry.b])
+                .collect();
+            sleep::manage(
+                &mut self.next,
+                self.time,
+                links,
+                self.hits.iter().map(|h| [h.a, h.b]),
+            );
+            // A woken body enters the dynamics with its stored velocities.
+            for (body, old) in self.next.iter_mut().zip(&self.bodies) {
+                if body.is_active() && !old.is_active() {
+                    body.velocity = old.velocity;
+                    body.angular_velocity = old.angular_velocity;
+                    if body.limit_speed {
+                        body.limit_velocities();
+                    }
+                }
+            }
+        }
         if self.nsc.is_none() {
             self.apply_contacts(dt)?;
+        }
+        // ChAssembly leaves inactive bodies out of the state: the solver sees
+        // them at rest, and they keep their stored velocities after the step.
+        let mut inactive = Vec::new();
+        for (id, body) in self.next.iter_mut().enumerate() {
+            if !body.is_active() {
+                inactive.push((id, body.fixed));
+                body.fixed = true;
+                body.velocity = Vec3::ZERO;
+                body.angular_velocity = Vec3::ZERO;
+            }
         }
         let mut material = self.nsc.filter(|_| !self.hits.is_empty());
         if let (Some(nsc), Some(limit)) = (&mut material, self.solver_settings.recovery_speed) {
@@ -2541,6 +2621,14 @@ impl System {
             link.track(&self.next);
         }
         std::mem::swap(&mut self.bodies, &mut self.next);
+        for (id, fixed) in inactive {
+            let (old, body) = (&self.next[id], &mut self.bodies[id]);
+            body.fixed = fixed;
+            body.velocity = old.velocity;
+            body.angular_velocity = old.angular_velocity;
+            body.acceleration = old.acceleration;
+            body.angular_acceleration = old.angular_acceleration;
+        }
         self.time = time;
         self.custom_hits.clear();
         Ok(())

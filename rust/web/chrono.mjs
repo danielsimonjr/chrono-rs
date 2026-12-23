@@ -2739,6 +2739,27 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         setFixed(body, fixed) {
             check(typeof fixed === "boolean" && wasm.body_set_fixed?.(id(body), fixed));
         },
+        // ChSystem::SetSleepingAllowed: slow bodies fall asleep; springs and contacts wake them.
+        setSleepingAllowed(allowed) {
+            check(typeof allowed === "boolean" && wasm.set_sleeping_allowed(allowed));
+        },
+        sleepingAllowed() {
+            return wasm.sleeping_allowed() === 1;
+        },
+        // ChBody::SetSleeping: an asleep body keeps its pose and stored motion, as a fixed one.
+        setAsleep(body, asleep) {
+            check(typeof asleep === "boolean" && wasm.body_set_asleep(id(body), asleep));
+        },
+        asleep(body) {
+            const flag = wasm.body_asleep(id(body));
+            check(flag >= 0);
+            return flag === 1;
+        },
+        // ChBody sleeping thresholds: time in s, speed in m/s, twice the largest quaternion rate in 1/s.
+        setSleepLimits(body, { allowed = true, time = 0.6, minSpeed = 0.1, minAngularSpeed = 0.04 } = {}) {
+            check(typeof allowed === "boolean");
+            check(wasm.body_set_sleep_limits(id(body), allowed, time, minSpeed, minAngularSpeed));
+        },
         // Move the center of mass in place, keeping velocities and orientation.
         setPosition: (i, v) => set(i, 8, v),
         setVelocity: (i, v) => set(i, 0, v),

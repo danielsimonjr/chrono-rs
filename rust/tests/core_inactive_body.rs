@@ -1,0 +1,244 @@
+//! Fixed and sleeping bodies (ChBody::SetFixed, ChBody::SetSleeping, ChSystem::ManageSleepingBodies) in the step of
+//! `physics::System`. Reference: src/tests/rust/core-inactive-body.sh, which writes rust/tests/core-inactive-body.csv.
+//! An inactive body keeps its pose and stored velocities; springs and SMC contacts read them, the NSC solver does
+//! not. Columns: scene, step, body, asleep, position, rotation (w, x, y, z), velocity and angular velocity in
+//! world axes.
+use chrono_rs::{
+    joints::Solver,
+    math::Vec3,
+    physics::{Body, Material, Nsc, PhysicalSmcLaw, Smc, SmcMaterial, Spring, System},
+};
+
+const TOLERANCE: f64 = 1e-11;
+const DT: f64 = 1e-3;
+const TABLE: &str = include_str!("core-inactive-body.csv");
+
+fn body(position: Vec3, velocity: Vec3, spin: Vec3) -> Body {
+    let mut b = Body::new(1., position).unwrap();
+    b.velocity = velocity;
+    b.angular_velocity = spin;
+    b
+}
+
+fn spring(world: &mut System, a: usize, b: usize, local_a: Vec3, stiffness: f64, damping: f64) {
+    world
+        .add_link(Spring {
+            a,
+            b,
+            local_a,
+            local_b: Vec3::ZERO,
+            rest_length: 1.,
+            stiffness,
+            damping,
+        })
+        .unwrap();
+}
+
+fn smc_material(kn: f64, kt: f64, gn: f64, gt: f64) -> SmcMaterial {
+    SmcMaterial {
+        kn,
+        kt,
+        gn,
+        gt,
+        ..SmcMaterial::default()
+    }
+}
+
+/// The world of one scene, the bodies it prints and its step count.
+fn scene(id: usize) -> (System, Vec<usize>, usize) {
+    let gravity = if (1..=4).contains(&id) {
+        Vec3::new(0., 0., -9.81)
+    } else {
+        Vec3::ZERO
+    };
+    let mut world = System::new(gravity);
+    if id == 2 {
+        world.joint_solver = Solver::ChronoPsor;
+        assert!(world.set_nsc(Some(Nsc {
+            friction: 0.4,
+            restitution: 0.,
+            ..Nsc::default()
+        })));
+    } else {
+        assert!(world.set_smc(Some(Smc::default())));
+    }
+    match id {
+        0 => {
+            let mut anchor = body(Vec3::ZERO, Vec3::new(0.5, 0., 0.), Vec3::Z);
+            anchor.fixed = true;
+            world.add_body(anchor);
+            let mut b = Body::new(2., Vec3::new(1.2, 0.2, 0.)).unwrap();
+            b.inertia = Vec3::new(0.1, 0.2, 0.3);
+            world.add_body(b);
+            spring(&mut world, 0, 1, Vec3::new(0., 0.2, 0.), 50., 4.);
+            (world, vec![1], 300)
+        }
+        1 | 2 => {
+            if id == 1 {
+                assert!(world.set_smc_force_law(Some(PhysicalSmcLaw::Hooke)));
+            }
+            let mut floor =
+                Body::cuboid(1., Vec3::new(0., 0., -0.5), Vec3::new(8., 8., 1.)).unwrap();
+            floor.fixed = true;
+            floor.velocity = Vec3::new(1., 0., 0.);
+            floor.smc_material = smc_material(3e4, 1.2e4, 30., 12.);
+            floor.material = Material {
+                friction: Some(if id == 1 { 0.5 } else { 0.4 }),
+                ..Material::default()
+            };
+            floor.collision_envelope = 0.01;
+            world.add_body(floor);
+            let mut sphere = Body::new(1., Vec3::new(0., 0., 0.5 - 1. / 2048.)).unwrap();
+            sphere.radius = 0.5;
+            sphere.inertia = Vec3::new(0.1, 0.1, 0.1);
+            sphere.collision_envelope = 0.01;
+            sphere.smc_material = smc_material(1e4, 8e3, 10., 8.);
+            sphere.material = Material {
+                friction: Some(0.4),
+                ..Material::default()
+            };
+            world.add_body(sphere);
+            (world, vec![1], 300)
+        }
+        3 | 4 => {
+            world.add_body(body(Vec3::ZERO, Vec3::new(1., 0., 2.), Vec3::Z));
+            (world, vec![0], 300)
+        }
+        5 => {
+            world.set_sleeping_allowed(true);
+            world.add_body(body(
+                Vec3::ZERO,
+                Vec3::new(0.05, 0.02, 0.),
+                Vec3::new(0., 0., 0.01),
+            ));
+            let mut ground = body(Vec3::new(0., 3., 0.), Vec3::ZERO, Vec3::ZERO);
+            ground.fixed = true;
+            world.add_body(ground);
+            world.add_body(body(
+                Vec3::new(0., 2., 0.),
+                Vec3::new(0.05, 0., 0.),
+                Vec3::ZERO,
+            ));
+            spring(&mut world, 1, 2, Vec3::ZERO, 0., 0.5);
+            (world, vec![0, 2], 800)
+        }
+        _ => {
+            world.set_sleeping_allowed(true);
+            let mut asleep = body(Vec3::ZERO, Vec3::ZERO, Vec3::ZERO);
+            asleep.sleep.asleep = true;
+            world.add_body(asleep);
+            world.add_body(body(
+                Vec3::new(1., 0., 0.),
+                Vec3::new(0.5, 0., 0.),
+                Vec3::ZERO,
+            ));
+            spring(&mut world, 0, 1, Vec3::ZERO, 10., 1.);
+            (world, vec![0, 1], 300)
+        }
+    }
+}
+
+fn state(b: &Body) -> [f64; 13] {
+    let (p, q, v, w) = (b.position, b.orientation, b.velocity, b.angular_velocity);
+    [
+        p.x, p.y, p.z, q.w, q.x, q.y, q.z, v.x, v.y, v.z, w.x, w.y, w.z,
+    ]
+}
+
+fn replay(id: usize, rows: &[Vec<f64>]) -> f64 {
+    let (mut world, shown, steps) = scene(id);
+    let mut rows = rows.iter();
+    let mut worst = 0f64;
+    for step in 0..steps {
+        if (3..=4).contains(&id) && (step == 10 || step == 20) {
+            let b = world.body_mut(0).unwrap();
+            if id == 3 {
+                b.fixed = step == 10;
+            } else {
+                b.sleep.asleep = step == 10;
+            }
+        }
+        world.step(DT).unwrap();
+        for &body in &shown {
+            let b = world.body(body).unwrap();
+            if b.fixed {
+                continue;
+            }
+            let row = rows.next().expect("a table row");
+            let label = (id, step, body, u8::from(b.sleep.asleep));
+            assert_eq!(
+                [row[0], row[1], row[2], row[3]],
+                [
+                    label.0 as f64,
+                    label.1 as f64,
+                    label.2 as f64,
+                    f64::from(label.3)
+                ],
+                "{label:?}"
+            );
+            for (k, (&x, &y)) in state(b).iter().zip(&row[4..]).enumerate() {
+                let error = (x - y).abs();
+                worst = worst.max(error);
+                assert!(
+                    error <= TOLERANCE,
+                    "scene {id} step {step} body {body} column {k}: {x} vs {y}"
+                );
+            }
+        }
+    }
+    assert!(rows.next().is_none(), "scene {id}: rows left over");
+    worst
+}
+
+#[test]
+fn inactive_bodies_match_chsystem() {
+    let rows: Vec<Vec<f64>> = TABLE
+        .lines()
+        .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
+        .collect();
+    assert_eq!(rows.len(), 3690);
+    for id in 0..7 {
+        let block: Vec<Vec<f64>> = rows.iter().filter(|r| r[0] == id as f64).cloned().collect();
+        let worst = replay(id, &block);
+        println!("scene {id}: {} rows, largest error {worst:e}", block.len());
+    }
+}
+
+#[test]
+fn rejected_sleep_settings_leave_the_state_unchanged() {
+    // A joint in a world that allows sleeping: its waking is not modelled, so the step fails.
+    let mut world = System::new(Vec3::ZERO);
+    world.set_sleeping_allowed(true);
+    world.add_body(body(Vec3::ZERO, Vec3::X, Vec3::ZERO));
+    world.add_body(body(Vec3::X, Vec3::ZERO, Vec3::ZERO));
+    world.joints.push(chrono_rs::joints::Joint::Distance {
+        a: 0,
+        b: 1,
+        length: 1.,
+        mode: chrono_rs::joints::Mode::Rod,
+    });
+    let before = world.body(0).unwrap().position;
+    assert_eq!(
+        world.step(DT),
+        Err(chrono_rs::physics::Error::InvalidEnvironment)
+    );
+    assert_eq!(world.body(0).unwrap().position, before);
+    assert_eq!(world.time(), 0.);
+    // A negative or non-finite threshold fails the step.
+    let mut world = System::new(Vec3::ZERO);
+    world.add_body(body(Vec3::ZERO, Vec3::X, Vec3::ZERO));
+    world.body_mut(0).unwrap().sleep.time = -1.;
+    assert!(world.step(DT).is_err());
+    world.body_mut(0).unwrap().sleep.time = 0.6;
+    world.body_mut(0).unwrap().sleep.min_speed = f32::NAN;
+    assert!(world.step(DT).is_err());
+    assert_eq!(world.body(0).unwrap().position, Vec3::ZERO);
+    // The checkpoint holds no sleep state, as ChBody::SupportsCheckpoint.
+    world.body_mut(0).unwrap().sleep.min_speed = 0.1;
+    assert!(world.checkpoint().is_some());
+    world.body_mut(0).unwrap().sleep.asleep = true;
+    assert!(world.checkpoint().is_none());
+    world.body_mut(0).unwrap().sleep.asleep = false;
+    world.set_sleeping_allowed(true);
+    assert!(world.checkpoint().is_none());
+}
