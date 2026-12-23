@@ -2,9 +2,12 @@
 //! shapes added by frame, by end points and from another model, the family
 //! calls, envelope and margin, the copy, `SetAllShapesMaterial` and `Clear`.
 use chrono_rs::{
-    collision::{CollisionModel, CollisionShape, CollisionShapeType},
+    collision::{CollisionModel, CollisionShape, CollisionShapeInstance, CollisionShapeType},
     math::{Frame, Quat, Vec3},
-    physics::contact_material::{ContactMaterial, ContactMethod},
+    physics::{
+        contact_material::{ContactMaterial, ContactMethod},
+        Body,
+    },
 };
 
 // Frame composition and the rotated bounds round like C++; the cylinder
@@ -38,11 +41,11 @@ fn row(step: usize, m: &CollisionModel, replacement: &ContactMaterial) -> Vec<f6
     }
     let mut last = [0.; 10];
     let mut same = 0;
-    if let Some(si) = m
+    let instance: Option<&CollisionShapeInstance> = m
         .num_shapes()
         .checked_sub(1)
-        .and_then(|i| m.shape_instance(i))
-    {
+        .and_then(|i| m.shape_instance(i));
+    if let Some(si) = instance {
         let (p, q) = (si.frame.position, si.frame.rotation);
         let r = si.shape.radius().unwrap_or(0.);
         let h = si.shape.height().unwrap_or(0.);
@@ -83,6 +86,14 @@ fn collision_model_matches_cpp() {
         assert!(m.friction.set_friction(0.75));
     }
     let mut m = CollisionModel::default();
+    assert_eq!(
+        f64::from(m.envelope()),
+        f64::from(Body::NSC_ENVELOPE as f32)
+    );
+    assert_eq!(
+        f64::from(m.safe_margin()),
+        f64::from(Body::SAFE_MARGIN as f32)
+    );
     let mut actual = vec![row(0, &m, &replacement)];
     let sphere = CollisionShape::sphere(nsc, 0.3).unwrap();
     assert!(m.add_shape(sphere, frame([1., 2., 3.], Vec3::X, 0.3)));
