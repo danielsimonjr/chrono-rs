@@ -136,6 +136,7 @@ core-inactive-body.csv	core-inactive-body		core-inactive-body.csv
 core-sleeping-joints.csv	core-sleeping-joints		core-sleeping-joints.csv
 core-system-timestepper.csv	core-system-timestepper		core-system-timestepper.csv
 core-gravity-update.csv	core-gravity-update		core-gravity-update.csv
+core-inactive-load.csv	core-inactive-load		cpp.csv
 core-nsc-restitution.csv	core-nsc-restitution		core-nsc-restitution.csv
 core-link-mask.csv	core-link-mask		cpp.csv
 core-body-frame.csv	core-body-frame		cpp.csv
