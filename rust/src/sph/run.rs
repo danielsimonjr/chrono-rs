@@ -4,7 +4,7 @@
 //!
 //! The step is composed of the kernels of this module's siblings, each compared with its C++
 //! kernel on its own: the neighbor search of [super::grid] (ArrangeData and NeighborSearch), the
-//! Adami boundary of [super::boundary], the rates of [super::cfd] and [super::crm], the shifting
+//! Adami or Holmes boundary of [super::boundary], the rates of [super::cfd] and [super::crm], the shifting
 //! velocity of [super::shifting], the fluid step of [super::dynamics] and the stress step
 //! [super::crm::tau_euler_step]. One step:
 //!
@@ -35,9 +35,11 @@
 //! fluid file of `ChParserSphYAML`, and [crate::fsi::FsiSystem] couples the step with a
 //! multibody system. [Integrator::Implicit] runs the implicit step of [super::isph] for the fluid
 //! problem. [System::set_variable_time_step] gives `computeTimeStep` ([System::current_step_size])
-//! for the sub-steps of [crate::fsi::FsiSystem]. Upstream behaviour not ported: inlet boundaries,
-//! the Holmes boundary, FEA solids, the Verlet scheme, and active domains with the implicit step
-//! or with a proximity search that skips steps (refused).
+//! for the sub-steps of [crate::fsi::FsiSystem]. Not ported: FEA solids, and active
+//! domains with the implicit step or with a proximity search that skips steps. Two settings are
+//! refused because they have no compiled behaviour: `IntegrationScheme::VERLET`, for which
+//! `DoStepDynamics` has no case, and `BCType::INLET_OUTLET`, whose kernel launch is commented out
+//! (SphFluidDynamics.cu:1010).
 //!
 //! `SphForceWCSPH::ForceSPH` passes its evaluation counter, not zero, to `calcRho_kernel`, which
 //! writes the density only for zero (SphForceWCSPH.cu:644 and :655): the compiled
@@ -173,6 +175,10 @@ pub struct Config {
     /// `use_variable_time_step`: [System::current_step_size] follows the flow. The caller of
     /// [System::step] gives the step size; the coupling loop of `fsi::FsiSystem` asks for it.
     pub variable_time_step: bool,
+    /// `boundary_method`: how the boundary markers take their state from the fluid in the explicit
+    /// step (Adami is the default of `ChFsiFluidSystemSPH`). The implicit step reads no method, as
+    /// `SphForceISPH`.
+    pub boundary_method: Method,
 }
 
 /// A marker state in the layout of the C++ marker arrays.
@@ -855,6 +861,16 @@ impl System {
         ok
     }
 
+    /// `ChFsiFluidSystemSPH::SetBoundaryType`. Returns false once a step has run (unchanged): the
+    /// C++ takes the call only before `Initialize`.
+    pub fn set_boundary_method(&mut self, method: Method) -> bool {
+        if self.frame != 0 {
+            return false;
+        }
+        self.config.boundary_method = method;
+        true
+    }
+
     /// `use_variable_time_step` of `ChFsiParamsSPH`: [Self::current_step_size] follows the flow.
     pub fn set_variable_time_step(&mut self, on: bool) {
         self.config.variable_time_step = on;
@@ -1370,7 +1386,7 @@ impl System {
         };
         let out = boundary::apply(
             &c.boundary(),
-            Method::Adami,
+            c.boundary_method,
             c.problem,
             &markers,
             start,
@@ -1661,8 +1677,7 @@ impl Config {
     /// of a CRM problem and the gravity of the description, with the density, viscosity, sound
     /// speed and base pressure of `props` ([Problem::from_description]). The computational
     /// domain is left empty for [System::from_problem]. A setting that this driver does not
-    /// honour is refused: a boundary method other than Adami, the VERLET scheme (which has no
-    /// step) and the consistent discretizations. A `num_proximity_search_steps` below 1 is
+    /// honour is refused: the VERLET scheme (`DoStepDynamics` has no case for it) and the consistent discretizations. A `num_proximity_search_steps` below 1 is
     /// invalid.
     ///
     /// [Problem::from_description]: super::problem::Problem::from_description
@@ -1685,9 +1700,7 @@ impl Config {
             }),
             _ => return Err(problem::Error::Unsupported),
         };
-        if sph.boundary_method != Method::Adami
-            || sph.use_consistent_gradient_discretization
-            || sph.use_consistent_laplacian_discretization
+        if sph.use_consistent_gradient_discretization || sph.use_consistent_laplacian_discretization
         {
             return Err(problem::Error::Unsupported);
         }
@@ -1750,6 +1763,7 @@ impl Config {
                 .filter(|&n| n >= 1)
                 .ok_or(problem::Error::InvalidInput)?,
             variable_time_step: sph.use_variable_time_step,
+            boundary_method: sph.boundary_method,
         };
         if !config.valid() {
             return Err(problem::Error::InvalidInput);
@@ -1849,6 +1863,7 @@ mod tests {
             density_reinit_steps: i32::MAX as u32,
             proximity_search_steps: 1,
             variable_time_step: false,
+            boundary_method: Method::Adami,
         }
     }
 
@@ -2204,8 +2219,12 @@ mod tests {
             Some((shifting::Method::Xsph, [0.5, 3., 1., 1., 2.9, 2.]))
         );
         assert_eq!(c.density_reinit_steps, 200_000_000);
-        let refused: [fn(&mut SphDescription); 4] = [
-            |d| d.sph.boundary_method = Method::Holmes,
+        assert_eq!(c.boundary_method, Method::Adami);
+        let mut e = d.clone();
+        e.sph.boundary_method = Method::Holmes;
+        let holmes = Config::from_description(&e, &props()).unwrap();
+        assert_eq!(holmes.boundary_method, Method::Holmes);
+        let refused: [fn(&mut SphDescription); 3] = [
             |d| d.sph.integration_scheme = IntegrationScheme::Verlet,
             |d| d.sph.use_consistent_gradient_discretization = true,
             |d| d.sph.use_consistent_laplacian_discretization = true,

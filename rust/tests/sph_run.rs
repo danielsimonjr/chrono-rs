@@ -29,7 +29,9 @@
 //! particles outside the box sleep and those outside the extended box take no part in the step.
 //! Case 18 is a tank read from the fluid files of sphere_drop with use_variable_time_step: each
 //! step takes the size that computeTimeStep gives after the step before. Case 19 is that tank with
-//! the implicit step, use_density_based_projection and shifting_beta_implicit 0.5.
+//! the implicit step, use_density_based_projection and shifting_beta_implicit 0.5. Cases 20 to 23
+//! take the Holmes boundary: a held sphere and a moving wheel in the fluid, a granular block and a
+//! moving wheel in it.
 //!
 //! Tolerance, declared before the comparison: |value - reference| at most 1e-11 max(1,
 //! |reference|) for every state, rate and load. The driver evaluates the same kernels in the same
@@ -42,7 +44,7 @@ use chrono_rs::{
     geometry::Aabb,
     math::{Quat, Vec3},
     sph::{
-        boundary::Problem as Physics,
+        boundary::{Method as Boundary, Problem as Physics},
         crm::{Rheology, Viscosity},
         dynamics,
         problem::{box_side, BcType, Grid, ParticleProperties, Problem, Shape, ALL_SIDES},
@@ -177,6 +179,12 @@ fn config(r: &[f64]) -> Config {
         proximity_search_steps: if r[1] == 12. { 5 } else { 1 },
         // Cases 0, 3 and 4 record the variable time step after each step; case 18 takes it.
         variable_time_step: [0., 3., 4., 18.].contains(&r[1]),
+        // Cases 20 to 23 take the Holmes boundary.
+        boundary_method: if r[1] >= 20. {
+            Boundary::Holmes
+        } else {
+            Boundary::Adami
+        },
     }
 }
 
@@ -912,6 +920,26 @@ fn crm_terrain_advances_a_vehicle_with_a_moving_active_domain() {
 fn fluid_tank_of_a_yaml_file_with_the_variable_time_step() {
     let n = replay_case(&rows(), 18., usize::MAX);
     println!("case 18: {n} rows, largest relative error {:e}", largest());
+}
+
+#[test]
+fn holmes_boundary_of_the_fluid_and_the_granular_step() {
+    let all = rows();
+    for case in [20., 21., 22., 23.] {
+        let n = replay_case(&all, case, usize::MAX);
+        println!(
+            "case {case}: {n} rows, largest relative error {:e}",
+            largest()
+        );
+    }
+    // SetBoundaryType holds before the first step only.
+    let head = all.iter().find(|r| r[0] == 1. && r[1] == 22.).unwrap();
+    let (mut s, _) = build(head, None, None, None);
+    assert!(s.set_boundary_method(Boundary::Adami));
+    assert!(s.set_boundary_method(Boundary::Holmes));
+    s.step(head[9]).unwrap();
+    assert!(!s.set_boundary_method(Boundary::Adami));
+    assert_eq!(s.config().boundary_method, Boundary::Holmes);
 }
 
 #[test]

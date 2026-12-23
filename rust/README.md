@@ -8666,9 +8666,10 @@ Natively, `Problem::build_fsi(system, bodies, props, config, step)` is the rest 
 the `ChFsiSystemSPH` that couples the fluid with the multibody system: it removes the particles inside each `RigidBody`,
 builds the explicit SPH step (`sph::run::System::from_problem`, with the particle shifting, the periodic axes and the
 density re-initialisation of `config`) and adds a fixed ground body to the system. `sph::run::Config::from_description`
-turns a fluid file of `ChParserSphYAML` into that configuration and refuses what the step does not have (the Holmes
-boundary, the Verlet scheme, the consistent discretizations). `use_variable_time_step` passes through as
-`Config::variable_time_step`; an unknown enumeration word, such
+turns a fluid file of `ChParserSphYAML` into that configuration and refuses what the step does not have (the
+Verlet scheme, for which the C++ step has no case, and the consistent discretizations). `use_variable_time_step` and
+`boundary_method` (ADAMI or HOLMES; `boundaryMethod` of `createSphRun`) pass through as `Config::variable_time_step` and
+`Config::boundary_method`; an unknown enumeration word, such
 as `shifting_method: DIFUSSION` in data/yaml/fsi/wave_tank, is refused with the word and the valid words. `fsi::FsiSystem::step` is `ChFsiSystem::DoStepDynamics`: with the CONCURRENT scheme of
 `ChFsiSystemSPH` both phases advance from the data of the previous exchange, then the fluid loads go to a force
 accumulator of each body and the body states (angular quantities turned into body axes) to the fluid; with SEQUENTIAL

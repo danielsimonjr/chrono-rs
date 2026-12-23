@@ -5,7 +5,7 @@ rheology_model_crm	41	rust/src/sph/crm.rs Params::rheology	createSph rheology na
 integration_scheme	43	rust/src/sph/run.rs Config::integrator; rust/src/mbs_yaml/sph.rs SphParameters::integration_scheme	createSphRun({ integrator })	rust/tests/sph_run.rs + rust/tests/sph_run.mjs — sph-run.csv: Euler, RK2, symplectic and implicit
 eos_type	44	rust/src/mbs_yaml/sph.rs SphParameters::eos_type	createSph boundaryUpdate eos	rust/tests/sph_boundary.rs + rust/tests/sph_boundary.mjs — sph-boundary.csv: Tait and isothermal
 viscosity_method	45	rust/src/sph/crm.rs Params::viscosity	createSph crm viscosity	rust/tests/sph_crm.rs + rust/tests/sph_crm.mjs
-boundary_method	46	rust/src/mbs_yaml/sph.rs SphParameters::boundary_method	missing	rust/tests/parser_fluid_yaml.rs (not named) + rust/tests/parser_fluid_yaml.mjs
+boundary_method	46	rust/src/sph/run.rs Config::boundary_method — set by Config::from_description from a fluid file and by System::set_boundary_method	createSphRun boundaryMethod	rust/tests/sph_run.rs + rust/tests/sph_run.mjs — sph-run.csv cases 20 to 23: RK2 steps with the real CfdHolmesBC_D and CrmHolmesBC_D, to 1e-11.
 kernel_type	47	rust/src/sph/crm.rs Params::kernel	createSph crm kernel	rust/tests/sph_crm.rs + rust/tests/sph_crm.mjs
 shifting_method	48	rust/src/mbs_yaml/sph.rs SphParameters::shifting_method	createSph shifting method; createSphRun({ shifting: { method } })	rust/tests/sph_shifting.rs + rust/tests/sph_shifting.mjs
 gridSize	50	rust/src/sph/grid.rs (grid size of the neighbor search)	createSph().neighborSearch size	rust/tests/sph_grid.rs + rust/tests/sph_grid.mjs

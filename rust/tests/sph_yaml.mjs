@@ -176,7 +176,19 @@ const rejects = async (files, pattern) => {
 const solver = fluidFiles["sph_solver.yaml"];
 await rejects({ ...fluidFiles, "sph_solver.yaml": solver.replace("shifting_method: XSPH", "shifting_method: DIFUSSION") },
     /unknown value 'DIFUSSION'; valid values: NONE, PPST, XSPH, PPST_XSPH, DIFFUSION, DIFFUSION_XSPH/);
-await rejects({ ...fluidFiles, "sph_solver.yaml": solver.replace("boundary_method: ADAMI", "boundary_method: HOLMES") }, /Unsupported/);
+const scheme = solver.match(/integration_scheme: \w+/)[0];
+await rejects({ ...fluidFiles, "sph_solver.yaml": solver.replace(scheme, "integration_scheme: VERLET") }, /Unsupported/);
+// boundary_method passes through: the wall markers of a HOLMES file differ from those of the ADAMI file after a step.
+{
+    const walls = async text => {
+        const run = await createSphRunFromYaml(source, "sph.yaml", coarse["sph.yaml"], { ...fluidFiles, "sph_solver.yaml": text });
+        for (let k = 0; k < 2; k++) run.step(1e-4);
+        return run.state().markers.filter(m => m.code === 0).map(m => m.velocity);
+    };
+    const holmes = solver.replace("boundary_method: ADAMI", "boundary_method: HOLMES");
+    assert.notEqual(holmes, solver);
+    assert.notDeepEqual(await walls(holmes), await walls(solver));
+}
 await rejects({ "sph_model.yaml": files["sph_model.yaml"], "sph_solver.yaml": files["sph_solver.yaml"] }, /InvalidInput|TooLarge/);
 await rejects({ "sph_model.yaml": fluidFiles["sph_model.yaml"] }, /not found/);
 // The compiled parser takes DIFUSSION as XSPH.
