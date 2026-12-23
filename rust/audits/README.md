@@ -108,6 +108,7 @@ test evidence can still have an implementation.
 | [ChContactSurfaceNodeCloud.h](ChContactSurfaceNodeCloud.h.tsv) | 97 | 92 | 97 | 92 |
 | [ChContactSurfaceSegmentSet.h](ChContactSurfaceSegmentSet.h.tsv) | 69 | 65 | 69 | 65 |
 | [ChContinuumElectrostatics.h](ChContinuumElectrostatics.h.tsv) | 8 | 0 | 2 | 0 |
+| [ChContinuumMaterial.h](ChContinuumMaterial.h.tsv) | 82 | 53 | 55 | 53 |
 | [ChContinuumPoisson3D.h](ChContinuumPoisson3D.h.tsv) | 6 | 0 | 1 | 0 |
 | [ChContinuumThermal.h](ChContinuumThermal.h.tsv) | 10 | 0 | 2 | 0 |
 | [ChElementANCF.h](ChElementANCF.h.tsv) | 3 | 2 | 3 | 3 |
@@ -182,10 +183,22 @@ test evidence can still have an implementation.
 | [ChRotUtils.h](ChRotUtils.h.tsv) | 27 | 0 | 0 | 1 |
 | [ChTetrahedronFace.h](ChTetrahedronFace.h.tsv) | 19 | 12 | 15 | 12 |
 | [ChUtilsFEA.h](ChUtilsFEA.h.tsv) | 2 | 0 | 0 | 0 |
+| [ChBuilderVolume.h](ChBuilderVolume.h.tsv) | 22 | 22 | 22 | 22 |
+| [ChDrawer.h](ChDrawer.h.tsv) | 36 | 36 | 36 | 36 |
+| [ChFEModel.h](ChFEModel.h.tsv) | 98 | 80 | 80 | 80 |
 | [ChFEModelDeformation.h](ChFEModelDeformation.h.tsv) | 18 | 10 | 10 | 10 |
+| [ChFEModelThermal.h](ChFEModelThermal.h.tsv) | 9 | 4 | 4 | 4 |
+| [ChFEModelThermoDeformation.h](ChFEModelThermoDeformation.h.tsv) | 28 | 22 | 22 | 22 |
+| [ChField.h](ChField.h.tsv) | 59 | 54 | 54 | 54 |
+| [ChFieldData.h](ChFieldData.h.tsv) | 100 | 83 | 83 | 83 |
+| [ChFieldElement.h](ChFieldElement.h.tsv) | 40 | 18 | 19 | 18 |
 | [ChFieldElementHexahedron8.h](ChFieldElementHexahedron8.h.tsv) | 22 | 7 | 9 | 7 |
+| [ChFieldElementHexahedron8Face.h](ChFieldElementHexahedron8Face.h.tsv) | 16 | 16 | 16 | 16 |
+| [ChFieldElementLoadableSurface.h](ChFieldElementLoadableSurface.h.tsv) | 19 | 14 | 14 | 14 |
+| [ChFieldElementLoadableVolume.h](ChFieldElementLoadableVolume.h.tsv) | 19 | 15 | 15 | 15 |
 | [ChFieldElementTetrahedron4.h](ChFieldElementTetrahedron4.h.tsv) | 22 | 4 | 5 | 4 |
 | [ChFieldElementTetrahedron4Face.h](ChFieldElementTetrahedron4Face.h.tsv) | 16 | 5 | 5 | 5 |
+| [ChLinkFieldNode.h](ChLinkFieldNode.h.tsv) | 109 | 109 | 109 | 109 |
 | [ChLoaderHeatConvection.h](ChLoaderHeatConvection.h.tsv) | 10 | 0 | 2 | 0 |
 | [ChLoaderHeatFlux.h](ChLoaderHeatFlux.h.tsv) | 8 | 0 | 1 | 0 |
 | [ChLoaderHeatRadiation.h](ChLoaderHeatRadiation.h.tsv) | 10 | 0 | 2 | 0 |
@@ -205,6 +218,9 @@ test evidence can still have an implementation.
 | [ChMaterial3DThermalNonlinear.h](ChMaterial3DThermalNonlinear.h.tsv) | 14 | 0 | 2 | 0 |
 | [ChMaterial3DThermalStress.h](ChMaterial3DThermalStress.h.tsv) | 12 | 3 | 12 | 3 |
 | [ChMaterialPoisson.h](ChMaterialPoisson.h.tsv) | 5 | 0 | 0 | 0 |
+| [ChNodeFEAfieldXYZ.h](ChNodeFEAfieldXYZ.h.tsv) | 12 | 10 | 12 | 10 |
+| [ChSurfaceOfModel.h](ChSurfaceOfModel.h.tsv) | 10 | 10 | 10 | 10 |
+| [ChVisualDataExtractor.h](ChVisualDataExtractor.h.tsv) | 85 | 85 | 85 | 85 |
 | [ChFunction.h](ChFunction.h.tsv) | 22 | 1 | 1 | 1 |
 | [ChFunctionBSpline.h](ChFunctionBSpline.h.tsv) | 20 | 5 | 7 | 7 |
 | [ChFunctionBase.h](ChFunctionBase.h.tsv) | 26 | 5 | 5 | 5 |
@@ -764,7 +780,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 16621 | 5626 | 6667 | 5994 |
+| **All reviewed declarations** | 17365 | 6257 | 7303 | 6625 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
