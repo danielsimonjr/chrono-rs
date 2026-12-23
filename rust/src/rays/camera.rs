@@ -10,6 +10,7 @@ use crate::{
     math::Vec3,
 };
 use std::{
+    cell::RefCell,
     f64::consts::{PI, TAU},
     sync::Arc,
 };
@@ -91,6 +92,109 @@ pub enum Integrator {
     Legacy,
     /// One path through the scene.
     Path,
+    /// `Integrator::VOLUMETRIC`. The compiled `CameraShader` dispatches only
+    /// PATH and LEGACY (camera_shader.cuh:90-109); the four others leave the
+    /// payload of a surface untouched, so a surface that is not Hapke is
+    /// black while misses see the background. [ColorCamera::compiled_quirks]
+    /// gives that result for these four; otherwise they trace paths as
+    /// [Integrator::Path] does.
+    Volumetric,
+    /// `Integrator::TRANSIENT`, see [Integrator::Volumetric].
+    Transient,
+    /// `Integrator::TIMEGATED`, see [Integrator::Volumetric].
+    TimeGated,
+    /// `Integrator::MITRANSIENT`, see [Integrator::Volumetric].
+    MiTransient,
+}
+
+impl Integrator {
+    /// The integrators that the compiled shaders dispatch.
+    pub fn compiled(self) -> bool {
+        matches!(self, Self::Legacy | Self::Path)
+    }
+
+    /// The integrators with a time axis, [TimeBins].
+    pub fn timed(self) -> bool {
+        matches!(self, Self::Transient | Self::TimeGated | Self::MiTransient)
+    }
+}
+
+/// The speed of light in vacuum in m/s, for the time of flight of a path.
+pub const LIGHT_SPEED: f64 = 299_792_458.;
+
+/// The most bins of a [TimeBins] axis.
+pub const MAX_BINS: usize = 4096;
+
+/// The most values of [ColorCamera::render_transient]: 24 MiB, as much again
+/// for a copy in Wasm memory.
+pub const MAX_FILM: usize = 1 << 20;
+
+/// The time axis of the timed integrators: `count` bins of `width` from
+/// `start`. The unit is the second of flight for [Integrator::Transient] and
+/// [Integrator::TimeGated], and the metre of optical path for
+/// [Integrator::MiTransient], as `start_opl` and `bin_width_opl` of the
+/// mitransient renderer. A path adds its light to the bin of its length from
+/// the camera to the light, over [LIGHT_SPEED] for seconds. One more bin takes
+/// what falls outside the axis and what has no length: the background,
+/// directional and environment lights, the ambient light and the fog.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TimeBins {
+    pub start: f64,
+    pub width: f64,
+    pub count: usize,
+}
+
+impl Default for TimeBins {
+    /// 100 bins of 1 ns from 0, 30 m of light.
+    fn default() -> Self {
+        Self {
+            start: 0.,
+            width: 1e-9,
+            count: 100,
+        }
+    }
+}
+
+impl TimeBins {
+    /// A finite axis of a positive width and 1 to [MAX_BINS] bins.
+    pub fn valid(&self) -> bool {
+        let end = self.start + self.width * self.count as f64;
+        self.width > 0.
+            && self.start.is_finite()
+            && end.is_finite()
+            && (1..=MAX_BINS).contains(&self.count)
+    }
+}
+
+// Lengths from this on belong to a distant source.
+const FAR: f64 = 1e15;
+
+/// The points of a camera ray in the medium of [Integrator::Volumetric].
+pub const MEDIUM_STEPS: usize = 16;
+
+// The bins of one pixel.
+struct Film {
+    bins: Vec<Vec3>,
+    axis: TimeBins,
+    // Seconds or metres per metre.
+    scale: f64,
+}
+
+impl Film {
+    fn add(&mut self, value: Vec3, length: f64) {
+        let TimeBins {
+            start,
+            width,
+            count,
+        } = self.axis;
+        let k = ((length * self.scale - start) / width).floor();
+        let index = if length < FAR && (0. ..count as f64).contains(&k) {
+            k as usize
+        } else {
+            count
+        };
+        self.bins[index] += value;
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -104,12 +208,18 @@ pub struct ColorCamera {
     /// one of ChCameraSensor; ChPhysCameraSensor uses 1.
     pub gamma: f64,
     pub integrator: Integrator,
+    /// The time axis of the timed integrators.
+    pub bins: TimeBins,
     /// Follow diffuse reflections instead of adding ambient light.
     pub indirect: bool,
     pub fog: bool,
-    /// Render as the compiled `phys_cam_raygen.cu` of a ChPhysCameraSensor:
-    /// its default payload sets `use_fog` to true (phys_cam_raygen.cu:32), so
-    /// the fog applies whatever `fog` says. The documented default follows `fog`.
+    /// The camera of a ChPhysCameraSensor, `phys_cam_raygen.cu`.
+    pub physical: bool,
+    /// Render as the compiled shaders. The default payload of
+    /// `phys_cam_raygen.cu` sets `use_fog` to true (phys_cam_raygen.cu:32), so
+    /// the fog of a [Self::physical] camera applies whatever `fog` says; and
+    /// the integrators that the shaders do not dispatch render surfaces black
+    /// (see [Integrator::Volumetric]). The documented default follows `fog`.
     pub compiled_quirks: bool,
 }
 
@@ -139,8 +249,10 @@ impl ColorCamera {
             factor: 1,
             gamma: 2.2,
             integrator: Integrator::default(),
+            bins: TimeBins::default(),
             indirect: false,
             fog: false,
+            physical: false,
             compiled_quirks: false,
         };
         // The corner of the image must be in the domain of the lens.
@@ -182,7 +294,7 @@ impl ColorCamera {
 
     /// Whether the primary rays see the fog.
     pub(super) fn fogged_rays(&self) -> bool {
-        self.fog || self.compiled_quirks
+        self.fog || (self.physical && self.compiled_quirks)
     }
 
     /// Direction in the sensor frame through a point of the image in pixels.
@@ -209,6 +321,9 @@ impl ColorCamera {
     /// Render a scene. Each sample of a pixel has its own time in the
     /// exposure and, except for the last one, its own place in the pixel. The
     /// random numbers depend on `seed`, the pixel and the material only.
+    /// With [Integrator::TimeGated] a pixel holds the light of the paths
+    /// whose time lies on the axis of [Self::bins]; with the two transient
+    /// integrators it holds all light, the sum of [Self::render_transient].
     pub fn render(
         &self,
         scene: &Scene,
@@ -216,13 +331,63 @@ impl ColorCamera {
         lighting: &Lighting,
         seed: u32,
     ) -> Option<Vec<ColorPixel>> {
+        Some(self.trace_pixels(scene, shot, lighting, seed, false)?.0)
+    }
+
+    /// The linear light of each pixel in each bin of [Self::bins], pixel by
+    /// pixel from the lower left, `count + 1` values for a pixel with the bin
+    /// outside the axis last. The sum over the bins of a pixel is its color
+    /// before `gamma`. `None` unless the integrator is a timed one, with
+    /// `compiled_quirks` (the shaders have no film) or for more than
+    /// [MAX_FILM] values.
+    pub fn render_transient(
+        &self,
+        scene: &Scene,
+        shot: &Shot,
+        lighting: &Lighting,
+        seed: u32,
+    ) -> Option<Vec<Vec3>> {
+        let values = (self.width * self.height).checked_mul(self.bins.count + 1)?;
+        if !self.integrator.timed() || self.compiled_quirks || values > MAX_FILM {
+            return None;
+        }
+        Some(self.trace_pixels(scene, shot, lighting, seed, true)?.1)
+    }
+
+    fn trace_pixels(
+        &self,
+        scene: &Scene,
+        shot: &Shot,
+        lighting: &Lighting,
+        seed: u32,
+        keep: bool,
+    ) -> Option<(Vec<ColorPixel>, Vec<Vec3>)> {
         let samples = self.samples()?;
         let size = self.width * self.height;
         if !shot.valid() {
             return None;
         }
-        let tracer = Tracer::new(self, scene, lighting)?;
+        let mut tracer = Tracer::new(self, scene, lighting)?;
+        let timed = self.integrator.timed() && !self.compiled_quirks;
+        if timed {
+            if !self.bins.valid() {
+                return None;
+            }
+            let scale = match self.integrator {
+                Integrator::MiTransient => 1.,
+                _ => 1. / LIGHT_SPEED,
+            };
+            tracer.film = RefCell::new(Some(Film {
+                bins: vec![Vec3::ZERO; self.bins.count + 1],
+                axis: self.bins,
+                scale,
+            }));
+        }
         let mut image = super::sensors::buffer(size)?;
+        let mut kept = Vec::new();
+        if keep {
+            kept.try_reserve_exact(size * (self.bins.count + 1)).ok()?;
+        }
         for row in 0..self.height {
             for column in 0..self.width {
                 let mut random = Random::new(seed, (row * self.width + column) as u32);
@@ -242,6 +407,8 @@ impl ColorCamera {
                         depth: 2,
                         indirect: self.indirect,
                         fog: self.fogged_rays(),
+                        weight: Vec3::splat(1. / samples as f64),
+                        length: 0.,
                     };
                     let view = tracer.trace(&ray, &mut state);
                     random = state.random;
@@ -254,6 +421,16 @@ impl ColorCamera {
                         pixel.distance = view.distance;
                     }
                 }
+                if let Some(film) = tracer.film.get_mut() {
+                    if self.integrator == Integrator::TimeGated {
+                        let gate = &film.bins[..self.bins.count];
+                        pixel.color = gate.iter().fold(Vec3::ZERO, |sum, v| sum + *v);
+                    }
+                    if keep {
+                        kept.extend_from_slice(&film.bins);
+                    }
+                    film.bins.fill(Vec3::ZERO);
+                }
                 let pixel = self.encode(pixel);
                 if !pixel.color.is_finite() {
                     return None;
@@ -261,7 +438,7 @@ impl ColorCamera {
                 image.push(pixel);
             }
         }
-        Some(image)
+        Some((image, kept))
     }
 }
 
@@ -273,6 +450,10 @@ struct State {
     depth: u32,
     indirect: bool,
     fog: bool,
+    // The factor of the color of this ray in the pixel, and the length of the
+    // path from the camera to the origin of the ray in metres, for the film.
+    weight: Vec3,
+    length: f64,
 }
 
 impl State {
@@ -300,6 +481,8 @@ struct Tracer<'a> {
     lighting: &'a Lighting,
     lamps: Vec<Lamp>,
     integrator: Integrator,
+    compiled_quirks: bool,
+    film: RefCell<Option<Film>>,
 }
 
 // The values of a material at a point.
@@ -404,7 +587,16 @@ impl<'a> Tracer<'a> {
             lighting,
             lamps: lighting.lamps()?,
             integrator: camera.integrator,
+            compiled_quirks: camera.compiled_quirks,
+            film: RefCell::new(None),
         })
+    }
+
+    // Add light to the bin of a path length.
+    fn record(&self, value: Vec3, length: f64) {
+        if let Some(film) = self.film.borrow_mut().as_mut() {
+            film.add(value, length);
+        }
     }
 
     fn background(&self, direction: Vec3) -> Vec3 {
@@ -422,26 +614,75 @@ impl<'a> Tracer<'a> {
         }
     }
 
-    fn fogged(&self, color: Vec3, distance: f64, fog: bool) -> Vec3 {
+    fn fogged(&self, color: Vec3, ray: &Ray, distance: f64, fog: bool) -> Vec3 {
         if !fog || self.lighting.fog_scattering == 0. {
             return color;
         }
         let clear = (-self.lighting.fog_scattering * distance).exp();
-        clear * color + (1. - clear) * self.lighting.fog_color
+        clear * color + self.inscatter(ray, distance)
+    }
+
+    /// The light that the fog adds to a camera ray over `range`: `fog_color`
+    /// times the part of the ray it hides or, with [Integrator::Volumetric],
+    /// the single scattering of the point, spot and directional lights in a
+    /// homogeneous medium of extinction `fog_scattering` (1/m), albedo
+    /// `fog_color` and isotropic phase, without absorption. The ray has
+    /// [MEDIUM_STEPS] points of equal transmittance; the light of a point
+    /// or spot light loses `exp(-fog_scattering * distance)` on its way, and
+    /// a directional light arrives from outside the medium.
+    fn inscatter(&self, ray: &Ray, range: f64) -> Vec3 {
+        let sigma = self.lighting.fog_scattering;
+        let hidden = 1. - (-sigma * range).exp();
+        // The miss program of the shaders has the fog color for every integrator.
+        if self.integrator != Integrator::Volumetric || self.compiled_quirks {
+            return hidden * self.lighting.fog_color;
+        }
+        let mut light = Vec3::ZERO;
+        for k in 0..MEDIUM_STEPS {
+            let through = 1. - (k as f64 + 0.5) / MEDIUM_STEPS as f64 * hidden;
+            let point = ray.origin + ray.direction * (-through.ln() / sigma);
+            for lamp in &self.lamps {
+                let Some((direction, distance, color)) = lamp.punctual(point) else {
+                    continue;
+                };
+                let shadow = Ray {
+                    origin: point,
+                    direction,
+                    near: self.lighting.epsilon,
+                    far: distance,
+                    ignore: None,
+                    ..*ray
+                };
+                if !self.scene.occluded(&shadow) {
+                    let lost = if distance < FAR {
+                        (-sigma * distance).exp()
+                    } else {
+                        1.
+                    };
+                    light += color * lost;
+                }
+            }
+        }
+        let phase = 1. / (4. * PI);
+        light.component_mul(self.lighting.fog_color) * (hidden * phase / MEDIUM_STEPS as f64)
     }
 
     fn trace(&self, ray: &Ray, state: &mut State) -> View {
         let Some(hit) = self.scene.nearest(ray) else {
             let c = state.contribution;
             let color = self.background(ray.direction).component_mul(c);
-            let fog = self.fogged(Vec3::ZERO, ray.far, state.fog).component_mul(c);
+            let fog = self
+                .fogged(Vec3::ZERO, ray, ray.far, state.fog)
+                .component_mul(c);
             let clear = if state.fog && self.lighting.fog_scattering > 0. {
                 0.
             } else {
                 1.
             };
+            let color = color * clear + fog;
+            self.record(state.weight.component_mul(color), f64::INFINITY);
             return View {
-                color: color * clear + fog,
+                color,
                 ..View::default()
             };
         };
@@ -456,12 +697,19 @@ impl<'a> Tracer<'a> {
                 blended: self.scene.objects()[hit.object].blended,
             };
             view = match (self.material(&at, 0).reflectance, self.integrator) {
-                (Reflectance::Hapke(hapke), _) => View {
-                    color: self.hapke(&at, &hapke, state.depth),
-                    ..View::default()
-                },
-                (_, Integrator::Path) => self.path(&at, state),
+                (Reflectance::Hapke(hapke), _) => {
+                    let color = self.hapke(&at, &hapke, state);
+                    View {
+                        color,
+                        ..View::default()
+                    }
+                }
                 (_, Integrator::Legacy) => self.legacy(&at, state),
+                // The payload of the shader keeps its defaults.
+                (_, integrator) if self.compiled_quirks && !integrator.compiled() => {
+                    View::default()
+                }
+                (_, _) => self.path(&at, state),
             };
         }
         view.distance = hit.range;
@@ -531,7 +779,7 @@ impl<'a> Tracer<'a> {
         if count == 1 && self.material(at, 0).opacity_at(at.surface.uv) < 1e-6 {
             if self.deeper(state) {
                 view = self.follow(at, direction, &mut straight(state, contribution));
-                view.color = self.fogged(view.color, at.range, state.fog);
+                view.color = self.fogged(view.color, at.ray, at.range, state.fog);
             }
             return view;
         }
@@ -630,7 +878,7 @@ impl<'a> Tracer<'a> {
 
         let m = self.material(at, 0);
         view.color += m.emissive * (m.emissive_power * normal.dot(direction).abs());
-        view.color = self.fogged(view.color, at.range, state.fog);
+        view.color = self.fogged(view.color, at.ray, at.range, state.fog);
         if state.depth == 2 && state.indirect {
             view.albedo = (layers.iter()).fold(Vec3::ZERO, |sum, m| sum + m.albedo * m.weight);
             view.normal = normal;
@@ -660,6 +908,10 @@ impl<'a> Tracer<'a> {
                 }
             }
             if nearest.0 < at.range {
+                self.record(
+                    state.weight.component_mul(nearest.1),
+                    state.length + nearest.0,
+                );
                 // The source keeps the surface of the last area light.
                 let face = self.lamps.iter().rev().find_map(Lamp::surface);
                 let (albedo, normal) = face.unwrap_or_default();
@@ -672,16 +924,28 @@ impl<'a> Tracer<'a> {
             }
         }
         let m = self.values(at, 0, true, true);
+        // The light that this surface sends to the pixel passes the fog to it.
+        let clear = if state.fog && self.lighting.fog_scattering != 0. {
+            (-self.lighting.fog_scattering * at.range).exp()
+        } else {
+            1.
+        };
+        let length = state.length + at.range;
         let mut color = Vec3::ZERO;
+        let mut lamp_length = f64::INFINITY;
         for lamp in &self.lamps {
             let ray = self.secondary(at);
             let light = lamp.sample(self.scene, &ray, at.position, normal, &mut state.random);
             // Each light replaces the light of the one before it.
+            lamp_length = light
+                .as_ref()
+                .map_or(f64::INFINITY, |light| length + light.distance);
             color = light.map_or(Vec3::ZERO, |light| {
                 let a = Angles::new(normal, direction, light.direction);
                 light.color.component_mul(m.principled(&a)) / light.density
             });
         }
+        self.record(state.weight.component_mul(color) * clear, lamp_length);
         if self.deeper(state) {
             let diffuse = state.indirect
                 && match self.material(at, 0).reflectance {
@@ -711,13 +975,26 @@ impl<'a> Tracer<'a> {
                 };
             }
             if luminance(part) > self.lighting.cutoff {
-                let light = self.follow(at, next, &mut state.next(part)).color;
+                let mut next_state = State {
+                    weight: state.weight.component_mul(share) * (PI / a.normal_light * clear),
+                    length,
+                    ..state.next(part)
+                };
+                let light = self.follow(at, next, &mut next_state).color;
                 color += light.component_mul(share) * (PI / a.normal_light);
             }
         }
-        color += self.lighting.ambient.component_mul(m.albedo);
+        let ambient = self.lighting.ambient.component_mul(m.albedo);
+        self.record(state.weight.component_mul(ambient) * clear, f64::INFINITY);
+        let fog = if clear < 1. {
+            self.inscatter(at.ray, at.range)
+        } else {
+            Vec3::ZERO
+        };
+        self.record(state.weight.component_mul(fog), f64::INFINITY);
+        color += ambient;
         let mut view = View {
-            color: self.fogged(color, at.range, state.fog),
+            color: clear * color + fog,
             ..View::default()
         };
         if state.depth == 2 {
@@ -759,8 +1036,9 @@ impl<'a> Tracer<'a> {
     /// `CameraHapkeShader`. The source samples point lights only, with their
     /// own loss over the distance. Here the other lights have the radiance of
     /// the other shaders.
-    fn hapke(&self, at: &Point, hapke: &Hapke, depth: u32) -> Vec3 {
+    fn hapke(&self, at: &Point, hapke: &Hapke, state: &State) -> Vec3 {
         let normal = at.surface.normal;
+        let albedo = self.material(at, 0).diffuse;
         let mut color = Vec3::ZERO;
         for lamp in &self.lamps {
             let (direction, distance, radiance) = match lamp.light {
@@ -784,13 +1062,19 @@ impl<'a> Tracer<'a> {
             if cosine <= 0. {
                 continue;
             }
-            let part = self.passing(at, direction, distance, depth + 1);
+            let part = self.passing(at, direction, distance, state.depth + 1);
             if part > 0. {
                 let f = hapke.reflectance(normal, -at.ray.direction, direction);
-                color += radiance * (part * cosine * f);
+                let light = radiance * (part * cosine * f);
+                let length = state.length + at.range + distance;
+                self.record(
+                    state.weight.component_mul(light.component_mul(albedo)),
+                    length,
+                );
+                color += light;
             }
         }
-        color.component_mul(self.material(at, 0).diffuse)
+        color.component_mul(albedo)
     }
 }
 
@@ -882,6 +1166,11 @@ mod tests {
             compiled_quirks: true,
             ..camera
         };
-        assert!(compiled.fogged_rays());
+        assert!(!compiled.fogged_rays());
+        assert!(ColorCamera {
+            physical: true,
+            ..compiled
+        }
+        .fogged_rays());
     }
 }

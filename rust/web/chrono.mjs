@@ -3888,11 +3888,28 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const tracer = backend === "webgpu"
                 ? await (await import("./ray-tracer.mjs")).rayTracer(host, device) : null;
             let queue = Promise.resolve();
-            // The Wasm module holds one job at a time.
-            function image(entry, call) {
+            // The arguments of rays_color without gamma, seed and gpu; sets the time axis.
+            function colorArgs(options) {
+                const { factor = 1, integrator = "legacy", indirect = false, fog = false, seed = 0,
+                    compiledQuirks = false, physical = false, bins = {} } = options;
+                const { start = 0, width: binWidth = 1e-9, count = 100 } = bins;
+                check(typeof compiledQuirks === "boolean" && typeof physical === "boolean");
+                // The last four run on the CPU only; compiledQuirks makes their surfaces black as in C++.
+                const code = ["legacy", "path", "volumetric", "transient", "timegated", "mitransient"].indexOf(integrator);
+                check(code >= 0 && Number.isInteger(factor) && factor > 0);
+                check(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff);
+                check(Number.isFinite(start) && Number.isFinite(binWidth) && Number.isInteger(count));
+                const flags = Number(code === 1) + 2 * Number(indirect) + 4 * Number(fog) + 8 * Number(compiledQuirks) +
+                    16 * Number(physical) + 32 * Math.max(code - 1, 0);
+                const [width, height, fov, , , ...lens] = cameraArgs(options).slice(0, 9);
+                return { args: [width, height, fov, ...lens, factor, flags], seed, lighting: rayLighting(options), count,
+                    axis: [start, binWidth, count] };
+            }
+            // The Wasm module holds one job at a time. `cpu` keeps a job off the GPU.
+            function image(entry, call, cpu = false) {
                 const work = queue.then(async () => {
                     check(generation === counts.rayGeneration);
-                    if (!tracer) return geometryResult(wasm, call(false));
+                    if (!tracer || cpu) return geometryResult(wasm, call(false));
                     return host.finish(await tracer.run(entry, host.job(call(true))));
                 });
                 queue = work.catch(() => {});
@@ -3908,6 +3925,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             }
             return {
                 backend,
+                // The size of the Wasm memory, which a large image grows.
+                memoryBytes: () => wasm.memory.buffer.byteLength,
                 // Call this after the world has moved. With `exposure`, the last poses
                 // are the start of the next images and the present ones their end.
                 advance({ exposure = false } = {}) {
@@ -3951,22 +3970,40 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                     }).then(data => cameraFrame(data, args[0], args[1], { stride: 6, depth: 0, normal: 1, label: 4 }));
                 },
                 // The color camera of OptiX. `factor` squared samples make a pixel, and `gamma`
-                // encodes the color: 2.2 as in ChCameraSensor; use 1 for ChPhysCameraSensor. A light has one of the types point, spot, directional,
-                // rectangle, disk and environment.
+                // encodes the color: 2.2 as in ChCameraSensor; use 1 and `physical: true` for ChPhysCameraSensor. A light has one of the types point, spot, directional,
+                // rectangle, disk and environment. `bins` is the time axis of the timed integrators.
                 colorCamera(options = {}) {
-                    const { factor = 1, gamma = 2.2, integrator = "legacy", indirect = false, fog = false, seed = 0,
-                        compiledQuirks = false } = options;
-                    check(typeof compiledQuirks === "boolean");
-                    check(["legacy", "path"].includes(integrator) && Number.isInteger(factor) && factor > 0 && Number.isFinite(gamma));
-                    check(Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff);
-                    const flags = Number(integrator === "path") + 2 * Number(indirect) + 4 * Number(fog) + 8 * Number(compiledQuirks);
-                    const [width, height, fov, , , ...lens] = cameraArgs(options).slice(0, 9);
-                    const lighting = rayLighting(options);
-                    return image(integrator, gpu => {
+                    const { gamma = 2.2 } = options;
+                    check(Number.isFinite(gamma));
+                    const { args, seed, lighting, axis } = colorArgs(options);
+                    return image(options.integrator ?? "legacy", gpu => {
                         place(options);
+                        check(wasm.rays_time_bins(...axis));
                         writeVectors(wasm, wasm.mesh_values, ...lighting);
-                        return wasm.rays_color(width, height, fov, ...lens, factor, gamma, flags, seed, gpu);
-                    }).then(data => colorFrame(data, width, height));
+                        return wasm.rays_color(...args.slice(0, 8), gamma, args[8], seed, gpu);
+                    }).then(data => colorFrame(data, args[0], args[1]));
+                },
+                // The light of each pixel of `colorCamera` in each bin of `bins`, on the CPU: `light(column, row)`
+                // gives `count + 1` colors, the one outside the axis (and of the background, the
+                // ambient light, the fog and directional lights) last. Seconds for the integrators
+                // transient and timegated, metres for mitransient. At most 2^20 colors.
+                transientCamera(options = {}) {
+                    const { args, seed, lighting, count, axis } = colorArgs({ integrator: "transient", ...options });
+                    const [width, height] = args;
+                    return image("transient", () => {
+                        place(options);
+                        check(wasm.rays_time_bins(...axis));
+                        writeVectors(wasm, wasm.mesh_values, ...lighting);
+                        return wasm.rays_transient(...args, seed);
+                    }, true).then(data => {
+                        const n = count + 1;
+                        check(data.length === 3 * n * width * height);
+                        const light = (column, row = 0) => {
+                            const k = 3 * n * (index(row, height) * width + index(column, width));
+                            return Array.from({ length: n }, (_, j) => [data[k + 3 * j], data[k + 3 * j + 1], data[k + 3 * j + 2]]);
+                        };
+                        return { width, height, count, data, light };
+                    });
                 },
                 dispose() {
                     tracer?.dispose();

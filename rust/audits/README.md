@@ -919,9 +919,9 @@ test evidence can still have an implementation.
 | [camera_hapke_shader.cuh](camera_hapke_shader.cuh.tsv) | 1 | 0 | 0 | 1 |
 | [camera_legacy_shader.cuh](camera_legacy_shader.cuh.tsv) | 6 | 0 | 0 | 6 |
 | [camera_path_shader.cuh](camera_path_shader.cuh.tsv) | 3 | 0 | 0 | 3 |
-| [camera_shader.cuh](camera_shader.cuh.tsv) | 3 | 0 | 0 | 3 |
+| [camera_shader.cuh](camera_shader.cuh.tsv) | 3 | 0 | 0 | 2 |
 | [camera_utils.cuh](camera_utils.cuh.tsv) | 1 | 0 | 0 | 1 |
-| [camera_volumetric_shader.cuh](camera_volumetric_shader.cuh.tsv) | 6 | 0 | 0 | 6 |
+| [camera_volumetric_shader.cuh](camera_volumetric_shader.cuh.tsv) | 6 | 2 | 2 | 6 |
 | [depth_cam_shader.cuh](depth_cam_shader.cuh.tsv) | 2 | 0 | 0 | 2 |
 | [device_utils.cuh](device_utils.cuh.tsv) | 27 | 0 | 0 | 27 |
 | [lidar_shader.cuh](lidar_shader.cuh.tsv) | 2 | 0 | 0 | 2 |
@@ -1256,7 +1256,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 25052 | 9644 | 11397 | 10953 |
+| **All reviewed declarations** | 25052 | 9646 | 11399 | 10952 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

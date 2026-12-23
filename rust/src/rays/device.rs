@@ -707,9 +707,11 @@ pub fn color(
         far: 1e16,
         seed,
     };
+    // The other integrators run on the CPU only.
     let entry = match camera.integrator {
         Integrator::Legacy => "legacy",
         Integrator::Path => "path",
+        _ => return Err(Error::Input),
     };
     let mut job = Job::new(setup, scene, shot, entry, grid, PIXEL)?;
     // One ray of the job is a pixel. The shader takes the samples of a pixel.
