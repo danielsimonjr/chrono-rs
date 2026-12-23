@@ -379,3 +379,35 @@ fn a_toroidal_spec_without_layers_is_refused() {
     );
     assert_eq!(s, before);
 }
+
+#[test]
+fn a_malformed_mesh_is_refused_by_the_analysis() {
+    let s = TireSpec::hmmwv_ancf4_lumped(5, 1, 1, 2);
+    let mesh = s.build(&WheelFrame::default(), false).unwrap();
+    let mut bad = mesh.clone();
+    bad.elements[0].nodes[2] = bad.nodes.len();
+    assert_eq!(
+        analysis::mass_properties(&bad, false).map(|m| m.mass),
+        Err(Error::InvalidInput)
+    );
+    assert_eq!(
+        analysis::pressure_forces(&bad, &bad.nodes, 1e5),
+        Err(Error::InvalidInput)
+    );
+    assert_eq!(
+        analysis::internal_forces(&bad, &bad.nodes, false),
+        Err(Error::InvalidInput)
+    );
+    let mut short = mesh.clone();
+    short.elements[1].nodes.pop();
+    assert_eq!(
+        analysis::internal_forces(&short, &short.nodes, false),
+        Err(Error::InvalidInput)
+    );
+    let mut layer = mesh.clone();
+    layer.elements[0].layers[0].material = 99;
+    assert_eq!(
+        analysis::mass_properties(&layer, false).map(|m| m.mass),
+        Err(Error::InvalidMaterial)
+    );
+}

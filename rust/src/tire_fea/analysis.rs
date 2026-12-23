@@ -9,7 +9,7 @@
 //! nodes, then the curvature force (N m²) of the 8-node ones, or force and
 //! torque (N m) of the Reissner nodes.
 
-use super::{Error, LayerMaterial, Region, Shell, TireElement, TireMesh, TireNode};
+use super::{Error, LayerMaterial, NodeKind, Region, Shell, TireElement, TireMesh, TireNode};
 use crate::hexa;
 use crate::math::Vec3;
 use crate::quadrature::GaussLegendre;
@@ -273,6 +273,7 @@ fn lug_masses(
 /// `ChMesh::ComputeMassProperties` of the mesh in its current node positions.
 /// `element_masses` lists the shells, then the lugs, in element order.
 pub fn mass_properties(mesh: &TireMesh, compiled_quirks: bool) -> Result<MassProperties, Error> {
+    check_mesh(mesh)?;
     let mut node_masses = vec![0.; mesh.nodes.len()];
     let mut element_masses = Vec::with_capacity(mesh.elements.len());
     for element in shells(mesh) {
@@ -321,7 +322,32 @@ pub fn mass_properties(mesh: &TireMesh, compiled_quirks: bool) -> Result<MassPro
     })
 }
 
+/// The element connectivity of a mesh: node indices in range, four nodes
+/// per 4-node shell, eight per 8-node shell and per lug, of the node kinds
+/// of the shell type. The fields of [`TireMesh`] are public, so a mesh may
+/// not come from [`super::TireSpec::build`].
+fn check_mesh(mesh: &TireMesh) -> Result<(), Error> {
+    let shell_kind = match mesh.shell {
+        Shell::Ancf4 => NodeKind::Slope,
+        Shell::Ancf8 => NodeKind::SlopeCurvature,
+        Shell::Reissner => NodeKind::Frame,
+    };
+    let valid = mesh.elements.iter().all(|e| {
+        let (count, kind) = match (e.region, mesh.shell) {
+            (Region::Lug, _) => (8, NodeKind::Point),
+            (_, Shell::Ancf8) => (8, shell_kind),
+            _ => (4, shell_kind),
+        };
+        e.nodes.len() == count
+            && e.nodes
+                .iter()
+                .all(|&n| mesh.nodes.get(n).is_some_and(|n| n.kind == kind))
+    });
+    valid.then_some(()).ok_or(Error::InvalidInput)
+}
+
 fn check_state(mesh: &TireMesh, state: &[TireNode]) -> Result<(), Error> {
+    check_mesh(mesh)?;
     let valid = state.len() == mesh.nodes.len()
         && state.iter().zip(&mesh.nodes).all(|(s, n)| {
             s.kind == n.kind
