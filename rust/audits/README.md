@@ -470,6 +470,8 @@ test evidence can still have an implementation.
 | [ChROSDriverInputsHandler.h](ChROSDriverInputsHandler.h.tsv) | 5 | 1 | 1 | 1 |
 | [ChApiSensor.h](ChApiSensor.h.tsv) | 3 | 2 | 2 | 2 |
 | [ChDynamicsManager.h](ChDynamicsManager.h.tsv) | 5 | 0 | 0 | 0 |
+| [ChFsiSphRender.h](ChFsiSphRender.h.tsv) | 8 | 8 | 8 | 8 |
+| [ChSensorRenderTypes.h](ChSensorRenderTypes.h.tsv) | 14 | 1 | 2 | 1 |
 | [ChFilter.h](ChFilter.h.tsv) | 12 | 8 | 8 | 8 |
 | [ChFilterAccess.h](ChFilterAccess.h.tsv) | 14 | 0 | 2 | 0 |
 | [ChFilterCameraExposure.h](ChFilterCameraExposure.h.tsv) | 17 | 4 | 6 | 4 |
@@ -498,14 +500,17 @@ test evidence can still have an implementation.
 | [ChGPSSensor.h](ChGPSSensor.h.tsv) | 7 | 0 | 4 | 0 |
 | [ChIMUSensor.h](ChIMUSensor.h.tsv) | 19 | 0 | 10 | 0 |
 | [ChLidarSensor.h](ChLidarSensor.h.tsv) | 38 | 11 | 16 | 11 |
+| [ChMetalSensor.h](ChMetalSensor.h.tsv) | 10 | 3 | 3 | 3 |
 | [ChNoiseModel.h](ChNoiseModel.h.tsv) | 27 | 0 | 11 | 0 |
 | [ChNormalCamera.h](ChNormalCamera.h.tsv) | 15 | 8 | 11 | 11 |
+| [ChOptixSensor.h](ChOptixSensor.h.tsv) | 11 | 4 | 4 | 4 |
 | [ChPhysCameraSensor.h](ChPhysCameraSensor.h.tsv) | 85 | 37 | 62 | 61 |
 | [ChRadarSensor.h](ChRadarSensor.h.tsv) | 21 | 11 | 11 | 11 |
 | [ChSegmentationCamera.h](ChSegmentationCamera.h.tsv) | 15 | 8 | 11 | 11 |
 | [ChSensor.h](ChSensor.h.tsv) | 33 | 8 | 14 | 10 |
 | [ChSensorBuffer.h](ChSensorBuffer.h.tsv) | 24 | 7 | 7 | 7 |
 | [ChTachometerSensor.h](ChTachometerSensor.h.tsv) | 8 | 0 | 4 | 0 |
+| [ChVulkanSensor.h](ChVulkanSensor.h.tsv) | 10 | 3 | 3 | 3 |
 | [ChGPSUtils.h](ChGPSUtils.h.tsv) | 6 | 0 | 4 | 2 |
 | [ChSensorUtils.h](ChSensorUtils.h.tsv) | 6 | 6 | 6 | 6 |
 | [ChSensorUtilsJSON.h](ChSensorUtilsJSON.h.tsv) | 12 | 3 | 4 | 5 |
@@ -703,7 +708,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 15102 | 4653 | 5508 | 4946 |
+| **All reviewed declarations** | 15155 | 4672 | 5528 | 4965 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
