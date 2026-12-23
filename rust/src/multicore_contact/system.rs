@@ -292,6 +292,8 @@ struct StepData {
     neighbors: usize,
     // The velocities of the solve (`host_data.v`).
     velocity: Vec<f64>,
+    // The impulses of the applied forces on the bodies (`host_data.hf`).
+    applied: Vec<f64>,
     // The right-hand side of the last stage (`host_data.R`) and the layout.
     stage_rhs: Vec<f64>,
     mode: Mode,
@@ -484,6 +486,37 @@ impl SystemNsc {
         };
         let outcome = self.collision.run_bounded(&states, bounds)?;
         self.hooks.candidates(outcome.contacts, &self.materials)
+    }
+
+    /// `GetBodyAppliedForce` and `GetBodyAppliedTorque` of every body in the
+    /// last step: six values per body, the applied force in the world frame
+    /// (N) and the torque in the body frame (N·m) with the gyroscopic term,
+    /// without the contact and constraint forces. Zero before a step and for
+    /// a body added since.
+    pub fn applied_forces(&self) -> Vec<f64> {
+        let (hf, h) = self
+            .last
+            .as_ref()
+            .map_or((&[][..], 1.), |d| (&d.applied, d.step));
+        applied_forces(hf, h, self.bodies.len())
+    }
+
+    /// `CalculateConstraintViolation`: `Cq v + b` of every bilateral row of
+    /// the last step at its new velocities (m/s, rad/s); the largest
+    /// magnitude is the value that C++ returns. The rows are those that the
+    /// step solved.
+    pub fn constraint_violation(&self) -> Vec<f64> {
+        self.last
+            .as_ref()
+            .map_or(Vec::new(), |d| d.rows.bilateral_residuals(&d.velocity))
+    }
+
+    /// `GetNumContacts`: the rigid contacts, the rigid-particle contacts and
+    /// the neighbour entries of the particles of the last step, each
+    /// particle itself included, as C++ adds them.
+    pub fn contact_count(&self) -> usize {
+        let c = self.container_counts().unwrap_or_default();
+        self.contacts().len() + c.rigid_contacts + c.neighbors
     }
 
     /// The right-hand side of the last stage of the last step
@@ -1278,6 +1311,7 @@ impl SystemNsc {
         };
 
         let start_row = u32::try_from(problem.unilaterals() + problem.bilaterals()).ok()?;
+        let rows_bodies = rows.body_columns();
         if advance_states {
             // AdvanceDynamics, then UpdatePosition of the particles.
             let bodies = advance(&self.bodies, &active, &velocity, dt)?;
@@ -1328,6 +1362,7 @@ impl SystemNsc {
             rows,
             gamma,
             velocity,
+            applied: hf[..rows_bodies].to_vec(),
             stage_rhs: last_rhs,
             mode,
             shape_position,
@@ -1366,6 +1401,13 @@ pub struct AssembledSystem {
     pub velocity: Vec<f64>,
     /// `h f + M v` of every velocity column (N·s, N·m·s).
     pub force: Vec<f64>,
+}
+
+// hf / h of the body columns, zero for bodies that `hf` does not hold.
+fn applied_forces(hf: &[f64], h: f64, bodies: usize) -> Vec<f64> {
+    let mut out: Vec<f64> = hf.iter().map(|f| f / h).collect();
+    out.resize(6 * bodies, 0.);
+    out
 }
 
 // GetBodySize of ChInstancedShapesVSG for the collision source: the largest
@@ -1558,6 +1600,10 @@ pub struct SystemSmc {
     bilateral_impulses: Vec<f64>,
     measures: MeasuresContainer,
     hooks: ContactHooks<ContactMaterialSmc>,
+    // The impulses of the applied and contact forces on the bodies.
+    applied: Vec<f64>,
+    // CalculateConstraintViolation of the last step.
+    violation: Vec<f64>,
     // The centers of the shapes in the last collision run.
     shape_position: Vec<Vec3>,
     // `ct_body_map` of the last step.
@@ -1606,6 +1652,8 @@ impl SystemSmc {
             measures: MeasuresContainer::default(),
             hooks: ContactHooks::default(),
             contact_map: Vec::new(),
+            applied: Vec::new(),
+            violation: Vec::new(),
             shape_position: Vec::new(),
             compiled_quirks: false,
             contact_loads: Vec::new(),
@@ -1768,6 +1816,18 @@ impl SystemSmc {
             self.shafts.motors().len(),
             self.solver.use_full_inertia_tensor,
         )
+    }
+
+    /// `GetBodyAppliedForce` and `GetBodyAppliedTorque`, as
+    /// [`SystemNsc::applied_forces`]; the contact forces are included.
+    pub fn applied_forces(&self) -> Vec<f64> {
+        applied_forces(&self.applied, self.step_size, self.bodies.len())
+    }
+
+    /// `CalculateConstraintViolation`, as
+    /// [`SystemNsc::constraint_violation`].
+    pub fn constraint_violation(&self) -> &[f64] {
+        &self.violation
     }
 
     /// `ct_body_map` (`host_SetContactForcesMap`): for every body its index
@@ -2251,6 +2311,9 @@ impl SystemSmc {
         self.bilateral_impulses = gamma;
         self.contact_map = contact_map;
         self.shape_position = outcome.shape_position;
+        self.violation = rows.bilateral_residuals(&velocity);
+        hf.truncate(rows.body_columns());
+        self.applied = hf;
         // Setup: the tolerance at impulse level.
         self.solver.tol_speed = dt * self.solver.tolerance;
         self.step_size = dt;

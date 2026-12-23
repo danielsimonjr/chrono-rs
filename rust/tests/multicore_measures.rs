@@ -256,6 +256,14 @@ fn step_settings(s: &Settings) -> Vec<f64> {
     ]
 }
 
+/// The largest magnitude, then every residual.
+fn violation(residuals: &[f64]) -> Vec<f64> {
+    let largest = residuals.iter().fold(0f64, |a, v| a.max(v.abs()));
+    std::iter::once(largest)
+        .chain(residuals.iter().copied())
+        .collect()
+}
+
 fn triplets(m: &[(usize, usize, f64)]) -> Vec<f64> {
     m.iter()
         .flat_map(|&(r, c, v)| [r as f64, c as f64, v])
@@ -269,7 +277,7 @@ fn measures_and_matrices_follow_the_compiled_steps() {
         worst = worst.max(close(got, &row[3..], what));
     };
     let mut sys = nsc(0);
-    let table: Vec<_> = (0..10)
+    let table: Vec<_> = (0..13)
         .map(|tag| (tag != 6 && tag != 8).then(|| rows(0, tag)))
         .collect();
     let at = |tag: usize, k: usize| &table[tag].as_ref().unwrap()[k];
@@ -288,6 +296,23 @@ fn measures_and_matrices_follow_the_compiled_steps() {
         products.extend(contact.d_tx(sys.velocities()).unwrap());
         check(&products, at(5, k), "Dx, D_Tx");
         check(&state(sys.bodies()), at(9, k), "state");
+        check(&sys.applied_forces(), at(10, k), "applied");
+        check(
+            &violation(&sys.constraint_violation()),
+            at(11, k),
+            "violation",
+        );
+        let problem = contact.problem();
+        let bilaterals = problem.bilaterals();
+        let counts = [
+            sys.bodies().len() + sys.particles().unwrap().len(),
+            sys.shafts().shafts().len(),
+            sys.contact_count(),
+            bilaterals + problem.unilaterals(),
+            bilaterals,
+            problem.unilaterals(),
+        ];
+        check(&counts.map(|n| n as f64), at(12, k), "counts");
     }
     // SolveSystem: the impulses and velocities of the next step, with the
     // bodies, the particles and the time kept.
@@ -306,7 +331,9 @@ fn measures_and_matrices_follow_the_compiled_steps() {
     assert_eq!(stepped.velocities(), sys.velocities());
 
     let mut sys = smc_system();
-    let table: Vec<_> = [1, 2, 3, 4, 6, 9].map(|tag| rows(1, tag)).into();
+    let table: Vec<_> = [1, 2, 3, 4, 6, 9, 10, 11, 12]
+        .map(|tag| rows(1, tag))
+        .into();
     for k in 0..10 {
         let report = sys.step(DT).unwrap();
         let m = sys.measures();
@@ -328,6 +355,12 @@ fn measures_and_matrices_follow_the_compiled_steps() {
             .collect();
         check(&map, &table[4][k], "ct_body_map");
         check(&state(sys.bodies()), &table[5][k], "SMC state");
+        check(&sys.applied_forces(), &table[6][k], "SMC applied");
+        let residuals = violation(sys.constraint_violation());
+        check(&residuals, &table[7][k], "SMC violation");
+        let n = sys.constraint_violation().len();
+        let counts = [sys.bodies().len(), 0, sys.contacts().len(), n, n, 0];
+        check(&counts.map(|n| n as f64), &table[8][k], "SMC counts");
     }
     println!("20 steps and SolveSystem, largest error {worst:.1e}");
 }
@@ -477,7 +510,9 @@ fn measures_before_a_step_and_after_a_refusal() {
     assert_eq!(*m, MeasuresContainer::default());
     assert_eq!(m.solver.normal_apgd_step_length, 1.);
     assert_eq!(sys.solver_residual(), 0.);
-    assert!(sys.velocities().is_empty());
+    assert!(sys.velocities().is_empty() && sys.constraint_violation().is_empty());
+    assert_eq!(sys.applied_forces(), vec![0.; 24]);
+    assert_eq!(sys.contact_count(), 0);
     sys.step(DT).unwrap();
     let before = sys.measures().clone();
     assert!(sys.step(-1.).is_none());

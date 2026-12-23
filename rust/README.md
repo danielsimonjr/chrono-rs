@@ -2713,6 +2713,11 @@ residual, objective, step lengths and histories of `solver_measures`
 (`measuresContainer()` in Wasm). `mass_matrix` is `ComputeMassMatrix`,
 `RigidRigid::dx` and `d_tx` the products of `ChConstraintRigidRigid`, and
 `contact_forces_map` the `ct_body_map` of the smooth-contact step.
+`applied_forces` gives `GetBodyAppliedForce` and `GetBodyAppliedTorque` and
+`constraint_violation` the residuals of `CalculateConstraintViolation`. The
+options `binSize`, `gridDensity` and `activeBox` of the Wasm systems pick the
+other grid rules and the active box of `collision_settings`. The phases of a
+step are not timed, and every step runs on one thread.
 `solve_system` runs a step without moving the bodies (`SolveSystem`), and
 `assemble_system` gives the rows, speeds and forces that `AssembleSystem`
 puts into the descriptor. The compiled `AssembleSystem` never returns once

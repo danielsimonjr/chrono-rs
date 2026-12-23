@@ -193,6 +193,28 @@ pub extern "C" fn multicore_system_mass_matrix(smooth: bool) -> i32 {
     .unwrap_or(-1)
 }
 
+/// `GetBodyAppliedForce` and `GetBodyAppliedTorque` of the last step: DATA
+/// receives six values per body; returns the DATA length, or -1 without a
+/// system.
+#[no_mangle]
+pub extern "C" fn multicore_system_applied_forces(smooth: bool) -> i32 {
+    on_system!(smooth, sys => Some(put(sys.applied_forces()))).unwrap_or(-1)
+}
+
+/// `CalculateConstraintViolation`: DATA receives one value per bilateral
+/// row of the last step; returns the DATA length, or -1 without a system.
+#[no_mangle]
+pub extern "C" fn multicore_system_constraint_violation(smooth: bool) -> i32 {
+    on_system!(smooth, sys => Some(put(sys.constraint_violation().to_vec()))).unwrap_or(-1)
+}
+
+/// `GetNumContacts` of the NSC system, the particle contacts included; -1
+/// without a system.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_contact_count() -> i32 {
+    SYSTEM.with_borrow(|slot| slot.as_ref().map_or(-1, |sys| sys.contact_count() as i32))
+}
+
 /// `ct_body_map` of the smooth-contact system: DATA receives one value per
 /// body of the last step, its index among the bodies in contact or -1;
 /// returns the DATA length, or -1 without a system.
@@ -482,6 +504,43 @@ pub extern "C" fn multicore_system_add_contact(smooth: bool) -> bool {
             })
         };
         added.filter(|ok| *ok)
+    })
+    .is_some()
+}
+
+/// The grid of the broadphase (`broadphase_grid` of `collision_settings`) in
+/// place of the fixed resolution of the configure exports: kind 0
+/// `FIXED_BIN_SIZE` with the bin size (x, y, z) in m, 1 `FIXED_DENSITY` with
+/// x shapes per bin. False, with the grid unchanged, without a system, for
+/// another kind or a value that is not finite and positive.
+#[no_mangle]
+pub extern "C" fn multicore_system_set_grid(
+    smooth: bool,
+    kind: u32,
+    x: f64,
+    y: f64,
+    z: f64,
+) -> bool {
+    on_system!(smooth, sys => match kind {
+        0 => sys.collision_mut().set_grid_size(Vec3::new(x, y, z)),
+        1 => sys.collision_mut().set_grid_density(x),
+        _ => None,
+    })
+    .is_some()
+}
+
+/// `use_aabb_active` with `aabb_min` and `aabb_max` (DATA, 3 each, m): a
+/// colliding body whose shapes all lie outside the box is not moved. False,
+/// with nothing changed, without a system, for another DATA length or an
+/// invalid box.
+#[no_mangle]
+pub extern "C" fn multicore_system_set_active_box(smooth: bool) -> bool {
+    DATA.with_borrow(|d| {
+        let &[ax, ay, az, bx, by, bz] = &d[..] else {
+            return None;
+        };
+        let (min, max) = (Vec3::new(ax, ay, az), Vec3::new(bx, by, bz));
+        on_system!(smooth, sys => sys.collision_mut().enable_active_box(min, max))
     })
     .is_some()
 }

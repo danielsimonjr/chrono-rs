@@ -24796,6 +24796,20 @@ function multicoreContactInfo(r) {
     return { bodies: [r[0], r[1]], shapes: [r[2], r[3]], normal: v(4), pointA: v(7), pointB: v(10), distance: r[13], effectiveRadius: r[14] };
 }
 
+// The options of the collision settings that both systems share: binSize
+// ([x, y, z] in m, FIXED_BIN_SIZE) or gridDensity (shapes per bin,
+// FIXED_DENSITY) in place of bins, and activeBox [min, max], outside of which
+// a colliding body stands still.
+function setMulticoreGrid(wasm, smooth, { binSize, gridDensity, activeBox }) {
+    check(binSize === undefined || gridDensity === undefined);
+    if (binSize !== undefined) check(wasm.multicore_system_set_grid(smooth, 0, ...vector(binSize)));
+    if (gridDensity !== undefined) check(wasm.multicore_system_set_grid(smooth, 1, gridDensity, 0, 0));
+    if (activeBox === undefined) return;
+    check(Array.isArray(activeBox) && activeBox.length === 2);
+    writeVectors(wasm, wasm.mesh_values, activeBox.flatMap(vector));
+    check(wasm.multicore_system_set_active_box(smooth));
+}
+
 // What both multicore systems share beyond their step. `before` runs the
 // callback of setAddContactCallback on the contacts of the next step;
 // `methods` go into the returned object.
@@ -24856,6 +24870,19 @@ function multicoreHooks(wasm, smooth) {
         massMatrix() {
             const v = list(wasm.multicore_system_mass_matrix(smooth));
             return Array.from({ length: v.length / 3 }, (_, i) => v.slice(3 * i, 3 * i + 3));
+        },
+        // GetBodyAppliedForce (world frame) and GetBodyAppliedTorque (body
+        // frame) of every body in the last step, without the constraint
+        // forces; only the smooth-contact system includes the contacts.
+        appliedForces() {
+            const v = list(wasm.multicore_system_applied_forces(smooth));
+            return Array.from({ length: v.length / 6 }, (_, i) => ({ force: v.slice(6 * i, 6 * i + 3), torque: v.slice(6 * i + 3, 6 * i + 6) }));
+        },
+        // CalculateConstraintViolation: the residual of every bilateral row
+        // at the velocities after the last step, and the largest magnitude.
+        constraintViolation() {
+            const violations = list(wasm.multicore_system_constraint_violation(smooth));
+            return { violations, largest: violations.reduce((a, v) => Math.max(a, Math.abs(v)), 0) };
         },
         // SetMaterialCompositionStrategy: the laws of combineContactMaterials
         // ("min", "max", "sum" or "mean" per coefficient group; the C++ law
@@ -25172,7 +25199,7 @@ export async function createMulticoreSystem(source, {
     gravity = [0, 0, -9.81], envelope = 0, bins = [10, 10, 10], mode = "sliding", iterations = {}, alpha = .2, recoverySpeed = .6,
     tolerance = 1e-4, fullInertia = true, solver, settingsSolver, compiledQuirks = false, bilateralIterations = 100,
     cacheStepLength = false, powerIteration = false, updateRhs = false, computeN = false, narrowphase = "hybrid", clampBilaterals = true, bilateralClampSpeed = .6,
-    bodies = [], links = [], particles, shafts = [], shaftLinks = [], motors = [],
+    bodies = [], links = [], particles, shafts = [], shaftLinks = [], motors = [], binSize, gridDensity, activeBox,
 } = {}) {
     const modes = ["normal", "sliding", "spinning"];
     const narrowphases = ["mpr", "prims", "hybrid"];
@@ -25192,6 +25219,7 @@ export async function createMulticoreSystem(source, {
         powerCount, powerTolerance, updateRhs ? 1 : 0, computeN ? 1 : 0, narrowphases.indexOf(narrowphase), bilateralClampSpeed,
         clampBilaterals ? 1 : 0]);
     check(wasm.multicore_nsc_configure());
+    setMulticoreGrid(wasm, false, { binSize, gridDensity, activeBox });
     if (solver !== undefined) check(wasm.multicore_nsc_change_solver(solvers.indexOf(solver)));
     for (const b of bodies) {
         const {
@@ -25259,6 +25287,13 @@ export async function createMulticoreSystem(source, {
             return { r, b, friction, dT, mInv };
         },
         printMassInverse: () => matrixText(wasm, wasm.multicore_nsc_export(5)),
+        // GetNumContacts: the rigid contacts, the rigid-particle contacts and
+        // the neighbour entries of the particles.
+        contactCount() {
+            const n = wasm.multicore_nsc_contact_count();
+            check(n >= 0);
+            return n;
+        },
         // Dx of the impulses of the last step (six values per body) and D_Tx
         // of its velocities (the normal rows, then two sliding rows each).
         contactProducts() {
@@ -25395,7 +25430,7 @@ export async function createMulticoreSmcSystem(source, {
     gravity = [0, 0, -9.81], bins = [10, 10, 10], fullInertia = true, model = "hertz", adhesion = "constant",
     displacement = "onestep", materialProperties = true, characteristicSpeed = 1, minSlipSpeed = 1e-4, minRollSpeed = 1e-4,
     minSpinSpeed = 1e-4, bilateralIterations = 100, tolerance = 1e-4, compiledQuirks = false, clampBilaterals = true,
-    bilateralClampSpeed = .6, bodies = [], links = [], shafts = [], shaftLinks = [], motors = [],
+    bilateralClampSpeed = .6, bodies = [], links = [], shafts = [], shaftLinks = [], motors = [], binSize, gridDensity, activeBox,
 } = {}) {
     const models = ["hooke", "hertz", "coulomb", "flores"];
     const adhesions = ["constant", "dmt", "perko"];
@@ -25409,6 +25444,7 @@ export async function createMulticoreSmcSystem(source, {
         adhesions.indexOf(adhesion), displacements.indexOf(displacement), materialProperties ? 1 : 0, characteristicSpeed,
         minSlipSpeed, minRollSpeed, minSpinSpeed, bilateralIterations, tolerance, bilateralClampSpeed, clampBilaterals ? 1 : 0]);
     check(wasm.multicore_smc_system_configure());
+    setMulticoreGrid(wasm, true, { binSize, gridDensity, activeBox });
     for (const b of bodies) {
         const {
             mass = 1, inertia = [1, 1, 1], products = [0, 0, 0], position = [0, 0, 0], rotation = [1, 0, 0, 0],

@@ -10,7 +10,7 @@ import { rows as parse } from "./common/multicore_replay.mjs";
 const wasm = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const table = parse(await readFile(new URL("multicore-measures.csv", import.meta.url), "utf8"));
-assert.equal(table.length, 127);
+assert.equal(table.length, 187);
 const at = (scene, tag, step) => table.filter(r => r[0] === scene && r[1] === tag && r[2] === step).map(r => r.slice(3));
 // Largest difference relative to max(1, |value|).
 const TOL = 1e-12;
@@ -81,6 +81,11 @@ for (const index of [0, 1]) {
             assert.deepEqual(system.contactForcesMap(), at(1, 6, k)[0]);
         }
         close(state(out), at(index, 9, k)[0], `${what} state`);
+        close(system.appliedForces().flatMap(b => [...b.force, ...b.torque]), at(index, 10, k)[0], `${what} applied`);
+        const { violations, largest } = system.constraintViolation();
+        close([largest, ...violations], at(index, 11, k)[0], `${what} violation`);
+        const [, , contacts, , bilaterals] = at(index, 12, k)[0];
+        assert.deepEqual([index ? out.contacts : system.contactCount(), violations.length], [contacts, bilaterals]);
         ++steps;
     }
     if (index === 0) sim = system;
@@ -127,12 +132,39 @@ for (const [index, create] of [createMulticoreSystem, createMulticoreSmcSystem].
     assert.deepEqual([m.solver.totalIteration, m.solver.stepLengths.normal, m.solver.maxdHist, m.lastResidual], [0, 1, [], 0]);
 }
 await assert.rejects(async () => (await createMulticoreSystem(wasm, {})).contactProducts(), RangeError);
+// The other grid rules: ceil(extent / size) bins, and a density of shapes
+// per bin that gives max(1, int(d (k n / V)^(1/3))) bins on each axis. The
+// extent is 0.4 + 2, 0.4 and 0.4 m, inflated by 1e-3 on each side.
+for (const create of [createMulticoreSystem, createMulticoreSmcSystem]) {
+    const balls = [0, 1, 2].map(x => ({ position: [x, 0, 0], shapes: [{ type: "sphere", size: [.2] }] }));
+    const bins = async options => {
+        const system = await create(wasm, { bodies: balls, gravity: [0, 0, 0], ...options });
+        system.step(dt);
+        const { minBoundingPoint: lo, maxBoundingPoint: hi, binSize } = system.measuresContainer().collision;
+        return binSize.map((b, i) => Math.round((hi[i] - lo[i]) / b));
+    };
+    assert.deepEqual(await bins({}), [10, 10, 10]);
+    assert.deepEqual(await bins({ binSize: [.5, .3, 1] }), [5, 2, 1]);
+    const [x, y] = [2.4 * 1.002, .4 * 1.002];
+    const scale = Math.cbrt(100 * 3 / (x * y * y));
+    assert.deepEqual(await bins({ gridDensity: 100 }), [x, y, y].map(d => Math.trunc(d * scale)));
+    for (const bad of [{ binSize: [0, 1, 1] }, { binSize: [1, 1] }, { gridDensity: 0 }, { gridDensity: NaN }, { binSize: [1, 1, 1], gridDensity: 1 },
+        { activeBox: [[0, 0, 0]] }, { activeBox: [[0, 0, NaN], [1, 1, 1]] }]) await assert.rejects(create(wasm, bad), RangeError, JSON.stringify(bad));
+    // The ball at x = 2 lies outside the active box and stands still.
+    const boxed = await create(wasm, { bodies: balls, activeBox: [[-1, -1, -1], [1.5, 1, 1]] });
+    assert.deepEqual(boxed.step(dt).bodies.map(b => b.velocity[2] < 0), [true, true, false]);
+}
 // Without a system every export refuses.
 const { exports: raw } = await WebAssembly.instantiate(wasm);
-for (const smooth of [0, 1]) for (const name of ["settings", "measures", "mass_matrix", "candidates", "proximities"])
+for (const smooth of [0, 1]) for (const name of ["settings", "measures", "mass_matrix", "applied_forces", "constraint_violation", "candidates", "proximities"])
     assert.equal(raw[`multicore_system_${name}`](smooth), -1, name);
 assert.deepEqual([raw.multicore_nsc_solve_system(dt), raw.multicore_nsc_assemble_system(dt, 1), raw.multicore_nsc_contact_products(),
-    raw.multicore_smc_system_contact_map()], [-1, -1, -1, -1]);
+    raw.multicore_smc_system_contact_map(), raw.multicore_nsc_contact_count()], [-1, -1, -1, -1, -1]);
+for (const smooth of [0, 1]) {
+    assert.equal(raw.multicore_system_set_grid(smooth, 1, 5, 0, 0), 0);
+    (smooth ? raw.multicore_smc_system_create : raw.multicore_nsc_create)(false);
+    assert.deepEqual([1, 0, 2].map(kind => raw.multicore_system_set_grid(smooth, kind, 5, 0, 0)), [1, 0, 0]);
+}
 // The mass matrix of the largest system: 16384 bodies of 12 entries.
 raw.multicore_nsc_create(false);
 const body = [1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];

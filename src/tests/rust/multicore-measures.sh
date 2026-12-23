@@ -47,6 +47,10 @@
 #   8  AssembleSystem (scene 2): 13 values per constraint (Cq_a, Cq_b,
 #      right-hand side), then the speeds (6 per body) and forces (6 per
 #      body) of the variables
+#   10 GetBodyAppliedForce and GetBodyAppliedTorque of every body
+#   11 CalculateConstraintViolation: the largest, then one per constraint
+#   12 GetNumBodies, GetNumShafts, GetNumContacts, GetNumConstraints,
+#      GetNumConstraintsBilateral, GetNumConstraintsUnilateral
 #   9  13 values per body (position, rotation wxyz, linear velocity,
 #      angular velocity in the body frame)
 set -euo pipefail
@@ -168,6 +172,19 @@ static void rows(int scene, int step, ChSystemMulticore& sys) {
             out << ',' << i;
         out << '\n';
     }
+    out << scene << ",10," << step;
+    for (auto& b : sys.GetBodies())
+        for (const ChVector3d& f : {sys.GetBodyAppliedForce(b.get()), sys.GetBodyAppliedTorque(b.get())})
+            out << ',' << f.x() << ',' << f.y() << ',' << f.z();
+    out << '\n';
+    std::vector<double> violation;
+    const double largest = sys.CalculateConstraintViolation(violation);
+    out << scene << ",11," << step << ',' << largest;
+    for (double v : violation)
+        out << ',' << v;
+    out << '\n';
+    out << scene << ",12," << step << ',' << sys.GetNumBodies() << ',' << sys.GetNumShafts() << ',' << sys.GetNumContacts() << ',' << sys.GetNumConstraints()
+        << ',' << sys.GetNumConstraintsBilateral() << ',' << sys.GetNumConstraintsUnilateral() << '\n';
     state(scene, step, sys);
 }
 

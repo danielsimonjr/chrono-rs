@@ -642,6 +642,18 @@ impl RigidRigid {
         (v.len() >= self.rigid_dof).then(|| self.problem.row_products(0..self.dx_rows(), v))
     }
 
+    // Cq v + b of the bilateral rows at the velocities `v`.
+    pub(super) fn bilateral_residuals(&self, v: &[f64]) -> Vec<f64> {
+        let first = self.unilaterals;
+        let rows = first..first + self.problem.bilaterals();
+        self.problem
+            .row_products(rows.clone(), v)
+            .iter()
+            .zip(&self.bias[rows])
+            .map(|(cv, b)| cv + b)
+            .collect()
+    }
+
     /// `D.middleCols(rows) γ.segment(rows) / h` of the 3-DOF containers
     /// (`CalculateContactForces`, `GetFluidForce`, `GetPressureForce`):
     /// one value per velocity column, each the sum over the rows in
