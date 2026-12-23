@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     antiroll::{AntirollBar, AntirollBarSpec},
-    axle::{LinkShape, NamedViolation, PartInertia, VisualCylinder, VisualLink},
+    axle::{LinkShape, NamedViolation, PartInertia, VisualBox, VisualCylinder, VisualLink},
     brake::ShaftBrake,
     joints::{Joint, JointViolation},
     math::{Frame, Quat, Vec3},
@@ -48,13 +48,6 @@ pub struct Components {
     pub couples: Vec<usize>,
     /// Bushings that replace joints.
     pub bushings: Vec<usize>,
-}
-
-/// A box centered on a body, with its full dimensions in body axes (m).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct VisualBox {
-    pub body: usize,
-    pub size: Vec3,
 }
 
 /// The shapes that AddVisualizationAssets(PRIMITIVES) adds. They carry no color.
@@ -143,7 +136,7 @@ impl Subsystem<'_> {
                     other => other.violation(world.bodies())?,
                 };
                 Some(NamedViolation {
-                    name,
+                    name: name.into(),
                     joint,
                     violation,
                 })
@@ -269,7 +262,11 @@ impl Subsystem<'_> {
             Self::Balancer(s, a) => {
                 for (body, side) in a.beams.into_iter().zip([1., -1.]) {
                     world.body(body)?;
-                    out.boxes.push(VisualBox { body, size: s.size });
+                    out.boxes.push(VisualBox {
+                        body,
+                        frame: Frame::IDENTITY,
+                        size: s.size,
+                    });
                     let m = |v: Vec3| Vec3::new(v.x, side * v.y, v.z);
                     let pin = m(s.pin - s.com);
                     let half = 0.7 * s.size.y * m(s.direction.normalized());

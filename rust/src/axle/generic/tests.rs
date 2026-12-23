@@ -402,7 +402,11 @@ fn malformed_parts_do_not_create_partial_definitions() {
             r#""Antiroll Body": "Missing""#,
         ),
         (HMMWV, r#""Body2": "UCA""#, r#""Body2": "Missing""#),
-        (HMMWV, r#""Steering""#, r#""Subchassis""#),
+        (
+            HMMWV,
+            r#""Attachment Body": "Upright""#,
+            r#""Attachment Body": "Subchassis""#,
+        ),
         (HMMWV, r#""Revolute""#, r#""Unsupported""#),
         (HMMWV, r#""Revolute""#, r#""Revolute", "Bushing Data": {}"#),
         (HMMWV, "[ 1, 0, 0, 0 ]", "[ 0, 0, 0, 0 ]"),
@@ -417,6 +421,9 @@ fn malformed_parts_do_not_create_partial_definitions() {
         assert_ne!(bad, file);
         assert!(GenericSpec::from_json(&bad).is_none(), "{from} -> {to}");
     }
+    let hung = HMMWV.replacen(r#""Steering""#, r#""Subchassis""#, 1);
+    let spec = GenericSpec::from_json(&hung).unwrap();
+    assert!(spec.requires_subchassis() && !spec.requires_steering());
 }
 
 #[test]

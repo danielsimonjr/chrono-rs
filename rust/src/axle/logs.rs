@@ -1,5 +1,7 @@
 //! What the logging methods of the ChSuspension templates report: LogConstraintViolations over the joints that each
 //! installed [Axle] names, and LogHardpointLocations over the points of the data file.
+use std::borrow::Cow;
+
 use crate::{
     axle::{AxleGuidance, Element, LeafElement, Template},
     joints::JointViolation,
@@ -9,10 +11,10 @@ use crate::{
 };
 
 /// One line of LogConstraintViolations.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct NamedViolation {
-    /// The label of the C++ log.
-    pub name: &'static str,
+    /// The label of the C++ log, or the name in the file of a generic suspension.
+    pub name: Cow<'static, str>,
     /// The joint ID in [System::joints].
     pub joint: usize,
     pub violation: JointViolation,
@@ -23,8 +25,30 @@ impl Axle {
     /// shared by the two sides (the guide of an axle tube, the drag link) appear on both, as in the log. The C++
     /// templates log a subset of these; here every template also names its spindle hinge and every leaf, link and
     /// guide joint. None for another side. A joint replaced by a bushing holds no constraint and is left out. The
-    /// joints of a generic suspension are named by its data file: only the spindle hinge is given.
-    pub fn named_joints(&self, side: usize) -> Option<Vec<(&'static str, usize)>> {
+    /// joints and distance constraints of a generic suspension have the names of its data file.
+    pub fn named_joints(&self, side: usize) -> Option<Vec<(Cow<'static, str>, usize)>> {
+        let mut out: Vec<_> = self
+            .template_joints(side)?
+            .into_iter()
+            .map(|(n, id)| (Cow::Borrowed(n), id))
+            .collect();
+        if let Self::Generic(a) = self {
+            let lists = [
+                (&a.joint_names, &a.joints),
+                (&a.distance_names, &a.distances),
+            ];
+            for (names, ids) in lists {
+                for ((name, own), &id) in names.iter().zip(ids) {
+                    if !name.is_empty() && (*own == side || *own == 2) {
+                        out.push((Cow::Owned(name.clone()), id));
+                    }
+                }
+            }
+        }
+        Some(out)
+    }
+
+    fn template_joints(&self, side: usize) -> Option<Vec<(&'static str, usize)>> {
         (side < 2).then_some(())?;
         let mut out = vec![("Spindle revolute", self.hubs()[side])];
         let toe = |out: &mut Vec<_>, bar: &Option<super::ToeBar>| {

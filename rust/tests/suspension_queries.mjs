@@ -161,7 +161,8 @@ function compareLogs(i, { system, world, suspension }) {
         seen.links++;
     }
     assert.equal(links.length, 0, context);
-    assert.deepEqual(system.suspensionShapes(handle, chassisFrame, LOCATION, { primitives: false }), { cylinders: [], links: [] });
+    assert.deepEqual(system.suspensionShapes(handle, chassisFrame, LOCATION, { primitives: false }),
+        { cylinders: [], spheres: [], boxes: [], links: [] });
     // The displacement of the generator, a function of the center and mass of each free body.
     for (let id = 1; id < count(k => world.state(k)); id++) {
         const { position: p, orientation: q } = world.state(id);

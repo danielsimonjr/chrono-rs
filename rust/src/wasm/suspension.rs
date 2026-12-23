@@ -51,8 +51,44 @@ pub extern "C" fn suspension_add(
     right: f64,
     steering: i32,
 ) -> i32 {
-    let location = Vec3::new(x, y, z);
-    if steering < -1 || !location.is_finite() || !left.is_finite() || !right.is_finite() {
+    add(
+        chassis,
+        Vec3::new(x, y, z),
+        [left, right],
+        steering,
+        [-1, -1],
+    )
+}
+
+/// [suspension_add] for a GenericWheeledSuspension that hangs from a subchassis: the left and right beam body IDs of
+/// a balancer (GenericSpec::install_on). -1 for a file of another template.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn suspension_add_on(
+    chassis: usize,
+    x: f64,
+    y: f64,
+    z: f64,
+    left: f64,
+    right: f64,
+    steering: i32,
+    left_beam: i32,
+    right_beam: i32,
+) -> i32 {
+    if left_beam < 0 || right_beam < 0 {
+        return -1;
+    }
+    add(
+        chassis,
+        Vec3::new(x, y, z),
+        [left, right],
+        steering,
+        [left_beam, right_beam],
+    )
+}
+
+fn add(chassis: usize, location: Vec3, spin: [f64; 2], steering: i32, beams: [i32; 2]) -> i32 {
+    if steering < -1 || !location.is_finite() || !spin.iter().all(|s| s.is_finite()) {
         return -1;
     }
     let source = world_source();
@@ -70,15 +106,16 @@ pub extern "C" fn suspension_add(
     let axle = WORLD.with_borrow_mut(|world| {
         TRAIN.with_borrow_mut(|train| {
             COUPLINGS.with_borrow_mut(|couplings| {
-                spec.install(
-                    world,
-                    train,
-                    couplings,
-                    chassis,
-                    location,
-                    [left, right],
-                    link,
-                )
+                if beams[0] < 0 {
+                    return spec.install(world, train, couplings, chassis, location, spin, link);
+                }
+                let SuspensionSpec::Generic(spec) = &spec else {
+                    return None;
+                };
+                let beams = Some(beams.map(|id| id as usize));
+                let systems = (world, train, couplings);
+                spec.install_on(systems, chassis, location, spin, link, beams)
+                    .map(|a| Axle::Generic(Box::new(a)))
             })
         })
     });
@@ -180,6 +217,28 @@ pub extern "C" fn suspension_tsdas(index: usize, side: usize) -> usize {
     write(row.as_deref())
 }
 
+/// ReportSuspensionTorque of one side (0 left, 1 right, 2 unmirrored): per rotational spring its ID, torque (N·m),
+/// angle (rad) and velocity (rad/s) in the data buffer, and the names, one per line, in INPUT. Returns the number of
+/// bytes, zero without such springs, or -1 for an unknown index or side.
+#[no_mangle]
+pub extern "C" fn suspension_rsdas(index: usize, side: usize) -> i32 {
+    let report = with_axle(index, |axle| {
+        let torques = WORLD.with_borrow(|world| axle.report_suspension_torque(world, side))?;
+        Some((axle.named_rsdas(side)?, torques))
+    });
+    let Some((named, torques)) = report else {
+        return -1;
+    };
+    let values: Vec<f64> = named
+        .iter()
+        .zip(&torques)
+        .flat_map(|((_, id), t)| [*id as f64, t.torque, t.angle, t.velocity])
+        .collect();
+    write(Some(&values));
+    let names: Vec<String> = named.into_iter().map(|(n, _)| n).collect();
+    write_text(&names.join("\n"))
+}
+
 /// The names of the spring-dampers of [suspension_tsdas], one per line, in
 /// INPUT. Returns the number of bytes, or -1 for an unknown index or side.
 #[no_mangle]
@@ -223,7 +282,7 @@ pub extern "C" fn suspension_violations(index: usize, side: usize) -> i32 {
         .flat_map(|r| [r.joint as f64, r.violation.position, r.violation.rotation])
         .collect();
     write(Some(&values));
-    let names: Vec<&str> = rows.iter().map(|r| r.name).collect();
+    let names: Vec<&str> = rows.iter().map(|r| &*r.name).collect();
     write_text(&names.join("\n"))
 }
 
@@ -255,7 +314,8 @@ pub extern "C" fn suspension_antiroll(index: usize) -> usize {
 }
 
 /// AddVisualizationAssets (SuspensionSpec::visual_shapes) at the current poses, for the frame of [suspension_inertia]:
-/// the number of cylinders, per cylinder its body ID, both ends in the body frame (m) and the radius (m), then per
+/// the numbers of cylinders, spheres and boxes, per cylinder its body ID, both ends in the body frame (m) and the
+/// radius (m), per sphere its body ID, center and radius, per box its body ID, position, quaternion and size, then per
 /// link shape 0 for a spring-damper or 1 for a distance joint, its ID, and the radius (m), resolution and turns of a
 /// coil (zeros for a segment). Returns the number of doubles, or zero.
 #[no_mangle]
@@ -284,10 +344,23 @@ pub extern "C" fn suspension_shapes(
     let row = with_entry(index, |axle, spec| {
         let shapes = WORLD
             .with_borrow(|world| spec.visual_shapes(world, axle, frame, primitives, compiled))?;
-        let mut row = vec![shapes.cylinders.len() as f64];
+        let counts = [
+            shapes.cylinders.len(),
+            shapes.spheres.len(),
+            shapes.boxes.len(),
+        ];
+        let mut row = counts.map(|n| n as f64).to_vec();
         for c in shapes.cylinders {
             let [a, b] = c.ends;
             row.extend([c.body as f64, a.x, a.y, a.z, b.x, b.y, b.z, c.radius]);
+        }
+        for s in shapes.spheres {
+            row.extend([s.body as f64, s.center.x, s.center.y, s.center.z, s.radius]);
+        }
+        for b in shapes.boxes {
+            let (p, q) = (b.frame.position, b.frame.rotation);
+            row.extend([b.body as f64, p.x, p.y, p.z, q.w, q.x, q.y, q.z]);
+            row.extend([b.size.x, b.size.y, b.size.z]);
         }
         for link in shapes.links {
             let (kind, id, shape) = match link {

@@ -10000,14 +10000,17 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         },
         // Any ChSuspension template read from JSON. Returns the handle of suspensionQuery and suspensionInertia
         // with GetTemplateName, IsSteerable, IsIndependent, GetTrack (m) and the spindle and axle shaft IDs. At most 64
-        // per world.
-        addSuspension(chassis, json, location = [0, 0, 0], spin = [0, 0], steering = undefined) {
+        // per world. subchassis: the left and right beams of addBalancer, for a GenericWheeledSuspension that names it.
+        addSuspension(chassis, json, location = [0, 0, 0], spin = [0, 0], steering = undefined, { subchassis } = {}) {
             index(chassis, counts.bodies);
             const point = vector(location);
             check(spin?.length === 2 && Number.isFinite(spin[0]) && Number.isFinite(spin[1]));
             const link = steering === undefined ? -1 : index(steering, counts.bodies);
             writeText(wasm, json);
-            const handle = wasm.suspension_add(chassis, ...point, spin[0], spin[1], link);
+            const beams = subchassis?.map(id => index(id, counts.bodies)) ?? [];
+            check(beams.length === 0 || beams.length === 2);
+            const add = beams.length ? wasm.suspension_add_on : wasm.suspension_add;
+            const handle = add(chassis, ...point, spin[0], spin[1], link, ...beams);
             check(handle >= 0);
             counts.bodies = wasm.body_count();
             refreshTrain();
@@ -10018,9 +10021,10 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             };
         },
         // ReportSuspensionForce of one side (0 left, 1 right) in N, m and m/s, with the IDs and deformations of the
-        // spring-dampers, and GetSpring and GetShock with their getters (null for a template without one).
+        // spring-dampers, and GetSpring and GetShock with their getters (null for a template without one). Side 2 gives
+        // the unmirrored elements of a generic suspension.
         suspensionQuery(handle, side) {
-            check(side === 0 || side === 1);
+            check(side === 0 || side === 1 || side === 2);
             const count = wasm.suspension_tsdas(index(handle, 64), side);
             check(count >= 2);
             const d = geometryResult(wasm, count);
@@ -10032,6 +10036,19 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             }));
             const find = id => (id < 0 ? null : tsdas.find(t => t.id === id));
             return { tsdas, spring: find(d[count - 2]), shock: find(d[count - 1]) };
+        },
+        // ReportSuspensionTorque of one side (2 for the unmirrored springs): [{ name, id, torque (N·m), angle (rad),
+        // velocity (rad/s) }], empty but for a generic suspension with rotational springs.
+        suspensionTorques(handle, side) {
+            check(side === 0 || side === 1 || side === 2);
+            const size = wasm.suspension_rsdas(index(handle, 64), side);
+            check(size >= 0);
+            if (size === 0) return [];
+            const names = new TextDecoder().decode(readBytes(wasm, size)).split("\n");
+            const d = geometryResult(wasm, 4 * names.length);
+            return names.map((name, i) => ({
+                name, id: d[4 * i], torque: d[4 * i + 1], angle: d[4 * i + 2], velocity: d[4 * i + 3],
+            }));
         },
         // GetMass (kg), GetCOMFrame position (m) and GetInertia (kg·m², 3x3 rows) in the subsystem frame, and
         // GetTransform: the chassis reference frame { position, rotation: [w, x, y, z] } moved to the location.
@@ -10151,7 +10168,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             return size === 2 ? Array.from(geometryResult(wasm, size)) : null;
         },
         // AddVisualizationAssets(PRIMITIVES), or with primitives false RemoveVisualizationAssets: the cylinders
-        // [{ body, ends: [p, q], radius }] in body axes (m) and the shapes along links [{ type: "tsda" or "distance",
+        // [{ body, ends: [p, q], radius }] in body axes (m), the spheres [{ body, center, radius }] and boxes [{ body,
+        // position, rotation, size }] of a generic suspension and the shapes along links [{ type: "tsda" or "distance",
         // id, coil }], coil being { radius, resolution, turns } or null for a segment. The chassis frame { position,
         // rotation } and location are those of suspensionInertia. Call it before the first step. compiledQuirks draws
         // the pin of RigidPinnedAxle and the stabilizer of the De Dion axles as the compiled classes do.
@@ -10163,16 +10181,27 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                 ...vector(chassisFrame.position), ...q, ...vector(location));
             check(size > 0);
             const d = geometryResult(wasm, size), v = i => Array.from(d.subarray(i, i + 3));
-            const cylinders = Array.from({ length: d[0] }, (_, i) => {
-                const at = 1 + 8 * i;
-                return { body: d[at], ends: [v(at + 1), v(at + 4)], radius: d[at + 7] };
+            let at = 3;
+            const next = n => { at += n; return at - n; };
+            const cylinders = Array.from({ length: d[0] }, () => {
+                const i = next(8);
+                return { body: d[i], ends: [v(i + 1), v(i + 4)], radius: d[i + 7] };
+            });
+            const spheres = Array.from({ length: d[1] }, () => {
+                const i = next(5);
+                return { body: d[i], center: v(i + 1), radius: d[i + 4] };
+            });
+            const boxes = Array.from({ length: d[2] }, () => {
+                const i = next(11);
+                return { body: d[i], position: v(i + 1), rotation: Array.from(d.subarray(i + 4, i + 8)), size: v(i + 8) };
             });
             const links = [];
-            for (let at = 1 + 8 * d[0]; at < size; at += 5) {
-                const coil = d[at + 2] > 0 ? { radius: d[at + 2], resolution: d[at + 3], turns: d[at + 4] } : null;
-                links.push({ type: d[at] === 0 ? "tsda" : "distance", id: d[at + 1], coil });
+            while (at < size) {
+                const i = next(5);
+                const coil = d[i + 2] > 0 ? { radius: d[i + 2], resolution: d[i + 3], turns: d[i + 4] } : null;
+                links.push({ type: d[i] === 0 ? "tsda" : "distance", id: d[i + 1], coil });
             }
-            return { cylinders, links };
+            return { cylinders, spheres, boxes, links };
         },
         // A data getter of the C++ class that read the file, by its C++ name ("getUCAMass", "UseTierodBodies"): a
         // number (kg, m, rad, kg·m²), a boolean, [x, y, z], bushing data { K_lin, K_rot, D_lin, D_rot, K_lin_dof,

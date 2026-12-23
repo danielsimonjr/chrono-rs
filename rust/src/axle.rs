@@ -45,9 +45,9 @@ pub use getters::Getter;
 mod logs;
 pub use logs::NamedViolation;
 mod query;
-pub use query::{tsda_query, ForceTsda, PartInertia, Template, TsdaQuery};
+pub use query::{tsda_query, ForceRsda, ForceTsda, PartInertia, Template, TsdaQuery};
 mod shapes;
-pub use shapes::{LinkShape, VisualCylinder, VisualLink, VisualShapes};
+pub use shapes::{LinkShape, VisualBox, VisualCylinder, VisualLink, VisualShapes, VisualSphere};
 
 /// Left spindle. The right spindle mirrors its center across the XZ plane.
 /// Radius and width describe visualization only.

@@ -203,6 +203,13 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 : fields.every(x => x.trim() && Number.isFinite(Number(x)))), "Invalid driveline row");
             continue;
         }
+        if (name === "generic-suspension") {
+            // Case and kind, then the template, element names and joint types among numbers.
+            const labels = { 0: [2], 1: [2], 3: [3], 4: [3], 12: [3, 4] }[fields[1]] ?? [];
+            assert.ok(/^\d+$/.test(fields[0]) && /^\d+$/.test(fields[1]) && fields.every((x, i) =>
+                labels.includes(i) ? /^[A-Za-z ]+$/.test(x) : x.trim() && Number.isFinite(Number(x))), "Invalid generic suspension row");
+            continue;
+        }
         if (name === "subsystem-reports") {
             // Case and kind, then the joint label (kind 6) in column 3 among numbers.
             assert.ok(/^\d+$/.test(fields[0]) && /^[0-7]$/.test(fields[1]) && fields.every((x, i) => i === 2 && fields[1] === "6"

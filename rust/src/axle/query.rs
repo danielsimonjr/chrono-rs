@@ -195,6 +195,17 @@ pub struct ForceTsda {
     pub velocity: f64,
 }
 
+/// One entry of `ReportSuspensionTorque`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ForceRsda {
+    pub name: String,
+    /// Torque on the second body about the axis, in N·m.
+    pub torque: f64,
+    /// Angle from the assembled pose in rad and its rate in rad/s.
+    pub angle: f64,
+    pub velocity: f64,
+}
+
 /// The `ChPart` inertia properties of a suspension.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PartInertia {
@@ -299,9 +310,12 @@ impl Axle {
 
     /// The named spring-dampers of one side (0 left, 1 right) in the order of
     /// `ReportSuspensionForce`, with their IDs for [System::spring_state].
-    /// None for a side other than 0 or 1.
+    /// None for a side other than 0 or 1, but 2 for the unmirrored elements of
+    /// a generic suspension, which the C++ reports on neither side.
     pub fn named_tsdas(&self, side: usize) -> Option<Vec<(String, usize)>> {
-        SIDES.get(side)?;
+        if !(matches!(self, Self::Generic(_)) && side == 2) {
+            SIDES.get(side)?;
+        }
         let pair = |spring: [usize; 2], shock: [usize; 2]| {
             vec![
                 ("Spring".to_string(), spring[side]),
@@ -373,6 +387,38 @@ impl Axle {
                     force: s.force,
                     length: s.length,
                     velocity: s.velocity,
+                })
+            })
+            .collect()
+    }
+
+    /// The named rotational springs of one side (0 left, 1 right, 2 unmirrored) with their IDs for
+    /// [System::torsion]. Only a generic suspension names them. None for another side.
+    pub fn named_rsdas(&self, side: usize) -> Option<Vec<(String, usize)>> {
+        (side < 3).then_some(())?;
+        let Self::Generic(a) = self else {
+            return Some(Vec::new());
+        };
+        let own = a.torsion_names.iter().zip(&a.torsions);
+        Some(
+            own.filter(|((_, s), _)| *s == side)
+                .map(|((n, _), &id)| (n.clone(), id))
+                .collect(),
+        )
+    }
+
+    /// `ReportSuspensionTorque` of one side: empty but for a generic suspension with rotational springs. Side 2 gives
+    /// the unmirrored springs, which the C++ reports on neither side.
+    pub fn report_suspension_torque(&self, world: &System, side: usize) -> Option<Vec<ForceRsda>> {
+        self.named_rsdas(side)?
+            .into_iter()
+            .map(|(name, id)| {
+                let [torque, angle, velocity] = world.torsion(id)?.state(world.bodies())?;
+                Some(ForceRsda {
+                    name,
+                    torque,
+                    angle,
+                    velocity,
                 })
             })
             .collect()

@@ -1,7 +1,10 @@
 //! AddVisualizationAssets(VisualizationType::PRIMITIVES) of the ChSuspension templates: the cylinders of the rigid
 //! parts and the springs and segments drawn along the force elements and distance links. RemoveVisualizationAssets is
 //! the empty list of `primitives` false. The shapes carry no color.
-use super::{mirror, AxleGuidance, ControlArm, GuidanceSpec, PanhardSupport, ToeBar, ToeBarSpec};
+use super::{
+    generic::Primitive, mirror, AxleGuidance, ControlArm, GuidanceSpec, PanhardSupport, ToeBar,
+    ToeBarSpec,
+};
 use crate::{
     math::{Frame, Vec3},
     physics::System,
@@ -14,6 +17,22 @@ pub struct VisualCylinder {
     pub body: usize,
     pub ends: [Vec3; 2],
     pub radius: f64,
+}
+
+/// A sphere fixed to a body, with its center in body axes (m).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VisualSphere {
+    pub body: usize,
+    pub center: Vec3,
+    pub radius: f64,
+}
+
+/// A box fixed to a body: its frame in body axes and its full dimensions (m).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VisualBox {
+    pub body: usize,
+    pub frame: Frame,
+    pub size: Vec3,
 }
 
 /// The shape drawn between the two end points of a link.
@@ -41,6 +60,9 @@ pub enum VisualLink {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct VisualShapes {
     pub cylinders: Vec<VisualCylinder>,
+    /// Spheres and boxes come from the Primitives of a generic suspension.
+    pub spheres: Vec<VisualSphere>,
+    pub boxes: Vec<VisualBox>,
     pub links: Vec<VisualLink>,
 }
 
@@ -147,9 +169,6 @@ impl SuspensionSpec {
     /// (ChRigidPinnedAxle.cpp AddVisualizationAssets adds the pin offset to one end only): `compiled_quirks` keeps
     /// that, the default centers the cylinder on the pin. The compiled De Dion axles draw the stabilizer connector as
     /// a cylinder of zero length at the suspension origin, since DeDionAxle.cpp:88 replaces "Location Stabilizer".
-    ///
-    /// The bodies of a generic suspension take the shapes of the "Visualization" entries of its file, which the
-    /// reader does not keep; only its spindles and distance links are given.
     pub fn visual_shapes(
         &self,
         world: &System,
@@ -168,6 +187,7 @@ impl SuspensionSpec {
             known: true,
         };
         let mut links = Vec::new();
+        let (mut spheres, mut boxes) = (Vec::new(), Vec::new());
         let number = |name| match self.getter(name) {
             Some(super::Getter::Number(v)) => Some(v),
             _ => None,
@@ -428,6 +448,26 @@ impl SuspensionSpec {
                         links.extend([COIL, LinkShape::Segment].map(|s| VisualLink::Tsda(id, s)));
                     }
                 }
+                for (&body, shapes) in a.bodies.iter().zip(s.body_shapes()) {
+                    for shape in shapes {
+                        match *shape {
+                            Primitive::Sphere { center, radius } => spheres.push(VisualSphere {
+                                body,
+                                center,
+                                radius,
+                            }),
+                            Primitive::Box { frame, size } => {
+                                boxes.push(VisualBox { body, frame, size });
+                            }
+                            Primitive::Cylinder { ends, radius } => {
+                                c.cylinders.push(VisualCylinder { body, ends, radius });
+                            }
+                        }
+                    }
+                }
+                for (&id, shape) in a.springs.iter().zip(s.spring_shapes()) {
+                    links.extend(shape.map(|shape| VisualLink::Tsda(id, shape)));
+                }
                 links.extend(
                     a.distances
                         .iter()
@@ -567,6 +607,8 @@ impl SuspensionSpec {
             .all(|s| s.radius.is_finite() && s.ends.iter().all(|p| p.is_finite()));
         (known && finite).then_some(VisualShapes {
             cylinders: c.cylinders,
+            spheres,
+            boxes,
             links,
         })
     }

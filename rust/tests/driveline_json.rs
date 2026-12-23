@@ -205,7 +205,9 @@ fn asymmetric_gears_use_local_axes_and_distinct_box_inertias() {
 #[test]
 fn malformed_specs_and_wrong_axle_counts_are_rejected_atomically() {
     for bad in [
-        CUSTOM.replace("ShaftsDriveline4WD", "ShaftsDriveline6WD"),
+        CUSTOM.replace("ShaftsDriveline4WD", "ShaftsDriveline5WD"),
+        // The keys of a 4WD file do not describe the equal axles of an 8WD one.
+        CUSTOM.replace("ShaftsDriveline4WD", "ShaftsDriveline8WD"),
         CUSTOM.replace("Central Differential Box", "Unknown"),
         CUSTOM.replace("Box\":99", "Box\":-1"),
         CUSTOM.replace("Driveshaft\":3", "Driveshaft\":0"),
@@ -219,10 +221,13 @@ fn malformed_specs_and_wrong_axle_counts_are_rejected_atomically() {
     }
     let (world, mut train, mut links) = setup();
     let before = links.checkpoint(&world, &train);
+    let six = CUSTOM.replace("ShaftsDriveline4WD", "ShaftsDriveline6WD");
     for (text, ids) in [
         (HMMWV_2, &[0, 1, 2, 3][..]),
         (HMMWV_4, &[0, 1][..]),
         (CUSTOM, &[0, 1, 1, 2][..]),
+        // The 6WD template takes the 4WD keys and six wheels.
+        (&six, &[0, 1, 2, 3][..]),
     ] {
         let spec = ShaftSpec::from_json(text).unwrap();
         assert!(spec

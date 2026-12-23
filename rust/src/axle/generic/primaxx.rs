@@ -1,7 +1,7 @@
 //! Translate the hardpoints of ChHendricksonPRIMAXX into the same body and
 //! connection lists as the generic suspension. This follows the incomplete
 //! C++ assembly, including the unconnected transverse beam.
-use super::{Component, Connection, GenericSpec, Kind, Spindle, Spring, Target};
+use super::{Component, Connection, GenericSpec, Kind, Pivot, Spindle, Spring, Target};
 use crate::{
     axle::{mirror, shapes::PrimaxxPoints, Upright},
     math::{Frame, Quat, Vec3},
@@ -22,6 +22,8 @@ const UPPER: &str = "Upper Attachment Point";
 fn component(part: &Object, side: f64, rotation: Quat) -> Option<Component> {
     let body = Upright::from_object(part)?;
     body.valid().then(|| Component {
+        key: Default::default(),
+        shapes: Vec::new(),
         frame: Frame::new(mirror(body.com, side), rotation),
         mass: body.mass,
         inertia: body.inertia,
@@ -79,6 +81,7 @@ fn shock(part: &Object, end: &str) -> Option<Spring> {
         // InitializeSide registers a force functor without calling SetRestLength.
         // ChLinkTSDA therefore uses the initial distance despite the Free Length.
         auto_length: true,
+        shape: None,
     })
 }
 
@@ -205,8 +208,13 @@ pub(super) fn from_object(root: &Object) -> Option<GenericSpec> {
         ]);
         spec.attachments[i] = knuckle_body;
         let joint = |a, b, kind, frame| Connection {
+            key: Default::default(),
             ends: [a, b],
-            element: (kind, frame),
+            element: Pivot {
+                kind,
+                frame,
+                bushing: None,
+            },
         };
         spec.joints.extend([
             joint(axle_body, knuckle_body, Kind::Revolute, pin),
@@ -236,6 +244,7 @@ pub(super) fn from_object(root: &Object) -> Option<GenericSpec> {
             ),
         ]);
         spec.distances.push(Connection {
+            key: Default::default(),
             ends: [Target::SteeringOrChassis, knuckle_body],
             element: tie.map(point),
         });
@@ -246,6 +255,7 @@ pub(super) fn from_object(root: &Object) -> Option<GenericSpec> {
             spring.side = i;
             // Even Shock Lower Beam uses the housing body in InitializeSide.
             spec.springs.push(Connection {
+                key: (spring.name.clone(), i),
                 ends: [Target::Chassis, axle_body],
                 element: spring,
             });

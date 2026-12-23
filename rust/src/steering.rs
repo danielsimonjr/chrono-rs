@@ -16,7 +16,7 @@ mod report;
 mod rotary;
 pub use column::{ColumnSpec, PitmanColumn};
 pub use pitman::{PitmanArm, PitmanPart, PitmanSpec};
-pub use report::{Components, Subsystem, SubsystemShapes, VisualBox};
+pub use report::{Components, Subsystem, SubsystemShapes};
 pub use rotary::{RotaryArm, RotarySpec};
 
 /// ChPart::TransformInertiaMatrix: a centroidal tensor given in chassis axes, in the axes of the steering frame that
