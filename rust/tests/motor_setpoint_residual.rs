@@ -10,7 +10,7 @@ use chrono_rs::{
     joints::{Joint, Solver},
     math::{Frame, Quat, Vec3},
     physics::{Body, Nsc, System},
-    shaft::MotorFunction,
+    shaft::{MotorFunction, SetpointState},
     solver::ChronoPsor,
 };
 
@@ -43,11 +43,7 @@ fn world(scene: usize) -> System {
         assert!(motor.stale_residual());
         w.joints.extend([hinge, Joint::Drive(motor)]);
     } else {
-        let law = MotorFunction::Setpoint {
-            value: 0.,
-            last: 0.,
-            dt: 0.,
-        };
+        let law = MotorFunction::Setpoint(SetpointState::default());
         let motor =
             Drive::linear_position(1, 0, Vec3::ZERO, Vec3::Z, law, 0.6, w.bodies()).unwrap();
         assert!(motor.stale_residual());
@@ -204,7 +200,7 @@ fn the_stale_residual_is_kept_by_checkpoints_and_refused_elsewhere() {
                 w.step(1e-3).unwrap();
             }
             let bytes = w.checkpoint().unwrap();
-            // Drive tags 13 and 14: every cut file is refused.
+            // Drive tags 16 and 14: every cut file is refused.
             for n in 0..bytes.len() {
                 assert!(System::from_checkpoint(&bytes[..n]).is_none());
             }

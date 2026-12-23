@@ -48,6 +48,8 @@ fn replay_matches_cpp() {
             min_slip_velocity: h[5],
             min_roll_velocity: h[6],
             min_spin_velocity: h[7],
+            // The compiled duration growth of the replayed kernel.
+            compiled_quirks: true,
             step: h[8],
         };
         let material = Material {

@@ -210,6 +210,35 @@ pub fn double_star33(a: Vec3, b: Vec3) -> Matrix33 {
     ])
 }
 
+/// The product of a 3 × 3 matrix and a 3 × N matrix as the compiled Eigen
+/// lazy product of ChLinkLock::UpdateState sums each coefficient:
+/// a0 b0 + (a1 b1 + a2 b2).
+pub fn eigen_mul<const N: usize>(a: Matrix33, b: Matrix<3, N>) -> Matrix<3, N> {
+    let cols = b.transpose().0;
+    Matrix(a.0.map(|r| cols.map(|c| r[0] * c[0] + (r[1] * c[1] + r[2] * c[2]))))
+}
+
+/// [`eigen_mul`] as the compiled Eigen product evaluates the second term of
+/// a sum of products in ChLinkLock::UpdateState: rows 0 and 1 in packets,
+/// summed in column order (a0 b0 + a1 b1) + a2 b2, and row 2 with the
+/// scalar rule of [`eigen_mul`].
+pub fn eigen_mul_packed<const N: usize>(a: Matrix33, b: Matrix<3, N>) -> Matrix<3, N> {
+    let cols = b.transpose().0;
+    let mut out = eigen_mul(a, b);
+    for (i, r) in a.0.iter().enumerate().take(2) {
+        out.0[i] = cols.map(|c| (r[0] * c[0] + r[1] * c[1]) + r[2] * c[2]);
+    }
+    out
+}
+
+/// The product of two 4 × 4 matrices with the pairwise reduction of the
+/// compiled Eigen product of ChLinkLock::UpdateState:
+/// (a0 b0 + a1 b1) + (a2 b2 + a3 b3).
+pub fn eigen_mul44(a: Matrix44, b: Matrix44) -> Matrix44 {
+    let cols = b.transpose().0;
+    Matrix(a.0.map(|r| cols.map(|c| (r[0] * c[0] + r[1] * c[1]) + (r[2] * c[2] + r[3] * c[3]))))
+}
+
 /// Left quaternion multiplication, with scalar component first.
 pub fn star44(q: Quat) -> Matrix44 {
     let [x, y, z] = fp(q).0;

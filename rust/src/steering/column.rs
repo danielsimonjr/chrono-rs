@@ -2,7 +2,7 @@
 use super::{Frame, PitmanSpec, System};
 use crate::{
     coupled::{Coupling, Couplings},
-    shaft::{checkpoint::Train, Link, MotorFunction, MotorMode, Shaft},
+    shaft::{checkpoint::Train, Link, MotorFunction, MotorMode, SetpointState, Shaft},
 };
 
 /// Column between the steering wheel and the Pitman arm. A motor turns shaft C1 against the fixed shaft C, the column joins
@@ -71,11 +71,7 @@ impl ColumnSpec {
         }));
         let [c, c1, a1, a] = shafts;
         // The motor holds the angle of C minus C1. Positive steering turns the arm by a negative angle about its axis.
-        let law = MotorFunction::Setpoint {
-            value: 0.,
-            last: 0.,
-            dt: 0.,
-        };
+        let law = MotorFunction::Setpoint(SetpointState::default());
         let motor = line.add_driven_motor(c, c1, MotorMode::Position, law)?;
         let gear = line.add_phased_gear(a, a1, self.ratio)?;
         let column = match self.stiffness {

@@ -12,6 +12,7 @@ const DT: f64 = 0.01;
 
 fn pair() -> System {
     let mut world = System::default();
+    world.joint_solver = chrono_rs::joints::Solver::Psor;
     for x in [0., 1.] {
         world.add_body(Body::new(1., Vec3::X * x).unwrap());
     }
@@ -87,6 +88,7 @@ fn contradictory_joints_have_no_solution() {
 #[test]
 fn a_contact_solver_above_its_tolerance_is_named() {
     let mut world = System::default();
+    world.joint_solver = chrono_rs::joints::Solver::Psor;
     for x in [0., 0.9] {
         let mut ball = Body::new(1., Vec3::X * x).unwrap();
         ball.radius = 0.5;

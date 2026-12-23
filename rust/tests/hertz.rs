@@ -47,17 +47,28 @@ fn normal_restitution() {
 
 #[test]
 fn contact_modes_are_mutually_exclusive() {
+    // Choosing SMC makes the system a ChSystemSMC and choosing NSC a ChSystemNSC: each replaces the other.
     let mut world = System::default();
     world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
+    world.set_spring_damper();
     assert!(!world.hertz());
+    assert!(world.nsc().is_none() && world.smc().is_none());
     assert!(world.set_nsc(Some(Nsc::default())));
-    assert!(!world.set_hertz(true));
-    assert!(!world.hertz());
-    assert!(world.nsc().is_some());
-    assert!(world.set_nsc(None));
     assert!(world.set_hertz(true));
-    assert!(!world.set_nsc(Some(Nsc::default())));
     assert!(world.hertz());
     assert!(world.nsc().is_none());
+    assert!(world.set_smc_force_law(Some(chrono_rs::physics::PhysicalSmcLaw::Hooke)));
+    assert!(world.set_nsc(Some(Nsc::default())));
+    assert!(!world.hertz());
+    assert!(world.smc().is_none() && world.smc_force_law().is_none());
+    // Invalid settings leave the active law.
+    assert!(!world.set_smc(Some(chrono_rs::physics::Smc {
+        slip_threshold: -1.,
+        ..Default::default()
+    })));
+    assert!(world.nsc().is_some());
     assert!(world.set_hertz(false));
+    assert!(world.nsc().is_some());
+    world.set_spring_damper();
+    assert!(world.nsc().is_none() && world.smc().is_none());
 }

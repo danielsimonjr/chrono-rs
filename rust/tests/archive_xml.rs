@@ -119,3 +119,34 @@ fn damaged_cpp_xml_is_rejected() {
     let parsed = xml_to_json(&version, &options).and_then(|j| MathArchive::parse(&j));
     assert!(parsed.is_none());
 }
+
+/// A container of containers (`std::vector<std::vector<double>>`): ChArchiveOutXML writes
+/// one element per item, named by its index, nested as `out_array_pre` and
+/// `out_array_end` nest them (ChArchiveXML.cpp:143-167); an empty inner container is an
+/// element with a line break. The text reads back to the same document.
+#[test]
+fn a_container_of_containers_writes_nested_elements() {
+    let json = r#"{"root":{"grid":[[1],[2,3],[]],"deep":[[[0.5]],[]],"n":1}}"#;
+    let xml = json_to_xml(json).expect("a container of containers converts");
+    assert_eq!(
+        xml,
+        "<root>\n\t<deep>\n\t\t<0>\n\t\t\t<0>\n\t\t\t\t<0>0.5</0>\n\t\t\t</0>\n\t\t</0>\n\t\t<1>\n\t\t</1>\n\t</deep>\n\
+         \t<grid>\n\t\t<0>\n\t\t\t<0>1</0>\n\t\t</0>\n\t\t<1>\n\t\t\t<0>2</0>\n\t\t\t<1>3</1>\n\t\t</1>\n\t\t<2>\n\t\t</2>\n\t</grid>\n\
+         \t<n>1</n>\n</root>\n"
+    );
+    let back = xml_to_json(&xml, &XmlOptions::default()).expect("the XML reads back");
+    assert_eq!(json_to_xml(&back).unwrap(), xml);
+    assert_eq!(
+        back,
+        r#"{"root":{"deep":[[[0.5]],[]],"grid":[[1.0],[2.0,3.0],[]],"n":1}}"#
+    );
+}
+
+#[test]
+fn a_container_of_empty_containers_reads_back() {
+    let xml = json_to_xml(r#"{"root":{"g":[[],[]]}}"#).unwrap();
+    assert_eq!(
+        xml_to_json(&xml, &XmlOptions::default()).as_deref(),
+        Some(r#"{"root":{"g":[[],[]]}}"#)
+    );
+}
