@@ -161,9 +161,10 @@ pub enum Rotation {
         axis_a: Vec3,
         axis_b: Vec3,
     },
-    /// Initial orientation of B relative to A. The point rows and the vector
-    /// part of the relative quaternion are expressed in the axes of body B,
-    /// which turn with it ([Self::LockFixed] with B's axes as marker 2).
+    /// Initial orientation of B relative to A. The point rows and the
+    /// rotation-vector error are expressed in world axes. [Joint::weld]
+    /// stored this before it took [Self::LockFixed]; checkpoints with
+    /// anchored subtag 2 and the rows of [Joint::Prismatic] keep it.
     Locked(Quat),
     /// ChLinkLockLock and ChLinkMateFix: marker orientations in each body's
     /// local axes. The point rows are expressed in marker B axes and the
@@ -539,17 +540,17 @@ fn angular_rows(
             if !relative.is_finite() || relative.norm() == 0. {
                 return Err(());
             }
-            // ChLinkLockLock and ChLinkMateFix: marker 2 takes the axes of
-            // body B, so marker 1 carries the initial relative rotation.
-            let markers = [relative.normalized(), Quat::IDENTITY];
-            lock_rows(
-                markers,
-                &[Vec3::X, Vec3::Y, Vec3::Z],
-                indices,
-                orientations,
-                dt,
-                constraints,
-            );
+            let delta = qb * (qa * relative.normalized()).conjugate();
+            // Shortest rotation mapping the desired frame into the actual one.
+            let v = if delta.w < 0.0 {
+                -delta.vector()
+            } else {
+                delta.vector()
+            };
+            let error = v.normalized() * (2.0 * v.norm().atan2(delta.w.abs()));
+            for n in [Vec3::X, Vec3::Y, Vec3::Z] {
+                add(n, error);
+            }
         }
     }
     Ok(())
@@ -831,7 +832,6 @@ pub(crate) fn project_stiff(
                         }
                         Some(marker_b)
                     }
-                    Rotation::Locked(_) => Some(Quat::IDENTITY),
                     _ => None,
                 };
                 let (axes, arm_b) = if let Some(marker_b) = marker_b {
@@ -1309,25 +1309,7 @@ pub(crate) fn project_stiff(
                     * (bodies[b].frame().rotation * (relative.normalized().conjugate() * marker));
                 (-prismatic::moment(basis, q, lambda) / dt, pb)
             }
-            None => {
-                // The angular impulse of each lock row on A is its A spin
-                // row in world axes times the multiplier.
-                let base = 6 * a + 3;
-                let mut impulse = Vec3::ZERO;
-                for row in &rows[2..5] {
-                    let mut spin = Vec3::ZERO;
-                    for &(k, value) in row.jacobian() {
-                        match k.wrapping_sub(base) {
-                            0 => spin.x += value,
-                            1 => spin.y += value,
-                            2 => spin.z += value,
-                            _ => {}
-                        }
-                    }
-                    impulse += previous[a].frame().rotation.rotate(spin) * row.lambda;
-                }
-                (rotation.rotate(impulse / dt), bodies[b].position)
-            }
+            None => (rotation.rotate(-lambda / dt), bodies[b].position),
         };
         // ChLinkLock adds the axial stop load to the force at marker 2
         // after forming its reaction torque from the five lock rows.

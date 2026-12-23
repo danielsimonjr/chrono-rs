@@ -169,3 +169,42 @@ fn checkpoints_keep_the_markers() {
         }
     }
 }
+
+/// Checkpoints written before `Rotation::LockFixed` and the stale setpoint residual existed (the code at commit
+/// 13ffe166): one row per scene with the scene number, the checkpoint bytes in hex and the 39 bits of the three body
+/// states after one more step of 1 ms. Scene 0 holds a `Joint::weld` (anchored subtag 2), scene 1 a `Joint::prismatic`,
+/// scenes 2 to 4 an angle drive with the drive tags 7, 11 and 12, scene 5 a linear position drive with a setpoint law
+/// (tag 10). A reader must take the same next step to the last bit, and refuse every cut file.
+const BEFORE: &str = include_str!("checkpoints-before-lock-fixed.csv");
+
+#[test]
+fn checkpoints_written_before_lock_fixed_take_the_same_step() {
+    let state = |w: &System| -> Vec<u64> {
+        w.bodies()
+            .iter()
+            .flat_map(|b| {
+                let (p, q, v, o) = (b.position, b.orientation, b.velocity, b.angular_velocity);
+                [p.x, p.y, p.z, q.w, q.x, q.y, q.z, v.x, v.y, v.z, o.x, o.y, o.z]
+            })
+            .map(f64::to_bits)
+            .collect()
+    };
+    let mut scenes = 0;
+    for line in BEFORE.lines() {
+        let fields: Vec<&str> = line.split(',').collect();
+        let hex = fields[1];
+        let bytes: Vec<u8> = (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect();
+        let expected: Vec<u64> = fields[2..].iter().map(|x| x.parse().unwrap()).collect();
+        let mut w = System::from_checkpoint(&bytes).unwrap();
+        w.step(1e-3).unwrap();
+        assert_eq!(state(&w), expected, "scene {}", fields[0]);
+        for n in 0..bytes.len() {
+            assert!(System::from_checkpoint(&bytes[..n]).is_none());
+        }
+        scenes += 1;
+    }
+    assert_eq!(scenes, 6);
+}
