@@ -7089,8 +7089,8 @@ ChTimestepperEulerImplicitLinearized with the consistent mass. A failed
 solve leaves the state unchanged. At most 4,000 nodes, 2,000 elements and
 1 million stored factor entries bound one solve. Through WebAssembly the
 largest accepted model measured, 70 × 4 × 4 hexahedra with the plastic
-material, peaks at 55 MiB, and a block refused by the factor limit at 40
-MiB (`rust/tests/field_memory.mjs`). The
+material, peaks at 55 to 63 MiB (the allocator layout moves it between
+builds), and a block refused by the factor limit at 40 MiB (`rust/tests/field_memory.mjs`). The
 [field-model](PARITY.md) replay compares a static and two 50-step
 transient runs of a compiled ChSystemNSC within 1e-11.
 

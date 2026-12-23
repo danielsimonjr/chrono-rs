@@ -45,7 +45,8 @@ pub const MAX_ELEMENTS: usize = 2_000;
 /// Most stored entries of the sparse LU factors, fill-in included. The
 /// elimination keeps the entries in ordered maps, several times the 16
 /// bytes of each entry of the final factors. Measured through
-/// WebAssembly, the largest accepted block of hexahedra peaks at 55 MiB and
+/// WebAssembly, the largest accepted block of hexahedra peaks at 55 to 63
+/// MiB (the allocator layout moves it between builds) and
 /// a refused one at 40 MiB (rust/tests/field_memory.mjs); 1.5 million
 /// entries reached 92 MiB.
 pub const MAX_FACTOR_ENTRIES: usize = 1_000_000;

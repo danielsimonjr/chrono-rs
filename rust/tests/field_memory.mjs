@@ -2,7 +2,7 @@
 // field::model (1 million stored LU entries) and the counts of the exports
 // keep one call below 96 MiB. A block of 70 × 4 × 4 hexahedra (1,775
 // nodes) with the plastic material is the largest accepted block measured
-// (55 MiB); 75 × 4 × 4 exceeds the factor limit and is refused after the
+// (55 to 63 MiB, as the allocator layout moves between builds); 75 × 4 × 4 exceeds the factor limit and is refused after the
 // factorization stops (40 MiB); 2,001 nodes are refused before any
 // allocation. The same block in the thermo-deformation model and 2,000
 // hexahedra stacked on 8 nodes also stay below the limit, as do a thermal
