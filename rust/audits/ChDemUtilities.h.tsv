@@ -1,3 +1,3 @@
 name	line	rust	js	evidence
-pretty_format_bytes()	43	rust/src/dem/material.rs and rust/src/dem/units.rs	createDemUnits	rust/tests/dem_units.rs + rust/tests/dem_material.rs — materialPropertyCombine and the helpers of the solver
-materialPropertyCombine()	65	rust/src/dem/material.rs and rust/src/dem/units.rs	createDemUnits	rust/tests/dem_units.rs + rust/tests/dem_material.rs — materialPropertyCombine and the helpers of the solver
+pretty_format_bytes()	43	rust/src/dem/material.rs and rust/src/dem/units.rs	createDemUnits	missing — mapped by module, not compared per function; the module is tested by rust/tests/dem_units.rs + rust/tests/dem_material.rs: materialPropertyCombine and the helpers of the solver
+materialPropertyCombine()	65	rust/src/dem/material.rs and rust/src/dem/units.rs	createDemUnits	missing — mapped by module, not compared per function; the module is tested by rust/tests/dem_units.rs + rust/tests/dem_material.rs: materialPropertyCombine and the helpers of the solver

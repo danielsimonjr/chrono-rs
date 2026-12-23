@@ -1,3 +1,3 @@
 name	line	rust	js	evidence
-GetNormalCameraPRD()	27	rust/src/rays/sensors.rs	scene lidar, radar, depth, normal and segmentation cameras	rust/tests/optix_sensors.rs — compiled for the host by optix-sensors.sh and compared ray by ray
-NormalCamShader()	36	rust/src/rays/sensors.rs	scene lidar, radar, depth, normal and segmentation cameras	rust/tests/optix_sensors.rs — compiled for the host by optix-sensors.sh and compared ray by ray
+GetNormalCameraPRD()	27	rust/src/rays/sensors.rs	scene lidar, radar, depth, normal and segmentation cameras	missing — mapped by module, not compared per function; the module is tested by rust/tests/optix_sensors.rs: compiled for the host by optix-sensors.sh and compared ray by ray
+NormalCamShader()	36	rust/src/rays/sensors.rs	scene lidar, radar, depth, normal and segmentation cameras	missing — mapped by module, not compared per function; the module is tested by rust/tests/optix_sensors.rs: compiled for the host by optix-sensors.sh and compared ray by ray

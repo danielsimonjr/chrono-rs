@@ -1,3 +1,3 @@
 name	line	rust	js	evidence
-cuda_camera_noise_const_normal()	32	rust/src/image/noise.rs CameraNoise	image noise	rust/tests/image.mjs — a portable Box-Muller stream replaces cuRAND; the draws differ by design, the distribution is tested
-cuda_camera_noise_pixel_dependent()	49	rust/src/image/noise.rs CameraNoise	image noise	rust/tests/image.mjs — a portable Box-Muller stream replaces cuRAND; the draws differ by design, the distribution is tested
+cuda_camera_noise_const_normal()	32	rust/src/image/noise.rs CameraNoise	image noise	missing — mapped by module, not compared per function; the module is tested by rust/tests/image.mjs: a portable Box-Muller stream replaces cuRAND; the draws differ by design, the distribution is tested
+cuda_camera_noise_pixel_dependent()	49	rust/src/image/noise.rs CameraNoise	image noise	missing — mapped by module, not compared per function; the module is tested by rust/tests/image.mjs: a portable Box-Muller stream replaces cuRAND; the draws differ by design, the distribution is tested

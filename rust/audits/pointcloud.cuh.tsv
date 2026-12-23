@@ -1,3 +1,3 @@
 name	line	rust	js	evidence
-cuda_pointcloud_from_depth()	32	rust/src/lidar/cloud.rs point_cloud	pointCloud	rust/tests/lidar_cloud.rs — depth and intensity to XYZI
-cuda_pointcloud_from_depth_dual_return()	50	rust/src/lidar/cloud.rs point_cloud	pointCloud	rust/tests/lidar_cloud.rs — depth and intensity to XYZI
+cuda_pointcloud_from_depth()	32	rust/src/lidar/cloud.rs point_cloud	pointCloud	missing — mapped by module, not compared per function; the module is tested by rust/tests/lidar_cloud.rs: depth and intensity to XYZI
+cuda_pointcloud_from_depth_dual_return()	50	rust/src/lidar/cloud.rs point_cloud	pointCloud	missing — mapped by module, not compared per function; the module is tested by rust/tests/lidar_cloud.rs: depth and intensity to XYZI

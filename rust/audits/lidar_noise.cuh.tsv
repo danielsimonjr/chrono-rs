@@ -1,2 +1,2 @@
 name	line	rust	js	evidence
-cuda_lidar_noise_normal()	33	rust/src/lidar/noise.rs Noise	pointCloud noise	rust/tests/lidar_cloud.rs — portable draws replace cuRAND
+cuda_lidar_noise_normal()	33	rust/src/lidar/noise.rs Noise	pointCloud noise	missing — mapped by module, not compared per function; the module is tested by rust/tests/lidar_cloud.rs: portable draws replace cuRAND

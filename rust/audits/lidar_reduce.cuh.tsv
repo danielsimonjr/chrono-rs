@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-cuda_lidar_mean_reduce()	31	rust/src/lidar/reduce.rs	lidar return modes	rust/tests/lidar_beam.rs — mean, strongest, first, last and dual reductions
-cuda_lidar_strong_reduce()	41	rust/src/lidar/reduce.rs	lidar return modes	rust/tests/lidar_beam.rs — mean, strongest, first, last and dual reductions
-cuda_lidar_first_reduce()	51	rust/src/lidar/reduce.rs	lidar return modes	rust/tests/lidar_beam.rs — mean, strongest, first, last and dual reductions
-cuda_lidar_dual_reduce()	61	rust/src/lidar/reduce.rs	lidar return modes	rust/tests/lidar_beam.rs — mean, strongest, first, last and dual reductions
+cuda_lidar_mean_reduce()	31	rust/src/lidar/reduce.rs	lidar return modes	missing — mapped by module, not compared per function; the module is tested by rust/tests/lidar_beam.rs: mean, strongest, first, last and dual reductions
+cuda_lidar_strong_reduce()	41	rust/src/lidar/reduce.rs	lidar return modes	missing — mapped by module, not compared per function; the module is tested by rust/tests/lidar_beam.rs: mean, strongest, first, last and dual reductions
+cuda_lidar_first_reduce()	51	rust/src/lidar/reduce.rs	lidar return modes	missing — mapped by module, not compared per function; the module is tested by rust/tests/lidar_beam.rs: mean, strongest, first, last and dual reductions
+cuda_lidar_dual_reduce()	61	rust/src/lidar/reduce.rs	lidar return modes	missing — mapped by module, not compared per function; the module is tested by rust/tests/lidar_beam.rs: mean, strongest, first, last and dual reductions
