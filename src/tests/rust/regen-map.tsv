@@ -67,6 +67,8 @@ body-mesh-load.csv	body-mesh-load		cpp.csv
 bullet-compound.csv	bullet-compound		bullet-compound.csv
 bullet-pairs.csv	bullet-pairs		bullet-pairs.csv
 bullet-queries.csv	bullet-queries		bullet-queries.csv
+camera-intrinsics.csv	camera-intrinsics		camera-intrinsics.csv
+metal-despeckle.csv	metal-despeckle		metal-despeckle.csv
 cascade-inertia.csv	cascade-step	?	-
 cascade-lookup.csv	cascade-lookup	?	-
 cascade-mass.csv	cascade-mass	?	-
@@ -83,6 +85,8 @@ collision-proximities.csv	collision-proximities		collision-proximities.csv
 connected-wavefront.csv	connected-wavefront		connected-wavefront.csv
 controller-loop.csv	controller-loop		cpp.csv
 controller-steering.csv	controller-steering		cpp.csv
+optix-integrators.csv	optix-camera		optix-integrators.csv (LD_LIBRARY_PATH=BUILD/lib)
+phys-camera.csv	phys-camera		phys-camera.csv
 driveline-initial.csv	driveline-initial		initial.csv
 pitman-solvers.csv	pitman-solvers		pitman-solvers.csv
 vehicle-path.csv	vehicle-path		cpp.csv
@@ -376,6 +380,7 @@ field-builder.csv	field-builder		cpp.csv
 field-links.csv	field-links		cpp.csv
 field-materials.csv	field-materials		cpp.csv
 field-thermoelastic.csv	field-thermoelastic		field-thermoelastic.csv
+fsi-coupling.csv	fsi-coupling		fsi-coupling.csv
 fluid-piston.csv	fluid-piston		fluid-piston.csv
 fluid-tank.csv	fluid-piston	--tank	fluid-tank.csv
 fmi-drive.csv	fmi-drive	?	-
@@ -828,6 +833,10 @@ vehicle-cosim-scm.csv	vehicle-cosim		vehicle-cosim-scm.csv
 vehicle-cosim-viper.csv	vehicle-cosim-rover		vehicle-cosim-viper.csv
 vehicle-cosim-curiosity.csv	vehicle-cosim-rover		vehicle-cosim-curiosity.csv
 vehicle-cosim-terrain-types.csv	vehicle-cosim-terrain-types		vehicle-cosim-terrain-types.csv
+vehicle-cosim-granular-dem.csv	vehicle-cosim-granular-dem		vehicle-cosim-granular-dem.csv
+vehicle-cosim-granular-omp.csv	vehicle-cosim-granular-omp		vehicle-cosim-granular-omp.csv
+vehicle-cosim-granular-rig.csv	vehicle-cosim-granular-omp		vehicle-cosim-granular-rig.csv
+vehicle-cosim-tracked.csv	vehicle-cosim-tracked		vehicle-cosim-tracked.csv
 vehicle-driver.csv	vehicle-steering	--driver	driver.csv
 vehicle-feedback.csv	vehicle-feedback		cpp.csv
 vehicle-free.csv	vehicle-steering	--free	free.csv

@@ -161,9 +161,11 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
         }
         if (name.startsWith("vehicle-cosim-")) {
             // Row kind, then numbers; C++ prints NaN and infinite speeds of a zero radius,
-            // and the A rows hold actuation names, the empty name included.
+            // and the A rows hold actuation names, the empty name included; a J row is a case
+            // number and the bytes of a specification file in hex.
             const [kind, ...values] = fields;
-            assert.ok(/^[A-Z]$/.test(kind) && values.every(x => (kind === "A" && /^[A-Za-z_]*$/.test(x)) ||
+            assert.ok(/^[A-Z]$/.test(kind) && values.every((x, i) => (kind === "A" && /^[A-Za-z_]*$/.test(x)) ||
+                (kind === "J" && i === 1 && /^[0-9a-f]+$/.test(x)) ||
                 (x.trim() && (Number.isFinite(Number(x)) || /^-?(nan|inf)$/.test(x)))), "Invalid co-simulation row");
             continue;
         }
@@ -203,6 +205,12 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
             // The gamma curve of the physics-based camera has no finite value for a dark pixel.
             assert.ok(fields.every(x => (x.trim() && Number.isFinite(Number(x))) || (fields[0] === "8" && x === "inf")),
                 "Invalid sensor filter row");
+            continue;
+        }
+        if (name === "phys-camera") {
+            // The gamma curve of the physics-based camera has no finite value for a dark pixel.
+            assert.ok(fields.every(x => (x.trim() && Number.isFinite(Number(x))) || (fields[0] === "2" && x === "-nan")),
+                "Invalid physics-based camera row");
             continue;
         }
         if (name === "sensor-dynamics") {
@@ -412,6 +420,7 @@ for (const path of [
     "src/chrono/solver/ChSolverADMM.h",
     "src/chrono_fsi/sph/physics/SphGeneral.cuh",
     "src/chrono_fsi/sph/physics/SphForceWCSPH.cu",
+    "src/chrono_fsi/sph/physics/SphForceISPH.cu",
     "src/chrono_fsi/sph/math/SphExactLinearSolvers.cuh",
     "src/chrono_fsi/sph/physics/SphFluidDynamics.cu",
     "src/chrono_fsi/sph/ChFsiFluidSystemSPH.h",
@@ -1246,6 +1255,9 @@ for (const path of [
     "src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeChrono.h",
     "src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeRigid.h",
     "src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeSCM.h",
+    "src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeGranularDEM.h",
+    "src/chrono_vehicle/cosim/mbs/ChVehicleCosimTrackedVehicleNode.h",
+    "src/chrono_vehicle/cosim/terrain/ChVehicleCosimTerrainNodeGranularOMP.h",
     "src/chrono_vehicle/cosim/ChVehicleCosimTerrainNode.h",
     "src/chrono_vehicle/cosim/ChVehicleCosimOtherNode.h",
     "src/chrono_vehicle/cosim/ChVehicleCosimDBPRig.h",

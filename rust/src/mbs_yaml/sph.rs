@@ -197,8 +197,8 @@ pub(super) fn unread_by_cpp(a: &At, key: &str, context: &str) {
     }
 }
 
-/// An enumeration value by its upper-case name. An unknown name is an error, or with
-/// `compiled_quirks` the C++ `fallback`, with a note.
+/// An enumeration value by its upper-case name. An unknown name is an error that names it and
+/// the valid names, or with `compiled_quirks` the C++ `fallback`, with a note.
 pub(super) fn choice<T: Copy>(
     a: &At,
     options: ReadOptions,
@@ -213,7 +213,11 @@ pub(super) fn choice<T: Copy>(
         a.note(&format!("unknown value '{text}' replaced by the default"));
         return Ok(fallback);
     }
-    Err(a.error(format!("unknown value '{text}'")))
+    let valid: Vec<&str> = table.iter().map(|(n, _)| *n).collect();
+    Err(a.error(format!(
+        "unknown value '{text}'; valid values: {}",
+        valid.join(", ")
+    )))
 }
 
 /// A number of a schema with `minimum: 0`. The C++ reader checks no range, so
@@ -757,11 +761,12 @@ pub(super) const COLOR_MAPS: [&str; 10] = [
 /// A name of `table`, as a static string; an unknown one is an error.
 pub(super) fn listed(a: &At, table: &[&'static str]) -> Res<&'static str> {
     let text = a.upper()?;
-    table
-        .iter()
-        .copied()
-        .find(|n| *n == text)
-        .ok_or_else(|| a.error(format!("unknown value '{text}'")))
+    table.iter().copied().find(|n| *n == text).ok_or_else(|| {
+        a.error(format!(
+            "unknown value '{text}'; valid values: {}",
+            table.join(", ")
+        ))
+    })
 }
 
 impl SphVisual {
