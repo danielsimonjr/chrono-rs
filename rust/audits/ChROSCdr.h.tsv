@@ -36,7 +36,7 @@ ReadUInt64()	138	rust/src/ros/cdr.rs CdrReader::u64	rosCdrRead	rust/tests/ros_cd
 ReadInt64()	139	rust/src/ros/cdr.rs CdrReader::i64	rosCdrRead	rust/tests/ros_cdr.rs + rust/tests/ros_cdr.mjs — i64: -9223372036854775808.
 ReadFloat32()	140	rust/src/ros/cdr.rs CdrReader::f32	rosCdrRead	rust/tests/ros_cdr.rs + rust/tests/ros_cdr.mjs — f32: 0.1 as float.
 ReadFloat64()	141	rust/src/ros/cdr.rs CdrReader::f64	createRosHandler(driverInputs).receive	rust/tests/ros_handlers.rs + rust/tests/ros_handlers.mjs — The pose test and the driver input test check the values.
-ReadString()	142	rust/src/ros/cdr.rs CdrReader::string	rosCdrRead	rust/tests/ros_cdr.rs + rust/tests/ros_cdr.mjs — string: "hi", "" with its NUL, length 0 as "" (ChROSCdr.cpp:217), refused without NUL.
+ReadString()	142	rust/src/ros/cdr.rs CdrReader::string_bytes	rosCdrRead	rust/tests/ros_cdr.rs + rust/tests/ros_cdr.mjs — string_bytes keeps a NUL inside and bytes that are not UTF-8 as C++ (stringBytes in Wasm); string gives a Rust String and refuses text that is not UTF-8; length 0 as "" (ChROSCdr.cpp:217); refused without NUL, the position after the length.
 ReadBytes(void* out, size_t size)	145	rust/src/ros/cdr.rs CdrReader::take	rosCdrRead	rust/tests/ros_cdr.rs + rust/tests/ros_cdr.mjs — take of 3 raw bytes.
 ReadBlob()	148	rust/src/ros/cdr.rs CdrReader::blob	rosCdrRead	rust/tests/ros_cdr.rs + rust/tests/ros_cdr.mjs — blob: a uint32 length and the bytes.
 Align(size_t alignment)	151	rust/src/ros/cdr.rs CdrReader::align	rosCdrRead	rust/tests/ros_cdr.rs + rust/tests/ros_cdr.mjs — align(8) from the first byte of the body, with and without the header.

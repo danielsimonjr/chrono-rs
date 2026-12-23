@@ -1165,10 +1165,12 @@ read and dropped when `on_external_conflict_rebind` is set
 (`counter_external_conflict_rebind`). After `try_tolerate_missing_tokens(true)` a
 missing member keeps its value, except standard containers, which are cleared;
 `ArchiveIn::binary()` has the tolerance of ChArchiveInBinary, which cannot
-tolerate. A refused read leaves the model and the reader unchanged. Items keep
-the order of the document: the sorting of `std::map` and the hashing of unordered
-containers are not modelled. Documents are at most 1 MiB and repeat no key in one
-object (RapidJSON takes the first). In JavaScript use `readArchiveJson`
+tolerate. A refused read leaves the model and the reader unchanged. A `std::map`
+sorts its pairs by key and keeps the last value of a repeated key; a
+`std::unordered_map` keeps one pair per key and a `std::unordered_set` the first
+of equal items; other items keep the order of the document (the C++ standard does
+not specify the order of hashing). A repeated JSON key is kept and the first is
+read, as RapidJSON does. Documents are at most 1 MiB. In JavaScript use `readArchiveJson`
 (`rust/tests/archive_in.rs`, `.mjs`).
 
 `chrono_serialization::binary` reads and writes ChArchiveOutBinary streams.
@@ -9426,10 +9428,13 @@ little-endian XCDR1 with the 4-byte encapsulation header (`new`) or without it
 (`without_encapsulation`), alignment counted from the first byte of the body,
 strings with their NUL, `bytes`, `blob` (a uint32 length and the bytes),
 `bytes_written`, `position`, `remaining` and `skip`. A string of length 0 reads
-as the empty string, as in C++; a NUL inside or text that is not UTF-8 is
-refused. In JavaScript `rosCdrWrite(source, [[type, value]])` returns the stream
-in hexadecimal and `rosCdrRead(source, hex, [[type]])` the values with their
-positions; 64-bit integers are decimal strings (`rust/tests/ros_cdr.rs`, `.mjs`).
+as the empty string, as in C++. `string_bytes` gives the bytes that C++ keeps (a
+NUL inside, text that is not UTF-8); `string` refuses only text that is not UTF-8.
+A string without its NUL is refused with the position after its length. In
+JavaScript `rosCdrWrite(source, [[type, value]])` returns the stream in
+hexadecimal and `rosCdrRead(source, hex, [[type]])` the values with their
+positions (`stringBytes` reads a string as hexadecimal bytes); 64-bit integers are
+decimal strings; one call takes at most 65536 fields (`rust/tests/ros_cdr.rs`, `.mjs`).
 
 ### ROS 2 IMU messages
 
