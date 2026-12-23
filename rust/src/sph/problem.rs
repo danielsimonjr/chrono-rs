@@ -943,7 +943,9 @@ impl Problem {
         let extent: Option<i64> = (0..3).try_fold(1i64, |a, i| {
             a.checked_mul((i64::from(hi[i]) - i64::from(lo[i]) + 1).max(0))
         });
-        if extent.is_none_or(|n| n > 64 * MAX_POINTS as i64) {
+        // Each cell tests every shape: bound the product, not the box alone.
+        let work = extent.and_then(|n| n.checked_mul(shapes.len().max(1) as i64));
+        if work.is_none_or(|n| n > 64 * MAX_POINTS as i64) {
             return Err(Error::TooLarge);
         }
         let mut removed = 0;
@@ -1231,6 +1233,29 @@ mod tests {
             Err(Error::TooLarge)
         );
         assert_eq!(c.num_sph() + c.num_bce(), 0);
+    }
+
+    #[test]
+    fn body_pruning_work_is_bounded() {
+        let mut p = Problem::new(Grid::Cartesian, 0.01, 1).unwrap();
+        p.construct_box(Vec3::new(0.1, 0.1, 0.1), Vec3::ZERO, 0)
+            .unwrap();
+        let before = p.clone();
+        let shapes = vec![
+            Shape::Sphere {
+                center: Vec3::new(100., 0., 0.),
+                radius: 0.001,
+            };
+            1024
+        ];
+        // 2^22 grid cells times 1024 shapes: rejected instead of 4e9 inside tests.
+        let bce = [Vec3::ZERO, Vec3::new(1.27, 1.27, 2.55)];
+        assert_eq!(
+            p.remove_inside(Frame::IDENTITY, &shapes, &bce),
+            Err(Error::TooLarge)
+        );
+        assert_eq!(p, before);
+        assert_eq!(p.remove_inside(Frame::IDENTITY, &shapes[..1], &bce), Ok(0));
     }
 
     #[test]
