@@ -505,6 +505,13 @@ impl SystemNsc {
         self.last.as_ref().map_or(&[], |d| &d.gamma)
     }
 
+    /// The rows of the last step (`host_data` `D_T`, `M_invD`, `E` and the
+    /// row layout), whose [`RigidRigid::problem`] is the Schur problem the
+    /// step solved; `None` before the first step.
+    pub fn last_rows(&self) -> Option<&RigidRigid> {
+        self.last.as_ref().map(|d| &d.rows)
+    }
+
     /// The Lagrange multipliers of the bilateral rows of the last step, as
     /// `SetLagrangeMultiplier` stores them in the constraints, N·s.
     pub fn bilateral_impulses(&self) -> &[f64] {
