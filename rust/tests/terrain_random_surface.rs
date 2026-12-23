@@ -2,7 +2,8 @@
 //! (src/tests/rust/terrain-random-surface.sh): every preset, the unevenness
 //! and IRI overloads across all ISO classes and clamps, and the compiled
 //! behaviour of repeated generation: appended spectral lines and correlated
-//! calls on the stored unevenness for classes A to E and the IRI overload.
+//! calls on the stored unevenness for classes A to E and the IRI overload,
+//! and the documented correlated calls on fresh objects.
 use chrono_rs::math::Vec3;
 use chrono_rs::terrain::{RandomSurface, RandomSurfacePreset};
 
@@ -107,6 +108,21 @@ fn build(c: usize) -> RandomSurface {
             t.initialize_iri(2.5, 1.9, true).unwrap();
             t
         }
+        40..=44 => {
+            // Fresh correlated calls, classes A (lower clamp) to E: the
+            // documented behaviour, without compiled quirks.
+            let i = c - 40;
+            const FRESH: [f64; 5] = [0.5e-6, 3e-6, 2e-5, 1e-4, 4e-4];
+            let mut t = RandomSurface::new(33.2, 2.6, -0.4, 0.6).unwrap();
+            t.initialize(FRESH[i], 2.5, TRACKS[(i + 2) % 3], true)
+                .unwrap();
+            t
+        }
+        45 | 46 => {
+            let mut t = RandomSurface::new(27.9, 0.3, 1.5, 0.9).unwrap();
+            t.initialize_iri([6.0, 30.0][c - 45], 2.2, true).unwrap();
+            t
+        }
         _ => unreachable!(),
     }
 }
@@ -124,9 +140,9 @@ fn vec3(r: &[f64], at: usize) -> Vec3 {
 #[test]
 fn replays_the_compiled_random_surface_terrain() {
     let rows = rows();
-    assert_eq!(rows.len(), 11450);
+    assert_eq!(rows.len(), 13083);
     let (mut err, mut count) = (0.0f64, 0usize);
-    for c in 0..40 {
+    for c in 0..47 {
         let mut t = build(c);
         // The table holds the compiled mesh and curves (no height offset).
         t.set_compiled_quirks(true);

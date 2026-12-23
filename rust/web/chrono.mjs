@@ -3000,6 +3000,16 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(Number.isFinite(x) && Number.isFinite(y));
             return scmSurfaceResult(wasm, wasm.scm_sample?.(x, y));
         },
+        // SCMTerrain GetHeight, GetNormal, GetInitHeight, GetInitNormal and GetPoint below a
+        // world location, from the nearest node; beyond the grid the node clamps to its edge.
+        // The compiledQuirks option of setScm gives the C++ GetPoint, which takes the world height as
+        // terrain-frame Z.
+        scmTerrainQuery(location) {
+            check(wasm.scm_terrain_query?.(...vector(location)) === 11);
+            const d = Array.from(geometryResult(wasm, 11));
+            return { height: d[0], normal: d.slice(1, 4), initialHeight: d[4], initialNormal: d.slice(5, 8),
+                point: d.slice(8) };
+        },
         scmNode(column, row) {
             check(typeof wasm.scm_node === "function");
             check(wasm.scm_node(index(column, 2 ** 32), index(row, 2 ** 32)) === 9);
@@ -10051,7 +10061,45 @@ export async function createSoilNode(source, options) {
                 geometryResult(wasm, wasm.soil_step(...properties, ...inputs));
             return { pressure, shear, elasticSinkage, plasticFlow, plasticSinkage, yieldPressure, shearDisplacement };
         },
+        // Host half of rust/web/scm-gpu.mjs: the f32 buffers of scm.wgsl for one step of many hit nodes,
+        // each { sinkage, normalSpeed, slipSpeed, patchArea, patchPerimeter, plasticSinkage, yieldPressure,
+        // shearDisplacement }, at most 262,144. Throws a RangeError for hits that step() rejects or f32 cannot hold.
+        gpuPack(dt, hits) {
+            const body = soilHits(hits);
+            writeVectors(wasm, wasm.mesh_values, properties, [dt], body);
+            const out = Float32Array.from(geometryResult(wasm, wasm.scm_gpu_pack(hits.length)));
+            return { count: hits.length, parameters: out.slice(0, 12), hits: out.slice(12) };
+        },
+        // The CPU form of the GPU contact: step() for each of `hits`, which follow gpuPack, from its own
+        // history. The node of step() is not changed. Returns one result per hit, as gpuUnpack does.
+        stepMany(dt, hits) {
+            writeVectors(wasm, wasm.mesh_values, properties, [dt], soilHits(hits));
+            return soilResults(geometryResult(wasm, wasm.scm_cpu_contact(hits.length)), hits.length);
+        },
+        // Check a readback of scm.wgsl (8 floats per hit) and return the stresses and history of each hit,
+        // as step() does; a separated hit keeps the history of `hits`.
+        gpuUnpack(readback, hits) {
+            const body = soilHits(hits);
+            check(readback?.length >= 8 * hits.length);
+            writeVectors(wasm, wasm.mesh_values, Array.from(readback.subarray(0, 8 * hits.length)), body);
+            return soilResults(geometryResult(wasm, wasm.scm_gpu_unpack(hits.length)), hits.length);
+        },
     };
+}
+
+function soilResults(out, count) {
+    check(out.length === 7 * count);
+    return Array.from({ length: count }, (_, i) => {
+        const [pressure, shear, elasticSinkage, plasticFlow, plasticSinkage, yieldPressure, shearDisplacement] =
+            out.slice(7 * i, 7 * i + 7);
+        return { pressure, shear, elasticSinkage, plasticFlow, plasticSinkage, yieldPressure, shearDisplacement };
+    });
+}
+
+function soilHits(hits) {
+    check(Array.isArray(hits) && hits.length > 0 && hits.length <= 2 ** 18);
+    return hits.flatMap(h => [h.sinkage, h.normalSpeed ?? 0, h.slipSpeed ?? 0, h.patchArea, h.patchPerimeter,
+        h.plasticSinkage ?? 0, h.yieldPressure ?? 0, h.shearDisplacement ?? 0]);
 }
 
 // FlatTerrain and RigidTerrain. Without patches the terrain is a plane at
