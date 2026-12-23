@@ -24,8 +24,10 @@ pub const MAX_CONTACTS: usize = 65_536;
 pub const MAX_DOF: usize = 6 * 4096;
 /// Largest number of stored entries of each input matrix.
 pub const MAX_ENTRIES: usize = 1 << 20;
-/// Largest number of entries of N that Jacobi and Gauss-Seidel build.
-pub const MAX_SCHUR_ENTRIES: usize = 1 << 21;
+/// Largest work of one Jacobi or Gauss-Seidel solve: the iteration count
+/// times the multiply-adds of one pass over the rows of N (see
+/// [`SchurProblem::row_work`]). About 4.3e9, a few seconds of native time.
+pub const MAX_ROW_WORK: u64 = 1 << 32;
 /// Largest iteration count of one solve.
 pub const MAX_ITERATIONS: usize = 10_000;
 
@@ -292,55 +294,26 @@ impl SchurProblem {
         }
     }
 
-    // D^T M^-1 D as Eigen's conservative sparse product forms it, with the
-    // entry count checked before the allocation.
-    fn schur_matrix(&self) -> Option<Csr> {
-        let n = self.size();
-        let mut mark = vec![usize::MAX; n];
-        let mut count = 0usize;
-        for i in 0..n {
+    /// Multiply-adds of one pass over the rows of N = D^T M^-1 D formed one
+    /// at a time: for each row i, the sum over the entries (i, k) of D^T of
+    /// the entry count of row k of M^-1 D, plus one scan of the row.
+    /// `None` on overflow.
+    pub fn row_work(&self) -> Option<u64> {
+        let mut work = 0u64;
+        for i in 0..self.size() {
             for (k, _) in self.d_t.row(i) {
-                for (j, _) in self.m_inv_d.row(k) {
-                    if mark[j] != i {
-                        mark[j] = i;
-                        count += 1;
-                    }
-                }
+                let count = self.m_inv_d.start[k + 1] - self.m_inv_d.start[k];
+                work = work.checked_add(count as u64)?;
             }
-            if count > MAX_SCHUR_ENTRIES {
-                return None;
-            }
+            work = work.checked_add(self.size() as u64)?;
         }
-        let mut start = Vec::with_capacity(n + 1);
-        let mut col = Vec::with_capacity(count);
-        let mut val = Vec::with_capacity(count);
-        let mut values = vec![0.; n];
-        mark.fill(usize::MAX);
-        start.push(0);
-        for i in 0..n {
-            let first = col.len();
-            for (k, y) in self.d_t.row(i) {
-                for (j, x) in self.m_inv_d.row(k) {
-                    if mark[j] != i {
-                        mark[j] = i;
-                        values[j] = x * y;
-                        col.push(j);
-                    } else {
-                        values[j] += x * y;
-                    }
-                }
-            }
-            col[first..].sort_unstable();
-            val.extend(col[first..].iter().map(|&j| values[j]));
-            start.push(col.len());
-        }
-        Some(Csr { start, col, val })
+        Some(work)
     }
 
     // ChSolverMulticore::ComputeInverseDiagonal for the rigid rows.
-    fn inverse_diagonal(&self, stage: Mode, n: &Csr) -> Vec<f64> {
+    fn inverse_diagonal(&self, stage: Mode) -> Vec<f64> {
         let nc = self.contacts.len();
-        let diag = |i: usize| n.row(i).find(|&(c, _)| c == i).map_or(0., |(_, v)| v) + self.e[i];
+        let diag = |i: usize| self.schur_diagonal(i) + self.e[i];
         let mut d = vec![0.; self.size()];
         for i in 0..nc {
             if stage == Mode::Normal {
@@ -359,6 +332,20 @@ impl SchurProblem {
             }
         }
         d
+    }
+
+    // Entry (i, i) of D^T M^-1 D, accumulated in the order of the product
+    // of [`SchurRows`]; zero if the entry is not stored.
+    fn schur_diagonal(&self, i: usize) -> f64 {
+        let mut value = None;
+        for (k, y) in self.d_t.row(i) {
+            for (j, x) in self.m_inv_d.row(k) {
+                if j == i {
+                    value = Some(value.map_or(x * y, |v: f64| v + x * y));
+                }
+            }
+        }
+        value.unwrap_or(0.)
     }
 
     /// Run one `ChSolverMulticore*::Solve` at `stage` from `gamma` with the
@@ -381,6 +368,11 @@ impl SchurProblem {
             || r.len() != n
             || gamma.len() != n
             || !r.iter().chain(gamma.iter()).all(|v| v.is_finite())
+        {
+            return None;
+        }
+        if matches!(kind, SolverType::Jacobi | SolverType::GaussSeidel)
+            && self.row_work()?.checked_mul(max_iter as u64)? > MAX_ROW_WORK
         {
             return None;
         }
@@ -417,8 +409,8 @@ impl SchurProblem {
         if size == 0 {
             return Some(out);
         }
-        let n = self.schur_matrix()?;
-        let d = self.inverse_diagonal(stage, &n);
+        let mut n = SchurRows::new(self);
+        let d = self.inverse_diagonal(stage);
         let mut op = Staged {
             problem: self,
             stage,
@@ -432,7 +424,7 @@ impl SchurProblem {
         while current < max_iter {
             let omega = 0.2;
             for i in 0..size {
-                let step = n.dot_row(i, &ml_old) + self.e[i] * ml_old[i] - r[i];
+                let step = n.dot(i, &ml_old) + self.e[i] * ml_old[i] - r[i];
                 ml[i] = ml_old[i] - omega * (d[i] * step);
             }
             self.project(stage, &mut ml);
@@ -466,8 +458,8 @@ impl SchurProblem {
         }
         let mut ml = gamma.to_vec();
         self.project(stage, &mut ml);
-        let n = self.schur_matrix()?;
-        let d = self.inverse_diagonal(stage, &n);
+        let mut n = SchurRows::new(self);
+        let d = self.inverse_diagonal(stage);
         let mut op = Staged {
             problem: self,
             stage,
@@ -475,8 +467,8 @@ impl SchurProblem {
         };
         let mut ml_old = vec![0.; size];
         let omega = 0.2;
-        let update = |ml: &mut [f64], i: usize| {
-            let step = n.dot_row(i, ml) + self.e[i] * ml[i] - r[i];
+        let mut update = |ml: &mut [f64], i: usize| {
+            let step = n.dot(i, ml) + self.e[i] * ml[i] - r[i];
             ml[i] -= omega * d[i] * step;
         };
         let mut current = 0;
@@ -510,6 +502,74 @@ impl SchurProblem {
 }
 
 // The operator of a SchurProblem at one stage.
+/// Rows of N = D^T M^-1 D for Jacobi and Gauss-Seidel without a stored N.
+/// Row i is accumulated as Eigen's conservative sparse product forms it:
+/// entry (i, j) sums `M^-1 D[k, j] * D^T[i, k]` over the entries of row i
+/// of D^T in storage order, the first term assigned, and the row is then
+/// applied in ascending column order from zero, as the product of the
+/// stored N with a dense vector does. O(n) workspace.
+struct SchurRows<'a> {
+    problem: &'a SchurProblem,
+    stamp: Vec<usize>,
+    values: Vec<f64>,
+    columns: Vec<usize>,
+    current: usize,
+}
+
+impl<'a> SchurRows<'a> {
+    fn new(problem: &'a SchurProblem) -> Self {
+        let n = problem.size();
+        Self {
+            problem,
+            stamp: vec![usize::MAX; n],
+            values: vec![0.; n],
+            columns: Vec::new(),
+            current: 0,
+        }
+    }
+
+    // Row i of N times x.
+    fn dot(&mut self, i: usize, x: &[f64]) -> f64 {
+        let p = self.problem;
+        // A fresh stamp for each call marks the columns of this row only.
+        self.current += 1;
+        if self.current == usize::MAX {
+            self.stamp.fill(usize::MAX);
+            self.current = 0;
+        }
+        let now = self.current;
+        self.columns.clear();
+        for (k, y) in p.d_t.row(i) {
+            for (j, v) in p.m_inv_d.row(k) {
+                if self.stamp[j] != now {
+                    self.stamp[j] = now;
+                    self.values[j] = v * y;
+                    self.columns.push(j);
+                } else {
+                    self.values[j] += v * y;
+                }
+            }
+        }
+        let n = self.values.len();
+        let count = self.columns.len();
+        // Sort a sparse row; scan the marks of a dense one in index order.
+        let mut sum = 0.;
+        if count.saturating_mul(count.max(2).ilog2() as usize) < n {
+            self.columns.sort_unstable();
+            for &j in &self.columns {
+                sum += self.values[j] * x[j];
+            }
+        } else {
+            for (j, &mark) in self.stamp.iter().enumerate() {
+                if mark == now {
+                    sum += self.values[j] * x[j];
+                }
+            }
+        }
+        sum
+    }
+}
+
 struct Staged<'a> {
     problem: &'a SchurProblem,
     stage: Mode,

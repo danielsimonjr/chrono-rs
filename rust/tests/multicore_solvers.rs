@@ -8,7 +8,7 @@ use chrono_rs::math::{Quat, Vec3};
 use chrono_rs::multicore_contact::constraints::{orthogonalize, Body, RigidRigid};
 use chrono_rs::multicore_contact::settings::{SolverSettings, SolverType};
 use chrono_rs::multicore_contact::solver::{
-    Outcome, SchurProblem, MAX_CONTACTS, MAX_ITERATIONS, MAX_SCHUR_ENTRIES,
+    Outcome, SchurProblem, MAX_CONTACTS, MAX_ITERATIONS, MAX_ROW_WORK,
 };
 use chrono_rs::multicore_contact::{Contact, Mode};
 
@@ -321,8 +321,9 @@ fn a_frictionless_pair_has_the_analytic_impulse() {
 }
 
 #[test]
-fn the_schur_entry_limit_is_checked_before_jacobi_allocates() {
-    // Every normal row touches velocity 0, so N is dense: n² entries.
+fn the_row_work_limit_is_checked_before_jacobi_runs() {
+    // Every normal row touches velocity 0, so N is dense: each row costs n
+    // products and a scan of n marks.
     let build = |n: usize| {
         let contacts = vec![[0.; 4]; n];
         let d_t: Vec<_> = (0..n).map(|i| (i, 0, 1.)).collect();
@@ -330,24 +331,61 @@ fn the_schur_entry_limit_is_checked_before_jacobi_allocates() {
         SchurProblem::new(Mode::Normal, &contacts, 1, &d_t, &m_inv_d, &vec![0.; n]).unwrap()
     };
     let s = settings(0.);
-    for (n, accepted) in [(1448, true), (1449, false)] {
-        assert_eq!(n * n <= MAX_SCHUR_ENTRIES, accepted);
-        let p = build(n);
-        let r = vec![1.; n];
-        for kind in [SolverType::Jacobi, SolverType::GaussSeidel] {
-            let mut gamma = vec![0.; n];
-            assert_eq!(
-                p.solve(kind, Mode::Normal, 1, &r, &mut gamma, &s).is_some(),
-                accepted,
-                "{kind:?} {n}"
-            );
-            assert_eq!(gamma.iter().any(|&g| g != 0.), accepted);
-        }
-        // The operator-only solvers never form N.
+    // 2 * 4096² = 2^25 per pass: 128 passes reach the limit exactly.
+    let n = 4096;
+    let p = build(n);
+    assert_eq!(p.row_work(), Some(2 * (n * n) as u64));
+    assert_eq!(MAX_ROW_WORK, 128 * p.row_work().unwrap());
+    let r = vec![1.; n];
+    for kind in [SolverType::Jacobi, SolverType::GaussSeidel] {
         let mut gamma = vec![0.; n];
         assert!(p
-            .solve(SolverType::Apgd, Mode::Normal, 1, &r, &mut gamma, &s)
-            .is_some());
+            .solve(kind, Mode::Normal, 129, &r, &mut gamma, &s)
+            .is_none());
+        assert!(gamma.iter().all(|&g| g == 0.), "{kind:?}");
+        assert!(p.solve(kind, Mode::Normal, 1, &r, &mut gamma, &s).is_some());
+        assert!(gamma.iter().all(|&g| g > 0.), "{kind:?}");
+    }
+    // The operator-only solvers have no row work.
+    let mut gamma = vec![0.; n];
+    assert!(p
+        .solve(SolverType::Apgd, Mode::Normal, 129, &r, &mut gamma, &s)
+        .is_some());
+}
+
+#[test]
+fn rows_of_n_are_applied_in_ascending_column_order() {
+    // Row 0 of N is [1, 1e16, -1e16, 0...]: from the left 1 + 1e16 rounds
+    // to 1e16 and the row times ones is 0, so Jacobi and Gauss-Seidel keep
+    // gamma[0] = 1; any other order gives 1 and gamma[0] = 0.8. Three rows
+    // take the scan of a dense row, ten the sort of a sparse one.
+    for n in [3, 10] {
+        let mut d_t: Vec<_> = (0..n).map(|i| (i, i, 1.)).collect();
+        d_t[0] = (0, 0, 1.);
+        let mut m_inv_d = vec![(0, 0, 1.), (0, 1, 1e16), (0, 2, -1e16)];
+        m_inv_d.extend((1..n).map(|i| (i, i, 1.)));
+        let p = SchurProblem::new(
+            Mode::Normal,
+            &vec![[0.; 4]; n],
+            n,
+            &d_t,
+            &m_inv_d,
+            &vec![0.; n],
+        )
+        .unwrap();
+        for kind in [SolverType::Jacobi, SolverType::GaussSeidel] {
+            let mut gamma = vec![1.; n];
+            p.solve(
+                kind,
+                Mode::Normal,
+                1,
+                &vec![0.; n],
+                &mut gamma,
+                &settings(0.),
+            )
+            .unwrap();
+            assert_eq!(gamma[0], 1., "{kind:?} {n}");
+        }
     }
 }
 

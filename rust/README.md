@@ -2527,8 +2527,15 @@ and CG returns its unset iteration member (0); its convergence norm reads a
 partial last triple past the end of the vector, which the port pads with
 zeros. APGDREF without iterations returns ones (its gamma_hat), as compiled. A problem takes at most
 65536 contacts (2048 through Wasm), 24576 velocities, 2^20 entries per matrix
-(2^18 through Wasm), 2^21 entries of N and 10000 iterations; invalid input
-leaves the impulses unchanged.
+(2^18 through Wasm) and 10000 iterations; invalid input leaves the impulses
+unchanged. Jacobi and Gauss-Seidel do not store N: each row is formed when
+it is applied, in the accumulation and column order of the stored product,
+so the replay stays bit for bit, and their work (iterations times
+`SchurProblem::row_work`, the multiply-adds of one pass) is bounded by 2^32.
+[1,513 small spheres on one large sphere](tests/multicore_balls.rs), whose
+N would have 2.3e6 entries (36 MiB), take one step of 16 Jacobi iterations
+in 0.28 s and 3.75 MiB of Wasm memory; 468 iterations, the most the bound
+admits for that scene, take 9.4 s, and 469 are refused.
 `multicore_contact::settings` holds the defaults of `solver_settings` and
 `solver_measures`, one test each.
 
