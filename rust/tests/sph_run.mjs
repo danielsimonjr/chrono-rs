@@ -1,7 +1,6 @@
 // Run from the repository root after building the Wasm module. Replays sph-run.csv (steps of the explicit SPH solver
 // composed of the real Chrono::FSI kernels, src/tests/rust/sph-run.sh) through createSphRun with the tolerance of the
-// native replay sph_run.rs: counts exact, states, rates and loads within 1e-9 max(1, |reference|) (20 steps of
-// rounding grown through the equation of state and the stress rates; see sph_run.rs).
+// native replay sph_run.rs: counts exact, states, rates and loads within 1e-11 max(1, |reference|) (see sph_run.rs).
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSphRun } from "../web/chrono.mjs";
@@ -16,7 +15,7 @@ WebAssembly.instantiate = async (...args) => {
     memory = (result.exports ?? result.instance.exports).memory;
     return result;
 };
-const { close, largest } = replay(1e-9);
+const { close, largest } = replay(1e-11);
 const close3 = (a, e, what) => a.forEach((x, k) => close(x, e[k], what));
 const all = parse(await readFile(new URL("sph-run.csv", import.meta.url), "utf8"));
 // Cartesian walls on every side but Z_POS (bit 4).
@@ -172,4 +171,22 @@ const peak = memory.buffer.byteLength;
 assert.ok(peak < 96 * 2 ** 20, `memory ${peak}`);
 await assert.rejects(createSphRun(module, { ...big, box: { size: [32, 31, 31], sides: 0 } }));
 assert.ok(memory.buffer.byteLength < 96 * 2 ** 20);
-console.log(`sph_run: ${checked} rows, largest relative error ${largest()}, memory at the largest system ${peak} bytes`);
+// The memory grows with h / spacing through the neighbor lists. The widest support that the 2^22 neighbor entries of one
+// search admit for 2^15 Cam-Clay markers (h = 1.55 spacings) takes a recorded step below 96 MiB; at h = 1.6 spacings the
+// search refuses the step before allocating its lists, and the state is unchanged.
+let widest = 0;
+for (const [h, accepted] of [[1.55, true], [1.6, false]]) {
+    const wide = await createSphRun(module, { ...big, problem: "crm", granular: { rheology: "mcc" }, h, zeroHeight: 40 });
+    const start = JSON.stringify(wide.state());
+    if (accepted) {
+        wide.step(1e-4, { record: true });
+        assert.equal(wide.record("rates").length, 2 ** 15);
+        widest = memory.buffer.byteLength;
+        assert.ok(widest < 96 * 2 ** 20, `memory ${widest}`);
+    } else {
+        assert.throws(() => wide.step(1e-4, { record: true }));
+        assert.equal(JSON.stringify(wide.state()), start);
+        assert.ok(memory.buffer.byteLength < 96 * 2 ** 20);
+    }
+}
+console.log(`sph_run: ${checked} rows, largest relative error ${largest()}, memory at the largest system ${peak} bytes, ${widest} at the widest support`);

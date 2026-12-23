@@ -8,11 +8,12 @@
 //! cylinder, its axis along Y) through the block with prescribed accelerations, so the body
 //! marker kinematics (UpdateBodyMarkerState_D, CalcRigidBceAcceleration_D) enter the comparison.
 //!
-//! Tolerance, declared before the comparison: |value - reference| at most 1e-9 max(1,
+//! Tolerance, declared before the comparison: |value - reference| at most 1e-11 max(1,
 //! |reference|) for every state, rate and load. The driver evaluates the same kernels in the same
-//! order over the same sorted neighbor lists, so a step agrees to rounding; the 20 steps of a case
-//! let rounding grow through the equation of state (dp/drho = c^2, 2000 m^2/s^2) and the stress
-//! rates (G, 3.8e5 Pa per unit strain). Counts are exact.
+//! order over the same sorted neighbor lists, so a step agrees to rounding: the held cases agree
+//! bit for bit natively, and the marker rotations of the wheel (the quaternion product of the port
+//! against the rotation matrix of RotationMatrixFromQuaternion) leave 5e-13 after 20 steps, as do
+//! the libm functions in Wasm. Counts are exact.
 use chrono_rs::{
     math::{Quat, Vec3},
     sph::{
@@ -29,7 +30,7 @@ use chrono_rs::{
 mod replay;
 use replay::{vec3, Replay};
 
-const TOLERANCE: f64 = 1e-9;
+const TOLERANCE: f64 = 1e-11;
 static REPLAY: Replay = Replay::new(TOLERANCE);
 
 fn close(a: f64, e: f64, what: &str) {
