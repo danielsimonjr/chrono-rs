@@ -172,7 +172,8 @@ impl WheeledMbs for WheeledVehicleNode {
 
     /// The tire information of all four wheels is applied, or none of it:
     /// fewer than four entries or a mass that is not positive and finite
-    /// leaves the spindles unchanged and fails the next step.
+    /// leaves the spindles unchanged and fails the next step, until a later
+    /// call applies valid information.
     fn apply_tire_info(&mut self, info: &[[f64; 3]]) {
         let Some(s) = self.scene.as_mut() else {
             return;
@@ -187,9 +188,8 @@ impl WheeledMbs for WheeledVehicleNode {
             });
         if applied {
             s.world = world;
-        } else {
-            s.bad_tires = true;
         }
+        s.bad_tires = !applied;
     }
 
     fn spindle_position(&self, i: usize) -> Vec3 {

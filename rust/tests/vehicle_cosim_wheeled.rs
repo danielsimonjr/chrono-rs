@@ -259,6 +259,10 @@ fn invalid_calls_leave_the_node_unchanged() {
         assert_eq!(format!("{:?}", bad.vehicle().unwrap().0.bodies()), before);
         assert!(bad.advance(DT).is_err());
         assert_eq!(format!("{:?}", bad.vehicle().unwrap().0.bodies()), before);
+        // Valid information afterwards applies and clears the failure.
+        bad.apply_tire_info(&[[40., RADIUS, 0.25]; 4]);
+        assert_ne!(format!("{:?}", bad.vehicle().unwrap().0.bodies()), before);
+        assert!(bad.advance(DT).is_ok());
     }
     let mut good = ready();
     for h in [0., -1e-3, f64::NAN] {
