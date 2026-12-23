@@ -49,14 +49,13 @@ fn scene(variant: usize, z: f64, gravity: f64) -> System {
         RigidTire::from_json(MESH, |_| Some(PRISM.to_owned())).unwrap()
     };
     let mut world = System::new(Vec3::new(0., 0., -gravity));
-    // The C++ corrects the whole gap per step. With recovery 1 the cylinder rests at 0.46740 m
-    // against the C++ mean 0.46704 m: Bullet holds it on one point within its 0.01 m margin, the
-    // analytic cylinder of this crate on two rim points. The fraction 0.2 reproduces the rest height.
+    // The values of the generator: a default ChContactMaterialNSC floor (Nsc::default), the whole
+    // gap per step and the 0.6 m/s clamp. The generator does not call SetMinBounceSpeed, so
+    // ChContactContainerNSC reads its uninitialized min_bounce_speed, which is 0 in the compiled
+    // library. With the documented 0.15 m/s instead, the cylinder rocks up to 5.4e-4 m above the
+    // C++ mean rest height.
     assert!(world.set_nsc(Some(Nsc {
-        friction: 0.75,
-        restitution: 0.05,
-        bounce_threshold: 0.15,
-        recovery: 0.2,
+        bounce_threshold: 0.,
         ..Nsc::default()
     })));
     let mut floor = Body::cuboid(1., -0.5 * Vec3::Z, Vec3::new(20., 20., 1.)).unwrap();
