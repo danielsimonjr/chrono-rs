@@ -15,6 +15,9 @@
 #   0  the drop: no velocity
 #   1  the drop while it rolls forward: 1 m/s along X and the matching spin of 1/0.467 rad/s about Y
 #   2  the drop with a tilt of 0.02 rad about X: the lowest point is a rim corner
+#   3  case 2 with a spin of 50 rad/s about Z: the rim corner moves by about 6 mm in each step, so the contact points
+#      show which quaternion the collision of a step uses (ChSystem::AdvanceDynamics collides before the
+#      timestepper advances the state; ChBody::IntStateIncrement stores q_old * rel_q without a normalization)
 # Usage: bash wheel-patch.sh BUILD OUT
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono shared build directory}")
@@ -71,7 +74,7 @@ int main(int, char** argv) {
     std::ofstream csv(std::string(argv[1]) + "/wheel-patch.csv");
     csv << std::setprecision(17);
     const double radius = 0.467, height = 0.254, mass = 66.4;
-    for (int c = 0; c < 3; ++c) {
+    for (int c = 0; c < 4; ++c) {
         ChSystemNSC sys;
         sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
         sys.SetGravitationalAcceleration({0, 0, -9.81});
@@ -86,7 +89,7 @@ int main(int, char** argv) {
         body->SetMass(mass);
         const double transverse = mass * (3 * radius * radius + height * height) / 12;
         body->SetInertiaXX({transverse, mass * radius * radius / 2, transverse});
-        const double tilt = c == 2 ? 0.02 : 0.;
+        const double tilt = c >= 2 ? 0.02 : 0.;
         body->SetRot(QuatFromAngleAxis(tilt, ChVector3d(1, 0, 0)) * QuatFromAngleAxis(CH_PI / 2, ChVector3d(1, 0, 0)));
         body->SetPos({0, 0, radius + 0.5 * height * std::sin(tilt) + 0.01});
         if (c == 1) {
@@ -94,6 +97,8 @@ int main(int, char** argv) {
             body->SetPosDt({1, 0, 0});
             body->SetAngVelParent({0, 1 / radius, 0});
         }
+        if (c == 3)
+            body->SetAngVelParent({0, 0, 50});
         body->AddCollisionShape(chrono_types::make_shared<ChCollisionShapeCylinder>(material, radius, height));
         body->EnableCollision(true);
         sys.AddBody(body);

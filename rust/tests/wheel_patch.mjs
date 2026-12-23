@@ -71,14 +71,15 @@ async function check(c, last, limits) {
     found.forEach((x, k) => assert.ok(x < limits[k], `case ${c} to step ${last}: ${["state", "geometry", "distance", "force"][k]} ${x}`));
 }
 await check(2, STEPS - 1, [4.5e-15, EXACT, EXACT, 3e-14]);
+await check(3, STEPS - 1, [4.3e-12, EXACT, EXACT, 5.7e-12]);
 await check(0, STEPS - 1, [1.2e-14, EXACT, EXACT, 1e-12]);
 await check(1, 89, [4.5e-14, EXACT, EXACT, 7.3e-13]);
-for (const c of [0, 1, 2]) {
+for (const c of [0, 1, 2, 3]) {
     const r = await replay(c, FIRST_LOAD);
     r.counts.forEach(([rust, cpp], step) => {
         assert.equal(rust, cpp, `case ${c} step ${step}`);
-        if (c !== 0) assert.equal(rust, 1, `case ${c} step ${step}`);
+        if (c === 1 || c === 2) assert.equal(rust, 1, `case ${c} step ${step}`);
     });
     if (c === 0) assert.deepEqual(r.counts[FIRST_LOAD], [3, 3]);
 }
-console.log("wheel patch: contact counts equal on all 300 steps");
+console.log("wheel patch: contact counts equal on all 400 steps");

@@ -1,5 +1,5 @@
 //! Replay of the rigid HMMWV tire that falls 0.01 m onto a box patch in a ChSystemNSC with its default collision
-//! system, ChCollisionSystemBullet. Generator: src/tests/rust/wheel-patch.sh, which describes the rows: 3 cases of
+//! system, ChCollisionSystemBullet. Generator: src/tests/rust/wheel-patch.sh, which describes the rows: 4 cases of
 //! 100 steps of 1 ms, every contact of every step with its reaction.
 //!
 //! The Rust bodies use the scalar contact mode (Bullet's convex-convex GJK with its persistent manifold), the Chrono
@@ -11,9 +11,12 @@
 //! ChCollisionModelBullet does.
 //!
 //! Tolerances, declared before the comparison (ten times the measured largest differences):
-//! - contact count: equal on all 300 steps, one contact in each step of the tilted and of the rolling drop;
+//! - contact count: equal on all 400 steps, one contact in each step of the rolling and of the tilted drop;
 //! - tilted drop (case 2), all 100 steps, through the bounce at step 45 and the second landing at step 83: state
 //!   4.5e-15, contact points and normals 2.2e-15, distance 2.2e-15, force 3e-14 relative to the C++ force (or 1 N);
+//! - spinning drop (case 3, the tilted drop with 50 rad/s about Z), all 100 steps: state 4.3e-12, points, normals
+//!   and distance 2.2e-15, force 5.7e-12. The rim corner moves by 6 mm in each step, so this case fails when the
+//!   collision uses the quaternion of another instant than the start of the step;
 //! - flat drop (case 0), all 100 steps, the bounce on three witnesses included: state 1.2e-14, points, normals and
 //!   distance 2.2e-15, force 1e-12. The three witnesses lie on the flat side of the cylinder, where the last bits of
 //!   the quaternion move a witness along the contact line: the collision must use the product q_old * rel_q of the
@@ -166,6 +169,11 @@ fn the_tilted_drop_matches_every_step_and_force() {
 }
 
 #[test]
+fn the_spinning_drop_collides_at_the_quaternion_of_the_start_of_each_step() {
+    check(3, STEPS - 1, [4.3e-12, EXACT, EXACT, 5.7e-12]);
+}
+
+#[test]
 fn the_flat_drop_matches_every_step_through_the_bounce_on_three_witnesses() {
     check(0, STEPS - 1, [1.2e-14, EXACT, EXACT, 1e-12]);
 }
@@ -177,11 +185,11 @@ fn the_rolling_drop_matches_until_its_witness_moves_along_the_contact_line() {
 
 #[test]
 fn every_step_has_the_bullet_contact_count() {
-    for case in 0..3 {
+    for case in 0..4 {
         let r = replay(case, FIRST_LOAD);
         for (step, &(rust, cpp)) in r.counts.iter().enumerate() {
             assert_eq!(rust, cpp, "case {case} step {step}");
-            if case != 0 {
+            if case == 1 || case == 2 {
                 assert_eq!(rust, 1, "case {case} step {step}");
             }
         }
