@@ -3536,6 +3536,12 @@ Rust callers use `chassis::ChassisSpec::from_json_with_parts(text, &parts)` with
 
 Run `node articulated.mjs chrono_rs.wasm articulated.bin > articulated.csv` with a new checkpoint filename. The sweep checks hitch alignment and conservation of the overall center of mass. From the repository root run `cargo run --locked --example articulated -- path/to/articulated.bin path/to/articulated.csv` to replay the last 61 samples.
 
+`ChassisSpec::from_json` reads every RigidChassis and RigidChassisRear file of
+`data/vehicle`; `src/tests/rust/rigid-chassis.sh` prints the body mass, COM,
+inertia, driver frame and connectors that the real classes keep, and the replay
+matches them to 1.4e-13. In JavaScript `world.chassisSpec(json)` reads a file
+without installing it.
+
 ### Vehicle base classes
 
 `vehicle_core` holds the numbers of the base classes in `src/chrono_vehicle`. JavaScript reaches them through `await createVehicleCore(source)`.
@@ -4683,6 +4689,80 @@ message names the active post; the C++ message always names post 0, which
 `world.trackRigInteractive(posts, delay, script, options)` with a list of
 `{ action, count, arg }` runs. `src/tests/rust/track-rig-interactive.sh` runs the
 real class through the same script.
+
+### Interactive driver
+
+`driver::InteractiveDriver` is `ChInteractiveDriver`: key presses move a target for
+each input (steering in [-1, 1], throttle, braking and clutch in [0, 1]) and
+`advance` moves the inputs toward their targets with `input' = gain (target -
+input)`, integrated by explicit Euler sub-steps of at most the internal step and
+clamped as the setters of `ChDriver` clamp them. In the cumulative keyboard mode a
+press nudges a target by its increment (a throttle press also lowers the braking
+target by three braking increments; at zero throttle a release press raises it); in
+the held mode the targets follow `set_key_state`. The lock mode freezes the inputs
+and the joystick mode is refused, as Chrono refuses it without a joystick. An
+internal step that is not positive is rejected; Chrono's `Advance` loops forever
+with it. In JavaScript `runInteractiveDriver(source, script)` runs a script of key
+actions. `src/tests/rust/interactive-driver.sh` runs the real class; the replay
+matches every number exactly.
+
+### Suspension test rig drivers
+
+`wheeled::SuspensionRigDataDriver` is `ChSuspensionTestRigDataDriver`: it reads a
+table of time, steering and the left and right post input of each axle (further
+columns are ignored, a row with too few numbers ends the read), sorts it by time and
+interpolates each column with a cubic spline that starts one second before the
+first row at zero. Before the delay every input is zero; after the last row the
+inputs keep their last values with zero rates and the driver has ended for good.
+The steering is not clamped. `SuspensionRigInteractiveDriver` is
+`ChSuspensionTestRigInteractiveDriver`: key presses step the steering (1/250) and
+the posts of the active axle (1/100), clamped to [-1, 1]. `SuspensionRigInputs`
+holds the inputs of both and the clamped setters of `ChSuspensionTestRigDriver`;
+`log_line` gives the text of `Log`, whose columns (time, steering, then left and
+right per axle) do not follow the header that `LogInit` writes. An empty table, equal
+times, a time before the first knot and a clamp range whose minimum is above its
+maximum are rejected with the state unchanged.
+
+In JavaScript call `world.suspensionRigData(text, axles, delay, times)` and
+`world.suspensionRigInteractive(axles, delay, script)`. The generator
+`src/tests/rust/suspension-rig-drivers.sh` runs the real classes; the replay matches
+every number exactly.
+
+`wheeled::SuspensionTestRig` is the layout and input stage of
+`ChSuspensionTestRigPlatform` and `ChSuspensionTestRigPushrod` (`SuspensionRigKind`).
+`new` takes the tested axles at the design configuration (spindle positions and tire
+radius), the displacement limit and the ride height; with a ride height above zero the
+delay is 0.5 s and each actuator offset brings the left post (platform: the spindle
+less the tire radius) to minus the ride height, or the spindle to the tire radius
+less the ride height (pushrod). A setpoint is the documented upward displacement;
+`actuator_motion` gives the motion of the post or spindle. `advance` turns the driver inputs read before the
+driver's synchronization into the steering passed to the vehicle and the actuator
+setpoints and rates, ramped to the offsets during the delay. `wheel_travel`,
+`ride_height` and `terrain_height` follow `GetWheelTravel`, `GetRideHeight` and the
+terrain under the tires. Chrono's `Advance` appends the spindle heights of the delay
+phase behind the design heights, so `GetWheelTravel` measures from the design
+configuration and the list grows by one entry per axle and step of the delay; the rig here measures from the heights
+at the end of the delay, and `compiled_quirks` keeps the C++ reference. The compiled
+motors also move the post or spindle down for a positive setpoint, against the comment
+of `UpdateActuators` (the HMMWV platform rig settles at 0.4918 m for a ride height of
+0.5 m), and the C++ pushrod offset is the tire radius less the ride height, a height
+and not a displacement; `compiled_quirks` keeps both.
+`SuspensionRigSpec::from_json` reads a `SuspensionTestRig` file. The vehicle on the
+rig, its dynamics and the actuator forces are not part of it (see below). In JavaScript call
+`world.suspensionTestRig(kind, axles, steps, options)`, `world.suspensionRigSpec(json)` for a rig
+file and `world.suspensionRigLog(time, steering, left, right)` for the line of
+`ChSuspensionTestRigDriver::Log`, which matches the text of the compiled class;
+`src/tests/rust/suspension-test-rig.sh` advances the real rigs with their dynamics,
+and the input stage matches every number exactly. `tests/suspension_rig_dynamics.rs`
+builds the pushrod rig in `physics::System` (the HMMWV front double wishbone and Pitman
+arm on a fixed chassis, a `Drive::linear_position` from the chassis to each spindle,
+the data driver and this input stage) and compares 200 steps with the compiled rig of
+`src/tests/rust/suspension-rig-dynamics.sh`. Chrono's linearized implicit Euler stepper
+corrects each motor toward the setpoint of the previous step (the residual of the last
+update), so the test gives the drive the last setpoint with the new rate. Without
+steering the spindle motion, camber and spring and shock forces match; the wheel spin,
+the reported actuator force and the Pitman motor with steering do not (numbers in
+`PARITY.md`). The platform rig with tire contact is not built.
 
 ### Tracked vehicle files
 

@@ -608,6 +608,7 @@ mod shaft_powertrain;
 mod shafts;
 mod slew;
 mod steering;
+mod suspension_rig;
 mod timer;
 mod tire_fea;
 mod track_contact;

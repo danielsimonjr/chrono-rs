@@ -82,11 +82,13 @@ pitman-solvers.csv	pitman-solvers		pitman-solvers.csv
 vehicle-path.csv	vehicle-path		cpp.csv
 vehicle-speed-controller.csv	vehicle-speed-controller		cpp.csv
 vehicle-data-driver.csv	vehicle-data-driver		cpp.csv
-vehicle-part.csv	vehicle-part		cpp.csv
-vehicle-world-frame.csv	vehicle-world-frame		cpp.csv
-vehicle-transmission.csv	vehicle-transmission		cpp.csv
+interactive-driver.csv	interactive-driver		cpp.csv
+rigid-chassis.csv	rigid-chassis		cpp.csv
 vehicle-chassis.csv	vehicle-chassis		cpp.csv
 vehicle-driver-inputs.csv	vehicle-driver-inputs		cpp.csv
+vehicle-part.csv	vehicle-part		cpp.csv
+vehicle-transmission.csv	vehicle-transmission		cpp.csv
+vehicle-world-frame.csv	vehicle-world-frame		cpp.csv
 vehicle-balancer.csv	vehicle-balancer		cpp.csv
 vehicle-balancer-stop.csv	vehicle-balancer-stop		cpp.csv
 vehicle-balancer-inertia.csv	vehicle-balancer-inertia		cpp.csv
@@ -733,6 +735,9 @@ track-drive.csv	track-drive	?	-
 track-pair.csv	track-drive	?	-
 track-powertrain.csv	track-drive	?	-
 track-rig-interactive.csv	track-rig-interactive		cpp.csv
+suspension-rig-drivers.csv	suspension-rig-drivers		cpp.csv
+suspension-rig-dynamics.csv	suspension-rig-dynamics		cpp.csv
+suspension-test-rig.csv	suspension-test-rig		cpp.csv
 track-single-pin.csv	track-single-pin		cpp.csv
 track-sprocket.csv	track-sprocket		cpp.csv
 track-suspension.csv	track-drive	?	-

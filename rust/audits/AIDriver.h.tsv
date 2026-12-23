@@ -1,0 +1,4 @@
+name	line	rust	js	evidence
+AIDriver(	37	rust/src/driver/ai.rs AiDriver::from_json	missing	missing — not compared with the compiled class.
+~AIDriver(	41	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
+CalculateSteering(	49	rust/src/driver/ai.rs AiDriver steering map	missing	missing — not compared with the compiled class.
