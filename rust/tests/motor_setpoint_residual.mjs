@@ -59,4 +59,31 @@ for (let scene = 0; scene < 2; scene++) {
         });
     }
 }
+// An angle setpoint motor without the residual of the last Update keeps its history and that switch through a
+// checkpoint (drive tag 15): the restored world takes the next step as the one that was not restored.
+{
+    const make = async () => {
+        const w = await createSystem(module, [0, 0, 0]);
+        const b = w.addBody({ mass: 2 });
+        w.setInertia(b, [0.1, 0.1, 0.2]);
+        const t = w.addBody({ mass: 1, fixed: true });
+        const m = w.addAngleSetpointMotor(b, t, [0, 0, 0], [1, 0, 0, 0], 1);
+        w.setStaleResidual(m, false);
+        return { w, b, m };
+    };
+    const kept = await make(), restored = await make();
+    for (const input of [0.1, 0.3]) {
+        for (const s of [kept, restored]) {
+            s.w.setSteering(s.m, input);
+            s.w.step(1e-3);
+        }
+    }
+    restored.w.restore(restored.w.checkpoint());
+    assert.deepEqual(restored.w.setpointState(restored.m), kept.w.setpointState(kept.m));
+    for (const s of [kept, restored]) {
+        s.w.setSteering(s.m, 0.6);
+        s.w.step(1e-3);
+    }
+    assert.deepEqual(restored.w.state(restored.b), kept.w.state(kept.b));
+}
 console.log(`motor-setpoint-residual: ${rows.length} samples, largest error ${worst}`);
