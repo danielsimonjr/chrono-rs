@@ -560,6 +560,140 @@ fn bb_falls_back_to_fixed_steps_without_curvature() {
 }
 
 #[test]
+fn bb_takes_its_second_fallback_after_odd_iterations() {
+    // As above with a cohesion of 1, which the three steps do not reach:
+    // the third step uses the odd fallback 0.12.
+    let p = SchurProblem::new(Mode::Normal, &[[0., 0., 0., 1.]], 1, &[], &[], &[0.]).unwrap();
+    let mut gamma = [0.];
+    let out = p
+        .solve(
+            SolverType::Bb,
+            Mode::Normal,
+            3,
+            &[-1.],
+            &mut gamma,
+            &settings(0.),
+        )
+        .unwrap();
+    assert_eq!(out.performed, 3);
+    assert!(
+        (gamma[0] - (-1e-4 - 0.11 - 0.12)).abs() < 1e-14,
+        "{}",
+        gamma[0]
+    );
+}
+
+// One normal row with N = 1 and r = 1: the solution is γ = 1.
+fn unit_row() -> SchurProblem {
+    SchurProblem::new(
+        Mode::Normal,
+        &[[0.; 4]],
+        1,
+        &[(0, 0, 1.)],
+        &[(0, 0, 1.)],
+        &[0.],
+    )
+    .unwrap()
+}
+
+#[test]
+fn apgdref_line_search_rejects_an_exact_step() {
+    // From γ = 0 with L = 1 the trial γ = 1 makes obj1 = obj2 = -0.5. The
+    // strict test of APGD keeps it; the non-strict test of APGDREF doubles
+    // L and takes γ = 0.5.
+    let p = unit_row();
+    for (kind, expect) in [(SolverType::Apgd, 1.), (SolverType::ApgdRef, 0.5)] {
+        let mut gamma = [0.];
+        p.solve(kind, Mode::Normal, 1, &[1.], &mut gamma, &settings(0.))
+            .unwrap();
+        assert_eq!(gamma, [expect], "{kind:?}");
+    }
+}
+
+#[test]
+fn apgdref_returns_ones_without_iterations() {
+    // gamma_hat starts at ones and no iteration replaces it, as the compiled
+    // solver does with a limit of 0 on every problem of the table. The
+    // others keep the start.
+    let p = unit_row();
+    for (kind, expect) in [
+        (SolverType::ApgdRef, 1.),
+        (SolverType::Apgd, 0.3),
+        (SolverType::Bb, 0.3),
+        (SolverType::Spgqp, 0.3),
+    ] {
+        let mut gamma = [0.3];
+        let out = p
+            .solve(kind, Mode::Normal, 0, &[1.], &mut gamma, &settings(0.))
+            .unwrap();
+        assert_eq!((gamma, out.residual), ([expect], 10e30), "{kind:?}");
+    }
+}
+
+#[test]
+fn test_objective_exits_on_the_objective() {
+    // N = 2, r = 1: the first iterate of each solver has a negative
+    // objective, so a tolerance of 0 ends the solve at iteration 0. APGDREF
+    // and SPGQP test the residual only, as compiled. (MINRES and CG ignore
+    // the setting too; MINRES divides by the zero residual of its exact
+    // first iterate on the next iteration.)
+    let p = SchurProblem::new(
+        Mode::Normal,
+        &[[0.; 4]],
+        2,
+        &[(0, 0, 1.), (0, 1, -1.)],
+        &[(0, 0, 1.), (1, 0, -1.)],
+        &[0.],
+    )
+    .unwrap();
+    let s = SolverSettings {
+        test_objective: true,
+        tolerance_objective: 0.,
+        ..settings(0.)
+    };
+    for kind in &KINDS[..6] {
+        let kind = *kind;
+        let mut gamma = [0.];
+        let out = p
+            .solve(kind, Mode::Normal, 5, &[1.], &mut gamma, &s)
+            .unwrap();
+        let objective_test = matches!(
+            kind,
+            SolverType::Apgd | SolverType::Bb | SolverType::Jacobi | SolverType::GaussSeidel
+        );
+        if objective_test {
+            assert!(out.objective <= 0., "{kind:?}");
+            assert_eq!((out.iterations, out.performed), (0, 1), "{kind:?}");
+        } else {
+            assert_eq!(out.performed, 5, "{kind:?}");
+        }
+    }
+}
+
+#[test]
+fn a_contact_without_mass_is_rejected() {
+    // Both bodies inactive: M^-1 D is zero, the diagonal of N is zero and
+    // ComputeInverseDiagonal divides by it. Jacobi and Gauss-Seidel return
+    // None and keep the impulses.
+    let p = SchurProblem::new(
+        Mode::Normal,
+        &[[0.; 4]],
+        1,
+        &[(0, 0, 1.)],
+        &[(0, 0, 0.)],
+        &[0.],
+    )
+    .unwrap();
+    for kind in [SolverType::Jacobi, SolverType::GaussSeidel] {
+        let mut gamma = [0.25];
+        assert!(p
+            .solve(kind, Mode::Normal, 3, &[1.], &mut gamma, &settings(0.))
+            .is_none());
+        assert_eq!(gamma, [0.25], "{kind:?}");
+    }
+}
+
+#[test]
 fn orthogonalize_switches_axis_below_the_threshold() {
     // |U × Y| = 5e-5 is below 1e-4: the X axis is used.
     let (_, w) = orthogonalize(Vec3::new(5e-5, 1., 0.));
