@@ -420,9 +420,9 @@ test evidence can still have an implementation.
 | [M113_BrakeSimple.h](M113_BrakeSimple.h.tsv) | 3 | 1 | 1 | 1 |
 | [M113_Chassis.h](M113_Chassis.h.tsv) | 6 | 1 | 1 | 1 |
 | [M113_Idler.h](M113_Idler.h.tsv) | 9 | 1 | 1 | 1 |
-| [M113_IdlerWheel.h](M113_IdlerWheel.h.tsv) | 19 | 7 | 7 | 7 |
-| [M113_RoadWheel.h](M113_RoadWheel.h.tsv) | 19 | 7 | 7 | 7 |
-| [M113_Suspension.h](M113_Suspension.h.tsv) | 10 | 1 | 1 | 1 |
+| [M113_IdlerWheel.h](M113_IdlerWheel.h.tsv) | 19 | 10 | 10 | 10 |
+| [M113_RoadWheel.h](M113_RoadWheel.h.tsv) | 19 | 10 | 10 | 10 |
+| [M113_Suspension.h](M113_Suspension.h.tsv) | 10 | 2 | 2 | 2 |
 | [M113_Vehicle.h](M113_Vehicle.h.tsv) | 17 | 5 | 5 | 5 |
 | [M113_DrivelineBDS.h](M113_DrivelineBDS.h.tsv) | 6 | 1 | 1 | 1 |
 | [M113_SimpleDriveline.h](M113_SimpleDriveline.h.tsv) | 3 | 1 | 1 | 1 |
@@ -440,22 +440,22 @@ test evidence can still have an implementation.
 | [M113_TrackAssemblyDoublePin.h](M113_TrackAssemblyDoublePin.h.tsv) | 4 | 0 | 0 | 0 |
 | [M113_TrackAssemblySinglePin.h](M113_TrackAssemblySinglePin.h.tsv) | 4 | 0 | 0 | 0 |
 | [M113_TrackShoeBandANCF.h](M113_TrackShoeBandANCF.h.tsv) | 25 | 25 | 25 | 25 |
-| [M113_TrackShoeBandBushing.h](M113_TrackShoeBandBushing.h.tsv) | 24 | 3 | 3 | 3 |
-| [M113_TrackShoeDoublePin.h](M113_TrackShoeDoublePin.h.tsv) | 15 | 1 | 1 | 1 |
-| [M113_TrackShoeSinglePin.h](M113_TrackShoeSinglePin.h.tsv) | 12 | 1 | 1 | 1 |
+| [M113_TrackShoeBandBushing.h](M113_TrackShoeBandBushing.h.tsv) | 24 | 4 | 4 | 4 |
+| [M113_TrackShoeDoublePin.h](M113_TrackShoeDoublePin.h.tsv) | 15 | 2 | 2 | 2 |
+| [M113_TrackShoeSinglePin.h](M113_TrackShoeSinglePin.h.tsv) | 12 | 2 | 2 | 2 |
 | [Marder.h](Marder.h.tsv) | 32 | 32 | 32 | 32 |
 | [Marder_BrakeShafts.h](Marder_BrakeShafts.h.tsv) | 4 | 1 | 1 | 1 |
 | [Marder_BrakeSimple.h](Marder_BrakeSimple.h.tsv) | 3 | 1 | 1 | 1 |
 | [Marder_Chassis.h](Marder_Chassis.h.tsv) | 6 | 1 | 1 | 1 |
 | [Marder_Idler.h](Marder_Idler.h.tsv) | 9 | 1 | 1 | 1 |
-| [Marder_IdlerWheel.h](Marder_IdlerWheel.h.tsv) | 19 | 7 | 7 | 7 |
-| [Marder_RoadWheel.h](Marder_RoadWheel.h.tsv) | 19 | 7 | 7 | 7 |
+| [Marder_IdlerWheel.h](Marder_IdlerWheel.h.tsv) | 19 | 10 | 10 | 10 |
+| [Marder_RoadWheel.h](Marder_RoadWheel.h.tsv) | 19 | 10 | 10 | 10 |
 | [Marder_SimpleDriveline.h](Marder_SimpleDriveline.h.tsv) | 3 | 1 | 1 | 1 |
 | [Marder_SprocketSinglePin.h](Marder_SprocketSinglePin.h.tsv) | 22 | 7 | 7 | 7 |
-| [Marder_SupportRoller.h](Marder_SupportRoller.h.tsv) | 19 | 7 | 7 | 7 |
+| [Marder_SupportRoller.h](Marder_SupportRoller.h.tsv) | 19 | 10 | 10 | 10 |
 | [Marder_Suspension.h](Marder_Suspension.h.tsv) | 9 | 1 | 1 | 1 |
 | [Marder_TrackAssemblySinglePin.h](Marder_TrackAssemblySinglePin.h.tsv) | 5 | 0 | 0 | 0 |
-| [Marder_TrackShoeSinglePin.h](Marder_TrackShoeSinglePin.h.tsv) | 12 | 1 | 1 | 1 |
+| [Marder_TrackShoeSinglePin.h](Marder_TrackShoeSinglePin.h.tsv) | 12 | 2 | 2 | 2 |
 | [Marder_Vehicle.h](Marder_Vehicle.h.tsv) | 6 | 2 | 2 | 2 |
 | [Marder_AutomaticTransmissionShafts.h](Marder_AutomaticTransmissionShafts.h.tsv) | 11 | 1 | 1 | 1 |
 | [Marder_AutomaticTransmissionSimple.h](Marder_AutomaticTransmissionSimple.h.tsv) | 4 | 1 | 1 | 1 |
@@ -740,7 +740,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 15450 | 4796 | 5625 | 5089 |
+| **All reviewed declarations** | 15450 | 4816 | 5645 | 5109 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

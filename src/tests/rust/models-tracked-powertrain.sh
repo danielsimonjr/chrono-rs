@@ -8,7 +8,8 @@
 #    templates are in RPM, as the templates read them. This is rust/src/vehicle_models/tracked-powertrain.tsv.
 #  - sweep.csv: each simple engine and simple-map transmission pair (EngineSimple with
 #    AutomaticTransmissionSimple, EngineSimpleMap with AutomaticTransmissionSimpleMap) in a ChPowertrainAssembly
-#    on the sweep of models-powertrain.h, then two rows on each side of every shift point. Columns: variant (0
+#    on the sweep of models-powertrain.h, then two rows on each side of every shift point, and for a simple engine
+#    two rows on each side of the speed of maximum power and of the cutoff speed. Columns: variant (0
 #    M113 simple, 1 M113 map, 2 Marder simple, 3 Marder map), step, drive mode (0 forward, 1 neutral, 2 reverse),
 #    throttle, driveshaft speed [rad/s], then after Synchronize: gear, gear ratio, motorshaft speed [rad/s],
 #    engine torque [N.m] and driveshaft torque [N.m].
@@ -197,6 +198,12 @@ int main(int, char** argv) {
         const double top = std::min(max_speed, limit) * t->m_gear_ratios.back();
         std::vector<Row> rows = sweep(top), shift = probe(*t);
         rows.insert(rows.end(), shift.begin(), shift.end());
+        // A simple engine: two rows each side of the speed of maximum power and of the cutoff speed, in first gear.
+        if (auto s = std::dynamic_pointer_cast<ChEngineSimple>(e))
+            for (double speed : {s->GetMaxPower() / s->GetMaxTorque(), s->GetMaxSpeed()})
+                for (double f : {1 - 1e-9, 1 + 1e-9})
+                    for (int k = 0; k < 2; k++)
+                        rows.push_back({0, 0.7, speed * f * t->m_gear_ratios[1]});
         const std::string a = run(variant, make_engine(), make_gearbox(), rows);
         std::shared_ptr<ChEngine> je;
         if (std::dynamic_pointer_cast<ChEngineSimple>(e))

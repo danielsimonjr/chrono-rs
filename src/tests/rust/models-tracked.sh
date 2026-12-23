@@ -83,6 +83,8 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_models/vehicle/m113/M113_Vehicle.h"
 #include "chrono_models/vehicle/m113/track_assembly/M113_TrackAssemblyDoublePin.h"
 #include "chrono_models/vehicle/m113/track_assembly/M113_TrackAssemblySinglePin.h"
+#include "chrono_models/vehicle/m113/track_assembly/M113_TrackAssemblyBandBushing.h"
+#include "chrono_models/vehicle/marder/Marder_TrackAssemblySinglePin.h"
 #include "chrono_models/vehicle/m113/driveline/M113_DrivelineBDS.h"
 #include "chrono_models/vehicle/m113/driveline/M113_SimpleDriveline.h"
 #include "chrono_models/vehicle/marder/Marder_BrakeShafts.h"
@@ -634,6 +636,17 @@ static std::string dir;
 static std::ofstream table, csv, trip, shoes;
 static std::map<std::string, std::string> written;  // description name -> JSON file
 static int row = 0;
+static std::map<std::string, Values> first;  // description name -> numbers of the class described
+
+// A part that several objects share by name (five suspensions per side, an idler of several assemblies) is described
+// once; every later object of that name must give the same numbers.
+static bool repeat(const std::string& n, const Values& v) {
+    if (!first.count(n))
+        return false;
+    if (first.at(n) != v)
+        throw std::runtime_error("objects of one description differ: " + n);
+    return true;
+}
 
 // Write the JSON file of a description for the C++ file constructors: an "Input File" that names a description
 // becomes the path of its file, which is written before.
@@ -651,6 +664,7 @@ static std::string file_of(const Doc& d) {
 }
 
 static void record(int group, const Doc& d, const Values& cls, const Values& json) {
+    first[d.name] = cls;
     d.tsv(table);
     csv << row << ',' << group;
     for (double x : cls)
@@ -661,7 +675,7 @@ static void record(int group, const Doc& d, const Values& cls, const Values& jso
 
 // Describe a part once; parts shared by several assemblies keep their first description.
 static void sprocket(const std::string& v, const std::string& n, ChSprocket& s, int kind) {
-    if (written.count(n))
+    if (repeat(n, sprocket_values(s, kind, sprocket_material(s))))
         return;
     Doc d = sprocket_doc(v, n, s, kind);
     const ChContactMaterialData m = sprocket_material(s);
@@ -679,7 +693,7 @@ static void sprocket(const std::string& v, const std::string& n, ChSprocket& s, 
 }
 
 static void wheel(const std::string& v, const std::string& n, ChDoubleTrackWheel& w) {
-    if (written.count(n))
+    if (repeat(n, wheel_values(w)))
         return;
     Doc d = wheel_doc(v, n, w);
     const std::string file = file_of(d);
@@ -688,7 +702,7 @@ static void wheel(const std::string& v, const std::string& n, ChDoubleTrackWheel
 }
 
 static void idler(const std::string& v, const std::string& n, ChTranslationalIdler& i, const std::string& w) {
-    if (written.count(n))
+    if (repeat(n, idler_values(i)))
         return;
     wheel(v, w, dynamic_cast<ChDoubleTrackWheel&>(*i.GetIdlerWheel()));
     Doc d = idler_doc(v, n, i, w);
@@ -698,7 +712,7 @@ static void idler(const std::string& v, const std::string& n, ChTranslationalIdl
 }
 
 static void suspension(const std::string& v, const std::string& n, ChTranslationalDamperSuspension& s, const std::string& w) {
-    if (written.count(n))
+    if (repeat(n, suspension_values(s)))
         return;
     wheel(v, w, dynamic_cast<ChDoubleTrackWheel&>(*s.GetRoadWheel()));
     Doc d = suspension_doc(v, n, s, w);
@@ -708,7 +722,7 @@ static void suspension(const std::string& v, const std::string& n, ChTranslation
 }
 
 static void shoe(const std::string& v, const std::string& n, ChTrackShoe& t) {
-    if (written.count(n))
+    if (repeat(n, shoe_values(t)))
         return;
     Doc d = shoe_doc(v, n, t);
     const std::string file = file_of(d);
@@ -723,7 +737,7 @@ static void shoe(const std::string& v, const std::string& n, ChTrackShoe& t) {
 }
 
 static void brake(const std::string& v, const std::string& n, ChTrackBrake& b) {
-    if (written.count(n))
+    if (repeat(n, brake_values(b)))
         return;
     Doc d = brake_doc(v, n, b);
     const std::string file = file_of(d);
@@ -736,7 +750,7 @@ static void brake(const std::string& v, const std::string& n, ChTrackBrake& b) {
 }
 
 static void driveline(const std::string& v, const std::string& n, ChDrivelineTV& l) {
-    if (written.count(n))
+    if (repeat(n, driveline_values(l)))
         return;
     Doc d = driveline_doc(v, n, l);
     const std::string file = file_of(d);
@@ -749,7 +763,7 @@ static void driveline(const std::string& v, const std::string& n, ChDrivelineTV&
 }
 
 static void chassis(const std::string& v, const std::string& n, ChChassis& c) {
-    if (written.count(n))
+    if (repeat(n, chassis_values(c)))
         return;
     Doc d = chassis_doc(v, n, c);
     const std::string file = file_of(d);
@@ -865,7 +879,8 @@ int main(int, char** argv) {
     trip << std::setprecision(17);
     using namespace chrono::vehicle::m113;
     using namespace chrono::vehicle::marder;
-    // The M113 vehicles with their default options (simple driveline and brakes, no bushings, no RSDA), the
+    // The M113 vehicles with the default options of M113 (simple brakes, no bushings, no RSDA; the double-pin vehicle
+    // with the BDS driveline, the others with the simple driveline), the
     // single-pin and double-pin chains with track bushings and RSDA, the BDS driveline, and the brakes that the
     // assemblies do not build: every M113 assembly builds M113_BrakeSimple and every Marder assembly
     // Marder_BrakeShafts, whatever their brake_type argument.
@@ -892,6 +907,20 @@ int main(int, char** argv) {
                                                    BrakeType::SIMPLE, true, false, true);
         assembly("m113", std::string("M113_TrackAssemblyDoublePinTwoConnectorsBushingsRSDA") + (side ? "Right" : "Left"),
                  b, side, "M113", "M113_TrackShoeDoublePinTwoConnectors");
+    }
+    // The brake_type argument: each assembly class builds the same brake for BrakeType::SHAFTS as for SIMPLE.
+    for (int side = 0; side < 2; side++) {
+        const VehicleSide v = VehicleSide(side);
+        ChTrackAssembly* shafts[] = {new M113_TrackAssemblySinglePin(v, BrakeType::SHAFTS, false, false, false),
+                                     new M113_TrackAssemblyDoublePin(v, DoublePinTrackShoeType::ONE_CONNECTOR,
+                                                                     BrakeType::SHAFTS, false, false, false),
+                                     new M113_TrackAssemblyBandBushing(v, BrakeType::SHAFTS, false)};
+        for (auto a : shafts)
+            if (!std::dynamic_pointer_cast<M113_BrakeSimple>(a->GetBrake()))
+                throw std::runtime_error("an M113 assembly honours BrakeType::SHAFTS");
+        auto marder = new Marder_TrackAssemblySinglePin(v, BrakeType::SIMPLE);
+        if (!std::dynamic_pointer_cast<Marder_BrakeShafts>(marder->GetBrake()))
+            throw std::runtime_error("a Marder assembly honours BrakeType::SIMPLE");
     }
     {
         auto& b = *new M113_BrakeShafts("brake");
