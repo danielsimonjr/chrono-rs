@@ -232,9 +232,9 @@ pub struct SurfaceBasis {
 /// for `derivatives` up to 2. `weights` holds one positive weight per control
 /// of the whole grid, with V varying fastest.
 ///
-/// The compiled derivative overloads read past the end of their basis
-/// vectors (ChBasisToolsBSpline.h:271-286 and :306-330,
-/// ChBasisToolsNurbs.h:215-248 and :270-327), so there is no compiled result to
+/// The compiled derivative overloads fill one-row vectors and read rows 1 and
+/// 2 of them (ChBasisToolsBSpline.h:273 and :310, ChBasisToolsNurbs.h:215 and
+/// :270), so there is no compiled result to
 /// match: these are the derivatives that C++ documents.
 pub fn surface_basis(
     [bu, bv]: [&Basis; 2],
@@ -254,48 +254,63 @@ pub fn surface_basis(
     }
     let (first_u, nu) = bu.evaluate(u, derivatives)?;
     let (first_v, nv) = bv.evaluate(v, derivatives)?;
-    let size = [bu.degree + 1, bv.degree + 1];
-    // Derivative orders along U and V of each output row.
-    const ORDERS: [[usize; 2]; 6] = [[0, 0], [1, 0], [0, 1], [2, 0], [0, 2], [1, 1]];
-    let orders = &ORDERS[..[1, 3, 6][derivatives]];
     let weight =
         |i: usize, j: usize| weights.map_or(1., |w| w[(first_u + i) * columns + first_v + j]);
-    let mut rows = vec![Vec::with_capacity(size[0] * size[1]); orders.len()];
+    Some(SurfaceBasis {
+        first: [first_u, first_v],
+        size: [bu.degree + 1, bv.degree + 1],
+        rows: tensor_rows(&nu, &nv, weight)?,
+    })
+}
+
+/// The rows of [SurfaceBasis] from the curve basis tables along U and V, for
+/// as many derivatives as they hold, and the positive weight of each active
+/// control. Dividing the weights by their largest active value keeps extreme
+/// weights in range and does not change the quotients.
+pub(crate) fn tensor_rows(
+    nu: &[Vec<f64>],
+    nv: &[Vec<f64>],
+    weight: impl Fn(usize, usize) -> f64,
+) -> Option<Vec<Vec<f64>>> {
+    // Derivative orders along U and V of each output row.
+    const ORDERS: [[usize; 2]; 6] = [[0, 0], [1, 0], [0, 1], [2, 0], [0, 2], [1, 1]];
+    let orders = &ORDERS[..[1, 3, 6][nu.len() - 1]];
+    let (rows_u, columns) = (nu[0].len(), nv[0].len());
+    let count = rows_u * columns;
+    let active: Vec<f64> = (0..count)
+        .map(|k| weight(k / columns, k % columns))
+        .collect();
+    let scale = (0..count)
+        .filter(|k| nu[0][k / columns] != 0. && nv[0][k % columns] != 0.)
+        .fold(0_f64, |scale, k| scale.max(active[k]));
+    let mut rows = vec![Vec::with_capacity(count); orders.len()];
     let mut sums = [0.; 6];
-    for index in 0..size[0] * size[1] {
-        let (i, j) = (index / size[1], index % size[1]);
-        for (k, &[a, b]) in orders.iter().enumerate() {
-            let value = nu[a][i] * nv[b][j] * weight(i, j);
-            sums[k] += value;
-            rows[k].push(value);
+    for (k, w) in active.into_iter().enumerate() {
+        for (slot, &[a, b]) in orders.iter().enumerate() {
+            let basis = nu[a][k / columns] * nv[b][k % columns];
+            // A zero basis value drops a weight that overflows the scale.
+            let value = if basis == 0. { 0. } else { basis * (w / scale) };
+            sums[slot] += value;
+            rows[slot].push(value);
         }
     }
-    if weights.is_some() {
-        // Quotient rule on the weighted products A = N w: R = A / W.
-        let [w, wu, wv, wuu, wvv, wuv] = sums;
-        for i in 0..rows[0].len() {
-            let a: Vec<f64> = rows.iter().map(|row| row[i]).collect();
-            let r = a[0] / w;
-            rows[0][i] = r;
-            if derivatives > 0 {
-                let (ru, rv) = ((a[1] - r * wu) / w, (a[2] - r * wv) / w);
-                (rows[1][i], rows[2][i]) = (ru, rv);
-                if derivatives > 1 {
-                    rows[3][i] = (a[3] - 2. * ru * wu - r * wuu) / w;
-                    rows[4][i] = (a[4] - 2. * rv * wv - r * wvv) / w;
-                    rows[5][i] = (a[5] - ru * wv - rv * wu - r * wuv) / w;
-                }
+    // Quotient rule on the weighted products A = N w: R = A / W.
+    let [w, wu, wv, wuu, wvv, wuv] = sums;
+    for i in 0..count {
+        let a: [f64; 6] = std::array::from_fn(|slot| rows.get(slot).map_or(0., |row| row[i]));
+        let r = a[0] / w;
+        rows[0][i] = r;
+        if orders.len() > 1 {
+            let (ru, rv) = ((a[1] - r * wu) / w, (a[2] - r * wv) / w);
+            (rows[1][i], rows[2][i]) = (ru, rv);
+            if orders.len() > 3 {
+                rows[3][i] = (a[3] - 2. * ru * wu - r * wuu) / w;
+                rows[4][i] = (a[4] - 2. * rv * wv - r * wvv) / w;
+                rows[5][i] = (a[5] - ru * wv - rv * wu - r * wuv) / w;
             }
         }
     }
-    rows.iter()
-        .flatten()
-        .all(|x| x.is_finite())
-        .then_some(SurfaceBasis {
-            first: [first_u, first_v],
-            size,
-            rows,
-        })
+    rows.iter().flatten().all(|x| x.is_finite()).then_some(rows)
 }
 
 impl Basis {

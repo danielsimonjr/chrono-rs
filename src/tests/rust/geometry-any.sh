@@ -117,7 +117,7 @@ template <class P, class V, class F> void property(int kind, V a, V b, F print) 
 }
 // Both C++ BasisEvaluateDeriv overloads of the surface classes fill one-row
 // vectors N_u and N_v with BasisEvaluate and then read N_u(1, i) and N_u(2, i)
-// out of bounds (ChBasisToolsBSpline.h:271-286, ChBasisToolsNurbs.h:215-248),
+// out of bounds (ChBasisToolsBSpline.h:273, :310, ChBasisToolsNurbs.h:215, :270),
 // so only R of BasisEvaluate is a usable reference. The derivatives here use
 // the C++ formulas with the tables of the compiled curve function.
 void bases(bool rational, double u, double v) {
