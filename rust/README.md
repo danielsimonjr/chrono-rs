@@ -9808,6 +9808,12 @@ default). `setRotationSpeed(motor, speed)` changes the speed from the next step 
 `GetMotorAngleDt`. The [replay](tests/motor_rotation_speed.rs) covers a fixed and a free stator, an offset at the clamp
 and a speed reversal; the Little_Hexy copter uses the same joint. Drift avoidance off is not ported.
 
+`rotationSpeedTorque(motor)` (`Joint::rotation_speed_torque` and `Joint::rotation_speed_reaction` in Rust) is
+`GetMotorTorque`, the torque in N·m on the rotor about the Z axis of frame 2, with `GetReaction2` (force in N and torque
+in N·m, in the axes of frame 2). As in the compiled C++, whose timestepper updates the link at the new state before it
+stores the reactions, the matrix P of the rotation rows and the lever between the frames are those of the state after
+the step. The [replay](tests/motor_rotation_torque.rs) agrees with the C++ table to 7.7e-11 relative.
+
 ### Gear link
 
 `world.addLockGear(a, b, {shaftA, shaftB, ratio, pressureAngle, helixAngle, epicyclic, enforcePhase, phase,

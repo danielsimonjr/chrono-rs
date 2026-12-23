@@ -3311,6 +3311,14 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(Number.isFinite(rate));
             return rate;
         },
+        // GetMotorTorque in N·m on the rotor about Z of frame 2, and GetReaction2 (force in N, torque in N·m, in the
+        // axes of frame 2), after the last step.
+        rotationSpeedTorque(handle) {
+            const count = wasm.rotation_speed_reaction(index(handle, wasm.joint_count()));
+            check(count === 7);
+            const r = Array.from(geometryResult(wasm, count));
+            return { torque: r[0], force: r.slice(1, 4), reactionTorque: r.slice(4, 7) };
+        },
         // ChLinkLockGear. Each shaft is a world pose {position, rotation: [w, x, y, z]} with Z along the shaft. ratio is
         // |w2 / w1|; angles in radians.
         addLockGear(a, b, { shaftA, shaftB, ratio, pressureAngle = 0, helixAngle = 0, epicyclic = false,

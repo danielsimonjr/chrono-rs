@@ -281,7 +281,7 @@ test evidence can still have an implementation.
 | [ChLinkMotorRotation.h](ChLinkMotorRotation.h.tsv) | 20 | 9 | 9 | 10 |
 | [ChLinkMotorRotationAngle.h](ChLinkMotorRotationAngle.h.tsv) | 16 | 4 | 6 | 7 |
 | [ChLinkMotorRotationDriveline.h](ChLinkMotorRotationDriveline.h.tsv) | 49 | 36 | 36 | 36 |
-| [ChLinkMotorRotationSpeed.h](ChLinkMotorRotationSpeed.h.tsv) | 19 | 4 | 11 | 6 |
+| [ChLinkMotorRotationSpeed.h](ChLinkMotorRotationSpeed.h.tsv) | 19 | 3 | 10 | 5 |
 | [ChLinkMotorRotationTorque.h](ChLinkMotorRotationTorque.h.tsv) | 12 | 5 | 5 | 5 |
 | [ChLinkRSDA.h](ChLinkRSDA.h.tsv) | 33 | 15 | 15 | 15 |
 | [ChLinkRevolute.h](ChLinkRevolute.h.tsv) | 24 | 6 | 11 | 7 |
@@ -765,7 +765,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 17094 | 5768 | 6791 | 6195 |
+| **All reviewed declarations** | 17094 | 5767 | 6790 | 6194 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
