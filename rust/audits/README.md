@@ -964,7 +964,7 @@ test evidence can still have an implementation.
 | [ChVulkanRTUtils.h](ChVulkanRTUtils.h.tsv) | 3 | 3 | 3 | 3 |
 | [ChSystem.i](ChSystem.i.tsv) | 22 | 16 | 16 | 16 |
 | [SynApi.h](SynApi.h.tsv) | 3 | 2 | 2 | 2 |
-| [SynAgent.h](SynAgent.h.tsv) | 16 | 3 | 14 | 5 |
+| [SynAgent.h](SynAgent.h.tsv) | 16 | 3 | 9 | 3 |
 | [SynAgentFactory.h](SynAgentFactory.h.tsv) | 2 | 0 | 0 | 0 |
 | [SynCopterAgent.h](SynCopterAgent.h.tsv) | 13 | 0 | 6 | 1 |
 | [SynEnvironmentAgent.h](SynEnvironmentAgent.h.tsv) | 19 | 0 | 3 | 1 |
@@ -973,7 +973,7 @@ test evidence can still have an implementation.
 | [SynControllerFunctions.h](SynControllerFunctions.h.tsv) | 9 | 0 | 0 | 0 |
 | [SynMultiPathDriver.h](SynMultiPathDriver.h.tsv) | 22 | 10 | 11 | 11 |
 | [SynFlatBuffersManager.h](SynFlatBuffersManager.h.tsv) | 15 | 10 | 10 | 10 |
-| [SynApproachMessage.h](SynApproachMessage.h.tsv) | 11 | 0 | 1 | 0 |
+| [SynApproachMessage.h](SynApproachMessage.h.tsv) | 11 | 0 | 0 | 0 |
 | [SynCopterMessage.h](SynCopterMessage.h.tsv) | 17 | 0 | 0 | 0 |
 | [SynEnvironmentMessage.h](SynEnvironmentMessage.h.tsv) | 6 | 0 | 0 | 0 |
 | [SynMAPMessage.h](SynMAPMessage.h.tsv) | 8 | 0 | 1 | 0 |
@@ -1256,7 +1256,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 25052 | 9660 | 11394 | 10936 |
+| **All reviewed declarations** | 25052 | 9660 | 11388 | 10934 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

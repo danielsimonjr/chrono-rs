@@ -29,6 +29,9 @@ impl Agent for Car {
     fn set_key(&mut self, key: AgentKey) {
         self.key = key;
     }
+    fn key(&self) -> AgentKey {
+        self.key
+    }
     fn update(&mut self) {
         self.steps += 1;
     }

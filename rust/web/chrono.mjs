@@ -19395,7 +19395,7 @@ export async function createSynLanes(source) {
 // (RED a, GREEN b, YELLOW c, ...). update(time) changes each due lane once and
 // measures the next change from that time, as the C++ class does. message()
 // gives the environment message in the JSON form of createSynMessages and
-// packet() its size-prefixed SynFlatBuffers buffer.
+// packet() its size-prefixed SynFlatBuffers buffer. key() gives { key, id }.
 export async function createSynEnvironment(source) {
     const wasm = await instantiate(source);
     wasm.syn_env_init();
@@ -19413,7 +19413,13 @@ export async function createSynEnvironment(source) {
             check(index >= 0);
             return index;
         },
-        setKey([node, agent]) { check(wasm.syn_env_set_key(node, agent)); },
+        setKey([node, agent]) { check([node, agent].every(v => (v | 0) === v) && wasm.syn_env_set_key(node, agent)); },
+        // GetKey and GetID: the key starts at [0, 0] and messages carry the
+        // source [-1, -1] until setKey, as the C++ SynAgent.
+        key() {
+            const [node, agent, id] = Array.from(geometryResult(wasm, wasm.syn_env_key()));
+            return { key: [node, agent], id };
+        },
         setColor(intersection, approach, lane, color) {
             check([intersection, approach, lane, color].every(Number.isInteger));
             check(wasm.syn_env_set_color(intersection, approach, lane, color));
@@ -19602,7 +19608,11 @@ export async function createSynMessages(source) {
             check(Array.isArray(messages));
             return run(new TextEncoder().encode(JSON.stringify(messages)), () => wasm.syn_messages_from_json());
         },
-        decode: packet => JSON.parse(new TextDecoder().decode(run(packet, () => wasm.syn_messages_to_json()))),
+        // compiledQuirks refuses a top-level approach message, as SynMessageFactory throws.
+        decode(packet, { compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean");
+            return JSON.parse(new TextDecoder().decode(run(packet, () => wasm.syn_messages_to_json(Number(compiledQuirks)))));
+        },
     };
 }
 

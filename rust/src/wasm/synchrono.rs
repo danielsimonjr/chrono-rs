@@ -328,6 +328,22 @@ pub extern "C" fn syn_env_set_key(node: i32, agent: i32) -> bool {
     .is_some()
 }
 
+/// GetKey and GetID of the agent: writes node, agent and id in the data
+/// buffer and returns 3. The key starts at (0, 0), as SynAgent.h:45.
+#[no_mangle]
+pub extern "C" fn syn_env_key() -> usize {
+    environment(|e| {
+        let key = Agent::key(e);
+        let values = [key.node, key.agent, Agent::id(e)].map(f64::from);
+        Some(DATA.with_borrow_mut(|data| {
+            data.clear();
+            data.extend(values);
+            data.len()
+        }))
+    })
+    .unwrap_or(0)
+}
+
 #[no_mangle]
 pub extern "C" fn syn_env_set_color(
     intersection: i32,
@@ -823,10 +839,16 @@ pub extern "C" fn syn_lane_color(intersection: i32, approach: i32, lane: i32) ->
 
 /// The packet in the input buffer becomes its JSON text (see
 /// `synchrono::messages_json`). Returns the byte count, or 0 for a bad packet.
+/// COMPILED_QUIRKS 1 refuses a top-level Approach state as the C++ factory
+/// does; any other value but 0 is refused.
 #[no_mangle]
-pub extern "C" fn syn_messages_to_json() -> usize {
+pub extern "C" fn syn_messages_to_json(compiled_quirks: u32) -> usize {
+    if compiled_quirks > 1 {
+        return 0;
+    }
     let Some(text) = INPUT.with_borrow(|bytes| {
-        let list = crate::synchrono::messages::decode_buffer(bytes).ok()?;
+        let list =
+            crate::synchrono::messages::decode_buffer_with(bytes, compiled_quirks == 1).ok()?;
         Some(crate::synchrono::envelopes_to_json(&list))
     }) else {
         return 0;

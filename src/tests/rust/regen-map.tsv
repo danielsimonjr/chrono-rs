@@ -694,6 +694,8 @@ static-relaxing.csv	slider-assembly	--relaxing	static-relaxing.csv
 step-control-policy.csv	step-control	--policy	step-control-policy.csv
 step-control.csv	step-control		step-control.csv
 synchrono-messages.csv	synchrono-messages		synchrono-messages.csv
+synchrono-approach.csv	synchrono-approach		synchrono-approach.csv and synchrono-approach.hex
+synchrono-agent-keys.csv	synchrono-agent-keys		synchrono-agent-keys.csv
 synchrono-controller.csv	synchrono-controller		synchrono-controller.csv (build configured with CH_ENABLE_MODULE_VEHICLE)
 synchrono-environment.csv	synchrono-environment		synchrono-environment.csv and synchrono-environment.hex (build configured with CH_ENABLE_MODULE_VEHICLE)
 synchrono-zombies.csv	synchrono-zombies		synchrono-zombies.csv and synchrono-zombies.hex (build configured with CH_ENABLE_MODULE_VEHICLE)

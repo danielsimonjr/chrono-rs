@@ -92,6 +92,13 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid SynChrono message row");
             continue;
         }
+        if (name === "synchrono-approach") {
+            // A case label, then the index, the factory flag and finite numbers.
+            const [label, ...numbers] = fields;
+            assert.ok(/^approach_[a-z]+$/.test(label) && numbers.every(x => x.trim() && Number.isFinite(Number(x))),
+                "Invalid SynChrono approach row");
+            continue;
+        }
         if (name === "synchrono-controller") {
             // A label, then numbers; NaN is the C++ result for a degenerate line or triangle.
             const [label, ...numbers] = fields;
