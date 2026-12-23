@@ -26,6 +26,23 @@ measure inventory status and cannot be converted to a completion percentage.
 The inventory has 40 rows, including 1 external dependency group outside these totals.
 <!-- inventory:end -->
 
+The [declaration audits](audits/README.md) measure the end of the port:
+an entry closes with a Rust item, a JavaScript item and a test that names
+the item, or reads `missing — n/a: REASON` where it has no meaning outside
+C++. An area reads Complete only when every header it routes has an audit
+without an open entry.
+
+<!-- audits:start -->
+| Declaration audits | Open | Not applicable | Closed | Closed of applicable |
+| --- | ---: | ---: | ---: | ---: |
+| Entries | 13858 | 0 | 13841 | 50.0% |
+| Rust items | 10729 | 0 | 16970 | 61.3% |
+| JavaScript items | 12411 | 0 | 15288 | 55.2% |
+| Tests | 12766 | 0 | 14933 | 53.9% |
+
+The audits of 1426 headers have 27699 entries.
+<!-- audits:end -->
+
 The inventory below names the Rust evidence and the next gap of each area.
 Export it from the repository root with
 `node rust/check-parity.mjs --csv > parity.csv`. For a file-by-file list,
@@ -936,8 +953,23 @@ explicit links in the core and industrial robot tables.
 header audits of [rust/audits](audits/README.md). Each row gives a name, a
 one-based header line, the Rust and JavaScript equivalents and the evidence
 or limitation. A missing binding, storage interface or overload still counts
-as reviewed. The checker verifies declaration locations in a full checkout
-and the referenced Rust and test paths in both full and portable builds.
+as reviewed but stays open until the port has it. The checker verifies
+declaration locations in a full checkout and the referenced Rust and test
+paths in both full and portable builds.
+
+A cell of an audit is open when it starts with `missing`, names an absent
+item, or (in the evidence column) names no test that names the item. The
+cell `missing — n/a: REASON` marks an entry without meaning outside C++. Valid
+reasons: a destructor without an observable effect, a copy or assignment of
+a value type, a header guard or export macro, a solver hook whose work a
+named Rust item does, and the handle of a replaced back-end, with the item of
+the port that replaces it. The checker rejects an empty reason and the reasons
+"not ported", "no port" and "no getter": port such an entry instead. An entry
+is open when one column is open, not applicable when all three are, and
+closed otherwise. `node rust/check-parity.mjs --open [FOLDER]` lists the open
+entries by C++ folder and header. An area of the inventory reads Complete
+exactly when each header that it routes has an audit without an open entry;
+the checker fails in both directions.
 
 ## Transfer, moving assemblies and hard stops
 

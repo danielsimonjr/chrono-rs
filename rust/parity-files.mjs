@@ -72,6 +72,53 @@ export function fileRows(paths, inventory, maps, audits) {
 
 // Audits include constructors, operators, aliases and constants. Ensure
 // each reference still points at its declaration and to existing evidence.
+// A cell that starts with `missing` is open: the port lacks the entry. The
+// cell `missing — n/a: REASON` marks an entry without meaning outside C++,
+// such as a destructor or a handle of a replaced back-end; the reason names
+// why, and the item of the port that does the work where there is one.
+// Every other cell names the Rust item, JavaScript item or test: closed.
+export const naPrefix = "missing — n/a:";
+const rejectedReasons = /^(?:not ported|no port|no getter)(?![\w-])/i;
+export function cellState(field) {
+    if (/^n\/a\b/i.test(field.trim())) assert.fail(`Write "${naPrefix} REASON" instead of ${field}`);
+    if (!field.startsWith("missing")) return "closed";
+    if (!/^missing\W*n\/a\b/i.test(field)) return "open";
+    assert.ok(field.startsWith(naPrefix), `Write "${naPrefix} REASON" instead of ${field}`);
+    const reason = field.slice(naPrefix.length).trim();
+    assert.ok(/[A-Za-z]/.test(reason), `Give a reason after n/a in ${field}`);
+    assert.ok(!rejectedReasons.test(reason), `"${reason}" is no reason for n/a: port the entry in ${field}`);
+    return "na";
+}
+
+// Columns of an audit row and the findings of auditFindings that reopen them.
+export const columns = ["rust", "js", "tests"];
+export const findingColumn = kind => kind.startsWith("rust") ? "rust" : kind.startsWith("js") ? "js" : "tests";
+
+// States of the three columns of a row [name, line, rust, js, evidence].
+// A column with a finding is open: it names an absent item or a test that
+// does not name the item. A test column is closed only by a test that names
+// the item, not by one marked `(not named)`.
+export function entryStates(row, flagged = new Set()) {
+    return columns.map((column, i) => {
+        const field = row[2 + i];
+        const state = cellState(field);
+        if (state !== "closed") return state;
+        if (flagged.has(column)) return "open";
+        if (column === "tests") {
+            const paths = field.match(/rust\/(?:tests|src|gpu)\/[\w/-]+\.(?:rs|mjs)/g) ?? [];
+            const unnamed = [...field.matchAll(/(rust\/(?:tests|src|gpu)\/[\w/-]+\.(?:rs|mjs)) \(not named\)/g)].map(m => m[1]);
+            if (!paths.some(p => !unnamed.includes(p))) return "open";
+        }
+        return "closed";
+    });
+}
+
+// A row is open when a column is open, not applicable when every column is,
+// and closed otherwise.
+export function rowState(states) {
+    return states.includes("open") ? "open" : states.every(s => s === "na") ? "na" : "closed";
+}
+
 export function declarationRows(text, header, exists) {
     const [columns, ...rows] = text.trimEnd().split(/\r?\n/);
     assert.equal(columns, "name\tline\trust\tjs\tevidence");
@@ -90,19 +137,53 @@ export function declarationRows(text, header, exists) {
             const symbol = name.split("(")[0];
             assert.ok(lines[Number(line) - 1]?.includes(symbol), `Check declaration ${name} on line ${line}`);
         }
-        for (const field of [rust, evidence]) {
-            if (field.startsWith("missing")) continue;
-            const paths = field.match(/rust\/(?:src|tests)\/[\w/]+\.(?:rs|mjs)/g);
-            assert.ok(paths && paths.every(exists), `Check paths for ${name} in ${field}`);
+        for (const field of fields.slice(2)) {
+            const state = cellState(field);
+            const paths = field.match(/rust\/(?:src|tests|gpu|web)\/[\w/.-]+\.(?:rs|mjs|cjs|wgsl)/g) ?? [];
+            // The JavaScript column names functions; a reason may cite files.
+            if (state === "closed" && field !== fields[3]) {
+                assert.ok(paths.length && paths.every(exists), `Check paths for ${name} in ${field}`);
+            } else {
+                assert.ok(paths.every(exists), `Check paths for ${name} in ${field}`);
+            }
         }
     }
     assert.ok(seen.size, "Empty declaration audit");
     return declarations;
 }
 
-// An implementation may share a value representation with another overload.
-// Count gaps and missing evidence explicitly, without scoring parity.
-export function reviewSummary(audits) {
+// Counts of open, not applicable and closed entries: for the rows and for
+// each column, by header, by C++ folder and in total. flags maps
+// `source:line` to the columns that a finding of auditFindings reopens.
+const zero = () => ({ open: 0, na: 0, closed: 0 });
+const tally = () => ({ entries: 0, row: zero(), rust: zero(), js: zero(), tests: zero() });
+export function auditCounts(audits, flags = new Map()) {
+    const headers = new Map(), folders = new Map(), total = tally();
+    for (const [path, { rows }] of [...audits].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
+        const folder = path.slice(0, path.lastIndexOf("/"));
+        const header = tally();
+        if (!folders.has(folder)) folders.set(folder, { headers: 0, ...tally() });
+        const group = folders.get(folder);
+        group.headers++;
+        for (const row of rows) {
+            const states = entryStates(row, flags.get(`${path}:${row[1]}`));
+            for (const t of [header, group, total]) {
+                t.entries++;
+                t.row[rowState(states)]++;
+                columns.forEach((c, i) => t[c][states[i]]++);
+            }
+        }
+        headers.set(path, header);
+    }
+    return { headers, folders, total };
+}
+
+// The share of closed entries among the applicable ones.
+export const closedShare = ({ open, closed }) => open + closed ? `${(100 * closed / (open + closed)).toFixed(1)}%` : "—";
+const triple = c => `${c.open} / ${c.na} / ${c.closed}`;
+
+export function reviewSummary(audits, flags = new Map()) {
+    const { headers, folders, total } = auditCounts(audits, flags);
     const lines = [
         "# C++ declaration reviews",
         "",
@@ -111,28 +192,79 @@ export function reviewSummary(audits) {
         "ChElementTetraCorot_4_P. A shared operation or a partial counterpart may",
         "stand in for several overloads. Read the evidence column for limitations.",
         "",
-        "Each gap column counts entries marked `missing` in that field. They overlap.",
-        "A gap can describe a C++ storage or lifetime interface. An entry without",
-        "test evidence can still have an implementation. The last column counts",
-        "entries whose test is marked `(not named)`: the test does not name the",
-        "item, so it proves the item at most through other calls.",
+        "Each entry has three columns: the Rust item, the JavaScript item and the",
+        "test. A column is **open** when its cell starts with `missing`, names an",
+        "absent item, or (for the test) names only tests marked `(not named)` or",
+        "tests that never name the item. It is **not applicable** (n/a) when the",
+        "cell reads `missing — n/a: REASON`: the entry has no meaning outside C++,",
+        "such as a destructor or the handle of a replaced back-end. Otherwise it",
+        "is **closed**. An entry is open when one of its columns is open, n/a when",
+        "all three are, and closed otherwise. The column cells give open / n/a /",
+        "closed; the shares give the closed entries of the applicable ones.",
+        "`node rust/check-parity.mjs --open [FOLDER]` lists the open entries, and",
         "`node rust/check-parity.mjs --rows` lists the entries that name an absent",
         "item or a test that never names the item.",
         "",
-        "| Header | Reviewed | Rust gaps | JavaScript gaps | No test evidence | Test does not name it |",
-        "| --- | ---: | ---: | ---: | ---: | ---: |",
+        "## Open entries by C++ folder",
+        "",
+        "| C++ folder | Headers | Entries | Open | N/A | Closed | Closed of applicable |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
     ];
-    const total = [0, 0, 0, 0, 0];
-    for (const [path, { file, rows }] of [...audits].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
-        const counts = [rows.length, ...[2, 3, 4].map(i => rows.filter(r => r[i].startsWith("missing")).length),
-            rows.filter(r => !r[4].startsWith("missing") && r[4].includes(" (not named)")).length];
-        counts.forEach((n, i) => total[i] += n);
-        lines.push(`| [${path.split("/").at(-1)}](${file.split("/").at(-1)}) | ${counts.join(" | ")} |`);
+    for (const [folder, t] of folders) {
+        lines.push(`| ${folder} | ${t.headers} | ${t.entries} | ${t.row.open} | ${t.row.na} | ${t.row.closed} | ${closedShare(t.row)} |`);
     }
-    lines.push(`| **All reviewed declarations** | ${total.join(" | ")} |`, "",
+    lines.push(`| **All folders** | ${headers.size} | ${total.entries} | ${total.row.open} | ${total.row.na} | ` +
+        `${total.row.closed} | ${closedShare(total.row)} |`, "",
+        "## Entries by header", "",
+        "| Header | Entries | Open | N/A | Closed | Rust open / n/a / closed | JavaScript open / n/a / closed | " +
+        "Tests open / n/a / closed | Rust closed | JavaScript closed | Tests closed |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
+    const cells = t => [t.entries, t.row.open, t.row.na, t.row.closed, ...columns.map(c => triple(t[c])),
+        ...columns.map(c => closedShare(t[c]))].join(" | ");
+    for (const [path, t] of headers) {
+        lines.push(`| [${path.split("/").at(-1)}](${audits.get(path).file.split("/").at(-1)}) | ${cells(t)} |`);
+    }
+    lines.push(`| **All reviewed declarations** | ${cells(total)} |`, "",
         "Run `node rust/check-parity.mjs --declarations > declarations.csv` to",
         "export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`",
         "to regenerate this report. See [maintaining the inventory](../PARITY.md#maintaining-the-inventory)",
         "for the file and area tracking rules.", "");
     return lines.join("\n");
+}
+
+// The audit totals of rust/PARITY.md.
+export function auditTotals(audits, flags = new Map()) {
+    const { headers, total } = auditCounts(audits, flags);
+    const line = (label, c) => `| ${label} | ${c.open} | ${c.na} | ${c.closed} | ${closedShare(c)} |`;
+    return ["<!-- audits:start -->",
+        "| Declaration audits | Open | Not applicable | Closed | Closed of applicable |",
+        "| --- | ---: | ---: | ---: | ---: |",
+        line("Entries", total.row), line("Rust items", total.rust),
+        line("JavaScript items", total.js), line("Tests", total.tests), "",
+        `The audits of ${headers.size} headers have ${total.entries} entries.`,
+        "<!-- audits:end -->"].join("\n");
+}
+
+// An area of the inventory reads Complete exactly when each of its headers
+// has an audit without an open entry. headers lists the header paths of the
+// area routing; counts comes from auditCounts.
+export function checkCompleteAreas(inventory, headers, counts) {
+    const byArea = new Map();
+    for (const path of headers) {
+        const area = sourceArea(path);
+        byArea.set(area, [...(byArea.get(area) ?? []), path]);
+    }
+    for (const [area, { status }] of inventory) {
+        if (status === "External") continue;
+        const paths = byArea.get(area) ?? [];
+        const unaudited = paths.filter(p => !counts.headers.has(p));
+        const open = paths.filter(p => counts.headers.get(p)?.row.open);
+        const done = paths.length > 0 && !unaudited.length && !open.length;
+        if (status.startsWith("Complete ")) {
+            assert.ok(done, `Area ${area} reads Complete with ${unaudited.length ? `no audit for ${unaudited[0]}` :
+                open.length ? `open entries in ${open[0]}` : "no headers"}`);
+        } else {
+            assert.ok(!done, `Area ${area} has no open entry in its ${paths.length} headers: mark it Complete`);
+        }
+    }
 }

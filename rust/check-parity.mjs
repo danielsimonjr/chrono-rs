@@ -4,7 +4,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { auditFindings } from "./audit-rows.mjs";
-import { csv, declarationRows, fileRows, reviewSummary } from "./parity-files.mjs";
+import { auditCounts, auditTotals, checkCompleteAreas, closedShare, csv, declarationRows, fileRows, findingColumn,
+    reviewSummary } from "./parity-files.mjs";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 
 const root = new URL("../", import.meta.url);
@@ -318,9 +319,9 @@ const summary = [
     "",
 ].join("\n");
 const current = section("<!-- inventory:start -->", "<!-- inventory:end -->");
-if (process.argv[2] === "--write") {
-    writeFileSync(file("rust/PARITY.md"), report.replace(current, summary));
-} else {
+// rust/PARITY.md is written once, with the audit totals below.
+let parityText = report.replace(current, summary);
+if (process.argv[2] !== "--write") {
     assert.equal(current, summary, "Refresh the inventory with node rust/check-parity.mjs --write");
 }
 // Headers of src/ by file name, without hidden folders such as test stubs.
@@ -1798,16 +1799,6 @@ if (full) {
     }
     assert.ok(report.replace(/\s+/g, " ").includes(`include all ${headers.length} headers in`), "Update the core header count");
 }
-const auditIndex = "rust/audits/README.md";
-assert.deepEqual([...audits.values()].map(a => a.file).sort(),
-    readdirSync(file("rust/audits")).filter(f => f.endsWith(".tsv")).map(f => "rust/audits/" + f).sort(),
-    "Register every declaration audit");
-const reviews = reviewSummary(audits);
-if (process.argv[2] === "--write") {
-    writeFileSync(file(auditIndex), reviews);
-} else {
-    assert.equal(read(auditIndex), reviews, "Refresh the declaration reviews with node rust/check-parity.mjs --write");
-}
 // Rows that name an absent Rust item, JavaScript function or test file, or a
 // test that never names the item. --rows lists them for every audit and
 // fails on any; the default run fails on the audits of the reviewed folders,
@@ -1841,13 +1832,14 @@ const pendingAudits = new Set([
     "src/chrono/physics/ChSystemSMC.h",
     "src/chrono/solver/ChConstraint.h",
 ]);
+let findings = [];
 const reviewedAudits = [...audits.keys()].filter(path =>
     reviewedFolders.some(folder => path.startsWith(folder)) && !pendingAudits.has(path));
 {
     const walk = (dir, ext) => readdirSync(file(dir), { withFileTypes: true }).flatMap(entry =>
         entry.isDirectory() ? walk(`${dir}/${entry.name}`, ext) : entry.name.endsWith(ext) ? [`${dir}/${entry.name}`] : []);
     const texts = (dir, ext) => new Map(walk(dir, ext).map(path => [path, read(path)]));
-    const findings = auditFindings(declarations, texts("rust/src", ".rs"), texts("rust/web", ".mjs"),
+    findings = auditFindings(declarations, texts("rust/src", ".rs"), texts("rust/web", ".mjs"),
         path => existsSync(file(path)) ? read(path) : undefined);
     const reviewed = new Set(reviewedAudits);
     const listed = process.argv[2] === "--rows" ? findings : findings.filter(f => reviewed.has(f.source));
@@ -1866,6 +1858,32 @@ const reviewedAudits = [...audits.keys()].filter(path =>
     }
     for (const path of pendingAudits) assert.ok(audits.has(path), `No audit for pending header ${path}`);
 }
+// Columns that a finding reopens, by `source:line`.
+const flags = new Map();
+for (const f of findings) {
+    const key = `${f.source}:${f.line}`;
+    flags.set(key, (flags.get(key) ?? new Set()).add(findingColumn(f.kind)));
+}
+const auditIndex = "rust/audits/README.md";
+assert.deepEqual([...audits.values()].map(a => a.file).sort(),
+    readdirSync(file("rust/audits")).filter(f => f.endsWith(".tsv")).map(f => "rust/audits/" + f).sort(),
+    "Register every declaration audit");
+const reviews = reviewSummary(audits, flags);
+const auditSection = section("<!-- audits:start -->", "<!-- audits:end -->") + "<!-- audits:end -->";
+const auditTotalText = auditTotals(audits, flags);
+parityText = parityText.replace(auditSection, auditTotalText);
+if (process.argv[2] === "--write") {
+    writeFileSync(file(auditIndex), reviews);
+    writeFileSync(file("rust/PARITY.md"), parityText);
+} else {
+    assert.equal(read(auditIndex), reviews, "Refresh the declaration reviews with node rust/check-parity.mjs --write");
+    assert.equal(auditSection, auditTotalText, "Refresh the audit totals with node rust/check-parity.mjs --write");
+}
+const counts = auditCounts(audits, flags);
+// Areas read Complete exactly when their headers have no open entry. Without
+// src/ only the audited headers are known.
+const auditedHeaders = full ? [...headerPaths.values()].flat().filter(p => /^src\/chrono/.test(p)) : [];
+checkCompleteAreas(inventory, [...new Set([...auditedHeaders, ...audits.keys()])], counts);
 const checkout = full && existsSync(file(".git"));
 if (process.argv[2] === "--files") assert.ok(checkout, "--files requires a full Git checkout");
 let files;
@@ -1890,6 +1908,10 @@ if (process.argv[2] === "--files") {
         `Mapped ${cppFiles.size} core files with ${samples} samples and ${robots.cppFiles.size} ` +
         `industrial robot files with ${robots.samples} samples. ` +
         `Checked ${declarations.length} declaration entries in ${audits.size} headers.`);
+    const { total } = counts;
+    console.log(`Audit entries: ${total.row.open} open, ${total.row.na} not applicable, ${total.row.closed} closed ` +
+        `(${closedShare(total.row)} of the applicable closed). Closed of the applicable: Rust ${closedShare(total.rust)}, ` +
+        `JavaScript ${closedShare(total.js)}, tests ${closedShare(total.tests)}.`);
 }
 if (process.argv[2] === "--list") {
     for (const [track, queue] of tracks) {

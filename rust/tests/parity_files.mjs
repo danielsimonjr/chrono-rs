@@ -1,6 +1,7 @@
 // Exercise the inventory checker without depending on a full C++ checkout.
 import assert from "node:assert/strict";
-import { csv, declarationRows, fileRows, reviewSummary, sourceArea } from "../parity-files.mjs";
+import { auditCounts, auditTotals, cellState, checkCompleteAreas, csv, declarationRows, entryStates, fileRows, reviewSummary, rowState,
+    sourceArea } from "../parity-files.mjs";
 
 const inventory = new Map([
     ["core, functions", { track: "Core", status: "Partial P0" }],
@@ -36,11 +37,64 @@ assert.throws(() => declarationRows(audit.replace("angle()", ""), undefined, () 
 
 const entry = declarationRows(audit, undefined, () => true);
 const summary = reviewSummary(new Map([[path, { file: "rust/audits/a.tsv", rows: entry }]]));
-assert.ok(summary.includes("| [ChValue.h](a.tsv) | 1 | 0 | 0 | 1 | 0 |"));
-assert.ok(summary.includes("| **All reviewed declarations** | 1 | 0 | 0 | 1 | 0 |"));
+assert.ok(summary.includes("| [ChValue.h](a.tsv) | 1 | 1 | 0 | 0 | 0 / 0 / 1 | 0 / 0 / 1 | 1 / 0 / 0 | 100.0% | 100.0% | 0.0% |"));
+assert.ok(summary.includes("| **All reviewed declarations** | 1 | 1 | 0 | 0 |"));
+assert.ok(summary.includes("| src/chrono/core | 1 | 1 | 1 | 0 | 0 | 0.0% |"));
+// A test marked (not named) leaves the test column open.
 const indirect = reviewSummary(new Map([[path, { file: "rust/audits/a.tsv",
     rows: [["angle()", "1", "missing", "missing", "rust/tests/a.rs (not named) — Through a step."]] }]]));
-assert.ok(indirect.includes("| [ChValue.h](a.tsv) | 1 | 1 | 1 | 0 | 1 |"));
+assert.ok(indirect.includes("| [ChValue.h](a.tsv) | 1 | 1 | 0 | 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 0.0% | 0.0% | 0.0% |"));
+
+// Not applicable cells: the exact form with a reason, and nothing else.
+const na = "missing — n/a: destructor";
+assert.equal(cellState(na), "na");
+assert.equal(cellState("missing"), "open");
+assert.equal(cellState("missing — not compared"), "open");
+assert.equal(cellState("rust/src/math.rs Frame"), "closed");
+for (const broken of ["missing — n/a:", "missing — n/a:  . ", "missing — n/a: not ported", "missing — n/a: No port of the class",
+    "missing — n/a: no getter", "missing - n/a: destructor", "missing — N/A: destructor", "missing — n/a destructor",
+    "n/a: destructor", "missing: n/a: destructor"]) {
+    assert.throws(() => cellState(broken), /n\/a|reason/, broken);
+}
+assert.equal(cellState("missing — n/a: a solver hook; rust/src/solver.rs Solver::solve does its work"), "na");
+// A reason that cites a file of the port must name an existing one.
+const naAudit = `name\tline\trust\tjs\tevidence\n~ChValue()\t1\t${na}; rust/src/gone.rs\t${na}\t${na}\n`;
+assert.throws(() => declarationRows(naAudit, undefined, p => p !== "rust/src/gone.rs"), /Check paths/);
+assert.equal(declarationRows(naAudit, undefined, () => true).length, 1);
+assert.throws(() => declarationRows(naAudit.replaceAll(na, "missing — n/a: not ported"), undefined, () => true), /no reason/);
+// Row states: open beats n/a and closed; all n/a is n/a.
+const named = "rust/tests/a.rs + rust/tests/a.mjs";
+assert.deepEqual(entryStates(["x", "1", na, na, na]), ["na", "na", "na"]);
+assert.deepEqual(entryStates(["x", "1", "rust/src/a.rs A", "createA", named]), ["closed", "closed", "closed"]);
+assert.deepEqual(entryStates(["x", "1", "rust/src/a.rs A", "createA", "rust/tests/a.rs (not named) + rust/tests/a.mjs"]),
+    ["closed", "closed", "closed"]);
+assert.deepEqual(entryStates(["x", "1", "rust/src/a.rs A", "createA", named], new Set(["rust", "tests"])), ["open", "closed", "open"]);
+assert.equal(rowState(["na", "na", "na"]), "na");
+assert.equal(rowState(["closed", "na", "closed"]), "closed");
+assert.equal(rowState(["closed", "na", "open"]), "open");
+{
+    const rows = [["a", "1", na, na, na], ["b", "2", "rust/src/a.rs A", na, named], ["c", "3", "rust/src/a.rs A", "missing", named]];
+    const audits = new Map([[path, { file: "rust/audits/a.tsv", rows }]]);
+    const { total } = auditCounts(audits, new Map([[`${path}:2`, new Set(["rust"])]]));
+    assert.deepEqual(total.row, { open: 2, na: 1, closed: 0 });
+    assert.deepEqual(total.js, { open: 1, na: 2, closed: 0 });
+    assert.deepEqual(auditCounts(audits).total.row, { open: 1, na: 1, closed: 1 });
+    const totals = auditTotals(audits);
+    assert.ok(totals.includes("| Entries | 1 | 1 | 1 | 50.0% |"));
+    assert.ok(totals.includes("| JavaScript items | 1 | 2 | 0 | 0.0% |"));
+    // Complete in both directions: a closed area must read Complete, and a
+    // Complete area needs an audit without open entries for each header.
+    const areas = status => new Map([["core, functions", { status }], ["chrono_thirdparty", { status: "External" }]]);
+    const closedAudits = new Map([[path, { file: "rust/audits/a.tsv", rows: rows.slice(0, 2) }]]);
+    const headers = [path, "src/chrono_thirdparty/x.h"];
+    assert.throws(() => checkCompleteAreas(areas("Partial P0"), headers, auditCounts(closedAudits)), /mark it Complete/);
+    checkCompleteAreas(areas("Complete P0"), headers, auditCounts(closedAudits));
+    assert.throws(() => checkCompleteAreas(areas("Complete P0"), headers, auditCounts(audits)), /open entries/);
+    assert.throws(() => checkCompleteAreas(areas("Complete P0"), [...headers, "src/chrono/core/ChNew.h"],
+        auditCounts(closedAudits)), /no audit for src\/chrono\/core\/ChNew.h/);
+    assert.throws(() => checkCompleteAreas(areas("Complete P0"), [], auditCounts(closedAudits)), /no headers/);
+    checkCompleteAreas(areas("Partial P0"), headers, auditCounts(audits));
+}
 assert.throws(() => declarationRows(audit.replace("angle()", "}"), "};", () => true), /named declaration/);
 
 assert.equal(csv([["a", 'say "b"']], ["x", "y"]), '"x","y"\r\n"a","say ""b"""\r\n');
