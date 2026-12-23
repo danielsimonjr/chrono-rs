@@ -730,21 +730,23 @@ impl RoboSimian {
                     drive.set_speed(-value)
                 } else {
                     // ChLinkMotorRotationAngle turns frame 1 by -f about Z, so the
-                    // joint angle is the negated motor function. The residual is the
-                    // one of the last Update, after the previous step, and holds the
-                    // setpoint of that time; the first step updates afresh. The rate
-                    // is the backward difference of the current setpoint. The drive
-                    // takes both from a history of two inputs one step apart.
+                    // joint angle is the negated motor function. The drive corrects
+                    // toward the input of its last step, as the residual of the last
+                    // Update holds the setpoint of that time (the first step updates
+                    // afresh), and its rate is the backward difference of the input.
+                    // The drive is rebuilt every step, so give it that history: the
+                    // held input one step back, then the input that has the rate of
+                    // the current setpoint.
                     let held = if self.stepped {
                         self.applied[limb][motor]
                     } else {
                         value
                     };
                     let input = -held / MAX_MOTOR_ANGLE;
-                    let before = input + rate * step / MAX_MOTOR_ANGLE;
-                    drive.set_steering(before) && {
+                    let after = input - rate * step / MAX_MOTOR_ANGLE;
+                    drive.set_stale_residual(true) && drive.set_steering(input) && {
                         drive.advance_target(step);
-                        drive.set_steering(input)
+                        drive.set_steering(after)
                     }
                 };
                 if !accepted {

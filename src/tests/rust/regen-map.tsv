@@ -191,6 +191,8 @@ curve-distance.csv	curve-distance		cpp.csv
 curve-segment.csv	curve-segment		cpp.csv
 dem-mesh-rolling.csv	dem-mesh-rolling	?	-
 dem-mesh-seam.csv	dem-mesh-rolling	?	-
+dem-json.csv	dem-json		dem-json.csv
+dem-sphere-decomp.csv	dem-sphere-decomp		dem-sphere-decomp.csv
 dem-units.csv	dem-units		dem-units.csv
 direct-diagnostics.csv	direct-diagnostics		cpp.csv
 distance-constraints.csv	distance-constraints		distance-constraints.csv
@@ -381,6 +383,7 @@ irrlicht-window.csv	irrlicht-window	?	-
 joint-driven-loop.csv	joint-driven-loop		cpp.csv
 joint-limited-loop.csv	joint-driven-loop	--limited	cpp.csv
 joint-lock-gear.csv	joint-lock-gear		cpp.csv
+joint-weld-turning.csv	joint-weld-turning		cpp.csv
 joint-loop.csv	joint-loop		joint-loop.csv
 joint-power.csv	joint-power		cpp.csv
 joint-prismatic-limits.csv	joint-prismatic-limits		cpp.csv
@@ -481,6 +484,7 @@ models-tires.csv	models-tires		tires.csv
 models-wishbones-forces.csv	models-wishbones		wishbones-forces.csv
 models-wishbones.csv	models-wishbones		wishbones.csv
 motor-linear.csv	motor-linear		cpp.csv
+motor-setpoint-residual.csv	motor-setpoint-residual		cpp.csv
 motor-rotation-speed.csv	motor-rotation-speed		cpp.csv
 motor-rotation-torque.csv	motor-rotation-torque		cpp.csv
 moving-emitter.csv	moving-emitter		cpp.csv
@@ -489,6 +493,7 @@ multicore-balls.csv	multicore-balls	?	-
 multicore-bin.csv	multicore-bin	?	-
 multicore-smc.csv	multicore-smc		multicore-smc.csv
 multicore-smc-history.csv	multicore-smc-history		multicore-smc-history.csv
+multicore-solvers.csv	multicore-solvers		multicore-solvers.csv
 multicore-contact.csv	multicore-contact	?	-
 multicore-inertia.csv	multicore-inertia	?	-
 multicore-matrix.csv	multicore-matrix	?	-

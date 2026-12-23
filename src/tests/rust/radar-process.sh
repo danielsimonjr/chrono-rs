@@ -154,6 +154,10 @@ int main() {
     };
     Listed(0, s0);
     Listed(1, {Hit(1.f, 0.f, 0.f, 0.f, 1.f, 0), Hit(2.f, 0.f, 0.f, 0.f, 0.f, 1)});
+    // Return 0 sets a plane x = X of the tree; return 2 lies at exactly 1 m in front of it and return 1 on it,
+    // so the tree skips return 1 in the query of return 2 (Kdtree.cpp:156) and return 2 is not a core point.
+    const float plane = 10.f * std::cos(0.5f);
+    Listed(6, {Hit(10.f, 0.5f, 0.f, 1.f, 1.f, 0), Hit(plane, 0.f, 0.f, 1.f, 1.f, 1), Hit(plane - 1.f, 0.f, 0.f, 1.f, 1.f, 2)});
     const int counts[] = {0, 0, 600, 10000, 40001, 50000};
     for (int scan = 2; scan < 6; scan++) {
         std::vector<RadarReturn> in;
@@ -172,6 +176,8 @@ int main() {
     Dbscan(4, {}, 1.f, 1);
     Dbscan(5, line, 1.f, 0);
     Dbscan(6, line, 0.49999997f, 1);
+    // Point 1 lies at exactly epsilon behind the plane x = 0 of point 0 as seen from point 2.
+    Dbscan(7, {vec3f{{0.f, 5.f, 5.f}}, vec3f{{0.f, 0.f, 0.f}}, vec3f{{-1.f, 0.f, 0.f}}}, 1.f, 1);
     for (size_t n : {1, 2, 3, 4, 5, 6, 7, 10, 11, 10001, 20000, 20001, 46340, 46341, 50000, 100001})
         Shuffle(n);
 }

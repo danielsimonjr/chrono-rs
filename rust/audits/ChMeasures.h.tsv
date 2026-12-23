@@ -1,0 +1,5 @@
+name	line	rust	js	evidence
+class collision_measures	34	missing: bounding points and bin counts are not exposed by rust/src/collision/system.rs	missing	missing: no fixture of the collision measures.
+class solver_measures	82	rust/src/multicore_contact/settings.rs SolverMeasures and rust/src/multicore_contact/solver.rs Outcome::store	solveMulticoreContacts	rust/tests/multicore_solvers.rs — residual, objective and both histories of 72 compiled solves.
+solver_measures()	84	rust/src/multicore_contact/settings.rs SolverMeasures::default	missing	rust/src/multicore_contact/settings.rs tests::container_and_measure_defaults — unit step lengths and zero values.
+class measures_container	117	missing: SolverMeasures stands alone	missing	missing: no fixture.

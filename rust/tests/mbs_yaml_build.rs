@@ -15,16 +15,8 @@ const TOLERANCE: f64 = 2e-11;
 /// error measured. The cylindrical joint has one sample of 4.4e-11 in the driven
 /// velocity at step 340 and about 1e-12 elsewhere: the 100 iterations stop short of
 /// convergence (the C++ trajectory itself moves by 6.9e-11 with 3000 iterations) and
-/// the rounding of the two solvers differs. The
-/// synthetic model drifts in the angular velocity of the arm, from 1.1e-11 at step 20
-/// to 2.9e-9 at step 400, while its positions match at 1.5e-11. The cause is in the
-/// joint rows of rust/src/joints.rs, not in this builder: `ChLinkLock` writes the point
-/// rows of the spherical and lock joints in the axes of marker 2, which turn with body
-/// 2, so their Jacobian holds a term -omega_2 x C in the position violation C.
-/// `Joint::Anchored` adds that term only for `lock_revolute`. C grows as (omega dt)²
-/// while the TSDA spins the arm up, so the gap grows as omega³. With the term added to
-/// the spherical and lock rows the largest error of the model falls to 3.2e-12.
-const VELOCITY_GAPS: [(&str, f64); 2] = [("cylindrical_joint", 5e-11), ("synthetic", 3e-9)];
+/// the rounding of the two solvers differs.
+const VELOCITY_GAPS: [(&str, f64); 1] = [("cylindrical_joint", 5e-11)];
 
 const WRAPPERS: [&str; 8] = [
     "slider_crank_reduced",
@@ -242,4 +234,36 @@ fn initial_velocities_of_the_reference_frame() {
     let catalog = BTreeMap::from([("m.yaml", spun.as_str()), ("s.yaml", solver)]);
     let b = Model::parse(scene, &catalog).unwrap().system().bodies()[0].clone();
     assert!(near(b.velocity, Vec3::new(-3., 0., 1.)), "{:?}", b.velocity);
+}
+
+/// `Model::motor_speed` of the linear motor of the cylindrical joint model is the rate of the motor frame point on the
+/// pendulum (ChLinkMotorLinear::Update): a backward difference of the frame point over each step of the linearized
+/// Euler stepper agrees to 1e-9 m/s. The pendulum turns about the motor axis, so this model does not separate the frame
+/// point from the mass center.
+#[test]
+fn linear_motor_speed_follows_the_frame_point() {
+    let mut m = build("cylindrical_joint").unwrap();
+    let motor = m.motor("ground_pendulum_motor").unwrap().clone();
+    assert!(motor.linear);
+    // The motor frame starts at the world origin, fixed on the pendulum.
+    let start = &m.system().bodies()[motor.body1];
+    let local = start
+        .orientation
+        .conjugate()
+        .rotate(Vec3::ZERO - start.position);
+    let point = |m: &Model| {
+        let b = &m.system().bodies()[motor.body1];
+        b.position + b.orientation.rotate(local)
+    };
+    for _ in 0..200 {
+        let before = point(&m);
+        let dt = {
+            let t = m.system().time();
+            m.step().unwrap();
+            m.system().time() - t
+        };
+        let rate = (point(&m) - before).x / dt;
+        let speed = m.motor_speed(&motor);
+        assert!((rate - speed).abs() < 1e-9, "{rate} vs {speed}");
+    }
 }
