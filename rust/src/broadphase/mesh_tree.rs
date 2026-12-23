@@ -189,7 +189,7 @@ impl MeshTree {
     pub(crate) fn filter_changed(&self, id: usize, body: &Body) -> bool {
         self.leaf_index(id)
             .and_then(|leaf| self.filters.get(leaf))
-            .is_some_and(|&old| old != (body.family, body.mask))
+            .is_some_and(|&old| old != (body.family, body.partners()))
     }
 
     pub(super) fn bounds(b: &Body, nsc: bool) -> Option<Aabb> {
@@ -451,7 +451,7 @@ impl MeshTree {
         tree.filters.extend(
             tree.body_ids[tree.filters.len()..]
                 .iter()
-                .map(|&id| (bodies[id].family, bodies[id].mask)),
+                .map(|&id| (bodies[id].family, bodies[id].partners())),
         );
         let mut rebound = vec![0; existing];
         let mut changes = 0;
@@ -470,8 +470,8 @@ impl MeshTree {
             let b = &bodies[body_id];
             let filter = match update {
                 Update::Set(f, m) => Some((f, m)),
-                Update::Reconcile if tree.filters[id] != (b.family, b.mask) => {
-                    Some((b.family, b.mask))
+                Update::Reconcile if tree.filters[id] != (b.family, b.partners()) => {
+                    Some((b.family, b.partners()))
                 }
                 Update::Reconcile => continue,
                 Update::Pose if id < existing && rebound[id] != 0 => continue,

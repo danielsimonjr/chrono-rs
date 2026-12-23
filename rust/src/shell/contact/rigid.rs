@@ -192,7 +192,7 @@ impl Mesh {
             body.validate().map_err(Error::Rigid)?;
             if !self.filter.allows(CollisionFilter {
                 family: body.family,
-                mask: body.mask,
+                mask: body.partners(),
             }) {
                 continue;
             }

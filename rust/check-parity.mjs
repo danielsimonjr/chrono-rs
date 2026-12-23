@@ -195,6 +195,12 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid CDR row");
             continue;
         }
+        if (name === "ros-message") {
+            // A row kind and a case, then descriptions, call lists, hexadecimal bytes, values and texts.
+            assert.ok(/^(schema|text|blob|lookup|build|fail|read|got)$/.test(fields[0]) && /^[A-Za-z0-9-]+$/.test(fields[1]) &&
+                fields.length >= 3 && fields.length <= 5, "Invalid ROS message row");
+            continue;
+        }
         if (name === "ros-handlers") {
             const [label, index, size] = fields;
             assert.ok(/^[a-z0-9_]+$/.test(label) && /^\d+$/.test(index) && /^\d+$/.test(size),
@@ -256,6 +262,13 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
             // A row kind and a case, then a document, settings, dump text, an exception or the reader state.
             assert.ok(/^(doc|set|result|state|reject)$/.test(fields[0]) && fields.length >= 3 ||
                 fields[0] === "binary" && /^[01]$/.test(fields[1]), "Invalid archive reader row");
+            continue;
+        }
+        if (name === "archive-in-xml") {
+            // The base document, then a row kind and a case with a change of it, settings, changed dump
+            // lines and their count, an exception or the reader state.
+            assert.ok(/^(doc|set|result|lines|state|reject)$/.test(fields[0]) && fields.length >= 3 ||
+                fields[0] === "base" && fields.length === 2, "Invalid XML archive reader row");
             continue;
         }
         if (name === "archive-model") {

@@ -1,10 +1,10 @@
-// ChArchiveIn and ChArchiveInJSON through Wasm against archive-in.csv
+// ChArchiveIn, ChArchiveInJSON and ChArchiveInXML through Wasm against archive-in.csv and archive-in-xml.csv
 // (src/tests/rust/archive-in.sh): the ChArchiveOutASCII text of each document read,
 // the rejection messages, the reader state, and the input limits.
 // Usage: node rust/tests/archive_in.mjs path/to/chrono_rs.wasm
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { readArchiveJson, archiveAscii } from "../web/chrono.mjs";
+import { readArchiveJson, readArchiveXml, archiveAscii } from "../web/chrono.mjs";
 
 const wasm = await WebAssembly.compile(readFileSync(process.argv[2]));
 const csv = readFileSync(new URL("archive-in.csv", import.meta.url), "utf8").trim().split("\n");
@@ -12,43 +12,66 @@ const skeleton = JSON.parse(readFileSync(new URL("archive-in.json", import.meta.
 const model = { objects: skeleton.objects, root: skeleton.root };
 const head = (line, n) => { const f = line.split(","); return [...f.slice(0, n - 1), f.slice(n - 1).join(",")]; };
 
-const cases = new Map();
-for (const line of csv) {
-    if (line.startsWith("binary,")) continue;
-    const [kind, name] = line.split(",", 2);
-    if (kind === "doc") cases.set(name, { doc: head(line, 3)[2].replaceAll("\t", ","), result: [] });
-    const c = cases.get(name);
-    if (kind === "set") {
-        const f = head(line, 7);
-        c.options = {
-            templates: skeleton.templates, tolerate: f[2] === "1", useVersions: f[3] === "1",
-            clusterClassVersions: f[4] === "1", rebindOnConflict: f[5] === "1",
-            externals: f[6] ? f[6].split(";").map(e => { const [id, l] = e.split("="); return [Number(id), skeleton.externals[l]]; }) : [],
-        };
-    } else if (kind === "result") c.result.push(head(line, 4)[3]);
-    else if (kind === "reject") c.reject = head(line, 3)[2];
-    else if (kind === "state") c.state = line.split(",").slice(2);
-}
-assert.equal(cases.size, 120);
-let reads = 0;
-for (const [name, c] of cases) {
-    if (c.reject !== undefined) {
-        await assert.rejects(readArchiveJson(wasm, model, c.doc, c.options), e => {
-            assert.ok(e instanceof RangeError, name);
-            if (name !== "syntax") assert.equal(e.message, c.reject, name);
-            return true;
-        });
-        continue;
+const parse = (rows, edit) => {
+    const cases = new Map();
+    for (const line of rows) {
+        const [kind, name] = line.split(",", 2);
+        if (kind === "binary" || kind === "base") continue;
+        if (kind === "doc") cases.set(name, { doc: edit(head(line, 3)[2]), result: [] });
+        const c = cases.get(name);
+        if (kind === "set") {
+            const f = head(line, 7);
+            c.options = {
+                templates: skeleton.templates, tolerate: f[2] === "1", useVersions: f[3] === "1",
+                clusterClassVersions: f[4] === "1", rebindOnConflict: f[5] === "1",
+                externals: f[6] ? f[6].split(";").map(e => { const [id, l] = e.split("="); return [Number(id), skeleton.externals[l]]; }) : [],
+            };
+        } else if (kind === "result") { const f = head(line, 4); c.result[Number(f[2])] = f[3]; }
+        else if (kind === "lines") c.lines = Number(line.split(",")[2]);
+        else if (kind === "reject") c.reject = head(line, 3)[2];
+        else if (kind === "state") c.state = line.split(",").slice(2);
     }
-    const got = await readArchiveJson(wasm, model, c.doc, c.options);
-    assert.equal(got.ascii, c.result.map(l => l + "\n").join(""), name);
-    assert.deepEqual([+got.canTolerate, +got.tolerate, got.counter], [+c.state[0], +c.state[1], +c.state[3]], name);
-    const want = new Map(c.state[4] ? c.state[4].split(";").map(e => e.split("=")) : []);
-    assert.equal(got.versions.length, want.size, name);
-    for (const [cls, v] of got.versions) if (want.get(cls) !== "?") assert.equal(String(v), want.get(cls), name);
-    reads++;
-}
+    return cases;
+};
+const replay = async (cases, read) => {
+    let reads = 0;
+    for (const [name, c] of cases) {
+        if (c.reject !== undefined) {
+            await assert.rejects(read(wasm, model, c.doc, c.options), e => {
+                assert.ok(e instanceof RangeError, name);
+                if (name !== "syntax") assert.equal(e.message.replaceAll("\n", " "), c.reject, name);
+                return true;
+            });
+            continue;
+        }
+        const got = await read(wasm, model, c.doc, c.options);
+        assert.equal(got.ascii, c.result.map(l => l + "\n").join(""), name);
+        assert.deepEqual([+got.canTolerate, +got.tolerate, got.counter], [+c.state[0], +c.state[1], +c.state[3]], name);
+        const want = new Map(c.state[4] ? c.state[4].split(";").map(e => e.split("=")) : []);
+        assert.equal(got.versions.length, want.size, name);
+        for (const [cls, v] of got.versions) if (want.get(cls) !== "?") assert.equal(String(v), want.get(cls), name);
+        reads++;
+    }
+    return reads;
+};
+const cases = parse(csv, t => t.replaceAll("\t", ","));
+assert.equal(cases.size, 120);
+const reads = await replay(cases, readArchiveJson);
 assert.equal(reads, 59);
+// ChArchiveInXML: a document is a change of the base document, by byte offsets, and a
+// result holds the lines that differ from those of the case base.
+const xmlRows = readFileSync(new URL("archive-in-xml.csv", import.meta.url), "utf8").trimEnd().split("\n");
+const unescape = t => t.replace(/\\(.)/g, (_, c) => ({ n: "\n", r: "\r", 0: "\0" })[c] ?? c);
+const base = unescape(xmlRows[0].slice(5));
+const xmlCases = parse(xmlRows, t => {
+    const [at, count, text] = head("," + t, 4).slice(1);
+    return base.slice(0, Number(at)) + unescape(text) + base.slice(Number(at) + Number(count));
+});
+for (const c of xmlCases.values())
+    if (c.lines !== undefined) c.result = Array.from({ length: c.lines }, (_, k) => c.result[k] ?? xmlCases.get("base").result[k]);
+assert.equal(xmlCases.size, 552);
+const xmlReads = await replay(xmlCases, readArchiveXml);
+assert.equal(xmlReads, 290);
 // The tolerance of ChArchiveInBinary: it cannot tolerate missing tokens.
 const bin = csv.find(l => l.startsWith("binary,")).split(",")[1];
 const asBinary = await readArchiveJson(wasm, model, cases.get("base").doc, { ...cases.get("base").options, binary: true, tolerate: true });
@@ -90,10 +113,21 @@ assert.ok(call({ document: copies(4), templates: [0] }, text) < 0);
 assert.ok(call({ document: copies(30), templates: [0] }, text) < 0);
 await assert.rejects(readArchiveJson(wasm, text, copies(5), { templates: [0], tolerate: true }), /too much text/);
 assert.ok(raw.memory.buffer.byteLength < 96 << 20, `${raw.memory.buffer.byteLength} bytes`);
+// The documents of 1 MiB with the most elements, attributes, texts and items.
+const xmlLimit = { xml: true, tolerate: true };
+const fill = (a, unit, z) => a + unit.repeat(Math.floor(((1 << 20) - a.length - z.length) / unit.length)) + z;
+for (const document of [fill("<root>", "<a/>", "</root>"), fill("<root>", "x<a/>", "</root>"), fill("<root ", "a=''", "/>"),
+    fill("", "<a>", ""), fill("<root><vec>", "<a/>", "</vec></root>"), fill("<root><s>", "&#9;", "</s></root>")]) {
+    const n = call({ ...xmlLimit, document });
+    assert.equal(n < 0, document.startsWith("<a>"), document.slice(0, 30));
+}
+assert.ok(call({ ...xmlLimit, document: "<root/>".padEnd(1 << 20) }) > 0);
+assert.ok(call({ ...xmlLimit, document: "<root/>".padEnd((1 << 20) + 1) }) < 0);
+assert.ok(raw.memory.buffer.byteLength < 96 << 20, `${raw.memory.buffer.byteLength} bytes`);
 const largest = await readArchiveJson(wasm, model, withVec(READ), { templates: skeleton.templates, tolerate: true });
 assert.equal(largest.ascii.split("\n").filter(l => l === `\t\t\t${READ - 1}\t0`).length, 1);
 await assert.rejects(readArchiveJson(wasm, model, withVec(READ + 1), { tolerate: true }), /too many values/);
 await assert.rejects(readArchiveJson(wasm, model, padded(withVec(10), (1 << 20) + 1), { tolerate: true }), /over 1 MiB/);
 await assert.rejects(readArchiveJson(wasm, model, "{}", { templates: [99] }), /missing object/);
 await assert.rejects(readArchiveJson(wasm, model, "{}", { externals: [[-1, 3]] }), RangeError);
-console.log(`archive-in: ${reads} reads, ${cases.size - reads} rejections`);
+console.log(`archive-in: ${reads} reads, ${cases.size - reads} rejections; XML: ${xmlReads} reads, ${xmlCases.size - xmlReads} rejections; ${raw.memory.buffer.byteLength / 2 ** 20} MiB`);

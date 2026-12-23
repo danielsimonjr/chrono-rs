@@ -78,7 +78,7 @@ impl Sweep {
             let Some(family_bit) = 1u16.checked_shl(u32::from(body.family)) else {
                 continue;
             };
-            if body.mask == 0 && !use_tree {
+            if body.partners() == 0 && !use_tree {
                 continue;
             }
             let envelope = body.active_envelope(nsc);
@@ -86,7 +86,7 @@ impl Sweep {
                 vertices_left = vertices_left.checked_sub(mesh.vertices().len())?;
                 // The tree still computes this proxy's bounds. Charge it
                 // without adding an interval that cannot produce hits.
-                if body.mask == 0 {
+                if body.partners() == 0 {
                     continue;
                 }
                 let frame = body.collision_frame();
@@ -194,7 +194,7 @@ impl Sweep {
                 }
                 let b = &bodies[second.id];
                 // ChCollisionModel requires each mask to admit the other family.
-                if a.mask & second.family_bit == 0 || b.mask & first.family_bit == 0 {
+                if a.partners() & second.family_bit == 0 || b.partners() & first.family_bit == 0 {
                     continue;
                 }
                 // Direct convex manifolds follow the tree's persistent

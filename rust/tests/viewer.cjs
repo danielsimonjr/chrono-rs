@@ -110,6 +110,8 @@ const fs = require("node:fs");
             }
             // Exercise the packaged JSON descriptions with a four-wheel driveline.
             const vehicle = await createShaftCoupledSystem(source);
+            // The ratios below need a converged solve, not the fixed sweeps of the default ChSolverPSOR.
+            vehicle.world.setJointSolver("psor");
             const chassis = vehicle.world.addBody({ fixed: true });
             const wheels = Array.from({ length: 4 }, () => vehicle.train.addShaft({ inertia: 2 }));
             const line = vehicle.addHmmwv4WD(chassis, wheels);

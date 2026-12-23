@@ -16,6 +16,8 @@ async function ramp(degrees) {
     const downhill = g * Math.sin(angle);
     const normal = g * Math.cos(angle);
     const world = await createSystem(source, [downhill, 0, -normal]);
+    // The closed form needs a converged solve, which the fixed sweeps of the default ChSolverPSOR do not reach.
+    world.setJointSolver("psor");
     world.setNsc({ friction, restitution: 0, bounceThreshold: 0.1, recovery: 0, maxRecoverySpeed: 0.6 });
     world.addBody({ fixed: true, position: [0, 0, -0.1], box: [12, 2, 0.2] });
     const block = world.addBody({ mass: 2, position: [0, 0, height], box: [0.8, 0.6, 0.2] });

@@ -112,6 +112,11 @@ impl CdrWriter {
         self.out.extend(v);
     }
 
+    /// `n` zero bytes.
+    pub fn zeros(&mut self, n: usize) {
+        self.out.resize(self.out.len() + n, 0);
+    }
+
     /// `WriteBlob`: a uint32 length, then the bytes.
     pub fn blob(&mut self, v: &[u8]) -> Result<(), CdrError> {
         self.u32(u32::try_from(v.len()).map_err(|_| CdrError::Length)?);
