@@ -456,7 +456,12 @@ impl GnuPlot {
                 if plot.data.is_empty() {
                     continue;
                 }
-                writeln!(out, "{} << EOD", block_name(*index, i, self.compiled_quirks)).ok()?;
+                writeln!(
+                    out,
+                    "{} << EOD",
+                    block_name(*index, i, self.compiled_quirks)
+                )
+                .ok()?;
                 for [x, y] in &plot.data {
                     writeln!(out, "{} {} ", real(*x)?, real(*y)?).ok()?;
                 }
