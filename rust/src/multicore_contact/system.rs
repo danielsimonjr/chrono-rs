@@ -15,8 +15,10 @@
 //! and its angular velocity is read back through Gl, so a replay follows the
 //! compiled rounding. Units are SI: kg, m, s, N; linear velocities in the
 //! world frame (m/s), angular velocities in the body frame (rad/s) unless a
-//! name says otherwise. Bilateral constraints, shafts, motors and 3-DOF
-//! containers are not part of this step.
+//! name says otherwise. Bilateral rows of links enter the step as inputs
+//! ([`SystemNsc::set_bilaterals`]): the link kinematics that form them, the
+//! rows of shafts and motors and the 3-DOF containers are not part of this
+//! step.
 
 use super::constraints::{BilateralRow, Body as RowBody, RigidRigid, MAX_BODIES};
 use super::settings::{SolverSettings, SolverType};
