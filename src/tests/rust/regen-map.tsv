@@ -614,6 +614,8 @@ precice-mbs.csv	precice-mbs		precice-mbs.csv
 precice-mbs-am.csv	precice-mbs-am		precice-mbs-am.csv
 precice-mbs-yaml.csv	precice-mbs-yaml		precice-mbs-yaml.csv
 precice-tdpf.csv	precice-tdpf		precice-tdpf.csv
+precice-tdpf-yaml.csv	precice-tdpf-yaml		precice-tdpf-yaml.csv
+precice-sph.csv	precice-sph		precice-sph.csv
 primitive-debug.csv	primitive-debug		primitive-debug.csv
 primitive-ray.csv	primitive-ray		primitive-ray.csv
 profile-cursor.csv	profile	?	-

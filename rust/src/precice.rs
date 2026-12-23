@@ -21,7 +21,12 @@ mod mbs;
 mod mbs_yaml;
 mod partner;
 mod report;
+mod sph;
+mod sph_fluid;
+mod sph_script;
+mod sph_yaml;
 mod tdpf;
+mod tdpf_yaml;
 pub use crate::chrono_io::output::{OutputFormat, OutputMode};
 pub use crate::mbs_yaml::utils::{FileHandler, OutputSettings, VisualSettings};
 pub use crate::tdpf::added_mass::{AddedMass, AddedMassFrame};
@@ -32,6 +37,9 @@ pub use report::{
     reset_compiled_frame_counters, OutputDb, RenderFrame, MAX_MESSAGES, MAX_PATH, MAX_RENDER_BYTES,
     MAX_RENDER_FRAMES, OUTPUT_STEM,
 };
+pub use sph::{BodyMarkers, BodyMotion, CableMesh, NodeMotion, Sph, SphFluid};
+pub use sph_fluid::SphProblem;
+pub use sph_script::ScriptedFluid;
 pub use tdpf::Tdpf;
 
 /// Longest mesh, data or participant name in bytes.

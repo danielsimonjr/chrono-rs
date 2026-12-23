@@ -13,7 +13,7 @@ pub type Trace = Rc<RefCell<Vec<Vec<f64>>>>;
 /// Most rows one trace keeps; later events are dropped.
 const MAX_ROWS: usize = 100_000;
 
-fn record(trace: &Trace, row: Vec<f64>) {
+pub(super) fn record(trace: &Trace, row: Vec<f64>) {
     let mut rows = trace.borrow_mut();
     if rows.len() < MAX_ROWS {
         rows.push(row);
