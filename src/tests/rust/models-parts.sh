@@ -81,6 +81,22 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_models/vehicle/sedan/Sedan_BrakeSimple.h"
 #include "chrono_models/vehicle/sedan/Sedan_Chassis.h"
 #include "chrono_models/vehicle/sedan/Sedan_Wheel.h"
+#include "chrono_models/vehicle/citybus/CityBus_BrakeShafts.h"
+#include "chrono_models/vehicle/hmmwv/brake/HMMWV_BrakeShafts.h"
+#include "chrono_models/vehicle/man/MAN_10t_Chassis.h"
+#include "chrono_models/vehicle/man/MAN_5t_BrakeShafts.h"
+#include "chrono_models/vehicle/man/MAN_5t_BrakeSimple.h"
+#include "chrono_models/vehicle/man/MAN_5t_Chassis.h"
+#include "chrono_models/vehicle/man/MAN_5t_Wheel.h"
+#include "chrono_models/vehicle/man/MAN_7t_Chassis.h"
+#include "chrono_models/vehicle/mrole/mrole_BrakeShafts.h"
+#include "chrono_models/vehicle/mrole/mrole_BrakeSimple.h"
+#include "chrono_models/vehicle/mrole/mrole_Chassis.h"
+#include "chrono_models/vehicle/mrole/mrole_Wheel.h"
+#include "chrono_models/vehicle/uaz/UAZBUS_BrakeShafts.h"
+#include "chrono_models/vehicle/uaz/UAZBUS_BrakeSimple.h"
+#include "chrono_models/vehicle/uaz/UAZBUS_Chassis.h"
+#include "chrono_models/vehicle/uaz/UAZBUS_Wheel.h"
 
 using namespace chrono;
 using namespace chrono::vehicle;
@@ -285,6 +301,45 @@ int main(int, char** argv) {
         shafts("generic", "Generic_BrakeShafts", n);
         shafts("jeep", "Cherokee_BrakeShafts", j);
     }
+    {
+        // Block of the mrole, MAN, UAZBUS, CityBus and HMMWV parts.
+        man::MAN_5t_Chassis m5("chassis");
+        man::MAN_7t_Chassis m7("chassis");
+        man::MAN_10t_Chassis m10("chassis");
+        mrole::mrole_Chassis r("chassis");
+        uaz::UAZBUS_Chassis u("chassis");
+        chassis("man", "MAN_5t_Chassis", m5);
+        chassis("man", "MAN_7t_Chassis", m7);
+        chassis("man", "MAN_10t_Chassis", m10);
+        chassis("mrole", "mrole_Chassis", r);
+        chassis("uaz", "UAZBUS_Chassis", u);
+        man::MAN_5t_Wheel mw("wheel");
+        mrole::mrole_Wheel rw("wheel");
+        uaz::UAZBUS_Wheel uw("wheel");
+        wheel("man", "MAN_5t_Wheel", mw);
+        wheel("mrole", "mrole_Wheel", rw);
+        wheel("uaz", "UAZBUS_Wheel", uw);
+        man::MAN_5t_BrakeSimple mb("brake");
+        mrole::mrole_BrakeSimple rb("brake");
+        uaz::UAZBUS_BrakeSimpleFront ubf("brake");
+        uaz::UAZBUS_BrakeSimpleRear ubr("brake");
+        brake("man", "MAN_5t_BrakeSimple", mb);
+        brake("mrole", "mrole_BrakeSimple", rb);
+        brake("uaz", "UAZBUS_BrakeSimpleFront", ubf);
+        brake("uaz", "UAZBUS_BrakeSimpleRear", ubr);
+        citybus::CityBus_BrakeShafts cs("brake");
+        hmmwv::HMMWV_BrakeShafts hs("brake");
+        man::MAN_5t_BrakeShafts ms("brake");
+        mrole::mrole_BrakeShafts rs("brake");
+        uaz::UAZBUS_BrakeShaftsFront usf("brake");
+        uaz::UAZBUS_BrakeShaftsRear usr("brake");
+        shafts("citybus", "CityBus_BrakeShafts", cs);
+        shafts("hmmwv", "HMMWV_BrakeShafts", hs);
+        shafts("man", "MAN_5t_BrakeShafts", ms);
+        shafts("mrole", "mrole_BrakeShafts", rs);
+        shafts("uaz", "UAZBUS_BrakeShaftsFront", usf);
+        shafts("uaz", "UAZBUS_BrakeShaftsRear", usr);
+    }
     std::remove(file.c_str());
     if (!table || !csv || !trip)
         throw std::runtime_error("failed to write the outputs");
@@ -296,7 +351,10 @@ for class in artcar/ARTcar_{Chassis,Wheel,BrakeSimple,BrakeShafts} bmw/BMW_E90_{
     citybus/CityBus_{Chassis,Wheel,BrakeSimple} feda/FEDA_{Chassis,Wheel,BrakeSimple,BrakeShafts} \
     gator/Gator_{Chassis,Wheel,BrakeSimple,BrakeShafts} gclass/G500_{Chassis,Wheel,BrakeSimple,BrakeShafts} \
     generic/Generic_{Chassis,Wheel} generic/brake/Generic_{BrakeSimple,BrakeShafts} hmmwv/HMMWV_{Chassis,Wheel} \
-    hmmwv/brake/HMMWV_BrakeSimple jeep/Cherokee_{Chassis,Wheel,BrakeShafts} sedan/Sedan_{Chassis,Wheel,BrakeSimple}; do
+    hmmwv/brake/HMMWV_BrakeSimple jeep/Cherokee_{Chassis,Wheel,BrakeShafts} sedan/Sedan_{Chassis,Wheel,BrakeSimple} \
+    citybus/CityBus_BrakeShafts hmmwv/brake/HMMWV_BrakeShafts man/MAN_{5t,7t,10t}_Chassis \
+    man/MAN_5t_{Wheel,BrakeSimple,BrakeShafts} mrole/mrole_{Chassis,Wheel,BrakeSimple,BrakeShafts} \
+    uaz/UAZBUS_{Chassis,Wheel,BrakeSimple,BrakeShafts}; do
     sources+=("$models/$class.cpp")
 done
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -fno-access-control \

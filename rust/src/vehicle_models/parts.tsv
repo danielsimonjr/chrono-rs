@@ -271,3 +271,130 @@ jeep	Cherokee_BrakeShafts	Type	s	Brake
 jeep	Cherokee_BrakeShafts	Template	s	BrakeShafts
 jeep	Cherokee_BrakeShafts	Maximum Torque	n	4000
 jeep	Cherokee_BrakeShafts	Shaft Inertia	n	0.40000000000000002
+man	MAN_5t_Chassis	Name	s	MAN_5t_Chassis
+man	MAN_5t_Chassis	Type	s	Chassis
+man	MAN_5t_Chassis	Template	s	RigidChassis
+man	MAN_5t_Chassis	Components[]|Centroidal Frame|Location	v	-1.748,0,0.74399999999999999
+man	MAN_5t_Chassis	Components[]|Centroidal Frame|Orientation	v	1,0,0,0
+man	MAN_5t_Chassis	Components[]|Mass	n	7085
+man	MAN_5t_Chassis	Components[]|Moments of Inertia	v	3441,28485,29395
+man	MAN_5t_Chassis	Components[]|Products of Inertia	v	0,0,0
+man	MAN_5t_Chassis	Components[]|Void	b	false
+man	MAN_5t_Chassis	Driver Position|Location	v	0,0.5,1.2
+man	MAN_5t_Chassis	Driver Position|Orientation	v	1,0,0,0
+man	MAN_5t_Chassis	Rear Connector Location	v	0,0,0
+man	MAN_7t_Chassis	Name	s	MAN_7t_Chassis
+man	MAN_7t_Chassis	Type	s	Chassis
+man	MAN_7t_Chassis	Template	s	RigidChassis
+man	MAN_7t_Chassis	Components[]|Centroidal Frame|Location	v	-1.948,0,0.74399999999999999
+man	MAN_7t_Chassis	Components[]|Centroidal Frame|Orientation	v	1,0,0,0
+man	MAN_7t_Chassis	Components[]|Mass	n	8285
+man	MAN_7t_Chassis	Components[]|Moments of Inertia	v	4023,33309,34373
+man	MAN_7t_Chassis	Components[]|Products of Inertia	v	0,0,0
+man	MAN_7t_Chassis	Components[]|Void	b	false
+man	MAN_7t_Chassis	Driver Position|Location	v	0,0.5,1.2
+man	MAN_7t_Chassis	Driver Position|Orientation	v	1,0,0,0
+man	MAN_7t_Chassis	Rear Connector Location	v	0,0,0
+man	MAN_10t_Chassis	Name	s	MAN_10t_Chassis
+man	MAN_10t_Chassis	Type	s	Chassis
+man	MAN_10t_Chassis	Template	s	RigidChassis
+man	MAN_10t_Chassis	Components[]|Centroidal Frame|Location	v	-2.2480000000000002,0,0.74399999999999999
+man	MAN_10t_Chassis	Components[]|Centroidal Frame|Orientation	v	1,0,0,0
+man	MAN_10t_Chassis	Components[]|Mass	n	10785
+man	MAN_10t_Chassis	Components[]|Moments of Inertia	v	5238,43361,44746
+man	MAN_10t_Chassis	Components[]|Products of Inertia	v	0,0,0
+man	MAN_10t_Chassis	Components[]|Void	b	false
+man	MAN_10t_Chassis	Driver Position|Location	v	0,0.5,1.2
+man	MAN_10t_Chassis	Driver Position|Orientation	v	1,0,0,0
+man	MAN_10t_Chassis	Rear Connector Location	v	0,0,0
+mrole	mrole_Chassis	Name	s	mrole_Chassis
+mrole	mrole_Chassis	Type	s	Chassis
+mrole	mrole_Chassis	Template	s	RigidChassis
+mrole	mrole_Chassis	Components[]|Centroidal Frame|Location	v	-2.5,0,0.92000000000000004
+mrole	mrole_Chassis	Components[]|Centroidal Frame|Orientation	v	1,0,0,0
+mrole	mrole_Chassis	Components[]|Mass	n	31200
+mrole	mrole_Chassis	Components[]|Moments of Inertia	v	32786,175786,189800
+mrole	mrole_Chassis	Components[]|Products of Inertia	v	0,0,0
+mrole	mrole_Chassis	Components[]|Void	b	false
+mrole	mrole_Chassis	Driver Position|Location	v	-0.5,0.69999999999999996,1.05
+mrole	mrole_Chassis	Driver Position|Orientation	v	1,0,0,0
+mrole	mrole_Chassis	Rear Connector Location	v	-5.5,0,0
+uaz	UAZBUS_Chassis	Name	s	UAZBUS_Chassis
+uaz	UAZBUS_Chassis	Type	s	Chassis
+uaz	UAZBUS_Chassis	Template	s	RigidChassis
+uaz	UAZBUS_Chassis	Components[]|Centroidal Frame|Location	v	-1.204,0,0.29999999999999999
+uaz	UAZBUS_Chassis	Components[]|Centroidal Frame|Orientation	v	1,0,0,0
+uaz	UAZBUS_Chassis	Components[]|Mass	n	2321
+uaz	UAZBUS_Chassis	Components[]|Moments of Inertia	v	785,2612,2761
+uaz	UAZBUS_Chassis	Components[]|Products of Inertia	v	0,0,0
+uaz	UAZBUS_Chassis	Components[]|Void	b	false
+uaz	UAZBUS_Chassis	Driver Position|Location	v	0,0.69999999999999996,0.5
+uaz	UAZBUS_Chassis	Driver Position|Orientation	v	1,0,0,0
+uaz	UAZBUS_Chassis	Rear Connector Location	v	-3.5,0,-0.050000000000000003
+man	MAN_5t_Wheel	Name	s	MAN_5t_Wheel
+man	MAN_5t_Wheel	Type	s	Wheel
+man	MAN_5t_Wheel	Template	s	Wheel
+man	MAN_5t_Wheel	Mass	n	30
+man	MAN_5t_Wheel	Inertia	v	0.59999999999999998,0.63,0.59999999999999998
+man	MAN_5t_Wheel	Visualization|Radius	n	0.254
+man	MAN_5t_Wheel	Visualization|Width	n	0.254
+mrole	mrole_Wheel	Name	s	mrole_Wheel
+mrole	mrole_Wheel	Type	s	Wheel
+mrole	mrole_Wheel	Template	s	Wheel
+mrole	mrole_Wheel	Mass	n	115
+mrole	mrole_Wheel	Inertia	v	0.46000000000000002,0.65000000000000002,0.46000000000000002
+mrole	mrole_Wheel	Visualization|Radius	n	0.34289999999999998
+mrole	mrole_Wheel	Visualization|Width	n	0.34079999999999999
+uaz	UAZBUS_Wheel	Name	s	UAZBUS_Wheel
+uaz	UAZBUS_Wheel	Type	s	Wheel
+uaz	UAZBUS_Wheel	Template	s	Wheel
+uaz	UAZBUS_Wheel	Mass	n	12
+uaz	UAZBUS_Wheel	Inertia	v	0.23999999999999999,0.41999999999999998,0.23999999999999999
+uaz	UAZBUS_Wheel	Visualization|Radius	n	0.20319999999999999
+uaz	UAZBUS_Wheel	Visualization|Width	n	0.15240000000000001
+man	MAN_5t_BrakeSimple	Name	s	MAN_5t_BrakeSimple
+man	MAN_5t_BrakeSimple	Type	s	Brake
+man	MAN_5t_BrakeSimple	Template	s	BrakeSimple
+man	MAN_5t_BrakeSimple	Maximum Torque	n	10000
+mrole	mrole_BrakeSimple	Name	s	mrole_BrakeSimple
+mrole	mrole_BrakeSimple	Type	s	Brake
+mrole	mrole_BrakeSimple	Template	s	BrakeSimple
+mrole	mrole_BrakeSimple	Maximum Torque	n	10000
+uaz	UAZBUS_BrakeSimpleFront	Name	s	UAZBUS_BrakeSimpleFront
+uaz	UAZBUS_BrakeSimpleFront	Type	s	Brake
+uaz	UAZBUS_BrakeSimpleFront	Template	s	BrakeSimple
+uaz	UAZBUS_BrakeSimpleFront	Maximum Torque	n	1600
+uaz	UAZBUS_BrakeSimpleRear	Name	s	UAZBUS_BrakeSimpleRear
+uaz	UAZBUS_BrakeSimpleRear	Type	s	Brake
+uaz	UAZBUS_BrakeSimpleRear	Template	s	BrakeSimple
+uaz	UAZBUS_BrakeSimpleRear	Maximum Torque	n	1500
+citybus	CityBus_BrakeShafts	Name	s	CityBus_BrakeShafts
+citybus	CityBus_BrakeShafts	Type	s	Brake
+citybus	CityBus_BrakeShafts	Template	s	BrakeShafts
+citybus	CityBus_BrakeShafts	Maximum Torque	n	10000
+citybus	CityBus_BrakeShafts	Shaft Inertia	n	0.40000000000000002
+hmmwv	HMMWV_BrakeShafts	Name	s	HMMWV_BrakeShafts
+hmmwv	HMMWV_BrakeShafts	Type	s	Brake
+hmmwv	HMMWV_BrakeShafts	Template	s	BrakeShafts
+hmmwv	HMMWV_BrakeShafts	Maximum Torque	n	4000
+hmmwv	HMMWV_BrakeShafts	Shaft Inertia	n	0.40000000000000002
+man	MAN_5t_BrakeShafts	Name	s	MAN_5t_BrakeShafts
+man	MAN_5t_BrakeShafts	Type	s	Brake
+man	MAN_5t_BrakeShafts	Template	s	BrakeShafts
+man	MAN_5t_BrakeShafts	Maximum Torque	n	10000
+man	MAN_5t_BrakeShafts	Shaft Inertia	n	0.40000000000000002
+mrole	mrole_BrakeShafts	Name	s	mrole_BrakeShafts
+mrole	mrole_BrakeShafts	Type	s	Brake
+mrole	mrole_BrakeShafts	Template	s	BrakeShafts
+mrole	mrole_BrakeShafts	Maximum Torque	n	10000
+mrole	mrole_BrakeShafts	Shaft Inertia	n	0.40000000000000002
+uaz	UAZBUS_BrakeShaftsFront	Name	s	UAZBUS_BrakeShaftsFront
+uaz	UAZBUS_BrakeShaftsFront	Type	s	Brake
+uaz	UAZBUS_BrakeShaftsFront	Template	s	BrakeShafts
+uaz	UAZBUS_BrakeShaftsFront	Maximum Torque	n	1600
+uaz	UAZBUS_BrakeShaftsFront	Shaft Inertia	n	0.40000000000000002
+uaz	UAZBUS_BrakeShaftsRear	Name	s	UAZBUS_BrakeShaftsRear
+uaz	UAZBUS_BrakeShaftsRear	Type	s	Brake
+uaz	UAZBUS_BrakeShaftsRear	Template	s	BrakeShafts
+uaz	UAZBUS_BrakeShaftsRear	Maximum Torque	n	1500
+uaz	UAZBUS_BrakeShaftsRear	Shaft Inertia	n	0.40000000000000002

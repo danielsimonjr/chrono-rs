@@ -1,5 +1,5 @@
 // The chassis, wheel, simple brake and shaft brake classes of the ARTcar, BMW E90, CityBus, FEDA,
-// Gator, G500, Generic, HMMWV, Jeep Cherokee and Sedan models against the descriptions that createVehicleModels returns through Wasm:
+// Gator, G500, Generic, HMMWV, Jeep Cherokee, Sedan, MAN, mrole and UAZBUS models against the descriptions that createVehicleModels returns through Wasm:
 // the same CSV as models_parts.rs. Generator: src/tests/rust/models-parts.sh.
 // The mass, center and inertia of a chassis and of a wheel are read back from the world that
 // holds them. The brakes are read back from three vehicles of data/vehicle whose part files are
@@ -23,7 +23,16 @@ const kinds = [
     ["ARTcar", "BMW_E90", "FEDA", "Gator", "G500", "G500", "Generic", "Cherokee"]
         .map((m, i) => `${m}_BrakeShafts${m === "G500" ? ["Front", "Rear"][i - 4] : ""}`),
 ];
-const classes = kinds.flat(), kindOf = kinds.flatMap((names, k) => names.map(() => k));
+// Block of the MAN, mrole, UAZBUS, CityBus and HMMWV parts, kinds in the same order.
+const block = [
+    ["MAN_5t", "MAN_7t", "MAN_10t", "mrole", "UAZBUS"].map(m => `${m}_Chassis`),
+    ["MAN_5t", "mrole", "UAZBUS"].map(m => `${m}_Wheel`),
+    ["MAN_5t_BrakeSimple", "mrole_BrakeSimple", "UAZBUS_BrakeSimpleFront", "UAZBUS_BrakeSimpleRear"],
+    ["CityBus", "HMMWV", "MAN_5t", "mrole"].map(m => `${m}_BrakeShafts`)
+        .concat(["UAZBUS_BrakeShaftsFront", "UAZBUS_BrakeShaftsRear"]),
+];
+const classes = [...kinds.flat(), ...block.flat()];
+const kindOf = [...kinds, ...block].flatMap((names, k) => names.map(() => k % 4));
 const rows = (await readFile(new URL("models-parts.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
 assert.equal(rows.length, classes.length);

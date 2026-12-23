@@ -1,6 +1,6 @@
 //! The chassis, wheel, simple brake and shaft brake classes of the ARTcar, BMW
-//! E90, CityBus, FEDA, Gator, G500, Generic, HMMWV, Jeep Cherokee and Sedan
-//! models against their descriptions in [chrono_rs::vehicle_models], read by
+//! E90, CityBus, FEDA, Gator, G500, Generic, HMMWV, Jeep Cherokee, Sedan,
+//! MAN, mrole and UAZBUS models against their descriptions in [chrono_rs::vehicle_models], read by
 //! the existing ChassisSpec, WheelSpec, SimpleBrakeSpec and BrakeSpec readers.
 //! Generator: src/tests/rust/models-parts.sh. Columns: variant, kind (0
 //! chassis, 1 wheel, 2 simple brake, 3 shaft brake), then 23 values, zero
@@ -21,7 +21,7 @@ use chrono_rs::{
 
 const TOLERANCE: f64 = 1e-12;
 // Class and kind of each variant, in the order of the generator.
-const CLASSES: [(&str, usize); 38] = [
+const CLASSES: [(&str, usize); 56] = [
     ("ARTcar_Chassis", 0),
     ("BMW_E90_Chassis", 0),
     ("CityBus_Chassis", 0),
@@ -60,6 +60,25 @@ const CLASSES: [(&str, usize); 38] = [
     ("G500_BrakeShaftsRear", 3),
     ("Generic_BrakeShafts", 3),
     ("Cherokee_BrakeShafts", 3),
+    // Block of the MAN, mrole, UAZBUS, CityBus and HMMWV parts.
+    ("MAN_5t_Chassis", 0),
+    ("MAN_7t_Chassis", 0),
+    ("MAN_10t_Chassis", 0),
+    ("mrole_Chassis", 0),
+    ("UAZBUS_Chassis", 0),
+    ("MAN_5t_Wheel", 1),
+    ("mrole_Wheel", 1),
+    ("UAZBUS_Wheel", 1),
+    ("MAN_5t_BrakeSimple", 2),
+    ("mrole_BrakeSimple", 2),
+    ("UAZBUS_BrakeSimpleFront", 2),
+    ("UAZBUS_BrakeSimpleRear", 2),
+    ("CityBus_BrakeShafts", 3),
+    ("HMMWV_BrakeShafts", 3),
+    ("MAN_5t_BrakeShafts", 3),
+    ("mrole_BrakeShafts", 3),
+    ("UAZBUS_BrakeShaftsFront", 3),
+    ("UAZBUS_BrakeShaftsRear", 3),
 ];
 
 fn values(kind: usize, text: &str) -> Vec<f64> {
