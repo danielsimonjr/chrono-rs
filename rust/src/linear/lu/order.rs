@@ -276,18 +276,8 @@ fn closed_equal(a: &[usize], i: usize, b: &[usize], j: usize) -> bool {
     if a.len() != b.len() {
         return false;
     }
-    let mut x = a
-        .iter()
-        .copied()
-        .filter(|&v| v != j)
-        .chain([i])
-        .collect::<Vec<_>>();
-    let mut y = b
-        .iter()
-        .copied()
-        .filter(|&v| v != i)
-        .chain([j])
-        .collect::<Vec<_>>();
+    let mut x = a.iter().copied().chain([i]).collect::<Vec<_>>();
+    let mut y = b.iter().copied().chain([j]).collect::<Vec<_>>();
     x.sort_unstable();
     y.sort_unstable();
     x == y
@@ -392,6 +382,16 @@ mod tests {
                 assert_eq!(position[3 * node + r].abs_diff(first), r);
             }
         }
+    }
+
+    #[test]
+    fn identical_closed_neighbourhoods_are_equal() {
+        // 0 and 1 couple to each other and to 2: {0, 1, 2} both.
+        assert!(closed_equal(&[1, 2], 0, &[0, 2], 1));
+        // 0 couples to 1 and 2, 1 only to 0: {0, 1, 2} and {0, 1}.
+        assert!(!closed_equal(&[1, 2], 0, &[0], 1));
+        // 0 and 1 share the neighbour 2 but do not couple: {0, 2} and {1, 2}.
+        assert!(!closed_equal(&[2], 0, &[2], 1));
     }
 
     #[test]
