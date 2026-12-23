@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-CHFUNCT_H	13	missing	missing	missing — not needed: include guard.
+CHFUNCT_H	13	missing — n/a: header guard.	missing — n/a: header guard.	missing — n/a: header guard.
 ChFunctionBSpline.h	16	rust/src/spline_function.rs BSpline	createBSplineFunction	rust/tests/core_bspline.rs + rust/tests/core_bspline.mjs — Scalar B-spline law.
 ChFunctionConst.h	17	rust/src/functions.rs constant	createScalarFunctions.constant	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Constant law.
 ChFunctionConstAcc.h	18	rust/src/motion_profile.rs const_acc	createMotionProfiles.constAcc	rust/tests/core_profile.rs + rust/tests/core_profile.mjs — Constant acceleration law.

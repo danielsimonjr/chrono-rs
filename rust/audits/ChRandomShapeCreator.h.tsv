@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 class ChRandomShapeCreator	39	rust/src/particle/shape.rs Family	createEmitter.families	rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — Closed set of shapes; no user subclass.
 ChRandomShapeCreator()	41	rust/src/particle/shape.rs sample	createEmitter	rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — Particles always get a collision shape; Rust has no visual asset flag.
-virtual ~ChRandomShapeCreator()	47	missing — not needed: owned value	missing	missing — not needed: automatic cleanup.
+virtual ~ChRandomShapeCreator()	47	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 RandomGenerate(ChCoordsysd mcoords)	52	rust/src/particle/shape.rs sample	createEmitter.step	rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — Body built at the origin, then placed by the emitter.
 RandomGenerateAndCallbacks(ChCoordsysd mcoords)	56	rust/src/particle/shape.rs sample	createEmitter.step	rust/tests/mixed_emitter.rs + rust/tests/mixed_emitter.mjs — No callback step.
 class AddBodyCallback	66	missing — no user callback	missing	missing — The emitter applies the configured material itself.

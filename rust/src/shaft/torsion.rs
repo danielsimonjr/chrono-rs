@@ -45,6 +45,35 @@ impl Link {
         Some(link)
     }
 
+    /// ChShaftsTorsionSpringDamper as it steps in a compiled ChSystem with ChTimestepperEulerImplicitLinearized. The load
+    /// is stiff without an analytic Jacobian, so `ChLoadBase::Update` takes K and R by differences and leaves the load of
+    /// its last evaluation, at the speed of B plus 1e-8 rad/s (ChLoad.cpp:45-51, :419-458); the step omits `-dt R v0`; and
+    /// the load reads the stored speed of a fixed shaft. These are the quirks of [super::ElasticGear::compiled_quirks],
+    /// and the load `-(θa - θb - rest) k - (ωa - ωb) c` on A is the one of an elastic gear of ratio 1 and radius 1 m,
+    /// which this returns: [Link::compliant_gear_state] gives `GetTorque` as the torque on A. Stiffness in N m/rad,
+    /// damping in N m s/rad, rest phase in rad. [Self::torsion] steps the documented backward Euler law.
+    pub fn torsion_damper_compiled(
+        a: usize,
+        b: usize,
+        stiffness: f64,
+        damping: f64,
+        rest: f64,
+        shafts: &[Shaft],
+    ) -> Option<Self> {
+        let gear = super::ElasticGear {
+            stiffness,
+            damping,
+            radius_a: 1.,
+            ratio: 1.,
+            rest,
+            compiled_quirks: true,
+        };
+        if !valid(stiffness, damping, rest) {
+            return None;
+        }
+        Self::elastic_gear(a, b, gear, shafts)
+    }
+
     /// Evaluate the instantaneous loads at the supplied shaft state.
     pub fn torsion_state(self, shafts: &[Shaft]) -> Option<TorsionState> {
         let (a, b, stiffness, damping, rest) = match self {

@@ -50,6 +50,14 @@ fn power(q: Quat, weight: f64) -> Quat {
     from_rot_vec(rot_vec(q) * weight)
 }
 
+impl Default for RotationSpline {
+    /// ChFunctionRotationBSpline(): degree 1 through two identity rotations.
+    fn default() -> Self {
+        Self::new(1, vec![Quat::IDENTITY; 2], None, false)
+            .expect("two identity controls form a valid curve")
+    }
+}
+
 impl RotationSpline {
     /// Use degree 1–128 and unit control rotations (norm tolerance 1e-10).
     /// Signs matter. Closing replaces valid input knots with uniform knots
@@ -73,6 +81,37 @@ impl RotationSpline {
             controls: rotations,
             closed,
         })
+    }
+
+    /// ComputeKnotUfromU: map the normalized U to the knot domain
+    /// `[k[p], k[n - 1 - p]]`, without clamping.
+    pub fn knot_u_from_u(&self, u: f64) -> Option<f64> {
+        self.basis.knot_from_u(u)
+    }
+
+    /// ComputeUfromKnotU: the inverse of [Self::knot_u_from_u].
+    pub fn u_from_knot_u(&self, u: f64) -> Option<f64> {
+        self.basis.u_from_knot(u)
+    }
+
+    /// Rotations: the control rotations, with the wrapped copies of a closed curve.
+    pub fn rotations(&self) -> &[Quat] {
+        &self.controls
+    }
+
+    /// Knots: the full knot vector.
+    pub fn knots(&self) -> &[f64] {
+        self.basis.knots()
+    }
+
+    /// GetOrder: the degree p.
+    pub fn order(&self) -> usize {
+        self.basis.degree()
+    }
+
+    /// GetClosed.
+    pub fn closed(&self) -> bool {
+        self.closed
     }
 
     /// Signed rotation at normalized path coordinate s. Open curves extend

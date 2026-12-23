@@ -121,7 +121,7 @@ fn compiled_quirks_step_as_the_compiled_system() {
 }
 
 /// Without the quirks the damper acts once, as one Newton iteration of the implicit Euler method, a fixed shaft is at
-/// rest for the gear, and the force is at the state. A closed form for the first step of the outer gear: with
+/// rest for the step of the gear, and the force is at the state, where a fixed shaft turns at its stored speed. A closed form for the first step of the outer gear: with
 /// `T = k s + c (ωb - r ωa)`, the speeds solve `J (ω - ω0) = dt (τ + (r, -1) T(ω))` with `s = s0 + dt (ωb - r ωa)`.
 #[test]
 fn documented_step_is_one_newton_iteration() {
@@ -157,9 +157,9 @@ fn documented_step_is_one_newton_iteration() {
     shaft::step(&mut y, &[link], DT).unwrap();
     assert_eq!(x[0].speed, y[0].speed);
     assert_eq!((x[1].angle, x[1].speed), (0., 2.));
-    // The documented force is at the state.
+    // The documented force is at the state, with the stored speed of B (ChShaft::GetPosDt).
     let state = link.compliant_gear_state(&x).unwrap();
-    assert_eq!(state.rate, 0. - r * x[0].speed);
+    assert_eq!(state.rate, 2. - r * x[0].speed);
 }
 
 #[test]
@@ -254,8 +254,10 @@ fn checkpoint_keeps_the_quirks_and_the_pure_damper() {
 
 /// A fixed shaft keeps its stored speed after a step, as a fixed ChShaft does (the fixed B of scene 2 stays at 2 rad/s in
 /// the compiled table). The torsion load reads it at every step, as ChShaftsTorsionSpring does through
-/// `ChShaftsCouple::GetRelativePosDt` (ChShaftsCouple.h:67), and the compiled elastic gear reads it; for each other link, a
-/// fixed shaft at a stored speed of 2 rad/s leaves the free shaft and the reactions exactly as at rest.
+/// `ChShaftsCouple::GetRelativePosDt` (ChShaftsCouple.h:67), and the compiled elastic gear reads it (engines, converters
+/// and the linear clutch law read it too: shafts_fixed_speed.rs replays them against the compiled classes). For each
+/// other link of this list, whose step sees a fixed shaft at rest, a stored speed of 2 rad/s leaves the free shaft and
+/// the reactions exactly as at rest.
 #[test]
 fn a_stored_speed_of_a_fixed_shaft_moves_no_other_link() {
     let links = |s: &[Shaft]| {

@@ -30,6 +30,7 @@ fn scene(sweep: f64, gap: f64, tilt: bool) -> System {
         block.orientation = Quat::new(2. / 3., 1. / 3., -2. / 3., 0.);
     }
     let mut world = System::new(Vec3::ZERO);
+    world.set_spring_damper();
     // This test checks the analytic contact path, not the Bullet default.
     world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
     world.add_body(sheet);
@@ -105,6 +106,7 @@ fn vertex_to_edge_uses_euclidean_distance_even_at_a_large_offset() {
     for solver in [Solver::Psor, Solver::BarzilaiBorweinContact] {
         for origin in [Vec3::ZERO, Vec3::new(1e6, -2e6, 3e6)] {
             let mut world = System::new(Vec3::ZERO);
+            world.set_spring_damper();
             world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
             world.joint_solver = solver;
             assert!(world.set_nsc(Some(Nsc::default())));

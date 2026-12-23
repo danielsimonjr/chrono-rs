@@ -1,5 +1,7 @@
 //! ChWheeledVehicle::Synchronize and Advance of [crate::wheeled::WheeledVehicle]
-//! in the shared system: one vehicle at a time, replaced by each installation.
+//! in the shared system: one vehicle in a world. A second installation is
+//! refused while the bodies of the first are in the world that `reset` or an
+//! importer installed, so that repeated calls cannot fill the memory.
 use super::{
     chassis::read_parts,
     coupled::COUPLINGS,
@@ -8,19 +10,121 @@ use super::{
     WORLD,
 };
 use crate::{
+    archive::{Reader, Writer},
     math::{Frame, Quat, Vec3},
-    powertrain::ShaftPowertrainSpec,
+    powertrain::{DriveMode, ShaftPowertrainSpec},
+    shaft::checkpoint::Train,
     vehicle_core::DriverCommands,
-    wheeled::{VehicleSpec, WheeledVehicle},
+    wheeled::{ChassisLoad, VehicleSpec, WheeledVehicle},
 };
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+
+/// The installed vehicle, the number of its world (super::world_source) or
+/// None once a restore without its state left it, and the number of its
+/// installation, which a vehicle checkpoint names.
+struct Installed {
+    car: WheeledVehicle,
+    source: Option<u64>,
+    id: u64,
+}
 
 thread_local! {
-    static VEHICLE: RefCell<Option<WheeledVehicle>> = const { RefCell::new(None) };
+    static VEHICLE: RefCell<Option<Installed>> = const { RefCell::new(None) };
+    static INSTALLS: Cell<u64> = const { Cell::new(0) };
 }
 
 /// Values of [wheeled_sync_state].
 const STATE: usize = 18;
+
+/// Tag of a coupled checkpoint that carries the state of the vehicle.
+const VEHICLE_CHECKPOINT: [u8; 4] = *b"WVCP";
+
+/// Call `f` with the installed vehicle while its bodies are in its world: a
+/// new world from `reset` or an importer, or a checkpoint restore without
+/// the state of the vehicle, leaves no vehicle.
+fn with_vehicle<T>(f: impl FnOnce(&mut WheeledVehicle) -> T) -> Option<T> {
+    with_installed(|installed| f(&mut installed.car))
+}
+
+fn with_installed<T>(f: impl FnOnce(&mut Installed) -> T) -> Option<T> {
+    VEHICLE.with_borrow_mut(|slot| {
+        let installed = slot.as_mut()?;
+        let present = installed.source == Some(super::world_source())
+            && WORLD.with_borrow(|w| installed.car.body_range().end <= w.bodies().len());
+        present.then(|| f(installed))
+    })
+}
+
+/// A restore that replaced the world or the train without the state of the
+/// vehicle: the vehicle is gone, and a new one can be installed.
+pub(super) fn forget() {
+    VEHICLE.with_borrow_mut(|slot| {
+        if let Some(installed) = slot {
+            installed.source = None;
+        }
+    });
+}
+
+/// The coupled checkpoint `coupled` with the state of the vehicle in the
+/// world ([WheeledVehicle::save_state]) and the number of its installation,
+/// or `coupled` unchanged without a vehicle.
+pub(super) fn wrap_checkpoint(coupled: Vec<u8>) -> Option<Vec<u8>> {
+    let Some((id, state)) = with_installed(|i| (i.id, i.car.save_state())) else {
+        return Some(coupled);
+    };
+    let mut w = Writer::new(VEHICLE_CHECKPOINT);
+    w.bytes(&coupled)?;
+    w.i64(i64::try_from(id).ok()?)?;
+    w.bytes(&state?)?;
+    Some(w.finish())
+}
+
+/// Restore a coupled checkpoint. One of [wrap_checkpoint] with a vehicle
+/// state needs the same installation of the vehicle in this instance, its
+/// bodies in the restored world and a state that matches that world
+/// ([WheeledVehicle::restore_state]); the vehicle then continues as it was.
+/// A checkpoint without the state leaves no vehicle. Returns the body count,
+/// or -1 with everything unchanged.
+pub(super) fn load_coupled(bytes: &[u8]) -> i32 {
+    let Some(mut r) = Reader::new(bytes, VEHICLE_CHECKPOINT) else {
+        let Some((c, world, train)) = crate::coupled::Couplings::restore(bytes) else {
+            return -1;
+        };
+        let count = world.bodies().len();
+        commit(c, world, train);
+        forget();
+        return count as i32;
+    };
+    let restored = (|| {
+        let coupled = r.bytes()?;
+        let id = u64::try_from(r.i64()?).ok()?;
+        let state = r.bytes()?;
+        if !r.done() {
+            return None;
+        }
+        let (c, world, train) = crate::coupled::Couplings::restore(coupled)?;
+        VEHICLE.with_borrow_mut(|slot| {
+            let installed = slot.as_mut().filter(|i| i.id == id)?;
+            if installed.car.body_range().end > world.bodies().len() {
+                return None;
+            }
+            let mut car = installed.car.clone();
+            car.restore_state(state, &world, &train)?;
+            let count = world.bodies().len();
+            commit(c, world, train);
+            installed.car = car;
+            installed.source = Some(super::world_source());
+            Some(count)
+        })
+    })();
+    restored.map_or(-1, |count| count as i32)
+}
+
+fn commit(c: crate::coupled::Couplings, world: crate::physics::System, train: Train) {
+    WORLD.with(|slot| slot.replace(world));
+    TRAIN.with(|slot| slot.replace(train));
+    COUPLINGS.with(|slot| slot.replace(c));
+}
 
 /// The NUL-separated input of [wheeled_sync_add]: manifest, engine file,
 /// transmission file (both empty for no powertrain), then name/text pairs.
@@ -46,7 +150,8 @@ pub(super) fn read_vehicle() -> Option<(VehicleSpec, Option<ShaftPowertrainSpec>
 /// forward at `speed` m/s; the spindles start at rest. DATA receives the
 /// body count, the chassis body, the four wheels (front left to rear right),
 /// the four hub brakes, the steering actuator and 1 with a powertrain or 0.
-/// Returns the number of values, or 0 with the system unchanged.
+/// Returns the number of values, or 0 with the system unchanged, also while
+/// the bodies of an installed vehicle are in the world.
 #[no_mangle]
 pub extern "C" fn wheeled_sync_add(
     x: f64,
@@ -58,6 +163,10 @@ pub extern "C" fn wheeled_sync_add(
     qz: f64,
     speed: f64,
 ) -> usize {
+    let source = super::world_source();
+    if with_vehicle(|_| ()).is_some() {
+        return 0;
+    }
     let Some((spec, power)) = read_vehicle() else {
         return 0;
     };
@@ -87,14 +196,21 @@ pub extern "C" fn wheeled_sync_add(
         data.extend(car.car.brakes.map(|id| id as f64));
         data.push(car.car.steering.actuator() as f64);
         data.push(f64::from(u8::from(car.power.is_some())));
-        VEHICLE.set(Some(car));
+        let id = INSTALLS.get() + 1;
+        INSTALLS.set(id);
+        VEHICLE.set(Some(Installed {
+            car,
+            source: Some(source),
+            id,
+        }));
         data.len()
     })
 }
 
 /// `Synchronize` with steering in [-1, 1] and throttle, braking and clutch
 /// in [0, 1], clamped as ChDriver clamps them. False for a NaN input, no
-/// vehicle or IDs that no longer match the system, with the system unchanged.
+/// vehicle in the world or IDs that no longer match the system, with the
+/// system unchanged.
 #[no_mangle]
 pub extern "C" fn wheeled_sync_synchronize(
     steering: f64,
@@ -110,24 +226,19 @@ pub extern "C" fn wheeled_sync_synchronize(
     {
         return false;
     }
-    VEHICLE.with_borrow(|car| {
-        let Some(car) = car else {
-            return false;
-        };
+    with_vehicle(|car| {
         WORLD.with_borrow_mut(|world| {
             TRAIN.with_borrow_mut(|train| car.synchronize(world, train, &driver).is_some())
         })
     })
+    .unwrap_or(false)
 }
 
 /// `Advance` by `step` seconds. False, with the system unchanged, when the
-/// step fails or there is no vehicle.
+/// step fails or there is no vehicle in the world.
 #[no_mangle]
 pub extern "C" fn wheeled_sync_advance(step: f64) -> bool {
-    VEHICLE.with_borrow(|car| {
-        let Some(car) = car else {
-            return false;
-        };
+    with_vehicle(|car| {
         WORLD.with_borrow_mut(|world| {
             TRAIN.with_borrow_mut(|train| {
                 COUPLINGS
@@ -135,18 +246,146 @@ pub extern "C" fn wheeled_sync_advance(step: f64) -> bool {
             })
         })
     })
+    .unwrap_or(false)
+}
+
+/// `ChAutomaticTransmission::SetDriveMode`: 0 forward, 1 neutral, 2
+/// reverse; the following Synchronize calls keep it. False, with the system
+/// unchanged, for another mode, no vehicle in the world, no powertrain or a
+/// manual transmission.
+#[no_mangle]
+pub extern "C" fn wheeled_sync_drive_mode(mode: u32) -> bool {
+    let mode = match mode {
+        0 => DriveMode::Forward,
+        1 => DriveMode::Neutral,
+        2 => DriveMode::Reverse,
+        _ => return false,
+    };
+    with_vehicle(|car| TRAIN.with_borrow_mut(|train| car.set_drive_mode(train, mode).is_some()))
+        .unwrap_or(false)
+}
+
+/// `GetDriveMode`, `ParkingBrake` and the disconnect flag of the vehicle:
+/// the drive mode (0 forward, 1 neutral, 2 reverse) plus 4 when the parking
+/// brake is on and 8 after `DisconnectDriveline`; -1 without a vehicle in
+/// the world.
+#[no_mangle]
+pub extern "C" fn wheeled_sync_flags() -> i32 {
+    with_vehicle(|car| {
+        let mode = match car.drive_mode() {
+            DriveMode::Forward => 0,
+            DriveMode::Neutral => 1,
+            DriveMode::Reverse => 2,
+        };
+        mode + 4 * i32::from(car.parking_brake()) + 8 * i32::from(car.is_driveline_disconnected())
+    })
+    .unwrap_or(-1)
 }
 
 /// `DisconnectDriveline`. False without a vehicle or when the driveline IDs
 /// no longer match the shaft train.
 #[no_mangle]
 pub extern "C" fn wheeled_sync_disconnect() -> bool {
-    VEHICLE.with_borrow_mut(|car| {
-        let Some(car) = car else {
-            return false;
-        };
-        TRAIN.with_borrow_mut(|train| car.disconnect_driveline(train).is_some())
+    with_vehicle(|car| TRAIN.with_borrow_mut(|train| car.disconnect_driveline(train).is_some()))
+        .unwrap_or(false)
+}
+
+/// `Relocate((x, y), yaw)`: the reference frame moves to (x, y) m at its
+/// height with yaw `yaw` rad, the vehicle bodies with it. False, with the
+/// world unchanged, without a vehicle, for a value that is not finite or for
+/// a place where rounding would move a body by more than
+/// [crate::wheeled::RELOCATION_SPACING] in the reference frame.
+#[no_mangle]
+pub extern "C" fn wheeled_sync_relocate(x: f64, y: f64, yaw: f64) -> bool {
+    with_vehicle(|car| WORLD.with_borrow_mut(|world| car.relocate(world, [x, y], yaw).is_some()))
+        .unwrap_or(false)
+}
+
+/// `GetChassis()->SetAerodynamicDrag(cd, area, air_density)`: returns the
+/// index of the new chassis load, or -1, with the world unchanged, without a
+/// vehicle, for a value or a coefficient `½ cd area air_density` that is not
+/// finite or after [crate::wheeled::MAX_CHASSIS_LOADS] loads.
+#[no_mangle]
+pub extern "C" fn wheeled_sync_aerodynamic_drag(cd: f64, area: f64, air_density: f64) -> i32 {
+    with_vehicle(|car| {
+        WORLD.with_borrow_mut(|world| car.set_aerodynamic_drag(world, cd, area, air_density))
     })
+    .flatten()
+    .and_then(|id| i32::try_from(id).ok())
+    .unwrap_or(-1)
+}
+
+/// A chassis load in the COM frame: force (N) at a point (m) and torque
+/// (N·m). With `index` -1, `AddExternalForceTorque` adds it and the result is
+/// its index; otherwise it replaces the values of load `index` and the result
+/// is that index. -1, with the world and the vehicle unchanged, without a
+/// vehicle, for a drag or unknown index, a value that is not finite or a new
+/// load after [crate::wheeled::MAX_CHASSIS_LOADS] loads.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn wheeled_sync_external_load(
+    index: i32,
+    fx: f64,
+    fy: f64,
+    fz: f64,
+    px: f64,
+    py: f64,
+    pz: f64,
+    tx: f64,
+    ty: f64,
+    tz: f64,
+) -> i32 {
+    let load = ChassisLoad {
+        force: Vec3::new(fx, fy, fz),
+        point: Vec3::new(px, py, pz),
+        torque: Vec3::new(tx, ty, tz),
+    };
+    with_vehicle(|car| match usize::try_from(index) {
+        Ok(id) => car.set_external_load(id, load).map(|()| id),
+        Err(_) if index == -1 => WORLD.with_borrow_mut(|world| car.add_external_load(world, load)),
+        Err(_) => None,
+    })
+    .flatten()
+    .and_then(|id| i32::try_from(id).ok())
+    .unwrap_or(-1)
+}
+
+/// `LockAxleDifferential(axle, lock != 0)` with `axle` -1 for every driven
+/// axle, or `LockCentralDifferential(0, lock != 0)` when `central` is 1.
+/// False, with the train unchanged, without a vehicle, for an axle that is
+/// not driven, a driveline without a central differential or a flag above 1.
+#[no_mangle]
+pub extern "C" fn wheeled_sync_lock_differential(central: u32, axle: i32, lock: u32) -> bool {
+    if central > 1 || lock > 1 || axle < -1 {
+        return false;
+    }
+    let axle = usize::try_from(axle).ok();
+    with_vehicle(|car| {
+        TRAIN.with_borrow_mut(|train| match central {
+            1 => car.lock_central_differential(train, lock == 1).is_some(),
+            _ => car.lock_axle_differential(train, axle, lock == 1).is_some(),
+        })
+    })
+    .unwrap_or(false)
+}
+
+/// `ApplyParkingBrake(lock != 0)`: locks or frees the spindles of the axles
+/// whose suspension is not steerable. Returns 1 for a brake that is now on,
+/// 0 for one that is now off, -1 without a vehicle or when a hub joint no
+/// longer matches the world, which then stays unchanged.
+#[no_mangle]
+pub extern "C" fn wheeled_sync_parking_brake(lock: u32) -> i32 {
+    if lock > 1 {
+        return -1;
+    }
+    with_vehicle(|car| {
+        WORLD.with_borrow_mut(|world| {
+            car.apply_parking_brake(world, lock == 1)
+                .map(|()| i32::from(car.parking_brake()))
+        })
+    })
+    .flatten()
+    .unwrap_or(-1)
 }
 
 /// `GetMinTurningRadius` and `GetMaxSteeringAngle`: DATA receives the
@@ -154,10 +393,7 @@ pub extern "C" fn wheeled_sync_disconnect() -> bool {
 /// (1 when the default angle has no arcsine), or 0 without a vehicle.
 #[no_mangle]
 pub extern "C" fn wheeled_sync_limits() -> usize {
-    VEHICLE.with_borrow(|car| {
-        let Some(car) = car else {
-            return 0;
-        };
+    with_vehicle(|car| {
         DATA.with_borrow_mut(|data| {
             data.clear();
             data.push(car.min_turning_radius());
@@ -165,6 +401,7 @@ pub extern "C" fn wheeled_sync_limits() -> usize {
             data.len()
         })
     })
+    .unwrap_or(0)
 }
 
 /// DATA receives the reference frame position (m) and rotation (w, x, y, z),
@@ -175,10 +412,7 @@ pub extern "C" fn wheeled_sync_limits() -> usize {
 /// torque are 0. Returns the count, or 0 without a vehicle.
 #[no_mangle]
 pub extern "C" fn wheeled_sync_state() -> usize {
-    VEHICLE.with_borrow(|car| {
-        let Some(car) = car else {
-            return 0;
-        };
+    with_vehicle(|car| {
         WORLD.with_borrow(|world| {
             TRAIN.with_borrow(|train| {
                 let row = (|| {
@@ -211,4 +445,5 @@ pub extern "C" fn wheeled_sync_state() -> usize {
             })
         })
     })
+    .unwrap_or(0)
 }
