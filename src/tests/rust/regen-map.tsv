@@ -383,6 +383,7 @@ irrlicht-window.csv	irrlicht-window	?	-
 joint-driven-loop.csv	joint-driven-loop		cpp.csv
 joint-limited-loop.csv	joint-driven-loop	--limited	cpp.csv
 joint-lock-gear.csv	joint-lock-gear		cpp.csv
+joint-weld-turning.csv	joint-weld-turning		cpp.csv
 joint-loop.csv	joint-loop		joint-loop.csv
 joint-power.csv	joint-power		cpp.csv
 joint-prismatic-limits.csv	joint-prismatic-limits		cpp.csv
@@ -483,6 +484,7 @@ models-tires.csv	models-tires		tires.csv
 models-wishbones-forces.csv	models-wishbones		wishbones-forces.csv
 models-wishbones.csv	models-wishbones		wishbones.csv
 motor-linear.csv	motor-linear		cpp.csv
+motor-setpoint-residual.csv	motor-setpoint-residual		cpp.csv
 motor-rotation-speed.csv	motor-rotation-speed		cpp.csv
 motor-rotation-torque.csv	motor-rotation-torque		cpp.csv
 moving-emitter.csv	moving-emitter		cpp.csv
