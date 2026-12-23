@@ -104,6 +104,9 @@ const hostile = [
     { spacing: 0.01, ops: [{ op: "box", size: [0.1, 0.1, 0.1], pos: [0, 0, 0] },
         { op: "body", pos: [0, 0, 0], rot: [1, 0, 0, 0], bce: [[0, 0, 0], [1.27, 1.27, 0.63]], shapes: Array(1024).fill(sphere) }] },
 ];
+// Control: the first request with a usable spacing resolves, so the rejections come from the size.
+const control = await buildSphProblem(module, { ...hostile[0], spacing: 0.1 });
+assert.equal(control.sph.length, 11 * 11);
 for (let round = 0; round < 3; round++) {
     for (const h of hostile) {
         const start = performance.now();

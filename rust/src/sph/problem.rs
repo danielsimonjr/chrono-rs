@@ -1164,7 +1164,8 @@ pub struct FsiSetup {
     pub h: f64,
     /// Positions of `initialize` after the pruning of the bodies.
     pub markers: Markers,
-    /// The BCE markers of each body in absolute coordinates (m), and the particles removed.
+    /// The BCE markers of each body in absolute coordinates (m), and the particles removed for
+    /// each body (zero without the embedded check).
     pub body_bce: Vec<Vec<Vec3>>,
     pub removed: Vec<usize>,
 }
@@ -1241,9 +1242,11 @@ impl Problem {
                 .iter()
                 .map(|&p| reference.transform_point(p))
                 .collect();
-            if b.check_embedded {
-                removed.push(work.remove_inside(reference, &b.shapes, &abs)?);
-            }
+            removed.push(if b.check_embedded {
+                work.remove_inside(reference, &b.shapes, &abs)?
+            } else {
+                0
+            });
             body_bce.push(abs);
         }
         let markers = work.initialize()?;
@@ -1516,6 +1519,64 @@ mod tests {
         assert_eq!(props.viscosity, 0.001);
         assert_eq!(props.density, 1700.);
         assert_eq!(props.mcc_spacing, Some(p.spacing()));
+    }
+
+    #[test]
+    fn build_fsi_hands_a_small_box_to_the_fluid() {
+        let props = ParticleProperties {
+            density: 1000.,
+            viscosity: 1e-3,
+            sound_speed: 10.,
+            gravity: Vec3::new(0., 0., -9.81),
+            zero_height: None,
+            velocity: None,
+            mcc_spacing: None,
+        };
+        let settings = FluidSettings {
+            kernel: Kernel::CubicSpline,
+            eos: Eos::Tait,
+            d0_multiplier: 1.2,
+            artificial_viscosity: Some(0.03),
+            delta_sph: 0.1,
+        };
+        let shapes = vec![Shape::Box {
+            center: Vec3::ZERO,
+            rot: Quat::IDENTITY,
+            dims: Vec3::new(0.06, 0.06, 0.06),
+        }];
+        let mut p = Problem::new(Grid::Cartesian, 0.05, 2).unwrap();
+        p.construct_box(Vec3::new(0.2, 0.2, 0.2), Vec3::ZERO, ALL_SIDES)
+            .unwrap();
+        let mut system = System::new(props.gravity);
+        let id = system.add_body(Body::new(1., Vec3::new(0., 0., 0.1)).unwrap());
+        // A missing body leaves the problem and the system unchanged.
+        let (p0, n0) = (p.clone(), system.bodies().len());
+        let bad = [RigidBody {
+            id: 7,
+            shapes: shapes.clone(),
+            check_embedded: true,
+        }];
+        assert!(p.build_fsi(&mut system, &bad, &props, settings).is_err());
+        assert_eq!((&p, system.bodies().len()), (&p0, n0));
+        let bodies = [
+            RigidBody {
+                id,
+                shapes: shapes.clone(),
+                check_embedded: false,
+            },
+            RigidBody {
+                id,
+                shapes,
+                check_embedded: true,
+            },
+        ];
+        let s = p.build_fsi(&mut system, &bodies, &props, settings).unwrap();
+        assert_eq!(s.removed.len(), 2);
+        assert_eq!(s.removed[0], 0);
+        assert!(s.removed[1] > 0);
+        assert_eq!(s.fluid.particles().len(), 125 - s.removed[1]);
+        assert_eq!(s.body_bce[0], s.body_bce[1]);
+        assert!(system.body(s.ground).unwrap().fixed);
     }
 
     #[test]
