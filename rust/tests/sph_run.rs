@@ -183,6 +183,7 @@ fn build(
         velocity: None,
         mcc_spacing: (c.problem == Physics::Crm && c.granular.rheology == Rheology::Mcc)
             .then_some(d0),
+        base_pressure: c.base_pressure,
     };
     let bodies: Vec<ProblemBody> = match shape {
         Some(s) => {

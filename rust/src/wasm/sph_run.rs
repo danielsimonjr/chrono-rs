@@ -163,6 +163,7 @@ fn create(input: &[f64]) -> Option<(System, Option<CrmTerrain>)> {
         zero_height: (h[1] != 0.).then_some(h[2]),
         velocity: Some(v3(&h[3..6])),
         mcc_spacing: mcc.then_some(c.d0),
+        base_pressure: c.base_pressure,
     };
     let rows = &input[head_len..];
     let (body_rows, shape_rows) = rows.split_at(BODY_WIDTH * n_bodies);

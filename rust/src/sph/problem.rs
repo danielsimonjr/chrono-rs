@@ -186,8 +186,12 @@ pub struct ParticleProperties {
     /// Initial velocity (m/s).
     pub velocity: Option<Vec3>,
     /// Initial spacing (m) of a CRM problem with the MCC rheology: the pressure is at least
-    /// `rho g d0 / 4` and the consolidation pressure is 1.01 times the pressure.
+    /// `rho g d0 / 4` and the consolidation pressure is 1.01 times the pressure. Without a
+    /// zero height the pressure is 1e3 Pa (the default `ParticlePropertiesCallback`).
     pub mcc_spacing: Option<f64>,
+    /// `GetBasePressure` (Pa), added to the hydrostatic pressure below the zero height after the
+    /// density is set (DepthPressurePropertiesCallback).
+    pub base_pressure: f64,
 }
 
 impl ParticleProperties {
@@ -202,10 +206,12 @@ impl ParticleProperties {
             consolidation_pressure: 0.,
         };
         if let Some(zero) = self.zero_height {
+            // DepthPressurePropertiesCallback::set.
             let gz = self.gravity.z.abs();
             let c2 = self.sound_speed * self.sound_speed;
             let mut p0 = self.density * gz * (zero - pos.z);
             s.density = self.density + p0 / c2;
+            p0 += self.base_pressure;
             if let Some(d0) = self.mcc_spacing {
                 if gz <= 0. {
                     return None;
@@ -215,6 +221,11 @@ impl ParticleProperties {
             }
             s.pressure = p0;
             s.tau_diag = -p0;
+        } else if self.mcc_spacing.is_some() {
+            // ParticlePropertiesCallback::set for a Cam-Clay problem.
+            s.pressure = 1e3;
+            s.consolidation_pressure = 1.01 * s.pressure;
+            s.tau_diag = -s.pressure;
         }
         if let Some(v) = self.velocity {
             s.velocity = v;
@@ -1107,6 +1118,7 @@ impl Problem {
             zero_height,
             velocity: d.initial_velocity,
             mcc_spacing: mcc.then_some(d.sph.initial_spacing),
+            base_pressure: 0.,
         };
         Ok((p, props))
     }
@@ -1551,6 +1563,7 @@ mod tests {
             zero_height: None,
             velocity: None,
             mcc_spacing: None,
+            base_pressure: 0.,
         };
         let settings = FluidSettings {
             kernel: Kernel::CubicSpline,
@@ -1609,6 +1622,7 @@ mod tests {
             zero_height: Some(1.),
             velocity: Some(Vec3::new(1., 0., 0.)),
             mcc_spacing: None,
+            base_pressure: 0.,
         };
         let s = props.state(Vec3::new(0., 0., 0.25)).unwrap();
         assert!((s.pressure - 1000. * 9.81 * 0.75).abs() < 1e-9);
@@ -1622,5 +1636,52 @@ mod tests {
         let s = mcc.state(Vec3::new(0., 0., 1.)).unwrap();
         assert!((s.pressure - 1000. * 9.81 * 0.01).abs() < 1e-12);
         assert!((s.consolidation_pressure - 1.01 * s.pressure).abs() < 1e-12);
+    }
+
+    /// DepthPressurePropertiesCallback::set adds the base pressure after the density (exact
+    /// products of powers of two here), and the default ParticlePropertiesCallback::set gives a
+    /// Cam-Clay particle p0 = 1e3 Pa and pc = 1.01 p0, a fluid particle p0 = 0 without the base
+    /// pressure (ChFsiFluidSystemSPH.h:446-459 and :871-894).
+    #[test]
+    fn base_pressure_and_the_default_cam_clay_state() {
+        let depth = ParticleProperties {
+            density: 1024.,
+            viscosity: 1e-3,
+            sound_speed: 16.,
+            gravity: Vec3::new(0., 0., -8.),
+            zero_height: Some(1.),
+            velocity: None,
+            mcc_spacing: None,
+            base_pressure: 512.,
+        };
+        let s = depth.state(Vec3::new(0., 0., 0.5)).unwrap();
+        // p0 = 1024 * 8 * 0.5 = 4096, rho = 1024 + 4096 / 256 = 1040, p0 += 512.
+        assert_eq!((s.density, s.pressure, s.tau_diag), (1040., 4608., -4608.));
+        // The Cam-Clay floor applies to the pressure with its base: rho g d0 / 4 = 1024 at d0 = 0.5.
+        let floor = ParticleProperties {
+            mcc_spacing: Some(0.5),
+            base_pressure: 0.,
+            ..depth
+        };
+        let s = floor.state(Vec3::new(0., 0., 1.)).unwrap();
+        assert_eq!(
+            (s.pressure, s.consolidation_pressure),
+            (1024., 1.01 * 1024.)
+        );
+        let default = ParticleProperties {
+            zero_height: None,
+            ..depth
+        };
+        let s = default.state(Vec3::ZERO).unwrap();
+        assert_eq!((s.density, s.pressure, s.tau_diag), (1024., 0., 0.));
+        let mcc = ParticleProperties {
+            mcc_spacing: Some(0.01),
+            ..default
+        };
+        let s = mcc.state(Vec3::ZERO).unwrap();
+        assert_eq!(
+            (s.density, s.pressure, s.consolidation_pressure, s.tau_diag),
+            (1024., 1e3, 1.01 * 1e3, -1e3)
+        );
     }
 }

@@ -1155,6 +1155,7 @@ mod tests {
             zero_height: Some(0.2),
             velocity: None,
             mcc_spacing: None,
+            base_pressure: 0.,
         }
     }
 

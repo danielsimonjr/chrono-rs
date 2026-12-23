@@ -86,6 +86,7 @@ fn main() {
         zero_height: Some(0.08),
         velocity: Some(Vec3::ZERO),
         mcc_spacing: None,
+        base_pressure: 0.,
     };
     let relocated = DefaultProperties {
         rho0,
