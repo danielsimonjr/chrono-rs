@@ -25,7 +25,7 @@ pub use crate::mbs_yaml::utils::{FileHandler, OutputSettings, VisualSettings};
 pub use mbs::{Mbs, StepCallback};
 pub use partner::{OutputProbe, Probe, ProbeOptions, Script, ScriptedPartner, Trace};
 pub use report::{
-    reset_compiled_frame_counters, OutputDb, RenderFrame, MAX_MESSAGES, MAX_PATH,
+    reset_compiled_frame_counters, OutputDb, RenderFrame, MAX_MESSAGES, MAX_PATH, MAX_RENDER_BYTES,
     MAX_RENDER_FRAMES, OUTPUT_STEM,
 };
 pub use tdpf::Tdpf;
@@ -813,7 +813,8 @@ impl<P: Participant> Adapter<P> {
     pub fn image_dir(&self) -> &str {
         &self.report.image_dir
     }
-    /// The render schedule: the frames that the run-time visualization draws.
+    /// The render schedule: the frames that the run-time visualization draws
+    /// (at most [MAX_RENDER_FRAMES] frames and [MAX_RENDER_BYTES] bytes).
     pub fn render_frames(&self) -> &[RenderFrame] {
         &self.report.frames
     }
