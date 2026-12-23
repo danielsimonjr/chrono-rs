@@ -1,7 +1,7 @@
 //! WebAssembly access to `crate::field::heat`: thermal materials, the older
 //! scalar continua and the heat loaders on tetrahedra.
 use super::field_stress::{
-    count, mesh, parse, MAX_MODEL_OUTPUT, MAX_MODEL_VALUES, MAX_NEWTON_TOTAL,
+    count, mesh, parse, within_work, MAX_MODEL_OUTPUT, MAX_MODEL_VALUES, MAX_NEWTON_TOTAL,
 };
 use super::geometry::{DATA, INPUT};
 use crate::constrained_hht::ImplicitSettings;
@@ -336,11 +336,17 @@ fn thermal_model(
         }
         let v = values(MAX_MODEL_VALUES)?;
         let (n, (nodes, elements, mut rest)) = mesh(&v, 6, true)?;
+        if !within_work(steps * max_iterations, n) {
+            return None;
+        }
         let loads = element_loads(&mut rest)?;
         let material = thermal_material(&mut rest)?;
         let links = if with_links {
             let (&k, tail) = rest.split_first()?;
             let k = count(k, MAX_LINKS)?;
+            if !within_work(steps * max_iterations, n + k) {
+                return None;
+            }
             let (list, tail) = tail.split_at_checked(k.checked_mul(5)?)?;
             rest = tail;
             list.as_chunks::<5>()
@@ -454,6 +460,10 @@ pub extern "C" fn field_thermo_model(
         }
         let v = values(MAX_MODEL_VALUES)?;
         let (n, (nodes, elements, mut rest)) = mesh(&v, 10, true)?;
+        // The temperature and the position solves of each iteration.
+        if !within_work(steps * max_iterations, 4 * n) {
+            return None;
+        }
         let loads = element_loads(&mut rest)?;
         let (head, mut rest) = rest.split_at_checked(7)?;
         let thermal = thermal_material(&mut rest)?;

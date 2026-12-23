@@ -14045,7 +14045,8 @@ export async function createFieldStressMaterial(source) {
         // committed plastic strain [xx, yy, zz, xy, yz, xz] (engineering shear)
         // of each plastic part, A before B. Each solve commits the point data of
         // its final state; compiledQuirks commits the trial of the last residual,
-        // as the compiled solvers do.
+        // as the compiled solvers do. One call takes at most 6e8 iterations
+        // times the square of the unknowns (3 per node).
         newton(material, nodes, elements, { fixed = [], loads = [], gravity = null, density = 0,
             operations = [], compiledQuirks = false } = {}) {
             const kinds = { static: 1, residual: 2, implicit: 3, implicitStrict: 4, linear: 5, linearized: 6 };

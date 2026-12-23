@@ -7270,11 +7270,14 @@ to 5 points). `residual` gives the system residual per node.
 LU, so repeated calls converge as a modified Newton method.
 `step_euler_implicit_linearized` is one step of
 ChTimestepperEulerImplicitLinearized with the consistent mass. A failed
-solve leaves the state unchanged. At most 4,000 nodes, 2,000 elements and
-1 million stored factor entries bound one solve. Through WebAssembly the
-largest accepted model measured, 70 × 4 × 4 hexahedra with the plastic
-material, peaks at 55 to 63 MiB (the allocator layout moves it between
-builds), and a block refused by the factor limit at 40 MiB (`rust/tests/field_memory.mjs`). The
+solve leaves the state unchanged. The sparse LU factors in the
+approximate minimum degree order of the system, so its fill follows the
+mesh and not the node numbers. At most 4,000 nodes, 2,000 elements and
+2 million stored factor entries bound one solve. Through WebAssembly a
+block of 70 × 4 × 4 hexahedra with the plastic material is accepted and a
+cube of 11 × 11 × 11 is refused, both below 96 MiB
+(`rust/tests/field_memory.mjs`), and one call of the Newton exports takes
+at most 6e8 solves times the square of the unknowns. The
 [field-model](PARITY.md) replay compares a static and two 50-step
 transient runs of a compiled ChSystemNSC within 1e-11.
 
@@ -7379,11 +7382,9 @@ temperature field. The field is first order, so the link holds at the
 velocity level: each Newton iteration of EULER_IMPLICIT adds dt Cqᵀ L to
 the residual, tests dt |C| with it and solves the saddle-point system
 [H Cqᵀ; Cq 0] for the change of temperature and multiplier; the multipliers
-restart from zero each step. Each link row follows the last of its nodes in
-that system, so the band of the conduction matrix bounds its fill: 2,000
-nodes held by 2,000 chained links solve in 14 MiB of WebAssembly memory
-(`field_memory.mjs`), where rows placed after all temperatures exceed the
-factor limit from about 500 links. `link_reaction` is the heat the link puts into
+restart from zero each step. The fill-reducing order of the factorization
+places the link rows: 2,000 nodes held by 2,000 chained links solve within
+the factor limit (`field_memory.mjs`). `link_reaction` is the heat the link puts into
 its node. Two reports of the class disagree with its own equations:
 ChLinkField::GetReactionOnNode returns −react (the pair's node 1 gets
 +react), and ChLinkFieldField::GetConstraintViolation adds the offset that

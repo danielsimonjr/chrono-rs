@@ -527,3 +527,55 @@ fn every_solve_commits_the_point_data_of_its_final_state() {
         assert!(q.point_data(0).unwrap().iter().all(|&p| p == 0.), "{i}");
     }
 }
+
+#[test]
+fn the_factorization_does_not_depend_on_the_node_numbering() {
+    // A 40 × 4 × 4 block of hexahedra whose node numbers are scattered by
+    // a stride: in the natural order of the numbers the band spans the
+    // whole system and the factors fill past MAX_FACTOR_ENTRIES; the
+    // fill-reducing order of the factorization follows the mesh instead.
+    let (a, b, c) = (40, 4, 4);
+    let count = (a + 1) * (b + 1) * (c + 1);
+    // 97 is prime to 1025 nodes, so the numbers are a permutation.
+    let stride = 97;
+    let number = |i: usize, j: usize, k: usize| ((i * (b + 1) + j) * (c + 1) + k) * stride % count;
+    let mut m = DeformationModel::new(neo()).unwrap();
+    let mut at = vec![Vec3::ZERO; count];
+    for i in 0..=a {
+        for j in 0..=b {
+            for k in 0..=c {
+                at[number(i, j, k)] = Vec3::new(0.1 * i as f64, 0.1 * j as f64, 0.1 * k as f64);
+            }
+        }
+    }
+    for &p in &at {
+        m.add_node(p).unwrap();
+    }
+    for i in 0..a {
+        for j in 0..b {
+            for k in 0..c {
+                let n = |di, dj, dk| number(i + di, j + dj, k + dk);
+                m.add_hexahedron([
+                    n(0, 0, 0),
+                    n(1, 0, 0),
+                    n(1, 1, 0),
+                    n(0, 1, 0),
+                    n(0, 0, 1),
+                    n(1, 0, 1),
+                    n(1, 1, 1),
+                    n(0, 1, 1),
+                ])
+                .unwrap();
+            }
+        }
+    }
+    for j in 0..=b {
+        for k in 0..=c {
+            m.set_fixed(number(0, j, k), true).unwrap();
+        }
+    }
+    m.set_load(number(a, b, c), Vec3::new(0., -10., 0.))
+        .unwrap();
+    m.solve_static_linear().unwrap();
+    assert!(m.positions()[number(a, b, c)].y < 0.4);
+}

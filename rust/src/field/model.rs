@@ -45,13 +45,14 @@ pub const MAX_NODES: usize = 4_000;
 /// Most elements of one model.
 pub const MAX_ELEMENTS: usize = 2_000;
 /// Most stored entries of the sparse LU factors, fill-in included. The
-/// elimination keeps the entries in ordered maps, several times the 16
-/// bytes of each entry of the final factors. Measured through
-/// WebAssembly, the largest accepted block of hexahedra peaks at 55 to 63
-/// MiB (the allocator layout moves it between builds) and
-/// a refused one at 40 MiB (rust/tests/field_memory.mjs); 1.5 million
-/// entries reached 92 MiB.
-pub const MAX_FACTOR_ENTRIES: usize = 1_000_000;
+/// solves factor in the approximate minimum degree order of the system,
+/// so the fill follows the mesh and not the node numbers. Measured through
+/// WebAssembly (rust/tests/field_memory.mjs), an accepted cube of 2.9
+/// million entries peaks at 58 MiB, but a factorization that passes its
+/// predicted fill grows its arrays by doubling, and with a limit of 3
+/// million a refused cube of 11 × 11 × 11 hexahedra reached 91 MiB; with
+/// this limit the same refusal stays below 96 MiB.
+pub const MAX_FACTOR_ENTRIES: usize = 2_000_000;
 /// Most gravity integration points per axis (hexahedra) or the highest
 /// tetrahedron rule order.
 pub const MAX_GRAVITY_POINTS: usize = 5;
@@ -533,7 +534,7 @@ impl DeformationModel {
 
     fn solve(matrix: &CsrMatrix, rhs: &[f64]) -> Result<Vec<f64>, Error> {
         let lu = matrix
-            .factor_lu_with_limit(MAX_FACTOR_ENTRIES)
+            .factor_lu_ordered(MAX_FACTOR_ENTRIES)
             .map_err(|_| Error::SolveFailed)?;
         let x = lu.solve(rhs).map_err(|_| Error::SolveFailed)?;
         if x.iter().all(|v| v.is_finite()) {

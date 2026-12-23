@@ -462,7 +462,7 @@ impl ThermalModel {
 
 fn solve(matrix: &CsrMatrix, rhs: &[f64]) -> Result<Vec<f64>, Error> {
     let lu = matrix
-        .factor_lu_with_limit(MAX_FACTOR_ENTRIES)
+        .factor_lu_ordered(MAX_FACTOR_ENTRIES)
         .map_err(|_| Error::SolveFailed)?;
     let x = lu.solve(rhs).map_err(|_| Error::SolveFailed)?;
     if x.iter().all(|v| v.is_finite()) {
@@ -539,57 +539,28 @@ impl Implicit for ThermalModel {
             return solve(&self.assemble(&offsets, size, dt, 1.)?, rhs);
         }
         // [H Cqᵀ; Cq 0] [Ds; y] = [R; −C], then Dl = −y and L += Dl / dt.
-        // Each link row follows the last of its nodes, so the band of the
-        // conduction matrix also bounds the fill of the constraint rows (a
-        // chain of links along the nodes keeps it narrow).
+        // The link rows follow the temperatures; the fill-reducing order of
+        // the factorization places them.
         let total = size + self.links.len();
-        let mut after: Vec<Vec<usize>> = vec![Vec::new(); size];
-        let mut columns = Vec::with_capacity(self.links.len());
+        let mut triplets = self.triplets(&offsets, dt, 1., 4 * self.links.len())?;
         for (j, link) in self.links.iter().enumerate() {
             let (terms, count, _) = link.terms(0.);
-            let mut entries = [(0, 0.); 2];
-            for (e, &(n, q)) in entries.iter_mut().zip(&terms[..count]) {
-                *e = (offsets[n].ok_or(Error::InvalidInput)?, q);
-            }
-            let last = entries[..count].iter().map(|e| e.0).max().unwrap_or(0);
-            after[last].push(j);
-            columns.push((entries, count));
-        }
-        let mut node_at = vec![0; size];
-        let mut link_at = vec![0; self.links.len()];
-        let mut next = 0;
-        for (o, links) in after.iter().enumerate() {
-            node_at[o] = next;
-            next += 1;
-            for &j in links {
-                link_at[j] = next;
-                next += 1;
-            }
-        }
-        let mut triplets: Vec<(usize, usize, f64)> = self
-            .triplets(&offsets, dt, 1., 4 * self.links.len())?
-            .into_iter()
-            .map(|(i, j, v)| (node_at[i], node_at[j], v))
-            .collect();
-        for (j, (entries, count)) in columns.iter().enumerate() {
-            for &(o, q) in &entries[..*count] {
-                triplets.push((node_at[o], link_at[j], q));
-                triplets.push((link_at[j], node_at[o], q));
+            for &(n, q) in &terms[..count] {
+                let o = offsets[n].ok_or(Error::InvalidInput)?;
+                triplets.push((o, size + j, q));
+                triplets.push((size + j, o, q));
             }
         }
         let kkt = CsrMatrix::from_triplets(total, triplets).map_err(|_| Error::SolveFailed)?;
-        let mut b = vec![0.; total];
-        for (i, &at) in node_at.iter().enumerate() {
-            b[at] = rhs[i];
-        }
-        for (j, &at) in link_at.iter().enumerate() {
-            b[at] = -rhs[size + j] / dt;
+        let mut b = rhs.to_vec();
+        for v in &mut b[size..] {
+            *v /= -dt;
         }
         let x = solve(&kkt, &b)?;
-        for (l, &at) in self.multipliers.iter_mut().zip(&link_at) {
-            *l -= x[at] / dt;
+        for (l, y) in self.multipliers.iter_mut().zip(&x[size..]) {
+            *l -= y / dt;
         }
-        Ok(node_at.iter().map(|&at| x[at]).collect())
+        Ok(x[..size].to_vec())
     }
     fn begin_step(&mut self) {
         self.multipliers.fill(0.);

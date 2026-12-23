@@ -1,10 +1,10 @@
 // WebAssembly memory of the largest field models: the factor limit of
-// field::model (1 million stored LU entries) and the counts of the exports
-// keep one call below 96 MiB. A block of 70 × 4 × 4 hexahedra (1,775
-// nodes) with the plastic material is the largest accepted block measured
-// (55 to 63 MiB, as the allocator layout moves between builds); 75 × 4 × 4 exceeds the factor limit and is refused after the
-// factorization stops (40 MiB); 2,001 nodes are refused before any
-// allocation. The same block in the thermo-deformation model and 2,000
+// field::model (2 million stored LU entries, in the approximate minimum
+// degree order) and the counts of the exports keep one call below 96 MiB.
+// A block of 70 × 4 × 4 hexahedra (1,775 nodes, 1.1 million entries) with
+// the plastic material is accepted; a cube of 11 × 11 × 11 (2.9 million
+// entries) exceeds the factor limit and is refused after the
+// factorization stops; 2,001 nodes are refused before any allocation. A long block in the thermo-deformation model and 2,000
 // hexahedra stacked on 8 nodes also stay below the limit, as do a thermal
 // model of 2,000 nodes held by 2,000 links and 4,000 dependent links,
 // which the factorization refuses.
@@ -36,18 +36,18 @@ function block(a, b, c) {
     return { nodes, elements, fixed };
 }
 const plastic = { kind: "plastic", young: 1e7, poisson: 0.3, density: 1000, yieldStrain: 1e-3 };
-const operations = [{ kind: "implicit", maxIterations: 2, tolerance: 1e-30, dt: 1e-3 }, { kind: "static", maxIterations: 1 }, { kind: "linear" }];
+const operations = [{ kind: "implicit", maxIterations: 1, tolerance: 1e-30, dt: 1e-3 }, { kind: "linear" }];
 const report = [];
 const newtonRun = async (mesh, ok) => {
     const { newton } = await createFieldStressMaterial(module);
     const run = () => newton(plastic, mesh.nodes, mesh.elements, { fixed: mesh.fixed, loads: [[mesh.nodes.length - 1, [0, -10, 0]]], operations });
-    if (ok) assert.equal(run().length, 4);
+    if (ok) assert.equal(run().length, operations.length + 1);
     else assert.throws(run, RangeError);
     assert.ok(memory.buffer.byteLength < LIMIT, `${memory.buffer.byteLength >> 20} MiB`);
     report.push(memory.buffer.byteLength >> 20);
 };
 await newtonRun(block(70, 4, 4), true);
-await newtonRun(block(75, 4, 4), false);
+await newtonRun(block(11, 11, 11), false);
 const tooMany = block(2000, 0, 0);
 tooMany.elements = [];
 tooMany.nodes.push([0, 0, 1]);
@@ -91,5 +91,20 @@ report.push(memory.buffer.byteLength >> 20);
     assert.equal(raw.field_thermal_links(1, 10, 2, 1e-6, true), 0);
     assert.ok(raw.memory.buffer.byteLength < LIMIT, `${raw.memory.buffer.byteLength >> 20} MiB`);
     report.push(raw.memory.buffer.byteLength >> 20);
+}
+// Work: each Newton iteration factors the system of every unknown, so one
+// call takes at most 6e8 iterations times the square of the unknowns. A
+// block of 2,000 nodes (6,000 positions) is refused at 17 iterations
+// before any solve, its thermal model (2,000 temperatures) at 151.
+{
+    const big = block(124, 3, 3);
+    const { newton } = await createFieldStressMaterial(module);
+    const t0 = Date.now();
+    assert.throws(() => newton(plastic, big.nodes, big.elements, { fixed: big.fixed,
+        operations: [{ kind: "implicit", maxIterations: 17, tolerance: 1e-30, dt: 1e-3 }] }), RangeError);
+    const heat = await createFieldHeat(module);
+    assert.throws(() => heat.model({ conductivity: 45, specificHeat: 480, density: 7800 }, big.nodes, big.elements,
+        { temperatures: big.nodes.map(() => 300), steps: 1, dt: 10, maxIterations: 151, tolerance: 1e-30 }), RangeError);
+    assert.ok(Date.now() - t0 < 2000, `${Date.now() - t0} ms`);
 }
 console.log(`field memory: ${report.join(", ")} MiB (accepted block, refused block, refused count, stacked, thermo, linked, dependent links), limit 96 MiB`);

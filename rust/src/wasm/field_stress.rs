@@ -242,7 +242,7 @@ pub extern "C" fn field_deformation_element(
 /// Largest model input, in f64 values (8 MiB).
 pub const MAX_MODEL_VALUES: usize = 1 << 20;
 /// Most nodes and elements of one model through WebAssembly; with the
-/// factor limit of `field::model` one call peaks at 55 MiB in the largest
+/// factor limit of `field::model` one call peaks at 58 MiB in the largest
 /// accepted model measured (rust/tests/field_memory.mjs).
 pub const MAX_MODEL_NODES: usize = 2000;
 /// Largest model output, in f64 values (8 MiB).
@@ -346,6 +346,7 @@ pub extern "C" fn field_deformation_model(
         let states = statics.checked_add(steps)?.checked_add(1)?;
         let width = 1 + 9 * m.node_count();
         if states.checked_mul(width)? > MAX_MODEL_OUTPUT
+            || !within_work(states - 1, 3 * m.node_count())
             || (steps > 0 && !(dt.is_finite() && dt > 0.))
         {
             return None;
@@ -382,6 +383,20 @@ pub extern "C" fn field_deformation_model(
 pub const MAX_NEWTON_OPERATIONS: usize = 1_000;
 /// Most Newton iterations summed over the operations of one call.
 pub const MAX_NEWTON_TOTAL: usize = 10_000;
+/// Most linear solves times the square of the unknowns (temperatures and
+/// links of a thermal model, three per node of a deformation model, four
+/// per node of a thermo-deformation model) of one call: each solve
+/// assembles and factors the system of every unknown, so a deformation
+/// model of 2,000 nodes takes at most 16 solves, one of 13 nodes the
+/// 10,000 iterations of [MAX_NEWTON_TOTAL].
+pub const MAX_NEWTON_WORK: usize = 600_000_000;
+
+pub(super) fn within_work(solves: usize, unknowns: usize) -> bool {
+    solves
+        .checked_mul(unknowns.max(1))
+        .and_then(|w| w.checked_mul(unknowns.max(1)))
+        .is_some_and(|w| w <= MAX_NEWTON_WORK)
+}
 
 /// ChFEModelDeformation over a mesh, solved by the Newton loops of a
 /// ChSystem. Input: `operations` records of 8 values, then the model as for
@@ -425,6 +440,9 @@ pub extern "C" fn field_deformation_newton(operations: usize, compiled_quirks: b
             return None;
         }
         let mut m = model(values, compiled_quirks)?;
+        if !within_work(total, 3 * m.node_count()) {
+            return None;
+        }
         let points: usize = (0..m.element_count())
             .map(|e| m.point_data(e).map_or(0, <[f64]>::len))
             .sum();
