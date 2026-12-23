@@ -28,6 +28,9 @@ for (const [i, text] of files.entries()) {
     if (i >= 7) {
         // C++ writes the members before an unknown name (7) and wraps psi_T -1 (8); the port rejects both.
         await assert.rejects(parseDemJson(source, text), RangeError);
+        // compiledQuirks gives the wrapped psi_T of the C++.
+        if (i === 8)
+            assert.deepEqual((await parseDemJson(source, text, { compiledQuirks: true })).values, rows[i].slice(2));
         continue;
     }
     const p = await parseDemJson(source, text);
@@ -51,9 +54,11 @@ await assert.rejects(parseDemJson(source, largest + " "), RangeError);
         new Uint8Array(raw.memory.buffer, at, bytes.length).set(bytes);
     };
     put('{"box_X": 5}');
-    assert.equal(raw.dem_parse_json(), 42);
+    assert.equal(raw.dem_parse_json(0), 42);
+    // A quirks value above 1 is refused and keeps the output.
+    assert.equal(raw.dem_parse_json(2), 0);
     put('{"run_mode": "x"}');
-    assert.equal(raw.dem_parse_json(), 0);
+    assert.equal(raw.dem_parse_json(0), 0);
     const kept = new Float64Array(raw.memory.buffer, raw.output_buffer() >>> 0, 42);
     assert.equal(kept[2], 5);
     assert.ok(raw.memory.buffer.byteLength <= 96 << 20, `${raw.memory.buffer.byteLength >> 20} MiB`);

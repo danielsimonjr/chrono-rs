@@ -16,13 +16,18 @@ thread_local! {
 /// ParseJSON of ChDemJsonParser.h on the settings text in INPUT (at most
 /// `dem::json::MAX_TEXT` bytes) from value-initialized parameters. Writes
 /// the 42 values of `SimulationParameters::values` and returns their count,
-/// or 0 for a rejected text, with the output buffer unchanged.
+/// or 0 for a rejected text, with the output buffer unchanged. `quirks` 1
+/// wraps a negative psi factor as the C++ does, 0 rejects it; another value
+/// returns 0.
 #[no_mangle]
-pub extern "C" fn dem_parse_json() -> usize {
+pub extern "C" fn dem_parse_json(quirks: u32) -> usize {
+    if quirks > 1 {
+        return 0;
+    }
     let values = INPUT.with_borrow(|bytes| {
         let text = std::str::from_utf8(bytes).ok()?;
         let mut params = crate::dem::json::SimulationParameters::default();
-        crate::dem::json::parse_json(text, &mut params).ok()?;
+        crate::dem::json::parse_json_with(text, &mut params, quirks == 1).ok()?;
         Some(params.values())
     });
     let Some(values) = values else {

@@ -10842,17 +10842,18 @@ const demUnitWidths = [1, 1, 1, 1, 1, 1, 1, 1, 3, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 
 // ParseJSON of ChDemJsonParser.h on the text of a settings file such as
 // data/dem/repose.json (at most 1 MiB; comments allowed). Members of another
 // type are skipped, an unknown enumeration name or a negative psi rejects the
-// text. Enumerations are their C++ values; output_dir and checkpoint_file are
-// the byte lengths of the paths. See rust/src/dem/json.rs.
-export async function parseDemJson(source, text) {
+// text; compiledQuirks wraps a negative psi to 2^32 + value as the C++ does.
+// Enumerations are their C++ values; output_dir and checkpoint_file are the
+// byte lengths of the paths. See rust/src/dem/json.rs.
+export async function parseDemJson(source, text, { compiledQuirks = false } = {}) {
     const wasm = await instantiate(source);
-    check(typeof text === "string");
+    check(typeof text === "string" && typeof compiledQuirks === "boolean");
     const bytes = new TextEncoder().encode(text);
     check(bytes.length <= 1 << 20);
     const at = wasm.input_buffer(bytes.length) >>> 0;
     check(at !== 0 || bytes.length === 0);
     if (bytes.length) new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
-    const size = wasm.dem_parse_json();
+    const size = wasm.dem_parse_json(compiledQuirks ? 1 : 0);
     check(size === 42);
     const v = Array.from(geometryResult(wasm, size));
     return { sphereRadius: v[0], sphereDensity: v[1], box: v.slice(2, 5), timeIntegrator: v[5], stepSize: v[6],

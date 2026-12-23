@@ -187,8 +187,20 @@ pub const MAX_TEXT: usize = 1 << 20;
 
 /// `ParseJSON(json_file, params)` on the text of the file. Comments are
 /// allowed (`kParseCommentsFlag`). A negative `psi_T` or `psi_L`, which the
-/// C++ wraps into an unsigned value above 2^31, is rejected.
+/// C++ wraps into an unsigned value above 2^31 (ChDemJsonParser.h:319, 323),
+/// is rejected; [parse_json_with] with `compiled_quirks` gives the wrapped
+/// value.
 pub fn parse_json(text: &str, params: &mut SimulationParameters) -> Result<(), ParseError> {
+    parse_json_with(text, params, false)
+}
+
+/// [parse_json], with the psi factors of the C++ when `compiled_quirks` is
+/// true: a negative `psi_T` or `psi_L` becomes `2^32 + value`.
+pub fn parse_json_with(
+    text: &str,
+    params: &mut SimulationParameters,
+    compiled_quirks: bool,
+) -> Result<(), ParseError> {
     if text.len() > MAX_TEXT {
         return Err(ParseError::Syntax);
     }
@@ -284,7 +296,11 @@ pub fn parse_json(text: &str, params: &mut SimulationParameters) -> Result<(), P
     }
     for (key, out) in [("psi_T", &mut p.psi_t), ("psi_L", &mut p.psi_l)] {
         if let Some(v) = int(key) {
-            *out = u32::try_from(v).map_err(|_| ParseError::Invalid(key))?;
+            *out = if compiled_quirks {
+                v as u32
+            } else {
+                u32::try_from(v).map_err(|_| ParseError::Invalid(key))?
+            };
         }
     }
     single("psi_R", &mut p.psi_r);

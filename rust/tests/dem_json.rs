@@ -1,7 +1,9 @@
 //! ParseJSON of ChDemJsonParser.h on the settings files of data/dem and four
 //! more files, against dem-json.csv. Values are copied or rounded once to
 //! single precision, so they must agree exactly.
-use chrono_rs::dem::json::{parse_json, OutputMode, ParseError, SimulationParameters, MAX_TEXT};
+use chrono_rs::dem::json::{
+    parse_json, parse_json_with, OutputMode, ParseError, SimulationParameters, MAX_TEXT,
+};
 
 const TABLE: &str = include_str!("dem-json.csv");
 const EDGE: &str = r#"{
@@ -52,11 +54,14 @@ fn parse_json_matches_cpp() {
                 assert_eq!(p, SimulationParameters::default());
                 assert_eq!(row[2], 2.);
             }
-            // C++ wraps psi_T -1 into 4294967295 and returns true.
+            // C++ wraps psi_T -1 into 4294967295 and returns true; the port
+            // rejects it, and gives the C++ result with compiled_quirks.
             8 => {
                 assert_eq!((row[1], row[38]), (1., 4294967295.));
                 assert_eq!(result, Err(ParseError::Invalid("psi_T")));
                 assert_eq!(p, SimulationParameters::default());
+                assert_eq!(parse_json_with(text, &mut p, true), Ok(()));
+                assert_eq!(p.values()[..], row[2..], "file {i}");
             }
             _ => {
                 assert_eq!(row[1], 1.);
