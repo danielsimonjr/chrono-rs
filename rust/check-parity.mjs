@@ -256,6 +256,14 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                     fields.slice(1).every(x => x.trim() && Number.isFinite(Number(x)))), "Invalid PovRay program row");
             continue;
         }
+        if (name === "sensor-graph") {
+            // Class, filter, input and result; an update filter error (-4) carries its C++ text, \n for a line break.
+            const [c, k, input, result, ...text] = fields;
+            assert.ok([c, k, input, result].every(x => x.trim() && Number.isFinite(Number(x))) &&
+                (result === "-4" ? text.length === 1 && /^[A-Za-z ]+(\\n)?$/.test(text[0]) : text.length === 0),
+                "Invalid filter graph row");
+            continue;
+        }
         if (name.startsWith("optix-")) {
             const [kind, ...numbers] = fields;
             assert.ok(/^[a-z]$/.test(kind) && numbers.length > 0 &&

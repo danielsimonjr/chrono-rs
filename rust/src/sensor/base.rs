@@ -163,6 +163,46 @@ pub enum FilterKind {
 }
 
 impl FilterKind {
+    /// Every kind but the access filters, in the order of the filter
+    /// classes of createSensorManager.
+    pub const NAMED: [FilterKind; 35] = [
+        FilterKind::GpsUpdate,
+        FilterKind::AccelerometerUpdate,
+        FilterKind::GyroscopeUpdate,
+        FilterKind::MagnetometerUpdate,
+        FilterKind::TachometerUpdate,
+        FilterKind::Grayscale,
+        FilterKind::CameraExposureCorrect,
+        FilterKind::CameraNoiseConstNormal,
+        FilterKind::CameraNoisePixDep,
+        FilterKind::ImageHalf4ToRgba8,
+        FilterKind::RgbdHalf4ToImageHalf4,
+        FilterKind::RgbdHalf4ToR8,
+        FilterKind::ImageHalf4ToRgba16,
+        FilterKind::DepthToRgba8,
+        FilterKind::NormalToRgba8,
+        FilterKind::ImageResize,
+        FilterKind::ImgAlias,
+        FilterKind::LidarIntensityClip,
+        FilterKind::LidarNoiseXyzi,
+        FilterKind::LidarReduce,
+        FilterKind::PcFromDepth,
+        FilterKind::PhysCameraAggregator,
+        FilterKind::PhysCameraDefocusBlur,
+        FilterKind::PhysCameraExpsrToDv,
+        FilterKind::PhysCameraNoise,
+        FilterKind::PhysCameraVignetting,
+        FilterKind::RadarProcess,
+        FilterKind::RadarSavePc,
+        FilterKind::RadarXyzReturn,
+        FilterKind::RadarVisualizeCluster,
+        FilterKind::RadarXyzVisualize,
+        FilterKind::Save,
+        FilterKind::SavePtCloud,
+        FilterKind::Visualize,
+        FilterKind::VisualizePointCloud,
+    ];
+
     /// The name that the C++ constructor gives without a name argument.
     /// The update filters take no name. ChFilterPhysCameraExpsrToDV defaults
     /// to "Vignetting Filter in Phys Camera", as its header does.

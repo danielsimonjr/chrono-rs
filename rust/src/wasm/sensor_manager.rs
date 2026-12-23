@@ -15,7 +15,7 @@ use crate::{
     sensor::{
         base::{BufferKind, Filter, FilterKind, Sensor},
         fsi_render::{estimate_render_count, sprite_instances, MAX_SPRITES, MAX_SPRITE_SHAPES},
-        graph::{GraphError, SensorClass},
+        graph::{initialize_filter, GraphError, SensorClass},
         manager::{make_rng_stream_id, AddError, RngError},
         DynamicSensor, FsiSphRenderOptions, ManagedSensor, RenderedSensor, RngUsage, SensorManager,
         SpriteShape,
@@ -276,52 +276,14 @@ pub extern "C" fn sensor_new_rendered(
     sensor.map_or(-1, |s| pend(Pending::Rendered(s)))
 }
 
-const FILTERS: [FilterKind; 35] = [
-    FilterKind::GpsUpdate,
-    FilterKind::AccelerometerUpdate,
-    FilterKind::GyroscopeUpdate,
-    FilterKind::MagnetometerUpdate,
-    FilterKind::TachometerUpdate,
-    FilterKind::Grayscale,
-    FilterKind::CameraExposureCorrect,
-    FilterKind::CameraNoiseConstNormal,
-    FilterKind::CameraNoisePixDep,
-    FilterKind::ImageHalf4ToRgba8,
-    FilterKind::RgbdHalf4ToImageHalf4,
-    FilterKind::RgbdHalf4ToR8,
-    FilterKind::ImageHalf4ToRgba16,
-    FilterKind::DepthToRgba8,
-    FilterKind::NormalToRgba8,
-    FilterKind::ImageResize,
-    FilterKind::ImgAlias,
-    FilterKind::LidarIntensityClip,
-    FilterKind::LidarNoiseXyzi,
-    FilterKind::LidarReduce,
-    FilterKind::PcFromDepth,
-    FilterKind::PhysCameraAggregator,
-    FilterKind::PhysCameraDefocusBlur,
-    FilterKind::PhysCameraExpsrToDv,
-    FilterKind::PhysCameraNoise,
-    FilterKind::PhysCameraVignetting,
-    FilterKind::RadarProcess,
-    FilterKind::RadarSavePc,
-    FilterKind::RadarXyzReturn,
-    FilterKind::RadarVisualizeCluster,
-    FilterKind::RadarXyzVisualize,
-    FilterKind::Save,
-    FilterKind::SavePtCloud,
-    FilterKind::Visualize,
-    FilterKind::VisualizePointCloud,
-];
-
-/// The filter of a code: 0 to 34 in the order of [FILTERS], or 100 plus the
+/// The filter of a code: 0 to 34 in the order of [FilterKind::NAMED], or 100 plus the
 /// buffer kind (in the order of [BufferKind::ALL]) for an access filter.
 fn filter_kind(code: u32) -> Option<FilterKind> {
     match code {
         100.. => BufferKind::ALL
             .get(code as usize - 100)
             .map(|&b| FilterKind::Access(b)),
-        _ => FILTERS.get(code as usize).copied(),
+        _ => FilterKind::NAMED.get(code as usize).copied(),
     }
 }
 
@@ -330,7 +292,7 @@ fn filter_code(kind: FilterKind) -> f64 {
         FilterKind::Access(b) => {
             100. + BufferKind::ALL.iter().position(|&x| x == b).unwrap_or(0) as f64
         }
-        k => FILTERS.iter().position(|&x| x == k).unwrap_or(0) as f64,
+        k => FilterKind::NAMED.iter().position(|&x| x == k).unwrap_or(0) as f64,
     }
 }
 
@@ -540,6 +502,36 @@ fn rng_code(e: &RngError) -> i32 {
         RngError::NoIdentity(_) => -5,
         RngError::NoStreamIndex(_) => -6,
         RngError::UndeclaredUsage => -7,
+    }
+}
+
+/// `ChFilter::Initialize` of one filter, named "F", on a sensor of class
+/// `class` (0 to 11 in the order of [SensorClass::ALL]) named "S", with the
+/// input buffer `input` (0 to 17 in the order of [BufferKind::ALL], 18 for
+/// none). `code` is a filter code of `sensor_push`. Returns the output
+/// buffer kind, -1 for a bad argument, or -2 with the error text in INPUT.
+#[no_mangle]
+pub extern "C" fn filter_initialize(class: u32, code: u32, input: u32) -> i32 {
+    let (Some(&class), Some(kind)) = (SensorClass::ALL.get(class as usize), filter_kind(code))
+    else {
+        return -1;
+    };
+    let input = match input {
+        18 => None,
+        i => match BufferKind::ALL.get(i as usize) {
+            Some(&b) => Some(b),
+            None => return -1,
+        },
+    };
+    match initialize_filter(kind, "F", "S", class, input) {
+        Ok(b) => BufferKind::ALL
+            .iter()
+            .position(|&x| x == b)
+            .map_or(-1, |i| i as i32),
+        Err(e) => {
+            INPUT.with_borrow_mut(|b| *b = e.to_string().into_bytes());
+            -2
+        }
     }
 }
 

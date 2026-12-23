@@ -11052,6 +11052,17 @@ export async function createSensorManager(source) {
             return `ChFilter${buffer}Access`;
         },
         buffers, filters, usages,
+        // ChFilter::Initialize of one filter named F on a sensor of a class named S: the output buffer, or an Error
+        // with the C++ text. input is a buffer name or null.
+        initializeFilter(sensorClass, filter, input) {
+            const c = classes.indexOf(sensorClass);
+            const b = input === null ? 18 : buffers.indexOf(input);
+            check(c >= 0 && b >= 0);
+            const r = wasm.filter_initialize(c, filterCode(filter), b);
+            check(r !== -1);
+            if (r === -2) throw new Error(text());
+            return buffers[r];
+        },
         // The size of the Wasm memory, for the limit tests.
         memoryBytes: () => wasm.memory.buffer.byteLength,
     };

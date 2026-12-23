@@ -1,0 +1,371 @@
+#!/usr/bin/env bash
+# Usage: bash src/tests/rust/sensor-graph.sh BUILD OUT (shared Chrono_core)
+# Compile the actual filters, sensors and ChFilter::Initialize methods of the OptiX build of chrono_sensor for the
+# host: the CUDA, OptiX and NPP headers are replaced by declarations whose memory calls use the C heap, the kernels are
+# left unresolved (Initialize launches none) and ChSensorManager::GetDeterministicSeed returns 0. For each sensor class,
+# filter and input buffer, Initialize runs in a child process. Headerless rows of OUT/cpp.csv:
+#   class,filter,input,result
+#     class   0 GPS, 1 accelerometer, 2 gyroscope, 3 magnetometer, 4 tachometer, 5 camera, 6 physics-based camera,
+#             7 depth, 8 normal, 9 segmentation, 10 lidar, 11 radar
+#     filter  0-34 in the order of rust/src/sensor/base.rs FilterKind::NAMED; 100 + buffer kind for ChFilterXAccess
+#     input   0-17 in the order of BufferKind::ALL (R8 ... Tachometer), 18 none
+#     result  the output buffer kind, -1 null buffer, -2 incompatible buffer type, -3 incompatible sensor type,
+#             -4 another exception followed by its text (; for a comma, \n for a line break), -5 crash, -6 no buffer
+set -euo pipefail
+build=$(realpath "${1:?Provide Chrono_core shared build directory}")
+mkdir -p "${2:?Provide output directory}"
+out=$(realpath "$2")
+setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
+root=$(setting CMAKE_HOME_DIRECTORY)
+compiler=$(setting CMAKE_CXX_COMPILER)
+eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
+sensor=$root/src/chrono_sensor
+stub=$out/stub
+mkdir -p "$stub/chrono_sensor" "$out/obj"
+printf '#include "chrono/ChConfig.h"\n#define CHRONO_HAS_OPTIX\n' > "$stub/chrono_sensor/ChConfigSensor.h"
+for h in cuda.h cuda_runtime.h cuda_runtime_api.h; do printf '#pragma once\n#include "host_cuda.h"\n' > "$stub/$h"; done
+printf '#pragma once\n#include "optix_types.h"\n' > "$stub/optix.h"
+printf '#pragma once\n#include "host_cuda.h"\ntypedef struct curandGenerator_st* curandGenerator_t;\n' > "$stub/curand.h"
+for h in nvrtc.h device_types.h; do echo '// no declarations needed' > "$stub/$h"; done
+cat > "$stub/host_cuda.h" <<'H'
+// Host stand-ins of the CUDA runtime calls that the filter Initialize methods make: memory comes from the C heap.
+#pragma once
+#include <cstddef>
+#include <cstdlib>
+#include <cstring>
+#include "vector_types.h"
+typedef unsigned long long CUdeviceptr;
+typedef struct CUstream_st* CUstream;
+typedef CUstream cudaStream_t;
+typedef struct CUevent_st* cudaEvent_t;
+enum cudaError_t { cudaSuccess = 0 };
+typedef cudaError_t cudaError;
+typedef cudaError_t CUresult;
+#define CUDA_SUCCESS cudaSuccess
+enum cudaMemcpyKind { cudaMemcpyHostToHost, cudaMemcpyHostToDevice, cudaMemcpyDeviceToHost, cudaMemcpyDeviceToDevice, cudaMemcpyDefault };
+#define cudaHostAllocDefault 0u
+inline const char* cudaGetErrorString(cudaError_t) { return ""; }
+inline const char* cudaGetErrorName(cudaError_t) { return ""; }
+inline cudaError_t cudaGetLastError() { return cudaSuccess; }
+inline cudaError_t cudaMalloc(void** p, size_t n) { *p = std::calloc(n ? n : 1, 1); return cudaSuccess; }
+template <class T> cudaError_t cudaMalloc(T** p, size_t n) { return cudaMalloc(reinterpret_cast<void**>(p), n); }
+inline cudaError_t cudaMallocHost(void** p, size_t n) { return cudaMalloc(p, n); }
+template <class T> cudaError_t cudaMallocHost(T** p, size_t n) { return cudaMalloc(reinterpret_cast<void**>(p), n); }
+inline cudaError_t cudaHostAlloc(void** p, size_t n, unsigned) { return cudaMalloc(p, n); }
+template <class T> cudaError_t cudaHostAlloc(T** p, size_t n, unsigned) { return cudaMalloc(reinterpret_cast<void**>(p), n); }
+inline cudaError_t cudaFree(void* p) { std::free(p); return cudaSuccess; }
+inline cudaError_t cudaFreeHost(void* p) { std::free(p); return cudaSuccess; }
+inline cudaError_t cudaMemset(void* p, int v, size_t n) { std::memset(p, v, n); return cudaSuccess; }
+inline cudaError_t cudaMemsetAsync(void* p, int v, size_t n, cudaStream_t = nullptr) { std::memset(p, v, n); return cudaSuccess; }
+inline cudaError_t cudaMemcpy(void* d, const void* s, size_t n, cudaMemcpyKind) { std::memcpy(d, s, n); return cudaSuccess; }
+inline cudaError_t cudaMemcpyAsync(void* d, const void* s, size_t n, cudaMemcpyKind, cudaStream_t = nullptr) { std::memcpy(d, s, n); return cudaSuccess; }
+inline cudaError_t cudaStreamSynchronize(cudaStream_t) { return cudaSuccess; }
+inline cudaError_t cudaDeviceSynchronize() { return cudaSuccess; }
+inline cudaError_t cudaStreamCreate(cudaStream_t* s) { *s = nullptr; return cudaSuccess; }
+inline cudaError_t cudaStreamDestroy(cudaStream_t) { return cudaSuccess; }
+inline cudaError_t cudaSetDevice(int) { return cudaSuccess; }
+typedef unsigned long long cudaTextureObject_t;
+typedef struct cudaArray* cudaArray_t;
+#define __align__(n) alignas(n)
+H
+cat > "$stub/optix_types.h" <<'H'
+// Host stand-ins of the OptiX handle types: opaque pointers and plain structs.
+#pragma once
+#include "host_cuda.h"
+typedef unsigned long long OptixTraversableHandle;
+typedef unsigned int OptixVisibilityMask;
+typedef struct OptixDeviceContext_t* OptixDeviceContext;
+typedef struct OptixModule_t* OptixModule;
+typedef struct OptixPipeline_t* OptixPipeline;
+typedef struct OptixProgramGroup_t* OptixProgramGroup;
+typedef struct OptixDenoiser_t* OptixDenoiser;
+struct OptixModuleCompileOptions {};
+struct OptixPipelineCompileOptions {};
+struct OptixPipelineLinkOptions {};
+struct OptixProgramGroupOptions {};
+struct OptixProgramGroupDesc {};
+struct OptixShaderBindingTable { CUdeviceptr raygenRecord, missRecordBase, hitgroupRecordBase; unsigned missRecordStrideInBytes, missRecordCount, hitgroupRecordStrideInBytes, hitgroupRecordCount; };
+enum OptixProgramGroupKind { OPTIX_PROGRAM_GROUP_KIND_RAYGEN };
+struct OptixImage2D { CUdeviceptr data; unsigned width, height, rowStrideInBytes, pixelStrideInBytes; int format; };
+struct OptixDenoiserParams {};
+struct OptixDenoiserSizes {};
+struct OptixDenoiserGuideLayer { OptixImage2D albedo, normal, flow; };
+struct OptixDenoiserLayer { OptixImage2D input, previousOutput, output; };
+enum { OPTIX_RAY_FLAG_NONE = 0, OPTIX_RAY_FLAG_TERMINATE_ON_FIRST_HIT = 4 };
+#define OPTIX_SBT_RECORD_HEADER_SIZE 32
+#define OPTIX_SBT_RECORD_ALIGNMENT 16
+struct OptixInstance { float transform[12]; unsigned instanceId, sbtOffset, visibilityMask, flags; OptixTraversableHandle traversableHandle; };
+struct OptixMatrixMotionTransform { OptixTraversableHandle child; float transform[2][12]; };
+H
+cat > "$stub/npp.h" <<'H'
+// Host stand-ins of the NPP resize call; Initialize only builds the contexts.
+#pragma once
+#include "host_cuda.h"
+typedef unsigned char Npp8u;
+typedef int NppStatus;
+struct NppiSize { int width, height; };
+struct NppiRect { int x, y, width, height; };
+struct NppStreamContext { cudaStream_t hStream; int nCudaDeviceId; };
+enum { NPPI_INTER_LINEAR = 1 };
+inline NppStatus nppiResize_8u_C4R_Ctx(const Npp8u*, int, NppiSize, NppiRect, Npp8u*, int, NppiSize, NppiRect, int, NppStreamContext) { return 0; }
+inline NppStatus nppiResize_8u_C1R_Ctx(const Npp8u*, int, NppiSize, NppiRect, Npp8u*, int, NppiSize, NppiRect, int, NppStreamContext) { return 0; }
+H
+cat > "$out/hooks.cpp" <<'CPP'
+// Definitions of the calls that the filter Initialize methods make into code outside the filters: the seed of
+// ChSensorManager (the graph does not depend on it), the curand set-up kernel and the PNG writer flag.
+#include "chrono_sensor/ChSensorManager.h"
+#include "chrono_sensor/cuda/curand_utils.cuh"
+#include "chrono_thirdparty/stb/stb_image_write.h"
+namespace chrono {
+namespace sensor {
+unsigned long long ChSensorManager::GetDeterministicSeed(const std::shared_ptr<ChSensor>&, RngUsage, unsigned int) {
+    return 0;
+}
+}  // namespace sensor
+}  // namespace chrono
+namespace chrono { namespace sensor { void init_cuda_rng(unsigned long long, curandState_t*, unsigned int) {} } }
+void stbi_flip_vertically_on_write(int) {}
+CPP
+cat > "$out/graph.cpp" <<'CPP'
+// For each sensor class, filter and input buffer: the output buffer of Initialize or the error it raises.
+#include <sys/wait.h>
+#include <unistd.h>
+#include <cstdio>
+#include <cstdlib>
+#include <functional>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <typeinfo>
+#include <vector>
+#include "chrono/physics/ChBody.h"
+#include "chrono/physics/ChSystemNSC.h"
+#include "chrono_sensor/filters/ChFilterAccess.h"
+#include "chrono_sensor/filters/ChFilterCameraExposure.h"
+#include "chrono_sensor/filters/ChFilterCameraNoise.h"
+#include "chrono_sensor/filters/ChFilterGPSUpdate.h"
+#include "chrono_sensor/filters/ChFilterGrayscale.h"
+#include "chrono_sensor/filters/ChFilterIMUUpdate.h"
+#include "chrono_sensor/filters/ChFilterImageOps.h"
+#include "chrono_sensor/filters/ChFilterLidarIntensityClip.h"
+#include "chrono_sensor/filters/ChFilterLidarNoise.h"
+#include "chrono_sensor/filters/ChFilterLidarReduce.h"
+#include "chrono_sensor/filters/ChFilterPCfromDepth.h"
+#include "chrono_sensor/filters/ChFilterPhysCameraAggregator.h"
+#include "chrono_sensor/filters/ChFilterPhysCameraDefocusBlur.h"
+#include "chrono_sensor/filters/ChFilterPhysCameraExpsrToDV.h"
+#include "chrono_sensor/filters/ChFilterPhysCameraNoise.h"
+#include "chrono_sensor/filters/ChFilterPhysCameraVignetting.h"
+#include "chrono_sensor/filters/ChFilterRadarProcess.h"
+#include "chrono_sensor/filters/ChFilterRadarSavePC.h"
+#include "chrono_sensor/filters/ChFilterRadarVisualizeCluster.h"
+#include "chrono_sensor/filters/ChFilterRadarXYZReturn.h"
+#include "chrono_sensor/filters/ChFilterRadarXYZVisualize.h"
+#include "chrono_sensor/filters/ChFilterSave.h"
+#include "chrono_sensor/filters/ChFilterSavePtCloud.h"
+#include "chrono_sensor/filters/ChFilterTachometerUpdate.h"
+#include "chrono_sensor/filters/ChFilterVisualize.h"
+#include "chrono_sensor/filters/ChFilterVisualizePointCloud.h"
+#include "chrono_sensor/sensors/ChCameraSensor.h"
+#include "chrono_sensor/sensors/ChDepthCamera.h"
+#include "chrono_sensor/sensors/ChGPSSensor.h"
+#include "chrono_sensor/sensors/ChIMUSensor.h"
+#include "chrono_sensor/sensors/ChLidarSensor.h"
+#include "chrono_sensor/sensors/ChNormalCamera.h"
+#include "chrono_sensor/sensors/ChPhysCameraSensor.h"
+#include "chrono_sensor/sensors/ChRadarSensor.h"
+#include "chrono_sensor/sensors/ChSegmentationCamera.h"
+#include "chrono_sensor/sensors/ChTachometerSensor.h"
+
+using namespace chrono;
+using namespace chrono::sensor;
+using Buf = std::shared_ptr<SensorBuffer>;
+
+// The buffer kinds of rust/src/sensor/base.rs BufferKind, in order.
+template <class T> Buf image() {
+    auto b = chrono_types::make_shared<T>();
+    b->Width = 4;
+    b->Height = 2;
+    return b;
+}
+static std::vector<std::function<Buf()>> makers = {
+    image<SensorDeviceR8Buffer>, image<SensorDeviceRGBA8Buffer>, image<SensorDeviceRGBA16Buffer>,
+    image<SensorDeviceRGBDHalf4Buffer>, image<SensorDeviceHalf4Buffer>, image<SensorDeviceSemanticBuffer>,
+    image<SensorDeviceDepthBuffer>, image<SensorDeviceFloat4Buffer>, image<SensorDeviceNormalBuffer>,
+    image<SensorDeviceDIBuffer>, image<SensorDeviceXYZIBuffer>, image<SensorDeviceRadarBuffer>,
+    image<SensorDeviceRadarXYZBuffer>, image<SensorHostAccelBuffer>, image<SensorHostGyroBuffer>,
+    image<SensorHostMagnetBuffer>, image<SensorHostGPSBuffer>, image<SensorHostTachometerBuffer>};
+static int kind_of(const Buf& b) {
+    if (!b)
+        return -6;
+    const std::type_info& t = typeid(*b);
+    for (size_t i = 0; i < makers.size(); i++)
+        if (t == typeid(*makers[i]()))
+            return (int)i;
+    return 18;
+}
+
+static std::shared_ptr<ChSensor> make_sensor(int c) {
+    static ChSystemNSC sys;
+    auto body = chrono_types::make_shared<ChBody>();
+    sys.AddBody(body);
+    ChFrame<double> f;
+    auto noise = chrono_types::make_shared<ChNoiseNone>();
+    ChVector3d ref(-89.4, 43.07, 260.0);
+    switch (c) {
+        case 0: return chrono_types::make_shared<ChGPSSensor>(body, 10.f, f, ref, noise);
+        case 1: return chrono_types::make_shared<ChAccelerometerSensor>(body, 10.f, f, noise);
+        case 2: return chrono_types::make_shared<ChGyroscopeSensor>(body, 10.f, f, noise);
+        case 3: return chrono_types::make_shared<ChMagnetometerSensor>(body, 10.f, f, noise, ref);
+        case 4: return chrono_types::make_shared<ChTachometerSensor>(body, 10.f, f, ChTachometerSensor::Axis::Z);
+        case 5: return chrono_types::make_shared<ChCameraSensor>(body, 10.f, f, 4, 2, 1.f);
+        case 6: return chrono_types::make_shared<ChPhysCameraSensor>(body, 10.f, f, 4, 2);
+        case 7: return chrono_types::make_shared<ChDepthCamera>(body, 10.f, f, 4, 2, 1.f);
+        case 8: return chrono_types::make_shared<ChNormalCamera>(body, 10.f, f, 4, 2, 1.f);
+        case 9: return chrono_types::make_shared<ChSegmentationCamera>(body, 10.f, f, 4, 2, 1.f);
+        case 10: return chrono_types::make_shared<ChLidarSensor>(body, 10.f, f, 4, 2, 1.f, 0.2f, -0.2f, 50.f);
+        default: return chrono_types::make_shared<ChRadarSensor>(body, 10.f, f, 4, 2, 1.f, 0.5f, 50.f);
+    }
+}
+
+// The filters of rust/src/sensor/base.rs FilterKind in the order of createSensorManager filters, then the
+// access filters (100 + buffer kind).
+static std::shared_ptr<ChFilter> make_filter(int k) {
+    auto noise = chrono_types::make_shared<ChNoiseNone>();
+    ChVector3d ref(-89.4, 43.07, 260.0);
+    ChVector3f one(1.f, 1.f, 1.f);
+    switch (k) {
+        case 0: return chrono_types::make_shared<ChFilterGPSUpdate>(ref, noise);
+        case 1: return chrono_types::make_shared<ChFilterAccelerometerUpdate>(noise);
+        case 2: return chrono_types::make_shared<ChFilterGyroscopeUpdate>(noise);
+        case 3: return chrono_types::make_shared<ChFilterMagnetometerUpdate>(noise, ref);
+        case 4: return chrono_types::make_shared<ChFilterTachometerUpdate>();
+        case 5: return chrono_types::make_shared<ChFilterGrayscale>();
+        case 6: return chrono_types::make_shared<ChFilterCameraExposureCorrect>(1.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.1f);
+        case 7: return chrono_types::make_shared<ChFilterCameraNoiseConstNormal>(0.f, 0.01f);
+        case 8: return chrono_types::make_shared<ChFilterCameraNoisePixDep>(0.01f, 0.01f);
+        case 9: return chrono_types::make_shared<ChFilterImageHalf4ToRGBA8>();
+        case 10: return chrono_types::make_shared<ChFilterRGBDHalf4ToImageHalf4>();
+        case 11: return chrono_types::make_shared<ChFilterRGBDHalf4ToR8>();
+        case 12: return chrono_types::make_shared<ChFilterImageHalf4ToRGBA16>();
+        case 13: return chrono_types::make_shared<ChFilterDepthToRGBA8>();
+        case 14: return chrono_types::make_shared<ChFilterNormalToRGBA8>();
+        case 15: return chrono_types::make_shared<ChFilterImageResize>(2, 1);
+        case 16: return chrono_types::make_shared<ChFilterImgAlias>(2);
+        case 17: return chrono_types::make_shared<ChFilterLidarIntensityClip>(0.1f, 0.f);
+        case 18: return chrono_types::make_shared<ChFilterLidarNoiseXYZI>(0.01f, 0.001f, 0.001f, 0.01f);
+        case 19: return chrono_types::make_shared<ChFilterLidarReduce>(LidarReturnMode::MEAN_RETURN, 1);
+        case 20: return chrono_types::make_shared<ChFilterPCfromDepth>();
+        case 21: return chrono_types::make_shared<ChFilterPhysCameraAggregator>(2.f, 0.1f, 1e-6f, 1.f, one, 1.f);
+        case 22: return chrono_types::make_shared<ChFilterPhysCameraDefocusBlur>(0.01f, 1.f, 2.f, 1e-6f, 1.f, 0.f);
+        case 23: return chrono_types::make_shared<ChFilterPhysCameraExpsrToDV>(100.f, one, one, 1.f);
+        case 24: return chrono_types::make_shared<ChFilterPhysCameraNoise>(0.1f, one, one, one, 7u);
+        case 25: return chrono_types::make_shared<ChFilterPhysCameraVignetting>(0.01f, 0.01f, 1.f);
+        case 26: return chrono_types::make_shared<ChFilterRadarProcess>();
+        case 27: return chrono_types::make_shared<ChFilterRadarSavePC>("");
+        case 28: return chrono_types::make_shared<ChFilterRadarXYZReturn>();
+        case 29: return chrono_types::make_shared<ChFilterRadarVisualizeCluster>(4, 2, 1.f);
+        case 30: return chrono_types::make_shared<ChFilterRadarXYZVisualize>(4, 2, 1.f);
+        case 31: return chrono_types::make_shared<ChFilterSave>("");
+        case 32: return chrono_types::make_shared<ChFilterSavePtCloud>("");
+        case 33: return chrono_types::make_shared<ChFilterVisualize>(4, 2);
+        case 34: return chrono_types::make_shared<ChFilterVisualizePointCloud>(4, 2, 1.f);
+        case 100: return chrono_types::make_shared<ChFilterR8Access>();
+        case 101: return chrono_types::make_shared<ChFilterRGBA8Access>();
+        case 102: return chrono_types::make_shared<ChFilterRGBA16Access>();
+        case 103: return chrono_types::make_shared<ChFilterRGBDHalf4Access>();
+        case 105: return chrono_types::make_shared<ChFilterSemanticAccess>();
+        case 106: return chrono_types::make_shared<ChFilterDepthAccess>();
+        case 108: return chrono_types::make_shared<ChFilterNormalAccess>();
+        case 109: return chrono_types::make_shared<ChFilterDIAccess>();
+        case 110: return chrono_types::make_shared<ChFilterXYZIAccess>();
+        case 111: return chrono_types::make_shared<ChFilterRadarAccess>();
+        case 112: return chrono_types::make_shared<ChFilterRadarXYZAccess>();
+        case 113: return chrono_types::make_shared<ChFilterAccelAccess>();
+        case 114: return chrono_types::make_shared<ChFilterGyroAccess>();
+        case 115: return chrono_types::make_shared<ChFilterMagnetAccess>();
+        case 116: return chrono_types::make_shared<ChFilterGPSAccess>();
+        case 117: return chrono_types::make_shared<ChFilterTachometerAccess>();
+        default: return nullptr;
+    }
+}
+
+// Result codes: 0-17 the output buffer kind, 18 another buffer type, -1 null buffer error, -2 buffer type
+// mismatch, -3 sensor type mismatch, -4 another exception (its text follows), -5 crash, -6 no output buffer.
+static void run(int c, int k, int in) {
+    std::fflush(stdout);
+    int fd[2];
+    if (pipe(fd) != 0)
+        throw std::runtime_error("pipe");
+    pid_t pid = getenv("GRAPH_DEBUG") ? 0 : fork();
+    if (pid == 0) {
+        close(fd[0]);
+        std::string row;
+        try {
+            auto sensor = make_sensor(c);
+            sensor->SetName("S");
+            auto filter = make_filter(k);
+            filter->Name() = "F";
+            Buf b = in < 18 ? makers[in]() : nullptr;
+            filter->Initialize(sensor, b);
+            row = std::to_string(kind_of(b));
+        } catch (std::exception& e) {
+            std::string m = e.what();
+            if (m == "Invalid filter graph on sensor [S]. Filter [F] cannot be supplied a null input buffer.")
+                row = "-1";
+            else if (m == "Invalid filter graph on sensor [S]. Filter [F] has incompatible input buffer type.")
+                row = "-2";
+            else if (m == "Invalid filter graph on sensor [S]. Filter [F] was applied to incompatible sensor type.")
+                row = "-3";
+            else {
+                std::string text;
+                for (char ch : m)
+                    text += ch == ',' ? std::string(";") : ch == '\n' ? std::string("\\n") : std::string(1, ch);
+                row = "-4," + text;
+            }
+        }
+        if (write(fd[1], row.data(), row.size()) < 0)
+            _exit(2);
+        _exit(0);
+    }
+    close(fd[1]);
+    char text[512];
+    ssize_t n = read(fd[0], text, sizeof(text) - 1);
+    close(fd[0]);
+    int status = 0;
+    waitpid(pid, &status, 0);
+    std::string row = n > 0 ? std::string(text, n) : "-5";
+    std::printf("%d,%d,%d,%s\n", c, k, in, row.c_str());
+}
+
+int main(int argc, char** argv) {
+    if (argc == 4) {
+        run(std::atoi(argv[1]), std::atoi(argv[2]), std::atoi(argv[3]));
+        return 0;
+    }
+    std::vector<int> filters;
+    for (int k = 0; k <= 34; k++)
+        filters.push_back(k);
+    for (int k = 100; k <= 117; k++)
+        if (k != 104 && k != 107)
+            filters.push_back(k);
+    for (int c = 0; c < 12; c++)
+        for (int k : filters)
+            for (int in = 0; in <= 18; in++)
+                run(c, k, in);
+}
+CPP
+flags=(-std=c++17 -O0 -w -I"$stub" -I"$root/src/tests/rust/optix-host" -I"$root/src" -I"$build" -I"$eigen"
+       -I"$root/src/chrono_thirdparty/yaml-cpp/include")
+sources=("$sensor"/filters/*.cpp "$out/hooks.cpp" "$sensor"/utils/ChGPSUtils.cpp)
+for s in ChSensor ChOptixSensor ChCameraSensor ChPhysCameraSensor ChDepthCamera ChNormalCamera ChSegmentationCamera \
+    ChLidarSensor ChRadarSensor ChGPSSensor ChIMUSensor ChTachometerSensor ChNoiseModel; do
+    sources+=("$sensor/sensors/$s.cpp")
+done
+for f in "${sources[@]}"; do
+    "$compiler" "${flags[@]}" -DCH_API_COMPILE_SENSOR -c "$f" -o "$out/obj/$(basename "$f" .cpp).o" &
+done
+wait
+"$compiler" "${flags[@]}" "$out/graph.cpp" "$out"/obj/*.o -L"$build/lib" -lChrono_core \
+    -Wl,--unresolved-symbols=ignore-all -Wl,-rpath,"$build/lib" -o "$out/graph"
+"$out/graph" > "$out/cpp.csv"

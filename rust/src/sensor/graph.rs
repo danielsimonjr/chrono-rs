@@ -41,6 +41,22 @@ pub enum SensorClass {
 }
 
 impl SensorClass {
+    /// Every class, in declaration order.
+    pub const ALL: [SensorClass; 12] = [
+        SensorClass::Gps,
+        SensorClass::Accelerometer,
+        SensorClass::Gyroscope,
+        SensorClass::Magnetometer,
+        SensorClass::Tachometer,
+        SensorClass::Camera,
+        SensorClass::PhysCamera,
+        SensorClass::Depth,
+        SensorClass::Normal,
+        SensorClass::Segmentation,
+        SensorClass::Lidar,
+        SensorClass::Radar,
+    ];
+
     /// Whether the class is a ChOptixSensor, rendered by an engine.
     pub fn rendered(self) -> bool {
         !matches!(
@@ -97,19 +113,19 @@ impl fmt::Display for GraphError {
         let updater = |k: &FilterKind| match k {
             FilterKind::GpsUpdate => (
                 "GPS update filter must be first in filter graph",
-                "GPS Update filter can only be used on a GPS sensor",
+                "GPS Update filter can only be used on a GPS sensor\n",
             ),
             FilterKind::AccelerometerUpdate => (
                 "Accelerometer update filter must be applied first in filter graph",
-                "Accelerometer Update filter can only be used on an accelerometer",
+                "Accelerometer Update filter can only be used on an accelerometer\n",
             ),
             FilterKind::GyroscopeUpdate => (
                 "Gyroscope update filter must be applied first in filter graph",
-                "Gyroscope update filter can only be used on a gyroscope",
+                "Gyroscope update filter can only be used on a gyroscope\n",
             ),
             FilterKind::MagnetometerUpdate => (
                 "Magnetometer update filter must be applied first in filter graph",
-                "Magnetometer update filter can only be used on a magnetometer",
+                "Magnetometer update filter can only be used on a magnetometer\n",
             ),
             _ => (
                 "Tachometer update filter must be applied first in filter graph",
@@ -213,7 +229,7 @@ fn rule(kind: FilterKind) -> Rule {
             r(Accepts::Only(&[S::Radar]), true, &[(B::RadarXyz, None)])
         }
         FilterKind::Save => r(
-            Accepts::Rendered,
+            Accepts::Any,
             false,
             &[
                 (B::R8, None),
