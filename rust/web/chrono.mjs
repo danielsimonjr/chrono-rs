@@ -12970,7 +12970,7 @@ export async function createSpring(source) {
 // ChFunctionConst, Ramp (intercept, slope), Sine (amplitude, Hz, phase, shift) or SineStep (x1, y1, x2, y2) values.
 // Bushing laws take the relative displacement along their axis as argument and accept constant, ramp and sine.
 const nodeLaws = ["constant", "ramp", "sine", "sineStep"];
-export async function createNodeLoads(source) {
+export async function createPointNodeLoads(source) {
     const wasm = await instantiate(source);
     const vector = v => (check(v?.length === 3 && Array.from(v).every(x => typeof x === "number")), Array.from(v));
     const pair = p => (check(Array.isArray(p) && p.length === 2), [...vector(p[0]), ...vector(p[1])]);
