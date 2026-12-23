@@ -182,9 +182,10 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 (x.trim() && (Number.isFinite(Number(x)) || /^-?(nan|inf)$/.test(x)))), "Invalid co-simulation row");
             continue;
         }
-        if (name === "smc-physical" || name === "shafts-loads" || name === "vehicle-steering-limits") {
+        if (name === "smc-physical" || name === "shafts-loads" || name === "vehicle-steering-limits" || name === "terrain-crg") {
             // Rejected and degenerate inputs: C++ prints the NaN and infinite coefficients it was given, the
-            // NaN loads of a zero gear ratio and the NaN steering angle estimate of a too small turning radius.
+            // NaN loads of a zero gear ratio, the NaN steering angle estimate of a too small turning radius and
+            // the NaN heights of OpenCRG roads with missing grid values.
             assert.ok(fields.every(x => x.trim() && (Number.isFinite(Number(x)) || /^-?(nan|inf)$/.test(x))),
                 `Invalid data in ${name}`);
             continue;

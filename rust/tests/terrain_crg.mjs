@@ -159,6 +159,17 @@ assert.throws(() => halfround.enableVerbose(1));
 // GetGround: fixed, named "ground", at the origin, no collision shape.
 const ground = halfround.getGround();
 assert.deepEqual([ground.name, ground.fixed, ground.collide, ground.position], ["ground", true, false, [0, 0, 0]]);
+// The single getters give the values of one query (each moves the search history).
+const loc = [50.03, 0.4, 0], q = halfround.query(loc);
+assert.equal(halfround.getHeight(loc), q.height);
+assert.deepEqual(halfround.getPoint(loc), q.point);
+assert.deepEqual(halfround.getNormal(loc), q.normal);
+// ExportMeshWavefront, and ExportCurvesPovray only without mesh visualization.
+const wavefront = halfround.exportMeshWavefront();
+assert.equal(wavefront["halfround_10in_mesh.obj"].split("\n").filter(l => l.startsWith("v ")).length, 30003);
+assert.deepEqual(halfround.exportCurvesPovray(), {});
+const circle = await createCrgTerrain(module, await road("circle_50m_left"), { name: "circle_50m_left", meshVisualization: false });
+assert.deepEqual(Object.keys(circle.exportCurvesPovray()), ["circle_50m_left_left.inc", "circle_50m_left_right.inc"]);
 // Friction and its functor.
 const at = [50, 0.4, 0];
 assert.equal(halfround.getCoefficientFriction(at), Math.fround(0.8));

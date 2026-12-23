@@ -794,7 +794,7 @@ tdpf-heave.csv	tdpf-heave	?	-
 tdpf-rm3.csv	tdpf-rm3	?	-
 terrain-random-surface.csv	terrain-random-surface		terrain-random-surface.csv
 terrain-rigid.csv	terrain-rigid		terrain-rigid.csv
-terrain-crg.csv	terrain-crg	?	-
+terrain-crg.csv	terrain-crg		terrain-crg.csv
 terrain-fea.csv	terrain-fea		terrain-fea.csv
 terrain-rigid-patches.csv	terrain-rigid-patches		terrain-rigid-patches.csv
 terrain-scm-geometry.csv	terrain-scm-geometry		terrain-scm-geometry.csv
