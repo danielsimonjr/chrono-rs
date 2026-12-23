@@ -10511,6 +10511,30 @@ const demUnitNames = ["mass", "time", "length", "velocity", "force", "torque", "
     "subdomainSize", "frame", "extent", "inertiaByRadius"];
 const demUnitWidths = [1, 1, 1, 1, 1, 1, 1, 1, 3, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 1, 3, 3, 3, 3, 1];
 
+// ParseJSON of ChDemJsonParser.h on the text of a settings file such as
+// data/dem/repose.json (at most 1 MiB; comments allowed). Members of another
+// type are skipped, an unknown enumeration name or a negative psi rejects the
+// text. Enumerations are their C++ values; output_dir and checkpoint_file are
+// the byte lengths of the paths. See rust/src/dem/json.rs.
+export async function parseDemJson(source, text) {
+    const wasm = await instantiate(source);
+    check(typeof text === "string");
+    const bytes = new TextEncoder().encode(text);
+    check(bytes.length <= 1 << 20);
+    const at = wasm.input_buffer(bytes.length) >>> 0;
+    check(at !== 0 || bytes.length === 0);
+    if (bytes.length) new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+    const size = wasm.dem_parse_json();
+    check(size === 42);
+    const v = Array.from(geometryResult(wasm, size));
+    return { sphereRadius: v[0], sphereDensity: v[1], box: v.slice(2, 5), timeIntegrator: v[5], stepSize: v[6],
+        timeEnd: v[7], gravity: v.slice(8, 11), normalStiffness: v.slice(11, 14), normalDamping: v.slice(14, 17),
+        tangentDamping: v.slice(17, 20), tangentStiffness: v.slice(20, 23), frictionMode: v[23],
+        staticFriction: v.slice(24, 27), rollingMode: v[27], rollingFriction: v.slice(28, 31), cohesionRatio: v[31],
+        adhesionRatioS2W: v[32], adhesionRatioS2M: v[33], verbose: v[34], runMode: v[35], psi: v.slice(36, 39),
+        outputDir: v[39], checkpointFile: v[40], writeMode: v[41], values: v };
+}
+
 // Simulation units and subdomain partition of ChSystemDem_impl, in user units.
 // Pairs are sphere-to-sphere, then sphere-to-wall. See rust/src/dem/units.rs.
 export async function createDemUnits(source, { radius, density, size, origin = [0, 0, 0], gravity,

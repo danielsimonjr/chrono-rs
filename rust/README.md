@@ -2731,6 +2731,8 @@ and a box safety margin. The reference uses frictionless scalar contacts.
 
 ### Granular simulation units
 
+`parseDemJson(source, text)` and `dem::json::parse_json(text, &mut params)` read the settings files of the DEM demos (`data/dem/*.json`) as `ParseJSON` of ChDemJsonParser.h: comments are allowed, a member of another type is skipped, `float` members are rounded to single precision, and an unknown enumeration name rejects the file. The C++ writes the members before an unknown name and wraps a negative `psi_T`; the port rejects such a file with the parameters unchanged. `rust/tests/dem_json.rs` compares all 42 members with the compiled parser.
+
 `createDemUnits(source, options)` and `dem::units::SimulationUnits` derive
 the scaled units of the C++ granular solver: the mass, time and length of
 one simulation unit in user units, the step, radius, gravity and contact

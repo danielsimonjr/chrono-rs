@@ -516,6 +516,7 @@ test evidence can still have an implementation.
 | [ChDemSMC.cuh](ChDemSMC.cuh.tsv) | 23 | 0 | 0 | 0 |
 | [ChDemBoundaryConditions.h](ChDemBoundaryConditions.h.tsv) | 20 | 6 | 6 | 6 |
 | [ChSystemDem_impl.h](ChSystemDem_impl.h.tsv) | 12 | 0 | 0 | 0 |
+| [ChDemJsonParser.h](ChDemJsonParser.h.tsv) | 6 | 1 | 1 | 1 |
 | [ChApiFMI.h](ChApiFMI.h.tsv) | 2 | 2 | 2 | 2 |
 | [ChExternalFmu.h](ChExternalFmu.h.tsv) | 7 | 7 | 7 | 7 |
 | [ChFmuForgeExport.h](fmi2.ChFmuForgeExport.h.tsv) | 14 | 4 | 7 | 4 |
@@ -936,7 +937,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 20881 | 7877 | 9246 | 8431 |
+| **All reviewed declarations** | 20887 | 7878 | 9247 | 8432 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

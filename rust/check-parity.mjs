@@ -805,6 +805,7 @@ for (const path of [
     "src/chrono_dem/physics/ChSystemDem_impl.h",
     "src/chrono_dem/gpu/ChDemSMC.cuh",
     "src/chrono_dem/gpu/ChDemHelpers.cuh",
+    "src/chrono_dem/utils/ChDemJsonParser.h",
     "src/chrono/physics/ChProximityContainer.h",
     "src/chrono/physics/ChBodyAuxRef.h",
     "src/chrono/fea/ChElementBeamIGA.h",

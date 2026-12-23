@@ -13,6 +13,28 @@ thread_local! {
     static UNITS: RefCell<Option<SimulationUnits>> = const { RefCell::new(None) };
 }
 
+/// ParseJSON of ChDemJsonParser.h on the settings text in INPUT (at most
+/// `dem::json::MAX_TEXT` bytes) from value-initialized parameters. Writes
+/// the 42 values of `SimulationParameters::values` and returns their count,
+/// or 0 for a rejected text, with the output buffer unchanged.
+#[no_mangle]
+pub extern "C" fn dem_parse_json() -> usize {
+    let values = INPUT.with_borrow(|bytes| {
+        let text = std::str::from_utf8(bytes).ok()?;
+        let mut params = crate::dem::json::SimulationParameters::default();
+        crate::dem::json::parse_json(text, &mut params).ok()?;
+        Some(params.values())
+    });
+    let Some(values) = values else {
+        return 0;
+    };
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend(values);
+        out.len()
+    })
+}
+
 // Inputs in the order of the rows of dem-units.csv, then compiled_quirks.
 const INPUTS: usize = 40;
 
