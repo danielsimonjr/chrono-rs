@@ -36,6 +36,7 @@ fn simultaneous_spins_and_offset_origins_match_chrono_auxref() {
         let p = |k: usize| Vec3::new(v[k], v[k + 1], v[k + 2]);
         let pose = |k: usize| Frame::new(p(k), Quat::new(v[k + 3], v[k + 4], v[k + 5], v[k + 6]));
         let mut world = System::new(-9.81 * Z);
+        world.set_spring_damper();
         // This test checks the analytic contact path, not the Bullet default.
         world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
         for k in [2, 24] {
@@ -100,6 +101,7 @@ fn simultaneous_spins_and_offset_origins_match_chrono_auxref() {
 
 fn scene() -> System {
     let mut world = System::new(O);
+    world.set_spring_damper();
     world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
     for points in [[-X, X, Y - Z], [-Y, Y, X + Z]] {
         let mut body = Body::new(1., O).unwrap();
@@ -144,6 +146,12 @@ fn speed_caps_masks_and_fixed_motion_are_read_without_mutation() {
     assert_eq!(world.mesh_impact(0, 1, 0.5, 1e-9), Ok(None));
     assert!(world.set_collision_filter(1, 2, 1 << 3));
     assert!(world.mesh_impact(0, 1, 0.5, 1e-9).unwrap().is_some());
+    for id in [0, 1] {
+        assert!(world.set_collision_enabled(id, false));
+        assert_eq!(world.mesh_impact(0, 1, 0.5, 1e-9), Ok(None));
+        assert!(world.set_collision_enabled(id, true));
+    }
+    assert!(world.mesh_impact(0, 1, 0.5, 1e-9).unwrap().is_some());
     world.body_mut(1).unwrap().fixed = true;
     assert_eq!(world.mesh_impact(0, 1, 0.5, 1e-9), Ok(None));
 }
@@ -177,6 +185,7 @@ fn intersecting_cores_and_invalid_requests() {
 #[test]
 fn stepping_to_a_rotating_reference_hit_preserves_discrete_response() {
     let mut world = System::new(O);
+    world.set_spring_damper();
     world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
     let mut floor = Body::new(1., O).unwrap();
     floor.mesh = Some(surface(

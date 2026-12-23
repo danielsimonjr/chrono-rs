@@ -1,7 +1,7 @@
 //! Schema-driven ROS 2 messages without ROS: a port of `core/ChROSSchema`
 //! and `core/ChROSMessageCodec`. A [Schema] holds message types. A
 //! [MessageBuilder] sets fields by dot path (`"header.frame_id"`) and writes
-//! CDR. A field that is not set gets the default value (zero, empty string,
+//! CDR; [super::MessageReader] reads fields by path from CDR bytes. A field that is not set gets the default value (zero, empty string,
 //! empty sequence). [Decoded] reads a message back into a tree.
 
 use super::cdr::{CdrError, CdrReader, CdrWriter};
@@ -11,6 +11,10 @@ use std::sync::{Arc, OnceLock};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Bool,
+    /// `byte`, 8 bits on the wire.
+    Octet,
+    /// `char`, an unsigned byte on the wire.
+    Char,
     U8,
     I8,
     U16,
@@ -22,14 +26,18 @@ pub enum Kind {
     F32,
     F64,
     Str,
+    /// `wstring`: known, but no message with one can be written or read.
+    WStr,
     Msg(usize),
 }
 
 impl Kind {
     /// `FieldKindName` of core/ChROSSchema.cpp.
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Kind::Bool => "bool",
+            Kind::Octet => "octet",
+            Kind::Char => "char",
             Kind::U8 => "uint8",
             Kind::I8 => "int8",
             Kind::U16 => "uint16",
@@ -41,21 +49,24 @@ impl Kind {
             Kind::F32 => "float32",
             Kind::F64 => "float64",
             Kind::Str => "string",
+            Kind::WStr => "wstring",
             Kind::Msg(_) => "message",
         }
     }
 
-    fn size(self) -> usize {
+    /// Wire size and alignment, 0 for a string or a message.
+    pub(super) fn size(self) -> usize {
         match self {
-            Kind::Bool | Kind::U8 | Kind::I8 => 1,
+            Kind::Bool | Kind::Octet | Kind::Char | Kind::U8 | Kind::I8 => 1,
             Kind::U16 | Kind::I16 => 2,
             Kind::U32 | Kind::I32 | Kind::F32 => 4,
             Kind::U64 | Kind::I64 | Kind::F64 => 8,
-            Kind::Str | Kind::Msg(_) => 0,
+            Kind::Str | Kind::WStr | Kind::Msg(_) => 0,
         }
     }
 
-    fn primitive(self) -> bool {
+    /// `IsPrimitive`: true for a kind with a fixed wire size.
+    pub fn primitive(self) -> bool {
         self.size() > 0
     }
 }
@@ -92,20 +103,144 @@ pub enum FieldError {
     Cdr(CdrError),
 }
 
+/// The text of the C++ exceptions: `SchemaError`, `FieldError` and `CdrError`.
+impl std::fmt::Display for FieldError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            FieldError::UnknownType(t) => write!(f, "schema error: no type '{t}'"),
+            FieldError::Syntax(t) => write!(f, "schema error: {t}"),
+            FieldError::UnknownField(t) | FieldError::Mismatch(t) | FieldError::Range(t) => {
+                write!(f, "field error: {t}")
+            }
+            FieldError::Cdr(e) => write!(
+                f,
+                "CDR error: {}",
+                match e {
+                    CdrError::Short => "input truncated",
+                    CdrError::Encapsulation => "unsupported CDR encapsulation",
+                    CdrError::String => "malformed CDR string",
+                    CdrError::Length => "a length does not fit the data",
+                }
+            ),
+        }
+    }
+}
+
+impl std::error::Error for FieldError {}
+
 impl From<CdrError> for FieldError {
     fn from(e: CdrError) -> Self {
         FieldError::Cdr(e)
     }
 }
 
-const MAX_DEPTH: usize = 32;
+/// Deepest nesting of messages: C++ has no limit and overflows its stack on a type that
+/// holds itself.
+pub(super) const MAX_DEPTH: usize = 32;
 
+/// Most bytes of one encoded message.
+const MAX_MESSAGE: usize = 1 << 30;
+
+/// Counts the messages of one walk that take no bytes. The data does not bound their
+/// number, so a walk stops above 65536 of them.
+#[derive(Default)]
+pub(super) struct Empties(usize);
+
+impl Empties {
+    pub(super) fn charge(&mut self, start: usize, end: usize) -> Result<(), FieldError> {
+        self.0 += usize::from(start == end);
+        if self.0 > 1 << 16 {
+            return Err(FieldError::Range(
+                "more than 65536 messages without data".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// `SplitPath`: the segments of a dot path, none of them empty.
+pub(super) fn split_path(path: &str) -> Result<Vec<&str>, FieldError> {
+    let segments: Vec<&str> = path.split('.').collect();
+    if segments.iter().any(|s| s.is_empty()) {
+        return Err(FieldError::UnknownField(format!(
+            "malformed field path '{path}' (empty segment)"
+        )));
+    }
+    Ok(segments)
+}
+
+/// `DescribeArray` of core/ChROSMessageCodec.cpp.
+pub(super) fn array_text(shape: Shape) -> String {
+    match shape {
+        Shape::Single => "a scalar".into(),
+        Shape::Array(n) => format!("a fixed array of {n}"),
+        Shape::Sequence(Some(n)) => format!("a sequence bounded by {n}"),
+        Shape::Sequence(None) => "a sequence".into(),
+    }
+}
+
+fn reject_wstring(field: &Field, at: &str) -> Result<(), FieldError> {
+    if field.kind == Kind::WStr {
+        return Err(FieldError::Mismatch(format!(
+            "field '{at}' is a wstring, which chrono_ros does not support (no real-world \
+             message uses it; choose a message type without wstring fields)"
+        )));
+    }
+    Ok(())
+}
+
+/// A CDR stream of at most `limit` bytes.
+struct Sink {
+    w: CdrWriter,
+    limit: usize,
+    empties: Empties,
+}
+
+impl Sink {
+    /// Refuse a stream that `more` bytes would take over the limit.
+    fn room(&self, more: usize) -> Result<(), FieldError> {
+        if more > self.limit.saturating_sub(self.w.bytes_written()) {
+            return Err(FieldError::Range(format!(
+                "the message takes more than {} bytes",
+                self.limit
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// Message types, and the root type when the schema is that of one message.
 #[derive(Debug, Clone)]
 pub struct Schema {
     types: Vec<TypeDef>,
+    root: Option<usize>,
 }
 
 impl Schema {
+    pub(super) fn new(types: Vec<TypeDef>, root: Option<usize>) -> Self {
+        Self { types, root }
+    }
+
+    /// `RootIndex()`; `None` for a set of types without a root, such as [Schema::standard].
+    pub fn root_index(&self) -> Option<usize> {
+        self.root
+    }
+
+    /// `Root()`.
+    pub fn root(&self) -> Option<&TypeDef> {
+        self.types.get(self.root?)
+    }
+
+    /// `At()`: the type at `index`, or an error out of range.
+    pub fn at(&self, index: usize) -> Result<&TypeDef, FieldError> {
+        self.types.get(index).ok_or_else(|| {
+            FieldError::Syntax(format!(
+                "type index {index} out of range (have {} types)",
+                self.types.len()
+            ))
+        })
+    }
+
     /// The types of the interface text of this module, shared by every builder.
     pub fn standard() -> Arc<Schema> {
         static STANDARD: OnceLock<Arc<Schema>> = OnceLock::new();
@@ -153,7 +288,8 @@ impl Schema {
                             .strip_suffix(']')
                             .ok_or_else(|| FieldError::Syntax(ty.clone()))?;
                         let number = |s: &str| {
-                            s.parse::<usize>()
+                            s.parse::<u32>()
+                                .map(|n| n as usize)
                                 .map_err(|_| FieldError::Syntax(ty.clone()))
                         };
                         let shape = if inner.is_empty() {
@@ -161,14 +297,19 @@ impl Schema {
                         } else if let Some(bound) = inner.strip_prefix("<=") {
                             Shape::Sequence(Some(number(bound)?))
                         } else {
-                            Shape::Array(number(inner)?)
+                            match number(inner)? {
+                                0 => return Err(FieldError::Syntax(ty.clone())),
+                                n => Shape::Array(n),
+                            }
                         };
                         (&ty[..i], shape)
                     }
                 };
                 let kind = match base {
                     "bool" => Kind::Bool,
-                    "byte" | "char" | "uint8" => Kind::U8,
+                    "byte" | "octet" => Kind::Octet,
+                    "char" => Kind::Char,
+                    "uint8" => Kind::U8,
                     "int8" => Kind::I8,
                     "uint16" => Kind::U16,
                     "int16" => Kind::I16,
@@ -179,6 +320,7 @@ impl Schema {
                     "float32" => Kind::F32,
                     "float64" => Kind::F64,
                     "string" => Kind::Str,
+                    "wstring" => Kind::WStr,
                     other => Kind::Msg(
                         names
                             .iter()
@@ -197,7 +339,7 @@ impl Schema {
                 fields: out,
             });
         }
-        Ok(Schema { types })
+        Ok(Schema::new(types, None))
     }
 
     pub fn find(&self, name: &str) -> Option<usize> {
@@ -212,17 +354,14 @@ impl Schema {
         self.types.len()
     }
 
-    /// The field layout of `type_name` and of every type nested in it, as
-    /// `core::Schema::ToString` prints the schema of one message for
-    /// `ChROSMessage::DescribeType` and `ChROSMessageView::DescribeType`:
-    /// the root type first, then the nested types in the order a depth-first
-    /// walk of the fields meets them (`AddTypeRecursive` of
-    /// ChROSNodeTypeSupport.cpp). `byte` and `char` fields print as `uint8`,
-    /// the kind they have here. Returns `None` for an unknown type.
-    pub fn describe(&self, type_name: &str) -> Option<String> {
+    /// The schema of one message: `type_name` as the root, then the types nested in it in
+    /// the order a depth-first walk of the fields meets them, as `AddTypeRecursive` of
+    /// ChROSNodeTypeSupport.cpp builds it. `None` for an unknown type.
+    pub fn rooted(&self, type_name: &str) -> Option<Schema> {
         let root = self.find(type_name)?;
         let mut order = vec![root];
-        let mut next = 0;
+        let mut place = vec![None; self.types.len()];
+        place[root] = Some(0);
         // Pre-order: a type is listed before the types its fields nest.
         let mut stack = vec![(root, 0)];
         while let Some((ty, field)) = stack.pop() {
@@ -231,84 +370,115 @@ impl Schema {
             };
             stack.push((ty, field + 1));
             if let Kind::Msg(inner) = f.kind {
-                if !order.contains(&inner) {
+                if place[inner].is_none() {
+                    place[inner] = Some(order.len());
                     order.push(inner);
                     stack.push((inner, 0));
                 }
             }
         }
-        let mut out = String::new();
-        for &ty in &order {
-            if next > 0 {
-                out.push_str("\n  # nested type\n");
+        let mut types: Vec<TypeDef> = order.iter().map(|&t| self.types[t].clone()).collect();
+        for field in types.iter_mut().flat_map(|t| &mut t.fields) {
+            if let Kind::Msg(inner) = &mut field.kind {
+                *inner = place[*inner]?;
             }
-            next += 1;
-            let t = &self.types[ty];
+        }
+        Some(Schema::new(types, Some(0)))
+    }
+
+    /// The field layout of `type_name` and of every type nested in it, as
+    /// `ChROSMessage::DescribeType` prints it. `None` for an unknown type.
+    pub fn describe(&self, type_name: &str) -> Option<String> {
+        self.rooted(type_name).map(|s| s.to_text())
+    }
+
+    /// `ToString()`: every type with its fields, in a layout like a .msg file.
+    pub fn to_text(&self) -> String {
+        let mut out = String::new();
+        for (i, t) in self.types.iter().enumerate() {
+            if i > 0 {
+                out.push('\n');
+            }
+            if self.root != Some(i) {
+                out.push_str("  # nested type\n");
+            }
             out.push_str(&t.name);
             out.push('\n');
             for f in &t.fields {
-                let mut name = match f.kind {
-                    Kind::Msg(inner) => self.types[inner].name.clone(),
-                    k => k.name().to_owned(),
-                };
+                out.push_str("  ");
+                out.push_str(match f.kind {
+                    Kind::Msg(inner) => &self.types[inner].name,
+                    k => k.name(),
+                });
                 match f.shape {
                     Shape::Single => {}
-                    Shape::Array(n) => name += &format!("[{n}]"),
-                    Shape::Sequence(Some(n)) => name += &format!("[<={n}]"),
-                    Shape::Sequence(None) => name += "[]",
+                    Shape::Array(n) => out.push_str(&format!("[{n}]")),
+                    Shape::Sequence(Some(n)) => out.push_str(&format!("[<={n}]")),
+                    Shape::Sequence(None) => out.push_str("[]"),
                 }
-                out.push_str(&format!("  {name} {}\n", f.name));
+                out.push(' ');
+                out.push_str(&f.name);
+                out.push('\n');
             }
         }
-        Some(out)
+        out
     }
 
-    fn field_index(&self, ty: usize, name: &str) -> Result<usize, FieldError> {
-        self.types[ty]
-            .fields
-            .iter()
-            .position(|f| f.name == name)
-            .ok_or_else(|| FieldError::UnknownField(format!("{}.{name}", self.types[ty].name)))
+    pub(super) fn field_index(&self, ty: usize, name: &str) -> Result<usize, FieldError> {
+        let t = &self.types[ty];
+        t.fields.iter().position(|f| f.name == name).ok_or_else(|| {
+            let fields: Vec<&str> = t.fields.iter().map(|f| f.name.as_str()).collect();
+            FieldError::UnknownField(format!(
+                "no field '{name}' in {} (available fields: {})",
+                t.name,
+                fields.join(", ")
+            ))
+        })
     }
 
     // The value of an unset field, as C++ SerializeDefaultField writes it.
-    fn write_default(&self, w: &mut CdrWriter, field: &Field) -> Result<(), FieldError> {
-        let one = |w: &mut CdrWriter| -> Result<(), FieldError> {
-            match field.kind {
-                Kind::Msg(t) => self.write_default_body(w, t),
-                Kind::Str => Ok(w.string("")?),
-                kind => {
-                    w.align(kind.size());
-                    w.bytes(&[0u8; 8][..kind.size()]);
-                    Ok(())
-                }
+    fn write_default(&self, s: &mut Sink, field: &Field, depth: usize) -> Result<(), FieldError> {
+        reject_wstring(field, &field.name)?;
+        let count = match field.shape {
+            Shape::Single => 1,
+            Shape::Array(n) => n,
+            Shape::Sequence(_) => {
+                s.w.u32(0);
+                return Ok(());
             }
         };
-        match field.shape {
-            Shape::Single => one(w),
-            Shape::Array(n) if !field.kind.primitive() => {
-                for _ in 0..n {
-                    one(w)?;
+        match field.kind {
+            Kind::Msg(t) => {
+                for _ in 0..count {
+                    self.write_default_body(s, t, depth + 1)?;
                 }
-                Ok(())
             }
-            Shape::Array(n) => {
-                w.align(field.kind.size());
-                w.bytes(&vec![0u8; n * field.kind.size()]);
-                Ok(())
+            Kind::Str => {
+                for _ in 0..count {
+                    s.room(8)?;
+                    s.w.string("")?;
+                }
             }
-            Shape::Sequence(_) => {
-                w.u32(0);
-                Ok(())
+            kind => {
+                s.w.align(kind.size());
+                let bytes = count.saturating_mul(kind.size());
+                s.room(bytes)?;
+                s.w.zeros(bytes);
             }
-        }
-    }
-
-    fn write_default_body(&self, w: &mut CdrWriter, ty: usize) -> Result<(), FieldError> {
-        for field in &self.types[ty].fields {
-            self.write_default(w, field)?;
         }
         Ok(())
+    }
+
+    fn write_default_body(&self, s: &mut Sink, ty: usize, depth: usize) -> Result<(), FieldError> {
+        if depth > MAX_DEPTH {
+            return Err(too_deep());
+        }
+        let start = s.w.bytes_written();
+        for field in &self.types[ty].fields {
+            s.room(8)?;
+            self.write_default(s, field, depth)?;
+        }
+        s.empties.charge(start, s.w.bytes_written())
     }
 
     /// Read a message of type `type_name` from an encapsulated CDR buffer.
@@ -317,28 +487,45 @@ impl Schema {
             .find(type_name)
             .ok_or_else(|| FieldError::UnknownType(type_name.to_owned()))?;
         let mut r = CdrReader::new(bytes)?;
-        self.read_body(&mut r, ty, 0)
+        self.read_body(&mut r, ty, 0, &mut Empties::default())
     }
 
-    fn read_body(&self, r: &mut CdrReader, ty: usize, depth: usize) -> Result<Decoded, FieldError> {
+    fn read_body(
+        &self,
+        r: &mut CdrReader,
+        ty: usize,
+        depth: usize,
+        empties: &mut Empties,
+    ) -> Result<Decoded, FieldError> {
         if depth > MAX_DEPTH {
-            return Err(FieldError::Syntax("nesting too deep".into()));
+            return Err(too_deep());
         }
+        let start = r.position();
         let def = &self.types[ty];
         let mut fields = Vec::with_capacity(def.fields.len());
         for field in &def.fields {
-            fields.push((field.name.clone(), self.read_field(r, field, depth)?));
+            fields.push((
+                field.name.clone(),
+                self.read_field(r, field, depth, empties)?,
+            ));
         }
+        empties.charge(start, r.position())?;
         Ok(Decoded {
             type_name: def.name.clone(),
             fields,
         })
     }
 
-    fn read_one(&self, r: &mut CdrReader, kind: Kind, depth: usize) -> Result<Val, FieldError> {
+    fn read_one(
+        &self,
+        r: &mut CdrReader,
+        kind: Kind,
+        depth: usize,
+        empties: &mut Empties,
+    ) -> Result<Val, FieldError> {
         Ok(match kind {
             Kind::Bool => Val::Bool(r.bool()?),
-            Kind::U8 => Val::UInt(r.u8()?.into()),
+            Kind::U8 | Kind::Char | Kind::Octet => Val::UInt(r.u8()?.into()),
             Kind::I8 => Val::Int(r.i8()?.into()),
             Kind::U16 => Val::UInt(r.u16()?.into()),
             Kind::I16 => Val::Int(r.i16()?.into()),
@@ -349,7 +536,8 @@ impl Schema {
             Kind::F32 => Val::Float(r.f32()?.into()),
             Kind::F64 => Val::Float(r.f64()?),
             Kind::Str => Val::Str(r.string()?),
-            Kind::Msg(t) => Val::Msg(self.read_body(r, t, depth + 1)?),
+            Kind::WStr => return Err(FieldError::Mismatch("wstring is not supported".into())),
+            Kind::Msg(t) => Val::Msg(self.read_body(r, t, depth + 1, empties)?),
         })
     }
 
@@ -358,9 +546,10 @@ impl Schema {
         r: &mut CdrReader,
         field: &Field,
         depth: usize,
+        empties: &mut Empties,
     ) -> Result<Val, FieldError> {
         let count = match field.shape {
-            Shape::Single => return self.read_one(r, field.kind, depth),
+            Shape::Single => return self.read_one(r, field.kind, depth, empties),
             Shape::Array(n) => n,
             Shape::Sequence(bound) => {
                 let n = r.u32()? as usize;
@@ -375,12 +564,13 @@ impl Schema {
             Kind::Msg(_) => {
                 let mut items = Vec::with_capacity(count.min(1024));
                 for _ in 0..count {
-                    if let Val::Msg(m) = self.read_one(r, field.kind, depth)? {
+                    if let Val::Msg(m) = self.read_one(r, field.kind, depth, empties)? {
                         items.push(m);
                     }
                 }
                 Ok(Val::Msgs(items))
             }
+            Kind::WStr => Err(FieldError::Mismatch("wstring is not supported".into())),
             Kind::Str => {
                 let mut items = Vec::with_capacity(count.min(1024));
                 for _ in 0..count {
@@ -415,16 +605,89 @@ enum Value {
     Msgs(Vec<MessageBuilder>),
 }
 
-/// A message under construction. Setters take a dot path from this message.
+/// A message under construction. Setters take a dot path from this message. An error
+/// carries the text of the C++ `FieldError`, and the message keeps its earlier values.
 #[derive(Debug, Clone)]
 pub struct MessageBuilder {
     schema: Arc<Schema>,
     ty: usize,
+    depth: usize,
     values: BTreeMap<usize, Value>,
 }
 
-fn mismatch(what: &str, field: &Field) -> FieldError {
-    FieldError::Mismatch(format!("{what} for {}", field.name))
+fn too_deep() -> FieldError {
+    FieldError::Mismatch(format!("messages nest deeper than {MAX_DEPTH}"))
+}
+
+/// A field and the message that holds it, found by `Resolve`.
+struct Target<'a> {
+    owner: &'a mut MessageBuilder,
+    index: usize,
+    field: Field,
+}
+
+impl<'a> Target<'a> {
+    /// `Where`: "type.field" for an error text.
+    fn at(&self) -> String {
+        format!("{}.{}", self.owner.type_name(), self.field.name)
+    }
+
+    fn set(self, value: Value) {
+        self.owner.values.insert(self.index, value);
+    }
+
+    /// "'type.field' is SHAPE of KIND" and what a setter wanted.
+    fn mismatch(&self, wanted: &str) -> FieldError {
+        FieldError::Mismatch(format!(
+            "'{}' is {} of {}{wanted}",
+            self.at(),
+            array_text(self.field.shape),
+            self.field.kind.name()
+        ))
+    }
+
+    fn out_of_range(&self, value: impl std::fmt::Display) -> FieldError {
+        FieldError::Range(format!(
+            "value {value} out of range for '{}' ({})",
+            self.at(),
+            self.field.kind.name()
+        ))
+    }
+
+    /// The count of an array or sequence against its size or bound.
+    fn fits(&self, count: usize, items: &str) -> Result<(), FieldError> {
+        let (n, what) = match self.field.shape {
+            Shape::Array(n) if count != n => (n, "is a fixed array of"),
+            Shape::Sequence(Some(n)) if count > n => (n, "is bounded by"),
+            _ => return Ok(()),
+        };
+        Err(FieldError::Range(format!(
+            "'{}' {what} {n} {items}; got {count}",
+            self.at()
+        )))
+    }
+
+    fn primitive_array(&self) -> Result<(), FieldError> {
+        reject_wstring(&self.field, &self.at())?;
+        if !self.field.kind.primitive() || self.field.shape == Shape::Single {
+            return Err(self.mismatch("; SetBlob applies to primitive arrays/sequences"));
+        }
+        Ok(())
+    }
+
+    /// The nested builder of a single message field, made on first use.
+    fn nested(self, inner: usize) -> Result<&'a mut MessageBuilder, FieldError> {
+        let fresh = self.owner.child(inner)?;
+        match self
+            .owner
+            .values
+            .entry(self.index)
+            .or_insert_with(|| Value::Msg(Box::new(fresh)))
+        {
+            Value::Msg(b) => Ok(b),
+            _ => unreachable!("a single message field holds a builder"),
+        }
+    }
 }
 
 impl MessageBuilder {
@@ -432,11 +695,15 @@ impl MessageBuilder {
         let ty = schema
             .find(type_name)
             .ok_or_else(|| FieldError::UnknownType(type_name.to_owned()))?;
-        Ok(Self {
-            schema: schema.clone(),
-            ty,
-            values: BTreeMap::new(),
-        })
+        Ok(Self::of(schema, ty, 0))
+    }
+
+    /// A builder for the root type of a schema, as the C++ constructor.
+    pub fn root(schema: &Arc<Schema>) -> Result<Self, FieldError> {
+        let ty = schema.root_index().ok_or_else(|| {
+            FieldError::Syntax("MessageBuilder requires a finalized schema".into())
+        })?;
+        Ok(Self::of(schema, ty, 0))
     }
 
     /// A builder for a type of the standard schema.
@@ -444,8 +711,27 @@ impl MessageBuilder {
         Self::new(&Schema::standard(), type_name)
     }
 
+    fn of(schema: &Arc<Schema>, ty: usize, depth: usize) -> Self {
+        Self {
+            schema: schema.clone(),
+            ty,
+            depth,
+            values: BTreeMap::new(),
+        }
+    }
+
     pub fn type_name(&self) -> &str {
         &self.schema.types[self.ty].name
+    }
+
+    /// `TypeIndex()`: the index of this message type in [Self::schema].
+    pub fn type_index(&self) -> usize {
+        self.ty
+    }
+
+    /// `GetSchema()`.
+    pub fn schema(&self) -> &Arc<Schema> {
+        &self.schema
     }
 
     /// `ChROSMessage::Clear`: remove every value set so far, so that each
@@ -454,187 +740,224 @@ impl MessageBuilder {
         self.values.clear();
     }
 
-    /// `ChROSMessage::DescribeType`: the field layout of this message type
-    /// and its nested types, as [Schema::describe] prints it.
+    /// `ChROSMessage::DescribeType`: the field layout of the root type of the schema and
+    /// its nested types. A schema without a root describes this message type.
     pub fn describe_type(&self) -> String {
-        self.schema.describe(self.type_name()).unwrap_or_default()
-    }
-
-    fn child(&self, ty: usize) -> MessageBuilder {
-        MessageBuilder {
-            schema: self.schema.clone(),
-            ty,
-            values: BTreeMap::new(),
+        match self.schema.root {
+            Some(_) => self.schema.to_text(),
+            None => self.schema.describe(self.type_name()).unwrap_or_default(),
         }
     }
 
-    // The builder that owns the last segment of `path`, and the field index.
-    fn locate(&mut self, path: &str) -> Result<(&mut MessageBuilder, usize), FieldError> {
-        let Some((head, rest)) = path.split_once('.') else {
-            let index = self.schema.field_index(self.ty, path)?;
-            return Ok((self, index));
-        };
-        let index = self.schema.field_index(self.ty, head)?;
+    fn child(&self, ty: usize) -> Result<MessageBuilder, FieldError> {
+        if self.depth == MAX_DEPTH {
+            return Err(too_deep());
+        }
+        Ok(Self::of(&self.schema, ty, self.depth + 1))
+    }
+
+    fn target(&mut self, name: &str) -> Result<Target<'_>, FieldError> {
+        let index = self.schema.field_index(self.ty, name)?;
         let field = self.schema.types[self.ty].fields[index].clone();
-        let Kind::Msg(inner) = field.kind else {
-            return Err(mismatch("not a message", &field));
-        };
-        if field.shape != Shape::Single {
-            return Err(mismatch("a sequence or array", &field));
-        }
-        let fresh = self.child(inner);
-        match self
-            .values
-            .entry(index)
-            .or_insert_with(|| Value::Msg(Box::new(fresh)))
-        {
-            Value::Msg(b) => b.locate(rest),
-            _ => Err(mismatch("not a message", &field)),
-        }
+        Ok(Target {
+            owner: self,
+            index,
+            field,
+        })
     }
 
-    fn single(&mut self, path: &str) -> Result<(&mut MessageBuilder, usize, Field), FieldError> {
-        let (b, index) = self.locate(path)?;
-        let field = b.schema.types[b.ty].fields[index].clone();
-        if field.shape != Shape::Single {
-            return Err(mismatch("an array or sequence", &field));
+    /// `Resolve`: the builder that owns the last segment of `path`, and its field. Makes
+    /// the nested builders on the way.
+    fn locate(&mut self, path: &str) -> Result<Target<'_>, FieldError> {
+        let mut segments = split_path(path)?;
+        let last = segments.pop().unwrap_or_default();
+        let mut owner = self;
+        for name in segments {
+            let t = owner.target(name)?;
+            let inner = match (t.field.kind, t.field.shape) {
+                (Kind::Msg(inner), Shape::Single) => inner,
+                (kind, shape) => {
+                    return Err(FieldError::Mismatch(format!(
+                        "cannot descend through '{}': it is {} of {}",
+                        t.at(),
+                        array_text(shape),
+                        match kind {
+                            Kind::Msg(_) => "messages (use AppendMessage to add elements)",
+                            k => k.name(),
+                        }
+                    )))
+                }
+            };
+            owner = t.nested(inner)?;
         }
-        Ok((b, index, field))
+        owner.target(last)
     }
 
+    /// `SetBool`.
     pub fn set_bool(&mut self, path: &str, v: bool) -> Result<(), FieldError> {
-        let (b, i, f) = self.single(path)?;
-        if f.kind != Kind::Bool {
-            return Err(mismatch("bool", &f));
+        let t = self.locate(path)?;
+        if t.field.kind != Kind::Bool || t.field.shape != Shape::Single {
+            return Err(t.mismatch(", not a bool scalar"));
         }
-        b.values.insert(i, Value::Bool(v));
+        t.set(Value::Bool(v));
         Ok(())
     }
 
-    /// Any integer or float field. An integer field checks the range.
+    /// `SetInt`: any integer or float field. An integer field checks the range.
     pub fn set_i64(&mut self, path: &str, v: i64) -> Result<(), FieldError> {
-        let (b, i, f) = self.single(path)?;
-        let value = match f.kind {
-            Kind::I8 if i8::try_from(v).is_ok() => Value::Int(v),
-            Kind::I16 if i16::try_from(v).is_ok() => Value::Int(v),
-            Kind::I32 if i32::try_from(v).is_ok() => Value::Int(v),
-            Kind::I64 => Value::Int(v),
-            Kind::U8 if u8::try_from(v).is_ok() => Value::UInt(v as u64),
-            Kind::U16 if u16::try_from(v).is_ok() => Value::UInt(v as u64),
-            Kind::U32 if u32::try_from(v).is_ok() => Value::UInt(v as u64),
-            Kind::U64 if v >= 0 => Value::UInt(v as u64),
-            Kind::F32 | Kind::F64 => Value::Float(v as f64),
-            Kind::Bool | Kind::Str | Kind::Msg(_) => return Err(mismatch("integer", &f)),
-            _ => return Err(FieldError::Range(format!("{v} for {}", f.name))),
+        let t = self.locate(path)?;
+        reject_wstring(&t.field, &t.at())?;
+        if t.field.shape != Shape::Single {
+            return Err(FieldError::Mismatch(format!(
+                "'{}' is {}; use SetBlob for primitive arrays",
+                t.at(),
+                array_text(t.field.shape)
+            )));
+        }
+        let signed = |fits: bool| fits.then_some(Value::Int(v));
+        let unsigned = |fits: bool| fits.then_some(Value::UInt(v as u64));
+        let value = match t.field.kind {
+            Kind::I8 => signed(i8::try_from(v).is_ok()),
+            Kind::I16 => signed(i16::try_from(v).is_ok()),
+            Kind::I32 => signed(i32::try_from(v).is_ok()),
+            Kind::I64 => signed(true),
+            Kind::U8 | Kind::Char | Kind::Octet => unsigned(u8::try_from(v).is_ok()),
+            Kind::U16 => unsigned(u16::try_from(v).is_ok()),
+            Kind::U32 => unsigned(u32::try_from(v).is_ok()),
+            Kind::U64 => unsigned(v >= 0),
+            Kind::F32 | Kind::F64 => Some(Value::Float(v as f64)),
+            Kind::Bool | Kind::Str | Kind::WStr | Kind::Msg(_) => {
+                return Err(FieldError::Mismatch(format!(
+                    "'{}' is a {}, not a numeric field",
+                    t.at(),
+                    t.field.kind.name()
+                )))
+            }
         };
-        b.values.insert(i, value);
+        match value {
+            Some(value) => t.set(value),
+            None => return Err(t.out_of_range(v)),
+        }
         Ok(())
     }
 
+    /// `SetUInt`: as [Self::set_i64]; only a uint64 field takes a value above the int64
+    /// range.
     pub fn set_u64(&mut self, path: &str, v: u64) -> Result<(), FieldError> {
-        let (b, i, f) = self.single(path)?;
-        let value = match f.kind {
-            Kind::U8 if u8::try_from(v).is_ok() => Value::UInt(v),
-            Kind::U16 if u16::try_from(v).is_ok() => Value::UInt(v),
-            Kind::U32 if u32::try_from(v).is_ok() => Value::UInt(v),
-            Kind::U64 => Value::UInt(v),
-            Kind::I8 if i8::try_from(v).is_ok() => Value::Int(v as i64),
-            Kind::I16 if i16::try_from(v).is_ok() => Value::Int(v as i64),
-            Kind::I32 if i32::try_from(v).is_ok() => Value::Int(v as i64),
-            Kind::I64 if i64::try_from(v).is_ok() => Value::Int(v as i64),
-            Kind::F32 | Kind::F64 => Value::Float(v as f64),
-            Kind::Bool | Kind::Str | Kind::Msg(_) => return Err(mismatch("integer", &f)),
-            _ => return Err(FieldError::Range(format!("{v} for {}", f.name))),
-        };
-        b.values.insert(i, value);
+        if let Ok(v) = i64::try_from(v) {
+            return self.set_i64(path, v);
+        }
+        let t = self.locate(path)?;
+        if t.field.kind != Kind::U64 || t.field.shape != Shape::Single {
+            return Err(t.out_of_range(v));
+        }
+        t.set(Value::UInt(v));
         Ok(())
     }
 
-    /// A float32 or float64 field. An integer field refuses a float.
+    /// `SetDouble`: a float32 or float64 field. An integer field refuses a float.
     pub fn set_f64(&mut self, path: &str, v: f64) -> Result<(), FieldError> {
-        let (b, i, f) = self.single(path)?;
-        if !matches!(f.kind, Kind::F32 | Kind::F64) {
-            return Err(mismatch("float", &f));
+        let t = self.locate(path)?;
+        if !matches!(t.field.kind, Kind::F32 | Kind::F64) || t.field.shape != Shape::Single {
+            return Err(t.mismatch(
+                "; SetDouble applies to float scalars only (use SetInt for integer fields)",
+            ));
         }
-        b.values.insert(i, Value::Float(v));
+        t.set(Value::Float(v));
         Ok(())
     }
 
+    /// `SetString`.
     pub fn set_string(&mut self, path: &str, v: &str) -> Result<(), FieldError> {
-        let (b, i, f) = self.single(path)?;
-        if f.kind != Kind::Str {
-            return Err(mismatch("string", &f));
+        let t = self.locate(path)?;
+        reject_wstring(&t.field, &t.at())?;
+        if t.field.kind != Kind::Str || t.field.shape != Shape::Single {
+            return Err(t.mismatch(", not a string scalar"));
         }
-        b.values.insert(i, Value::Str(v.to_owned()));
+        t.set(Value::Str(v.to_owned()));
         Ok(())
     }
 
     /// A `builtin_interfaces/Time` field from seconds (ChROSMessage::SetTime).
     pub fn set_time(&mut self, path: &str, seconds: f64) -> Result<(), FieldError> {
-        let [sec, nanosec] =
-            super::stamp(seconds).ok_or_else(|| FieldError::Range(format!("time {seconds}")))?;
-        self.set_i64(&format!("{path}.sec"), sec.into())?;
-        self.set_u64(&format!("{path}.nanosec"), nanosec.into())
+        if !seconds.is_finite() || seconds < 0. {
+            return Err(FieldError::Range(format!(
+                "SetTime('{path}'): time must be finite and non-negative, got {}",
+                if seconds.is_nan() {
+                    "nan".to_owned()
+                } else {
+                    format!("{seconds:.6}")
+                }
+            )));
+        }
+        let whole = seconds as i64;
+        let nanos = ((seconds - whole as f64) * 1e9).round() as i64;
+        let stamp = self.nested(path)?;
+        stamp.set_i64("sec", whole.saturating_add(nanos / 1_000_000_000))?;
+        stamp.set_i64("nanosec", nanos % 1_000_000_000)
     }
 
     /// A string array or sequence (ChROSMessage::SetStringArray).
     pub fn set_strings(&mut self, path: &str, items: &[&str]) -> Result<(), FieldError> {
-        let (b, index) = self.locate(path)?;
-        let field = b.schema.types[b.ty].fields[index].clone();
-        let fits = match field.shape {
-            Shape::Single => false,
-            Shape::Array(n) => items.len() == n,
-            Shape::Sequence(bound) => bound.is_none_or(|n| items.len() <= n),
-        };
-        if field.kind != Kind::Str || !fits {
-            return Err(mismatch(
-                "a string array or sequence of this length",
-                &field,
-            ));
+        let t = self.locate(path)?;
+        reject_wstring(&t.field, &t.at())?;
+        if t.field.kind != Kind::Str || t.field.shape == Shape::Single {
+            return Err(t.mismatch(", not a string array/sequence"));
         }
-        b.values.insert(
-            index,
-            Value::Strs(items.iter().map(|s| (*s).to_owned()).collect()),
-        );
+        t.fits(items.len(), "strings")?;
+        t.set(Value::Strs(items.iter().map(|s| (*s).to_owned()).collect()));
         Ok(())
     }
 
-    /// A primitive array or sequence from little-endian element bytes.
+    /// `SetBlobCopy`: a primitive array or sequence from the little-endian bytes of
+    /// `count` elements. `SetBlob`, which borrows the bytes, is the same function.
     pub fn set_blob(&mut self, path: &str, bytes: &[u8], count: usize) -> Result<(), FieldError> {
-        let (b, index) = self.locate(path)?;
-        let field = b.schema.types[b.ty].fields[index].clone();
-        if !field.kind.primitive() || field.shape == Shape::Single {
-            return Err(mismatch("a primitive array or sequence", &field));
-        }
-        let size = field.kind.size();
-        if count.checked_mul(size) != Some(bytes.len()) {
-            return Err(mismatch("byte count", &field));
-        }
-        let fits = match field.shape {
-            Shape::Array(n) => count == n,
-            Shape::Sequence(bound) => bound.is_none_or(|n| count <= n),
-            Shape::Single => false,
-        };
-        if !fits {
-            return Err(FieldError::Range(format!(
-                "{count} elements for {}",
-                field.name
+        let t = self.locate(path)?;
+        t.primitive_array()?;
+        t.fits(count, "elements")?;
+        if count.checked_mul(t.field.kind.size()) != Some(bytes.len()) {
+            return Err(FieldError::Mismatch(format!(
+                "SetBlob for '{}': {} bytes for {count} elements",
+                t.at(),
+                bytes.len()
             )));
         }
-        if field.kind == Kind::Bool && bytes.iter().any(|v| *v > 1) {
+        if t.field.kind == Kind::Bool && bytes.iter().any(|v| *v > 1) {
             return Err(FieldError::Range(format!(
-                "bool elements for {}",
-                field.name
+                "SetBlob for '{}': a bool element is not 0 or 1",
+                t.at()
             )));
         }
-        b.values.insert(
-            index,
-            Value::Blob {
-                bytes: bytes.to_vec(),
-                count,
-            },
-        );
+        t.set(Value::Blob {
+            bytes: bytes.to_vec(),
+            count,
+        });
         Ok(())
+    }
+
+    /// `SetBlobBytes`: as [Self::set_blob], with the element count from the byte count.
+    pub fn set_bytes(&mut self, path: &str, bytes: &[u8]) -> Result<(), FieldError> {
+        let t = self.locate(path)?;
+        t.primitive_array()?;
+        let size = t.field.kind.size();
+        if !bytes.len().is_multiple_of(size) {
+            return Err(FieldError::Mismatch(format!(
+                "'{}': a buffer of {} bytes is not a whole number of {size}-byte {} elements",
+                t.at(),
+                bytes.len(),
+                t.field.kind.name()
+            )));
+        }
+        self.set_blob(path, bytes, bytes.len() / size)
+    }
+
+    /// `GetNested`: the builder of a single nested message, made on first use.
+    pub fn nested(&mut self, path: &str) -> Result<&mut MessageBuilder, FieldError> {
+        let t = self.locate(path)?;
+        match (t.field.kind, t.field.shape) {
+            (Kind::Msg(inner), Shape::Single) => t.nested(inner),
+            _ => Err(t.mismatch(", not a singular nested message")),
+        }
     }
 
     pub fn set_f64_slice(&mut self, path: &str, v: &[f64]) -> Result<(), FieldError> {
@@ -647,67 +970,72 @@ impl MessageBuilder {
         self.set_blob(path, &bytes, v.len())
     }
 
-    pub fn set_bytes(&mut self, path: &str, v: &[u8]) -> Result<(), FieldError> {
-        self.set_blob(path, v, v.len())
-    }
-
-    /// Append an element to a message sequence and return its builder.
+    /// `AppendMessage`: append an element to a message array or sequence and return its
+    /// builder.
     pub fn append(&mut self, path: &str) -> Result<&mut MessageBuilder, FieldError> {
-        let (b, index) = self.locate(path)?;
-        let field = b.schema.types[b.ty].fields[index].clone();
-        let (Kind::Msg(inner), shape) = (field.kind, field.shape) else {
-            return Err(mismatch("a message sequence", &field));
+        let t = self.locate(path)?;
+        let inner = match (t.field.kind, t.field.shape) {
+            (Kind::Msg(inner), Shape::Array(_) | Shape::Sequence(_)) => inner,
+            _ => return Err(t.mismatch(", not a message array/sequence")),
         };
-        let limit = match shape {
-            Shape::Single => return Err(mismatch("a message sequence", &field)),
-            Shape::Array(n) => Some(n),
-            Shape::Sequence(bound) => bound,
+        let fresh = t.owner.child(inner)?;
+        let full = |n: usize| {
+            FieldError::Range(format!("'{}' cannot hold more than {n} elements", t.at()))
         };
-        let fresh = b.child(inner);
-        let Value::Msgs(items) = b
+        let limit = match t.field.shape {
+            Shape::Array(n) | Shape::Sequence(Some(n)) => Some((n, full(n))),
+            _ => None,
+        };
+        let Value::Msgs(items) = t
+            .owner
             .values
-            .entry(index)
+            .entry(t.index)
             .or_insert_with(|| Value::Msgs(Vec::new()))
         else {
-            return Err(mismatch("a message sequence", &field));
+            unreachable!("a message sequence holds builders");
         };
-        if limit.is_some_and(|n| items.len() >= n) {
-            return Err(FieldError::Range(format!(
-                "too many elements for {}",
-                field.name
-            )));
+        if let Some((_, error)) = limit.filter(|(n, _)| items.len() >= *n) {
+            return Err(error);
         }
         items.push(fresh);
         Ok(items.last_mut().expect("just pushed"))
     }
 
-    /// The encapsulated CDR bytes of the message.
+    /// The encapsulated CDR bytes of the message, at most 1 GiB.
     pub fn encode(&self) -> Result<Vec<u8>, FieldError> {
-        let mut w = CdrWriter::new();
-        self.write_body(&mut w)?;
-        Ok(w.finish())
+        self.encode_within(MAX_MESSAGE)
     }
 
-    fn write_body(&self, w: &mut CdrWriter) -> Result<(), FieldError> {
+    /// As [Self::encode], with an error for a message of more than `limit` bytes. A fixed
+    /// array takes its whole size even when it is not set.
+    pub fn encode_within(&self, limit: usize) -> Result<Vec<u8>, FieldError> {
+        let mut s = Sink {
+            w: CdrWriter::new(),
+            limit,
+            empties: Empties::default(),
+        };
+        self.write_body(&mut s)?;
+        s.room(0)?;
+        Ok(s.w.finish())
+    }
+
+    fn write_body(&self, s: &mut Sink) -> Result<(), FieldError> {
+        let start = s.w.bytes_written();
         for (i, field) in self.schema.types[self.ty].fields.iter().enumerate() {
             match self.values.get(&i) {
-                None => self.schema.write_default(w, field)?,
-                Some(v) => self.write_field(w, field, v)?,
+                None => self.schema.write_default(s, field, self.depth)?,
+                Some(v) => self.write_field(s, field, v)?,
             }
         }
-        Ok(())
+        s.empties.charge(start, s.w.bytes_written())
     }
 
-    fn write_field(
-        &self,
-        w: &mut CdrWriter,
-        field: &Field,
-        value: &Value,
-    ) -> Result<(), FieldError> {
-        let bad = || mismatch("stored value", field);
+    fn write_field(&self, s: &mut Sink, field: &Field, value: &Value) -> Result<(), FieldError> {
+        let bad = || FieldError::Mismatch(format!("stored value of '{}'", field.name));
+        let w = &mut s.w;
         match (field.shape, value) {
-            (Shape::Single, Value::Msg(m)) => m.write_body(w),
-            (Shape::Single, Value::Str(s)) => Ok(w.string(s)?),
+            (Shape::Single, Value::Msg(m)) => m.write_body(s),
+            (Shape::Single, Value::Str(text)) => Ok(w.string(text)?),
             (Shape::Single, v) => {
                 match (field.kind, v) {
                     (Kind::Bool, Value::Bool(x)) => w.bool(*x),
@@ -715,7 +1043,7 @@ impl MessageBuilder {
                     (Kind::I16, Value::Int(x)) => w.i16(*x as i16),
                     (Kind::I32, Value::Int(x)) => w.i32(*x as i32),
                     (Kind::I64, Value::Int(x)) => w.i64(*x),
-                    (Kind::U8, Value::UInt(x)) => w.u8(*x as u8),
+                    (Kind::U8 | Kind::Char | Kind::Octet, Value::UInt(x)) => w.u8(*x as u8),
                     (Kind::U16, Value::UInt(x)) => w.u16(*x as u16),
                     (Kind::U32, Value::UInt(x)) => w.u32(*x as u32),
                     (Kind::U64, Value::UInt(x)) => w.u64(*x),
@@ -733,11 +1061,11 @@ impl MessageBuilder {
                     w.u32(items.len() as u32);
                 }
                 for item in items {
-                    item.write_body(w)?;
+                    item.write_body(s)?;
                 }
                 if let Shape::Array(n) = shape {
                     for _ in items.len()..n {
-                        self.schema.write_default_body(w, inner)?;
+                        self.schema.write_default_body(s, inner, self.depth + 1)?;
                     }
                 }
                 Ok(())
@@ -746,8 +1074,8 @@ impl MessageBuilder {
                 if let Shape::Sequence(_) = shape {
                     w.u32(items.len() as u32);
                 }
-                for s in items {
-                    w.string(s)?;
+                for text in items {
+                    w.string(text)?;
                 }
                 Ok(())
             }

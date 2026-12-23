@@ -67,6 +67,7 @@ for (const [n, row] of rows.entries()) {
     if (kind === 2) {
         const [fraction, frontBias, rearBias, frontRatio, rearRatio] = v;
         const system = await createShaftCoupledSystem(module);
+        system.world.setJointSolver("psor");
         const run = speeds => system.simpleDriveline(
             speeds.map(speed => system.train.addShaft({ speed })), torque, json);
         const equal = run([4, 4, 4, 4]);
@@ -84,6 +85,7 @@ for (const [n, row] of rows.entries()) {
     }
     const wheels = { 0: 2, 1: 4, 4: 6, 5: 8 }[kind];
     const system = await createShaftCoupledSystem(module);
+    system.world.setJointSolver("psor");
     const chassis = system.world.addBody({ fixed: true });
     const axles = Array.from({ length: wheels }, () => system.train.addShaft({ inertia: 1 }));
     const line = system.addDrivelineJSON(chassis, axles, json);

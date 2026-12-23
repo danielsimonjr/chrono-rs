@@ -38,9 +38,12 @@ fn a_consistent_damper_acts_once() {
     }
 }
 
-/// A step sets the velocity of a fixed body to zero. The damper terms must use the same zero as the damper force.
+/// A fixed body keeps the velocity it stores, and the damper reads it (ChLoadable::LoadableGetStateBlockVelLevel), as
+/// core_inactive_load.rs replays against C++. The matrix terms keep the free body only:
+/// `(m + dt c + dt² k) v = m v0 + dt c (v_fixed - v0)`. The consistent damper adds `dt c v0` of the free body only: the
+/// stored velocity is data, not an unknown of the solve. The free body starts at rest, so both modes give the same v.
 #[test]
-fn a_velocity_stored_in_a_fixed_body_moves_nothing() {
+fn a_velocity_stored_in_a_fixed_body_drives_the_damper() {
     for once in [false, true] {
         let mut world = System::default();
         let mut base = Body::new(1., Vec3::ZERO).unwrap();
@@ -54,7 +57,16 @@ fn a_velocity_stored_in_a_fixed_body_moves_nothing() {
         mount.consistent_damping = once;
         world.add_bushing(mount).unwrap();
         world.step(1e-3).unwrap();
-        assert_eq!(world.body(1).unwrap().velocity, Vec3::ZERO, "{once}");
+        let (dt, c) = (1e-3, 100.);
+        let expected = dt * c * 10. / (1. + dt * c + dt * dt * c);
+        let v = world.body(1).unwrap().velocity;
+        // The damping matrix is a difference quotient of the force (1000 N) over 1e-8: a few roundings of it,
+        // 4 eps 1000 / 1e-8, times dt and 1 m/s give 9e-8.
+        assert!(
+            (v.x - expected).abs() < 1e-7 && v.y == 0. && v.z == 0.,
+            "{once}: {v:?}"
+        );
+        assert_eq!(world.body(0).unwrap().velocity, Vec3::X * 10.);
     }
 }
 

@@ -688,6 +688,12 @@ function rigidStateApi(wasm, counts) {
             const [solveCalls, lumpingError] = geometryResult(wasm, 2);
             return { solveCalls, lumpingError };
         },
+        // ChSystem::SetTimestepperType by enumerator name; step(dt) then uses that type. CUSTOM keeps the type.
+        setTimestepperType(name) {
+            const id = timestepperTypes.indexOf(name);
+            check(id >= 0 && wasm.system_set_timestepper(id));
+        },
+        timestepperType: () => timestepperTypes[wasm.system_timestepper()],
         stepProjected(dt, timestepperType = "EULER_EXPLICIT_II", options = {}) {
             check(isArchiveRecord(options));
             const { penalty = null, ...projection } = options;
@@ -2452,13 +2458,13 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // or the centers of the two hemispheres of a capsule.
         // Explicit principal moments override any shape defaults. Mesh
         // vertices are local to the body and default to unit moments.
-        // For a mesh with inertiaXY = [xy,xz,yz], inertia is the diagonal
-        // in the supplied reference axes. Entries use their actual matrix
-        // signs. state() returns the principal pose, referenceFrame() the mesh.
+        // With inertiaXY = [xy,xz,yz] (ChBody::SetInertiaXY), inertia is the diagonal
+        // in the axes of the shape. Entries use their actual matrix
+        // signs. state() returns the principal pose, referenceFrame() the shape.
         // A positive mesh.sweepRadius enables contact with other meshes.
         addBody({ mass = 1, position = [0, 0, 0], fixed = false, radius = 0,
             box, capsule, cylinder, mesh, inertia, inertiaXY } = {}) {
-            if (inertiaXY !== undefined) check(mesh !== undefined && inertia !== undefined);
+            if (inertiaXY !== undefined) check(inertia !== undefined);
             check(Number.isFinite(mass) && Number.isFinite(1 / mass) && Number.isFinite(radius) && typeof fixed === "boolean");
             const p = vector(position);
             const moments = inertia === undefined ? undefined : vector(inertia);
@@ -2478,6 +2484,14 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 else if (sweepRadius > 0) args.push(sweepRadius);
                 writeVectors(wasm, wasm.mesh_values, ...data);
                 i = add(...args);
+            } else if (inertiaXY !== undefined) {
+                const shapes = [[1, radius || undefined], [2, box], [3, capsule], [4, cylinder]].filter(s => s[1] !== undefined);
+                check(shapes.length <= 1 && radius >= 0 && typeof wasm.add_body_tensor === "function");
+                const [shape, size = []] = shapes[0] ?? [0];
+                const sizes = shape === 1 ? [size] : Array.from(size);
+                check(sizes.length === [0, 1, 3, 2, 2][shape] && sizes.every(Number.isFinite));
+                while (sizes.length < 3) sizes.push(0);
+                i = wasm.add_body_tensor(mass, ...p, fixed, shape, ...sizes, ...moments, ...vector(inertiaXY));
             } else if (capsule !== undefined || cylinder !== undefined) {
                 check(radius === 0 && box === undefined && (capsule === undefined || cylinder === undefined));
                 const dimensions = cylinder === undefined ? capsule : cylinder;
@@ -2493,7 +2507,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
                 i = wasm.add_body(mass, ...p, fixed, radius);
             }
             check(i >= 0);
-            if (mesh === undefined && moments) check(wasm.set_vector(i, 4, ...moments));
+            if (mesh === undefined && inertiaXY === undefined && moments) check(wasm.set_vector(i, 4, ...moments));
             counts.bodies++;
             return i;
         },
@@ -2753,7 +2767,35 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         setFixed(body, fixed) {
             check(typeof fixed === "boolean" && wasm.body_set_fixed?.(id(body), fixed));
         },
-        // ChSystem::SetSleepingAllowed: slow bodies fall asleep; springs and contacts wake them.
+        // ChBody::SetMass in kg; the inertia is unchanged.
+        setMass(body, mass) {
+            check(Number.isFinite(mass) && wasm.body_set_mass(id(body), mass));
+        },
+        // ChBody::GetInertia and GetInvInertia in the axes of referenceFrame(), and ComputeQInertia for the derivative
+        // of its quaternion, as rows.
+        inertiaTensors(body) {
+            const data = geometryResult(wasm, wasm.body_inertia_tensors?.(id(body)));
+            check(data.length === 34);
+            const rows = (start, n) => Array.from({ length: n }, (_, i) => Array.from(data.slice(start + n * i, start + n * (i + 1))));
+            return { inertia: rows(0, 3), inverse: rows(9, 3), quaternion: rows(18, 4) };
+        },
+        // ChBody::ForceToRest: no velocity and no acceleration, at the same pose.
+        forceToRest(body) {
+            check(wasm.body_force_to_rest?.(id(body)));
+        },
+        // ChSystem::SetGravitationalAcceleration in m/s².
+        setGravity(g) {
+            check(wasm.system_set_gravity(...vector(g)));
+        },
+        // Behaviour of the compiled ChSystem: cachedWeight takes each weight from the last update.
+        setCompiledQuirks(options = {}) {
+            check(Object.prototype.toString.call(options) === "[object Object]");
+            const { cachedWeight = false, ...unknown } = options;
+            check(!Object.keys(unknown).length && typeof cachedWeight === "boolean");
+            check(wasm.system_set_compiled_quirks(cachedWeight ? 1 : 0));
+        },
+        forceUpdate() { wasm.system_force_update(); },
+        // ChSystem::SetSleepingAllowed: slow bodies fall asleep; links and contacts wake them.
         setSleepingAllowed(allowed) {
             check(typeof allowed === "boolean" && wasm.set_sleeping_allowed(allowed));
         },
@@ -3063,6 +3105,16 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(Number.isInteger(mask) && mask >= 0 && mask <= 0xffff);
             check(wasm.collision_filter(id(body), family, mask));
         },
+        // ChBody::EnableCollision: a disabled body keeps its shape and filter but has no contacts and no ray hits.
+        // A new body is enabled. Enabling puts the body behind the others in the order of the contacts.
+        setCollisionEnabled(body, enabled) {
+            check(typeof enabled === "boolean" && wasm.set_collision_enabled?.(id(body), enabled));
+        },
+        collisionEnabled(body) {
+            const state = wasm.collision_enabled?.(id(body));
+            check(state === 0 || state === 1);
+            return state === 1;
+        },
         surfaceSettings(body) {
             const [family, mask, ...values] = geometryResult(wasm, wasm.surface_settings(id(body)));
             const material = {};
@@ -3329,6 +3381,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const speed = wasm.max_penetration_recovery_speed();
             return speed < 0 ? null : speed;
         },
+        // A ChSystemNSC: replaces SMC contacts. null disables NSC contacts.
         setNsc(material = {}) {
             if (material === null) {
                 check(wasm.set_nsc(false, 0, 0, 0, 0, 0));
@@ -3336,6 +3389,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             }
             check(wasm.set_nsc(true, ...nscParameters(material)));
         },
+        // The linear penalty contact law, neither NSC nor SMC.
+        setSpringDamper() { wasm.set_spring_damper(); },
         setHertz(enabled) {
             check(typeof enabled === "boolean" && wasm.set_hertz?.(enabled));
         },
@@ -18508,6 +18563,68 @@ export async function jsonArchiveToXml(source, json) {
     return exchangeText(wasm, wasm.exchange_json_to_xml());
 }
 
+// The generic archive of chrono/serialization over a model { objects, root } (the JSON form
+// of crate::chrono_serialization::model_json: objects { type, registered, version, tag,
+// settableTag, containerName, members } and members { name, kind, value, flags }).
+async function archiveModel(source, kind, model, options) {
+    check(model && typeof model === "object" && options && typeof options === "object");
+    const wasm = await geometryInput(source, JSON.stringify({ model, options }));
+    const size = wasm.archive_model_run(kind);
+    if (size < 0) throw new RangeError(fmiText(wasm, -size));
+    return fmiText(wasm, size);
+}
+
+// ChArchiveOutASCII text of the root object. Options: useVersions (false),
+// clusterClassVersions, suppressNames, cutAllPointers, cutShallowPointers,
+// emptyShallowContainers, useGetTagAsId, cutPointers [object], externalPointers
+// [[object, id]], externalTags [tag], rootName ("root") and compiledQuirks.
+export async function archiveAscii(source, model, options = {}) {
+    return archiveModel(source, 0, model, options);
+}
+
+// ChObjectExplorer: FetchValues results [{ name, type, isArray, isClass, isPointer, value }]
+// for a path such as "leafs/'leafB'/x" (mode "values"), the double of FetchValue or null
+// (mode "value"), or IsObject of the root or of options.value (mode "isObject").
+// useWildcards and useUserNames default to true; compiledQuirks gives the compiled search.
+export async function exploreArchive(source, model, path, options = {}) {
+    check(typeof path === "string" && path.length <= 4096);
+    return JSON.parse(await archiveModel(source, 1, model, { mode: "values", ...options, path }));
+}
+
+// ChArchivePointerMap: { idToObject [[tag, object]], objectToId [[object, tag]], shared
+// [[object, registered name]] } of the objects with a tag other than -1.
+export async function archivePointerMap(source, model, options = {}) {
+    return JSON.parse(await archiveModel(source, 2, model, options));
+}
+
+// ChArchiveSetUniqueTags: { tags, next }, the tag of each object (null without GetTag)
+// after the walk from startingId (1). skipAlreadyTagged, processObjectsByValue and
+// processObjectsByReference default to true.
+export async function archiveUniqueTags(source, model, options = {}) {
+    return JSON.parse(await archiveModel(source, 3, model, options));
+}
+
+// ChArchiveInJSON: read the ChArchiveOutJSON text `document` into the root object of the
+// model. Returns { read, ascii, canTolerate, tolerate, counter, versions [[class, version or
+// null]] }: read is false when the root is missing and tolerated, ascii the
+// ChArchiveOutASCII text of the root after the read. Options: templates [object] (the
+// default-constructed classes that pointers create), tolerate (TryTolerateMissingTokens),
+// useVersions, clusterClassVersions, rebindOnConflict (SetOnExternalConflictRebind),
+// externals [[id, object]] (RebindExternalPointer) and binary (the tolerance of
+// ChArchiveInBinary). A refused document throws a RangeError with the compiled message.
+export async function readArchiveJson(source, model, document, options = {}) {
+    check(typeof document === "string");
+    return JSON.parse(await archiveModel(source, 4, model, { ...options, document, xml: false }));
+}
+
+// ChArchiveInXML: readArchiveJson for the ChArchiveOutXML text `document`. The text of an
+// element is read by the C++ type of the value, as std::stoi, std::stoull, std::from_chars
+// and strncmp read it. The options are those of readArchiveJson without binary.
+export async function readArchiveXml(source, model, document, options = {}) {
+    check(typeof document === "string");
+    return JSON.parse(await archiveModel(source, 4, model, { ...options, document, binary: false, xml: true }));
+}
+
 const MATH_BINARY_KINDS = ["vector", "quaternion", "frame", "movingFrame", "vector2", "coordsys"];
 
 // Write a JSON math archive as a ChArchiveOutBinary stream (little endian, 64-bit size_t).
@@ -20894,6 +21011,73 @@ export async function createSynMessages(source) {
  * Publish each one with node.publish(topic, type, { reliable, latched, depth }, bytes).
  */
 // `[json length u32][json][payload]` in INPUT, then run().
+// core::CdrWriter: write fields [[type, value]] (bool, u8, i8, u16, i16, u32, i32, u64, i64,
+// f32, f64, string, bytes and blob as hexadecimal, align) to a CDR stream. Returns
+// { bytesWritten, bytes } with the stream in hexadecimal; 64-bit integers may be decimal
+// strings. encapsulation (true) writes the 4-byte header. At most 65536 fields.
+export async function rosCdrWrite(source, fields, { encapsulation = true } = {}) {
+    check(Array.isArray(fields));
+    const wasm = await geometryInput(source, JSON.stringify({ fields, encapsulation }));
+    const size = wasm.ros_cdr_run(0);
+    if (size < 0) throw new RangeError(fmiText(wasm, -size));
+    return JSON.parse(fmiText(wasm, size));
+}
+
+// core::CdrReader: read fields [[type]] ([type, size] for bytes and skip, [align, n]) from
+// the hexadecimal stream. Returns [{ value, position, remaining }]; 64-bit integers are
+// decimal strings. "stringBytes" reads a string as the hexadecimal bytes before its NUL
+// (a NUL inside and text that is not UTF-8 included), as ReadString keeps them. A CDR error throws a RangeError "short", "encapsulation" or "string".
+// At most 65536 fields.
+export async function rosCdrRead(source, bytes, fields, { encapsulation = true } = {}) {
+    check(typeof bytes === "string" && Array.isArray(fields));
+    const wasm = await geometryInput(source, JSON.stringify({ bytes, fields, encapsulation }));
+    const size = wasm.ros_cdr_run(1);
+    if (size < 0) throw new RangeError(fmiText(wasm, -size));
+    return JSON.parse(fmiText(wasm, size));
+}
+
+async function rosMessageRun(source, op, input) {
+    const wasm = await geometryInput(source, JSON.stringify(input, (_, v) =>
+        typeof v === "number" && !Number.isFinite(v) ? (Number.isNaN(v) ? "NaN" : v > 0 ? "inf" : "-inf") :
+            typeof v === "bigint" ? String(v) : v));
+    const size = wasm.ros_message_run(op);
+    if (size < 0) throw new RangeError(fmiText(wasm, -size));
+    return JSON.parse(fmiText(wasm, size));
+}
+
+// core::Schema: a ROS 2 message type and the types nested in it. description is
+// { types: [{ name, fields: [{ name, kind, arrayKind, arraySize, nestedType }] }], root },
+// { blob } with the output of EncodeBlob in hexadecimal, or { type: "std_msgs/msg/Header" }
+// for a type that the handlers use. kind is "bool", "octet", "char", "int8" to "uint64",
+// "float32", "float64", "string", "wstring" or "message"; arrayKind 0 is a single value,
+// 1 a fixed array, 2 a bounded and 3 an unbounded sequence. Returns { root, types, text, blob }:
+// text is ToString, and the result is the schema argument of the functions below.
+export async function rosSchema(source, description) {
+    check(description !== null && typeof description === "object");
+    return rosMessageRun(source, 0, description);
+}
+
+// ChROSMessage: build a message of the root type of schema with calls [[name, path, value]]:
+// bool, int, uint, double, string, strings, time (seconds), blob ([name, path, count, hex]),
+// bytes (hex), clear, nested and append (go into a nested message) and up (leave it). Returns
+// { bytes, errors } with the CDR message in hexadecimal. A failed call throws a RangeError
+// with the text of the C++ exception; with collect, errors lists [call index, text] and the
+// next calls go on.
+export async function rosMessageBuild(source, schema, calls, { collect = false } = {}) {
+    check(typeof schema?.blob === "string" && Array.isArray(calls) && typeof collect === "boolean");
+    return rosMessageRun(source, 1, { schema: { blob: schema.blob }, calls, collect });
+}
+
+// ChROSMessageView: read a CDR message (hexadecimal) of the root type of schema with calls
+// [[name, path]]: bool, int, uint (decimal strings), double, string, strings, blob
+// ({ count, elementSize, bytes }), count, time (seconds), message ([name, path, index], go into a
+// nested message) and up. Returns the values; NaN and infinite doubles are the strings "NaN",
+// "Infinity" and "-Infinity". A failed call throws, or with collect gives { error: text }.
+export async function rosMessageRead(source, schema, bytes, calls, { collect = false } = {}) {
+    check(typeof schema?.blob === "string" && typeof bytes === "string" && Array.isArray(calls) && typeof collect === "boolean");
+    return rosMessageRun(source, 2, { schema: { blob: schema.blob }, bytes, calls, collect });
+}
+
 function rosCall(wasm, json, payload = new Uint8Array(0), run) {
     const text = new TextEncoder().encode(JSON.stringify(json));
     check(payload instanceof Uint8Array && text.length + payload.length <= 16 * 1024 * 1024);
@@ -22494,9 +22678,14 @@ export async function fmi2ArchiveVariables(source, entries) {
 // AddFmuVisualShapes: items are { name, identifier, customName, frame, shapes }
 // in the order of the assembly (bodies, links, shafts, meshes, others); frame
 // is GetVisualModelFrame as [x, y, z, e0, e1, e2, e3] (m), shapes null for no
-// visual model or a list of { class, frame } with the Chrono shape class name.
-// moves [{ identifier, frame }] then move items: their VISUALIZER frames
-// follow. compiledQuirks gives the throw of the compiled function.
+// visual model or a list of { class, frame, archive } with the Chrono shape class
+// name. An archive { visible, mutable, doubleFaced, parameters } of a box,
+// sphere, ellipsoid, cylinder, capsule or barrel writes the shape members first;
+// parameters are the archived geometry members (m): box lengths (3), sphere
+// radius, ellipsoid semi-axes (3), cylinder or capsule radius and height, barrel
+// Hlow, Hsup, Rvert, Rhor and Roffset. moves [{ identifier, frame }] then move
+// items: their VISUALIZER frames follow. compiledQuirks gives the throw of the
+// compiled function for a shape with an archive.
 export async function fmi2VisualShapes(source, items, { moves = [], compiledQuirks = false } = {}) {
     check(Array.isArray(items) && Array.isArray(moves) && typeof compiledQuirks === "boolean");
     return fmi2Output(await instantiate(source), 1, { items, moves }, compiledQuirks);
@@ -22777,6 +22966,9 @@ async function writeSettingsArchive(source, values, writer) {
 
 const explicitMethods = ["EULER_EXPLICIT_I", "EULER_EXPLICIT_II", "EULER_SEMI_IMPLICIT",
     "RUNGE_KUTTA", "HEUN", "LEAPFROG"];
+// ChTimestepper::Type in the order of its declaration.
+const timestepperTypes = [...explicitMethods, "EULER_IMPLICIT", "EULER_IMPLICIT_LINEARIZED",
+    "EULER_IMPLICIT_PROJECTED", "TRAPEZOIDAL", "TRAPEZOIDAL_LINEARIZED", "NEWMARK", "HHT", "CUSTOM"];
 
 function explicitPenalty(input) {
     if (input === null) return null;

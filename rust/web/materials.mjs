@@ -6,6 +6,8 @@ import { createSystem } from "./chrono.mjs";
 const bytes = await readFile(process.argv[2] ?? new URL("chrono_rs.wasm", import.meta.url));
 const gravity = 9.81, initialSpeed = 2, dt = 0.001;
 const world = await createSystem(bytes, [0, 0, -gravity]);
+// The closed form needs a converged solve, which the fixed sweeps of the default ChSolverPSOR do not reach.
+world.setJointSolver("psor");
 // The floor inherits friction 1. Each contact uses the smaller coefficient.
 // A small initial overlap with zero recovery keeps all four corners in contact.
 world.setNsc({ friction: 1, recovery: 0 });

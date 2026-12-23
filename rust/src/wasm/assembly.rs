@@ -843,6 +843,12 @@ pub extern "C" fn set_nsc(
     WORLD.with_borrow_mut(|system| system.set_nsc(material))
 }
 
+/// `System::set_spring_damper`: the linear penalty contact law, without NSC or SMC contacts.
+#[no_mangle]
+pub extern "C" fn set_spring_damper() {
+    WORLD.with_borrow_mut(System::set_spring_damper);
+}
+
 #[no_mangle]
 pub extern "C" fn set_hertz(enabled: u32) -> bool {
     enabled <= 1 && WORLD.with_borrow_mut(|system| system.set_hertz(enabled == 1))
@@ -1257,6 +1263,18 @@ pub extern "C" fn collision_filter(id: usize, family: u32, mask: u32) -> bool {
         return false;
     }
     WORLD.with_borrow_mut(|world| world.set_collision_filter(id, family as u8, mask as u16))
+}
+
+/// ChBody::EnableCollision.
+#[no_mangle]
+pub extern "C" fn set_collision_enabled(id: usize, enabled: bool) -> bool {
+    WORLD.with_borrow_mut(|world| world.set_collision_enabled(id, enabled))
+}
+
+/// ChBody::IsCollisionEnabled: 0 or 1, -1 for an unknown body.
+#[no_mangle]
+pub extern "C" fn collision_enabled(id: usize) -> i32 {
+    WORLD.with_borrow(|world| world.body(id).map_or(-1, |body| i32::from(body.collide)))
 }
 
 #[no_mangle]
