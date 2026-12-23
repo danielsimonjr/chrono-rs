@@ -3,6 +3,12 @@ use crate::linear::LinearError;
 
 pub(crate) const MAX_DOF: usize = 256;
 
+/// Dot product of two slices, summed from the first entry. The shorter slice sets the length. The one
+/// implementation for the vector solvers, the descriptor, the FFRF body and the Lanczos iteration.
+pub(crate) fn dot(a: &[f64], b: &[f64]) -> f64 {
+    a.iter().zip(b).map(|(x, y)| x * y).sum()
+}
+
 pub(crate) fn validate(matrix: &[f64]) -> Result<usize, LinearError> {
     validate_with_limit(matrix, MAX_DOF)
 }
@@ -462,6 +468,13 @@ pub(crate) fn solve_general(matrix: &[f64], rhs: &[f64], n: usize) -> Option<Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dot_sums_products_over_the_shorter_slice() {
+        assert_eq!(dot(&[1., -2., 3.], &[4., 5., -6.]), -24.);
+        assert_eq!(dot(&[1., 2., 3.], &[2.]), 2.);
+        assert_eq!(dot(&[], &[1.]), 0.);
+        assert!(dot(&[f64::INFINITY], &[0.]).is_nan());
+    }
     #[test]
     fn general_solve_pivots_and_drops_dependent_columns() {
         let a = [0., 2., 1., 1., 0., -1., 3., 1., 0.];

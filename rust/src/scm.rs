@@ -609,6 +609,10 @@ impl Grid {
         // Sorted IDs and strict comparisons give ties to the lowest body ID.
         for (&id, collider) in &self.colliders {
             let body = bodies.get(id)?;
+            // SCMLoader casts its rays through the collision system, which does not hold a disabled body.
+            if !body.collide {
+                continue;
+            }
             let mut consider = |index: usize, raw: f64, level: f64| {
                 if selected.as_ref().is_some_and(|s| !s[index]) {
                     return;

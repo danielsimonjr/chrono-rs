@@ -18,6 +18,7 @@ assert.equal(rows.length, 80);
 
 for (const resistance of [false, true]) {
     const world = await createSystem(module, [0, 0, 0]);
+    world.setSpringDamper();
     world.setNsc({ friction: .125, restitution: 0, recovery: 1, maxRecoverySpeed: .01 });
     world.setMaxPenetrationRecoverySpeed(.01);
     world.setMeshContactMode("scalar");
@@ -105,6 +106,7 @@ for (const resistance of [false, true]) {
 
 // Equal and opposite power at two simultaneous penalty contacts.
 const trapped = await createSystem(module, [0, 0, 0]);
+trapped.setSpringDamper();
 trapped.setContactWorkEnabled();
 for (const x of [-.875, 0, .875]) {
     const id = addSharp(trapped, { radius: .5, position: [x, 0, 0], fixed: x !== 0 });
@@ -126,6 +128,7 @@ assert.equal(trapped.contactWork(1).work, 0);
 // Finite motion, overflowing power. Preserve both the cumulative and
 // instantaneous readings on failure, then retry with metering disabled.
 const huge = await createSystem(module, [0, 0, 0]);
+huge.setSpringDamper();
 for (const x of [0, .875]) addSharp(huge, { radius: .5, position: [x, 0, 0] });
 huge.setContactWorkEnabled();
 huge.step(1 / 1024);

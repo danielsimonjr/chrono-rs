@@ -318,12 +318,22 @@ pub extern "C" fn render_legend(low: f64, high: f64, bimodal: bool) -> usize {
     })
 }
 
-/// Replace the RGBA8 pixels in the byte buffer by a PNG file.
+/// Replace the RGBA8 pixels in the byte buffer by a PNG file of `sensor::save::png`. Returns 0 with the buffer
+/// unchanged for a buffer that does not hold `width` x `height` pixels, or over the limits of `sensor_save`
+/// ([SAVE_BYTES](super::sensors::SAVE_BYTES), [SAVE_ROWS](super::sensors::SAVE_ROWS)), which keep the
+/// encoder below 96 MiB of Wasm memory.
 #[no_mangle]
 pub extern "C" fn render_png(width: u32, height: u32) -> usize {
     with(|state, _| {
-        let file = symbols::png(width, height, &state.bytes);
-        state.bytes = file.unwrap_or_default();
+        if state.bytes.len() > super::sensors::SAVE_BYTES
+            || height as usize > super::sensors::SAVE_ROWS
+        {
+            return 0;
+        }
+        let file =
+            crate::sensor::save::png(&state.bytes, width as usize, height as usize, 4, false);
+        let Some(file) = file else { return 0 };
+        state.bytes = file;
         state.bytes.len()
     })
 }

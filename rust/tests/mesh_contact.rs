@@ -68,6 +68,8 @@ fn rotated_sheet_has_one_sphere_witness_on_either_side_of_the_diagonal() {
             let ball = sphere(point + 0.375 * normal);
             for reverse in [false, true] {
                 let mut world = System::default();
+                world.set_spring_damper();
+                world.joint_solver = chrono_rs::joints::Solver::Psor;
                 // This test checks the analytic contact path, not the Bullet default.
                 world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
                 let (a, b) = if reverse {
@@ -88,6 +90,8 @@ fn rotated_sheet_has_one_sphere_witness_on_either_side_of_the_diagonal() {
 #[test]
 fn exterior_edge_and_corner_are_finite_and_masks_apply_in_both_directions() {
     let mut world = System::default();
+    world.set_spring_damper();
+    world.joint_solver = chrono_rs::joints::Solver::Psor;
     world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
     let sheet = world.add_body(surface(SHEET));
     let ball = world.add_body(sphere(0.5 * Vec3::Z));
@@ -132,6 +136,8 @@ fn small_box_on_a_wide_face_or_across_a_diagonal_has_four_distinct_corners() {
             block.mesh_box_margin = 0.;
             block.orientation = q;
             let mut world = System::default();
+            world.set_spring_damper();
+            world.joint_solver = chrono_rs::joints::Solver::Psor;
             world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
             world.contact_stiffness = 800.;
             let b = world.add_body(block);
@@ -179,6 +185,8 @@ fn lateral_contacts_follow_the_rotating_sheet_at_both_ends() {
             Body::cylinder(2., position, 0.5, 1.).unwrap(),
         ] {
             let mut world = System::default();
+            world.set_spring_damper();
+            world.joint_solver = chrono_rs::joints::Solver::Psor;
             world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
             world.contact_stiffness = 800.;
             world.contact_damping = 20.;
@@ -231,6 +239,8 @@ fn cylinder_end_and_zero_length_capsule_rebound_from_a_moving_mesh() {
             (Body::capsule(2., center, 0.5, 0.).unwrap(), 1),
         ] {
             let mut world = System::default();
+            world.set_spring_damper();
+            world.joint_solver = chrono_rs::joints::Solver::Psor;
             world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
             assert!(world.set_nsc(Some(Nsc {
                 recovery: 0.,
@@ -285,6 +295,8 @@ fn cylinder_end_and_zero_length_capsule_rebound_from_a_moving_mesh() {
 fn sliding_impact_on_the_diagonal_has_one_normal_load_and_a_friction_moment() {
     for nsc in [false, true] {
         let mut world = System::default();
+        world.set_spring_damper();
+        world.joint_solver = chrono_rs::joints::Solver::Psor;
         world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
         world.contact_stiffness = 800.;
         world.contact_damping = 0.;
@@ -318,6 +330,8 @@ fn sliding_impact_on_the_diagonal_has_one_normal_load_and_a_friction_moment() {
 #[test]
 fn moving_mesh_uses_explicit_mass_and_inertia_and_replays_after_impact() {
     let mut world = System::default();
+    world.set_spring_damper();
+    world.joint_solver = chrono_rs::joints::Solver::Psor;
     world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
     world.contact_stiffness = 800.;
     let mut sheet = surface(SHEET);
@@ -364,6 +378,8 @@ fn mesh_cannot_coexist_with_a_primitive_on_one_body() {
         Body::cylinder(1., Vec3::ZERO, 0.5, 1.).unwrap(),
     ] {
         let mut world = System::default();
+        world.set_spring_damper();
+        world.joint_solver = chrono_rs::joints::Solver::Psor;
         world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
         let id = world.add_body(primitive);
         world.body_mut(id).unwrap().apply_force(Vec3::X);
@@ -386,6 +402,8 @@ fn unswept_mesh_pairs_do_not_block_stepping() {
         partner.fixed = false;
         partner.orientation = orientation;
         let mut world = System::default();
+        world.set_spring_damper();
+        world.joint_solver = chrono_rs::joints::Solver::Psor;
         world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
         let sheet = world.add_body(surface(SHEET));
         world.body_mut(sheet).unwrap().family = 9;
@@ -420,6 +438,8 @@ fn swept_vertex_face_reaction_is_independent_of_body_order() {
     for reverse in [false, true] {
         for nsc in [false, true] {
             let mut world = System::default();
+            world.set_spring_damper();
+            world.joint_solver = chrono_rs::joints::Solver::Psor;
             world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
             world.contact_stiffness = 800.;
             world.contact_damping = 0.;
@@ -475,6 +495,8 @@ fn excessive_triangle_pair_work_rejects_without_consuming_pending_loads() {
     free.position = 0.1 * Vec3::Z;
     free.apply_force(Vec3::X);
     let mut world = System::default();
+    world.set_spring_damper();
+    world.joint_solver = chrono_rs::joints::Solver::Psor;
     world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
     world.add_body(fixed);
     let moving = world.add_body(free);

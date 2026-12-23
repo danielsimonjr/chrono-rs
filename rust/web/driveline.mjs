@@ -8,6 +8,8 @@ import { createShaftCoupledSystem } from "./chrono.mjs";
 const bytes = await readFile(process.argv[2] ?? new URL("chrono_rs.wasm", import.meta.url));
 const system = await createShaftCoupledSystem(bytes);
 const { train, world } = system;
+// The closed form needs a converged solve, which the fixed sweeps of the default ChSolverPSOR do not reach.
+world.setJointSolver("psor");
 const chassis = world.addBody({ fixed: true });
 const loads = [10, 22, 15, 43], inertia = 2, torque = 120, ratio = -0.2;
 const axles = loads.map(torque => train.addShaft({ inertia, torque }));

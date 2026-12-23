@@ -13,7 +13,11 @@ async function scene(nsc) {
     const world = await createSystem(source, [0, 0, -gravity]);
     // Both surfaces are frictionless. Disable NSC overlap recovery so only
     // gravity drives the initial motion.
-    if (nsc) world.setNsc({ friction: 0, recovery: 0 });
+    if (nsc) {
+        world.setNsc({ friction: 0, recovery: 0 });
+        // The closed form has a sharp rim. The Bullet margin rounds it and leaves a gap of 3.2 mm at this tilt.
+        world.setMeshContactMode("auto");
+    } else world.setSpringDamper();
     const floor = world.addBody({ fixed: true, position: [0, 0, -0.1], box: [8, 2, 0.2] });
     const body = world.addBody({ mass, cylinder: [radius, height], position: [0.2, 0, z] });
     world.setOrientation(body, [Math.cos(tilt / 2), 0, Math.sin(tilt / 2), 0]);

@@ -19,6 +19,88 @@ use std::array::from_fn;
 use std::convert::Infallible;
 pub use stepper::{ImplicitControls, StepError, Timestepper, TimestepperKind};
 
+/// `ChTimestepper::Type`, in the order of its declaration (ChTimestepper.h:38-53), so that
+/// [Type::id] is the C++ enumerator value.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Type {
+    EulerExplicitI,
+    EulerExplicitII,
+    EulerSemiImplicit,
+    RungeKutta,
+    Heun,
+    Leapfrog,
+    EulerImplicit,
+    /// The default of a ChSystem (ChSystem.cpp, constructor).
+    #[default]
+    EulerImplicitLinearized,
+    EulerImplicitProjected,
+    Trapezoidal,
+    TrapezoidalLinearized,
+    Newmark,
+    Hht,
+    Custom,
+}
+
+impl Type {
+    pub const ALL: [Self; 14] = [
+        Self::EulerExplicitI,
+        Self::EulerExplicitII,
+        Self::EulerSemiImplicit,
+        Self::RungeKutta,
+        Self::Heun,
+        Self::Leapfrog,
+        Self::EulerImplicit,
+        Self::EulerImplicitLinearized,
+        Self::EulerImplicitProjected,
+        Self::Trapezoidal,
+        Self::TrapezoidalLinearized,
+        Self::Newmark,
+        Self::Hht,
+        Self::Custom,
+    ];
+
+    /// The C++ enumerator value.
+    pub const fn id(self) -> usize {
+        self as usize
+    }
+
+    /// The type with the C++ enumerator value `id`.
+    pub fn from_id(id: usize) -> Option<Self> {
+        Self::ALL.get(id).copied()
+    }
+
+    /// The enumerator name, as `ChTimestepper::GetTypeAsString` spells it.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::EulerExplicitI => "EULER_EXPLICIT_I",
+            Self::EulerExplicitII => "EULER_EXPLICIT_II",
+            Self::EulerSemiImplicit => "EULER_SEMI_IMPLICIT",
+            Self::RungeKutta => "RUNGE_KUTTA",
+            Self::Heun => "HEUN",
+            Self::Leapfrog => "LEAPFROG",
+            Self::EulerImplicit => "EULER_IMPLICIT",
+            Self::EulerImplicitLinearized => "EULER_IMPLICIT_LINEARIZED",
+            Self::EulerImplicitProjected => "EULER_IMPLICIT_PROJECTED",
+            Self::Trapezoidal => "TRAPEZOIDAL",
+            Self::TrapezoidalLinearized => "TRAPEZOIDAL_LINEARIZED",
+            Self::Newmark => "NEWMARK",
+            Self::Hht => "HHT",
+            Self::Custom => "CUSTOM",
+        }
+    }
+
+    /// The explicit method of the four explicit types that `ChSystem::SetTimestepperType` accepts.
+    pub const fn explicit(self) -> Option<ExplicitMethod> {
+        match self {
+            Self::EulerExplicitII => Some(ExplicitMethod::EulerII),
+            Self::RungeKutta => Some(ExplicitMethod::RungeKutta),
+            Self::Heun => Some(ExplicitMethod::Heun),
+            Self::Leapfrog => Some(ExplicitMethod::Leapfrog),
+            _ => None,
+        }
+    }
+}
+
 /// First-order methods for `dy/dt = f(t, y)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Method {

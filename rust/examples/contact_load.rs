@@ -1,7 +1,7 @@
 //! Compare the penalty and NSC contact loads against contact-load.mjs.
 use chrono_rs::{
     math::{Quat, Vec3},
-    physics::{Body, Nsc, System},
+    physics::{Body, MeshContactMode, Nsc, System},
 };
 use std::{env, f64::consts::FRAC_PI_6, fs};
 
@@ -13,6 +13,10 @@ fn scene(nsc: bool) -> System {
             recovery: 0.,
             ..Nsc::default()
         })));
+        // The analytic contact keeps the rim sharp, as contact-load.mjs does.
+        world.mesh_contact_mode = MeshContactMode::Auto;
+    } else {
+        world.set_spring_damper();
     }
     let mut floor = Body::cuboid(1., -0.1 * Vec3::Z, Vec3::new(8., 2., 0.2)).unwrap();
     floor.fixed = true;

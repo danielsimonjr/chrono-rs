@@ -48,6 +48,7 @@ fn tilted_free_housing_matches_the_analytical_projection_and_energy_balance() {
         (Some(2. * Vec3::Z), ratio * unit - Vec3::Z),
     ] {
         let mut world = System::new(Vec3::ZERO);
+        world.joint_solver = chrono_rs::joints::Solver::Psor;
         let mut housing = Body::new(7., Vec3::Y).unwrap();
         housing.inertia = Vec3::new(2., 3., 4.);
         housing.orientation = q;
@@ -93,6 +94,7 @@ fn tilted_free_housing_matches_the_analytical_projection_and_energy_balance() {
 #[test]
 fn two_fixed_shafts_react_to_an_applied_housing_torque() {
     let mut world = System::new(Vec3::ZERO);
+    world.joint_solver = chrono_rs::joints::Solver::Psor;
     let mut case = Body::new(1., Vec3::ZERO).unwrap();
     case.apply_torque(Vec3::new(2., 0., 8.));
     world.add_body(case);
@@ -117,6 +119,7 @@ fn two_fixed_shafts_react_to_an_applied_housing_torque() {
 #[test]
 fn motor_sees_shaft_and_rigid_output_inertia_through_a_fixed_housing() {
     let mut world = System::new(Vec3::ZERO);
+    world.joint_solver = chrono_rs::joints::Solver::Psor;
     let mut base = Body::new(1., Vec3::ZERO).unwrap();
     base.fixed = true;
     world.add_body(base);
@@ -161,6 +164,7 @@ fn motor_sees_shaft_and_rigid_output_inertia_through_a_fixed_housing() {
 #[test]
 fn one_grounded_port_allows_the_case_to_drive_the_other_shaft() {
     let mut world = System::new(Vec3::ZERO);
+    world.joint_solver = chrono_rs::joints::Solver::Psor;
     let mut case = Body::new(1., Vec3::ZERO).unwrap();
     case.angular_velocity = 5. * Vec3::Z;
     world.add_body(case);
