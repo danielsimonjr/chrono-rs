@@ -26,8 +26,8 @@
 //! 4e-6, 8e-5.
 use chrono_rs::{
     driveline::track::{
-        RigCommand, RigDynamics, SinglePinAssembly, TensionerLink, TrackAssemblyDescription,
-        TrackAssemblyParts, TrackTestRig,
+        RigCommand, RigDynamics, SinglePinAssembly, Tensioner, TensionerLink,
+        TrackAssemblyDescription, TrackAssemblyParts, TrackTestRig,
     },
     geometry::Contact,
     math::{Quat, Vec3},
@@ -226,6 +226,39 @@ fn the_actuator_holds_the_final_distance() {
     a.tensioner.update(&mut world).unwrap();
     assert_eq!(world.joints[joint], held);
     assert!(initial < 0.35);
+}
+
+// RigDynamics::advance switches the actuator to the final distance once the time before the step
+// reaches the extension time: with an extension time of 3 ms, steps of 2 ms start at 0, 2 and 4
+// ms, so the third step holds and the first two ramp.
+#[test]
+fn the_rig_step_switches_the_actuator_to_hold() {
+    let mut parts = parts();
+    let Tensioner::Distance { time, .. } = &mut parts.idler.tensioner else {
+        panic!("not a distance idler");
+    };
+    *time = 3e-3;
+    let mut rig = TrackTestRig::new(&parts, false).unwrap();
+    rig.set_initial_ride_height(0.55).unwrap();
+    let mut rig = RigDynamics::new(&parts, rig, false).unwrap();
+    let n = rig.posts.len();
+    let command = RigCommand {
+        setpoint: vec![0.; n],
+        setpoint_speed: vec![0.; n],
+        displacement: vec![0.; n],
+        throttle: 0.,
+        axle_load: 0.,
+    };
+    let holding = |rig: &RigDynamics| {
+        matches!(
+            rig.assembly.tensioner,
+            TensionerLink::Actuator { holding: true, .. }
+        )
+    };
+    for want in [false, false, true] {
+        rig.advance(2e-3, &command, &[]).unwrap();
+        assert_eq!(holding(&rig), want, "time {}", rig.world.time());
+    }
 }
 
 // The offset is refused for a spring tensioner and for a non-finite value, unchanged.
