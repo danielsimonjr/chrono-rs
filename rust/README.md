@@ -7169,6 +7169,22 @@ repeats the compiled rows. The [field-faces](PARITY.md) replay compares the
 six faces with three loaders and three orders within 1e-13 and a loaded
 15-step model within 1e-11.
 
+`field::builder::VolumeBox` is ChBuilderVolumeBox (one hexahedron per
+cell) and ChBuilderVolumeBoxTetra (the six tetrahedra of a Kuhn
+decomposition), placed by a frame, with the boundary faces of each side;
+`add_to` puts the nodes and elements into any `VolumeModel` (the
+deformation, thermal and thermo-deformation models) in the order of
+AddToModel, so the side lists feed `ElementLoad::Face`.
+`faces_from_node_set` and `faces_from_boundary` are the face searches of
+ChSurfaceOfModel. The class keys each face for the boundary search by its
+first node repeated, not its node set, so it keeps only faces whose first
+node no other face starts with (14 of the 32 faces of a 3 × 2 × 2 box of
+hexahedra); the default returns the whole boundary and `compiled_quirks`
+the compiled set. The [field-builder](PARITY.md) replay compares both
+builders, both searches and a loaded 8-step model within 1e-11;
+`volumeBox` and `surfaceFaces` of `createFieldHeat` run them in
+chrono.mjs.
+
 ### Thermal materials and heat loads
 
 `field::heat` holds the conduction laws of the multiphysics framework:

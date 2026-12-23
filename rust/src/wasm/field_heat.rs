@@ -5,15 +5,16 @@ use super::field_stress::{
 };
 use super::geometry::{DATA, INPUT};
 use crate::constrained_hht::ImplicitSettings;
+use crate::field::builder::{faces_from_boundary, faces_from_node_set, Cells, VolumeBox};
 use crate::field::deformation::FieldElement;
 use crate::field::heat::ThermoelasticMaterial;
 use crate::field::heat::{
     face_load, hexa_face_normal, tetra_face_normal, volume_source, Continuum, HeatLoad,
     ThermalMaterial, MAX_CURVE_POINTS,
 };
-use crate::field::model::MAX_NEWTON_ITERATIONS;
+use crate::field::model::{MAX_NEWTON_ITERATIONS, MAX_NODES};
 use crate::field::thermal_model::{ElementLoad, ThermalModel, ThermoDeformationModel};
-use crate::math::Vec3;
+use crate::math::{Frame, Quat, Vec3};
 
 fn publish(values: impl IntoIterator<Item = f64>) -> usize {
     DATA.with_borrow_mut(|data| {
@@ -476,4 +477,100 @@ pub extern "C" fn field_thermo_model(
         }),
         None => 0,
     }
+}
+
+/// ChBuilderVolumeBox (`cells` 0) or ChBuilderVolumeBoxTetra (1). Input:
+/// the layers along x, y and z, the sizes along x, y and z in m, the frame
+/// position (3) and rotation quaternion w, x, y, z. Output: the node count
+/// n, the positions (3n), the element count, the node indices of each
+/// element (8 or 4), then for each side (x low, x high, y low, y high, z
+/// low, z high) the face count and its (element, face) pairs. Zero means
+/// rejected.
+#[no_mangle]
+pub extern "C" fn field_volume_box(cells: u32) -> usize {
+    let Some(v) = values(13).filter(|v| v.len() == 13) else {
+        return 0;
+    };
+    let cells = match cells {
+        0 => Cells::Hexahedra,
+        1 => Cells::Tetrahedra,
+        _ => return 0,
+    };
+    let Some(layers) = (0..3)
+        .map(|i| count(v[i], MAX_NODES))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return 0;
+    };
+    // A zero quaternion would normalize to the identity: refuse it.
+    let rotation = Quat::new(v[9], v[10], v[11], v[12]);
+    if rotation.norm().is_nan() || rotation.norm() <= 0. {
+        return 0;
+    }
+    let frame = Frame::new(Vec3::new(v[6], v[7], v[8]), rotation);
+    let Ok(b) = VolumeBox::new(
+        cells,
+        frame,
+        [layers[0], layers[1], layers[2]],
+        [v[3], v[4], v[5]],
+    ) else {
+        return 0;
+    };
+    let mut out = vec![b.nodes.len() as f64];
+    out.extend(b.nodes.iter().flat_map(|p| [p.x, p.y, p.z]));
+    out.push(b.elements.len() as f64);
+    out.extend(b.elements.iter().flatten().map(|&n| n as f64));
+    for side in &b.faces {
+        out.push(side.len() as f64);
+        out.extend(side.iter().flat_map(|f| [f.element as f64, f.face as f64]));
+    }
+    publish(out)
+}
+
+/// The face search of ChSurfaceOfModel. Input: the mesh as for
+/// [field_thermal_model] but with 3 values per node (its position), then
+/// the count and the indices of a node set. `boundary` 0 gives the faces
+/// whose nodes are all in the set (AddFacesFromNodeSet), 1 the faces no
+/// other face shares (AddFacesFromBoundary, the set unused), with
+/// `compiled_quirks` keyed on the first node as the class. Output: the face
+/// count and the (element, face) pairs in element order. Zero means
+/// rejected.
+#[no_mangle]
+pub extern "C" fn field_surface_faces(boundary: bool, compiled_quirks: bool) -> usize {
+    let Some(v) = values(MAX_MODEL_VALUES) else {
+        return 0;
+    };
+    let Some(faces) = (|| {
+        let (n, (nodes, elements, rest)) = mesh(&v, 3)?;
+        let (&k, set) = rest.split_first()?;
+        let k = count(k, n)?;
+        if set.len() != k {
+            return None;
+        }
+        let set = set
+            .iter()
+            .map(|&i| count(i, n.checked_sub(1)?))
+            .collect::<Option<Vec<_>>>()?;
+        let mut m = ThermalModel::new(ThermalMaterial::default());
+        for p in nodes.as_chunks::<3>().0 {
+            m.add_node(Vec3::new(p[0], p[1], p[2]), 0.).ok()?;
+        }
+        for (ids, _) in elements {
+            if ids.len() == 8 {
+                m.add_hexahedron(std::array::from_fn(|i| ids[i])).ok()?;
+            } else {
+                m.add_tetrahedron(std::array::from_fn(|i| ids[i])).ok()?;
+            }
+        }
+        Some(if boundary {
+            faces_from_boundary(&m, compiled_quirks)
+        } else {
+            faces_from_node_set(&m, &set)
+        })
+    })() else {
+        return 0;
+    };
+    let mut out = vec![faces.len() as f64];
+    out.extend(faces.iter().flat_map(|f| [f.element as f64, f.face as f64]));
+    publish(out)
 }

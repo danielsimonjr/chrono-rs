@@ -189,7 +189,7 @@ test evidence can still have an implementation.
 | [ChRotUtils.h](ChRotUtils.h.tsv) | 27 | 0 | 0 | 1 |
 | [ChTetrahedronFace.h](ChTetrahedronFace.h.tsv) | 19 | 12 | 15 | 12 |
 | [ChUtilsFEA.h](ChUtilsFEA.h.tsv) | 2 | 0 | 0 | 0 |
-| [ChBuilderVolume.h](ChBuilderVolume.h.tsv) | 22 | 22 | 22 | 22 |
+| [ChBuilderVolume.h](ChBuilderVolume.h.tsv) | 22 | 11 | 11 | 11 |
 | [ChDrawer.h](ChDrawer.h.tsv) | 36 | 36 | 36 | 36 |
 | [ChFEModel.h](ChFEModel.h.tsv) | 98 | 72 | 72 | 72 |
 | [ChFEModelDeformation.h](ChFEModelDeformation.h.tsv) | 18 | 9 | 9 | 9 |
@@ -225,7 +225,7 @@ test evidence can still have an implementation.
 | [ChMaterial3DThermalStress.h](ChMaterial3DThermalStress.h.tsv) | 12 | 3 | 12 | 3 |
 | [ChMaterialPoisson.h](ChMaterialPoisson.h.tsv) | 5 | 0 | 0 | 0 |
 | [ChNodeFEAfieldXYZ.h](ChNodeFEAfieldXYZ.h.tsv) | 12 | 10 | 12 | 10 |
-| [ChSurfaceOfModel.h](ChSurfaceOfModel.h.tsv) | 10 | 10 | 10 | 10 |
+| [ChSurfaceOfModel.h](ChSurfaceOfModel.h.tsv) | 10 | 6 | 6 | 6 |
 | [ChVisualDataExtractor.h](ChVisualDataExtractor.h.tsv) | 85 | 85 | 85 | 85 |
 | [ChFunction.h](ChFunction.h.tsv) | 22 | 1 | 1 | 1 |
 | [ChFunctionBSpline.h](ChFunctionBSpline.h.tsv) | 20 | 5 | 7 | 7 |
@@ -1166,7 +1166,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 23742 | 8736 | 10406 | 9609 |
+| **All reviewed declarations** | 23742 | 8721 | 10391 | 9594 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

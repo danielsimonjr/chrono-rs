@@ -10,6 +10,7 @@ use crate::{
 use std::collections::BTreeMap;
 
 pub use crate::diffusion::CapacityMode;
+pub mod builder;
 pub mod conduction;
 pub mod deformation;
 mod electrodes;

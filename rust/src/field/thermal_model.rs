@@ -115,6 +115,10 @@ impl ThermalModel {
     pub fn element_count(&self) -> usize {
         self.elements.len()
     }
+    /// Node indices of an element, in the order given to it.
+    pub fn element_nodes(&self, element: usize) -> Option<&[usize]> {
+        self.elements.get(element).map(|e| e.nodes.as_slice())
+    }
     pub fn temperatures(&self) -> &[f64] {
         &self.temperatures
     }

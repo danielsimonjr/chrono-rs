@@ -13780,6 +13780,42 @@ export async function createFieldHeat(source) {
         // keeps those of the parts), expansion (1/K), rest (K) and the stress
         // material of createFieldStressMaterial. Each state adds positions,
         // velocities and residual per node.
+        // ChBuilderVolumeBox ("hexahedra") or ChBuilderVolumeBoxTetra
+        // ("tetrahedra"): layers [nx, ny, nz], size [wx, wy, wz] in m, placed by
+        // position and rotation [w, x, y, z]. Returns {nodes, elements, faces}
+        // with faces[side] = [[element, face], ...] for the sides x low, x high,
+        // y low, y high, z low, z high; nodes and elements suit model() and
+        // thermoModel(), faces their elementLoads.
+        volumeBox(cells, layers, size, { position = [0, 0, 0], rotation = [1, 0, 0, 0] } = {}) {
+            const kind = { hexahedra: 0, tetrahedra: 1 }[cells];
+            check(kind !== undefined && layers?.length === 3 && size?.length === 3 && position?.length === 3 && rotation?.length === 4);
+            writeBytes(wasm, new Uint8Array(Float64Array.from([...layers, ...size, ...position, ...rotation]).buffer));
+            const d = geometryResult(wasm, wasm.field_volume_box(kind));
+            let at = 0;
+            const take = k => Array.from(d.slice(at, at += k));
+            const n = take(1)[0];
+            const nodes = Array.from({ length: n }, () => take(3));
+            const per = kind === 0 ? 8 : 4, e = take(1)[0];
+            const elements = Array.from({ length: e }, () => take(per));
+            const faces = Array.from({ length: 6 }, () => Array.from({ length: take(1)[0] }, () => take(2)));
+            return { nodes, elements, faces };
+        },
+        // The face search of ChSurfaceOfModel over nodes [[x, y, z], ...] and
+        // elements of 4 or 8 node indices: the faces whose nodes are all in
+        // nodeSet, or with boundary the faces no other face shares
+        // (compiledQuirks keys them on their first node, as the class).
+        // Returns [[element, face], ...].
+        surfaceFaces(nodes, elements, { nodeSet = [], boundary = false, compiledQuirks = false } = {}) {
+            check(Array.isArray(nodes) && nodes.length <= 2000 && nodes.every(p => p?.length === 3));
+            check(Array.isArray(elements) && elements.length <= 2000 && elements.every(e => e?.length === 4 || e?.length === 8));
+            check(Array.isArray(nodeSet) && typeof boundary === "boolean" && typeof compiledQuirks === "boolean");
+            const values = [nodes.length, ...nodes.flat(), elements.length, ...elements.flatMap(e => [e.length, ...e, 0]),
+                nodeSet.length, ...nodeSet];
+            check(values.length <= 1 << 20 && values.every(v => typeof v === "number"));
+            writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+            const d = geometryResult(wasm, wasm.field_surface_faces(boundary, compiledQuirks));
+            return Array.from({ length: d[0] }, (_, i) => [d[1 + 2 * i], d[2 + 2 * i]]);
+        },
         thermoModel(material, stress, nodes, elements, { temperatures, fixed = [], heat = [], orders = [], elementLoads = [],
             fixedPositions = [], loads = [], gravity = null, density = 0, expansion = 0, rest = 0, steps = 0, dt = 0,
             maxIterations = 6, tolerance = 1e-10, acceptTerminated = true, compiledQuirks = false } = {}) {
