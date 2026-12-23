@@ -1,6 +1,8 @@
 //! Original ChKRMBlock and ChSystemDescriptor results from solver-descriptor.sh.
 use chrono_rs::{
-    descriptor::{DescriptorRow, KrmBlock, MatrixPart, SystemDescriptor},
+    descriptor::{
+        ConstraintFlags, ConstraintMode, DescriptorRow, KrmBlock, MatrixPart, SystemDescriptor,
+    },
     sparsity::SparseMatrix,
     variables::Variables,
 };
@@ -46,25 +48,24 @@ fn scene(id: usize) -> SystemDescriptor {
                 jacobian: [vec![1., -2.], vec![0., 0.75]],
                 bias: 0.25,
                 lambda: 0.5,
-                compliance: 0.125,
-                ..Default::default()
+                flags: ConstraintFlags::valid().with_compliance(0.125).unwrap(),
             },
             DescriptorRow {
                 variables: [2, 1],
                 jacobian: [vec![0.5, 1.], vec![-1.]],
                 bias: -0.5,
                 lambda: -0.25,
-                compliance: 0.0625,
-                unilateral: true,
-                ..Default::default()
+                flags: ConstraintFlags::valid()
+                    .with_mode(ConstraintMode::Unilateral)
+                    .with_compliance(0.0625)
+                    .unwrap(),
             },
             DescriptorRow {
                 variables: [1, 0],
                 jacobian: [vec![0.75], vec![-1., 0.]],
                 bias: 1.,
                 lambda: 0.125,
-                disabled: matches!(id, 3 | 4),
-                ..Default::default()
+                flags: ConstraintFlags::valid().with_disabled(matches!(id, 3 | 4)),
             },
         ]
     };

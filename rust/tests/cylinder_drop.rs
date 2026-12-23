@@ -14,8 +14,8 @@
 //! libm of the C++ table and for the libm of the Wasm module (wheel_patch.rs gives the measurements).
 //!
 //! Tolerances, declared before the comparison:
-//! - position and rotation until step 1000 in the scalar mode: 3.7e-14 (m and quaternion component), ten times the
-//!   measured 3.7e-15, through the topple of case 2;
+//! - position and rotation until step 1000 in the scalar mode: 3.7e-14 (m and quaternion component), above the measured
+//!   2.7e-15, through the topple of case 2;
 //! - position in the default contact mode until step 500: 2.5e-2 m. The measured largest differences are 4.2e-3, 5.2e-3
 //!   and 1.8e-2;
 //! - position in that mode with the envelope against no envelope until step 1000: 3e-3 m. The measured largest differences

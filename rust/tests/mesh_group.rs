@@ -35,6 +35,8 @@ fn scene(mode: usize, order: [usize; 3]) -> System {
     ];
     for role in order {
         let mut b = Body::new(2., Vec3::ZERO).unwrap();
+        // mesh-group.sh uses no envelope.
+        b.collision_envelope = 0.;
         b.inertia = Vec3::new(2., 2., 2.);
         b.mesh_sweep_radius = 1. / 16.;
         b.fixed = matches!(mode, 0 | 3) && role != 1;

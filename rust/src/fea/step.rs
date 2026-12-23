@@ -151,6 +151,37 @@ pub(crate) enum PressureShell<'a> {
     Reissner(&'a shell_reissner::Element, &'a [Node; 4]),
 }
 
+/// `ComputeNF` of a shell at the surface coordinates `(u, v)` for the field load `f` (force, then torque): `N^T f` and
+/// `detJ`.
+fn shell_nf(shell: &PressureShell, u: f64, v: f64, f: &[f64; 6]) -> Result<(Vec<f64>, f64), Error> {
+    Ok(match shell {
+        PressureShell::Ancf4(e, x) => {
+            let (nf, det) = e.surface_load(x, u, v, f)?;
+            (nf.to_vec(), det)
+        }
+        PressureShell::Ancf8(e, x) => e.load(x, [u, v, 0.], f, true)?,
+        PressureShell::Reissner(e, _) => {
+            let (nf, det) = e.nodal_load(u, v, f, false);
+            (nf.to_vec(), det)
+        }
+    })
+}
+
+/// `ChLoaderUVatomic::ComputeQ` of `ChLoaderForceOnSurface`: `N(u, v)^T F` for the world force `force` at `(u, v)`.
+pub(crate) fn surface_point_load(
+    shell: PressureShell,
+    u: f64,
+    v: f64,
+    force: [f64; 3],
+) -> Result<Vec<f64>, Error> {
+    let (q, _) = shell_nf(&shell, u, v, &[force[0], force[1], force[2], 0., 0., 0.])?;
+    if q.iter().all(|a| a.is_finite()) {
+        Ok(q)
+    } else {
+        Err(Error::NumericalFailure)
+    }
+}
+
 /// Generalized load of `ChLoaderPressure` with the pressure `pressure` (Pa) on a shell:
 /// `ChLoaderUVdistributed::ComputeQ` over `points` x `points` Gauss points of `F = -pressure n`, `n` the unit
 /// normal of the current mid-surface (`ComputeNormal`), times the area factor of `ComputeNF`. A non-stiff load
@@ -174,22 +205,15 @@ pub(crate) fn pressure_load(
     let mut q: Vec<f64> = Vec::new();
     for &[u, wu] in rule.points() {
         for &[v, wv] in rule.points() {
-            let (nf, det) = match &shell {
-                PressureShell::Ancf4(e, x) => {
-                    let f = force(e.normal(u, v, x)?);
-                    let (nf, det) = e.surface_load(x, u, v, &f)?;
-                    (nf.to_vec(), det)
-                }
-                PressureShell::Ancf8(e, x) => {
-                    let f = force(e.normal(x, u, v)?);
-                    e.load(x, [u, v, 0.], &f, true)?
-                }
+            let normal = match &shell {
+                PressureShell::Ancf4(e, x) => e.normal(u, v, x)?,
+                PressureShell::Ancf8(e, x) => e.normal(x, u, v)?,
                 PressureShell::Reissner(e, nodes) => {
                     let n = e.normal(nodes, u, v);
-                    let (nf, det) = e.nodal_load(u, v, &force([n.x, n.y, n.z]), false);
-                    (nf.to_vec(), det)
+                    [n.x, n.y, n.z]
                 }
             };
+            let (nf, det) = shell_nf(&shell, u, v, &force(normal))?;
             q.resize(nf.len(), 0.);
             let scale = det * wu * wv;
             for (acc, value) in q.iter_mut().zip(&nf) {
@@ -303,6 +327,56 @@ impl ancf_core::Element for Element {
                 Ok(h)
             }
         }
+    }
+
+    fn surface_force(&self, x: &[f64], u: f64, v: f64, force: [f64; 3]) -> Result<Vec<f64>, Error> {
+        match self {
+            Self::ShellAncf(e) => {
+                let x: &[f64; 24] = x.try_into().map_err(|_| Error::InvalidInput)?;
+                surface_point_load(PressureShell::Ancf4(e, x), u, v, force)
+            }
+            Self::Solid(e)
+                if MeshElement::node_count(&**e) == 8 && MeshElement::node_dofs(&**e) == 9 =>
+            {
+                surface_point_load(PressureShell::Ancf8(e, x), u, v, force)
+            }
+            Self::Reissner(s) => {
+                if x.len() != 28 {
+                    return Err(Error::InvalidInput);
+                }
+                let nodes: [Node; 4] =
+                    std::array::from_fn(|i| reissner_node(&x[7 * i..], &[0.; 6]));
+                surface_point_load(PressureShell::Reissner(&s.element, &nodes), u, v, force)
+            }
+            _ => Err(Error::InvalidInput),
+        }
+    }
+
+    fn face_pressure_forces(
+        &self,
+        x: &[f64],
+        face: usize,
+        pressure: f64,
+        points: usize,
+        compiled_quirks: bool,
+    ) -> Result<Vec<f64>, Error> {
+        let Self::Tetra(_) = self else {
+            return Err(Error::InvalidInput);
+        };
+        if x.len() != 12 {
+            return Err(Error::InvalidInput);
+        }
+        let positions = std::array::from_fn(|i| Vec3::new(x[3 * i], x[3 * i + 1], x[3 * i + 2]));
+        let load = crate::element_load::Pressure {
+            pressure,
+            points,
+            stiff: false,
+            compiled_quirks,
+        };
+        let q = load
+            .tetra_face_forces(positions, face)
+            .map_err(|_| Error::InvalidInput)?;
+        Ok(q.iter().flat_map(|f| [f.x, f.y, f.z]).collect())
     }
 
     fn pressure_forces(&self, x: &[f64], pressure: f64, points: usize) -> Result<Vec<f64>, Error> {

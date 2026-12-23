@@ -91,7 +91,10 @@ fn mirrored_pivots_define_inertia_axes_independently_of_wheel_alignment() {
 fn tension_and_compression_drive_opposite_suspension_travel() {
     for (text, force) in [
         (GENERIC, -15400.),
-        (BUS, 55072.39256 * (0.41 - 0.3_f64.hypot(0.08))),
+        (
+            BUS,
+            55072.39256 * (0.41 - crate::math::hypot(0.3_f64, 0.08)),
+        ),
     ] {
         let (mut world, mut train, mut links) = setup();
         world.body_mut(0).unwrap().fixed = true;

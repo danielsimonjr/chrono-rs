@@ -31,6 +31,8 @@ function prepare(world, friction, top) {
 
 async function table(friction) {
     const world = await createSystem(module, [0, 0, -9.81]);
+    // This test checks the analytic contact path, not the Bullet default.
+    world.setMeshContactMode("auto");
     prepare(world, friction, 0);
     const [position, velocity, spin] = [[0.1, -0.05, 0.402], [0.6, -0.2, -0.3], [0.1, -0.2, 0.8]];
     const orientation = qaxis([0, 0, 1], 0.3);
@@ -67,6 +69,7 @@ async function table(friction) {
 
 async function axle(top) {
     const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
+    system.world.setMeshContactMode("auto");
     const { world } = system;
     const ground = prepare(world, 0.8, top);
     const chassis = world.addBody({ mass: 1200, position: [0, 0, 1] });
@@ -84,6 +87,7 @@ async function axle(top) {
 
 async function plastic() {
     const world = await createSystem(module, [0, 0, -9.81]);
+    world.setMeshContactMode("auto");
     prepare(world, 0.5, -10);
     const bodies = [0, 1].map(k => {
         const id = world.addBody({ mass: [2, 3][k], position: [0.2 * k, 0, 0] });
@@ -132,6 +136,7 @@ for (const [index, build] of [() => table(0.5), () => table(0), axle, plastic].e
 // (a_limit_on_a_welded_body_stays_without_load, a_limit_on_an_unstable_mount_is_an_error) use the same scenes.
 {
     const world = await createSystem(module, [0, 0, -9.81]);
+    world.setMeshContactMode("auto");
     const base = world.addBody({ fixed: true });
     const held = world.addBody({ mass: 2, position: [0, 0, 1] });
     const load = world.addBody({ mass: 3, position: [1, 0, 1] });
@@ -142,6 +147,7 @@ for (const [index, build] of [() => table(0.5), () => table(0), axle, plastic].e
     assert.ok(distance(world.state(held).position, [0, 0, 1]) < 1e-9);
 
     const unstable = await createSystem(module, [0, 0, 0]);
+    unstable.setMeshContactMode("auto");
     const wall = unstable.addBody({ fixed: true });
     const body = unstable.addBody({ mass: 1, position: [1, 0, 0] });
     unstable.addBushing(wall, body, { position: [1, 0, 0], stiffness: [-5e6, -5e6, -5e6, 0, 0, 0] });

@@ -158,7 +158,7 @@ fn query(
         let point = if cylinder {
             // CylinderLocalSupportZ resolves purely axial queries on
             // the positive X rim. A radial query chooses the upper cap.
-            let radial = d.x.hypot(d.y);
+            let radial = crate::math::hypot(d.x, d.y);
             if radial == 0. {
                 Vec3::new(half.x, 0., z)
             } else {
@@ -277,7 +277,7 @@ mod tests {
             let frame = Frame::new(Vec3::new(0.5, 0.5, extent + gap), rotation);
             let (a, b) = cylinder_closest(TRI, frame, 0.1875, 0.25, first).unwrap();
             assert!((a - Vec3::new(x, y, 0.)).norm() < 1e-5);
-            assert!((b.x - x).hypot(b.y - y) < 1e-5);
+            assert!(crate::math::hypot(b.x - x, b.y - y) < 1e-5);
             assert!((b.z - gap).abs() < 0.0002);
         }
     }

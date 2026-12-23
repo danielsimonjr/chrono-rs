@@ -123,6 +123,21 @@ assert.ok(beams.ignored.some(path => path.endsWith("model.FEA_beams")), String(b
 const model = await describe("rust/tests/parser-mbs-model.yaml");
 assert.ok(model.notes.some(note => note.includes("repeated body name")), String(model.notes));
 
+// yaml-cpp reads a number with `>> std::noskipws` and then allows trailing white space (convert.h:148, :162): a
+// quoted scalar with trailing spaces is the same number, one with leading spaces is refused.
+{
+    const label = "data/yaml/mbs/solver_nonstiff.yaml";
+    const text = await readFile(root(label), "utf8");
+    const plain = (await describeMbsYaml(source, "solver", label, text)).rows;
+    const spaced = text.replace("time_step: 1e-4", "time_step: '1e-4  '").replace("max_iterations: 100", "max_iterations: \"100 \"");
+    assert.notEqual(spaced, text);
+    assert.deepEqual([...(await describeMbsYaml(source, "solver", label, spaced)).rows], [...plain]);
+    for (const bad of ["time_step: ' 1e-4'", "time_step: '1e-4 x'"]) {
+        await assert.rejects(describeMbsYaml(source, "solver", label, text.replace("time_step: 1e-4", bad)), bad);
+    }
+    await assert.rejects(describeMbsYaml(source, "solver", label, text.replace("max_iterations: 100", "max_iterations: ' 100'")));
+}
+
 // A malformed document, a missing key and an unknown kind are refused.
 await assert.rejects(describeMbsYaml(source, "model", "m.yaml", "chrono-version: 11.0\nmodel: [\n"));
 await assert.rejects(describeMbsYaml(source, "solver", "s.yaml", "chrono-version: 11.0\n"), /contact_method/);

@@ -1,0 +1,13 @@
+precice_adapter_config:
+  participant_name: Fluid
+  interfaces:
+    - mesh_name: BodyRefs
+      mesh_type: RIGID_BODY_REFS
+      read_data:
+        - name: Velocity
+          type: LINEAR_VELOCITIES
+        - name: AngularVelocity
+          type: ANGULAR_VELOCITIES
+      write_data:
+        - name: Force
+          type: FORCES

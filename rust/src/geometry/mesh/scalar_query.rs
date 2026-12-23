@@ -122,12 +122,22 @@ impl Primitive {
     }
 
     // ChCollisionModelBullet::Populate sets the sphere's reporting
-    // margin to its radius and caps the NSC capsule safe margin.
+    // margin to its radius and caps the NSC capsule safe margin. It
+    // rounds a box or cylinder by the whole margin but stores the clamped
+    // one (a tenth of the shortest box side, a fifth of the smaller of
+    // cylinder radius and half-height) that ChCollisionSystemBullet
+    // compares with the distance (ChCollisionModelBullet.cpp:137 and :147,
+    // ChCollisionSystemBullet.cpp:252).
     fn report_margin(self, rounding: f32) -> f64 {
+        let clamp = |limit: f64| f64::from(rounding).min(limit) as f32;
         f64::from(match self {
             Self::Capsule(c) => (0.2 * c.radius().min(c.height() * 0.5)).min(0.01) as f32,
             Self::Sphere(s) => s.radius() as f32,
-            _ => rounding,
+            Self::Cuboid(c) => {
+                let l = c.lengths();
+                clamp(0.1 * l.x.min(l.y).min(l.z))
+            }
+            Self::Cylinder(c) => clamp(0.2 * c.radius().min(0.5 * c.height())),
         })
     }
 

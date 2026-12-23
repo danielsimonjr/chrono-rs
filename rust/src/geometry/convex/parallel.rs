@@ -102,7 +102,7 @@ fn contacts(
     };
     if axial > 0. && radial > 0. {
         // Rim against a spherical cap, or against the rim across a gap.
-        let distance = axial.hypot(radial);
+        let distance = crate::math::hypot(axial, radial);
         if distance - offset < separation - EPS * rb {
             let normal = side * (radial / distance) + face * (axial / distance);
             emit(
@@ -180,7 +180,7 @@ mod tests {
 
     fn on_cylinder(c: Cylinder, f: Frame, p: Vec3) {
         let local = f.inverse_transform_point(p);
-        let side = local.x.hypot(local.y) - c.radius();
+        let side = crate::math::hypot(local.x, local.y) - c.radius();
         let cap = local.z.abs() - c.height() * 0.5;
         assert!(side.max(cap).abs() < 1e-11, "{local:?}");
     }

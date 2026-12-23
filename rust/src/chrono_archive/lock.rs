@@ -105,7 +105,7 @@ pub(super) fn read(
     let local = [a.local.frame, b.local.frame];
     let relative = b.world.frame.rotation.conjugate() * a.world.frame.rotation;
     if a.body == b.body
-        || (!spherical && relative.x.hypot(relative.y) > 1e-12)
+        || (!spherical && crate::math::hypot(relative.x, relative.y) > 1e-12)
         || (slider && relative.z.abs() > 1e-12)
         || ((time == 0. || (!slider && !Link::displaced(&local)))
             && (a.world.frame.position - b.world.frame.position).norm() > 1e-12)

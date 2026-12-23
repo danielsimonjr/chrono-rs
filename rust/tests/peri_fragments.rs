@@ -65,6 +65,7 @@ fn survivors_and_loaded_contacts_match_cpp_through_recollision() {
     for kind in 0..3 {
         let mut model = cloud(kind);
         model.set_contact(CONTACT, &[]).unwrap();
+        model.set_contact_quirks(true).unwrap();
         model.set_fragment_envelopes(ENVELOPES).unwrap();
         model.set_obstacles(vec![floor()]).unwrap();
         let mut events = Vec::new();

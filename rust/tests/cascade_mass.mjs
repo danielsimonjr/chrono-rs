@@ -14,11 +14,8 @@ assert.equal(rows.length, 43);
 const SPREAD = 2, FLOOR = 1e-7, DENSITY = 1000;
 const bound = (spread, scale) => SPREAD * spread + FLOOR * scale;
 const pairs = [[0, 0], [1, 1], [2, 2], [0, 1], [0, 2], [1, 2]];
-let robotSeconds = 0;
 for (const [file, text] of files.entries()) {
-    const begin = performance.now();
     const shapes = await parseStep(wasm, text, { density: DENSITY });
-    robotSeconds = (performance.now() - begin) / 1000;
     const mine = rows.filter(r => r[0] === file);
     assert.equal(mine.length, shapes.length);
     for (const [i, s] of shapes.entries()) {
@@ -38,8 +35,10 @@ await assert.rejects(parseStep(wasm, files[1].replace("#54890 = CARTESIAN_POINT(
 await assert.rejects(parseStep(wasm, files[1].replace("#1036 = BREP_WITH_VOIDS( 'IRB7600_23_500_m2000_rev1_01-2', #1932, ( #1933 ) );",
     "#1036 = BREP_WITH_VOIDS( 'IRB7600_23_500_m2000_rev1_01-2', #1932, ( ) );")));
 // The robot with 50 more solids on the shell of IRB…-6: the shell is
-// measured once and reused, so the import takes about the robot's time,
-// IRB…-6 holds 51 times its volume, and Wasm memory stays below 96 MiB.
+// measured once and reused, so IRB…-6 holds 51 times its volume and Wasm
+// memory stays below 96 MiB. The robot spends 30,694,737 of the 40,000,000
+// work units of one import (cascade_mass.rs counts them): measuring the
+// shell 50 more times would pass the bound and refuse the file.
 {
     const ids = Array.from({ length: 50 }, (_, i) => `#${3000001 + i}`);
     const shared = files[1].replace("( #1024 ), #94 );", `( #1024, ${ids.join(", ")} ), #94 );`);
@@ -52,10 +51,8 @@ await assert.rejects(parseStep(wasm, files[1].replace("#1036 = BREP_WITH_VOIDS( 
         memory = (result.exports ?? result.instance.exports).memory;
         return result;
     };
-    const begin = performance.now();
     const before = await parseStep(wasm, files[1]);
     const after = await parseStep(wasm, text);
-    const seconds = (performance.now() - begin) / 1000;
     WebAssembly.instantiate = instantiate;
     assert.ok(memory.buffer.byteLength <= 96 << 20, `${memory.buffer.byteLength >> 20} MiB`);
     const six = before.findIndex(s => s.path.endsWith("-6"));
@@ -64,8 +61,6 @@ await assert.rejects(parseStep(wasm, files[1].replace("#1036 = BREP_WITH_VOIDS( 
         const ratio = after[six].volume / before[six].volume;
         assert.ok(Math.abs(ratio - 51) < 1e-9, String(ratio));
     }
-    // Two imports, the second with the cache: well under four robot times.
-    assert.ok(seconds < 4 * robotSeconds, `${seconds} s against ${robotSeconds} s`);
-    console.log(`shared shell measured once: ${seconds.toFixed(1)} s for both imports, ${memory.buffer.byteLength >> 20} MiB`);
+    console.log(`shared shell measured once: ${memory.buffer.byteLength >> 20} MiB`);
 }
 console.log("cascade mass ok:", rows.length, "rows");

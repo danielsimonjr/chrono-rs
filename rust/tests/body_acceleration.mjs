@@ -77,8 +77,9 @@ for (const create of [createSystem, createShaftCoupledSystem]) {
     near(world.angularAcceleration(b), world.directionToWorld(b, [0, 1, 0]));
     near([Math.hypot(...world.state(b).velocity), Math.hypot(...world.state(b).angularVelocity)], [1, 1]);
     assert.deepEqual(world.imu(b), world.imu(b, world.acceleration(b), world.angularAcceleration(b)));
-    near(world.acceleration(fixed), zero);
-    near(world.angularAcceleration(fixed), zero);
+    // An inactive body keeps its stored acceleration (ChAssembly::IntStateScatterAcceleration, core-inactive-body).
+    near(world.acceleration(fixed), [3, 2, 1]);
+    near(world.angularAcceleration(fixed), [1, 2, 3]);
     const saved = sim.checkpoint();
     assert.throws(() => sim.step(-1), RangeError);
     assert.deepEqual(sim.checkpoint(), saved);

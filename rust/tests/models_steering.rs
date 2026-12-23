@@ -1,5 +1,7 @@
 //! The steering classes of the ARTcar, BMW E90, CityBus, FEDA, Gator, G500,
-//! Generic, HMMWV, Jeep Cherokee and Sedan models against their
+//! Generic, HMMWV, Jeep Cherokee and Sedan models, then the rotary arms of the
+//! Duro, Kraz, MTV and Unimog U401 models, then of the MAN, mrole and UAZBUS
+//! models, against their
 //! descriptions in [chrono_rs::vehicle_models], read by the existing
 //! PitmanSpec, RackSpec and RotarySpec readers. Generator:
 //! src/tests/rust/models-steering.sh. Columns: variant, kind (0 PitmanArm,
@@ -9,7 +11,10 @@
 //! HMMWV_PitmanArmShafts has no JSON template: its arm is read from the
 //! PitmanArm description, and its column (gear ratio, inertia and stiffness)
 //! is checked against [chrono_rs::hmmwv::pitman_arm_shafts], the built-in
-//! description of that class.
+//! description of that class. mrole_PitmanArmShafts is described the same
+//! way. The column of both classes is read by
+//! [chrono_rs::vehicle_models::pitman_column] from port keys of the
+//! description.
 //!
 //! Tolerance, declared before the comparison: exact, except for the maximum
 //! angles. The descriptions hold them in degrees, as the templates read them,
@@ -22,7 +27,7 @@ use chrono_rs::{
     vehicle_models,
 };
 
-const CLASSES: [&str; 14] = [
+const CLASSES: [&str; 25] = [
     "ARTcar_PitmanArm",
     "FEDA_PitmanArm",
     "Generic_PitmanArm",
@@ -37,8 +42,23 @@ const CLASSES: [&str; 14] = [
     "G500_RotaryArm",
     "Cherokee_Steering",
     "HMMWV_PitmanArmShafts",
+    // Duro, Kraz, MTV and Unimog U401.
+    "Duro_RotaryArm",
+    "Kraz_tractor_Steering",
+    "FMTV_RotaryArm",
+    "U401_RotaryArm",
+    // Block of the MAN, mrole and UAZBUS steering classes.
+    "mrole_PitmanArm",
+    "mrole_RackPinion1",
+    "mrole_RackPinion2",
+    "MAN_5t_RotaryArm",
+    "MAN_10t_RotaryArm2",
+    "UAZBUS_RotaryArm",
+    "mrole_PitmanArmShafts",
 ];
-const KINDS: [usize; 14] = [0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 2, 2, 2, 3];
+const KINDS: [usize; 25] = [
+    0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 2, 2, 2, 3, 2, 2, 2, 2, 0, 1, 1, 2, 2, 2, 3,
+];
 const ANGLE_TOLERANCE: f64 = 1e-15;
 
 fn xyz(v: &mut Vec<f64>, x: Vec3) {
@@ -109,12 +129,22 @@ fn model_steering_matches_cpp() {
         let class = CLASSES[variant];
         let (mut actual, angle) = values(kind, &vehicle_models::json(class).unwrap());
         if kind == 3 {
-            // The built-in HMMWV_PitmanArmShafts reads its arm from this
-            // description and adds the column of the class.
-            let (arm, column) = hmmwv::pitman_arm_shafts(false).unwrap();
-            assert_eq!(pitman_values(&arm).0, actual, "{class}");
+            // The column of a PitmanArmShafts class is read from the port keys
+            // of its description.
+            let column = vehicle_models::pitman_column(class, false).unwrap();
             actual.extend([column.ratio, column.inertia, column.stiffness.unwrap()]);
-            assert_eq!(hmmwv::pitman_arm_shafts(true).unwrap().1.stiffness, None);
+            if class == "HMMWV_PitmanArmShafts" {
+                // hmmwv::pitman_arm_shafts reads its arm and its column from
+                // this description.
+                let (arm, built_in) = hmmwv::pitman_arm_shafts(false).unwrap();
+                assert_eq!(
+                    pitman_values(&arm).0[..],
+                    actual[..actual.len() - 3],
+                    "{class}"
+                );
+                assert_eq!(built_in, column, "{class}");
+                assert_eq!(hmmwv::pitman_arm_shafts(true).unwrap().1.stiffness, None);
+            }
         }
         assert!(row[2 + actual.len()..].iter().all(|&x| x == 0.), "{class}");
         for (i, a) in actual.iter().enumerate() {

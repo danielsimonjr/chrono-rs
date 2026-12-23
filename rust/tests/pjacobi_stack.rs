@@ -55,6 +55,8 @@ fn stack(case: Case) -> System {
         let triangle = TriangleMesh::new(vertices, vec![[0, 1, 2]]).unwrap();
         let mass = if id == 0 { 1. } else { 2. };
         let mut body = Body::new(mass, (id as f64 * 0.09375) * Vec3::Z).unwrap();
+        // pjacobi-stack.sh uses no envelope.
+        body.collision_envelope = 0.;
         body.fixed = id == 0;
         body.inertia = Vec3::new(1., 1., 1.);
         body.mesh = Some(CollisionMesh::new(triangle).unwrap());

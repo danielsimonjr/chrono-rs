@@ -4,7 +4,7 @@
 //! preconditioner and warm start, plus a 1e-8 tolerance. Problems 5 and 6
 //! restart BiCGSTAB after its residual becomes orthogonal to r0.
 use chrono_rs::{
-    descriptor::{DescriptorRow, KrmBlock, SystemDescriptor},
+    descriptor::{ConstraintFlags, ConstraintMode, DescriptorRow, KrmBlock, SystemDescriptor},
     linear::{IterativeLsMethod, IterativeLsOptions, LinearError},
     variables::Variables,
 };
@@ -61,9 +61,10 @@ impl Scene {
             variables: [a, b],
             jacobian,
             bias,
-            compliance,
             lambda: 0.25 * wave(seed, 3),
-            ..Default::default()
+            flags: ConstraintFlags::valid()
+                .with_compliance(compliance)
+                .unwrap(),
         });
         self.rows.len() - 1
     }
@@ -133,7 +134,9 @@ fn stack() -> SystemDescriptor {
                     row.jacobian[1][a] = t[a];
                     row.jacobian[1][3 + a] = cross(rb, t, a);
                 }
-                row.unilateral = k == 0;
+                if k == 0 {
+                    row.flags.set_mode(ConstraintMode::Unilateral);
+                }
             }
         }
     }

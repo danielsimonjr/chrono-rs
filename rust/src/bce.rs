@@ -1262,7 +1262,7 @@ mod tests {
         let side = cylinder(0.5, 1.0, 0.1, 1, true, true).unwrap();
         assert!(side
             .iter()
-            .all(|p| (p.x.hypot(p.y) - 0.5).abs() < 1e-12 || p.z.abs() == 0.5));
+            .all(|p| (crate::math::hypot(p.x, p.y) - 0.5).abs() < 1e-12 || p.z.abs() == 0.5));
     }
 
     #[test]

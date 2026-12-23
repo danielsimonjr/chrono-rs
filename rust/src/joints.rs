@@ -221,6 +221,28 @@ impl DistanceData {
 }
 
 impl Joint {
+    /// The two bodies of the joint (ChLink::GetBody1 and GetBody2), in the order of its constructor: the bodies that a
+    /// sleeping system wakes together. A [Joint::Guide] holds one body to the world and names it twice.
+    pub fn bodies(&self) -> [usize; 2] {
+        match *self {
+            Self::Distance { a, b, .. }
+            | Self::DistanceAt { a, b, .. }
+            | Self::Anchored { a, b, .. }
+            | Self::Prismatic { a, b, .. }
+            | Self::LimitedPrismatic { a, b, .. }
+            | Self::Screw { a, b, .. }
+            | Self::Slide { a, b, .. }
+            | Self::RevolutePrismatic { a, b, .. }
+            | Self::RevoluteSpherical { a, b, .. }
+            | Self::RevoluteTranslational { a, b, .. } => [a, b],
+            Self::Marker(link) => [link.a, link.b],
+            Self::MotionImposed(link) => [link.a, link.b],
+            Self::RotationSpeed(link) => [link.mate.a, link.mate.b],
+            Self::Drive(drive) => drive.bodies(),
+            Self::Guide { body, .. } => [body, body],
+        }
+    }
+
     pub(crate) fn distance_data(self) -> Option<DistanceData> {
         let (a, b, local, length, mode) = match self {
             Self::Distance { a, b, length, mode } => (a, b, [Vec3::ZERO; 2], length, mode),
@@ -1017,23 +1039,21 @@ pub(crate) fn project_stiff(
                 }
             }
         }
-        if let Some(limit) = settings.recovery_speed {
-            // ChLink::IntLoadConstraint_C limits each C/dt independently.
-            // A unilateral row must retain positive slack even at limit 0.
-            let upper = match joint {
-                Joint::Distance { mode, .. } | Joint::DistanceAt { mode, .. }
-                    if mode != Mode::Rod =>
-                {
-                    f64::INFINITY
-                }
-                _ => limit,
-            };
-            for row in &mut constraints[start..] {
-                if !row.bias.is_finite() {
-                    return Err(fail);
-                }
-                row.bias = row.bias.clamp(-limit, upper);
+        // ChLink::IntLoadConstraint_C limits each C/dt independently at the recovery speed of the system, 0.6 m/s by
+        // default: ChSystem sets Qc_do_clamp for the linearized implicit Euler (ChSystem.cpp:1685-1687,
+        // ChLinkUniversal.cpp:284-289, ChLinkLock.cpp:1033). A unilateral row must retain positive slack even at limit 0.
+        let limit = link_speed;
+        let upper = match joint {
+            Joint::Distance { mode, .. } | Joint::DistanceAt { mode, .. } if mode != Mode::Rod => {
+                f64::INFINITY
             }
+            _ => limit,
+        };
+        for row in &mut constraints[start..] {
+            if !row.bias.is_finite() {
+                return Err(fail);
+            }
+            row.bias = row.bias.clamp(-limit, upper);
         }
     }
     let start = constraints.len();
@@ -1430,6 +1450,9 @@ mod tests {
     #[test]
     fn lock_revolute_differentiates_all_five_marker_coordinates() {
         let mut system = System::new(Vec3::ZERO);
+        // The disturbance asks for about 1 m/s, above the default recovery clamp of 0.6 m/s: lift the clamp to check
+        // the Jacobian against the whole C/dt.
+        assert!(system.set_max_penetration_recovery_speed(Some(1e9)));
         let pivot = Frame::new(Vec3::Y, Quat::new(0.5, -0.5, 0.5, 0.5));
         let mut a = Body::new(1., Vec3::X).unwrap();
         let mut b = Body::new(2., -Vec3::Z).unwrap();

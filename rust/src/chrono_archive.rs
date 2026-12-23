@@ -626,7 +626,7 @@ impl Link {
             if ["m_func", "mrot", "rot_offset", "avoid_angle_drift"]
                 .iter()
                 .any(|key| o.contains(key))
-                || relative.x.hypot(relative.y) > 1e-12
+                || crate::math::hypot(relative.x, relative.y) > 1e-12
             {
                 return None;
             }

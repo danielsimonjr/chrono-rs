@@ -342,7 +342,7 @@ mod tests {
         assert!(points.len() > 12);
         assert!(points
             .iter()
-            .all(|p| p.y == 1. && p.x.hypot(p.z) <= 2.000001));
+            .all(|p| p.y == 1. && crate::math::hypot(p.x, p.z) <= 2.000001));
         check_spacing(&points, 0.5);
     }
 

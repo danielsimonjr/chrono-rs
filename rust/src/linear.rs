@@ -18,12 +18,15 @@ pub use iterative_ls::{
     ITERATIVE_LS_MAX_BASIS, ITERATIVE_LS_MAX_ITERATIONS, ITERATIVE_LS_RESIDUAL_FLOOR,
 };
 pub use krylov::{KrylovMethod, KrylovOptions, KrylovSolution};
-pub use lu::{DirectSolution, DirectSolver, FactorReport, SparseLu};
+pub use lu::{
+    minimum_degree_order, DirectSolution, DirectSolver, FactorReport, SparseLu,
+    ORDERED_PIVOT_THRESHOLD,
+};
 pub use ordered::{solve_ordered_qr, OrderedSolution, ORDERED_QR_LIMIT};
 pub use qr::{LeastSquares, SparseQr};
 
 fn norm(values: &[f64]) -> f64 {
-    values.iter().fold(0., |r, &v| r.hypot(v))
+    values.iter().fold(0., |r, &v| crate::math::hypot(r, v))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -227,13 +230,15 @@ impl CsrMatrix {
             for i in 0..n {
                 av[i] -= alpha * v[i];
             }
-            beta = av.iter().fold(0.0_f64, |norm, &a| norm.hypot(a));
+            beta = av
+                .iter()
+                .fold(0.0_f64, |norm, &a| crate::math::hypot(norm, a));
 
             // Apply the previous Givens rotation to the new tridiagonal
             // column and eliminate the subdiagonal with a fresh rotation.
             let delta = cosine * d + sine * alpha;
             let pivot = sine * d - cosine * alpha;
-            let gamma = pivot.hypot(beta);
+            let gamma = crate::math::hypot(pivot, beta);
             if gamma == 0.0 || !gamma.is_finite() {
                 return Err(LinearError::NumericalBreakdown);
             }

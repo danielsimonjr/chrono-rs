@@ -16,7 +16,7 @@
 use crate::ancf_core::solid::{Kit, Shape, Slab};
 pub use crate::ancf_core::solid::{Method, Solid};
 pub use crate::ancf_core::Error;
-pub use crate::beam_ancf::MaterialBeamAncf;
+pub use crate::beam_ancf::{BuiltBeam, MaterialBeamAncf, Segment};
 use std::sync::Arc;
 
 /// An ANCF beam element `ChElementBeamANCF_3333`.
@@ -114,6 +114,32 @@ pub fn new(
         thick_z: thickness[1],
     });
     crate::beam_ancf::assemble(kit, reference, material, alpha, method, 5)
+}
+
+/// `ChBuilderBeamANCF_3333::BuildBeam`: `n` elements from `a` to `b` (m) in the mixed mesh `mesh` on new xyzDD nodes,
+/// in the order of the builder: the node at `a`, then for each element its middle node at `a + (b - a) (i - 1/2) / n`
+/// and its end node at `a + (b - a) i / n`. Every node takes the gradients `direction` and `curvature`, each normalized
+/// as `ChVector3::Normalize` does; the elements have the cross section `height` x `width` (m), the material
+/// `material`, the damping `alpha` (s) and the style `method` (the length of `SetDimensions` only enters the section
+/// frame, see [`new`]). The mesh gravity stands in for the builder's gravity switch and `fix_first` fixes the node at
+/// `a`. A refusal leaves the mesh unchanged.
+#[allow(clippy::too_many_arguments)]
+pub fn build_beam(
+    mesh: &mut crate::fea::step::Mesh,
+    material: &MaterialBeamAncf,
+    segment: Segment,
+    [height, width]: [f64; 2],
+    [direction, curvature]: [crate::math::Vec3; 2],
+    alpha: f64,
+    method: Method,
+) -> Result<BuiltBeam, Error> {
+    crate::beam_ancf::build_segment(
+        mesh,
+        segment,
+        &[direction, curvature],
+        true,
+        |reference, _| new(reference, [height, width], material, alpha, method),
+    )
 }
 
 #[cfg(test)]

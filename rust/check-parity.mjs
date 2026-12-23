@@ -93,6 +93,13 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid SynChrono message row");
             continue;
         }
+        if (name === "synchrono-approach") {
+            // A case label, then the index, the factory flag and finite numbers.
+            const [label, ...numbers] = fields;
+            assert.ok(/^approach_[a-z]+$/.test(label) && numbers.every(x => x.trim() && Number.isFinite(Number(x))),
+                "Invalid SynChrono approach row");
+            continue;
+        }
         if (name === "synchrono-controller") {
             // A label, then numbers; NaN is the C++ result for a degenerate line or triangle.
             const [label, ...numbers] = fields;
@@ -192,6 +199,12 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid sensor filter row");
             continue;
         }
+        if (name === "phys-camera") {
+            // The gamma curve of the physics-based camera has no finite value for a dark pixel.
+            assert.ok(fields.every(x => (x.trim() && Number.isFinite(Number(x))) || (fields[0] === "2" && x === "-nan")),
+                "Invalid physics-based camera row");
+            continue;
+        }
         if (name === "sensor-dynamics") {
             // The compiled magnetometer divides by zero at the magnetic pole (sensor 8).
             assert.ok(fields.every(x => (x.trim() && Number.isFinite(Number(x))) ||
@@ -210,6 +223,30 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
             const texts = { assembly: 0, write: 0, channel: 2, couple: 4, node: 2 }[fields[0]] ?? 2;
             assert.ok(/^(assembly|write|channel|body|shaft|joint|couple|bushing|tsda|rsda|lin_motor|rot_motor|mesh|node)$/.test(fields[0]) &&
                 fields.slice(texts + 1).every(x => x.trim() && Number.isFinite(Number(x))), "Invalid output program row");
+            continue;
+        }
+        if (name === "parser-opensim-standin") {
+            // A deck, a row kind and an index, then names, joint types and numbers.
+            assert.ok(/^[0-8]$/.test(fields[0]) && /^(body|joint|force|mass)$/.test(fields[1]) && /^\d+$/.test(fields[2]),
+                "Invalid OpenSim stand-in row");
+            continue;
+        }
+        if (name === "fmi2-visual-shapes") {
+            // A case and a row kind, then description fields, names, shape classes or numbers.
+            assert.ok(/^(archive|archive-integer|visual|visual-real)$/.test(fields[0]) &&
+                /^(item|shape|var|move|value|get|reject)$/.test(fields[1]), "Invalid FMI 2 output row");
+            continue;
+        }
+        if (name === "gnuplot-script") {
+            // Script line number and its bytes in hexadecimal.
+            assert.ok(fields.length === 2 && /^\d+$/.test(fields[0]) && /^(?:[0-9a-f]{2})*$/.test(fields[1]), "Invalid script line row");
+            continue;
+        }
+        if (name === "blender-commands") {
+            // File, owner before the custom line (-1 for none), its key and its number.
+            const [script, owner, key, value] = fields;
+            assert.ok(fields.length === 4 && /^\d$/.test(script) && /^-?\d$/.test(owner) && /^[a-z0-9]+$/.test(key) &&
+                value.trim() && Number.isFinite(Number(value)), "Invalid Blender command row");
             continue;
         }
         if (name === "exchange-povray-program") {
@@ -397,6 +434,7 @@ for (const path of [
     "src/chrono_fsi/tdpf/ChFsiTdpfTypes.h",
     "src/chrono_fsi/tdpf/impl/ChFsiFluidSystemTDPF_impl.h",
     "src/chrono_fsi/sph/physics/SphCollisionSystem.cu",
+    "src/chrono_fsi/sph/physics/SphBceManager.cu",
     "src/chrono/physics/ChShaftsClutch.h",
     "src/chrono/physics/ChShaftsLoads.h",
     "src/chrono/physics/ChContactForcePhysicalSMC.h",
@@ -772,10 +810,16 @@ for (const path of [
     "src/chrono/collision/multicore/ChCollisionSystemMulticore.h",
     "src/chrono/collision/multicore/ChCollisionUtils.h",
     "src/chrono/collision/multicore/ChRayTest.h",
+    "src/chrono_multicore/collision/ChCollisionSystemChronoMulticore.h",
+    "src/chrono_multicore/collision/ChContactContainerMulticore.h",
+    "src/chrono_multicore/collision/ChContactContainerMulticoreNSC.h",
+    "src/chrono_multicore/collision/ChContactContainerMulticoreSMC.h",
     "src/chrono_multicore/solver/ChIterativeSolverMulticore.h",
     "src/chrono_multicore/solver/ChSolverMulticore.h",
     "src/chrono_multicore/ChSettings.h",
     "src/chrono_multicore/ChMeasures.h",
+    "src/chrono_multicore/physics/ChFluidKernels.h",
+    "src/chrono_multicore/constraints/ChConstraintBilateral.h",
     "src/chrono_multicore/constraints/ChConstraintRigidRigid.h",
     "src/chrono_multicore/constraints/ChConstraintUtils.h",
     "src/chrono_multicore/physics/ChSystemMulticore.h",
@@ -1373,6 +1417,100 @@ for (const path of [
     "src/chrono_models/vehicle/generic/tire/Generic_RigidMeshTire.h",
     "src/chrono_models/vehicle/jeep/Cherokee_TMeasyTire.h",
     "src/chrono_models/vehicle/jeep/Cherokee_RigidTire.h",
+    "src/chrono_models/vehicle/citybus/CityBus.h",
+    "src/chrono_models/vehicle/citybus/CityBus_Vehicle.h",
+    "src/chrono_models/vehicle/citybus/CityBus_BrakeShafts.h",
+    "src/chrono_models/vehicle/citybus/CityBus_SolidAxle.h",
+    "src/chrono_models/vehicle/citybus/CityBus_ToeBarLeafspringAxle.h",
+    "src/chrono_models/vehicle/hmmwv/HMMWV.h",
+    "src/chrono_models/vehicle/hmmwv/HMMWV_Vehicle.h",
+    "src/chrono_models/vehicle/hmmwv/HMMWV_VehicleFull.h",
+    "src/chrono_models/vehicle/hmmwv/HMMWV_VehicleReduced.h",
+    "src/chrono_models/vehicle/hmmwv/brake/HMMWV_BrakeShafts.h",
+    "src/chrono_models/vehicle/hmmwv/powertrain/HMMWV_AutomaticTransmissionShafts.h",
+    "src/chrono_models/vehicle/hmmwv/powertrain/HMMWV_AutomaticTransmissionSimpleCVT.h",
+    "src/chrono_models/vehicle/hmmwv/powertrain/HMMWV_EngineShafts.h",
+    "src/chrono_models/vehicle/hmmwv/powertrain/HMMWV_EngineSimple.h",
+    "src/chrono_models/vehicle/hmmwv/suspension/HMMWV_DoubleWishboneReduced.h",
+    "src/chrono_models/vehicle/man/MAN_10t.h",
+    "src/chrono_models/vehicle/man/MAN_10t_Vehicle.h",
+    "src/chrono_models/vehicle/man/MAN_5t.h",
+    "src/chrono_models/vehicle/man/MAN_5t_Vehicle.h",
+    "src/chrono_models/vehicle/man/MAN_7t.h",
+    "src/chrono_models/vehicle/man/MAN_7t_Vehicle.h",
+    "src/chrono_models/vehicle/man/MAN_10t_Chassis.h",
+    "src/chrono_models/vehicle/man/MAN_10t_RotaryArm2.h",
+    "src/chrono_models/vehicle/man/MAN_5t_BrakeShafts.h",
+    "src/chrono_models/vehicle/man/MAN_5t_BrakeSimple.h",
+    "src/chrono_models/vehicle/man/MAN_5t_Chassis.h",
+    "src/chrono_models/vehicle/man/MAN_5t_Driveline4WD.h",
+    "src/chrono_models/vehicle/man/MAN_5t_RotaryArm.h",
+    "src/chrono_models/vehicle/man/MAN_5t_SimpleDriveline.h",
+    "src/chrono_models/vehicle/man/MAN_5t_SimpleDrivelineXWD.h",
+    "src/chrono_models/vehicle/man/MAN_5t_Wheel.h",
+    "src/chrono_models/vehicle/man/MAN_7t_Chassis.h",
+    "src/chrono_models/vehicle/man/powertrain/MAN_5t_AutomaticTransmissionSimple.h",
+    "src/chrono_models/vehicle/man/powertrain/MAN_5t_AutomaticTransmissionSimpleMap.h",
+    "src/chrono_models/vehicle/man/powertrain/MAN_5t_EngineSimple.h",
+    "src/chrono_models/vehicle/man/powertrain/MAN_5t_EngineSimpleMap.h",
+    "src/chrono_models/vehicle/man/powertrain/MAN_7t_AutomaticTransmissionSimple.h",
+    "src/chrono_models/vehicle/man/powertrain/MAN_7t_AutomaticTransmissionSimpleMap.h",
+    "src/chrono_models/vehicle/man/powertrain/MAN_7t_EngineSimple.h",
+    "src/chrono_models/vehicle/man/powertrain/MAN_7t_EngineSimpleMap.h",
+    "src/chrono_models/vehicle/man/suspension/MAN_10t_Front1Axle.h",
+    "src/chrono_models/vehicle/man/suspension/MAN_10t_Front2Axle.h",
+    "src/chrono_models/vehicle/man/suspension/MAN_5t_BellcrankSolid3LinkAxle.h",
+    "src/chrono_models/vehicle/man/suspension/MAN_5t_Solid3LinkAxle.h",
+    "src/chrono_models/vehicle/man/suspension/MAN_7t_Solid3LinkAxle.h",
+    "src/chrono_models/vehicle/man/tire/MAN_RigidTire.h",
+    "src/chrono_models/vehicle/man/tire/MAN_TMeasyTire.h",
+    "src/chrono_models/vehicle/man/tire/MAN_TMsimpleTire.h",
+    "src/chrono_models/vehicle/mrole/driveline/mrole_Driveline2WD.h",
+    "src/chrono_models/vehicle/mrole/driveline/mrole_Driveline4WD.h",
+    "src/chrono_models/vehicle/mrole/driveline/mrole_Driveline6WD.h",
+    "src/chrono_models/vehicle/mrole/driveline/mrole_Driveline8WD.h",
+    "src/chrono_models/vehicle/mrole/driveline/mrole_SimpleDriveline.h",
+    "src/chrono_models/vehicle/mrole/driveline/mrole_SimpleDrivelineXWD.h",
+    "src/chrono_models/vehicle/mrole/mrole.h",
+    "src/chrono_models/vehicle/mrole/mrole_Vehicle.h",
+    "src/chrono_models/vehicle/mrole/mrole_VehicleFull.h",
+    "src/chrono_models/vehicle/mrole/mrole_VehicleReduced.h",
+    "src/chrono_models/vehicle/mrole/mrole_BrakeShafts.h",
+    "src/chrono_models/vehicle/mrole/mrole_BrakeSimple.h",
+    "src/chrono_models/vehicle/mrole/mrole_Chassis.h",
+    "src/chrono_models/vehicle/mrole/mrole_DoubleWishbone.h",
+    "src/chrono_models/vehicle/mrole/mrole_DoubleWishboneReduced.h",
+    "src/chrono_models/vehicle/mrole/mrole_PitmanArm.h",
+    "src/chrono_models/vehicle/mrole/mrole_PitmanArmShafts.h",
+    "src/chrono_models/vehicle/mrole/mrole_RackPinion.h",
+    "src/chrono_models/vehicle/mrole/mrole_RigidTire.h",
+    "src/chrono_models/vehicle/mrole/mrole_TMeasyTire.h",
+    "src/chrono_models/vehicle/mrole/mrole_Wheel.h",
+    "src/chrono_models/vehicle/mrole/powertrain/mrole_AutomaticTransmissionShafts.h",
+    "src/chrono_models/vehicle/mrole/powertrain/mrole_AutomaticTransmissionSimpleMap.h",
+    "src/chrono_models/vehicle/mrole/powertrain/mrole_EngineShafts.h",
+    "src/chrono_models/vehicle/mrole/powertrain/mrole_EngineSimple.h",
+    "src/chrono_models/vehicle/mrole/powertrain/mrole_EngineSimpleMap.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS_SAE.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS_SAEVehicle.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS_Vehicle.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS_AutomaticTransmissionSimpleMap.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS_BrakeShafts.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS_BrakeSimple.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS_Chassis.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS_Driveline2WD.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS_Driveline4WD.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS_EngineSimpleMap.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS_LeafspringAxle.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS_Pac02Tire.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS_RigidTire.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS_RotaryArm.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS_SAELeafspringAxle.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS_SAEToeBarLeafspringAxle.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS_TMeasyTire.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS_ToeBarLeafspringAxle.h",
+    "src/chrono_models/vehicle/uaz/UAZBUS_Wheel.h",
     "src/chrono_vehicle/wheeled_vehicle/steering/ChPitmanArm.h",
     "src/chrono_vehicle/wheeled_vehicle/steering/ChPitmanArmShafts.h",
     "src/chrono_vehicle/wheeled_vehicle/ChWheeledTrailer.h",
@@ -1601,6 +1739,85 @@ for (const path of [
     "src/chrono_models/vehicle/hmmwv/tire/HMMWV_ANCFTire.h",
     "src/chrono_models/vehicle/hmmwv/tire/HMMWV_ANCF4LumpedTire.h",
     "src/chrono_models/vehicle/hmmwv/tire/HMMWV_ReissnerTire.h",
+    "src/chrono_models/vehicle/duro/Duro.h",
+    "src/chrono_models/vehicle/duro/Duro_AutomaticTransmissionShafts.h",
+    "src/chrono_models/vehicle/duro/Duro_BrakeShafts.h",
+    "src/chrono_models/vehicle/duro/Duro_Chassis.h",
+    "src/chrono_models/vehicle/duro/Duro_DeDionAxle.h",
+    "src/chrono_models/vehicle/duro/Duro_Driveline4WD.h",
+    "src/chrono_models/vehicle/duro/Duro_EngineShafts.h",
+    "src/chrono_models/vehicle/duro/Duro_RigidTire.h",
+    "src/chrono_models/vehicle/duro/Duro_RotaryArm.h",
+    "src/chrono_models/vehicle/duro/Duro_TMeasyTire.h",
+    "src/chrono_models/vehicle/duro/Duro_TMsimpleTire.h",
+    "src/chrono_models/vehicle/duro/Duro_ToeBarDeDionAxle.h",
+    "src/chrono_models/vehicle/duro/Duro_Vehicle.h",
+    "src/chrono_models/vehicle/duro/Duro_Wheel.h",
+    "src/chrono_models/vehicle/kraz/Kraz.h",
+    "src/chrono_models/vehicle/kraz/Kraz_tractor.h",
+    "src/chrono_models/vehicle/kraz/Kraz_tractor_AutomaticTransmissionSimpleMap.h",
+    "src/chrono_models/vehicle/kraz/Kraz_tractor_Brake.h",
+    "src/chrono_models/vehicle/kraz/Kraz_tractor_Chassis.h",
+    "src/chrono_models/vehicle/kraz/Kraz_tractor_Driveline.h",
+    "src/chrono_models/vehicle/kraz/Kraz_tractor_EngineSimpleMap.h",
+    "src/chrono_models/vehicle/kraz/Kraz_tractor_FrontSuspension.h",
+    "src/chrono_models/vehicle/kraz/Kraz_tractor_RearSuspension.h",
+    "src/chrono_models/vehicle/kraz/Kraz_tractor_Steering.h",
+    "src/chrono_models/vehicle/kraz/Kraz_tractor_Tire.h",
+    "src/chrono_models/vehicle/kraz/Kraz_tractor_Wheel.h",
+    "src/chrono_models/vehicle/kraz/Kraz_trailer.h",
+    "src/chrono_models/vehicle/kraz/Kraz_trailer_Brake.h",
+    "src/chrono_models/vehicle/kraz/Kraz_trailer_Chassis.h",
+    "src/chrono_models/vehicle/kraz/Kraz_trailer_Suspension.h",
+    "src/chrono_models/vehicle/kraz/Kraz_trailer_Tire.h",
+    "src/chrono_models/vehicle/kraz/Kraz_trailer_Wheel.h",
+    "src/chrono_models/vehicle/mtv/FMTV_AntiRollBar.h",
+    "src/chrono_models/vehicle/mtv/FMTV_BrakeShafts.h",
+    "src/chrono_models/vehicle/mtv/FMTV_BrakeSimple.h",
+    "src/chrono_models/vehicle/mtv/FMTV_ChassisFront.h",
+    "src/chrono_models/vehicle/mtv/FMTV_Driveline4WD.h",
+    "src/chrono_models/vehicle/mtv/FMTV_RigidTire.h",
+    "src/chrono_models/vehicle/mtv/FMTV_RotaryArm.h",
+    "src/chrono_models/vehicle/mtv/FMTV_SimpleDriveline.h",
+    "src/chrono_models/vehicle/mtv/FMTV_TMeasyTire.h",
+    "src/chrono_models/vehicle/mtv/FMTV_ToebarLeafspringAxle.h",
+    "src/chrono_models/vehicle/mtv/FMTV_Wheel.h",
+    "src/chrono_models/vehicle/mtv/LMTV.h",
+    "src/chrono_models/vehicle/mtv/LMTV_ChassisRear.h",
+    "src/chrono_models/vehicle/mtv/LMTV_LeafspringAxle.h",
+    "src/chrono_models/vehicle/mtv/LMTV_Vehicle.h",
+    "src/chrono_models/vehicle/mtv/MTV.h",
+    "src/chrono_models/vehicle/mtv/MTV_Balancer.h",
+    "src/chrono_models/vehicle/mtv/MTV_ChassisRear.h",
+    "src/chrono_models/vehicle/mtv/MTV_LeafspringAxle1.h",
+    "src/chrono_models/vehicle/mtv/MTV_LeafspringAxle2.h",
+    "src/chrono_models/vehicle/mtv/MTV_Solid3LinkAxle1.h",
+    "src/chrono_models/vehicle/mtv/MTV_Solid3LinkAxle2.h",
+    "src/chrono_models/vehicle/mtv/MTV_SpringDamper.h",
+    "src/chrono_models/vehicle/mtv/MTV_Vehicle.h",
+    "src/chrono_models/vehicle/mtv/powertrain/FMTV_AutomaticTransmissionShafts.h",
+    "src/chrono_models/vehicle/mtv/powertrain/FMTV_AutomaticTransmissionSimple.h",
+    "src/chrono_models/vehicle/mtv/powertrain/FMTV_AutomaticTransmissionSimpleMap.h",
+    "src/chrono_models/vehicle/mtv/powertrain/FMTV_EngineShafts.h",
+    "src/chrono_models/vehicle/mtv/powertrain/FMTV_EngineSimple.h",
+    "src/chrono_models/vehicle/mtv/powertrain/FMTV_EngineSimpleMap.h",
+    "src/chrono_models/vehicle/unimog/U401.h",
+    "src/chrono_models/vehicle/unimog/U401_AutomaticTransmissionSimpleMap.h",
+    "src/chrono_models/vehicle/unimog/U401_BrakeShafts.h",
+    "src/chrono_models/vehicle/unimog/U401_BrakeSimple.h",
+    "src/chrono_models/vehicle/unimog/U401_Chassis.h",
+    "src/chrono_models/vehicle/unimog/U401_Driveline2WD.h",
+    "src/chrono_models/vehicle/unimog/U401_Driveline4WD.h",
+    "src/chrono_models/vehicle/unimog/U401_EngineSimpleMap.h",
+    "src/chrono_models/vehicle/unimog/U401_FialaTire.h",
+    "src/chrono_models/vehicle/unimog/U401_PushPipeAxle.h",
+    "src/chrono_models/vehicle/unimog/U401_RigidTire.h",
+    "src/chrono_models/vehicle/unimog/U401_RotaryArm.h",
+    "src/chrono_models/vehicle/unimog/U401_TMeasyTire.h",
+    "src/chrono_models/vehicle/unimog/U401_TMsimpleTire.h",
+    "src/chrono_models/vehicle/unimog/U401_ToeBarPushPipeAxle.h",
+    "src/chrono_models/vehicle/unimog/U401_Vehicle.h",
+    "src/chrono_models/vehicle/unimog/U401_Wheel.h",
 ]) {
     const audit = auditFile(path);
     const rows = declarationRows(read(audit), full ? read(path) : undefined, p => existsSync(file(p)));

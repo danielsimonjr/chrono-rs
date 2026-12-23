@@ -16,6 +16,42 @@ thread_local! {
     pub(super) static PATH:RefCell<Option<BezierCurve>>=const {RefCell::new(None)};
 }
 
+/// The numbers of DATA, taken for one call instead of copied. Dropping it puts them back, so a rejected call leaves
+/// DATA as it was; [Input::publish_within] moves the result into DATA.
+pub(super) struct Input(Option<Vec<f64>>);
+
+impl Input {
+    pub(super) fn take() -> Self {
+        Self(Some(DATA.with_borrow_mut(std::mem::take)))
+    }
+
+    /// Publish `numbers` and return their count, or keep the input and return 0 when there are more than `limit`.
+    pub(super) fn publish_within(mut self, numbers: Vec<f64>, limit: usize) -> usize {
+        if numbers.len() > limit {
+            return 0;
+        }
+        self.0 = None;
+        let count = numbers.len();
+        DATA.set(numbers);
+        count
+    }
+}
+
+impl std::ops::Deref for Input {
+    type Target = [f64];
+    fn deref(&self) -> &[f64] {
+        self.0.as_deref().unwrap_or_default()
+    }
+}
+
+impl Drop for Input {
+    fn drop(&mut self) {
+        if let Some(numbers) = self.0.take() {
+            DATA.set(numbers);
+        }
+    }
+}
+
 pub(super) fn index(value: f64) -> Option<usize> {
     let i = value as u32;
     (f64::from(i) == value).then_some(i as usize)

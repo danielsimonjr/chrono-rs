@@ -21,8 +21,8 @@ fn vector(v: &[f64]) -> Vec3 {
     Vec3::new(v[0], v[1], v[2])
 }
 
-fn rows(world: usize) -> Vec<(&'static str, Vec<f64>)> {
-    let part = TEXT.split("w,").nth(world + 1).unwrap();
+fn rows(text: &'static str, world: usize) -> Vec<(&'static str, Vec<f64>)> {
+    let part = text.split("w,").nth(world + 1).unwrap();
     part.lines()
         .skip(1)
         .map(|line| {
@@ -32,8 +32,8 @@ fn rows(world: usize) -> Vec<(&'static str, Vec<f64>)> {
         .collect()
 }
 
-fn textures(world: usize) -> Vec<Arc<Texture>> {
-    (rows(world).iter())
+fn textures(text: &'static str, world: usize) -> Vec<Arc<Texture>> {
+    (rows(text, world).iter())
         .filter(|(tag, _)| *tag == "x")
         .map(|(_, v)| {
             let bytes: Vec<u8> = v[2..].iter().map(|&b| b as u8).collect();
@@ -130,9 +130,16 @@ fn light(images: &[Arc<Texture>], v: &[f64]) -> Light {
 }
 
 pub fn studios() -> Vec<Studio> {
-    let images: Vec<_> = (0..TEXT.matches("w,").count()).map(textures).collect();
-    let worlds = table::read(TEXT, true, |[world, index], v| {
-        let changed = rows(world)
+    studios_of(TEXT)
+}
+
+/// The worlds of a table in the format of optix-camera.csv.
+pub fn studios_of(text: &'static str) -> Vec<Studio> {
+    let images: Vec<_> = (0..text.matches("w,").count())
+        .map(|world| textures(text, world))
+        .collect();
+    let worlds = table::read(text, true, |[world, index], v| {
+        let changed = rows(text, world)
             .iter()
             .find(|(tag, h)| *tag == "h" && h[0] as usize == index)
             .map(|(_, h)| h[1]);
@@ -140,7 +147,7 @@ pub fn studios() -> Vec<Studio> {
     });
     (worlds.into_iter().enumerate())
         .map(|(i, world)| {
-            let rows = rows(i);
+            let rows = rows(text, i);
             let of = |tag| {
                 rows.iter()
                     .filter(move |r| r.0 == tag)
@@ -174,14 +181,19 @@ pub fn camera(run: &Run, scale: usize) -> ColorCamera {
     let mut camera = ColorCamera::new(scale * run.width, scale * run.height, p[0], lens).unwrap();
     camera.factor = p[5] as usize;
     camera.gamma = p[6];
-    camera.integrator = if p[7] == 0. {
-        Integrator::Path
-    } else {
-        Integrator::Legacy
-    };
+    // The order of the C++ enum: PATH, VOLUMETRIC, TRANSIENT, TIMEGATED, MITRANSIENT, LEGACY.
+    camera.integrator = [
+        Integrator::Path,
+        Integrator::Volumetric,
+        Integrator::Transient,
+        Integrator::TimeGated,
+        Integrator::MiTransient,
+        Integrator::Legacy,
+    ][p[7] as usize];
     camera.indirect = p[8] != 0.;
     // phys_cam_raygen.cu ignores its parameter `use_fog`.
     camera.fog = p[9] != 0.;
-    camera.compiled_quirks = run.sensor == 7;
+    camera.physical = run.sensor == 7;
+    camera.compiled_quirks = true;
     camera
 }

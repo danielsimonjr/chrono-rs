@@ -136,6 +136,7 @@ fn invalid_live_maps_do_not_mutate_the_train() {
     let c = &mut t.converters[0];
     assert!(!c.set_capacity_curve(vec![[0., 0.]]));
     assert!(!c.set_torque_ratio_curve(vec![[0., f64::NAN]]));
-    assert!(!c.set_capacity_curve(vec![[1.5, 2.]]));
+    // Negative at the speed ratio 1, between the points 0 and 1.5: the converter would read it.
+    assert!(!c.set_capacity_curve(vec![[0., 1.], [1.5, -1.]]));
     assert_eq!(save_train(&t).unwrap(), bytes);
 }

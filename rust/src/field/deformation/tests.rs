@@ -164,3 +164,52 @@ fn invalid_input_is_rejected() {
     assert!(internal_loads(&h, &neo(), &xh, &vh, Some(MAX_HEXAHEDRON_ORDER)).is_ok());
     assert!(internal_loads(&h, &neo(), &xh, &vh, Some(MAX_HEXAHEDRON_ORDER + 1)).is_err());
 }
+
+#[test]
+fn expansion_and_point_data_are_checked() {
+    let x = hexa().nodes().to_vec();
+    let v = vec![Vec3::ZERO; 8];
+    let expand = |temperatures: &[f64], coefficient: f64| {
+        internal_loads_expanded(
+            &hexa(),
+            &neo(),
+            &x,
+            &v,
+            Some(Expansion {
+                temperatures,
+                coefficient,
+                rest: 300.,
+            }),
+            None,
+        )
+    };
+    let mut t = [300.; 8];
+    assert!(expand(&t, 1e-3).is_ok());
+    t[3] = f64::NAN;
+    assert_eq!(expand(&t, 1e-3), Err(Error::InvalidDeformation));
+    // 1 + α (T − T₀) = −0.5: a finite inverse of a negative stretch. Saint
+    // Venant–Kirchhoff would accept the inverted gradient, so the stretch
+    // itself is refused.
+    let kirchhoff = StressMaterial::StVenant(Elastic::new(1e6, 0.3, 1200.).unwrap());
+    let inverted = Expansion {
+        temperatures: &[0.; 8],
+        coefficient: 5e-3,
+        rest: 300.,
+    };
+    assert_eq!(
+        internal_loads_expanded(&hexa(), &kirchhoff, &x, &v, Some(inverted), None),
+        Err(Error::InvalidDeformation)
+    );
+    assert_eq!(expand(&[0.; 8], 5e-3), Err(Error::InvalidDeformation));
+    // The point data must hold point_width values per point.
+    let plastic = StressMaterial::Plastic(
+        crate::field::stress::VonMisesPlastic::new(Elastic::new(1e6, 0.3, 1200.).unwrap(), 1e-3)
+            .unwrap(),
+    );
+    let run = |committed: &[f64], trial: &mut [f64]| {
+        internal_loads_with_data(&hexa(), &plastic, &x, &v, None, None, committed, trial)
+    };
+    assert!(run(&[0.; 48], &mut [0.; 48]).is_ok());
+    assert_eq!(run(&[0.; 47], &mut [0.; 47]), Err(Error::InvalidParameter));
+    assert_eq!(run(&[0.; 49], &mut [0.; 49]), Err(Error::InvalidParameter));
+}

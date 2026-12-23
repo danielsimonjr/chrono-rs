@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Usage: bash models-steering.sh BUILD OUT
 # Reads the steering classes of the ARTcar, BMW E90, CityBus, FEDA, Gator,
-# G500, Generic, HMMWV, Jeep Cherokee and Sedan models (chrono_models/vehicle)
+# G500, Generic, HMMWV, Jeep Cherokee and Sedan models, then of the Duro,
+# Kraz, MTV and Unimog U401 models (chrono_models/vehicle)
 # and writes into OUT:
 #  - models.tsv: their parameters, as the JSON keys of the templates
 #    PitmanArm, RackPinion and RotaryArm (see models-doc.h for the columns).
@@ -28,7 +29,12 @@
 #        the stiffness of the torsional spring of the column).
 #    Variants count the rows from 0: the Pitman arms, rack-pinions, rotary
 #    arms, then HMMWV_PitmanArmShafts, each kind in alphabetical order of the
-#    folder.
+#    folder, then the rotary arms of the Duro, Kraz, MTV and Unimog U401,
+#    then one block of the MAN, mrole and UAZBUS classes, kinds 0 to 3
+#    in turn. mrole_PitmanArmShafts is described as HMMWV_PitmanArmShafts.
+#    The column of a PitmanArmShafts class is written in the port keys
+#    "Steering Column|Gear Ratio", "Inertia" and "Compliance" [N.m/rad] of
+#    rust/src/vehicle_models.rs (pitman_column); the C++ template ignores them.
 #  - roundtrip.csv: per variant, the largest difference, relative to
 #    max(1, |value|), between the class and the C++ JSON template built from
 #    the exported keys (the column values of HMMWV_PitmanArmShafts are left
@@ -68,6 +74,16 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_models/vehicle/hmmwv/steering/HMMWV_RackPinion.h"
 #include "chrono_models/vehicle/jeep/Cherokee_Steering.h"
 #include "chrono_models/vehicle/sedan/Sedan_RackPinion.h"
+#include "chrono_models/vehicle/duro/Duro_RotaryArm.h"
+#include "chrono_models/vehicle/kraz/Kraz_tractor_Steering.h"
+#include "chrono_models/vehicle/mtv/FMTV_RotaryArm.h"
+#include "chrono_models/vehicle/unimog/U401_RotaryArm.h"
+#include "chrono_models/vehicle/man/MAN_10t_RotaryArm2.h"
+#include "chrono_models/vehicle/man/MAN_5t_RotaryArm.h"
+#include "chrono_models/vehicle/mrole/mrole_PitmanArm.h"
+#include "chrono_models/vehicle/mrole/mrole_PitmanArmShafts.h"
+#include "chrono_models/vehicle/mrole/mrole_RackPinion.h"
+#include "chrono_models/vehicle/uaz/UAZBUS_RotaryArm.h"
 
 using namespace chrono;
 using namespace chrono::vehicle;
@@ -251,16 +267,49 @@ int main(int, char** argv) {
         rotary("gclass", "G500_RotaryArm", m);
         rotary("jeep", "Cherokee_Steering", j);
     }
-    hmmwv::HMMWV_PitmanArmShafts hs("steering", false);
-    {
-        const double arm = hs.getMaxAngle() / hs.getGearRatio();
-        Doc d = pitman_doc("hmmwv", "HMMWV_PitmanArmShafts", hs, arm);
+    auto shafts = [&](const std::string& v, const std::string& n, ChPitmanArmShafts& x) {
+        const double arm = x.getMaxAngle() / x.getGearRatio();
+        Doc d = pitman_doc(v, n, x, arm);
+        // Port keys of the column, which the C++ PitmanArm template ignores.
+        d.n("Steering Column|Gear Ratio", x.getGearRatio());
+        d.n("Steering Column|Inertia", x.getSteeringColumnInertia());
+        d.n("Steering Column|Compliance", x.getSteeringCompliance());
         std::ofstream(file) << d.json();
         PitmanArm j(file);
-        auto v = pitman_values(hs, arm);
-        for (double y : {hs.getGearRatio(), hs.getSteeringColumnInertia(), hs.getSteeringCompliance()})
-            v.push_back(y);
-        record(3, d, v, pitman_values(j, j.getMaxAngle()));
+        auto values = pitman_values(x, arm);
+        for (double y : {x.getGearRatio(), x.getSteeringColumnInertia(), x.getSteeringCompliance()})
+            values.push_back(y);
+        record(3, d, values, pitman_values(j, j.getMaxAngle()));
+    };
+    hmmwv::HMMWV_PitmanArmShafts hs("steering", false);
+    shafts("hmmwv", "HMMWV_PitmanArmShafts", hs);
+    // Duro, Kraz, MTV and Unimog U401, after the classes above.
+    {
+        duro::Duro_RotaryArm d("steering");
+        kraz::Kraz_tractor_Steering k("steering");
+        fmtv::FMTV_RotaryArm f("steering");
+        unimog::U401_RotaryArm u("steering");
+        rotary("duro", "Duro_RotaryArm", d);
+        rotary("kraz", "Kraz_tractor_Steering", k);
+        rotary("mtv", "FMTV_RotaryArm", f);
+        rotary("unimog", "U401_RotaryArm", u);
+    }
+    {
+        // Block of the MAN, mrole and UAZBUS steering classes, kinds in the order above.
+        mrole::mrole_PitmanArm rp("steering");
+        pitman("mrole", "mrole_PitmanArm", rp);
+        mrole::mrole_RackPinion1 r1("steering");
+        mrole::mrole_RackPinion2 r2("steering");
+        rack("mrole", "mrole_RackPinion1", r1);
+        rack("mrole", "mrole_RackPinion2", r2);
+        man::MAN_5t_RotaryArm m5("steering");
+        man::MAN_10t_RotaryArm2 m10("steering");
+        uaz::UAZBUS_RotaryArm u("steering");
+        rotary("man", "MAN_5t_RotaryArm", m5);
+        rotary("man", "MAN_10t_RotaryArm2", m10);
+        rotary("uaz", "UAZBUS_RotaryArm", u);
+        mrole::mrole_PitmanArmShafts rs("steering", false);
+        shafts("mrole", "mrole_PitmanArmShafts", rs);
     }
     std::remove(file.c_str());
     if (!table || !csv || !trip)
@@ -271,7 +320,9 @@ models="$root/src/chrono_models/vehicle"
 sources=()
 for class in artcar/ARTcar_PitmanArm bmw/BMW_E90_Steering citybus/CityBus_{RackPinion,RotaryArm} feda/FEDA_PitmanArm \
     gator/Gator_RackPinion gclass/G500_RotaryArm generic/steering/Generic_{PitmanArm,RackPinion} \
-    hmmwv/steering/HMMWV_{PitmanArm,PitmanArmShafts,RackPinion} jeep/Cherokee_Steering sedan/Sedan_RackPinion; do
+    hmmwv/steering/HMMWV_{PitmanArm,PitmanArmShafts,RackPinion} jeep/Cherokee_Steering sedan/Sedan_RackPinion \
+    duro/Duro_RotaryArm kraz/Kraz_tractor_Steering mtv/FMTV_RotaryArm unimog/U401_RotaryArm \
+    man/MAN_5t_RotaryArm man/MAN_10t_RotaryArm2 mrole/mrole_{PitmanArm,PitmanArmShafts,RackPinion} uaz/UAZBUS_RotaryArm; do
     sources+=("$models/$class.cpp")
 done
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -fno-access-control \
