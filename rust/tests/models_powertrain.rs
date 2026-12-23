@@ -156,3 +156,16 @@ fn descriptions_reject_a_missing_class() {
     let tire = vehicle_models::json("Sedan_TMeasyTire").unwrap();
     assert!(ConfiguredPowertrain::from_json(&engine, &tire).is_none());
 }
+
+#[test]
+fn one_gear_boxes_have_no_shift_points() {
+    // ChAutomaticTransmissionSimpleMap::Initialize asks for shift bands only
+    // with more than one forward gear, so the classes hold none.
+    for class in [
+        "ARTcar_AutomaticTransmissionSimpleMap",
+        "Gator_AutomaticTransmissionSimple",
+    ] {
+        let text = vehicle_models::json(class).unwrap();
+        assert!(text.contains(r#""Shift Points Map RPM":[]"#), "{text}");
+    }
+}

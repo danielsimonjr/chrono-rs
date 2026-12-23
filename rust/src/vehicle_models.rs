@@ -22,11 +22,10 @@
 //! or [crate::powertrain::ConfiguredPowertrain::from_json], so each template
 //! keeps one implementation. Units are those named by the keys; map engine
 //! speeds and shift speeds are in RPM, as the templates read them, and the
-//! `EngineSimple` speed in rad/s. A one-gear box (ARTcar, Gator) has no shift
-//! points; its description holds the band (0, top engine speed), because the
-//! C++ template `AutomaticTransmissionSimpleMap` (which asserts it) and
-//! [crate::powertrain::ConfiguredPowertrain] take one band per forward gear.
-//! The band of a single gear never applies. A quadratic tire spring fitted from a curve
+//! `EngineSimple` speed in rad/s. A one-gear box (ARTcar, Gator, M113, Marder)
+//! has no shift points, because ChAutomaticTransmissionSimpleMap::Initialize
+//! asks for bands only with more than one forward gear; its description holds
+//! an empty shift map. A quadratic tire spring fitted from a curve
 //! (FEDA) is written as ten points of the fitted parabola.
 //!
 //! The descriptions differ from the hand-written files of `data/vehicle`, which
@@ -346,7 +345,8 @@ mod tests {
             value,
         };
         assert_eq!(value(&row(b'n', "1,2")), None);
-        assert_eq!(value(&row(b't', "")), None);
+        // A gearbox with one forward gear has an empty shift map.
+        assert_eq!(value(&row(b't', "")).as_deref(), Some("[]"));
         assert_eq!(value(&row(b't', "1,")), None);
         assert_eq!(value(&row(b'n', "nan")), None);
         assert_eq!(value(&row(b't', "1,2,3")), None);

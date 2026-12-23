@@ -9,7 +9,7 @@ artcar	ARTcar_AutomaticTransmissionSimpleMap	Type	s	Transmission
 artcar	ARTcar_AutomaticTransmissionSimpleMap	Template	s	AutomaticTransmissionSimpleMap
 artcar	ARTcar_AutomaticTransmissionSimpleMap	Gear Box|Reverse Gear Ratio	n	-0.33333333333333331
 artcar	ARTcar_AutomaticTransmissionSimpleMap	Gear Box|Forward Gear Ratios	v	0.33333333333333331
-artcar	ARTcar_AutomaticTransmissionSimpleMap	Gear Box|Shift Points Map RPM	t	0,9620
+artcar	ARTcar_AutomaticTransmissionSimpleMap	Gear Box|Shift Points Map RPM	t	
 bmw	BMW_E90_EngineSimpleMap	Name	s	BMW_E90_EngineSimpleMap
 bmw	BMW_E90_EngineSimpleMap	Type	s	Engine
 bmw	BMW_E90_EngineSimpleMap	Template	s	EngineSimpleMap
@@ -57,7 +57,7 @@ gator	Gator_AutomaticTransmissionSimple	Type	s	Transmission
 gator	Gator_AutomaticTransmissionSimple	Template	s	AutomaticTransmissionSimpleMap
 gator	Gator_AutomaticTransmissionSimple	Gear Box|Reverse Gear Ratio	n	-0.040000000000000001
 gator	Gator_AutomaticTransmissionSimple	Gear Box|Forward Gear Ratios	v	0.070000000000000007
-gator	Gator_AutomaticTransmissionSimple	Gear Box|Shift Points Map RPM	t	0,3500
+gator	Gator_AutomaticTransmissionSimple	Gear Box|Shift Points Map RPM	t	
 gator	Gator_EngineSimpleMap	Name	s	Gator_EngineSimpleMap
 gator	Gator_EngineSimpleMap	Type	s	Engine
 gator	Gator_EngineSimpleMap	Template	s	EngineSimpleMap

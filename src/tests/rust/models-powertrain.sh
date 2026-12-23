@@ -101,22 +101,6 @@ static std::shared_ptr<ChEngine> reread(ChEngineSimple&, const std::string& file
     return std::make_shared<EngineSimple>(file);
 }
 
-// A box with one forward gear never shifts, and Initialize leaves its shift
-// points empty. The template AutomaticTransmissionSimpleMap asserts one shift
-// band per forward gear, so the description gives the single gear the band
-// (0, top engine speed), which never applies, as in models-tracked-powertrain.sh.
-static Doc transmission(const std::string& vehicle,
-                        const std::string& name,
-                        ChAutomaticTransmissionSimpleMap& t,
-                        double top_rpm) {
-    Doc d = modelpower::transmission(vehicle, name, t);
-    if (t.m_shift_points.empty())
-        for (auto& r : d.rows)
-            if (r.path.back() == "Shift Points Map RPM")
-                r.v = {0, top_rpm};
-    return d;
-}
-
 int main(int, char** argv) {
     const std::string dir = argv[1];
     std::ofstream table(dir + "/models.tsv"), csv(dir + "/powertrain.csv"), trip(dir + "/roundtrip.csv");
@@ -130,7 +114,7 @@ int main(int, char** argv) {
         auto t = std::make_shared<decltype(gearbox_class)>("transmission");
         e->Initialize(nullptr);
         t->Initialize(nullptr);
-        Doc de = engine(vehicle, en, *e), dt = transmission(vehicle, tn, *t, max_speed(*e) / rpm);
+        Doc de = engine(vehicle, en, *e), dt = transmission(vehicle, tn, *t);
         // A class shared by two pairs has its rows once.
         for (const Doc* d : {&de, &dt})
             if (written.insert(d->name).second)
