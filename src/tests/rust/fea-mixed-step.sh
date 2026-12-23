@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: bash fea-mixed-step.sh BUILD OUT [--mate | --pressure] (FEA-enabled shared Chrono_core)
+# Usage: bash fea-mixed-step.sh BUILD OUT [--mate | --pressure | --rows] (FEA-enabled shared Chrono_core)
 # One ChMesh with every node type, together with a rigid body, in a ChSystemSMC with
 # ChTimestepperEulerImplicitLinearized and ChSolverSparseLU, gravity (0, 0, -9.81), 40 steps of 1 ms:
 #   node 0       ChBody, mass 1, inertia [[0.02, 0.002, -0.001], [0.002, 0.03, 0.0015], [-0.001, 0.0015, 0.04]],
@@ -22,6 +22,16 @@
 # With --pressure, a ChLoadContainer holds three ChLoad<ChLoaderPressure>: 200 Pa on the 3423 shell with two
 # integration points per direction, -1500 Pa on the 3833 shell with the default one, 800 Pa on the Reissner shell with
 # two; the table is OUT/fea-mixed-pressure.csv.
+# The pressure of the 3423 shell is 200 Pa: at 2000 Pa the shell flips (its slope rate reaches -820 1/s at step 40)
+# and the replay error, 1e-10 for 33 steps, follows the motion to 4e-7 (5e-10 of the rates), as it does at any load
+# that makes the motion violent.
+# With --rows, one ChElementShellANCF_3423 (0.3 x 0.3, one layer 0.01 of density 500, E 1e6, nu 0.3) on four xyzD
+# nodes at (0, 0, 0), (0.3, 0, 0.02), (0.3, 0.3, 0), (0, 0.3, -0.01), slopes (0, 0, 1), the second node fixed, carries
+# a ChLoad<ChLoaderPressure> of 1000 Pa with two points per direction in a ChLoadContainer; after Setup and Update the
+# table OUT/fea-mixed-rows.csv holds two records: "3, Q" with the 24 values of ChLoad::GetLoader()->Q (the load of
+# each node in element order) and "4, R" with the 24 values of the residual after ChLoadContainer::IntLoadResidual_F
+# (ChLoad::LoadIntLoadResidual_F), in the order of the system coordinates of the three free nodes (18 values) padded
+# with 6 zeros.
 # OUT/fea-mixed-step.csv, headerless, 17 significant digits:
 #   1, node, kind (0 xyz, 1 xyzD, 2 xyzDD, 3 xyzrot, 4 body), fixed, position-level coordinates, velocity-level
 #      coordinates (the initial state);
@@ -44,6 +54,9 @@ if [ "${3:-}" = "--mate" ]; then
 elif [ "${3:-}" = "--pressure" ]; then
     mate=2
     table=fea-mixed-pressure
+elif [ "${3:-}" = "--rows" ]; then
+    mate=3
+    table=fea-mixed-rows
 fi
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
 root=$(setting CMAKE_HOME_DIRECTORY)
@@ -90,8 +103,48 @@ static void put(std::vector<double>& row, const ChQuaterniond& q) {
     row.push_back(q.e3());
 }
 
+// The rows of ChLoad::LoadIntLoadResidual_F for a shell with one fixed node.
+static int load_rows() {
+    ChSystemSMC sys;
+    auto mesh = chrono_types::make_shared<ChMesh>();
+    sys.Add(mesh);
+    std::vector<std::shared_ptr<ChNodeFEAxyzD>> nodes;
+    for (const Vec& p : {Vec(0., 0., 0.), Vec(0.3, 0., 0.02), Vec(0.3, 0.3, 0.), Vec(0., 0.3, -0.01)}) {
+        nodes.push_back(chrono_types::make_shared<ChNodeFEAxyzD>(p, Vec(0., 0., 1.)));
+        mesh->AddNode(nodes.back());
+    }
+    nodes[1]->SetFixed(true);
+    auto ancf = chrono_types::make_shared<ChElementShellANCF_3423>();
+    ancf->SetNodes(nodes[0], nodes[1], nodes[2], nodes[3]);
+    ancf->SetDimensions(0.3, 0.3);
+    ancf->AddLayer(0.01, 0., chrono_types::make_shared<ChMaterialShellANCF>(500., 1e6, 0.3));
+    mesh->AddElement(ancf);
+    auto loads = chrono_types::make_shared<ChLoadContainer>();
+    sys.Add(loads);
+    auto loader = chrono_types::make_shared<ChLoaderPressure>(ancf);
+    loader->SetPressure(1000.);
+    loader->SetIntegrationPoints(2);
+    auto load = chrono_types::make_shared<ChLoad>(loader);
+    loads->Add(load);
+    sys.Setup();
+    sys.Update(false);
+    ChVectorDynamic<> R(sys.GetNumCoordsVelLevel());
+    R.setZero();
+    loads->IntLoadResidual_F(0, R, 1.);
+    std::cout << std::setprecision(17) << 3;
+    for (int i = 0; i < 24; ++i)
+        std::cout << ',' << loader->Q(i);
+    std::cout << '\n' << 4;
+    for (int i = 0; i < 24; ++i)
+        std::cout << ',' << (i < R.size() ? R(i) : 0.);
+    std::cout << '\n';
+    return 0;
+}
+
 int main(int argc, char** argv) {
     const int mode = argc > 1 ? std::stoi(argv[1]) : 0;
+    if (mode == 3)
+        return load_rows();
     const bool mate = mode == 1;
     std::cout << std::setprecision(17);
     ChSystemSMC sys;
