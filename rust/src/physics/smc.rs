@@ -264,8 +264,10 @@ fn coefficients(
             gt: gn,
         });
     }
-    let beta = log / log.hypot(std::f64::consts::PI);
-    let damping = |s: f64| -2. * beta * ((5. / 6.) * mass * s).sqrt();
+    // ChContactSMC.cpp:100-104 in its own order of operations.
+    let pi = std::f64::consts::PI;
+    let beta = log / (log * log + pi * pi).sqrt();
+    let damping = |s: f64| -2. * (5f64 / 6.).sqrt() * beta * (s * mass).sqrt();
     let (root, kt) = if settings.model == SmcModel::Hertz {
         let root = (radius * overlap).sqrt();
         let kt = f64::from(8. * pair.g_eff) * root;
@@ -391,6 +393,38 @@ pub(super) fn physical_force(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hertz_damping_uses_the_chrono_expression_order() {
+        // ChContactSMC.cpp:99-104: beta = loge / sqrt(loge * loge + pi * pi) and
+        // gn = -2 * sqrt(5 / 6) * beta * sqrt(Sn * m). A hypot or a joined root rounds differently.
+        let (a, mut b, _) = pair();
+        let mut differs = 0;
+        for i in 1..400 {
+            b.material.restitution = Some(f64::from(i) / 400.);
+            let (sa, sb): (Surface, Surface) = ((&a).into(), (&b).into());
+            let pair = composite(&sa, &sb);
+            let (radius, overlap) = (0.25, 0.01);
+            let got = coefficients(Smc::default(), &sa, &sb, &pair, radius, overlap).unwrap();
+            let small = sa.mass.min(sb.mass);
+            let mass = small / (1. + small / sa.mass.max(sb.mass));
+            let loge = f64::from(f64::from(pair.cr_eff).ln() as f32);
+            let beta = loge / (loge * loge + std::f64::consts::PI * std::f64::consts::PI).sqrt();
+            let sqrt_rd = (radius * overlap).sqrt();
+            let sn = f64::from(2. * pair.e_eff) * sqrt_rd;
+            let st = f64::from(8. * pair.g_eff) * sqrt_rd;
+            let gn = -2. * (5f64 / 6.).sqrt() * beta * (sn * mass).sqrt();
+            let gt = -2. * (5f64 / 6.).sqrt() * beta * (st * mass).sqrt();
+            assert_eq!((got.gn, got.gt), (gn, gt), "cr {}", pair.cr_eff);
+            differs += usize::from(log_hypot_beta(loge) != beta);
+        }
+        // The cases above include restitutions where the two expressions part.
+        assert!(differs > 0);
+    }
+
+    fn log_hypot_beta(log: f64) -> f64 {
+        log / log.hypot(std::f64::consts::PI)
+    }
 
     fn pair() -> (Body, Body, Contact) {
         let mut a = Body::new(2., Vec3::ZERO).unwrap();
