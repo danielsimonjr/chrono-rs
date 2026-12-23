@@ -7,7 +7,7 @@ SetActuatorFunction(std::shared_ptr<ChFunction> mf)	34	rust/src/joints/marker.rs
 GetActuatorFunction() const	37	missing	missing	missing — No law getter.
 SetDistanceOffset(double mset)	43	rust/src/joints/marker.rs Joint::lin_actuator	world.addLinActuator	rust/tests/joint_lin_actuator.rs — Offsets 1.0, 0.8 and 0.5 m. C++ defaults to 0.1 m.
 GetDistanceOffset() const	46	missing	missing	missing — The offset is fixed when the joint is created.
-SupportsCheckpoint() const	49	rust/src/joints/checkpoint.rs Joint::write	world.checkpoint	rust/tests/joint_lin_actuator.rs — C++ refuses a checkpoint because marker 2 keeps its orientation. That orientation never enters the X row, so Rust saves the law and offset and restarts at step 200.
-ArchiveOut(ChArchiveOut& archive_out)	52	rust/src/joints/checkpoint.rs Joint::write	world.checkpoint	rust/tests/joint_lin_actuator.rs — Restart at step 200 of each scene.
+SupportsCheckpoint() const	49	rust/src/joints/checkpoint.rs Joint::write	world.checkpoint	rust/tests/joint_lin_actuator.rs (not named) — C++ refuses a checkpoint because marker 2 keeps its orientation. That orientation never enters the X row, so Rust saves the law and offset and restarts at step 200.
+ArchiveOut(ChArchiveOut& archive_out)	52	rust/src/joints/checkpoint.rs Joint::write	world.checkpoint	rust/tests/joint_lin_actuator.rs (not named) — Restart at step 200 of each scene.
 ArchiveIn(ChArchiveIn& archive_in)	55	rust/src/joints/checkpoint.rs Joint::read	world.restore	rust/tests/joint_lin_actuator.rs — Restore through the system checkpoint.
-UpdateTime(double time)	59	rust/src/joints/marker.rs append	world.step	rust/tests/joint_lin_actuator.rs — Marker 2 aims X at marker 1. Row C = |P - Q| - (law(t) + offset) with Ct = -law'(t) at the start of the step.
+UpdateTime(double time)	59	rust/src/joints/marker.rs append	world.step	rust/tests/joint_lin_actuator.rs (not named) — Marker 2 aims X at marker 1. Row C = |P - Q| - (law(t) + offset) with Ct = -law'(t) at the start of the step.

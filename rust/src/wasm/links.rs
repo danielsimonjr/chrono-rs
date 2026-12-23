@@ -410,6 +410,63 @@ pub extern "C" fn motor_position_add(
     })
 }
 
+/// ChLinkMotorRotationAngle driven by a ChFunctionSetpoint: a ChLinkLockRevolute
+/// at the frame (rotation w, x, y, z) and an angle drive about its Z axis whose
+/// command in [-1, 1] times `travel` (radians, below pi) is the angle of B
+/// relative to A. Returns the joint index of the drive, the hinge is the one
+/// before it, or -1 with the world unchanged.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn motor_angle_setpoint_add(
+    a: usize,
+    b: usize,
+    px: f64,
+    py: f64,
+    pz: f64,
+    qw: f64,
+    qx: f64,
+    qy: f64,
+    qz: f64,
+    travel: f64,
+) -> i32 {
+    // Frame::new normalizes, which would turn a zero or NaN rotation into a
+    // valid one: refuse it before.
+    let rotation = crate::math::Quat::new(qw, qx, qy, qz);
+    if !rotation.is_finite() || !rotation.norm().is_normal() {
+        return -1;
+    }
+    WORLD.with_borrow_mut(|w| {
+        let frame = crate::math::Frame::new(Vec3::new(px, py, pz), rotation);
+        let axis = frame.rotation.normalized().rotate(Vec3::Z);
+        let (Some(hinge), Some(drive)) = (
+            Joint::lock_revolute(a, b, frame, w.bodies()),
+            Drive::angular_steering(a, b, axis, travel, w.bodies()),
+        ) else {
+            return -1;
+        };
+        w.joints.extend([hinge, Joint::Drive(drive)]);
+        handle(Some(w.joints.len() - 1))
+    })
+}
+
+/// Command a linear position motor added with a setpoint law (metres).
+#[no_mangle]
+pub extern "C" fn motor_position_setpoint(id: usize, value: f64) -> bool {
+    WORLD.with_borrow_mut(|w| match w.joints.get_mut(id) {
+        Some(Joint::Drive(drive)) => drive.set_position_setpoint(value),
+        _ => false,
+    })
+}
+
+/// Load the residual of the last Update (see `Drive::set_stale_residual`).
+#[no_mangle]
+pub extern "C" fn drive_stale_residual(id: usize, enabled: u32) -> bool {
+    WORLD.with_borrow_mut(|w| match (w.joints.get_mut(id), enabled) {
+        (Some(Joint::Drive(drive)), 0 | 1) => drive.set_stale_residual(enabled == 1),
+        _ => false,
+    })
+}
+
 /// Attach the mesh in the shared buffer to a body (ChLoadBodyMesh). The buffer
 /// holds the vertex count, the triangle count, then 3 coordinates per vertex and
 /// 3 indices per triangle.

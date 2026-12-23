@@ -24,7 +24,7 @@ RemoveAllShafts()	117	missing	missing	missing
 RemoveAllLinks()	119	missing	missing	missing
 RemoveAllMeshes()	122	missing	missing	missing
 RemoveAllOtherPhysicsItems()	125	missing	missing	missing
-GetBodies()	128	rust/src/chrono_archive/simulation.rs Simulation::bodies	step().bodies	rust/tests/archive_free.rs + rust/tests/archive_free.mjs — Read-only snapshots of supported rigid bodies in archive order.
+GetBodies()	128	rust/src/chrono_archive/simulation.rs Simulation::bodies	step().bodies	rust/tests/archive_free.rs + rust/tests/archive_free.mjs (not named) — Read-only snapshots of supported rigid bodies in archive order.
 GetShafts()	130	missing	missing	missing
 GetLinks()	132	missing	missing	missing
 GetMeshes()	135	missing	missing	missing
@@ -61,28 +61,28 @@ AddCollisionModelsToSystem()	226	missing	missing	missing
 RemoveCollisionModelsFromSystem()	229	missing	missing	missing
 SyncCollisionModels()	232	missing	missing	missing
 Setup()	238	rust/src/chrono_archive.rs SystemArchive::parse	loadSystemArchive	rust/tests/archive_free.rs + rust/tests/archive_free.mjs — Validate identities and the constrained forest in a preassembled archive. No incremental assembly.
-Update()	241	rust/src/chrono_archive/simulation.rs Simulation::step	step	rust/tests/archive_free.rs + rust/tests/archive_free.mjs — Refresh supported body poses, loads and reactions during an accepted step.
+Update()	241	rust/src/chrono_archive/simulation.rs Simulation::step	step	rust/tests/archive_free.rs + rust/tests/archive_free.mjs (not named) — Refresh supported body poses, loads and reactions during an accepted step.
 ForceToRest()	244	missing	missing	missing
-IntStateGather()	247	rust/src/chrono_archive/anchor.rs Anchor::step_all	step	rust/tests/archive_free.rs + rust/tests/archive_free.mjs — Free body velocity and pose blocks in body order, internal to the PSOR step.
-IntStateScatter()	248	rust/src/chrono_archive/anchor.rs Anchor::step_all	step	rust/tests/archive_free.rs + rust/tests/archive_free.mjs — Free body velocity and pose blocks in body order, internal to the PSOR step.
+IntStateGather()	247	rust/src/chrono_archive/anchor.rs Anchor::step_all	step	rust/tests/archive_free.rs (not named) + rust/tests/archive_free.mjs (not named) — Free body velocity and pose blocks in body order, internal to the PSOR step.
+IntStateScatter()	248	rust/src/chrono_archive/anchor.rs Anchor::step_all	step	rust/tests/archive_free.rs (not named) + rust/tests/archive_free.mjs (not named) — Free body velocity and pose blocks in body order, internal to the PSOR step.
 IntStateGatherAcceleration()	249	missing	missing	missing
 IntStateScatterAcceleration()	250	missing	missing	missing
 IntStateGatherReactions()	251	missing	missing	missing
-IntStateScatterReactions()	252	rust/src/chrono_archive/anchor.rs Anchor::scatter	sphericalReaction	rust/tests/archive_free.rs + rust/tests/archive_free.mjs — Convert row impulses to body 2 marker reactions. No external scatter.
+IntStateScatterReactions()	252	rust/src/chrono_archive/anchor.rs Anchor::scatter	sphericalReaction	rust/tests/archive_free.rs (not named) + rust/tests/archive_free.mjs — Convert row impulses to body 2 marker reactions. No external scatter.
 IntStateOnEndStep()	253	missing	missing	missing
-IntStateIncrement()	254	rust/src/chrono_archive/anchor.rs Anchor::step_all	step	rust/tests/archive_free.rs + rust/tests/archive_free.mjs — World linear velocity and local angular increment on the quaternion.
+IntStateIncrement()	254	rust/src/chrono_archive/anchor.rs Anchor::step_all	step	rust/tests/archive_free.rs (not named) + rust/tests/archive_free.mjs (not named) — World linear velocity and local angular increment on the quaternion.
 IntStateGetIncrement()	255	missing	missing	missing
-IntLoadResidual_F()	256	rust/src/chrono_archive/anchor.rs Anchor::step_all	step	rust/tests/archive_free.rs + rust/tests/archive_free.mjs — Gravity, point forces, local gyroscopic torques and spring loads in free-body update.
+IntLoadResidual_F()	256	rust/src/chrono_archive/anchor.rs Anchor::step_all	step	rust/tests/archive_free.rs (not named) + rust/tests/archive_free.mjs (not named) — Gravity, point forces, local gyroscopic torques and spring loads in free-body update.
 IntLoadResidual_Mv()	257	missing	missing	missing
 IntLoadLumpedMass_Md()	258	missing	missing	missing
 IntLoadResidual_CqL()	259	missing	missing	missing
-IntLoadConstraint_C()	260	rust/src/chrono_archive/anchor.rs Anchor::append	step	rust/tests/archive_free.rs + rust/tests/archive_free.mjs — Spherical, slider and rotor systems only. Internal row assembly.
+IntLoadConstraint_C()	260	rust/src/chrono_archive/anchor.rs Anchor::append	step	rust/tests/archive_free.rs (not named) + rust/tests/archive_free.mjs (not named) — Spherical, slider and rotor systems only. Internal row assembly.
 IntLoadConstraint_Ct()	261	missing	missing	missing
 IntToDescriptor()	262	missing	missing	missing
 IntFromDescriptor()	268	missing	missing	missing
 InjectVariables()	270	missing	missing	missing
 InjectConstraints()	272	missing	missing	missing
-LoadConstraintJacobians()	273	rust/src/chrono_archive/anchor.rs Anchor::append	step	rust/tests/archive_free.rs + rust/tests/archive_free.mjs — Spherical, slider and rotor systems only. Internal row assembly.
+LoadConstraintJacobians()	273	rust/src/chrono_archive/anchor.rs Anchor::append	step	rust/tests/archive_free.rs (not named) + rust/tests/archive_free.mjs (not named) — Spherical, slider and rotor systems only. Internal row assembly.
 InjectKRMMatrices()	275	missing	missing	missing
 LoadKRMMatrices()	276	missing	missing	missing
 VariablesFbReset()	279	missing	missing	missing

@@ -1,0 +1,3 @@
+name	line	rust	js	evidence
+init_random_states()	35	missing: no port of the device code; the portable generators of rust/src/noise.rs replace cuRAND	missing: the portable generators of rust/src/noise.rs replace cuRAND	missing — device or engine code without a numeric result; the portable generators of rust/src/noise.rs replace cuRAND
+init_cuda_rng()	43	missing: no port of the device code; the portable generators of rust/src/noise.rs replace cuRAND	missing: the portable generators of rust/src/noise.rs replace cuRAND	missing — device or engine code without a numeric result; the portable generators of rust/src/noise.rs replace cuRAND

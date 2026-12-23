@@ -256,6 +256,7 @@ impl TMeasyModel {
                 forward,
                 radius,
                 dpi: 0.,
+                lagged: None,
             });
         }
         let scale = patch.friction.clamp(f64::from(0.1_f32), 1.) / tire.friction;
@@ -293,6 +294,7 @@ impl TMeasyModel {
             forward,
             radius,
             dpi: 0.,
+            lagged: None,
         })
     }
 }

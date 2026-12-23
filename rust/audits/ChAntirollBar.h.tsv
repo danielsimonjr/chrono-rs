@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 class CH_VEHICLE_API ChAntirollBar	33	rust/src/antiroll.rs AntirollBarSpec	addAntirollBar	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Only the RSD template exists in Chrono.
-virtual ~ChAntirollBar()	35	rust/src/antiroll.rs drop	addAntirollBar	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — Bodies and joints belong to the System.
+virtual ~ChAntirollBar()	35	missing — no Drop impl; the bar bodies and joints belong to the System	missing — no explicit destruction	missing — automatic cleanup; no test compares it.
 Initialize(std::shared_ptr<ChChassis> chassis, ...)	42	rust/src/antiroll.rs AntirollBarSpec::install	addAntirollBar	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — The suspension supplies the droplink bodies; the port takes them as the two supports. The location is in the chassis body frame, which is the reference frame for a chassis whose COM is at its reference.
 LogConstraintViolations()	48	missing: no console output	missing	missing: Diagnostic printing only.
 ChAntirollBar(const std::string& name)	52	rust/src/antiroll.rs AntirollBarSpec	addAntirollBar	rust/tests/axle_replay.rs + rust/tests/axle_replay.mjs — The name is not stored.

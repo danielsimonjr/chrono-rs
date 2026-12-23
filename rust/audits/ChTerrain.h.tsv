@@ -16,3 +16,11 @@ RegisterHeightFunctor(std::shared_ptr<HeightFunctor> functor)	109	missing	missin
 RegisterPointFunctor(std::shared_ptr<PointFunctor> functor)	113	missing	missing	missing — See PointFunctor.
 RegisterNormalFunctor(std::shared_ptr<NormalFunctor> functor)	117	missing	missing	missing — See NormalFunctor.
 RegisterFrictionFunctor(std::shared_ptr<FrictionFunctor> functor)	120	missing	missing	missing — See FrictionFunctor.
+virtual ~HeightFunctor()	74	missing — no HeightFunctor interface in rust/src	missing — no functor interface	missing — no functor exists; no test compares it.
+operator()(const ChVector3d& loc)	77	missing — no HeightFunctor interface in rust/src; the Rust terrains in rust/src/terrain take height and friction data directly	missing — no functor interface	missing — pure virtual double query of a user functor; nothing to compare; no test compares it.
+virtual ~PointFunctor()	83	missing — no PointFunctor interface in rust/src	missing — no functor interface	missing — no functor exists; no test compares it.
+operator()(const ChVector3d& loc)	86	missing — no PointFunctor interface in rust/src; the Rust terrains in rust/src/terrain take height and friction data directly	missing — no functor interface	missing — pure virtual ChVector3d query of a user functor; nothing to compare; no test compares it.
+virtual ~NormalFunctor()	92	missing — no NormalFunctor interface in rust/src	missing — no functor interface	missing — no functor exists; no test compares it.
+operator()(const ChVector3d& loc)	95	missing — no NormalFunctor interface in rust/src; the Rust terrains in rust/src/terrain take height and friction data directly	missing — no functor interface	missing — pure virtual ChVector3d query of a user functor; nothing to compare; no test compares it.
+virtual ~FrictionFunctor()	101	missing — no FrictionFunctor interface in rust/src	missing — no functor interface	missing — no functor exists; no test compares it.
+operator()(const ChVector3d& loc)	104	missing — no FrictionFunctor interface in rust/src; the Rust terrains in rust/src/terrain take height and friction data directly	missing — no functor interface	missing — pure virtual float query of a user functor; nothing to compare; no test compares it.

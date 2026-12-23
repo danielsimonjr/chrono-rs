@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 RotRepresentation	25	rust/src/rotation.rs AngleSequence	createRotation.quatFromAngles	rust/tests/core_rotation.rs + rust/tests/core_rotation.mjs — Named sequences and representation-specific functions.
 AngleSet	36	rust/src/rotation.rs (AngleSequence,Vec3)	createRotation.quatFromAngles	rust/tests/core_rotation.rs + rust/tests/core_rotation.mjs — Sequence and three angles passed separately.
-AngleAxis	42	rust/src/rotation/representation.rs AngleAxis	createRotation.angleAxisFromQuat	rust/tests/core_rotation_rates.rs + rust/tests/core_rotation_rates.mjs — Angle in radians plus unit axis.
+AngleAxis	42	rust/src/rotation/representation.rs AngleAxis	createRotation.angleAxisFromQuat	rust/tests/core_rotation_rates.rs (not named) + rust/tests/core_rotation_rates.mjs — Angle in radians plus unit axis.
 AngleSetFromAngleSet(RotRepresentation to_seq, const AngleSet& set)	50	rust/src/rotation.rs convert_angles	createRotation.convertAngles	rust/tests/core_rotation.rs + rust/tests/core_rotation.mjs — Replay of the corresponding C++ rotation helper.
 RodriguesFromAngleSet(const AngleSet& set)	53	rust/src/rotation.rs rodrigues_from_angles	createRotation.rodriguesFromAngles	rust/tests/core_rotation.rs + rust/tests/core_rotation.mjs — Replay of the corresponding C++ rotation helper.
 AngleSetFromRodrigues(RotRepresentation to_seq, const ChVector3d& params)	56	rust/src/rotation.rs angles_from_rodrigues	createRotation.anglesFromRodrigues	rust/tests/core_rotation.rs + rust/tests/core_rotation.mjs — Replay of the corresponding C++ rotation helper.

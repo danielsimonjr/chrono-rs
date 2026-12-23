@@ -9,5 +9,5 @@ ComputeTorque()	42	rust/src/shaft/torsion.rs Train::torque_state	train.torqueSta
 ArchiveOut(ChArchiveOut& archive_out)	45	missing	missing	missing — No Chrono object archive mapping. Separate train snapshot available.
 ArchiveIn(ChArchiveIn& archive_in)	48	missing	missing	missing — No Chrono object archive mapping. Separate train snapshot available.
 Update(double time, UpdateFlags update_flags) [protected]	53	rust/src/shaft/torsion.rs Train::torque_state	train.torqueState(id)	rust/tests/shaft_torque.rs + rust/tests/shaft_torque.mjs — Re-evaluated on demand. No generic update flags.
-IntLoadResidual_F(const unsigned int off, ChVectorDynamic<>& R, const double c) [protected]	55	rust/src/shaft.rs solve	train.step(dt)	rust/tests/shaft_torque.rs + rust/tests/shaft_torque.mjs — Initial signed torque on each active shaft with factor dt. No separate residual callback.
+IntLoadResidual_F(const unsigned int off, ChVectorDynamic<>& R, const double c) [protected]	55	rust/src/shaft.rs solve	train.step(dt)	rust/tests/shaft_torque.rs (not named) + rust/tests/shaft_torque.mjs (not named) — Initial signed torque on each active shaft with factor dt. No separate residual callback.
 VariablesFbLoadForces(double factor = 1) [protected]	57	missing	missing	missing — No legacy descriptor force-buffer callback.
