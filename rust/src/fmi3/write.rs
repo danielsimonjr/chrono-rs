@@ -5,7 +5,10 @@ use super::{
     MAX_UNITS, MAX_VARIABLES,
 };
 use crate::xml::{self, Node};
-use std::{collections::BTreeMap, fmt::Write};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write,
+};
 
 const BASE: [&str; 8] = ["kg", "m", "s", "A", "K", "mol", "cd", "rad"];
 
@@ -312,11 +315,13 @@ pub(super) fn parse(text: &str) -> Result<Description, String> {
         variables.push(variable(version, v)?);
     }
     let count = variables.len() as u32;
+    // One lookup per reference: a dependency list may hold millions of references.
+    let references: BTreeSet<u32> = variables.iter().map(|v| v.value_reference).collect();
     let known = |r: u32| -> bool {
         if fmi2 {
             (1..=count).contains(&r)
         } else {
-            variables.iter().any(|v| v.value_reference == r)
+            references.contains(&r)
         }
     };
     let mut outputs = Vec::new();

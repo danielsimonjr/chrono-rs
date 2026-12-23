@@ -489,3 +489,27 @@ fn reader_refuses_broken_descriptions() {
     let big = format!("{}{}", good, " ".repeat(chrono_rs::fmi3::MAX_TEXT));
     assert!(Description::parse(&big).is_err());
 }
+
+/// A description of 10,000 variables whose initial unknown depends 600,000 times on the
+/// last variable stays within MAX_TEXT; reading it must not scan the variables for each
+/// reference.
+#[test]
+fn long_dependency_lists_read_quickly() {
+    let mut xml = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<fmiModelDescription fmiVersion=\"3.0\" modelName=\"m\" instantiationToken=\"t\">\n<CoSimulation modelIdentifier=\"m\"/>\n<ModelVariables>\n",
+    );
+    for i in 0..10_000 {
+        xml.push_str(&format!(
+            "<Float64 name=\"v{i}\" valueReference=\"{i}\" causality=\"output\" variability=\"continuous\"/>\n"
+        ));
+    }
+    xml.push_str("</ModelVariables>\n<ModelStructure>\n<Output valueReference=\"0\"/>\n<InitialUnknown valueReference=\"0\" dependencies=\"");
+    xml.push_str(&"9999 ".repeat(600_000));
+    xml.push_str("\"/>\n</ModelStructure>\n</fmiModelDescription>\n");
+    assert!(xml.len() < chrono_rs::fmi3::MAX_TEXT);
+    let start = std::time::Instant::now();
+    let parsed = chrono_rs::fmi3::Description::parse(&xml);
+    let seconds = start.elapsed().as_secs_f64();
+    assert!(parsed.is_ok(), "{:?}", parsed.err());
+    assert!(seconds < 2., "{seconds} s");
+}
