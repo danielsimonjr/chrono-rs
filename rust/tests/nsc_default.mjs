@@ -10,11 +10,10 @@ const csv = await readFile(new URL("nsc-default.csv", import.meta.url), "utf8");
 const table = csv.trim().split("\n").map(line => line.split(",").map(Number));
 assert.equal(table.length, 480);
 const dt = 1 / 128;
-const [s, c] = [Math.sin(0.3), Math.cos(0.3)];
 const converged = { maxIterations: 20000, tolerance: 1e-14 };
 
 async function scene(id, solver, psor) {
-    const world = await createSystem(module, id === 2 ? [9.81 * s, 0, -9.81 * c] : [0, 0, -9.81]);
+    const world = await createSystem(module, id === 2 ? [2, 0, -8] : [0, 0, -9.81]);
     world.setJointSolver(solver);
     world.setChronoPsorSettings(psor);
     world.setNsc();
@@ -29,7 +28,7 @@ async function scene(id, solver, psor) {
     } else if (id === 1) {
         sphere(2, 0.2, [0, 0, 0.5 - 1 / 1024], [2, 0, 0]);
     } else {
-        sphere(1, 0.1, [0, 0, 0.5 + 1 / 256], [2 * s, 0, -2 * c]);
+        sphere(1, 0.1, [0, 0, 0.5 + 1 / 256], [0.5, 0, -2]);
     }
     return world;
 }
@@ -66,6 +65,11 @@ for (const [id, steps] of [[0, stack], [1, slide[0]], [2, tilt]]) {
 for (const [id, steps] of [[0, stack], [1, slide[1]], [2, tilt]]) {
     const error = await replay(1, id, "chrono-psor", converged, steps);
     assert.ok(error < closed, `converged, scene ${id}: ${error}`);
+}
+// The tilt scene through step 26 at the measured impact deviation of 3.65e-7 (see nsc_default.rs).
+for (const [mode, psor] of [[0, {}], [1, converged]]) {
+    const error = await replay(mode, 2, "chrono-psor", psor, 27);
+    assert.ok(error < 3.7e-7, `tilt, mode ${mode}: ${error}`);
 }
 // The disk solver leaves 1e-6 m of each overlap: up to 1.28e-4 m/s per contact, three in series.
 const disk = await replay(1, 0, "psor", {}, stack);

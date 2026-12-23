@@ -5,7 +5,7 @@
 # documented 0.15 m/s because ChContactContainerNSC leaves it uninitialized.
 # Scenes: three spheres stacked on a fixed box with initial overlaps above and below the clamp (stack), a
 # sphere sliding at 2 m/s until it rolls (slide) and a sphere
-# dropped at 2 m/s on the floor along gravity tilted by 0.3 rad (tilt).
+# dropped obliquely under a tilted gravity (2, 0, -8) m/s^2 (tilt).
 # Mode 0 keeps the compiled ChSolverPSOR defaults (50 sweeps, tolerance 0); mode 1 runs PSOR to convergence.
 # Columns: mode, scene, step, body, contacts, position (3), rotation (w, x, y, z), velocity (3),
 # angular velocity in world axes (3). SI units.
@@ -20,7 +20,6 @@ eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cat > "$tmp/nsc.cpp" <<'CPP'
-#include <cmath>
 #include <iomanip>
 #include <iostream>
 #include <stdexcept>
@@ -56,10 +55,9 @@ void run(int mode, int scene) {
     ChCollisionModel::SetDefaultSuggestedEnvelope(0);
     ChCollisionModel::SetDefaultSuggestedMargin(0);
     sys.SetMinBounceSpeed(0.15);
-    // The tilt scene turns gravity by 0.3 rad about Y. A rotated box with zero margin loses sphere contacts in
-    // Bullet, so the floor stays level and the impact is oblique instead.
-    const double s = std::sin(0.3), c = std::cos(0.3);
-    sys.SetGravitationalAcceleration(scene == 2 ? V(9.81 * s, 0, -9.81 * c) : V(0, 0, -9.81));
+    // The tilt scene tilts gravity instead of the floor: a rotated box with zero margin loses sphere contacts
+    // in Bullet. Binary fractions keep the single-precision Bullet witnesses exact.
+    sys.SetGravitationalAcceleration(scene == 2 ? V(2, 0, -8) : V(0, 0, -9.81));
     if (mode == 1) {
         auto solver = sys.GetSolver()->AsIterative();
         solver->SetMaxIterations(20000);
@@ -101,8 +99,8 @@ void run(int mode, int scene) {
         utils::AddSphereGeometry(b.get(), material, 0.5, VNULL, QUNIT, false);
         steps = 64;
     } else {
-        // A sphere 1/256 m above the floor falls at 2 m/s along the tilted gravity.
-        auto b = add(1, V(0.1, 0.1, 0.1), V(0, 0, 0.5 + 1. / 256), QUNIT, V(2 * s, 0, -2 * c));
+        // A sphere 1/256 m above the floor falls obliquely.
+        auto b = add(1, V(0.1, 0.1, 0.1), V(0, 0, 0.5 + 1. / 256), QUNIT, V(0.5, 0, -2));
         utils::AddSphereGeometry(b.get(), material, 0.5, VNULL, QUNIT, false);
     }
     for (int step = 0; step < steps; ++step) {
