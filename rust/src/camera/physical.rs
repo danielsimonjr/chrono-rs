@@ -137,7 +137,8 @@ pub struct PhysCamera {
     /// does not hand it to the noise filter (ChPhysCameraSensor.cpp:284-327),
     /// which keeps the seed 1234 of the constructor. The documented default
     /// gives the noise filter the seed of the parameters; `true` keeps 1234.
-    /// It also selects [Defocus::compiled_quirks].
+    /// It also selects [Defocus::compiled_quirks] and
+    /// [Electrons::compiled_quirks].
     pub compiled_quirks: bool,
 }
 
@@ -349,6 +350,7 @@ impl PhysCamera {
             dark_currents: n.dark_currents,
             gains: n.gains,
             read_noise: n.read_noise,
+            compiled_quirks: self.compiled_quirks,
         }
     }
 

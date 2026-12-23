@@ -7,12 +7,14 @@ use chrono_rs::{
     image::physical::Curve,
 };
 
-// The C++ chain runs the CUDA kernels in f32 on the host; Rust uses the same
-// f32 formulas except the vignetting, whose closed form 1 / (1 + (r/f)^2)^2
-// replaces pow(cos(atan(r/f)), 4), and the noise, which computes in f64. The
-// tolerance of sensor_formulas.rs for these filters, 2e-6 relative to the
-// value or 1, covers both. The parameters that the filters hold are exact.
-const TOLERANCE: f64 = 2e-6;
+// The C++ chain runs the CUDA kernels in f32 on the host, and Rust evaluates
+// the same f32 operations in the same order. Natively (glibc) the largest
+// error is 0: every value and every RGBA16 value is the same. Through Wasm the
+// expf, atanf and cosf of the Rust libm differ in the last place and the
+// largest error is 8.9e-8 of the larger of 1 and the value
+// (phys_camera.mjs). The bound is two f32 epsilons; the parameters that the
+// filters hold are exact.
+const TOLERANCE: f64 = 2.4e-7;
 
 struct Table {
     width: usize,
@@ -140,7 +142,7 @@ fn the_chain_matches_the_compiled_sensor() {
     let table = table();
     let (w, h) = (table.width, table.height);
     assert_eq!(table.cases.len(), 13);
-    let (mut compared, mut flips) = (0, 0);
+    let (mut compared, mut outside, mut wrapped, mut largest) = (0, 0, 0, 0f64);
     for case in &table.cases {
         let head = &case.head;
         let flag = |i: usize| head[i] != 0.;
@@ -175,50 +177,47 @@ fn the_chain_matches_the_compiled_sensor() {
 
         let developed = camera.develop(&table.rgbd, camera.noise_seed()).unwrap();
         let expected = case.develop.as_ref().unwrap();
-        // The blur reads one column and one row after its window in C++.
-        let border = |i: usize| {
-            let size = camera.defocus().kernel(table.rgbd[4 * i + 3]);
-            flags.defocus && size > 1 && (i % w + size / 2 >= w || i / w + size / 2 >= h)
+        // The pixels whose blur window reads past the buffer in C++: the row
+        // img_h, or the column img_w of the last row (phys_cam_ops.cu:82-94).
+        // The GPU leaves those reads undefined; the generator and
+        // Defocus::compiled_quirks read zeros there.
+        let past = |i: usize| {
+            let half = camera.defocus().kernel(table.rgbd[4 * i + 3]) / 2;
+            let (x, y) = (i % w, i / w);
+            flags.defocus && half > 0 && (y + half >= h || (y + half == h - 1 && x + half >= w))
         };
-        let mut differ = 0;
+        outside += (0..w * h).filter(|&i| past(i)).count();
+        // The pixels that read the column img_w inside the buffer: the first
+        // pixel of the next row.
+        wrapped += (0..w * h)
+            .filter(|&i| {
+                let half = camera.defocus().kernel(table.rgbd[4 * i + 3]) / 2;
+                flags.defocus && half > 0 && i % w + half >= w && i / w + half < h - 1
+            })
+            .count();
+        let mut worst = 0f64;
         for (i, (a, e)) in developed.iter().zip(expected).enumerate() {
             let a = f64::from(*a);
-            let same = if e.is_nan() {
-                a.is_nan()
-            } else {
-                (a - e).abs() <= TOLERANCE * e.abs().max(1.)
-            };
-            if border(i / 4) {
-                differ += usize::from(!same);
-            } else {
-                assert!(same, "{context} value {i}: {a} {e}");
-            }
-        }
-        // The reads past the border show in the blur alone; later filters
-        // scale the colours below the tolerance.
-        if case.id == 1 {
-            assert!(differ > 0, "{context}");
-        }
-        // The conversion truncates v * 65535: where the C++ value lies within
-        // the tolerance of a step, the two sides may fall on either side of it.
-        let rgba16 = camera.capture(&table.rgbd, camera.noise_seed()).unwrap();
-        for (i, (a, e)) in rgba16.iter().zip(case.rgba16.as_ref().unwrap()).enumerate() {
-            if border(i / 4) || a == e {
+            if e.is_nan() {
+                assert!(a.is_nan(), "{context} value {i}: {a} {e}");
                 continue;
             }
-            let scaled = expected[i].clamp(0., 1.) * 65535.;
-            let step = (scaled - scaled.round()).abs() <= TOLERANCE * 65535.;
-            assert!(
-                step && a.abs_diff(*e) == 1,
-                "{context} value {i}: {a} {e} from {}",
-                expected[i]
-            );
-            flips += 1;
+            let error = (a - e).abs() / e.abs().max(1.);
+            assert!(error <= TOLERANCE, "{context} value {i}: {a} {e}");
+            worst = worst.max(error);
         }
+        largest = largest.max(worst);
+        let rgba16 = camera.capture(&table.rgbd, camera.noise_seed()).unwrap();
+        assert_eq!(&rgba16, case.rgba16.as_ref().unwrap(), "{context}");
         compared += 1;
     }
     assert_eq!(compared, 12);
-    assert!(flips <= 4, "{flips} values on a step");
+    // Case 1 blurs with the constructor defaults: its windows reach both
+    // borders, so the in-buffer reads of the next row are compared above.
+    assert!(outside > 0 && wrapped > 0);
+    println!(
+        "largest error {largest:e}, {wrapped} pixels read the next row, {outside} past the buffer"
+    );
 }
 
 #[test]
@@ -392,4 +391,74 @@ fn invalid_parameters_leave_the_sensor_unchanged() {
     assert!(camera.develop(&[0.; 15], 1).is_none());
     assert!(camera.capture(&[0.; 4 * 16 + 4], 1).is_none());
     assert_eq!(camera.capture(&[0.; 64], 1).unwrap().len(), 64);
+}
+
+// Defect d: a negative count of electrons. The documented filter has no shot
+// noise there; the compiled kernel takes sqrt of the negative count and gives
+// NaN (phys_cam_ops.cu:228).
+#[test]
+fn a_negative_count_has_no_shot_noise_unless_compiled() {
+    let flags = PhysFilters {
+        noise: true,
+        ..Default::default()
+    };
+    let mut camera = PhysCamera::new(1, 1, Lens::Pinhole, flags, false, 10.).unwrap();
+    let mut model = PhysModel::default();
+    model.noise.read_noise = [0.; 3];
+    camera.set_model(model).unwrap();
+    // Dark current 1 e/s over 0.512 s: the count is -2 + 0.512 < 0.
+    let rgbd = [-2., -2., 0.25, 1.];
+    let documented = camera.develop(&rgbd, 5).unwrap();
+    for c in 0..2 {
+        assert_eq!(documented[c], (-2. + f64::from(0.512f32)) as f32);
+    }
+    assert!(documented[2].is_finite() && documented[2] != 0.25 + 0.512);
+    camera.compiled_quirks = true;
+    let compiled = camera.develop(&rgbd, 5).unwrap();
+    assert!(compiled[0].is_nan() && compiled[1].is_nan() && compiled[2].is_finite());
+}
+
+// Defect e: a blur window at the right border reads the column img_w, the
+// first pixel of the next row (phys_cam_ops.cu:82-94).
+#[test]
+fn the_compiled_blur_reads_the_next_row_at_the_right_border() {
+    use chrono_rs::image::physical::Defocus;
+    // A 2 x 3 image, each pixel at 5 m, the kernel of size 3 everywhere.
+    let mut blur = Defocus {
+        focal_length: 0.05,
+        focus_distance: 2.,
+        f_number: 1.8,
+        pixel_size: 1.6e-4,
+        gain: 1.,
+        bias: 0.,
+        compiled_quirks: false,
+    };
+    assert_eq!(blur.kernel(5.), 3);
+    let mut rgbd = vec![0f32; 4 * 6];
+    for (i, p) in rgbd.chunks_mut(4).enumerate() {
+        p[0] = (i + 1) as f32;
+        p[3] = 5.;
+    }
+    let documented = blur.apply(&rgbd, 2, 3).unwrap();
+    blur.compiled_quirks = true;
+    let compiled = blur.apply(&rgbd, 2, 3).unwrap();
+    // Pixel (1, 0) also reads (2, 0) = pixel 2 and (2, 1) = pixel 4: weights
+    // g(1) g(0) and g(1) g(1) with g the unnormalized Gaussian of sigma 0.5.
+    let sigma = 0.5f64;
+    let g = |k: f64| {
+        (-k * k / (2. * sigma * sigma)).exp() / ((2. * std::f64::consts::PI).sqrt() * sigma)
+    };
+    let extra = 3. * g(1.) * g(0.) + 5. * g(1.) * g(1.);
+    assert!(
+        (f64::from(compiled[4] - documented[4]) - extra).abs() < 1e-5,
+        "{} {}",
+        compiled[4],
+        documented[4]
+    );
+    // Pixel (1, 2) of the top row reads past the buffer: zeros, so only
+    // the next-row column of its own rows adds, pixel (2, 1) = pixel 4.
+    let extra = 5. * g(1.) * g(1.);
+    assert!((f64::from(compiled[20] - documented[20]) - extra).abs() < 1e-5);
+    // The left column reads nothing new.
+    assert_eq!(compiled[0], documented[0]);
 }

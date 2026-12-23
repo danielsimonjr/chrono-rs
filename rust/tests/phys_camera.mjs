@@ -6,8 +6,9 @@ import { createPhysCamera } from "../web/chrono.mjs";
 
 const source = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
-// As in phys_camera.rs: the f32 formulas of the kernels except the closed-form vignetting and the f64 noise.
-const tolerance = 2e-6;
+// As in phys_camera.rs: the f32 operations of the kernels in their order. The libm of Rust differs from glibc in the
+// last place; the largest error measured here is 8.9e-8 of the larger of 1 and the value. Two f32 epsilons.
+const tolerance = 2.4e-7;
 const text = await readFile(new URL("./phys-camera.csv", import.meta.url), "utf8");
 const number = v => v.endsWith("nan") ? NaN : Number(v);
 let width, height, rgbd;
@@ -31,7 +32,7 @@ const setups = { 4: bright({ curve: "linear" }), 5: bright({ curve: "gamma", gam
 for (const id of [7, 8, 10, 12]) setups[id] = setups[4];
 setups[9] = setups[6];
 const names = ["defocus", "vignetting", "aggregator", "noise", "response"];
-let compared = 0, flips = 0;
+let compared = 0, largest = 0;
 for (const { id, head, develop, rgba16, threw } of cases) {
     const filters = Object.fromEntries(names.map((name, i) => [name, head[i] !== 0]));
     const camera = await createPhysCamera(source, { width, height, filters, motionBlur: filters.defocus, updateRate: 30,
@@ -55,36 +56,28 @@ for (const { id, head, develop, rgba16, threw } of cases) {
     const seed = filters.noise ? state.noiseSeed : 1234;
     const developed = camera.develop(rgbd, seed);
     const captured = camera.capture(rgbd, seed);
-    // The pixels whose blur reaches past the border, where the C++ kernel reads the next row.
-    const [f, U, N, C, gain, bias] = state.filterParameters;
-    const border = i => {
-        if (!filters.defocus) return false;
-        const d = rgbd[4 * i + 3];
-        if (d <= 1e-9) return false;
-        const circle = Math.ceil(Math.fround(f * f * Math.abs(d - U) / (N * C * d * (U - f))));
-        if (circle <= 1) return false;
-        const size = Math.max(1, Math.trunc(gain * circle + bias)) | 1;
-        return size > 1 && (i % width + (size >> 1) >= width || Math.floor(i / width) + (size >> 1) >= height);
-    };
-    let differ = 0;
+    // Every pixel, also where the C++ blur reads the next row or past the buffer (read as zeros, see phys_camera.rs).
     developed.forEach((a, i) => {
         const e = develop[i];
-        const same = Number.isNaN(e) ? Number.isNaN(a) : Math.abs(a - e) <= tolerance * Math.max(Math.abs(e), 1);
-        if (border(i >> 2)) differ += Number(!same);
-        else assert.ok(same, `case ${id} value ${i}: ${a} ${e}`);
+        if (Number.isNaN(e)) return assert.ok(Number.isNaN(a), `case ${id} value ${i}: ${a} ${e}`);
+        const error = Math.abs(a - e) / Math.max(Math.abs(e), 1);
+        assert.ok(error <= tolerance, `case ${id} value ${i}: ${a} ${e}`);
+        largest = Math.max(largest, error);
     });
-    if (id === 1) assert.ok(differ > 0);
-    captured.forEach((a, i) => {
-        if (border(i >> 2) || a === rgba16[i]) return;
-        const scaled = Math.min(Math.max(develop[i], 0), 1) * 65535;
-        assert.ok(Math.abs(scaled - Math.round(scaled)) <= tolerance * 65535 && Math.abs(a - rgba16[i]) === 1,
-            `case ${id} value ${i}: ${a} ${rgba16[i]}`);
-        flips++;
-    });
+    assert.deepEqual([...captured], rgba16, `case ${id}`);
     compared++;
 }
 assert.equal(compared, 12);
-assert.ok(flips <= 4, `${flips} values on a step`);
+
+// Defect d: a negative count of electrons has no shot noise; with compiledQuirks it is NaN as in the kernel.
+for (const compiledQuirks of [false, true]) {
+    const noisy = await createPhysCamera(source, { width: 1, height: 1, filters: { noise: true }, compiledQuirks });
+    noisy.setModel({ readNoise: [0, 0, 0] });
+    const out = noisy.develop(new Float32Array([-2, -2, 0.25, 1]), 5);
+    for (const c of [0, 1])
+        assert.equal(out[c], compiledQuirks ? NaN : Math.fround(-2 + Math.fround(0.512)), `${compiledQuirks} ${c}`);
+    assert.ok(Number.isFinite(out[2]));
+}
 
 // Rejections leave the sensor as it was.
 const camera = await createPhysCamera(source, { width: 4, height: 3, filters: { noise: true, defocus: true } });
@@ -117,4 +110,4 @@ const frame = new Float32Array(4 * 2048 * 1024).map((_, i) => (i % 4 === 3 ? 3 :
 assert.equal(large.capture(frame, 5).length, frame.length);
 assert.equal(large.develop(frame, 5).length, frame.length);
 assert.ok(large.memoryBytes() < 96 * 2 ** 20, `${large.memoryBytes()} bytes`);
-console.log(`phys camera: ${compared} chains, ${flips} values on a step, ${(large.memoryBytes() / 2 ** 20).toFixed(1)} MiB`);
+console.log(`phys camera: ${compared} chains, largest error ${largest}, ${(large.memoryBytes() / 2 ** 20).toFixed(1)} MiB`);
