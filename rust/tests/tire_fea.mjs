@@ -93,6 +93,9 @@ for (let id = 0; id < 10; id++) {
     assert.equal(count, summary[0]);
     const spec = t.spec();
     assert.deepEqual([spec.radius, spec.rimRadius, spec.width, spec.defaultPressure], summary.slice(4, 8));
+    // GetTemplateName of ChANCFTire and ChReissnerTire; ChDeformableTire GetAddedMass and GetAddedInertia are zero.
+    assert.equal(spec.templateName, [3, 4, 8].includes(id) ? "ReissnerTire" : "ANCFTire");
+    assert.deepEqual([spec.addedMass, ...spec.addedInertia], [0, 0, 0, 0]);
     const nodes = t.nodes();
     const elements = t.elements();
     const links = t.links();

@@ -21721,7 +21721,8 @@ export async function createFeaTire(source, tire) {
         spec() {
             const v = read(wasm.tire_fea_spec());
             return { radius: v[0], rimRadius: v[1], width: v[2], defaultPressure: v[3],
-                shell: ["ancf4", "ancf8", "reissner"][v[4]], divisionsWidth: v[5] };
+                shell: ["ancf4", "ancf8", "reissner"][v[4]], divisionsWidth: v[5],
+                templateName: ["ANCFTire", "ReissnerTire"][v[6]], addedMass: v[7], addedInertia: v.slice(8, 11) };
         },
         setDivisions(circumference, bead, sidewall, tread) {
             check([circumference, bead, sidewall, tread].every(count));

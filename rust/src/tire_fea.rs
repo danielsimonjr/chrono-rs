@@ -297,6 +297,26 @@ impl WheelFrame {
 
 /// `ChTire::GetTireMass` and friends of an initialised tire.
 impl TireSpec {
+    /// `GetTemplateName` of `ChANCFTire` ("ANCFTire") and `ChReissnerTire`
+    /// ("ReissnerTire"); the toroidal classes inherit it.
+    pub fn template_name(&self) -> &'static str {
+        match self.shell {
+            Shell::Ancf4 | Shell::Ancf8 => "ANCFTire",
+            Shell::Reissner => "ReissnerTire",
+        }
+    }
+
+    /// `ChDeformableTire::GetAddedMass` in kg: zero, because the mesh nodes
+    /// carry the tire mass and the spindle gets none.
+    pub fn added_mass(&self) -> f64 {
+        0.
+    }
+
+    /// `ChDeformableTire::GetAddedInertia` in kg·m²: zero, as [Self::added_mass].
+    pub fn added_inertia(&self) -> Vec3 {
+        Vec3::ZERO
+    }
+
     /// Pressure that `ChDeformableTire::Initialize` uses: `pressure` when it
     /// is positive, otherwise the default pressure.
     pub fn effective_pressure(&self, pressure: f64) -> f64 {

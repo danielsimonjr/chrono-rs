@@ -16,7 +16,7 @@ ReadCheckpoint()	87	missing — no checkpoint of a running mesh	missing	missing
 ReportTireForceLocal()	91	missing — n/a: the C++ function always throws	missing — n/a: the C++ function always throws	missing — n/a: the C++ function always throws
 GetDefaultPressure()	95	rust/src/tire_fea.rs TireSpec::default_pressure	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
 CreateContactMaterial()	98	rust/src/tire_fea.rs TireSpec::contact	createFeaTire tire.assemble	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — The material of the JSON file or of the class.
-GetAddedMass()	107	rust/src/tire_fea.rs TireSpec::assemble	createFeaTire tire.assemble	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Zero in C++: the mesh carries the mass and the spindle gets none.
-GetAddedInertia()	108	rust/src/tire_fea.rs TireSpec::assemble	createFeaTire tire.assemble	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Zero in C++: the mesh carries the inertia and the spindle gets none.
+GetAddedMass()	107	rust/src/tire_fea.rs TireSpec::added_mass	createFeaTire tire.spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Zero in C++: the mesh carries the inertia and the spindle gets none.
+GetAddedInertia()	108	rust/src/tire_fea.rs TireSpec::added_inertia	createFeaTire tire.spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Zero in C++: the mesh carries the inertia and the spindle gets none.
 Initialize()	112	rust/src/tire_fea.rs TireSpec::build	createFeaTire build	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — CreateMesh in a moving wheel frame; pressure fallback in effective_pressure.
 GetTireForce()	117	rust/src/tire_fea/links.rs rim_force	createFeaTire tire.rimForce	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Zero in C++, since the rim connections already load the wheel; their resultant is rim_force.

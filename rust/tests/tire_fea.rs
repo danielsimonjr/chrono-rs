@@ -463,6 +463,26 @@ fn initialized_tires_match_cpp() {
 }
 
 #[test]
+fn template_names_and_added_inertia() {
+    // ChANCFTire::GetTemplateName, ChReissnerTire::GetTemplateName (the toroidal
+    // classes inherit them) and ChDeformableTire::GetAddedMass and
+    // GetAddedInertia, which are zero: the mesh nodes carry the tire mass.
+    let names = [
+        "ANCFTire",
+        "ANCFTire",
+        "ANCFTire",
+        "ReissnerTire",
+        "ReissnerTire",
+    ];
+    for (id, name) in names.iter().enumerate() {
+        let s = spec(id);
+        assert_eq!(s.template_name(), *name, "tire {id}");
+        assert_eq!(s.added_mass(), 0.);
+        assert_eq!(s.added_inertia(), Vec3::ZERO);
+    }
+}
+
+#[test]
 fn tire_switches_and_offset() {
     let s = spec(0);
     let wheel = WheelFrame::default();

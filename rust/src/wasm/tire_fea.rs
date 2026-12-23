@@ -63,7 +63,7 @@ pub extern "C" fn tire_fea_load(kind: u32) -> bool {
 }
 
 /// `tire_radius, rim_radius, width, default_pressure, shell (0 ANCF 4, 1 ANCF 8, 2 Reissner),
-/// divisions across the width`.
+/// divisions across the width, template (0 ANCFTire, 1 ReissnerTire), added mass, added inertia xyz`.
 #[no_mangle]
 pub extern "C" fn tire_fea_spec() -> usize {
     SPEC.with_borrow(|spec| {
@@ -81,7 +81,11 @@ pub extern "C" fn tire_fea_spec() -> usize {
                 s.default_pressure,
                 shell,
                 s.divisions_width() as f64,
+                f64::from(u8::from(s.template_name() == "ReissnerTire")),
+                s.added_mass(),
             ]);
+            let inertia = s.added_inertia();
+            d.extend([inertia.x, inertia.y, inertia.z]);
             Some(())
         }))
     })

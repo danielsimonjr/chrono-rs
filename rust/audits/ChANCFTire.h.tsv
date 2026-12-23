@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 ChANCFTire()	35	rust/src/tire_fea.rs TireSpec	createFeaTire	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — ANCF tires.
 ~ChANCFTire()	37	rust/src/tire_fea.rs drop	createFeaTire	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Automatic cleanup.
-GetTemplateName()	40	rust/src/tire_fea.rs TireSpec::shell	createFeaTire tire.spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — ANCFTire: the ANCF shells.
+GetTemplateName()	40	rust/src/tire_fea.rs TireSpec::template_name	createFeaTire tire.spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — "ANCFTire" for the ANCF 4, ANCF 8 and toroidal ANCF tires.
 CreatePressureLoad()	53	rust/src/tire_fea/analysis.rs pressure_forces	createFeaTire pressure	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — 150 kPa, two Gauss points.
 CreateContactSurface()	56	rust/src/tire_fea/links.rs TireAssembly::contact	createFeaTire tire.assemble	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — The node cloud or the triangles in C++ order.
 CreateRimConnections()	59	rust/src/tire_fea/links.rs TireMesh::rim_connections	createFeaTire tire.assemble	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Attachment points and link rotations against the compiled links, and their violations after a motion.
