@@ -2364,8 +2364,10 @@ Boxes take `center` and `half` triples plus optional scalar-first
 orientation and constant velocity. `step(dt)` returns the updated state,
 contacts, iteration counts and residual. Rust assembles contacts in
 up to eight workers. Wasm processes the same partitions serially.
-The [C++ comparison](tests/multicore_bin.rs) matches 271 contact counts
-with peak force error 6.16 × 10⁻⁴ N. The solver uses one friction
+The [native comparison](tests/multicore_bin.rs) replays the same 271
+rows with `SystemNsc` from shapes to motion, with a largest error of
+4.4 × 10⁻¹⁶. The [Wasm comparison](tests/multicore_bin.mjs) still replays this older
+step. The solver uses one friction
 coefficient. Optional `angularVelocity` rotates each box about its
 translating center. Add `resistance: {rolling, spinning, iterations}`
 for a third APGD pass. `angularImpulse` is the direct contact couple
@@ -2548,8 +2550,15 @@ and CG returns its unset iteration member (0); its convergence norm reads a
 partial last triple past the end of the vector, which the port pads with
 zeros. APGDREF without iterations returns ones (its gamma_hat), as compiled. A problem takes at most
 65536 contacts (2048 through Wasm), 24576 velocities, 2^20 entries per matrix
-(2^18 through Wasm), 2^21 entries of N and 10000 iterations; invalid input
-leaves the impulses unchanged.
+(2^18 through Wasm) and 10000 iterations; invalid input leaves the impulses
+unchanged. Jacobi and Gauss-Seidel do not store N: each row is formed when
+it is applied, in the accumulation and column order of the stored product,
+so the replay stays bit for bit, and their work (iterations times
+`SchurProblem::row_work`, the multiply-adds of one pass) is bounded by 2^32.
+[1,513 small spheres on one large sphere](tests/multicore_balls.rs), whose
+N would have 2.3e6 entries (36 MiB), take one step of 16 Jacobi iterations
+in 0.28 s and 3.75 MiB of Wasm memory; 468 iterations, the most the bound
+admits for that scene, take 9.4 s, and 469 are refused.
 `multicore_contact::settings` holds the defaults of `solver_settings` and
 `solver_measures`, one test each.
 
@@ -2567,10 +2576,159 @@ built problem gives the same APGD result as the compiled one;
 `GetBodyContactForce` and `GetBodyContactTorque`), bit for bit on the same
 steps. A build takes at most 65536 contacts (2048 through Wasm) and 4096
 bodies. Of 44 one-line mutations of the solvers, the sum order, the Jacobian
-and the mass terms, 42 fail a test. The two that pass cannot change a result
-of the tables: the restart of CG every 100 iterations lies beyond the longest
-run, and the product has no sub-block of a SPINNING stage below its layout.
+and the mass terms, 42 fail a test. Of the two that passed, the restart of
+CG every 100 iterations now fails the
+[restart table](tests/multicore-cg-restart.csv): CG runs of 100, 101, 150
+and 400 iterations on a lattice of 100 spheres of alternating mass (780
+constraints; the run of 400 meets the tolerance after the restart) agree
+bit for bit natively and in Wasm. The product has no sub-block of a
+SPINNING stage below its layout, so the other mutation cannot change a
+result.
 `ComputeImpulses` has no Wasm export.
+
+### Multicore NSC time step
+
+`multicore_contact::system::SystemNsc` is the time step of
+ChSystemMulticoreNSC: `UpdateRigidBodies` (the velocity read through Gl of
+the stored quaternion derivative, hf with gravity and the gyroscopic torque),
+the multicore collision system, the composite material of
+`ChContactContainerMulticoreNSC::AddContact` (the default composition laws),
+the rows of ChConstraintRigidRigid, the NORMAL, SLIDING and SPINNING stages
+of `RunTimeStep` with `SetR`, `ComputeImpulses` and the scatter with
+`VariablesQbIncrementPosition` and `VariablesQbSetSpeed`. The
+[C++ comparison](tests/multicore_nsc.rs) replays 50 compiled steps of a stack
+of three boxes and two spheres that settles and 50 of a sphere with rolling
+and spinning friction, a spinning box with a full inertia tensor and a second
+sphere on a slope; contacts, iterations, residual and every position,
+quaternion and velocity agree bit for bit, natively and through
+`createMulticoreSystem` in Wasm. ChSettings.h documents `solver_type` as the
+solver of the step, but the compiled step runs the solver of the last
+`ChangeSolverType` (APGD by default); the port follows the field unless the
+system is built with `compiled_quirks`, and accepts CG and MINRES, for which
+`ChangeSolverType` creates no solver. A step that fails leaves the system
+unchanged; contact forces of the last step follow `CalculateContactForces`.
+A Wasm step takes at most 8192 contacts: 2048 boxes on a floor use 39.6 MiB.
+Bilateral constraints, shafts, motors and 3-DOF containers are not part of
+the step.
+
+### Multicore SMC time step
+
+`multicore_contact::system::SystemSmc` is the time step of
+ChSystemMulticoreSMC: `Setup` (the collision envelope kept at zero and, with
+the MultiStep model, 20 contact history slots per body, freed by any other
+model), `UpdateRigidBodies` as in the NSC step, the composite material of
+`ChContactContainerMulticoreSMC::AddContact`, `ProcessContacts` with the
+force kernel of `multicore_contact::smc`, `host_AddContactForces`
+(hf += h F), `v = v + M^-1 hf` and the same scatter. The
+[C++ comparison](tests/multicore_smc_step.rs) replays 50 compiled steps of a
+stack of three boxes and two spheres (Hertz from material properties,
+MultiStep, constant adhesion), 50 of a sphere, a spinning box with products
+of inertia and a second sphere on a slope (Hooke from user coefficients,
+OneStep, DMT adhesion, diagonal inertia) and 50 of two spheres that bounce
+off a floor (Flores, Perko adhesion, the history freed in the first step
+without contacts). Contacts, history overflows, every position, quaternion
+and velocity and `GetBodyContactForce` and `GetBodyContactTorque` of every
+body agree bit for bit natively; through `createMulticoreSmcSystem` in Wasm,
+whose math functions come from another library, the largest
+difference is 4.4e-16. In the compiled kernel all contact points of one
+shape pair share one history slot, so a box on a floor counts its contact
+duration and tangential displacement once per point; the port keeps that
+behavior. A step that fails leaves the system unchanged. A Wasm step takes
+at most 8192 contacts: 2048 boxes on a floor use 14.6 MiB.
+
+### Multicore link constraints
+
+`SystemNsc::set_bilaterals` and `SystemSmc::set_bilaterals` take the link
+constraints of the system descriptor as `ChConstraintBilateral` reads them:
+two body indices, `Cq_a` and `Cq_b` (world linear and body-frame angular
+columns) and the right-hand side that `ConstraintsBiLoad_C` and
+`ConstraintsBiLoad_Ct` left. The rows follow the contact rows, with the
+columns of the lower body index first and zero compliance; every stage
+keeps their right-hand side, no projection acts on them, the sub-block
+products add their block last, Jacobi and Gauss-Seidel update them after the
+contacts, and `PerformStabilization` runs MINRES on the stored product
+D_b^T M^-1 D_b of `ChSchurProductBilateral` before the contact stages (the
+NSC step) or alone (the SMC step). `CalculateContactForces` leaves the joint
+impulses out. The [C++ comparison](tests/multicore_bilateral.rs) replays 200
+compiled steps of a chain of two boxes and a sphere on spherical and
+revolute joints that swings onto a floor, each from the state before it with
+the rows the links injected: APGD after a NORMAL stage with 100
+stabilization iterations, BB in SPINNING without stabilization or clamp,
+Gauss-Seidel with diagonal inertia, and the SMC step with 50 stabilization
+iterations. Contacts, iterations, residual, every state and the Lagrange
+multipliers agree bit for bit natively and through `setBilaterals` of
+`createMulticoreSystem` and `createMulticoreSmcSystem` in Wasm. Link
+kinematics stay with the caller: the rows of ChLinkLock, ChLinkMate or
+ChLinkDistance are computed outside the step. Rows of shafts and motors are
+not part of the port. A step takes at most 16384 rows.
+
+### Multicore contact reports
+
+`SystemNsc::report_contacts` and `SystemSmc::report_contacts` give the
+contacts of the last step as `ChContactContainerMulticore::ReportAllContacts`
+passes them to its callback: the two bodies, the points on both shapes, the
+contact plane (`SetFromAxisX` of the normal with Y suggested), the distance,
+the effective radius, and the force and torque in the contact frame. The NSC
+force is the normal impulse and, past the NORMAL stage, the two sliding
+impulses divided by the step; the torque the spinning and rolling impulses
+in SPINNING. The SMC force and torque are those the kernel applied to body
+B, the torque moved to the contact point. `contact_forces` gives the force
+(world frame) and torque (body frame) of every body as
+`GetContactableForce` and `GetContactableTorque`. The C++ container reads
+the torque of body B in the frame of B after the step, while the kernel
+computed it at the start of the step (ChContactContainerMulticore.cpp:130):
+by default the port uses the frame at the start of the step, and
+`SystemSmc::with_quirks(true)` gives the compiled result. The
+[C++ comparison](tests/multicore_nsc.rs) checks 216 reports and the
+per-body forces every 10 steps of two NSC and two SMC scenes bit for bit
+natively and through `contacts` and `contactForces` of
+`createMulticoreSystem` and `createMulticoreSmcSystem` in Wasm. Contact
+callbacks (`RegisterAddContactCallback`), contacts added outside the
+collision system and the collision measures are not part of the port.
+
+### Multicore solver settings
+
+`SystemNsc` keeps what the measures and the solver object of Chrono::Multicore
+keep between solves (`solver_memory`): the step length that APGD (L), BB
+and SPGQP (α) leave after every solve in the slot of `solver_mode`, the
+largest eigenvalue estimate `lambda_max` and the vector of the power
+iteration. `cache_step_length` starts APGD, BB and SPGQP from the slot;
+`use_power_iteration` from `LargestEigenValue`, warm started from the last
+estimate (L = λ for APGD, α = 1.95 / λ for BB and SPGQP);
+`update_rhs` rebuilds the normal part of the right-hand side after every
+APGD iteration that does not stop (`UpdateR` with `Build_s`); `compute_N`
+uses the product of the stored N at the stage of `solver_mode`. Every stage
+of a step uses the slot of `solver_mode`, as compiled. The compiled
+`UpdateR` dereferences a pointer the solver never receives
+(ChSolverMulticore.cpp:34), so the C++ step crashes; the port runs the
+documented update, and `compiled_quirks` refuses the step. The power vector
+starts from ones on first use, after `change_solver_type` and after a change
+of the constraint count, where the C++ code reads uninitialized memory
+(ChSolverMulticore.cpp:52, :55). The [C++ comparison](tests/multicore_settings.rs)
+replays nine scenes of 50 steps continuously, each flag with the solvers
+that read it, bit for bit natively and through the `cacheStepLength`,
+`powerIteration`, `updateRhs` and `computeN` options and `measures()` of
+`createMulticoreSystem` in Wasm.
+
+### Multicore fluid kernels
+
+`multicore_contact::fluid_kernels` holds the smoothing kernels of
+ChFluidKernels.h: the cubic B-spline weight `N` of the MPM grid, the cubic
+spline (the SPH module's) and its gradient, poly6 with its gradient and
+Laplacian, spiky and its gradient, the unnormalized spiky pair that the
+fluid constraints use, the viscosity kernel and its Laplacian, and the
+constraint-fluid kernel. The compiled poly6 has no cutoff
+(ChFluidKernels.h:91) and the compiled `grad_spiky` is the gradient times
+the distance (ChFluidKernels.h:102); by default poly6 is zero past h and
+`grad_spiky` is the gradient, and `compiled_quirks` gives the compiled
+values. The [C++ comparison](tests/multicore_fluid_kernels.rs) checks 81
+points at three smoothing lengths, the boundaries h and 2 h included.
+Natively the functions written after the header agree bit for bit and the
+SPH cubic spline within 2.3e-15 of the largest value of its column; through
+`multicoreFluidKernels` in Wasm, where the math functions differ in the
+last bits, every value is within 2.3e-15. The 3-DOF containers that use them are not
+part of the port: they need the particle passes of the multicore
+narrowphase.
 
 ### Blender scene options
 

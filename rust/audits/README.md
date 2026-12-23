@@ -943,13 +943,19 @@ item or a test that never names the item.
 | [U401_ToeBarPushPipeAxle.h](U401_ToeBarPushPipeAxle.h.tsv) | 30 | 0 | 0 | 0 | 0 |
 | [U401_Vehicle.h](U401_Vehicle.h.tsv) | 18 | 8 | 8 | 8 | 0 |
 | [U401_Wheel.h](U401_Wheel.h.tsv) | 6 | 0 | 0 | 0 | 0 |
-| [ChMeasures.h](ChMeasures.h.tsv) | 4 | 2 | 3 | 2 | 0 |
-| [ChSettings.h](ChSettings.h.tsv) | 7 | 0 | 3 | 0 | 0 |
-| [ChConstraintRigidRigid.h](ChConstraintRigidRigid.h.tsv) | 20 | 3 | 3 | 3 | 0 |
-| [ChConstraintUtils.h](ChConstraintUtils.h.tsv) | 19 | 14 | 14 | 14 | 0 |
-| [ChSystemMulticore.h](ChSystemMulticore.h.tsv) | 20 | 9 | 7 | 7 | 0 |
-| [ChIterativeSolverMulticore.h](ChIterativeSolverMulticore.h.tsv) | 14 | 7 | 8 | 7 | 0 |
-| [ChSolverMulticore.h](ChSolverMulticore.h.tsv) | 13 | 2 | 2 | 2 | 0 |
+| [ChMeasures.h](ChMeasures.h.tsv) | 4 | 2 | 3 | 2 | 1 |
+| [ChSettings.h](ChSettings.h.tsv) | 7 | 0 | 3 | 0 | 1 |
+| [ChCollisionSystemChronoMulticore.h](ChCollisionSystemChronoMulticore.h.tsv) | 6 | 1 | 3 | 2 | 3 |
+| [ChContactContainerMulticore.h](ChContactContainerMulticore.h.tsv) | 12 | 2 | 2 | 2 | 9 |
+| [ChContactContainerMulticoreNSC.h](ChContactContainerMulticoreNSC.h.tsv) | 6 | 2 | 2 | 2 | 0 |
+| [ChContactContainerMulticoreSMC.h](ChContactContainerMulticoreSMC.h.tsv) | 6 | 2 | 2 | 2 | 0 |
+| [ChConstraintBilateral.h](ChConstraintBilateral.h.tsv) | 7 | 1 | 1 | 1 | 0 |
+| [ChConstraintRigidRigid.h](ChConstraintRigidRigid.h.tsv) | 20 | 2 | 2 | 2 | 12 |
+| [ChConstraintUtils.h](ChConstraintUtils.h.tsv) | 19 | 14 | 14 | 14 | 2 |
+| [ChFluidKernels.h](ChFluidKernels.h.tsv) | 17 | 0 | 0 | 0 | 1 |
+| [ChSystemMulticore.h](ChSystemMulticore.h.tsv) | 20 | 3 | 3 | 3 | 0 |
+| [ChIterativeSolverMulticore.h](ChIterativeSolverMulticore.h.tsv) | 15 | 4 | 4 | 4 | 4 |
+| [ChSolverMulticore.h](ChSolverMulticore.h.tsv) | 18 | 0 | 0 | 0 | 14 |
 | [ChApiMumps.h](ChApiMumps.h.tsv) | 2 | 2 | 2 | 2 | 0 |
 | [ChMumpsEngine.h](ChMumpsEngine.h.tsv) | 20 | 12 | 12 | 12 | 0 |
 | [ChSolverMumps.h](ChSolverMumps.h.tsv) | 9 | 4 | 4 | 4 | 0 |
@@ -1435,7 +1441,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27639 | 10762 | 12524 | 12034 | 2303 |
+| **All reviewed declarations** | 27699 | 10758 | 12523 | 12033 | 2350 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

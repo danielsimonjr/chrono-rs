@@ -8,7 +8,7 @@ use chrono_rs::math::{Quat, Vec3};
 use chrono_rs::multicore_contact::constraints::{orthogonalize, Body, RigidRigid};
 use chrono_rs::multicore_contact::settings::{SolverSettings, SolverType};
 use chrono_rs::multicore_contact::solver::{
-    Outcome, SchurProblem, MAX_CONTACTS, MAX_ITERATIONS, MAX_SCHUR_ENTRIES,
+    Outcome, SchurProblem, MAX_CONTACTS, MAX_ITERATIONS, MAX_ROW_WORK,
 };
 use chrono_rs::multicore_contact::{Contact, Mode};
 
@@ -50,8 +50,12 @@ fn mode(code: f64) -> Mode {
 }
 
 fn cases() -> Vec<Case> {
-    let rows = rows();
-    (0..3)
+    cases_in(&rows(), 3)
+}
+
+/// The first `count` problems of a table in the rows of multicore-solvers.csv.
+fn cases_in(rows: &[Vec<f64>], count: usize) -> Vec<Case> {
+    (0..count)
         .map(|p| {
             let mine = |tag: f64| rows.iter().filter(move |r| r[0] == tag && r[1] == p as f64);
             let head = mine(0.).next().unwrap();
@@ -321,8 +325,9 @@ fn a_frictionless_pair_has_the_analytic_impulse() {
 }
 
 #[test]
-fn the_schur_entry_limit_is_checked_before_jacobi_allocates() {
-    // Every normal row touches velocity 0, so N is dense: n² entries.
+fn the_row_work_limit_is_checked_before_jacobi_runs() {
+    // Every normal row touches velocity 0, so N is dense: each row costs n
+    // products and a scan of n marks.
     let build = |n: usize| {
         let contacts = vec![[0.; 4]; n];
         let d_t: Vec<_> = (0..n).map(|i| (i, 0, 1.)).collect();
@@ -330,24 +335,61 @@ fn the_schur_entry_limit_is_checked_before_jacobi_allocates() {
         SchurProblem::new(Mode::Normal, &contacts, 1, &d_t, &m_inv_d, &vec![0.; n]).unwrap()
     };
     let s = settings(0.);
-    for (n, accepted) in [(1448, true), (1449, false)] {
-        assert_eq!(n * n <= MAX_SCHUR_ENTRIES, accepted);
-        let p = build(n);
-        let r = vec![1.; n];
-        for kind in [SolverType::Jacobi, SolverType::GaussSeidel] {
-            let mut gamma = vec![0.; n];
-            assert_eq!(
-                p.solve(kind, Mode::Normal, 1, &r, &mut gamma, &s).is_some(),
-                accepted,
-                "{kind:?} {n}"
-            );
-            assert_eq!(gamma.iter().any(|&g| g != 0.), accepted);
-        }
-        // The operator-only solvers never form N.
+    // 2 * 4096² = 2^25 per pass: 128 passes reach the limit exactly.
+    let n = 4096;
+    let p = build(n);
+    assert_eq!(p.row_work(), Some(2 * (n * n) as u64));
+    assert_eq!(MAX_ROW_WORK, 128 * p.row_work().unwrap());
+    let r = vec![1.; n];
+    for kind in [SolverType::Jacobi, SolverType::GaussSeidel] {
         let mut gamma = vec![0.; n];
         assert!(p
-            .solve(SolverType::Apgd, Mode::Normal, 1, &r, &mut gamma, &s)
-            .is_some());
+            .solve(kind, Mode::Normal, 129, &r, &mut gamma, &s)
+            .is_none());
+        assert!(gamma.iter().all(|&g| g == 0.), "{kind:?}");
+        assert!(p.solve(kind, Mode::Normal, 1, &r, &mut gamma, &s).is_some());
+        assert!(gamma.iter().all(|&g| g > 0.), "{kind:?}");
+    }
+    // The operator-only solvers have no row work.
+    let mut gamma = vec![0.; n];
+    assert!(p
+        .solve(SolverType::Apgd, Mode::Normal, 129, &r, &mut gamma, &s)
+        .is_some());
+}
+
+#[test]
+fn rows_of_n_are_applied_in_ascending_column_order() {
+    // Row 0 of N is [1, 1e16, -1e16, 0...]: from the left 1 + 1e16 rounds
+    // to 1e16 and the row times ones is 0, so Jacobi and Gauss-Seidel keep
+    // gamma[0] = 1; any other order gives 1 and gamma[0] = 0.8. Three rows
+    // take the scan of a dense row, ten the sort of a sparse one.
+    for n in [3, 10] {
+        let mut d_t: Vec<_> = (0..n).map(|i| (i, i, 1.)).collect();
+        d_t[0] = (0, 0, 1.);
+        let mut m_inv_d = vec![(0, 0, 1.), (0, 1, 1e16), (0, 2, -1e16)];
+        m_inv_d.extend((1..n).map(|i| (i, i, 1.)));
+        let p = SchurProblem::new(
+            Mode::Normal,
+            &vec![[0.; 4]; n],
+            n,
+            &d_t,
+            &m_inv_d,
+            &vec![0.; n],
+        )
+        .unwrap();
+        for kind in [SolverType::Jacobi, SolverType::GaussSeidel] {
+            let mut gamma = vec![1.; n];
+            p.solve(
+                kind,
+                Mode::Normal,
+                1,
+                &vec![0.; n],
+                &mut gamma,
+                &settings(0.),
+            )
+            .unwrap();
+            assert_eq!(gamma[0], 1., "{kind:?} {n}");
+        }
     }
 }
 
@@ -563,7 +605,16 @@ fn bb_falls_back_to_fixed_steps_without_curvature() {
                 &settings(0.),
             )
             .unwrap();
-        assert_eq!(out.performed, limit);
+        // The run of 400 meets the tolerance first, past the restart.
+        if limit < 400 {
+            assert_eq!(out.performed, limit);
+        } else {
+            assert!(
+                out.performed > 150 && out.performed < limit,
+                "{}",
+                out.performed
+            );
+        }
         assert!((gamma[0] - expect).abs() < 1e-15, "{limit}: {}", gamma[0]);
     }
 }
@@ -813,37 +864,108 @@ fn stages_below_the_layout_match_the_compiled_runs() {
 }
 
 #[test]
-fn unported_settings_are_refused() {
+fn stateful_settings_on_a_fresh_solver() {
+    // A solve without kept state (SchurProblem::solve): the cached step
+    // length is the initial 1 of the measures, the power iteration starts
+    // from ones, and the stored N changes only the product order. UpdateR
+    // needs R_full and M_invk, so APGD with update_rhs is refused; the
+    // other solvers never read the flag.
     let case = &cases()[0];
-    let mut gamma = vec![0.; case.problem.size()];
-    for s in [
-        SolverSettings {
-            cache_step_length: true,
-            ..settings(0.)
-        },
-        SolverSettings {
-            use_power_iteration: true,
-            ..settings(0.)
-        },
-        SolverSettings {
+    let solve = |kind: SolverType, s: &SolverSettings| {
+        let mut gamma = vec![0.; case.problem.size()];
+        case.problem
+            .solve(kind, case.mode, 5, &case.r, &mut gamma, s)
+            .map(|out| (out, gamma))
+    };
+    let plain = settings(0.);
+    for kind in KINDS {
+        let base = solve(kind, &plain).unwrap();
+        for s in [
+            SolverSettings {
+                cache_step_length: true,
+                ..plain
+            },
+            SolverSettings {
+                use_power_iteration: true,
+                ..plain
+            },
+            SolverSettings {
+                compute_n: true,
+                ..plain
+            },
+        ] {
+            let (_, gamma) = solve(kind, &s).unwrap();
+            assert!(gamma.iter().all(|g| g.is_finite()), "{kind:?}");
+        }
+        let cached = solve(
+            kind,
+            &SolverSettings {
+                cache_step_length: true,
+                ..plain
+            },
+        );
+        if kind == SolverType::Apgd {
+            // L starts at 1 either way.
+            assert_eq!(cached, Some(base.clone()));
+        }
+        let update = SolverSettings {
             update_rhs: true,
-            ..settings(0.)
-        },
-        SolverSettings {
-            compute_n: true,
-            ..settings(0.)
-        },
-    ] {
-        for kind in KINDS {
+            ..plain
+        };
+        if kind == SolverType::Apgd {
+            assert!(solve(kind, &update).is_none());
+        } else {
+            assert_eq!(solve(kind, &update), Some(base), "{kind:?}");
+        }
+    }
+}
+
+#[test]
+fn cg_restarts_every_100_iterations() {
+    // ChSolverMulticoreCG for 100, 101, 150 and 400 iterations on a lattice
+    // of spheres of alternating mass (multicore-cg-restart.csv): past 100
+    // iterations the restart recomputes the residual and resets the search
+    // direction.
+    let rows: Vec<Vec<f64>> = include_str!("multicore-cg-restart.csv")
+        .lines()
+        .map(|l| l.split(',').map(|v| v.parse().unwrap()).collect())
+        .collect();
+    let case = &cases_in(&rows, 1)[0];
+    assert_eq!(case.problem.size() % 3, 0);
+    assert_eq!(case.runs.len(), 4);
+    let mut worst: f64 = 0.;
+    for row in &case.runs {
+        assert_eq!(row[2], 6.);
+        let limit = row[3] as usize;
+        let (out, gamma) = run(case, SolverType::ConjugateGradient, limit);
+        let expect = &row[7..];
+        let scale = expect.iter().fold(1e-30_f64, |m, v| m.max(v.abs()));
+        for (a, b) in gamma.iter().zip(expect) {
+            let e = (a - b).abs() / scale;
+            worst = worst.max(e);
+            assert!(e <= TOL, "CG {limit}: {a} vs {b}");
+        }
+        // The returned count is the member CG never sets; every update ran.
+        assert_eq!(
+            (out.iterations as f64, out.residual, out.objective),
+            (row[4], row[5], row[6])
+        );
+        // The run of 400 meets the tolerance first, past the restart.
+        if limit < 400 {
+            assert_eq!(out.performed, limit);
+        } else {
             assert!(
-                case.problem
-                    .solve(kind, case.mode, 5, &case.r, &mut gamma, &s)
-                    .is_none(),
-                "{kind:?}"
+                out.performed > 150 && out.performed < limit,
+                "{}",
+                out.performed
             );
         }
     }
-    assert!(gamma.iter().all(|&g| g == 0.));
+    // Every run differs from the next, so the replay can fail.
+    for pair in case.runs.windows(2) {
+        assert_ne!(pair[0][7..], pair[1][7..]);
+    }
+    eprintln!("multicore CG restart: 4 runs to 400 iterations, largest error {worst:e}");
 }
 
 #[test]
@@ -886,4 +1008,31 @@ fn a_separating_contact_needs_no_impulse() {
         )
         .unwrap();
     assert_eq!((out.performed, gamma), (0, [0.]));
+}
+
+#[test]
+fn a_stored_n_solve_has_the_row_work_bound() {
+    // compute_N forms each row of N when it is applied, so a solve at the
+    // stage of solver_mode takes the bound of Jacobi and Gauss-Seidel.
+    let rows: Vec<Vec<f64>> = include_str!("multicore-cg-restart.csv")
+        .lines()
+        .map(|l| l.split(',').map(|v| v.parse().unwrap()).collect())
+        .collect();
+    let case = &cases_in(&rows, 1)[0];
+    let work = case.problem.row_work().unwrap();
+    let most = (MAX_ROW_WORK / work) as usize;
+    assert!(most < 10_000, "{most}");
+    let stored = SolverSettings {
+        compute_n: true,
+        ..settings(case.tol_speed)
+    };
+    let mut gamma = vec![0.; case.problem.size()];
+    let solve = |limit: usize, gamma: &mut Vec<f64>| {
+        case.problem
+            .solve(SolverType::Apgd, case.mode, limit, &case.r, gamma, &stored)
+    };
+    assert!(solve(most + 1, &mut gamma).is_none());
+    assert!(gamma.iter().all(|&g| g == 0.));
+    let out = solve(1, &mut gamma).unwrap();
+    assert_eq!(out.performed, 1);
 }
