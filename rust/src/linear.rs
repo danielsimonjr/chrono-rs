@@ -19,7 +19,7 @@ pub use iterative_ls::{
 };
 pub use krylov::{KrylovMethod, KrylovOptions, KrylovSolution};
 pub use lu::{
-    minimum_degree_order, DirectSolution, DirectSolver, FactorReport, SparseLu,
+    minimum_degree_order, DirectSolution, DirectSolver, FactorReport, SparseLu, DEFERRED_DOMINANCE,
     ORDERED_PIVOT_THRESHOLD,
 };
 pub use ordered::{solve_ordered_qr, OrderedSolution, ORDERED_QR_LIMIT};

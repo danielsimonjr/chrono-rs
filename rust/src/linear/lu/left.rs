@@ -165,8 +165,20 @@ pub(super) fn factor_left(
             return Err(LinearError::NumericalBreakdown);
         }
         if let Some(t) = pivoting.diagonal {
-            if step_of_row[k] == usize::MAX && visited[k] == k && x[k].abs() >= t * largest {
-                pivot = k;
+            // The diagonal row, or when an earlier column `s` took it, row `s`, which that column left: the two steps
+            // then act as one 2 × 2 pivot, and the rows of the order stay paired with its columns.
+            let usable = |row: usize| {
+                row < n
+                    && step_of_row[row] == usize::MAX
+                    && visited[row] == k
+                    && x[row].abs() >= t * largest
+            };
+            let preferred = match step_of_row[k] {
+                usize::MAX => k,
+                s => s,
+            };
+            if usable(preferred) {
+                pivot = preferred;
             }
         }
         if pivot == usize::MAX || x[pivot].abs() <= pivoting.tolerance {
@@ -201,9 +213,12 @@ pub(super) fn factor_left(
                 continue;
             }
             let multiplier = value / diagonal;
-            // A nonzero entry whose multiplier underflows would corrupt later columns.
-            if multiplier == 0. || !multiplier.is_finite() {
+            if !multiplier.is_finite() {
                 return Err(LinearError::NumericalBreakdown);
+            }
+            // A multiplier that underflows to zero (a fill that decays through a chain of steps) is a zero entry.
+            if multiplier == 0. {
+                continue;
             }
             rows.push(row);
             values.push(multiplier);
@@ -565,6 +580,16 @@ mod tests {
     }
 
     #[test]
+    fn underflowing_multipliers_are_zero_entries() {
+        // The multiplier 1e-200 / 1e200 underflows: L has no entry there, and the solution is exact.
+        let a = CsrMatrix::from_triplets(2, [(0, 0, 1e200), (1, 0, 1e-200), (1, 1, 1.)]).unwrap();
+        for lu in [a.factor_lu().unwrap(), a.factor_lu_ordered(3).unwrap()] {
+            assert_eq!(lu.stored_entries(), 2);
+            assert_eq!(lu.solve(&[2e200, 3.]).unwrap(), [2., 3.]);
+        }
+    }
+
+    #[test]
     fn singular_or_overflowing_pivots_fail() {
         let matrix = |last| {
             CsrMatrix::from_triplets(2, [(0, 0, 1.), (0, 1, last), (1, 0, -1.), (1, 1, last)])
@@ -802,7 +827,14 @@ mod tests {
         let matrix = |d: f64| {
             CsrMatrix::from_triplets(
                 3,
-                [(0, 0, 4.), (1, 1, d), (0, 2, 1.), (2, 0, 1.), (1, 2, 2.), (2, 1, 2.)],
+                [
+                    (0, 0, 4.),
+                    (1, 1, d),
+                    (0, 2, 1.),
+                    (2, 0, 1.),
+                    (1, 2, 2.),
+                    (2, 1, 2.),
+                ],
             )
             .unwrap()
         };
@@ -813,8 +845,65 @@ mod tests {
         let a = CsrMatrix::from_triplets(2, [(0, 0, 1.), (0, 1, 3.), (1, 0, 0.5)]).unwrap();
         assert_eq!(a.deferred_rows(), [false, false]);
         for d in [2., 1.99] {
-            let x = matrix(d).factor_lu_ordered(64).unwrap().solve(&[5., d + 2., 3.]).unwrap();
+            let x = matrix(d)
+                .factor_lu_ordered(64)
+                .unwrap()
+                .solve(&[5., d + 2., 3.])
+                .unwrap();
             assert!(x.iter().all(|v| (v - 1.).abs() < 1e-14), "{x:?}");
         }
+    }
+
+    #[test]
+    fn a_chain_of_links_keeps_the_plain_order() {
+        // A bar of 30 × 2 × 2 hexahedra with one temperature per node, the first node held and every node linked to
+        // the one before (ChLinkField and ChLinkFieldField rows). The deferred order predicts five times the fill of
+        // the plain one here: the plain order goes first and keeps its fill.
+        let (a, b, c) = (30, 2, 2);
+        let id = |i: usize, j: usize, k: usize| (i * (b + 1) + j) * (c + 1) + k;
+        let nodes = (a + 1) * (b + 1) * (c + 1);
+        let mut entries = Vec::new();
+        for i in 0..a {
+            for j in 0..b {
+                for k in 0..c {
+                    let ids = [
+                        id(i, j, k),
+                        id(i + 1, j, k),
+                        id(i + 1, j + 1, k),
+                        id(i, j + 1, k),
+                        id(i, j, k + 1),
+                        id(i + 1, j, k + 1),
+                        id(i + 1, j + 1, k + 1),
+                        id(i, j + 1, k + 1),
+                    ];
+                    for &p in &ids {
+                        for &q in &ids {
+                            entries.push((p, q, if p == q { 1e5 } else { -1. }));
+                        }
+                    }
+                }
+            }
+        }
+        let bar = CsrMatrix::from_triplets(nodes, entries.clone()).unwrap();
+        entries.extend([(nodes, 0, 1.), (0, nodes, 1.)]);
+        for i in 1..nodes {
+            let row = nodes + i;
+            entries.extend([
+                (row, i, 1.),
+                (i, row, 1.),
+                (row, i - 1, -1.),
+                (i - 1, row, -1.),
+            ]);
+        }
+        let linked = CsrMatrix::from_triplets(2 * nodes, entries).unwrap();
+        assert_eq!(linked.deferred_rows().iter().filter(|&&d| d).count(), nodes);
+        let plain = bar.factor_lu_ordered(usize::MAX).unwrap().stored_entries();
+        let lu = linked.factor_lu_ordered(usize::MAX).unwrap();
+        assert!(
+            lu.stored_entries() < 2 * plain,
+            "{} {plain}",
+            lu.stored_entries()
+        );
+        assert!(residual(&linked, &lu) < 1e-13);
     }
 }
