@@ -54,6 +54,9 @@ pub trait TrackedVehicleModel {
     fn sprocket_addendum_radius(&self) -> f64;
     /// `GetChassisBody()->GetPos()`, m.
     fn chassis_position(&self) -> Vec3;
+    /// `GetPos()`: the origin of the chassis reference frame, m; None before
+    /// [TrackedVehicleModel::initialize].
+    fn position(&self) -> Option<Vec3>;
     /// `GetChassis()->SetFixed`.
     fn set_chassis_fixed(&mut self, fixed: bool);
     /// `GetChTime`, s.
@@ -91,7 +94,40 @@ pub struct TrackedVehicleNode<V: TrackedVehicleModel> {
     shoe_forces: [Vec<TerrainForce>; 2],
 }
 
+/// The line that `ChVehicleCosimTrackedVehicleNode::OnOutputData` appends to
+/// `results.dat`: the time (s), the vehicle position `GetPos` (m) and the four
+/// solver timers (step, setup, solve and update, s; wall-clock times in
+/// Chrono), each in `std::scientific` with precision 7 and followed by two
+/// spaces. None for a non-finite value.
+pub fn tracked_results_line(time: f64, position: Vec3, timers: [f64; 4]) -> Option<String> {
+    let [a, b, c, d] = timers;
+    let values = [time, position.x, position.y, position.z, a, b, c, d];
+    values
+        .iter()
+        .all(|v| v.is_finite())
+        .then(|| super::dbp::scientific_line(&values))
+}
+
+/// The frame file of `OnOutputData` (`ChWriterCSV(" ")`): the time only, as
+/// `WriteBodyInformation` writes nothing. None for a non-finite time.
+pub fn tracked_frame_file(time: f64) -> Option<String> {
+    let mut csv = crate::chrono_io::csv::CsvWriter::new(" ")?;
+    csv.real(time)?.endl()?;
+    Some(csv.file_text(""))
+}
+
 impl<V: TrackedVehicleModel> TrackedVehicleNode<V> {
+    /// `OnOutputData` at the current state: the line of `results.dat` with
+    /// the solver timers `timers` (s) and the frame file. None before
+    /// `InitializeMBS` places the vehicle or for a non-finite value.
+    pub fn output(&self, timers: [f64; 4]) -> Option<(String, String)> {
+        let time = self.vehicle.time();
+        Some((
+            tracked_results_line(time, self.vehicle.position()?, timers)?,
+            tracked_frame_file(time)?,
+        ))
+    }
+
     /// A node at the origin with yaw 0 and a free chassis, without a driver.
     pub fn new(vehicle: V) -> Self {
         Self {
@@ -252,6 +288,7 @@ pub struct InitialTrackedVehicle {
     geometry: CosimGeometry,
     shoes: [Vec<Frame>; 2],
     chassis: Vec3,
+    reference: Option<Vec3>,
     time: f64,
     chassis_fixed: bool,
     driveline_connected: bool,
@@ -321,6 +358,7 @@ impl InitialTrackedVehicle {
             geometry,
             shoes: [Vec::new(), Vec::new()],
             chassis: Vec3::ZERO,
+            reference: None,
             time: 0.,
             chassis_fixed: false,
             driveline_connected: true,
@@ -372,6 +410,7 @@ impl TrackedVehicleModel for InitialTrackedVehicle {
             s.sort_by_key(|&(i, _)| i);
         }
         self.chassis = chassis.ok_or(CosimError::Invalid("tracked vehicle without chassis"))?;
+        self.reference = Some(pose.position);
         self.shoes = shoes.map(|s| s.into_iter().map(|(_, f)| f).collect());
         Ok(())
     }
@@ -417,6 +456,10 @@ impl TrackedVehicleModel for InitialTrackedVehicle {
 
     fn chassis_position(&self) -> Vec3 {
         self.chassis
+    }
+
+    fn position(&self) -> Option<Vec3> {
+        self.reference
     }
 
     fn set_chassis_fixed(&mut self, fixed: bool) {
@@ -595,6 +638,9 @@ mod tests {
         }
         fn sprocket_addendum_radius(&self) -> f64 {
             0.25
+        }
+        fn position(&self) -> Option<Vec3> {
+            self.pose.map(|p| p.position)
         }
         fn chassis_position(&self) -> Vec3 {
             Vec3::ZERO

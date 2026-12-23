@@ -56,7 +56,8 @@ if (!isMainThread) {
 }
 
 const wasm = readFileSync(process.argv[2]);
-const trace = readFileSync(new URL("vehicle-cosim-tracked.csv", import.meta.url), "utf8");
+const rows = readFileSync(new URL("vehicle-cosim-tracked.csv", import.meta.url), "utf8").trim().split("\n");
+const trace = rows.filter(l => l.startsWith("M,")).join("\n") + "\n";
 // Declared before comparing; see vehicle_cosim_tracked.rs.
 const POSE = 1e-12;
 const MIB = 1 << 20;
@@ -115,6 +116,33 @@ await refused(trace, vehicle, { ...padded, pad: padded.pad + "x" }, options);
 const rank0 = await createCosimTrackedRank(wasm, trace, 0, vehicle, padded, { location: [-5, 0, 0.5] });
 assert.ok(rank0.memoryBytes() < 96 * MIB, `${rank0.memoryBytes()} bytes`);
 await assert.rejects(createCosimTrackedRank(wasm, trace, 0, vehicle, { ...padded, pad: padded.pad + "x" }));
+// OnOutputData of rank 0 after the initialization: the line of results.dat and the frame file of the compiled node.
+const fields = kind => rows.find(l => l.startsWith(kind)).slice(2).split(",");
+const writer = await createCosimTrackedRank(wasm, trace, 0, vehicle, files, { location: [-5, 0, 0.5] });
+assert.throws(() => writer.output()); // no position yet
+writer.initialize();
+// The receives of the initialization take the recorded messages (columns: rank, call, op, peer, tag, datatype, count, values).
+const received = rows.filter(l => l.startsWith("M,0,")).map(l => l.split(",").slice(3).map(Number)).filter(r => r[0] === 1);
+for (let op = writer.poll(); op !== null; op = writer.poll()) {
+    if (op.kind === "gather") writer.deliverGathered([1, 2]);
+    if (op.kind !== "recv") continue;
+    const [, peer, tag, datatype, , ...values] = received.shift();
+    assert.deepEqual([op.source, op.tag, op.datatype], [peer, tag, datatype]);
+    const payload = new Uint8Array((datatype === 0 ? new Int32Array(values) : new Float64Array(values)).buffer);
+    const frame = new Uint8Array(5 + payload.length);
+    new DataView(frame.buffer).setInt32(0, tag, true);
+    frame[4] = datatype;
+    frame.set(payload, 5);
+    writer.deliver(peer, frame);
+}
+const text = writer.output([1, 0.5, 0.25, 0.125]);
+assert.equal(text.results, fields("R,").join("  ") + "  1.0000000e+00  5.0000000e-01  2.5000000e-01  1.2500000e-01  \n");
+assert.equal(text.frame, fields("F,").join(" ") + " \n");
+assert.throws(() => writer.output([0, NaN, 0, 0]));
+assert.throws(() => writer.output([0, 0, 0]));
+assert.equal(writer.output([1, 0.5, 0.25, 0.125]).results, text.results);
+const terrain = await createCosimTrackedRank(wasm, trace, 1, vehicle, files, { location: [-5, 0, 0.5] });
+assert.throws(() => terrain.output());
 // Both ranks in Web Workers: each makes 18 calls, within the tolerance of the recorded ones (check() counts the exact
 // matches, -(1 + k) at the first value that differs in the last bits or at the end of the shorter run); rank 0
 // refuses the step after them (code -3, CosimError::Invalid, as the vehicle cannot step).

@@ -20941,7 +20941,8 @@ export async function replayTrackedVehicle(source, trace, vehicleJSON, files, { 
 // Rank `rank` of the tracked vehicle co-simulation `trace` (a two-rank PMPI trace) as the node of its own instance,
 // for one Web Worker per rank: rank 0 ChVehicleCosimTrackedVehicleNode with the vehicle of `vehicleJSON` and `files`
 // (as replayTrackedVehicle) at `location` with `yaw`, rank 1 the replay of the recorded terrain rank. It returns the
-// interface of createCosimReplay (initialize, synchronize, advance, poll, deliver, deliverGathered, errorsSoFar). The
+// interface of createCosimReplay (initialize, synchronize, advance, poll, deliver, deliverGathered, errorsSoFar) and, on
+// rank 0, output(timers) with the text of OnOutputData. The
 // port has no stepped tracked vehicle: rank 0 refuses the advance after the exchange of step 0.
 export async function createCosimTrackedRank(source, trace, rank, vehicleJSON, files, { location = [0, 0, 0], yaw = 0, stepSize = 1e-3 } = {}) {
     const text = t => typeof t === "string" && t.length > 0 && !t.includes("\0");
@@ -20955,7 +20956,20 @@ export async function createCosimTrackedRank(source, trace, rank, vehicleJSON, f
     const wasm = await instantiate(source);
     writeText(wasm, fields.join("\0"));
     check(wasm.cosim_tracked_open(rank, ...location, yaw, stepSize));
-    return cosimRank(wasm, rank);
+    return {
+        ...cosimRank(wasm, rank),
+        // OnOutputData of rank 0: { results, frame } with the line of results.dat (solver timers `timers`, s) and the
+        // frame file simulation/data_N.dat.
+        output(timers = [0, 0, 0, 0]) {
+            check(rank === 0 && Array.isArray(timers) && timers.length === 4 && timers.every(Number.isFinite));
+            const [results, frame] = [0, 1].map(kind => {
+                const n = wasm.cosim_tracked_output(kind, ...timers);
+                check(n !== 0);
+                return pathString(wasm, n - 1);
+            });
+            return { results, frame };
+        },
+    };
 }
 
 // ChVehicleCosimTerrainNodeGranularDEM on the CPU DEM: a granular bed from the text of a

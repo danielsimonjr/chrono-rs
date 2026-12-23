@@ -415,8 +415,15 @@ impl DbpRig {
 /// drawbar pull): each in `std::scientific` with precision 7 and followed by
 /// two spaces, then a newline.
 pub fn dbp_output_line(values: [f64; 7]) -> String {
+    scientific_line(&values)
+}
+
+/// A line of the results files of the nodes (`results.dat`, `DBP.dat`):
+/// each value in `std::scientific` with precision 7 and followed by two
+/// spaces, then a newline.
+pub(crate) fn scientific_line(values: &[f64]) -> String {
     let mut line = String::new();
-    for x in values {
+    for &x in values {
         line.push_str(&crate::cxx_text::scientific_point(x, 7));
         line.push_str("  ");
     }

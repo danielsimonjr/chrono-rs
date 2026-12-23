@@ -121,3 +121,28 @@ pub extern "C" fn cosim_tracked_open(
     super::vehicle_cosim::open_node(node, want);
     true
 }
+
+/// `OnOutputData` of the tracked vehicle node opened by [cosim_tracked_open]
+/// as rank 0, placed in INPUT: `kind` 0 the line of `results.dat` with the
+/// solver timers `timers` (s), 1 the frame file. Returns the length plus one,
+/// or 0 on another rank, for a non-finite timer or another kind.
+#[no_mangle]
+pub extern "C" fn cosim_tracked_output(kind: u32, t0: f64, t1: f64, t2: f64, t3: f64) -> usize {
+    let text = super::vehicle_cosim::with_node(|node| match node {
+        RigReplayNode::TrackedVehicle(r) => {
+            let (results, frame) = r.node.physics.output([t0, t1, t2, t3])?;
+            match kind {
+                0 => Some(results),
+                1 => Some(frame),
+                _ => None,
+            }
+        }
+        _ => None,
+    });
+    let Some(text) = text else {
+        return 0;
+    };
+    let n = text.len();
+    INPUT.with(|p| p.replace(text.into_bytes()));
+    n + 1
+}

@@ -29,6 +29,11 @@ pub(super) fn open_node(node: RigReplayNode, want: Vec<Traffic>) {
     NODE.with(|n| n.replace(Some((node, want))));
 }
 
+/// `f` of the node of this instance, None without one.
+pub(super) fn with_node<R>(f: impl FnOnce(&RigReplayNode) -> Option<R>) -> Option<R> {
+    NODE.with_borrow(|n| f(&n.as_ref()?.0))
+}
+
 fn status(r: Result<(), CosimError>) -> i32 {
     match r {
         Ok(()) => 0,
