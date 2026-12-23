@@ -16,6 +16,11 @@ pub struct KrylovOptions {
     pub method: KrylovMethod,
     /// Upper bound on the relative Euclidean residual.
     pub tolerance: f64,
+    /// `SetAbsRes` of SphLinearSolver (`abs_res`): the solve also stops once the absolute
+    /// residual `||b - A x||` is at most this (units of `b`); 0, the default, disables the test.
+    /// The relative test is the one of [Self::tolerance], so a solve meets either bound
+    /// (`nrmr < rel_res * nrmr0 || nrmr < abs_res`, SphLinearSolverBiCGStab.cpp:297).
+    pub absolute_tolerance: f64,
     /// Total iteration budget, including all restart cycles.
     pub max_iterations: usize,
     /// Apply the diagonal (Jacobi) preconditioner of ChIterativeSolverLS:
@@ -28,6 +33,7 @@ impl Default for KrylovOptions {
         Self {
             method: KrylovMethod::Gmres { restart: 30 },
             tolerance: 1e-10,
+            absolute_tolerance: 0.,
             max_iterations: 1000,
             precondition: true,
         }
@@ -59,10 +65,14 @@ impl CsrMatrix {
         let KrylovOptions {
             method,
             tolerance,
+            absolute_tolerance,
             max_iterations,
             precondition,
         } = options;
         self.validate_input(rhs, tolerance, max_iterations)?;
+        if !(absolute_tolerance.is_finite() && absolute_tolerance >= 0.) {
+            return Err(LinearError::InvalidInput);
+        }
         let n = rhs.len();
         if n == 0
             || matches!(method, KrylovMethod::Gmres { restart: 0 })
@@ -83,6 +93,8 @@ impl CsrMatrix {
         let b_norm = norm(&b);
         // ||b|| of the unscaled right-hand side: the absolute residual is the relative one times it.
         let rhs_norm = b_norm * scale;
+        // Either bound ends the solve: the absolute one is a relative one over ||b||.
+        let tolerance = tolerance.max(absolute_tolerance / rhs_norm);
         let residual = |x: &[f64]| {
             let mut r = vec![0.; n];
             self.multiply(x, &mut r);
@@ -251,6 +263,7 @@ mod tests {
             tolerance: 1e-320,
             max_iterations: 50,
             precondition: true,
+            ..Default::default()
         };
         let guess = vec![1e6; n];
         assert_eq!(
