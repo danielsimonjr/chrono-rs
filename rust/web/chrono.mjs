@@ -21514,7 +21514,8 @@ export async function createAdmmSequence(source) {
 // constraints first), item positions and rotations (x y z w qx qy qz each) and the frame F0.
 // `options.modes` holds the eigenvalues and mode shapes (of the internal items for Craig-Bampton,
 // of all items for Herting). Each state gives the reduced positions and velocities and the loads
-// on the internal items; the results are those of the reduction and of each state.
+// on the internal items; the results are those of the reduction and of each state. `automaticGravity`
+// (SetModalAutomaticGravity) is on by default, as in ChCmsAssembly.
 export async function reduceCms(source, model, options = {}) {
     check(model && typeof model === "object" && options && typeof options === "object");
     const { boundaryItems: nb, internalItems: ni, boundaryConstraints: ncb = 0, internalConstraints: nci = 0 } = model;
@@ -21522,7 +21523,7 @@ export async function reduceCms(source, model, options = {}) {
     check(nb >= 1 && nb + ni <= 120 && ncb + nci <= 720);
     const n = 6 * (nb + ni);
     const { reduction = "craig-bampton", staticCorrection = false, internalNodesUpdate = false,
-        automaticGravity = false, compiledQuirks = false, damping = { kind: "none" },
+        automaticGravity = true, compiledQuirks = false, damping = { kind: "none" },
         modes, gravity = [0, 0, 0], states = [] } = options;
     check(reduction === "craig-bampton" || reduction === "herting");
     const herting = reduction === "herting";
