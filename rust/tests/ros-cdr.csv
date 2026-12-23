@@ -1,0 +1,130 @@
+write,all,90,000100000100feffc8000000fffffffffffffffff900ffffeb32a4f800286bee000000000000000000000080cdcccc3d00000000555555555555d5bf030000006869000908070000020000000908000000000000010000000000
+write,bare,86,0100feffc8000000fffffffffffffffff900ffffeb32a4f800286bee000000000000000000000080cdcccc3d00000000555555555555d5bf030000006869000908070000020000000908000000000000010000000000
+read,all,0,bool,1,5,85
+read,all,1,i16,-2,8,82
+read,all,2,u8,200,9,81
+read,all,3,u64,18446744073709551615,20,70
+read,all,4,i8,-7,21,69
+read,all,5,u16,65535,24,66
+read,all,6,i32,-123456789,28,62
+read,all,7,u32,4000000000,32,58
+read,all,8,i64,-9223372036854775808,44,46
+read,all,9,f32,0.100000001,48,42
+read,all,10,f64,-0.33333333333333331,60,30
+read,all,11,string,6869,67,23
+read,all,12,bytes,090807,70,20
+read,all,13,blob,0908,78,12
+read,all,14,align,8,84,6
+read,all,15,string,,89,1
+read,all,16,bool,0,90,0
+read,bare,0,bool,1,1,85
+read,bare,1,i16,-2,4,82
+read,bare,2,u8,200,5,81
+read,bare,3,u64,18446744073709551615,16,70
+read,bare,4,i8,-7,17,69
+read,bare,5,u16,65535,20,66
+read,bare,6,i32,-123456789,24,62
+read,bare,7,u32,4000000000,28,58
+read,bare,8,i64,-9223372036854775808,40,46
+read,bare,9,f32,0.100000001,44,42
+read,bare,10,f64,-0.33333333333333331,56,30
+read,bare,11,string,6869,63,23
+read,bare,12,bytes,090807,66,20
+read,bare,13,blob,0908,74,12
+read,bare,14,align,8,80,6
+read,bare,15,string,,85,1
+read,bare,16,bool,0,86,0
+read,skip,0,skip,3,7,83
+error,skip,90,CDR error: input truncated: need 90 byte(s) at offset 7, but only 83 remain
+error,truncated,0,CDR error: input truncated: need 4 byte(s) at offset 0, but only 0 remain
+error,truncated,1,CDR error: input truncated: need 4 byte(s) at offset 0, but only 1 remain
+error,truncated,2,CDR error: input truncated: need 4 byte(s) at offset 0, but only 2 remain
+error,truncated,3,CDR error: input truncated: need 4 byte(s) at offset 0, but only 3 remain
+error,truncated,4,CDR error: input truncated: need 1 byte(s) at offset 4, but only 0 remain
+error,truncated,5,CDR error: input truncated: need 1 byte(s) at offset 5, but only 0 remain
+error,truncated,6,CDR error: input truncated: need 2 byte(s) at offset 6, but only 0 remain
+error,truncated,7,CDR error: input truncated: need 2 byte(s) at offset 6, but only 1 remain
+error,truncated,8,CDR error: input truncated: need 1 byte(s) at offset 8, but only 0 remain
+error,truncated,9,CDR error: input truncated: need 3 byte(s) at offset 9, but only 0 remain
+error,truncated,10,CDR error: input truncated: need 3 byte(s) at offset 9, but only 1 remain
+error,truncated,11,CDR error: input truncated: need 3 byte(s) at offset 9, but only 2 remain
+error,truncated,12,CDR error: input truncated: need 8 byte(s) at offset 12, but only 0 remain
+error,truncated,13,CDR error: input truncated: need 8 byte(s) at offset 12, but only 1 remain
+error,truncated,14,CDR error: input truncated: need 8 byte(s) at offset 12, but only 2 remain
+error,truncated,15,CDR error: input truncated: need 8 byte(s) at offset 12, but only 3 remain
+error,truncated,16,CDR error: input truncated: need 8 byte(s) at offset 12, but only 4 remain
+error,truncated,17,CDR error: input truncated: need 8 byte(s) at offset 12, but only 5 remain
+error,truncated,18,CDR error: input truncated: need 8 byte(s) at offset 12, but only 6 remain
+error,truncated,19,CDR error: input truncated: need 8 byte(s) at offset 12, but only 7 remain
+error,truncated,20,CDR error: input truncated: need 1 byte(s) at offset 20, but only 0 remain
+error,truncated,21,CDR error: input truncated: need 1 byte(s) at offset 21, but only 0 remain
+error,truncated,22,CDR error: input truncated: need 2 byte(s) at offset 22, but only 0 remain
+error,truncated,23,CDR error: input truncated: need 2 byte(s) at offset 22, but only 1 remain
+error,truncated,24,CDR error: input truncated: need 4 byte(s) at offset 24, but only 0 remain
+error,truncated,25,CDR error: input truncated: need 4 byte(s) at offset 24, but only 1 remain
+error,truncated,26,CDR error: input truncated: need 4 byte(s) at offset 24, but only 2 remain
+error,truncated,27,CDR error: input truncated: need 4 byte(s) at offset 24, but only 3 remain
+error,truncated,28,CDR error: input truncated: need 4 byte(s) at offset 28, but only 0 remain
+error,truncated,29,CDR error: input truncated: need 4 byte(s) at offset 28, but only 1 remain
+error,truncated,30,CDR error: input truncated: need 4 byte(s) at offset 28, but only 2 remain
+error,truncated,31,CDR error: input truncated: need 4 byte(s) at offset 28, but only 3 remain
+error,truncated,32,CDR error: input truncated: need 4 byte(s) at offset 32, but only 0 remain
+error,truncated,33,CDR error: input truncated: need 4 byte(s) at offset 32, but only 1 remain
+error,truncated,34,CDR error: input truncated: need 4 byte(s) at offset 32, but only 2 remain
+error,truncated,35,CDR error: input truncated: need 4 byte(s) at offset 32, but only 3 remain
+error,truncated,36,CDR error: input truncated: need 8 byte(s) at offset 36, but only 0 remain
+error,truncated,37,CDR error: input truncated: need 8 byte(s) at offset 36, but only 1 remain
+error,truncated,38,CDR error: input truncated: need 8 byte(s) at offset 36, but only 2 remain
+error,truncated,39,CDR error: input truncated: need 8 byte(s) at offset 36, but only 3 remain
+error,truncated,40,CDR error: input truncated: need 8 byte(s) at offset 36, but only 4 remain
+error,truncated,41,CDR error: input truncated: need 8 byte(s) at offset 36, but only 5 remain
+error,truncated,42,CDR error: input truncated: need 8 byte(s) at offset 36, but only 6 remain
+error,truncated,43,CDR error: input truncated: need 8 byte(s) at offset 36, but only 7 remain
+error,truncated,44,CDR error: input truncated: need 4 byte(s) at offset 44, but only 0 remain
+error,truncated,45,CDR error: input truncated: need 4 byte(s) at offset 44, but only 1 remain
+error,truncated,46,CDR error: input truncated: need 4 byte(s) at offset 44, but only 2 remain
+error,truncated,47,CDR error: input truncated: need 4 byte(s) at offset 44, but only 3 remain
+error,truncated,48,CDR error: input truncated: need 4 byte(s) at offset 48, but only 0 remain
+error,truncated,49,CDR error: input truncated: need 4 byte(s) at offset 48, but only 1 remain
+error,truncated,50,CDR error: input truncated: need 4 byte(s) at offset 48, but only 2 remain
+error,truncated,51,CDR error: input truncated: need 4 byte(s) at offset 48, but only 3 remain
+error,truncated,52,CDR error: input truncated: need 8 byte(s) at offset 52, but only 0 remain
+error,truncated,53,CDR error: input truncated: need 8 byte(s) at offset 52, but only 1 remain
+error,truncated,54,CDR error: input truncated: need 8 byte(s) at offset 52, but only 2 remain
+error,truncated,55,CDR error: input truncated: need 8 byte(s) at offset 52, but only 3 remain
+error,truncated,56,CDR error: input truncated: need 8 byte(s) at offset 52, but only 4 remain
+error,truncated,57,CDR error: input truncated: need 8 byte(s) at offset 52, but only 5 remain
+error,truncated,58,CDR error: input truncated: need 8 byte(s) at offset 52, but only 6 remain
+error,truncated,59,CDR error: input truncated: need 8 byte(s) at offset 52, but only 7 remain
+error,truncated,60,CDR error: input truncated: need 4 byte(s) at offset 60, but only 0 remain
+error,truncated,61,CDR error: input truncated: need 4 byte(s) at offset 60, but only 1 remain
+error,truncated,62,CDR error: input truncated: need 4 byte(s) at offset 60, but only 2 remain
+error,truncated,63,CDR error: input truncated: need 4 byte(s) at offset 60, but only 3 remain
+error,truncated,64,CDR error: input truncated: need 3 byte(s) at offset 64, but only 0 remain
+error,truncated,65,CDR error: input truncated: need 3 byte(s) at offset 64, but only 1 remain
+error,truncated,66,CDR error: input truncated: need 3 byte(s) at offset 64, but only 2 remain
+error,truncated,67,CDR error: input truncated: need 3 byte(s) at offset 67, but only 0 remain
+error,truncated,68,CDR error: input truncated: need 3 byte(s) at offset 67, but only 1 remain
+error,truncated,69,CDR error: input truncated: need 3 byte(s) at offset 67, but only 2 remain
+error,truncated,70,CDR error: input truncated: need 2 byte(s) at offset 70, but only 0 remain
+error,truncated,71,CDR error: input truncated: need 2 byte(s) at offset 70, but only 1 remain
+error,truncated,72,CDR error: input truncated: need 4 byte(s) at offset 72, but only 0 remain
+error,truncated,73,CDR error: input truncated: need 4 byte(s) at offset 72, but only 1 remain
+error,truncated,74,CDR error: input truncated: need 4 byte(s) at offset 72, but only 2 remain
+error,truncated,75,CDR error: input truncated: need 4 byte(s) at offset 72, but only 3 remain
+error,truncated,76,CDR error: input truncated: need 2 byte(s) at offset 76, but only 0 remain
+error,truncated,77,CDR error: input truncated: need 2 byte(s) at offset 76, but only 1 remain
+error,truncated,78,CDR error: input truncated: need 6 byte(s) at offset 78, but only 0 remain
+error,truncated,79,CDR error: input truncated: need 6 byte(s) at offset 78, but only 1 remain
+error,truncated,80,CDR error: input truncated: need 6 byte(s) at offset 78, but only 2 remain
+error,truncated,81,CDR error: input truncated: need 6 byte(s) at offset 78, but only 3 remain
+error,truncated,82,CDR error: input truncated: need 6 byte(s) at offset 78, but only 4 remain
+error,truncated,83,CDR error: input truncated: need 6 byte(s) at offset 78, but only 5 remain
+error,truncated,84,CDR error: input truncated: need 4 byte(s) at offset 84, but only 0 remain
+error,truncated,85,CDR error: input truncated: need 4 byte(s) at offset 84, but only 1 remain
+error,truncated,86,CDR error: input truncated: need 4 byte(s) at offset 84, but only 2 remain
+error,truncated,87,CDR error: input truncated: need 4 byte(s) at offset 84, but only 3 remain
+error,truncated,88,CDR error: input truncated: need 1 byte(s) at offset 88, but only 0 remain
+error,truncated,89,CDR error: input truncated: need 1 byte(s) at offset 89, but only 0 remain
+error,encapsulation,90,CDR error: unsupported CDR encapsulation (expected little-endian CDR, identifier {0x00,0x01})
+error,nonul,10,CDR error: malformed CDR string: missing NUL terminator

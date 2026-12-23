@@ -22,6 +22,7 @@ const gap = 3 / 32;
 for (const [lower, upper] of [[0, 1 / 8], [1 / 8, 0], [1 / 32, 3 / 32]]) {
     for (const reverse of [false, true]) {
         const world = await createSystem(module);
+        world.setSpringDamper();
         // This test checks the analytic contact path, not the Bullet default.
         world.setMeshContactMode("auto");
         const floor = { mass: 4, mesh: { ...sheet, sweepRadius: lower } };
@@ -54,6 +55,7 @@ for (const [lower, upper] of [[0, 1 / 8], [1 / 8, 0], [1 / 32, 3 / 32]]) {
         near(world.state(b).velocity[2], -0.5 + dt * force / 2);
 
         const replay = await createSystem(module);
+        replay.setSpringDamper();
         replay.setMeshContactMode("auto");
         const saved = world.checkpoint();
         replay.restore(saved);
@@ -73,6 +75,7 @@ for (const [lower, upper] of [[0, 1 / 8], [1 / 8, 0], [1 / 32, 3 / 32]]) {
 {
     const system = await createShaftCoupledSystem(module);
     const { world } = system;
+    world.setSpringDamper();
     const wall = world.addBody({ mesh: sheet, fixed: true });
     const probe = world.addBody({ mass: 2, mesh: { ...tip, sweepRadius: 1 / 8 }, position: [gap, 0, 0] });
     for (const id of [wall, probe]) world.setOrientation(id, [0.5, 0.5, 0.5, 0.5]);
@@ -92,6 +95,7 @@ for (const [lower, upper] of [[0, 1 / 8], [1 / 8, 0], [1 / 32, 3 / 32]]) {
 // A sphere sees the swept surface even though it misses the bare triangle.
 {
     const world = await createSystem(module);
+    world.setSpringDamper();
     world.setMeshContactMode("auto");
     world.addBody({ fixed: true, mesh: { ...sheet, sweepRadius: 1 / 8 } });
     world.addBody({ mesh: tip, position: [0, 0, 1 / 8] });
@@ -108,6 +112,7 @@ for (const [lower, upper] of [[0, 1 / 8], [1 / 8, 0], [1 / 32, 3 / 32]]) {
 // A gap inside the swept band does not hit the back of a face.
 {
     const world = await createSystem(module);
+    world.setSpringDamper();
     world.setMeshContactMode("auto");
     world.addBody({ fixed: true, mesh: { positions: sheet.positions, indices: [0, 2, 1] } });
     world.addBody({ mesh: { ...tip, sweepRadius: 1 / 8 }, position: [0, 0, gap] });
@@ -118,6 +123,7 @@ for (const [lower, upper] of [[0, 1 / 8], [1 / 8, 0], [1 / 32, 3 / 32]]) {
 // Reject the trial atomically, then allow the same scene with filtering.
 {
     const world = await createSystem(module);
+    world.setSpringDamper();
     world.setMeshContactMode("auto");
     const triangles = Array(4097).fill([0, 1, 2]);
     world.addBody({ fixed: true, mesh: { ...tip, triangles, sweepRadius: 1 / 8 } });
@@ -135,10 +141,12 @@ for (const [lower, upper] of [[0, 1 / 8], [1 / 8, 0], [1 / 32, 3 / 32]]) {
 // a body ID or leave a partially initialized mesh behind.
 {
     const world = await createSystem(module);
+    world.setSpringDamper();
     world.setMeshContactMode("auto");
     world.addBody({ mesh: sheet });
     const saved = world.checkpoint();
     world.reset();
+    world.setSpringDamper();
     world.setMeshContactMode("auto");
     world.addBody({ mesh: { ...sheet, sweepRadius: 0 } });
     assert.deepEqual(world.checkpoint(), saved);
@@ -177,6 +185,7 @@ for (const [lower, upper] of [[0, 1 / 8], [1 / 8, 0], [1 / 32, 3 / 32]]) {
         return { vertices, triangles, sweepRadius: 1 / 16 };
     }
     const world = await createSystem(module);
+    world.setSpringDamper();
     world.setMeshContactMode("auto");
     world.addBody({ fixed: true, mesh: strip([[-1,-1,0], [1,-1,0], [0,1,0]], -4) });
     world.addBody({ position: [0.125, 0, gap], mesh: strip(tip.vertices, 4) });

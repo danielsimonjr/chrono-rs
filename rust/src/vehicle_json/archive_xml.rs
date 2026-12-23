@@ -2,7 +2,8 @@
 //! ChArchiveXML text and the archive [Object] model.
 //!
 //! Mapping, as in ChArchiveOutXML and ChArchiveInXML:
-//! - `_type`, `_object_ID`, `_reference_ID` and `_external_ID` are XML attributes.
+//! - `_type`, `_object_ID`, `_reference_ID` and `_external_ID` are XML attributes. The reader checks the
+//!   form of any other attribute and then ignores it, as ChArchiveInXML does.
 //! - Every other member is a child element named after the member.
 //! - An array is an element whose children are named `0`, `1`, ... in order.
 //! - A scalar is the character data of its element. XML has no scalar types.
@@ -137,7 +138,16 @@ fn scalar(
 }
 
 fn element(out: &mut String, name: &str, value: &Value, level: usize) -> Option<()> {
-    if level > MAX_DEPTH || !name_ok(name) || out.len() > MAX_BYTES {
+    if !name_ok(name) {
+        return None;
+    }
+    item_element(out, name, value, level)
+}
+
+/// [element] without the check of the name: the items of a container are named by their
+/// index, which is not an XML name.
+fn item_element(out: &mut String, name: &str, value: &Value, level: usize) -> Option<()> {
+    if level > MAX_DEPTH || out.len() > MAX_BYTES {
         return None;
     }
     match value {
@@ -172,6 +182,17 @@ fn element(out: &mut String, name: &str, value: &Value, level: usize) -> Option<
         Value::EmptyArray => {
             indent(out, level);
             writeln!(out, "<{name}>").ok()?;
+            close(out, level, name);
+            Some(())
+        }
+        // A container of containers: out_array_pre and out_array_end of each item nest
+        // one level deeper (ChArchiveXML.cpp:143-167).
+        Value::Arrays(items) => {
+            indent(out, level);
+            writeln!(out, "<{name}>").ok()?;
+            for (i, item) in items.iter().enumerate() {
+                item_element(out, &i.to_string(), item, level + 1)?;
+            }
             close(out, level, name);
             Some(())
         }
@@ -298,6 +319,8 @@ impl<'a> Parser<'a> {
             children: Vec::new(),
             text: String::new(),
         };
+        // Every attribute name of the element, so that a repeated one is refused (XML 1.0, 3.1) in one pass.
+        let mut names = std::collections::HashSet::new();
         loop {
             let spaced = self.space();
             if self.take("/>") {
@@ -310,11 +333,10 @@ impl<'a> Parser<'a> {
                 return None;
             }
             let key = self.name()?;
-            // ChArchiveXML writes only the four attributes of ATTRIBUTES, and [record] refuses any other, so an
-            // unknown name is refused here: an element then holds at most four and the duplicate check stays short.
-            if !ATTRIBUTES.contains(&key) {
-                return None;
-            }
+            // ChArchiveInXML asks only for the four attributes of ATTRIBUTES (ChArchiveXML.cpp:434-496), so any other
+            // attribute is checked for form and then dropped: an element keeps at most four and the duplicate check
+            // stays short.
+            let known = ATTRIBUTES.contains(&key);
             self.space();
             if !self.take("=") {
                 return None;
@@ -328,11 +350,14 @@ impl<'a> Parser<'a> {
                 return None;
             };
             let (raw, tail) = self.rest.split_once(quote)?;
-            if raw.contains('<') || element.attributes.iter().any(|(k, _)| k == key) {
+            if raw.contains('<') || !names.insert(key) {
                 return None;
             }
             self.rest = tail;
-            element.attributes.push((key.to_owned(), decode(raw)?));
+            let value = decode(raw)?;
+            if known {
+                element.attributes.push((key.to_owned(), value));
+            }
         }
         loop {
             let end = self.rest.find('<')?;
@@ -471,15 +496,26 @@ fn convert(e: &Element, opts: &XmlOptions) -> Option<Value> {
             let values: Option<Vec<f64>> = e.children.iter().map(number).collect();
             return Some(Value::VehicleNumbers(values?));
         }
-        let items: Option<Vec<Object>> = e
+        let items: Vec<Value> = e
             .children
             .iter()
-            .map(|c| match convert(c, opts)? {
+            .map(|c| convert(c, opts))
+            .collect::<Option<_>>()?;
+        if items.iter().all(|v| matches!(v, Value::Object(_))) {
+            let objects = items.into_iter().filter_map(|v| match v {
                 Value::Object(o) => Some(o),
                 _ => None,
-            })
-            .collect();
-        return Some(Value::Objects(items?));
+            });
+            return Some(Value::Objects(objects.collect()));
+        }
+        // A container of containers: every item is an array.
+        let arrays = items.iter().all(|v| {
+            matches!(
+                v,
+                Value::VehicleNumbers(_) | Value::Objects(_) | Value::EmptyArray | Value::Arrays(_)
+            )
+        });
+        return arrays.then_some(Value::Arrays(items));
     }
     if !e.attributes.is_empty() || !e.children.is_empty() {
         return record(e, opts).map(Value::Object);
@@ -567,6 +603,11 @@ pub(crate) fn difference(a: &Object, b: &Object) -> Option<String> {
             }
             (Value::VehicleNumbers(x), Value::VehicleNumbers(y)) if x == y => None,
             (Value::EmptyArray, Value::EmptyArray) => None,
+            (Value::Arrays(x), Value::Arrays(y)) if x.len() == y.len() => x
+                .iter()
+                .zip(y)
+                .enumerate()
+                .find_map(|(i, (a, b))| same(a, b, &format!("{path}/{i}"))),
             (Value::EmptyArray, Value::Objects(x)) | (Value::Objects(x), Value::EmptyArray)
                 if x.is_empty() =>
             {

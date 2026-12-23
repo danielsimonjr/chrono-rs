@@ -33,6 +33,7 @@ fn default_solver_drives_standalone_pitman_linkages() {
         ),
     ] {
         let mut world = System::new(Vec3::ZERO);
+        world.joint_solver = chrono_rs::joints::Solver::Psor;
         let mut base = Body::new(1., Vec3::ZERO).unwrap();
         base.fixed = true;
         let chassis = world.add_body(base);
@@ -54,6 +55,7 @@ fn default_solver_drives_standalone_pitman_linkages() {
 #[test]
 fn contradictory_angular_targets_still_fail_without_moving_the_linkage() {
     let mut world = System::new(Vec3::ZERO);
+    world.joint_solver = chrono_rs::joints::Solver::Psor;
     let mut base = Body::new(1., Vec3::ZERO).unwrap();
     base.fixed = true;
     let chassis = world.add_body(base);

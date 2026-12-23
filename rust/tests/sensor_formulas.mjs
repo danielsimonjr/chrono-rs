@@ -41,8 +41,10 @@ for (const [kind, ...row] of text.trim().split("\n").map(line => line.split(",")
     ][filter - 1]();
     const expected = v.slice(10);
     assert.equal(result.length, expected.length);
+    // Two f32 ulps, as in sensor_formulas.rs: the largest difference is 1.5 ulps.
+    const ulp = 2 ** -23;
     result.forEach((x, i) => !Number.isFinite(expected[i]) ||
-        assert.ok(Math.abs(x - expected[i]) <= 2e-6 * Math.max(Math.abs(expected[i]), 1), `filter ${filter} value ${i}: ${x} ${expected[i]}`));
+        assert.ok(Math.abs(x - expected[i]) <= 2 * ulp * Math.max(Math.abs(expected[i]), 1), `filter ${filter} value ${i}: ${x} ${expected[i]}`));
     filtered++;
 }
 assert.equal(filtered, 6);
