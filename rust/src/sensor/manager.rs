@@ -13,7 +13,8 @@ use super::base::{Sensor, UNASSIGNED_RNG_ID};
 use super::dynamic::{DynamicSensor, DynamicsManager, Reading};
 use super::fsi_render::{FsiSphRenderOptions, FsiSphRenderSource, MAX_FSI_SOURCES};
 use super::graph::{self, GraphError, SensorClass};
-use crate::math::Vec3;
+use super::ray::{RaySettings, Setting};
+use crate::math::{Frame, Vec3};
 use crate::physics::{Body, System};
 use crate::rays::{Material, Scene};
 use std::collections::BTreeSet;
@@ -223,9 +224,77 @@ pub struct RenderedSensor {
     base: Sensor,
     engine: usize,
     start: Option<f64>,
+    // Boxed: a physical camera is large.
+    settings: Option<Box<RaySettings>>,
 }
 
 impl RenderedSensor {
+    /// A ray-traced sensor as the constructor of its class makes it: the lag
+    /// is one update period, the collection window zero (the exposure time of
+    /// a ChPhysCameraSensor with motion blur, one period at most), and the
+    /// filter list holds the filters of the constructor. None for a state
+    /// that [Sensor::new] refuses or settings that the ray tracer cannot use.
+    pub fn with_settings(
+        parent: usize,
+        rate: f32,
+        offset: Frame,
+        time: f64,
+        settings: RaySettings,
+    ) -> Option<Self> {
+        if !settings.valid() {
+            return None;
+        }
+        let mut base = Sensor::new(parent, rate, offset, time)?;
+        for filter in settings.filters() {
+            // ChLidarSensor pushes its filter, which numbers it; the cameras
+            // place theirs in the list.
+            if matches!(settings, RaySettings::Lidar(..)) {
+                base.push_filter(filter);
+            } else {
+                base.place_filter(filter, false);
+            }
+        }
+        base.set_lag(1. / rate);
+        let mut sensor = Self::new(settings.class(), base)?;
+        sensor.settings = Some(Box::new(settings));
+        sensor.expose();
+        Some(sensor)
+    }
+
+    // The collection window that ChPhysCameraSensor sets.
+    fn expose(&mut self) {
+        if let Some(RaySettings::PhysCamera(c)) = self.settings.as_deref() {
+            self.base
+                .set_collection_window(c.camera().collection_window());
+        }
+    }
+
+    /// The settings of [Self::with_settings]; None for a sensor of
+    /// [Self::new].
+    pub fn settings(&self) -> Option<&RaySettings> {
+        self.settings.as_deref()
+    }
+
+    /// Apply a setter of the sensor class, before or after AddSensor.
+    /// Returns false, with the sensor unchanged, for a class without it, a
+    /// sensor without settings or a value that the ray tracer cannot use.
+    pub fn set(&mut self, setting: Setting) -> bool {
+        let taken = self.settings.as_mut().is_some_and(|s| s.set(setting));
+        if taken && matches!(setting, Setting::Control(_)) {
+            self.expose();
+        }
+        taken
+    }
+
+    /// `GetTranslationalVelocity` and `GetAngularVelocity` of ChRadarSensor:
+    /// the velocity of the centre of mass of the parent body (m/s) and its
+    /// angular velocity (rad/s), both in world axes. None when `bodies` has
+    /// no such body.
+    pub fn parent_velocities(&self, bodies: &[Body]) -> Option<(Vec3, Vec3)> {
+        let body = bodies.get(self.base.parent())?;
+        Some((body.velocity, body.angular_velocity))
+    }
+
     /// A ray-traced sensor of one class with its ChSensor state. None for
     /// a class that is not rendered.
     pub fn new(class: SensorClass, base: Sensor) -> Option<Self> {
@@ -234,6 +303,7 @@ impl RenderedSensor {
             base,
             engine: 0,
             start: None,
+            settings: None,
         })
     }
     pub fn class(&self) -> SensorClass {
@@ -498,6 +568,15 @@ impl SensorManager {
     pub fn rendered_sensor(&self, index: usize) -> Option<&RenderedSensor> {
         match *self.list.get(index)? {
             Slot::Rendered(i) => self.rendered.get(i),
+            _ => None,
+        }
+    }
+
+    /// The rendered sensor at `index` for its setters, which a C++ program
+    /// calls on the pointer that it keeps. Its filter list is locked.
+    pub fn rendered_sensor_mut(&mut self, index: usize) -> Option<&mut RenderedSensor> {
+        match *self.list.get(index)? {
+            Slot::Rendered(i) => self.rendered.get_mut(i),
             _ => None,
         }
     }

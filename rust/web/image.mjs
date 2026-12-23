@@ -150,30 +150,59 @@ export async function createImageFilters(source) {
 // are { defocus, vignetting, aggregator, noise, response } switches; the control and model parameters start at the
 // values of the C++ constructor. compiledQuirks keeps the FPN seed 1234 after setModel, as the compiled sensor does,
 // and the one Gaussian tap of a blur shrunk to one pixel.
+const three = (v, fill) => {
+    const list = v === undefined ? [fill, fill, fill] : Array.from(v);
+    check(list.length === 3 && list.every(Number.isFinite));
+    return list;
+};
+
+export const physFilterNames = ["defocus", "vignetting", "aggregator", "noise", "response"];
+
+// The filter switches of a ChPhysCameraSensor as bits.
+export function physFilterBits(filters) {
+    check(filters && typeof filters === "object" && Object.keys(filters).every(k => physFilterNames.includes(k)));
+    check(Object.values(filters).every(v => typeof v === "boolean"));
+    return physFilterNames.reduce((sum, name, i) => sum + (filters[name] ? 1 << i : 0), 0);
+}
+
+// SetCtrlParameters: f-number, exposure time (s), ISO, focal length and focus distance (m).
+export function physControl({ fNumber = 1.6, exposureTime = 0.512, iso = 100, focalLength = 0.012,
+    focusDistance = 3 } = {}) {
+    const values = [fNumber, exposureTime, iso, focalLength, focusDistance];
+    check(values.every(Number.isFinite));
+    return values;
+}
+
+// SetModelParameters: sizes in metres; curve "gamma", "sigmoid" or "linear".
+export function physModel({ sensorWidth = 0.013, pixelSize = 5.86e-6, maxSceneLight = 250, efficiencies, defocusGain = 4,
+    defocusBias = 0, vignettingGain = 2, aggregatorGain = 1e7, curve = "linear", gamma = 1, responseGains,
+    responseBiases, darkCurrents, noiseGains, readNoise, fpnSeed = 1234 } = {}) {
+    const kind = ["gamma", "sigmoid", "linear"].indexOf(curve);
+    check(kind >= 0 && Number.isInteger(fpnSeed) && fpnSeed >= 0 && fpnSeed <= 0xffffffff);
+    const values = [sensorWidth, pixelSize, maxSceneLight, ...three(efficiencies, 1), defocusGain,
+        defocusBias, vignettingGain, aggregatorGain, kind, gamma, ...three(responseGains, 1),
+        ...three(responseBiases, 0), ...three(darkCurrents, 1), ...three(noiseGains, 0.1), ...three(readNoise, 0)];
+    check(values.every(Number.isFinite));
+    return { values, fpnSeed };
+}
+
 export async function createPhysCamera(source, { width, height, lens = "pinhole", radial = [0, 0, 0], filters = {},
     motionBlur = false, updateRate = 30, compiledQuirks = false, ...unknown } = {}) {
     const module = source instanceof WebAssembly.Module ? source : await WebAssembly.compile(source);
     const { exports: wasm } = await WebAssembly.instantiate(module);
-    const names = ["defocus", "vignetting", "aggregator", "noise", "response"];
     check(Object.keys(unknown).length === 0 && typeof wasm.phys_camera_new === "function");
-    check(filters && typeof filters === "object" && Object.keys(filters).every(k => names.includes(k)));
-    check(Object.values(filters).every(v => typeof v === "boolean") && typeof motionBlur === "boolean");
+    const bits = physFilterBits(filters);
+    check(typeof motionBlur === "boolean");
     check(typeof compiledQuirks === "boolean" && Number.isInteger(width) && Number.isInteger(height));
     check(size(width) && size(height) && width * height <= limit && radial?.length === 3);
     const code = ["pinhole", "fov", "radial"].indexOf(lens);
     check(code >= 0 && Array.from(radial).every(Number.isFinite) && Number.isFinite(updateRate));
-    const bits = names.reduce((sum, name, i) => sum + (filters[name] ? 1 << i : 0), 0);
     check(wasm.phys_camera_new(width, height, code, ...radial, bits, motionBlur, updateRate));
     check(wasm.phys_camera_quirks(compiledQuirks));
     const input = values => {
         const addr = wasm.image_input(true, values.length) >>> 0;
         check(addr);
         new Float32Array(wasm.memory.buffer, addr, values.length).set(values);
-    };
-    const three = (v, fill) => {
-        const list = v === undefined ? [fill, fill, fill] : Array.from(v);
-        check(list.length === 3 && list.every(Number.isFinite));
-        return list;
     };
     const frame = (rgbd, seed) => {
         check((rgbd instanceof Float32Array || rgbd instanceof Float64Array) && rgbd.length === 4 * width * height);
@@ -182,21 +211,9 @@ export async function createPhysCamera(source, { width, height, lens = "pinhole"
     };
     return {
         width, height,
-        // SetCtrlParameters: f-number, exposure time (s), ISO, focal length and focus distance (m).
-        setControl({ fNumber = 1.6, exposureTime = 0.512, iso = 100, focalLength = 0.012, focusDistance = 3 } = {}) {
-            const values = [fNumber, exposureTime, iso, focalLength, focusDistance];
-            check(values.every(Number.isFinite) && wasm.phys_camera_control(...values));
-        },
-        // SetModelParameters: sizes in metres; curve "gamma", "sigmoid" or "linear".
-        setModel({ sensorWidth = 0.013, pixelSize = 5.86e-6, maxSceneLight = 250, efficiencies, defocusGain = 4,
-            defocusBias = 0, vignettingGain = 2, aggregatorGain = 1e7, curve = "linear", gamma = 1, responseGains,
-            responseBiases, darkCurrents, noiseGains, readNoise, fpnSeed = 1234 } = {}) {
-            const kind = ["gamma", "sigmoid", "linear"].indexOf(curve);
-            check(kind >= 0 && Number.isInteger(fpnSeed) && fpnSeed >= 0 && fpnSeed <= 0xffffffff);
-            const values = [sensorWidth, pixelSize, maxSceneLight, ...three(efficiencies, 1), defocusGain,
-                defocusBias, vignettingGain, aggregatorGain, kind, gamma, ...three(responseGains, 1),
-                ...three(responseBiases, 0), ...three(darkCurrents, 1), ...three(noiseGains, 0.1), ...three(readNoise, 0)];
-            check(values.every(Number.isFinite));
+        setControl(control) { check(wasm.phys_camera_control(...physControl(control))); },
+        setModel(model) {
+            const { values, fpnSeed } = physModel(model);
             input(values);
             check(wasm.phys_camera_model(fpnSeed));
         },

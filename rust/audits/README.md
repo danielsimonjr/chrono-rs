@@ -1027,7 +1027,7 @@ item or a test that never names the item.
 | [ChDynamicsManager.h](ChDynamicsManager.h.tsv) | 5 | 1 | 1 | 1 | 0 |
 | [ChFsiSphRender.h](ChFsiSphRender.h.tsv) | 8 | 0 | 0 | 0 | 0 |
 | [ChSensorManager.h](ChSensorManager.h.tsv) | 74 | 5 | 5 | 5 | 0 |
-| [ChSensorRenderTypes.h](ChSensorRenderTypes.h.tsv) | 46 | 7 | 22 | 12 | 17 |
+| [ChSensorRenderTypes.h](ChSensorRenderTypes.h.tsv) | 46 | 8 | 8 | 8 | 8 |
 | [camera_noise.cuh](camera_noise.cuh.tsv) | 2 | 0 | 0 | 2 | 0 |
 | [cuda_utils.cuh](cuda_utils.cuh.tsv) | 2 | 2 | 2 | 2 | 0 |
 | [curand_utils.cuh](curand_utils.cuh.tsv) | 2 | 2 | 2 | 2 | 0 |
@@ -1115,23 +1115,23 @@ item or a test that never names the item.
 | [segment_cam_shader.cuh](segment_cam_shader.cuh.tsv) | 2 | 0 | 0 | 2 | 0 |
 | [shader_utils.cuh](shader_utils.cuh.tsv) | 23 | 0 | 0 | 23 | 0 |
 | [shadow_shader.cuh](shadow_shader.cuh.tsv) | 2 | 0 | 0 | 2 | 0 |
-| [ChCameraSensor.h](ChCameraSensor.h.tsv) | 43 | 9 | 21 | 19 | 1 |
-| [ChDepthCamera.h](ChDepthCamera.h.tsv) | 19 | 9 | 13 | 13 | 0 |
-| [ChGPSSensor.h](ChGPSSensor.h.tsv) | 7 | 0 | 4 | 1 | 0 |
-| [ChIMUSensor.h](ChIMUSensor.h.tsv) | 19 | 0 | 10 | 3 | 0 |
-| [ChLidarSensor.h](ChLidarSensor.h.tsv) | 38 | 11 | 16 | 11 | 1 |
-| [ChMetalSensor.h](ChMetalSensor.h.tsv) | 10 | 4 | 3 | 3 | 0 |
-| [ChNoiseModel.h](ChNoiseModel.h.tsv) | 27 | 0 | 11 | 5 | 4 |
-| [ChNormalCamera.h](ChNormalCamera.h.tsv) | 15 | 8 | 11 | 11 | 0 |
-| [ChOptixSensor.h](ChOptixSensor.h.tsv) | 11 | 5 | 4 | 4 | 0 |
-| [ChPhysCameraSensor.h](ChPhysCameraSensor.h.tsv) | 85 | 9 | 49 | 46 | 1 |
-| [ChRadarSensor.h](ChRadarSensor.h.tsv) | 21 | 12 | 11 | 11 | 0 |
-| [ChSegmentationCamera.h](ChSegmentationCamera.h.tsv) | 15 | 8 | 11 | 11 | 1 |
+| [ChCameraSensor.h](ChCameraSensor.h.tsv) | 43 | 5 | 5 | 5 | 0 |
+| [ChDepthCamera.h](ChDepthCamera.h.tsv) | 19 | 5 | 5 | 5 | 0 |
+| [ChGPSSensor.h](ChGPSSensor.h.tsv) | 7 | 1 | 1 | 1 | 0 |
+| [ChIMUSensor.h](ChIMUSensor.h.tsv) | 19 | 3 | 3 | 3 | 0 |
+| [ChLidarSensor.h](ChLidarSensor.h.tsv) | 38 | 5 | 5 | 5 | 1 |
+| [ChMetalSensor.h](ChMetalSensor.h.tsv) | 10 | 2 | 2 | 2 | 0 |
+| [ChNoiseModel.h](ChNoiseModel.h.tsv) | 27 | 5 | 5 | 5 | 0 |
+| [ChNormalCamera.h](ChNormalCamera.h.tsv) | 15 | 5 | 5 | 5 | 0 |
+| [ChOptixSensor.h](ChOptixSensor.h.tsv) | 11 | 3 | 3 | 3 | 0 |
+| [ChPhysCameraSensor.h](ChPhysCameraSensor.h.tsv) | 85 | 5 | 5 | 5 | 0 |
+| [ChRadarSensor.h](ChRadarSensor.h.tsv) | 21 | 5 | 5 | 5 | 0 |
+| [ChSegmentationCamera.h](ChSegmentationCamera.h.tsv) | 15 | 5 | 5 | 5 | 1 |
 | [ChSensor.h](ChSensor.h.tsv) | 56 | 3 | 2 | 2 | 0 |
 | [ChSensorBuffer.h](ChSensorBuffer.h.tsv) | 32 | 7 | 7 | 13 | 4 |
-| [ChTachometerSensor.h](ChTachometerSensor.h.tsv) | 8 | 0 | 4 | 1 | 0 |
-| [ChVulkanCameraSensor.h](ChVulkanCameraSensor.h.tsv) | 7 | 7 | 7 | 7 | 0 |
-| [ChVulkanSensor.h](ChVulkanSensor.h.tsv) | 10 | 6 | 8 | 8 | 0 |
+| [ChTachometerSensor.h](ChTachometerSensor.h.tsv) | 8 | 1 | 1 | 1 | 0 |
+| [ChVulkanCameraSensor.h](ChVulkanCameraSensor.h.tsv) | 7 | 0 | 0 | 0 | 0 |
+| [ChVulkanSensor.h](ChVulkanSensor.h.tsv) | 10 | 2 | 2 | 2 | 0 |
 | [Sensor.h](Sensor.h.tsv) | 2 | 0 | 0 | 2 | 0 |
 | [ChGPSUtils.h](ChGPSUtils.h.tsv) | 6 | 0 | 0 | 0 | 0 |
 | [ChSensorImageCompare.h](ChSensorImageCompare.h.tsv) | 19 | 0 | 0 | 0 | 1 |
@@ -1445,7 +1445,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27860 | 10505 | 12304 | 11735 | 2393 |
+| **All reviewed declarations** | 27860 | 10470 | 12159 | 11629 | 2378 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

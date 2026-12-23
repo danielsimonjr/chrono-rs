@@ -69,6 +69,10 @@ for (let step = 1; step <= 300; step++) {
     }
 }
 assert.equal(checked, 300 * 12 + 178 * 2);
+// GetGPSReference of the GPS and the magnetometer.
+[...first, ...later].forEach((s, id) => {
+    if (s.reference) assert.deepEqual(dynamics.describe(id).reference, s.reference);
+});
 
 // Rejections leave the manager usable.
 assert.throws(() => dynamics.addSensor({ kind: "gps", rate: 0 }), RangeError);

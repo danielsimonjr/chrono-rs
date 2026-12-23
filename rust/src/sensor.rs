@@ -12,6 +12,7 @@ pub mod json;
 pub mod kdtree;
 pub mod manager;
 pub mod noise_model;
+pub mod ray;
 pub mod save;
 pub mod utils;
 
@@ -25,6 +26,7 @@ pub use fsi_render::{FsiSphRenderOptions, FsiSphRenderSource, SpriteShape};
 pub use graph::{GraphError, SensorClass};
 pub use manager::{AddError, ManagedSensor, RenderedSensor, RngUsage, SensorManager};
 pub use noise_model::{Minstd, NoiseModel};
+pub use ray::{RaySettings, Setting};
 
 /// CH_RAD_S_TO_RPM.
 pub(crate) const RAD_S_TO_RPM: f64 = 60. / std::f64::consts::TAU;

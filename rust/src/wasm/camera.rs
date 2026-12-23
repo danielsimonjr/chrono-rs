@@ -61,6 +61,18 @@ thread_local! {
     static PHYS: RefCell<Option<PhysCamera>> = const { RefCell::new(None) };
 }
 
+/// The filter switches of the bits of [phys_camera_new].
+pub(super) fn decode_filters(bits: u32) -> Option<PhysFilters> {
+    let bit = |i: u32| bits & (1 << i) != 0;
+    (bits < 32).then(|| PhysFilters {
+        defocus: bit(0),
+        vignetting: bit(1),
+        aggregator: bit(2),
+        noise: bit(3),
+        response: bit(4),
+    })
+}
+
 /// Make the ChPhysCameraSensor of `phys_camera_*` with the parameters of its
 /// constructor, or keep the old one and return false. `filters` holds the
 /// defocus, vignetting, aggregator, noise and response in bits 0 to 4.
@@ -76,17 +88,9 @@ pub extern "C" fn phys_camera_new(
     motion_blur: bool,
     update_rate: f32,
 ) -> bool {
-    let bit = |i: u32| filters & (1 << i) != 0;
-    let flags = PhysFilters {
-        defocus: bit(0),
-        vignetting: bit(1),
-        aggregator: bit(2),
-        noise: bit(3),
-        response: bit(4),
-    };
-    let camera = decode_lens(lens, [k1, k2, k3])
-        .filter(|_| filters < 32)
-        .and_then(|lens| PhysCamera::new(width, height, lens, flags, motion_blur, update_rate));
+    let camera = decode_filters(filters)
+        .zip(decode_lens(lens, [k1, k2, k3]))
+        .and_then(|(f, lens)| PhysCamera::new(width, height, lens, f, motion_blur, update_rate));
     let Some(camera) = camera else { return false };
     PHYS.set(Some(camera));
     true
@@ -121,6 +125,39 @@ pub extern "C" fn phys_camera_control(
     PHYS.with_borrow_mut(|slot| slot.as_mut().and_then(|c| c.set_control(control)).is_some())
 }
 
+/// The model of the 27 floats of [phys_camera_model].
+pub(super) fn decode_model(v: &[f32], fpn_seed: u32) -> Option<PhysModel> {
+    let v: &[f32; 27] = v.try_into().ok()?;
+    let three = |i: usize| [v[i], v[i + 1], v[i + 2]];
+    let curve = match v[10] {
+        0. => Curve::Gamma(v[11]),
+        1. => Curve::Sigmoid,
+        2. => Curve::Linear,
+        _ => return None,
+    };
+    Some(PhysModel {
+        sensor_width: v[0],
+        pixel_size: v[1],
+        max_scene_light: v[2],
+        efficiencies: three(3),
+        gains: PhysGains {
+            defocus_gain: v[6],
+            defocus_bias: v[7],
+            vignetting_gain: v[8],
+            aggregator_gain: v[9],
+            curve,
+            response_gains: three(12),
+            response_biases: three(15),
+        },
+        noise: PhysNoise {
+            dark_currents: three(18),
+            gains: three(21),
+            read_noise: three(24),
+            fpn_seed,
+        },
+    })
+}
+
 /// `SetModelParameters` from the 27 floats of the image input: sensor width,
 /// pixel size, light, three efficiencies, defocus gain and bias, vignetting
 /// gain, aggregator gain, curve (0 gamma, 1 sigmoid, 2 linear), gamma, three
@@ -128,37 +165,7 @@ pub extern "C" fn phys_camera_control(
 /// three read noises. False, with the sensor unchanged, for invalid values.
 #[no_mangle]
 pub extern "C" fn phys_camera_model(fpn_seed: u32) -> bool {
-    let Some(model) = FLOATS.with_borrow(|v| {
-        let v: &[f32; 27] = v.as_slice().try_into().ok()?;
-        let three = |i: usize| [v[i], v[i + 1], v[i + 2]];
-        let curve = match v[10] {
-            0. => Curve::Gamma(v[11]),
-            1. => Curve::Sigmoid,
-            2. => Curve::Linear,
-            _ => return None,
-        };
-        Some(PhysModel {
-            sensor_width: v[0],
-            pixel_size: v[1],
-            max_scene_light: v[2],
-            efficiencies: three(3),
-            gains: PhysGains {
-                defocus_gain: v[6],
-                defocus_bias: v[7],
-                vignetting_gain: v[8],
-                aggregator_gain: v[9],
-                curve,
-                response_gains: three(12),
-                response_biases: three(15),
-            },
-            noise: PhysNoise {
-                dark_currents: three(18),
-                gains: three(21),
-                read_noise: three(24),
-                fpn_seed,
-            },
-        })
-    }) else {
+    let Some(model) = FLOATS.with_borrow(|v| decode_model(v, fpn_seed)) else {
         return false;
     };
     PHYS.with_borrow_mut(|slot| slot.as_mut().and_then(|c| c.set_model(model)).is_some())
