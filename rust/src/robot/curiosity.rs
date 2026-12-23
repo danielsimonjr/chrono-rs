@@ -227,7 +227,7 @@ pub const BB_ITERATIONS: usize = 2000;
 /// `ChSolverBB` with [`BB_ITERATIONS`] iterations and its best iterate. The
 /// differential revolute joints close redundant loops, so a solve to a
 /// fixed tolerance can fail; `ChSolverBB` stalls at 2000 iterations, where
-/// more iterations change velocities by less than 4e-8.
+/// up to 80000 iterations change velocities by less than 5e-8.
 pub fn default_system() -> System {
     let mut system = super::rover_step::default_system();
     system.joint_solver = Solver::ChronoBb;

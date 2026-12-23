@@ -13,11 +13,11 @@ use std::f64::consts::PI;
 const CSV: &str = include_str!("robot-curiosity-step.csv");
 // The C++ ChSolverBB solve of the redundant differential loops stalls at
 // 2000 iterations: 4096, 20000 and 80000 iterations differ from it by up to
-// 4e-11 m in positions, 4.3e-8 in velocities (6.3e-8 rad/s in shaft
-// speeds), 7.5e-5 in accelerations, 3e-9 in applied loads, 2.6e-5 N m in
-// drive motor torques and 8e-12 N m in shaft loads. The Rust ChSolverBB
-// takes the same 2000 iterations; the tolerances are those spreads with a
-// factor of two.
+// 8.2e-11 m in positions, 4.6e-8 in velocities (5.7e-8 rad/s in shaft
+// speeds), 6.8e-5 in accelerations, 2.8e-9 in applied loads, 2.3e-5 N m in
+// drive motor torques and 8.3e-12 N m in shaft loads. The Rust ChSolverBB
+// takes the same 2000 iterations; the tolerances are 1.2 to 2.3 times those
+// spreads.
 const POSITION: f64 = 1e-10;
 const VELOCITY: f64 = 1.3e-7;
 const ACCELERATION: f64 = 1.5e-4;

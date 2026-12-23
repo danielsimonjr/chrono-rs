@@ -12,7 +12,7 @@ const names = ["curiosity_F_L_arm", "curiosity_F_R_arm", "curiosity_B_L_arm", "c
     "curiosity_bar_L", "curiosity_bar_R"];
 const [rockerLeft, rockerRight, bogieLeft, bogieRight, balancer, barLeft, barRight] = await Promise.all(names.map(mesh));
 const meshes = { rockerLeft, rockerRight, bogieLeft, bogieRight, balancer, barLeft, barRight };
-// Tolerances of robot_curiosity_step.rs: twice the spread of the stalled C++ ChSolverBB solve at 2000 iterations.
+// Tolerances of robot_curiosity_step.rs: 1.2 to 2.3 times the spread of the stalled C++ ChSolverBB solve at 2000 iterations.
 const POSITION = 1e-10, VELOCITY = 1.3e-7, ACCELERATION = 1.5e-4, APPLIED = 6e-9, TRACTION = 5.2e-5, SHAFT_LOAD = 1.6e-11;
 const STEP = 1e-3;
 const worst = [0, 0, 0, 0, 0, 0];

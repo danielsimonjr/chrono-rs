@@ -309,3 +309,19 @@ fn reports_the_motor_handles_of_each_mode() {
     assert_eq!(speed.body_index(Part::Upright(Wheel::RightBack)), 16);
     assert_eq!(speed.steering_rod_index(Wheel::LeftFront), 17);
 }
+
+#[test]
+fn steps_at_the_steering_limit_with_the_suspension_lifted() {
+    // The default solve must not fail on the redundant suspension loops at
+    // the 30 degree steering limit with the suspension lifted.
+    for variant in [0, 1] {
+        let mut robot = rover(variant);
+        assert!(robot.control_mut().set_steering(PI / 6.));
+        assert!(robot.set_lifting(0.3));
+        for step in 0..500 {
+            assert_eq!(robot.step(STEP), Ok(()), "variant {variant} step {step}");
+        }
+        let lift = robot.lift_motor_angle(Wheel::LeftFront);
+        assert!((lift - 0.3).abs() < 1e-6, "lift {lift}");
+    }
+}

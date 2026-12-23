@@ -2,9 +2,9 @@
 # Usage: bash src/tests/rust/robot-curiosity-step.sh BUILD OUT [ITERATIONS] (shared Chrono_core)
 # Headerless CSV of the Curiosity rover (full chassis, real wheels) stepped in the air: ChSystemNSC with Bullet
 # collision and gravity -9.81 m/s^2 along Z, the rover at (0, 0, 0.5) with no other body, ChSolverBB with ITERATIONS
-# iterations (default 2000) and tolerance zero. The solve of the redundant differential loops stalls: 2000, 4096,
-# 20000 and 80000 iterations all differ by up to 4e-8 in velocities, 8e-5 in accelerations and 3e-5 N m in drive
-# motor torques, while 1000 iterations differ by 1e-6, 5e-3 and 2e-3.
+# iterations (default 2000) and tolerance zero. The solve of the redundant differential loops stalls: 4096, 20000
+# and 80000 iterations differ from 2000 by up to 4.6e-8 in velocities, 6.8e-5 in accelerations and 2.3e-5 N m in
+# drive motor torques, while 1000 iterations differ from 2000 by 1e-6, 5e-3 and 2e-3.
 # Each step sets the driver inputs, calls Curiosity::Update and DoStepDynamics(1e-3); 200 steps.
 #   variant 0: CuriositySpeedDriver(0.05, pi), steering 0.25 rad from step 50, then from step 100 C_LF at 1.6 rad
 #     (beyond the 85 degree clamp of Update) and C_RF at -0.5 rad.
