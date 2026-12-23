@@ -1,6 +1,7 @@
-// CRGTerrain (CRGTerrain.h) through Wasm: the closed forms of terrain_crg.rs
-// on the same roads (OpenCRG is not in the tree, so there is no compiled
-// reference), the rejections and the input and mesh limits.
+// CRGTerrain (CRGTerrain.h) and its OpenCRG road through Wasm: replays
+// terrain-crg.csv (src/tests/rust/terrain-crg.sh) in row order with the
+// compiled quirks on, as terrain_crg.rs does; then EnableVerbose, GetGround,
+// the refusals and the input and mesh limits.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createCrgTerrain } from "../web/chrono.mjs";
@@ -9,51 +10,157 @@ const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const road = name => readFile(new URL(`../../data/vehicle/terrain/crg_roads/${name}.crg`, import.meta.url));
 // Same declaration and reason as terrain_crg.rs.
-const TOL = 1e-9;
+const TOL = 1e-11;
 const MiB = 1 << 20;
-let largest = 0;
-const close = (a, b, tol, what) => {
-    const e = Math.abs(a - b);
-    largest = Math.max(largest, e);
-    assert.ok(e <= tol, `${what}: ${a} vs ${b}`);
+
+// Roads 0-40 and the variants 41-56, as FILES and variants() of terrain_crg.rs.
+const FILES = ["Barber", "Horstwalde", "Nuerburgring", "RoadCourse", "RoadCourse_D", "circle_100m_left", "circle_100m_right",
+    "circle_50m_left", "circle_50m_right", "detrended_rms_course_1in", "detrended_rms_course_1p5in", "detrended_rms_course_2in",
+    "detrended_rms_course_3in", "detrended_rms_course_4in", "halfround_10in", "halfround_12in", "halfround_14in", "halfround_16in",
+    "halfround_18in", "halfround_20in", "halfround_22in", "halfround_24in", "halfround_26in", "halfround_28in", "halfround_2in",
+    "halfround_30in", "halfround_4in", "halfround_6in", "halfround_8in", "handmade_arc", "handmade_banked", "handmade_circle",
+    "handmade_curved", "handmade_curved_banked_sloped", "handmade_curved_minimalist", "handmade_sloped", "handmade_sloped_opts",
+    "handmade_straight", "handmade_straight_double", "handmade_straight_minimalist", "handmade_vtest"];
+const STRAIGHT_ROAD = "$ROAD_CRG                                          ! crg road parameters";
+const modes = (u, v, offsets) => {
+    const e = [["BORDER_MODE_U = 2", `BORDER_MODE_U = ${u}`], ["BORDER_MODE_V = 2", `BORDER_MODE_V = ${v}`]];
+    if (offsets) {
+        e.splice(1, 0, ["BORDER_OFFSET_U = 0.0", "BORDER_OFFSET_U = 0.25"]);
+        e.push(["BORDER_OFFSET_V = 0.0", "BORDER_OFFSET_V = -0.125"]);
+    }
+    return e;
 };
-// Big-endian f32 records after the line of '$'.
-const records = (bytes, channels) => {
-    const text = new TextDecoder("latin1").decode(bytes);
-    let start = text.indexOf("\n$$$$$$$$") + 1;
-    start = text.indexOf("\n", start) + 1;
-    const view = new DataView(bytes.buffer, bytes.byteOffset + start);
-    const n = Math.floor((bytes.length - start) / (4 * channels));
-    return Array.from({ length: n }, (_, i) => Array.from({ length: channels }, (_, j) => view.getFloat32(4 * (i * channels + j))));
+const opts = text => [[STRAIGHT_ROAD, `$ROAD_CRG_OPTS\n${text}$\n$ROAD_CRG`]];
+const VARIANTS = [
+    ["handmade_sloped_opts", modes(1, 1, true)],
+    ["handmade_sloped_opts", modes(3, 3, true)],
+    ["handmade_sloped_opts", modes(4, 4, true)],
+    ["handmade_sloped_opts", modes(0, 0, false)],
+    ["handmade_sloped_opts", [["BORDER_OFFSET_U = 0.0", "BORDER_OFFSET_U = 0.25"],
+        ["REFLINE_CONTINUATION = 0", "REFLINE_CONTINUATION = 0\n  BORDER_SMOOTH_UBEG = 2.5\n  BORDER_SMOOTH_UEND = 4.0"]]],
+    ["handmade_straight", opts("BORDER_MODE_U = 4\nBORDER_MODE_V = 3\nBORDER_OFFSET_V = 0.5\n")],
+    ["handmade_straight", opts("BORDER_MODE_U = 3\nBORDER_MODE_V = 4\n")],
+    ["handmade_straight", opts("BORDER_MODE_U = 0\nBORDER_MODE_V = 1\nBORDER_OFFSET_V = 0.5\n")],
+    ["circle_50m_left", [["refline_continuation =   1.0000000000000000e+00", "refline_continuation =   1.0000000000000000e+00\nborder_mode_u = 1"]]],
+    ["handmade_circle", opts("REFLINE_CONTINUATION = 1\n")],
+    ["handmade_straight", [["REFERENCE_LINE_END_PHI   = 0.0",
+        "REFERENCE_LINE_END_PHI   = 0.0\nREFERENCE_LINE_START_S   = 0.02\nREFERENCE_LINE_START_B   = 0.05\nREFERENCE_LINE_START_Z   = 1.5"]]],
+    ["handmade_sloped", [["REFERENCE_LINE_END_PHI   = 0.0", "REFERENCE_LINE_END_PHI   = 0.0\nREFERENCE_LINE_END_Z     = 0.4"]]],
+    ["handmade_curved", [["REFERENCE_LINE_END_PHI   = 0.0",
+        "REFERENCE_LINE_END_PHI   = 0.0\nREFERENCE_LINE_END_X     = 21.5\nREFERENCE_LINE_END_Y     = 2.0"]]],
+    ["handmade_straight", [[STRAIGHT_ROAD, "$ROAD_CRG_MODS\nGRID_NAN_OFFSET = 0.1\n$\n$ROAD_CRG"]]],
+    ["handmade_circle", [[STRAIGHT_ROAD, "$ROAD_CRG_OPTS\nWARN_CURV_GLOBAL = 1\n$\n$ROAD_CRG"],
+        ["LONG_SECTION_V_LEFT      = 1.50", "LONG_SECTION_V_LEFT      = 40.0"]]],
+    ["handmade_circle", opts("WARN_CURV_LOCAL = 1\n")],
+];
+// Replace the first occurrence (in the text header of a binary file too).
+const replace = (bytes, from, to) => {
+    const f = new TextEncoder().encode(from);
+    let at = -1;
+    for (let i = 0; i + f.length <= bytes.length && at < 0; i++) {
+        let k = 0;
+        while (k < f.length && bytes[i + k] === f[k]) k++;
+        if (k === f.length) at = i;
+    }
+    assert.ok(at >= 0, from);
+    const t = new TextEncoder().encode(to), out = new Uint8Array(bytes.length - f.length + t.length);
+    out.set(bytes.subarray(0, at)); out.set(t, at); out.set(bytes.subarray(at + f.length), at + t.length);
+    return out;
+};
+const roadBytes = async r => {
+    if (r < FILES.length) return [new Uint8Array(await road(FILES[r])), FILES[r]];
+    const [base, edits] = VARIANTS[r - FILES.length];
+    let bytes = new Uint8Array(await road(base));
+    for (const [from, to] of edits) bytes = replace(bytes, from, to);
+    return [bytes, `variant_${r}`];
 };
 
-// Straight road: uv maps to xy and the heights are the long sections.
+const csv = await readFile(new URL("terrain-crg.csv", import.meta.url), "utf8");
+const largest = new Map(), counts = new Map();
+const all = (kind, got, want, what) => {
+    assert.equal(got.length, want.length, what);
+    got.forEach((g, k) => {
+        const w = want[k];
+        if (Number.isNaN(g) && Number.isNaN(w)) return;
+        const e = Math.abs(g - w);
+        largest.set(kind, Math.max(largest.get(kind) ?? 0, Number.isNaN(e) ? Infinity : e));
+        assert.ok(e <= TOL, `${what} [${k}]: ${g} vs ${w}`);
+    });
+};
+const flag = b => (b ? 1 : 0);
+// The library rows use one instance per road, the terrain rows another, so
+// that each search history sees the queries of the compiled program.
+let current = -1, lib = null, terrain = null, mesh = null;
+for (const line of csv.trim().split("\n")) {
+    const row = line.split(",").map(Number), [r, kind] = row, v = row.slice(2);
+    counts.set(kind, (counts.get(kind) ?? 0) + 1);
+    const what = `road ${r} kind ${kind}: ${line}`;
+    if (r !== current) {
+        current = r;
+        terrain = null;
+        const [bytes, name] = await roadBytes(r);
+        lib = await createCrgTerrain(module, bytes, { name, compiledQuirks: true }).catch(() => null);
+    }
+    if (kind === 0) {
+        assert.equal(lib !== null, v[0] === 1, what);
+        if (lib) {
+            const i = lib.info();
+            all(0, [...i.uRange, ...i.vRange, ...i.increments, flag(i.closed), ...i.closedRange], v.slice(1), what);
+        }
+    } else if (kind === 1) {
+        const p = lib.uvToXyz(v[0], v[1]);
+        all(1, [1, p.x, p.y, flag(p.z !== null), p.z ?? 0, 1, p.phi, p.curvature], v.slice(2), what);
+    } else if (kind === 2) {
+        all(2, [1, ...lib.xyToUv(v[0], v[1])], v.slice(2), what);
+    } else if (kind === 10) {
+        const [bytes, name] = await roadBytes(r);
+        terrain = await createCrgTerrain(module, bytes, { name, simplified: v[0] === 1, meshVisualization: v[1] === 1, compiledQuirks: true });
+        terrain.setRoadsidePostDistance(v[2]);
+        const i = terrain.info(), s = i.startPosition;
+        all(10, [i.length, i.width, flag(i.closed), i.startHeading, ...s.position, ...s.rotation, ...i.increments], v.slice(3), what);
+        mesh = terrain.getMesh();
+    } else if (kind === 13) {
+        if (v.length === 2) {
+            assert.deepEqual(mesh ? [mesh.vertices.length, mesh.faces.length] : [0, 0], v, what);
+        } else {
+            all(13, [...mesh.vertices[v[0]], ...mesh.uv[v[0]]], v.slice(1), what);
+        }
+    } else if (kind === 12) {
+        const points = [terrain.getRoadCenterLine, terrain.getRoadBoundaryLeft, terrain.getRoadBoundaryRight][v[0]]();
+        assert.equal(points.length, v[1], what);
+        all(12, points[v[2]], v.slice(3), what);
+    } else if (kind === 14) {
+        const [l, rr] = terrain.roadsidePosts()[v[0]];
+        all(14, [...l, ...rr], v.slice(1), what);
+    } else if (kind === 15) {
+        const g = terrain.getGround();
+        assert.equal(g.name, "ground");
+        all(15, [flag(g.fixed), flag(g.collide), ...g.position], v, what);
+    } else if (kind === 11) {
+        const q = terrain.query(v.slice(0, 3));
+        all(11, [q.height, ...q.point, ...(q.normal ?? [NaN, NaN, NaN]), q.friction], v.slice(3), what);
+    } else {
+        assert.fail(what);
+    }
+}
+for (const [kind, e] of [...largest].sort((a, b) => a[0] - b[0]))
+    console.log(`terrain-crg.csv kind ${kind}: ${counts.get(kind)} rows, largest error ${e.toExponential(3)}`);
+assert.equal(counts.get(0), FILES.length + VARIANTS.length);
+
+// EnableVerbose: a stored flag, off for a new terrain (crgMsgSetLevel(None)).
 const halfroundBytes = await road("halfround_10in");
 const halfround = await createCrgTerrain(module, halfroundBytes, { name: "halfround_10in" });
-let info = halfround.info();
-assert.deepEqual([info.uRange, info.vRange, info.increments, info.length, info.width], [[0, 100], [-3, 3], [0.01, 3], 100, 6]);
-assert.equal(info.closed, false);
-const rows = records(halfroundBytes, 3);
-for (const [i, v] of [[0, -3], [5012, 0], [5020, 3], [10000, 0]]) {
-    const u = i * 0.01;
-    const [x, y, z] = halfround.uvToXyz(u, v);
-    close(x, u, TOL, "x"); close(y, v, TOL, "y");
-    assert.equal(z, rows[i][(v + 3) / 3]);
-}
-const mean = 0.25 * (rows[5012][1] + rows[5012][2] + rows[5013][1] + rows[5013][2]);
-close(halfround.uvToXyz(50.125, 1.5)[2], mean, 1e-12, "bilinear");
-let [u, v] = halfround.xyToUv(42.3456, -1.25);
-close(u, 42.3456, TOL, "u"); close(v, -1.25, TOL, "v");
-// Clamped queries and the finite-difference normal.
-const edge = halfround.getHeight([50.03, 3, 0]);
-assert.equal(halfround.getHeight([50.03, 9, 5]), edge);
-const clamped = halfround.getPoint([50.03, 9, 5]);
-close(clamped[0], 50.03, TOL, "point x"); close(clamped[1], 3, TOL, "point y");
-assert.equal(clamped[2], edge);
-const at = [50, 0.4, 0], d = 0.05;
-const z0 = halfround.getHeight(at), zf = halfround.getHeight([50.05, 0.4, 0]), zl = halfround.getHeight([50, 0.45, 0]);
-const n = [-(zf - z0) * d, -(zl - z0) * d, d * d], norm = Math.sqrt(n[0] ** 2 + n[1] ** 2 + n[2] ** 2);
-halfround.getNormal(at).forEach((c, k) => close(c, n[k] / norm, 1e-15, "normal"));
+assert.equal(halfround.verbose(), false);
+halfround.enableVerbose(true);
+assert.equal(halfround.verbose(), true);
+halfround.enableVerbose(false);
+assert.equal(halfround.info().verbose, false);
+assert.throws(() => halfround.enableVerbose(1));
+// GetGround: fixed, named "ground", at the origin, no collision shape.
+const ground = halfround.getGround();
+assert.deepEqual([ground.name, ground.fixed, ground.collide, ground.position], ["ground", true, false, [0, 0, 0]]);
+// Friction and its functor.
+const at = [50, 0.4, 0];
 assert.equal(halfround.getCoefficientFriction(at), Math.fround(0.8));
 halfround.setContactFrictionCoefficient(0.6);
 assert.equal(halfround.getCoefficientFriction(at), Math.fround(0.6));
@@ -61,89 +168,6 @@ halfround.registerFrictionFunctor(p => p[0] * 0.01);
 assert.equal(halfround.getCoefficientFriction(at), 0.5);
 assert.throws(() => halfround.setContactFrictionCoefficient(NaN));
 assert.equal(halfround.info().friction, Math.fround(0.6));
-const wavefront = halfround.exportMeshWavefront();
-assert.equal(wavefront["halfround_10in_mesh.obj"].split("\n").filter(l => l.startsWith("v ")).length, 30003);
-assert.deepEqual(halfround.exportCurvesPovray(), {});
-
-// Circle: the recorded end, closure and radius.
-const circle = await createCrgTerrain(module, await road("circle_50m_left"), { name: "circle_50m_left", meshVisualization: false });
-info = circle.info();
-assert.deepEqual(info.uRange, [0, 313.8]);
-assert.ok(info.closed);
-assert.deepEqual(circle.uvToXyz(313.8, 0).slice(0, 2), [4.0017482788618354e-04, -1.9999961709593586e-01]);
-const nodes = Array.from({ length: 1570 }, (_, i) => circle.uvToXyz(0.2 * i, 0));
-const centre = [0, 1].map(c => nodes.reduce((s, p) => s + p[c], 0) / 1570);
-const radius = nodes.reduce((s, p) => s + Math.hypot(p[0] - centre[0], p[1] - centre[1]), 0) / 1570;
-assert.ok(Math.abs(radius - 314 / (2 * Math.PI)) < 1e-3, `radius ${radius}`);
-for (let k = 0; k < 40; k++) {
-    const [uk, vk] = [7.77 * k, -6 + 0.3 * k];
-    const [x, y] = circle.uvToXyz(uk, vk);
-    assert.ok(Math.abs(Math.hypot(x - centre[0], y - centre[1]) - (radius - vk)) < 1e-3);
-    const [uu, vv] = circle.xyToUv(x, y);
-    close(uu, uk, TOL, "u"); close(vv, vk, TOL, "v");
-}
-const line = circle.getRoadCenterLine();
-assert.equal(line.length, 104);
-assert.deepEqual(line[103], line[0]);
-assert.equal(line[0][2], 0.2);
-// The left edge (v = 6) lies inside the left turn, the right edge outside;
-// the compiled class swaps them (CRGTerrain.cpp:390, 394).
-const left = circle.getRoadBoundaryLeft(), right = circle.getRoadBoundaryRight();
-assert.equal(left.length, 104);
-const line0 = Math.hypot(nodes[0][0] - centre[0], nodes[0][1] - centre[1]);
-for (const k of [0, 17, 60]) {
-    assert.ok(Math.abs(Math.hypot(left[k][0] - centre[0], left[k][1] - centre[1]) - (line0 - 6)) < 1e-3);
-    assert.ok(Math.abs(Math.hypot(right[k][0] - centre[0], right[k][1] - centre[1]) - (line0 + 6)) < 1e-3);
-}
-circle.setCompiledQuirks(true);
-assert.deepEqual(circle.getRoadBoundaryLeft()[17], right[17]);
-assert.deepEqual(circle.getRoadBoundaryRight()[17], left[17]);
-circle.setCompiledQuirks(false);
-const mesh = circle.getMesh();
-assert.equal(mesh.vertices.length, 1570 * 61);
-assert.deepEqual(mesh.vertices[1569 * 61 + 7], mesh.vertices[7]);
-assert.deepEqual(mesh.faces.slice(0, 2), [[0, 61, 1], [1, 61, 62]]);
-assert.equal(mesh.faces.length, 2 * 1569 * 60);
-assert.deepEqual(circle.exportMeshWavefront(), {});
-assert.deepEqual(Object.keys(circle.exportCurvesPovray()), ["circle_50m_left_left.inc", "circle_50m_left_right.inc"]);
-assert.deepEqual(circle.roadsidePosts(), []);
-circle.setRoadsidePostDistance(25);
-const posts = circle.roadsidePosts();
-assert.equal(posts.length, 12);
-for (const [l, r] of posts) {
-    assert.ok(Math.abs(Math.hypot(l[0] - centre[0], l[1] - centre[1]) - (radius - 6.1)) < 1e-3);
-    assert.ok(Math.abs(Math.hypot(r[0] - centre[0], r[1] - centre[1]) - (radius + 6.1)) < 1e-3);
-}
-assert.throws(() => circle.setRoadsidePostDistance(NaN));
-assert.equal(circle.roadsidePosts().length, 12);
-
-// Banked and sloped, minimalist and double files.
-const straight = await createCrgTerrain(module, await road("handmade_straight"));
-assert.equal(straight.info().startHeading, 0);
-assert.deepEqual(straight.info().startPosition, { position: [0, 0, 0], rotation: [1, 0, 0, 0] });
-// The circle starts at the origin, heading along its first segment.
-const start = circle.info();
-// reference_line_start_phi of the header.
-assert.equal(start.startHeading, 1.5767993927001953);
-assert.deepEqual(start.startPosition.position, circle.uvToXyz(0, 0));
-assert.deepEqual(start.startPosition.rotation, [Math.cos(start.startHeading / 2), 0, 0, Math.sin(start.startHeading / 2)]);
-const minimal = await createCrgTerrain(module, await road("handmade_straight_minimalist"));
-const double = await createCrgTerrain(module, await road("handmade_straight_double"));
-const banked = await createCrgTerrain(module, await road("handmade_curved_banked_sloped"));
-const curved = await createCrgTerrain(module, await road("handmade_curved"));
-const curvedMinimal = await createCrgTerrain(module, await road("handmade_curved_minimalist"));
-assert.deepEqual(curvedMinimal.info(), curved.info());
-// `*missing*` takes the nearest valid value of its cross section (records 7 and 8).
-assert.deepEqual([straight.uvToXyz(7, -1.5)[2], straight.uvToXyz(7, 1.5)[2], straight.uvToXyz(8, -1.5)[2]],
-    [Math.fround(0.0111111), Math.fround(0.0222222), Math.fround(0.0111111)]);
-assert.deepEqual(banked.info().uRange, [0, 22]);
-assert.equal(banked.uvToXyz(0, -1.5)[2], 0);
-for (let k = 0; k < 50; k++) {
-    const [uk, vk] = [0.44 * k, -1.5 + 0.06 * k];
-    assert.deepEqual(minimal.uvToXyz(uk, vk), straight.uvToXyz(uk, vk));
-    assert.deepEqual(curvedMinimal.uvToXyz(uk, vk), curved.uvToXyz(uk, vk));
-    assert.ok(Math.abs(double.uvToXyz(uk, vk)[2] - straight.uvToXyz(uk, vk)[2]) < 1e-7);
-}
 
 // Simplified mesh and the compiled quirk of CRGTerrain.cpp:160/459.
 const simple = await createCrgTerrain(module, halfroundBytes, { name: "h", simplified: true, meshVisualization: false });
@@ -156,25 +180,26 @@ simple.setTexture("normal", "normal.png");
 assert.deepEqual(simple.textures(), { diffuse: null, normal: "normal.png", roughness: null });
 assert.throws(() => simple.setTexture("bump", "x.png"));
 
-// Refusals: an x-referenced road, malformed headers; the road stays as it was.
+// Refusals: reference line x and y channels, an include, malformed headers;
+// the road stays as it was.
+const straight = await createCrgTerrain(module, await road("handmade_straight"));
 const before = straight.info();
 const text = new TextDecoder().decode(await road("handmade_straight"));
 const refuse = async bytes => {
-    assert.ok(!straight.wasm.crg_terrain_new(0, false, true));
+    assert.ok(!straight.wasm.crg_terrain_new(0, false, true, false));
     const name = new TextEncoder().encode("r");
     const buffer = new Uint8Array(straight.wasm.memory.buffer, straight.wasm.input_buffer(1 + bytes.length) >>> 0, 1 + bytes.length);
     buffer.set(name); buffer.set(bytes, 1);
-    assert.ok(!straight.wasm.crg_terrain_new(1, false, true));
+    assert.ok(!straight.wasm.crg_terrain_new(1, false, true, false));
     await assert.rejects(createCrgTerrain(module, bytes));
 };
-await refuse(await road("handmade_arc"));
-for (const [from, to] of [["REFERENCE_LINE_INCREMENT = 1.0", "REFERENCE_LINE_INCREMENT = 0"],
-    ["REFERENCE_LINE_INCREMENT = 1.0", "REFERENCE_LINE_INCREMENT = nan"], ["#:LRFI", "#:XXXX"],
-    ["REFERENCE_LINE_END_U     = 22.0", "REFERENCE_LINE_END_U     = 1e9"]]) {
+for (const [from, to] of [["D:long section 1,m", "D:reference line x,m\nD:reference line y,m\nD:long section 1,m"],
+    [STRAIGHT_ROAD, "$ROAD_CRG_FILE\nother.crg\n$\n$ROAD_CRG"], ["REFERENCE_LINE_INCREMENT = 1.0", "REFERENCE_LINE_INCREMENT = 0"],
+    ["REFERENCE_LINE_INCREMENT = 1.0", "REFERENCE_LINE_INCREMENT = nan"], ["D:long section 1,m", "D:long section 1,cm"],
+    ["$$$$$$$$10", "%%%%%%%%10"]]) {
     assert.ok(text.includes(from));
     await refuse(new TextEncoder().encode(text.replace(from, to)));
 }
-await refuse(new TextEncoder().encode(text.slice(0, -30)));
 assert.deepEqual(straight.info(), before);
 await assert.rejects(createCrgTerrain(module, halfroundBytes, { name: "x".repeat(257) }));
 await assert.rejects(createCrgTerrain(module, halfroundBytes, { bogus: 1 }));
@@ -223,9 +248,9 @@ const lrfi = (nodes, pad = 0, channels = 8) => {
 };
 const text1 = lrfi(1 << 18);
 const textRoad = await createCrgTerrain(module, text1, { name: "t" });
-assert.equal(textRoad.uvToXyz(1000, 0.5)[2], Math.fround(0.01));
+assert.equal(textRoad.uvToXyz(1000, 0.5).z, Math.fround(0.01));
 assert.ok(textRoad.wasm.memory.buffer.byteLength < 96 * MiB, `${textRoad.wasm.memory.buffer.byteLength}`);
 const cap = 24 * MiB;
 await createCrgTerrain(module, lrfi(1 << 18, cap - text1.length));
 await assert.rejects(createCrgTerrain(module, lrfi(1 << 18, cap - text1.length + 1)));
-console.log(`terrain_crg.mjs: ok, largest error ${largest.toExponential(3)}, memory ${(meshRoad.wasm.memory.buffer.byteLength / MiB).toFixed(1)} MiB`);
+console.log(`terrain_crg.mjs: ok, memory ${(meshRoad.wasm.memory.buffer.byteLength / MiB).toFixed(1)} MiB`);

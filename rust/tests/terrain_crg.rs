@@ -5,7 +5,7 @@
 //! rejections and the input limits.
 use chrono_rs::{
     math::Vec3,
-    terrain::{CrgRoad, CrgTerrain},
+    terrain::{CrgRoad, CrgTerrain, CRG_NORMAL_DELTA},
 };
 use std::collections::BTreeMap;
 
@@ -341,7 +341,6 @@ fn replay_matches_the_compiled_library_and_class() {
             _ => panic!("{what}"),
         }
     }
-    // Posts: every post of the rows, no more.
     for (kind, e) in &errors.0 {
         println!(
             "terrain-crg.csv kind {kind}: {} rows, largest error {e:.3e}",
@@ -587,4 +586,125 @@ fn mutated_files_never_panic() {
             );
         }
     }
+}
+
+#[test]
+fn terrain_queries_clamp_to_the_road_and_follow_the_c_plus_plus_normal() {
+    let mut terrain =
+        CrgTerrain::new(&file("halfround_10in"), "halfround_10in", false, true).unwrap();
+    assert_eq!([terrain.length(), terrain.width()], [100., 6.]);
+    // Beyond the edge the height of the edge.
+    let edge = terrain.height(Vec3::new(50.03, 3., 0.));
+    assert_eq!(terrain.height(Vec3::new(50.03, 9., 5.)), edge);
+    let p = terrain.point(Vec3::new(50.03, 9., 5.));
+    assert!((p - Vec3::new(50.03, 3., edge)).norm() < 1e-12);
+    // The normal of the finite-difference plane.
+    let at = Vec3::new(50.0, 0.4, 0.);
+    let (z0, zf, zl) = (
+        terrain.height(at),
+        terrain.height(at + Vec3::new(CRG_NORMAL_DELTA, 0., 0.)),
+        terrain.height(at + Vec3::new(0., CRG_NORMAL_DELTA, 0.)),
+    );
+    let d = CRG_NORMAL_DELTA;
+    let expected = Vec3::new(-(zf - z0) * d, -(zl - z0) * d, d * d).normalized();
+    // The class takes (50 + d) - 50, which rounds d: 1.6e-14 apart here on
+    // the steep side of the half round.
+    let got = terrain.normal(at).unwrap();
+    assert!((got - expected).norm() < 1e-13, "{got:?} {expected:?}");
+    assert_eq!(terrain.coefficient_friction(at), 0.8);
+    assert!(!terrain.set_friction(f32::NAN));
+    assert!(terrain.set_friction(0.6));
+    assert_eq!(terrain.coefficient_friction(at), 0.6);
+    terrain.register_friction_functor(Some(std::sync::Arc::new(|p: Vec3| p.x as f32 * 0.01)));
+    assert_eq!(terrain.coefficient_friction(at), 0.5);
+    let (start, rotation) = terrain.start_position();
+    assert_eq!(start, Vec3::ZERO);
+    assert_eq!(rotation, chrono_rs::math::Quat::IDENTITY);
+    assert_eq!(terrain.start_heading(), 0.);
+}
+
+#[test]
+fn curves_mesh_posts_and_exports_follow_generate_mesh() {
+    let mut circle =
+        CrgTerrain::new(&file("circle_50m_left"), "circle_50m_left", false, false).unwrap();
+    assert!(circle.is_closed());
+    let centre = circle.center_line().unwrap();
+    // floor(313.8 / 3) points, the last moved onto the first.
+    assert_eq!(centre.points().len(), 104);
+    assert_eq!(centre.point(103), centre.point(0));
+    assert_eq!(centre.point(0).unwrap().z, 0.2);
+    let left = circle.boundary_left().unwrap();
+    assert_eq!(left.point(103), left.point(0));
+    // The circle turns left: the left edge (v = 6) is inside, 6 m nearer the
+    // centre than the line, the right edge outside.
+    let nodes: Vec<[f64; 2]> = (0..1570)
+        .map(|i| circle.road().uv_to_xy(i as f64 * 0.2, 0.))
+        .collect();
+    let [cx, cy] = [0, 1].map(|c| nodes.iter().map(|p| p[c]).sum::<f64>() / 1570.);
+    let line = (nodes[0][0] - cx).hypot(nodes[0][1] - cy);
+    let distance = |p: Vec3| (p.x - cx).hypot(p.y - cy);
+    let right = circle.boundary_right().unwrap();
+    for k in [0, 17, 60] {
+        assert!((distance(left.point(k).unwrap()) - (line - 6.)).abs() < 1e-3);
+        assert!((distance(right.point(k).unwrap()) - (line + 6.)).abs() < 1e-3);
+    }
+    // The compiled class swaps them (CRGTerrain.cpp:390, 394).
+    let mut quirk = circle.clone();
+    quirk.set_compiled_quirks(true);
+    assert_eq!(quirk.boundary_left().unwrap().point(17), right.point(17));
+    assert_eq!(quirk.boundary_right().unwrap().point(17), left.point(17));
+    let mesh = circle.mesh().unwrap();
+    assert_eq!(mesh.mesh.vertices().len(), 1570 * 61);
+    // A closed road repeats its first row.
+    assert_eq!(mesh.mesh.vertices()[1569 * 61 + 7], mesh.mesh.vertices()[7]);
+    assert_eq!(mesh.mesh.faces()[0], [0, 61, 1]);
+    assert_eq!(mesh.mesh.faces()[1], [1, 61, 62]);
+    // Past the vertex limit of the Wavefront writer.
+    assert!(circle.export_mesh_wavefront().is_none());
+    assert_eq!(circle.export_curves_povray().unwrap().len(), 2);
+    assert!(circle.posts().is_empty());
+    assert!(circle.set_post_distance(25.));
+    let posts = circle.posts();
+    assert_eq!(posts.len(), 12);
+    let c = Vec3::new(cx, cy, 0.5);
+    let radius =
+        (circle.road().uv_to_xy(0., 0.)[0] - cx).hypot(circle.road().uv_to_xy(0., 0.)[1] - cy);
+    for [l, r] in posts {
+        assert!(
+            ((l - c).norm() - (radius - 6.1)).abs() < 1e-3
+                && ((r - c).norm() - (radius + 6.1)).abs() < 1e-3
+        );
+    }
+    assert!(circle.set_post_distance(1e9));
+    assert!(!circle.set_post_distance(f64::NAN));
+    let simple = CrgTerrain::new(&file("halfround_10in"), "halfround_10in", true, true).unwrap();
+    assert_eq!(simple.mesh().unwrap().mesh.vertices().len(), 10001 * 5);
+    // 80,000 triangles: past the Wavefront writer; the full mesh has 40,000.
+    assert!(simple.export_mesh_wavefront().is_none());
+    let full = CrgTerrain::new(&file("halfround_10in"), "halfround_10in", false, true).unwrap();
+    let (name, obj) = full.export_mesh_wavefront().unwrap();
+    assert_eq!(name, "halfround_10in_mesh.obj");
+    assert_eq!(obj.lines().filter(|l| l.starts_with("v ")).count(), 30003);
+    let (name, inc) = simple.export_mesh_povray().unwrap();
+    assert_eq!(name, "halfround_10in_mesh.inc");
+    assert!(inc.contains("halfround_10in_mesh"));
+    let mut t = simple.clone();
+    assert!(!t.set_texture(3, "a.png") && !t.set_texture(0, ""));
+    assert!(t.set_texture(1, "normal.png"));
+    assert_eq!(t.textures()[1].as_deref(), Some("normal.png"));
+    assert_eq!(simple.visualization(), [true, true]);
+}
+
+#[test]
+fn compiled_quirks_drop_the_mesh_of_simplify_mesh_without_visualization() {
+    // CRGTerrain.cpp:160 fills the five simplified sections only with mesh
+    // visualization; :459 uses them whenever the mesh is simplified.
+    let mut t = CrgTerrain::new(&file("halfround_10in"), "halfround_10in", true, false).unwrap();
+    assert_eq!(t.visualization(), [false, false]);
+    assert_eq!(t.mesh().unwrap().mesh.vertices().len(), 10001 * 3);
+    t.set_compiled_quirks(true);
+    assert!(t.compiled_quirks() && t.mesh().is_none() && t.export_mesh_povray().is_none());
+    let mut both = CrgTerrain::new(&file("halfround_10in"), "halfround_10in", true, true).unwrap();
+    both.set_compiled_quirks(true);
+    assert_eq!(both.mesh().unwrap().mesh.vertices().len(), 10001 * 5);
 }

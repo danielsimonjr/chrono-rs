@@ -3,7 +3,7 @@
 //! output buffer, text back to the input buffer.
 use super::geometry::{DATA, INPUT};
 use crate::math::Vec3;
-use crate::terrain::CrgTerrain;
+use crate::terrain::{CrgRoad, CrgTerrain};
 use std::cell::RefCell;
 
 thread_local! {
@@ -32,20 +32,29 @@ fn text_out(text: String) -> usize {
 }
 
 /// `Initialize(file)` after `SimplifyMesh` and `UseMeshVisualization`: the
-/// input holds the name (`name_len` bytes, at most 256) then the file. False
-/// (the previous road kept) for a file the reader refuses.
+/// input holds the name (`name_len` bytes, at most 256) then the file.
+/// `compiled_quirks` reads the file with the compiled checks and sets the
+/// compiled quirks. False (the previous road kept) for a file the reader
+/// refuses.
 #[no_mangle]
 pub extern "C" fn crg_terrain_new(
     name_len: usize,
     simplified: bool,
     mesh_visualization: bool,
+    compiled_quirks: bool,
 ) -> bool {
     let terrain = INPUT.with_borrow(|bytes| {
         if name_len == 0 || name_len > MAX_CRG_NAME || name_len > bytes.len() {
             return None;
         }
         let name = std::str::from_utf8(&bytes[..name_len]).ok()?;
-        CrgTerrain::new(&bytes[name_len..], name, simplified, mesh_visualization)
+        let road = CrgRoad::parse_with(&bytes[name_len..], compiled_quirks)?;
+        Some(CrgTerrain::from_road(
+            road,
+            name,
+            simplified,
+            mesh_visualization,
+        ))
     });
     let ok = terrain.is_some();
     if ok {
@@ -65,13 +74,14 @@ pub extern "C" fn crg_terrain_compiled_quirks(on: bool) -> bool {
 
 /// u range, v range, increments, length, width, closed, start heading, start
 /// position, start rotation (w x y z), friction, mesh visualization,
-/// simplified, compiled quirks: 21 values.
+/// simplified, compiled quirks, the closed u range, verbose: 24 values.
 #[no_mangle]
 pub extern "C" fn crg_terrain_info() -> usize {
     let values = with_crg(|t| {
         let road = t.road();
         let (p, q) = t.start_position();
         let [vis, simple] = t.visualization();
+        let (_, close_min, close_max) = road.closed_track();
         Some(
             [road.u_range(), road.v_range(), road.increments()]
                 .concat()
@@ -94,6 +104,9 @@ pub extern "C" fn crg_terrain_info() -> usize {
                     f64::from(u8::from(vis)),
                     f64::from(u8::from(simple)),
                     f64::from(u8::from(t.compiled_quirks())),
+                    close_min,
+                    close_max,
+                    f64::from(u8::from(t.verbose())),
                 ])
                 .collect::<Vec<_>>(),
         )
@@ -101,8 +114,9 @@ pub extern "C" fn crg_terrain_info() -> usize {
     values.map_or(0, output)
 }
 
-/// GetHeight, GetPoint, GetNormal (NaN where it points down) and
-/// GetCoefficientFriction at a location: 8 values.
+/// GetHeight, GetPoint, GetNormal (NaN where it throws) and
+/// GetCoefficientFriction at a location, called in that order (each moves
+/// the search history): 8 values.
 #[no_mangle]
 pub extern "C" fn crg_terrain_query(x: f64, y: f64, z: f64) -> usize {
     let loc = Vec3::new(x, y, z);
@@ -110,12 +124,13 @@ pub extern "C" fn crg_terrain_query(x: f64, y: f64, z: f64) -> usize {
         return 0;
     }
     let values = with_crg(|t| {
+        let h = t.height(loc);
         let p = t.point(loc);
         let n = t
             .normal(loc)
             .unwrap_or(Vec3::new(f64::NAN, f64::NAN, f64::NAN));
         Some([
-            t.height(loc),
+            h,
             p.x,
             p.y,
             p.z,
@@ -128,26 +143,73 @@ pub extern "C" fn crg_terrain_query(x: f64, y: f64, z: f64) -> usize {
     values.map_or(0, output)
 }
 
-/// The road point (x, y, z) of road coordinates (u, v), unclamped.
+/// crgEvaluv2xy, crgEvaluv2z and crgEvaluv2pk at road coordinates (u, v),
+/// unclamped: x, y, 1 and z (0 and 0 where crgEvaluv2z refuses), phi,
+/// curvature: 6 values.
 #[no_mangle]
 pub extern "C" fn crg_terrain_uv_to_xyz(u: f64, v: f64) -> usize {
     if !(u.is_finite() && v.is_finite()) {
         return 0;
     }
     with_crg(|t| {
-        let [x, y] = t.road().uv_to_xy(u, v);
-        Some([x, y, t.road().uv_to_z(u, v)])
+        let road = t.road();
+        let [x, y] = road.uv_to_xy(u, v);
+        let z = road.uv_to_z(u, v);
+        let [phi, curvature] = road.uv_to_pk(u, v);
+        Some([
+            x,
+            y,
+            f64::from(u8::from(z.is_some())),
+            z.unwrap_or(0.),
+            phi,
+            curvature,
+        ])
     })
     .map_or(0, output)
 }
 
-/// Road coordinates (u, v) of a plane location, unclamped.
+/// Road coordinates (u, v) of a plane location (crgEvalxy2uv), unclamped;
+/// moves the search history.
 #[no_mangle]
 pub extern "C" fn crg_terrain_xy_to_uv(x: f64, y: f64) -> usize {
     if !(x.is_finite() && y.is_finite()) {
         return 0;
     }
     with_crg(|t| Some(t.road().xy_to_uv(x, y))).map_or(0, output)
+}
+
+/// EnableVerbose.
+#[no_mangle]
+pub extern "C" fn crg_terrain_enable_verbose(on: bool) -> bool {
+    with_crg(|t| {
+        t.enable_verbose(on);
+        Some(())
+    })
+    .is_some()
+}
+
+/// GetGround: fixed flag, collision flag (no shape), position xyz, mass and
+/// the length of the name, which goes to the input buffer: 7 values.
+#[no_mangle]
+pub extern "C" fn crg_terrain_ground() -> usize {
+    let body = with_crg(|t| t.ground());
+    body.map_or(0, |b| {
+        let name = text_out(b.name().into_owned());
+        let collides = b.radius > 0.
+            || b.cuboid.is_some()
+            || b.capsule.is_some()
+            || b.cylinder.is_some()
+            || b.mesh.is_some();
+        output([
+            f64::from(u8::from(b.fixed)),
+            f64::from(u8::from(collides)),
+            b.position.x,
+            b.position.y,
+            b.position.z,
+            b.mass(),
+            name as f64,
+        ])
+    })
 }
 
 /// `SetContactFrictionCoefficient`, rounded to `float`.
@@ -176,19 +238,15 @@ pub extern "C" fn crg_terrain_posts() -> usize {
     values.map_or(0, output)
 }
 
-/// Points of the centre line (0), left (1) or right (2) boundary, 3 values each.
+/// Points of the centre line (0), left (1) or right (2) boundary, 3 values
+/// each: the points GetRoadCenterLine and the boundary getters fit, NaN
+/// heights included.
 #[no_mangle]
 pub extern "C" fn crg_terrain_curve(kind: u32) -> usize {
     let values = with_crg(|t| {
-        let curve = match kind {
-            0 => t.center_line(),
-            1 => t.boundary_left(),
-            2 => t.boundary_right(),
-            _ => None,
-        }?;
         Some(
-            curve
-                .points()
+            t.curve_input(kind as usize)?
+                .into_iter()
                 .flat_map(|p| [p.x, p.y, p.z])
                 .collect::<Vec<_>>(),
         )
@@ -196,19 +254,17 @@ pub extern "C" fn crg_terrain_curve(kind: u32) -> usize {
     values.map_or(0, output)
 }
 
-/// GetMesh: the vertices per row, then x, y, z, u, v per vertex; the faces
-/// follow from the rows. 0 past the vertex limit.
+/// GetMesh: the vertices per row, then x, y, z, u, v per vertex, NaN
+/// heights included; the faces follow from the rows. 0 past the vertex
+/// limit, where a height evaluation fails and for the compiled quirk.
 #[no_mangle]
 pub extern "C" fn crg_terrain_mesh() -> usize {
     let values = with_crg(|t| {
-        let mesh = t.mesh()?;
-        let rows = mesh.mesh.faces().first().map_or(0, |f| f[1]);
+        let (vertices, uv, rows) = t.mesh_vertices()?;
         let mut values = Vec::new();
-        values
-            .try_reserve_exact(1 + 5 * mesh.mesh.vertices().len())
-            .ok()?;
+        values.try_reserve_exact(1 + 5 * vertices.len()).ok()?;
         values.push(rows as f64);
-        for (p, uv) in mesh.mesh.vertices().iter().zip(&mesh.uv) {
+        for (p, uv) in vertices.iter().zip(&uv) {
             values.extend([p.x, p.y, p.z, uv[0], uv[1]]);
         }
         Some(values)
