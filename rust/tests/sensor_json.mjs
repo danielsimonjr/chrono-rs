@@ -71,8 +71,6 @@ const optical = [
   {"Filter": "ChFilterRadarSavePC", "Data Path": "radar/"}, {"Filter": "ChFilterRadarAccess"},
   {"Filter": "ChFilterRadarXYZAccess"}]}`, false],
 ];
-// One turn rounded to single precision is one turn.
-const turn = fov => fov > 2 * Math.PI && Math.fround(fov) <= Math.fround(2 * Math.PI) ? 2 * Math.PI : fov;
 const filterNames = ["ChFilterCameraNoiseConstNormal", "ChFilterCameraNoisePixDep", "ChFilterLidarNoiseXYZI",
     "ChFilterVisualize", "ChFilterSave", "ChFilterSavePtCloud", "ChFilterGrayscale", "ChFilterR8Access",
     "ChFilterRGBA8Access", "ChFilterXYZIAccess", "ChFilterDIAccess", "ChFilterAccelAccess", "ChFilterGyroAccess",
@@ -94,7 +92,7 @@ for (const [k, [file, differs]] of optical.entries()) {
     } else if (s.template === "lidar") {
         assert.deepEqual([1, ...head, t.width, t.height, t.fov, t.maxElevation, t.minElevation, t.far, 0, t.sampleRadius,
             t.verticalDivergence, t.horizontalDivergence, t.returnMode, t.near],
-            [...r.slice(2, 8), turn(r[8]), ...r.slice(9)], `file ${k}`);
+            r.slice(2), `file ${k}`);
     } else {
         assert.deepEqual([2, ...head, t.width, t.height, t.fov, t.verticalFov, t.far, t.near], r.slice(2), `file ${k}`);
     }
@@ -104,6 +102,14 @@ for (const [k, [file, differs]] of optical.entries()) {
         expected[i].slice(1), `file ${k} filter ${i}`));
 }
 assert.equal(differing, 2);
+// The one turn of the lidar file is the f32 of the C++, 1.75e-7 rad above 2 pi, not 2 pi.
+{
+    const fov = (await readSensorJson(module, optical[3][0])).settings.fov;
+    assert.equal(fov, 6.2831854820251465);
+    assert.equal(fov, Math.fround(2 * Math.PI));
+    assert.ok(fov - 2 * Math.PI > 1.7e-7);
+    await assert.rejects(readSensorJson(module, optical[3][0].replace("6.28318530718", "6.2831858")), RangeError);
+}
 assert.equal((await readSensorJson(module, optical[1][0])).settings.lens, "fov");
 // A file without a filter list whose text holds "Filters" as a value is
 // read as natively; the export does not search the text for the key.
