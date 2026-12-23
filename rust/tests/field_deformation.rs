@@ -92,13 +92,9 @@ fn difference_bounds(
         let factor = (k * weight * det).abs();
         for (a, ba) in b.iter().enumerate() {
             for (e, be) in b.iter().enumerate() {
-                let mut sum = 0.;
-                for i in 0..6 {
-                    for (jj, col) in column.iter().enumerate() {
-                        sum += ba[i] * col * be[jj];
-                    }
-                }
-                bound[a * size + e] += factor * sum;
+                let left: f64 = ba.iter().sum();
+                let right: f64 = be.iter().zip(&column).map(|(b, c)| b * c).sum();
+                bound[a * size + e] += factor * left * right;
             }
         }
     }
