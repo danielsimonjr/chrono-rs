@@ -3542,6 +3542,31 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(handle >= 0);
             return handle;
         },
+        // ChLinkMotorLinearPosition with the FREE guide driven by a ChFunctionSetpoint, which starts at zero; command it
+        // with setPositionSetpoint before each step.
+        addLinearSetpointMotor(a, b, point, axis, recoverySpeed = .6) {
+            check(Number.isFinite(recoverySpeed));
+            const handle = wasm.motor_position_add(id(a), id(b), ...vector(point), ...vector(axis), 3, 0, 0, 0, 0,
+                recoverySpeed);
+            check(handle >= 0);
+            return handle;
+        },
+        setPositionSetpoint(handle, value) {
+            check(Number.isFinite(value) && wasm.motor_position_setpoint(index(handle, wasm.joint_count()), value));
+        },
+        // ChLinkMotorRotationAngle driven by a ChFunctionSetpoint: a lock revolute at the frame and an angle drive about
+        // its Z axis. Returns the drive; command it with setSteering (input in [-1, 1] times travel radians).
+        addAngleSetpointMotor(a, b, point, rotation, travel) {
+            check(rotation?.length === 4 && Array.from(rotation).every(Number.isFinite) && Number.isFinite(travel));
+            const handle = wasm.motor_angle_setpoint_add(id(a), id(b), ...vector(point), ...rotation, travel);
+            check(handle >= 0);
+            return handle;
+        },
+        // Correct toward the setpoint of the last step, as a ChSystem stepped by DoStepDynamics alone does.
+        setStaleResidual(handle, enabled) {
+            check(typeof enabled === "boolean");
+            check(wasm.drive_stale_residual(index(handle, wasm.joint_count()), enabled ? 1 : 0));
+        },
         // ChLinkMotorLinearForce: law(t) newtons along the guide's axis, applied at the point.
         addLinearMotorForce(guide, slider, point, axis, law) {
             const handle = wasm.motor_force_add(id(guide), id(slider), ...vector(point), ...vector(axis),

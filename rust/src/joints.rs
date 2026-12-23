@@ -722,6 +722,9 @@ pub(crate) fn project_stiff(
             inv.extend([1.0 / i.x, 1.0 / i.y, 1.0 / i.z]);
         }
     }
+    // ChSystem::AdvanceDynamics updates afresh before the step when an NSC
+    // system has contacts, so motors then load the residual of this pose.
+    let fresh = contacts.as_ref().is_some_and(|c| !c.hits.is_empty());
     let mut constraints = Vec::new();
     let mut drives = Vec::new();
     let mut sliders = Vec::new();
@@ -932,6 +935,7 @@ pub(crate) fn project_stiff(
                         settings.time,
                         dt,
                         settings.recovery_speed,
+                        fresh,
                         &mut constraints,
                     )
                     .map_err(|()| fail)?;

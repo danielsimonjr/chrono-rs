@@ -107,6 +107,8 @@ pub struct Drive {
     limit: Option<f64>,
     kind: Kind,
     work: Option<MotorWork>,
+    /// The residual of the last Update (see [Drive::set_stale_residual]).
+    stale: bool,
 }
 
 fn frames(a: usize, b: usize, bodies: &[Body]) -> Option<(Frame, Frame)> {
@@ -154,6 +156,7 @@ impl Drive {
             speed,
             limit,
             work: None,
+            stale: false,
             kind: Kind::Rotation,
         })
     }
@@ -245,6 +248,54 @@ impl Drive {
         Some(drive)
     }
 
+    /// Load the position residual of the last Update, as a ChSystem stepped with
+    /// DoStepDynamics alone does for ChLinkMotorRotationAngle and
+    /// ChLinkMotorLinearPosition: a setpoint that changed since the previous
+    /// step is then corrected toward its previous value while the row follows
+    /// the rate of the new one, until a step with NSC contacts updates afresh.
+    /// Off by default, which is the order of a caller that runs ChSystem::Update
+    /// after commanding the motor. Only for [Self::angular_steering] and for
+    /// [Self::linear_position] with a [MotorFunction::Setpoint]; returns false,
+    /// with the drive unchanged, for the others.
+    pub fn set_stale_residual(&mut self, enabled: bool) -> bool {
+        let allowed = matches!(
+            self.kind,
+            Kind::AngularSteering {
+                setpoint: Some(_),
+                ..
+            } | Kind::PositionLinear {
+                law: MotorFunction::Setpoint { .. },
+                ..
+            }
+        );
+        if allowed {
+            self.stale = enabled;
+        }
+        allowed
+    }
+
+    /// Whether the drive loads the residual of the last Update.
+    pub fn stale_residual(&self) -> bool {
+        self.stale
+    }
+
+    /// Command a linear position motor whose law is a [MotorFunction::Setpoint]
+    /// for the next step (metres), as ChFunctionSetpoint::SetSetpoint does. The
+    /// rate is the backward difference over the last step. Returns false, with
+    /// the drive unchanged, for another drive or a value that is not finite.
+    pub fn set_position_setpoint(&mut self, setpoint: f64) -> bool {
+        match &mut self.kind {
+            Kind::PositionLinear {
+                law: MotorFunction::Setpoint { value, .. },
+                ..
+            } if setpoint.is_finite() => {
+                *value = setpoint;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Integrated displacement command in metres for a tracked linear motor.
     pub fn linear_target(&self) -> Option<f64> {
         match self.kind {
@@ -264,6 +315,15 @@ impl Drive {
                 setpoint: Some(setpoint),
                 ..
             } => *setpoint = Setpoint { input: *input, dt },
+            Kind::PositionLinear {
+                law:
+                    MotorFunction::Setpoint {
+                        value,
+                        last,
+                        dt: step,
+                    },
+                ..
+            } => (*last, *step) = (*value, dt),
             _ => {}
         }
     }
@@ -457,6 +517,7 @@ impl Drive {
             speed: 0.0,
             limit: None,
             work: None,
+            stale: false,
             kind: Kind::Gear {
                 axis_b: local_axis(second, world_axis_b)?,
                 ratio,
@@ -537,6 +598,10 @@ impl Drive {
         true
     }
 
+    /// Append the row of the drive. `fresh` says that ChSystem ran an Update
+    /// at the start of the step (an NSC system with contacts does), which
+    /// overrides [Self::set_stale_residual] for that step.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn append(
         &self,
         previous: &[Body],
@@ -544,6 +609,7 @@ impl Drive {
         time: f64,
         dt: f64,
         global_limit: Option<f64>,
+        fresh: bool,
         constraints: &mut Vec<Constraint>,
     ) -> Result<(), ()> {
         let (first, second) = frames(self.a, self.b, previous).ok_or(())?;
@@ -557,8 +623,14 @@ impl Drive {
             recovery_speed,
         } = self.kind
         {
-            // C = z - f(t) and Ct = -f'(t), both at the start of the step.
-            let [target, rate] = law.sample(time).ok_or(())?;
+            // C = z - f(t) and Ct = -f'(t), both at the start of the step. A
+            // setpoint keeps in C the value of the last Update.
+            let [mut target, rate] = law.sample(time).ok_or(())?;
+            if let MotorFunction::Setpoint { last, dt: step, .. } = law {
+                if step > 0. && self.stale && !fresh {
+                    target = last;
+                }
+            }
             let error =
                 (second.transform_point(local_b) - first.transform_point(local_a)).dot(n) - target;
             let limit = global_limit.unwrap_or(recovery_speed);
@@ -603,7 +675,11 @@ impl Drive {
                 Some(last) if last.dt > 0. => travel * (input - last.input) / last.dt,
                 _ => 0.,
             };
-            let half = 0.5 * (state.displacement - state.target);
+            let held = match setpoint {
+                Some(last) if last.dt > 0. && self.stale && !fresh => travel * last.input,
+                _ => state.target,
+            };
+            let half = 0.5 * (state.displacement - held);
             let limit = global_limit.unwrap_or(ANGULAR_RECOVERY_SPEED);
             let speed = (rate - 2. * (half.sin() / dt).clamp(-limit, limit)) / half.cos();
             if !speed.is_finite() {
