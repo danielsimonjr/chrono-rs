@@ -905,6 +905,8 @@ for (const path of [
     "src/chrono_vehicle/wheeled_vehicle/vehicle/WheeledTrailer.h",
     "src/chrono_vehicle/wheeled_vehicle/steering/ChRackPinion.h",
     "src/chrono_vehicle/wheeled_vehicle/steering/ChRotaryArm.h",
+    "src/chrono_sensor/ChApiSensor.h",
+    "src/chrono_sensor/sensors/ChSensorBuffer.h",
     "src/chrono_sensor/sensors/ChSensor.h",
     "src/chrono_sensor/filters/ChFilter.h",
     "src/chrono_sensor/filters/ChFilterAccess.h",

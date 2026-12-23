@@ -468,6 +468,7 @@ test evidence can still have an implementation.
 | [ChROSLidarHandler.h](ChROSLidarHandler.h.tsv) | 10 | 3 | 3 | 3 |
 | [ChROSMagnetometerHandler.h](ChROSMagnetometerHandler.h.tsv) | 6 | 1 | 1 | 1 |
 | [ChROSDriverInputsHandler.h](ChROSDriverInputsHandler.h.tsv) | 5 | 1 | 1 | 1 |
+| [ChApiSensor.h](ChApiSensor.h.tsv) | 3 | 2 | 2 | 2 |
 | [ChDynamicsManager.h](ChDynamicsManager.h.tsv) | 5 | 0 | 0 | 0 |
 | [ChFilter.h](ChFilter.h.tsv) | 12 | 8 | 8 | 8 |
 | [ChFilterAccess.h](ChFilterAccess.h.tsv) | 14 | 0 | 2 | 0 |
@@ -503,6 +504,7 @@ test evidence can still have an implementation.
 | [ChRadarSensor.h](ChRadarSensor.h.tsv) | 21 | 11 | 11 | 11 |
 | [ChSegmentationCamera.h](ChSegmentationCamera.h.tsv) | 15 | 8 | 11 | 11 |
 | [ChSensor.h](ChSensor.h.tsv) | 33 | 8 | 14 | 10 |
+| [ChSensorBuffer.h](ChSensorBuffer.h.tsv) | 24 | 7 | 7 | 7 |
 | [ChTachometerSensor.h](ChTachometerSensor.h.tsv) | 8 | 0 | 4 | 0 |
 | [ChGPSUtils.h](ChGPSUtils.h.tsv) | 6 | 0 | 4 | 2 |
 | [ChSensorUtils.h](ChSensorUtils.h.tsv) | 6 | 6 | 6 | 6 |
@@ -699,7 +701,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 15039 | 4632 | 5471 | 4925 |
+| **All reviewed declarations** | 15066 | 4641 | 5480 | 4934 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
