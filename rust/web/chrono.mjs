@@ -3273,6 +3273,16 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         smc() {
             return smcResult(wasm, wasm.smc?.());
         },
+        // ChSystemSMC::SetContactForceTorqueAlgorithm with ChContactForcePhysicalSMC: "hooke" or "hertz" use the
+        // kn, kt, gn and gt of setSmcMaterial as given; null restores the default force. Needs setSmc first.
+        setSmcForceLaw(law) {
+            const code = { hooke: 1, hertz: 2 }[law] ?? (law === null ? 0 : -1);
+            check(code >= 0 && wasm.set_smc_force_law?.(code));
+        },
+        smcForceLaw() {
+            check(typeof wasm.smc_force_law === "function");
+            return [null, "hooke", "hertz"][wasm.smc_force_law()];
+        },
         setFriction(coefficient, slipSpeed = 0.2) {
             check([coefficient, slipSpeed].every(Number.isFinite) && wasm.friction(coefficient, slipSpeed));
         },

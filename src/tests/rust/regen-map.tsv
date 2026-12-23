@@ -315,6 +315,7 @@ fea-smc-laws.csv	fea-smc-laws		cpp.csv
 fea-smc-linked.csv	fea-smc-linked		cpp.csv
 fea-smc.csv	fea-smc		cpp.csv
 smc-physical.csv	smc-physical		cpp.csv
+smc-physical-step.csv	smc-physical-step		smc-physical-step.csv
 fea-spring.csv	fea-spring		cpp.csv
 fea-static-bodies.csv	fea-static-bodies		cpp.csv
 fea-static-body.csv	fea-static-body		cpp.csv

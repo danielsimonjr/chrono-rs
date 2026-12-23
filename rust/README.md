@@ -180,7 +180,8 @@ const force = law.evaluate({ law: "hooke", tangential: "oneStep", step: 0.01, kn
 ```
 
 - The normal force is `s · max(0, kn δ − gn vn)` with `s = 1` (Hooke) or `√δ` (Hertz); the friction `min(s (kt h + gt) |vt|, μ · normal)` acts from the slip threshold on (default 1e-4 m/s, never below machine epsilon), with `h = step` for `"oneStep"` and 0 for `"none"`.
-- The coefficients are rounded to float as in ChContactMaterialCompositeSMC. The call throws, in the C++ order, for a negative `mu`, a non-positive `kn`, a negative `gn`, `kt` or `gt`, any adhesion, rolling or spinning value, or `"multiStep"`. Inputs that are not finite throw as well. The law is not yet selectable for the rigid SMC step.
+- The coefficients are rounded to float as in ChContactMaterialCompositeSMC. The call throws, in the C++ order, for a negative `mu`, a non-positive `kn`, a negative `gn`, `kt` or `gt`, any adhesion, rolling or spinning value, or `"multiStep"`. Inputs that are not finite throw as well.
+- `world.setSmcForceLaw("hooke" | "hertz" | null)` after `setSmc` installs the law in the rigid SMC step, as `ChSystemSMC::SetContactForceTorqueAlgorithm` does (Rust: `System::set_smc_force_law`). Each body's `setSmcMaterial` coefficients combine to their means and the friction to the smaller value; `oneStep` and `slipThreshold` of `setSmc` choose the tangential model and threshold. A step with adhesion on both surfaces fails and leaves the state as it was. `bash src/tests/rust/smc-physical-step.sh BUILD OUT` writes the table of 2,000 compiled steps of a sphere on a box (sliding into rolling, rolling under tilted gravity, backspin, a 0.5 m/s threshold, a bounce); native and Wasm replays agree with it to 2.6e-12.
 
 ### Non-smooth rigid contact
 

@@ -6,7 +6,7 @@ mod hydraulic;
 use super::contact_work::{read_contact_work, write_contact_work, CONTACT_WORK_TAG};
 use super::{
     nonnegative, Body, BodyAccumulator, ContactCompliance, Cuboid, HertzMaterial, Material,
-    MeshContactMode, Nsc, Smc, SmcAdhesion, SmcMaterial, SmcModel, Spring, System,
+    MeshContactMode, Nsc, PhysicalSmcLaw, Smc, SmcAdhesion, SmcMaterial, SmcModel, Spring, System,
 };
 use crate::{
     archive::{Reader, Writer},
@@ -42,6 +42,7 @@ const TSDA_TAG: [u8; 4] = *b"TS01";
 const SCM_TAG: [u8; 4] = *b"SC01";
 const HERTZ_TAG: [u8; 4] = *b"HZ01";
 const SMC_TAG: [u8; 4] = *b"SM01";
+const SMC_FORCE_TAG: [u8; 4] = *b"SP01";
 const MESH_MODE_TAG: [u8; 4] = *b"MC01";
 const MOTION_TAG: [u8; 4] = *b"MO01";
 const ACCUMULATOR_TAG: [u8; 4] = *b"AC01";
@@ -2254,6 +2255,15 @@ impl System {
                 }
             }
         }
+        if let Some(law) = self.smc_force {
+            for byte in SMC_FORCE_TAG {
+                w.u8(byte)?;
+            }
+            w.u8(match law {
+                PhysicalSmcLaw::Hooke => 0,
+                PhysicalSmcLaw::Hertz => 1,
+            })?;
+        }
         // Auto is encoded by omission, even if the system has mesh colliders.
         let mode = match self.mesh_contact_mode {
             MeshContactMode::Auto => None,
@@ -2545,6 +2555,7 @@ impl System {
             SCM_TAG,
             HERTZ_TAG,
             SMC_TAG,
+            SMC_FORCE_TAG,
             MESH_MODE_TAG,
             MOTION_TAG,
             ACCUMULATOR_TAG,
@@ -2806,6 +2817,16 @@ impl System {
                         body.smc_material = material;
                         Some(())
                     })?;
+                }
+                SMC_FORCE_TAG => {
+                    let law = match r.u8()? {
+                        0 => PhysicalSmcLaw::Hooke,
+                        1 => PhysicalSmcLaw::Hertz,
+                        _ => return None,
+                    };
+                    if !system.set_smc_force_law(Some(law)) {
+                        return None;
+                    }
                 }
                 MESH_MODE_TAG => {
                     system.mesh_contact_mode = match r.u8()? {

@@ -7,8 +7,8 @@ use crate::{
     kinematics::MovingFrame,
     math::{Frame, Quat},
     physics::{
-        ContactCompliance, ContactResistance, HertzMaterial, Smc, SmcAdhesion, SmcMaterial,
-        SmcModel, Spring, System,
+        ContactCompliance, ContactResistance, HertzMaterial, PhysicalSmcLaw, Smc, SmcAdhesion,
+        SmcMaterial, SmcModel, Spring, System,
     },
 };
 
@@ -849,6 +849,29 @@ pub(super) fn decode_smc(
         effective_radius: (effective_radius != 0.).then_some(effective_radius),
     };
     Ok(Some(settings))
+}
+
+/// `ChSystemSMC::SetContactForceTorqueAlgorithm`: 0 restores the default force, 1 installs
+/// ChContactForcePhysicalSMC with the Hooke law and 2 with the Hertz law. Rejected while SMC is disabled.
+#[no_mangle]
+pub extern "C" fn set_smc_force_law(law: u32) -> bool {
+    let law = match law {
+        0 => None,
+        1 => Some(PhysicalSmcLaw::Hooke),
+        2 => Some(PhysicalSmcLaw::Hertz),
+        _ => return false,
+    };
+    WORLD.with_borrow_mut(|world| world.set_smc_force_law(law))
+}
+
+/// The code of set_smc_force_law in effect.
+#[no_mangle]
+pub extern "C" fn smc_force_law() -> u32 {
+    WORLD.with_borrow(|world| match world.smc_force_law() {
+        None => 0,
+        Some(PhysicalSmcLaw::Hooke) => 1,
+        Some(PhysicalSmcLaw::Hertz) => 2,
+    })
 }
 
 /// Return the seven set_smc arguments in order, or zero values when disabled.

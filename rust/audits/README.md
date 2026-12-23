@@ -420,7 +420,7 @@ test evidence can still have an implementation.
 | [ChShaftsTorsionSpring.h](ChShaftsTorsionSpring.h.tsv) | 11 | 3 | 3 | 3 |
 | [ChSystem.h](ChSystem.h.tsv) | 51 | 0 | 0 | 0 |
 | [ChSystemNSC.h](ChSystemNSC.h.tsv) | 10 | 2 | 8 | 7 |
-| [ChSystemSMC.h](ChSystemSMC.h.tsv) | 26 | 9 | 9 | 9 |
+| [ChSystemSMC.h](ChSystemSMC.h.tsv) | 26 | 7 | 7 | 7 |
 | [ChUpdateFlags.h](ChUpdateFlags.h.tsv) | 15 | 0 | 0 | 0 |
 | [ChArchive.h](ChArchive.h.tsv) | 189 | 115 | 120 | 115 |
 | [ChArchiveASCII.h](ChArchiveASCII.h.tsv) | 22 | 22 | 22 | 22 |
@@ -1166,7 +1166,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 23735 | 8804 | 10490 | 9674 |
+| **All reviewed declarations** | 23735 | 8802 | 10488 | 9672 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

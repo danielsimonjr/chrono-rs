@@ -338,6 +338,74 @@ pub(crate) fn surface_force(
     result.is_finite().then_some(result)
 }
 
+/// The force on B of `ChContactForcePhysicalSMC` installed with `ChSystemSMC::SetContactForceTorqueAlgorithm`, for
+/// the relative witness velocity B minus A. The composite follows ChContactMaterialCompositeSMC under the default
+/// strategy: the means of `kn`, `kt`, `gn` and `gt`, the smaller friction (0.6 when a body sets none) and the smaller
+/// adhesions. The model and the use of material properties in `settings` are not read; `one_step` selects OneStep
+/// or None, and the step `dt` in s is the history of OneStep.
+pub(super) fn physical_force(
+    law: super::PhysicalSmcLaw,
+    settings: Smc,
+    a: &Body,
+    b: &Body,
+    contact: Contact,
+    relative: Vec3,
+    dt: f64,
+) -> Result<Vec3, super::PhysicalSmcError> {
+    use super::contact_material::{CompositionStrategy, DefaultComposition};
+    use super::physical_smc::{PhysicalSmcComposite, PhysicalSmcSettings, TangentialModel};
+    let s = DefaultComposition;
+    let (x, y) = (a.smc_material, b.smc_material);
+    let pair = |f: fn(&DefaultComposition, f32, f32) -> f32, u: f64, v: f64| {
+        f64::from(f(&s, u as f32, v as f32))
+    };
+    let friction = |m: super::Material| m.friction.unwrap_or(0.6);
+    let composite = PhysicalSmcComposite {
+        kn: pair(
+            DefaultComposition::combine_stiffness_coefficient,
+            x.kn,
+            y.kn,
+        ),
+        kt: pair(
+            DefaultComposition::combine_stiffness_coefficient,
+            x.kt,
+            y.kt,
+        ),
+        gn: pair(DefaultComposition::combine_damping_coefficient, x.gn, y.gn),
+        gt: pair(DefaultComposition::combine_damping_coefficient, x.gt, y.gt),
+        mu: pair(
+            DefaultComposition::combine_friction,
+            friction(a.material),
+            friction(b.material),
+        ),
+        adhesion: pair(DefaultComposition::combine_cohesion, x.adhesion, y.adhesion),
+        adhesion_dmt: pair(
+            DefaultComposition::combine_adhesion_multiplier,
+            x.adhesion_dmt,
+            y.adhesion_dmt,
+        ),
+        ..PhysicalSmcComposite::default()
+    };
+    let physical = PhysicalSmcSettings {
+        tangential: if settings.one_step {
+            TangentialModel::OneStep
+        } else {
+            TangentialModel::None
+        },
+        slip_threshold: settings.slip_threshold,
+        step: dt,
+    };
+    super::physical_smc_force(
+        law,
+        physical,
+        composite,
+        contact.normal,
+        Vec3::ZERO,
+        relative,
+        -contact.depth,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

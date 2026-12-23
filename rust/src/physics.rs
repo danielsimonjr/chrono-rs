@@ -976,6 +976,7 @@ pub struct System {
     applied: Option<applied::Applied>,
     pub(crate) nsc: Option<Nsc>,
     smc: Option<Smc>,
+    smc_force: Option<PhysicalSmcLaw>,
 }
 
 impl Default for System {
@@ -1047,6 +1048,7 @@ impl System {
             applied: None,
             nsc: None,
             smc: None,
+            smc_force: None,
         }
     }
 
@@ -1064,16 +1066,38 @@ impl System {
 
     /// Select a smooth contact law. Clear NSC before enabling SMC.
     /// Invalid settings leave the active law unchanged.
+    /// Disabling SMC also removes the force law of [Self::set_smc_force_law].
     pub fn set_smc(&mut self, settings: Option<Smc>) -> bool {
         if settings.is_some_and(|s| self.nsc.is_some() || !s.valid()) {
             return false;
         }
         self.smc = settings;
+        if settings.is_none() {
+            self.smc_force = None;
+        }
         true
     }
 
     pub fn smc(&self) -> Option<Smc> {
         self.smc
+    }
+
+    /// `ChSystemSMC::SetContactForceTorqueAlgorithm` with a `ChContactForcePhysicalSMC` of the given law, or the
+    /// default ChContactSMC force with `None`. The physical law uses the `kn`, `kt`, `gn` and `gt` of each body's
+    /// [SmcMaterial] as given, without masses or effective radius, and the `one_step` and `slip_threshold` of the
+    /// active [Smc] settings. Rejected, with the state unchanged, while SMC is disabled. A step whose composite
+    /// has adhesion, a nonpositive `kn` or a negative coefficient fails with [Error::InvalidBody], where C++ throws.
+    pub fn set_smc_force_law(&mut self, law: Option<PhysicalSmcLaw>) -> bool {
+        if law.is_some() && self.smc.is_none() {
+            return false;
+        }
+        self.smc_force = law;
+        true
+    }
+
+    /// The force law of [Self::set_smc_force_law].
+    pub fn smc_force_law(&self) -> Option<PhysicalSmcLaw> {
+        self.smc_force
     }
 
     /// Use hard contact impulses. Passing None restores the existing penalty
@@ -1978,7 +2002,10 @@ impl System {
             let va = a.velocity + a.angular_velocity.cross(ra);
             let vb = b.velocity + b.angular_velocity.cross(rb);
             let relative = vb - va;
-            let force = if let Some(settings) = self.smc {
+            let force = if let (Some(settings), Some(law)) = (self.smc, self.smc_force) {
+                smc::physical_force(law, settings, a, b, c, relative, dt)
+                    .map_err(|_| Error::InvalidBody)?
+            } else if let Some(settings) = self.smc {
                 smc::force(settings, a, b, c, relative, dt).ok_or(Error::InvalidBody)?
             } else {
                 let speed = c.normal.dot(relative);
