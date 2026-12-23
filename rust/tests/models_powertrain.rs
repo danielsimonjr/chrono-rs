@@ -214,27 +214,6 @@ fn shaft_rows() -> Vec<Vec<f64>> {
     rows
 }
 
-// The text of `json` with the value of `key` (an array) replaced by `value`.
-fn replace_array(json: &str, key: &str, value: &str) -> String {
-    let start = json.find(&format!("\"{key}\":")).unwrap() + key.len() + 3;
-    let mut depth = 0;
-    let end = start
-        + json[start..]
-            .char_indices()
-            .find(|&(_, c)| {
-                depth += match c {
-                    '[' => 1,
-                    ']' => -1,
-                    _ => 0,
-                };
-                depth == 0
-            })
-            .unwrap()
-            .0
-        + 1;
-    format!("{}{value}{}", &json[..start], &json[end..])
-}
-
 fn array<'a>(json: &'a str, key: &str) -> &'a str {
     let start = json.find(&format!("\"{key}\":")).unwrap() + key.len() + 3;
     let end = start + json[start..].find("]]").unwrap() + 2;
