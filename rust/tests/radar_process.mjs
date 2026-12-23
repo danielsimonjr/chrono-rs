@@ -66,7 +66,7 @@ const scaled = (a, b, scale, what) => {
     return n;
 };
 for (const [, s, count, invalid, clusterCount] of rows.filter(r => r[0] === 0)) {
-    const out = await processRadarReturns(source, scan(s));
+    const out = await processRadarReturns(source, scan(s), { compiledQuirks: true });
     assert.deepEqual([out.points.length, out.invalid, out.clusters.length], [count, invalid, clusterCount], `scan ${s}`);
     for (const r of rows.filter(r => r[0] === 1 && r[1] === s)) {
         const p = out.points[r[2]];
@@ -98,6 +98,16 @@ const s0 = scan(0);
 for (const options of [{ epsilon: 0 }, { epsilon: NaN }, { minNeighbors: 0 }, { minNeighbors: 2 ** 21 + 1 }]) {
     await assert.rejects(processRadarReturns(source, s0, options), RangeError);
 }
+// Scan 6: the inclusive default also keeps return 2, at exactly 1 m in front
+// of the plane of return 0, which the compiled tree skips.
+{
+    const inclusive = await processRadarReturns(source, scan(6));
+    assert.deepEqual(inclusive.points.map(p => p.ray), [1, 2]);
+    assert.deepEqual([inclusive.invalid, inclusive.clusters.length, inclusive.clusters[0].count], [1, 1, 2]);
+    const compiled = await processRadarReturns(source, scan(6), { compiledQuirks: true });
+    assert.deepEqual(compiled.points.map(p => p.ray), [1]);
+    await assert.rejects(processRadarReturns(source, scan(6), { compiledQuirks: "yes" }), RangeError);
+}
 await assert.rejects(processRadarReturns(source, [{ ...s0[0], body: null }]), RangeError);
 await assert.rejects(processRadarReturns(source, [{ ...s0[0], velocity: [Infinity, 0, 0] }]), RangeError);
 // One bin of returns 3 m apart along the axis, sampled to a tenth.
@@ -118,20 +128,33 @@ assert.deepEqual(await processRadarReturns(source, []), { invalid: 0, points: []
         for (let i = 0; i < count; i++) view[9 * i + 7] = -1;
     };
     rowsOfMisses(2 ** 18 + 1);
-    assert.equal(raw.radar_process(1, 1), 0);
+    assert.equal(raw.radar_process(1, 1, 0), 0);
     rowsOfMisses(2 ** 18);
-    assert.equal(raw.radar_process(1, 1), 3);
+    assert.equal(raw.radar_process(1, 1, 2), 0);
+    assert.equal(raw.radar_process(1, 1, 0), 3);
 }
 console.log(`${checked} rows, largest error ${largest} f32 steps, ${largestMean} steps of the mean`);
 
 // DBSCAN::Run on the ten points of the generator, including an empty input
 // and a zero minimum, which return FAILED and no cluster in C++.
 const line = Array.from({ length: 9 }, (_, i) => [0.5 * (i % 5), Math.floor(i / 5), 0]).concat([[0.5, 0, 0]]);
-for (const [, c, epsilon, minimum, , count] of rows.filter(r => r[0] === 4)) {
-    const clusters = await radarDbscan(source, c === 4 ? [] : line, { epsilon, minimum });
+// Case 7: point 1 at exactly epsilon behind the plane x = 0 of point 0 as seen
+// from point 2. The compiled tree drops it, the inclusive default keeps it, as
+// point 8 of the second line in cases 0 and 1.
+const plane = [[0, 5, 5], [0, 0, 0], [-1, 0, 0]];
+const dbscanCases = rows.filter(r => r[0] === 4);
+assert.equal(dbscanCases.length, 8);
+for (const [, c, epsilon, minimum, , count] of dbscanCases) {
+    const points = c === 4 ? [] : c === 7 ? plane : line;
+    const clusters = await radarDbscan(source, points, { epsilon, minimum, compiledQuirks: true });
     assert.equal(clusters.length, count, `case ${c}`);
     const expected = rows.filter(r => r[0] === 5 && r[1] === c).map(r => r.slice(2));
     assert.deepEqual(clusters.flatMap((m, k) => m.map((p, j) => [k, j, p])), expected, `case ${c}`);
+    const inclusive = await radarDbscan(source, points, { epsilon, minimum });
+    const documented = { 0: [[0, 9, 1, 2, 3, 4], [5, 6, 7, 8]], 1: [[0, 9, 1, 2, 3], [6, 7]], 7: [[1, 2]] };
+    assert.deepEqual(inclusive, documented[c] ?? clusters, `case ${c}`);
+    if (c in documented) assert.notDeepEqual(inclusive, clusters, `case ${c}`);
 }
+await assert.rejects(radarDbscan(source, plane, { compiledQuirks: 1 }), RangeError);
 await assert.rejects(radarDbscan(source, line, { epsilon: NaN }), RangeError);
 await assert.rejects(radarDbscan(source, Array(2 ** 18 + 1).fill([0, 0, 0])), RangeError);

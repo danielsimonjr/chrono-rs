@@ -6,6 +6,6 @@ Clone() const	34	missing	missing	missing — No virtual clone API.
 GetTrajectory() const	37	missing	missing	missing — No line getter.
 SetTrajectory(std::shared_ptr<ChLine> mline)	40	rust/src/joints/marker.rs Joint::point_spline	world.addPointSpline	rust/tests/joint_marker_lines.rs — ChLineSegment only: Joint is Copy, so a longer line needs a side table (open).
 SetTolerance(double tol)	43	rust/src/joints/marker.rs Joint::point_spline	world.addPointSpline	rust/tests/joint_marker_lines.rs — Tolerances 1e-6 and 1e-3.
-UpdateTime(double time)	46	rust/src/joints/marker.rs append	world.step	rust/tests/joint_marker_lines.rs — Nearest point search, finite-difference tangent and marker axes as C++; rows Y and Z. Scene 5 starts beyond the end.
-ArchiveOut(ChArchiveOut& archive_out)	49	rust/src/joints/checkpoint.rs Joint::write	world.checkpoint	rust/tests/joint_marker_lines.rs — Restart at step 150 of each scene.
+UpdateTime(double time)	46	rust/src/joints/marker.rs append	world.step	rust/tests/joint_marker_lines.rs (not named) — Nearest point search, finite-difference tangent and marker axes as C++; rows Y and Z. Scene 5 starts beyond the end.
+ArchiveOut(ChArchiveOut& archive_out)	49	rust/src/joints/checkpoint.rs Joint::write	world.checkpoint	rust/tests/joint_marker_lines.rs (not named) — Restart at step 150 of each scene.
 ArchiveIn(ChArchiveIn& archive_in)	52	rust/src/joints/checkpoint.rs Joint::read	world.restore	rust/tests/joint_marker_lines.rs — Restore through the system checkpoint.

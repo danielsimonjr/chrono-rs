@@ -32,7 +32,7 @@ const families = {
     double: ["generic/suspension/DoubleWishbone.json", "generic/suspension/DoubleWishboneCurve.json",
         "hmmwv/suspension/HMMWV_DoubleWishboneFront.json", "hmmwv/suspension/HMMWV_DoubleWishboneFront_mapShock.json",
         "hmmwv/suspension/HMMWV_DoubleWishboneRear.json", "hmmwv/suspension/HMMWV_DoubleWishboneReducedFront.json",
-        "hmmwv/suspension/HMMWV_DoubleWishboneReducedRear.json"],
+        "hmmwv/suspension/HMMWV_DoubleWishboneReducedRear.json", "variant:wishbone-products", "variant:vehicle-frame"],
     strut: ["generic/suspension/MacPhersonStrut.json"],
     // A null entry is a data file of the table that only the native replay checks (axle_replay.rs explains why).
     single: [null, "variant:arm-level"],
@@ -53,6 +53,8 @@ families["trailer-fifth"] = ["trailer:fifth:ultra_tow/UT_Trailer.json", "trailer
 const variants = {
     "arm-level": ["gator/json/Gator_SingleWishboneFront.json", '"Location Upright": [ 0, 0.48, -0.02 ]', '"Location Upright": [ 0, 0.48, 0 ]'],
     "univ-unit": ["generic/suspension/MultiLink.json", '"Universal Joint Axis Chassis": [-0.272, 0.962, 0.0]', '"Universal Joint Axis Chassis": [-0.28, 0.96, 0.0]'],
+    "wishbone-products": ["hmmwv/suspension/HMMWV_DoubleWishboneFront.json", '"Products of Inertia": [ 0, 0, 0 ]', '"Products of Inertia": [ 0.005, -0.004, 0.003 ]'],
+    "vehicle-frame": ["hmmwv/suspension/HMMWV_DoubleWishboneFront.json", '"Vehicle-Frame Inertia": false', '"Vehicle-Frame Inertia": true'],
 };
 const tables = {
     rigid: "axle-rigid.csv", leaf: "axle-leaf.csv", sae: "axle-sae.csv", guided: "axle-guided.csv", truck: "axle-truck.csv",
@@ -173,14 +175,17 @@ function compareAssembly(rows, { world }, rotationTolerance) {
     for (const row of rows.filter(r => r[1] === 1)) {
         const [p, q0] = [row.slice(3, 6), row.slice(6, 10)];
         const norm = Math.hypot(...q0), q = q0.map(v => v / norm);
+        // A body with products of inertia holds the principal frame of its tensor, so its axes differ from
+        // Chrono's; the native replay compares its world tensor instead.
+        const full = row.slice(13, 16).some(v => Math.abs(v) >= 1e-12);
         let best = 0, cost = Infinity;
         free.forEach((s, k) => {
-            const c = Math.hypot(...s.position.map((v, j) => v - p[j])) + rotationError(s.orientation, q);
+            const c = Math.hypot(...s.position.map((v, j) => v - p[j])) + (full ? 0 : rotationError(s.orientation, q));
             if (c < cost) [best, cost] = [k, c];
         });
         const [s] = free.splice(best, 1);
         check("body position", Math.hypot(...s.position.map((v, j) => v - p[j])), ASSEMBLY);
-        check("body rotation", rotationError(s.orientation, q), rotationTolerance);
+        if (!full) check("body rotation", rotationError(s.orientation, q), rotationTolerance);
     }
 }
 

@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-CH_CREATE_MEMBER_DETECTOR(X)	42	rust/src/chrono_archive/factory.rs ArchiveClass	createArchiveRegistry.get	rust/tests/core_factory.rs + rust/tests/core_factory.mjs — Only archive member traits on 25 registered types. No general detector macro.
+CH_CREATE_MEMBER_DETECTOR(X)	42	rust/src/chrono_archive/factory.rs ArchiveClass	createArchiveRegistry.get	rust/tests/core_factory.rs (not named) + rust/tests/core_factory.mjs — Only archive member traits on 25 registered types. No general detector macro.
 class ChDetect_##X	44	missing	missing	missing — C++ substitution and overload mechanism, no template ABI.
 class ChDetect_##X<T, typename std::enable_if<std::is_class<T>::value>::type>	46	rust/src/chrono_archive.rs SystemArchive::item / set_tag	loadSystemArchive.item / setTag	rust/tests/core_members.rs + rust/tests/core_members.mjs — Typed name and tag dispatch for registered bodies and motors.
 struct Fallback	47	missing	missing	missing — C++ substitution and overload mechanism, no template ABI.

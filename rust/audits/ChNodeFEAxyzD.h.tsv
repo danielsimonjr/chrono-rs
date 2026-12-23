@@ -1,19 +1,19 @@
 name	line	rust	js	evidence
-ChNodeFEAxyzD	29	rust/src/beam/ancf.rs Node and State (position, slope, their rates): each node holds the position and one slope as coordinates (m and 1)	missing — through the element API	rust/tests/fea_cable_element.rs replays ChElementCableANCF on ChNodeFEAxyzD nodes
-ChNodeFEAxyzD()	31	rust/src/beam/ancf.rs Node and State (position, slope, their rates) builds its nodes from positions and gradients	missing — through the element API	rust/tests/fea_cable_element.rs replays ChElementCableANCF on ChNodeFEAxyzD nodes
+ChNodeFEAxyzD	29	rust/src/beam/ancf.rs Node and State (position, slope, their rates): each node holds the position and one slope as coordinates (m and 1)	createAncfCable({nodes}).state().nodes	rust/tests/ancf_cable.rs and rust/tests/ancf_cable.mjs replay ChElementCableANCF on ChNodeFEAxyzD nodes
+ChNodeFEAxyzD()	31	rust/src/beam/ancf.rs Cable::new builds the nodes from Node (position, slope, fixed)	createAncfCable({nodes})	rust/tests/ancf_cable.rs and rust/tests/ancf_cable.mjs replay ChElementCableANCF on ChNodeFEAxyzD nodes
 ChNodeFEAxyzD()	32	missing — a copy constructor	missing — a copy constructor	missing — a copy constructor
 ~ChNodeFEAxyzD()	33	missing — a destructor	missing — a destructor	missing — a destructor
 operator=()	35	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
-SetSlope1()	38	rust/src/beam/ancf.rs Node and State (position, slope, their rates) node coordinates	missing — through the element API	rust/tests/fea_cable_element.rs replays ChElementCableANCF on ChNodeFEAxyzD nodes
-GetSlope1()	41	rust/src/beam/ancf.rs Node and State (position, slope, their rates) node coordinates	missing — through the element API	rust/tests/fea_cable_element.rs replays ChElementCableANCF on ChNodeFEAxyzD nodes
-SetSlope1Dt()	44	rust/src/beam/ancf.rs Node and State (position, slope, their rates) node velocities	missing — through the element API	rust/tests/fea_cable_element.rs replays ChElementCableANCF on ChNodeFEAxyzD nodes
-GetSlope1Dt()	47	rust/src/beam/ancf.rs Node and State (position, slope, their rates) node velocities	missing — through the element API	rust/tests/fea_cable_element.rs replays ChElementCableANCF on ChNodeFEAxyzD nodes
+SetSlope1()	38	rust/src/beam/ancf.rs Node::slope (initial slope)	createAncfCable({nodes}) node slope	rust/tests/ancf_cable.rs and rust/tests/ancf_cable.mjs
+GetSlope1()	41	rust/src/beam/ancf.rs State::slope from Cable::nodes	createAncfCable().state().nodes[i].slope	rust/tests/ancf_cable.rs and rust/tests/ancf_cable.mjs
+SetSlope1Dt()	44	missing — the cable starts at rest; no slope rate input	missing — the cable starts at rest	missing — not ported
+GetSlope1Dt()	47	rust/src/beam/ancf.rs State::slope_rate from Cable::nodes	createAncfCable().state().nodes[i].slopeRate	rust/tests/ancf_cable.rs and rust/tests/ancf_cable.mjs
 SetSlope1Dt2()	50	missing — accelerations are not stored on the nodes	missing — not ported	missing — not ported
 GetSlope1Dt2()	53	missing — accelerations are not stored on the nodes	missing — not ported	missing — not ported
 VariablesSlope1()	55	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
 ForceToRest()	58	missing — not ported for gradient nodes	missing — not ported	missing — not ported
-SetFixed()	62	rust/src/beam/ancf.rs Node::fixed holds position and slope	missing — through the element API	rust/tests/fea_cable_element.rs replays ChElementCableANCF on ChNodeFEAxyzD nodes
-IsFixed()	65	rust/src/beam/ancf.rs Node::fixed	missing — through the element API	rust/tests/fea_cable_element.rs replays ChElementCableANCF on ChNodeFEAxyzD nodes
+SetFixed()	62	rust/src/beam/ancf.rs Node::fixed holds position and slope	createAncfCable({nodes}) node fixed	rust/tests/ancf_cable.rs and rust/tests/ancf_cable.mjs
+IsFixed()	65	rust/src/beam/ancf.rs Node::fixed	missing — through the element API	rust/tests/ancf_cable.rs
 SetSlope1Fixed()	69	missing — no separate fixing of a gradient	missing — not ported	missing — not ported
 IsSlope1Fixed()	72	missing — no separate fixing of a gradient	missing — not ported	missing — not ported
 GetNumCoordsPosLevel()	75	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
@@ -50,3 +50,4 @@ GetNumFieldCoords()	166	missing — an interface of the C++ state and solver; th
 GetSubBlockSize()	169	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
 LoadableGetVariables()	172	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface
 ComputeNF()	176	missing — no point load acts on the gradient coordinates; nodal forces act on positions	missing — not ported	missing — not ported
+m_dof_actual	187	missing — an interface of the C++ state and solver; the Rust meshes keep plain node arrays	missing — solver interface	missing — solver interface

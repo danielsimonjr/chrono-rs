@@ -14,5 +14,5 @@ SetWidth(double width)	53	rust/src/functions.rs cycloidal	createScalarFunctions.
 GetWidth()	55	missing	missing	missing — The stateless law takes the width as an argument.
 SetHeight(double height)	57	rust/src/functions.rs cycloidal	createScalarFunctions.cycloidal	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Argument.
 GetHeight()	59	missing	missing	missing — The stateless law takes the height as an argument.
-ArchiveOut(ChArchiveOut& archive_out)	62	rust/src/chrono_archive/functions/library.rs Law::payload	missing	rust/tests/archive_profiles.rs + rust/tests/archive_profiles.mjs — Writes m_height and m_width.
-ArchiveIn(ChArchiveIn& archive_in)	65	rust/src/chrono_archive/functions.rs Functions::read	missing	rust/tests/archive_profiles.rs + rust/tests/archive_profiles.mjs — Reads m_height and m_width; rejects a width that is not positive.
+ArchiveOut(ChArchiveOut& archive_out)	62	rust/src/chrono_archive/functions/library.rs Law::payload	missing	rust/tests/archive_profiles.rs (not named) + rust/tests/archive_profiles.mjs — Writes m_height and m_width.
+ArchiveIn(ChArchiveIn& archive_in)	65	rust/src/chrono_archive/functions.rs Functions::read	missing	rust/tests/archive_profiles.rs (not named) + rust/tests/archive_profiles.mjs — Reads m_height and m_width; rejects a width that is not positive.

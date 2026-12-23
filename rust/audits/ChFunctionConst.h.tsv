@@ -12,5 +12,5 @@ GetDer2(double x)	47	rust/src/functions.rs constant	createScalarFunctions.consta
 GetDer3(double x)	50	rust/src/functions.rs constant	createScalarFunctions.constant	rust/tests/core_scalar.rs + rust/tests/core_scalar.mjs — Sample index 3 is zero.
 SetConstant(double y_constant)	53	rust/src/chrono_archive/functions/library.rs FunctionLibrary::set_constant	createFunctionLibrary.setConstant	rust/tests/core_rebind.rs + rust/tests/core_rebind.mjs — Edits a shared archived constant.
 GetConstant()	56	missing	missing	missing — The stateless law takes the value as an argument.
-ArchiveOut(ChArchiveOut& archive_out)	59	rust/src/chrono_archive/functions/library.rs Law::payload	missing	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Writes m_constant.
-ArchiveIn(ChArchiveIn& archive_in)	62	rust/src/chrono_archive/functions.rs Functions::read	missing	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Reads m_constant.
+ArchiveOut(ChArchiveOut& archive_out)	59	rust/src/chrono_archive/functions/library.rs Law::payload	missing	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Writes m_constant.
+ArchiveIn(ChArchiveIn& archive_in)	62	rust/src/chrono_archive/functions.rs Functions::read	missing	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Reads m_constant.

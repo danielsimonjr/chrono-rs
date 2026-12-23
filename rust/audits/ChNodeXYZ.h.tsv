@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-class ChApi ChNodeXYZ	26	rust/src/fea.rs Node	createMesh().addNode	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Position, velocity, persistent load, fixed flag and mass.
+class ChApi ChNodeXYZ	26	rust/src/fea.rs Node	createMesh().addNode	rust/tests/fea_bar_element.rs (not named) + rust/tests/fea_bar_element.mjs — Position, velocity, persistent load, fixed flag and mass.
 ChNodeXYZ()	28	rust/src/fea.rs Mesh::add_node	createMesh().addNode	rust/tests/fea_bar_element.rs — A position is required.
 ChNodeXYZ(const ChVector3d& initial_pos)	29	rust/src/fea.rs Mesh::add_node	createMesh().addNode(position)	rust/tests/fea_bar_element.rs + rust/tests/fea_bar_element.mjs — Reference and current position set from the argument.
 ChNodeXYZ(const ChNodeXYZ& other)	30	rust/src/fea.rs Node (derive Clone, Copy)	missing	missing — No test.

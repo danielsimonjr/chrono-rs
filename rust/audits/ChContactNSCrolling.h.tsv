@@ -1,13 +1,13 @@
 name	line	rust	js	evidence
-class ChApi ChContactNSCrolling : public ChContactNSC	26	rust/src/joints/contact.rs append (six rows when has_resistance)	setContactResistance	rust/tests/nsc.rs + rust/tests/pjacobi_resistance.rs + rust/tests/pjacobi_resistance.mjs — Rolling and spinning rows replayed against C++.
+class ChApi ChContactNSCrolling : public ChContactNSC	26	rust/src/joints/contact.rs append (six rows when has_resistance)	setContactResistance	rust/tests/nsc.rs (not named) + rust/tests/pjacobi_resistance.rs (not named) + rust/tests/pjacobi_resistance.mjs (not named) — Rolling and spinning rows replayed against C++.
 ChContactNSCrolling()	28	missing	missing	missing — Rows are built by append.
 ChContactNSCrolling(ChContactContainer* contact_container,	30	rust/src/joints/contact.rs append	missing	rust/src/joints/contact.rs (unit tests) — Chosen when combined rolling or spinning length is positive (rust/src/physics/contact.rs resisted).
 virtual ~ChContactNSCrolling()	38	missing	missing	missing — No explicit destruction.
 Reset(ChContactable* obj_A,	41	rust/src/joints/contact.rs append	missing	rust/src/joints/contact.rs (unit tests) — Rebuilt each step.
 GetContactTorque()	49	rust/src/physics/contact.rs ContactReport.torque	contactReports torque	rust/src/joints/contact.rs (unit tests) + rust/tests/nsc.rs — Direct couple in world axes, separate from the force moment.
-GetRollingFriction()	52	rust/src/physics/material.rs ContactResistance::combine (rolling)	contactResistance	rust/tests/nsc.rs — Per-body value read back; combined value not exposed.
+GetRollingFriction()	52	rust/src/physics/material.rs ContactResistance::combine (rolling)	contactResistance	rust/tests/nsc.rs (not named) — Per-body value read back; combined value not exposed.
 SetRollingFriction(float mf)	54	missing	missing	missing — No per-contact override.
-GetSpinningFriction()	57	rust/src/physics/material.rs ContactResistance::combine (spinning)	contactResistance	rust/tests/nsc.rs — Per-body value read back; combined value not exposed.
+GetSpinningFriction()	57	rust/src/physics/material.rs ContactResistance::combine (spinning)	contactResistance	rust/tests/nsc.rs (not named) — Per-body value read back; combined value not exposed.
 SetSpinningFriction(float mf)	59	missing	missing	missing — No per-contact override.
 GetConstraintRu()	62	missing	missing	missing — Rows are not exposed as objects.
 GetConstraintRv()	63	missing	missing	missing — Rows are not exposed as objects.
@@ -22,9 +22,9 @@ InjectConstraints(ChSystemDescriptor& descriptor) override	84	rust/src/joints/co
 ConstraintsBiReset() override	85	missing	missing	missing — Rows rebuilt each step.
 ConstraintsBiLoad_C(double factor = 1., double recovery_clamp = 0.1, bool do_clamp = false) override	86	rust/src/joints/contact.rs append	missing	rust/src/joints/contact.rs (unit tests) — Same bounce rule as ContIntLoadConstraint_C; rigid penetration on the uncoupled path is corrected by Nsc.recovery (see ChContactNSC.h.tsv).
 ConstraintsFetch_react(double factor) override	87	rust/src/physics/contact.rs ContactReport.torque	contactReports torque	rust/src/joints/contact.rs (unit tests) — Multipliers times 1/dt.
-Rx;	91	rust/src/joints/contact.rs append (spin row) + rust/src/joints/contact.rs torque_row	missing	rust/tests/nsc.rs — angular_resistance_limits_each_couple_and_stops_without_reversal.
-Ru;	92	rust/src/joints/contact.rs append (roll row U)	missing	rust/tests/nsc.rs — rolling_ball_slows_without_slip.
-Rv;	93	rust/src/joints/contact.rs append (roll row V)	missing	rust/tests/nsc.rs — rolling_ball_slows_without_slip.
+Rx;	91	rust/src/joints/contact.rs append (spin row) + rust/src/joints/contact.rs torque_row	missing	rust/tests/nsc.rs (not named) — angular_resistance_limits_each_couple_and_stops_without_reversal.
+Ru;	92	rust/src/joints/contact.rs append (roll row U)	missing	rust/tests/nsc.rs (not named) — rolling_ball_slows_without_slip.
+Rv;	93	rust/src/joints/contact.rs append (roll row V)	missing	rust/tests/nsc.rs (not named) — rolling_ball_slows_without_slip.
 react_torque;	95	rust/src/physics/contact.rs ContactReport.torque	contactReports torque	rust/src/joints/contact.rs (unit tests) — World axes.
 complianceRoll;	97	rust/src/physics/material.rs ContactCompliance.rolling	setContactCompliance	rust/src/joints/contact.rs (unit tests) — Sum in f32.
 complianceSpin;	98	rust/src/physics/material.rs ContactCompliance.spinning	setContactCompliance	rust/src/joints/contact.rs (unit tests) — Sum in f32.
