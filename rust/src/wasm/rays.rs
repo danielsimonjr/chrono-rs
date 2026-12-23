@@ -396,13 +396,17 @@ pub extern "C" fn rays_lidar(
     mode: i32,
     gpu: bool,
 ) -> i32 {
-    let sensor = Lidar::new(width, height, fov, low, high, near, far).zip(decode_beam(
-        sample_radius,
-        horizontal,
-        vertical,
-        shape,
-        mode,
-    ));
+    let sensor = Lidar::new(width, height, fov, low, high, near, far)
+        .zip(decode_beam(
+            sample_radius,
+            horizontal,
+            vertical,
+            shape,
+            mode,
+        ))
+        .filter(|(_, beam)| {
+            super::sensors::wasm_returns(width, height, beam.0.mode.returns_per_beam())
+        });
     RAYS.with_borrow_mut(|slot| {
         let (Some(state), Some((lidar, beam))) = (slot, sensor) else {
             return 0;
@@ -438,7 +442,8 @@ pub extern "C" fn rays_radar(
     RAYS.with_borrow_mut(|slot| {
         let (Some(state), Some(mut radar), Some(compiled)) = (
             slot,
-            Radar::new(width, height, fov, vertical_fov, near, far),
+            Radar::new(width, height, fov, vertical_fov, near, far)
+                .filter(|_| super::sensors::wasm_returns(width, height, 1)),
             compiled_radar(quirks),
         ) else {
             return 0;

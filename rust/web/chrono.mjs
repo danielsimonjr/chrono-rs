@@ -1353,9 +1353,10 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(Number.isSafeInteger(sampleRadius) && sampleRadius > 0);
             check((2 * sampleRadius - 1) ** 2 * width * height <= 2 ** 21);
             returnsPerBeam = mode === "dual" ? 2 : 1;
-            check(returnsPerBeam * width * height <= 2 ** 21);
             args.push(sampleRadius, horizontal, vertical, shapeCode, modeCode + 5 * formulaCode);
         }
+        // One scan in Wasm returns at most 2^19 values (MAX_WASM_RETURNS of rust/src/wasm/sensors.rs).
+        check(returnsPerBeam * width * height <= 2 ** 19);
         return { args, geometry: args.slice(0, 5), returnsPerBeam,
             multi: beam !== undefined, count: 6 * returnsPerBeam * width * height };
     }
@@ -3942,6 +3943,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check([fov, verticalFov, near, far].every(Number.isFinite));
             check(velocity === undefined || (!vehicleMounted && mount === undefined));
             const pose = sensorPose(width, height, position, rotation, mount);
+            check(width * height <= 2 ** 19);
             const speed = velocity === undefined ? [0, 0, 0] : vector(velocity);
             if (backscatter !== undefined) {
                 check(backscatter?.length === counts.bodies);

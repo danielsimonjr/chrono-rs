@@ -77,3 +77,35 @@ assert.equal(world.scanHost({ near: 2.5, far: 4 }).hit(0), null);
 assert.equal(world.scanHost({ near: 2.5, far: 4, mount: 0, position: [-2, 0, 0] }).hit(0).body, 1);
 for (const bad of [{ far: Number.MAX_VALUE }, { beam: {} }, { near: 1, far: 1 }, { mount: 2 }])
     assert.throws(() => world.scanHost(bad), RangeError);
+// One scan in Wasm returns at most 2^19 values: the largest scans of each export stay below 96 MiB of memory, and
+// one more beam is refused, also by the raw exports (at the native limit of 2^21 rays a scan took 194 MiB).
+{
+    let memory;
+    const instantiate = WebAssembly.instantiate;
+    WebAssembly.instantiate = async (...args) => {
+        const result = await instantiate(...args);
+        memory = (result.exports ?? result.instance.exports).memory;
+        return result;
+    };
+    const big = await createSystem(source);
+    WebAssembly.instantiate = instantiate;
+    big.addBody({ mass: 1, position: [5, 0, 0], radius: 1 });
+    const most = { width: 1024, height: 512, fov: 1, far: 10 };
+    assert.equal(big.scan(most).data.length, 6 * 2 ** 19);
+    assert.equal(big.scanHost(most).data.length, 6 * 2 ** 19);
+    assert.equal(big.scan({ ...most, height: 256, beam: { mode: "dual" } }).data.length, 6 * 2 ** 19);
+    assert.ok(memory.buffer.byteLength < 96 * 2 ** 20, `${memory.buffer.byteLength / 2 ** 20} MiB`);
+    for (const bad of [{ ...most, height: 513 }, { ...most, beam: { mode: "dual" } }]) {
+        assert.throws(() => big.scan(bad), RangeError);
+    }
+    assert.throws(() => big.scanHost({ ...most, height: 513 }), RangeError);
+    assert.throws(() => big.radar({ ...most, height: 513 }), RangeError);
+    // The raw export refuses one beam more by itself: scan(width, height, fov, low, high, near, far, x, y, z, w, qx,
+    // qy, qz, mount) on an empty world.
+    const { exports: raw } = await WebAssembly.instantiate(await WebAssembly.compile(source), {});
+    assert.ok(raw.reset(0, 0, 0));
+    assert.equal(raw.scan(1024, 512, 1, 0, 0, 0.01, 10, 0, 0, 0, 1, 0, 0, 0, -1), 6 * 2 ** 19);
+    assert.equal(raw.scan(1024, 513, 1, 0, 0, 0.01, 10, 0, 0, 0, 1, 0, 0, 0, -1), 0);
+    assert.ok(raw.memory.buffer.byteLength < 96 * 2 ** 20);
+}
+console.log("lidar returns of one Wasm scan: at most 2^19");
