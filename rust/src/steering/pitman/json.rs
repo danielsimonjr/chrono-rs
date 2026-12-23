@@ -1,6 +1,6 @@
 //! Pitman arm steering descriptions following PitmanArm::Create.
 use super::{PitmanPart, PitmanSpec};
-use crate::{math::Vec3, vehicle_json::Object};
+use crate::vehicle_json::Object;
 
 impl PitmanPart {
     fn from_object(part: &Object) -> Option<Self> {
@@ -52,6 +52,7 @@ impl PitmanSpec {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::Vec3;
 
     macro_rules! steering {
         ($name:literal) => {
