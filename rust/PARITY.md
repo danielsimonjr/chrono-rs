@@ -1948,6 +1948,45 @@ loses 50 active electrode nodes (628 and 139 instead of 669 and 148)
 and gives 40.9417181731 J. Rust accepts either form. The tests compare
 the node sets to guard against platform-dependent boundary conditions.
 
+## Collision pairs of ChCollisionSystemBullet
+
+ChCollisionSystemBullet builds a cbtCollisionDispatcher on
+cbtDefaultCollisionConfiguration (penetration solver cbtGjkEpaPenetrationDepthSolver, no perturbation iterations,
+so one convex-convex query adds at most one point) and registers its own algorithms for capsule-box, arc-segment,
+arc-arc, segment-segment and ChTriangle-ChTriangle (`ChCollisionSystemBullet.cpp:55-96`; the sphere-cylinder
+algorithm is commented out, `USE_BUGGY_SPHERE_BOX_ALGORITHM` is off). Every algorithm writes into the persistent
+manifold of its pair (`geometry/manifold.rs`, cbtPersistentManifold: at most four points, breaking distance 0.3
+times the smaller full margin, replacement of the nearest point within that distance, else of the point whose
+removal keeps the largest area while protecting the deepest one, refresh of every point each pass, Chrono's
+reporting margin, slot order). ChCollisionModelBullet maps a sphere to cbtSphereShape, a box to cbtBoxShape, a
+cylinder to cbtCylinderShapeZ, a capsule to cbtCapsuleShapeZ, an ellipsoid to cbtMultiSphereShape, a rounded box
+and cylinder to cbtRoundedBoxShape and cbtRoundedCylinderShape, a barrel to cbtBarrelShape, a cone to
+cbtConeShapeZ, a hull to cbtConvexHullShape and a triangle mesh to a compound of ChTriangle shapes; a body with
+several shapes becomes a cbtCompoundShape. This Chrono version has no cylinder shell shape and no custom
+cylinder shell-box algorithm. The envelope enlarges every shape; the safe margin rounds boxes and cylinders.
+
+`physics::System` bodies carry one of five shapes: sphere, box, capsule, cylinder and triangle mesh. Its scalar
+contact mode (`MeshContactMode::Scalar` with a coupled solver) takes the Bullet path below; the other modes keep
+the analytic feature manifolds, which the multicore collision system (ChNarrowphasePRIMS) also uses.
+
+| Pair | ChCollisionSystemBullet | Port, scalar mode (Bullet path) | Port, other modes (PRIMS-like) | Replay |
+|---|---|---|---|---|
+| sphere-sphere | cbtSphereSphereCollisionAlgorithm, manifold cleared each pass | `mesh/rounded.rs` `spheres` | `sphere_sphere` | [mesh-direct-rounded](tests/mesh_direct_rounded.rs) |
+| sphere-box | convex-convex: cbtGjkPairDetector, cbtGjkEpa2 | `separated.rs` `detect_pair` | `Cuboid::contact_sphere` | [mesh-direct-rounded](tests/mesh_direct_rounded.rs) |
+| sphere-capsule, capsule-capsule | convex-convex, `capsuleCapsuleDistance` branch | `mesh/rounded.rs` `capsules` | `Capsule::contact_sphere`, `capsule_pair.rs` | [mesh-direct-rounded](tests/mesh_direct_rounded.rs) |
+| sphere-cylinder | convex-convex (GJK, EPA) | `separated.rs` `detect_pair` | `Cylinder::contact_sphere` | [mesh-direct-rounded](tests/mesh_direct_rounded.rs) |
+| box-box | cbtBoxBoxCollisionAlgorithm (cbtBoxBoxDetector, up to 4 points per pass) | `box_detector.rs` | `convex/box_pair.rs` | [mesh-mixed-direct](tests/mesh_mixed_direct.rs) (two boxes) |
+| capsule-box | Chrono cbtCapsuleBoxCollisionAlgorithm, capsule first in both orders | `mesh/capsule_box.rs` | `capsule_box.rs` | [mesh-direct-rounded](tests/mesh_direct_rounded.rs) |
+| cylinder-box | convex-convex (GJK, EPA), one point per pass | `separated.rs` `detect_pair` | `Cylinder::cuboid_manifold`, one point per rim corner | [cylinder-floor](tests/cylinder_floor.rs), [wheel-patch](tests/wheel_patch.rs), [mesh-mixed-direct](tests/mesh_mixed_direct.rs) |
+| cylinder-cylinder, cylinder-capsule | convex-convex (GJK, EPA) | `separated.rs` `detect_pair` | `Cylinder::cylinder_manifold`, `Cylinder::capsule_manifold` | [mesh-mixed-direct](tests/mesh_mixed_direct.rs) (two cylinders), [mesh-direct-rounded](tests/mesh_direct_rounded.rs) (capsule) |
+| mesh-primitive | compound of ChTriangle shapes, convex-convex per triangle, manifold cleared each pass | `mesh/scalar_query.rs` | `mesh/sphere.rs`, `cuboid.rs`, `capsule.rs`, `cylinder.rs` patches | [mesh-box](tests/mesh_box_envelope.rs), [mesh-cylinder](tests/mesh_cylinder_envelope.rs) |
+| mesh-mesh | cbtChTriangleShapeCollisionAlgorithm per triangle pair | `mesh/mesh_pair.rs` | `mesh/mesh_pair.rs` | [mesh-impact](tests/mesh_impact.rs) |
+| ellipsoid, rounded box, rounded cylinder, barrel, cone, hull, point, segment, 2D path, compound of several shapes | the algorithms above by child shape type | not a `physics::System` body shape; the geometry queries exist in `geometry` (`hull.rs`, `rounded.rs`, `quadric.rs`) | the same | none |
+
+The collision uses each body quaternion as set, like ChCollisionModelBullet::SyncPosition, which builds the
+Bullet basis from the stored ChFrame rotation: on the flat side of a cylinder one unit in the last place of a
+component moves the GJK witness by millimetres.
+
 ## Mesh-pair reference check
 
 The [loaded three-body stack](tests/mesh_balance.rs) compares
