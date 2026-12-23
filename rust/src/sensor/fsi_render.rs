@@ -16,8 +16,10 @@ pub const MAX_FSI_SOURCES: usize = 64;
 pub const MAX_SPRITE_SHAPES: usize = 256;
 /// Largest number of markers of one system and of sprites of one scene:
 /// each sprite is one object of the scene, about 450 bytes in Wasm with
-/// its share of the bounding volume tree, so 2^17 sprites take 64 MiB.
-pub const MAX_SPRITES: usize = 1 << 17;
+/// its share of the bounding volume tree. A rebuild keeps the old scene
+/// until the new one exists, so a second rebuild of 2^16 sprites takes
+/// 60 MiB of Wasm memory.
+pub const MAX_SPRITES: usize = 1 << 16;
 
 /// One sprite template: a triangle mesh (`sprite_shapes` holds
 /// ChVisualShapeTriangleMesh), its scale and the first scene material that

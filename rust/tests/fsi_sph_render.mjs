@@ -34,8 +34,8 @@ for (const r of rows.filter(r => r[0] === 2)) {
 }
 assert.equal(estimates, 14);
 // The largest sprite count and one above.
-assert.equal(sm.fsiSprites([[0, 0, 0]], { count: 1 << 17, templates: 1 }).length, 1 << 17);
-assert.throws(() => sm.fsiSprites([[0, 0, 0]], { count: (1 << 17) + 1, templates: 1 }));
+assert.equal(sm.fsiSprites([[0, 0, 0]], { count: 1 << 16, templates: 1 }).length, 1 << 16);
+assert.throws(() => sm.fsiSprites([[0, 0, 0]], { count: (1 << 16) + 1, templates: 1 }));
 
 // Two markers drawn as squares of 2 cm, found by rays from above.
 const m = sm.manager();
@@ -64,19 +64,21 @@ m.attachFsiSphSystem({ markers, initialSpacing: 1, spriteShapes: [square], rende
 assert.throws(() => m.reconstructScenes());
 assert.equal(m.numReconstructions(), 3);
 m.dispose();
-// The largest scene of sprites, 2^17, and one above, within 96 MiB of memory.
+// The largest scene of sprites, 2^16, and one above, within 96 MiB of memory.
 const big = sm.manager();
-const count = 1 << 17;
+const count = 1 << 16;
 const cloud = Array.from({ length: count }, (_, i) => [(i % 512) * 0.05, Math.floor(i / 512) * 0.05, 0]);
 big.attachFsiSphSystem({ markers: cloud, initialSpacing: 0.01, spriteShapes: [square], spritePositionJitter: [0, 0, 0],
     renderParticleSpacing: 0.01 });
+assert.equal(big.reconstructScenes(), count);
+// A rebuild holds the old and the new scene at once.
 assert.equal(big.reconstructScenes(), count);
 assert.ok(Math.abs(big.ray([0.05, 0.05, 5], [0, 0, -1]) - 5) < 1e-6);
 // One marker more is refused by the source; a second source passes the sprite limit of the scene.
 assert.equal(big.updateFsiSphMarkers(0, [...cloud, [0, 0, 1]]), false);
 big.attachFsiSphSystem({ markers: [[0, 0, 1]], initialSpacing: 0.01, spriteShapes: [square], renderParticleSpacing: 0.01 });
 assert.throws(() => big.reconstructScenes());
-assert.equal(big.numReconstructions(), 1);
+assert.equal(big.numReconstructions(), 2);
 const memory = sm.memoryBytes();
 assert.ok(memory < 96 * 2 ** 20, `${memory} bytes`);
 big.dispose();
