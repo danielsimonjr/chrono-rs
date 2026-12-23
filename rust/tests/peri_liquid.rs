@@ -217,3 +217,24 @@ fn compiled_quirks_reverse_the_viscous_force_and_drop_the_self_density() {
     assert_eq!(compiled.response().forces[2], Vec3::ZERO);
     assert!(documented.response().liquid[2].volume > 0.);
 }
+
+#[test]
+fn compiled_quirks_weight_each_density_by_the_node_own_mass() {
+    // Unequal volumes: the compiled density of each node uses its own mass.
+    let nodes = vec![
+        node(Vec3::ZERO, Vec3::ZERO, 0.1),
+        node(Vec3::X * 0.5, Vec3::ZERO, 0.3),
+    ];
+    let law = Liquid {
+        compiled_quirks: true,
+        ..LAW
+    };
+    let model = System::new_liquid(nodes, law, 1., Vec3::ZERO).unwrap();
+    let w = 315. / (64. * PI) * 0.75_f64.powi(3);
+    let liquid = &model.response().liquid;
+    close(liquid[0].density, 0.2 * w);
+    close(liquid[1].density, 0.6 * w);
+    // Both volumes are then 1 / W.
+    close(liquid[0].volume, 1. / w);
+    close(liquid[1].volume, 1. / w);
+}

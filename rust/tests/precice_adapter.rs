@@ -570,3 +570,65 @@ fn a_failed_initial_write_leaves_the_adapter_unchanged() {
     adapter.initialize(partner(), &mut solver).unwrap();
     assert_eq!(adapter.run(&mut solver, 100), Ok(9));
 }
+
+#[test]
+fn configuration_flags_read_time_lag_and_mesh_checks() {
+    use chrono_rs::precice::Configuration;
+    let serial = Configuration::parse(XML_SERIAL).unwrap();
+    assert!(!serial.added_mass && !serial.dynamic_added_mass);
+    let am = Configuration::parse(XML_ADDED_MASS).unwrap();
+    assert!(am.added_mass && am.dynamic_added_mass);
+    // An added-mass mesh that no participant provides is static added mass.
+    let unprovided = XML_SERIAL.replace(
+        "<mesh name=\"FluidMesh\"",
+        "<mesh name=\"SolidAddedMass9\" dimensions=\"3\" /><mesh name=\"FluidMesh\"",
+    );
+    let fixed = Configuration::parse(&unprovided).unwrap();
+    assert!(fixed.added_mass && !fixed.dynamic_added_mass);
+    // Solid is second in its only serial scheme: WINDOW_START lags one window.
+    assert_eq!(
+        serial.validate_read_time("Solid", ReadTime::WindowStart),
+        Ok(true)
+    );
+    assert_eq!(
+        serial.validate_read_time("Fluid", ReadTime::WindowStart),
+        Ok(false)
+    );
+
+    let trace: Trace = Rc::new(RefCell::new(Vec::new()));
+    let mut probe = Probe::new(ProbeOptions::default(), trace.clone());
+    let mut adapter = Adapter::new(XML_SERIAL, "").unwrap();
+    probe.configure(&mut adapter).unwrap();
+    let partner = |s: Script| ScriptedPartner::new(s, trace.clone()).unwrap();
+    adapter
+        .initialize(partner(Script::reference(0.1, 0.3, 1, false)), &mut probe)
+        .unwrap();
+    assert!(adapter.read_time_lags());
+    // A 2D mesh registered from 3D points drops the z components.
+    let rows = trace.borrow().len();
+    adapter
+        .register_mesh(
+            "SolidPlane",
+            &[Vec3::new(1., 2., 9.), Vec3::new(3., 4., 9.)],
+        )
+        .unwrap();
+    assert_eq!(trace.borrow()[rows], [15., 2., 2., 1., 2., 3., 4.]);
+
+    // Added-mass data must be scalar; the rejection changes nothing.
+    let options = ProbeOptions {
+        participant: "Fluid".into(),
+        bodies: 1,
+        ..ProbeOptions::default()
+    };
+    let mut fluid = Probe::new(options, trace.clone());
+    let mut adapter = Adapter::new(XML_ADDED_MASS, "").unwrap();
+    fluid.configure(&mut adapter).unwrap();
+    let mut script = Script::reference(0.1, 0.2, 1, false);
+    script.data_dimensions.insert("am1".into(), 3);
+    assert_eq!(
+        adapter.initialize(partner(script), &mut fluid),
+        Err(Error::AddedMass)
+    );
+    assert_eq!(adapter.max_time_step(), None);
+    assert_eq!(adapter.num_vertices("FluidMesh"), Some(0));
+}
