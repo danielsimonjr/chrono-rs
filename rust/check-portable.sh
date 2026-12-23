@@ -56,7 +56,7 @@ const wasm = await WebAssembly.compile(readFileSync("target/wasm32-unknown-unkno
 assert.deepEqual(WebAssembly.Module.imports(wasm), []);
 
 // A one-step force and constant gravity, with exact binary fractions.
-const world = await createSystem(wasm, [0, 0, -8]);
+const world = await createSystem(wasm, [0, 0, -8]); world.setSpringDamper(); world.setJointSolver("psor");
 const body = world.addBody({ mass: 2, radius: 0.125, position: [0, 0, 1] });
 world.applyForce(body, [4, 0, 0]);
 world.step(0.125);
@@ -82,7 +82,7 @@ world.step(0.001);
 assert.equal(world.scmLoad(body).force[2], 8);
 assert.equal(world.scmNode(0, 0).level, 0.5);
 
-const shellWorld = await createSystem(wasm, [0, 0, 0]);
+const shellWorld = await createSystem(wasm, [0, 0, 0]); shellWorld.setSpringDamper(); shellWorld.setJointSolver("psor");
 // One merged patch under the sphere: the analytic contact path, not the per-triangle Bullet default.
 shellWorld.setMeshContactMode("auto");
 const floorMesh = shellWorld.addBody({
@@ -101,7 +101,7 @@ assert.equal(meshHits[0].a, floorMesh);
 assert.ok(Math.abs(meshHits[0].depth + 0.125) < 1e-14);
 assert.ok(Math.abs(meshReaction - 1250) < 1e-10);
 
-const rollers = await createSystem(wasm, [0, 0, 0]);
+const rollers = await createSystem(wasm, [0, 0, 0]); rollers.setSpringDamper(); rollers.setJointSolver("psor");
 rollers.setMeshContactMode("auto");
 rollers.addBody({
     fixed: true,
@@ -148,7 +148,7 @@ assert.equal(jawLoad.contacts, 1);
 assert.ok(Math.abs(jawLoad.effort.get("bottom") + 125) < 1e-10);
 assert.ok(Math.abs(jawLoad.effort.get("top") - 125) < 1e-10);
 
-const rutWorld = await createSystem(wasm);
+const rutWorld = await createSystem(wasm); rutWorld.setSpringDamper(); rutWorld.setJointSolver("psor");
 const tool = rutWorld.addBody({ fixed: true, position: [0, 0, 0.125], box: [0.125, 0.125, 0.5] });
 rutWorld.setScm({
     origin: [-0.25, -0.25, 0], columns: 3, rows: 3, spacing: 0.25,
@@ -163,7 +163,7 @@ assert.equal(berm.referenceLevel, 3 / 64);
 assert.equal(berm.remainder, 0);
 assert.equal(rutWorld.scmLoad(tool).force[2], 8);
 
-const bed = await createSystem(wasm, [0, -9.81, 0]);
+const bed = await createSystem(wasm, [0, -9.81, 0]); bed.setSpringDamper(); bed.setJointSolver("psor");
 const stamp = bed.addBody({ mass: 1, position: [0.0625, 0.325, 0.3], box: [0.2, 0.5, 0.2] });
 const q = Math.SQRT1_2;
 bed.setScm({
@@ -178,7 +178,7 @@ assert.ok(Math.abs(soilPoint.position[1] - 0.075) < 1e-12);
 assert.ok(Math.abs(soilWrench.force[1] - 8) < 1e-10);
 assert.ok(Math.abs(soilWrench.torque[2] + 0.5) < 1e-10);
 
-const dirt = await createSystem(wasm);
+const dirt = await createSystem(wasm); dirt.setSpringDamper(); dirt.setJointSolver("psor");
 const soilPlate = dirt.addBody({ fixed: true, box: [0.375, 0.375, 0.125] });
 dirt.setScm({
     origin: [-0.125, -0.125, 0], columns: 3, rows: 3, spacing: 0.125,
@@ -203,7 +203,7 @@ v 1 0 0.25
 v 1 1 0.25
 v 0 1 0
 f 1 2 3 4`);
-const field = await createSystem(wasm);
+const field = await createSystem(wasm); field.setSpringDamper(); field.setJointSolver("psor");
 const shoe = field.addBody({ fixed: true, position: [0, 0, 0.125], box: [0.125, 0.125, 0.125] });
 field.setScm({
     spacing: 0.25, terrainMesh: track,
@@ -218,7 +218,7 @@ assert.equal(footprint.initialLevel, 0.125);
 assert.equal(footprint.level, 0.0625);
 assert.ok(Math.hypot(shoeForce[0] + 1, shoeForce[1], shoeForce[2] - 4) < 1e-12);
 
-const slope = await createSystem(wasm);
+const slope = await createSystem(wasm); slope.setSpringDamper(); slope.setJointSolver("psor");
 const pad = slope.addBody({ fixed: true, position: [0, 0, 0.5], box: [0.125, 0.125, 0.125] });
 slope.setScm({
     origin: [-0.25, -0.25, 0.5], columns: 3, rows: 3, spacing: 0.25,

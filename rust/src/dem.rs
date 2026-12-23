@@ -6,28 +6,39 @@
 //! Wall contacts are compliant. Choose a step small enough to resolve each
 //! collision, since a large step can tunnel through neighboring particles.
 
+mod advance;
+pub mod boundary;
 mod contact;
 mod curved;
 pub mod decomp;
 pub mod device;
+pub mod files;
 mod integration;
 pub mod json;
 mod material;
 mod mesh;
+pub mod output;
 mod plane;
 mod queries;
+pub mod record;
 mod sphere;
+mod surface;
 pub mod units;
+pub mod utilities;
+pub mod view;
 use crate::{math::Vec3, neighbors::NeighborGrid};
+pub use advance::MAX_ADVANCE_STEPS;
+use boundary::{BoundaryEntry, BoundaryKind, PositionFunction};
 use contact::ContactSolver;
 pub use curved::{Cone, Cylinder};
 use integration::Acceleration;
 pub use integration::Integrator;
-pub use material::Material;
-pub use mesh::{Mesh, MeshContact};
+pub use material::{restitution_beta, Material};
+pub use mesh::{orient_by_normals, Mesh, MeshContact};
 pub use plane::Plane;
 pub use sphere::Sphere;
 use std::collections::BTreeMap;
+pub use surface::{Surface, SurfaceCoefficients};
 
 // Matches the capacity of the optional WebGPU boundary array.
 const MAX_BOUNDARIES: usize = 64;
@@ -47,7 +58,22 @@ pub enum Error {
     /// More than [MAX_FIXED_PER_CELL] fixed grains share one cell of the
     /// neighbor grid.
     Crowded,
+    /// A grain has more than [MAX_PARTNERS] contact partners in one step
+    /// (`MAX_SPHERES_TOUCHED_BY_SPHERE` of `ChDemDefines.h`).
+    TooManyPartners,
+    /// A free grain moves faster than [Dem::set_max_safe_velocity] allows.
+    UnsafeVelocity,
 }
+
+/// `MAX_SPHERES_TOUCHED_BY_SPHERE` of `ChDemDefines.h`: the contact
+/// partners of one grain in one step. Every touching grain counts. With
+/// friction, the box walls, planes, cylinders and meshes also count when
+/// the material-based law or multi-step friction keeps their history, and
+/// boundary spheres count with the material-based law, as the history
+/// slots of `findContactPairInfo` (`ChDemHelpers.cuh`) are shared. A step
+/// with more partners fails with [Error::TooManyPartners] and changes
+/// nothing, where the CUDA solver aborts.
+pub const MAX_PARTNERS: usize = 12;
 
 /// Fixed grains whose centres may share one cell of a neighbor grid, as
 /// `MAX_COUNT_OF_SPHERES_PER_SD` in `ChDemDefines.h` bounds the spheres of
@@ -140,6 +166,37 @@ pub struct Dem {
     positions: Vec<Vec3>,
     forces: Vec<Vec3>,
     next: Vec<Particle>,
+    // Boundary conditions after the six walls, in the order of their IDs.
+    boundaries: Vec<BoundaryEntry>,
+    box_fixed: bool,
+    box_motion: PositionFunction,
+    box_rest: [Vec3; 2],
+    box_velocity: Vec3,
+    compiled_quirks: bool,
+    // Contact information of the last accepted step and its trial copies.
+    recording: bool,
+    records: Vec<record::ContactRecord>,
+    trial_records: Vec<record::ContactRecord>,
+    contact_keys: Vec<Contact>,
+    trial_keys: Vec<Contact>,
+    accelerations: Vec<Vec3>,
+    trial_linear: Vec<Vec3>,
+    durations: BTreeMap<Contact, f64>,
+    // Coefficients of the pair, wall and mesh surfaces when set apart, the
+    // mesh material and the mesh adhesion ratio.
+    surfaces: Option<[SurfaceCoefficients; 3]>,
+    mesh_material: Option<Material>,
+    mesh_adhesion: Option<f64>,
+    // EnableMeshCollision: false skips every mesh contact.
+    mesh_collision: bool,
+    // Verbosity, output mode and output flags.
+    output: output::OutputSettings,
+    // SetFixedStepSize (s), stored as f32.
+    fixed_step: f32,
+    // SetMaxSafeVelocity (m/s), infinite without a limit.
+    max_safe_velocity: f64,
+    // GetRTF, not part of a checkpoint.
+    rtf: f32,
 }
 
 impl Dem {
@@ -215,6 +272,28 @@ impl Dem {
             positions: Vec::new(),
             forces: Vec::new(),
             next: Vec::new(),
+            boundaries: Vec::new(),
+            box_fixed: true,
+            box_motion: PositionFunction::Zero,
+            box_rest: [min, max],
+            box_velocity: Vec3::ZERO,
+            compiled_quirks: false,
+            recording: false,
+            records: Vec::new(),
+            trial_records: Vec::new(),
+            contact_keys: Vec::new(),
+            trial_keys: Vec::new(),
+            accelerations: Vec::new(),
+            trial_linear: Vec::new(),
+            durations: BTreeMap::new(),
+            surfaces: None,
+            mesh_material: None,
+            mesh_adhesion: None,
+            mesh_collision: true,
+            output: output::OutputSettings::default(),
+            fixed_step: 1e-4,
+            max_safe_velocity: f64::INFINITY,
+            rtf: 0.,
         })
     }
 
@@ -228,6 +307,10 @@ impl Dem {
         self.particles.push(Particle { position, velocity });
         self.spins.push(Vec3::ZERO);
         self.fixed.push(false);
+        // A new grain has no acceleration until the next step.
+        if !self.accelerations.is_empty() {
+            self.accelerations.push(Vec3::ZERO);
+        }
         if self.integrator == Integrator::Chung {
             self.previous.push(Acceleration::default());
         }
@@ -293,6 +376,13 @@ impl Dem {
         self.history.clear();
         self.multi_step = false;
         self.friction = Some(friction);
+        if let Some(surfaces) = &mut self.surfaces {
+            for s in surfaces {
+                s.friction = friction.coefficient;
+                s.tangential_stiffness = friction.stiffness;
+                s.tangential_damping = friction.damping;
+            }
+        }
         true
     }
 
@@ -308,8 +398,11 @@ impl Dem {
     }
 
     /// Set dimensionless Schwartz rolling resistance for sphere pairs and
-    /// walls independently of sliding friction. Both default to zero.
-    /// Changing these values preserves any tangential spring displacement.
+    /// walls. Both default to zero. As in the C++ kernels, resistance acts
+    /// only outside the frictionless mode ([Dem::friction_mode]); a friction
+    /// coefficient with zero tangential stiffness and damping gives rolling
+    /// resistance without a sliding force. Changing these values preserves
+    /// any tangential spring displacement.
     pub fn set_rolling_resistance(&mut self, pair: f64, wall: f64) -> bool {
         if !pair.is_finite() || !wall.is_finite() || pair < 0. || wall < 0. {
             return false;
@@ -401,6 +494,71 @@ impl Dem {
         self.time
     }
 
+    /// `SetSimTime`: the clock (s), finite and not negative. Returns false
+    /// with the clock unchanged otherwise. A clock of zero marks a system
+    /// that has not stepped, which the checkpoint relies on: once the clock
+    /// has moved it cannot return to exactly zero, where the C++ accepts
+    /// it. Any positive time is accepted.
+    pub fn set_time(&mut self, time: f64) -> bool {
+        if !time.is_finite() || time < 0. || (time == 0. && self.time != 0.) {
+            return false;
+        }
+        self.time = time;
+        true
+    }
+
+    /// `SetGravitationalAcceleration`: gravity (m/s²) for the next steps,
+    /// including the weight that scales cohesion and adhesion. Returns false
+    /// for a vector that is not finite, with gravity unchanged.
+    pub fn set_gravity(&mut self, gravity: Vec3) -> bool {
+        if !gravity.is_finite() {
+            return false;
+        }
+        self.gravity = gravity;
+        true
+    }
+
+    /// Gravity (m/s²).
+    pub fn gravity(&self) -> Vec3 {
+        self.gravity
+    }
+
+    /// `GetParticleRadius`: the radius of every grain (m), as
+    /// `SetParticleRadius` gives it to the constructor.
+    pub fn radius(&self) -> f64 {
+        self.radius
+    }
+
+    /// The mass of every grain (kg): `SetParticleDensity` times the volume.
+    pub fn mass(&self) -> f64 {
+        self.mass
+    }
+
+    /// `SetParticlePosition` for one grain (m). Returns false for an
+    /// unknown grain or a position that is not finite, with the state
+    /// unchanged. Contact history is kept.
+    pub fn set_particle_position(&mut self, id: usize, position: Vec3) -> bool {
+        match self.particles.get_mut(id) {
+            Some(p) if position.is_finite() => {
+                p.position = position;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// `SetParticleVelocity` for one grain (m/s), with the same rules as
+    /// [Dem::set_particle_position].
+    pub fn set_particle_velocity(&mut self, id: usize, velocity: Vec3) -> bool {
+        match self.particles.get_mut(id) {
+            Some(p) if velocity.is_finite() => {
+                p.velocity = velocity;
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn boundary_count(&self) -> usize {
         self.planes.len()
             + self.cylinders.len()
@@ -419,20 +577,83 @@ impl Dem {
     /// contacts against the initial grain positions and integrate grains
     /// using the selected [Integrator]. Failed steps preserve particle states,
     /// contact and acceleration history, boundary positions, time and reactions.
+    /// Boundaries with a position function take their place for the step
+    /// first (`ChSystemDem_impl::updateBCPositions`).
     pub fn step(&mut self, dt: f64) -> Result<(), Error> {
         let time = self.time + dt;
         if !time.is_finite() || time <= self.time {
             return Err(Error::InvalidStep);
         }
+        let saved = self.prescribe(dt)?;
+        match self.advance(dt) {
+            Ok(()) => {
+                self.keep_prescribed(&saved);
+                Ok(())
+            }
+            Err(e) => {
+                self.restore_prescribed(saved);
+                Err(e)
+            }
+        }
+    }
+
+    fn advance(&mut self, dt: f64) -> Result<(), Error> {
+        let time = self.time + dt;
         let radius = self.radius;
         let diameter = 2. * radius;
         // The neighbor grid has cells of one diameter.
         if self.densest_fixed_cell(Vec3::ZERO, diameter) > MAX_FIXED_PER_CELL {
             return Err(Error::Crowded);
         }
+        self.check_safe_velocity()?;
         let attraction = self.attraction_forces();
+        let mask = |kind: fn(usize) -> BoundaryKind, n: usize, f: &dyn Fn(BoundaryKind) -> bool| {
+            (0..n).map(|k| f(kind(k))).collect::<Vec<_>>()
+        };
+        let counts = [
+            self.planes.len(),
+            self.cylinders.len(),
+            self.cones.len(),
+            self.spheres.len(),
+        ];
+        let kinds: [fn(usize) -> BoundaryKind; 4] = [
+            BoundaryKind::Plane,
+            BoundaryKind::Cylinder,
+            BoundaryKind::Cone,
+            BoundaryKind::Sphere,
+        ];
+        let active: [Vec<bool>; 4] =
+            std::array::from_fn(|k| mask(kinds[k], counts[k], &|b| self.boundary_active(b)));
+        let tracked: [Vec<bool>; 4] =
+            std::array::from_fn(|k| mask(kinds[k], counts[k], &|b| self.boundary_tracked(b)));
+        let rotations: Vec<_> = (0..self.planes.len())
+            .map(|k| self.plane_rotation(k))
+            .collect();
+        let ids = |kind: fn(usize) -> BoundaryKind, n: usize| -> Vec<usize> {
+            (0..n)
+                .map(|k| self.boundary_id(kind(k)).unwrap_or(usize::MAX))
+                .collect()
+        };
+        let boundary_ids = [
+            ids(BoundaryKind::Plane, self.planes.len()),
+            ids(BoundaryKind::Cylinder, self.cylinders.len()),
+            ids(BoundaryKind::Sphere, self.spheres.len()),
+        ];
+        let materials = self.materials.is_some();
+        // History slots shared by grains and boundaries (findContactPairInfo).
+        let frictional = self.friction_mode() != json::FrictionMode::Frictionless;
+        let cone_law = {
+            let wall = self.surface_coefficients(Surface::Wall);
+            [wall.normal_stiffness, wall.normal_damping]
+        };
+        let boundary_slots = frictional && (materials || self.multi_step);
         self.trial_spheres.clear();
         for (i, sphere) in self.spheres.iter().enumerate() {
+            // An inactive sphere stays where it is (setBCOffset).
+            if !self.boundary_active(BoundaryKind::Sphere(i)) {
+                self.trial_spheres.push(*sphere);
+                continue;
+            }
             self.trial_spheres.push(sphere.advance(
                 dt,
                 self.gravity,
@@ -456,6 +677,12 @@ impl Dem {
         // Rebuild from active contacts only. Separation drops an entry and
         // a rejected step leaves the previous history intact.
         let mut next_history = BTreeMap::new();
+        let mut next_durations = BTreeMap::new();
+        self.trial_records.clear();
+        self.trial_keys.clear();
+        self.trial_linear.clear();
+        let recording = self.recording;
+        let mut partners = vec![0usize; self.particles.len()];
         let mut solver = ContactSolver {
             radius,
             mass: self.mass,
@@ -465,7 +692,16 @@ impl Dem {
             multi_step: self.multi_step,
             rolling: self.rolling,
             mesh_rolling: self.mesh_rolling.unwrap_or(self.rolling[1]),
+            frictional,
             attraction,
+            mesh_attraction: self
+                .mesh_adhesion
+                .map(|ratio| ratio * self.mass * self.gravity.norm()),
+            mesh_effective: self
+                .mesh_material
+                .zip(self.materials)
+                .and_then(|(mesh, ([sphere, _], _))| sphere.combine(mesh, true)),
+            surfaces: self.surfaces,
             materials: self
                 .effective
                 .zip(self.materials)
@@ -477,6 +713,8 @@ impl Dem {
             meshes: &self.meshes,
             history: &self.history,
             next_history: &mut next_history,
+            durations: &self.durations,
+            next_durations: &mut next_durations,
         };
         let mut pair_contacts = 0;
         for &(i, j) in pairs {
@@ -491,6 +729,12 @@ impl Dem {
                 continue;
             }
             pair_contacts += 1;
+            for k in [i, j] {
+                partners[k] += 1;
+                if partners[k] > MAX_PARTNERS {
+                    return Err(Error::TooManyPartners);
+                }
+            }
             // The grid always returns i < j. Break exact coincidence
             // deterministically with equal and opposite forces along X.
             let normal = if distance == 0. {
@@ -510,6 +754,24 @@ impl Dem {
                     surface_rotation: Vec3::ZERO,
                 },
             )?;
+            self.trial_keys.push(Contact::Pair(i, j));
+            if recording {
+                self.trial_records.push(record::ContactRecord {
+                    particle: i,
+                    partner: j,
+                    boundary: false,
+                    normal_force: pair.normal,
+                    tangential_force: pair.tangent,
+                    tangential_displacement: solver
+                        .next_history
+                        .get(&Contact::Pair(i, j))
+                        .copied()
+                        .unwrap_or(Vec3::ZERO),
+                    rolling_torque: pair.rolling_torque,
+                    rolling_velocity: pair.rolling_velocity,
+                    collision_time: pair.collision_time,
+                });
+            }
             // Rolling resistance is a couple with opposite signs, while
             // shear produces equal moments about the two particle centers.
             self.trial_spins[i] += pair.shear_torque + pair.rolling_torque;
@@ -543,11 +805,45 @@ impl Dem {
                 (-Vec3::Z, upper.z),
             ];
             let mut force = pair_force;
+            let mut slots = partners[i];
+            let mut claim = |shares: bool| {
+                slots += usize::from(shares && boundary_slots);
+                if slots > MAX_PARTNERS {
+                    Err(Error::TooManyPartners)
+                } else {
+                    Ok(())
+                }
+            };
             let mut apply = |key, geometry, reaction: &mut Vec3| -> Result<(), Error> {
+                claim(true)?;
                 let wall = solver.contact(key, geometry)?;
                 self.trial_spins[i] += wall.shear_torque + wall.rolling_torque;
                 force += wall.force;
                 *reaction -= wall.force;
+                self.trial_keys.push(key);
+                if recording && materials {
+                    let partner = match key {
+                        Contact::Wall(_, side) if side < 6 => side,
+                        Contact::Wall(_, k) => boundary_ids[0][k - 6],
+                        Contact::Cylinder(_, k) => boundary_ids[1][k],
+                        _ => unreachable!("apply serves walls, planes and cylinders"),
+                    };
+                    self.trial_records.push(record::ContactRecord {
+                        particle: i,
+                        partner,
+                        boundary: true,
+                        normal_force: wall.normal,
+                        tangential_force: wall.tangent,
+                        tangential_displacement: solver
+                            .next_history
+                            .get(&key)
+                            .copied()
+                            .unwrap_or(Vec3::ZERO),
+                        rolling_torque: wall.rolling_torque,
+                        rolling_velocity: wall.rolling_velocity,
+                        collision_time: wall.collision_time,
+                    });
+                }
                 Ok(())
             };
             for (side, (normal, distance)) in faces.into_iter().enumerate() {
@@ -557,7 +853,7 @@ impl Dem {
                         ContactGeometry {
                             normal,
                             overlap: radius - distance,
-                            relative: p.velocity,
+                            relative: p.velocity - self.box_velocity,
                             arm: -normal * distance,
                             surface_rotation: Vec3::ZERO,
                         },
@@ -568,12 +864,23 @@ impl Dem {
             // Planes follow the six box faces. Cylinders have a distinct key
             // so adding a plane after a step cannot reassign a shear spring.
             for (id, plane) in self.planes.iter().enumerate() {
+                if !active[0][id] {
+                    continue;
+                }
                 let offset = p.position - plane.position;
                 let gap = offset.dot(plane.normal);
                 if !gap.is_finite() {
                     return Err(Error::NonFinite);
                 }
                 if gap < radius {
+                    // SetBCPlaneRotation: omega x (contact point - centre).
+                    let surface_rotation = match rotations[id] {
+                        Some((center, omega)) => {
+                            omega.cross(p.position - plane.normal * radius - center)
+                        }
+                        None => plane.normal.cross(offset) * plane.spin,
+                    };
+                    let mut sink = Vec3::ZERO;
                     apply(
                         Contact::Wall(i, faces.len() + id),
                         ContactGeometry {
@@ -581,44 +888,97 @@ impl Dem {
                             overlap: radius - gap,
                             relative: p.velocity - plane.velocity,
                             arm: -plane.normal * gap,
-                            surface_rotation: plane.normal.cross(offset) * plane.spin,
+                            surface_rotation,
                         },
-                        &mut planes[id],
+                        if tracked[0][id] {
+                            &mut planes[id]
+                        } else {
+                            &mut sink
+                        },
                     )?;
                 }
             }
             for (id, cylinder) in self.cylinders.iter().enumerate() {
+                if !active[1][id] {
+                    continue;
+                }
                 if let Some(geometry) = cylinder.contact(*p, radius)? {
-                    apply(Contact::Cylinder(i, id), geometry, &mut cylinders[id])?;
+                    let mut sink = Vec3::ZERO;
+                    let reaction = if tracked[1][id] {
+                        &mut cylinders[id]
+                    } else {
+                        &mut sink
+                    };
+                    apply(Contact::Cylinder(i, id), geometry, reaction)?;
                 }
             }
-            for (cone, reaction) in self.cones.iter().zip(cones.iter_mut()) {
+            for (id, (cone, reaction)) in self.cones.iter().zip(cones.iter_mut()).enumerate() {
+                if !active[2][id] {
+                    continue;
+                }
                 let load = cone.force(
                     *p,
                     radius,
                     self.mass,
                     self.effective.map(|laws| laws[1]),
-                    [self.stiffness, self.damping],
+                    cone_law,
                     attraction[1],
                 )?;
                 force += load;
-                *reaction -= load;
+                if tracked[2][id] {
+                    *reaction -= load;
+                }
             }
             for (id, sphere) in self.trial_spheres.iter().enumerate() {
+                if !active[3][id] {
+                    continue;
+                }
                 if let Some((geometry, arm)) = sphere.contact(*p, radius)? {
+                    claim(materials)?;
                     let hit = solver.contact(Contact::Sphere(i, id), geometry)?;
                     force += hit.force;
                     self.trial_spins[i] += hit.shear_torque + hit.rolling_torque;
-                    sphere_forces[id] -= hit.force;
-                    sphere_torques[id] -= arm.cross(hit.tangent) + hit.rolling_torque;
+                    self.trial_keys.push(Contact::Sphere(i, id));
+                    if recording && materials {
+                        self.trial_records.push(record::ContactRecord {
+                            particle: i,
+                            partner: boundary_ids[2][id],
+                            boundary: true,
+                            normal_force: hit.normal,
+                            tangential_force: hit.tangent,
+                            tangential_displacement: solver
+                                .next_history
+                                .get(&Contact::Sphere(i, id))
+                                .copied()
+                                .unwrap_or(Vec3::ZERO),
+                            rolling_torque: hit.rolling_torque,
+                            rolling_velocity: hit.rolling_velocity,
+                            collision_time: hit.collision_time,
+                        });
+                    }
+                    if tracked[3][id] {
+                        sphere_forces[id] -= hit.force;
+                        sphere_torques[id] -= arm.cross(hit.tangent) + hit.rolling_torque;
+                    }
                 }
             }
-            for (id, mesh) in self.meshes.iter().enumerate() {
+            let meshes = if self.mesh_collision {
+                &self.meshes[..]
+            } else {
+                &[]
+            };
+            for (id, mesh) in meshes.iter().enumerate() {
+                // One history slot per mesh, whatever the faces touched.
+                let mut touched = false;
                 mesh.contacts(
                     &self.mesh_normals[id],
                     *p,
                     radius,
                     |_, geometry, witness| {
+                        if !touched {
+                            touched = true;
+                            claim(true)?;
+                        }
                         let hit = solver.contact(Contact::Mesh(i, id), geometry)?;
                         force += hit.force;
                         self.trial_spins[i] += hit.shear_torque + hit.rolling_torque;
@@ -632,6 +992,7 @@ impl Dem {
             if !force.is_finite() || !torque.is_finite() {
                 return Err(Error::NonFinite);
             }
+            self.trial_linear.push(self.gravity + force / self.mass);
             if self.fixed[i] {
                 self.trial_spins[i] = self.spins[i];
                 self.next.push(*p);
@@ -688,6 +1049,10 @@ impl Dem {
         std::mem::swap(&mut self.spins, &mut self.trial_spins);
         std::mem::swap(&mut self.previous, &mut self.trial_accelerations);
         self.history = next_history;
+        self.durations = next_durations;
+        std::mem::swap(&mut self.records, &mut self.trial_records);
+        std::mem::swap(&mut self.contact_keys, &mut self.trial_keys);
+        std::mem::swap(&mut self.accelerations, &mut self.trial_linear);
         self.pair_contacts = pair_contacts;
         self.time = time;
         self.wall_forces = reactions;
@@ -885,14 +1250,23 @@ mod tests {
                 .unwrap();
             assert!(d.set_fixed(id, true));
         }
-        let free = d.add_particle(Vec3::new(1.5, 0., 0.), -Vec3::X).unwrap();
+        d.add_particle(Vec3::new(1.5, 0., 0.), -Vec3::X).unwrap();
         let initial = d.particles().to_vec();
         assert_eq!(d.step(0.001), Err(Error::Crowded));
         assert_eq!(d.particles(), initial);
         assert_eq!(d.time(), 0.);
-        // One grain fewer in the cell is accepted.
-        assert!(d.set_fixed(0, false));
+        // One grain fewer in the cell is accepted. Releasing a grain of
+        // the crowd would give it more than MAX_PARTNERS partners.
+        let mut d = setup(Vec3::ZERO);
+        for k in 0..MAX_FIXED_PER_CELL {
+            let id = d
+                .add_particle(Vec3::new(1e-3 * k as f64, 0., 0.), Vec3::ZERO)
+                .unwrap();
+            assert!(d.set_fixed(id, true));
+        }
+        // Clear of the crowd, which it would touch from 2.5 m.
+        let free = d.add_particle(Vec3::new(2.5, 0., 0.), -Vec3::X).unwrap();
         d.step(0.001).unwrap();
-        assert_ne!(d.particles()[free], initial[free]);
+        assert_eq!(d.particles()[free].position.x, 2.5 - 0.001);
     }
 }

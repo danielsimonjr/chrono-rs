@@ -3,14 +3,16 @@
 //! scene in the NORMAL, SLIDING and SPINNING layouts, and every
 //! ChSolverMulticore* runs on it for 1, 10 and 100 iterations from zero.
 
-use chrono_rs::collision::system::RigidContact;
+use chrono_rs::collision::system::{ModelShape, Narrowphase, RigidContact, ShapeInstance};
 use chrono_rs::math::{Quat, Vec3};
 use chrono_rs::multicore_contact::constraints::{orthogonalize, Body, RigidRigid};
 use chrono_rs::multicore_contact::settings::{SolverSettings, SolverType};
 use chrono_rs::multicore_contact::solver::{
     Outcome, SchurProblem, MAX_CONTACTS, MAX_ITERATIONS, MAX_ROW_WORK,
 };
+use chrono_rs::multicore_contact::system::{RigidBody, SystemNsc};
 use chrono_rs::multicore_contact::{Contact, Mode};
+use chrono_rs::physics::contact_material::ContactMaterialNsc;
 
 /// Error bound relative to the largest impulse of a run, declared before
 /// any comparison. The dense sums follow Eigen's packet order and the
@@ -920,49 +922,127 @@ fn stateful_settings_on_a_fresh_solver() {
     }
 }
 
-#[test]
-fn cg_restarts_every_100_iterations() {
-    // ChSolverMulticoreCG for 100, 101, 150 and 400 iterations on a lattice
-    // of spheres of alternating mass (multicore-cg-restart.csv): past 100
-    // iterations the restart recomputes the residual and resets the search
-    // direction.
-    let rows: Vec<Vec<f64>> = include_str!("multicore-cg-restart.csv")
+/// The rows of multicore-cg-restart.csv: the header and one result per run.
+fn cg_rows() -> Vec<Vec<f64>> {
+    include_str!("multicore-cg-restart.csv")
         .lines()
         .map(|l| l.split(',').map(|v| v.parse().unwrap()).collect())
-        .collect();
-    let case = &cases_in(&rows, 1)[0];
-    assert_eq!(case.problem.size() % 3, 0);
-    assert_eq!(case.runs.len(), 4);
+        .collect()
+}
+
+/// The scene of src/tests/rust/multicore-cg-restart.sh: a lattice of 100
+/// touching spheres of alternating mass (1 and 10^4 kg) on a fixed floor
+/// under tilted gravity, solved by ChSolverMulticoreCG in the SLIDING
+/// layout for `limit` iterations from zero (the solve of the generator,
+/// with `compiled_quirks` for the solver of ChangeSolverType and no update
+/// of the right-hand side).
+fn cg_scene(limit: u32, compute_n: bool) -> SystemNsc {
+    let material = |mu: f32| {
+        let mut m = ContactMaterialNsc::default();
+        m.friction.set_friction(mu);
+        m
+    };
+    let mut sys = SystemNsc::with_quirks(true);
+    assert!(sys.set_gravity(Vec3::new(2.5, 0.4, -9.81)));
+    sys.set_solver_settings(SolverSettings {
+        solver_mode: Mode::Sliding,
+        max_iteration_normal: 0,
+        max_iteration_sliding: limit,
+        max_iteration_spinning: 0,
+        max_iteration_bilateral: 0,
+        compute_n,
+        ..SolverSettings::default()
+    });
+    sys.change_solver_type(SolverType::ConjugateGradient);
+    let c = sys.collision_mut();
+    c.set_envelope(0.005).unwrap();
+    c.set_narrowphase(Narrowphase::Hybrid);
+    let mut ground = RigidBody::new(
+        1.,
+        Vec3::new(1., 1., 1.),
+        Vec3::ZERO,
+        Vec3::ZERO,
+        Quat::IDENTITY,
+    )
+    .unwrap();
+    ground.set_fixed(true);
+    let floor = ShapeInstance {
+        shape: ModelShape::Box {
+            half: Vec3::new(2., 2., 0.1),
+        },
+        position: Vec3::new(0., 0., -0.1),
+        rotation: Quat::IDENTITY,
+    };
+    sys.add_body(ground, &[(floor, material(0.6))]).unwrap();
+    let r = 0.1;
+    for k in 0..4 {
+        for j in 0..5 {
+            for i in 0..5 {
+                let mass = if (i + j + k) % 2 == 1 { 1e4 } else { 1. };
+                let position = Vec3::new(0.2 * i as f64, 0.2 * j as f64, 0.0995 + 0.199 * k as f64);
+                let inertia = Vec3::new(1., 1., 1.) * (0.4 * mass * r * r);
+                let mut b =
+                    RigidBody::new(mass, inertia, Vec3::ZERO, position, Quat::IDENTITY).unwrap();
+                assert!(b.set_velocity(Vec3::new(0., 0., -0.1 * k as f64)));
+                assert!(b.set_angular_velocity_parent(Vec3::ZERO));
+                let ball = ShapeInstance {
+                    shape: ModelShape::Sphere { radius: r },
+                    position: Vec3::ZERO,
+                    rotation: Quat::IDENTITY,
+                };
+                sys.add_body(b, &[(ball, material(0.4))]).unwrap();
+            }
+        }
+    }
+    sys
+}
+
+#[test]
+fn cg_restarts_every_100_iterations() {
+    // ChSolverMulticoreCG for 100, 101, 150 and 400 iterations on the
+    // problem of a SystemNsc step (multicore-cg-restart.csv): past 100
+    // iterations the restart recomputes the residual and resets the search
+    // direction.
+    let rows = cg_rows();
+    assert_eq!(rows.len(), 5);
+    let head = &rows[0];
+    let step = head[7];
     let mut worst: f64 = 0.;
-    for row in &case.runs {
-        assert_eq!(row[2], 6.);
-        let limit = row[3] as usize;
-        let (out, gamma) = run(case, SolverType::ConjugateGradient, limit);
+    for row in &rows[1..] {
+        assert_eq!(row[..3], [5., 0., 6.]);
+        let limit = row[3] as u32;
+        let mut sys = cg_scene(limit, false);
+        let report = sys.step(step).unwrap();
+        // The problem the step built is the compiled one.
+        assert_eq!(report.contacts as f64, head[3]);
+        let problem = sys.last_rows().unwrap().problem();
+        assert_eq!(problem.size() as f64, head[5]);
+        assert_eq!(problem.size() % 3, 0);
+        assert_eq!(6. * sys.bodies().len() as f64, head[4]);
+        assert_eq!(sys.solver_settings().tol_speed, head[6]);
+        let gamma = sys.impulses();
         let expect = &row[7..];
+        assert_eq!(gamma.len(), expect.len());
         let scale = expect.iter().fold(1e-30_f64, |m, v| m.max(v.abs()));
         for (a, b) in gamma.iter().zip(expect) {
             let e = (a - b).abs() / scale;
             worst = worst.max(e);
             assert!(e <= TOL, "CG {limit}: {a} vs {b}");
         }
-        // The returned count is the member CG never sets; every update ran.
-        assert_eq!(
-            (out.iterations as f64, out.residual, out.objective),
-            (row[4], row[5], row[6])
-        );
+        assert_eq!(report.residual, row[5], "CG {limit}");
         // The run of 400 meets the tolerance first, past the restart.
         if limit < 400 {
-            assert_eq!(out.performed, limit);
+            assert_eq!(report.iterations, limit as usize);
         } else {
             assert!(
-                out.performed > 150 && out.performed < limit,
+                report.iterations > 150 && report.iterations < 400,
                 "{}",
-                out.performed
+                report.iterations
             );
         }
     }
     // Every run differs from the next, so the replay can fail.
-    for pair in case.runs.windows(2) {
+    for pair in rows[1..].windows(2) {
         assert_ne!(pair[0][7..], pair[1][7..]);
     }
     eprintln!("multicore CG restart: 4 runs to 400 iterations, largest error {worst:e}");
@@ -1013,26 +1093,22 @@ fn a_separating_contact_needs_no_impulse() {
 #[test]
 fn a_stored_n_solve_has_the_row_work_bound() {
     // compute_N forms each row of N when it is applied, so a solve at the
-    // stage of solver_mode takes the bound of Jacobi and Gauss-Seidel.
-    let rows: Vec<Vec<f64>> = include_str!("multicore-cg-restart.csv")
-        .lines()
-        .map(|l| l.split(',').map(|v| v.parse().unwrap()).collect())
-        .collect();
-    let case = &cases_in(&rows, 1)[0];
-    let work = case.problem.row_work().unwrap();
-    let most = (MAX_ROW_WORK / work) as usize;
+    // stage of solver_mode takes the bound of Jacobi and Gauss-Seidel: on
+    // the problem of the CG scene a step of one iteration more than the
+    // bound is refused with the system unchanged.
+    let step = cg_rows()[0][7];
+    let mut probe = cg_scene(1, false);
+    probe.step(step).unwrap();
+    let work = probe.last_rows().unwrap().problem().row_work().unwrap();
+    let most = (MAX_ROW_WORK / work) as u32;
     assert!(most < 10_000, "{most}");
-    let stored = SolverSettings {
-        compute_n: true,
-        ..settings(case.tol_speed)
-    };
-    let mut gamma = vec![0.; case.problem.size()];
-    let solve = |limit: usize, gamma: &mut Vec<f64>| {
-        case.problem
-            .solve(SolverType::Apgd, case.mode, limit, &case.r, gamma, &stored)
-    };
-    assert!(solve(most + 1, &mut gamma).is_none());
-    assert!(gamma.iter().all(|&g| g == 0.));
-    let out = solve(1, &mut gamma).unwrap();
-    assert_eq!(out.performed, 1);
+    let mut sys = cg_scene(most + 1, true);
+    sys.change_solver_type(SolverType::Apgd);
+    let before: Vec<_> = sys.bodies().to_vec();
+    assert!(sys.step(step).is_none());
+    assert_eq!(sys.bodies(), before);
+    assert!(sys.impulses().is_empty());
+    let mut sys = cg_scene(1, true);
+    sys.change_solver_type(SolverType::Apgd);
+    assert_eq!(sys.step(step).unwrap().iterations, 1);
 }

@@ -3,6 +3,7 @@
 //! Corresponds to `ChVariablesGeneric` and `ChVariablesGenericDiagonalMass`.
 //! The disabled flag is a descriptor filter. Individual block operations
 //! still apply when disabled, just as in Chrono.
+use crate::dense::dot;
 use crate::{linear::LinearError, sparsity::SparseMatrix, vehicle_json::Object};
 
 /// A single variable's differential state, right-hand side and mass.
@@ -36,10 +37,6 @@ fn checked(x: f64) -> Result<f64, LinearError> {
     x.is_finite()
         .then_some(x)
         .ok_or(LinearError::NumericalBreakdown)
-}
-
-fn dot(a: &[f64], b: &[f64]) -> f64 {
-    a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
 impl Default for Variables {

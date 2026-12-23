@@ -3,10 +3,7 @@
 use super::{
     checked, finite, DescriptorRow, InvalidInput, NumericalBreakdown, Result, SystemDescriptor,
 };
-
-fn dot(a: &[f64], b: &[f64]) -> f64 {
-    a.iter().zip(b).map(|(x, y)| x * y).sum()
-}
+use crate::dense::dot;
 
 impl SystemDescriptor {
     /// Supply the inverse mass in row-major active DOF order, including

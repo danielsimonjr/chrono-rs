@@ -5,7 +5,7 @@ typedef std::vector<std::string> Headers	48	rust/src/utils_validation.rs Data::h
 typedef ChVectorDynamic<> DataVector	51	rust/src/utils_validation.rs Validation::norms	validateData l2/rms/inf	rust/tests/utils_validation.rs + rust/tests/utils_validation.mjs — Slices of f64.
 typedef std::vector<DataVector> Data	54	rust/src/utils_validation.rs Data	validateData columns	rust/tests/utils_validation.rs + rust/tests/utils_validation.mjs — Equal-length finite columns, time first.
 ChValidation()	56	missing — not needed: a Validation exists only after a successful process	missing	missing — not needed: no empty state.
-~ChValidation()	57	missing — not needed: owned value	missing	missing — not needed: automatic cleanup.
+~ChValidation()	57	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 bool Process(const std::string& sim_filename, const std::string& ref_filename)	62	rust/src/utils_validation.rs Data::parse + Validation::compare	validateData(text, text)	rust/tests/utils_validation.rs + rust/tests/utils_validation.mjs — The caller reads the files; eleven cases.
 bool Process(const Data& sim_data, const Data& ref_data)	69	rust/src/utils_validation.rs Validation::compare	validateData(columns, columns)	rust/tests/utils_validation.rs + rust/tests/utils_validation.mjs — Shorter table bounds the rows; time and column mismatches rejected.
 bool Process(const std::string& sim_filename)	75	rust/src/utils_validation.rs Data::parse + Validation::of	validateData(text)	rust/tests/utils_validation.rs + rust/tests/utils_validation.mjs — Single tables from text with comments.

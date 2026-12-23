@@ -1,3 +1,3 @@
 name	line	rust	js	evidence
-ChApi ChApiEXPORT	29	missing	missing	missing — ChApi DLL export or import conditional. Rust and Wasm have distinct calling conventions.
-ChApi ChApiIMPORT	31	missing	missing	missing — ChApi DLL export or import conditional. Rust and Wasm have distinct calling conventions.
+ChApi ChApiEXPORT	29	missing — n/a: export macro: the DLL export and import conditional of ChApi; Rust crates and Wasm exports need none.	missing — n/a: export macro: the DLL export and import conditional of ChApi; Rust crates and Wasm exports need none.	missing — n/a: export macro: the DLL export and import conditional of ChApi; Rust crates and Wasm exports need none.
+ChApi ChApiIMPORT	31	missing — n/a: export macro: the DLL export and import conditional of ChApi; Rust crates and Wasm exports need none.	missing — n/a: export macro: the DLL export and import conditional of ChApi; Rust crates and Wasm exports need none.	missing — n/a: export macro: the DLL export and import conditional of ChApi; Rust crates and Wasm exports need none.

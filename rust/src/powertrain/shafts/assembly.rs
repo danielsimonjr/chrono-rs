@@ -7,6 +7,7 @@ use crate::{
     coupled::{Coupling, Couplings},
     math::Vec3,
     physics::System,
+    powertrain::DriveMode,
     shaft::{
         automatic::Automatic, checkpoint::Train, converter::Converter, engine::Engine, Link, Shaft,
     },
@@ -187,13 +188,42 @@ impl ShaftPowertrainAssembly {
         Some(self.gearbox(train)?.gear)
     }
 
+    /// The shift of `ChAutomaticTransmission::SetDriveMode` once the mode
+    /// has changed: first gear for [DriveMode::Forward], neutral or reverse.
+    /// As `ChTransmission::SetGear`, it changes the ratio only: the shift
+    /// mode, the latency clock of the automatic shifts and the last output
+    /// torque stay. The caller keeps the mode ([crate::wheeled::WheeledVehicle]).
+    /// None, with the train unchanged, for a manual transmission or IDs that
+    /// do not match the train.
+    pub fn select_drive_mode(&self, train: &mut Train, mode: DriveMode) -> Option<()> {
+        self.converter?;
+        self.gearbox(train)?;
+        let gearbox = &mut train.transmissions[self.transmission];
+        let gear = match mode {
+            DriveMode::Forward => 1,
+            DriveMode::Neutral => 0,
+            DriveMode::Reverse => -1,
+        };
+        let (automatic, elapsed, torque) =
+            (gearbox.automatic, gearbox.elapsed, gearbox.output_torque);
+        if !gearbox.select(gear, automatic) {
+            return None;
+        }
+        gearbox.elapsed = elapsed;
+        gearbox.output_torque = torque;
+        Some(())
+    }
+
     /// `ChPowertrainAssembly::Synchronize` with the driveline speed of the
     /// previous step in rad/s. The transmission motorshaft takes the engine
     /// torque and the engine motorshaft the transmission motorshaft speed,
     /// both read before either is changed; the transmission driveshaft takes
     /// `driveshaft_speed`. Throttle and clutch are fractions in [0, 1]; the
     /// clutch acts on a manual transmission only. `gear` selects a fixed
-    /// gear (−1, 0 or a forward gear) or, with None, automatic shifting.
+    /// gear (−1, 0 or a forward gear) with manual shifting; None keeps the
+    /// gear and the shift mode as they are, as the C++ Synchronize does: a
+    /// reverse or neutral selection ([Self::select_drive_mode]) stays, and an
+    /// automatic gearbox shifts only forward gears in automatic mode.
     /// Invalid input leaves the train unchanged.
     pub fn synchronize(
         &self,
@@ -210,7 +240,8 @@ impl ShaftPowertrainAssembly {
             return None;
         }
         let speed = train.shafts[self.motor].speed;
-        let current = train.transmissions[self.transmission].gear;
+        let gearbox = &train.transmissions[self.transmission];
+        let (current, automatic) = (gearbox.gear, gearbox.automatic);
         let mut trial = train.clone();
         let pedal = if self.clutch.is_some() { clutch } else { 0. };
         if !(0.0..=1.).contains(&clutch)
@@ -218,11 +249,14 @@ impl ShaftPowertrainAssembly {
                 &mut trial,
                 (self.engine, self.transmission, self.converter, self.clutch),
                 throttle,
-                gear.or(self.clutch.map(|_| current)),
+                Some(gear.unwrap_or(current)),
                 pedal,
             )
         {
             return None;
+        }
+        if gear.is_none() {
+            trial.transmissions[self.transmission].automatic = automatic;
         }
         trial.shafts[self.motor].torque = torque;
         trial.shafts[self.engine_motor].speed = speed;

@@ -145,7 +145,8 @@ fn tilted_bin_and_translating_bin_follow_the_compiled_system() {
             if moving {
                 // bin->SetPos((step - 1) dt belt) and SetPosDt(belt).
                 let p = BELT * ((step - 1) as f64 * DT);
-                *sys.body_mut(0).unwrap() = bin(p, Quat::IDENTITY, BELT);
+                let bin = sys.body_mut(0).unwrap();
+                assert!(bin.set_pose(p, Quat::IDENTITY) && bin.set_velocity(BELT));
             }
             let report = sys.step(DT).unwrap();
             if !moving && step < 376 && step != 1 && step % 64 != 0 {

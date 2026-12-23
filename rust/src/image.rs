@@ -87,6 +87,20 @@ pub fn rgba8(values: &[f32]) -> Option<Vec<u8>> {
         .collect()
 }
 
+/// `cuda_image_half4_to_uint16_t4` of image_ops.cu: each RGBA value is
+/// clamped to `[0,1]` and truncated after the scale 65534.999f, which is
+/// 65535 in f32, so 1 becomes 65535. A NaN becomes 1, as with the `fminf` and
+/// `fmaxf` of the kernel.
+pub fn rgba16(values: &[f32]) -> Option<Vec<u16>> {
+    pixels(values.len(), 4)?;
+    Some(values.iter().map(|&x| unit16(x)).collect())
+}
+
+/// One value of [rgba16].
+pub(crate) fn unit16(x: f32) -> u16 {
+    (0f32.max(x.min(1.)) * 65534.999) as u16
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -111,6 +125,10 @@ mod tests {
             [0, 127, 255, 255, 255, 0, 191, 255]
         );
         assert_eq!(rgba8(&[0.5, -1., 1.1, 0.8]).unwrap(), [127, 0, 255, 204]);
+        assert_eq!(
+            rgba16(&[0.5, -1., 1., f32::NAN]).unwrap(),
+            [32767, 0, 65535, 65535]
+        );
     }
 
     #[test]
@@ -124,5 +142,6 @@ mod tests {
         assert!(depth_rgba(&[1.], Some([1., 1.])).is_none());
         assert!(depth_rgba(&[1.], Some([2., 1.])).is_none());
         assert!(rgba8(&[f32::NEG_INFINITY; 4]).is_none());
+        assert!(rgba16(&[0.; 3]).is_none());
     }
 }

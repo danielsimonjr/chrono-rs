@@ -23,6 +23,7 @@ fn near(a: Vec3, b: Vec3) {
 }
 fn setup(fixed: bool) -> (System, Train, Couplings) {
     let mut world = System::new(Vec3::ZERO);
+    world.joint_solver = chrono_rs::joints::Solver::Psor;
     let mut body = Body::new(100., Vec3::ZERO).unwrap();
     body.fixed = fixed;
     world.add_body(body);

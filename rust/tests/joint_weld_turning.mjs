@@ -1,7 +1,8 @@
 // A weld or ball joint on a turning body through Wasm: the table of joint_weld_turning.rs (ChLinkMateFix,
 // ChLinkLockLock, ChLinkLockSpherical and ChLinkMateSpherical with body 1 displaced after the joint is set up; scenes 6
 // to 8 with ten times the offset, above the recovery clamp).
-// Tolerance 1e-11 relative to the larger of one and the expected value. A rejected call adds no joint: the next
+// Tolerance 1e-11 relative to the larger of one and the expected value; linkReactions gives GetReaction1 and
+// GetReaction2. A rejected call adds no joint: the next
 // accepted one takes the next index.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -13,6 +14,9 @@ const rows = (await readFile(new URL("joint-weld-turning.csv", import.meta.url),
     .map(l => l.split(",").map(Number));
 assert.equal(rows.length, 1350);
 const TOLERANCE = 1e-11;
+// The reactions are the multipliers of the iterative solve divided by the step, which carries the rounding of the
+// solved velocities times 1/dt: 1e-9 relative.
+const REACTION = 1e-9;
 const turn = (axis, a) => [Math.cos(a / 2), ...axis.map(x => x * Math.sin(a / 2))];
 const mul = ([w1, x1, y1, z1], [w2, x2, y2, z2]) => [
     w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2, w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2,
@@ -20,7 +24,7 @@ const mul = ([w1, x1, y1, z1], [w2, x2, y2, z2]) => [
 const cross = ([a, b, c], [x, y, z]) => [b * z - c * y, c * x - a * z, a * y - b * x];
 const sub = (u, v) => u.map((x, i) => x - v[i]);
 const sign = (q, ref) => q.reduce((d, v, i) => d + v * ref[i], 0) < 0 ? q.map(v => -v) : q;
-let worst = 0;
+let worst = 0, worstReaction = 0;
 for (let scene = 0; scene < 9; scene++) {
     const hinged = scene < 2 || scene === 4;
     const offset = scene >= 6 ? 10 : 1;
@@ -73,6 +77,15 @@ for (let scene = 0; scene < 9; scene++) {
             worst = Math.max(worst, error);
             assert.ok(error < TOLERANCE, `scene ${scene} step ${v[1]} field ${i}: ${a} vs ${expected[i]}`);
         });
+        // GetReaction1 and GetReaction2 in world axes, each about the marker of its body.
+        world.linkReactions(joints).forEach((load, k) => {
+            [...load.force, ...load.torque].forEach((a, j) => {
+                const e = v[29 + 6 * k + j];
+                const error = Math.abs(a - e) / Math.max(1, Math.abs(e));
+                worstReaction = Math.max(worstReaction, error);
+                assert.ok(error < REACTION, `scene ${scene} step ${v[1]} reaction ${k} field ${j}: ${a} vs ${e}`);
+            });
+        });
     }
 }
-console.log(`joint-weld-turning: ${rows.length} samples, largest error ${worst}`);
+console.log(`joint-weld-turning: ${rows.length} samples, largest error ${worst}, reactions ${worstReaction}`);

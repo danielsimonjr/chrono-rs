@@ -5,10 +5,10 @@ use super::geometry::DATA;
 use crate::{
     math::{Quat, Vec3},
     peridynamics::{
-        Contact, Error, Implicit, LinearElastic, Liquid, Material, Node, Normalization, Obstacle,
-        Part, Springs, System, MAX_PARTS,
+        Contact, Error, Implicit, LinearElastic, Liquid, Material, Matter, Node, Normalization,
+        Obstacle, Part, Springs, System, MAX_PARTS,
     },
-    physics::Nsc,
+    physics::{contact_material::ContactMaterialNsc, Nsc},
 };
 use std::cell::RefCell;
 
@@ -190,67 +190,148 @@ pub extern "C" fn peri_fill_layers(
 /// Most node indices of all parts of [peri_new_composite] together.
 const MAX_MEMBERS: usize = 1_000_000;
 
-/// Several ChMatterPeriBB matters in one network ([System::new_composite]).
-/// The buffer holds `nodes` rows of peri_new, one mass (kg) per node, then
-/// per part its Young's modulus (Pa), damping (s), stretch limit, horizon
-/// (m; 0 takes `horizon`), node count and node indices. At most 100,000 nodes, [MAX_PARTS] parts and
+/// Several matters in one network ([System::new_composite]). The buffer
+/// holds `nodes` rows of peri_new, one mass (kg) per node, then per part a
+/// kind and four parameters, its horizon (m; 0 takes `horizon`), its node
+/// count and node indices. Kinds: 0 ChMatterPeriBB (Young's modulus in Pa,
+/// damping in s, stretch limit, unused), 1 ChMatterPeriLinearElastic
+/// (Young's modulus, Poisson's ratio, unused, unused), 2 springs (stiffness
+/// in N/m, damping in N s/m, stretch limit or -1 for none, unused), 3 liquid
+/// (density in kg/m³, viscosity in Pa s, pressure stiffness in m²/s²,
+/// compiled quirks 0 or 1), 4 ChMatterPeriBBimplicit (Young's modulus in
+/// Pa, damping in s, fracture stretch, break stretch). At most 100,000 nodes, [MAX_PARTS] parts and
 /// [MAX_MEMBERS] indices in all parts together, checked before any
 /// allocation; Wasm limits the bonds to 1,000,000. Returns the bond count,
 /// or -1 for invalid input with the previous network kept.
 #[no_mangle]
 pub extern "C" fn peri_new_composite(nodes: u32, horizon: f64, gx: f64, gy: f64, gz: f64) -> i32 {
-    let n = nodes as usize;
+    composite(
+        nodes as usize,
+        PerNode::None(horizon),
+        Vec3::new(gx, gy, gz),
+    )
+}
+
+/// [System::new_composite_with_horizons]: the buffer of
+/// [peri_new_composite] with one horizon (m) per node after the masses, and
+/// every part horizon 0. Returns the bond count, or -1 for invalid input
+/// with the previous network kept.
+#[no_mangle]
+pub extern "C" fn peri_new_composite_horizons(nodes: u32, gx: f64, gy: f64, gz: f64) -> i32 {
+    composite(nodes as usize, PerNode::Horizons, Vec3::new(gx, gy, gz))
+}
+
+/// [System::new_composite_with_radii]: the buffer of
+/// [peri_new_composite_horizons] with one collision radius (m) per node
+/// after the horizons. Returns the bond count, or -1 for invalid input with
+/// the previous network kept.
+#[no_mangle]
+pub extern "C" fn peri_new_composite_radii(nodes: u32, gx: f64, gy: f64, gz: f64) -> i32 {
+    composite(nodes as usize, PerNode::Radii, Vec3::new(gx, gy, gz))
+}
+
+/// What a composite buffer holds per node after the masses.
+#[derive(Clone, Copy)]
+enum PerNode {
+    /// Nothing: every node takes the parts' horizons or this one (m).
+    None(f64),
+    /// One horizon.
+    Horizons,
+    /// One horizon, then one collision radius.
+    Radii,
+}
+
+/// A composite from the buffer, with the values `extra` per node after the
+/// masses.
+fn composite(n: usize, extra: PerNode, gravity: Vec3) -> i32 {
+    let columns = match extra {
+        PerNode::None(_) => 0,
+        PerNode::Horizons => 1,
+        PerNode::Radii => 2,
+    };
+    let per_node = 9 + columns;
     let model = DATA.with_borrow(|data| {
-        if n == 0 || n > 100_000 || data.len() < 9 * n {
+        if n == 0 || n > 100_000 || data.len() < per_node * n {
             return None;
         }
         let (rows, rest) = data.split_at(8 * n);
-        let (masses, mut rest) = rest.split_at(n);
+        let (masses, rest) = rest.split_at(n);
+        let (horizons, rest) = rest.split_at(n * usize::from(columns > 0));
+        let (radii, mut rest) = rest.split_at(n * usize::from(columns > 1));
         // The part headers first: counts, then the total, before allocating.
         let (mut scan, mut members) = (rest, 0usize);
         for _ in 0..=MAX_PARTS {
-            let Some(&count) = scan.get(4) else { break };
+            let Some(&count) = scan.get(6) else { break };
             if !(count >= 0. && count <= n as f64 && count.fract() == 0.)
-                || scan.len() < 5 + count as usize
+                || scan.len() < 7 + count as usize
             {
                 return None;
             }
             members += count as usize;
-            scan = &scan[5 + count as usize..];
+            scan = &scan[7 + count as usize..];
         }
         if !scan.is_empty() || members > MAX_MEMBERS {
             return None;
         }
         let mut parts = Vec::new();
         while !rest.is_empty() {
-            if parts.len() == MAX_PARTS || rest.len() < 5 {
+            if parts.len() == MAX_PARTS || rest.len() < 7 {
                 return None;
             }
-            let count = rest[4];
+            let count = rest[6];
             if !(count >= 0. && count <= n as f64 && count.fract() == 0.)
-                || rest.len() < 5 + count as usize
+                || rest.len() < 7 + count as usize
             {
                 return None;
             }
-            let (head, tail) = rest.split_at(5 + count as usize);
+            let (head, tail) = rest.split_at(7 + count as usize);
             let mut indices = Vec::new();
             indices.try_reserve_exact(count as usize).ok()?;
-            for &i in &head[5..] {
+            for &i in &head[7..] {
                 if !(i >= 0. && i < n as f64 && i.fract() == 0.) {
                     return None;
                 }
                 indices.push(i as usize);
             }
-            let material = Material {
-                young: head[0],
-                density: 1.,
-                damping: head[1],
-                max_stretch: head[2],
+            let matter = match head[0] {
+                0. => Matter::Brittle(Material {
+                    young: head[1],
+                    density: 1.,
+                    damping: head[2],
+                    max_stretch: head[3],
+                }),
+                1. => Matter::Linear(LinearElastic {
+                    young: head[1],
+                    density: 1.,
+                    poisson: head[2],
+                }),
+                2. => Matter::Springs(Springs {
+                    density: 1.,
+                    stiffness: head[1],
+                    damping: head[2],
+                    max_stretch: (head[3] >= 0.).then_some(head[3]),
+                }),
+                3. => Matter::Liquid(Liquid {
+                    density: head[1],
+                    viscosity: head[2],
+                    pressure_stiffness: head[3],
+                    compiled_quirks: flag(head[4])?,
+                }),
+                4. => Matter::Implicit {
+                    material: Material {
+                        young: head[1],
+                        density: 1.,
+                        damping: head[2],
+                        max_stretch: head[3],
+                    },
+                    break_stretch: head[4],
+                },
+                _ => return None,
             };
             parts.push(Part {
-                material,
+                matter,
                 nodes: indices,
-                horizon: (head[3] != 0.).then_some(head[3]),
+                horizon: (head[5] != 0.).then_some(head[5]),
             });
             rest = tail;
         }
@@ -265,7 +346,25 @@ pub extern "C" fn peri_new_composite(nodes: u32, horizon: f64, gx: f64, gy: f64,
                 boundary: false,
             });
         }
-        System::new_composite(list, masses.to_vec(), parts, horizon, Vec3::new(gx, gy, gz)).ok()
+        match extra {
+            PerNode::None(h) => System::new_composite(list, masses.to_vec(), parts, h, gravity),
+            PerNode::Horizons => System::new_composite_with_horizons(
+                list,
+                masses.to_vec(),
+                parts,
+                horizons.to_vec(),
+                gravity,
+            ),
+            PerNode::Radii => System::new_composite_with_radii(
+                list,
+                masses.to_vec(),
+                parts,
+                horizons.to_vec(),
+                radii.to_vec(),
+                gravity,
+            ),
+        }
+        .ok()
     });
     let Some(model) = model else {
         return -1;
@@ -273,6 +372,41 @@ pub extern "C" fn peri_new_composite(nodes: u32, horizon: f64, gx: f64, gy: f64,
     let count = model.bonds().len() as i32;
     MODEL.with(|slot| slot.replace(Some(model)));
     count
+}
+
+/// [System::set_compiled_quirks]: 1 gives the compiled
+/// ChMatterPeriSpringsBreakable and breaking step of ChMatterPeriBBimplicit,
+/// 0 the default. Returns 0, or -1 without a system with breakable springs
+/// or implicit bonds or for another value.
+#[no_mangle]
+pub extern "C" fn peri_compiled_quirks(on: i32) -> i32 {
+    MODEL.with_borrow_mut(|slot| match (slot, on) {
+        (Some(model), 0 | 1) => model.set_compiled_quirks(on == 1).map_or(-1, |()| 0),
+        _ => -1,
+    })
+}
+
+/// [System::force_to_rest]: stop every node in place. Returns 0, or -1
+/// without a network or on a numerical failure with the state kept.
+#[no_mangle]
+pub extern "C" fn peri_force_to_rest() -> i32 {
+    MODEL.with_borrow_mut(|slot| match slot {
+        Some(model) => model.force_to_rest().map_or(-1, |()| 0),
+        None => -1,
+    })
+}
+
+/// [System::set_solver]: the PSOR tolerance (m/s) and sweep limit of an
+/// implicit system or of a composite with an implicit part. Returns 0, or
+/// -1 for another system or invalid values with the settings kept.
+#[no_mangle]
+pub extern "C" fn peri_solver(tolerance: f64, max_iterations: u32) -> i32 {
+    MODEL.with_borrow_mut(|slot| match slot {
+        Some(model) => model
+            .set_solver(tolerance, max_iterations as usize)
+            .map_or(-1, |()| 0),
+        None => -1,
+    })
 }
 
 /// Write the part index of each bond in bond order (0 for one law).
@@ -508,6 +642,48 @@ pub extern "C" fn peri_contact_quirks(on: i32) -> i32 {
     MODEL.with_borrow_mut(|slot| match (slot, on) {
         (Some(model), 0 | 1) => model.set_contact_quirks(on == 1).map_or(-1, |()| 0),
         _ => -1,
+    })
+}
+
+/// [System::set_surfaces]: one contact surface per part (one for a system
+/// of one law) as [friction, restitution, cohesion (N), damping factor (s),
+/// compliance (m/N), tangential compliance (m/N)], read in single
+/// precision as ChContactMaterialNSC stores them, then one collision radius
+/// (m) per node. `parts` must match the system; the buffer length is checked
+/// before any allocation. Returns 0, or -1 with the system unchanged.
+#[no_mangle]
+pub extern "C" fn peri_surfaces(parts: u32) -> i32 {
+    MODEL.with_borrow_mut(|slot| {
+        let Some(model) = slot else {
+            return -1;
+        };
+        let count = parts as usize;
+        let n = model.nodes().len();
+        if count != model.parts().len().max(1) {
+            return -1;
+        }
+        DATA.with_borrow(|data| {
+            if data.len() != 6 * count + n {
+                return -1;
+            }
+            let (rows, radii) = data.split_at(6 * count);
+            let mut materials = Vec::with_capacity(count);
+            for row in rows.as_chunks::<6>().0 {
+                let mut m = ContactMaterialNsc::default();
+                let [mu, e, cohesion, damping, compliance, compliance_t] = row.map(|v| v as f32);
+                m.friction.static_friction = mu;
+                m.friction.sliding_friction = mu;
+                m.friction.restitution = e;
+                m.cohesion = cohesion;
+                m.dampingf = damping;
+                m.compliance = compliance;
+                m.compliance_t = compliance_t;
+                materials.push(m);
+            }
+            model
+                .set_surfaces(materials, radii.to_vec())
+                .map_or(-1, |()| 0)
+        })
     })
 }
 

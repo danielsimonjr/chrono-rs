@@ -2,7 +2,7 @@ name	line	rust	js	evidence
 class ChApi ChCheckpoint	65	rust/src/chrono_checkpoint.rs ComponentCheckpoint	readChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — COMPONENT checkpoints of bodies and shafts only.
 enum class Format	69	rust/src/chrono_checkpoint.rs ComponentCheckpoint::to_ascii	writeChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — ASCII is the only format, as in C++.
 enum class Type	74	rust/src/chrono_checkpoint.rs ComponentCheckpoint	readChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — COMPONENT only; a SYSTEM file is rejected.
-~ChCheckpoint()	79	missing	missing	missing — not needed: owned value
+~ChCheckpoint()	79	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 Initialize()	82	missing	missing	missing — not needed: the text is built in one call
 SetTime(double time)	84	rust/src/chrono_checkpoint.rs ComponentCheckpoint::time	writeChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — Public field.
 GetTime()	85	rust/src/chrono_checkpoint.rs ComponentCheckpoint::time	readChronoCheckpoint	rust/tests/core_checkpoint.rs + rust/tests/core_checkpoint.mjs — Public field, compared with the C++ file.

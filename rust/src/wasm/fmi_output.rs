@@ -4,7 +4,8 @@
 use super::geometry::INPUT;
 use crate::fmi3::{Causality, Exporter, Value, Variability, Version};
 use crate::fmi_output::{
-    write_members, Entry, Member, ShapeInstance, ShapeKind, VisualItem, VisualShapes,
+    write_members, Entry, Member, ShapeArchive, ShapeGeometry, ShapeInstance, ShapeKind,
+    VisualItem, VisualShapes,
 };
 use crate::json::Value as Json;
 use crate::math::{Frame, Quat, Vec3};
@@ -112,6 +113,62 @@ fn frame(j: Option<&Json>) -> Result<Frame, String> {
     })
 }
 
+/// `{ visible, mutable, doubleFaced, parameters }` of a shape of class `kind`. The parameters are the archived
+/// geometry members in their order: box lengths (3), sphere radius (1), ellipsoid semi-axes (3), cylinder or
+/// capsule radius and height (2), barrel Hlow, Hsup, Rvert, Rhor and Roffset (5).
+fn archive(kind: ShapeKind, j: &Json) -> Result<ShapeArchive, String> {
+    let p: Vec<f64> = j
+        .get("parameters")
+        .and_then(Json::as_array)
+        .ok_or("shape parameters are not a list")?
+        .iter()
+        .map(|x| x.as_f64().filter(|x| x.is_finite()))
+        .collect::<Option<_>>()
+        .ok_or("shape parameters are finite numbers")?;
+    let count = |n: usize| {
+        (p.len() == n)
+            .then_some(())
+            .ok_or("wrong number of shape parameters")
+    };
+    let geometry = match kind {
+        ShapeKind::Box => count(3).map(|()| ShapeGeometry::Box {
+            lengths: Vec3::new(p[0], p[1], p[2]),
+        }),
+        ShapeKind::Sphere => count(1).map(|()| ShapeGeometry::Sphere { radius: p[0] }),
+        ShapeKind::Ellipsoid => count(3).map(|()| ShapeGeometry::Ellipsoid {
+            semiaxes: Vec3::new(p[0], p[1], p[2]),
+        }),
+        ShapeKind::Cylinder => count(2).map(|()| ShapeGeometry::Cylinder {
+            radius: p[0],
+            height: p[1],
+        }),
+        ShapeKind::Capsule => count(2).map(|()| ShapeGeometry::Capsule {
+            radius: p[0],
+            height: p[1],
+        }),
+        ShapeKind::Barrel => count(5).map(|()| ShapeGeometry::Barrel {
+            h_low: p[0],
+            h_sup: p[1],
+            r_vert: p[2],
+            r_hor: p[3],
+            r_offset: p[4],
+        }),
+        _ => {
+            Err("only box, sphere, ellipsoid, cylinder, capsule and barrel shapes carry an archive")
+        }
+    }?;
+    let flag = |key: &str, default: bool| match j.get(key) {
+        None => Ok(default),
+        Some(v) => v.as_bool().ok_or("shape flags are booleans"),
+    };
+    Ok(ShapeArchive {
+        visible: flag("visible", true)?,
+        mutable: flag("mutable", false)?,
+        double_faced: flag("doubleFaced", false)?,
+        geometry,
+    })
+}
+
 fn identifier(j: &Json) -> Result<i32, String> {
     j.get("identifier")
         .and_then(Json::as_f64)
@@ -138,9 +195,14 @@ fn visual(exporter: &mut Exporter, input: &Json, quirks: bool) -> Result<(), Str
                             .get("class")
                             .and_then(Json::as_str)
                             .ok_or("shape without a class")?;
+                        let kind = ShapeKind::of_class(class);
                         Ok(ShapeInstance {
-                            kind: ShapeKind::of_class(class),
+                            kind,
                             frame: frame(s.get("frame"))?,
+                            archive: match s.get("archive") {
+                                None | Some(Json::Null) => None,
+                                Some(a) => Some(archive(kind, a)?),
+                            },
                         })
                     })
                     .collect::<Result<Vec<_>, String>>()?,
@@ -171,6 +233,7 @@ fn visual(exporter: &mut Exporter, input: &Json, quirks: bool) -> Result<(), Str
 
 /// `kind` 0: ChOutputFMU of `{ entries }`; 1: AddFmuVisualShapes of
 /// `{ items, moves }` (`quirks` gives the refusal of the compiled function).
+/// A shape `{ class, frame, archive }` with an archive also writes its members.
 /// The input buffer holds the JSON (at most [MAX_OUTPUT_INPUT] bytes). The
 /// buffer then holds the description rows of an FMI 2 component that starts
 /// with `time`, then a `value,name,value` row for each variable; returns the

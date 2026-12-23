@@ -282,6 +282,7 @@ fn physical_filters_match_the_kernels() {
                 dark_currents: three(1),
                 gains: three(4),
                 read_noise: three(7),
+                compiled_quirks: false,
             }
             .apply(&mut image, seed)
             .unwrap(),
@@ -301,7 +302,10 @@ fn physical_filters_match_the_kernels() {
                 assert!(!a.is_finite());
                 continue;
             }
-            let same = (a - b).abs() <= 2e-6 * b.abs().max(1.);
+            // Two f32 ulps: the largest measured difference off the border is
+            // 1.79e-7 relative (1.5 ulps) in the vignette, 6.0e-8 in the
+            // sigmoid response and zero in the other filters.
+            let same = (a - b).abs() <= 2. * f32::EPSILON * b.abs().max(1.);
             if border[i / 4] {
                 differ += usize::from(!same);
             } else {

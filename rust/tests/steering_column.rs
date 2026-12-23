@@ -6,7 +6,7 @@ use chrono_rs::{
     joints::Solver,
     math::{Frame, Quat, Vec3},
     physics::{Body, System},
-    shaft::{checkpoint::Train, MotorFunction, MotorMode, Shaft},
+    shaft::{checkpoint::Train, MotorFunction, MotorMode, SetpointState, Shaft},
     steering::{ColumnSpec, PitmanColumn, PitmanSpec},
 };
 
@@ -122,14 +122,17 @@ fn a_checkpoint_continues_the_setpoint_history() {
         column: a.column,
     };
     let motor = a.train.driven_motor_state(a.column.motor).unwrap();
-    let held = a.column.full_lock * 0.1;
-    let law = MotorFunction::Setpoint {
+    // The rate of the last command, over the step since the one before it, as ChFunctionSetpoint::SetSetpoint takes it.
+    let held = a.column.full_lock * (0.01 * 10.);
+    let rate = (held - a.column.full_lock * (0.01 * 9.)) / DT;
+    let law = MotorFunction::Setpoint(SetpointState {
         value: held,
-        last: held,
-        dt: DT,
-    };
+        rate,
+        since: DT,
+        updated: Some(held),
+    });
     assert_eq!(motor.function, law);
-    assert_eq!(motor.command, [held, 0.]);
+    assert_eq!(motor.command, [held, rate]);
     for k in 11..=20 {
         a.step(0.01 * f64::from(k));
         b.step(0.01 * f64::from(k));
@@ -201,12 +204,18 @@ fn bad_columns_and_commands_change_nothing() {
     let law = MotorFunction::Constant(0.);
     let motor = other.add_driven_motor(0, 1, MotorMode::Position, law);
     assert!(!other.set_motor_setpoint(motor.unwrap(), 1.));
-    for (last, dt) in [(f64::NAN, 0.), (0., -1.), (0., f64::NAN)] {
-        let law = MotorFunction::Setpoint {
+    for (rate, since, updated) in [
+        (f64::NAN, 0., None),
+        (0., -1., None),
+        (0., f64::NAN, None),
+        (0., 0., Some(f64::INFINITY)),
+    ] {
+        let law = MotorFunction::Setpoint(SetpointState {
             value: 0.,
-            last,
-            dt,
-        };
+            rate,
+            since,
+            updated,
+        });
         assert!(other
             .add_driven_motor(0, 1, MotorMode::Position, law)
             .is_none());
