@@ -34,7 +34,7 @@ for (const trial of [0, 1]) {
     for (const invalid of [
         () => t.setTorqueCurve(e, []), () => t.setTorqueCurve(1, torque),
         () => t.setLossCurve(e, [[0, 1], [0, 2]]), () => t.setCapacityCurve(c, [[0, 0]]),
-        () => t.setTorqueRatioCurve(c, [[0, NaN]]), () => t.setCapacityCurve(c, [[1.5, 2]]),
+        () => t.setTorqueRatioCurve(c, [[0, NaN]]), () => t.setCapacityCurve(c, [[0, 1], [1.5, -1]]),
         () => t.setTorqueRatioCurve(c, [[0, -1]]), () => t.converterCurves(1),
         () => t.engineCurves(1), () => t.converterSlippage(1), () => t.engineReactions(1),
     ]) assert.throws(invalid, RangeError);
