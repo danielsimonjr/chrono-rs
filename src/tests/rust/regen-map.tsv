@@ -676,6 +676,7 @@ sensor-dynamics.csv	sensor-dynamics		cpp.csv
 sensor-graph.csv	sensor-graph		cpp.csv
 fsi-sph-render.csv	fsi-sph-render		cpp.csv
 sensor-image-compare.csv	sensor-image-compare		cpp.csv
+sensor-image-ops.csv	sensor-image-ops		cpp.csv
 sensor-json.csv	sensor-json		cpp.csv
 sensor-kdtree.csv	sensor-kdtree		cpp.csv
 sensor-manager.csv	sensor-manager		cpp.csv

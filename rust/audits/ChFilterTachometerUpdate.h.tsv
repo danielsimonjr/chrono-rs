@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-class ChTachometerSensor	11	missing: not needed	missing: not needed	missing: forward declaration
+class ChTachometerSensor	11	missing — n/a: header guard/export macro: a forward declaration; the class has its row in the header that declares it	missing — n/a: header guard/export macro: a forward declaration; the class has its row in the header that declares it	missing — n/a: header guard/export macro: a forward declaration; the class has its row in the header that declares it
 class CH_SENSOR_API ChFilterTachometerUpdate	13	rust/src/sensor/dynamic.rs DynamicSensor apply	createDynamicsManager buffer	rust/tests/sensor_dynamics.rs + rust/tests/sensor_dynamics.mjs — Current body speed about one axis in single precision rpm.
 ChFilterTachometerUpdate()	15	rust/src/sensor/dynamic.rs DynamicSensor::new	createDynamicsManager addSensor tachometer	rust/tests/sensor_dynamics.rs + rust/tests/sensor_dynamics.mjs — Built with the sensor.
 virtual void Apply()	16	rust/src/sensor/dynamic.rs DynamicSensor apply	createDynamicsManager update	rust/tests/sensor_dynamics.rs + rust/tests/sensor_dynamics.mjs + rust/src/sensor/dynamic.rs unit tests — C++ never sets the stamp or the launch count, so the lag has no effect. Default: launch count and launch time; compiled_quirks keeps zeros, used by the replay.

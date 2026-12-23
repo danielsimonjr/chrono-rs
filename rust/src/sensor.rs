@@ -5,6 +5,7 @@
 
 pub mod access;
 pub mod base;
+pub mod convert;
 pub mod dynamic;
 mod formulas;
 pub mod fsi_render;

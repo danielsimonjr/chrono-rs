@@ -65,10 +65,15 @@ async function main(folder, readme) {
         assert.ok(Math.abs(position[1] - y) < 1e-12);
 
         const result = await page.evaluate(async () => {
-            const { createEmitter, createImageFilters, createDem, createRectangularBatch } = await import("./chrono.mjs");
+            const { createEmitter, createImageFilters, createDem, createRectangularBatch, drawSensorImage } =
+                await import("./chrono.mjs");
             const wasm = await WebAssembly.compileStreaming(fetch("./chrono_rs.wasm"));
             const filters = await createImageFilters(wasm);
             const gray = filters.grayscale(new Uint8Array([240, 120, 30, 255, 0, 0, 0, 255]));
+            // A gray sensor image of 1 by 2 pixels: the first row lands at the bottom of the canvas.
+            const canvas = document.createElement("canvas");
+            drawSensorImage(canvas, filters.view("R8", { width: 1, height: 2, data: new Uint8Array([10, 200]) }), 1, 2);
+            const drawn = [canvas.width, canvas.height, ...canvas.getContext("2d").getImageData(0, 0, 1, 2).data];
             const emitter = await createEmitter(wasm, {
                 gravity: [0, 0, 0], rate: 8, velocity: [0, 1, 0],
                 families: [{ shape: "box", size: [1, 1, 1], density: 3 }],
@@ -91,12 +96,12 @@ async function main(folder, readme) {
             } catch (error) {
                 matrixError = error.message;
             }
-            return { gray: [...gray], totalCount, totalMass, particle: particles[0].position, matrixError,
+            return { gray: [...gray], drawn, totalCount, totalMass, particle: particles[0].position, matrixError,
                 gpuError, webgpu: !!navigator.gpu, webgl: !!document.createElement("canvas").getContext("webgl2") };
         });
         assert.deepEqual(errors, []);
         assert.deepEqual(served, files);
-        assert.deepEqual(result, { gray: [130, 0], totalCount: 1, totalMass: 3, particle: [0, 0.125, 0],
+        assert.deepEqual(result, { gray: [130, 0], drawn: [1, 2, 200, 200, 200, 255, 10, 10, 10, 255], totalCount: 1, totalMass: 3, particle: [0, 0.125, 0],
             matrixError: "WebGPU unavailable. Provide a GPUDevice or select the wasm backend.",
             gpuError: "WebGPU unavailable. Use the wasm backend or provide a GPUDevice.", webgpu: false, webgl: false });
         console.log(JSON.stringify({ time, position, ...result, served: [...served].sort() }));

@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 13354 | 2054 | 14776 | 52.5% |
-| Rust items | 10376 | 2058 | 17750 | 63.1% |
-| JavaScript items | 12165 | 2062 | 15957 | 56.7% |
-| Tests | 12224 | 2104 | 15856 | 56.5% |
+| Entries | 12982 | 2177 | 15025 | 53.6% |
+| Rust items | 10170 | 2181 | 17833 | 63.7% |
+| JavaScript items | 11815 | 2185 | 16184 | 57.8% |
+| Tests | 11908 | 2227 | 16049 | 57.4% |
 
 The audits of 1523 headers have 30184 entries.
 <!-- audits:end -->
@@ -564,6 +564,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [optix-camera](tests/optix-camera.csv) | 10049 × 2/3/4/10/11/12/14/15/16/27/31/32/39/43/51/63/67/83/99/115/131/147/339 | The OptiX programs of the color camera and the physics-based camera in nine scenes: both integrators, six light types, textures, transparency, fog and the Hapke reflectance, compiled for the host | [Rust](tests/optix_camera.rs) · [GPU](gpu/tests/camera.rs) · [Wasm](tests/ray_camera.mjs) | [Generator](../src/tests/rust/optix-camera.sh) |
 | [optix-integrators](tests/optix-integrators.csv) | 2478 × 2/3/4/10/11/12/15/16/27/31/32 | The OptiX programs of the color camera and the physics-based camera with VOLUMETRIC, TRANSIENT, TIMEGATED and MITRANSIENT, which camera_shader.cuh does not dispatch, in two scenes compiled for the host | [Rust](tests/optix_camera.rs) · [Wasm](tests/ray_camera.mjs) | [Generator](../src/tests/rust/optix-camera.sh) |
 | [gps-utils](tests/gps-utils.csv) | 216 × 10 | The six ChGPSUtils conversions on six references (equator, poles, both sides of the antimeridian): metric points for the Cartesian and ENU inputs, GPS points near each reference and across the antimeridian for GPS2Cartesian and GPS2ENU. Every row replays under compiled_quirks (raw longitude difference, one wrap) to 4.6e-16 relative; by default the 10 crossing rows match after the whole turns of longitude between the raw and the short difference | [Rust](tests/gps_utils.rs) · [Wasm](tests/gps_utils.mjs) | [Generator](../src/tests/rust/gps-utils.sh) |
+| [sensor-image-ops](tests/sensor-image-ops.csv) | 208 × 7/8/10/12/14/18/21/22/30/35/36/38/41/54/63/64/66/67/68/70/99/100/102/146/195/196/198 | The conversions of ChFilterImageOps on six images, compiled without OptiX and as CUDA kernels: RGBA8, RGBA16, RGBD to color and gray, depth, normal, resize and decimation, and the image that ChFilterVisualize shows for seven buffer kinds | [Rust](tests/sensor_image_ops.rs) · [Wasm](tests/sensor_image_ops.mjs) | [Generator](../src/tests/rust/sensor-image-ops.sh) |
 | [sensor-json](tests/sensor-json.csv) | 84 × 3/5/7/8/9/11/12/18/20 | The JSON readers of the GPS, accelerometer, gyroscope and magnetometer with single precision noise parameters, typed readers and rejected templates, noise models and filters; the camera, lidar and radar readers on the files of data/sensor/json and six more, and CreateFilterJSON for all 25 filters, compiled against recording classes; the lens key and DUAL_RETURN branches under compiled_quirks | [Rust](tests/sensor_json.rs) · [Wasm](tests/sensor_json.mjs) | [Generator](../src/tests/rust/sensor-json.sh) |
 | [radar-process](tests/radar-process.csv) | 18932 × 4/5/6/7/8/9/10/11 | ChFilterRadarProcess::Apply on seven scans: bins by body, std::shuffle sampling of bins above 10,000 returns on both libstdc++ paths, DBSCAN in the member order of Dbscan.cpp and Kdtree.cpp, f32 cluster sums; DBSCAN::Run at epsilon boundaries, empty input and zero minimum; a neighbour at exactly epsilon behind a splitting plane, which the compiled tree drops (compiled_quirks) and the inclusive default keeps; the compiled std::shuffle of 16 lengths | [Rust](tests/radar_process.rs) · [Wasm](tests/radar_process.mjs) | [Generator](../src/tests/rust/radar-process.sh) |
 | [sensor-save](tests/sensor-save.csv) | 9 × 4 | PNG images of three pixel formats with stb filters and deflate, matches near the 32 KiB window, RGBA16 and depth dumps and the point cloud and radar CSV files of the save filters, byte for byte | [Rust](tests/sensor_save.rs) · [Wasm](tests/sensor_save.mjs) | [Generator](../src/tests/rust/sensor-save.sh) |

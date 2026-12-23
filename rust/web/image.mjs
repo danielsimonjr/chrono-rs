@@ -67,6 +67,12 @@ export async function createImageFilters(source) {
         const list = [...parameters, ...new Array(10 - parameters.length).fill(0)];
         return run(rgbd, Float32Array, Float32Array, wasm.image_physical, kind, width, height, ...list, seed);
     }
+    const convert = (op, values, Output, options, quirks = false) =>
+        run(values, Float32Array, Output, wasm.image_convert, op, cpu(options), quirks);
+    const sampled = (pixels, width, height, channels, a, b) => {
+        check(size(width) && size(height) && size(channels) && channels <= 4 && width * height * channels === pixels?.length);
+        return run(pixels, Uint8Array, Uint8Array, wasm.image_resize, width, height, channels, a, b);
+    };
     const rgb = (v, fill) => v === undefined ? [fill, fill, fill] : Array.from(v);
     const bytes = (values, format, min = 0, max = 0) =>
         run(values, Float32Array, Uint8Array, wasm.image_bytes, format, min, max);
@@ -126,10 +132,39 @@ export async function createImageFilters(source) {
         rgbFloat: rgba => run(rgba, Uint8Array, Float32Array, wasm.image_float, 0),
         rgbaTensor: (rgba, layout = "hwc") => run(rgba, Uint8Array, Float32Array, wasm.image_float, layoutId(layout)),
         tensorRgba: (values, layout = "hwc") => bytes(values, layoutId(layout)),
-        rgba8: values => bytes(values, 0),
-        normalRgba: normals => bytes(normals, 3),
-        depthRgba(depth, range) {
-            if (range === undefined) return bytes(depth, 4);
+        // The conversions of ChFilterImageOps take { formulas: "cpu" } for the back-ends without CUDA, which round,
+        // show near surfaces bright and accept values that are not finite.
+        rgba8: (values, options) => convert(0, values, Uint8Array, options),
+        rgba16: (values, options) => new Uint16Array(convert(1, values, Uint8Array, options).buffer),
+        // ChFilterRGBDHalf4ToImageHalf4: the color with alpha 1.
+        rgbdImage: rgbd => convert(2, rgbd, Float32Array),
+        // ChFilterRGBDHalf4ToR8: the distance as a gray byte. The CUDA code takes the range of the colors too, which
+        // compiledQuirks gives.
+        depthGray(rgbd, { compiledQuirks = false, ...options } = {}) {
+            check(typeof compiledQuirks === "boolean");
+            return convert(3, rgbd, Uint8Array, options, compiledQuirks);
+        },
+        normalRgba: (normals, options) => convert(5, normals, Uint8Array, options),
+        // ChFilterImageResize and ChFilterImgAlias of the back-ends without CUDA: the nearest pixel, for 1 to 4 channels.
+        resize: (pixels, width, height, channels, [toWidth, toHeight]) => {
+            check(size(toWidth) && size(toHeight));
+            return sampled(pixels, width, height, channels, toWidth, toHeight);
+        },
+        decimate: (pixels, width, height, channels, factor) => {
+            check(size(factor));
+            return sampled(pixels, width, height, channels, factor, 0);
+        },
+        // The RGBA8 image that ChFilterVisualize shows for a buffer name of createSensorManager. `data` holds the
+        // elements as bytes, as mostRecentBuffer returns them, or the floats of an RGBDHalf4, Depth or Normal buffer.
+        view(buffer, { width, height, data, dual = false }) {
+            const kind = viewKinds.indexOf(buffer);
+            check(kind >= 0 && size(width) && size(height) && typeof dual === "boolean");
+            const Input = data instanceof Float32Array ? Float32Array : Uint8Array;
+            return run(data, Input, Uint8Array, wasm.image_view, kind, width, height, dual, Input === Float32Array);
+        },
+        depthRgba(depth, range, options) {
+            if (range === undefined) return convert(4, depth, Uint8Array, options);
+            check(options === undefined);
             check(range?.length === 2 && Number.isFinite(range[0]) && Number.isFinite(range[1]));
             return bytes(depth, 5, range[0], range[1]);
         },
@@ -150,6 +185,27 @@ export async function createImageFilters(source) {
 // are { defocus, vignetting, aggregator, noise, response } switches; the control and model parameters start at the
 // values of the C++ constructor. compiledQuirks keeps the FPN seed 1234 after setModel, as the compiled sensor does,
 // and the one Gaussian tap of a blur shrunk to one pixel.
+// The buffer kinds of a sensor in the order of BufferKind::ALL, up to the last one that can be shown.
+const viewKinds = ["R8", "RGBA8", "RGBA16", "RGBDHalf4", "Half4", "Semantic", "Depth", "Float4", "Normal", "DI", "XYZI",
+    "Radar"];
+
+// Draw an RGBA8 image of createImageFilters().view on a canvas, as the window of ChFilterVisualize does: the first row
+// at the bottom, one texel for each pixel without interpolation. The canvas takes the size of the image; its style
+// gives the size on the page. The canvas is the window: the page makes and removes it.
+export function drawSensorImage(canvas, rgba, width, height) {
+    check(size(width) && size(height) && rgba?.length === 4 * width * height);
+    const context = canvas.getContext("2d");
+    check(context);
+    const flipped = new Uint8ClampedArray(rgba.length);
+    for (let row = 0; row < height; row++) {
+        flipped.set(rgba.subarray(4 * width * row, 4 * width * (row + 1)), 4 * width * (height - 1 - row));
+    }
+    canvas.width = width;
+    canvas.height = height;
+    canvas.style.imageRendering = "pixelated";
+    context.putImageData(new ImageData(flipped, width, height), 0, 0);
+}
+
 const three = (v, fill) => {
     const list = v === undefined ? [fill, fill, fill] : Array.from(v);
     check(list.length === 3 && list.every(Number.isFinite));

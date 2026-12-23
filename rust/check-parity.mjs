@@ -295,6 +295,11 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 "Invalid enum name row");
             continue;
         }
+        if (name === "sensor-image-ops") {
+            // Images with values that are not finite.
+            assert.ok(fields.every(x => x.trim() && (/^-?(nan|inf)$/.test(x) || Number.isFinite(Number(x)))), "Invalid image row");
+            continue;
+        }
         if (name === "sensor-settings") {
             // Class, case, step and state, the class:name of each filter, then the values of the getters.
             const list = fields[8];
