@@ -280,3 +280,29 @@ fn reader_state_maps_and_limits() {
         Ok(true)
     );
 }
+
+/// in_version (ChArchive.cpp:61-71) replaces '<', '>', ' ' and ':' of the class name by
+/// '_' in the version token.
+#[test]
+fn version_tokens_replace_the_characters_that_xml_and_fmu_names_refuse() {
+    let class = "ns::Leaf<int> x";
+    let mut archive = Archive::default();
+    let root = archive.add(ClassObject::new(
+        "4Root",
+        vec![
+            NameValue::new("_", Value::Version(class.into(), 1)),
+            NameValue::new("n", Value::Int(0)),
+        ],
+    ));
+    let mut value = NameValue::new("root", Value::Object(root));
+    let mut reader = ArchiveIn::json();
+    let doc = r#"{"root":{"_version_ns__Leaf_int__x":3,"n":5}}"#;
+    assert_eq!(reader.read_json(&mut archive, &mut value, doc), Ok(true));
+    assert_eq!(reader.class_versions().get(class), Some(&Some(3)));
+    let mut reader = ArchiveIn::json();
+    let doc = r#"{"root":{"_version_ns::Leaf_int__x":3,"n":5}}"#;
+    assert_eq!(
+        reader.read_json(&mut archive, &mut value, doc),
+        Err("Cannot find '_version_ns__Leaf_int__x'".into())
+    );
+}
