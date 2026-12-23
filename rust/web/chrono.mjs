@@ -12918,6 +12918,33 @@ export async function createMixedMesh(source, { gravity = [0, 0, 0] } = {}) {
             check(Number.isInteger(element) && element >= 0 && Number.isFinite(pressure) && Number.isInteger(points) && points >= 0);
             return id(wasm.fea_step_pressure(element, pressure, points, compiledQuirks ? 1 : 0));
         },
+        // ChLoadNodeXYZBodySpring between an xyz node and a body (an xyzrot node with a mass); application in body
+        // axes, by default the node position. Returns the load id.
+        addBodySpring(node, body, { stiffness, damping = 0, rest = 0, stiff = false, application }) {
+            check(Number.isInteger(node) && node >= 0 && Number.isInteger(body) && body >= 0);
+            write(application === undefined ? [] : triple(application));
+            return id(wasm.fea_step_body_spring(node, body, stiffness, damping, rest, stiff ? 1 : 0));
+        },
+        // ChLoadNodeXYZRotBodyBushing* between an xyzrot node and a body at the world frame { position, rotation }:
+        // { kind: "spherical", stiffness, damping }, { kind: "mate", ..., rotationalStiffness, rotationalDamping }
+        // or { kind: "generic", stiffness: 6 x 6, damping: 6 x 6 }. Returns the load id.
+        addBodyBushing(node, body, { kind, position, rotation = [1, 0, 0, 0], stiffness, damping, rotationalStiffness, rotationalDamping }) {
+            check(Number.isInteger(node) && node >= 0 && Number.isInteger(body) && body >= 0 && rotation?.length === 4);
+            const k = ["spherical", "mate", "generic"].indexOf(kind);
+            check(k >= 0);
+            const six = m => (check(m?.length === 6 && m.every(row => row?.length === 6)), m.flat());
+            const law = k === 0 ? [...triple(stiffness), ...triple(damping)]
+                : k === 1 ? [...triple(stiffness), ...triple(damping), ...triple(rotationalStiffness), ...triple(rotationalDamping)]
+                : [...six(stiffness), ...six(damping)];
+            write([...triple(position), ...rotation, ...law]);
+            return id(wasm.fea_step_body_bushing(node, body, k));
+        },
+        // { force, torque } of a node-to-body load at the start of the last step, in its frame on the body.
+        bodyLoadOutput(load) {
+            check(Number.isInteger(load) && load >= 0);
+            const d = Array.from(read(wasm.fea_step_body_load_output(load)));
+            return { force: d.slice(0, 3), torque: d.slice(3) };
+        },
         // Smooth contact (ChSystemSMC defaults) with the collision envelope and the safe margin of boxes (m).
         setContact({ envelope, margin }) {
             check(Number.isFinite(envelope) && Number.isFinite(margin) && wasm.fea_step_contact(envelope, margin));

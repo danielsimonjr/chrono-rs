@@ -6830,6 +6830,18 @@ const { x, v } = mesh.node(node, "xyz"), force = mesh.reaction(link);
   row counter only over active sub-blocks, so a free node receives the rows of an earlier node, shifted by the number
   of fixed nodes ahead of it (on the 3833 shell with fixed nodes 0, 3 and 7, a midside node receives a corner share);
   each node receiving its own rows is the default, `compiledQuirks` gives the compiled shift.
+- `addBodySpring(node, body, { stiffness, damping, rest, stiff, application })` (`Mesh::add_node_body_spring`) adds a
+  `ChLoadNodeXYZBodySpring` between an xyz node and a body, and `addBodyBushing(node, body, { kind, position, rotation,
+  ... })` (`Mesh::add_node_body_bushing`) a spherical, mate or generic `ChLoadNodeXYZRotBodyBushing*` between an
+  xyzrot node and a body, as loads of a `ChLoadContainer`: `Q` at the start of the step and, for a stiff load, the
+  backward differences of `ChLoadCustomMultiple::ComputeJacobian` (increments of 1e-8) in the matrix of the step and
+  in the sparse pattern. `fea-mixed-loads` hangs a tetrahedron by three springs (two stiff) and two rotation nodes by
+  a mate and a generic bushing from a free, spinning body for 60 steps: 8.3e-9 on the states and 6.2e-9 on the load
+  outputs natively (5.1e-9 in WebAssembly), where the differences of 1e-8 magnify the last bits of `Q` by 1e8. The
+  plastic bushing, whose history moves at each differenced call in Chrono, is refused. `ChLoadNodeXYZBody` reads
+  the body pose from coordinates 3 to 9 of its loadable state (`ChLoadsNodeXYZ.cpp:192-193`, `220-224`), which on a
+  `ChNodeFEAxyzD` (six coordinates) are the slope and the body position: a spring on an xyzD node takes the slope as
+  the body position and puts the body force on the slope rows. The mesh accepts springs on xyz nodes only.
 - `ChElementShellReissner4` takes `detJ = lx ly / 4 * thickness` over the volume coordinates in [-1, 1]
   (`ChElementShellReissner4.cpp:1228-1229`), so the automatic gravity of `ChMesh` gives it twice its weight. The
   weight is the default; `ReissnerShell::with_compiled_quirks` (`compiledQuirks`) gives the compiled force.

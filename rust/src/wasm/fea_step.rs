@@ -1,7 +1,8 @@
 //! WebAssembly access to the mixed mesh of `crate::fea::step`: one `ChMesh` with xyz, xyzD, xyzDD and xyzrot
 //! nodes and rigid bodies, the elements `ChElementTetraCorot_4`, `ChElementShellANCF_3423`,
 //! `ChElementShellANCF_3833` and `ChElementShellReissner4`, the links `ChLinkNodeFrame`, `ChLinkNodeSlopeFrame`
-//! and `ChLinkMateFix`, `ChLoaderPressure` loads and `ChContactSurfaceNodeCloud` contact with boxes, stepped by `ChTimestepperEulerImplicitLinearized`. One mesh
+//! and `ChLinkMateFix`, `ChLoaderPressure` loads, node-to-body springs and bushings and `ChContactSurfaceNodeCloud` contact with
+//! boxes, stepped by `ChTimestepperEulerImplicitLinearized`. One mesh
 //! lives in each instance.
 //!
 //! Arrays cross the boundary as little-endian f64 values in the shared input buffer; results are read from the
@@ -378,6 +379,85 @@ pub extern "C" fn fea_step_pressure(
             compiled_quirks != 0,
         )
     }))
+}
+
+/// A `ChLoadNodeXYZBodySpring` between an xyz node and a body: stiffness (N/m), damping (N s/m), rest length (m),
+/// `stiff` 1 to add its Jacobians; the input holds the application point in body axes (3 values) or nothing for the
+/// node position.
+#[no_mangle]
+pub extern "C" fn fea_step_body_spring(
+    node: u32,
+    body: u32,
+    stiffness: f64,
+    damping: f64,
+    rest: f64,
+    stiff: u32,
+) -> i32 {
+    let v = input();
+    id_result(with_mesh(|mesh| {
+        let application = match v.len() {
+            0 => None,
+            3 => Some([v[0], v[1], v[2]]),
+            _ => return Err(Error::InvalidInput),
+        };
+        mesh.add_node_body_spring(
+            index(node),
+            index(body),
+            application,
+            [stiffness, damping, rest],
+            stiff != 0,
+        )
+    }))
+}
+
+/// A `ChLoadNodeXYZRotBodyBushing*` between a rotation node and a body. The input holds the world application frame
+/// (position, quaternion w x y z), then for `kind` 0 (spherical) the stiffness and damping vectors, 1 (mate) those
+/// and the rotational stiffness and damping vectors, 2 (generic) the 6 x 6 stiffness and damping matrices, rows
+/// first.
+#[no_mangle]
+pub extern "C" fn fea_step_body_bushing(node: u32, body: u32, kind: u32) -> i32 {
+    use crate::fea::node_load::NodeBushingLaw;
+    let v = input();
+    id_result(with_mesh(|mesh| {
+        let need = 7 + [6, 12, 72].get(kind as usize).ok_or(Error::InvalidInput)?;
+        if v.len() != need {
+            return Err(Error::InvalidInput);
+        }
+        let vec3 = |i: usize| Vec3::new(v[i], v[i + 1], v[i + 2]);
+        let frame = crate::math::Frame::new(vec3(0), Quat::new(v[3], v[4], v[5], v[6]));
+        let matrix = |start: usize| -> [[f64; 6]; 6] {
+            std::array::from_fn(|i| std::array::from_fn(|j| v[start + 6 * i + j]))
+        };
+        let law = match kind {
+            0 => NodeBushingLaw::Spherical {
+                stiffness: vec3(7),
+                damping: vec3(10),
+            },
+            1 => NodeBushingLaw::Mate {
+                stiffness: vec3(7),
+                damping: vec3(10),
+                rotational_stiffness: vec3(13),
+                rotational_damping: vec3(16),
+            },
+            _ => NodeBushingLaw::Generic {
+                stiffness: matrix(7),
+                damping: matrix(43),
+            },
+        };
+        mesh.add_node_body_bushing(index(node), index(body), law, frame)
+    }))
+}
+
+/// `GetForce` and `GetTorque` of a node-to-body load at the start of the last step (six values).
+#[no_mangle]
+pub extern "C" fn fea_step_body_load_output(load: u32) -> usize {
+    with_mesh(|mesh| {
+        let (f, t) = mesh
+            .body_load_output(index(load))
+            .ok_or(Error::InvalidInput)?;
+        Ok(publish(f.into_iter().chain(t)))
+    })
+    .unwrap_or(0)
 }
 
 /// A contact material from friction, restitution, Young's modulus (Pa) and Poisson ratio.

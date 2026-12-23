@@ -23,9 +23,11 @@ use crate::rotation::raw_quat_matrix;
 use crate::shell_reissner::advance_rotation;
 
 mod contact;
+mod loads;
 pub use contact::{
     ContactMaterial, ContactSettings, MeshContact, MAX_CONTACT_BOXES, MAX_NODE_CLOUDS,
 };
+pub use loads::MAX_BODY_LOADS;
 
 /// Largest number of coordinates (velocity level, fixed nodes included) plus three per link of one mesh. A system of
 /// [`SPARSE_FROM`] unknowns or more is solved by the sparse LU, whose factors [`MAX_FACTOR_ENTRIES`] bounds.
@@ -298,6 +300,7 @@ pub struct Mesh<E: Element> {
     time: f64,
     solver: LinearSolver,
     contact: Option<contact::Contacts>,
+    body_loads: Vec<loads::BodyLoad>,
 }
 
 /// The rotation matrix of a quaternion as `ChMatrix33(q)`, rows first.
@@ -368,6 +371,7 @@ impl<E: Element> Mesh<E> {
             time: 0.,
             solver: LinearSolver::Automatic,
             contact: None,
+            body_loads: Vec::new(),
         })
     }
 
@@ -380,6 +384,119 @@ impl<E: Element> Mesh<E> {
     /// The direct solver of the steps.
     pub fn linear_solver(&self) -> LinearSolver {
         self.solver
+    }
+
+    /// Add a `ChLoadNodeXYZBodySpring` between xyz node `node` and body `body` (a rotation node): the application
+    /// point in body axes (m), by default the node position at this call (as the constructor sets it), and
+    /// `[stiffness (N/m), damping (N s/m), rest length (m)]`; `stiff` adds its Jacobians to the step
+    /// (`SetStiff`). Returns the load id; a refusal leaves the mesh unchanged.
+    pub fn add_node_body_spring(
+        &mut self,
+        node: usize,
+        body: usize,
+        application: Option<[f64; 3]>,
+        coefficients: [f64; 3],
+        stiff: bool,
+    ) -> Result<usize, Error> {
+        if self.body_loads.len() >= MAX_BODY_LOADS {
+            return Err(Error::InvalidInput);
+        }
+        let load =
+            loads::BodyLoad::spring(&self.nodes, node, body, application, coefficients, stiff)?;
+        self.body_loads.push(load);
+        Ok(self.body_loads.len() - 1)
+    }
+
+    /// Add a `ChLoadNodeXYZRotBodyBushingSpherical`, `Mate` or `Generic` between rotation node `node` and body
+    /// `body` at the world application frame `frame`; always stiff. The plastic law, whose history moves at each
+    /// evaluation of the Jacobian in Chrono, is refused. Returns the load id; a refusal leaves the mesh unchanged.
+    pub fn add_node_body_bushing(
+        &mut self,
+        node: usize,
+        body: usize,
+        law: crate::fea::node_load::NodeBushingLaw,
+        frame: crate::math::Frame,
+    ) -> Result<usize, Error> {
+        if self.body_loads.len() >= MAX_BODY_LOADS {
+            return Err(Error::InvalidInput);
+        }
+        let load = loads::BodyLoad::bushing(&self.nodes, node, body, law, frame)?;
+        self.body_loads.push(load);
+        Ok(self.body_loads.len() - 1)
+    }
+
+    /// `GetForce` and `GetTorque` of a node-to-body load at the start of the last step (N, N m, in the axes of its
+    /// application frame on the body; a spring has no torque).
+    pub fn body_load_output(&self, id: usize) -> Option<([f64; 3], [f64; 3])> {
+        let (f, t) = self.body_loads.get(id)?.output;
+        Some(([f.x, f.y, f.z], [t.x, t.y, t.z]))
+    }
+
+    /// Evaluate every node-to-body load at the current state.
+    fn body_load_evaluations(&self) -> Result<Vec<loads::Evaluation>, Error> {
+        self.body_loads
+            .iter()
+            .map(|l| l.evaluate(&self.nodes))
+            .collect()
+    }
+
+    /// The free coordinates of the two nodes of load `id`, node first.
+    fn load_coordinates(&self, offsets: &[Option<usize>], id: usize) -> Vec<Option<usize>> {
+        let load = &self.body_loads[id];
+        [load.node, load.body]
+            .into_iter()
+            .flat_map(|n| (0..self.nodes[n].v.len()).map(move |j| offsets[n].map(|o| o + j)))
+            .collect()
+    }
+
+    /// Add `Q` of each load to `f`.
+    fn add_load_forces(
+        &self,
+        offsets: &[Option<usize>],
+        evaluations: &[loads::Evaluation],
+        f: &mut [f64],
+    ) {
+        for (id, e) in evaluations.iter().enumerate() {
+            for (row, q) in self.load_coordinates(offsets, id).into_iter().zip(&e.q) {
+                if let Some(r) = row {
+                    f[r] += q;
+                }
+            }
+        }
+    }
+
+    /// Add `factors[0] K + factors[1] R` of each stiff load to `system`.
+    fn add_load_jacobians(
+        &self,
+        offsets: &[Option<usize>],
+        evaluations: &[loads::Evaluation],
+        factors: [f64; 3],
+        system: &mut System,
+    ) {
+        for (id, e) in evaluations.iter().enumerate() {
+            if e.k.is_empty() {
+                continue;
+            }
+            let coordinates = self.load_coordinates(offsets, id);
+            let n = coordinates.len();
+            for (i, row) in coordinates.iter().enumerate() {
+                for (j, col) in coordinates.iter().enumerate() {
+                    if let (Some(r), Some(c)) = (row, col) {
+                        system.add(
+                            *r,
+                            *c,
+                            factors[0] * e.k[i * n + j] + factors[1] * e.r[i * n + j],
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    fn commit_load_outputs(&mut self, evaluations: Vec<loads::Evaluation>) {
+        for (load, e) in self.body_loads.iter_mut().zip(evaluations) {
+            load.output = e.output;
+        }
     }
 
     /// Turn on smooth contact (`ChSystemSMC` with Bullet collision) with `settings`, keeping the surfaces and boxes
@@ -1121,6 +1238,12 @@ impl<E: Element> Mesh<E> {
                 neighbours[a].extend(ids.iter().filter(|&&b| offsets[b].is_some()));
             }
         }
+        for load in self.body_loads.iter().filter(|l| l.stiff) {
+            if offsets[load.node].is_some() && offsets[load.body].is_some() {
+                neighbours[load.node].push(load.body);
+                neighbours[load.body].push(load.node);
+            }
+        }
         let mut row_nodes: Vec<Vec<usize>> = Vec::with_capacity(rows.len());
         let mut node_rows: Vec<Vec<usize>> = vec![Vec::new(); self.nodes.len()];
         for (r, row) in rows.iter().enumerate() {
@@ -1288,7 +1411,10 @@ impl<E: Element + Clone> Mesh<E> {
     /// the internal state of its elements included, is unchanged.
     pub fn residual_forces(&self) -> Result<Vec<f64>, Error> {
         let (offsets, size) = self.offsets();
-        self.clone().forces(&offsets, size)
+        let mut f = self.clone().forces(&offsets, size)?;
+        let evaluations = self.body_load_evaluations()?;
+        self.add_load_forces(&offsets, &evaluations, &mut f);
+        Ok(f)
     }
 
     fn check_steppable(&self) -> Result<(Vec<Option<usize>>, usize), Error> {
@@ -1323,9 +1449,12 @@ impl<E: Element> Mesh<E> {
         let rows = self.rows();
         let stride = size + rows.len();
         let sparse = self.sparse(stride).ok_or(Error::InvalidInput)?;
-        let f = self.forces(offsets, size)?;
+        let mut f = self.forces(offsets, size)?;
+        let evaluations = self.body_load_evaluations()?;
+        self.add_load_forces(offsets, &evaluations, &mut f);
         let mut k = self.system(offsets, size, &rows, sparse)?;
         self.assemble(offsets, [1., 0., 0.], &mut k)?;
+        self.add_load_jacobians(offsets, &evaluations, [1., 0., 0.], &mut k);
         let mut rhs = f;
         rhs.resize(stride, 0.);
         Self::add_rows(&rows, offsets, size, &mut k, &mut rhs, |c| c);
@@ -1340,6 +1469,7 @@ impl<E: Element> Mesh<E> {
             }
         }
         self.store_reactions(&rows, &dx[size..], 1.);
+        self.commit_load_outputs(evaluations);
         Ok(())
     }
 
@@ -1353,6 +1483,8 @@ impl<E: Element> Mesh<E> {
         let stride = size + rows.len();
         let sparse = self.sparse(stride).ok_or(Error::InvalidInput)?;
         let mut f = self.forces(offsets, size)?;
+        let evaluations = self.body_load_evaluations()?;
+        self.add_load_forces(offsets, &evaluations, &mut f);
         let contact = match &self.contact {
             Some(c) => Some(c.evaluate(&self.nodes, dt)?),
             None => None,
@@ -1383,6 +1515,7 @@ impl<E: Element> Mesh<E> {
         rhs.resize(stride, 0.);
         let mut h = self.system(offsets, size, &rows, sparse)?;
         self.assemble(offsets, [dt * dt, dt, 1.], &mut h)?;
+        self.add_load_jacobians(offsets, &evaluations, [dt * dt, dt, 1.], &mut h);
         Self::add_rows(&rows, offsets, size, &mut h, &mut rhs, |c| {
             (c / dt).clamp(-RECOVERY_CLAMP, RECOVERY_CLAMP)
         });
@@ -1402,6 +1535,7 @@ impl<E: Element> Mesh<E> {
         if let (Some(c), Some(e)) = (self.contact.as_mut(), contact) {
             c.commit(e);
         }
+        self.commit_load_outputs(evaluations);
         self.time += dt;
         Ok(())
     }
