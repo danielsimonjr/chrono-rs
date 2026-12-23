@@ -93,9 +93,10 @@ const BOUNDS: [Bounds; 5] = [
 ];
 /// Case 1 up to step 120 (0.12 s), before the brake input turns on: the same
 /// motion values within 1.25 times the largest departure measured there
-/// (native or Wasm). The bounds of case 1 above hold after the brake acts at a
-/// wheel speed through zero, where the sign of the explicit brake torque
-/// (`ChLinkLockBrake::UpdateForces`) follows the solver noise of each run.
+/// (native or Wasm). The bounds of case 1 above hold after the brake input
+/// turns on: the spindle speeds depart from step 121, while they cross zero,
+/// by 0.73 rad/s at step 130 and up to 2.2 rad/s later. The cause is not
+/// known.
 const BRAKE_FREE_STEPS: i32 = 120;
 const BEFORE_BRAKING: Bounds = Bounds {
     position: 0.00018,
