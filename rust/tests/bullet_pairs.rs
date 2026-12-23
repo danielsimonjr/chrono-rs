@@ -263,3 +263,28 @@ fn thin_shapes_report_within_their_clamped_margins() {
     }
     eprintln!("thin shapes: largest difference {worst:e}");
 }
+
+/// The moving sphere rolls without slip over the fixed sphere in steps of growing angle. Bullet
+/// clears the sphere-sphere manifold in every pass (CLEAR_MANIFOLD of
+/// cbtSphereSphereCollisionAlgorithm.cpp), so a pose reports one point, where a kept manifold would
+/// also keep the old point of the rolling sphere, which stays near its contact.
+#[test]
+fn rolling_spheres_report_one_point_per_pass() {
+    let all = groups();
+    let mut worst = 0f64;
+    for order in 0..2 {
+        let (mut world, id) = scene(0, order);
+        let path: Vec<_> = all.iter().filter(|g| g.key[..3] == [3, 0, order]).collect();
+        assert_eq!(path.len(), 8);
+        for g in path {
+            let rust = contacts(&mut world, id, g);
+            let step = g.key[3];
+            assert_eq!(g.points.len(), 1, "order {order} step {step}");
+            assert_eq!(rust.len(), 1, "order {order} step {step}");
+            let diff = largest_difference(&rust, &g.points);
+            assert!(diff < TOLERANCE, "order {order} step {step}: {diff}");
+            worst = worst.max(diff);
+        }
+    }
+    eprintln!("rolling spheres: largest difference {worst:e}");
+}

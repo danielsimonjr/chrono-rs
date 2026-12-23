@@ -148,3 +148,21 @@ for (const g of thin) {
     worst = Math.max(worst, diff);
 }
 console.log(`thin shapes: largest difference ${worst}`);
+
+// Rolling spheres: Bullet clears the sphere-sphere manifold in every pass, so each pose reports one point (see
+// bullet_pairs.rs).
+worst = 0;
+for (let order = 0; order < 2; ++order) {
+    const { world, id } = await scene(0, order);
+    const path = groups.filter(g => g.key[0] === 3 && g.key[1] === 0 && g.key[2] === order);
+    assert.equal(path.length, 8);
+    for (const g of path) {
+        const wasm = contacts(world, id, g.pose);
+        assert.equal(g.points.length, 1, `rolling order ${order} step ${g.key[3]}`);
+        assert.equal(wasm.length, 1, `rolling order ${order} step ${g.key[3]}`);
+        const diff = largestDifference(wasm, g.points);
+        assert.ok(diff < TOLERANCE, `rolling order ${order} step ${g.key[3]}: ${diff}`);
+        worst = Math.max(worst, diff);
+    }
+}
+console.log(`rolling spheres: largest difference ${worst}`);

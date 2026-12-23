@@ -13,6 +13,9 @@
 #         separated pairs enter the narrow phase. pair 0: over a fixed plate 2 x 2 x 0.05 (clamped margin 0.005 m),
 #         pair 1: over the fixed box 2 x 2 x 0.5 of part 0 (margin 0.01 m). case = lift index, lifts 0.064, 0.066,
 #         0.068, 0.0695, 0.0705, 0.0715 and 0.073 between the lowest point and the top of the fixed body.
+# part 3: the moving sphere rolls over the fixed sphere (pair 0) in one system per order, 8 steps; case is the step.
+#         Orbit angles a = 0, 0.05, 0.15, 0.3, 0.5, 0.75, 1.05, 1.4 in the XZ plane, center 0.749 (a sin, 0, a cos),
+#         rotation 3 a about Y (rolling without slip).
 # A row with count 0 has no contact. The pose is the position and rotation of the moving body, which a replay sets as
 # written. The contacts of one pose are sorted by the moving point (y, then x, then z).
 # pair = 4 * moving shape + fixed shape, shapes 0 sphere, 1 box, 2 capsule, 3 cylinder.
@@ -247,6 +250,19 @@ int main(int, char** argv) {
                 report(csv, sys, *body, 2, pair, order, l);
             }
         }
+    // Part 3: the moving sphere rolls without slip over the fixed sphere (pair 0) in steps of growing angle. The
+    // contact point on the fixed sphere moves by 0.5 times the step angle, while the material point of the rolling
+    // sphere stays near the old contact. Bullet clears the sphere-sphere manifold in each pass (CLEAR_MANIFOLD of
+    // cbtSphereSphereCollisionAlgorithm.cpp), so a pose never reports more than one point.
+    const double orbit[] = {0, 0.05, 0.15, 0.3, 0.5, 0.75, 1.05, 1.4};
+    for (int order = 0; order < 2; ++order) {
+        Scene s(0, 0, order);
+        for (int k = 0; k < 8; ++k) {
+            const double a = orbit[k];
+            s.place(turn(Y, 3 * a), {0.749 * std::sin(a), 0, 0.749 * std::cos(a)});
+            s.report(csv, 3, 0, order, k);
+        }
+    }
     if (!csv)
         throw std::runtime_error("failed to write the Bullet pair rows");
 }
