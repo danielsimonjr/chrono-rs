@@ -205,6 +205,13 @@ that ends and returns, the energy of a rolling sphere, the stable step limit in 
 
 ## Whole suites
 
-The whole native suite (dev profile, `--no-fail-fast`) and every Wasm replay (`rust/tests/*.mjs` except
-checkpoint.mjs, grains.mjs and runtime.mjs, which take other arguments) were running when this report was first
-pushed. A child commit records the result.
+Run on `c1002801` (after the last merge), dev profile, `--no-fail-fast`: 797 test binaries ok, 3 failed. Wasm: 690
+replays ok, 1 failed (`rust/tests/*.mjs` except checkpoint.mjs, grains.mjs and runtime.mjs, which take other
+arguments). None of the failures is in a file of this lane. All four meet commit `41f81b3e` "Accept converter maps with
+points outside the speed ratios 0 to 1", which came in through the merged branches (models-b1 / wheeled-sync); the
+tests were not updated with it:
+- `rust/tests/converter.rs:169`: `tc.evaluate(&shafts).is_none()` fails (a map outside 0 to 1 is now accepted).
+- `rust/tests/shaft_power.rs:139`: `!c.set_capacity_curve(vec![[1.5, 2.]])` fails for the same reason; the Wasm
+  replay `rust/tests/shaft_power.mjs` fails its `throws` assertion likewise.
+- `rust/tests/models_powertrain.rs:257`: Duro shaft powertrain, a count of 94 against the expected 92.
+These are listed for the owners of models-b1 and wheeled-sync; I did not change them.
