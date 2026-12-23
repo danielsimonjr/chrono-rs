@@ -20,6 +20,10 @@ compiler=$(setting CMAKE_CXX_COMPILER)
 eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 thrust=${THRUST_INCLUDE_DIR:-$(setting THRUST_INCLUDE_DIR)}
 module=${CHRONO_MULTICORE_BUILD:-$build/lib}
+# Thrust in /usr/include must not become a system directory: -isystem would
+# reorder it before the C++ library headers and break #include_next.
+thrust_flags=()
+[ "$thrust" = /usr/include ] || thrust_flags=(-isystem "$thrust")
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cat >"$tmp/reference.cpp" <<'CPP'
@@ -197,7 +201,7 @@ int main(int argc, char** argv) {
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -fopenmp -DEIGEN_DONT_PARALLELIZE \
     -DTHRUST_HOST_SYSTEM=THRUST_HOST_SYSTEM_OMP -DTHRUST_DEVICE_SYSTEM=THRUST_DEVICE_SYSTEM_OMP \
-    -I"$module/include" -I"$root/src" -I"$build" -isystem "$eigen" -isystem "$thrust" \
+    -I"$module/include" -I"$root/src" -I"$build" -isystem "$eigen" "${thrust_flags[@]}" \
     "$tmp/reference.cpp" -L"$module" -L"$build/lib" -Wl,-rpath,"$module:$build/lib" \
     -lChrono_multicore -lChrono_core -o "$tmp/reference"
 OMP_DYNAMIC=FALSE OMP_NUM_THREADS=${OMP_NUM_THREADS:-1} "$tmp/reference" "$out/multicore-smc.csv"
