@@ -130,6 +130,8 @@ fn locks_and_torques_match_cpp() {
         let mut b = bench(variant, true);
         let n = variant + 1;
         let driven: Vec<usize> = (0..n).collect();
+        // GetNumDrivenAxles.
+        assert_eq!(b.line.carriers.len(), n);
         let ids = clutches(&b.line);
         let rows = rows(variant);
         assert_eq!(rows.len(), 60);
