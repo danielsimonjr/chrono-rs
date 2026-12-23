@@ -6801,6 +6801,90 @@ const vtk = grid.fieldVtk(values, "temperature_K", "heat_flux_W_m2", -2);
 - `grid.gradients(values, bary)` samples each cell at the specified four barycentric coordinates, defaulting to its centroid. `fieldVtk` writes point values and scaled centroid gradients. Its default scale of −1 gives the electric field. Use negative conductivity for heat flux.
 - Native Rust exposes `field::Field::new`, `Field::solve`, `diffusion::gradient` and the `MeshData` methods `surface_flux`, `quadratic_surface_flux` and `field_vtk`.
 
+### Continuum stress materials
+
+`field::stress::StressMaterial` holds the stress laws of the multiphysics
+framework (ChMaterial3DStress): St Venant–Kirchhoff, Neo-Hookean, Ogden,
+the linear and Newtonian viscous laws and parallel sums of two laws. Each
+maps a deformation gradient F, and for viscous laws the spatial velocity
+gradient l, to the second Piola–Kirchhoff stress in Pa, Voigt order
+xx, yy, zz, yz, xz, xy. `tangent` returns C (dS = C dE) and the damping
+tangent D (dS = D dĖ) on engineering strain. `energy` returns the strain
+energy density of the hyperelastic laws, which the C++ classes lack; a unit
+test differentiates it against the stress. det F ≤ 0, ν outside (−1, 0.5),
+an Ogden term with μα ≤ 0, more than 64 Ogden terms and a missing l for a
+viscous law are rejected. `thermoelastic` evaluates its stress through the
+St Venant law.
+
+```js
+const { evaluate } = await createFieldStressMaterial(wasmBytes);
+const r = evaluate({ kind: "neohookean", young: 1e6, poisson: 0.45 },
+    [[1.1, 0.2, 0], [0, 0.95, 0], [0, 0, 1.05]]);
+// r.stress, r.C, r.D, r.differenceTangent, r.energy
+```
+
+`compiledQuirks` reproduces two compiled defects: the P-wave modulus of
+ChMaterial3DStressStVenant and ChMaterial3DStressNeoHookean multiplies by
+(1 − 2ν) instead of dividing, and their constructors ignore the density
+argument. The [field-materials](PARITY.md) replay compares 19,152 values
+natively and through WebAssembly.
+
+### Deformation on field elements
+
+`field::deformation::internal_loads` and `krm` evaluate one element of
+ChFEModelDeformation: the internal loads −Σ Bᵀ S w |J| and the Jacobian
+k K + r R + m M of a four-node tetrahedron or an eight-node hexahedron with
+any `StressMaterial`, at given positions and velocities. As in the class,
+K holds only the material tangent Bᵀ C B (no geometric stiffness), so it is
+exact at the reference state and approximate under stress. Elements with a
+nonpositive reference Jacobian are rejected. In JavaScript call
+`element(material, reference, positions, velocities, {k, r, m})` on
+`createFieldStressMaterial`.
+
+### Deformation models on meshes
+
+`field::model::DeformationModel` assembles ChFEModelDeformation over
+tetrahedra and hexahedra of field nodes with one material, fixed nodes,
+nodal loads and the automatic gravity of the class (ChLoaderGravity with 1
+to 5 points). `residual` gives the system residual per node.
+`solve_static_linear` is DoStaticLinear: one solve K dx = F with the sparse
+LU, so repeated calls converge as a modified Newton method.
+`step_euler_implicit_linearized` is one step of
+ChTimestepperEulerImplicitLinearized with the consistent mass. A failed
+solve leaves the state unchanged. At most 4,000 nodes, 2,000 elements and
+1.5 million stored factor entries bound one solve; the estimate is 28 MB of
+triplets, 18 MB of matrix and 24 MB of factors (not measured). The
+[field-model](PARITY.md) replay compares a static and two 50-step
+transient runs of a compiled ChSystemNSC within 1e-11.
+
+```js
+const { model } = await createFieldStressMaterial(wasmBytes);
+const states = model(material, nodes, elements, { fixed: [0, 1, 2, 3],
+    loads: [[12, [0, -20, 5]]], gravity: { acceleration: [0, -9.81, 0], points: 1 },
+    steps: 50, dt: 5e-3 });
+// states[k].time, .positions, .velocities, .residual
+```
+
+### Thermal materials and heat loads
+
+`field::heat` holds the conduction laws of the multiphysics framework:
+`ThermalMaterial::linear` (ChMaterial3DThermalLinear, also the older
+ChContinuumThermal) and `ThermalMaterial::nonlinear`, whose conductivity
+and specific heat follow interpolated temperature curves. `Continuum` covers
+ChContinuumPoisson3D and ChContinuumElectrostatics. `tetra_face_load`
+integrates an imposed flux, convection or radiation over a tetrahedron face
+with the triangle rules of ChLoaderUVdistributed and returns the heat of the
+three face nodes; `tetra_volume_source` does the same for a volumetric
+source. In JavaScript use `createFieldHeat`.
+
+`compiledQuirks` reproduces two compiled defects: the Jacobian of
+tetrahedron face 3 uses the edges of face 2, so a uniform flux on face 3 of
+the unit tetrahedron integrates over an area of 0.5 instead of √3/2, and
+radiation uses −εσ(T − T_env)⁴, which removes heat even when the
+environment is hotter. The default follows the Boltzmann law that the class
+documents, −εσ(T⁴ − T_env⁴). The volumetric source keeps the signed Jacobian
+of the class, so a negatively oriented tetrahedron receives the opposite heat.
+
 ### Natural frequencies and transient motion
 
 Run `node modes.mjs > modes.csv` from the extracted package to compare a 36-degree-of-freedom cantilever, its first vibration mode and the analytical solution. The two-metre beam starts with a 10 mm tip displacement in the first bending mode. That initial shape excites only the retained mode. For general loads, compare results with increasing mode counts to check convergence.

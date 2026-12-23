@@ -1,0 +1,23 @@
+name	line	rust	js	evidence
+class Ch3DArrayOfItems	38	missing: Rust uses plain Vec storage	missing	missing: no port
+Ch3DArrayOfItems()	41	missing: Rust uses plain Vec storage	missing	missing: no port
+Ch3DArrayOfItems(size_t n_, size_t m_, size_t k_)	43	missing: Rust uses plain Vec storage	missing	missing: no port
+Resize(size_t n_, size_t m_, size_t k_)	46	missing: Rust uses plain Vec storage	missing	missing: no port
+at(size_t i, size_t j, size_t l)	54	missing: Rust uses plain Vec storage	missing	missing: no port
+list()	59	missing: Rust uses plain Vec storage	missing	missing: no port
+class Ch2DArrayOfItems	75	missing: Rust uses plain Vec storage	missing	missing: no port
+Ch2DArrayOfItems()	78	missing: Rust uses plain Vec storage	missing	missing: no port
+Ch2DArrayOfItems(size_t n_, size_t m_)	80	missing: Rust uses plain Vec storage	missing	missing: no port
+Resize(size_t n_, size_t m_)	83	missing: Rust uses plain Vec storage	missing	missing: no port
+at(size_t i, size_t j)	90	missing: Rust uses plain Vec storage	missing	missing: no port
+list()	95	missing: Rust uses plain Vec storage	missing	missing: no port
+class Ch3DArrayOfNodes	105	missing: Rust uses plain Vec storage	missing	missing: no port
+class Ch3DArrayOfHexa8	107	missing: Rust uses plain Vec storage	missing	missing: no port
+class ChApi ChBuilderVolumeBox	119	missing: structured box builders are not ported	missing	missing: no port
+ChBuilderVolumeBox()	122	missing: structured box builders are not ported	missing	missing: no port
+BuildVolume(const ChFrame<>& frame	126	missing: structured box builders are not ported	missing	missing: no port
+AddToModel(std::shared_ptr<ChFEModel> model)	138	missing: structured box builders are not ported	missing	missing: no port
+class ChApi ChBuilderVolumeBoxTetra	163	missing: structured box builders are not ported	missing	missing: no port
+ChBuilderVolumeBoxTetra()	167	missing: structured box builders are not ported	missing	missing: no port
+BuildVolume(const ChFrame<>& frame	171	missing: structured box builders are not ported	missing	missing: no port
+AddToModel(std::shared_ptr<ChFEModel> model)	183	missing: structured box builders are not ported	missing	missing: no port

@@ -284,6 +284,8 @@ mod emitter;
 mod explicit;
 mod fea_lu;
 mod ffrf;
+mod field_heat;
+mod field_stress;
 mod filters;
 mod fluid;
 mod fmi2;

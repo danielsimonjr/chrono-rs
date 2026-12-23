@@ -1,0 +1,13 @@
+name	line	rust	js	evidence
+class ChNodeFEAfieldXYZ	35	rust/src/field/deformation.rs FieldElement::nodes	missing: given by the caller	rust/src/field/deformation/tests.rs — Reference positions are plain vectors returned by nodes().
+ChNodeFEAfieldXYZ(ChVector3d reference_pos = VNULL)	37	missing: nodes are plain position vectors	missing	missing: no node object
+ChNodeFEAfieldXYZ(const ChNodeFEAfieldXYZ& other)	38	missing: Vec3 is copied by value; no explicit item	missing	missing: no test copies a node
+~ChNodeFEAfieldXYZ()	39	missing: automatic cleanup	missing	missing: no state
+SetReferencePos(const ChVector3d ref_pos)	43	missing: nodes are plain position vectors; no setter	missing	missing: no node object
+GetReferencePos()	44	rust/src/field/deformation.rs FieldElement::nodes	missing: given by the caller	rust/src/field/deformation/tests.rs — Array index.
+Relax()	50	missing: empty upstream	missing	missing: empty upstream
+ForceToRest()	51	missing: empty upstream	missing	missing: empty upstream
+SetFixed(bool fixed)	52	missing: no-op in the class; fixing belongs to the field data	missing	missing: no-op upstream
+IsFixed()	53	missing: always false in the class	missing	missing: constant
+GetNumCoordsPosLevel()	54	missing: always zero in the class	missing	missing: constant
+SupportsCheckpoint()	57	missing: no checkpoint	missing	missing: no checkpoint
