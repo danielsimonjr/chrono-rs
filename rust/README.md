@@ -2250,7 +2250,9 @@ starts `cms::CmsSystem`, the reduced assembly with its free boundary items:
 `step` advances `ChTimestepperEulerImplicitLinearized` with the modal H block
 of the reduced descriptor and replays 40 compiled steps of a spinning boundary
 body to 4e-10. At most 120 nodes, 720 rows and 2^21 block entries.
-`massCenterFrame` gives the mass, centre of mass and principal axes of the
+`archiveOut` and `archiveIn` (`ArchiveOut`, `ArchiveIn`; natively
+`CmsItems::archive_out` and `archive_in`) save and restore the item lists,
+mesh nodes and blocks included. `massCenterFrame` gives the mass, centre of mass and principal axes of the
 items (`ComputeMassCenterFrame`, Chrono's F0; with `compiledQuirks` the body
 inertia is added unrotated, as Chrono does, and the axes then match Chrono's up
 to order and signs). `forceToRest` stops the system (`ForceToRest`); `lumpedMass` gives the diagonal

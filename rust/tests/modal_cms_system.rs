@@ -913,3 +913,45 @@ fn mass_center_frame_is_the_initial_floating_frame_of_chrono() {
     );
     assert!(CmsItems::new().mass_center_frame(false).is_none());
 }
+
+// ArchiveOut and ArchiveIn of the item lists: the restored container equals the archived one
+// (lists, identifiers, disabled items, nodes, blocks and rows), assembles the same matrices and
+// gives the next identifier; damaged, truncated and foreign archives leave the lists unchanged.
+#[test]
+fn item_lists_archive_restores_the_container() {
+    let s = scene();
+    let bytes = s.items.archive_out().unwrap();
+    let mut restored = CmsItems::new();
+    restored.add_body(scene_body()).unwrap();
+    restored.archive_in(&bytes).unwrap();
+    assert_eq!(restored, s.items);
+    assert_eq!(
+        restored.subassembly_matrices().unwrap(),
+        s.items.subassembly_matrices().unwrap()
+    );
+    assert_eq!(restored.next_id(), s.items.next_id());
+    assert_eq!(counts_row(&restored), counts_row(&s.items));
+    let before = restored.clone();
+    for k in [0, 12, bytes.len() / 2, bytes.len() - 1] {
+        let mut damaged = bytes.clone();
+        damaged[k] ^= 0x04;
+        assert_eq!(restored.archive_in(&damaged), Err(ItemError::InvalidItem));
+    }
+    for cut in [0, 3, 16, bytes.len() - 5] {
+        assert!(restored.archive_in(&bytes[..cut]).is_err());
+    }
+    let (_, a, _) = reduction();
+    assert!(restored
+        .archive_in(&a.save_reduced_model().unwrap())
+        .is_err());
+    assert_eq!(restored, before);
+}
+
+fn scene_body() -> CmsItem {
+    CmsItem::body(CmsNode::new(
+        Vec3::ZERO,
+        Quat::new(1., 0., 0., 0.),
+        1.,
+        [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+    ))
+}

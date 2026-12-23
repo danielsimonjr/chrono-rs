@@ -303,6 +303,26 @@ pub extern "C" fn cms_items_write(mask: u32, one_indexed: bool) -> i32 {
     }
 }
 
+/// Archive the item lists (`ArchiveOut`) to the byte buffer read by `checkpoint_buffer`. Returns
+/// the byte count, or 0 on failure.
+#[no_mangle]
+pub extern "C" fn cms_items_archive_out() -> usize {
+    let Ok(bytes) = ITEMS.with_borrow(CmsItems::archive_out) else {
+        return 0;
+    };
+    let len = bytes.len();
+    super::super::geometry::INPUT.with(|input| input.replace(bytes));
+    len
+}
+
+/// Replace the item lists by the archive in the byte buffer (`ArchiveIn`). Returns false with the
+/// lists unchanged for a damaged or invalid archive.
+#[no_mangle]
+pub extern "C" fn cms_items_archive_in() -> bool {
+    super::super::geometry::INPUT
+        .with_borrow(|bytes| ITEMS.with_borrow_mut(|items| items.archive_in(bytes).is_ok()))
+}
+
 /// Mass properties and frame of the centre of mass of the items (`ComputeMassCenterFrame`): DATA
 /// receives the mass, the position (3), the rotation (w, x, y, z) and the inertia about the centre
 /// of mass (9, by rows). Returns 17, or 0 without free node.

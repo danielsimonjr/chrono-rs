@@ -570,7 +570,7 @@ item or a test that never names the item.
 | [ChIrrCamera.h](ChIrrCamera.h.tsv) | 3 | 0 | 0 | 0 | 0 |
 | [ChIrrNodeShape.h](ChIrrNodeShape.h.tsv) | 5 | 3 | 3 | 3 | 0 |
 | [ChApiModal.h](ChApiModal.h.tsv) | 1 | 1 | 1 | 1 | 0 |
-| [ChCmsAssembly.h](ChCmsAssembly.h.tsv) | 142 | 39 | 41 | 41 | 1 |
+| [ChCmsAssembly.h](ChCmsAssembly.h.tsv) | 142 | 37 | 39 | 39 | 1 |
 | [ChCmsDamping.h](ChCmsDamping.h.tsv) | 9 | 0 | 0 | 0 | 0 |
 | [ChApiModels.h](ChApiModels.h.tsv) | 4 | 4 | 4 | 4 | 0 |
 | [ChRobotActuation.h](ChRobotActuation.h.tsv) | 21 | 4 | 4 | 4 | 1 |
@@ -1441,7 +1441,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27699 | 10553 | 12296 | 11803 | 2377 |
+| **All reviewed declarations** | 27699 | 10551 | 12294 | 11801 | 2377 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

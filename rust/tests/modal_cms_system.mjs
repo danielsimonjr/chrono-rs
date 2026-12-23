@@ -247,6 +247,21 @@ const s = await scene();
     // A rejected reduction keeps no system: stepping still throws.
     assert.throws(() => m.items.reduce({ ...options, frameRotation: [2, 0, 0, 0] }));
     assert.throws(() => m.items.step(2e-3));
+    // ArchiveOut and ArchiveIn: the restored lists give the same counts and matrices; a damaged archive is
+    // rejected with the lists unchanged.
+    {
+        const archive = m.items.archiveOut();
+        const counts = m.items.counts(), matrices = m.items.subassemblyMatrices();
+        m.items.clear();
+        assert.notDeepEqual(m.items.counts(), counts);
+        m.items.archiveIn(archive);
+        assert.deepEqual(m.items.counts(), counts);
+        assert.deepEqual(m.items.subassemblyMatrices(), matrices);
+        const damaged = archive.slice();
+        damaged[damaged.length >> 1] ^= 0x04;
+        assert.throws(() => m.items.archiveIn(damaged));
+        assert.deepEqual(m.items.subassemblyMatrices(), matrices);
+    }
     // ComputeMassCenterFrame: Chrono's F0 position, and its axes up to order and signs with compiledQuirks.
     {
         const f = m.items.massCenterFrame({ compiledQuirks: true });

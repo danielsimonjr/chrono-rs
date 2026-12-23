@@ -22683,6 +22683,15 @@ export async function createCmsItems(source) {
             check(size > 0);
             return state(reader(geometryResult(wasm, size)));
         },
+        // ArchiveOut: the item lists as bytes; ArchiveIn replaces the lists by such an archive.
+        archiveOut() {
+            return readBytes(wasm, wasm.cms_items_archive_out());
+        },
+        archiveIn(bytes) {
+            check(bytes instanceof Uint8Array && bytes.length >= 16);
+            writeBytes(wasm, bytes);
+            check(wasm.cms_items_archive_in());
+        },
         // ComputeMassCenterFrame: mass, centre of mass, principal axes (ascending moments; with compiledQuirks the
         // body inertia is added unrotated, as Chrono does) and the inertia about the centre of mass (9, by rows).
         massCenterFrame({ compiledQuirks = false } = {}) {
