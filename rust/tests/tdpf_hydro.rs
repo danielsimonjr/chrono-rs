@@ -587,3 +587,91 @@ fn unbracketed_radiation_query_is_refused() {
     assert!(m.evaluate(&[still(&m, 0.)], 0.).is_some());
     assert!(m.evaluate(&[still(&m, 0.1)], 0.1).is_none());
 }
+
+/// An irregular sea of one JONSWAP partition between `low` and `high` rad/s.
+fn irregular(spectrum: &str, n: i32, low: f64, high: f64) -> chrono_rs::mbs_yaml::tdpf::SeaState {
+    chrono_rs::mbs_yaml::tdpf::SeaState {
+        kind: "irregular".into(),
+        n_omega: n,
+        omega_min: low,
+        omega_max: high,
+        partitions: vec![Partition {
+            spectrum: spectrum.into(),
+            hs: 2.,
+            tp: 12.,
+            gamma: 3.3,
+            spreading: "none".into(),
+            ..Partition::default()
+        }],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn frequency_grid_ends_at_omega_max() {
+    use chrono_rs::tdpf::waves::sample;
+    use std::f64::consts::TAU;
+    // Eigen's LinSpaced sets the last frequency to `high` itself; low + (n - 1) step misses it
+    // by rounding for this grid, which the loads cannot see.
+    let (low, high, n) = (0.3, 1.1, 7);
+    let (fl, fh) = (low / TAU, high / TAU);
+    let step = (fh - fl) / (n - 1) as f64;
+    assert_ne!(
+        fl + (n - 1) as f64 * step,
+        fh,
+        "the grid must exercise the last-point branch"
+    );
+    let c = sample(&irregular("jonswap", n, low, high), 0., 9.81).unwrap();
+    assert_eq!(c.len(), n as usize);
+    assert_eq!(c.last().unwrap().omega, TAU * fh);
+    assert_eq!(c[0].omega, TAU * fl);
+    // Spectrum names are case-insensitive, as SEA-Stack lowercases them.
+    let upper = sample(&irregular("JONSWAP", n, low, high), 0., 9.81).unwrap();
+    assert_eq!(upper, c);
+    assert!(sample(&irregular("bretschneider", n, low, high), 0., 9.81).is_err());
+}
+
+#[test]
+fn elevation_records_stop_at_the_sample_limit() {
+    use chrono_rs::tdpf::waves::{parse_eta, MAX_ETA_SAMPLES};
+    let line = "0.5 : 0.25\n";
+    let full = line.repeat(MAX_ETA_SAMPLES);
+    assert_eq!(parse_eta(&full).unwrap().len(), MAX_ETA_SAMPLES);
+    assert!(parse_eta(&(full + line)).is_err());
+    assert_eq!(parse_eta("1 : 2\n3:4").unwrap(), vec![[1., 2.], [3., 4.]]);
+    assert!(parse_eta("1 2").is_err());
+}
+
+#[test]
+fn wave_acceleration_is_the_time_derivative_of_the_velocity() {
+    use chrono_rs::tdpf::waves::{wave_number, WaveComponent, WaveField};
+    // Deep water, where no stretching moves the point with the elevation: central differences
+    // of the velocity to 1e-7 of the acceleration scale.
+    for depth in [0.] {
+        let field = WaveField {
+            components: [(0.9, 0.7, 0.4, 0.3), (1.3, 0.3, -0.8, 1.1)]
+                .iter()
+                .map(|&(omega, amplitude, direction, phase)| WaveComponent {
+                    omega,
+                    k: wave_number(omega, depth, 9.81).unwrap(),
+                    direction,
+                    amplitude,
+                    phase,
+                })
+                .collect(),
+            depth,
+        };
+        let p = Vec3::new(1.5, -2., -6.);
+        for t in [0.3, 1.7, 4.2] {
+            let h = 1e-5;
+            let a = field.acceleration(p, t);
+            let (v1, v0) = (field.velocity(p, t + h), field.velocity(p, t - h));
+            let fd = (v1 - v0) * (0.5 / h);
+            let scale = a.norm().max(0.1);
+            assert!(
+                (fd - a).norm() <= 1e-7 * scale,
+                "depth {depth} t {t}: {fd:?} vs {a:?}"
+            );
+        }
+    }
+}

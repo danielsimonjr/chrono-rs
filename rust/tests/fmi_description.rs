@@ -513,3 +513,142 @@ fn long_dependency_lists_read_quickly() {
     assert!(parsed.is_ok(), "{:?}", parsed.err());
     assert!(seconds < 2., "{seconds} s");
 }
+
+#[test]
+fn accessors_and_text_rows_hold_their_values() {
+    use chrono_rs::fmi3::{FamilyKind, MachineState as S, Type, Variable};
+    let mut e = Exporter::new(Version::Fmi3, "probe", "token", true, false);
+    assert_eq!(e.version(), Version::Fmi3);
+    assert_eq!(
+        Exporter::new(Version::Fmi2, "probe", "", true, false).version(),
+        Version::Fmi2
+    );
+    assert_eq!((e.len(), e.is_empty()), (1, false), "the time variable");
+    e.add(
+        "gain, scaled",
+        Value::Real(2.5),
+        "1",
+        "a \"quoted\", text",
+        C::Parameter,
+        V::Fixed,
+        None,
+    )
+    .unwrap();
+    assert_eq!(e.len(), 2);
+    assert_eq!(e.value("gain, scaled"), Some(&Value::Real(2.5)));
+    assert_eq!(e.value("time"), Some(&Value::Real(0.)));
+    assert_eq!(e.value("missing"), None);
+    let pos = Family::from_values(FamilyKind::Vector, &[1., 2., 3.]).unwrap();
+    e.add_family(
+        &pos,
+        "pos",
+        "m",
+        "m/s",
+        "position",
+        C::Output,
+        V::Continuous,
+        Some(Initial::Exact),
+    )
+    .unwrap();
+    // Unit names up to 64 bytes.
+    assert!(e
+        .add_unit(&"u".repeat(64), [0, 1, 0, 0, 0, 0, 0, 0])
+        .is_ok());
+    assert!(e.add_unit(&"u".repeat(65), [0; 8]).is_err());
+    let d = e.description().unwrap();
+    // Family members are found by name; a missing member or a non-family is None.
+    let refs = d.family_references(FamilyKind::Vector, "pos").unwrap();
+    assert_eq!(
+        refs,
+        ["pos.x", "pos.y", "pos.z"].map(|n| d.variable(n).unwrap().value_reference)
+    );
+    assert_eq!(
+        d.family_references(FamilyKind::Vector, "gain, scaled"),
+        None
+    );
+    assert_eq!(d.family_references(FamilyKind::Quaternion, "pos"), None);
+    // Text rows: comma-separated, a field with a comma or a quote in CSV quotes.
+    let text = d.rows_text();
+    assert!(text.starts_with("model,3.0,probe,1,0\n"), "{text}");
+    assert!(text.contains(",\"gain, scaled\","), "{text}");
+    assert!(text.contains(",\"a \"\"quoted\"\", text\"\n"), "{text}");
+    assert_eq!(text.lines().count(), d.rows().len());
+    // FMI 3 initialization mode: only variables with initial = exact are settable.
+    let variable = |initial| Variable {
+        name: "v".into(),
+        value_reference: 1,
+        ty: Type::Float64,
+        causality: C::Local,
+        variability: V::Continuous,
+        initial,
+        unit: "1".into(),
+        description: String::new(),
+        start: None,
+        derivative: None,
+    };
+    assert!(variable(Initial::Exact).is_set_allowed(Version::Fmi3, S::InitializationMode));
+    assert!(!variable(Initial::Calculated).is_set_allowed(Version::Fmi3, S::InitializationMode));
+    assert!(!variable(Initial::Approx).is_set_allowed(Version::Fmi3, S::InitializationMode));
+    // Attribute names are case-sensitive.
+    assert_eq!(Initial::parse("exact"), Some(Initial::Exact));
+    assert_eq!(Initial::parse("Exact"), None);
+    assert_eq!(C::parse("Input"), None);
+}
+
+#[test]
+fn written_xml_escapes_indents_and_reads_back() {
+    use chrono_rs::fmi3::Type;
+    let mut e = Exporter::new(Version::Fmi3, "probe", "token", true, false);
+    e.add(
+        "k",
+        Value::Real(1.5),
+        "1",
+        "a < b & c > d",
+        C::Parameter,
+        V::Tunable,
+        None,
+    )
+    .unwrap();
+    e.add(
+        "n",
+        Value::Integer(3),
+        "1",
+        "count",
+        C::Parameter,
+        V::Fixed,
+        None,
+    )
+    .unwrap();
+    // set_value moves the start written at export.
+    e.set_value("k", Value::Real(2.25)).unwrap();
+    let d = e.description().unwrap();
+    assert_eq!(d.variable("k").unwrap().start.as_deref(), Some("2.25"));
+    let xml = e.to_xml().unwrap();
+    assert_eq!(xml, d.to_xml());
+    assert!(!xml.contains('\r'));
+    assert!(xml.contains("a &lt; b &amp; c &gt; d"), "{xml}");
+    assert!(
+        xml.contains("\n\t<ModelVariables>\n") && xml.contains("\n\t</ModelVariables>\n"),
+        "{xml}"
+    );
+    assert!(xml.ends_with("\n</fmiModelDescription>\n"), "{xml}");
+    assert_eq!(Description::parse(&xml).unwrap().rows(), d.rows());
+    // The closing tag may end the text without a newline.
+    assert_eq!(Description::parse(xml.trim_end()).unwrap().rows(), d.rows());
+    // Numbers may carry blanks, as std::stoi reads them.
+    let blank = xml.replacen("valueReference=\"1\"", "valueReference=\" 1 \"", 1);
+    assert_ne!(blank, xml);
+    assert_eq!(Description::parse(&blank).unwrap().rows(), d.rows());
+    // An FMI 3 variable without variability is discrete unless it is a float.
+    let bare = xml
+        .replace(" variability=\"fixed\"", "")
+        .replace(" variability=\"tunable\"", "");
+    let r = Description::parse(&bare).unwrap();
+    assert_eq!(
+        r.variable("n").map(|v| (v.ty, v.variability)),
+        Some((Type::Int32, V::Discrete))
+    );
+    assert_eq!(r.variable("k").unwrap().variability, V::Continuous);
+    // A truncated document is refused.
+    assert!(Description::parse(&xml[..xml.len() - 2]).is_err());
+}
