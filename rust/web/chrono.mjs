@@ -10036,6 +10036,10 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                 vehicle.connector = { joint, torsion };
                 vehicle.balancer = { beams: take(2), hinges: take(2), limits: take(2) };
             }
+            // GetMinTurningRadius (m) and GetMaxSteeringAngle (rad), null where the estimate has no arcsine.
+            const [minTurningRadius, maxSteeringAngle] = take(2);
+            vehicle.minTurningRadius = minTurningRadius;
+            vehicle.maxSteeringAngle = Number.isNaN(maxSteeringAngle) ? null : maxSteeringAngle;
             vehicle.driven = data.slice(offset);
             return vehicle;
         }
@@ -10077,6 +10081,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
     return {
         world, train,
         get time() { return world.time; },
+        // Bytes of the instance memory, for the memory limits of the exports.
+        memoryBytes() { return wasm.memory.buffer.byteLength; },
         // ChPitmanArmShafts: a motor turns shaft C1 against the fixed shaft C, the column joins C1 to A1, a reduction gear
         // joins A1 to A, and A turns with the arm. A null stiffness is a rigid column, else N m/rad. Shaft C is fixed in the
         // world, so the column holds the absolute angle of the arm. The defaults are those of the HMMWV and the mrole.
@@ -10200,7 +10206,9 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         },
         // ChWheeledVehicle stepped by Synchronize and Advance: a WheeledVehicle manifest with 2WD or 4WD shaft
         // driveline and hub brakes, and optionally the texts of an EngineShafts and a shafts transmission file for
-        // a ChPowertrainAssembly. One such vehicle exists at a time; a new one replaces the old one in this role.
+        // a ChPowertrainAssembly. One such vehicle exists in a world: a second one is refused until reset() or a
+        // restore of a checkpoint without the vehicle removes the first. checkpoint() saves the drive mode, the
+        // parking brake, the chassis loads and the disconnect with the scene, and restore() takes them back.
         // Fit tires on the bare rims with fitTMeasy and setTireForceLag before the first step.
         addSyncedWheeledVehicle(manifestJson, parts, options = {}) {
             check(typeof wasm.wheeled_sync_add === "function");
@@ -10236,6 +10244,74 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                 },
                 disconnectDriveline() {
                     check(wasm.wheeled_sync_disconnect());
+                },
+                // ChAutomaticTransmission::GetDriveMode: "forward", "neutral" or "reverse".
+                driveMode() {
+                    const flags = wasm.wheeled_sync_flags();
+                    check(flags >= 0);
+                    return ["forward", "neutral", "reverse"][flags & 3];
+                },
+                // ChWheeledVehicle::ParkingBrake: true after applyParkingBrake(true), also when no axle locks.
+                parkingBrake() {
+                    const flags = wasm.wheeled_sync_flags();
+                    check(flags >= 0);
+                    return (flags & 4) !== 0;
+                },
+                // True after disconnectDriveline.
+                isDrivelineDisconnected() {
+                    const flags = wasm.wheeled_sync_flags();
+                    check(flags >= 0);
+                    return (flags & 8) !== 0;
+                },
+                // ChAutomaticTransmission::SetDriveMode: "forward" (first gear), "neutral" or "reverse", kept by
+                // the following synchronize calls.
+                setDriveMode(mode) {
+                    const code = ["forward", "neutral", "reverse"].indexOf(mode);
+                    check(code >= 0 && wasm.wheeled_sync_drive_mode(code));
+                },
+                // ChVehicle::Relocate: the reference frame to [x, y] (m) at its height with yaw (rad), the vehicle
+                // bodies and their velocities turning with it.
+                relocate([x, y], yaw) {
+                    check(wasm.wheeled_sync_relocate(x, y, yaw));
+                },
+                // ChChassis::SetAerodynamicDrag(cd, area m^2, air density kg/m^3): adds a drag load and returns its
+                // index; each call adds another one, up to 256 chassis loads.
+                setAerodynamicDrag(cd, area, airDensity) {
+                    const index = wasm.wheeled_sync_aerodynamic_drag(cd, area, airDensity);
+                    check(index >= 0);
+                    return index;
+                },
+                // ChChassis::AddExternalForceTorque: a load in the chassis COM frame, force (N) at point (m) and
+                // torque (N m), applied by the following synchronize calls until setExternalLoad replaces it.
+                addExternalLoad({ force = [0, 0, 0], point = [0, 0, 0], torque = [0, 0, 0] } = {}) {
+                    check([force, point, torque].every(v => Array.isArray(v) && v.length === 3));
+                    const index = wasm.wheeled_sync_external_load(-1, ...force, ...point, ...torque);
+                    check(index >= 0);
+                    return index;
+                },
+                setExternalLoad(index, { force = [0, 0, 0], point = [0, 0, 0], torque = [0, 0, 0] } = {}) {
+                    check(Number.isInteger(index) && index >= 0);
+                    check([force, point, torque].every(v => Array.isArray(v) && v.length === 3));
+                    check(wasm.wheeled_sync_external_load(index, ...force, ...point, ...torque) === index);
+                },
+                // ChWheeledVehicle::LockAxleDifferential: axle 0 (front), 1 (rear) or -1 (every driven axle);
+                // after disconnectDriveline the axle clutches are disabled and transmit nothing.
+                lockAxleDifferential(axle, lock) {
+                    check(Number.isInteger(axle) && axle >= -1 && typeof lock === "boolean");
+                    check(wasm.wheeled_sync_lock_differential(0, axle, lock ? 1 : 0));
+                },
+                // ChWheeledVehicle::LockCentralDifferential of a two-axle driveline.
+                lockCentralDifferential(lock) {
+                    check(typeof lock === "boolean");
+                    check(wasm.wheeled_sync_lock_differential(1, 0, lock ? 1 : 0));
+                },
+                // ChWheeledVehicle::ApplyParkingBrake: lock (true) or free the spindles of the axles whose
+                // suspension is not steerable; returns ParkingBrake.
+                applyParkingBrake(lock) {
+                    check(typeof lock === "boolean");
+                    const state = wasm.wheeled_sync_parking_brake(lock ? 1 : 0);
+                    check(state >= 0);
+                    return state === 1;
                 },
                 // GetMinTurningRadius (m) and GetMaxSteeringAngle (rad); the angle is null when the
                 // default estimate has no arcsine (NaN in the compiled class).
@@ -25539,6 +25615,129 @@ function bilateralRecords(rows) {
     });
 }
 
+// SetPos, SetRot, SetPosDt and SetAngVelParent of one body of a multicore
+// system; a rejected state leaves the body unchanged.
+function prescribeMulticoreBody(wasm, set, index, { position, rotation = [1, 0, 0, 0], velocity = [0, 0, 0], angularVelocity = [0, 0, 0] }) {
+    check(Number.isInteger(index) && index >= 0 && Array.isArray(rotation) && rotation.length === 4);
+    writeVectors(wasm, wasm.mesh_values, [...vector(position), ...rotation, ...vector(velocity), ...vector(angularVelocity)]);
+    check(set(index));
+}
+
+// AddLink of a ChLinkLock: {type, bodies: [body1, body2], frame} or
+// {type, bodies, frames: [frame1, frame2]}, absolute frames {position,
+// rotation} as Initialize(body1, body2, false, frame1, frame2) takes them.
+const MULTICORE_LOCKS = ["lock", "spherical", "pointPlane", "pointLine", "revolute", "cylindrical", "prismatic", "planar",
+    "oldham", "align", "parallel", "perpendicular", "revolutePrismatic"];
+function addMulticoreLink(wasm, add, { type, bodies, frame, frames }) {
+    check(MULTICORE_LOCKS.includes(type) && Array.isArray(bodies) && bodies.length === 2 && bodies.every(Number.isInteger));
+    const [f1, f2] = frames ?? [frame, frame];
+    const record = ({ position, rotation = [1, 0, 0, 0] }) => {
+        check(Array.isArray(rotation) && rotation.length === 4);
+        return [...vector(position), ...rotation];
+    };
+    writeVectors(wasm, wasm.mesh_values, [...record(f1), ...record(f2)]);
+    const index = add(MULTICORE_LOCKS.indexOf(type), bodies[0], bodies[1]);
+    check(index >= 0);
+    return index;
+}
+
+// The rows of the links and of setBilaterals for a step of dt, as setBilaterals takes them.
+function multicoreRows(wasm, n) {
+    check(n >= 0);
+    const out = n ? geometryResult(wasm, n) : new Float64Array(0);
+    return Array.from({ length: n / 15 }, (_, i) => {
+        const r = Array.from(out.subarray(15 * i, 15 * i + 15));
+        return { bodies: r.slice(0, 2), jacobian: [r.slice(2, 8), r.slice(8, 14)], rhs: r[14] };
+    });
+}
+
+// Add3DOFContainer with a ChParticleContainer: {positions, velocities,
+// settings} with the fields of Ch3DOFContainer and ChParticleContainer and
+// their C++ defaults; family is [group, mask] bits.
+// A fluid takes {fluid: {rho, viscosity, epsilon, tau, artificialPressure,
+// artificialPressureK, artificialPressureDq, artificialPressureN,
+// enableViscosity}} with the ChFluidContainer defaults, and mass 1 by default.
+// GetFluidForce (kind 1) or GetPressureForce (kind 2) of the container of a
+// multicore system after the last step: one [x, y, z] force per sorted particle.
+function multicoreParticleForces(wasm, kind) {
+    const n = wasm.multicore_nsc_particle_forces(kind);
+    check(n >= 0);
+    const out = n ? geometryResult(wasm, n) : new Float64Array(0);
+    return Array.from({ length: n / 3 }, (_, i) => Array.from(out.subarray(3 * i, 3 * i + 3)));
+}
+
+function setMulticoreParticles(wasm, { positions, velocities = [], fluid, ...settings }) {
+    check(Array.isArray(positions) && positions.length <= 4096 && Array.isArray(velocities) && velocities.length <= positions.length);
+    const {
+        kernelRadius = .04, collisionEnvelope = 0, contactRecoverySpeed = 10, contactCohesion = 0, contactCompliance = 0,
+        contactMu = 0, maxVelocity = 20, alpha = 0, family = [1, 0x7fff], mass = fluid ? 1 : .037037, mu = 0, cohesion = 0,
+        compliance = 0,
+    } = settings;
+    check(Array.isArray(family) && family.length === 2);
+    const records = positions.flatMap((p, i) => [...vector(p), ...vector(velocities[i] ?? [0, 0, 0])]);
+    const base = [kernelRadius, collisionEnvelope, contactRecoverySpeed, contactCohesion, contactCompliance, contactMu,
+        maxVelocity, alpha, ...family, mass, mu, cohesion, compliance];
+    if (fluid === undefined) {
+        writeVectors(wasm, wasm.mesh_values, base, records);
+        check(wasm.multicore_nsc_set_particles(positions.length));
+        return;
+    }
+    const {
+        rho = 1000, viscosity = 0, epsilon = 1e-3, tau = .004, artificialPressure = false, artificialPressureK = .01,
+        artificialPressureDq = .008, artificialPressureN = 4, enableViscosity = false,
+    } = fluid;
+    check(typeof artificialPressure === "boolean" && typeof enableViscosity === "boolean");
+    writeVectors(wasm, wasm.mesh_values, [...base, rho, viscosity, epsilon, tau, artificialPressure ? 1 : 0,
+        artificialPressureK, artificialPressureDq, artificialPressureN, enableViscosity ? 1 : 0], records);
+    check(wasm.multicore_nsc_set_fluid(positions.length));
+}
+
+// The ChContactMaterialNSC values of a multicore shape record.
+function multicoreNscMaterial({
+    friction = .6, cohesion = 0, compliance = 0, complianceT = 0, rolling = 0, spinning = 0, complianceRolling = 0,
+    complianceSpinning = 0,
+} = {}) {
+    return [friction, cohesion, compliance, complianceT, rolling, spinning, complianceRolling, complianceSpinning];
+}
+
+// The ChContactMaterialSMC values of a multicore shape record.
+function multicoreSmcMaterial({
+    friction = .6, restitution = .4, young = 2e5, poisson = .3, rolling = 0, spinning = 0, adhesion = 0, adhesionDmt = 0,
+    adhesionPerko = 0, kn = 2e5, kt = 2e5, gn = 40, gt = 20,
+} = {}) {
+    return [friction, restitution, young, poisson, rolling, spinning, adhesion, adhesionDmt, adhesionPerko, kn, kt, gn, gt];
+}
+
+// The vertices of [[a, b, c], ...] triangles, 9 values each.
+function multicoreTriangles(triangles) {
+    check(Array.isArray(triangles) && triangles.length <= 4096);
+    return triangles.flatMap(t => {
+        check(Array.isArray(t) && t.length === 3);
+        return t.flatMap(vector);
+    });
+}
+
+// A body with {triangles, material} (a triangle mesh in the body frame,
+// one shape per face) in place of shapes.
+function addMulticoreMeshBody(wasm, add, record, material, b, list) {
+    check(list.length === 0 && b.triangles.length > 0);
+    const values = multicoreTriangles(b.triangles);
+    writeVectors(wasm, wasm.mesh_values, record, material, values);
+    return add(b.triangles.length);
+}
+
+function setMulticoreTriangles(wasm, set, index, triangles) {
+    check(Number.isInteger(index) && index >= 0);
+    writeVectors(wasm, wasm.mesh_values, multicoreTriangles(triangles));
+    check(set(index, triangles.length));
+}
+
+// family: [group bits, mask] of SetFamily (family k is bit k) and the mask.
+function setMulticoreFamily(set, index, family) {
+    check(Array.isArray(family) && family.length === 2 && family.every(v => Number.isInteger(v) && v >= 0 && v <= 0x7fff));
+    check(set(index, ...family));
+}
+
 // ChSystemMulticoreNSC: rigid bodies with primitive collision shapes, the
 // multicore collision system and the staged NSC solve. Settings follow
 // ChSettings.h; `solver` is ChangeSolverType, `settingsSolver` the field
@@ -25546,9 +25745,12 @@ function bilateralRecords(rows) {
 export async function createMulticoreSystem(source, {
     gravity = [0, 0, -9.81], envelope = 0, bins = [10, 10, 10], mode = "sliding", iterations = {}, alpha = .2, recoverySpeed = .6,
     tolerance = 1e-4, fullInertia = true, solver, settingsSolver, compiledQuirks = false, bilateralIterations = 100,
-    cacheStepLength = false, powerIteration = false, updateRhs = false, computeN = false, bodies = [],
+    cacheStepLength = false, powerIteration = false, updateRhs = false, computeN = false, narrowphase = "hybrid", clampBilaterals = true, bilateralClampSpeed = .6,
+    bodies = [], links = [], particles,
 } = {}) {
     const modes = ["normal", "sliding", "spinning"];
+    const narrowphases = ["mpr", "prims", "hybrid"];
+    check(narrowphases.includes(narrowphase));
     // use_power_iteration with max_power_iteration and power_iter_tolerance.
     const { iterations: powerCount = 15, tolerance: powerTolerance = .1 } = powerIteration || {};
     const solvers = ["apgd", "apgdref", "bb", "spgqp", "jacobi", "gauss-seidel", "cg", "minres"];
@@ -25556,12 +25758,13 @@ export async function createMulticoreSystem(source, {
     const { normal = 0, sliding = 100, spinning = 0 } = iterations;
     const kind = solvers.indexOf(settingsSolver ?? solver ?? "apgd");
     check(modes.includes(mode) && kind >= 0 && (solver === undefined || solvers.includes(solver)));
-    check(Array.isArray(bodies) && bodies.length <= 4096);
+    check(Array.isArray(bodies) && bodies.length <= 16384);
     const wasm = await instantiate(source);
     wasm.multicore_nsc_create(Boolean(compiledQuirks));
     writeVectors(wasm, wasm.mesh_values, [...vector(gravity), envelope, ...vector(bins), modes.indexOf(mode), normal, sliding, spinning,
         alpha, recoverySpeed, tolerance, fullInertia ? 1 : 0, kind, bilateralIterations, cacheStepLength ? 1 : 0, powerIteration ? 1 : 0,
-        powerCount, powerTolerance, updateRhs ? 1 : 0, computeN ? 1 : 0]);
+        powerCount, powerTolerance, updateRhs ? 1 : 0, computeN ? 1 : 0, narrowphases.indexOf(narrowphase), bilateralClampSpeed,
+        clampBilaterals ? 1 : 0]);
     check(wasm.multicore_nsc_configure());
     if (solver !== undefined) check(wasm.multicore_nsc_change_solver(solvers.indexOf(solver)));
     for (const b of bodies) {
@@ -25572,25 +25775,68 @@ export async function createMulticoreSystem(source, {
         check(Array.isArray(list) && list.length <= 64 && rotation.length === 4);
         const records = list.flatMap(({ type, size = [], position: p = [0, 0, 0], rotation: q = [1, 0, 0, 0], material = {} }) => {
             check(type in shapes && size.length <= 4 && q.length === 4);
-            const {
-                friction = .6, cohesion = 0, compliance = 0, complianceT = 0, rolling = 0, spinning = 0,
-                complianceRolling = 0, complianceSpinning = 0,
-            } = material;
-            return [shapes[type], ...[0, 1, 2, 3].map(i => size[i] ?? 0), ...vector(p), ...q, friction, cohesion,
-                compliance, complianceT, rolling, spinning, complianceRolling, complianceSpinning];
+            return [shapes[type], ...[0, 1, 2, 3].map(i => size[i] ?? 0), ...vector(p), ...q, ...multicoreNscMaterial(material)];
         });
-        writeVectors(wasm, wasm.mesh_values, [mass, ...vector(inertia), ...vector(products), ...vector(position),
-            ...rotation, ...vector(velocity), ...vector(angularVelocity), fixed ? 1 : 0, collide ? 1 : 0], records);
-        const index = wasm.multicore_nsc_add_body(list.length);
+        const record = [mass, ...vector(inertia), ...vector(products), ...vector(position), ...rotation, ...vector(velocity),
+            ...vector(angularVelocity), fixed ? 1 : 0, collide ? 1 : 0];
+        const index = b.triangles === undefined
+            ? (writeVectors(wasm, wasm.mesh_values, record, records), wasm.multicore_nsc_add_body(list.length))
+            : addMulticoreMeshBody(wasm, wasm.multicore_nsc_add_mesh_body, record, multicoreNscMaterial(b.material ?? {}), b, list);
         check(index >= 0);
+        if (b.family !== undefined) setMulticoreFamily(wasm.multicore_nsc_set_family, index, b.family);
         // SetRotDt, in place of the derivative of angularVelocity.
         if (b.rotationDt !== undefined) {
             check(Array.isArray(b.rotationDt) && b.rotationDt.length === 4);
             check(wasm.multicore_nsc_set_rotation_dt(index, ...b.rotationDt));
         }
     }
+    check(Array.isArray(links) && links.length <= 4096);
+    for (const link of links) addMulticoreLink(wasm, wasm.multicore_nsc_add_link, link);
+    if (particles !== undefined) setMulticoreParticles(wasm, particles);
     const count = bodies.length;
     return {
+        // AddLink of a ChLinkLock (see addMulticoreLink); returns its index.
+        addLink: link => addMulticoreLink(wasm, wasm.multicore_nsc_add_link, link),
+        // The particle container of the next steps (see setMulticoreParticles).
+        setParticles: container => setMulticoreParticles(wasm, container),
+        // Positions and velocities of the particles in insertion order.
+        particles() {
+            const n = wasm.multicore_nsc_particles();
+            check(n >= 0);
+            const out = n ? geometryResult(wasm, n) : new Float64Array(0);
+            return Array.from({ length: n / 6 }, (_, i) => ({
+                position: Array.from(out.subarray(6 * i, 6 * i + 3)), velocity: Array.from(out.subarray(6 * i + 3, 6 * i + 6)),
+            }));
+        },
+        // GetFluidDensity: the densities of a fluid after the last step (sorted order).
+        density() {
+            const n = wasm.multicore_nsc_density();
+            check(n >= 0);
+            return n ? Array.from(geometryResult(wasm, n)) : [];
+        },
+        // CalculateContactForces of the particle container after the last step:
+        // per body, the force of the particles (world frame) and its torque
+        // (body frame), as GetBodyContactForce and GetBodyContactTorque read them.
+        particleContactForces() {
+            const n = wasm.multicore_nsc_particle_forces(0);
+            check(n >= 0);
+            const out = n ? geometryResult(wasm, n) : new Float64Array(0);
+            return Array.from({ length: n / 6 }, (_, i) => ({
+                force: Array.from(out.subarray(6 * i, 6 * i + 3)), torque: Array.from(out.subarray(6 * i + 3, 6 * i + 6)),
+            }));
+        },
+        // GetFluidForce of a fluid and GetPressureForce of particles: the force of
+        // the density rows or of the normal particle rows on each sorted particle.
+        fluidForces: () => multicoreParticleForces(wasm, 1),
+        pressureForces: () => multicoreParticleForces(wasm, 2),
+        // The impulses of all rows of the last step (contacts, bilateral rows, particle rows).
+        impulses() {
+            const n = wasm.multicore_nsc_impulses();
+            check(n >= 0);
+            return n ? Array.from(geometryResult(wasm, n)) : [];
+        },
+        // The rows of the links and setBilaterals that a step of dt solves.
+        bilateralRows: dt => multicoreRows(wasm, wasm.multicore_nsc_bilateral_rows(dt)),
         step(dt) {
             check(Number.isFinite(dt) && dt > 0);
             const out = geometryResult(wasm, wasm.multicore_nsc_step(dt));
@@ -25604,6 +25850,10 @@ export async function createMulticoreSystem(source, {
             });
             return { contacts: out[0], iterations: out[1], residual: out[2], time: out[3], bodies: state };
         },
+        // A prescribed pose and velocity of one body for the next step.
+        setBody: (index, state) => prescribeMulticoreBody(wasm, wasm.multicore_nsc_set_body, index, state),
+        // UpdateMeshProxy: the triangles of a body, [[a, b, c], ...] in the body frame and added order.
+        setTriangles: (index, triangles) => setMulticoreTriangles(wasm, wasm.multicore_nsc_set_triangles, index, triangles),
         // The link constraints of the next steps: {bodies: [a, b], jacobian:
         // [Cq_a, Cq_b], rhs} with six Jacobian values per body.
         setBilaterals(rows) {
@@ -25636,23 +25886,26 @@ export async function createMulticoreSystem(source, {
 // ChSystemMulticoreSMC: the bodies and shapes of createMulticoreSystem
 // with ChContactMaterialSMC surfaces and the penalty forces of the
 // multicore SMC kernel. Settings follow ChSettings.h; the collision
-// envelope stays zero.
+// envelope stays zero. compiledQuirks gives the compiled frame of the
+// reported torque and the compiled multistep contact duration, which grows
+// a step per contact point of a shape pair instead of once per step.
 export async function createMulticoreSmcSystem(source, {
     gravity = [0, 0, -9.81], bins = [10, 10, 10], fullInertia = true, model = "hertz", adhesion = "constant",
     displacement = "onestep", materialProperties = true, characteristicSpeed = 1, minSlipSpeed = 1e-4, minRollSpeed = 1e-4,
-    minSpinSpeed = 1e-4, bilateralIterations = 100, tolerance = 1e-4, compiledQuirks = false, bodies = [],
+    minSpinSpeed = 1e-4, bilateralIterations = 100, tolerance = 1e-4, compiledQuirks = false, clampBilaterals = true,
+    bilateralClampSpeed = .6, bodies = [], links = [],
 } = {}) {
     const models = ["hooke", "hertz", "coulomb", "flores"];
     const adhesions = ["constant", "dmt", "perko"];
     const displacements = ["none", "onestep", "multistep"];
     const shapes = { sphere: 0, ellipsoid: 1, box: 2, roundedBox: 3, cylinder: 4, roundedCylinder: 5, capsule: 6, cone: 14 };
     check(models.includes(model) && adhesions.includes(adhesion) && displacements.includes(displacement));
-    check(Array.isArray(bodies) && bodies.length <= 4096);
+    check(Array.isArray(bodies) && bodies.length <= 16384);
     const wasm = await instantiate(source);
     wasm.multicore_smc_system_create(Boolean(compiledQuirks));
     writeVectors(wasm, wasm.mesh_values, [...vector(gravity), ...vector(bins), fullInertia ? 1 : 0, models.indexOf(model),
         adhesions.indexOf(adhesion), displacements.indexOf(displacement), materialProperties ? 1 : 0, characteristicSpeed,
-        minSlipSpeed, minRollSpeed, minSpinSpeed, bilateralIterations, tolerance]);
+        minSlipSpeed, minRollSpeed, minSpinSpeed, bilateralIterations, tolerance, bilateralClampSpeed, clampBilaterals ? 1 : 0]);
     check(wasm.multicore_smc_system_configure());
     for (const b of bodies) {
         const {
@@ -25662,25 +25915,27 @@ export async function createMulticoreSmcSystem(source, {
         check(Array.isArray(list) && list.length <= 64 && rotation.length === 4);
         const records = list.flatMap(({ type, size = [], position: p = [0, 0, 0], rotation: q = [1, 0, 0, 0], material = {} }) => {
             check(type in shapes && size.length <= 4 && q.length === 4);
-            const {
-                friction = .6, restitution = .4, young = 2e5, poisson = .3, rolling = 0, spinning = 0, adhesion: a = 0,
-                adhesionDmt = 0, adhesionPerko = 0, kn = 2e5, kt = 2e5, gn = 40, gt = 20,
-            } = material;
-            return [shapes[type], ...[0, 1, 2, 3].map(i => size[i] ?? 0), ...vector(p), ...q, friction, restitution, young,
-                poisson, rolling, spinning, a, adhesionDmt, adhesionPerko, kn, kt, gn, gt];
+            return [shapes[type], ...[0, 1, 2, 3].map(i => size[i] ?? 0), ...vector(p), ...q, ...multicoreSmcMaterial(material)];
         });
-        writeVectors(wasm, wasm.mesh_values, [mass, ...vector(inertia), ...vector(products), ...vector(position),
-            ...rotation, ...vector(velocity), ...vector(angularVelocity), fixed ? 1 : 0, collide ? 1 : 0], records);
-        const index = wasm.multicore_smc_system_add_body(list.length);
+        const record = [mass, ...vector(inertia), ...vector(products), ...vector(position), ...rotation, ...vector(velocity),
+            ...vector(angularVelocity), fixed ? 1 : 0, collide ? 1 : 0];
+        const index = b.triangles === undefined
+            ? (writeVectors(wasm, wasm.mesh_values, record, records), wasm.multicore_smc_system_add_body(list.length))
+            : addMulticoreMeshBody(wasm, wasm.multicore_smc_system_add_mesh_body, record, multicoreSmcMaterial(b.material ?? {}), b, list);
         check(index >= 0);
+        if (b.family !== undefined) setMulticoreFamily(wasm.multicore_smc_system_set_family, index, b.family);
         // SetRotDt, in place of the derivative of angularVelocity.
         if (b.rotationDt !== undefined) {
             check(Array.isArray(b.rotationDt) && b.rotationDt.length === 4);
             check(wasm.multicore_smc_system_set_rotation_dt(index, ...b.rotationDt));
         }
     }
+    check(Array.isArray(links) && links.length <= 4096);
+    for (const link of links) addMulticoreLink(wasm, wasm.multicore_smc_system_add_link, link);
     const count = bodies.length;
     return {
+        addLink: link => addMulticoreLink(wasm, wasm.multicore_smc_system_add_link, link),
+        bilateralRows: dt => multicoreRows(wasm, wasm.multicore_smc_system_bilateral_rows(dt)),
         step(dt) {
             check(Number.isFinite(dt) && dt > 0);
             const out = geometryResult(wasm, wasm.multicore_smc_system_step(dt));
@@ -25694,6 +25949,9 @@ export async function createMulticoreSmcSystem(source, {
             });
             return { contacts: out[0], overflows: out[1], iterations: out[2], residual: out[3], time: out[4], bodies: state };
         },
+        setBody: (index, state) => prescribeMulticoreBody(wasm, wasm.multicore_smc_system_set_body, index, state),
+        // UpdateMeshProxy, as for createMulticoreSystem.
+        setTriangles: (index, triangles) => setMulticoreTriangles(wasm, wasm.multicore_smc_system_set_triangles, index, triangles),
         setBilaterals(rows) {
             writeVectors(wasm, wasm.mesh_values, bilateralRecords(rows));
             check(wasm.multicore_smc_system_bilaterals(rows.length));
@@ -26510,7 +26768,8 @@ export async function createCableElement(source) {
 // ChIterativeSolverMulticoreSMC.cpp). The multistep contact history persists
 // between calls until reset(). forces() keeps every history slot; step() is one
 // ProcessContacts step: it releases the slots of the contacts that end and sums
-// the forces per body. Forces act on body A (body B gets the negative); torques
+// the forces per body. The duration of a history slot advances once per pair and
+// call; compiledQuirks: true adds a step for every contact point, as compiled. Forces act on body A (body B gets the negative); torques
 // are in each body's frame. SI units.
 export async function createMulticoreSmc(source, { bodies } = {}) {
     check(Number.isInteger(bodies) && bodies >= 0 && bodies <= 16384);
@@ -26544,9 +26803,10 @@ export async function createMulticoreSmc(source, { bodies } = {}) {
     function run(name, {
         model = "hertz", adhesion = "constant", displacement = "oneStep", materialProperties = true,
         characteristicVelocity = 1, minSlipVelocity = 1e-4, minRollVelocity = 1e-4, minSpinVelocity = 1e-4, step = 1e-3,
+        compiledQuirks = false,
     } = {}, states, contacts) {
         check(Array.isArray(states) && states.length === bodies && Array.isArray(contacts) && contacts.length <= 65536);
-        check(typeof materialProperties === "boolean");
+        check(typeof materialProperties === "boolean" && typeof compiledQuirks === "boolean");
         const data = new Float64Array(1 + 14 * bodies + 28 * contacts.length);
         data[0] = bodies;
         states.forEach((b, i) => {
@@ -26568,127 +26828,10 @@ export async function createMulticoreSmc(source, { bodies } = {}) {
         writeVectors(wasm, wasm.mesh_values, data);
         const size = wasm[name](
             pick(["hooke", "hertz", "plainCoulomb", "flores"], model), pick(["constant", "dmt", "perko"], adhesion),
-            pick(["none", "oneStep", "multiStep"], displacement), materialProperties ? 1 : 0,
+            pick(["none", "oneStep", "multiStep"], displacement), (materialProperties ? 1 : 0) + (compiledQuirks ? 2 : 0),
             characteristicVelocity, minSlipVelocity, minRollVelocity, minSpinVelocity, step);
         return geometryResult(wasm, size);
     }
-}
-
-export async function createMulticoreSliding(source, {
-    spheres, boxes = [], dynamicBox, dynamicBoxes, gravity = [0, 0, -9.81], envelope = .01, recoverySpeed = 10000,
-    friction = .4, tolerance = .001, normalIterations = 100, iterations = 100, partitions = 1, resistance,
-} = {}) {
-    const assembly = dynamicBoxes !== undefined;
-    const dynamic = assembly || dynamicBox !== undefined;
-    if (assembly && spheres === undefined) spheres = [];
-    check(Array.isArray(spheres) && (assembly || spheres.length > 0) && spheres.length <= 4096);
-    check(Array.isArray(boxes) && boxes.length <= 64);
-    if (dynamic) {
-        check(boxes.length === 0 && (!assembly || dynamicBox === undefined));
-        boxes = assembly ? dynamicBoxes : [dynamicBox];
-        check(Array.isArray(boxes) && boxes.length > 0 && boxes.length <= 64);
-    }
-    check(Number.isFinite(envelope) && envelope >= 0 && Number.isFinite(recoverySpeed));
-    check(Number.isFinite(friction) && friction >= 0 && Number.isFinite(Math.fround(friction)));
-    check(Number.isFinite(tolerance) && tolerance >= 0);
-    check(Number.isInteger(normalIterations) && normalIterations >= 0 && normalIterations <= 1024);
-    check(Number.isInteger(iterations) && iterations > 0 && iterations <= 1024);
-    check(Number.isInteger(partitions) && partitions > 0 && partitions <= 8);
-    const count = spheres.length, wallCount = boxes.length, spin = 7 + count * 11;
-    const base = spin + 2 + 3 * wallCount;
-    const data = new Float64Array(base + wallCount * (dynamic ? 20 : 13));
-    data.set([...vector(gravity), envelope, recoverySpeed, friction, tolerance]);
-    let spinIterations = 0;
-    if (resistance !== undefined) {
-        check(resistance !== null && typeof resistance === "object");
-        const { rolling, spinning, iterations: passes = 100 } = resistance;
-        check([rolling, spinning].every(x => Number.isFinite(x) && x >= 0 && Number.isFinite(Math.fround(x))));
-        check(Number.isInteger(passes) && passes >= 1 && passes <= 1024);
-        data.set([rolling, spinning], spin);
-        spinIterations = passes;
-    }
-    for (let i = 0; i < count; ++i) {
-        check(spheres[i] != null);
-        const { position, velocity = [0, 0, 0], angularVelocity = [0, 0, 0], radius, mass } = spheres[i];
-        check([radius, mass].every(x => Number.isFinite(x) && x > 0));
-        data.set([...vector(position), ...vector(velocity), ...vector(angularVelocity), radius, mass], 7 + i * 11);
-    }
-    for (let i = 0; i < wallCount; ++i) {
-        check(boxes[i] != null);
-        if (dynamic) {
-            const { mass, inertia, inertiaXY = [0, 0, 0] } = boxes[i];
-            const diagonal = vector(inertia);
-            check(Number.isFinite(mass) && mass > 0 && diagonal.every(x => x > 0));
-            data.set([mass, ...diagonal, ...vector(inertiaXY)], base + 13 * wallCount + 7 * i);
-        }
-        const { center, half, orientation = [1, 0, 0, 0], velocity = [0, 0, 0], angularVelocity = [0, 0, 0] } = boxes[i];
-        data.set(vector(angularVelocity), spin + 2 + i * 3);
-        const h = vector(half), q = quaternionTuple(orientation, 4);
-        check(h.every(x => x > 0) && q.every(Number.isFinite) && Math.hypot(...q) >= 2 ** -1022);
-        data.set([...vector(center), ...h, ...q, ...vector(velocity)], base + i * 13);
-    }
-    const wasm = await instantiate(source);
-    const xyz = (a, i) => Array.from(a.subarray(i, i + 3));
-    const state = () => ({
-        spheres: Array.from({ length: count }, (_, i) => {
-            const k = 7 + i * 11;
-            return { position: xyz(data, k), velocity: xyz(data, k + 3), angularVelocity: xyz(data, k + 6) };
-        }),
-        boxes: Array.from({ length: wallCount }, (_, i) => {
-            const k = base + i * 13;
-            const box = { center: xyz(data, k), orientation: Array.from(data.subarray(k + 6, k + 10)) };
-            if (dynamic) {
-                box.velocity = xyz(data, k + 10);
-                box.angularVelocity = xyz(data, spin + 2 + 3 * i);
-            }
-            return box;
-        }),
-    });
-    return {
-        state,
-        step(dt) {
-            check(Number.isFinite(dt) && dt > 0);
-            writeVectors(wasm, wasm.mesh_values, data);
-            const advance = assembly ? wasm.multicore_assembly_step
-                : dynamic ? wasm.multicore_dynamic_step : wasm.multicore_rotating_step;
-            const out = geometryResult(wasm, advance(count, dt, normalIterations, iterations, spinIterations, partitions));
-            const header = assembly ? 5 : 4;
-            const start = header + count * 9;
-            const stride = dynamic ? 13 : 7;
-            const contacts = [], boxContacts = [];
-            const firstBox = start + stride * wallCount;
-            const firstContact = firstBox + (assembly ? 19 * out[4] : 0);
-            for (let k = firstBox; k < firstContact; k += 19) {
-                boxContacts.push({
-                    boxes: [out[k], out[k + 1]], gap: out[k + 2], normalImpulse: out[k + 3],
-                    points: [xyz(out, k + 4), xyz(out, k + 7)], normal: xyz(out, k + 10),
-                    impulse: xyz(out, k + 13), angularImpulse: xyz(out, k + 16),
-                });
-            }
-            for (let k = firstContact; k < out.length; k += 13) {
-                const other = out[k + 1];
-                contacts.push({
-                    sphere: out[k], partner: other < 0 ? { box: -1 - other } : { sphere: other },
-                    normal: xyz(out, k + 2), gap: out[k + 5], normalImpulse: out[k + 6], impulse: xyz(out, k + 7),
-                    angularImpulse: xyz(out, k + 10),
-                });
-            }
-            for (let i = 0; i < count; ++i)
-                data.set(out.subarray(header + 9 * i, header + 9 * (i + 1)), 7 + 11 * i);
-            for (let i = 0; i < wallCount; ++i) {
-                const k = start + i * stride;
-                data.set(out.subarray(k, k + 3), base + 13 * i);
-                data.set(out.subarray(k + 3, k + 7), base + 13 * i + 6);
-                if (dynamic) {
-                    data.set(out.subarray(k + 7, k + 10), base + 10 + i * 13);
-                    data.set(out.subarray(k + 10, k + 13), spin + 2 + i * 3);
-                }
-            }
-            const result = { ...state(), contacts, iterations: [out[0], out[1]], residual: out[2], spinningIterations: out[3] };
-            if (assembly) result.boxContacts = boxContacts;
-            return result;
-        },
-    };
 }
 
 // Corotating straight Euler beam. Supply diameter or both widthY and widthZ.

@@ -3,7 +3,7 @@
 // Wasm API, with the limits of the export.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { buildMulticoreContacts, solveMulticoreContacts } from "../web/chrono.mjs";
+import { buildMulticoreContacts, createMulticoreSystem, solveMulticoreContacts } from "../web/chrono.mjs";
 const wasm = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const csv = await readFile(new URL("multicore-solvers.csv", import.meta.url), "utf8");
@@ -152,24 +152,41 @@ await assert.rejects(solveMulticoreContacts(wasm, { ...base, solver: "pdip" }));
     assert.ok(!dt.some(([i, j]) => i === rowsN - 1 && j === dof - 1));
     await assert.rejects(solveMulticoreContacts(wasm, { ...problem, dt: [...dt, [rowsN - 1, dof - 1, 0]] }));
 }
-// CG past its restart at 100 iterations (multicore-cg-restart.csv): a
-// lattice of spheres of alternating mass, in the rows above.
+// CG past its restart at 100 iterations (multicore-cg-restart.csv): the
+// problem of a createMulticoreSystem step on a lattice of 100 spheres of
+// alternating mass, solved by CG for each limit from zero.
 {
     const cg = (await readFile(new URL("multicore-cg-restart.csv", import.meta.url), "utf8"))
         .trim().split("\n").map(line => line.split(",").map(Number));
-    const mine = tag => cg.filter(r => r[0] === tag);
-    const [head] = mine(0);
-    const problem = {
-        mode: modes[head[2]], dof: head[4], tolSpeed: head[6], contacts: mine(1).map(r => r.slice(3, 7)),
-        dt: mine(2).map(r => r.slice(2, 5)), mInvD: mine(3).map(r => r.slice(2, 5)),
-        e: mine(4).map(r => r[3]), r: mine(4).map(r => r[4]),
-    };
-    assert.deepEqual(mine(5).map(r => r[3]), [100, 101, 150, 400]);
-    for (const row of mine(5)) {
-        const out = await solveMulticoreContacts(wasm, { ...problem, solver: "cg", iterations: row[3] });
+    const [head, ...results] = cg;
+    assert.equal(head[0], 0);
+    assert.deepEqual(results.map(r => r[3]), [100, 101, 150, 400]);
+    const f32 = Math.fround;
+    const balls = [];
+    for (let k = 0; k < 4; ++k)
+        for (let j = 0; j < 5; ++j)
+            for (let i = 0; i < 5; ++i) {
+                const mass = (i + j + k) % 2 ? 1e4 : 1;
+                const moment = .4 * mass * .1 * .1;
+                balls.push({
+                    mass, inertia: [moment, moment, moment], position: [.2 * i, .2 * j, .0995 + .199 * k], velocity: [0, 0, -.1 * k],
+                    shapes: [{ type: "sphere", size: [.1], material: { friction: f32(.4) } }],
+                });
+            }
+    const floor = { fixed: true, shapes: [{ type: "box", size: [2, 2, .1], position: [0, 0, -.1], material: { friction: f32(.6) } }] };
+    for (const row of results) {
+        const sim = await createMulticoreSystem(wasm, {
+            gravity: [2.5, .4, -9.81], envelope: .005, mode: "sliding", iterations: { normal: 0, sliding: row[3], spinning: 0 },
+            bilateralIterations: 0, solver: "cg", compiledQuirks: true, bodies: [floor, ...balls],
+        });
+        const out = sim.step(head[7]);
+        assert.equal(out.contacts, head[3]);
+        assert.equal(out.residual, row[5]);
+        const gamma = sim.impulses();
         const expect = row.slice(7);
+        assert.equal(gamma.length, expect.length);
         const scale = Math.max(1e-30, ...expect.map(Math.abs));
-        const error = Math.max(...expect.map((v, i) => Math.abs(out.gamma[i] - v))) / scale;
+        const error = Math.max(...expect.map((v, i) => Math.abs(gamma[i] - v))) / scale;
         assert.ok(error <= TOL, `cg ${row[3]}: ${error}`);
         worst = Math.max(worst, error);
         runs++;
