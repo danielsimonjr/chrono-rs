@@ -543,3 +543,31 @@ fn negative_headings_wrap_by_one_turn() {
         }
     }
 }
+
+/// The frequency-domain transfer holds 2 × 6 × bodies × components values: 64 bodies and
+/// 65,536 wave components would need 400 MiB and are refused like the other tables.
+#[test]
+fn large_frequency_domain_transfer_is_refused() {
+    let (mut data, mut o) = sphere();
+    let n = 64;
+    let mut body = data.bodies[0].clone();
+    body.rirf_time.truncate(1);
+    body.rirf = chrono_rs::tdpf::bemio::Array {
+        dims: [6, 6 * n, 1],
+        values: vec![0.; 36 * n],
+    };
+    data.bodies = vec![body; n];
+    o.sea_state.n_omega = 65_536;
+    o.sea_state.n_theta = 1;
+    o.excitation_method = ExcitationMethod::FrequencyDomain;
+    let Err(e) = HydroModel::new(&data, n, &o) else {
+        panic!("accepted")
+    };
+    assert!(e.contains("excitation"), "{e}");
+    // One body with the same sea state stays within the limit.
+    let mut one = data.clone();
+    one.bodies.truncate(1);
+    one.bodies[0].rirf.dims = [6, 6, 1];
+    one.bodies[0].rirf.values.truncate(36);
+    assert!(HydroModel::new(&one, 1, &o).is_ok());
+}

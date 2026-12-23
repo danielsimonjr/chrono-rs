@@ -26,8 +26,9 @@ use std::f64::consts::{PI, TAU};
 /// Largest number of bodies of one model.
 pub const MAX_BODIES: usize = 64;
 /// Largest number of values of the radiation kernels (6N × 6N × samples), of the
-/// radiation history (6N + 4 per sample) and of the two excitation IRF tables
-/// (samples × components each): 16 MB each.
+/// radiation history (6N + 4 per sample), of the two excitation IRF tables (samples ×
+/// components each) and of the two frequency-domain transfer tables (6N × components
+/// each): 16 MB each.
 pub const MAX_TABLE: usize = 2_000_000;
 /// Largest number of additions of the moving-average smoothing of all kernels (steps ×
 /// window values for each kernel series), which costs as much in the C++.
@@ -721,6 +722,9 @@ impl HydroModel {
                         "frequency-domain excitation needs wave components and excitation data"
                             .into(),
                     );
+                }
+                if (6 * bodies).saturating_mul(comps.len()) > MAX_TABLE {
+                    return Err(format!("the excitation tables exceed {MAX_TABLE} values"));
                 }
                 let polar = options.excitation_interpolation == ExcitationInterpolation::Polar;
                 let (re, im) = transfer(data, files, comps, polar);
