@@ -9828,6 +9828,10 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                 const [joint, torsion] = take(2);
                 vehicle.connector = { joint, torsion };
                 vehicle.balancer = { beams: take(2), hinges: take(2), limits: take(2) };
+                if (vehicle.balancer.limits[0] < 0) {
+                    const { beams, hinges: bushings } = vehicle.balancer;
+                    vehicle.balancer = { beams, hinges: null, limits: null, bushings };
+                }
             }
             // GetMinTurningRadius (m) and GetMaxSteeringAngle (rad), null where the estimate has no arcsine.
             const [minTurningRadius, maxSteeringAngle] = take(2);
@@ -10042,6 +10046,133 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                 mass: d[0], com: [d[1], d[2], d[3]], inertia: [[d[4], d[5], d[6]], [d[7], d[8], d[9]], [d[10], d[11], d[12]]],
                 transform: { position: [d[13], d[14], d[15]], rotation: [d[16], d[17], d[18], d[19]] },
             };
+        },
+        // ChBalancer from its JSON text on a chassis body, at a location (m, chassis axes). Returns the left and right
+        // beams, hinges and pitch stops, or with "Bushing Data" the bushings in place of the hinges. compiledQuirks as in
+        // placeBalancer.
+        addBalancer(chassis, json, location, { compiledQuirks = false } = {}) {
+            check(typeof compiledQuirks === "boolean");
+            const place = [index(chassis, counts.bodies), ...vector(location)];
+            writeText(wasm, json);
+            const size = wasm.balancer_add(...place, compiledQuirks);
+            check(size === 6);
+            const d = Array.from(geometryResult(wasm, size)), kinematic = d[4] >= 0;
+            counts.bodies += 2;
+            return { beams: d.slice(0, 2), hinges: kinematic ? d.slice(2, 4) : null,
+                limits: kinematic ? d.slice(4) : null, bushings: kinematic ? null : d.slice(2, 4) };
+        },
+        // The ChPart reports of an installed subsystem. kind: "rack", "pitman", "column", "rotary", "antiroll",
+        // "balancer", "brakeShafts" or "brakeSimple"; ids: the object that its add function returned (for "brakeSimple" the
+        // joint). chassisFrame { position, rotation } and mount { location, rotation } place it, as at its installation.
+        // components (PopulateComponentList): the IDs of its bodies, shafts, couples and bushings and its joints by name.
+        // violations (LogConstraintViolations): as suspensionViolations. inertia: as suspensionInertia, null for a brake;
+        // with compiledQuirks a rack or rotary arm keeps its initial center and inertia, as compiled. shapes
+        // (AddVisualizationAssets, or with primitives false RemoveVisualizationAssets): cylinders as suspensionShapes,
+        // boxes [{ body, size }] and the joints drawn as segments. Read the shapes before the first step.
+        subsystemReport(kind, json, ids, chassisFrame = {}, mount = {}, { compiledQuirks = false, primitives = true } = {}) {
+            const fields = {
+                rack: ["link", "guide", "actuator"], pitman: ["link", "arm", "hinge", "actuator", "universal", "idler"],
+                column: ["link", "arm", "hinge", "universal", "idler", "shafts", "motor", "gear", "column"],
+                rotary: ["link", "hinge", "actuator"], antiroll: ["arms", "hinges", "droplinks"],
+                balancer: ["beams", ids?.bushings ? "bushings" : "hinges"], brakeShafts: ["shaft", "clutch", "coupling"],
+                brakeSimple: [],
+            };
+            const code = Object.keys(fields).indexOf(kind);
+            check(code >= 0 && typeof compiledQuirks === "boolean" && typeof primitives === "boolean");
+            const list = kind === "brakeSimple" ? [ids] : fields[kind].flatMap(f => ids?.[f]);
+            check(list.every(id => Number.isInteger(id) && id >= 0));
+            const pose = [chassisFrame.position ?? [0, 0, 0], chassisFrame.rotation ?? [1, 0, 0, 0],
+                mount.location ?? [0, 0, 0], mount.rotation ?? [1, 0, 0, 0]];
+            check(pose.every((v, i) => v.length === 3 + i % 2 && Array.from(v).every(Number.isFinite)));
+            const input = () => {
+                writeText(wasm, kind.startsWith("brake") ? "{}" : json);
+                writeVectors(wasm, wasm.mesh_values, list);
+            };
+            input();
+            const size = wasm.subsystem_components(code);
+            check(size >= 0);
+            const names = size > 0 ? new TextDecoder().decode(readBytes(wasm, size)).split("\n") : [];
+            const head = Array.from(geometryResult(wasm, 5));
+            const total = 5 + head[0] + head[1] + head[2] + head[3] + 3 * head[4];
+            const d = Array.from(geometryResult(wasm, total));
+            let at = 5;
+            const take = n => d.slice(at, at += n);
+            const [bodies, shafts, couples, bushings] = head.slice(0, 4).map(take);
+            const joints = names.map(name => { const [joint, position, rotation] = take(3); return { name, joint, position, rotation }; });
+            const components = { bodies, shafts, couples, bushings, joints: joints.map(({ name, joint }) => ({ name, joint })) };
+            input();
+            const flat = pose.flatMap(v => Array.from(v));
+            const n = wasm.subsystem_report(code, false, compiledQuirks, ...flat);
+            check(kind.startsWith("brake") ? n === 0 : n === 20);
+            const m = n ? Array.from(geometryResult(wasm, n)) : null;
+            input();
+            const count = wasm.subsystem_report(code, true, primitives, ...flat);
+            check(count >= 2);
+            const s = Array.from(geometryResult(wasm, count));
+            const box = 2 + 8 * s[0], tail = box + 4 * s[1];
+            return {
+                components, violations: joints.filter(j => j.position >= 0),
+                inertia: m && { mass: m[0], com: m.slice(1, 4), inertia: [m.slice(4, 7), m.slice(7, 10), m.slice(10, 13)],
+                    transform: { position: m.slice(13, 16), rotation: m.slice(16, 20) } },
+                shapes: {
+                    cylinders: Array.from({ length: s[0] }, (_, i) => {
+                        const c = s.slice(2 + 8 * i, 10 + 8 * i);
+                        return { body: c[0], ends: [c.slice(1, 4), c.slice(4, 7)], radius: c[7] };
+                    }),
+                    boxes: Array.from({ length: s[1] }, (_, i) => ({ body: s[box + 4 * i], size: s.slice(box + 4 * i + 1, box + 4 * i + 4) })),
+                    segments: s.slice(tail),
+                },
+            };
+        },
+        // LogConstraintViolations of one side (0 left, 1 right): [{ name, joint, position, rotation }] with the label of
+        // the C++ log, the joint ID and the norms of the position (m) and rotation rows, which do not depend on the
+        // marker axes (rotation: sin(angle / 2) between hinge axes or frames, or the cosine between universal axes).
+        suspensionViolations(handle, side) {
+            check(side === 0 || side === 1);
+            const size = wasm.suspension_violations(index(handle, 64), side);
+            check(size > 0);
+            const names = new TextDecoder().decode(readBytes(wasm, size)).split("\n");
+            const d = geometryResult(wasm, 3 * names.length);
+            return names.map((name, i) => ({ name, joint: d[3 * i], position: d[3 * i + 1], rotation: d[3 * i + 2] }));
+        },
+        // LogHardpointLocations: { SPINDLE: [x, y, z], ... } of the left side in m or inches, added to the offset (in
+        // the output unit). Null for a template without the method.
+        suspensionHardpoints(handle, { offset = [0, 0, 0], inches = false } = {}) {
+            check(typeof inches === "boolean");
+            const size = wasm.suspension_hardpoints(index(handle, 64), ...vector(offset), inches);
+            if (size <= 0) return null;
+            const names = new TextDecoder().decode(readBytes(wasm, size)).split("\n");
+            const d = geometryResult(wasm, 3 * names.length);
+            return Object.fromEntries(names.map((name, i) => [name, Array.from(d.subarray(3 * i, 3 * i + 3))]));
+        },
+        // GetAntirollBody of the left and right side, or null for a template without them.
+        suspensionAntirollBodies(handle) {
+            const size = wasm.suspension_antiroll(index(handle, 64));
+            return size === 2 ? Array.from(geometryResult(wasm, size)) : null;
+        },
+        // AddVisualizationAssets(PRIMITIVES), or with primitives false RemoveVisualizationAssets: the cylinders
+        // [{ body, ends: [p, q], radius }] in body axes (m) and the shapes along links [{ type: "tsda" or "distance",
+        // id, coil }], coil being { radius, resolution, turns } or null for a segment. The chassis frame { position,
+        // rotation } and location are those of suspensionInertia. Call it before the first step. compiledQuirks draws
+        // the pin of RigidPinnedAxle and the stabilizer of the De Dion axles as the compiled classes do.
+        suspensionShapes(handle, chassisFrame, location, { primitives = true, compiledQuirks = false } = {}) {
+            check(typeof primitives === "boolean" && typeof compiledQuirks === "boolean");
+            const q = chassisFrame?.rotation;
+            check(q?.length === 4 && q.every(Number.isFinite));
+            const size = wasm.suspension_shapes(index(handle, 64), primitives, compiledQuirks,
+                ...vector(chassisFrame.position), ...q, ...vector(location));
+            check(size > 0);
+            const d = geometryResult(wasm, size), v = i => Array.from(d.subarray(i, i + 3));
+            const cylinders = Array.from({ length: d[0] }, (_, i) => {
+                const at = 1 + 8 * i;
+                return { body: d[at], ends: [v(at + 1), v(at + 4)], radius: d[at + 7] };
+            });
+            const links = [];
+            for (let at = 1 + 8 * d[0]; at < size; at += 5) {
+                const coil = d[at + 2] > 0 ? { radius: d[at + 2], resolution: d[at + 3], turns: d[at + 4] } : null;
+                links.push({ type: d[at] === 0 ? "tsda" : "distance", id: d[at + 1], coil });
+            }
+            return { cylinders, links };
         },
         // A data getter of the C++ class that read the file, by its C++ name ("getUCAMass", "UseTierodBodies"): a
         // number (kg, m, rad, kg·m²), a boolean, [x, y, z], bushing data { K_lin, K_rot, D_lin, D_rot, K_lin_dof,

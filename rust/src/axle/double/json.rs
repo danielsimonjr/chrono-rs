@@ -67,7 +67,7 @@ pub struct PivotSpec {
 }
 
 impl PivotSpec {
-    fn from_object(part: &Object) -> Option<Self> {
+    pub(crate) fn from_object(part: &Object) -> Option<Self> {
         if part.contains("Type") && part.string("Type")? != "Revolute" {
             return None;
         }
@@ -101,7 +101,7 @@ impl PivotSpec {
         })
     }
 
-    fn valid(self) -> bool {
+    pub(crate) fn valid(self) -> bool {
         self.stiffness
             .into_iter()
             .chain(self.damping)

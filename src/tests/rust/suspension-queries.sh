@@ -10,6 +10,17 @@
 #  2 ReportSuspensionForce entry: step, side (0 left, 1 right), name, force, length, velocity
 #  3 class getters: step, side, 0 = GetSpringForce, GetSpringLength, GetSpringDeformation or
 #    1 = GetShockForce, GetShockLength, GetShockVelocity (only the templates that declare them)
+# OUT/suspension-logs.csv holds the reports of the same suspensions at assembly, again after the case index and a kind:
+#  0 LogConstraintViolations(side), once every free body is displaced by 1e-3 (sin a, sin(2a + 1), sin(3a + 2)) m and turned
+#    by the rotation vector 1e-2 (cos a, cos(2a + 1), cos(3a + 2)) in world axes, a = 37 x + 11 y + 5 z + mass of its center
+#    and mass: side, label, then the printed components
+#  1 LogHardpointLocations(ref = (0.1, 0.2, 0.3), inches), of the templates that declare it: inches, name, x, y, z (of
+#    ChThreeLinkIRS the formula of the method over its PointId names)
+#  2 GetAntirollBody(side) of the templates that declare it: side, center xyz of the body
+#  3 cylinder of AddVisualizationAssets(PRIMITIVES): body center xyz, both end points xyz in the world, radius
+#  4 shape of a spring-damper or distance link: 0 = ChVisualShapeSpring or 1 = ChVisualShapeSegment, both end points xyz in
+#    the world, then radius, resolution and turns of a spring
+#  5 number of shapes left by RemoveVisualizationAssets
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_vehicle shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -41,6 +52,7 @@ trap 'rm -rf -- "$tmp"' EXIT
 cat > "$tmp/reference.cpp" <<'CPP'
 #include <algorithm>
 #include <cmath>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <memory>
@@ -50,7 +62,10 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include <map>
 #include <unordered_map>
 #include <functional>
+#include "chrono/assets/ChVisualShapeCylinder.h"
+#include "chrono/assets/ChVisualShapePointPoint.h"
 #include "chrono/core/ChRotation.h"
+#include "chrono/physics/ChLinkDistance.h"
 #include "chrono/physics/ChLinkTSDA.h"
 #include "chrono/physics/ChLoadContainer.h"
 #include "chrono/physics/ChLoadsBody.h"
@@ -139,11 +154,150 @@ static void report(ChChassis* chassis, ChSuspension* s, int id, int step) {
     getters(s, id, step);
 }
 
+// The text that f prints, one entry per line.
+template <class F>
+static std::vector<std::string> printed(F f) {
+    std::ostringstream text;
+    text << std::setprecision(17);
+    auto* old = std::cout.rdbuf(text.rdbuf());
+    const auto precision = std::cout.precision(17);
+    f();
+    std::cout.precision(precision);
+    std::cout.rdbuf(old);
+    std::istringstream in(text.str());
+    std::vector<std::string> lines;
+    for (std::string l; std::getline(in, l);) {
+        // ChMacPhersonStrut prints the fourth value of two joints on a line of its own.
+        char* end;
+        std::strtod(l.c_str(), &end);
+        if (end != l.c_str() && !lines.empty())
+            lines.back() += "  " + l;
+        else
+            lines.push_back(l);
+    }
+    return lines;
+}
+
+// A printed line as its label and numbers: the label runs to the first field that is a number after two blanks.
+static std::string fields(const std::string& line) {
+    const size_t start = line.find_first_not_of(' ');
+    size_t at = start;
+    while ((at = line.find("  ", at)) != std::string::npos) {
+        const size_t next = line.find_first_not_of(' ', at);
+        char* end;
+        std::strtod(line.c_str() + next, &end);
+        if (end != line.c_str() + next && (*end == ' ' || *end == 0))
+            break;
+        at = next;
+    }
+    std::string out = line.substr(start, at - start);
+    std::istringstream in(line.substr(at));
+    for (std::string x; in >> x;)
+        out += ',' + x;
+    return out;
+}
+
+static void xyz(std::ostream& csv, const ChVector3d& v) { csv << ',' << v.x() << ',' << v.y() << ',' << v.z(); }
+
+template <class T>
+static void hardpoints(ChSuspension* s, int id, std::ostream& csv) {
+    if (auto p = dynamic_cast<T*>(s))
+        for (bool inches : {false, true})
+            for (auto& l : printed([&] { p->LogHardpointLocations(ChVector3d(0.1, 0.2, 0.3), inches); }))
+                csv << id << ",1," << inches << ',' << fields(l) << '\n';
+}
+
+static size_t shapes(const std::shared_ptr<ChVisualModel>& m) { return m ? m->GetNumShapes() : 0; }
+
+static void logs(ChSystem& sys, ChSuspension* s, int id, std::ostream& csv) {
+    hardpoints<ChLeafspringAxle>(s, id, csv);
+    hardpoints<ChMultiLink>(s, id, csv);
+    hardpoints<ChSemiTrailingArm>(s, id, csv);
+    hardpoints<ChSingleWishbone>(s, id, csv);
+    // ChThreeLinkIRS::LogHardpointLocations reads past the end of its nine names: print its fourteen points here.
+    if (auto p = dynamic_cast<ChThreeLinkIRS*>(s)) {
+        const char* names[] = {"SPINDLE", "TA_CM", "UL_CM", "LL_CM", "TA_C", "TA_S", "UL_C",
+                               "UL_A", "LL_C", "LL_A", "SHOCK_C", "SHOCK_A", "SPRING_C", "SPRING_A"};
+        for (bool inches : {false, true})
+            for (int i = 0; i < ChThreeLinkIRS::NUM_POINTS; i++) {
+                csv << id << ",1," << inches << ',' << names[i];
+                xyz(csv, ChVector3d(0.1, 0.2, 0.3) + (inches ? 1 / 0.0254 : 1.0) * p->getLocation(ChThreeLinkIRS::PointId(i)));
+                csv << '\n';
+            }
+    }
+    for (int side = 0; side < 2; side++)
+        if (auto body = s->GetAntirollBody(static_cast<VehicleSide>(side))) {
+            csv << id << ",2," << side;
+            xyz(csv, body->GetPos());
+            csv << '\n';
+        }
+    s->AddVisualizationAssets(VisualizationType::PRIMITIVES);
+    for (auto& body : sys.GetBodies()) {
+        if (body->IsFixed() || !body->GetVisualModel())
+            continue;
+        for (const auto& i : body->GetVisualModel()->GetShapeInstances()) {
+            auto c = std::dynamic_pointer_cast<ChVisualShapeCylinder>(i.shape);
+            if (!c)
+                throw std::runtime_error("a body shape that is not a cylinder");
+            const auto frame = body->GetFrameRefToAbs() * i.frame;
+            csv << id << ",3";
+            xyz(csv, body->GetPos());
+            for (double end : {-0.5, 0.5})
+                xyz(csv, frame.TransformPointLocalToParent(ChVector3d(0, 0, end * c->GetHeight())));
+            csv << ',' << c->GetRadius() << '\n';
+        }
+    }
+    for (auto& link : sys.GetLinks()) {
+        auto t = std::dynamic_pointer_cast<ChLinkTSDA>(link);
+        auto d = std::dynamic_pointer_cast<ChLinkDistance>(link);
+        if (!link->GetVisualModel())
+            continue;
+        for (const auto& i : link->GetVisualModel()->GetShapeInstances()) {
+            auto spring = std::dynamic_pointer_cast<ChVisualShapeSpring>(i.shape);
+            if (!spring && !std::dynamic_pointer_cast<ChVisualShapeSegment>(i.shape))
+                throw std::runtime_error("unexpected link shape");
+            csv << id << ",4," << !spring;
+            xyz(csv, t ? t->GetPoint1Abs() : d->GetEndPoint1Abs());
+            xyz(csv, t ? t->GetPoint2Abs() : d->GetEndPoint2Abs());
+            if (spring)
+                csv << ',' << spring->GetRadius() << ',' << spring->GetResolution() << ',' << spring->GetTurns();
+            csv << '\n';
+        }
+    }
+    s->RemoveVisualizationAssets();
+    size_t left = 0;
+    for (auto& body : sys.GetBodies())
+        if (!body->IsFixed())
+            left += shapes(body->GetVisualModel());
+    for (auto& link : sys.GetLinks())
+        left += shapes(link->GetVisualModel());
+    csv << id << ",5," << left << '\n';
+    for (auto& body : sys.GetBodies()) {
+        if (body->IsFixed())
+            continue;
+        const ChVector3d p = body->GetPos();
+        const double a = 37 * p.x() + 11 * p.y() + 5 * p.z() + body->GetMass();
+        const auto q = QuatFromRotVec(1e-2 * ChVector3d(std::cos(a), std::cos(2 * a + 1), std::cos(3 * a + 2)));
+        body->SetPos(p + 1e-3 * ChVector3d(std::sin(a), std::sin(2 * a + 1), std::sin(3 * a + 2)));
+        body->SetRot(q * body->GetRot());
+    }
+    sys.Update(UpdateFlags::UPDATE_ALL);
+    for (int side = 0; side < 2; side++)
+        for (auto& l : printed([&] { s->LogConstraintViolations(static_cast<VehicleSide>(side)); }))
+            csv << id << ",0," << side << ',' << fields(l) << '\n';
+}
+
 int main(int argc, char** argv) {
+    std::ofstream csv(argv[1]);
+    csv << std::setprecision(17);
+    argv++;
+    argc--;
     std::cout << std::setprecision(17) << std::unitbuf;
     const ChCoordsys<> pose(ChVector3d(0.7, -0.4, 0.3), QuatFromAngleZ(0.4) * QuatFromAngleY(-0.05) * QuatFromAngleX(0.05));
     const double loads[4] = {0, 2000, -1000, 3500};
-    for (int c = 2; c < argc; ++c) {
+    for (int k = 4; k < 2 * argc; ++k) {
+        // First the reports at assembly, then the load phases on a second system.
+        const int c = k / 2;
         std::cerr << "case " << c - 2 << " " << argv[c] << std::endl;
         auto& sys = *new ChSystemNSC;
         sys.SetGravitationalAcceleration(ChVector3d(0, 0, -9.81));
@@ -159,6 +313,10 @@ int main(int argc, char** argv) {
         susp->Initialize(chassis, nullptr, nullptr, ChVector3d(1.3, 0, 0.05), 4.0, -6.0);
         sys.Update();
         const int id = c - 2;
+        if (k % 2 == 0) {
+            logs(sys, susp.get(), id, csv);
+            continue;
+        }
         susp->InitializeInertiaProperties();
         std::cout << id << ",0," << susp->GetTemplateName() << ',' << susp->IsSteerable() << ',' << susp->IsIndependent() << ','
                   << susp->GetMass() << ',' << susp->GetTrack() << '\n';
@@ -202,4 +360,4 @@ for f in $FILES; do
         files+=("$data/$f")
     fi
 done
-"$tmp/reference" "$data/generic/chassis/Chassis.json" "${files[@]}" > "$out/suspension-queries.csv"
+"$tmp/reference" "$out/suspension-logs.csv" "$data/generic/chassis/Chassis.json" "${files[@]}" > "$out/suspension-queries.csv"

@@ -1,7 +1,8 @@
 // Replay suspension-queries.csv through WebAssembly: addSuspension installs every template from its JSON file,
 // suspensionQuery and suspensionInertia answer GetTemplateName, IsSteerable, IsIndependent, ReportSuspensionForce, the
 // spring and shock getters, GetMass, GetCOMFrame, GetInertia and GetTransform. The native replay is suspension_queries.rs;
-// the tolerances are the same.
+// the tolerances are the same. suspension-logs.csv replays suspensionViolations, suspensionHardpoints,
+// suspensionAntirollBodies and suspensionShapes on the same suspensions.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createShaftCoupledSystem } from "../web/chrono.mjs";
@@ -113,6 +114,83 @@ function compareStep(rows, s, step) {
     }
 }
 
+const logs = (await readFile(new URL("suspension-logs.csv", import.meta.url), "utf8")).trim().split("\n").map(l => l.split(","));
+const norm = v => Math.sqrt(v.reduce((sum, x) => sum + x * x, 0));
+const gap = (a, b) => norm(a.map((x, k) => x - b[k]));
+const turned = (q, v) => qmul(qmul(q, [0, ...v]), [q[0], -q[1], -q[2], -q[3]]).slice(1);
+const seen = { violations: 0, hardpoints: 0, antiroll: 0, cylinders: 0, links: 0 };
+
+function compareLogs(i, { system, world, suspension }) {
+    const { handle } = suspension;
+    const rows = kind => logs.filter(r => Number(r[0]) === i && r[1] === kind).map(r => r.slice(2));
+    for (const inches of [false, true]) {
+        const expected = rows("1").filter(r => (r[0] === "1") === inches);
+        const ours = system.suspensionHardpoints(handle, { offset: [0.1, 0.2, 0.3], inches });
+        assert.equal(ours === null, expected.length === 0, context);
+        if (ours) assert.deepEqual(Object.entries(ours), expected.map(r => [r[1], r.slice(2).map(Number)]), context);
+        seen.hardpoints += expected.length;
+    }
+    const ids = system.suspensionAntirollBodies(handle), bodies = rows("2");
+    assert.equal(ids === null, bodies.length === 0, context);
+    bodies.forEach((r, k) => check("GetAntirollBody", gap(world.state(ids[k]).position, r.slice(1).map(Number)), 1e-9));
+    seen.antiroll += bodies.length;
+    // Every cylinder of the compiled class once, ends in either order; the link shapes by type and length.
+    const shapes = system.suspensionShapes(handle, chassisFrame, LOCATION, { compiledQuirks: true });
+    const cylinders = shapes.cylinders.map(c => {
+        const { position: at, orientation: q } = world.state(c.body);
+        return [at, ...c.ends.map(p => turned(q, p).map((x, k) => x + at[k])), c.radius];
+    });
+    for (const r of rows("3").map(r => r.map(Number))) {
+        const [center, a, b] = [0, 3, 6].map(k => r.slice(k, k + 3));
+        const errors = cylinders.map(([at, p, q, radius]) => Math.max(gap(at, center), Math.abs(radius - r[9]),
+            Math.min(Math.max(gap(p, a), gap(q, b)), Math.max(gap(p, b), gap(q, a)))));
+        const best = errors.indexOf(Math.min(...errors));
+        check("cylinder", errors[best], 1e-9);
+        cylinders.splice(best, 1);
+        seen.cylinders++;
+    }
+    assert.equal(cylinders.length, 0, context);
+    const links = shapes.links.map(l => [l.type === "tsda" ? world.springState(l.id).length : null, l.coil]);
+    for (const r of rows("4").map(r => r.map(Number))) {
+        const length = gap(r.slice(1, 4), r.slice(4, 7));
+        const coil = r[0] === 1 ? null : { radius: r[7], resolution: r[8], turns: r[9] };
+        const at = links.findIndex(([l, c]) => (l === null || Math.abs(l - length) < 1e-9) &&
+            JSON.stringify(c) === JSON.stringify(coil));
+        assert.ok(at >= 0, `${context}: link shape ${r}`);
+        links.splice(at, 1);
+        seen.links++;
+    }
+    assert.equal(links.length, 0, context);
+    assert.deepEqual(system.suspensionShapes(handle, chassisFrame, LOCATION, { primitives: false }), { cylinders: [], links: [] });
+    // The displacement of the generator, a function of the center and mass of each free body.
+    for (let id = 1; id < count(k => world.state(k)); id++) {
+        const { position: p, orientation: q } = world.state(id);
+        world.setVelocity(id, [1, 0, 0]);
+        const a = 37 * p[0] + 11 * p[1] + 5 * p[2] + world.linearMomentum(id)[0];
+        const w = [Math.cos(a), Math.cos(2 * a + 1), Math.cos(3 * a + 2)].map(x => 1e-2 * x), angle = norm(w);
+        world.setReferenceToWorld(id, {
+            position: [Math.sin(a), Math.sin(2 * a + 1), Math.sin(3 * a + 2)].map((x, k) => p[k] + 1e-3 * x),
+            orientation: qmul(qaxis(w.map(x => x / angle), angle), q),
+        });
+    }
+    for (const side of [0, 1]) {
+        const ours = new Map(system.suspensionViolations(handle, side).map(v => [v.name, v]));
+        for (const [s, name, ...text] of rows("0")) {
+            if (Number(s) !== side) continue;
+            const c = text.map(Number), v = ours.get(name), kind = name.split(" ").at(-1);
+            assert.ok(v, `${context}: ${name}`);
+            // The rows that the log prints: see suspension_queries.rs for the guide of an axle tube.
+            const planar = suspension.template.includes("RigidPanhard");
+            const split = { revolute: 3, spherical: 3, universal: 3, distance: 1, cylindrical: 2, "point-plane": 1,
+                prismatic: planar ? 1 : 2 }[kind];
+            check("violation position", Math.abs(v.position - norm(c.slice(0, split))), 1e-9);
+            const partial = kind === "point-plane" || (kind === "prismatic" && !planar);
+            if (!partial) check("violation rotation", Math.abs(v.rotation - norm(c.slice(split))), i === 22 ? 3e-7 : 1e-9);
+            seen.violations++;
+        }
+    }
+}
+
 for (const [i, file] of FILES.entries()) {
     context = file;
     const rows = table.filter(r => Number(r[0]) === i);
@@ -125,6 +203,7 @@ for (const [i, file] of FILES.entries()) {
     const compiled = s.system.suspensionInertia(s.suspension.handle, chassisFrame, LOCATION, { compiledQuirks: true });
     check("GetMass", Math.abs(compiled.mass - Number(head[5])), tol.assembly);
     compareStep(rows, s, 0);
+    compareLogs(i, await stand(file));
     let step = 0;
     for (const load of LOADS) {
         for (let k = 0; k < 40; k++) {
@@ -175,3 +254,11 @@ for (const [i, file] of FILES.entries()) {
     assert.ok(start <= 96 * 2 ** 20, `${start} bytes`);
 }
 console.log("suspension queries", Object.entries(worst).map(([k, v]) => `${k} ${v.toExponential(2)}`).join(", "));
+assert.deepEqual(seen, { violations: 194, hardpoints: 120, antiroll: 16, cylinders: 312, links: 120 });
+{
+    const { system, suspension: { handle } } = await stand(FILES[18]);
+    assert.throws(() => system.suspensionViolations(handle, 2));
+    assert.throws(() => system.suspensionViolations(handle + 1, 0));
+    assert.throws(() => system.suspensionHardpoints(handle, { offset: [NaN, 0, 0] }));
+    assert.throws(() => system.suspensionShapes(handle, { position, rotation: [0, 0, 0, 0] }, LOCATION));
+}

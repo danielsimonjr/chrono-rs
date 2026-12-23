@@ -4252,6 +4252,15 @@ Nine templates count their bodies wrongly in `InitializeInertiaProperties` and `
 - ChSolidAxle leaves the track bar out of the mass.
 - ChMultiLink counts the upper arm instead of the lateral link.
 
+`Axle::constraint_violations` is `LogConstraintViolations`: per joint of one side the label of the C++ log, the joint ID and a `JointViolation` (`Joint::violation`), the norms of the position and rotation rows of `GetConstraintViolation`. The C++ prints the components in marker axes; the norms do not depend on those axes. `SuspensionSpec::hardpoint_locations` is `LogHardpointLocations`, and `SuspensionSpec::visual_shapes` gives the shapes that `AddVisualizationAssets(PRIMITIVES)` adds: the cylinders of the rigid parts in body axes, the spring and segment shapes along the spring-dampers and distance links, and none for `RemoveVisualizationAssets`. The browser functions are `suspensionViolations`, `suspensionHardpoints`, `suspensionShapes` and `suspensionAntirollBodies` (`GetAntirollBody`). `suspension-logs.csv` holds these reports of the same 26 files. The violations are compared at displaced poses, where every free body is moved by about 1 mm and turned by 0.01 rad: 194 joints agree to 8.0e-16 m and 2.8e-7, the largest in the MultiLink file, whose joint axes are not unit vectors. The 312 cylinders and 120 link shapes agree to 1.2e-15 m.
+
+The compiled reports have these defects, which the port does not repeat:
+
+- ChThreeLinkIRS::LogHardpointLocations has nine names, those of the semi-trailing arm, for fourteen points and reads past the end of the table.
+- ChSolidAxle::LogConstraintViolations prints six values of the one row of the bell crank point-plane joint, five of them past the end of the vector. ChSAELeafspringAxle logs nothing, and ChLeafspringAxle prints three of the four rows of its guide.
+- RemoveVisualizationAssets leaves shapes behind on the SAE axles, the toe-bar push-pipe axle, the Panhard axles and the three-link axles.
+- ChRigidPinnedAxle draws its pin from the pin point to a fixed point of the tube, and the De Dion axles draw the stabilizer connector with zero length at the suspension origin (`DeDionAxle.cpp:88`). `compiled_quirks` gives both.
+
 ### Suspension getters
 
 `SuspensionSpec::getter` answers the data getters of the C++ class that reads a suspension file, by their C++ names: `getUCAMass`, `getAxleTubeCOM`, `getTierodRadius`, `UseTierodBodies`, `getSpringRestLength`, `getLCABushingData` and the others of the 23 JSON templates. A `Getter` is a number (kg, m, rad, kg·m²), a flag, a vector, bushing data (`None` for a joint without a bushing), a force functor (the `ForceLaw`, evaluated at its own rest length) or a `LinearSpringDamperTorque` (the SAE leaf torques, whose damping is 0.01 of the stiffness in both SAELeafspringAxle and UAZBUS_SAELeafspringAxle). A name the class does not declare gives `None`. The tie rods of the templates that model them as distance constraints report zero mass, radius and inertia, as in C++. In the browser, `suspensionGetter(handle, name, samples)` answers the same names, with a functor evaluated at the given (length or angle, speed) pairs.
@@ -4277,6 +4286,16 @@ Two rules of the C++ class limit its use:
 
 - Chrono gives the coupling of shaft A the arm axis in world coordinates, but ChShaftBodyRotation reads it in the axes of the arm. The arm then turns too far when the chassis has a roll or a pitch angle. Rust uses the axes of the arm. The replay sets the axis of Chrono to compare the two.
 - Shaft C is fixed in the world, so the column holds the absolute angle of the arm. A chassis that turns about the arm axis leaves the arm behind. Rust has the same rule. Use `PitmanSpec::install` on a vehicle that turns.
+
+### Subsystem reports
+
+`steering::Subsystem` joins an installed rack, Pitman arm, Pitman arm with shafts, rotary arm, anti-roll bar, balancer or wheel brake with its description and answers the ChPart methods: `components` (`PopulateComponentList`), `constraint_violations` (`LogConstraintViolations`, as norms that do not depend on the marker axes), `inertia_properties` (`GetMass`, `GetCOMFrame`, `GetInertia`, `GetTransform`) and `visual_shapes` (`AddVisualizationAssets(PRIMITIVES)`, or no shapes for `RemoveVisualizationAssets`). In the browser `system.subsystemReport(kind, json, ids, chassisFrame, mount)` returns all four. ChRackPinion and ChRotaryArm compute their center and inertia once: `UpdateInertiaProperties` moves their frame only, so a displaced link keeps the values of the installation. `compiled_quirks` gives those values; the default follows the link.
+
+`PitmanSpec` and `RotarySpec` take `Vehicle-Frame Inertia`: the inertia is then given in chassis axes and is turned into the steering frame. `PitmanArm::Create` reads the key; `RotaryArm::Create` does not, so for the rotary arm it stands for `SetVehicleFrameInertiaFlag`. `BalancerSpec` reads `Bushing Data`: the pins are then bushings without pitch stops, as in `Balancer::Create`. `system.addBalancer` installs a balancer in a coupled system.
+
+`subsystem-reports.sh` prints the reports of fourteen parts at assembly and with every free body displaced, and the swing of a balancer on skewed compliant pins. The [native](tests/subsystem_reports.rs) and [Wasm](tests/subsystem_reports.mjs) replays agree to 8.6e-14 (m, kg, kg·m²) for the mass properties, 5.0e-16 m for the 43 shapes, 1e-9 for the violations (3.2e-8 m for the rack actuator, which the port measures along the chassis axis) and 2.8e-11 m and 2.6e-8 rad/s for the swing.
+
+The guide of the rack and the guide of a MacPherson strut turn with the second body of their ChLinkLock, the steering link and the upright.
 
 ### Trailer replays against chrono_vehicle
 

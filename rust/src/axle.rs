@@ -10,6 +10,7 @@ use crate::{
 };
 
 mod double;
+pub(crate) use double::pivot_matrix;
 pub use double::{ControlArm, DoubleAxle, DoubleSpec, Element, PivotSpec, Tierod, TierodSpec};
 mod generic;
 pub use generic::{GenericAxle, GenericSpec};
@@ -41,8 +42,12 @@ mod reduced;
 pub use reduced::{Arm, ReducedAxle, ReducedSpec, Shock, Upright};
 mod getters;
 pub use getters::Getter;
+mod logs;
+pub use logs::NamedViolation;
 mod query;
 pub use query::{tsda_query, ForceTsda, PartInertia, Template, TsdaQuery};
+mod shapes;
+pub use shapes::{LinkShape, VisualCylinder, VisualLink, VisualShapes};
 
 /// Left spindle. The right spindle mirrors its center across the XZ plane.
 /// Radius and width describe visualization only.

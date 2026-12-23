@@ -203,6 +203,19 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 : fields.every(x => x.trim() && Number.isFinite(Number(x)))), "Invalid driveline row");
             continue;
         }
+        if (name === "subsystem-reports") {
+            // Case and kind, then the joint label (kind 6) in column 3 among numbers.
+            assert.ok(/^\d+$/.test(fields[0]) && /^[0-7]$/.test(fields[1]) && fields.every((x, i) => i === 2 && fields[1] === "6"
+                ? /^[A-Za-z ()-]+$/.test(x) : x.trim() && Number.isFinite(Number(x))), "Invalid subsystem report row");
+            continue;
+        }
+        if (name === "suspension-logs") {
+            // Case and kind, then the joint label (kind 0) or hardpoint name (kind 1) in column 4 among numbers.
+            const label = fields[1] === "0" || fields[1] === "1" ? 3 : -1;
+            assert.ok(/^\d+$/.test(fields[0]) && /^[0-5]$/.test(fields[1]) && fields.every((x, i) =>
+                i === label ? /^[A-Za-z_ -]+$/.test(x) : x.trim() && Number.isFinite(Number(x))), "Invalid suspension log row");
+            continue;
+        }
         if (name === "suspension-getters") {
             // Case, C++ getter name, then numbers or "none" for an empty functor or bushing pointer.
             const [index, getter, ...values] = fields;

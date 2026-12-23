@@ -3,7 +3,7 @@
 //! C++ assembly, including the unconnected transverse beam.
 use super::{Component, Connection, GenericSpec, Kind, Spindle, Spring, Target};
 use crate::{
-    axle::{mirror, Upright},
+    axle::{mirror, shapes::PrimaxxPoints, Upright},
     math::{Frame, Quat, Vec3},
     tsda::ForceLaw,
     vehicle_json::Object,
@@ -163,6 +163,21 @@ pub(super) fn from_object(root: &Object) -> Option<GenericSpec> {
             ("Torquerod", Upright::from_object(rod)?, false),
             ("Lowerbeam", Upright::from_object(lower)?, false),
         ],
+        primaxx: Some(PrimaxxPoints {
+            outer: Vec3::new(
+                housing.vector("COM")?.x,
+                0.5 * (knuckle.vector(UPPER)?.y + knuckle.vector(LOWER)?.y),
+                housing.vector("COM")?.z,
+            ),
+            upper: knuckle.vector(UPPER)?,
+            lower: knuckle.vector(LOWER)?,
+            tierod: tie[1],
+            rod_chassis: rod.vector(CHASSIS)?,
+            rod_housing: rod.vector(HOUSING)?,
+            beam_chassis: lower.vector(CHASSIS)?,
+            beam_housing: lower.vector(HOUSING)?,
+            beam_transverse: lower.vector(TRANSVERSE)?,
+        }),
     };
     let axle_body = Target::Body(0);
     // Both chassis pivots on both sides use chassis rotation times Rx(pi/2).

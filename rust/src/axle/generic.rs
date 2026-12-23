@@ -75,6 +75,8 @@ pub struct GenericSpec {
     /// The rigid parts of a converted template under their getter names (HendricksonPRIMAXX::getAxlehousingMass
     /// is part "Axlehousing"), with whether the template has a COM getter for it.
     parts: Vec<(&'static str, Upright, bool)>,
+    /// The hardpoints that the shapes of a HendricksonPRIMAXX join.
+    pub(super) primaxx: Option<super::shapes::PrimaxxPoints>,
 }
 
 impl GenericSpec {

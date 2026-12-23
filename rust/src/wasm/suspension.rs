@@ -12,7 +12,7 @@ use super::{
     world_source, WORLD,
 };
 use crate::{
-    axle::Getter,
+    axle::{Getter, LinkShape, VisualLink},
     math::{Frame, Quat, Vec3},
     wheeled::{Axle, SuspensionSpec},
 };
@@ -194,6 +194,10 @@ pub extern "C" fn suspension_tsda_names(index: usize, side: usize) -> i32 {
     }) else {
         return -1;
     };
+    write_text(&text)
+}
+
+fn write_text(text: &str) -> i32 {
     INPUT.with_borrow_mut(|bytes| {
         bytes.clear();
         if bytes.try_reserve_exact(text.len()).is_err() {
@@ -202,6 +206,108 @@ pub extern "C" fn suspension_tsda_names(index: usize, side: usize) -> i32 {
         bytes.extend_from_slice(text.as_bytes());
         bytes.len() as i32
     })
+}
+
+/// LogConstraintViolations of one side (Axle::constraint_violations): per joint its ID, the position violation (m)
+/// and the rotation violation in the data buffer, and the labels, one per line, in INPUT. Returns the number of bytes,
+/// or -1 for an unknown index or side.
+#[no_mangle]
+pub extern "C" fn suspension_violations(index: usize, side: usize) -> i32 {
+    let Some(rows) = with_axle(index, |axle| {
+        WORLD.with_borrow(|world| axle.constraint_violations(world, side))
+    }) else {
+        return -1;
+    };
+    let values: Vec<f64> = rows
+        .iter()
+        .flat_map(|r| [r.joint as f64, r.violation.position, r.violation.rotation])
+        .collect();
+    write(Some(&values));
+    let names: Vec<&str> = rows.iter().map(|r| r.name).collect();
+    write_text(&names.join("\n"))
+}
+
+/// LogHardpointLocations (SuspensionSpec::hardpoint_locations) with an offset: the points in the data buffer and
+/// their names, one per line, in INPUT. Returns the number of bytes, or -1 for an unknown index or a template without
+/// the method.
+#[no_mangle]
+pub extern "C" fn suspension_hardpoints(index: usize, x: f64, y: f64, z: f64, inches: bool) -> i32 {
+    let Some(points) = with_entry(index, |_, spec| {
+        spec.hardpoint_locations(Vec3::new(x, y, z), inches)
+    }) else {
+        return -1;
+    };
+    let values: Vec<f64> = points.iter().flat_map(|(_, p)| [p.x, p.y, p.z]).collect();
+    write(Some(&values));
+    let names: Vec<&str> = points.iter().map(|(n, _)| *n).collect();
+    write_text(&names.join("\n"))
+}
+
+/// GetAntirollBody: the body IDs of the left and right side. Returns 2, or zero for a template without them.
+#[no_mangle]
+pub extern "C" fn suspension_antiroll(index: usize) -> usize {
+    let row = with_axle(index, |axle| axle.antiroll_supports());
+    write(
+        row.map(|ids| ids.map(|id| id as f64))
+            .as_ref()
+            .map(|r| &r[..]),
+    )
+}
+
+/// AddVisualizationAssets (SuspensionSpec::visual_shapes) at the current poses, for the frame of [suspension_inertia]:
+/// the number of cylinders, per cylinder its body ID, both ends in the body frame (m) and the radius (m), then per
+/// link shape 0 for a spring-damper or 1 for a distance joint, its ID, and the radius (m), resolution and turns of a
+/// coil (zeros for a segment). Returns the number of doubles, or zero.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn suspension_shapes(
+    index: usize,
+    primitives: bool,
+    compiled: bool,
+    px: f64,
+    py: f64,
+    pz: f64,
+    qw: f64,
+    qx: f64,
+    qy: f64,
+    qz: f64,
+    lx: f64,
+    ly: f64,
+    lz: f64,
+) -> usize {
+    let rotation = Quat::new(qw, qx, qy, qz);
+    if !rotation.is_finite() || !rotation.norm().is_normal() {
+        return 0;
+    }
+    let chassis = Frame::new(Vec3::new(px, py, pz), rotation);
+    let frame = chassis * Frame::new(Vec3::new(lx, ly, lz), Quat::IDENTITY);
+    let row = with_entry(index, |axle, spec| {
+        let shapes = WORLD
+            .with_borrow(|world| spec.visual_shapes(world, axle, frame, primitives, compiled))?;
+        let mut row = vec![shapes.cylinders.len() as f64];
+        for c in shapes.cylinders {
+            let [a, b] = c.ends;
+            row.extend([c.body as f64, a.x, a.y, a.z, b.x, b.y, b.z, c.radius]);
+        }
+        for link in shapes.links {
+            let (kind, id, shape) = match link {
+                VisualLink::Tsda(id, shape) => (0., id, shape),
+                VisualLink::Distance(id, shape) => (1., id, shape),
+            };
+            let coil = match shape {
+                LinkShape::Spring {
+                    radius,
+                    resolution,
+                    turns,
+                } => [radius, resolution as f64, turns],
+                LinkShape::Segment => [0.; 3],
+            };
+            row.extend([kind, id as f64]);
+            row.extend(coil);
+        }
+        Some(row)
+    });
+    write(row.as_deref())
 }
 
 /// GetMass, GetCOMFrame position (m, subsystem axes), GetInertia row by row

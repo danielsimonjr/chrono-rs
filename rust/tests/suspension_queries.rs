@@ -1,16 +1,18 @@
 //! The queries that every ChSuspension template answers, replayed against the chrono_vehicle classes that
 //! suspension-queries.sh loads with ReadSuspensionJSON: template name, IsSteerable, IsIndependent, GetMass, GetTrack,
 //! GetCOMFrame, GetInertia, GetTransform, ReportSuspensionForce and the spring and shock getters, at assembly and at the
-//! end of four load phases. Row layout: see src/tests/rust/suspension-queries.sh.
+//! end of four load phases. suspension-logs.csv holds LogConstraintViolations at displaced poses,
+//! LogHardpointLocations, GetAntirollBody, AddVisualizationAssets and RemoveVisualizationAssets of the same
+//! suspensions. Row layout: see src/tests/rust/suspension-queries.sh.
 #[path = "common/assembly.rs"]
 #[allow(dead_code, unused_imports)]
 mod assembly;
 use assembly::{pose, Worst};
 use chrono_rs::{
-    axle::{tsda_query, Template},
+    axle::{tsda_query, LinkShape, Template, VisualLink},
     coupled::Couplings,
-    joints::Solver,
-    math::{Frame, Vec3},
+    joints::{Joint, Solver},
+    math::{Frame, Quat, Vec3},
     physics::{Body, System},
     shaft::checkpoint::Train,
     wheeled::{Axle, SuspensionSpec},
@@ -404,4 +406,309 @@ fn queries_reject_a_bad_side_and_a_foreign_world() {
     let reduced = self::stand(FILES[20]);
     assert_eq!(reduced.axle.spring(1), None);
     assert!(reduced.axle.shock(1).is_some());
+}
+
+// The logs are closed form from the hardpoints: the assembly poses agree to 1e-9 as above, and the displaced poses follow
+// them with slopes below 1.
+const LOGS: f64 = 1e-9;
+
+fn log_rows(case: usize, kind: &str) -> Vec<Vec<&'static str>> {
+    include_str!("suspension-logs.csv")
+        .lines()
+        .map(|l| l.split(',').collect::<Vec<_>>())
+        .filter(|r| r[0].parse::<usize>().unwrap() == case && r[1] == kind)
+        .collect()
+}
+
+fn numbers(row: &[&str]) -> Vec<f64> {
+    row.iter().map(|v| v.parse().unwrap()).collect()
+}
+
+fn point(v: &[f64]) -> Vec3 {
+    Vec3::new(v[0], v[1], v[2])
+}
+
+fn norm(v: &[f64]) -> f64 {
+    v.iter().map(|x| x * x).sum::<f64>().sqrt()
+}
+
+fn spec(case: usize) -> SuspensionSpec {
+    SuspensionSpec::from_json(&data(FILES[case])).unwrap()
+}
+
+/// The displacement of the generator: a function of the center and mass of each free body.
+fn displace(world: &mut System) {
+    for id in 0..world.bodies().len() {
+        let body = world.body_mut(id).unwrap();
+        if body.fixed {
+            continue;
+        }
+        let p = body.position;
+        let a = 37. * p.x + 11. * p.y + 5. * p.z + body.mass();
+        let turn = 1e-2 * Vec3::new(a.cos(), (2. * a + 1.).cos(), (3. * a + 2.).cos());
+        body.position = p + 1e-3 * Vec3::new(a.sin(), (2. * a + 1.).sin(), (3. * a + 2.).sin());
+        body.orientation = Quat::from_axis_angle(turn, turn.norm()) * body.orientation;
+    }
+}
+
+#[test]
+fn constraint_violations_match_chrono() {
+    let (mut largest, mut count) = ([0_f64; 2], 0);
+    for (case, file) in FILES.iter().enumerate() {
+        let mut stand = stand(file);
+        let at_rest = stand.axle.constraint_violations(&stand.world, 0).unwrap();
+        assert!(at_rest
+            .iter()
+            .all(|v| v.violation.position < 1e-12 && v.violation.rotation < 1e-8));
+        displace(&mut stand.world);
+        for side in 0..2 {
+            let ours = stand
+                .axle
+                .constraint_violations(&stand.world, side)
+                .unwrap();
+            for row in log_rows(case, "0") {
+                if row[2] != side.to_string() {
+                    continue;
+                }
+                let name = row[3];
+                let c = numbers(&row[4..]);
+                let v = ours
+                    .iter()
+                    .find(|v| v.name == name)
+                    .unwrap_or_else(|| panic!("{}: no {name}", file));
+                let (joint, v) = (v.joint, v.violation);
+                // The position rows, then the rotation rows that the log prints.
+                let (position, rotation) = match name.rsplit(' ').next().unwrap() {
+                    "revolute" => (norm(&c[..3]), Some(norm(&c[3..]))),
+                    "spherical" => (norm(&c), Some(0.)),
+                    "universal" => (norm(&c[..3]), Some(c[3].abs())),
+                    "distance" => (c[0].abs(), Some(0.)),
+                    "cylindrical" => (norm(&c[..2]), Some(norm(&c[2..]))),
+                    // The planar guide of the Panhard axles: z, e1 and e2.
+                    "prismatic" if matches!(stand.world.joints[joint], Joint::Slide { .. }) => {
+                        (c[0].abs(), Some(norm(&c[1..])))
+                    }
+                    // Three of the four rows (y, z, e1, e2) of the guide: e1 bounds the rotation from below.
+                    "prismatic" => {
+                        assert!(v.rotation >= c[2].abs() - LOGS);
+                        (norm(&c[..2]), None)
+                    }
+                    // The first row; the log reads five more values past the end of the vector.
+                    "point-plane" => (c[0].abs(), Some(0.)),
+                    kind => panic!("unknown joint {kind}"),
+                };
+                let errors = [
+                    (v.position - position).abs(),
+                    rotation.map_or(0., |r| (v.rotation - r).abs()),
+                ];
+                // The joint axes of MultiLink.json differ from unit vectors by up to 2e-5: Chrono keeps the scaled
+                // frame and the port normalizes it, which scales a rotation row of 0.01 by the same factor.
+                let axes = if *file == "variant:univ-unit" {
+                    3e-7
+                } else {
+                    LOGS
+                };
+                assert!(
+                    errors[0] <= LOGS && errors[1] <= axes,
+                    "{} side {side} {name}: {v:?} against {c:?}",
+                    file
+                );
+                assert!(position > 1e-6, "the displacement must open every joint");
+                largest = [largest[0].max(errors[0]), largest[1].max(errors[1])];
+                count += 1;
+            }
+        }
+        assert!(stand.axle.constraint_violations(&stand.world, 2).is_none());
+        assert!(stand
+            .axle
+            .constraint_violations(&System::new(Vec3::ZERO), 0)
+            .is_none());
+    }
+    assert_eq!(count, 194);
+    eprintln!(
+        "{count} violations, largest errors {:.2e} m, {:.2e}",
+        largest[0], largest[1]
+    );
+}
+
+#[test]
+fn hardpoints_match_chrono() {
+    let mut count = 0;
+    for (case, file) in FILES.iter().enumerate() {
+        for inches in [false, true] {
+            let expected: Vec<_> = log_rows(case, "1")
+                .into_iter()
+                .filter(|r| (r[2] == "1") == inches)
+                .collect();
+            let ours = spec(case).hardpoint_locations(Vec3::new(0.1, 0.2, 0.3), inches);
+            let Some(ours) = ours else {
+                assert!(expected.is_empty(), "{}", file);
+                continue;
+            };
+            assert_eq!(ours.len(), expected.len());
+            for (row, (name, p)) in expected.iter().zip(&ours) {
+                assert_eq!(row[3], *name);
+                assert_eq!(point(&numbers(&row[4..7])), *p, "{} {name}", file);
+                count += 1;
+            }
+        }
+        assert!(spec(case)
+            .hardpoint_locations(Vec3::new(f64::NAN, 0., 0.), false)
+            .is_none());
+    }
+    assert_eq!(count, 120);
+}
+
+#[test]
+fn antiroll_bodies_match_chrono() {
+    let mut count = 0;
+    for (case, file) in FILES.iter().enumerate() {
+        let stand = stand(file);
+        let expected = log_rows(case, "2");
+        let ours = stand.axle.antiroll_supports();
+        assert_eq!(ours.is_some(), !expected.is_empty(), "{file}");
+        for (row, id) in expected.iter().zip(ours.into_iter().flatten()) {
+            let p = stand.world.body(id).unwrap().position;
+            assert!((p - point(&numbers(&row[3..]))).norm() <= LOGS, "{file}");
+            count += 1;
+        }
+    }
+    assert_eq!(count, 16);
+}
+
+fn spring_ends(world: &System, id: usize) -> [Vec3; 2] {
+    let s = world.spring(id).unwrap();
+    let at = |body: usize, p| world.body(body).unwrap().point_to_world(p);
+    [at(s.a, s.local_a), at(s.b, s.local_b)]
+}
+
+fn rod_ends(world: &System, id: usize) -> [Vec3; 2] {
+    let Joint::DistanceAt {
+        a,
+        b,
+        local_a,
+        local_b,
+        ..
+    } = world.joints[id]
+    else {
+        panic!("joint {id} is not a rod")
+    };
+    let at = |body: usize, p| world.body(body).unwrap().point_to_world(p);
+    [at(a, local_a), at(b, local_b)]
+}
+
+fn same_ends(a: [Vec3; 2], b: [Vec3; 2]) -> f64 {
+    let gap = |i: usize, j: usize| (a[0] - b[i]).norm().max((a[1] - b[j]).norm());
+    gap(0, 1).min(gap(1, 0))
+}
+
+#[test]
+fn visual_shapes_match_chrono() {
+    let (mut largest, mut count) = (0_f64, [0; 2]);
+    for (case, file) in FILES.iter().enumerate() {
+        let stand = stand(file);
+        let world = &stand.world;
+        let frame = stand.chassis * Frame::new(LOCATION, Quat::IDENTITY);
+        let shapes = |primitives, quirks| {
+            spec(case)
+                .visual_shapes(world, &stand.axle, frame, primitives, quirks)
+                .unwrap()
+        };
+        let compiled = shapes(true, true);
+        let mut cylinders: Vec<(Vec3, [Vec3; 2], f64)> = compiled
+            .cylinders
+            .iter()
+            .map(|c| {
+                let body = world.body(c.body).unwrap();
+                (
+                    body.position,
+                    c.ends.map(|p| body.point_to_world(p)),
+                    c.radius,
+                )
+            })
+            .collect();
+        for row in log_rows(case, "3") {
+            let v = numbers(&row[2..]);
+            let (center, ends, radius) = (point(&v), [point(&v[3..]), point(&v[6..])], v[9]);
+            let gap = |c: &(Vec3, [Vec3; 2], f64)| {
+                (c.0 - center)
+                    .norm()
+                    .max(same_ends(c.1, ends))
+                    .max((c.2 - radius).abs())
+            };
+            let best = (0..cylinders.len())
+                .min_by(|&i, &j| gap(&cylinders[i]).total_cmp(&gap(&cylinders[j])))
+                .unwrap_or_else(|| panic!("{file}: missing cylinder {row:?}"));
+            let error = gap(&cylinders[best]);
+            assert!(error <= LOGS, "{file}: {row:?} off by {error:e}");
+            cylinders.swap_remove(best);
+            largest = largest.max(error);
+            count[0] += 1;
+        }
+        assert!(cylinders.is_empty(), "{file}: extra {cylinders:?}");
+        let mut links: Vec<([Vec3; 2], LinkShape)> = compiled
+            .links
+            .iter()
+            .map(|link| match *link {
+                VisualLink::Tsda(id, shape) => (spring_ends(world, id), shape),
+                VisualLink::Distance(id, shape) => (rod_ends(world, id), shape),
+            })
+            .collect();
+        for row in log_rows(case, "4") {
+            let v = numbers(&row[3..]);
+            let shape = if row[2] == "1" {
+                LinkShape::Segment
+            } else {
+                LinkShape::Spring {
+                    radius: v[6],
+                    resolution: v[7] as usize,
+                    turns: v[8],
+                }
+            };
+            let ends = [point(&v), point(&v[3..])];
+            let at = links
+                .iter()
+                .position(|(e, s)| *s == shape && same_ends(*e, ends) <= LOGS)
+                .unwrap_or_else(|| panic!("{file}: missing link shape {row:?}"));
+            links.swap_remove(at);
+            count[1] += 1;
+        }
+        assert!(links.is_empty(), "{file}: extra {links:?}");
+        // The default differs in the two corrected shapes only.
+        let default = shapes(true, false);
+        assert_eq!(default.links, compiled.links);
+        let changed = default
+            .cylinders
+            .iter()
+            .filter(|c| !compiled.cylinders.contains(c))
+            .count();
+        let corrected = file.contains("RigidPinnedAxle") || file.contains("DeDionAxle");
+        assert_eq!(changed, usize::from(corrected), "{file}");
+        // RemoveVisualizationAssets.
+        assert_eq!(shapes(false, false), Default::default());
+        let other = spec((case + 2) % FILES.len());
+        if std::mem::discriminant(&other) != std::mem::discriminant(&spec(case)) {
+            assert!(other
+                .visual_shapes(world, &stand.axle, frame, true, false)
+                .is_none());
+        }
+        assert!(spec(case)
+            .visual_shapes(&System::new(Vec3::ZERO), &stand.axle, frame, true, false)
+            .is_none());
+    }
+    assert_eq!(count[0] + count[1], 432);
+    eprintln!(
+        "{} cylinders and {} link shapes, largest error {largest:.2e} m",
+        count[0], count[1]
+    );
+}
+
+/// The compiled RemoveVisualizationAssets of seven templates leaves shapes behind (row kind 5); the port keeps none.
+#[test]
+fn the_compiled_removal_leaves_shapes() {
+    let left: Vec<usize> = (0..FILES.len())
+        .map(|case| log_rows(case, "5")[0][2].parse().unwrap())
+        .collect();
+    let named: Vec<usize> = (0..FILES.len()).filter(|&c| left[c] > 0).collect();
+    assert_eq!(named, [6, 7, 11, 12, 13, 14, 15]);
 }

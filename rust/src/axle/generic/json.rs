@@ -382,6 +382,7 @@ impl GenericSpec {
             springs: connections(root, "TSDAs", &names, spring)?,
             torsions: connections(root, "RSDAs", &names, torsion)?,
             parts: Vec::new(),
+            primaxx: None,
         };
         spec.valid().then_some(spec)
     }
