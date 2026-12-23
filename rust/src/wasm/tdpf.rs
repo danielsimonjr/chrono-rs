@@ -239,8 +239,11 @@ pub extern "C" fn rm3_query(action: u32, dt: f64) -> usize {
     })
 }
 
-use crate::math::{Quat, Vec3};
-use crate::mbs_yaml::tdpf::{ExcitationInterpolation, ExcitationMethod, Partition, SeaState};
+use crate::math::{Frame, Quat, Vec3};
+use crate::mbs_yaml::tdpf::{
+    ExcitationInterpolation, ExcitationMethod, Partition, RadiationMethod, SeaState,
+};
+use crate::tdpf::constraints::{FloatingLink, LockKind, MAX_LINKS};
 use crate::tdpf::floating::{FloatingBody, FloatingSystem};
 use crate::tdpf::hydro::{BodyState, HydroModel, HydroOptions, MAX_BODIES};
 use crate::tdpf::waves::MAX_ETA_SAMPLES;
@@ -248,7 +251,7 @@ use crate::tdpf::waves::MAX_ETA_SAMPLES;
 /// Largest number of sea state partitions passed to `tdpf_hydro_init`.
 const MAX_PARTITIONS: usize = 64;
 /// Values before the partitions in `tdpf_hydro_init`.
-const HYDRO_HEAD: usize = 29;
+const HYDRO_HEAD: usize = 34;
 
 thread_local! {
     pub(super) static HYDRO: RefCell<Option<HydroModel>> = const { RefCell::new(None) };
@@ -265,7 +268,8 @@ fn code(value: f64, names: &[&'static str]) -> Option<&'static str> {
 /// (0 none, 1 sg, 2 moving_average), window, taper (0 or 1), start, end and final
 /// amplitude; excitation method (0 auto, 1 IRF, 2 frequency domain), interpolation (0
 /// Cartesian, 1 polar), ramp, excitation truncation, gravity x, y, z, compiled quirks (0
-/// or 1); then P × (spectrum
+/// or 1), radiation method (0 RIRF convolution, 1 state space), state-space max order, R²
+/// threshold, largest Hankel size and R² samples; then P × (spectrum
 /// (0 jonswap, 1 pierson_moskowitz), Hs, Tp, gamma, spreading (0 none, 1 cos2s), mean
 /// direction (deg), s) and E × (time, elevation).
 fn hydro_options(data: &[f64]) -> Option<HydroOptions> {
@@ -313,6 +317,14 @@ fn hydro_options(data: &[f64]) -> Option<HydroOptions> {
     o.excitation_truncation_time = head[24];
     o.gravity = Vec3::new(head[25], head[26], head[27]);
     o.compiled_quirks = code(head[28], &["off", "on"])? == "on";
+    o.radiation.method = [
+        RadiationMethod::RirfConvolution,
+        RadiationMethod::StateSpace,
+    ][super::geometry::index(head[29]).filter(|&i| i < 2)?];
+    o.radiation.max_order = int(head[30])?;
+    o.radiation.r2_threshold = head[31];
+    o.radiation.max_hankel_size = int(head[32])?;
+    o.radiation.r2_num_samples = int(head[33])?;
     let rest = &data[HYDRO_HEAD..];
     for p in rest[..7 * partitions].as_chunks::<7>().0 {
         sea.partitions.push(Partition {
@@ -371,7 +383,10 @@ fn read_state(s: &[f64]) -> BodyState {
 /// the absolute frame), 6 per body out. 1: added mass blocks (36 per body). 2: wave
 /// elevation, velocity and acceleration at the input (x, y, z) and time `argument`. 3:
 /// reset. 4: equilibrium (center of gravity) per body. 5: wave components (omega, k,
-/// direction, amplitude, phase each). Returns the output length, or 0.
+/// direction, amplitude, phase each). 6: the number of fitted state-space pairs, then
+/// force DOF, velocity DOF, R² and mode count of each. 7: the co-simulation step `argument`
+/// (s) of the first state-space evaluation after a reset (`HydroModel::set_step`). Returns the
+/// output length, or 0.
 #[no_mangle]
 pub extern "C" fn tdpf_hydro_query(action: u32, argument: f64) -> usize {
     HYDRO.with_borrow_mut(|slot| {
@@ -434,6 +449,19 @@ pub extern "C" fn tdpf_hydro_query(action: u32, argument: f64) -> usize {
                     .components
                     .iter()
                     .for_each(|c| out.extend([c.omega, c.k, c.direction, c.amplitude, c.phase])),
+                6 => {
+                    let pairs = m.state_space().map(|s| s.pairs.as_slice()).unwrap_or(&[]);
+                    out.push(pairs.len() as f64);
+                    for p in pairs {
+                        out.extend([p.i as f64, p.j as f64, p.r2, p.modes.len() as f64]);
+                    }
+                }
+                7 => {
+                    if !m.set_step(argument) {
+                        return 0;
+                    }
+                    out.push(argument);
+                }
                 _ => return 0,
             }
             *data = out;
@@ -492,6 +520,97 @@ pub extern "C" fn tdpf_floating_init(refs: usize) -> bool {
     HYDRO.with(|slot| slot.replace(None));
     FLOATING.with(|slot| slot.replace(Some(system)));
     true
+}
+
+/// Values per link of `tdpf_floating_links`.
+const LINK_VALUES: usize = 17;
+
+/// Input: `count` links (at most [MAX_LINKS]) of 17 values each: kind (0 `ChLinkLockLock`, 1
+/// `ChLinkLockRevolute`, 2 `ChLinkLockPrismatic`, 3 `ChLinkTSDA`), body 1 and body 2 (index
+/// in the floating system, -1 for the fixed ground), then for a lock frame 1 and frame 2
+/// (position, quaternion), for a spring point 1, point 2, stiffness, damping and six zeros
+/// (absolute, at the current poses). Sets the links of the floating system of
+/// `tdpf_floating_init` before its first step with the clamp `recovery` (m/s) of `C / h`.
+/// Returns false (links kept) on invalid input.
+#[no_mangle]
+pub extern "C" fn tdpf_floating_links(count: usize, recovery: f64) -> bool {
+    if count > MAX_LINKS {
+        return false;
+    }
+    let links = DATA.with_borrow(|d| {
+        if d.len() != LINK_VALUES * count {
+            return None;
+        }
+        let body = |v: f64| -> Option<Option<usize>> {
+            if v == -1. {
+                Some(None)
+            } else {
+                super::geometry::index(v).map(Some)
+            }
+        };
+        let v3 = |s: &[f64]| Vec3::new(s[0], s[1], s[2]);
+        let frame = |s: &[f64]| Frame {
+            position: v3(s),
+            rotation: Quat::new(s[3], s[4], s[5], s[6]),
+        };
+        d.as_chunks::<LINK_VALUES>()
+            .0
+            .iter()
+            .map(|r| {
+                let (body1, body2) = (body(r[1])?, body(r[2])?);
+                let kind = match super::geometry::index(r[0])? {
+                    0 => LockKind::Lock,
+                    1 => LockKind::Revolute,
+                    2 => LockKind::Prismatic,
+                    3 => {
+                        return r[11..]
+                            .iter()
+                            .all(|&v| v == 0.)
+                            .then_some(FloatingLink::Spring {
+                                body1,
+                                body2,
+                                point1: v3(&r[3..6]),
+                                point2: v3(&r[6..9]),
+                                stiffness: r[9],
+                                damping: r[10],
+                            })
+                    }
+                    _ => return None,
+                };
+                Some(FloatingLink::Lock {
+                    kind,
+                    body1,
+                    body2,
+                    frame1: frame(&r[3..10]),
+                    frame2: frame(&r[10..17]),
+                })
+            })
+            .collect::<Option<Vec<_>>>()
+    });
+    let Some(links) = links else { return false };
+    FLOATING.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .is_some_and(|sys| sys.set_links(&links, recovery).is_ok())
+    })
+}
+
+/// Input: per body of the floating system of `tdpf_floating_init` its 6 × 6N added-mass block,
+/// row-major. `ChFsiSystemTDPF::SetBodyAddedMassBlocks`: replaces the added mass, unshifted.
+/// Returns false (added mass kept) on invalid input.
+#[no_mangle]
+pub extern "C" fn tdpf_floating_added_mass() -> bool {
+    FLOATING.with_borrow_mut(|slot| {
+        let Some(sys) = slot.as_mut() else {
+            return false;
+        };
+        let n = sys.bodies().len();
+        DATA.with_borrow(|d| {
+            d.len() == 36 * n * n && {
+                let blocks: Vec<Vec<f64>> = d.chunks_exact(36 * n).map(<[f64]>::to_vec).collect();
+                sys.set_added_mass_blocks(&blocks).is_ok()
+            }
+        })
+    })
 }
 
 /// Floating system of `tdpf_floating_init`. Action 0: state (time, then 13 values per
