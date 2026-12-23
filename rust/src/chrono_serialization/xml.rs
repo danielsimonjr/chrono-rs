@@ -122,6 +122,18 @@ mod tests {
         ] {
             assert!(xml_to_json(bad, &XmlOptions::default()).is_none(), "{bad}");
         }
+        // Only the four attributes of ChArchiveXML exist, so an element has at most four: an unknown name is refused
+        // where it stands, and 300,000 attributes in 3.3 MiB are no work per earlier attribute.
+        let all = "<a _type=\"T\" _object_ID=\"1\" _reference_ID=\"2\" _external_ID=\"3\"></a>";
+        assert!(xml_to_json(all, &XmlOptions::default()).is_some());
+        let many: String = (0..300_000).map(|i| format!(" a{i}=\"\"")).collect();
+        assert!(many.len() < 4 << 20);
+        assert!(xml_to_json(&format!("<a{many}></a>"), &XmlOptions::default()).is_none());
+        assert!(xml_to_json(
+            &format!("<a _type=\"T\"{many}></a>"),
+            &XmlOptions::default()
+        )
+        .is_none());
         let deep = "<a>".repeat(40) + &"</a>".repeat(40);
         assert!(xml_to_json(&deep, &XmlOptions::default()).is_none());
         let big = format!("<a>{}</a>", "x".repeat(5 * 1024 * 1024));

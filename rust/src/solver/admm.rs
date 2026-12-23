@@ -47,7 +47,7 @@ fn norm(x: &[f64]) -> f64 {
     if squared.is_normal() {
         squared.sqrt()
     } else {
-        x.iter().fold(0_f64, |m, &v| m.hypot(v))
+        x.iter().fold(0_f64, |m, &v| crate::math::hypot(m, v))
     }
 }
 

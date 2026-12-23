@@ -629,7 +629,10 @@ mod tests {
             } else {
                 (-r[0]).max(0.)
             };
-            let (size, slip) = (l[1].hypot(l[2]), r[1].hypot(r[2]));
+            let (size, slip) = (
+                crate::math::hypot(l[1], l[2]),
+                crate::math::hypot(r[1], r[2]),
+            );
             assert!(size <= mu[0] * l[0] * (1. + 1e-12) + 1e-14, "{l:?} {mu:?}");
             // Slip opposes a saturated impulse. A smaller impulse stops the slip.
             let slide = if size < mu[0] * l[0] * (1. - 1e-9) {

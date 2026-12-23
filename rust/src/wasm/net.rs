@@ -28,7 +28,7 @@ fn code(e: NetError) -> i32 {
     }
 }
 
-fn with<T>(id: u32, f: impl FnOnce(&mut Node) -> T) -> Option<T> {
+pub(super) fn with<T>(id: u32, f: impl FnOnce(&mut Node) -> T) -> Option<T> {
     NODES.with_borrow_mut(|nodes| nodes.get_mut(id.checked_sub(1)? as usize)?.as_mut().map(f))
 }
 

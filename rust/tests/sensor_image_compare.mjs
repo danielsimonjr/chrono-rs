@@ -52,6 +52,8 @@ for (const [k, [ka, sa, kb, sb, threshold]] of CASES.entries()) {
         continue;
     }
     const r = filters.compare(a, b, ...sa, { threshold, label });
+    // The valid flag, width, height and threshold of the C++ object.
+    assert.deepEqual([1, r.width, r.height, r.threshold], header.slice(2, 6), `case ${k}`);
     const values = [...r.rmse, ...r.mae, ...r.maxAbs, ...r.bias, r.rmseRgb, r.maeRgb, r.maxAbsRgb, r.biasRgb,
         r.psnrRgb, r.fracOverThreshold];
     values.forEach((v, i) => {

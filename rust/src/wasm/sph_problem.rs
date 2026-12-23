@@ -229,7 +229,9 @@ pub extern "C" fn sph_splashsurf_command(
 ) -> i32 {
     let fields = super::geometry::INPUT.with_borrow(|b| {
         let text = std::str::from_utf8(b).ok()?;
-        let v: Vec<String> = text.split('\0').map(str::to_owned).collect();
+        // At most five pieces: a buffer of NUL bytes must not become
+        // millions of strings before the count is checked.
+        let v: Vec<String> = text.splitn(5, '\0').map(str::to_owned).collect();
         (v.len() == 4).then_some(v)
     });
     let Some([exe, input, output, arguments]) =

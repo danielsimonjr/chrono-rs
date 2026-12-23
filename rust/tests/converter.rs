@@ -143,7 +143,7 @@ fn failed_steps_preserve_positions_applied_torques_and_prior_reactions() {
 }
 
 #[test]
-fn port_ids_and_curve_domains_are_checked_even_for_unused_knots() {
+fn port_ids_and_curve_values_are_checked_even_for_unused_knots() {
     let shafts = [shaft(1., 6.), shaft(1., 0.), shaft(1., 0.)];
     for ids in [[0, 0, 2], [0, 1, 1], [2, 1, 2], [0, 1, 3]] {
         let tc = Converter {

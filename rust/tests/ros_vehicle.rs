@@ -151,3 +151,23 @@ fn real_lidar_two_subscribers_vehicle_control_and_shutdown() {
     assert_eq!(bridge.update(1., 0., None), Err(BridgeError::Closed));
     assert_eq!(bridge.publish_driver(0., 0., 0.), Err(BridgeError::Closed));
 }
+
+#[test]
+fn a_full_turn_lidar_field_of_view_is_accepted_as_chrono_stores_it() {
+    // ChLidarSensor keeps the field of view as a float, so one full turn
+    // reaches the handler as 6.2831854820251465, a little above TAU.
+    let turn = std::f64::consts::TAU as f32 as f64;
+    assert_eq!(turn, 6.2831854820251465);
+    for (fov, accepted) in [
+        (turn, true),
+        (std::f64::consts::TAU, true),
+        (6.2831858, false),
+        (-1e-9, false),
+    ] {
+        let scan = ScanConfig {
+            horizontal_fov: fov,
+            ..config()
+        };
+        assert_eq!(VehicleBridge::new(scan, 0.).is_some(), accepted, "{fov}");
+    }
+}

@@ -47,20 +47,25 @@ fn spat(s: &SpatState) -> Vec<(&'static str, Value)> {
     ]
 }
 
-fn map(m: &MapState) -> Vec<(&'static str, Value)> {
-    let approach = |a: &ApproachState| {
-        let lanes = a.lanes.iter().map(|l| {
-            let points = l.control_points.iter().map(|p| numbers(p)).collect();
-            Value::object(vec![
-                ("width", Value::Float(l.width)),
-                ("control_points", Value::Array(points)),
-            ])
-        });
+fn approach(a: &ApproachState) -> Value {
+    Value::object(approach_fields(a))
+}
+
+fn approach_fields(a: &ApproachState) -> Vec<(&'static str, Value)> {
+    let lanes = a.lanes.iter().map(|l| {
+        let points = l.control_points.iter().map(|p| numbers(p)).collect();
         Value::object(vec![
-            ("time", Value::Float(a.time)),
-            ("lanes", Value::Array(lanes.collect())),
+            ("width", Value::Float(l.width)),
+            ("control_points", Value::Array(points)),
         ])
-    };
+    });
+    vec![
+        ("time", Value::Float(a.time)),
+        ("lanes", Value::Array(lanes.collect())),
+    ]
+}
+
+fn map(m: &MapState) -> Vec<(&'static str, Value)> {
     let intersections = m
         .intersections
         .iter()
@@ -188,6 +193,7 @@ impl Envelope {
             }
             Payload::Spat(s) => ("spat", spat(s)),
             Payload::Map(m) => ("map", map(m)),
+            Payload::Approach(a) => ("approach", approach_fields(a)),
             Payload::Simulation { quit } => ("simulation", vec![("quit", Value::Bool(*quit))]),
         };
         fields.push(("type", Value::Str(name.to_owned())));
@@ -277,6 +283,7 @@ impl Envelope {
             }),
             "spat" => Payload::Spat(read_spat(v)?),
             "map" => Payload::Map(read_map(v)?),
+            "approach" => Payload::Approach(read_approach(v)?),
             "simulation" => Payload::Simulation {
                 quit: v.get("quit")?.as_bool()?,
             },
@@ -348,24 +355,26 @@ fn read_spat(v: &Value) -> Option<SpatState> {
     })
 }
 
-fn read_map(v: &Value) -> Option<MapState> {
-    let approach = |a: &Value| {
-        let lanes = a.get("lanes")?.as_array()?.iter().map(|l| {
-            Some(ApproachLane {
-                width: l.get("width")?.as_f64()?,
-                control_points: l
-                    .get("control_points")?
-                    .as_array()?
-                    .iter()
-                    .map(read_array::<3>)
-                    .collect::<Option<_>>()?,
-            })
-        });
-        Some(ApproachState {
-            time: a.get("time")?.as_f64()?,
-            lanes: lanes.collect::<Option<_>>()?,
+fn read_approach(a: &Value) -> Option<ApproachState> {
+    let lanes = a.get("lanes")?.as_array()?.iter().map(|l| {
+        Some(ApproachLane {
+            width: l.get("width")?.as_f64()?,
+            control_points: l
+                .get("control_points")?
+                .as_array()?
+                .iter()
+                .map(read_array::<3>)
+                .collect::<Option<_>>()?,
         })
-    };
+    });
+    Some(ApproachState {
+        time: a.get("time")?.as_f64()?,
+        lanes: lanes.collect::<Option<_>>()?,
+    })
+}
+
+fn read_map(v: &Value) -> Option<MapState> {
+    let approach = read_approach;
     let intersections = v
         .get("intersections")?
         .as_array()?
