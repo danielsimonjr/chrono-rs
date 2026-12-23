@@ -843,7 +843,7 @@ mod bounce_rule_tests {
         };
         // Approach 0.2 m/s: rebound 0.1 m/s is below the threshold, so the contact settles at the recovery speed.
         let settle = nsc.separation_speed(-0.2, 1e-4, 0.01).unwrap();
-        assert_eq!(settle, (1e-4 - Nsc::RESTING_OVERLAP) * 0.01f64.recip());
+        assert_eq!(settle, 1e-4 * 0.01f64.recip());
         // Approach 0.4 m/s: rebound 0.2 m/s bounces, even where the recovery speed would be larger.
         assert_eq!(nsc.separation_speed(-0.4, 0.1, 0.01), Some(0.2));
     }
@@ -855,41 +855,37 @@ mod recovery_rule_tests {
 
     #[test]
     fn default_recovery_corrects_the_whole_gap_up_to_the_clamp() {
-        // ChContactNSC.cpp:166-174: max(c * norm_dist, -recovery_clamp) with c = 1 / h, here beyond the
-        // resting micrometre of the disk solver.
+        // ChContactNSC.cpp:166-174: max(c * norm_dist, -recovery_clamp) with c = 1 / h, from the first
+        // micrometre on: ChContactNSC leaves no resting overlap.
         let nsc = Nsc::default();
         let dt = 1. / 128.;
-        let gap = 1. / 512. + Nsc::RESTING_OVERLAP;
-        assert_eq!(nsc.separation_speed(0., gap, dt), Some((gap - 1e-6) * 128.));
+        let gap = 1. / 512.;
+        assert_eq!(nsc.separation_speed(0., gap, dt), Some(0.25));
         assert_eq!(nsc.separation_speed(0., 1. / 64., dt), Some(0.6));
         assert_eq!(nsc.separation_speed(0., 0., dt), Some(0.));
-        assert_eq!(nsc.separation_speed(0., 1e-6, 0.01), Some(0.));
+        assert_eq!(
+            nsc.separation_speed(0., 1e-6, 0.01),
+            Some(1e-6 * 0.01f64.recip())
+        );
+        assert_eq!(
+            nsc.separation_speed(0., 2f64.powi(-30), dt),
+            Some(2f64.powi(-23))
+        );
         // A fraction below one scales the gap before the clamp.
         let partial = Nsc {
             recovery: 0.5,
             ..nsc
         };
-        assert_eq!(
-            partial.separation_speed(0., gap, dt),
-            Some(0.5 * (gap - 1e-6) * 128.)
-        );
+        assert_eq!(partial.separation_speed(0., gap, dt), Some(0.125));
         assert_eq!(nsc.separation_speed(0., 1e-3, 0.), None);
     }
 }
 
 impl Nsc {
-    /// Overlap in metres that the disk solver does not correct. It replaces
-    /// contact persistence: with a zero collision envelope, a face that rests
-    /// at an overlap that rounds to zero loses corners from the contact set.
-    pub(crate) const RESTING_OVERLAP: f64 = 1e-6;
-
     /// Target normal velocity for rigid and particle contacts of the disk
     /// solver: the rebound of a bounce, else the recovery of `penetration`
     /// (in metres) over one step, clamped by `max_recovery_speed`. As in
     /// ChContactNSC, the gap is multiplied by the reciprocal of the step.
-    /// Unlike ChContactNSC, the first micrometre of overlap is left: without
-    /// it a face stack at a zero envelope stands on single edges and the
-    /// step fails (see [Self::RESTING_OVERLAP]).
     pub(crate) fn separation_speed(self, speed: f64, penetration: f64, dt: f64) -> Option<f64> {
         if !speed.is_finite() || !penetration.is_finite() || !dt.is_finite() || dt <= 0. {
             return None;
@@ -897,8 +893,8 @@ impl Nsc {
         // ChContactNSC.cpp:131-137: a penetrating contact bounces when the rebound speed e·|v| exceeds the
         // threshold, and the bounce replaces the settle term.
         let rebound = -speed * self.restitution;
-        let recovery = ((penetration - Self::RESTING_OVERLAP).max(0.) * self.recovery * dt.recip())
-            .min(self.max_recovery_speed);
+        let recovery =
+            (penetration.max(0.) * self.recovery * dt.recip()).min(self.max_recovery_speed);
         let target = if rebound > self.bounce_threshold {
             rebound
         } else {

@@ -170,6 +170,8 @@ fn guided_plunger_balances_oblique_contact_then_detaches() {
 
 #[test]
 fn stack_settles_from_exact_tangency() {
+    // The default envelope of 0.03 m keeps the four corners of each resting face in the contact
+    // set; ChContactNSC corrects the whole overlap, with no resting allowance.
     let mut world = System::new(-9.81 * Vec3::Z);
     assert!(world.set_nsc(Some(Nsc::default())));
     let mut floor = Body::cuboid(1., -0.5 * Vec3::Z, Vec3::new(12., 12., 1.)).unwrap();

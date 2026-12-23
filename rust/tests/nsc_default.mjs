@@ -80,9 +80,9 @@ for (const [mode, psor] of [[0, {}], [1, converged]]) {
     const error = await replay(mode, 2, "chrono-psor", psor, 27);
     assert.ok(error < 3.7e-7, `tilt, mode ${mode}: ${error}`);
 }
-// The disk solver leaves 1e-6 m of each overlap: up to 1.28e-4 m/s per contact, three in series.
+// The disk solver stops after 50 sweeps against the converged C++ stack: 1.3e-9 measured (see nsc_default.rs).
 const disk = await replay(1, 0, "psor", {}, stack);
-assert.ok(disk < 3 * 1.28e-4 + 1e-8, `default solver, stack: ${disk}`);
+assert.ok(disk < 1e-8, `default solver, stack: ${disk}`);
 
 // The bounce of the tilt scene: 0.4f times the approach speed at the start of the step.
 {

@@ -187,12 +187,11 @@ fn converged_psor_replay() {
 
 /// The default solver of this crate projects friction on a disk at a fixed normal impulse,
 /// where ChSolverPSOR projects on the cone. The stack has no tangential motion, so both
-/// reach the same solution, except that the disk solver leaves the first micrometre of each
-/// overlap: its recovery speed is up to 1e-6 m / (1/128 s) = 1.28e-4 m/s below ChContactNSC
-/// at each contact, and the top sphere rests on three contacts in series.
+/// reach the same solution. The disk solver stops after its 50 sweeps where the reference runs
+/// PSOR to convergence, and the top sphere rests on three contacts in series: 1.3e-9 measured.
 #[test]
 fn default_solver_replays_the_converged_stack() {
-    const TOLERANCE: f64 = 3. * 1.28e-4 + 1e-8;
+    const TOLERANCE: f64 = 1e-8;
     let error = replay(1, 0, Solver::Psor, ChronoPsor::default(), STACK);
     assert!(error < TOLERANCE, "{error:e}");
 }
