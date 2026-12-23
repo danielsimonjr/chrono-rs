@@ -45,7 +45,7 @@ for (const [name, c] of cases) {
     assert.deepEqual([+got.canTolerate, +got.tolerate, got.counter], [+c.state[0], +c.state[1], +c.state[3]], name);
     const want = new Map(c.state[4] ? c.state[4].split(";").map(e => e.split("=")) : []);
     assert.equal(got.versions.length, want.size, name);
-    for (const [cls, v] of got.versions) if (v !== null) assert.equal(String(v), want.get(cls), name);
+    for (const [cls, v] of got.versions) if (want.get(cls) !== "?") assert.equal(String(v), want.get(cls), name);
     reads++;
 }
 assert.equal(reads, 56);
@@ -56,24 +56,37 @@ assert.deepEqual([+asBinary.canTolerate, asBinary.tolerate], [+bin, false]);
 // A read that is not tolerated leaves nothing behind: the next read starts from the model.
 assert.equal(await archiveAscii(wasm, model), cases.get("no-root-tolerant").result.map(l => l + "\n").join(""));
 
-// Limits on one instance: a vector item for each value of the model budget (2^20 values)
-// and the 8 MiB ASCII text; the input is at most 4 MiB. The memory stays below 96 MiB.
+// Limits on one instance: one read adds at most 2^18 values (items and template copies),
+// the document is at most 1 MiB and the input at most 4 MiB. The worst cases (the most
+// values a read may add, as vector items and as copies of the largest template a 4 MiB
+// model holds) stay below 96 MiB.
 const raw = (await WebAssembly.instantiate(wasm, {})).exports;
-const call = options => {
-    const bytes = new TextEncoder().encode(JSON.stringify({ model, options: { templates: skeleton.templates, tolerate: true, ...options } }));
+const call = (options, m = model) => {
+    const bytes = new TextEncoder().encode(JSON.stringify({ model: m, options: { templates: skeleton.templates, tolerate: true, ...options } }));
     const at = raw.input_buffer(bytes.length) >>> 0;
     new Uint8Array(raw.memory.buffer, at, bytes.length).set(bytes);
     return raw.archive_model_run(4);
 };
-// A document of exactly n bytes: a vector of zeros padded with spaces.
-const sized = n => { const items = Math.floor((n - 19) / 2); const t = `{"root":{"vec":[${"0,".repeat(items - 1)}0]}}`; return t.replace("{", "{" + " ".repeat(n - t.length)); };
-assert.equal(sized(1 << 20).length, 1 << 20);
-assert.ok(call({ document: sized(1 << 20) }) > 500_000 * 9);
-assert.ok(call({ document: sized((1 << 20) + 1) }) < 0);
+const READ = 1 << 18;
+const withVec = n => `{"root":{"vec":[${"0,".repeat(n - 1)}0]}}`;
+const padded = (t, n) => t.replace("{", "{" + " ".repeat(n - t.length));
+assert.ok(call({ document: withVec(READ) }) > READ * 9);
+assert.ok(call({ document: withVec(READ + 1) }) < 0);
+assert.ok(call({ document: padded(withVec(10), 1 << 20) }) > 0);
+assert.ok(call({ document: padded(withVec(10), (1 << 20) + 1) }) < 0);
+const n = 140_000;
+const big = { objects: [
+    { type: "T", members: [{ name: "v", kind: "list", type: "V", items: Array.from({ length: n }, () => ({ kind: "double", value: 0 })) }] },
+    { type: "R", members: [{ name: "p", kind: "list", type: "L", items: [], item: { kind: "shared", target: null, type: "T" } }] }], root: 1 };
+const copies = k => `{"root":{"p":[${Array.from({ length: k }, (_, i) => `{"_object_ID":${i + 1}}`).join(",")}]}}`;
+assert.ok(JSON.stringify(big).length > 3.9e6);
+assert.ok(call({ document: copies(1), templates: [0] }, big) > 0);
+assert.ok(call({ document: copies(2), templates: [0] }, big) < 0);
 assert.ok(raw.memory.buffer.byteLength < 96 << 20, `${raw.memory.buffer.byteLength} bytes`);
-const big = await readArchiveJson(wasm, model, sized(1 << 20), { templates: skeleton.templates, tolerate: true });
-assert.equal(big.ascii.split("\n").filter(l => l === "\t\t\t524277\t0").length, 1);
-await assert.rejects(readArchiveJson(wasm, model, sized((1 << 20) + 1), { tolerate: true }), /over 1 MiB/);
+const largest = await readArchiveJson(wasm, model, withVec(READ), { templates: skeleton.templates, tolerate: true });
+assert.equal(largest.ascii.split("\n").filter(l => l === `\t\t\t${READ - 1}\t0`).length, 1);
+await assert.rejects(readArchiveJson(wasm, model, withVec(READ + 1), { tolerate: true }), /too many values/);
+await assert.rejects(readArchiveJson(wasm, model, padded(withVec(10), (1 << 20) + 1), { tolerate: true }), /over 1 MiB/);
 await assert.rejects(readArchiveJson(wasm, model, "{}", { templates: [99] }), /missing object/);
 await assert.rejects(readArchiveJson(wasm, model, "{}", { externals: [[-1, 3]] }), RangeError);
 console.log(`archive-in: ${reads} reads, ${cases.size - reads} rejections`);

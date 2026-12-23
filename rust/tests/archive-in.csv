@@ -209,7 +209,7 @@ result,base-tolerant,99,		n	8
 result,base-tolerant,100,		s	"extR"
 result,base-tolerant,101,	nested  [5Plain] 
 result,base-tolerant,102,		f	0.5
-state,base-tolerant,1,1,1,0,4Root=0;5Plain=0;Leaf=2;LeafB=3
+state,base-tolerant,1,1,1,0,4Root=?;5Plain=?;Leaf=?;LeafB=?
 doc,ext-unbound,{"root":{"_version_4Root":0	"b":true	"i":-7	"d":0.1	"f":0.33333334	"c":65	"u":4000000000	"s":"hi there"	"ul":5000000000	"ull":12345678901234567890	"mode":"fast!"	"vec":[1	-2.5]	"arr":[0.5	1e-7	123456789]	"lst":[4	5]	"pr":{"first":3	"second":-0.75}	"cx":{"real":1	"imag":-2}	"mp":[{"first":1	"second":"a"}	{"first":2	"second":"b"}]	"um":[{"first":7	"second":0.5}]	"us":[11]	"grid":[[1]	[2	3]	[]]	"leafs":[{"_type":"Leaf"	"_object_ID":1000000001	"_version_Leaf":2	"x":0.125	"n":1	"s":"leafA"}	{"_type":"Leaf"	"_object_ID":1000000002	"x":-4	"n":2	"s":"leafB"}	{"_type":"Leaf"	"_reference_ID":1000000001}]	"sp":{"_type":"Leaf"	"_reference_ID":1000000001}	"raw":{"_type":"Leaf"	"_object_ID":1000000003	"x":3.75	"n":3	"s":"free"}	"nul":{"_reference_ID":0}	"plainp":{"_object_ID":1000000004	"_version_5Plain":0	"f":-8}	"tracked":{"_object_ID":1000000005	"x":2.5	"n":4	"s":"tracked"}	"trackref":{"_type":"Leaf"	"_reference_ID":1000000005}	"poly":{"_type":"LeafB"	"_object_ID":1000000006	"_version_LeafB":3	"x":6	"n":6	"s":"polyB"	"k":5}	"ext":{"_type":"Leaf"	"_external_ID":55}	"nested":{"f":0.5}}}
 set,ext-unbound,0,1,1,1,
 reject,ext-unbound,In object 'ext' the _external_ID 55 is not valid.
@@ -321,7 +321,7 @@ result,no-i-tolerant,99,		n	8
 result,no-i-tolerant,100,		s	"extR"
 result,no-i-tolerant,101,	nested  [5Plain] 
 result,no-i-tolerant,102,		f	0.5
-state,no-i-tolerant,1,1,1,0,4Root=0;5Plain=0;Leaf=2;LeafB=3
+state,no-i-tolerant,1,1,1,0,4Root=?;5Plain=?;Leaf=?;LeafB=?
 doc,no-vec-tolerant,{"root":{"_version_4Root":0	"b":true	"i":-7	"d":0.1	"f":0.33333334	"c":65	"u":4000000000	"s":"hi there"	"ul":5000000000	"ull":12345678901234567890	"mode":"fast!"	"nested":{"f":0.5}	"arr":[0.5	1e-7	123456789]	"lst":[4	5]	"pr":{"first":3	"second":-0.75}	"cx":{"real":1	"imag":-2}	"mp":[{"first":1	"second":"a"}	{"first":2	"second":"b"}]	"um":[{"first":7	"second":0.5}]	"us":[11]	"grid":[[1]	[2	3]	[]]	"leafs":[{"_type":"Leaf"	"_object_ID":1000000001	"_version_Leaf":2	"x":0.125	"n":1	"s":"leafA"}	{"_type":"Leaf"	"_object_ID":1000000002	"x":-4	"n":2	"s":"leafB"}	{"_type":"Leaf"	"_reference_ID":1000000001}]	"sp":{"_type":"Leaf"	"_reference_ID":1000000001}	"raw":{"_type":"Leaf"	"_object_ID":1000000003	"x":3.75	"n":3	"s":"free"}	"nul":{"_reference_ID":0}	"plainp":{"_object_ID":1000000004	"_version_5Plain":0	"f":-8}	"tracked":{"_object_ID":1000000005	"x":2.5	"n":4	"s":"tracked"}	"trackref":{"_type":"Leaf"	"_reference_ID":1000000005}	"poly":{"_type":"LeafB"	"_object_ID":1000000006	"_version_LeafB":3	"x":6	"n":6	"s":"polyB"	"k":5}	"ext":{"_type":"Leaf"	"_external_ID":55}}}
 set,no-vec-tolerant,1,1,1,1,55=extR
 result,no-vec-tolerant,0,root  [4Root] 
@@ -425,7 +425,7 @@ result,no-vec-tolerant,97,		n	8
 result,no-vec-tolerant,98,		s	"extR"
 result,no-vec-tolerant,99,	nested  [5Plain] 
 result,no-vec-tolerant,100,		f	0.5
-state,no-vec-tolerant,1,1,1,0,4Root=0;5Plain=0;Leaf=2;LeafB=3
+state,no-vec-tolerant,1,1,1,0,4Root=?;5Plain=?;Leaf=?;LeafB=?
 doc,no-arr-tolerant,{"root":{"_version_4Root":0	"b":true	"i":-7	"d":0.1	"f":0.33333334	"c":65	"u":4000000000	"s":"hi there"	"ul":5000000000	"ull":12345678901234567890	"mode":"fast!"	"vec":[1	-2.5]	"nested":{"f":0.5}	"lst":[4	5]	"pr":{"first":3	"second":-0.75}	"cx":{"real":1	"imag":-2}	"mp":[{"first":1	"second":"a"}	{"first":2	"second":"b"}]	"um":[{"first":7	"second":0.5}]	"us":[11]	"grid":[[1]	[2	3]	[]]	"leafs":[{"_type":"Leaf"	"_object_ID":1000000001	"_version_Leaf":2	"x":0.125	"n":1	"s":"leafA"}	{"_type":"Leaf"	"_object_ID":1000000002	"x":-4	"n":2	"s":"leafB"}	{"_type":"Leaf"	"_reference_ID":1000000001}]	"sp":{"_type":"Leaf"	"_reference_ID":1000000001}	"raw":{"_type":"Leaf"	"_object_ID":1000000003	"x":3.75	"n":3	"s":"free"}	"nul":{"_reference_ID":0}	"plainp":{"_object_ID":1000000004	"_version_5Plain":0	"f":-8}	"tracked":{"_object_ID":1000000005	"x":2.5	"n":4	"s":"tracked"}	"trackref":{"_type":"Leaf"	"_reference_ID":1000000005}	"poly":{"_type":"LeafB"	"_object_ID":1000000006	"_version_LeafB":3	"x":6	"n":6	"s":"polyB"	"k":5}	"ext":{"_type":"Leaf"	"_external_ID":55}}}
 set,no-arr-tolerant,1,1,1,1,55=extR
 result,no-arr-tolerant,0,root  [4Root] 
@@ -531,7 +531,7 @@ result,no-arr-tolerant,99,		n	8
 result,no-arr-tolerant,100,		s	"extR"
 result,no-arr-tolerant,101,	nested  [5Plain] 
 result,no-arr-tolerant,102,		f	0.5
-state,no-arr-tolerant,1,1,1,0,4Root=0;5Plain=0;Leaf=2;LeafB=3
+state,no-arr-tolerant,1,1,1,0,4Root=?;5Plain=?;Leaf=?;LeafB=?
 doc,no-lst-tolerant,{"root":{"_version_4Root":0	"b":true	"i":-7	"d":0.1	"f":0.33333334	"c":65	"u":4000000000	"s":"hi there"	"ul":5000000000	"ull":12345678901234567890	"mode":"fast!"	"vec":[1	-2.5]	"arr":[0.5	1e-7	123456789]	"nested":{"f":0.5}	"pr":{"first":3	"second":-0.75}	"cx":{"real":1	"imag":-2}	"mp":[{"first":1	"second":"a"}	{"first":2	"second":"b"}]	"um":[{"first":7	"second":0.5}]	"us":[11]	"grid":[[1]	[2	3]	[]]	"leafs":[{"_type":"Leaf"	"_object_ID":1000000001	"_version_Leaf":2	"x":0.125	"n":1	"s":"leafA"}	{"_type":"Leaf"	"_object_ID":1000000002	"x":-4	"n":2	"s":"leafB"}	{"_type":"Leaf"	"_reference_ID":1000000001}]	"sp":{"_type":"Leaf"	"_reference_ID":1000000001}	"raw":{"_type":"Leaf"	"_object_ID":1000000003	"x":3.75	"n":3	"s":"free"}	"nul":{"_reference_ID":0}	"plainp":{"_object_ID":1000000004	"_version_5Plain":0	"f":-8}	"tracked":{"_object_ID":1000000005	"x":2.5	"n":4	"s":"tracked"}	"trackref":{"_type":"Leaf"	"_reference_ID":1000000005}	"poly":{"_type":"LeafB"	"_object_ID":1000000006	"_version_LeafB":3	"x":6	"n":6	"s":"polyB"	"k":5}	"ext":{"_type":"Leaf"	"_external_ID":55}}}
 set,no-lst-tolerant,1,1,1,1,55=extR
 result,no-lst-tolerant,0,root  [4Root] 
@@ -635,7 +635,7 @@ result,no-lst-tolerant,97,		n	8
 result,no-lst-tolerant,98,		s	"extR"
 result,no-lst-tolerant,99,	nested  [5Plain] 
 result,no-lst-tolerant,100,		f	0.5
-state,no-lst-tolerant,1,1,1,0,4Root=0;5Plain=0;Leaf=2;LeafB=3
+state,no-lst-tolerant,1,1,1,0,4Root=?;5Plain=?;Leaf=?;LeafB=?
 doc,no-pr-tolerant,{"root":{"_version_4Root":0	"b":true	"i":-7	"d":0.1	"f":0.33333334	"c":65	"u":4000000000	"s":"hi there"	"ul":5000000000	"ull":12345678901234567890	"mode":"fast!"	"vec":[1	-2.5]	"arr":[0.5	1e-7	123456789]	"lst":[4	5]	"nested":{"f":0.5}	"cx":{"real":1	"imag":-2}	"mp":[{"first":1	"second":"a"}	{"first":2	"second":"b"}]	"um":[{"first":7	"second":0.5}]	"us":[11]	"grid":[[1]	[2	3]	[]]	"leafs":[{"_type":"Leaf"	"_object_ID":1000000001	"_version_Leaf":2	"x":0.125	"n":1	"s":"leafA"}	{"_type":"Leaf"	"_object_ID":1000000002	"x":-4	"n":2	"s":"leafB"}	{"_type":"Leaf"	"_reference_ID":1000000001}]	"sp":{"_type":"Leaf"	"_reference_ID":1000000001}	"raw":{"_type":"Leaf"	"_object_ID":1000000003	"x":3.75	"n":3	"s":"free"}	"nul":{"_reference_ID":0}	"plainp":{"_object_ID":1000000004	"_version_5Plain":0	"f":-8}	"tracked":{"_object_ID":1000000005	"x":2.5	"n":4	"s":"tracked"}	"trackref":{"_type":"Leaf"	"_reference_ID":1000000005}	"poly":{"_type":"LeafB"	"_object_ID":1000000006	"_version_LeafB":3	"x":6	"n":6	"s":"polyB"	"k":5}	"ext":{"_type":"Leaf"	"_external_ID":55}}}
 set,no-pr-tolerant,1,1,1,1,55=extR
 result,no-pr-tolerant,0,root  [4Root] 
@@ -741,7 +741,7 @@ result,no-pr-tolerant,99,		n	8
 result,no-pr-tolerant,100,		s	"extR"
 result,no-pr-tolerant,101,	nested  [5Plain] 
 result,no-pr-tolerant,102,		f	0.5
-state,no-pr-tolerant,1,1,1,0,4Root=0;5Plain=0;Leaf=2;LeafB=3
+state,no-pr-tolerant,1,1,1,0,4Root=?;5Plain=?;Leaf=?;LeafB=?
 doc,no-cx-tolerant,{"root":{"_version_4Root":0	"b":true	"i":-7	"d":0.1	"f":0.33333334	"c":65	"u":4000000000	"s":"hi there"	"ul":5000000000	"ull":12345678901234567890	"mode":"fast!"	"vec":[1	-2.5]	"arr":[0.5	1e-7	123456789]	"lst":[4	5]	"pr":{"first":3	"second":-0.75}	"nested":{"f":0.5}	"mp":[{"first":1	"second":"a"}	{"first":2	"second":"b"}]	"um":[{"first":7	"second":0.5}]	"us":[11]	"grid":[[1]	[2	3]	[]]	"leafs":[{"_type":"Leaf"	"_object_ID":1000000001	"_version_Leaf":2	"x":0.125	"n":1	"s":"leafA"}	{"_type":"Leaf"	"_object_ID":1000000002	"x":-4	"n":2	"s":"leafB"}	{"_type":"Leaf"	"_reference_ID":1000000001}]	"sp":{"_type":"Leaf"	"_reference_ID":1000000001}	"raw":{"_type":"Leaf"	"_object_ID":1000000003	"x":3.75	"n":3	"s":"free"}	"nul":{"_reference_ID":0}	"plainp":{"_object_ID":1000000004	"_version_5Plain":0	"f":-8}	"tracked":{"_object_ID":1000000005	"x":2.5	"n":4	"s":"tracked"}	"trackref":{"_type":"Leaf"	"_reference_ID":1000000005}	"poly":{"_type":"LeafB"	"_object_ID":1000000006	"_version_LeafB":3	"x":6	"n":6	"s":"polyB"	"k":5}	"ext":{"_type":"Leaf"	"_external_ID":55}}}
 set,no-cx-tolerant,1,1,1,1,55=extR
 result,no-cx-tolerant,0,root  [4Root] 
@@ -847,7 +847,7 @@ result,no-cx-tolerant,99,		n	8
 result,no-cx-tolerant,100,		s	"extR"
 result,no-cx-tolerant,101,	nested  [5Plain] 
 result,no-cx-tolerant,102,		f	0.5
-state,no-cx-tolerant,1,1,1,0,4Root=0;5Plain=0;Leaf=2;LeafB=3
+state,no-cx-tolerant,1,1,1,0,4Root=?;5Plain=?;Leaf=?;LeafB=?
 doc,no-mp-tolerant,{"root":{"_version_4Root":0	"b":true	"i":-7	"d":0.1	"f":0.33333334	"c":65	"u":4000000000	"s":"hi there"	"ul":5000000000	"ull":12345678901234567890	"mode":"fast!"	"vec":[1	-2.5]	"arr":[0.5	1e-7	123456789]	"lst":[4	5]	"pr":{"first":3	"second":-0.75}	"cx":{"real":1	"imag":-2}	"nested":{"f":0.5}	"um":[{"first":7	"second":0.5}]	"us":[11]	"grid":[[1]	[2	3]	[]]	"leafs":[{"_type":"Leaf"	"_object_ID":1000000001	"_version_Leaf":2	"x":0.125	"n":1	"s":"leafA"}	{"_type":"Leaf"	"_object_ID":1000000002	"x":-4	"n":2	"s":"leafB"}	{"_type":"Leaf"	"_reference_ID":1000000001}]	"sp":{"_type":"Leaf"	"_reference_ID":1000000001}	"raw":{"_type":"Leaf"	"_object_ID":1000000003	"x":3.75	"n":3	"s":"free"}	"nul":{"_reference_ID":0}	"plainp":{"_object_ID":1000000004	"_version_5Plain":0	"f":-8}	"tracked":{"_object_ID":1000000005	"x":2.5	"n":4	"s":"tracked"}	"trackref":{"_type":"Leaf"	"_reference_ID":1000000005}	"poly":{"_type":"LeafB"	"_object_ID":1000000006	"_version_LeafB":3	"x":6	"n":6	"s":"polyB"	"k":5}	"ext":{"_type":"Leaf"	"_external_ID":55}}}
 set,no-mp-tolerant,1,1,1,1,55=extR
 result,no-mp-tolerant,0,root  [4Root] 
@@ -947,7 +947,7 @@ result,no-mp-tolerant,93,		n	8
 result,no-mp-tolerant,94,		s	"extR"
 result,no-mp-tolerant,95,	nested  [5Plain] 
 result,no-mp-tolerant,96,		f	0.5
-state,no-mp-tolerant,1,1,1,0,4Root=0;5Plain=0;Leaf=2;LeafB=3
+state,no-mp-tolerant,1,1,1,0,4Root=?;5Plain=?;Leaf=?;LeafB=?
 doc,no-um-tolerant,{"root":{"_version_4Root":0	"b":true	"i":-7	"d":0.1	"f":0.33333334	"c":65	"u":4000000000	"s":"hi there"	"ul":5000000000	"ull":12345678901234567890	"mode":"fast!"	"vec":[1	-2.5]	"arr":[0.5	1e-7	123456789]	"lst":[4	5]	"pr":{"first":3	"second":-0.75}	"cx":{"real":1	"imag":-2}	"mp":[{"first":1	"second":"a"}	{"first":2	"second":"b"}]	"nested":{"f":0.5}	"us":[11]	"grid":[[1]	[2	3]	[]]	"leafs":[{"_type":"Leaf"	"_object_ID":1000000001	"_version_Leaf":2	"x":0.125	"n":1	"s":"leafA"}	{"_type":"Leaf"	"_object_ID":1000000002	"x":-4	"n":2	"s":"leafB"}	{"_type":"Leaf"	"_reference_ID":1000000001}]	"sp":{"_type":"Leaf"	"_reference_ID":1000000001}	"raw":{"_type":"Leaf"	"_object_ID":1000000003	"x":3.75	"n":3	"s":"free"}	"nul":{"_reference_ID":0}	"plainp":{"_object_ID":1000000004	"_version_5Plain":0	"f":-8}	"tracked":{"_object_ID":1000000005	"x":2.5	"n":4	"s":"tracked"}	"trackref":{"_type":"Leaf"	"_reference_ID":1000000005}	"poly":{"_type":"LeafB"	"_object_ID":1000000006	"_version_LeafB":3	"x":6	"n":6	"s":"polyB"	"k":5}	"ext":{"_type":"Leaf"	"_external_ID":55}}}
 set,no-um-tolerant,1,1,1,1,55=extR
 result,no-um-tolerant,0,root  [4Root] 
@@ -1050,7 +1050,7 @@ result,no-um-tolerant,96,		n	8
 result,no-um-tolerant,97,		s	"extR"
 result,no-um-tolerant,98,	nested  [5Plain] 
 result,no-um-tolerant,99,		f	0.5
-state,no-um-tolerant,1,1,1,0,4Root=0;5Plain=0;Leaf=2;LeafB=3
+state,no-um-tolerant,1,1,1,0,4Root=?;5Plain=?;Leaf=?;LeafB=?
 doc,no-us-tolerant,{"root":{"_version_4Root":0	"b":true	"i":-7	"d":0.1	"f":0.33333334	"c":65	"u":4000000000	"s":"hi there"	"ul":5000000000	"ull":12345678901234567890	"mode":"fast!"	"vec":[1	-2.5]	"arr":[0.5	1e-7	123456789]	"lst":[4	5]	"pr":{"first":3	"second":-0.75}	"cx":{"real":1	"imag":-2}	"mp":[{"first":1	"second":"a"}	{"first":2	"second":"b"}]	"um":[{"first":7	"second":0.5}]	"nested":{"f":0.5}	"grid":[[1]	[2	3]	[]]	"leafs":[{"_type":"Leaf"	"_object_ID":1000000001	"_version_Leaf":2	"x":0.125	"n":1	"s":"leafA"}	{"_type":"Leaf"	"_object_ID":1000000002	"x":-4	"n":2	"s":"leafB"}	{"_type":"Leaf"	"_reference_ID":1000000001}]	"sp":{"_type":"Leaf"	"_reference_ID":1000000001}	"raw":{"_type":"Leaf"	"_object_ID":1000000003	"x":3.75	"n":3	"s":"free"}	"nul":{"_reference_ID":0}	"plainp":{"_object_ID":1000000004	"_version_5Plain":0	"f":-8}	"tracked":{"_object_ID":1000000005	"x":2.5	"n":4	"s":"tracked"}	"trackref":{"_type":"Leaf"	"_reference_ID":1000000005}	"poly":{"_type":"LeafB"	"_object_ID":1000000006	"_version_LeafB":3	"x":6	"n":6	"s":"polyB"	"k":5}	"ext":{"_type":"Leaf"	"_external_ID":55}}}
 set,no-us-tolerant,1,1,1,1,55=extR
 result,no-us-tolerant,0,root  [4Root] 
@@ -1155,7 +1155,7 @@ result,no-us-tolerant,98,		n	8
 result,no-us-tolerant,99,		s	"extR"
 result,no-us-tolerant,100,	nested  [5Plain] 
 result,no-us-tolerant,101,		f	0.5
-state,no-us-tolerant,1,1,1,0,4Root=0;5Plain=0;Leaf=2;LeafB=3
+state,no-us-tolerant,1,1,1,0,4Root=?;5Plain=?;Leaf=?;LeafB=?
 doc,no-grid-tolerant,{"root":{"_version_4Root":0	"b":true	"i":-7	"d":0.1	"f":0.33333334	"c":65	"u":4000000000	"s":"hi there"	"ul":5000000000	"ull":12345678901234567890	"mode":"fast!"	"vec":[1	-2.5]	"arr":[0.5	1e-7	123456789]	"lst":[4	5]	"pr":{"first":3	"second":-0.75}	"cx":{"real":1	"imag":-2}	"mp":[{"first":1	"second":"a"}	{"first":2	"second":"b"}]	"um":[{"first":7	"second":0.5}]	"us":[11]	"nested":{"f":0.5}	"leafs":[{"_type":"Leaf"	"_object_ID":1000000001	"_version_Leaf":2	"x":0.125	"n":1	"s":"leafA"}	{"_type":"Leaf"	"_object_ID":1000000002	"x":-4	"n":2	"s":"leafB"}	{"_type":"Leaf"	"_reference_ID":1000000001}]	"sp":{"_type":"Leaf"	"_reference_ID":1000000001}	"raw":{"_type":"Leaf"	"_object_ID":1000000003	"x":3.75	"n":3	"s":"free"}	"nul":{"_reference_ID":0}	"plainp":{"_object_ID":1000000004	"_version_5Plain":0	"f":-8}	"tracked":{"_object_ID":1000000005	"x":2.5	"n":4	"s":"tracked"}	"trackref":{"_type":"Leaf"	"_reference_ID":1000000005}	"poly":{"_type":"LeafB"	"_object_ID":1000000006	"_version_LeafB":3	"x":6	"n":6	"s":"polyB"	"k":5}	"ext":{"_type":"Leaf"	"_external_ID":55}}}
 set,no-grid-tolerant,1,1,1,1,55=extR
 result,no-grid-tolerant,0,root  [4Root] 
@@ -1249,7 +1249,7 @@ result,no-grid-tolerant,87,		n	8
 result,no-grid-tolerant,88,		s	"extR"
 result,no-grid-tolerant,89,	nested  [5Plain] 
 result,no-grid-tolerant,90,		f	0.5
-state,no-grid-tolerant,1,1,1,0,4Root=0;5Plain=0;Leaf=2;LeafB=3
+state,no-grid-tolerant,1,1,1,0,4Root=?;5Plain=?;Leaf=?;LeafB=?
 doc,no-leafs-tolerant,{"root":{"_version_4Root":0	"b":true	"i":-7	"d":0.1	"f":0.33333334	"c":65	"u":4000000000	"s":"hi there"	"ul":5000000000	"ull":12345678901234567890	"mode":"fast!"	"vec":[1	-2.5]	"arr":[0.5	1e-7	123456789]	"lst":[4	5]	"pr":{"first":3	"second":-0.75}	"cx":{"real":1	"imag":-2}	"mp":[{"first":1	"second":"a"}	{"first":2	"second":"b"}]	"um":[{"first":7	"second":0.5}]	"us":[11]	"grid":[[1]	[2	3]	[]]	"nested":{"f":0.5}	"sp":{"_type":"Leaf"	"_reference_ID":1000000001}	"raw":{"_type":"Leaf"	"_object_ID":1000000003	"x":3.75	"n":3	"s":"free"}	"nul":{"_reference_ID":0}	"plainp":{"_object_ID":1000000004	"_version_5Plain":0	"f":-8}	"tracked":{"_object_ID":1000000005	"x":2.5	"n":4	"s":"tracked"}	"trackref":{"_type":"Leaf"	"_reference_ID":1000000005}	"poly":{"_type":"LeafB"	"_object_ID":1000000006	"_version_LeafB":3	"x":6	"n":6	"s":"polyB"	"k":5}	"ext":{"_type":"Leaf"	"_external_ID":55}}}
 set,no-leafs-tolerant,1,1,1,1,55=extR
 reject,no-leafs-tolerant,In object 'sp' the _reference_ID 1000000001 is not a valid number.
@@ -1361,7 +1361,7 @@ result,no-sp-tolerant,102,		n	8
 result,no-sp-tolerant,103,		s	"extR"
 result,no-sp-tolerant,104,	nested  [5Plain] 
 result,no-sp-tolerant,105,		f	0.5
-state,no-sp-tolerant,1,1,1,0,4Root=0;5Plain=0;Leaf=2;LeafB=3
+state,no-sp-tolerant,1,1,1,0,4Root=?;5Plain=?;Leaf=?;LeafB=?
 doc,no-raw-tolerant,{"root":{"_version_4Root":0	"b":true	"i":-7	"d":0.1	"f":0.33333334	"c":65	"u":4000000000	"s":"hi there"	"ul":5000000000	"ull":12345678901234567890	"mode":"fast!"	"vec":[1	-2.5]	"arr":[0.5	1e-7	123456789]	"lst":[4	5]	"pr":{"first":3	"second":-0.75}	"cx":{"real":1	"imag":-2}	"mp":[{"first":1	"second":"a"}	{"first":2	"second":"b"}]	"um":[{"first":7	"second":0.5}]	"us":[11]	"grid":[[1]	[2	3]	[]]	"leafs":[{"_type":"Leaf"	"_object_ID":1000000001	"_version_Leaf":2	"x":0.125	"n":1	"s":"leafA"}	{"_type":"Leaf"	"_object_ID":1000000002	"x":-4	"n":2	"s":"leafB"}	{"_type":"Leaf"	"_reference_ID":1000000001}]	"sp":{"_type":"Leaf"	"_reference_ID":1000000001}	"nested":{"f":0.5}	"nul":{"_reference_ID":0}	"plainp":{"_object_ID":1000000004	"_version_5Plain":0	"f":-8}	"tracked":{"_object_ID":1000000005	"x":2.5	"n":4	"s":"tracked"}	"trackref":{"_type":"Leaf"	"_reference_ID":1000000005}	"poly":{"_type":"LeafB"	"_object_ID":1000000006	"_version_LeafB":3	"x":6	"n":6	"s":"polyB"	"k":5}	"ext":{"_type":"Leaf"	"_external_ID":55}}}
 set,no-raw-tolerant,1,1,1,1,55=extR
 result,no-raw-tolerant,0,root  [4Root] 
@@ -1464,7 +1464,7 @@ result,no-raw-tolerant,96,		n	8
 result,no-raw-tolerant,97,		s	"extR"
 result,no-raw-tolerant,98,	nested  [5Plain] 
 result,no-raw-tolerant,99,		f	0.5
-state,no-raw-tolerant,1,1,1,0,4Root=0;5Plain=0;Leaf=2;LeafB=3
+state,no-raw-tolerant,1,1,1,0,4Root=?;5Plain=?;Leaf=?;LeafB=?
 doc,no-nul-tolerant,{"root":{"_version_4Root":0	"b":true	"i":-7	"d":0.1	"f":0.33333334	"c":65	"u":4000000000	"s":"hi there"	"ul":5000000000	"ull":12345678901234567890	"mode":"fast!"	"vec":[1	-2.5]	"arr":[0.5	1e-7	123456789]	"lst":[4	5]	"pr":{"first":3	"second":-0.75}	"cx":{"real":1	"imag":-2}	"mp":[{"first":1	"second":"a"}	{"first":2	"second":"b"}]	"um":[{"first":7	"second":0.5}]	"us":[11]	"grid":[[1]	[2	3]	[]]	"leafs":[{"_type":"Leaf"	"_object_ID":1000000001	"_version_Leaf":2	"x":0.125	"n":1	"s":"leafA"}	{"_type":"Leaf"	"_object_ID":1000000002	"x":-4	"n":2	"s":"leafB"}	{"_type":"Leaf"	"_reference_ID":1000000001}]	"sp":{"_type":"Leaf"	"_reference_ID":1000000001}	"raw":{"_type":"Leaf"	"_object_ID":1000000003	"x":3.75	"n":3	"s":"free"}	"nested":{"f":0.5}	"plainp":{"_object_ID":1000000004	"_version_5Plain":0	"f":-8}	"tracked":{"_object_ID":1000000005	"x":2.5	"n":4	"s":"tracked"}	"trackref":{"_type":"Leaf"	"_reference_ID":1000000005}	"poly":{"_type":"LeafB"	"_object_ID":1000000006	"_version_LeafB":3	"x":6	"n":6	"s":"polyB"	"k":5}	"ext":{"_type":"Leaf"	"_external_ID":55}}}
 set,no-nul-tolerant,1,1,1,1,55=extR
 result,no-nul-tolerant,0,root  [4Root] 
@@ -1570,7 +1570,7 @@ result,no-nul-tolerant,99,		n	8
 result,no-nul-tolerant,100,		s	"extR"
 result,no-nul-tolerant,101,	nested  [5Plain] 
 result,no-nul-tolerant,102,		f	0.5
-state,no-nul-tolerant,1,1,1,0,4Root=0;5Plain=0;Leaf=2;LeafB=3
+state,no-nul-tolerant,1,1,1,0,4Root=?;5Plain=?;Leaf=?;LeafB=?
 doc,no-plainp-tolerant,{"root":{"_version_4Root":0	"b":true	"i":-7	"d":0.1	"f":0.33333334	"c":65	"u":4000000000	"s":"hi there"	"ul":5000000000	"ull":12345678901234567890	"mode":"fast!"	"vec":[1	-2.5]	"arr":[0.5	1e-7	123456789]	"lst":[4	5]	"pr":{"first":3	"second":-0.75}	"cx":{"real":1	"imag":-2}	"mp":[{"first":1	"second":"a"}	{"first":2	"second":"b"}]	"um":[{"first":7	"second":0.5}]	"us":[11]	"grid":[[1]	[2	3]	[]]	"leafs":[{"_type":"Leaf"	"_object_ID":1000000001	"_version_Leaf":2	"x":0.125	"n":1	"s":"leafA"}	{"_type":"Leaf"	"_object_ID":1000000002	"x":-4	"n":2	"s":"leafB"}	{"_type":"Leaf"	"_reference_ID":1000000001}]	"sp":{"_type":"Leaf"	"_reference_ID":1000000001}	"raw":{"_type":"Leaf"	"_object_ID":1000000003	"x":3.75	"n":3	"s":"free"}	"nul":{"_reference_ID":0}	"nested":{"f":0.5}	"tracked":{"_object_ID":1000000005	"x":2.5	"n":4	"s":"tracked"}	"trackref":{"_type":"Leaf"	"_reference_ID":1000000005}	"poly":{"_type":"LeafB"	"_object_ID":1000000006	"_version_LeafB":3	"x":6	"n":6	"s":"polyB"	"k":5}	"ext":{"_type":"Leaf"	"_external_ID":55}}}
 set,no-plainp-tolerant,1,1,1,1,55=extR
 result,no-plainp-tolerant,0,root  [4Root] 
@@ -1675,7 +1675,7 @@ result,no-plainp-tolerant,98,		n	8
 result,no-plainp-tolerant,99,		s	"extR"
 result,no-plainp-tolerant,100,	nested  [5Plain] 
 result,no-plainp-tolerant,101,		f	0.5
-state,no-plainp-tolerant,1,1,1,0,4Root=0;5Plain=15;Leaf=2;LeafB=3
+state,no-plainp-tolerant,1,1,1,0,4Root=?;5Plain=?;Leaf=?;LeafB=?
 doc,no-tracked-tolerant,{"root":{"_version_4Root":0	"b":true	"i":-7	"d":0.1	"f":0.33333334	"c":65	"u":4000000000	"s":"hi there"	"ul":5000000000	"ull":12345678901234567890	"mode":"fast!"	"vec":[1	-2.5]	"arr":[0.5	1e-7	123456789]	"lst":[4	5]	"pr":{"first":3	"second":-0.75}	"cx":{"real":1	"imag":-2}	"mp":[{"first":1	"second":"a"}	{"first":2	"second":"b"}]	"um":[{"first":7	"second":0.5}]	"us":[11]	"grid":[[1]	[2	3]	[]]	"leafs":[{"_type":"Leaf"	"_object_ID":1000000001	"_version_Leaf":2	"x":0.125	"n":1	"s":"leafA"}	{"_type":"Leaf"	"_object_ID":1000000002	"x":-4	"n":2	"s":"leafB"}	{"_type":"Leaf"	"_reference_ID":1000000001}]	"sp":{"_type":"Leaf"	"_reference_ID":1000000001}	"raw":{"_type":"Leaf"	"_object_ID":1000000003	"x":3.75	"n":3	"s":"free"}	"nul":{"_reference_ID":0}	"plainp":{"_object_ID":1000000004	"_version_5Plain":0	"f":-8}	"nested":{"f":0.5}	"trackref":{"_type":"Leaf"	"_reference_ID":1000000005}	"poly":{"_type":"LeafB"	"_object_ID":1000000006	"_version_LeafB":3	"x":6	"n":6	"s":"polyB"	"k":5}	"ext":{"_type":"Leaf"	"_external_ID":55}}}
 set,no-tracked-tolerant,1,1,1,1,55=extR
 reject,no-tracked-tolerant,In object 'trackref' the _reference_ID 1000000005 is not a valid number.
@@ -1784,7 +1784,7 @@ result,no-trackref-tolerant,99,		n	8
 result,no-trackref-tolerant,100,		s	"extR"
 result,no-trackref-tolerant,101,	nested  [5Plain] 
 result,no-trackref-tolerant,102,		f	0.5
-state,no-trackref-tolerant,1,1,1,0,4Root=0;5Plain=0;Leaf=2;LeafB=3
+state,no-trackref-tolerant,1,1,1,0,4Root=?;5Plain=?;Leaf=?;LeafB=?
 doc,no-poly-tolerant,{"root":{"_version_4Root":0	"b":true	"i":-7	"d":0.1	"f":0.33333334	"c":65	"u":4000000000	"s":"hi there"	"ul":5000000000	"ull":12345678901234567890	"mode":"fast!"	"vec":[1	-2.5]	"arr":[0.5	1e-7	123456789]	"lst":[4	5]	"pr":{"first":3	"second":-0.75}	"cx":{"real":1	"imag":-2}	"mp":[{"first":1	"second":"a"}	{"first":2	"second":"b"}]	"um":[{"first":7	"second":0.5}]	"us":[11]	"grid":[[1]	[2	3]	[]]	"leafs":[{"_type":"Leaf"	"_object_ID":1000000001	"_version_Leaf":2	"x":0.125	"n":1	"s":"leafA"}	{"_type":"Leaf"	"_object_ID":1000000002	"x":-4	"n":2	"s":"leafB"}	{"_type":"Leaf"	"_reference_ID":1000000001}]	"sp":{"_type":"Leaf"	"_reference_ID":1000000001}	"raw":{"_type":"Leaf"	"_object_ID":1000000003	"x":3.75	"n":3	"s":"free"}	"nul":{"_reference_ID":0}	"plainp":{"_object_ID":1000000004	"_version_5Plain":0	"f":-8}	"tracked":{"_object_ID":1000000005	"x":2.5	"n":4	"s":"tracked"}	"trackref":{"_type":"Leaf"	"_reference_ID":1000000005}	"nested":{"f":0.5}	"ext":{"_type":"Leaf"	"_external_ID":55}}}
 set,no-poly-tolerant,1,1,1,1,55=extR
 result,no-poly-tolerant,0,root  [4Root] 
@@ -1886,7 +1886,7 @@ result,no-poly-tolerant,95,		n	8
 result,no-poly-tolerant,96,		s	"extR"
 result,no-poly-tolerant,97,	nested  [5Plain] 
 result,no-poly-tolerant,98,		f	0.5
-state,no-poly-tolerant,1,1,1,0,4Root=0;5Plain=0;Leaf=2
+state,no-poly-tolerant,1,1,1,0,4Root=?;5Plain=?;Leaf=?
 doc,no-ext-tolerant,{"root":{"_version_4Root":0	"b":true	"i":-7	"d":0.1	"f":0.33333334	"c":65	"u":4000000000	"s":"hi there"	"ul":5000000000	"ull":12345678901234567890	"mode":"fast!"	"vec":[1	-2.5]	"arr":[0.5	1e-7	123456789]	"lst":[4	5]	"pr":{"first":3	"second":-0.75}	"cx":{"real":1	"imag":-2}	"mp":[{"first":1	"second":"a"}	{"first":2	"second":"b"}]	"um":[{"first":7	"second":0.5}]	"us":[11]	"grid":[[1]	[2	3]	[]]	"leafs":[{"_type":"Leaf"	"_object_ID":1000000001	"_version_Leaf":2	"x":0.125	"n":1	"s":"leafA"}	{"_type":"Leaf"	"_object_ID":1000000002	"x":-4	"n":2	"s":"leafB"}	{"_type":"Leaf"	"_reference_ID":1000000001}]	"sp":{"_type":"Leaf"	"_reference_ID":1000000001}	"raw":{"_type":"Leaf"	"_object_ID":1000000003	"x":3.75	"n":3	"s":"free"}	"nul":{"_reference_ID":0}	"plainp":{"_object_ID":1000000004	"_version_5Plain":0	"f":-8}	"tracked":{"_object_ID":1000000005	"x":2.5	"n":4	"s":"tracked"}	"trackref":{"_type":"Leaf"	"_reference_ID":1000000005}	"poly":{"_type":"LeafB"	"_object_ID":1000000006	"_version_LeafB":3	"x":6	"n":6	"s":"polyB"	"k":5}	"nested":{"f":0.5}}}
 set,no-ext-tolerant,1,1,1,1,55=extR
 result,no-ext-tolerant,0,root  [4Root] 
@@ -1989,7 +1989,7 @@ result,no-ext-tolerant,96,		k	5
 result,no-ext-tolerant,97,	ext-> [4Leaf]
 result,no-ext-tolerant,98,	nested  [5Plain] 
 result,no-ext-tolerant,99,		f	0.5
-state,no-ext-tolerant,1,1,1,0,4Root=0;5Plain=0;Leaf=2;LeafB=3
+state,no-ext-tolerant,1,1,1,0,4Root=?;5Plain=?;Leaf=?;LeafB=?
 doc,no-nested-tolerant,{"root":{"_version_4Root":0	"b":true	"i":-7	"d":0.1	"f":0.33333334	"c":65	"u":4000000000	"s":"hi there"	"ul":5000000000	"ull":12345678901234567890	"mode":"fast!"	"vec":[1	-2.5]	"arr":[0.5	1e-7	123456789]	"lst":[4	5]	"pr":{"first":3	"second":-0.75}	"cx":{"real":1	"imag":-2}	"mp":[{"first":1	"second":"a"}	{"first":2	"second":"b"}]	"um":[{"first":7	"second":0.5}]	"us":[11]	"grid":[[1]	[2	3]	[]]	"leafs":[{"_type":"Leaf"	"_object_ID":1000000001	"_version_Leaf":2	"x":0.125	"n":1	"s":"leafA"}	{"_type":"Leaf"	"_object_ID":1000000002	"x":-4	"n":2	"s":"leafB"}	{"_type":"Leaf"	"_reference_ID":1000000001}]	"sp":{"_type":"Leaf"	"_reference_ID":1000000001}	"raw":{"_type":"Leaf"	"_object_ID":1000000003	"x":3.75	"n":3	"s":"free"}	"nul":{"_reference_ID":0}	"plainp":{"_object_ID":1000000004	"_version_5Plain":0	"f":-8}	"tracked":{"_object_ID":1000000005	"x":2.5	"n":4	"s":"tracked"}	"trackref":{"_type":"Leaf"	"_reference_ID":1000000005}	"poly":{"_type":"LeafB"	"_object_ID":1000000006	"_version_LeafB":3	"x":6	"n":6	"s":"polyB"	"k":5}	"ext":{"_type":"Leaf"	"_external_ID":55}}}
 set,no-nested-tolerant,1,1,1,1,55=extR
 result,no-nested-tolerant,0,root  [4Root] 
@@ -2095,7 +2095,7 @@ result,no-nested-tolerant,99,		n	8
 result,no-nested-tolerant,100,		s	"extR"
 result,no-nested-tolerant,101,	nested  [5Plain] 
 result,no-nested-tolerant,102,		f	0.25
-state,no-nested-tolerant,1,1,1,0,4Root=0;5Plain=0;Leaf=2;LeafB=3
+state,no-nested-tolerant,1,1,1,0,4Root=?;5Plain=?;Leaf=?;LeafB=?
 doc,no-mode-tolerant,{"root":{"_version_4Root":0	"b":true	"i":-7	"d":0.1	"f":0.33333334	"c":65	"u":4000000000	"s":"hi there"	"ul":5000000000	"ull":12345678901234567890	"nested":{"f":0.5}	"vec":[1	-2.5]	"arr":[0.5	1e-7	123456789]	"lst":[4	5]	"pr":{"first":3	"second":-0.75}	"cx":{"real":1	"imag":-2}	"mp":[{"first":1	"second":"a"}	{"first":2	"second":"b"}]	"um":[{"first":7	"second":0.5}]	"us":[11]	"grid":[[1]	[2	3]	[]]	"leafs":[{"_type":"Leaf"	"_object_ID":1000000001	"_version_Leaf":2	"x":0.125	"n":1	"s":"leafA"}	{"_type":"Leaf"	"_object_ID":1000000002	"x":-4	"n":2	"s":"leafB"}	{"_type":"Leaf"	"_reference_ID":1000000001}]	"sp":{"_type":"Leaf"	"_reference_ID":1000000001}	"raw":{"_type":"Leaf"	"_object_ID":1000000003	"x":3.75	"n":3	"s":"free"}	"nul":{"_reference_ID":0}	"plainp":{"_object_ID":1000000004	"_version_5Plain":0	"f":-8}	"tracked":{"_object_ID":1000000005	"x":2.5	"n":4	"s":"tracked"}	"trackref":{"_type":"Leaf"	"_reference_ID":1000000005}	"poly":{"_type":"LeafB"	"_object_ID":1000000006	"_version_LeafB":3	"x":6	"n":6	"s":"polyB"	"k":5}	"ext":{"_type":"Leaf"	"_external_ID":55}}}
 set,no-mode-tolerant,1,1,1,1,55=extR
 result,no-mode-tolerant,0,root  [4Root] 
@@ -2201,7 +2201,7 @@ result,no-mode-tolerant,99,		n	8
 result,no-mode-tolerant,100,		s	"extR"
 result,no-mode-tolerant,101,	nested  [5Plain] 
 result,no-mode-tolerant,102,		f	0.5
-state,no-mode-tolerant,1,1,1,0,4Root=0;5Plain=0;Leaf=2;LeafB=3
+state,no-mode-tolerant,1,1,1,0,4Root=?;5Plain=?;Leaf=?;LeafB=?
 doc,no-s-tolerant,{"root":{"_version_4Root":0	"b":true	"i":-7	"d":0.1	"f":0.33333334	"c":65	"u":4000000000	"nested":{"f":0.5}	"ul":5000000000	"ull":12345678901234567890	"mode":"fast!"	"vec":[1	-2.5]	"arr":[0.5	1e-7	123456789]	"lst":[4	5]	"pr":{"first":3	"second":-0.75}	"cx":{"real":1	"imag":-2}	"mp":[{"first":1	"second":"a"}	{"first":2	"second":"b"}]	"um":[{"first":7	"second":0.5}]	"us":[11]	"grid":[[1]	[2	3]	[]]	"leafs":[{"_type":"Leaf"	"_object_ID":1000000001	"_version_Leaf":2	"x":0.125	"n":1	"s":"leafA"}	{"_type":"Leaf"	"_object_ID":1000000002	"x":-4	"n":2	"s":"leafB"}	{"_type":"Leaf"	"_reference_ID":1000000001}]	"sp":{"_type":"Leaf"	"_reference_ID":1000000001}	"raw":{"_type":"Leaf"	"_object_ID":1000000003	"x":3.75	"n":3	"s":"free"}	"nul":{"_reference_ID":0}	"plainp":{"_object_ID":1000000004	"_version_5Plain":0	"f":-8}	"tracked":{"_object_ID":1000000005	"x":2.5	"n":4	"s":"tracked"}	"trackref":{"_type":"Leaf"	"_reference_ID":1000000005}	"poly":{"_type":"LeafB"	"_object_ID":1000000006	"_version_LeafB":3	"x":6	"n":6	"s":"polyB"	"k":5}	"ext":{"_type":"Leaf"	"_external_ID":55}}}
 set,no-s-tolerant,1,1,1,1,55=extR
 result,no-s-tolerant,0,root  [4Root] 
@@ -2307,7 +2307,7 @@ result,no-s-tolerant,99,		n	8
 result,no-s-tolerant,100,		s	"extR"
 result,no-s-tolerant,101,	nested  [5Plain] 
 result,no-s-tolerant,102,		f	0.5
-state,no-s-tolerant,1,1,1,0,4Root=0;5Plain=0;Leaf=2;LeafB=3
+state,no-s-tolerant,1,1,1,0,4Root=?;5Plain=?;Leaf=?;LeafB=?
 doc,no-ull-tolerant,{"root":{"_version_4Root":0	"b":true	"i":-7	"d":0.1	"f":0.33333334	"c":65	"u":4000000000	"s":"hi there"	"ul":5000000000	"nested":{"f":0.5}	"mode":"fast!"	"vec":[1	-2.5]	"arr":[0.5	1e-7	123456789]	"lst":[4	5]	"pr":{"first":3	"second":-0.75}	"cx":{"real":1	"imag":-2}	"mp":[{"first":1	"second":"a"}	{"first":2	"second":"b"}]	"um":[{"first":7	"second":0.5}]	"us":[11]	"grid":[[1]	[2	3]	[]]	"leafs":[{"_type":"Leaf"	"_object_ID":1000000001	"_version_Leaf":2	"x":0.125	"n":1	"s":"leafA"}	{"_type":"Leaf"	"_object_ID":1000000002	"x":-4	"n":2	"s":"leafB"}	{"_type":"Leaf"	"_reference_ID":1000000001}]	"sp":{"_type":"Leaf"	"_reference_ID":1000000001}	"raw":{"_type":"Leaf"	"_object_ID":1000000003	"x":3.75	"n":3	"s":"free"}	"nul":{"_reference_ID":0}	"plainp":{"_object_ID":1000000004	"_version_5Plain":0	"f":-8}	"tracked":{"_object_ID":1000000005	"x":2.5	"n":4	"s":"tracked"}	"trackref":{"_type":"Leaf"	"_reference_ID":1000000005}	"poly":{"_type":"LeafB"	"_object_ID":1000000006	"_version_LeafB":3	"x":6	"n":6	"s":"polyB"	"k":5}	"ext":{"_type":"Leaf"	"_external_ID":55}}}
 set,no-ull-tolerant,1,1,1,1,55=extR
 result,no-ull-tolerant,0,root  [4Root] 
@@ -2413,7 +2413,7 @@ result,no-ull-tolerant,99,		n	8
 result,no-ull-tolerant,100,		s	"extR"
 result,no-ull-tolerant,101,	nested  [5Plain] 
 result,no-ull-tolerant,102,		f	0.5
-state,no-ull-tolerant,1,1,1,0,4Root=0;5Plain=0;Leaf=2;LeafB=3
+state,no-ull-tolerant,1,1,1,0,4Root=?;5Plain=?;Leaf=?;LeafB=?
 doc,no-version-strict,{"root":{"nested":{"f":0.5}	"b":true	"i":-7	"d":0.1	"f":0.33333334	"c":65	"u":4000000000	"s":"hi there"	"ul":5000000000	"ull":12345678901234567890	"mode":"fast!"	"vec":[1	-2.5]	"arr":[0.5	1e-7	123456789]	"lst":[4	5]	"pr":{"first":3	"second":-0.75}	"cx":{"real":1	"imag":-2}	"mp":[{"first":1	"second":"a"}	{"first":2	"second":"b"}]	"um":[{"first":7	"second":0.5}]	"us":[11]	"grid":[[1]	[2	3]	[]]	"leafs":[{"_type":"Leaf"	"_object_ID":1000000001	"_version_Leaf":2	"x":0.125	"n":1	"s":"leafA"}	{"_type":"Leaf"	"_object_ID":1000000002	"x":-4	"n":2	"s":"leafB"}	{"_type":"Leaf"	"_reference_ID":1000000001}]	"sp":{"_type":"Leaf"	"_reference_ID":1000000001}	"raw":{"_type":"Leaf"	"_object_ID":1000000003	"x":3.75	"n":3	"s":"free"}	"nul":{"_reference_ID":0}	"plainp":{"_object_ID":1000000004	"_version_5Plain":0	"f":-8}	"tracked":{"_object_ID":1000000005	"x":2.5	"n":4	"s":"tracked"}	"trackref":{"_type":"Leaf"	"_reference_ID":1000000005}	"poly":{"_type":"LeafB"	"_object_ID":1000000006	"_version_LeafB":3	"x":6	"n":6	"s":"polyB"	"k":5}	"ext":{"_type":"Leaf"	"_external_ID":55}}}
 set,no-version-strict,0,1,1,1,55=extR
 reject,no-version-strict,Cannot find '_version_4Root'
@@ -2522,7 +2522,7 @@ result,no-version-tolerant,99,		n	8
 result,no-version-tolerant,100,		s	"extR"
 result,no-version-tolerant,101,	nested  [5Plain] 
 result,no-version-tolerant,102,		f	0.5
-state,no-version-tolerant,1,1,1,0,4Root=14;5Plain=0;Leaf=2;LeafB=3
+state,no-version-tolerant,1,1,1,0,4Root=?;5Plain=?;Leaf=?;LeafB=?
 doc,no-version-unversioned,{"root":{"nested":{"f":0.5}	"b":true	"i":-7	"d":0.1	"f":0.33333334	"c":65	"u":4000000000	"s":"hi there"	"ul":5000000000	"ull":12345678901234567890	"mode":"fast!"	"vec":[1	-2.5]	"arr":[0.5	1e-7	123456789]	"lst":[4	5]	"pr":{"first":3	"second":-0.75}	"cx":{"real":1	"imag":-2}	"mp":[{"first":1	"second":"a"}	{"first":2	"second":"b"}]	"um":[{"first":7	"second":0.5}]	"us":[11]	"grid":[[1]	[2	3]	[]]	"leafs":[{"_type":"Leaf"	"_object_ID":1000000001	"_version_Leaf":2	"x":0.125	"n":1	"s":"leafA"}	{"_type":"Leaf"	"_object_ID":1000000002	"x":-4	"n":2	"s":"leafB"}	{"_type":"Leaf"	"_reference_ID":1000000001}]	"sp":{"_type":"Leaf"	"_reference_ID":1000000001}	"raw":{"_type":"Leaf"	"_object_ID":1000000003	"x":3.75	"n":3	"s":"free"}	"nul":{"_reference_ID":0}	"plainp":{"_object_ID":1000000004	"_version_5Plain":0	"f":-8}	"tracked":{"_object_ID":1000000005	"x":2.5	"n":4	"s":"tracked"}	"trackref":{"_type":"Leaf"	"_reference_ID":1000000005}	"poly":{"_type":"LeafB"	"_object_ID":1000000006	"_version_LeafB":3	"x":6	"n":6	"s":"polyB"	"k":5}	"ext":{"_type":"Leaf"	"_external_ID":55}}}
 set,no-version-unversioned,0,0,1,1,55=extR
 result,no-version-unversioned,0,root  [4Root] 
@@ -3031,7 +3031,7 @@ result,leaf-no-n-tolerant,99,		n	8
 result,leaf-no-n-tolerant,100,		s	"extR"
 result,leaf-no-n-tolerant,101,	nested  [5Plain] 
 result,leaf-no-n-tolerant,102,		f	0.5
-state,leaf-no-n-tolerant,1,1,1,0,4Root=0;5Plain=0;Leaf=2;LeafB=3
+state,leaf-no-n-tolerant,1,1,1,0,4Root=?;5Plain=?;Leaf=?;LeafB=?
 doc,leaf-no-n-strict,{"root":{"_version_4Root":0	"b":true	"i":-7	"d":0.1	"f":0.33333334	"c":65	"u":4000000000	"s":"hi there"	"ul":5000000000	"ull":12345678901234567890	"mode":"fast!"	"vec":[1	-2.5]	"arr":[0.5	1e-7	123456789]	"lst":[4	5]	"pr":{"first":3	"second":-0.75}	"cx":{"real":1	"imag":-2}	"mp":[{"first":1	"second":"a"}	{"first":2	"second":"b"}]	"um":[{"first":7	"second":0.5}]	"us":[11]	"grid":[[1]	[2	3]	[]]	"leafs":[{"_type":"Leaf"	"_object_ID":1000000001	"_version_Leaf":2	"x":0.125	"n":1	"s":"leafA"}	{"_type":"Leaf"	"_object_ID":1000000002	"x":-4	"s":"leafB"}	{"_type":"Leaf"	"_reference_ID":1000000001}]	"sp":{"_type":"Leaf"	"_reference_ID":1000000001}	"raw":{"_type":"Leaf"	"_object_ID":1000000003	"x":3.75	"n":3	"s":"free"}	"nul":{"_reference_ID":0}	"plainp":{"_object_ID":1000000004	"_version_5Plain":0	"f":-8}	"tracked":{"_object_ID":1000000005	"x":2.5	"n":4	"s":"tracked"}	"trackref":{"_type":"Leaf"	"_reference_ID":1000000005}	"poly":{"_type":"LeafB"	"_object_ID":1000000006	"_version_LeafB":3	"x":6	"n":6	"s":"polyB"	"k":5}	"ext":{"_type":"Leaf"	"_external_ID":55}	"nested":{"f":0.5}}}
 set,leaf-no-n-strict,0,1,1,1,55=extR
 reject,leaf-no-n-strict,Cannot find 'n'
@@ -5612,7 +5612,7 @@ result,sp-leafb-no-k-tolerant,103,		n	8
 result,sp-leafb-no-k-tolerant,104,		s	"extR"
 result,sp-leafb-no-k-tolerant,105,	nested  [5Plain] 
 result,sp-leafb-no-k-tolerant,106,		f	0.5
-state,sp-leafb-no-k-tolerant,1,1,1,0,4Root=0;5Plain=0;Leaf=2;LeafB=3
+state,sp-leafb-no-k-tolerant,1,1,1,0,4Root=?;5Plain=?;Leaf=?;LeafB=?
 doc,sp-duplicate-id,{"root":{"_version_4Root":0	"b":true	"i":-7	"d":0.1	"f":0.33333334	"c":65	"u":4000000000	"s":"hi there"	"ul":5000000000	"ull":12345678901234567890	"mode":"fast!"	"vec":[1	-2.5]	"arr":[0.5	1e-7	123456789]	"lst":[4	5]	"pr":{"first":3	"second":-0.75}	"cx":{"real":1	"imag":-2}	"mp":[{"first":1	"second":"a"}	{"first":2	"second":"b"}]	"um":[{"first":7	"second":0.5}]	"us":[11]	"grid":[[1]	[2	3]	[]]	"leafs":[{"_type":"Leaf"	"_object_ID":1000000001	"_version_Leaf":2	"x":0.125	"n":1	"s":"leafA"}	{"_type":"Leaf"	"_object_ID":1000000002	"x":-4	"n":2	"s":"leafB"}	{"_type":"Leaf"	"_reference_ID":1000000001}]	"sp":{"_type":"Leaf"	"_object_ID":1000000001	"x":0.75	"n":12	"s":"new"}	"raw":{"_type":"Leaf"	"_object_ID":1000000003	"x":3.75	"n":3	"s":"free"}	"nul":{"_reference_ID":0}	"plainp":{"_object_ID":1000000004	"_version_5Plain":0	"f":-8}	"tracked":{"_object_ID":1000000005	"x":2.5	"n":4	"s":"tracked"}	"trackref":{"_type":"Leaf"	"_reference_ID":1000000005}	"poly":{"_type":"LeafB"	"_object_ID":1000000006	"_version_LeafB":3	"x":6	"n":6	"s":"polyB"	"k":5}	"ext":{"_type":"Leaf"	"_external_ID":55}	"nested":{"f":0.5}}}
 set,sp-duplicate-id,0,1,1,1,55=extR
 reject,sp-duplicate-id,Expected to create a new object from pointer, but was already created.
@@ -5936,7 +5936,7 @@ result,conflict-tolerant,99,		n	8
 result,conflict-tolerant,100,		s	"extR"
 result,conflict-tolerant,101,	nested  [5Plain] 
 result,conflict-tolerant,102,		f	0.5
-state,conflict-tolerant,1,1,1,1,4Root=0;5Plain=0;Leaf=2;LeafB=3
+state,conflict-tolerant,1,1,1,1,4Root=?;5Plain=?;Leaf=?;LeafB=?
 doc,not-object,[1]
 set,not-object,0,1,1,1,
 reject,not-object,ERROR: the file is not a valid JSON document

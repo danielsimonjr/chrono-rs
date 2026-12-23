@@ -138,21 +138,23 @@ fn documents_read_as_the_compiled_chachivein_json_reads_them() {
                     "{}",
                     c.name
                 );
-                // Clustered versions: the compiled reader records an indeterminate int
-                // for a tolerated missing token, recorded here as None.
-                let expected: HashMap<&str, i32> = s[4]
+                // Clustered versions; the reference prints "?" when missing tokens are
+                // tolerated, since a missing token records an indeterminate int there (None
+                // here).
+                let expected: HashMap<&str, Option<i32>> = s[4]
                     .split(';')
                     .filter(|e| !e.is_empty())
                     .map(|e| {
                         let (k, v) = e.split_once('=').unwrap();
-                        (k, v.parse().unwrap())
+                        (k, v.parse().ok())
                     })
                     .collect();
                 let got = reader.class_versions();
                 assert_eq!(got.len(), expected.len(), "{}", c.name);
                 for (class, version) in got {
-                    if let Some(v) = version {
-                        assert_eq!(expected[class.as_str()], *v, "{} {class}", c.name);
+                    let want = expected[class.as_str()];
+                    if want.is_some() {
+                        assert_eq!(want, *version, "{} {class}", c.name);
                     }
                 }
             }

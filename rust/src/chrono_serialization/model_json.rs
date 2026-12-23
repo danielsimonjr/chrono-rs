@@ -35,6 +35,7 @@ fn int<T: TryFrom<i64>>(j: Option<&Json>, what: &str) -> Result<T, String> {
 
 fn u64_value(j: Option<&Json>) -> Result<u64, String> {
     match j {
+        Some(Json::UInt(u)) => Ok(*u),
         Some(Json::Str(s)) if !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit()) => s
             .parse()
             .map_err(|_| "a 64-bit value is out of range".into()),

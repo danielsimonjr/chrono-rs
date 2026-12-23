@@ -19,7 +19,8 @@
 #   result: case, line index and the ChArchiveOutASCII line of the object read
 #   state: case, CanTolerateMissingTokens, the value TryTolerateMissingTokens
 #          returned, GetTolerateMissingTokens, GetCounterExternalConflictRebind and
-#          the class versions read as class=version separated by ';'
+#          the class versions read as class=version separated by ';' (version "?" when
+#          missing tokens are tolerated)
 #   reject: case and the exception text
 #   binary: CanTolerateMissingTokens of ChArchiveInBinary
 set -euo pipefail
@@ -269,13 +270,15 @@ static std::string text(const Doc& d) {
 
 struct In : ChArchiveInJSON {
     using ChArchiveInJSON::ChArchiveInJSON;
-    std::string versions() {
+    // With missing tokens tolerated, a version whose token is missing is an uninitialized int
+    // (ChArchive.cpp:68): the versions are then printed as "?".
+    std::string versions(bool tolerate) {
         std::map<std::string, int> sorted;
         for (auto& [t, v] : class_versions)
             sorted[ChClassFactory::IsClassRegistered(t) ? ChClassFactory::GetClassTagName(t) : std::string(t.name())] = v;
         std::string o;
         for (auto& [k, v] : sorted)
-            o += (o.empty() ? "" : ";") + k + "=" + std::to_string(v);
+            o += (o.empty() ? "" : ";") + k + "=" + (tolerate ? std::string("?") : std::to_string(v));
         return o;
     }
 };
@@ -486,7 +489,7 @@ int main() {
             while (std::getline(lines, line))
                 std::printf("result,%s,%d,%s\n", c.name.c_str(), k++, line.c_str());
             std::printf("state,%s,%d,%d,%d,%d,%s\n", c.name.c_str(), ar.CanTolerateMissingTokens(), tried,
-                        ar.GetTolerateMissingTokens(), ar.GetCounterExternalConflictRebind(), ar.versions().c_str());
+                        ar.GetTolerateMissingTokens(), ar.GetCounterExternalConflictRebind(), ar.versions(c.tolerate).c_str());
         } catch (const std::exception& e) {
             std::string what = e.what();
             for (auto& ch : what)

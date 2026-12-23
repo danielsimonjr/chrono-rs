@@ -36,6 +36,10 @@ use std::collections::HashMap;
 /// values read and their ChArchiveOutASCII text stay below 96 MiB of Wasm memory.
 pub const MAX_DOCUMENT: usize = 1 << 20;
 
+/// Most values that one read adds to the model (items read and copies of templates): with
+/// the largest model of a 4 MiB input and its copy, they stay below 96 MiB of Wasm memory.
+pub const MAX_READ_VALUES: usize = 1 << 18;
+
 /// The reader state of `ChArchive` and `ChArchiveIn` that a read changes.
 #[derive(Clone, Debug, Default)]
 struct Maps {
@@ -181,9 +185,9 @@ impl ArchiveIn {
     }
 
     /// `archive_in >> CHNVP(value, name)` with the document level `level`. The model must
-    /// hold the objects that the values name ([Archive::validate]) and at most
-    /// [MAX_VALUES] values when the read ends, and the read visits at most [MAX_STEPS]
-    /// values.
+    /// hold the objects that the values name ([Archive::validate]); the read adds at most
+    /// [MAX_READ_VALUES] values, leaves at most [MAX_VALUES], and visits at most
+    /// [MAX_STEPS] values.
     pub fn read(
         &mut self,
         archive: &mut Archive,
@@ -200,7 +204,7 @@ impl ArchiveIn {
         let before = archive.clone();
         let maps = self.maps.clone();
         self.steps = 0;
-        self.budget = MAX_VALUES - archive.size();
+        self.budget = (MAX_VALUES - archive.size()).min(MAX_READ_VALUES);
         let mut v = value.value.clone();
         let result = match self.find(level, &value.name) {
             Ok(Some(node)) => self

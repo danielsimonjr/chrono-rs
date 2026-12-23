@@ -727,3 +727,18 @@ fn enum_mappers_and_flags_as_the_compiled_mapper_class() {
         .unwrap();
     assert_eq!(shallowvec.flags, NVP_SHALLOWCONTAINER);
 }
+
+#[test]
+fn json_models_keep_64_bit_values_above_i64() {
+    // A number above i64::MAX is exact as a decimal string or as a JSON number.
+    for value in ["\"18446744073709551615\"", "18446744073709551615"] {
+        let text = format!(
+            "{{\"objects\":[{{\"type\":\"R\",\"members\":[{{\"name\":\"u\",\"kind\":\"unsigned_long_long\",\"value\":{value}}}]}}],\"root\":0}}"
+        );
+        let (archive, _) = archive_from_json(&text).unwrap();
+        assert_eq!(
+            archive.objects[0].members[0].value,
+            Value::UnsignedLongLong(u64::MAX)
+        );
+    }
+}
