@@ -1,0 +1,17 @@
+name	line	rust	js	evidence
+ChElementGeneric	31	missing — no shared element interface; concrete elements in rust/src/tetra.rs, rust/src/hexa.rs and others	missing — an abstract base without numbers of its own	missing — an abstract base without numbers of its own
+ChElementGeneric()	33	missing — an abstract base without numbers of its own	missing — an abstract base without numbers of its own	missing — an abstract base without numbers of its own
+~ChElementGeneric()	34	missing — a destructor	missing — a destructor	missing — a destructor
+SupportsCheckpoint()	37	missing — no checkpoint of FEA elements	missing — no checkpoint	missing — no checkpoint
+Kstiffness()	40	per element family, e.g. rust/src/hexa.rs stiffness	createHexahedra element stiffness	rust/tests/fea_hexa.rs
+Update()	44	missing — the generic element helpers of the C++ solver; Rust elements assemble their own residuals	missing — assembly interface	missing — assembly interface
+EleIntLoadResidual_F()	52	missing — the generic element helpers of the C++ solver; Rust elements assemble their own residuals	missing — assembly interface	missing — assembly interface
+EleIntLoadResidual_Mv()	58	missing — the generic element helpers of the C++ solver; Rust elements assemble their own residuals	missing — assembly interface	missing — assembly interface
+EleIntLoadLumpedMass_Md()	64	missing — the generic element helpers of the C++ solver; Rust elements assemble their own residuals	missing — assembly interface	missing — assembly interface
+EleIntLoadResidual_F_gravity()	71	rust/src/element_load.rs Gravity and the gravity terms of each element family	createElementLoads().tetraGravity	rust/tests/fea_gravity.rs
+ComputeGravityForces()	78	rust/src/element_load.rs Gravity::tetra_forces	createElementLoads().tetraGravity	rust/tests/fea_element_load.rs
+ComputeMmatrixGlobal()	83	rust/src/shell_ancf.rs mass_matrix, per element family	missing — per element family	rust/tests/fea_ancf_shell.rs
+InjectKRMMatrices()	88	missing — the generic element helpers of the C++ solver; Rust elements assemble their own residuals	missing — assembly interface	missing — assembly interface
+LoadKRMMatrices()	95	missing — the generic element helpers of the C++ solver; Rust elements assemble their own residuals	missing — assembly interface	missing — assembly interface
+VariablesFbLoadInternalForces()	98	missing — the generic element helpers of the C++ solver; Rust elements assemble their own residuals	missing — assembly interface	missing — assembly interface
+VariablesFbIncrementMq()	101	missing — the generic element helpers of the C++ solver; Rust elements assemble their own residuals	missing — assembly interface	missing — assembly interface

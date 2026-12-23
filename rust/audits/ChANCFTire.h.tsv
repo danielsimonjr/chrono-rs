@@ -1,0 +1,9 @@
+name	line	rust	js	evidence
+ChANCFTire()	35	rust/src/tire_fea.rs TireSpec	createFeaTire	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — ANCF tires.
+~ChANCFTire()	37	rust/src/tire_fea.rs drop	createFeaTire	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Automatic cleanup.
+GetTemplateName()	40	missing	missing	missing
+CreatePressureLoad()	53	rust/src/tire_fea/analysis.rs pressure_forces	createFeaTire pressure	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — 150 kPa, two Gauss points.
+CreateContactSurface()	56	missing — contact surfaces of the fea lane are not used	missing	missing
+CreateRimConnections()	59	rust/src/tire_fea/mesh.rs TireMesh::rim_nodes	createFeaTire links	missing — the links are not built in a system
+CreateMeshANCF4()	63	rust/src/tire_fea/mesh.rs build	createFeaTire build	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Tires 0, 5, 7 and 9.
+CreateMeshANCF8()	77	rust/src/tire_fea/mesh.rs build	createFeaTire build	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Tires 1 and 6.

@@ -18,17 +18,17 @@
 //! and are not ported.
 #![allow(clippy::needless_range_loop)] // Tensor indices are shared by several arrays.
 
+use crate::fea::rotutils;
 use crate::math::{Quat, Vec3};
 use linalg::{
     add, apply, apply_t, column, diagonal, from_quat, mul, outer, put, quat_from_rotation_vector,
     scale, star, sub, transpose, Matrix3, EYE3, ZERO3,
 };
 
-mod linalg;
+pub(crate) mod linalg;
 mod material;
 mod mesh;
 mod plasticity;
-mod rotation;
 
 pub use material::{Elasticity, Material, Matrix12, Strain12};
 pub use mesh::Mesh;
@@ -227,18 +227,18 @@ fn orientation(
         t_avg = add(&t_avg, t);
     }
     let t_avg = scale(&t_avg, 0.25);
-    let t_overline = rotation::rot(rotation::vec_rot(&t_avg));
+    let t_overline = rotutils::rot(rotutils::vec_rot(&t_avg));
     let t_overline_t = transpose(&t_overline);
-    let phi_n: [Vec3; 4] = std::array::from_fn(|i| rotation::vec_rot(&mul(&t_overline_t, &tn[i])));
+    let phi_n: [Vec3; 4] = std::array::from_fn(|i| rotutils::vec_rot(&mul(&t_overline_t, &tn[i])));
     let gamma_n: [Matrix3; 4] =
-        std::array::from_fn(|n| mul(&rotation::drot_inverse(phi_n[n]), &t_overline_t));
+        std::array::from_fn(|n| mul(&rotutils::drot_inverse(phi_n[n]), &t_overline_t));
     let xi_ip = xi_ip();
     let mut phi_ip = [Vec3::ZERO; 4];
     let mut t_ip = [ZERO3; 4];
     let mut phi_delta_ip = [[ZERO3; 4]; 4];
     for i in 0..4 {
         phi_ip[i] = interp(&phi_n, xi_ip[i]);
-        let (ri, gi) = rotation::rot_and_drot(phi_ip[i]);
+        let (ri, gi) = rotutils::rot_and_drot(phi_ip[i]);
         t_ip[i] = mul(&mul(&t_overline, &ri), &i_ta_ip[i]);
         let tg = mul(&t_overline, &gi);
         for n in 0..4 {
@@ -249,7 +249,7 @@ fn orientation(
     let mut phi_delta_a = [[ZERO3; 4]; 4];
     for i in 0..4 {
         let phi = interp(&phi_n, XI_A[i]);
-        let (ri, gi) = rotation::rot_and_drot(phi);
+        let (ri, gi) = rotutils::rot_and_drot(phi);
         t_a[i] = mul(&mul(&t_overline, &ri), &i_ta_a[i]);
         let tg = mul(&t_overline, &gi);
         for n in 0..4 {
@@ -281,12 +281,12 @@ fn curvature(o: &Orientation, l_ip: &[[[f64; 2]; 4]; 4]) -> Curvature {
     let mut kappa = [[[ZERO3; 4]; 2]; 4];
     for i in 0..4 {
         let [phi1, phi2] = interp_derivatives(&o.phi_n, &l_ip[i]);
-        let gamma = rotation::drot(o.phi_ip[i]);
+        let gamma = rotutils::drot(o.phi_ip[i]);
         let tg = mul(&o.t_overline, &gamma);
         k[i] = [apply(&tg, phi1), apply(&tg, phi2)];
         let tmp = [
-            mul(&o.t_overline, &rotation::elle(o.phi_ip[i], phi1)),
-            mul(&o.t_overline, &rotation::elle(o.phi_ip[i], phi2)),
+            mul(&o.t_overline, &rotutils::elle(o.phi_ip[i], phi1)),
+            mul(&o.t_overline, &rotutils::elle(o.phi_ip[i], phi2)),
         ];
         let l = shape_functions(xi_ip[i]);
         for n in 0..4 {

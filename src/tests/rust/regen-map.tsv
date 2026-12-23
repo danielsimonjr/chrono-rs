@@ -272,6 +272,12 @@ fea-envelope.csv	fea-bullet		envelope.csv
 fea-explicit.csv	fea-explicit		cpp.csv
 fea-gravity.csv	fea-gravity		cpp.csv
 fea-element-load.csv	fea-element-load		cpp.csv
+fea-node-bushing-step.csv	fea-node-bushing-step		fea-node-bushing-step.csv
+fea-node-loads.csv	fea-node-loads		fea-node-loads.csv
+fea-rotutils.csv	fea-rotutils		fea-rotutils.csv
+fea-lu.csv	fea-lu		fea-lu.csv
+fea-ffrf-rotation.csv	fea-ffrf-rotation		fea-ffrf-rotation.csv
+fea-ffrf-rotation.txt	fea-ffrf-rotation		fea-ffrf-rotation.txt
 fea-hexa-ancf-material.csv	fea-hexa-corot		hexa-ancf-material.csv
 fea-hexa20-mesh.csv	fea-hexa-corot		hexa20-mesh.csv
 fea-hexa20.csv	fea-hexa-corot		hexa20.csv
@@ -679,6 +685,7 @@ tire-rigid.csv	tire-rigid		rigid.csv
 tire-sweep.csv	tire-sweep		cpp.csv
 tire-tmeasy.csv	tire-tmeasy		cpp.csv
 tire-estimate-inertia.csv	tire-estimate-inertia		cpp.csv
+tire-fea.csv	tire-fea		tire-fea.csv
 tire-tmsimple.csv	tire-handling		tmsimple.csv
 track-bds.csv	track-drive	?	-
 track-belt.csv	track-drive	?	-
@@ -706,6 +713,9 @@ vehicle-cosim-dbp.csv	vehicle-cosim		vehicle-cosim-dbp.csv
 vehicle-cosim-other.csv	vehicle-cosim		vehicle-cosim-other.csv
 vehicle-cosim-rigid.csv	vehicle-cosim		vehicle-cosim-rigid.csv
 vehicle-cosim-scm.csv	vehicle-cosim		vehicle-cosim-scm.csv
+vehicle-cosim-viper.csv	vehicle-cosim-rover		vehicle-cosim-viper.csv
+vehicle-cosim-curiosity.csv	vehicle-cosim-rover		vehicle-cosim-curiosity.csv
+vehicle-cosim-terrain-types.csv	vehicle-cosim-terrain-types		vehicle-cosim-terrain-types.csv
 vehicle-driver.csv	vehicle-steering	--driver	driver.csv
 vehicle-feedback.csv	vehicle-feedback		cpp.csv
 vehicle-free.csv	vehicle-steering	--free	free.csv
@@ -723,4 +733,5 @@ vsg-perspective.csv	vsg-offscreen	?	-
 vsg-wave-pixels.csv	vsg-offscreen	?	-
 vsg-wave.csv	vsg-wave		cpp.csv
 wheel-carrier.csv	wheel-rig	--carrier	cpp.csv
+wheel-test-rig.csv	wheel-test-rig		wheel-test-rig.csv
 wheel-rig.csv	wheel-rig		cpp.csv

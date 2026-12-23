@@ -61,25 +61,52 @@ fn block(b: &mut [f64], d: usize, i: usize, j: usize, f: impl Fn(Vec3) -> Vec3) 
     }
 }
 
-// Coefficients of the inverse SO(3) left Jacobian and directional derivative.
-fn left_coefficients(theta: Vec3) -> Option<(f64, f64)> {
+/// `ffrf_rotation::Skew` (ChFfrfRotation.h): the cross-product matrix of `a`, row-major.
+pub fn skew(a: Vec3) -> [[f64; 3]; 3] {
+    [[0., -a.z, a.y], [a.z, 0., -a.x], [-a.y, a.x, 0.]]
+}
+
+/// `ffrf_rotation::LeftCoefficients`: `a` and `b` of the inverse SO(3) left Jacobian
+/// `J_l(theta)^-1 = I - [theta]/2 + a [theta]^2`, with `da = b theta . dtheta`. Series below `|theta|^2 = 0.01`. The
+/// closed form is singular at `|theta| = 2 pi`; `None` for non-finite input or results.
+pub fn left_coefficients(theta: Vec3) -> Option<(f64, f64)> {
     let u = theta.dot(theta);
-    if u < 0.01 {
-        Some((
+    let (a, b) = if u < 0.01 {
+        (
             1. / 12. + u / 720. + u * u / 30240. + u * u * u / 1209600.,
             1. / 360. + u / 7560. + u * u / 201600.,
-        ))
+        )
     } else {
         let t = u.sqrt();
-        if t >= std::f64::consts::PI - 1e-6 {
-            return None;
-        }
-        let cot = 1. / (0.5 * t).tan();
-        Some((
-            (1. - 0.5 * t * cot) / u,
-            (0.5 * t * cot + 0.25 * u * (1. + cot * cot) - 2.) / (u * u),
-        ))
-    }
+        let cot = 1. / (t / 2.).tan();
+        (
+            (1. - t * cot / 2.) / u,
+            (t * cot / 2. + u * (1. + cot * cot) / 4. - 2.) / (u * u),
+        )
+    };
+    (a.is_finite() && b.is_finite()).then_some((a, b))
+}
+
+/// `ffrf_rotation::InverseLeft`: `I - [theta]/2 + a [theta]^2`, row-major.
+pub fn inverse_left(theta: Vec3) -> Option<[[f64; 3]; 3]> {
+    let (a, _) = left_coefficients(theta)?;
+    let s = skew(theta);
+    Some(std::array::from_fn(|i| {
+        std::array::from_fn(|j| {
+            let square = s[i][0] * s[0][j] + s[i][1] * s[1][j] + s[i][2] * s[2][j];
+            f64::from(u8::from(i == j)) - 0.5 * s[i][j] + a * square
+        })
+    }))
+}
+
+/// `ffrf_tolerances::MeasuredLimit`: the text ` (measured, limit limit)` of a failed tolerance check. Both values are in
+/// `std::scientific` notation with six digits, because the manipulator stays set on the stream.
+pub fn measured_limit(measured: f64, limit: f64) -> String {
+    format!(
+        " ({}, limit {})",
+        crate::cxx_text::scientific_point(measured, 6),
+        crate::cxx_text::scientific_point(limit, 6)
+    )
 }
 
 impl Model<'_> {
@@ -109,6 +136,10 @@ impl Model<'_> {
             conv[6 + i..9 + i].copy_from_slice(&xyz(rate.cross(w) - w.cross(rel)));
             if width == 6 {
                 let t = vec3(&q[i + 3..]);
+                // ChFfrfBody rejects a nodal rotation of pi or more before it evaluates the left Jacobian.
+                if t.norm() >= std::f64::consts::PI - 1e-6 {
+                    return None;
+                }
                 let (ca, cb) = left_coefficients(t)?;
                 let relative = Quat::from_axis_angle(t, t.norm()) * self.rotations[k].normalized();
                 let l = |x| x - t.cross(x) * 0.5 + t.cross(t.cross(x)) * ca;

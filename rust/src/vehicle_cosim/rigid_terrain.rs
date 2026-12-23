@@ -13,6 +13,7 @@
 //! are evaluated at the start of the step, so the force is that of the fixed
 //! proxy. Units are SI.
 
+use super::chrono_terrain::{typed_spec, ChronoTerrainType};
 use super::nodes::{substeps, Terrain, TerrainSetup};
 use super::{BodyState, CosimError, TerrainForce, GRAVITY};
 use crate::geometry::CollisionMesh;
@@ -23,10 +24,6 @@ use crate::physics::{
     Body, HertzMaterial, Material, MeshContactMode, Smc, SmcMaterial, SmcModel, System,
 };
 use crate::surface::TriangleMesh;
-use crate::vehicle_json::Object;
-
-/// Largest specification file accepted, in bytes.
-pub const MAX_SPEC_BYTES: usize = 1 << 16;
 
 /// Collision margin of Bullet boxes in Chrono (`ChCollisionModel` default), in m.
 const BOX_MARGIN: f64 = 0.01;
@@ -127,24 +124,14 @@ impl RigidTerrain {
 
     /// `ChVehicleCosimTerrainNodeRigid(specfile, SMC)`: the text of a RIGID
     /// terrain specification such as `data/vehicle/cosim/terrain/rigid.json`.
-    /// Rejects texts above [MAX_SPEC_BYTES], missing or nonpositive
+    /// Rejects texts above [super::MAX_SPEC_BYTES], missing or nonpositive
     /// dimensions, invalid materials and the MultiStep tangential model, which
     /// [System] does not provide. Unknown model names keep the defaults, as
     /// in the C++.
     pub fn from_json(text: &str, compiled_quirks: bool) -> Result<Self, CosimError> {
-        if text.len() > MAX_SPEC_BYTES {
-            return Err(spec_error());
-        }
-        let d = Object::parse_vehicle(text).ok_or_else(spec_error)?;
-        if d.string("Type") != Some("RIGID") {
-            return Err(spec_error());
-        }
-        let dims = d.object("Patch dimensions").ok_or_else(spec_error)?;
-        let mut t = Self::new(
-            dims.number("Length").ok_or_else(spec_error)?,
-            dims.number("Width").ok_or_else(spec_error)?,
-        )
-        .ok_or_else(spec_error)?;
+        let (d, [length, width]) =
+            typed_spec(text, ChronoTerrainType::Rigid).map_err(|_| spec_error())?;
+        let mut t = Self::new(length, width).ok_or_else(spec_error)?;
         t.compiled_quirks = compiled_quirks;
         let m = d.object("Material properties").ok_or_else(spec_error)?;
         let n = |k: &str| m.number(k).ok_or_else(spec_error);

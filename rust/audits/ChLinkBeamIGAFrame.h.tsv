@@ -1,0 +1,35 @@
+name	line	rust	js	evidence
+ChLinkBeamIGAFrame	38	missing — no link between an IGA beam and a frame; rust/src/beam/cosserat.rs constrains IGA beam ends through its own supports	missing — not ported	missing — not ported
+ChLinkBeamIGAFrame()	40	missing — no link between an IGA beam and a frame; rust/src/beam/cosserat.rs constrains IGA beam ends through its own supports	missing — not ported	missing — not ported
+ChLinkBeamIGAFrame()	41	missing — no link between an IGA beam and a frame; rust/src/beam/cosserat.rs constrains IGA beam ends through its own supports	missing — not ported	missing — not ported
+~ChLinkBeamIGAFrame()	42	missing — a destructor	missing — a destructor	missing — a destructor
+Clone()	45	missing — no link between an IGA beam and a frame; rust/src/beam/cosserat.rs constrains IGA beam ends through its own supports	missing — not ported	missing — not ported
+GetNumAffectedCoords()	48	missing — no link between an IGA beam and a frame; rust/src/beam/cosserat.rs constrains IGA beam ends through its own supports	missing — not ported	missing — not ported
+GetNumConstraintsBilateral()	51	missing — no link between an IGA beam and a frame; rust/src/beam/cosserat.rs constrains IGA beam ends through its own supports	missing — not ported	missing — not ported
+GetFrameBodyAbs()	54	missing — no link between an IGA beam and a frame; rust/src/beam/cosserat.rs constrains IGA beam ends through its own supports	missing — not ported	missing — not ported
+Initialize()	59	missing — no link between an IGA beam and a frame; rust/src/beam/cosserat.rs constrains IGA beam ends through its own supports	missing — not ported	missing — not ported
+GetConstrainedElements()	66	missing — no link between an IGA beam and a frame; rust/src/beam/cosserat.rs constrains IGA beam ends through its own supports	missing — not ported	missing — not ported
+GetConstrainedBodyFrame()	69	missing — no link between an IGA beam and a frame; rust/src/beam/cosserat.rs constrains IGA beam ends through its own supports	missing — not ported	missing — not ported
+GetAttachPosition()	72	missing — no link between an IGA beam and a frame; rust/src/beam/cosserat.rs constrains IGA beam ends through its own supports	missing — not ported	missing — not ported
+GetAttachReference()	75	missing — no link between an IGA beam and a frame; rust/src/beam/cosserat.rs constrains IGA beam ends through its own supports	missing — not ported	missing — not ported
+SetAttachPositionInBodyCoords()	79	missing — no link between an IGA beam and a frame; rust/src/beam/cosserat.rs constrains IGA beam ends through its own supports	missing — not ported	missing — not ported
+SetAttachPositionInAbsoluteCoords()	83	missing — no link between an IGA beam and a frame; rust/src/beam/cosserat.rs constrains IGA beam ends through its own supports	missing — not ported	missing — not ported
+SetAttachReferenceInBodyCoords()	89	missing — no link between an IGA beam and a frame; rust/src/beam/cosserat.rs constrains IGA beam ends through its own supports	missing — not ported	missing — not ported
+SetAttachReferenceInAbsoluteCoords()	93	missing — no link between an IGA beam and a frame; rust/src/beam/cosserat.rs constrains IGA beam ends through its own supports	missing — not ported	missing — not ported
+GetReactionOnSpline()	98	missing — no link between an IGA beam and a frame; rust/src/beam/cosserat.rs constrains IGA beam ends through its own supports	missing — not ported	missing — not ported
+GetReactionOnBody()	101	missing — no link between an IGA beam and a frame; rust/src/beam/cosserat.rs constrains IGA beam ends through its own supports	missing — not ported	missing — not ported
+Update()	104	missing — no link between an IGA beam and a frame; rust/src/beam/cosserat.rs constrains IGA beam ends through its own supports	missing — not ported	missing — not ported
+ArchiveOut()	107	missing — no checkpoint of this type	missing — no checkpoint	missing — no checkpoint
+ArchiveIn()	110	missing — no checkpoint of this type	missing — no checkpoint	missing — no checkpoint
+IntStateGatherReactions()	114	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+IntStateScatterReactions()	115	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+IntLoadResidual_CqL()	116	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+IntLoadConstraint_C()	120	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+IntToDescriptor()	126	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+IntFromDescriptor()	132	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+InjectConstraints()	140	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ConstraintsBiReset()	141	missing — no link between an IGA beam and a frame; rust/src/beam/cosserat.rs constrains IGA beam ends through its own supports	missing — not ported	missing — not ported
+ConstraintsBiLoad_C()	142	missing — no link between an IGA beam and a frame; rust/src/beam/cosserat.rs constrains IGA beam ends through its own supports	missing — not ported	missing — not ported
+ConstraintsBiLoad_Ct()	143	missing — no link between an IGA beam and a frame; rust/src/beam/cosserat.rs constrains IGA beam ends through its own supports	missing — not ported	missing — not ported
+LoadConstraintJacobians()	144	missing — an interface of the C++ contact, state and solver objects; the Rust types compute contact and loads inside their steps	missing — solver interface	missing — solver interface
+ConstraintsFetch_react()	145	missing — no link between an IGA beam and a frame; rust/src/beam/cosserat.rs constrains IGA beam ends through its own supports	missing — not ported	missing — not ported

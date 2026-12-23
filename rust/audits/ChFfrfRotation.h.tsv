@@ -1,0 +1,5 @@
+name	line	rust	js	evidence
+ffrf_rotation	28	rust/src/ffrf.rs skew, left_coefficients and inverse_left	ffrfRotationMaps	rust/tests/fea_ffrf_rotation.rs and rust/tests/fea_ffrf_rotation.mjs replay 42 compiled rotation vectors (largest relative error 3.5e-16)
+Skew()	30	rust/src/ffrf.rs skew	ffrfRotationMaps().skew	rust/tests/fea_ffrf_rotation.rs and rust/tests/fea_ffrf_rotation.mjs replay 42 compiled rotation vectors (largest relative error 3.5e-16)
+LeftCoefficients()	38	rust/src/ffrf.rs left_coefficients returns (a, b); None for non-finite input or results. The private copy that had a guard at pi is gone: ChFfrfBody guards |theta| >= pi - 1e-6 at its call site (ChFfrfBody.cpp:403), and so does Model::map	ffrfRotationMaps().a and b	rust/tests/fea_ffrf_rotation.rs and rust/tests/fea_ffrf_rotation.mjs replay 42 compiled rotation vectors (largest relative error 3.5e-16)
+InverseLeft()	50	rust/src/ffrf.rs inverse_left	ffrfRotationMaps().inverseLeft	rust/tests/fea_ffrf_rotation.rs and rust/tests/fea_ffrf_rotation.mjs replay 42 compiled rotation vectors (largest relative error 3.5e-16)
