@@ -58,6 +58,8 @@ fn rejections_leave_the_model_unchanged() {
         ([1, 1, 1], [1., f64::NAN, 1.]),
         ([15, 15, 15], [1., 1., 1.]),
         ([usize::MAX, 2, 2], [1., 1., 1.]),
+        // 8000 nodes for 1999 elements: the node limit alone refuses it.
+        ([1999, 1, 1], [1., 1., 1.]),
     ] {
         assert!(VolumeBox::new(Cells::Hexahedra, Frame::IDENTITY, layers, size).is_err());
     }

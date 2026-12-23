@@ -416,3 +416,56 @@ fn point_data_is_bounded_before_allocation() {
     assert_eq!(m.point_data(hexes[21]).unwrap().len(), 48);
     assert!(before + 6000 - 48 > MAX_POINT_VALUES && before <= MAX_POINT_VALUES);
 }
+
+#[test]
+fn quadrature_order_keeps_the_point_data_of_later_elements() {
+    let mut m = plastic_cube(plastic());
+    // A second element on the same nodes carries the same history.
+    assert_eq!(m.add_hexahedron([0, 1, 2, 3, 4, 5, 6, 7]).unwrap(), 1);
+    pull(&mut m, Vec3::new(0., 4e3, 0.));
+    let second = m.point_data(1).unwrap().to_vec();
+    assert!(second.iter().any(|p| p.abs() > 1e-5));
+    m.set_quadrature_order(0, Some(3)).unwrap();
+    assert_eq!(m.point_data(0).unwrap(), &[0.; 6 * 27][..]);
+    assert_eq!(m.point_data(1).unwrap(), &second[..]);
+    m.set_quadrature_order(0, Some(1)).unwrap();
+    assert_eq!(m.point_data(1).unwrap(), &second[..]);
+}
+
+#[test]
+fn adding_elements_is_bounded_by_the_point_data() {
+    // Two plastic parts: 12 values at each of 8 points, so 1365 hexahedra
+    // fit in MAX_POINT_VALUES; they share the nodes of one cube.
+    let mut m = cube(false);
+    m = DeformationModel {
+        material: StressMaterial::parallel(plastic(), plastic()).unwrap(),
+        ..m
+    };
+    m.elements.clear();
+    m.committed.clear();
+    m.trial.clear();
+    let fit = MAX_POINT_VALUES / 96;
+    for _ in 0..fit {
+        m.add_hexahedron([0, 1, 2, 3, 4, 5, 6, 7]).unwrap();
+    }
+    let before = (m.element_count(), m.committed.len());
+    assert_eq!(
+        m.add_hexahedron([0, 1, 2, 3, 4, 5, 6, 7]),
+        Err(Error::InvalidInput)
+    );
+    assert_eq!((m.element_count(), m.committed.len()), before);
+    assert!(before.0 < MAX_ELEMENTS);
+}
+
+#[test]
+fn linear_static_commits_the_trial_of_its_starting_shape() {
+    // DoStaticLinear commits the trial of the residual taken before the
+    // solve: the first call starts unstrained and commits nothing, the
+    // second starts beyond yield and commits plastic strain.
+    let mut m = plastic_cube(plastic());
+    m.set_load(6, Vec3::new(0., 3e3, 0.)).unwrap();
+    m.solve_static_linear().unwrap();
+    assert!(m.point_data(0).unwrap().iter().all(|&p| p == 0.));
+    m.solve_static_linear().unwrap();
+    assert!(m.point_data(0).unwrap().iter().any(|p| p.abs() > 1e-5));
+}

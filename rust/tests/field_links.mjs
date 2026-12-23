@@ -52,5 +52,8 @@ assert.throws(() => model(material, box.nodes, box.elements, { ...options, links
 assert.throws(() => model(material, box.nodes, box.elements, { ...options, links: [{ a: 2, b: 2 }] }));
 assert.throws(() => model(material, box.nodes, box.elements, { ...options, fixed: [3], links: [{ node: 3 }] }));
 assert.throws(() => model(material, box.nodes, box.elements, { ...options, links: [{ node: 1, offset: NaN }] }));
+// Zero iterations are refused even without a step.
+assert.throws(() => model(material, box.nodes, box.elements, { ...options, maxIterations: 0 }));
+assert.throws(() => model(material, box.nodes, box.elements, { ...options, steps: 0, maxIterations: 0 }));
 assert.equal(model(material, box.nodes, box.elements, { ...options, links: [] })[0].links, undefined);
 console.log(`field-links: ${compared} values compared through WebAssembly, largest error at ${worst.toFixed(3)} of its tolerance`);

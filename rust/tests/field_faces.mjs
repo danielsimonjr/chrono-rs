@@ -92,4 +92,14 @@ const bad = [{ element: 3, face: 0, load: { flux: 1 } }, { element: 0, face: 6, 
 for (const l of bad) assert.throws(() => model({}, nodes, elements, { ...options, steps: 0, elementLoads: [l] }));
 assert.throws(() => faceLoad(hex, temps.slice(0, 4), 0, { flux: 1 }));
 assert.throws(() => faceLoad(hex, temps, 6, { flux: 1 }));
+// The normal of a warped face is taken at its centre: the cross product of
+// the mean edge directions of the top face (nodes 4, 5, 6, 7).
+const warped = [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 1], [1, 0, 1], [1, 1, 1.3], [0, 1, 1]];
+const sub = (a, b) => a.map((v, i) => v - b[i]);
+const t1 = sub(warped[5].map((v, i) => v + warped[6][i]), warped[4].map((v, i) => v + warped[7][i]));
+const t2 = sub(warped[7].map((v, i) => v + warped[6][i]), warped[4].map((v, i) => v + warped[5][i]));
+const cross = [t1[1] * t2[2] - t1[2] * t2[1], t1[2] * t2[0] - t1[0] * t2[2], t1[0] * t2[1] - t1[1] * t2[0]];
+const unit = cross.map(v => v / Math.hypot(...cross));
+const { normal } = faceLoad(warped, warped.map(() => 300), 5, { flux: 1 });
+assert.ok(Math.abs(Math.abs(normal.reduce((s, v, i) => s + v * unit[i], 0)) - 1) < 1e-12, `${normal} vs ${unit}`);
 console.log(`field-faces: ${compared} values compared through WebAssembly, largest error at ${worst.toFixed(3)} of its tolerance`);

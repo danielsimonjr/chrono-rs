@@ -186,3 +186,85 @@ fn rejected_links_leave_the_model_unchanged() {
     assert_eq!(m.link_reaction(3), None);
     assert_eq!(m.link_violation(3, false), None);
 }
+
+#[test]
+fn pair_offset_follows_its_ramp() {
+    let mut m = model();
+    m.add_link(TemperatureLink::Pair {
+        a: 2,
+        b: 9,
+        offset: -3.,
+        rate: 0.25,
+    })
+    .unwrap();
+    for step in 1..=3 {
+        m.step_euler_implicit(10., ImplicitSettings::default())
+            .unwrap();
+        let t = m.temperatures();
+        let target = -3. + 0.25 * 10. * step as f64;
+        assert!(
+            (t[2] - t[9] - target).abs() < 1e-9,
+            "{} vs {target}",
+            t[2] - t[9]
+        );
+        assert!(m.link_violation(3, false).unwrap().abs() < 1e-9);
+        // The class reports T(a) − T(b) + offset.
+        assert!((m.link_violation(3, true).unwrap() - 2. * target).abs() < 1e-9);
+    }
+}
+
+#[test]
+fn multipliers_restart_each_step() {
+    // A bar held at 350 K and 250 K at its ends reaches its steady state;
+    // each further step still solves once, because the multipliers restart
+    // from zero (L.setZero in OnAdvance) and the residual of the held nodes
+    // is their whole reaction.
+    let b = VolumeBox::new(
+        Cells::Hexahedra,
+        Frame::IDENTITY,
+        [4, 1, 1],
+        [0.8, 0.2, 0.2],
+    )
+    .unwrap();
+    let mut m = ThermalModel::new(ThermalMaterial::linear(45., 480., 7800.).unwrap());
+    b.add_to(&mut m).unwrap();
+    for n in 0..m.node_count() {
+        m.set_temperature(n, 300.).unwrap();
+    }
+    let (first, last) = (0, m.node_count() - 1);
+    m.add_link(TemperatureLink::Node {
+        node: first,
+        offset: 350.,
+        rate: 0.,
+    })
+    .unwrap();
+    m.add_link(TemperatureLink::Node {
+        node: last,
+        offset: 250.,
+        rate: 0.,
+    })
+    .unwrap();
+    let settings = ImplicitSettings {
+        max_iterations: 10,
+        state_tolerance: 1e-6,
+        ..ImplicitSettings::default()
+    };
+    for _ in 0..20 {
+        m.step_euler_implicit(1e6, settings).unwrap();
+    }
+    let held = (m.link_reaction(0).unwrap(), m.link_reaction(1).unwrap());
+    // Steady conduction: the heat in at the hot end leaves at the cold end.
+    assert!(
+        held.0 > 0. && (held.0 + held.1).abs() < 1e-9 * held.0,
+        "{held:?}"
+    );
+    let report = m.step_euler_implicit(1e6, settings).unwrap();
+    assert_eq!(
+        report,
+        NewtonReport {
+            iterations: 1,
+            converged: true
+        }
+    );
+    assert!((m.link_reaction(0).unwrap() - held.0).abs() < 1e-9 * held.0);
+}

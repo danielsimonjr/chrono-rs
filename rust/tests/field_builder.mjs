@@ -73,6 +73,20 @@ assert.throws(() => volumeBox("hexahedra", [1, 1, 1], [1, 1, 1], { rotation: [0,
 assert.throws(() => volumeBox("prisms", [1, 1, 1], [1, 1, 1]));
 assert.throws(() => volumeBox("hexahedra", [15, 15, 15], [1, 1, 1]));
 const unit = volumeBox("hexahedra", [1, 1, 1], [1, 1, 1]);
+// The raw export refuses a node set followed by a stray value.
+{
+    const { instance: { exports: raw } } = await WebAssembly.instantiate(await readFile(path));
+    const call = values => {
+        const bytes = new Uint8Array(Float64Array.from(values).buffer);
+        const at = raw.input_buffer(bytes.length) >>> 0;
+        new Uint8Array(raw.memory.buffer, at, bytes.length).set(bytes);
+        return raw.field_surface_faces(false, false);
+    };
+    const mesh = [8, ...unit.nodes.flat(), 1, 8, ...unit.elements[0], 0];
+    assert.equal(call([...mesh, 4, 1, 3, 5, 7]), 3);
+    assert.equal(call([...mesh, 4, 1, 3, 5, 7, 0]), 0);
+    assert.equal(call([...mesh, 4, 1, 3, 5]), 0);
+}
 assert.throws(() => surfaceFaces(unit.nodes, unit.elements, { nodeSet: [8] }));
 assert.deepEqual(surfaceFaces(unit.nodes, unit.elements, { boundary: true, compiledQuirks: true }).map(f => f[1]), [1, 3, 5]);
 console.log(`field-builder: ${compared} values compared through WebAssembly, largest error at ${worst.toFixed(3)} of its tolerance`);
