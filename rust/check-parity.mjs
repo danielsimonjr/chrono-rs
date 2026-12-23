@@ -629,6 +629,7 @@ for (const path of [
     "src/chrono/collision/bullet/ChCollisionUtilsBullet.h",
     "src/chrono/collision/ChCollisionSystem.h",
     "src/chrono/collision/multicore/ChNarrowphase.h",
+    "src/chrono/collision/bullet/ChCollisionSystemBullet.h",
     "src/chrono/collision/ChCollisionInfo.h",
     "src/chrono/collision/ChCollisionModel.h",
     "src/chrono/collision/ChCollisionPair.h",
