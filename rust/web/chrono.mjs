@@ -22040,8 +22040,10 @@ export async function createCableElement(source) {
 // Contacts use the incoming pose. Box orientation maps local axes to world.
 // Smooth contact forces of Chrono::Multicore (function_CalcContactForces in
 // ChIterativeSolverMulticoreSMC.cpp). The multistep contact history persists
-// between forces() calls until reset(). Forces act on body A (body B gets the
-// negative); torques are in each body's frame. SI units.
+// between calls until reset(). forces() keeps every history slot; step() is one
+// ProcessContacts step: it releases the slots of the contacts that end and sums
+// the forces per body. Forces act on body A (body B gets the negative); torques
+// are in each body's frame. SI units.
 export async function createMulticoreSmc(source, { bodies } = {}) {
     check(Number.isInteger(bodies) && bodies >= 0 && bodies <= 16384);
     const wasm = await instantiate(source);
@@ -22055,43 +22057,53 @@ export async function createMulticoreSmc(source, { bodies } = {}) {
         reset() {
             check(wasm.multicore_smc_reset(bodies));
         },
-        forces({
-            model = "hertz", adhesion = "constant", displacement = "oneStep", materialProperties = true,
-            characteristicVelocity = 1, minSlipVelocity = 1e-4, minRollVelocity = 1e-4, minSpinVelocity = 1e-4, step = 1e-3,
-        } = {}, states, contacts) {
-            check(Array.isArray(states) && states.length === bodies && Array.isArray(contacts) && contacts.length <= 65536);
-            check(typeof materialProperties === "boolean");
-            const data = new Float64Array(1 + 14 * bodies + 28 * contacts.length);
-            data[0] = bodies;
-            states.forEach((b, i) => {
-                check(b != null);
-                const { mass, position, rotation = [1, 0, 0, 0], velocity = [0, 0, 0], angularVelocity = [0, 0, 0] } = b;
-                data.set([mass, ...vector(position), ...quaternionTuple(rotation, 4), ...vector(velocity), ...vector(angularVelocity)], 1 + 14 * i);
-            });
-            contacts.forEach((c, i) => {
-                check(c != null && Array.isArray(c.points) && c.points.length === 2);
-                const {
-                    bodies: pair, shapes = [0, 1], friction = [0, 0, 0], young = 0, shear = 0, adhesion: glue = [0, 0, 0],
-                    restitution = 0, user = [0, 0, 0, 0], points, normal, depth, radius,
-                } = c;
-                check([pair, shapes, friction, glue, user].every(Array.isArray) && pair.length === 2 && shapes.length === 2);
-                check(friction.length === 3 && glue.length === 3 && user.length === 4);
-                data.set([...pair, ...shapes, ...friction, young, shear, ...glue, restitution, ...user,
-                    ...vector(points[0]), ...vector(points[1]), ...vector(normal), depth, radius], 1 + 14 * bodies + 28 * i);
-            });
-            writeVectors(wasm, wasm.mesh_values, data);
-            const size = wasm.multicore_smc_forces(
-                pick(["hooke", "hertz", "plainCoulomb", "flores"], model), pick(["constant", "dmt", "perko"], adhesion),
-                pick(["none", "oneStep", "multiStep"], displacement), materialProperties ? 1 : 0,
-                characteristicVelocity, minSlipVelocity, minRollVelocity, minSpinVelocity, step);
-            const out = geometryResult(wasm, size);
+        forces(settings, states, contacts) {
+            const out = run("multicore_smc_forces", settings, states, contacts);
             const xyz = (k) => Array.from(out.subarray(k, k + 3));
             return {
                 forces: contacts.map((_, i) => ({ force: xyz(9 * i), torque: [xyz(9 * i + 3), xyz(9 * i + 6)] })),
                 overflows: out[out.length - 1],
             };
         },
+        step(settings, states, contacts) {
+            const out = run("multicore_smc_step", settings, states, contacts);
+            const totals = [];
+            for (let k = 0; k + 1 < out.length; k += 7)
+                totals.push({ body: out[k], force: Array.from(out.subarray(k + 1, k + 4)), torque: Array.from(out.subarray(k + 4, k + 7)) });
+            return { bodies: totals, overflows: out[out.length - 1] };
+        },
     };
+    function run(name, {
+        model = "hertz", adhesion = "constant", displacement = "oneStep", materialProperties = true,
+        characteristicVelocity = 1, minSlipVelocity = 1e-4, minRollVelocity = 1e-4, minSpinVelocity = 1e-4, step = 1e-3,
+    } = {}, states, contacts) {
+        check(Array.isArray(states) && states.length === bodies && Array.isArray(contacts) && contacts.length <= 65536);
+        check(typeof materialProperties === "boolean");
+        const data = new Float64Array(1 + 14 * bodies + 28 * contacts.length);
+        data[0] = bodies;
+        states.forEach((b, i) => {
+            check(b != null);
+            const { mass, position, rotation = [1, 0, 0, 0], velocity = [0, 0, 0], angularVelocity = [0, 0, 0] } = b;
+            data.set([mass, ...vector(position), ...quaternionTuple(rotation, 4), ...vector(velocity), ...vector(angularVelocity)], 1 + 14 * i);
+        });
+        contacts.forEach((c, i) => {
+            check(c != null && Array.isArray(c.points) && c.points.length === 2);
+            const {
+                bodies: pair, shapes = [0, 1], friction = [0, 0, 0], young = 0, shear = 0, adhesion: glue = [0, 0, 0],
+                restitution = 0, user = [0, 0, 0, 0], points, normal, depth, radius,
+            } = c;
+            check([pair, shapes, friction, glue, user].every(Array.isArray) && pair.length === 2 && shapes.length === 2);
+            check(friction.length === 3 && glue.length === 3 && user.length === 4);
+            data.set([...pair, ...shapes, ...friction, young, shear, ...glue, restitution, ...user,
+                ...vector(points[0]), ...vector(points[1]), ...vector(normal), depth, radius], 1 + 14 * bodies + 28 * i);
+        });
+        writeVectors(wasm, wasm.mesh_values, data);
+        const size = wasm[name](
+            pick(["hooke", "hertz", "plainCoulomb", "flores"], model), pick(["constant", "dmt", "perko"], adhesion),
+            pick(["none", "oneStep", "multiStep"], displacement), materialProperties ? 1 : 0,
+            characteristicVelocity, minSlipVelocity, minRollVelocity, minSpinVelocity, step);
+        return geometryResult(wasm, size);
+    }
 }
 
 export async function createMulticoreSliding(source, {

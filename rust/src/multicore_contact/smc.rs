@@ -505,7 +505,17 @@ pub fn new_history(bodies: usize) -> Option<Vec<Slot>> {
     (bodies <= MAX_SMC_BODIES).then(|| vec![Slot::default(); bodies * MAX_SHEAR])
 }
 
-/// Forces of every contact, in contact order (`host_CalcContactForces`). Rejects invalid
+fn inputs_valid(s: &Settings, bodies: &[Body], contacts: &[Contact], history: &[Slot]) -> bool {
+    settings_valid(s)
+        && bodies.len() <= MAX_SMC_BODIES
+        && contacts.len() <= MAX_SMC_CONTACTS
+        && history.len() == bodies.len() * MAX_SHEAR
+        && bodies.iter().all(body_valid)
+        && contacts.iter().all(|c| contact_valid(c, bodies.len()))
+}
+
+/// Forces of every contact, in contact order (`host_CalcContactForces`). The multistep model
+/// sets the touch flag of each slot it uses and keeps every other slot. Rejects invalid
 /// settings, bodies or contacts, and a history of the wrong length, leaving `history` unchanged.
 pub fn contact_forces(
     s: &Settings,
@@ -513,13 +523,7 @@ pub fn contact_forces(
     contacts: &[Contact],
     history: &mut [Slot],
 ) -> Option<(Vec<ContactForce>, usize)> {
-    if !settings_valid(s)
-        || bodies.len() > MAX_SMC_BODIES
-        || contacts.len() > MAX_SMC_CONTACTS
-        || history.len() != bodies.len() * MAX_SHEAR
-        || !bodies.iter().all(body_valid)
-        || !contacts.iter().all(|c| contact_valid(c, bodies.len()))
-    {
+    if !inputs_valid(s, bodies, contacts, history) {
         return None;
     }
     let mut overflows = 0;
@@ -534,16 +538,31 @@ pub fn contact_forces(
     Some((forces, overflows))
 }
 
-/// Per-body totals of `ProcessContacts`: contact forces are sorted by body (stably, so each
-/// body sums its contacts in contact order) and reduced. Separated contacts still list their
-/// bodies, with zero force, as in C++.
+/// One step of `ChIterativeSolverMulticoreSMC::ProcessContacts`: contact forces are sorted by
+/// body (stably, so each body sums its contacts in contact order) and reduced. Separated
+/// contacts still list their bodies, with zero force, as in C++. With the multistep model the
+/// step first clears every touch flag and at the end releases each slot that no contact of the
+/// step touched (its other body becomes -1), so a contact that ends frees its slot and starts
+/// again with a fresh history. Rejects the inputs of [`contact_forces`] with `history` unchanged.
 pub fn body_forces(
     s: &Settings,
     bodies: &[Body],
     contacts: &[Contact],
     history: &mut [Slot],
 ) -> Option<BodyForces> {
+    if !inputs_valid(s, bodies, contacts, history) {
+        return None;
+    }
+    let multistep = s.displacement == Displacement::MultiStep;
+    if multistep {
+        history.iter_mut().for_each(|h| h.touch = false);
+    }
     let (forces, overflows) = contact_forces(s, bodies, contacts, history)?;
+    if multistep {
+        for h in history.iter_mut().filter(|h| !h.touch) {
+            h.neighbor[0] = -1;
+        }
+    }
     let mut entries: Vec<(usize, Vec3, Vec3)> = Vec::with_capacity(2 * contacts.len());
     for (c, f) in contacts.iter().zip(&forces) {
         entries.push((c.bodies[0], f.force, f.torque[0]));

@@ -321,3 +321,56 @@ fn rejections_leave_the_history_unchanged() {
     assert!(contact_forces(&s, &b, &many, &mut h).is_none());
     assert!(contact_forces(&s, &b, &many[1..], &mut h).is_some());
 }
+
+#[test]
+fn ended_contacts_release_their_slots() {
+    let (mut s, b, c) = pair(-1e-3, ForceModel::Hertz);
+    s.displacement = Displacement::MultiStep;
+    let mut h = new_history(2).unwrap();
+    for _ in 0..3 {
+        body_forces(&s, &b, &[c], &mut h).unwrap();
+    }
+    assert!((h[MAX_SHEAR].duration - 2. * s.step).abs() < 1e-18);
+    // A step without the contact frees its slot; the next touch starts a fresh history.
+    body_forces(&s, &b, &[], &mut h).unwrap();
+    assert!(h[MAX_SHEAR..].iter().all(|slot| slot.neighbor[0] == -1));
+    body_forces(&s, &b, &[c], &mut h).unwrap();
+    assert_eq!(h[MAX_SHEAR].neighbor, [0, 1, 0]);
+    assert_eq!(h[MAX_SHEAR].duration, 0.);
+    // A listed but separated contact does not touch its slot either.
+    body_forces(&s, &b, &[Contact { depth: 1e-3, ..c }], &mut h).unwrap();
+    assert_eq!(h[MAX_SHEAR].neighbor[0], -1);
+    // Released slots take new contacts: 21 contacts, then 10 of them, then 11 others.
+    let bodies = vec![rest(); MAX_SHEAR + 2];
+    let last = MAX_SHEAR + 1;
+    let all: Vec<Contact> = (0..=MAX_SHEAR)
+        .map(|i| Contact {
+            bodies: [i, last],
+            shapes: [i, 100 + i],
+            ..c
+        })
+        .collect();
+    let mut h = new_history(bodies.len()).unwrap();
+    assert_eq!(body_forces(&s, &bodies, &all, &mut h).unwrap().overflows, 1);
+    assert_eq!(
+        body_forces(&s, &bodies, &all[..10], &mut h)
+            .unwrap()
+            .overflows,
+        0
+    );
+    assert_eq!(
+        body_forces(&s, &bodies, &all[10..], &mut h)
+            .unwrap()
+            .overflows,
+        1
+    );
+    let used = h[MAX_SHEAR * last..]
+        .iter()
+        .filter(|slot| slot.neighbor[0] >= 0);
+    assert_eq!(used.count(), 10);
+    // A rejected step leaves the touch flags and the slots as they were.
+    let before = h.clone();
+    assert!(body_forces(&s, &bodies[1..], &all, &mut h).is_none());
+    assert_eq!(h, before);
+}
+
