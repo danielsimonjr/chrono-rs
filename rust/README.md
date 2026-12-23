@@ -4656,17 +4656,20 @@ nonzero velocity therefore changes momentum. Setting the point mass
 to zero leaves all element contributions intact. Nonlinear networks
 already created from the mesh retain their own snapshots.
 
-By default gravity acts on the entire lumped mass. To match Chrono's
-`ChMesh`, call `mesh.setAutomaticGravity(true)` or
-`mesh.set_automatic_gravity(true)` in Rust. Only point masses and
-tetrahedra then contribute weight. Bars still contribute inertia.
-Pass `false` to disable mesh gravity. Both settings preserve applied
-loads and gravity on coupled rigid bodies. Nonlinear networks capture
-the setting at creation.
+Gravity follows Chrono's `ChMesh`, whose automatic gravity is on by
+default (`setAutomaticGravity(true)`): only point masses and tetrahedra
+contribute weight. Bars contribute inertia but no weight, because
+`ChElementBar` is not a `ChLoadableUVW` and its gravity force is zero.
+Pass `false` to `mesh.setAutomaticGravity` or
+`mesh.set_automatic_gravity` to disable mesh gravity. Both settings
+preserve applied loads and gravity on coupled rigid bodies. Nonlinear
+networks capture the setting at creation.
 
-Read the setting with `automaticGravity()` or `automatic_gravity()`.
-The default returns `null` in JavaScript and `None` in Rust. Restore
-that default with `useLumpedGravity()` or `use_lumped_gravity()`.
+Read the setting with `automaticGravity()` or `automatic_gravity()`:
+`true` (`Some(true)`) by default, `null` (`None`) after
+`useLumpedGravity()` or `use_lumped_gravity()`. That lumped mode, which
+ChMesh does not have, applies gravity to the entire lumped mass, bars
+included.
 
 Move a free or fixed node to a world position in metres with
 `mesh.setPosition(id, [x, y, z])` or Rust `Mesh::set_position(id, position)`.

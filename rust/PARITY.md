@@ -5334,8 +5334,8 @@ Chrono mode a free tetrahedron accelerates at g. A separate bar with
 unequal endpoint point masses accelerates at g/2 at its center of mass
 because only half the system's inertial mass contributes weight.
 Disabling mesh gravity leaves all six nodes stationary in this test.
-The compatibility default still applies gravity to all lumped mass.
-Select automatic gravity explicitly to reproduce ChMesh.
+The default is the automatic gravity of ChMesh; `use_lumped_gravity`
+selects a lumped mode that applies gravity to all lumped mass.
 
 ### Moving a skin node out of contact and back
 
