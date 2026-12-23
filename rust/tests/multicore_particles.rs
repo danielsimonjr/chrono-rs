@@ -197,7 +197,23 @@ fn particle_scenes_follow_the_compiled_steps() {
             let step = r[1] as usize;
             if r[2] == 0. {
                 if step > 0 {
-                    assert!(sys.step(0.005).is_some(), "scene {index} step {step}");
+                    let report = sys.step(0.005).unwrap();
+                    // Rigid-particle contacts, particle pairs and
+                    // iterations, then the residual.
+                    let counts = sys.container_counts().unwrap();
+                    let got = [counts.rigid_contacts, counts.pairs, report.iterations];
+                    assert_eq!(
+                        got.map(|n| n as f64)[..],
+                        r[4..7],
+                        "scene {index} step {step}"
+                    );
+                    assert_eq!(counts.neighbors, 27 + 2 * counts.pairs);
+                    compare(
+                        &[report.residual],
+                        &r[7..8],
+                        &format!("scene {index} step {step} residual"),
+                        &mut worst,
+                    );
                     assert_eq!(
                         sys.contacts().len(),
                         r[3] as usize,

@@ -192,7 +192,18 @@ fn fluid_scenes_follow_the_compiled_steps() {
             match r[2] as usize {
                 0 => {
                     if step > 0 {
-                        assert!(sys.step(DT).is_some(), "{what}");
+                        let report = sys.step(DT).unwrap();
+                        // Rigid-particle contacts, neighbour entries and
+                        // iterations, then the residual.
+                        let counts = sys.container_counts().unwrap();
+                        let got = [counts.rigid_contacts, counts.neighbors, report.iterations];
+                        assert_eq!(got.map(|n| n as f64)[..], r[4..7], "{what}");
+                        compare(
+                            &[report.residual],
+                            &r[7..8],
+                            &format!("{what} residual"),
+                            &mut worst,
+                        );
                         assert_eq!(
                             sys.contacts().len(),
                             r[3] as usize,

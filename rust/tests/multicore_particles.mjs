@@ -64,7 +64,9 @@ for (let k = 0; k < 4; ++k) {
     for (let step = 1; step <= (k === 3 ? 3 : 40); ++step) {
         const out = sim.step(dt);
         const row = rows[index++];
-        assert.deepEqual(row.slice(0, 4), [k, step, 0, out.contacts]);
+        const { rigidContacts, pairs } = sim.container();
+        assert.deepEqual(row.slice(0, 7), [k, step, 0, out.contacts, rigidContacts, pairs, out.iterations]);
+        worst = Math.max(worst, compare([out.residual], row.slice(7, 8), TOL, `scene ${k} step ${step} residual`));
         worst = Math.max(worst, compare(state(sim, out), row.slice(8), TOL, `scene ${k} step ${step}`));
         const impulses = rows[index++];
         assert.deepEqual(impulses.slice(0, 3), [k, step, 1]);
