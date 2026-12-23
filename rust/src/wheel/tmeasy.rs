@@ -112,10 +112,10 @@ impl TMeasyTire {
         }
         let load = if p.contains("Load Index") {
             let index = p.number("Load Index")?;
-            if index.fract() != 0. || index < 0. {
+            if index.fract() != 0. || !(0. ..=f64::from(u32::MAX)).contains(&index) {
                 return None;
             }
-            *LOADS.get(index as usize)? * 9.81
+            max_load(index as u32)
         } else {
             p.number("Maximum Bearing Capacity [N]")?
         };
@@ -458,6 +458,14 @@ fn combined(s: f64, slope: f64, sm: f64, fm: f64, ss: f64, fs: f64) -> f64 {
         let b = a * (join - sm) / (ss - join);
         fs + b * (ss - s) * (ss - s)
     }
+}
+
+/// ChTMeasyTire::GetTireMaxLoad and ChTMsimpleTire::GetTireMaxLoad, in N: the
+/// load of [LOADS] at the load index, or its last entry for an index beyond
+/// the table.
+pub(super) fn max_load(index: u32) -> f64 {
+    let last = LOADS.len() - 1;
+    LOADS[(index as usize).min(last)] * 9.81
 }
 
 // ChTMeasyTire::GetTireMaxLoad lookup, kilograms per tire by load index.
