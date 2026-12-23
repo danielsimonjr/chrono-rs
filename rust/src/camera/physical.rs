@@ -264,6 +264,12 @@ impl PhysCamera {
         (self.width, self.height)
     }
 
+    /// `GetLensModelType` and `GetCameraDistortionCoefficients`: the lens
+    /// with its radial coefficients.
+    pub fn lens(&self) -> Lens {
+        self.lens
+    }
+
     /// `GetHFOV`: `2 atan(sensor_width / (2 focal_length))` in radians.
     pub fn fov(&self) -> f32 {
         self.fov

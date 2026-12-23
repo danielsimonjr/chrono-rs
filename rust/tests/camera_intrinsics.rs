@@ -1,7 +1,7 @@
 //! GetCameraIntrinsicMatrix of ChCameraSensor and ChPhysCameraSensor against
 //! camera-intrinsics.csv (src/tests/rust/camera-intrinsics.sh).
 use chrono_rs::{
-    camera::{sensor_fov, Lens},
+    camera::{sensor_fov, Lens, PhysCamera, PhysFilters},
     rays::ColorCamera,
 };
 
@@ -32,6 +32,19 @@ fn assert_matrix(actual: [[f32; 3]; 3], expected: &[f64], context: &str) {
             (a - e).abs() <= TOLERANCE * e.abs(),
             "{context} entry {i}: {a} != {e}"
         );
+    }
+}
+
+// GetHFOV, GetLensModelType and GetCameraDistortionCoefficients of both
+// sensors: the camera keeps what it was built with.
+#[test]
+fn the_cameras_return_their_lens() {
+    for code in [0., 1., 2.] {
+        let camera = ColorCamera::new(64, 48, 1.2, lens(code)).unwrap();
+        assert_eq!(camera.optics(), (1.2, lens(code)));
+        let all = PhysFilters::default();
+        let physical = PhysCamera::new(64, 48, lens(code), all, false, 30.).unwrap();
+        assert_eq!(physical.lens(), lens(code));
     }
 }
 
