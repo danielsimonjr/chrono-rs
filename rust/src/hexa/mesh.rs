@@ -62,6 +62,18 @@ impl Mesh {
         &mut self.inner
     }
 
+    /// Replay the compiled linearized implicit Euler step, which damps the Rayleigh damping twice
+    /// (`ancf_core::Mesh::set_compiled_quirks`). Off by default: the step adds `dt R v₀`, the documented Newton
+    /// iteration.
+    pub fn set_compiled_quirks(&mut self, on: bool) {
+        self.inner.set_compiled_quirks(on);
+    }
+
+    /// Whether [`Mesh::set_compiled_quirks`] is on.
+    pub fn compiled_quirks(&self) -> bool {
+        self.inner.compiled_quirks()
+    }
+
     /// Add a node and return its number.
     pub fn add_node(&mut self, position: Vec3, fixed: bool) -> Result<usize, Error> {
         if !position.is_finite() {

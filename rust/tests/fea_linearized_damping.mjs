@@ -1,6 +1,6 @@
 // The damping Jacobian in the linearized implicit Euler step of the mixed mesh through WebAssembly: the fixture of
 // fea_linearized_damping.rs (src/tests/rust/fea-linearized-damping.sh), the compiled steps at 1 ms and 0.1 ms, the
-// option setConsistentDamping and its refusals.
+// setting setCompiledQuirks that replays them and its refusals.
 // Tolerances as in fea_linearized_damping.rs: 1e-11 on the states of the plain runs, 3e-7 on those of the stiff
 // runs, whose backward differences magnify each last bit of a 40 N spring force by 1e8.
 import assert from "node:assert/strict";
@@ -16,8 +16,9 @@ const read = async name => (await readFile(new URL(name, import.meta.url), "utf8
 const rows = await read("fea-linearized-damping.csv");
 const initial = (await read("fea-mixed-loads.csv")).filter(r => r[0] === 1 && r[1] < 5);
 
-async function build(stiff) {
+async function build(stiff, compiled = true) {
     const mesh = await createMixedMesh(module, { gravity: [0, 0, -9.81] });
+    if (compiled) mesh.setCompiledQuirks(true);
     for (const r of initial) {
         const [kind, np, nv] = r[2] === 4 ? ["xyzrot", 7, 6] : ["xyz", 3, 3];
         assert.equal(mesh.addNode(kind, { x: r.slice(3, 3 + np), v: r.slice(3 + np, 3 + np + nv) }), r[1]);
@@ -56,12 +57,11 @@ for (let run = 0; run < 4; run++) {
 // Compiled, the stiff and the plain spring stay 0.75 m/s or more apart at both steps, as in Chrono.
 assert.ok(largest(finals[0], finals[1]) > 0.7 && largest(finals[2], finals[3]) > 0.7);
 
-// With dt R v added the difference falls with the step.
+// By default (dt R v added) the difference falls with the step.
 let previous = Infinity;
 for (const [dt, steps] of [[1e-3, 60], [1e-4, 600]]) {
     const run = async stiff => {
-        const mesh = await build(stiff);
-        mesh.setConsistentDamping(true);
+        const mesh = await build(stiff, false);
         for (let i = 0; i < steps; i++) mesh.step(dt);
         return state(mesh);
     };
@@ -73,19 +73,17 @@ for (const [dt, steps] of [[1e-3, 60], [1e-4, 600]]) {
 // Refusals keep the setting: a value other than a boolean, and the raw export above 1 or without a mesh.
 {
     const mesh = await build(true);
-    mesh.setConsistentDamping(true);
-    for (const bad of [1, "true", undefined]) assert.throws(() => mesh.setConsistentDamping(bad), RangeError);
+    for (const bad of [1, "true", undefined]) assert.throws(() => mesh.setCompiledQuirks(bad), RangeError);
     const { instance } = await WebAssembly.instantiate(module).then(i => ({ instance: i }));
     const raw = instance.exports;
-    assert.equal(raw.fea_step_consistent_damping(1), 0);
+    assert.equal(raw.fea_step_compiled_quirks(1), 0);
     assert.equal(raw.fea_step_new(0, 0, -9.81), 1);
-    assert.equal(raw.fea_step_consistent_damping(2), 0);
-    assert.equal(raw.fea_step_consistent_damping(1), 1);
-    assert.equal(raw.fea_step_consistent_damping(0), 1);
-    // The setting held through the refused calls: the stiff run with it on falls on the documented steps.
-    const on = await build(true);
-    on.setConsistentDamping(true);
-    assert.throws(() => on.setConsistentDamping(2), RangeError);
+    assert.equal(raw.fea_step_compiled_quirks(2), 0);
+    assert.equal(raw.fea_step_compiled_quirks(1), 1);
+    assert.equal(raw.fea_step_compiled_quirks(0), 1);
+    // The setting held through the refused calls: the stiff run with the quirks off falls on the documented steps.
+    const on = await build(true, false);
+    assert.throws(() => on.setCompiledQuirks(2), RangeError);
     const off = await build(true);
     on.step(1e-3);
     off.step(1e-3);

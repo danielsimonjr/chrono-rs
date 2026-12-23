@@ -740,15 +740,16 @@ pub extern "C" fn fea_step_solver(kind: u32) -> bool {
     .unwrap_or(false)
 }
 
-/// `Mesh::set_consistent_damping`: 1 adds `dt R v` to the right-hand side of the steps (the documented first Newton
-/// iteration), 0 keeps the compiled step. False for another value or without a mesh, which keep the setting.
+/// `Mesh::set_compiled_quirks`: 1 replays the compiled step, which damps a force with a damping Jacobian twice; 0
+/// (the default) adds `dt R v` to the right-hand side, the documented first Newton iteration. False for another
+/// value or without a mesh, which keep the setting.
 #[no_mangle]
-pub extern "C" fn fea_step_consistent_damping(on: u32) -> bool {
+pub extern "C" fn fea_step_compiled_quirks(on: u32) -> bool {
     if on > 1 {
         return false;
     }
     with_mesh(|mesh| {
-        mesh.set_consistent_damping(on == 1);
+        mesh.set_compiled_quirks(on == 1);
         Ok(true)
     })
     .unwrap_or(false)

@@ -24,6 +24,7 @@ const material = { young: 2e4, poisson: 0.3, density: 1, alpha: 0.1, beta: 0.002
 async function build(shape, scale, options) {
     const hexa = await createHexahedra(wasm);
     const m = hexa.mesh([0, 0, -9.81]);
+    m.setCompiledQuirks(true);
     for (let i = 0; i <= 2; i++) for (let j = 0; j <= 1; j++) for (let k = 0; k <= 1; k++) m.addNode(shape([i, j, k]), i === 0);
     const half = s => (1 + s) / 2;
     for (let e = 0; e < 2; e++)

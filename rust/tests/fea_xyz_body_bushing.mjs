@@ -26,6 +26,7 @@ assert.equal(rows.length, 102);
 
 async function build(initial, stiff) {
     const mesh = await createMixedMesh(module, { gravity: [0, 0, -9.81] });
+    mesh.setCompiledQuirks(true);
     assert.equal(mesh.addNode("xyzrot", { x: initial.slice(3, 10), v: initial.slice(10, 16) }), 0);
     for (let n = 0; n < 4; n++) mesh.addNode("xyz", { x: initial.slice(16 + 6 * n, 19 + 6 * n), v: initial.slice(19 + 6 * n, 22 + 6 * n) });
     mesh.setMass(0, 2, [[0.02, 0, 0], [0, 0.03, 0], [0, 0, 0.04]]);

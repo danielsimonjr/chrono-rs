@@ -39,6 +39,7 @@ fn sizes(kind: f64) -> (usize, usize) {
 /// The mesh of the fixture, from its initial-state records, with the six links in the order of the generator.
 pub fn build(rows: &[Vec<f64>], compiled_quirks: bool) -> (Mesh, Vec<usize>) {
     let mut mesh = Mesh::new_mixed([0., 0., -9.81]).unwrap();
+    mesh.set_compiled_quirks(true);
     for r in rows.iter().filter(|r| r[0] == 1.) {
         let (np, nv) = sizes(r[2]);
         let (x, v) = (&r[4..4 + np], &r[4 + np..4 + np + nv]);
@@ -498,6 +499,7 @@ fn shell_grid(nx: usize, ny: usize, body: bool) -> Mesh {
         material: shell_ancf::Material::isotropic(500., 1e7, 0.3).unwrap(),
     };
     let mut mesh = Mesh::new_mixed([0., 0., -9.81]).unwrap();
+    mesh.set_compiled_quirks(true);
     let h = 0.05;
     for i in 0..nx {
         for j in 0..ny {

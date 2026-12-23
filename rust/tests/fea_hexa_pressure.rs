@@ -53,6 +53,7 @@ fn skew(p: Vec3) -> Vec3 {
 /// The mesh of the generator; `shape` maps the lattice to the reference positions.
 fn mesh(shape: fn(Vec3) -> Vec3) -> Mesh {
     let mut mesh = Mesh::new(Vec3::new(0., 0., -9.81)).unwrap();
+    mesh.set_compiled_quirks(true);
     let material = Material::new(2e4, 0.3, 1.)
         .unwrap()
         .with_damping(Rayleigh {

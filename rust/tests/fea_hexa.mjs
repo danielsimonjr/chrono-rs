@@ -146,6 +146,7 @@ async function mesh(name, csv) {
     async function build() {
         const hexa = await createHexahedra(wasm);
         const m = hexa.mesh([0, 0, -9.81]);
+        m.setCompiledQuirks(true);
         nodes.forEach(node => m.addNode(node.position, node.fixed));
         elements.forEach(ids => m.addElement(name, ids, steel));
         nodes.forEach((node, id) => node.loaded && m.setLoad(id, [0, 0.2, -0.5]));
@@ -201,6 +202,7 @@ assert.throws(() => good.state(unit.slice(1), unit));
 assert.throws(() => good.face(6, 2, 1));
 assert.throws(() => good.gravity(0, [0, 0, -9.81]));
 const m = hexa.mesh([0, 0, 0]);
+m.setCompiledQuirks(true);
 assert.throws(() => m.addNode([0, NaN, 0]));
 assert.throws(() => m.addElement("hexa8", [0, 1, 2, 3, 4, 5, 6, 7], base));
 assert.throws(() => m.setLoad(0, [0, 0, 1]));
@@ -209,6 +211,7 @@ assert.throws(() => m.solveStatic());
 async function block20(a, b, c) {
     const hexa = await createHexahedra(wasm);
     const m = hexa.mesh([0, 0, -9.81]);
+    m.setCompiledQuirks(true);
     const ids = new Map();
     const node = (x, y, z) => {
         const key = `${x},${y},${z}`;

@@ -376,7 +376,7 @@ pub struct Mesh<E: Element> {
     gravity: [f64; 3],
     time: f64,
     solver: LinearSolver,
-    consistent_damping: bool,
+    compiled_quirks: bool,
     contact: Option<contact::Contacts>,
     body_loads: Vec<loads::BodyLoad>,
     face_pressures: Vec<loads::FacePressure>,
@@ -449,7 +449,7 @@ impl<E: Element> Mesh<E> {
             gravity,
             time: 0.,
             solver: LinearSolver::Automatic,
-            consistent_damping: false,
+            compiled_quirks: false,
             contact: None,
             body_loads: Vec::new(),
             face_pressures: Vec::new(),
@@ -467,19 +467,20 @@ impl<E: Element> Mesh<E> {
         self.solver
     }
 
-    /// Add `dt R v` to the right-hand side of [`Mesh::step_chrono_implicit`], with `R` the damping Jacobians of the
-    /// elements and of the stiff loads: the first Newton iteration of implicit Euler from the old velocities, which
-    /// the description of `ChTimestepperEulerImplicitLinearized` promises. Off by default, as compiled: the class
-    /// solves `[M + dt R + dt² K] v₁ = M v₀ + dt f` (ChTimestepperImplicit.cpp:557-566), whose `f` already holds
-    /// the damping force at `v₀`, so a force with a damping Jacobian is damped twice and the steps do not converge
-    /// to those of the same force without its Jacobian as `dt` falls.
-    pub fn set_consistent_damping(&mut self, on: bool) {
-        self.consistent_damping = on;
+    /// Step as compiled. `ChTimestepperEulerImplicitLinearized` documents the first Newton iteration of implicit
+    /// Euler, and its derivation linearizes about `v₁ = 0` (ChTimestepperImplicit.cpp:555-563), but the class solves
+    /// `[M + dt R + dt² K] v₁ = M v₀ + dt f(x₀, v₀)` (ChTimestepperImplicit.cpp:565-583): `f` already holds the
+    /// damping force `-R v₀`, and `dt R` in the matrix damps again, so a force with a damping Jacobian (Rayleigh
+    /// damping of the elements, the stiff loads) takes twice its momentum at any step size. Off (the default), the
+    /// step adds `dt R v₀` to the right-hand side, the Newton iteration that the class documents, and converges to
+    /// implicit Euler as `dt` falls. On, it replays the compiled step.
+    pub fn set_compiled_quirks(&mut self, on: bool) {
+        self.compiled_quirks = on;
     }
 
-    /// Whether [`Mesh::set_consistent_damping`] is on.
-    pub fn consistent_damping(&self) -> bool {
-        self.consistent_damping
+    /// Whether [`Mesh::set_compiled_quirks`] is on.
+    pub fn compiled_quirks(&self) -> bool {
+        self.compiled_quirks
     }
 
     /// Add a `ChLoadNodeXYZBodySpring` between the additive node `node` (an xyz node, or one with slopes) and body
@@ -1722,8 +1723,8 @@ impl<E: Element + Clone> Mesh<E> {
     }
 
     /// One step of `ChTimestepperEulerImplicitLinearized`:
-    /// `(M + dt R + dt^2 K) v1 + Cq^T (-dt l) = M v0 + dt F`, `Cq v1 = -clamp(C / dt)`, then the nodes move by
-    /// `dt v1`. A failure leaves the mesh, the internal state of its elements included, unchanged.
+    /// `(M + dt R + dt^2 K) v1 + Cq^T (-dt l) = M v0 + dt F + dt R v0`, `Cq v1 = -clamp(C / dt)`, then the nodes move
+    /// by `dt v1`; [`Mesh::set_compiled_quirks`] drops `dt R v0` as compiled. A failure leaves the mesh, the internal state of its elements included, unchanged.
     pub fn step_chrono_implicit(&mut self, dt: f64) -> Result<(), Error> {
         if !dt.is_finite() || dt <= 0. {
             return Err(Error::InvalidInput);
@@ -1827,7 +1828,7 @@ impl<E: Element> Mesh<E> {
             .map(|(m, f)| m + dt * f)
             .collect();
         drop(mass);
-        if self.consistent_damping {
+        if !self.compiled_quirks {
             let mut damping = self.system(offsets, size, &[], sparse)?;
             self.assemble(offsets, [0., dt, 0.], &mut damping)?;
             self.add_load_jacobians(offsets, &evaluations, [0., dt, 0.], &mut damping);

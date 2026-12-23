@@ -31,6 +31,7 @@ fn table(points: &[(f64, f64)], extrapolate: bool) -> Option<Interpolator> {
 
 fn mesh(initial: &[f64], stiff: bool) -> Mesh {
     let mut mesh = Mesh::new_mixed([0., 0., -9.81]).unwrap();
+    mesh.set_compiled_quirks(true);
     let (x, w) = (&initial[3..10], &initial[10..16]);
     mesh.add_rotation_node(
         [x[0], x[1], x[2]],

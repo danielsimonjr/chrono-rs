@@ -4,11 +4,11 @@
 //! length 0.1 m stiff or not, over 60 ms in steps of 1 ms and of 0.1 ms (src/tests/rust/fea-linearized-damping.sh).
 //! The initial states are those of fea-mixed-loads.csv.
 //!
-//! The compiled step solves `[M + dt R + dt² K] v₁ = M v₀ + dt f` (ChTimestepperImplicit.cpp:557-566), whose `f`
+//! The compiled step solves `[M + dt R + dt² K] v₁ = M v₀ + dt f` (ChTimestepperImplicit.cpp:565-583), whose `f`
 //! holds the damping force at `v₀` already, so a force with a damping Jacobian `R` is damped twice: the stiff and the
-//! plain spring differ by 0.80 m/s at 1 ms and still by 0.75 m/s at 0.1 ms. `Mesh::set_consistent_damping` adds
-//! `dt R v₀`, the first Newton iteration of implicit Euler that the class documents, and the difference then falls
-//! with the step.
+//! plain spring differ by 0.80 m/s at 1 ms and still by 0.75 m/s at 0.1 ms. The replays set
+//! `Mesh::set_compiled_quirks`. By default the mesh adds `dt R v₀`, the first Newton iteration of implicit Euler that
+//! the class documents, and the difference then falls with the step.
 //!
 //! Tolerances, declared before the comparison, on the states (m, m/s, rad/s, quaternion): 1e-11 for the plain runs
 //! (largest error 1.3e-13), 3e-7 for the stiff ones (largest error 1.1e-7). The stiff spring enters through backward
@@ -31,6 +31,7 @@ const STIFF_TOL: f64 = 3e-7;
 
 fn build(stiff: bool) -> Mesh {
     let mut mesh = Mesh::new_mixed([0., 0., -9.81]).unwrap();
+    mesh.set_compiled_quirks(true);
     for r in csv::rows(INITIAL)
         .iter()
         .filter(|r| r[0] == 1. && r[1] < 5.)
@@ -145,16 +146,16 @@ fn the_compiled_steps_replay_at_both_step_sizes() {
     }
 }
 
-/// With `dt R v₀`, the stiff spring is the plain one with its Jacobians: the difference falls as the step (first
-/// order), by a factor of 10 for each tenth of the step.
+/// By default (`dt R v₀` added), the stiff spring is the plain one with its Jacobians: the difference falls as the
+/// step (first order), by a factor of 10 for each tenth of the step.
 #[test]
 fn consistent_damping_converges_to_the_plain_spring() {
     let mut previous = f64::INFINITY;
     for (dt, steps) in [(1e-3, 60), (1e-4, 600), (1e-5, 6000)] {
         let run = |stiff| {
             let mut mesh = build(stiff);
-            mesh.set_consistent_damping(true);
-            assert!(mesh.consistent_damping());
+            mesh.set_compiled_quirks(false);
+            assert!(!Mesh::new_mixed([0.; 3]).unwrap().compiled_quirks());
             for _ in 0..steps {
                 mesh.step_chrono_implicit(dt).unwrap();
             }
@@ -170,13 +171,13 @@ fn consistent_damping_converges_to_the_plain_spring() {
     }
 }
 
-/// Off by default, the steps are compiled; on, the option also corrects the Rayleigh damping of the tetrahedron,
-/// whose Jacobian the step holds too, by less than the stiff spring.
+/// The compiled quirks replay the steps; off (the default), the step also corrects the Rayleigh damping of the
+/// tetrahedron, whose Jacobian the step holds too, by less than the stiff spring.
 #[test]
 fn the_option_also_corrects_the_rayleigh_damping() {
     let rows = csv::rows(FIXTURE);
     let mut plain = build(false);
-    plain.set_consistent_damping(true);
+    plain.set_compiled_quirks(false);
     let mut compiled = build(false);
     for _ in 0..60 {
         plain.step_chrono_implicit(1e-3).unwrap();

@@ -13297,6 +13297,11 @@ export async function createHexahedra(source) {
                 solveStatic() {
                     check(wasm.hexa_mesh_static());
                 },
+                // true replays the compiled linearized implicit Euler step, which damps a force with a damping
+                // Jacobian twice; false (default) adds dt R v, the Newton iteration that the class documents.
+                setCompiledQuirks(on) {
+                    check(typeof on === "boolean" && wasm.hexa_mesh_compiled_quirks(on ? 1 : 0));
+                },
                 step(dt) {
                     check(Number.isFinite(dt) && wasm.hexa_mesh_step(dt));
                 },
@@ -13493,6 +13498,11 @@ export async function createReissnerShell(source) {
                 },
                 solveStatic() {
                     check(wasm.reissner_mesh_static());
+                },
+                // true replays the compiled linearized implicit Euler step, which damps a force with a damping
+                // Jacobian twice; false (default) adds dt R v, the Newton iteration that the class documents.
+                setCompiledQuirks(on) {
+                    check(typeof on === "boolean" && wasm.reissner_mesh_compiled_quirks(on ? 1 : 0));
                 },
                 step(dt) {
                     check(Number.isFinite(dt) && wasm.reissner_mesh_step(dt));
@@ -13701,11 +13711,11 @@ export async function createMixedMesh(source, { gravity = [0, 0, 0] } = {}) {
             const kind = ["automatic", "dense", "sparse"].indexOf(solver);
             check(kind >= 0 && wasm.fea_step_solver(kind));
         },
-        // true adds dt R v to the right-hand side of the steps, the first Newton iteration of implicit Euler that
-        // ChTimestepperEulerImplicitLinearized documents; false (default) keeps the compiled step, which damps a
-        // force with a damping Jacobian twice.
-        setConsistentDamping(on) {
-            check(typeof on === "boolean" && wasm.fea_step_consistent_damping(on ? 1 : 0));
+        // true replays the compiled ChTimestepperEulerImplicitLinearized, which damps a force with a damping
+        // Jacobian twice; false (default) adds dt R v to the right-hand side of the steps, the first Newton
+        // iteration of implicit Euler that the class documents.
+        setCompiledQuirks(on) {
+            check(typeof on === "boolean" && wasm.fea_step_compiled_quirks(on ? 1 : 0));
         },
         step(dt) {
             check(Number.isFinite(dt) && wasm.fea_step_step(dt));
@@ -13824,6 +13834,11 @@ export async function createAncfShell(source) {
                 },
                 solveStatic() {
                     check(wasm.ancf_shell_mesh_static());
+                },
+                // true replays the compiled linearized implicit Euler step, which damps a force with a damping
+                // Jacobian twice; false (default) adds dt R v, the Newton iteration that the class documents.
+                setCompiledQuirks(on) {
+                    check(typeof on === "boolean" && wasm.ancf_shell_mesh_compiled_quirks(on ? 1 : 0));
                 },
                 step(dt) {
                     check(Number.isFinite(dt) && wasm.ancf_shell_mesh_step(dt));
@@ -14024,6 +14039,11 @@ async function ancfSolidApi(source, kind) {
                 solveStatic() {
                     check(wasm.ancf_solid_mesh_static());
                 },
+                // true replays the compiled linearized implicit Euler step, which damps a force with a damping
+                // Jacobian twice; false (default) adds dt R v, the Newton iteration that the class documents.
+                setCompiledQuirks(on) {
+                    check(typeof on === "boolean" && wasm.ancf_solid_mesh_compiled_quirks(on ? 1 : 0));
+                },
                 step(dt) {
                     check(Number.isFinite(dt) && wasm.ancf_solid_mesh_step(dt));
                 },
@@ -14144,6 +14164,11 @@ export async function createAncfHexa3813(source) {
                 },
                 solveStatic() {
                     check(wasm.ancf_hexa3813_mesh_static());
+                },
+                // true replays the compiled linearized implicit Euler step, which damps a force with a damping
+                // Jacobian twice; false (default) adds dt R v, the Newton iteration that the class documents.
+                setCompiledQuirks(on) {
+                    check(typeof on === "boolean" && wasm.ancf_hexa3813_mesh_compiled_quirks(on ? 1 : 0));
                 },
                 step(dt) {
                     check(Number.isFinite(dt) && wasm.ancf_hexa3813_mesh_step(dt));
@@ -14271,6 +14296,11 @@ export async function createAncfHexa3813x9(source) {
                 },
                 solveStatic() {
                     check(wasm.ancf_hexa9_mesh_static());
+                },
+                // true replays the compiled linearized implicit Euler step, which damps a force with a damping
+                // Jacobian twice; false (default) adds dt R v, the Newton iteration that the class documents.
+                setCompiledQuirks(on) {
+                    check(typeof on === "boolean" && wasm.ancf_hexa9_mesh_compiled_quirks(on ? 1 : 0));
                 },
                 step(dt) {
                     check(Number.isFinite(dt) && wasm.ancf_hexa9_mesh_step(dt));
