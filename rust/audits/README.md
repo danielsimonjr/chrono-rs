@@ -43,7 +43,7 @@ item or a test that never names the item.
 | [ChVisualShapes.h](ChVisualShapes.h.tsv) | 16 | 1 | 1 | 1 | 0 |
 | [ChVisualSystem.h](ChVisualSystem.h.tsv) | 74 | 35 | 40 | 42 | 0 |
 | [ChCollisionInfo.h](ChCollisionInfo.h.tsv) | 16 | 6 | 15 | 6 | 0 |
-| [ChCollisionModel.h](ChCollisionModel.h.tsv) | 45 | 21 | 29 | 23 | 3 |
+| [ChCollisionModel.h](ChCollisionModel.h.tsv) | 45 | 21 | 29 | 23 | 0 |
 | [ChCollisionPair.h](ChCollisionPair.h.tsv) | 18 | 18 | 18 | 18 | 0 |
 | [ChCollisionShape.h](ChCollisionShape.h.tsv) | 37 | 17 | 17 | 17 | 8 |
 | [ChCollisionShapeArc2D.h](ChCollisionShapeArc2D.h.tsv) | 8 | 8 | 8 | 8 | 0 |
@@ -326,7 +326,7 @@ item or a test that never names the item.
 | [ChContactContainerNSC.h](ChContactContainerNSC.h.tsv) | 32 | 17 | 24 | 19 | 1 |
 | [ChContactContainerSMC.h](ChContactContainerSMC.h.tsv) | 23 | 12 | 16 | 15 | 3 |
 | [ChContactForcePhysicalSMC.h](ChContactForcePhysicalSMC.h.tsv) | 5 | 0 | 0 | 0 | 0 |
-| [ChContactMaterial.h](ChContactMaterial.h.tsv) | 55 | 10 | 13 | 12 | 9 |
+| [ChContactMaterial.h](ChContactMaterial.h.tsv) | 55 | 10 | 13 | 12 | 0 |
 | [ChContactMaterialNSC.h](ChContactMaterialNSC.h.tsv) | 42 | 5 | 9 | 7 | 0 |
 | [ChContactMaterialSMC.h](ChContactMaterialSMC.h.tsv) | 51 | 3 | 7 | 5 | 0 |
 | [ChContactNSC.h](ChContactNSC.h.tsv) | 31 | 13 | 22 | 13 | 0 |
@@ -433,7 +433,7 @@ item or a test that never names the item.
 | [ChArchiveUtils.h](ChArchiveUtils.h.tsv) | 50 | 45 | 45 | 45 | 0 |
 | [ChArchiveXML.h](ChArchiveXML.h.tsv) | 40 | 2 | 2 | 0 | 0 |
 | [ChObjectExplorer.h](ChObjectExplorer.h.tsv) | 33 | 31 | 33 | 31 | 0 |
-| [ChConstraint.h](ChConstraint.h.tsv) | 45 | 11 | 13 | 18 | 2 |
+| [ChConstraint.h](ChConstraint.h.tsv) | 45 | 11 | 13 | 18 | 0 |
 | [ChConstraintContactNormal.h](ChConstraintContactNormal.h.tsv) | 14 | 1 | 1 | 7 | 3 |
 | [ChConstraintContactTangential.h](ChConstraintContactTangential.h.tsv) | 7 | 2 | 2 | 5 | 0 |
 | [ChConstraintNgeneric.h](ChConstraintNgeneric.h.tsv) | 18 | 17 | 17 | 17 | 0 |
@@ -1170,7 +1170,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 24107 | 9031 | 10736 | 9920 | 1053 |
+| **All reviewed declarations** | 24107 | 9031 | 10736 | 9920 | 1039 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

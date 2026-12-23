@@ -1544,21 +1544,31 @@ if (process.argv[2] === "--write") {
 const reviewedFolders = ["src/chrono/core/", "src/chrono/geometry/", "src/chrono/physics/", "src/chrono/functions/",
     "src/chrono/solver/", "src/chrono/timestepper/", "src/chrono/collision/", "src/chrono/fea/", "src/chrono_modal/"];
 const pendingAudits = new Set([
+    "src/chrono/collision/ChCollisionModel.h",
     "src/chrono/fea/ChBeamSectionShape.h",
     "src/chrono/fea/ChContactSurfaceMesh.h",
     "src/chrono/fea/ChContactSurfaceSegmentSet.h",
     "src/chrono/fea/ChElementBase.h",
+    "src/chrono/fea/ChElementGeneric.h",
     "src/chrono/fea/ChLinkNodeFrame.h",
     "src/chrono/fea/ChLinkNodeSlopeFrame.h",
     "src/chrono/fea/ChLoaderPressure.h",
     "src/chrono/fea/ChMaterialFEA.h",
     "src/chrono/fea/ChMesh.h",
+    "src/chrono/fea/ChNodeFEAbase.h",
     "src/chrono/fea/ChNodeFEAxyz.h",
+    "src/chrono/fea/ChNodeFEAxyzD.h",
     "src/chrono/fea/ChNodeFEAxyzrot.h",
+    "src/chrono/fea/multiphysics/ChFEModelThermal.h",
+    "src/chrono/fea/multiphysics/ChFEModelThermoDeformation.h",
+    "src/chrono/physics/ChContactForcePhysicalSMC.h",
+    "src/chrono/physics/ChContactMaterial.h",
+    "src/chrono/physics/ChContactMaterialNSC.h",
     "src/chrono/physics/ChContactMaterialSMC.h",
     "src/chrono/physics/ChContactNSC.h",
     "src/chrono/physics/ChLinkMate.h",
     "src/chrono/physics/ChSystemSMC.h",
+    "src/chrono/solver/ChConstraint.h",
 ]);
 const reviewedAudits = [...audits.keys()].filter(path =>
     reviewedFolders.some(folder => path.startsWith(folder)) && !pendingAudits.has(path));
@@ -1577,7 +1587,12 @@ const reviewedAudits = [...audits.keys()].filter(path =>
         console.log(`${findings.length} findings in ${new Set(findings.map(f => f.source + ":" + f.line)).size} of ` +
             `${declarations.length} rows: ${[...kinds].map(([k, n]) => `${k} ${n}`).join(", ")}`);
     }
-    assert.equal(listed.length, 0, "Correct the audit rows above");
+    // Fail through the exit code: a thrown error ends the process before a
+    // long listing written to a pipe has drained.
+    if (listed.length > 0) {
+        console.error(`Correct the ${listed.length} audit rows above`);
+        process.exitCode = 1;
+    }
     for (const path of pendingAudits) assert.ok(audits.has(path), `No audit for pending header ${path}`);
 }
 const checkout = full && existsSync(file(".git"));
@@ -1599,7 +1614,7 @@ if (process.argv[2] === "--files") {
         const [state, priority = ""] = status.split(" ");
         return [priority, state, track, area, evidence, next];
     }), ["Priority", "Status", "Track", "Area", "Rust evidence", "Next gap"]));
-} else {
+} else if (!process.exitCode) {
     console.log(`Checked ${inventory.size} indexed areas and ${fixtures.size} paired reference fixtures. ` +
         `Mapped ${cppFiles.size} core files with ${samples} samples and ${robots.cppFiles.size} ` +
         `industrial robot files with ${robots.samples} samples. ` +

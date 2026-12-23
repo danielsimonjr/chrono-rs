@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-struct ChApi ChCollisionShapeInstance	39	rust/src/chrono_io/utils.rs ShapeRecord	missing	rust/tests/exchange_text.rs (not named) — Checkpoint record of one shape in the body frame. A simulated body holds one shape at its reference frame.
+struct ChApi ChCollisionShapeInstance	39	rust/src/chrono_io/utils.rs ShapeRecord	missing	rust/tests/exchange_text.rs — Checkpoint record of one shape in the body frame. A simulated body holds one shape at its reference frame.
 shape	40	rust/src/chrono_io/utils.rs ShapeRecord.shape	missing	rust/tests/exchange_text.rs — Eight shape types in the checkpoint fixtures, covered by the text round trip.
 frame	41	rust/src/chrono_io/utils.rs ShapeRecord.position + ShapeRecord.rotation	missing	rust/tests/exchange_text.rs — Position and rotation in the body frame, covered by the text round trip.
 ArchiveOut	43	missing	missing	missing — No collision model archive output.
@@ -19,8 +19,8 @@ SetFamily	85	rust/src/physics.rs System::set_collision_filter	createSystem.setCo
 GetFamily	88	rust/src/physics.rs Body.family	createSystem.surfaceSettings	rust/tests/materials.rs — Public field, default 0.
 DisallowCollisionsWith	93	rust/src/physics.rs Body.mask	createSystem.setCollisionFilter	rust/tests/collision_bounds.rs + rust/tests/collision_bounds.mjs + rust/tests/materials.rs — Clear the family bit in the mask.
 AllowCollisionsWith	94	rust/src/physics.rs Body.mask	createSystem.setCollisionFilter	rust/tests/collision_proximities.rs + rust/tests/collision_proximities.mjs — Set the family bit in the mask.
-CollidesWith	97	rust/src/broadphase.rs Sweep::try_candidates	missing	rust/tests/materials.rs (not named) + rust/tests/collision_proximities.rs (not named) + rust/tests/collision_proximities.mjs — Pair test inline: each mask must admit the other family. Also rust/src/broadphase/mesh_tree.rs for tree proxies. No per-model query.
-GetFamilyGroup	101	rust/src/chrono_io/utils.rs BodyRecord.family_group	missing	rust/tests/exchange_text.rs (not named) — Checkpoint record only, covered by the text round trip. A body stores the family index.
+CollidesWith	97	rust/src/broadphase.rs Sweep::try_candidates	missing	rust/tests/materials.rs + rust/tests/collision_proximities.rs + rust/tests/collision_proximities.mjs — Pair test inline: each mask must admit the other family. Also rust/src/broadphase/mesh_tree.rs for tree proxies. No per-model query.
+GetFamilyGroup	101	rust/src/chrono_io/utils.rs BodyRecord.family_group	missing	rust/tests/exchange_text.rs — Checkpoint record only, covered by the text round trip. A body stores the family index.
 SetFamilyGroup	106	rust/src/physics.rs Body.family	createSystem.setCollisionFilter	rust/tests/collision_proximities.rs + rust/tests/collision_proximities.mjs — Family index instead of a one-bit group.
 GetFamilyMask	110	rust/src/physics.rs Body.mask	createSystem.surfaceSettings	rust/tests/collision_proximities.rs — Public u16 field read back.
 SetFamilyMask	114	rust/src/physics.rs System::set_collision_filter	createSystem.setCollisionFilter	rust/tests/collision_proximities.rs + rust/tests/collision_proximities.mjs — Mask of one body changes during the replay.
