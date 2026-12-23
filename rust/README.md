@@ -777,6 +777,10 @@ const fromData = await createContactMaterial(wasm, "smc", { mu: 0.35, Y: 3.5e8 }
 
 `physics::object::ObjectInfo` and `createObjectRegistry(source)` carry the ChObj identity: identifiers from one counter starting at 1 (one per process natively, one per Wasm instance), the default name `_obj_<identifier>`, the default tag -1 and the time stamp that `update(i, time, flags)` sets whatever the flags. `duplicate(i)` follows the C++ copy constructor: a new identifier, tag -1, and the name and time of the source. Names are limited to 4096 bytes and a registry to 4096 records. [core_object.rs](tests/core_object.rs) replays the C++ sequence.
 
+### Link constraint masks
+
+`physics::link_mask::LinkMask` and `createLinkMasks(source)` hold the ChLinkMask rows of a link with the ChConstraint flags. A row is active when it is valid and not disabled, redundant, broken or FREE; the flag is cached and recomputed by every setter, so a new row is active before it is valid, and `SetLockMask` on new rows leaves none active until `setValid`. Bilateral counts include FRICTION rows. A copy keeps every flag; the compiled C++ copy leaves the active flags uninitialized, and `copyFrom(other, true)` (`compiled_quirks`) reproduces what it was observed to give. [core_link_mask.rs](tests/core_link_mask.rs) replays 15 steps.
+
 ### Measuring contact forces and torques
 
 To measure the load on a fixed support, step the world and query the support body. Here a 1 kg ball hits a floor 0.25 m from its center at 2 m/s. With restitution 0.5 the impulse on the floor is −3 N·s along Z. Over a 1 ms step that gives a force of −3000 N and a moment of +750 N·m about Y.

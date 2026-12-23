@@ -13556,6 +13556,58 @@ export async function createObjectRegistry(source) {
     };
 }
 
+// Two ChLinkMask objects in one instance, so that one can be copied into or
+// compared with the other. Modes: 0 FREE, 1 LOCK, 2 UNILATERAL, 3 FRICTION.
+// A new row is active although not valid, as in C++; `copyFrom(other, true)`
+// clears the copied active flags as the compiled C++ copy leaves them.
+export async function createLinkMasks(source) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.link_mask_op === "function");
+    const handle = slot => {
+        const op = (code, i, value) => {
+            check(Number.isInteger(i) && i >= 0 && Number.isFinite(value));
+            const r = wasm.link_mask_op(slot, code, i, value);
+            check(!Number.isNaN(r));
+            return r;
+        };
+        const bool = on => {
+            check(typeof on === "boolean");
+            return Number(on);
+        };
+        const mask = {
+            reset(rows) { op(0, 0, rows); },
+            lf() { op(1, 0, 0); },
+            setLockMask(lock) {
+                check(Array.isArray(lock) && lock.length === 7);
+                op(2, 0, lock.reduce((bits, on, k) => bits | (bool(on) << k), 0));
+            },
+            setValid: (i, on) => void op(3, i, bool(on)),
+            setDisabled: (i, on) => void op(4, i, bool(on)),
+            setRedundant: (i, on) => void op(5, i, bool(on)),
+            setBroken: (i, on) => void op(6, i, bool(on)),
+            setActive: (i, on) => void op(7, i, bool(on)),
+            setMode: (i, mode) => void op(8, i, mode),
+            setCompliance: (i, cfm) => void op(9, i, cfm),
+            setAllDisabled: on => op(10, 0, bool(on)),
+            setAllBroken: on => op(11, 0, bool(on)),
+            setLength: rows => void op(12, 0, rows),
+            add: (valid, mode) => void op(13, bool(valid), mode),
+            copyFrom: (other, compiledQuirks = false) => void op(14, other.slot, bool(compiledQuirks)),
+            isEqual: other => op(15, other.slot, 0) === 1,
+            // Rows, active, unilateral and bilateral active counts, then per row valid, disabled,
+            // redundant, broken, active, mode and compliance, then GetActiveConstraint(0 .. rows).
+            state() {
+                const n = wasm.link_mask_state(slot);
+                check(n > 0);
+                return Array.from(geometryResult(wasm, n));
+            },
+            slot,
+        };
+        return mask;
+    };
+    return { a: handle(0), b: handle(1) };
+}
+
 // Rational surface with normalized U,V and a control net indexed points[u][v].
 export async function createNurbsSurface(source, { degreeU, degreeV, points, knotsU, knotsV, weights, wireframe = false } = {
     degreeU: 1, degreeV: 1, points: [[[-1,-1,0],[-1,1,0]],[[1,-1,0],[1,1,0]]],

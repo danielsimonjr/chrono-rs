@@ -32,6 +32,7 @@ pub use mesh_step::{
 pub(crate) mod smc;
 pub use smc::{HertzMaterial, Smc, SmcAdhesion, SmcMaterial, SmcModel};
 pub mod contact_material;
+pub mod link_mask;
 mod material;
 pub mod object;
 pub mod update_flags;
