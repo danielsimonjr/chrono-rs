@@ -125,6 +125,29 @@ fn part_inertia_matches_the_real_assembly() {
     eprintln!("worst {worst:?}");
 }
 
+// RigDynamics::mass without compiled_quirks is the mass that ChTrackAssembly::GetMass reports after
+// InitializeInertiaProperties (the assembly row, kind 8, of the table), for each assembly, the rollers
+// included. With compiled_quirks it is the 0 of ChTrackTestRig::GetMass. Tolerance 1e-12 relative,
+// declared before the comparison.
+#[test]
+fn the_rig_mass_is_the_assembly_mass() {
+    let rows = rows();
+    for case in 0..ASSEMBLIES.len() {
+        let mut rig = build(case);
+        assert_eq!(rig.mass(), 0.);
+        rig.rig.compiled_quirks = false;
+        let want = rows
+            .iter()
+            .find(|r| r[0] == case as f64 && r[1] == 8.)
+            .unwrap()[3];
+        let got = rig.mass();
+        assert!(
+            (got - want).abs() <= 1e-12 * want,
+            "case {case}: {got} {want}"
+        );
+    }
+}
+
 // The documented assembly inertia is about the assembly centre: the sum of the part inertias
 // shifted to that centre, positive definite, and it differs from the compiled value by
 // (M² - M) S(c) in world axes.
