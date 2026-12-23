@@ -9,7 +9,7 @@ import { createGranularTerrain } from "../web/chrono.mjs";
 const wasm = readFileSync(process.argv[2]);
 const table = readFileSync(new URL("vehicle-cosim-granular-omp.csv", import.meta.url), "utf8").trim().split("\n");
 // Declared before comparing; see vehicle_cosim_granular_omp.rs.
-const POSE = 1e-13, SPEED = 1e-10, ENERGY = 1e-12, FORCE = 1e-8;
+const POSE = 1e-15, SPEED = 1e-13, ENERGY = 1e-13, FORCE = 1e-12;
 const MIB = 1 << 20;
 
 const rows = (kind, c) => table.filter(l => l.startsWith(kind)).map(l => l.split(",").slice(1).map(Number)).filter(r => r[0] === c);

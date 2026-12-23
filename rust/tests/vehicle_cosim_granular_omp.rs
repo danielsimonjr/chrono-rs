@@ -13,16 +13,15 @@ use chrono_rs::vehicle_cosim::{GranularOmpTerrain, Terrain};
 
 const TABLE: &str = include_str!("vehicle-cosim-granular-omp.csv");
 
-/// Tolerances, declared before any comparison. Positions, rotations and
-/// velocities follow the compiled arithmetic operation by operation; the
-/// contact forces enter through `sqrt` and `pow` of the Hertz law and the
-/// sums of Eigen, which may leave a few units in the last place per step on
-/// another platform. On x86-64 Linux the errors over the 50 steps measure 0
-/// (printed as `measured` below).
-const POSE: f64 = 1e-13; // m and quaternion units
-const SPEED: f64 = 1e-10; // m/s and rad/s
-const ENERGY: f64 = 1e-12; // relative to max(KE, 1e-9 J)
-const FORCE: f64 = 1e-8; // relative to max(|F|, 1 N), torques relative to max(|T|, 1 N m)
+/// Tolerances, declared before any comparison. Positions, rotations,
+/// velocities and forces follow the compiled arithmetic operation by
+/// operation, and the errors over the 50 steps measure 0 natively and in
+/// Wasm (printed as `measured` below). The bounds leave a few units in the
+/// last place per step for `sqrt` and `powf` of the force laws.
+const POSE: f64 = 1e-15; // m and quaternion units
+const SPEED: f64 = 1e-13; // m/s and rad/s
+const ENERGY: f64 = 1e-13; // relative to max(KE, 1e-9 J)
+const FORCE: f64 = 1e-12; // relative to max(|F|, 1 N), torques relative to max(|T|, 1 N m)
 
 fn unhex(h: &str) -> String {
     let bytes: Vec<u8> = (0..h.len())
