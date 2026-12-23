@@ -138,7 +138,7 @@ item or a test that never names the item.
 | src/chrono_sensor/sensors | 18 | 425 | 271 | 0 | 154 | 36.2% |
 | src/chrono_sensor/utils | 7 | 83 | 46 | 0 | 37 | 44.6% |
 | src/chrono_sensor/vulkan | 7 | 75 | 1 | 53 | 21 | 95.5% |
-| src/chrono_swig/interface/core | 1 | 22 | 17 | 0 | 5 | 22.7% |
+| src/chrono_swig/interface/core | 1 | 22 | 15 | 2 | 5 | 25.0% |
 | src/chrono_synchrono | 1 | 3 | 2 | 0 | 1 | 33.3% |
 | src/chrono_synchrono/agent | 6 | 83 | 46 | 0 | 37 | 44.6% |
 | src/chrono_synchrono/controller | 1 | 9 | 0 | 0 | 9 | 100.0% |
@@ -185,8 +185,8 @@ item or a test that never names the item.
 | src/chrono_vehicle/wheeled_vehicle/vehicle | 2 | 14 | 3 | 0 | 11 | 78.6% |
 | src/chrono_vehicle/wheeled_vehicle/wheel | 1 | 13 | 1 | 0 | 12 | 92.3% |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
-| src/chrono_vsg/utils | 1 | 24 | 11 | 0 | 13 | 54.2% |
-| **All folders** | 1426 | 27699 | 13183 | 581 | 13935 | 51.4% |
+| src/chrono_vsg/utils | 1 | 24 | 10 | 1 | 13 | 56.5% |
+| **All folders** | 1426 | 27699 | 13180 | 584 | 13935 | 51.4% |
 
 ## Entries by header
 
@@ -1323,7 +1323,7 @@ item or a test that never names the item.
 | [ChVulkanRTEngine.h](ChVulkanRTEngine.h.tsv) | 8 | 1 | 6 | 1 | 1 / 6 / 1 | 1 / 6 / 1 | 1 / 6 / 1 | 50.0% | 50.0% | 50.0% |
 | [ChVulkanRTScene.h](ChVulkanRTScene.h.tsv) | 33 | 0 | 14 | 19 | 0 / 14 / 19 | 0 / 14 / 19 | 0 / 14 / 19 | 100.0% | 100.0% | 100.0% |
 | [ChVulkanRTUtils.h](ChVulkanRTUtils.h.tsv) | 3 | 0 | 3 | 0 | 0 / 3 / 0 | 0 / 3 / 0 | 0 / 3 / 0 | — | — | — |
-| [ChSystem.i](ChSystem.i.tsv) | 22 | 17 | 0 | 5 | 16 / 0 / 6 | 16 / 0 / 6 | 17 / 0 / 5 | 27.3% | 27.3% | 22.7% |
+| [ChSystem.i](ChSystem.i.tsv) | 22 | 15 | 2 | 5 | 14 / 2 / 6 | 14 / 2 / 6 | 15 / 2 / 5 | 30.0% | 30.0% | 25.0% |
 | [SynApi.h](SynApi.h.tsv) | 3 | 2 | 0 | 1 | 2 / 0 / 1 | 2 / 0 / 1 | 2 / 0 / 1 | 33.3% | 33.3% | 33.3% |
 | [SynAgent.h](SynAgent.h.tsv) | 16 | 14 | 0 | 2 | 3 / 0 / 13 | 14 / 0 / 2 | 5 / 0 / 11 | 81.3% | 12.5% | 68.8% |
 | [SynAgentFactory.h](SynAgentFactory.h.tsv) | 2 | 0 | 0 | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 100.0% | 100.0% | 100.0% |
@@ -1617,8 +1617,8 @@ item or a test that never names the item.
 | [ChFfrfVisualizationVSG.h](ChFfrfVisualizationVSG.h.tsv) | 14 | 1 | 0 | 13 | 0 / 0 / 14 | 1 / 0 / 13 | 0 / 0 / 14 | 100.0% | 92.9% | 100.0% |
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 22 | 0 / 0 / 22 | 0 / 0 / 22 | 0 / 0 / 22 | 100.0% | 100.0% | 100.0% |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 17 | 0 / 0 / 17 | 0 / 0 / 17 | 0 / 0 / 17 | 100.0% | 100.0% | 100.0% |
-| [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 11 | 0 | 13 | 1 / 0 / 23 | 2 / 0 / 22 | 11 / 0 / 13 | 95.8% | 91.7% | 54.2% |
-| **All reviewed declarations** | 27699 | 13183 | 581 | 13935 | 10108 / 582 / 17009 | 11890 / 586 / 15223 | 12091 / 599 / 15009 | 62.7% | 56.1% | 55.4% |
+| [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
+| **All reviewed declarations** | 27699 | 13180 | 584 | 13935 | 10105 / 585 / 17009 | 11887 / 589 / 15223 | 12088 / 602 / 15009 | 62.7% | 56.2% | 55.4% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
