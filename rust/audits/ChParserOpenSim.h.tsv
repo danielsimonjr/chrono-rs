@@ -2,8 +2,8 @@ name	line	rust	js	evidence
 ChParserOpenSim	40	rust/src/opensim.rs Model	parseOpenSim	rust/tests/parser_opensim.rs replays the parsed chain; rust/tests/parser_opensim_actuators.rs replays the actuators.
 VisType	42	missing: visualization assets	missing	missing — Visual shapes are not modeled.
 Report	45	rust/src/opensim.rs Model fields bodies, joints and actuators	parseOpenSim result	rust/tests/parser_opensim.rs checks the parsed names.
-JointInfo	48	rust/src/opensim.rs Attachment	parseOpenSim joints	rust/tests/parser_opensim.rs checks the joint kinds.
-ForceInfo	55	rust/src/opensim.rs Actuator	parseOpenSim actuators	rust/tests/parser_opensim_actuators.rs checks the actuator names.
+JointInfo	48	rust/src/opensim.rs Attachment	parseOpenSim().joints	rust/tests/parser_opensim.rs (not named) — partial: joint kinds, parent and child bodies and world frames are compared with the C++ fixture; the standin flag and the ChLink handle of JointInfo have no field. Reached through Model::joints.
+ForceInfo	55	rust/src/opensim.rs Actuator	parseOpenSim().actuators	rust/tests/parser_opensim_actuators.rs (not named) — partial: actuator names and the point and torque loads drive the motion compared with the C++ fixture; there is no ChLoadBase handle. Reached through Model::actuators.
 Print	65	missing: console report	missing	missing — The report is returned as data.
 GetBody	71	rust/src/opensim.rs Model.bodies	parseOpenSim bodies	rust/tests/parser_opensim.rs checks the parsed bodies.
 GetJoint	76	rust/src/opensim.rs Model.joints	parseOpenSim joints	rust/tests/parser_opensim.rs checks the parsed joints.

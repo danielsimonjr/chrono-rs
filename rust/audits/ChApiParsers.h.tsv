@@ -1,4 +1,4 @@
 name	line	rust	js	evidence
 ChApiParsers ChApiEXPORT	26	missing: not needed	missing: not needed	missing — DLL export or import macro of the parsers module.
 ChApiParsers ChApiIMPORT	28	missing: not needed	missing: not needed	missing — DLL export or import macro.
-namespace parsers	47	rust/src/urdf.rs, rust/src/mbs_yaml.rs, rust/src/adams.rs	parser functions of chrono.mjs	rust/tests/parser_yaml.rs + rust/tests/parser_adams.rs — chrono::parsers maps to the modules urdf, mbs_yaml and adams.
+namespace parsers	47	rust/src/urdf.rs, rust/src/mbs_yaml.rs, rust/src/adams.rs, rust/src/opensim.rs	parseUrdf; parseMbsYaml; parseAdams; parseOpenSim	rust/tests/parser_yaml.rs + rust/tests/parser_adams.rs + rust/tests/parser_opensim.rs — chrono::parsers maps to the Rust modules urdf, mbs_yaml, adams and opensim and to plain parser exports of chrono.mjs; a namespace has no item of its own.

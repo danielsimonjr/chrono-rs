@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 PitmanArm(const std::string& filename)	36	rust/src/steering/pitman/json.rs PitmanSpec::from_json	addPitmanArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Reads the file text.
 PitmanArm(const rapidjson::Document& d)	37	rust/src/steering/pitman/json.rs PitmanSpec::from_json	addPitmanArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Parsed document form.
-~PitmanArm()	38	rust/src/steering/pitman.rs drop	addPitmanArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Automatic cleanup.
+~PitmanArm()	38	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
 getSteeringLinkMass()	40	rust/src/steering/pitman.rs PitmanSpec::link	addPitmanArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — kg.
 getPitmanArmMass()	41	rust/src/steering/pitman.rs PitmanSpec::arm	addPitmanArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — kg.
 getSteeringLinkRadius()	43	rust/src/steering/pitman.rs PitmanSpec::link	addPitmanArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Visualization radius.
@@ -10,7 +10,7 @@ getSteeringLinkInertiaMoments()	46	rust/src/steering/pitman.rs PitmanSpec::link	
 getSteeringLinkInertiaProducts()	47	rust/src/steering/pitman.rs PitmanSpec::link	addPitmanArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — kg m^2.
 getPitmanArmInertiaMoments()	48	rust/src/steering/pitman.rs PitmanSpec::arm	addPitmanArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — kg m^2.
 getPitmanArmInertiaProducts()	49	rust/src/steering/pitman.rs PitmanSpec::arm	addPitmanArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — kg m^2.
-getMaxAngle()	51	rust/src/steering/pitman.rs PitmanSpec::max_angle	addPitmanArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Read in degrees, stored in radians.
+getMaxAngle()	51	rust/src/steering/pitman.rs PitmanSpec::max_angle	addPitmanArm	rust/tests/steering_replay.rs (not named) + rust/tests/steering_replay.mjs — Read in degrees, stored in radians.
 getLocation(PointId which)	53	rust/src/steering/pitman.rs PitmanSpec pivot, universal, idler and tierods	addPitmanArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — All hardpoints in the steering frame.
 getDirection(DirectionId which)	54	rust/src/steering/pitman.rs PitmanSpec axis, arm_axis, link_axis and idler_axis	addPitmanArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — All joint directions.
 Create(const rapidjson::Document& d)	57	rust/src/steering/pitman/json.rs PitmanSpec::from_json	addPitmanArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Type Steering, Template PitmanArm.
@@ -20,7 +20,7 @@ m_steeringLinkMass	62	rust/src/steering/pitman.rs PitmanSpec::link	addPitmanArm	
 m_pitmanArmMass	63	rust/src/steering/pitman.rs PitmanSpec::arm	addPitmanArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — See getPitmanArmMass.
 m_steeringLinkRadius	65	rust/src/steering/pitman.rs PitmanSpec::link	addPitmanArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — See getSteeringLinkRadius.
 m_pitmanArmRadius	66	rust/src/steering/pitman.rs PitmanSpec::arm	addPitmanArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — See getPitmanArmRadius.
-m_maxAngle	68	rust/src/steering/pitman.rs PitmanSpec::max_angle	addPitmanArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — See getMaxAngle.
+m_maxAngle	68	rust/src/steering/pitman.rs PitmanSpec::max_angle	addPitmanArm	rust/tests/steering_replay.rs (not named) + rust/tests/steering_replay.mjs — See getMaxAngle.
 m_steeringLinkInertiaMoments	70	rust/src/steering/pitman.rs PitmanSpec::link	addPitmanArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — See getSteeringLinkInertiaMoments.
 m_steeringLinkInertiaProducts	71	rust/src/steering/pitman.rs PitmanSpec::link	addPitmanArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — See getSteeringLinkInertiaProducts.
 m_pitmanArmInertiaMoments	72	rust/src/steering/pitman.rs PitmanSpec::arm	addPitmanArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — See getPitmanArmInertiaMoments.

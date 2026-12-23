@@ -12,5 +12,5 @@ SetCoefficients(const std::vector<double>& coeffs)	43	rust/src/functions.rs poly
 GetCoefficients()	46	missing	missing	missing — The stateless law takes the coefficients as an argument.
 GetOrder()	50	missing	missing	missing — The slice length is the order.
 GetDegree()	53	missing	missing	missing — The slice length minus one is the degree.
-ArchiveOut(ChArchiveOut& archive_out)	56	rust/src/chrono_archive/functions/library.rs Law::payload	missing	rust/tests/archive_profiles.rs + rust/tests/archive_profiles.mjs — Writes m_coeffs.
-ArchiveIn(ChArchiveIn& archive_in)	59	rust/src/chrono_archive/functions.rs Functions::read	missing	rust/tests/archive_profiles.rs + rust/tests/archive_profiles.mjs — Reads m_coeffs and rejects an empty list.
+ArchiveOut(ChArchiveOut& archive_out)	56	rust/src/chrono_archive/functions/library.rs Law::payload	missing	rust/tests/archive_profiles.rs (not named) + rust/tests/archive_profiles.mjs — Writes m_coeffs.
+ArchiveIn(ChArchiveIn& archive_in)	59	rust/src/chrono_archive/functions.rs Functions::read	missing	rust/tests/archive_profiles.rs (not named) + rust/tests/archive_profiles.mjs — Reads m_coeffs and rejects an empty list.
