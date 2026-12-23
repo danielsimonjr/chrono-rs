@@ -1,0 +1,5 @@
+name	line	rust	js	evidence
+FMTV_AutomaticTransmissionSimple(const std::string& name)	39	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_powertrain.rs + rust/tests/models_powertrain.mjs — The description holds the values of the constructed class.
+~FMTV_AutomaticTransmissionSimple()	40	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_powertrain.rs + rust/tests/models_powertrain.mjs — Automatic cleanup.
+SetGearRatios(std::vector<double>& fwd, double& rev)	43	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_powertrain.rs + rust/tests/models_powertrain.mjs — Read by models-powertrain.sh and compared after the port reader.
+SetShiftPoints(std::vector<std::pair<double, double>>& shift_bands)	47	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_powertrain.rs + rust/tests/models_powertrain.mjs — Read by models-powertrain.sh and compared after the port reader.

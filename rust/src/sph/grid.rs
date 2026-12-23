@@ -119,6 +119,13 @@ impl Grid {
         })
     }
 
+    /// The same cells with the origin at `origin` (m): the translation of the computational
+    /// domain that `ChFsiFluidSystemSPH::ApplyComputationalDomain` accepts. None for a non-finite
+    /// origin.
+    pub fn translated(&self, origin: Vec3) -> Option<Self> {
+        origin.is_finite().then_some(Self { origin, ..*self })
+    }
+
     /// calcGridPos: the integer cell of a point, which can lie outside the
     /// grid. Returns `None` for a non-finite point or a cell index beyond the
     /// 32-bit range.

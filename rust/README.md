@@ -3783,7 +3783,7 @@ const wheel = world.addHandlingWheel(spindle, rim, models.json("CityBus_Pac02Tir
     { tir: models.tir("citybus/tire/CityBus_Pac02Tire.tir"), compiledQuirks: true });
 ```
 
-In Rust, `vehicle_models::json(class)` returns the text for the existing readers (`FialaTire::from_json`, `TMeasyModel::from_json`, `TMsimpleTire::from_json`, `Pac89Tire::from_json`, `Pac02Tire::from_json_with` with `vehicle_models::tir`, `RigidTire::from_json`). The generator checks every description: the C++ template built from it gives the values of the class to 2.8e-14 (G500_TMeasyTireFront), and to 2.1e-13 for the FEDA springs fitted again. `HMMWV_FialaTire` extrapolates its curve with twice the slope of the last segment, which the template cannot express; the description carries that slope as one more curve point 0.05 m past the table. `tests/models_tires.{rs,mjs}` replay the 27 force-element tires on the sweep of `tire-handling-rig.h` (4671 rows), at depths past the curves and onto the bottoming springs (324 rows), and the Pac02 tires on the right side (692 rows). The largest difference is 8.4e-14, relative to the value or, for a force or a moment, to the wheel load. The Pac02 classes replay the library as built. The tests also compare the mass, inertia and size of all 38 mounted tires and the contact material of the rigid tires.
+In Rust, `vehicle_models::json(class)` returns the text for the existing readers (`FialaTire::from_json`, `TMeasyModel::from_json`, `TMsimpleTire::from_json`, `Pac89Tire::from_json`, `Pac02Tire::from_json_with` with `vehicle_models::tir`, `RigidTire::from_json`). The generator checks every description: the C++ template built from it gives the values of the class to 2.8e-14 (G500_TMeasyTireFront), and to 2.1e-13 for the FEDA springs fitted again. `HMMWV_FialaTire` extrapolates its curve with twice the slope of the last segment, which the template cannot express; the description carries that slope as one more curve point 0.05 m past the table. `tests/models_tires.{rs,mjs}` replay the 27 force-element tires of the ten models and the 8 of the four below on the sweep of `tire-handling-rig.h` (6055 rows), at depths past the curves and onto the bottoming springs (420 rows), and the Pac02 tires on the right side (692 rows). The largest difference is 8.4e-14, relative to the value or, for a force or a moment, to the wheel load. The Pac02 classes replay the library as built. The tests also compare the mass, inertia and size of all 49 mounted tires and the contact material of the rigid tires.
 
 Engines and gearboxes come from `src/tests/rust/models-powertrain.sh` into `src/vehicle_models/powertrain.tsv`, as `EngineSimpleMap`, `EngineSimple` and `AutomaticTransmissionSimpleMap` descriptions for `ConfiguredPowertrain::from_json` and `createPowertrain`:
 
@@ -3792,9 +3792,9 @@ const power = await createPowertrain(source, models.json("CityBus_EngineSimpleMa
     models.json("CityBus_AutomaticTransmissionSimpleMap"));
 ```
 
-The templates read speeds in RPM, so each knot and shift point passes through one RPM conversion; the C++ template built from a description gives the sweep of the classes to 1.2e-14. `tests/models_powertrain.{rs,mjs}` replay a `ChPowertrainAssembly` sweep of 12 engine and gearbox pairs with 212 automatic shifts, reverse, neutral and negative shaft speed (4272 rows, largest relative error 5.7e-14, gears exact), and 408 rows with the engine speed 1e-9 (relative) on each side of every shift point.
+The templates read speeds in RPM, so each knot and shift point passes through one RPM conversion; the C++ template built from a description gives the sweep of the classes to 1.2e-14. `tests/models_powertrain.{rs,mjs}` replay a `ChPowertrainAssembly` sweep of 16 engine and gearbox pairs (the ten models and the four below) with 292 automatic shifts, reverse, neutral and negative shaft speed (5696 rows, largest relative error 5.7e-14, gears exact), and 560 rows with the engine speed 1e-9 (relative) on each side of every shift point.
 
-`src/tests/rust/models-parts.sh` writes the chassis, wheel, simple brake and shaft brake classes into `src/vehicle_models/parts.tsv` as `RigidChassis` (one component at the center of mass), `Wheel`, `BrakeSimple` and `BrakeShafts` descriptions for `ChassisSpec::from_json`, `WheelSpec::from_json`, `SimpleBrakeSpec::from_json`, `BrakeSpec::from_json`, `addChassis` and `addWheel`. `tests/models_parts.{rs,mjs}` compare the 321 values that the readers return with the public getters of the classes: they agree to 1.4e-15 relative, the rounding of the chassis inertia that the reader combines from its component (2.7e-15 for the inertia that the Wasm world reports).
+`src/tests/rust/models-parts.sh` writes the chassis, wheel, simple brake and shaft brake classes into `src/vehicle_models/parts.tsv` as `RigidChassis` (one component at the center of mass), `Wheel`, `BrakeSimple` and `BrakeShafts` descriptions for `ChassisSpec::from_json`, `WheelSpec::from_json`, `SimpleBrakeSpec::from_json`, `BrakeSpec::from_json`, `addChassis` and `addWheel`. `tests/models_parts.{rs,mjs}` compare the 512 values that the readers return (the ten models and the four below) with the public getters of the classes: they agree to 1.4e-15 relative, the rounding of the chassis inertia that the reader combines from its component (2.7e-15 for the inertia that the Wasm world reports).
 
 Twelve of the 28 HMMWV, Sedan and CityBus tire, powertrain, chassis, wheel and brake descriptions hold the numbers of their file in `data/vehicle`: the three Pac02 tires, the HMMWV rigid tire, the CityBus transmission, the HMMWV and CityBus chassis, the HMMWV and Sedan wheels and the three brakes. The others differ or have no file: for example the Sedan chassis has 1515 kg in the class and 1550 kg in the file.
 
@@ -3807,7 +3807,7 @@ The generators cover ten models: ARTcar, BMW E90, CityBus, FEDA, Gator, G500 (fo
 
 Left out for now: the ARTcar double wishbones: the `DoubleWishbone` reader takes products of inertia, as the `wishbone-products` case of axle-double shows, but `models-wishbones.sh` does not print them yet, so the ARTcar files themselves are not compared; `FEDA_Pac02Tire`, whose 40 psi TIR file gives NaN forces at standstill in C++; the FEDA double wishbones (air spring with bistops, shock with an internal state) and `Gator_SimpleDriveline`, which have no template.
 
-Drivelines, steering mechanisms and double wishbones come from three more generators:
+Drivelines, steering mechanisms and double wishbones come from three more generators (the counts below are those of the ten models; the next section adds the classes of the Duro, Kraz, MTV and U401 models):
 
 - `src/tests/rust/models-drivelines.sh` writes `src/vehicle_models/drivelines.tsv`: six `ShaftsDriveline2WD` classes (for example `HMMWV_Driveline2WD` and `BMW_E90_Driveline`), six `ShaftsDriveline4WD` classes (for example `HMMWV_Driveline4WD` and `G500_Driveline4WD`) and `Generic_SimpleDriveline` and `HMMWV_SimpleDriveline` (`SimpleDriveline`), for `ShaftSpec::from_json`, `SimpleDriveline::from_json`, `addDrivelineJSON` and `simpleDriveline`. `tests/models_drivelines.rs` installs each shaft driveline and reads its inertias, gear axes and ratios and clutch limits back from the train: they equal the class getters. `tests/models_drivelines.mjs` spins each one for a step under a driveshaft torque and compares the speeds with the rigid-train value built from the class numbers (1.04e-10 relative, the iterative shaft solve), and the torque split of the simple driveline (exact to 1e-12).
 - `src/tests/rust/models-steering.sh` writes `src/vehicle_models/steering.tsv`: four `PitmanArm` classes (ARTcar, FEDA, Generic, HMMWV; the ARTcar steering link has a product of inertia, and the link body takes the principal frame of its tensor), six `RackPinion` classes (BMW E90, CityBus, Gator, Generic, HMMWV, Sedan), three `RotaryArm` classes (CityBus, G500, `Cherokee_Steering`), and `HMMWV_PitmanArmShafts`, which has no template: its arm is a `PitmanArm` with the arm limit, 780 degrees at the wheel over the gear ratio 26, and its column is in `hmmwv::pitman_arm_shafts`, which reads the arm from this description. The 323 values that the readers return equal the getters. The class limits differ from the files: the Sedan rack turns its pinion 0.08/0.03 rad (152.8 degrees) and the CityBus rack 5.5 rad, where both files say 15.5 degrees. `tests/models_steering.mjs` installs each mechanism and checks its mass, center and full-lock target (1.1e-14 relative).
@@ -3816,6 +3816,23 @@ Drivelines, steering mechanisms and double wishbones come from three more genera
 - `src/tests/rust/models-leafsprings.sh` writes `src/vehicle_models/leafsprings.tsv`: `CityBus_LeafspringAxle` for `LeafSpec::from_json` and `addLeafspringAxle`. Its shock is the formula of `DegressiveDamperForce` and takes those keys. Its spring is linear with bump and rebound stops whose curve ends at 12500 N for 0.05 m, written in the port keys `Bump Stop Curve Data` and `Rebound Stop Curve Data`. `tests/models_leafsprings.{rs,mjs}` compare the 33 geometry values (exact) and 65 forces with the class functors (1.8e-16 relative). The C++ template applies its default curve, which rises to 125000 N at 0.06 m, and differs from the class at the 10 samples more than 0.05 m past a stop, by up to 112500 N.
 - `src/tests/rust/models-tracked.sh` writes `src/vehicle_models/tracked.tsv`: the tracked parts of the M113 and Marder models, one description per side where the classes differ by side (`M113_SprocketSinglePinLeft`, `M113_Idler_Right`), for the track readers and exports: sprockets of the three pin layouts (`TrackSprocket::from_json`, `trackSprocket`), idlers (`Idler`, `trackIdler`), idler and road wheels and the Marder support rollers (`TrackWheel`, `trackWheel`), suspensions (`DamperSuspension`, `trackDamperSuspension`), single-pin, double-pin (one and two connectors) and band-bushing shoes (`TrackShoe`, `BandShoe`, `trackShoe`, `trackBandShoe`), brakes and drivelines, chassis, track assemblies and the `M113_Vehicle_SinglePin`, `M113_Vehicle_DoublePin`, `M113_Vehicle_BandBushing` and `Marder_Vehicle` vehicles. An `Input File` names the description of the part, so `TrackAssemblyDescription::load(vehicle_models::json)` and `TrackedVehicleDescription::load(vehicle_models::json)` read a whole vehicle from the table; in JavaScript pass each named description in the `parts` of `trackAssembly` or `trackedVehicle`. The tensioner, torsion spring, shock and RSDA functors of the classes are sampled and written as the coefficients of the template, and a law that is not linear stops the generator. The table also holds the variants with track bushings and RSDA (`M113_TrackAssemblySinglePinBushingsRSDALeft`), the two-connector double-pin chain, the BDS driveline and the brakes that the assemblies do not build. Every M113 assembly builds `M113_BrakeSimple` and every Marder assembly `Marder_BrakeShafts`, whatever its `brake_type` argument; the table names the brake of `BrakeType::SIMPLE`, the default of `M113` and `Marder`. `vehicle_models::tracked_json(name, brake, compiled_quirks)` (`trackedJson` in JavaScript) gives the brake of the requested `BrakeType`, as `SetBrakeType` documents; with `compiled_quirks` it gives the brake that the classes build. `tests/models_tracked.{rs,mjs}` compare 1612 values (1548 through Wasm) with the getters and functors of the classes: masses, inertias, points, profiles, contact materials and shapes, tensioner forces, spring torques and shock forces at sign changes and zero rate, the track offsets, and the sprocket and idler wheel positions of each vehicle after `Initialize` at the origin; they agree exactly. The 127 shoes of `M113_Vehicle_SinglePin` after `Initialize` at the origin equal the single-pin chain that `TrackAssemblyParts::single_pin_spec` lays out from the table at the track offsets (`singlePinTrack` in JavaScript) to 1.8e-15 m. `TrackedVehicleParts::bodies` (`trackedVehicleBodies` in JavaScript) places every body of a vehicle read from the table; `tests/models_tracked.{rs,mjs}` compare the mass, centre of mass and pose of the 654 bodies of the four vehicles after `Initialize` at the origin with the C++ classes (7.3e-15 relative, `models-tracked-bodies.csv`), including the Marder chain, whose rollers do not enter the layout. The 211 band shoes and their web segments have no port layout. The suspension bushings of `M113_Suspension` have no key in the C++ template and the ANCF band shoe and assembly have no reader, so neither is in the table.
 - `src/tests/rust/models-tracked-powertrain.sh` writes `src/vehicle_models/tracked-powertrain.tsv`: the M113 and Marder engines and transmissions as `EngineSimple`, `EngineSimpleMap`, `EngineShafts`, `AutomaticTransmissionSimpleMap` and `AutomaticTransmissionShafts` descriptions for `ConfiguredPowertrain::from_json`, `ShaftPowertrainSpec::from_json`, `createPowertrain` and `addShaftPowertrain`. `M113_AutomaticTransmissionSimple` and `Marder_AutomaticTransmissionSimple` have one forward gear and no shift points (`ChAutomaticTransmissionSimpleMap::Initialize` asks for bands only with more than one forward gear); their description holds an empty `Shift Points Map RPM`, which the C++ template reads and `ConfiguredPowertrain::from_json` accepts for one forward gear only. `tests/models_tracked_powertrain.{rs,mjs}` replay each simple pair in a `ChPowertrainAssembly` on the sweep of `models-powertrain.h` and around every shift point (1504 rows, 1.2e-15 relative), and compare every parameter of the shaft classes with the spec read from their descriptions (exact); the Wasm test installs and drives the shaft pairs.
+
+The same generators then cover the Duro, Kraz (tractor and trailer), MTV (FMTV front, LMTV and MTV rear) and Unimog U401 (folder `unimog`) models, appended to each table after the ten models above:
+
+- `models-parts.sh`: the chassis, wheels and brakes, the rear chassis of the Kraz trailer, LMTV and MTV as `RigidChassisRear`, the LMTV and MTV torsion connectors (`ChassisConnectorTorsion`) and the Kraz fifth wheel (`ChassisConnectorFifthWheel`), for `ChassisSpec::from_json`, `ConnectorSpec::from_json`, `addChassis` and `addRearChassis`.
+- `models-powertrain.sh`: the Kraz, FMTV and U401 simple engines and gearboxes, and the Duro and FMTV shaft engines and gearboxes (`models-powertrain-shafts.csv`). `FMTV_AutomaticTransmissionShafts` fills its torque converter capacity factor map with the engine torque map; `ShaftPowertrainSpec::from_json` refuses it, and the tests compare the FMTV gearbox with the Duro capacity map in its place.
+- `models-drivelines.sh` and `models-steering.sh`: the 2WD and 4WD shaft drivelines, `FMTV_SimpleDriveline` and the four rotary arms.
+- `models-tires.sh`: the TMeasy, TMsimple and Fiala tires and the rigid tires of the four models.
+- `models-leafsprings.sh`: the tube axles of seven templates (`LeafspringAxle`, `ToeBarLeafspringAxle`, `DeDionAxle`, `ToeBarDeDionAxle`, `PushPipeAxle`, `ToeBarPushPipeAxle`, `SolidThreeLinkAxle`) for `LeafSpec`, `GuidedSpec` and `TruckSpec`, with the drag link point of a toe-bar knuckle signed by the side that the class actuates.
+- `models-subsystems.sh` writes `src/vehicle_models/subsystems.tsv`: `FMTV_AntirollBarRSD` (`AntirollBarSpec`, `addAntirollBar`) and `MTV_Balancer` (`BalancerSpec`, `placeBalancer`).
+- `models-vehicles.sh` writes `src/vehicle_models/vehicles.tsv`: `Duro_Vehicle` and `U401_Vehicle` (`ShaftVehicleSpec`, `addWheeledVehicle`), `Kraz_tractor` with its twin rear wheels (`MultiAxleSpec`, `addMultiAxleVehicle`), `Kraz_trailer` (`TrailerSpec`, `addTrailer`) and `MTV_Vehicle` with the walking beam (`WalkingBeamSpec`, `addWalkingBeamVehicle`). Each is a `WheeledVehicle` (or `WheeledTrailer`) description whose `Input File` keys name the part classes, so the parts map is the table itself:
+
+```js
+const parts = Object.fromEntries(models.classes().map(({ name }) => [name, models.json(name)]));
+const truck = sim.addWalkingBeamVehicle(models.json("MTV_Vehicle"), parts, { position: [0, 0, 0.5] });
+```
+
+`tests/models_vehicles.{rs,mjs}` install the five vehicles and compare the mass, the chassis center of mass and the spindles with the C++ vehicles after `Initialize` (3.3e-16). They also compare the steering limits, and the mass of every body against `models-vehicles-bodies.csv`, one by one natively and as a sum through Wasm. `Duro_Vehicle` and `U401_Vehicle` pass the driven suspension indexes [1, 1] to their 4WD driveline, which connects both differentials to the rear axle (`models-vehicles-run.csv`, 200 compiled steps of settle, throttle and steering: the front spindle torques stay 0), and their `GetWheelbase` returns 2.3 m with the axles 3.88 m and 1.72 m apart. The descriptions hold the front and rear axles [0, 1] and the axle distance; `vehicle_models::compiled_json(name, true)` (`compiledJson(name, true)`) gives the compiled [1, 1] and 2.3 m from the upper case rows of the table, and the reader refuses [1, 1]. The same function gives the compiled converter map of `FMTV_AutomaticTransmissionShafts`. `ChPushPipeAxle` and `ChToeBarPushPipeAxle` leave their Panhard rod out of `GetMass`, so `ChVehicle::GetMass` of `U401_Vehicle` is 30 kg short of the bodies it adds; the tests compare the bodies. The roll stabilizer that `Duro_Vehicle::Initialize` adds (two rockers and four rods, 90 kg, outside every subsystem) is not installed. `LMTV_Vehicle` and `MTV_Vehicle` with leaf springs are left out: no reader takes a rear chassis on a torsion connector with a steering subsystem and plain axles, or leaf spring axles on a rear chassis. The wrappers `Duro`, `Kraz`, `LMTV`, `MTV` and `U401`, which pick a vehicle, a powertrain and tires by option, have no port.
 
 With these parts the HMMWV 4WD, the Sedan and the CityBus of `data/vehicle` assemble with class descriptions for every part that the table holds; the CityBus toe-bar front axle still comes from the files, and the Sedan file has double wishbones on both axles where `Sedan_Vehicle` has `Sedan_MultiLink` at the rear. To build a vehicle, take the manifest from `data/vehicle`, give the class descriptions where the table has the class, then fit the tires:
 
@@ -8180,7 +8197,8 @@ problems of the real member functions; the C++ keeps its grid points in hash set
 `AddCylindricalContainer` gives its side-wall rings `round(2 pi ir)` points while `Grid2Point` divides the circle by
 `floor(2 pi ir)`, so for ir = 2, 3, 6, ... the last point sits on the first; the port uses `floor`, and
 `{ compiledQuirks: true }` keeps the coincident markers. The height map reads pixel `ceil(x / dx)` for its last column,
-one past the image when `x / dx` rounds up (length 0.6 m, spacing 0.05 m, 5 columns); the port clamps it. A problem
+one past the image when `x / dx` rounds up (length 0.14 m, spacing 0.02 m, 8 columns: ceil(7 · 0.02 / 0.02) =
+ceil(7.000000000000001) = 8); the port clamps it. A problem
 holds at most 2^16 grid points in Wasm.
 
 ```js
@@ -8196,8 +8214,56 @@ ChFsiFluidSystemSPH (`sph::problem::marker_mass`) and the initial state of the d
 a new fixed ground body and the body markers of CreateRigidBodyBce to their bodies, relative to the center of mass, in
 an `fsi::Coupling`. `sph_problem.rs` runs sphere_drop of `data/yaml/fsi` for 20 steps with the sphere in the fluid and
 compares the first body force and its torque about the center of mass with the Adami state and CfdCalcRHS_D of
-`sph::boundary` and `sph::cfd` (2.4e-11 and 8.7e-12 relative). At `d0_multiplier = 1` that load is 40 % of the
-buoyancy of the sphere: the coarse kernel, not the hand-off. Particle shifting is not handed on.
+`sph::boundary` and `sph::cfd` (2.4e-11 and 8.7e-12 relative). Each particle starts with the pressure of
+DepthPressurePropertiesCallback, as AddSPHParticle stores it. At `d0_multiplier = 1` the load of the midpoint
+evaluation, which the coupling hands on, is 40 % of the buoyancy of the sphere. Particle shifting is not handed on.
+
+`createSphRun(source, options)` is the explicit step of ChFsiFluidSystemSPH (`sph::run::System` natively, built by
+`System::from_problem`): SphFluidDynamics::DoStepDynamics with the Euler or RK2 scheme for a fluid (`problem: "cfd"`) or
+CRM granular material (`"crm"`, mu(I) or Cam-Clay), the Adami walls, the rigid-body markers of ProcessBody and the load
+of CalcRigidForces_D on each body, on a ChFsiProblemCartesian box. `sph-run` composes the real kernels on the host and
+the port follows them to rounding over 20 steps (8.7e-18 for the held sphere and bit for bit for the still block natively, 4.6e-13
+relative at most with the wheel; every row of the table is checked natively, all but the 10 rows of the case above
+the Wasm limit in Wasm), for the sphere of sphere_drop held in a tank
+at three spacings and for a granular block, still and with a wheel driven through it (`setBody` before each step
+sets the body state of SphBceManager: position, quaternion, velocity and acceleration, angular velocity and
+acceleration in body axes). In its first step that sphere feels -5.8, 57.2 and 24.6 N at d0 = 0.04, 0.02 and
+0.01 m against its 70.9 N of buoyancy, in the C++ as in the port, and the load does not settle within the 20 steps
+(-13.8 N at 0.04 m, 36.2 N at 0.02 m). At the 0.025 m of sphere_drop the first load is 27.6 N, 39 % of the buoyancy
+(`sph_problem.rs`). That is the load of the first force evaluation, which reads the depth pressure of
+DepthPressurePropertiesCallback. ChFsiFluidSystemSPH::OnExchangeSolidForces hands on the rates of the last force
+evaluation of the step, which reads the equation-of-state pressure of the half step: 28.1 N for RK2, in the explicit
+step and in `build_fsi`, which both start from the depth pressure. ProcessBody removes the fluid within one spacing of
+the body (`InsidePoint(..., m_spacing)` in ChFsiProblemSPH.cpp), so the fluid starts one to two spacings off the
+outer body markers, at the edge of the kernel support of 2h with h = d0, and the load depends on how the lattice
+meets the sphere. A system holds at most 2^15 markers in Wasm.
+
+With `patch: { buffer, shift, compiledQuirks }` the box is the moving patch of CRMTerrain
+(`CrmTerrain::system` and `synchronize_system` natively), and `synchronize(bodyX)` before a step moves the walls, the
+rear slab of particles and the computational domain ahead of the monitored body. `sph-run` drives a wheel over a
+Cam-Clay patch that the real Synchronize moves twice; with `compiledQuirks: true` the port moves it as compiled, and
+the step stays finite even though the second slab lands on particles of the first move. By default the moved
+particles also lose their Cam-Clay state (pcEvSv), as the relocator functors of SphParticleRelocator.cu say they reset
+every other marker property; as compiled they keep it, so a particle from the rear lands at another depth with the
+consolidation pressure of its old place. The RK2 stages of a Cam-Clay system integrate the specific volume with the
+strain rate of the evaluation whose rates they apply, as the comment of SphFluidDynamics::DoStepDynamics says; as
+compiled (`compiledQuirks: true`, `System::set_compiled_quirks`) the half step reads the rate of the previous step and
+the full step the rate of the first evaluation, because CrmCalcRHS_D writes the rate into the array that it evaluates
+after `y_tmp` was copied. Run `node crm-wheel.mjs chrono_rs.wasm > crm-wheel.csv` in
+the Wasm package to drive a wheel at 2 m/s over a 0.3 m mu(I) patch for 200 steps (two patch moves, the force and
+torque on the wheel every 10 steps); `cargo run --locked --example crm_wheel -- crm-wheel.csv` runs the same steps
+natively and compares the rows to 1e-9 (measured 5.6e-15).
+
+```js
+const run = await createSphRun(wasm, {
+    problem: "cfd", spacing: 0.04, soundSpeed: 45, viscosityMethod: "artificialUnilateral", artificialViscosity: 0.03,
+    densityDelta: 0.1, shifting: { method: "xsph", xsph: 0.5 }, layers: 4, zeroHeight: 0.5,
+    box: { size: [0.4, 0.4, 0.5], sides: 0xffff & ~16 },
+    bodies: [{ pos: [0, 0, 0.25], shapes: [{ kind: "sphere", radius: 0.12 }] }],
+});
+run.step(1e-4);
+const { loads: [{ force, torque }] } = run.state();  // N, N m about the body position
+```
 
 `createCrmTerrain(source, { spacing, layers, rho0, mu0, size, buffer, shift })` is CRMTerrain with a moving patch
 (`terrain::crm::CrmTerrain` natively): a block of granular particles with walls on every side but the top, built by the

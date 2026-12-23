@@ -100,7 +100,7 @@ pub enum Shape {
 }
 
 impl Shape {
-    fn valid(&self) -> bool {
+    pub(crate) fn valid(&self) -> bool {
         match *self {
             Self::Sphere { center, radius } => center.is_finite() && radius.is_finite(),
             Self::Box { center, rot, dims } => {
@@ -186,8 +186,12 @@ pub struct ParticleProperties {
     /// Initial velocity (m/s).
     pub velocity: Option<Vec3>,
     /// Initial spacing (m) of a CRM problem with the MCC rheology: the pressure is at least
-    /// `rho g d0 / 4` and the consolidation pressure is 1.01 times the pressure.
+    /// `rho g d0 / 4` and the consolidation pressure is 1.01 times the pressure. Without a
+    /// zero height the pressure is 1e3 Pa (the default `ParticlePropertiesCallback`).
     pub mcc_spacing: Option<f64>,
+    /// `GetBasePressure` (Pa), added to the hydrostatic pressure below the zero height after the
+    /// density is set (DepthPressurePropertiesCallback).
+    pub base_pressure: f64,
 }
 
 impl ParticleProperties {
@@ -202,10 +206,12 @@ impl ParticleProperties {
             consolidation_pressure: 0.,
         };
         if let Some(zero) = self.zero_height {
+            // DepthPressurePropertiesCallback::set.
             let gz = self.gravity.z.abs();
             let c2 = self.sound_speed * self.sound_speed;
             let mut p0 = self.density * gz * (zero - pos.z);
             s.density = self.density + p0 / c2;
+            p0 += self.base_pressure;
             if let Some(d0) = self.mcc_spacing {
                 if gz <= 0. {
                     return None;
@@ -215,6 +221,11 @@ impl ParticleProperties {
             }
             s.pressure = p0;
             s.tau_diag = -p0;
+        } else if self.mcc_spacing.is_some() {
+            // ParticlePropertiesCallback::set for a Cam-Clay problem.
+            s.pressure = 1e3;
+            s.consolidation_pressure = 1.01 * s.pressure;
+            s.tau_diag = -s.pressure;
         }
         if let Some(v) = self.velocity {
             s.velocity = v;
@@ -255,8 +266,9 @@ fn iround(x: f64) -> Option<i32> {
 
 /// `round(x / spacing)` as a cell count, [Error::TooLarge] beyond [MAX_POINTS] cells either way:
 /// no grid of the problem can hold such an axis, and the bound keeps every later `+ 1`, `- nz`
-/// and product inside `i32` and `i64`.
-fn cells(x: f64, spacing: f64) -> Result<i32, Error> {
+/// and product inside `i32` and `i64`. The moving patch of [crate::terrain::crm] sizes its slabs
+/// with it too.
+pub(crate) fn cells(x: f64, spacing: f64) -> Result<i32, Error> {
     let r = (x / spacing).round();
     if !r.is_finite() {
         return Err(Error::InvalidInput);
@@ -1106,6 +1118,7 @@ impl Problem {
             zero_height,
             velocity: d.initial_velocity,
             mcc_spacing: mcc.then_some(d.sph.initial_spacing),
+            base_pressure: 0.,
         };
         Ok((p, props))
     }
@@ -1173,7 +1186,7 @@ pub struct FsiSetup {
 /// `CreateRigidBodyBce` for the primitives (`CreatePointsSphereInterior(r, true)`,
 /// `CreatePointsBoxInterior`, `CreatePointsCylinderInterior(r, l, true)`): markers in the body
 /// reference frame.
-fn body_markers(shapes: &[Shape], d0: f64, layers: usize) -> Result<Vec<Vec3>, Error> {
+pub(crate) fn body_markers(shapes: &[Shape], d0: f64, layers: usize) -> Result<Vec<Vec3>, Error> {
     let mut out = Vec::new();
     for s in shapes {
         let (center, rot, points) = match *s {
@@ -1281,7 +1294,7 @@ impl Problem {
         for &p in &markers.sph {
             let st = props.state(p).ok_or(Error::InvalidInput)?;
             fluid
-                .add_particle(p, st.velocity, st.density)
+                .add_particle_with_pressure(p, st.velocity, st.density, st.pressure)
                 .ok_or(Error::InvalidInput)?;
         }
         // The ground and the bodies go to a copy, which replaces the system on success.
@@ -1393,6 +1406,25 @@ mod tests {
             q.add_cylindrical_container(0., 1., 0., Vec3::ZERO, cyl_side::SIDE_EXT),
             Ok((13 + 19) * 3)
         );
+    }
+
+    #[test]
+    fn last_height_map_column_past_the_image_is_clamped() {
+        // 0.14 m at 0.02 m over 8 columns: the last grid column reads pixel
+        // ceil(7 * 0.02 / 0.02) = ceil(7.000000000000001) = 8, one past the image.
+        let (length, s) = (0.14, 0.02);
+        let n = cells(length, s).unwrap();
+        let (step, dx) = (length / f64::from(n), length / 7.);
+        assert_eq!((f64::from(n) * step / dx).ceil(), 8.);
+        let mut p = Problem::new(Grid::Cartesian, s, 1).unwrap();
+        let mut levels = vec![0u16; 16];
+        levels[7] = 65535;
+        levels[15] = 65535;
+        p.construct_height_map(8, &levels, length, 0.02, [0., 0.1], 0., true, Vec3::ZERO, 0)
+            .unwrap();
+        // Columns 0..=7 at depth 0: the last column takes the last pixel, 0.1 m high.
+        assert_eq!(p.num_sph(), 8 * 2);
+        assert_eq!(p.sph_points().filter(|q| q[2] == 5).count(), 2);
     }
 
     #[test]
@@ -1531,6 +1563,7 @@ mod tests {
             zero_height: None,
             velocity: None,
             mcc_spacing: None,
+            base_pressure: 0.,
         };
         let settings = FluidSettings {
             kernel: Kernel::CubicSpline,
@@ -1589,6 +1622,7 @@ mod tests {
             zero_height: Some(1.),
             velocity: Some(Vec3::new(1., 0., 0.)),
             mcc_spacing: None,
+            base_pressure: 0.,
         };
         let s = props.state(Vec3::new(0., 0., 0.25)).unwrap();
         assert!((s.pressure - 1000. * 9.81 * 0.75).abs() < 1e-9);
@@ -1602,5 +1636,52 @@ mod tests {
         let s = mcc.state(Vec3::new(0., 0., 1.)).unwrap();
         assert!((s.pressure - 1000. * 9.81 * 0.01).abs() < 1e-12);
         assert!((s.consolidation_pressure - 1.01 * s.pressure).abs() < 1e-12);
+    }
+
+    /// DepthPressurePropertiesCallback::set adds the base pressure after the density (exact
+    /// products of powers of two here), and the default ParticlePropertiesCallback::set gives a
+    /// Cam-Clay particle p0 = 1e3 Pa and pc = 1.01 p0, a fluid particle p0 = 0 without the base
+    /// pressure (ChFsiFluidSystemSPH.h:446-459 and :871-894).
+    #[test]
+    fn base_pressure_and_the_default_cam_clay_state() {
+        let depth = ParticleProperties {
+            density: 1024.,
+            viscosity: 1e-3,
+            sound_speed: 16.,
+            gravity: Vec3::new(0., 0., -8.),
+            zero_height: Some(1.),
+            velocity: None,
+            mcc_spacing: None,
+            base_pressure: 512.,
+        };
+        let s = depth.state(Vec3::new(0., 0., 0.5)).unwrap();
+        // p0 = 1024 * 8 * 0.5 = 4096, rho = 1024 + 4096 / 256 = 1040, p0 += 512.
+        assert_eq!((s.density, s.pressure, s.tau_diag), (1040., 4608., -4608.));
+        // The Cam-Clay floor applies to the pressure with its base: rho g d0 / 4 = 1024 at d0 = 0.5.
+        let floor = ParticleProperties {
+            mcc_spacing: Some(0.5),
+            base_pressure: 0.,
+            ..depth
+        };
+        let s = floor.state(Vec3::new(0., 0., 1.)).unwrap();
+        assert_eq!(
+            (s.pressure, s.consolidation_pressure),
+            (1024., 1.01 * 1024.)
+        );
+        let default = ParticleProperties {
+            zero_height: None,
+            ..depth
+        };
+        let s = default.state(Vec3::ZERO).unwrap();
+        assert_eq!((s.density, s.pressure, s.tau_diag), (1024., 0., 0.));
+        let mcc = ParticleProperties {
+            mcc_spacing: Some(0.01),
+            ..default
+        };
+        let s = mcc.state(Vec3::ZERO).unwrap();
+        assert_eq!(
+            (s.density, s.pressure, s.consolidation_pressure, s.tau_diag),
+            (1024., 1e3, 1.01 * 1e3, -1e3)
+        );
     }
 }
