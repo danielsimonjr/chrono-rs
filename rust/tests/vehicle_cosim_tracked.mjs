@@ -111,6 +111,10 @@ const top = await replayTrackedVehicle(wasm, trace, vehicle, padded, options);
 assert.deepEqual(top.calls, [18, 18]);
 assert.ok(top.memoryBytes < 96 * MIB, `${top.memoryBytes} bytes`);
 await refused(trace, vehicle, { ...padded, pad: padded.pad + "x" }, options);
+// The same limits for a Worker rank: 8 MiB accepted within 96 MiB, one byte more refused.
+const rank0 = await createCosimTrackedRank(wasm, trace, 0, vehicle, padded, { location: [-5, 0, 0.5] });
+assert.ok(rank0.memoryBytes() < 96 * MIB, `${rank0.memoryBytes()} bytes`);
+await assert.rejects(createCosimTrackedRank(wasm, trace, 0, vehicle, { ...padded, pad: padded.pad + "x" }));
 // Both ranks in Web Workers: each makes 18 calls, within the tolerance of the recorded ones (check() counts the exact
 // matches, -(1 + k) at the first value that differs in the last bits or at the end of the shorter run); rank 0
 // refuses the step after them (code -3, CosimError::Invalid, as the vehicle cannot step).
