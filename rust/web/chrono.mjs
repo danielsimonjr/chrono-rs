@@ -3593,7 +3593,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(handle >= 0);
             return handle;
         },
-        // Correct toward the setpoint of the last step, as a ChSystem stepped by DoStepDynamics alone does.
+        // Correct toward the setpoint of the last step, as a ChSystem stepped by DoStepDynamics alone does (the
+        // default); false corrects toward the new setpoint, as after a ChSystem::Update.
         setStaleResidual(handle, enabled) {
             check(typeof enabled === "boolean");
             check(wasm.drive_stale_residual(index(handle, wasm.joint_count()), enabled ? 1 : 0));

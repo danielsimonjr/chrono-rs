@@ -221,6 +221,7 @@ impl Drive {
     /// time at the start of the step; the row also carries the law's rate.
     /// The position error is corrected at most at `recovery_speed` m/s.
     /// Add a separate prismatic guide to restrict the other five freedoms.
+    /// A [MotorFunction::Setpoint] law starts with [Self::set_stale_residual] on.
     pub fn linear_position(
         a: usize,
         b: usize,
@@ -245,6 +246,7 @@ impl Drive {
             law,
             recovery_speed,
         };
+        drive.stale = matches!(law, MotorFunction::Setpoint { .. });
         Some(drive)
     }
 
@@ -253,8 +255,10 @@ impl Drive {
     /// ChLinkMotorLinearPosition: a setpoint that changed since the previous
     /// step is then corrected toward its previous value while the row follows
     /// the rate of the new one, until a step with NSC contacts updates afresh.
-    /// Off by default, which is the order of a caller that runs ChSystem::Update
-    /// after commanding the motor. Only for [Self::angular_steering] and for
+    /// The first step always uses the new setpoint, as the C++ updates before
+    /// it. On by default, as compiled; turn it off for a caller that runs
+    /// ChSystem::Update after commanding the motor, which corrects toward the
+    /// new setpoint. Only for [Self::angular_steering] and for
     /// [Self::linear_position] with a [MotorFunction::Setpoint]; returns false,
     /// with the drive unchanged, for the others.
     pub fn set_stale_residual(&mut self, enabled: bool) -> bool {
@@ -354,7 +358,8 @@ impl Drive {
     }
 
     /// Position body B relative to A about a moving revolute axis, following a ChFunctionSetpoint. Used for Pitman and
-    /// rotary steering. The motor rate is the backward difference of the commanded input.
+    /// rotary steering. The motor rate is the backward difference of the commanded input. The drive starts with
+    /// [Self::set_stale_residual] on.
     pub fn angular_steering(
         a: usize,
         b: usize,
@@ -390,6 +395,7 @@ impl Drive {
         }
         let mut drive = Self::rotation(a, b, axis, 0., None, bodies)?;
         let neutral = bodies[a].frame().rotation.conjugate() * bodies[b].frame().rotation;
+        drive.stale = setpoint.is_some();
         drive.kind = Kind::AngularSteering {
             neutral,
             travel,
@@ -808,6 +814,44 @@ mod tests {
         system
     }
 
+    /// An NSC step with contacts runs ChSystem::Update before it loads C
+    /// (ChSystem.cpp:1661-1671), so `fresh` makes a drive with the residual of
+    /// the last Update load the rows of a drive with the switch off.
+    #[test]
+    fn a_fresh_update_overrides_the_stale_residual() {
+        let mut system = setup();
+        system.body_mut(1).unwrap().position = Vec3::new(0.3, 0.1, -0.2);
+        let bodies = system.bodies();
+        let law = MotorFunction::Setpoint {
+            value: 0.,
+            last: 0.,
+            dt: 0.,
+        };
+        let point = Vec3::new(0.3, 0.1, -0.2);
+        let linear = Drive::linear_position(0, 1, point, Vec3::Z, law, 0.6, bodies).unwrap();
+        let angular = Drive::angular_steering(0, 1, Vec3::Z, 1., bodies).unwrap();
+        for mut stale in [linear, angular] {
+            assert!(stale.stale_residual());
+            // One step at 1e-4, then a new command of 2.5e-4: both residuals stay
+            // under the recovery clamp of 0.6 per second.
+            assert!(stale.set_position_setpoint(1e-4) || stale.set_steering(1e-4));
+            stale.advance_target(1e-3);
+            assert!(stale.set_position_setpoint(2.5e-4) || stale.set_steering(2.5e-4));
+            let mut off = stale;
+            assert!(off.set_stale_residual(false));
+            let rows = |drive: &Drive, fresh: bool| {
+                let mut rows = Vec::new();
+                drive
+                    .append(bodies, 0., 1e-3, 1e-3, None, fresh, &mut rows)
+                    .unwrap();
+                rows.iter().map(|r| r.bias).collect::<Vec<_>>()
+            };
+            assert_eq!(rows(&stale, true), rows(&off, false));
+            assert_eq!(rows(&off, true), rows(&off, false));
+            assert_ne!(rows(&stale, false), rows(&off, false));
+        }
+    }
+
     #[test]
     fn hinge_motor_obeys_torque_limit_and_reverses() {
         let mut system = setup();
@@ -951,7 +995,8 @@ mod tests {
             let state = drive.steering_state(world.bodies()).unwrap();
             let target = -2. * input;
             let rate = before.map_or(0., |t| (target - t) / 0.25);
-            let half = 0.5 * (angle - target);
+            // The residual of the last Update holds the previous target.
+            let half = 0.5 * (angle - before.unwrap_or(target));
             let speed = (rate - 2. * (half.sin() / 0.25).clamp(-0.6, 0.6)) / half.cos();
             angle += 0.25 * speed;
             before = Some(target);

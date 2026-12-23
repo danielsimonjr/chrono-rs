@@ -38,8 +38,9 @@ fn world(scene: usize) -> System {
     if scene == 0 {
         let frame = Frame::new(Vec3::ZERO, Quat::IDENTITY);
         let hinge = Joint::lock_revolute(0, 1, frame, w.bodies()).unwrap();
-        let mut motor = Drive::angular_steering(0, 1, Vec3::Z, TRAVEL, w.bodies()).unwrap();
-        assert!(motor.set_stale_residual(true));
+        // The residual of the last Update is the default, as compiled.
+        let motor = Drive::angular_steering(0, 1, Vec3::Z, TRAVEL, w.bodies()).unwrap();
+        assert!(motor.stale_residual());
         w.joints.extend([hinge, Joint::Drive(motor)]);
     } else {
         let law = MotorFunction::Setpoint {
@@ -47,9 +48,9 @@ fn world(scene: usize) -> System {
             last: 0.,
             dt: 0.,
         };
-        let mut motor =
+        let motor =
             Drive::linear_position(1, 0, Vec3::ZERO, Vec3::Z, law, 0.6, w.bodies()).unwrap();
-        assert!(motor.set_stale_residual(true));
+        assert!(motor.stale_residual());
         w.joints.push(Joint::Drive(motor));
     }
     w
@@ -140,6 +141,27 @@ fn a_new_setpoint_is_reached_one_step_later() {
     assert!(w.bodies()[0].velocity.z.abs() < 1e-9);
 }
 
+/// With the switch off, the step corrects toward the new setpoint, the order of a
+/// caller that runs ChSystem::Update after the command: the jump of 0.5 mm is then
+/// removed in the same step (0.5 m/s, under the recovery clamp of 0.6 m/s).
+#[test]
+fn without_the_stale_residual_the_new_setpoint_is_corrected_at_once() {
+    let mut w = world(1);
+    for _ in 0..40 {
+        command(&mut w, 1, 0.01);
+        w.step(1e-3).unwrap();
+    }
+    let Some(Joint::Drive(drive)) = w.joints.last_mut() else {
+        panic!()
+    };
+    assert!(drive.set_stale_residual(false) && !drive.stale_residual());
+    command(&mut w, 1, 0.0105);
+    w.step(1e-3).unwrap();
+    // The rate of the setpoint (0.5 m/s) plus the correction of the jump (0.5 m/s).
+    let speed = w.bodies()[0].velocity.z;
+    assert!((speed - 1.0).abs() < 1e-9, "{speed}");
+}
+
 #[test]
 fn rejects_bad_setpoints_and_other_drives() {
     let mut w = world(1);
@@ -181,7 +203,12 @@ fn the_stale_residual_is_kept_by_checkpoints_and_refused_elsewhere() {
                 command(&mut w, scene, 0.1 * (k + 1) as f64);
                 w.step(1e-3).unwrap();
             }
-            let mut restored = System::from_checkpoint(&w.checkpoint().unwrap()).unwrap();
+            let bytes = w.checkpoint().unwrap();
+            // Drive tags 13 and 14: every cut file is refused.
+            for n in 0..bytes.len() {
+                assert!(System::from_checkpoint(&bytes[..n]).is_none());
+            }
+            let mut restored = System::from_checkpoint(&bytes).unwrap();
             assert_eq!(restored.joints, w.joints);
             let mut next = w.clone();
             command(&mut next, scene, 0.35);
