@@ -1,3 +1,77 @@
+# Second report: lane dem-rest (Chrono::DEM)
+
+This part supersedes the first report below where they differ. It starts at
+`7f4abd3c` (the reviewed branch) and ends at the head of `rust-dem-rest`.
+
+Open audit rows of `src/chrono_dem`: 278 at the start of the lane, 51 after
+the review, 0 now. Five of the 41 rows of `ChDemVisualizationVSG.h` are n/a as
+handles of the replaced window (OnAttach, SetImageOutput,
+SetImageOutputDirectory, AddProxyBody, GetSystem).
+
+## Ported
+
+| Part | Reference | Samples | Largest error native / Wasm |
+| --- | --- | ---: | --- |
+| WriteMesh, WriteMeshes, WriteContactInfoFile, WriteContactHistoryFile, ReadContactHistoryFile, ShowJSONUsage | `dem-files.txt`, the C++ function bodies compiled on plain structures | 9 texts | equal bytes / equal bytes (WriteContactInfoFile in Wasm: against the contacts of a step, 6 digits) |
+| EstimateMemUsage | `dem-memory.csv`, the real TRACK_VECTOR_RESIZE calls | 228 | exact / exact |
+| ChDemVisualizationVSG: UpdateNetwork, InRegion, both color callbacks | `dem-view.csv`, the C++ function bodies with a stub renderer | 373 segments, 300 values | exact / the same rules on a real step, 180 segments, exact |
+| SetMaxSafeVelocity_SU, GetRTF, UseMeshNormals | by hand | - | exact |
+
+A restart from a particle file and a history file continues the shear springs
+to 5e-12 m/s in the next step (bound of the test 1e-10).
+
+## Corrections of the first report
+
+- dem-restitution is 1 float ulp in native code too, not 0.
+- `compiled_quirks` does not select the C++ reset of the contact duration.
+- WriteCsvParticles and ReadCsvParticles are not n/a (closed in the review).
+- "Mesh spin decay with several simultaneous contacts" was not open:
+  `dem-mesh-seam.csv` compares rolling decay on two faces at once with the
+  compiled helpers, in both face orders.
+- The WebGPU comparison runs in this image: `webgpu.cjs` with SwiftShader.
+
+## Regression of this lane, found and fixed
+
+`rust/tests/webgpu.cjs` failed since `de812d4b` ("rolling only: incorrect
+impulse"). That commit made rolling resistance act only with friction, as
+`computeRollingAngAcc` does, and the browser test still expected it without.
+The CPU and the GPU agreed; the expectation was wrong. The test now checks the
+frictionless rule and rolling with a friction law that has no tangential
+stiffness. Largest CPU to GPU difference over the suite: 2.7e-6.
+
+## C++ defects found in this part
+
+- `ChSystemDem.cpp:848` (and the same loop in ReadCsvParticles): an empty
+  history or particle file never leaves the loop that skips blank lines.
+- `ChSystemDem.cpp:740`: quarryHistoryFormat takes `max_partner` by value, so
+  the slot count of the header is ignored.
+- `ChDemSMC.cuh:1304`: the safe velocity is compared without the sign, and
+  `x == NAN` is never true. Motion along a negative axis is not caught.
+- `ChDemSMC.cuh:936` with `ChSystemDem_impl.cpp:192-195`: the material law
+  writes `contact_duration` in every friction mode, but the vector exists only
+  with MULTI_STEP. Read in the source, not run.
+- `ChDemVisualizationVSG.cpp`: SetDefaultColor has no effect, and
+  SetColorCallback reads through a null callback.
+- `gran_approx_bytes_used` is one global: a second system adds to the first.
+
+## Mutants
+
+15 mutants over the new files: 13 caught at first, 15 after two tests were
+added (three meshes in one file; a pair that only its larger grain lists).
+
+## Not done
+
+- No run on a CUDA device: the references are host builds of the kernels'
+  functions.
+- The text checkpoint of WriteCheckpointFile is not read or written; the
+  binary checkpoint does its work.
+- Whole native suite outside the DEM tests: not run in this part.
+- DEM obstacles of the vehicle co-simulation: owned by the cosim5 lane.
+- The contact slots in a history file ascend by partner; the C++ keeps the
+  order in which contacts began.
+
+---
+
 # Report: dem-rest lane (Chrono::DEM)
 
 Branch `rust-dem-rest`, last pushed commit `a43407ab`.
