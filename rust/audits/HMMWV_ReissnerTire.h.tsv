@@ -1,0 +1,10 @@
+name	line	rust	js	evidence
+HMMWV_ReissnerTire()	36	rust/src/tire_fea.rs TireSpec::hmmwv_reissner	createFeaTire	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Tire 8.
+~HMMWV_ReissnerTire()	37	rust/src/tire_fea.rs drop	createFeaTire	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Automatic cleanup.
+GetRadius()	40	rust/src/tire_fea.rs TireSpec::tire_radius	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
+GetRimRadius()	42	rust/src/tire_fea.rs TireSpec::rim_radius	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
+GetWidth()	44	rust/src/tire_fea.rs TireSpec::width	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
+GetDefaultPressure()	46	rust/src/tire_fea.rs TireSpec::default_pressure	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
+GetConnectedNodes()	49	rust/src/tire_fea/mesh.rs TireMesh::rim_nodes	createFeaTire links	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Rim node indices in C++ order.
+CreateMesh()	53	rust/src/tire_fea/mesh.rs build	createFeaTire build	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Nodes, elements, layers and lengths.
+CreateContactMaterial()	58	rust/src/tire_fea/json.rs document	missing	rust/src/tire_fea/tests.rs — Read with the chassis contact reader; the SMC material is not created.

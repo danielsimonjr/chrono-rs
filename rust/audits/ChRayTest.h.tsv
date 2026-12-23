@@ -1,0 +1,15 @@
+name	line	rust	js	evidence
+class ChApi ChRayTest	30	rust/src/collision/ray.rs ray_hit	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — 54 rays bit for bit.
+struct RayHitInfo	33	rust/src/collision/ray.rs RayHit	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — With the body of the shape.
+shapeID	34	rust/src/collision/ray.rs RayHit::shape	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — C++ names the last shape of the bin (compiled quirk).
+point	35	rust/src/collision/ray.rs RayHit::point	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Hit points.
+normal	36	rust/src/collision/ray.rs RayHit::normal	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Unit cylinder normals in documented mode.
+t	37	rust/src/collision/ray.rs RayHit::fraction	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Fraction of the segment.
+dist	38	rust/src/collision/ray.rs RayHit::distance	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Distance from the start.
+ChRayTest(std::shared_ptr<ChCollisionData> data)	41	rust/src/collision/ray.rs ray_hit	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — System and outcome of a run.
+Check(const real3& start,	46	rust/src/collision/ray.rs ray_hit	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Grid traversal; zero-length segments miss instead of hanging.
+GetNumBinTests()	52	missing	missing	missing — No traversal counters.
+GetNumShapeTests()	55	missing	missing	missing — No traversal counters.
+CheckShape(const ConvexBase& shape,	59	rust/src/collision/ray.rs ray_hit	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Sphere, box, cylinder, capsule, triangle; others never hit, as in C++.
+num_bin_tests	67	missing	missing	missing — No traversal counters.
+num_shape_tests	68	missing	missing	missing — No traversal counters.

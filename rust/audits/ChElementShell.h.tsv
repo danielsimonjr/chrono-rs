@@ -1,0 +1,9 @@
+name	line	rust	js	evidence
+ChElementShell	27	missing — no shared shell interface; rust/src/shell_ancf.rs, rust/src/shell_reissner.rs and rust/src/shell.rs are the concrete elements	missing — an abstract base without numbers of its own	missing — an abstract base without numbers of its own
+ChElementShell()	29	missing — an abstract base without numbers of its own	missing — an abstract base without numbers of its own	missing — an abstract base without numbers of its own
+~ChElementShell()	31	missing — a destructor	missing — a destructor	missing — a destructor
+EvaluateSectionDisplacement()	41	missing — the shells do not return the section displacement	missing — not ported	missing — not ported
+EvaluateSectionFrame()	50	missing — the shells do not return the section frame	missing — not ported	missing — not ported
+EvaluateSectionPoint()	56	missing — the shells do not return a section point	missing — not ported	missing — not ported
+EvaluateSectionVelNorm()	61	missing — the shells do not return the section velocity	missing — not ported	missing — not ported
+IsTriangleShell()	77	rust/src/shell.rs is the triangular BST shell; the ANCF and Reissner shells are quadrilaterals	missing — a type property	missing — a type property

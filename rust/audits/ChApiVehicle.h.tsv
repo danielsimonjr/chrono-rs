@@ -1,0 +1,5 @@
+name	line	rust	js	evidence
+CH_VEHICLE_API ChApiEXPORT	25	missing	missing	missing — DLL export or import conditional of the vehicle library. Rust and Wasm have distinct linkage; the crate exports through pub items and extern "C" functions. No number depends on it.
+CH_VEHICLE_API ChApiIMPORT	27	missing	missing	missing — DLL import branch of the same conditional. No number depends on it.
+vehicle VEHICLE module	31	missing	missing	missing — Doxygen group definitions only. The Rust modules carry their own doc comments.
+namespace vehicle {}	93	missing	missing	missing — Namespace declaration. The vehicle code lives in several Rust modules (chassis, vehicle_core, wheeled, driveline, powertrain, driver).

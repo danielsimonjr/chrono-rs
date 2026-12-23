@@ -1,0 +1,4 @@
+name	line	rust	js	evidence
+ChMeshExporter	31	rust/src/mesh_io/vtk.rs MeshData::vtk and field_vtk write legacy ASCII VTK	parseMesh().vtk	missing — no test compares the text with the compiled exporter
+WriteMesh()	37	rust/src/mesh_io/vtk.rs MeshData::vtk writes the points and cells	parseMesh().vtk	missing — no test compares the text with the compiled exporter
+WriteFrame()	47	rust/src/mesh_io/vtk.rs MeshData::vtk with a displacement and a scalar field	parseMesh().vtk({ displacement, scalar })	missing — no test compares the text with the compiled exporter

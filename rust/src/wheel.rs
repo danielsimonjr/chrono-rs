@@ -24,6 +24,11 @@ pub use handling::{HandlingKinematics, HandlingModel};
 pub use pac02::{Pac02Coefficients, Pac02Tire, Side};
 pub use pac89::Pac89Tire;
 pub use rig::{
+    delayed, terrain_force_about, test_rig_ramp, test_rig_rot_speed, HubState, RigEvents,
+    RigFunction, RigMechanism, RigOutputs, TerrainParamsGranular, TerrainParamsRigid,
+    TerrainParamsScm, TerrainPatchSize, WheelRigMode, WheelRigTerrain, WheelTestRig,
+};
+pub use rig::{
     CarrierRig, CarrierState, RigExchange, RigParticipant, RigState, SlipActuation, SlipRig,
 };
 pub use rigid::RigidTire;

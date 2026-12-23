@@ -17,6 +17,26 @@ pub(super) fn evaluate(model: &System, law: &Springs) -> Result<Response, Error>
             return Err(Error::NumericalFailure);
         }
         let extension = length - bond.rest;
+        if model.springs_quirks {
+            // ChMatterPeriSpringsBreakable::ComputeForces as compiled.
+            let direction = delta / length;
+            let speed = direction.dot(b.velocity - a.velocity);
+            let tension = law.stiffness * extension + law.damping * speed;
+            forces[bond.b] -= direction * (tension / b.volume);
+            forces[bond.a] += direction * (tension / a.volume);
+            let stretch = extension / bond.rest;
+            if !stretch.is_finite() {
+                return Err(Error::NumericalFailure);
+            }
+            if law.max_stretch.is_some_and(|limit| stretch > limit) {
+                forces[bond.a] = Vec3::ZERO;
+                forces[bond.b] = Vec3::ZERO;
+                breaks.push(index);
+            } else {
+                elastic_energy += 0.5 * law.stiffness * extension * extension;
+            }
+            continue;
+        }
         if let Some(limit) = law.max_stretch {
             let stretch = extension / bond.rest;
             if !stretch.is_finite() {

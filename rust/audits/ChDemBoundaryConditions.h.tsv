@@ -1,0 +1,21 @@
+name	line	rust	js	evidence
+struct Sphere_BC_params_t	25	rust/src/dem/sphere.rs Sphere	DEM sphere boundary	rust/tests/dem_spheres.rs + rust/tests/dem_spheres.mjs — Center, radius, mass, velocity and angular velocity.
+float3 sphere_velo	27	rust/src/dem/sphere.rs Sphere::velocity	DEM sphere boundary	rust/tests/dem_spheres.rs + rust/tests/dem_spheres.mjs — World velocity in m/s.
+float3 reaction_torques	29	missing: the torque of the grains on a sphere boundary; sphere_forces gives the force only	missing: the torque of the grains on a sphere boundary; sphere_forces gives the force only	missing — the torque of the grains on a sphere boundary; sphere_forces gives the force only
+float radius	30	rust/src/dem/sphere.rs Sphere::radius	DEM sphere boundary	rust/tests/dem_spheres.rs + rust/tests/dem_spheres.mjs — Positive.
+float mass	32	rust/src/dem/sphere.rs Sphere::mass	DEM sphere boundary	rust/tests/dem_spheres.rs + rust/tests/dem_spheres.mjs — Reduced mass in the contact.
+struct Z_Cone_BC_params_t	37	rust/src/dem/curved.rs Cone	DEM cone boundary	rust/tests/dem_curved.rs + rust/tests/dem_curved.mjs — Tip, slope and the height clip.
+float slope	39	rust/src/dem/curved.rs Cone::slope	DEM cone boundary	rust/tests/dem_curved.rs + rust/tests/dem_curved.mjs — Rise per radial distance.
+struct Plane_BC_params_t	47	rust/src/dem/plane.rs Plane	DEM plane boundary	rust/tests/dem_planes.rs + rust/tests/dem_planes.mjs — Position, inward normal, velocity and spin.
+float3 normal	48	rust/src/dem/plane.rs Plane::normal	DEM plane boundary	rust/tests/dem_planes.rs + rust/tests/dem_planes.mjs — Normalized when added.
+float3 angular_acc	51	missing: angular acceleration of a rotating plane; the Rust plane spins at a constant rate	missing: angular acceleration of a rotating plane; the Rust plane spins at a constant rate	missing — angular acceleration of a rotating plane; the Rust plane spins at a constant rate
+struct Plate_BC_params_t	56	missing: finite plate boundary; no counterpart	missing: finite plate boundary; no counterpart	missing — finite plate boundary; no counterpart
+float3 normal	57	missing: normal of the plate	missing: normal of the plate	missing — normal of the plate
+float h_dim_y	59	missing: half width of the plate	missing: half width of the plate	missing — half width of the plate
+struct Z_Cylinder_BC_params_t	64	rust/src/dem/curved.rs Cylinder	DEM cylinder boundary	rust/tests/dem_curved.rs + rust/tests/dem_curved.mjs — Center, radius, inward or outward, velocity and spin.
+struct BC_params_t	72	rust/src/dem.rs boundary lists of Dem	DEM boundaries	rust/tests/dem_planes.rs + rust/tests/dem_planes.mjs — One list per kind instead of a tagged union.
+bool active	74	missing: switching a boundary off; the Rust boundaries stay until the system is rebuilt	missing: switching a boundary off; the Rust boundaries stay until the system is rebuilt	missing — switching a boundary off; the Rust boundaries stay until the system is rebuilt
+bool fixed	76	rust/src/dem/plane.rs Plane::velocity zero	DEM plane boundary	rust/tests/dem_planes.rs + rust/tests/dem_planes.mjs — A boundary without motion is fixed.
+bool track_forces	78	rust/src/dem/plane.rs plane_forces, cylinder_forces, cone_forces, sphere_forces	DEM boundary forces	rust/tests/dem_planes.rs + rust/tests/dem_planes.mjs — Forces are always recorded.
+float3 reaction_forces	79	rust/src/dem/plane.rs Dem::plane_forces and the other force lists	DEM boundary forces	rust/tests/dem_planes.rs + rust/tests/dem_planes.mjs — Force of the grains on each boundary in N.
+enum BC_type	91	rust/src/dem.rs boundary lists of Dem	DEM boundaries	rust/tests/dem_planes.rs + rust/tests/dem_planes.mjs — SPHERE, CONE, PLANE and CYLINDER; PLATE is missing.
