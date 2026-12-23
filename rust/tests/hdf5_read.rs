@@ -289,15 +289,19 @@ fn unallocated_data_sets_stay_within_the_data_limit() {
 fn string_references_are_resolved_in_linear_time() {
     // 200000 references to the last of 20000 objects of one collection: scanning the
     // collection for each reference takes 4e9 steps.
+    // The work is counted: the read and the strings visit all references, and the one collection is indexed
+    // once, so each reference is one lookup in its index.
     let bytes = string_references(200_000, 20_000, 1, 20_000);
-    let start = std::time::Instant::now();
     let f = File::parse(&bytes).unwrap();
+    assert_eq!(f.indexed_heaps(), (0, 0));
     let value = f.read(&f.dataset("d").unwrap()).unwrap();
+    let (collections, size) = f.indexed_heaps();
+    assert_eq!(collections, 1);
+    assert!(size > 0 && size < bytes.len());
     let strings = f.strings(&value).unwrap();
     assert_eq!(strings.len(), 200_000);
     assert!(strings.iter().all(|s| s == "x"));
-    let seconds = start.elapsed().as_secs_f64();
-    assert!(seconds < 2., "{seconds} s");
+    assert_eq!(f.indexed_heaps(), (1, size));
 }
 
 /// Jenkins lookup3 `hashlittle` with seed 0, the checksum of version 2 structures.
@@ -518,11 +522,12 @@ fn object_header_continuations_may_not_overlap() {
         bytes.extend(message(k));
     }
     bytes.extend([0; 24]);
-    let start = std::time::Instant::now();
+    // The size bound stops the read: the first two blocks together are longer than the file. Without it the
+    // reader would queue millions of pending blocks and end with the cycle error instead.
+    assert!(24 * (2 * n - 1) > bytes.len() as u64 && 24 * n < bytes.len() as u64);
     let f = File::parse(&bytes).unwrap();
     assert_eq!(
         f.group("/").err(),
         Some(Error::Format("object header continuations overlap"))
     );
-    assert!(start.elapsed().as_secs_f64() < 1.);
 }
