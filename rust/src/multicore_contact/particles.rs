@@ -672,17 +672,21 @@ impl ParticleContainer {
 
     /// The rows of one step (`Build_D`, `Build_b`, `Build_E` and the data
     /// of `Project` of `ChParticleContainer`), with the body velocity
-    /// columns first (six per body). `friction[k]` is the sliding friction
+    /// columns first (six per body), then `extra_columns` shaft and motor
+    /// columns, then the particle columns (`body_offset`,
+    /// ChParticleContainer.cpp:188). `friction[k]` is the sliding friction
     /// and cohesion of the first shape of body k
     /// (`UpdateMaterialSurfaceData`, zero without shapes). `None` for a
     /// body or particle index out of range, a non-finite value or more than
     /// [`MAX_ROW_ENTRIES`] entries (counted before any row is built).
+    #[allow(clippy::too_many_arguments)]
     pub fn rows(
         &self,
         neighbors: &ParticleNeighbors,
         contacts: &[ParticleContact],
         bodies: &[Body],
         friction: &[(f32, f32)],
+        extra_columns: usize,
         dt: f64,
         compiled_quirks: bool,
     ) -> Option<ParticleRows> {
@@ -691,7 +695,7 @@ impl ParticleContainer {
         if np != self.len() || friction.len() != bodies.len() || !(dt.is_finite() && dt > 0.) {
             return None;
         }
-        let offset = 6 * bodies.len();
+        let offset = 6 * bodies.len() + extra_columns;
         let fluid = self.fluid;
         let pairs = if fluid.is_some() {
             Vec::new()

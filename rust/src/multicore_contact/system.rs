@@ -19,10 +19,13 @@
 //! start of each step ([`SystemNsc::add_link`], [`super::links`]); other
 //! bilateral rows enter as inputs ([`SystemNsc::set_bilaterals`]).
 
-use super::constraints::{BilateralRow, Body as RowBody, NodeInput, RigidRigid, MAX_BODIES};
+use super::constraints::{
+    BilateralRow, Body as RowBody, NodeInput, RigidRigid, ShaftColumns, MAX_BODIES,
+};
 use super::links::{link_rows, LinkLock, MAX_LINKS};
 use super::particles::{particle_neighbors, ParticleContainer};
 use super::settings::{SolverSettings, SolverType};
+use super::shafts::{MotorVariable, Shaft, ShaftLink, ShaftSet};
 use super::smc;
 use super::solver::{Outcome, RhsUpdate, SolverMemory};
 use super::{Contact, Mode};
@@ -314,6 +317,8 @@ pub struct SystemNsc {
     last: Option<StepData>,
     // The 3-DOF container of Add3DOFContainer.
     particles: Option<ParticleContainer>,
+    // The shafts, their items and the motor variables.
+    shafts: ShaftSet,
 }
 
 impl Default for SystemNsc {
@@ -333,7 +338,9 @@ impl SystemNsc {
     }
 
     /// [`Self::new`] with the choice of the solver described on
-    /// [`SystemNsc`]; the collision system keeps its documented behavior.
+    /// [`SystemNsc`] and the inverse inertia of a fixed shaft
+    /// ([`ShaftSet::inverse_inertia`]); the collision system keeps its
+    /// documented behavior.
     pub fn with_quirks(compiled_quirks: bool) -> Self {
         let mut collision = CollisionSystem::new(false);
         collision.set_envelope(0.).expect("zero envelope");
@@ -353,6 +360,7 @@ impl SystemNsc {
             memory: SolverMemory::default(),
             last: None,
             particles: None,
+            shafts: ShaftSet::default(),
         }
     }
 
@@ -397,6 +405,42 @@ impl SystemNsc {
     /// The bodies, indexed as `ChBody::GetIndex`.
     pub fn bodies(&self) -> &[RigidBody] {
         &self.bodies
+    }
+
+    /// `AddShaft` (see [`super::shafts`]): the shaft index, or `None` with
+    /// nothing added as [`ShaftSet::add_shaft`] refuses.
+    pub fn add_shaft(&mut self, shaft: Shaft) -> Option<usize> {
+        self.shafts.add_shaft(shaft)
+    }
+
+    /// Replace the state of shaft `index` between steps, as
+    /// [`ShaftSet::set_shaft`].
+    pub fn set_shaft(&mut self, index: usize, shaft: Shaft) -> bool {
+        self.shafts.set_shaft(index, shaft)
+    }
+
+    /// The shafts, their items, the motor variables and the item reactions
+    /// of the last step.
+    pub fn shafts(&self) -> &ShaftSet {
+        &self.shafts
+    }
+
+    /// `Add` of a shaft item on existing shafts and bodies: its index, or
+    /// `None` with nothing added.
+    pub fn add_shaft_link(&mut self, link: ShaftLink) -> Option<usize> {
+        self.shafts.add_link(link, self.bodies.len())
+    }
+
+    /// `AddLink` of a motor with one variable (its column only; the rows
+    /// of the motor link enter through `set_bilaterals`).
+    pub fn add_motor(&mut self, motor: MotorVariable) -> Option<usize> {
+        self.shafts.add_motor(motor)
+    }
+
+    /// The speed of motor `index` in the next step, as
+    /// [`ShaftSet::set_motor_speed`].
+    pub fn set_motor_speed(&mut self, index: usize, speed: f64) -> bool {
+        self.shafts.set_motor_speed(index, speed)
     }
 
     /// The body `index` for editing between steps.
@@ -579,9 +623,10 @@ impl SystemNsc {
         let d = self.last.as_ref()?;
         let problem = d.rows.problem();
         let np = problem.nodes().particles;
-        let nb = (d.rows.m_inv_rows().checked_sub(3 * np)?) / 6;
+        let nb = d.rows.body_columns() / 6;
         let current = self.particles.as_ref().map_or(0, ParticleContainer::len);
-        (nb == self.bodies.len() && np == current)
+        let offset = 6 * self.bodies.len() + self.shafts.columns();
+        (nb == self.bodies.len() && np == current && d.rows.particle_offset() == offset)
             .then(|| (d, problem.unilaterals() + problem.bilaterals(), nb, np))
     }
 
@@ -590,19 +635,20 @@ impl SystemNsc {
     /// the rigid-particle normal rows, plus the same over their tangent
     /// rows when `contact_mu` is not zero, one value per velocity column of
     /// that step (six per body: force in the world frame in N, torque in
-    /// the body frame in N·m; then three per particle). Zero without
+    /// the body frame in N·m; one per shaft and motor; then three per
+    /// particle). Zero without
     /// rigid-particle contacts, before the first step and after a change
     /// of the bodies or of the particle count; `None` without a container.
     pub fn particle_contact_forces(&self) -> Option<Vec<f64>> {
         let c = self.particles.as_ref()?;
-        let zero = || Some(vec![0.; 6 * self.bodies.len() + 3 * c.len()]);
-        let Some((d, start, nb, np)) = self.last_nodes() else {
-            return zero();
+        let columns = 6 * self.bodies.len() + self.shafts.columns() + 3 * c.len();
+        let Some((d, start, _, _)) = self.last_nodes() else {
+            return Some(vec![0.; columns]);
         };
         let nodes = d.rows.problem().nodes();
         let nfc = nodes.boundary.len();
         if nfc == 0 {
-            return Some(vec![0.; 6 * nb + 3 * np]);
+            return Some(vec![0.; d.rows.m_inv_rows()]);
         }
         let mut out = d.rows.column_forces(&d.gamma, d.step, start..start + nfc)?;
         if nodes.boundary_friction {
@@ -628,12 +674,12 @@ impl SystemNsc {
     // `offset`, one vector per sorted particle; zero before the first step.
     fn particle_forces(&self, offset: usize, count: usize) -> Option<Vec<Vec3>> {
         let c = self.particles.as_ref()?;
-        let Some((d, start, nb, np)) = self.last_nodes() else {
+        let Some((d, start, _, np)) = self.last_nodes() else {
             return Some(vec![Vec3::ZERO; c.len()]);
         };
         let rows = start + offset..start + offset + count;
         let f = d.rows.column_forces(&d.gamma, d.step, rows)?;
-        let p = &f[6 * nb..];
+        let p = &f[d.rows.particle_offset()..];
         Some(
             (0..np)
                 .map(|i| Vec3::new(p[3 * i], p[3 * i + 1], p[3 * i + 2]))
@@ -754,6 +800,8 @@ impl SystemNsc {
         // UpdateRigidBodies, Update3DOFBodies and ProcessParticles; the
         // particle velocities follow the sorted order (PostProcess).
         let (mut v, mut hf, states) = load(&self.bodies, self.gravity, dt);
+        // UpdateShafts and UpdateMotorLinks.
+        self.shafts.load(dt, &mut v, &mut hf);
         let particles = self.particles.as_ref().filter(|p| !p.is_empty());
         let neighbors = match particles {
             Some(p) => {
@@ -808,7 +856,16 @@ impl SystemNsc {
                     s.family,
                 )?;
                 let friction = self.first_shape_friction();
-                Some(p.rows(n, &found, &row_bodies, &friction, dt, self.compiled_quirks)?)
+                let extra = self.shafts.columns();
+                Some(p.rows(
+                    n,
+                    &found,
+                    &row_bodies,
+                    &friction,
+                    extra,
+                    dt,
+                    self.compiled_quirks,
+                )?)
             }
             _ => None,
         };
@@ -820,11 +877,19 @@ impl SystemNsc {
             }),
             _ => None,
         };
-        let rows = RigidRigid::with_nodes(
+        let inverse_inertia = self.shafts.inverse_inertia(self.compiled_quirks);
+        let shaft_rows = self.shafts.rows();
+        let columns = ShaftColumns {
+            inverse_inertia: &inverse_inertia,
+            motors: self.shafts.motors().len(),
+            rows: &shaft_rows,
+        };
+        let rows = RigidRigid::with_columns(
             mode,
             &outcome.contacts,
             &materials,
             &bilaterals,
+            columns,
             nodes,
             &row_bodies,
             dt,
@@ -914,10 +979,16 @@ impl SystemNsc {
 
         // AdvanceDynamics, then UpdatePosition of the particles.
         let bodies = advance(&self.bodies, &outcome.active, &velocity, dt)?;
+        let first = rows.body_columns();
+        let links = problem.unilaterals() + bilaterals.len();
+        let multipliers = gamma.get(links..links + shaft_rows.len()).unwrap_or(&[]);
+        let shafts =
+            self.shafts
+                .advance(&velocity[first..rows.particle_offset()], multipliers, dt)?;
         let moved = match (fluid.as_ref().or(particles), &neighbors) {
             (Some(p), Some(n)) => {
                 let mut p = p.clone();
-                if !p.advance(n, &velocity[6 * self.bodies.len()..], dt) {
+                if !p.advance(n, &velocity[rows.particle_offset()..], dt) {
                     return None;
                 }
                 Some(p)
@@ -925,6 +996,7 @@ impl SystemNsc {
             _ => None,
         };
         self.bodies = bodies;
+        self.shafts = shafts;
         if moved.is_some() {
             self.particles = moved;
         }
@@ -1029,6 +1101,8 @@ pub struct SystemSmc {
     // the bodies at the start of that step.
     contact_loads: Vec<smc::ContactForce>,
     poses: Vec<(Vec3, Quat)>,
+    // The shafts, their items and the motor variables.
+    shafts: ShaftSet,
 }
 
 impl Default for SystemSmc {
@@ -1065,6 +1139,7 @@ impl SystemSmc {
             compiled_quirks: false,
             contact_loads: Vec::new(),
             poses: Vec::new(),
+            shafts: ShaftSet::default(),
         }
     }
 
@@ -1074,7 +1149,8 @@ impl SystemSmc {
     /// after the step, which ChContactContainerMulticore.cpp:130 reads; and
     /// the growth of the multistep contact duration: once per shape pair and
     /// step for false, once per contact point for true, as compiled
-    /// ([`smc::Settings::compiled_quirks`]).
+    /// ([`smc::Settings::compiled_quirks`]); and the inverse inertia of a
+    /// fixed shaft ([`ShaftSet::inverse_inertia`]).
     pub fn with_quirks(compiled_quirks: bool) -> Self {
         Self {
             compiled_quirks,
@@ -1123,6 +1199,42 @@ impl SystemSmc {
     /// The bodies, indexed as `ChBody::GetIndex`.
     pub fn bodies(&self) -> &[RigidBody] {
         &self.bodies
+    }
+
+    /// `AddShaft` (see [`super::shafts`]): the shaft index, or `None` with
+    /// nothing added as [`ShaftSet::add_shaft`] refuses.
+    pub fn add_shaft(&mut self, shaft: Shaft) -> Option<usize> {
+        self.shafts.add_shaft(shaft)
+    }
+
+    /// Replace the state of shaft `index` between steps, as
+    /// [`ShaftSet::set_shaft`].
+    pub fn set_shaft(&mut self, index: usize, shaft: Shaft) -> bool {
+        self.shafts.set_shaft(index, shaft)
+    }
+
+    /// The shafts, their items, the motor variables and the item reactions
+    /// of the last step.
+    pub fn shafts(&self) -> &ShaftSet {
+        &self.shafts
+    }
+
+    /// `Add` of a shaft item on existing shafts and bodies: its index, or
+    /// `None` with nothing added.
+    pub fn add_shaft_link(&mut self, link: ShaftLink) -> Option<usize> {
+        self.shafts.add_link(link, self.bodies.len())
+    }
+
+    /// `AddLink` of a motor with one variable (its column only; the rows
+    /// of the motor link enter through `set_bilaterals`).
+    pub fn add_motor(&mut self, motor: MotorVariable) -> Option<usize> {
+        self.shafts.add_motor(motor)
+    }
+
+    /// The speed of motor `index` in the next step, as
+    /// [`ShaftSet::set_motor_speed`].
+    pub fn set_motor_speed(&mut self, index: usize, speed: f64) -> bool {
+        self.shafts.set_motor_speed(index, speed)
     }
 
     /// The body `index` for editing between steps.
@@ -1363,8 +1475,9 @@ impl SystemSmc {
             smc::new_history(nb)?
         };
 
-        // UpdateRigidBodies, collision and ReportContacts.
-        let (v, mut hf, states) = load(&self.bodies, self.gravity, dt);
+        // UpdateRigidBodies, UpdateShafts, collision and ReportContacts.
+        let (mut v, mut hf, states) = load(&self.bodies, self.gravity, dt);
+        self.shafts.load(dt, &mut v, &mut hf);
         let outcome = collision.run(&states)?;
         if outcome.contacts.len() > self.contact_limit {
             return None;
@@ -1453,11 +1566,20 @@ impl SystemSmc {
             &self.solver,
             dt,
         )?;
-        let rows = RigidRigid::with_bilaterals(
+        let inverse_inertia = self.shafts.inverse_inertia(self.compiled_quirks);
+        let shaft_rows = self.shafts.rows();
+        let columns = ShaftColumns {
+            inverse_inertia: &inverse_inertia,
+            motors: self.shafts.motors().len(),
+            rows: &shaft_rows,
+        };
+        let rows = RigidRigid::with_columns(
             self.solver.solver_mode,
             &[],
             &[],
             &bilaterals,
+            columns,
+            None,
             &row_bodies(&self.bodies, &outcome.active),
             dt,
             self.solver.alpha,
@@ -1465,7 +1587,7 @@ impl SystemSmc {
             self.solver.use_full_inertia_tensor,
         )?;
         let m_invk = rows.free_velocity(&v, &hf)?;
-        let mut gamma = vec![0.; bilaterals.len()];
+        let mut gamma = vec![0.; rows.problem().size()];
         let (mut iterations, mut residual) = (0, self.residual);
         let velocity = if gamma.is_empty() {
             m_invk
@@ -1489,7 +1611,14 @@ impl SystemSmc {
 
         // AdvanceDynamics.
         let bodies = advance(&self.bodies, &outcome.active, &velocity, dt)?;
+        let first = rows.body_columns();
+        let shafts = self.shafts.advance(
+            &velocity[first..rows.particle_offset()],
+            &gamma[bilaterals.len()..],
+            dt,
+        )?;
         self.bodies = bodies;
+        self.shafts = shafts;
         self.collision = collision;
         self.history = history;
         self.time += dt;

@@ -1791,3 +1791,39 @@ fn minres(
     out.iterations = current;
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stabilization_solves_the_bilateral_rows_alone() {
+        // One bilateral row and one free row of a 3-DOF container on
+        // column 0: PerformStabilization passes only the bilateral segment
+        // of R_full and gamma to MINRES (ChIterativeSolverMulticore.cpp:
+        // 256-261), whose product ChSchurProductBilateral leaves out the
+        // other rows, so the container row keeps its impulse and neither
+        // it nor its right-hand side plays a part.
+        let nodes = NodeRows {
+            free: 1,
+            particles: 1,
+            ..NodeRows::default()
+        };
+        let d_t = [(0, 0, 2.), (1, 0, 1.)];
+        let m_inv_d = [(0, 0, 2.), (0, 1, 1.)];
+        let p = SchurProblem::with_nodes(Mode::Normal, &[], 1, nodes, 1, &d_t, &m_inv_d, &[0., 0.])
+            .unwrap();
+        let alone =
+            SchurProblem::with_bilaterals(Mode::Normal, &[], 1, 1, &d_t[..1], &m_inv_d[..1], &[0.])
+                .unwrap();
+        let s = SolverSettings::default();
+        let mut gamma = [0., 7.];
+        let out = p.stabilize(10, &[1., 5.], &mut gamma, &s).unwrap();
+        let mut single = [0.];
+        let one = alone.stabilize(10, &[1.], &mut single, &s).unwrap();
+        assert_eq!(gamma, [single[0], 7.]);
+        assert_eq!(gamma[0], 0.25);
+        assert_eq!(out.performed, one.performed);
+        assert_eq!(out.residual, one.residual);
+    }
+}

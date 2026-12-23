@@ -10,6 +10,7 @@ use crate::multicore_contact::particles::{
     FluidSettings, ParticleContainer, ParticleSettings, MAX_PARTICLES,
 };
 use crate::multicore_contact::settings::SolverType;
+use crate::multicore_contact::shafts::{MotorVariable, Shaft, ShaftLink, ShaftSet};
 use crate::multicore_contact::smc::{AdhesionModel, Displacement, ForceModel};
 use crate::multicore_contact::system::{ContactReport, RigidBody, SystemNsc, SystemSmc};
 use crate::multicore_contact::Mode;
@@ -527,6 +528,189 @@ pub extern "C" fn multicore_smc_system_add_link(kind: u32, body1: usize, body2: 
         sys.add_link(l)
     })
     .map_or(-1, |i| i as i32)
+}
+
+// A shaft from DATA: inertia (kg m²), angle (rad), speed (rad/s), applied
+// load (N m) and the fixed flag (0 or 1).
+fn shaft_record() -> Option<Shaft> {
+    DATA.with_borrow(|d| {
+        let &[inertia, angle, speed, torque, fixed] = &d[..] else {
+            return None;
+        };
+        let fixed = match fixed {
+            0. => false,
+            1. => true,
+            _ => return None,
+        };
+        Some(Shaft {
+            inertia,
+            angle,
+            speed,
+            torque,
+            fixed,
+        })
+    })
+}
+
+// A shaft item from DATA by `kind` (see multicore_nsc_add_shaft_link).
+fn shaft_link_record(kind: u32) -> Option<ShaftLink> {
+    let shaft = |v: f64| code(v, crate::multicore_contact::shafts::MAX_SHAFTS);
+    let body = |v: f64| code(v, crate::multicore_contact::constraints::MAX_BODIES);
+    DATA.with_borrow(|d| match (kind, &d[..]) {
+        (0, &[a, b, ratio]) => ShaftLink::gear(shaft(a)?, shaft(b)?, ratio),
+        (1, &[a, b, c, x, y, z, ratio]) => {
+            ShaftLink::gearbox(shaft(a)?, shaft(b)?, body(c)?, Vec3::new(x, y, z), ratio)
+        }
+        (2, &[a, b, c, x1, y1, z1, x2, y2, z2, ratio]) => ShaftLink::gearbox_angled(
+            shaft(a)?,
+            shaft(b)?,
+            body(c)?,
+            [Vec3::new(x1, y1, z1), Vec3::new(x2, y2, z2)],
+            ratio,
+        ),
+        (3, &[a, b, c, r1, r2, r3]) => {
+            ShaftLink::planetary([shaft(a)?, shaft(b)?, shaft(c)?], [r1, r2, r3])
+        }
+        (4, &[a, b, c, t0]) => ShaftLink::planetary_ordinary([shaft(a)?, shaft(b)?, shaft(c)?], t0),
+        (5, &[a, c, x, y, z]) => ShaftLink::body_rotation(shaft(a)?, body(c)?, Vec3::new(x, y, z)),
+        _ => None,
+    })
+}
+
+// The state of the shafts: the shaft and motor counts, then the angle,
+// speed and acceleration of each shaft, the integrated speed of each motor
+// and the reaction of each item.
+fn shaft_records(set: &ShaftSet) -> Vec<f64> {
+    let (ns, nm) = (set.shafts().len(), set.motors().len());
+    let mut out = Vec::with_capacity(2 + 3 * ns + nm + set.links().len());
+    out.extend([ns as f64, nm as f64]);
+    for (s, a) in set.shafts().iter().zip(set.accelerations()) {
+        out.extend([s.angle, s.speed, *a]);
+    }
+    out.extend(set.motors().iter().map(|m| m.aux));
+    out.extend(set.reactions());
+    out
+}
+
+fn put(out: Vec<f64>) -> i32 {
+    let n = out.len() as i32;
+    DATA.set(out);
+    n
+}
+
+/// `AddShaft` ([`SystemNsc::add_shaft`]): DATA holds the inertia (kg m²),
+/// angle (rad), speed (rad/s), applied load (N m) and fixed flag (0 or 1).
+/// Returns the shaft index, or -1 with nothing added (no system, more than
+/// 4096 shafts, an invalid value).
+#[no_mangle]
+pub extern "C" fn multicore_nsc_add_shaft() -> i32 {
+    SYSTEM
+        .with_borrow_mut(|slot| slot.as_mut()?.add_shaft(shaft_record()?))
+        .map_or(-1, |i| i as i32)
+}
+
+/// [`multicore_nsc_add_shaft`] for the smooth-contact system.
+#[no_mangle]
+pub extern "C" fn multicore_smc_system_add_shaft() -> i32 {
+    SMC.with_borrow_mut(|slot| slot.as_mut()?.add_shaft(shaft_record()?))
+        .map_or(-1, |i| i as i32)
+}
+
+/// Replace the state of shaft `index` with the record of
+/// [`multicore_nsc_add_shaft`] in DATA. False, with nothing changed,
+/// without a system, for an index out of range or an invalid value.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_set_shaft(index: usize) -> bool {
+    let Some(shaft) = shaft_record() else {
+        return false;
+    };
+    SYSTEM.with_borrow_mut(|slot| slot.as_mut().is_some_and(|sys| sys.set_shaft(index, shaft)))
+}
+
+/// [`multicore_nsc_set_shaft`] for the smooth-contact system.
+#[no_mangle]
+pub extern "C" fn multicore_smc_system_set_shaft(index: usize) -> bool {
+    let Some(shaft) = shaft_record() else {
+        return false;
+    };
+    SMC.with_borrow_mut(|slot| slot.as_mut().is_some_and(|sys| sys.set_shaft(index, shaft)))
+}
+
+/// `Add` of a shaft item ([`SystemNsc::add_shaft_link`]) of `kind`, DATA
+/// holding: 0 `ChShaftsGear` (shafts a, b, ratio); 1 `ChShaftsGearbox`
+/// (shafts a, b, body, direction (3) as given to `Initialize`, ratio); 2
+/// `ChShaftsGearboxAngled` (shafts a, b, body, two directions (3 each),
+/// ratio); 3 `ChShaftsPlanetary` (shafts a, b, c, ratios r1, r2, r3); 4
+/// `ChShaftsPlanetary` with the ordinary ratio (shafts a, b, c, t0); 5
+/// `ChShaftBodyRotation` (shaft, body, direction (3)). Returns the item
+/// index, or -1 with nothing added.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_add_shaft_link(kind: u32) -> i32 {
+    SYSTEM
+        .with_borrow_mut(|slot| slot.as_mut()?.add_shaft_link(shaft_link_record(kind)?))
+        .map_or(-1, |i| i as i32)
+}
+
+/// [`multicore_nsc_add_shaft_link`] for the smooth-contact system.
+#[no_mangle]
+pub extern "C" fn multicore_smc_system_add_shaft_link(kind: u32) -> i32 {
+    SMC.with_borrow_mut(|slot| slot.as_mut()?.add_shaft_link(shaft_link_record(kind)?))
+        .map_or(-1, |i| i as i32)
+}
+
+/// `AddLink` of a motor with one variable ([`SystemNsc::add_motor`]): its
+/// speed in the next step and its integrated speed. Returns the motor
+/// index, or -1 with nothing added.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_add_motor(speed: f64, aux: f64) -> i32 {
+    SYSTEM
+        .with_borrow_mut(|slot| slot.as_mut()?.add_motor(MotorVariable { speed, aux }))
+        .map_or(-1, |i| i as i32)
+}
+
+/// [`multicore_nsc_add_motor`] for the smooth-contact system.
+#[no_mangle]
+pub extern "C" fn multicore_smc_system_add_motor(speed: f64, aux: f64) -> i32 {
+    SMC.with_borrow_mut(|slot| slot.as_mut()?.add_motor(MotorVariable { speed, aux }))
+        .map_or(-1, |i| i as i32)
+}
+
+/// The speed of motor `index` in the next step. False, with nothing
+/// changed, without a system, for an index out of range or a speed that is
+/// not finite.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_set_motor_speed(index: usize, speed: f64) -> bool {
+    SYSTEM.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .is_some_and(|s| s.set_motor_speed(index, speed))
+    })
+}
+
+/// [`multicore_nsc_set_motor_speed`] for the smooth-contact system.
+#[no_mangle]
+pub extern "C" fn multicore_smc_system_set_motor_speed(index: usize, speed: f64) -> bool {
+    SMC.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .is_some_and(|s| s.set_motor_speed(index, speed))
+    })
+}
+
+/// The shaft state: DATA receives the shaft count, the motor count, the
+/// angle, speed and acceleration of each shaft, the integrated speed of each motor and the reaction torque
+/// of each item after the last step; returns the DATA length, or -1
+/// without a system.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_shafts() -> i32 {
+    SYSTEM
+        .with_borrow(|slot| Some(shaft_records(slot.as_ref()?.shafts())))
+        .map_or(-1, put)
+}
+
+/// [`multicore_nsc_shafts`] for the smooth-contact system.
+#[no_mangle]
+pub extern "C" fn multicore_smc_system_shafts() -> i32 {
+    SMC.with_borrow(|slot| Some(shaft_records(slot.as_ref()?.shafts())))
+        .map_or(-1, put)
 }
 
 // 15 values per row: the bodies, Cq_a, Cq_b and the right-hand side.

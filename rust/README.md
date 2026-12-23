@@ -2699,9 +2699,53 @@ markers as `Initialize(body1, body2, false, frame1, frame2)`;
 the 200 steps with every row, state and multiplier bit for bit natively and
 through the `links` option, `addLink` and `bilateralRows` in Wasm. The
 compiled sum of two products in `UpdateState` evaluates rows 0 and 1 of its
-second term in Eigen packets (`mbd_matrix::eigen_mul_packed`). Rows of
-shafts, motors and the other link families are not part of the port. A step
-takes at most 4096 links and 16384 rows.
+second term in Eigen packets (`mbd_matrix::eigen_mul_packed`). The rows of
+the other link families enter through `set_bilaterals`. A step takes at most
+4096 links and 16384 rows.
+
+### Multicore shafts and motor variables
+
+`SystemNsc` and `SystemSmc` hold `ChShaft` elements
+(`multicore_contact::shafts`, `add_shaft`, `set_shaft`): one velocity
+column per shaft after the six of every body, then one per motor variable
+(`add_motor`, the column of a `ChLinkMotorRotationSpeed` or
+`ChLinkMotorLinearSpeed`), then the three of every particle, so the rows of
+a 3-DOF container address `6 nb + shafts + motors` onward (`body_offset`).
+`add_shaft_link` takes the items that `GetBilateralType` knows:
+`ChShaftsGear` (SHAFT_SHAFT), `ChShaftsPlanetary` (SHAFT_SHAFT_SHAFT),
+`ChShaftsGearbox` and `ChShaftsGearboxAngled` (SHAFT_SHAFT_BODY) and
+`ChShaftBodyRotation` (SHAFT_BODY). Their rows follow the link rows with
+the columns in ascending order (`ChConstraintBilateral::Build_D`), a zero
+right-hand side and zero compliance; the shaft diagonal of M^-1 is the
+inverse inertia, the force of a shaft its applied load times the step, the
+force of a motor variable its imposed speed times the step on a unit mass,
+and the scatter advances the angle of every active shaft by its new speed
+times the step and sets its acceleration. The reaction of each item is its
+multiplier over the step, negated for `ChShaftBodyRotation`. The compiled
+M^-1 keeps the inverse inertia of a fixed shaft
+(ChIterativeSolverMulticore.cpp:110), so a gear to a fixed shaft lets its
+partner move as if both were free while the fixed shaft stays where it is;
+with `compiled_quirks` false the fixed shaft has zero inverse inertia and
+holds its partner, as `ChShaft::SetFixed` documents
+([test](tests/multicore_shafts.rs)). The [C++
+comparison](tests/multicore_shafts.rs) replays 100 compiled steps of
+ChSystemMulticoreNSC with seven shafts joined by every item, a housing box
+on a floor, a sphere on a `ChLinkMotorRotationSpeed` and eight particles,
+and 100 of ChSystemMulticoreSMC with the same items and a fixed eighth
+shaft, each from the state before it: contacts, rigid-particle contacts,
+particle pairs, iterations, residual, the rows of the items, every body,
+shaft, motor and particle state and every multiplier agree bit for bit
+natively; through the `shafts`, `shaftLinks` and `motors` options,
+`addShaft`, `addShaftLink`, `addMotor`, `setMotorSpeed` and `shafts()` of
+`createMulticoreSystem` and `createMulticoreSmcSystem` in Wasm, whose math
+functions come from another library, the largest difference is 5.7e-14
+(declared bound 1e-12). The motor
+link rows themselves enter through `setBilaterals`: the scatter of
+`AdvanceDynamics` updates the motor (ChSystemMulticore.cpp:174), which
+recomputes its Jacobians at the new poses, so the generator reads the rows
+the step solved from D^T. A system takes at most 4096 shafts, 4096 items and
+4096 motors; one step of all three at the limit uses less than 96 MiB of
+Wasm memory.
 
 ### Multicore moving meshes
 

@@ -466,8 +466,16 @@ fn rigid_particle_cohesion_keeps_separated_contacts_and_takes_the_smaller_value(
         let mut c = ParticleContainer::new(s).unwrap();
         assert!(c.add(&pos, &[]));
         let n = particle_neighbors(&pos, &s).unwrap();
-        c.rows(&n, &[contact(depth)], &[body], &[(0.5, 0.03)], 0.01, false)
-            .unwrap()
+        c.rows(
+            &n,
+            &[contact(depth)],
+            &[body],
+            &[(0.5, 0.03)],
+            0,
+            0.01,
+            false,
+        )
+        .unwrap()
     };
     // Separated by 1 mm: without cohesion the row lets the gap close at
     // 0.1 m/s; with cohesion it holds the particle (bias 0).
@@ -505,7 +513,7 @@ fn rows_past_the_entry_limit_are_refused_before_they_are_built() {
         let mut c = c;
         assert!(c.add(&pos, &[]));
         let n = particle_neighbors(&pos, st).unwrap();
-        c.rows(&n, &[], &[], &[], 1e-3, false)
+        c.rows(&n, &[], &[], &[], 0, 1e-3, false)
     };
     let frictionless = settings(0.);
     let few = rows(ParticleContainer::new(frictionless).unwrap(), &frictionless).unwrap();
@@ -558,5 +566,9 @@ fn bilateral_impulses_leave_out_the_particle_rows() {
     assert_eq!(sys.bilateral_impulses().len(), 1);
     // The row carries the weight impulse of the ball and its momentum:
     // 0.4 (1 + 9.81 × 0.005) N s, less what the particles take.
-    assert!(sys.bilateral_impulses()[0] > 0.3, "{:?}", sys.bilateral_impulses());
+    assert!(
+        sys.bilateral_impulses()[0] > 0.3,
+        "{:?}",
+        sys.bilateral_impulses()
+    );
 }

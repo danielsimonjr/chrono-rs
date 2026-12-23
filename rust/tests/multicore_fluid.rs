@@ -351,7 +351,7 @@ fn neighbours_past_the_kernel_radius_add_nothing_unless_compiled() {
         let n = particle_neighbors(pos, &settings).unwrap();
         (
             n.lists.clone(),
-            c.rows(&n, &[], &[], &[], DT, quirks).unwrap(),
+            c.rows(&n, &[], &[], &[], 0, DT, quirks).unwrap(),
         )
     };
     // 1.2 h apart along the diagonal, so that every viscous row has terms.

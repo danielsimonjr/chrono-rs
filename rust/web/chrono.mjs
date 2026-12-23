@@ -24687,6 +24687,82 @@ function addMulticoreLink(wasm, add, { type, bodies, frame, frames }) {
     return index;
 }
 
+// AddShaft of a multicore system: {inertia, angle, speed, torque, fixed}
+// with the ChShaft defaults (kg m², rad, rad/s, applied load in N m).
+function addMulticoreShaft(wasm, add, { inertia = 1, angle = 0, speed = 0, torque = 0, fixed = false } = {}) {
+    check(typeof fixed === "boolean");
+    writeVectors(wasm, wasm.mesh_values, [inertia, angle, speed, torque, fixed ? 1 : 0]);
+    const index = add();
+    check(index >= 0);
+    return index;
+}
+
+function setMulticoreShaft(wasm, set, index, { inertia = 1, angle = 0, speed = 0, torque = 0, fixed = false } = {}) {
+    check(Number.isInteger(index) && index >= 0 && typeof fixed === "boolean");
+    writeVectors(wasm, wasm.mesh_values, [inertia, angle, speed, torque, fixed ? 1 : 0]);
+    check(set(index));
+}
+
+// Add of a shaft item: {type: "gear", shafts: [a, b], ratio} (ChShaftsGear),
+// {type: "gearbox", shafts, body, direction, ratio} (ChShaftsGearbox, the
+// direction kept as given), {type: "gearboxAngled", shafts, body,
+// directions: [d1, d2], ratio}, {type: "planetary", shafts: [a, b, c],
+// ratios: [r1, r2, r3]} or {type: "planetary", shafts, ordinary: t0}
+// (ChShaftsPlanetary), {type: "bodyRotation", shaft, body, direction}
+// (ChShaftBodyRotation).
+function addMulticoreShaftLink(wasm, add, link) {
+    const { type, shafts = [], body, ratio } = link;
+    check(Array.isArray(shafts) && shafts.every(Number.isInteger));
+    let kind, values;
+    if (type === "gear") {
+        check(shafts.length === 2);
+        [kind, values] = [0, [...shafts, ratio]];
+    } else if (type === "gearbox") {
+        check(shafts.length === 2);
+        [kind, values] = [1, [...shafts, body, ...vector(link.direction), ratio]];
+    } else if (type === "gearboxAngled") {
+        check(shafts.length === 2 && Array.isArray(link.directions) && link.directions.length === 2);
+        [kind, values] = [2, [...shafts, body, ...link.directions.flatMap(vector), ratio]];
+    } else if (type === "planetary") {
+        check(shafts.length === 3);
+        [kind, values] = link.ordinary === undefined
+            ? (check(Array.isArray(link.ratios) && link.ratios.length === 3), [3, [...shafts, ...link.ratios]])
+            : [4, [...shafts, link.ordinary]];
+    } else {
+        check(type === "bodyRotation" && Number.isInteger(link.shaft));
+        [kind, values] = [5, [link.shaft, body, ...vector(link.direction)]];
+    }
+    check(values.every(v => typeof v === "number"));
+    writeVectors(wasm, wasm.mesh_values, values);
+    const index = add(kind);
+    check(index >= 0);
+    return index;
+}
+
+// AddLink of a motor with one variable: {speed, aux}, the imposed speed of
+// the next step and the integrated speed.
+function addMulticoreMotor(add, { speed = 0, aux = 0 } = {}) {
+    const index = add(speed, aux);
+    check(index >= 0);
+    return index;
+}
+
+// The shafts after the last step: [{angle, speed, acceleration}], the
+// integrated speed of each motor and the reaction torque of each item.
+function multicoreShaftState(wasm, n) {
+    check(n >= 2);
+    const out = geometryResult(wasm, n);
+    const [ns, nm] = [out[0], out[1]];
+    return {
+        shafts: Array.from({ length: ns }, (_, i) => {
+            const [angle, speed, acceleration] = out.subarray(2 + 3 * i, 5 + 3 * i);
+            return { angle, speed, acceleration };
+        }),
+        motors: Array.from(out.subarray(2 + 3 * ns, 2 + 3 * ns + nm)),
+        reactions: Array.from(out.subarray(2 + 3 * ns + nm)),
+    };
+}
+
 // The rows of the links and of setBilaterals for a step of dt, as setBilaterals takes them.
 function multicoreRows(wasm, n) {
     check(n >= 0);
@@ -24792,7 +24868,7 @@ export async function createMulticoreSystem(source, {
     gravity = [0, 0, -9.81], envelope = 0, bins = [10, 10, 10], mode = "sliding", iterations = {}, alpha = .2, recoverySpeed = .6,
     tolerance = 1e-4, fullInertia = true, solver, settingsSolver, compiledQuirks = false, bilateralIterations = 100,
     cacheStepLength = false, powerIteration = false, updateRhs = false, computeN = false, narrowphase = "hybrid", clampBilaterals = true, bilateralClampSpeed = .6,
-    bodies = [], links = [], particles,
+    bodies = [], links = [], particles, shafts = [], shaftLinks = [], motors = [],
 } = {}) {
     const modes = ["normal", "sliding", "spinning"];
     const narrowphases = ["mpr", "prims", "hybrid"];
@@ -24839,10 +24915,22 @@ export async function createMulticoreSystem(source, {
     check(Array.isArray(links) && links.length <= 4096);
     for (const link of links) addMulticoreLink(wasm, wasm.multicore_nsc_add_link, link);
     if (particles !== undefined) setMulticoreParticles(wasm, particles);
+    check([shafts, shaftLinks, motors].every(list => Array.isArray(list) && list.length <= 4096));
+    for (const shaft of shafts) addMulticoreShaft(wasm, wasm.multicore_nsc_add_shaft, shaft);
+    for (const link of shaftLinks) addMulticoreShaftLink(wasm, wasm.multicore_nsc_add_shaft_link, link);
+    for (const motor of motors) addMulticoreMotor(wasm.multicore_nsc_add_motor, motor);
     const count = bodies.length;
     return {
         // AddLink of a ChLinkLock (see addMulticoreLink); returns its index.
         addLink: link => addMulticoreLink(wasm, wasm.multicore_nsc_add_link, link),
+        // AddShaft, the state of a shaft between steps, Add of a shaft item
+        // and AddLink of a motor variable (see addMulticoreShaftLink).
+        addShaft: shaft => addMulticoreShaft(wasm, wasm.multicore_nsc_add_shaft, shaft),
+        setShaft: (index, shaft) => setMulticoreShaft(wasm, wasm.multicore_nsc_set_shaft, index, shaft),
+        addShaftLink: link => addMulticoreShaftLink(wasm, wasm.multicore_nsc_add_shaft_link, link),
+        addMotor: motor => addMulticoreMotor(wasm.multicore_nsc_add_motor, motor),
+        setMotorSpeed: (index, speed) => check(wasm.multicore_nsc_set_motor_speed(index, speed)),
+        shafts: () => multicoreShaftState(wasm, wasm.multicore_nsc_shafts()),
         // The particle container of the next steps (see setMulticoreParticles).
         setParticles: container => setMulticoreParticles(wasm, container),
         // Positions and velocities of the particles in insertion order.
@@ -24939,7 +25027,7 @@ export async function createMulticoreSmcSystem(source, {
     gravity = [0, 0, -9.81], bins = [10, 10, 10], fullInertia = true, model = "hertz", adhesion = "constant",
     displacement = "onestep", materialProperties = true, characteristicSpeed = 1, minSlipSpeed = 1e-4, minRollSpeed = 1e-4,
     minSpinSpeed = 1e-4, bilateralIterations = 100, tolerance = 1e-4, compiledQuirks = false, clampBilaterals = true,
-    bilateralClampSpeed = .6, bodies = [], links = [],
+    bilateralClampSpeed = .6, bodies = [], links = [], shafts = [], shaftLinks = [], motors = [],
 } = {}) {
     const models = ["hooke", "hertz", "coulomb", "flores"];
     const adhesions = ["constant", "dmt", "perko"];
@@ -24978,9 +25066,19 @@ export async function createMulticoreSmcSystem(source, {
     }
     check(Array.isArray(links) && links.length <= 4096);
     for (const link of links) addMulticoreLink(wasm, wasm.multicore_smc_system_add_link, link);
+    check([shafts, shaftLinks, motors].every(list => Array.isArray(list) && list.length <= 4096));
+    for (const shaft of shafts) addMulticoreShaft(wasm, wasm.multicore_smc_system_add_shaft, shaft);
+    for (const link of shaftLinks) addMulticoreShaftLink(wasm, wasm.multicore_smc_system_add_shaft_link, link);
+    for (const motor of motors) addMulticoreMotor(wasm.multicore_smc_system_add_motor, motor);
     const count = bodies.length;
     return {
         addLink: link => addMulticoreLink(wasm, wasm.multicore_smc_system_add_link, link),
+        addShaft: shaft => addMulticoreShaft(wasm, wasm.multicore_smc_system_add_shaft, shaft),
+        setShaft: (index, shaft) => setMulticoreShaft(wasm, wasm.multicore_smc_system_set_shaft, index, shaft),
+        addShaftLink: link => addMulticoreShaftLink(wasm, wasm.multicore_smc_system_add_shaft_link, link),
+        addMotor: motor => addMulticoreMotor(wasm.multicore_smc_system_add_motor, motor),
+        setMotorSpeed: (index, speed) => check(wasm.multicore_smc_system_set_motor_speed(index, speed)),
+        shafts: () => multicoreShaftState(wasm, wasm.multicore_smc_system_shafts()),
         bilateralRows: dt => multicoreRows(wasm, wasm.multicore_smc_system_bilateral_rows(dt)),
         step(dt) {
             check(Number.isFinite(dt) && dt > 0);

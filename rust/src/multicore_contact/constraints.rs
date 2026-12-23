@@ -43,13 +43,113 @@ pub struct Body {
 /// or `Cq_b` (k = 1) of body `bodies[k]`: three columns for the linear
 /// velocity in the world frame and three for the angular velocity in the
 /// body frame. `rhs` is `GetRightHandSide` (m/s, from `ConstraintsBiLoad_C`
-/// and `ConstraintsBiLoad_Ct`); E of the row is zero. Rows of shafts and
-/// motors are not part of the port.
+/// and `ConstraintsBiLoad_Ct`); E of the row is zero. The rows of shaft
+/// items are [`ShaftRow`].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BilateralRow {
     pub bodies: [usize; 2],
     pub jacobian: [[f64; 6]; 2],
     pub rhs: f64,
+}
+
+/// One bilateral row of a shaft item, by its `BilateralType`
+/// (ChMulticoreDefines.h:72-77): the shaft indices with their one-column
+/// `Cq`, and the body with its six columns (linear velocity in the world
+/// frame, angular velocity in the body frame). The right-hand side and E
+/// are zero (see [`super::shafts`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ShaftRow {
+    /// SHAFT_SHAFT (`ChConstraintTwoGeneric` on two shafts).
+    ShaftShaft { shafts: [usize; 2], cq: [f64; 2] },
+    /// SHAFT_BODY (`ChConstraintTwoGeneric`, shaft a and body b).
+    ShaftBody {
+        shaft: usize,
+        body: usize,
+        cq_shaft: f64,
+        cq_body: [f64; 6],
+    },
+    /// SHAFT_SHAFT_SHAFT (`ChConstraintThreeGeneric` on three shafts).
+    ShaftShaftShaft { shafts: [usize; 3], cq: [f64; 3] },
+    /// SHAFT_SHAFT_BODY (`ChConstraintThreeGeneric`, shafts a and b, body c).
+    ShaftShaftBody {
+        shafts: [usize; 2],
+        body: usize,
+        cq: [f64; 2],
+        cq_body: [f64; 6],
+    },
+}
+
+impl ShaftRow {
+    /// The entries of the row of `ChConstraintBilateral::Build_D`: the six
+    /// columns of the body (from `6 body`), then the shaft columns (from
+    /// `shaft_base + shaft`) by ascending shaft index. `None` for a shaft
+    /// twice, a shaft or body out of range or a non-finite value.
+    pub fn entries(
+        &self,
+        bodies: usize,
+        shafts: usize,
+        shaft_base: usize,
+    ) -> Option<Vec<(usize, f64)>> {
+        let mut out = Vec::with_capacity(8);
+        let mut body = |b: usize, cq: &[f64; 6]| -> Option<()> {
+            if b >= bodies {
+                return None;
+            }
+            out.extend(cq.iter().enumerate().map(|(k, &v)| (6 * b + k, v)));
+            Some(())
+        };
+        let mut list: Vec<(usize, f64)> = match self {
+            Self::ShaftShaft { shafts, cq } => vec![(shafts[0], cq[0]), (shafts[1], cq[1])],
+            Self::ShaftBody {
+                shaft,
+                body: b,
+                cq_shaft,
+                cq_body,
+            } => {
+                body(*b, cq_body)?;
+                vec![(*shaft, *cq_shaft)]
+            }
+            Self::ShaftShaftShaft { shafts, cq } => (0..3).map(|k| (shafts[k], cq[k])).collect(),
+            Self::ShaftShaftBody {
+                shafts,
+                body: b,
+                cq,
+                cq_body,
+            } => {
+                body(*b, cq_body)?;
+                vec![(shafts[0], cq[0]), (shafts[1], cq[1])]
+            }
+        };
+        list.sort_by_key(|e| e.0);
+        if list.windows(2).any(|w| w[0].0 == w[1].0) || list.iter().any(|e| e.0 >= shafts) {
+            return None;
+        }
+        out.extend(list.iter().map(|&(s, v)| (shaft_base + s, v)));
+        out.iter().all(|e| e.1.is_finite()).then_some(out)
+    }
+}
+
+/// The velocity columns between the bodies and the particles and the shaft
+/// rows that act on them: `inverse_inertia` gives one column per shaft
+/// (the diagonal of `M^-1`), then `motors` columns of unit inverse mass
+/// (ChIterativeSolverMulticore.cpp:108-112).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ShaftColumns<'a> {
+    pub inverse_inertia: &'a [f64],
+    pub motors: usize,
+    pub rows: &'a [ShaftRow],
+}
+
+impl ShaftColumns<'_> {
+    /// Number of columns.
+    pub fn len(&self) -> usize {
+        self.inverse_inertia.len() + self.motors
+    }
+
+    /// True without columns.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 }
 
 /// Contact rows, Schur problem and right-hand side of one step.
@@ -65,6 +165,8 @@ pub struct RigidRigid {
     unilaterals: usize,
     // Velocity columns of the bodies.
     rigid_dof: usize,
+    // First particle column: after the shaft and motor columns.
+    particle_base: usize,
 }
 
 /// The particles of a 3-DOF container in one build: their number, the
@@ -184,17 +286,68 @@ impl RigidRigid {
         recovery_speed: f64,
         full_inertia: bool,
     ) -> Option<Self> {
+        Self::with_columns(
+            mode,
+            contacts,
+            materials,
+            bilaterals,
+            ShaftColumns::default(),
+            nodes,
+            bodies,
+            dt,
+            alpha,
+            recovery_speed,
+            full_inertia,
+        )
+    }
+
+    /// [`Self::with_nodes`] with the shaft and motor columns of `shafts`
+    /// after the body columns and the shaft rows after the bilateral rows
+    /// (`UpdateOtherPhysics` after `UpdateLinks`). The particle columns
+    /// then start at `6 nb + shafts.len()` (`body_offset` of
+    /// ChParticleContainer.cpp:188 and ChFluidContainer.cpp:191), where the
+    /// rows of `nodes` must address them. `None` also for an inverse
+    /// inertia that is not finite and nonnegative or a shaft row that
+    /// [`ShaftRow::entries`] refuses.
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_columns(
+        mode: Mode,
+        contacts: &[RigidContact],
+        materials: &[Contact],
+        bilaterals: &[BilateralRow],
+        shafts: ShaftColumns,
+        nodes: Option<NodeInput>,
+        bodies: &[Body],
+        dt: f64,
+        alpha: f64,
+        recovery_speed: f64,
+        full_inertia: bool,
+    ) -> Option<Self> {
         let nb = bodies.len();
         let nc = contacts.len();
         if nb > MAX_BODIES
             || materials.len() != nc
             || nc > super::solver::MAX_CONTACTS
-            || bilaterals.len() > MAX_BILATERALS
+            || bilaterals.len().checked_add(shafts.rows.len())? > MAX_BILATERALS
+            || shafts.inverse_inertia.len() > super::shafts::MAX_SHAFTS
+            || shafts.motors > super::shafts::MAX_MOTORS
+            || shafts
+                .inverse_inertia
+                .iter()
+                .any(|v| !(v.is_finite() && *v >= 0.))
         {
             return None;
         }
         let np = nodes.map_or(0, |n| n.particles);
-        let dof = 6 * nb + 3 * np;
+        let rigid_dof = 6 * nb;
+        let shaft_base = rigid_dof;
+        let particle_base = rigid_dof + shafts.len();
+        let dof = particle_base + 3 * np;
+        let shaft_entries: Vec<Vec<(usize, f64)>> = shafts
+            .rows
+            .iter()
+            .map(|r| r.entries(nb, shafts.inverse_inertia.len(), shaft_base))
+            .collect::<Option<_>>()?;
         if let Some(n) = nodes {
             let r = n.rows;
             let rows = r.block.rows();
@@ -265,7 +418,8 @@ impl RigidRigid {
         let width = mode.width();
         let unilaterals = width * nc;
         let node_rows = nodes.map_or(0, |n| n.rows.rows.len());
-        let total = unilaterals + bilaterals.len() + node_rows;
+        let links = bilaterals.len() + shaft_entries.len();
+        let total = unilaterals + links + node_rows;
         let mut rows: Vec<Vec<(usize, f64)>> = vec![Vec::new(); total];
         for (i, c) in contacts.iter().enumerate() {
             let (a, b) = c.bodies;
@@ -315,9 +469,10 @@ impl RigidRigid {
                 row.extend(r.jacobian[k].iter().enumerate().map(|(c, &v)| (col + c, v)));
             }
         }
+        let first = unilaterals + bilaterals.len();
+        rows[first..first + shaft_entries.len()].clone_from_slice(&shaft_entries);
         if let Some(n) = nodes {
-            let first = unilaterals + bilaterals.len();
-            rows[first..].clone_from_slice(&n.rows.rows);
+            rows[unilaterals + links..].clone_from_slice(&n.rows.rows);
         }
         let d_t: Vec<_> = rows
             .iter()
@@ -346,9 +501,14 @@ impl RigidRigid {
             }
         }
 
+        for (i, &inv) in shafts.inverse_inertia.iter().enumerate() {
+            m_inv.push(vec![(shaft_base + i, inv)]);
+        }
+        let motors = shaft_base + shafts.inverse_inertia.len();
+        m_inv.extend((motors..particle_base).map(|k| vec![(k, 1.0)]));
         if let Some(n) = nodes {
             let inv = 1.0 / n.mass;
-            m_inv.extend((6 * nb..dof).map(|k| vec![(k, inv)]));
+            m_inv.extend((particle_base..dof).map(|k| vec![(k, inv)]));
         }
 
         // M^-1 D: the conservative sparse product (full tensor) or the
@@ -384,24 +544,18 @@ impl RigidRigid {
             .map(|m| [m.friction[0], m.friction[1], m.friction[2], m.cohesion])
             .collect();
         let mut e = batch.diagonal().to_vec();
-        e.resize(unilaterals + bilaterals.len(), 0.);
+        e.resize(unilaterals + links, 0.);
         let mut bias = batch.bias().to_vec();
         bias.extend(bilaterals.iter().map(|r| r.rhs));
+        // Build_b: GetRightHandSide of a shaft row, 0 + (1/h) 0.
+        bias.resize(unilaterals + links, 0.);
         if let Some(n) = nodes {
             e.extend_from_slice(&n.rows.compliance);
             bias.extend_from_slice(&n.rows.bias);
         }
         let block = nodes.map(|n| n.rows.block.clone()).unwrap_or_default();
-        let problem = SchurProblem::with_nodes(
-            mode,
-            &friction,
-            bilaterals.len(),
-            block,
-            dof,
-            &d_t,
-            &m_inv_d,
-            &e,
-        )?;
+        let problem =
+            SchurProblem::with_nodes(mode, &friction, links, block, dof, &d_t, &m_inv_d, &e)?;
         Some(Self {
             problem,
             bias,
@@ -409,7 +563,8 @@ impl RigidRigid {
             d_t,
             m_inv_d,
             unilaterals,
-            rigid_dof: 6 * nb,
+            rigid_dof,
+            particle_base,
         })
     }
 
@@ -507,10 +662,20 @@ impl RigidRigid {
         out.iter().all(|v| v.is_finite()).then_some(out)
     }
 
-    /// Number of velocity columns (rows of `M^-1`): six per body, three
-    /// per particle.
+    /// Number of velocity columns (rows of `M^-1`): six per body, one per
+    /// shaft and motor, three per particle.
     pub fn m_inv_rows(&self) -> usize {
         self.m_inv.len()
+    }
+
+    /// Number of body columns, six per body.
+    pub fn body_columns(&self) -> usize {
+        self.rigid_dof
+    }
+
+    /// The first particle column: after the body, shaft and motor columns.
+    pub fn particle_offset(&self) -> usize {
+        self.particle_base
     }
 
     /// `ComputeImpulses`: `v = M_invk + M^-1 D γ`.
