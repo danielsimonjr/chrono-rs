@@ -27,7 +27,7 @@ ComputeInternalForces(	140	rust/src/hexa.rs Element::corotated	createHexahedra e
 SetMaterial(	147	rust/src/hexa.rs Material::new	createHexahedra element	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — The material is an argument of the constructor.
 GetMaterial()	148	rust/src/hexa.rs Element::material	createHexahedra element	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — Read through the Rust accessor only.
 GetStiffnessMatrix()	151	rust/src/hexa.rs Element::stiffness	createHexahedra element.stiffness	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — Reference stiffness, row-major.
-GetGaussPoint(	154	rust/src/gauss_rule.rs points	gaussPoints	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — The rule tables are in gauss_rule; the element keeps no Gauss objects.
+GetGaussPoint(	154	rust/src/gauss_rule.rs points	gaussPoints	rust/tests/fea_hexa.rs + rust/tests/core_gauss.mjs — The rule tables are in gauss_rule; the element keeps no Gauss objects.
 GetLoadableNumCoordsPosLevel	165	rust/src/hexa.rs Kind::dofs	createHexahedra element.nodes	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — Three coordinates per node.
 GetLoadableNumCoordsVelLevel	168	rust/src/hexa.rs Kind::dofs	createHexahedra element.nodes	rust/tests/fea_hexa.rs + rust/tests/fea_hexa.mjs — Three coordinates per node.
 LoadableGetStateBlockPosLevel	171	missing — n/a: solver hook of ChLoadable; rust/src/ancf_core/mesh.rs Mesh::gather reads the node coordinates of the element	missing — n/a: solver hook of ChLoadable; rust/src/ancf_core/mesh.rs Mesh::gather reads the node coordinates of the element	missing — n/a: solver hook of ChLoadable; rust/src/ancf_core/mesh.rs Mesh::gather reads the node coordinates of the element
