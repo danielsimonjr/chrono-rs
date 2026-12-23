@@ -174,6 +174,12 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 `Invalid data in ${name}`);
             continue;
         }
+        if (name === "ros-cdr") {
+            // A row kind and a case, then a size and hexadecimal bytes, a value read, or an error text.
+            assert.ok(/^(write|read|error)$/.test(fields[0]) && /^[a-z-]+$/.test(fields[1]) && fields.length >= 4,
+                "Invalid CDR row");
+            continue;
+        }
         if (name === "ros-handlers") {
             const [label, index, size] = fields;
             assert.ok(/^[a-z0-9_]+$/.test(label) && /^\d+$/.test(index) && /^\d+$/.test(size),

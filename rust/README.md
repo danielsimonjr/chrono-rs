@@ -9380,6 +9380,18 @@ The port replaces MPI, DDS and a ROS 2 installation with open web standards. The
 
 - `WheeledVehicleNode` is the model of `ChVehicleCosimWheeledVehicleNode`: a `VehicleSpec` with an optional `ShaftPowertrainSpec`, stepped by `WheeledVehicle` on a node system with the Chrono Barzilai-Borwein solver (100 sweeps) and a 0.6 m/s recovery clamp. `InitializeMBS` places the vehicle at `init_loc` above the terrain height with `init_yaw` and gives each spindle a quarter of the vehicle mass as its load. `ApplyTireInfo` mounts the node's dummy tire, which adds the tire mass and 0.1 kg·m² per axis to each spindle. Each step applies the received spindle forces through the spindle accumulators and drives with throttle 0.5. `createCosimWheeledVehicle(source, manifestJson, parts, { engine, transmission, initLoc, initYaw })` exposes it in its own instance, with `initialize(height)`, `applyTireInfo`, `step(forces, h)` and `state()`. The drawbar-pull rig of this node is not ported. `tests/vehicle_cosim_wheeled.rs` and `.mjs` replay `vehicle-cosim-wheeled.csv` from `src/tests/rust/vehicle-cosim-wheeled.sh`, which runs the node sequence without MPI, with spindle forces from a stand-in terrain law. The law pulls each contact point against its slip velocity with `0.8 Fz tanh(slip / 1 m/s)`. Over 1.5 s the forward speed (4.0e-3 m/s), spindle speeds (0.038 rad/s) and gearbox output torque (16 N·m of up to 1191) stay within the spread of Chrono runs with 100 to 300 solver sweeps. The pose and the engine speed depart beyond that spread: by 6.9 mm and 5.1e-3 rad in yaw, against 1.8e-4 m and 4.9e-5 rad between the Chrono runs, and by 3.5e-2 rad/s on the engine. The same yaw drift appears in the wheeled-sync replay of the stepped vehicle.
 
+### ROS 2 CDR streams
+
+`ros::CdrWriter` and `ros::CdrReader` are core::CdrWriter and core::CdrReader:
+little-endian XCDR1 with the 4-byte encapsulation header (`new`) or without it
+(`without_encapsulation`), alignment counted from the first byte of the body,
+strings with their NUL, `bytes`, `blob` (a uint32 length and the bytes),
+`bytes_written`, `position`, `remaining` and `skip`. A string of length 0 reads
+as the empty string, as in C++; a NUL inside or text that is not UTF-8 is
+refused. In JavaScript `rosCdrWrite(source, [[type, value]])` returns the stream
+in hexadecimal and `rosCdrRead(source, hex, [[type]])` the values with their
+positions; 64-bit integers are decimal strings (`rust/tests/ros_cdr.rs`, `.mjs`).
+
 ### ROS 2 IMU messages
 
 ```js

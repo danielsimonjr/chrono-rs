@@ -20302,6 +20302,29 @@ export async function createSynMessages(source) {
  * Publish each one with node.publish(topic, type, { reliable, latched, depth }, bytes).
  */
 // `[json length u32][json][payload]` in INPUT, then run().
+// core::CdrWriter: write fields [[type, value]] (bool, u8, i8, u16, i16, u32, i32, u64, i64,
+// f32, f64, string, bytes and blob as hexadecimal, align) to a CDR stream. Returns
+// { bytesWritten, bytes } with the stream in hexadecimal; 64-bit integers may be decimal
+// strings. encapsulation (true) writes the 4-byte header.
+export async function rosCdrWrite(source, fields, { encapsulation = true } = {}) {
+    check(Array.isArray(fields));
+    const wasm = await geometryInput(source, JSON.stringify({ fields, encapsulation }));
+    const size = wasm.ros_cdr_run(0);
+    if (size < 0) throw new RangeError(fmiText(wasm, -size));
+    return JSON.parse(fmiText(wasm, size));
+}
+
+// core::CdrReader: read fields [[type]] ([type, size] for bytes and skip, [align, n]) from
+// the hexadecimal stream. Returns [{ value, position, remaining }]; 64-bit integers are
+// decimal strings. A CDR error throws a RangeError "short", "encapsulation" or "string".
+export async function rosCdrRead(source, bytes, fields, { encapsulation = true } = {}) {
+    check(typeof bytes === "string" && Array.isArray(fields));
+    const wasm = await geometryInput(source, JSON.stringify({ bytes, fields, encapsulation }));
+    const size = wasm.ros_cdr_run(1);
+    if (size < 0) throw new RangeError(fmiText(wasm, -size));
+    return JSON.parse(fmiText(wasm, size));
+}
+
 function rosCall(wasm, json, payload = new Uint8Array(0), run) {
     const text = new TextEncoder().encode(JSON.stringify(json));
     check(payload instanceof Uint8Array && text.length + payload.length <= 16 * 1024 * 1024);

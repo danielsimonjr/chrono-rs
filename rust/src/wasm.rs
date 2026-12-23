@@ -345,6 +345,7 @@ mod render;
 mod robosimian;
 mod robot_actuation;
 mod ros;
+mod ros_cdr;
 mod ros_handlers;
 mod rotation;
 mod rotation_law;
