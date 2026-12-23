@@ -22,6 +22,8 @@ f 5 7 8 6
 f 7 9 10 8`);
 const g = 9.81, dt = 0.0005, radius = 0.09;
 const world = await createSystem(source, [0, 0, -g]);
+// The closed form is that of the linear penalty law, not the default ChSystemNSC contact.
+world.setSpringDamper();
 // The closed form is the swept-layer contact of the analytic path, not the Bullet default.
 world.setMeshContactMode("auto");
 world.setFriction(0.3, 0.01);

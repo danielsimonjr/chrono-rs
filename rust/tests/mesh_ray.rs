@@ -244,3 +244,24 @@ fn auxiliary_collision_frame_moves_the_ray_target_off_the_center_of_mass() {
     assert_eq!(q(3., 0., RayFilter::default()).unwrap().body, 1);
     assert_eq!(q(3.25, 0.25, RayFilter::default()).unwrap().body, 0);
 }
+
+#[test]
+fn smooth_contacts_cast_rays_without_the_nsc_envelope() {
+    // ChSystemSMC suggests no envelope, so the 0.03 m of a new body must not change the single-precision hit.
+    let hit = |envelope| {
+        let mut world = System::new(Vec3::ZERO);
+        assert!(world.set_smc(Some(chrono_rs::physics::Smc::default())));
+        let mut sphere = Body::new(1., Vec3::new(0., 0., 0.6)).unwrap();
+        sphere.radius = 0.2;
+        sphere.collision_envelope = envelope;
+        world.add_body(sphere);
+        let at = Vec3::new(0.05, 0.02, 0.);
+        world
+            .ray_hit(at + 2. * Vec3::Z, at - Vec3::Z, RayFilter::default())
+            .unwrap()
+            .unwrap()
+            .point
+            .z
+    };
+    assert_eq!(hit(Body::NSC_ENVELOPE), hit(0.));
+}

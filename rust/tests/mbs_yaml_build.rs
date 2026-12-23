@@ -268,3 +268,17 @@ fn linear_motor_speed_follows_the_frame_point() {
         assert!((rate - speed).abs() < 1e-9, "{rate} vs {speed}");
     }
 }
+
+/// A collision box takes the default safe margin of ChCollisionModel (ChCollisionModel.cpp:26), 0.01 m, as
+/// `Body::cuboid` does.
+#[test]
+fn a_collision_box_takes_the_default_safe_margin() {
+    let scene = "chrono-version: 11.0\ntype: MBS\nmodel: m.yaml\nsolver: s.yaml\nsimulation:\n  end_time: 1\n  gravity: [0, 0, 0]\n";
+    let model = "chrono-version: 11.0\nmodel:\n  name: crate\n  bodies:\n    - name: block\n      location: [0, 0, 0]\n      mass: 2\n      inertia:\n        moments: [1, 1, 1]\n      contact:\n        materials:\n          - name: steel\n            coefficient_of_friction: 0.5\n        shapes:\n          - type: box\n            material: steel\n            location: [0, 0, 0]\n            orientation: [1, 0, 0, 0]\n            dimensions: [1, 0.5, 0.4]\n";
+    let solver = "chrono-version: 11.0\ncontact_method: SMC\nintegrator:\n  type: Euler_implicit_linearized\n  time_step: 1e-3\nsolver:\n  type: Barzilai_Borwein\n";
+    let catalog = BTreeMap::from([("m.yaml", model), ("s.yaml", solver)]);
+    let m = Model::parse(scene, &catalog).unwrap();
+    let b = &m.system().bodies()[0];
+    assert!(b.cuboid.is_some());
+    assert_eq!(b.mesh_box_margin, chrono_rs::physics::Body::SAFE_MARGIN);
+}

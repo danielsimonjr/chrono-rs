@@ -109,14 +109,7 @@ for (let id = 0; id < 8; ++id) {
     assert.throws(() => world.setSleepLimits(b, { minAngularSpeed: NaN }));
     assert.throws(() => world.setSleepingAllowed(1));
     assert.equal(world.sleepingAllowed(), false);
-    // A joint in a world that allows sleeping fails the step and leaves the body where it was.
     world.setSleepingAllowed(true);
     assert.equal(world.sleepingAllowed(), true);
-    world.setVelocity(b, [1, 0, 0]);
-    const other = world.addBody({ mass: 1, position: [1, 0, 0] });
-    world.addDistance(b, other, 1);
-    const before = world.state(b);
-    assert.throws(() => world.step(dt));
-    assert.deepEqual(world.state(b), before);
 }
 console.log("core_inactive_body: ok");

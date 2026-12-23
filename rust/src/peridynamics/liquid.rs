@@ -3,28 +3,95 @@ use super::*;
 use std::f64::consts::PI;
 
 pub(super) fn evaluate(model: &System, law: &Liquid, horizon: f64) -> Result<Response, Error> {
-    let nodes = &model.nodes;
-    let positions: Vec<_> = nodes.iter().map(|node| node.position).collect();
+    let n = model.nodes.len();
+    let members: Vec<usize> = (0..n).collect();
+    let mut forces = vec![Vec3::ZERO; n];
+    let mut liquid = vec![LiquidState::default(); n];
+    group(model, law, horizon, &members, &mut forces, &mut liquid)?;
+    Ok(Response {
+        forces,
+        liquid,
+        fields: Vec::new(),
+        fractures: Vec::new(),
+        breaks: Vec::new(),
+        elastic_energy: 0.,
+    })
+}
+
+/// ChMatterPeriLiquid::ComputeForces of one matter with the nodes
+/// `members` (in increasing order) and horizon `horizon` (m): the pairs of
+/// its nodes within the horizon at the current positions. The states of its
+/// nodes are written to `liquid` and its forces add to `forces`.
+pub(super) fn group(
+    model: &System,
+    law: &Liquid,
+    horizon: f64,
+    members: &[usize],
+    forces: &mut [Vec3],
+    liquid: &mut [LiquidState],
+) -> Result<(), Error> {
+    let positions: Vec<_> = members.iter().map(|&i| model.nodes[i].position).collect();
     let mut grid = NeighborGrid::default();
-    let pairs = grid
+    let local = grid
         .search(&positions, horizon, false, PAIR_LIMIT)
         .ok_or(Error::NumericalFailure)?;
-    if law.compiled_quirks {
-        return compiled(nodes, &positions, pairs, law, horizon);
+    let pairs: Vec<(usize, usize)> = local
+        .iter()
+        .map(|&(i, j)| (members[i], members[j]))
+        .collect();
+    let positions: Vec<_> = model.nodes.iter().map(|node| node.position).collect();
+    let mass = |i: usize| model.node_mass(i);
+    let states = if law.compiled_quirks {
+        compiled(
+            &model.nodes,
+            &positions,
+            members,
+            &pairs,
+            law,
+            horizon,
+            mass,
+            forces,
+        )?
+    } else {
+        symmetric(
+            &model.nodes,
+            &positions,
+            members,
+            &pairs,
+            law,
+            horizon,
+            mass,
+            forces,
+        )?
+    };
+    for (&i, state) in members.iter().zip(states) {
+        liquid[i] = state;
     }
+    Ok(())
+}
 
-    // Write poly6 as W(0) * (1 - (r/h)^2)^3. Node volume remains
-    // the reference volume, so its mass stays fixed throughout the flow.
+/// The symmetric SPH form: poly6 density with the self term, spiky
+/// pressure gradient along the unit separation, and a viscous force that
+/// pulls neighbor velocities together. Returns the states of `members`.
+#[allow(clippy::too_many_arguments)]
+fn symmetric(
+    nodes: &[Node],
+    positions: &[Vec3],
+    members: &[usize],
+    pairs: &[(usize, usize)],
+    law: &Liquid,
+    horizon: f64,
+    mass: impl Fn(usize) -> f64,
+    forces: &mut [Vec3],
+) -> Result<Vec<LiquidState>, Error> {
+    // Write poly6 as W(0) * (1 - (r/h)^2)^3. Particle masses stay fixed
+    // throughout the flow.
     let h3 = horizon.powi(3);
     let w0 = (315. / (64. * PI)) / h3;
-    let mass = |i: usize| nodes[i].volume * law.density;
-    let mut liquid: Vec<_> = (0..nodes.len())
-        .map(|i| LiquidState {
-            density: mass(i) * w0,
-            pressure: 0.,
-            volume: 0.,
-        })
-        .collect();
+    let mut liquid = vec![LiquidState::default(); nodes.len()];
+    for &i in members {
+        liquid[i].density = mass(i) * w0;
+    }
     for &(i, j) in pairs {
         let r = (positions[j] - positions[i]).norm();
         if r == 0. || !r.is_finite() {
@@ -34,7 +101,8 @@ pub(super) fn evaluate(model: &System, law: &Liquid, horizon: f64) -> Result<Res
         liquid[i].density += mass(j) * weight;
         liquid[j].density += mass(i) * weight;
     }
-    for (i, state) in liquid.iter_mut().enumerate() {
+    for &i in members {
+        let state = &mut liquid[i];
         state.pressure = law.pressure_stiffness * (state.density - law.density);
         state.volume = mass(i) / state.density;
         if !state.density.is_finite()
@@ -46,8 +114,6 @@ pub(super) fn evaluate(model: &System, law: &Liquid, horizon: f64) -> Result<Res
             return Err(Error::NumericalFailure);
         }
     }
-
-    let mut forces = vec![Vec3::ZERO; nodes.len()];
     for &(i, j) in pairs {
         let delta = positions[j] - positions[i];
         let r = delta.norm();
@@ -63,28 +129,28 @@ pub(super) fn evaluate(model: &System, law: &Liquid, horizon: f64) -> Result<Res
     if forces.iter().any(|f| !f.is_finite()) {
         return Err(Error::NumericalFailure);
     }
-    Ok(Response {
-        forces,
-        liquid,
-        fields: Vec::new(),
-        fractures: Vec::new(),
-        breaks: Vec::new(),
-        elastic_energy: 0.,
-    })
+    Ok(members.iter().map(|&i| liquid[i]).collect())
 }
 
 /// ChMatterPeriLiquid::ComputeForces term by term, with the C++ kernels.
-/// Each pair runs with the lower index as node A.
+/// Each pair runs with the lower index as node A (the lower address in the
+/// C++, ChMatterPeridynamics.h:246). The C++ keeps a bond whose nodes move
+/// beyond the horizon, where its kernels are zero, so the pairs within the
+/// horizon at the current positions give the same forces. Returns the states of
+/// `members`.
+#[allow(clippy::too_many_arguments)]
 fn compiled(
     nodes: &[Node],
     positions: &[Vec3],
+    members: &[usize],
     pairs: &[(usize, usize)],
     law: &Liquid,
     h: f64,
-) -> Result<Response, Error> {
+    mass: impl Fn(usize) -> f64,
+    forces: &mut [Vec3],
+) -> Result<Vec<LiquidState>, Error> {
     let poly6 = 315.0 / (64.0 * PI * h.powi(9));
     let spiky = 45.0 / (PI * h.powi(6));
-    let mass = |i: usize| nodes[i].volume * law.density;
     let mut liquid = vec![LiquidState::default(); nodes.len()];
     for &(i, j) in pairs {
         let r = (positions[j] - positions[i]).norm();
@@ -97,7 +163,8 @@ fn compiled(
             liquid[j].density += mass(j) * w;
         }
     }
-    for (i, state) in liquid.iter_mut().enumerate() {
+    for &i in members {
+        let state = &mut liquid[i];
         state.volume = if state.density != 0. {
             mass(i) / state.density
         } else {
@@ -105,7 +172,6 @@ fn compiled(
         };
         state.pressure = law.pressure_stiffness * (state.density - law.density);
     }
-    let mut forces = vec![Vec3::ZERO; nodes.len()];
     for &(i, j) in pairs {
         let (a, b) = (i.min(j), i.max(j));
         let r_ba = positions[b] - positions[a];
@@ -131,14 +197,7 @@ fn compiled(
     {
         return Err(Error::NumericalFailure);
     }
-    Ok(Response {
-        forces,
-        liquid,
-        fields: Vec::new(),
-        fractures: Vec::new(),
-        breaks: Vec::new(),
-        elastic_energy: 0.,
-    })
+    Ok(members.iter().map(|&i| liquid[i]).collect())
 }
 
 #[cfg(test)]

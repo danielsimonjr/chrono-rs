@@ -59,8 +59,38 @@ for (const [name, before, after] of rows("visual", "value")) {
     largest = Math.max(largest, Math.abs(registered.values.get(name) - Number(before)), Math.abs(moved.values.get(name) - Number(after)));
 }
 assert.ok(largest <= 1e-15, `largest error ${largest}`);
-await assert.rejects(fmi2VisualShapes(wasm, items, { compiledQuirks: true }), { message: rows("visual-real", "reject")[0][0] });
+// The stand-in shapes archive nothing, so the compiled function runs to its end for them; a real box throws.
+assert.deepEqual(vars(await fmi2VisualShapes(wasm, items, { compiledQuirks: true })), rows("visual", "var"));
+const realBox = { name: "real", identifier: 1, frame: [0, 0, 0, 1, 0, 0, 0],
+    shapes: [{ class: "ChVisualShapeBox", frame: [0, 0, 0, 1, 0, 0, 0], archive: { parameters: [1, 2, 3] } }] };
+await assert.rejects(fmi2VisualShapes(wasm, [realBox], { compiledQuirks: true }), { message: rows("visual-real", "reject")[0][0] });
 await assert.rejects(fmi2VisualShapes(wasm, [{ ...items[0], frame: [0, 0, 0] }]));
+
+// The members of real shapes (the "members" case): the archived flags and geometry under VISUALIZER[i].shape, the
+// flags as discrete Booleans since FMI 2 allows only a Real to be continuous.
+const unit = [0, 0, 0, 1, 0, 0, 0];
+const real3 = [["ChVisualShapeBox", [1, 2, 3]], ["ChVisualShapeBox", [0.5, 1.25, 4], { visible: false, mutable: true, doubleFaced: true }],
+    ["ChVisualShapeSphere", [0.7]], ["ChVisualShapeEllipsoid", [0.5, 1.25, -1.5]], ["ChVisualShapeCylinder", [0.4, 1.5]],
+    ["ChVisualShapeCapsule", [0.3, 0.8]], ["ChVisualShapeBarrel", [-0.5, 0.75, 0.75, 0.125, -0.125]]]
+    .map(([cls, parameters, flags = {}]) => ({ class: cls, frame: unit, archive: { ...flags, parameters } }));
+const realItem = { name: "real", identifier: 3, customName: "", frame: unit, shapes: real3 };
+const members = await fmi2VisualShapes(wasm, [realItem]);
+const memberVars = new Map(vars(members).map(v => [v[1], v]));
+const wanted = rows("members", "member");
+assert.equal(wanted.length, 46);
+for (const [, name, type, , , value] of wanted) {
+    if (type === "Enum") { assert.ok(!memberVars.has(name), name); continue; }
+    const v = memberVars.get(name);
+    assert.deepEqual([v[3], v[4], v[5]], [type, "local", type === "Real" ? "continuous" : "discrete"], name);
+    assert.equal(Number(members.values.get(name)), Number(value), name);
+}
+assert.equal(memberVars.size, 1 + 40 + 70);
+await assert.rejects(fmi2VisualShapes(wasm, [realItem], { compiledQuirks: true }), { message: rows("visual-unversioned", "reject")[0][0] });
+for (const bad of [{ class: "ChVisualShapeSphere", frame: unit, archive: { parameters: [1, 2] } },
+    { class: "ChVisualShapeCone", frame: unit, archive: { parameters: [1] } },
+    { class: "ChVisualShapeBox", frame: unit, archive: { parameters: [1, 2, NaN] } },
+    { class: "ChVisualShapeBox", frame: unit, archive: { parameters: [1, 2, 3], visible: 1 } }])
+    await assert.rejects(fmi2VisualShapes(wasm, [{ ...realItem, shapes: [bad] }]));
 
 // The input limit: 1 MiB of JSON is read, one byte more is refused, and the
 // Wasm memory stays below 96 MiB.

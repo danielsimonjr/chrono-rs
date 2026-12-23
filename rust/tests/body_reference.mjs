@@ -76,6 +76,7 @@ for (const create of [createSystem, createShaftCoupledSystem]) {
 {
     // The chassis installation pose locates the vehicle reference origin.
     const world = await createSystem(module);
+    world.setSpringDamper();
     const path = new URL("../../data/vehicle/generic/chassis/Chassis.json", import.meta.url);
     const pose = { position: [3, -2, 7], rotation: q, speed: 3 };
     const { body, reference } = world.addChassis(await readFile(path, "utf8"), pose);
@@ -88,6 +89,7 @@ for (const create of [createSystem, createShaftCoupledSystem]) {
 {
     // Collision follows the reference. The moment arm is measured from the COM.
     const world = await createSystem(module);
+    world.setSpringDamper();
     world.addBody({ fixed: true, radius: 0.5 });
     const b = world.addBody({ mass: 2, radius: 0.5, position: [-2, 0, 0.875] });
     assert.deepEqual(world.contacts(), []);
@@ -103,6 +105,7 @@ for (const create of [createSystem, createShaftCoupledSystem]) {
 
 {
     const world = await createSystem(module);
+    world.setSpringDamper();
     const b = world.addBody();
     world.setAngularVelocity(b, [0, 0, 2]);
     world.setReferenceToCom(b, { position: [1, 0, 0] });

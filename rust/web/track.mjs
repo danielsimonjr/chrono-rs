@@ -9,6 +9,8 @@ const spec = await readFile(process.argv[4] ?? new URL("M113_TrackDrivelineBDS.j
 const brake = await readFile(process.argv[5] ?? new URL("M113_TrackBrakeShafts.json", import.meta.url), "utf8");
 const system = await createShaftCoupledSystem(bytes);
 const { world, train } = system;
+// The closed form needs a converged solve, which the fixed sweeps of the default ChSolverPSOR do not reach.
+world.setJointSolver("psor");
 const chassis = world.addBody({ fixed: true });
 const inertia = 4, torque = 500, ratio = -0.5;
 const axles = [train.addShaft({ inertia }), train.addShaft({ inertia })];
