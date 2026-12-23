@@ -112,8 +112,23 @@ for (const [kernel, dt, options, times] of [[[], 0.05, {}, []], [ramp, 0, {}, []
     [Array.from({ length: 2001 }, (_, i) => Math.exp(-0.01 * i)), 0.01, { maxHankelSize: 2000 }, []]]) {
     await assert.rejects(fitTdpfKernel(module, kernel, dt, options, times));
 }
-assert.deepEqual(await fitTdpfKernel(module, [0, 0, 0, 0, 0], 0.1, {}, [1]), { order: 0, r2: 0, values: [] });
+const none = await fitTdpfKernel(module, [0, 0, 0, 0, 0], 0.1, {}, [1]);
+assert.deepEqual([none.order, none.r2, none.values], [0, 0, []]);
 assert.equal((await fitTdpfKernel(module, ramp, 0.05, {}, new Array(1000).fill(1))).values.length, 1000);
+// The largest accepted call: 100000 samples, a Hankel matrix of 860 (at the work bound of one kernel)
+// and 1000 times; one sample more, or a Hankel matrix of 880, is refused.
+{
+    const long = Array.from({ length: 100000 }, (_, i) => Math.exp(-0.002 * i) * Math.cos(0.01 * i));
+    const big = await fitTdpfKernel(module, long, 0.01, { maxOrder: 10, maxHankelSize: 860 }, new Array(1000).fill(0.5));
+    assert.ok(big.order > 0 && big.values.length === 1000);
+    assert.ok(big.memoryBytes < 96 * 2 ** 20, `memory ${big.memoryBytes}`);
+    memory = Math.max(memory, big.memoryBytes);
+    await assert.rejects(fitTdpfKernel(module, [...long, 0], 0.01, { maxOrder: 10, maxHankelSize: 860 }, []));
+    await assert.rejects(fitTdpfKernel(module, long, 0.01, { maxOrder: 10, maxHankelSize: 880 }, []));
+}
+
+// A Hankel matrix of 700 is within the bound of one kernel but not for all 144 OSWEC kernels.
+await assert.rejects(createTdpfHydro(module, oswec, 2, { radiation: { method: "state_space", maxHankelSize: 700 } }));
 
 // max_hankel_size 500, as the SEA-Stack guide suggests, on the hundred OSWEC kernels: each kernel is
 // within the bound of one fit, so the model is built (the time is printed).

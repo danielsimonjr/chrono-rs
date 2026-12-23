@@ -39,6 +39,10 @@ pub const MAX_ORDER: i32 = 32;
 /// [fit_work]). Every kernel is bounded on its own, so the total grows with the kernel count
 /// (at most 36 N² pairs): `max_hankel_size` 500 with the defaults is about 5.3e8 per kernel.
 pub const MAX_KERNEL_FIT_WORK: f64 = 2e9;
+/// Largest estimated work of all kernel fits of one model (floating-point operations), so
+/// that one Wasm call ends within about a minute (about 2e9 operations per second): the 144
+/// kernels of the OSWEC with `max_hankel_size` 500 need 7.7e10.
+pub const MAX_FIT_WORK: f64 = 1e11;
 
 /// The estimated work (floating-point operations) of [fit_kernel] on `steps` samples: the
 /// eigen decomposition of the Hankel matrix (3 hs³) and, for each order o, `samples`
@@ -333,7 +337,7 @@ impl StateSpace {
     /// no fit. `Err` for a `max_order` above [MAX_ORDER], a nonpositive
     /// `max_hankel_size` or `r2_num_samples` (the C++ divides by zero or sizes a negative
     /// vector), RIRF times that are not increasing, or a fit work per kernel above
-    /// [MAX_KERNEL_FIT_WORK].
+    /// [MAX_KERNEL_FIT_WORK] or for all kernels above [MAX_FIT_WORK].
     pub fn new(
         kernel: &[f64],
         n6: usize,
@@ -372,6 +376,15 @@ impl StateSpace {
         if work > MAX_KERNEL_FIT_WORK {
             return Err(format!(
                 "the state-space fit of one kernel exceeds {MAX_KERNEL_FIT_WORK:e} operations"
+            ));
+        }
+        let nonzero = kernel
+            .chunks_exact(steps)
+            .filter(|k| k.iter().map(|v| v * v).sum::<f64>().sqrt() >= ZERO_KERNEL)
+            .count() as f64;
+        if nonzero * work > MAX_FIT_WORK {
+            return Err(format!(
+                "the state-space fits of {nonzero} kernels exceed {MAX_FIT_WORK:e} operations"
             ));
         }
         let mut pairs = Vec::new();

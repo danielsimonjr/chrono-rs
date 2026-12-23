@@ -485,6 +485,16 @@ fn invalid_state_space_options_are_refused() {
         fit_work(steps, 10, 120, 50),
         3. * 120f64.powi(3) + 10. * 50. * 30. * 1000.
     );
+    // All fits together are bounded too: a Hankel matrix of 700 is within the bound of one
+    // kernel but not for the 144 OSWEC kernels; the 10 sphere kernels pass.
+    use chrono_rs::tdpf::state_space::MAX_FIT_WORK;
+    assert!(fit_work(steps, 10, 700, 50) <= MAX_KERNEL_FIT_WORK);
+    assert!(144. * fit_work(steps, 10, 700, 50) > MAX_FIT_WORK);
+    assert!(144. * fit_work(steps, 10, 500, 50) <= MAX_FIT_WORK);
+    let mut o = base.clone();
+    o.radiation.max_hankel_size = 700;
+    let err = HydroModel::new(&oswec, 2, &o).unwrap_err();
+    assert!(err.contains("144 kernels"), "{err}");
     for file in [("sphere_5.0/sphere.h5", 1), ("oswec/oswec.h5", 2)] {
         let mut o = base.clone();
         o.radiation.max_order = 32;

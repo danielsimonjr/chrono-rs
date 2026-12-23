@@ -334,6 +334,22 @@ fn state_space_radiation_integrates_over_the_coupling_step() {
         .read_configuration_yaml(&read("tdpf-vel.yaml"))
         .unwrap();
     adapter.initialize(partner, &mut tdpf).unwrap();
+    // A step that is not positive and finite is refused with the time, the loads and the
+    // radiation states unchanged: the window that follows evaluates as if they never happened.
+    let (time, forces) = (tdpf.time(), tdpf.forces().to_vec());
+    let model = tdpf.model().clone();
+    for bad in [0., -0.05, f64::NAN, f64::INFINITY] {
+        let mut probe = tdpf.clone();
+        assert_eq!(
+            <Tdpf as Solver<ScriptedPartner>>::advance(&mut probe, time, bad),
+            Err(Error::Solver)
+        );
+        assert_eq!((probe.time(), probe.forces()), (time, forces.as_slice()));
+        assert_eq!(
+            format!("{:?}", probe.model().state_space()),
+            format!("{:?}", model.state_space())
+        );
+    }
     assert!(adapter.step(&mut tdpf).unwrap());
     let states = tdpf.states().to_vec();
     assert!(states.iter().any(|s| s.velocity.norm() > 1e-3));
