@@ -992,7 +992,7 @@ item or a test that never names the item.
 | [SynGPSTools.h](SynGPSTools.h.tsv) | 13 | 2 | 2 | 3 | 1 |
 | [SynLog.h](SynLog.h.tsv) | 2 | 2 | 2 | 2 | 0 |
 | [ChApiVehicle.h](ChApiVehicle.h.tsv) | 4 | 4 | 4 | 4 | 0 |
-| [ChChassis.h](ChChassis.h.tsv) | 66 | 28 | 38 | 35 | 0 |
+| [ChChassis.h](ChChassis.h.tsv) | 66 | 24 | 34 | 31 | 0 |
 | [ChDriveline.h](ChDriveline.h.tsv) | 8 | 3 | 4 | 3 | 0 |
 | [ChDriver.h](ChDriver.h.tsv) | 18 | 4 | 4 | 4 | 0 |
 | [ChEngine.h](ChEngine.h.tsv) | 11 | 6 | 6 | 6 | 0 |
@@ -1261,7 +1261,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 25437 | 9907 | 11669 | 11212 | 2266 |
+| **All reviewed declarations** | 25437 | 9903 | 11665 | 11208 | 2266 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

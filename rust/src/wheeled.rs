@@ -32,7 +32,7 @@ mod trailer;
 mod walking;
 mod xwd;
 pub use balancer::{Balancer, BalancerSpec};
-pub use sync::WheeledVehicle;
+pub use sync::{ChassisLoad, WheeledVehicle};
 pub use test_rig::{
     SuspensionRigAxle, SuspensionRigDataDriver, SuspensionRigInputs,
     SuspensionRigInteractiveDriver, SuspensionRigKind, SuspensionRigSpec, SuspensionRigStep,

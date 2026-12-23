@@ -13,7 +13,7 @@ use crate::{
     math::{Frame, Quat, Vec3},
     powertrain::{DriveMode, ShaftPowertrainSpec},
     vehicle_core::DriverCommands,
-    wheeled::{VehicleSpec, WheeledVehicle},
+    wheeled::{ChassisLoad, VehicleSpec, WheeledVehicle},
 };
 use std::cell::RefCell;
 
@@ -176,6 +176,53 @@ pub extern "C" fn wheeled_sync_drive_mode(mode: u32) -> bool {
 pub extern "C" fn wheeled_sync_disconnect() -> bool {
     with_vehicle(|car| TRAIN.with_borrow_mut(|train| car.disconnect_driveline(train).is_some()))
         .unwrap_or(false)
+}
+
+/// `GetChassis()->SetAerodynamicDrag(cd, area, air_density)`: returns the
+/// index of the new chassis load, or -1, with the world unchanged, without a
+/// vehicle or for a value that is not finite.
+#[no_mangle]
+pub extern "C" fn wheeled_sync_aerodynamic_drag(cd: f64, area: f64, air_density: f64) -> i32 {
+    with_vehicle(|car| {
+        WORLD.with_borrow_mut(|world| car.set_aerodynamic_drag(world, cd, area, air_density))
+    })
+    .flatten()
+    .and_then(|id| i32::try_from(id).ok())
+    .unwrap_or(-1)
+}
+
+/// A chassis load in the COM frame: force (N) at a point (m) and torque
+/// (N·m). With `index` -1, `AddExternalForceTorque` adds it and the result is
+/// its index; otherwise it replaces the values of load `index` and the result
+/// is that index. -1, with the world and the vehicle unchanged, without a
+/// vehicle, for a drag or unknown index or a value that is not finite.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn wheeled_sync_external_load(
+    index: i32,
+    fx: f64,
+    fy: f64,
+    fz: f64,
+    px: f64,
+    py: f64,
+    pz: f64,
+    tx: f64,
+    ty: f64,
+    tz: f64,
+) -> i32 {
+    let load = ChassisLoad {
+        force: Vec3::new(fx, fy, fz),
+        point: Vec3::new(px, py, pz),
+        torque: Vec3::new(tx, ty, tz),
+    };
+    with_vehicle(|car| match usize::try_from(index) {
+        Ok(id) => car.set_external_load(id, load).map(|()| id),
+        Err(_) if index == -1 => WORLD.with_borrow_mut(|world| car.add_external_load(world, load)),
+        Err(_) => None,
+    })
+    .flatten()
+    .and_then(|id| i32::try_from(id).ok())
+    .unwrap_or(-1)
 }
 
 /// `LockAxleDifferential(axle, lock != 0)` with `axle` -1 for every driven

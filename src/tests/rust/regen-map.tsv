@@ -93,6 +93,7 @@ wheeled-sync.csv	wheeled-sync		sync.csv
 wheeled-reverse.csv	wheeled-reverse		reverse.csv
 wheeled-parking.csv	wheeled-parking		parking.csv
 wheeled-difflock.csv	wheeled-difflock		difflock.csv
+wheeled-chassis-loads.csv	wheeled-chassis-loads		loads.csv
 vehicle-cosim-wheeled.csv	vehicle-cosim-wheeled		cosim.csv
 vehicle-steering-limits.csv	vehicle-steering-limits		limits.csv
 vehicle-world-frame.csv	vehicle-world-frame		cpp.csv

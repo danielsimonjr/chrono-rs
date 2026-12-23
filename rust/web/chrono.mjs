@@ -9641,6 +9641,26 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                     const code = ["forward", "neutral", "reverse"].indexOf(mode);
                     check(code >= 0 && wasm.wheeled_sync_drive_mode(code));
                 },
+                // ChChassis::SetAerodynamicDrag(cd, area m^2, air density kg/m^3): adds a drag load and returns its
+                // index; each call adds another one.
+                setAerodynamicDrag(cd, area, airDensity) {
+                    const index = wasm.wheeled_sync_aerodynamic_drag(cd, area, airDensity);
+                    check(index >= 0);
+                    return index;
+                },
+                // ChChassis::AddExternalForceTorque: a load in the chassis COM frame, force (N) at point (m) and
+                // torque (N m), applied by the following synchronize calls until setExternalLoad replaces it.
+                addExternalLoad({ force = [0, 0, 0], point = [0, 0, 0], torque = [0, 0, 0] } = {}) {
+                    check([force, point, torque].every(v => Array.isArray(v) && v.length === 3));
+                    const index = wasm.wheeled_sync_external_load(-1, ...force, ...point, ...torque);
+                    check(index >= 0);
+                    return index;
+                },
+                setExternalLoad(index, { force = [0, 0, 0], point = [0, 0, 0], torque = [0, 0, 0] } = {}) {
+                    check(Number.isInteger(index) && index >= 0);
+                    check([force, point, torque].every(v => Array.isArray(v) && v.length === 3));
+                    check(wasm.wheeled_sync_external_load(index, ...force, ...point, ...torque) === index);
+                },
                 // ChWheeledVehicle::LockAxleDifferential: axle 0 (front), 1 (rear) or -1 (every driven axle);
                 // after disconnectDriveline the axle clutches stay open.
                 lockAxleDifferential(axle, lock) {
