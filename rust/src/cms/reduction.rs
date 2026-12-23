@@ -824,9 +824,14 @@ impl CmsAssembly {
         &self.modes.vectors
     }
 
-    /// Damping ratios of the modal coordinates (`GetDampingRatios`):
-    /// `zeta_j = R_jj / (2 sqrt(K_jj M_jj))` from the diagonal of the reduced matrices in the
-    /// floating frame, one per dynamic mode (the static correction coordinate has none). For
+    /// Damping ratios of the modal coordinates (`GetDampingRatios`), damping over critical
+    /// damping as ChCmsAssembly.h:232 documents them: `zeta_j = R_jj / (2 sqrt(K_jj M_jj))` from
+    /// the diagonal of the reduced matrices in the floating frame, one per dynamic mode (the static
+    /// correction coordinate has none), the critical damping of coordinate `j` alone being
+    /// `2 sqrt(K_jj M_jj)`. It is the port's own definition: it ignores the off-diagonal coupling
+    /// of `R`, `K` and `M`, so it equals the ratio `-Re(λ) / |λ|` of the damped modes (as
+    /// `modal_eigen` gives it for `ChModalSolverDamped`) only when the modal blocks are diagonal,
+    /// as for Rayleigh damping of Craig-Bampton modes. For
     /// Craig-Bampton modes `K_jj / M_jj` is the eigenvalue, so Rayleigh damping gives
     /// `alpha / (2 w) + beta w / 2`. `None` where `K_jj M_jj` is not positive. Chrono never computes
     /// them and returns an empty vector (ChCmsAssembly.h:233); with `compiled_quirks` the result is

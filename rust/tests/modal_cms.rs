@@ -405,6 +405,70 @@ fn reduction_with_the_rust_eigenvalue_solver() {
     );
 }
 
+// The reductions with the Rust modes and with Chrono's modes span the same subspace and have the
+// same reduced eigenvalues, whatever the signs of the modes and the rotations inside a repeated
+// pair: the orthogonal projector Psi (Psi' Psi)^-1 Psi' onto the columns of the reduction matrix
+// and the eigenvalues of the pencil (K_red, M_red) do not depend on a change of basis of the
+// modal coordinates. The projector is compared at 5e-7: the Reissner shell (model 9), whose
+// frequencies are the least accurate of the Rust solver (0.37 of 1e-8), gives 2.0e-7, the
+// error of shapes with a residual of 1e-10 divided by the small gaps of its near pairs. The
+// power sums of the reduced eigenvalues are compared at 2e-7: the free floating beam (model 5)
+// gives 2.6e-8, 6.8e-8 and 1.1e-7 for the first three powers with frequencies equal to 1e-13; the
+// shapes of the solver carry its residual divided by the gap, and the boundary rows of K_red
+// couple to them linearly, the cube tripling the relative error.
+#[test]
+fn rust_modes_span_the_reduction_of_chrono() {
+    let solver = KrylovSchurSolver {
+        tolerance: 1e-10,
+        max_iterations: 500,
+    };
+    let mut check = Check::new();
+    let projector = |psi: &Mat| {
+        let gram = psi.tr_mul(psi);
+        psi.mul(&gram.solve(&psi.transpose()).unwrap())
+    };
+    // Traces of the powers of M_red^-1 K_red, the power sums of the reduced eigenvalues (K_red
+    // is only semidefinite for a floating assembly, so the eigenvalues are not solved for).
+    let pencil = |a: &CmsAssembly| {
+        let (m, k, _) = a.reduced_matrices();
+        let mk = m.solve(k).unwrap();
+        let trace = |x: &Mat| (0..x.rows()).map(|i| x.get(i, i)).sum::<f64>();
+        let mk2 = mk.mul(&mk);
+        vec![trace(&mk), trace(&mk2), trace(&mk2.mul(&mk))]
+    };
+    for input in inputs() {
+        let tag = |s: &str| format!("model {} {s}", input.id);
+        let num_modes = input.modes.eigenvalues.len();
+        let a = CmsAssembly::reduce(
+            &input.model,
+            input.settings,
+            &input.damping,
+            num_modes,
+            &solver,
+        )
+        .unwrap();
+        let b = CmsAssembly::reduce_with_modes(
+            &input.model,
+            input.settings,
+            &input.damping,
+            input.modes.clone(),
+        )
+        .unwrap();
+        check.compare(
+            &tag("projector"),
+            projector(a.reduction_matrix()).data(),
+            projector(b.reduction_matrix()).data(),
+            5e-7,
+        );
+        let (pa, pb) = (pencil(&a), pencil(&b));
+        check.compare(&tag("reduced eigenvalue power sums"), &pa, &pb, 2e-7);
+    }
+    eprintln!(
+        "worst fraction of the tolerance {:.3e} ({})",
+        check.worst, check.name
+    );
+}
+
 #[test]
 fn invalid_inputs_are_rejected() {
     let mut all = inputs();
