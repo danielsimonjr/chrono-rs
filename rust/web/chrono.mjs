@@ -2129,7 +2129,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // Build the solved ChTrackTestRig of a single-pin assembly with its shoes (parts as for trackAssembly)
         // and take steps of dt s in a row from its initial state with the Chrono vehicle solver (ChSolverBB, 150
         // iterations). options: rideHeight, limit, delay and maxTorque as for trackTestRig, axleSpeed (the
-        // initial axle speed) in rad/s, and steps (1 to 64), each { setpoint, setpointSpeed, axleLoad, contacts }:
+        // initial axle speed) in rad/s, minBounceSpeed (ChSystemNSC::SetMinBounceSpeed, default 0.15) in m/s,
+        // and steps (1 to 64), each { setpoint, setpointSpeed, axleLoad, contacts }:
         // the post setpoints in m and their rates in m/s, the axle load in N·m and the contacts of the step, each
         // { a, b, pointA, pointB, normal, distance, radius } with body indices, world witness points, the unit
         // normal from A to B and the signed distance (at most 4,096 contacts in all). Without steps, the fields
@@ -2137,7 +2138,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         // { position, rotation (w, x, y, z), velocity, angularVelocity } in world axes, the tensioner
         // { length, rate, force } and the axle speed; the fields of the last step are also at the top level.
         trackRigStep(json, parts, { rideHeight = -1, limit = 0, delay = 0, maxTorque = 0, dt, axleSpeed = 0,
-            setpoint, setpointSpeed, axleLoad = 0, contacts = [], steps } = {}) {
+            minBounceSpeed = 0.15, setpoint, setpointSpeed, axleLoad = 0, contacts = [], steps } = {}) {
             steps ??= [{ setpoint, setpointSpeed, axleLoad, contacts }];
             check(Array.isArray(steps) && steps.length >= 1 && steps.length <= 64);
             const n = steps[0].setpoint?.length;
@@ -2149,8 +2150,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             }
             check(total <= 4096);
             writePartCatalog(wasm, json, parts);
-            writeVectors(wasm, wasm.mesh_values, [rideHeight, limit, delay, maxTorque, dt, axleSpeed, n,
-                steps.length], ...steps.flatMap(({ setpoint: p, setpointSpeed: r, axleLoad: load = 0,
+            writeVectors(wasm, wasm.mesh_values, [rideHeight, limit, delay, maxTorque, dt, axleSpeed,
+                minBounceSpeed, n, steps.length], ...steps.flatMap(({ setpoint: p, setpointSpeed: r, axleLoad: load = 0,
                 contacts: c = [] }) => [p, r, [load, c.length],
                 c.flatMap(x => [x.a, x.b, ...x.pointA, ...x.pointB, ...x.normal, x.distance, x.radius])]));
             const d = Array.from(geometryResult(wasm, wasm.track_rig_step()));

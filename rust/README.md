@@ -4980,17 +4980,23 @@ contacts, they skip the broadphase and narrowphase callbacks).
 of `demo_VEH_TrackTestRig` (case 0 of `track-test-rig.sh` has none, so no contact). The
 construction matches every body to 2.8e-17 m, and one step from rest with the 209 C++
 contacts matches every body to 1.2e-15 m, 6.6e-13 m/s and 4.2e-12 rad/s, though ChSolverBB
-stops far from convergence. `src/tests/rust/track-rig-moving.sh` takes three steps in a
+stops far from convergence. `src/tests/rust/track-rig-moving.sh` takes four steps in a
 row, with shoes that bounce on the wheels: after step 1 the rig matches to 4.1e-8 m/s and
-7.0e-7 rad/s, after step 2 to 1.9e-6 m/s and 2.9e-5 rad/s. The largest errors of steps 1 and 2 are on
-shoes 0 and 1, the shoes of the spherical and universal joints (the `ChLinkLockSpherical`
-of shoe 0 is built in world axes without the -omega_2 x C term of `ChLinkLock`; that this
-is the cause is not shown). Step 3 does not match: from the exact C++ state after step 2
-it differs by 0.12 m/s, because the normal forces of the four contacts between the idler
-wheel and shoe 49 differ by up to 6,100 N; with zero restitution the same step differs by
-3.2e-5 m/s. The cause is open.
+7.0e-7 rad/s, after step 2 to 1.9e-6 m/s and 2.9e-5 rad/s, after step 3 to 3.4e-5 m/s and
+5.0e-4 rad/s. The largest errors are on shoe 1, the shoe of the universal joint (the
+`ChLinkLockSpherical` of shoe 0 is built in world axes without the -omega_2 x C term of
+`ChLinkLock`; that this is the cause is not shown). In step 3 shoes hit the idler wheel
+slower than the minimum bounce speed over the restitution, so that speed decides the step.
+`RigDynamics` uses the 0.15 m/s that `ChSystemNSC::SetMinBounceSpeed` documents
+(`set_min_bounce_speed` changes it); the compiled `ChContactContainerNSC` leaves the member
+uninitialized and reads 0 in the reference build, so the generator sets 0.15 m/s. With 0 in
+the rig step 3 differs by 0.12 m/s. The rig without shoes (`TRACK=0`) has the same cause at
+its wheel-post contacts (9.5e-3 m/s after step 1 with mismatched speeds, 1.4e-8 m/s with
+matched ones); from step 2 on it differs by about 1e-3 m/s from the exact C++ state, which
+1,000 solver iterations on both sides shrink to 2.4e-5 m/s: ChSolverBB at 150 iterations
+stops with an error of 6e-3 there.
 In JavaScript call `world.trackRigStep(json, parts, options)`: up to 64 steps in a row with
-up to 4,096 contacts in all.
+up to 4,096 contacts in all; `minBounceSpeed` sets the minimum bounce speed.
 
 `TestRigInteractiveDriver` is `ChTrackTestRigInteractiveDriver`, the keyboard
 driver of the rig. `next_post` and `previous_post` cycle the active post;

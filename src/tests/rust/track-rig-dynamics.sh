@@ -14,6 +14,15 @@
 #      solver iterations, solver error, contact count, then per post the setpoint, its rate and the motor force.
 #   3, step, body A, body B, pA xyz, pB xyz, normal xyz (first column of the contact plane), second and third columns,
 #      distance, effective radius, force in the contact plane xyz, torque in the contact plane xyz.
+# BOUNCE (default 0.15, the value that ChSystemNSC::SetMinBounceSpeed documents) is passed to
+# SetMinBounceSpeed. ChContactContainerNSC leaves min_bounce_speed uninitialized (ChContactContainerNSC.h:149)
+# and ChTrackTestRig never sets it; BOUNCE= (empty) keeps that indeterminate value. log.txt prints the
+# compiled value (0 in the reference build) and the value in use.
+# RESTITUTION=0 sets the restitution of every collision shape to zero after Initialize.
+# INPUTS (default data/vehicle/M113/test_rig/TTR_inputs.dat) is the path of the table of the data driver:
+# time, one displacement per post and the throttle on each line.
+# TRACK=0 builds the rig without track shoes (ChTrackTestRig with create_track false).
+# ASSEMBLY (default the M113 single-pin left assembly) names another track assembly file of data/vehicle.
 # STEPS (default 1) steps are taken; contacts are listed for the steps in CONTACT_STEPS (default 0, all when
 # empty); bodies outside the system are -1. The committed table is the default: the state after Initialize
 # and one step from rest.
@@ -24,8 +33,13 @@ out=$(realpath "$2")
 iterations=${3:-150}
 steps=${STEPS:-1}
 contact_steps=${CONTACT_STEPS:-0}
+bounce=${BOUNCE-0.15}
+track=${TRACK:-1}
+restitution=${RESTITUTION:-1}
+assembly=${ASSEMBLY:-M113/track_assembly/M113_TrackAssemblySinglePin_Left.json}
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../../.." && pwd)
+inputs=${INPUTS:-$repo/data/vehicle/M113/test_rig/TTR_inputs.dat}
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
 root=$(setting CMAKE_HOME_DIRECTORY)
 compiler=$(setting CMAKE_CXX_COMPILER)
@@ -42,6 +56,9 @@ cat > "$out/rig.cpp" <<'CPP'
 #include "chrono/collision/ChCollisionModel.h"
 #include "chrono/collision/ChCollisionSystem.h"
 #include "chrono/physics/ChContactContainer.h"
+#include "chrono/physics/ChContactContainerNSC.h"
+#include "chrono/physics/ChSystemNSC.h"
+#include <iostream>
 #include "chrono/solver/ChIterativeSolverVI.h"
 #include "chrono_vehicle/ChVehicleDataPath.h"
 #include "chrono_vehicle/tracked_vehicle/test_rig/ChTrackTestRig.h"
@@ -117,11 +134,11 @@ int main(int argc, char** argv) {
         while (list >> s)
             contact_steps.insert(s);
     }
-    ChTrackTestRig rig(GetVehicleDataFile("M113/track_assembly/M113_TrackAssemblySinglePin_Left.json"), true,
-                       ChContactMethod::NSC);
+    const bool track = std::atoi(argv[8]) != 0;
+    ChTrackTestRig rig(GetVehicleDataFile(argv[7]), track, ChContactMethod::NSC);
     // As demo_VEH_TrackTestRig: Bullet collision detection (a ChSystem has none by default).
     rig.GetSystem()->SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
-    auto driver = chrono_types::make_shared<ChTrackTestRigDataDriver>(GetVehicleDataFile("M113/test_rig/TTR_inputs.dat"));
+    auto driver = chrono_types::make_shared<ChTrackTestRigDataDriver>(argv[10]);
     rig.SetDriver(driver);
     rig.SetInitialRideHeight(0.55);
     rig.SetDisplacementLimit(0.15);
@@ -129,12 +146,22 @@ int main(int argc, char** argv) {
     rig.SetMaxTorque(5000);
     rig.Initialize();
     auto sys = rig.GetSystem();
+    auto nsc = static_cast<ChContactContainerNSC*>(sys->GetContactContainer().get());
+    std::cout << std::setprecision(17) << "compiled min_bounce_speed " << nsc->min_bounce_speed << '\n';
+    if (std::string(argv[6]).size())
+        static_cast<ChSystemNSC*>(sys)->SetMinBounceSpeed(std::atof(argv[6]));
+    std::cout << "min_bounce_speed " << nsc->min_bounce_speed << '\n';
+    if (std::atoi(argv[9]) == 0)
+        for (const auto& b : sys->GetBodies())
+            if (b->GetCollisionModel())
+                for (const auto& s : b->GetCollisionModel()->GetShapeInstances())
+                    std::static_pointer_cast<ChContactMaterialNSC>(s.shape->GetMaterial())->SetRestitution(0);
     sys->GetSolver()->AsIterative()->SetMaxIterations(iterations);
     auto solver = std::dynamic_pointer_cast<ChIterativeSolverVI>(sys->GetSolver());
     const auto& bodies = sys->GetBodies();
     const size_t n = rig.m_post.size();
     auto idler = std::dynamic_pointer_cast<ChTranslationalIdler>(rig.GetTrackAssembly()->GetIdler());
-    csv << 0 << ',' << 0 << ',' << 1 << ',' << bodies.size() << ',' << n << ',' << iterations << ','
+    csv << 0 << ',' << 0 << ',' << int(track) << ',' << bodies.size() << ',' << n << ',' << iterations << ','
         << ChCollisionModel::GetDefaultSuggestedEnvelope() << ',' << ChCollisionModel::GetDefaultSuggestedMargin()
         << '\n';
     bodies_out(csv, bodies, -1);
@@ -161,4 +188,4 @@ CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG $abi -fno-access-control -I"$root/src" -I"$here" -I"$build" \
     -I"$root/src/chrono/collision/bullet" -isystem "$eigen" "$out/rig.cpp" -L"$build/lib" \
     -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$out/rig"
-"$out/rig" "$out/cpp.csv" "$repo/data" "$iterations" "$steps" "$contact_steps" > "$out/log.txt"
+"$out/rig" "$out/cpp.csv" "$repo/data" "$iterations" "$steps" "$contact_steps" "$bounce" "$assembly" "$track" "$restitution" "$inputs" > "$out/log.txt"

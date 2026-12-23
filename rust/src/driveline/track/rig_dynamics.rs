@@ -29,6 +29,13 @@ pub const VEHICLE_BB_ITERATIONS: usize = 150;
 /// * The system is a `ChSystemNSC` with the solver that `ChVehicle` sets: `ChSolverBB`
 ///   with 150 iterations ([crate::joints::Solver::ChronoBb]), gravity 9.81 m/s² along -Z,
 ///   a recovery speed of 0.6 m/s and Chrono's full position correction.
+/// * The minimum bounce speed is 0.15 m/s, the value that `ChSystemNSC::SetMinBounceSpeed`
+///   documents ([RigDynamics::set_min_bounce_speed]). `ChContactContainerNSC` leaves the
+///   member uninitialized (ChContactContainerNSC.h:149) and `ChTrackTestRig` never sets it,
+///   so the compiled rig reads an indeterminate value (0 in the reference build). Shoes
+///   that hit a wheel slower than the threshold over the restitution settle instead of
+///   bouncing, so the value decides the step: from the same state, 0 and 0.15 m/s give
+///   velocities 0.12 m/s apart within four steps of the M113 rig.
 ///
 /// The materials follow Chrono, whose materials hold `float` values: the post material
 /// is the default `ChContactMaterialData` (friction 0.8, restitution 0.01), the gear
@@ -193,6 +200,23 @@ impl RigDynamics {
             .ok()?;
         *self = next;
         Some(())
+    }
+
+    /// `ChSystemNSC::SetMinBounceSpeed`: the smallest rebound speed (restitution times the
+    /// approach speed) in m/s for which a contact bounces. A negative or non-finite speed
+    /// is refused with the rig unchanged.
+    pub fn set_min_bounce_speed(&mut self, speed: f64) -> Option<()> {
+        if !speed.is_finite() || speed < 0. {
+            return None;
+        }
+        let mut nsc = self.world.nsc()?;
+        nsc.bounce_threshold = speed;
+        self.world.set_nsc(Some(nsc)).then_some(())
+    }
+
+    /// The minimum bounce speed in m/s (`ChContactContainerNSC::GetMinBounceSpeed`).
+    pub fn min_bounce_speed(&self) -> f64 {
+        self.world.nsc().map_or(0., |n| n.bounce_threshold)
     }
 
     /// The shoe bodies with their pose: position and rotation, in assembly order.

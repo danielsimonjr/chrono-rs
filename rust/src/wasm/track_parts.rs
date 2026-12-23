@@ -395,8 +395,8 @@ fn rig_step_input<'a>(
 /// Build the solved track test rig ([track::RigDynamics]) of a single-pin assembly with
 /// its shoes, from the text input of [track_test_rig], and take k steps in a row from its
 /// initial state. The numbers are the ride height, the displacement limit, the delay,
-/// the maximum torque, the step in s, the initial axle shaft speed in rad/s, the post
-/// count n, the step count k (1 to 64), then per step the n setpoints in m, their n rates
+/// the maximum torque, the step in s, the initial axle shaft speed in rad/s, the minimum
+/// bounce speed in m/s ([track::RigDynamics::set_min_bounce_speed]), the post count n, the step count k (1 to 64), then per step the n setpoints in m, their n rates
 /// in m/s, the axle load in N·m, the contact count m and per contact the two body indices,
 /// the witness points on A and B, the unit normal from A to B, the signed distance and the
 /// effective radius (13 numbers). One call takes at most 4,096 contacts in all. Return per
@@ -406,7 +406,7 @@ fn rig_step_input<'a>(
 #[no_mangle]
 pub extern "C" fn track_rig_step() -> usize {
     let input = Input::take();
-    let [ride, limit, delay, torque, dt, speed, n, k, rest @ ..] = &input[..] else {
+    let [ride, limit, delay, torque, dt, speed, bounce, n, k, rest @ ..] = &input[..] else {
         return 0;
     };
     let mut rest = rest;
@@ -438,6 +438,7 @@ pub extern "C" fn track_rig_step() -> usize {
         rig.set_max_torque(*torque)?;
         let mut rig = track::RigDynamics::new(&parts, rig, true)?;
         (rig.posts.len() == n && speed.is_finite()).then_some(())?;
+        rig.set_min_bounce_speed(*bounce)?;
         rig.train.shafts[0].speed = *speed;
         let mut out = Vec::new();
         for (command, hits) in &steps {
