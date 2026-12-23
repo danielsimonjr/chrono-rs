@@ -2445,7 +2445,8 @@ lattice of touching boxes on a grid with four bins in z. With `compiledQuirks`
 a flat AABB lying exactly on a bin boundary is stored in no bin and loses
 its pairs, as in Chrono; the default bins it where it lies (unit test in
 `collision::broadphase`). Requests are limited to 65536 shapes, 2^24 bins,
-2^20 shape–bin intersections and 2^20 shape pairs sharing a bin.
+2^20 shape–bin intersections, 2^26 shape pairs sharing a bin and 2^20
+reported pairs.
 
 ### Multicore collision system and ray test
 
@@ -2766,8 +2767,10 @@ and through `createMulticoreSystem` and `createMulticoreSmcSystem` in Wasm
 (bodies with `triangles` and `material` in place of shapes, `family`, and
 `setTriangles`). A mesh body holds at most 4096 triangles in Wasm; the
 step keeps the bounds of the broadphase, which refuses a grid of zero
-extent on an axis (a flat mesh alone) and more than 2^20 pair tests in the
-bins (4096 triangles in one bin). Moving
+extent on an axis (a flat mesh alone), more than 2^26 pairs of shapes
+sharing a bin and more than 2^20 overlapping pairs. A layer of 16384 spheres
+runs on the default grid of 10 bins per axis; in one bin it is refused.
+Moving
 a body to another triangle count, a vertex that is not finite or a
 degenerate triangle is refused with the mesh unchanged.
 
