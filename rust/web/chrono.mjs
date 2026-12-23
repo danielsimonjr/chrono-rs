@@ -13687,8 +13687,9 @@ export async function createObjectRegistry(source) {
 
 // Two ChLinkMask objects in one instance, so that one can be copied into or
 // compared with the other. Modes: 0 FREE, 1 LOCK, 2 UNILATERAL, 3 FRICTION.
-// A new row is active although not valid, as in C++; `copyFrom(other, true)`
-// clears the copied active flags as the compiled C++ copy leaves them.
+// A new row is active although not valid, as in C++. `copyFrom` keeps every
+// flag; the C++ copy constructor of ChConstraint leaves the active flag
+// indeterminate.
 export async function createLinkMasks(source) {
     const wasm = await instantiate(source);
     check(typeof wasm.link_mask_op === "function");
@@ -13721,7 +13722,7 @@ export async function createLinkMasks(source) {
             setAllBroken: on => op(11, 0, bool(on)),
             setLength: rows => void op(12, 0, rows),
             add: (valid, mode) => void op(13, bool(valid), mode),
-            copyFrom: (other, compiledQuirks = false) => void op(14, other.slot, bool(compiledQuirks)),
+            copyFrom: other => void op(14, other.slot, 0),
             isEqual: other => op(15, other.slot, 0) === 1,
             // Rows, active, unilateral and bilateral active counts, then per row valid, disabled,
             // redundant, broken, active, mode and compliance, then GetActiveConstraint(0 .. rows).

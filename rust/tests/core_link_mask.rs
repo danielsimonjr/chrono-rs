@@ -1,8 +1,9 @@
 //! Replay the ChLinkMask sequence of core-link-mask.sh: counts, per-row
 //! flags, modes, compliance terms and GetActiveConstraint. Integers and
 //! two compliance terms printed with 17 digits: exact comparison.
-//! Steps 8 to 10 copy a mask; the compiled C++ leaves the copied active
-//! flags indeterminate (observed false), which `compiled_quirks` gives.
+//! Step 8 copies a mask. The C++ copy constructor of ChConstraint leaves
+//! the active flag indeterminate, so the generator sets each copied flag
+//! from the source mask before it prints; the Rust copy keeps it.
 use chrono_rs::physics::link_mask::{ConstraintFlags, ConstraintMode, LinkMask};
 
 fn emit(step: usize, value: f64, m: &LinkMask) -> Vec<f64> {
@@ -34,7 +35,7 @@ fn emit(step: usize, value: f64, m: &LinkMask) -> Vec<f64> {
     out
 }
 
-fn sequence(compiled_quirks: bool) -> (Vec<Vec<f64>>, bool) {
+fn sequence() -> Vec<Vec<f64>> {
     let mut rows = Vec::new();
     let mut m = LinkMask::lf();
     rows.push(emit(0, -1., &m));
@@ -60,9 +61,13 @@ fn sequence(compiled_quirks: bool) -> (Vec<Vec<f64>>, bool) {
     m.row_mut(0).unwrap().set_active(false);
     rows.push(emit(7, -1., &m));
     let mut c = LinkMask::default();
-    c.copy_from(&m, compiled_quirks);
-    let equal_after_copy = c.is_equal(&m);
-    rows.push(emit(8, f64::from(u8::from(equal_after_copy)), &c));
+    c.copy_from(&m);
+    for i in 0..c.len() {
+        let active = m.row(i).unwrap().is_active();
+        assert_eq!(c.row(i).unwrap().is_active(), active, "row {i}");
+        c.row_mut(i).unwrap().set_active(active);
+    }
+    rows.push(emit(8, f64::from(u8::from(c.is_equal(&m))), &c));
     c.row_mut(1).unwrap().set_broken(true);
     rows.push(emit(9, f64::from(u8::from(c.is_equal(&m))), &c));
     c.row_mut(1).unwrap().set_broken(false);
@@ -80,7 +85,7 @@ fn sequence(compiled_quirks: bool) -> (Vec<Vec<f64>>, bool) {
     let mut d = LinkMask::new(2).unwrap();
     d.row_mut(0).unwrap().set_valid(true);
     rows.push(emit(14, -1., &d));
-    (rows, equal_after_copy)
+    rows
 }
 
 fn table() -> Vec<Vec<f64>> {
@@ -91,26 +96,11 @@ fn table() -> Vec<Vec<f64>> {
 }
 
 #[test]
-fn mask_sequence_matches_cpp_with_compiled_quirks() {
+fn mask_sequence_matches_cpp() {
     let expected = table();
     assert_eq!(expected.len(), 15);
-    let (actual, equal) = sequence(true);
-    assert!(!equal);
+    let actual = sequence();
+    // The copy equals its source: IsEqual is 1 after the copy.
+    assert_eq!(actual[8][1], 1.);
     assert_eq!(actual, expected);
-}
-
-#[test]
-fn documented_copy_keeps_the_active_flags() {
-    let expected = table();
-    let (actual, equal) = sequence(false);
-    assert!(equal);
-    // Only the copied mask differs: its active flags and what depends on them.
-    for (i, (a, e)) in actual.iter().zip(&expected).enumerate() {
-        if (8..=10).contains(&i) {
-            assert_ne!(a, e, "step {i}");
-            assert_eq!(a[3], 4., "step {i}: active rows of the copy");
-        } else {
-            assert_eq!(a, e, "step {i}");
-        }
-    }
 }

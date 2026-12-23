@@ -808,7 +808,7 @@ const fromData = await createContactMaterial(wasm, "smc", { mu: 0.35, Y: 3.5e8 }
 
 ### Link constraint masks
 
-`physics::link_mask::LinkMask` and `createLinkMasks(source)` hold the ChLinkMask rows of a link with the ChConstraint flags. A row is active when it is valid and not disabled, redundant, broken or FREE; the flag is cached and recomputed by every setter, so a new row is active before it is valid, and `SetLockMask` on new rows leaves none active until `setValid`. Bilateral counts include FRICTION rows. A copy keeps every flag; the compiled C++ copy leaves the active flags uninitialized, and `copyFrom(other, true)` (`compiled_quirks`) reproduces what it was observed to give. [core_link_mask.rs](tests/core_link_mask.rs) replays 15 steps.
+`physics::link_mask::LinkMask` and `createLinkMasks(source)` hold the ChLinkMask rows of a link with the ChConstraint flags. A row is active when it is valid and not disabled, redundant, broken or FREE; the flag is cached and recomputed by every setter, so a new row is active before it is valid, and `SetLockMask` on new rows leaves none active until `setValid`. Bilateral counts include FRICTION rows. A copy keeps every flag. The C++ copy leaves the active flags uninitialized, so the table holds no read of them. [core_link_mask.rs](tests/core_link_mask.rs) replays 15 steps.
 
 ### Measuring contact forces and torques
 

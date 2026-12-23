@@ -182,7 +182,7 @@ fn mask_op(masks: &mut [LinkMask; 2], slot: usize, op: u32, i: usize, value: f64
             r.set_mode(mode);
             m.add(r).then_some(())?;
         }
-        14 => m.copy_from(&other?, flag(value)?),
+        14 => m.copy_from(&other?),
         15 => return Some(f64::from(u8::from(m.is_equal(&other?)))),
         _ => return None,
     }
@@ -195,7 +195,7 @@ fn mask_op(masks: &mut [LinkMask; 2], slot: usize, op: u32, i: usize, value: f64
 /// SetRedundant, 6 SetBroken, 7 SetActive (value 0 or 1), 8 SetMode(code),
 /// 9 SetComplianceTerm, 10 SetAllDisabled, 11 SetAllBroken (return the
 /// count), 12 SetNumConstraints, 13 AddConstraint (valid flag `i`, mode
-/// `value`), 14 copy from slot `i` (value 1 for compiled_quirks), 15
+/// `value`), 14 copy from slot `i`, 15
 /// IsEqual with slot `i`. Return 1, a count or the result; NaN rejects
 /// without a change.
 #[no_mangle]

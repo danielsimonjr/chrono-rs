@@ -9,10 +9,9 @@
 //!
 //! The C++ copy constructor of ChConstraint does not copy the active flag,
 //! so a mask copied by `ChLinkMask::operator=` or its copy constructor
-//! holds indeterminate flags (ChConstraint.cpp, copy constructor). The
-//! documented copy, which keeps every flag, is the default here;
-//! [LinkMask::copy_from] with `compiled_quirks` clears the flag as the
-//! compiled C++ was observed to do.
+//! holds indeterminate flags (ChConstraint.cpp, copy constructor). An
+//! indeterminate read has no value to reproduce: [LinkMask::copy_from]
+//! keeps every flag, as `ChConstraint::operator=` does.
 
 /// `ChConstraint::Mode`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -201,15 +200,10 @@ impl LinkMask {
         true
     }
 
-    /// `operator=` and the copy constructor. With `compiled_quirks` the
-    /// copied rows are not active, as the compiled C++ leaves them.
-    pub fn copy_from(&mut self, other: &Self, compiled_quirks: bool) {
+    /// `operator=` and the copy constructor: every flag of every row,
+    /// the active flag included.
+    pub fn copy_from(&mut self, other: &Self) {
         self.rows.clone_from(&other.rows);
-        if compiled_quirks {
-            for row in &mut self.rows {
-                row.active = false;
-            }
-        }
     }
 
     /// `GetNumConstraints`.
@@ -331,10 +325,9 @@ mod tests {
         assert_eq!(m.len(), 7);
         let mut c = LinkMask::default();
         m.row_mut(0).unwrap().set_valid(true);
-        c.copy_from(&m, false);
+        m.row_mut(1).unwrap().set_active(false);
+        c.copy_from(&m);
         assert!(c.is_equal(&m));
-        c.copy_from(&m, true);
-        assert!(!c.is_equal(&m));
-        assert_eq!(c.active(), 0);
+        assert!(!c.row(1).unwrap().is_active());
     }
 }

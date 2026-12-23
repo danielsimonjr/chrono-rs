@@ -12,7 +12,9 @@
 #  4 SetAllDisabled(true)     5 SetAllDisabled(true) again
 #  6 SetAllDisabled(false), SetAllBroken(true)
 #  7 SetAllBroken(false), Y SetRedundant(true), X SetActive(false)
-#  8 c = m; IsEqual(c, m)     9 c row 1 SetBroken(true); IsEqual(c, m)
+#  8 c = m, then each row of c takes the active flag of m (the ChConstraint
+#    copy constructor leaves it indeterminate); IsEqual(c, m)
+#  9 c row 1 SetBroken(true); IsEqual(c, m)
 # 10 c row 1 SetBroken(false), row 2 cfm 2e-6; IsEqual(c, m)
 # 11 m.SetNumConstraints(7)  12 m.SetNumConstraints(3)
 # 13 m.AddConstraint(new row with SetValid(true), UNILATERAL)
@@ -79,6 +81,8 @@ int main() {
     emit(7, -1, m);
     ChLinkMask c;
     c = m;
+    for (unsigned int i = 0; i < c.GetNumConstraints(); ++i)
+        c.GetConstraint(i).SetActive(m.GetConstraint(i).IsActive());
     emit(8, c.IsEqual(m), c);
     c.GetConstraint(1).SetBroken(true);
     emit(9, c.IsEqual(m), c);
