@@ -1,11 +1,12 @@
 // Keep the migration summary and its reference links in sync with the inventory.
 // Run with --write to refresh the counts, --csv to export the inventory or
-// --rows to list the audit rows that name absent items or tests.
+// --rows to list the audit rows that name absent items or tests, or
+// --open [FOLDER] to list the open audit entries by C++ folder and header.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { auditFindings } from "./audit-rows.mjs";
 import { auditCounts, auditTotals, checkCompleteAreas, closedShare, csv, declarationRows, fileRows, findingColumn,
-    reviewSummary } from "./parity-files.mjs";
+    openListing, reviewSummary } from "./parity-files.mjs";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 
 const root = new URL("../", import.meta.url);
@@ -1880,6 +1881,7 @@ if (process.argv[2] === "--write") {
     assert.equal(auditSection, auditTotalText, "Refresh the audit totals with node rust/check-parity.mjs --write");
 }
 const counts = auditCounts(audits, flags);
+if (process.argv[2] === "--open") console.log(openListing(audits, flags, process.argv[3]).join("\n"));
 // Areas read Complete exactly when their headers have no open entry. Without
 // src/ only the audited headers are known.
 const auditedHeaders = full ? [...headerPaths.values()].flat().filter(p => /^src\/chrono/.test(p)) : [];
@@ -1903,7 +1905,7 @@ if (process.argv[2] === "--files") {
         const [state, priority = ""] = status.split(" ");
         return [priority, state, track, area, evidence, next];
     }), ["Priority", "Status", "Track", "Area", "Rust evidence", "Next gap"]));
-} else if (!process.exitCode) {
+} else if (!process.exitCode && process.argv[2] !== "--open") {
     console.log(`Checked ${inventory.size} indexed areas and ${fixtures.size} paired reference fixtures. ` +
         `Mapped ${cppFiles.size} core files with ${samples} samples and ${robots.cppFiles.size} ` +
         `industrial robot files with ${robots.samples} samples. ` +

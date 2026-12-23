@@ -268,3 +268,38 @@ export function checkCompleteAreas(inventory, headers, counts) {
         }
     }
 }
+
+// The open entries of the audits under a C++ folder (all when omitted), by
+// folder, header and name, with the open columns of each; then the open
+// entries of each folder. A folder matches on whole path segments.
+export function openListing(audits, flags = new Map(), folder = "") {
+    const base = folder.replace(/\/+$/, "");
+    const inside = path => !base || path.startsWith(base + "/");
+    const lines = [], perFolder = new Map();
+    for (const [path, { rows }] of [...audits].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
+        if (!inside(path)) continue;
+        const dir = path.slice(0, path.lastIndexOf("/"));
+        const open = rows.map(row => [row, entryStates(row, flags.get(`${path}:${row[1]}`))])
+            .filter(([, states]) => rowState(states) === "open");
+        const counts = perFolder.get(dir) ?? { headers: 0, open: 0, entries: 0 };
+        counts.entries += rows.length;
+        perFolder.set(dir, counts);
+        if (!open.length) continue;
+        counts.headers++;
+        counts.open += open.length;
+        lines.push(`${path} (${open.length} of ${rows.length} open)`);
+        for (const [[name, line], states] of open) {
+            lines.push(`  ${line}\t${name}\topen: ${columns.filter((_, i) => states[i] === "open").join(" ")}`);
+        }
+    }
+    assert.ok(perFolder.size, `No audited header under ${folder}`);
+    lines.push("", "| C++ folder | Headers with open entries | Open entries | Entries |", "| --- | ---: | ---: | ---: |");
+    let open = 0, entries = 0;
+    for (const [dir, c] of perFolder) {
+        lines.push(`| ${dir} | ${c.headers} | ${c.open} | ${c.entries} |`);
+        open += c.open;
+        entries += c.entries;
+    }
+    lines.push(`| **All** | ${[...perFolder.values()].reduce((n, c) => n + c.headers, 0)} | ${open} | ${entries} |`);
+    return lines;
+}

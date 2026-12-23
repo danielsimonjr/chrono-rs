@@ -1,7 +1,7 @@
 // Exercise the inventory checker without depending on a full C++ checkout.
 import assert from "node:assert/strict";
-import { auditCounts, auditTotals, cellState, checkCompleteAreas, csv, declarationRows, entryStates, fileRows, reviewSummary, rowState,
-    sourceArea } from "../parity-files.mjs";
+import { auditCounts, auditTotals, cellState, checkCompleteAreas, csv, declarationRows, entryStates, fileRows, openListing, reviewSummary,
+    rowState, sourceArea } from "../parity-files.mjs";
 
 const inventory = new Map([
     ["core, functions", { track: "Core", status: "Partial P0" }],
@@ -94,6 +94,14 @@ assert.equal(rowState(["closed", "na", "open"]), "open");
         auditCounts(closedAudits)), /no audit for src\/chrono\/core\/ChNew.h/);
     assert.throws(() => checkCompleteAreas(areas("Complete P0"), [], auditCounts(closedAudits)), /no headers/);
     checkCompleteAreas(areas("Partial P0"), headers, auditCounts(audits));
+    // The open listing: whole path segments, open columns and folder totals.
+    const two = new Map([...audits, ["src/chrono/coreX/ChOther.h", { file: "rust/audits/b.tsv", rows: rows.slice(2) }]]);
+    const listing = openListing(two, new Map([[`${path}:2`, new Set(["tests"])]]), "src/chrono/core/");
+    assert.deepEqual(listing.slice(0, 3), [`${path} (2 of 3 open)`, "  2\tb\topen: tests", "  3\tc\topen: js"]);
+    assert.ok(!listing.some(l => l.includes("coreX")));
+    assert.ok(listing.includes("| src/chrono/core | 1 | 2 | 3 |"));
+    assert.ok(openListing(two).includes("| **All** | 2 | 2 | 4 |"));
+    assert.throws(() => openListing(two, new Map(), "src/chrono/cor"), /No audited header/);
 }
 assert.throws(() => declarationRows(audit.replace("angle()", "}"), "};", () => true), /named declaration/);
 
