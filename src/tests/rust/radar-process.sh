@@ -8,7 +8,7 @@
 # because Apply() overwrites objectId with the cluster number.
 # Headerless cpp.csv rows:
 #   0, scan, Beam_return_count, invalid_returns, Num_clusters
-#   1, scan, slot, source index, x, y, z, vel_x, vel_y, objectId
+#   1, scan, slot, source index, x, y, z, vel_x, vel_y, objectId, amplitude
 #   2, scan, cluster, centroid xyz, avg_velocity xyz, amplitude
 #   3, scan, index, range, azimuth, elevation, doppler xyz, amplitude, objectId
 #   4, case, epsilon, minimum points, return code of DBSCAN::Run, cluster count
@@ -81,7 +81,7 @@ static void Run(int scan, std::vector<RadarReturn> in) {
     for (int k = 0; k < output->Beam_return_count; k++) {
         const RadarXYZReturn& p = output->Buffer[k];
         std::printf("1,%d,%d,%d", scan, k, (int)p.vel_z);
-        Print(p.x); Print(p.y); Print(p.z); Print(p.vel_x); Print(p.vel_y); Print(p.objectId);
+        Print(p.x); Print(p.y); Print(p.z); Print(p.vel_x); Print(p.vel_y); Print(p.objectId); Print(p.amplitude);
         std::printf("\n");
     }
     for (int c = 0; c < output->Num_clusters; c++) {

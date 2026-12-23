@@ -162,6 +162,7 @@ fn apply_matches_the_compiled_filter() {
             }
             steps(p.velocity.x, r[6], 0, &what);
             steps(p.velocity.y, r[7], 0, &what);
+            steps(p.amplitude, r[9], 0, &what);
             assert_eq!(p.cluster as f64, r[8], "{what}");
             checked += 1;
         }
