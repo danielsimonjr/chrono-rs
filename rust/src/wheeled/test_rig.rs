@@ -134,14 +134,11 @@ fn clamp(value: f64, min: f64, max: f64) -> Option<f64> {
     Some(value.clamp(min, max))
 }
 
-/// The most numbers of the table of a data driver: 2^18 (2 MiB), with the splines that interpolate them.
-pub const MAX_TABLE_NUMBERS: usize = 1 << 18;
-
 /// `ChSuspensionTestRigDataDriver`.
 ///
 /// Each row of the table holds the time, the steering and the left and right
 /// input of each axle; further columns are ignored. Reading stops at the first
-/// row with fewer numbers, as `std::istream >> double` reads them; a table of more than [MAX_TABLE_NUMBERS] numbers
+/// row with fewer numbers, as `std::istream >> double` reads them; a table of more than [SuspensionRigDataDriver::MAX_TABLE_NUMBERS] numbers
 /// is rejected. The rows are sorted by time and each column is
 /// interpolated by a natural cubic spline that starts one second before the first
 /// row at zero. Before the delay all inputs and rates are zero. After the last row
@@ -162,6 +159,8 @@ pub struct SuspensionRigDataDriver {
 impl SuspensionRigDataDriver {
     /// The largest axle count of a driver.
     pub const MAX_AXLES: usize = 1024;
+    /// The most numbers of the table: 2^18 (2 MiB), with the splines that interpolate them.
+    pub const MAX_TABLE_NUMBERS: usize = 1 << 18;
 
     /// Read the table `text` for `axles` axles; `delay` in s is the time before
     /// the driver acts (the rig gives 0.5 s with a ride height and 0 without).
@@ -171,7 +170,7 @@ impl SuspensionRigDataDriver {
         }
         // Each number is the longest numeric prefix of what follows (`-0.1abc` gives -0.1, `0.5.3` gives 0.5 and 0.3),
         // as the `std::istream >> double` loop of `Initialize` reads it.
-        let mut table = crate::driver::istream_rows(text, 2 + 2 * axles, MAX_TABLE_NUMBERS)?;
+        let mut table = crate::driver::istream_rows(text, 2 + 2 * axles, Self::MAX_TABLE_NUMBERS)?;
         table.sort_by(|a, b| a[0].total_cmp(&b[0]));
         let first = table.first()?[0];
         let mut times = vec![first - 1.];
@@ -811,7 +810,7 @@ mod tests {
         let width = 2 + 2 * SuspensionRigDataDriver::MAX_AXLES;
         let row = |t: usize| format!("{t}{}\n", " 0".repeat(width - 1));
         let table = |rows: usize| (0..rows).map(row).collect::<String>();
-        let most = MAX_TABLE_NUMBERS / width;
+        let most = SuspensionRigDataDriver::MAX_TABLE_NUMBERS / width;
         assert_eq!(most, 127);
         assert!(SuspensionRigDataDriver::from_text(&table(most), 1024, 0.).is_some());
         assert!(SuspensionRigDataDriver::from_text(&table(most + 1), 1024, 0.).is_none());
