@@ -6,6 +6,7 @@ use crate::math::{Frame, Vec3};
 use std::sync::Arc;
 
 mod checkpoint;
+mod crg;
 pub mod crm;
 mod disc;
 mod obstacle;
@@ -13,6 +14,9 @@ mod patches;
 mod point_cloud;
 mod random_surface;
 mod rigid;
+pub use crg::{
+    CrgRoad, CrgTerrain, CRG_CURVE_SPACING, CRG_NORMAL_DELTA, MAX_CRG_MESH_VERTICES, MAX_CRG_VALUES,
+};
 pub use disc::{DiscContact, DiscError, DiscMethod};
 use obstacle::Obstacle;
 pub use obstacle::ObstacleDimensions;

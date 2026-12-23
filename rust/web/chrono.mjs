@@ -11327,6 +11327,114 @@ export async function createRigidTerrain(source, options = {}) {
     };
 }
 
+// CRGTerrain: an OpenCRG road from the bytes of a .crg file (Uint8Array or
+// ArrayBuffer). `name` names the mesh and curve files; `simplified` and
+// `meshVisualization` are SimplifyMesh and UseMeshVisualization. Lengths are
+// metres, headings radians.
+export async function createCrgTerrain(source, bytes, options = {}) {
+    check(options && typeof options === "object" && !Array.isArray(options) &&
+        Object.keys(options).every(k => ["name", "simplified", "meshVisualization"].includes(k)));
+    const { name = "crg_road", simplified = false, meshVisualization = true } = options;
+    check(typeof name === "string" && name.length > 0 && typeof simplified === "boolean" && typeof meshVisualization === "boolean");
+    const data = bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : bytes;
+    check(data instanceof Uint8Array);
+    const wasm = await instantiate(source);
+    const label = new TextEncoder().encode(name);
+    check(label.length <= 256);
+    writeBytes(wasm, label, data);
+    check(wasm.crg_terrain_new(label.length, simplified, meshVisualization));
+    const result = count => geometryResult(wasm, count);
+    const point = loc => { const p = vector(loc); return p; };
+    const text = size => new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size));
+    let functor = null;
+    const query = loc => {
+        const [x, y, z] = point(loc);
+        const v = result(wasm.crg_terrain_query(x, y, z));
+        return { height: v[0], point: [v[1], v[2], v[3]], normal: Number.isNaN(v[4]) ? null : [v[4], v[5], v[6]], friction: v[7] };
+    };
+    const triples = v => Array.from({ length: v.length / 3 }, (_, i) => [v[3 * i], v[3 * i + 1], v[3 * i + 2]]);
+    return {
+        wasm,
+        // GetLength, GetWidth, IsPathClosed, GetStartHeading, GetStartPosition and the road ranges.
+        info() {
+            const v = result(wasm.crg_terrain_info());
+            return {
+                uRange: [v[0], v[1]], vRange: [v[2], v[3]], increments: [v[4], v[5]], length: v[6], width: v[7],
+                closed: v[8] === 1, startHeading: v[9], startPosition: { position: [v[10], v[11], v[12]], rotation: [v[13], v[14], v[15], v[16]] },
+                friction: v[17], meshVisualization: v[18] === 1, simplified: v[19] === 1, compiledQuirks: v[20] === 1,
+            };
+        },
+        setCompiledQuirks(on) { check(typeof on === "boolean" && wasm.crg_terrain_compiled_quirks(on)); },
+        getHeight: loc => query(loc).height,
+        getPoint: loc => query(loc).point,
+        // null where the C++ GetNormal throws.
+        getNormal: loc => query(loc).normal,
+        getCoefficientFriction(loc) {
+            const q = query(loc);
+            return functor ? Math.fround(functor(point(loc))) : q.friction;
+        },
+        // ChTerrain::RegisterFrictionFunctor; null removes it.
+        registerFrictionFunctor(fn) { check(fn === null || typeof fn === "function"); functor = fn; },
+        setContactFrictionCoefficient(friction) { check(Number.isFinite(friction) && wasm.crg_terrain_set_friction(friction)); },
+        uvToXyz(u, v) { check(Number.isFinite(u) && Number.isFinite(v)); return Array.from(result(wasm.crg_terrain_uv_to_xyz(u, v))); },
+        xyToUv(x, y) { check(Number.isFinite(x) && Number.isFinite(y)); return Array.from(result(wasm.crg_terrain_xy_to_uv(x, y))); },
+        setRoadsidePostDistance(d) { check(typeof d === "number" && wasm.crg_terrain_set_post_distance(d)); },
+        // Left and right post centres.
+        roadsidePosts() {
+            const n = wasm.crg_terrain_posts();
+            if (n === 0) return [];
+            const v = triples(result(n));
+            return Array.from({ length: v.length / 2 }, (_, i) => [v[2 * i], v[2 * i + 1]]);
+        },
+        getRoadCenterLine: () => triples(result(wasm.crg_terrain_curve(0))),
+        getRoadBoundaryLeft: () => triples(result(wasm.crg_terrain_curve(1))),
+        getRoadBoundaryRight: () => triples(result(wasm.crg_terrain_curve(2))),
+        // GetMesh: vertices, uv and faces; null past 2**18 vertices or for the compiled quirk.
+        getMesh() {
+            const n = wasm.crg_terrain_mesh();
+            if (n === 0) return null;
+            const v = result(n), rows = v[0], count = (n - 1) / 5;
+            const vertices = [], uv = [], faces = [];
+            for (let i = 0; i < count; i++) {
+                vertices.push([v[1 + 5 * i], v[2 + 5 * i], v[3 + 5 * i]]);
+                uv.push([v[4 + 5 * i], v[5 + 5 * i]]);
+            }
+            for (let a = 0; a + rows < count; a++) {
+                if ((a + 1) % rows === 0) continue;
+                faces.push([a, a + rows, a + 1], [a + 1, a + rows, a + 1 + rows]);
+            }
+            return { vertices, uv, faces };
+        },
+        // ExportMeshPovray, ExportMeshWavefront and ExportCurvesPovray as { file: text }.
+        exportMeshPovray() { return this.exportFiles([0]); },
+        exportMeshWavefront() { return this.exportFiles([1]); },
+        exportCurvesPovray() { return this.exportFiles([2, 3]); },
+        exportFiles(kinds) {
+            const files = {};
+            for (const kind of kinds) {
+                const n = wasm.crg_terrain_export(kind);
+                if (n === 0) continue;
+                const s = text(n), cut = s.indexOf("\n");
+                files[s.slice(0, cut)] = s.slice(cut + 1);
+            }
+            return files;
+        },
+        // SetRoadDiffuseTextureFile, SetRoadNormalTextureFile, SetRoadRoughnessTextureFile.
+        setTexture(kind, file) {
+            const index = ["diffuse", "normal", "roughness"].indexOf(kind);
+            check(index >= 0);
+            writeText(wasm, file);
+            check(wasm.crg_terrain_set_texture(index));
+        },
+        textures() {
+            return Object.fromEntries(["diffuse", "normal", "roughness"].map((k, i) => {
+                const n = wasm.crg_terrain_texture(i);
+                return [k, n ? text(n) : null];
+            }));
+        },
+    };
+}
+
 // RandomSurfaceTerrain: an ISO 8608 lane from X = 0 to floor(length) on a
 // plane at `height`, with length and width at most 1000 m. `preset` is a SurfaceType name or index; otherwise give
 // `unevenness` (m^3, with `waviness`) or `iri` (mm/m). Lengths are metres.

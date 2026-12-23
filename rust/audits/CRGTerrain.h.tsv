@@ -1,34 +1,34 @@
 name	line	rust	js	evidence
-CRGTerrain	57	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
-EnableVerbose(bool val)	65	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
-UseMeshVisualization(bool val)	69	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
-SimplifyMesh(bool val)	73	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
-SetContactFrictionCoefficient(float friction_coefficient)	77	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
-Initialize(...)	80	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
-CRGTerrain()	83	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
-GetHeight(const ChVector3d& loc)	86	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
-GetPoint(const ChVector3d& loc)	89	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
-GetNormal(const ChVector3d& loc)	92	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
-GetCoefficientFriction(const ChVector3d& loc)	100	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
-GetRoadCenterLine()	103	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
-GetRoadBoundaryLeft()	106	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
-GetRoadBoundaryRight()	109	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
-GetMesh()	112	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
-IsPathClosed()	115	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
-GetLength()	118	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
-GetWidth()	121	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
-GetStartHeading()	124	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
-GetStartPosition()	128	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
-GetGround()	131	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
-SetRoadsidePostDistance(double dist)	134	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
-SetRoadDiffuseTextureFile(std::string diffTexFile)	137	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
-SetRoadNormalTextureFile(std::string normTexFile)	138	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
-SetRoadRoughnessTextureFile(std::string roughTexFile)	139	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
-ExportMeshWavefront(const std::string& out_dir)	142	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
-ExportMeshPovray(const std::string& out_dir)	145	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
-ExportCurvesPovray(const std::string& out_dir)	149	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
-SetupLineGraphics()	153	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
-SetupMeshGraphics()	154	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
-GenerateMesh()	155	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
-GenerateCurves()	156	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
-SetRoadsidePosts()	157	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
+CRGTerrain	57	rust/src/terrain/crg.rs CrgTerrain	createCrgTerrain	rust/tests/terrain_crg.rs + rust/tests/terrain_crg.mjs — Every test builds a CrgTerrain from a road of data/vehicle/terrain/crg_roads.
+EnableVerbose(bool val)	65	missing — n/a: handle of a replaced back end: it sets the message level of the OpenCRG library, replaced by CrgRoad::parse, which reports a refused file as None	missing — n/a: OpenCRG message level; createCrgTerrain rejects a refused file	missing — n/a: no OpenCRG library
+UseMeshVisualization(bool val)	69	rust/src/terrain/crg.rs CrgTerrain::new mesh_visualization	createCrgTerrain meshVisualization	rust/tests/terrain_crg.rs + rust/tests/terrain_crg.mjs — curves_mesh_posts_and_exports_follow_generate_mesh: the curve files are written only without mesh visualization.
+SimplifyMesh(bool val)	73	rust/src/terrain/crg.rs CrgTerrain::new simplified, CrgTerrain::set_compiled_quirks	createCrgTerrain simplified, setCompiledQuirks	rust/tests/terrain_crg.rs + rust/tests/terrain_crg.mjs — compiled_quirks_drop_the_mesh_of_simplify_mesh_without_visualization: five sections with visualization, the full mesh or (quirk) none without.
+SetContactFrictionCoefficient(float friction_coefficient)	77	rust/src/terrain/crg.rs CrgTerrain::set_friction	setContactFrictionCoefficient	rust/tests/terrain_crg.rs + rust/tests/terrain_crg.mjs — terrain_queries_clamp_to_the_road_and_follow_the_c_plus_plus_normal: 0.8 by default, 0.6 after the call, NaN refused.
+Initialize(...)	80	rust/src/terrain/crg.rs CrgRoad::parse, CrgTerrain::new	createCrgTerrain	rust/tests/terrain_crg.rs + rust/tests/terrain_crg.mjs — KRBI, LRFI, LDFI, minimalist and commented files decode; x-referenced and malformed files are refused with the road unchanged.
+CRGTerrain()	83	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetHeight(const ChVector3d& loc)	86	rust/src/terrain/crg.rs CrgTerrain::height	getHeight	rust/tests/terrain_crg.rs + rust/tests/terrain_crg.mjs — Long-section values at the nodes, the bilinear mean between them and the edge height beyond the road.
+GetPoint(const ChVector3d& loc)	89	rust/src/terrain/crg.rs CrgTerrain::point	getPoint	rust/tests/terrain_crg.rs + rust/tests/terrain_crg.mjs — The clamped road point beside the road.
+GetNormal(const ChVector3d& loc)	92	rust/src/terrain/crg.rs CrgTerrain::normal	getNormal	rust/tests/terrain_crg.rs + rust/tests/terrain_crg.mjs — The normalized cross product of the 5 cm finite differences, within 1e-15.
+GetCoefficientFriction(const ChVector3d& loc)	100	rust/src/terrain/crg.rs CrgTerrain::coefficient_friction	getCoefficientFriction	rust/tests/terrain_crg.rs + rust/tests/terrain_crg.mjs — The set friction, then the registered functor 0.01 x.
+GetRoadCenterLine()	103	rust/src/terrain/crg.rs CrgTerrain::center_line	getRoadCenterLine	rust/tests/terrain_crg.rs + rust/tests/terrain_crg.mjs — 104 points of the 313.8 m circle, the last on the first, 0.2 m above the road.
+GetRoadBoundaryLeft()	106	rust/src/terrain/crg.rs CrgTerrain::boundary_left	getRoadBoundaryLeft	rust/tests/terrain_crg.rs + rust/tests/terrain_crg.mjs — 104 points, the closed road repeating its first.
+GetRoadBoundaryRight()	109	rust/src/terrain/crg.rs CrgTerrain::boundary_right	getRoadBoundaryRight	rust/tests/terrain_crg.rs + rust/tests/terrain_crg.mjs — Written as the right curve file of the circle.
+GetMesh()	112	rust/src/terrain/crg.rs CrgTerrain::mesh	getMesh	rust/tests/terrain_crg.rs + rust/tests/terrain_crg.mjs — 1570 × 61 vertices of the circle, the last row on the first, faces [a, a+nv, a+1], [a+1, a+nv, a+1+nv]; 2**18 vertices accepted, one row more refused.
+IsPathClosed()	115	rust/src/terrain/crg.rs CrgTerrain::is_closed	info closed	rust/tests/terrain_crg.rs + rust/tests/terrain_crg.mjs — The circle closes, the straight half round does not.
+GetLength()	118	rust/src/terrain/crg.rs CrgTerrain::length	info length	rust/tests/terrain_crg.rs + rust/tests/terrain_crg.mjs — 100 m for the half round.
+GetWidth()	121	rust/src/terrain/crg.rs CrgTerrain::width	info width	rust/tests/terrain_crg.rs + rust/tests/terrain_crg.mjs — 6 m for the half round.
+GetStartHeading()	124	rust/src/terrain/crg.rs CrgTerrain::start_heading	info startHeading	rust/tests/terrain_crg.rs + rust/tests/terrain_crg.mjs — 0 for the straight road.
+GetStartPosition()	128	rust/src/terrain/crg.rs CrgTerrain::start_position	info startPosition	rust/tests/terrain_crg.rs + rust/tests/terrain_crg.mjs — The origin and identity rotation of the straight road.
+GetGround()	131	missing — n/a: handle of a replaced back end: the fixed ChBody only carries the visual shapes, replaced by CrgTerrain::mesh, center_line, boundary_left, boundary_right and posts	missing — n/a: ground body of the visual shapes, replaced by getMesh and the curve getters	missing — n/a: no ground body
+SetRoadsidePostDistance(double dist)	134	rust/src/terrain/crg.rs CrgTerrain::set_post_distance, CrgTerrain::posts	setRoadsidePostDistance, roadsidePosts	rust/tests/terrain_crg.rs + rust/tests/terrain_crg.mjs — No posts below 10 m; 12 pairs every 25 m on the circle, 6.1 m inside and outside the line; NaN refused unchanged.
+SetRoadDiffuseTextureFile(std::string diffTexFile)	137	rust/src/terrain/crg.rs CrgTerrain::set_texture kind 0	setTexture diffuse	rust/tests/terrain_crg.rs + rust/tests/terrain_crg.mjs — compiled_quirks test and curves_mesh test: the name is kept per kind; an empty name or another kind is refused.
+SetRoadNormalTextureFile(std::string normTexFile)	138	rust/src/terrain/crg.rs CrgTerrain::set_texture kind 1	setTexture normal	rust/tests/terrain_crg.rs + rust/tests/terrain_crg.mjs — normal.png is kept as the normal texture.
+SetRoadRoughnessTextureFile(std::string roughTexFile)	139	rust/src/terrain/crg.rs CrgTerrain::set_texture kind 2	setTexture roughness	rust/tests/terrain_crg.rs + rust/tests/terrain_crg.mjs — textures lists the unset roughness texture as None.
+ExportMeshWavefront(const std::string& out_dir)	142	rust/src/terrain/crg.rs CrgTerrain::export_mesh_wavefront	exportMeshWavefront	rust/tests/terrain_crg.rs + rust/tests/terrain_crg.mjs — 30003 vertices of the half round as halfround_10in_mesh.obj; none past the writer limit.
+ExportMeshPovray(const std::string& out_dir)	145	rust/src/terrain/crg.rs CrgTerrain::export_mesh_povray	exportMeshPovray	rust/tests/terrain_crg.rs + rust/tests/terrain_crg.mjs — halfround_10in_mesh.inc names the mesh; none for the compiled quirk.
+ExportCurvesPovray(const std::string& out_dir)	149	rust/src/terrain/crg.rs CrgTerrain::export_curves_povray	exportCurvesPovray	rust/tests/terrain_crg.rs + rust/tests/terrain_crg.mjs — The left and right files of the circle; nothing with mesh visualization.
+SetupLineGraphics()	153	rust/src/terrain/crg.rs CrgTerrain::boundary_left, CrgTerrain::boundary_right	getRoadBoundaryLeft, getRoadBoundaryRight	rust/tests/terrain_crg.rs + rust/tests/terrain_crg.mjs — The line graphics are the two boundary curves.
+SetupMeshGraphics()	154	rust/src/terrain/crg.rs CrgTerrain::mesh, CrgTerrain::textures	getMesh, textures	rust/tests/terrain_crg.rs + rust/tests/terrain_crg.mjs — The mesh graphics are the mesh with its texture names.
+GenerateMesh()	155	rust/src/terrain/crg.rs CrgTerrain::mesh	getMesh	rust/tests/terrain_crg.rs + rust/tests/terrain_crg.mjs — Full and simplified meshes, closed and open roads.
+GenerateCurves()	156	rust/src/terrain/crg.rs CrgTerrain::center_line	getRoadCenterLine	rust/tests/terrain_crg.rs + rust/tests/terrain_crg.mjs — floor(length / 3) points, at least 2.
+SetRoadsidePosts()	157	rust/src/terrain/crg.rs CrgTerrain::posts	roadsidePosts	rust/tests/terrain_crg.rs + rust/tests/terrain_crg.mjs — The post centres 0.5 m above the road.

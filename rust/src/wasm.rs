@@ -271,6 +271,7 @@ mod controller;
 mod copter;
 mod coupled;
 mod coupling;
+mod crg_terrain;
 mod crm_terrain;
 mod cubic_spline;
 mod data_path;

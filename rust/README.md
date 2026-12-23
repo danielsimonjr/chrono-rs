@@ -3885,6 +3885,24 @@ const { hit, height, point, normal, friction } = terrain.query([12, 1, 5]);
 
 Native Rust provides `terrain::Terrain::{add_patch, add_box_patch, add_mesh_patch, add_mesh_asset, add_height_map_patch, add_point_cloud_patch, from_rigid_json, find_point, query, patches, patch, remove_patch, initialize, bind_patch, register_height_functor, contact_friction, export_mesh_wavefront, export_mesh_povray}`. `Terrain::sample(x, y)` probes mesh patches from above their highest vertex. `rust/tests/terrain_rigid.{rs,mjs}` replay `src/tests/rust/terrain-rigid.sh`, and `rust/tests/terrain_rigid_patches.{rs,mjs}` replay `src/tests/rust/terrain-rigid-patches.sh`: patch records, ground bodies and tiles, RemovePatch and BindPatch, the functors, two point-cloud patches (vertices within 8.9e-16 m) and the exports.
 
+### OpenCRG roads
+
+`createCrgTerrain(source, bytes, {name, simplified, meshVisualization})` ports `CRGTerrain` without the OpenCRG library: the reader decodes the `.crg` files of `data/vehicle/terrain/crg_roads` (binary KRBI and text LRFI and LDFI records, commented and minimalist headers) from the format itself.
+
+```js
+const road = await createCrgTerrain(source, await readFile("circle_50m_left.crg"), { name: "circle_50m_left" });
+const { length, width, closed } = road.info();
+const z = road.getHeight([12, 30, 0]);
+const mesh = road.getMesh(); // vertices, uv and faces of GenerateMesh
+```
+
+- The reference line is integrated from the heading channel; on every road of the folder that records its end (circles, courses, half rounds, Barber, Horstwalde, Nuerburgring) it reproduces the recorded end within 1e-10 m. 37 of the 41 files are read; the four given by x and y channels (`handmade_arc.crg`, `handmade_circle.crg`, `handmade_sloped_opts.crg`, `handmade_vtest.crg`) are refused, as are a non-positive increment, a truncated record and a value that is not a number. A missing text value (`*missing*`) takes the nearest valid value of its cross section.
+- Heights are the reference elevation (slope channel), the banking times v and the bilinear long-section value; GetHeight and GetPoint clamp (u, v) to the road, and GetNormal returns `null` where the C++ throws. Positions round-trip through `xyToUv` within 1e-9 m.
+- A file holds at most 2**21 values and a mesh at most 2**18 vertices; at both limits Wasm memory stays under 96 MiB (36.9 MiB measured on the mesh limit).
+- `SimplifyMesh` without mesh visualization gives the full mesh; the compiled class gives a mesh without vertices (CRGTerrain.cpp:160 and 459), available with `setCompiledQuirks(true)`. Texture names are kept as given; the C++ keeps only files that exist.
+
+Native Rust provides `terrain::CrgRoad::{parse, uv_to_xy, uv_to_z, xy_to_uv, heading}` and `terrain::CrgTerrain::{new, height, point, normal, coefficient_friction, center_line, boundary_left, boundary_right, mesh, posts, export_mesh_povray, export_mesh_wavefront, export_curves_povray}`.
+
 ### Random road surfaces
 
 `createRandomSurfaceTerrain(source, {length, width, height, friction})` ports Chrono's `RandomSurfaceTerrain`: a plane at `height` with an uneven lane from X = 0 to `floor(length)` m and |Y| ≤ `ceil(width / 2)` m. Length and width are limited to 1000 m: the cosine synthesis grows as the square of the length (2·10⁸ terms at 1000 m). Two tracks follow ISO 8608 spectra as cosine sums whose phases come from libstdc++'s `std::default_random_engine`, so a surface matches Chrono built with GCC.
