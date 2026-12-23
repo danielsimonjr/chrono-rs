@@ -1,0 +1,7 @@
+name	line	rust	js	evidence
+Duro_EngineShafts(const std::string& name)	37	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_powertrain.rs + rust/tests/models_powertrain.mjs — The description holds the values of the constructed class.
+~Duro_EngineShafts()	39	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_powertrain.rs + rust/tests/models_powertrain.mjs — Automatic cleanup.
+GetMotorBlockInertia()	41	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_powertrain.rs + rust/tests/models_powertrain.mjs — Read by models-powertrain.sh and compared after the port reader.
+GetMotorshaftInertia()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_powertrain.rs + rust/tests/models_powertrain.mjs — Read by models-powertrain.sh and compared after the port reader.
+SetEngineTorqueMap(std::shared_ptr<ChFunctionInterp>& map)	44	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_powertrain.rs + rust/tests/models_powertrain.mjs — Read by models-powertrain.sh and compared after the port reader.
+SetEngineLossesMap(std::shared_ptr<ChFunctionInterp>& map)	45	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_powertrain.rs + rust/tests/models_powertrain.mjs — Read by models-powertrain.sh and compared after the port reader.
