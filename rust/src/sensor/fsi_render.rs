@@ -273,9 +273,9 @@ pub fn with_sprites_with(
     sources: &[FsiSphRenderSource],
     compiled_quirks: bool,
 ) -> Option<Scene> {
-    let total = sources
-        .iter()
-        .try_fold(0usize, |n, s| n.checked_add(s.render_count_with(compiled_quirks)))?;
+    let total = sources.iter().try_fold(0usize, |n, s| {
+        n.checked_add(s.render_count_with(compiled_quirks))
+    })?;
     if total == 0 {
         return Some(scene);
     }

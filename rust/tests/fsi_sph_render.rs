@@ -128,7 +128,10 @@ fn a_source_keeps_its_markers_and_options() {
     );
     assert_eq!(source.options.render_particle_spacing, 0.05);
     // Spacing ratio 2 in 3 dimensions: eight sprites per marker.
-    assert_eq!(source.render_count() as u64, estimate_render_count(2, 0.1, 0.05));
+    assert_eq!(
+        source.render_count() as u64,
+        estimate_render_count(2, 0.1, 0.05)
+    );
     assert_eq!(source.render_count(), 16);
     // A marker that is not finite is refused and the old markers stay.
     assert!(source

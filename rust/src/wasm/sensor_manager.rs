@@ -14,7 +14,9 @@ use crate::{
     rays::{Mesh, Ray},
     sensor::{
         base::{BufferKind, Filter, FilterKind, Sensor},
-        fsi_render::{estimate_render_count_with, sprite_instances, MAX_SPRITES, MAX_SPRITE_SHAPES},
+        fsi_render::{
+            estimate_render_count_with, sprite_instances, MAX_SPRITES, MAX_SPRITE_SHAPES,
+        },
         graph::{initialize_filter, GraphError, SensorClass},
         manager::{make_rng_stream_id, AddError, RngError},
         DynamicSensor, FsiSphRenderOptions, ManagedSensor, RenderedSensor, RngUsage, SensorManager,
@@ -739,7 +741,10 @@ fn fsi_data(d: &[f64], budget: usize) -> Option<(f64, FsiSphRenderOptions, Vec<V
         });
     }
     drop(take);
-    if !rest.len().is_multiple_of(3) || rest.len() / 3 > MAX_SPRITES || units + rest.len() / 3 > budget {
+    if !rest.len().is_multiple_of(3)
+        || rest.len() / 3 > MAX_SPRITES
+        || units + rest.len() / 3 > budget
+    {
         return None;
     }
     let markers = rest
@@ -882,7 +887,12 @@ pub extern "C" fn fsi_sprites(
 /// EstimateFsiSphRenderCount, as a number; with `compiled_quirks` the
 /// compiled C++ result for an estimate that overflows to infinity.
 #[no_mangle]
-pub extern "C" fn fsi_render_count(markers: f64, source: f64, render: f32, compiled_quirks: bool) -> f64 {
+pub extern "C" fn fsi_render_count(
+    markers: f64,
+    source: f64,
+    render: f32,
+    compiled_quirks: bool,
+) -> f64 {
     if !(markers >= 0. && markers.fract() == 0. && markers < 2f64.powi(53)) {
         return -1.;
     }
