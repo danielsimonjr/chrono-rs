@@ -9265,14 +9265,16 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         refreshTrain();
         return axle;
     }
-    // Wheel shafts are left/right pairs in axle order.
-    function addDriveline(model, chassis, axles) {
+    // Wheel shafts are left/right pairs in axle order. compiledQuirks starts the shafts at the speeds of the compiled
+    // ChShaftsDriveline*WD::Initialize, which break the bevel gear rows on spinning wheels.
+    function addDriveline(model, chassis, axles, { compiledQuirks = false } = {}) {
         const code = ["hmmwv", "mrole"].indexOf(model);
         const n = axles?.length;
-        check(code >= 0 && [2, 4, 6, 8].includes(n) && (code === 1 || n <= 4));
+        check(code >= 0 && [2, 4, 6, 8].includes(n) && (code === 1 || n <= 4) && typeof compiledQuirks === "boolean");
         const ids = axleIds(axles, n);
         while (ids.length < 8) ids.push(0);
         check(wasm.driveline_add(code, index(chassis, counts.bodies), n, ...ids));
+        if (compiledQuirks) check(wasm.driveline_compiled_quirks());
         return readDriveline();
     }
     // Copy the IDs before another installation replaces the Wasm handle table.
@@ -9680,13 +9682,14 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                 throttle, gear === "auto" ? -2 : gear, clutchPedal));
         },
         addDriveline,
-        addDrivelineJSON(chassis, axles, json) {
+        addDrivelineJSON(chassis, axles, json, { compiledQuirks = false } = {}) {
             const n = axles?.length;
-            check(n === 2 || n === 4);
+            check((n === 2 || n === 4) && typeof compiledQuirks === "boolean");
             const ids = axleIds(axles, n);
             if (n === 2) ids.push(0, 0);
             writeText(wasm, json);
             check(wasm.driveline_json(index(chassis, counts.bodies), n, ...ids));
+            if (compiledQuirks) check(wasm.driveline_compiled_quirks());
             return readDriveline();
         },
         // Read-only torque split. A null result for torques leaves existing loads unchanged.

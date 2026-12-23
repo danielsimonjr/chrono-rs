@@ -282,4 +282,58 @@ impl ShaftDriveline {
             hang_on,
         })
     }
+    /// Reset the initial speeds to those of the compiled
+    /// ChShaftsDriveline*WD::Initialize. The install starts every shaft on
+    /// its constraints. Chrono gives each bevel gearbox the ratio -R but
+    /// starts its input shaft at box / R (ChShaftsDriveline4WD.cpp:192-197,
+    /// ChShaftsDriveline6WD.cpp:251-260, ChShaftsDriveline8WD.cpp:166) and
+    /// ignores the chassis rotation; ChShaftsDriveline2WD sets no speed at
+    /// all. Away from rest the gear rows then fail and the first step
+    /// projects the speeds, which reverses spinning wheels. Call this right
+    /// after the install. Invalid IDs leave the train unchanged.
+    pub fn compiled_quirks(&self, train: &mut Train, couplings: &Couplings) -> Option<()> {
+        let n = self.carriers.len();
+        let carriers = self
+            .carriers
+            .iter()
+            .map(|&id| Some(train.shafts.get(id)?.speed))
+            .collect::<Option<Vec<_>>>()?;
+        let ratios = self
+            .gears
+            .iter()
+            .map(|&id| match couplings.links.get(id)? {
+                Coupling::Gearbox { ratio, .. } => Some(*ratio),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()?;
+        if ratios.len() != n || !(1..=4).contains(&n) || (n == 4 && self.groups.len() != 2) {
+            return None;
+        }
+        // GetConicalGearRatio() is R; the gearbox holds -R.
+        let branch: Vec<f64> = carriers.iter().zip(&ratios).map(|(c, t)| -c / t).collect();
+        if !branch.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        let mut speeds: Vec<(usize, f64)> = Vec::new();
+        match n {
+            1 => speeds.extend([(self.drive, 0.), (self.carriers[0], 0.)]),
+            2 => speeds.push((self.drive, branch[0].midpoint(branch[1]))),
+            3 => speeds.push((self.drive, branch[1].midpoint(branch[2]))),
+            _ => {
+                let groups = [branch[0].midpoint(branch[1]), branch[2].midpoint(branch[3])];
+                speeds.extend(self.groups.iter().copied().zip(groups));
+                speeds.push((self.drive, groups[0].midpoint(groups[1])));
+            }
+        }
+        if n > 1 {
+            speeds.extend(self.branches.iter().copied().zip(branch));
+        }
+        if speeds.iter().any(|&(id, _)| id >= train.shafts.len()) {
+            return None;
+        }
+        for (id, speed) in speeds {
+            train.shafts[id].speed = speed;
+        }
+        Some(())
+    }
 }
