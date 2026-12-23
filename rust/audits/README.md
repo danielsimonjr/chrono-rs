@@ -253,7 +253,7 @@ test evidence can still have an implementation.
 | [ChIndexedParticles.h](ChIndexedParticles.h.tsv) | 21 | 19 | 19 | 19 |
 | [ChJoint.h](ChJoint.h.tsv) | 25 | 5 | 11 | 12 |
 | [ChLink.h](ChLink.h.tsv) | 2 | 0 | 0 | 0 |
-| [ChLinkBase.h](ChLinkBase.h.tsv) | 22 | 4 | 8 | 6 |
+| [ChLinkBase.h](ChLinkBase.h.tsv) | 22 | 5 | 9 | 7 |
 | [ChLinkBushing.h](ChLinkBushing.h.tsv) | 12 | 12 | 12 | 12 |
 | [ChLinkDistance.h](ChLinkDistance.h.tsv) | 37 | 2 | 2 | 2 |
 | [ChLinkForce.h](ChLinkForce.h.tsv) | 24 | 1 | 10 | 9 |
@@ -765,7 +765,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 17094 | 5759 | 6786 | 6190 |
+| **All reviewed declarations** | 17094 | 5760 | 6787 | 6191 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
