@@ -668,3 +668,38 @@ fn the_adaptive_factor_can_be_turned_off() {
     assert!(!run(false).contains("adaptive"));
     assert!(run(true).contains("Diverges!"));
 }
+
+#[test]
+fn the_text_of_a_call_is_bounded() {
+    let data = &systems()[0];
+    let kind = StaticKind::Incremental {
+        steps: 1000,
+        max_iterations: 60,
+        damping: 1e-9,
+        adaptive: None,
+    };
+    let mut solver = StaticSolver::new(kind, data.network()).unwrap();
+    solver
+        .set_tolerance(StaticTolerance::Residual(1e-12))
+        .unwrap();
+    solver.set_verbose(true);
+    solver.solve_with(|_, _| {}).unwrap();
+    assert!(solver.log().len() >= 1 << 20 && solver.log().len() < (1 << 20) + 200);
+    let mut stepper =
+        Timestepper::new(TimestepperKind::Hht { alpha: -0.2 }, data.network()).unwrap();
+    let controls = ImplicitControls {
+        state_tolerance: 1e-300,
+        relative_tolerance: 0.,
+        step_control: false,
+        ..Default::default()
+    };
+    stepper
+        .set_controls(ImplicitControls {
+            max_iterations: 12_000,
+            ..controls
+        })
+        .unwrap();
+    stepper.set_verbose(true);
+    let _ = stepper.advance(0.01);
+    assert!(stepper.log().len() < (1 << 20) + 1000);
+}

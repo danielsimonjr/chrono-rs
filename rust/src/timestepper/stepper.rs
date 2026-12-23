@@ -244,6 +244,9 @@ pub struct Timestepper<S> {
     norms: Norms,
 }
 
+/// Size of the text from which a verbose call adds no more lines.
+pub(super) const MAX_LOG: usize = 1 << 20;
+
 fn infinity(x: &[f64]) -> f64 {
     x.iter().fold(0., |m, v| m.max(v.abs()))
 }
@@ -377,9 +380,13 @@ impl<S: Integrable> Timestepper<S> {
     pub fn is_verbose(&self) -> bool {
         self.verbose
     }
-    /// The text that C++ prints during the last step.
+    /// The text that C++ prints during the last step, up to 1 MiB.
     pub fn log(&self) -> &str {
         &self.log
+    }
+
+    fn talks(&self) -> bool {
+        self.verbose && self.log.len() < MAX_LOG
     }
 
     pub fn controls(&self) -> &ImplicitControls {
@@ -493,7 +500,7 @@ impl<S: Integrable> Timestepper<S> {
         if self.integrable.state_modified() {
             self.call_setup = true;
             self.call_analyze = true;
-            if self.verbose {
+            if self.talks() {
                 self.log.push_str("  Force full Setup\n");
             }
         }
@@ -843,7 +850,7 @@ impl<S: Integrable> Timestepper<S> {
                 .load_constraint_c(&mut qc, c_position, c_velocity, self.recovery_speed);
             self.norms.r = infinity(&r);
             self.norms.c = c_violation * infinity(&qc);
-            if self.verbose {
+            if self.talks() {
                 let (r, c) = (general(self.norms.r), general(self.norms.c));
                 let _ = writeln!(
                     self.log,
@@ -853,7 +860,7 @@ impl<S: Integrable> Timestepper<S> {
             }
             let tolerance = self.controls.state_tolerance;
             if self.norms.r < tolerance && self.norms.c < tolerance {
-                if self.verbose && newmark {
+                if self.talks() && newmark {
                     let (t, h) = (general(t + dt), general(dt));
                     let _ = writeln!(
                         self.log,
@@ -864,7 +871,7 @@ impl<S: Integrable> Timestepper<S> {
                 break;
             }
             let setup = !newmark || self.call_setup;
-            if self.verbose && newmark && !every && setup {
+            if self.talks() && newmark && !every && setup {
                 self.log.push_str(" Newmark call Setup.\n");
             }
             self.correct(&r, &qc, factors, &mut ds, &mut dl, setup)?;
@@ -907,7 +914,7 @@ impl<S: Integrable> Timestepper<S> {
                 return Err(StepError::NotConverged(report));
             }
             self.terminated += 1;
-            if self.verbose {
+            if self.talks() {
                 let _ = writeln!(
                     self.log,
                     "  Newton terminated; last Newton iteration: {report}"
@@ -1059,7 +1066,7 @@ impl<S: Integrable> Timestepper<S> {
             if larger > self.h + c.min_step {
                 self.h = larger;
                 self.successes = 0;
-                if self.verbose {
+                if self.talks() {
                     let _ = writeln!(self.log, "  Increase stepsize to {}", general(self.h));
                 }
             }
@@ -1098,7 +1105,7 @@ impl<S: Integrable> Timestepper<S> {
                     JacobianUpdate::EveryIteration => self.call_setup = true,
                     _ => {}
                 }
-                if self.verbose && self.call_setup {
+                if self.talks() && self.call_setup {
                     self.log.push_str("  Call Setup\n");
                 }
                 // Increment.
@@ -1138,7 +1145,7 @@ impl<S: Integrable> Timestepper<S> {
                     let at = |back: usize| history[(iteration - back) % 3];
                     (at(0) / at(1)).ln() / (at(1) / at(2)).ln()
                 };
-                if self.verbose {
+                if self.talks() {
                     let n = self.norms;
                     let _ = write!(
                         self.log,
@@ -1170,7 +1177,7 @@ impl<S: Integrable> Timestepper<S> {
                 } else {
                     0
                 };
-                if self.verbose {
+                if self.talks() {
                     let _ = writeln!(
                         self.log,
                         "  Newton converged in {} iterations.   Number successful steps: {}   T = {}  h = {}",
@@ -1183,7 +1190,7 @@ impl<S: Integrable> Timestepper<S> {
                 true
             } else if !current && c.jacobian_update != JacobianUpdate::Never {
                 self.successes = 0;
-                if self.verbose {
+                if self.talks() {
                     self.log
                         .push_str("  Re-attempt step with updated matrix.\n");
                 }
@@ -1193,7 +1200,7 @@ impl<S: Integrable> Timestepper<S> {
                 self.successes = 0;
                 self.h *= c.decrease_factor;
                 let report = self.convergence_report();
-                if self.verbose {
+                if self.talks() {
                     let h = general(self.h);
                     let _ = writeln!(
                         self.log,
@@ -1219,7 +1226,7 @@ impl<S: Integrable> Timestepper<S> {
                     return Err(StepError::NotConverged(report));
                 }
                 self.successes = 0;
-                if self.verbose {
+                if self.talks() {
                     let t = general(self.time + h);
                     let _ = writeln!(
                         self.log,

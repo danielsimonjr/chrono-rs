@@ -1,7 +1,7 @@
 //! ChStaticAnalysis and ChAssemblyAnalysis for user-made systems (Alessandro Tasora and Radu Serban, Project Chrono,
 //! BSD-3-Clause). truss.rs has the analyses of finite element meshes.
 use super::integrable::{advance, load_constraint_bias, Correction, Integrable};
-use super::stepper::weighted;
+use super::stepper::{weighted, MAX_LOG};
 use crate::constrained_hht::{AssemblyExit, AssemblyLevel, AssemblySettings};
 use crate::linear::LinearError;
 use crate::solver::print_number as general;
@@ -152,7 +152,7 @@ impl<S: Integrable> StaticSolver<S> {
     pub fn set_verbose(&mut self, verbose: bool) {
         self.verbose = verbose;
     }
-    /// The text that C++ prints during the last analysis.
+    /// The text that C++ prints during the last analysis, up to 1 MiB.
     pub fn log(&self) -> &str {
         &self.log
     }
@@ -220,7 +220,7 @@ impl<S: Integrable> StaticSolver<S> {
     }
 
     fn say(&mut self, text: std::fmt::Arguments) {
-        if self.verbose {
+        if self.verbose && self.log.len() < MAX_LOG {
             let _ = self.log.write_fmt(text);
         }
     }
