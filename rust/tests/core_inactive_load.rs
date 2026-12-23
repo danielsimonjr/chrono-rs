@@ -10,8 +10,9 @@
 //! - 1e-8 absolute with a stored angular velocity (measured: 2.6e-9 after 300 steps). The damping matrix of the step
 //!   is a difference quotient over 1e-8 of `Q` (ChLoad.cpp:419), and the transport velocity of the spinning frame
 //!   rounds differently in the two implementations: the quotients differ by about `eps |Q| / 1e-8`, as in
-//!   loads_body_jacobian.rs. The first step differs by 1.8e-13 m/s (4.4e-11 of the velocity); the gap grows
-//!   with the displacement.
+//!   loads_body_jacobian.rs. Measured after the first step of scene 2: R(7, 7) is 4.0000000645079581 in C++ and
+//!   3.999999975690116 here, one rounding of |Q| = 3.98 over 1e-8; the other entries differ by 4.4e-8 or less. The
+//!   first step differs by 1.8e-13 m/s (4.4e-11 of the velocity); the gap grows with the displacement.
 use chrono_rs::{
     loads::Bushing,
     math::{Frame, Quat, Vec3},
