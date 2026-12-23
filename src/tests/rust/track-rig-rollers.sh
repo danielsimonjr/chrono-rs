@@ -8,8 +8,9 @@
 # those of track-rig-dynamics.sh.
 #
 # The Marder assemblies have rollers too, but their chain starts with the last road wheel 7.8 cm inside a
-# shoe: ChSolverBB does not converge on that state (error 0.41 after 20,000 iterations) and the compiled NSC
-# rig with steps of 2 ms diverges within 30 steps, so it cannot serve as a reference.
+# shoe. On that state ChSolverBB stops with an error of 0.41 after 20,000 iterations, the compiled NSC rig
+# with steps of 2 ms diverges within 30 steps, and one unit in the last place on one arm moves the compiled
+# step 0 by 8.2e-7 m/s and step 2 by 0.53 m/s.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../../.." && pwd)

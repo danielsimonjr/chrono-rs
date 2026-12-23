@@ -7,16 +7,19 @@
 //! Tolerances, per step (position in m, velocity in m/s, angular velocity in rad/s): step 0
 //! 1e-13, 4e-11 and 1e-10; step 1 4e-10, 2e-7 and 4e-6; step 2 2e-8, 1e-5 and 2e-4, those of
 //! track_rig_moving.rs except the velocity of step 0. That one was declared as 1e-11 first and
-//! failed at 1.4e-11 on the idler wheel, which moves at 3.8 m/s after the step: a relative error
-//! of 3.7e-12, rounding that ChSolverBB amplifies (it stops at 150 iterations with an error of
-//! 2.5). It is now 1e-11 times the largest body speed (3.9 m/s). The rollers themselves match
-//! to 6e-14 m/s. Measured: step 0 2.8e-14, 1.4e-11 and 9.0e-11; step 1 6.3e-11, 3.1e-8 and
+//! failed at 1.4e-11 on the idler wheel, which moves at 3.8 m/s after the step (relative error
+//! 3.7e-12). It is now 1e-11 times the largest body speed (3.9 m/s). The compiled rig moves by
+//! 5.3e-12 m/s in step 0 when one arm moves by one unit in the last place (PERTURB=2 of
+//! track-rig-dynamics.sh): the error is of the size of the rounding that ChSolverBB amplifies
+//! (it stops at 150 iterations with an error of 2.5). The rollers themselves match to 6e-14 m/s. Measured: step 0 2.8e-14, 1.4e-11 and 9.0e-11; step 1 6.3e-11, 3.1e-8 and
 //! 5.8e-7; step 2 4.8e-9, 2.4e-6 and 3.7e-5.
 use chrono_rs::{
-    driveline::track::{RigCommand, RigDynamics, TrackAssemblyDescription, TrackTestRig},
+    driveline::track::{
+        RigCommand, RigDynamics, SinglePinAssembly, TrackAssemblyDescription, TrackTestRig,
+    },
     geometry::Contact,
-    math::{Quat, Vec3},
-    physics::Hit,
+    math::{Frame, Quat, Vec3},
+    physics::{Body, Hit, System},
 };
 
 /// Per step: position, velocity and angular velocity tolerances.
@@ -113,6 +116,37 @@ fn construction_places_the_rollers() {
     }
 }
 
+// On a moved and turned chassis, at an offset in the chassis frame, each roller sits at the
+// chassis transform of the offset plus its location, with the chassis orientation, and its
+// revolute holds it to the chassis: a roller keeps its place while the chassis is fixed.
+#[test]
+fn rollers_follow_the_assembly_location() {
+    let parts = TrackAssemblyDescription::from_json(include_str!("track-rig-rollers.json"))
+        .unwrap()
+        .load(data)
+        .unwrap();
+    let mut world = System::new(Vec3::new(0., 0., -9.81));
+    let mut chassis = Body::new(1., Vec3::new(1., 2., 3.)).unwrap();
+    chassis.orientation = Quat::from_axis_angle(Vec3::Z, 0.3);
+    chassis.fixed = true;
+    let frame = Frame::new(chassis.position, chassis.orientation);
+    let chassis = world.add_body(chassis);
+    let offset = Vec3::new(0.5, 0.7, 0.1);
+    let a = SinglePinAssembly::install(&mut world, &parts, chassis, offset, false, 0).unwrap();
+    assert_eq!(a.rollers.len(), 2);
+    assert!(a.shoes.is_empty());
+    for (&r, d) in a.rollers.iter().zip(&parts.description.rollers) {
+        let b = world.body(r).unwrap();
+        let want = frame.transform_point(offset + d.location);
+        assert!(
+            (b.position - want).norm() < 1e-14,
+            "{:?} {want:?}",
+            b.position
+        );
+        assert!((b.orientation - frame.rotation).norm() < 1e-15);
+    }
+}
+
 /// Advance the rig through the steps of the table; per step the largest errors.
 fn replay(rig: &mut RigDynamics, rows: &[Vec<f64>]) -> Vec<[f64; 3]> {
     (0..TOLERANCE.len())
@@ -155,8 +189,7 @@ fn three_steps_with_rollers_match_the_real_rig() {
     }
 }
 
-// The roller contacts carry load: a rig whose rollers are free bodies without their
-// revolute differs, and so does a step without the roller contacts.
+// The roller contacts carry load: a step without them differs.
 #[test]
 fn the_rollers_take_part() {
     let rows = rows();

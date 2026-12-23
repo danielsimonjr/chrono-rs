@@ -24,6 +24,8 @@
 # TRACK=0 builds the rig without track shoes (ChTrackTestRig with create_track false).
 # ASSEMBLY (default the M113 single-pin left assembly) names another track assembly file of data/vehicle,
 # or an absolute path.
+# PERTURB=i moves body i by one unit in the last place along X after Initialize (the sensitivity of the
+# compiled rig to rounding); the default -1 moves nothing.
 # RECORD_FROM (default -1) skips the body and input records of the steps before it (the header stays).
 # STEPS (default 1) steps are taken; contacts are listed for the steps in CONTACT_STEPS (default 0, all when
 # empty); bodies outside the system are -1. The committed table is the default: the state after Initialize
@@ -43,12 +45,14 @@ here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../../.." && pwd)
 inputs=${INPUTS:-$repo/data/vehicle/M113/test_rig/TTR_inputs.dat}
 record_from=${RECORD_FROM:--1}
+perturb=${PERTURB:--1}
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
 root=$(setting CMAKE_HOME_DIRECTORY)
 compiler=$(setting CMAKE_CXX_COMPILER)
 eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 abi=${CH_REF_ABI_FLAGS:-}
 cat > "$out/rig.cpp" <<'CPP'
+#include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <iomanip>
@@ -169,6 +173,12 @@ int main(int argc, char** argv) {
         << ChCollisionModel::GetDefaultSuggestedEnvelope() << ',' << ChCollisionModel::GetDefaultSuggestedMargin()
         << '\n';
     const int record_from = std::atoi(argv[11]);
+    const int perturb = std::atoi(argv[12]);
+    if (perturb >= 0) {
+        auto p = bodies[perturb]->GetPos();
+        p.x() = std::nextafter(p.x(), 1e300);
+        bodies[perturb]->SetPos(p);
+    }
     if (record_from < 0)
         bodies_out(csv, bodies, -1);
     auto axle = rig.GetTrackAssembly()->GetSprocket()->GetAxle();
@@ -196,4 +206,4 @@ CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG $abi -fno-access-control -I"$root/src" -I"$here" -I"$build" \
     -I"$root/src/chrono/collision/bullet" -isystem "$eigen" "$out/rig.cpp" -L"$build/lib" \
     -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$out/rig"
-"$out/rig" "$out/cpp.csv" "$repo/data" "$iterations" "$steps" "$contact_steps" "$bounce" "$assembly" "$track" "$restitution" "$inputs" "$record_from" > "$out/log.txt"
+"$out/rig" "$out/cpp.csv" "$repo/data" "$iterations" "$steps" "$contact_steps" "$bounce" "$assembly" "$track" "$restitution" "$inputs" "$record_from" "$perturb" > "$out/log.txt"

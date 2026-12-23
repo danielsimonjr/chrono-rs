@@ -42,8 +42,9 @@ use core::f64::consts::FRAC_PI_2;
 ///   `ChLinkUniversal` about the Z axis of the next shoe and the Y axis of shoe 1, and
 ///   every other shoe by a `ChLinkLockRevolute` about its Y axis. The next shoe is body 1
 ///   of each joint, as in `ChTrackShoeSinglePin::Connect`.
-/// * The brake of `ChTrackBrakeSimple` adds no load without a braking input and is not
-///   built.
+/// * The brake (`ChTrackBrakeSimple` or `ChTrackBrakeShafts`) adds no load without a
+///   braking input and is not built. The shaft, the chassis connection and the clutch row
+///   of `ChTrackBrakeShafts` change a compiled rig step by 2.8e-11 m/s only.
 ///
 /// The bodies have no collision shapes: the contacts of the track come from
 /// [crate::physics::System::set_custom_contacts].
