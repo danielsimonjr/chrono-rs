@@ -5,10 +5,16 @@
 //! The Rust bodies use the scalar contact mode (Bullet's convex-convex GJK with its persistent manifold), the Chrono
 //! PSOR solver, the envelope 0.03 m and the margin 0.01 m. The material is the default ChContactMaterialNSC as
 //! compiled: friction 0.6f and restitution 0.4f (ChContactMaterial.cpp:32; ChContactMaterialNSC keeps them), full
-//! recovery, and no rebound threshold: ChContactContainerNSC never sets min_rebounce_speed, and the compiled build
-//! bounces the second landing of the tilted drop at a rebound speed of 0.065 m/s. The replay sets the rotation of
-//! step 0 as the table gives it: it is not exactly a unit quaternion, and the collision uses it as set, as
-//! ChCollisionModelBullet does.
+//! recovery, and a rebound threshold of zero. No constructor of ChContactContainerNSC sets min_bounce_speed
+//! (ChContactContainerNSC.h:149): the generator reads zero from a fresh heap, and the compiled build bounces the second
+//! landing of the tilted drop at a rebound speed of 0.065 m/s. The replay sets the rotation of step 0 as the table
+//! gives it: it is not exactly a unit quaternion, and the collision uses it as set, as ChCollisionModelBullet does.
+//!
+//! Each coupled step forms the rotation increment with sqrt, sin and cos (ChQuaternion::SetFromRotVec). sqrt is exact
+//! on every machine; sin and cos come from the host libm natively (glibc on Linux, as for the C++ table) and from the
+//! libm compiled into the module in Wasm, which gives the same bits on every machine and gave the glibc bits for every
+//! input of this table. A libm whose cos(theta / 2) is one unit in the last place off parts the flat drop by 9e-3 m
+//! and the rolling drop by 0.16 m, so no tolerance can cover it: the bounds below hold for glibc and for Wasm.
 //!
 //! Tolerances, declared before the comparison (ten times the measured largest differences):
 //! - contact count: equal on all 400 steps, one contact in each step of the rolling and of the tilted drop;

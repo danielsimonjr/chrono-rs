@@ -1991,9 +1991,11 @@ the analytic feature manifolds, which the multicore collision system (ChNarrowph
 | mesh-mesh | cbtChTriangleShapeCollisionAlgorithm per triangle pair | `mesh/mesh_pair.rs` | `mesh/mesh_pair.rs` | [mesh-impact](tests/mesh_impact.rs) |
 | ellipsoid, rounded box, rounded cylinder, barrel, cone, hull, point, segment, 2D path, compound of several shapes | the algorithms above by child shape type | not a `physics::System` body shape; the geometry queries exist in `geometry` (`hull.rs`, `rounded.rs`, `quadric.rs`) | the same | none |
 
-The collision uses each body quaternion as set, like ChCollisionModelBullet::SyncPosition, which builds the
-Bullet basis from the stored ChFrame rotation: on the flat side of a cylinder one unit in the last place of a
-component moves the GJK witness by millimetres.
+The collision uses each body quaternion as ChBody stores it, like ChCollisionModelBullet::SyncPosition, which
+builds the Bullet basis from the stored ChFrame rotation: as set, and after a coupled NSC step the product
+q_old * rel_q of ChBody::IntStateIncrement without a normalization. On the flat side of a cylinder one unit in the
+last place of a component moves the GJK witness by millimetres. A body with a reference offset, or with a quaternion
+farther than 1e-12 from a unit one, collides at the normalized frame.
 
 ## Mesh-pair reference check
 

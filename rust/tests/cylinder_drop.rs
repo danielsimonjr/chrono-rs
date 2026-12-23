@@ -10,6 +10,9 @@
 //! one analytic contact at the lowest point of the rim. It replays the same drops with the envelope 0.03 m and with no
 //! envelope.
 //!
+//! The scalar steps form the rotation increment with sqrt, sin and cos: the bound of the scalar mode holds for the glibc
+//! libm of the C++ table and for the libm of the Wasm module (wheel_patch.rs gives the measurements).
+//!
 //! Tolerances, declared before the comparison:
 //! - position and rotation until step 1000 in the scalar mode: 3.7e-14 (m and quaternion component), ten times the
 //!   measured 3.7e-15, through the topple of case 2;

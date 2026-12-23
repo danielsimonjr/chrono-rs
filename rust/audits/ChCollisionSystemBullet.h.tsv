@@ -7,7 +7,7 @@ Clear()	43	missing	missing	missing — Bodies leave the collision state with the
 Add(std::shared_ptr<ChCollisionModel> model)	46	rust/src/physics.rs System::add_body	addBody	rust/tests/mesh_manifolds.rs + rust/tests/mesh_manifolds.mjs — A body enters the broadphase with its single shape; proxy order follows Bullet.
 Remove(std::shared_ptr<ChCollisionModel> model)	49	missing	missing	missing — A collision filter edit rebinds a proxy; bodies are not removed.
 SetNumThreads(int nthreads)	56	missing	missing	missing — The narrow phase runs on one thread.
-Run()	60	rust/src/physics.rs System::contacts	contacts	rust/tests/cylinder_floor.rs + rust/tests/cylinder_floor.mjs — Broadphase and narrow phase at the poses that the step uses, with the quaternions as set.
+Run()	60	rust/src/physics.rs System::contacts	contacts	rust/tests/cylinder_floor.rs + rust/tests/cylinder_floor.mjs — Broadphase and narrow phase at the poses that the step uses, with the quaternions as ChBody stores them: as set, and after a step without a normalization.
 GetBoundingBox()	63	rust/src/physics/collision_bounds.rs System::collision_bounds	collisionBounds	rust/tests/collision_bounds.rs — Bounds of the Bullet proxies.
 ResetTimers()	66	missing	missing	missing — No collision timers.
 GetTimerCollisionBroad()	69	missing	missing	missing — No collision timers.
