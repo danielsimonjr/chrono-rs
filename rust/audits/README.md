@@ -431,7 +431,7 @@ item or a test that never names the item.
 | [ChArchiveBinary.h](ChArchiveBinary.h.tsv) | 40 | 4 | 6 | 0 | 0 |
 | [ChArchiveJSON.h](ChArchiveJSON.h.tsv) | 43 | 5 | 5 | 6 | 0 |
 | [ChArchiveUtils.h](ChArchiveUtils.h.tsv) | 50 | 2 | 2 | 2 | 0 |
-| [ChArchiveXML.h](ChArchiveXML.h.tsv) | 40 | 2 | 2 | 0 | 0 |
+| [ChArchiveXML.h](ChArchiveXML.h.tsv) | 40 | 0 | 0 | 0 | 0 |
 | [ChObjectExplorer.h](ChObjectExplorer.h.tsv) | 33 | 1 | 1 | 1 | 1 |
 | [ChConstraint.h](ChConstraint.h.tsv) | 45 | 3 | 5 | 8 | 0 |
 | [ChConstraintContactNormal.h](ChConstraintContactNormal.h.tsv) | 14 | 1 | 1 | 7 | 3 |
@@ -1445,7 +1445,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27812 | 10374 | 12167 | 11627 | 2390 |
+| **All reviewed declarations** | 27812 | 10372 | 12165 | 11627 | 2390 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

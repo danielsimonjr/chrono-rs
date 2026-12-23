@@ -18125,7 +18125,15 @@ export async function archiveUniqueTags(source, model, options = {}) {
 // ChArchiveInBinary). A refused document throws a RangeError with the compiled message.
 export async function readArchiveJson(source, model, document, options = {}) {
     check(typeof document === "string");
-    return JSON.parse(await archiveModel(source, 4, model, { ...options, document }));
+    return JSON.parse(await archiveModel(source, 4, model, { ...options, document, xml: false }));
+}
+
+// ChArchiveInXML: readArchiveJson for the ChArchiveOutXML text `document`. The text of an
+// element is read by the C++ type of the value, as std::stoi, std::stoull, std::from_chars
+// and strncmp read it. The options are those of readArchiveJson without binary.
+export async function readArchiveXml(source, model, document, options = {}) {
+    check(typeof document === "string");
+    return JSON.parse(await archiveModel(source, 4, model, { ...options, document, binary: false, xml: true }));
 }
 
 const MATH_BINARY_KINDS = ["vector", "quaternion", "frame", "movingFrame", "vector2", "coordsys"];

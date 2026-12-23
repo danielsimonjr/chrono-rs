@@ -245,6 +245,13 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 fields[0] === "binary" && /^[01]$/.test(fields[1]), "Invalid archive reader row");
             continue;
         }
+        if (name === "archive-in-xml") {
+            // The base document, then a row kind and a case with a change of it, settings, changed dump
+            // lines and their count, an exception or the reader state.
+            assert.ok(/^(doc|set|result|lines|state|reject)$/.test(fields[0]) && fields.length >= 3 ||
+                fields[0] === "base" && fields.length === 2, "Invalid XML archive reader row");
+            continue;
+        }
         if (name === "archive-model") {
             // A row kind and a case, a search path or a label, then dump text, names, typeid names or numbers.
             assert.ok(/^(ascii|ascii-reject|ascii-crash|fetch|isobject|reuse|subfetch|pointermap|tags)$/.test(fields[0]) &&

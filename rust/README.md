@@ -1174,6 +1174,16 @@ in the order 4, 7, 3, 2, 1, which the port does not reproduce. A repeated JSON k
 read, as RapidJSON does. Documents are at most 1 MiB. In JavaScript use `readArchiveJson`
 (`rust/tests/archive_in.rs`, `.mjs`).
 
+`ArchiveIn::xml()` with `read_xml`, and `readArchiveXml` in JavaScript, are
+`ChArchiveInXML`: a ChArchiveOutXML document is parsed as `rapidxml::parse<0>`
+parses it and each text is read by the C++ type of its value
+(`chrono_serialization::rapidxml`, `number_text`). The compiled reader is lenient, and
+the port reads what it reads: text behind a number is ignored (`12abc` is 12), a
+minus sign wraps an unsigned number, an empty text and `t` are true, `</c>` closes
+`<b>`, and a string ends at its first child element or NUL. The members and items
+are found by name, so their order does not matter. Use `xml_to_json` instead for a
+strict reader that needs no model.
+
 `chrono_serialization::binary` reads and writes ChArchiveOutBinary streams.
 The layout is little endian with a 64-bit `size_t`: one byte for `bool` and
 `char`, four bytes for `int`, `unsigned int`, `float` and enums, eight bytes for

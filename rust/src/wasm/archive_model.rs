@@ -1,6 +1,6 @@
 //! The generic archive of chrono/serialization (crate::chrono_serialization::model) for
 //! JavaScript: ChArchiveOutASCII, ChObjectExplorer, ChArchivePointerMap,
-//! ChArchiveSetUniqueTags and ChArchiveInJSON over the JSON form of a model.
+//! ChArchiveSetUniqueTags, ChArchiveInJSON and ChArchiveInXML over the JSON form of a model.
 
 use super::geometry::INPUT;
 use crate::chrono_serialization::archive_in::ArchiveIn;
@@ -224,8 +224,11 @@ fn run(kind: u32, input: &Json) -> Result<String, String> {
             .to_text())
         }
         4 => {
+            let xml = flag(&options, "xml", false)?;
             let mut reader = if flag(&options, "binary", false)? {
                 ArchiveIn::binary()
+            } else if xml {
+                ArchiveIn::xml()
             } else {
                 ArchiveIn::json()
             };
@@ -262,7 +265,11 @@ fn run(kind: u32, input: &Json) -> Result<String, String> {
                 .and_then(Json::as_str)
                 .ok_or("document is not a string")?;
             let mut value = root_value;
-            let read = reader.read_json(&mut archive, &mut value, document)?;
+            let read = if xml {
+                reader.read_xml(&mut archive, &mut value, document)?
+            } else {
+                reader.read_json(&mut archive, &mut value, document)?
+            };
             let mut out = ArchiveOutAscii::new();
             out.write(&archive, &value)?;
             let mut versions: Vec<(&String, &Option<i32>)> =
@@ -302,9 +309,10 @@ fn run(kind: u32, input: &Json) -> Result<String, String> {
 }
 
 /// `kind` 0: ChArchiveOutASCII text; 1: ChObjectExplorer results; 2: ChArchivePointerMap;
-/// 3: ChArchiveSetUniqueTags; 4: ChArchiveInJSON reads `options.document` into the model
-/// and returns the ChArchiveOutASCII text of the root with the reader state. The input buffer holds `{ model, options }` as JSON (at most
-/// 4 MiB, see model_json for the model). The buffer then holds the text or JSON result;
+/// 3: ChArchiveSetUniqueTags; 4: ChArchiveInJSON, or ChArchiveInXML with
+/// `options.xml`, reads `options.document` into the model and returns the
+/// ChArchiveOutASCII text of the root with the reader state. The input buffer holds
+/// `{ model, options }` as JSON (at most 4 MiB, see model_json for the model). The buffer then holds the text or JSON result;
 /// returns its byte count, or minus the length of the error text. The archive model
 /// holds at most MAX_VALUES values and an ASCII text at most 8 MiB, which keep one call
 /// below 96 MiB of Wasm memory.
