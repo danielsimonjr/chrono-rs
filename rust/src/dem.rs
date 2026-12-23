@@ -25,6 +25,7 @@ mod sphere;
 mod surface;
 pub mod units;
 pub mod utilities;
+pub mod view;
 use crate::{math::Vec3, neighbors::NeighborGrid};
 pub use advance::MAX_ADVANCE_STEPS;
 use boundary::{BoundaryEntry, BoundaryKind, PositionFunction};

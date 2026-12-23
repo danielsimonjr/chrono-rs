@@ -3205,6 +3205,17 @@ is `GetRTF` of the last `advance`. A mesh with `useNormals`, `normals` and
 `memoryEstimate` of `createDemUnits` is `EstimateMemUsage`: the bytes of the
 C++ solver, not of the port (`rust/tests/dem_settings.rs`).
 
+`view({ particles, network, region })` is `ChDemVisualizationVSG` without its
+window (`dem::view::DemView`). `particles` are the grains for `setParticles`
+of a [display scene](#display-scenes), in one color, by height, by velocity or
+by a function, and with a visibility function. `network` is the contact force
+network for `forceNetwork().set`: a segment for each contact above a
+threshold, colored by the normal force, the Coulomb ratio or the tangential
+displacement, with a constant or force-scaled radius. `region` cuts both with
+a slab and a box. The network needs friction and contact recording
+(`network.available`). The segments equal those of the compiled function
+(`rust/tests/dem_view.rs`).
+
 A grain has at most 12 contact partners in one step
 (`MAX_SPHERES_TOUCHED_BY_SPHERE`, `dem::MAX_PARTNERS`): every touching grain
 counts, and with friction the walls, planes, cylinders, boundary spheres and

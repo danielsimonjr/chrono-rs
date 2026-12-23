@@ -219,6 +219,7 @@ dem-units.csv	dem-units		dem-units.csv
 dem-utilities.csv	dem-utilities		dem-utilities.csv
 dem-files.txt	dem-files		dem-files.txt
 dem-memory.csv	dem-memory		dem-memory.csv
+dem-view.csv	dem-view		dem-view.csv
 direct-diagnostics.csv	direct-diagnostics		cpp.csv
 distance-constraints.csv	distance-constraints		distance-constraints.csv
 distance-descriptor.csv	distance-constraints	--descriptor	distance-descriptor.csv

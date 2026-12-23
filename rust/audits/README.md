@@ -45,7 +45,7 @@ item or a test that never names the item.
 | src/chrono_dem/gpu | 8 | 73 | 0 | 26 | 47 | 100.0% |
 | src/chrono_dem/physics | 4 | 187 | 0 | 15 | 172 | 100.0% |
 | src/chrono_dem/utils | 3 | 9 | 0 | 0 | 9 | 100.0% |
-| src/chrono_dem/visualization | 1 | 41 | 41 | 0 | 0 | 0.0% |
+| src/chrono_dem/visualization | 1 | 41 | 0 | 5 | 36 | 100.0% |
 | src/chrono_fmi | 2 | 30 | 10 | 0 | 20 | 66.7% |
 | src/chrono_fmi/fmi2 | 2 | 49 | 18 | 0 | 31 | 63.3% |
 | src/chrono_fmi/fmi3 | 2 | 25 | 14 | 0 | 11 | 44.0% |
@@ -194,7 +194,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1523 | 30136 | 13690 | 2018 | 14428 | 51.3% |
+| **All folders** | 1523 | 30136 | 13649 | 2023 | 14464 | 51.4% |
 
 ## Entries by header
 
@@ -718,7 +718,7 @@ item or a test that never names the item.
 | [ChDemJsonParser.h](ChDemJsonParser.h.tsv) | 6 | 0 | 0 | 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 | 100.0% | 100.0% | 100.0% |
 | [ChDemSphereDecomp.h](ChDemSphereDecomp.h.tsv) | 1 | 0 | 0 | 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 100.0% | 100.0% | 100.0% |
 | [ChDemUtilities.h](ChDemUtilities.h.tsv) | 2 | 0 | 0 | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 100.0% | 100.0% | 100.0% |
-| [ChDemVisualizationVSG.h](ChDemVisualizationVSG.h.tsv) | 41 | 41 | 0 | 0 | 41 / 0 / 0 | 41 / 0 / 0 | 41 / 0 / 0 | 0.0% | 0.0% | 0.0% |
+| [ChDemVisualizationVSG.h](ChDemVisualizationVSG.h.tsv) | 41 | 0 | 5 | 36 | 0 / 5 / 36 | 0 / 5 / 36 | 0 / 5 / 36 | 100.0% | 100.0% | 100.0% |
 | [ChApiFMI.h](ChApiFMI.h.tsv) | 2 | 2 | 0 | 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 0.0% | 0.0% | 0.0% |
 | [ChExternalFmu.h](ChExternalFmu.h.tsv) | 28 | 8 | 0 | 20 | 3 / 0 / 25 | 7 / 0 / 21 | 4 / 0 / 24 | 89.3% | 75.0% | 85.7% |
 | [ChFmuForgeExport.h](fmi2.ChFmuForgeExport.h.tsv) | 37 | 8 | 0 | 29 | 2 / 0 / 35 | 5 / 0 / 32 | 5 / 0 / 32 | 94.6% | 86.5% | 86.5% |
@@ -1723,7 +1723,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30136 | 13690 | 2018 | 14428 | 10707 / 2022 / 17407 | 12550 / 2023 / 15563 | 12568 / 2036 / 15532 | 61.9% | 55.4% | 55.3% |
+| **All reviewed declarations** | 30136 | 13649 | 2023 | 14464 | 10666 / 2027 / 17443 | 12509 / 2028 / 15599 | 12527 / 2041 / 15568 | 62.1% | 55.5% | 55.4% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

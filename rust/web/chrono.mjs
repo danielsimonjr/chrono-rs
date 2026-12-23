@@ -11569,6 +11569,71 @@ const demOutputModes = ["csv", "binary", "hdf5", "none"];
 // CHDEM_OUTPUT_FLAGS of ChDemDefines.h.
 export const demOutputFlags = Object.freeze({ ABSV: 1, VEL_COMPONENTS: 2, FIXITY: 4, ANG_VEL_COMPONENTS: 8,
     FORCE_COMPONENTS: 16 });
+const demColorings = ["normalForce", "coulombRatio", "tangentialDisplacement"];
+const demComponents = ["x", "y", "z", "norm"];
+
+// SetRegionSlab, SetRegionBox and SetRegionParticleFiltering.
+function demRegion({ slab = null, box = null, particles = false } = {}) {
+    check(typeof particles === "boolean");
+    const s = slab === null ? [0, 0, 0, 0, 0, 0, 0, 0]
+        : [1, ...vector(slab.point), ...vector(slab.normal), slab.halfThickness];
+    const b = box === null ? [0, 0, 0, 0, 0, 0, 0] : [1, ...vector(box.min), ...vector(box.max)];
+    return [...s, ...b, Number(particles)];
+}
+
+// The grains of ChDemVisualizationVSG for setParticles of createRenderScene.
+function demViewParticles(wasm, dem, region, { color = [.1, .4, .65], colormap = "Jet", visible } = {}) {
+    const map = palettes.indexOf(colormap);
+    check(map >= 0 && (visible === undefined || typeof visible === "function"));
+    let head = [0, map, .1, .4, .65, 0, 1];
+    if (Array.isArray(color)) {
+        head = [0, map, ...vector(color), 0, 1];
+    } else if (color?.by === "height") {
+        const { range, up = [0, 0, 1] } = color;
+        check(range?.length === 2);
+        head = [1, map, ...vector(up), ...range];
+    } else if (color?.by === "velocity") {
+        const { range, component = "norm" } = color;
+        check(range?.length === 2 && demComponents.includes(component));
+        head = [2, map, demComponents.indexOf(component), 0, 0, ...range];
+    } else {
+        check(typeof color === "function");
+    }
+    writeVectors(wasm, wasm.mesh_values, head, region);
+    const size = wasm.dem_view_particles();
+    check(size === 7 * dem.particleCount);
+    const rows = size ? geometryResult(wasm, size) : [], scale = Array(3).fill(dem.radius);
+    return Array.from({ length: size / 7 }, (_, n) => {
+        const v = Array.from(rows.subarray(7 * n, 7 * n + 7));
+        const shown = v[6] === 1 && (!visible || Boolean(visible(n, dem.particle(n))));
+        return { pose: { position: v.slice(0, 3), rotation: [1, 0, 0, 0] }, scale, visible: shown,
+            color: typeof color === "function" ? vector(color(n, dem.particle(n))) : v.slice(3, 6) };
+    });
+}
+
+// UpdateNetwork of ChDemVisualizationVSG for forceNetwork().set of
+// createRenderScene.
+function demViewNetwork(wasm, region, { visible = true, lines = false, coloring = "normalForce", range = null,
+    colormap = "Jet", ramp = null, radius = 0, radiusScale = null, threshold = 0, relativeThreshold = false,
+    capacity = 0 } = {}) {
+    const quantity = demColorings.indexOf(coloring), map = ramp === null ? palettes.indexOf(colormap) : -1;
+    check(quantity >= 0 && (map >= 0 || ramp !== null) && [visible, lines, relativeThreshold].every(v => typeof v === "boolean"));
+    check(range === null || range.length === 2);
+    index(capacity, 2 ** 32);
+    const scaled = radiusScale === null ? [0, 0, 0, 0, 0]
+        : [1, radiusScale.radius[0], radiusScale.radius[1], radiusScale.force[0], radiusScale.force[1]];
+    writeVectors(wasm, wasm.mesh_values, [Number(lines), quantity, Number(range !== null), ...range ?? [0, 0], map,
+        ...ramp === null ? [0, 0, 0, 0, 0, 0] : [...vector(ramp[0]), ...vector(ramp[1])], radius, ...scaled,
+        threshold, Number(relativeThreshold), capacity, Number(visible)], region);
+    const v = geometryResult(wasm, wasm.dem_view_network());
+    const segments = Array.from({ length: v[2] }, (_, i) => {
+        const s = Array.from(v.subarray(8 + 8 * i, 16 + 8 * i));
+        return { from: s.slice(0, 3), to: s.slice(3, 6), value: s[6], ...s[7] >= 0 && { radius: s[7] } };
+    });
+    return { contacts: v[0], drawn: v[1], dropped: v[3], available: v[7] === 1, segments,
+        options: { lines, range: [v[4], v[5]], radius: v[6], ...ramp === null ? { colormap } : { ramp } } };
+}
+
 const demStepErrors = [null, "invalidStep", "nonFinite", "crowded", "tooManyPartners", "noSystem", "unsafeVelocity"];
 const demContactValues = ["normalForce", "slidingFrictionForce", "rollingFrictionTorque", "rollingVelocity",
     "collisionTime"];
@@ -12031,6 +12096,17 @@ function demApi(wasm, gpu, data) {
             check(length >= 0);
             const bytes = length ? readBytes(wasm, length) : new Uint8Array();
             return this.output.mode === "csv" ? new TextDecoder().decode(bytes) : bytes;
+        },
+        // ChDemVisualizationVSG without its window: { particles, network } for
+        // setParticles and forceNetwork().set of createRenderScene. particles
+        // takes one color, { by: "height" | "velocity", range, up, component }
+        // or a function (n, particle) for the color, a colormap and a function
+        // (n, particle) for the visibility; null leaves the grains out.
+        view({ particles = {}, network = null, region = {} } = {}) {
+            check(!busy && !disposed);
+            const filter = demRegion(region);
+            return { particles: particles === null ? [] : demViewParticles(wasm, this, filter, particles),
+                network: network === null ? null : demViewNetwork(wasm, filter, network) };
         },
         // WriteMesh and WriteMeshes: legacy VTK text of one mesh or of all at
         // their current poses, empty in the output mode "none".

@@ -88,6 +88,15 @@ impl Dem {
         }
     }
 
+    /// `GetStaticFrictionCoeff_SPH2SPH` and its siblings: the Coulomb limit
+    /// of one surface, under either contact law.
+    pub fn static_friction(&self, surface: Surface) -> f64 {
+        match self.materials {
+            Some((_, coefficient)) => coefficient,
+            None => self.surface_coefficients(surface).friction,
+        }
+    }
+
     /// Set the coefficients of one surface of the coefficient-based law
     /// (`SetKn_*`, `SetGn_*`, `SetKt_*`, `SetGt_*`,
     /// `SetStaticFrictionCoeff_*`, `SetSpinningCoeff_*`). The other
