@@ -116,7 +116,7 @@ assert.equal(raw.peri_solver(1e-12, 0), -1);
 assert.equal(raw.peri_solver(1e-12, 100001), -1);
 assert.equal(raw.peri_solver(1e-12, 100000), 0);
 
-// Limits: the implicit bonds of all implicit parts together are at most 250,000, checked at construction. Part k
+// Limits: the implicit bonds of all implicit parts together are at most 100,000, checked at construction. Part k
 // lists the nodes 0 to sizes[k] - 1 of a chain at 0.25 m with a horizon of 1 m, which bonds each node to its next
 // four (4 m - 10 bonds for m nodes, 1 for two). The largest network steps once below 96 MiB; one bond more is
 // rejected with the previous network kept.
@@ -139,25 +139,24 @@ function chain(n, sizes, columns = 0) {
     if (columns === 2) return raw.peri_new_composite_radii(n, 0, 0, 0);
     return raw.peri_new_composite(n, 1, 0, 0, 0);
 }
-const largest = [62500, ...Array(10).fill(2)];
-assert.equal(chain(62500, largest), 250000);
+const largest = [25000, ...Array(10).fill(2)];
+assert.equal(chain(25000, largest), 100000);
 raw.mesh_values(0);
 assert.equal(raw.peri_step(1e-3), 0);
 assert.ok(raw.memory.buffer.byteLength < 96 * 2 ** 20, `${raw.memory.buffer.byteLength}`);
-assert.equal(chain(62500, [...largest, 2]), -1);
-assert.equal(raw.peri_bond_parts(), 250000);
+assert.equal(chain(25000, [...largest, 2]), -1);
+assert.equal(raw.peri_bond_parts(), 100000);
 // The constructors with node horizons and collision radii have the same limit, and a refusal keeps the network of
 // the last accepted one. Each construction holds the previous network until it succeeds, so the memory grows with
-// the fragmentation of the allocator: measured 76.6 MiB after the first round of the three constructors and 92.6 MiB
-// from the seventh round on, which then stays.
+// the fragmentation of the allocator up to a bound below 96 MiB.
 const sizes = [];
 for (let round = 0; round < 9; round++) {
     for (const columns of [0, 1, 2]) {
-        assert.equal(chain(62500, largest, columns), 250000);
+        assert.equal(chain(25000, largest, columns), 100000);
         raw.mesh_values(0);
         assert.equal(raw.peri_step(1e-3), 0);
-        assert.equal(chain(62500, [...largest, 2], columns), -1);
-        assert.equal(raw.peri_bond_parts(), 250000);
+        assert.equal(chain(25000, [...largest, 2], columns), -1);
+        assert.equal(raw.peri_bond_parts(), 100000);
         raw.mesh_values(0);
         assert.equal(raw.peri_step(1e-3), 0);
     }
@@ -166,18 +165,43 @@ for (let round = 0; round < 9; round++) {
 assert.ok(sizes.every(size => size < 96 * 2 ** 20) && sizes[8] === sizes[7], `${sizes}`);
 // A single implicit matter has the same limit: the chain above with `pairs` separate bonded pairs.
 function single(pairs) {
-    const n = 62500 + 2 * pairs;
+    const n = 25000 + 2 * pairs;
     const data = new Float64Array(8 * n);
-    for (let i = 0; i < 62500; i++) data.set([0.25 * i, 0, 0, 0, 0, 0, 1, 0], 8 * i);
-    for (let k = 0; k < 2 * pairs; k++) data.set([0.25 * (k % 2), 10 * (1 + (k >> 1)), 0, 0, 0, 0, 1, 0], 8 * (62500 + k));
+    for (let i = 0; i < 25000; i++) data.set([0.25 * i, 0, 0, 0, 0, 0, 1, 0], 8 * i);
+    for (let k = 0; k < 2 * pairs; k++) data.set([0.25 * (k % 2), 10 * (1 + (k >> 1)), 0, 0, 0, 0, 1, 0], 8 * (25000 + k));
     const offset = raw.mesh_values(data.length) >>> 0;
     new Float64Array(raw.memory.buffer, offset, data.length).set(data);
     return raw.peri_new_implicit(1, 1, 1, 0, 1, 0, 0, 0, 1, 1e-12, 10);
 }
-assert.equal(single(10), 250000);
+assert.equal(single(10), 100000);
 raw.mesh_values(0);
 assert.equal(raw.peri_step(1e-3), 0);
 assert.ok(raw.memory.buffer.byteLength < 96 * 2 ** 20, `${raw.memory.buffer.byteLength}`);
 assert.equal(single(11), -1);
-assert.equal(raw.peri_bond_parts(), 250000);
+assert.equal(raw.peri_bond_parts(), 100000);
+// The worst network: 100,000 nodes, 100,000 implicit bonds and 900,000 explicit bonds, with loads, steps below
+// 96 MiB in a fresh instance. Its sweep budget of 1e8 rows takes the default 1,000 sweeps; 1,001 are refused.
+const fresh = (await WebAssembly.instantiate(wasm, {})).exports;
+{
+    const n = 100000;
+    const worst = [[4, 25002], [0, 100000], [0, 100000], [0, 25000]];
+    const data = new Float64Array(9 * n + worst.reduce((s, [, m]) => s + 7 + m, 0));
+    for (let i = 0; i < n; i++) data.set([0.25 * i, 0, 0, 0, 0, 0, 1, 0], 8 * i);
+    data.fill(1, 8 * n, 9 * n);
+    let at = 9 * n;
+    for (const [kind, m] of worst) {
+        data.set(kind === 4 ? [4, 1, 0, 1, 1, 0, m] : [0, 1, 0, 1, 0, 0, m], at);
+        for (let i = 0; i < m; i++) data[at + 7 + i] = i;
+        at += 7 + m;
+    }
+    let offset = fresh.mesh_values(data.length) >>> 0;
+    new Float64Array(fresh.memory.buffer, offset, data.length).set(data);
+    assert.equal(fresh.peri_new_composite(n, 1, 0, -9.81, 0), 999968);
+    assert.equal(fresh.peri_solver(1e-12, 1001), -1);
+    assert.equal(fresh.peri_solver(1e-12, 1000), 0);
+    offset = fresh.mesh_values(3 * n) >>> 0;
+    new Float64Array(fresh.memory.buffer, offset, 3 * n).fill(0.5);
+    assert.equal(fresh.peri_step(1e-3), 0);
+    assert.ok(fresh.memory.buffer.byteLength < 96 * 2 ** 20, `${fresh.memory.buffer.byteLength}`);
+}
 console.log(`peri_implicit: ok, largest error ${worst.toExponential(2)}`);

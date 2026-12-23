@@ -204,10 +204,20 @@ const PAIR_LIMIT: usize = if cfg!(target_arch = "wasm32") {
     usize::MAX
 };
 
-/// Most implicit bonds, each a constraint row of every step: on Wasm the
-/// rows of one step then stay below 96 MiB of memory.
+/// Most implicit bonds, each a constraint row of every step: on Wasm a step
+/// with this many rows and 900,000 explicit bonds on 100,000 nodes stays
+/// below 96 MiB of memory (250,000 rows took 106 MiB).
 const IMPLICIT_LIMIT: usize = if cfg!(target_arch = "wasm32") {
-    250_000
+    100_000
+} else {
+    usize::MAX
+};
+
+/// Most implicit rows times PSOR sweeps of one step: on Wasm one step then
+/// visits at most 1e8 rows (about 8 s; 1,000 sweeps of 250,000 rows took
+/// 20 s).
+const SWEEP_LIMIT: usize = if cfg!(target_arch = "wasm32") {
+    100_000_000
 } else {
     usize::MAX
 };
@@ -235,7 +245,8 @@ pub enum Matter {
     /// stretch exceeds `material.max_stretch` (max_stretch_fracture) only
     /// pushes from then on, and one beyond `break_stretch`
     /// (max_stretch_break, at least the fracture stretch) is removed. Wasm
-    /// limits the bonds of all implicit parts together to 250,000.
+    /// limits the bonds of all implicit parts together to 100,000 and the
+    /// bonds times the PSOR sweeps ([System::set_solver]) to 1e8.
     Implicit {
         material: Material,
         break_stretch: f64,
@@ -475,7 +486,8 @@ impl System {
 
     /// Use compliant axial constraints. Fractured bonds can transmit
     /// compression until their stretch exceeds the complete break threshold.
-    /// Wasm limits the bonds to 250,000.
+    /// Wasm limits the bonds to 100,000 and the bonds times
+    /// `options.max_iterations` to 1e8.
     pub fn new_implicit(
         nodes: Vec<Node>,
         material: Material,
@@ -670,20 +682,39 @@ impl System {
     /// The tolerance (m/s, the absolute projected velocity residual) and the
     /// sweep limit (1 through 100,000) of the PSOR solve of an implicit
     /// system or of a composite system with a [Matter::Implicit] part
-    /// (ChSolverPSOR::SetTolerance and SetMaxIterations). Rejected for any
+    /// (ChSolverPSOR::SetTolerance and SetMaxIterations); on Wasm the
+    /// implicit bonds times the sweep limit are at most 1e8. Rejected for any
     /// other system or invalid values, with the state unchanged.
     pub fn set_solver(&mut self, tolerance: f64, max_iterations: usize) -> Result<(), Error> {
+        let rows = self.implicit_rows();
         match &mut self.implicit {
             Some(options)
                 if tolerance.is_finite()
                     && tolerance > 0.
-                    && (1..=100_000).contains(&max_iterations) =>
+                    && (1..=100_000).contains(&max_iterations)
+                    && rows
+                        .saturating_mul(max_iterations)
+                        .saturating_sub(SWEEP_LIMIT)
+                        == 0 =>
             {
                 options.tolerance = tolerance;
                 options.max_iterations = max_iterations;
                 Ok(())
             }
             _ => Err(Error::InvalidInput),
+        }
+    }
+
+    /// The implicit bonds, each a constraint row of the PSOR solve.
+    fn implicit_rows(&self) -> usize {
+        match &self.law {
+            _ if self.implicit.is_none() => 0,
+            Law::Composite(parts, _) => self
+                .bonds
+                .iter()
+                .filter(|b| matches!(parts[b.material].matter, Matter::Implicit { .. }))
+                .count(),
+            _ => self.bonds.len(),
         }
     }
 
@@ -925,7 +956,11 @@ impl System {
                 .count(),
             _ => bonds.len(),
         };
-        if rows.saturating_sub(IMPLICIT_LIMIT) > 0 {
+        let sweeps = implicit.map_or(0, |o| o.max_iterations);
+        // Written as differences: off Wasm both limits are usize::MAX.
+        if rows.saturating_sub(IMPLICIT_LIMIT) > 0
+            || rows.saturating_mul(sweeps).saturating_sub(SWEEP_LIMIT) > 0
+        {
             return Err(Error::InvalidInput);
         }
         let mut model = Self {
