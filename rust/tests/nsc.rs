@@ -16,6 +16,8 @@ fn sphere(mass: f64, center: Vec3) -> Body {
 
 fn system(gravity: Vec3, friction: f64, restitution: f64) -> System {
     let mut world = System::new(gravity);
+    // This test checks the analytic contact path, not the Bullet default.
+    world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
     assert!(world.set_nsc(Some(Nsc {
         friction,
         restitution,
@@ -173,6 +175,7 @@ fn stack_settles_from_exact_tangency() {
     // The default envelope of 0.03 m keeps the four corners of each resting face in the contact
     // set; ChContactNSC corrects the whole overlap, with no resting allowance.
     let mut world = System::new(-9.81 * Vec3::Z);
+    world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
     assert!(world.set_nsc(Some(Nsc::default())));
     let mut floor = Body::cuboid(1., -0.5 * Vec3::Z, Vec3::new(12., 12., 1.)).unwrap();
     floor.fixed = true;
@@ -376,6 +379,7 @@ fn coupled_rebound_threshold_and_recovery_are_mutually_exclusive() {
         (0., 0.0000005, 0.00005), // no resting allowance in Chrono mode
     ] {
         let mut world = System::new(Vec3::ZERO);
+        world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
         world.joint_solver = chrono_rs::joints::Solver::BarzilaiBorweinContact;
         assert!(world.set_nsc(Some(Nsc {
             friction: 0.,

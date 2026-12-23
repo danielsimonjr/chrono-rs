@@ -15,6 +15,8 @@ const near3 = (v, expected) => expected.forEach((x, i) => near(v[i], x));
 
 {
     const world = await createSystem(module);
+    // This test checks the analytic contact path, not the Bullet default.
+    world.setMeshContactMode("auto");
     const i = world.addBody({ radius: 0.5 });
     const legacy = world.checkpoint();
     assert.equal(world.hertz(), false);
@@ -47,6 +49,7 @@ const near3 = (v, expected) => expected.forEach((x, i) => near(v[i], x));
     // Materials survive a restart even with the default penalty law active.
     world.setHertzMaterial(i, lower);
     const restored = await createSystem(module);
+    restored.setMeshContactMode("auto");
     restored.restore(world.checkpoint());
     assert.equal(restored.hertz(), false);
     restored.hertzMaterial(i).young = 1;
@@ -56,6 +59,7 @@ const near3 = (v, expected) => expected.forEach((x, i) => near(v[i], x));
     restored.restore(active);
     assert.equal(restored.hertz(), true);
     restored.reset();
+    restored.setMeshContactMode("auto");
     assert.equal(restored.hertz(), false);
 }
 
@@ -78,6 +82,7 @@ const near3 = (v, expected) => expected.forEach((x, i) => near(v[i], x));
 // Default restitution 0.4 gives this normal load, and slip saturates at mu = 0.6.
 {
     const world = await createSystem(module);
+    world.setMeshContactMode("auto");
     world.addBody({ mass: 2, fixed: true, radius: 0.5 });
     const b = world.addBody({ mass: 3, radius: 0.5, position: [0, 0, 0.99] });
     world.setVelocity(b, [50, 0, -0.2]);
@@ -104,6 +109,7 @@ const fluidOptions = { h: 0.1, mass: 1, restDensity: 1000, soundSpeed: 20, visco
 for (const create of [createSystem, createShaftCoupledSystem, source => createCoupledSystem(source, fluidOptions)]) {
     const sim = await create(module);
     const world = sim.world ?? sim;
+    world.setMeshContactMode("auto");
     const a = world.addBody({ mass: 6, radius: 0.75 });
     const b = world.addBody({ mass: 2, radius: 0.25, position: [0, 0, 63 / 64] });
     sim.train?.addShaft({ inertia: 1 });

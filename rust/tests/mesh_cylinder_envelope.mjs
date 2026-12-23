@@ -24,6 +24,8 @@ const tilted = [2 / Math.sqrt(5), 0, 1 / Math.sqrt(5), 0];
 
 async function scene(rotation, height) {
     const world = await createSystem(module);
+    // This test checks the analytic contact path, not the Bullet default.
+    world.setMeshContactMode("auto");
     const floor = addSharp(world, { fixed: true, mesh: {
         vertices: [[-4, -4, 0], [4, -4, 0], [0, 4, 0]], triangles: [[0, 1, 2]], sweepRadius,
     } });
@@ -60,6 +62,7 @@ const support = (4 * radius + 3 * half) / 5;
     assert.deepEqual(world.checkpoint(), sharp);
     world.restore(rounded);
     const replay = await createSystem(module);
+    replay.setMeshContactMode("auto");
     replay.restore(rounded);
     for (const sim of [world, replay]) {
         assert.equal(sim.meshCylinderMargin(id), margin);

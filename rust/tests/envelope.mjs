@@ -15,6 +15,8 @@ const nsc = { friction: 0, restitution: 0, recovery: 1 };
 // whose shortest half-extent does not exceed the margin takes the clamp of ChCollisionModelBullet.cpp:137 and :147.
 {
     const world = await createSystem(module);
+    // This test checks the analytic contact path, not the Bullet default.
+    world.setMeshContactMode("auto");
     const wide = world.addBody({ box: [1, 2, 0.5] });
     const plate = world.addBody({ box: [1, 0.02, 0.5] });
     const wheel = world.addBody({ cylinder: [0.5, 0.25] });
@@ -30,6 +32,7 @@ const nsc = { friction: 0, restitution: 0, recovery: 1 };
 
 {
     const world = await createSystem(module);
+    world.setMeshContactMode("auto");
     const id = world.addBody({ radius: 0.5 });
     assert.equal(world.collisionEnvelope(id), 0.03);
     world.setCohesionImpulse(id, 0.25);
@@ -84,6 +87,7 @@ for (const shape of [{ radius: 0.5 }, { box: [8, 4, 1] }]) {
         ["psor", null, 0, 0],
     ]) {
         const world = await createSystem(module);
+        world.setMeshContactMode("auto");
         world.setJointSolver(solver);
         world.setNsc(material);
         const support = world.addBody({ ...shape, fixed: true, position: [0, 0, -0.5] });
@@ -111,6 +115,7 @@ function addSharp(world, spec) {
 // bounding boxes touch on one axis and when they overlap on all axes.
 for (const position of [[1.25, 0, 0], [0, 1.25, 0], [0.75, 1, 0]]) {
     const world = await createSystem(module);
+    world.setMeshContactMode("auto");
     const a = addSharp(world, { fixed: true, radius: 0.5 });
     const b = addSharp(world, { position, radius: 0.5 });
     world.setNsc(nsc);
@@ -174,6 +179,7 @@ for (const create of [createSystem, createShaftCoupledSystem]) {
 // Positive sweep radii move the two witnesses, but envelopes never do.
 for (const radius of [0, gap]) {
     const world = await createSystem(module);
+    world.setMeshContactMode("auto");
     const floor = addSharp(world, { fixed: true, mesh: {
         vertices: [[-1, -1, 0], [1, -1, 0], [0, 1, 0]], triangles: [[0, 1, 2]], sweepRadius: radius,
     } });
@@ -194,6 +200,7 @@ for (const radius of [0, gap]) {
 // not inflate the other body's reported radius or move either witness.
 {
     const world = await createSystem(module);
+    world.setMeshContactMode("auto");
     const floor = addSharp(world, { fixed: true, mesh: {
         vertices: [[-1, -1, 0], [1, -1, 0], [0, 1, 0]], triangles: [[0, 1, 2]],
     } });
@@ -212,6 +219,7 @@ const splitSheet = {
 // Each convex triangle child in Bullet owns a separate seam witness.
 {
     const world = await createSystem(module);
+    world.setMeshContactMode("auto");
     addSharp(world, { fixed: true, mesh: { ...splitSheet, sweepRadius: 2 * gap } });
     addSharp(world, { radius: 0.5, position: [0, 0, 0.5 + gap] });
     world.setNsc(nsc);
@@ -232,6 +240,7 @@ const splitSheet = {
 // remains in the witnesses, while the envelope only widens detection.
 for (const depth of [-gap, 0, gap, 2 * gap]) {
     const world = await createSystem(module);
+    world.setMeshContactMode("auto");
     const sweepRadius = 4 * gap;
     const floor = addSharp(world, { fixed: true, mesh: { ...splitSheet, sweepRadius } });
     const cap = addSharp(world, { capsule: [0.25, 0.5], position: [0, 0, 0.5 + sweepRadius + depth] });

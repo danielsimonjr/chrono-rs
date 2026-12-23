@@ -7,7 +7,7 @@
 use chrono_rs::{
     joints::Solver,
     math::{Quat, Vec3},
-    physics::{Body, MeshContactMode, Nsc, System},
+    physics::{Body, Nsc, System},
     solver::ChronoPsor,
 };
 
@@ -24,15 +24,15 @@ fn sphere(mass: f64, inertia: f64, position: Vec3, velocity: Vec3) -> Body {
     body
 }
 
-/// The scene of one table block: Bullet detection, default material, envelope and margin.
+/// The scene of one table block: default contact mode, material, envelope and margin.
 fn scene(scene: usize, psor: ChronoPsor, edit: fn(&mut Body)) -> System {
     let gravity = if scene == 2 {
         Vec3::new(2., 0., -8.)
     } else {
         Vec3::new(0., 0., -9.81)
     };
+    // The default contact mode is the Bullet path.
     let mut world = System::new(gravity);
-    world.mesh_contact_mode = MeshContactMode::Scalar;
     world.joint_solver = Solver::ChronoPsor;
     assert!(world.set_chrono_psor_settings(psor));
     assert!(world.set_nsc(Some(Nsc::default())));
@@ -154,7 +154,7 @@ fn largest(errors: &[f64]) -> f64 {
 /// Every block of the table over its 100 steps, at ten times the 1.33e-14 measured (tilt scene,
 /// compiled ChSolverPSOR defaults): the envelope and the margin rounding of the floor box match
 /// the C++ through impacts, rolling and the resting stack. The analytic mode
-/// (`MeshContactMode::Auto`) parts from the stack by 3.4e-4.
+/// (`MeshContactMode::Auto`, the default before the Bullet path) parts from the stack by 3.4e-4.
 #[test]
 fn default_envelope_and_margin_replay_100_steps() {
     const TOLERANCE: f64 = 1.4e-13;

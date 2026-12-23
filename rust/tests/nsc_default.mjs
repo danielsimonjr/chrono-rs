@@ -23,6 +23,8 @@ const converged = { maxIterations: 20000, tolerance: 1e-14 };
 
 async function scene(id, solver, psor) {
     const world = await createSystem(module, id === 2 ? [2, 0, -8] : [0, 0, -9.81]);
+    // This test checks the analytic contact path, not the Bullet default.
+    world.setMeshContactMode("auto");
     world.setJointSolver(solver);
     world.setChronoPsorSettings(psor);
     world.setNsc();
@@ -100,6 +102,7 @@ assert.ok(disk < 1e-8, `default solver, stack: ${disk}`);
 // convergence: 50 sweeps stop 2.6e-11 short of that speed.
 {
     const world = await createSystem(module, [0, 0, 0]);
+    world.setMeshContactMode("auto");
     world.setJointSolver("chrono-psor");
     world.setChronoPsorSettings(converged);
     world.setNsc();

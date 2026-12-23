@@ -2478,6 +2478,8 @@ impl System {
         let mut r = Reader::new(bytes, TAG)?;
         let time = r.f64()?;
         let mut system = Self::new(r.vec3()?);
+        // A record without the mesh mode tag is in the automatic mode.
+        system.mesh_contact_mode = MeshContactMode::Auto;
         system.time = time;
         system.contact_stiffness = r.f64()?;
         system.contact_damping = r.f64()?;
@@ -6590,7 +6592,10 @@ mod tests {
     #[test]
     fn legacy_layout_and_loader_reject_unknown_or_partial_trailers() {
         let bytes = legacy_bodies(0).finish();
-        assert_eq!(System::new(Vec3::ZERO).checkpoint().unwrap(), bytes);
+        // The legacy layout has no mesh mode record: the automatic mode.
+        let mut automatic = System::new(Vec3::ZERO);
+        automatic.mesh_contact_mode = MeshContactMode::Auto;
+        assert_eq!(automatic.checkpoint().unwrap(), bytes);
         assert_eq!(
             System::from_checkpoint(&bytes)
                 .unwrap()
@@ -7374,6 +7379,8 @@ mod tests {
     #[test]
     fn nsc_trailer_is_independent_of_persistent_loads() {
         let mut system = System::new(Vec3::ZERO);
+        // The legacy layout has no mesh mode record.
+        system.mesh_contact_mode = MeshContactMode::Auto;
         let mut body = Body::new(2.0, Vec3::ZERO).unwrap();
         // The legacy layout has no contact record.
         body.collision_envelope = 0.;

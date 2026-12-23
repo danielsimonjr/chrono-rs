@@ -20,6 +20,8 @@ const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, a + " != " + b);
 
 async function scene(sweepRadius, gap, tilt) {
     const world = await createSystem(module);
+    // This test checks the analytic contact path, not the Bullet default.
+    world.setMeshContactMode("auto");
     const floor = addSharp(world, { fixed: true, mesh: {
         vertices: [[-4, -4, 0], [4, -4, 0], [0, 4, 0]], triangles: [[0, 1, 2]], sweepRadius,
     } });
@@ -107,6 +109,7 @@ for (const tilt of [false, true]) {
     }
     assert.deepEqual(world.checkpoint(), saved);
     const replay = await createSystem(module);
+    replay.setMeshContactMode("auto");
     replay.restore(saved);
     assert.equal(replay.meshBoxMargin(box), margin);
     assert.deepEqual(replay.contacts(), world.contacts());
@@ -125,6 +128,7 @@ for (const tilt of [false, true]) {
 // A sphere touching the same box near a corner still sees sharp edges.
 {
     const world = await createSystem(module);
+    world.setMeshContactMode("auto");
     const box = addSharp(world, { box: half.map(v => 2 * v), fixed: true });
     addSharp(world, { radius: 0.25, position: [0.375, 0.3125, 0] });
     world.setNsc();

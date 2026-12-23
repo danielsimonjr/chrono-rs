@@ -32,6 +32,8 @@ function capsule(world, position) {
 async function scene({ count = 1, index = 0, factory = createShellRigidGroup, horizontal = false } = {}) {
     const group = await factory(module, count);
     group.world.setSmc(smc);
+    // The vertical capsule checks the analytic contact path, not the Bullet default.
+    group.world.setMeshContactMode("auto");
     const id = capsule(group.world, [0, 0, horizontal ? 0.125 : 0.25]);
     if (horizontal) {
         group.world.setMeshContactMode("scalar");

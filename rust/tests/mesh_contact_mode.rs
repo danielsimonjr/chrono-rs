@@ -53,7 +53,8 @@ fn grouping_on_a_shared_diagonal_tracks_mode_and_active_solver() {
     ] {
         for reverse in [false, true] {
             let mut world = System::default();
-            assert_eq!(world.mesh_contact_mode, Auto);
+            // A new System takes the Bullet path of ChCollisionSystemBullet.
+            assert_eq!(world.mesh_contact_mode, Scalar);
             let (plate, body) = if reverse {
                 let id = world.add_body(probe.clone());
                 (world.add_body(sheet()), id)

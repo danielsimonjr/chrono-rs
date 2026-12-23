@@ -38,6 +38,8 @@ fn scene() -> (Mesh, System, SelfContact) {
     let mut mesh = Mesh::default();
     panel(&mut mesh, Vec3::ZERO);
     let mut world = System::new(Vec3::ZERO);
+    // This test checks the analytic contact path, not the Bullet default.
+    world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
     assert!(world.set_smc(Some(settings.smc)));
     let mut body = Body::capsule(1., Vec3::Z * 0.25, 0.125, 0.25).unwrap();
     body.velocity = Vec3::new(0.25, 0., -0.125);

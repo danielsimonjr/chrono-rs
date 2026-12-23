@@ -32,6 +32,8 @@ fn triangle(z: f64, fixed: bool, radius: f64) -> Body {
 
 fn scene(mut support: Body, mut probe: Body, reverse: bool) -> System {
     let mut system = System::new(Vec3::ZERO);
+    // This test checks the analytic contact path, not the Bullet default.
+    system.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
     system.set_nsc(Some(Nsc {
         friction: 0.,
         recovery: 1.,
@@ -87,6 +89,7 @@ fn bodies_start_with_the_suggested_envelope_and_clamped_margin_of_chsystemnsc() 
     );
     // The SMC envelope of ChSystemSMC.cpp:50 is zero: the envelope acts in NSC only.
     let mut world = System::new(-9.81 * Vec3::Z);
+    world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
     let mut floor = Body::cuboid(1., -0.5 * Vec3::Z, Vec3::new(4., 4., 1.)).unwrap();
     floor.fixed = true;
     world.add_body(floor);
@@ -175,6 +178,7 @@ fn zero_envelope_tangency_rebounds_only_in_coupled_nsc() {
                 (Solver::Psor, None, 0., false),
             ] {
                 let mut world = System::new(Vec3::ZERO);
+                world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
                 world.joint_solver = solver;
                 assert!(world.set_nsc(material));
                 let mut ball = sphere(0.5 + gap);
@@ -307,6 +311,7 @@ fn swept_mesh_capsule_end_cap_on_a_shared_edge() {
 #[test]
 fn mesh_breaking_threshold_requires_overlapping_child_bounds() {
     let mut world = System::new(Vec3::ZERO);
+    world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
     world.set_nsc(Some(Nsc::default()));
     world.joint_solver = Solver::BarzilaiBorweinContact;
     // The breaking distance of a zero envelope: 0.3 times the sweep.
@@ -341,6 +346,7 @@ fn parallel_capsule_uses_bullet_support_order_for_the_moment_arm() {
     probe.velocity = -2. * Vec3::Z;
     for (reverse, arm) in [(false, 0.25), (true, 0.1)] {
         let mut system = System::new(Vec3::ZERO);
+        system.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
         system.set_nsc(Some(Nsc {
             friction: 0.,
             recovery: 1.,

@@ -14,10 +14,9 @@ const dt = 1 / 128;
 const steps = 100;
 const converged = { maxIterations: 20000, tolerance: 1e-14 };
 
-// Bullet detection with every collision setting at its default; `edit` changes one body setting.
+// Every contact setting at its default (the Bullet path); `edit` changes one body setting.
 async function scene(id, psor, edit) {
     const world = await createSystem(module, id === 2 ? [2, 0, -8] : [0, 0, -9.81]);
-    world.setMeshContactMode("scalar");
     world.setJointSolver("chrono-psor");
     world.setChronoPsorSettings(psor);
     world.setNsc();

@@ -2008,8 +2008,16 @@ clamped margins (`ChCollisionSystemBullet.cpp:252`: a tenth of the shortest box 
 cylinder radius and half-height, the radius of a sphere).
 
 `physics::System` bodies carry one of five shapes: sphere, box, capsule, cylinder and triangle mesh. Its scalar
-contact mode (`MeshContactMode::Scalar` with a coupled solver) takes the Bullet path below; the other modes keep
-the analytic feature manifolds, which the multicore collision system (ChNarrowphasePRIMS) also uses.
+contact mode (`MeshContactMode::Scalar`, the default) takes the Bullet path below under NSC with a coupled solver
+and under SMC; the other modes keep the analytic feature manifolds, which the multicore collision system
+(ChNarrowphasePRIMS) also uses. With the spring-damper law of a new System or the uncoupled `Solver::Psor`,
+primitive pairs keep those analytic manifolds in every mode (the gate of `physics/contact.rs:239` and
+`broadphase.rs:66`). On 1,000 boxes of 0.2 m falling onto a floor under NSC and Chrono PSOR
+(`examples/falling_boxes.rs`, release build, one thread), a step of 10 ms costs 9.2 ms on the Bullet path and
+3.1 ms on the analytic path over the first 20 steps of free fall (the persistent manifolds and the tree), and
+36.4 ms and 42.7 ms over 300 steps, when the boxes rest in about 8,000 and 7,200 contacts. In Wasm the 300 steps
+cost 48.8 ms and 54.2 ms per step. The Bullet stack stands at a mean height of 1.008 m; the analytic boxes
+collapse to 0.41 m.
 
 | Pair | ChCollisionSystemBullet | Port, scalar mode (Bullet path) | Port, other modes (PRIMS-like) | Replay |
 |---|---|---|---|---|

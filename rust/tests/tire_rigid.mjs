@@ -29,6 +29,8 @@ const rows = (await read("tire-rigid.csv")).trim().split("\n").map(line => {
 // carries the HMMWV wheel and the tire. The contact method is NSC.
 async function scene(variant, z, gravity) {
     const world = await createSystem(module, [0, 0, -gravity]);
+    // This test checks the analytic contact path, not the Bullet default.
+    world.setMeshContactMode("auto");
     // The values of the generator, as in tire_rigid.rs: default materials and recovery, and the
     // minimum bounce speed 0 that the compiled ChContactContainerNSC reads uninitialized.
     world.setNsc({ bounceThreshold: 0 });

@@ -31,6 +31,8 @@ fn scene(scene: usize, solver: Solver, psor: ChronoPsor) -> (System, usize) {
         Vec3::new(0., 0., -9.81)
     };
     let mut world = System::new(gravity);
+    // This test checks the analytic contact path, not the Bullet default.
+    world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
     world.joint_solver = solver;
     assert!(world.set_chrono_psor_settings(psor));
     assert!(world.set_nsc(Some(Nsc::default())));
@@ -231,6 +233,7 @@ fn tilt_impact_rebounds_with_the_default_restitution() {
 #[test]
 fn invalid_defaults_are_rejected_without_changing_the_setting() {
     let mut world = System::new(Vec3::new(0., 0., -9.81));
+    world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
     let kept = Nsc {
         friction: 0.25,
         ..Nsc::default()
@@ -286,6 +289,7 @@ fn invalid_defaults_are_rejected_without_changing_the_setting() {
 #[test]
 fn slow_impact_settles_below_the_default_bounce_speed() {
     let mut world = System::new(Vec3::ZERO);
+    world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
     world.joint_solver = Solver::ChronoPsor;
     assert!(world.set_chrono_psor_settings(converged()));
     assert!(world.set_nsc(Some(Nsc::default())));

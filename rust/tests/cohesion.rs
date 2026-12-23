@@ -7,6 +7,8 @@ use chrono_rs::{
 
 fn fixture(solver: Solver, friction: f64, speed: f64) -> System {
     let mut world = System::new(Vec3::ZERO);
+    // This test checks the analytic contact path, not the Bullet default.
+    world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
     world.joint_solver = solver;
     assert!(world.set_nsc(Some(Nsc {
         friction,

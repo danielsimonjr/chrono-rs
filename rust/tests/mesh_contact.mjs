@@ -30,6 +30,8 @@ const flat = { positions: vertices.flat(), indices: triangles.flat() };
 // points from the sheet toward the sphere in either insertion order.
 for (const side of [1, -1]) {
     const world = await createSystem(module);
+    // This test checks the analytic contact path, not the Bullet default.
+    world.setMeshContactMode("auto");
     const plane = { fixed: true, mesh: obj, position: [1, 2, 3] };
     const sphere = { mass: 2, radius: 0.5, position: [1, 2, 3 + side * 0.375] };
     const ids = (side > 0 ? [plane, sphere] : [sphere, plane]).map(body => addSharp(world, body));
@@ -52,6 +54,7 @@ for (const side of [1, -1]) {
 // raises the plate clear of the soil without changing the rigid body.
 for (const override of [false, true]) {
     const world = await createSystem(module);
+    world.setMeshContactMode("auto");
     const body = addSharp(world, { fixed: true, position: [0, 0, -0.0625], mesh: sheet });
     const raised = { vertices: vertices.map(([x, y]) => [x, y, 0.125]), triangles };
     world.setScm({
@@ -59,6 +62,7 @@ for (const override of [false, true]) {
         bodies: [override ? { body, mesh: raised } : body], soil: { kPhi: 1024, n: 1 },
     });
     const replay = await createSystem(module);
+    replay.setMeshContactMode("auto");
     replay.restore(world.checkpoint());
     for (const sim of [world, replay]) {
         sim.step(dt);
@@ -72,6 +76,7 @@ for (const override of [false, true]) {
 // extra supports or torques, even if the vertices were exported twice.
 for (const side of [1, -1]) {
     const world = await createSystem(module);
+    world.setMeshContactMode("auto");
     const box = addSharp(world, { mass: 2, box: [0.5, 0.5, 0.5], position: [0, 0, side * 0.1875] });
     const positions = Float32Array.from([...flat.positions, ...flat.positions]);
     const indices = Uint16Array.of(0, 1, 2, 4, 6, 7);
@@ -102,6 +107,7 @@ for (const [shape, count] of [
     for (const nsc of [false, true]) {
         const side = nsc ? -1 : 1;
         const world = await createSystem(module);
+        world.setMeshContactMode("auto");
         const roller = addSharp(world, { ...shape, mass: 2, position: [2 + side * 0.375, 3, 4] });
         const wall = addSharp(world, { mesh: sheet, mass: 4, position: [2, 3, 4] });
         world.setOrientation(wall, cycle);
@@ -122,6 +128,7 @@ for (const [shape, count] of [
             if (count === 2) near(y, 3);
         }
         const replay = await createSystem(module);
+        replay.setMeshContactMode("auto");
         replay.restore(world.checkpoint());
         // Penalty uses one 1250 N spring and 10 N of damping per point.
         // NSC gives 2 N·s from the relative speed and reduced mass of 4/3 kg.
@@ -151,6 +158,7 @@ for (const n of [1, 2, 5, 12]) {
         else triangles.push([a, b, d], [d, a, c]);
     }
     const world = await createSystem(module);
+    world.setMeshContactMode("auto");
     const floor = addSharp(world, { fixed: true, mesh: { vertices, triangles } });
     world.setOrientation(floor, [0.8, 0, 0.6, 0]);
     const add = (kind, x) => {
@@ -173,6 +181,7 @@ for (const n of [1, 2, 5, 12]) {
 // moments. Both geometry and dynamics must survive an exact restart.
 {
     const world = await createSystem(module);
+    world.setMeshContactMode("auto");
     const body = addSharp(world, { mesh: sheet, mass: 4, inertia: [4, 5, 6] });
     addSharp(world, { fixed: true, position: [0.5, 0, 0.375], radius: 0.5 });
     world.step(dt);
@@ -181,6 +190,7 @@ for (const n of [1, 2, 5, 12]) {
     near3(world.state(body).angularVelocity, [0, 0.125, 0]);
     const saved = world.checkpoint();
     const replay = await createSystem(module);
+    replay.setMeshContactMode("auto");
     replay.restore(saved);
     assert.deepEqual(replay.checkpoint(), saved);
     assert.deepEqual(replay.contacts(), world.contacts());
@@ -218,6 +228,7 @@ for (const n of [1, 2, 5, 12]) {
 // partially initialized collision surface behind.
 {
     const world = await createSystem(module);
+    world.setMeshContactMode("auto");
     addSharp(world, { fixed: true, mesh: flat });
     const saved = world.checkpoint();
     for (const invalid of [
@@ -242,6 +253,7 @@ for (const n of [1, 2, 5, 12]) {
 // With no sweep radius, overlapping sheets have no penetrating contact band.
 for (const shape of [{ mesh: sheet }, { mesh: flat }]) {
     const world = await createSystem(module);
+    world.setMeshContactMode("auto");
     addSharp(world, { fixed: true, mesh: sheet });
     const other = addSharp(world, shape);
     if (shape.mesh === sheet) world.setOrientation(other, [0.5, 0.5, 0.5, 0.5]);
@@ -265,6 +277,7 @@ for (const [folder, model, roof, recess] of [
     const obj = await asset(filename);
     const parts = { [filename]: obj };
     const world = await createSystem(module);
+    world.setMeshContactMode("auto");
     const empty = world.checkpoint();
     for (const invalid of [undefined, {}, null, [], { [filename.slice(8)]: obj }, { [filename]: "bad OBJ" },
         { [filename]: 1 }, { [filename]: "" }, { [filename]: obj + "\0" }, { ...parts, "": obj }]) {
@@ -293,6 +306,7 @@ for (const [folder, model, roof, recess] of [
     near3(hit.normal, [1, 0, 0]);
     near(hit.depth, -0.025);
     const replay = await createSystem(module);
+    replay.setMeshContactMode("auto");
     replay.restore(world.checkpoint());
     for (const sim of [world, replay]) {
         sim.step(dt);

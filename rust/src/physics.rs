@@ -1048,7 +1048,7 @@ impl System {
     pub fn new(gravity: Vec3) -> Self {
         Self {
             gravity,
-            mesh_contact_mode: MeshContactMode::Auto,
+            mesh_contact_mode: MeshContactMode::Scalar,
             joint_solver: Default::default(),
             solver_settings: Default::default(),
             joints: Vec::new(),

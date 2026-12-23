@@ -23,9 +23,13 @@ const sheet = {
 const overlap = 1 / 64;
 
 {
+    // A new world takes the Bullet path; the automatic mode keeps the legacy checkpoint.
     const world = await createSystem(module);
-    assert.equal(world.meshContactMode(), "auto");
+    assert.equal(world.meshContactMode(), "scalar");
+    const initial = world.checkpoint();
+    world.setMeshContactMode("auto");
     const legacy = world.checkpoint();
+    assert.equal(legacy.length + 5, initial.length);
     world.setMeshContactMode("patch");
     const saved = world.checkpoint();
     for (const bad of [undefined, null, 0, 1, 3, true, {}, ["patch"], "Patch", "triangle", "perTriangle", "Scalar"]) {
@@ -36,11 +40,13 @@ const overlap = 1 / 64;
     assert.deepEqual(world.checkpoint(), legacy);
     world.restore(saved);
     assert.equal(world.meshContactMode(), "patch");
+    world.setMeshContactMode("scalar");
+    assert.deepEqual(world.checkpoint(), initial);
     world.reset();
-    assert.equal(world.meshContactMode(), "auto");
+    assert.equal(world.meshContactMode(), "scalar");
 
     const { exports: wasm } = await WebAssembly.instantiate(module);
-    assert.equal(wasm.mesh_contact_mode(), 0);
+    assert.equal(wasm.mesh_contact_mode(), 3);
     for (const i of [1, 0, 2, 3]) {
         assert.equal(wasm.set_mesh_contact_mode(i), 1);
         assert.equal(wasm.mesh_contact_mode(), i);
