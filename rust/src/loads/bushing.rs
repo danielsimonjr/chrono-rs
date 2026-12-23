@@ -63,6 +63,7 @@ impl Bushing {
             yield_force: None,
             plastic: Vec3::ZERO,
             consistent_damping: false,
+            compiled_quirks: false,
         };
         mount.valid(bodies).then_some(mount)
     }
@@ -125,7 +126,15 @@ impl Bushing {
         if !self.valid(bodies) {
             return None;
         }
-        let (displacement, rate, a, b) = relative(self, bodies)?;
+        let (displacement, rate, a, b) = if self.compiled_quirks {
+            // The last ComputeQ of ChLoadBase::Update: the angular velocity of B in its body frame, z, plus the step.
+            let mut moved = bodies.to_vec();
+            let body = &mut moved[self.b];
+            body.angular_velocity += body.orientation.rotate(Vec3::Z) * super::JACOBIAN_DELTA;
+            relative(self, &moved)?
+        } else {
+            relative(self, bodies)?
+        };
         let mut plastic = [self.plastic.x, self.plastic.y, self.plastic.z];
         let mut elastic = displacement;
         for i in 0..3 {
@@ -179,9 +188,11 @@ impl Bushing {
             bodies.get(self.a)?.snapshot(),
             bodies.get(self.b)?.snapshot(),
         ];
+        // ComputeJacobian differentiates about the state; only its last evaluation is left behind.
         let local = Self {
             a: 0,
             b: 1,
+            compiled_quirks: false,
             ..self.clone()
         };
         let generalized = |bodies: &[Body; 2]| local.generalized(bodies).map(|(q, _)| q);

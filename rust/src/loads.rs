@@ -60,6 +60,13 @@ pub struct Bushing {
     /// through `dt R`, so it takes twice the momentum at any step size. False (the default) gives that motion of Chrono. True
     /// adds `dt R v0` to the momentum, which is the first Newton iteration of the implicit Euler method.
     pub consistent_damping: bool,
+    /// Evaluate the load as the compiled class leaves it. `ChLoadBase::Update` (ChLoad.cpp:45-51) calls `ComputeQ` at the
+    /// state and then `ComputeJacobian`, whose last forward difference (ChLoad.cpp:449-457) calls `ComputeQ` at the angular
+    /// velocity of B about its own z axis plus 1e-8 rad/s and is not undone: the step applies that `Q`, and
+    /// the stored force, torque and plastic history are those of that evaluation. True applies and reports the wrench
+    /// there (and moves a plastic history from there); [Bushing::jacobians] still differentiates at the state. False (the
+    /// default) evaluates at the state. The change is the damping column of that coordinate times 1e-8.
+    pub compiled_quirks: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

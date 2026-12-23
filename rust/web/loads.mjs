@@ -74,8 +74,10 @@ export function loadApi(wasm, id) {
         addBushing(a, b, {
             position = zero, rotation = identity, stiffness = zero6, damping = zero6,
             neutralPosition = zero, neutralRotation = identity, preload = zero6, yieldForce, consistentDamping = false,
+            compiledQuirks = false,
         } = {}) {
             check(typeof consistentDamping === "boolean", "consistent damping flag");
+            check(typeof compiledQuirks === "boolean", "compiled quirks flag");
             const data = new Float64Array(104);
             data[0] = id(a);
             data[1] = id(b);
@@ -91,6 +93,8 @@ export function loadApi(wasm, id) {
                 data.set(numbers(yieldForce, 3, "yield force"), 95);
             }
             data[98] = Number(consistentDamping);
+            // As compiled, Q and the stored wrench at the angular velocity of B (body z) plus 1e-8 rad/s.
+            data[99] = Number(compiledQuirks);
             buffer().set(data);
             const handle = wasm.bushing_add();
             check(handle >= 0, "bushing");
