@@ -62,6 +62,11 @@ f.setFilename("/tmp/ascii.stl");
 assert.deepEqual(flat(f.getBoundingBox(ASCII_STL, { compiled: true })), find(2, 6));
 assert.deepEqual(flat(f.getBoundingBox(ASCII_STL)), [-1, 0, 0, 2, 3, 4]);
 assert.deepEqual(flat(f.getBoundingBox(stl, { compiled: true })), find(2, 3));
+// A missing STL file: the C++ crashes in loadstl; both forms give the empty box.
+f.setFilename("/tmp/missing.stl");
+for (const compiled of [false, true]) {
+    assert.deepEqual(flat(f.getBoundingBox(new Uint8Array(0), { compiled })), find(2, 5));
+}
 f.setFilename("meshes/wheel.obj");
 assert.equal(f.getFilename(), text(0));
 assert.throws(() => f.setFilename("x".repeat(4097)), RangeError);

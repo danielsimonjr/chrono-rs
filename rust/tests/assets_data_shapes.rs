@@ -316,4 +316,15 @@ fn rejected_input_keeps_state() {
         aabb(ascii.bounding_box_compiled(&binary_stl())),
         aabb(ascii.bounding_box(&binary_stl()))
     );
+    // A missing STL file (no contents): ChTriangleMeshConnected::LoadSTLMesh
+    // passes the null FILE of fopen to loadstl and the C++ process crashes;
+    // CreateFromSTLFile documents an empty result, so both forms give the
+    // empty box of the missing OBJ file (row 2,5).
+    let missing = ModelFileShape::new("missing.stl").unwrap();
+    for b in [
+        missing.bounding_box(&[]),
+        missing.bounding_box_compiled(&[]),
+    ] {
+        assert_eq!(bits(&aabb(b)), bits(find(&rows(), 2., 5.)));
+    }
 }
