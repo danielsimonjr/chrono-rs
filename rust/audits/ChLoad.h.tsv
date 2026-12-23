@@ -42,7 +42,7 @@ LoadStateIncrement(const ChState& x, const ChStateDelta& dw, ChState& x_new)	175
 LoadGetNumFieldCoords()	176	missing — Rust loads read body fields directly; no per-load state block.	missing	missing — Rust loads read body fields directly; no per-load state block.
 ComputeQ(ChState* state_x, ChStateDelta* state_w)	180	rust/src/element_load.rs Gravity::tetra_forces, Pressure::tetra_face_forces	tetraGravity, tetraPressure	rust/tests/fea_element_load.rs + rust/tests/fea_element_load.mjs — Nodal forces returned for the caller to add.
 ComputeJacobian(ChState* state_x, ChStateDelta* state_w)	187	missing — No numerical Jacobian of element loads.	missing	missing — Not implemented.
-LoadIntLoadResidual_F(ChVectorDynamic<>& R, double c)	193	missing — The caller adds the returned nodal forces.	missing	missing — No residual assembly.
+LoadIntLoadResidual_F(ChVectorDynamic<>& R, double c)	193	rust/src/ancf_core/mesh.rs Mesh::add_pressure (compiled_quirks)	missing	missing — Partial: only the pressure load of an ANCF mesh assembles its rows; compiled_quirks reproduces the row shift of ChLoad.cpp:142-152 behind fixed nodes. No test names it here; other loads return nodal forces to the caller.
 LoadIntLoadResidual_Mv(ChVectorDynamic<>& R, const ChVectorDynamic<>& w, double c)	200	missing — Rust loads carry no mass.	missing	missing — Rust loads carry no mass.
 LoadIntLoadLumpedMass_Md(ChVectorDynamic<>& Md, double& err, const double c)	212	missing — Rust loads carry no mass.	missing	missing — Rust loads carry no mass.
 IsStiff()	220	rust/src/element_load.rs Pressure::stiff	missing	rust/tests/fea_element_load.rs — Flag stored, default false; no Jacobian follows from it.

@@ -200,7 +200,7 @@ item or a test that never names the item.
 | [ChFEModelThermal.h](ChFEModelThermal.h.tsv) | 9 | 4 | 4 | 4 | 0 |
 | [ChFEModelThermoDeformation.h](ChFEModelThermoDeformation.h.tsv) | 28 | 22 | 22 | 22 | 0 |
 | [ChField.h](ChField.h.tsv) | 59 | 54 | 54 | 54 | 0 |
-| [ChFieldData.h](ChFieldData.h.tsv) | 100 | 83 | 83 | 83 | 0 |
+| [ChFieldData.h](ChFieldData.h.tsv) | 100 | 82 | 83 | 82 | 0 |
 | [ChFieldElement.h](ChFieldElement.h.tsv) | 40 | 18 | 19 | 18 | 2 |
 | [ChFieldElementHexahedron8.h](ChFieldElementHexahedron8.h.tsv) | 22 | 7 | 9 | 7 | 1 |
 | [ChFieldElementHexahedron8Face.h](ChFieldElementHexahedron8Face.h.tsv) | 16 | 16 | 16 | 16 | 0 |
@@ -320,7 +320,7 @@ item or a test that never names the item.
 | [ChBody.h](ChBody.h.tsv) | 92 | 44 | 49 | 48 | 7 |
 | [ChBodyAuxRef.h](ChBodyAuxRef.h.tsv) | 25 | 7 | 12 | 11 | 1 |
 | [ChBodyEasy.h](ChBodyEasy.h.tsv) | 44 | 19 | 24 | 24 | 0 |
-| [ChBodyFrame.h](ChBodyFrame.h.tsv) | 17 | 7 | 7 | 7 | 2 |
+| [ChBodyFrame.h](ChBodyFrame.h.tsv) | 17 | 5 | 5 | 5 | 2 |
 | [ChContact.h](ChContact.h.tsv) | 28 | 16 | 17 | 16 | 4 |
 | [ChContactContainer.h](ChContactContainer.h.tsv) | 23 | 11 | 14 | 13 | 4 |
 | [ChContactContainerNSC.h](ChContactContainerNSC.h.tsv) | 32 | 17 | 24 | 19 | 1 |
@@ -381,7 +381,7 @@ item or a test that never names the item.
 | [ChLinkTSDA.h](ChLinkTSDA.h.tsv) | 64 | 51 | 51 | 51 | 6 |
 | [ChLinkUniversal.h](ChLinkUniversal.h.tsv) | 17 | 3 | 8 | 6 | 3 |
 | [ChLinksAll.h](ChLinksAll.h.tsv) | 17 | 0 | 0 | 0 | 3 |
-| [ChLoad.h](ChLoad.h.tsv) | 84 | 60 | 69 | 66 | 6 |
+| [ChLoad.h](ChLoad.h.tsv) | 84 | 59 | 69 | 66 | 6 |
 | [ChLoadBodyMesh.h](ChLoadBodyMesh.h.tsv) | 24 | 16 | 17 | 16 | 5 |
 | [ChLoadContainer.h](ChLoadContainer.h.tsv) | 19 | 11 | 13 | 15 | 2 |
 | [ChLoadHydrodynamics.h](ChLoadHydrodynamics.h.tsv) | 26 | 16 | 16 | 17 | 3 |
@@ -485,7 +485,7 @@ item or a test that never names the item.
 | [ChIntegrable.h](ChIntegrable.h.tsv) | 46 | 2 | 2 | 2 | 5 |
 | [ChState.h](ChState.h.tsv) | 23 | 0 | 0 | 0 | 4 |
 | [ChStaticAnalysis.h](ChStaticAnalysis.h.tsv) | 46 | 4 | 4 | 4 | 2 |
-| [ChTimestepper.h](ChTimestepper.h.tsv) | 34 | 17 | 22 | 17 | 3 |
+| [ChTimestepper.h](ChTimestepper.h.tsv) | 34 | 16 | 22 | 17 | 3 |
 | [ChTimestepperExplicit.h](ChTimestepperExplicit.h.tsv) | 52 | 7 | 7 | 7 | 14 |
 | [ChTimestepperHHT.h](ChTimestepperHHT.h.tsv) | 13 | 1 | 1 | 1 | 4 |
 | [ChTimestepperImplicit.h](ChTimestepperImplicit.h.tsv) | 81 | 6 | 6 | 6 | 13 |
@@ -1170,7 +1170,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 23957 | 8932 | 10623 | 9814 | 1050 |
+| **All reviewed declarations** | 23957 | 8927 | 10621 | 9811 | 1050 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
