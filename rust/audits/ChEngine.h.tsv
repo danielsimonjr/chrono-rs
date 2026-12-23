@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ChEngine	33	rust/src/powertrain/engine.rs EngineModel	createPowertrain	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — The base class has no numbers of its own; the simple and simple-map engines derive from it.
-~ChEngine()	35	missing	missing	missing — No separate destruction API.
+~ChEngine()	35	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetMotorSpeed()	38	rust/src/powertrain.rs DriveOutput	createPowertrain	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Pure virtual; motor_speed of the derived engines.
 GetOutputMotorshaftTorque()	42	rust/src/powertrain.rs DriveOutput	createPowertrain	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Pure virtual; motor_torque of the derived engines.
 GetChassisReactionTorque()	46	missing	missing	missing — Base value 0; only the shafts engine reports a reaction. No base-class number.

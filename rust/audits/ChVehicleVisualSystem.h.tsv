@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ChVehicleVisualSystem()	38	missing	missing	missing — An abstract interface for the Irrlicht and VSG front ends; rendering in this port goes through rust/src/render.
-~ChVehicleVisualSystem()	39	missing	missing	missing — No separate destruction API.
+~ChVehicleVisualSystem()	39	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 AttachVehicle(ChVehicle* vehicle)	42	missing	missing	missing — Pointer bookkeeping and chase camera creation; the camera is rust/src/render/camera.rs Chase (audited in ChUtilsChaseCamera.h).
 AttachDriver(ChDriver* driver)	45	missing	missing	missing — Pointer bookkeeping.
 AttachTerrain(ChTerrain* terrain)	48	missing	missing	missing — Pointer bookkeeping.

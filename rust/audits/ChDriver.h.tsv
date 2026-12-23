@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ChDriver(ChVehicle& vehicle)	43	rust/src/vehicle_core/driver.rs DriverCommands::default	createDriverCommands	rust/tests/vehicle_driver_inputs.rs + rust/tests/vehicle_driver_inputs.mjs — All four inputs start at zero; the vehicle reference is held by the caller.
-~ChDriver()	45	missing	missing	missing — No separate destruction API.
+~ChDriver()	45	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetThrottle() const	48	rust/src/vehicle_core/driver.rs DriverCommands::inputs	createDriverCommands.inputs	rust/tests/vehicle_driver_inputs.rs + rust/tests/vehicle_driver_inputs.mjs — The throttle of GetInputs.
 GetSteering() const	51	rust/src/vehicle_core/driver.rs DriverCommands::inputs	createDriverCommands.inputs	rust/tests/vehicle_driver_inputs.rs + rust/tests/vehicle_driver_inputs.mjs — The steering of GetInputs.
 GetBraking() const	54	rust/src/vehicle_core/driver.rs DriverCommands::inputs	createDriverCommands.inputs	rust/tests/vehicle_driver_inputs.rs + rust/tests/vehicle_driver_inputs.mjs — The braking of GetInputs.

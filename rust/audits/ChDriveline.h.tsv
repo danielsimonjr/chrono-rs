@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ChDriveline	33	rust/src/driveline.rs	missing	rust/tests/track_pair.rs — The base class has no numbers of its own; the wheeled and tracked drivelines derive from it.
-~ChDriveline()	35	missing	missing	missing — No separate destruction API.
+~ChDriveline()	35	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 Synchronize(double time,	40	rust/src/wheeled/sync.rs WheeledVehicle::synchronize (driveshaft torque)	addSyncedWheeledVehicle synchronize	rust/tests/wheeled_sync.rs + rust/tests/wheeled_sync.mjs — the powertrain output torque of the last step on the driveshaft, compared with wheeled-sync.csv.
 Disconnect()	46	rust/src/wheeled/sync.rs WheeledVehicle::disconnect_driveline	addSyncedWheeledVehicle disconnectDriveline	rust/tests/wheeled_sync.rs + rust/tests/wheeled_sync.mjs — ChShaftsDriveline4WD::Disconnect of the JSON HMMWV: each axle differential is disabled and the clutches opened; the wheels then spin free of a 3000 N m drive torque, once.
 GetOutputDriveshaftSpeed()	50	rust/src/wheeled/sync.rs WheeledVehicle::synchronize reads the drive shaft speed	addSyncedWheeledVehicle state driveshaftSpeed	rust/tests/wheeled_sync.rs + rust/tests/wheeled_sync.mjs — the driveshaft speed column of wheeled-sync.csv.

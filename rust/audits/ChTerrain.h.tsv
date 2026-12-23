@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ChTerrain()	39	rust/src/vehicle_core/terrain.rs BaseTerrain	createVehicleCore.worldFrame	rust/tests/vehicle_world_frame.rs + rust/tests/vehicle_world_frame.mjs — The base terrain in a world frame.
-~ChTerrain()	41	missing	missing	missing — No separate destruction API.
+~ChTerrain()	41	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 Synchronize(double time)	44	missing	missing	missing — Virtual no-op in the base class.
 Advance(double step)	47	missing	missing	missing — Virtual no-op in the base class.
 GetHeight(const ChVector3d& loc)	50	rust/src/vehicle_core/terrain.rs BaseTerrain::height	createVehicleCore.worldFrame	rust/tests/vehicle_world_frame.rs + rust/tests/vehicle_world_frame.mjs — 0 m everywhere. Derived terrains: rust/src/terrain Terrain::query.
@@ -16,11 +16,11 @@ RegisterHeightFunctor(std::shared_ptr<HeightFunctor> functor)	109	missing	missin
 RegisterPointFunctor(std::shared_ptr<PointFunctor> functor)	113	missing	missing	missing — See PointFunctor.
 RegisterNormalFunctor(std::shared_ptr<NormalFunctor> functor)	117	missing	missing	missing — See NormalFunctor.
 RegisterFrictionFunctor(std::shared_ptr<FrictionFunctor> functor)	120	missing	missing	missing — See FrictionFunctor.
-virtual ~HeightFunctor()	74	missing — no HeightFunctor interface in rust/src	missing — no functor interface	missing — no functor exists; no test compares it.
+virtual ~HeightFunctor()	74	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 operator()(const ChVector3d& loc)	77	missing — no HeightFunctor interface in rust/src; the Rust terrains in rust/src/terrain take height and friction data directly	missing — no functor interface	missing — pure virtual double query of a user functor; nothing to compare; no test compares it.
-virtual ~PointFunctor()	83	missing — no PointFunctor interface in rust/src	missing — no functor interface	missing — no functor exists; no test compares it.
+virtual ~PointFunctor()	83	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 operator()(const ChVector3d& loc)	86	missing — no PointFunctor interface in rust/src; the Rust terrains in rust/src/terrain take height and friction data directly	missing — no functor interface	missing — pure virtual ChVector3d query of a user functor; nothing to compare; no test compares it.
-virtual ~NormalFunctor()	92	missing — no NormalFunctor interface in rust/src	missing — no functor interface	missing — no functor exists; no test compares it.
+virtual ~NormalFunctor()	92	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 operator()(const ChVector3d& loc)	95	missing — no NormalFunctor interface in rust/src; the Rust terrains in rust/src/terrain take height and friction data directly	missing — no functor interface	missing — pure virtual ChVector3d query of a user functor; nothing to compare; no test compares it.
-virtual ~FrictionFunctor()	101	missing — no FrictionFunctor interface in rust/src	missing — no functor interface	missing — no functor exists; no test compares it.
+virtual ~FrictionFunctor()	101	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 operator()(const ChVector3d& loc)	104	missing — no FrictionFunctor interface in rust/src; the Rust terrains in rust/src/terrain take height and friction data directly	missing — no functor interface	missing — pure virtual float query of a user functor; nothing to compare; no test compares it.

@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ChSolverMumps(int num_threads = 1)	56	rust/src/linear/lu/direct.rs DirectSolver::analyze_ordered	createDirectSolver()	rust/tests/direct_ordered.rs + rust/tests/direct_ordered.mjs — Initialize a portable locked pattern. No MUMPS allocation or threading.
-~ChSolverMumps()	57	missing	missing	missing — Rust and Wasm manage their own lifetimes. No explicit MUMPS shutdown.
+~ChSolverMumps()	57	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 Type GetType() const	58	missing	missing	missing — No MUMPS solver type registered.
 void EnableNullPivotDetection(bool val, double threshold = 0)	61	rust/src/linear/lu/direct.rs DirectSolver::factor	createDirectSolver.factor	rust/tests/direct_diagnostics.rs + rust/tests/direct_diagnostics.mjs — Absolute tolerance and null pivot detection via LU. Singular factors rejected, no fixed-pivot iterate.
 void SetMatrixSymmetryType(MatrixSymmetryType symmetry)	64	rust/src/linear/lu/direct.rs DirectSolver::analyze_ordered	createDirectSolver({symmetricLower})	rust/tests/direct_ordered.rs + rust/tests/direct_ordered.mjs — General or symmetric lower input. Indefinite via partial-pivot LU, no SPD-specific factorization.

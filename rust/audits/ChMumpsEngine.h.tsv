@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ChMumpsEngine()	54	rust/src/linear/lu/direct.rs DirectSolver::analyze_ordered	createDirectSolver()	rust/tests/direct_ordered.rs + rust/tests/direct_ordered.mjs — Initialize a portable locked pattern. No MUMPS allocation or threading.
-~ChMumpsEngine()	55	missing	missing	missing — Rust and Wasm manage their own lifetimes. No explicit MUMPS shutdown.
+~ChMumpsEngine()	55	missing — n/a: destructor; frees the MUMPS instance, a back-end that the sparse LU of rust/src/linear replaces	missing — n/a: destructor; frees the MUMPS instance, a back-end that the sparse LU of rust/src/linear replaces	missing — n/a: destructor; frees the MUMPS instance, a back-end that the sparse LU of rust/src/linear replaces
 void SetNumThreads(int num_threads)	58	missing	missing	missing — No OpenMP scheduler.
 void SetProblem(const ChSparseMatrix& Z, ChVectorRef rhs)	61	rust/src/linear/lu/direct.rs DirectSolver::factor / solve	createDirectSolver.factor / .solve	rust/tests/direct_ordered.rs + rust/tests/direct_ordered.mjs — Supply values and right-hand sides separately.
 void SetMatrix(const ChSparseMatrix& Z)	64	rust/src/linear/lu/direct.rs DirectSolver::factor	createDirectSolver.factor	rust/tests/direct_ordered.rs + rust/tests/direct_ordered.mjs — Reusable symbolic write pattern. Recompute numeric row pivots and fill.

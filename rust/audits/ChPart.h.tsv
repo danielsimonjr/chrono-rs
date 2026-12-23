@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-~ChPart()	52	missing	missing	missing — No separate destruction API; parts are Rust values.
+~ChPart()	52	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetName()	55	missing	missing	missing — Part names are kept by the JSON loaders of each subsystem; no number depends on them.
 SetName(const std::string& name)	58	missing	missing	missing — See GetName.
 GetTemplateName()	61	missing	missing	missing — Pure virtual. Each Rust loader dispatches on the Template string of its JSON file.

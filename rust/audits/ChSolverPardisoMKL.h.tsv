@@ -1,13 +1,13 @@
 name	line	rust	js	evidence
 ChSolverPardisoMKL(unsigned int num_threads = 1)	58	rust/src/linear/lu/direct.rs DirectSolver::analyze_ordered	createDirectSolver()	rust/tests/direct_pardiso.rs + rust/tests/direct_pardiso.mjs — Portable locked analysis. Thread controls unavailable.
-~ChSolverPardisoMKL()	60	missing	missing	missing — Lifetime managed by Rust and JS.
+~ChSolverPardisoMKL()	60	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 Type GetType() const	62	missing	missing	missing — No vendor solver registry.
 Eigen::PardisoLU<ChSparseMatrix>& GetMklEngine()	65	missing	missing	missing — No native vendor handle.
 bool FactorizeMatrix(bool analyze)	69	rust/src/linear/lu/direct.rs DirectSolver::factor	createDirectSolver.factor	rust/tests/direct_pardiso.rs + rust/tests/direct_pardiso.mjs — Refactor on a retained pattern or rebuild and analyze fresh.
 bool SolveSystem()	73	rust/src/linear/lu/direct.rs DirectSolver::solve_refined	createDirectSolver.solveRefined	rust/tests/direct_pardiso.rs + rust/tests/direct_pardiso.mjs — Portable real sparse LU. Separate ordinary and transpose solves with optional iterative refinement.
 void PrintErrorMessage()	77	missing	missing	missing — LinearError or RangeError rather than vendor printing.
 ChSolverComplexPardisoMKL(unsigned int num_threads = 1)	85	missing	missing	missing — ComplexLu available separately. MKL complex adapter comparison not covered.
-~ChSolverComplexPardisoMKL()	86	missing	missing	missing — Managed lifetime.
+~ChSolverComplexPardisoMKL()	86	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 Eigen::PardisoLU<ChComplexSparseMatrix>& GetMklEngine()	89	missing	missing	missing — No native handle.
 bool FactorizeMatrix()	93	missing	missing	missing — Not included in this MKL reference.
 bool SolveSystem(const ChVectorDynamic<std::complex<double>>& b)	97	missing	missing	missing — Not included in this MKL reference.
