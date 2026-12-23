@@ -4,7 +4,10 @@
 #
 # Bodies with joints in the real ChFsiSystemTDPF: ChSystemNSC with the SparseLU direct
 # solver (the KKT system with the added-mass block of ChLoadHydrodynamics) and the Euler
-# implicit linearized integrator, sequential coupling with ChFsiInterfaceTDPF, 200 steps:
+# implicit linearized integrator, sequential coupling with ChFsiInterfaceTDPF, 200 steps.
+# SparseLU, not the SparseQR of the TDPF demos: with SparseQR the constraints next to the 1e6 kg
+# masses are not enforced (scene 0: the base welded to ground moves 4 m in 200 steps).
+# Scenes:
 #   scene 0: OSWEC flap on a ChLinkLockRevolute to its base, base on a ChLinkLockLock to
 #            ground with an initial offset (C / h above the 0.6 m/s clamp), regular waves;
 #   scene 1: RM3 float and plate on a ChLinkLockPrismatic with a ChLinkTSDA power take-off,
