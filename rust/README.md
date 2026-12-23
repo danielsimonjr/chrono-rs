@@ -4995,6 +4995,13 @@ its wheel-post contacts (9.5e-3 m/s after step 1 with mismatched speeds, 1.4e-8 
 matched ones); from step 2 on it differs by about 1e-3 m/s from the exact C++ state, which
 1,000 solver iterations on both sides shrink to 2.4e-5 m/s: ChSolverBB at 150 iterations
 stops with an error of 6e-3 there.
+Rollers turn on revolutes to the chassis, after the idler wheel in the body order, and stay
+out of the chain layout as in `ChTrackAssemblySinglePin::Assemble`.
+`src/tests/rust/track-rig-rollers.sh` puts two Marder rollers under the upper run of the M113
+assembly (`rust/tests/track-rig-rollers.json`); with 3 to 4 kN on the rollers the rig matches
+three steps in a row (1.4e-11 m/s after step 0, the rollers to 6e-14 m/s, 2.4e-6 m/s after
+step 2). The Marder assemblies cannot serve: their chain starts with the last road wheel 7.8 cm
+inside a shoe, ChSolverBB does not converge on it, and the compiled rig diverges within 30 steps.
 In JavaScript call `world.trackRigStep(json, parts, options)`: up to 64 steps in a row with
 up to 4,096 contacts in all; `minBounceSpeed` sets the minimum bounce speed.
 

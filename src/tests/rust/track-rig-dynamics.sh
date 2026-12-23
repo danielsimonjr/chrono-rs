@@ -22,7 +22,9 @@
 # INPUTS (default data/vehicle/M113/test_rig/TTR_inputs.dat) is the path of the table of the data driver:
 # time, one displacement per post and the throttle on each line.
 # TRACK=0 builds the rig without track shoes (ChTrackTestRig with create_track false).
-# ASSEMBLY (default the M113 single-pin left assembly) names another track assembly file of data/vehicle.
+# ASSEMBLY (default the M113 single-pin left assembly) names another track assembly file of data/vehicle,
+# or an absolute path.
+# RECORD_FROM (default -1) skips the body and input records of the steps before it (the header stays).
 # STEPS (default 1) steps are taken; contacts are listed for the steps in CONTACT_STEPS (default 0, all when
 # empty); bodies outside the system are -1. The committed table is the default: the state after Initialize
 # and one step from rest.
@@ -40,6 +42,7 @@ assembly=${ASSEMBLY:-M113/track_assembly/M113_TrackAssemblySinglePin_Left.json}
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../../.." && pwd)
 inputs=${INPUTS:-$repo/data/vehicle/M113/test_rig/TTR_inputs.dat}
+record_from=${RECORD_FROM:--1}
 setting() { sed -n "s/^$1:[^=]*=//p" "$build/CMakeCache.txt"; }
 root=$(setting CMAKE_HOME_DIRECTORY)
 compiler=$(setting CMAKE_CXX_COMPILER)
@@ -135,7 +138,8 @@ int main(int argc, char** argv) {
             contact_steps.insert(s);
     }
     const bool track = std::atoi(argv[8]) != 0;
-    ChTrackTestRig rig(GetVehicleDataFile(argv[7]), track, ChContactMethod::NSC);
+    const std::string assembly = argv[7];
+    ChTrackTestRig rig(assembly[0] == '/' ? assembly : GetVehicleDataFile(assembly), track, ChContactMethod::NSC);
     // As demo_VEH_TrackTestRig: Bullet collision detection (a ChSystem has none by default).
     rig.GetSystem()->SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
     auto driver = chrono_types::make_shared<ChTrackTestRigDataDriver>(argv[10]);
@@ -164,11 +168,15 @@ int main(int argc, char** argv) {
     csv << 0 << ',' << 0 << ',' << int(track) << ',' << bodies.size() << ',' << n << ',' << iterations << ','
         << ChCollisionModel::GetDefaultSuggestedEnvelope() << ',' << ChCollisionModel::GetDefaultSuggestedMargin()
         << '\n';
-    bodies_out(csv, bodies, -1);
+    const int record_from = std::atoi(argv[11]);
+    if (record_from < 0)
+        bodies_out(csv, bodies, -1);
     auto axle = rig.GetTrackAssembly()->GetSprocket()->GetAxle();
     for (int s = 0; s < steps; s++) {
         const double time = rig.GetChTime();
         rig.Advance(2e-3);
+        if (s < record_from)
+            continue;
         bodies_out(csv, bodies, s);
         auto report = chrono_types::make_shared<Report>(csv, bodies, contact_steps.empty() || contact_steps.count(s) ? s : -1);
         sys->GetContactContainer()->ReportAllContacts(report);
@@ -188,4 +196,4 @@ CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG $abi -fno-access-control -I"$root/src" -I"$here" -I"$build" \
     -I"$root/src/chrono/collision/bullet" -isystem "$eigen" "$out/rig.cpp" -L"$build/lib" \
     -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$out/rig"
-"$out/rig" "$out/cpp.csv" "$repo/data" "$iterations" "$steps" "$contact_steps" "$bounce" "$assembly" "$track" "$restitution" "$inputs" > "$out/log.txt"
+"$out/rig" "$out/cpp.csv" "$repo/data" "$iterations" "$steps" "$contact_steps" "$bounce" "$assembly" "$track" "$restitution" "$inputs" "$record_from" > "$out/log.txt"

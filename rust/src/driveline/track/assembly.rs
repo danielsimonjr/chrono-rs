@@ -20,8 +20,8 @@ use core::f64::consts::FRAC_PI_2;
 /// `ChTranslationalIdler`, `ChDoubleTrackWheel` and `ChTrackShoeSinglePin`.
 ///
 /// The bodies are added in the order of Chrono: the sprocket gear, then the arm and
-/// the road wheel of each suspension, the idler carrier and the idler wheel, then the
-/// shoes in assembly order. Lengths are in m, masses in kg, inertias in kg·m².
+/// the road wheel of each suspension, the idler carrier and the idler wheel, the
+/// rollers, then the shoes in assembly order. Lengths are in m, masses in kg, inertias in kg·m².
 ///
 /// * The gear turns on a `ChLinkLockRevolute` about the chassis Y axis. Its axle is a
 ///   shaft of the axle inertia, coupled to the gear about the gear's -Y axis as
@@ -34,6 +34,9 @@ use core::f64::consts::FRAC_PI_2;
 ///   frame, with the guide on the carrier (marker 2 of the C++ joint), pushed by the tensioner (`ChLinkTSDA` with preload, free length, stiffness
 ///   and damping, from the chassis point to the carrier point).
 /// * Each wheel turns on a `ChLinkLockRevolute` about its Y axis on its arm or carrier.
+///   A roller (ChTrackAssembly.h:57, :81, :138) is a track wheel that turns on the
+///   chassis, as `ChTrackAssembly::Initialize` attaches it; rollers do not enter the
+///   chain layout, as in `ChTrackAssemblySinglePin::Assemble`.
 /// * Shoe `i` connects to shoe `i + 1` (the last to the first) at its pin, half a pitch
 ///   ahead in the direction of the chain: shoe 0 by a `ChLinkLockSpherical`, shoe 1 by a
 ///   `ChLinkUniversal` about the Z axis of the next shoe and the Y axis of shoe 1, and
@@ -45,7 +48,7 @@ use core::f64::consts::FRAC_PI_2;
 /// The bodies have no collision shapes: the contacts of the track come from
 /// [crate::physics::System::set_custom_contacts].
 ///
-/// Not supported (the installer returns `None`): rollers, a locked arm, rotational
+/// Not supported (the installer returns `None`): a locked arm, rotational
 /// damper suspensions, curve spring or damper laws, a distance idler, single track
 /// wheels, and the bending RSDA or bushings between shoes.
 #[derive(Clone, Debug, PartialEq)]
@@ -58,6 +61,8 @@ pub struct SinglePinAssembly {
     /// Idler carrier and idler wheel bodies.
     pub carrier: usize,
     pub idler_wheel: usize,
+    /// Roller wheel bodies in the order of the description (`ChTrackAssembly::GetRoller`).
+    pub rollers: Vec<usize>,
     /// Shoe bodies in assembly order (empty without a track).
     pub shoes: Vec<usize>,
     /// The spring index ([System::spring_state]) of the tensioner.
@@ -112,7 +117,7 @@ impl SinglePinAssembly {
         let TrackShoe::SinglePin(shoe) = &parts.shoe else {
             return None;
         };
-        if !parts.rollers.is_empty()
+        if parts.rollers.len() != d.rollers.len()
             || d.shoes.rsda.is_some()
             || d.shoes.bushing.is_some()
             || !location.is_finite()
@@ -247,6 +252,17 @@ impl SinglePinAssembly {
             location + d.idler.location,
             carrier,
         )?;
+        // Rollers: ChTrackAssembly::Initialize, always on the chassis body.
+        let mut rollers = Vec::new();
+        for (r, p) in d.rollers.iter().zip(&parts.rollers) {
+            rollers.push(wheel(
+                world,
+                p,
+                chassis_frame,
+                location + r.location,
+                chassis,
+            )?);
+        }
         // Shoes: ChTrackAssemblySinglePin::Assemble, then ChTrackShoeSinglePin::Connect.
         let mut shoes = Vec::new();
         let mut ccw = true;
@@ -301,6 +317,7 @@ impl SinglePinAssembly {
             road_wheels,
             carrier,
             idler_wheel,
+            rollers,
             shoes,
             tensioner,
             shocks,

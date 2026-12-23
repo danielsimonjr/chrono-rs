@@ -39,7 +39,7 @@ pub const VEHICLE_BB_ITERATIONS: usize = 150;
 ///
 /// The materials follow Chrono, whose materials hold `float` values: the post material
 /// is the default `ChContactMaterialData` (friction 0.8, restitution 0.01), the gear
-/// has the sprocket material, the wheels theirs, and the shoes the material of their
+/// has the sprocket material, the wheels and rollers theirs, and the shoes the material of their
 /// pad shapes. NSC contacts combine the smaller friction and restitution of the two
 /// bodies.
 ///
@@ -119,6 +119,9 @@ impl RigDynamics {
             set(&mut world, w, s.wheel.material)?;
         }
         set(&mut world, assembly.idler_wheel, parts.idler_wheel.material)?;
+        for (&r, p) in assembly.rollers.iter().zip(&parts.rollers) {
+            set(&mut world, r, p.material)?;
+        }
         for &s in &assembly.shoes {
             set(&mut world, s, shoe_material)?;
         }
