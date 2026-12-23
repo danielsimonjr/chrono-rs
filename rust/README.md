@@ -8210,7 +8210,8 @@ compiled one. With the generic interface (`ChFsiSystemSPH(..., use_generic_inter
 reports them, as ChFsiInterfaceSPH does.
 
 `createSphRun(source, options)` is the explicit step of ChFsiFluidSystemSPH (`sph::run::System` natively, built by
-`System::from_problem`): SphFluidDynamics::DoStepDynamics with the Euler or RK2 scheme for a fluid (`problem: "cfd"`) or
+`System::from_problem`): SphFluidDynamics::DoStepDynamics with the Euler, RK2 or symplectic scheme (`integrator: "symplectic"`: the RK2 half step, then
+MidpointStep_D) for a fluid (`problem: "cfd"`) or
 CRM granular material (`"crm"`, mu(I) or Cam-Clay), the Adami walls, the rigid-body markers of ProcessBody and the load
 of CalcRigidForces_D on each body, on a ChFsiProblemCartesian box. `sph-run` composes the real kernels on the host and
 the port follows them to rounding over 20 steps (8.7e-18 for the held sphere and bit for bit for the still block natively, 4.6e-13

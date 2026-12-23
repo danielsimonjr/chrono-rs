@@ -53,7 +53,7 @@ fn v3(a: &[f64]) -> Vec3 {
 /// (0..2), artificial viscosity, delta-SPH flag, delta, eps, gravity (3), body force (3),
 /// free-surface threshold, shifting method (0 none, 1 PPST, 2 XSPH, 3 PPST_XSPH, 4 DIFFUSION,
 /// 5 DIFFUSION_XSPH) with its six coefficients, rheology (0 mu(I), 1 MCC), E, nu, mu_s, mu_2,
-/// I0, diameter, cohesion, M, kappa, lambda, v_lambda, integrator (0 Euler, 1 RK2).
+/// I0, diameter, cohesion, M, kappa, lambda, v_lambda, integrator (0 Euler, 1 RK2, 2 SYMPLECTIC).
 fn config(v: &[f64]) -> Option<Config> {
     let v: &[f64; CONFIG_VALUES] = v.try_into().ok()?;
     if !v.iter().all(|x| x.is_finite()) {
@@ -115,7 +115,7 @@ fn config(v: &[f64]) -> Option<Config> {
             mcc_lambda: v[38],
             mcc_v_lambda: v[39],
         },
-        integrator: [Integrator::Euler, Integrator::Rk2][pick(v[40], 2)?],
+        integrator: [Integrator::Euler, Integrator::Rk2, Integrator::Symplectic][pick(v[40], 3)?],
         domain_min: Vec3::ZERO,
         domain_max: Vec3::ZERO,
         periodic: [false; 3],

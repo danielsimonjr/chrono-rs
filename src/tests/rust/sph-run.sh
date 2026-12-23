@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # bash sph-run.sh BUILD OUT   (shared Chrono_core build)
 # Reference steps of the explicit SPH solver of Chrono::FSI (ChFsiFluidSystemSPH::OnDoStepDynamics with the RK2 and
-# Euler schemes of SphFluidDynamics::DoStepDynamics and SphForceWCSPH::ForceSPH), for the fluid (CFD) and granular
+# Euler schemes of SphFluidDynamics::DoStepDynamics (and SYMPLECTIC, whose second stage is MidpointStep_D) and SphForceWCSPH::ForceSPH), for the fluid (CFD) and granular
 # (CRM) problems. CUDA cannot run here, so the generator compiles the REAL code on the host in three programs:
 #   1. the marker generators ChFsiFluidSystemSPH::CreatePointsSphereInterior and CreatePointsCylinderInterior (cut out
 #      of ChFsiFluidSystemSPH.cpp, see sph-bce-prelude.sh) write the body markers of the sphere and the wheel;
@@ -26,7 +26,7 @@
 # The particle mass is the kernel sum of ChFsiFluidSystemSPH::Initialize (cut out with sed); the initial state is the
 # DepthPressurePropertiesCallback of ChFsiFluidSystemSPH.h (transcribed) handed to FsiDataManager::AddSphParticle.
 # Rows (first field is the tag, c the case); the CRM rows carry the stress fields that the CFD rows leave out:
-#   1 c, problem (0 CFD, 1 CRM), rheology (0 mu(I), 1 MCC), integrator (0 Euler, 1 RK2), d0, h, layers, kernel, dt,
+#   1 c, problem (0 CFD, 1 CRM), rheology (0 mu(I), 1 MCC), integrator (0 Euler, 1 RK2, 2 SYMPLECTIC), d0, h, layers, kernel, dt,
 #     steps, n fluid, n wall, n body, marker mass, Cs, rho0, mu0, zero height, tank size(3), body position(3), radius,
 #     domain min(3), max(3)
 #   2 c, i, code (-1 fluid, 1 body), pos(3), vel(3), rho, p, mu [, tau diag(3), tau off(3), pcEvSv(3)]  initial state
@@ -64,6 +64,8 @@ cat > "$tmp/cases.txt" <<'TXT'
 4 1 1 0 0.02 3 2.5e-4 20 0.2 0.1 0.08 0 0 0.08 1 1
 5 1 0 1 0.01 3 1e-4 20 0.2 0.1 0.08 0 0.04 0.08 0 2
 6 1 1 1 0.01 3 1e-4 20 0.2 0.1 0.08 0 0.03 0.08 0 3
+7 0 0 2 0.04 4 1e-4 20 0.24 0.24 0.3 0.15 0.08 0.3 0 1
+8 1 0 2 0.02 3 2.5e-4 20 0.2 0.1 0.08 0 0 0.08 1 1
 TXT
 
 # 1. The body markers of the sphere (body frame, generator order).
@@ -258,7 +260,7 @@ sed -n '/^__global__ void Calc_Shifting_D(/,/^}/p' "$sph/SphForceWCSPH.cu"
 for f in PositionEulerStep PositionMidpointStep VelocityEulerStep DensityEulerStep TauEulerStep; do
     sed -n "/^__device__ void $f(/,/^}/p" "$sph/SphFluidDynamics.cu"
 done
-for k in EulerStep_D CopySortedToOriginalWCSPH_D; do
+for k in EulerStep_D MidpointStep_D CopySortedToOriginalWCSPH_D; do
     sed -n "/^__global__ void $k(/,/^}/p" "$sph/SphFluidDynamics.cu"
 done
 for k in CalcRigidBceAcceleration_D UpdateBodyMarkerState_D UpdateBodyMarkerStateUnsorted_D; do
@@ -409,7 +411,7 @@ int main(int, char** argv) {
             paramsD.mcc_v_lambda = 1.8;
             paramsD.shifting_method = ShiftingMethod::NONE;
         }
-        paramsD.integration_scheme = k.integrator == 1 ? IntegrationScheme::RK2 : IntegrationScheme::EULER;
+        paramsD.integration_scheme = k.integrator == 2 ? IntegrationScheme::SYMPLECTIC : k.integrator == 1 ? IntegrationScheme::RK2 : IntegrationScheme::EULER;
         // Particle mass: the kernel sum of ChFsiFluidSystemSPH::Initialize.
         {
             ChFsiParamsSPH* m_paramsH = &paramsD;
@@ -654,7 +656,7 @@ cat <<'CPP'
             std::fill(div.begin(), div.end(), Real(0));
             if (nb > 0)
                 launch((uint)nb, [&] { CalcRigidBceAcceleration_D(bceAcc.data(), body.data(), bodyIds.data(), bRot, bW, bAcc, bAlpha, toSorted.data(), 0); });
-            if (paramsD.integration_scheme == IntegrationScheme::RK2) {
+            if (paramsD.integration_scheme == IntegrationScheme::RK2 || paramsD.integration_scheme == IntegrationScheme::SYMPLECTIC) {
                 ytmp = y;  // CopySortedMarkers(y, y_tmp)
                 force_sph(y, step, 0, stages);
                 launch(na, [&] {
@@ -665,10 +667,16 @@ cat <<'CPP'
                 if (stages && k.detail == 1)
                     for (size_t i = 0; i < nf; i++) state_row(12, k.id, step, int(i), ytmp, toSorted[i]);
                 force_sph(ytmp, step, 1, false);
-                launch(na, [&] {
-                    EulerStep_D(y.pos.data(), y.vel.data(), y.rpm.data(), y.td.data(), y.to.data(), y.pc.data(), xsph.data(), deriv.data(), dtd.data(), dto.data(), fs.data(),
-                                sortedAct.data(), na, Real(k.dt), &err);
-                });
+                if (paramsD.integration_scheme == IntegrationScheme::SYMPLECTIC)
+                    launch(na, [&] {
+                        MidpointStep_D(y.pos.data(), y.vel.data(), y.rpm.data(), y.td.data(), y.to.data(), y.pc.data(), xsph.data(), deriv.data(), dtd.data(), dto.data(),
+                                       fs.data(), sortedAct.data(), na, Real(k.dt), &err);
+                    });
+                else
+                    launch(na, [&] {
+                        EulerStep_D(y.pos.data(), y.vel.data(), y.rpm.data(), y.td.data(), y.to.data(), y.pc.data(), xsph.data(), deriv.data(), dtd.data(), dto.data(),
+                                    fs.data(), sortedAct.data(), na, Real(k.dt), &err);
+                    });
             } else {
                 force_sph(y, step, 0, stages);
                 launch(na, [&] {

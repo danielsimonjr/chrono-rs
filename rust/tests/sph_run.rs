@@ -11,6 +11,9 @@
 //! sentinel: the real Synchronize moves the patch before the first two steps (as compiled, the
 //! rear index advances by the shift only, so the second slab overlaps the particles of the first
 //! move: `CrmTerrain::set_compiled_quirks`), through `CrmTerrain::synchronize_system`.
+//! Cases 7 and 8 take the SYMPLECTIC scheme (the RK2 half step, then MidpointStep_D with the rates
+//! of the half step): a smaller tank (0.24 x 0.24 x 0.3 m, sphere of radius 0.08 m at z = 0.15 m)
+//! and the mu(I) block of case 3.
 //!
 //! Tolerance, declared before the comparison: |value - reference| at most 1e-11 max(1,
 //! |reference|) for every state, rate and load. The driver evaluates the same kernels in the same
@@ -126,7 +129,9 @@ fn config(r: &[f64]) -> Config {
         free_surface_threshold: 2.4,
         shifting: (!crm).then_some((Method::Xsph, [0.5, 3., 1., 1., 3., 2.])),
         granular,
-        integrator: if r[4] == 1. {
+        integrator: if r[4] == 2. {
+            Integrator::Symplectic
+        } else if r[4] == 1. {
             Integrator::Rk2
         } else {
             Integrator::Euler
@@ -452,6 +457,18 @@ fn granular_block_rolling_wheel() {
 fn granular_moving_patch_under_a_wheel() {
     let n = replay_case(&rows(), 6., usize::MAX);
     println!("case 6: {n} rows, largest relative error {:e}", largest());
+}
+
+#[test]
+fn sphere_tank_symplectic() {
+    let n = replay_case(&rows(), 7., usize::MAX);
+    println!("case 7: {n} rows, largest relative error {:e}", largest());
+}
+
+#[test]
+fn granular_block_symplectic() {
+    let n = replay_case(&rows(), 8., usize::MAX);
+    println!("case 8: {n} rows, largest relative error {:e}", largest());
 }
 
 #[test]

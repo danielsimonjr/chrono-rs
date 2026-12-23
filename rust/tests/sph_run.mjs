@@ -50,7 +50,7 @@ function options(r, shape, first, patch = false) {
         densityDelta: crm ? null : 0.1, epsMinDistance: 0.01, gravity: [0, 0, crm ? -9.81 : -9.8], freeSurfaceThreshold: 2.4,
         shifting: crm ? null : { method: "xsph", xsph: 0.5 },
         granular: { rheology: r[3] === 1 ? "mcc" : "muOfI", muS: 0.7, mu2: 0.7 },
-        integrator: r[4] === 1 ? "rk2" : "euler", layers: r[7], zeroHeight: r[18], box: { size: r.slice(19, 22), sides: SIDES },
+        integrator: ["euler", "rk2", "symplectic"][r[4]], layers: r[7], zeroHeight: r[18], box: { size: r.slice(19, 22), sides: SIDES },
         compiledQuirks: true,
         patch: patch ? { buffer: 0.07, shift: 0.02, compiledQuirks: true } : null,
         bodies: shape ? [{ ...(first ? bodyState(first.slice(3)) : { pos: r.slice(22, 25) }),
@@ -195,7 +195,7 @@ async function replayCase(id) {
 
 let checked = 0;
 // Case 2 (d0 = 0.01 m, 131099 markers) is above the Wasm marker limit of 2^15 and is rejected; the native replay covers it.
-for (const id of [0, 1, 3, 4, 5, 6]) checked += await replayCase(id);
+for (const id of [0, 1, 3, 4, 5, 6, 7, 8]) checked += await replayCase(id);
 const caseRows = id => all.filter(r => r[1] === id);
 const caseOptions = id => options(caseRows(id).find(r => r[0] === 1), caseRows(id).find(r => r[0] === 16));
 await assert.rejects(createSphRun(module, caseOptions(2)));

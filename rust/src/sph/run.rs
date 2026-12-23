@@ -61,6 +61,9 @@ pub enum Integrator {
     Euler,
     /// `RK2`: `y_tmp = y + dt / 2 f(y)`, then `y += dt f(y_tmp)`.
     Rk2,
+    /// `SYMPLECTIC`: `y_tmp = y + dt / 2 f(y)`, then the midpoint step `MidpointStep_D` of y with the rates of
+    /// y_tmp: `x += dt (v + v_xsph) + dt^2 a / 2`, `v += dt a`, and an Euler step of the density or the stress.
+    Symplectic,
 }
 
 /// The granular material of a CRM problem (`ChFsiFluidSystemSPH::ElasticMaterialProperties`).
@@ -820,17 +823,22 @@ impl System {
             Ok(r)
         };
         match c.integrator {
-            Integrator::Rk2 => {
+            Integrator::Rk2 | Integrator::Symplectic => {
                 let mut half = y.clone();
                 let r1 = eval(&mut y, &mut record)?;
-                self.euler(&mut half, &r1, 0.5 * dt)?;
+                self.euler(&mut half, &r1, 0.5 * dt, dynamics::Step::Euler)?;
                 record.half_step = Some(half.gather(&sorted_of_u32(&sorted_of)));
                 let r2 = eval(&mut half, &mut record)?;
-                self.euler(&mut y, &r2, dt)?;
+                let last = if c.integrator == Integrator::Symplectic {
+                    dynamics::Step::Midpoint
+                } else {
+                    dynamics::Step::Euler
+                };
+                self.euler(&mut y, &r2, dt, last)?;
             }
             Integrator::Euler => {
                 let r1 = eval(&mut y, &mut record)?;
-                self.euler(&mut y, &r1, dt)?;
+                self.euler(&mut y, &r1, dt, dynamics::Step::Euler)?;
             }
         }
         // CopySortedToOriginal(NON_SOLID).
@@ -1026,7 +1034,14 @@ impl System {
     }
 
     // EulerStep_D over the sorted markers.
-    fn euler(&self, m: &mut Arrays, r: &SortedRates, dt: f64) -> Result<(), Error> {
+    // EulerStep_D or MidpointStep_D (the position gains dt^2 a / 2) of the non-BCE markers.
+    fn euler(
+        &self,
+        m: &mut Arrays,
+        r: &SortedRates,
+        dt: f64,
+        kind: dynamics::Step,
+    ) -> Result<(), Error> {
         let c = &self.config;
         let eos = dynamics::State {
             eos: c.eos,
@@ -1047,16 +1062,8 @@ impl System {
                         velocity: m.velocity[k],
                         rho_pres_mu: m.rho_pres_mu[k],
                     };
-                    dynamics::step(
-                        &mut marker,
-                        dynamics::Step::Euler,
-                        &eos,
-                        dt,
-                        r.shift[k],
-                        d,
-                        1,
-                    )
-                    .ok_or(Error::NotFinite)?;
+                    dynamics::step(&mut marker, kind, &eos, dt, r.shift[k], d, 1)
+                        .ok_or(Error::NotFinite)?;
                     m.position[k] = marker.position;
                     m.velocity[k] = marker.velocity;
                     m.rho_pres_mu[k] = marker.rho_pres_mu;
@@ -1065,8 +1072,13 @@ impl System {
                     if let (false, Some(v)) = (self.compiled_quirks, r.volumetric_rate[k]) {
                         m.pc_ev_sv[k].y = v;
                     }
-                    let position = m.position[k] + (m.velocity[k] + r.shift[k]) * dt;
-                    let velocity = m.velocity[k] + Vec3::new(d[0], d[1], d[2]) * dt;
+                    let a = Vec3::new(d[0], d[1], d[2]);
+                    let mut position = m.position[k] + (m.velocity[k] + r.shift[k]) * dt;
+                    if kind == dynamics::Step::Midpoint {
+                        position = m.position[k]
+                            + ((m.velocity[k] + r.shift[k]) * dt + a * (0.5 * dt * dt));
+                    }
+                    let velocity = m.velocity[k] + a * dt;
                     let rp = &m.rho_pres_mu[k];
                     let (s, failed) = crm::tau_euler_step(
                         &crm_params,
@@ -1228,6 +1240,7 @@ impl Config {
         let integrator = match sph.integration_scheme {
             IntegrationScheme::Euler => Integrator::Euler,
             IntegrationScheme::Rk2 => Integrator::Rk2,
+            IntegrationScheme::Symplectic => Integrator::Symplectic,
             _ => return Err(problem::Error::Unsupported),
         };
         if sph.boundary_method != Method::Adami
