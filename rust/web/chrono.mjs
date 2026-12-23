@@ -9427,6 +9427,10 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                 vehicle.connector = { joint, torsion };
                 vehicle.balancer = { beams: take(2), hinges: take(2), limits: take(2) };
             }
+            // GetMinTurningRadius (m) and GetMaxSteeringAngle (rad), null where the estimate has no arcsine.
+            const [minTurningRadius, maxSteeringAngle] = take(2);
+            vehicle.minTurningRadius = minTurningRadius;
+            vehicle.maxSteeringAngle = Number.isNaN(maxSteeringAngle) ? null : maxSteeringAngle;
             vehicle.driven = data.slice(offset);
             return vehicle;
         }

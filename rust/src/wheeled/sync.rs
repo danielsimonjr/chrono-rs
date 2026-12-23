@@ -65,7 +65,13 @@ impl WheeledVehicle {
             |car, world, train, links| {
                 let steering_angle = match spec.steering_angle {
                     Some(angle) => Some(angle),
-                    None => default_steering_angle(&car, world, spec.turning_radius)?,
+                    None => super::estimate_steering_angle(
+                        world,
+                        &car.chassis,
+                        car.front.spindles(),
+                        car.wheelbase,
+                        spec.turning_radius,
+                    )?,
                 };
                 let power = match power {
                     Some(p) => Some(p.install_assembly(world, train, links, car.chassis.body)?),
@@ -242,24 +248,4 @@ impl WheeledVehicle {
     pub fn gear(&self, train: &Train) -> Option<i32> {
         self.power.as_ref()?.gear(train)
     }
-}
-
-/// `ChWheeledVehicle::GetMaxSteeringAngle` at installation. The track is
-/// `GetWheeltrack(0)`, twice the spindle Y of the front suspension, here the
-/// lateral distance between the front spindles in the chassis reference
-/// frame. Some(None) when the ratio has no arcsine; None when an ID does not
-/// match the system.
-fn default_steering_angle(car: &Vehicle, world: &System, radius: f64) -> Option<Option<f64>> {
-    let reference = car.chassis.reference_frame(world)?;
-    let [left, right] = car.front.spindles();
-    let y = |id| {
-        Some(
-            reference
-                .inverse_transform_point(world.body(id)?.frame().position)
-                .y,
-        )
-    };
-    let track = y(left)? - y(right)?;
-    let ratio = car.wheelbase / (radius - 0.5 * track);
-    Some((-1. ..=1.).contains(&ratio).then(|| ratio.asin()))
 }

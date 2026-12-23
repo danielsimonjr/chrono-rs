@@ -39,6 +39,32 @@ pub use test_rig::{
     SuspensionTestRig,
 };
 
+/// `ChWheeledVehicle::GetMaxSteeringAngle`, `asin(wheelbase / (radius -
+/// track / 2))`, at installation. The track is `GetWheeltrack(0)`, twice the
+/// spindle Y of the first suspension, here the lateral distance between its
+/// two spindles in the chassis reference frame. Some(None) when the ratio has
+/// no arcsine (NaN in the compiled class); None when an ID does not match
+/// the system. Lengths in metres, the angle in radians.
+pub(crate) fn estimate_steering_angle(
+    world: &System,
+    chassis: &Chassis,
+    [left, right]: [usize; 2],
+    wheelbase: f64,
+    radius: f64,
+) -> Option<Option<f64>> {
+    let reference = chassis.reference_frame(world)?;
+    let y = |id| {
+        Some(
+            reference
+                .inverse_transform_point(world.body(id)?.frame().position)
+                .y,
+        )
+    };
+    let track = y(left)? - y(right)?;
+    let ratio = wheelbase / (radius - 0.5 * track);
+    Some((-1. ..=1.).contains(&ratio).then(|| ratio.asin()))
+}
+
 /// Composite mass properties of a subsystem's bodies in its own frame, as
 /// the UpdateInertiaProperties of ChBalancer and ChAntirollBarRSD compute
 /// them: mass in kg, center of mass in m and inertia about it in kg·m², the
