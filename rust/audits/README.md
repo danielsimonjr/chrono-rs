@@ -23,7 +23,7 @@ item or a test that never names the item.
 | C++ folder | Headers | Entries | Open | N/A | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | src/chrono | 1 | 1 | 0 | 1 | 0 | — |
-| src/chrono/assets | 27 | 538 | 188 | 24 | 326 | 63.4% |
+| src/chrono/assets | 27 | 538 | 187 | 24 | 327 | 63.6% |
 | src/chrono/collision | 25 | 425 | 288 | 0 | 137 | 32.2% |
 | src/chrono/collision/bullet | 3 | 109 | 31 | 38 | 40 | 56.3% |
 | src/chrono/collision/multicore | 8 | 274 | 64 | 0 | 210 | 76.6% |
@@ -194,7 +194,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1523 | 30136 | 13308 | 2289 | 14539 | 52.2% |
+| **All folders** | 1523 | 30136 | 13307 | 2289 | 14540 | 52.2% |
 
 ## Entries by header
 
@@ -207,7 +207,7 @@ item or a test that never names the item.
 | [ChGlyphs.h](ChGlyphs.h.tsv) | 20 | 6 | 1 | 13 | 6 / 1 / 13 | 6 / 1 / 13 | 6 / 1 / 13 | 68.4% | 68.4% | 68.4% |
 | [ChTexture.h](ChTexture.h.tsv) | 14 | 3 | 1 | 10 | 3 / 1 / 10 | 3 / 1 / 10 | 3 / 1 / 10 | 76.9% | 76.9% | 76.9% |
 | [ChVisualBSDFType.h](ChVisualBSDFType.h.tsv) | 12 | 0 | 0 | 12 | 0 / 0 / 12 | 0 / 0 / 12 | 0 / 0 / 12 | 100.0% | 100.0% | 100.0% |
-| [ChVisualMaterial.h](ChVisualMaterial.h.tsv) | 72 | 3 | 0 | 69 | 2 / 0 / 70 | 3 / 0 / 69 | 2 / 0 / 70 | 97.2% | 95.8% | 97.2% |
+| [ChVisualMaterial.h](ChVisualMaterial.h.tsv) | 72 | 2 | 0 | 70 | 2 / 0 / 70 | 2 / 0 / 70 | 2 / 0 / 70 | 97.2% | 97.2% | 97.2% |
 | [ChVisualModel.h](ChVisualModel.h.tsv) | 30 | 13 | 2 | 15 | 12 / 2 / 16 | 12 / 2 / 16 | 13 / 2 / 15 | 57.1% | 57.1% | 53.6% |
 | [ChVisualShape.h](ChVisualShape.h.tsv) | 26 | 3 | 1 | 22 | 2 / 1 / 23 | 2 / 1 / 23 | 3 / 1 / 22 | 92.0% | 92.0% | 88.0% |
 | [ChVisualShapeBarrel.h](ChVisualShapeBarrel.h.tsv) | 17 | 2 | 1 | 14 | 2 / 1 / 14 | 2 / 1 / 14 | 2 / 1 / 14 | 87.5% | 87.5% | 87.5% |
@@ -1723,7 +1723,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30136 | 13308 | 2289 | 14539 | 10255 / 2293 / 17588 | 12002 / 2294 / 15840 | 12233 / 2307 / 15596 | 63.2% | 56.9% | 56.0% |
+| **All reviewed declarations** | 30136 | 13307 | 2289 | 14540 | 10255 / 2293 / 17588 | 12001 / 2294 / 15841 | 12233 / 2307 / 15596 | 63.2% | 56.9% | 56.0% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

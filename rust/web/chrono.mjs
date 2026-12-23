@@ -16503,6 +16503,17 @@ export async function createFunctionLaw(source) {
             check(other === null || handles.has(other));
             check(wasm.function_law_operand(handle, which, other === null ? 0 : handles.get(other)));
         };
+        // SetDuration of CONSTACC and SetWidth of FILLET3 refuse zero as the
+        // C++ messages ask; { compiled: true } accepts it, as the compiled
+        // C++ setters throw only for a negative value.
+        const compiledZero = setter => {
+            const documented = law[setter];
+            law[setter] = (value, { compiled = false } = {}) => {
+                check(typeof compiled === "boolean");
+                if (!compiled) return documented(value);
+                check(Number.isFinite(value) && wasm.function_law_set(handle, 20, value));
+            };
+        };
         if (type === "POLY") {
             law.getCoefficients = () => list(handle);
             law.setCoefficients = coefficients => {
@@ -16512,6 +16523,7 @@ export async function createFunctionLaw(source) {
                 check(wasm.function_law_set_coefficients(handle));
             };
         } else if (type === "CONSTACC") {
+            compiledZero("setDuration");
             law.setAccelerationPoints = (end, start) => pair(0)([end, start]);
         } else if (type === "SINE_STEP") {
             law.setFirstPoint = pair(0);
@@ -16519,6 +16531,7 @@ export async function createFunctionLaw(source) {
             law.getFirstPoint = () => [0, 1].map(f => wasm.function_law_get(handle, f));
             law.getSecondPoint = () => [2, 3].map(f => wasm.function_law_get(handle, f));
         } else if (type === "FILLET3") {
+            compiledZero("setWidth");
             law.setup = () => check(wasm.function_law_call(handle, 0));
             law.getCubic = () => list(handle);
         } else if (type === "INTERP") {
@@ -19525,7 +19538,7 @@ export async function createVisualMaterial(source) {
                 ambient: rgb(0), diffuse: rgb(3), specular: rgb(6), emissive: rgb(9), emissivePower: v[12],
                 specularExponent: v[13], opacity: v[14], illumination: v[15], fresnelExp: v[16], fresnelMax: v[17],
                 fresnelMin: v[18], roughness: v[19], metallic: v[20], anisotropy: v[21], specularWorkflow: v[22] === 1,
-                textureScale: v.slice(23, 25), classId: v[25], instanceId: v[26], bsdf: bsdfTypes[v[27]],
+                textureScale: v.slice(23, 25), classId: v[25], instanceId: v[26], bsdf: bsdfTypes[v[27]], useHapke: v[28] === 1,
                 hapke: { w: v[29], b: v[30], c: v[31], bs0: v[32], hs: v[33], phi: v[34], roughness: v[35] }, row: v,
             };
         },

@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 13921 | 1966 | 14249 | 50.6% |
-| Rust items | 10758 | 1970 | 17408 | 61.8% |
-| JavaScript items | 12602 | 1971 | 15563 | 55.3% |
-| Tests | 12797 | 1984 | 15355 | 54.5% |
+| Entries | 13307 | 2289 | 14540 | 52.2% |
+| Rust items | 10255 | 2293 | 17588 | 63.2% |
+| JavaScript items | 12001 | 2294 | 15841 | 56.9% |
+| Tests | 12233 | 2307 | 15596 | 56.0% |
 
 The audits of 1523 headers have 30136 entries.
 <!-- audits:end -->
@@ -203,7 +203,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [assets-data-shapes](tests/assets-data-shapes.csv) | 26 × 3/4/5/6/8/10/12/15/18 | ChVisualShape flags and material list (ignored SetMaterial indices), ChVisualShapeModelFile scales and OBJ, binary STL, ASCII STL (empty box: the C++ reads STL as binary; `bounding_box_compiled`), unknown and missing file boxes, ChVisualShapeLine defaults, names and the boxes of a Bézier line and a segment, ChVisualShapePath defaults, ChVisualShapeTriangleMesh flags, scale, modified vertices and boxes, ChCamera defaults, setters and a normalized and a zero up vector | [Rust](tests/assets_data_shapes.rs) · [Wasm](tests/assets_data_shapes.mjs) | [Generator](../src/tests/rust/assets-data-shapes.sh) |
 | [assets-material](tests/assets-material.csv) | 7 × 37 | Defaults of ChVisualMaterial, each setter with a value in range, the values its setters ignore, the clamps at both ends of each clamped range, the BSDF label and the Hapke parameters, in single precision | [Rust](tests/assets_material.rs) · [Wasm](tests/assets_material.mjs) | [Generator](../src/tests/rust/assets-material.sh) |
 | [assets-shapes](tests/assets-shapes.csv) | 29 × 4/5/6/7/8/9/10/11/12/13/14/15 | GetBoundingBox, the size getters and GetTypeAsString of the primitive visual shapes (box, sphere, ellipsoid, cylinder, capsule, cone, rounded box and cylinder, barrel with ends inside and outside its ellipse), the defaults of a visual shape and ReportUnsupported once per pair | [Rust](tests/assets_shapes.rs) · [Wasm](tests/assets_shapes.mjs) | [Generator](../src/tests/rust/assets-shapes.sh) |
-| [core-function-law](tests/core-function-law.csv) | 304 × 3/4/5/6/7/8/9/11 | Getters, setters, defaults, rejections and GetType of the ChFunction classes: Const, Ramp, Sine, Poly, Poly23, Poly345, Cycloidal, ConstAcc (clamped ramp ends), Fillet3 (stale cubic until Setup), SineStep, ConstJerk, Interp (AddPoint with overwrite, Reset and the lookup cursor at interior knots), Lambda, Mirror, Repeat, Operator, and the knot maps of the rotation B-spline and SQUAD | [Rust](tests/core_function_law.rs) · [Wasm](tests/core_function_law.mjs) | [Generator](../src/tests/rust/core-function-law.sh) |
+| [core-function-law](tests/core-function-law.csv) | 308 × 3/4/5/6/7/8/9/11 | Getters, setters, defaults, rejections and GetType of the ChFunction classes: Const, Ramp, Sine, Poly, Poly23, Poly345, Cycloidal, ConstAcc (clamped ramp ends), Fillet3 (stale cubic until Setup), SineStep, ConstJerk, Interp (AddPoint with overwrite, Reset and the lookup cursor at interior knots), Lambda, Mirror, Repeat, Operator, and the knot maps of the rotation B-spline and SQUAD | [Rust](tests/core_function_law.rs) · [Wasm](tests/core_function_law.mjs) | [Generator](../src/tests/rust/core-function-law.sh) |
 | [core-utils](tests/core-utils.csv) | 55 × 3/4/6/13/15/16/21/30 | The constants of ChConstants.h (CH_PI_3 one unit in the last place below π/3, as its literal), ChWrapAngle in both ranges at multiples of π and far from zero, ChClamp and ChClampValue with empty ranges, ChSignum of signed zeros, ChToUpper and ChToLower with non-ASCII bytes, PointLineDistance inside, before, after and along tiny and huge segments | [Rust](tests/core_utils.rs) · [Wasm](tests/core_utils.mjs) | [Generator](../src/tests/rust/core-utils.sh) |
 | [core-lambda](tests/core-lambda.csv) | 24 × 6 | User-defined values and nested forward differences | [Rust](tests/core_lambda.rs) · [Wasm](tests/core_lambda.mjs) | [#160](https://github.com/danielsimonjr/chrono_rs/pull/160) |
 | [core-operator](tests/core-operator.csv) | 104 × 6 | Ten operators, repetition, reflection and differentiation | [Rust](tests/core_operator.rs) · [Wasm](tests/core_operator.mjs) | [#160](https://github.com/danielsimonjr/chrono_rs/pull/160) |
@@ -1403,7 +1403,7 @@ expressions against Chrono with Eigen. Rust borrows scalar slices.
 JavaScript exposes typed views of a private Wasm allocation. Neither
 requires Eigen or depends on object layout.
 
-The [core reference tables](#reference-replays) contain 11732 samples from
+The [core reference tables](#reference-replays) contain 11736 samples from
 the repository C++ implementation. Each has a native Rust test and a
 JavaScript test using the compiled Wasm module. See the
 [public API](README.md#core-numerics) for limits. These checks use finite inputs. The 64 [single-precision cases](tests/core_single.rs)

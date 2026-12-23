@@ -219,7 +219,9 @@ pub extern "C" fn function_law_get(handle: u32, field: u32) -> f64 {
 }
 
 /// One setter with the field numbers of [function_law_get]. False, with the
-/// law unchanged, where the Rust setter rejects the value.
+/// law unchanged, where the Rust setter rejects the value. Field 20 is the
+/// compiled SetDuration of CONSTACC and the compiled SetWidth of FILLET3,
+/// which accept zero.
 #[no_mangle]
 pub extern "C" fn function_law_set(handle: u32, field: u32, value: f64) -> bool {
     with_law(handle, |law| match (law, field) {
@@ -247,6 +249,8 @@ pub extern "C" fn function_law_set(handle: u32, field: u32, value: f64) -> bool 
         (Law::Fillet3(f), 2) => f.set_end_val(value),
         (Law::Fillet3(f), 3) => f.set_start_der(value),
         (Law::Fillet3(f), 4) => f.set_end_der(value),
+        (Law::ConstAcc(f), 20) => f.set_duration_compiled(value),
+        (Law::Fillet3(f), 20) => f.set_width_compiled(value),
         (Law::Interp(f), 5) if value == 0. || value == 1. => {
             f.set_extrapolate(value == 1.);
             Some(())

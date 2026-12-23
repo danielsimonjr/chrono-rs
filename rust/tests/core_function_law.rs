@@ -220,20 +220,13 @@ fn rust_rows() -> Rows {
     let ca2 = ConstAccFunction::new(1.5, 0.2, 0.9, 3.).unwrap();
     r.values(8, 12, &acc(&ca2));
     r.samples(8, &XS, |x| ca2.sample(x));
-    // C++ accepts a zero duration against its own message; the port keeps
-    // the documented rule. Emit the C++ row so the rest of the table aligns.
+    // C++ accepts a zero duration against its own message ("should be
+    // greater than 0"); the port keeps the documented rule and gives the
+    // compiled one through set_duration_compiled.
     assert!(ca.set_duration(0.).is_none());
     assert_eq!(ca.duration(), 2.);
-    r.values(
-        8,
-        13,
-        &[
-            ca.displacement(),
-            ca.first_acceleration_end(),
-            ca.second_acceleration_start(),
-            0.,
-        ],
-    );
+    ca.set_duration_compiled(0.).unwrap();
+    r.values(8, 13, &acc(&ca));
 
     // 9 Fillet3Function
     let fil = |f: &Fillet3Function| {
@@ -259,6 +252,16 @@ fn rust_rows() -> Rows {
     r.samples(9, &[-0.5, 0., 2., 2.5], |x| fl.sample(x));
     r.reject(9, 2, fl.set_width(-1.));
     r.values(9, 3, &fil(&fl));
+    // A zero width: refused as documented, accepted as compiled.
+    let mut fz = Fillet3Function::default();
+    fz.set_start_val(1.).unwrap();
+    fz.set_end_val(3.).unwrap();
+    assert!(fz.set_width(0.).is_none());
+    fz.set_width_compiled(0.).unwrap();
+    assert!(fz.set_width_compiled(-1.).is_none());
+    r.values(9, 4, &[fz.width(), fz.start_val(), fz.end_val()]);
+    fz.setup();
+    r.samples(9, &[-0.5, 0., 0.5], |x| fz.sample(x));
 
     // 10 SineStepFunction
     let mut ss = SineStepFunction::new([1., 3.], [3., 1.]).unwrap();

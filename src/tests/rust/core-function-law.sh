@@ -208,6 +208,15 @@ int main() {
     samples(9, fl, {-0.5, 0., 2., 2.5});
     reject(9, 2, [&] { fl.SetWidth(-1.); });
     fil(3);
+    // Only a negative width throws. With a zero width Setup solves a singular
+    // system, but the samples at the ends do not read the cubic.
+    ChFunctionFillet3 fz;
+    fz.SetStartVal(1.);
+    fz.SetEndVal(3.);
+    fz.SetWidth(0.);
+    values(9, 4, {fz.GetWidth(), fz.GetStartVal(), fz.GetEndVal()});
+    fz.Setup();
+    samples(9, fz, {-0.5, 0., 0.5});
 
     // 10 ChFunctionSineStep
     ChFunctionSineStep ss({1., 3.}, {3., 1.});

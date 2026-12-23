@@ -463,6 +463,12 @@ impl ConstAccFunction {
     pub fn set_duration(&mut self, duration: f64) -> Option<()> {
         (duration.is_finite() && duration > 0.).then(|| self.duration = duration)
     }
+    /// SetDuration as compiled (ChFunctionConstAcc.cpp:108): only a
+    /// negative duration throws, so zero is accepted against the message
+    /// "Duration should be greater than 0". A sample then gives four NaNs.
+    pub fn set_duration_compiled(&mut self, duration: f64) -> Option<()> {
+        (duration.is_finite() && duration >= 0.).then(|| self.duration = duration)
+    }
     /// A fraction in `[0, 1]`; a value after the second ramp start is
     /// clamped to it, as in C++.
     pub fn set_first_acceleration_end(&mut self, fraction: f64) -> Option<()> {
@@ -555,6 +561,12 @@ impl Fillet3Function {
     /// width; a zero width makes its Setup solve a singular system.
     pub fn set_width(&mut self, width: f64) -> Option<()> {
         (width.is_finite() && width > 0.).then(|| self.width = width)
+    }
+    /// SetWidth as compiled (ChFunctionFillet3.cpp:74): only a negative
+    /// width throws. With a zero width a sample is the start value at and
+    /// below zero and the end value above it; the cubic is not finite.
+    pub fn set_width_compiled(&mut self, width: f64) -> Option<()> {
+        (width.is_finite() && width >= 0.).then(|| self.width = width)
     }
     pub fn width(&self) -> f64 {
         self.width

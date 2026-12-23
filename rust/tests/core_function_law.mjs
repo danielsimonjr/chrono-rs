@@ -123,10 +123,13 @@ ca2.setDuration(3);
 ca2.setAccelerationPoints(0.2, 0.9);
 values(8, 12, acc(ca2));
 sample(8, ca2, XS);
-// A zero duration: C++ accepts it against its message, the port refuses it.
+// A zero duration: C++ accepts it against its message, the port refuses it
+// by default and accepts it as compiled.
 assert.throws(() => ca.setDuration(0), RangeError);
 assert.equal(ca.getDuration(), 2);
-values(8, 13, [ca.getDisplacement(), ca.getFirstAccelerationEnd(), ca.getSecondAccelerationStart(), 0]);
+ca.setDuration(0, { compiled: true });
+values(8, 13, acc(ca));
+assert.throws(() => ca.setDuration(-1, { compiled: true }), RangeError);
 
 // 9 FILLET3
 const fil = f => [f.getWidth(), f.getStartVal(), f.getEndVal(), f.getStartDer(), f.getEndDer()];
@@ -149,6 +152,16 @@ const [c1, c2, c3, c4] = fl.getCubic();
 for (const [a, b] of [[c4, 1], [8 * c1 + 4 * c2 + 2 * c3 + c4, 3], [c3, 0.5], [12 * c1 + 4 * c2 + c3, -1]]) {
     assert.ok(Math.abs(a - b) < 1e-14, `${a} vs ${b}`);
 }
+// A zero width: refused as documented, accepted as compiled.
+const fz = laws.create("FILLET3");
+fz.setStartVal(1);
+fz.setEndVal(3);
+assert.throws(() => fz.setWidth(0), RangeError);
+fz.setWidth(0, { compiled: true });
+assert.throws(() => fz.setWidth(-1, { compiled: true }), RangeError);
+values(9, 4, [fz.getWidth(), fz.getStartVal(), fz.getEndVal()]);
+fz.setup();
+sample(9, fz, [-0.5, 0, 0.5]);
 
 // 10 SINE_STEP
 const ss = laws.sineStep([1, 3], [3, 1]);
