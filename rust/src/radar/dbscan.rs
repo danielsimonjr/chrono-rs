@@ -240,7 +240,7 @@ fn within(a: [f32; 3], b: [f32; 3], range: f32) -> bool {
 /// pair of their core points passes the test of `find_nearest`. A cluster
 /// takes the number of its first core point, as the seed order of the C++
 /// gives it. The tree of the C++ skips a point at exactly epsilon behind a
-/// splitting plane (`fabs(dx) < range` in Kdtree.cpp:157); the grid keeps it.
+/// splitting plane (`fabs(dx) < range` in Kdtree.cpp:156); the grid keeps it.
 fn grid(points: &[[f32; 3]], epsilon: f32, minimum: u32) -> Option<Vec<Vec<u32>>> {
     let n = points.len();
     let edge = f64::from(epsilon) / 2.;
