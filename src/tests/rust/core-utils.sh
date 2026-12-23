@@ -3,7 +3,8 @@
 # ChConstants and the helpers of ChUtils.h. Each row starts with a step:
 #   0: the fourteen constants; 1: angle, ChWrapAngle symmetric and not;
 #   2: value, min, max, ChClamp, ChClampValue; 3: x, ChSignum;
-#   4: case (0 ChToUpper, 1 ChToLower), then the bytes of the result.
+#   4: case (0 ChToUpper, 1 ChToLower), then the bytes of the result;
+#   5: B, A1, A2, PointLineDistance, u, in_segment.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono_core shared build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -18,6 +19,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/core/ChTypes.h"
 #include "chrono/utils/ChConstants.h"
 #include "chrono/utils/ChUtils.h"
+#include "chrono/utils/ChUtilsGeometry.h"
 #include <array>
 #include <cmath>
 #include <iomanip>
@@ -53,6 +55,20 @@ int main() {
                 std::cout << ',' << (int)b;
             std::cout << '\n';
         }
+    }
+    const double lines[][9] = {{1, 2, 3, 0, 0, 0, 4, 0, 0},       {-1, 0.5, 0, 0, 0, 0, 2, 2, 0},
+                               {5, 1, -2, 0, 0, 0, 2, 0, 0},      {0.3, 0.7, 0.1, 1, 1, 1, 1, 1, 1.5},
+                               {2, -3, 4, -1, 2, 0.5, 3, -2, 6},  {0, 0, 0, 1e-3, 2e-3, -1e-3, 1e3, -2e3, 5e2},
+                               {1, 1, 1, 0, 0, 0, 0, 0, 1e-150}, {4, 0, 0, 0, 0, 0, 4, 0, 0}};
+    for (auto& l : lines) {
+        double u;
+        bool in;
+        double d = utils::PointLineDistance(ChVector3d(l[0], l[1], l[2]), ChVector3d(l[3], l[4], l[5]),
+                                            ChVector3d(l[6], l[7], l[8]), u, in);
+        std::cout << 5;
+        for (double v : l)
+            std::cout << ',' << v;
+        std::cout << ',' << d << ',' << u << ',' << in << '\n';
     }
 }
 CPP

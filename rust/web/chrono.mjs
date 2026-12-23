@@ -16063,6 +16063,11 @@ export async function createMathUtils(source) {
         signum(x) { return wasm.math_signum(number(x)); },
         toUpper(text) { return changeCase(text, true); },
         toLower(text) { return changeCase(text, false); },
+        pointLineDistance(b, a1, a2) {
+            const v = [b, a1, a2].flatMap(p => (check(Array.isArray(p) && p.length === 3), p.map(number)));
+            const [dist, u, inSegment] = geometryResult(wasm, wasm.math_point_line_distance(...v));
+            return { dist, u, inSegment: inSegment === 1 };
+        },
     };
 }
 

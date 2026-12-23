@@ -1,6 +1,7 @@
 //! The constants of `chrono/utils/ChConstants.h` and the scalar and string
 //! helpers of `chrono/utils/ChUtils.h`, with the C++ results for every
 //! input: no panic for an empty range or a NaN.
+use super::Vec3;
 use std::f64::consts;
 
 /// CH_PI.
@@ -104,4 +105,39 @@ pub fn to_upper(text: &str) -> String {
 /// ChToLower: ASCII letters to lower case, other bytes kept.
 pub fn to_lower(text: &str) -> String {
     text.to_ascii_lowercase()
+}
+
+fn dot(a: Vec3, b: Vec3) -> f64 {
+    a.x * b.x + a.y * b.y + a.z * b.z
+}
+
+fn length(a: Vec3) -> f64 {
+    dot(a, a).sqrt()
+}
+
+/// PointLineDistance of ChUtilsGeometry.h: the distance from `b` to the
+/// line through `a1` and `a2`, the parameter `u` of the projection
+/// (0 at `a1`, 1 at `a2`) and whether it falls in the segment. As in C++
+/// a zero-length segment takes the X axis as its direction and gives an
+/// infinite or NaN `u`.
+pub fn point_line_distance(b: Vec3, a1: Vec3, a2: Vec3) -> (f64, f64, bool) {
+    let seg = Vec3::new(a2.x - a1.x, a2.y - a1.y, a2.z - a1.z);
+    let len = length(seg);
+    // ChVector3::Normalize falls back to the X axis below the smallest
+    // normal double, else scales by the reciprocal of the length.
+    let dir = if len < f64::MIN_POSITIVE {
+        Vec3::new(1., 0., 0.)
+    } else {
+        let s = 1. / len;
+        Vec3::new(seg.x * s, seg.y * s, seg.z * s)
+    };
+    let ab = Vec3::new(b.x - a1.x, b.y - a1.y, b.z - a1.z);
+    let proj = dot(ab, dir);
+    let dist = length(Vec3::new(
+        ab.x - proj * dir.x,
+        ab.y - proj * dir.y,
+        ab.z - proj * dir.z,
+    ));
+    let u = proj / len;
+    (dist, u, (0.0..=1.0).contains(&u))
 }

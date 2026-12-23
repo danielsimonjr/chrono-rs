@@ -9997,7 +9997,8 @@ console.log(move.evaluate(2.5)); // X position 5.5 and X velocity -1
   C++ literal, one unit in the last place below `FRAC_PI_3`) and the
   helpers of ChUtils.h: `clamp` and `clamp_value` accept an empty range
   and a NaN like ChClamp, `signum`, `wrap_angle(angle, symmetric)`,
-  `to_upper` and `to_lower`. `await createMathUtils(source)` exposes
+  `to_upper`, `to_lower`, and `point_line_distance` of ChUtilsGeometry.h.
+  `await createMathUtils(source)` exposes
   `constants` and the same helpers. The replay core-utils checks them to
   the bit.
 - `functions::sample` and `createFunctionLambda(source, f)` compute

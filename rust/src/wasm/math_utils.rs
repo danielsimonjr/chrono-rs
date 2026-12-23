@@ -1,6 +1,9 @@
 //! ChConstants and the helpers of ChUtils.h for JavaScript.
 use super::geometry::{DATA, INPUT};
-use crate::math::utils::{clamp, signum, to_lower, to_upper, wrap_angle, CONSTANTS};
+use crate::math::{
+    utils::{clamp, point_line_distance, signum, to_lower, to_upper, wrap_angle, CONSTANTS},
+    Vec3,
+};
 
 /// Writes the fourteen constants of ChConstants.h and returns their count.
 #[no_mangle]
@@ -51,4 +54,27 @@ pub extern "C" fn math_change_case(upper: bool) -> u32 {
         *bytes = out.into_bytes();
         n
     })
+}
+
+/// PointLineDistance of ChUtilsGeometry.h: writes distance, u and
+/// in_segment (1 or 0); returns 3.
+#[no_mangle]
+pub extern "C" fn math_point_line_distance(
+    bx: f64,
+    by: f64,
+    bz: f64,
+    ax: f64,
+    ay: f64,
+    az: f64,
+    cx: f64,
+    cy: f64,
+    cz: f64,
+) -> usize {
+    let (d, u, inside) = point_line_distance(
+        Vec3::new(bx, by, bz),
+        Vec3::new(ax, ay, az),
+        Vec3::new(cx, cy, cz),
+    );
+    DATA.with(|data| data.replace(vec![d, u, f64::from(u8::from(inside))]));
+    3
 }

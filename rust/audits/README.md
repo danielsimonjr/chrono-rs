@@ -504,7 +504,7 @@ item or a test that never names the item.
 | [ChUtilsChaseCamera.h](ChUtilsChaseCamera.h.tsv) | 23 | 0 | 1 | 0 | 0 |
 | [ChUtilsCreators.h](ChUtilsCreators.h.tsv) | 23 | 15 | 23 | 15 | 0 |
 | [ChUtilsGenerators.h](ChUtilsGenerators.h.tsv) | 38 | 38 | 38 | 38 | 0 |
-| [ChUtilsGeometry.h](ChUtilsGeometry.h.tsv) | 10 | 5 | 6 | 6 | 0 |
+| [ChUtilsGeometry.h](ChUtilsGeometry.h.tsv) | 10 | 4 | 5 | 5 | 0 |
 | [ChUtilsSamplers.h](ChUtilsSamplers.h.tsv) | 45 | 19 | 25 | 18 | 0 |
 | [ChValidation.h](ChValidation.h.tsv) | 33 | 2 | 12 | 2 | 0 |
 | [ChApiCASCADE.h](ChApiCASCADE.h.tsv) | 1 | 1 | 1 | 1 | 0 |
@@ -1441,7 +1441,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27699 | 10508 | 12187 | 11736 | 2381 |
+| **All reviewed declarations** | 27699 | 10483 | 12162 | 11696 | 2381 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

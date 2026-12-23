@@ -1,7 +1,11 @@
 //! ChConstants and the helpers of ChUtils.h against
 //! src/tests/rust/core-utils.sh, to the bit.
-use chrono_rs::math::utils::{
-    clamp, clamp_value, signum, to_lower, to_upper, wrap_angle, CONSTANTS, RPM_TO_RAD_S, TWO_PI,
+use chrono_rs::math::{
+    utils::{
+        clamp, clamp_value, point_line_distance, signum, to_lower, to_upper, wrap_angle, CONSTANTS,
+        RPM_TO_RAD_S, TWO_PI,
+    },
+    Vec3,
 };
 
 const TABLE: &str = include_str!("core-utils.csv");
@@ -12,7 +16,7 @@ fn same(a: f64, e: f64) -> bool {
 
 #[test]
 fn utils_match_chrono() {
-    let mut counts = [0; 5];
+    let mut counts = [0; 6];
     for line in TABLE.lines() {
         let v: Vec<f64> = line.split(',').map(|x| x.parse().unwrap()).collect();
         let step = v[0] as usize;
@@ -35,6 +39,12 @@ fn utils_match_chrono() {
                 assert!(same(x, v[5]), "{line}");
             }
             3 => assert_eq!(signum(v[1]) as f64, v[2], "{line}"),
+            5 => {
+                let p = |i: usize| Vec3::new(v[i], v[i + 1], v[i + 2]);
+                let (d, u, inside) = point_line_distance(p(1), p(4), p(7));
+                assert!(same(d, v[10]) && same(u, v[11]), "{line}: {d} {u}");
+                assert_eq!(inside as u8 as f64, v[12], "{line}");
+            }
             _ => {
                 let inputs = [
                     "Chrono Engine 9.0_x",
@@ -53,7 +63,7 @@ fn utils_match_chrono() {
             }
         }
     }
-    assert_eq!(counts, [1, 22, 11, 7, 6]);
+    assert_eq!(counts, [1, 22, 11, 7, 6, 8]);
 }
 
 #[test]
@@ -66,4 +76,9 @@ fn edge_inputs() {
     assert_eq!(wrap_angle(-TWO_PI, false), -0.0 + 0.0);
     assert_eq!(RPM_TO_RAD_S * 60.0, TWO_PI);
     assert_eq!(to_upper(""), "");
+    // A zero-length segment takes the X axis, so u is infinite.
+    let a = Vec3::new(1., 1., 1.);
+    let (d, u, inside) = point_line_distance(Vec3::new(0.3, 0.7, 0.1), a, a);
+    assert_eq!((u, inside), (f64::NEG_INFINITY, false));
+    assert!(d > 0.);
 }
