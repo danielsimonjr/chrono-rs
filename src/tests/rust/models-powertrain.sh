@@ -71,6 +71,20 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_models/vehicle/jeep/Cherokee_EngineSimpleMap.h"
 #include "chrono_models/vehicle/sedan/Sedan_AutomaticTransmissionSimpleMap.h"
 #include "chrono_models/vehicle/sedan/Sedan_EngineSimpleMap.h"
+#include "chrono_models/vehicle/hmmwv/powertrain/HMMWV_EngineSimple.h"
+#include "chrono_models/vehicle/man/powertrain/MAN_5t_AutomaticTransmissionSimple.h"
+#include "chrono_models/vehicle/man/powertrain/MAN_5t_AutomaticTransmissionSimpleMap.h"
+#include "chrono_models/vehicle/man/powertrain/MAN_5t_EngineSimple.h"
+#include "chrono_models/vehicle/man/powertrain/MAN_5t_EngineSimpleMap.h"
+#include "chrono_models/vehicle/man/powertrain/MAN_7t_AutomaticTransmissionSimple.h"
+#include "chrono_models/vehicle/man/powertrain/MAN_7t_AutomaticTransmissionSimpleMap.h"
+#include "chrono_models/vehicle/man/powertrain/MAN_7t_EngineSimple.h"
+#include "chrono_models/vehicle/man/powertrain/MAN_7t_EngineSimpleMap.h"
+#include "chrono_models/vehicle/mrole/powertrain/mrole_AutomaticTransmissionSimpleMap.h"
+#include "chrono_models/vehicle/mrole/powertrain/mrole_EngineSimple.h"
+#include "chrono_models/vehicle/mrole/powertrain/mrole_EngineSimpleMap.h"
+#include "chrono_models/vehicle/uaz/UAZBUS_AutomaticTransmissionSimpleMap.h"
+#include "chrono_models/vehicle/uaz/UAZBUS_EngineSimpleMap.h"
 
 using namespace chrono;
 using namespace chrono::vehicle;
@@ -165,6 +179,23 @@ int main(int, char** argv) {
          "Cherokee_EngineSimpleMap", "Cherokee_AutomaticTransmissionSimpleMap");
     pair("sedan", sedan::Sedan_EngineSimpleMap("e"), sedan::Sedan_AutomaticTransmissionSimpleMap("t"),
          "Sedan_EngineSimpleMap", "Sedan_AutomaticTransmissionSimpleMap");
+    // Block of the HMMWV, MAN, mrole and UAZBUS pairs.
+    pair("hmmwv", hmmwv::HMMWV_EngineSimple("e"), hmmwv::HMMWV_AutomaticTransmissionSimpleMap("t"),
+         "HMMWV_EngineSimple", "HMMWV_AutomaticTransmissionSimpleMap");
+    pair("man", man::MAN_5t_EngineSimpleMap("e"), man::MAN_5t_AutomaticTransmissionSimpleMap("t"),
+         "MAN_5t_EngineSimpleMap", "MAN_5t_AutomaticTransmissionSimpleMap");
+    pair("man", man::MAN_5t_EngineSimple("e"), man::MAN_5t_AutomaticTransmissionSimple("t"), "MAN_5t_EngineSimple",
+         "MAN_5t_AutomaticTransmissionSimple");
+    pair("man", man::MAN_7t_EngineSimpleMap("e"), man::MAN_7t_AutomaticTransmissionSimpleMap("t"),
+         "MAN_7t_EngineSimpleMap", "MAN_7t_AutomaticTransmissionSimpleMap");
+    pair("man", man::MAN_7t_EngineSimple("e"), man::MAN_7t_AutomaticTransmissionSimple("t"), "MAN_7t_EngineSimple",
+         "MAN_7t_AutomaticTransmissionSimple");
+    pair("mrole", mrole::mrole_EngineSimpleMap("e"), mrole::mrole_AutomaticTransmissionSimpleMap("t"),
+         "mrole_EngineSimpleMap", "mrole_AutomaticTransmissionSimpleMap");
+    pair("mrole", mrole::mrole_EngineSimple("e"), mrole::mrole_AutomaticTransmissionSimpleMap("t"),
+         "mrole_EngineSimple", "mrole_AutomaticTransmissionSimpleMap");
+    pair("uaz", uaz::UAZBUS_EngineSimpleMap("e"), uaz::UAZBUS_AutomaticTransmissionSimpleMap("t"),
+         "UAZBUS_EngineSimpleMap", "UAZBUS_AutomaticTransmissionSimpleMap");
     std::remove((dir + "/engine.json").c_str());
     std::remove((dir + "/transmission.json").c_str());
     if (!table || !csv || !trip || !shift)
@@ -180,7 +211,11 @@ for class in artcar/ARTcar_{EngineSimpleMap,AutomaticTransmissionSimpleMap} \
     gclass/G500_{EngineSimpleMap,AutomaticTransmissionSimpleMap} \
     generic/powertrain/Generic_{EngineSimple,EngineSimpleMap,AutomaticTransmissionSimpleMap} \
     hmmwv/powertrain/HMMWV_{EngineSimpleMap,AutomaticTransmissionSimpleMap} \
-    jeep/Cherokee_{EngineSimpleMap,AutomaticTransmissionSimpleMap} sedan/Sedan_{EngineSimpleMap,AutomaticTransmissionSimpleMap}; do
+    jeep/Cherokee_{EngineSimpleMap,AutomaticTransmissionSimpleMap} sedan/Sedan_{EngineSimpleMap,AutomaticTransmissionSimpleMap} \
+    hmmwv/powertrain/HMMWV_EngineSimple man/powertrain/MAN_{5t,7t}_{EngineSimple,EngineSimpleMap} \
+    man/powertrain/MAN_{5t,7t}_{AutomaticTransmissionSimple,AutomaticTransmissionSimpleMap} \
+    mrole/powertrain/mrole_{EngineSimple,EngineSimpleMap,AutomaticTransmissionSimpleMap} \
+    uaz/UAZBUS_{EngineSimpleMap,AutomaticTransmissionSimpleMap}; do
     sources+=("$models/$class.cpp")
 done
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -fno-access-control \

@@ -12,7 +12,7 @@
 //! models-tracked-shafts.csv: the parameters of the shaft classes (inertias, the
 //! torque and losses maps, the gears, the shift speeds and latency, the torque
 //! converter maps), against the [ShaftPowertrainSpec] read from the M113 and
-//! Marder pairs, which combines the motorshaft and housing inertias of the
+//! Marder pairs and the wheeled HMMWV and mrole pairs, which combines the motorshaft and housing inertias of the
 //! engine and the gearbox. The spec keeps its fields private; the replay reads
 //! its numbers from the `Debug` text, in declaration order.
 //!
@@ -123,10 +123,11 @@ fn tracked_shaft_powertrains_match_cpp() {
         .lines()
         .map(|l| l.split(',').map(|v| v.parse().unwrap()).collect())
         .collect();
-    assert_eq!(rows.len(), 4);
+    assert_eq!(rows.len(), 8);
     let rpm = std::f64::consts::TAU / 60.;
     let mut worst = 0_f64;
-    for (pair, prefix) in ["M113", "Marder"].iter().enumerate() {
+    // The tracked pairs, then the block of the wheeled HMMWV and mrole pairs.
+    for (pair, prefix) in ["M113", "Marder", "HMMWV", "mrole"].iter().enumerate() {
         let (e, t) = (&rows[2 * pair][1..], &rows[2 * pair + 1][1..]);
         assert_eq!(rows[2 * pair][0] as usize, 2 * pair);
         let mut at = 2;

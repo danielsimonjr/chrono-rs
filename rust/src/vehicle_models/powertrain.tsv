@@ -136,3 +136,87 @@ sedan	Sedan_AutomaticTransmissionSimpleMap	Template	s	AutomaticTransmissionSimpl
 sedan	Sedan_AutomaticTransmissionSimpleMap	Gear Box|Reverse Gear Ratio	n	-0.30003000300030003
 sedan	Sedan_AutomaticTransmissionSimpleMap	Gear Box|Forward Gear Ratios	v	0.26469031233456858,0.48899755501222497,0.78369905956112851,1.0626992561105209,1.2755102040816326,1.4992503748125936
 sedan	Sedan_AutomaticTransmissionSimpleMap	Gear Box|Shift Points Map RPM	t	1000,4000,1200,4500,1400,4500,1600,4500,1800,4500,2000,4500
+hmmwv	HMMWV_EngineSimple	Name	s	HMMWV_EngineSimple
+hmmwv	HMMWV_EngineSimple	Type	s	Engine
+hmmwv	HMMWV_EngineSimple	Template	s	EngineSimple
+hmmwv	HMMWV_EngineSimple	Maximum Engine Torque	n	330
+hmmwv	HMMWV_EngineSimple	Maximum Engine Power	n	110000
+hmmwv	HMMWV_EngineSimple	Maximum Engine Speed	n	10000
+man	MAN_5t_EngineSimpleMap	Name	s	MAN_5t_EngineSimpleMap
+man	MAN_5t_EngineSimpleMap	Type	s	Engine
+man	MAN_5t_EngineSimpleMap	Template	s	EngineSimpleMap
+man	MAN_5t_EngineSimpleMap	Maximal Engine Speed RPM	n	2300
+man	MAN_5t_EngineSimpleMap	Map Full Throttle	t	-100,0,0,200,400,300,800,600,985.22000000000003,759.92999999999995,1047.46,828.30999999999995,1115.0599999999999,889.74000000000001,1164.9300000000001,914.07000000000005,1211.27,925.65999999999997,1255.8399999999999,930.29999999999995,1320.03,933.76999999999998,1389.5700000000002,936.09000000000003,1450.2,936.09000000000003,1539.3599999999999,936.09000000000003,1589.3,936.09000000000003,1673.1099999999999,933.76999999999998,1739.0999999999999,930.29999999999995,1797.97,922.19000000000005,1849.71,912.90999999999997,1896.0999999999999,902.48000000000002,1937.1400000000001,892.04999999999995,1976.4100000000001,879.29999999999995,2021.03,863.08000000000004,2054.9499999999998,846.85000000000002,2094.2199999999998,831.78999999999996,2129.9299999999998,815.55999999999995,2156.71,802.80999999999995,2195.9899999999998,786.59000000000003,2226.3299999999999,773.84000000000003,2254.8899999999999,763.40999999999997,2297.73,747.19000000000005,2300,-100
+man	MAN_5t_EngineSimpleMap	Map Zero Throttle	t	-100,0,0,0,100,0,400,-27.116,600,-27.116,800,-27.116,1000,-27.116,1200,-27.116,1400,-27.116,1600,-27.116,1800,-40.673999999999999,2000,-40.673999999999999,2100,-54.231999999999999,2300,-135.57999999999998,2500,-203.36999999999998
+man	MAN_5t_AutomaticTransmissionSimpleMap	Name	s	MAN_5t_AutomaticTransmissionSimpleMap
+man	MAN_5t_AutomaticTransmissionSimpleMap	Type	s	Transmission
+man	MAN_5t_AutomaticTransmissionSimpleMap	Template	s	AutomaticTransmissionSimpleMap
+man	MAN_5t_AutomaticTransmissionSimpleMap	Gear Box|Reverse Gear Ratio	n	-0.16700000000000001
+man	MAN_5t_AutomaticTransmissionSimpleMap	Gear Box|Forward Gear Ratios	v	0.157,0.27500000000000002,0.41499999999999998,0.58799999999999997,0.78700000000000003,1
+man	MAN_5t_AutomaticTransmissionSimpleMap	Gear Box|Shift Points Map RPM	t	1000,2200,1000,2200,1000,2200,1000,2200,1000,2200,1000,2200
+man	MAN_5t_EngineSimple	Name	s	MAN_5t_EngineSimple
+man	MAN_5t_EngineSimple	Type	s	Engine
+man	MAN_5t_EngineSimple	Template	s	EngineSimple
+man	MAN_5t_EngineSimple	Maximum Engine Torque	n	890
+man	MAN_5t_EngineSimple	Maximum Engine Power	n	188000
+man	MAN_5t_EngineSimple	Maximum Engine Speed	n	10000
+man	MAN_5t_AutomaticTransmissionSimple	Name	s	MAN_5t_AutomaticTransmissionSimple
+man	MAN_5t_AutomaticTransmissionSimple	Type	s	Transmission
+man	MAN_5t_AutomaticTransmissionSimple	Template	s	AutomaticTransmissionSimpleMap
+man	MAN_5t_AutomaticTransmissionSimple	Gear Box|Reverse Gear Ratio	n	-0.16700000000000001
+man	MAN_5t_AutomaticTransmissionSimple	Gear Box|Forward Gear Ratios	v	0.157
+man	MAN_5t_AutomaticTransmissionSimple	Gear Box|Shift Points Map RPM	t	
+man	MAN_7t_EngineSimpleMap	Name	s	MAN_7t_EngineSimpleMap
+man	MAN_7t_EngineSimpleMap	Type	s	Engine
+man	MAN_7t_EngineSimpleMap	Template	s	EngineSimpleMap
+man	MAN_7t_EngineSimpleMap	Maximal Engine Speed RPM	n	2300
+man	MAN_7t_EngineSimpleMap	Map Full Throttle	t	-100,0,0,300,400,500,800,700,981.97000000000003,991.66999999999996,1030.6500000000001,1184.72,1073.9300000000001,1305.5599999999999,1124.4100000000001,1383.3299999999999,1198.3399999999999,1426.3900000000001,1268.6500000000001,1440.28,1355.2000000000003,1445.8299999999999,1459.78,1445.8299999999999,1564.3599999999999,1447.22,1676.1400000000001,1447.22,1777.1200000000001,1437.5,1910.54,1401.3900000000001,1980.8599999999999,1370.8299999999999,2065.5999999999999,1318.0599999999999,2134.1199999999999,1261.1099999999999,2186.4099999999999,1208.3299999999999,2231.48,1163.8900000000001,2350,-500
+man	MAN_7t_EngineSimpleMap	Map Zero Throttle	t	-100,0,0,0,100,0,400,-27.116,600,-27.116,800,-27.116,1000,-27.116,1200,-27.116,1400,-27.116,1600,-27.116,1800,-40.673999999999999,2000,-40.673999999999999,2100,-54.231999999999999,2300,-135.57999999999998,2500,-203.36999999999998
+man	MAN_7t_AutomaticTransmissionSimpleMap	Name	s	MAN_7t_AutomaticTransmissionSimpleMap
+man	MAN_7t_AutomaticTransmissionSimpleMap	Type	s	Transmission
+man	MAN_7t_AutomaticTransmissionSimpleMap	Template	s	AutomaticTransmissionSimpleMap
+man	MAN_7t_AutomaticTransmissionSimpleMap	Gear Box|Reverse Gear Ratio	n	-0.089525515
+man	MAN_7t_AutomaticTransmissionSimpleMap	Gear Box|Forward Gear Ratios	v	0.076999999999999999,0.11799999999999999,0.16200000000000001,0.221,0.28299999999999997,0.41599999999999998,0.57299999999999995,0.78000000000000003,1
+man	MAN_7t_AutomaticTransmissionSimpleMap	Gear Box|Shift Points Map RPM	t	1000,2200,1000,2200,1000,2200,1000,2200,1000,2200,1000,2200,1000,2200,1000,2200,1000,2200
+man	MAN_7t_EngineSimple	Name	s	MAN_7t_EngineSimple
+man	MAN_7t_EngineSimple	Type	s	Engine
+man	MAN_7t_EngineSimple	Template	s	EngineSimple
+man	MAN_7t_EngineSimple	Maximum Engine Torque	n	1300
+man	MAN_7t_EngineSimple	Maximum Engine Power	n	235000
+man	MAN_7t_EngineSimple	Maximum Engine Speed	n	10000
+man	MAN_7t_AutomaticTransmissionSimple	Name	s	MAN_7t_AutomaticTransmissionSimple
+man	MAN_7t_AutomaticTransmissionSimple	Type	s	Transmission
+man	MAN_7t_AutomaticTransmissionSimple	Template	s	AutomaticTransmissionSimpleMap
+man	MAN_7t_AutomaticTransmissionSimple	Gear Box|Reverse Gear Ratio	n	-0.16700000000000001
+man	MAN_7t_AutomaticTransmissionSimple	Gear Box|Forward Gear Ratios	v	0.157
+man	MAN_7t_AutomaticTransmissionSimple	Gear Box|Shift Points Map RPM	t	
+mrole	mrole_EngineSimpleMap	Name	s	mrole_EngineSimpleMap
+mrole	mrole_EngineSimpleMap	Type	s	Engine
+mrole	mrole_EngineSimpleMap	Template	s	EngineSimpleMap
+mrole	mrole_EngineSimpleMap	Maximal Engine Speed RPM	n	2400
+mrole	mrole_EngineSimpleMap	Map Full Throttle	t	-100,600,702.25999999999999,700,1099,2044,1158,2149,1207,2250,1233,2350,1263,2450,1300,2545,1352,2628,1403,2683,1499,2702,1628,2683,1757,2650,1901,2569,2004,2472,2099,2386,2195,2298,2323,2154,2450,-1000
+mrole	mrole_EngineSimpleMap	Map Zero Throttle	t	-100.00023384349969,0,800.00187074799749,-20,1000.0023384349969,-20,1200.0028061219962,-30,1400.0032738089956,-30,1600.003741495995,-30,1800.0042091829944,-40,2000.0046768699938,-50,2199.9955952604078,-70,2399.9960629474067,-100,2699.9967644779058,-800
+mrole	mrole_AutomaticTransmissionSimpleMap	Name	s	mrole_AutomaticTransmissionSimpleMap
+mrole	mrole_AutomaticTransmissionSimpleMap	Type	s	Transmission
+mrole	mrole_AutomaticTransmissionSimpleMap	Template	s	AutomaticTransmissionSimpleMap
+mrole	mrole_AutomaticTransmissionSimpleMap	Gear Box|Reverse Gear Ratio	n	-0.20000000000000001
+mrole	mrole_AutomaticTransmissionSimpleMap	Gear Box|Forward Gear Ratios	v	0.17080000000000001,0.27910000000000001,0.42180000000000001,0.62229999999999996,1.0173000000000001,1.5361
+mrole	mrole_AutomaticTransmissionSimpleMap	Gear Box|Shift Points Map RPM	t	1000,2226,1000,2225,1000,2210,1000,2226,1000,2225,1000,2400
+mrole	mrole_EngineSimple	Name	s	mrole_EngineSimple
+mrole	mrole_EngineSimple	Type	s	Engine
+mrole	mrole_EngineSimple	Template	s	EngineSimple
+mrole	mrole_EngineSimple	Maximum Engine Torque	n	2400
+mrole	mrole_EngineSimple	Maximum Engine Power	n	530000
+mrole	mrole_EngineSimple	Maximum Engine Speed	n	10000
+uaz	UAZBUS_EngineSimpleMap	Name	s	UAZBUS_EngineSimpleMap
+uaz	UAZBUS_EngineSimpleMap	Type	s	Engine
+uaz	UAZBUS_EngineSimpleMap	Template	s	EngineSimpleMap
+uaz	UAZBUS_EngineSimpleMap	Maximal Engine Speed RPM	n	3900
+uaz	UAZBUS_EngineSimpleMap	Map Full Throttle	t	-95.492965855137214,104.65612648221348,736.54652540894313,174.42687747035581,987.66401357229211,182.7272727272728,1238.6762202128491,189.84189723320162,1500.2376354371586,195.77075098814234,1724.4030537657691,200.51383399209493,1980.5319424140143,205.25691699604749,2188.5050625372241,207.62845849802375,2348.3645267445136,208.10276679841903,2492.0316927464028,206.20553359683799,2737.0849651969356,206.20553359683799,2992.7927277540134,206.20553359683799,3189.9218510296519,206.44268774703562,3487.9527857490921,203.12252964426881,3684.7450081517959,199.5652173913044,3908.0471179935125,194.58498023715421,4100,-100,4200,-200
+uaz	UAZBUS_EngineSimpleMap	Map Zero Throttle	t	-95.492965855137214,0,95.492965855137214,0,736.54652540894313,-10,987.66401357229211,-10,1500.2376354371586,-15,1980.5319424140143,-15,2348.3645267445136,-15,2737.0849651969356,-20,3189.9218510296519,-20,3684.7450081517959,-30,3908.0471179935125,-100
+uaz	UAZBUS_AutomaticTransmissionSimpleMap	Name	s	UAZBUS_AutomaticTransmissionSimpleMap
+uaz	UAZBUS_AutomaticTransmissionSimpleMap	Type	s	Transmission
+uaz	UAZBUS_AutomaticTransmissionSimpleMap	Template	s	AutomaticTransmissionSimpleMap
+uaz	UAZBUS_AutomaticTransmissionSimpleMap	Gear Box|Reverse Gear Ratio	n	-0.19142419601837671
+uaz	UAZBUS_AutomaticTransmissionSimpleMap	Gear Box|Forward Gear Ratios	v	0.12499125061245715,0.24248302618816686,0.37864445285876563,0.63291139240506322,1
+uaz	UAZBUS_AutomaticTransmissionSimpleMap	Gear Box|Shift Points Map RPM	t	1000,3000.0000000000005,1000,3700,1000,3700,1000,3700,1000,3700

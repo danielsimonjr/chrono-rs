@@ -44,8 +44,10 @@ console.log(`tracked powertrains: ${rows.length} rows, largest relative error ${
 // The shaft classes of models-tracked-shafts.csv: their maps and gears in the descriptions, then each pair installed.
 const shaftRows = (await readFile(new URL("models-tracked-shafts.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
-assert.equal(shaftRows.length, 4);
-for (const [k, prefix] of ["M113", "Marder"].entries()) {
+assert.equal(shaftRows.length, 8);
+// The tracked pairs, then the block of the wheeled HMMWV and mrole pairs.
+const shaftModels = ["M113", "Marder", "HMMWV", "mrole"];
+for (const [k, prefix] of shaftModels.entries()) {
     const e = JSON.parse(models.json(`${prefix}_EngineShafts`)), r = shaftRows[2 * k];
     assert.deepEqual([e["Motor Block Inertia"], e["Motorshaft Inertia"], e["Torque Map"].length], r.slice(1, 4));
     const t = JSON.parse(models.json(`${prefix}_AutomaticTransmissionShafts`)), q = shaftRows[2 * k + 1];
@@ -53,7 +55,7 @@ for (const [k, prefix] of ["M113", "Marder"].entries()) {
         t["Driveshaft Inertia"], t["Gear Box"]["Reverse Gear Ratio"], t["Gear Box"]["Forward Gear Ratios"].length,
         ...t["Gear Box"]["Forward Gear Ratios"]], q.slice(1, 7 + q[6]));
 }
-for (const prefix of ["M113", "Marder"]) {
+for (const prefix of shaftModels) {
     const system = await createShaftCoupledSystem(module);
     const chassis = system.world.addBody({ fixed: true });
     const drive = system.train.addShaft({ inertia: 5 });

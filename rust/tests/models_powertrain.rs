@@ -1,6 +1,7 @@
 //! Replay of the EngineSimpleMap, EngineSimple and
 //! AutomaticTransmissionSimpleMap classes of the ARTcar, BMW E90, CityBus,
-//! FEDA, Gator, G500, Generic, HMMWV, Jeep Cherokee and Sedan models in a
+//! FEDA, Gator, G500, Generic, HMMWV, Jeep Cherokee, Sedan, MAN, mrole and
+//! UAZBUS models in a
 //! ChPowertrainAssembly. Generator: src/tests/rust/models-powertrain.sh.
 //! Columns: variant (the engine and transmission pairs of [VARIANTS]), step, drive mode (0 forward, 1 neutral, 2 reverse), throttle,
 //! driveshaft speed [rad/s], then gear, gear ratio, motorshaft speed [rad/s],
@@ -21,10 +22,10 @@ use chrono_rs::{
 const COLUMNS: usize = 10;
 /// Forward gear changes in models-powertrain-shift.csv, as the C++ rows give
 /// them (the gear of every row is also compared).
-const SHIFTS: usize = 108;
+const SHIFTS: usize = 172;
 const TOLERANCE: f64 = 1e-11;
 /// Engine and transmission classes of each variant, in the order of the generator.
-const VARIANTS: [(&str, &str); 12] = [
+const VARIANTS: [(&str, &str); 20] = [
     (
         "ARTcar_EngineSimpleMap",
         "ARTcar_AutomaticTransmissionSimpleMap",
@@ -69,6 +70,27 @@ const VARIANTS: [(&str, &str); 12] = [
     (
         "Sedan_EngineSimpleMap",
         "Sedan_AutomaticTransmissionSimpleMap",
+    ),
+    // Block of the HMMWV, MAN, mrole and UAZBUS pairs.
+    ("HMMWV_EngineSimple", "HMMWV_AutomaticTransmissionSimpleMap"),
+    (
+        "MAN_5t_EngineSimpleMap",
+        "MAN_5t_AutomaticTransmissionSimpleMap",
+    ),
+    ("MAN_5t_EngineSimple", "MAN_5t_AutomaticTransmissionSimple"),
+    (
+        "MAN_7t_EngineSimpleMap",
+        "MAN_7t_AutomaticTransmissionSimpleMap",
+    ),
+    ("MAN_7t_EngineSimple", "MAN_7t_AutomaticTransmissionSimple"),
+    (
+        "mrole_EngineSimpleMap",
+        "mrole_AutomaticTransmissionSimpleMap",
+    ),
+    ("mrole_EngineSimple", "mrole_AutomaticTransmissionSimpleMap"),
+    (
+        "UAZBUS_EngineSimpleMap",
+        "UAZBUS_AutomaticTransmissionSimpleMap",
     ),
 ];
 
@@ -135,14 +157,17 @@ fn replay(text: &str, expected: &[usize]) -> usize {
 fn model_powertrains_match_cpp() {
     // The sweep shifts up and down through the forward gears of every box.
     let all: Vec<usize> = (0..VARIANTS.len()).collect();
-    assert_eq!(replay(include_str!("models-powertrain.csv"), &all), 212);
+    assert_eq!(replay(include_str!("models-powertrain.csv"), &all), 337);
 }
 
 #[test]
 fn model_shift_points_match_cpp() {
     // Every upshift and downshift of each gearbox; the one-gear boxes of
-    // ARTcar and Gator_AutomaticTransmissionSimple (variants 0 and 4) have none.
-    let shifting: Vec<usize> = (0..VARIANTS.len()).filter(|&v| v != 0 && v != 4).collect();
+    // ARTcar, Gator_AutomaticTransmissionSimple, MAN_5t_AutomaticTransmissionSimple
+    // and MAN_7t_AutomaticTransmissionSimple (variants 0, 4, 14 and 16) have none.
+    let shifting: Vec<usize> = (0..VARIANTS.len())
+        .filter(|v| ![0, 4, 14, 16].contains(v))
+        .collect();
     assert_eq!(
         replay(include_str!("models-powertrain-shift.csv"), &shifting),
         SHIFTS
@@ -164,6 +189,8 @@ fn one_gear_boxes_have_no_shift_points() {
     for class in [
         "ARTcar_AutomaticTransmissionSimpleMap",
         "Gator_AutomaticTransmissionSimple",
+        "MAN_5t_AutomaticTransmissionSimple",
+        "MAN_7t_AutomaticTransmissionSimple",
     ] {
         let text = vehicle_models::json(class).unwrap();
         assert!(text.contains(r#""Shift Points Map RPM":[]"#), "{text}");

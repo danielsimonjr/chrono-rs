@@ -1,5 +1,5 @@
 // Replay the EngineSimpleMap, EngineSimple and AutomaticTransmissionSimpleMap classes of the ARTcar,
-// BMW E90, CityBus, FEDA, Gator, G500, Generic, HMMWV, Jeep Cherokee and Sedan models through Wasm: the same CSV as
+// BMW E90, CityBus, FEDA, Gator, G500, Generic, HMMWV, Jeep Cherokee, Sedan, MAN, mrole and UAZBUS models through Wasm: the same CSV as
 // models_powertrain.rs. Generator: src/tests/rust/models-powertrain.sh. Each pair
 // is built from the descriptions that createVehicleModels returns.
 // Tolerance, declared before the comparison: 1e-11 relative to max(1, |value|);
@@ -26,6 +26,15 @@ const variants = [
     ["HMMWV_EngineSimpleMap", "HMMWV_AutomaticTransmissionSimpleMap"],
     ["Cherokee_EngineSimpleMap", "Cherokee_AutomaticTransmissionSimpleMap"],
     ["Sedan_EngineSimpleMap", "Sedan_AutomaticTransmissionSimpleMap"],
+    // Block of the HMMWV, MAN, mrole and UAZBUS pairs.
+    ["HMMWV_EngineSimple", "HMMWV_AutomaticTransmissionSimpleMap"],
+    ["MAN_5t_EngineSimpleMap", "MAN_5t_AutomaticTransmissionSimpleMap"],
+    ["MAN_5t_EngineSimple", "MAN_5t_AutomaticTransmissionSimple"],
+    ["MAN_7t_EngineSimpleMap", "MAN_7t_AutomaticTransmissionSimpleMap"],
+    ["MAN_7t_EngineSimple", "MAN_7t_AutomaticTransmissionSimple"],
+    ["mrole_EngineSimpleMap", "mrole_AutomaticTransmissionSimpleMap"],
+    ["mrole_EngineSimple", "mrole_AutomaticTransmissionSimpleMap"],
+    ["UAZBUS_EngineSimpleMap", "UAZBUS_AutomaticTransmissionSimpleMap"],
 ];
 const modes = ["forward", "neutral", "reverse"];
 for (const file of ["models-powertrain.csv", "models-powertrain-shift.csv"]) {
