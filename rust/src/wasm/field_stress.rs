@@ -6,12 +6,14 @@
 //! the linear or Newtonian viscous law and `[6, A…, B…]` for two materials
 //! in parallel.
 use super::geometry::{DATA, INPUT};
+use crate::constrained_hht::ImplicitSettings;
 use crate::field::deformation::{internal_loads, krm, FieldElement};
-use crate::field::model::DeformationModel;
+use crate::field::model::{DeformationModel, MAX_NEWTON_ITERATIONS};
 use crate::field::stress::{
     Elastic, Ogden, StressMaterial, Viscous, MAX_OGDEN_TERMS, MAX_PARALLEL_DEPTH,
 };
 use crate::math::Vec3;
+use crate::truss::{StaticAnalysis, StaticTolerance};
 
 /// Largest accepted input, in f64 values: the material list, F, a flag and l.
 pub const MAX_VALUES: usize = 4096;
@@ -341,6 +343,104 @@ pub extern "C" fn field_deformation_model(
         return 0;
     };
     // Move the states: a copy would hold the output twice.
+    DATA.with_borrow_mut(|data| {
+        *data = out;
+        data.len()
+    })
+}
+
+/// Most operations of one [field_deformation_newton] call.
+pub const MAX_NEWTON_OPERATIONS: usize = 1_000;
+/// Most Newton iterations summed over the operations of one call.
+pub const MAX_NEWTON_TOTAL: usize = 10_000;
+
+/// ChFEModelDeformation over a mesh, solved by the Newton loops of a
+/// ChSystem. Input: `operations` records of 8 values, then the model as for
+/// [field_deformation_model]. A record is [kind, max iterations, tolerance,
+/// dt, node, force x, y, z]: the force (N) replaces the nodal load of the
+/// node first (node −1 changes nothing); kind 1 is DoStaticNonlinear with
+/// the correction test (tolerance unused), 2 ChStaticNonLinearAnalysis with
+/// the residual tolerance in N, 3 a step of ChTimestepperEulerImplicit of
+/// `dt` with abstolS = tolerance in N s, 4 the same refusing a step that
+/// does not converge. Output per state (the initial one, then after each
+/// operation): time, iterations, converged (1 or 0), positions, velocities
+/// and residual (3n values each). Zero means rejected or failed.
+#[no_mangle]
+pub extern "C" fn field_deformation_newton(operations: usize, compiled_quirks: bool) -> usize {
+    let Some(out) = INPUT.with_borrow(|bytes| {
+        let (chunks, rest) = bytes.as_chunks::<8>();
+        if !rest.is_empty() || chunks.len() > MAX_MODEL_VALUES || operations > MAX_NEWTON_OPERATIONS
+        {
+            return None;
+        }
+        let values: Vec<f64> = chunks.iter().map(|c| f64::from_le_bytes(*c)).collect();
+        let (records, values) = values.split_at_checked(8 * operations)?;
+        let records = records.as_chunks::<8>().0;
+        let mut total = 0usize;
+        for r in records {
+            let ok = (1. ..=4.).contains(&r[0])
+                && r[0].fract() == 0.
+                && r[1] >= 0.
+                && r[1] <= MAX_NEWTON_ITERATIONS as f64
+                && r[1].fract() == 0.;
+            if !ok {
+                return None;
+            }
+            total += r[1] as usize;
+        }
+        if total > MAX_NEWTON_TOTAL {
+            return None;
+        }
+        let mut m = model(values, compiled_quirks)?;
+        let width = 3 + 9 * m.node_count();
+        if (operations + 1).checked_mul(width)? > MAX_MODEL_OUTPUT {
+            return None;
+        }
+        let mut out = Vec::with_capacity((operations + 1) * width);
+        let mut record = |m: &DeformationModel, iterations: usize, converged: bool| -> Option<()> {
+            out.extend([m.time(), iterations as f64, f64::from(u8::from(converged))]);
+            for list in [m.positions(), m.velocities(), &m.residual().ok()?] {
+                out.extend(list.iter().flat_map(|p| [p.x, p.y, p.z]));
+            }
+            Some(())
+        };
+        record(&m, 0, false)?;
+        for r in records {
+            if r[4] != -1. {
+                if !(r[4] >= 0. && r[4].fract() == 0.) {
+                    return None;
+                }
+                m.set_load(r[4] as usize, Vec3::new(r[5], r[6], r[7]))
+                    .ok()?;
+            }
+            let max_iterations = r[1] as usize;
+            let report = match r[0] {
+                1. | 2. => m
+                    .solve_static(StaticAnalysis::Nonlinear {
+                        max_iterations,
+                        tolerance: if r[0] == 1. {
+                            StaticTolerance::default()
+                        } else {
+                            StaticTolerance::Residual(r[2])
+                        },
+                    })
+                    .ok()?,
+                _ => {
+                    let settings = ImplicitSettings {
+                        max_iterations,
+                        state_tolerance: r[2],
+                        accept_terminated: r[0] == 3.,
+                        ..ImplicitSettings::default()
+                    };
+                    m.step_euler_implicit(r[3], settings).ok()?
+                }
+            };
+            record(&m, report.iterations, report.converged)?;
+        }
+        Some(out)
+    }) else {
+        return 0;
+    };
     DATA.with_borrow_mut(|data| {
         *data = out;
         data.len()

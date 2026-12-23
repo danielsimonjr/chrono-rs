@@ -3,8 +3,12 @@
 //! ChNodeFEAfieldXYZ nodes of one ChFieldDisplacement3D), with the
 //! automatic gravity of the class, nodal loads (ChFieldDataPos3D::SetLoad)
 //! and fixed nodes, and the two solves of a ChSystem with a direct sparse
-//! solver: `DoStaticLinear` and one step of
-//! ChTimestepperEulerImplicitLinearized.
+//! solver: `DoStaticLinear`, the Newton loop of ChStaticNonLinearAnalysis
+//! (`DoStaticNonlinear`), one step of ChTimestepperEulerImplicitLinearized
+//! and one step of ChTimestepperEulerImplicit with its Newton loop.
+//!
+//! The tangent of every solve is the material tangent of the class, without
+//! geometric stiffness, so the Newton loops converge linearly.
 //!
 //! One material serves every element, as the single `material` of the
 //! class. Nodes carry no mass of their own (ChFieldDataPos3D starts with
@@ -16,9 +20,12 @@
 
 use super::deformation::{internal_loads, krm, FieldElement};
 use super::stress::{self, StressMaterial};
+use crate::constrained_hht::ImplicitSettings;
 use crate::linear::CsrMatrix;
 use crate::math::Vec3;
+use crate::matrix::wrms_norm;
 use crate::quadrature::{tetrahedron_rule, GaussLegendre};
+use crate::truss::{StaticAnalysis, StaticTolerance};
 
 /// Most nodes of one model.
 pub const MAX_NODES: usize = 4_000;
@@ -32,6 +39,9 @@ pub const MAX_FACTOR_ENTRIES: usize = 1_500_000;
 /// Most gravity integration points per axis (hexahedra) or the highest
 /// tetrahedron rule order.
 pub const MAX_GRAVITY_POINTS: usize = 5;
+/// Most Newton iterations of one static analysis or one implicit step: each
+/// one assembles and factors the system matrix.
+pub const MAX_NEWTON_ITERATIONS: usize = 1_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -43,6 +53,19 @@ pub enum Error {
     /// No free node, a singular system matrix or a factorization above
     /// [MAX_FACTOR_ENTRIES].
     SolveFailed,
+    /// A Newton loop of ChTimestepperEulerImplicit used all its iterations
+    /// with `accept_terminated` off, where the class throws.
+    NotConverged,
+}
+
+/// The outcome of a Newton loop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NewtonReport {
+    /// Linear solves of the call (GetNumStepIterations of an implicit step).
+    pub iterations: usize,
+    /// True when the stopping test passed; false when the loop used all its
+    /// iterations and kept the last iterate.
+    pub converged: bool,
 }
 
 impl From<stress::Error> for Error {
@@ -395,6 +418,200 @@ impl DeformationModel {
         Ok(())
     }
 
+    fn free_positions(&self, offsets: &[Option<usize>], size: usize) -> Vec<f64> {
+        Self::free_vector(offsets, size, |n| self.positions[n])
+    }
+
+    fn scatter(&mut self, offsets: &[Option<usize>], x: &[f64], v: Option<&[f64]>) {
+        for (n, offset) in offsets.iter().enumerate() {
+            if let Some(o) = *offset {
+                self.positions[n] = Vec3::new(x[o], x[o + 1], x[o + 2]);
+                if let Some(v) = v {
+                    self.velocities[n] = Vec3::new(v[o], v[o + 1], v[o + 2]);
+                }
+            }
+        }
+    }
+
+    // IntLoadResidual_Mv: the consistent mass times `w` (free coordinates),
+    // element by element; fixed nodes take no part.
+    fn mass_times(
+        &self,
+        offsets: &[Option<usize>],
+        size: usize,
+        w: &[f64],
+    ) -> Result<Vec<f64>, Error> {
+        let mut out = vec![0.; size];
+        for e in &self.elements {
+            let (x, v) = self.gather(e);
+            let m = krm(&e.shape, &self.material, &x, &v, 0., 0., 1., e.order)?;
+            let width = 3 * e.nodes.len();
+            for (a, &na) in e.nodes.iter().enumerate() {
+                let Some(oa) = offsets[na] else { continue };
+                for i in 0..3 {
+                    let mut sum = 0.;
+                    for (b, &nb) in e.nodes.iter().enumerate() {
+                        let Some(ob) = offsets[nb] else { continue };
+                        for j in 0..3 {
+                            sum += m[(3 * a + i) * width + 3 * b + j] * w[ob + j];
+                        }
+                    }
+                    out[oa + i] += sum;
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// ChSystem::DoStaticAnalysis: [StaticAnalysis::Linear] is
+    /// [Self::solve_static_linear]; [StaticAnalysis::Nonlinear] is
+    /// ChStaticNonLinearAnalysis (ChSystem::DoStaticNonlinear(n) is
+    /// `max_iterations: n` with the default correction test). Velocities
+    /// are set to zero, then each iteration solves K dx = F at the current
+    /// shape. The correction test stops when the WRMS norm of the change of
+    /// the free positions, with weights 1 / (relative |x| + absolute), is
+    /// below one; the residual test stops before the solve when |F|∞ is
+    /// below its tolerance. A loop that uses all its iterations keeps the
+    /// last iterate. On error the state is unchanged.
+    pub fn solve_static(&mut self, analysis: StaticAnalysis) -> Result<NewtonReport, Error> {
+        let (max_iterations, tolerance) = match analysis {
+            StaticAnalysis::Linear => {
+                self.solve_static_linear()?;
+                return Ok(NewtonReport {
+                    iterations: 1,
+                    converged: true,
+                });
+            }
+            StaticAnalysis::Nonlinear {
+                max_iterations,
+                tolerance,
+            } => (max_iterations, tolerance),
+        };
+        let valid = match tolerance {
+            StaticTolerance::Residual(tol) => tol.is_finite() && tol > 0.,
+            StaticTolerance::Correction { relative, absolute } => {
+                relative.is_finite() && relative >= 0. && absolute.is_finite() && absolute > 0.
+            }
+        };
+        if !valid || max_iterations > MAX_NEWTON_ITERATIONS {
+            return Err(Error::InvalidInput);
+        }
+        let (offsets, size) = self.offsets();
+        if size == 0 {
+            return Err(Error::SolveFailed);
+        }
+        let mut next = self.clone();
+        for (v, fixed) in next.velocities.iter_mut().zip(&next.fixed) {
+            if !fixed {
+                *v = Vec3::ZERO;
+            }
+        }
+        let mut x = next.free_positions(&offsets, size);
+        let mut report = NewtonReport {
+            iterations: 0,
+            converged: false,
+        };
+        for _ in 0..max_iterations {
+            let f = next.residual()?;
+            let rhs = Self::free_vector(&offsets, size, |n| f[n]);
+            if let StaticTolerance::Residual(tol) = tolerance {
+                if rhs.iter().fold(0f64, |a, r| a.max(r.abs())) < tol {
+                    report.converged = true;
+                    break;
+                }
+            }
+            let k = next.assemble(&offsets, size, 1., 0., 0.)?;
+            let dx = Self::solve(&k, &rhs)?;
+            report.iterations += 1;
+            let x_new: Vec<f64> = x.iter().zip(&dx).map(|(a, d)| a + d).collect();
+            if let StaticTolerance::Correction { relative, absolute } = tolerance {
+                let correction: Vec<f64> = x_new.iter().zip(&x).map(|(a, b)| a - b).collect();
+                let weights: Vec<f64> = x_new
+                    .iter()
+                    .map(|a| 1. / (relative * a.abs() + absolute))
+                    .collect();
+                let norm = wrms_norm(&correction, &weights).ok_or(Error::SolveFailed)?;
+                report.converged = norm < 1.;
+            }
+            x = x_new;
+            next.scatter(&offsets, &x, None);
+            if report.converged {
+                break;
+            }
+        }
+        *self = next;
+        Ok(report)
+    }
+
+    /// One step of ChTimestepperEulerImplicit: from the prediction
+    /// x = x₀ + dt v₀, v = v₀, Newton iterations on
+    /// R = dt F(x, v) + M (v₀ − v), each solving (M + dt R + dt² K) Δv = R at
+    /// the iterate, then v += Δv, x = x₀ + dt v. The loop stops before the
+    /// solve when |R|∞ < `state_tolerance` (abstolS, in N s) or after
+    /// `max_iterations` solves; only these two settings and
+    /// `accept_terminated` act here (no constraints). A loop that ends
+    /// without convergence keeps its last iterate, or returns
+    /// [Error::NotConverged] when `accept_terminated` is off. On error the
+    /// state is unchanged.
+    pub fn step_euler_implicit(
+        &mut self,
+        dt: f64,
+        settings: ImplicitSettings,
+    ) -> Result<NewtonReport, Error> {
+        if !(dt.is_finite() && dt > 0.)
+            || !settings.valid()
+            || settings.max_iterations > MAX_NEWTON_ITERATIONS
+            || !(self.time + dt).is_finite()
+        {
+            return Err(Error::InvalidInput);
+        }
+        let (offsets, size) = self.offsets();
+        if size == 0 {
+            return Err(Error::SolveFailed);
+        }
+        let x0 = self.free_positions(&offsets, size);
+        let v0 = Self::free_vector(&offsets, size, |n| self.velocities[n]);
+        let mut v = v0.clone();
+        let mut x: Vec<f64> = x0.iter().zip(&v0).map(|(a, b)| a + b * dt).collect();
+        let mut next = self.clone();
+        let mut report = NewtonReport {
+            iterations: 0,
+            converged: false,
+        };
+        for _ in 0..settings.max_iterations {
+            next.scatter(&offsets, &x, Some(&v));
+            let f = next.residual()?;
+            let dv: Vec<f64> = v0.iter().zip(&v).map(|(a, b)| a - b).collect();
+            let mut rhs = next.mass_times(&offsets, size, &dv)?;
+            for (n, offset) in offsets.iter().enumerate() {
+                if let Some(o) = *offset {
+                    let fd = f[n] * dt;
+                    for (r, q) in rhs[o..o + 3].iter_mut().zip([fd.x, fd.y, fd.z]) {
+                        *r += q;
+                    }
+                }
+            }
+            if rhs.iter().fold(0f64, |a, r| a.max(r.abs())) < settings.state_tolerance {
+                report.converged = true;
+                break;
+            }
+            let h = next.assemble(&offsets, size, dt * dt, dt, 1.)?;
+            let ds = Self::solve(&h, &rhs)?;
+            report.iterations += 1;
+            for (vi, d) in v.iter_mut().zip(&ds) {
+                *vi += d;
+            }
+            x = x0.iter().zip(&v).map(|(a, b)| a + b * dt).collect();
+        }
+        if !report.converged && !settings.accept_terminated {
+            return Err(Error::NotConverged);
+        }
+        next.scatter(&offsets, &x, Some(&v));
+        next.time += dt;
+        *self = next;
+        Ok(report)
+    }
+
     /// One step of ChTimestepperEulerImplicitLinearized:
     /// (M + dt R + dt² K) v₁ = M v₀ + dt F(x₀, v₀), then x₁ = x₀ + dt v₁, with
     /// the consistent mass and R, K at the start of the step. On error the
@@ -409,28 +626,10 @@ impl DeformationModel {
         }
         let f = self.residual()?;
         let mut rhs = Self::free_vector(&offsets, size, |n| f[n] * dt);
-        // IntLoadResidual_Mv: element by element, velocities of fixed nodes
-        // taken as zero.
-        for e in &self.elements {
-            let (x, v) = self.gather(e);
-            let m = krm(&e.shape, &self.material, &x, &v, 0., 0., 1., e.order)?;
-            let width = 3 * e.nodes.len();
-            for (a, &na) in e.nodes.iter().enumerate() {
-                let Some(oa) = offsets[na] else { continue };
-                for i in 0..3 {
-                    let mut sum = 0.;
-                    for (b, &nb) in e.nodes.iter().enumerate() {
-                        if offsets[nb].is_none() {
-                            continue;
-                        }
-                        let w = self.velocities[nb];
-                        for (j, wj) in [w.x, w.y, w.z].into_iter().enumerate() {
-                            sum += m[(3 * a + i) * width + 3 * b + j] * wj;
-                        }
-                    }
-                    rhs[oa + i] += sum;
-                }
-            }
+        // IntLoadResidual_Mv, velocities of fixed nodes taken as zero.
+        let v0 = Self::free_vector(&offsets, size, |n| self.velocities[n]);
+        for (r, mv) in rhs.iter_mut().zip(self.mass_times(&offsets, size, &v0)?) {
+            *r += mv;
         }
         let h = self.assemble(&offsets, size, dt * dt, dt, 1.)?;
         let v1 = Self::solve(&h, &rhs)?;

@@ -194,3 +194,44 @@ fn quadrature_order_changes_the_stiffness() {
     assert_eq!(solve(Some(2)), solve(None));
     assert!((solve(Some(1)) - solve(None)).norm() > 1e-9);
 }
+
+#[test]
+fn nonlinear_static_clears_free_velocities_only() {
+    let mut m = cube(true);
+    for n in 0..8 {
+        m.set_state(n, m.positions()[n], Vec3::new(0.1, -0.2, 0.3))
+            .unwrap();
+    }
+    let analysis = crate::truss::StaticAnalysis::Nonlinear {
+        max_iterations: 0,
+        tolerance: crate::truss::StaticTolerance::default(),
+    };
+    let report = m.solve_static(analysis).unwrap();
+    assert_eq!(
+        report,
+        NewtonReport {
+            iterations: 0,
+            converged: false
+        }
+    );
+    for n in 0..8 {
+        let expect = if m.fixed[n] {
+            Vec3::new(0.1, -0.2, 0.3)
+        } else {
+            Vec3::ZERO
+        };
+        assert_eq!(m.velocities()[n], expect);
+    }
+    // Without loads the first correction is zero and passes the test.
+    let analysis = crate::truss::StaticAnalysis::Nonlinear {
+        max_iterations: 10,
+        tolerance: crate::truss::StaticTolerance::default(),
+    };
+    assert_eq!(
+        m.solve_static(analysis).unwrap(),
+        NewtonReport {
+            iterations: 1,
+            converged: true
+        }
+    );
+}

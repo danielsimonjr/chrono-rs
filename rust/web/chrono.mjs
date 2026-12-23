@@ -13523,6 +13523,23 @@ export async function createPolarDecomposition(source) {
     };
 }
 
+// The model values of field_deformation_model and field_deformation_newton,
+// with the material already encoded.
+function modelValues(material, nodes, elements, { fixed, loads, gravity, density, compiledQuirks }) {
+    check(Array.isArray(nodes) && nodes.length <= 2000 && nodes.every(p => p?.length === 3));
+    check(Array.isArray(elements) && elements.length <= 2000 && elements.every(e => e?.length === 4 || e?.length === 8));
+    check(Array.isArray(fixed) && Array.isArray(loads) && loads.every(l => l?.length === 2 && l[1]?.length === 3));
+    const flags = new Array(nodes.length).fill(0), force = nodes.map(() => [0, 0, 0]);
+    fixed.forEach(i => { check(Number.isInteger(i) && i >= 0 && i < nodes.length); flags[i] = 1; });
+    loads.forEach(([i, f]) => { check(Number.isInteger(i) && i >= 0 && i < nodes.length); force[i] = Array.from(f); });
+    const g = gravity === null ? [0, 0, 0, 0] : [gravity.points ?? 1, ...gravity.acceleration];
+    check(g.length === 4);
+    const values = [nodes.length, ...nodes.flatMap((p, i) => [...p, flags[i], ...force[i]]),
+        elements.length, ...elements.flatMap(e => [e.length, ...e]), ...g, density, ...material];
+    check(values.length <= 1 << 20 && values.every(v => typeof v === "number") && typeof compiledQuirks === "boolean");
+    return values;
+}
+
 // Stress materials of the multiphysics FEA framework (ChMaterial3DStress):
 // St Venant, Neo-Hookean, Ogden, linear and Newtonian viscous laws and
 // parallel sums. A material is {kind: "stvenant" | "neohookean", young,
@@ -13598,24 +13615,42 @@ export async function createFieldStressMaterial(source) {
         // positions, velocities and residual per node.
         model(material, nodes, elements, { fixed = [], loads = [], gravity = null, density = 0,
             statics = 0, steps = 0, dt = 0, compiledQuirks = false } = {}) {
-            check(Array.isArray(nodes) && nodes.length <= 2000 && nodes.every(p => p?.length === 3));
-            check(Array.isArray(elements) && elements.length <= 2000 && elements.every(e => e?.length === 4 || e?.length === 8));
-            check(Array.isArray(fixed) && Array.isArray(loads) && loads.every(l => l?.length === 2 && l[1]?.length === 3));
-            const flags = new Array(nodes.length).fill(0), force = nodes.map(() => [0, 0, 0]);
-            fixed.forEach(i => { check(Number.isInteger(i) && i >= 0 && i < nodes.length); flags[i] = 1; });
-            loads.forEach(([i, f]) => { check(Number.isInteger(i) && i >= 0 && i < nodes.length); force[i] = Array.from(f); });
-            const g = gravity === null ? [0, 0, 0, 0] : [gravity.points ?? 1, ...gravity.acceleration];
-            check(g.length === 4 && Number.isInteger(statics) && Number.isInteger(steps) && statics >= 0 && steps >= 0);
-            const values = [nodes.length, ...nodes.flatMap((p, i) => [...p, flags[i], ...force[i]]),
-                elements.length, ...elements.flatMap(e => [e.length, ...e]), ...g, density, ...encode(material)];
-            check(values.length <= 1 << 20 && values.every(v => typeof v === "number") && typeof compiledQuirks === "boolean");
+            check(Number.isInteger(statics) && Number.isInteger(steps) && statics >= 0 && steps >= 0);
             check((statics + steps + 1) * (1 + 9 * nodes.length) <= 1 << 20, "too many states");
-            writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+            writeBytes(wasm, new Uint8Array(Float64Array.from(modelValues(encode(material), nodes, elements,
+                { fixed, loads, gravity, density, compiledQuirks })).buffer));
             const d = geometryResult(wasm, wasm.field_deformation_model(statics, steps, dt, compiledQuirks));
             const n = nodes.length, width = 1 + 9 * n;
             const points = at => Array.from({ length: n }, (_, i) => Array.from(d.slice(at + 3 * i, at + 3 * i + 3)));
             return Array.from({ length: d.length / width }, (_, k) => ({ time: d[k * width],
                 positions: points(k * width + 1), velocities: points(k * width + 1 + 3 * n), residual: points(k * width + 1 + 6 * n) }));
+        },
+        // The same model solved by Newton loops. operations: [{kind, maxIterations,
+        // tolerance, dt, load: [node, [fx, fy, fz]]}] with kind "static"
+        // (DoStaticNonlinear, correction test), "residual" (residual tolerance in
+        // N), "implicit" (a ChTimestepperEulerImplicit step of dt, abstolS =
+        // tolerance) or "implicitStrict" (the same, failing when Newton does not
+        // converge). Returns every state with time, iterations, converged,
+        // positions, velocities and residual per node.
+        newton(material, nodes, elements, { fixed = [], loads = [], gravity = null, density = 0,
+            operations = [], compiledQuirks = false } = {}) {
+            const kinds = { static: 1, residual: 2, implicit: 3, implicitStrict: 4 };
+            check(Array.isArray(operations) && operations.length <= 1000);
+            const records = operations.flatMap(({ kind, maxIterations = 10, tolerance = 0, dt = 0, load = null }) => {
+                check(kind in kinds && Number.isInteger(maxIterations) && maxIterations >= 0 && maxIterations <= 1000);
+                check(load === null || (Array.isArray(load) && Number.isInteger(load[0]) && load[0] >= 0 && load[1]?.length === 3));
+                return [kinds[kind], maxIterations, tolerance, dt, ...(load === null ? [-1, 0, 0, 0] : [load[0], ...load[1]])];
+            });
+            check((operations.length + 1) * (3 + 9 * nodes.length) <= 1 << 20, "too many states");
+            const values = [...records, ...modelValues(encode(material), nodes, elements, { fixed, loads, gravity, density, compiledQuirks })];
+            check(values.length <= 1 << 20 && values.every(v => typeof v === "number"));
+            writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+            const d = geometryResult(wasm, wasm.field_deformation_newton(operations.length, compiledQuirks));
+            const n = nodes.length, width = 3 + 9 * n;
+            const points = at => Array.from({ length: n }, (_, i) => Array.from(d.slice(at + 3 * i, at + 3 * i + 3)));
+            return Array.from({ length: d.length / width }, (_, k) => ({ time: d[k * width], iterations: d[k * width + 1],
+                converged: d[k * width + 2] === 1, positions: points(k * width + 3), velocities: points(k * width + 3 + 3 * n),
+                residual: points(k * width + 3 + 6 * n) }));
         },
         // SetAsEquivalentNeoHookean: Ogden terms [[mu, alpha], ...] and kappa.
         ogdenEquivalent(young, poisson) {

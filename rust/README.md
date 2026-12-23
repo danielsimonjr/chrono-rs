@@ -7092,6 +7092,20 @@ triplets, 18 MB of matrix and 24 MB of factors (not measured). The
 [field-model](PARITY.md) replay compares a static and two 50-step
 transient runs of a compiled ChSystemNSC within 1e-11.
 
+`solve_static` takes the `truss::StaticAnalysis` of ChSystem::DoStaticAnalysis:
+the nonlinear variant is the Newton loop of ChStaticNonLinearAnalysis, with
+the weighted RMS correction test of DoStaticNonlinear or the residual test,
+and keeps the last iterate when it runs out of iterations.
+`step_euler_implicit` is one step of ChTimestepperEulerImplicit: Newton
+iterations on the velocity from the prediction x₀ + dt v₀, with the
+absolute residual test and the iteration limit of `ImplicitSettings`; a
+step that does not converge is kept, or refused with the state unchanged
+when `accept_terminated` is off. Both return the solves and whether the
+test passed. The tangent has no geometric stiffness, so the loops converge
+linearly. The [field-newton](PARITY.md) replay matches the iteration
+counts and converged flags of 67 compiled Newton loops exactly and the states
+within 1e-11; `newton` in chrono.mjs runs a list of such operations.
+
 ```js
 const { model } = await createFieldStressMaterial(wasmBytes);
 const states = model(material, nodes, elements, { fixed: [0, 1, 2, 3],
