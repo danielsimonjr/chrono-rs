@@ -201,6 +201,49 @@ fn visual_shapes_match_addfmuvisualshapes_and_follow_their_items() {
     }
     assert!(largest <= 1e-15, "largest error {largest:e}");
     println!("largest frame error {largest:e}");
+    // Over many steps the frames follow the item without drift: each update composes the moved model frame with
+    // the shape frame of registration.
+    let item = &items[0];
+    let locals: Vec<Frame> = item
+        .shapes
+        .as_ref()
+        .unwrap()
+        .iter()
+        .map(|s| s.frame)
+        .collect();
+    let mut drift = 0f64;
+    for step in 1..=2000 {
+        let t = f64::from(step) * 1e-3;
+        let model = Frame {
+            position: Vec3::new(t.sin(), -2. * t, 0.5 * t * t),
+            rotation: Quat::from_axis_angle(Vec3::new(0.3, -0.4, 0.866).normalized(), 7. * t),
+        };
+        assert_eq!(
+            shapes.update(&mut e, item.identifier, model),
+            Ok(locals.len())
+        );
+        for (k, local) in locals.iter().enumerate() {
+            let want = Frame {
+                position: model.position + model.rotation.rotate(local.position),
+                rotation: model.rotation * local.rotation,
+            };
+            let base = format!("VISUALIZER[{k}].frame.");
+            let w = [want.position.x, want.position.y, want.position.z];
+            for (part, x) in ["pos.x", "pos.y", "pos.z"].iter().zip(w) {
+                drift = drift.max((real(&e, &(base.clone() + part)) - x).abs());
+            }
+            let q = [
+                want.rotation.w,
+                want.rotation.x,
+                want.rotation.y,
+                want.rotation.z,
+            ];
+            for (part, x) in ["rot.e0", "rot.e1", "rot.e2", "rot.e3"].iter().zip(q) {
+                drift = drift.max((real(&e, &(base.clone() + part)) - x).abs());
+            }
+        }
+    }
+    assert_eq!(drift, 0., "frame drift {drift:e}");
     // An unknown identifier updates nothing.
     assert_eq!(shapes.update(&mut e, -5, Frame::IDENTITY), Ok(0));
 }
