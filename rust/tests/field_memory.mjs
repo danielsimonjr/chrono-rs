@@ -1,10 +1,11 @@
 // WebAssembly memory of the largest field models: the factor limit of
-// field::model (2 million stored LU entries, in the approximate minimum
+// field::model (4 million stored LU entries, in the approximate minimum
 // degree order) and the counts of the exports keep one call below 96 MiB.
-// A block of 70 × 4 × 4 hexahedra (1,775 nodes, 1.1 million entries) with
-// the plastic material is accepted; a cube of 11 × 11 × 11 (2.9 million
-// entries) exceeds the factor limit and is refused after the
-// factorization stops; 2,001 nodes are refused before any allocation. A long block in the thermo-deformation model and 2,000
+// A block of 70 × 4 × 4 hexahedra (1,775 nodes, 1.1 million entries) and a
+// cube of 11 × 11 × 11 (2.9 million entries) with the plastic material
+// are accepted; the cube with 80 overlaid hexahedra of 2 to 9 cells
+// exceeds the factor limit and is refused after the factorization stops;
+// 2,001 nodes are refused before any allocation. A long block in the thermo-deformation model and 2,000
 // hexahedra stacked on 8 nodes also stay below the limit, as do a thermal
 // model of 2,000 nodes held by 2,000 links and 4,000 dependent links,
 // which the factorization refuses.
@@ -47,7 +48,21 @@ const newtonRun = async (mesh, ok) => {
     report.push(memory.buffer.byteLength >> 20);
 };
 await newtonRun(block(70, 4, 4), true);
-await newtonRun(block(11, 11, 11), false);
+await newtonRun(block(11, 11, 11), true);
+{
+    // Hexahedra of 2 to 9 cells over the cube couple distant nodes.
+    const dense = block(11, 11, 11);
+    const id = (i, j, k) => (i * 12 + j) * 12 + k;
+    let seed = 1;
+    const next = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+    for (let t = 0; t < 80; t++) {
+        const s = 2 + Math.floor(next() * 8);
+        const [i, j, k] = [next(), next(), next()].map(r => Math.floor(r * (12 - s)));
+        dense.elements.push([id(i, j, k), id(i + s, j, k), id(i + s, j + s, k), id(i, j + s, k),
+            id(i, j, k + s), id(i + s, j, k + s), id(i + s, j + s, k + s), id(i, j + s, k + s)]);
+    }
+    await newtonRun(dense, false);
+}
 const tooMany = block(2000, 0, 0);
 tooMany.elements = [];
 tooMany.nodes.push([0, 0, 1]);
@@ -110,4 +125,4 @@ report.push(memory.buffer.byteLength >> 20);
     assert.equal(warm(150).length, 2);
     assert.ok(memory.buffer.byteLength < LIMIT, `${memory.buffer.byteLength >> 20} MiB`);
 }
-console.log(`field memory: ${report.join(", ")} MiB (accepted block, refused block, refused count, stacked, thermo, linked, dependent links), limit 96 MiB`);
+console.log(`field memory: ${report.join(", ")} MiB (accepted block, accepted cube, refused cube, refused count, stacked, thermo, linked, dependent links), limit 96 MiB`);

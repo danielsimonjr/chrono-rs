@@ -46,13 +46,13 @@ pub const MAX_NODES: usize = 4_000;
 pub const MAX_ELEMENTS: usize = 2_000;
 /// Most stored entries of the sparse LU factors, fill-in included. The
 /// solves factor in the approximate minimum degree order of the system,
-/// so the fill follows the mesh and not the node numbers. Measured through
-/// WebAssembly (rust/tests/field_memory.mjs), an accepted cube of 2.9
-/// million entries peaks at 58 MiB, but a factorization that passes its
-/// predicted fill grows its arrays by doubling, and with a limit of 3
-/// million a refused cube of 11 × 11 × 11 hexahedra reached 91 MiB; with
-/// this limit the same refusal stays below 96 MiB.
-pub const MAX_FACTOR_ENTRIES: usize = 2_000_000;
+/// so the fill follows the mesh and not the node numbers. The factors
+/// share one store that never grows past the limit, so a refusal holds at
+/// most 16 bytes per entry. Measured through WebAssembly
+/// (rust/tests/field_memory.mjs): an accepted cube of 11 × 11 × 11
+/// hexahedra (2.9 million entries) peaks at 65 MiB, and the cube with 80
+/// overlaid hexahedra of 2 to 9 cells, refused at the limit, at 79 MiB.
+pub const MAX_FACTOR_ENTRIES: usize = 4_000_000;
 /// Most gravity integration points per axis (hexahedra) or the highest
 /// tetrahedron rule order.
 pub const MAX_GRAVITY_POINTS: usize = 5;
