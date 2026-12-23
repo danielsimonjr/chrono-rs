@@ -120,8 +120,7 @@ core-gauss.csv	core-gauss		cpp.csv
 core-contact-material.csv	core-contact-material		cpp.csv
 core-inertia.csv	core-inertia		cpp.csv
 core-mass-properties.csv	core-mass-properties		cpp.csv
-core-update-flags.csv	core-update-flags		cpp.csv
-core-object.csv	core-object		cpp.csv
+core-body-identity.csv	core-body-identity		cpp.csv
 core-link-mask.csv	core-link-mask		cpp.csv
 core-body-frame.csv	core-body-frame		cpp.csv
 core-integral.csv	core-integral		cpp.csv

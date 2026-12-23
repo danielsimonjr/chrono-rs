@@ -81,6 +81,8 @@ const LINK_LOAD_TAG: [u8; 4] = *b"LL01";
 // the last manifold. RH01 stores the live lists verbatim only when the
 // filtered sections would restore different ones.
 const RAW_HISTORY_TAG: [u8; 4] = *b"RH01";
+/// Names and tags of bodies that set them (`ChObj::ArchiveOut` writes `m_name` and `m_tag`).
+const OBJECT_TAG: [u8; 4] = *b"OB01";
 /// The explicit proximity report: its reporting tree, the order it keeps and the reported pairs.
 const PROXIMITY_TAG: [u8; 4] = *b"PX01";
 
@@ -2459,6 +2461,27 @@ impl System {
                 }
             }
         }
+        // The identifier is not stored: a restored body is a new object, as after a C++ archive.
+        let named = self
+            .bodies
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.tag() != -1 || b.info.has_name());
+        let count = named.clone().count();
+        if count != 0 {
+            for byte in OBJECT_TAG {
+                w.u8(byte)?;
+            }
+            w.usize(count)?;
+            for (id, body) in named {
+                w.usize(id)?;
+                w.i64(body.tag().into())?;
+                w.bool(body.info.has_name())?;
+                if body.info.has_name() {
+                    w.bytes(body.name().as_bytes())?;
+                }
+            }
+        }
         let bytes = w.finish();
         // Use the same validation for both directions, including references
         // in public joint definitions which may have been edited since stepping.
@@ -2592,6 +2615,7 @@ impl System {
             BB_CONTACT_TAG,
             LINK_LOAD_TAG,
             PROXIMITY_TAG,
+            OBJECT_TAG,
             RAW_HISTORY_TAG,
         ]
         .into_iter();
@@ -3015,6 +3039,25 @@ impl System {
                             crate::loads::LinkLoad::read(&mut r, &system.joints, &system.bodies)?;
                         system.link_loads.push(load);
                     }
+                }
+                OBJECT_TAG => {
+                    read_body_overrides(&mut r, &mut system.bodies, false, 8 + 1, |r, body| {
+                        let tag = i32::try_from(r.i64()?).ok()?;
+                        let named = r.bool()?;
+                        if !named && tag == -1 {
+                            return None;
+                        }
+                        body.set_tag(tag);
+                        if named {
+                            let bytes = r.bytes()?;
+                            if bytes.len() > super::object::MAX_NAME {
+                                return None;
+                            }
+                            body.set_name(std::str::from_utf8(bytes).ok()?)
+                                .then_some(())?;
+                        }
+                        Some(())
+                    })?;
                 }
                 RAW_HISTORY_TAG => {
                     let raw = RawHistory::read(&mut r, system.bodies.len())?;
@@ -7168,6 +7211,67 @@ mod tests {
         }
         world.smc = Some(Smc::default());
         assert!(world.checkpoint().is_none());
+    }
+
+    #[test]
+    fn names_and_tags_persist_without_identifiers() {
+        let seal = |mut bytes: Vec<u8>| {
+            bytes.truncate(bytes.len() - 4);
+            bytes.extend(crate::archive::crc32(&bytes).to_le_bytes());
+            bytes
+        };
+        let legacy = legacy_bodies(3).finish();
+        let mut world = System::from_checkpoint(&legacy).unwrap();
+        // Default names and tags write nothing, so older files stay byte for byte.
+        assert_eq!(world.checkpoint().unwrap(), legacy);
+        world.bodies[0].set_tag(7);
+        assert!(world.bodies[2].set_name("wheel"));
+        let saved = world.checkpoint().unwrap();
+        let restored = System::from_checkpoint(&saved).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), saved);
+        assert_eq!(
+            (restored.bodies[0].tag(), restored.bodies[2].tag()),
+            (7, -1)
+        );
+        assert_eq!(restored.bodies[2].name(), "wheel");
+        assert_eq!(
+            restored.bodies[1].name(),
+            format!("_obj_{}", restored.bodies[1].identifier())
+        );
+        assert_ne!(
+            restored.bodies[0].identifier(),
+            world.bodies[0].identifier()
+        );
+        assert_eq!(restored.search_body("wheel"), Some(2));
+        // A record of the defaults is not canonical; an unknown body and a long name are rejected.
+        let end = saved.windows(4).position(|w| w == b"OB01").unwrap();
+        let record = |id: u32, tag: i64| {
+            let mut bytes = saved[..end + 4].to_vec();
+            bytes.extend(1u32.to_le_bytes());
+            bytes.extend(id.to_le_bytes());
+            bytes.extend(tag.to_le_bytes());
+            bytes.push(0);
+            bytes.extend([0; 4]);
+            seal(bytes)
+        };
+        assert_eq!(
+            System::from_checkpoint(&record(1, 5)).unwrap().bodies[1].tag(),
+            5
+        );
+        assert!(System::from_checkpoint(&record(1, -1)).is_none());
+        assert!(System::from_checkpoint(&record(9, 5)).is_none());
+        assert!(System::from_checkpoint(&record(1, i64::from(i32::MAX) + 1)).is_none());
+        assert!(world.bodies[1].set_name(&"x".repeat(super::super::object::MAX_NAME)));
+        let long = world.checkpoint().unwrap();
+        assert!(System::from_checkpoint(&long).is_some());
+        let position = long.windows(4).position(|w| w == b"xxxx").unwrap();
+        let mut longer = long[..position].to_vec();
+        longer.push(b'x');
+        longer.extend_from_slice(&long[position..]);
+        let size = position - 4;
+        let n = u32::from_le_bytes(longer[size..size + 4].try_into().unwrap());
+        longer[size..size + 4].copy_from_slice(&(n + 1).to_le_bytes());
+        assert!(System::from_checkpoint(&seal(longer)).is_none());
     }
 
     #[test]

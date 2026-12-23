@@ -39,7 +39,6 @@ pub use physical_smc::{
 };
 mod material;
 pub mod object;
-pub mod update_flags;
 pub use material::{ContactCompliance, ContactResistance, Material};
 
 use crate::broadphase::Sweep;
@@ -162,6 +161,8 @@ pub struct Body {
     pub family: u8,
     /// Allowed partner families, one bit per family. Both masks must admit a pair.
     pub mask: u16,
+    /// The ChObj identity: identifier, name and tag.
+    info: object::ObjectInfo,
     accumulators: Vec<BodyAccumulator>,
     force: Vec3,
     torque: Vec3,
@@ -205,6 +206,7 @@ impl Body {
             smc_material,
             family,
             mask,
+            info,
             accumulators,
             force,
             torque,
@@ -243,6 +245,7 @@ impl Body {
             smc_material: *smc_material,
             family: *family,
             mask: *mask,
+            info: info.snapshot(),
             accumulators: accumulators.clone(),
             force: *force,
             torque: *torque,
@@ -250,12 +253,42 @@ impl Body {
     }
 }
 
+impl Body {
+    /// `ChObj::GetIdentifier`: unique among the objects of the process (of the Wasm instance).
+    pub fn identifier(&self) -> u32 {
+        self.info.identifier()
+    }
+
+    /// `ChObj::GetTag`, -1 until set.
+    pub fn tag(&self) -> i32 {
+        self.info.tag()
+    }
+
+    /// `ChObj::SetTag`.
+    pub fn set_tag(&mut self, tag: i32) {
+        self.info.set_tag(tag);
+    }
+
+    /// `ChObj::GetName`, `_obj_<identifier>` until set.
+    pub fn name(&self) -> std::borrow::Cow<'_, str> {
+        self.info.name()
+    }
+
+    /// `ChObj::SetName`. A name longer than [object::MAX_NAME] bytes is rejected and the old one kept.
+    pub fn set_name(&mut self, name: &str) -> bool {
+        self.info.set_name(name)
+    }
+}
+
 impl Clone for Body {
-    /// `ChBodyFrame(const ChBodyFrame&)`: the accumulators are not copied.
-    /// The one-step loads of [Body::apply_force] are copied.
+    /// `ChBody(const ChBody&)`: the accumulators are not copied, and the
+    /// copy takes a new identifier and tag -1 with the same name, as
+    /// `ChObj(const ChObj&)` does. The one-step loads of [Body::apply_force]
+    /// are copied.
     fn clone(&self) -> Self {
         Self {
             accumulators: Vec::new(),
+            info: self.info.duplicate(),
             ..self.snapshot()
         }
     }
@@ -347,6 +380,7 @@ impl Body {
             smc_material: SmcMaterial::default(),
             family: 0,
             mask: u16::MAX,
+            info: object::ObjectInfo::new(),
             accumulators: Vec::new(),
             force: Vec3::ZERO,
             torque: Vec3::ZERO,
@@ -1092,6 +1126,18 @@ impl System {
         }
         self.smc_force = law;
         true
+    }
+
+    /// `ChAssembly::SearchBody`: the index of the first body with this name.
+    pub fn search_body(&self, name: &str) -> Option<usize> {
+        self.bodies.iter().position(|b| b.name() == name)
+    }
+
+    /// `ChAssembly::SearchBodyID`: the index of the body with this identifier.
+    pub fn search_body_id(&self, identifier: u32) -> Option<usize> {
+        self.bodies
+            .iter()
+            .position(|b| b.identifier() == identifier)
     }
 
     /// The force law of [Self::set_smc_force_law].

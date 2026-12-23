@@ -1,7 +1,11 @@
 //! Multibody assembly operations on the instance's rigid-body system.
 mod moving;
 
-use super::{geometry::DATA, Joint, Vec3, WORLD};
+use super::{
+    geometry::{DATA, INPUT},
+    Joint, Vec3, WORLD,
+};
+use crate::physics::object::MAX_NAME;
 use crate::{
     drive::Drive,
     kinematics::MovingFrame,
@@ -16,6 +20,92 @@ use crate::{
 #[no_mangle]
 pub extern "C" fn body_count() -> usize {
     WORLD.with_borrow(|world| world.bodies().len())
+}
+
+/// Most bodies that [duplicate_body] leaves in the world.
+const MAX_DUPLICATED_BODIES: usize = 65_536;
+
+/// `AddBody(chrono_types::make_shared<ChBody>(*body))`: add a copy of body `id` with a new identifier and tag -1
+/// (the ChBody copy constructor) and return its index, or -1 for an unknown body or a world of 65,536 bodies.
+#[no_mangle]
+pub extern "C" fn duplicate_body(id: usize) -> i32 {
+    WORLD.with_borrow_mut(|world| {
+        if world.bodies().len() >= MAX_DUPLICATED_BODIES {
+            return -1;
+        }
+        match world.body(id).cloned() {
+            Some(body) => world.add_body(body) as i32,
+            None => -1,
+        }
+    })
+}
+
+/// `ChObj::GetIdentifier` of body `id`, or NaN for an unknown body.
+#[no_mangle]
+pub extern "C" fn body_identifier(id: usize) -> f64 {
+    WORLD.with_borrow(|world| {
+        world
+            .body(id)
+            .map_or(f64::NAN, |b| f64::from(b.identifier()))
+    })
+}
+
+/// `ChObj::GetTag` of body `id`, or NaN for an unknown body.
+#[no_mangle]
+pub extern "C" fn body_tag(id: usize) -> f64 {
+    WORLD.with_borrow(|world| world.body(id).map_or(f64::NAN, |b| f64::from(b.tag())))
+}
+
+/// `ChObj::SetTag`.
+#[no_mangle]
+pub extern "C" fn set_body_tag(id: usize, tag: i32) -> bool {
+    WORLD.with_borrow_mut(|world| world.body_mut(id).map(|b| b.set_tag(tag)).is_some())
+}
+
+/// The UTF-8 input bytes as a name of at most [MAX_NAME] bytes.
+fn input_name<T>(f: impl FnOnce(&str) -> Option<T>) -> Option<T> {
+    INPUT.with_borrow(|bytes| {
+        if bytes.len() > MAX_NAME {
+            return None;
+        }
+        f(std::str::from_utf8(bytes).ok()?)
+    })
+}
+
+/// `ChObj::SetName` of body `id` from the UTF-8 input bytes, at most 4096 of them.
+#[no_mangle]
+pub extern "C" fn set_body_name(id: usize) -> bool {
+    input_name(|name| {
+        WORLD.with_borrow_mut(|world| world.body_mut(id)?.set_name(name).then_some(()))
+    })
+    .is_some()
+}
+
+/// `ChObj::GetName` of body `id`: the name goes to the text buffer and the call returns its length in bytes, or
+/// -1 for an unknown body.
+#[no_mangle]
+pub extern "C" fn body_name(id: usize) -> i32 {
+    match WORLD.with_borrow(|world| world.body(id).map(|b| b.name().into_owned())) {
+        Some(name) => super::mesh_io::text(name),
+        None => -1,
+    }
+}
+
+/// `ChAssembly::SearchBody` with the UTF-8 input bytes as the name: the body index, or -1.
+#[no_mangle]
+pub extern "C" fn search_body() -> i32 {
+    input_name(|name| WORLD.with_borrow(|world| world.search_body(name)))
+        .and_then(|i| i32::try_from(i).ok())
+        .unwrap_or(-1)
+}
+
+/// `ChAssembly::SearchBodyID`: the index of the body with this identifier, or -1.
+#[no_mangle]
+pub extern "C" fn search_body_id(identifier: u32) -> i32 {
+    WORLD
+        .with_borrow(|world| world.search_body_id(identifier))
+        .and_then(|i| i32::try_from(i).ok())
+        .unwrap_or(-1)
 }
 
 #[no_mangle]
