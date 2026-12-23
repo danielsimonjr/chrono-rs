@@ -1,7 +1,9 @@
 //! A small RFC 8259 JSON reader and writer for message bodies (rosbridge
 //! operations and the Wasm bridge of SynChrono). Integers that fit in
-//! 64 bits keep their exact value. A number with a fraction or an exponent,
-//! or an integer beyond `i64`, becomes a double. Objects keep their key
+//! 64 bits keep their exact value: [Value::Int] up to `i64::MAX`,
+//! [Value::UInt] from there to `u64::MAX`, as RapidJSON keeps them for
+//! ChArchiveInJSON. A number with a fraction or an exponent, or an integer
+//! beyond `u64`, becomes a double. Objects keep their key
 //! order and reject duplicate keys. Nesting is limited to 64 levels.
 //!
 //! JSON has no text for NaN or infinity. [Value::write] writes `null`
@@ -15,6 +17,8 @@ pub enum Value {
     Null,
     Bool(bool),
     Int(i64),
+    /// An integer above `i64::MAX` that fits in 64 bits.
+    UInt(u64),
     Float(f64),
     Str(String),
     Array(Vec<Value>),
@@ -25,20 +29,28 @@ impl Value {
     /// Parse one complete document. `None` for any syntax error, trailing
     /// text, a duplicate key or a document nested deeper than 64 levels.
     pub fn parse(text: &str) -> Option<Self> {
-        Self::document(text, false)
+        Self::document(text, false, false)
+    }
+
+    /// [`Value::parse`] that keeps a repeated key, as RapidJSON parses with
+    /// `kParseDefaultFlags`: every member stays in the object and [`Value::get`] finds the
+    /// first, as the linear `FindMember` of RapidJSON does (`ChArchiveInJSON`).
+    pub fn parse_keep_duplicates(text: &str) -> Option<Self> {
+        Self::document(text, false, true)
     }
 
     /// [`Value::parse`] with `//` line and `/* */` block comments wherever whitespace may stand, as rapidjson
     /// parses with `kParseCommentsFlag` (Chrono's `ReadFileJSON`). An unterminated block comment is an error.
     pub fn parse_with_comments(text: &str) -> Option<Self> {
-        Self::document(text, true)
+        Self::document(text, true, false)
     }
 
-    fn document(text: &str, comments: bool) -> Option<Self> {
+    fn document(text: &str, comments: bool, duplicates: bool) -> Option<Self> {
         let mut p = Parser {
             bytes: text.as_bytes(),
             at: 0,
             comments,
+            duplicates,
         };
         let value = p.value(0)?;
         p.space();
@@ -55,6 +67,7 @@ impl Value {
     pub fn as_f64(&self) -> Option<f64> {
         match self {
             Value::Int(i) => Some(*i as f64),
+            Value::UInt(u) => Some(*u as f64),
             Value::Float(f) => Some(*f),
             _ => None,
         }
@@ -99,6 +112,7 @@ impl Value {
             Value::Null => out.push_str("null"),
             Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
             Value::Int(i) => out.push_str(&i.to_string()),
+            Value::UInt(u) => out.push_str(&u.to_string()),
             Value::Float(f) if f.is_finite() => out.push_str(&f.to_string()),
             Value::Float(_) => out.push_str("null"),
             Value::Str(s) => write_string(s, out),
@@ -158,6 +172,7 @@ pub(crate) fn lex_string(text: &str) -> Option<(String, usize)> {
         bytes: text.as_bytes(),
         at: 0,
         comments: false,
+        duplicates: false,
     };
     let value = p.string()?;
     Some((value, p.at))
@@ -170,6 +185,7 @@ pub(crate) fn lex_number(text: &str) -> Option<(usize, bool)> {
         bytes: text.as_bytes(),
         at: 0,
         comments: false,
+        duplicates: false,
     };
     let integer = p.number_token()?;
     Some((p.at, integer))
@@ -224,6 +240,8 @@ struct Parser<'a> {
     bytes: &'a [u8],
     at: usize,
     comments: bool,
+    /// Keep a repeated key instead of refusing the document.
+    duplicates: bool,
 }
 
 impl Parser<'_> {
@@ -285,7 +303,8 @@ impl Parser<'_> {
                     self.space();
                     if self.eat(b',').is_none() {
                         self.eat(b'}')?;
-                        return (!has_duplicate_key(&fields).0).then_some(Value::Object(fields));
+                        return (self.duplicates || !has_duplicate_key(&fields).0)
+                            .then_some(Value::Object(fields));
                     }
                 }
             }
@@ -309,6 +328,9 @@ impl Parser<'_> {
         if integer {
             if let Ok(i) = text.parse::<i64>() {
                 return Some(Value::Int(i));
+            }
+            if let Ok(u) = text.parse::<u64>() {
+                return Some(Value::UInt(u));
             }
         }
         let f: f64 = text.parse().ok()?;
@@ -406,6 +428,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn repeated_keys_are_kept_on_request_and_the_first_is_found() {
+        let text = r#"{"a":1,"b":{"c":2,"c":3},"a":4}"#;
+        assert_eq!(Value::parse(text), None);
+        let v = Value::parse_keep_duplicates(text).unwrap();
+        assert_eq!(v.get("a"), Some(&Value::Int(1)));
+        assert_eq!(v.get("b").and_then(|b| b.get("c")), Some(&Value::Int(2)));
+        let Value::Object(fields) = &v else { panic!() };
+        assert_eq!(fields.len(), 3);
+    }
+
+    #[test]
     fn duplicate_keys_are_found_in_n_log_n_comparisons() {
         // 50,000 keys: a scan for each key needs about 1.25e9 comparisons, sorting needs below n (log2 n + 1).
         let n = 50_000usize;
@@ -465,5 +498,19 @@ mod tests {
         }
         assert_eq!(space_len(b"  // x\n /* y */ z", true), 16);
         assert_eq!(space_len(b"  // x\n /* y */ z", false), 2);
+    }
+
+    #[test]
+    fn integers_keep_every_64_bit_value() {
+        let v = Value::parse("[9223372036854775807,9223372036854775808,18446744073709551615,18446744073709551616,-9223372036854775808]").unwrap();
+        let items = v.as_array().unwrap();
+        assert_eq!(items[0], Value::Int(i64::MAX));
+        assert_eq!(items[1], Value::UInt(1 << 63));
+        assert_eq!(items[2], Value::UInt(u64::MAX));
+        assert_eq!(items[3], Value::Float(18446744073709551616.0));
+        assert_eq!(items[4], Value::Int(i64::MIN));
+        assert_eq!(items[2].as_i64(), None);
+        assert_eq!(items[2].as_f64(), Some(u64::MAX as f64));
+        assert_eq!(items[2].to_text(), "18446744073709551615");
     }
 }

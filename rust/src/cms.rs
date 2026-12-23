@@ -1,26 +1,39 @@
 //! Component mode synthesis (Chrono::Modal, `ChCmsAssembly` and `ChCmsDamping`).
 //!
 //! [CmsAssembly] reduces an assembly with a floating frame of reference, as `ChCmsAssembly` does.
-//! [Component] is a fixed-interface Craig–Bampton reduction for small linear components without
-//! rotations: it follows the static and dynamic subspaces of ChCmsAssembly.cpp with
-//! mass-normalized interior modes. Eliminate internal constraints first.
+//! [Component] is the same fixed-interface Craig–Bampton reduction for small linear components of
+//! scalar coordinates without rotations: its static and dynamic subspaces come from the kernel of
+//! [CmsAssembly] (`reduction::interface_modes`), with mass-normalized interior modes. Eliminate
+//! internal constraints first. [Component::from_modes] is the modal superposition of given modes,
+//! the dynamic-only basis without boundary coordinates.
 
 mod damping;
+mod items;
 mod matrix;
 mod reduction;
+mod system;
 
 pub use damping::{CmsDamping, CmsQuirks};
-pub use matrix::Mat;
-pub use reduction::{
-    CmsAssembly, CmsError, CmsSettings, FloatingFrame, FullModel, LocalDeformations, Modes,
-    ReductionType, TangentMatrices,
+pub use items::archive::MAX_ITEMS_ARCHIVE_BYTES;
+pub use items::{
+    CmsBlock, CmsItem, CmsItems, CmsNode, CmsRow, ItemCounts, ItemError, ItemId, ItemKind,
+    ListSizes, MassCenterFrame, NodeRef, MAX_BLOCKS, MAX_BLOCK_ENTRIES, MAX_NODES, MAX_ROWS,
 };
+pub use matrix::Mat;
+pub use reduction::archive::MAX_REDUCED_MODEL_BYTES;
+pub use reduction::{
+    CmsAssembly, CmsError, CmsSettings, FloatingFrame, FullModel, LocalDeformations, ModalSolver,
+    Modes, ReductionType, TangentMatrices,
+};
+pub use system::CmsSystem;
 
 use crate::{
     dense::{self, Cholesky},
     linear::LinearError,
-    modal,
+    modal::{self, Mode},
 };
+use reduction::{interface_modes, normalize_modes};
+use std::f64::consts::TAU;
 
 /// The first coordinates are physical boundary displacements in caller
 /// order. Remaining coordinates multiply fixed-interface interior modes.
@@ -35,7 +48,14 @@ pub struct Component {
     mass: Vec<f64>,
 }
 
-use crate::reduction::dot;
+/// The dot product of two slices, or a numerical breakdown when it is not finite.
+fn dot(a: &[f64], b: &[f64]) -> Result<f64, LinearError> {
+    let value: f64 = a.iter().zip(b).map(|(x, y)| x * y).sum();
+    value
+        .is_finite()
+        .then_some(value)
+        .ok_or(LinearError::NumericalBreakdown)
+}
 
 // Form Tᵀ A T and retain the mass-weighted mode shapes for state projection.
 fn reduce(
@@ -70,6 +90,10 @@ impl Component {
     /// matrices, row-major, with at most 256 degrees of freedom. Boundary
     /// indices must be unique. Fixing the boundary must remove all interior
     /// mechanisms. Use retain = 0 for static (Guyan) condensation.
+    ///
+    /// The static shapes are `-K_II⁻¹ K_IB` and the modal shapes the mode-acceleration shapes
+    /// `-K_II⁻¹ M_II v` of the lowest interior modes `v`, as in `ChCmsAssembly`, scaled to unit
+    /// modal mass with the sign of `v`.
     pub fn new(
         k: &[f64],
         m: &[f64],
@@ -93,44 +117,55 @@ impl Component {
         }
         Cholesky::new(m)?;
         let interior: Vec<_> = (0..n).filter(|&i| !marked[i]).collect();
-        let block = |matrix: &[f64]| {
-            let mut result = Vec::with_capacity(interior.len().pow(2));
-            for &i in &interior {
-                for &j in &interior {
-                    result.push(matrix[i * n + j]);
-                }
-            }
-            result
+        let pick = |matrix: &[f64], rows: &[usize], cols: &[usize]| {
+            let data: Vec<f64> = rows
+                .iter()
+                .flat_map(|&i| cols.iter().map(move |&j| matrix[i * n + j]))
+                .collect();
+            Mat::from_rows(rows.len(), cols.len(), &data).ok_or(LinearError::InvalidInput)
         };
-        let kii = block(k);
+        let kii = pick(k, &interior, &interior)?;
         let factor = if interior.is_empty() {
             None
         } else {
-            Some(Cholesky::new(&kii)?)
+            Some(Cholesky::new(kii.data())?)
         };
+        let solve = |rhs: &[f64]| match &factor {
+            Some(factor) => factor.solve(rhs),
+            None => Ok(Vec::new()),
+        };
+        let ni = interior.len();
         let mut basis = Vec::with_capacity(boundary.len() + retain);
-        // One static shape per boundary displacement. Interior equilibrium
-        // gives K_II Ψ = -K_IB, using a single reusable factorization.
-        for &b in boundary {
+        // One static shape per boundary displacement, from a single factorization.
+        let (psi_s, _) = interface_modes(&pick(k, &interior, boundary)?, ni, solve)?;
+        for (c, &b) in boundary.iter().enumerate() {
             let mut column = vec![0.0; n];
             column[b] = 1.0;
-            if let Some(factor) = &factor {
-                let rhs: Vec<_> = interior.iter().map(|&i| -k[i * n + b]).collect();
-                for (&i, value) in interior.iter().zip(factor.solve(&rhs)?) {
-                    column[i] = value;
-                }
+            for (r, &i) in interior.iter().enumerate() {
+                column[i] = psi_s.get(r, c);
             }
             basis.push(column);
         }
         let mut frequencies = Vec::with_capacity(retain);
         if retain > 0 {
-            for mode in modal::modes(&kii, &block(m), retain)? {
+            let mii = pick(m, &interior, &interior)?;
+            let modes = modal::modes(kii.data(), mii.data(), retain)?;
+            let mut shapes = Mat::zeros(ni, retain);
+            for (j, mode) in modes.iter().enumerate() {
+                shapes.set_col(j, &mode.shape);
+                frequencies.push(mode.frequency);
+            }
+            let (mut psi_d, mut none) = interface_modes(&mii.mul(&shapes), ni, solve)?;
+            normalize_modes(&mut psi_d, &mut none, &mii, |d| -1. / d.sqrt());
+            for j in 0..retain {
                 let mut column = vec![0.0; n];
-                for (&i, value) in interior.iter().zip(mode.shape) {
-                    column[i] = value;
+                for (r, &i) in interior.iter().enumerate() {
+                    column[i] = psi_d.get(r, j);
+                }
+                if !column.iter().all(|x| x.is_finite()) {
+                    return Err(LinearError::NumericalBreakdown);
                 }
                 basis.push(column);
-                frequencies.push(mode.frequency);
             }
         }
         let mut weighted_modes = Vec::with_capacity(retain);
@@ -146,12 +181,62 @@ impl Component {
         })
     }
 
+    /// Modal superposition of a nonempty subset of eigenmodes, without boundary coordinates: the
+    /// basis `Φ` of all items of a model, with a symmetric, positive definite, row-major mass
+    /// matrix. Each entry of `ΦᵀMΦ` must agree with the identity to within 1e-8. Frequencies are
+    /// in Hz. Coordinates keep the order of the modes; the reduced matrices are `diag((2πf)²)` and
+    /// the identity.
+    pub fn from_modes(modes: &[Mode], mass: &[f64]) -> Result<Self, LinearError> {
+        let n = dense::validate(mass)?;
+        if modes.is_empty()
+            || modes.len() > n
+            || modes.iter().any(|mode| {
+                mode.shape.len() != n
+                    || !mode.frequency.is_finite()
+                    || mode.frequency < 0.
+                    || !mode.shape.iter().all(|x| x.is_finite())
+            })
+        {
+            return Err(LinearError::InvalidInput);
+        }
+        Cholesky::new(mass)?;
+        let basis: Vec<Vec<f64>> = modes.iter().map(|mode| mode.shape.clone()).collect();
+        let mut weighted_modes = Vec::with_capacity(modes.len());
+        let gram = reduce(mass, &basis, Some(&mut weighted_modes), 0)?;
+        let size = modes.len();
+        let mut stiffness = vec![0.; size * size];
+        let mut identity = vec![0.; size * size];
+        for (i, mode) in modes.iter().enumerate() {
+            let lambda = (TAU * mode.frequency).powi(2);
+            if !lambda.is_finite() {
+                return Err(LinearError::NumericalBreakdown);
+            }
+            stiffness[i * size + i] = lambda;
+            identity[i * size + i] = 1.;
+        }
+        if gram
+            .iter()
+            .zip(&identity)
+            .any(|(g, target)| (g - target).abs() > 1e-8)
+        {
+            return Err(LinearError::InvalidInput);
+        }
+        Ok(Self {
+            boundary: Vec::new(),
+            basis,
+            weighted_modes,
+            frequencies: modes.iter().map(|mode| mode.frequency).collect(),
+            stiffness,
+            mass: identity,
+        })
+    }
+
     /// Reduced stiffness and mass, row-major, including modal mass coupling.
     pub fn matrices(&self) -> (Vec<f64>, Vec<f64>) {
         (self.stiffness.clone(), self.mass.clone())
     }
 
-    /// Retained fixed-interface frequencies in Hz.
+    /// Frequencies in Hz of the retained modes: the fixed-interface modes or the given modes.
     pub fn frequencies(&self) -> &[f64] {
         &self.frequencies
     }
@@ -209,7 +294,6 @@ impl Component {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::f64::consts::TAU;
 
     // Free chain of three masses, with springs of stiffness 2 and 6.
     const K: [f64; 9] = [2., -2., 0., -2., 8., -6., 0., -6., 6.];
@@ -281,6 +365,78 @@ mod tests {
         assert!(model.expand(&[0.]).is_err());
         assert!(model.project_state(&[1., 2., f64::INFINITY]).is_err());
         assert!(model.project_load(&[]).is_err());
+    }
+
+    // Modal superposition: M = [[2,1],[1,2]], K = [[2,-2],[-2,2]].
+    const MASS2: [f64; 4] = [2., 1., 1., 2.];
+    fn modes2() -> [Mode; 2] {
+        let a = 1. / 6_f64.sqrt();
+        let b = 1. / 2_f64.sqrt();
+        [
+            Mode {
+                frequency: 0.,
+                shape: vec![a, a],
+            },
+            Mode {
+                frequency: 2. / TAU,
+                shape: vec![b, -b],
+            },
+        ]
+    }
+
+    #[test]
+    fn full_modal_basis_preserves_dynamics() {
+        let eigenvectors = modal::modes(&[2., -2., -2., 2.], &MASS2, 2).unwrap();
+        let model = Component::from_modes(&eigenvectors, &MASS2).unwrap();
+        let x = [3., -1.];
+        let q = model.project_state(&x).unwrap();
+        close(&model.expand(&q).unwrap(), &x);
+        let (k, m) = model.matrices();
+        assert_eq!(m, [1., 0., 0., 1.]);
+        assert_eq!(&k[1..3], &[0., 0.]);
+        close(&[k[0], k[3]], &[0., 4.]);
+        let f = model.project_load(&[8., -8.]).unwrap();
+        close(&f, &[0., k[3] * q[1]]);
+    }
+
+    #[test]
+    fn truncated_modal_basis_preserves_virtual_work() {
+        let model = Component::from_modes(&modes2()[..1], &MASS2).unwrap();
+        let q = model.project_state(&[3., -1.]).unwrap();
+        let x = model.expand(&q).unwrap();
+        close(&x, &[1., 1.]);
+        let load = [5., 2.];
+        let f = model.project_load(&load).unwrap();
+        close(&[q[0], f[0]], &[6_f64.sqrt(), 7. / 6_f64.sqrt()]);
+        close(&[q[0] * f[0]], &[dot(&x, &load).unwrap()]);
+        assert_eq!(model.frequencies(), [0.]);
+    }
+
+    #[test]
+    fn rejects_invalid_modal_basis_or_mass() {
+        let mut basis = modes2();
+        assert!(Component::from_modes(&[], &MASS2).is_err());
+        assert!(matches!(
+            Component::from_modes(&basis, &[1., 0., 0., -1.]),
+            Err(LinearError::NotPositiveDefinite)
+        ));
+        assert!(matches!(
+            Component::from_modes(&basis, &[1., 0., 1., 1.]),
+            Err(LinearError::NotSymmetric)
+        ));
+        basis[1].shape = basis[0].shape.clone();
+        assert!(Component::from_modes(&basis, &MASS2).is_err());
+        basis[0].shape[0] *= 2.;
+        assert!(Component::from_modes(&basis[..1], &MASS2).is_err());
+        basis[0].shape.pop();
+        assert!(Component::from_modes(&basis[..1], &MASS2).is_err());
+        basis[1].frequency = f64::NAN;
+        assert!(Component::from_modes(&basis[1..], &MASS2).is_err());
+        let model = Component::from_modes(&modes2()[..1], &MASS2).unwrap();
+        assert!(model.project_state(&[0.]).is_err());
+        assert!(model.project_load(&[0., f64::NAN]).is_err());
+        assert!(model.expand(&[0., 0.]).is_err());
+        assert!(model.expand(&[f64::INFINITY]).is_err());
     }
 
     #[test]

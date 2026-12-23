@@ -244,6 +244,22 @@ pub extern "C" fn system_explicit(dt: f64, method: usize, stiffness: f64, dampin
     })
 }
 
+/// ChSystem::SetTimestepperType with the ChTimestepper::Type value `id`. False for an unknown value and for the
+/// types that C++ refuses, with the state unchanged.
+#[no_mangle]
+pub extern "C" fn system_set_timestepper(id: usize) -> bool {
+    let Some(kind) = crate::timestepper::Type::from_id(id) else {
+        return false;
+    };
+    super::WORLD.with_borrow_mut(|world| world.set_timestepper_type(kind).is_ok())
+}
+
+/// ChSystem::GetTimestepperType as its ChTimestepper::Type value.
+#[no_mangle]
+pub extern "C" fn system_timestepper() -> usize {
+    super::WORLD.with_borrow(|world| world.timestepper_type().id())
+}
+
 /// Row header is mode, current distance, signed gap and entry count.
 /// Each sparse entry is a velocity index followed by its coefficient.
 #[no_mangle]

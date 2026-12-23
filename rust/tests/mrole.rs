@@ -18,6 +18,7 @@ fn close(actual: f64, expected: f64) {
 
 fn build(mrole: bool, speeds: &[f64]) -> (System, Train, Couplings, ShaftDriveline) {
     let mut world = System::new(Vec3::ZERO);
+    world.joint_solver = chrono_rs::joints::Solver::Psor;
     let mut chassis = Body::new(1000., Vec3::ZERO).unwrap();
     chassis.fixed = true;
     world.add_body(chassis);

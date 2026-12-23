@@ -21,11 +21,14 @@ const rows = (await read("tire-rigid.csv")).trim().split("\n").map(line => {
 // The C++ scene: a fixed box floor with its top at z = 0, and a spindle of mass 10 that
 // carries the HMMWV wheel and the tire. The contact method is NSC.
 async function scene(variant, z, gravity) {
+    // The mesh variants run on the default System (NSC, scalar contact mode, ChronoPsor). The cylinder
+    // variants take the analytic contact path and the converged PSOR, and variant 1 has no envelope:
+    // tire_rigid.rs gives the reasons.
     const world = await createSystem(module, [0, 0, -gravity]);
-    // This test checks the analytic contact path, not the Bullet default.
-    world.setMeshContactMode("auto");
-    // The documented defaults, and no envelope for variant 1 only: tire_rigid.rs gives the reasons.
-    world.setNsc();
+    if (variant < 2) {
+        world.setMeshContactMode("auto");
+        world.setJointSolver("psor");
+    }
     const add = spec => {
         const id = world.addBody(spec);
         if (variant === 1) world.setCollisionEnvelope(id, 0);
