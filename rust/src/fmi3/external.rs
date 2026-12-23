@@ -104,11 +104,9 @@ pub struct ExternalFmu {
     states: Vec<f64>,
     rhs: Option<Vec<f64>>,
     time: f64,
-    /// Keep what the compiled class keeps: the first value of a name set twice (the C++
-    /// `unordered_map::insert`), a `std::function` input before a `ChFunction` of the same
-    /// name, and every name for `SetStringParameterValue` of an FMI 3 unit
-    /// (`ChFmu3Wrapper::checkParamString` returns true). By default the last value wins and
-    /// FMI 3 string parameters get the checks of FMI 2.
+    /// Accept every name for `SetStringParameterValue` of an FMI 3 unit, as the compiled
+    /// `ChFmu3Wrapper::checkParamString` does (a TODO that returns true). By default FMI 3
+    /// string parameters get the check of FMI 2.
     pub compiled_quirks: bool,
 }
 
@@ -230,11 +228,10 @@ impl ExternalFmu {
         self.check(kind, name).map_err(|e| format!("{setter}: {e}"))
     }
 
-    fn record<T>(list: &mut Vec<(String, T)>, name: &str, value: T, first_wins: bool) {
-        match list.iter().position(|(n, _)| n == name) {
-            Some(_) if first_wins => {}
-            Some(i) => list[i].1 = value,
-            None => list.push((name.to_owned(), value)),
+    /// The C++ `unordered_map::insert`: a name set again keeps its first value.
+    fn record<T>(list: &mut Vec<(String, T)>, name: &str, value: T) {
+        if !list.iter().any(|(n, _)| n == name) {
+            list.push((name.to_owned(), value));
         }
     }
 
@@ -244,12 +241,7 @@ impl ExternalFmu {
         if !value.is_finite() {
             return Err("SetInitialCondition: the value is not finite".into());
         }
-        Self::record(
-            &mut self.initial_conditions,
-            name,
-            value,
-            self.compiled_quirks,
-        );
+        Self::record(&mut self.initial_conditions, name, value);
         Ok(())
     }
 
@@ -259,36 +251,28 @@ impl ExternalFmu {
         if !value.is_finite() {
             return Err("SetRealParameterValue: the value is not finite".into());
         }
-        Self::record(&mut self.parameters_real, name, value, self.compiled_quirks);
+        Self::record(&mut self.parameters_real, name, value);
         Ok(())
     }
 
     /// `SetIntParameterValue`.
     pub fn set_int_parameter_value(&mut self, name: &str, value: i32) -> Result<(), String> {
         self.before_initialize("SetIntParameterValue", Check::Int, name)?;
-        Self::record(
-            &mut self.parameters_int,
-            name,
-            value as i64,
-            self.compiled_quirks,
-        );
+        Self::record(&mut self.parameters_int, name, value as i64);
         Ok(())
     }
 
     /// `SetStringParameterValue`.
     pub fn set_string_parameter_value(&mut self, name: &str, value: &str) -> Result<(), String> {
         self.before_initialize("SetStringParameterValue", Check::String, name)?;
-        Self::record(
-            &mut self.parameters_string,
-            name,
-            value.to_owned(),
-            self.compiled_quirks,
-        );
+        Self::record(&mut self.parameters_string, name, value.to_owned());
         Ok(())
     }
 
     /// `SetRealInputFunction` (`Input::Function`) and `SetRealInputChFunction`
-    /// (`Input::ChFunction`): evaluated at each update and set on the FMU.
+    /// (`Input::ChFunction`): evaluated at each update and set on the FMU. As in the C++, which
+    /// keeps one map per kind, a second input of the same kind and name is ignored, and a
+    /// `std::function` input wins over a `ChFunction` of the same name.
     pub fn set_real_input(&mut self, name: &str, input: Input) -> Result<(), String> {
         let setter = match input {
             Input::Function(_) => "SetRealInputFunction",
@@ -303,13 +287,7 @@ impl ExternalFmu {
                         | (Input::ChFunction(_), Input::ChFunction(_))
                 )
         };
-        if self.compiled_quirks {
-            // One map per kind: a second input of the same kind and name is not inserted.
-            if !self.inputs.iter().any(same) {
-                self.inputs.push((name.to_owned(), input));
-            }
-        } else {
-            self.inputs.retain(|(n, _)| n != name);
+        if !self.inputs.iter().any(same) {
             self.inputs.push((name.to_owned(), input));
         }
         Ok(())
@@ -371,8 +349,8 @@ impl ExternalFmu {
         self.time
     }
 
-    /// The input values at `time`: one per name, the last set by default; with the compiled
-    /// quirks the `std::function` of a name before its `ChFunction`.
+    /// The input values at `time`: one per name, the `std::function` of a name before its
+    /// `ChFunction`.
     fn input_values(&self, time: f64) -> Vec<(&str, f64)> {
         let mut out: Vec<(&str, f64)> = Vec::new();
         let functions = self

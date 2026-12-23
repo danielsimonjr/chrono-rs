@@ -18,7 +18,10 @@
 # Scenes: 0 FMI 2, the demo (x = 2.5, mu = 1.5, u = sin t as a std::function), 1000 steps of
 # 0.01 s; 1 FMI 3, x = -1, v = 0.5, mu = 0.3 and u a ChFunctionSine (0.8, 0.25 Hz, phase 0.4)
 # through SetRealInputChFunction, 400 steps of 0.02 s; 2 FMI 2, the FMU defaults and no input
-# function, u set to 0.7 with SetRealVariable after step 100, 300 steps of 0.005 s.
+# function, u set to 0.7 with SetRealVariable after step 100, 300 steps of 0.005 s; 3 FMI 2,
+# every setter called twice for one name (x = 1 then -0.5, mu = 2 then 0.4) and u given as a
+# ChFunctionSine (0.3, 0.1 Hz), then as std::function cos t, then as std::function sin t,
+# 50 steps of 0.01 s.
 set -euo pipefail
 build=$(realpath "${1:?Provide the Chrono build directory}")
 mkdir -p "${2:?Provide the output directory}"
@@ -130,9 +133,18 @@ static void run(const std::string& file, int version, int scene, const std::stri
         fmu->SetRealInputChFunction("u", chrono_types::make_shared<ChFunctionSine>(0.8, 0.25, 0.4));
         dt = 0.02;
         steps = 400;
-    } else {
+    } else if (scene == 2) {
         dt = 0.005;
         steps = 300;
+    } else {
+        fmu->SetInitialCondition("x", 1.0);
+        fmu->SetInitialCondition("x", -0.5);
+        fmu->SetRealParameterValue("mu", 2.0);
+        fmu->SetRealParameterValue("mu", 0.4);
+        fmu->SetRealInputChFunction("u", chrono_types::make_shared<ChFunctionSine>(0.3, 0.1));
+        fmu->SetRealInputFunction("u", [](double time) { return std::cos(time); });
+        fmu->SetRealInputFunction("u", [](double time) { return std::sin(time); });
+        steps = 50;
     }
     fmu->Initialize();
     ChSystemSMC sys;
@@ -163,6 +175,7 @@ int main(int argc, char** argv) {
     run(argv[1], 2, 0, unpack + "/u0");
     run(argv[2], 3, 1, unpack + "/u1");
     run(argv[1], 2, 2, unpack + "/u2");
+    run(argv[1], 2, 3, unpack + "/u3");
     csv.close();
     return csv ? 0 : 1;
 }

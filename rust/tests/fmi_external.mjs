@@ -1,6 +1,6 @@
 // Replay rust/tests/fmi-external.csv through Wasm with the scenes and tolerance of
 // fmi_external.rs: the lists and checks of ChExternalFmu on the Van der Pol FMUs (FMI 2.0 and
-// 3.0) and the states and variables of 1703 steps to 1e-13 of max(1, |value|). der(v) after
+// 3.0) and the states and variables of 1754 steps to 1e-13 of max(1, |value|). der(v) after
 // Initialize is not compared: the C++ unit leaves it uninitialized. Then rejections.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -40,6 +40,15 @@ const scenes = [
         f.setRealInputChFunction("u", { amplitude: 0.8, rate: 2 * Math.PI * 0.25, phase: 0.4 });
     }],
     ["vdp2", 0.005, 300, () => {}],
+    ["vdp2", 0.01, 50, f => {
+        f.setInitialCondition("x", 1);
+        f.setInitialCondition("x", -0.5);
+        f.setRealParameterValue("mu", 2);
+        f.setRealParameterValue("mu", 0.4);
+        f.setRealInputChFunction("u", { amplitude: 0.3, rate: 2 * Math.PI * 0.1 });
+        f.setRealInputFunction("u", { amplitude: 1, rate: 1, phase: Math.PI / 2 });
+        f.setRealInputFunction("u", { amplitude: 1, rate: 1 });
+    }],
 ];
 let worst = 0, count = 0;
 for (const [index, [model, dt, steps, setup]] of scenes.entries()) {
@@ -90,12 +99,12 @@ assert.throws(() => fmu.getRealVariable("nope"));
 assert.deepEqual([fmu.states(), fmu.time(), fmu.getRealVariable("mu")], [[2, 0], 0, 1]);
 await assert.rejects(createExternalFmu(module, "vdp4"));
 
-// Repeated setters: the last value by default, the first as compiled.
-for (const [quirks, x0] of [[false, -0.5], [true, 1]]) {
+// Repeated setters keep the first value in both modes.
+for (const quirks of [false, true]) {
     const f = await createExternalFmu(module, "vdp2", { compiledQuirks: quirks });
     f.setInitialCondition("x", 1);
     f.setInitialCondition("x", -0.5);
     f.initialize();
-    assert.equal(f.states()[0], x0);
+    assert.equal(f.states()[0], 1);
 }
 console.log(`fmi-external: ${count} samples, largest relative error ${worst.toExponential(1)}`);

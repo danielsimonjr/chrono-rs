@@ -20700,8 +20700,8 @@ export async function createFmiPathFollower(source, path, { modelExchange = fals
 // it (explicit Euler on the FMU derivatives). `model` is "vdp2" or "vdp3", the Van der Pol
 // units FMU2me_vdp and FMU3me_vdp of the Chrono::FMI demos. Inputs are sines { amplitude,
 // rate (rad/s), phase, shift } given as a std::function (`function`) or a ChFunctionSine
-// (`chFunction`). With compiledQuirks a name set twice keeps its first value and FMI 3 string
-// parameters pass every name, as compiled.
+// (`chFunction`). A name set twice keeps its first value, as in the C++. With compiledQuirks FMI 3
+// string parameters pass every name, as compiled.
 export async function createExternalFmu(source, model = "vdp2", { compiledQuirks = false } = {}) {
     const index = ["vdp2", "vdp3"].indexOf(model);
     check(index >= 0 && typeof compiledQuirks === "boolean");

@@ -116,7 +116,26 @@ fn scene(index: u32) -> (ExternalFmu, f64, usize, u32) {
             .unwrap();
             (fmu, 0.02, 400, 3)
         }
-        _ => (unit(2, true), 0.005, 300, 2),
+        2 => (unit(2, true), 0.005, 300, 2),
+        _ => {
+            // Repeated setters keep the first value; a std::function input wins over a ChFunction.
+            let mut fmu = unit(2, false);
+            fmu.set_initial_condition("x", 1.).unwrap();
+            fmu.set_initial_condition("x", -0.5).unwrap();
+            fmu.set_real_parameter_value("mu", 2.).unwrap();
+            fmu.set_real_parameter_value("mu", 0.4).unwrap();
+            let rate = TAU * 0.1;
+            fmu.set_real_input(
+                "u",
+                Input::ChFunction(Box::new(move |t: f64| 0.3 * (rate * t).sin())),
+            )
+            .unwrap();
+            fmu.set_real_input("u", Input::Function(Box::new(f64::cos)))
+                .unwrap();
+            fmu.set_real_input("u", Input::Function(Box::new(f64::sin)))
+                .unwrap();
+            (fmu, 0.01, 50, 2)
+        }
     }
 }
 
@@ -125,7 +144,7 @@ fn steps_match_chrono() {
     let rows = rows();
     let mut worst = 0f64;
     let mut count = 0;
-    for index in 0..3u32 {
+    for index in 0..4u32 {
         let (mut fmu, dt, steps, version) = scene(index);
         fmu.initialize().unwrap();
         let mine: Vec<Vec<f64>> = rows
@@ -229,25 +248,25 @@ fn invalid_calls_are_refused() {
 }
 
 #[test]
-fn repeated_setters_follow_the_mode() {
-    // Default: the last value of a name wins. Compiled (unordered_map::insert): the first, and a
-    // std::function input before a ChFunction of the same name.
-    for (quirks, x0, mu, u) in [(false, -0.5, 0.4, 0.3), (true, 1., 2., 0.)] {
+fn repeated_setters_keep_the_first_value() {
+    // As the C++ unordered_map::insert, in both modes (scene 3 of the reference).
+    for quirks in [false, true] {
         let mut fmu = unit(2, quirks);
         fmu.set_initial_condition("x", 1.).unwrap();
         fmu.set_initial_condition("x", -0.5).unwrap();
         fmu.set_real_parameter_value("mu", 2.).unwrap();
         fmu.set_real_parameter_value("mu", 0.4).unwrap();
-        fmu.set_real_input("u", Input::Function(Box::new(|_| 0.)))
-            .unwrap();
         fmu.set_real_input("u", Input::ChFunction(Box::new(|_: f64| 0.3)))
+            .unwrap();
+        fmu.set_real_input("u", Input::Function(Box::new(|_| 0.1)))
+            .unwrap();
+        fmu.set_real_input("u", Input::Function(Box::new(|_| 0.2)))
             .unwrap();
         fmu.initialize().unwrap();
         fmu.step(0.1).unwrap();
-        assert_eq!(fmu.states()[0], x0, "quirks {quirks}");
-        assert_eq!(fmu.get_real_variable("mu"), Some(mu));
-        assert_eq!(fmu.get_real_variable("u"), Some(u));
-        // y1 = 0 + 0.1 (mu (1 - x0²) 0 - x0 + u)
-        assert_eq!(fmu.states()[1], 0.1 * (-x0 + u));
+        assert_eq!(fmu.states()[0], 1.);
+        assert_eq!(fmu.get_real_variable("mu"), Some(2.));
+        assert_eq!(fmu.get_real_variable("u"), Some(0.1));
+        assert_eq!(fmu.states()[1], 0.1 * (-1. + 0.1));
     }
 }
