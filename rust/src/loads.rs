@@ -63,9 +63,10 @@ pub struct Bushing {
     /// Evaluate the load as the compiled class leaves it. `ChLoadBase::Update` (ChLoad.cpp:45-51) calls `ComputeQ` at the
     /// state and then `ComputeJacobian`, whose last forward difference (ChLoad.cpp:449-457) calls `ComputeQ` at the angular
     /// velocity of B about its own z axis plus 1e-8 rad/s and is not undone: the step applies that `Q`, and
-    /// the stored force, torque and plastic history are those of that evaluation. True applies and reports the wrench
-    /// there (and moves a plastic history from there); [Bushing::jacobians] still differentiates at the state. False (the
-    /// default) evaluates at the state. The change is the damping column of that coordinate times 1e-8.
+    /// the stored force and torque are those of that evaluation. True applies and reports the wrench there; a plastic
+    /// history moves from one evaluation there, which agrees with C++ inside the yield limit only (C++ also moves it in the
+    /// other 24 `ComputeQ` calls of the update). [Bushing::jacobians] still differentiates at the state. False (the default)
+    /// evaluates at the state. The change is the damping column of that coordinate times 1e-8.
     pub compiled_quirks: bool,
 }
 

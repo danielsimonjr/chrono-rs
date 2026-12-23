@@ -26,7 +26,7 @@ async function train(scene, angles, speeds, compiledQuirks = true) {
     return { t, link, g };
 }
 const read = t => [0, 1].flatMap(id => { const s = t.state(id); return [s.angle, s.speed]; });
-let worst = [0, 0, 0];
+let worst = [0, 0, 0], largest = 0, widest = 0;
 for (let scene = 0; scene < 4; scene++) {
     const start = [3, scene === 2 ? 2 : -1];
     // Free running, as in free_running_compiled_quirks_follow_the_compiled_system.
@@ -47,6 +47,7 @@ for (let scene = 0; scene < 4; scene++) {
             const bound = i % 2 === 0 ? DT * speedBound + 4 * EPS * Math.abs(e) : speedBound;
             assert.ok(Math.abs(a - e) < bound, `scene ${scene} step ${v[1]} field ${i}: ${a} vs ${e}`);
             worst[i % 2] = Math.max(worst[i % 2], Math.abs(a - e) / bound);
+            if (i % 2 === 1) [largest, widest] = [Math.max(largest, Math.abs(a - e)), Math.max(widest, bound)];
         });
         free.t.step(DT);
         read(free.t).forEach((a, i) => {
@@ -74,4 +75,5 @@ assert.throws(() => t.addElasticGear(a, b, 0, 0, 0.1));
 assert.throws(() => t.addElasticGear(a, b, 1e5, 1, 0.1, -1, 0, { compiledQuirks: 1 }));
 t.addElasticGear(a, b, 0, 200, 0.1, -1, 0, { compiledQuirks: true });
 console.log(`shafts-elastic-gear-step: 800 steps, angles within ${worst[0].toFixed(3)} and speeds within `
-    + `${worst[1].toFixed(3)} of the bound, free running within ${worst[2].toExponential(2)}`);
+    + `${worst[1].toFixed(3)} of the bound (largest speed error ${largest.toExponential(2)} rad/s, largest bound `
+    + `${widest.toExponential(2)} rad/s), free running within ${worst[2].toExponential(2)}`);

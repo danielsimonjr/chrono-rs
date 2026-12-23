@@ -56,6 +56,7 @@ fn compiled_quirks_step_as_the_compiled_system() {
         .collect();
     assert_eq!(rows.len(), 800);
     let mut worst = [0f64; 3];
+    let (mut largest, mut widest) = (0f64, 0f64);
     for scene in 0..4 {
         let g = gear(scene, true);
         // The link captures nothing from the shafts: the rest phase is on A and zero on B.
@@ -85,6 +86,9 @@ fn compiled_quirks_step_as_the_compiled_system() {
                     speed_bound
                 };
                 worst[i % 2] = worst[i % 2].max((a - e).abs() / bound);
+                if i % 2 == 1 {
+                    (largest, widest) = (largest.max((a - e).abs()), widest.max(bound));
+                }
                 assert!(
                     (a - e).abs() < bound,
                     "scene {scene} step {} field {i}: {a} vs {e}",
@@ -111,7 +115,7 @@ fn compiled_quirks_step_as_the_compiled_system() {
         }
     }
     println!(
-        "shafts-elastic-gear-step: 800 steps, angles within {:.3} and speeds within {:.3} of the bound, contact force within {:.3} of the bound",
+        "shafts-elastic-gear-step: 800 steps, angles within {:.3} and speeds within {:.3} of the bound (largest speed error {largest:.2e} rad/s, largest bound {widest:.2e} rad/s), contact force within {:.3} of the bound",
         worst[0], worst[1], worst[2]
     );
 }
@@ -244,4 +248,53 @@ fn checkpoint_keeps_the_quirks_and_the_pure_damper() {
     shaft::step(&mut x, &links, DT).unwrap();
     shaft::step(&mut y, &train.links, DT).unwrap();
     assert_eq!(x, y);
+}
+
+/// A fixed shaft keeps its stored speed after a step, as a fixed ChShaft does (the fixed B of scene 2 stays at 2 rad/s in
+/// the compiled table). The torsion load reads it at every step, as ChShaftsTorsionSpring does through
+/// `ChShaftsCouple::GetRelativePosDt` (ChShaftsCouple.h:67), and the compiled elastic gear reads it; for each other link, a
+/// fixed shaft at a stored speed of 2 rad/s leaves the free shaft and the reactions exactly as at rest.
+#[test]
+fn a_stored_speed_of_a_fixed_shaft_moves_no_other_link() {
+    let links = |s: &[Shaft]| {
+        vec![
+            Link::torsion(0, 1, 50., 2., 0.1, s).unwrap(),
+            Link::torsion_load(0, 1, 30., 1., s).unwrap(),
+            Link::Gear {
+                a: 0,
+                b: 1,
+                ratio: 0.5,
+            },
+            Link::Clutch {
+                a: 0,
+                b: 1,
+                capacity: 0.3,
+                modulation: 1.,
+            },
+            Link::freewheel(0, 1, true, 0.2, 0., s).unwrap(),
+            Link::motor(0, 1, shaft::MotorMode::Speed, 1.5, Some(4.), s).unwrap(),
+            Link::elastic_gear(0, 1, gear(0, false), s).unwrap(),
+        ]
+    };
+    let start = |speed| shafts(2, [0.05, 0.1], [3., speed]);
+    for i in 0..7 {
+        let (mut moving, mut resting) = (start(2.), start(0.));
+        let (mut a, mut b) = (vec![links(&moving)[i]], vec![links(&resting)[i]]);
+        for _ in 0..3 {
+            let x = shaft::advance(&mut moving, &mut a, DT).unwrap();
+            let y = shaft::advance(&mut resting, &mut b, DT).unwrap();
+            if i == 1 {
+                // The damping of 1 N·m·s/rad sees a relative speed lower by 2 rad/s at every step.
+                assert!(x[0] - y[0] > 1.9, "{x:?} vs {y:?}");
+            } else {
+                assert_eq!(x, y, "link {i}");
+                assert_eq!(moving[0], resting[0], "link {i}");
+            }
+            assert_eq!(
+                (moving[1].angle, moving[1].speed, resting[1].speed),
+                (0.1, 2., 0.),
+                "link {i}"
+            );
+        }
+    }
 }
