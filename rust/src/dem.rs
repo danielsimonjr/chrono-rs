@@ -50,7 +50,20 @@ pub enum Error {
     /// More than [MAX_FIXED_PER_CELL] fixed grains share one cell of the
     /// neighbor grid.
     Crowded,
+    /// A grain has more than [MAX_PARTNERS] contact partners in one step
+    /// (`MAX_SPHERES_TOUCHED_BY_SPHERE` of `ChDemDefines.h`).
+    TooManyPartners,
 }
+
+/// `MAX_SPHERES_TOUCHED_BY_SPHERE` of `ChDemDefines.h`: the contact
+/// partners of one grain in one step. Every touching grain counts. With
+/// friction, the box walls, planes, cylinders and meshes also count when
+/// the material-based law or multi-step friction keeps their history, and
+/// boundary spheres count with the material-based law, as the history
+/// slots of `findContactPairInfo` (`ChDemHelpers.cuh`) are shared. A step
+/// with more partners fails with [Error::TooManyPartners] and changes
+/// nothing, where the CUDA solver aborts.
+pub const MAX_PARTNERS: usize = 12;
 
 /// Fixed grains whose centres may share one cell of a neighbor grid, as
 /// `MAX_COUNT_OF_SPHERES_PER_SD` in `ChDemDefines.h` bounds the spheres of
@@ -518,6 +531,9 @@ impl Dem {
             ids(BoundaryKind::Sphere, self.spheres.len()),
         ];
         let materials = self.materials.is_some();
+        // History slots shared by grains and boundaries (findContactPairInfo).
+        let boundary_slots = self.friction_mode() != json::FrictionMode::Frictionless
+            && (materials || self.multi_step);
         self.trial_spheres.clear();
         for (i, sphere) in self.spheres.iter().enumerate() {
             // An inactive sphere stays where it is (setBCOffset).
@@ -553,6 +569,7 @@ impl Dem {
         self.trial_keys.clear();
         self.trial_linear.clear();
         let recording = self.recording;
+        let mut partners = vec![0usize; self.particles.len()];
         let mut solver = ContactSolver {
             radius,
             mass: self.mass,
@@ -590,6 +607,12 @@ impl Dem {
                 continue;
             }
             pair_contacts += 1;
+            for k in [i, j] {
+                partners[k] += 1;
+                if partners[k] > MAX_PARTNERS {
+                    return Err(Error::TooManyPartners);
+                }
+            }
             // The grid always returns i < j. Break exact coincidence
             // deterministically with equal and opposite forces along X.
             let normal = if distance == 0. {
@@ -660,7 +683,17 @@ impl Dem {
                 (-Vec3::Z, upper.z),
             ];
             let mut force = pair_force;
+            let mut slots = partners[i];
+            let mut claim = |shares: bool| {
+                slots += usize::from(shares && boundary_slots);
+                if slots > MAX_PARTNERS {
+                    Err(Error::TooManyPartners)
+                } else {
+                    Ok(())
+                }
+            };
             let mut apply = |key, geometry, reaction: &mut Vec3| -> Result<(), Error> {
+                claim(true)?;
                 let wall = solver.contact(key, geometry)?;
                 self.trial_spins[i] += wall.shear_torque + wall.rolling_torque;
                 force += wall.force;
@@ -779,6 +812,7 @@ impl Dem {
                     continue;
                 }
                 if let Some((geometry, arm)) = sphere.contact(*p, radius)? {
+                    claim(materials)?;
                     let hit = solver.contact(Contact::Sphere(i, id), geometry)?;
                     force += hit.force;
                     self.trial_spins[i] += hit.shear_torque + hit.rolling_torque;
@@ -807,11 +841,17 @@ impl Dem {
                 }
             }
             for (id, mesh) in self.meshes.iter().enumerate() {
+                // One history slot per mesh, whatever the faces touched.
+                let mut touched = false;
                 mesh.contacts(
                     &self.mesh_normals[id],
                     *p,
                     radius,
                     |_, geometry, witness| {
+                        if !touched {
+                            touched = true;
+                            claim(true)?;
+                        }
                         let hit = solver.contact(Contact::Mesh(i, id), geometry)?;
                         force += hit.force;
                         self.trial_spins[i] += hit.shear_torque + hit.rolling_torque;
@@ -1083,14 +1123,23 @@ mod tests {
                 .unwrap();
             assert!(d.set_fixed(id, true));
         }
-        let free = d.add_particle(Vec3::new(1.5, 0., 0.), -Vec3::X).unwrap();
+        d.add_particle(Vec3::new(1.5, 0., 0.), -Vec3::X).unwrap();
         let initial = d.particles().to_vec();
         assert_eq!(d.step(0.001), Err(Error::Crowded));
         assert_eq!(d.particles(), initial);
         assert_eq!(d.time(), 0.);
-        // One grain fewer in the cell is accepted.
-        assert!(d.set_fixed(0, false));
+        // One grain fewer in the cell is accepted. Releasing a grain of
+        // the crowd would give it more than MAX_PARTNERS partners.
+        let mut d = setup(Vec3::ZERO);
+        for k in 0..MAX_FIXED_PER_CELL {
+            let id = d
+                .add_particle(Vec3::new(1e-3 * k as f64, 0., 0.), Vec3::ZERO)
+                .unwrap();
+            assert!(d.set_fixed(id, true));
+        }
+        // Clear of the crowd, which it would touch from 2.5 m.
+        let free = d.add_particle(Vec3::new(2.5, 0., 0.), -Vec3::X).unwrap();
         d.step(0.001).unwrap();
-        assert_ne!(d.particles()[free], initial[free]);
+        assert_eq!(d.particles()[free].position.x, 2.5 - 0.001);
     }
 }

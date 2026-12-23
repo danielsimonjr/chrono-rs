@@ -15,6 +15,41 @@ thread_local! {
     pub(super) static SYSTEM:RefCell<Option<Dem>>=const{RefCell::new(None)};
     // The batch that the GPU works on.
     static BATCH: RefCell<Option<Batch>> = const { RefCell::new(None) };
+    // Why the last dem_run failed, as dem_step_error reports it.
+    static STEP_ERROR: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Why the last `dem_run` call failed: 0 it succeeded or none ran, 1 an
+/// invalid step or step count, 2 a value that is not finite, 3 more than
+/// `MAX_FIXED_PER_CELL` fixed grains in one cell, 4 a grain with more than
+/// `MAX_PARTNERS` partners (`MAX_SPHERES_TOUCHED_BY_SPHERE`), 5 no system.
+#[no_mangle]
+pub extern "C" fn dem_step_error() -> u32 {
+    STEP_ERROR.get()
+}
+
+fn step_error(error: crate::dem::Error) -> u32 {
+    match error {
+        crate::dem::Error::InvalidStep => 1,
+        crate::dem::Error::NonFinite => 2,
+        crate::dem::Error::Crowded => 3,
+        crate::dem::Error::TooManyPartners => 4,
+    }
+}
+
+/// The limits of `ChDemDefines.h`: 0 `MAX_SPHERES_TOUCHED_BY_SPHERE`
+/// ([crate::dem::MAX_PARTNERS]), 1 [crate::dem::MAX_FIXED_PER_CELL],
+/// 2 `MAX_COUNT_OF_SPHERES_PER_SD`, 3 `MAX_SDs_TOUCHED_BY_SPHERE`; 0 for
+/// another code.
+#[no_mangle]
+pub extern "C" fn dem_limit(what: u32) -> usize {
+    match what {
+        0 => crate::dem::MAX_PARTNERS,
+        1 => crate::dem::MAX_FIXED_PER_CELL,
+        2 => crate::dem::units::MAX_SPHERES_PER_SUBDOMAIN as usize,
+        3 => crate::dem::units::MAX_SUBDOMAINS_PER_SPHERE,
+        _ => 0,
+    }
 }
 
 #[no_mangle]
@@ -994,25 +1029,33 @@ pub extern "C" fn dem_spin(id: usize) -> usize {
 #[no_mangle]
 pub extern "C" fn dem_run(dt: f64, count: usize) -> usize {
     SYSTEM.with_borrow_mut(|s| {
-        let Some(sim) = s else { return 0 };
+        let Some(sim) = s else {
+            STEP_ERROR.set(5);
+            return 0;
+        };
+        let fail = |e| {
+            STEP_ERROR.set(step_error(e));
+            0
+        };
         match count {
             1 => {
-                if sim.step(dt).is_err() {
-                    return 0;
+                if let Err(e) = sim.step(dt) {
+                    return fail(e);
                 }
             }
             2..=4096 => {
                 // Commit only if the complete batch succeeds.
                 let mut next = sim.clone();
                 for _ in 0..count {
-                    if next.step(dt).is_err() {
-                        return 0;
+                    if let Err(e) = next.step(dt) {
+                        return fail(e);
                     }
                 }
                 *sim = next;
             }
-            _ => return 0,
+            _ => return fail(crate::dem::Error::InvalidStep),
         }
+        STEP_ERROR.set(0);
         export_particles(sim)
     })
 }

@@ -362,6 +362,126 @@ impl SimulationUnits {
         }
         range
     }
+
+    /// `SDTripletID`: the subdomain of a triplet, or `None` outside the big
+    /// domain (`NULL_CHDEM_ID` in C++).
+    pub fn subdomain_of(&self, triplet: [i64; 3]) -> Option<u32> {
+        subdomain_of(self.subdomains, triplet)
+    }
+
+    /// `figureOutTouchedSD` for a grain of these units; see
+    /// [touched_subdomains]. Returns `None` for an owner past the last
+    /// subdomain.
+    pub fn touched_subdomains(
+        &self,
+        grain: LocalPosition,
+    ) -> Option<[Option<u32>; MAX_SUBDOMAINS_PER_SPHERE]> {
+        let owner = self.triplet(grain.subdomain)?;
+        Some(touched_subdomains(
+            self.subdomains,
+            self.subdomain_size,
+            self.radius,
+            owner,
+            grain.offset,
+        ))
+    }
+
+    /// `getNumberOfSpheresTouchingEachSD`: the grains that overlap each
+    /// occupied subdomain. Fails, where the CUDA solver aborts with "TOO
+    /// MANY SPHERES", when one subdomain holds more than
+    /// [MAX_SPHERES_PER_SUBDOMAIN] grains (`MAX_COUNT_OF_SPHERES_PER_SD`),
+    /// and for a grain whose owner lies past the last subdomain.
+    pub fn subdomain_occupancy(
+        &self,
+        grains: &[LocalPosition],
+    ) -> Result<std::collections::BTreeMap<u32, u32>, OccupancyError> {
+        let mut counts = std::collections::BTreeMap::new();
+        for (index, &grain) in grains.iter().enumerate() {
+            // The used slots name distinct triplets, so distinct subdomains.
+            let touched = self
+                .touched_subdomains(grain)
+                .ok_or(OccupancyError::InvalidGrain(index))?;
+            for subdomain in touched.into_iter().flatten() {
+                *counts.entry(subdomain).or_insert(0u32) += 1;
+            }
+        }
+        match counts.iter().find(|&(_, &n)| n > MAX_SPHERES_PER_SUBDOMAIN) {
+            Some((&subdomain, &count)) => Err(OccupancyError::Crowded { subdomain, count }),
+            None => Ok(counts),
+        }
+    }
+}
+
+/// `SDTripletID` on a grid of `subdomains`: `None` outside it.
+pub fn subdomain_of(subdomains: [u32; 3], triplet: [i64; 3]) -> Option<u32> {
+    let mut id = 0u32;
+    for (&count, &index) in subdomains.iter().zip(&triplet) {
+        if !(0..i64::from(count)).contains(&index) {
+            return None;
+        }
+        id = id.checked_mul(count)?.checked_add(index as u32)?;
+    }
+    Some(id)
+}
+
+/// `figureOutTouchedSD`: the subdomains that a grain of `radius` (SU) at
+/// `offset` (SU) in subdomain `owner` overlaps on a grid of `subdomains`
+/// with edges `size` (SU), in the slots of the C++ array: slot
+/// `4 i + 2 j + k` holds the `i`-th X, `j`-th Y and `k`-th Z neighbor,
+/// lower first. A grain overlaps the lower neighbor when its offset minus
+/// the radius is not positive and the upper neighbor when its offset plus
+/// the radius reaches the edge; a grain that does both skips its owner, as
+/// the compiled kernel does. `None` marks a slot left unused or a neighbor
+/// outside the grid.
+pub fn touched_subdomains(
+    subdomains: [u32; 3],
+    size: [u32; 3],
+    radius: u32,
+    owner: [u32; 3],
+    offset: [i32; 3],
+) -> [Option<u32>; MAX_SUBDOMAINS_PER_SPHERE] {
+    let r = i64::from(radius);
+    let steps: [[i64; 2]; 3] = std::array::from_fn(|k| {
+        let offset = i64::from(offset[k]);
+        let low = if offset - r > 0 { 0 } else { -1 };
+        let high = if offset + r < i64::from(size[k]) {
+            0
+        } else {
+            1
+        };
+        [low, high]
+    });
+    let span = |k: usize| if steps[k][0] == steps[k][1] { 1 } else { 2 };
+    let mut slots = [None; MAX_SUBDOMAINS_PER_SPHERE];
+    for i in 0..span(0) {
+        for j in 0..span(1) {
+            for k in 0..span(2) {
+                let triplet = [
+                    i64::from(owner[0]) + steps[0][i],
+                    i64::from(owner[1]) + steps[1][j],
+                    i64::from(owner[2]) + steps[2][k],
+                ];
+                slots[4 * i + 2 * j + k] = subdomain_of(subdomains, triplet);
+            }
+        }
+    }
+    slots
+}
+
+/// `MAX_SDs_TOUCHED_BY_SPHERE` of `ChDemDefines.h`.
+pub const MAX_SUBDOMAINS_PER_SPHERE: usize = 8;
+
+/// `MAX_COUNT_OF_SPHERES_PER_SD` of `ChDemDefines.h`: the grains that may
+/// overlap one subdomain.
+pub const MAX_SPHERES_PER_SUBDOMAIN: u32 = 256;
+
+/// Failure of [SimulationUnits::subdomain_occupancy].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OccupancyError {
+    /// The grain of this index has an owner past the last subdomain.
+    InvalidGrain(usize),
+    /// The first subdomain, in ID order, above the limit and its count.
+    Crowded { subdomain: u32, count: u32 },
 }
 
 impl UnitSettings {

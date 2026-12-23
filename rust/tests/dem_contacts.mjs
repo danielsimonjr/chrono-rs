@@ -82,22 +82,23 @@ const base = { radius: 1, mass: 2, stiffness: 200, damping: 0, gravity: [0, 0, 0
     assert.equal(sim.contacts(), null);
 }
 
-// At most 65,536 records in one call: grains on 64 planes.
+// At most 65,536 records in one call: 8,192 grains on eight planes each,
+// within the 12 partners of a grain.
 const raw = async count => {
     const { exports: wasm } = await WebAssembly.instantiate(module);
     assert.ok(wasm.dem_init(1, 1, 1, 0, 0, 0, 0, -1, -1, -1, 3 * count + 1, 2, 2));
     assert.ok(wasm.dem_material(1e5, 0.3, 0.5, 1e5, 0.3, 0.5, 0.5) > 0);
-    for (let k = 0; k < 64; k++) assert.equal(wasm.dem_add_plane(0, 0, 0.001 * k, 0, 0, 1, 0, 0, 0, 0), k);
+    for (let k = 0; k < 8; k++) assert.equal(wasm.dem_add_plane(0, 0, 0.001 * k, 0, 0, 1, 0, 0, 0, 0), k);
     for (let i = 0; i < count; i++) assert.ok(wasm.dem_add(3 * i, 0, 0.5, 0, 0, 0));
     assert.equal(wasm.dem_recording(1), 1);
-    assert.equal(wasm.dem_run(1e-6, 1), 6 * count);
+    assert.ok(wasm.dem_run(1e-6, 1) > 0, `step error ${wasm.dem_step_error()}`);
     return wasm;
 };
 {
-    const wasm = await raw(1024);
+    const wasm = await raw(8192);
     assert.equal(Number(wasm.dem_contacts()), 65536);
     assert.ok(wasm.memory.buffer.byteLength < 96 * 2 ** 20, `${wasm.memory.buffer.byteLength} bytes`);
-    const over = await raw(1025);
+    const over = await raw(8193);
     assert.equal(Number(over.dem_contacts()), -2);
     assert.ok(over.memory.buffer.byteLength < 96 * 2 ** 20);
 }

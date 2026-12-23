@@ -197,3 +197,103 @@ pub extern "C" fn dem_units_local(x: f64, y: f64, z: f64) -> usize {
         out.len()
     })
 }
+
+/// `figureOutTouchedSD` on a grid of `nx` x `ny` x `nz` subdomains with
+/// edges `sx`, `sy`, `sz` (SU) for a grain of radius `r` (SU) in the owner
+/// triplet (`ox`, `oy`, `oz`) at SU offset (`x`, `y`, `z`): writes the
+/// eight slots of the C++ array, -1 for an unused slot or a neighbor outside
+/// the grid, and returns 8. Returns 0 for an offset outside `i32`.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn dem_touched_subdomains(
+    nx: u32,
+    ny: u32,
+    nz: u32,
+    sx: u32,
+    sy: u32,
+    sz: u32,
+    r: u32,
+    ox: u32,
+    oy: u32,
+    oz: u32,
+    x: f64,
+    y: f64,
+    z: f64,
+) -> usize {
+    let Some(offset) = local_offset([x, y, z]) else {
+        return 0;
+    };
+    let slots =
+        crate::dem::units::touched_subdomains([nx, ny, nz], [sx, sy, sz], r, [ox, oy, oz], offset);
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend(slots.map(|s| s.map_or(-1., f64::from)));
+        out.len()
+    })
+}
+
+// An SU offset given as a double, which must hold an i32 exactly.
+fn local_offset(values: [f64; 3]) -> Option<[i32; 3]> {
+    let mut offset = [0; 3];
+    for (o, v) in offset.iter_mut().zip(values) {
+        if v.fract() != 0. || !(f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&v) {
+            return None;
+        }
+        *o = v as i32;
+    }
+    Some(offset)
+}
+
+/// The most grains that one `dem_units_occupancy` call reads.
+pub const MAX_OCCUPANCY_GRAINS: usize = 1 << 16;
+
+/// `getNumberOfSpheresTouchingEachSD` for `count` grains, each written
+/// to the value buffer as owner subdomain and SU offset (4 values). Writes
+/// the occupied subdomains and their grain counts as pairs in ID order and
+/// returns the number of values. Returns -1 for an invalid grain, before a
+/// successful `dem_units`, for a count above [MAX_OCCUPANCY_GRAINS] or a
+/// buffer of another size, and -2 when a subdomain holds more than
+/// `MAX_COUNT_OF_SPHERES_PER_SD` grains, with that subdomain and its count
+/// written instead.
+#[no_mangle]
+pub extern "C" fn dem_units_occupancy(count: usize) -> i64 {
+    if count > MAX_OCCUPANCY_GRAINS {
+        return -1;
+    }
+    let grains = DATA.with_borrow(|data| {
+        if data.len() != 4 * count {
+            return None;
+        }
+        data.as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&[sd, x, y, z]| {
+                let subdomain = (sd.fract() == 0. && (0. ..=f64::from(u32::MAX)).contains(&sd))
+                    .then_some(sd as u32)?;
+                Some(LocalPosition {
+                    subdomain,
+                    offset: local_offset([x, y, z])?,
+                })
+            })
+            .collect::<Option<Vec<_>>>()
+    });
+    let Some(grains) = grains else { return -1 };
+    let result = UNITS.with_borrow(|slot| slot.as_ref().map(|u| u.subdomain_occupancy(&grains)));
+    DATA.with_borrow_mut(|out| match result {
+        Some(Ok(counts)) => {
+            out.clear();
+            out.extend(
+                counts
+                    .into_iter()
+                    .flat_map(|(sd, n)| [f64::from(sd), f64::from(n)]),
+            );
+            out.len() as i64
+        }
+        Some(Err(crate::dem::units::OccupancyError::Crowded { subdomain, count })) => {
+            out.clear();
+            out.extend([f64::from(subdomain), f64::from(count)]);
+            -2
+        }
+        _ => -1,
+    })
+}

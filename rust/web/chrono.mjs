@@ -11267,6 +11267,7 @@ function demHost(wasm) {
 
 const demBoundaryKinds = ["wall", "plane", "cylinder", "cone", "sphere"];
 const demFrictionModes = ["frictionless", "singleStep", "multiStep"];
+const demStepErrors = [null, "invalidStep", "nonFinite", "crowded", "tooManyPartners", "noSystem"];
 const demContactValues = ["normalForce", "slidingFrictionForce", "rollingFrictionTorque", "rollingVelocity",
     "collisionTime"];
 
@@ -11353,6 +11354,23 @@ export async function parseDemJson(source, text, { compiledQuirks = false } = {}
 // evaluateRollingFriction (pair) and EvaluateRollingFriction (boundary) of
 // the material-based DEM law: whether rolling resistance acts after a
 // contact time and the collision time, null when the law is overdamped.
+// figureOutTouchedSD of ChDemSMC.cuh: the eight slots of the C++ array for a
+// grain of radius (SU) at an SU offset in the owner triplet, null where unused
+// or outside the grid of subdomains with edges subdomainSize (SU).
+export async function demTouchedSubdomains(source, { subdomains, subdomainSize, radius, owner, offset }) {
+    const wasm = await instantiate(source);
+    const integers = (v, max) => {
+        check(Array.isArray(v) && v.length === 3 && v.every(x => Number.isInteger(x) && x >= 0 && x <= max));
+        return v;
+    };
+    check(Number.isInteger(radius) && radius >= 0 && radius <= 0xffffffff);
+    check(Array.isArray(offset) && offset.length === 3 && offset.every(Number.isInteger));
+    const size = wasm.dem_touched_subdomains(...integers(subdomains, 0xffffffff), ...integers(subdomainSize, 0xffffffff), radius,
+        ...integers(owner, 0xffffffff), ...offset);
+    check(size === 8);
+    return Array.from(geometryResult(wasm, size), s => s < 0 ? null : s);
+}
+
 export async function demRollingDelay(source, { boundary = false, young, radius, beta, mass, duration }) {
     const wasm = await instantiate(source);
     check(typeof boundary === "boolean" && [young, radius, beta, mass, duration].every(Number.isFinite));
@@ -11410,6 +11428,27 @@ export async function createDemUnits(source, { radius, density, size, origin = [
         local(position) {
             const [subdomain, ...rest] = geometryResult(wasm, wasm.dem_units_local(...vector(position)));
             return { subdomain, offset: rest.slice(0, 3), position: rest.slice(3, 6), query: rest.slice(6) };
+        },
+        // getNumberOfSpheresTouchingEachSD over grains { subdomain, offset }: a
+        // Map from subdomain to grain count. Throws, naming the subdomain, when
+        // one holds more than MAX_COUNT_OF_SPHERES_PER_SD grains.
+        subdomainOccupancy(grains) {
+            check(Array.isArray(grains) && grains.length <= 65536);
+            const rows = grains.map(({ subdomain, offset }) => {
+                check(Number.isInteger(subdomain) && Array.isArray(offset) && offset.length === 3);
+                return [subdomain, ...offset];
+            });
+            writeVectors(wasm, wasm.mesh_values, ...rows);
+            const size = Number(wasm.dem_units_occupancy(grains.length));
+            if (size === -2) {
+                const [subdomain, count] = geometryResult(wasm, 2);
+                throw new RangeError(`DEM subdomain ${subdomain} holds ${count} grains`);
+            }
+            check(size >= 0);
+            const values = size ? geometryResult(wasm, size) : [];
+            const counts = new Map();
+            for (let k = 0; k < size; k += 2) counts.set(values[k], values[k + 1]);
+            return counts;
         },
     };
 }
@@ -11755,6 +11794,14 @@ function demApi(wasm, gpu, data) {
             check(wasm.dem_compiled_quirks(on ? 1 : 0) >= 0);
         },
         get compiledQuirks() { return wasm.dem_compiled_quirks(-1) === 1; },
+        // Why the last failed step failed, null after an accepted one.
+        lastStepError() { return demStepErrors[wasm.dem_step_error()]; },
+        // MAX_SPHERES_TOUCHED_BY_SPHERE, MAX_COUNT_OF_SPHERES_PER_SD and
+        // MAX_SDs_TOUCHED_BY_SPHERE of ChDemDefines.h, and the fixed-grain cell bound.
+        get limits() {
+            const [partners, fixedPerCell, spheresPerSubdomain, subdomainsPerSphere] = [0, 1, 2, 3].map(k => wasm.dem_limit(k));
+            return { partners, fixedPerCell, spheresPerSubdomain, subdomainsPerSphere };
+        },
         async step(dt, steps = 1) {
             check(!busy && !disposed && Number.isInteger(steps) && steps >= 1 && steps <= 4096);
             check(Number.isFinite(dt) && dt > 0 && time + dt > time && Number.isFinite(time + dt * steps));
