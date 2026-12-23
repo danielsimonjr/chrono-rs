@@ -453,10 +453,107 @@ fn mbs_body(words: &mut impl Iterator<Item = f64>) -> Option<(crate::physics::Bo
     Some((body, points))
 }
 
+thread_local! {
+    /// The BEMIO file of the next [precice_mbs_trace].
+    static MBS_FILE: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Largest BEMIO file of [precice_mbs_file], in bytes.
+const MAX_MBS_FILE: usize = 16 << 20;
+/// Most revolute joints of [precice_mbs_trace].
+const MAX_MBS_JOINTS: usize = 16;
+
+/// Keeps the input buffer as the BEMIO file of the next [precice_mbs_trace],
+/// which takes its added mass. Returns its length, 0 for an empty or too
+/// large file (the one kept before stays).
+#[no_mangle]
+pub extern "C" fn precice_mbs_file() -> usize {
+    INPUT.with_borrow(|bytes| {
+        if bytes.is_empty() || bytes.len() > MAX_MBS_FILE {
+            return 0;
+        }
+        MBS_FILE.replace(bytes.clone());
+        bytes.len()
+    })
+}
+
+/// The added mass and the joints of [precice_mbs_trace]: the axes of the
+/// coefficients (0 inertial, 1 body), the number of baseline blocks (-1 for
+/// none, -2 for the file of [precice_mbs_file]) and their 36 `bodies` numbers
+/// each, the number of reference points and the points (m), the number of
+/// ChLinkLockRevolute joints and each as two body indexes and a world frame
+/// (position, axis, angle in rad) whose Z is the hinge.
+struct MbsLoads {
+    frame: crate::precice::AddedMassFrame,
+    file: bool,
+    blocks: Option<Vec<Vec<f64>>>,
+    points: Vec<Vec3>,
+    joints: Vec<(usize, usize, crate::math::Frame)>,
+}
+
+fn mbs_loads(text: &str, bodies: usize) -> Option<MbsLoads> {
+    use crate::math::{Frame, Quat};
+    use crate::precice::AddedMassFrame;
+    let numbers: Option<Vec<f64>> = text
+        .split_whitespace()
+        .map(|w| w.parse::<f64>().ok().filter(|v| v.is_finite()))
+        .collect();
+    let mut words = numbers?.into_iter();
+    let count = |v: f64, max: usize| {
+        ((0. ..=max as f64).contains(&v) && v.fract() == 0.).then_some(v as usize)
+    };
+    let frame = match words.next()? {
+        0. => AddedMassFrame::Inertial,
+        1. => AddedMassFrame::Body,
+        _ => return None,
+    };
+    let kind = words.next()?;
+    let blocks = if kind == -1. || kind == -2. {
+        None
+    } else {
+        let mut blocks = Vec::new();
+        for _ in 0..count(kind, MAX_MBS_BODIES)? {
+            let block: Vec<f64> = words.by_ref().take(36 * bodies).collect();
+            if block.len() != 36 * bodies {
+                return None;
+            }
+            blocks.push(block);
+        }
+        Some(blocks)
+    };
+    let vector = |words: &mut std::vec::IntoIter<f64>| {
+        Some(Vec3::new(words.next()?, words.next()?, words.next()?))
+    };
+    let mut points = Vec::new();
+    for _ in 0..count(words.next()?, MAX_MBS_BODIES)? {
+        points.push(vector(&mut words)?);
+    }
+    let mut joints = Vec::new();
+    for _ in 0..count(words.next()?, MAX_MBS_JOINTS)? {
+        let a = count(words.next()?, bodies.checked_sub(1)?)?;
+        let b = count(words.next()?, bodies - 1)?;
+        let (position, axis) = (vector(&mut words)?, vector(&mut words)?);
+        let (angle, length) = (words.next()?, axis.norm());
+        if !length.is_normal() {
+            return None;
+        }
+        let rotation = Quat::from_axis_angle(axis * (1. / length), angle);
+        joints.push((a, b, Frame::new(position, rotation)));
+    }
+    words.next().is_none().then_some(MbsLoads {
+        frame,
+        file: kind == -2.,
+        blocks,
+        points,
+        joints,
+    })
+}
+
 /// ChPreciceAdapterMbs with the scripted partner of precice-mbs.sh. Input
 /// text: preCICE XML, NUL, adapter YAML, NUL, then whitespace-separated
 /// numbers: the body count and each body as [mbs_body] reads it, with the
-/// point count before the points. Flags: 1 frame acceleration y0 + slope t
+/// point count before the points; optionally NUL and the numbers of
+/// [MbsLoads]. Flags: 1 frame acceleration y0 + slope t
 /// along (dx, dy, dz), 2 compiled quirks, 4 initial data. Gravity in m/s²,
 /// times in s. Rows as in [precice_trace], with the before-step (2) and
 /// after-step (5) rows of the generator. Returns the number of values, 0
@@ -487,8 +584,10 @@ pub extern "C" fn precice_mbs_trace(
     });
     let Some(text) = text else { return 0 };
     let parts: Vec<&str> = text.split('\0').collect();
-    let [xml, yaml, numbers] = parts[..] else {
-        return 0;
+    let (xml, yaml, numbers, loads) = match parts[..] {
+        [xml, yaml, numbers] => (xml, yaml, numbers, None),
+        [xml, yaml, numbers, loads] => (xml, yaml, numbers, Some(loads)),
+        _ => return 0,
     };
     let passes = (end / window).ceil() * iterations as f64 * (window / step.min(window)).ceil();
     let gravity = Vec3::new(gx, gy, gz);
@@ -523,6 +622,17 @@ pub extern "C" fn precice_mbs_trace(
     }
     if words.next().is_some() {
         return 0;
+    }
+    let loads = match loads.map(|t| mbs_loads(t, points.len())) {
+        Some(None) => return 0,
+        Some(loads) => loads,
+        None => None,
+    };
+    for &(a, b, frame) in loads.iter().flat_map(|l| &l.joints) {
+        let Some(joint) = crate::joints::Joint::lock_revolute(a, b, frame, system.bodies()) else {
+            return 0;
+        };
+        system.joints.push(joint);
     }
     let script = Script::reference(window, end, iterations as usize, flags & 4 != 0);
     let trace: Trace = Rc::new(RefCell::new(Vec::new()));
@@ -577,6 +687,15 @@ pub extern "C" fn precice_mbs_trace(
         adapter.set_compiled_quirks(flags & 2 != 0);
         for (body, p) in ids.iter().zip(&points) {
             mbs.add_coupling_body(*body, p)?;
+        }
+        if let Some(l) = &loads {
+            if l.file {
+                MBS_FILE.with_borrow(|bytes| mbs.set_added_mass_file(bytes))?;
+            } else if let Some(blocks) = &l.blocks {
+                mbs.set_added_mass_blocks(blocks)?;
+            }
+            mbs.set_added_mass_frame(l.frame)?;
+            mbs.set_added_mass_reference_points(&l.points)?;
         }
         if flags & 1 != 0 {
             adapter.set_frame_acceleration(

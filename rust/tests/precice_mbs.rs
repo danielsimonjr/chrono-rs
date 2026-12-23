@@ -368,7 +368,8 @@ fn invalid_input_leaves_the_participant_unchanged() {
     assert!(trace.borrow().is_empty());
     assert_eq!(mbs.num_bodies(), 2);
 
-    // Added mass is not supported by the rigid system.
+    // One added-mass block for two bodies: the C++ throws.
+    mbs.set_added_mass_blocks(&[vec![1.; 72]]).unwrap();
     let mut adapter = Adapter::new(&read("added-mass.xml"), "").unwrap();
     adapter.set_participant_name("Solid").unwrap();
     for (mesh, kind) in [

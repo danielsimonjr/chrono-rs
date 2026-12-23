@@ -16,12 +16,14 @@ use crate::math::Vec3;
 use crate::mbs_yaml::syntax::{tree, At, Context};
 use std::collections::BTreeMap;
 
+mod hydro_load;
 mod mbs;
 mod partner;
 mod report;
 mod tdpf;
 pub use crate::chrono_io::output::{OutputFormat, OutputMode};
 pub use crate::mbs_yaml::utils::{FileHandler, OutputSettings, VisualSettings};
+pub use crate::tdpf::added_mass::{AddedMass, AddedMassFrame};
 pub use mbs::{Mbs, StepCallback};
 pub use partner::{OutputProbe, Probe, ProbeOptions, Script, ScriptedPartner, Trace};
 pub use report::{

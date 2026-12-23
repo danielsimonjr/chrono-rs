@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<precice-configuration>
+  <mesh name="BodyRefs" dimensions="3" />
+  <mesh name="SolidAddedMass1" dimensions="3" />
+  <mesh name="SolidAddedMass2" dimensions="3" />
+  <mesh name="FluidMesh" dimensions="3" />
+  <participant name="Fluid">
+    <provide-mesh name="FluidMesh" />
+  </participant>
+  <participant name="Solid3">
+    <provide-mesh name="BodyRefs" />
+    <read-data name="Force" mesh="BodyRefs" />
+    <read-data name="Torque" mesh="BodyRefs" />
+    <write-data name="Position" mesh="BodyRefs" />
+    <write-data name="Acceleration" mesh="BodyRefs" />
+    <write-data name="AngularAcceleration" mesh="BodyRefs" />
+  </participant>
+  <coupling-scheme:serial-implicit>
+    <participants first="Fluid" second="Solid3" />
+    <time-window-size value="0.05" />
+  </coupling-scheme:serial-implicit>
+</precice-configuration>

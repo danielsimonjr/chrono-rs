@@ -384,7 +384,7 @@ item or a test that never names the item.
 | [ChLoad.h](ChLoad.h.tsv) | 84 | 60 | 67 | 66 | 4 |
 | [ChLoadBodyMesh.h](ChLoadBodyMesh.h.tsv) | 24 | 16 | 17 | 16 | 5 |
 | [ChLoadContainer.h](ChLoadContainer.h.tsv) | 19 | 11 | 13 | 15 | 2 |
-| [ChLoadHydrodynamics.h](ChLoadHydrodynamics.h.tsv) | 26 | 13 | 13 | 14 | 3 |
+| [ChLoadHydrodynamics.h](ChLoadHydrodynamics.h.tsv) | 26 | 9 | 9 | 10 | 3 |
 | [ChLoadable.h](ChLoadable.h.tsv) | 27 | 16 | 20 | 17 | 0 |
 | [ChLoader.h](ChLoader.h.tsv) | 4 | 1 | 2 | 1 | 1 |
 | [ChLoaderU.h](ChLoaderU.h.tsv) | 12 | 4 | 4 | 4 | 0 |
@@ -987,7 +987,7 @@ item or a test that never names the item.
 | [ChPovRay.h](ChPovRay.h.tsv) | 46 | 3 | 11 | 3 | 23 |
 | [ChApiPrecice.h](ChApiPrecice.h.tsv) | 1 | 1 | 1 | 1 | 0 |
 | [ChPreciceAdapter.h](ChPreciceAdapter.h.tsv) | 127 | 4 | 4 | 4 | 11 |
-| [ChPreciceAdapterMbs.h](ChPreciceAdapterMbs.h.tsv) | 81 | 41 | 43 | 11 | 17 |
+| [ChPreciceAdapterMbs.h](ChPreciceAdapterMbs.h.tsv) | 81 | 29 | 31 | 11 | 17 |
 | [ChPreciceAdapterSph.h](ChPreciceAdapterSph.h.tsv) | 47 | 47 | 47 | 47 | 0 |
 | [ChPreciceAdapterTdpf.h](ChPreciceAdapterTdpf.h.tsv) | 32 | 10 | 11 | 8 | 7 |
 | [ChApiROS.h](ChApiROS.h.tsv) | 3 | 2 | 2 | 2 | 0 |
@@ -1445,7 +1445,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27833 | 10543 | 12310 | 11797 | 2392 |
+| **All reviewed declarations** | 27833 | 10527 | 12294 | 11793 | 2392 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

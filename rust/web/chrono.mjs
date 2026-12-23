@@ -19737,8 +19737,13 @@ export async function tracePreciceOutput(source, { xml, yaml = "", participant =
 // in the reference frame and reference frame in the world ({ position, axis, angle } in m and rad), COM velocity and
 // angular velocity in world axes, coupling points in the reference frame. Returns the event rows (2 before and 5 after
 // each step) and the error code of a rejected run. At most 16 bodies, 4096 points and 2000 coupling passes.
+// `addedMass` puts the added mass of ChLoadHydrodynamics on the bodies when the XML has added-mass meshes:
+// `blocks`, one row-major 6 x 6n array per body (kg, kg m, kg m^2), or `file`, the bytes of a BEMIO file; `frame`
+// "INERTIAL" or "BODY"; `referencePoints` in the reference frames (m). `revolutes`: ChLinkLockRevolute joints,
+// { bodies: [a, b], position, axis, angle } with the hinge along Z of that world frame. At most 16 joints.
 export async function tracePreciceMbs(source, { xml, yaml, bodies, window = 0.05, end = 0.2, iterations = 1,
-    step = 0.05, gravity = [0, -9.81, 0], frame, compiledQuirks = false, initialData = false } = {}) {
+    step = 0.05, gravity = [0, -9.81, 0], frame, compiledQuirks = false, initialData = false, addedMass,
+    revolutes = [] } = {}) {
     const text = v => typeof v === "string" && !v.includes("\0");
     check(text(xml) && xml.length > 0 && text(yaml) && yaml.length > 0);
     check([window, end, step].every(x => Number.isFinite(x) && x > 0));
@@ -19770,8 +19775,29 @@ export async function tracePreciceMbs(source, { xml, yaml, bodies, window = 0.05
         check(Number.isFinite(y0) && Number.isFinite(slope));
     }
     const flags = (frame !== undefined ? 1 : 0) | (compiledQuirks ? 2 : 0) | (initialData ? 4 : 0);
+    const parts = [xml, yaml, numbers.join(" ")];
+    const { blocks, file, frame: axes = "INERTIAL", referencePoints = [] } = addedMass ?? {};
+    if (addedMass !== undefined || revolutes.length > 0) {
+        const frameCode = ["INERTIAL", "BODY"].indexOf(axes);
+        check(frameCode >= 0 && Array.isArray(referencePoints) && Array.isArray(revolutes));
+        check(blocks === undefined || file === undefined);
+        const loads = [frameCode, file !== undefined ? -2 : blocks === undefined ? -1 : blocks.length];
+        for (const b of blocks ?? []) {
+            check(b.length === 36 * bodies.length);
+            loads.push(...b);
+        }
+        loads.push(referencePoints.length, ...referencePoints.flatMap(p => vector(p)), revolutes.length);
+        for (const j of revolutes) loads.push(...j.bodies, ...vector(j.position), ...vector(j.axis), j.angle);
+        check(loads.every(Number.isFinite));
+        parts.push(loads.join(" "));
+    }
     const wasm = await instantiate(source);
-    writeText(wasm, [xml, yaml, numbers.join(" ")].join("\0"));
+    if (file !== undefined) {
+        check(file instanceof Uint8Array && file.length > 0 && file.length <= 16 << 20);
+        writeBytes(wasm, file);
+        check(wasm.precice_mbs_file() === file.length);
+    }
+    writeText(wasm, parts.join("\0"));
     const size = wasm.precice_mbs_trace(window, end, iterations, step, ...g, flags, ...dir, y0, slope);
     check(size > 0);
     const data = geometryResult(wasm, size);

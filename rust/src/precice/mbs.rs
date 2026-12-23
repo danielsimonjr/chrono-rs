@@ -12,13 +12,22 @@
 //!
 //! Units: m, s, kg, N, N m, rad.
 //!
+//! A coupling with added-mass meshes puts the infinite-frequency added mass
+//! of `ChLoadHydrodynamics` on the coupling bodies ([Mbs::set_added_mass_blocks]),
+//! plus the increments that other participants send. It is solved with the
+//! step of the system (module `hydro_load`), which must have no contacts.
+//!
 //! Not ported: FEA meshes (`AddCouplingFEAMesh`, `FEA_MESH_NODES`), the
-//! hydrodynamic added mass (`SetAddedMassBlocks`, dynamic added mass), the
 //! YAML model constructor, soft real time and output. A configuration that
-//! needs them is rejected at initialization.
-use super::{Adapter, DataType, Error, MeshType, Participant, Solver};
+//! needs FEA meshes is rejected at initialization.
+use super::{hydro_load, Adapter, Block, DataType, Error, MeshType, Participant, Solver};
+use crate::chrono_io::utils_hdf5::{read_double, read_matrix, Quirks};
 use crate::math::{Frame, Vec3};
 use crate::physics::System;
+use crate::tdpf::added_mass::{
+    shift_self_block, shift_transformation, AddedMass, AddedMassFrame, Matrix6,
+    MAX_BODIES as MAX_HYDRO_BODIES,
+};
 
 /// Most coupling bodies, and most points on one body.
 pub const MAX_BODIES: usize = 4096;
@@ -47,6 +56,22 @@ struct Checkpoint {
     v: Vec<f64>,
 }
 
+/// The added mass of the coupling bodies.
+#[derive(Debug, Clone, Default)]
+struct Hydro {
+    /// `m_added_mass_blocks`: baseline blocks, 6 × 6n row-major per body.
+    blocks: Option<Vec<Vec<f64>>>,
+    /// `m_added_mass_from_file`.
+    from_file: bool,
+    frame: AddedMassFrame,
+    /// `m_added_mass_ref_points`, in the body reference frames (m).
+    points: Vec<Vec3>,
+    /// `m_added_mass_shifts`, set at initialization.
+    shifts: Vec<Matrix6>,
+    /// `m_hydro_load`, created at initialization.
+    load: Option<AddedMass>,
+}
+
 /// ChPreciceAdapterMbs over a rigid [System]. Use it as the [Solver] of an
 /// [Adapter] that holds the coupling meshes.
 pub struct Mbs {
@@ -59,6 +84,9 @@ pub struct Mbs {
     compiled_quirks: bool,
     /// Gravity of the last `ChSystem::Update` (m/s²), None before the first step.
     updated_gravity: Option<Vec3>,
+    hydro: Hydro,
+    /// Received added-mass increments were rejected; the next step fails.
+    rejected_increments: bool,
 }
 
 fn vector(dim: usize, v: Vec3) -> [f64; 3] {
@@ -106,6 +134,8 @@ impl Mbs {
             after: None,
             compiled_quirks: false,
             updated_gravity: None,
+            hydro: Hydro::default(),
+            rejected_increments: false,
         })
     }
 
@@ -150,6 +180,114 @@ impl Mbs {
             accumulator,
         });
         Ok(())
+    }
+
+    /// `SetAddedMassBlocks(blocks)`: one baseline block of 6 × 6n
+    /// coefficients (row-major; kg, kg·m, kg·m²) per coupling body, before
+    /// initialization. A coupling without added-mass meshes ignores them.
+    /// The number of blocks and their sizes are checked at initialization. A
+    /// nonfinite value or more than [MAX_HYDRO_BODIES] blocks are rejected
+    /// with the state unchanged.
+    pub fn set_added_mass_blocks(&mut self, blocks: &[Vec<f64>]) -> Result<(), Error> {
+        self.store_blocks(blocks.to_vec(), false)
+    }
+
+    fn store_blocks(&mut self, blocks: Vec<Vec<f64>>, from_file: bool) -> Result<(), Error> {
+        if self.checkpoint.is_some()
+            || blocks.len() > MAX_HYDRO_BODIES
+            || !blocks.iter().flatten().all(|v| v.is_finite())
+        {
+            return Err(Error::InvalidInput);
+        }
+        self.hydro.blocks = Some(blocks);
+        self.hydro.from_file = from_file;
+        Ok(())
+    }
+
+    /// `SetAddedMassBlocks(h5_filename)`: the infinite-frequency added mass
+    /// of a BEMIO file (its bytes), times the density of the file, for the
+    /// coupling bodies added so far. A file without these datasets is
+    /// rejected with the state unchanged.
+    pub fn set_added_mass_file(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        if self.bodies.len() > MAX_HYDRO_BODIES {
+            return Err(Error::InvalidInput);
+        }
+        let quirks = Quirks::default();
+        let file = crate::hdf5::File::parse(bytes).map_err(|_| Error::InvalidInput)?;
+        let rho = read_double(&file, "simulation_parameters/rho", quirks)
+            .map_err(|_| Error::InvalidInput)?;
+        let mut blocks = Vec::new();
+        for i in 1..=self.bodies.len() {
+            let name = format!("body{i}/hydro_coeffs/added_mass/inf_freq");
+            let m = read_matrix(&file, &name, quirks).map_err(|_| Error::InvalidInput)?;
+            blocks.push(m.values.iter().map(|v| v * rho).collect());
+        }
+        self.store_blocks(blocks, true)
+    }
+
+    /// `SetAddedMassFrame`: the axes of the coefficients, before
+    /// initialization. Those of a file are always in inertial axes.
+    pub fn set_added_mass_frame(&mut self, frame: AddedMassFrame) -> Result<(), Error> {
+        if self.checkpoint.is_some() {
+            return Err(Error::InvalidInput);
+        }
+        self.hydro.frame = frame;
+        Ok(())
+    }
+
+    /// `SetAddedMassReferencePoints`: the points about which the
+    /// coefficients are given, one per coupling body in its reference frame
+    /// (m), before initialization; none for the reference origins. The
+    /// number is checked at initialization.
+    pub fn set_added_mass_reference_points(&mut self, points: &[Vec3]) -> Result<(), Error> {
+        if self.checkpoint.is_some()
+            || points.len() > MAX_HYDRO_BODIES
+            || !points.iter().all(|p| p.is_finite())
+        {
+            return Err(Error::InvalidInput);
+        }
+        self.hydro.points = points.to_vec();
+        Ok(())
+    }
+
+    /// The added mass applied to the coupling bodies, after initialization
+    /// and with the last received increments; `None` without added mass.
+    pub fn added_mass(&self) -> Option<&AddedMass> {
+        self.hydro.load.as_ref()
+    }
+
+    /// The added-mass part of InitializeParticipant.
+    fn create_load(&self, dynamic: bool) -> Result<Option<(Vec<Matrix6>, AddedMass)>, Error> {
+        let n = self.bodies.len();
+        let zero;
+        let blocks = match (&self.hydro.blocks, dynamic) {
+            (Some(blocks), _) => blocks,
+            (None, true) if n <= MAX_HYDRO_BODIES => {
+                zero = vec![vec![0.; 36 * n]; n];
+                &zero
+            }
+            (None, true) => return Err(Error::AddedMass),
+            (None, false) => return Ok(None),
+        };
+        let (frame, points) = (self.hydro.frame, &self.hydro.points);
+        if blocks.len() != n
+            || !(points.is_empty() || points.len() == n)
+            || (self.hydro.from_file && frame != AddedMassFrame::Inertial)
+        {
+            return Err(Error::AddedMass);
+        }
+        let mut load = AddedMass::new(blocks, frame).map_err(|_| Error::AddedMass)?;
+        let mut shifts = Vec::with_capacity(n);
+        for (i, c) in self.bodies.iter().enumerate() {
+            let point = points.get(i).copied().unwrap_or(Vec3::ZERO);
+            shifts.push(shift_transformation(
+                self.reference(c)?.rotation,
+                point,
+                frame,
+            ));
+        }
+        load.shift(&shifts).map_err(|_| Error::AddedMass)?;
+        Ok(Some((shifts, load)))
     }
 
     /// Reproduce the compiled gravity timing: `ChBody` caches its weight at
@@ -369,15 +507,22 @@ impl<P: Participant> Solver<P> for Mbs {
         if self.checkpoint.is_some() {
             return Err(Error::State);
         }
-        if adapter.configuration().added_mass {
-            return Err(Error::AddedMass);
-        }
         let meshes = self.validate(adapter)?;
+        let config = adapter.configuration();
+        let load = if config.added_mass {
+            self.create_load(config.dynamic_added_mass)?
+        } else {
+            None
+        };
         let checkpoint = self.gather()?;
         for (mesh, vertices) in &meshes {
             adapter.register_mesh(mesh, vertices)?;
         }
         self.checkpoint = Some(checkpoint);
+        if let Some((shifts, load)) = load {
+            self.hydro.shifts = shifts;
+            self.hydro.load = Some(load);
+        }
         Ok(())
     }
 
@@ -439,7 +584,7 @@ impl<P: Participant> Solver<P> for Mbs {
     /// AdvanceParticipant: the callbacks around one system step. A start
     /// time other than the system time is rejected, as in C++.
     fn advance(&mut self, time: f64, dt: f64) -> Result<(), Error> {
-        if time != self.system.time() {
+        if time != self.system.time() || self.rejected_increments {
             return Err(Error::Solver);
         }
         if let Some(f) = self.before.as_mut() {
@@ -449,9 +594,16 @@ impl<P: Participant> Solver<P> for Mbs {
         if self.compiled_quirks {
             self.system.gravity = self.updated_gravity.unwrap_or(requested);
         }
-        let result = self.system.step(dt);
+        let advance = |s: &mut System, dt: f64| s.step(dt).map_err(|_| Error::Solver);
+        let result = match &self.hydro.load {
+            Some(load) => {
+                let ids: Vec<usize> = self.bodies.iter().map(|c| c.body).collect();
+                hydro_load::step(&mut self.system, load, &ids, dt, &advance)
+            }
+            None => advance(&mut self.system, dt),
+        };
         self.system.gravity = requested;
-        result.map_err(|_| Error::Solver)?;
+        result?;
         self.updated_gravity = Some(requested);
         if let Some(f) = self.after.as_mut() {
             f(&mut self.system, time, dt);
@@ -473,5 +625,34 @@ impl<P: Participant> Solver<P> for Mbs {
     /// GetNumFsiBodies.
     fn fsi_bodies(&self) -> usize {
         self.bodies.len()
+    }
+
+    /// OnReadDataAM: the self blocks become the baseline plus the received
+    /// increments, both about the reference points, shifted to the reference
+    /// origins. The baseline never changes, so a repeated window starts from
+    /// it again. Increments that are not finite fail the next step.
+    fn on_read_added_mass(&mut self, blocks: &[Block]) {
+        let n6 = 6 * self.bodies.len();
+        let hydro = &mut self.hydro;
+        let updated = hydro.load.as_mut().is_some_and(|load| {
+            let own: Vec<Matrix6> = blocks
+                .iter()
+                .enumerate()
+                .zip(&hydro.shifts)
+                .map(|((i, block), shift)| {
+                    let mut sum = *block;
+                    if let Some(baseline) = hydro.blocks.as_ref().and_then(|b| b.get(i)) {
+                        for (r, line) in sum.iter_mut().enumerate() {
+                            for (c, v) in line.iter_mut().enumerate() {
+                                *v += baseline[r * n6 + 6 * i + c];
+                            }
+                        }
+                    }
+                    shift_self_block(&sum, shift)
+                })
+                .collect();
+            load.update_self_blocks(&own).is_ok()
+        });
+        self.rejected_increments = !updated;
     }
 }
