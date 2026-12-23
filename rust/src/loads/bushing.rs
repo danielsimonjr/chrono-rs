@@ -171,21 +171,7 @@ impl Bushing {
             b: 1,
             ..self.clone()
         };
-        let generalized = |bodies: &[Body; 2]| -> Option<[f64; 12]> {
-            let mut work = bodies.clone();
-            for body in &mut work {
-                body.clear_loads();
-            }
-            local.apply(&mut work)?;
-            let mut q = [0.; 12];
-            for (k, body) in work.iter().enumerate() {
-                let (force, torque) = body.accumulated_loads();
-                let torque = body.orientation.conjugate().rotate(torque);
-                q[6 * k..6 * k + 6]
-                    .copy_from_slice(&[force.x, force.y, force.z, torque.x, torque.y, torque.z]);
-            }
-            q.iter().all(|v| v.is_finite()).then_some(q)
-        };
+        let generalized = |bodies: &[Body; 2]| local.generalized(bodies).map(|(q, _)| q);
         let base = generalized(&pair)?;
         let mut matrix = [[0.; 12]; 12];
         let mut momentum = [0.; 12];
@@ -229,6 +215,25 @@ impl Bushing {
             }
         }
         Some(ImplicitTerms { matrix, momentum })
+    }
+
+    /// The generalized force `Q` of `ChLoadCustomMultiple` on a bushing between `bodies[0]` (A) and `bodies[1]` (B),
+    /// for a bushing whose indices are 0 and 1: per body, the world force in newtons, then the torque in newton metres
+    /// in the body frame. Also the trial plastic deformation of that evaluation.
+    pub(crate) fn generalized(&self, bodies: &[Body; 2]) -> Option<([f64; 12], Vec3)> {
+        let mut work = bodies.clone();
+        for body in &mut work {
+            body.clear_loads();
+        }
+        let plastic = self.apply(&mut work)?;
+        let mut q = [0.; 12];
+        for (k, body) in work.iter().enumerate() {
+            let (force, torque) = body.accumulated_loads();
+            let torque = body.orientation.conjugate().rotate(torque);
+            q[6 * k..6 * k + 6]
+                .copy_from_slice(&[force.x, force.y, force.z, torque.x, torque.y, torque.z]);
+        }
+        q.iter().all(|v| v.is_finite()).then_some((q, plastic))
     }
 
     /// Return trial plastic deformation for the caller to commit after a successful step.

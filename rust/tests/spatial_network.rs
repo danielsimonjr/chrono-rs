@@ -102,6 +102,7 @@ fn superposed_rotation_preserves_strain_energy_and_rotates_nodal_forces() {
 #[test]
 fn mixed_bar_and_solid_share_nodal_mass_and_endpoint_forces() {
     let mut mesh = tetrahedron(true);
+    mesh.use_lumped_gravity(); // The closed form gives weight to the bar mass too; ChMesh gives it none.
     mesh.gravity = -Vec3::Z * 2.;
     mesh.set_load(3, Vec3::Z * 4.).unwrap();
     mesh.add_bar(0, 3, 0.5, 4., 240., 0.05).unwrap();
