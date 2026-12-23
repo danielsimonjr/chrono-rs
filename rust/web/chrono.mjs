@@ -11782,10 +11782,19 @@ export async function createDemUnits(source, { radius, density, size, origin = [
 export async function createDem(source, { radius, mass, stiffness, damping, gravity = [0, 0, -9.81],
     min, max, particles, planes = [], cylinders = [], cones = [], spheres = [], meshes = [], plates = [],
     material, wallMaterial = material, friction, rollingResistance,
-    cohesionRatio = 0, adhesionRatio = 0, integrator = "centeredDifference", backend = "wasm", device }) {
+    cohesionRatio = 0, adhesionRatio = 0, integrator = "centeredDifference", backend = "wasm", device,
+    particleFile, particleRows }) {
     const wasm = await instantiate(source);
     const method = demIntegrators.indexOf(integrator);
-    check(method >= 0 && ["wasm", "webgpu"].includes(backend) && particles?.length > 0);
+    check(method >= 0 && ["wasm", "webgpu"].includes(backend));
+    // particleFile: the text of a CSV particle file (ReadParticleFile, or
+    // ReadCsvParticles with particleRows), in place of particles.
+    if (particleFile === undefined) {
+        check(particles?.length > 0 && particleRows === undefined);
+    } else {
+        check(particles === undefined && typeof particleFile === "string");
+        check(particleRows === undefined || (Number.isInteger(particleRows) && particleRows > 0 && particleRows <= 0x7fffffff));
+    }
     check([planes, cylinders, cones, spheres, meshes].every(Array.isArray));
     check(planes.length + cylinders.length + cones.length + spheres.length + meshes.length <= 64);
     check([cohesionRatio, adhesionRatio].every(x => Number.isFinite(x) && x >= 0));
@@ -11838,7 +11847,12 @@ export async function createDem(source, { radius, mass, stiffness, damping, grav
         check(wasm.dem_add_plate(...vector(center), ...vector(normal), halfWidth) >= 0);
     }
     addDemMeshes(wasm, meshes);
-    const data = new Float64Array(particles.length * 6);
+    if (particleFile !== undefined) {
+        writeText(wasm, particleFile);
+        check(wasm.dem_read_particle_csv(particleRows ?? -1) > 0);
+        particles = [];
+    }
+    let data = new Float64Array(particles.length * 6);
     for (const [i, particle] of particles.entries()) {
         check(particle && typeof particle === "object");
         const { fixed: pinned = false } = particle;
@@ -11853,6 +11867,7 @@ export async function createDem(source, { radius, mass, stiffness, damping, grav
         }
         data.set([...p, ...v], i * 6);
     }
+    if (particleFile !== undefined) data = geometryResult(wasm, wasm.dem_particles());
     let gpu = null;
     if (backend === "webgpu") {
         gpu = await (await import("./dem-gpu.mjs")).gpuSolver(demHost(wasm), device);

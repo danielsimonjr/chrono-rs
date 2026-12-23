@@ -4,7 +4,7 @@
 //! `SetParticleOutputMode`, `SetParticleOutputFlags`, `SetVerbosity`,
 //! `SetMeshVerbosity` and `WriteParticleFile` with its CSV and raw writers.
 use super::json::FrictionMode;
-use super::Dem;
+use super::{Dem, Vec3};
 
 /// `CHDEM_VERBOSITY`: what the system prints. The default is `Info`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -207,6 +207,78 @@ impl Dem {
             text.push('\n');
         }
         text
+    }
+
+    /// `ReadCsvParticles` with `rows` as `totRow`, and `ReadParticleFile`
+    /// with `rows` = `usize::MAX`: grains from the text of a CSV particle
+    /// file, as [Dem::particle_file] writes it. The header is the first line
+    /// that is not blank and must hold `x,y,z`; `vx,vy,vz`, `absv`, `fixed`
+    /// and `wx,wy,wz` in it select the columns that follow (as
+    /// `quarryCsvFormat` does), and other columns at the end are ignored.
+    /// Blank lines are skipped and reading stops after `rows` grains. Each
+    /// position, velocity and angular velocity is read as f32 (m, m/s,
+    /// rad/s) and a fixity other than 0 fixes the grain. As `SetParticles`,
+    /// the system must hold no grains yet. Returns the number of grains
+    /// added, or None, with the system unchanged, for a system with grains,
+    /// a header without `x,y,z`, a missing or malformed field, or a value
+    /// that is not finite, where the C++ stops or throws.
+    pub fn read_particle_csv(&mut self, text: &str, rows: usize) -> Option<usize> {
+        if !self.particles.is_empty() {
+            return None;
+        }
+        let blank = |line: &str| line.trim_start_matches(' ').is_empty();
+        let mut lines = text.lines().skip_while(|l| blank(l));
+        let header = lines.next()?;
+        if !header.contains("x,y,z") {
+            return None;
+        }
+        let velocity = header.contains("vx,vy,vz");
+        let absv = header.contains("absv");
+        let fixity = header.contains("fixed");
+        let spin = header.contains("wx,wy,wz");
+        // std::stof of one column, as f32.
+        fn float(fields: &mut std::str::Split<'_, char>) -> Option<f64> {
+            let v: f32 = fields.next()?.trim().parse().ok()?;
+            v.is_finite().then_some(f64::from(v))
+        }
+        fn vector(fields: &mut std::str::Split<'_, char>) -> Option<Vec3> {
+            Some(Vec3::new(float(fields)?, float(fields)?, float(fields)?))
+        }
+        let mut grains = Vec::new();
+        for line in lines.filter(|l| !blank(l)) {
+            if grains.len() >= rows {
+                break;
+            }
+            let fields = &mut line.split(',');
+            let position = vector(fields)?;
+            let v = if velocity {
+                vector(fields)?
+            } else {
+                Vec3::ZERO
+            };
+            if absv {
+                fields.next()?;
+            }
+            let fixed = if fixity {
+                fields.next()?.trim().parse::<i32>().ok()? != 0
+            } else {
+                false
+            };
+            let w = if spin { vector(fields)? } else { Vec3::ZERO };
+            grains.push((position, v, fixed, w));
+        }
+        let mut next = self.clone();
+        for &(position, v, fixed, w) in &grains {
+            let id = next.add_particle(position, v)?;
+            if fixed && !next.set_fixed(id, true) {
+                return None;
+            }
+            if w != Vec3::ZERO && !next.set_angular_velocity(id, w) {
+                return None;
+            }
+        }
+        *self = next;
+        Some(grains.len())
     }
 
     // WriteRawParticles: f32 values without fixity or forces.

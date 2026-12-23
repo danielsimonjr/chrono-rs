@@ -3144,6 +3144,11 @@ float ulp (the double formula differs by up to 8.5e-8 relative). The port
 takes the correctly rounded float logarithm; the `logf` of the host build is
 one ulp away from it at the restitutions 0.915, 0.975 and 0.985, and the
 CUDA `logf` is not correctly rounded either.
+`createDem({ particleFile, particleRows })` reads the grains from the text of
+a CSV particle file in place of `particles`, as `ReadParticleFile` and
+`ReadCsvParticles` do (`Dem::read_particle_csv`): the header selects the
+columns, values are read as f32, and a bad file is refused with nothing
+changed. One Wasm call reads at most 65536 grains.
 `demMaterialPropertyCombine` and `demPrettyFormatBytes` (`dem::utilities`)
 are `materialPropertyCombine` and `pretty_format_bytes` of
 `ChDemUtilities.h`, replayed against the header compiled as it is.

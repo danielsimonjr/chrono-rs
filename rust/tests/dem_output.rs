@@ -164,3 +164,94 @@ fn raw_particle_file_holds_f32_values() {
         ]
     );
 }
+
+fn empty() -> Dem {
+    let mut d = system();
+    // The same settings without grains.
+    d = Dem::new(
+        d.radius(),
+        d.mass(),
+        1e3,
+        0.,
+        d.gravity(),
+        Vec3::new(-5., -5., 0.),
+        Vec3::new(5., 5., 5.),
+    )
+    .unwrap();
+    d
+}
+
+#[test]
+fn read_particle_csv_reads_back_the_written_file() {
+    // ReadCsvParticles and ReadParticleFile: the columns of the header,
+    // f32 values, fixity and angular velocity.
+    let mut d = system();
+    assert!(d.set_friction(Friction {
+        coefficient: 0.5,
+        stiffness: 100.,
+        damping: 0.,
+    }));
+    assert!(d.set_fixed(1, true));
+    assert!(d.set_angular_velocity(0, Vec3::new(0.5, -2., 7.25)));
+    assert!(
+        d.set_output_flags(VEL_COMPONENTS | ABSV | FIXITY | ANG_VEL_COMPONENTS | FORCE_COMPONENTS)
+    );
+    let text = String::from_utf8(d.particle_file().unwrap()).unwrap();
+    let mut back = empty();
+    // Blank lines before the header and between rows are skipped.
+    let spaced = format!("  \n\n{}", text.replacen('\n', "\n   \n", 2));
+    assert_eq!(back.read_particle_csv(&spaced, usize::MAX), Some(2));
+    // The file holds six significant digits of the f32 values, read as f32.
+    let g = |x: f64| {
+        f64::from(
+            chrono_rs::cxx_text::stream(x as f32 as f64)
+                .parse::<f32>()
+                .unwrap(),
+        )
+    };
+    let f = |v: Vec3| Vec3::new(g(v.x), g(v.y), g(v.z));
+    for id in 0..2 {
+        let (a, b) = (d.particle(id).unwrap(), back.particle(id).unwrap());
+        assert_eq!(b.position, f(a.position));
+        assert_eq!(b.velocity, f(a.velocity));
+        assert_eq!(back.is_fixed(id), d.is_fixed(id));
+    }
+    assert_eq!(back.angular_velocity(0), Some(Vec3::new(0.5, -2., 7.25)));
+    // totRow stops the reading.
+    let mut one = empty();
+    assert_eq!(one.read_particle_csv(&text, 1), Some(1));
+    assert_eq!(one.particles().len(), 1);
+    // Positions only.
+    let mut plain = empty();
+    assert_eq!(
+        plain.read_particle_csv("x,y,z\n1,2,3\n", usize::MAX),
+        Some(1)
+    );
+    assert_eq!(plain.particle(0).unwrap().position, Vec3::new(1., 2., 3.));
+    assert_eq!(plain.particle(0).unwrap().velocity, Vec3::ZERO);
+}
+
+#[test]
+fn read_particle_csv_rejects_bad_files_with_the_state_unchanged() {
+    let mut d = empty();
+    let before = d.checkpoint().unwrap();
+    for bad in [
+        "",
+        "a,b,c\n1,2,3\n",
+        "x,y,z\n1,2\n",
+        "x,y,z\n1,2,q\n",
+        "x,y,z\n1,2,nan\n",
+        "x,y,z\n1,2,1e39\n",
+        "x,y,z,vx,vy,vz\n1,2,3,4,5\n",
+        "x,y,z,fixed\n1,2,3,yes\n",
+        "x,y,z\n1,2,3\n4,5\n",
+    ] {
+        assert_eq!(d.read_particle_csv(bad, usize::MAX), None, "{bad:?}");
+        assert_eq!(d.checkpoint().unwrap(), before);
+    }
+    // SetParticles once: a system with grains refuses.
+    let mut full = system();
+    let before = full.checkpoint().unwrap();
+    assert_eq!(full.read_particle_csv("x,y,z\n1,2,3\n", usize::MAX), None);
+    assert_eq!(full.checkpoint().unwrap(), before);
+}

@@ -31,4 +31,30 @@ sim.setOutput({ mode: "hdf5" });
 assert.throws(() => sim.particleFile(), RangeError);
 sim.setOutput({ mode: "none" });
 assert.equal(sim.particleFile().length, 0);
+// ReadParticleFile and ReadCsvParticles: createDem takes the text of a CSV
+// particle file in place of particles.
+{
+    const settings = { radius: 0.5, mass: 2, stiffness: 1e3, damping: 0, gravity: [0, 0, -9.81],
+        min: [-5, -5, 0], max: [5, 5, 5], friction: { coefficient: 0.5, stiffness: 100, damping: 0 } };
+    const text = "\n  \nx,y,z,vx,vy,vz,absv,fixed,wx,wy,wz,fx,fy,fz\n0.1,0.2,0.3,3,4,0,5,0,0.5,-2,7.25,0,0,0\n\n" +
+        "0.333333,2,1e-05,0,0,0,0,1,0,0,0,0,0,19.62\n";
+    const read = await createDem(module, { ...settings, particleFile: text });
+    assert.equal(read.particleCount, 2);
+    assert.deepEqual(read.particle(0).position, [0.1, 0.2, 0.3].map(Math.fround));
+    assert.deepEqual(read.particle(0).velocity, [3, 4, 0]);
+    assert.deepEqual(read.particle(1).position, [0.333333, 2, 1e-5].map(Math.fround));
+    assert.deepEqual([read.isFixed(0), read.isFixed(1)], [false, true]);
+    assert.deepEqual(read.angularVelocity(0), [0.5, -2, 7.25]);
+    const one = await createDem(module, { ...settings, particleFile: text, particleRows: 1 });
+    assert.equal(one.particleCount, 1);
+    for (const bad of ["", "a,b,c\n1,2,3\n", "x,y,z\n1,2\n", "x,y,z\n1,2,nan\n", "x,y,z,fixed\n1,2,3,yes\n", 7]) {
+        await assert.rejects(createDem(module, { ...settings, particleFile: bad }), RangeError);
+    }
+    await assert.rejects(createDem(module, { ...settings, particleFile: text, particleRows: 0 }), RangeError);
+    await assert.rejects(createDem(module, { ...settings, particleFile: text, particles: [{ position: [0, 0, 1] }] }), RangeError);
+    // One call reads at most 65536 grains.
+    const many = "x,y,z\n" + "0,0,1\n".repeat(65537);
+    await assert.rejects(createDem(module, { ...settings, particleFile: many }), RangeError);
+    assert.equal((await createDem(module, { ...settings, particleFile: many, particleRows: 65536 })).particleCount, 65536);
+}
 console.log("dem_output.mjs passed");

@@ -260,6 +260,32 @@ pub extern "C" fn dem_advance_steps(duration: f64) -> i32 {
     })
 }
 
+/// ReadCsvParticles and ReadParticleFile: grains from the CSV text in the
+/// input buffer, at most `rows` of them (-1 for all). Returns the number
+/// of grains added, or -1 with the system unchanged. One call reads at most
+/// [MAX_RECORDS] grains from at most 16 MiB of text, so that it stays
+/// within the memory of one Wasm call.
+#[no_mangle]
+pub extern "C" fn dem_read_particle_csv(rows: i32) -> i32 {
+    let Some(text) = INPUT.with_borrow(|b| {
+        (b.len() <= MAX_TRANSFER)
+            .then(|| std::str::from_utf8(b).ok().map(str::to_owned))
+            .flatten()
+    }) else {
+        return -1;
+    };
+    let rows = usize::try_from(rows).unwrap_or(usize::MAX);
+    let lines = text
+        .lines()
+        .filter(|l| !l.trim_start_matches(' ').is_empty());
+    if lines.count().saturating_sub(1).min(rows) > MAX_RECORDS {
+        return -1;
+    }
+    with_dem(None, |sim| sim.read_particle_csv(&text, rows))
+        .and_then(|n| i32::try_from(n).ok())
+        .unwrap_or(-1)
+}
+
 /// WriteParticleFile: the file bytes into the input buffer. Returns the
 /// length, or -1 for HDF5 output or without a system.
 #[no_mangle]
