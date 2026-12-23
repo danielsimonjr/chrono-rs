@@ -409,8 +409,8 @@ fn a_negative_count_has_no_shot_noise_unless_compiled() {
     // Dark current 1 e/s over 0.512 s: the count is -2 + 0.512 < 0.
     let rgbd = [-2., -2., 0.25, 1.];
     let documented = camera.develop(&rgbd, 5).unwrap();
-    for c in 0..2 {
-        assert_eq!(documented[c], (-2. + f64::from(0.512f32)) as f32);
+    for value in &documented[..2] {
+        assert_eq!(*value, (-2. + f64::from(0.512f32)) as f32);
     }
     assert!(documented[2].is_finite() && documented[2] != 0.25 + 0.512);
     camera.compiled_quirks = true;

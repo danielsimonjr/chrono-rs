@@ -199,7 +199,8 @@ pub fn despeckle(
             let mean = sum.map(|v| v / count as f32);
             let range = [0, 1, 2].map(|c| high[c] - low[c]);
             let r = range[0].max(range[1].max(range[2]));
-            let k = ((r - 0.05) * 3.5).max(0.).min(0.9);
+            // MSL clamp = min(max(v, 0), 0.9); the same for the finite inputs.
+            let k = ((r - 0.05) * 3.5).clamp(0., 0.9);
             let i = 4 * (y * width + x);
             for c in 0..3 {
                 let own = if compiled_quirks {
