@@ -7,12 +7,13 @@ import { createCosimWheeledVehicle } from "../web/chrono.mjs";
 const here = new URL(".", import.meta.url);
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? new URL("../../target/wasm32-unknown-unknown/release/chrono_rs.wasm", here)));
-// Tolerances, declared before the comparison, as in vehicle_cosim_wheeled.rs, which explains them: 1.5 times the
-// difference between Chrono runs with 100 and 150, 200 or 300 solver sweeps, or the measured departure of the port.
+// Tolerances, declared before the comparison, as in vehicle_cosim_wheeled.rs, which explains them: the larger of 1.5
+// times the difference between Chrono runs with 100 and 150, 200 or 300 solver sweeps and 1.25 times the measured
+// departure of the port, which exceeds that difference for the pose and the engine speed.
 const MASS = 1e-12;
 const EARLY = 300;
-const EARLY_BOUNDS = { position: 2e-4, rotation: 4e-4, speed: 1.5e-3, omega: 0.9, engine: 1e-2, torque: 25 };
-const LATE_BOUNDS = { position: 5.5e-3, rotation: 4e-3, speed: 2e-2, omega: 4.8, engine: 0.12, torque: 900 };
+const EARLY_BOUNDS = { position: 4e-5, rotation: 9e-5, speed: 5e-4, omega: 1.9e-2, engine: 1.1e-2, torque: 3.1 };
+const LATE_BOUNDS = { position: 9e-3, rotation: 6.5e-3, speed: 6e-3, omega: 5.3e-2, engine: 4.5e-2, torque: 21 };
 const DT = 1e-3, HEIGHT = 0.1, RADIUS = 0.47;
 const PARTS = ["chassis/HMMWV_Chassis", "steering/HMMWV_PitmanArm", "suspension/HMMWV_DoubleWishboneFront",
     "suspension/HMMWV_DoubleWishboneRear", "wheel/HMMWV_Wheel", "brake/HMMWV_BrakeSimple_Front",
@@ -37,7 +38,7 @@ function contact(s) {
     const arm = [0, 0, -RADIUS];
     const w = cross(s.angularVelocity, arm);
     const slip = s.velocity.map((v, i) => v + w[i]);
-    f.force = [-0.8 * fz * Math.tanh(slip[0] / 0.2), -0.8 * fz * Math.tanh(slip[1] / 0.2), fz];
+    f.force = [-0.8 * fz * Math.tanh(slip[0] / 1), -0.8 * fz * Math.tanh(slip[1] / 1), fz];
     f.moment = cross(arm, f.force);
     return f;
 }

@@ -9,7 +9,7 @@
 # PostAdvance. Each tire gives mass 40 kg, radius 0.47 m and width 0.25 m. The spindle forces stand in for a terrain node,
 # from the spindle state before the step (position p, velocity v, angular velocity w; terrain height h = 0.1):
 #   depth = r - (p.z - h); no force when depth <= 0; else Fz = max(0, 2e5 depth - 4e3 v.z),
-#   slip velocity s = v + w x (-r z), Fx = -0.8 Fz tanh(s.x / 0.2), Fy = -0.8 Fz tanh(s.y / 0.2),
+#   slip velocity s = v + w x (-r z), Fx = -0.8 Fz tanh(s.x / 1), Fy = -0.8 Fz tanh(s.y / 1),
 #   force F = (Fx, Fy, Fz) at the point p, moment (-r z) x F.
 # OUT/cosim.csv, headerless, 17 significant digits:
 #   H, total mass before the tires (GetMass), spindle load (GetSpindleLoad, kg), then the mass and Iyy of each spindle
@@ -79,7 +79,7 @@ static TerrainForce contact(const std::shared_ptr<ChBody>& s, double r, double h
     const double fz = std::max(0.0, 2e5 * depth - 4e3 * v.z());
     const ChVector3d arm(0, 0, -r);
     const ChVector3d slip = v + Vcross(w, arm);
-    f.force = ChVector3d(-0.8 * fz * std::tanh(slip.x() / 0.2), -0.8 * fz * std::tanh(slip.y() / 0.2), fz);
+    f.force = ChVector3d(-0.8 * fz * std::tanh(slip.x() / 1.0), -0.8 * fz * std::tanh(slip.y() / 1.0), fz);
     f.moment = Vcross(arm, f.force);
     return f;
 }
