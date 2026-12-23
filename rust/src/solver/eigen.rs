@@ -65,24 +65,100 @@ fn constraint_scaling(k: &SparseMatrix, scale: bool) -> f64 {
     }
 }
 
-fn place(
-    entries: &mut Vec<(usize, usize, f64)>,
-    h: &SparseMatrix,
-    row: usize,
-    col: usize,
-    scale: f64,
-) {
-    entries.extend(h.entries().map(|(i, j, v)| (row + i, col + j, scale * v)));
+/// CountNonZerosForEachRow: add the number of stored entries of each row of `q` to `counts[offset + row]`. [SparseMatrix] stores
+/// no zero entries, so an explicit zero of an Eigen matrix does not count here. Fails with `counts` unchanged when
+/// `offset + q.rows()` exceeds `counts.len()`, where C++ writes past the end of the vector.
+pub fn count_nonzeros_per_row(
+    q: &SparseMatrix,
+    counts: &mut [usize],
+    offset: usize,
+) -> Result<(), ModalError> {
+    let end = offset
+        .checked_add(q.rows())
+        .ok_or(ModalError::InvalidInput)?;
+    let counts = counts
+        .get_mut(offset..end)
+        .ok_or(ModalError::InvalidInput)?;
+    for (i, count) in counts.iter_mut().enumerate() {
+        *count += q.row(i).len();
+    }
+    Ok(())
 }
 
-fn place_transposed(
-    entries: &mut Vec<(usize, usize, f64)>,
+/// CountNonZerosForEachRowTransposed: add the number of stored entries of each row of the transpose of `q_transposed`, that is
+/// of each column of `q_transposed`, to `counts[offset + column]`. Fails with `counts` unchanged when
+/// `offset + q_transposed.cols()` exceeds `counts.len()`.
+pub fn count_nonzeros_per_row_transposed(
+    q_transposed: &SparseMatrix,
+    counts: &mut [usize],
+    offset: usize,
+) -> Result<(), ModalError> {
+    let end = offset
+        .checked_add(q_transposed.cols())
+        .ok_or(ModalError::InvalidInput)?;
+    let counts = counts
+        .get_mut(offset..end)
+        .ok_or(ModalError::InvalidInput)?;
+    for (_, j, _) in q_transposed.entries() {
+        counts[j] += 1;
+    }
+    Ok(())
+}
+
+/// PlaceMatrix: write `scale` times each stored entry of `h` into `hcq`, with the top-left corner of `h` at
+/// (`row_start`, `col_start`). An entry of `hcq` that `h` does not store keeps its value, as with `coeffRef(...) =`. Fails with
+/// `hcq` unchanged for a scale that is not finite or an entry that falls outside `hcq`, where C++ asserts.
+pub fn place_matrix(
+    hcq: &mut SparseMatrix,
     h: &SparseMatrix,
-    row: usize,
-    col: usize,
+    row_start: usize,
+    col_start: usize,
     scale: f64,
-) {
-    entries.extend(h.entries().map(|(i, j, v)| (row + j, col + i, scale * v)));
+) -> Result<(), ModalError> {
+    if !scale.is_finite() {
+        return Err(ModalError::InvalidInput);
+    }
+    let mut entries: std::collections::BTreeMap<(usize, usize), f64> =
+        hcq.entries().map(|(i, j, v)| ((i, j), v)).collect();
+    for (i, j, v) in h.entries() {
+        let (Some(row), Some(col)) = (i.checked_add(row_start), j.checked_add(col_start)) else {
+            return Err(ModalError::InvalidInput);
+        };
+        if row >= hcq.rows() || col >= hcq.cols() {
+            return Err(ModalError::InvalidInput);
+        }
+        entries.insert((row, col), scale * v);
+    }
+    *hcq = SparseMatrix::from_triplets(
+        hcq.rows(),
+        hcq.cols(),
+        entries.into_iter().map(|((i, j), v)| (i, j, v)),
+    )?;
+    Ok(())
+}
+
+/// GetPermutationMatrix: the indices `0..num_elements` sorted by `ordering`, a strict weak order that answers whether its first
+/// index goes before the second. Entry `k` is the index that moves to position `k`, as in the `indices()` of the Eigen
+/// permutation. Equal elements keep their order here; std::sort may reorder them.
+pub fn permutation_order(
+    num_elements: usize,
+    mut ordering: impl FnMut(usize, usize) -> bool,
+) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..num_elements).collect();
+    order.sort_by(|&a, &b| {
+        if ordering(a, b) {
+            std::cmp::Ordering::Less
+        } else if ordering(b, a) {
+            std::cmp::Ordering::Greater
+        } else {
+            std::cmp::Ordering::Equal
+        }
+    });
+    order
+}
+
+fn transposed(h: &SparseMatrix) -> Result<SparseMatrix, ModalError> {
+    SparseMatrix::from_triplets(h.cols(), h.rows(), h.entries().map(|(i, j, v)| (j, i, v)))
 }
 
 impl EigenPencil {
@@ -97,16 +173,13 @@ impl EigenPencil {
         let n = check_system(m, &[k], cq)?;
         let size = n + cq.rows();
         let scaling = constraint_scaling(k, scale_constraints);
-        let (mut a, mut b) = (vec![], vec![]);
-        place(&mut a, k, 0, 0, -1.);
-        place_transposed(&mut a, cq, 0, n, -scaling);
-        place(&mut a, cq, n, 0, -scaling);
-        place(&mut b, m, 0, 0, 1.);
-        Ok(Self {
-            a: SparseMatrix::from_triplets(size, size, a)?,
-            b: SparseMatrix::from_triplets(size, size, b)?,
-            scaling,
-        })
+        let mut a = SparseMatrix::from_triplets(size, size, [])?;
+        let mut b = a.clone();
+        place_matrix(&mut a, k, 0, 0, -1.)?;
+        place_matrix(&mut a, &transposed(cq)?, 0, n, -scaling)?;
+        place_matrix(&mut a, cq, n, 0, -scaling)?;
+        place_matrix(&mut b, m, 0, 0, 1.)?;
+        Ok(Self { a, b, scaling })
     }
 
     /// BuildDampedSystem: `A = [0, I, 0; -K, -R, -s Cqᵀ; -s Cq, 0, 0]` and `B = [I, 0, 0; 0, M, 0; 0, 0, 0]`, for the modes
@@ -121,18 +194,17 @@ impl EigenPencil {
         let n = check_system(m, &[r, k], cq)?;
         let size = 2 * n + cq.rows();
         let scaling = constraint_scaling(k, scale_constraints);
-        let mut a: Vec<_> = (0..n).map(|i| (i, n + i, 1.)).collect();
-        place(&mut a, k, n, 0, -1.);
-        place(&mut a, r, n, n, -1.);
-        place_transposed(&mut a, cq, n, 2 * n, -scaling);
-        place(&mut a, cq, 2 * n, 0, -scaling);
-        let mut b: Vec<_> = (0..n).map(|i| (i, i, 1.)).collect();
-        place(&mut b, m, n, n, 1.);
-        Ok(Self {
-            a: SparseMatrix::from_triplets(size, size, a)?,
-            b: SparseMatrix::from_triplets(size, size, b)?,
-            scaling,
-        })
+        let identity = SparseMatrix::from_triplets(n, n, (0..n).map(|i| (i, i, 1.)))?;
+        let mut a = SparseMatrix::from_triplets(size, size, [])?;
+        let mut b = a.clone();
+        place_matrix(&mut a, k, n, 0, -1.)?;
+        place_matrix(&mut a, cq, 2 * n, 0, -scaling)?;
+        place_matrix(&mut a, &identity, 0, n, 1.)?;
+        place_matrix(&mut a, r, n, n, -1.)?;
+        place_matrix(&mut a, &transposed(cq)?, n, 2 * n, -scaling)?;
+        place_matrix(&mut b, &identity, 0, 0, 1.)?;
+        place_matrix(&mut b, m, n, n, 1.)?;
+        Ok(Self { a, b, scaling })
     }
 
     /// GetMaxResidual: the largest entry of `|A x - λ B x|` over all modes. C++ returns -1 without modes, this returns 0.
@@ -714,14 +786,30 @@ pub(crate) enum EigenSearch {
     Requests(Vec<Found>),
 }
 
-/// SortRitzPairs: order the modes by increasing magnitude of the eigenvalue.
+/// SortRitzPairs with its default ordering: the modes by increasing magnitude of the eigenvalue, equal magnitudes in their
+/// order and NaN last. It is the sort that the iterations of [crate::modal_eigen] use.
 pub fn sort_ritz_pairs(modes: &mut ModalSolution) {
-    let mut pairs: Vec<_> = std::mem::take(&mut modes.eigenvalues)
+    modes.sort_by_magnitude();
+}
+
+/// SortRitzPairs with an ordering function: `ordering(eigenvalues, a, b)` answers whether mode `a` goes before mode `b`. The
+/// order comes from [permutation_order]. Fails with the modes unchanged when the counts of values and vectors differ.
+pub fn sort_ritz_pairs_by(
+    modes: &mut ModalSolution,
+    mut ordering: impl FnMut(&[C64], usize, usize) -> bool,
+) -> Result<(), ModalError> {
+    if modes.eigenvalues.len() != modes.eigenvectors.len() {
+        return Err(ModalError::InvalidInput);
+    }
+    let values = &modes.eigenvalues;
+    let order = permutation_order(values.len(), |a, b| ordering(values, a, b));
+    modes.eigenvalues = order.iter().map(|&k| modes.eigenvalues[k]).collect();
+    let mut vectors: Vec<_> = std::mem::take(&mut modes.eigenvectors)
         .into_iter()
-        .zip(std::mem::take(&mut modes.eigenvectors))
+        .map(Some)
         .collect();
-    pairs.sort_by(|x, y| x.0.abs().total_cmp(&y.0.abs()));
-    (modes.eigenvalues, modes.eigenvectors) = pairs.into_iter().unzip();
+    modes.eigenvectors = order.iter().filter_map(|&k| vectors[k].take()).collect();
+    Ok(())
 }
 
 // Relative tolerance of equal eigenvalues and of equal vectors.

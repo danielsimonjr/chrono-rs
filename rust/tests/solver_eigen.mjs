@@ -1,7 +1,8 @@
 // Replays solver-eigen.sh through the Wasm module with the tolerances of solver_eigen.rs.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createEigenOperator, createEigenSolver, createModalProblem, eigenPencil, maxEigenResidual } from "../web/chrono.mjs";
+import { countNonZerosForEachRow, createEigenOperator, createEigenSolver, createModalProblem, eigenPencil, maxEigenResidual, permutationOrder,
+    placeMatrix } from "../web/chrono.mjs";
 
 const module = await WebAssembly.compile(await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const load = name => readFile(new URL(name, import.meta.url), "utf8");
@@ -238,3 +239,18 @@ for (const l of rows(9)) {
     assert.ok(await maxEigenResidual(module, system, damped, { damped: true }) < 1e-7);
 }
 console.log(`solver_eigen.mjs: ${count} modes, eigenvalues within ${worstValue}, vectors within ${worstVector}`);
+
+// The static helpers, as in solver_eigen.rs: counts, a placed block, sorted indices, and refused calls.
+{
+    const q = { rows: 2, cols: 3, entries: [[0, 0, 1], [0, 2, 2], [1, 1, 3]] };
+    assert.deepEqual(await countNonZerosForEachRow(module, q, [1, 1, 1, 1, 1], 2), [1, 1, 3, 2, 1]);
+    assert.deepEqual(await countNonZerosForEachRow(module, q, [1, 2, 1, 1, 1], 1, { transposed: true }), [1, 3, 2, 2, 1]);
+    await assert.rejects(countNonZerosForEachRow(module, q, [0, 0, 0, 0, 0], 4));
+    const target = { rows: 3, cols: 3, entries: [[0, 0, 5], [2, 2, 7], [1, 2, 9]] };
+    const h = { rows: 2, cols: 2, entries: [[0, 0, 1], [1, 1, 2], [0, 1, -3]] };
+    assert.deepEqual((await placeMatrix(module, target, h, 1, 1, 2)).entries, [[0, 0, 5], [1, 1, 2], [1, 2, -6], [2, 2, 4]]);
+    await assert.rejects(placeMatrix(module, target, h, 2, 1));
+    await assert.rejects(placeMatrix(module, target, h, 0, 0, NaN));
+    assert.deepEqual(await permutationOrder(module, [3, 1, 2, 1]), [1, 3, 2, 0]);
+    console.log("ChGeneralizedEigenSolverBase helpers: counts, placement and order match");
+}

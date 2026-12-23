@@ -33,8 +33,9 @@ pub use direct::{
 };
 pub use direct_complex::ComplexDirectLs;
 pub use eigen::{
-    max_residual_damped, max_residual_undamped, sort_ritz_pairs, EigenMethod, EigenPencil,
-    EigenSolver, EigenTimer, RigidBodySummary, ShiftInvertOperator,
+    count_nonzeros_per_row, count_nonzeros_per_row_transposed, max_residual_damped,
+    max_residual_undamped, permutation_order, place_matrix, sort_ritz_pairs, sort_ritz_pairs_by,
+    EigenMethod, EigenPencil, EigenSolver, EigenTimer, RigidBodySummary, ShiftInvertOperator,
 };
 #[cfg(target_arch = "wasm32")]
 pub(crate) use eigen::{EigenSearch, EigenTask};

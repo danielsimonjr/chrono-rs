@@ -37,7 +37,7 @@ item or a test that never names the item.
 | src/chrono/particlefactory | 9 | 170 | 96 | 0 | 74 | 43.5% |
 | src/chrono/physics | 110 | 3593 | 2157 | 0 | 1436 | 40.0% |
 | src/chrono/serialization | 7 | 417 | 360 | 0 | 57 | 13.7% |
-| src/chrono/solver | 48 | 816 | 0 | 76 | 740 | 100.0% |
+| src/chrono/solver | 48 | 816 | 0 | 72 | 744 | 100.0% |
 | src/chrono/timestepper | 8 | 316 | 0 | 3 | 313 | 100.0% |
 | src/chrono/utils | 18 | 658 | 381 | 0 | 277 | 42.1% |
 | src/chrono_cascade | 7 | 35 | 10 | 11 | 14 | 58.3% |
@@ -194,7 +194,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1523 | 30136 | 13449 | 2045 | 14642 | 52.1% |
+| **All folders** | 1523 | 30136 | 13449 | 2041 | 14646 | 52.1% |
 
 ## Entries by header
 
@@ -638,7 +638,7 @@ item or a test that never names the item.
 | [ChDirectSolverLS.h](ChDirectSolverLS.h.tsv) | 50 | 0 | 3 | 47 | 0 / 3 / 47 | 0 / 3 / 47 | 0 / 3 / 47 | 100.0% | 100.0% | 100.0% |
 | [ChDirectSolverLScomplex.h](ChDirectSolverLScomplex.h.tsv) | 19 | 0 | 3 | 16 | 0 / 3 / 16 | 0 / 3 / 16 | 0 / 3 / 16 | 100.0% | 100.0% | 100.0% |
 | [ChGeneralizedEigenSolver.h](ChGeneralizedEigenSolver.h.tsv) | 12 | 0 | 0 | 12 | 0 / 0 / 12 | 0 / 0 / 12 | 0 / 0 / 12 | 100.0% | 100.0% | 100.0% |
-| [ChGeneralizedEigenSolverBase.h](ChGeneralizedEigenSolverBase.h.tsv) | 26 | 0 | 5 | 21 | 0 / 5 / 21 | 0 / 5 / 21 | 0 / 5 / 21 | 100.0% | 100.0% | 100.0% |
+| [ChGeneralizedEigenSolverBase.h](ChGeneralizedEigenSolverBase.h.tsv) | 26 | 0 | 1 | 25 | 0 / 1 / 25 | 0 / 1 / 25 | 0 / 1 / 25 | 100.0% | 100.0% | 100.0% |
 | [ChGeneralizedEigenSolverSym.h](ChGeneralizedEigenSolverSym.h.tsv) | 10 | 0 | 2 | 8 | 0 / 2 / 8 | 0 / 2 / 8 | 0 / 2 / 8 | 100.0% | 100.0% | 100.0% |
 | [ChIterativeSolver.h](ChIterativeSolver.h.tsv) | 12 | 0 | 1 | 11 | 0 / 1 / 11 | 0 / 1 / 11 | 0 / 1 / 11 | 100.0% | 100.0% | 100.0% |
 | [ChIterativeSolverLS.h](ChIterativeSolverLS.h.tsv) | 31 | 0 | 4 | 27 | 0 / 4 / 27 | 0 / 4 / 27 | 0 / 4 / 27 | 100.0% | 100.0% | 100.0% |
@@ -1723,7 +1723,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30136 | 13449 | 2045 | 14642 | 10451 / 2049 / 17636 | 12213 / 2050 / 15873 | 12387 / 2063 / 15686 | 62.8% | 56.5% | 55.9% |
+| **All reviewed declarations** | 30136 | 13449 | 2041 | 14646 | 10451 / 2045 / 17640 | 12213 / 2046 / 15877 | 12387 / 2059 / 15690 | 62.8% | 56.5% | 55.9% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

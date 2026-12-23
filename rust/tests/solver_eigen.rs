@@ -11,8 +11,9 @@ use chrono_rs::modal_eigen::{
     RigidBodyModes, SparseMatrix, C64,
 };
 use chrono_rs::solver::{
-    max_residual_damped, max_residual_undamped, EigenMethod, EigenPencil, EigenSolver, EigenTimer,
-    ShiftInvertOperator,
+    count_nonzeros_per_row, count_nonzeros_per_row_transposed, max_residual_damped,
+    max_residual_undamped, permutation_order, place_matrix, sort_ritz_pairs, sort_ritz_pairs_by,
+    EigenMethod, EigenPencil, EigenSolver, EigenTimer, ShiftInvertOperator,
 };
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
@@ -623,4 +624,108 @@ fn an_unsymmetric_matrix_is_reported_as_an_inaccurate_mode() {
     let b = SparseMatrix::from_triplets(n, n, (0..n).map(|i| (i, i, 1.))).unwrap();
     let got = solver(1.).solve_eigen_problem(&a, &b, &[(3, C64::real(0.2))], true, None);
     assert!(got.is_err());
+}
+
+#[test]
+fn count_nonzeros_per_row_and_transposed_add_at_an_offset() {
+    let q = SparseMatrix::from_triplets(2, 3, [(0, 0, 1.), (0, 2, 2.), (1, 1, 3.)]).unwrap();
+    let mut counts = vec![1; 5];
+    count_nonzeros_per_row(&q, &mut counts, 2).unwrap();
+    assert_eq!(counts, [1, 1, 3, 2, 1]);
+    count_nonzeros_per_row_transposed(&q, &mut counts, 1).unwrap();
+    assert_eq!(counts, [1, 2, 4, 3, 1]);
+    // Past the end of the counts: refused, counts unchanged.
+    assert_eq!(
+        count_nonzeros_per_row(&q, &mut counts, 4),
+        Err(ModalError::InvalidInput)
+    );
+    assert_eq!(
+        count_nonzeros_per_row_transposed(&q, &mut counts, 3),
+        Err(ModalError::InvalidInput)
+    );
+    assert_eq!(
+        count_nonzeros_per_row(&q, &mut counts, usize::MAX),
+        Err(ModalError::InvalidInput)
+    );
+    assert_eq!(counts, [1, 2, 4, 3, 1]);
+}
+
+#[test]
+fn place_matrix_overwrites_the_stored_entries_of_the_block() {
+    let mut target =
+        SparseMatrix::from_triplets(3, 3, [(0, 0, 5.), (2, 2, 7.), (1, 2, 9.)]).unwrap();
+    let h = SparseMatrix::from_triplets(2, 2, [(0, 0, 1.), (1, 1, 2.), (0, 1, -3.)]).unwrap();
+    place_matrix(&mut target, &h, 1, 1, 2.).unwrap();
+    let expected =
+        SparseMatrix::from_triplets(3, 3, [(0, 0, 5.), (1, 1, 2.), (1, 2, -6.), (2, 2, 4.)])
+            .unwrap();
+    assert_eq!(target, expected);
+    // An entry outside the target or a scale that is not finite: refused, target unchanged.
+    assert_eq!(
+        place_matrix(&mut target, &h, 2, 1, 1.),
+        Err(ModalError::InvalidInput)
+    );
+    assert_eq!(
+        place_matrix(&mut target, &h, 0, usize::MAX, 1.),
+        Err(ModalError::InvalidInput)
+    );
+    assert_eq!(
+        place_matrix(&mut target, &h, 0, 0, f64::NAN),
+        Err(ModalError::InvalidInput)
+    );
+    assert_eq!(target, expected);
+    // A block whose empty last row falls outside the target is accepted, as in C++.
+    let corner = SparseMatrix::from_triplets(2, 1, [(0, 0, 8.)]).unwrap();
+    place_matrix(&mut target, &corner, 2, 0, 1.).unwrap();
+    assert_eq!(target.get(2, 0), 8.);
+}
+
+#[test]
+fn permutation_order_sorts_indices_and_sort_ritz_pairs_uses_it() {
+    let keys = [3., 1., 2., 1.];
+    assert_eq!(permutation_order(4, |a, b| keys[a] < keys[b]), [1, 3, 2, 0]);
+    assert_eq!(permutation_order(0, |_, _| true), Vec::<usize>::new());
+    let mut modes = ModalSolution {
+        eigenvalues: vec![C64::new(0., 3.), C64::new(-1., 0.), C64::new(2., 0.)],
+        eigenvectors: vec![
+            vec![C64::new(3., 0.)],
+            vec![C64::new(1., 0.)],
+            vec![C64::new(2., 0.)],
+        ],
+    };
+    sort_ritz_pairs(&mut modes);
+    assert_eq!(
+        modes.eigenvalues,
+        [C64::new(-1., 0.), C64::new(2., 0.), C64::new(0., 3.)]
+    );
+    assert_eq!(
+        modes.eigenvectors,
+        [
+            vec![C64::new(1., 0.)],
+            vec![C64::new(2., 0.)],
+            vec![C64::new(3., 0.)]
+        ]
+    );
+    // A custom ordering: decreasing real part.
+    sort_ritz_pairs_by(&mut modes, |v, a, b| v[a].re > v[b].re).unwrap();
+    assert_eq!(
+        modes.eigenvalues,
+        [C64::new(2., 0.), C64::new(0., 3.), C64::new(-1., 0.)]
+    );
+    assert_eq!(
+        modes.eigenvectors,
+        [
+            vec![C64::new(2., 0.)],
+            vec![C64::new(3., 0.)],
+            vec![C64::new(1., 0.)]
+        ]
+    );
+    modes.eigenvectors.pop();
+    let before = modes.clone();
+    assert_eq!(
+        sort_ritz_pairs_by(&mut modes, |_, _, _| true),
+        Err(ModalError::InvalidInput)
+    );
+    assert_eq!(modes.eigenvalues, before.eigenvalues);
+    assert_eq!(modes.eigenvectors, before.eigenvectors);
 }

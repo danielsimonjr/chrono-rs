@@ -7343,6 +7343,36 @@ export async function maxEigenResidual(source, problem, { eigenvalues, vectors }
         [vectors.length, size], complexPairs(eigenvalues), ...vectors.map(complexPairs)))[0];
 }
 
+// The static helpers of ChGeneralizedEigenSolverBase on matrices { rows, cols, entries: [[i, j, value], ...] }.
+const assemblyMatrix = ({ rows, cols, entries }) => {
+    check(Number.isInteger(rows) && Number.isInteger(cols) && Array.isArray(entries) && entries.every(e => e?.length === 3));
+    return [rows, cols, entries.length, ...entries.flat()];
+};
+async function eigenAssembly(source, kind, ...values) {
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, ...values);
+    return geometryResult(wasm, wasm.eigen_assembly(kind));
+}
+
+// CountNonZerosForEachRow, or CountNonZerosForEachRowTransposed with transposed: the counts plus the stored entries of each row
+// of q (of each column with transposed), starting at offset.
+export async function countNonZerosForEachRow(source, q, counts, offset = 0, { transposed = false } = {}) {
+    check(typeof transposed === "boolean" && Array.isArray(counts) && counts.length > 0);
+    return Array.from(await eigenAssembly(source, Number(transposed), assemblyMatrix(q), [offset], counts));
+}
+
+// PlaceMatrix: the target with scale times each stored entry of h written at (rowStart, colStart).
+export async function placeMatrix(source, target, h, rowStart, colStart, scale = 1) {
+    const v = await eigenAssembly(source, 2, assemblyMatrix(target), assemblyMatrix(h), [rowStart, colStart, scale]);
+    return { rows: target.rows, cols: target.cols, entries: tripletList(v, 0) };
+}
+
+// GetPermutationMatrix with the ordering keys[a] < keys[b]: the indices of keys in increasing order; equal keys keep their order.
+export async function permutationOrder(source, keys) {
+    check(Array.isArray(keys) && keys.length > 0);
+    return Array.from(await eigenAssembly(source, 3, keys));
+}
+
 // The operators of ChKrylovSchurEig: "shiftInvert" of a pencil { size, a, b }, "constrained" and "quadratic" (velocity scale g)
 // of a system, or "system", the ConstrainedSystem of factors [M, R, K]. Complex values are [re, im] pairs.
 export async function createEigenOperator(source, problem, { kind = "constrained", shift = [0, 0], g = 1, factors } = {}) {

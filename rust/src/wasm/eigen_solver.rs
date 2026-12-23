@@ -383,6 +383,61 @@ pub extern "C" fn eigen_compute(
     }))
 }
 
+fn sparse(input: &mut Input) -> Option<SparseMatrix> {
+    let (rows, cols, count) = (input.index()?, input.index()?, input.index()?);
+    if rows > MAX_ASSEMBLY || cols > MAX_ASSEMBLY {
+        return None;
+    }
+    input.matrix(count, rows, cols)
+}
+
+/// The static helpers of ChGeneralizedEigenSolverBase. A matrix is its row count, column count, entry count and triplets.
+/// Kind 0 (CountNonZerosForEachRow) and 1 (CountNonZerosForEachRowTransposed) read a matrix, the offset and the counts, and
+/// write the counts. Kind 2 (PlaceMatrix) reads the target, the block, the row and column of its corner and the scale, and
+/// writes the entry count and triplets of the result. Kind 3 (GetPermutationMatrix) reads keys and writes the indices that sort
+/// them in increasing order.
+#[no_mangle]
+pub extern "C" fn eigen_assembly(kind: u32) -> usize {
+    output(DATA.with_borrow(|data| {
+        let mut input = Input(data);
+        match kind {
+            0 | 1 => {
+                let q = sparse(&mut input)?;
+                let offset = input.index()?;
+                let mut counts: Vec<usize> =
+                    input.0.iter().map(|&c| index(c)).collect::<Option<_>>()?;
+                if kind == 0 {
+                    crate::solver::count_nonzeros_per_row(&q, &mut counts, offset).ok()?;
+                } else {
+                    crate::solver::count_nonzeros_per_row_transposed(&q, &mut counts, offset)
+                        .ok()?;
+                }
+                Some(counts.into_iter().map(|c| c as f64).collect())
+            }
+            2 => {
+                let mut target = sparse(&mut input)?;
+                let h = sparse(&mut input)?;
+                let (row, col, scale) = (input.index()?, input.index()?, input.next()?);
+                input.end()?;
+                crate::solver::place_matrix(&mut target, &h, row, col, scale).ok()?;
+                let mut v = vec![target.entries().count() as f64];
+                v.extend(
+                    target
+                        .entries()
+                        .flat_map(|(i, j, x)| [i as f64, j as f64, x]),
+                );
+                Some(v)
+            }
+            3 => {
+                let keys = input.0;
+                let order = crate::solver::permutation_order(keys.len(), |a, b| keys[a] < keys[b]);
+                Some(order.into_iter().map(|k| k as f64).collect())
+            }
+            _ => None,
+        }
+    }))
+}
+
 enum Linear {
     ShiftInvert(ShiftInvertOperator, usize),
     Constrained(ConstrainedShiftInvertOperator, usize),
