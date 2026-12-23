@@ -8,7 +8,7 @@ trap 'rm -rf -- "${tmp:?}"' EXIT
 trap 'exit 1' HUP INT TERM
 
 # lib.rs embeds the README, build.rs compiles palette tables and hmmwv.rs
-# embeds component JSON. vehicle_models.rs embeds its tables and three tire
+# embeds component JSON. vehicle_models.rs embeds its tables and four tire
 # files. No C++ tree, CMake files or integration tests.
 cp --parents Cargo.toml Cargo.lock rust/Cargo.toml rust/README.md rust/build.rs \
     data/colormaps/*-table-float-0512.csv data/vehicle/hmmwv/*/*.json \

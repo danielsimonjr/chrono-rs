@@ -3,22 +3,30 @@
 //! the compiled C++ classes by the `src/tests/rust/models-*.sh` generators into
 //! tables, and rendered as descriptions in the JSON schema of the matching
 //! template: the tires `FialaTire`, `TMeasyTire`, `TMsimpleTire`, `Pac89Tire`,
-//! `Pac02Tire` and `RigidTire` (`models-tires.sh`), and `EngineSimpleMap` and
-//! `AutomaticTransmissionSimpleMap` (`models-powertrain.sh`), `RigidChassis`,
-//! `Wheel` and `BrakeSimple` (`models-parts.sh`), the drivelines
+//! `Pac02Tire` and `RigidTire` (`models-tires.sh`), `EngineSimpleMap`,
+//! `EngineSimple` and `AutomaticTransmissionSimpleMap` (`models-powertrain.sh`),
+//! `RigidChassis`, `Wheel`, `BrakeSimple` and `BrakeShafts` (`models-parts.sh`),
+//! the drivelines
 //! `ShaftsDriveline2WD`, `ShaftsDriveline4WD` and `SimpleDriveline`
 //! (`models-drivelines.sh`), the steering mechanisms `PitmanArm`, `RackPinion`
 //! and `RotaryArm` (`models-steering.sh`), the `DoubleWishbone` suspensions
 //! (`models-wishbones.sh`), the `MultiLink` suspension
 //! (`models-multilink.sh`), the `LeafspringAxle` of the CityBus rear
-//! (`models-leafsprings.sh`) and the tracked parts, track assemblies and
-//! vehicles of the M113 and Marder models (`models-tracked.sh`), whose `Input
-//! File` keys name other descriptions of the table, and their engines and
-//! transmissions (`models-tracked-powertrain.sh`). The descriptions
+//! (`models-leafsprings.sh`), for the ARTcar, BMW E90, CityBus, FEDA, Gator,
+//! G500, Generic, HMMWV, Jeep Cherokee and Sedan models, and the tracked
+//! parts, track assemblies and vehicles of the M113 and Marder models
+//! (`models-tracked.sh`), whose `Input File` keys name other descriptions of
+//! the table, and their engines and transmissions
+//! (`models-tracked-powertrain.sh`). The descriptions
 //! feed the existing readers, for example [crate::wheel::TMeasyModel::from_json]
 //! or [crate::powertrain::ConfiguredPowertrain::from_json], so each template
-//! keeps one implementation. Units are those named by the keys; engine and
-//! shift speeds are in RPM, as the templates read them.
+//! keeps one implementation. Units are those named by the keys; map engine
+//! speeds and shift speeds are in RPM, as the templates read them, and the
+//! `EngineSimple` speed in rad/s. A one-gear box (ARTcar, Gator, M113, Marder)
+//! has no shift points, because ChAutomaticTransmissionSimpleMap::Initialize
+//! asks for bands only with more than one forward gear; its description holds
+//! an empty shift map. A quadratic tire spring fitted from a curve
+//! (FEDA) is written as ten points of the fitted parabola.
 //!
 //! The descriptions differ from the hand-written files of `data/vehicle`, which
 //! do not always hold the numbers of the classes: `HMMWV_FialaTire` has a
@@ -61,7 +69,7 @@ const TABLES: [&str; 10] = [
 ];
 
 /// TIR files named by the Pac02 descriptions, by their `data/vehicle` path.
-const TIR: [(&str, &str); 3] = [
+const TIR: [(&str, &str); 4] = [
     (
         "hmmwv/tire/HMMWV_Pac02Tire.tir",
         include_str!("../../data/vehicle/hmmwv/tire/HMMWV_Pac02Tire.tir"),
@@ -73,6 +81,10 @@ const TIR: [(&str, &str); 3] = [
     (
         "citybus/tire/CityBus_Pac02Tire.tir",
         include_str!("../../data/vehicle/citybus/tire/CityBus_Pac02Tire.tir"),
+    ),
+    (
+        "generic/tire/Generic_Pac02Tire.tir",
+        include_str!("../../data/vehicle/generic/tire/Generic_Pac02Tire.tir"),
     ),
 ];
 
@@ -303,7 +315,7 @@ mod tests {
     #[test]
     fn every_class_renders() {
         let names = classes();
-        assert_eq!(names.len(), 112);
+        assert_eq!(names.len(), 205);
         // [rows] skips a line that it cannot split, so count the lines.
         let lines: usize = TABLES.iter().map(|t| t.lines().count()).sum();
         assert_eq!(rows().count(), lines);
@@ -333,6 +345,9 @@ mod tests {
             value,
         };
         assert_eq!(value(&row(b'n', "1,2")), None);
+        // A gearbox with one forward gear has an empty shift map.
+        assert_eq!(value(&row(b't', "")).as_deref(), Some("[]"));
+        assert_eq!(value(&row(b't', "1,")), None);
         assert_eq!(value(&row(b'n', "nan")), None);
         assert_eq!(value(&row(b't', "1,2,3")), None);
         assert_eq!(value(&row(b's', "a\"b")), None);

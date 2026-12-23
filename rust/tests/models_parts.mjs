@@ -1,5 +1,5 @@
-// The chassis, wheel and simple brake classes of the HMMWV, Sedan and CityBus
-// models against the descriptions that createVehicleModels returns through Wasm:
+// The chassis, wheel, simple brake and shaft brake classes of the ARTcar, BMW E90, CityBus, FEDA,
+// Gator, G500, Generic, HMMWV, Jeep Cherokee and Sedan models against the descriptions that createVehicleModels returns through Wasm:
 // the same CSV as models_parts.rs. Generator: src/tests/rust/models-parts.sh.
 // The mass, center and inertia of a chassis and of a wheel are read back from the world that
 // holds them. The brakes are read back from three vehicles of data/vehicle whose part files are
@@ -12,8 +12,18 @@ import { createShaftCoupledSystem, createSystem, createVehicleModels } from "../
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const models = await createVehicleModels(module);
-const classes = ["HMMWV_Chassis", "Sedan_Chassis", "CityBus_Chassis", "HMMWV_Wheel", "Sedan_Wheel",
-    "CityBus_Wheel", "HMMWV_BrakeSimple", "Sedan_BrakeSimple", "CityBus_BrakeSimple"];
+// Classes in the order of the generator: chassis, wheels, simple brakes, shaft brakes.
+const kinds = [
+    ["ARTcar", "BMW_E90", "CityBus", "FEDA", "Gator", "G500", "Generic", "HMMWV", "Cherokee", "Sedan"]
+        .map(m => `${m}_Chassis`),
+    ["ARTcar_Wheel", "BMW_E90_FrontWheel", "BMW_E90_RearWheel", "CityBus_Wheel", "FEDA_Wheel", "Gator_Wheel",
+        "G500_Wheel", "Generic_Wheel", "HMMWV_Wheel", "Cherokee_Wheel", "Sedan_Wheel"],
+    ["ARTcar", "CityBus", "FEDA", "Gator", "G500", "G500", "Generic", "HMMWV", "Sedan"]
+        .map((m, i) => `${m}_BrakeSimple${m === "G500" ? ["Front", "Rear"][i - 4] : ""}`),
+    ["ARTcar", "BMW_E90", "FEDA", "Gator", "G500", "G500", "Generic", "Cherokee"]
+        .map((m, i) => `${m}_BrakeShafts${m === "G500" ? ["Front", "Rear"][i - 4] : ""}`),
+];
+const classes = kinds.flat(), kindOf = kinds.flatMap((names, k) => names.map(() => k));
 const rows = (await readFile(new URL("models-parts.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
 assert.equal(rows.length, classes.length);
@@ -22,6 +32,8 @@ let worst = 0, count = 0;
 for (const [n, row] of rows.entries()) {
     assert.equal(row.length, 25, `row ${n}`);
     const [variant, kind] = row;
+    assert.equal(variant, n);
+    assert.equal(kind, kindOf[variant], classes[variant]);
     const json = models.json(classes[variant]);
     const d = JSON.parse(json);
     let actual;
@@ -43,8 +55,12 @@ for (const [n, row] of rows.entries()) {
         const { mass, inertia } = world.massProperties();
         actual = [mass - bare.mass, ...[0, 1, 2].map(i => inertia[i][i] - bare.inertia[i][i]),
             d.Visualization.Radius, d.Visualization.Width];
-    } else {
+    } else if (kind === 2) {
+        assert.equal(d.Template, "BrakeSimple");
         actual = [d["Maximum Torque"]];
+    } else {
+        assert.equal(d.Template, "BrakeShafts");
+        actual = [d["Maximum Torque"], d["Shaft Inertia"]];
     }
     assert.ok(row.slice(2 + actual.length).every(x => x === 0), classes[variant]);
     actual.forEach((a, i) => {

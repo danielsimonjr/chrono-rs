@@ -1,0 +1,14 @@
+name	line	rust	js	evidence
+ARTcar_PitmanArm(const std::string& name)	39	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — The description holds the values of the constructed class.
+~ARTcar_PitmanArm()	40	rust/src/vehicle_models.rs drop	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Automatic cleanup.
+getSteeringLinkMass()	42	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read from the class by models-steering.sh and compared after the port reader.
+getPitmanArmMass()	43	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read from the class by models-steering.sh and compared after the port reader.
+getSteeringLinkRadius()	45	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read from the class by models-steering.sh and compared after the port reader.
+getPitmanArmRadius()	46	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read from the class by models-steering.sh and compared after the port reader.
+getSteeringLinkInertiaMoments()	48	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read from the class by models-steering.sh and compared after the port reader.
+getSteeringLinkInertiaProducts()	49	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read from the class by models-steering.sh and compared after the port reader.
+getPitmanArmInertiaMoments()	50	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read from the class by models-steering.sh and compared after the port reader.
+getPitmanArmInertiaProducts()	51	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read from the class by models-steering.sh and compared after the port reader.
+getMaxAngle()	53	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read from the class by models-steering.sh and compared after the port reader.
+getLocation(PointId which)	55	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read from the class by models-steering.sh and compared after the port reader.
+getDirection(DirectionId which)	56	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read from the class by models-steering.sh and compared after the port reader.

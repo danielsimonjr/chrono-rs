@@ -1,4 +1,4 @@
-// The double wishbone classes of the Sedan and HMMWV models against the
+// The double wishbone classes of the BMW E90, Generic, HMMWV and Sedan models against the
 // descriptions that createVehicleModels returns through Wasm: the same CSVs as
 // models_wishbones.rs. Generator: src/tests/rust/models-wishbones.sh.
 // Geometry: addDoubleWishbone on a fixed chassis puts the spindles, uprights
@@ -19,7 +19,9 @@ import { createShaftCoupledSystem, createSystem, createVehicleModels } from "../
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const models = await createVehicleModels(module);
-const classes = ["Sedan_DoubleWishbone", "HMMWV_DoubleWishboneFront", "HMMWV_DoubleWishboneRear"];
+const classes = ["BMW_E90_DoubleWishbone",
+    "Generic_DoubleWishbone", "Generic_DoubleWishboneFront", "Generic_DoubleWishboneRear", "HMMWV_DoubleWishboneFront",
+    "HMMWV_DoubleWishboneRear", "Sedan_DoubleWishbone"];
 const read = name => readFile(new URL(name, import.meta.url), "utf8")
     .then(text => text.trim().split("\n").map(line => line.split(",").map(Number)));
 const rows = await read("models-wishbones.csv"), forces = await read("models-wishbones-forces.csv");
@@ -51,6 +53,9 @@ for (const [n, row] of rows.entries()) {
         world.state(right).position.forEach((x, k) => close(x, k === 1 ? -com[k] : com[k], `${name} right ${at} ${k}`));
         mass += 2 * v[at];
     }
+    // Tierod bodies (flag at 60, mass at 61; zero without them, as for the HMMWV).
+    assert.equal(v[60] === 1, v[61] > 0, `${name} tierod flag`);
+    mass += 2 * v[61];
     close(world.massProperties().mass - bare, mass, `${name} mass`);
     // Spring chassis and arm points at 72 and 75, shock at 78 and 81.
     for (const [ids, at] of [[axle.springs, 72], [axle.shocks, 78]]) {
@@ -76,15 +81,17 @@ for (const [variant, element, length, velocity, cls, template] of forces) {
     close(state.force, cls, `${classes[variant]} element ${element} at ${length} m, ${velocity} m/s`);
     if (Math.abs(cls - template) > tolerance * Math.max(1, Math.abs(cls))) gaps++;
 }
-assert.equal(forces.length, 268);
+assert.equal(forces.length, 590);
 // The port keys are rejected when incomplete, mixed or out of order.
 {
     const world = await createSystem(module, [0, 0, 0]);
     const a = world.addBody({ fixed: true }), b = world.addBody({ mass: 1, position: [0, 0, 0.4] });
-    const shock = JSON.parse(laws[1][1]), spring = JSON.parse(laws[0][0]);
+    // The banded shock of the HMMWV front and the spring with stop tables of the Sedan.
+    const banded = laws[classes.indexOf("HMMWV_DoubleWishboneFront")][1];
+    const shock = JSON.parse(banded), spring = JSON.parse(laws[classes.indexOf("Sedan_DoubleWishbone")][0]);
     const bad = [{ ...shock, "Bumpstop Minimum Length": 1 }, { ...shock, "Damping Coefficient": 1 },
         { ...spring, "Rebound Stop Curve Data": undefined }, { ...spring, "Bump Stop Curve Data": [[0, 0], [0, 1]] }];
     for (const law of bad) assert.throws(() => world.addTsda(a, b, [0, 0, 0], [0, 0, 0], JSON.stringify(law)));
-    world.addTsda(a, b, [0, 0, 0], [0, 0, 0], laws[1][1]);
+    world.addTsda(a, b, [0, 0, 0], [0, 0, 0], banded);
 }
 console.log(`${count} values, largest relative error ${worst.toExponential(2)}; ${gaps} samples where the C++ template differs`);
