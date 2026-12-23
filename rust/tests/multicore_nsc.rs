@@ -533,7 +533,7 @@ fn bodies_outside_the_active_box_stay_asleep() {
                 Quat::IDENTITY,
                 Vec3::ZERO,
                 Vec3::ZERO,
-                &[ball.clone()],
+                std::slice::from_ref(&ball),
             );
         }
         if active {
