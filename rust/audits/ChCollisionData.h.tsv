@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 struct shape_container	35	rust/src/collision/system.rs StoredShape	collisionSystem	rust/tests/collision_system.rs (not named) + rust/tests/collision_system.mjs — One record per shape instead of parallel arrays.
-fam_rigid	38	rust/src/collision/system.rs StoredShape::family	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Family bits and mask of scene 3.
+fam_rigid	38	rust/src/collision/system.rs StoredShape::family	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Family bits and mask of scene 3; CollisionSystem::set_family (the family option of the multicore systems in Wasm) for the proxies of rust/tests/multicore_mesh_proxy.rs (not named).
 id_rigid	39	rust/src/collision/system.rs StoredShape::body	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Body of each contact.
 typ_rigid	40	rust/src/collision/system.rs StoredShape::kind	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — ChCollisionShape::Type numbers.
 local_rigid	41	rust/src/collision/system.rs StoredShape::local	collisionSystem	rust/tests/collision_system.rs (not named) + rust/tests/collision_system.mjs — Index in the model.
@@ -12,7 +12,7 @@ obj_data_A_global	48	rust/src/collision/system.rs CollisionOutcome::shape_positi
 obj_data_R_global	49	rust/src/collision/system.rs CollisionOutcome::shape_rotation	collisionSystem	rust/tests/collision_system.rs (not named) + rust/tests/collision_system.mjs — Through the contacts and rays.
 sphere_rigid	51	rust/src/collision/system.rs StoredShape::b	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Radius in b.x.
 box_like_rigid	52	rust/src/collision/system.rs StoredShape::b	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Box, ellipsoid, cylinder and cone dimensions.
-triangle_rigid	53	rust/src/collision/system.rs StoredShape::a	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Vertices in a, b and c.
+triangle_rigid	53	rust/src/collision/system.rs StoredShape::a	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Vertices in a, b and c; moved between steps by CollisionSystem::set_body_triangles (SystemNsc and SystemSmc set_body_triangles, setTriangles in Wasm), the writes of UpdateMeshProxy: rust/tests/multicore_mesh_proxy.rs + rust/tests/multicore_mesh_proxy.mjs (not named).
 capsule_rigid	54	rust/src/collision/system.rs CollisionSystem::convex_body	collisionSystem	rust/tests/collision_system.rs (not named) + rust/tests/collision_system.mjs — Radius and B.y (compiled) or height / 2.
 rbox_like_rigid	55	rust/src/collision/system.rs StoredShape::c	collisionSystem	rust/tests/collision_system.rs + rust/tests/collision_system.mjs — Sweep radius in c.x.
 convex_rigid	56	rust/src/collision/system.rs CollisionSystem::convex_points	collisionSystem	rust/tests/collision_system.rs (not named) + rust/tests/collision_system.mjs — Hull points of all models.
