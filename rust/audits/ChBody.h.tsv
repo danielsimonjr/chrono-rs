@@ -5,8 +5,8 @@ ChBody(const ChBody& other)	55	rust/src/physics.rs Body::clone	missing	missing �
 Clone() const	60	rust/src/physics.rs Body::clone	missing	missing — Copy by value. No test compares a copied body.
 SetFixed(bool state)	66	rust/src/physics.rs Body::fixed	world.setFixed	rust/tests/core_inactive_body.rs + rust/tests/core_inactive_body.mjs — Pose and stored velocities kept while fixed; TSDA damping and SMC contacts read the stored velocity (conveyor), the NSC solver does not; released body continues with it.
 IsFixed() const	69	rust/src/physics.rs Body::fixed	createSystem world.setFixed	rust/tests/distance_constraints.rs + rust/tests/distance_constraints.mjs — Read the public field. JS has no getter.
-EnableCollision(bool state)	72	missing — a body collides when it has a shape; rust/src/physics.rs Body::mask and family filter pairs	missing	missing — No switch that keeps the shape but disables its contacts.
-IsCollisionEnabled() const	75	missing	missing	missing — No collision switch.
+EnableCollision(bool state)	72	rust/src/physics.rs System::set_collision_enabled	setCollisionEnabled	rust/tests/core_collision_switch.rs + rust/tests/core_collision_switch.mjs — A new Body is enabled, a new ChBody is not.
+IsCollisionEnabled() const	75	rust/src/physics.rs Body::collide	collisionEnabled	rust/tests/core_collision_switch.rs + rust/tests/core_collision_switch.mjs
 SetLimitSpeed(bool state)	78	rust/src/physics.rs Body::limit_speed	createSystem world.setSpeedLimits	rust/tests/body_speed.rs + rust/tests/body_speed.mjs — Default false as in C++.
 SetUseGyroTorque(bool state)	85	rust/src/physics.rs Body::use_gyro_torque	createSystem world.setUseGyroTorque	rust/tests/body_speed.rs + rust/tests/body_speed.mjs — Default true as in C++.
 IsUsingGyroTorque() const	88	rust/src/physics.rs Body::use_gyro_torque	createSystem world.usesGyroTorque	rust/tests/body_speed.rs + rust/tests/body_speed.mjs — Default true.

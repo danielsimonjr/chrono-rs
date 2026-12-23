@@ -7,10 +7,13 @@ impl System {
     /// Local REF bounds include every authored mesh vertex and omit collision
     /// padding. World bounds reflect a newly populated Bullet model at the
     /// current REF pose, including mesh sweep and any active NSC envelope.
-    /// A valid body without collision geometry returns None.
+    /// A valid body without collision geometry, or with [super::Body::collide] off, returns None.
     pub fn model_bounds(&self, id: usize, local: bool) -> Result<Option<Aabb>, Error> {
         let body = self.body(id).ok_or(Error::InvalidBody)?;
         body.validate()?;
+        if !body.collide {
+            return Ok(None);
+        }
         let env = body.active_envelope(self.nsc().is_some()) as f32;
         let bounds = if let Some(mesh) = &body.mesh {
             if local {
