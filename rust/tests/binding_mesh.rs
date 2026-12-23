@@ -72,6 +72,11 @@ fn witness_copies_are_bound_to_one_accepted_step() {
     assert_eq!(chrono_rs_contact_resistance(world, 0, 0.25, 0.125), 1);
     assert_eq!(chrono_rs_contact_resistance(world, 1, -1., 0.), 0);
     assert_eq!(chrono_rs_contact_resistance(world, 2, 0., 0.), 0);
+    assert_eq!(chrono_rs_collision_envelope(world, 0, 0.), 1);
+    for bad in [-1e-9, f64::NAN, f64::INFINITY] {
+        assert_eq!(chrono_rs_collision_envelope(world, 0, bad), 0);
+    }
+    assert_eq!(chrono_rs_collision_envelope(world, 2, 0.), 0);
     let rotation = chrono_rs_rotation(world, 0);
     assert_eq!([rotation.time, rotation.w, rotation.wx], [0., 1., 0.]);
     assert_eq!(chrono_rs_step(world, 1e-5), 1);
