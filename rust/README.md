@@ -8745,6 +8745,12 @@ run.step(1e-4);
 const { loads: [{ force, torque }] } = run.state();  // N, N m about the body position
 ```
 
+`CrmTerrain::advance` (Advance: `FsiSystem::step` of the coupled system), `register_vehicle` (RegisterVehicle: an
+`fsi::MbdAdvance` closure that advances the vehicle), `set_active_domain` (SetActiveDomain with SetFreeFlowDuration on
+its SPH system) and the ChTerrain queries `height`, `point`, `normal` and `coefficient_friction` (0, the projection on
+the horizontal plane of the ISO frame, Z and 0, as CRMTerrain.h:83-90 returns them; `terrainQuery(location)` on the
+object of `createSphRun` with a patch) drive a vehicle over the moving patch, its active box following the wheel.
+
 `createCrmTerrain(source, { spacing, layers, rho0, mu0, size, buffer, shift })` is CRMTerrain with a moving patch
 (`terrain::crm::CrmTerrain` natively): a block of granular particles with walls on every side but the top, built by the
 same grid code. `synchronize(bodyX)` moves the walls, the computational domain and the rear slab of particles ahead of

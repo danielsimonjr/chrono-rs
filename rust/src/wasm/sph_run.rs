@@ -818,6 +818,34 @@ pub extern "C" fn sph_run_free_flow_duration(duration: f64) -> i32 {
     })
 }
 
+/// The ChTerrain queries of the moving patch at `(x, y, z)` (m): `GetHeight`, `GetPoint` (3),
+/// `GetNormal` (3) and `GetCoefficientFriction` ([CrmTerrain::height] and the others), published
+/// as 8 values. Returns 8, or -1 without a system built as a moving patch.
+#[no_mangle]
+pub extern "C" fn sph_run_terrain_query(x: f64, y: f64, z: f64) -> i32 {
+    let out = RUN.with_borrow(|slot| match slot.as_ref() {
+        Some((_, _, Some(t))) => {
+            let loc = Vec3::new(x, y, z);
+            let (p, n) = (t.point(loc), t.normal(loc));
+            Some(vec![
+                t.height(loc),
+                p.x,
+                p.y,
+                p.z,
+                n.x,
+                n.y,
+                n.z,
+                f64::from(t.coefficient_friction(loc)),
+            ])
+        }
+        _ => None,
+    });
+    match out {
+        Some(v) => publish(v) as i32,
+        None => -1,
+    }
+}
+
 fn state_values(out: &mut Vec<f64>, a: &Arrays, i: usize) {
     let (p, v, r) = (a.position[i], a.velocity[i], a.rho_pres_mu[i]);
     let (d, o, c) = (a.tau_diag[i], a.tau_off[i], a.pc_ev_sv[i]);

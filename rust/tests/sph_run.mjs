@@ -248,6 +248,16 @@ const caseOptions = id => options(caseRows(id).find(r => r[0] === 1), caseRows(i
     assert.throws(() => run.step(1e-4));
     assert.equal(JSON.stringify(run.state()), before);
 }
+// The ChTerrain queries of CRMTerrain on the moving patch of case 6 (GetHeight, GetPoint, GetNormal,
+// GetCoefficientFriction); a system that is not a moving patch has none.
+{
+    const r6 = caseRows(6);
+    const terrain = await createSphRun(module, options(r6.find(r => r[0] === 1), r6.find(r => r[0] === 16), r6.find(r => r[0] === 15), true));
+    assert.deepEqual(terrain.terrainQuery([0.3, -0.2, 0.7]), { height: 0, point: [0.3, -0.2, 0], normal: [0, 0, 1], friction: 0 });
+    assert.throws(() => terrain.terrainQuery([0, 0]));
+    const plain = await createSphRun(module, caseOptions(17));
+    assert.throws(() => plain.terrainQuery([0, 0, 0]));
+}
 await assert.rejects(createSphRun(module, caseOptions(2)));
 
 // Rejections leave the system unchanged: a bad step, an unknown body, a non-finite body state, a missing record.

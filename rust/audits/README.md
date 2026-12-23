@@ -1244,7 +1244,7 @@ item or a test that never names the item.
 | [EngineSimpleMap.h](EngineSimpleMap.h.tsv) | 9 | 1 | 1 | 1 | 5 |
 | [ManualTransmissionShafts.h](ManualTransmissionShafts.h.tsv) | 9 | 1 | 9 | 9 | 0 |
 | [CRGTerrain.h](CRGTerrain.h.tsv) | 33 | 33 | 33 | 33 | 0 |
-| [CRMTerrain.h](CRMTerrain.h.tsv) | 20 | 6 | 6 | 6 | 1 |
+| [CRMTerrain.h](CRMTerrain.h.tsv) | 20 | 0 | 2 | 0 | 1 |
 | [FEATerrain.h](FEATerrain.h.tsv) | 9 | 9 | 9 | 9 | 0 |
 | [FlatTerrain.h](FlatTerrain.h.tsv) | 6 | 0 | 1 | 1 | 0 |
 | [GranularTerrain.h](GranularTerrain.h.tsv) | 25 | 25 | 25 | 25 | 0 |
@@ -1445,7 +1445,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27812 | 10552 | 12371 | 11815 | 2396 |
+| **All reviewed declarations** | 27812 | 10546 | 12367 | 11809 | 2396 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

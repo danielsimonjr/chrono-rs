@@ -41,6 +41,7 @@ use chrono_rs::{
     sph::{
         boundary::Problem as Physics,
         crm::{Rheology, Viscosity},
+        dynamics,
         problem::{box_side, BcType, Grid, ParticleProperties, Problem, Shape, ALL_SIDES},
         run::{BodyState, Config, Error, Granular, Implicit, Integrator, ProblemBody, System},
         shifting::Method,
@@ -750,6 +751,83 @@ fn active_domain_rejections_leave_the_system_unchanged() {
         assert_eq!(s.step(1e-4), Err(Error::InvalidInput));
         assert_eq!(s.state(), held.state());
     }
+}
+
+/// `CRMTerrain` with a vehicle (RegisterVehicle: a closure that drives the wheel along +X), a
+/// moving active domain (SetActiveDomain) and the patch of case 6: Synchronize, then Advance.
+/// The particles outside the extended box at the start of a step keep their place, those in the
+/// active box gain speed, the active box follows the wheel, and the patch moves. The ChTerrain queries return the constants of
+/// CRMTerrain.h:83-90.
+#[test]
+fn crm_terrain_advances_a_vehicle_with_a_moving_active_domain() {
+    use chrono_rs::fsi::{FsiSystem, MbdAdvance};
+    use chrono_rs::physics::{Body, System as Mbs};
+    use std::rc::Rc;
+    let all = rows();
+    let head = all.iter().find(|r| r[0] == 1. && r[1] == 6.).unwrap();
+    let shape = all.iter().find(|r| r[0] == 16. && r[1] == 6.);
+    let first = all.iter().find(|r| r[0] == 15. && r[1] == 6.).unwrap();
+    let mut t = patch(head, &config(head));
+    let (mut fluid, _) = build(head, shape, Some(first), Some(&t));
+    let loc = Vec3::new(0.3, -0.2, 0.7);
+    assert_eq!(
+        (t.height(loc), t.point(loc), t.normal(loc)),
+        (0., Vec3::new(0.3, -0.2, 0.), Vec3::Z)
+    );
+    assert_eq!(t.coefficient_friction(loc), 0.);
+    let before = fluid.clone();
+    assert!(!t.set_active_domain(&mut fluid, Vec3::new(-0.1, 0.1, 0.1), 0.));
+    assert!(!t.set_active_domain(&mut fluid, Vec3::splat(0.1), f64::NAN));
+    assert_eq!(fluid.active_domains(), before.active_domains());
+    assert!(t.set_active_domain(&mut fluid, Vec3::new(0.08, 0.06, 0.06), 0.));
+    let wheel = body_state(&first[3..]);
+    let mut mbs = Mbs::new(Vec3::new(0., 0., -9.81));
+    let mut b = Body::new(1., wheel.position).unwrap();
+    b.orientation = wheel.orientation;
+    mbs.add_body(b);
+    let dt = head[9];
+    let mut fsi = FsiSystem::new(fluid, &mut mbs, &[0], dt).unwrap();
+    let vehicle: Rc<MbdAdvance> = Rc::new(|s: &mut Mbs, step: f64, _threshold: f64| {
+        if let Some(b) = s.body_mut(0) {
+            b.velocity = Vec3::new(0.5, 0., 0.);
+            b.position += b.velocity * step;
+        }
+        Ok(())
+    });
+    t.register_vehicle(&mut fsi, vehicle);
+    let mut moves = 0;
+    for step in 0..6 {
+        let x = mbs.body(0).unwrap().position.x;
+        moves += usize::from(t.synchronize_system(fsi.fluid_mut(), x));
+        let domain = fsi.fluid().active_domains().unwrap()[0];
+        let start = fsi.fluid().state().clone();
+        t.advance(&mut fsi, &mut mbs, dt).unwrap();
+        let now = fsi.fluid().state();
+        let inside = |p: Vec3| dynamics::in_aabb(p, domain.extended_min, domain.extended_max);
+        let n = fsi.fluid().num_fluid();
+        let kept = (0..n).filter(|&i| !inside(start.position[i])).count();
+        assert!(kept > 0, "step {step}");
+        for i in (0..n).filter(|&i| !inside(start.position[i])) {
+            assert_eq!(
+                (now.position[i], now.velocity[i]),
+                (start.position[i], start.velocity[i]),
+                "step {step} particle {i}"
+            );
+        }
+        // The particles of the active box gain speed (a granular block at rest moves only later).
+        assert!(
+            (0..n).any(|i| now.velocity[i] != start.velocity[i]),
+            "step {step}"
+        );
+        // The active box is centered on the wheel state of the last exchange (the box is symmetric).
+        let center = (domain.active_min + domain.active_max) * 0.5;
+        assert!(
+            (center.x - x).abs() < 1e-12 || step == 0,
+            "step {step}: {center:?} {x}"
+        );
+    }
+    assert!(moves > 0);
+    assert!(mbs.body(0).unwrap().position.x > wheel.position.x);
 }
 
 #[test]

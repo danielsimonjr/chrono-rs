@@ -6276,6 +6276,13 @@ function sphRunHandle(wasm, markers) {
         setActiveDomainBody(id, { min, max }) {
             check(Number.isInteger(id) && id >= 0 && wasm.sph_run_active_domain_body(id, ...vector(min), ...vector(max)) === 1);
         },
+        // The ChTerrain queries of the moving patch at `location` (m): { height, point, normal, friction } (GetHeight, GetPoint,
+        // GetNormal, GetCoefficientFriction of CRMTerrain: 0, the projection on the horizontal plane, Z, 0).
+        terrainQuery(location) {
+            const d = geometryResult(wasm, wasm.sph_run_terrain_query(...vector(location)));
+            check(d.length === 8);
+            return { height: d[0], point: Array.from(d.subarray(1, 4)), normal: Array.from(d.subarray(4, 7)), friction: d[7] };
+        },
         // SetFreeFlowDuration (s): every particle stays active before it.
         setFreeFlowDuration(duration) {
             check(Number.isFinite(duration) && wasm.sph_run_free_flow_duration(duration) === 1);
