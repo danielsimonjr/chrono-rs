@@ -232,6 +232,8 @@ pub struct System {
     bodies: Vec<Body>,
     time: f64,
     loads: Vec<(Vec3, Vec3)>,
+    /// The neighbor-search grid of the initialization; a domain translation moves its origin.
+    search: SearchParams,
 }
 
 fn h_multiplier(kernel: Kernel) -> f64 {
@@ -424,8 +426,8 @@ impl System {
     /// pressure (`AddBceMarker`). None for invalid parameters or input, more than
     /// [MAX_MARKERS] markers, or a domain without a whole cell of the support radius per axis.
     pub fn new(config: Config, particles: &[Particle], walls: &[Vec3]) -> Option<Self> {
+        let search = config.search()?;
         if !config.valid()
-            || config.search().is_none()
             || particles.len() + walls.len() > MAX_MARKERS
             || walls.iter().any(|w| !w.is_finite())
         {
@@ -492,7 +494,96 @@ impl System {
             bodies: Vec::new(),
             time: 0.,
             loads: Vec::new(),
+            search,
         })
+    }
+
+    /// `ChFsiFluidSystemSPH::SetComputationalDomain` on an initialized system
+    /// (`ApplyComputationalDomain`): only a translation is accepted, each extent unchanged to
+    /// 1e-5 relative. The origin of the neighbor-search grid moves; its cell count and cell size
+    /// stay those of the initialization. Returns false, with the system unchanged, otherwise.
+    pub fn set_domain(&mut self, min: Vec3, max: Vec3) -> bool {
+        let (old, new) = (self.config.domain_max - self.config.domain_min, max - min);
+        let same = |a: f64, b: f64| (b - a).abs() <= 1e-5 * a;
+        if !(min.is_finite() && max.is_finite())
+            || !(same(old.x, new.x) && same(old.y, new.y) && same(old.z, new.z))
+        {
+            return false;
+        }
+        let Some(grid) = self.search.grid.translated(min) else {
+            return false;
+        };
+        self.search.grid = grid;
+        self.search.box_dims = new;
+        self.config.domain_min = min;
+        self.config.domain_max = max;
+        true
+    }
+
+    /// The moving patch of `CRMTerrain::Synchronize` on the marker state: `BCEShift` moves the
+    /// wall markers by `wall_shift` (m, `SphParticleRelocator::Shift`), `SPHMoveAABB2AABB` moves
+    /// the fluid particles inside the closed box `src_min`..`src_max` onto the grid points of
+    /// `dest` at `spacing` (m, [relocator::move_aabb_to_aabb]), and the computational domain
+    /// translates by `wall_shift` ([Self::set_domain]). The moved markers get zero velocity,
+    /// pressure and stress, the reference density and viscosity (the relocator properties of
+    /// `CreateParticleRelocator`); their Cam-Clay state moves with them, unchanged, as the six
+    /// zipped arrays of the C++ do. Returns the number of moved particles, or None, with the
+    /// system unchanged, for the input that the relocator rejects.
+    ///
+    /// [relocator::move_aabb_to_aabb]: super::relocator::move_aabb_to_aabb
+    pub fn move_patch(
+        &mut self,
+        wall_shift: Vec3,
+        src_min: Vec3,
+        src_max: Vec3,
+        dest: crate::geometry::IntAabb,
+        spacing: f64,
+    ) -> Option<usize> {
+        use super::relocator;
+        let nf = self.num_fluid;
+        let (order, n_move) =
+            relocator::move_plan(&self.state.position[..nf], src_min, src_max, dest, spacing)?;
+        if !wall_shift.is_finite() {
+            return None;
+        }
+        let (min, max) = (
+            self.config.domain_min + wall_shift,
+            self.config.domain_max + wall_shift,
+        );
+        let mut next = self.clone();
+        if !next.set_domain(min, max) {
+            return None;
+        }
+        let c = self.config;
+        let reset = |a: &mut Arrays, i: usize| {
+            a.velocity[i] = Vec3::ZERO;
+            a.rho_pres_mu[i] = [c.rho0, 0., c.mu0, a.rho_pres_mu[i][3]];
+            a.tau_diag[i] = Vec3::ZERO;
+            a.tau_off[i] = Vec3::ZERO;
+        };
+        let a = &mut next.state;
+        for i in nf..nf + self.num_wall {
+            a.position[i] += wall_shift;
+            reset(a, i);
+        }
+        let old = a.clone();
+        for (k, &i) in order.iter().enumerate() {
+            a.position[k] = old.position[i];
+            a.velocity[k] = old.velocity[i];
+            a.rho_pres_mu[k] = old.rho_pres_mu[i];
+            a.tau_diag[k] = old.tau_diag[i];
+            a.tau_off[k] = old.tau_off[i];
+            a.pc_ev_sv[k] = old.pc_ev_sv[i];
+        }
+        for k in 0..n_move {
+            a.position[k] = relocator::grid_point(k, dest, spacing);
+            reset(a, k);
+        }
+        if !a.position[..n_move].iter().all(|p| p.is_finite()) {
+            return None;
+        }
+        *self = next;
+        Some(n_move)
     }
 
     /// `ChFsiFluidSystemSPH::AddRigidBody` with its BCE markers: `local` holds the marker
@@ -613,7 +704,7 @@ impl System {
         }
         let c = self.config;
         let n = self.state.len();
-        let search = c.search().ok_or(Error::InvalidInput)?;
+        let search = self.search;
         let fluid: Vec<bool> = self
             .state
             .rho_pres_mu
@@ -1101,7 +1192,39 @@ mod tests {
             s.add_body(&[Vec3::new(f64::INFINITY, 0., 0.)], BodyState::default()),
             None
         );
+        // Only a translation of the domain is accepted; the relocator rejects an inverted box.
+        let (lo, hi) = (s.config.domain_min, s.config.domain_max);
+        assert!(!s.set_domain(lo, hi + Vec3::new(0.1, 0., 0.)));
+        assert!(!s.set_domain(lo + Vec3::splat(f64::NAN), hi));
+        let inverted = crate::geometry::IntAabb {
+            min: [1, 0, 0],
+            max: [0, 0, 0],
+        };
+        let dest = crate::geometry::IntAabb {
+            min: [0, 0, 0],
+            max: [1, 1, 1],
+        };
+        let shift = Vec3::new(0.02, 0., 0.);
+        assert_eq!(s.move_patch(shift, lo, hi, inverted, 0.02), None);
+        assert_eq!(
+            s.move_patch(Vec3::splat(f64::NAN), lo, hi, dest, 0.02),
+            None
+        );
+        assert_eq!(s.move_patch(shift, lo, hi, dest, 0.), None);
         assert_eq!(s, before);
+        // An accepted translation moves the search grid with the domain; a move of the whole
+        // fluid puts the particles on the destination grid with the reference state.
+        let mut t = s.clone();
+        assert!(t.set_domain(lo + shift, hi + shift));
+        assert_eq!(t.config.domain_min, lo + shift);
+        let n = t.move_patch(shift, lo, hi, dest, 0.02).unwrap();
+        assert_eq!(n, t.num_fluid);
+        assert_eq!(t.state.position[1], Vec3::new(0.02, 0., 0.));
+        assert_eq!(
+            t.state.rho_pres_mu[1][..3],
+            [t.config.rho0, 0., t.config.mu0]
+        );
+        assert_eq!(t.config.domain_min, lo + shift + shift);
         // A particle far outside the domain fails the search; the system keeps its state.
         s.state.position[0] = Vec3::new(1e3, 0., 0.);
         let moved = s.clone();

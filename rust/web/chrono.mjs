@@ -5751,11 +5751,14 @@ export async function buildSphProblem(source, { grid = "cartesian", spacing, lay
 // acceleration in body axes. step(dt, { record }) keeps the intermediate results for record(part, stage): "boundary"
 // (state after the boundary kernel), "rates", "half" (RK2 half step) or "loads". A body is { pos, rot, velocity,
 // acceleration, angularVelocity, angularAcceleration, checkEmbedded, shapes }. At most 64 bodies and 1024 shapes.
+// With patch: { buffer, shift, compiledQuirks } the box is the moving patch of CRMTerrain (ConstructMovingPatch: its
+// corner at the origin, walls on every side but the top), and synchronize(bodyX) is Synchronize with the monitored body
+// at bodyX, returning whether the patch moved.
 export async function createSphRun(source, {
     problem = "cfd", kernel = "cubic", spacing, h = spacing, density = 1000, viscosity = 0.001, soundSpeed = 10, eos = "tait",
     basePressure = 0, viscosityMethod = "laminar", artificialViscosity = 0, densityDelta = null, epsMinDistance = 0.01,
     gravity = [0, 0, -9.81], bodyForce = [0, 0, 0], freeSurfaceThreshold = 0.8, shifting = null, granular = {},
-    integrator = "rk2", layers = 3, zeroHeight = null, velocity = [0, 0, 0], box, bodies = [],
+    integrator = "rk2", layers = 3, zeroHeight = null, velocity = [0, 0, 0], box, bodies = [], patch = null,
 }) {
     const wasm = await instantiate(source);
     check(typeof wasm.sph_run_create === "function");
@@ -5767,6 +5770,7 @@ export async function createSphRun(source, {
         cohesion: 0, mccM: 1, mccKappa: 0.01, mccLambda: 0.05, mccVLambda: 1.8, ...granular };
     check(granular && typeof granular === "object" && box && typeof box === "object");
     check(Array.isArray(bodies) && bodies.length <= 64);
+    check(patch === null || (typeof patch === "object" && typeof (patch.compiledQuirks ?? false) === "boolean"));
     const config = [pick(["cfd", "crm"], problem), pick(["quadratic", "cubic", "quintic", "wendland"], kernel), spacing, h,
         density, viscosity, soundSpeed, pick(["tait", "isothermal"], eos), basePressure,
         pick(["laminar", "artificialUnilateral", "artificialBilateral"], viscosityMethod), artificialViscosity,
@@ -5789,7 +5793,8 @@ export async function createSphRun(source, {
         }
     }
     writeVectors(wasm, wasm.mesh_values, config, [layers, Number(zeroHeight !== null), zeroHeight ?? 0, ...vector(velocity),
-        ...vector(box.size), ...vector(box.pos ?? [0, 0, 0]), box.sides ?? 0, bodyRows.length, shapeRows.length],
+        ...vector(box.size), ...vector(box.pos ?? [0, 0, 0]), box.sides ?? 0, bodyRows.length, shapeRows.length,
+        Number(patch !== null), patch?.buffer ?? 0, patch?.shift ?? 0, Number(patch?.compiledQuirks ?? false)],
         bodyRows.flat(), shapeRows.flat());
     const markers = wasm.sph_run_create();
     check(markers > 0);
@@ -5807,6 +5812,12 @@ export async function createSphRun(source, {
         step(dt, { record = false } = {}) {
             check(Number.isFinite(dt) && dt > 0 && typeof record === "boolean");
             check(wasm.sph_run_step(dt, record) === 1);
+        },
+        synchronize(bodyX) {
+            check(Number.isFinite(bodyX));
+            const moved = wasm.sph_run_synchronize(bodyX);
+            check(moved >= 0);
+            return moved === 1;
         },
         setBody(id, { pos, rot = [1, 0, 0, 0], velocity = [0, 0, 0], acceleration = [0, 0, 0], angularVelocity = [0, 0, 0],
             angularAcceleration = [0, 0, 0] }) {

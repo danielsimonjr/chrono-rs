@@ -27,7 +27,8 @@ const bodyState = b => ({ pos: b.slice(0, 3), rot: b.slice(3, 7), velocity: b.sl
 
 // The settings of sph-run.sh for case row `r` (tag 1), with the body shape of row 16 and the first body state of rows 15
 // (a held body at the position of row 1 without them).
-function options(r, shape, first) {
+// With `patch`, the block is the moving patch of case 6 (buffer 0.07 m, shift 0.02 m, the compiled index update).
+function options(r, shape, first, patch = false) {
     const crm = r[2] === 1;
     return {
         problem: crm ? "crm" : "cfd", kernel: "cubic", spacing: r[5], h: r[6], density: r[16], viscosity: r[17], soundSpeed: r[15],
@@ -36,6 +37,7 @@ function options(r, shape, first) {
         shifting: crm ? null : { method: "xsph", xsph: 0.5 },
         granular: { rheology: r[3] === 1 ? "mcc" : "muOfI", muS: 0.7, mu2: 0.7 },
         integrator: r[4] === 1 ? "rk2" : "euler", layers: r[7], zeroHeight: r[18], box: { size: r.slice(19, 22), sides: SIDES },
+        patch: patch ? { buffer: 0.07, shift: 0.02, compiledQuirks: true } : null,
         bodies: shape ? [{ ...(first ? bodyState(first.slice(3)) : { pos: r.slice(22, 25) }),
             shapes: [{ kind: shape[2] === 1 ? "cylinder" : "sphere", center: shape.slice(3, 6), radius: shape[6], length: shape[7] }] }] : [],
     };
@@ -58,7 +60,8 @@ async function replayCase(id) {
     const head = mine.find(r => r[0] === 1);
     const crm = head[2] === 1;
     const motion = mine.filter(r => r[0] === 15);
-    const run = await createSphRun(module, options(head, mine.find(r => r[0] === 16), motion[0]));
+    const moves = mine.filter(r => r[0] === 17);
+    const run = await createSphRun(module, options(head, mine.find(r => r[0] === 16), motion[0], moves.length > 0));
     const s0 = run.state();
     assert.deepEqual([s0.fluid, s0.wall, s0.markers.length - s0.fluid - s0.wall], head.slice(11, 14), `case ${id} counts`);
     assert.equal(run.markers, s0.markers.length);
@@ -83,6 +86,10 @@ async function replayCase(id) {
     for (let step = 0; step < steps; step++) {
         const b = motion.find(r => r[2] === step);
         if (step > 0 && b) run.setBody(0, bodyState(b.slice(3)));
+        if (moves.length > 0) {
+            assert.equal(run.synchronize(b[3]), moves.some(m => m[2] === step), `case ${id} step ${step} patch move`);
+            checked++;
+        }
         run.step(dt, { record: true });
         const at = tag => mine.filter(r => r[0] === tag && r[2] === step);
         const rows10 = at(10), rows11 = at(11), rows12 = at(12), rows13 = at(13), rows14 = at(14);
@@ -133,7 +140,7 @@ async function replayCase(id) {
 
 let checked = 0;
 // Case 2 (d0 = 0.01 m, 131099 markers) is above the Wasm marker limit of 2^15 and is rejected; the native replay covers it.
-for (const id of [0, 1, 3, 4, 5]) checked += await replayCase(id);
+for (const id of [0, 1, 3, 4, 5, 6]) checked += await replayCase(id);
 const caseRows = id => all.filter(r => r[1] === id);
 const caseOptions = id => options(caseRows(id).find(r => r[0] === 1), caseRows(id).find(r => r[0] === 16));
 await assert.rejects(createSphRun(module, caseOptions(2)));
@@ -143,6 +150,7 @@ const base = options(all.find(r => r[0] === 1 && r[1] === 3));
 const run = await createSphRun(module, base);
 const before = JSON.stringify(run.state());
 assert.throws(() => run.step(-1));
+assert.throws(() => run.synchronize(0));
 assert.throws(() => run.setBody(0, { pos: [0, 0, 0] }));
 assert.throws(() => run.record("rates"));
 run.step(1e-4);

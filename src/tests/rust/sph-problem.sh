@@ -230,28 +230,9 @@ CPP
 
 # CRMTerrain: the real ConstructMovingPatch, Synchronize and UpdateAABBs on the stand-in problem above.
 {
+echo '#include "prelude.h"'
+crm_terrain_source
 cat <<'CPP'
-#include "prelude.h"
-namespace chrono { namespace vehicle {
-using namespace chrono::fsi::sph;
-class CRMTerrain : public ChFsiProblemCartesian {
-  public:
-    explicit CRMTerrain(double spacing) : ChFsiProblemCartesian(spacing) {}
-    void ConstructMovingPatch(const ChVector3d& box_size, std::shared_ptr<ChBody> body, double buffer_distance, double shift_distance);
-    void Synchronize(double time);
-    void UpdateAABBs();
-    std::shared_ptr<ChBody> m_sentinel;
-    bool m_moving_patch = false, m_moved = false;
-    double m_buffer = 0;
-    int m_Ishift = 0, m_Irear = 0, m_Ifront = 0;
-    ChAABB m_rearAABB, m_frontAABB;
-    ChIntAABB m_IfrontAABB;
-};
-CPP
-crm="$root/src/chrono_vehicle/terrain/CRMTerrain.cpp"
-sed -n '/^void CRMTerrain::ConstructMovingPatch(/,/^}/p; /^void CRMTerrain::Synchronize(/,/^}/p; /^void CRMTerrain::UpdateAABBs(/,/^}/p' "$crm"
-cat <<'CPP'
-}}
 using namespace chrono;
 using namespace chrono::fsi::sph;
 using chrono::vehicle::CRMTerrain;

@@ -8008,6 +8008,12 @@ the body (`InsidePoint(..., m_spacing)` in ChFsiProblemSPH.cpp), so the fluid st
 outer body markers, at the edge of the kernel support of 2h with h = d0, and the load depends on how the lattice
 meets the sphere. A system holds at most 2^15 markers in Wasm.
 
+With `patch: { buffer, shift, compiledQuirks }` the box is the moving patch of CRMTerrain
+(`CrmTerrain::system` and `synchronize_system` natively), and `synchronize(bodyX)` before a step moves the walls, the
+rear slab of particles and the computational domain ahead of the monitored body. `sph-run` drives a wheel over a
+Cam-Clay patch that the real Synchronize moves twice; with `compiledQuirks: true` the port moves it as compiled, and
+the step stays finite even though the second slab lands on particles of the first move.
+
 ```js
 const run = await createSphRun(wasm, {
     problem: "cfd", spacing: 0.04, soundSpeed: 45, viscosityMethod: "artificialUnilateral", artificialViscosity: 0.03,

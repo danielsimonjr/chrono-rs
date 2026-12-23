@@ -41,6 +41,8 @@
 #   15 c, step, position(3), quaternion(4), velocity(3), acceleration(3), angular velocity(3), angular acceleration(3)
 #      the state of the moving body during the step (angular quantities in body axes)
 #   16 c, shape (0 sphere, 1 cylinder along the body Z axis), shape center in the body frame(3), radius, length
+#   17 c, step, wall shift(3), source box min(3), max(3), destination grid box min(3), max(3), domain min(3), max(3)
+#      a move of the patch before the step
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/sph-host.sh"
 sph_host_init "$@"
@@ -50,7 +52,10 @@ eigen=${EIGEN3_INCLUDE_DIR:-$(setting EIGEN3_INCLUDE_DIR)}
 #   init (rows 2: 0 body markers only, 1 every non-wall marker, 2 none) detail (1: rows 10, 11, 12 of step 0 and rows 13 of
 #   the first and last step; 2: rows 10 of the body markers at steps 0, 10 and 19 and rows 13 of the last step; 0: none).
 #   Case 5 (detail 2) replaces the sphere by the wheel: a cylinder of the given radius, 0.04 m long, that rolls and
-#   slides through the granular block.
+#   slides through the granular block. Case 6 (detail 3: rows 10 as detail 2, rows 13 of steps 1 and 19) builds the
+#   block as the moving patch of CRMTerrain (ConstructMovingPatch with a buffer of 0.07 m and a shift of 0.02 m, the
+#   wheel as sentinel) with Cam-Clay; the real Synchronize, called before each step with the wheel position, moves
+#   the patch at the first two steps.
 cat > "$tmp/cases.txt" <<'TXT'
 0 0 0 1 0.04 4 1e-4 20 0.4 0.4 0.5 0.25 0.12 0.5 1 1
 1 0 0 1 0.02 4 1e-4 20 0.4 0.4 0.5 0.25 0.12 0.5 0 0
@@ -58,6 +63,7 @@ cat > "$tmp/cases.txt" <<'TXT'
 3 1 0 1 0.02 3 2.5e-4 20 0.2 0.1 0.08 0 0 0.08 1 1
 4 1 1 0 0.02 3 2.5e-4 20 0.2 0.1 0.08 0 0 0.08 1 1
 5 1 0 1 0.01 3 1e-4 20 0.2 0.1 0.08 0 0.04 0.08 0 2
+6 1 1 1 0.01 3 1e-4 20 0.2 0.1 0.08 0 0.03 0.08 0 3
 TXT
 
 # 1. The body markers of the sphere (body frame, generator order).
@@ -81,7 +87,7 @@ int main(int, char** argv) {
         sys.m_paramsH->d0 = d0;
         sys.m_paramsH->num_bce_layers = layers;
         // CreateRigidBodyBce: CreatePointsCylinderInterior(radius, length, true) for a cylinder shape.
-        const auto points = detail == 2 ? sys.CreatePointsCylinderInterior(radius, 0.04, true) : sys.CreatePointsSphereInterior(radius, true);
+        const auto points = detail >= 2 ? sys.CreatePointsCylinderInterior(radius, 0.04, true) : sys.CreatePointsSphereInterior(radius, true);
         for (const auto& p : points) out << id << ' ' << p.x() << ' ' << p.y() << ' ' << p.z() << '\n';
     }
     return 0;
@@ -95,8 +101,10 @@ CPP
 src="$root/src/chrono_fsi/sph/ChFsiProblemSPH.cpp"
 . "$(dirname "${BASH_SOURCE[0]}")/sph-problem-prelude.sh"
 sph_problem_prelude > "$tmp/prelude.h"
-cat > "$tmp/problem.cpp" <<'CPP'
-#include "prelude.h"
+{
+echo '#include "prelude.h"'
+crm_terrain_source
+cat <<'CPP'
 #include <map>
 #include <sstream>
 using namespace chrono;
@@ -114,9 +122,10 @@ static void dump(std::ostream& out, int id, char kind, const ChFsiProblemSPH::Gr
 }
 int main(int, char** argv) {
     std::ifstream in(argv[1]), sph_in(argv[2]);
-    std::ofstream out(argv[3]), motion(argv[4]);
+    std::ofstream out(argv[3]), motion(argv[4]), moves(argv[5]);
     out << std::setprecision(17);
     motion << std::setprecision(17);
+    moves << std::setprecision(17);
     std::map<int, std::vector<ChVector3d>> sphere;
     int sid;
     double x, y, z;
@@ -124,15 +133,23 @@ int main(int, char** argv) {
     int id, problem, rheology, integrator, layers, steps, init, detail;
     double d0, dt, tx, ty, tz, zc, radius, zero;
     while (in >> id >> problem >> rheology >> integrator >> d0 >> layers >> dt >> steps >> tx >> ty >> tz >> zc >> radius >> zero >> init >> detail) {
-        ChFsiProblemCartesian p(d0);
+        const bool patch = detail == 3;
+        ChFsiProblemCartesian tank(d0);
+        vehicle::CRMTerrain terrain(d0);
+        ChFsiProblemCartesian& p = patch ? terrain : tank;
         p.m_sysSPH->layers = layers;
-        p.Construct(ChVector3d(tx, ty, tz), ChVector3d(0, 0, 0), BoxSide::ALL & ~BoxSide::Z_POS);
+        auto sentinel = std::make_shared<ChBody>();
+        if (patch)
+            terrain.ConstructMovingPatch(ChVector3d(tx, ty, tz), sentinel, 0.07, 0.02);
+        else
+            p.Construct(ChVector3d(tx, ty, tz), ChVector3d(0, 0, 0), BoxSide::ALL & ~BoxSide::Z_POS);
+        std::vector<ChVector3d> path;
         if (radius > 0) {
-            const bool wheel = detail == 2;
+            const bool wheel = detail >= 2;
             // The body reference point sits off the shape center, so that the torque about it is not zero. The wheel
             // axis (the cylinder Z axis) lies along Y.
             const ChVector3d center(0, 0, zc), sphere_ref(0.03, -0.02, zc + 0.01);
-            const ChVector3d ref = wheel ? ChVector3d(-0.04, 0, 0.11) : sphere_ref;
+            const ChVector3d ref = patch ? ChVector3d(0.16, 0.05, 0.10) : wheel ? ChVector3d(-0.04, 0, 0.11) : sphere_ref;
             const ChVector3d offset = wheel ? ChVector3d(0.004, -0.003, 0.002) : center - ref;
             const ChQuaterniond q0 = wheel ? QuatFromAngleX(-CH_PI_2) : QUNIT;
             auto g = std::make_shared<utils::ChBodyGeometry>();
@@ -141,7 +158,7 @@ int main(int, char** argv) {
             else
                 g->coll_spheres.push_back(utils::ChBodyGeometry::SphereShape(offset, radius));
             auto fb = std::make_shared<FsiBody>();
-            fb->body = std::make_shared<ChBody>();
+            fb->body = sentinel;
             fb->body->SetPos(ref);
             fb->body->SetRot(q0);
             fb->geometry = g;
@@ -154,6 +171,7 @@ int main(int, char** argv) {
                 if (!wheel) v0 = a = w0 = alpha = VNULL;
                 const ChVector3d pos = ref + v0 * t + a * (0.5 * t * t), vel = v0 + a * t, w = w0 + alpha * t;
                 const ChQuaterniond q = q0 * QuatFromAngleZ(w0.z() * t + 0.5 * alpha.z() * t * t);
+                path.push_back(pos);
                 motion << id << ' ' << step << ' ' << pos.x() << ' ' << pos.y() << ' ' << pos.z() << ' ' << q.e0() << ' ' << q.e1() << ' ' << q.e2() << ' ' << q.e3();
                 for (const auto& u : {vel, a, w, alpha}) motion << ' ' << u.x() << ' ' << u.y() << ' ' << u.z();
                 motion << '\n';
@@ -176,12 +194,31 @@ int main(int, char** argv) {
         dump(out, id, 'w', p.m_bce, s.bce);
         out << id << " d " << s.domain.min.x() << ' ' << s.domain.min.y() << ' ' << s.domain.min.z() << '\n';
         out << id << " D " << s.domain.max.x() << ' ' << s.domain.max.y() << ' ' << s.domain.max.z() << '\n';
+        // The moves of the patch: Synchronize before each step with the wheel at its position of that step. A move
+        // shifts the walls by spacing (m_Ishift + 1), moves the particles of the source box (m_rearAABB) onto the
+        // grid box m_IfrontAABB, both taken before the call, and leaves the computational domain written here.
+        for (int step = 0; patch && step < steps; step++) {
+            const ChAABB src = terrain.m_rearAABB;
+            const ChIntAABB dest = terrain.m_IfrontAABB;
+            const double shift = d0 * (terrain.m_Ishift + 1);
+            sentinel->SetPos(path[step]);
+            terrain.Synchronize(step * dt);
+            if (!terrain.m_moved)
+                continue;
+            const ChAABB dom = s.domain;
+            moves << id << ' ' << step << ' ' << shift << " 0 0";
+            for (double v : {src.min.x(), src.min.y(), src.min.z(), src.max.x(), src.max.y(), src.max.z()}) moves << ' ' << v;
+            for (int v : {dest.min.x(), dest.min.y(), dest.min.z(), dest.max.x(), dest.max.y(), dest.max.z()}) moves << ' ' << v;
+            for (double v : {dom.min.x(), dom.min.y(), dom.min.z(), dom.max.x(), dom.max.y(), dom.max.z()}) moves << ' ' << v;
+            moves << '\n';
+        }
     }
     return 0;
 }
 CPP
+} > "$tmp/problem.cpp"
 "${CXX:-$compiler}" -std=c++17 -O1 -g0 -DNDEBUG -I"$tmp" -I"$tmp/shim" -I"$root/src" -I"$build" -I"$eigen" "$tmp/problem.cpp" -o "$tmp/problem" -L"$build/lib" -lChrono_core -Wl,-rpath,"$build/lib"
-"$tmp/problem" "$tmp/cases.txt" "$tmp/sphere.txt" "$tmp/scene.txt" "$tmp/motion.txt"
+"$tmp/problem" "$tmp/cases.txt" "$tmp/sphere.txt" "$tmp/scene.txt" "$tmp/motion.txt" "$tmp/moves.txt"
 
 # 3. The host driver of the kernels.
 {
@@ -226,6 +263,17 @@ for k in EulerStep_D CopySortedToOriginalWCSPH_D; do
 done
 for k in CalcRigidBceAcceleration_D UpdateBodyMarkerState_D UpdateBodyMarkerStateUnsorted_D; do
     sed -n "/^__global__ void $k(/,/^}/p" "$sph/SphBceManager.cu"
+done
+# The functors of SphParticleRelocator.cu, on tuples of references; the class holds only its properties here.
+cat <<'CPP'
+namespace thrust { using std::get; }
+class SphParticleRelocator {
+  public:
+CPP
+sed -n '/^    struct DefaultProperties {/,/^    };/p' "$sph/SphParticleRelocator.cuh"
+echo '};'
+for f in shift_op inaabb_op togrid_op; do
+    sed -n "/^struct $f {/,/^};/p" "$sph/SphParticleRelocator.cu"
 done
 echo '}}}'
 sph_host_epilogue
@@ -274,13 +322,23 @@ static void state_row(int tag, int c, int step, int i, const Markers& m, size_t 
 int main(int, char** argv) {
     csv.open(argv[1]);
     csv << std::setprecision(17);
-    std::ifstream in(argv[2]), scene_in(argv[3]), motion_in(argv[4]);
+    std::ifstream in(argv[2]), scene_in(argv[3]), motion_in(argv[4]), moves_in(argv[5]);
     std::map<int, std::vector<std::pair<char, Real3>>> scene;
     {
         int id;
         std::string kind;
         double x, y, z;
         while (scene_in >> id >> kind >> x >> y >> z) scene[id].push_back({kind[0], mR3(x, y, z)});
+    }
+    // Patch moves per case and step: wall shift, source box, destination grid box, computational domain after.
+    std::map<int, std::map<int, std::vector<double>>> moves;
+    {
+        int id, step;
+        std::vector<double> m(21);
+        while (moves_in >> id >> step) {
+            for (auto& x : m) moves_in >> x;
+            moves[id][step] = m;
+        }
     }
     // Body states per case and step: position, quaternion, velocity, acceleration, angular velocity and acceleration.
     std::map<int, std::vector<std::vector<double>>> motion;
@@ -444,7 +502,7 @@ cat <<'CPP'
         row(1, {double(k.id), double(k.problem), double(k.rheology), double(k.integrator), k.d0, paramsD.h, double(k.layers), double(int(paramsD.kernel_type)), k.dt,
                 double(k.steps), double(nf), double(nw), double(nb), paramsD.markerMass, paramsD.Cs, paramsD.rho0, paramsD.mu0, k.zero, k.tank[0], k.tank[1], k.tank[2],
                 center.x, center.y, center.z, k.radius, dmin.x, dmin.y, dmin.z, dmax.x, dmax.y, dmax.z});
-        if (nb > 0) row(16, {double(k.id), k.detail == 2 ? 1.0 : 0.0, offset.x, offset.y, offset.z, k.radius, k.detail == 2 ? 0.04 : 0.0});
+        if (nb > 0) row(16, {double(k.id), k.detail >= 2 ? 1.0 : 0.0, offset.x, offset.y, offset.z, k.radius, k.detail >= 2 ? 0.04 : 0.0});
         for (size_t i = 0; i < n; i++) {
             const bool is_wall = i >= nf && i < nf + nw;
             if (is_wall || k.init == 2 || (k.init == 0 && i < nf)) continue;
@@ -491,7 +549,7 @@ cat <<'CPP'
                 launch(na, [&] { Calc_Shifting_D<ShiftingMethod::XSPH>(xsph.data(), m.pos.data(), m.vel.data(), m.rpm.data(), num.data(), list.data(), na, div.data(), &err); });
             if (err) fail("ForceSPH failed");
             if (dump) {
-                for (size_t i = k.detail == 2 ? nf + nw : nf; i < n; i++) {
+                for (size_t i = k.detail >= 2 ? nf + nw : nf; i < n; i++) {
                     uint q = toSorted[i];
                     bool fluid_neighbor = false;
                     for (uint e = num[q] + 1; e < num[q + 1]; e++) fluid_neighbor |= IsFluidParticle(m.rpm[list[e]].w);
@@ -522,9 +580,41 @@ cat <<'CPP'
             }
         };
         for (int step = 0; step < k.steps; step++) {
-            const bool stages = (k.detail == 1 && step == 0) || (k.detail == 2 && (step == 0 || step == 10 || step == k.steps - 1));
+            const bool stages = (k.detail == 1 && step == 0) || (k.detail >= 2 && (step == 0 || step == 10 || step == k.steps - 1));
             if (nb > 0) set_body(step);
-            if (nb > 0 && k.detail == 2) {
+            // CRMTerrain::Synchronize on the original arrays: BCEShift (Shift of the wall markers), SPHMoveAABB2AABB
+            // (partition of the fluid particles by inaabb_op, here stable as in the port, then togrid_op on the
+            // moved ones) and the domain translation of ApplyComputationalDomain (cMin, cMax, worldOrigin, boxDims;
+            // the grid size and cell size of Initialize are kept).
+            if (moves[k.id].count(step)) {
+                const auto& mv = moves[k.id][step];
+                rowv(17, [&] { std::vector<double> r = {double(k.id), double(step)}; r.insert(r.end(), mv.begin(), mv.end()); return r; }());
+                const SphParticleRelocator::DefaultProperties props{paramsD.rho0, paramsD.mu0};
+                auto refs = [&](size_t j) { return std::tie(orig.pos[j], orig.vel[j], orig.rpm[j], orig.td[j], orig.to[j], orig.pc[j]); };
+                const shift_op shift(mR3(mv[0], mv[1], mv[2]), props);
+                for (size_t j = nf; j < nf + nw; j++) shift(refs(j));
+                const inaabb_op inside(RealAABB(mR3(mv[3], mv[4], mv[5]), mR3(mv[6], mv[7], mv[8])));
+                std::vector<size_t> order;
+                for (size_t j = 0; j < nf; j++) if (inside(refs(j))) order.push_back(j);
+                const size_t n_move = order.size();
+                for (size_t j = 0; j < nf; j++) if (!inside(refs(j))) order.push_back(j);
+                const Markers before = orig;
+                for (size_t q = 0; q < nf; q++) {
+                    size_t j = order[q];
+                    orig.pos[q] = before.pos[j]; orig.vel[q] = before.vel[j]; orig.rpm[q] = before.rpm[j];
+                    orig.td[q] = before.td[j]; orig.to[q] = before.to[j]; orig.pc[q] = before.pc[j];
+                }
+                int3 lo, hi;
+                lo.x = int(mv[9]); lo.y = int(mv[10]); lo.z = int(mv[11]);
+                hi.x = int(mv[12]); hi.y = int(mv[13]); hi.z = int(mv[14]);
+                const togrid_op grid(IntAABB(lo, hi), paramsD.d0, props);
+                for (size_t q = 0; q < n_move; q++) grid(std::make_tuple(int(q), refs(q)));
+                dmin = mR3(mv[15], mv[16], mv[17]);
+                dmax = mR3(mv[18], mv[19], mv[20]);
+                paramsD.worldOrigin = dmin;
+                paramsD.boxDims = dmax - dmin;
+            }
+            if (nb > 0 && k.detail >= 2) {
                 const auto& b = motion[k.id][step];
                 std::vector<double> r = {double(k.id), double(step)};
                 r.insert(r.end(), b.begin(), b.end());
@@ -601,7 +691,7 @@ cat <<'CPP'
                                                 orig.pos.data(), orig.vel.data(), orig.rpm.data(), orig.td.data(), orig.to.data(), orig.pc.data(), derivOrig.data(), si.data());
                 });
             }
-            const bool state = (k.detail == 1 && step == 0) || (k.detail != 0 && step == k.steps - 1);
+            const bool state = (k.detail == 1 && step == 0) || (k.detail == 3 && step == 1) || (k.detail != 0 && step == k.steps - 1);
             if (state)
                 for (size_t i = 0; i < nf; i++) state_row(13, k.id, step, int(i), orig, i);
         }
@@ -611,4 +701,4 @@ cat <<'CPP'
 CPP
 } > "$tmp/host.cpp"
 "${CXX:-$compiler}" -std=c++17 -O2 -g0 -DNDEBUG -I"$tmp/shim" -I"$root/src" -I"$build" "$tmp/host.cpp" -o "$tmp/host"
-"$tmp/host" "$out/sph-run.csv" "$tmp/cases.txt" "$tmp/scene.txt" "$tmp/motion.txt" > /dev/null
+"$tmp/host" "$out/sph-run.csv" "$tmp/cases.txt" "$tmp/scene.txt" "$tmp/motion.txt" "$tmp/moves.txt" > /dev/null

@@ -5,6 +5,8 @@ use super::{
     sph::publish,
     sph_problem::shape,
 };
+use crate::sph::relocator::DefaultProperties;
+use crate::terrain::crm::CrmTerrain;
 use crate::{
     math::{Quat, Vec3},
     sph::{
@@ -27,8 +29,11 @@ const SHAPE_WIDTH: usize = 11;
 pub const MAX_BODIES: usize = 64;
 pub const MAX_SHAPES: usize = 1024;
 
+/// The system, the record of its last recorded step and, for a moving patch, the terrain.
+type Run = (System, Option<StepRecord>, Option<CrmTerrain>);
+
 thread_local! {
-    static RUN: RefCell<Option<(System, Option<StepRecord>)>> = const { RefCell::new(None) };
+    static RUN: RefCell<Option<Run>> = const { RefCell::new(None) };
 }
 
 fn v3(a: &[f64]) -> Vec3 {
@@ -108,10 +113,11 @@ fn config(v: &[f64]) -> Option<Config> {
     })
 }
 
-fn create(input: &[f64]) -> Option<System> {
+fn create(input: &[f64]) -> Option<(System, Option<CrmTerrain>)> {
     // Configuration, layers, depth-pressure flag and zero height, initial velocity (3), box
-    // size (3), box position (3), wall flags, body and shape counts.
-    let head_len = CONFIG_VALUES + 15;
+    // size (3), box position (3), wall flags, body and shape counts, moving-patch flag, buffer
+    // and shift distances, compiled-quirks flag.
+    let head_len = CONFIG_VALUES + 19;
     let head = input.get(..head_len)?;
     let c = config(&head[..CONFIG_VALUES])?;
     let h = &head[CONFIG_VALUES..];
@@ -125,12 +131,29 @@ fn create(input: &[f64]) -> Option<System> {
         return None;
     }
     let mut p = Problem::new(Grid::Cartesian, c.d0, index(h[0])?)?;
-    p.construct_box(
-        v3(&h[6..9]),
-        v3(&h[9..12]),
-        i32::try_from(index(h[12])?).ok()?,
-    )
-    .ok()?;
+    let terrain = match index(h[15])? {
+        0 => {
+            p.construct_box(
+                v3(&h[6..9]),
+                v3(&h[9..12]),
+                i32::try_from(index(h[12])?).ok()?,
+            )
+            .ok()?;
+            None
+        }
+        1 => {
+            let relocated = DefaultProperties {
+                rho0: c.rho0,
+                mu0: c.mu0,
+            };
+            let mut t =
+                CrmTerrain::moving_patch(c.d0, index(h[0])?, relocated, v3(&h[6..9]), h[16], h[17])
+                    .ok()?;
+            t.set_compiled_quirks(h[18] != 0.);
+            Some(t)
+        }
+        _ => return None,
+    };
     let mcc = c.problem == Physics::Crm && c.granular.rheology == Rheology::Mcc;
     let props = ParticleProperties {
         density: c.rho0,
@@ -173,15 +196,20 @@ fn create(input: &[f64]) -> Option<System> {
     if shapes.next().is_some() {
         return None;
     }
-    System::from_problem(&mut p, c, &props, &bodies)
-        .ok()
-        .map(|(s, _)| s)
+    let (s, _) = match &terrain {
+        Some(t) => t.system(c, &props, &bodies).ok()?,
+        None => System::from_problem(&mut p, c, &props, &bodies).ok()?,
+    };
+    Some((s, terrain))
 }
 
 /// Build the system of the input block (`mesh_values`): the configuration of [config], then
 /// the number of boundary layers, the depth-pressure flag and its zero height (m), the initial
 /// velocity (m/s), the size and position of the fluid box (m) with its wall flags
-/// (`ChFsiProblemCartesian::Construct`), the number of bodies and of shapes, one row per body
+/// (`ChFsiProblemCartesian::Construct`), the number of bodies and of shapes, the moving-patch
+/// flag with the buffer and shift distances (m) and the compiled-quirks flag of `CRMTerrain`
+/// (with the flag the box is the patch of `ConstructMovingPatch`, its position and wall flags
+/// unused, see [sph_run_synchronize]), one row per body
 /// (position, quaternion, velocity, acceleration, angular velocity and acceleration in body axes,
 /// embedded check, shape count) and one row per shape (kind 0 sphere,
 /// 1 box, 2 cylinder, center, quaternion, dimensions). Replaces the system of the instance and
@@ -190,9 +218,9 @@ fn create(input: &[f64]) -> Option<System> {
 pub extern "C" fn sph_run_create() -> i32 {
     let input = DATA.with_borrow_mut(std::mem::take);
     match create(&input) {
-        Some(s) => {
+        Some((s, terrain)) => {
             let n = s.state().position.len() as i32;
-            RUN.with_borrow_mut(|slot| *slot = Some((s, None)));
+            RUN.with_borrow_mut(|slot| *slot = Some((s, None, terrain)));
             n
         }
         None => -1,
@@ -204,7 +232,7 @@ pub extern "C" fn sph_run_create() -> i32 {
 #[no_mangle]
 pub extern "C" fn sph_run_step(dt: f64, record: bool) -> i32 {
     RUN.with_borrow_mut(|slot| {
-        let Some((s, last)) = slot.as_mut() else {
+        let Some((s, last, _)) = slot.as_mut() else {
             return -1;
         };
         match s.step_recorded(dt) {
@@ -253,11 +281,22 @@ pub extern "C" fn sph_run_set_body(
         angular_acceleration: Vec3::new(bx, by, bz),
     };
     RUN.with_borrow_mut(
-        |slot| match slot.as_mut().map(|(s, _)| s.set_body_state(id, state)) {
+        |slot| match slot.as_mut().map(|(s, _, _)| s.set_body_state(id, state)) {
             Some(true) => 1,
             _ => -1,
         },
     )
+}
+
+/// `CRMTerrain::Synchronize` of the moving patch with the monitored body at `body_x` (m), on the
+/// system ([CrmTerrain::synchronize_system]). Returns 1 when the patch moved, 0 when it did not,
+/// or -1 without a system built as a moving patch.
+#[no_mangle]
+pub extern "C" fn sph_run_synchronize(body_x: f64) -> i32 {
+    RUN.with_borrow_mut(|slot| match slot.as_mut() {
+        Some((s, _, Some(t))) => i32::from(t.synchronize_system(s, body_x)),
+        _ => -1,
+    })
 }
 
 fn state_values(out: &mut Vec<f64>, a: &Arrays, i: usize) {
@@ -274,7 +313,7 @@ fn state_values(out: &mut Vec<f64>, a: &Arrays, i: usize) {
 #[no_mangle]
 pub extern "C" fn sph_run_state() -> i32 {
     let out = RUN.with_borrow(|slot| {
-        let (s, _) = slot.as_ref()?;
+        let (s, _, _) = slot.as_ref()?;
         let a = s.state();
         let n = a.position.len();
         let mut out = Vec::new();

@@ -7,6 +7,10 @@
 //! granular block (mu(I) with RK2, Cam-Clay with Euler); case 5 rolls and slides a wheel (a
 //! cylinder, its axis along Y) through the block with prescribed accelerations, so the body
 //! marker kinematics (UpdateBodyMarkerState_D, CalcRigidBceAcceleration_D) enter the comparison.
+//! Case 6 builds the block as the moving patch of CRMTerrain with Cam-Clay, the wheel as its
+//! sentinel: the real Synchronize moves the patch before the first two steps (as compiled, the
+//! rear index advances by the shift only, so the second slab overlaps the particles of the first
+//! move: `CrmTerrain::set_compiled_quirks`), through `CrmTerrain::synchronize_system`.
 //!
 //! Tolerance, declared before the comparison: |value - reference| at most 1e-11 max(1,
 //! |reference|) for every state, rate and load. The driver evaluates the same kernels in the same
@@ -24,6 +28,7 @@ use chrono_rs::{
         shifting::Method,
         Eos, Kernel,
     },
+    terrain::crm::CrmTerrain,
 };
 
 #[path = "common/sph_replay.rs"]
@@ -116,7 +121,25 @@ fn body_state(b: &[f64]) -> BodyState {
 
 /// The system of case row `r` (tag 1) with the body shape of row 16 and the first body state of
 /// rows 15 (a held body at the position of row 1 without them).
-fn build(r: &[f64], shape: Option<&Vec<f64>>, first: Option<&Vec<f64>>) -> (System, usize) {
+/// The moving patch of case 6: `ConstructMovingPatch` with a buffer of 0.07 m and a shift of
+/// 0.02 m, with the index update of the compiled class.
+fn patch(r: &[f64], c: &Config) -> CrmTerrain {
+    let props = chrono_rs::sph::relocator::DefaultProperties {
+        rho0: c.rho0,
+        mu0: c.mu0,
+    };
+    let mut t =
+        CrmTerrain::moving_patch(r[5], r[7] as usize, props, vec3(&r[19..22]), 0.07, 0.02).unwrap();
+    t.set_compiled_quirks(true);
+    t
+}
+
+fn build(
+    r: &[f64],
+    shape: Option<&Vec<f64>>,
+    first: Option<&Vec<f64>>,
+    terrain: Option<&CrmTerrain>,
+) -> (System, usize) {
     let c = config(r);
     let (d0, layers) = (r[5], r[7] as usize);
     let mut p = Problem::new(Grid::Cartesian, d0, layers).unwrap();
@@ -161,7 +184,10 @@ fn build(r: &[f64], shape: Option<&Vec<f64>>, first: Option<&Vec<f64>>) -> (Syst
         }
         None => Vec::new(),
     };
-    let (s, _) = System::from_problem(&mut p, c, &props, &bodies).unwrap();
+    let (s, _) = match terrain {
+        Some(t) => t.system(c, &props, &bodies).unwrap(),
+        None => System::from_problem(&mut p, c, &props, &bodies).unwrap(),
+    };
     (s, r[10] as usize)
 }
 
@@ -184,7 +210,10 @@ fn replay_case(all: &[Vec<f64>], case: f64, max_steps: usize) -> usize {
     let head = mine.iter().find(|r| r[0] == 1.).unwrap();
     let shape = mine.iter().find(|r| r[0] == 16.).copied();
     let motion: Vec<&Vec<f64>> = mine.iter().filter(|r| r[0] == 15.).copied().collect();
-    let (mut sys, steps) = build(head, shape, motion.first().copied());
+    // The case with patch moves (rows 17) runs on the moving patch.
+    let moves: Vec<&Vec<f64>> = mine.iter().filter(|r| r[0] == 17.).copied().collect();
+    let mut terrain = (!moves.is_empty()).then(|| patch(head, &config(head)));
+    let (mut sys, steps) = build(head, shape, motion.first().copied(), terrain.as_ref());
     let crm = sys.config().problem == Physics::Crm;
     let (nf, nw) = (sys.num_fluid(), sys.num_wall());
     assert_eq!(nf, head[11] as usize, "fluid count");
@@ -214,9 +243,25 @@ fn replay_case(all: &[Vec<f64>], case: f64, max_steps: usize) -> usize {
     }
     let dt = head[9];
     for step in 0..steps.min(max_steps) {
+        let b = motion.iter().find(|b| b[2] == step as f64);
         if step > 0 {
-            if let Some(b) = motion.iter().find(|b| b[2] == step as f64) {
+            if let Some(b) = b {
                 assert!(sys.set_body_state(0, body_state(&b[3..])));
+            }
+        }
+        if let Some(t) = terrain.as_mut() {
+            let moved = t.synchronize_system(&mut sys, b.unwrap()[3]);
+            let expected = moves.iter().find(|m| m[2] == step as f64);
+            assert_eq!(
+                moved,
+                expected.is_some(),
+                "case {case} step {step} patch move"
+            );
+            if let Some(m) = expected {
+                let what = format!("case {case} step {step} patch domain");
+                close3(sys.config().domain_min, &m[18..21], &what);
+                close3(sys.config().domain_max, &m[21..24], &what);
+                checked += 1;
             }
         }
         let rec = sys.step_recorded(dt).unwrap();
@@ -326,6 +371,15 @@ fn granular_block_rolling_wheel() {
     let n = replay_case(&rows(), 5., usize::MAX);
     println!(
         "case 5: {n} rows, largest relative error {:e}",
+        REPLAY.largest()
+    );
+}
+
+#[test]
+fn granular_moving_patch_under_a_wheel() {
+    let n = replay_case(&rows(), 6., usize::MAX);
+    println!(
+        "case 6: {n} rows, largest relative error {:e}",
         REPLAY.largest()
     );
 }

@@ -207,3 +207,28 @@ sed -n '/^void ChFsiProblemCartesian::Construct(const ChVector3d& box_size/,/^Ch
 sed -n '/^ChFsiProblemCylindrical::ChFsiProblemCylindrical(/,/^}  \/\/ end namespace sph/p' "$src" | sed 's/ : ChFsiProblemSPH(spacing, sys) {}/ : ChFsiProblemSPH(spacing) {}/'
 echo '}}'
 }
+
+# The class CRMTerrain on the stand-in problem of sph_problem_prelude, with the real ConstructMovingPatch, Synchronize
+# and UpdateAABBs of CRMTerrain.cpp ($root must be set).
+crm_terrain_source() {
+cat <<'CPP'
+namespace chrono { namespace vehicle {
+using namespace chrono::fsi::sph;
+class CRMTerrain : public ChFsiProblemCartesian {
+  public:
+    explicit CRMTerrain(double spacing) : ChFsiProblemCartesian(spacing) {}
+    void ConstructMovingPatch(const ChVector3d& box_size, std::shared_ptr<ChBody> body, double buffer_distance, double shift_distance);
+    void Synchronize(double time);
+    void UpdateAABBs();
+    std::shared_ptr<ChBody> m_sentinel;
+    bool m_moving_patch = false, m_moved = false;
+    double m_buffer = 0;
+    int m_Ishift = 0, m_Irear = 0, m_Ifront = 0;
+    ChAABB m_rearAABB, m_frontAABB;
+    ChIntAABB m_IfrontAABB;
+};
+CPP
+crm="$root/src/chrono_vehicle/terrain/CRMTerrain.cpp"
+sed -n '/^void CRMTerrain::ConstructMovingPatch(/,/^}/p; /^void CRMTerrain::Synchronize(/,/^}/p; /^void CRMTerrain::UpdateAABBs(/,/^}/p' "$crm"
+echo '}}'
+}
