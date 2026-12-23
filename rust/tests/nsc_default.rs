@@ -276,3 +276,27 @@ fn invalid_defaults_are_rejected_without_changing_the_setting() {
         assert_eq!(world.nsc(), Some(kept));
     }
 }
+
+/// The default minimum bounce speed of 0.15 m/s: an approach of 0.3 m/s rebounds at 0.4f times
+/// 0.3 m/s, below it, so the sphere leaves at the recovery speed of its 1/1024 m overlap,
+/// 0.125 m/s (ChContactNSC.cpp:131-137, 166-174). PSOR runs to convergence: 50 sweeps stop
+/// 2.6e-11 short of that speed.
+#[test]
+fn slow_impact_settles_below_the_default_bounce_speed() {
+    let mut world = System::new(Vec3::ZERO);
+    world.joint_solver = Solver::ChronoPsor;
+    assert!(world.set_chrono_psor_settings(converged()));
+    assert!(world.set_nsc(Some(Nsc::default())));
+    let mut floor = Body::cuboid(1., Vec3::new(0., 0., -0.5), Vec3::new(8., 8., 1.)).unwrap();
+    floor.fixed = true;
+    world.add_body(floor);
+    world.add_body(sphere(
+        1.,
+        0.1,
+        Vec3::new(0., 0., 0.5 - 1. / 1024.),
+        Vec3::new(0., 0., -0.3),
+    ));
+    world.step(DT).unwrap();
+    let vz = world.body(1).unwrap().velocity.z;
+    assert!((vz - 0.125).abs() < 1e-12, "{vz}");
+}

@@ -86,6 +86,21 @@ assert.ok(disk < 3 * 1.28e-4 + 1e-8, `default solver, stack: ${disk}`);
     assert.ok(Math.abs(velocity[0] - 0.5 * angularVelocity[1]) < 1e-9);
 }
 
+// The default minimum bounce speed of 0.15 m/s: an approach of 0.3 m/s rebounds at 0.4f * 0.3 m/s,
+// below it, so the sphere leaves at the recovery speed of its 1/1024 m overlap, 0.125 m/s. PSOR runs to
+// convergence: 50 sweeps stop 2.6e-11 short of that speed.
+{
+    const world = await createSystem(module, [0, 0, 0]);
+    world.setJointSolver("chrono-psor");
+    world.setChronoPsorSettings(converged);
+    world.setNsc();
+    world.addBody({ fixed: true, box: [8, 8, 1], position: [0, 0, -0.5] });
+    const b = world.addBody({ mass: 1, radius: 0.5, inertia: [0.1, 0.1, 0.1], position: [0, 0, 0.5 - 1 / 1024] });
+    world.setVelocity(b, [0, 0, -0.3]);
+    world.step(dt);
+    assert.ok(Math.abs(world.state(b).velocity[2] - 0.125) < 1e-12, `${world.state(b).velocity[2]}`);
+}
+
 // Defaults of setNsc are those of Nsc::default; invalid material leaves the world unchanged.
 {
     const world = await scene(0, "psor", {});
