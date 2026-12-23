@@ -2,8 +2,9 @@
 # Usage: bash gps-utils.sh BUILD OUT
 # The six coordinate conversions of chrono_sensor/utils/ChGPSUtils.cpp,
 # compiled from that file against a shared Chrono_core build (the sensor
-# module need not be enabled), on references and points near the poles, the
-# equator and both sides of the antimeridian.
+# module need not be enabled), on references near the poles, the equator and
+# both sides of the antimeridian; the GPS inputs of GPS2Cartesian and GPS2ENU
+# lie near each reference or across the antimeridian from it.
 # Headerless gps-utils.csv: function (0 Cartesian2GPS, 1 GPS2Cartesian,
 # 2 Cartesian2ENU, 3 ENU2Cartesian, 4 ENU2GPS, 5 GPS2ENU), the input x, y, z,
 # the reference x, y, z, then the output x, y, z.
@@ -34,14 +35,25 @@ int main() {
                                     {12.5, 89.5, 1000}, {-75.25, -60.125, 0.5}};
     std::vector<ChVector3d> points = {{0, 0, 0},       {100.5, -250.25, 3.5},     {-5000, 12000, -40},
                                       {2.5e5, 1e5, 7}, {-179.97, 43.0701, 261.0}, {179.999, -33.4, 0}};
+    // GPS2Cartesian and GPS2ENU take GPS points: offsets from the reference,
+    // and two longitudes on either side of the antimeridian.
+    std::vector<ChVector3d> offsets = {{0, 0, 0}, {0.01, -0.02, 3}, {-0.3, 0.15, -12}, {1.5, -0.75, 100}};
+    std::vector<ChVector3d> crossers = {{-179.97, -33.4, 0}, {179.999, 10.01, -3}};
     for (int k = 0; k < 6; ++k)
-        for (auto& r : refs)
-            for (auto& p : points) {
+        for (auto& r : refs) {
+            std::vector<ChVector3d> inputs = points;
+            if (k == 1 || k == 5) {
+                inputs = crossers;
+                for (auto& d : offsets)
+                    inputs.push_back(r + d);
+            }
+            for (auto& p : inputs) {
                 ChVector3d c = p, ref = r;
                 f[k](c, ref);
                 std::printf("%d,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g\n", k, p.x(), p.y(), p.z(), r.x(), r.y(), r.z(),
                             c.x(), c.y(), c.z());
             }
+        }
 }
 CPP
 "$compiler" -std=c++17 -O1 -g0 -DNDEBUG -I"$tmp/include" -I"$root/src" -I"$build" -isystem "$eigen" "$tmp/reference.cpp" \
