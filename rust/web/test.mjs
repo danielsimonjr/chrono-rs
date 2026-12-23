@@ -2334,29 +2334,36 @@ assert.throws(() => scene.scan({ width: 2 ** 32 }), RangeError);
     near(receding.rcs, 1);
     assert.throws(() => radar.hit(3), RangeError);
     // The original frame remains usable after other scans reuse the Wasm buffer.
+    // ChFilterRadarProcess works in single precision, so values match to f32.
+    const near32 = (x, expected) => assert.ok(Math.abs(x - expected) <= 4e-7 * Math.max(1, Math.abs(expected)),
+        x + " != " + expected);
     const cloud = radar.process({ epsilon: 3 });
-    assert.equal(cloud.noise, 0);
-    assert.deepEqual(cloud.points.map(p => p.ray), [0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    assert.equal(cloud.invalid, 0);
+    assert.deepEqual(cloud.points.map(p => p.ray).sort(), [0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    assert.equal(cloud.points[0].ray, 0);
     assert.equal(cloud.clusters.length, 1);
     const cluster = cloud.clusters[0];
     assert.equal(cluster.count, 9);
-    [3, 0, 0].forEach((v, i) => near(cluster.centroid[i], v));
-    [-1, -2, 0].forEach((v, i) => near(cluster.velocity[i], v));
-    near(cluster.amplitude, 8 + 4 * Math.sqrt(3));
-    [3, Math.sqrt(3), -2].forEach((v, i) => near(cloud.points[2].position[i], v));
-    // Two identical rows create three separated pairs, numbered in ray order.
+    [3, 0, 0].forEach((v, i) => near32(cluster.centroid[i], v));
+    [-1, -2, 0].forEach((v, i) => near32(cluster.velocity[i], v));
+    near32(cluster.amplitude, 8 + 4 * Math.sqrt(3));
+    const third = cloud.points.find(p => p.ray === 2);
+    [3, Math.sqrt(3), -2].forEach((v, i) => near32(third.position[i], v));
+    // A return without a neighbor is not a core point and leaves the output.
     const line = { ...offset, width: 3, fov: Math.PI / 2 };
     const clipped = world.radar({ ...line, far: 3.1 }).process();
-    assert.deepEqual(clipped.points.map(p => p.ray), [1]);
+    assert.deepEqual([clipped.points.length, clipped.invalid], [0, 1]);
+    // Two identical rows create three separated pairs, each listed seed first.
     const pairs = world.radar({ ...line, height: 2 }).process();
-    assert.deepEqual(pairs.points.map(p => p.cluster), [1, 2, 3, 1, 2, 3]);
+    assert.deepEqual(pairs.points.map(p => p.cluster), [1, 1, 2, 2, 3, 3]);
+    assert.deepEqual(pairs.points.map(p => p.ray), [0, 3, 1, 4, 2, 5]);
     assert.deepEqual(pairs.clusters.map(c => c.count), [2, 2, 2]);
     // Only the middle ray has two other neighbors within 1.8 metres.
     const sparse = world.radar(line).process({ epsilon: 1.8, minNeighbors: 2 });
-    assert.equal(sparse.noise, 2);
-    assert.deepEqual(sparse.points.map(p => p.cluster), [0, 1, 0]);
+    assert.equal(sparse.invalid, 2);
+    assert.deepEqual(sparse.points.map(p => [p.ray, p.cluster]), [[1, 1]]);
     assert.deepEqual(world.radar({ ...line, backscatter: [1, 0] }).process(),
-        { noise: 0, points: [], clusters: [] });
+        { invalid: 0, points: [], clusters: [] });
     assert.deepEqual(radar.process({ epsilon: 3 }), cloud);
     for (const invalid of [{ epsilon: 0 }, { epsilon: Infinity }, { minNeighbors: 0 },
         { minNeighbors: 1.5 }, { minNeighbors: 2 ** 21 + 1 }]) {
@@ -2502,11 +2509,11 @@ assert.ok(pressure.pressure > 0 && pressure.plasticSinkage > 0 && pressure.shear
     scene.addBody({ fixed: true, position: [10, 0, 0], box: [2, 100, 100] });
     const dense = scene.radar({ width: 512, height: 128, fov: 1, verticalFov: 0.25 });
     const cloud = dense.process({ epsilon: 0.1, minNeighbors: 8 });
-    assert.equal(cloud.noise, 0);
-    assert.equal(cloud.points.length, 65536);
-    assert.equal(cloud.clusters.length, 1);
-    assert.equal(cloud.clusters[0].count, 65536);
-    cloud.clusters[0].centroid.forEach((v, i) => near(v, i === 0 ? 9 : 0));
+    // The bin of 65536 hits keeps a shuffled tenth, which splits into groups.
+    assert.equal(cloud.points.length + cloud.invalid, 6553);
+    assert.ok(cloud.clusters.length > 1);
+    assert.equal(cloud.clusters.reduce((n, c) => n + c.count, 0), cloud.points.length);
+    cloud.clusters.forEach(c => assert.ok(Math.abs(c.centroid[0] - 9) < 1e-5));
 }
 
 const instrumented = await createVehicle(module, { yaw: Math.PI / 2, speed: 4 });
@@ -2526,9 +2533,9 @@ assert.throws(() => instrumented.radar({ mount: 0 }), RangeError);
 near(instrumented.depthCamera().depth(0), 9);
 assert.throws(() => instrumented.depthCamera({ mount: 0 }), RangeError);
 instrumented.step(0.1, {});
+// A single return has no neighbor, so the filter reports it as invalid.
 const savedEcho = vehicleRadar.process();
-assert.equal(savedEcho.noise, 1);
-near(savedEcho.points[0].position[0], 9);
+assert.deepEqual([savedEcho.invalid, savedEcho.points.length], [1, 0]);
 const travel = instrumented.state().position[1];
 assert.ok(travel > 0.3);
 near(instrumented.scan().hit(0).range, 9 - travel);

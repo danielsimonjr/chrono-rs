@@ -35,13 +35,64 @@ impl Minstd {
 
     /// One value of `std::uniform_int_distribution<int>(-1, 1)`.
     pub fn sign(&mut self) -> i32 {
-        const SCALING: u32 = (MODULUS - 2) / 3;
+        self.uniform(2) as i32 - 1
+    }
+}
+
+/// The parts of libstdc++ that draw integers from a Lehmer engine.
+impl<const A: u32> crate::noise::Lehmer<A> {
+    /// One value of `std::uniform_int_distribution` over `[0, range]` with
+    /// the two-division downscaling of libstdc++, which applies because the
+    /// engine range `2³¹ − 3` is not a full word. A larger `range` gives a
+    /// raw value of that engine range, as for an equal one.
+    pub fn uniform(&mut self, range: u64) -> u64 {
+        const ENGINE: u64 = (MODULUS - 2) as u64;
+        if range >= ENGINE {
+            return u64::from(self.next_u32() - 1);
+        }
+        let scaling = ENGINE / (range + 1);
+        let past = (range + 1) * scaling;
         loop {
-            let value = self.next_u32() - 1;
-            if value < 3 * SCALING {
-                return (value / SCALING) as i32 - 1;
+            let value = u64::from(self.next_u32() - 1);
+            if value < past {
+                return value / scaling;
             }
         }
+    }
+
+    /// `std::shuffle` of libstdc++. While the square of the length fits
+    /// the engine range (up to 46,340 items), one draw places two items and
+    /// an even length first swaps the second item alone. Returns `None`
+    /// for a slice longer than the engine range, which needs upscaling.
+    pub fn shuffle<T>(&mut self, items: &mut [T]) -> Option<()> {
+        const ENGINE: u64 = (MODULUS - 2) as u64;
+        let n = items.len() as u64;
+        if n == 0 {
+            return Some(());
+        }
+        if n > ENGINE {
+            return None;
+        }
+        if ENGINE / n >= n {
+            let mut i = 1;
+            if n.is_multiple_of(2) {
+                items.swap(1, self.uniform(1) as usize);
+                i = 2;
+            }
+            while i < items.len() {
+                let bound = i as u64 + 1;
+                // __gen_two_uniform_ints(bound, bound + 1).
+                let x = self.uniform(bound * (bound + 1) - 1);
+                items.swap(i, (x / (bound + 1)) as usize);
+                items.swap(i + 1, (x % (bound + 1)) as usize);
+                i += 2;
+            }
+        } else {
+            for i in 1..items.len() {
+                items.swap(i, self.uniform(i as u64) as usize);
+            }
+        }
+        Some(())
     }
 }
 

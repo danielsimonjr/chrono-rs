@@ -508,6 +508,7 @@ psor-scalar.csv	pjacobi	--psor	cpp.csv
 psor-stack-custom.csv	pjacobi-stack	--psor-custom	cpp.csv
 psor-stack.csv	pjacobi-stack	--psor	cpp.csv
 quadric-solids.csv	quadric-solids		quadric-solids.csv
+radar-process.csv	radar-process		cpp.csv
 rheonomic-static.csv	static-analysis	--rheonomic	rheonomic-static.csv
 robot-arm.csv	robot-arm		cpp.csv
 robot-curiosity.csv	robot-curiosity		cpp.csv

@@ -1109,26 +1109,55 @@ function lidarCloud(wasm, rays, width, returnsPerBeam, options = {}) {
     };
 }
 
-// Process the captured rays, even if the scene has since advanced. Only core
-// points receive a one-based cluster ID. Other positive returns keep ID zero.
+// Process the captured rays like ChFilterRadarProcess, even if the scene has
+// since advanced: bin by body, sample a tenth of a bin above 10000 returns,
+// cluster, and keep only the core points, cluster by cluster.
 function processRadar(wasm, rays, { epsilon = 1, minNeighbors = 1 } = {}) {
     check(Number.isFinite(epsilon) && epsilon > 0);
     check(Number.isInteger(minNeighbors) && minNeighbors > 0 && minNeighbors <= 2 ** 21);
     writeVectors(wasm, wasm.mesh_values, rays);
     const data = geometryResult(wasm, wasm.radar_process(epsilon, minNeighbors));
-    const [pointCount, clusterCount, noise] = data;
-    const start = 3 + 5 * pointCount;
+    const [pointCount, invalid, clusterCount] = data;
+    const start = 3 + 9 * pointCount;
     check(data.length === start + 8 * clusterCount);
     const xyz = k => [data[k], data[k + 1], data[k + 2]];
     const points = Array.from({ length: pointCount }, (_, i) => {
-        const k = 3 + 5 * i;
-        return { ray: data[k], position: xyz(k + 1), cluster: data[k + 4] };
+        const k = 3 + 9 * i;
+        return { ray: data[k], position: xyz(k + 1), velocity: xyz(k + 4), amplitude: data[k + 7], cluster: data[k + 8] };
     });
     const clusters = Array.from({ length: clusterCount }, (_, i) => {
         const k = start + 8 * i;
         return { count: data[k], centroid: xyz(k + 1), velocity: xyz(k + 4), amplitude: data[k + 7] };
     });
-    return { noise, points, clusters };
+    return { invalid, points, clusters };
+}
+
+// ChFilterRadarProcess on saved returns, each { range, azimuth, elevation,
+// velocity, rcs, body, radialSpeed } as the hit() of a radar frame gives it,
+// with body null for a miss. At most 2^18 returns, which keeps one call
+// below 40 MiB of Wasm memory.
+export async function processRadarReturns(source, returns, options) {
+    const wasm = await instantiate(source);
+    check(Array.isArray(returns) && returns.length <= 2 ** 18);
+    const rays = returns.flatMap(r => [r.range, r.azimuth, r.elevation, ...vector(r.velocity), r.rcs,
+        r.body ?? -1, r.radialSpeed ?? 0]);
+    return processRadar(wasm, rays, options);
+}
+
+// DBSCAN of Dbscan.cpp on at most 2^18 points [x, y, z], rounded to single
+// precision: the point indices of each cluster in member order.
+export async function radarDbscan(source, points, { epsilon = 1, minimum = 1 } = {}) {
+    const wasm = await instantiate(source);
+    check(Array.isArray(points) && points.length <= 2 ** 18 && points.every(p => p?.length === 3));
+    check(Number.isFinite(epsilon) && Number.isInteger(minimum) && minimum >= 0 && minimum < 2 ** 32);
+    writeVectors(wasm, wasm.mesh_values, points.flat());
+    const size = wasm.radar_dbscan(epsilon, minimum);
+    check(size > 0);
+    const data = geometryResult(wasm, size);
+    const clusters = [];
+    for (let k = 1; k < data.length; k += 1 + data[k]) clusters.push(Array.from(data.slice(k + 1, k + 1 + data[k])));
+    check(clusters.length === data[0]);
+    return clusters;
 }
 
 function frameResult(wasm, count, includeMotion = true) {

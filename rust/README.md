@@ -9200,19 +9200,19 @@ Run `node radar-clusters.mjs > radar-clusters.csv` to track two groups of moving
 
 ```js
 const scan = scene.radar({ width: 181, height: 9, fov: Math.PI / 2, verticalFov: 0.1 });
-const { points, clusters, noise } = scan.process({ epsilon: 1, minNeighbors: 1 });
+const { points, clusters, invalid } = scan.process({ epsilon: 1, minNeighbors: 1 });
 for (const point of points) {
     const echo = scan.hit(point.ray % scan.width, Math.floor(point.ray / scan.width));
-    const group = point.cluster ? clusters[point.cluster - 1] : null;
-    console.log(echo.body, point.position, group?.velocity);
+    console.log(echo.body, point.position, clusters[point.cluster - 1].velocity);
 }
 ```
 
-- Processing reads the saved scan, so the scene may advance between capture and analysis. Each positive-amplitude hit contributes a Cartesian point in sensor coordinates. The original ray index identifies its source. Zero backscatter and misses are omitted.
-- The defaults follow `ChFilterRadarProcess`. A point needs at least `minNeighbors` **other** returns within `epsilon` metres, including the exact boundary. Only qualifying points join clusters and connect neighboring groups. This follows Chrono's core-point rule in `Dbscan.cpp`. Unassigned points stay in the output with cluster ID zero and contribute to the `noise` count.
-- The Rust implementation keeps every positive return, including when a body contributes more than 10,000 hits. Chrono randomly subsamples these large groups. Rust numbers clusters from one in scan order. These numbers can change between scans and do not encode body identity. Multiple bodies may form a single cluster.
-- Each cluster contains `count`, `centroid` (mean hit position in metres), `velocity` (mean relative surface velocity in m/s) and `amplitude` (sum of member RCS values). Neither mean is amplitude weighted.
-- Native callers can convert a single hit with `radar::Return::position()` or call `radar::process(&returns, epsilon, min_neighbors)`. A balanced spatial tree counts neighbors and connects qualifying points without storing the full pair list.
+- Processing reads the saved scan, so the scene may advance between capture and analysis. Each positive-amplitude hit contributes a Cartesian point in sensor coordinates. The original ray index identifies its source, which C++ does not keep. Zero backscatter and misses are omitted.
+- Processing follows `ChFilterRadarProcess::Apply` in single precision. The positive-amplitude returns are binned by body in increasing order. A bin of more than 10,000 returns is shuffled by libstdc++'s `std::shuffle` with a fresh `std::default_random_engine` and cut to a tenth, as in C++. The DBSCAN of `Dbscan.cpp` then groups the binned points: a point needs at least `minNeighbors` **other** returns within `epsilon` metres, including the exact boundary. The defaults are the 1 m and one neighbor that C++ fixes.
+- Only these core points are kept, cluster by cluster, in the member order of the C++ kd-tree (`Kdtree.cpp`): the seed, then a breadth-first search over neighbors listed in reverse visit order. `invalid` counts the other sampled returns. Cluster numbers start at one with the cluster whose seed comes first among the binned points; they do not encode body identity, and several bodies may form one cluster.
+- Each cluster contains `count`, `centroid` (mean position in metres), `velocity` (mean Doppler velocity in m/s) and `amplitude` (sum of member amplitudes), summed in f32 in member order. Neither mean is amplitude weighted.
+- `processRadarReturns(source, returns, options)` processes saved returns, at most 2^18, and `radarDbscan(source, points, { epsilon, minimum })` runs the DBSCAN alone. `rust/tests/radar_process.rs` and `radar_process.mjs` replay 18,851 rows of the compiled filter with exact orders; positions and sums differ by at most 1.7e-7 relative, because glibc's `cosf` and `sinf` are not always correctly rounded.
+- Native callers can convert a single hit with `radar::Return::position()` or call `radar::process(&returns, epsilon, min_neighbors)` and `radar::dbscan(&points, epsilon, minimum)`. The C++ tree is unbalanced and its search follows that tree, so a crafted input costs a quadratic time: a call stops with `None` after `radar::VISIT_LIMIT` node visits.
 
 #### Color cameras and portable image filters
 

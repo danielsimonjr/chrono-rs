@@ -487,7 +487,7 @@ test evidence can still have an implementation.
 | [ChFilterPhysCameraExpsrToDV.h](ChFilterPhysCameraExpsrToDV.h.tsv) | 16 | 5 | 10 | 10 |
 | [ChFilterPhysCameraNoise.h](ChFilterPhysCameraNoise.h.tsv) | 17 | 6 | 12 | 12 |
 | [ChFilterPhysCameraVignetting.h](ChFilterPhysCameraVignetting.h.tsv) | 13 | 5 | 8 | 8 |
-| [ChFilterRadarProcess.h](ChFilterRadarProcess.h.tsv) | 12 | 9 | 9 | 9 |
+| [ChFilterRadarProcess.h](ChFilterRadarProcess.h.tsv) | 12 | 8 | 8 | 8 |
 | [ChFilterRadarSavePC.h](ChFilterRadarSavePC.h.tsv) | 7 | 4 | 5 | 4 |
 | [ChFilterRadarXYZReturn.h](ChFilterRadarXYZReturn.h.tsv) | 11 | 8 | 10 | 8 |
 | [ChFilterSave.h](ChFilterSave.h.tsv) | 7 | 3 | 5 | 3 |
@@ -509,6 +509,8 @@ test evidence can still have an implementation.
 | [ChGPSUtils.h](ChGPSUtils.h.tsv) | 6 | 0 | 4 | 2 |
 | [ChSensorUtils.h](ChSensorUtils.h.tsv) | 6 | 6 | 6 | 6 |
 | [ChSensorUtilsJSON.h](ChSensorUtilsJSON.h.tsv) | 12 | 3 | 4 | 5 |
+| [Dbscan.h](Dbscan.h.tsv) | 17 | 3 | 11 | 3 |
+| [Kdtree.h](Kdtree.h.tsv) | 19 | 10 | 18 | 10 |
 | [ChSystem.i](ChSystem.i.tsv) | 22 | 16 | 16 | 16 |
 | [SynAgentFactory.h](SynAgentFactory.h.tsv) | 2 | 0 | 0 | 0 |
 | [SynCopterAgent.h](SynCopterAgent.h.tsv) | 13 | 0 | 6 | 1 |
@@ -701,7 +703,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 15066 | 4641 | 5480 | 4934 |
+| **All reviewed declarations** | 15102 | 4653 | 5508 | 4946 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
