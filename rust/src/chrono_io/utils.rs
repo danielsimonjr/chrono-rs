@@ -141,11 +141,7 @@ pub fn write_curve_povray(
 }
 
 /// `ChContactMethod` of a checkpoint: NSC is written as 0 and SMC as 1.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ContactMethod {
-    Nsc,
-    Smc,
-}
+pub use crate::physics::contact_material::ContactMethod;
 
 /// Collision material, in the order the checkpoint stores its fields.
 #[derive(Clone, Copy, Debug, PartialEq)]

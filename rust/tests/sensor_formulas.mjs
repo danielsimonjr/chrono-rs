@@ -127,10 +127,18 @@ for (const [kind, ...row] of text.trim().split("\n").map(line => line.split(",")
     const saturated = rgba.every((v, i) => i % 4 || v === 0 || v === 255);
     image.exposureCorrect(rgba, options).forEach((v, i) =>
         assert.equal(v, saturated && i % 4 === 0 ? rgba[i] : row[i], `${i}`));
+    // The R8 path: the red bytes alone as a gray image give the red bytes of the kernels.
+    const red = bytes => Uint8Array.from(bytes.filter((_, i) => i % 4 === 0));
+    assert.deepEqual([...image.exposureCorrect(red(rgba), { ...options, compiledQuirks: true, gray: true })],
+        [...red(row)]);
+    assert.deepEqual([...image.exposureCorrect(red(rgba), { ...options, gray: true })],
+        [...red(image.exposureCorrect(rgba, options))]);
     corrected++;
 }
 assert.equal(corrected, 6);
 assert.throws(() => image.exposureCorrect(pending.rgba, { ...pending.options, time: NaN }), RangeError);
 assert.throws(() => image.exposureCorrect(pending.rgba, { ...pending.options, time: 0 }), RangeError);
 assert.throws(() => image.exposureCorrect(new Uint8Array(3), pending.options), RangeError);
+assert.throws(() => image.exposureCorrect(new Uint8Array(0), { ...pending.options, gray: true }), RangeError);
+assert.throws(() => image.exposureCorrect(pending.rgba, { ...pending.options, gray: 1 }), RangeError);
 console.log(`sensor formulas: ${compared + filtered + corrected} images, 5 return modes`);

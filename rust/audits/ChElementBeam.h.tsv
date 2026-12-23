@@ -1,0 +1,14 @@
+name	line	rust	js	evidence
+ChElementBeam	27	missing — no shared beam interface; rust/src/beam/ancf.rs, rust/src/beam/euler.rs and rust/src/beam/timoshenko.rs are the concrete elements	missing — an abstract base without numbers of its own	missing — an abstract base without numbers of its own
+ChElementBeam()	29	missing — an abstract base without numbers of its own	missing — an abstract base without numbers of its own	missing — an abstract base without numbers of its own
+~ChElementBeam()	31	missing — a destructor	missing — a destructor	missing — a destructor
+EvaluateSectionDisplacement()	35	missing — no element returns the section displacement; ChElementCableANCF returns zeros in C++	missing — not ported	missing — not ported
+EvaluateSectionVelocity()	39	rust/src/beam/ancf.rs section_velocity of the ANCF cable	missing — not exposed	rust/tests/fea_cable_element.rs replays ChElementCableANCF
+EvaluateSectionFrame()	46	rust/src/beam/ancf.rs section_frame of the ANCF cable	missing — not exposed	rust/tests/fea_cable_element.rs replays ChElementCableANCF
+EvaluateSectionForceTorque()	51	missing — the ANCF cable leaves it empty in C++; the Euler and Timoshenko beams report section loads in rust/src/beam/euler.rs recovery	missing — not exposed	missing — no common replay
+EvaluateSectionStrain()	54	rust/src/beam/ancf.rs section_strain of the ANCF cable	missing — not exposed	rust/tests/fea_cable_element.rs replays ChElementCableANCF
+GetMass()	57	rust/src/beam/ancf.rs linear_density times the rest length; rust/src/tetra.rs mass for tetrahedra	missing — not exposed	rust/tests/fea_cable_element.rs replays ChElementCableANCF
+GetRestLength()	60	rust/src/beam/ancf.rs rest_length	missing — not exposed	rust/tests/fea_cable_element.rs replays ChElementCableANCF
+SetRestLength()	65	missing — the rest length follows from the reference nodes	missing — not ported	missing — not ported
+SetImposedRotation()	75	missing — no imposed nodal rotation in the Rust beams	missing — not ported	missing — not ported
+ClearImposedRotation()	81	missing — no imposed nodal rotation in the Rust beams	missing — not ported	missing — not ported

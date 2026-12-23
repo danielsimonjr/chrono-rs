@@ -31,6 +31,7 @@ struct Scene {
 impl Scene {
     fn new() -> Self {
         let mut mesh = Mesh::new(-G * Vec3::Z);
+        mesh.use_lumped_gravity(); // The closed form gives weight to the bar mass too; ChMesh gives it none.
         for offset in [Vec3::ZERO, Vec3::X * 0.25, Vec3::Y * 0.25] {
             mesh.add_node(offset + Vec3::Z * (2. * R), false).unwrap();
         }

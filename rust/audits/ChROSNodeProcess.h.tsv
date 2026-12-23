@@ -1,0 +1,2 @@
+name	line	rust	js	evidence
+class CH_ROS_API ChROSNodeProcess	34	missing: replaced by the group transport	missing: replaced by the group transport	missing — Launch and supervision of the ROS node process. The shared-memory transport between the simulation and a ROS node process is replaced by the group transport of rust/src/net on purpose (threads, Web Workers, WebRTC and WebSockets); ROS messages travel there as CDR publications.

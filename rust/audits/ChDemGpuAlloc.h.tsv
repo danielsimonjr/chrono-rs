@@ -1,0 +1,5 @@
+name	line	rust	js	evidence
+class gpuallocator	37	missing: managed CUDA memory allocator of std::vector; the Rust solver keeps host vectors and rust/gpu creates WebGPU buffers	missing: managed CUDA memory allocator of std::vector; the Rust solver keeps host vectors and rust/gpu creates WebGPU buffers	missing — managed CUDA memory allocator of std::vector; the Rust solver keeps host vectors and rust/gpu creates WebGPU buffers
+void construct	80	missing: placement construction of the allocator	missing: placement construction of the allocator	missing — placement construction of the allocator
+pointer allocate	86	missing: cudaMallocManaged; Rust uses Vec::try_reserve_exact	missing: cudaMallocManaged; Rust uses Vec::try_reserve_exact	missing — cudaMallocManaged; Rust uses Vec::try_reserve_exact
+void deallocate	95	missing: cudaFree	missing: cudaFree	missing — cudaFree

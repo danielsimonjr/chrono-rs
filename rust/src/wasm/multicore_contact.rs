@@ -1,7 +1,8 @@
 //! One NSC rigid-contact batch per instance. DATA input contacts are
 //! depth, cohesion, three friction coefficients and four compliances.
 use super::geometry::DATA;
-use crate::multicore_contact::{Contact, ContactBatch, Mode};
+use crate::math::{Quat, Vec3};
+use crate::multicore_contact::{smc, Contact, ContactBatch, Mode};
 use std::cell::RefCell;
 
 thread_local! {
@@ -66,6 +67,228 @@ pub extern "C" fn multicore_project(stage: u32) -> bool {
             };
             *data = projected;
             true
+        })
+    })
+}
+
+/// Contact history of `multicore_smc_forces`, one set of slots per body.
+fn smc_history() -> &'static std::thread::LocalKey<RefCell<Vec<smc::Slot>>> {
+    thread_local! {
+        static HISTORY: RefCell<Vec<smc::Slot>> = const { RefCell::new(Vec::new()) };
+    }
+    &HISTORY
+}
+
+/// Clear the SMC contact history for `bodies` bodies.
+#[no_mangle]
+pub extern "C" fn multicore_smc_reset(bodies: usize) -> bool {
+    let Some(history) = smc::new_history(bodies) else {
+        return false;
+    };
+    smc_history().set(history);
+    true
+}
+
+/// SMC settings from the codes of `multicore_smc_forces`, or `None` for an unknown code.
+#[allow(clippy::too_many_arguments)]
+fn smc_settings(
+    model: u32,
+    adhesion: u32,
+    displacement: u32,
+    properties: u32,
+    characteristic: f64,
+    slip: f64,
+    roll: f64,
+    spin: f64,
+    step: f64,
+) -> Option<smc::Settings> {
+    Some(smc::Settings {
+        model: [
+            smc::ForceModel::Hooke,
+            smc::ForceModel::Hertz,
+            smc::ForceModel::PlainCoulomb,
+            smc::ForceModel::Flores,
+        ]
+        .get(model as usize)
+        .copied()?,
+        adhesion: [
+            smc::AdhesionModel::Constant,
+            smc::AdhesionModel::Dmt,
+            smc::AdhesionModel::Perko,
+        ]
+        .get(adhesion as usize)
+        .copied()?,
+        displacement: [
+            smc::Displacement::None,
+            smc::Displacement::OneStep,
+            smc::Displacement::MultiStep,
+        ]
+        .get(displacement as usize)
+        .copied()?,
+        use_material_properties: match properties {
+            0 => false,
+            1 => true,
+            _ => return None,
+        },
+        characteristic_velocity: characteristic,
+        min_slip_velocity: slip,
+        min_roll_velocity: roll,
+        min_spin_velocity: spin,
+        step,
+    })
+}
+
+/// Bodies and contacts of the DATA layout of `multicore_smc_forces`.
+fn smc_inputs(data: &[f64]) -> Option<(Vec<smc::Body>, Vec<smc::Contact>)> {
+    let index = |v: f64| (v.fract() == 0. && (0. ..1e12).contains(&v)).then_some(v as usize);
+    let v3 = |r: &[f64]| Vec3::new(r[0], r[1], r[2]);
+    let count = index(*data.first()?)?;
+    if count > smc::MAX_SMC_BODIES {
+        return None;
+    }
+    let (body_rows, tail) = data.get(1..1 + 14 * count)?.as_chunks::<14>();
+    debug_assert!(tail.is_empty());
+    let bodies: Vec<smc::Body> = body_rows
+        .iter()
+        .map(|r| smc::Body {
+            mass: r[0],
+            position: v3(&r[1..]),
+            rotation: Quat::new(r[4], r[5], r[6], r[7]),
+            velocity: v3(&r[8..]),
+            angular_velocity: v3(&r[11..]),
+        })
+        .collect();
+    let (rows, tail) = data[1 + 14 * count..].as_chunks::<28>();
+    if !tail.is_empty() || rows.len() > smc::MAX_SMC_CONTACTS {
+        return None;
+    }
+    let contacts = rows
+        .iter()
+        .map(|r| {
+            Some(smc::Contact {
+                bodies: [index(r[0])?, index(r[1])?],
+                shapes: [index(r[2])?, index(r[3])?],
+                material: smc::Material {
+                    friction: [r[4], r[5], r[6]],
+                    young: r[7],
+                    shear: r[8],
+                    adhesion: [r[9], r[10], r[11]],
+                    restitution: r[12],
+                    user: [r[13], r[14], r[15], r[16]],
+                },
+                point_a: v3(&r[17..]),
+                point_b: v3(&r[20..]),
+                normal: v3(&r[23..]),
+                depth: r[26],
+                effective_radius: r[27],
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some((bodies, contacts))
+}
+
+/// ChIterativeSolverMulticoreSMC contact forces (`host_CalcContactForces`). DATA input is the
+/// body count, 14 values per body (mass, position, rotation wxyz, velocity, local angular
+/// velocity), then 28 values per contact (bodies, shapes, friction 3, E, G, adhesion 3,
+/// restitution, kn, kt, gn, gt, two points, normal, depth, radius). DATA output is force on
+/// body A, both torques, nine values per contact, then the overflow count. The history keeps
+/// every slot. Returns the output length, or -1 leaving DATA and the history unchanged.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn multicore_smc_forces(
+    model: u32,
+    adhesion: u32,
+    displacement: u32,
+    properties: u32,
+    characteristic: f64,
+    slip: f64,
+    roll: f64,
+    spin: f64,
+    step: f64,
+) -> i32 {
+    let Some(settings) = smc_settings(
+        model,
+        adhesion,
+        displacement,
+        properties,
+        characteristic,
+        slip,
+        roll,
+        spin,
+        step,
+    ) else {
+        return -1;
+    };
+    smc_history().with_borrow_mut(|history| {
+        DATA.with_borrow_mut(|data| {
+            let Some((bodies, contacts)) = smc_inputs(data) else {
+                return -1;
+            };
+            // Validation precedes every write, so a rejection leaves the history unchanged.
+            let Some((forces, overflows)) =
+                smc::contact_forces(&settings, &bodies, &contacts, history)
+            else {
+                return -1;
+            };
+            data.clear();
+            data.reserve_exact(9 * forces.len() + 1);
+            for f in &forces {
+                for v in [f.force, f.torque[0], f.torque[1]] {
+                    data.extend_from_slice(&[v.x, v.y, v.z]);
+                }
+            }
+            data.push(overflows as f64);
+            data.len() as i32
+        })
+    })
+}
+
+/// One step of `ChIterativeSolverMulticoreSMC::ProcessContacts`: the inputs of
+/// `multicore_smc_forces`, with the multistep history released for the contacts that end.
+/// DATA output is seven values per body in contact (body, total force, total torque in the
+/// body frame), in increasing body order, then the overflow count. Returns the output length,
+/// or -1 leaving DATA and the history unchanged.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn multicore_smc_step(
+    model: u32,
+    adhesion: u32,
+    displacement: u32,
+    properties: u32,
+    characteristic: f64,
+    slip: f64,
+    roll: f64,
+    spin: f64,
+    step: f64,
+) -> i32 {
+    let Some(settings) = smc_settings(
+        model,
+        adhesion,
+        displacement,
+        properties,
+        characteristic,
+        slip,
+        roll,
+        spin,
+        step,
+    ) else {
+        return -1;
+    };
+    smc_history().with_borrow_mut(|history| {
+        DATA.with_borrow_mut(|data| {
+            let Some((bodies, contacts)) = smc_inputs(data) else {
+                return -1;
+            };
+            let Some(totals) = smc::body_forces(&settings, &bodies, &contacts, history) else {
+                return -1;
+            };
+            data.clear();
+            data.reserve_exact(7 * totals.body.len() + 1);
+            for ((b, f), t) in totals.body.iter().zip(&totals.force).zip(&totals.torque) {
+                data.extend_from_slice(&[*b as f64, f.x, f.y, f.z, t.x, t.y, t.z]);
+            }
+            data.push(totals.overflows as f64);
+            data.len() as i32
         })
     })
 }

@@ -11,14 +11,14 @@
 //! second system without soil carries the free proxies, and their state is
 //! copied into the soil system before every step. Units are SI.
 
+use super::chrono_terrain::{typed_spec, ChronoTerrainType};
 use super::nodes::{substeps, Terrain, TerrainSetup};
-use super::rigid_terrain::{proxy_body, MAX_SPEC_BYTES};
+use super::rigid_terrain::proxy_body;
 use super::{BodyState, CosimError, TerrainForce, GRAVITY};
 use crate::math::{Frame, Quat, Vec3};
 use crate::physics::System;
 use crate::scm::{Grid, Mesh};
 use crate::soil::Soil;
-use crate::vehicle_json::Object;
 
 /// `ChVehicleCosimTerrainNodeSCM` (SMC system).
 #[derive(Clone, Debug)]
@@ -64,22 +64,12 @@ impl ScmTerrain {
 
     /// `ChVehicleCosimTerrainNodeSCM(specfile)`: the text of an SCM terrain
     /// specification such as `data/vehicle/cosim/terrain/scm_soft.json`, at
-    /// most [MAX_SPEC_BYTES]. "Fix proxies" is read and ignored: SCM proxies
+    /// most [super::MAX_SPEC_BYTES]. "Fix proxies" is read and ignored: SCM proxies
     /// are always free, as in the C++.
     pub fn from_json(text: &str) -> Result<Self, CosimError> {
-        if text.len() > MAX_SPEC_BYTES {
-            return Err(spec_error());
-        }
-        let d = Object::parse_vehicle(text).ok_or_else(spec_error)?;
-        if d.string("Type") != Some("SCM") {
-            return Err(spec_error());
-        }
-        let dims = d.object("Patch dimensions").ok_or_else(spec_error)?;
-        let mut t = Self::new(
-            dims.number("Length").ok_or_else(spec_error)?,
-            dims.number("Width").ok_or_else(spec_error)?,
-        )
-        .ok_or_else(spec_error)?;
+        let (d, [length, width]) =
+            typed_spec(text, ChronoTerrainType::Scm).map_err(|_| spec_error())?;
+        let mut t = Self::new(length, width).ok_or_else(spec_error)?;
         t.spacing = d.number("Grid spacing").ok_or_else(spec_error)?;
         let p = d.object("Soil parameters").ok_or_else(spec_error)?;
         let n = |k: &str| p.number(k).ok_or_else(spec_error);

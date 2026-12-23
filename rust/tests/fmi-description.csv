@@ -1,0 +1,572 @@
+FMU2cs_ForceElementTire,model,2.0,FMU2cs_ForceElementTire,1,0
+FMU2cs_ForceElementTire,unit,,0,0,0,0,0,0,0,0
+FMU2cs_ForceElementTire,unit,1,0,0,0,0,0,0,0,0
+FMU2cs_ForceElementTire,unit,N,1,1,-2,0,0,0,0,0
+FMU2cs_ForceElementTire,unit,Nm,1,2,-2,0,0,0,0,0
+FMU2cs_ForceElementTire,unit,m,0,1,0,0,0,0,0,0
+FMU2cs_ForceElementTire,unit,m/s,0,1,-1,0,0,0,0,0
+FMU2cs_ForceElementTire,unit,rad/s,0,0,-1,0,0,0,0,1
+FMU2cs_ForceElementTire,unit,s,0,0,1,0,0,0,0,0
+FMU2cs_ForceElementTire,var,1,time,1,Real,independent,continuous,none,s,,,time
+FMU2cs_ForceElementTire,var,2,step_size,2,Real,parameter,fixed,exact,s,0.001000,,integration step size
+FMU2cs_ForceElementTire,var,3,wheel_state.pos.x,3,Real,input,continuous,none,m,0.000000,,wheel position (x)
+FMU2cs_ForceElementTire,var,4,wheel_state.pos.y,4,Real,input,continuous,none,m,0.000000,,wheel position (y)
+FMU2cs_ForceElementTire,var,5,wheel_state.pos.z,5,Real,input,continuous,none,m,0.000000,,wheel position (z)
+FMU2cs_ForceElementTire,var,6,wheel_state.rot.e0,6,Real,input,continuous,none,1,0.000000,,wheel rotation (e0)
+FMU2cs_ForceElementTire,var,7,wheel_state.rot.e1,7,Real,input,continuous,none,1,0.000000,,wheel rotation (e1)
+FMU2cs_ForceElementTire,var,8,wheel_state.rot.e2,8,Real,input,continuous,none,1,0.000000,,wheel rotation (e2)
+FMU2cs_ForceElementTire,var,9,wheel_state.rot.e3,9,Real,input,continuous,none,1,0.000000,,wheel rotation (e3)
+FMU2cs_ForceElementTire,var,10,wheel_state.lin_vel.x,10,Real,input,continuous,none,m/s,0.000000,,wheel linear velocity (x)
+FMU2cs_ForceElementTire,var,11,wheel_state.lin_vel.y,11,Real,input,continuous,none,m/s,0.000000,,wheel linear velocity (y)
+FMU2cs_ForceElementTire,var,12,wheel_state.lin_vel.z,12,Real,input,continuous,none,m/s,0.000000,,wheel linear velocity (z)
+FMU2cs_ForceElementTire,var,13,wheel_state.ang_vel.x,13,Real,input,continuous,none,rad/s,0.000000,,wheel angular velocity (x)
+FMU2cs_ForceElementTire,var,14,wheel_state.ang_vel.y,14,Real,input,continuous,none,rad/s,0.000000,,wheel angular velocity (y)
+FMU2cs_ForceElementTire,var,15,wheel_state.ang_vel.z,15,Real,input,continuous,none,rad/s,0.000000,,wheel angular velocity (z)
+FMU2cs_ForceElementTire,var,16,wheel_load.point.x,16,Real,output,continuous,exact,m,0.000000,,wheel load application point (x)
+FMU2cs_ForceElementTire,var,17,wheel_load.point.y,17,Real,output,continuous,exact,m,0.000000,,wheel load application point (y)
+FMU2cs_ForceElementTire,var,18,wheel_load.point.z,18,Real,output,continuous,exact,m,0.000000,,wheel load application point (z)
+FMU2cs_ForceElementTire,var,19,wheel_load.force.x,19,Real,output,continuous,exact,N,0.000000,,wheel load applied force (x)
+FMU2cs_ForceElementTire,var,20,wheel_load.force.y,20,Real,output,continuous,exact,N,0.000000,,wheel load applied force (y)
+FMU2cs_ForceElementTire,var,21,wheel_load.force.z,21,Real,output,continuous,exact,N,0.000000,,wheel load applied force (z)
+FMU2cs_ForceElementTire,var,22,wheel_load.moment.x,22,Real,output,continuous,exact,Nm,0.000000,,wheel load applied moment (x)
+FMU2cs_ForceElementTire,var,23,wheel_load.moment.y,23,Real,output,continuous,exact,Nm,0.000000,,wheel load applied moment (y)
+FMU2cs_ForceElementTire,var,24,wheel_load.moment.z,24,Real,output,continuous,exact,Nm,0.000000,,wheel load applied moment (z)
+FMU2cs_ForceElementTire,var,25,query_point.x,25,Real,output,continuous,exact,m,0.000000,,terrain query point (x)
+FMU2cs_ForceElementTire,var,26,query_point.y,26,Real,output,continuous,exact,m,0.000000,,terrain query point (y)
+FMU2cs_ForceElementTire,var,27,query_point.z,27,Real,output,continuous,exact,m,0.000000,,terrain query point (z)
+FMU2cs_ForceElementTire,var,28,terrain_height,28,Real,input,continuous,none,m,0.000000,,terrain height
+FMU2cs_ForceElementTire,var,29,terrain_normal.x,29,Real,input,continuous,none,1,0.000000,,terrain normal (x)
+FMU2cs_ForceElementTire,var,30,terrain_normal.y,30,Real,input,continuous,none,1,0.000000,,terrain normal (y)
+FMU2cs_ForceElementTire,var,31,terrain_normal.z,31,Real,input,continuous,none,1,0.000000,,terrain normal (z)
+FMU2cs_ForceElementTire,var,32,terrain_mu,32,Real,input,continuous,none,1,0.000000,,terrain friction coefficient
+FMU2cs_ForceElementTire,var,33,tire_JSON,1,String,parameter,fixed,exact,,resources/TMeasyTire.json,,tire JSON
+FMU2cs_ForceElementTire,var,34,out_path,2,String,parameter,fixed,exact,,.,,output directory
+FMU2cs_ForceElementTire,output,16
+FMU2cs_ForceElementTire,output,17
+FMU2cs_ForceElementTire,output,18
+FMU2cs_ForceElementTire,output,19
+FMU2cs_ForceElementTire,output,20
+FMU2cs_ForceElementTire,output,21
+FMU2cs_ForceElementTire,output,22
+FMU2cs_ForceElementTire,output,23
+FMU2cs_ForceElementTire,output,24
+FMU2cs_ForceElementTire,output,25
+FMU2cs_ForceElementTire,output,26
+FMU2cs_ForceElementTire,output,27
+FMU2cs_PathFollowerDriver,model,2.0,FMU2cs_PathFollowerDriver,1,0
+FMU2cs_PathFollowerDriver,unit,,0,0,0,0,0,0,0,0
+FMU2cs_PathFollowerDriver,unit,1,0,0,0,0,0,0,0,0
+FMU2cs_PathFollowerDriver,unit,m,0,1,0,0,0,0,0,0
+FMU2cs_PathFollowerDriver,unit,m/s,0,1,-1,0,0,0,0,0
+FMU2cs_PathFollowerDriver,unit,rad,0,0,0,0,0,0,0,1
+FMU2cs_PathFollowerDriver,unit,s,0,0,1,0,0,0,0,0
+FMU2cs_PathFollowerDriver,var,1,time,1,Real,independent,continuous,none,s,,,time
+FMU2cs_PathFollowerDriver,var,2,look_ahead_dist,2,Real,parameter,fixed,exact,1,5.000000,,"look-ahead distance, steering controller"
+FMU2cs_PathFollowerDriver,var,3,Kp_steering,3,Real,parameter,fixed,exact,1,0.800000,,"proportional gain, steering controller"
+FMU2cs_PathFollowerDriver,var,4,Ki_steering,4,Real,parameter,fixed,exact,1,0.000000,,"integral gain, steering controller"
+FMU2cs_PathFollowerDriver,var,5,Kd_steering,5,Real,parameter,fixed,exact,1,0.000000,,"derivative gain, steering controller"
+FMU2cs_PathFollowerDriver,var,6,throttle_threshold,6,Real,parameter,fixed,exact,1,0.200000,,"threshold for throttle/brake control, speed controller"
+FMU2cs_PathFollowerDriver,var,7,Kp_speed,7,Real,parameter,fixed,exact,1,0.400000,,"proportional gain, speed controller"
+FMU2cs_PathFollowerDriver,var,8,Ki_speed,8,Real,parameter,fixed,exact,1,0.000000,,"integral gain, speed controller"
+FMU2cs_PathFollowerDriver,var,9,Kd_speed,9,Real,parameter,fixed,exact,1,0.000000,,"derivative gain, speed controller"
+FMU2cs_PathFollowerDriver,var,10,step_size,10,Real,parameter,fixed,exact,s,0.001000,,integration step size
+FMU2cs_PathFollowerDriver,var,11,fps,11,Real,parameter,fixed,exact,1,60.000000,,rendering frequency
+FMU2cs_PathFollowerDriver,var,12,init_loc.x,12,Real,output,constant,exact,m,0.000000,,location of first path point (x)
+FMU2cs_PathFollowerDriver,var,13,init_loc.y,13,Real,output,constant,exact,m,0.000000,,location of first path point (y)
+FMU2cs_PathFollowerDriver,var,14,init_loc.z,14,Real,output,constant,exact,m,0.000000,,location of first path point (z)
+FMU2cs_PathFollowerDriver,var,15,init_yaw,15,Real,output,constant,exact,rad,0.000000,,orientation of first path segment
+FMU2cs_PathFollowerDriver,var,16,ref_frame.pos.x,16,Real,input,continuous,none,m,0.000000,,reference frame position (x)
+FMU2cs_PathFollowerDriver,var,17,ref_frame.pos.y,17,Real,input,continuous,none,m,0.000000,,reference frame position (y)
+FMU2cs_PathFollowerDriver,var,18,ref_frame.pos.z,18,Real,input,continuous,none,m,0.000000,,reference frame position (z)
+FMU2cs_PathFollowerDriver,var,19,ref_frame.rot.e0,19,Real,input,continuous,none,1,1.000000,,reference frame orientation (e0)
+FMU2cs_PathFollowerDriver,var,20,ref_frame.rot.e1,20,Real,input,continuous,none,1,0.000000,,reference frame orientation (e1)
+FMU2cs_PathFollowerDriver,var,21,ref_frame.rot.e2,21,Real,input,continuous,none,1,0.000000,,reference frame orientation (e2)
+FMU2cs_PathFollowerDriver,var,22,ref_frame.rot.e3,22,Real,input,continuous,none,1,0.000000,,reference frame orientation (e3)
+FMU2cs_PathFollowerDriver,var,23,ref_frame.pos_dt.x,23,Real,input,continuous,none,m/s,0.000000,,reference frame position derivative (x)
+FMU2cs_PathFollowerDriver,var,24,ref_frame.pos_dt.y,24,Real,input,continuous,none,m/s,0.000000,,reference frame position derivative (y)
+FMU2cs_PathFollowerDriver,var,25,ref_frame.pos_dt.z,25,Real,input,continuous,none,m/s,0.000000,,reference frame position derivative (z)
+FMU2cs_PathFollowerDriver,var,26,ref_frame.rot_dt.e0,26,Real,input,continuous,none,1,0.000000,,reference frame orientation derivative (e0)
+FMU2cs_PathFollowerDriver,var,27,ref_frame.rot_dt.e1,27,Real,input,continuous,none,1,0.000000,,reference frame orientation derivative (e1)
+FMU2cs_PathFollowerDriver,var,28,ref_frame.rot_dt.e2,28,Real,input,continuous,none,1,0.000000,,reference frame orientation derivative (e2)
+FMU2cs_PathFollowerDriver,var,29,ref_frame.rot_dt.e3,29,Real,input,continuous,none,1,0.000000,,reference frame orientation derivative (e3)
+FMU2cs_PathFollowerDriver,var,30,target_speed,30,Real,input,continuous,none,m/s,0.000000,,target speed
+FMU2cs_PathFollowerDriver,var,31,steering,31,Real,output,continuous,exact,1,0.000000,,steering command
+FMU2cs_PathFollowerDriver,var,32,throttle,32,Real,output,continuous,exact,1,0.000000,,throttle command
+FMU2cs_PathFollowerDriver,var,33,braking,33,Real,output,continuous,exact,1,0.000000,,braking command
+FMU2cs_PathFollowerDriver,var,34,save_img,1,Boolean,input,discrete,none,,0,,trigger saving images
+FMU2cs_PathFollowerDriver,var,35,path_file,1,String,parameter,fixed,exact,,resources/ISO_double_lane_change.txt,,path specification file
+FMU2cs_PathFollowerDriver,var,36,out_path,2,String,parameter,fixed,exact,,.,,output directory
+FMU2cs_PathFollowerDriver,output,12
+FMU2cs_PathFollowerDriver,output,13
+FMU2cs_PathFollowerDriver,output,14
+FMU2cs_PathFollowerDriver,output,15
+FMU2cs_PathFollowerDriver,output,31
+FMU2cs_PathFollowerDriver,output,32
+FMU2cs_PathFollowerDriver,output,33
+FMU2cs_Powertrain,model,2.0,FMU2cs_Powertrain,1,0
+FMU2cs_Powertrain,unit,,0,0,0,0,0,0,0,0
+FMU2cs_Powertrain,unit,1,0,0,0,0,0,0,0,0
+FMU2cs_Powertrain,unit,Nm,1,2,-2,0,0,0,0,0
+FMU2cs_Powertrain,unit,rad/s,0,0,-1,0,0,0,0,1
+FMU2cs_Powertrain,unit,s,0,0,1,0,0,0,0,0
+FMU2cs_Powertrain,var,1,time,1,Real,independent,continuous,none,s,,,time
+FMU2cs_Powertrain,var,2,step_size,2,Real,parameter,fixed,exact,s,0.001000,,integration step size
+FMU2cs_Powertrain,var,3,throttle,3,Real,input,continuous,none,1,0.000000,,throttle input
+FMU2cs_Powertrain,var,4,clutch,4,Real,input,continuous,none,1,0.000000,,clutch input
+FMU2cs_Powertrain,var,5,engine_reaction,5,Real,output,continuous,exact,Nm,0.000000,,engine reaction torque
+FMU2cs_Powertrain,var,6,transmission_reaction,6,Real,output,continuous,exact,Nm,0.000000,,transmission reaction torque
+FMU2cs_Powertrain,var,7,driveshaft_speed,7,Real,input,continuous,none,rad/s,0.000000,,driveshaft angular speed
+FMU2cs_Powertrain,var,8,driveshaft_torque,8,Real,output,continuous,exact,Nm,0.000000,,driveshaft motor torque
+FMU2cs_Powertrain,var,9,engine_JSON,1,String,parameter,fixed,exact,,resources/EngineShafts.json,,engine JSON
+FMU2cs_Powertrain,var,10,transmission_JSON,2,String,parameter,fixed,exact,,resources/AutomaticTransmissionShafts.json,,transmission JSON
+FMU2cs_Powertrain,var,11,out_path,3,String,parameter,fixed,exact,,.,,output directory
+FMU2cs_Powertrain,output,5
+FMU2cs_Powertrain,output,6
+FMU2cs_Powertrain,output,8
+FMU2cs_WheeledVehiclePtrain,model,2.0,FMU2cs_WheeledVehiclePtrain,1,0
+FMU2cs_WheeledVehiclePtrain,unit,,0,0,0,0,0,0,0,0
+FMU2cs_WheeledVehiclePtrain,unit,1,0,0,0,0,0,0,0,0
+FMU2cs_WheeledVehiclePtrain,unit,N,1,1,-2,0,0,0,0,0
+FMU2cs_WheeledVehiclePtrain,unit,Nm,1,2,-2,0,0,0,0,0
+FMU2cs_WheeledVehiclePtrain,unit,m,0,1,0,0,0,0,0,0
+FMU2cs_WheeledVehiclePtrain,unit,m/s,0,1,-1,0,0,0,0,0
+FMU2cs_WheeledVehiclePtrain,unit,m/s2,0,1,-2,0,0,0,0,0
+FMU2cs_WheeledVehiclePtrain,unit,rad,0,0,0,0,0,0,0,1
+FMU2cs_WheeledVehiclePtrain,unit,rad/s,0,0,-1,0,0,0,0,1
+FMU2cs_WheeledVehiclePtrain,unit,s,0,0,1,0,0,0,0,0
+FMU2cs_WheeledVehiclePtrain,var,1,time,1,Real,independent,continuous,none,s,,,time
+FMU2cs_WheeledVehiclePtrain,var,2,init_loc.x,2,Real,parameter,fixed,exact,m,0.000000,,initial location (x)
+FMU2cs_WheeledVehiclePtrain,var,3,init_loc.y,3,Real,parameter,fixed,exact,m,0.000000,,initial location (y)
+FMU2cs_WheeledVehiclePtrain,var,4,init_loc.z,4,Real,parameter,fixed,exact,m,0.000000,,initial location (z)
+FMU2cs_WheeledVehiclePtrain,var,5,init_yaw,5,Real,parameter,fixed,exact,rad,0.000000,,initial location Z
+FMU2cs_WheeledVehiclePtrain,var,6,g_acc.x,6,Real,parameter,fixed,exact,m/s2,0.000000,,gravitational acceleration (x)
+FMU2cs_WheeledVehiclePtrain,var,7,g_acc.y,7,Real,parameter,fixed,exact,m/s2,0.000000,,gravitational acceleration (y)
+FMU2cs_WheeledVehiclePtrain,var,8,g_acc.z,8,Real,parameter,fixed,exact,m/s2,-9.800000,,gravitational acceleration (z)
+FMU2cs_WheeledVehiclePtrain,var,9,step_size,9,Real,parameter,fixed,exact,s,0.001000,,integration step size
+FMU2cs_WheeledVehiclePtrain,var,10,fps,10,Real,parameter,fixed,exact,1,60.000000,,rendering frequency
+FMU2cs_WheeledVehiclePtrain,var,11,steering,11,Real,input,continuous,none,1,0.000000,,steering input
+FMU2cs_WheeledVehiclePtrain,var,12,throttle,12,Real,input,continuous,none,1,0.000000,,throttle input
+FMU2cs_WheeledVehiclePtrain,var,13,braking,13,Real,input,continuous,none,1,0.000000,,braking input
+FMU2cs_WheeledVehiclePtrain,var,14,clutch,14,Real,input,continuous,none,1,0.000000,,clutch input
+FMU2cs_WheeledVehiclePtrain,var,15,ref_frame.pos.x,15,Real,output,continuous,calculated,m,,,reference frame position (x)
+FMU2cs_WheeledVehiclePtrain,var,16,ref_frame.pos.y,16,Real,output,continuous,calculated,m,,,reference frame position (y)
+FMU2cs_WheeledVehiclePtrain,var,17,ref_frame.pos.z,17,Real,output,continuous,calculated,m,,,reference frame position (z)
+FMU2cs_WheeledVehiclePtrain,var,18,ref_frame.rot.e0,18,Real,output,continuous,calculated,1,,,reference frame orientation (e0)
+FMU2cs_WheeledVehiclePtrain,var,19,ref_frame.rot.e1,19,Real,output,continuous,calculated,1,,,reference frame orientation (e1)
+FMU2cs_WheeledVehiclePtrain,var,20,ref_frame.rot.e2,20,Real,output,continuous,calculated,1,,,reference frame orientation (e2)
+FMU2cs_WheeledVehiclePtrain,var,21,ref_frame.rot.e3,21,Real,output,continuous,calculated,1,,,reference frame orientation (e3)
+FMU2cs_WheeledVehiclePtrain,var,22,ref_frame.pos_dt.x,22,Real,output,continuous,calculated,m/s,,,reference frame position derivative (x)
+FMU2cs_WheeledVehiclePtrain,var,23,ref_frame.pos_dt.y,23,Real,output,continuous,calculated,m/s,,,reference frame position derivative (y)
+FMU2cs_WheeledVehiclePtrain,var,24,ref_frame.pos_dt.z,24,Real,output,continuous,calculated,m/s,,,reference frame position derivative (z)
+FMU2cs_WheeledVehiclePtrain,var,25,ref_frame.rot_dt.e0,25,Real,output,continuous,calculated,1,,,reference frame orientation derivative (e0)
+FMU2cs_WheeledVehiclePtrain,var,26,ref_frame.rot_dt.e1,26,Real,output,continuous,calculated,1,,,reference frame orientation derivative (e1)
+FMU2cs_WheeledVehiclePtrain,var,27,ref_frame.rot_dt.e2,27,Real,output,continuous,calculated,1,,,reference frame orientation derivative (e2)
+FMU2cs_WheeledVehiclePtrain,var,28,ref_frame.rot_dt.e3,28,Real,output,continuous,calculated,1,,,reference frame orientation derivative (e3)
+FMU2cs_WheeledVehiclePtrain,var,29,wheel_FL.point.x,29,Real,input,continuous,none,m,0.000000,,wheel_FL load application point (x)
+FMU2cs_WheeledVehiclePtrain,var,30,wheel_FL.point.y,30,Real,input,continuous,none,m,0.000000,,wheel_FL load application point (y)
+FMU2cs_WheeledVehiclePtrain,var,31,wheel_FL.point.z,31,Real,input,continuous,none,m,0.000000,,wheel_FL load application point (z)
+FMU2cs_WheeledVehiclePtrain,var,32,wheel_FL.force.x,32,Real,input,continuous,none,N,0.000000,,wheel_FL load applied force (x)
+FMU2cs_WheeledVehiclePtrain,var,33,wheel_FL.force.y,33,Real,input,continuous,none,N,0.000000,,wheel_FL load applied force (y)
+FMU2cs_WheeledVehiclePtrain,var,34,wheel_FL.force.z,34,Real,input,continuous,none,N,0.000000,,wheel_FL load applied force (z)
+FMU2cs_WheeledVehiclePtrain,var,35,wheel_FL.moment.x,35,Real,input,continuous,none,Nm,0.000000,,wheel_FL load applied moment (x)
+FMU2cs_WheeledVehiclePtrain,var,36,wheel_FL.moment.y,36,Real,input,continuous,none,Nm,0.000000,,wheel_FL load applied moment (y)
+FMU2cs_WheeledVehiclePtrain,var,37,wheel_FL.moment.z,37,Real,input,continuous,none,Nm,0.000000,,wheel_FL load applied moment (z)
+FMU2cs_WheeledVehiclePtrain,var,38,wheel_FL.pos.x,38,Real,output,continuous,calculated,m,,,wheel_FL position (x)
+FMU2cs_WheeledVehiclePtrain,var,39,wheel_FL.pos.y,39,Real,output,continuous,calculated,m,,,wheel_FL position (y)
+FMU2cs_WheeledVehiclePtrain,var,40,wheel_FL.pos.z,40,Real,output,continuous,calculated,m,,,wheel_FL position (z)
+FMU2cs_WheeledVehiclePtrain,var,41,wheel_FL.rot.e0,41,Real,output,continuous,calculated,1,,,wheel_FL rotation (e0)
+FMU2cs_WheeledVehiclePtrain,var,42,wheel_FL.rot.e1,42,Real,output,continuous,calculated,1,,,wheel_FL rotation (e1)
+FMU2cs_WheeledVehiclePtrain,var,43,wheel_FL.rot.e2,43,Real,output,continuous,calculated,1,,,wheel_FL rotation (e2)
+FMU2cs_WheeledVehiclePtrain,var,44,wheel_FL.rot.e3,44,Real,output,continuous,calculated,1,,,wheel_FL rotation (e3)
+FMU2cs_WheeledVehiclePtrain,var,45,wheel_FL.lin_vel.x,45,Real,output,continuous,exact,m/s,0.000000,,wheel_FL linear velocity (x)
+FMU2cs_WheeledVehiclePtrain,var,46,wheel_FL.lin_vel.y,46,Real,output,continuous,exact,m/s,0.000000,,wheel_FL linear velocity (y)
+FMU2cs_WheeledVehiclePtrain,var,47,wheel_FL.lin_vel.z,47,Real,output,continuous,exact,m/s,0.000000,,wheel_FL linear velocity (z)
+FMU2cs_WheeledVehiclePtrain,var,48,wheel_FL.ang_vel.x,48,Real,output,continuous,exact,rad/s,0.000000,,wheel_FL angular velocity (x)
+FMU2cs_WheeledVehiclePtrain,var,49,wheel_FL.ang_vel.y,49,Real,output,continuous,exact,rad/s,0.000000,,wheel_FL angular velocity (y)
+FMU2cs_WheeledVehiclePtrain,var,50,wheel_FL.ang_vel.z,50,Real,output,continuous,exact,rad/s,0.000000,,wheel_FL angular velocity (z)
+FMU2cs_WheeledVehiclePtrain,var,51,wheel_FR.point.x,51,Real,input,continuous,none,m,0.000000,,wheel_FR load application point (x)
+FMU2cs_WheeledVehiclePtrain,var,52,wheel_FR.point.y,52,Real,input,continuous,none,m,0.000000,,wheel_FR load application point (y)
+FMU2cs_WheeledVehiclePtrain,var,53,wheel_FR.point.z,53,Real,input,continuous,none,m,0.000000,,wheel_FR load application point (z)
+FMU2cs_WheeledVehiclePtrain,var,54,wheel_FR.force.x,54,Real,input,continuous,none,N,0.000000,,wheel_FR load applied force (x)
+FMU2cs_WheeledVehiclePtrain,var,55,wheel_FR.force.y,55,Real,input,continuous,none,N,0.000000,,wheel_FR load applied force (y)
+FMU2cs_WheeledVehiclePtrain,var,56,wheel_FR.force.z,56,Real,input,continuous,none,N,0.000000,,wheel_FR load applied force (z)
+FMU2cs_WheeledVehiclePtrain,var,57,wheel_FR.moment.x,57,Real,input,continuous,none,Nm,0.000000,,wheel_FR load applied moment (x)
+FMU2cs_WheeledVehiclePtrain,var,58,wheel_FR.moment.y,58,Real,input,continuous,none,Nm,0.000000,,wheel_FR load applied moment (y)
+FMU2cs_WheeledVehiclePtrain,var,59,wheel_FR.moment.z,59,Real,input,continuous,none,Nm,0.000000,,wheel_FR load applied moment (z)
+FMU2cs_WheeledVehiclePtrain,var,60,wheel_FR.pos.x,60,Real,output,continuous,calculated,m,,,wheel_FR position (x)
+FMU2cs_WheeledVehiclePtrain,var,61,wheel_FR.pos.y,61,Real,output,continuous,calculated,m,,,wheel_FR position (y)
+FMU2cs_WheeledVehiclePtrain,var,62,wheel_FR.pos.z,62,Real,output,continuous,calculated,m,,,wheel_FR position (z)
+FMU2cs_WheeledVehiclePtrain,var,63,wheel_FR.rot.e0,63,Real,output,continuous,calculated,1,,,wheel_FR rotation (e0)
+FMU2cs_WheeledVehiclePtrain,var,64,wheel_FR.rot.e1,64,Real,output,continuous,calculated,1,,,wheel_FR rotation (e1)
+FMU2cs_WheeledVehiclePtrain,var,65,wheel_FR.rot.e2,65,Real,output,continuous,calculated,1,,,wheel_FR rotation (e2)
+FMU2cs_WheeledVehiclePtrain,var,66,wheel_FR.rot.e3,66,Real,output,continuous,calculated,1,,,wheel_FR rotation (e3)
+FMU2cs_WheeledVehiclePtrain,var,67,wheel_FR.lin_vel.x,67,Real,output,continuous,exact,m/s,0.000000,,wheel_FR linear velocity (x)
+FMU2cs_WheeledVehiclePtrain,var,68,wheel_FR.lin_vel.y,68,Real,output,continuous,exact,m/s,0.000000,,wheel_FR linear velocity (y)
+FMU2cs_WheeledVehiclePtrain,var,69,wheel_FR.lin_vel.z,69,Real,output,continuous,exact,m/s,0.000000,,wheel_FR linear velocity (z)
+FMU2cs_WheeledVehiclePtrain,var,70,wheel_FR.ang_vel.x,70,Real,output,continuous,exact,rad/s,0.000000,,wheel_FR angular velocity (x)
+FMU2cs_WheeledVehiclePtrain,var,71,wheel_FR.ang_vel.y,71,Real,output,continuous,exact,rad/s,0.000000,,wheel_FR angular velocity (y)
+FMU2cs_WheeledVehiclePtrain,var,72,wheel_FR.ang_vel.z,72,Real,output,continuous,exact,rad/s,0.000000,,wheel_FR angular velocity (z)
+FMU2cs_WheeledVehiclePtrain,var,73,wheel_RL.point.x,73,Real,input,continuous,none,m,0.000000,,wheel_RL load application point (x)
+FMU2cs_WheeledVehiclePtrain,var,74,wheel_RL.point.y,74,Real,input,continuous,none,m,0.000000,,wheel_RL load application point (y)
+FMU2cs_WheeledVehiclePtrain,var,75,wheel_RL.point.z,75,Real,input,continuous,none,m,0.000000,,wheel_RL load application point (z)
+FMU2cs_WheeledVehiclePtrain,var,76,wheel_RL.force.x,76,Real,input,continuous,none,N,0.000000,,wheel_RL load applied force (x)
+FMU2cs_WheeledVehiclePtrain,var,77,wheel_RL.force.y,77,Real,input,continuous,none,N,0.000000,,wheel_RL load applied force (y)
+FMU2cs_WheeledVehiclePtrain,var,78,wheel_RL.force.z,78,Real,input,continuous,none,N,0.000000,,wheel_RL load applied force (z)
+FMU2cs_WheeledVehiclePtrain,var,79,wheel_RL.moment.x,79,Real,input,continuous,none,Nm,0.000000,,wheel_RL load applied moment (x)
+FMU2cs_WheeledVehiclePtrain,var,80,wheel_RL.moment.y,80,Real,input,continuous,none,Nm,0.000000,,wheel_RL load applied moment (y)
+FMU2cs_WheeledVehiclePtrain,var,81,wheel_RL.moment.z,81,Real,input,continuous,none,Nm,0.000000,,wheel_RL load applied moment (z)
+FMU2cs_WheeledVehiclePtrain,var,82,wheel_RL.pos.x,82,Real,output,continuous,calculated,m,,,wheel_RL position (x)
+FMU2cs_WheeledVehiclePtrain,var,83,wheel_RL.pos.y,83,Real,output,continuous,calculated,m,,,wheel_RL position (y)
+FMU2cs_WheeledVehiclePtrain,var,84,wheel_RL.pos.z,84,Real,output,continuous,calculated,m,,,wheel_RL position (z)
+FMU2cs_WheeledVehiclePtrain,var,85,wheel_RL.rot.e0,85,Real,output,continuous,calculated,1,,,wheel_RL rotation (e0)
+FMU2cs_WheeledVehiclePtrain,var,86,wheel_RL.rot.e1,86,Real,output,continuous,calculated,1,,,wheel_RL rotation (e1)
+FMU2cs_WheeledVehiclePtrain,var,87,wheel_RL.rot.e2,87,Real,output,continuous,calculated,1,,,wheel_RL rotation (e2)
+FMU2cs_WheeledVehiclePtrain,var,88,wheel_RL.rot.e3,88,Real,output,continuous,calculated,1,,,wheel_RL rotation (e3)
+FMU2cs_WheeledVehiclePtrain,var,89,wheel_RL.lin_vel.x,89,Real,output,continuous,exact,m/s,0.000000,,wheel_RL linear velocity (x)
+FMU2cs_WheeledVehiclePtrain,var,90,wheel_RL.lin_vel.y,90,Real,output,continuous,exact,m/s,0.000000,,wheel_RL linear velocity (y)
+FMU2cs_WheeledVehiclePtrain,var,91,wheel_RL.lin_vel.z,91,Real,output,continuous,exact,m/s,0.000000,,wheel_RL linear velocity (z)
+FMU2cs_WheeledVehiclePtrain,var,92,wheel_RL.ang_vel.x,92,Real,output,continuous,exact,rad/s,0.000000,,wheel_RL angular velocity (x)
+FMU2cs_WheeledVehiclePtrain,var,93,wheel_RL.ang_vel.y,93,Real,output,continuous,exact,rad/s,0.000000,,wheel_RL angular velocity (y)
+FMU2cs_WheeledVehiclePtrain,var,94,wheel_RL.ang_vel.z,94,Real,output,continuous,exact,rad/s,0.000000,,wheel_RL angular velocity (z)
+FMU2cs_WheeledVehiclePtrain,var,95,wheel_RR.point.x,95,Real,input,continuous,none,m,0.000000,,wheel_RR load application point (x)
+FMU2cs_WheeledVehiclePtrain,var,96,wheel_RR.point.y,96,Real,input,continuous,none,m,0.000000,,wheel_RR load application point (y)
+FMU2cs_WheeledVehiclePtrain,var,97,wheel_RR.point.z,97,Real,input,continuous,none,m,0.000000,,wheel_RR load application point (z)
+FMU2cs_WheeledVehiclePtrain,var,98,wheel_RR.force.x,98,Real,input,continuous,none,N,0.000000,,wheel_RR load applied force (x)
+FMU2cs_WheeledVehiclePtrain,var,99,wheel_RR.force.y,99,Real,input,continuous,none,N,0.000000,,wheel_RR load applied force (y)
+FMU2cs_WheeledVehiclePtrain,var,100,wheel_RR.force.z,100,Real,input,continuous,none,N,0.000000,,wheel_RR load applied force (z)
+FMU2cs_WheeledVehiclePtrain,var,101,wheel_RR.moment.x,101,Real,input,continuous,none,Nm,0.000000,,wheel_RR load applied moment (x)
+FMU2cs_WheeledVehiclePtrain,var,102,wheel_RR.moment.y,102,Real,input,continuous,none,Nm,0.000000,,wheel_RR load applied moment (y)
+FMU2cs_WheeledVehiclePtrain,var,103,wheel_RR.moment.z,103,Real,input,continuous,none,Nm,0.000000,,wheel_RR load applied moment (z)
+FMU2cs_WheeledVehiclePtrain,var,104,wheel_RR.pos.x,104,Real,output,continuous,calculated,m,,,wheel_RR position (x)
+FMU2cs_WheeledVehiclePtrain,var,105,wheel_RR.pos.y,105,Real,output,continuous,calculated,m,,,wheel_RR position (y)
+FMU2cs_WheeledVehiclePtrain,var,106,wheel_RR.pos.z,106,Real,output,continuous,calculated,m,,,wheel_RR position (z)
+FMU2cs_WheeledVehiclePtrain,var,107,wheel_RR.rot.e0,107,Real,output,continuous,calculated,1,,,wheel_RR rotation (e0)
+FMU2cs_WheeledVehiclePtrain,var,108,wheel_RR.rot.e1,108,Real,output,continuous,calculated,1,,,wheel_RR rotation (e1)
+FMU2cs_WheeledVehiclePtrain,var,109,wheel_RR.rot.e2,109,Real,output,continuous,calculated,1,,,wheel_RR rotation (e2)
+FMU2cs_WheeledVehiclePtrain,var,110,wheel_RR.rot.e3,110,Real,output,continuous,calculated,1,,,wheel_RR rotation (e3)
+FMU2cs_WheeledVehiclePtrain,var,111,wheel_RR.lin_vel.x,111,Real,output,continuous,exact,m/s,0.000000,,wheel_RR linear velocity (x)
+FMU2cs_WheeledVehiclePtrain,var,112,wheel_RR.lin_vel.y,112,Real,output,continuous,exact,m/s,0.000000,,wheel_RR linear velocity (y)
+FMU2cs_WheeledVehiclePtrain,var,113,wheel_RR.lin_vel.z,113,Real,output,continuous,exact,m/s,0.000000,,wheel_RR linear velocity (z)
+FMU2cs_WheeledVehiclePtrain,var,114,wheel_RR.ang_vel.x,114,Real,output,continuous,exact,rad/s,0.000000,,wheel_RR angular velocity (x)
+FMU2cs_WheeledVehiclePtrain,var,115,wheel_RR.ang_vel.y,115,Real,output,continuous,exact,rad/s,0.000000,,wheel_RR angular velocity (y)
+FMU2cs_WheeledVehiclePtrain,var,116,wheel_RR.ang_vel.z,116,Real,output,continuous,exact,rad/s,0.000000,,wheel_RR angular velocity (z)
+FMU2cs_WheeledVehiclePtrain,var,117,system_SMC,1,Boolean,parameter,fixed,exact,,1,,use SMC system
+FMU2cs_WheeledVehiclePtrain,var,118,save_img,2,Boolean,input,discrete,none,,0,,trigger saving images
+FMU2cs_WheeledVehiclePtrain,var,119,data_path,1,String,parameter,fixed,exact,,resources/,,vehicle data path
+FMU2cs_WheeledVehiclePtrain,var,120,vehicle_JSON,2,String,parameter,fixed,exact,,resources/Vehicle.json,,vehicle JSON
+FMU2cs_WheeledVehiclePtrain,var,121,engine_JSON,3,String,parameter,fixed,exact,,resources/EngineShafts.json,,engine JSON
+FMU2cs_WheeledVehiclePtrain,var,122,transmission_JSON,4,String,parameter,fixed,exact,,resources/AutomaticTransmissionShafts.json,,transmission JSON
+FMU2cs_WheeledVehiclePtrain,var,123,out_path,5,String,parameter,fixed,exact,,.,,output directory
+FMU2cs_WheeledVehiclePtrain,output,15
+FMU2cs_WheeledVehiclePtrain,output,16
+FMU2cs_WheeledVehiclePtrain,output,17
+FMU2cs_WheeledVehiclePtrain,output,18
+FMU2cs_WheeledVehiclePtrain,output,19
+FMU2cs_WheeledVehiclePtrain,output,20
+FMU2cs_WheeledVehiclePtrain,output,21
+FMU2cs_WheeledVehiclePtrain,output,22
+FMU2cs_WheeledVehiclePtrain,output,23
+FMU2cs_WheeledVehiclePtrain,output,24
+FMU2cs_WheeledVehiclePtrain,output,25
+FMU2cs_WheeledVehiclePtrain,output,26
+FMU2cs_WheeledVehiclePtrain,output,27
+FMU2cs_WheeledVehiclePtrain,output,28
+FMU2cs_WheeledVehiclePtrain,output,38
+FMU2cs_WheeledVehiclePtrain,output,39
+FMU2cs_WheeledVehiclePtrain,output,40
+FMU2cs_WheeledVehiclePtrain,output,41
+FMU2cs_WheeledVehiclePtrain,output,42
+FMU2cs_WheeledVehiclePtrain,output,43
+FMU2cs_WheeledVehiclePtrain,output,44
+FMU2cs_WheeledVehiclePtrain,output,45
+FMU2cs_WheeledVehiclePtrain,output,46
+FMU2cs_WheeledVehiclePtrain,output,47
+FMU2cs_WheeledVehiclePtrain,output,48
+FMU2cs_WheeledVehiclePtrain,output,49
+FMU2cs_WheeledVehiclePtrain,output,50
+FMU2cs_WheeledVehiclePtrain,output,60
+FMU2cs_WheeledVehiclePtrain,output,61
+FMU2cs_WheeledVehiclePtrain,output,62
+FMU2cs_WheeledVehiclePtrain,output,63
+FMU2cs_WheeledVehiclePtrain,output,64
+FMU2cs_WheeledVehiclePtrain,output,65
+FMU2cs_WheeledVehiclePtrain,output,66
+FMU2cs_WheeledVehiclePtrain,output,67
+FMU2cs_WheeledVehiclePtrain,output,68
+FMU2cs_WheeledVehiclePtrain,output,69
+FMU2cs_WheeledVehiclePtrain,output,70
+FMU2cs_WheeledVehiclePtrain,output,71
+FMU2cs_WheeledVehiclePtrain,output,72
+FMU2cs_WheeledVehiclePtrain,output,82
+FMU2cs_WheeledVehiclePtrain,output,83
+FMU2cs_WheeledVehiclePtrain,output,84
+FMU2cs_WheeledVehiclePtrain,output,85
+FMU2cs_WheeledVehiclePtrain,output,86
+FMU2cs_WheeledVehiclePtrain,output,87
+FMU2cs_WheeledVehiclePtrain,output,88
+FMU2cs_WheeledVehiclePtrain,output,89
+FMU2cs_WheeledVehiclePtrain,output,90
+FMU2cs_WheeledVehiclePtrain,output,91
+FMU2cs_WheeledVehiclePtrain,output,92
+FMU2cs_WheeledVehiclePtrain,output,93
+FMU2cs_WheeledVehiclePtrain,output,94
+FMU2cs_WheeledVehiclePtrain,output,104
+FMU2cs_WheeledVehiclePtrain,output,105
+FMU2cs_WheeledVehiclePtrain,output,106
+FMU2cs_WheeledVehiclePtrain,output,107
+FMU2cs_WheeledVehiclePtrain,output,108
+FMU2cs_WheeledVehiclePtrain,output,109
+FMU2cs_WheeledVehiclePtrain,output,110
+FMU2cs_WheeledVehiclePtrain,output,111
+FMU2cs_WheeledVehiclePtrain,output,112
+FMU2cs_WheeledVehiclePtrain,output,113
+FMU2cs_WheeledVehiclePtrain,output,114
+FMU2cs_WheeledVehiclePtrain,output,115
+FMU2cs_WheeledVehiclePtrain,output,116
+FMU2cs_WheeledVehiclePtrain,unknown,15,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,16,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,17,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,18,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,19,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,20,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,21,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,22,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,23,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,24,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,25,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,26,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,27,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,28,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,38,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,39,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,40,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,41,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,42,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,43,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,44,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,60,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,61,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,62,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,63,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,64,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,65,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,66,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,82,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,83,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,84,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,85,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,86,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,87,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,88,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,104,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,105,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,106,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,107,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,108,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,109,2 3 4 5
+FMU2cs_WheeledVehiclePtrain,unknown,110,2 3 4 5
+FMU2me_PathFollowerDriver,model,2.0,FMU2me_PathFollowerDriver,0,1
+FMU2me_PathFollowerDriver,unit,,0,0,0,0,0,0,0,0
+FMU2me_PathFollowerDriver,unit,1,0,0,0,0,0,0,0,0
+FMU2me_PathFollowerDriver,unit,m,0,1,0,0,0,0,0,0
+FMU2me_PathFollowerDriver,unit,m/s,0,1,-1,0,0,0,0,0
+FMU2me_PathFollowerDriver,unit,s,0,0,1,0,0,0,0,0
+FMU2me_PathFollowerDriver,var,1,time,1,Real,independent,continuous,none,s,,,time
+FMU2me_PathFollowerDriver,var,2,look_ahead_dist,2,Real,parameter,fixed,exact,1,5.000000,,"lookahead distance, steering controller"
+FMU2me_PathFollowerDriver,var,3,Kp_steering,3,Real,parameter,fixed,exact,1,0.800000,,"proportional gain, steering controller"
+FMU2me_PathFollowerDriver,var,4,Ki_steering,4,Real,parameter,fixed,exact,1,0.000000,,"integral gain, steering controller"
+FMU2me_PathFollowerDriver,var,5,throttle_threshold,5,Real,parameter,fixed,exact,1,0.200000,,"threshold for throttle/brake control, speed controller"
+FMU2me_PathFollowerDriver,var,6,Kp_speed,6,Real,parameter,fixed,exact,1,0.400000,,"proportional gain, speed controller"
+FMU2me_PathFollowerDriver,var,7,Ki_speed,7,Real,parameter,fixed,exact,1,0.000000,,"integral gain, speed controller"
+FMU2me_PathFollowerDriver,var,8,ref_frame.pos.x,8,Real,input,continuous,none,m,0.000000,,reference frame position (x)
+FMU2me_PathFollowerDriver,var,9,ref_frame.pos.y,9,Real,input,continuous,none,m,0.000000,,reference frame position (y)
+FMU2me_PathFollowerDriver,var,10,ref_frame.pos.z,10,Real,input,continuous,none,m,0.000000,,reference frame position (z)
+FMU2me_PathFollowerDriver,var,11,ref_frame.rot.e0,11,Real,input,continuous,none,1,1.000000,,reference frame orientation (e0)
+FMU2me_PathFollowerDriver,var,12,ref_frame.rot.e1,12,Real,input,continuous,none,1,0.000000,,reference frame orientation (e1)
+FMU2me_PathFollowerDriver,var,13,ref_frame.rot.e2,13,Real,input,continuous,none,1,0.000000,,reference frame orientation (e2)
+FMU2me_PathFollowerDriver,var,14,ref_frame.rot.e3,14,Real,input,continuous,none,1,0.000000,,reference frame orientation (e3)
+FMU2me_PathFollowerDriver,var,15,ref_frame.pos_dt.x,15,Real,input,continuous,none,m/s,0.000000,,reference frame position derivative (x)
+FMU2me_PathFollowerDriver,var,16,ref_frame.pos_dt.y,16,Real,input,continuous,none,m/s,0.000000,,reference frame position derivative (y)
+FMU2me_PathFollowerDriver,var,17,ref_frame.pos_dt.z,17,Real,input,continuous,none,m/s,0.000000,,reference frame position derivative (z)
+FMU2me_PathFollowerDriver,var,18,ref_frame.rot_dt.e0,18,Real,input,continuous,none,1,0.000000,,reference frame orientation derivative (e0)
+FMU2me_PathFollowerDriver,var,19,ref_frame.rot_dt.e1,19,Real,input,continuous,none,1,0.000000,,reference frame orientation derivative (e1)
+FMU2me_PathFollowerDriver,var,20,ref_frame.rot_dt.e2,20,Real,input,continuous,none,1,0.000000,,reference frame orientation derivative (e2)
+FMU2me_PathFollowerDriver,var,21,ref_frame.rot_dt.e3,21,Real,input,continuous,none,1,0.000000,,reference frame orientation derivative (e3)
+FMU2me_PathFollowerDriver,var,22,target_speed,22,Real,input,continuous,none,m/s,0.000000,,target speed
+FMU2me_PathFollowerDriver,var,23,steering,23,Real,output,continuous,exact,1,0.000000,,steering command
+FMU2me_PathFollowerDriver,var,24,throttle,24,Real,output,continuous,exact,1,0.000000,,throttle command
+FMU2me_PathFollowerDriver,var,25,braking,25,Real,output,continuous,exact,1,0.000000,,braking command
+FMU2me_PathFollowerDriver,var,26,sentinel_loc.x,26,Real,output,continuous,exact,m,0.000000,,sentinel location (x)
+FMU2me_PathFollowerDriver,var,27,sentinel_loc.y,27,Real,output,continuous,exact,m,0.000000,,sentinel location (y)
+FMU2me_PathFollowerDriver,var,28,sentinel_loc.z,28,Real,output,continuous,exact,m,0.000000,,sentinel location (z)
+FMU2me_PathFollowerDriver,var,29,target_loc.x,29,Real,output,continuous,exact,m,0.000000,,target location (x)
+FMU2me_PathFollowerDriver,var,30,target_loc.y,30,Real,output,continuous,exact,m,0.000000,,target location (y)
+FMU2me_PathFollowerDriver,var,31,target_loc.z,31,Real,output,continuous,exact,m,0.000000,,target location (z)
+FMU2me_PathFollowerDriver,var,32,err_lat,32,Real,output,continuous,exact,1,0.000000,,lateral integral error
+FMU2me_PathFollowerDriver,var,33,err_long,33,Real,output,continuous,exact,1,0.000000,,longitudinal integral error
+FMU2me_PathFollowerDriver,var,34,der(err_lat),34,Real,local,continuous,calculated,1,,32,derivative of lateral integral error
+FMU2me_PathFollowerDriver,var,35,der(err_long),35,Real,local,continuous,calculated,1,,33,derivative of longitudinal integral error
+FMU2me_PathFollowerDriver,var,36,path_file,1,String,parameter,fixed,exact,,resources/ISO_double_lane_change.txt,,path specififcation file
+FMU2me_PathFollowerDriver,output,23
+FMU2me_PathFollowerDriver,output,24
+FMU2me_PathFollowerDriver,output,25
+FMU2me_PathFollowerDriver,output,26
+FMU2me_PathFollowerDriver,output,27
+FMU2me_PathFollowerDriver,output,28
+FMU2me_PathFollowerDriver,output,29
+FMU2me_PathFollowerDriver,output,30
+FMU2me_PathFollowerDriver,output,31
+FMU2me_PathFollowerDriver,output,32
+FMU2me_PathFollowerDriver,output,33
+FMU2me_PathFollowerDriver,derivative,34,32
+FMU2me_PathFollowerDriver,derivative,35,33
+fmi2-probe,model,2.0,probe,1,1
+fmi2-probe,unit,,0,0,0,0,0,0,0,0
+fmi2-probe,unit,1,0,0,0,0,0,0,0,0
+fmi2-probe,unit,N,1,1,-2,0,0,0,0,0
+fmi2-probe,unit,kg,1,0,0,0,0,0,0,0
+fmi2-probe,unit,m,0,1,0,0,0,0,0,0
+fmi2-probe,unit,m/s,0,1,-1,0,0,0,0,0
+fmi2-probe,unit,m/s2,0,1,-2,0,0,0,0,0
+fmi2-probe,unit,s,0,0,1,0,0,0,0,0
+fmi2-probe,var,1,time,1,Real,independent,continuous,none,s,,,time
+fmi2-probe,var,2,mass,2,Real,parameter,fixed,exact,kg,2.500000,,mass
+fmi2-probe,var,3,force.x,3,Real,input,continuous,none,N,1.000000,,force (x)
+fmi2-probe,var,4,force.y,4,Real,input,continuous,none,N,2.000000,,force (y)
+fmi2-probe,var,5,force.z,5,Real,input,continuous,none,N,3.000000,,force (z)
+fmi2-probe,var,6,q.e0,6,Real,output,continuous,exact,1,1.000000,,rotation (e0)
+fmi2-probe,var,7,q.e1,7,Real,output,continuous,exact,1,0.000000,,rotation (e1)
+fmi2-probe,var,8,q.e2,8,Real,output,continuous,exact,1,0.000000,,rotation (e2)
+fmi2-probe,var,9,q.e3,9,Real,output,continuous,exact,1,0.000000,,rotation (e3)
+fmi2-probe,var,10,frame.pos.x,10,Real,output,continuous,exact,m,4.000000,,frame position (x)
+fmi2-probe,var,11,frame.pos.y,11,Real,output,continuous,exact,m,5.000000,,frame position (y)
+fmi2-probe,var,12,frame.pos.z,12,Real,output,continuous,exact,m,6.000000,,frame position (z)
+fmi2-probe,var,13,frame.rot.e0,13,Real,output,continuous,exact,1,1.000000,,frame orientation (e0)
+fmi2-probe,var,14,frame.rot.e1,14,Real,output,continuous,exact,1,0.000000,,frame orientation (e1)
+fmi2-probe,var,15,frame.rot.e2,15,Real,output,continuous,exact,1,0.000000,,frame orientation (e2)
+fmi2-probe,var,16,frame.rot.e3,16,Real,output,continuous,exact,1,0.000000,,frame orientation (e3)
+fmi2-probe,var,17,ref.pos.x,17,Real,input,continuous,none,m,0.000000,,reference position (x)
+fmi2-probe,var,18,ref.pos.y,18,Real,input,continuous,none,m,0.000000,,reference position (y)
+fmi2-probe,var,19,ref.pos.z,19,Real,input,continuous,none,m,0.000000,,reference position (z)
+fmi2-probe,var,20,ref.rot.e0,20,Real,input,continuous,none,1,1.000000,,reference orientation (e0)
+fmi2-probe,var,21,ref.rot.e1,21,Real,input,continuous,none,1,0.000000,,reference orientation (e1)
+fmi2-probe,var,22,ref.rot.e2,22,Real,input,continuous,none,1,0.000000,,reference orientation (e2)
+fmi2-probe,var,23,ref.rot.e3,23,Real,input,continuous,none,1,0.000000,,reference orientation (e3)
+fmi2-probe,var,24,ref.pos_dt.x,24,Real,input,continuous,none,m/s,0.000000,,reference position derivative (x)
+fmi2-probe,var,25,ref.pos_dt.y,25,Real,input,continuous,none,m/s,0.000000,,reference position derivative (y)
+fmi2-probe,var,26,ref.pos_dt.z,26,Real,input,continuous,none,m/s,0.000000,,reference position derivative (z)
+fmi2-probe,var,27,ref.rot_dt.e0,27,Real,input,continuous,none,1,0.000000,,reference orientation derivative (e0)
+fmi2-probe,var,28,ref.rot_dt.e1,28,Real,input,continuous,none,1,0.000000,,reference orientation derivative (e1)
+fmi2-probe,var,29,ref.rot_dt.e2,29,Real,input,continuous,none,1,0.000000,,reference orientation derivative (e2)
+fmi2-probe,var,30,ref.rot_dt.e3,30,Real,input,continuous,none,1,0.000000,,reference orientation derivative (e3)
+fmi2-probe,var,31,x,31,Real,local,continuous,calculated,m,,,state
+fmi2-probe,var,32,der(x),32,Real,local,continuous,calculated,m/s,,31,rate
+fmi2-probe,var,33,v.x,33,Real,local,continuous,calculated,m/s,,,speed (x)
+fmi2-probe,var,34,v.y,34,Real,local,continuous,calculated,m/s,,,speed (y)
+fmi2-probe,var,35,v.z,35,Real,local,continuous,calculated,m/s,,,speed (z)
+fmi2-probe,var,36,a.x,36,Real,local,continuous,calculated,m/s2,,33,acceleration (x)
+fmi2-probe,var,37,a.y,37,Real,local,continuous,calculated,m/s2,,34,acceleration (y)
+fmi2-probe,var,38,a.z,38,Real,local,continuous,calculated,m/s2,,35,acceleration (z)
+fmi2-probe,var,39,out,39,Real,output,continuous,calculated,N,,,output
+fmi2-probe,var,40,calc,40,Real,calculatedParameter,fixed,calculated,m,,,calculated
+fmi2-probe,var,41,count,1,Integer,parameter,fixed,exact,,3,,count
+fmi2-probe,var,42,flag,1,Boolean,input,discrete,none,,1,,flag
+fmi2-probe,var,43,file,1,String,parameter,fixed,exact,,"a,b ""q""",,"file, quoted"
+fmi2-probe,output,6
+fmi2-probe,output,7
+fmi2-probe,output,8
+fmi2-probe,output,9
+fmi2-probe,output,10
+fmi2-probe,output,11
+fmi2-probe,output,12
+fmi2-probe,output,13
+fmi2-probe,output,14
+fmi2-probe,output,15
+fmi2-probe,output,16
+fmi2-probe,output,39
+fmi2-probe,derivative,32,33 34 35
+fmi2-probe,derivative,36,31 3 4 5
+fmi2-probe,derivative,37,31 3 4 5
+fmi2-probe,derivative,38,31 3 4 5
+fmi2-probe,unknown,39,2 6 7 8 9 31
+fmi2-probe,unknown,40,2
+fmi3-probe,model,3.0,probe,1,0
+fmi3-probe,unit,,0,0,0,0,0,0,0,0
+fmi3-probe,unit,1,0,0,0,0,0,0,0,0
+fmi3-probe,unit,N,1,1,-2,0,0,0,0,0
+fmi3-probe,unit,kg,1,0,0,0,0,0,0,0
+fmi3-probe,unit,m,0,1,0,0,0,0,0,0
+fmi3-probe,unit,m/s,0,1,-1,0,0,0,0,0
+fmi3-probe,unit,s,0,0,1,0,0,0,0,0
+fmi3-probe,var,1,time,0,Float64,independent,continuous,none,s,,,time
+fmi3-probe,var,2,mass,1,Float64,parameter,fixed,exact,kg,2.5,,mass
+fmi3-probe,var,3,force.x,5,Float64,input,continuous,exact,N,1,,force (x)
+fmi3-probe,var,4,force.y,6,Float64,input,continuous,exact,N,2,,force (y)
+fmi3-probe,var,5,force.z,7,Float64,input,continuous,exact,N,3,,force (z)
+fmi3-probe,var,6,q.e0,8,Float64,output,continuous,exact,1,1,,rotation (e0)
+fmi3-probe,var,7,q.e1,9,Float64,output,continuous,exact,1,0,,rotation (e1)
+fmi3-probe,var,8,q.e2,10,Float64,output,continuous,exact,1,0,,rotation (e2)
+fmi3-probe,var,9,q.e3,11,Float64,output,continuous,exact,1,0,,rotation (e3)
+fmi3-probe,var,10,frame.pos.x,12,Float64,output,continuous,exact,m,4,,frame position (x)
+fmi3-probe,var,11,frame.pos.y,13,Float64,output,continuous,exact,m,5,,frame position (y)
+fmi3-probe,var,12,frame.pos.z,14,Float64,output,continuous,exact,m,6,,frame position (z)
+fmi3-probe,var,13,frame.rot.e0,15,Float64,output,continuous,exact,1,1,,frame orientation (e0)
+fmi3-probe,var,14,frame.rot.e1,16,Float64,output,continuous,exact,1,0,,frame orientation (e1)
+fmi3-probe,var,15,frame.rot.e2,17,Float64,output,continuous,exact,1,0,,frame orientation (e2)
+fmi3-probe,var,16,frame.rot.e3,18,Float64,output,continuous,exact,1,0,,frame orientation (e3)
+fmi3-probe,var,17,ref.pos.x,19,Float64,input,continuous,exact,m,0,,reference position (x)
+fmi3-probe,var,18,ref.pos.y,20,Float64,input,continuous,exact,m,0,,reference position (y)
+fmi3-probe,var,19,ref.pos.z,21,Float64,input,continuous,exact,m,0,,reference position (z)
+fmi3-probe,var,20,ref.rot.e0,22,Float64,input,continuous,exact,1,1,,reference orientation (e0)
+fmi3-probe,var,21,ref.rot.e1,23,Float64,input,continuous,exact,1,0,,reference orientation (e1)
+fmi3-probe,var,22,ref.rot.e2,24,Float64,input,continuous,exact,1,0,,reference orientation (e2)
+fmi3-probe,var,23,ref.rot.e3,25,Float64,input,continuous,exact,1,0,,reference orientation (e3)
+fmi3-probe,var,24,ref.pos_dt.x,26,Float64,input,continuous,exact,m/s,0,,reference position derivative (x)
+fmi3-probe,var,25,ref.pos_dt.y,27,Float64,input,continuous,exact,m/s,0,,reference position derivative (y)
+fmi3-probe,var,26,ref.pos_dt.z,28,Float64,input,continuous,exact,m/s,0,,reference position derivative (z)
+fmi3-probe,var,27,ref.rot_dt.e0,29,Float64,input,continuous,exact,1,0,,reference orientation derivative (e0)
+fmi3-probe,var,28,ref.rot_dt.e1,30,Float64,input,continuous,exact,1,0,,reference orientation derivative (e1)
+fmi3-probe,var,29,ref.rot_dt.e2,31,Float64,input,continuous,exact,1,0,,reference orientation derivative (e2)
+fmi3-probe,var,30,ref.rot_dt.e3,32,Float64,input,continuous,exact,1,0,,reference orientation derivative (e3)
+fmi3-probe,var,31,x,33,Float64,local,continuous,calculated,m,,,state
+fmi3-probe,var,32,v.x,34,Float64,local,continuous,calculated,m/s,,,speed (x)
+fmi3-probe,var,33,v.y,35,Float64,local,continuous,calculated,m/s,,,speed (y)
+fmi3-probe,var,34,v.z,36,Float64,local,continuous,calculated,m/s,,,speed (z)
+fmi3-probe,var,35,out,37,Float64,output,continuous,calculated,N,,,output
+fmi3-probe,var,36,calc,38,Float64,calculatedParameter,fixed,calculated,m,,,calculated
+fmi3-probe,var,37,count,2,Int32,parameter,fixed,exact,,3,,count
+fmi3-probe,var,38,flag,3,Boolean,input,discrete,exact,,1,,flag
+fmi3-probe,var,39,file,4,String,parameter,fixed,exact,,"a,b ""q""",,"file, quoted"
+fmi3-probe,output,8
+fmi3-probe,output,9
+fmi3-probe,output,10
+fmi3-probe,output,11
+fmi3-probe,output,12
+fmi3-probe,output,13
+fmi3-probe,output,14
+fmi3-probe,output,15
+fmi3-probe,output,16
+fmi3-probe,output,17
+fmi3-probe,output,18
+fmi3-probe,output,37
+fmi3-probe,unknown,34,33
+fmi3-probe,unknown,35,33
+fmi3-probe,unknown,36,33
+fmi3-probe,unknown,37,1 19 20 21 22 23 24 25 26 27 28 29 30 31 32
+fmi3-probe,unknown,38,1
+fmi2-constant-parameter,reject
+fmi2-continuous-parameter,reject
+fmi2-csys-derivative,reject
+fmi2-duplicate,reject
+fmi2-input-exact,reject
+fmi2-integer-continuous,reject
+fmi2-missing-dependency,reject
+fmi2-output-without-dependencies,reject
+fmi2-unknown-unit,reject
+fmi3-constant-parameter,reject
+fmi3-derivative,reject
+fmi3-duplicate,reject
+fmi3-family-default-initial,reject
+fmi3-input-approx,reject
+fmi3-integer-continuous,reject
+fmi3-unknown-unit,reject

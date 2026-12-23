@@ -1,0 +1,29 @@
+name	line	rust	js	evidence
+class ChApi ChContact	27	rust/src/physics/contact.rs ContactReport and Hit	contactReports	rust/tests/body_applied.rs + rust/tests/body_applied.mjs — Report count and per-body contact wrenches compared with C++ for NSC and SMC. Reports carry world-frame force, not contact-plane components.
+ChContact()	29	missing	missing	missing — Contacts are plain records rebuilt by each step; no default construction API.
+virtual ~ChContact()	31	missing	missing	missing — Rust and Wasm own the system lifetime; no explicit destruction.
+Reset_cinfo(ChContactable* obj_A, ChContactable* obj_B, const ChCollisionInfo& cinfo)	34	rust/src/physics/contact.rs detect (Hit from collision Contact) + rust/src/joints/contact.rs append	missing	rust/src/joints/contact.rs (unit tests) — Rows built from the Hit witnesses, normal and depth. No reset of a reused contact object.
+GetObjA()	40	rust/src/physics/contact.rs Hit.a	contactReports a	rust/tests/custom_contacts.rs — Bodies as given in the custom Hit; reported force acts on B.
+GetObjB()	43	rust/src/physics/contact.rs Hit.b	contactReports b	rust/tests/custom_contacts.rs — Bodies as given in the custom Hit; reported force acts on B.
+GetContactCoords() const	49	missing	missing	missing — No coordinate-system view of a contact; plane axes are internal.
+GetContactPlane() const	54	rust/src/math.rs contact_axes (internal, coupled solvers) + rust/src/joints/contact.rs axes	contactReports normal (X axis only)	rust/src/joints/contact.rs (unit tests) — coupled_torque_rows_use_body_local_axes_and_the_global_y_fallback checks the (Y,X,-Z) fallback for n=Y. Not exposed.
+GetContactP1() const	57	rust/src/geometry.rs Contact.point_a	contactReports pointA	rust/tests/custom_contacts.rs + rust/tests/mesh_vehicle_impact.rs + rust/tests/mesh_vehicle_impact.mjs — Witness points read from reports.
+GetContactP2() const	60	rust/src/geometry.rs Contact.point_b	contactReports pointB	rust/tests/custom_contacts.rs + rust/tests/mesh_vehicle_impact.rs + rust/tests/mesh_vehicle_impact.mjs — Witness points read from reports.
+GetContactNormal() const	63	rust/src/geometry.rs Contact.normal	contactReports normal	rust/tests/custom_contacts.rs — Unit normal from A to B; one invalid entry rejects the whole custom list.
+GetContactDistance() const	66	rust/src/geometry.rs Contact.depth	contactReports depth	rust/tests/custom_contacts.rs — Signed distance, negative on penetration, as in C++ norm_dist.
+GetEffectiveCurvatureRadius() const	69	rust/src/geometry.rs Contact.effective_radius	contactReports effectiveRadius	rust/tests/smc.rs + rust/tests/smc.mjs — changing_contact_radius_changes_load_but_preserves_geometry reads the 0.25 m radius from contacts().
+GetContactForce() const	72	rust/src/physics/contact.rs ContactReport.force	contactReports force	rust/tests/custom_contacts.rs — Resting body takes its weight. World axes, not the C++ contact-plane components.
+GetContactTorque() const	75	rust/src/physics/contact.rs ContactReport.torque	contactReports torque	rust/src/joints/contact.rs (unit tests) — coupled_load_combines_witness_moment_and_direct_torque. World axes.
+ContIntStateGatherReactions(const unsigned int off_L, ChVectorDynamic<>& L)	79	missing	missing	missing — Base no-op; NSC overrides audited in ChContactNSC.h.
+ContIntStateScatterReactions(const unsigned int off_L, const ChVectorDynamic<>& L)	81	missing	missing	missing — Base no-op; NSC overrides audited in ChContactNSC.h.
+ContIntLoadResidual_CqL(const unsigned int off_L, ChVectorDynamic<>& R, const ChVectorDynamic<>& L, const double c)	83	missing	missing	missing — Base no-op.
+ContIntLoadConstraint_C(const unsigned int off_L, ChVectorDynamic<>& Qc, const double c, bool do_clamp, double recovery_clamp)	89	missing	missing	missing — Base no-op.
+ContIntLoadResidual_F(ChVectorDynamic<>& R, const double c)	96	missing	missing	missing — Base no-op; SMC override audited in ChContactSMC.h.
+ContInjectKRMmatrices(ChSystemDescriptor& mdescriptor)	98	missing	missing	missing — Base no-op.
+ContKRMmatricesLoad(double Kfactor, double Rfactor)	100	missing	missing	missing — Base no-op.
+ContIntToDescriptor(const unsigned int off_L, const ChVectorDynamic<>& L, const ChVectorDynamic<>& Qc)	102	missing	missing	missing — Base no-op.
+ContIntFromDescriptor(const unsigned int off_L, ChVectorDynamic<>& L)	107	missing	missing	missing — Base no-op.
+InjectConstraints(ChSystemDescriptor& descriptor)	111	missing	missing	missing — Base no-op.
+ConstraintsBiReset()	113	missing	missing	missing — Base no-op.
+ConstraintsBiLoad_C(double factor = 1., double recovery_clamp = 0.1, bool do_clamp = false)	115	missing	missing	missing — Base no-op.
+ConstraintsFetch_react(double factor)	117	missing	missing	missing — Base no-op.

@@ -1,0 +1,25 @@
+name	line	rust	js	evidence
+class ChApi ChFeeder : public ChPhysicsItem	28	missing — No feeder item	missing	missing — Class not ported; no contact callback imposes a tangential surface velocity on a static part.
+ChFeeder()	30	missing — No feeder item	missing	missing — Not ported.
+ChFeeder(const ChFeeder& other)	31	missing — No feeder item	missing	missing — Not ported.
+~ChFeeder()	32	missing — No feeder item	missing	missing — Not ported.
+Clone() const override	35	missing — No feeder item	missing	missing — Not ported.
+SetFeederObject(std::shared_ptr<ChContactable> mfeeder)	38	missing — No feeder item	missing	missing — Not ported.
+GetFeederObject()	41	missing — No feeder item	missing	missing — Not ported.
+ChFrame<> reference;	43	missing — No feeder item	missing	missing — Not ported.
+double v_x;	44	missing — No feeder item	missing	missing — Not ported.
+double v_y;	45	missing — No feeder item	missing	missing — Not ported.
+double v_z;	46	missing — No feeder item	missing	missing — Not ported.
+double w_x;	47	missing — No feeder item	missing	missing — Not ported.
+double w_y;	48	missing — No feeder item	missing	missing — Not ported.
+double w_z;	49	missing — No feeder item	missing	missing — Not ported.
+SetFeederVibration(ChFrame<> ref, double vx, double vy, double vz, double wx, double wy, double wz)	54	missing — No feeder item	missing	missing — No vibration mode or imposed contact speed.
+GetFeederVibration(ChFrame<>& ref, double& vx, double& vy, double& vz, double& wx, double& wy, double& wz)	57	missing — No feeder item	missing	missing — Not ported.
+GetNumCoordsPosLevel() override	60	missing — No feeder item	missing	missing — Not ported (zero coordinates).
+GetNumCoordsVelLevel() override	63	missing — No feeder item	missing	missing — Not ported (zero coordinates).
+GetNumConstraintsBilateral() override	66	missing — No feeder item	missing	missing — Not ported (zero constraints).
+SupportsCheckpoint() const override	69	missing — No feeder item	missing	missing — Not ported.
+ArchiveOut(ChArchiveOut& archive_out) override	72	missing — No feeder item	missing	missing — Not ported.
+ArchiveIn(ChArchiveIn& archive_in) override	75	missing — No feeder item	missing	missing — Not ported.
+Update(double time, UpdateFlags update_flags) override [private]	80	missing — No feeder item	missing	missing — Not ported.
+IntLoadConstraint_Ct(...) [private]	81	missing — No feeder item	missing	missing — Not ported (contact speed offset).
