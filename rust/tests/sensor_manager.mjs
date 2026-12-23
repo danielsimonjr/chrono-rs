@@ -215,4 +215,24 @@ assert.equal(cases, 17);
 const many = Array.from({ length: 64 }, () => sm.manager());
 assert.throws(() => sm.manager());
 many.forEach(x => x.dispose());
-console.log(`sensor_manager.mjs: ${table.length} rows`);
+// The largest pending pool (4096 sensors) and filter budget (32 MiB of names), and one above each, within 96 MiB.
+const pool = [];
+for (;;) {
+    try { pool.push(sm.dynamic({ kind: "gyroscope", rate: 10, access: false })); } catch (e) { assert.ok(e instanceof RangeError); break; }
+}
+assert.ok(pool.length > 3000 && pool.length < 4096, `${pool.length}`);
+assert.throws(() => sm.dynamic({ kind: "gyroscope", rate: 10 }), RangeError);
+const long = "n".repeat(4096);
+let pushed = 0;
+budget: for (const sensor of pool) {
+    for (;;) {
+        let ok;
+        try { ok = sensor.pushFilter({ access: "Gyro" }, { name: long }); } catch (e) { assert.ok(e instanceof RangeError); break budget; }
+        if (!ok) break;
+        pushed++;
+    }
+}
+assert.ok(pushed > 7000, `${pushed}`);
+assert.throws(() => pool[pool.length - 1].pushFilter("ChFilterSave", { name: long }), RangeError);
+assert.ok(sm.memoryBytes() < 96 * 2 ** 20, `${sm.memoryBytes()} bytes`);
+console.log(`sensor_manager.mjs: ${table.length} rows, ${pool.length} pending sensors, ${pushed} named filters`);

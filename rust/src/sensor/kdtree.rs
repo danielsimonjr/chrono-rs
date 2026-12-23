@@ -1,5 +1,5 @@
-//! The k-d tree of Kdtree.h (chrono_sensor/utils, after kdtree by John
-//! Tsiombikas): three-dimensional points in single precision, each with a
+//! The k-d tree of Kdtree.h (chrono_sensor/utils): three-dimensional
+//! points in single precision, each with a
 //! `u32` in place of the `void*` data of the C++. The radar DBSCAN of
 //! rust/src/radar/dbscan.rs runs its range queries on this tree.
 //!
@@ -90,7 +90,7 @@ impl KdResults {
 }
 
 /// The squared distance of `find_nearest`, summed in f32 over x, y and z.
-fn dist_sq(a: [f32; 3], b: [f32; 3]) -> f32 {
+pub(crate) fn dist_sq(a: [f32; 3], b: [f32; 3]) -> f32 {
     let mut d = 0f32;
     for i in 0..3 {
         d += (a[i] - b[i]) * (a[i] - b[i]);

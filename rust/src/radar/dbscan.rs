@@ -25,7 +25,7 @@
 //! Kdtree.h documents no range rule; the inclusive distance test of
 //! Kdtree.cpp:146 is the default, and the far side is searched while
 //! `|dx| <= range`. `compiled_quirks` gives the result of the compiled tree.
-use crate::sensor::kdtree::{Budget, KdTree};
+use crate::sensor::kdtree::{dist_sq, Budget, KdTree};
 use std::collections::HashMap;
 
 /// Node visits that one call may spend in the tree before the grid takes over.
@@ -219,11 +219,7 @@ fn tree_run(
 
 /// The f32 test of `find_nearest`: squared distance at most `range * range`.
 fn within(a: [f32; 3], b: [f32; 3], range: f32) -> bool {
-    let mut dist_sq = 0f32;
-    for i in 0..3 {
-        dist_sq += (a[i] - b[i]) * (a[i] - b[i]);
-    }
-    dist_sq <= range * range
+    dist_sq(a, b) <= range * range
 }
 
 /// The clusters of [run] from a grid of cubes with an edge of half the
