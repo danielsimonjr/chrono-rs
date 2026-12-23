@@ -371,6 +371,16 @@ impl SystemNsc {
         &mut self.collision
     }
 
+    /// Move the triangle shapes of body `body` before the next step: the
+    /// vertices of each, relative to the body frame, in the order the body
+    /// added them, as `ChVehicleCosimTerrainNodeGranularOMP::UpdateMeshProxy`
+    /// writes them into `shape_data.triangle_rigid` (the body pose and
+    /// velocity are set with [`Self::body_mut`]). False, with nothing
+    /// changed, as [`CollisionSystem::set_body_triangles`] refuses.
+    pub fn set_body_triangles(&mut self, body: usize, triangles: &[[Vec3; 3]]) -> bool {
+        self.collision.set_body_triangles(body, triangles)
+    }
+
     /// `GetSettings()->solver`. `Setup` overwrites `tol_speed` with
     /// step × tolerance at each step.
     pub fn solver_settings(&self) -> &SolverSettings {
@@ -952,6 +962,16 @@ impl SystemSmc {
     /// its envelope back to zero, as `Setup` does.
     pub fn collision_mut(&mut self) -> &mut CollisionSystem {
         &mut self.collision
+    }
+
+    /// Move the triangle shapes of body `body` before the next step: the
+    /// vertices of each, relative to the body frame, in the order the body
+    /// added them, as `ChVehicleCosimTerrainNodeGranularOMP::UpdateMeshProxy`
+    /// writes them into `shape_data.triangle_rigid` (the body pose and
+    /// velocity are set with [`Self::body_mut`]). False, with nothing
+    /// changed, as [`CollisionSystem::set_body_triangles`] refuses.
+    pub fn set_body_triangles(&mut self, body: usize, triangles: &[[Vec3; 3]]) -> bool {
+        self.collision.set_body_triangles(body, triangles)
     }
 
     /// `GetSettings()->solver`: [`SolverSettings::smc`] and

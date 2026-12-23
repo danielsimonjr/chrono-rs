@@ -23957,6 +23957,52 @@ function setMulticoreParticles(wasm, { positions, velocities = [], fluid, ...set
     check(wasm.multicore_nsc_set_fluid(positions.length));
 }
 
+// The ChContactMaterialNSC values of a multicore shape record.
+function multicoreNscMaterial({
+    friction = .6, cohesion = 0, compliance = 0, complianceT = 0, rolling = 0, spinning = 0, complianceRolling = 0,
+    complianceSpinning = 0,
+} = {}) {
+    return [friction, cohesion, compliance, complianceT, rolling, spinning, complianceRolling, complianceSpinning];
+}
+
+// The ChContactMaterialSMC values of a multicore shape record.
+function multicoreSmcMaterial({
+    friction = .6, restitution = .4, young = 2e5, poisson = .3, rolling = 0, spinning = 0, adhesion = 0, adhesionDmt = 0,
+    adhesionPerko = 0, kn = 2e5, kt = 2e5, gn = 40, gt = 20,
+} = {}) {
+    return [friction, restitution, young, poisson, rolling, spinning, adhesion, adhesionDmt, adhesionPerko, kn, kt, gn, gt];
+}
+
+// The vertices of [[a, b, c], ...] triangles, 9 values each.
+function multicoreTriangles(triangles) {
+    check(Array.isArray(triangles) && triangles.length <= 4096);
+    return triangles.flatMap(t => {
+        check(Array.isArray(t) && t.length === 3);
+        return t.flatMap(vector);
+    });
+}
+
+// A body with {triangles, material} (a triangle mesh in the body frame,
+// one shape per face) in place of shapes.
+function addMulticoreMeshBody(wasm, add, record, material, b, list) {
+    check(list.length === 0 && b.triangles.length > 0);
+    const values = multicoreTriangles(b.triangles);
+    writeVectors(wasm, wasm.mesh_values, record, material, values);
+    return add(b.triangles.length);
+}
+
+function setMulticoreTriangles(wasm, set, index, triangles) {
+    check(Number.isInteger(index) && index >= 0);
+    writeVectors(wasm, wasm.mesh_values, multicoreTriangles(triangles));
+    check(set(index, triangles.length));
+}
+
+// family: [group bits, mask] of SetFamily (family k is bit k) and the mask.
+function setMulticoreFamily(set, index, family) {
+    check(Array.isArray(family) && family.length === 2 && family.every(v => Number.isInteger(v) && v >= 0 && v <= 0x7fff));
+    check(set(index, ...family));
+}
+
 // ChSystemMulticoreNSC: rigid bodies with primitive collision shapes, the
 // multicore collision system and the staged NSC solve. Settings follow
 // ChSettings.h; `solver` is ChangeSolverType, `settingsSolver` the field
@@ -23994,17 +24040,15 @@ export async function createMulticoreSystem(source, {
         check(Array.isArray(list) && list.length <= 64 && rotation.length === 4);
         const records = list.flatMap(({ type, size = [], position: p = [0, 0, 0], rotation: q = [1, 0, 0, 0], material = {} }) => {
             check(type in shapes && size.length <= 4 && q.length === 4);
-            const {
-                friction = .6, cohesion = 0, compliance = 0, complianceT = 0, rolling = 0, spinning = 0,
-                complianceRolling = 0, complianceSpinning = 0,
-            } = material;
-            return [shapes[type], ...[0, 1, 2, 3].map(i => size[i] ?? 0), ...vector(p), ...q, friction, cohesion,
-                compliance, complianceT, rolling, spinning, complianceRolling, complianceSpinning];
+            return [shapes[type], ...[0, 1, 2, 3].map(i => size[i] ?? 0), ...vector(p), ...q, ...multicoreNscMaterial(material)];
         });
-        writeVectors(wasm, wasm.mesh_values, [mass, ...vector(inertia), ...vector(products), ...vector(position),
-            ...rotation, ...vector(velocity), ...vector(angularVelocity), fixed ? 1 : 0, collide ? 1 : 0], records);
-        const index = wasm.multicore_nsc_add_body(list.length);
+        const record = [mass, ...vector(inertia), ...vector(products), ...vector(position), ...rotation, ...vector(velocity),
+            ...vector(angularVelocity), fixed ? 1 : 0, collide ? 1 : 0];
+        const index = b.triangles === undefined
+            ? (writeVectors(wasm, wasm.mesh_values, record, records), wasm.multicore_nsc_add_body(list.length))
+            : addMulticoreMeshBody(wasm, wasm.multicore_nsc_add_mesh_body, record, multicoreNscMaterial(b.material ?? {}), b, list);
         check(index >= 0);
+        if (b.family !== undefined) setMulticoreFamily(wasm.multicore_nsc_set_family, index, b.family);
         // SetRotDt, in place of the derivative of angularVelocity.
         if (b.rotationDt !== undefined) {
             check(Array.isArray(b.rotationDt) && b.rotationDt.length === 4);
@@ -24058,6 +24102,8 @@ export async function createMulticoreSystem(source, {
         },
         // A prescribed pose and velocity of one body for the next step.
         setBody: (index, state) => prescribeMulticoreBody(wasm, wasm.multicore_nsc_set_body, index, state),
+        // UpdateMeshProxy: the triangles of a body, [[a, b, c], ...] in the body frame and added order.
+        setTriangles: (index, triangles) => setMulticoreTriangles(wasm, wasm.multicore_nsc_set_triangles, index, triangles),
         // The link constraints of the next steps: {bodies: [a, b], jacobian:
         // [Cq_a, Cq_b], rhs} with six Jacobian values per body.
         setBilaterals(rows) {
@@ -24119,17 +24165,15 @@ export async function createMulticoreSmcSystem(source, {
         check(Array.isArray(list) && list.length <= 64 && rotation.length === 4);
         const records = list.flatMap(({ type, size = [], position: p = [0, 0, 0], rotation: q = [1, 0, 0, 0], material = {} }) => {
             check(type in shapes && size.length <= 4 && q.length === 4);
-            const {
-                friction = .6, restitution = .4, young = 2e5, poisson = .3, rolling = 0, spinning = 0, adhesion: a = 0,
-                adhesionDmt = 0, adhesionPerko = 0, kn = 2e5, kt = 2e5, gn = 40, gt = 20,
-            } = material;
-            return [shapes[type], ...[0, 1, 2, 3].map(i => size[i] ?? 0), ...vector(p), ...q, friction, restitution, young,
-                poisson, rolling, spinning, a, adhesionDmt, adhesionPerko, kn, kt, gn, gt];
+            return [shapes[type], ...[0, 1, 2, 3].map(i => size[i] ?? 0), ...vector(p), ...q, ...multicoreSmcMaterial(material)];
         });
-        writeVectors(wasm, wasm.mesh_values, [mass, ...vector(inertia), ...vector(products), ...vector(position),
-            ...rotation, ...vector(velocity), ...vector(angularVelocity), fixed ? 1 : 0, collide ? 1 : 0], records);
-        const index = wasm.multicore_smc_system_add_body(list.length);
+        const record = [mass, ...vector(inertia), ...vector(products), ...vector(position), ...rotation, ...vector(velocity),
+            ...vector(angularVelocity), fixed ? 1 : 0, collide ? 1 : 0];
+        const index = b.triangles === undefined
+            ? (writeVectors(wasm, wasm.mesh_values, record, records), wasm.multicore_smc_system_add_body(list.length))
+            : addMulticoreMeshBody(wasm, wasm.multicore_smc_system_add_mesh_body, record, multicoreSmcMaterial(b.material ?? {}), b, list);
         check(index >= 0);
+        if (b.family !== undefined) setMulticoreFamily(wasm.multicore_smc_system_set_family, index, b.family);
         // SetRotDt, in place of the derivative of angularVelocity.
         if (b.rotationDt !== undefined) {
             check(Array.isArray(b.rotationDt) && b.rotationDt.length === 4);
@@ -24156,6 +24200,8 @@ export async function createMulticoreSmcSystem(source, {
             return { contacts: out[0], overflows: out[1], iterations: out[2], residual: out[3], time: out[4], bodies: state };
         },
         setBody: (index, state) => prescribeMulticoreBody(wasm, wasm.multicore_smc_system_set_body, index, state),
+        // UpdateMeshProxy, as for createMulticoreSystem.
+        setTriangles: (index, triangles) => setMulticoreTriangles(wasm, wasm.multicore_smc_system_set_triangles, index, triangles),
         setBilaterals(rows) {
             writeVectors(wasm, wasm.mesh_values, bilateralRecords(rows));
             check(wasm.multicore_smc_system_bilaterals(rows.length));

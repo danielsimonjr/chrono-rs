@@ -26,6 +26,8 @@ const SHAPE: usize = 20;
 /// of the geometry and 13 of the material.
 const SMC_SHAPE: usize = 25;
 const GEOMETRY: usize = 12;
+/// Material values of an NSC shape record.
+const NSC_MATERIAL: usize = SHAPE - GEOMETRY;
 /// Values of one row of [`multicore_nsc_bilaterals`].
 const BILATERAL: usize = 15;
 const MAX_SHAPES: usize = 64;
@@ -197,24 +199,174 @@ pub extern "C" fn multicore_nsc_add_body(shapes: usize) -> i32 {
         let body = body(b)?;
         let mut list = Vec::with_capacity(shapes);
         for r in rest.as_chunks::<SHAPE>().0 {
-            let m = &r[GEOMETRY..];
-            if !m.iter().all(|&x| material_value(x)) {
-                return None;
-            }
-            let mut material = ContactMaterialNsc::default();
-            material.friction.set_friction(m[0] as f32);
-            material.cohesion = m[1] as f32;
-            material.compliance = m[2] as f32;
-            material.compliance_t = m[3] as f32;
-            material.friction.rolling_friction = m[4] as f32;
-            material.friction.spinning_friction = m[5] as f32;
-            material.compliance_rolling = m[6] as f32;
-            material.compliance_spinning = m[7] as f32;
-            list.push((shape(r)?, material));
+            list.push((shape(r)?, nsc_material(&r[GEOMETRY..])?));
         }
         SYSTEM.with_borrow_mut(|slot| slot.as_mut()?.add_body(body, &list))
     });
     added.map_or(-1, |i| i as i32)
+}
+
+// The NSC material of a shape record: friction, cohesion, compliance,
+// tangential compliance, rolling and spinning friction, rolling and
+// spinning compliance.
+fn nsc_material(m: &[f64]) -> Option<ContactMaterialNsc> {
+    if m.len() != NSC_MATERIAL || !m.iter().all(|&x| material_value(x)) {
+        return None;
+    }
+    let mut material = ContactMaterialNsc::default();
+    material.friction.set_friction(m[0] as f32);
+    material.cohesion = m[1] as f32;
+    material.compliance = m[2] as f32;
+    material.compliance_t = m[3] as f32;
+    material.friction.rolling_friction = m[4] as f32;
+    material.friction.spinning_friction = m[5] as f32;
+    material.compliance_rolling = m[6] as f32;
+    material.compliance_spinning = m[7] as f32;
+    Some(material)
+}
+
+// The SMC material of a shape record (see multicore_smc_system_add_body).
+fn smc_material(m: &[f64]) -> Option<ContactMaterialSmc> {
+    if m.len() != SMC_SHAPE - GEOMETRY || !m.iter().all(|&x| material_value(x)) {
+        return None;
+    }
+    let f = |x: f64| x as f32;
+    let mut material = ContactMaterialSmc::default();
+    material.friction.set_friction(f(m[0]));
+    material.friction.restitution = f(m[1]);
+    material.young_modulus = f(m[2]);
+    material.poisson_ratio = f(m[3]);
+    material.friction.rolling_friction = f(m[4]);
+    material.friction.spinning_friction = f(m[5]);
+    material.constant_adhesion = f(m[6]);
+    material.adhesion_mult_dmt = f(m[7]);
+    material.adhesion_s_perko = f(m[8]);
+    [material.kn, material.kt, material.gn, material.gt] = [f(m[9]), f(m[10]), f(m[11]), f(m[12])];
+    Some(material)
+}
+
+/// Triangles of a mesh body: at most this many per body.
+const MAX_MESH_TRIANGLES: usize = 4096;
+
+// The triangles of 9 values each (three vertices in the body frame).
+fn triangles(d: &[f64]) -> Vec<[Vec3; 3]> {
+    d.as_chunks::<9>()
+        .0
+        .iter()
+        .map(|t| [v3(&t[0..]), v3(&t[3..]), v3(&t[6..])])
+        .collect()
+}
+
+// The body, material and triangles of a mesh body record.
+fn mesh_body<M>(
+    count: usize,
+    material_len: usize,
+    material: impl Fn(&[f64]) -> Option<M>,
+) -> Option<(RigidBody, Vec<(ShapeInstance, M)>)> {
+    if count == 0 || count > MAX_MESH_TRIANGLES {
+        return None;
+    }
+    DATA.with_borrow(|d| {
+        if d.len() != BODY + material_len + 9 * count {
+            return None;
+        }
+        let body = body(&d[..BODY])?;
+        let m = material(&d[BODY..BODY + material_len])?;
+        let shape = ShapeInstance {
+            shape: ModelShape::TriangleMesh(triangles(&d[BODY + material_len..])),
+            position: Vec3::ZERO,
+            rotation: Quat::IDENTITY,
+        };
+        Some((body, vec![(shape, m)]))
+    })
+}
+
+/// Add one body with a triangle mesh (`ChCollisionShapeTriangleMesh`, one
+/// triangle shape per face, as the proxies of
+/// `ChVehicleCosimTerrainNodeGranularOMP::CreateMeshProxy`): DATA holds the
+/// body record of [`multicore_nsc_add_body`], the 8 material values of its
+/// shape records, then 9 values per triangle (three vertices in the body
+/// frame). Returns the body index, or -1 with nothing added for no or more
+/// than 4096 triangles or a record that `multicore_nsc_add_body` refuses.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_add_mesh_body(triangles: usize) -> i32 {
+    mesh_body(triangles, NSC_MATERIAL, nsc_material)
+        .and_then(|(body, list)| {
+            SYSTEM.with_borrow_mut(|slot| slot.as_mut()?.add_body(body, &list))
+        })
+        .map_or(-1, |i| i as i32)
+}
+
+/// [`multicore_nsc_add_mesh_body`] for the smooth-contact system, with the
+/// 13 material values of [`multicore_smc_system_add_body`].
+#[no_mangle]
+pub extern "C" fn multicore_smc_system_add_mesh_body(triangles: usize) -> i32 {
+    mesh_body(triangles, SMC_SHAPE - GEOMETRY, smc_material)
+        .and_then(|(body, list)| SMC.with_borrow_mut(|slot| slot.as_mut()?.add_body(body, &list)))
+        .map_or(-1, |i| i as i32)
+}
+
+/// `UpdateMeshProxy`: move the `count` triangle shapes of body `index`
+/// before the next step, DATA holding 9 values per triangle (three vertices
+/// relative to the body frame) in the order the body added them. False,
+/// with nothing changed, without the body, for another triangle count than
+/// the body has, or for a vertex that is not finite or a degenerate
+/// triangle.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_set_triangles(index: usize, count: usize) -> bool {
+    let Some(t) = triangle_data(count) else {
+        return false;
+    };
+    SYSTEM.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .is_some_and(|sys| sys.set_body_triangles(index, &t))
+    })
+}
+
+/// [`multicore_nsc_set_triangles`] for the smooth-contact system.
+#[no_mangle]
+pub extern "C" fn multicore_smc_system_set_triangles(index: usize, count: usize) -> bool {
+    let Some(t) = triangle_data(count) else {
+        return false;
+    };
+    SMC.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .is_some_and(|sys| sys.set_body_triangles(index, &t))
+    })
+}
+
+fn triangle_data(count: usize) -> Option<Vec<[Vec3; 3]>> {
+    if count > MAX_MESH_TRIANGLES {
+        return None;
+    }
+    DATA.with_borrow(|d| (d.len() == 9 * count).then(|| triangles(d)))
+}
+
+/// `SetFamily` and `SetFamilyMask` of the collision model of body `index`:
+/// the family group bits (family k is bit k) and mask of all its shapes.
+/// False, with nothing changed, without the body or for a body without
+/// shapes.
+#[no_mangle]
+pub extern "C" fn multicore_nsc_set_family(index: usize, family: u32, mask: u32) -> bool {
+    let (Ok(f), Ok(m)) = (i16::try_from(family), i16::try_from(mask)) else {
+        return false;
+    };
+    SYSTEM.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .is_some_and(|sys| sys.collision_mut().set_family(index, f, m))
+    })
+}
+
+/// [`multicore_nsc_set_family`] for the smooth-contact system.
+#[no_mangle]
+pub extern "C" fn multicore_smc_system_set_family(index: usize, family: u32, mask: u32) -> bool {
+    let (Ok(f), Ok(m)) = (i16::try_from(family), i16::try_from(mask)) else {
+        return false;
+    };
+    SMC.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .is_some_and(|sys| sys.collision_mut().set_family(index, f, m))
+    })
 }
 
 fn v3(s: &[f64]) -> Vec3 {
@@ -728,24 +880,7 @@ pub extern "C" fn multicore_smc_system_add_body(shapes: usize) -> i32 {
         let body = body(b)?;
         let mut list = Vec::with_capacity(shapes);
         for r in rest.as_chunks::<SMC_SHAPE>().0 {
-            let m = &r[GEOMETRY..];
-            if !m.iter().all(|&x| material_value(x)) {
-                return None;
-            }
-            let f = |x: f64| x as f32;
-            let mut material = ContactMaterialSmc::default();
-            material.friction.set_friction(f(m[0]));
-            material.friction.restitution = f(m[1]);
-            material.young_modulus = f(m[2]);
-            material.poisson_ratio = f(m[3]);
-            material.friction.rolling_friction = f(m[4]);
-            material.friction.spinning_friction = f(m[5]);
-            material.constant_adhesion = f(m[6]);
-            material.adhesion_mult_dmt = f(m[7]);
-            material.adhesion_s_perko = f(m[8]);
-            [material.kn, material.kt, material.gn, material.gt] =
-                [f(m[9]), f(m[10]), f(m[11]), f(m[12])];
-            list.push((shape(r)?, material));
+            list.push((shape(r)?, smc_material(&r[GEOMETRY..])?));
         }
         SMC.with_borrow_mut(|slot| slot.as_mut()?.add_body(body, &list))
     });

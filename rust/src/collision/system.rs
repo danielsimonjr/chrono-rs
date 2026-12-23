@@ -334,6 +334,46 @@ impl CollisionSystem {
         &self.shapes
     }
 
+    /// Move the triangle shapes of `body`: the vertices of each, relative to
+    /// the body frame, in the order the body added them (the writes into
+    /// `shape_data.triangle_rigid` of
+    /// `ChVehicleCosimTerrainNodeGranularOMP::UpdateMeshProxy`, which moves a
+    /// mesh between steps). False, with nothing changed, when the body has
+    /// another number of triangle shapes, or for a vertex that is not
+    /// finite or a degenerate triangle.
+    pub fn set_body_triangles(&mut self, body: usize, triangles: &[[Vec3; 3]]) -> bool {
+        let slots: Vec<usize> = (0..self.shapes.len())
+            .filter(|&i| self.shapes[i].body == body && self.shapes[i].kind == ShapeType::Triangle)
+            .collect();
+        let valid_triangle = |t: &[Vec3; 3]| {
+            valid(&ConvexBody {
+                shape: ConvexShape::Triangle(*t),
+                position: Vec3::ZERO,
+                rotation: Quat::IDENTITY,
+            })
+        };
+        if slots.len() != triangles.len() || !triangles.iter().all(valid_triangle) {
+            return false;
+        }
+        for (&i, t) in slots.iter().zip(triangles) {
+            let s = &mut self.shapes[i];
+            [s.a, s.b, s.c] = *t;
+        }
+        true
+    }
+
+    /// `SetFamily` and `DisallowCollisionsWith` of the model of `body`: the
+    /// family group bits and mask of all its shapes (family k is bit k). False,
+    /// with nothing changed, for a body without shapes.
+    pub fn set_family(&mut self, body: usize, family: i16, mask: i16) -> bool {
+        let mut found = false;
+        for s in self.shapes.iter_mut().filter(|s| s.body == body) {
+            (s.family, s.mask) = (family, mask);
+            found = true;
+        }
+        found
+    }
+
     /// Hull points of all models (`convex_rigid`).
     pub fn convex_points(&self) -> &[Vec3] {
         &self.convex

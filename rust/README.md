@@ -2666,6 +2666,27 @@ second term in Eigen packets (`mbd_matrix::eigen_mul_packed`). Rows of
 shafts, motors and the other link families are not part of the port. A step
 takes at most 4096 links and 16384 rows.
 
+### Multicore moving meshes
+
+`SystemNsc::set_body_triangles` and `SystemSmc::set_body_triangles`
+(`CollisionSystem::set_body_triangles`) move the triangle shapes of a body
+between steps: the vertices of each, relative to the body frame, in the
+order the body added them. They are the writes into
+`shape_data.triangle_rigid` with which
+`ChVehicleCosimTerrainNodeGranularOMP::UpdateMeshProxy` moves a tire mesh:
+one proxy body per triangle (`CreateMeshProxy`), set to the centroid, the
+identity rotation and the mean vertex velocity with `body_mut`, its
+vertices relative to the centroid. `CollisionSystem::set_family` gives the
+proxies their family (`SetFamily`, `DisallowCollisionsWith`). The [C++
+comparison](tests/multicore_mesh_proxy.rs) replays 60 compiled steps of a
+rising mesh of 8 triangles under three falling spheres, with free proxies
+in the NSC system and fixed ones in the SMC system, bit for bit natively
+and through `createMulticoreSystem` and `createMulticoreSmcSystem` in Wasm
+(bodies with `triangles` and `material` in place of shapes, `family`, and
+`setTriangles`). A mesh body holds at most 4096 triangles in Wasm. Moving
+a body to another triangle count, a vertex that is not finite or a
+degenerate triangle is refused with the mesh unchanged.
+
 ### Multicore particle containers
 
 `multicore_contact::particles::ParticleContainer` is the

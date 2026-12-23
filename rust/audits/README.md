@@ -70,7 +70,7 @@ item or a test that never names the item.
 | [ChCollisionSystemBullet.h](ChCollisionSystemBullet.h.tsv) | 23 | 9 | 11 | 11 | 2 |
 | [ChCollisionUtilsBullet.h](ChCollisionUtilsBullet.h.tsv) | 12 | 0 | 0 | 0 | 2 |
 | [ChBroadphase.h](ChBroadphase.h.tsv) | 7 | 1 | 1 | 1 | 0 |
-| [ChCollisionData.h](ChCollisionData.h.tsv) | 47 | 4 | 4 | 4 | 7 |
+| [ChCollisionData.h](ChCollisionData.h.tsv) | 47 | 4 | 4 | 4 | 9 |
 | [ChCollisionModelMulticore.h](ChCollisionModelMulticore.h.tsv) | 12 | 2 | 2 | 2 | 3 |
 | [ChCollisionSystemMulticore.h](ChCollisionSystemMulticore.h.tsv) | 36 | 13 | 13 | 13 | 1 |
 | [ChCollisionUtils.h](ChCollisionUtils.h.tsv) | 61 | 12 | 12 | 12 | 39 |
@@ -1442,7 +1442,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 27821 | 10671 | 12437 | 11946 | 2453 |
+| **All reviewed declarations** | 27821 | 10671 | 12437 | 11946 | 2455 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
