@@ -2128,7 +2128,10 @@ the C++ eigensolvers take, as `ChModalAnalysis::GetRequests` does
 eigenvalues closest to `-(2π frequency)²`, rigid-body modes included.
 Overlapping requests return each mode once. The [test](tests/modal_krylov.rs)
 finds the upper mode of a two-mass chain from a request at `√3 / 2π` Hz with
-the three solvers.
+the three solvers. Requests were in rad/s before: divide an older request
+frequency by 2π. [modal-analysis-hz](tests/modal_analysis_hz.rs) solves the
+matrices of a real assembly with the Hz spans of a compiled
+`ChModalAnalysisUndamped` and finds its modes.
 
 The result holds eigenvalues and vectors as `[re, im]` pairs, by
 increasing `|λ|`. A vector holds the positions, then the multipliers
