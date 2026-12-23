@@ -32,11 +32,12 @@ const laws = [
         },
         z: space,
     }),
-    await createPositionLine(module, { line: segment, space }),
-    await createPositionLine(module, { line }),
-    await createPositionLine(module, { line, space }),
-    await createPositionLine(module, { line: scaled, space: t => [1 - t, -1, 0] }),
-    await createPositionLine(module, { line: circle, space: t => [0.125 + 0.75 * t, 0.75, 0] }),
+    // The table holds the compiled ChFunctionPositionLine::GetLinAcc (ChFunctionPositionLine.cpp:62-73).
+    await createPositionLine(module, { line: segment, space, compiledQuirks: true }),
+    await createPositionLine(module, { line, compiledQuirks: true }),
+    await createPositionLine(module, { line, space, compiledQuirks: true }),
+    await createPositionLine(module, { line: scaled, space: t => [1 - t, -1, 0], compiledQuirks: true }),
+    await createPositionLine(module, { line: circle, space: t => [0.125 + 0.75 * t, 0.75, 0], compiledQuirks: true }),
     await createPositionFunction(module, t => [t * t * t, 0.5 - t * t, t + 0.25]),
 ];
 
@@ -58,9 +59,32 @@ const regular = laws[2].evaluate(0.5), retimed = laws[3].evaluate(0.5);
 assert.notDeepEqual(retimed.position, regular.position);
 assert.notDeepEqual(retimed.velocity, regular.velocity);
 assert.deepEqual(retimed.acceleration, regular.acceleration);
+// By default the acceleration is p''(u) u'^2 + p'(u) u'': against the closed form of the cubic (the Bezier curve of
+// its points), exact up to the roundoff of the second difference, 1e-16 / 1e-8 (core_position.rs).
+const TOLERANCE = 1e-7;
+const bezier = u => {
+    const v = 1 - u, p = points;
+    const mix = (w) => [0, 1, 2].map(k => w.reduce((sum, wi, i) => sum + wi * p[i][k], 0));
+    return [mix([v ** 3, 3 * v * v * u, 3 * v * u * u, u ** 3]),
+        mix([-3 * v * v, 3 * v * v - 6 * v * u, 6 * v * u - 3 * u * u, 3 * u * u]),
+        mix([6 * v, -12 * v + 6 * u, 6 * v - 12 * u, 6 * u])];
+};
+const motion = await createPositionLine(module, { line, space });
+const unit = await createPositionLine(module, { line });
+for (let k = 1; k < 16; k++) {
+    const t = k / 16, [u, du, ddu] = space(t), [, dp, ddp] = bezier(u);
+    const expected = [0, 1, 2].map(i => ddp[i] * du * du + dp[i] * ddu);
+    const a = motion.evaluate(t).acceleration;
+    assert.ok(a.every((v, i) => Math.abs(v - expected[i]) < TOLERANCE), `${t}: ${a} vs ${expected}`);
+    assert.ok(laws[3].evaluate(t).acceleration.some((v, i) => Math.abs(v - expected[i]) > 0.1));
+    assert.deepEqual(unit.evaluate(t).acceleration, laws[2].evaluate(t).acceleration);
+}
+const straight = (await createPositionLine(module, { line: segment, space })).evaluate(0.5).acceleration;
+assert.ok(straight.every((v, i) => Math.abs(v - [-4, 3, 0.5][i] * space(0.5)[2]) < TOLERANCE));
 const arc = await createPositionLine(module, { line: circle });
 assert.deepEqual(arc.position(0), [1, 0, 0]);
 assert.throws(() => arc.evaluate(0), RangeError); // Central difference leaves the curve domain.
+await assert.rejects(createPositionLine(module, { line, compiledQuirks: 1 }), RangeError);
 for (const factory of [createPositionLine, createPositionXYZ]) {
     const rest = await factory(module);
     assert.deepEqual(rest.evaluate(1), { position: [0, 0, 0], velocity: [0, 0, 0], acceleration: [0, 0, 0] });

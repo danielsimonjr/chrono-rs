@@ -342,7 +342,11 @@ fn run_piston(
     grid: Option<SurfaceGrid>,
 ) -> usize {
     DATA.with_borrow_mut(|data| {
-        if moving == 0 || moving > data.len() / 3 || !data.len().is_multiple_of(3) {
+        if moving == 0
+            || moving > data.len() / 3
+            || data.len() / 3 > crate::bce::MAX_MARKERS
+            || !data.len().is_multiple_of(3)
+        {
             return 0;
         }
         let mut points = Vec::new();
