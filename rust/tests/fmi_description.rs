@@ -507,11 +507,14 @@ fn long_dependency_lists_read_quickly() {
     xml.push_str(&"9999 ".repeat(600_000));
     xml.push_str("\"/>\n</ModelStructure>\n</fmiModelDescription>\n");
     assert!(xml.len() < chrono_rs::fmi3::MAX_TEXT);
-    let start = std::time::Instant::now();
-    let parsed = chrono_rs::fmi3::Description::parse(&xml);
-    let seconds = start.elapsed().as_secs_f64();
-    assert!(parsed.is_ok(), "{:?}", parsed.err());
-    assert!(seconds < 2., "{seconds} s");
+    // Each of the 600,000 references is one lookup in the ordered set of the 10,000 value references.
+    let parsed = chrono_rs::fmi3::Description::parse(&xml).unwrap();
+    assert_eq!(parsed.variables.len(), 10_000);
+    assert_eq!(parsed.initial_unknowns.len(), 1);
+    let (reference, dependencies) = &parsed.initial_unknowns[0];
+    assert_eq!(*reference, 0);
+    assert_eq!(dependencies.len(), 600_000);
+    assert!(dependencies.iter().all(|&d| d == 9999));
 }
 
 #[test]

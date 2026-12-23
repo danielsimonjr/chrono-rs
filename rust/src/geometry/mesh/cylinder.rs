@@ -595,7 +595,7 @@ mod indexed_tests {
             assert!((c.point_b.z - 0.125).abs() < 1e-10);
             // The support is unique only between the two flat orientations.
             let local = pose.inverse_transform_point(c.point_b);
-            let radial = local.x.hypot(local.y);
+            let radial = crate::math::hypot(local.x, local.y);
             assert!(radial <= 1. + 1e-10 && local.z.abs() <= 0.5 + 1e-10);
             if step > 0 {
                 assert!((local.x - 1.).abs() < 1e-10);

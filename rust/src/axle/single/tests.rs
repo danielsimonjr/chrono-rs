@@ -103,7 +103,7 @@ fn moving_mount_mirrors_arms_but_both_kingpins_point_up() {
         ));
         let shock = world.spring_state(axle.shocks[i]).unwrap();
         assert!(shock.velocity.abs() < 1e-10);
-        let length = 0.11_f64.hypot(0.355);
+        let length = crate::math::hypot(0.11_f64, 0.355);
         assert!((shock.length - length).abs() < 1e-10);
         assert!((shock.force - 300000. * (0.3717 - length)).abs() < 1e-7);
     }

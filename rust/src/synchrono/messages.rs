@@ -33,6 +33,7 @@ const AGENT_DESCRIPTION: u8 = 2;
 const SPAT_STATE: u8 = 3;
 const MAP_STATE: u8 = 4;
 const TERRAIN_STATE: u8 = 5;
+const APPROACH_STATE: u8 = 6;
 const SIMULATION_STATE: u8 = 7;
 // SynFlatBuffers::Agent::Type
 const WHEELED_STATE: u8 = 1;
@@ -51,7 +52,7 @@ pub enum MessageError {
     /// The buffer is not a valid SynFlatBuffers buffer.
     Malformed,
     /// A valid buffer with a message type that SynMessageFactory does not
-    /// accept (for example a top-level Approach state).
+    /// accept (a top-level Approach state only with `compiled_quirks`).
     Unsupported,
 }
 
@@ -305,7 +306,7 @@ pub struct ApproachLane {
     pub control_points: Vec<[f64; 3]>,
 }
 
-/// SynApproachMessage. It travels only inside a [MapState].
+/// SynApproachMessage: inside a [MapState], or alone as [Payload::Approach].
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ApproachState {
     pub time: f64,
@@ -373,6 +374,8 @@ pub enum Payload {
     Scm(ScmState),
     Spat(SpatState),
     Map(MapState),
+    /// SynApproachMessage sent alone (Type_Approach_State).
+    Approach(ApproachState),
     /// SynSimulationMessage: `quit` is `m_quit_sim`.
     Simulation {
         quit: bool,
@@ -669,6 +672,15 @@ fn encode_payload(b: &mut Builder, e: &Envelope) -> Option<Offset> {
             let body = map_state(b, m);
             message(b, MAP_STATE, body, source, destination)
         }
+        Payload::Approach(a) => {
+            if a.lanes.len() > MAX_ITEMS
+                || a.lanes.iter().any(|l| l.control_points.len() > MAX_ITEMS)
+            {
+                return None;
+            }
+            let body = approach_state(b, a);
+            message(b, APPROACH_STATE, body, source, destination)
+        }
         Payload::Simulation { quit } => {
             let start = b.start_table();
             b.add_bool(4, *quit);
@@ -823,7 +835,7 @@ fn read_scm(t: &Table) -> Option<ScmState> {
     })
 }
 
-fn decode_message(m: &Table) -> Result<Envelope, MessageError> {
+fn decode_message(m: &Table, compiled_quirks: bool) -> Result<Envelope, MessageError> {
     use MessageError::{Malformed as Bad, Unsupported};
     let tag = m.u8_or(4, 0).ok_or(Bad)?;
     let source = key(m, 8).ok_or(Bad)?;
@@ -930,6 +942,7 @@ fn decode_message(m: &Table) -> Result<Envelope, MessageError> {
             let scm = value.table(6).ok_or(Bad)?.ok_or(Bad)?;
             Payload::Scm(read_scm(&scm).ok_or(Bad)?)
         }
+        APPROACH_STATE if !compiled_quirks => Payload::Approach(read_approach(&value).ok_or(Bad)?),
         SIMULATION_STATE => Payload::Simulation {
             quit: value.u8_or(4, 0).ok_or(Bad)? != 0,
         },
@@ -943,9 +956,21 @@ fn decode_message(m: &Table) -> Result<Envelope, MessageError> {
 }
 
 /// SynFlatBuffersManager::ProcessBuffer: decode a size-prefixed buffer.
-/// The C++ factory throws for a top-level Approach state and for any other
-/// unknown type. This returns [MessageError::Unsupported] for them.
+/// An unknown type is [MessageError::Unsupported], as the C++ factory throws.
+/// A top-level Approach state decodes as SynApproachMessage::ConvertFromFlatBuffers
+/// reads it; see [decode_buffer_with].
 pub fn decode_buffer(data: &[u8]) -> Result<Vec<Envelope>, MessageError> {
+    decode_buffer_with(data, false)
+}
+
+/// [decode_buffer]; with `compiled_quirks` a top-level Approach state is
+/// [MessageError::Unsupported]: SynMessageFactory::GenerateMessage has no
+/// branch for Type_Approach_State (SynMessageFactory.cpp:86) and throws,
+/// although SynApproachMessage writes and reads that type.
+pub fn decode_buffer_with(
+    data: &[u8],
+    compiled_quirks: bool,
+) -> Result<Vec<Envelope>, MessageError> {
     if data.len() > MAX_BYTES {
         return Err(MessageError::Malformed);
     }
@@ -958,7 +983,7 @@ pub fn decode_buffer(data: &[u8]) -> Result<Vec<Envelope>, MessageError> {
     (0..list.len)
         .map(|i| {
             let message = root.element_table(list, i).ok_or(MessageError::Malformed)?;
-            decode_message(&message)
+            decode_message(&message, compiled_quirks)
         })
         .collect()
 }

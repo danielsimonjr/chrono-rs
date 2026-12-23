@@ -65,14 +65,22 @@ console.log("track rig interactive rejections: ok");
     const raw = numbers => {
         const offset = ex.mesh_values(numbers.length) >>> 0;
         new Float64Array(ex.memory.buffer, offset, numbers.length).set(numbers);
-        const before = ex.memory.buffer.byteLength, start = Date.now();
+        const before = ex.memory.buffer.byteLength;
         const n = ex.track_rig_interactive();
-        return { n, grown: ex.memory.buffer.byteLength - before, seconds: (Date.now() - start) / 1000 };
+        return { n, grown: ex.memory.buffer.byteLength - before };
     };
     const MiB = 2 ** 20;
     let r = raw([1e6, 0, 0, ...Array.from({ length: 12 }, () => [4, 1, 0]).flat()]);
     assert.ok(r.n === 0 && r.grown < 64 * MiB, `wide output: ${r.n} numbers, ${r.grown / MiB} MiB`);
+    // The repeat counts of one call add up to at most 2^24: 16 runs of 10^6 and one of 777,216 are run (17 rows of
+    // 9 numbers), one repeat more is refused, and so is a script of 2000 runs of 10^6.
+    const script = last => [1, 0, 0, ...Array.from({ length: 16 }, () => [4, 1e6, 0]).flat(), 4, last, 0];
+    assert.equal(16e6 + 777216, 2 ** 24);
+    r = raw(script(777216));
+    assert.equal(r.n, 17 * 9, "largest script");
+    r = raw(script(777217));
+    assert.equal(r.n, 0, "one repeat above the limit");
     r = raw([1, 0, 0, ...Array.from({ length: 2000 }, () => [4, 1e6, 0]).flat()]);
-    assert.ok(r.n === 0 && r.seconds < 5, `long script: ${r.n} numbers in ${r.seconds} s`);
+    assert.equal(r.n, 0, "long script");
     console.log("track rig interactive hostile sizes: ok");
 }

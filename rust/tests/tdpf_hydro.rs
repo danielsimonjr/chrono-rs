@@ -518,10 +518,16 @@ fn long_moving_average_is_refused() {
     };
     o.radiation.smoothing_type = "moving_average".into();
     o.radiation.smoothing_window = 40_000;
-    let start = std::time::Instant::now();
     let e = HydroModel::new(&data, 1, &o).expect_err("refused");
     assert!(e.contains("moving-average"), "{e}");
-    assert!(start.elapsed().as_secs_f64() < 1.);
+    // The bound counts additions: 36 series × 20,000 steps × the odd window. A window of 277 (199,440,000
+    // additions) is the largest accepted, 279 is refused.
+    use chrono_rs::tdpf::hydro::MAX_SMOOTHING_WORK;
+    assert!(36 * steps * 277 <= MAX_SMOOTHING_WORK && 36 * steps * 279 > MAX_SMOOTHING_WORK);
+    o.radiation.smoothing_window = 277;
+    assert!(HydroModel::new(&data, 1, &o).is_ok());
+    o.radiation.smoothing_window = 279;
+    assert!(HydroModel::new(&data, 1, &o).is_err());
     // A short window on the same kernel is accepted.
     o.radiation.smoothing_window = 5;
     assert!(HydroModel::new(&data, 1, &o).is_ok());

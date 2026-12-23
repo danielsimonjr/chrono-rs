@@ -80,6 +80,17 @@ assert.equal(lanes.laneColor(environment, 2, 2, 2), 1);
 // GetProximityToPointCloud: returns below 0.1 intensity are ignored.
 assert.equal(lanes.proximity([[4, 0.5], [2, 0.0999], [3, 0.1], [0, 0]], 10), 3);
 assert.equal(lanes.proximity([], 7), 7);
+// The largest buffer, 2^22 pairs (64 MiB), is read in place: the call stays below 96 MiB of memory.
+{
+    const raw = (await WebAssembly.instantiate(wasm, {})).instance.exports;
+    const n = 2 ** 22;
+    const at = raw.mesh_values(2 * n) >>> 0;
+    const pairs = new Float64Array(raw.memory.buffer, at, 2 * n);
+    for (let i = 0; i < n; i++) pairs.set([10 + i, 0.5], 2 * i);
+    pairs.set([1.25, 0.2], 2 * (n - 1));
+    assert.equal(raw.syn_point_cloud_proximity(100), 1.25);
+    assert.ok(raw.memory.buffer.byteLength < 96 * 2 ** 20, `${raw.memory.buffer.byteLength} bytes`);
+}
 // Rejections: no MAP in a SPAT, an approach that does not exist, bad points.
 assert.throws(() => lanes.findLane(spat, [0, 0, 0]));
 assert.throws(() => lanes.findLane(map, [0, 0, 0], { intersection: 0, approach: 5 }));

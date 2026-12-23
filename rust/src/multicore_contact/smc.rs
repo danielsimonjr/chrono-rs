@@ -164,6 +164,9 @@ pub struct BodyForces {
     pub torque: Vec<Vec3>,
     /// Contacts handled without history because all slots of their body were taken.
     pub overflows: usize,
+    /// The force and torques of each contact, in contact order (`ct_force`
+    /// and `ct_torque` before the sort).
+    pub contacts: Vec<ContactForce>,
 }
 
 fn rotate(v: Vec3, q: Quat) -> Vec3 {
@@ -182,7 +185,7 @@ fn finite(v: Vec3) -> bool {
     v.x.is_finite() && v.y.is_finite() && v.z.is_finite()
 }
 
-fn settings_valid(s: &Settings) -> bool {
+pub(super) fn settings_valid(s: &Settings) -> bool {
     [
         s.characteristic_velocity,
         s.min_slip_velocity,
@@ -588,6 +591,7 @@ pub fn body_forces(
         overflows,
         ..BodyForces::default()
     };
+    out.contacts.clone_from(&forces);
     for (b, f, t) in entries {
         if out.body.last() == Some(&b) {
             let k = out.body.len() - 1;

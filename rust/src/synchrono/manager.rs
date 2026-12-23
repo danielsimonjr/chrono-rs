@@ -33,9 +33,21 @@ pub enum ManagerError {
 }
 
 /// SynAgent: what the manager calls on an agent of this node.
+/// The key of an agent before the manager sets it: SynAgent(AgentKey agent_key
+/// = {0, 0}) (SynAgent.h:45). Its messages carry the default key (-1, -1)
+/// until SetKey, as the C++ messages are built with AgentKey().
+pub const AGENT_START_KEY: AgentKey = AgentKey::new(0, 0);
+
 pub trait Agent {
-    /// The manager sets the key when it adds the agent.
+    /// SynAgent::SetKey: the manager sets the key when it adds the agent; the
+    /// messages of the agent carry it from then on.
     fn set_key(&mut self, key: AgentKey);
+    /// SynAgent::GetKey: [AGENT_START_KEY] until [Agent::set_key].
+    fn key(&self) -> AgentKey;
+    /// SynAgent::GetID: the agent number of the key.
+    fn id(&self) -> i32 {
+        self.key().agent
+    }
     /// SynAgent::Update.
     fn update(&mut self) {}
     /// SynAgent::GatherMessages: the state messages of this step.

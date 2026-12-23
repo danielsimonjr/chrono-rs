@@ -152,4 +152,27 @@ await assert.rejects(solveMulticoreContacts(wasm, { ...base, solver: "pdip" }));
     assert.ok(!dt.some(([i, j]) => i === rowsN - 1 && j === dof - 1));
     await assert.rejects(solveMulticoreContacts(wasm, { ...problem, dt: [...dt, [rowsN - 1, dof - 1, 0]] }));
 }
+// CG past its restart at 100 iterations (multicore-cg-restart.csv): a
+// lattice of spheres of alternating mass, in the rows above.
+{
+    const cg = (await readFile(new URL("multicore-cg-restart.csv", import.meta.url), "utf8"))
+        .trim().split("\n").map(line => line.split(",").map(Number));
+    const mine = tag => cg.filter(r => r[0] === tag);
+    const [head] = mine(0);
+    const problem = {
+        mode: modes[head[2]], dof: head[4], tolSpeed: head[6], contacts: mine(1).map(r => r.slice(3, 7)),
+        dt: mine(2).map(r => r.slice(2, 5)), mInvD: mine(3).map(r => r.slice(2, 5)),
+        e: mine(4).map(r => r[3]), r: mine(4).map(r => r[4]),
+    };
+    assert.deepEqual(mine(5).map(r => r[3]), [100, 101, 150, 400]);
+    for (const row of mine(5)) {
+        const out = await solveMulticoreContacts(wasm, { ...problem, solver: "cg", iterations: row[3] });
+        const expect = row.slice(7);
+        const scale = Math.max(1e-30, ...expect.map(Math.abs));
+        const error = Math.max(...expect.map((v, i) => Math.abs(out.gamma[i] - v))) / scale;
+        assert.ok(error <= TOL, `cg ${row[3]}: ${error}`);
+        worst = Math.max(worst, error);
+        runs++;
+    }
+}
 console.log(`multicore solvers: ${runs} solves, largest relative error ${worst}`);

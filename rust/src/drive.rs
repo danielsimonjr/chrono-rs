@@ -452,7 +452,7 @@ impl Drive {
                 // principal twist about the pivot in chassis coordinates.
                 let delta = first.rotation.conjugate() * second.rotation * neutral.conjugate();
                 let z = self.axis_a.dot(delta.vector());
-                if delta.w.hypot(z) < 1e-12 {
+                if crate::math::hypot(delta.w, z) < 1e-12 {
                     return None;
                 }
                 let angle = if delta.w < 0. || (delta.w == 0. && z < 0.) {

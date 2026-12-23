@@ -25,7 +25,7 @@ pub use frame::Wrench;
 // normalized contact directions and can select a different BB iterate.
 // Use Borges' corrected hypotenuse algorithm with the same operation order
 // on native and Wasm. Scale by powers of two to keep squares in range.
-fn hypot(x: f64, y: f64) -> f64 {
+pub(crate) fn hypot(x: f64, y: f64) -> f64 {
     if !x.is_finite() || !y.is_finite() {
         return x.hypot(y);
     }

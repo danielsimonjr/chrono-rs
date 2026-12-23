@@ -695,6 +695,9 @@ pub fn color(
     seed: u32,
 ) -> Result<Job, Error> {
     let samples = camera.samples().ok_or(Error::Input)?;
+    if camera.denoiser.is_some_and(|d| !d.valid()) {
+        return Err(Error::Input);
+    }
     let lamps = lighting.lamps().ok_or(Error::Input)?;
     if lighting.max_depth > 9 {
         return Err(Error::Size("ray depth"));
@@ -707,9 +710,11 @@ pub fn color(
         far: 1e16,
         seed,
     };
+    // The other integrators run on the CPU only.
     let entry = match camera.integrator {
         Integrator::Legacy => "legacy",
         Integrator::Path => "path",
+        _ => return Err(Error::Input),
     };
     let mut job = Job::new(setup, scene, shot, entry, grid, PIXEL)?;
     // One ray of the job is a pixel. The shader takes the samples of a pixel.
@@ -832,12 +837,14 @@ pub fn color_pixels(camera: &ColorCamera, image: &[f32]) -> Result<Vec<ColorPixe
     let pixel = |row: &[f32; PIXEL]| {
         let v = row.map(f64::from);
         let vector = |i: usize| Vec3::new(v[i], v[i + 1], v[i + 2]);
-        camera.encode(ColorPixel {
+        ColorPixel {
             color: vector(0),
             distance: v[3],
             albedo: vector(4),
             normal: vector(7),
-        })
+        }
     };
-    Ok(rows.iter().map(pixel).collect())
+    camera
+        .finish(rows.iter().map(pixel).collect())
+        .ok_or(Error::NonFinite)
 }

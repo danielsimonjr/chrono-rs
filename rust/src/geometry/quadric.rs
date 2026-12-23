@@ -67,7 +67,7 @@ impl Cone {
                 min: -half,
                 max: half,
             },
-            bounding_radius: r.hypot(h * 0.5),
+            bounding_radius: crate::math::hypot(r, h * 0.5),
             chrono_barycenter: Vec3::ZERO,
             chrono_gyration: Vec3::new(midpoint, midpoint, axial),
         }

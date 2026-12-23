@@ -156,7 +156,9 @@ pub(super) fn trial(
             // Still apply the correction and re-evaluate the endpoint for
             // committed material history and diagnostics.
             let atol = model.options.tolerance;
-            let norm = rhs.iter().fold(0_f64, |r, &x| r.hypot(x / weight));
+            let norm = rhs
+                .iter()
+                .fold(0_f64, |r, &x| crate::math::hypot(r, x / weight));
             converged = checks.check(
                 norm,
                 0.,

@@ -242,7 +242,8 @@ fn inflate_raw(data: &[u8], limit: usize) -> Option<(Vec<u8>, usize)> {
     }
 }
 
-fn adler32(data: &[u8]) -> u32 {
+/// Adler-32 of RFC 1950, the checksum of a zlib stream.
+pub(crate) fn adler32(data: &[u8]) -> u32 {
     let (mut a, mut b) = (1u32, 0u32);
     for chunk in data.chunks(5552) {
         for &byte in chunk {
