@@ -84,6 +84,7 @@ connected-wavefront.csv	connected-wavefront		connected-wavefront.csv
 controller-loop.csv	controller-loop		cpp.csv
 controller-steering.csv	controller-steering		cpp.csv
 optix-integrators.csv	optix-camera		optix-integrators.csv (LD_LIBRARY_PATH=BUILD/lib)
+particle-factory.csv	particle-factory		cpp.csv
 phys-camera.csv	phys-camera		phys-camera.csv
 driveline-initial.csv	driveline-initial		initial.csv
 pitman-solvers.csv	pitman-solvers		pitman-solvers.csv

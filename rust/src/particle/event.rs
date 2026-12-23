@@ -23,7 +23,7 @@ pub enum Trigger {
     },
 }
 
-fn local(frame: Frame, point: Vec3) -> Option<Vec3> {
+pub(super) fn local(frame: Frame, point: Vec3) -> Option<Vec3> {
     if !frame.rotation.is_finite() || frame.rotation.norm() < f64::MIN_POSITIVE {
         return None;
     }
@@ -75,39 +75,48 @@ impl Trigger {
         }
         let a = local(frame, previous)?;
         let b = local(frame, current)?;
-        if a.z <= 0. || b.z > 0. {
-            return Some(None);
-        }
-        // The demo's ChParticleEventFlowInRectangle caches an upper
-        // position only inside a strict margin, and tests the lower one too.
-        if let Some(m) = margin {
-            let near = |p: Vec3| {
-                p.z.abs() < m && p.x.abs() < width * 0.5 + m && p.y.abs() < height * 0.5 + m
-            };
-            if !near(a) || !near(b) {
-                return Some(None);
-            }
-        }
-        // Match Chrono's division order at the strict footprint edges.
-        // Keep the scaled full-segment calculation for uncached detectors
-        // and as a fallback if opposite heights overflow the denominator.
-        let distance = a.z - b.z;
-        let (ta, tb) = if margin.is_some() && distance.is_finite() {
-            (-b.z / distance, a.z / distance)
-        } else {
-            let scale = a.z.max(-b.z);
-            let za = a.z / scale;
-            let zb = -b.z / scale;
-            let sum = za + zb;
-            (zb / sum, za / sum)
-        };
-        let x = a.x * ta + b.x * tb;
-        let y = a.y * ta + b.y * tb;
-        if x.abs() >= width * 0.5 || y.abs() >= height * 0.5 {
-            return Some(None);
-        }
-        Some(Some([0.5 + x / width, 0.5 + y / height]))
+        Some(crossing_local(a, b, [width, height], margin))
     }
+}
+
+/// Crossing of a segment in the axes of the rectangle, near it at both ends.
+pub(super) fn near_crossing(a: Vec3, b: Vec3, size: [f64; 2], margin: f64) -> Option<[f64; 2]> {
+    crossing_local(a, b, size, Some(margin))
+}
+
+fn crossing_local(a: Vec3, b: Vec3, size: [f64; 2], margin: Option<f64>) -> Option<[f64; 2]> {
+    let [width, height] = size;
+    if a.z <= 0. || b.z > 0. {
+        return None;
+    }
+    // The demo's ChParticleEventFlowInRectangle caches an upper
+    // position only inside a strict margin, and tests the lower one too.
+    if let Some(m) = margin {
+        let near =
+            |p: Vec3| p.z.abs() < m && p.x.abs() < width * 0.5 + m && p.y.abs() < height * 0.5 + m;
+        if !near(a) || !near(b) {
+            return None;
+        }
+    }
+    // Match Chrono's division order at the strict footprint edges.
+    // Keep the scaled full-segment calculation for uncached detectors
+    // and as a fallback if opposite heights overflow the denominator.
+    let distance = a.z - b.z;
+    let (ta, tb) = if margin.is_some() && distance.is_finite() {
+        (-b.z / distance, a.z / distance)
+    } else {
+        let scale = a.z.max(-b.z);
+        let za = a.z / scale;
+        let zb = -b.z / scale;
+        let sum = za + zb;
+        (zb / sum, za / sum)
+    };
+    let x = a.x * ta + b.x * tb;
+    let y = a.y * ta + b.y * tb;
+    if x.abs() >= width * 0.5 || y.abs() >= height * 0.5 {
+        return None;
+    }
+    Some([0.5 + x / width, 0.5 + y / height])
 }
 
 /// A running count and total mass of matched particles.
@@ -140,6 +149,17 @@ pub struct MassDistribution {
     bins: BTreeMap<(usize, usize), Stats>,
 }
 
+impl Default for MassDistribution {
+    /// Ten rows and ten columns, as in C++.
+    fn default() -> Self {
+        Self {
+            rows: 10,
+            columns: 10,
+            bins: BTreeMap::new(),
+        }
+    }
+}
+
 impl MassDistribution {
     pub fn new(rows: usize, columns: usize) -> Option<Self> {
         (rows > 0 && columns > 0).then(|| Self {
@@ -167,13 +187,23 @@ impl MassDistribution {
         if !mass.is_finite() || mass <= 0. {
             return None;
         }
-        let Some([u, v]) = trigger.crossing(previous, current, None)? else {
+        let Some(uv) = trigger.crossing(previous, current, None)? else {
             return Some(false);
         };
+        self.add(uv, mass)?;
+        Some(true)
+    }
+
+    /// Add a mass at the fractions `uv` of the rectangle.
+    pub(super) fn add(&mut self, [u, v]: [f64; 2], mass: f64) -> Option<()> {
         let bin = |fraction: f64, size: usize| ((fraction * size as f64) as usize).min(size - 1);
         let key = (bin(u, self.rows), bin(v, self.columns));
-        self.bins.entry(key).or_default().record(mass)?;
-        Some(true)
+        self.bins.entry(key).or_default().record(mass)
+    }
+
+    /// Rows and columns.
+    pub fn shape(&self) -> [usize; 2] {
+        [self.rows, self.columns]
     }
 }
 

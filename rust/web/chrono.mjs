@@ -14768,6 +14768,263 @@ export async function createPhysicalSmcForce(source) {
     };
 }
 
+// The classes of chrono::particlefactory with random creators. All laws and
+// samplers of one factory share a ChRandom stream (Linux libstdc++). A law is
+// a number, { uniform: [min, max] }, { normal: [mean, deviation] },
+// { weibull: [shape, scale] }, { zhang: [average, minimum] } or
+// { continuum: points } and { discrete: points } with [x, y] pairs.
+// Quaternions are wxyz. Creators, sources and processors live as long as
+// the factory: at most 128, 32 and 32.
+export async function createParticleFactory(source, seed = 5489) {
+    const wasm = await instantiate(source);
+    const number = v => { check(typeof v === "number" && Number.isFinite(v)); return v; };
+    const flag = v => { check(typeof v === "boolean"); return Number(v); };
+    const triple = v => { check(v?.length === 3); return Array.from(v, number); };
+    const made = h => { check(h >>> 0 !== 0xffffffff); return h >>> 0; };
+    const write = (...values) => writeVectors(wasm, wasm.mesh_values, ...values);
+    const pose = ({ position = [0, 0, 0], rotation = [1, 0, 0, 0] } = {}) => {
+        check(rotation?.length === 4);
+        return [...triple(position), ...Array.from(rotation, number)];
+    };
+    const setSeed = value => check(wasm.factory_seed(number(value)) === 1);
+    setSeed(seed);
+    const pairs = ["uniform", "normal", "weibull", "zhang"];
+    function law(spec) {
+        if (typeof spec === "number") return check(wasm.factory_law(0, spec, 0) === 1);
+        const [[name, value], ...rest] = Object.entries(spec);
+        check(rest.length === 0 && Array.isArray(value));
+        if (pairs.includes(name)) {
+            check(value.length === 2);
+            return check(wasm.factory_law(1 + pairs.indexOf(name), number(value[0]), number(value[1])) === 1);
+        }
+        check(["continuum", "discrete"].includes(name) && value.length > 0 && value.length <= 1000 &&
+            value.every(p => p?.length === 2));
+        write(value.flat());
+        check(wasm.factory_law(name === "continuum" ? 5 : 6, 0, 0) === 1);
+    }
+
+    const kinds = ["sphere", "box", "cylinder", "convexHull", "spheres"];
+    const callbacks = [];
+    const objects = [];
+    // One particle of the record at d[i], and the index after it.
+    function read(d, i) {
+        const at = n => Array.from(d.subarray(i, i += n));
+        const p = { mass: at(1)[0], inertia: at(6), position: at(3), rotation: at(4), velocity: at(3),
+            angularVelocity: at(3), collides: at(1)[0] === 1, visible: at(1)[0] === 1 };
+        const kind = kinds[at(1)[0]];
+        const trail = at(at(1)[0]);
+        const s = at(at(1)[0]);
+        const vectors = list => Array.from({ length: list.length / 3 }, (_, k) => list.slice(3 * k, 3 * k + 3));
+        p.solid = kind === "sphere" ? { type: kind, radius: s[0] }
+            : kind === "box" ? { type: kind, lengths: s }
+            : kind === "cylinder" ? { type: kind, radius: s[0], height: s[1] }
+            : kind === "spheres" ? { type: kind, radius: s[0], centers: vectors(s.slice(1)) }
+            : { type: kind, vertices: vectors(s.slice(1, 1 + 3 * s[0])), faces: vectors(s.slice(1 + 3 * s[0])) };
+        return [p, trail, i];
+    }
+    const notify = (particle, trail) => trail.forEach(h => callbacks[h]?.(particle, objects[h]));
+
+    function creator(kind, laws, extra = () => ({})) {
+        const h = made(wasm.factory_creator(kind));
+        const set = (field, value) => check(wasm.factory_creator_set(h, field, value) === 1);
+        const self = {
+            handle: h,
+            setAddCollisionShape: on => set(0, flag(on)),
+            setAddVisualizationAsset: on => set(1, flag(on)),
+            // f(particle, creator) after each particle; null removes it.
+            // Mass that it changes does not count in a mixture by mass.
+            registerAddBodyCallback(f) {
+                check(f === null || typeof f === "function");
+                callbacks[h] = f;
+            },
+            // The particle has its center of mass at the pose.
+            generate(at) {
+                write(pose(at));
+                const [particle, trail] = read(geometryResult(wasm, wasm.factory_generate(h)), 0);
+                notify(particle, trail);
+                return particle;
+            },
+            ...extra(h, set),
+        };
+        for (const [name, field] of Object.entries(laws)) {
+            self[name] = spec => {
+                law(spec);
+                check(wasm.factory_creator_law(h, field) === 1);
+            };
+        }
+        objects[h] = self;
+        return self;
+    }
+
+    const setDensityDistribution = 0;
+    const known = c => { check(Number.isInteger(c?.handle) && objects[c.handle] === c); return c.handle; };
+
+    function emitter() {
+        const h = made(wasm.factory_source());
+        let callback = null;
+        const set = (field, value) => check(wasm.factory_source_set(h, field, number(value)) === 1);
+        const state = () => geometryResult(wasm, wasm.factory_source_state(h));
+        const sample = what => Array.from(geometryResult(wasm, wasm.factory_source_sample(h, what)));
+        function velocity(angular, spec) {
+            if (spec === null) return check(wasm.factory_source_velocity(h, angular, 0) === 1);
+            law(spec.modulus ?? 0.1);
+            if (spec.direction !== undefined) write(triple(spec.direction));
+            check(wasm.factory_source_velocity(h, angular, spec.direction === undefined ? 2 : 1) === 1);
+        }
+        return {
+            setParticleCreator: c => check(wasm.factory_source_creator(h, known(c)) === 1),
+            // null for the origin, { rectangle: [width, height] }, { box: lengths },
+            // { segment: [a, b] } or {} for a geometry without a parametrization,
+            // with a position and a rotation. compiled: true ignores that frame
+            // and covers the central half of the box, as the C++ code does.
+            setParticlePositioner(spec) {
+                if (spec === null) {
+                    write();
+                    return check(wasm.factory_source_position(h, 0) === 1);
+                }
+                const { rectangle, box, segment, compiled = false } = spec;
+                check([rectangle, box, segment].filter(v => v !== undefined).length <= 1);
+                if (rectangle) {
+                    check(rectangle.length === 2);
+                    write(Array.from(rectangle, number), pose(spec));
+                    return check(wasm.factory_source_position(h, 1) === 1);
+                }
+                const sizes = box ? triple(box) : segment ? segment.flatMap(triple) : [];
+                write(sizes, pose(spec), [flag(compiled)]);
+                check(wasm.factory_source_position(h, box ? 2 : segment ? 3 : 4) === 1);
+            },
+            // Random alignment (the default) or none.
+            setParticleAligner: on => set(9, flag(on)),
+            // null for zero, or { direction, modulus } with a law for the
+            // signed speed. Without a direction it is random.
+            setParticleVelocity: spec => velocity(0, spec),
+            setParticleAngularVelocity: spec => velocity(1, spec),
+            setFlowControlMode(mode) {
+                check(mode === "particles" || mode === "mass");
+                set(8, Number(mode === "mass"));
+            },
+            getFlowControlMode: () => state()[0] ? "mass" : "particles",
+            setParticlesPerSecond: v => set(0, v),
+            setMassPerSecond: v => set(1, v),
+            setParticleReservoirAmount: v => set(2, v),
+            setUseParticleReservoir: on => set(3, flag(on)),
+            setMassReservoirAmount: v => set(4, v),
+            setUseMassReservoir: on => set(5, flag(on)),
+            particleReservoirAmount: () => state()[3],
+            massReservoirAmount: () => state()[4],
+            setInheritSpeed: on => set(6, flag(on)),
+            setJitterDeclustering: on => set(7, flag(on)),
+            getTotCreatedParticles: () => state()[1],
+            getTotCreatedMass: () => state()[2],
+            samplePosition: () => sample(0),
+            sampleVelocity: () => sample(1),
+            sampleAngularVelocity: () => sample(2),
+            sampleAlignment: () => sample(3),
+            // f(particle, creator) after the callbacks of the creators; null
+            // removes it. The totals and reservoirs keep the generated mass.
+            registerAddBodyCallback(f) {
+                check(f === null || typeof f === "function");
+                callback = f;
+            },
+            // The particles of a step of dt seconds. complete is false when a
+            // particle could not be made or the step passed 4096 particles.
+            emitParticles(dt, { velocity: v = [0, 0, 0], angularVelocity: w = [0, 0, 0], ...frame } = {}) {
+                write(pose(frame), triple(v), triple(w));
+                const d = geometryResult(wasm, wasm.factory_source_emit(h, number(dt)));
+                const particles = [];
+                for (let i = 2, n = 0; n < d[1]; n++) {
+                    const [particle, trail, end] = read(d, i);
+                    i = end;
+                    notify(particle, trail);
+                    callback?.(particle, objects[trail.at(-1)]);
+                    particles.push(particle);
+                }
+                return { particles, complete: d[0] === 1 };
+            },
+        };
+    }
+
+    function processor() {
+        const h = made(wasm.factory_processor());
+        const trigger = (kind, ...values) => {
+            write(...values);
+            check(wasm.factory_processor_trigger(h, kind) === 1);
+        };
+        const events = ["nothing", "remove", "count", "massCount", "massDistribution"];
+        const state = () => geometryResult(wasm, wasm.factory_processor_state(h));
+        const self = {
+            // null, { box: lengths, outside } or { rectangle: [x, y], margin },
+            // with a position and a rotation.
+            setEventTrigger(spec) {
+                if (spec === null) return trigger(0);
+                const { box, rectangle, margin, outside = false } = spec;
+                check((box === undefined) !== (rectangle === undefined));
+                if (box) return trigger(1, triple(box), pose(spec), [flag(outside)]);
+                check(rectangle.length === 2 && (margin === undefined || number(margin) > 0));
+                trigger(2, Array.from(rectangle, number), pose(spec));
+                if (margin !== undefined) self.setMargin(margin);
+            },
+            setMargin: v => trigger(3, [number(v)]),
+            getBox: () => Array.from(state().subarray(0, 3)),
+            setBoxLengths: v => trigger(4, triple(v)),
+            // "nothing", "remove", "count", "massCount" or "massDistribution".
+            setParticleEventProcessor(event, rows = 10, columns = 10) {
+                check(events.includes(event) && Number.isInteger(rows) && Number.isInteger(columns) && rows > 0 && columns > 0);
+                check(wasm.factory_processor_event(h, events.indexOf(event), rows, columns) === 1);
+            },
+            // Bodies { id, position, mass } with ids that stay the same.
+            processParticles(bodies) {
+                check(Array.isArray(bodies) && bodies.length <= 100_000);
+                const values = new Float64Array(5 * bodies.length);
+                bodies.forEach((b, i) => values.set([number(b.id), ...triple(b.position), number(b.mass)], 5 * i));
+                write(values);
+                const [processed, ...ids] = geometryResult(wasm, wasm.factory_processor_run(h));
+                return { processed, ids };
+            },
+            state() {
+                const d = state();
+                const [margin, seen, u, v, count, mass, rows, columns] = d.subarray(3);
+                return { margin, lastIntersectionUV: seen ? [u, v] : null, count, mass,
+                    massDistribution: Array.from({ length: rows }, (_, r) => Array.from(d.subarray(11 + r * columns, 11 + (r + 1) * columns))) };
+            },
+        };
+        return self;
+    }
+
+    return {
+        setSeed, get: () => wasm.factory_draw(),
+        spheres: () => creator(0, { setDensityDistribution, setDiameterDistribution: 1 }),
+        boxes: () => creator(1, { setDensityDistribution, setXsizeDistribution: 1, setSizeRatioYZDistribution: 2, setSizeRatioZDistribution: 3 }),
+        // The axis of the cylinders is local Y.
+        cylinders: () => creator(2, { setDensityDistribution, setDiameterDistribution: 1, setLengthFactorDistribution: 2 }),
+        convexHulls: () => creator(3, { setDensityDistribution, setChordDistribution: 1, setSizeRatioYZDistribution: 2, setSizeRatioZDistribution: 3 },
+            (h, set) => ({ setNpoints: n => set(2, number(n)) })),
+        shavings: () => creator(4, { setDensityDistribution, setDiameterDistribution: 1, setLengthRatioDistribution: 2, setTwistDistributionU: 3, setTwistDistributionV: 4 },
+            (h, set) => ({ setSpheresSpacingFactor: v => set(3, number(v)) })),
+        families: () => creator(5, {}, (h, set) => ({
+            addFamily: (c, probability) => check(wasm.factory_creator_add(h, known(c), number(probability)) === 1),
+            reset: () => set(5, 0),
+            // compiled: true scales again at a repeated call, as the C++ code does.
+            setup: ({ compiled = false } = {}) => set(flag(compiled) ? 7 : 6, 0),
+            setProbabilityMode(mode) {
+                check(mode === "particles" || mode === "mass");
+                set(4, Number(mode === "mass"));
+            },
+            getProbabilityMode: () => geometryResult(wasm, wasm.factory_creator_shares(h))[0] ? "mass" : "particles",
+            getObtainedPercentuals: () => Array.from(geometryResult(wasm, wasm.factory_creator_shares(h)).subarray(1)),
+        })),
+        emitter, processor,
+        // ChParticleRemoverBox.
+        removerBox(lengths, frame = {}, outside = false) {
+            const p = processor();
+            p.setEventTrigger({ ...frame, box: lengths, outside });
+            p.setParticleEventProcessor("remove");
+            return p;
+        },
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
 // The rotational torque functors of ChForceFunctors for a ChLinkRSDA, with
 // the C++ class names, setters and exportJSON text.
 export async function createTorqueFunctors(source) {
