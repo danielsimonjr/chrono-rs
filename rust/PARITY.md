@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 13352 | 2058 | 14604 | 52.2% |
-| Rust items | 10388 | 2063 | 17563 | 62.8% |
-| JavaScript items | 12075 | 2064 | 15875 | 56.8% |
-| Tests | 12278 | 2076 | 15660 | 56.1% |
+| Entries | 13333 | 2058 | 14623 | 52.3% |
+| Rust items | 10375 | 2063 | 17576 | 62.9% |
+| JavaScript items | 12056 | 2064 | 15894 | 56.9% |
+| Tests | 12263 | 2076 | 15675 | 56.1% |
 
 The audits of 1522 headers have 30014 entries.
 <!-- audits:end -->
@@ -430,6 +430,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [track-rig](tests/track-rig.csv) | 352 × 18/19 | The data driver and the road driver of the track test rig on the M113 and M113_RS rig files, one row for each call of Synchronize: time, started and ended flags, throttle, and the displacement and speed of each of five posts | [Rust](tests/track_rig.rs) · [Wasm](tests/track_rig.mjs) | [Generator](../src/tests/rust/track-rig.sh) |
 | [track-rig-interactive](tests/track-rig-interactive.csv) | 366 × 15/17/23 | ChTrackTestRigInteractiveDriver with one, two and five posts and two delays through a script of key actions: post wrap both ways, both clamps of a post and of the throttle, zero, negative and large steps, and synchronize before, at and after the delay | [Rust](tests/track_rig_interactive.rs) · [Wasm](tests/track_rig_interactive.mjs) | [Generator](../src/tests/rust/track-rig-interactive.sh) |
 | [suspension-rig-drivers](tests/suspension-rig-drivers.csv) | 652 × 12/16/18/26 | ChSuspensionTestRigDataDriver on the suspension test tables of the generic, HMMWV, MTV and UAZ rigs and on a table with unsorted rows, steering beyond [-1, 1], extra columns and a row that ends the read, one and two axles, delays 0 and 0.5 s, one row for each call of Synchronize (before and at the delay, knots, the end, the time going back); ChSuspensionTestRigInteractiveDriver with one and three axles through a script of key actions and the clamped setters of the base class | [Rust](tests/suspension_rig_drivers.rs) · [Wasm](tests/suspension_rig_drivers.mjs) | [Generator](../src/tests/rust/suspension-rig-drivers.sh) |
+| [suspension-rig-outputs](tests/suspension-rig-outputs.csv) | 424 × 5/6/9/15/18/19 | The output side of the real ChSuspensionTestRigPlatform and ChSuspensionTestRigPushrod on the HMMWV front rig file, advanced 750 steps: the steps at which SetPlotOutput collects a row, the values of each row and the text of the files of PlotOutput, the cylinders of the posts, sleeves and rods, the properties of the rig terrain and the output flags of the vehicle parts | [Rust](tests/suspension_rig_outputs.rs) · [Wasm](tests/suspension_rig_outputs.mjs) | [Generator](../src/tests/rust/suspension-rig-outputs.sh) |
 | [suspension-test-rig](tests/suspension-test-rig.csv) | 521 × 22/30/37/54 | The real ChSuspensionTestRigPlatform and ChSuspensionTestRigPushrod built from the HMMWV front (both mechanisms), MTV rear (two axles), generic front and UAZ front (no ride height) rig files with the demo tires and advanced with their dynamics: delay, offsets, post layout and start ride height, then per step the steering passed to the vehicle, the inputs kept, the actuator setpoints and rates during and after the ride-height ramp, the wheel travel, the ride height and the terrain under each spindle | [Rust](tests/suspension_test_rig.rs) · [Wasm](tests/suspension_test_rig.mjs) | [Generator](../src/tests/rust/suspension-test-rig.sh) |
 | [mesh-vertex-resistance](tests/mesh-vertex-resistance.csv) | 64 × 43/60/77/94 | NSC rolling and spinning at the concave shared vertex, 122 contacts | [Rust](tests/mesh_vertex_spin.rs) · [Wasm](tests/mesh_vertex_spin.mjs) | [Generator](../src/tests/rust/mesh-vertex-spin.sh) |
 | [mesh-vertex-flat-resistance](tests/mesh-vertex-flat-resistance.csv) | 64 × 43/60/94 | NSC direct couples at the flat three-way seam, 46 contacts | [Rust](tests/mesh_vertex_spin.rs) · [Wasm](tests/mesh_vertex_spin.mjs) | [Generator](../src/tests/rust/mesh-vertex-spin.sh) |

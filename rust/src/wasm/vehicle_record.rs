@@ -14,6 +14,7 @@ use crate::{
         StepClock,
     },
     wheel::Side,
+    wheeled::{RigVisualization, SuspensionRigSpec},
 };
 use std::cell::RefCell;
 
@@ -154,6 +155,18 @@ fn vehicle_operation(car: &mut VehicleRecord, op: &str, a: &Args) -> Option<Valu
                 _ => return None,
             }
         }
+        // The rig file, then the visualization types of the suspension, steering, subchassis, wheel and tire.
+        "configureRig" => {
+            let spec = SuspensionRigSpec::from_json(a.text(0)?)?;
+            let vis = RigVisualization {
+                suspension: a.visualization(1)?,
+                steering: a.visualization(2)?,
+                subchassis: a.visualization(3)?,
+                wheel: a.visualization(4)?,
+                tire: a.visualization(5)?,
+            };
+            spec.configure(car, &vis)?;
+        }
         "setChassisCollide" => car.set_chassis_collide(a.flag(0)?),
         "setWheelCollide" => car.set_wheel_collide(a.flag(0)?),
         "setChassisVehicleCollide" => car.chassis_vehicle_collide = a.flag(0)?,
@@ -222,7 +235,12 @@ fn vehicle_operation(car: &mut VehicleRecord, op: &str, a: &Args) -> Option<Valu
             ]));
         }
         "constraintViolations" => {
-            let groups = car.constraint_violations().into_iter().map(|g| {
+            // With a rig file, those of the tested parts.
+            let groups = match a.0.first() {
+                Some(_) => SuspensionRigSpec::from_json(a.text(0)?)?.constraint_violations(car),
+                None => car.constraint_violations(),
+            };
+            let groups = groups.into_iter().map(|g| {
                 let joints = g.joints.into_iter().map(|(name, v)| {
                     let v = Value::Array(v.into_iter().map(Value::Float).collect());
                     Value::object(vec![("name", Value::Str(name)), ("violations", v)])

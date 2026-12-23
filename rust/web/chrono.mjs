@@ -2246,6 +2246,22 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             return { delay: d[0], offsets: layout.map(a => a[0]),
                 posts: layout.map(a => [a.slice(1, 4), a.slice(4, 7)]), steps: results };
         },
+        // The cylinders that a rig draws, left then right of each axle: { onChassis, ends, radius, color }, in the
+        // frame of the chassis or of the post or rod body.
+        suspensionRigShapes(kind, axles) {
+            const d = suspensionRigScene(wasm, kind, axles, false, []);
+            return Array.from({ length: d.length / 11 }, (_, i) => {
+                const c = d.slice(11 * i, 11 * i + 11);
+                return { onChassis: c[0] === 1, ends: [c.slice(1, 4), c.slice(4, 7)], radius: c[7], color: c.slice(8) };
+            });
+        },
+        // GetProperties of the terrain of a rig at `location` for the post heights [left, right] of each axle in m.
+        // compiledQuirks gives the point at Z = 0, as the C++ class does.
+        suspensionRigTerrain(kind, axles, location, posts, { compiledQuirks = false } = {}) {
+            check(Array.isArray(posts) && posts.length === axles.length && posts.every(p => p?.length === 2));
+            const d = suspensionRigScene(wasm, kind, axles, compiledQuirks, [...vector(location), ...posts.flat()]);
+            return { height: d[0], point: d.slice(1, 4), normal: d.slice(4, 7), friction: d[7] };
+        },
         // Read a SuspensionTestRig JSON file (at most 1 MiB), as the file constructor of
         // ChSuspensionTestRig: { vehicleFile, axles, steerings, subchassis, displacementLimit (m),
         // rideHeight (m, -1 when absent) }.
@@ -2265,6 +2281,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             return { vehicleFile, axles: lists[0], steerings: lists[1], subchassis: lists[2],
                 displacementLimit: d[0], rideHeight: d[1] };
         },
+        // The header line that ChSuspensionTestRigDriver::LogInit writes.
+        suspensionRigLogHeader() { return pathString(wasm, wasm.suspension_rig_log_header()); },
         // The line that ChSuspensionTestRigDriver::Log appends at time in s for the steering and
         // the left and right inputs of each axle (1 to 64 axles), in the default C++ stream format.
         // The columns do not follow the header that LogInit writes, as in Chrono.
@@ -7270,6 +7288,15 @@ export async function createModalEigen(source) {
 }
 
 // The input allocation can grow Wasm memory. Take a view only afterwards.
+function suspensionRigScene(wasm, kind, axles, quirks, query) {
+    check((kind === "platform" || kind === "pushrod") && Array.isArray(axles) && axles.length > 0);
+    writeVectors(wasm, wasm.mesh_values, [kind === "pushrod" ? 1 : 0, quirks ? 1 : 0, axles.length],
+        axles.flatMap(a => [...vector(a.spindles[0]), ...vector(a.spindles[1]), a.tireRadius]), query);
+    const d = Array.from(geometryResult(wasm, wasm.suspension_rig_scene()));
+    check(d.length > 0);
+    return d;
+}
+
 function suspensionRigRows(data, axles, count, head) {
     const width = head + 4 + 4 * axles;
     check(data.length === width * count);
@@ -10940,8 +10967,46 @@ export async function createVehicleRecord(source, initial) {
         checkpointParts() { return run("checkpointParts"); },
         readCheckpoint(text) { return run("readCheckpoint", text); },
         // [{index, side, joints: [{name, violations}]}], side null for a steering mechanism.
-        constraintViolations() { return run("constraintViolations"); },
+        // With the text of a suspension test rig file, those of the tested parts alone.
+        constraintViolations(rig) { return run("constraintViolations", ...(rig === undefined ? [] : [rig])); },
+        // The part of ChSuspensionTestRig::Initialize that acts on the parts, for the text of a rig file: hide the
+        // vehicle, show the tested axles, steering mechanisms and subchassis, and enable their output.
+        configureRig(rig, { suspension = "primitives", steering = "primitives", subchassis = "primitives",
+            wheel = "none", tire = "primitives" } = {}) {
+            run("configureRig", rig, suspension, steering, subchassis, wheel, tire);
+        },
         subsystemTypes({ compiledQuirks = false } = {}) { return run("subsystemTypes", compiledQuirks); },
+    };
+}
+
+// SetPlotOutput and PlotOutput of ChSuspensionTestRig for `axles` tested axles and a step in seconds.
+export async function createSuspensionRigPlot(source, axles, step) {
+    const wasm = await instantiate(source);
+    check(Number.isInteger(axles) && axles > 0 && Number.isFinite(step) && wasm.suspension_rig_plot(axles, step));
+    return {
+        // Whether a row is due after the step that ends at `time`; `started` tells that the driver is past its delay.
+        due(time, started) {
+            check(Number.isFinite(time) && typeof started === "boolean");
+            return wasm.suspension_rig_plot_due(time, started) === 1;
+        },
+        // `samples` holds [left, right] of each axle: { time, input, displacement, actuatorForce, spindle, velocity,
+        // travel, camber (rad), forces, torques } in SI units.
+        collect(samples) {
+            check(Array.isArray(samples) && samples.every(s => s?.length === 2));
+            writeVectors(wasm, wasm.mesh_values, samples.flat().flatMap(s => [s.time, s.input, s.displacement,
+                s.actuatorForce, ...vector(s.spindle), ...vector(s.velocity), s.travel, s.camber, s.forces.length,
+                s.torques.length, ...s.forces, ...s.torques]));
+            check(wasm.suspension_rig_plot_collect());
+        },
+        // [{ name, text }] for the files name_0_L.txt, name_0_R.txt, name_1_L.txt, ...
+        files(name) {
+            check(typeof name === "string");
+            return Array.from({ length: 2 * axles }, (_, i) => {
+                const n = wasm.suspension_rig_plot_text(i);
+                check(n > 0);
+                return { name: `${name}_${i >> 1}_${i % 2 ? "R" : "L"}.txt`, text: n === 1 ? "" : pathString(wasm, n - 1) };
+            });
+        },
     };
 }
 

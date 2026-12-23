@@ -5177,6 +5177,11 @@ rig, its dynamics and the actuator forces are not part of it (see below). In Jav
 `world.suspensionTestRig(kind, axles, steps, options)`, `world.suspensionRigSpec(json)` for a rig
 file and `world.suspensionRigLog(time, steering, left, right)` for the line of
 `ChSuspensionTestRigDriver::Log`, which matches the text of the compiled class;
+`SuspensionRigSpec::configure` (`configureRig` of `createVehicleRecord`) shows the tested
+parts and enables their output. `RigPlot` (`createSuspensionRigPlot`) gives the rows of
+`SetPlotOutput` and the texts of `PlotOutput`; `SuspensionTestRig::shapes` the cylinders of
+the rig and `terrain_sample` its terrain, whose point lies on the post (at Z = 0 with
+`compiled_quirks`, as in C++). `tests/suspension-rig-outputs.csv` compares them.
 `src/tests/rust/suspension-test-rig.sh` advances the real rigs with their dynamics,
 and the input stage matches every number exactly. `tests/suspension_rig_dynamics.rs`
 builds the pushrod rig in `physics::System` (the HMMWV front double wishbone and Pitman
