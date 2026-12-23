@@ -802,3 +802,81 @@ fn sphere_drop_torque_is_about_the_center_of_mass() {
     assert!(error < 1e-9, "{load_torque:?} against {torque:?}");
     assert!((load_force - force).norm() < 1e-9 * force.norm());
 }
+
+/// `FsiDescription::sph_system` (ChParserFsiYAML::CreateFsiSystem) on the SPH wrappers of
+/// `data/yaml/fsi`: the rigid-body cases build their coupled systems and step; the wrappers with
+/// FSI meshes, a frame acceleration or settings that the explicit step lacks are refused with
+/// the reason. sphere_drop: the sphere starts 0.18 m above the free surface and falls freely in
+/// the first steps (no load), with the gravity of the wrapper. Exact up to 1e-12 m/s: the
+/// coupled multibody step with no fluid load is the free fall of the step.
+#[test]
+fn fsi_wrappers_build_their_coupled_systems() {
+    use chrono_rs::mbs_yaml::{fsi::FsiDescription, sph::ReadOptions};
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../data/yaml/fsi");
+    let mut outcomes = Vec::new();
+    for case in std::fs::read_dir(root).unwrap() {
+        let dir = case.unwrap().path();
+        for file in std::fs::read_dir(&dir).unwrap() {
+            let path = file.unwrap().path();
+            let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+            if !name.starts_with("fsi_") {
+                continue;
+            }
+            let folder = dir.to_str().unwrap().to_owned();
+            let read = |n: &str| std::fs::read_to_string(format!("{folder}/{n}")).ok();
+            let text = read(&name).unwrap();
+            let d = FsiDescription::load_with(
+                &text,
+                &read,
+                &folder,
+                &|n| std::path::Path::new(&format!("{folder}/{n}")).exists(),
+                ReadOptions::default(),
+            );
+            let result = match d {
+                Ok(d) => d
+                    .sph_system()
+                    .map(|s| s.fsi.fluid().state().position.len())
+                    .map_err(|e| e.to_string()),
+                Err(e) => Err(e.to_string()),
+            };
+            println!("{name}: {result:?}");
+            outcomes.push((name, result));
+        }
+    }
+    outcomes.sort();
+    let reason = |file: &str| {
+        let (_, r) = outcomes.iter().find(|(n, _)| n == file).unwrap();
+        r.clone().err().unwrap_or_default()
+    };
+    // The multibody builder accepts only centered contact boxes and one sphere or box shape.
+    assert!(reason("fsi_dam_break.yaml").contains("contact 'ground'"));
+    assert!(reason("fsi_baffle_flow.yaml").contains("contact 'baffle1'"));
+    assert!(reason("fsi_cylinder_drop.yaml").contains("contact 'object'"));
+    // DIFUSSION is no shifting method; the compiled parser takes XSPH without a message.
+    assert!(reason("fsi_wave_tank.yaml").contains("DIFUSSION"));
+    for f in ["fsi_flexible_cable_cfd.yaml", "fsi_flexible_cable_crm.yaml"] {
+        assert!(reason(f).contains("FSI meshes"), "{f}");
+    }
+    for f in ["fsi_sphere_decay.yaml", "fsi_sphere_regular_waves.yaml"] {
+        assert!(reason(f).contains("not an SPH fluid"), "{f}");
+    }
+    // sphere_drop builds: the sphere falls freely while it is above the free surface.
+    let d = sphere_drop();
+    let mut s = d.sph_system().unwrap();
+    assert_eq!(s.bodies, [("object".to_owned(), 0)]);
+    assert!(s.removed[0] == 0);
+    assert!(s.system.body(s.ground).unwrap().fixed);
+    let z0 = s.system.body(0).unwrap().position.z;
+    for _ in 0..2 {
+        s.fsi.step(&mut s.system, s.step).unwrap();
+    }
+    let t = 2. * s.step;
+    let b = s.system.body(0).unwrap();
+    assert!(
+        (b.velocity.z - d.gravity.z * t).abs() < 1e-12,
+        "{:?}",
+        b.velocity
+    );
+    assert!(b.position.z < z0);
+    assert_eq!(s.fsi.body_load(0), Some((Vec3::ZERO, Vec3::ZERO)));
+}

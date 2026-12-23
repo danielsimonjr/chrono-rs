@@ -5952,13 +5952,86 @@ export async function createSphRun(source, {
         bodyRows.flat(), shapeRows.flat());
     const markers = wasm.sph_run_create();
     check(markers > 0);
-    const marker = (d, k) => ({
+    return sphRunHandle(wasm, markers);
+}
+
+// The 19 values of a marker in the order of sph_run_state.
+function sphMarker(d, k) {
+    return {
         position: Array.from(d.subarray(k, k + 3)), velocity: Array.from(d.subarray(k + 3, k + 6)),
         rho: d[k + 6], pressure: d[k + 7], viscosity: d[k + 8], code: d[k + 9],
         tauDiag: Array.from(d.subarray(k + 10, k + 13)), tauOff: Array.from(d.subarray(k + 13, k + 16)),
         mcc: Array.from(d.subarray(k + 16, k + 19)),
-    });
-    const markerList = (d, at) => Array.from({ length: (d.length - at) / 19 }, (_, i) => marker(d, at + 19 * i));
+    };
+}
+
+// Write the YAML text of `kind` (0 an SPH fluid file, 1 an FSI wrapper) with the files of `catalog` and build it.
+function sphYamlInput(wasm, kind, label, text, catalog, reference, compiledQuirks) {
+    const field = value => typeof value === "string" && value.length > 0 && !value.includes("\0");
+    check(field(label) && field(text) && field(reference) && catalog && typeof catalog === "object" &&
+        !Array.isArray(catalog) && typeof compiledQuirks === "boolean" && typeof wasm.sph_run_create_yaml === "function");
+    const parts = Object.entries(catalog);
+    // The Wasm reader takes at most 4 MiB of input and 256 files.
+    check(parts.length <= 256 && parts.every(([name, body]) => field(name) && field(body)) &&
+        parts.reduce((sum, [name, body]) => sum + name.length + body.length + 2, text.length + label.length + reference.length + 2)
+            <= 4 * 1024 * 1024);
+    writeText(wasm, [reference, label, text, ...parts.flat()].join("\0"));
+    const markers = wasm.sph_run_create_yaml(kind, compiledQuirks);
+    if (markers < 0) {
+        const n = wasm.sph_run_reason();
+        throw new Error(new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.diagnostic_buffer() >>> 0, n)));
+    }
+    return markers;
+}
+
+// The explicit step of a fluid file of ChParserSphYAML (`SphDescription`, `Problem::from_description` and
+// `Config::from_description` in Rust): `catalog` maps the names of its model and solver files to their texts,
+// `reference` is its folder. Returns the object of createSphRun for the fluid and walls of the file, without bodies.
+// Throws with the reason for a file that the reader rejects or a setting that the step does not have (the Holmes
+// boundary, the Verlet, symplectic and implicit schemes, the variable time step, skipped proximity searches, the
+// consistent discretizations). At most 2^15 markers.
+export async function createSphRunFromYaml(source, label, text, catalog = {}, { reference = ".", compiledQuirks = false } = {}) {
+    const wasm = await instantiate(source);
+    return sphRunHandle(wasm, sphYamlInput(wasm, 0, label, text, catalog, reference, compiledQuirks));
+}
+
+// ChParserFsiYAML::CreateFsiSystem for an SPH fluid with rigid bodies (`FsiDescription::sph_system` in Rust): the
+// multibody model of the wrapper, the explicit SPH step of its fluid file and the ChFsiSystemSPH that couples them
+// (CONCURRENT by default). `catalog` maps the names of the multibody and fluid files to their texts. step(dt) is
+// ChFsiSystem::DoStepDynamics (dt = 0: the step of the wrapper); state() gives the time, the step sizes, each FSI
+// body (multibody index, position, rotation, velocity, angular velocity, and the fluid force and torque of the last
+// exchange) and the markers. Throws with the reason for a wrapper that the readers or the builder refuse.
+export async function createSphFsiFromYaml(source, wrapper, catalog = {}, { reference = ".", compiledQuirks = false } = {}) {
+    const wasm = await instantiate(source);
+    const markers = sphYamlInput(wasm, 1, "fsi.yaml", wrapper, catalog, reference, compiledQuirks);
+    const v3 = (d, k) => Array.from(d.subarray(k, k + 3));
+    return {
+        markers,
+        step(dt = 0) {
+            check(Number.isFinite(dt) && dt >= 0);
+            check(wasm.sph_fsi_step(dt) === 1);
+        },
+        setCouplingScheme(scheme) {
+            check(wasm.sph_fsi_scheme(["concurrent", "sequential"].indexOf(scheme)) === 1);
+        },
+        state() {
+            const d = geometryResult(wasm, wasm.sph_fsi_state());
+            const [time, step, stepCfd, stepMbd, nb, fluid, wall] = d;
+            const bodies = Array.from({ length: nb }, (_, i) => {
+                const k = 7 + 20 * i;
+                return { id: d[k], position: v3(d, k + 1), rotation: Array.from(d.subarray(k + 4, k + 8)),
+                    velocity: v3(d, k + 8), angularVelocity: v3(d, k + 11), force: v3(d, k + 14), torque: v3(d, k + 17) };
+            });
+            const at = 7 + 20 * nb;
+            return { time, step, stepCfd, stepMbd, fluid, wall, bodies,
+                markers: Array.from({ length: (d.length - at) / 19 }, (_, i) => sphMarker(d, at + 19 * i)) };
+        },
+    };
+}
+
+function sphRunHandle(wasm, markers) {
+    const pick = (list, x) => { const i = list.indexOf(x); check(i >= 0); return i; };
+    const markerList = (d, at) => Array.from({ length: (d.length - at) / 19 }, (_, i) => sphMarker(d, at + 19 * i));
     const loads = (d, at, n) => Array.from({ length: n }, (_, i) => ({
         force: Array.from(d.subarray(at + 6 * i, at + 6 * i + 3)), torque: Array.from(d.subarray(at + 6 * i + 3, at + 6 * i + 6)) }));
     return {

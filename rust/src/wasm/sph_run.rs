@@ -5,6 +5,8 @@ use super::{
     sph::publish,
     sph_problem::shape,
 };
+use crate::mbs_yaml::fsi::{FsiDescription, SphFsi};
+use crate::mbs_yaml::sph::{ReadOptions, SphDescription};
 use crate::sph::relocator::DefaultProperties;
 use crate::terrain::crm::CrmTerrain;
 use crate::{
@@ -32,8 +34,14 @@ pub const MAX_SHAPES: usize = 1024;
 /// The system, the record of its last recorded step and, for a moving patch, the terrain.
 type Run = (System, Option<StepRecord>, Option<CrmTerrain>);
 
+/// Largest input of [sph_run_create_yaml] in bytes, and most files that it names.
+pub const MAX_YAML_INPUT: usize = 4 << 20;
+const MAX_YAML_FILES: usize = 256;
+
 thread_local! {
     static RUN: RefCell<Option<Run>> = const { RefCell::new(None) };
+    static FSI: RefCell<Option<SphFsi>> = const { RefCell::new(None) };
+    static REASON: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
 fn v3(a: &[f64]) -> Vec3 {
@@ -228,6 +236,167 @@ pub extern "C" fn sph_run_create() -> i32 {
             RUN.with_borrow_mut(|slot| *slot = Some((s, None, terrain)));
             n
         }
+        None => -1,
+    }
+}
+
+enum Built {
+    Fluid(Box<System>),
+    Coupled(Box<SphFsi>),
+}
+
+// The fluid file of ChParserSphYAML (kind 0) or the FSI wrapper of ChParserFsiYAML (kind 1).
+fn create_yaml(kind: u32, quirks: bool) -> Result<Built, String> {
+    let input = super::geometry::INPUT.with_borrow(Clone::clone);
+    if input.len() > MAX_YAML_INPUT {
+        return Err("the input is larger than 4 MiB".into());
+    }
+    let text = std::str::from_utf8(&input).map_err(|_| "invalid UTF-8".to_owned())?;
+    let mut fields = text.split('\0');
+    let mut next = || fields.next().ok_or_else(|| "missing field".to_owned());
+    let (reference, label, text) = (next()?, next()?, next()?);
+    let parts = super::chassis::read_parts(fields).ok_or_else(|| "invalid file list".to_owned())?;
+    if parts.len() > MAX_YAML_FILES {
+        return Err("more than 256 files".into());
+    }
+    let read = |name: &str| parts.get(name).map(|text| (*text).to_owned());
+    let exists = |name: &str| parts.contains_key(name);
+    let options = ReadOptions {
+        compiled_quirks: quirks,
+    };
+    match kind {
+        0 => {
+            let d = SphDescription::load(label, text, &read, options).map_err(|e| e.to_string())?;
+            let (mut p, props) = Problem::from_description(&d).map_err(|e| format!("{e:?}"))?;
+            let c = Config::from_description(&d, &props).map_err(|e| format!("{e:?}"))?;
+            let (s, _) =
+                System::from_problem(&mut p, c, &props, &[]).map_err(|e| format!("{e:?}"))?;
+            Ok(Built::Fluid(Box::new(s)))
+        }
+        1 => {
+            let d = FsiDescription::load_with(text, &read, reference, &exists, options)
+                .map_err(|e| e.to_string())?;
+            Ok(Built::Coupled(Box::new(
+                d.sph_system().map_err(|e| e.to_string())?,
+            )))
+        }
+        _ => Err("unknown kind".into()),
+    }
+}
+
+/// Build from YAML files: INPUT holds `reference NUL label NUL text`, then `NUL name NUL text`
+/// for every file that the document names (at most 256, 4 MiB in all). Kind 0 reads a fluid
+/// file of `ChParserSphYAML` (`SphDescription`, `Problem::from_description`,
+/// `Config::from_description`) into the system of [sph_run_create], without bodies; kind 1 reads
+/// an FSI wrapper of `ChParserFsiYAML` into the coupled system of `FsiDescription::sph_system`
+/// ([sph_fsi_step], [sph_fsi_state]). `quirks` reads the fluid files with `compiled_quirks`.
+/// Returns the marker count, or -1 (the previous system kept) with the reason for
+/// [sph_run_reason].
+#[no_mangle]
+pub extern "C" fn sph_run_create_yaml(kind: u32, quirks: bool) -> i32 {
+    match create_yaml(kind, quirks) {
+        Ok(Built::Fluid(s)) => {
+            let n = s.state().position.len() as i32;
+            RUN.with_borrow_mut(|slot| *slot = Some((*s, None, None)));
+            n
+        }
+        Ok(Built::Coupled(f)) => {
+            let n = f.fsi.fluid().state().position.len() as i32;
+            FSI.with_borrow_mut(|slot| *slot = Some(*f));
+            n
+        }
+        Err(reason) => {
+            REASON.with_borrow_mut(|r| *r = reason);
+            -1
+        }
+    }
+}
+
+/// Copy the reason of the last refused [sph_run_create_yaml] into INPUT (`diagnostic_buffer`)
+/// and return its length in bytes, 0 when no call was refused.
+#[no_mangle]
+pub extern "C" fn sph_run_reason() -> i32 {
+    super::mesh_io::text(REASON.with_borrow(Clone::clone))
+}
+
+/// Advance the coupled system by `dt` (s), or by the step of its wrapper for `dt` = 0
+/// (`ChFsiSystem::DoStepDynamics`). Returns 1, or -1 without a system or for a failed step
+/// (both phases unchanged).
+#[no_mangle]
+pub extern "C" fn sph_fsi_step(dt: f64) -> i32 {
+    FSI.with_borrow_mut(|slot| {
+        let Some(f) = slot.as_mut() else {
+            return -1;
+        };
+        let h = if dt == 0. { f.step } else { dt };
+        match f.fsi.step(&mut f.system, h) {
+            Ok(()) => 1,
+            Err(_) => -1,
+        }
+    })
+}
+
+/// `SetCouplingScheme` of the coupled system: 0 CONCURRENT, 1 SEQUENTIAL. Returns 1, or -1
+/// without a system or for another value.
+#[no_mangle]
+pub extern "C" fn sph_fsi_scheme(scheme: u32) -> i32 {
+    use crate::fsi::CouplingScheme;
+    let s = match scheme {
+        0 => CouplingScheme::Concurrent,
+        1 => CouplingScheme::Sequential,
+        _ => return -1,
+    };
+    FSI.with_borrow_mut(|slot| match slot.as_mut() {
+        Some(f) => {
+            f.fsi.set_coupling_scheme(s);
+            1
+        }
+        None => -1,
+    })
+}
+
+/// Publish the coupled system: time, co-simulation step, fluid and multibody steps, the number
+/// of FSI bodies, fluid particles and wall markers, then per FSI body its multibody index,
+/// position (m), quaternion, velocity (m/s), angular velocity (rad/s, absolute axes), and the
+/// fluid force (N) and torque (N m, about the center of mass) of the last exchange (20 values),
+/// then 19 values per marker as [sph_run_state]. Returns the number of values, or -1 without a
+/// system.
+#[no_mangle]
+pub extern "C" fn sph_fsi_state() -> i32 {
+    let out = FSI.with_borrow(|slot| {
+        let f = slot.as_ref()?;
+        let fluid = f.fsi.fluid();
+        let a = fluid.state();
+        let n = a.position.len();
+        let mut out = Vec::new();
+        out.try_reserve_exact(7 + 20 * f.bodies.len() + 19 * n)
+            .ok()?;
+        let (cfd, mbd) = f.fsi.step_sizes();
+        out.extend([
+            f.fsi.time(),
+            f.step,
+            cfd,
+            mbd,
+            f.bodies.len() as f64,
+            fluid.num_fluid() as f64,
+            fluid.num_wall() as f64,
+        ]);
+        for (i, &(_, id)) in f.bodies.iter().enumerate() {
+            let b = f.system.body(id)?;
+            let (force, torque) = f.fsi.body_load(i)?;
+            let (p, q, v, w) = (b.position, b.orientation, b.velocity, b.angular_velocity);
+            out.extend([id as f64, p.x, p.y, p.z, q.w, q.x, q.y, q.z, v.x, v.y, v.z]);
+            out.extend([
+                w.x, w.y, w.z, force.x, force.y, force.z, torque.x, torque.y, torque.z,
+            ]);
+        }
+        for i in 0..n {
+            state_values(&mut out, a, i);
+        }
+        Some(out)
+    });
+    match out {
+        Some(v) => publish(v) as i32,
         None => -1,
     }
 }

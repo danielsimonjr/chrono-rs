@@ -8229,6 +8229,19 @@ the body (`InsidePoint(..., m_spacing)` in ChFsiProblemSPH.cpp), so the fluid st
 outer body markers, at the edge of the kernel support of 2h with h = d0, and the load depends on how the lattice
 meets the sphere. A system holds at most 2^15 markers in Wasm.
 
+`createSphRunFromYaml(source, label, text, catalog, { reference, compiledQuirks })` builds the same system from a fluid
+file of ChParserSphYAML and the model and solver files that it names (`Problem::from_description`,
+`Config::from_description`), without bodies, and refuses the settings that the step does not have; on the 0.05 m
+coarsening of sphere_drop it builds the system of `createSphRun` with the settings that the files name exactly.
+`createSphFsiFromYaml(source, wrapper, catalog, ...)` is ChParserFsiYAML::CreateFsiSystem (`FsiDescription::sph_system`
+natively): the multibody model of the wrapper, the explicit step of its fluid file and the coupling of
+`fsi::FsiSystem`, stepped by `step()` with the co-simulation step of the wrapper. Of the SPH wrappers of
+`data/yaml/fsi`, sphere_drop builds; the multibody builder refuses the off-center contact boxes of dam_break and
+baffle_flow and the cylinder of cylinder_drop, the flexible cables need FSI meshes, and wave_tank names the shifting
+method `DIFUSSION`, which ChParserSphYAML turns into XSPH without a message (the reader refuses it unless
+`compiledQuirks` is set). `node sphere-drop.mjs chrono_rs.wasm` in `rust/web` drops the sphere of sphere_drop, coarsened
+to 0.05 m, into its tank and prints the height, speed and fluid force of each coupling step.
+
 With `patch: { buffer, shift, compiledQuirks }` the box is the moving patch of CRMTerrain
 (`CrmTerrain::system` and `synchronize_system` natively), and `synchronize(bodyX)` before a step moves the walls, the
 rear slab of particles and the computational domain ahead of the monitored body. `sph-run` drives a wheel over a

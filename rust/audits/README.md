@@ -784,9 +784,9 @@ item or a test that never names the item.
 | [ChSolverPardisoMKL.h](ChSolverPardisoMKL.h.tsv) | 13 | 10 | 10 | 10 | 0 |
 | [ChApiParsers.h](ChApiParsers.h.tsv) | 3 | 2 | 2 | 2 | 0 |
 | [ChParserOpenSim.h](ChParserOpenSim.h.tsv) | 24 | 11 | 11 | 11 | 2 |
-| [ChParserFsiYAML.h](ChParserFsiYAML.h.tsv) | 17 | 6 | 6 | 6 | 3 |
+| [ChParserFsiYAML.h](ChParserFsiYAML.h.tsv) | 17 | 5 | 5 | 5 | 3 |
 | [ChParserMbsYAML.h](ChParserMbsYAML.h.tsv) | 84 | 29 | 29 | 30 | 32 |
-| [ChParserSphYAML.h](ChParserSphYAML.h.tsv) | 17 | 5 | 5 | 6 | 3 |
+| [ChParserSphYAML.h](ChParserSphYAML.h.tsv) | 17 | 3 | 3 | 4 | 3 |
 | [ChParserTdpfYAML.h](ChParserTdpfYAML.h.tsv) | 13 | 4 | 4 | 5 | 3 |
 | [ChParserVehicleYAML.h](ChParserVehicleYAML.h.tsv) | 15 | 6 | 6 | 6 | 3 |
 | [ChParserWheelRigYAML.h](ChParserWheelRigYAML.h.tsv) | 29 | 9 | 9 | 9 | 9 |
@@ -1262,7 +1262,7 @@ item or a test that never names the item.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 | 0 |
-| **All reviewed declarations** | 25457 | 9905 | 11695 | 11213 | 2266 |
+| **All reviewed declarations** | 25457 | 9902 | 11692 | 11210 | 2266 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

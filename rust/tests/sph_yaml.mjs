@@ -1,0 +1,140 @@
+// Run from the repository root after building the Wasm module. Checks the YAML exports of the explicit SPH step
+// (createSphRunFromYaml, createSphFsiFromYaml) on the files of data/yaml/fsi/sphere_drop, coarsened to a spacing of
+// 0.05 m (the 0.025 m of the files gives 91991 markers, above the 2^15 of a Wasm system):
+// - the fluid file builds the same system as createSphRun with the settings that the file names (Tait, cubic spline,
+//   h = d0, four layers, delta-SPH 0.1, artificial viscosity 0.03, XSPH 0.5, RK2): the markers agree exactly and so
+//   does the state after one step;
+// - the FSI wrapper builds the coupled system (ChParserFsiYAML::CreateFsiSystem): the sphere, lifted as below, starts
+//   0.18 m above the free surface and falls freely in the first coupled steps (velocity g t to 1e-12 m/s, no fluid load), each coupling
+//   step of 1e-3 s taking ten fluid steps of 1e-4 s;
+// - rejected input (an unknown shifting method, a setting the step lacks, the files at their own spacing, more than
+//   4 MiB, a missing file) leaves the previous system as it was, and the memory stays below 96 MiB.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createSphRun, createSphRunFromYaml, createSphFsiFromYaml } from "../web/chrono.mjs";
+
+const source = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
+let memory, exports;
+const instantiate = WebAssembly.instantiate;
+WebAssembly.instantiate = async (...args) => {
+    const result = await instantiate(...args);
+    exports = result.exports ?? result.instance.exports;
+    memory = exports.memory;
+    return result;
+};
+// The raw exports of the last instance: INPUT text and the published values.
+const writeInput = (ex, text) => {
+    const bytes = new TextEncoder().encode(text);
+    const at = ex.input_buffer(bytes.length) >>> 0;
+    new Uint8Array(ex.memory.buffer, at, bytes.length).set(bytes);
+};
+const values = (ex, n) => (assert.ok(n > 0), Array.from(new Float64Array(ex.memory.buffer, ex.output_buffer() >>> 0, n)));
+const folder = new URL("../../data/yaml/fsi/sphere_drop/", import.meta.url);
+const read = async name => readFile(new URL(name, folder), "utf8");
+const files = {};
+for (const name of ["mbs.yaml", "mbs_model.yaml", "mbs_solver.yaml", "sph.yaml", "sph_model.yaml", "sph_solver.yaml"]) {
+    files[name] = await read(name);
+}
+// At 0.05 m the kernel support (2 h = 0.1 m) exceeds the 0.06 m between the sphere and the free surface, so the
+// coarse files also lift the sphere centre from 1.38 m to 1.5 m (a gap of 0.18 m).
+const coarse = {
+    ...files,
+    "sph_solver.yaml": files["sph_solver.yaml"].replace("initial_spacing: 0.025", "initial_spacing: 0.05"),
+    "mbs_model.yaml": files["mbs_model.yaml"].replace("location: [0, 0, 1.38]", "location: [0, 0, 1.5]"),
+};
+assert.notEqual(coarse["sph_solver.yaml"], files["sph_solver.yaml"]);
+assert.notEqual(coarse["mbs_model.yaml"], files["mbs_model.yaml"]);
+const fluidFiles = { "sph_model.yaml": coarse["sph_model.yaml"], "sph_solver.yaml": coarse["sph_solver.yaml"] };
+
+// The fluid file against the explicit settings of the same file.
+const yaml = await createSphRunFromYaml(source, "sph.yaml", coarse["sph.yaml"], fluidFiles);
+const explicit = await createSphRun(source, {
+    problem: "cfd", kernel: "cubic", spacing: 0.05, h: 0.05, density: 1000, viscosity: 1, soundSpeed: 10 * 4.538,
+    eos: "tait", viscosityMethod: "artificialUnilateral", artificialViscosity: 0.03, densityDelta: 0.1,
+    epsMinDistance: 0.01, gravity: [0, 0, -9.8], freeSurfaceThreshold: 2.4, shifting: { method: "xsph", xsph: 0.5 },
+    integrator: "rk2", layers: 4, zeroHeight: 1.2, box: { size: [0.8, 0.8, 1.2], sides: 0x3F & ~(1 << 4) },
+});
+const a = yaml.state(), b = explicit.state();
+console.log(`sphere_drop fluid at 0.05 m: ${yaml.markers} markers (${a.fluid} particles, ${a.wall} wall markers)`);
+assert.equal(yaml.markers, explicit.markers);
+assert.deepEqual(a, b);
+yaml.step(1e-4);
+explicit.step(1e-4);
+assert.deepEqual(yaml.state(), explicit.state());
+assert.ok(memory.buffer.byteLength < 96 * 2 ** 20);
+
+// The coupled system of the wrapper.
+const wrapper = await read("fsi_sphere_drop.yaml");
+const fsi = await createSphFsiFromYaml(source, wrapper, coarse);
+let s = fsi.state();
+console.log(`sphere_drop FSI at 0.05 m: ${fsi.markers} markers, steps ${s.step} s (coupling), ${s.stepCfd} s (fluid)`);
+assert.equal(s.bodies.length, 1);
+assert.equal(s.step, 1e-3);
+assert.equal(s.stepCfd, 1e-4);
+assert.equal(s.stepMbd, 1e-4);
+const z0 = s.bodies[0].position[2];
+for (let k = 1; k <= 2; k++) {
+    fsi.step();
+    s = fsi.state();
+    const t = k * 1e-3;
+    assert.ok(Math.abs(s.time - t) < 1e-15);
+    assert.ok(Math.abs(s.bodies[0].velocity[2] + 9.8 * t) < 1e-12, `${s.bodies[0].velocity}`);
+    assert.deepEqual(s.bodies[0].force, [0, 0, 0]);
+}
+assert.ok(s.bodies[0].position[2] < z0);
+fsi.setCouplingScheme("sequential");
+fsi.step(1e-3);
+assert.throws(() => fsi.setCouplingScheme("other"));
+assert.ok(memory.buffer.byteLength < 96 * 2 ** 20);
+
+// Rejections on the instance of the coupled system: a refused wrapper, a refused fluid file and a refused step leave
+// both systems of the instance as they were.
+const fsiExports = exports;
+const fsiBefore = values(fsiExports, fsiExports.sph_fsi_state());
+writeInput(fsiExports, [".", "fsi.yaml", wrapper, ...Object.entries({ ...coarse, "sph.yaml": "type: SPH" }).flat()].join("\0"));
+assert.equal(fsiExports.sph_run_create_yaml(1, false), -1);
+writeInput(fsiExports, [".", "fsi.yaml", wrapper, ...Object.entries(files).flat()].join("\0"));
+assert.equal(fsiExports.sph_run_create_yaml(1, false), -1);
+assert.equal(fsiExports.sph_fsi_step(-1), -1);
+assert.equal(fsiExports.sph_fsi_step(NaN), -1);
+assert.equal(fsiExports.sph_fsi_scheme(2), -1);
+assert.deepEqual(values(fsiExports, fsiExports.sph_fsi_state()), fsiBefore);
+// Without a system the exports refuse.
+writeInput(fsiExports, "bad");
+assert.equal(fsiExports.sph_run_create_yaml(0, false), -1);
+assert.equal(fsiExports.sph_run_create_yaml(2, false), -1);
+assert.ok(fsiExports.sph_run_reason() > 0);
+assert.equal(fsiExports.sph_run_state(), -1);
+
+// Rejections through the JavaScript functions, with the reason.
+const before = JSON.stringify(yaml.state());
+const rejects = async (files, pattern) => {
+    let message = "";
+    try {
+        await createSphRunFromYaml(source, "sph.yaml", coarse["sph.yaml"], files);
+    } catch (e) {
+        message = e.message;
+    }
+    assert.match(message, pattern);
+};
+const solver = fluidFiles["sph_solver.yaml"];
+await rejects({ ...fluidFiles, "sph_solver.yaml": solver.replace("shifting_method: XSPH", "shifting_method: DIFUSSION") },
+    /DIFUSSION/);
+await rejects({ ...fluidFiles, "sph_solver.yaml": solver.replace("use_variable_time_step: false", "use_variable_time_step: true") },
+    /Unsupported/);
+await rejects({ "sph_model.yaml": files["sph_model.yaml"], "sph_solver.yaml": files["sph_solver.yaml"] }, /InvalidInput|TooLarge/);
+await rejects({ "sph_model.yaml": fluidFiles["sph_model.yaml"] }, /not found/);
+// The compiled parser takes DIFUSSION as XSPH.
+const quirks = await createSphRunFromYaml(source, "sph.yaml", coarse["sph.yaml"],
+    { ...fluidFiles, "sph_solver.yaml": solver.replace("shifting_method: XSPH", "shifting_method: DIFUSSION") },
+    { compiledQuirks: true });
+assert.equal(quirks.markers, yaml.markers);
+// The largest input that the reader takes, and one byte more, refused before Wasm reads it.
+const pad = n => ({ ...fluidFiles, "pad.yaml": "#".repeat(n) });
+const used = ["sph.yaml", coarse["sph.yaml"], ".", ...Object.entries(fluidFiles).flat()].reduce((s, x) => s + x.length + 1, 0);
+const room = 4 * 1024 * 1024 - used - "pad.yaml".length - 2 + 1;
+await createSphRunFromYaml(source, "sph.yaml", coarse["sph.yaml"], pad(room));
+await assert.rejects(createSphRunFromYaml(source, "sph.yaml", coarse["sph.yaml"], pad(room + 1)));
+assert.equal(JSON.stringify(yaml.state()), before);
+assert.ok(memory.buffer.byteLength < 96 * 2 ** 20);
+console.log(`sph_yaml: ok, memory ${memory.buffer.byteLength} bytes`);
