@@ -932,6 +932,7 @@ for (const path of [
     "src/chrono_sensor/filters/ChFilterRadarProcess.h",
     "src/chrono_sensor/utils/Dbscan.h",
     "src/chrono_sensor/utils/Kdtree.h",
+    "src/chrono_sensor/utils/ChSensorImageCompare.h",
     "src/chrono_sensor/filters/ChFilterRadarXYZReturn.h",
     "src/chrono_sensor/sensors/ChCameraSensor.h",
     "src/chrono_sensor/sensors/ChDepthCamera.h",

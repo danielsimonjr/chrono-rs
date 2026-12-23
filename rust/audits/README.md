@@ -477,7 +477,7 @@ test evidence can still have an implementation.
 | [ChSensorRenderTypes.h](ChSensorRenderTypes.h.tsv) | 14 | 1 | 2 | 1 |
 | [ChFilter.h](ChFilter.h.tsv) | 12 | 8 | 8 | 8 |
 | [ChFilterAccess.h](ChFilterAccess.h.tsv) | 14 | 0 | 2 | 0 |
-| [ChFilterCameraExposure.h](ChFilterCameraExposure.h.tsv) | 17 | 4 | 6 | 4 |
+| [ChFilterCameraExposure.h](ChFilterCameraExposure.h.tsv) | 17 | 3 | 5 | 3 |
 | [ChFilterCameraNoise.h](ChFilterCameraNoise.h.tsv) | 30 | 14 | 20 | 20 |
 | [ChFilterGPSUpdate.h](ChFilterGPSUpdate.h.tsv) | 7 | 3 | 3 | 3 |
 | [ChFilterGrayscale.h](ChFilterGrayscale.h.tsv) | 9 | 6 | 6 | 6 |
@@ -515,6 +515,7 @@ test evidence can still have an implementation.
 | [ChTachometerSensor.h](ChTachometerSensor.h.tsv) | 8 | 0 | 4 | 0 |
 | [ChVulkanSensor.h](ChVulkanSensor.h.tsv) | 10 | 3 | 3 | 3 |
 | [ChGPSUtils.h](ChGPSUtils.h.tsv) | 6 | 0 | 4 | 2 |
+| [ChSensorImageCompare.h](ChSensorImageCompare.h.tsv) | 19 | 0 | 0 | 0 |
 | [ChSensorUtils.h](ChSensorUtils.h.tsv) | 6 | 6 | 6 | 6 |
 | [ChSensorUtilsJSON.h](ChSensorUtilsJSON.h.tsv) | 12 | 3 | 4 | 5 |
 | [CudaMallocHelper.h](CudaMallocHelper.h.tsv) | 4 | 4 | 4 | 4 |
@@ -713,7 +714,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 15174 | 4687 | 5543 | 4980 |
+| **All reviewed declarations** | 15193 | 4686 | 5542 | 4979 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

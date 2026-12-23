@@ -10,6 +10,20 @@ const layoutId = layout => {
     return layout === "hwc" ? 1 : 2;
 };
 
+// The candidate, the reference and an optional label as one byte input.
+function pair(candidate, reference, width, height, label = new Uint8Array(0)) {
+    check(size(width) && size(height) && size(width * height) && 8 * width * height <= 4 * limit);
+    check(label.length <= 4096);
+    for (const image of [candidate, reference]) {
+        check((image instanceof Uint8Array || image instanceof Uint8ClampedArray) && image.length === 4 * width * height);
+    }
+    const bytes = new Uint8Array(candidate.length + reference.length + label.length);
+    bytes.set(candidate);
+    bytes.set(reference, candidate.length);
+    bytes.set(label, 2 * candidate.length);
+    return bytes;
+}
+
 export async function createImageFilters(source) {
     const module = source instanceof WebAssembly.Module ? source : await WebAssembly.compile(source);
     const { exports: wasm } = await WebAssembly.instantiate(module);
@@ -76,11 +90,32 @@ export async function createImageFilters(source) {
             check(kind >= 0);
             return physical(4 + kind, rgbd, width, height, [iso, ...rgb(gains, 1), ...rgb(biases, 0), gamma]);
         },
-        // ChFilterCameraExposureCorrect: exposure time in seconds.
-        exposureCorrect(rgba, { a0, a1, a2, b0, b1, b2, time, compiledQuirks = false }) {
+        // ChFilterCameraExposureCorrect: exposure time in seconds. With `gray`
+        // the bytes are an R8 image, one byte per pixel.
+        exposureCorrect(rgba, { a0, a1, a2, b0, b1, b2, time, compiledQuirks = false, gray = false }) {
             const values = [a0, a1, a2, b0, b1, b2, time];
-            check(values.every(Number.isFinite) && typeof compiledQuirks === "boolean");
-            return run(rgba, Uint8Array, Uint8Array, wasm.image_exposure_correct, ...values, compiledQuirks);
+            check(values.every(Number.isFinite) && typeof compiledQuirks === "boolean" && typeof gray === "boolean");
+            return run(rgba, Uint8Array, Uint8Array, wasm.image_exposure_correct, ...values, compiledQuirks, gray);
+        },
+        // ChSensorImageCompare: CompareRGBA8 with its report text and
+        // MakeAbsDiffRGBA8, for two RGBA8 images of width by height pixels.
+        compare(candidate, reference, width, height, { threshold = 2, label = "" } = {}) {
+            check(Number.isInteger(threshold) && threshold >= 0 && threshold < 2 ** 32 && typeof label === "string");
+            const text = new TextEncoder().encode(label);
+            const bytes = run(pair(candidate, reference, width, height, text), Uint8Array, Uint8Array,
+                wasm.image_compare, width, height, threshold, text.length);
+            const v = new Float64Array(bytes.buffer, 0, 22);
+            const four = k => Array.from(v.slice(4 * k, 4 * k + 4));
+            return {
+                width, height, threshold, rmse: four(0), mae: four(1), maxAbs: four(2), bias: four(3),
+                rmseRgb: v[16], maeRgb: v[17], maxAbsRgb: v[18], biasRgb: v[19], psnrRgb: v[20],
+                fracOverThreshold: v[21], report: new TextDecoder().decode(bytes.subarray(176)),
+            };
+        },
+        absDiff(candidate, reference, width, height, { gain = 1 } = {}) {
+            check(Number.isFinite(gain));
+            return run(pair(candidate, reference, width, height), Uint8Array, Uint8Array, wasm.image_abs_diff,
+                width, height, gain);
         },
         grayscale: (rgba, options) => run(rgba, Uint8Array, Uint8Array, wasm.image_grayscale, cpu(options)),
         rgbFloat: rgba => run(rgba, Uint8Array, Float32Array, wasm.image_float, 0),
