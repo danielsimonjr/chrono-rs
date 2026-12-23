@@ -76,6 +76,19 @@ for (const variant of [0, 1, 2]) {
         car.advance(1e-3);
     }
 }
+// At most 256 chassis loads (MAX_CHASSIS_LOADS): 2000 more calls are refused and keep the memory under 96 MiB.
+{
+    const system = await createShaftCoupledSystem(module, [0, 0, -9.81]);
+    const car = system.addSyncedWheeledVehicle(manifest, parts, { engine, transmission, position: [0, 0, 0.5] });
+    for (let i = 0; i < 256; ++i) assert.equal(car.setAerodynamicDrag(0.5, 1, 1.2), i);
+    const start = system.memoryBytes();
+    for (let i = 0; i < 1000; ++i) {
+        assert.throws(() => car.setAerodynamicDrag(0.5, 1, 1.2), RangeError);
+        assert.throws(() => car.addExternalLoad({ force: [1, 0, 0] }), RangeError);
+    }
+    assert.equal(system.memoryBytes(), start);
+    assert.ok(start <= 96 * 2 ** 20, `${start} bytes`);
+}
 // Without a vehicle the exports report nothing.
 {
     const raw = (await WebAssembly.instantiate(module, {})).exports;

@@ -25,6 +25,11 @@ use crate::{
 };
 use std::ops::Range;
 
+/// Most chassis loads of one vehicle: [WheeledVehicle::set_aerodynamic_drag]
+/// and [WheeledVehicle::add_external_load] refuse a further one, so that
+/// repeated calls stay bounded. ChChassis has no limit.
+pub const MAX_CHASSIS_LOADS: usize = 256;
+
 /// The values that `ChChassis::ExternalForceTorque::Update` returns, in the
 /// chassis COM frame: a force in N at a point in m and a torque in N·m.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -184,8 +189,8 @@ impl WheeledVehicle {
     /// load of `½ cd area air_density Vx²` N against the COM velocity along
     /// the COM X axis, applied at the COM. Each call adds another load, as in
     /// C++. Returns the load index, or None, with the world and the vehicle
-    /// unchanged, for a value that is not finite or a chassis that no longer
-    /// matches the world.
+    /// unchanged, for a value that is not finite, a chassis that no longer
+    /// matches the world or a vehicle with [MAX_CHASSIS_LOADS] loads.
     pub fn set_aerodynamic_drag(
         &mut self,
         world: &mut System,
@@ -203,8 +208,8 @@ impl WheeledVehicle {
     /// in the chassis COM frame, [Self::set_external_load] replaces; the
     /// values of `Update` at each synchronization are the ones set before it.
     /// Returns the load index, or None, with the world and the vehicle
-    /// unchanged, for a value that is not finite or a chassis that no longer
-    /// matches the world.
+    /// unchanged, for a value that is not finite, a chassis that no longer
+    /// matches the world or a vehicle with [MAX_CHASSIS_LOADS] loads.
     pub fn add_external_load(&mut self, world: &mut System, load: ChassisLoad) -> Option<usize> {
         load.valid().then_some(())?;
         self.add_load(world, Err(load))
@@ -227,6 +232,9 @@ impl WheeledVehicle {
         world: &mut System,
         kind: Result<[f64; 3], ChassisLoad>,
     ) -> Option<usize> {
+        if self.loads.len() >= MAX_CHASSIS_LOADS {
+            return None;
+        }
         let body = self.car.chassis.body;
         let position = world.bodies().get(body)?.position;
         let load = |point| BodyLoad {

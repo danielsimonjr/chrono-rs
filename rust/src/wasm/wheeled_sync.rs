@@ -189,7 +189,8 @@ pub extern "C" fn wheeled_sync_relocate(x: f64, y: f64, yaw: f64) -> bool {
 
 /// `GetChassis()->SetAerodynamicDrag(cd, area, air_density)`: returns the
 /// index of the new chassis load, or -1, with the world unchanged, without a
-/// vehicle or for a value that is not finite.
+/// vehicle, for a value that is not finite or after
+/// [crate::wheeled::MAX_CHASSIS_LOADS] loads.
 #[no_mangle]
 pub extern "C" fn wheeled_sync_aerodynamic_drag(cd: f64, area: f64, air_density: f64) -> i32 {
     with_vehicle(|car| {
@@ -204,7 +205,8 @@ pub extern "C" fn wheeled_sync_aerodynamic_drag(cd: f64, area: f64, air_density:
 /// (N·m). With `index` -1, `AddExternalForceTorque` adds it and the result is
 /// its index; otherwise it replaces the values of load `index` and the result
 /// is that index. -1, with the world and the vehicle unchanged, without a
-/// vehicle, for a drag or unknown index or a value that is not finite.
+/// vehicle, for a drag or unknown index, a value that is not finite or a new
+/// load after [crate::wheeled::MAX_CHASSIS_LOADS] loads.
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
 pub extern "C" fn wheeled_sync_external_load(

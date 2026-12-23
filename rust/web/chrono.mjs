@@ -9916,7 +9916,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                     check(wasm.wheeled_sync_relocate(x, y, yaw));
                 },
                 // ChChassis::SetAerodynamicDrag(cd, area m^2, air density kg/m^3): adds a drag load and returns its
-                // index; each call adds another one.
+                // index; each call adds another one, up to 256 chassis loads.
                 setAerodynamicDrag(cd, area, airDensity) {
                     const index = wasm.wheeled_sync_aerodynamic_drag(cd, area, airDensity);
                     check(index >= 0);

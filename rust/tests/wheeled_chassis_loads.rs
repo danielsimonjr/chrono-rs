@@ -24,7 +24,7 @@ use chrono_rs::{
     terrain::Terrain,
     vehicle_core::DriverCommands,
     wheel::TMeasyTire,
-    wheeled::{ChassisLoad, VehicleSpec, WheeledVehicle},
+    wheeled::{ChassisLoad, VehicleSpec, WheeledVehicle, MAX_CHASSIS_LOADS},
 };
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
@@ -240,4 +240,22 @@ fn chassis_loads_refuse_bad_values_and_replace_on_each_synchronize() {
     let once = format!("{world:?}");
     car.synchronize(&mut world, &mut train, &d).unwrap();
     assert_eq!(format!("{world:?}"), once);
+}
+
+/// Each drag or external load adds two system loads, as C++ adds a
+/// ChLoadBodyForce and a ChLoadBodyTorque without a limit; the port stops at
+/// MAX_CHASSIS_LOADS so that repeated calls stay bounded, with the world and
+/// the vehicle unchanged.
+#[test]
+fn chassis_loads_stop_at_the_limit() {
+    let (mut world, _, _, mut car) = scene();
+    for i in 0..MAX_CHASSIS_LOADS {
+        assert_eq!(car.set_aerodynamic_drag(&mut world, 0.5, 1., 1.2), Some(i));
+    }
+    let before = (world.checkpoint().unwrap(), format!("{car:?}"));
+    assert!(car.set_aerodynamic_drag(&mut world, 0.5, 1., 1.2).is_none());
+    assert!(car
+        .add_external_load(&mut world, ChassisLoad::default())
+        .is_none());
+    assert!((world.checkpoint().unwrap(), format!("{car:?}")) == before);
 }
