@@ -327,6 +327,7 @@ mod multicore_contact;
 mod multicore_math;
 mod multicore_system;
 mod net;
+mod newton;
 mod node_load;
 mod node_loads;
 mod numerical_arm;

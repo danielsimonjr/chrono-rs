@@ -23,6 +23,7 @@ mod direct_complex;
 mod eigen;
 mod kinds;
 mod lumped;
+mod newton;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use direct::Prepared as PreparedSetup;
 pub use direct::{
@@ -38,6 +39,10 @@ pub use eigen::{
 pub(crate) use eigen::{EigenSearch, EigenTask};
 pub use kinds::{check_solution, write_matrices, MatrixDump, SolverType, MAX_DUMP};
 pub use lumped::{lumped_acceleration, LumpedSolver};
+pub use newton::{
+    newton_raphson, numerical_jacobian, NewtonIteration, NewtonReport, NewtonRequest,
+    NewtonSettings, DIFFERENCE_STEP, MAX_NEWTON,
+};
 mod pjacobi;
 mod refine;
 pub use pjacobi::{ChronoPsor, JacobiSolution, PJacobi, ProjectedSweep, SweepHistory};

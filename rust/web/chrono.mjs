@@ -16022,6 +16022,41 @@ function directLsApi(wasm, options = {}, changed) {
     };
 }
 
+// ChNonlinearSolver::NewtonRaphson: solve residuals(x) = 0 for up to 1024 unknowns from the start x. jacobian(x) returns the
+// matrix by rows ([[...], ...] or flat); without it the matrix comes from forward differences of 1e-7.
+export async function newtonRaphson(source, residuals, x, { jacobian, maxIterations = 10, tolerance = 1e-9,
+    compiledQuirks = false } = {}) {
+    check(typeof residuals === "function" && (jacobian === undefined || typeof jacobian === "function"));
+    check(Number.isInteger(maxIterations) && maxIterations >= 0 && maxIterations <= 1000000);
+    check(typeof compiledQuirks === "boolean" && x?.length > 0 && x.length <= 1024);
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, x);
+    check(wasm.newton_new(jacobian !== undefined, maxIterations, tolerance, compiledQuirks));
+    let values = [];
+    for (;;) {
+        check(values?.length <= 1024 * 1024);
+        writeVectors(wasm, wasm.mesh_values, values);
+        const [kind, ...point] = geometryResult(wasm, wasm.newton_advance());
+        if (kind === 2) return { x: point.slice(3), residual: point[0], iterations: point[1], converged: point[2] === 1 };
+        values = kind === 0 ? await residuals(point) : (await jacobian(point)).flat();
+    }
+}
+
+// ChNonlinearSolver::JacobianCompute: the rows of the forward differences of residuals at x with the given step.
+export async function numericalJacobian(residuals, x, step = 1e-7) {
+    check(typeof residuals === "function" && x?.length > 0 && Array.from(x).every(Number.isFinite) && Number.isFinite(step));
+    if (step <= 0) step = 1e-7;
+    const base = Array.from(await residuals(Array.from(x))), rows = base.map(() => new Array(x.length).fill(0));
+    for (let i = 0; i < x.length; i++) {
+        const point = Array.from(x);
+        point[i] += step;
+        const moved = await residuals(point);
+        check(moved?.length === base.length && Array.from(moved).every(Number.isFinite));
+        base.forEach((b, j) => { rows[j][i] = (moved[j] - b) / step; });
+    }
+    return rows;
+}
+
 // ChSolver::Type with IsIterative, IsDirect and SolveRequiresMatrix, in the order of the C++ enumeration.
 export async function solverTypes(source) {
     const wasm = await instantiate(source);

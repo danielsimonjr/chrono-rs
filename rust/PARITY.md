@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 13537 | 2023 | 14454 | 51.6% |
-| Rust items | 10489 | 2027 | 17498 | 62.5% |
-| JavaScript items | 12266 | 2028 | 15720 | 56.2% |
-| Tests | 12464 | 2041 | 15509 | 55.4% |
+| Entries | 13535 | 2023 | 14456 | 51.6% |
+| Rust items | 10487 | 2027 | 17500 | 62.5% |
+| JavaScript items | 12264 | 2028 | 15722 | 56.2% |
+| Tests | 12462 | 2041 | 15511 | 55.4% |
 
 The audits of 1522 headers have 30014 entries.
 <!-- audits:end -->
@@ -518,6 +518,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [solver-constraint-rows](tests/solver-constraint-rows.csv) | 180 × 6/7/8/9/10/11/90/98/111/133/147/154/161/174 | ChConstraintNgeneric, TwoGeneric, ThreeGeneric, TwoBodies, ThreeBBShaft, TwoGenericBoxed, TwoTuples and the contact and rolling rows: auxiliary terms, products, pastes, projections, violations, flags and JSON archives | [Rust](tests/solver_constraint_rows.rs) · [Wasm](tests/solver_constraint_rows.mjs) | [Generator](../src/tests/rust/solver-constraint-rows.sh) |
 | [solver-direct-ls](tests/solver-direct-ls.csv) | 96 × 2/4/7/12/21/25/52/55 | ChDirectSolverLS with ChSolverSparseLU and ChSolverSparseQR over six sequences of set-ups (pattern lock, learner, permutation, conditioning factor, singular systems), ChDirectSolverLScomplex, the solver types, CheckSolution, WriteMatrices, EnableWrite files, printed text and archives | [Rust](tests/solver_direct_ls.rs) · [Wasm](tests/solver_direct_ls.mjs) | [Generator](../src/tests/rust/solver-direct-ls.sh) |
 | [solver-eigen](tests/solver-eigen.csv) | 73 × 5/9/10/12/14/15/19/21/23/24/75/84/92/98/102/114/122/132/138/147/156/188/194/196/200/203/211/221/229/243/248/255/264/291/319/320/328/336/410/512/596/708 | ChGeneralizedEigenSolverBase: pencils, residuals, SolveUndampedGeneralized, SolveEigenProblem, settings, timers and text; the operators and counters of ChKrylovSchurEig, ChModalProblem and the shifts of ChRigidBodyModes | [Rust](tests/solver_eigen.rs) · [Wasm](tests/solver_eigen.mjs) | [Generator](../src/tests/rust/solver-eigen.sh) |
+| [solver-newton](tests/solver-newton.csv) | 30 × 9/10/12/15/18/45 | ChNonlinearSolver: JacobianCompute and NewtonRaphson on three polynomial systems with analytic and difference Jacobians | [Rust](tests/solver_newton.rs) · [Wasm](tests/solver_newton.mjs) | [Generator](../src/tests/rust/solver-newton.sh) |
 | [solver-variables](tests/solver-variables.csv) | 6 × 27/41/49/60/64 | Dense and diagonal variable blocks, mass products, sparse assembly and metadata | [Rust](tests/solver_variables.rs) · [Wasm](tests/solver_variables.mjs) | [Generator](../src/tests/rust/solver-variables.sh) |
 | [core-data-path](tests/core-data-path.csv) | 8 × 5 | Chrono path concatenation and independent data and output directories | [Rust](tests/core_data_path.rs) · [Wasm](tests/core_data_path.mjs) | [Generator](../src/tests/rust/core-data-path.sh) |
 | [core-data-samples](tests/core-data-samples.csv) | 14 × 3/4 | Loading a single OBJ face and sampling a Bézier path by resource name | [Rust](tests/core_data_path.rs) · [Wasm](tests/core_data_path.mjs) | [Generator](../src/tests/rust/core-data-path.sh) |

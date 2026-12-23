@@ -508,6 +508,15 @@ ChRigidBodyModes. The timer of the matrix assembly runs here; C++ never
 starts it. The set-up phase finds the rigid-body modes for the summary, and
 the search finds them again.
 
+### Nonlinear equations with ChNonlinearSolver
+
+`solver::newton_raphson` (`newtonRaphson`) solves `n` equations given as a
+function, with an analytic Jacobian or forward differences
+(`numerical_jacobian`, `numericalJacobian`). `NewtonIteration` is the same
+iteration as a sequence of requests. The returned residual belongs to the
+returned unknowns; C++ returns the one before the last correction when the
+iterations run out, and 0 without iterations (`compiled_quirks`).
+
 ### Active-set correction of singular joint sets
 
 `solver::refine` and `solveRefine` correct the impulses of scalar rows
