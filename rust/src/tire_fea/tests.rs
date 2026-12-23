@@ -419,7 +419,7 @@ fn an_overflowing_pressure_load_is_refused() {
     let mesh = s.build(&WheelFrame::default(), false).unwrap();
     let mut state = mesh.nodes.clone();
     for n in &mut state {
-        n.position = n.position * 1e160;
+        n.position *= 1e160;
     }
     assert_eq!(
         analysis::pressure_forces(&mesh, &state, 1e5).map(|q| q.len()),
