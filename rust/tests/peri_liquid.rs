@@ -238,3 +238,38 @@ fn compiled_quirks_weight_each_density_by_the_node_own_mass() {
     close(liquid[0].volume, 1. / w);
     close(liquid[1].volume, 1. / w);
 }
+
+#[test]
+fn compiled_viscosity_feeds_kinetic_energy_into_an_approaching_pair() {
+    // Two FillBox nodes (0.5 m cells, 0.125 m³, 1000 kg/m³) approach at
+    // 0.01 m/s with no pressure and no gravity. The compiled
+    // ChMatterPeriLiquid (semi-implicit Euler, 1 ms steps) speeds both up:
+    // 0.010009471702788831 m/s after 5 steps, 0.010075908862910618 m/s
+    // after 40. The documented viscosity slows them down.
+    let nodes = vec![
+        node(Vec3::new(-0.25, 0., 0.), 0.01 * Vec3::X, 0.125),
+        node(Vec3::new(0.25, 0., 0.), -0.01 * Vec3::X, 0.125),
+    ];
+    let law = Liquid {
+        density: 1000.,
+        viscosity: 0.5,
+        pressure_stiffness: 0.,
+        compiled_quirks: true,
+    };
+    let speed = |law: Liquid, steps: usize| {
+        let mut model = System::new_liquid(nodes.clone(), law, 0.8, Vec3::ZERO).unwrap();
+        for _ in 0..steps {
+            model.step(0.001, &[]).unwrap();
+        }
+        model.nodes()[0].velocity.x
+    };
+    for (steps, cxx) in [(5, 0.010009471702788831), (40, 0.010075908862910618)] {
+        let v = speed(law, steps);
+        assert!((v - cxx).abs() < 1e-16, "{steps}: {v} vs {cxx}");
+    }
+    let documented = Liquid {
+        compiled_quirks: false,
+        ..law
+    };
+    assert!(speed(documented, 40) < 0.01);
+}
