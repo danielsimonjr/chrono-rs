@@ -515,17 +515,10 @@ impl Default for TerrainParamsGranular {
 
 /// The carrier speed ramp of the constant-slip functions of ChWheelTestRig
 /// (`BaseFunction::calc`): zero up to 0.25 s, then linear to `speed` over
-/// 0.5 s. Speed in m/s, time in s.
+/// 0.5 s. Speed in m/s, time in s. This is [RampToConstant]: at the end of
+/// the ramp it gives `speed * 0.5 / 0.5`, which equals `speed` exactly.
 pub fn test_rig_ramp(speed: f64, t: f64) -> f64 {
-    let (delay, ramp) = (0.25, 0.5);
-    if t <= delay {
-        return 0.;
-    }
-    let tt = t - delay;
-    if tt >= ramp {
-        return speed;
-    }
-    speed * tt / ramp
+    RampToConstant::new(speed, 0.25, 0.5).value(t)
 }
 
 /// `RotSpeedFunction`: wheel angular speed (rad/s) that keeps the
