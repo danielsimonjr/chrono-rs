@@ -2553,9 +2553,14 @@ built problem gives the same APGD result as the compiled one;
 `GetBodyContactForce` and `GetBodyContactTorque`), bit for bit on the same
 steps. A build takes at most 65536 contacts (2048 through Wasm) and 4096
 bodies. Of 44 one-line mutations of the solvers, the sum order, the Jacobian
-and the mass terms, 42 fail a test. The two that pass cannot change a result
-of the tables: the restart of CG every 100 iterations lies beyond the longest
-run, and the product has no sub-block of a SPINNING stage below its layout.
+and the mass terms, 42 fail a test. Of the two that passed, the restart of
+CG every 100 iterations now fails the
+[restart table](tests/multicore-cg-restart.csv): CG runs of 100, 101, 150
+and 400 iterations on a lattice of 100 spheres of alternating mass (780
+constraints; the run of 400 meets the tolerance after the restart) agree
+bit for bit natively and in Wasm. The product has no sub-block of a
+SPINNING stage below its layout, so the other mutation cannot change a
+result.
 `ComputeImpulses` has no Wasm export.
 
 ### Multicore NSC time step

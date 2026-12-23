@@ -50,8 +50,12 @@ fn mode(code: f64) -> Mode {
 }
 
 fn cases() -> Vec<Case> {
-    let rows = rows();
-    (0..3)
+    cases_in(&rows(), 3)
+}
+
+/// The first `count` problems of a table in the rows of multicore-solvers.csv.
+fn cases_in(rows: &[Vec<f64>], count: usize) -> Vec<Case> {
+    (0..count)
         .map(|p| {
             let mine = |tag: f64| rows.iter().filter(move |r| r[0] == tag && r[1] == p as f64);
             let head = mine(0.).next().unwrap();
@@ -601,7 +605,16 @@ fn bb_falls_back_to_fixed_steps_without_curvature() {
                 &settings(0.),
             )
             .unwrap();
-        assert_eq!(out.performed, limit);
+        // The run of 400 meets the tolerance first, past the restart.
+        if limit < 400 {
+            assert_eq!(out.performed, limit);
+        } else {
+            assert!(
+                out.performed > 150 && out.performed < limit,
+                "{}",
+                out.performed
+            );
+        }
         assert!((gamma[0] - expect).abs() < 1e-15, "{limit}: {}", gamma[0]);
     }
 }
@@ -905,6 +918,54 @@ fn stateful_settings_on_a_fresh_solver() {
             assert_eq!(solve(kind, &update), Some(base), "{kind:?}");
         }
     }
+}
+
+#[test]
+fn cg_restarts_every_100_iterations() {
+    // ChSolverMulticoreCG for 100, 101, 150 and 400 iterations on a lattice
+    // of spheres of alternating mass (multicore-cg-restart.csv): past 100
+    // iterations the restart recomputes the residual and resets the search
+    // direction.
+    let rows: Vec<Vec<f64>> = include_str!("multicore-cg-restart.csv")
+        .lines()
+        .map(|l| l.split(',').map(|v| v.parse().unwrap()).collect())
+        .collect();
+    let case = &cases_in(&rows, 1)[0];
+    assert_eq!(case.problem.size() % 3, 0);
+    assert_eq!(case.runs.len(), 4);
+    let mut worst: f64 = 0.;
+    for row in &case.runs {
+        assert_eq!(row[2], 6.);
+        let limit = row[3] as usize;
+        let (out, gamma) = run(case, SolverType::ConjugateGradient, limit);
+        let expect = &row[7..];
+        let scale = expect.iter().fold(1e-30_f64, |m, v| m.max(v.abs()));
+        for (a, b) in gamma.iter().zip(expect) {
+            let e = (a - b).abs() / scale;
+            worst = worst.max(e);
+            assert!(e <= TOL, "CG {limit}: {a} vs {b}");
+        }
+        // The returned count is the member CG never sets; every update ran.
+        assert_eq!(
+            (out.iterations as f64, out.residual, out.objective),
+            (row[4], row[5], row[6])
+        );
+        // The run of 400 meets the tolerance first, past the restart.
+        if limit < 400 {
+            assert_eq!(out.performed, limit);
+        } else {
+            assert!(
+                out.performed > 150 && out.performed < limit,
+                "{}",
+                out.performed
+            );
+        }
+    }
+    // Every run differs from the next, so the replay can fail.
+    for pair in case.runs.windows(2) {
+        assert_ne!(pair[0][7..], pair[1][7..]);
+    }
+    eprintln!("multicore CG restart: 4 runs to 400 iterations, largest error {worst:e}");
 }
 
 #[test]

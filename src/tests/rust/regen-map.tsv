@@ -496,6 +496,7 @@ multicore-bilateral.csv	multicore-bilateral		multicore-bilateral.csv
 multicore-contacts.csv	multicore-contacts		multicore-contacts.csv
 multicore-settings.csv	multicore-settings		multicore-settings.csv
 multicore-fluid-kernels.csv	multicore-fluid-kernels		multicore-fluid-kernels.csv
+multicore-cg-restart.csv	multicore-cg-restart		multicore-cg-restart.csv
 multicore-contact.csv	multicore-contact	?	-
 multicore-inertia.csv	multicore-inertia	?	-
 multicore-matrix.csv	multicore-matrix	?	-
