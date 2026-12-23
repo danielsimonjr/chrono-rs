@@ -185,7 +185,7 @@ item or a test that never names the item.
 | src/chrono_vehicle/wheeled_vehicle/driveline | 10 | 103 | 1 | 10 | 92 | 98.9% |
 | src/chrono_vehicle/wheeled_vehicle/steering | 7 | 161 | 0 | 7 | 154 | 100.0% |
 | src/chrono_vehicle/wheeled_vehicle/subchassis | 2 | 41 | 0 | 2 | 39 | 100.0% |
-| src/chrono_vehicle/wheeled_vehicle/suspension | 48 | 1244 | 121 | 30 | 1093 | 90.0% |
+| src/chrono_vehicle/wheeled_vehicle/suspension | 48 | 1244 | 186 | 30 | 1028 | 84.7% |
 | src/chrono_vehicle/wheeled_vehicle/test_rig | 7 | 137 | 53 | 13 | 71 | 57.3% |
 | src/chrono_vehicle/wheeled_vehicle/tire | 21 | 399 | 116 | 0 | 283 | 70.9% |
 | src/chrono_vehicle/wheeled_vehicle/vehicle | 2 | 14 | 3 | 0 | 11 | 78.6% |
@@ -194,7 +194,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1523 | 30295 | 12953 | 2024 | 15318 | 54.2% |
+| **All folders** | 1523 | 30295 | 13018 | 2024 | 15253 | 54.0% |
 
 ## Entries by header
 
@@ -1649,25 +1649,25 @@ item or a test that never names the item.
 | [ChToeBarPushPipeAxle.h](ChToeBarPushPipeAxle.h.tsv) | 43 | 5 | 0 | 38 | 0 / 0 / 43 | 0 / 0 / 43 | 5 / 0 / 38 | 100.0% | 100.0% | 88.4% |
 | [ChToeBarRigidPanhardAxle.h](ChToeBarRigidPanhardAxle.h.tsv) | 47 | 4 | 0 | 43 | 0 / 0 / 47 | 0 / 0 / 47 | 4 / 0 / 43 | 100.0% | 100.0% | 91.5% |
 | [DeDionAxle.h](DeDionAxle.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
-| [DoubleWishbone.h](DoubleWishbone.h.tsv) | 33 | 0 | 1 | 32 | 0 / 1 / 32 | 0 / 1 / 32 | 0 / 1 / 32 | 100.0% | 100.0% | 100.0% |
-| [DoubleWishboneReduced.h](DoubleWishboneReduced.h.tsv) | 15 | 0 | 1 | 14 | 0 / 1 / 14 | 0 / 1 / 14 | 0 / 1 / 14 | 100.0% | 100.0% | 100.0% |
+| [DoubleWishbone.h](DoubleWishbone.h.tsv) | 33 | 13 | 1 | 19 | 0 / 1 / 32 | 0 / 1 / 32 | 13 / 1 / 19 | 100.0% | 100.0% | 59.4% |
+| [DoubleWishboneReduced.h](DoubleWishboneReduced.h.tsv) | 15 | 2 | 1 | 12 | 0 / 1 / 14 | 0 / 1 / 14 | 2 / 1 / 12 | 100.0% | 100.0% | 85.7% |
 | [GenericWheeledSuspension.h](GenericWheeledSuspension.h.tsv) | 15 | 0 | 1 | 14 | 0 / 1 / 14 | 0 / 1 / 14 | 0 / 1 / 14 | 100.0% | 100.0% | 100.0% |
-| [HendricksonPRIMAXX.h](HendricksonPRIMAXX.h.tsv) | 34 | 0 | 1 | 33 | 0 / 1 / 33 | 0 / 1 / 33 | 0 / 1 / 33 | 100.0% | 100.0% | 100.0% |
+| [HendricksonPRIMAXX.h](HendricksonPRIMAXX.h.tsv) | 34 | 6 | 1 | 27 | 0 / 1 / 33 | 0 / 1 / 33 | 6 / 1 / 27 | 100.0% | 100.0% | 81.8% |
 | [LeafspringAxle.h](LeafspringAxle.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
-| [MacPhersonStrut.h](MacPhersonStrut.h.tsv) | 29 | 0 | 1 | 28 | 0 / 1 / 28 | 0 / 1 / 28 | 0 / 1 / 28 | 100.0% | 100.0% | 100.0% |
-| [MultiLink.h](MultiLink.h.tsv) | 31 | 0 | 1 | 30 | 0 / 1 / 30 | 0 / 1 / 30 | 0 / 1 / 30 | 100.0% | 100.0% | 100.0% |
+| [MacPhersonStrut.h](MacPhersonStrut.h.tsv) | 29 | 9 | 1 | 19 | 0 / 1 / 28 | 0 / 1 / 28 | 9 / 1 / 19 | 100.0% | 100.0% | 67.9% |
+| [MultiLink.h](MultiLink.h.tsv) | 31 | 8 | 1 | 22 | 0 / 1 / 30 | 0 / 1 / 30 | 8 / 1 / 22 | 100.0% | 100.0% | 73.3% |
 | [PushPipeAxle.h](PushPipeAxle.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
 | [RigidPanhardAxle.h](RigidPanhardAxle.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
-| [RigidPinnedAxle.h](RigidPinnedAxle.h.tsv) | 13 | 0 | 1 | 12 | 0 / 1 / 12 | 0 / 1 / 12 | 0 / 1 / 12 | 100.0% | 100.0% | 100.0% |
+| [RigidPinnedAxle.h](RigidPinnedAxle.h.tsv) | 13 | 1 | 1 | 11 | 0 / 1 / 12 | 0 / 1 / 12 | 1 / 1 / 11 | 100.0% | 100.0% | 91.7% |
 | [RigidSuspension.h](RigidSuspension.h.tsv) | 8 | 0 | 1 | 7 | 0 / 1 / 7 | 0 / 1 / 7 | 0 / 1 / 7 | 100.0% | 100.0% | 100.0% |
 | [SAELeafspringAxle.h](SAELeafspringAxle.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
 | [SAEToeBarLeafspringAxle.h](SAEToeBarLeafspringAxle.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
-| [SemiTrailingArm.h](SemiTrailingArm.h.tsv) | 18 | 0 | 1 | 17 | 0 / 1 / 17 | 0 / 1 / 17 | 0 / 1 / 17 | 100.0% | 100.0% | 100.0% |
-| [SingleWishbone.h](SingleWishbone.h.tsv) | 26 | 0 | 1 | 25 | 0 / 1 / 25 | 0 / 1 / 25 | 0 / 1 / 25 | 100.0% | 100.0% | 100.0% |
-| [SolidAxle.h](SolidAxle.h.tsv) | 39 | 0 | 1 | 38 | 0 / 1 / 38 | 0 / 1 / 38 | 0 / 1 / 38 | 100.0% | 100.0% | 100.0% |
+| [SemiTrailingArm.h](SemiTrailingArm.h.tsv) | 18 | 4 | 1 | 13 | 0 / 1 / 17 | 0 / 1 / 17 | 4 / 1 / 13 | 100.0% | 100.0% | 76.5% |
+| [SingleWishbone.h](SingleWishbone.h.tsv) | 26 | 10 | 1 | 15 | 0 / 1 / 25 | 0 / 1 / 25 | 10 / 1 / 15 | 100.0% | 100.0% | 60.0% |
+| [SolidAxle.h](SolidAxle.h.tsv) | 39 | 4 | 1 | 34 | 0 / 1 / 38 | 0 / 1 / 38 | 4 / 1 / 34 | 100.0% | 100.0% | 89.5% |
 | [SolidBellcrankThreeLinkAxle.h](SolidBellcrankThreeLinkAxle.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
 | [SolidThreeLinkAxle.h](SolidThreeLinkAxle.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
-| [ThreeLinkIRS.h](ThreeLinkIRS.h.tsv) | 28 | 0 | 1 | 27 | 0 / 1 / 27 | 0 / 1 / 27 | 0 / 1 / 27 | 100.0% | 100.0% | 100.0% |
+| [ThreeLinkIRS.h](ThreeLinkIRS.h.tsv) | 28 | 8 | 1 | 19 | 0 / 1 / 27 | 0 / 1 / 27 | 8 / 1 / 19 | 100.0% | 100.0% | 70.4% |
 | [ToeBarDeDionAxle.h](ToeBarDeDionAxle.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
 | [ToeBarLeafspringAxle.h](ToeBarLeafspringAxle.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
 | [ToeBarPushPipeAxle.h](ToeBarPushPipeAxle.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
@@ -1723,7 +1723,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30295 | 12953 | 2024 | 15318 | 10182 / 2028 / 18085 | 11830 / 2029 / 16436 | 11893 / 2078 / 16324 | 64.0% | 58.1% | 57.9% |
+| **All reviewed declarations** | 30295 | 13018 | 2024 | 15253 | 10182 / 2028 / 18085 | 11830 / 2029 / 16436 | 11958 / 2078 / 16259 | 64.0% | 58.1% | 57.6% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
