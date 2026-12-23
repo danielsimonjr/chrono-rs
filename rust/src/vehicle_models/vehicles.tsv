@@ -1,0 +1,151 @@
+duro	Duro_Vehicle	Name	s	Duro_Vehicle
+duro	Duro_Vehicle	Type	s	Vehicle
+duro	Duro_Vehicle	Template	s	WheeledVehicle
+duro	Duro_Vehicle	Chassis|Input File	s	Duro_Chassis
+duro	Duro_Vehicle	Axles[0]|Suspension Input File	s	Duro_ToeBarDeDionAxle
+duro	Duro_Vehicle	Axles[0]|Suspension Location	v	0,0,0
+duro	Duro_Vehicle	Axles[0]|Steering Index	n	0
+duro	Duro_Vehicle	Axles[0]|Left Wheel Input File	s	Duro_Wheel
+duro	Duro_Vehicle	Axles[0]|Right Wheel Input File	s	Duro_Wheel
+duro	Duro_Vehicle	Axles[0]|Left Brake Input File	s	Duro_BrakeShafts
+duro	Duro_Vehicle	Axles[0]|Right Brake Input File	s	Duro_BrakeShafts
+duro	Duro_Vehicle	Axles[1]|Suspension Input File	s	Duro_DeDionAxle
+duro	Duro_Vehicle	Axles[1]|Suspension Location	v	-3.8799999999999999,0,0
+duro	Duro_Vehicle	Axles[1]|Left Wheel Input File	s	Duro_Wheel
+duro	Duro_Vehicle	Axles[1]|Right Wheel Input File	s	Duro_Wheel
+duro	Duro_Vehicle	Axles[1]|Left Brake Input File	s	Duro_BrakeShafts
+duro	Duro_Vehicle	Axles[1]|Right Brake Input File	s	Duro_BrakeShafts
+duro	Duro_Vehicle	Steering Subsystems[0]|Input File	s	Duro_RotaryArm
+duro	Duro_Vehicle	Steering Subsystems[0]|Location	v	0,0,0
+duro	Duro_Vehicle	Steering Subsystems[0]|Orientation	v	1,0,0,0
+duro	Duro_Vehicle	Wheelbase	n	2.2999999999999998
+duro	Duro_Vehicle	Minimum Turning Radius	n	5.7999999999999998
+duro	Duro_Vehicle	Maximum Steering Angle (deg)	n	27
+duro	Duro_Vehicle	Driveline|Input File	s	Duro_Driveline4WD
+duro	Duro_Vehicle	Driveline|Suspension Indexes	v	0,1
+unimog	U401_Vehicle	Name	s	U401_Vehicle
+unimog	U401_Vehicle	Type	s	Vehicle
+unimog	U401_Vehicle	Template	s	WheeledVehicle
+unimog	U401_Vehicle	Chassis|Input File	s	U401_Chassis
+unimog	U401_Vehicle	Axles[0]|Suspension Input File	s	U401_ToeBarPushPipeAxle
+unimog	U401_Vehicle	Axles[0]|Suspension Location	v	0,0,0
+unimog	U401_Vehicle	Axles[0]|Steering Index	n	0
+unimog	U401_Vehicle	Axles[0]|Left Wheel Input File	s	U401_Wheel
+unimog	U401_Vehicle	Axles[0]|Right Wheel Input File	s	U401_Wheel
+unimog	U401_Vehicle	Axles[0]|Left Brake Input File	s	U401_BrakeShafts
+unimog	U401_Vehicle	Axles[0]|Right Brake Input File	s	U401_BrakeShafts
+unimog	U401_Vehicle	Axles[1]|Suspension Input File	s	U401_PushPipeAxle
+unimog	U401_Vehicle	Axles[1]|Suspension Location	v	-1.72,0,0
+unimog	U401_Vehicle	Axles[1]|Left Wheel Input File	s	U401_Wheel
+unimog	U401_Vehicle	Axles[1]|Right Wheel Input File	s	U401_Wheel
+unimog	U401_Vehicle	Axles[1]|Left Brake Input File	s	U401_BrakeShafts
+unimog	U401_Vehicle	Axles[1]|Right Brake Input File	s	U401_BrakeShafts
+unimog	U401_Vehicle	Steering Subsystems[0]|Input File	s	U401_RotaryArm
+unimog	U401_Vehicle	Steering Subsystems[0]|Location	v	0,0,0
+unimog	U401_Vehicle	Steering Subsystems[0]|Orientation	v	1,0,0,0
+unimog	U401_Vehicle	Wheelbase	n	2.2999999999999998
+unimog	U401_Vehicle	Minimum Turning Radius	n	5.7999999999999998
+unimog	U401_Vehicle	Maximum Steering Angle (deg)	n	27
+unimog	U401_Vehicle	Driveline|Input File	s	U401_Driveline4WD
+unimog	U401_Vehicle	Driveline|Suspension Indexes	v	0,1
+kraz	Kraz_tractor	Name	s	Kraz_tractor
+kraz	Kraz_tractor	Type	s	Vehicle
+kraz	Kraz_tractor	Template	s	WheeledVehicle
+kraz	Kraz_tractor	Chassis|Input File	s	Kraz_tractor_Chassis
+kraz	Kraz_tractor	Axles[0]|Suspension Input File	s	Kraz_tractor_FrontSuspension
+kraz	Kraz_tractor	Axles[0]|Suspension Location	v	0,0,0
+kraz	Kraz_tractor	Axles[0]|Steering Index	n	0
+kraz	Kraz_tractor	Axles[0]|Left Wheel Input File	s	Kraz_tractor_Wheel
+kraz	Kraz_tractor	Axles[0]|Right Wheel Input File	s	Kraz_tractor_Wheel
+kraz	Kraz_tractor	Axles[0]|Left Brake Input File	s	Kraz_tractor_Brake
+kraz	Kraz_tractor	Axles[0]|Right Brake Input File	s	Kraz_tractor_Brake
+kraz	Kraz_tractor	Axles[1]|Suspension Input File	s	Kraz_tractor_RearSuspension
+kraz	Kraz_tractor	Axles[1]|Suspension Location	v	-4.0800000000000001,0,0
+kraz	Kraz_tractor	Axles[1]|Wheel Separation	n	0.33528000000000002
+kraz	Kraz_tractor	Axles[1]|Left Inside Wheel Input File	s	Kraz_tractor_Wheel
+kraz	Kraz_tractor	Axles[1]|Right Inside Wheel Input File	s	Kraz_tractor_Wheel
+kraz	Kraz_tractor	Axles[1]|Left Outside Wheel Input File	s	Kraz_tractor_Wheel
+kraz	Kraz_tractor	Axles[1]|Right Outside Wheel Input File	s	Kraz_tractor_Wheel
+kraz	Kraz_tractor	Axles[1]|Left Brake Input File	s	Kraz_tractor_Brake
+kraz	Kraz_tractor	Axles[1]|Right Brake Input File	s	Kraz_tractor_Brake
+kraz	Kraz_tractor	Axles[2]|Suspension Input File	s	Kraz_tractor_RearSuspension
+kraz	Kraz_tractor	Axles[2]|Suspension Location	v	-5.4800000000000004,0,0
+kraz	Kraz_tractor	Axles[2]|Wheel Separation	n	0.33528000000000002
+kraz	Kraz_tractor	Axles[2]|Left Inside Wheel Input File	s	Kraz_tractor_Wheel
+kraz	Kraz_tractor	Axles[2]|Right Inside Wheel Input File	s	Kraz_tractor_Wheel
+kraz	Kraz_tractor	Axles[2]|Left Outside Wheel Input File	s	Kraz_tractor_Wheel
+kraz	Kraz_tractor	Axles[2]|Right Outside Wheel Input File	s	Kraz_tractor_Wheel
+kraz	Kraz_tractor	Axles[2]|Left Brake Input File	s	Kraz_tractor_Brake
+kraz	Kraz_tractor	Axles[2]|Right Brake Input File	s	Kraz_tractor_Brake
+kraz	Kraz_tractor	Steering Subsystems[0]|Input File	s	Kraz_tractor_Steering
+kraz	Kraz_tractor	Steering Subsystems[0]|Location	v	0,0,0
+kraz	Kraz_tractor	Steering Subsystems[0]|Orientation	v	1,0,0,0
+kraz	Kraz_tractor	Wheelbase	n	4.7800000000000002
+kraz	Kraz_tractor	Minimum Turning Radius	n	7.7000000000000002
+kraz	Kraz_tractor	Maximum Steering Angle (deg)	n	29.999999999999996
+kraz	Kraz_tractor	Driveline|Input File	s	Kraz_tractor_Driveline
+kraz	Kraz_tractor	Driveline|Suspension Indexes	v	1,2
+kraz	Kraz_trailer	Name	s	Kraz_trailer
+kraz	Kraz_trailer	Type	s	Trailer
+kraz	Kraz_trailer	Template	s	WheeledTrailer
+kraz	Kraz_trailer	Chassis|Input File	s	Kraz_trailer_Chassis
+kraz	Kraz_trailer	Connector|Input File	s	Kraz_trailer_Connector
+kraz	Kraz_trailer	Axles[0]|Suspension Input File	s	Kraz_trailer_Suspension
+kraz	Kraz_trailer	Axles[0]|Suspension Location	v	-6.3200000000000003,0,0
+kraz	Kraz_trailer	Axles[0]|Left Wheel Input File	s	Kraz_trailer_Wheel
+kraz	Kraz_trailer	Axles[0]|Right Wheel Input File	s	Kraz_trailer_Wheel
+kraz	Kraz_trailer	Axles[0]|Left Brake Input File	s	Kraz_trailer_Brake
+kraz	Kraz_trailer	Axles[0]|Right Brake Input File	s	Kraz_trailer_Brake
+kraz	Kraz_trailer	Axles[1]|Suspension Input File	s	Kraz_trailer_Suspension
+kraz	Kraz_trailer	Axles[1]|Suspension Location	v	-7.6299999999999999,0,0
+kraz	Kraz_trailer	Axles[1]|Left Wheel Input File	s	Kraz_trailer_Wheel
+kraz	Kraz_trailer	Axles[1]|Right Wheel Input File	s	Kraz_trailer_Wheel
+kraz	Kraz_trailer	Axles[1]|Left Brake Input File	s	Kraz_trailer_Brake
+kraz	Kraz_trailer	Axles[1]|Right Brake Input File	s	Kraz_trailer_Brake
+kraz	Kraz_trailer	Axles[2]|Suspension Input File	s	Kraz_trailer_Suspension
+kraz	Kraz_trailer	Axles[2]|Suspension Location	v	-8.9399999999999995,0,0
+kraz	Kraz_trailer	Axles[2]|Left Wheel Input File	s	Kraz_trailer_Wheel
+kraz	Kraz_trailer	Axles[2]|Right Wheel Input File	s	Kraz_trailer_Wheel
+kraz	Kraz_trailer	Axles[2]|Left Brake Input File	s	Kraz_trailer_Brake
+kraz	Kraz_trailer	Axles[2]|Right Brake Input File	s	Kraz_trailer_Brake
+mtv	MTV_Vehicle	Name	s	MTV_Vehicle
+mtv	MTV_Vehicle	Type	s	Vehicle
+mtv	MTV_Vehicle	Template	s	WheeledVehicle
+mtv	MTV_Vehicle	Chassis|Input File	s	FMTV_ChassisFront
+mtv	MTV_Vehicle	Rear Chassis[0]|Input File	s	MTV_ChassisRear
+mtv	MTV_Vehicle	Rear Chassis[0]|Connector Input File	s	MTV_ChassisConnector
+mtv	MTV_Vehicle	Rear Chassis[0]|Chassis Index	n	-1
+mtv	MTV_Vehicle	Subchassis[0]|Input File	s	MTV_Balancer
+mtv	MTV_Vehicle	Subchassis[0]|Subchassis Location	v	-4.0999999999999996,0,0.26000000000000001
+mtv	MTV_Vehicle	Subchassis[0]|Chassis Index	n	0
+mtv	MTV_Vehicle	Axles[0]|Suspension Input File	s	FMTV_ToebarLeafspringAxle
+mtv	MTV_Vehicle	Axles[0]|Suspension Location	v	0,0,0
+mtv	MTV_Vehicle	Axles[0]|Steering Index	n	0
+mtv	MTV_Vehicle	Axles[0]|Left Wheel Input File	s	FMTV_Wheel
+mtv	MTV_Vehicle	Axles[0]|Right Wheel Input File	s	FMTV_Wheel
+mtv	MTV_Vehicle	Axles[0]|Left Brake Input File	s	FMTV_BrakeSimple
+mtv	MTV_Vehicle	Axles[0]|Right Brake Input File	s	FMTV_BrakeSimple
+mtv	MTV_Vehicle	Axles[1]|Suspension Input File	s	MTV_Solid3LinkAxle1
+mtv	MTV_Vehicle	Axles[1]|Suspension Location	v	-3.3999999999999999,0,0
+mtv	MTV_Vehicle	Axles[1]|Chassis Index	n	0
+mtv	MTV_Vehicle	Axles[1]|Subchassis Index	n	0
+mtv	MTV_Vehicle	Axles[1]|Left Wheel Input File	s	FMTV_Wheel
+mtv	MTV_Vehicle	Axles[1]|Right Wheel Input File	s	FMTV_Wheel
+mtv	MTV_Vehicle	Axles[1]|Left Brake Input File	s	FMTV_BrakeSimple
+mtv	MTV_Vehicle	Axles[1]|Right Brake Input File	s	FMTV_BrakeSimple
+mtv	MTV_Vehicle	Axles[2]|Suspension Input File	s	MTV_Solid3LinkAxle2
+mtv	MTV_Vehicle	Axles[2]|Suspension Location	v	-4.7999999999999998,0,0
+mtv	MTV_Vehicle	Axles[2]|Chassis Index	n	0
+mtv	MTV_Vehicle	Axles[2]|Subchassis Index	n	0
+mtv	MTV_Vehicle	Axles[2]|Left Wheel Input File	s	FMTV_Wheel
+mtv	MTV_Vehicle	Axles[2]|Right Wheel Input File	s	FMTV_Wheel
+mtv	MTV_Vehicle	Axles[2]|Left Brake Input File	s	FMTV_BrakeSimple
+mtv	MTV_Vehicle	Axles[2]|Right Brake Input File	s	FMTV_BrakeSimple
+mtv	MTV_Vehicle	Steering Subsystems[0]|Input File	s	FMTV_RotaryArm
+mtv	MTV_Vehicle	Steering Subsystems[0]|Location	v	0,0,0
+mtv	MTV_Vehicle	Steering Subsystems[0]|Orientation	v	1,0,0,0
+mtv	MTV_Vehicle	Wheelbase	n	4.0999999999999996
+mtv	MTV_Vehicle	Minimum Turning Radius	n	11
+mtv	MTV_Vehicle	Maximum Steering Angle (deg)	n	24.600000000000001
+mtv	MTV_Vehicle	Driveline|Input File	s	FMTV_Driveline4WD
+mtv	MTV_Vehicle	Driveline|Suspension Indexes	v	1,2

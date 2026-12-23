@@ -17,7 +17,10 @@
 //! `ToeBarLeafspringAxle`, `DeDionAxle`, `ToeBarDeDionAxle`, `PushPipeAxle`,
 //! `ToeBarPushPipeAxle` and `SolidThreeLinkAxle` (`models-leafsprings.sh`),
 //! the anti-roll bar `AntirollBarRSD` and the `Balancer` subchassis
-//! (`models-subsystems.sh`),
+//! (`models-subsystems.sh`), the vehicles `Duro_Vehicle`, `U401_Vehicle`,
+//! `Kraz_tractor`, `Kraz_trailer` and `MTV_Vehicle` as `WheeledVehicle` and
+//! `WheeledTrailer` descriptions whose `Input File` keys name the part classes
+//! of the tables (`models-vehicles.sh`; see [wheeled_json]),
 //! for the ARTcar, BMW E90, CityBus, FEDA, Gator, G500, Generic, HMMWV, Jeep
 //! Cherokee and Sedan models, then for the Duro, Kraz, MTV (FMTV, LMTV, MTV)
 //! and Unimog U401 models, and the tracked
@@ -51,7 +54,12 @@
 //! The descriptions leave out what the C++ classes also hold: the chassis
 //! contact shapes and their material, the `use_mesh` option of the rigid tires,
 //! the collision cylinder that `HMMWV_Wheel` adds to the spindle for the rim,
-//! and the visualization meshes. `HMMWV_PitmanArmShafts` has no JSON template:
+//! and the visualization meshes. The roll stabilizer that
+//! `Duro_Vehicle::Initialize` adds outside its subsystems (two rockers and four
+//! rods, 90 kg) has no key. `LMTV_Vehicle` and `MTV_Vehicle` with leaf springs
+//! are not in the table: no reader takes a rear chassis on a torsion connector
+//! with a steering subsystem and plain axles, or leaf spring axles on a rear
+//! chassis. `HMMWV_PitmanArmShafts` has no JSON template:
 //! its description is the `PitmanArm` of its arm and link, with the arm limit
 //! (the steering wheel limit over the column gear ratio); the column is
 //! [crate::hmmwv::pitman_arm_shafts], which reads its arm from this table.
@@ -68,7 +76,7 @@
 /// two-column table flattened row by row, `b` boolean) and value. A key that
 /// ends in `[]` holds an array with one object; keys `name[0]`, `name[1]`, ...
 /// in order hold the objects of one array.
-const TABLES: [&str; 11] = [
+const TABLES: [&str; 12] = [
     include_str!("vehicle_models/tires.tsv"),
     include_str!("vehicle_models/powertrain.tsv"),
     include_str!("vehicle_models/parts.tsv"),
@@ -80,6 +88,7 @@ const TABLES: [&str; 11] = [
     include_str!("vehicle_models/tracked.tsv"),
     include_str!("vehicle_models/tracked-powertrain.tsv"),
     include_str!("vehicle_models/subsystems.tsv"),
+    include_str!("vehicle_models/vehicles.tsv"),
 ];
 
 /// TIR files named by the Pac02 descriptions, by their `data/vehicle` path.
@@ -322,6 +331,29 @@ pub fn tracked_json(class: &str, brake: BrakeType, compiled_quirks: bool) -> Opt
     })
 }
 
+/// The description of `class` as [json] gives it, with the driven suspension
+/// indexes of `Duro_Vehicle` and `U401_Vehicle` as compiled when
+/// `compiled_quirks` is set.
+///
+/// Both classes declare a 4WD shaft driveline (`Duro_Driveline4WD`,
+/// `U401_Driveline4WD`), whose ChShaftsDriveline4WD::Initialize connects the
+/// front differential to the first driven suspension and the rear differential
+/// to the second; `Duro_Vehicle::Initialize` and `U401_Vehicle::Initialize`
+/// pass the indexes [1, 1], which connect both differentials to the rear axle
+/// and leave the front axle undriven. The table, and so [json], holds the
+/// front and rear axles [0, 1]; with `compiled_quirks` the description holds
+/// [1, 1], which [crate::wheeled::ShaftVehicleSpec::from_json] refuses because
+/// a driveline drives each axle once. Other descriptions are returned
+/// unchanged; `None` for a name not in the table.
+pub fn wheeled_json(class: &str, compiled_quirks: bool) -> Option<String> {
+    render(class, |r| {
+        (compiled_quirks
+            && matches!(r.class, "Duro_Vehicle" | "U401_Vehicle")
+            && r.path == "Driveline|Suspension Indexes")
+            .then(|| "[1.0,1.0]".to_owned())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -329,7 +361,7 @@ mod tests {
     #[test]
     fn every_class_renders() {
         let names = classes();
-        assert_eq!(names.len(), 275);
+        assert_eq!(names.len(), 280);
         // [rows] skips a line that it cannot split, so count the lines.
         let lines: usize = TABLES.iter().map(|t| t.lines().count()).sum();
         assert_eq!(rows().count(), lines);

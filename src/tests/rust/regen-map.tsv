@@ -788,3 +788,4 @@ models-leafsprings-steering.csv	models-leafsprings		leafsprings-steering.csv
 models-leafsprings-guides.csv	models-leafsprings		leafsprings-guides.csv
 models-powertrain-shafts.csv	models-powertrain		shafts.csv
 models-subsystems.csv	models-subsystems		subsystems.csv
+models-vehicles.csv	models-vehicles		vehicles.csv

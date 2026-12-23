@@ -22266,6 +22266,12 @@ export async function createVehicleModels(source) {
             check(typeof compiledQuirks === "boolean");
             return get(3 + (brake === "simple" ? 1 : 0) + (compiledQuirks ? 2 : 0), name);
         },
+        // The description of a wheeled vehicle class; Duro_Vehicle and U401_Vehicle drive the rear axle twice
+        // ([1, 1]) as compiled, which compiledQuirks gives, and the front and rear axles ([0, 1]) by default.
+        wheeledJson(name, compiledQuirks = false) {
+            check(typeof compiledQuirks === "boolean");
+            return get(compiledQuirks ? 7 : 1, name);
+        },
         tir(file) { return get(2, file); },
     };
 }
