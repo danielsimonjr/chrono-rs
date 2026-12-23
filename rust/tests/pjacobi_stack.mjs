@@ -3,6 +3,13 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
 
+// The generator of this scene uses no envelope unless a case sets one.
+function addSharp(world, spec = {}) {
+    const id = world.addBody(spec);
+    world.setCollisionEnvelope(id, 0);
+    return id;
+}
+
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const dt = 1 / 256;
@@ -40,10 +47,10 @@ async function run(solver, impacts, custom) {
     world.setMeshContactMode("scalar");
     world.setNsc({ friction: 0.5, restitution: 0, recovery: 1, maxRecoverySpeed: 8 });
     const triangle = vertices => ({ vertices, triangles: [[0, 1, 2]], sweepRadius: 1 / 32 });
-    const floor = world.addBody({ fixed: true, mesh: triangle([[-1, -0.5, 0], [1, -0.5, 0], [0, 1, 0]]) });
-    const middle = world.addBody({ mass: 2, position: [0, 0, 0.09375],
+    const floor = addSharp(world, { fixed: true, mesh: triangle([[-1, -0.5, 0], [1, -0.5, 0], [0, 1, 0]]) });
+    const middle = addSharp(world, { mass: 2, position: [0, 0, 0.09375],
         mesh: triangle([[-0.5, -0.25, 0], [0.5, -0.25, 0], [0, 0.5, 0]]) });
-    const top = world.addBody({ mass: 2, position: [0, 0, 0.1875],
+    const top = addSharp(world, { mass: 2, position: [0, 0, 0.1875],
         mesh: triangle([[-0.25, -0.125, 0], [0, 0.25, 0], [0.25, -0.125, 0]]) });
     const movers = [middle, top];
     const ids = [floor, ...movers];

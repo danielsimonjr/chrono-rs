@@ -15,6 +15,8 @@ const upper = { kn: 10240, kt: 2176, gn: 12, gt: 6, adhesion: 0.75, adhesionDmt:
 
 {
     const world = await createSystem(module);
+    // This test checks the analytic contact path, not the Bullet default.
+    world.setMeshContactMode("auto");
     const id = world.addBody({ radius: 0.5 });
     assert.equal(world.smc(), null);
     assert.deepEqual(world.smcMaterial(id), material);
@@ -44,6 +46,7 @@ const upper = { kn: 10240, kt: 2176, gn: 12, gt: 6, adhesion: 0.75, adhesionDmt:
     world.smcMaterial(id).kn = 123;
     assert.deepEqual(world.smcMaterial(id), { ...material, kt: 0 });
     const copy = await createSystem(module);
+    copy.setMeshContactMode("auto");
     copy.restore(world.checkpoint());
     assert.equal(copy.smc(), null);
     assert.deepEqual(copy.smcMaterial(id), world.smcMaterial(id));
@@ -119,6 +122,7 @@ for (const useMaterialProperties of [false, true]) {
     for (const model of ["hooke", "hertz", "plainCoulomb", "flores"]) {
         for (const adhesion of ["constant", "dmt", "perko"]) {
             const world = await createSystem(module);
+            world.setMeshContactMode("auto");
             const b = pair(world);
             const settings = { ...defaults, model, adhesion, useMaterialProperties, effectiveRadius: 9 / 16 };
             world.setSmc(settings);
@@ -126,6 +130,7 @@ for (const useMaterialProperties of [false, true]) {
             assert.equal(world.hertz(), model === "hertz");
             const saved = world.checkpoint();
             const replay = await createSystem(module);
+            replay.setMeshContactMode("auto");
             replay.restore(saved);
             assert.deepEqual(replay.smc(), settings);
             assert.deepEqual(replay.checkpoint(), saved);
@@ -155,6 +160,7 @@ for (const [options, normal, tangent] of [
     [{ model: "plainCoulomb" }, coulomb - 0.5, 0.25 * Math.tanh(5 * 0.125) * coulomb],
 ]) {
     const sim = await createShaftCoupledSystem(module);
+    sim.world.setMeshContactMode("auto");
     const { world } = sim;
     sim.train.addShaft({ inertia: 1 });
     const b = pair(world);
@@ -169,6 +175,7 @@ for (const [options, normal, tangent] of [
     near(load.force[2], normal);
     near(load.torque[1], 0.5 * tangent);
     const copy = await createShaftCoupledSystem(module);
+    copy.world.setMeshContactMode("auto");
     copy.restore(sim.checkpoint());
     assert.deepEqual(copy.world.smc(), settings);
     assert.deepEqual(copy.world.smcMaterial(0), lower);
@@ -184,6 +191,7 @@ for (const [options, normal, tangent] of [
 // When separation cancels repulsion, attraction remains until the gap opens.
 {
     const world = await createSystem(module);
+    world.setMeshContactMode("auto");
     const b = pair(world);
     world.setSmc({ model: "hooke", useMaterialProperties: false });
     world.setVelocity(b, [0.125, 0, 20]);
@@ -203,6 +211,7 @@ for (const [model, normal] of [
     ["plainCoulomb", 4 / 3 * 65536 * Math.sqrt(1 / 64) / 64],
 ]) {
     const world = await createSystem(module);
+    world.setMeshContactMode("auto");
     const b = pair(world);
     for (const id of [0, b]) {
         world.setMaterial(id, { restitution: 1 });

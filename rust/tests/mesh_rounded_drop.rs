@@ -24,6 +24,8 @@ fn floor(mobile: bool) -> Body {
     )
     .unwrap();
     let mut body = Body::new(if mobile { 2. } else { 1. }, Vec3::ZERO).unwrap();
+    // mesh-rounded-drop.sh uses no envelope unless the case sets one.
+    body.collision_envelope = 0.;
     body.mesh = Some(CollisionMesh::new(surface).unwrap());
     body.mesh_sweep_radius = SWEEP;
     body.fixed = !mobile;
@@ -36,20 +38,28 @@ fn probe(kind: &str, upper: bool) -> (Body, f64) {
     let (mut body, half) = match kind {
         "sphere" => {
             let mut body = Body::new(2., Vec3::ZERO).unwrap();
+            // mesh-rounded-drop.sh uses no envelope unless the case sets one.
+            body.collision_envelope = 0.;
             body.radius = radius;
             (body, radius)
         }
-        "capsule" => (
-            Body::capsule(2., Vec3::ZERO, radius, segment).unwrap(),
-            radius + segment / 2.,
-        ),
+        "capsule" => {
+            let mut body = Body::capsule(2., Vec3::ZERO, radius, segment).unwrap();
+            // mesh-rounded-drop.sh uses no envelope unless the case sets one.
+            body.collision_envelope = 0.;
+            (body, radius + segment / 2.)
+        }
         "box" => {
             let mut body = Body::cuboid(2., Vec3::ZERO, Vec3::new(0.5, 0.375, 0.5)).unwrap();
+            // mesh-rounded-drop.sh uses no envelope unless the case sets one.
+            body.collision_envelope = 0.;
             body.mesh_box_margin = 1. / 128.;
             (body, 0.25)
         }
         "cylinder" => {
             let mut body = Body::cylinder(2., Vec3::ZERO, 0.25, 0.5).unwrap();
+            // mesh-rounded-drop.sh uses no envelope unless the case sets one.
+            body.collision_envelope = 0.;
             body.mesh_cylinder_margin = 1. / 128.;
             (body, 0.25)
         }

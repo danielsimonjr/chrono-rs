@@ -10,6 +10,8 @@ use std::{env, fs};
 
 fn scene() -> System {
     let mut world = System::new(-10. * Vec3::Z);
+    // The closed form is the compression of the swept layers, which the analytic path reports.
+    world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
     // Floor faces up, plate faces down. The plate centroid is over the
     // support triangle, so all three contact forces balance in rotation.
     for (obj, sweep, z, mass, fixed) in [

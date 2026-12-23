@@ -3,6 +3,13 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
 
+// The generator of this scene uses no envelope unless a case sets one.
+function addSharp(world, spec = {}) {
+    const id = world.addBody(spec);
+    world.setCollisionEnvelope(id, 0);
+    return id;
+}
+
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const csv = await readFile(new URL("mesh-power.csv", import.meta.url), "utf8");
@@ -17,8 +24,8 @@ for (const resistance of [false, true]) {
     world.setJointSolver("chrono-psor");
     world.setChronoPsorSettings({ maxIterations: 50, tolerance: 0 });
     const dt = 1 / 1024;
-    world.addBody({ fixed: true });
-    const add = (mass, position, vertices) => world.addBody({
+    addSharp(world, { fixed: true });
+    const add = (mass, position, vertices) => addSharp(world, {
         mass, position, mesh: { vertices, triangles: [[0, 1, 2]], sweepRadius: 1 / 32 },
     });
     const plate = add(5, [0, 0, 0], [[-2, -2, 0], [2, -2, 0], [0, 2, 0]]);
@@ -100,7 +107,7 @@ for (const resistance of [false, true]) {
 const trapped = await createSystem(module, [0, 0, 0]);
 trapped.setContactWorkEnabled();
 for (const x of [-.875, 0, .875]) {
-    const id = trapped.addBody({ radius: .5, position: [x, 0, 0], fixed: x !== 0 });
+    const id = addSharp(trapped, { radius: .5, position: [x, 0, 0], fixed: x !== 0 });
     trapped.setMaterial(id, { stiffness: 64, damping: 0 });
 }
 trapped.setVelocity(1, [.25, 0, 0]);
@@ -119,7 +126,7 @@ assert.equal(trapped.contactWork(1).work, 0);
 // Finite motion, overflowing power. Preserve both the cumulative and
 // instantaneous readings on failure, then retry with metering disabled.
 const huge = await createSystem(module, [0, 0, 0]);
-for (const x of [0, .875]) huge.addBody({ radius: .5, position: [x, 0, 0] });
+for (const x of [0, .875]) addSharp(huge, { radius: .5, position: [x, 0, 0] });
 huge.setContactWorkEnabled();
 huge.step(1 / 1024);
 const last = huge.contactPowers();

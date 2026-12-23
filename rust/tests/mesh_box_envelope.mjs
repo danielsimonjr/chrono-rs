@@ -3,6 +3,15 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
 
+// The generator of this scene uses no envelope and no margin unless a case sets them.
+function addSharp(world, spec = {}) {
+    const id = world.addBody(spec);
+    world.setCollisionEnvelope(id, 0);
+    if (spec.box !== undefined) world.setMeshBoxMargin(id, 0);
+    if (spec.cylinder !== undefined) world.setMeshCylinderMargin(id, 0);
+    return id;
+}
+
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
 const e = 1 / 256;
@@ -11,12 +20,14 @@ const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, a + " != " + b);
 
 async function scene(sweepRadius, gap, tilt) {
     const world = await createSystem(module);
-    const floor = world.addBody({ fixed: true, mesh: {
+    // This test checks the analytic contact path, not the Bullet default.
+    world.setMeshContactMode("auto");
+    const floor = addSharp(world, { fixed: true, mesh: {
         vertices: [[-4, -4, 0], [4, -4, 0], [0, 4, 0]], triangles: [[0, 1, 2]], sweepRadius,
     } });
     // In the tilted box's frame the sheet normal is [8, 4, -1] / 9.
     const support = tilt ? 43 / 144 : half[2];
-    const box = world.addBody({ mass: 2, box: half.map(v => 2 * v), position: [0, 0, support + sweepRadius + gap] });
+    const box = addSharp(world, { mass: 2, box: half.map(v => 2 * v), position: [0, 0, support + sweepRadius + gap] });
     if (tilt) world.setOrientation(box, [2 / 3, 1 / 3, -2 / 3, 0]);
     function checkWitnesses() {
         const hits = world.contacts();
@@ -98,6 +109,7 @@ for (const tilt of [false, true]) {
     }
     assert.deepEqual(world.checkpoint(), saved);
     const replay = await createSystem(module);
+    replay.setMeshContactMode("auto");
     replay.restore(saved);
     assert.equal(replay.meshBoxMargin(box), margin);
     assert.deepEqual(replay.contacts(), world.contacts());
@@ -116,8 +128,9 @@ for (const tilt of [false, true]) {
 // A sphere touching the same box near a corner still sees sharp edges.
 {
     const world = await createSystem(module);
-    const box = world.addBody({ box: half.map(v => 2 * v), fixed: true });
-    world.addBody({ radius: 0.25, position: [0.375, 0.3125, 0] });
+    world.setMeshContactMode("auto");
+    const box = addSharp(world, { box: half.map(v => 2 * v), fixed: true });
+    addSharp(world, { radius: 0.25, position: [0.375, 0.3125, 0] });
     world.setNsc();
     world.setJointSolver("bb-contact");
     const sharp = world.contacts();
