@@ -7667,7 +7667,10 @@ to 5 points). `residual` gives the system residual per node.
 `solve_static_linear` is DoStaticLinear: one solve K dx = F with the sparse
 LU, so repeated calls converge as a modified Newton method.
 `step_euler_implicit_linearized` is one step of
-ChTimestepperEulerImplicitLinearized with the consistent mass. A failed
+ChTimestepperEulerImplicitLinearized with the consistent mass. It adds
+`dt R v₀` to the momentum, which makes it the first Newton iteration of
+implicit Euler; `set_compiled_quirks(true)` leaves the term out as compiled,
+so viscous stresses then act twice. A failed
 solve leaves the state unchanged. The sparse LU factors in the
 approximate minimum degree order of the system, so its fill follows the
 mesh and not the node numbers. At most 4,000 nodes, 2,000 elements and

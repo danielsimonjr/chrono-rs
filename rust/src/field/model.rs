@@ -163,7 +163,8 @@ impl DeformationModel {
 
     /// With `compiled_quirks` each solve commits the point data of its last
     /// residual, as the compiled solvers do; by default it commits those of
-    /// the final state (see the module documentation).
+    /// the final state (see the module documentation). The linearized step
+    /// then also damps twice, as compiled.
     pub fn set_compiled_quirks(&mut self, compiled_quirks: bool) {
         self.compiled_quirks = compiled_quirks;
     }
@@ -604,18 +605,23 @@ impl DeformationModel {
         }
     }
 
-    // IntLoadResidual_Mv: the consistent mass times `w` (free coordinates),
-    // element by element; fixed nodes take no part.
+    // (r R + M) w for the free coordinates `w`, element by element; fixed
+    // nodes take no part. IntLoadResidual_Mv is r = 0.
     fn mass_times(
         &self,
         offsets: &[Option<usize>],
         size: usize,
         w: &[f64],
+        r: f64,
     ) -> Result<Vec<f64>, Error> {
         let mut out = vec![0.; size];
         for e in &self.elements {
             let (x, v) = self.gather(e);
-            let m = krm(&e.shape, &self.material, &x, &v, 0., 0., 1., e.order)?;
+            let m = if r == 0. {
+                krm(&e.shape, &self.material, &x, &v, 0., 0., 1., e.order)?
+            } else {
+                self.element_krm(e, [0., r, 1.])?
+            };
             let width = 3 * e.nodes.len();
             for (a, &na) in e.nodes.iter().enumerate() {
                 let Some(oa) = offsets[na] else { continue };
@@ -741,9 +747,13 @@ impl DeformationModel {
     }
 
     /// One step of ChTimestepperEulerImplicitLinearized:
-    /// (M + dt R + dt² K) v₁ = M v₀ + dt F(x₀, v₀), then x₁ = x₀ + dt v₁, with
-    /// the consistent mass and R, K at the start of the step. On error the
-    /// state is unchanged.
+    /// (M + dt R + dt² K) v₁ = (M + dt R) v₀ + dt F(x₀, v₀), then
+    /// x₁ = x₀ + dt v₁, with the consistent mass and R, K at the start of the
+    /// step: the first Newton iteration of implicit Euler, as the class
+    /// documents. The compiled step leaves out dt R v₀
+    /// (ChTimestepperImplicit.cpp:557-566) and so damps twice;
+    /// [Self::set_compiled_quirks] gives that. On error the state is
+    /// unchanged.
     pub fn step_euler_implicit_linearized(&mut self, dt: f64) -> Result<(), Error> {
         if !(dt.is_finite() && dt > 0.) {
             return Err(Error::InvalidInput);
@@ -756,7 +766,10 @@ impl DeformationModel {
         let mut rhs = Self::free_vector(&offsets, size, |n| f[n] * dt);
         // IntLoadResidual_Mv, velocities of fixed nodes taken as zero.
         let v0 = Self::free_vector(&offsets, size, |n| self.velocities[n]);
-        for (r, mv) in rhs.iter_mut().zip(self.mass_times(&offsets, size, &v0)?) {
+        // The force holds -R v0, so the matrix dt R needs dt R v0 on this side.
+        let damping = if self.compiled_quirks { 0. } else { dt };
+        let momentum = self.mass_times(&offsets, size, &v0, damping)?;
+        for (r, mv) in rhs.iter_mut().zip(momentum) {
             *r += mv;
         }
         let h = self.assemble(&offsets, size, dt * dt, dt, 1.)?;
@@ -866,7 +879,7 @@ impl Implicit for DeformationModel {
     fn newton_residual(&mut self, dt: f64, w: &[f64]) -> Result<Vec<f64>, Error> {
         let (offsets, size) = self.offsets();
         let f = self.record_residual()?;
-        let mut rhs = self.mass_times(&offsets, size, w)?;
+        let mut rhs = self.mass_times(&offsets, size, w, 0.)?;
         for (n, offset) in offsets.iter().enumerate() {
             if let Some(o) = *offset {
                 let fd = f[n] * dt;
