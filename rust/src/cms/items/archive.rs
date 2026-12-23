@@ -14,6 +14,9 @@ use crate::{
 };
 
 const KIND: [u8; 4] = *b"CMSI";
+/// Largest archive [CmsItems::archive_in] accepts (bytes): the lists at their limits (2^21 block
+/// entries take 16 MiB) fit in it. Checked before anything is decoded.
+pub const MAX_ITEMS_ARCHIVE_BYTES: usize = 24 << 20;
 const KINDS: [ItemKind; 4] = [
     ItemKind::Body,
     ItemKind::Link,
@@ -62,8 +65,14 @@ fn read_node(r: &mut Reader) -> Option<CmsNode> {
     })
 }
 
+// `n` values into a vector of exactly that capacity (n is bounded by the block node limit).
 fn read_values(r: &mut Reader, n: usize) -> Option<Vec<f64>> {
-    (0..n).map(|_| r.f64()).collect()
+    let mut values = Vec::new();
+    values.try_reserve_exact(n).ok()?;
+    for _ in 0..n {
+        values.push(r.f64()?);
+    }
+    Some(values)
 }
 
 impl CmsItems {
@@ -104,7 +113,8 @@ impl CmsItems {
         Some(w.finish())
     }
 
-    /// Replace the item lists by an archive of [Self::archive_out] (`ArchiveIn`). Rejects a damaged,
+    /// Replace the item lists by an archive of [Self::archive_out] (`ArchiveIn`). Rejects an archive
+    /// above [MAX_ITEMS_ARCHIVE_BYTES], a damaged,
     /// truncated or foreign archive, an invalid item (as the add functions do), a disabled body or
     /// mesh, repeated identifiers or identifiers from the next one on, and lists beyond the limits
     /// of the container; the lists are unchanged then.
@@ -119,6 +129,9 @@ impl CmsItems {
     }
 
     fn read(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() > MAX_ITEMS_ARCHIVE_BYTES {
+            return None;
+        }
         let mut r = Reader::new(bytes, KIND)?;
         let mut items = Self {
             next: u32::try_from(r.usize()?).ok()?,
@@ -190,5 +203,98 @@ impl CmsItems {
             }
         }
         r.done().then_some(items)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::Quat;
+
+    fn node() -> CmsNode {
+        CmsNode::new(
+            Vec3::ZERO,
+            Quat::new(1., 0., 0., 0.),
+            1.,
+            [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+        )
+    }
+
+    fn items() -> CmsItems {
+        let mut items = CmsItems::new();
+        items.add_body(CmsItem::body(node())).unwrap();
+        items
+            .add_internal_mesh(CmsItem::mesh(vec![node(); 2], vec![]))
+            .unwrap();
+        let link = items.add_internal_link(CmsItem::link(vec![])).unwrap();
+        items
+            .update_item(link, |l| {
+                l.set_disabled(true);
+            })
+            .unwrap();
+        items
+    }
+
+    #[test]
+    fn checks_after_the_envelope_leave_the_lists_unchanged() {
+        let base = items();
+        let mut restored = CmsItems::new();
+        restored.archive_in(&base.archive_out().unwrap()).unwrap();
+        assert_eq!(restored, base);
+        let mut repeated = base.clone();
+        let body = repeated.boundary[0][0].clone();
+        repeated.internal[0].push(body);
+        let mut beyond = base.clone();
+        beyond.next = 1;
+        let mut disabled = base.clone();
+        disabled.boundary[0][0].1.active = false;
+        let mut shape = base.clone();
+        shape.boundary[0][0].1.nodes.push(node());
+        let mut nodes = base.clone();
+        let next = nodes.next;
+        nodes.internal[2].push((next, CmsItem::mesh(vec![node(); MAX_NODES], vec![])));
+        nodes.next += 1;
+        let mut extra = base.archive_out().unwrap();
+        extra.truncate(extra.len() - 4);
+        extra.push(0);
+        let crc = crate::archive::crc32(&extra);
+        extra.extend(crc.to_le_bytes());
+        let before = restored.clone();
+        for (name, bytes, error) in [
+            (
+                "repeated identifier",
+                repeated.archive_out().unwrap(),
+                ItemError::InvalidItem,
+            ),
+            (
+                "identifier from the next one",
+                beyond.archive_out().unwrap(),
+                ItemError::InvalidItem,
+            ),
+            (
+                "disabled body",
+                disabled.archive_out().unwrap(),
+                ItemError::InvalidItem,
+            ),
+            (
+                "body with two nodes",
+                shape.archive_out().unwrap(),
+                ItemError::InvalidItem,
+            ),
+            (
+                "node limit",
+                nodes.archive_out().unwrap(),
+                ItemError::TooLarge,
+            ),
+            ("trailing byte", extra, ItemError::InvalidItem),
+            (
+                "size",
+                vec![0; MAX_ITEMS_ARCHIVE_BYTES + 1],
+                ItemError::InvalidItem,
+            ),
+        ] {
+            assert_eq!(restored.archive_in(&bytes), Err(error), "{name}");
+            assert_eq!(restored, before, "{name}");
+        }
     }
 }

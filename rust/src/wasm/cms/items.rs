@@ -319,8 +319,12 @@ pub extern "C" fn cms_items_archive_out() -> usize {
 /// lists unchanged for a damaged or invalid archive.
 #[no_mangle]
 pub extern "C" fn cms_items_archive_in() -> bool {
-    super::super::geometry::INPUT
-        .with_borrow(|bytes| ITEMS.with_borrow_mut(|items| items.archive_in(bytes).is_ok()))
+    super::super::geometry::INPUT.with_borrow_mut(|bytes| {
+        let ok = ITEMS.with_borrow_mut(|items| items.archive_in(bytes).is_ok());
+        // Release the archive: the lists hold its values now.
+        *bytes = Vec::new();
+        ok
+    })
 }
 
 /// Mass properties and frame of the centre of mass of the items (`ComputeMassCenterFrame`): DATA
@@ -450,10 +454,10 @@ pub extern "C" fn cms_system_step(dt: f64, steps: u32) -> usize {
         let Some(system) = s else {
             return 0;
         };
-        let start = system.clone();
+        let start = system.snapshot();
         for _ in 0..steps {
             if system.step(dt).is_err() {
-                *system = start;
+                system.restore(start);
                 return 0;
             }
         }
@@ -469,9 +473,9 @@ pub extern "C" fn cms_system_rest() -> usize {
         let Some(system) = s else {
             return 0;
         };
-        let start = system.clone();
+        let start = system.snapshot();
         if system.force_to_rest().is_err() {
-            *system = start;
+            system.restore(start);
             return 0;
         }
         output(state_output(system))
@@ -527,9 +531,12 @@ pub extern "C" fn cms_system_save() -> usize {
 /// length, or 0 with the system unchanged for a damaged archive or one of other sizes.
 #[no_mangle]
 pub extern "C" fn cms_system_load() -> usize {
-    let Ok(assembly) =
-        super::super::geometry::INPUT.with_borrow(|bytes| CmsAssembly::load_reduced_model(bytes))
-    else {
+    let loaded = super::super::geometry::INPUT.with_borrow_mut(|bytes| {
+        let loaded = CmsAssembly::load_reduced_model(bytes);
+        *bytes = Vec::new();
+        loaded
+    });
+    let Ok(assembly) = loaded else {
         return 0;
     };
     SYSTEM.with_borrow_mut(|s| {

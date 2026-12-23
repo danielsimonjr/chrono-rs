@@ -194,8 +194,26 @@ function countsRow(items) {
     assert.deepEqual(countsRow(items), counted);
     const full = items.subassemblyMatrices();
     assert.equal(full.mass.rows, 6 * (120 - 2));
+    // The largest container archived and restored; reduced with 100 modes, stepped, its reduced model saved,
+    // loaded and stepped again: all below 96 MiB. Archives above the caps are refused.
+    const archived = items.archiveOut();
+    items.archiveIn(archived);
+    assert.deepEqual(items.subassemblyMatrices().mass.data, full.mass.data);
+    const interior = full.mass.rows - 12;
+    const modes = { eigenvalues: Array.from({ length: 100 }, (_, j) => -1 - j), vectors: Array.from({ length: 100 },
+        (_, j) => Float64Array.from({ length: interior }, (_, i) => Math.sin((i + 1) * (j + 1)))) };
+    items.reduce({ modes, framePosition: [0, 0, 0], frameRotation: [1, 0, 0, 0], gravity: [0, -9.81, 0], alpha: 0, beta: 0 });
+    const stepped = items.step(1e-3, 2);
+    const model = items.saveReducedModel();
+    const next = items.step(1e-3);
+    assert.deepEqual(Array.from(items.loadReducedModel(model).x), Array.from(stepped.x));
+    assert.deepEqual(Array.from(items.step(1e-3).x), Array.from(next.x));
     const bytes = instances.at(-1).memory.buffer.byteLength;
     assert.ok(bytes < 96 * 1024 * 1024, `${bytes} bytes`);
+    console.log(`largest container, archived, reduced with 100 modes and its model reloaded: ${(bytes / 2 ** 20).toFixed(1)} MiB, archives of ${(archived.length / 2 ** 20).toFixed(1)} and ${(model.length / 2 ** 20).toFixed(1)} MiB`);
+    const over = (size, bytes) => { const b = new Uint8Array(size + 1); b.set(bytes.subarray(0, 12)); return b; };
+    assert.throws(() => items.archiveIn(over(24 << 20, archived)));
+    assert.throws(() => items.loadReducedModel(over(32 << 20, model)));
     // A fixed mesh node has no coordinates (ChMesh::Setup).
     {
         const u = await scene();

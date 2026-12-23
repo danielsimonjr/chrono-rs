@@ -14,10 +14,14 @@ use crate::{
 };
 
 const KIND: [u8; 4] = *b"CMSA";
-// Bounds of a loaded archive, those of a reduction in Wasm.
+// Bounds of a loaded archive: the items and constraints of a full model in Wasm, at most 720
+// modes, and at most 32 MiB, checked before anything is decoded (the archive of the largest
+// reduction in Wasm, 120 items, 720 constraints and 100 modes, takes about 16 MiB).
 const MAX_ITEMS: usize = 120;
 const MAX_CONSTRAINTS: usize = 720;
 const MAX_MODES: usize = 720;
+/// Largest archive [CmsAssembly::load_reduced_model] accepts (bytes).
+pub const MAX_REDUCED_MODEL_BYTES: usize = 32 << 20;
 
 fn write_mat(w: &mut Writer, m: &Mat) -> Option<()> {
     m.data().iter().try_for_each(|&v| w.f64(v))
@@ -147,13 +151,17 @@ impl CmsAssembly {
     }
 
     /// Load a reduced assembly saved by [Self::save_reduced_model] (`LoadReducedModel`). Rejects
-    /// a damaged or truncated archive, another kind of archive, sizes beyond those of a reduction
-    /// (120 items, 720 constraints, 720 modes), non-unit rotations and a singular `K_IIc`.
+    /// an archive above [MAX_REDUCED_MODEL_BYTES], a damaged or truncated archive, another kind of
+    /// archive, sizes beyond 120 items, 720 constraints and 720 modes, sizes that do not fit the
+    /// settings, non-unit rotations and a singular `K_IIc`.
     pub fn load_reduced_model(bytes: &[u8]) -> Result<Self, CmsError> {
         Self::read(bytes).ok_or(CmsError::InvalidInput)?
     }
 
     fn read(bytes: &[u8]) -> Option<Result<Self, CmsError>> {
+        if bytes.len() > MAX_REDUCED_MODEL_BYTES {
+            return None;
+        }
         let mut r = Reader::new(bytes, KIND)?;
         let herting = r.bool()?;
         let settings = CmsSettings {
@@ -319,5 +327,89 @@ impl CmsAssembly {
             q: q?,
             qd: qd?,
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        cms::{CmsDamping, FullModel},
+        math::{Quat, Vec3},
+    };
+
+    // One boundary and one internal item on a spring chain, two Craig-Bampton shapes.
+    fn tiny() -> CmsAssembly {
+        let n = 12;
+        let mut mass = vec![0.; n * n];
+        let mut stiffness = vec![0.; n * n];
+        for i in 0..n {
+            mass[i * n + i] = 1.;
+            stiffness[i * n + i] = 2.;
+            if i + 1 < n {
+                stiffness[i * n + i + 1] = -0.5;
+                stiffness[(i + 1) * n + i] = -0.5;
+            }
+        }
+        let model = FullModel {
+            boundary_items: 1,
+            internal_items: 1,
+            boundary_constraints: 0,
+            internal_constraints: 0,
+            mass,
+            stiffness,
+            jacobian: vec![],
+            positions: vec![0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 1., 0., 0., 0.],
+            frame_position: Vec3::ZERO,
+            frame_rotation: Quat::new(1., 0., 0., 0.),
+        };
+        let unit = |k: usize| (0..6).map(|i| f64::from(u8::from(i == k))).collect();
+        let modes = Modes {
+            eigenvalues: vec![-1., -2.],
+            vectors: vec![unit(0), unit(1)],
+        };
+        CmsAssembly::reduce_with_modes(&model, CmsSettings::default(), &CmsDamping::None, modes)
+            .unwrap()
+    }
+
+    #[test]
+    fn round_trip_and_checks_after_the_envelope() {
+        let a = tiny();
+        let loaded = CmsAssembly::load_reduced_model(&a.save_reduced_model().unwrap()).unwrap();
+        assert_eq!(format!("{loaded:?}"), format!("{a:?}"));
+        // Archives with a valid checksum that only the checks after the envelope refuse.
+        let mut nsc = a.clone();
+        nsc.nsc = 1;
+        let mut rotation = a.clone();
+        rotation.xb[3] = 2.;
+        let mut frame = a.clone();
+        frame.f.rotation = Quat::new(0.5, 0., 0., 0.);
+        let mut row = a.clone();
+        row.cq_ii.push((0, 0, 1.));
+        let mut herting = a.clone();
+        herting.settings.reduction = ReductionType::Herting;
+        let mut no_boundary = a.clone();
+        no_boundary.nb = 0;
+        let mut extra = a.save_reduced_model().unwrap();
+        extra.truncate(extra.len() - 4);
+        extra.push(0);
+        let crc = crate::archive::crc32(&extra);
+        extra.extend(crc.to_le_bytes());
+        for (name, bytes) in [
+            ("static correction count", nsc.save_reduced_model().unwrap()),
+            ("item rotation", rotation.save_reduced_model().unwrap()),
+            ("frame rotation", frame.save_reduced_model().unwrap()),
+            ("constraint row", row.save_reduced_model().unwrap()),
+            ("Herting modes", herting.save_reduced_model().unwrap()),
+            ("boundary items", no_boundary.save_reduced_model().unwrap()),
+            ("trailing byte", extra),
+            ("size", vec![0; MAX_REDUCED_MODEL_BYTES + 1]),
+        ] {
+            assert_eq!(
+                CmsAssembly::load_reduced_model(&bytes).err(),
+                Some(CmsError::InvalidInput),
+                "{name}"
+            );
+        }
     }
 }

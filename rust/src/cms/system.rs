@@ -112,12 +112,30 @@ impl CmsSystem {
         if !(dt.is_finite() && dt > 0.) {
             return Err(CmsError::InvalidInput);
         }
-        let saved = self.clone();
+        let saved = self.snapshot();
         let result = self.advance(dt);
         if result.is_err() {
-            *self = saved;
+            self.restore(saved);
         }
         result
+    }
+
+    // The time, the modal accelerations and the changing members of the assembly.
+    pub(crate) fn snapshot(&self) -> (f64, Vec<f64>, super::reduction::Snapshot) {
+        (
+            self.time,
+            self.accelerations.clone(),
+            self.assembly.snapshot(),
+        )
+    }
+
+    pub(crate) fn restore(
+        &mut self,
+        (time, accelerations, assembly): (f64, Vec<f64>, super::reduction::Snapshot),
+    ) {
+        self.time = time;
+        self.accelerations = accelerations;
+        self.assembly.restore(assembly);
     }
 
     fn advance(&mut self, dt: f64) -> Result<(), CmsError> {

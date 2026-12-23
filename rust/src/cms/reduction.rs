@@ -10,7 +10,7 @@ use super::{
     damping::{CmsDamping, CmsQuirks},
     matrix::Mat,
 };
-mod archive;
+pub(super) mod archive;
 
 use crate::{
     math::{Quat, Vec3},
@@ -263,7 +263,85 @@ pub struct CmsAssembly {
     qd: Vec<f64>,
 }
 
+/// The members of a [CmsAssembly] that its state, updates, forces and tangent matrices change; the
+/// matrices of the reduction stay constant. Restoring one undoes a failed step without a copy of
+/// the whole assembly.
+#[derive(Clone, Debug)]
+pub(crate) struct Snapshot {
+    f: FloatingFrame,
+    full_x: Vec<f64>,
+    full_v: Vec<f64>,
+    psi: Mat,
+    psi_cor: Mat,
+    psi_cor_l: Mat,
+    m_red: Mat,
+    k_red: Mat,
+    p_f: Mat,
+    n_red: [Mat; 3],
+    c_red: Mat,
+    ptkp: Option<Mat>,
+    ptrp: Option<Mat>,
+    tangent: TangentMatrices,
+    tol_cf: f64,
+    res_cf: Vec<f64>,
+    forces_internal: Vec<f64>,
+    xb: Vec<f64>,
+    vb: Vec<f64>,
+    q: Vec<f64>,
+    qd: Vec<f64>,
+}
+
 impl CmsAssembly {
+    pub(crate) fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            f: self.f,
+            full_x: self.full_x.clone(),
+            full_v: self.full_v.clone(),
+            psi: self.psi.clone(),
+            psi_cor: self.psi_cor.clone(),
+            psi_cor_l: self.psi_cor_l.clone(),
+            m_red: self.m_red.clone(),
+            k_red: self.k_red.clone(),
+            p_f: self.p_f.clone(),
+            n_red: self.n_red.clone(),
+            c_red: self.c_red.clone(),
+            ptkp: self.ptkp.clone(),
+            ptrp: self.ptrp.clone(),
+            tangent: self.tangent.clone(),
+            tol_cf: self.tol_cf,
+            res_cf: self.res_cf.clone(),
+            forces_internal: self.forces_internal.clone(),
+            xb: self.xb.clone(),
+            vb: self.vb.clone(),
+            q: self.q.clone(),
+            qd: self.qd.clone(),
+        }
+    }
+
+    pub(crate) fn restore(&mut self, s: Snapshot) {
+        self.f = s.f;
+        self.full_x = s.full_x;
+        self.full_v = s.full_v;
+        self.psi = s.psi;
+        self.psi_cor = s.psi_cor;
+        self.psi_cor_l = s.psi_cor_l;
+        self.m_red = s.m_red;
+        self.k_red = s.k_red;
+        self.p_f = s.p_f;
+        self.n_red = s.n_red;
+        self.c_red = s.c_red;
+        self.ptkp = s.ptkp;
+        self.ptrp = s.ptrp;
+        self.tangent = s.tangent;
+        self.tol_cf = s.tol_cf;
+        self.res_cf = s.res_cf;
+        self.forces_internal = s.forces_internal;
+        self.xb = s.xb;
+        self.vb = s.vb;
+        self.q = s.q;
+        self.qd = s.qd;
+    }
+
     /// Reduce the full model with `num_modes` modes (`DoModalReduction` with
     /// `ChModalAnalysisUndamped<ChGeneralizedEigenSolverKrylovSchur>(num_modes)`): the lowest modes
     /// of the internal items with the boundary clamped (Craig-Bampton) or of the whole assembly

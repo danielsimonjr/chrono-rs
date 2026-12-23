@@ -9,7 +9,7 @@
 //! `ChKRMBlock`), and constraint rows on two nodes (a link, `ChConstraintTwoBodies`). The physics
 //! of the elements, links and loads belongs to their own modules; the container assembles them in
 //! the order of Chrono's descriptor. SI units.
-mod archive;
+pub(super) mod archive;
 
 use super::{matrix::Mat, reduction::FullModel};
 use crate::{
