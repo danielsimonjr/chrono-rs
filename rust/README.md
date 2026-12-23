@@ -2994,6 +2994,17 @@ the box walls behave as the C++ compiles them. Plates are refused: the C++
 stops at `Initialize` for one. The WebGPU backend refuses these settings.
 `rust/tests/dem_boundaries.rs` checks each against closed-form forces.
 
+`setRecordingContactInfo(true)` records the contacts of each step:
+`contacts()` is `GetContacts` (each grain pair once, with the forces on the
+smaller index; boundary contacts with the material-based law), and
+`contactValue(what, particle, partner, boundary)` gives `getNormalForce`,
+`getSlidingFrictionForce`, `getRollingFrictionTorque`, `getRollingVrot` and
+`getRollingCharContactTime`. `neighbors` and `particleAcceleration` follow
+`getNeighbors` and `GetParticleLinAcc`. The material-based law waits one
+collision time of a contact before rolling resistance acts, as
+`evaluateRollingFriction` does; `demRollingDelay` replays the compiled
+function (`rust/tests/dem_rolling_delay.rs`).
+
 ### Granular simulation units
 
 `parseDemJson(source, text)` and `dem::json::parse_json(text, &mut params)` read the settings files of the DEM demos (`data/dem/*.json`) as `ParseJSON` of ChDemJsonParser.h: comments are allowed, a member of another type is skipped, `float` members are rounded to single precision, and an unknown enumeration name rejects the file. The C++ writes the members before an unknown name and wraps a negative `psi_T`; the port rejects such a file with the parameters unchanged. `rust/tests/dem_json.rs` compares all 42 members with the compiled parser.

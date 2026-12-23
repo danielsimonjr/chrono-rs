@@ -11266,6 +11266,9 @@ function demHost(wasm) {
 }
 
 const demBoundaryKinds = ["wall", "plane", "cylinder", "cone", "sphere"];
+const demFrictionModes = ["frictionless", "singleStep", "multiStep"];
+const demContactValues = ["normalForce", "slidingFrictionForce", "rollingFrictionTorque", "rollingVelocity",
+    "collisionTime"];
 
 // Samples of a DEM position function as (time, x, y, z) rows in mesh_values.
 function writeDemSamples(wasm, samples) {
@@ -11347,6 +11350,16 @@ export async function parseDemJson(source, text, { compiledQuirks = false } = {}
 // becomes scaling * v + offset, in single precision. At most 2^20 centres; a
 // mesh whose rows would never end in the C++, as a flat obtuse sliver at
 // most radii, is rejected. See rust/src/dem/decomp.rs.
+// evaluateRollingFriction (pair) and EvaluateRollingFriction (boundary) of
+// the material-based DEM law: whether rolling resistance acts after a
+// contact time and the collision time, null when the law is overdamped.
+export async function demRollingDelay(source, { boundary = false, young, radius, beta, mass, duration }) {
+    const wasm = await instantiate(source);
+    check(typeof boundary === "boolean" && [young, radius, beta, mass, duration].every(Number.isFinite));
+    const [acts, time] = geometryResult(wasm, wasm.dem_rolling_delay(boundary ? 1 : 0, young, radius, beta, mass, duration));
+    return { acts: acts === 1, collisionTime: time < 0 ? null : time };
+}
+
 export async function demSphereDecomposition(source, obj, { scaling = [1, 1, 1], offset = [0, 0, 0], radius } = {}) {
     const wasm = await instantiate(source);
     check(typeof obj === "string" && Number.isFinite(radius) && radius > 0);
@@ -11596,6 +11609,55 @@ function demApi(wasm, gpu, data) {
         },
         wallForces() {
             return geometryResult(wasm, wasm.dem_reactions());
+        },
+        // SetRecordingContactInfo and the friction mode of the contact law.
+        setRecordingContactInfo(on) {
+            check(!busy && !disposed && typeof on === "boolean" && wasm.dem_recording(on ? 1 : 0) >= 0);
+        },
+        get recordingContactInfo() { return wasm.dem_recording(-1) === 1; },
+        get frictionMode() { return demFrictionModes[wasm.dem_friction_mode()]; },
+        // GetContacts: null where C++ returns false.
+        contacts() {
+            check(!busy && !disposed);
+            const count = Number(wasm.dem_contacts());
+            // More than 65,536 records do not fit one call.
+            check(count >= -1);
+            if (count < 0) return null;
+            const d = count ? geometryResult(wasm, 19 * count) : new Float64Array();
+            return Array.from({ length: count }, (_, k) => {
+                const r = d.subarray(19 * k, 19 * k + 19);
+                const v = i => Array.from(r.subarray(i, i + 3));
+                return { particle: r[0], partner: r[1], boundary: r[2] === 1, normalForce: v(3),
+                    tangentialForce: v(6), tangentialDisplacement: v(9), rollingTorque: v(12),
+                    rollingVelocity: v(15), collisionTime: r[18] };
+            });
+        },
+        // getNormalForce, getSlidingFrictionForce, getRollingFrictionTorque,
+        // getRollingVrot and getRollingCharContactTime on `particle`; the
+        // partner is a grain, or a boundary ID with boundary = true. Null
+        // without recording, where C++ exits.
+        contactValue(what, particle, partner, boundary = false) {
+            const code = demContactValues.indexOf(what);
+            check(!busy && !disposed && code >= 0 && typeof boundary === "boolean");
+            check([particle, partner].every(x => Number.isInteger(x) && x >= 0));
+            const n = wasm.dem_contact_value(code, particle, partner, boundary ? 1 : 0);
+            if (!n) return null;
+            const d = geometryResult(wasm, n);
+            return n === 1 ? d[0] : Array.from(d);
+        },
+        // getNeighbors: grains and boundaries that touched in the last step.
+        neighbors(particle) {
+            check(!busy && !disposed);
+            const count = Number(wasm.dem_neighbors(index(particle, data.length / 6)));
+            check(count >= 0);
+            const d = count ? geometryResult(wasm, 2 * count) : new Float64Array();
+            return Array.from({ length: count }, (_, k) =>
+                d[2 * k] === 0 ? { particle: d[2 * k + 1] } : { boundary: d[2 * k + 1] });
+        },
+        // GetParticleLinAcc.
+        particleAcceleration(particle) {
+            check(!busy && !disposed);
+            return Array.from(geometryResult(wasm, wasm.dem_particle_acceleration(index(particle, data.length / 6))));
         },
         // ChSystemDem boundary IDs: the six walls 0 to 5, then the planes,
         // cylinders, cones and spheres in the order of creation.

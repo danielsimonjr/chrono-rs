@@ -401,13 +401,24 @@ impl Batch {
                 };
                 dem.spins[i] = wide(&p[8..]);
             }
+            // A fixed grain does not integrate: its Chung history stays zero.
             if let Some(previous) = dem.previous.get_mut(i) {
-                *previous = Acceleration {
-                    linear: wide(&p[12..]),
-                    angular: wide(&p[16..]),
+                *previous = if dem.fixed[i] {
+                    Acceleration::default()
+                } else {
+                    Acceleration {
+                        linear: wide(&p[12..]),
+                        angular: wide(&p[16..]),
+                    }
                 };
             }
         }
+        dem.accelerations.clear();
+        dem.accelerations
+            .extend(grains.iter().map(|p| wide(&p[12..])));
+        // The device keeps no partner lists or contact durations.
+        dem.contact_keys.clear();
+        dem.durations.clear();
         for (i, s) in spheres.iter().enumerate() {
             let sphere = &mut dem.spheres[i];
             if !sphere.fixed {
@@ -480,6 +491,14 @@ impl Dem {
         }
         if self.box_velocity != Vec3::ZERO || (!self.box_fixed && !self.box_motion.is_zero()) {
             return Err(DeviceError::Unsupported("box motion"));
+        }
+        if self.recording {
+            return Err(DeviceError::Unsupported("contact recording"));
+        }
+        if self.materials.is_some() && self.rolling != [0.; 2] {
+            return Err(DeviceError::Unsupported(
+                "the rolling delay of the material-based law",
+            ));
         }
         Ok(())
     }

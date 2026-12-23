@@ -3,6 +3,7 @@ use crate::{
     dem::{
         boundary::{BoundaryKind, Plate, PositionFunction, MAX_POSITION_SAMPLES},
         device::{largest_transfer, Batch, DeviceError, Setup},
+        record::{collision_time, rolling_acts, ContactPartner, BOUNDARY_PI, PAIR_PI},
         Cone, Cylinder, Dem, Friction, Integrator, Material, Mesh, Plane, Sphere, MAX_MESH_FACES,
         MAX_MESH_VERTICES,
     },
@@ -665,6 +666,164 @@ pub extern "C" fn dem_count_at_or_above(axis: usize, value: f64) -> i64 {
         slot.as_ref()
             .and_then(|sim| sim.count_at_or_above(axis, value))
             .map_or(-1, |n| n as i64)
+    })
+}
+
+/// SetRecordingContactInfo (0 or 1); -1 reads the flag.
+#[no_mangle]
+pub extern "C" fn dem_recording(on: i32) -> i32 {
+    with_dem(-1, |sim| {
+        match on {
+            0 | 1 => sim.set_recording_contact_info(on == 1),
+            -1 => {}
+            _ => return -1,
+        }
+        i32::from(sim.recording_contact_info())
+    })
+}
+
+/// CHDEM_FRICTION_MODE of the contact law: 0, 1 or 2, or -1.
+#[no_mangle]
+pub extern "C" fn dem_friction_mode() -> i32 {
+    with_dem(-1, |sim| sim.friction_mode() as i32)
+}
+
+/// Values of one contact record: particle, partner, boundary flag, normal
+/// and tangential force, tangential displacement, rolling torque, v_rot and
+/// collision time.
+pub(super) const RECORD_VALUES: usize = 19;
+
+/// Contact records that one call of dem_contacts returns: 10 MiB of values.
+pub const MAX_RECORDS: usize = 1 << 16;
+
+/// GetContacts: the number of records, each of RECORD_VALUES values, -1
+/// where C++ returns false, or -2 for more than MAX_RECORDS records.
+#[no_mangle]
+pub extern "C" fn dem_contacts() -> i64 {
+    SYSTEM.with_borrow(|slot| {
+        let Some(list) = slot.as_ref().and_then(Dem::contacts) else {
+            return -1;
+        };
+        if list.len() > MAX_RECORDS {
+            return -2;
+        }
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            if out.try_reserve_exact(RECORD_VALUES * list.len()).is_err() {
+                return -1;
+            }
+            for r in list {
+                out.extend([
+                    r.particle as f64,
+                    r.partner as f64,
+                    f64::from(u8::from(r.boundary)),
+                ]);
+                for v in [
+                    r.normal_force,
+                    r.tangential_force,
+                    r.tangential_displacement,
+                    r.rolling_torque,
+                    r.rolling_velocity,
+                ] {
+                    out.extend([v.x, v.y, v.z]);
+                }
+                out.push(r.collision_time);
+            }
+            list.len() as i64
+        })
+    })
+}
+
+/// The per-contact getters: 0 normal force, 1 sliding friction force,
+/// 2 rolling friction torque, 3 v_rot, 4 collision time. Returns the count
+/// of values (3 or 1), or 0 without recording or for a bad `what`.
+#[no_mangle]
+pub extern "C" fn dem_contact_value(
+    what: u32,
+    particle: usize,
+    partner: usize,
+    boundary: u32,
+) -> usize {
+    let partner = match boundary {
+        0 => ContactPartner::Particle(partner),
+        1 => ContactPartner::Boundary(partner),
+        _ => return 0,
+    };
+    let value = SYSTEM.with_borrow(|slot| {
+        let sim = slot.as_ref()?;
+        Some(match what {
+            0 => sim.normal_force(particle, partner)?,
+            1 => sim.sliding_friction_force(particle, partner)?,
+            2 => sim.rolling_friction_torque(particle, partner)?,
+            3 => sim.rolling_velocity(particle, partner)?,
+            4 => Vec3::new(
+                sim.rolling_collision_time(particle, partner)?,
+                f64::NAN,
+                f64::NAN,
+            ),
+            _ => return None,
+        })
+    });
+    let Some(v) = value else { return 0 };
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        if what == 4 {
+            out.push(v.x);
+        } else {
+            out.extend([v.x, v.y, v.z]);
+        }
+        out.len()
+    })
+}
+
+/// getNeighbors: pairs of (kind 0 grain or 1 boundary, index); returns the
+/// number of partners or -1 for an unknown grain.
+#[no_mangle]
+pub extern "C" fn dem_neighbors(particle: usize) -> i64 {
+    let Some(list) = SYSTEM.with_borrow(|slot| slot.as_ref()?.neighbors(particle)) else {
+        return -1;
+    };
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        for p in &list {
+            out.extend(match *p {
+                ContactPartner::Particle(j) => [0., j as f64],
+                ContactPartner::Boundary(id) => [1., id as f64],
+            });
+        }
+        list.len() as i64
+    })
+}
+
+/// GetParticleLinAcc: 3 values, or 0 for an unknown grain.
+#[no_mangle]
+pub extern "C" fn dem_particle_acceleration(particle: usize) -> usize {
+    vector_out(SYSTEM.with_borrow(|slot| slot.as_ref()?.particle_acceleration(particle)))
+}
+
+/// evaluateRollingFriction (kind 0) and EvaluateRollingFriction (kind 1):
+/// writes whether rolling acts and t_collision (-1 for none). Returns 2, or
+/// 0 for a bad kind.
+#[no_mangle]
+pub extern "C" fn dem_rolling_delay(
+    kind: u32,
+    young: f64,
+    radius: f64,
+    beta: f64,
+    mass: f64,
+    duration: f64,
+) -> usize {
+    let pi = match kind {
+        0 => PAIR_PI,
+        1 => BOUNDARY_PI,
+        _ => return 0,
+    };
+    let acts = rolling_acts(young, radius, beta, mass, duration, pi);
+    let time = collision_time(young, radius, beta, mass, pi).unwrap_or(-1.);
+    DATA.with_borrow_mut(|out| {
+        out.clear();
+        out.extend([f64::from(u8::from(acts)), time]);
+        out.len()
     })
 }
 

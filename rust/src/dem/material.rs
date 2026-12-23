@@ -35,9 +35,9 @@ impl Material {
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Effective {
-    e: f64,
+    pub(super) e: f64,
     g: f64,
-    beta: f64,
+    pub(super) beta: f64,
 }
 
 impl Effective {

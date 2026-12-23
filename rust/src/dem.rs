@@ -17,6 +17,7 @@ mod material;
 mod mesh;
 mod plane;
 mod queries;
+pub mod record;
 mod sphere;
 pub mod units;
 use crate::{math::Vec3, neighbors::NeighborGrid};
@@ -149,6 +150,15 @@ pub struct Dem {
     box_rest: [Vec3; 2],
     box_velocity: Vec3,
     compiled_quirks: bool,
+    // Contact information of the last accepted step and its trial copies.
+    recording: bool,
+    records: Vec<record::ContactRecord>,
+    trial_records: Vec<record::ContactRecord>,
+    contact_keys: Vec<Contact>,
+    trial_keys: Vec<Contact>,
+    accelerations: Vec<Vec3>,
+    trial_linear: Vec<Vec3>,
+    durations: BTreeMap<Contact, f64>,
 }
 
 impl Dem {
@@ -230,6 +240,14 @@ impl Dem {
             box_rest: [min, max],
             box_velocity: Vec3::ZERO,
             compiled_quirks: false,
+            recording: false,
+            records: Vec::new(),
+            trial_records: Vec::new(),
+            contact_keys: Vec::new(),
+            trial_keys: Vec::new(),
+            accelerations: Vec::new(),
+            trial_linear: Vec::new(),
+            durations: BTreeMap::new(),
         })
     }
 
@@ -243,6 +261,10 @@ impl Dem {
         self.particles.push(Particle { position, velocity });
         self.spins.push(Vec3::ZERO);
         self.fixed.push(false);
+        // A new grain has no acceleration until the next step.
+        if !self.accelerations.is_empty() {
+            self.accelerations.push(Vec3::ZERO);
+        }
         if self.integrator == Integrator::Chung {
             self.previous.push(Acceleration::default());
         }
@@ -485,6 +507,17 @@ impl Dem {
         let rotations: Vec<_> = (0..self.planes.len())
             .map(|k| self.plane_rotation(k))
             .collect();
+        let ids = |kind: fn(usize) -> BoundaryKind, n: usize| -> Vec<usize> {
+            (0..n)
+                .map(|k| self.boundary_id(kind(k)).unwrap_or(usize::MAX))
+                .collect()
+        };
+        let boundary_ids = [
+            ids(BoundaryKind::Plane, self.planes.len()),
+            ids(BoundaryKind::Cylinder, self.cylinders.len()),
+            ids(BoundaryKind::Sphere, self.spheres.len()),
+        ];
+        let materials = self.materials.is_some();
         self.trial_spheres.clear();
         for (i, sphere) in self.spheres.iter().enumerate() {
             // An inactive sphere stays where it is (setBCOffset).
@@ -515,6 +548,11 @@ impl Dem {
         // Rebuild from active contacts only. Separation drops an entry and
         // a rejected step leaves the previous history intact.
         let mut next_history = BTreeMap::new();
+        let mut next_durations = BTreeMap::new();
+        self.trial_records.clear();
+        self.trial_keys.clear();
+        self.trial_linear.clear();
+        let recording = self.recording;
         let mut solver = ContactSolver {
             radius,
             mass: self.mass,
@@ -536,6 +574,8 @@ impl Dem {
             meshes: &self.meshes,
             history: &self.history,
             next_history: &mut next_history,
+            durations: &self.durations,
+            next_durations: &mut next_durations,
         };
         let mut pair_contacts = 0;
         for &(i, j) in pairs {
@@ -569,6 +609,24 @@ impl Dem {
                     surface_rotation: Vec3::ZERO,
                 },
             )?;
+            self.trial_keys.push(Contact::Pair(i, j));
+            if recording {
+                self.trial_records.push(record::ContactRecord {
+                    particle: i,
+                    partner: j,
+                    boundary: false,
+                    normal_force: pair.normal,
+                    tangential_force: pair.tangent,
+                    tangential_displacement: solver
+                        .next_history
+                        .get(&Contact::Pair(i, j))
+                        .copied()
+                        .unwrap_or(Vec3::ZERO),
+                    rolling_torque: pair.rolling_torque,
+                    rolling_velocity: pair.rolling_velocity,
+                    collision_time: pair.collision_time,
+                });
+            }
             // Rolling resistance is a couple with opposite signs, while
             // shear produces equal moments about the two particle centers.
             self.trial_spins[i] += pair.shear_torque + pair.rolling_torque;
@@ -607,6 +665,30 @@ impl Dem {
                 self.trial_spins[i] += wall.shear_torque + wall.rolling_torque;
                 force += wall.force;
                 *reaction -= wall.force;
+                self.trial_keys.push(key);
+                if recording && materials {
+                    let partner = match key {
+                        Contact::Wall(_, side) if side < 6 => side,
+                        Contact::Wall(_, k) => boundary_ids[0][k - 6],
+                        Contact::Cylinder(_, k) => boundary_ids[1][k],
+                        _ => unreachable!("apply serves walls, planes and cylinders"),
+                    };
+                    self.trial_records.push(record::ContactRecord {
+                        particle: i,
+                        partner,
+                        boundary: true,
+                        normal_force: wall.normal,
+                        tangential_force: wall.tangent,
+                        tangential_displacement: solver
+                            .next_history
+                            .get(&key)
+                            .copied()
+                            .unwrap_or(Vec3::ZERO),
+                        rolling_torque: wall.rolling_torque,
+                        rolling_velocity: wall.rolling_velocity,
+                        collision_time: wall.collision_time,
+                    });
+                }
                 Ok(())
             };
             for (side, (normal, distance)) in faces.into_iter().enumerate() {
@@ -700,6 +782,24 @@ impl Dem {
                     let hit = solver.contact(Contact::Sphere(i, id), geometry)?;
                     force += hit.force;
                     self.trial_spins[i] += hit.shear_torque + hit.rolling_torque;
+                    self.trial_keys.push(Contact::Sphere(i, id));
+                    if recording && materials {
+                        self.trial_records.push(record::ContactRecord {
+                            particle: i,
+                            partner: boundary_ids[2][id],
+                            boundary: true,
+                            normal_force: hit.normal,
+                            tangential_force: hit.tangent,
+                            tangential_displacement: solver
+                                .next_history
+                                .get(&Contact::Sphere(i, id))
+                                .copied()
+                                .unwrap_or(Vec3::ZERO),
+                            rolling_torque: hit.rolling_torque,
+                            rolling_velocity: hit.rolling_velocity,
+                            collision_time: hit.collision_time,
+                        });
+                    }
                     if tracked[3][id] {
                         sphere_forces[id] -= hit.force;
                         sphere_torques[id] -= arm.cross(hit.tangent) + hit.rolling_torque;
@@ -725,6 +825,7 @@ impl Dem {
             if !force.is_finite() || !torque.is_finite() {
                 return Err(Error::NonFinite);
             }
+            self.trial_linear.push(self.gravity + force / self.mass);
             if self.fixed[i] {
                 self.trial_spins[i] = self.spins[i];
                 self.next.push(*p);
@@ -781,6 +882,10 @@ impl Dem {
         std::mem::swap(&mut self.spins, &mut self.trial_spins);
         std::mem::swap(&mut self.previous, &mut self.trial_accelerations);
         self.history = next_history;
+        self.durations = next_durations;
+        std::mem::swap(&mut self.records, &mut self.trial_records);
+        std::mem::swap(&mut self.contact_keys, &mut self.trial_keys);
+        std::mem::swap(&mut self.accelerations, &mut self.trial_linear);
         self.pair_contacts = pair_contacts;
         self.time = time;
         self.wall_forces = reactions;

@@ -10,6 +10,11 @@ pub(super) struct ContactLoad {
     pub(super) force: Vec3,
     pub(super) shear_torque: Vec3,
     pub(super) rolling_torque: Vec3,
+    // The normal force before attraction, for the contact records.
+    pub(super) normal: Vec3,
+    // v_rot and t_collision of the material-based pair kernel.
+    pub(super) rolling_velocity: Vec3,
+    pub(super) collision_time: f64,
 }
 
 // Schwartz resistance from ChDemHelpers.cuh::computeRollingAngAcc. The
@@ -89,6 +94,9 @@ pub(super) struct ContactSolver<'a> {
     pub meshes: &'a [Mesh],
     pub history: &'a BTreeMap<Contact, Vec3>,
     pub next_history: &'a mut BTreeMap<Contact, Vec3>,
+    // Contact durations of the material-based law (s).
+    pub durations: &'a BTreeMap<Contact, f64>,
+    pub next_durations: &'a mut BTreeMap<Contact, f64>,
 }
 
 impl ContactSolver<'_> {
@@ -170,11 +178,49 @@ impl ContactSolver<'_> {
         // Other surfaces and grains use the original compression load.
         let normal_load = load - attraction;
         let load = if mesh_contact { normal_load } else { load };
+        // The material-based law waits one collision time before rolling
+        // resistance acts on grain pairs, walls, planes and cylinders.
+        let (rolling_acts, collision_time) = match (self.materials, key) {
+            (
+                Some((properties, _)),
+                Contact::Pair(..) | Contact::Wall(..) | Contact::Cylinder(..),
+            ) => {
+                let duration = self.durations.get(&key).copied().unwrap_or(0.) + self.dt;
+                self.next_durations.insert(key, duration);
+                let (radius, mass, pi) = if wall == 1 {
+                    (self.radius, self.mass, super::record::BOUNDARY_PI)
+                } else {
+                    (self.radius / 2., self.mass / 2., super::record::PAIR_PI)
+                };
+                let law = properties[wall];
+                let time = super::record::collision_time(law.e, radius, law.beta, mass, pi);
+                (time.is_none_or(|t| duration > t), time.unwrap_or(0.))
+            }
+            _ => (true, 0.),
+        };
+        let rolling = if rolling_acts {
+            rolling_torque(coefficient, load, arm, rolling_spin - mine)?
+        } else {
+            Vec3::ZERO
+        };
         let mut result = ContactLoad {
             tangent: Vec3::ZERO,
             force: normal * normal_load,
             shear_torque: Vec3::ZERO,
-            rolling_torque: rolling_torque(coefficient, load, arm, rolling_spin - mine)?,
+            rolling_torque: rolling,
+            normal: normal * load,
+            // v_rot = (omega_other - omega_mine) x (contact point - centre)
+            // of the pair kernel; boundaries record none.
+            rolling_velocity: if self.materials.is_some()
+                && rolling_acts
+                && coefficient != 0.
+                && wall == 0
+            {
+                (rolling_spin - mine).cross(-arm)
+            } else {
+                Vec3::ZERO
+            },
+            collision_time,
         };
         let Some(f) = friction.filter(|f| f.coefficient > 0.) else {
             return Ok(result);
