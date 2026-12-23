@@ -40,12 +40,14 @@ for (const bad of [xml.slice(0, xml.length >> 1), xml.replace("</motion>", "</mo
     xml.replace("<m_csys_dt>", "<m_csys_dtdt>"), "<a>&bogus;</a>", "<!DOCTYPE a><a>1</a>"]) {
     await assert.rejects(xmlArchiveToJson(module, bad), RangeError);
 }
-// An element holds at most the four attributes of ChArchiveXML: one of 300,000 unknown attributes (3.3 MiB) is refused
-// at its first unknown name, and the four known ones are read.
+// ChArchiveInXML reads only the four attributes that it writes: 300,000 other attributes (3.3 MiB) are read past
+// and ignored, and the four known ones are read.
 {
     const many = Array.from({ length: 300000 }, (_, i) => ` a${i}=""`).join("");
     assert.ok(many.length < 4 << 20);
-    await assert.rejects(xmlArchiveToJson(module, `<a _type="T"${many}></a>`), RangeError);
+    assert.deepEqual(JSON.parse(await xmlArchiveToJson(module, `<a _type="T"${many}></a>`)), { a: { _type: "T" } });
+    assert.deepEqual(JSON.parse(await xmlArchiveToJson(module, '<a foo="1"></a>')), { a: "" });
+    await assert.rejects(xmlArchiveToJson(module, '<a foo="1" foo="2"></a>'), RangeError);
     const four = JSON.parse(await xmlArchiveToJson(module, '<a _type="T" _object_ID="1" _reference_ID="2" _external_ID="3"></a>'));
     assert.deepEqual(four.a, { _type: "T", _object_ID: 1, _reference_ID: 2, _external_ID: 3 });
 }

@@ -2,7 +2,8 @@
 //! ChArchiveXML text and the archive [Object] model.
 //!
 //! Mapping, as in ChArchiveOutXML and ChArchiveInXML:
-//! - `_type`, `_object_ID`, `_reference_ID` and `_external_ID` are XML attributes.
+//! - `_type`, `_object_ID`, `_reference_ID` and `_external_ID` are XML attributes. The reader checks the
+//!   form of any other attribute and then ignores it, as ChArchiveInXML does.
 //! - Every other member is a child element named after the member.
 //! - An array is an element whose children are named `0`, `1`, ... in order.
 //! - A scalar is the character data of its element. XML has no scalar types.
@@ -298,6 +299,8 @@ impl<'a> Parser<'a> {
             children: Vec::new(),
             text: String::new(),
         };
+        // Every attribute name of the element, so that a repeated one is refused (XML 1.0, 3.1) in one pass.
+        let mut names = std::collections::HashSet::new();
         loop {
             let spaced = self.space();
             if self.take("/>") {
@@ -310,11 +313,10 @@ impl<'a> Parser<'a> {
                 return None;
             }
             let key = self.name()?;
-            // ChArchiveXML writes only the four attributes of ATTRIBUTES, and [record] refuses any other, so an
-            // unknown name is refused here: an element then holds at most four and the duplicate check stays short.
-            if !ATTRIBUTES.contains(&key) {
-                return None;
-            }
+            // ChArchiveInXML asks only for the four attributes of ATTRIBUTES (ChArchiveXML.cpp:434-496), so any other
+            // attribute is checked for form and then dropped: an element keeps at most four and the duplicate check
+            // stays short.
+            let known = ATTRIBUTES.contains(&key);
             self.space();
             if !self.take("=") {
                 return None;
@@ -328,11 +330,14 @@ impl<'a> Parser<'a> {
                 return None;
             };
             let (raw, tail) = self.rest.split_once(quote)?;
-            if raw.contains('<') || element.attributes.iter().any(|(k, _)| k == key) {
+            if raw.contains('<') || !names.insert(key) {
                 return None;
             }
             self.rest = tail;
-            element.attributes.push((key.to_owned(), decode(raw)?));
+            let value = decode(raw)?;
+            if known {
+                element.attributes.push((key.to_owned(), value));
+            }
         }
         loop {
             let end = self.rest.find('<')?;
