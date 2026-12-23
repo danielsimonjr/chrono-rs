@@ -9583,6 +9583,13 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                 disconnectDriveline() {
                     check(wasm.wheeled_sync_disconnect());
                 },
+                // GetMinTurningRadius (m) and GetMaxSteeringAngle (rad); the angle is null when the
+                // default estimate has no arcsine (NaN in the compiled class).
+                limits() {
+                    const v = Array.from(geometryResult(wasm, wasm.wheeled_sync_limits()));
+                    check(v.length === 1 || v.length === 2);
+                    return { minTurningRadius: v[0], maxSteeringAngle: v.length === 2 ? v[1] : null };
+                },
                 // Reference frame, speed (m/s), spindle omegas (rad/s), gear, engine, transmission and
                 // driveshaft speeds (rad/s), powertrain output torque (N m) and mass (kg).
                 state() {

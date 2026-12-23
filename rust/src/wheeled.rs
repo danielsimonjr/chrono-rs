@@ -187,6 +187,13 @@ pub struct VehicleDefinition<D, B> {
     pub tire: Option<FialaTire>,
     /// Declared wheelbase in metres or the difference in local suspension X positions.
     pub wheelbase: f64,
+    /// `Minimum Turning Radius` in metres; 20 when the file has none, as
+    /// `ChWheeledVehicle::GetMinTurningRadius`.
+    pub turning_radius: f64,
+    /// `Maximum Steering Angle (deg)` in radians, or None when the file has
+    /// none: [crate::wheeled::sync::WheeledVehicle::max_steering_angle] then
+    /// derives it from the turning radius.
+    pub steering_angle: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

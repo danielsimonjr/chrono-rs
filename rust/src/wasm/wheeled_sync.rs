@@ -149,6 +149,24 @@ pub extern "C" fn wheeled_sync_disconnect() -> bool {
     })
 }
 
+/// `GetMinTurningRadius` and `GetMaxSteeringAngle`: DATA receives the
+/// radius (m), then the angle (rad) when it has a value. Returns the count
+/// (1 when the default angle has no arcsine), or 0 without a vehicle.
+#[no_mangle]
+pub extern "C" fn wheeled_sync_limits() -> usize {
+    VEHICLE.with_borrow(|car| {
+        let Some(car) = car else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|data| {
+            data.clear();
+            data.push(car.min_turning_radius());
+            data.extend(car.max_steering_angle());
+            data.len()
+        })
+    })
+}
+
 /// DATA receives the reference frame position (m) and rotation (w, x, y, z),
 /// the forward speed (m/s), the four spindle omegas (rad/s), the gear, the
 /// engine motorshaft, transmission motorshaft and driveline driveshaft

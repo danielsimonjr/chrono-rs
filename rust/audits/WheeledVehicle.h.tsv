@@ -4,6 +4,6 @@ WheeledVehicle(	44	rust/src/wheeled/json.rs (WheeledVehicle manifest reader)	mis
 ~WheeledVehicle(	49	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
 GetNumberAxles(	51	rust/src/wheeled.rs VehicleAssembly fields front and rear (two axles); rust/src/wheeled/tandem.rs MultiAxleAssembly field axles	missing	missing — not compared with the compiled class.
 GetWheelbase(	53	rust/src/wheeled.rs VehicleAssembly field wheelbase; rust/src/wheeled/tandem.rs MultiAxleAssembly field wheelbase	missing	missing — not compared with the compiled class.
-GetMinTurningRadius(	54	missing: rust/src/wheeled/json.rs checks the key Minimum Turning Radius and discards the value	missing	missing — no Rust counterpart.
-GetMaxSteeringAngle(	55	missing: rust/src/wheeled/json.rs checks the key Maximum Steering Angle (deg) and discards the value	missing	missing — no Rust counterpart.
+GetMinTurningRadius(	54	rust/src/wheeled/sync.rs WheeledVehicle::min_turning_radius (VehicleDefinition::turning_radius)	addSyncedWheeledVehicle limits	rust/tests/vehicle_steering_limits.rs + rust/tests/vehicle_steering_limits.mjs — the declared 7.62 m and the default 20 m without the key, exact.
+GetMaxSteeringAngle(	55	rust/src/wheeled/sync.rs WheeledVehicle::max_steering_angle (VehicleDefinition::steering_angle)	addSyncedWheeledVehicle limits	rust/tests/vehicle_steering_limits.rs + rust/tests/vehicle_steering_limits.mjs — the declared 30.23 deg exactly; without the key, the estimate of ChWheeledVehicle::GetMaxSteeringAngle within 1e-14 rad. Read in Create, before Initialize.
 Initialize(	57	rust/src/wheeled.rs VehicleSpec::install (frame, forward speed and spindle speeds)	missing	missing — not compared with the compiled class.

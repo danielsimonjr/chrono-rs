@@ -35,6 +35,11 @@ pub struct WheeledVehicle {
     bodies: Range<usize>,
     /// `DisconnectDriveline` was called.
     disconnected: bool,
+    /// `GetMinTurningRadius` in metres.
+    turning_radius: f64,
+    /// `GetMaxSteeringAngle` in radians; None when the default estimate has
+    /// no real value.
+    steering_angle: Option<f64>,
 }
 
 impl WheeledVehicle {
@@ -58,6 +63,10 @@ impl WheeledVehicle {
             speed,
             [0.; 4],
             |car, world, train, links| {
+                let steering_angle = match spec.steering_angle {
+                    Some(angle) => Some(angle),
+                    None => default_steering_angle(&car, world, spec.turning_radius)?,
+                };
                 let power = match power {
                     Some(p) => Some(p.install_assembly(world, train, links, car.chassis.body)?),
                     None => None,
@@ -67,6 +76,8 @@ impl WheeledVehicle {
                     power,
                     bodies: first..world.bodies().len(),
                     disconnected: false,
+                    turning_radius: spec.turning_radius,
+                    steering_angle,
                 })
             },
         )
@@ -159,6 +170,20 @@ impl WheeledVehicle {
         self.disconnected
     }
 
+    /// `GetMinTurningRadius`: the declared minimum turning radius in metres,
+    /// or 20 when the vehicle file has none.
+    pub fn min_turning_radius(&self) -> f64 {
+        self.turning_radius
+    }
+
+    /// `GetMaxSteeringAngle` in radians: the declared angle, or else
+    /// `asin(wheelbase / (radius - track / 2))` with the track of the front
+    /// axle, which `WheeledVehicle::Create` evaluates. None when that ratio
+    /// lies outside [-1, 1], where the compiled class returns NaN.
+    pub fn max_steering_angle(&self) -> Option<f64> {
+        self.steering_angle
+    }
+
     /// `GetRefFrame`: the chassis reference frame with its velocity and
     /// acceleration in world axes.
     pub fn ref_frame(&self, world: &System) -> Option<MovingFrame> {
@@ -212,4 +237,24 @@ impl WheeledVehicle {
     pub fn gear(&self, train: &Train) -> Option<i32> {
         self.power.as_ref()?.gear(train)
     }
+}
+
+/// `ChWheeledVehicle::GetMaxSteeringAngle` at installation. The track is
+/// `GetWheeltrack(0)`, twice the spindle Y of the front suspension, here the
+/// lateral distance between the front spindles in the chassis reference
+/// frame. Some(None) when the ratio has no arcsine; None when an ID does not
+/// match the system.
+fn default_steering_angle(car: &Vehicle, world: &System, radius: f64) -> Option<Option<f64>> {
+    let reference = car.chassis.reference_frame(world)?;
+    let [left, right] = car.front.spindles();
+    let y = |id| {
+        Some(
+            reference
+                .inverse_transform_point(world.body(id)?.frame().position)
+                .y,
+        )
+    };
+    let track = y(left)? - y(right)?;
+    let ratio = car.wheelbase / (radius - 0.5 * track);
+    Some((-1. ..=1.).contains(&ratio).then(|| ratio.asin()))
 }

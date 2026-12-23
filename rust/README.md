@@ -4118,6 +4118,8 @@ car.advance(1e-3);
 const { position, speed, gear } = car.state();
 ```
 
+`min_turning_radius` and `max_steering_angle` (JavaScript `car.limits()`) are `GetMinTurningRadius` and `GetMaxSteeringAngle`. The two-axle spec keeps `Minimum Turning Radius` as `turning_radius`, 20 m when the file has none, and `Maximum Steering Angle (deg)` in radians as `steering_angle`. Without a declared angle, the install estimates it as `asin(wheelbase / (radius - track / 2))`, where the track is the lateral distance between the installed front spindles in the chassis reference frame. That is `GetWheeltrack(0)`, which `WheeledVehicle::Create` reads. When the ratio exceeds 1, the compiled class returns NaN; the query returns None and `limits()` returns a null angle. [vehicle-steering-limits](tests/vehicle-steering-limits.csv) compares the shipped HMMWV file and four edits of it with the compiled values: the radius and declared angle exactly, the estimate within 1e-14 rad. The edits drop the radius, the angle or both, or set a 2 m radius without an angle. The multi-axle and walking-beam specs still check these keys without keeping them.
+
 ### Multi-axle vehicles and shared steering
 
 Use `system.addMultiAxleVehicle(manifest, parts, options)` to install two to four axles on one rigid chassis. One rack can steer several axles. A separate entry in `Steering Subsystems` creates a separate actuator, even if two entries use the same part file. This example loads the independent dual-front model from the package and moves its two racks in opposite directions.
