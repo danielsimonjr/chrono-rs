@@ -7254,8 +7254,6 @@ function spatialApi(wasm, { nodes, bars = [], gravity = [0, 0, 0], ...options },
     const elements = bars.length + tetrahedra.length;
     check(elements <= 4096);
     const mesh = meshApi(wasm, gravity);
-    // The networks are lumped-mass systems: every lumped mass, bars included, has weight.
-    mesh.useLumpedGravity();
     let free = 0;
     for (const node of nodes) {
         check(node && typeof node === "object");
