@@ -17,16 +17,16 @@ use chrono_rs::{
     wheeled::{Axle, BalancerSpec, SuspensionSpec},
 };
 
-// Tolerances, declared before the comparison, as in suspension_queries.rs: closed form at assembly; 1e-6 m, 1e-3 m/s and
-// 0.1 N after the load phases, 1e-3 kg·m² for the composite tensor, and 1e-2 N·m for the rotational springs of up to
-// 1e5 N·m/rad.
+// Tolerances, declared before the comparison, as in suspension_queries.rs: closed form at assembly. After the load phases
+// the largest errors, native and Wasm, are 4.8e-8 m, 1.3e-7 rad, 6.9e-6 m/s, 3.4e-2 N, 5.7e-7 kg·m² and 2.7e-4 N·m (rotational
+// springs of up to 1e5 N·m/rad): the bounds are about five times the measured errors, three times for the force.
 const ASSEMBLY: f64 = 1e-9;
 const ASSEMBLY_FORCE: f64 = 1e-6;
-const POSITION: f64 = 1e-6;
-const VELOCITY: f64 = 1e-3;
+const POSITION: f64 = 3e-7;
+const VELOCITY: f64 = 5e-5;
 const FORCE: f64 = 0.1;
-const TORQUE: f64 = 1e-2;
-const INERTIA: f64 = 1e-3;
+const TORQUE: f64 = 1.5e-3;
+const INERTIA: f64 = 2e-5;
 const LOADS: [f64; 4] = [0., 2000., -1000., 3500.];
 const LOCATION: Vec3 = Vec3 {
     x: 1.3,

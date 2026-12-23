@@ -9,7 +9,7 @@ import { createShaftCoupledSystem } from "../web/chrono.mjs";
 const here = new URL(".", import.meta.url);
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? new URL("../../target/wasm32-unknown-unknown/release/chrono_rs.wasm", here)));
-const ASSEMBLY = 1e-9, ASSEMBLY_FORCE = 1e-6, POSITION = 1e-6, VELOCITY = 1e-3, FORCE = 0.1, TORQUE = 1e-2, INERTIA = 1e-3;
+const ASSEMBLY = 1e-9, ASSEMBLY_FORCE = 1e-6, POSITION = 3e-7, VELOCITY = 5e-5, FORCE = 0.1, TORQUE = 1.5e-3, INERTIA = 2e-5;
 const read = path => readFile(path.includes("/") ? new URL(`../../data/vehicle/${path}`, here) : new URL(path, here), "utf8");
 const bushing = `"Pin Direction": [1, 4, 0.5], "Bushing Data": { "Stiffness Linear": 7e6, "Stiffness Rotational": 1e5,
     "Damping Linear": 3e3, "Damping Rotational": 1e2, "DOF": { "Stiffness Linear": 0, "Stiffness Rotational": 500,

@@ -19,14 +19,15 @@ use chrono_rs::{
 };
 
 // Tolerances, declared before the comparison. At assembly the values are closed form from the same hardpoints. The load
-// phases integrate 160 steps of 1 ms with a different solver (see axle_replay.rs): the bounds there are 1e-6 m, 1e-3 m/s
-// and 0.1 N, which the composite tensor inherits through positions times masses of up to 1000 kg (1e-3 kg·m²).
+// phases integrate 160 steps of 1 ms with a different solver (see axle_replay.rs). The largest errors there, native and
+// Wasm, are 3.2e-8 m, 1.8e-6 m/s, 3.3e-2 N (of forces up to 1e4 N) and 3.8e-6 kg·m² (positions times masses of up to
+// 1000 kg): the bounds are about five times the measured errors, three times for the force.
 const ASSEMBLY: f64 = 1e-9;
 const ASSEMBLY_FORCE: f64 = 1e-6;
-const POSITION: f64 = 1e-6;
-const VELOCITY: f64 = 1e-3;
+const POSITION: f64 = 3e-7;
+const VELOCITY: f64 = 5e-5;
 const FORCE: f64 = 0.1;
-const INERTIA: f64 = 1e-3;
+const INERTIA: f64 = 2e-5;
 const DT: f64 = 1e-3;
 const LOADS: [f64; 4] = [0., 2000., -1000., 3500.];
 const LOCATION: Vec3 = Vec3 {

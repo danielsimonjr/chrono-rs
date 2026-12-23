@@ -10,7 +10,7 @@ import { createShaftCoupledSystem } from "../web/chrono.mjs";
 const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const tol = {
-    assembly: 1e-9, assemblyForce: 1e-6, position: 1e-6, velocity: 1e-3, force: 0.1, inertia: 1e-3,
+    assembly: 1e-9, assemblyForce: 1e-6, position: 3e-7, velocity: 5e-5, force: 0.1, inertia: 2e-5,
 };
 const DT = 1e-3;
 const LOADS = [0, 2000, -1000, 3500];
