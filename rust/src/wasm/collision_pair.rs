@@ -1,5 +1,5 @@
 //! `ChCollisionPair`: one record kept between calls. Geometry indices are
-//! given as numbers, -1 for none. `collision_pair_state` writes 16 values:
+//! given as numbers, -1 for none. `collision_pair_state` writes 14 values:
 //! geo1, geo2, p1, p2, normal, norm_dist, just_intersection, has cache.
 use super::geometry::DATA;
 use crate::collision::CollisionPair;
@@ -123,7 +123,7 @@ pub extern "C" fn collision_pair_store(position: bool, n: f64, u: f64, v: f64) -
     })
 }
 
-/// The record (16 values) followed by the six cached reactions, if any.
+/// The record (14 values) followed by the six cached reactions, if any.
 #[no_mangle]
 pub extern "C" fn collision_pair_state() -> usize {
     let pair = PAIR.with_borrow(|pair| *pair);
