@@ -20671,10 +20671,16 @@ export async function createCosimWheeledVehicle(source, manifestJson, parts, { e
             check(actuation >= 0 && [a, b, dbpWindow, slipWindow, delay, ramp].every(Number.isFinite));
             check(wasm.cosim_wheeled_replay_open(stepSize, sendEvery, code, actuation, a, b, dbpWindow, slipWindow, delay, ramp, Boolean(compiledQuirks)));
             return {
+                // One substep per step: the export takes at most 2^16 substeps per call.
                 advance(steps) {
                     check(Number.isInteger(steps) && steps >= 0 && steps <= 2 ** 20);
-                    const status = wasm.cosim_wheeled_replay_advance(steps, stepSize);
-                    if (status !== 0) throw new Error(`wheeled vehicle replay failed (${status})`);
+                    let left = steps;
+                    do {
+                        const n = Math.min(left, 2 ** 16);
+                        const status = wasm.cosim_wheeled_replay_advance(n, stepSize);
+                        if (status !== 0) throw new Error(`wheeled vehicle replay failed (${status})`);
+                        left -= n;
+                    } while (left > 0);
                 },
                 state() {
                     const v = Array.from(geometryResult(wasm, wasm.cosim_wheeled_replay_state()));

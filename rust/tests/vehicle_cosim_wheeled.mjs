@@ -174,6 +174,38 @@ for (const [index, c] of cases.entries()) {
     assert.ok(node.memoryBytes() <= 96 * 2 ** 20, `${node.memoryBytes()}`);
     assert.throws(() => node.replay(big + "\n"), RangeError);
 }
+// The raw export bounds the work of one advance: a node step of 1e-9 s and replay steps of 1 ms ask for 10^6 vehicle
+// substeps in one call (minutes), which the export refuses at once with the replay unchanged.
+{
+    const raw = (await WebAssembly.instantiate(module)).exports;
+    const put = bytes => {
+        const at = raw.input_buffer(bytes.length) >>> 0;
+        new Uint8Array(raw.memory.buffer, at, bytes.length).set(bytes);
+    };
+    const fields = [manifest, engine, transmission, ...Object.entries(parts).flat()];
+    put(new TextEncoder().encode(fields.join("\0")));
+    assert.equal(raw.cosim_wheeled_new(3, 0, 0.45, 0.3), 1);
+    put(new TextEncoder().encode(cases[0].trace.join("\n")));
+    assert.equal(raw.cosim_wheeled_replay_open(1e-9, 10, 0, 0, 0, 0, 0.1, 0.1, 0.2, 0.5, 0), 1);
+    // The state with the steps taken, the last value.
+    const state = () => {
+        const n = raw.cosim_wheeled_replay_state();
+        return Array.from(new Float64Array(raw.memory.buffer, raw.output_buffer() >>> 0, n));
+    };
+    const before = state();
+    assert.equal(before.at(-1), 0);
+    const start = performance.now();
+    assert.equal(raw.cosim_wheeled_replay_advance(1, DT), -3);
+    assert.equal(raw.cosim_wheeled_replay_advance(2 ** 20, 1e-9), -3);
+    assert.ok(performance.now() - start < 1000, `${performance.now() - start} ms`);
+    assert.deepEqual(state(), before);
+    assert.equal(raw.cosim_wheeled_replay_error(0), 0);
+    // 64 substeps per step stay within the bound.
+    put(new TextEncoder().encode(cases[0].trace.join("\n")));
+    assert.equal(raw.cosim_wheeled_replay_open(DT / 64, 10, 0, 0, 0, 0, 0.1, 0.1, 0.2, 0.5, 0), 1);
+    assert.equal(raw.cosim_wheeled_replay_advance(1, DT), 0);
+    assert.equal(state().at(-1), 1);
+}
 // A replay of an initialized node is refused; the per-node interface stays usable.
 assert.equal(node.initialize(0), 4);
 assert.throws(() => node.replay(cases[0].trace.join("\n")));
