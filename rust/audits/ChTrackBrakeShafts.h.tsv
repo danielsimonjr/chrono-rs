@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ChTrackBrakeShafts()	35	rust/src/driveline/track/drive/pair/bds.rs M113TrackPair::with_bds	createM113TrackPair with bds true	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Attach at assembly. Gear spins can be nonzero while the drive and box start from rest.
-~ChTrackBrakeShafts()	37	missing	missing	missing — C++ subsystem ownership and destruction have no standalone object in the value API.
+~ChTrackBrakeShafts()	37	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetTemplateName()	40	missing	missing	missing — No runtime template-name query.
 Construct()	43	rust/src/driveline/track/drive/pair/bds.rs M113TrackPair::with_bds	createM113TrackPair with bds true	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Attach at assembly. Gear spins can be nonzero while the drive and box start from rest.
 Synchronize()	53	rust/src/driveline/track/drive/pair/bds.rs M113Bds::brakes	state().bds.brakes	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Clutch modulation and actual signed reaction on the brake shaft. The nominal unclamped torque is a different quantity.

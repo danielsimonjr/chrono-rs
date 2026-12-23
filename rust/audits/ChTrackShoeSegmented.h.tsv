@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-~ChTrackShoeSegmented()	37	missing	missing	missing — C++ object ownership and destruction have no standalone object in the value API.
+~ChTrackShoeSegmented()	37	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetSprocketContactMaterial()	40	missing	missing	missing — The contact material object is not built; the tooth material data is in BandShoe::tooth_material.
 ChTrackShoeSegmented(	43	missing	missing	missing — C++ object ownership and destruction have no standalone object in the value API.
 Construct(	46	missing	missing	missing — Body, joint and force creation need physics::System links with the bodies of the assembly.

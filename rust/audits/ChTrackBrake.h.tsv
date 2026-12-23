@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-~ChTrackBrake()	35	missing	missing	missing — C++ subsystem ownership and destruction have no standalone object in the value API.
+~ChTrackBrake()	35	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 Initialize()	38	rust/src/driveline/track/drive/pair/bds.rs M113TrackPair::with_bds	createM113TrackPair with bds true	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Attach at assembly. Gear spins can be nonzero while the drive and box start from rest.
 Synchronize()	48	rust/src/driveline/track/drive/pair/bds.rs M113Bds::brakes	state().bds.brakes	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Clutch modulation and actual signed reaction on the brake shaft. The nominal unclamped torque is a different quantity.
 Advance()	51	missing	missing	missing — No separate advance call. The original base method is empty.

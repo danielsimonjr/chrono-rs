@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 TrackShoeBandBushing(const std::string& filename)	37	rust/src/driveline/track/band.rs BandShoe::from_json	trackBandShoe()	rust/tests/track_band.rs + rust/tests/track_band.mjs — Reads the file text. File input is the caller's job. Compared with the real file constructor for five varied inputs on the M113 file.
 TrackShoeBandBushing(const rapidjson::Document& d)	38	rust/src/driveline/track/band.rs BandShoe::from_json	trackBandShoe()	rust/tests/track_band.rs + rust/tests/track_band.mjs — The real document constructor builds the shoe of every row.
-~TrackShoeBandBushing()	39	missing	missing	missing — C++ object ownership and destruction have no standalone object in the value API.
+~TrackShoeBandBushing()	39	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetType()	41	missing	missing	missing — The guide pin type is always the central pin for this template; the Rust shoe has no enum for it.
 GetHeight()	44	rust/src/driveline/track/band.rs BandShoe::shoe_height	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Read from the JSON description.
 GetTreadMass()	47	rust/src/driveline/track/band.rs BandShoe::tread_mass	trackBandShoe().numbers	rust/tests/track_band.rs (not named) + rust/tests/track_band.mjs — Read from the JSON description.

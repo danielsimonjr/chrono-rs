@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 TranslationalDamperSuspension()	38	rust/src/driveline/track/damper.rs DamperSuspension::from_json	trackDamperSuspension()	rust/tests/track_damper_suspension.rs + rust/tests/track_damper_suspension.mjs — Reads the arm, torsional spring and shock sections of the file. The road wheel file name is not read. A has-shock flag and the arm lock are not options of the value API.
-~TranslationalDamperSuspension()	40	missing	missing	missing — C++ subsystem ownership and destruction have no standalone object in the value API.
+~TranslationalDamperSuspension()	40	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetArmMass()	43	rust/src/driveline/track/damper.rs DamperSuspension::arm_mass	trackDamperSuspension().armMass	rust/tests/track_damper_suspension.rs + rust/tests/track_damper_suspension.mjs — Read from the JSON description.
 GetArmInertia()	45	rust/src/driveline/track/damper.rs DamperSuspension::arm_inertia	trackDamperSuspension().armInertia	rust/tests/track_damper_suspension.rs + rust/tests/track_damper_suspension.mjs — Read from the JSON description.
 GetArmVisRadius()	47	rust/src/driveline/track/damper.rs DamperSuspension::arm_radius	trackDamperSuspension()	rust/tests/track_damper_suspension.rs (not named) + rust/tests/track_damper_suspension.mjs — Read from the JSON description.

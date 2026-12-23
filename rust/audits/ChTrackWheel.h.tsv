@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-~ChTrackWheel()	44	missing	missing	missing — C++ subsystem ownership and destruction have no standalone object in the value API.
+~ChTrackWheel()	44	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetType()	47	rust/src/driveline/track/wheel.rs TrackWheel::double	trackWheel().template	rust/tests/track_wheel.rs + rust/tests/track_wheel.mjs — Central pin for a double wheel, lateral pin for a single wheel.
 GetBody()	50	rust/src/driveline/track/wheel.rs WheelPose::wheel	trackWheel().wheel	rust/tests/track_wheel.rs + rust/tests/track_wheel.mjs — The wheel frame placed on the chassis. No body object.
 GetRevolute()	53	rust/src/driveline/track/wheel.rs WheelPose::joint	trackWheel().joint	rust/tests/track_wheel.rs + rust/tests/track_wheel.mjs — The joint frame, a quarter turn about X from the wheel frame. The joint is not solved.

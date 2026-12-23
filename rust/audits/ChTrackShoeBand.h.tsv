@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 ChTrackShoeBand(	41	missing	missing	missing — C++ object ownership and destruction have no standalone object in the value API.
-~ChTrackShoeBand()	44	missing	missing	missing — C++ object ownership and destruction have no standalone object in the value API.
+~ChTrackShoeBand()	44	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetPitch()	48	rust/src/driveline/track/band.rs BandShoe::pitch	trackBandShoe().pitch	rust/tests/track_band.rs + rust/tests/track_band.mjs — Tread length plus web length, from the real shoe.
 Construct(	56	missing	missing	missing — Body, joint and force creation need physics::System links with the bodies of the assembly.
 WriteTreadVisualizationMesh(	62	missing	missing	missing — Visualisation has no Rust counterpart.

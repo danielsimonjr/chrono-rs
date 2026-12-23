@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-~ChSprocket()	56	missing	missing	missing — not needed: C++ subsystem destruction and system removal; Rust drops the value.
+~ChSprocket()	56	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetNumTeeth()	59	rust/src/driveline/track/sprocket.rs TrackSprocket::teeth	trackSprocket().teeth	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Compared with GetNumTeeth of the real single-pin, double-pin and band sprockets.
 GetAssemblyRadius()	65	rust/src/driveline/track/sprocket.rs TrackSprocket::assembly_radius	trackSprocket().assemblyRadius	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Compared with GetAssemblyRadius of the real sprockets, 0.242 m for the M113 double pin.
 GetAddendumRadius()	69	rust/src/driveline/track/sprocket.rs TrackSprocket::to_numbers	trackSprocket().numbers	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Read from the Profile section and compared with GetAddendumRadius.

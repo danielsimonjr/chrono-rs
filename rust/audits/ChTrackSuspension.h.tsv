@@ -6,7 +6,7 @@ spring_displ	51	missing	missing	missing — The spring angle is an input of Damp
 spring_velocity	52	missing	missing	missing — The spring angle rate is an input of DamperSuspension::loads and is not reported.
 shock_displ	53	rust/src/driveline/track/components.rs AxialLoad::length	carriers[i].axial.length	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — M113 translational shock length after each step, against ChLinkTSDA::GetLength.
 shock_velocity	54	rust/src/driveline/track/components.rs AxialLoad::velocity	carriers[i].axial.velocity	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — M113 translational shock length rate after each step, against ChLinkTSDA::GetVelocity.
-~ChTrackSuspension()	57	missing	missing	missing — not needed: C++ subsystem destruction; Rust drops the value.
+~ChTrackSuspension()	57	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetType()	60	missing	missing	missing — C++ never assigns ChTrackSuspension::m_type, so the getter returns an uninitialized value. The guide-pin kind lives on the wheel (TrackWheel::double).
 GetRoadWheel()	63	rust/src/driveline/track/description.rs SuspensionParts::wheel	createSystem().trackAssembly, numbers	rust/tests/track_parts.rs (not named) + rust/tests/track_parts.mjs — The road wheel loaded from the assembly file list; its radius is among the numbers compared with the real file constructors. Reached through TrackAssemblyDescription::load.
 GetWheelBody()	66	rust/src/driveline/track/wheel.rs WheelPose::wheel	trackWheel().wheel	rust/tests/track_wheel.rs + rust/tests/track_wheel.mjs — The wheel frame placed on the chassis. No body object.

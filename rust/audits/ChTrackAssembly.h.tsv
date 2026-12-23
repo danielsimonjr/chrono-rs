@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-~ChTrackAssembly()	48	missing	missing	missing — C++ subsystem ownership and destruction have no standalone object in the value API.
+~ChTrackAssembly()	48	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetVehicleSide()	51	rust/src/driveline/track/drive/pair.rs M113TrackPair::tracks	state().left and right	rust/tests/track_pair.rs + rust/tests/track_pair.mjs — Index 0 is left and 1 is right. No side-enum accessor.
 GetNumTrackSuspensions()	54	rust/src/driveline/track/components.rs M113Side::suspensions	m113Components().left.suspensions.length	rust/tests/m113_components.rs + rust/tests/m113_components.mjs — Five M113 stations on either side.
 GetNumRollers()	57	rust/src/driveline/track/description.rs TrackAssemblyParts::rollers	createSystem().trackAssembly numbers	rust/tests/models_tracked.rs + rust/tests/models_tracked.mjs — The roller count is a field of TrackAssemblyParts::to_numbers (group 2), compared with GetNumRollers of the compiled M113 and Marder assemblies; the Marder chain has rollers. SinglePinAssembly::rollers holds one body per roller in the dynamics (rust/tests/track_rig_rollers.rs + rust/tests/track_rig_rollers.mjs).
