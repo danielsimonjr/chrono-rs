@@ -364,3 +364,61 @@ fn invalid_state_space_options_are_refused() {
     model.evaluate(&s, 0.1).unwrap();
     assert_eq!(model.evaluate(&s, 0.2).unwrap(), third);
 }
+
+#[test]
+fn modes_integrate_the_fitted_kernels() {
+    // Independent of the C++: the force of the state space equals the convolution of the fitted
+    // kernels K(t) = Σ e^{-αt} (h_c cos ωt + h_s sin ωt) with the velocity held over each step
+    // at its value at the step end (the first step spans the 1 ms of the first evaluation).
+    // The convolution is integrated by Simpson's rule on 64 panels per step; agreement to 1e-9
+    // of the peak force checks the exact integration of every mode, real and oscillating.
+    let (file, n, o) = scene(0, true);
+    let model = HydroModel::new(&data(file, n), n, &o).unwrap();
+    let mut ss = model.state_space().unwrap().clone();
+    let velocity = |t: f64| -> Vec<f64> {
+        (0..6)
+            .map(|j| (0.2 + 0.1 * j as f64) * (1.1 * t + 0.3 * j as f64).cos())
+            .collect()
+    };
+    let kernel = |pair: &chrono_rs::tdpf::state_space::Pair, t: f64| -> f64 {
+        pair.modes
+            .iter()
+            .map(|m| {
+                (-m.alpha * t).exp() * (m.h_c * (m.omega * t).cos() + m.h_s * (m.omega * t).sin())
+            })
+            .sum()
+    };
+    let dt = 0.1;
+    // Step k covers [start(k), k dt] with the velocity of time k dt.
+    let start = |k: usize| if k == 0 { -0.001 } else { (k as f64 - 1.) * dt };
+    let (mut peak, mut worst) = (0f64, 0f64);
+    for k in 0..60 {
+        let t = k as f64 * dt;
+        let (forces, states) = ss.compute(t, &velocity(t));
+        ss.commit(t, states);
+        let mut expected = [0.; 6];
+        for pair in &ss.pairs {
+            let mut sum = 0.;
+            for step in 0..=k {
+                let (a, b) = (start(step), step as f64 * dt);
+                let v = velocity(b)[pair.j];
+                let panels = 64;
+                let h = (b - a) / panels as f64;
+                let f = |s: f64| kernel(pair, t - s);
+                let mut s = f(a) + f(b);
+                for p in 1..panels {
+                    s += f(a + p as f64 * h) * if p % 2 == 1 { 4. } else { 2. };
+                }
+                sum += v * s * h / 3.;
+            }
+            // compute returns Σ h z; the hydrodynamic model subtracts it from the loads.
+            expected[pair.i] += sum;
+        }
+        for i in 0..6 {
+            peak = peak.max(expected[i].abs());
+            worst = worst.max((forces[i] - expected[i]).abs());
+        }
+    }
+    assert!(peak > 1e3, "{peak}");
+    assert!(worst <= 1e-9 * peak, "{worst} vs {peak}");
+}
