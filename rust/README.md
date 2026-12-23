@@ -8651,7 +8651,14 @@ loop never ends once `t + h` rounds to `t`. `fsi-coupling`
 compiles the real ChFsiSystem.cpp, ChFsiInterface.cpp and ChFsiFluidSystem.cpp with two free bodies of a ChSystemNSC and
 a stub fluid whose load depends on the body states it was given; the port follows both schemes, the sub-steps, a
 fluid step below 1e-6 s and a step that only the fluid takes to 4.7e-12 over 20 steps, natively and in Wasm
-(`createFsiSpringCoupling`, the stub fluid `fsi::SpringFluid`). `sph_problem.rs` runs sphere_drop of `data/yaml/fsi` for 20
+(`createFsiSpringCoupling`, the stub fluid `fsi::SpringFluid`). `FsiSystem::set_gravity` and `set_frame_acceleration`
+(`setGravity`, and `setFrameAcceleration` with a ChFunctionSine, on both Wasm couplings) hand each coupling step at
+time t the gravity g - a(t) d to both phases, where g is the set gravity or else the multibody gravity at the first
+step. ChBody::UpdateForces caches the gravity force at the last ChSystem::Update, so in C++ the multibody phase sees
+that gravity one step late; the reference refreshes it, and the port applies it in the same step. `set_mbd_callback`
+(`MbdAdvance`, Rust only: Wasm cannot call back into JavaScript) replaces the multibody sub-steps. The phase timers,
+the RTF and the MBD ratio are measured only with a clock (`set_clock`); wasm32-unknown-unknown has none, so the Wasm
+couplings do not report them. `sph_problem.rs` runs sphere_drop of `data/yaml/fsi` for 20
 coupled steps with the sphere in the fluid and compares the first body force and its torque about the center of mass
 with the Adami state and CfdCalcRHS_D of `sph::boundary` and `sph::cfd`. Each particle starts with the pressure of
 DepthPressurePropertiesCallback, as AddSPHParticle stores it. The compiled `ForceSPH` passes its evaluation counter to

@@ -780,6 +780,17 @@ impl System {
         &self.config
     }
 
+    /// `ChFsiFluidSystemSPH::SetGravitationalAcceleration` (m/s²): the gravity of the following
+    /// steps (the initial depth pressure keeps the gravity it was built with). False, unchanged,
+    /// for a non-finite vector.
+    pub fn set_gravity(&mut self, gravity: Vec3) -> bool {
+        let ok = gravity.is_finite();
+        if ok {
+            self.config.gravity = gravity;
+        }
+        ok
+    }
+
     /// Integrate the Cam-Clay specific volume of the RK2 stages as compiled. `CrmCalcRHS_D`
     /// stores the volumetric strain rate in `pcEvSv.y` of the array that it evaluates
     /// (SphForceWCSPH.cu:1293), and `TauEulerStep` reads `pcEvSv.y` of the array that it steps.

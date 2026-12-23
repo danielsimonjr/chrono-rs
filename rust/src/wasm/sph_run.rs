@@ -398,6 +398,66 @@ pub extern "C" fn sph_fsi_step(dt: f64) -> i32 {
     })
 }
 
+/// The frame acceleration of `SetFrameAcceleration` with a `ChFunctionSine`: direction `d`
+/// (any length) and the value `amplitude sin(2 pi frequency t + phase) + shift` (m/s²). A zero
+/// direction clears it. None for a non-finite value.
+fn sine_frame(d: Vec3, sine: [f64; 4]) -> Option<Option<crate::fsi::FrameAcceleration>> {
+    use std::rc::Rc;
+    if !(d.is_finite() && sine.iter().all(|x| x.is_finite())) {
+        return None;
+    }
+    if d == Vec3::new(0., 0., 0.) {
+        return Some(None);
+    }
+    let [a, f, p, c] = sine;
+    let value = move |t: f64| crate::functions::sine(t, a, f, p, c)[0];
+    crate::fsi::FrameAcceleration::new(d, Rc::new(value)).map(Some)
+}
+
+/// `SetGravitationalAcceleration` of the coupled system: the gravity (m/s²) of the fluid and the
+/// multibody system and the base of the frame acceleration. Returns 1, or -1 without a system or
+/// for a non-finite or refused gravity (both phases unchanged).
+#[no_mangle]
+pub extern "C" fn sph_fsi_gravity(x: f64, y: f64, z: f64) -> i32 {
+    FSI.with_borrow_mut(|slot| match slot.as_mut() {
+        Some(f) => {
+            if f.fsi.set_gravity(&mut f.system, Vec3::new(x, y, z)) {
+                1
+            } else {
+                -1
+            }
+        }
+        None => -1,
+    })
+}
+
+/// `SetFrameAcceleration` of the coupled system with a `ChFunctionSine` (see [sine_frame]): each
+/// coupling step at time t hands both phases the gravity g - a(t) d / |d|, where g is the set
+/// gravity or else the multibody gravity at the first step. A zero direction clears it. Returns 1,
+/// or -1 without a system or for a non-finite value (system unchanged).
+#[no_mangle]
+pub extern "C" fn sph_fsi_frame(
+    dx: f64,
+    dy: f64,
+    dz: f64,
+    amplitude: f64,
+    frequency: f64,
+    phase: f64,
+    shift: f64,
+) -> i32 {
+    let Some(frame) = sine_frame(Vec3::new(dx, dy, dz), [amplitude, frequency, phase, shift])
+    else {
+        return -1;
+    };
+    FSI.with_borrow_mut(|slot| match slot.as_mut() {
+        Some(f) => {
+            f.fsi.set_frame_acceleration(frame);
+            1
+        }
+        None => -1,
+    })
+}
+
 /// `SetCouplingScheme` of the coupled system: 0 CONCURRENT, 1 SEQUENTIAL. Returns 1, or -1
 /// without a system or for another value.
 #[no_mangle]
@@ -540,6 +600,45 @@ pub extern "C" fn fsi_spring_create() -> i32 {
     }
 }
 
+/// [sph_fsi_gravity] for the system of [fsi_spring_create].
+#[no_mangle]
+pub extern "C" fn fsi_spring_gravity(x: f64, y: f64, z: f64) -> i32 {
+    SPRING.with_borrow_mut(|slot| match slot.as_mut() {
+        Some((fsi, system)) => {
+            if fsi.set_gravity(system, Vec3::new(x, y, z)) {
+                1
+            } else {
+                -1
+            }
+        }
+        None => -1,
+    })
+}
+
+/// [sph_fsi_frame] for the system of [fsi_spring_create].
+#[no_mangle]
+pub extern "C" fn fsi_spring_frame(
+    dx: f64,
+    dy: f64,
+    dz: f64,
+    amplitude: f64,
+    frequency: f64,
+    phase: f64,
+    shift: f64,
+) -> i32 {
+    let Some(frame) = sine_frame(Vec3::new(dx, dy, dz), [amplitude, frequency, phase, shift])
+    else {
+        return -1;
+    };
+    SPRING.with_borrow_mut(|slot| match slot.as_mut() {
+        Some((fsi, _)) => {
+            fsi.set_frame_acceleration(frame);
+            1
+        }
+        None => -1,
+    })
+}
+
 /// `ChFsiSystem::DoStepDynamics` of [fsi_spring_create] by `dt` (s). Returns 1, or -1 without a
 /// system or for a refused or failed step (both phases unchanged).
 #[no_mangle]
@@ -556,8 +655,8 @@ pub extern "C" fn fsi_spring_step(dt: f64) -> i32 {
 /// Publish the system of [fsi_spring_create]: the coupling time, the fluid clock and step count,
 /// then per body its position (m), quaternion, velocity (m/s), angular velocity (rad/s, absolute
 /// axes), acceleration, angular acceleration (absolute axes) and the force (N, absolute axes)
-/// and torque (N m, body axes) of its FSI force accumulator (25 values). Returns the number of
-/// values, or -1 without a system.
+/// and torque (N m, body axes) of its FSI force accumulator (25 values), then the gravity (m/s²)
+/// that the fluid last received. Returns the number of values, or -1 without a system.
 #[no_mangle]
 pub extern "C" fn fsi_spring_state() -> i32 {
     let out = SPRING.with_borrow(|slot| {
@@ -580,6 +679,8 @@ pub extern "C" fn fsi_spring_state() -> i32 {
                 out.extend([v.x, v.y, v.z]);
             }
         }
+        let g = fsi.fluid().gravity();
+        out.extend([g.x, g.y, g.z]);
         Some(out)
     });
     match out {

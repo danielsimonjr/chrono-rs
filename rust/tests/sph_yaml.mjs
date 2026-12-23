@@ -85,6 +85,25 @@ assert.ok(s.bodies[0].position[2] < z0);
 fsi.setCouplingScheme("sequential");
 fsi.step(1e-3);
 assert.throws(() => fsi.setCouplingScheme("other"));
+// SetGravitationalAcceleration and SetFrameAcceleration reach the multibody phase of the next step (the sphere is
+// still clear of the fluid): dv = g dt, then (g - a) dt along z. Refused values leave the system unchanged.
+{
+    const before = JSON.stringify(fsi.state());
+    for (const g of [[0, 0, NaN], [0, 0]]) assert.throws(() => fsi.setGravity(g));
+    for (const f of [{ direction: [0, 0, 0], shift: 1 }, { direction: [0, 0, 1], phase: Infinity }]) assert.throws(() => fsi.setFrameAcceleration(f));
+    assert.equal(JSON.stringify(fsi.state()), before);
+    const vz = () => fsi.state().bodies[0].velocity[2];
+    fsi.setGravity([0, 0, -2]);
+    let v = vz();
+    fsi.step(1e-3);
+    assert.ok(Math.abs(vz() - v + 2e-3) < 1e-12, `${vz() - v}`);
+    fsi.setFrameAcceleration({ direction: [0, 0, 2], shift: 3 });
+    v = vz();
+    fsi.step(1e-3);
+    assert.ok(Math.abs(vz() - v + 5e-3) < 1e-12, `${vz() - v}`);
+    fsi.setFrameAcceleration(null);
+    fsi.setGravity([0, 0, -9.8]);
+}
 assert.ok(memory.buffer.byteLength < 96 * 2 ** 20);
 
 // At its own height (1.38 m) the sphere is within the kernel support of the coarse fluid, so the first fluid load is

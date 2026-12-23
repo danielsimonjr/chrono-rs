@@ -1,6 +1,8 @@
 // Replays fsi-coupling.csv (ChFsiSystem::DoStepDynamics compiled from the REAL ChFsiSystem.cpp, ChFsiInterface.cpp and
 // ChFsiFluidSystem.cpp with a stub fluid, src/tests/rust/fsi-coupling.sh) through createFsiSpringCoupling, with the
-// cases and the tolerance of fsi_coupling.rs: |value - reference| at most 1e-11 max(1, |reference|) for the body states,
+// cases and the tolerance of fsi_coupling.rs (case 7 registers an MBDCallback that takes one multibody step of the whole
+// coupling step; Wasm cannot call back into JavaScript, so the replay takes the same single step with a multibody step
+// equal to the coupling step): |value - reference| at most 1e-11 max(1, |reference|) for the body states,
 // accelerations, accumulated loads and the fluid clock; the fluid step counts are exact.
 // Usage: node fsi_coupling.mjs chrono_rs.wasm
 import assert from "node:assert/strict";
@@ -12,7 +14,10 @@ const source = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/
 const rows = (await readFile(new URL("fsi-coupling.csv", import.meta.url), "utf8")).trim().split("\n").map(l => l.split(",").map(Number));
 // Scheme, fluid step, multibody step, coupling step, steps, short step in place of step 5 (fsi-coupling.sh).
 const CASES = [["concurrent", 1e-3, 1e-3, 1e-3, 20, 0], ["sequential", 1e-3, 1e-3, 1e-3, 20, 0], ["concurrent", 4e-4, 3e-4, 1e-3, 20, 0],
-    ["sequential", 4e-4, 3e-4, 1e-3, 20, 2e-10], ["sequential", 3e-4, 4e-4, 1e-3, 20, 3.5e-10], ["concurrent", 5e-7, 1e-4, 1e-4, 20, 0]];
+    ["sequential", 4e-4, 3e-4, 1e-3, 20, 2e-10], ["sequential", 3e-4, 4e-4, 1e-3, 20, 3.5e-10], ["concurrent", 5e-7, 1e-4, 1e-4, 20, 0],
+    ["sequential", 1e-3, 1e-3, 1e-3, 20, 0], ["concurrent", 4e-4, 1e-3, 1e-3, 20, 0]];
+// The frame acceleration of cases 6 and 7: ChFunctionSine(2, 3, 0.4, 0.5) along (1, 1, 0).
+const FRAME = { direction: [1, 1, 0], amplitude: 2, frequency: 3, phase: 0.4, shift: 0.5 };
 let largest = 0;
 const close = (got, expected, what) => {
     const error = Math.abs(got - expected);
@@ -28,6 +33,8 @@ for (const [id, [scheme, stepCfd, stepMbd, h, steps, short]] of CASES.entries())
     const run = await createFsiSpringCoupling(source, { scheme, stepCfd, stepMbd, k: 50, c: 3, ma: 0.2, kr: 0.07, mr: 0.002,
         axis: [0.3, -0.2, 0.1], bodies: [0, 1].map(i => ({ mass: masses[i], inertia: inertia[i], pos: mine[i].slice(4, 7),
             rot: mine[i].slice(7, 11), velocity: mine[i].slice(11, 14), angularVelocity: mine[i].slice(14, 17), anchor: anchors[i] })) });
+    if (id === 6) run.setGravity([0.5, -0.3, -9]);
+    if (id >= 6) run.setFrameAcceleration(FRAME);
     for (let k = 0; k <= steps; k++) {
         if (k > 0) run.step(short > 0 && k === 5 ? short : h);
         const s = run.state();
@@ -45,6 +52,7 @@ for (const [id, [scheme, stepCfd, stepMbd, h, steps, short]] of CASES.entries())
             close3(b.torque, r.slice(26, 29), `${what} torque`);
             close(s.fluidTime, r[29], `${what} fluid time`);
             assert.equal(s.fluidSteps, r[30], `${what} fluid steps`);
+            close3(s.fluidGravity, r.slice(31, 34), `${what} fluid gravity`);
         }
     }
 }
@@ -59,5 +67,19 @@ await assert.rejects(createFsiSpringCoupling(source, { ...base, bodies: [{ ...ba
 const run = await createFsiSpringCoupling(source, base);
 const before = JSON.stringify(run.state());
 for (const dt of [0, -1, NaN, 1e13, 1e-3 * 65537]) assert.throws(() => run.step(dt));
+// A gravity or frame acceleration that is not finite, or a frame acceleration without a direction, is refused.
+for (const g of [[NaN, 0, 0], [0, Infinity, 0], [0, 0]]) assert.throws(() => run.setGravity(g));
+for (const f of [{ direction: [0, 0, 0], amplitude: 1 }, { direction: [1, 0, 0], amplitude: NaN }, { direction: [1, 0] }, 7])
+    assert.throws(() => run.setFrameAcceleration(f));
 assert.equal(JSON.stringify(run.state()), before);
+// A frame acceleration, then null, leaves the fluid with the base gravity; the multibody gravity follows.
+run.setGravity([0, 0, -2]);
+run.setFrameAcceleration({ direction: [0, 0, 3], shift: 1 });
+run.step(1e-3);
+assert.deepEqual(run.state().fluidGravity, [0, 0, -3]);
+run.setFrameAcceleration(null);
+run.step(1e-3);
+assert.deepEqual(run.state().fluidGravity, [0, 0, -3]);
+run.setGravity([0, 0, -2]);
+assert.deepEqual(run.state().fluidGravity, [0, 0, -2]);
 console.log(`fsi_coupling: ${rows.length} rows, largest difference ${largest}`);

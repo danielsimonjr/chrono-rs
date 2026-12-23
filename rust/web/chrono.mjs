@@ -6173,9 +6173,15 @@ export async function createFsiSpringCoupling(source, { scheme = "concurrent", s
         step(dt) {
             check(Number.isFinite(dt) && dt > 0 && wasm.fsi_spring_step(dt) === 1);
         },
+        setGravity(g) {
+            check(wasm.fsi_spring_gravity(...vector(g)) === 1);
+        },
+        setFrameAcceleration(frame) {
+            check(wasm.fsi_spring_frame(...sineFrame(frame)) === 1);
+        },
         state() {
             const d = geometryResult(wasm, wasm.fsi_spring_state());
-            return { time: d[0], fluidTime: d[1], fluidSteps: d[2], bodies: bodies.map((_, i) => {
+            return { time: d[0], fluidTime: d[1], fluidSteps: d[2], fluidGravity: v3(d, 3 + 25 * bodies.length), bodies: bodies.map((_, i) => {
                 const at = 3 + 25 * i;
                 return { pos: v3(d, at), rot: Array.from(d.subarray(at + 3, at + 7)), velocity: v3(d, at + 7),
                     angularVelocity: v3(d, at + 10), acceleration: v3(d, at + 13), angularAcceleration: v3(d, at + 16),
@@ -6193,6 +6199,17 @@ export async function createFsiSpringCoupling(source, { scheme = "concurrent", s
 export async function createSphRunFromYaml(source, label, text, catalog = {}, { reference = ".", compiledQuirks = false } = {}) {
     const wasm = await instantiate(source);
     return sphRunHandle(wasm, sphYamlInput(wasm, 0, label, text, catalog, reference, compiledQuirks));
+}
+
+// The arguments of sph_fsi_frame and fsi_spring_frame for SetFrameAcceleration with a ChFunctionSine: the value
+// amplitude sin(2 pi frequency t + phase) + shift (m/s^2) along `direction`; null clears the frame acceleration.
+function sineFrame(frame) {
+    if (frame === null) return [0, 0, 0, 0, 0, 0, 0];
+    check(frame && typeof frame === "object");
+    const { direction, amplitude = 0, frequency = 0, phase = 0, shift = 0 } = frame;
+    const args = [...vector(direction), amplitude, frequency, phase, shift];
+    check(args.every(Number.isFinite) && args.slice(0, 3).some(x => x !== 0));
+    return args;
 }
 
 // ChParserFsiYAML::CreateFsiSystem for an SPH fluid with rigid bodies (`FsiDescription::sph_system` in Rust): the
@@ -6213,6 +6230,15 @@ export async function createSphFsiFromYaml(source, wrapper, catalog = {}, { refe
         },
         setCouplingScheme(scheme) {
             check(wasm.sph_fsi_scheme(["concurrent", "sequential"].indexOf(scheme)) === 1);
+        },
+        // ChFsiSystem::SetGravitationalAcceleration (m/s^2) of both phases; throws for a refused value.
+        setGravity(gravity) {
+            check(wasm.sph_fsi_gravity(...vector(gravity)) === 1);
+        },
+        // ChFsiSystem::SetFrameAcceleration with a ChFunctionSine ({ direction, amplitude, frequency, phase, shift });
+        // null clears it.
+        setFrameAcceleration(frame) {
+            check(wasm.sph_fsi_frame(...sineFrame(frame)) === 1);
         },
         state() {
             const d = geometryResult(wasm, wasm.sph_fsi_state());

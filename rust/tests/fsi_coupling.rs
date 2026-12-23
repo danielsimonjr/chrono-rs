@@ -13,7 +13,13 @@
 //! 2e-10 s, below 1e-6 of both step sizes, in which neither phase advances; case 4 takes one of
 //! 3.5e-10 s with a fluid step of 3e-4 s and a multibody step of 4e-4 s, in which only the fluid
 //! advances. Case 5 has a fluid step of 5e-7 s, below the smallest step of `AdvanceCFD` (1e-6 s),
-//! so the fluid takes 100 steps per coupling step of 1e-4 s.
+//! so the fluid takes 100 steps per coupling step of 1e-4 s. Case 6 sets the gravity (0.5, -0.3,
+//! -9) (`FsiSystem::set_gravity`) and the frame acceleration 2 sin(2 pi 3 t + 0.4) + 0.5 along
+//! (1, 1, 0) (`FrameAcceleration`, `FsiSystem::set_frame_acceleration`), so each coupling step at
+//! time t hands both systems g - a(t) (1, 1, 0) / sqrt 2 (`ApplyFrameAcceleration`); case 7
+//! advances the multibody phase with one step of the whole coupling step through
+//! `FsiSystem::set_mbd_callback` (`MBDCallback::Advance`), under a frame acceleration whose base
+//! is the multibody gravity. The gravity that the stub fluid last received is compared too.
 //!
 //! Tolerance, declared before the comparison: |value - reference| at most 1e-11 max(1,
 //! |reference|) for the body states, accelerations, accumulated loads and the fluid clock; the
@@ -21,10 +27,12 @@
 //! linearized step of ChSystemNSC, whose free-body update rounds differently (measured largest
 //! difference printed).
 use chrono_rs::{
-    fsi::{CouplingScheme, FsiSystem, SpringFluid},
+    fsi::{CouplingScheme, Error, FrameAcceleration, FsiSystem, MbdAdvance, SpringFluid},
+    functions,
     math::{Quat, Vec3},
     physics::{Body, System},
 };
+use std::rc::Rc;
 
 const TOLERANCE: f64 = 1e-11;
 
@@ -62,14 +70,22 @@ impl Check {
 
 /// The cases of fsi-coupling.sh: scheme, fluid step, multibody step, coupling step, steps and
 /// the short step in place of step 5.
-const CASES: [(CouplingScheme, f64, f64, f64, usize, f64); 6] = [
+const CASES: [(CouplingScheme, f64, f64, f64, usize, f64); 8] = [
     (CouplingScheme::Concurrent, 1e-3, 1e-3, 1e-3, 20, 0.),
     (CouplingScheme::Sequential, 1e-3, 1e-3, 1e-3, 20, 0.),
     (CouplingScheme::Concurrent, 4e-4, 3e-4, 1e-3, 20, 0.),
     (CouplingScheme::Sequential, 4e-4, 3e-4, 1e-3, 20, 2e-10),
     (CouplingScheme::Sequential, 3e-4, 4e-4, 1e-3, 20, 3.5e-10),
     (CouplingScheme::Concurrent, 5e-7, 1e-4, 1e-4, 20, 0.),
+    (CouplingScheme::Sequential, 1e-3, 1e-3, 1e-3, 20, 0.),
+    (CouplingScheme::Concurrent, 4e-4, 3e-4, 1e-3, 20, 0.),
 ];
+
+/// The frame acceleration of cases 6 and 7: ChFunctionSine(2, 3, 0.4, 0.5) along (1, 1, 0).
+fn frame() -> FrameAcceleration {
+    let sine = |t: f64| functions::sine(t, 2., 3., 0.4, 0.5)[0];
+    FrameAcceleration::new(Vec3::new(1., 1., 0.), Rc::new(sine)).unwrap()
+}
 
 fn replay(case: usize) -> f64 {
     let rows: Vec<Vec<f64>> = read().into_iter().filter(|r| r[0] == case as f64).collect();
@@ -95,6 +111,19 @@ fn replay(case: usize) -> f64 {
     .unwrap();
     let mut fsi = FsiSystem::new(stub, &mut system, &[0, 1], step_cfd).unwrap();
     fsi.set_coupling_scheme(scheme);
+    if case == 6 {
+        assert!(fsi.set_gravity(&mut system, Vec3::new(0.5, -0.3, -9.)));
+        assert_eq!(fsi.gravity(), Some(Vec3::new(0.5, -0.3, -9.)));
+    }
+    if case >= 6 {
+        fsi.set_frame_acceleration(Some(frame()));
+    }
+    if case == 7 {
+        let one: Rc<MbdAdvance> = Rc::new(|s: &mut System, step: f64, _threshold: f64| {
+            s.step(step).map_err(Error::Rigid)
+        });
+        fsi.set_mbd_callback(Some(one));
+    }
     assert!(fsi.set_step_size_mbd(step_mbd));
     let mut check = Check { largest: 0. };
     for (k, pair) in rows.chunks(2).enumerate() {
@@ -129,6 +158,11 @@ fn replay(case: usize) -> f64 {
             check.close3(acc.torque, &r[26..29], &format!("{what} torque"));
             check.close(fsi.fluid().clock().0, r[29], &format!("{what} fluid time"));
             assert_eq!(fsi.fluid().clock().1 as f64, r[30], "{what} fluid steps");
+            check.close3(
+                fsi.fluid().gravity(),
+                &r[31..34],
+                &format!("{what} fluid gravity"),
+            );
         }
     }
     println!("case {case}: largest difference {}", check.largest);
@@ -163,4 +197,69 @@ fn a_step_that_only_the_fluid_takes_matches_the_reference() {
 #[test]
 fn a_fluid_step_below_the_smallest_step_is_raised() {
     replay(5);
+}
+
+#[test]
+fn gravity_and_a_frame_acceleration_match_the_reference() {
+    replay(6);
+}
+
+#[test]
+fn a_multibody_callback_and_the_base_gravity_match_the_reference() {
+    replay(7);
+}
+
+/// The setters of `ChFsiSystem` without a reference value: the verbose flag, the real-time
+/// factors and timers under a deterministic clock (1 ms per reading), the replaced fluid, and
+/// rejected input that leaves the coupling unchanged.
+#[test]
+fn timers_flags_and_rejections() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NOW: AtomicU64 = AtomicU64::new(0);
+    fn clock() -> u64 {
+        NOW.fetch_add(1_000_000, Ordering::Relaxed)
+    }
+    let mut system = System::new(Vec3::new(0., 0., -9.81));
+    system.add_body(Body::new(1., Vec3::ZERO).unwrap());
+    let stub = SpringFluid::new(vec![Vec3::ZERO], [1., 0., 0., 0., 0.], Vec3::X).unwrap();
+    let mut fsi = FsiSystem::new(stub.clone(), &mut system, &[0], 1e-3).unwrap();
+    assert!(fsi.verbose());
+    fsi.set_verbose(false);
+    assert!(!fsi.verbose());
+    assert_eq!((fsi.rtf(), fsi.ratio_mbd()), (-1., -1.));
+    fsi.step(&mut system, 1e-3).unwrap();
+    // Without a clock the timers stay zero and the factors keep their values.
+    assert_eq!(fsi.timers().step, 0.);
+    assert_eq!(fsi.rtf(), -1.);
+    fsi.set_clock(Some(clock));
+    fsi.step(&mut system, 1e-3).unwrap();
+    // CONCURRENT reads the clock eight times, 1 ms apart: the multibody, fluid and exchange
+    // phases take 1 ms each and the whole step 7 ms.
+    let t = fsi.timers();
+    assert_eq!((t.mbd, t.cfd, t.fsi, t.step), (1e-3, 1e-3, 1e-3, 7e-3));
+    assert_eq!(fsi.rtf(), 7e-3 / 1e-3);
+    assert_eq!(fsi.ratio_mbd(), 1.);
+    assert_eq!(fsi.rtf_phases(1e-3), (1., 1.));
+    fsi.set_rtf(0.5);
+    assert_eq!(fsi.rtf(), 0.5);
+    // A fluid with another body count is refused; one with the same count replaces the fluid.
+    let two = SpringFluid::new(vec![Vec3::ZERO; 2], [1., 0., 0., 0., 0.], Vec3::X).unwrap();
+    assert!(!fsi.attach_fluid_system(two, &system));
+    assert!(fsi.attach_fluid_system(stub, &system));
+    assert_eq!(fsi.fluid().clock(), (0., 0));
+    fsi.fluid_mut();
+    // A non-finite gravity and a zero frame direction are refused, unchanged.
+    let before = fsi.clone();
+    let g = system.gravity;
+    assert!(!fsi.set_gravity(&mut system, Vec3::new(f64::NAN, 0., 0.)));
+    assert!(fsi == before && system.gravity == g);
+    assert!(FrameAcceleration::new(Vec3::ZERO, Rc::new(|_t: f64| 1.)).is_none());
+    // A frame acceleration that turns the gravity non-finite refuses the step, unchanged.
+    fsi.set_frame_acceleration(Some(
+        FrameAcceleration::new(Vec3::Z, Rc::new(|_t: f64| f64::INFINITY)).unwrap(),
+    ));
+    let before = fsi.clone();
+    assert_eq!(fsi.step(&mut system, 1e-3), Err(Error::InvalidInput));
+    assert!(fsi == before && system.gravity == g);
+    assert_eq!(fsi.frame_acceleration().unwrap().direction(), Vec3::Z);
 }
