@@ -46,5 +46,20 @@ for (const [name, create] of [["granular_omp", createGranularTerrain], ["granula
         assert.ok(terrain.reopen(text));
     }
 }
+// Non-finite options: refused at creation, and by reopen with the bed unchanged.
+for (const [name, create] of [["granular_omp", createGranularTerrain], ["granular_dem", createGranularDemTerrain]]) {
+    const text = spec(name);
+    const terrain = await create(wasm, text);
+    for (const x of [NaN, Infinity, -Infinity]) {
+        for (const key of ["stepSize", "settlingTime"]) {
+            await assert.rejects(create(wasm, text, { [key]: x }), `${name} ${key} = ${x}`);
+            const before = JSON.stringify(terrain.summary());
+            assert.equal(terrain.reopen(text, { [key]: x }), false, `${name} ${key} = ${x}`);
+            assert.equal(JSON.stringify(terrain.summary()), before);
+        }
+        // A non-number token in the text.
+        assert.equal(terrain.reopen(text.replace('"Radius": 0.02', `"Radius": ${x}`)), false);
+    }
+}
 assert.ok(accepted > 0 && accepted < tried);
 console.log(`vehicle_cosim_spec_fields.mjs: ${tried} texts, ${accepted} accepted`);

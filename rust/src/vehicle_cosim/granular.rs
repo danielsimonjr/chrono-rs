@@ -157,7 +157,9 @@ pub(crate) fn sample_bed(
 /// the system by `h` and returns its number of contacts; `kinetic` returns
 /// its kinetic energy. Returns the steps, the duration, the final energy,
 /// the largest and the summed contact counts. Rejects more than
-/// [MAX_SETTLING_STEPS] steps before stepping when the duration is fixed.
+/// [MAX_SETTLING_STEPS] steps before stepping when the duration is fixed, and
+/// a step, duration or energy that is not finite (or a step that is not
+/// positive) before stepping.
 pub(crate) fn settle_loop<S>(
     sys: &mut S,
     h: f64,
@@ -167,6 +169,10 @@ pub(crate) fn settle_loop<S>(
     kinetic: impl Fn(&S) -> f64,
 ) -> Result<(usize, f64, f64, usize, usize), CosimError> {
     let limit = CosimError::Invalid("more than MAX_SETTLING_STEPS settling steps");
+    let finite = h.is_finite() && h > 0. && time.is_finite() && time >= 0.;
+    if !finite || energy.is_some_and(|e| !e.is_finite() || e < 0.) {
+        return Err(spec_error());
+    }
     if energy.is_none() && time / h > MAX_SETTLING_STEPS as f64 {
         return Err(limit);
     }

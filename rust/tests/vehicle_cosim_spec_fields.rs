@@ -33,6 +33,9 @@ const SPECS: [(&str, &str); 5] = [
 const TIRE: &str = include_str!("../../data/vehicle/cosim/tire/RigidTire_mesh_coarse.json");
 const TIRE_OBJ: &str = include_str!("../../data/vehicle/cosim/tire/tire_coarse.obj");
 
+/// Tokens that are not JSON numbers or lie beyond the double range: always refused.
+const NOT_FINITE: [&str; 5] = ["NaN", "Infinity", "-Infinity", "1e999", "-1e999"];
+
 /// Beyond `float` (3.4e38), the double extremes, signed zeros and subnormals.
 const EXTREMES: [&str; 9] = [
     "1e308",
@@ -110,6 +113,16 @@ fn extreme_spec_numbers_are_rejected_or_kept_finite() {
         let found = numbers(spec);
         assert!(found.len() >= 4, "{name}: {} numbers", found.len());
         for &(a, b) in &found {
+            for x in NOT_FINITE {
+                let text = format!("{}{x}{}", &spec[..a], &spec[b..]);
+                let refused = match name {
+                    "granular_omp" => GranularOmpTerrain::from_json(&text, false).is_err(),
+                    "granular_dem" => GranularDemTerrain::from_json(&text, false).is_err(),
+                    "rigid" => RigidTerrain::from_json(&text, false).is_err(),
+                    _ => ScmTerrain::from_json(&text).is_err(),
+                };
+                assert!(refused, "{name} [{}] = {x}", &spec[a..b]);
+            }
             for x in EXTREMES {
                 let text = format!("{}{x}{}", &spec[..a], &spec[b..]);
                 let tag = format!("{name} [{}] = {x}", &spec[a..b]);
@@ -154,6 +167,10 @@ fn extreme_spec_numbers_are_rejected_or_kept_finite() {
     let found = numbers(TIRE);
     assert!(found.len() >= 6);
     for &(a, b) in &found {
+        for x in NOT_FINITE {
+            let text = format!("{}{x}{}", &TIRE[..a], &TIRE[b..]);
+            assert!(RigidMeshTire::from_json(&text, TIRE_OBJ).is_none());
+        }
         for x in EXTREMES {
             let text = format!("{}{x}{}", &TIRE[..a], &TIRE[b..]);
             tried += 1;
@@ -165,4 +182,97 @@ fn extreme_spec_numbers_are_rejected_or_kept_finite() {
     }
     println!("{tried} texts, {accepted} accepted, {built} beds built");
     assert!(accepted > 0 && accepted < tried && built > 0);
+}
+
+fn small(name: &str) -> String {
+    let spec = SPECS.iter().find(|(n, _)| *n == name).unwrap().1;
+    spec.replace("\"Length\": 8,", "\"Length\": 0.4,")
+        .replace("\"Width\": 3", "\"Width\": 0.2")
+        .replace("\"Width\": 2", "\"Width\": 0.2")
+}
+
+/// NaN and infinite values in the public fields of the granular nodes: a
+/// bed is not built from them, and a built bed refuses to settle with them,
+/// its system unchanged.
+#[test]
+fn non_finite_fields_are_refused_with_the_bed_unchanged() {
+    type Set<T> = fn(&mut T, f64);
+    let omp: [(&str, Set<GranularOmpTerrain>); 15] = [
+        ("length", |t, x| t.length = x),
+        ("width", |t, x| t.width = x),
+        ("wall_thickness", |t, x| t.wall_thickness = x),
+        ("radius", |t, x| t.radius = x),
+        ("density", |t, x| t.density = x),
+        ("envelope", |t, x| t.envelope = x),
+        ("young_modulus", |t, x| t.material.young_modulus = x as f32),
+        ("kn", |t, x| t.material.kn = x as f32),
+        ("restitution", |t, x| {
+            t.material.friction.restitution = x as f32
+        }),
+        ("init_depth", |t, x| t.init_depth = x),
+        ("separation_factor", |t, x| t.separation_factor = x),
+        ("proxy_radius", |t, x| t.proxy_radius = x),
+        ("step_size", |t, x| t.step_size = x),
+        ("settling_time", |t, x| t.settling_time = x),
+        ("settling_energy", |t, x| t.settling_energy = Some(x)),
+    ];
+    let dem: [(&str, Set<GranularDemTerrain>); 12] = [
+        ("length", |t, x| t.length = x),
+        ("width", |t, x| t.width = x),
+        ("radius", |t, x| t.radius = x),
+        ("density", |t, x| t.density = x),
+        ("young_modulus", |t, x| t.material.young_modulus = x as f32),
+        ("gn", |t, x| t.material.gn = x as f32),
+        ("restitution", |t, x| {
+            t.material.friction.restitution = x as f32
+        }),
+        ("init_depth", |t, x| t.init_depth = x),
+        ("separation_factor", |t, x| t.separation_factor = x),
+        ("step_size", |t, x| t.step_size = x),
+        ("settling_time", |t, x| t.settling_time = x),
+        ("settling_energy", |t, x| t.settling_energy = Some(x)),
+    ];
+    let base = GranularOmpTerrain::from_json(&small("granular_omp"), false).unwrap();
+    let mut built = base.clone();
+    built.construct().unwrap();
+    for (name, set) in omp {
+        for x in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut t = base.clone();
+            set(&mut t, x);
+            assert!(
+                t.construct().is_err() && t.system().is_none(),
+                "omp {name} = {x}"
+            );
+            let mut t = built.clone();
+            let before = format!("{:?}", t.system());
+            set(&mut t, x);
+            if t.settle().is_ok() {
+                // A field read only at construction (the bed exists): the step stays finite.
+                finite_state(&format!("omp {name} = {x}"), &t.system());
+            } else {
+                assert_eq!(format!("{:?}", t.system()), before, "omp {name} = {x}");
+            }
+        }
+    }
+    let base = GranularDemTerrain::from_json(&small("granular_dem"), false).unwrap();
+    let mut built = base.clone();
+    built.construct().unwrap();
+    for (name, set) in dem {
+        for x in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut t = base.clone();
+            set(&mut t, x);
+            assert!(
+                t.construct().is_err() && t.dem().is_none(),
+                "dem {name} = {x}"
+            );
+            let mut t = built.clone();
+            let before = format!("{:?}", t.dem());
+            set(&mut t, x);
+            if t.settle().is_ok() {
+                finite_state(&format!("dem {name} = {x}"), &t.dem());
+            } else {
+                assert_eq!(format!("{:?}", t.dem()), before, "dem {name} = {x}");
+            }
+        }
+    }
 }

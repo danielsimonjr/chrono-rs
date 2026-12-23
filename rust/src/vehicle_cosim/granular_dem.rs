@@ -373,9 +373,13 @@ impl GranularDemTerrain {
 
     /// `Settle`: construct, then step until the settling time or energy is
     /// reached (at least one step), and take the new height of the bed.
-    /// Rejects more than [super::granular::MAX_SETTLING_STEPS] steps, the
-    /// bed unchanged.
+    /// Rejects the settings that construction rejects (checked again on a
+    /// built bed) and more than [super::granular::MAX_SETTLING_STEPS] steps,
+    /// the bed unchanged.
     pub fn settle(&mut self) -> Result<SettleStats, CosimError> {
+        // A built bed skips the checks of construction: the settings may
+        // have changed since.
+        self.validate()?;
         self.construct()?;
         let Some(mut dem) = self.dem.clone() else {
             return Err(CosimError::Phase("granular terrain not constructed"));
