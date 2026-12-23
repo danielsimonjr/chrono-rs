@@ -62,7 +62,12 @@ fn run<const N: usize>(
 
     let (dirs, states) = if cable {
         let segments: Vec<[usize; 2]> = elements.iter().map(|e| [e[0], e[1]]).collect();
-        let dirs = fea::node_directions_1d(&pos, &segments)?;
+        // Only AVERAGE needs the averages: a node without one (opposite segments) rejects that mode.
+        let dirs = match (fea::node_directions_1d(&pos, &segments), mode) {
+            (Some(dirs), _) => dirs,
+            (None, NodeDirections::Average) => return None,
+            (None, _) => vec![Vec3::ZERO; nn],
+        };
         let used = match mode {
             NodeDirections::None => None,
             NodeDirections::Average => Some(&dirs[..]),
@@ -121,7 +126,7 @@ fn run<const N: usize>(
 /// the element node indices, for a cable the segment reference normals (3 per segment), the
 /// markers (element, three coordinates), the nodes (position m, velocity m/s, acceleration m/s²,
 /// EXACT direction), the marker rates `derivVelRhoD` (m/s², 3 each). Result: the node directions
-/// of `CalcNodeDirections1D`/`2D`, for a cable the updated normals, the marker positions and
+/// of `CalcNodeDirections1D`/`2D` (zeros when a node has none and the mode is not AVERAGE), for a cable the updated normals, the marker positions and
 /// velocities (6 each), the marker accelerations, the node forces of an explicit step and of the
 /// implicit step (N), the node offsets and contributions of `SetMeshForceMap`. Returns the number
 /// of result values, or 0 for rejected input.

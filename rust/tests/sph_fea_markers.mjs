@@ -78,6 +78,16 @@ for (const bad of [{ kind: "beam" }, { nodeDirections: "other" }, { elements: [[
     { derivatives: [] }, { kind: "cable", elements: [[0, 1]], normals: [] }, { markerMass: NaN }]) {
     assert.throws(() => sph.feaMarkers({ ...base, ...bad }));
 }
+// A cable folded back on itself: the two unit directions at the middle node cancel, so AVERAGE has no direction there.
+// UpdateMeshMarker1DState computes the averages in the AVERAGE mode only, so NONE and EXACT place the markers.
+const folded = { kind: "cable", elements: [[0, 1], [1, 2]], normals: [[0, 1, 0], [0, 1, 0]], markers: [{ element: 1, coords: [0.25, 0.1, 0] }],
+    nodes: { ...node, positions: [[0, 0, 0], [1, 0, 0], [0, 0, 0]], directions: [[1, 0, 0], [0, 0, 1], [-1, 0, 0]] } };
+assert.throws(() => sph.feaMarkers({ ...base, ...folded, nodeDirections: "average" }));
+const straight = sph.feaMarkers({ ...base, ...folded, nodeDirections: "none" });
+assert.deepEqual(straight.markers[0].position, [0.75, 0.1, 0]);
+assert.deepEqual(straight.directions, [[0, 0, 0], [0, 0, 0], [0, 0, 0]]);
+assert.ok(sph.feaMarkers({ ...base, ...folded, nodeDirections: "exact" }).markers[0].position.every(Number.isFinite));
+
 // The largest accepted mesh: 2^17 markers on one shell triangle (the force map of one node sums all of them), below
 // 96 MiB; one more marker is refused before the export allocates.
 const many = n => ({ ...base, markers: Array.from({ length: n }, () => ({ element: 0, coords: [0.25, 0.25, 0] })),

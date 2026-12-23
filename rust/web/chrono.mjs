@@ -5711,7 +5711,7 @@ export async function createSph(source) {
         // normal per segment) or "shell" (3 nodes), nodeDirections "none", "average" or "exact" (cables only), markers
         // { element, coords } of bceCable / bceShell, nodes { positions, velocities, accelerations, directions (exact) },
         // the marker rates derivVelRhoD (m/s^2) and the marker mass (kg). Returns the node directions of
-        // CalcNodeDirections1D/2D, the updated segment normals, each marker's { position, velocity }
+        // CalcNodeDirections1D/2D (zeros when a node has none and the mode is not "average"), the updated segment normals, each marker's { position, velocity }
         // (UpdateMeshMarker1D/2DState_D) and acceleration (CalcFeaMesh1D/2DBceAcceleration_D), the node forces of an
         // explicit and of the implicit step (CalcMeshForces_D) and the node offsets and contributions of SetMeshForceMap.
         // At most 2^17 nodes, elements and markers.
