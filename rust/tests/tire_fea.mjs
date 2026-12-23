@@ -1,7 +1,7 @@
 // Replay tire-fea.csv (src/tests/rust/tire-fea.sh) through the Wasm build:
 // meshes, mass properties, pressure loads and internal forces of the
 // deformable FEA tires, with the tolerances of tire_fea.rs (geometry 1e-12
-// absolute, masses 1e-12 relative, pressure 1e-11 and internal forces 1e-9
+// absolute, masses 1e-12 relative, pressure 1e-11 and internal forces 1e-11
 // relative to the largest value of the tire). Then the rejections and the
 // memory of the largest accepted mesh.
 import assert from "node:assert/strict";
@@ -139,7 +139,7 @@ for (let id = 0; id < 10; id++) {
     let force = 0;
     if (rows(id, 10).length) {
         const q = t.internalForces(stateFrom(nodes, rows(id, 10)), true);
-        force = compareForces(nodes, q, rows(id, 8), 1e-9, `tire ${id} internal force`);
+        force = compareForces(nodes, q, rows(id, 8), 1e-11, `tire ${id} internal force`);
     }
     report.push(`tire ${id}: geometry ${geometry.toExponential(1)}, mass ${massError.toExponential(1)}, ` +
         `pressure ${pressure.toExponential(1)}, force ${force.toExponential(1)}`);
