@@ -6,9 +6,9 @@ import { createImageFilters, createPhysCamera } from "../web/chrono.mjs";
 
 const source = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
-// As in phys_camera.rs: the f32 operations of the kernels in their order. The libm of Rust differs from glibc in the
-// last place; the largest error measured here is 8.9e-8 of the larger of 1 and the value. Two f32 epsilons.
-const tolerance = 2.4e-7;
+// The bounds of phys_camera.rs: the port rounds exp, atan, cos and log2 once from f64, so the values are the native ones.
+// A vignetted pixel carries one step of the last place of the atanf and cosf of the reference.
+const tolerance = 2.4e-7, vignetted = 4.1e-7;
 const text = await readFile(new URL("./phys-camera.csv", import.meta.url), "utf8");
 const number = v => v.endsWith("nan") ? NaN : Number(v);
 let width, height, rgbd;
@@ -61,7 +61,7 @@ for (const { id, head, develop, rgba16, threw } of cases) {
         const e = develop[i];
         if (Number.isNaN(e)) return assert.ok(Number.isNaN(a), `case ${id} value ${i}: ${a} ${e}`);
         const error = Math.abs(a - e) / Math.max(Math.abs(e), 1);
-        assert.ok(error <= tolerance, `case ${id} value ${i}: ${a} ${e}`);
+        assert.ok(error <= (filters.vignetting ? vignetted : tolerance), `case ${id} value ${i}: ${a} ${e}`);
         largest = Math.max(largest, error);
     });
     assert.deepEqual([...captured], rgba16, `case ${id}`);
