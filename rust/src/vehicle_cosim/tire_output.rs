@@ -49,6 +49,10 @@ fn slip(state: &BodyState, radius: f64) -> [f64; 3] {
 /// degrees); its speed, angular speed and longitudinal slip for a tire of
 /// `radius` m. None for a non-finite value.
 pub fn tire_results(state: &BodyState, time: f64, radius: f64) -> Option<String> {
+    // f64::max of the slip line drops a NaN.
+    if !(state.lin_vel.is_finite() && state.ang_vel.is_finite()) {
+        return None;
+    }
     let [_, y] = axes(state.rot)?;
     let p = state.pos;
     let lines = [

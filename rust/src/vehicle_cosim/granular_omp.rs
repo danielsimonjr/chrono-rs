@@ -93,7 +93,7 @@ pub struct GranularOmpTerrain {
     /// sent before the bed exists is 0; zero broadphase bins are rejected.
     pub compiled_quirks: bool,
     settling_files: Vec<String>,
-    settling_info: Option<(SettleStats, SettleReport)>,
+    settled: Option<(SettleStats, SettleReport)>,
     checkpoint: Option<String>,
     system: Option<SystemSmc>,
     // `GetTag` of each body of the system.
@@ -135,7 +135,7 @@ impl GranularOmpTerrain {
             settling_fps: 100.,
             compiled_quirks: false,
             settling_files: Vec::new(),
-            settling_info: None,
+            settled: None,
             checkpoint: None,
             system: None,
             tags: Vec::new(),
@@ -499,7 +499,7 @@ impl GranularOmpTerrain {
             output_fps: self.settling_fps,
             simulation_time: 0.,
         };
-        self.settling_info = Some((stats, report));
+        self.settled = Some((stats, report));
         Ok(stats)
     }
 
@@ -540,7 +540,7 @@ impl GranularOmpTerrain {
     /// with the wall-clock time `simulation_time` (s) of its steps, which the
     /// caller measures. None before settling or for a non-finite time.
     pub fn settling_info(&self, simulation_time: f64) -> Option<String> {
-        let (stats, report) = self.settling_info.as_ref()?;
+        let (stats, report) = self.settled.as_ref()?;
         stats.info(&SettleReport {
             simulation_time,
             ..*report
@@ -944,7 +944,8 @@ mod tests {
             assert_eq!(t.tag(i), u.tag(i));
         }
         let n = t.num_particles();
-        let wrong = text.replacen(&format!("\n{n}\n"), &format!("\n{}\n", n + 1), 1);
+        let wrong = text.replacen(&format!("\n{n} \n"), &format!("\n{} \n", n + 1), 1);
+        assert_ne!(wrong, text);
         let mut v = small();
         assert!(v.set_checkpoint(&wrong));
         assert!(v.construct().is_err() && v.system().is_none());
