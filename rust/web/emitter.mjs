@@ -148,13 +148,15 @@ export async function createEmitter(source, config = {}) {
                 "friction", "restitution", "bounceThreshold", "maxRecoverySpeed", "recovery", "envelope",
             ].includes(k)), "collector");
         const { mass, size, position = zero, rotation: q = identity, velocity = zero,
-            angularVelocity = zero, margin = 0, friction = .5, restitution = 0,
+            angularVelocity = zero, margin, friction = .5, restitution = 0,
             bounceThreshold = .1, maxRecoverySpeed = .6, recovery = 1, envelope = 0.03 } = collector;
         const values = [mass, ...dimensions(size, 3), ...vector(position, "collector position"),
             ...rotation(q), ...vector(velocity, "collector velocity"),
-            ...vector(angularVelocity, "collector angular velocity"), margin, friction,
+            ...vector(angularVelocity, "collector angular velocity"), margin ?? NaN, friction,
             restitution, bounceThreshold, maxRecoverySpeed, recovery, envelope];
-        requireValue(values.every(Number.isFinite) && wasm.emitter_collector_data, "collector");
+        // An absent margin (NaN) keeps the safe margin of Body::cuboid.
+        requireValue(values.every((v, i) => Number.isFinite(v) || (i === 17 && margin === undefined)) &&
+            wasm.emitter_collector_data, "collector");
         new Float64Array(wasm.memory.buffer, buffer, values.length).set(values);
         requireValue(wasm.emitter_set_collector?.(), "collector");
     }

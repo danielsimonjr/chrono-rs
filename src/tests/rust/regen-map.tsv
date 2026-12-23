@@ -61,6 +61,7 @@ blender-maps.csv	blender-maps		blender-maps.csv
 blender-scene.csv	blender-scene		blender-scene.csv
 body-applied.csv	body-applied		cpp.csv
 body-mesh-load.csv	body-mesh-load		cpp.csv
+bullet-compound.csv	bullet-compound		bullet-compound.csv
 bullet-pairs.csv	bullet-pairs		bullet-pairs.csv
 bullet-queries.csv	bullet-queries		bullet-queries.csv
 cascade-inertia.csv	cascade-step	?	-
@@ -687,6 +688,7 @@ solver-variables.csv	solver-variables		cpp.csv
 sph-bce.csv	sph-bce		sph-bce.csv
 sph-problem.csv	sph-problem		sph-problem.csv
 crm-terrain.csv	sph-problem		crm-terrain.csv
+sph-run.csv	sph-run		sph-run.csv
 sph-splashsurf.csv	sph-splashsurf		sph-splashsurf.csv
 sph-boundary.csv	sph-boundary		sph-boundary.csv
 sph-cfd.csv	sph-cfd		sph-cfd.csv
@@ -798,3 +800,10 @@ wheel-carrier.csv	wheel-rig	--carrier	cpp.csv
 wheel-patch.csv	wheel-patch		wheel-patch.csv
 wheel-test-rig.csv	wheel-test-rig		wheel-test-rig.csv
 wheel-rig.csv	wheel-rig		cpp.csv
+models-leafsprings-steering.csv	models-leafsprings		leafsprings-steering.csv
+models-leafsprings-guides.csv	models-leafsprings		leafsprings-guides.csv
+models-powertrain-shafts.csv	models-powertrain		shafts.csv
+models-subsystems.csv	models-subsystems		subsystems.csv
+models-vehicles.csv	models-vehicles		vehicles.csv
+models-vehicles-bodies.csv	models-vehicles		bodies.csv
+models-vehicles-run.csv	models-vehicles-run		run.csv

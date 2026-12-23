@@ -5967,6 +5967,109 @@ export async function buildSphProblem(source, { grid = "cartesian", spacing, lay
     return { sph, bce: bceOut, removed, offsets, sphAabb, aabb, domain, bc };
 }
 
+// ChFsiFluidSystemSPH explicit step (sph::run): the WCSPH (problem "cfd") or CRM (problem "crm") step of
+// SphFluidDynamics::DoStepDynamics with the Euler or RK2 integrator on a ChFsiProblemCartesian box (box.sides: the
+// wall flags of Construct) holding rigid bodies of primitive shapes (ProcessBody). SI units; body angular velocity and
+// acceleration in body axes. step(dt, { record }) keeps the intermediate results for record(part, stage): "boundary"
+// (state after the boundary kernel), "rates", "half" (RK2 half step) or "loads". A body is { pos, rot, velocity,
+// acceleration, angularVelocity, angularAcceleration, checkEmbedded, shapes }. At most 64 bodies and 1024 shapes.
+// With patch: { buffer, shift, compiledQuirks } the box is the moving patch of CRMTerrain (ConstructMovingPatch: its
+// corner at the origin, walls on every side but the top), and synchronize(bodyX) is Synchronize with the monitored body
+// at bodyX, returning whether the patch moved; a moved particle loses its Cam-Clay state (pcEvSv). compiledQuirks (or
+// patch.compiledQuirks) gives the compiled results: the rear and front indices of CRMTerrain.cpp:159-160, the kept pcEvSv
+// of a moved particle, and the RK2 stages that read the Cam-Clay strain rate of the previous evaluation
+// (System::set_compiled_quirks). state() carries the computational domain { min, max } (m).
+export async function createSphRun(source, {
+    problem = "cfd", kernel = "cubic", spacing, h = spacing, density = 1000, viscosity = 0.001, soundSpeed = 10, eos = "tait",
+    basePressure = 0, viscosityMethod = "laminar", artificialViscosity = 0, densityDelta = null, epsMinDistance = 0.01,
+    gravity = [0, 0, -9.81], bodyForce = [0, 0, 0], freeSurfaceThreshold = 0.8, shifting = null, granular = {},
+    integrator = "rk2", layers = 3, zeroHeight = null, velocity = [0, 0, 0], box, bodies = [], patch = null, compiledQuirks = false,
+}) {
+    const wasm = await instantiate(source);
+    check(typeof wasm.sph_run_create === "function");
+    const pick = (list, x) => { const i = list.indexOf(x); check(i >= 0); return i; };
+    const shifts = [null, "ppst", "xsph", "ppstXsph", "diffusion", "diffusionXsph"];
+    check(shifting === null || (typeof shifting === "object" && !Array.isArray(shifting)));
+    const s = { xsph: 0.5, push: 3, pull: 1, a: 1, afsm: 3, afst: 2, ...(shifting ?? {}) };
+    const g = { rheology: "muOfI", youngModulus: 1e6, poissonRatio: 0.3, muS: 0.8, mu2: 0.8, i0: 0.03, diameter: 0.005,
+        cohesion: 0, mccM: 1, mccKappa: 0.01, mccLambda: 0.05, mccVLambda: 1.8, ...granular };
+    check(granular && typeof granular === "object" && box && typeof box === "object");
+    check(Array.isArray(bodies) && bodies.length <= 64);
+    check(patch === null || (typeof patch === "object" && typeof (patch.compiledQuirks ?? false) === "boolean"));
+    check(typeof compiledQuirks === "boolean");
+    const config = [pick(["cfd", "crm"], problem), pick(["quadratic", "cubic", "quintic", "wendland"], kernel), spacing, h,
+        density, viscosity, soundSpeed, pick(["tait", "isothermal"], eos), basePressure,
+        pick(["laminar", "artificialUnilateral", "artificialBilateral"], viscosityMethod), artificialViscosity,
+        Number(densityDelta !== null), densityDelta ?? 0, epsMinDistance, ...vector(gravity), ...vector(bodyForce),
+        freeSurfaceThreshold, pick(shifts, shifting === null ? null : shifting.method), s.xsph, s.push, s.pull, s.a, s.afsm, s.afst,
+        pick(["muOfI", "mcc"], g.rheology), g.youngModulus, g.poissonRatio, g.muS, g.mu2, g.i0, g.diameter, g.cohesion,
+        g.mccM, g.mccKappa, g.mccLambda, g.mccVLambda, pick(["euler", "rk2"], integrator)];
+    const kinds = ["sphere", "box", "cylinder"];
+    const bodyRows = [], shapeRows = [];
+    for (const b of bodies) {
+        check(b && Array.isArray(b.shapes) && shapeRows.length + b.shapes.length <= 1024);
+        const rot = b.rot ?? [1, 0, 0, 0];
+        check(rot.length === 4);
+        bodyRows.push([...vector(b.pos), ...rot, ...[b.velocity, b.acceleration, b.angularVelocity, b.angularAcceleration]
+            .flatMap(v => vector(v ?? [0, 0, 0])), Number(b.checkEmbedded ?? true), b.shapes.length]);
+        for (const sh of b.shapes) {
+            const k = pick(kinds, sh?.kind);
+            const dims = k === 1 ? vector(sh.dims) : [sh.radius, k === 2 ? sh.length : 0, 0];
+            shapeRows.push([k, ...vector(sh.center ?? [0, 0, 0]), ...(sh.rot ?? [1, 0, 0, 0]), ...dims]);
+        }
+    }
+    writeVectors(wasm, wasm.mesh_values, config, [layers, Number(zeroHeight !== null), zeroHeight ?? 0, ...vector(velocity),
+        ...vector(box.size), ...vector(box.pos ?? [0, 0, 0]), box.sides ?? 0, bodyRows.length, shapeRows.length,
+        Number(patch !== null), patch?.buffer ?? 0, patch?.shift ?? 0, Number(compiledQuirks || (patch?.compiledQuirks ?? false))],
+        bodyRows.flat(), shapeRows.flat());
+    const markers = wasm.sph_run_create();
+    check(markers > 0);
+    const marker = (d, k) => ({
+        position: Array.from(d.subarray(k, k + 3)), velocity: Array.from(d.subarray(k + 3, k + 6)),
+        rho: d[k + 6], pressure: d[k + 7], viscosity: d[k + 8], code: d[k + 9],
+        tauDiag: Array.from(d.subarray(k + 10, k + 13)), tauOff: Array.from(d.subarray(k + 13, k + 16)),
+        mcc: Array.from(d.subarray(k + 16, k + 19)),
+    });
+    const markerList = (d, at) => Array.from({ length: (d.length - at) / 19 }, (_, i) => marker(d, at + 19 * i));
+    const loads = (d, at, n) => Array.from({ length: n }, (_, i) => ({
+        force: Array.from(d.subarray(at + 6 * i, at + 6 * i + 3)), torque: Array.from(d.subarray(at + 6 * i + 3, at + 6 * i + 6)) }));
+    return {
+        markers,
+        step(dt, { record = false } = {}) {
+            check(Number.isFinite(dt) && dt > 0 && typeof record === "boolean");
+            check(wasm.sph_run_step(dt, record) === 1);
+        },
+        synchronize(bodyX) {
+            check(Number.isFinite(bodyX));
+            const moved = wasm.sph_run_synchronize(bodyX);
+            check(moved >= 0);
+            return moved === 1;
+        },
+        setBody(id, { pos, rot = [1, 0, 0, 0], velocity = [0, 0, 0], acceleration = [0, 0, 0], angularVelocity = [0, 0, 0],
+            angularAcceleration = [0, 0, 0] }) {
+            check(Number.isInteger(id) && id >= 0 && rot.length === 4);
+            check(wasm.sph_run_set_body(id, ...vector(pos), ...rot, ...vector(velocity), ...vector(acceleration),
+                ...vector(angularVelocity), ...vector(angularAcceleration)) === 1);
+        },
+        state() {
+            const d = geometryResult(wasm, wasm.sph_run_state());
+            const [time, markerMass, fluid, wall, nb] = d;
+            const domain = { min: Array.from(d.subarray(5, 8)), max: Array.from(d.subarray(8, 11)) };
+            return { time, markerMass, fluid, wall, bodies: nb, domain, loads: loads(d, 11, nb), markers: markerList(d, 11 + 6 * nb) };
+        },
+        record(part, stage = 0) {
+            const p = pick(["boundary", "rates", "half", "loads"], part);
+            check(Number.isInteger(stage) && stage >= 0);
+            const d = geometryResult(wasm, wasm.sph_run_record(p, stage));
+            if (p === 3) return loads(d, 0, d.length / 6);
+            if (p !== 1) return markerList(d, 0);
+            return Array.from({ length: d.length / 13 }, (_, i) => ({
+                derivVelRho: Array.from(d.subarray(13 * i, 13 * i + 4)), shift: Array.from(d.subarray(13 * i + 4, 13 * i + 7)),
+                tauDiagRate: Array.from(d.subarray(13 * i + 7, 13 * i + 10)), tauOffRate: Array.from(d.subarray(13 * i + 10, 13 * i + 13)) }));
+        },
+    };
+}
+
 // ChFsiSplashsurfSPH: particleFile(positions) is the JSON particle file of writeParticleFileJSON ([x, y, z] per
 // particle as std::ostream writes the numbers) and command(...) the splashsurf command line of
 // WriteReconstructedSurface on a Unix-like system, returned instead of run. At most 2^16 particles.
@@ -22608,6 +22711,13 @@ export async function createVehicleModels(source) {
             check(brake === "shafts" || brake === "simple");
             check(typeof compiledQuirks === "boolean");
             return get(3 + (brake === "simple" ? 1 : 0) + (compiledQuirks ? 2 : 0), name);
+        },
+        // The description of a class with the values of the compiled C++ class where it contradicts its
+        // documentation when compiledQuirks is set: the driven axles [1, 1] and the 2.3 m wheelbase of
+        // Duro_Vehicle and U401_Vehicle, the converter capacity map of FMTV_AutomaticTransmissionShafts.
+        compiledJson(name, compiledQuirks = false) {
+            check(typeof compiledQuirks === "boolean");
+            return get(compiledQuirks ? 7 : 1, name);
         },
         tir(file) { return get(2, file); },
     };

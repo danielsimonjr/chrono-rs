@@ -313,6 +313,22 @@ impl Aabb {
             && other.min.z < self.max.z
     }
 
+    /// Bullet's TestAabbAgainstAabb2 (cbtAabbUtil2.h): closed boxes, so boxes
+    /// that touch overlap. cbtCompoundCollisionAlgorithm.cpp:128-140 runs the
+    /// pair of a compound child and another shape only while this test passes
+    /// for their world boxes in metres, each with its collision margin and
+    /// without the contact breaking threshold that the broad phase adds
+    /// (cbtCollisionWorld.cpp:160). A shape that ChCollisionModelBullet adds
+    /// with a frame is such a child (ChCollisionModelBullet.cpp:278-292).
+    pub fn overlaps_inclusive(self, other: Self) -> bool {
+        self.min.x <= other.max.x
+            && other.min.x <= self.max.x
+            && self.min.y <= other.max.y
+            && other.min.y <= self.max.y
+            && self.min.z <= other.max.z
+            && other.min.z <= self.max.z
+    }
+
     /// Enclose the rotated and translated box using Arvo's interval method.
     /// A box inverted on any axis is empty and maps to the default box.
     pub fn transform(self, frame: Frame) -> Self {

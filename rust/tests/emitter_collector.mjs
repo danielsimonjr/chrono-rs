@@ -44,6 +44,23 @@ for (const [id, familyMode] of ["count", "mass"].entries()) {
     }
     assert.equal(impacts, 6);
 }
+// Without a margin, the collector takes the margin of a native Body::cuboid: the suggested 0.01 m, or a
+// tenth of the shortest side when that side is not longer than twice the suggested margin.
+async function trajectory(collector) {
+    const emitter = await createEmitter(module, { ...config, familyMode: "count", collector });
+    const out = [];
+    for (let step = 1; step <= 60; step++) {
+        const b = emitter.step(1/64, {position: [x[step % 8], 0, .375]}).collector;
+        out.push(...b.position, ...b.velocity, ...b.angularVelocity, ...b.force, ...b.torque);
+    }
+    return out;
+}
+const { margin: _, ...unset } = config.collector;
+assert.deepEqual(await trajectory(unset), await trajectory({ ...unset, margin: .01 }));
+assert.notDeepEqual(await trajectory(unset), await trajectory({ ...unset, margin: 0 }));
+const thin = { ...unset, size: [2, 1, .015] };
+assert.deepEqual(await trajectory(thin), await trajectory({ ...thin, margin: .0015 }));
+assert.notDeepEqual(await trajectory(thin), await trajectory({ ...thin, margin: .01 * .5 }));
 for (const invalid of [{ mass: 0 }, { position: [0, 0, NaN] }, { size: [1, 1] },
     { rotation: [0, 0, 0, 0] }, { friction: -1 }, { restitution: 2 }, { fixed: true }, { margin: -1 },
     { envelope: -1 }, { envelope: NaN }]) {
