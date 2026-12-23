@@ -1269,10 +1269,14 @@ impl CrgTerrain {
     // Curve points at u steps of about 3 m along v (GenerateCurves). At
     // least two: for a road end under 6 m the compiled class divides by zero
     // (one point) or loops past the end of size_t (none,
-    // CRGTerrain.cpp:345-347).
-    fn curve_points(&self, v: f64, lift: f64) -> Vec<Vec3> {
+    // CRGTerrain.cpp:345-347). None past [MAX_CRG_MESH_VERTICES] points
+    // (a huge increment).
+    fn curve_points(&self, v: f64, lift: f64) -> Option<Vec<Vec3>> {
         let [u0, u1] = self.road.u_range();
         let np = ((u1 / CRG_CURVE_SPACING) as usize).max(2);
+        if np > MAX_CRG_MESH_VERTICES {
+            return None;
+        }
         let du = (u1 - u0) / (np - 1) as f64;
         let mut points: Vec<Vec3> = (0..np)
             .map(|i| {
@@ -1288,14 +1292,14 @@ impl CrgTerrain {
         if self.is_closed() {
             points[np - 1] = points[0];
         }
-        points
+        Some(points)
     }
 
     /// GetRoadCenterLine: points every ~3 m along the middle of the road,
     /// 0.2 m above it.
     pub fn center_line(&self) -> Option<BezierCurve> {
         let [v0, v1] = self.road.v_range();
-        BezierCurve::new(self.curve_points(0.5 * (v0 + v1), 0.2), self.is_closed())
+        BezierCurve::new(self.curve_points(0.5 * (v0 + v1), 0.2)?, self.is_closed())
     }
 
     // v of the left (positive v) or right edge; swapped with the compiled
@@ -1315,26 +1319,27 @@ impl CrgTerrain {
     /// its left and right curves are swapped; [Self::set_compiled_quirks]
     /// gives that result.
     pub fn boundary_left(&self) -> Option<BezierCurve> {
-        BezierCurve::new(self.curve_points(self.edge(true), 0.), false)
+        BezierCurve::new(self.curve_points(self.edge(true), 0.)?, false)
     }
 
     /// GetRoadBoundaryRight: the right edge (smallest v), or the left edge
     /// with the compiled quirk (CRGTerrain.cpp:394).
     pub fn boundary_right(&self) -> Option<BezierCurve> {
-        BezierCurve::new(self.curve_points(self.edge(false), 0.), false)
+        BezierCurve::new(self.curve_points(self.edge(false), 0.)?, false)
     }
 
     /// The points of the centre line (0), left (1) and right (2) boundary
     /// curves before the Bezier fit, which refuses NaN points (the compiled
-    /// curves keep them). None for another kind.
+    /// curves keep them). None for another kind and past
+    /// [MAX_CRG_MESH_VERTICES] points.
     pub fn curve_input(&self, kind: usize) -> Option<Vec<Vec3>> {
         match kind {
             0 => {
                 let [v0, v1] = self.road.v_range();
-                Some(self.curve_points(0.5 * (v0 + v1), 0.2))
+                self.curve_points(0.5 * (v0 + v1), 0.2)
             }
-            1 => Some(self.curve_points(self.edge(true), 0.)),
-            2 => Some(self.curve_points(self.edge(false), 0.)),
+            1 => self.curve_points(self.edge(true), 0.),
+            2 => self.curve_points(self.edge(false), 0.),
             _ => None,
         }
     }
@@ -1427,6 +1432,10 @@ impl CrgTerrain {
             return Vec::new();
         }
         let n = (self.length() / self.post_distance) as usize;
+        // A huge increment: no posts rather than an unbounded list.
+        if n > MAX_CRG_MESH_VERTICES {
+            return Vec::new();
+        }
         let (vl, vr) = (self.width() / 2. + 0.1, -self.width() / 2. - 0.1);
         (0..n)
             .map(|i| {

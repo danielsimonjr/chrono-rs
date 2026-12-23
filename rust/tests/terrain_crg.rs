@@ -518,6 +518,16 @@ fn malformed_included_and_x_referenced_files_are_refused() {
     let one = &text[..first + 81];
     assert!(CrgRoad::parse(one.as_bytes()).is_none());
     assert!(CrgRoad::parse(text[..first + 162].as_bytes()).is_some());
+    // A huge increment: no unbounded curve or post lists.
+    let road = bad(
+        "REFERENCE_LINE_INCREMENT = 1.0",
+        "REFERENCE_LINE_INCREMENT = 1e300",
+    )
+    .unwrap();
+    let mut t = CrgTerrain::from_road(road, "huge", false, true);
+    assert!(t.set_post_distance(50.));
+    assert!(t.posts().is_empty() && t.curve_input(0).is_none() && t.center_line().is_none());
+    assert!(t.mesh_vertices().is_some_and(|m| m.0.len() == 23 * 7));
     // A binary road shorter than its end u says.
     let barber = file("halfround_10in");
     assert!(CrgRoad::parse(&barber[..barber.len() - 200]).is_none());
