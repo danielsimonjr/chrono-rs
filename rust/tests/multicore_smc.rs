@@ -469,3 +469,45 @@ fn degenerate_coefficients_are_rejected() {
     };
     assert!(contact_forces(&hertz, &moving, &[limp], &mut h).is_some());
 }
+
+#[test]
+fn slip_and_roll_thresholds_switch_friction() {
+    // Plain Coulomb friction acts from a tangential speed of min_slip_velocity on.
+    let (mut s, mut b, c) = pair(-1e-3, ForceModel::PlainCoulomb);
+    let mut h = new_history(2).unwrap();
+    b[1].velocity = Vec3::new(1.5e-4, 0., 0.);
+    let f = contact_forces(&s, &b, &[c], &mut h).unwrap().0[0];
+    assert!(f.force.x > 0.);
+    s.min_slip_velocity = 2e-4;
+    let f = contact_forces(&s, &b, &[c], &mut h).unwrap().0[0];
+    assert_eq!(f.force.x, 0.);
+    // Over-damped user coefficients apply rolling resistance at once, from a rolling speed
+    // of min_roll_velocity on (here |v_rot| = 0.1 m * 5e-3 rad/s = 5e-4 m/s).
+    let (mut s, mut b, c) = pair(-1e-3, ForceModel::Hooke);
+    s.use_material_properties = false;
+    let rolling = Contact {
+        material: Material {
+            friction: [0.4, 0.05, 0.],
+            user: [2e4, 1e4, 1e3, 5.],
+            ..c.material
+        },
+        ..c
+    };
+    let plain = Contact {
+        material: Material {
+            friction: [0.4, 0., 0.],
+            ..rolling.material
+        },
+        ..rolling
+    };
+    b[1].angular_velocity = Vec3::new(5e-3, 0., 0.);
+    let torque = |s: &Settings, c: Contact| {
+        contact_forces(s, &b, &[c], &mut new_history(2).unwrap())
+            .unwrap()
+            .0[0]
+            .torque
+    };
+    assert_ne!(torque(&s, rolling), torque(&s, plain));
+    s.min_roll_velocity = 1e-3;
+    assert_eq!(torque(&s, rolling), torque(&s, plain));
+}
