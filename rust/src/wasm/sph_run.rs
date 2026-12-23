@@ -652,6 +652,70 @@ pub extern "C" fn fsi_spring_step(dt: f64) -> i32 {
     })
 }
 
+/// `compiled_quirks` of the system of [fsi_spring_create] (0 off, 1 on): the first multibody
+/// sub-step of each coupling step takes the gravity of the previous one, as the compiled
+/// ChFsiSystem does ([crate::fsi::FsiSystem::set_compiled_quirks]). Returns 1, or -1 without a
+/// system or for another value.
+#[no_mangle]
+pub extern "C" fn fsi_spring_compiled_quirks(on: u32) -> i32 {
+    SPRING.with_borrow_mut(|slot| match (slot.as_mut(), on) {
+        (Some((fsi, _)), 0 | 1) => {
+            fsi.set_compiled_quirks(on == 1);
+            1
+        }
+        _ => -1,
+    })
+}
+
+/// `SetStepSizeCFD` and `SetStepsizeMBD` of the system of [fsi_spring_create] after
+/// construction (s). Returns 1, or -1 without a system or for a step that is not positive and
+/// finite (both unchanged).
+#[no_mangle]
+pub extern "C" fn fsi_spring_step_sizes(cfd: f64, mbd: f64) -> i32 {
+    SPRING.with_borrow_mut(|slot| match slot.as_mut() {
+        Some((fsi, _)) if [cfd, mbd].iter().all(|h| h.is_finite() && *h > 0.) => {
+            fsi.set_step_size_cfd(cfd);
+            fsi.set_step_size_mbd(mbd);
+            1
+        }
+        _ => -1,
+    })
+}
+
+/// Largest number of multibody sub-steps that [fsi_spring_mbd_plan] accepts.
+const MAX_MBD_PLAN: usize = 1 << 16;
+
+/// `RegisterMBDCallback` of the system of [fsi_spring_create]: `on` 1 registers an
+/// `MBDCallback::Advance` that takes the multibody sub-steps (s) in DATA, in order, in place of
+/// `AdvanceMBS`; the wrapper writes the sub-steps that a JavaScript callback returns before each
+/// coupling step. `on` 0 removes the callback. Returns 1, or -1 without a system, for more than
+/// 65536 sub-steps or a sub-step that is not positive and finite (callback unchanged).
+#[no_mangle]
+pub extern "C" fn fsi_spring_mbd_plan(on: u32) -> i32 {
+    use std::rc::Rc;
+    let plan = DATA.with_borrow_mut(std::mem::take);
+    let valid = plan.len() <= MAX_MBD_PLAN && plan.iter().all(|h| h.is_finite() && *h > 0.);
+    SPRING.with_borrow_mut(|slot| match (slot.as_mut(), on) {
+        (Some((fsi, _)), 0) => {
+            fsi.set_mbd_callback(None);
+            1
+        }
+        (Some((fsi, _)), 1) if valid => {
+            let advance: Rc<crate::fsi::MbdAdvance> = Rc::new(
+                move |s: &mut crate::physics::System, _step: f64, _threshold: f64| {
+                    for &h in &plan {
+                        s.step(h).map_err(crate::fsi::Error::Rigid)?;
+                    }
+                    Ok(())
+                },
+            );
+            fsi.set_mbd_callback(Some(advance));
+            1
+        }
+        _ => -1,
+    })
+}
+
 /// Publish the system of [fsi_spring_create]: the coupling time, the fluid clock and step count,
 /// then per body its position (m), quaternion, velocity (m/s), angular velocity (rad/s, absolute
 /// axes), acceleration, angular acceleration (absolute axes) and the force (N, absolute axes)

@@ -120,30 +120,11 @@ fn replay(case: usize) -> f64 {
         fsi.set_frame_acceleration(Some(frame()));
     }
     if case == 8 {
-        // The C++ defect that case 8 keeps: ChBody::UpdateForces caches the gravity force at the
-        // last ChSystem::Update, so the first multibody sub-step of every coupling step after the
-        // first uses the gravity of the previous one.
-        let previous = Rc::new(std::cell::Cell::new(None::<Vec3>));
-        let lagged: Rc<MbdAdvance> = Rc::new(move |s: &mut System, step: f64, threshold: f64| {
-            let gravity = s.gravity;
-            let mut t = 0.;
-            while t < step {
-                let h = step_mbd.min(step - t);
-                if h <= threshold {
-                    break;
-                }
-                s.gravity = match previous.get() {
-                    Some(g) if t == 0. => g,
-                    _ => gravity,
-                };
-                s.step(h).map_err(Error::Rigid)?;
-                t += h;
-            }
-            s.gravity = gravity;
-            previous.set(Some(gravity));
-            Ok(())
-        });
-        fsi.set_mbd_callback(Some(lagged));
+        // The C++ defect that case 8 keeps (compiled_quirks): ChBody::UpdateForces caches the
+        // gravity force at the last ChSystem::Update, so the first multibody sub-step of every
+        // coupling step after the first uses the gravity of the previous one.
+        assert!(!fsi.compiled_quirks());
+        fsi.set_compiled_quirks(true);
     }
     if case == 7 {
         let one: Rc<MbdAdvance> = Rc::new(|s: &mut System, step: f64, _threshold: f64| {
@@ -231,6 +212,34 @@ fn the_stale_gravity_of_the_compiled_multibody_sub_steps_is_reproduced() {
     replay(8);
 }
 
+/// The documented coupling hands each multibody sub-step the gravity of its coupling step;
+/// `compiled_quirks` gives the first sub-step of every coupling step after the first the gravity
+/// of the previous one. A free body (a stub without stiffness or damping) with three sub-steps of
+/// 1/3 s per coupling step of 1 s under the gravity (0, 0, -t - 1) at the start time t of each
+/// step: by default the velocity after two steps is -(1 + 2) = -3 m/s; with the quirk the first
+/// sub-step of the second step still takes -1, so the velocity is -(1 + (1 + 2 + 2) / 3) m/s.
+#[test]
+fn the_compiled_gravity_delay_differs_from_the_documented_coupling() {
+    let speed = |quirks: bool| {
+        let mut system = System::new(Vec3::ZERO);
+        system.add_body(Body::new(1., Vec3::ZERO).unwrap());
+        let stub = SpringFluid::new(vec![Vec3::ZERO], [0.; 5], Vec3::X).unwrap();
+        let mut fsi = FsiSystem::new(stub, &mut system, &[0], 1. / 3.).unwrap();
+        fsi.set_compiled_quirks(quirks);
+        assert_eq!(fsi.compiled_quirks(), quirks);
+        fsi.set_frame_acceleration(Some(
+            FrameAcceleration::new(Vec3::Z, Rc::new(|t: f64| t + 1.)).unwrap(),
+        ));
+        for _ in 0..2 {
+            fsi.step(&mut system, 1.).unwrap();
+        }
+        system.body(0).unwrap().velocity.z
+    };
+    let (documented, compiled) = (speed(false), speed(true));
+    assert!((documented + 3.).abs() < 1e-12, "{documented}");
+    assert!((compiled + 1. + 5. / 3.).abs() < 1e-12, "{compiled}");
+}
+
 #[test]
 fn gravity_and_a_frame_acceleration_match_the_reference() {
     replay(6);
@@ -289,6 +298,16 @@ fn timers_flags_and_rejections() {
     assert!(close(fsi.rtf(), 11.));
     let (rtf_cfd, rtf_mbd) = fsi.rtf_phases();
     assert!(close(rtf_cfd, 1.) && close(rtf_mbd, 2.));
+    // SetStepSizeCFD after construction: 0.25 ms gives four fluid sub-steps per 1 ms; a step
+    // that is not positive is refused, unchanged.
+    let frames = fsi.fluid().clock().1;
+    for bad in [0., -1., f64::NAN] {
+        assert!(!fsi.set_step_size_cfd(bad));
+    }
+    assert!(fsi.set_step_size_cfd(2.5e-4));
+    assert_eq!(fsi.step_sizes().0, 2.5e-4);
+    fsi.step(&mut system, 1e-3).unwrap();
+    assert_eq!(fsi.fluid().clock().1, frames + 4);
     fsi.set_rtf(0.5);
     assert_eq!(fsi.rtf(), 0.5);
     // A fluid with another body count is refused; one with the same count replaces the fluid.

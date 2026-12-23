@@ -274,6 +274,12 @@ pub struct FsiSystem<F: FluidPhase = run::System> {
     ratio_mbd: f64,
     /// The RTF of the last fluid and multibody sub-steps (`GetRtfCFD`, `GetRtfMBD`).
     phase_rtf: (f64, f64),
+    /// `compiled_quirks`: the first multibody sub-step of a coupling step takes the gravity of
+    /// the previous coupling step, as the compiled ChFsiSystem does.
+    compiled_quirks: bool,
+    /// The gravity of the last multibody sub-step (m/s²): the force that `ChBody::UpdateForces`
+    /// caches at the `ChSystem::Update` that ends each step; None before the first step.
+    cached_gravity: Option<Vec3>,
     /// Index of each FSI body in the multibody system and of its force accumulator
     /// (`fsi_accumulator`).
     bodies: Vec<(usize, usize)>,
@@ -322,6 +328,8 @@ impl<F: FluidPhase + PartialEq> PartialEq for FsiSystem<F> {
             && self.rtf.to_bits() == o.rtf.to_bits()
             && self.ratio_mbd.to_bits() == o.ratio_mbd.to_bits()
             && self.phase_rtf == o.phase_rtf
+            && self.compiled_quirks == o.compiled_quirks
+            && self.cached_gravity == o.cached_gravity
     }
 }
 
@@ -388,6 +396,8 @@ impl<F: FluidPhase> FsiSystem<F> {
             rtf: -1.,
             ratio_mbd: -1.,
             phase_rtf: (0., 0.),
+            compiled_quirks: false,
+            cached_gravity: None,
             loads: vec![(Vec3::ZERO, Vec3::ZERO); list.len()],
             bodies: list,
             scheme: CouplingScheme::Concurrent,
@@ -404,6 +414,17 @@ impl<F: FluidPhase> FsiSystem<F> {
 
     pub fn coupling_scheme(&self) -> CouplingScheme {
         self.scheme
+    }
+
+    /// `SetStepSizeCFD` after construction (s): the fixed fluid step of the following coupling
+    /// steps (the variable step of the fluid, if on, still takes precedence). False, with the step
+    /// unchanged, for a step that is not positive.
+    pub fn set_step_size_cfd(&mut self, step: f64) -> bool {
+        let ok = step.is_finite() && step > 0.;
+        if ok {
+            self.step_cfd = step;
+        }
+        ok
     }
 
     /// `SetStepsizeMBD` (s). False, with the step unchanged, for a step that is not positive.
@@ -443,6 +464,22 @@ impl<F: FluidPhase> FsiSystem<F> {
         }
         self.fluid = fluid;
         true
+    }
+
+    /// `compiled_quirks` (default false). The documented coupling hands every multibody sub-step
+    /// of a coupling step the gravity of that step (`ApplyFrameAcceleration`,
+    /// `SetGravitationalAcceleration`). The compiled C++ gives the first sub-step of each
+    /// coupling step after the first the gravity of the previous one: `ChBody::UpdateForces`
+    /// caches the gravity force at the `ChSystem::Update` that ends every `DoStepDynamics`
+    /// (ChBody.cpp:550), and `ChSystem::SetGravitationalAcceleration` does not refresh it. With
+    /// the quirk the built-in sub-steps reproduce that delay; an [MbdAdvance] callback steps the
+    /// system itself and is not affected.
+    pub fn set_compiled_quirks(&mut self, on: bool) {
+        self.compiled_quirks = on;
+    }
+
+    pub fn compiled_quirks(&self) -> bool {
+        self.compiled_quirks
     }
 
     /// `SetVerbose` (default true). The port prints nothing; the flag is kept for the caller.
@@ -648,7 +685,7 @@ impl<F: FluidPhase> FsiSystem<F> {
 
     // AdvanceMBS; returns the timer (s) and the length of the last sub-step, or of the coupling
     // step for a callback.
-    fn advance_mbs(&self, system: &mut System, step: f64) -> Result<(f64, f64), Error> {
+    fn advance_mbs(&mut self, system: &mut System, step: f64) -> Result<(f64, f64), Error> {
         let threshold = 1e-6 * self.step_mbd;
         if let Some(advance) = &self.mbd {
             let start = self.now();
@@ -657,14 +694,23 @@ impl<F: FluidPhase> FsiSystem<F> {
         }
         let mut t = 0.;
         let mut last = (0., 0.);
+        let gravity = system.gravity;
         while t < step {
             let h = self.step_mbd.min(step - t);
             if h <= threshold {
                 break;
             }
+            // compiled_quirks: the first sub-step keeps the gravity cached by the last step.
+            system.gravity = match self.cached_gravity {
+                Some(g) if self.compiled_quirks && t == 0. => g,
+                _ => gravity,
+            };
             let start = self.now();
-            system.step(h).map_err(Error::Rigid)?;
+            let stepped = system.step(h).map_err(Error::Rigid);
+            system.gravity = gravity;
+            stepped?;
             last = (self.elapsed(start), h);
+            self.cached_gravity = Some(gravity);
             t += h;
         }
         Ok(last)

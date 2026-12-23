@@ -6169,9 +6169,37 @@ export async function createFsiSpringCoupling(source, { scheme = "concurrent", s
         bodies.length], rows.flat());
     check(wasm.fsi_spring_create() === bodies.length);
     const v3 = (d, at) => Array.from(d.subarray(at, at + 3));
+    let mbdCallback = null, sizes = [stepCfd, stepMbd];
     return {
+        // With a registered MBD callback, advance(step, threshold) returns the multibody sub-steps (s) of the coupling
+        // step, which replace AdvanceMBS (ChFsiSystem::MBDCallback::Advance; threshold is 1e-6 times the multibody step).
         step(dt) {
-            check(Number.isFinite(dt) && dt > 0 && wasm.fsi_spring_step(dt) === 1);
+            check(Number.isFinite(dt) && dt > 0);
+            if (mbdCallback) {
+                const plan = mbdCallback(dt, 1e-6 * sizes[1]);
+                check(Array.isArray(plan) && plan.length <= 65536 && plan.every(h => Number.isFinite(h) && h > 0));
+                writeVectors(wasm, wasm.mesh_values, plan);
+                check(wasm.fsi_spring_mbd_plan(1) === 1);
+            }
+            check(wasm.fsi_spring_step(dt) === 1);
+        },
+        // ChFsiSystem::RegisterMBDCallback: a function (step, threshold) => array of sub-steps, or null to remove it.
+        registerMbdCallback(advance) {
+            check(advance === null || typeof advance === "function");
+            if (advance === null) {
+                writeVectors(wasm, wasm.mesh_values, []);
+                check(wasm.fsi_spring_mbd_plan(0) === 1);
+            }
+            mbdCallback = advance;
+        },
+        // The gravity delay of the compiled ChFsiSystem (see FsiSystem::set_compiled_quirks).
+        setCompiledQuirks(on) {
+            check(typeof on === "boolean" && wasm.fsi_spring_compiled_quirks(on ? 1 : 0) === 1);
+        },
+        // ChFsiSystem::SetStepSizeCFD after construction (s).
+        setStepSizeCFD(h) {
+            check(Number.isFinite(h) && h > 0 && wasm.fsi_spring_step_sizes(h, sizes[1]) === 1);
+            sizes = [h, sizes[1]];
         },
         setGravity(g) {
             check(wasm.fsi_spring_gravity(...vector(g)) === 1);
