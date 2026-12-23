@@ -486,7 +486,7 @@ pub extern "C" fn tdpf_floating_init(refs: usize) -> bool {
     let Some(model) = HYDRO.with_borrow(|m| m.clone()) else {
         return false;
     };
-    let Some(system) = FloatingSystem::new(model, bodies, g, &points) else {
+    let Ok(system) = FloatingSystem::new(model, bodies, g, &points) else {
         return false;
     };
     HYDRO.with(|slot| slot.replace(None));

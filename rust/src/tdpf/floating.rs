@@ -17,6 +17,11 @@
 //!
 //! The centripetal term of `ChLoadHydrodynamics` vanishes because the bodies have their
 //! reference at the center of mass. Units: kg, kg·m², m, s, N, N·m.
+//!
+//! Not ported: joints and other constraints between the bodies (the added mass enters
+//! only this unconstrained system), `ChFsiSystemTDPF::SetBodyAddedMassBlocks` (a change of
+//! the added mass after initialization) and other integrators than Euler implicit
+//! linearized.
 use super::hydro::{BodyForce, BodyState, HydroModel};
 use crate::dense::solve_general;
 use crate::math::{Quat, Vec3};
@@ -73,44 +78,51 @@ fn transpose6(a: &[[f64; 6]; 6]) -> [[f64; 6]; 6] {
 impl FloatingSystem {
     /// `ChFsiSystemTDPF::Initialize` for the bodies of `model` (in order), with gravity
     /// `gravity` (m/s²) of the multibody system and the optional hydrodynamic reference
-    /// points (`SetHydroReferencePoints`, in body axes, m). `None` for a count mismatch, an
-    /// added mass that is not 6 × 6N for N bodies (`ChLoadHydrodynamics` throws), a
-    /// nonpositive mass, an inertia that is not symmetric positive definite or nonfinite
-    /// input.
+    /// points (`SetHydroReferencePoints`, in body axes, m). `Err` names the reason: a count
+    /// of bodies or reference points that does not match the model, an added mass that is
+    /// not 6 × 6N for N bodies (`ChLoadHydrodynamics` throws), a nonpositive mass, an
+    /// inertia that is not symmetric positive definite, a rotation that is not a unit
+    /// quaternion or nonfinite input.
     pub fn new(
         model: HydroModel,
         bodies: Vec<FloatingBody>,
         gravity: Vec3,
         reference_points: &[Vec3],
-    ) -> Option<Self> {
+    ) -> Result<Self, String> {
         let n = model.bodies();
-        if bodies.len() != n
-            || !(reference_points.is_empty() || reference_points.len() == n)
-            || !gravity.is_finite()
-        {
-            return None;
+        if bodies.len() != n {
+            return Err(format!("{} bodies for a model of {n} bodies", bodies.len()));
         }
-        for b in &bodies {
+        if !(reference_points.is_empty() || reference_points.len() == n) {
+            return Err(format!(
+                "{} hydro reference points for {n} bodies",
+                reference_points.len()
+            ));
+        }
+        if !gravity.is_finite() || !reference_points.iter().all(|p| p.is_finite()) {
+            return Err("gravity and reference points must be finite".into());
+        }
+        for (i, b) in bodies.iter().enumerate() {
             let j = b.inertia;
             let det = j[0][0] * (j[1][1] * j[2][2] - j[1][2] * j[2][1])
                 - j[0][1] * (j[1][0] * j[2][2] - j[1][2] * j[2][0])
                 + j[0][2] * (j[1][0] * j[2][1] - j[1][1] * j[2][0]);
             let symmetric = (0..3).all(|r| (0..3).all(|c| j[r][c] == j[c][r]));
             let minor = j[0][0] * j[1][1] - j[0][1] * j[1][0];
-            if !(b.mass > 0.
-                && b.mass.is_finite()
-                && symmetric
-                && j[0][0] > 0.
-                && minor > 0.
-                && det > 0.
-                && det.is_finite())
-                || !(b.position.is_finite()
-                    && b.velocity.is_finite()
-                    && b.angular_velocity.is_finite())
-                || !b.rotation.is_finite()
-                || (b.rotation.norm() - 1.).abs() > 1e-9
+            if !(b.mass > 0. && b.mass.is_finite()) {
+                return Err(format!("body {i}: the mass must be positive and finite"));
+            }
+            if !(symmetric && j[0][0] > 0. && minor > 0. && det > 0. && det.is_finite()) {
+                return Err(format!(
+                    "body {i}: the inertia must be symmetric positive definite"
+                ));
+            }
+            if !(b.position.is_finite() && b.velocity.is_finite() && b.angular_velocity.is_finite())
             {
-                return None;
+                return Err(format!("body {i}: position and velocities must be finite"));
+            }
+            if !b.rotation.is_finite() || (b.rotation.norm() - 1.).abs() > 1e-9 {
+                return Err(format!("body {i}: the rotation must be a unit quaternion"));
             }
         }
         // ShiftBlocks with ComputeShiftTransformation(body, point, INERTIAL).
@@ -133,11 +145,15 @@ impl FloatingSystem {
         let n6 = 6 * n;
         let mut added = vec![0.; n6 * n6];
         for i in 0..n {
-            let row = model.added_mass_row(i)?;
+            let row = model
+                .added_mass_row(i)
+                .ok_or_else(|| format!("body {i}: no added mass"))?;
             let cols = row.len() / 6;
             // ChLoadHydrodynamics throws for a block that is not 6 × 6N.
             if cols != n6 {
-                return None;
+                return Err(format!(
+                    "body {i}: the added mass is 6 × {cols}, ChLoadHydrodynamics needs 6 × {n6}"
+                ));
             }
             for j in 0..n {
                 let c0 = 6 * j;
@@ -156,9 +172,9 @@ impl FloatingSystem {
             }
         }
         if !added.iter().all(|v| v.is_finite()) {
-            return None;
+            return Err("the shifted added mass is not finite".into());
         }
-        Some(Self {
+        Ok(Self {
             model,
             initial: bodies.clone(),
             bodies,

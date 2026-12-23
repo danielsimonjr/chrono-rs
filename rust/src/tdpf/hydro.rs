@@ -9,8 +9,10 @@
 //! angles in rad, velocities in m/s and rad/s, times in s. Each body is described by its
 //! position, its Cardan angles XYZ (`ChQuaternion::GetCardanAnglesXYZ`) and its linear and
 //! angular velocity in the absolute frame, as `ChFsiInterfaceTDPF::ExchangeSolidStates`
-//! passes them. The state-space radiation method (`STATE_SPACE`) and nonlinear
-//! hydrostatics are not ported and are refused.
+//! passes them. The state-space radiation method (`STATE_SPACE`) is not ported and is
+//! refused with an error that names it. Nonlinear hydrostatics (SEA-Stack's mesh-based
+//! `NonlinearHydrostaticsComponent`) are not ported; `ChFsiFluidSystemTDPF` gives no way to
+//! select them, so no input requests them.
 use super::bemio::{BemioBody, BemioData};
 use super::waves::{self, WaveComponent, WaveField};
 use crate::math::{Quat, Vec3};

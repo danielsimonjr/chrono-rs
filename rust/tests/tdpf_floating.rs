@@ -191,22 +191,40 @@ fn invalid_bodies_are_refused() {
     let body = sys.bodies()[0];
     let g = Vec3::new(0., 0., -9.81);
     let make = |b: FloatingBody| FloatingSystem::new(model.clone(), vec![b], g, &[]);
-    assert!(make(body).is_some());
-    assert!(FloatingSystem::new(model.clone(), vec![body, body], g, &[]).is_none());
-    assert!(FloatingSystem::new(model.clone(), vec![body], g, &[Vec3::X, Vec3::Y]).is_none());
-    assert!(
-        FloatingSystem::new(model.clone(), vec![body], Vec3::new(f64::NAN, 0., 0.), &[]).is_none()
+    let refused = |r: Result<FloatingSystem, String>, word: &str| {
+        let Err(e) = r else {
+            panic!("{word:?} accepted")
+        };
+        assert!(e.contains(word), "{e:?} names {word:?}");
+    };
+    assert!(make(body).is_ok());
+    refused(
+        FloatingSystem::new(model.clone(), vec![body, body], g, &[]),
+        "bodies",
     );
-    for change in [
-        |b: &mut FloatingBody| b.mass = 0.,
-        |b: &mut FloatingBody| b.mass = f64::NAN,
-        |b: &mut FloatingBody| b.inertia[0][1] = 1.,
-        |b: &mut FloatingBody| b.inertia[2][2] = -1.,
-        |b: &mut FloatingBody| b.rotation.w = 2.,
-        |b: &mut FloatingBody| b.velocity.y = f64::INFINITY,
-    ] {
+    refused(
+        FloatingSystem::new(model.clone(), vec![body], g, &[Vec3::X, Vec3::Y]),
+        "reference points",
+    );
+    refused(
+        FloatingSystem::new(model.clone(), vec![body], Vec3::new(f64::NAN, 0., 0.), &[]),
+        "gravity",
+    );
+    type Change = fn(&mut FloatingBody);
+    let cases: [(Change, &str); 6] = [
+        (|b: &mut FloatingBody| b.mass = 0., "mass"),
+        (|b: &mut FloatingBody| b.mass = f64::NAN, "mass"),
+        (|b: &mut FloatingBody| b.inertia[0][1] = 1., "inertia"),
+        (|b: &mut FloatingBody| b.inertia[2][2] = -1., "inertia"),
+        (|b: &mut FloatingBody| b.rotation.w = 2., "rotation"),
+        (
+            |b: &mut FloatingBody| b.velocity.y = f64::INFINITY,
+            "finite",
+        ),
+    ];
+    for (change, word) in cases {
         let mut b = body;
         change(&mut b);
-        assert!(make(b).is_none());
+        refused(make(b), word);
     }
 }
