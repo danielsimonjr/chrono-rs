@@ -365,6 +365,113 @@ fn invalid_models_are_refused() {
     refuse(&o, 1);
 }
 
+/// The wave kinematics of the real ChFsiFluidSystemTDPF at (10, 0, -3) m and 0.7 s for a
+/// regular wave (1 m, 1.3 rad/s, depth 2000 m): sphere_5.0/sphere.h5 (g = 9.81) and a copy
+/// whose /simulation_parameters/g is 9.80665, for each sea state gravity. Rows: file
+/// gravity, sea state gravity, elevation, velocity x, velocity z.
+const COMPILED_GRAVITY: [[f64; 5]; 8] = [
+    [
+        9.81,
+        0.,
+        0.68751717780839749,
+        0.4736217612331392,
+        0.50024789539072478,
+    ],
+    [
+        9.81,
+        9.81,
+        0.68751717780839749,
+        0.4736217612331392,
+        0.50024789539072478,
+    ],
+    [
+        9.81,
+        9.80665,
+        0.68708971340995295,
+        0.47325940264022964,
+        0.50045474745281138,
+    ],
+    [
+        9.81,
+        9.5,
+        0.64563074662264652,
+        0.43889612752523283,
+        0.51912477733901508,
+    ],
+    [
+        9.80665,
+        0.,
+        0.68708971340995295,
+        0.47325940264022964,
+        0.50045474745281138,
+    ],
+    [
+        9.80665,
+        9.81,
+        0.68708971340995295,
+        0.47325940264022964,
+        0.50045474745281138,
+    ],
+    [
+        9.80665,
+        9.80665,
+        0.68708971340995295,
+        0.47325940264022964,
+        0.50045474745281138,
+    ],
+    [
+        9.80665,
+        9.5,
+        0.68708971340995295,
+        0.47325940264022964,
+        0.50045474745281138,
+    ],
+];
+
+/// Both kinds of file and the four sea state gravities: compiled_quirks matches the C++
+/// above, the default uses a nonzero sea state gravity and else the gravity of the file.
+#[test]
+fn wave_gravity_matrix_matches_chrono() {
+    const TOL: f64 = 1e-12;
+    let (mut data, mut o) = sphere();
+    for row in COMPILED_GRAVITY {
+        let [file_g, sea_g, eta, u, w] = row;
+        data.g = file_g;
+        o.sea_state = chrono_rs::mbs_yaml::tdpf::SeaState {
+            kind: "regular".into(),
+            amplitude: 1.,
+            omega: 1.3,
+            depth: 2000.,
+            g: sea_g,
+            ..Default::default()
+        };
+        let p = Vec3::new(10., 0., -3.);
+        for quirks in [true, false] {
+            o.compiled_quirks = quirks;
+            let m = HydroModel::new(&data, 1, &o).unwrap();
+            let g = if quirks {
+                // Checked against the C++ values above.
+                let v = m.wave().velocity(p, 0.7);
+                let e = m.wave().elevation(p, 0.7);
+                for (x, y) in [(e, eta), (v.x, u), (v.z, w)] {
+                    assert!((x - y).abs() <= TOL, "{row:?}: {x} vs {y}");
+                }
+                if file_g != 9.81 || sea_g == 0. || sea_g == 9.81 {
+                    file_g
+                } else {
+                    sea_g
+                }
+            } else if sea_g == 0. {
+                file_g
+            } else {
+                sea_g
+            };
+            let k = m.wave().components[0].k;
+            assert_eq!(k, 1.3 * 1.3 / g, "{row:?} quirks {quirks}");
+        }
+    }
+}
+
 /// The gravity of the wave numbers: a nonzero sea state gravity as documented, the gravity
 /// of the file as compiled when it differs from 9.81 m/s².
 #[test]
