@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<precice-configuration>
+  <mesh name="BodyRefs" dimensions="3" />
+  <mesh name="PlaneRefs" dimensions="2" />
+  <mesh name="FluidMesh" dimensions="3" />
+  <mesh name="FluidAddedMass" dimensions="3" />
+  <participant name="Solid" />
+  <participant name="Fluid">
+    <provide-mesh name="BodyRefs" />
+    <read-data name="Position" mesh="BodyRefs" />
+    <read-data name="Rotation" mesh="BodyRefs" />
+    <read-data name="Velocity" mesh="BodyRefs" />
+    <read-data name="AngularVelocity" mesh="BodyRefs" />
+    <write-data name="Force" mesh="BodyRefs" />
+    <write-data name="Torque" mesh="BodyRefs" />
+  </participant>
+  <participant name="Waves">
+    <provide-mesh name="BodyRefs" />
+    <provide-mesh name="FluidAddedMass" />
+    <read-data name="Position" mesh="BodyRefs" />
+    <read-data name="Velocity" mesh="BodyRefs" />
+    <write-data name="Force" mesh="BodyRefs" />
+    <write-data name="am1" mesh="FluidAddedMass" />
+  </participant>
+  <participant name="Still">
+    <provide-mesh name="FluidMesh" />
+  </participant>
+  <participant name="Plane">
+    <provide-mesh name="PlaneRefs" />
+    <read-data name="Velocity2D" mesh="PlaneRefs" />
+  </participant>
+  <coupling-scheme:serial-explicit>
+    <participants first="Solid" second="Fluid" />
+    <time-window-size value="0.1" />
+  </coupling-scheme:serial-explicit>
+</precice-configuration>

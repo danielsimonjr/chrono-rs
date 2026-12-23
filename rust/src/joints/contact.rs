@@ -470,9 +470,9 @@ mod tests {
         let mut bodies = [base, Body::new(1., Vec3::X).unwrap()];
         for (speed, step, target) in [
             (-3., 0.01, 1.5),
-            (-0.4, 0.2, 0.099999),
+            (-0.4, 0.2, 0.1),
             (-0.2, 0.01, 0.5),
-            (2., 0.1, 0.199998),
+            (2., 0.1, 0.2),
         ] {
             bodies[1].velocity = Vec3::X * speed;
             let mut rows = Vec::new();

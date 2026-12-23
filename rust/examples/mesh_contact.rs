@@ -39,6 +39,8 @@ const INITIAL: f64 = 0.65;
 
 fn scene() -> System {
     let mut world = System::new(-G * Vec3::Z);
+    // One merged patch per groove face: the analytic contact of the spring-damper law.
+    world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
     assert!(world.set_friction(0.25, 0.015));
     let mut track = Body::new(1., Vec3::ZERO).unwrap();
     track.fixed = true;

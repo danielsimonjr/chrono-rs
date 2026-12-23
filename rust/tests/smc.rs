@@ -6,6 +6,9 @@ use chrono_rs::{
 
 fn sphere_pair(settings: Smc) -> System {
     let mut world = System::new(Vec3::ZERO);
+    // Closed forms with the radius 0.25 m of the sphere pair, which the analytic path (as
+    // ChNarrowphasePRIMS) reports; ChCollisionSystemBullet leaves the ChCollisionInfo default 0.1 m.
+    world.mesh_contact_mode = chrono_rs::physics::MeshContactMode::Auto;
     assert!(world.set_smc(Some(settings)));
     for i in 0..2 {
         let mut sphere =

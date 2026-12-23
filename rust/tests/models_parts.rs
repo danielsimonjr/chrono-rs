@@ -1,9 +1,10 @@
 //! The chassis, wheel, simple brake and shaft brake classes of the ARTcar, BMW
 //! E90, CityBus, FEDA, Gator, G500, Generic, HMMWV, Jeep Cherokee and Sedan
-//! models, and those of the Duro, Kraz, MTV and Unimog U401 models with their
-//! rear chassis and chassis connectors, against their descriptions in
-//! [chrono_rs::vehicle_models], read by the existing ChassisSpec, WheelSpec,
-//! SimpleBrakeSpec, BrakeSpec and ConnectorSpec readers.
+//! models, those of the Duro, Kraz, MTV and Unimog U401 models with their
+//! rear chassis and chassis connectors, then those of the MAN, mrole and
+//! UAZBUS models with the CityBus and HMMWV shaft brakes, against their
+//! descriptions in [chrono_rs::vehicle_models], read by the existing
+//! ChassisSpec, WheelSpec, SimpleBrakeSpec, BrakeSpec and ConnectorSpec readers.
 //! Generator: src/tests/rust/models-parts.sh. Columns: variant, kind (0
 //! chassis, 1 wheel, 2 simple brake, 3 shaft brake, 4 rear chassis, 5 torsion
 //! connector, 6 fifth wheel connector), then 23 values, zero padded: chassis
@@ -25,7 +26,7 @@ use chrono_rs::{
 
 const TOLERANCE: f64 = 1e-12;
 // Class and kind of each variant, in the order of the generator.
-const CLASSES: [(&str, usize); 60] = [
+const CLASSES: [(&str, usize); 78] = [
     ("ARTcar_Chassis", 0),
     ("BMW_E90_Chassis", 0),
     ("CityBus_Chassis", 0),
@@ -87,6 +88,25 @@ const CLASSES: [(&str, usize); 60] = [
     ("Duro_BrakeShafts", 3),
     ("FMTV_BrakeShafts", 3),
     ("U401_BrakeShafts", 3),
+    // Block of the MAN, mrole, UAZBUS, CityBus and HMMWV parts.
+    ("MAN_5t_Chassis", 0),
+    ("MAN_7t_Chassis", 0),
+    ("MAN_10t_Chassis", 0),
+    ("mrole_Chassis", 0),
+    ("UAZBUS_Chassis", 0),
+    ("MAN_5t_Wheel", 1),
+    ("mrole_Wheel", 1),
+    ("UAZBUS_Wheel", 1),
+    ("MAN_5t_BrakeSimple", 2),
+    ("mrole_BrakeSimple", 2),
+    ("UAZBUS_BrakeSimpleFront", 2),
+    ("UAZBUS_BrakeSimpleRear", 2),
+    ("CityBus_BrakeShafts", 3),
+    ("HMMWV_BrakeShafts", 3),
+    ("MAN_5t_BrakeShafts", 3),
+    ("mrole_BrakeShafts", 3),
+    ("UAZBUS_BrakeShaftsFront", 3),
+    ("UAZBUS_BrakeShaftsRear", 3),
 ];
 
 fn values(kind: usize, text: &str) -> Vec<f64> {

@@ -16,6 +16,8 @@ fn scene(mode: usize, reverse: bool) -> System {
     for i in 0..3 {
         let role = if reverse { 2 - i } else { i };
         let mut b = Body::new(1., Vec3::ZERO).unwrap();
+        // mesh-manifolds.sh uses no envelope unless the case sets one.
+        b.collision_envelope = 0.;
         b.fixed = role == 0;
         if mode == 3 && role != 0 {
             b.radius = 0.0625;
@@ -115,6 +117,8 @@ fn dispatcher_indices_survive_resistance_sort_and_direct_contacts() {
     }
     for x in [8., 8.25] {
         let mut ball = Body::new(1., Vec3::new(x, 0., 0.)).unwrap();
+        // mesh-manifolds.sh uses no envelope unless the case sets one.
+        ball.collision_envelope = 0.;
         ball.radius = 0.25;
         world.add_body(ball);
     }

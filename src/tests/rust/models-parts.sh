@@ -3,7 +3,9 @@
 # Reads the chassis, wheel, simple brake and shaft brake classes of the ARTcar,
 # BMW E90, CityBus, FEDA, Gator, G500, Generic, HMMWV, Jeep Cherokee and Sedan
 # models, and those of the Duro, Kraz, MTV and Unimog U401 models with their
-# rear chassis and chassis connectors (chrono_models/vehicle), and writes into OUT:
+# rear chassis and chassis connectors, then those of the MAN (5t, 7t, 10t),
+# mrole and UAZBUS models with the CityBus and HMMWV shaft brakes
+# (chrono_models/vehicle), and writes into OUT:
 #  - models.tsv: their parameters, as the JSON keys of the templates
 #    RigidChassis, RigidChassisRear, ChassisConnectorTorsion,
 #    ChassisConnectorFifthWheel, Wheel, BrakeSimple and BrakeShafts (see models-doc.h for the
@@ -25,7 +27,9 @@
 #    Variants count the rows from 0: chassis, wheels, simple brakes, shaft
 #    brakes, then the classes of the Duro, Kraz, MTV (FMTV and LMTV) and
 #    Unimog U401 models in one block: chassis, rear chassis, connectors,
-#    wheels, simple brakes, shaft brakes. ARTcar_Wheel is ARTcar_WheelLeft,
+#    wheels, simple brakes, shaft brakes; then the MAN, mrole, UAZBUS, CityBus
+#    and HMMWV classes in one block: chassis, wheels, simple brakes, shaft
+#    brakes. ARTcar_Wheel is ARTcar_WheelLeft,
 #    whose parameters are those of ARTcar_WheelRight.
 #  - roundtrip.csv: per variant, the largest difference, relative to
 #    max(1, |value|), between the class and the C++ JSON template built from
@@ -110,6 +114,22 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_models/vehicle/unimog/U401_BrakeSimple.h"
 #include "chrono_models/vehicle/unimog/U401_Chassis.h"
 #include "chrono_models/vehicle/unimog/U401_Wheel.h"
+#include "chrono_models/vehicle/citybus/CityBus_BrakeShafts.h"
+#include "chrono_models/vehicle/hmmwv/brake/HMMWV_BrakeShafts.h"
+#include "chrono_models/vehicle/man/MAN_10t_Chassis.h"
+#include "chrono_models/vehicle/man/MAN_5t_BrakeShafts.h"
+#include "chrono_models/vehicle/man/MAN_5t_BrakeSimple.h"
+#include "chrono_models/vehicle/man/MAN_5t_Chassis.h"
+#include "chrono_models/vehicle/man/MAN_5t_Wheel.h"
+#include "chrono_models/vehicle/man/MAN_7t_Chassis.h"
+#include "chrono_models/vehicle/mrole/mrole_BrakeShafts.h"
+#include "chrono_models/vehicle/mrole/mrole_BrakeSimple.h"
+#include "chrono_models/vehicle/mrole/mrole_Chassis.h"
+#include "chrono_models/vehicle/mrole/mrole_Wheel.h"
+#include "chrono_models/vehicle/uaz/UAZBUS_BrakeShafts.h"
+#include "chrono_models/vehicle/uaz/UAZBUS_BrakeSimple.h"
+#include "chrono_models/vehicle/uaz/UAZBUS_Chassis.h"
+#include "chrono_models/vehicle/uaz/UAZBUS_Wheel.h"
 
 using namespace chrono;
 using namespace chrono::vehicle;
@@ -428,6 +448,45 @@ int main(int, char** argv) {
         shafts("mtv", "FMTV_BrakeShafts", f);
         shafts("unimog", "U401_BrakeShafts", u);
     }
+    {
+        // Block of the mrole, MAN, UAZBUS, CityBus and HMMWV parts.
+        man::MAN_5t_Chassis m5("chassis");
+        man::MAN_7t_Chassis m7("chassis");
+        man::MAN_10t_Chassis m10("chassis");
+        mrole::mrole_Chassis r("chassis");
+        uaz::UAZBUS_Chassis u("chassis");
+        chassis("man", "MAN_5t_Chassis", m5);
+        chassis("man", "MAN_7t_Chassis", m7);
+        chassis("man", "MAN_10t_Chassis", m10);
+        chassis("mrole", "mrole_Chassis", r);
+        chassis("uaz", "UAZBUS_Chassis", u);
+        man::MAN_5t_Wheel mw("wheel");
+        mrole::mrole_Wheel rw("wheel");
+        uaz::UAZBUS_Wheel uw("wheel");
+        wheel("man", "MAN_5t_Wheel", mw);
+        wheel("mrole", "mrole_Wheel", rw);
+        wheel("uaz", "UAZBUS_Wheel", uw);
+        man::MAN_5t_BrakeSimple mb("brake");
+        mrole::mrole_BrakeSimple rb("brake");
+        uaz::UAZBUS_BrakeSimpleFront ubf("brake");
+        uaz::UAZBUS_BrakeSimpleRear ubr("brake");
+        brake("man", "MAN_5t_BrakeSimple", mb);
+        brake("mrole", "mrole_BrakeSimple", rb);
+        brake("uaz", "UAZBUS_BrakeSimpleFront", ubf);
+        brake("uaz", "UAZBUS_BrakeSimpleRear", ubr);
+        citybus::CityBus_BrakeShafts cs("brake");
+        hmmwv::HMMWV_BrakeShafts hs("brake");
+        man::MAN_5t_BrakeShafts ms("brake");
+        mrole::mrole_BrakeShafts rs("brake");
+        uaz::UAZBUS_BrakeShaftsFront usf("brake");
+        uaz::UAZBUS_BrakeShaftsRear usr("brake");
+        shafts("citybus", "CityBus_BrakeShafts", cs);
+        shafts("hmmwv", "HMMWV_BrakeShafts", hs);
+        shafts("man", "MAN_5t_BrakeShafts", ms);
+        shafts("mrole", "mrole_BrakeShafts", rs);
+        shafts("uaz", "UAZBUS_BrakeShaftsFront", usf);
+        shafts("uaz", "UAZBUS_BrakeShaftsRear", usr);
+    }
     std::remove(file.c_str());
     if (!table || !csv || !trip)
         throw std::runtime_error("failed to write the outputs");
@@ -442,7 +501,10 @@ for class in artcar/ARTcar_{Chassis,Wheel,BrakeSimple,BrakeShafts} bmw/BMW_E90_{
     hmmwv/brake/HMMWV_BrakeSimple jeep/Cherokee_{Chassis,Wheel,BrakeShafts} sedan/Sedan_{Chassis,Wheel,BrakeSimple} \
     duro/Duro_{Chassis,Wheel,BrakeShafts} kraz/Kraz_tractor_{Chassis,Wheel,Brake} kraz/Kraz_trailer_{Chassis,Wheel,Brake} \
     mtv/FMTV_{ChassisFront,Wheel,BrakeSimple,BrakeShafts} mtv/{LMTV,MTV}_ChassisRear \
-    unimog/U401_{Chassis,Wheel,BrakeSimple,BrakeShafts}; do
+    unimog/U401_{Chassis,Wheel,BrakeSimple,BrakeShafts} \
+    citybus/CityBus_BrakeShafts hmmwv/brake/HMMWV_BrakeShafts man/MAN_{5t,7t,10t}_Chassis \
+    man/MAN_5t_{Wheel,BrakeSimple,BrakeShafts} mrole/mrole_{Chassis,Wheel,BrakeSimple,BrakeShafts} \
+    uaz/UAZBUS_{Chassis,Wheel,BrakeSimple,BrakeShafts}; do
     sources+=("$models/$class.cpp")
 done
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -fno-access-control \

@@ -320,6 +320,7 @@ mod mesh;
 mod motion_profile;
 mod multicore_contact;
 mod multicore_math;
+mod multicore_system;
 mod net;
 mod node_load;
 mod node_loads;

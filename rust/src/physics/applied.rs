@@ -67,7 +67,7 @@ impl Applied {
             mount.apply(&mut bodies)?;
         }
         for spring in &system.springs {
-            spring.apply(&mut bodies);
+            spring.apply(&mut bodies, &system.bodies);
         }
         for link in &system.torsion {
             for (id, force, torque) in link.loads(&bodies)? {

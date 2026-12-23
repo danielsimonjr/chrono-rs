@@ -11,10 +11,15 @@ pub(super) fn family(model: &System) -> Result<Cow<'_, [f64]>, Error> {
 }
 
 pub(super) fn intact_volumes(model: &System) -> Result<Vec<f64>, Error> {
+    intact_volumes_of(model, &model.bonds)
+}
+
+/// Family volumes over the intact bonds of one part (all bonds for one law).
+fn intact_volumes_of(model: &System, bonds: &[Bond]) -> Result<Vec<f64>, Error> {
     // A node's family includes itself. Every bond in this evaluation sees
     // the same intact neighborhood, including bonds about to break.
     let mut family: Vec<_> = model.nodes.iter().map(|node| node.volume).collect();
-    for bond in &model.bonds {
+    for bond in bonds {
         if !bond.broken && !bond.fractured {
             family[bond.a] += model.nodes[bond.b].volume;
             family[bond.b] += model.nodes[bond.a].volume;
@@ -37,18 +42,74 @@ pub(super) fn stiffness(model: &System, bond: &Bond, family: &[f64], young: f64)
 }
 
 pub(super) fn evaluate(model: &System) -> Result<Response, Error> {
-    let material = match &model.law {
-        Law::Linear(law) => return linear::evaluate(model, law),
-        Law::Springs(law) => return springs::evaluate(model, law),
-        Law::Liquid(law, horizon) => return liquid::evaluate(model, law, *horizon),
-        Law::Brittle(law) => law,
-    };
-    let family = family(model)?;
+    match &model.law {
+        Law::Linear(law) => linear::evaluate(model, law),
+        Law::Springs(law) => springs::evaluate(model, law),
+        Law::Liquid(law, horizon) => liquid::evaluate(model, law, *horizon),
+        Law::Brittle(law) => brittle(model, std::slice::from_ref(law)),
+        Law::Composite(parts, _) => {
+            let materials: Vec<Material> = parts.iter().map(|p| p.material).collect();
+            brittle(model, &materials)
+        }
+    }
+}
+
+/// ChMatterPeriBB::ComputeForces of each matter in turn, on its contiguous
+/// bonds with its own family volumes. One matter uses [family], which also
+/// honors [Normalization::Reference].
+fn brittle(model: &System, materials: &[Material]) -> Result<Response, Error> {
     let mut breaks = Vec::new();
     let mut forces = vec![Vec3::ZERO; model.nodes.len()];
     let mut fractures = Vec::new();
     let mut elastic_energy = 0.;
-    for (index, bond) in model.bonds.iter().enumerate() {
+    let mut start = 0;
+    for group in model.bonds.chunk_by(|a, b| a.material == b.material) {
+        let material = &materials[group[0].material];
+        let family = if materials.len() == 1 {
+            family(model)?
+        } else {
+            Cow::Owned(intact_volumes_of(model, group)?)
+        };
+        brittle_group(
+            model,
+            material,
+            &family,
+            group,
+            start,
+            &mut forces,
+            &mut fractures,
+            &mut breaks,
+            &mut elastic_energy,
+        )?;
+        start += group.len();
+    }
+    if !elastic_energy.is_finite() || forces.iter().any(|f| !f.is_finite()) {
+        return Err(Error::NumericalFailure);
+    }
+    Ok(Response {
+        liquid: Vec::new(),
+        fields: Vec::new(),
+        forces,
+        fractures,
+        breaks,
+        elastic_energy,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn brittle_group(
+    model: &System,
+    material: &Material,
+    family: &[f64],
+    group: &[Bond],
+    start: usize,
+    forces: &mut [Vec3],
+    fractures: &mut Vec<usize>,
+    breaks: &mut Vec<usize>,
+    elastic_energy: &mut f64,
+) -> Result<(), Error> {
+    for (offset, bond) in group.iter().enumerate() {
+        let index = start + offset;
         if bond.broken {
             continue;
         }
@@ -80,7 +141,7 @@ pub(super) fn evaluate(model: &System) -> Result<Response, Error> {
             // Explicit bonds exert one final force in the breaking step.
             breaks.push(index);
         }
-        let k = stiffness(model, bond, &family, material.young);
+        let k = stiffness(model, bond, family, material.young);
         let mut tension = k * (extension + material.damping * speed);
         if !tension.is_finite() {
             return Err(Error::NumericalFailure);
@@ -94,19 +155,9 @@ pub(super) fn evaluate(model: &System) -> Result<Response, Error> {
         let force = direction * tension;
         forces[bond.a] += force;
         forces[bond.b] -= force;
-        elastic_energy += 0.5 * k * elastic_extension * elastic_extension;
+        *elastic_energy += 0.5 * k * elastic_extension * elastic_extension;
     }
-    if !elastic_energy.is_finite() || forces.iter().any(|f| !f.is_finite()) {
-        return Err(Error::NumericalFailure);
-    }
-    Ok(Response {
-        liquid: Vec::new(),
-        fields: Vec::new(),
-        forces,
-        fractures,
-        breaks,
-        elastic_energy,
-    })
+    Ok(())
 }
 
 #[cfg(test)]

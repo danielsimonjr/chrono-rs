@@ -19,7 +19,7 @@ fn record(trace: &Trace, row: Vec<f64>) {
     }
 }
 
-/// Names of the reference generator as numbers; other names are 0.
+/// Names of the reference generators as numbers; other names are 0.
 fn code(name: &str) -> f64 {
     let codes = [
         ("SolidMesh", 1.),
@@ -34,6 +34,26 @@ fn code(name: &str) -> f64 {
         ("Flux", 4.),
         ("am1", 5.),
         ("am2", 6.),
+        ("BodyRefs", 7.),
+        ("BodyPoints", 8.),
+        ("PlaneRefs", 9.),
+        ("PlanePoints", 10.),
+        ("Torque", 7.),
+        ("Position", 8.),
+        ("Rotation", 9.),
+        ("Velocity", 10.),
+        ("AngularVelocity", 11.),
+        ("Acceleration", 12.),
+        ("AngularAcceleration", 13.),
+        ("Force2D", 14.),
+        ("Torque2D", 15.),
+        ("Position2D", 16.),
+        ("Rotation2D", 17.),
+        ("Displacement2D", 18.),
+        ("Velocity2D", 19.),
+        ("AngularVelocity2D", 20.),
+        ("Acceleration2D", 21.),
+        ("AngularAcceleration2D", 22.),
     ];
     codes
         .iter()
@@ -55,16 +75,34 @@ pub struct Script {
 }
 
 impl Script {
-    /// The schedule of the reference generator: SolidPlane is 2D, Force and
-    /// Displacement are vectors.
+    /// The schedule of the reference generators (src/tests/rust/precice-mock.hpp):
+    /// SolidPlane, PlaneRefs and PlanePoints are 2D; Force, Displacement and
+    /// the multibody vectors have three components, their 2D variants two.
     pub fn reference(window: f64, end: f64, iterations: usize, initial_data: bool) -> Self {
+        let owned =
+            |list: &[(&str, usize)]| list.iter().map(|(n, d)| (n.to_string(), *d)).collect();
         Self {
             window,
             end,
             iterations,
             initial_data,
-            mesh_dimensions: [("SolidPlane".to_owned(), 2)].into(),
-            data_dimensions: [("Force".to_owned(), 3), ("Displacement".to_owned(), 3)].into(),
+            mesh_dimensions: owned(&[("SolidPlane", 2), ("PlaneRefs", 2), ("PlanePoints", 2)]),
+            data_dimensions: owned(&[
+                ("Force", 3),
+                ("Displacement", 3),
+                ("Torque", 3),
+                ("Position", 3),
+                ("Rotation", 3),
+                ("Velocity", 3),
+                ("AngularVelocity", 3),
+                ("Acceleration", 3),
+                ("AngularAcceleration", 3),
+                ("Force2D", 2),
+                ("Position2D", 2),
+                ("Displacement2D", 2),
+                ("Velocity2D", 2),
+                ("Acceleration2D", 2),
+            ]),
         }
     }
 }
@@ -346,21 +384,24 @@ impl<P: Participant> Solver<P> for Probe {
         }
         Ok(())
     }
-    fn on_read_checkpoint(&mut self, time: f64) {
+    fn on_read_checkpoint(&mut self, time: f64) -> Result<(), Error> {
         record(&self.trace, vec![4., time, self.x]);
         self.x = self.saved;
+        Ok(())
     }
-    fn on_write_checkpoint(&mut self, time: f64) {
+    fn on_write_checkpoint(&mut self, time: f64) -> Result<(), Error> {
         record(&self.trace, vec![3., time, self.x]);
         self.saved = self.x;
+        Ok(())
     }
     fn time_step(&self, max: f64) -> f64 {
         max.min(self.options.step)
     }
-    fn advance(&mut self, time: f64, dt: f64) {
+    fn advance(&mut self, time: f64, dt: f64) -> Result<(), Error> {
         self.x += dt * (1. + 1e-4 * self.force + 0.01 * self.gravity.y);
         self.force = 0.;
         record(&self.trace, vec![5., time, dt, self.x]);
+        Ok(())
     }
     fn finalize(&mut self) {
         record(&self.trace, vec![8., self.x]);

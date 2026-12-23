@@ -22,6 +22,8 @@ f 5 7 8 6
 f 7 9 10 8`);
 const g = 9.81, dt = 0.0005, radius = 0.09;
 const world = await createSystem(source, [0, 0, -g]);
+// The closed form is the swept-layer contact of the analytic path, not the Bullet default.
+world.setMeshContactMode("auto");
 world.setFriction(0.3, 0.01);
 const ramp = world.addBody({ fixed: true, mesh });
 world.setOrientation(ramp, [10, 0, 1, 0]);

@@ -3,7 +3,9 @@
 //! converged quantities are compared (eigenvalues, the span of each cluster of eigenvectors and the
 //! residuals of the equations). The copies of a repeated eigenvalue reach only 6e-8 in Chrono's
 //! residual, which the declared span bound includes.
-use chrono_rs::modal_eigen::{KrylovSchurSolver, ModalError, ModeRequest, SparseMatrix};
+use chrono_rs::modal_eigen::{
+    KrylovSchurSolver, LanczosSolver, ModalError, ModeRequest, SparseMatrix,
+};
 
 #[path = "common/modal.rs"]
 mod modal_support;
@@ -24,6 +26,58 @@ fn chrono_modes_converged_quantities() {
     eprintln!(
         "worst eigenvalue difference {value:.3e} tol, worst subspace difference {vector:.3e} tol"
     );
+}
+
+/// A request is a `ChModalAnalysis::ChFreqSpan` in Hz, turned into rad/s as `GetRequests` does. The chain `M = I`,
+/// `K = [2 -1; -1 2]` has the angular frequencies 1 and sqrt(3) rad/s: a request at sqrt(3) / 2 pi Hz finds the upper
+/// mode (lambda = -3), which the same number taken as rad/s would miss. Tolerance 1e-10.
+#[test]
+fn request_frequencies_are_in_hertz() {
+    use std::f64::consts::TAU;
+    const TOLERANCE: f64 = 1e-10;
+    let m = SparseMatrix::from_triplets(2, 2, [(0, 0, 1.), (1, 1, 1.)]).unwrap();
+    let k = SparseMatrix::from_triplets(2, 2, [(0, 0, 2.), (0, 1, -1.), (1, 0, -1.), (1, 1, 2.)])
+        .unwrap();
+    let none = SparseMatrix::from_triplets(0, 2, []).unwrap();
+    for (w, lambda) in [(1f64, -1.), (3f64.sqrt(), -3.)] {
+        let requests = [ModeRequest {
+            count: 1,
+            frequency: w / TAU,
+        }];
+        assert!((requests[0].angular_frequency() - w).abs() < TOLERANCE);
+        let krylov = KrylovSchurSolver::default()
+            .solve_undamped(&m, &k, &none, &requests, true, true)
+            .unwrap();
+        let lanczos = LanczosSolver::default()
+            .solve_undamped(&m, &k, &none, &requests, true, true)
+            .unwrap();
+        let damped = KrylovSchurSolver::default()
+            .solve_quadratic(
+                &m,
+                &SparseMatrix::from_triplets(2, 2, []).unwrap(),
+                &k,
+                &none,
+                &requests,
+                true,
+                true,
+            )
+            .unwrap();
+        for found in [&krylov, &lanczos] {
+            assert_eq!(found.eigenvalues.len(), 1);
+            assert!(
+                (found.eigenvalues[0].re - lambda).abs() < TOLERANCE,
+                "{w}: {:?}",
+                found.eigenvalues
+            );
+        }
+        // The quadratic solver gives i w for an undamped mode.
+        assert_eq!(damped.eigenvalues.len(), 1);
+        assert!(
+            (-damped.eigenvalues[0].im.powi(2) - lambda).abs() < TOLERANCE,
+            "{w}: {:?}",
+            damped.eigenvalues
+        );
+    }
 }
 
 #[test]

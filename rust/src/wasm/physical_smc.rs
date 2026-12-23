@@ -3,7 +3,7 @@ use super::geometry::{DATA, INPUT};
 use crate::{
     math::Vec3,
     physics::{
-        physical_smc_force, PhysicalSmcComposite, PhysicalSmcError, PhysicalSmcLaw,
+        contact_material::CompositeSmc, physical_smc_force, PhysicalSmcError, PhysicalSmcLaw,
         PhysicalSmcSettings, TangentialModel,
     },
 };
@@ -47,19 +47,21 @@ pub extern "C" fn physical_smc_force_evaluate(law: u32, model: u32) -> i32 {
         slip_threshold: threshold,
         step,
     };
-    let composite = PhysicalSmcComposite {
-        kn,
-        gn,
-        kt,
-        gt,
-        mu,
-        adhesion,
-        adhesion_dmt,
-        adhesion_perko,
-        rolling,
-        spinning,
+    // The float members of ChContactMaterialCompositeSMC take the values as C++ assigns them.
+    let composite = CompositeSmc {
+        kn: kn as f32,
+        gn: gn as f32,
+        kt: kt as f32,
+        gt: gt as f32,
+        mu_eff: mu as f32,
+        adhesion_eff: adhesion as f32,
+        adhesion_mult_dmt_eff: adhesion_dmt as f32,
+        adhesion_s_perko_eff: adhesion_perko as f32,
+        mu_roll_eff: rolling as f32,
+        mu_spin_eff: spinning as f32,
+        ..CompositeSmc::default()
     };
-    match physical_smc_force(law, settings, composite, vec(0), vec(3), vec(6), delta) {
+    match physical_smc_force(law, settings, &composite, vec(0), vec(3), vec(6), delta) {
         Ok(f) => DATA.with_borrow_mut(|data| {
             data.clear();
             data.extend([f.x, f.y, f.z]);

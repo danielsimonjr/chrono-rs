@@ -1,0 +1,5 @@
+precice_adapter_config:
+  participant_name: Still
+  interfaces:
+    - mesh_name: FluidMesh
+      mesh_type: GENERIC

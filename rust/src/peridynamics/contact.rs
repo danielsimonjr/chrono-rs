@@ -65,13 +65,8 @@ pub(super) fn append(
             continue;
         }
         // A fractured but unbroken bond already carries compression.
-        if let Ok(k) = model
-            .bonds
-            .binary_search_by_key(&(a, b), |bond| (bond.a, bond.b))
-        {
-            if !model.bonds[k].broken {
-                continue;
-            }
+        if !model.bonded_contact && model.joined(a, b) {
+            continue;
         }
         if let Some([envelope, ..]) = model.fragment_envelopes {
             let sphere =

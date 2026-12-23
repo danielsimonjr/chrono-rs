@@ -59,6 +59,8 @@ fn scene(case: &str) -> (System, usize) {
         ..Nsc::default()
     })));
     let mut floor = Body::cuboid(1., -0.125 * Vec3::Z, Vec3::new(4., 4., 0.25)).unwrap();
+    // nsc-compliance.sh uses no envelope.
+    floor.collision_envelope = 0.;
     floor.fixed = true;
     floor.mesh_box_margin = f64::from(0.01_f32);
     floor.compliance = a;
@@ -67,6 +69,8 @@ fn scene(case: &str) -> (System, usize) {
         spinning: resistance,
     };
     let mut ball = Body::new(2., (0.5 - depth) * Vec3::Z).unwrap();
+    // nsc-compliance.sh uses no envelope.
+    ball.collision_envelope = 0.;
     ball.inertia = Vec3::new(0.2, 0.2, 0.2);
     ball.radius = 0.5;
     ball.velocity = v;
