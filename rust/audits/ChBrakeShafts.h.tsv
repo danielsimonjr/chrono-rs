@@ -5,8 +5,8 @@ GetTemplateName()	40	rust/src/brake/json.rs BrakeSpec::from_json Template BrakeS
 Construct(std::shared_ptr<ChChassis> chassis, ...)	43	rust/src/brake.rs BrakeSpec::install	addBrake	rust/tests/brake.rs — Brake shaft coupled to the brake body (or the chassis) along -Y and a clutch to the axle shaft, released. The port starts the brake shaft at the mount spin; ChShaft starts at rest. No C++ table: the analytic tests cover slip, hold and release in both directions.
 Synchronize(double time, double braking)	54	rust/src/brake.rs ShaftBrake::set	addBrake	rust/tests/brake.rs — Clutch modulation equals the braking input.
 GetBrakeTorque()	57	rust/src/brake.rs ShaftBrake::limit	addBrake	rust/tests/brake.rs — Modulation times the maximum torque.
-GetShaftInertia() = 0	61	rust/src/brake.rs BrakeSpec::inertia	addBrake	rust/tests/brake_files.rs — kg m^2.
-GetMaxBrakingTorque() = 0	64	rust/src/brake.rs BrakeSpec::max_torque	addBrake	rust/tests/brake_files.rs — Clutch capacity in N m.
+GetShaftInertia() = 0	61	rust/src/brake.rs BrakeSpec::inertia	addBrake	rust/tests/models_parts.rs + rust/tests/brake_files.rs — models_parts compares the shaft inertia of the C++ shaft brake classes listed in the test with models-parts.csv; brake_files checks bundled files against values written in the test. kg m^2.
+GetMaxBrakingTorque() = 0	64	rust/src/brake.rs BrakeSpec::max_torque	addBrake	rust/tests/models_parts.rs + rust/tests/brake_files.rs — models_parts compares the maximum torque of the C++ shaft brake classes with models-parts.csv; brake_files checks bundled files against values written in the test. Clutch capacity in N m.
 PopulateComponentList()	66	missing: no component list output	missing	missing: Output of the shaft and the clutch in the vehicle JSON report.
 m_modulation	68	rust/src/brake.rs ShaftBrake::set (stores the modulation on the clutch link; clutch_limit reads it back)	createShaftCoupledSystem().addBrake	rust/tests/brake.rs — Current braking input, set before each step of the analytic cases.
 m_locked	69	missing: never set by ChBrakeShafts	missing	missing: The C++ flag is declared and never written.
