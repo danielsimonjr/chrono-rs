@@ -35,9 +35,20 @@ pub const FALLBACK_DT: f64 = 0.001;
 /// Largest accepted `max_order` (the C++ has no limit; the fit work grows with its fourth
 /// power).
 pub const MAX_ORDER: i32 = 32;
-/// Largest estimated work of all fits (floating-point operations), so that one Wasm call
-/// stays within seconds.
-pub const MAX_FIT_WORK: f64 = 2e10;
+/// Largest estimated work of the fit of one kernel (floating-point operations, see
+/// [fit_work]). Every kernel is bounded on its own, so the total grows with the kernel count
+/// (at most 36 N² pairs): `max_hankel_size` 500 with the defaults is about 5.3e8 per kernel.
+pub const MAX_KERNEL_FIT_WORK: f64 = 2e9;
+
+/// The estimated work (floating-point operations) of [fit_kernel] on `steps` samples: the
+/// eigen decomposition of the Hankel matrix (3 hs³) and, for each order o, `samples`
+/// exponentials of o × o matrices (30 o³ each).
+pub fn fit_work(steps: usize, max_order: usize, max_hankel: usize, r2_samples: usize) -> f64 {
+    let hs = steps.saturating_sub(1).min(max_hankel) as f64;
+    let order = (max_order as f64).min((hs / 2.).floor());
+    let samples = steps.min(r2_samples) as f64;
+    3. * hs * hs * hs + order * samples * 30. * order * order * order
+}
 
 /// The fit of one kernel (`StateSpaceFitResult`).
 #[derive(Clone, Debug, PartialEq)]
@@ -714,7 +725,8 @@ impl StateSpace {
     /// of `radiation`: `max_order` ≤ 0 means 10, as the fitter resets it; `r2_threshold` drops
     /// no fit. `Err` for a `max_order` above [MAX_ORDER], a nonpositive
     /// `max_hankel_size` or `r2_num_samples` (the C++ divides by zero or sizes a negative
-    /// vector), RIRF times that are not increasing, or a fit work above [MAX_FIT_WORK].
+    /// vector), RIRF times that are not increasing, or a fit work per kernel above
+    /// [MAX_KERNEL_FIT_WORK].
     pub fn new(
         kernel: &[f64],
         n6: usize,
@@ -744,17 +756,15 @@ impl StateSpace {
         if !(dt > 0. && dt.is_finite()) {
             return Err("the RIRF times must increase".into());
         }
-        let hs = (steps.saturating_sub(1)).min(radiation.max_hankel_size as usize) as f64;
-        let order = (max_order as f64).min(hs / 2.);
-        let samples = (steps as f64).min(f64::from(radiation.r2_num_samples));
-        let nonzero = kernel
-            .chunks_exact(steps)
-            .filter(|k| k.iter().map(|v| v * v).sum::<f64>().sqrt() >= ZERO_KERNEL)
-            .count() as f64;
-        let work = nonzero * (3. * hs * hs * hs + order * samples * 30. * order * order * order);
-        if work > MAX_FIT_WORK {
+        let work = fit_work(
+            steps,
+            max_order as usize,
+            radiation.max_hankel_size as usize,
+            radiation.r2_num_samples as usize,
+        );
+        if work > MAX_KERNEL_FIT_WORK {
             return Err(format!(
-                "the state-space fits exceed {MAX_FIT_WORK:e} operations"
+                "the state-space fit of one kernel exceeds {MAX_KERNEL_FIT_WORK:e} operations"
             ));
         }
         let mut pairs = Vec::new();

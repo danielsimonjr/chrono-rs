@@ -21926,6 +21926,22 @@ export async function createTdpfHydro(source, bytes, bodies = 1, options = {}) {
     };
 }
 
+// SEA-Stack RadiationStateSpaceFitter::FitKernel on one radiation kernel (samples spaced dt s): the best
+// order up to maxOrder (≤ 32) by R² over r2NumSamples subsamples, from a Hankel matrix of at most
+// maxHankelSize, within the work bound of one kernel (MAX_KERNEL_FIT_WORK in Rust). Returns { order, r2,
+// values } with the fitted kernel C exp(A t) B at each of `times` (s, at most 1000); order 0 when no
+// order fits. Throws on invalid input or a fit above the bound.
+export async function fitTdpfKernel(source, kernel, dt, { maxOrder = 10, maxHankelSize = 200, r2NumSamples = 50 } = {}, times = []) {
+    const wasm = await instantiate(source);
+    check(Array.isArray(kernel) && Array.isArray(times) && kernel.length > 0);
+    check([maxOrder, maxHankelSize, r2NumSamples].every(Number.isInteger));
+    writeVectors(wasm, wasm.mesh_values, kernel, times);
+    const n = wasm.tdpf_fit_kernel(kernel.length, dt, maxOrder, maxHankelSize, r2NumSamples);
+    check(n > 0);
+    const out = geometryResult(wasm, n);
+    return { order: out[0], r2: out[1], values: Array.from(out.subarray(2)) };
+}
+
 // The heave model that a Chrono::FSI-TDPF wrapper describes (FsiDescription::heave in Rust): one FSI
 // body guided along Z, with the embedded 5 m sphere data, whose buoyancy and hydrostatic stiffness
 // scale with the gravity of the wrapper. `catalog` maps the names of the multibody and
