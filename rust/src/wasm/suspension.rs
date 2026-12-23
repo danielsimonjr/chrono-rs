@@ -12,6 +12,7 @@ use super::{
     world_source, WORLD,
 };
 use crate::{
+    axle::Getter,
     math::{Frame, Quat, Vec3},
     wheeled::{Axle, SuspensionSpec},
 };
@@ -21,15 +22,19 @@ use std::cell::RefCell;
 pub const MAX_SUSPENSIONS: usize = 64;
 
 thread_local! {
-    static SUSPENSIONS: RefCell<Vec<(u64, Axle)>> = const { RefCell::new(Vec::new()) };
+    static SUSPENSIONS: RefCell<Vec<(u64, Axle, SuspensionSpec)>> = const { RefCell::new(Vec::new()) };
+}
+
+fn with_entry<T>(index: usize, f: impl FnOnce(&Axle, &SuspensionSpec) -> Option<T>) -> Option<T> {
+    SUSPENSIONS.with_borrow(|table| {
+        let (source, axle, spec) = table.get(index)?;
+        (*source == world_source()).then_some(())?;
+        f(axle, spec)
+    })
 }
 
 fn with_axle<T>(index: usize, f: impl FnOnce(&Axle) -> Option<T>) -> Option<T> {
-    SUSPENSIONS.with_borrow(|table| {
-        let (source, axle) = table.get(index)?;
-        (*source == world_source()).then_some(())?;
-        f(axle)
-    })
+    with_entry(index, |axle, _| f(axle))
 }
 
 /// Read a suspension of any template from INPUT JSON and install it on the
@@ -52,7 +57,7 @@ pub extern "C" fn suspension_add(
     }
     let source = world_source();
     let full = SUSPENSIONS
-        .with_borrow(|t| t.iter().filter(|(s, _)| *s == source).count() >= MAX_SUSPENSIONS);
+        .with_borrow(|t| t.iter().filter(|(s, ..)| *s == source).count() >= MAX_SUSPENSIONS);
     if full {
         return -1;
     }
@@ -82,8 +87,8 @@ pub extern "C" fn suspension_add(
     };
     SUSPENSIONS.with_borrow_mut(|table| {
         // Entries of replaced worlds make room first.
-        table.retain(|(s, _)| *s == source);
-        table.push((source, axle));
+        table.retain(|(s, ..)| *s == source);
+        table.push((source, axle, spec));
         table.len() as i32 - 1
     })
 }
@@ -125,6 +130,31 @@ fn write(values: Option<&[f64]>) -> usize {
         data.extend_from_slice(values);
         data.len()
     })
+}
+
+/// The getter of the C++ class that read the file (crate::axle::Getter), named by the INPUT text
+/// ("getUCAMass"), with a functor evaluated at a length x (m) or angle x (rad) and a speed (m/s or rad/s). Writes the
+/// kind, then the value: 1 number, 2 flag (0 or 1), 3 vector (3 doubles), 4 force (N), 5 torque (N·m), 6 bushing data
+/// (8 doubles, ChVehicleBushingData order), 7 no bushing. Returns the number of doubles, or zero for an unknown index
+/// or name or a non-finite sample.
+#[no_mangle]
+pub extern "C" fn suspension_getter(index: usize, x: f64, speed: f64) -> usize {
+    if !x.is_finite() || !speed.is_finite() {
+        return 0;
+    }
+    let row = with_entry(index, |_, spec| {
+        let getter = INPUT.with_borrow(|bytes| spec.getter(std::str::from_utf8(bytes).ok()?))?;
+        Some(match getter {
+            Getter::Number(v) => vec![1., v],
+            Getter::Flag(v) => vec![2., f64::from(u8::from(v))],
+            Getter::Vector(v) => vec![3., v.x, v.y, v.z],
+            Getter::Force(_) => vec![4., getter.sample(x, speed)?],
+            Getter::Torque { .. } => vec![5., getter.sample(x, speed)?],
+            Getter::Bushing(Some(b)) => std::iter::once(6.).chain(b).collect(),
+            Getter::Bushing(None) => vec![7.],
+        })
+    });
+    write(row.as_deref())
 }
 
 /// ReportSuspensionForce of one side (0 left, 1 right) with the IDs and

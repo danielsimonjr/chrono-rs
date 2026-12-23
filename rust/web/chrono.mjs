@@ -10035,6 +10035,30 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                 transform: { position: [d[13], d[14], d[15]], rotation: [d[16], d[17], d[18], d[19]] },
             };
         },
+        // A data getter of the C++ class that read the file, by its C++ name ("getUCAMass", "UseTierodBodies"): a
+        // number (kg, m, rad, kg·m²), a boolean, [x, y, z], bushing data { K_lin, K_rot, D_lin, D_rot, K_lin_dof,
+        // K_rot_dof, D_lin_dof, D_rot_dof } or null for none, or for a functor its values at samples [[x, speed], ...]:
+        // the force (N) at a length (m) and speed (m/s), or the torque (N·m) at an angle (rad) and speed (rad/s).
+        suspensionGetter(handle, name, samples = []) {
+            check(typeof name === "string" && name.length > 0 && name.length <= 64 && Array.isArray(samples));
+            check(samples.length <= 1024 && samples.every(s => s?.length === 2 && s.every(Number.isFinite)));
+            index(handle, 64);
+            const call = (x, speed) => {
+                writeText(wasm, name);
+                const count = wasm.suspension_getter(handle, x, speed);
+                check(count > 0);
+                return geometryResult(wasm, count);
+            };
+            const d = call(0, 0);
+            const kind = d[0];
+            if (kind === 4 || kind === 5) return samples.map(([x, speed]) => call(x, speed)[1]);
+            if (kind === 1) return d[1];
+            if (kind === 2) return d[1] === 1;
+            if (kind === 3) return [d[1], d[2], d[3]];
+            if (kind === 7) return null;
+            const k = ["K_lin", "K_rot", "D_lin", "D_rot", "K_lin_dof", "K_rot_dof", "D_lin_dof", "D_rot_dof"];
+            return Object.fromEntries(k.map((key, i) => [key, d[i + 1]]));
+        },
         addWheeledVehicle(manifestJson, parts, options = {}) {
             return installVehicle(manifestJson, parts, options, "shaft");
         },

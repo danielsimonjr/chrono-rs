@@ -61,6 +61,9 @@ pub struct TierodSpec {
 pub struct PivotSpec {
     pub stiffness: [f64; 3],
     pub damping: [f64; 3],
+    /// The linear "DOF" stiffness (N/m) and damping (N·s/m) of ReadBushingDataJSON. A revolute bushing does not use
+    /// them; DoubleWishbone::getLCABushingData reports them.
+    pub linear_dof: [f64; 2],
 }
 
 impl PivotSpec {
@@ -70,16 +73,18 @@ impl PivotSpec {
         }
         // ReadBushingDataJSON reads all four DOF values. ChJoint::CreateBushing
         // overrides just the (5,5) entries for a revolute joint.
-        let (k, c) = if part.contains("DOF") {
+        let (k, c, linear_dof) = if part.contains("DOF") {
             let dof = part.object("DOF")?;
-            dof.number("Stiffness Linear")?;
-            dof.number("Damping Linear")?;
             (
                 dof.number("Stiffness Rotational")?,
                 dof.number("Damping Rotational")?,
+                [
+                    dof.number("Stiffness Linear")?,
+                    dof.number("Damping Linear")?,
+                ],
             )
         } else {
-            (0., 0.)
+            (0., 0., [0.; 2])
         };
         Some(Self {
             stiffness: [
@@ -92,6 +97,7 @@ impl PivotSpec {
                 part.number("Damping Rotational")?,
                 c,
             ],
+            linear_dof,
         })
     }
 
@@ -99,6 +105,7 @@ impl PivotSpec {
         self.stiffness
             .into_iter()
             .chain(self.damping)
+            .chain(self.linear_dof)
             .all(|v| v.is_finite() && v >= 0.)
     }
 }
@@ -347,6 +354,7 @@ mod tests {
         let pivot = PivotSpec {
             stiffness: [7e7, 1e5, 0.],
             damping: [35000., 500., 0.],
+            linear_dof: [0.; 2],
         };
         for text in [
             BUSHINGS,

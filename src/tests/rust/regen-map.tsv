@@ -819,6 +819,7 @@ track-drive.csv	track-drive	?	-
 track-pair.csv	track-drive	?	-
 track-powertrain.csv	track-drive	?	-
 track-rig-interactive.csv	track-rig-interactive		cpp.csv
+suspension-getters.csv	suspension-getters		suspension-getters.csv
 suspension-queries.csv	suspension-queries		suspension-queries.csv
 suspension-rig-drivers.csv	suspension-rig-drivers		cpp.csv
 suspension-rig-dynamics.csv	suspension-rig-dynamics		cpp.csv

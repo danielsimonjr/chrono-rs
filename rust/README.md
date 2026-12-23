@@ -4252,6 +4252,12 @@ Nine templates count their bodies wrongly in `InitializeInertiaProperties` and `
 - ChSolidAxle leaves the track bar out of the mass.
 - ChMultiLink counts the upper arm instead of the lateral link.
 
+### Suspension getters
+
+`SuspensionSpec::getter` answers the data getters of the C++ class that reads a suspension file, by their C++ names: `getUCAMass`, `getAxleTubeCOM`, `getTierodRadius`, `UseTierodBodies`, `getSpringRestLength`, `getLCABushingData` and the others of the 23 JSON templates. A `Getter` is a number (kg, m, rad, kg·m²), a flag, a vector, bushing data (`None` for a joint without a bushing), a force functor (the `ForceLaw`, evaluated at its own rest length) or a `LinearSpringDamperTorque` (the SAE leaf torques, whose damping is 0.01 of the stiffness in both SAELeafspringAxle and UAZBUS_SAELeafspringAxle). A name the class does not declare gives `None`. The tie rods of the templates that model them as distance constraints report zero mass, radius and inertia, as in C++. In the browser, `suspensionGetter(handle, name, samples)` answers the same names, with a functor evaluated at the given (length or angle, speed) pairs.
+
+`suspension-getters.sh` prints every getter of the 26 data files of `suspension-queries.sh` (the original Gator and MultiLink files), with each force functor at its class rest length and at lengths past the stops. `suspension_getters.rs` and `suspension_getters.mjs` fail on any row that the lookup does not answer; the values agree exactly and the functors to 4.2e-16 relative.
+
 ### Steering replays against chrono_vehicle
 
 `steering-assembly.sh` builds ChRackPinion, ChPitmanArm and ChRotaryArm from their data files with `ReadSteeringJSON`, and HMMWV_PitmanArmShafts, mounts each on a fixed chassis with a tilted pose at a rotated steering frame and writes one table per family. `steering_replay.rs` and `steering_replay.mjs` read the same files with `RackSpec`, `PitmanSpec` and `RotarySpec`, install them and compare:

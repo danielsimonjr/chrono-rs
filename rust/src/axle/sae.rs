@@ -64,11 +64,15 @@ pub struct SaeAxle {
     pub sides: [SaeSide; 2],
 }
 
+/// SAELeafspringAxle::Create gives every rotational spring a damping of this fraction of its stiffness (s).
+pub(in crate::axle) const DAMPING_FACTOR: f64 = 0.01;
+
+/// The rotational stiffnesses (N·m/rad) and the constant vertical torque (N·m) of one leaf half.
 #[derive(Clone, Copy)]
-struct Rates {
-    vertical: f64,
-    lateral: f64,
-    preload: f64,
+pub(in crate::axle) struct Rates {
+    pub(in crate::axle) vertical: f64,
+    pub(in crate::axle) lateral: f64,
+    pub(in crate::axle) preload: f64,
 }
 
 #[derive(Clone, Copy)]
@@ -89,7 +93,7 @@ impl SaeBody {
 }
 
 impl SaeSpec {
-    fn rates(&self) -> [Rates; 2] {
+    pub(in crate::axle) fn rates(&self) -> [Rates; 2] {
         let arms = [
             self.clamps[0] - self.front_hanger,
             self.clamps[1] - self.shackle,
@@ -170,7 +174,7 @@ impl SaeSpec {
             let mut spring = |other, axis, k: f64, preload| {
                 let id = trial.torsion_count();
                 trial
-                    .add_torsion(clamp, other, axis, k, 0.01 * k, preload)
+                    .add_torsion(clamp, other, axis, k, DAMPING_FACTOR * k, preload)
                     .ok()?;
                 Some(id)
             };

@@ -86,7 +86,7 @@ function compareStep(rows, s, step) {
         : [tol.position, tol.force, tol.inertia, tol.velocity];
     const [row] = at("1");
     const p = s.system.suspensionInertia(s.suspension.handle, chassisFrame, LOCATION, { compiledQuirks: true });
-    check("GetCOMFrame", Math.hypot(...p.com.map((v, i) => v - Number(row[3 + i]))), t);
+    check("GetCOMFrame", Math.sqrt(p.com.reduce((s, v, i) => s + (v - Number(row[3 + i])) ** 2, 0)), t);
     p.inertia.flat().forEach((v, k) => check("GetInertia", Math.abs(v - Number(row[6 + k])), ti));
     p.transform.position.forEach((v, k) => check("GetTransform", Math.abs(v - Number(row[15 + k])), tol.assembly));
     p.transform.rotation.forEach((v, k) => check("GetTransform", Math.abs(v - Number(row[18 + k])), tol.assembly));

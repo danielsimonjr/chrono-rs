@@ -381,6 +381,7 @@ impl GenericSpec {
             distances: connections(root, "Distance Constraints", &names, distance)?,
             springs: connections(root, "TSDAs", &names, spring)?,
             torsions: connections(root, "RSDAs", &names, torsion)?,
+            parts: Vec::new(),
         };
         spec.valid().then_some(spec)
     }

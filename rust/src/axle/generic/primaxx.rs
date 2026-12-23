@@ -156,6 +156,13 @@ pub(super) fn from_object(root: &Object) -> Option<GenericSpec> {
         distances: Vec::with_capacity(2),
         springs: Vec::with_capacity(4),
         torsions: Vec::new(),
+        parts: vec![
+            ("Axlehousing", Upright::from_object(housing)?, true),
+            ("Transversebeam", Upright::from_object(beam)?, true),
+            ("Knuckle", Upright::from_object(knuckle)?, false),
+            ("Torquerod", Upright::from_object(rod)?, false),
+            ("Lowerbeam", Upright::from_object(lower)?, false),
+        ],
     };
     let axle_body = Target::Body(0);
     // Both chassis pivots on both sides use chassis rotation times Rx(pi/2).

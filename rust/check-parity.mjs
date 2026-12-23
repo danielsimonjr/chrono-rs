@@ -197,6 +197,14 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 i === label ? /^[A-Za-z0-9_ ]+$/.test(x) : x.trim() && Number.isFinite(Number(x))), "Invalid suspension query row");
             continue;
         }
+        if (name === "suspension-getters") {
+            // Case, C++ getter name, then numbers or "none" for an empty functor or bushing pointer.
+            const [index, getter, ...values] = fields;
+            assert.ok(/^\d+$/.test(index) && /^(get|Use)[A-Za-z]+$/.test(getter) && values.length &&
+                (values.join() === "none" || values.every(x => x.trim() && Number.isFinite(Number(x)))),
+                "Invalid suspension getter row");
+            continue;
+        }
         if (name === "ros-handlers") {
             const [label, index, size] = fields;
             assert.ok(/^[a-z0-9_]+$/.test(label) && /^\d+$/.test(index) && /^\d+$/.test(size),

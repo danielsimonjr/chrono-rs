@@ -1,6 +1,6 @@
 //! GenericWheeledSuspension assemblies with named rigid bodies. The JSON reader
 //! expands mirrored parts and resolves their connections before installation.
-use super::{connect, positive, Mount, Spindle};
+use super::{connect, positive, Mount, Spindle, Upright};
 use crate::{
     coupled::Couplings,
     joints::{Joint, Rotation},
@@ -72,6 +72,25 @@ pub struct GenericSpec {
     distances: Vec<Connection<[Vec3; 2]>>,
     springs: Vec<Connection<Spring>>,
     torsions: Vec<Connection<Torsion>>,
+    /// The rigid parts of a converted template under their getter names (HendricksonPRIMAXX::getAxlehousingMass
+    /// is part "Axlehousing"), with whether the template has a COM getter for it.
+    parts: Vec<(&'static str, Upright, bool)>,
+}
+
+impl GenericSpec {
+    /// The named rigid parts of a converted template: name, body and whether its COM has a getter.
+    pub(in crate::axle) fn parts(&self) -> &[(&'static str, Upright, bool)] {
+        &self.parts
+    }
+
+    /// The force law of the first spring-damper of this name.
+    pub(in crate::axle) fn spring_law(&self, name: &str) -> Option<&ForceLaw> {
+        self.springs
+            .iter()
+            .map(|s| &s.element)
+            .find(|s| s.name == name)
+            .map(|s| &s.law)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
