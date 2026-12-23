@@ -424,12 +424,7 @@ pub fn png(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
         data.extend((!n).to_le_bytes());
         data.extend_from_slice(block);
     }
-    let (mut a, mut b) = (1u32, 0u32);
-    for &byte in &raw {
-        a = (a + u32::from(byte)) % 65_521;
-        b = (b + a) % 65_521;
-    }
-    data.extend((b << 16 | a).to_be_bytes());
+    data.extend(crate::hdf5::inflate::adler32(&raw).to_be_bytes());
 
     let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
     let mut chunk = |kind: &[u8; 4], body: &[u8]| {
@@ -437,12 +432,8 @@ pub fn png(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
         let start = out.len();
         out.extend_from_slice(kind);
         out.extend_from_slice(body);
-        let crc = out[start..].iter().fold(u32::MAX, |crc, &byte| {
-            (0..8).fold(crc ^ u32::from(byte), |c, _| {
-                c >> 1 ^ if c & 1 == 1 { 0xedb8_8320 } else { 0 }
-            })
-        });
-        out.extend((!crc).to_be_bytes());
+        let crc = crate::archive::crc32(&out[start..]);
+        out.extend(crc.to_be_bytes());
     };
     let mut header = [width.to_be_bytes(), height.to_be_bytes()].concat();
     header.extend([8, 6, 0, 0, 0]);
