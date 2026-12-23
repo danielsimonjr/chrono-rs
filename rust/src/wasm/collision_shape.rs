@@ -171,6 +171,10 @@ pub(super) fn build(
     material: Option<ContactMaterial>,
     d: &[f64],
 ) -> Option<CollisionShape> {
+    // Slots that a shape does not read must still be finite.
+    if !d.iter().all(|x| x.is_finite()) {
+        return None;
+    }
     let n = |len: usize| (d.len() == len).then_some(());
     match kind {
         CollisionShapeType::Sphere => n(1).and_then(|_| CollisionShape::sphere(material, d[0])),
@@ -270,7 +274,7 @@ pub extern "C" fn collision_shape_report_unsupported(kind: u32) -> i32 {
         return -1;
     };
     UNSUPPORTED.with_borrow_mut(|reports| {
-        if reports.len() >= 1024 {
+        if reports.len() >= 1024 && !reports.is_reported(kind, &backend) {
             return -1;
         }
         output(reports.report(kind, &backend)) as i32

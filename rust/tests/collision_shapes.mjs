@@ -102,4 +102,33 @@ for (const bad of [{type: "sphere", radius: -1}, {type: "box", lengths: [1, NaN,
     await assert.rejects(createCollisionShape(module, bad));
 }
 assert.throws(() => shape.setParentShape(-2));
+
+// Raw exports: a slot that a shape does not read must still be finite, and a repeated report stays 0 after 1024
+// different ones.
+{
+    const wasm = (await WebAssembly.instantiate(module)).exports;
+    const values = d => {
+        const at = wasm.mesh_values(d.length) >>> 0;
+        new Float64Array(wasm.memory.buffer, at, d.length).set(d);
+    };
+    const text = t => {
+        const b = new TextEncoder().encode(t), at = wasm.input_buffer(b.length) >>> 0;
+        new Uint8Array(wasm.memory.buffer, at, b.length).set(b);
+    };
+    // Connected triangle (type 13): vertices, neighbor flags, neighbors, owns flags, sphere radius.
+    const triangle = [0, 0, 0, 1, 0, 0.5, 0, 2, -0.5, 0, 1, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 1, 0, 1, 0, 1, 1, 0.005];
+    values(triangle);
+    assert.equal(wasm.collision_shape_new(13, 0, 0), 1);
+    triangle[12] = NaN;
+    values(triangle);
+    assert.equal(wasm.collision_shape_new(13, 0, 0), 0);
+    for (let i = 0; i < 1024; i++) {
+        text(`backend ${i}`);
+        assert.ok(wasm.collision_shape_report_unsupported(1) > 0);
+    }
+    text("backend 7");
+    assert.equal(wasm.collision_shape_report_unsupported(1), 0);
+    text("backend 1024");
+    assert.equal(wasm.collision_shape_report_unsupported(1), -1);
+}
 console.log(`collision-shapes: ${rows.length} shapes, largest error ${worst}`);

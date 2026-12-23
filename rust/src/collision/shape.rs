@@ -209,6 +209,11 @@ impl UnsupportedShapes {
         self.0.is_empty()
     }
 
+    /// Whether `kind` was reported for this `backend`.
+    pub fn is_reported(&self, kind: CollisionShapeType, backend: &str) -> bool {
+        self.0.contains(&(backend.into(), kind.code()))
+    }
+
     /// The C++ warning at the first report of `kind` for this `backend`, for
     /// example `Bullet collision`, and None at later ones.
     pub fn report(&mut self, kind: CollisionShapeType, backend: &str) -> Option<String> {
