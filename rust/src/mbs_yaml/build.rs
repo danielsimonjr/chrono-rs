@@ -218,8 +218,16 @@ pub struct BuiltMotor {
     pub axis: Vec3,
     pub function: FunctionSpec,
     drive: Drives,
+    /// Motor frame origin in the frames of body 1 and body 2, and the axis in
+    /// the frame of body 1 (frame 1 of ChLinkMotor).
+    frame: [Vec3; 3],
     /// The last external actuation, for a motor driven by a controller.
     setpoint: f64,
+}
+
+fn motor_frame(bodies: &[Body], [b1, b2]: [usize; 2], point: Vec3, axis: Vec3) -> [Vec3; 3] {
+    let local = |b: &Body| b.orientation.conjugate().rotate(point - b.position);
+    [local(&bodies[b1]), local(&bodies[b2]), bodies[b1].direction_to_local(axis)]
 }
 
 /// A built external load controller (`ChLoadBodyForce` or `ChLoadBodyTorque` of zero value).
@@ -847,6 +855,7 @@ impl Builder<'_> {
                         body1: b1,
                         body2: b2,
                         axis: self.system.bodies()[b2].direction_to_local(axis),
+                        frame: motor_frame(self.system.bodies(), [b1, b2], p, axis),
                         function: m.function.clone(),
                         drive: Drives::Force(id),
                         setpoint: 0.,
@@ -869,6 +878,7 @@ impl Builder<'_> {
                 body1: b1,
                 body2: b2,
                 axis: self.system.bodies()[b2].direction_to_local(axis),
+                frame: motor_frame(self.system.bodies(), [b1, b2], p, axis),
                 function: m.function.clone(),
                 drive: if position {
                     Drives::Position(index)
@@ -1015,11 +1025,25 @@ impl Model {
     pub fn motor_speed(&self, motor: &BuiltMotor) -> f64 {
         let bodies = self.system.bodies();
         let (first, second) = (&bodies[motor.body1], &bodies[motor.body2]);
-        let axis = second.orientation.rotate(motor.axis);
+        let [local1, local2, axis1] = motor.frame;
+        let spin = |b: &Body| if b.fixed { Vec3::ZERO } else { b.angular_velocity };
         if motor.linear {
-            (first.velocity - second.velocity).dot(axis)
+            // ChLinkMotorLinear::Update: Z of the velocity of frame 1 in frame 2,
+            // with the velocities of the frame points and the turning frame 2.
+            let p1 = first.position + first.orientation.rotate(local1);
+            let p2 = second.position + second.orientation.rotate(local2);
+            let velocity = |b: &Body, p: Vec3| {
+                if b.fixed {
+                    Vec3::ZERO
+                } else {
+                    b.velocity + b.angular_velocity.cross(p - b.position)
+                }
+            };
+            let relative = velocity(first, p1) - velocity(second, p2) - spin(second).cross(p1 - p2);
+            relative.dot(second.orientation.rotate(motor.axis))
         } else {
-            (first.angular_velocity - second.angular_velocity).dot(axis)
+            // ChLinkMotorRotation::Update: Z of the relative angular velocity in frame 1.
+            (spin(first) - spin(second)).dot(first.orientation.rotate(axis1))
         }
     }
     /// Reaction of a drive row: torque in N·m or force in N on body 1; zero before the first step.

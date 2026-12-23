@@ -235,3 +235,35 @@ fn initial_velocities_of_the_reference_frame() {
     let b = Model::parse(scene, &catalog).unwrap().system().bodies()[0].clone();
     assert!(near(b.velocity, Vec3::new(-3., 0., 1.)), "{:?}", b.velocity);
 }
+
+/// `Model::motor_speed` of the linear motor of the cylindrical joint model is the rate of the motor frame point on the
+/// pendulum (ChLinkMotorLinear::Update): a backward difference of the frame point over each step of the linearized
+/// Euler stepper agrees to 1e-9 m/s. The pendulum turns about the motor axis, so this model does not separate the frame
+/// point from the mass center.
+#[test]
+fn linear_motor_speed_follows_the_frame_point() {
+    let mut m = build("cylindrical_joint").unwrap();
+    let motor = m.motor("ground_pendulum_motor").unwrap().clone();
+    assert!(motor.linear);
+    // The motor frame starts at the world origin, fixed on the pendulum.
+    let start = &m.system().bodies()[motor.body1];
+    let local = start
+        .orientation
+        .conjugate()
+        .rotate(Vec3::ZERO - start.position);
+    let point = |m: &Model| {
+        let b = &m.system().bodies()[motor.body1];
+        b.position + b.orientation.rotate(local)
+    };
+    for _ in 0..200 {
+        let before = point(&m);
+        let dt = {
+            let t = m.system().time();
+            m.step().unwrap();
+            m.system().time() - t
+        };
+        let rate = (point(&m) - before).x / dt;
+        let speed = m.motor_speed(&motor);
+        assert!((rate - speed).abs() < 1e-9, "{rate} vs {speed}");
+    }
+}
