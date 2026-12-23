@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<precice-configuration>
+  <data:vector name="Force" />
+  <data:vector name="Displacement" />
+  <data:scalar name="am1" />
+  <data:scalar name="am2" />
+  <mesh name="SolidMesh" dimensions="3"><use-data name="Force" /><use-data name="Displacement" /></mesh>
+  <mesh name="FluidMesh" dimensions="3"><use-data name="Force" /><use-data name="Displacement" /></mesh>
+  <mesh name="SolidAddedMass1" dimensions="3"><use-data name="am1" /></mesh>
+  <mesh name="SolidAddedMass2" dimensions="3"><use-data name="am2" /></mesh>
+  <mesh name="FluidAddedMass" dimensions="3"><use-data name="am1" /></mesh>
+  <participant name="Solid">
+    <provide-mesh name="SolidMesh" />
+    <provide-mesh name="SolidAddedMass1" />
+    <provide-mesh name="SolidAddedMass2" />
+    <write-data name="Displacement" mesh="SolidMesh" />
+    <read-data name="Force" mesh="SolidMesh" />
+    <read-data name="am1" mesh="SolidAddedMass1" />
+    <read-data name="am2" mesh="SolidAddedMass2" />
+  </participant>
+  <participant name="Fluid">
+    <provide-mesh name="FluidMesh" />
+    <provide-mesh name="FluidAddedMass" />
+    <write-data name="Force" mesh="FluidMesh" />
+    <read-data name="Displacement" mesh="FluidMesh" />
+    <write-data name="am1" mesh="FluidAddedMass" />
+  </participant>
+  <participant name="Both">
+    <provide-mesh name="SolidAddedMass1" />
+    <provide-mesh name="FluidAddedMass" />
+    <read-data name="am1" mesh="SolidAddedMass1" />
+    <write-data name="am1" mesh="FluidAddedMass" />
+  </participant>
+  <participant name="Twice">
+    <provide-mesh name="FluidAddedMass" />
+    <write-data name="am1" mesh="FluidAddedMass" />
+    <write-data name="am2" mesh="FluidAddedMass" />
+  </participant>
+  <coupling-scheme:serial-explicit>
+    <participants first="Fluid" second="Solid" />
+    <time-window-size value="0.1" />
+  </coupling-scheme:serial-explicit>
+</precice-configuration>

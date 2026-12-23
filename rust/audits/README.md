@@ -463,6 +463,7 @@ test evidence can still have an implementation.
 | [ChPostProcessBase.h](ChPostProcessBase.h.tsv) | 7 | 6 | 7 | 7 |
 | [ChPovRay.h](ChPovRay.h.tsv) | 46 | 3 | 11 | 3 |
 | [ChApiPrecice.h](ChApiPrecice.h.tsv) | 1 | 1 | 1 | 1 |
+| [ChPreciceAdapter.h](ChPreciceAdapter.h.tsv) | 127 | 30 | 85 | 36 |
 | [ChROSHandler.h](ChROSHandler.h.tsv) | 8 | 3 | 3 | 3 |
 | [ChROSQoS.h](ChROSQoS.h.tsv) | 3 | 0 | 0 | 0 |
 | [ChROSCdr.h](ChROSCdr.h.tsv) | 47 | 7 | 29 | 17 |
@@ -713,7 +714,7 @@ test evidence can still have an implementation.
 | [ChForceNetworkVSG.h](ChForceNetworkVSG.h.tsv) | 22 | 0 | 0 | 0 |
 | [ChModalVisualizationVSG.h](ChModalVisualizationVSG.h.tsv) | 17 | 0 | 0 | 0 |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 1 | 2 | 1 |
-| **All reviewed declarations** | 15197 | 4730 | 5578 | 5038 |
+| **All reviewed declarations** | 15324 | 4760 | 5663 | 5074 |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

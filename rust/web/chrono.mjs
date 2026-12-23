@@ -17204,6 +17204,40 @@ export async function createVisualModel(source) {
     };
 }
 
+// ChPreciceAdapter with an in-memory scripted partner and the recording probe
+// of precice-adapter.sh. Returns the event rows and, for a rejected run, the
+// error code (Rust precice::Error order). At most 2000 coupling passes.
+export async function tracePreciceAdapter(source, { xml, yaml = "", participant = "Solid", window = 0.1,
+    end = 0.3, iterations = 1, step = 0.04, bodies = 0, readTime = "start", interfaces = true,
+    gravity = true, frame, compiledQuirks = false, initialData = false } = {}) {
+    const text = v => typeof v === "string" && !v.includes("\0");
+    check(text(xml) && xml.length > 0 && text(yaml) && text(participant) && participant.length > 0);
+    check([window, end, step].every(x => Number.isFinite(x) && x > 0));
+    check(Number.isInteger(iterations) && iterations >= 1 && iterations <= 1000);
+    check(Number.isInteger(bodies) && bodies >= 0 && bodies <= 4);
+    check(readTime === "start" || readTime === "end");
+    check([interfaces, gravity, compiledQuirks, initialData].every(b => typeof b === "boolean"));
+    let dir = [0, 0, 0], y0 = 0, slope = 0;
+    if (frame !== undefined) {
+        check(frame && typeof frame === "object");
+        dir = vector(frame.direction);
+        ({ y0 = 0, slope = 0 } = frame);
+        check(Number.isFinite(y0) && Number.isFinite(slope));
+    }
+    const flags = (readTime === "end" ? 1 : 0) | (interfaces ? 2 : 0) | (gravity ? 4 : 0) |
+        (frame !== undefined ? 8 : 0) | (compiledQuirks ? 16 : 0) | (initialData ? 32 : 0);
+    const wasm = await instantiate(source);
+    writeText(wasm, [xml, yaml, participant].join("\0"));
+    const size = wasm.precice_trace(window, end, iterations, step, bodies, flags, ...dir, y0, slope);
+    check(size > 0);
+    const data = geometryResult(wasm, size);
+    const rows = [];
+    for (let k = 0; k < data.length; k += 1 + data[k]) rows.push(Array.from(data.subarray(k + 1, k + 1 + data[k])));
+    const last = rows.at(-1);
+    const error = last?.[0] === 99 && last.length === 2 ? rows.pop()[1] : null;
+    return { rows, error };
+}
+
 // In-process Fluid_BUOY + Solid exchange. No socket or preCICE runtime.
 export async function createSphereDrop(source, options = {}) {
     const defaults = {

@@ -444,6 +444,7 @@ for (const path of [
     "src/chrono_peridynamics/ChMatterPeriLiquid.h",
     "src/chrono_peridynamics/ChMatterPeriSprings.h",
     "src/chrono_precice/ChApiPrecice.h",
+    "src/chrono_precice/ChPreciceAdapter.h",
     "src/chrono/solver/ChDirectSolverLScomplex.h",
     "src/chrono/solver/ChDirectSolverLS.h",
     "src/chrono/solver/ChIterativeSolverLS.h",
