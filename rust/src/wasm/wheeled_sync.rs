@@ -22,6 +22,24 @@ thread_local! {
 /// Values of [wheeled_sync_state].
 const STATE: usize = 18;
 
+/// The NUL-separated input of [wheeled_sync_add]: manifest, engine file,
+/// transmission file (both empty for no powertrain), then name/text pairs.
+pub(super) fn read_vehicle() -> Option<(VehicleSpec, Option<ShaftPowertrainSpec>)> {
+    INPUT.with_borrow(|bytes| {
+        let mut fields = std::str::from_utf8(bytes).ok()?.split('\0');
+        let manifest = fields.next()?;
+        let engine = fields.next()?;
+        let transmission = fields.next()?;
+        let parts = read_parts(fields)?;
+        let power = match (engine.is_empty(), transmission.is_empty()) {
+            (true, true) => None,
+            (false, false) => Some(ShaftPowertrainSpec::from_json(engine, transmission)?),
+            _ => return None,
+        };
+        Some((VehicleSpec::from_json(manifest, &parts)?, power))
+    })
+}
+
 /// Install a vehicle from the NUL-separated input: manifest, engine file,
 /// transmission file (both empty for no powertrain), then name/text pairs
 /// of the part catalog. The reference frame is placed at the pose, moving
@@ -40,20 +58,7 @@ pub extern "C" fn wheeled_sync_add(
     qz: f64,
     speed: f64,
 ) -> usize {
-    let parsed = INPUT.with_borrow(|bytes| {
-        let mut fields = std::str::from_utf8(bytes).ok()?.split('\0');
-        let manifest = fields.next()?;
-        let engine = fields.next()?;
-        let transmission = fields.next()?;
-        let parts = read_parts(fields)?;
-        let power = match (engine.is_empty(), transmission.is_empty()) {
-            (true, true) => None,
-            (false, false) => Some(ShaftPowertrainSpec::from_json(engine, transmission)?),
-            _ => return None,
-        };
-        Some((VehicleSpec::from_json(manifest, &parts)?, power))
-    });
-    let Some((spec, power)) = parsed else {
+    let Some((spec, power)) = read_vehicle() else {
         return 0;
     };
     let frame = Frame::new(Vec3::new(x, y, z), Quat::new(qw, qx, qy, qz));

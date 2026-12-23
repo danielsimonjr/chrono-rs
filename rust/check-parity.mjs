@@ -1178,6 +1178,7 @@ for (const path of [
     "src/chrono_synchrono/flatbuffer/SynFlatBuffersManager.h",
     "src/chrono_vehicle/cosim/ChVehicleCosimBaseNode.h",
     "src/chrono_vehicle/cosim/ChVehicleCosimWheeledMBSNode.h",
+    "src/chrono_vehicle/cosim/mbs/ChVehicleCosimWheeledVehicleNode.h",
     "src/chrono_vehicle/cosim/ChVehicleCosimTrackedMBSNode.h",
     "src/chrono_vehicle/cosim/ChVehicleCosimTireNode.h",
     "src/chrono_vehicle/cosim/tire/ChVehicleCosimTireNodeBypass.h",

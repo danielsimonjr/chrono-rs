@@ -19605,6 +19605,61 @@ export async function createCosimTerrainTypes(source) {
     };
 }
 
+// ChVehicleCosimWheeledVehicleNode driven through its MBS interface, in its own instance: the JSON vehicle of
+// manifestJson and parts (as addSyncedWheeledVehicle), with optional shaft engine and transmission texts, at
+// initLoc (m, relative to the terrain center) and initYaw (rad). initialize(height) returns the spindle count;
+// applyTireInfo([[mass, radius, width] x 4]) mounts the dummy tires; step(forces, h) applies one
+// { point, force, moment } per spindle (world frame, front left to rear right) and advances; state() reads it back.
+export async function createCosimWheeledVehicle(source, manifestJson, parts, { engine, transmission, initLoc = [0, 0, 0], initYaw = 0 } = {}) {
+    const wasm = await instantiate(source);
+    check((engine === undefined) === (transmission === undefined));
+    const power = engine === undefined ? ["", ""] : [engine, transmission];
+    const validText = text => typeof text === "string" && text.length > 0 && !text.includes("\0");
+    check(power.every(t => typeof t === "string" && !t.includes("\0")) && validText(manifestJson));
+    check(parts && typeof parts === "object" && !Array.isArray(parts));
+    check(Array.isArray(initLoc) && initLoc.length === 3 && initLoc.every(Number.isFinite) && Number.isFinite(initYaw));
+    const fields = [manifestJson, ...power];
+    for (const [name, text] of Object.entries(parts)) {
+        check(validText(name) && validText(text));
+        fields.push(name, text);
+    }
+    writeText(wasm, fields.join("\0"));
+    check(wasm.cosim_wheeled_new(...initLoc, initYaw));
+    const triple = v => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
+    return {
+        initialize(height = 0) {
+            check(Number.isFinite(height));
+            const n = wasm.cosim_wheeled_initialize(height);
+            check(n > 0);
+            return n;
+        },
+        applyTireInfo(info) {
+            check(Array.isArray(info) && info.length === 4 && info.every(triple));
+            writeVectors(wasm, wasm.mesh_values, info.flat());
+            check(wasm.cosim_wheeled_tires());
+        },
+        step(forces, h) {
+            check(Array.isArray(forces) && forces.length === 4 && Number.isFinite(h) && h > 0);
+            check(forces.every(f => f && triple(f.point) && triple(f.force) && triple(f.moment)));
+            writeVectors(wasm, wasm.mesh_values, forces.flatMap(f => [...f.point, ...f.force, ...f.moment]));
+            check(wasm.cosim_wheeled_step(h));
+        },
+        state() {
+            const v = Array.from(geometryResult(wasm, wasm.cosim_wheeled_state()));
+            check(v.length === 72);
+            const spindles = Array.from({ length: 4 }, (_, i) => {
+                const s = v.slice(13 * i, 13 * i + 13);
+                return { position: s.slice(0, 3), rotation: s.slice(3, 7), velocity: s.slice(7, 10), angularVelocity: s.slice(10, 13) };
+            });
+            return {
+                spindles, position: v.slice(52, 55), rotation: v.slice(55, 59), speed: v[59], spindleOmegas: v.slice(60, 64),
+                gear: v[64], engineSpeed: v[65], outputTorque: v[66], mass: v[67], spindleLoad: v[68], chassisCom: v.slice(69, 72),
+            };
+        },
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
 // One exchange of ChVehicleCosimViperNode or ChVehicleCosimCuriosityNode (rover
 // "viper", "curiosity" or "scarecrow") at initLoc (m) and initYaw (rad), with the rigid
 // terrain node of terrainSpec (RIGID JSON text) and a bypass tire node per wheel, all
