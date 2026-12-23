@@ -48,6 +48,9 @@ for (const r of rows) {
         for (const o of out) actual.push(...o.pointLocation, ...o.pointVelocity, ...o.pointAcceleration);
         actual.push(...a.dragForce, 0, 0, 0, 0, 0, 0, a.roll, a.pitch, a.slipAngle, a.terrainRoll, a.terrainPitch);
         close(actual, r.slice(19), `motion ${r.slice(0, 4)}`);
+        // The terrain roll and pitch keep the sign of a C++ zero (see vehicle_chassis.rs).
+        for (const i of [actual.length - 2, actual.length - 1])
+            if (r[19 + i] === 0) assert.ok(Object.is(actual[i], r[19 + i]), `motion ${r.slice(0, 4)} field ${i}: sign of zero`);
     } else {
         const front = states.get(`${r[1]},1`);
         const s = core.initializeRearChassis(front, r.slice(9, 12), r.slice(12, 15),

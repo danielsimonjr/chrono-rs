@@ -139,6 +139,20 @@ fn chassis_queries_match_cpp() {
                 let (troll, tpitch) = k.roll_pitch_on(normal).unwrap();
                 out.extend([roll, pitch, k.slip_angle(), troll, tpitch]);
                 worst = worst.max(close(&out, &r[19..], &format!("motion {:?}", &r[..4])));
+                // The terrain roll and pitch keep the sign of a C++ zero: -0
+                // when the cross product vanishes (ChVehicle.cpp:318).
+                let n = out.len();
+                for i in [n - 2, n - 1] {
+                    let e = r[19 + i];
+                    if e == 0. {
+                        assert_eq!(
+                            out[i].to_bits(),
+                            e.to_bits(),
+                            "motion {:?} field {i}",
+                            &r[..4]
+                        );
+                    }
+                }
             }
             _ => {
                 let (_, _, front) = states
