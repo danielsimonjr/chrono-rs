@@ -22,7 +22,9 @@ const rows = (await read("tire-rigid.csv")).trim().split("\n").map(line => {
 // carries the HMMWV wheel and the tire. The contact method is NSC.
 async function scene(variant, z, gravity) {
     const world = await createSystem(module, [0, 0, -gravity]);
-    world.setNsc({ friction: 0.75, restitution: 0.05, bounceThreshold: 0.15 });
+    // The values of the generator, as in tire_rigid.rs: default materials and recovery, and the
+    // minimum bounce speed 0 that the compiled ChContactContainerNSC reads uninitialized.
+    world.setNsc({ bounceThreshold: 0 });
     world.addBody({ mass: 1, position: [0, 0, -0.5], box: [20, 20, 1], fixed: true });
     const spindle = world.addBody({ mass: 10, position: [0, 0, z] });
     const offset = [0, 0.1][variant % 2];

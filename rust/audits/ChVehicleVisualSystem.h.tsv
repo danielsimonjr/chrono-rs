@@ -1,0 +1,23 @@
+name	line	rust	js	evidence
+ChVehicleVisualSystem()	38	missing	missing	missing — An abstract interface for the Irrlicht and VSG front ends; rendering in this port goes through rust/src/render.
+~ChVehicleVisualSystem()	39	missing	missing	missing — No separate destruction API.
+AttachVehicle(ChVehicle* vehicle)	42	missing	missing	missing — Pointer bookkeeping and chase camera creation; the camera is rust/src/render/camera.rs Chase (audited in ChUtilsChaseCamera.h).
+AttachDriver(ChDriver* driver)	45	missing	missing	missing — Pointer bookkeeping.
+AttachTerrain(ChTerrain* terrain)	48	missing	missing	missing — Pointer bookkeeping.
+SetStepsize(double val)	58	missing	missing	missing — The chase camera step size; see Chase::update.
+SetChaseCameraState(utils::ChChaseCamera::State state)	61	rust/src/render/camera.rs Chase::set_mode	createRenderScene.chaseCamera().mode	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Forwards to ChChaseCamera::SetState.
+SetChaseCameraPosition(const ChVector3d& pos)	65	rust/src/render/camera.rs Chase::fix	createRenderScene.chaseCamera().fix	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Forwards to ChChaseCamera::SetCameraPos.
+SetChaseCameraPosition(const ChVector3d& camera_pos, const ChVector3d& camera_target)	69	rust/src/render/camera.rs Chase::fix	createRenderScene.chaseCamera().fix	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Forwards to ChChaseCamera::SetCameraPos with a target.
+SetChaseCameraAngle(double angle)	72	rust/src/render/camera.rs Chase::set_angle	createRenderScene.chaseCamera().angle	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Forwards to ChChaseCamera::SetCameraAngle.
+SetChaseCameraMultipliers(double minMult, double maxMult)	75	rust/src/render/camera.rs Chase::limits	missing	rust/tests/vsg_display.rs + rust/tests/vsg_display.mjs — Forwards to ChChaseCamera::SetMultLimits; JavaScript uses the default limits.
+Synchronize(double time, const DriverInputs& driver_inputs)	78	missing	missing	missing — Stores the driver inputs for the on-screen display.
+Advance(double step)	81	missing	missing	missing — Virtual no-op in the base class.
+GetStepRTF() const	85	missing	missing	missing — Wall-clock real-time factor; not deterministic.
+GetVehicle() const	87	missing	missing	missing — Pointer accessor.
+GetTerrain() const	88	missing	missing	missing — Pointer accessor.
+GetDriver()	89	missing	missing	missing — Pointer accessor.
+GetChaseCamera() const	90	missing	missing	missing — Pointer accessor.
+GetSteering() const	91	missing	missing	missing — Display copy of the driver input; see DriverCommands::inputs.
+GetThrottle() const	92	missing	missing	missing — Display copy of the driver input.
+GetBraking() const	93	missing	missing	missing — Display copy of the driver input.
+GetClutch() const	94	missing	missing	missing — Display copy of the driver input.

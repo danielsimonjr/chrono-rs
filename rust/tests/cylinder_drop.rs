@@ -3,14 +3,19 @@
 //! side with its axis tilted about X by 0.02, 0.1 and 0.3 rad. In C++ the first two stay upright and roll slowly, and the
 //! third topples onto an end face and tumbles.
 //!
-//! The Rust bodies use the scalar contact mode, the Chrono PSOR solver, the envelope 0.03 m and the margin 0.01 m. The
-//! default contact mode has one analytic contact at the lowest point of the rim. It replays the same drops with the
-//! envelope 0.03 m and with no envelope.
+//! The Rust bodies use the scalar contact mode, the Chrono PSOR solver, the envelope 0.03 m, the margin 0.01 m and the
+//! default ChContactMaterialNSC as compiled: friction 0.6f, restitution 0.4f, full recovery and no rebound threshold
+//! (wheel_patch.rs gives the reasons), with the rotation of step 0 as the table gives it. The default contact mode, with
+//! friction 0.6, no restitution and the rotation built in Rust, has
+//! one analytic contact at the lowest point of the rim. It replays the same drops with the envelope 0.03 m and with no
+//! envelope.
+//!
+//! The scalar steps form the rotation increment with sqrt, sin and cos: the bound of the scalar mode holds for the glibc
+//! libm of the C++ table and for the libm of the Wasm module (wheel_patch.rs gives the measurements).
 //!
 //! Tolerances, declared before the comparison:
-//! - position and rotation until step 1000: 1e-2 (m and quaternion component). The measured largest differences of
-//!   the three cases are 5.6e-3, 2.4e-3 and 5.1e-3. The motion is chaotic after the topple of case 2, so no later
-//!   step is compared in value;
+//! - position and rotation until step 1000 in the scalar mode: 3.7e-14 (m and quaternion component), ten times the
+//!   measured 3.7e-15, through the topple of case 2;
 //! - position in the default contact mode until step 500: 2.5e-2 m. The measured largest differences are 4.2e-3, 5.2e-3
 //!   and 1.8e-2;
 //! - position in that mode with the envelope against no envelope until step 1000: 3e-3 m. The measured largest differences
@@ -29,17 +34,30 @@ const HEIGHT: f64 = 0.254;
 const MASS: f64 = 66.4;
 const TILTS: [f64; 3] = [0.02, 0.1, 0.3];
 const ROWS: &str = include_str!("cylinder-drop.csv");
+const SCALAR: f64 = 3.7e-14;
 
 fn scene(case: usize, mode: MeshContactMode, solver: Solver, envelope: f64, margin: f64) -> System {
     let tilt = TILTS[case];
     let mut world = System::new(Vec3::new(0., 0., -9.81));
     world.mesh_contact_mode = mode;
     world.joint_solver = solver;
-    assert!(world.set_nsc(Some(Nsc {
-        friction: 0.6,
-        restitution: 0.,
-        bounce_threshold: 0.15,
-        ..Nsc::default()
+    // The scalar (Bullet) scenes take the compiled material; the analytic scenes keep their earlier one.
+    let bullet = mode == MeshContactMode::Scalar;
+    assert!(world.set_nsc(Some(if bullet {
+        Nsc {
+            friction: f64::from(0.6f32),
+            restitution: f64::from(0.4f32),
+            bounce_threshold: 0.,
+            recovery: 1.,
+            ..Nsc::default()
+        }
+    } else {
+        Nsc {
+            friction: 0.6,
+            restitution: 0.,
+            bounce_threshold: 0.15,
+            ..Nsc::default()
+        }
     })));
     let mut floor = Body::cuboid(1., -0.5 * Vec3::Z, Vec3::new(20., 20., 1.)).unwrap();
     floor.fixed = true;
@@ -47,11 +65,22 @@ fn scene(case: usize, mode: MeshContactMode, solver: Solver, envelope: f64, marg
     floor.mesh_box_margin = margin;
     world.add_body(floor);
     let transverse = MASS * (3. * RADIUS * RADIUS + HEIGHT * HEIGHT) / 12.;
-    let height = RADIUS + 0.5 * HEIGHT * tilt.sin() + 0.01;
+    // The scalar scenes take the position of step 0 from the table, which spares a call of the host sin.
+    let first = &rows(case)[0];
+    let height = if bullet {
+        first[4]
+    } else {
+        RADIUS + 0.5 * HEIGHT * tilt.sin() + 0.01
+    };
     let mut wheel = Body::new(MASS, Vec3::new(0., 0., height)).unwrap();
     wheel.inertia = Vec3::new(transverse, MASS * RADIUS * RADIUS / 2., transverse);
-    wheel.orientation = Quat::from_axis_angle(Vec3::X, tilt)
-        * Quat::from_axis_angle(Vec3::X, std::f64::consts::FRAC_PI_2);
+    // The rotation of step 0 as the table gives it: the collision uses it as set.
+    wheel.orientation = if bullet {
+        Quat::new(first[5], first[6], first[7], first[8])
+    } else {
+        Quat::from_axis_angle(Vec3::X, tilt)
+            * Quat::from_axis_angle(Vec3::X, std::f64::consts::FRAC_PI_2)
+    };
     wheel.cylinder = Some(Cylinder::new(RADIUS, HEIGHT).unwrap());
     wheel.collision_envelope = envelope;
     wheel.mesh_cylinder_margin = margin;
@@ -115,7 +144,7 @@ fn scalar_mode_follows_the_cpp_drop_until_step_1000() {
                 .iter()
                 .fold(0f64, |m, x| m.max(x.abs()));
             assert!(
-                dp < 1e-2 && dq < 1e-2,
+                dp < SCALAR && dq < SCALAR,
                 "case {case} step {step}: {dp:e} {dq:e}"
             );
             worst = worst.max(dp).max(dq);

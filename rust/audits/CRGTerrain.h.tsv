@@ -1,0 +1,34 @@
+name	line	rust	js	evidence
+CRGTerrain	57	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
+EnableVerbose(bool val)	65	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
+UseMeshVisualization(bool val)	69	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
+SimplifyMesh(bool val)	73	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
+SetContactFrictionCoefficient(float friction_coefficient)	77	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
+Initialize(...)	80	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
+CRGTerrain()	83	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
+GetHeight(const ChVector3d& loc)	86	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
+GetPoint(const ChVector3d& loc)	89	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
+GetNormal(const ChVector3d& loc)	92	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
+GetCoefficientFriction(const ChVector3d& loc)	100	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
+GetRoadCenterLine()	103	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
+GetRoadBoundaryLeft()	106	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
+GetRoadBoundaryRight()	109	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
+GetMesh()	112	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
+IsPathClosed()	115	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
+GetLength()	118	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
+GetWidth()	121	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
+GetStartHeading()	124	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
+GetStartPosition()	128	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
+GetGround()	131	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
+SetRoadsidePostDistance(double dist)	134	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
+SetRoadDiffuseTextureFile(std::string diffTexFile)	137	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
+SetRoadNormalTextureFile(std::string normTexFile)	138	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
+SetRoadRoughnessTextureFile(std::string roughTexFile)	139	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
+ExportMeshWavefront(const std::string& out_dir)	142	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
+ExportMeshPovray(const std::string& out_dir)	145	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
+ExportCurvesPovray(const std::string& out_dir)	149	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
+SetupLineGraphics()	153	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
+SetupMeshGraphics()	154	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
+GenerateMesh()	155	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
+GenerateCurves()	156	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing
+SetRoadsidePosts()	157	missing — OpenCRG road files need the OpenCRG library, absent from the tree	missing	missing

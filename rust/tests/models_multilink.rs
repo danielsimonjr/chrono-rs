@@ -1,4 +1,5 @@
-//! Sedan_MultiLink against its description in [chrono_rs::vehicle_models],
+//! Generic_MultiLink and Sedan_MultiLink against their descriptions in
+//! [chrono_rs::vehicle_models],
 //! read by the existing MultiLinkSpec reader. Generator:
 //! src/tests/rust/models-multilink.sh. models-multilink.csv: variant, then 96
 //! values (see the generator). models-multilink-forces.csv: variant, element
@@ -15,9 +16,10 @@ use chrono_rs::{
 };
 
 const TOLERANCE: f64 = 1e-12;
+const CLASSES: [&str; 2] = ["Generic_MultiLink", "Sedan_MultiLink"];
 
-fn spec() -> MultiLinkSpec {
-    MultiLinkSpec::from_json(&vehicle_models::json("Sedan_MultiLink").unwrap()).unwrap()
+fn spec(variant: usize) -> MultiLinkSpec {
+    MultiLinkSpec::from_json(&vehicle_models::json(CLASSES[variant]).unwrap()).unwrap()
 }
 
 fn xyz(v: &mut Vec<f64>, x: Vec3) {
@@ -75,20 +77,22 @@ fn values(s: &MultiLinkSpec) -> Vec<f64> {
 #[test]
 fn model_multilink_matches_cpp() {
     let text = include_str!("models-multilink.csv");
-    assert_eq!(text.lines().count(), 1);
-    let row: Vec<f64> = text.trim().split(',').map(|v| v.parse().unwrap()).collect();
-    assert_eq!(row.len(), 97);
-    assert_eq!(row[0], 0.);
-    let actual = values(&spec());
-    assert_eq!(actual.len(), 96);
-    for (i, a) in actual.iter().enumerate() {
-        assert_eq!(*a, row[1 + i], "value {i}");
+    assert_eq!(text.lines().count(), CLASSES.len());
+    for (n, line) in text.lines().enumerate() {
+        let row: Vec<f64> = line.split(',').map(|v| v.parse().unwrap()).collect();
+        assert_eq!(row.len(), 97);
+        assert_eq!(row[0] as usize, n);
+        let actual = values(&spec(n));
+        assert_eq!(actual.len(), 96);
+        for (i, a) in actual.iter().enumerate() {
+            assert_eq!(*a, row[1 + i], "{} value {i}", CLASSES[n]);
+        }
     }
 }
 
 #[test]
 fn model_multilink_forces_match_cpp() {
-    let s = spec();
+    let specs: Vec<MultiLinkSpec> = (0..CLASSES.len()).map(spec).collect();
     let mut worst = 0_f64;
     let text = include_str!("models-multilink-forces.csv");
     for line in text.lines() {
@@ -96,6 +100,7 @@ fn model_multilink_forces_match_cpp() {
         assert_eq!(row.len(), 6);
         let [length, velocity, class, template] = [row[2], row[3], row[4], row[5]];
         assert_eq!(class, template, "the template expresses the class");
+        let s = &specs[row[0] as usize];
         let law = if row[1] == 0. {
             &s.spring.law
         } else {

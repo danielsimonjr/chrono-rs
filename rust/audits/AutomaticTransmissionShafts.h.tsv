@@ -1,0 +1,13 @@
+name	line	rust	js	evidence
+AutomaticTransmissionShafts(	36	rust/src/powertrain/shafts/json.rs ShaftPowertrainSpec::from_json	missing	missing — not compared with the compiled class; rust/tests/shaft_powertrain.rs builds it from the data files and checks the clutch, the shifts and the engine without a C++ reference. The Rust powertrain shares one housing shaft for the engine and transmission blocks, which Chrono keeps as two shafts each tied to the chassis.
+AutomaticTransmissionShafts(	37	rust/src/powertrain/shafts/json.rs ShaftPowertrainSpec::from_json	missing	missing — not compared with the compiled class; rust/tests/shaft_powertrain.rs builds it from the data files and checks the clutch, the shifts and the engine without a C++ reference. The Rust powertrain shares one housing shaft for the engine and transmission blocks, which Chrono keeps as two shafts each tied to the chassis.
+~AutomaticTransmissionShafts(	38	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
+SetGearRatios(	40	rust/src/powertrain/shafts/json.rs ShaftPowertrainSpec::from_json	missing	missing — not compared with the compiled class.
+GetTransmissionBlockInertia(	42	rust/src/powertrain/shafts/json.rs ShaftPowertrainSpec field read by from_json	missing	missing — not compared with the compiled class.
+GetIngearShaftInertia(	43	rust/src/powertrain/shafts/json.rs ShaftPowertrainSpec field read by from_json	missing	missing — not compared with the compiled class.
+GetMotorshaftInertia(	44	rust/src/powertrain/shafts/json.rs ShaftPowertrainSpec field read by from_json	missing	missing — not compared with the compiled class.
+GetDriveshaftInertia(	45	rust/src/powertrain/shafts/json.rs ShaftPowertrainSpec field read by from_json	missing	missing — not compared with the compiled class.
+GetUpshiftRPM(	47	rust/src/powertrain/shafts/json.rs ShaftPowertrainSpec field read by from_json	missing	missing — not compared with the compiled class.
+GetDownshiftRPM(	48	rust/src/powertrain/shafts/json.rs ShaftPowertrainSpec field read by from_json	missing	missing — not compared with the compiled class.
+SetTorqueConverterCapacityFactorMap(	50	rust/src/powertrain/shafts/json.rs ShaftPowertrainSpec field read by from_json	missing	missing — not compared with the compiled class.
+SetTorqeConverterTorqueRatioMap(	51	rust/src/powertrain/shafts/json.rs ShaftPowertrainSpec field read by from_json	missing	missing — not compared with the compiled class.

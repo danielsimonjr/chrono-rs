@@ -1,0 +1,16 @@
+name	line	rust	js	evidence
+ChFsiBenchmarkTest	34	missing — benchmark harness of the C++ tests; the Rust replays carry their own timing-free checks	missing	missing
+ChFsiBenchmarkTest()	37	missing — benchmark harness of the C++ tests; the Rust replays carry their own timing-free checks	missing	missing
+GetFsiSystem()	39	missing — benchmark harness of the C++ tests; the Rust replays carry their own timing-free checks	missing	missing
+GetSystem()	40	missing — benchmark harness of the C++ tests; the Rust replays carry their own timing-free checks	missing	missing
+ResetTimers()	42	missing — benchmark harness of the C++ tests; the Rust replays carry their own timing-free checks	missing	missing
+UpdateTimers()	43	missing — benchmark harness of the C++ tests; the Rust replays carry their own timing-free checks	missing	missing
+ChFsiBenchmarkTest()	49	missing — benchmark harness of the C++ tests; the Rust replays carry their own timing-free checks	missing	missing
+ResetTimers()	51	missing — benchmark harness of the C++ tests; the Rust replays carry their own timing-free checks	missing	missing
+ResetTimers()	52	missing — benchmark harness of the C++ tests; the Rust replays carry their own timing-free checks	missing	missing
+UpdateTimers()	58	missing — benchmark harness of the C++ tests; the Rust replays carry their own timing-free checks	missing	missing
+UpdateTimers()	59	missing — benchmark harness of the C++ tests; the Rust replays carry their own timing-free checks	missing	missing
+ChFsiBenchmarkFixture	109	missing — benchmark harness of the C++ tests; the Rust replays carry their own timing-free checks	missing	missing
+ChFsiBenchmarkFixture()	112	missing — benchmark harness of the C++ tests; the Rust replays carry their own timing-free checks	missing	missing
+Report(benchmark::State& st)	114	missing — benchmark harness of the C++ tests; the Rust replays carry their own timing-free checks	missing	missing
+Report(st)	115	missing — benchmark harness of the C++ tests; the Rust replays carry their own timing-free checks	missing	missing

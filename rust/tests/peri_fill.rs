@@ -185,3 +185,100 @@ fn world_transform_must_preserve_distinct_sites() {
     };
     assert!(far.generate(shape).is_err());
 }
+
+/// Rows of src/tests/rust/peri-fill.sh: case, index, position, mass, volume,
+/// horizon, collision radius, volume size and boundary flag.
+fn reference() -> Vec<Vec<f64>> {
+    include_str!("peri-fill.csv")
+        .lines()
+        .map(|l| l.split(',').map(|v| v.parse().unwrap()).collect())
+        .collect()
+}
+
+#[test]
+fn clouds_replay_the_compiled_fill_functions() {
+    // Positions combine one rotation and one translation of magnitude 4 m.
+    const POSITION: f64 = 1e-13;
+    // Volumes and masses are one quotient each; allow a few ulps.
+    const RELATIVE: f64 = 1e-14;
+    let frame = Frame::new(
+        Vec3::new(2., -3., 1.),
+        Quat::from_axis_angle(Vec3::new(1., 2., 2.) * (1. / 3.), 0.7),
+    );
+    let boxed = |randomness| Shape::Box {
+        lengths: Vec3::new(2.25, 1.5, 1.2),
+        randomness,
+        seed: 7,
+    };
+    let points = [
+        Vec3::ZERO,
+        Vec3::new(0.3, 0., 0.),
+        Vec3::new(0., -0.25, 0.1),
+        Vec3::new(0.2, 0.2, -0.4),
+    ];
+    let cases = [
+        (
+            Fill {
+                spacing: 0.5,
+                frame,
+                horizon_factor: 2.5,
+                collision_factor: 0.375,
+            },
+            boxed(0.),
+            800.,
+        ),
+        (
+            Fill {
+                spacing: 0.5,
+                frame,
+                horizon_factor: 2.5,
+                collision_factor: 0.375,
+            },
+            boxed(0.35),
+            800.,
+        ),
+        (Fill::new(0.5), Shape::Sphere { radius: 1. }, 1200.),
+        (
+            Fill {
+                spacing: 0.4,
+                frame,
+                horizon_factor: 1.75,
+                collision_factor: 0.25,
+            },
+            Shape::Sphere { radius: 1.3 },
+            950.,
+        ),
+        (
+            Fill {
+                spacing: 0.3,
+                frame,
+                horizon_factor: 1.5,
+                collision_factor: 0.2,
+            },
+            Shape::Points {
+                points: &points,
+                volume: 0.024,
+            },
+            500.,
+        ),
+    ];
+    let rows = reference();
+    assert_eq!(rows.len(), 220);
+    let mut checked = 0;
+    for (id, (fill, shape, density)) in cases.into_iter().enumerate() {
+        let cloud = fill.generate(shape).unwrap();
+        let expected: Vec<_> = rows.iter().filter(|r| r[0] == id as f64).collect();
+        assert_eq!(cloud.nodes.len(), expected.len(), "case {id}");
+        for (node, row) in cloud.nodes.iter().zip(expected) {
+            let p = Vec3::new(row[2], row[3], row[4]);
+            assert!((node.position - p).norm() < POSITION, "case {id} {row:?}");
+            let rel = |a: f64, b: f64| (a - b).abs() <= RELATIVE * b.abs();
+            assert!(rel(density * node.volume, row[5]), "mass {id} {row:?}");
+            assert!(rel(node.volume, row[6]), "volume {id} {row:?}");
+            assert!(rel(cloud.horizon, row[7]) && rel(cloud.collision_radius, row[8]));
+            assert_eq!(node.boundary, row[10] != 0., "boundary {id} {row:?}");
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 220);
+}

@@ -328,7 +328,11 @@ mod tests {
             .set_contact(
                 Contact {
                     radius: 0.5,
-                    material: crate::physics::Nsc::default(),
+                    material: crate::physics::Nsc {
+                        friction: 0.5,
+                        restitution: 0.,
+                        ..crate::physics::Nsc::default()
+                    },
                 },
                 &[false, true, true],
             )
@@ -360,7 +364,11 @@ mod tests {
             .set_contact(
                 Contact {
                     radius: 0.5,
-                    material: crate::physics::Nsc::default(),
+                    material: crate::physics::Nsc {
+                        friction: 0.5,
+                        restitution: 0.,
+                        ..crate::physics::Nsc::default()
+                    },
                 },
                 &[false, true, true],
             )
@@ -420,7 +428,11 @@ mod tests {
             .set_contact(
                 Contact {
                     radius: 0.5,
-                    material: crate::physics::Nsc::default(),
+                    material: crate::physics::Nsc {
+                        friction: 0.5,
+                        restitution: 0.,
+                        ..crate::physics::Nsc::default()
+                    },
                 },
                 &[true, false],
             )

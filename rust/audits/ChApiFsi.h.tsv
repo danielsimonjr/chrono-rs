@@ -1,0 +1,2 @@
+name	line	rust	js	evidence
+CH_FSI_API	25	rust/src/lib.rs — Rust items are exported with pub; no import or export attribute is needed	chrono.mjs exports	rust/tests/sph_problem.rs + rust/tests/sph_problem.mjs — Public items of the FSI modules are reached from the tests.

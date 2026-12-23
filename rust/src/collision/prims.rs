@@ -136,15 +136,15 @@ fn conj(q: Quat) -> Quat {
     Quat::new(q.w, -q.x, -q.y, -q.z)
 }
 
-fn rotate(v: Vec3, q: Quat) -> Vec3 {
+pub(super) fn rotate(v: Vec3, q: Quat) -> Vec3 {
     q.rotate(v)
 }
 
-fn rotate_t(v: Vec3, q: Quat) -> Vec3 {
+pub(super) fn rotate_t(v: Vec3, q: Quat) -> Vec3 {
     conj(q).rotate(v)
 }
 
-fn mult(a: Quat, b: Quat) -> Quat {
+pub(super) fn mult(a: Quat, b: Quat) -> Quat {
     Quat::new(
         a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
         a.w * b.x + a.x * b.w - a.z * b.y + a.y * b.z,
@@ -207,7 +207,7 @@ fn to_local(p: Vec3, q: Quat, global: Vec3) -> Vec3 {
     rotate_t(global - p, q)
 }
 
-fn triangle_normal(a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
+pub(super) fn triangle_normal(a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
     let n = (b - a).cross(c - a);
     n / length(n)
 }
@@ -256,7 +256,7 @@ fn snap_to_triangle(a: Vec3, b: Vec3, c: Vec3, p: Vec3) -> (bool, Vec3) {
     (false, a + v * ab + w * ac)
 }
 
-fn point_in_triangle(a: Vec3, b: Vec3, c: Vec3, p: Vec3) -> bool {
+pub(super) fn point_in_triangle(a: Vec3, b: Vec3, c: Vec3, p: Vec3) -> bool {
     let v0 = c - a;
     let v1 = b - a;
     let v2 = p - a;

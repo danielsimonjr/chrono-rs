@@ -114,8 +114,8 @@ pub extern "C" fn image_noise(model: u32, a: f32, b: f32, seed: u32, cpu: bool) 
     })
 }
 
-/// ChFilterCameraExposureCorrect on the RGBA8 input, in place. A rejected
-/// call leaves the bytes.
+/// ChFilterCameraExposureCorrect on the RGBA8 input, or on an R8 input with
+/// `gray`, in place. A rejected call leaves the bytes.
 #[no_mangle]
 pub extern "C" fn image_exposure_correct(
     a0: f32,
@@ -126,6 +126,7 @@ pub extern "C" fn image_exposure_correct(
     b2: f32,
     time: f32,
     compiled_quirks: bool,
+    gray: bool,
 ) -> usize {
     let filter = ExposureCorrect {
         a0,
@@ -137,7 +138,77 @@ pub extern "C" fn image_exposure_correct(
         time,
         compiled_quirks,
     };
-    BYTES.with_borrow_mut(|v| filter.apply(v).map_or(0, |_| v.len()))
+    BYTES.with_borrow_mut(|v| {
+        let done = if gray {
+            filter.apply_gray(v)
+        } else {
+            filter.apply(v)
+        };
+        done.map_or(0, |_| v.len())
+    })
+}
+
+/// The two RGBA8 images of a comparison, candidate then reference, at the
+/// start of the byte input, and the rest of it.
+fn image_pair(data: &[u8], width: usize, height: usize) -> Option<(&[u8], &[u8], &[u8])> {
+    let size = width.checked_mul(height)?.checked_mul(4)?;
+    let (candidate, rest) = data.split_at_checked(size)?;
+    let (reference, rest) = rest.split_at_checked(size)?;
+    Some((candidate, reference, rest))
+}
+
+/// CompareRGBA8 and PrintImageCompareResult. The byte input holds the
+/// candidate, the reference and a UTF-8 label of `label_length` bytes, at
+/// most 4096. The output holds the 22 statistics of [image::ImageCompare] as
+/// little-endian f64 (rmse, mae, max_abs and bias per channel, the five RGB
+/// measures and the fraction over the threshold), then the report text.
+#[no_mangle]
+pub extern "C" fn image_compare(
+    width: usize,
+    height: usize,
+    threshold: u32,
+    label_length: usize,
+) -> usize {
+    let result = BYTES.with_borrow(|data| {
+        let (candidate, reference, label) = image_pair(data, width, height)?;
+        if label.len() != label_length || label_length > 4096 {
+            return None;
+        }
+        let label = std::str::from_utf8(label).ok()?;
+        let r = image::compare_rgba8(candidate, reference, width, height, threshold)?;
+        let report = r.report(label);
+        let mut out = Vec::new();
+        out.try_reserve_exact(22 * 8 + report.len()).ok()?;
+        for v in [r.rmse, r.mae, r.max_abs, r.bias].iter().flatten() {
+            out.extend(v.to_le_bytes());
+        }
+        for v in [
+            r.rmse_rgb,
+            r.mae_rgb,
+            r.max_abs_rgb,
+            r.bias_rgb,
+            r.psnr_rgb,
+            r.frac_over_threshold,
+        ] {
+            out.extend(v.to_le_bytes());
+        }
+        out.extend(report.bytes());
+        Some(out)
+    });
+    replace(&BYTES, result)
+}
+
+/// MakeAbsDiffRGBA8 on the candidate and the reference of the byte input.
+#[no_mangle]
+pub extern "C" fn image_abs_diff(width: usize, height: usize, gain: f32) -> usize {
+    let result = BYTES.with_borrow(|data| {
+        let (candidate, reference, rest) = image_pair(data, width, height)?;
+        if !rest.is_empty() {
+            return None;
+        }
+        image::abs_diff_rgba8(candidate, reference, width, height, gain)
+    });
+    replace(&BYTES, result.filter(|v| !v.is_empty()))
 }
 
 #[no_mangle]

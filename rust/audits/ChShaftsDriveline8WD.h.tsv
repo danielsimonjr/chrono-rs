@@ -1,0 +1,14 @@
+name	line	rust	js	evidence
+ChShaftsDriveline8WD(	47	rust/src/driveline.rs ShaftDriveline::mrole	missing	missing — not compared with the compiled class; rust/tests/mrole.rs builds the mrole topology without a C++ reference. The Rust initial speeds include the chassis rotation, which the C++ Initialize of this class ignores.
+~ChShaftsDriveline8WD(	49	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
+GetTemplateName(	52	missing (a name)	missing	missing — Changes no number.
+SetMotorBlockDirection(	57	rust/src/driveline.rs ShaftDriveline::mrole (fixed motor axis X and axle axis Y)	missing	missing — not compared with the compiled class.
+SetAxleDirection(	62	rust/src/driveline.rs ShaftDriveline::mrole (fixed motor axis X and axle axis Y)	missing	missing — not compared with the compiled class.
+LockAxleDifferential(	69	rust/src/driveline.rs ShaftDriveline::locks	missing	missing — not compared with the compiled class; the clutch modulation is set on the link; rust/tests/driveline.rs locks it.
+LockCentralDifferential(	76	rust/src/driveline.rs ShaftDriveline::locks	missing	missing — not compared with the compiled class; rust/tests/driveline.rs locks it.
+GetNumDrivenAxles(	80	rust/src/driveline.rs ShaftDriveline::carriers (one per driven axle)	missing	missing — not compared with the compiled class.
+Initialize(	84	rust/src/driveline.rs ShaftDriveline::mrole	missing	missing — not compared with the compiled class.
+Synchronize(	92	rust/src/shaft/checkpoint.rs Train (torque of the drive shaft)	missing	missing — not compared with the compiled class.
+GetSpindleTorque(	98	rust/src/driveline/torque.rs spindle_torque	missing	missing — not compared with the compiled class.
+Disconnect(	101	missing	missing	missing — Disabling the differentials is not ported.
+GetOutputDriveshaftSpeed(	105	rust/src/driveline.rs ShaftDriveline::drive speed in the shaft train	missing	missing — not compared with the compiled class.

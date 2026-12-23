@@ -141,3 +141,32 @@ fn native_readers_replay_stock_assets() {
         assert!(paths.read_text("link").is_err());
     }
 }
+
+/// `SetVehicleDataPath`, `GetVehicleDataPath` and `GetVehicleDataFile` of
+/// ChVehicleDataPath.cpp: a prefix of its own, default "../data/vehicle/",
+/// joined to a file name by plain concatenation.
+#[test]
+fn vehicle_prefix_is_independent_of_the_data_prefix() {
+    let mut paths = DataPaths::default();
+    assert_eq!(paths.vehicle_data_path(), "../data/vehicle/");
+    assert_eq!(
+        paths
+            .vehicle_data_file("hmmwv/hmmwv_Vehicle.json")
+            .as_deref(),
+        Some("../data/vehicle/hmmwv/hmmwv_Vehicle.json")
+    );
+    assert!(paths.set_data_path("/opt/data/"));
+    assert_eq!(paths.vehicle_data_path(), "../data/vehicle/");
+    assert!(paths.set_vehicle_data_path("models"));
+    // No separator is inserted, as in C++.
+    assert_eq!(
+        paths.vehicle_data_file("x.json").as_deref(),
+        Some("modelsx.json")
+    );
+    assert_eq!(paths.data_path(), "/opt/data/");
+    let before = paths.clone();
+    assert!(!paths.set_vehicle_data_path("a\0b"));
+    assert!(!paths.set_vehicle_data_path(&"a".repeat(4097)));
+    assert_eq!(paths, before);
+    assert!(paths.vehicle_data_file("bad\0name").is_none());
+}

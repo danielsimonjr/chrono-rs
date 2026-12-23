@@ -141,7 +141,7 @@ fn m113_shoes_hold_the_documented_geometry() {
     );
     assert_eq!(
         double.shoe,
-        chrono_rs::driveline::track::DoublePinShoe::M113
+        chrono_rs::driveline::track::DoublePinShoe::m113().unwrap()
     );
     assert_eq!((double.length, double.connector_mass), (0.0984, 2.0));
     assert_eq!(double.contact.ground_shapes().count(), 1);
@@ -355,7 +355,7 @@ fn assembly_parts_resolve_and_build_the_chain_specification() {
     let left = assembly(ASSEMBLIES[0]);
     assert!(matches!(left.brake, TrackBrake::Simple(b) if b.max_torque == 10000.));
     let spec = left.single_pin_spec(Vec3::new(0., 1.0795, 0.)).unwrap();
-    let reference = SinglePinSpec::m113(true);
+    let reference = SinglePinSpec::m113(true).unwrap();
     assert_eq!(spec.count, reference.count);
     assert_eq!(spec.pitch, reference.pitch);
     assert_eq!(spec.height, reference.height);
@@ -372,13 +372,22 @@ fn assembly_parts_resolve_and_build_the_chain_specification() {
     assert_eq!(a.shoes.len(), b.shoes.len());
     assert!(a.closure_error() < 0.2);
     assert!(left.double_pin_spec(Vec3::new(0., 1.0795, 0.)).is_none());
-    // Track with rollers: no single-pin specification.
+    // Track with rollers: the rollers do not enter the chain layout
+    // (ChTrackAssemblySinglePin::Assemble).
     let marder = assembly(ASSEMBLIES[8]);
     assert!(matches!(marder.brake, TrackBrake::Shafts(_)));
-    assert!(marder.single_pin_spec(Vec3::new(0., 0., 0.)).is_none());
+    let mut bare = marder.clone();
+    bare.rollers.clear();
+    bare.description.rollers.clear();
+    let origin = Vec3::new(0., 0., 0.);
+    assert_eq!(marder.single_pin_spec(origin), bare.single_pin_spec(origin));
+    assert!(marder.single_pin_spec(origin).unwrap().assemble().is_some());
     let double = assembly(ASSEMBLIES[2]);
     let spec = double.double_pin_spec(Vec3::new(0., 1.0795, 0.)).unwrap();
-    assert_eq!(spec.shoe, chrono_rs::driveline::track::DoublePinShoe::M113);
+    assert_eq!(
+        spec.shoe,
+        chrono_rs::driveline::track::DoublePinShoe::m113().unwrap()
+    );
     assert_eq!(spec.gear.assembly_radius, 0.242);
     assert_eq!(spec.count, 63);
     assert!(spec.assemble().is_some());

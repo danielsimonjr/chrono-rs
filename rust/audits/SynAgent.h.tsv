@@ -1,0 +1,11 @@
+name	line	rust	js	evidence
+class SYN_API SynAgent	40	rust/src/synchrono/manager.rs trait Agent	SynChrono agents	rust/tests/synchrono_manager.rs — A trait with the same calls; rust/src/synchrono/agents.rs implements it for the state, SCM and environment agents.
+SynAgent(AgentKey agent_key = {0, 0})	45	rust/src/synchrono/manager.rs Agent::set_key	SynChrono agents	rust/tests/synchrono_manager.rs — The manager assigns the key; key (0, 0) until then.
+virtual void InitializeZombie	54	rust/src/synchrono/zombie.rs	SynChrono zombies	rust/tests/synchrono_zombies.rs + rust/tests/synchrono_zombies.mjs — Zombies are records of the remote state instead of bodies added to a ChSystem.
+virtual void SynchronizeZombie	61	rust/src/synchrono/zombie.rs	SynChrono zombies	rust/tests/synchrono_zombies.rs + rust/tests/synchrono_zombies.mjs — The zombie record takes the state of the latest message.
+virtual void Update	66	rust/src/synchrono/manager.rs Agent::update	SynChrono agents	rust/tests/synchrono_manager.rs — Default does nothing.
+virtual void GatherMessages	72	rust/src/synchrono/manager.rs Agent::gather_messages	SynChrono agents	rust/tests/synchrono_manager.rs — Appends the state messages of the step.
+virtual void GatherDescriptionMessages	78	rust/src/synchrono/manager.rs Agent::gather_description_messages	SynChrono agents	rust/tests/synchrono_manager.rs — Appends the description messages sent once.
+virtual void ProcessMessage	83	rust/src/synchrono/manager.rs Agent::process_message	SynChrono agents	rust/tests/synchrono_manager.rs — Default ignores the message.
+void SetProcessMessageCallback	92	missing: callback setter; implement Agent::process_message instead	missing: callback setter; implement Agent::process_message instead	missing — callback setter; implement Agent::process_message instead
+AgentKey m_agent_key	102	rust/src/synchrono/manager.rs Agent::set_key	SynChrono agents	rust/tests/synchrono_manager.rs — Each agent stores the key that the manager sets; the trait has no getter.

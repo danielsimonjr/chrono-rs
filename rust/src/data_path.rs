@@ -25,6 +25,8 @@ pub struct DataPaths {
     data: String,
     output: String,
     test_output: String,
+    /// `chrono_vehicle_data_path` of `ChVehicleDataPath.cpp`.
+    vehicle: String,
 }
 
 impl Default for DataPaths {
@@ -33,6 +35,7 @@ impl Default for DataPaths {
             data: "../data/".into(),
             output: "DEMO_OUTPUT/".into(),
             test_output: "TEST_OUTPUT/".into(),
+            vehicle: "../data/vehicle/".into(),
         }
     }
 }
@@ -74,6 +77,23 @@ impl DataPaths {
             "/"
         };
         Some(format!("{}{sep}{name}", self.data))
+    }
+
+    /// `SetVehicleDataPath` of `ChVehicleDataPath.h`: the Chrono::Vehicle
+    /// data directory, independent of [Self::data_path].
+    pub fn set_vehicle_data_path(&mut self, path: &str) -> bool {
+        set(&mut self.vehicle, path)
+    }
+
+    /// `GetVehicleDataPath`. The default is "../data/vehicle/".
+    pub fn vehicle_data_path(&self) -> &str {
+        &self.vehicle
+    }
+
+    /// `GetVehicleDataFile`: the vehicle prefix followed by `name`, with no
+    /// separator inserted, as [Self::data_file] does for the data prefix.
+    pub fn vehicle_data_file(&self, name: &str) -> Option<String> {
+        valid(name).then(|| format!("{}{name}", self.vehicle))
     }
 
     pub fn set_output_path(&mut self, path: &str) -> bool {
