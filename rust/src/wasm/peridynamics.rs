@@ -205,13 +205,29 @@ const MAX_MEMBERS: usize = 1_000_000;
 /// or -1 for invalid input with the previous network kept.
 #[no_mangle]
 pub extern "C" fn peri_new_composite(nodes: u32, horizon: f64, gx: f64, gy: f64, gz: f64) -> i32 {
-    let n = nodes as usize;
+    composite(nodes as usize, Some(horizon), Vec3::new(gx, gy, gz))
+}
+
+/// [System::new_composite_with_horizons]: the buffer of
+/// [peri_new_composite] with one horizon (m) per node after the masses, and
+/// every part horizon 0. Returns the bond count, or -1 for invalid input
+/// with the previous network kept.
+#[no_mangle]
+pub extern "C" fn peri_new_composite_horizons(nodes: u32, gx: f64, gy: f64, gz: f64) -> i32 {
+    composite(nodes as usize, None, Vec3::new(gx, gy, gz))
+}
+
+/// A composite from the buffer, with the system horizon `horizon` or, for
+/// `None`, one horizon per node after the masses.
+fn composite(n: usize, horizon: Option<f64>, gravity: Vec3) -> i32 {
+    let per_node = 9 + usize::from(horizon.is_none());
     let model = DATA.with_borrow(|data| {
-        if n == 0 || n > 100_000 || data.len() < 9 * n {
+        if n == 0 || n > 100_000 || data.len() < per_node * n {
             return None;
         }
         let (rows, rest) = data.split_at(8 * n);
-        let (masses, mut rest) = rest.split_at(n);
+        let (masses, rest) = rest.split_at(n);
+        let (horizons, mut rest) = rest.split_at(n * usize::from(horizon.is_none()));
         // The part headers first: counts, then the total, before allocating.
         let (mut scan, mut members) = (rest, 0usize);
         for _ in 0..=MAX_PARTS {
@@ -300,7 +316,17 @@ pub extern "C" fn peri_new_composite(nodes: u32, horizon: f64, gx: f64, gy: f64,
                 boundary: false,
             });
         }
-        System::new_composite(list, masses.to_vec(), parts, horizon, Vec3::new(gx, gy, gz)).ok()
+        match horizon {
+            Some(h) => System::new_composite(list, masses.to_vec(), parts, h, gravity),
+            None => System::new_composite_with_horizons(
+                list,
+                masses.to_vec(),
+                parts,
+                horizons.to_vec(),
+                gravity,
+            ),
+        }
+        .ok()
     });
     let Some(model) = model else {
         return -1;

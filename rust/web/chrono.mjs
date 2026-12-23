@@ -7189,10 +7189,13 @@ function packObstacles(obstacles) {
 // { young, damping, maxStretch, horizon, nodes } with Young's modulus in Pa, damping in s, an optional horizon of its
 // nodes in m (the cloud horizon by default) and the indices of its nodes, or carries one of linearElastic, springs,
 // liquid and implicit instead of young (see createPeridynamics). With an implicit part (ChMatterPeriBBimplicit) each
-// step is linearly implicit and `implicit` may set its PSOR { tolerance, maxIterations }; each
+// step is linearly implicit and `implicit` may set its PSOR { tolerance, maxIterations }. A `horizon` (m) on every
+// node, with no cloud or part horizon, gives each node its own (System::new_composite_with_horizons): a pair bonds
+// within the horizon of its lower-index node and its per-axis broadphase boxes; each
 // node carries its `mass` in kg, as a shared node of the layered FillBox keeps the full mass on half the volume.
 // Bonds join only nodes of one part, and `state().bonds[i].part` names it. At most 64 parts.
 export async function createPeridynamicsComposite(source, { nodes, parts, horizon, gravity, contact, implicit } = {}) {
+    // Without a cloud horizon every node carries its own.
     check(Array.isArray(parts));
     return createPeridynamics(source, { nodes, parts, horizon, gravity, contact, implicit });
 }
@@ -7205,11 +7208,14 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
     check(Array.isArray(nodes) && nodes.length > 0 && nodes.length <= 100000);
     check(normalization === "intact" || normalization === "reference");
     const composite = parts !== undefined;
-    check((composite || (Number.isFinite(density) && density > 0)) && Number.isFinite(horizon) && horizon > 0);
+    check(composite || (Number.isFinite(density) && density > 0 && nodes.every(node => node?.horizon === undefined)));
+    check((composite && nodes.some(node => node?.horizon !== undefined) && horizon === undefined) ||
+        (Number.isFinite(horizon) && horizon > 0));
     let properties, constructor, quirks;
     const useImplicit = implicit !== undefined;
     // Fracture flags and pending breaks are read for implicit bonds.
     let extended = useImplicit && !composite;
+    let perNode = false;
     const linear = linearElastic !== undefined;
     const fluid = liquid !== undefined;
     const partData = [];
@@ -7276,8 +7282,14 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
             }
             partData.push(...head, reach ?? 0, part.nodes.length, ...part.nodes);
         }
-        constructor = "peri_new_composite";
-        properties = [nodes.length, horizon];
+        // A horizon on every node (ChNodePeri::SetHorizonRadius) replaces the part horizons.
+        perNode = nodes.some(node => node?.horizon !== undefined);
+        if (perNode) {
+            check(nodes.every(node => Number.isFinite(node?.horizon) && node.horizon > 0));
+            check(parts.every(p => p.horizon === undefined) && horizon === undefined);
+        }
+        constructor = perNode ? "peri_new_composite_horizons" : "peri_new_composite";
+        properties = perNode ? [nodes.length] : [nodes.length, horizon];
     } else if (fluid) {
         check(springs === undefined && liquid && typeof liquid === "object" && !Array.isArray(liquid));
         const { viscosity = 0.01, pressureStiffness = 100, compiledQuirks = false } = liquid;
@@ -7329,7 +7341,7 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
     check(obstacles === undefined || material);
     const obstacleData = obstacles === undefined ? null : packObstacles(obstacles);
     const obstacleCount = obstacleData ? obstacleData.length / 12 : 0;
-    const input = new Float64Array((composite ? 9 : 8) * n + partData.length);
+    const input = new Float64Array((composite ? 9 + Number(perNode) : 8) * n + partData.length);
     for (const [i, node] of nodes.entries()) {
         check(node && typeof node === "object");
         const { position, velocity = [0, 0, 0], volume, fixed = false, boundary = false, mass } = node;
@@ -7339,8 +7351,9 @@ export async function createPeridynamics(source, { nodes, young, density, horizo
         if (flags) flags[i] = Number(boundary);
         input.set([...vector(position), ...vector(velocity), volume, Number(fixed)], 8 * i);
         if (composite) input[8 * n + i] = mass;
+        if (perNode) input[9 * n + i] = node.horizon;
     }
-    if (composite) input.set(partData, 9 * n);
+    if (composite) input.set(partData, (9 + Number(perNode)) * n);
     const wasm = await instantiate(source);
     writeVectors(wasm, wasm.mesh_values, input);
     const read = extended ? wasm.peri_state_implicit : wasm.peri_state;

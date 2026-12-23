@@ -42,10 +42,17 @@ pub(super) fn group(
     fields: &mut [LinearState],
 ) -> Result<f64, Error> {
     let nodes = &model.nodes;
+    // The horizon of node A, the lower index, with node horizons.
+    let reach = |bond: &Bond| {
+        model
+            .horizons
+            .as_ref()
+            .map_or(horizon, |h| h[bond.a.min(bond.b)])
+    };
     let mut members = vec![false; nodes.len()];
     for bond in bonds {
         for (i, j) in [(bond.a, bond.b), (bond.b, bond.a)] {
-            fields[i].weighted_volume += weight(horizon, bond.rest, nodes[j].volume);
+            fields[i].weighted_volume += weight(reach(bond), bond.rest, nodes[j].volume);
             members[i] = true;
         }
     }
@@ -58,7 +65,7 @@ pub(super) fn group(
         if length == 0. || !length.is_finite() {
             return Err(Error::NumericalFailure);
         }
-        let weighted_extension = horizon * (length - bond.rest);
+        let weighted_extension = reach(bond) * (length - bond.rest);
         fields[bond.a].dilatation += weighted_extension * b.volume;
         fields[bond.b].dilatation += weighted_extension * a.volume;
     }
@@ -74,6 +81,7 @@ pub(super) fn group(
         let delta = b.position - a.position;
         let length = delta.norm();
         let extension = length - bond.rest;
+        let horizon = reach(bond);
         let omega = horizon / bond.rest;
         // Accumulate shear energy density at each endpoint. Both terms in
         // the energy have the same half-weight as Chrono's averaged traction.

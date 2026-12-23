@@ -433,6 +433,8 @@ pub struct System {
     /// One contact surface per part and one collision radius per node; see
     /// [System::set_surfaces].
     surfaces: Option<Surfaces>,
+    /// One horizon per node; see [System::new_composite_with_horizons].
+    horizons: Option<Vec<f64>>,
 }
 
 /// The contact surface of each matter (`ChMatterPeri::SetContactMaterial`)
@@ -455,7 +457,7 @@ impl System {
         horizon: f64,
         gravity: Vec3,
     ) -> Result<Self, Error> {
-        Self::build(nodes, Law::Brittle(material), horizon, gravity, None)
+        Self::build(nodes, Law::Brittle(material), horizon, gravity, None, None)
     }
 
     /// Use compliant axial constraints. Fractured bonds can transmit
@@ -481,6 +483,7 @@ impl System {
             horizon,
             gravity,
             Some(options),
+            None,
         )
     }
 
@@ -514,6 +517,17 @@ impl System {
         parts: Vec<Part>,
         horizon: f64,
         gravity: Vec3,
+    ) -> Result<Self, Error> {
+        Self::composite(nodes, masses, parts, horizon, gravity, None)
+    }
+
+    fn composite(
+        nodes: Vec<Node>,
+        masses: Vec<f64>,
+        parts: Vec<Part>,
+        horizon: f64,
+        gravity: Vec3,
+        horizons: Option<Vec<f64>>,
     ) -> Result<Self, Error> {
         let mut seen = vec![0u64; nodes.len()];
         if parts.is_empty()
@@ -561,7 +575,44 @@ impl System {
             horizon,
             gravity,
             implicit,
+            horizons,
         )
+    }
+
+    /// [System::new_composite] with one horizon per node in m
+    /// (ChNodePeri::SetHorizonRadius), in place of [Part::horizon], which
+    /// must be `None`. As ChMatterPeri::AddProximity compares the distance
+    /// with the horizon of one node of the pair, the lower-address node, a
+    /// part bonds a pair of its nodes when their distance is at most the
+    /// horizon of the node with the lower index, and when the boxes of half
+    /// size horizon/2 around the two nodes overlap (the Bullet broadphase
+    /// that reports the pair): on each axis the separation is at most the
+    /// mean of the two horizons. The index stands for the address, which in
+    /// the C++ follows the allocator, so a matter whose nodes have different
+    /// horizons gets a bond set that depends on the allocation order; order
+    /// the nodes by address to reproduce one run. The C++ tests the boxes in
+    /// single precision, so a pair within about 1e-7 of the mean on an axis
+    /// may differ. A linear elastic part weights each bond with the horizon
+    /// of its lower-index node, as ChMatterPeriLinearElastic reads that of
+    /// node A; a liquid part is rejected. The contact envelope of a node
+    /// uses its own horizon. The system horizon is the largest one.
+    pub fn new_composite_with_horizons(
+        nodes: Vec<Node>,
+        masses: Vec<f64>,
+        parts: Vec<Part>,
+        horizons: Vec<f64>,
+        gravity: Vec3,
+    ) -> Result<Self, Error> {
+        if horizons.len() != nodes.len()
+            || horizons.iter().any(|h| !(h.is_finite() && *h > 0.))
+            || parts
+                .iter()
+                .any(|p| p.horizon.is_some() || matches!(p.matter, Matter::Liquid(_)))
+        {
+            return Err(Error::InvalidInput);
+        }
+        let horizon = horizons.iter().copied().fold(0., f64::max);
+        Self::composite(nodes, masses, parts, horizon, gravity, Some(horizons))
     }
 
     /// The tolerance (m/s, the absolute projected velocity residual) and the
@@ -601,7 +652,7 @@ impl System {
             horizon,
             weighted_volume: vec![0.; nodes.len()],
         };
-        Self::build(nodes, Law::Linear(linear), horizon, gravity, None)
+        Self::build(nodes, Law::Linear(linear), horizon, gravity, None, None)
     }
 
     /// Start an explicit liquid simulation. Neighbor pairs are recomputed
@@ -615,7 +666,14 @@ impl System {
         if !valid_liquid(&liquid) {
             return Err(Error::InvalidInput);
         }
-        Self::build(nodes, Law::Liquid(liquid, horizon), horizon, gravity, None)
+        Self::build(
+            nodes,
+            Law::Liquid(liquid, horizon),
+            horizon,
+            gravity,
+            None,
+            None,
+        )
     }
 
     /// Start an explicit spring network. Extension beyond the optional
@@ -630,7 +688,7 @@ impl System {
         if !valid_springs(&springs) {
             return Err(Error::InvalidInput);
         }
-        Self::build(nodes, Law::Springs(springs), horizon, gravity, None)
+        Self::build(nodes, Law::Springs(springs), horizon, gravity, None, None)
     }
 
     /// Reproduce ChMatterPeriSpringsBreakable::ComputeForces as compiled in
@@ -755,6 +813,7 @@ impl System {
         horizon: f64,
         gravity: Vec3,
         implicit: Option<Implicit>,
+        horizons: Option<Vec<f64>>,
     ) -> Result<Self, Error> {
         if let Law::Brittle(material) = &law {
             if !valid_brittle(material) {
@@ -784,7 +843,7 @@ impl System {
         let bonds = if matches!(law, Law::Liquid(..)) {
             Vec::new()
         } else {
-            Self::reference_bonds(&nodes, &mut law, horizon)?
+            Self::reference_bonds(&nodes, &mut law, horizon, horizons.as_deref())?
         };
         let mut model = Self {
             implicit,
@@ -804,6 +863,7 @@ impl System {
             contact_quirks: false,
             horizon,
             surfaces: None,
+            horizons,
             nodes,
             bonds,
             gravity,
@@ -813,7 +873,12 @@ impl System {
         Ok(model)
     }
 
-    fn reference_bonds(nodes: &[Node], law: &mut Law, horizon: f64) -> Result<Vec<Bond>, Error> {
+    fn reference_bonds(
+        nodes: &[Node],
+        law: &mut Law,
+        horizon: f64,
+        horizons: Option<&[f64]>,
+    ) -> Result<Vec<Bond>, Error> {
         let positions: Vec<_> = nodes.iter().map(|n| n.position).collect();
         let mut grid = NeighborGrid::default();
         // A composite searches the largest horizon of its parts.
@@ -828,7 +893,7 @@ impl System {
             .search(&positions, reach, true, PAIR_LIMIT)
             .ok_or(Error::InvalidInput)?;
         if let Law::Composite(parts, _) = law {
-            return Self::composite_bonds(&positions, pairs, parts, horizon);
+            return Self::composite_bonds(&positions, pairs, parts, horizon, horizons);
         }
         let mut bonds = Vec::with_capacity(pairs.len());
         for &(a, b) in pairs {
@@ -868,6 +933,7 @@ impl System {
         pairs: &[(usize, usize)],
         parts: &[Part],
         horizon: f64,
+        horizons: Option<&[f64]>,
     ) -> Result<Vec<Bond>, Error> {
         let mut member = vec![0u64; positions.len()];
         let mut reach = Vec::with_capacity(parts.len());
@@ -887,12 +953,19 @@ impl System {
             .try_reserve_exact(pairs.len())
             .map_err(|_| Error::InvalidInput)?;
         for &(a, b) in pairs {
-            let distance = (positions[b] - positions[a]).norm();
+            let delta = positions[b] - positions[a];
+            let distance = delta.norm();
+            // With node horizons the pair is the same for every part.
+            let reached = horizons.map(|h| {
+                let reach = 0.5 * (h[a] + h[b]);
+                distance <= h[a.min(b)]
+                    && [delta.x, delta.y, delta.z].iter().all(|d| d.abs() <= reach)
+            });
             let mut bits = member[a] & member[b];
             let mut mask = 0u64;
             while bits != 0 {
                 let k = bits.trailing_zeros() as usize;
-                if distance <= reach[k] {
+                if reached.unwrap_or(distance <= reach[k]) {
                     mask |= 1 << k;
                 }
                 bits &= bits - 1;
@@ -1068,11 +1141,14 @@ impl System {
             Some(s) => {
                 let k = s.first[i]?;
                 let r = s.radii[i];
-                let h = self
-                    .parts()
-                    .get(k)
-                    .and_then(|part| part.horizon)
-                    .unwrap_or(self.horizon);
+                let h = match &self.horizons {
+                    Some(h) => h[i],
+                    None => self
+                        .parts()
+                        .get(k)
+                        .and_then(|part| part.horizon)
+                        .unwrap_or(self.horizon),
+                };
                 Some((r, (0.5 * h - r).max(0.)))
             }
         }
