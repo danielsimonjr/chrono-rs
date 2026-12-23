@@ -3,6 +3,17 @@
 //! holds the vehicle tag in its upper 16 bits and the part tag
 //! ([super::part_tag]) in its lower 16 bits.
 
+/// `VehicleCollisionFamily`: the collision families of the vehicle parts.
+pub mod collision_family {
+    pub const CHASSIS: u8 = 0;
+    pub const TIRE: u8 = 1;
+    pub const WHEEL: u8 = 2;
+    pub const IDLER: u8 = 3;
+    pub const TRACK_WHEEL: u8 = 4;
+    pub const ROLLER: u8 = 5;
+    pub const SHOE: u8 = 6;
+}
+
 /// `VehicleObjTag::Generate`. A vehicle tag of 0x8000 or more gives a
 /// negative tag, as the C++ cast to `int32_t` does.
 pub fn generate_tag(vehicle_tag: u16, part_tag: u16) -> i32 {

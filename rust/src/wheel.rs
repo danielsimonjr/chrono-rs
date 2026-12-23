@@ -36,7 +36,6 @@ pub use rig::{
     CarrierRig, CarrierState, RigExchange, RigParticipant, RigState, SlipActuation, SlipRig,
 };
 pub use rigid::RigidTire;
-pub(crate) use rigid::{TIRE_FAMILY, WHEEL_FAMILY};
 pub use tmeasy::{TMeasyKinematics, TMeasyModel, TMeasyTire, TMeasyVertical};
 pub use tmsimple::{TMsimpleAxis, TMsimpleTire};
 pub use visual::{

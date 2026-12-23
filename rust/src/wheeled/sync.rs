@@ -22,8 +22,9 @@ use crate::{
     powertrain::{DriveMode, ShaftPowertrainAssembly, ShaftPowertrainSpec},
     shaft::{checkpoint::Train, Error, Link},
     steering::set_steering,
+    vehicle_core::collision_family,
     vehicle_core::{DriverCommands, InertiaSum, PartInertia},
-    wheel::{Side, TIRE_FAMILY, WHEEL_FAMILY},
+    wheel::Side,
 };
 use std::ops::Range;
 
@@ -664,7 +665,7 @@ impl WheeledVehicle {
         let mask = match (own, vehicle) {
             (false, _) => 0,
             (true, true) => u16::MAX,
-            (true, false) => !(1 << TIRE_FAMILY | 1 << WHEEL_FAMILY),
+            (true, false) => !(1 << collision_family::TIRE | 1 << collision_family::WHEEL),
         };
         let bodies = std::iter::once(&self.car.chassis).chain(&self.car.rear_chassis);
         set_masks(world, bodies.map(|c| c.body), mask)?;

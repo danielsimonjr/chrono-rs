@@ -9,7 +9,7 @@ use chrono_rs::{
     vehicle_cosim::TerrainForce,
     wheel::{
         FialaTire, HandlingModel, Pac02Tire, RigidTire, Side, TMeasyModel, TMeasyTire,
-        TMsimpleTire, WheelSpec,
+        TMsimpleTire, WheelSpec, WheelState,
     },
 };
 
@@ -115,6 +115,17 @@ fn reports_and_states_match_the_compiled_tires() {
         let mut contacts = 0;
         for row in rows.iter().filter(|r| r.len() == 35 && r[0] == kind as f64) {
             set_state(&mut world, spindle, &row[2..]);
+            // ChWheel::GetState at the wheel centre, 0.1 m along the spindle Y axis: omega is the spin about the spindle Y axis.
+            let state: WheelState = world.wheel_state(wheel).unwrap();
+            let arm = 0.1 * Quat::new(row[5], row[6], row[7], row[8]).rotate(Vec3::Y);
+            assert_eq!(state.angular_velocity, vec3(&row[12..]));
+            let velocity = vec3(&row[9..]) + state.angular_velocity.cross(arm);
+            assert!((state.position - vec3(&row[2..]) - arm).norm() < 1e-14);
+            assert!((state.velocity - velocity).norm() < 1e-13);
+            let q = state.orientation;
+            assert!((q.conjugate() * Quat::new(row[5], row[6], row[7], row[8])).w > 1. - 1e-15);
+            let omega = q.rotate(Vec3::Y).dot(state.angular_velocity);
+            assert!((state.omega - omega).abs() < 1e-12);
             let r = world.tire_report(wheel).unwrap();
             assert_eq!(r.frame.is_some(), row[15] == 1., "step {}", row[1]);
             contacts += usize::from(r.frame.is_some());
@@ -174,6 +185,9 @@ fn reports_and_states_match_the_compiled_tires() {
         }
         assert!((15..40).contains(&contacts), "{contacts}");
     }
+    // The default force is zero, as the initializers of the C++ structure.
+    let none = TerrainForce::default();
+    assert_eq!([none.force, none.point, none.moment], [Vec3::ZERO; 3]);
     eprintln!("largest relative errors {worst:?}");
 }
 

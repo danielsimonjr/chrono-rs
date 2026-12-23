@@ -88,6 +88,8 @@ phys-camera.csv	phys-camera		phys-camera.csv
 driveline-initial.csv	driveline-initial		initial.csv
 pitman-solvers.csv	pitman-solvers		pitman-solvers.csv
 vehicle-path.csv	vehicle-path		cpp.csv
+driver-outputs.csv	driver-outputs		outputs.csv
+terrain-functors.csv	driver-outputs		functors.csv
 vehicle-speed-controller.csv	vehicle-speed-controller		cpp.csv
 vehicle-data-driver.csv	vehicle-data-driver		cpp.csv
 interactive-driver.csv	interactive-driver		cpp.csv

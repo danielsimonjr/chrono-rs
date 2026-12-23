@@ -3406,9 +3406,20 @@ cases.
 - `createAdaptiveSpeedController(source, {gains})` keeps a time gap to the
   vehicle ahead. `advance(frame, {targetSpeed, followingTime, minDistance,
   distance}, dt)` returns the unclamped output and the forward speed.
+- `createPathController` and `createAdaptiveSpeedController` collect data as
+  `createSpeedController` does. A steering row holds the time, the target and
+  the sentinel point. In Rust use `controller::RecordedSteering` and the
+  `driver::DataLog` of each controller.
+- `driverPathLine(source, name, path, {color})` returns the line that the path
+  drivers draw and the PovRay text of `ExportPathPovray`. In Rust use
+  `driver::DriverPathLine`.
+- `withTerrainFunctors(terrain, {height, point, normal, friction})` replaces
+  parts of the query of a rigid terrain, as the functors that `ChTerrain`
+  registers. In Rust use `vehicle_core::TerrainFunctors`.
 - `createAccDriver(source, path, options)` joins the PID path steering and the
   adaptive speed controller. `set({...})` changes the target speed, the time
   gap, the minimum distance and the distance to the vehicle ahead.
+  `configure({...})` sets the gains of its two controllers.
 - `createClosedLoopDriver(source, path, {controller: {type, ...}})` uses
   one of the four controllers above in place of the PID steering.
 - `createAiDriver(source, gains)` gives pedals from a commanded acceleration.

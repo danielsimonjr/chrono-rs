@@ -46,6 +46,20 @@ for (const [kind, text] of texts.entries()) {
     assert.equal(world.tireStep(wheel), 4e-4);
     for (const row of rows.filter(r => r.length === 35 && r[0] === kind)) {
         setState(world, spindle, row.slice(2, 15));
+        const state = world.wheelState(wheel);
+        state.orientation.forEach((x, i) => assert.ok(Math.abs(x - row[5 + i]) < 1e-15));
+        const [qw, qx, qy, qz] = state.orientation;
+        const axis = [2 * (qx * qy - qw * qz), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz + qw * qx)];
+        const omega = axis.reduce((sum, a, i) => sum + a * state.angularVelocity[i], 0);
+        assert.ok(Math.abs(state.omega - omega) < 1e-12);
+        // The wheel centre is 0.1 m along the spindle Y axis.
+        const w = row.slice(12, 15), v = row.slice(9, 12);
+        const turn = [w[1] * axis[2] - w[2] * axis[1], w[2] * axis[0] - w[0] * axis[2], w[0] * axis[1] - w[1] * axis[0]];
+        assert.deepEqual(state.angularVelocity, w);
+        for (let i = 0; i < 3; i++) {
+            assert.ok(Math.abs(state.position[i] - row[2 + i] - 0.1 * axis[i]) < 1e-14);
+            assert.ok(Math.abs(state.velocity[i] - v[i] - 0.1 * turn[i]) < 1e-13);
+        }
         const r = world.tireReport(wheel);
         assert.equal(r.frame !== null, row[15] === 1);
         world.step(2e-3);

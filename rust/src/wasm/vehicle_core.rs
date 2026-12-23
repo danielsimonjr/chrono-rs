@@ -2,14 +2,16 @@
 //! Stateless operations of [crate::vehicle_core] on the shared value buffer.
 use super::geometry::{DATA, INPUT};
 use crate::{
+    driveline::track::flag,
     kinematics::MovingFrame,
     math::{Frame, Quat, Vec3},
     mbd_matrix::{Matrix, Matrix33},
     powertrain::DriveMode,
     vehicle_core::{
-        extract_part_tag, extract_vehicle_tag, generate_tag, transform_inertia_matrix, BaseTerrain,
-        ChassisKinematics, DriverCommands, GearBox, InertiaSum, PartInertia, ShiftEvent, ShiftMode,
-        TransmissionKind, WorldFrame, LOG_HEADER, MAX_FORWARD_GEARS,
+        collision_family, extract_part_tag, extract_vehicle_tag, generate_tag, part_tag,
+        transform_inertia_matrix, BaseTerrain, ChassisKinematics, DriverCommands, GearBox,
+        InertiaSum, PartInertia, ShiftEvent, ShiftMode, TransmissionKind, WorldFrame, LOG_HEADER,
+        MAX_FORWARD_GEARS,
     },
 };
 use std::cell::RefCell;
@@ -111,6 +113,53 @@ fn operation(op: u32, d: &[f64]) -> Option<Vec<f64>> {
                 out.extend([sum.weighted_com.x, sum.weighted_com.y, sum.weighted_com.z]);
                 out.extend(sum.inertia.0.as_flattened());
             }
+            Some(out)
+        }
+        // The constants of ChSubsysDefs.h: VehiclePartTag, TrackedCollisionFlag and
+        // VehicleCollisionFamily, in the order of the header.
+        (5, []) => {
+            let tags = [
+                part_tag::CHASSIS,
+                part_tag::CHASSIS_REAR,
+                part_tag::SUBCHASSIS,
+                part_tag::SUSPENSION,
+                part_tag::STEERING,
+                part_tag::ANTIROLLBAR,
+                part_tag::WHEEL,
+                part_tag::TIRE,
+                part_tag::SPROCKET,
+                part_tag::IDLER,
+                part_tag::TRACK_WHEEL,
+                part_tag::SHOE,
+                part_tag::TRACK_SUSPENSION,
+            ];
+            let flags = [
+                flag::NONE,
+                flag::CHASSIS,
+                flag::SPROCKET_LEFT,
+                flag::SPROCKET_RIGHT,
+                flag::IDLER_LEFT,
+                flag::IDLER_RIGHT,
+                flag::WHEELS_LEFT,
+                flag::WHEELS_RIGHT,
+                flag::SHOES_LEFT,
+                flag::SHOES_RIGHT,
+                flag::ROLLERS_LEFT,
+                flag::ROLLERS_RIGHT,
+                flag::ALL,
+            ];
+            let families = [
+                collision_family::CHASSIS,
+                collision_family::TIRE,
+                collision_family::WHEEL,
+                collision_family::IDLER,
+                collision_family::TRACK_WHEEL,
+                collision_family::ROLLER,
+                collision_family::SHOE,
+            ];
+            let mut out: Vec<f64> = tags.map(f64::from).to_vec();
+            out.extend(flags.map(f64::from));
+            out.extend(families.map(f64::from));
             Some(out)
         }
         // ChWorldFrame and the base ChTerrain: kind (0 ISO, 1 Y up, 2 a

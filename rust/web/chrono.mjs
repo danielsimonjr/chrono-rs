@@ -10739,6 +10739,20 @@ export async function createVehicleCore(source) {
     };
     return {
         // VehicleObjTag::Generate, with the tags it decodes to.
+        // The constants of ChSubsysDefs.h by name: { partTag, collisionFlag, collisionFamily, side, wheelLocation }.
+        constants() {
+            const v = run(5, []);
+            const named = names => Object.fromEntries(names.split(" ").map(name => [name, v.shift()]));
+            return {
+                partTag: named("CHASSIS CHASSIS_REAR SUBCHASSIS SUSPENSION STEERING ANTIROLLBAR WHEEL TIRE SPROCKET IDLER " +
+                    "TRACK_WHEEL SHOE TRACK_SUSPENSION"),
+                collisionFlag: named("NONE CHASSIS SPROCKET_LEFT SPROCKET_RIGHT IDLER_LEFT IDLER_RIGHT WHEELS_LEFT " +
+                    "WHEELS_RIGHT SHOES_LEFT SHOES_RIGHT ROLLERS_LEFT ROLLERS_RIGHT ALL"),
+                collisionFamily: named("CHASSIS TIRE WHEEL IDLER TRACK_WHEEL ROLLER SHOE"),
+                side: { LEFT: 0, RIGHT: 1 },
+                wheelLocation: { SINGLE: 0, INNER: 1, OUTER: 2 },
+            };
+        },
         generateTag(vehicleTag, partTag) {
             const [tag, vehicle, part] = run(0, [tag16(vehicleTag), tag16(partTag)]);
             return { tag, vehicle, part };
@@ -11674,6 +11688,27 @@ export async function createRigidTerrain(source, options = {}) {
             const [hit, height, px, py, pz, nx, ny, nz, friction] =
                 geometryResult(wasm, wasm.rigid_terrain_query(...vector(location)));
             return { hit: hit === 1, height, point: [px, py, pz], normal: [nx, ny, nz], friction };
+        },
+    };
+}
+
+// The functors that ChTerrain registers for the terrain classes that use them (RigidTerrain). `functors` holds any of
+// height(location), point(location), normal(location) and friction(location); each replaces its part of the properties
+// { height, point, normal, friction } of `terrain.query(location)`, also where the terrain has no surface.
+export function withTerrainFunctors(terrain, functors) {
+    const names = ["height", "point", "normal", "friction"];
+    check(typeof terrain?.query === "function" && functors && typeof functors === "object" &&
+        Object.entries(functors).every(([k, f]) => names.includes(k) && typeof f === "function"));
+    return {
+        query(location) {
+            const at = vector(location);
+            const result = { ...terrain.query(at) };
+            for (const [k, f] of Object.entries(functors)) {
+                const value = f([...at]);
+                if (k === "height" || k === "friction") check(Number.isFinite(value));
+                result[k] = k === "height" || k === "friction" ? value : vector(value);
+            }
+            return result;
         },
     };
 }
@@ -19411,11 +19446,33 @@ function initPathController(wasm, text, options) {
     check(wasm.path_controller_init(spec.kind, closed, rear, json !== undefined));
 }
 
+// StartDataCollection, StopDataCollection, IsDataCollectionEnabled, IsDataAvailable and WriteOutputFile of the steering
+// and speed controllers. `outputText` is null when data collection never started. A log keeps 2^17 rows.
+function dataCollection(wasm, collect, output) {
+    const state = op => {
+        const flags = collect(op);
+        check(flags >= 0);
+        return flags;
+    };
+    return {
+        startDataCollection() { state(1); },
+        stopDataCollection() { state(0); },
+        isDataCollectionEnabled() { return (state(2) & 1) === 1; },
+        isDataAvailable() { return (state(2) & 2) === 2; },
+        outputText() {
+            const n = output();
+            return n === 0 ? null : n === 1 ? "" : pathString(wasm, n - 1);
+        },
+    };
+}
+
 export async function createPathController(source, path, options) {
     const { json } = options ?? {};
     const wasm = await geometryInput(source, json === undefined ? path : `${json}\0${path}`);
     initPathController(wasm, path, options);
     return {
+        // The log rows: time, target xyz, sentinel xyz.
+        ...dataCollection(wasm, wasm.path_controller_collect, wasm.path_controller_output),
         trackedSegment() {
             const index = wasm.path_controller_segment();
             check(index >= 0);
@@ -25438,6 +25495,8 @@ export async function createClosedLoopDriver(source, path, options = {}) {
         setTargetSpeed(speed) {
             check(Number.isFinite(speed) && wasm.closed_loop_target(speed));
         },
+        // SetThresholdThrottle: above this throttle (0.2 at the start) a slow-down lowers the throttle, below it brakes.
+        setThrottleThreshold(value) { check(Number.isFinite(value) && wasm.closed_loop_threshold(value)); },
         reset(frame) {
             writeVectors(wasm, wasm.mesh_values, referencePose(frame));
             check(wasm.closed_loop_reset());
@@ -25566,10 +25625,13 @@ export async function createAdaptiveSpeedController(source, options = {}) {
             writeVectors(wasm, wasm.mesh_values, drivingFrame(frame), vector(frame.velocity));
             check(wasm.adaptive_speed_reset());
         },
-        advance(frame, { targetSpeed, followingTime, minDistance, distance }, dt) {
-            check([targetSpeed, followingTime, minDistance, distance, dt].every(Number.isFinite));
+        // The log rows: time, target speed, forward speed.
+        ...dataCollection(wasm, op => wasm.adaptive_speed_collect(false, op), () => wasm.adaptive_speed_output(false)),
+        // `time` is used only by the log.
+        advance(frame, { targetSpeed, followingTime, minDistance, distance }, dt, time = 0) {
+            check([targetSpeed, followingTime, minDistance, distance, dt, time].every(Number.isFinite));
             writeVectors(wasm, wasm.mesh_values, drivingFrame(frame), vector(frame.velocity));
-            const n = wasm.adaptive_speed_advance(targetSpeed, followingTime, minDistance, distance, dt);
+            const n = wasm.adaptive_speed_advance(targetSpeed, followingTime, minDistance, distance, time, dt);
             check(n === 2);
             const [output, speed] = geometryResult(wasm, n);
             return { output, speed };
@@ -25602,6 +25664,14 @@ export async function createAccDriver(source, path, options = {}) {
             check([t, g, m, d].every(Number.isFinite) && wasm.acc_driver_set(t, g, m, d));
             current = { targetSpeed: t, followingTime: g, minDistance: m, distance: d };
         },
+        // GetSteeringController and GetSpeedController: replace their gains, the look-ahead distance (m) and the
+        // throttle threshold (SetThresholdThrottle).
+        configure({ steeringGains, lookahead, speedGains, throttleThreshold = 0.2 }) {
+            check([lookahead, throttleThreshold].every(Number.isFinite));
+            check(wasm.acc_driver_configure(...vector(steeringGains), lookahead, ...vector(speedGains), throttleThreshold));
+        },
+        // The data collection of the speed controller.
+        speedLog: dataCollection(wasm, op => wasm.adaptive_speed_collect(true, op), () => wasm.adaptive_speed_output(true)),
         reset(frame) {
             writeVectors(wasm, wasm.mesh_values, drivingFrame(frame), vector(frame.velocity));
             check(wasm.acc_driver_reset());
@@ -25612,6 +25682,21 @@ export async function createAccDriver(source, path, options = {}) {
             return drivingResult(Array.from(geometryResult(wasm, wasm.acc_driver_advance(time, dt))));
         },
     };
+}
+
+// The line of the followed path that ChClosedLoopDriver, ChPathFollowerACCDriver and ChHumanDriver add to the scene in
+// Initialize: { name, color, points } with two points per knot, at least 400. `povray` is the text of ExportPathPovray.
+// `color` changes the line, as SetColor of ChClosedLoopDriver does, and not the PovRay text.
+export async function driverPathLine(source, name, path, { closed = false, color = [0.8, 0.8, 0] } = {}) {
+    check(typeof name === "string" && typeof path === "string" && typeof closed === "boolean");
+    const wasm = await geometryInput(source, `${name}\0${path}`);
+    const n = wasm.driver_path_line(closed, false);
+    check(n > 0);
+    const data = geometryResult(wasm, 3 * n);
+    const points = Array.from({ length: n }, (_, i) => Array.from(data.slice(3 * i, 3 * i + 3)));
+    const size = wasm.driver_path_line(closed, true);
+    check(size > 0);
+    return { name, color: vector(color), points, povray: pathString(wasm, size) };
 }
 
 // ChAIDriver: pedals follow a commanded longitudinal acceleration. The caller
