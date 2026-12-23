@@ -185,6 +185,28 @@ const caseOptions = id => options(caseRows(id).find(r => r[0] === 1), caseRows(i
 await assert.rejects(createSphRun(module, caseOptions(2)));
 
 // Rejections leave the system unchanged: a bad step, an unknown body, a non-finite body state, a missing record.
+// The Cam-Clay patch of case 6 with the defaults of CRMTerrain (no compiled quirks), without the wheel: a move puts the
+// rear slab on the grid ahead of the front with the reset state of togrid_op, its MCC state (pcEvSv) included, and
+// leaves the other particles as they were. The compiled quirks keep the MCC state (sph_run.rs).
+{
+    const head = all.find(r => r[0] === 1 && r[1] === 6);
+    const patch = await createSphRun(module, { ...options(head, null, null, true), patch: { buffer: 0.07, shift: 0.02 } });
+    const before = patch.state();
+    assert.equal(patch.synchronize(0.2), true);
+    const after = patch.state();
+    let moved = 0;
+    after.markers.slice(0, after.fluid).forEach((m, i) => {
+        if (m.position[0] > 0.2 + 1e-9) {
+            assert.deepEqual([m.velocity, m.rho, m.pressure, m.viscosity, m.tauDiag, m.tauOff, m.mcc],
+                [[0, 0, 0], head[16], 0, head[17], [0, 0, 0], [0, 0, 0], [0, 0, 0]], `moved particle ${i}`);
+            moved++;
+        }
+    });
+    assert.equal(moved, 3 * 11 * 9);
+    assert.ok(before.markers.slice(0, before.fluid).every(m => m.mcc[0] > 0));
+    checked += 1;
+}
+
 const base = options(all.find(r => r[0] === 1 && r[1] === 3));
 const run = await createSphRun(module, base);
 const before = JSON.stringify(run.state());
