@@ -18406,6 +18406,96 @@ export async function estimateTireInertia(source, { width, aspectRatio, rimDiame
     return Array.from(geometryResult(wasm, n));
 }
 
+// Deformable FEA tire (ANCFTire, ReissnerTire, ANCFToroidalTire,
+// ReissnerToroidalTire, HMMWV_ANCFTire, HMMWV_ANCF4LumpedTire,
+// HMMWV_ReissnerTire). `tire` is a JSON text or one of "ancf-toroidal",
+// "reissner-toroidal", "hmmwv-ancf4", "hmmwv-ancf8", "hmmwv-ancf4-lumped",
+// "hmmwv-reissner". build() creates the mesh in a moving wheel frame; mass(),
+// pressure() and internalForces() follow ChMesh and the shell elements.
+const FEA_TIRE_PRESETS = ["ancf-toroidal", "reissner-toroidal", "hmmwv-ancf4", "hmmwv-ancf8",
+    "hmmwv-ancf4-lumped", "hmmwv-reissner"];
+export async function createFeaTire(source, tire) {
+    const preset = FEA_TIRE_PRESETS.indexOf(tire);
+    check(typeof tire === "string" && tire.length > 0);
+    const wasm = preset >= 0 ? await instantiate(source) : await geometryInput(source, tire);
+    check(wasm.tire_fea_load(preset >= 0 ? preset + 1 : 0));
+    const read = n => (n > 0 ? geometryResult(wasm, n) : null);
+    const NODE = 26;
+    const count = value => Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
+    return {
+        spec() {
+            const v = read(wasm.tire_fea_spec());
+            return { radius: v[0], rimRadius: v[1], width: v[2], defaultPressure: v[3],
+                shell: ["ancf4", "ancf8", "reissner"][v[4]], divisionsWidth: v[5] };
+        },
+        setDivisions(circumference, bead, sidewall, tread) {
+            check([circumference, bead, sidewall, tread].every(count));
+            return Boolean(wasm.tire_fea_set_divisions(circumference, bead, sidewall, tread));
+        },
+        setToroidal(rimRadius, height, thickness, circumference, width) {
+            check([rimRadius, height, thickness].every(Number.isFinite) && [circumference, width].every(count));
+            return Boolean(wasm.tire_fea_set_toroidal(rimRadius, height, thickness, circumference, width));
+        },
+        setLugCopies(copies) {
+            check(count(copies));
+            return Boolean(wasm.tire_fea_set_lug_copies(copies));
+        },
+        // Frame: { position, rotation [w, x, y, z], velocity, angularVelocity }. Returns the node count, 0 if refused.
+        build({ position = [0, 0, 0], rotation = [1, 0, 0, 0], velocity = [0, 0, 0], angularVelocity = [0, 0, 0] } = {},
+            compiledQuirks = false) {
+            const values = [...vector(position), ...rotation, ...vector(velocity), ...vector(angularVelocity)];
+            check(rotation.length === 4 && values.every(Number.isFinite) && typeof compiledQuirks === "boolean");
+            return wasm.tire_fea_build(...values, compiledQuirks);
+        },
+        nodes() {
+            const v = read(wasm.tire_fea_nodes());
+            if (!v) return [];
+            const out = [];
+            for (let i = 0; i < v.length; i += NODE) out.push(v.slice(i, i + NODE));
+            return out;
+        },
+        elements() {
+            const v = read(wasm.tire_fea_elements());
+            if (!v) return [];
+            const out = [];
+            for (let i = 0; i < v.length; i += 13) {
+                out.push({ region: v[i], nodes: Array.from(v.slice(i + 2, i + 2 + v[i + 1])),
+                    lengths: [v[i + 10], v[i + 11]], layers: v[i + 12] });
+            }
+            return out;
+        },
+        links() {
+            const v = read(wasm.tire_fea_links());
+            if (!v) return null;
+            const rim = Array.from(v.slice(1, 1 + v[0]));
+            const lugs = [];
+            for (let i = 1 + v[0]; i < v.length; i += 4) lugs.push(Array.from(v.slice(i, i + 4)));
+            return { rim, lugs };
+        },
+        mass(compiledQuirks = false) {
+            check(typeof compiledQuirks === "boolean");
+            const v = read(wasm.tire_fea_mass(compiledQuirks));
+            return v && { mass: v[0], com: Array.from(v.slice(1, 4)), inertia: Array.from(v.slice(4, 13)),
+                nodeMasses: v.slice(13) };
+        },
+        pressure(pressure) {
+            check(Number.isFinite(pressure));
+            return read(wasm.tire_fea_pressure(pressure));
+        },
+        // `state` holds 26 values per node, as nodes() returns them.
+        internalForces(state, compiledQuirks = false) {
+            check(Array.isArray(state) && typeof compiledQuirks === "boolean");
+            const flat = state.flatMap(n => Array.from(n));
+            check(flat.length === NODE * state.length && flat.every(Number.isFinite));
+            const offset = wasm.tire_fea_state(flat.length) >>> 0;
+            if (offset === 0) return null;
+            new Float64Array(wasm.memory.buffer, offset, flat.length).set(flat);
+            return read(wasm.tire_fea_internal(compiledQuirks));
+        },
+        memoryBytes() { return wasm.memory.buffer.byteLength; },
+    };
+}
+
 // Isolated in-process imposed-slip rig. Sample once, then advance the prescribed
 // +X spindle motion by dt seconds. Loads on the road are at the contact point.
 export async function createSlipRig(source, tireJSON, options) {

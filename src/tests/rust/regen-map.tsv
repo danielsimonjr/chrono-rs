@@ -675,6 +675,7 @@ tire-rigid.csv	tire-rigid		rigid.csv
 tire-sweep.csv	tire-sweep		cpp.csv
 tire-tmeasy.csv	tire-tmeasy		cpp.csv
 tire-estimate-inertia.csv	tire-estimate-inertia		cpp.csv
+tire-fea.csv	tire-fea		tire-fea.csv
 tire-tmsimple.csv	tire-handling		tmsimple.csv
 track-bds.csv	track-drive	?	-
 track-belt.csv	track-drive	?	-

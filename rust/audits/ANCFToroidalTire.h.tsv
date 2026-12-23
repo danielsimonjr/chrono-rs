@@ -1,0 +1,18 @@
+name	line	rust	js	evidence
+ANCFToroidalTire()	32	rust/src/tire_fea.rs TireSpec::ancf_toroidal	createFeaTire	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Tire 2.
+~ANCFToroidalTire()	33	rust/src/tire_fea.rs drop	createFeaTire	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Automatic cleanup.
+GetRadius()	35	rust/src/tire_fea.rs TireSpec::tire_radius	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
+GetRimRadius()	36	rust/src/tire_fea.rs TireSpec::rim_radius	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
+GetWidth()	37	rust/src/tire_fea.rs TireSpec::width	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
+GetDefaultPressure()	38	rust/src/tire_fea.rs TireSpec::default_pressure	createFeaTire spec	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Summary row.
+GetConnectedNodes()	39	rust/src/tire_fea/mesh.rs TireMesh::rim_nodes	createFeaTire links	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Rim node indices in C++ order.
+SetRimRadius()	41	rust/src/tire_fea.rs TireSpec::set_toroidal	createFeaTire setToroidal	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Tires 2 and 4.
+SetHeight()	42	rust/src/tire_fea.rs TireSpec::set_toroidal	createFeaTire setToroidal	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Tires 2 and 4.
+SetThickness()	43	rust/src/tire_fea.rs TireSpec::set_toroidal	createFeaTire setToroidal	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Tires 2 and 4.
+SetDivCircumference()	45	rust/src/tire_fea.rs TireSpec::set_toroidal	createFeaTire setToroidal	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Tires 2 and 4.
+SetDivWidth()	46	rust/src/tire_fea.rs TireSpec::set_toroidal	createFeaTire setToroidal	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Tires 2 and 4.
+SetContactMaterial()	48	missing — no contact surface	missing	missing
+SetDefaultPressure()	50	missing — set TireSpec::default_pressure	missing	missing
+SetAlpha()	51	rust/src/tire_fea.rs TireSpec::alpha	missing	rust/src/tire_fea/tests.rs — Public field.
+CreateMesh()	52	rust/src/tire_fea/mesh.rs build	createFeaTire build	rust/tests/tire_fea.rs + rust/tests/tire_fea.mjs — Nodes, elements, layers and lengths.
+CreateContactMaterial()	55	rust/src/tire_fea/json.rs document	missing	rust/src/tire_fea/tests.rs — Read with the chassis contact reader; the SMC material is not created.
