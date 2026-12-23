@@ -10,7 +10,7 @@ mod descriptor;
 mod link;
 pub use link::DistanceLink;
 
-/// A signed distance gap and its sparse velocity Jacobian. Fixed bodies
+/// A signed distance gap and its sparse velocity Jacobian. Inactive bodies
 /// contribute to the current distance but have no columns.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DistanceRow {
@@ -97,7 +97,7 @@ impl System {
             .bodies
             .iter()
             .map(|b| {
-                if b.fixed {
+                if !b.is_active() {
                     None
                 } else {
                     next += 1;

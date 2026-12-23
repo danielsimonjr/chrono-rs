@@ -1,5 +1,5 @@
 use chrono_rs::{
-    descriptor::{DescriptorRow, KrmBlock, SystemDescriptor},
+    descriptor::{ConstraintFlags, ConstraintMode, DescriptorRow, KrmBlock, SystemDescriptor},
     variables::Variables,
 };
 
@@ -43,9 +43,15 @@ fn reinsert_and_average_friction_diagonals() {
             let id = insertion.insert_constraint(DescriptorRow {
                 variables: ids,
                 jacobian: [vec![1. + 0.25 * z, 1. - 0.5 * z], vec![-0.5 - z]],
-                compliance: z / 32.,
-                disabled: j == 8 && i % 2 == 1,
-                unilateral: j == 4,
+                flags: ConstraintFlags::valid()
+                    .with_mode(if j == 4 {
+                        ConstraintMode::Unilateral
+                    } else {
+                        ConstraintMode::Lock
+                    })
+                    .with_disabled(j == 8 && i % 2 == 1)
+                    .with_compliance(z / 32.)
+                    .unwrap(),
                 ..Default::default()
             });
             assert_eq!(id, j);
@@ -96,8 +102,10 @@ fn validate_before_replacement_and_use_compact_offsets() {
         stage.insert_constraint(DescriptorRow {
             variables: [0, 1],
             jacobian: [vec![1.], vec![0.]],
-            compliance: j as f64,
-            disabled: j == 0,
+            flags: ConstraintFlags::valid()
+                .with_disabled(j == 0)
+                .with_compliance(j as f64)
+                .unwrap(),
             ..Default::default()
         });
     }

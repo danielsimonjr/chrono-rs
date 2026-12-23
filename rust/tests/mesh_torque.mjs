@@ -2,6 +2,13 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createSystem } from "../web/chrono.mjs";
 
+// The generator of this scene uses no envelope unless a case sets one.
+function addSharp(world, spec = {}) {
+    const id = world.addBody(spec);
+    world.setCollisionEnvelope(id, 0);
+    return id;
+}
+
 const wasm = new WebAssembly.Module(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const rows = (await readFile(new URL("mesh-torque.csv", import.meta.url), "utf8"))
@@ -20,7 +27,7 @@ async function setup(reverse) {
     world.setJointSolver("bb-contact");
     world.setNsc({ friction: .0625, restitution: 0, recovery: 1, maxRecoverySpeed: .002 });
     for (const lower of [!reverse, reverse]) {
-        const id = world.addBody(lower ? plateBody : tipBody);
+        const id = addSharp(world, lower ? plateBody : tipBody);
         world.setVelocity(id, lower ? [-.05,.1,0] : [.1,.02,-.125]);
         world.setAngularVelocity(id, lower ? [-.125,.25,-.5] : [.5,1,2]);
     }
@@ -89,11 +96,11 @@ const world = await createSystem(wasm);
 const before = world.checkpoint();
 for (const bad of [{ inertiaXY: [0,0,0] }, { mesh: tipBody.mesh, inertiaXY: [0,0,0] },
     ...[[0,0], [0,0,0,0], [0,NaN,0], [0,0,5], null].map(inertiaXY => ({ ...tipBody, inertiaXY }))]) {
-    assert.throws(() => world.addBody(bad), RangeError);
+    assert.throws(() => addSharp(world, bad), RangeError);
     assert.deepEqual(world.checkpoint(), before);
 }
-assert.equal(world.addBody(tipBody), 0);
-assert.equal(world.addBody({ ...plateBody, fixed: true }), 1);
+assert.equal(addSharp(world, tipBody), 0);
+assert.equal(addSharp(world, { ...plateBody, fixed: true }), 1);
 world.setJointSolver("bb-contact");
 world.setMeshContactMode("scalar");
 world.setNsc({});

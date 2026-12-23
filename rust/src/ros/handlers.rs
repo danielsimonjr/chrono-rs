@@ -12,7 +12,7 @@
 //! subscribes (camera, lidar) takes the subscriber count of the topic.
 
 use super::message::{Decoded, FieldError, MessageBuilder, Schema};
-use super::{stamp, valid_frame, Clock, Reading};
+use super::{manager::RosHandler, stamp, valid_frame, Clock, Reading};
 use crate::math::Vec3;
 use crate::net::{NetError, Node, Qos};
 
@@ -487,6 +487,11 @@ impl CameraHandler {
         })
     }
 
+    /// The topic, for ChROSPublisher::GetSubscriptionCount of the caller.
+    pub fn topic(&self) -> &str {
+        &self.topic
+    }
+
     /// `rgba` is `width * height * 4` bytes, or `None` before the first frame.
     /// Nothing is built when the topic has no subscriber.
     pub fn advance(
@@ -610,6 +615,11 @@ impl LidarHandler {
     }
 
     /// Point cloud: `xyzi` holds `width * height` points of four float32 values.
+    /// The topic, for ChROSPublisher::GetSubscriptionCount of the caller.
+    pub fn topic(&self) -> &str {
+        &self.topic
+    }
+
     pub fn advance_cloud(
         &mut self,
         time: f64,
@@ -704,6 +714,7 @@ pub struct RobotModelHandler {
     topic: String,
     model: String,
     published: bool,
+    ticks: u64,
 }
 
 impl RobotModelHandler {
@@ -712,10 +723,13 @@ impl RobotModelHandler {
             topic: topic.to_owned(),
             model: model.to_owned(),
             published: false,
+            ticks: 0,
         }
     }
 
+    /// Each call is a tick, as the rate 0 of the C++ class ticks every step.
     pub fn advance(&mut self) -> Result<Option<Publication>, HandlerError> {
+        self.ticks = self.ticks.checked_add(1).ok_or(HandlerError::Overflow)?;
         if self.published {
             return Ok(None);
         }
@@ -909,4 +923,66 @@ pub fn viper_message(
     m.set_f64("no_load_speed.speed", no_load.0)?;
     m.set_u64("no_load_speed.wheel_id", no_load.1.into())?;
     m.encode()
+}
+
+// ChROSHandler::GetUpdateRate and GetTickCount of every handler.
+macro_rules! rate_clock_handler {
+    ($($handler:ty),*) => {$(
+        impl RosHandler for $handler {
+            fn update_rate(&self) -> f64 {
+                self.clock.rate
+            }
+            fn tick_count(&self) -> u64 {
+                self.clock.ticks
+            }
+        }
+    )*};
+}
+rate_clock_handler!(
+    ClockHandler,
+    BodyHandler,
+    TfHandler,
+    SensorHandler,
+    GpsHandler,
+    CameraHandler,
+    LidarHandler
+);
+
+impl RosHandler for RobotModelHandler {
+    fn update_rate(&self) -> f64 {
+        0.
+    }
+    fn tick_count(&self) -> u64 {
+        self.ticks
+    }
+}
+
+impl RosHandler for DriverInputsHandler {
+    fn update_rate(&self) -> f64 {
+        self.clock.rate
+    }
+    fn tick_count(&self) -> u64 {
+        self.clock.ticks
+    }
+    fn subscription(&self) -> Option<&str> {
+        Some(self.topic())
+    }
+    fn receive(&mut self, bytes: &[u8]) -> Result<(), HandlerError> {
+        DriverInputsHandler::receive(self, bytes)
+    }
+}
+
+impl RosHandler for ViperHandler {
+    fn update_rate(&self) -> f64 {
+        self.clock.rate
+    }
+    fn tick_count(&self) -> u64 {
+        self.clock.ticks
+    }
+    fn subscription(&self) -> Option<&str> {
+        Some(self.topic())
+    }
+    fn receive(&mut self, bytes: &[u8]) -> Result<(), HandlerError> {
+        ViperHandler::receive(self, bytes)
+    }
 }

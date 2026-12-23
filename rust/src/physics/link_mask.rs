@@ -90,6 +90,30 @@ impl PartialEq for ConstraintFlags {
 }
 
 impl ConstraintFlags {
+    /// A LOCK row whose variables are set: `ChConstraintTwo::SetVariables` calls `SetValid(true)`.
+    pub fn valid() -> Self {
+        let mut flags = Self::default();
+        flags.set_valid(true);
+        flags
+    }
+
+    /// `SetMode` on a copy.
+    pub fn with_mode(mut self, mode: ConstraintMode) -> Self {
+        self.set_mode(mode);
+        self
+    }
+
+    /// `SetDisabled` on a copy.
+    pub fn with_disabled(mut self, on: bool) -> Self {
+        self.set_disabled(on);
+        self
+    }
+
+    /// `SetComplianceTerm` on a copy, or None for a negative or non-finite term.
+    pub fn with_compliance(mut self, cfm: f64) -> Option<Self> {
+        self.set_compliance(cfm).then_some(self)
+    }
+
     fn update_active(&mut self) {
         self.active = self.valid
             && !self.disabled

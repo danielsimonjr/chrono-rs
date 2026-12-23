@@ -16,7 +16,7 @@ function scene(kind) {
     })));
     return { nodes, horizon: 3 / 16, density: 512, young: 128, damping: 0, maxStretch: 0.02,
         contact: { radius: 1 / 16, friction: 0, restitution: 0.75, bounceThreshold: dt,
-            recovery: 0, fragmentEnvelopes: [1 / 32, 1 / 128, 1 / 256] },
+            recovery: 0, fragmentEnvelopes: [1 / 32, 1 / 128, 1 / 256], compiledQuirks: true },
         obstacles: [{ type: "box", position: [0, -1 / 8, 0], lengths: [2, 1 / 4, 2] }] };
 }
 let peak = 0;

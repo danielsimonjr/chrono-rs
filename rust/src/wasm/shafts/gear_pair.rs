@@ -37,8 +37,10 @@ pub extern "C" fn shaft_compliant_state(id: usize) -> usize {
 }
 
 /// ChShaftsElasticGear between shafts `a` and `b` of the train: tooth stiffness in N/m, damping in N·s/m, radius
-/// of A in m, signed ratio and rest phase of A in rad. Returns false and adds nothing for invalid values.
+/// of A in m, signed ratio and rest phase of A in rad, and [ElasticGear::compiled_quirks]. Returns false and adds
+/// nothing for invalid values.
 #[no_mangle]
+#[allow(clippy::too_many_arguments)]
 pub extern "C" fn shaft_elastic_gear(
     a: usize,
     b: usize,
@@ -47,6 +49,7 @@ pub extern "C" fn shaft_elastic_gear(
     radius_a: f64,
     ratio: f64,
     rest: f64,
+    compiled_quirks: bool,
 ) -> bool {
     let gear = ElasticGear {
         stiffness,
@@ -54,6 +57,7 @@ pub extern "C" fn shaft_elastic_gear(
         radius_a,
         ratio,
         rest,
+        compiled_quirks,
     };
     TRAIN.with_borrow_mut(|train| {
         let Some(link) = Link::elastic_gear(a, b, gear, &train.shafts) else {
@@ -81,6 +85,7 @@ pub extern "C" fn shaft_elastic_gear_state(id: usize, radius_a: f64) -> usize {
                 radius_a,
                 ratio,
                 rest: 0.,
+                compiled_quirks: false,
             };
             let force =
                 (radius_a.is_finite() && radius_a > 0.).then(|| gear.contact_force(state))??;

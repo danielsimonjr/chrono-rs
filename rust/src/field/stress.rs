@@ -2,7 +2,9 @@
 //! ChMaterial3DStress with its hyperelastic subclasses
 //! ChMaterial3DStressStVenant, ChMaterial3DStressNeoHookean and
 //! ChMaterial3DStressOgden, the viscous ChMaterial3DStressViscoLinear and
-//! ChMaterial3DStressViscoNewton, and the sum ChMaterial3DStressParallel.
+//! ChMaterial3DStressViscoNewton, the sum ChMaterial3DStressParallel, and
+//! in [plastic] a von Mises material whose history lives in the data of
+//! each integration point.
 //!
 //! Every material maps the deformation gradient F (and, for the viscous
 //! laws, the spatial velocity gradient l = dF/dt F⁻¹, in 1/s) to the second
@@ -14,6 +16,9 @@
 
 use crate::eigen3::symmetric_eigen;
 use crate::hexa::Matrix3;
+
+pub mod plastic;
+pub use plastic::VonMisesPlastic;
 
 /// Symmetric tensor in Voigt order `[xx, yy, zz, yz, xz, xy]`.
 pub type Voigt = [f64; 6];
@@ -610,6 +615,9 @@ pub enum StressMaterial {
     /// ChMaterial3DStressParallel: the sum of two materials. Its own density
     /// stays independent of the parts, as in the class.
     Parallel(Box<StressMaterial>, Box<StressMaterial>, f64),
+    /// Von Mises plasticity with its plastic strain in the point data; see
+    /// [plastic].
+    Plastic(VonMisesPlastic),
 }
 
 impl StressMaterial {
@@ -639,6 +647,7 @@ impl StressMaterial {
     pub fn density(&self) -> f64 {
         match self {
             Self::StVenant(e) | Self::NeoHookean(e) => e.density(),
+            Self::Plastic(p) => p.elastic().density(),
             Self::Ogden(o) => o.density(),
             Self::ViscoLinear(v) | Self::ViscoNewton(v) => v.density(),
             Self::Parallel(_, _, density) => *density,
@@ -650,6 +659,7 @@ impl StressMaterial {
     pub fn set_density(&mut self, density: f64) -> Result<(), Error> {
         match self {
             Self::StVenant(e) | Self::NeoHookean(e) => e.set_density(density),
+            Self::Plastic(p) => p.elastic_mut().set_density(density),
             Self::Ogden(o) => o.set_density(density),
             Self::ViscoLinear(v) | Self::ViscoNewton(v) => v.set_density(density),
             Self::Parallel(_, _, d) => {
@@ -678,14 +688,54 @@ impl StressMaterial {
     }
 
     /// ComputeStress: second Piola–Kirchhoff stress in Pa. `l` is needed
-    /// only when [Self::needs_velocity_gradient] holds.
+    /// only when [Self::needs_velocity_gradient] holds. A material with
+    /// point data starts from an empty history.
     pub fn stress(&self, f: &Matrix3, l: Option<&Matrix3>) -> Result<Voigt, Error> {
+        let width = self.point_width();
+        self.stress_at(f, l, &vec![0.; width], &mut vec![0.; width])
+    }
+
+    /// Values of the point data that CreateMaterialPointData gives one
+    /// integration point: those of each plastic part, in the order A then B
+    /// of the parallel sums. Zero when the material keeps no history.
+    pub fn point_width(&self) -> usize {
+        match self {
+            Self::Plastic(_) => plastic::PLASTIC_WIDTH,
+            Self::Parallel(a, b, _) => a.point_width() + b.point_width(),
+            _ => 0,
+        }
+    }
+
+    /// ComputeStress with the committed point data of one integration
+    /// point; writes the trial data that ComputeUpdateEndStep would commit.
+    /// Both slices hold [Self::point_width] values. On error `trial` is
+    /// unspecified.
+    pub fn stress_at(
+        &self,
+        f: &Matrix3,
+        l: Option<&Matrix3>,
+        committed: &[f64],
+        trial: &mut [f64],
+    ) -> Result<Voigt, Error> {
+        let width = self.point_width();
+        if committed.len() != width || trial.len() != width {
+            return Err(Error::InvalidParameter);
+        }
         check_gradient(f)?;
         match self {
             Self::ViscoLinear(v) => Ok(v.linear_stress(f, self.velocity(l)?)),
             Self::ViscoNewton(v) => v.newton_stress(f, self.velocity(l)?),
+            Self::Plastic(p) => {
+                let (s, t) = p.stress(&mul(&transpose(f), f), committed)?;
+                trial.copy_from_slice(&t);
+                Ok(s)
+            }
             Self::Parallel(a, b, _) => {
-                let (sa, sb) = (a.stress(f, l)?, b.stress(f, l)?);
+                let n = a.point_width();
+                let (ca, cb) = committed.split_at(n);
+                let (ta, tb) = trial.split_at_mut(n);
+                let sa = a.stress_at(f, l, ca, ta)?;
+                let sb = b.stress_at(f, l, cb, tb)?;
                 Ok(std::array::from_fn(|i| sa[i] + sb[i]))
             }
             _ => self.elastic_stress(&mul(&transpose(f), f)),
@@ -719,6 +769,7 @@ impl StressMaterial {
                 self.velocity(l)?;
                 Ok((zero, v.newton_tangent(f)?))
             }
+            Self::Plastic(p) => Ok((p.tangent(), zero)),
             Self::Parallel(a, b, _) => {
                 let ((ca, da), (cb, db)) = (a.tangent(f, l)?, b.tangent(f, l)?);
                 let sum = |x: Modulus, y: Modulus| {

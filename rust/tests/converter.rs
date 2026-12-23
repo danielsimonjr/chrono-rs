@@ -152,7 +152,8 @@ fn port_ids_and_curve_values_are_checked_even_for_unused_knots() {
         };
         assert!(tc.evaluate(&shafts).is_none());
     }
-    // ChFunctionInterp takes points outside the speed ratios 0 to 1; the converter reads the map only between them.
+    // Points outside the speed ratios 0 to 1 are valid: ChFunctionInterp takes any
+    // increasing abscissas, and FMTV_AutomaticTransmissionShafts gives its map in rad/s.
     for outside in [vec![[-0.1, 1.]], vec![[1.1, 1.]]] {
         let tc = Converter {
             capacity: outside.clone(),
@@ -163,6 +164,8 @@ fn port_ids_and_curve_values_are_checked_even_for_unused_knots() {
     }
     for bad in [
         vec![],
+        vec![[-1., -2.], [0.5, 1.]],
+        vec![[0., 1.], [1.5, -1.]],
         vec![[0., 1.], [0., 2.]],
         vec![[0., 1.], [0.9, 1.], [0.8, 2.]],
         vec![[f64::NAN, 2.]],

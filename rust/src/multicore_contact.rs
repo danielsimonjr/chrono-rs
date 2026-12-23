@@ -5,11 +5,13 @@
 //! present, then N torque triples (spin, roll-U, roll-V) where present.
 
 pub mod constraints;
+pub mod fluid_kernels;
 pub mod settings;
 pub mod sliding;
 pub mod smc;
 pub mod solver;
 pub mod spheres;
+pub mod system;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {

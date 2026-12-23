@@ -1,0 +1,31 @@
+name	line	rust	js	evidence
+UAZBUS_SAE()	46	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds	missing	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds
+UAZBUS_SAE(ChSystem* system)	47	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds	missing	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds
+~UAZBUS_SAE()	49	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds	missing	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds
+SetContactMethod(ChContactMethod val)	51	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds	missing	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds
+SetCollisionSystemType(ChCollisionSystem::Type collsys_type)	52	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds	missing	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds
+SetChassisFixed(bool val)	54	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds	missing	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds
+SetChassisCollisionType(CollisionType val)	55	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds	missing	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds
+SetTireType(TireModelType val)	57	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds	missing	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds
+SetTireCollisionType(ChTire::CollisionType collision_type)	58	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds	missing	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds
+SetInitPosition(const ChCoordsys<>& pos)	62	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds	missing	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds
+SetInitFwdVel(double fwdVel)	63	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds	missing	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds
+SetInitWheelAngVel(const std::vector<double>& omega)	64	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds	missing	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds
+SetTireStepSize(double step_size)	66	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds	missing	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds
+GetSystem()	68	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds	missing	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds
+GetVehicle()	69	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds	missing	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds
+GetChassis()	70	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds	missing	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds
+GetChassisBody()	71	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds	missing	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds
+Initialize()	73	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds	missing	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds
+LockAxleDifferential(int axle, bool lock)	75	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds	missing	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds
+LockCentralDifferential(int which, bool lock)	76	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds	missing	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds
+SetAerodynamicDrag(double Cd, double area, double air_density)	78	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds	missing	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds
+SetChassisVisualizationType(VisualizationType vis)	80	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds	missing	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds
+SetSuspensionVisualizationType(VisualizationType vis)	81	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds	missing	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds
+SetSteeringVisualizationType(VisualizationType vis)	82	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds	missing	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds
+SetWheelVisualizationType(VisualizationType vis)	83	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds	missing	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds
+SetTireVisualizationType(VisualizationType vis)	84	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds	missing	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds
+Synchronize(double time, const DriverInputs& driver_inputs, const ChTerrain& terrain)	86	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds	missing	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds
+Advance(double step)	87	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds	missing	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds
+LogHardpointLocations()	89	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds	missing	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds
+DebugLog(int what)	90	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds	missing	missing — a wrapper of UAZBUS_SAEVehicle, which no table holds

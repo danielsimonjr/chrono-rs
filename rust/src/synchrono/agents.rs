@@ -4,7 +4,7 @@
 //! ([StateAgent::set_state], [ScmTerrainAgent::record]). Keep a handle to an
 //! agent that a [SynChronoManager](super::manager::SynChronoManager) owns with
 //! `Rc<RefCell<_>>`, which is an [Agent] too.
-use super::manager::Agent;
+use super::manager::{Agent, AGENT_START_KEY};
 use super::messages::{AgentKey, Envelope, NodeLevel, Payload, ScmState};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -14,6 +14,7 @@ use std::rc::Rc;
 #[derive(Clone, Debug, PartialEq)]
 pub struct StateAgent {
     key: AgentKey,
+    source: AgentKey,
     description: Payload,
     state: Payload,
 }
@@ -38,7 +39,8 @@ impl StateAgent {
             _ => return None,
         };
         Some(Self {
-            key: AgentKey::default(),
+            key: AGENT_START_KEY,
+            source: AgentKey::default(),
             description,
             state,
         })
@@ -54,6 +56,7 @@ impl StateAgent {
         true
     }
 
+    /// SynAgent::GetKey.
     pub fn key(&self) -> AgentKey {
         self.key
     }
@@ -68,7 +71,7 @@ impl StateAgent {
 
     fn envelope(&self, payload: &Payload) -> Envelope {
         Envelope {
-            source: self.key,
+            source: self.source,
             destination: AgentKey::default(),
             payload: payload.clone(),
         }
@@ -79,6 +82,11 @@ impl Agent for StateAgent {
     /// SetKey: the description and the state carry the key.
     fn set_key(&mut self, key: AgentKey) {
         self.key = key;
+        self.source = key;
+    }
+
+    fn key(&self) -> AgentKey {
+        self.key
     }
 
     fn gather_messages(&mut self, out: &mut Vec<Envelope>) {
@@ -99,16 +107,33 @@ impl Agent for StateAgent {
 /// [record](Self::record) after every terrain step to keep them all, or only
 /// at the heartbeat for the compiled behaviour. The message lists the nodes
 /// in (x, y) order; the C++ order is that of an `unordered_map`.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ScmTerrainAgent {
     key: AgentKey,
+    source: AgentKey,
     modified: BTreeMap<(i32, i32), f64>,
     message: ScmState,
+}
+
+impl Default for ScmTerrainAgent {
+    fn default() -> Self {
+        Self {
+            key: AGENT_START_KEY,
+            source: AgentKey::default(),
+            modified: BTreeMap::new(),
+            message: ScmState::default(),
+        }
+    }
 }
 
 impl ScmTerrainAgent {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// SynAgent::GetKey.
+    pub fn key(&self) -> AgentKey {
+        self.key
     }
 
     /// The nodes that a terrain step changed, with their levels in metres.
@@ -136,7 +161,7 @@ impl ScmTerrainAgent {
 
     fn envelope(&self) -> Envelope {
         Envelope {
-            source: self.key,
+            source: self.source,
             destination: AgentKey::default(),
             payload: Payload::Scm(self.message.clone()),
         }
@@ -146,6 +171,11 @@ impl ScmTerrainAgent {
 impl Agent for ScmTerrainAgent {
     fn set_key(&mut self, key: AgentKey) {
         self.key = key;
+        self.source = key;
+    }
+
+    fn key(&self) -> AgentKey {
+        self.key
     }
 
     /// The message takes every pending change.
@@ -246,6 +276,9 @@ pub mod scm_parameters {
 impl<T: Agent> Agent for Rc<RefCell<T>> {
     fn set_key(&mut self, key: AgentKey) {
         self.borrow_mut().set_key(key);
+    }
+    fn key(&self) -> AgentKey {
+        self.borrow().key()
     }
     fn update(&mut self) {
         self.borrow_mut().update();

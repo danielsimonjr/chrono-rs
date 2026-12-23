@@ -9,7 +9,7 @@ git archive --format=tar.gz --prefix=chrono-rs/ HEAD -- \
     'data/robot/*.urdf' 'data/robot/r2d2/meshes/l_finger*.dae' \
     data/robot/robosimian/stl/robosim_sled_coll.stl 'data/robot/robosimian/actuation/driving_*.txt' \
     'data/yaml/mbs/*.yaml' 'data/yaml/fea/*.yaml' 'data/yaml/fsi/*.yaml' 'data/yaml/vehicle/*.yaml' \
-    data/opensim/double_pendulum.osim data/opensim/spherical_revolute.osim \
+    'data/opensim/*.osim' \
     'data/testing/joints/adams_models/test_Revolute_Case0[1-2].adm' \
     'data/testing/joints/adams_models/test_Spherical_Case0[1-2].adm' \
     'data/testing/joints/adams_models/test_Prismatic_Case0[1-3].adm' \
@@ -21,7 +21,7 @@ git archive --format=tar.gz --prefix=chrono-rs/ HEAD -- \
     data/models/cube.obj 'data/vehicle/*.json' 'data/vehicle/paths/*.txt' 'data/vehicle/*/test_rig/*.dat' 'data/vehicle/*/suspensionTest/*.dat' \
     data/vehicle/hmmwv/tire/HMMWV_lugged_coarse.inp data/vehicle/hmmwv/tire/HMMWV_Pac02Tire.tir \
     data/vehicle/sedan/tire/Sedan_Pac02Tire.tir data/vehicle/citybus/tire/CityBus_Pac02Tire.tir \
-    data/vehicle/generic/tire/Generic_Pac02Tire.tir \
+    data/vehicle/generic/tire/Generic_Pac02Tire.tir data/vehicle/uaz/tire/UAZBUS_Pac02Tire.tir \
     'data/vehicle/*[cC]ol*.obj' \
     data/vehicle/cosim/tire/tire_coarse.obj \
     data/vehicle/terrain/meshes/test_terrain_irregular.obj data/vehicle/terrain/meshes/halfround_100mm.obj \

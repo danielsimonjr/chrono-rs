@@ -122,7 +122,7 @@ for (const [kind, n, m] of [["undampedModes", 390, 10], ["lanczosModes", 390, 10
     // The bound is on the size: the largest accepted augmented problem has exactly 400 unknowns.
     const augmented = (kind === "dampedModes" ? 2 * n : n) + m;
     assert.equal(augmented, 400, kind);
-    const modes = modal[kind](arrowSystem(n, m), { requests: [[60, 0.5], [40, 3]] });
+    const modes = modal[kind](arrowSystem(n, m), { requests: [[60, 0.5 / (2 * Math.PI)], [40, 3 / (2 * Math.PI)]] });
     assert.ok(modes.eigenvalues.length >= 1, kind);
     console.log(`largest ${kind}: ${augmented} unknowns, ${modes.eigenvalues.length} modes`);
     assert.throws(() => modal[kind](arrowSystem(n + 1, m), { requests: [[1, 0.5]] }), RangeError);

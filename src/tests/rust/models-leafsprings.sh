@@ -6,7 +6,9 @@
 # FMTV_ToebarLeafspringAxle, LMTV_LeafspringAxle, MTV_LeafspringAxle1 and 2,
 # Duro_DeDionAxle and Duro_ToeBarDeDionAxle, U401_PushPipeAxle and
 # U401_ToeBarPushPipeAxle, and MTV_Solid3LinkAxle1 and 2 (SolidThreeLinkAxle),
-# in this order (the variants from 0), and writes into OUT:
+# in this order (the variants from 0), then UAZBUS_LeafspringAxle,
+# CityBus_ToeBarLeafspringAxle and UAZBUS_ToeBarLeafspringAxle (variants 14
+# to 16) and UAZBUS_SAELeafspringAxle (variant 17), and writes into OUT:
 #  - models.tsv: their parameters, as the JSON keys of the LeafspringAxle,
 #    ToeBarLeafspringAxle, DeDionAxle, ToeBarDeDionAxle, PushPipeAxle,
 #    ToeBarPushPipeAxle and SolidThreeLinkAxle templates (see models-doc.h for
@@ -48,9 +50,23 @@
 #    0.1 m above each stop length and at each stop length and the next double
 #    on each side, the shock at 13 speeds from -3 to 3 m/s and at -15, -0.001,
 #    0.001 and 15 m/s.
+#  - leafsprings-sae.csv: the leaves of the SAE class, one row: variant, then
+#    31 values: front hanger, rear hanger, clamp A, clamp B and shackle points
+#    xyz [m]; mass [kg] and inertia xyz [kg.m2] of the front leaf, the rear
+#    leaf, the half clamp and the shackle. The SAE class has its spring under
+#    "Auxiliary Spring" in models.tsv, and its leaf stiffness, bias and preload
+#    read back from its four rotational spring functors.
+#  - leafsprings-sae-torques.csv: torques [N.m] of the rotational spring
+#    functors of the SAE class. Columns: variant, spring (0 lateral A, 1
+#    lateral B, 2 vertical A, 3 vertical B), angle [rad] (-0.05, 0, 0.013,
+#    0.05), rate [rad/s] (-0.31, 0, 0.31), torque of the class functor, torque
+#    of the functor that the C++ JSON template builds.
 #  - roundtrip.csv: per variant, the largest difference, relative to
 #    max(1, |value|), between the values of the class (the three CSVs above)
 #    and of the C++ JSON template.
+# UAZBUS_SAEToeBarLeafspringAxle is left out: it damps its rotational springs
+# at 0.05 times their stiffness, where both SAE templates apply 0.01 and have
+# no key for it.
 # The build needs Chrono_vehicle; the model sources are compiled here.
 set -euo pipefail
 here=$(dirname "$(realpath "$0")")
@@ -78,6 +94,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_vehicle/wheeled_vehicle/suspension/ToeBarDeDionAxle.h"
 #include "chrono_vehicle/wheeled_vehicle/suspension/ToeBarLeafspringAxle.h"
 #include "chrono_vehicle/wheeled_vehicle/suspension/ToeBarPushPipeAxle.h"
+#include "chrono_vehicle/wheeled_vehicle/suspension/SAELeafspringAxle.h"
 // The spring and shock functors are declared in the source files only.
 #include "chrono_models/vehicle/citybus/CityBus_LeafspringAxle.cpp"
 #include "chrono_models/vehicle/duro/Duro_DeDionAxle.cpp"
@@ -94,6 +111,10 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_models/vehicle/mtv/MTV_SpringDamper.cpp"
 #include "chrono_models/vehicle/unimog/U401_PushPipeAxle.cpp"
 #include "chrono_models/vehicle/unimog/U401_ToeBarPushPipeAxle.cpp"
+#include "chrono_models/vehicle/citybus/CityBus_ToeBarLeafspringAxle.cpp"
+#include "chrono_models/vehicle/uaz/UAZBUS_LeafspringAxle.cpp"
+#include "chrono_models/vehicle/uaz/UAZBUS_ToeBarLeafspringAxle.cpp"
+#include "chrono_models/vehicle/uaz/UAZBUS_SAELeafspringAxle.cpp"
 
 using namespace chrono;
 using namespace chrono::vehicle;
@@ -303,6 +324,181 @@ static std::vector<double> guide_values(A& x) {
     return v;
 }
 
+// The keys and values of the SAE leaf spring class.
+namespace sae {
+using A = ChLeafspringAxle;
+using T = ChToeBarLeafspringAxle;
+
+// Spring and shock keys of a class whose functors are the copies of
+// CityBus_SpringForceRear and CityBus_ShockForceRear.
+template <class Spring, class X>
+static void spring_keys(Doc& d, X& x, const std::string& g) {
+    auto* s = dynamic_cast<Spring*>(x.getSpringForceFunctor().get());
+    if (!s)
+        throw std::runtime_error("unexpected spring functor");
+    d.n(g + "|Free Length", x.getSpringRestLength());
+    d.n(g + "|Spring Coefficient", s->m_spring_constant);
+    d.n(g + "|Minimum Length", s->m_min_length);
+    d.n(g + "|Maximum Length", s->m_max_length);
+    // The class applies its one curve in bump and in rebound.
+    d.t(g + "|Bump Stop Curve Data", modeldoc::table(s->m_bump));
+    d.t(g + "|Rebound Stop Curve Data", modeldoc::table(s->m_bump));
+}
+
+template <class Shock, class X>
+static void shock_keys(Doc& d, X& x) {
+    auto* c = dynamic_cast<Shock*>(x.getShockForceFunctor().get());
+    if (!c || c->m_slope_compr != c->m_slope_expand)
+        throw std::runtime_error("unexpected shock functor");
+    d.n("Shock|Damping Coefficient", c->m_slope_expand);
+    d.n("Shock|Degressivity Compression", c->m_degres_compr);
+    d.n("Shock|Degressivity Expansion", c->m_degres_expand);
+}
+
+// The spring and shock functor types of a class.
+template <class S, class C>
+struct Laws {
+    using Spring = S;
+    using Shock = C;
+};
+
+// Keys common to both templates, in the order of the LeafspringAxle file.
+template <class Spring, class Shock, class X>
+static Doc leaf_doc(const std::string& vehicle, const std::string& name, const std::string& templ, X& x,
+                    const std::string& spring = "Spring") {
+    Doc d;
+    modeldoc::header(d, vehicle, name, "Suspension", templ);
+    d.n("Camber Angle (deg)", x.getCamberAngle() * CH_RAD_TO_DEG);
+    d.n("Toe Angle (deg)", x.getToeAngle() * CH_RAD_TO_DEG);
+    d.n("Spindle|Mass", x.getSpindleMass());
+    d.v3("Spindle|COM", x.getLocation(X::SPINDLE));
+    d.v3("Spindle|Inertia", x.getSpindleInertia());
+    d.n("Spindle|Radius", x.getSpindleRadius());
+    d.n("Spindle|Width", x.getSpindleWidth());
+    d.n("Axle Tube|Mass", x.getAxleTubeMass());
+    d.v3("Axle Tube|COM", x.getAxleTubeCOM());
+    d.v3("Axle Tube|Inertia", x.getAxleTubeInertia());
+    d.n("Axle Tube|Radius", x.getAxleTubeRadius());
+    if constexpr (std::is_base_of_v<T, X>) {
+        d.n("Knuckle|Mass", x.getKnuckleMass());
+        d.v3("Knuckle|COM", x.getLocation(T::KNUCKLE_CM));
+        d.v3("Knuckle|Inertia", x.getKnuckleInertia());
+        d.n("Knuckle|Radius", x.getKnuckleRadius());
+        d.v3("Knuckle|Location Lower", x.getLocation(T::KNUCKLE_L));
+        d.v3("Knuckle|Location Upper", x.getLocation(T::KNUCKLE_U));
+        d.v3("Knuckle|Location Draglink", x.getLocation(T::KNUCKLE_DRL));
+        d.n("Tierod|Mass", x.getTierodMass());
+        d.v3("Tierod|Inertia", x.getTierodInertia());
+        d.n("Tierod|Radius", x.getTierodRadius());
+        d.v3("Tierod|Location Knuckle", x.getLocation(T::TIEROD_K));
+        d.n("Draglink|Mass", x.getDraglinkMass());
+        d.v3("Draglink|Inertia", x.getDraglinkInertia());
+        d.n("Draglink|Radius", x.getDraglinkRadius());
+        d.v3("Draglink|Location Chassis", x.getLocation(T::DRAGLINK_C));
+    }
+    d.v3(spring + "|Location Chassis", x.getLocation(X::SPRING_C));
+    d.v3(spring + "|Location Axle", x.getLocation(X::SPRING_A));
+    spring_keys<Spring>(d, x, spring);
+    d.v3("Shock|Location Chassis", x.getLocation(X::SHOCK_C));
+    d.v3("Shock|Location Axle", x.getLocation(X::SHOCK_A));
+    shock_keys<Shock>(d, x);
+    d.n("Axle|Inertia", x.getAxleInertia());
+    return d;
+}
+
+using S = ChSAELeafspringAxle;
+using Torque = utils::LinearSpringDamperTorque;
+
+static Torque* torque(const std::shared_ptr<ChLinkRSDA::TorqueFunctor>& f) {
+    auto* t = dynamic_cast<Torque*>(f.get());
+    if (!t)
+        throw std::runtime_error("unexpected torque functor");
+    return t;
+}
+
+// The leaf keys of the SAELeafspringAxle template. The class builds its four
+// rotational springs from the stiffness of each half times the square of its
+// arm (clamp A to front hanger, clamp B to shackle), with damping 0.01 times
+// the stiffness, as the template does; the keys are read back from the
+// functors, and a class that the template cannot express stops the generator.
+template <class X>
+static void sae_keys(Doc& d, X& x) {
+    auto *va = torque(x.getVertTorqueFunctorA()), *vb = torque(x.getVertTorqueFunctorB());
+    auto *la = torque(x.getLatTorqueFunctorA()), *lb = torque(x.getLatTorqueFunctorB());
+    const ChVector3d ra = x.getLocation(S::CLAMP_A) - x.getLocation(S::FRONT_HANGER);
+    const ChVector3d rb = x.getLocation(S::CLAMP_B) - x.getLocation(S::SHACKLE);
+    const double a2 = std::pow(ra.Length(), 2.0), b2 = std::pow(rb.Length(), 2.0);
+    const double kva = va->m_k / a2, kvb = vb->m_k / b2, kla = la->m_k / a2, klb = lb->m_k / b2;
+    const double bias = kvb / kva, preload = 2 * va->m_P * va->m_k / ra.x();
+    auto near = [](double a, double b) { return std::abs(a - b) <= 1e-12 * std::max(std::abs(a), std::abs(b)); };
+    bool damped = true;
+    for (auto* t : {va, vb, la, lb})
+        damped = damped && near(t->m_c, 0.01 * t->m_k);
+    if (!damped || !near(klb, bias * kla) || la->m_P != 0 || lb->m_P != 0 ||
+        !near(vb->m_P, preload / 2 * rb.x() / vb->m_k))
+        throw std::runtime_error("rotational springs that the SAE template cannot express");
+    d.v3("Leafspring|Location Front Hanger", x.getLocation(S::FRONT_HANGER));
+    d.v3("Leafspring|Location Rear Hanger", x.getLocation(S::REAR_HANGER));
+    d.v3("Leafspring|Location Clamp A", x.getLocation(S::CLAMP_A));
+    d.v3("Leafspring|Location Clamp B", x.getLocation(S::CLAMP_B));
+    d.v3("Leafspring|Location Shackle", x.getLocation(S::SHACKLE));
+    d.n("Leafspring|Vertical Stiffness", kva + kvb);
+    d.n("Leafspring|Stiffness Bias", bias);
+    d.n("Leafspring|Lateral Stiffness", kla + klb);
+    d.n("Leafspring|Vertical Preload Force", preload);
+    d.n("Leafspring|Frontleaf|Mass", x.getFrontLeafMass());
+    d.v3("Leafspring|Frontleaf|Inertia", x.getFrontLeafInertia());
+    d.n("Leafspring|Rearleaf|Mass", x.getRearLeafMass());
+    d.v3("Leafspring|Rearleaf|Inertia", x.getRearLeafInertia());
+    d.n("Leafspring|Half Clamp|Mass", x.getClampMass());
+    d.v3("Leafspring|Half Clamp|Inertia", x.getClampInertia());
+    d.n("Leafspring|Shackle|Mass", x.getShackleMass());
+    d.v3("Leafspring|Shackle|Inertia", x.getShackleInertia());
+}
+
+static void push(std::vector<double>& v, const ChVector3d& x) {
+    v.push_back(x.x());
+    v.push_back(x.y());
+    v.push_back(x.z());
+}
+
+template <class X>
+static std::vector<double> values(X& x) {
+    std::vector<double> v{x.getSpindleMass()};
+    push(v, x.getLocation(X::SPINDLE));
+    push(v, x.getSpindleInertia());
+    v.push_back(x.getSpindleRadius());
+    v.push_back(x.getSpindleWidth());
+    v.push_back(x.getAxleTubeMass());
+    push(v, x.getAxleTubeCOM());
+    push(v, x.getAxleTubeInertia());
+    v.push_back(x.getAxleTubeRadius());
+    for (auto p : {X::SPRING_C, X::SPRING_A, X::SHOCK_C, X::SHOCK_A})
+        push(v, x.getLocation(p));
+    for (double y : {x.getAxleInertia(), x.getCamberAngle(), x.getToeAngle(), x.getSpringRestLength()})
+        v.push_back(y);
+    return v;
+}
+
+
+// Points, masses and inertias of the leaves of an SAE class.
+static std::vector<double> sae_values(S& x) {
+    std::vector<double> v;
+    for (auto p : {S::FRONT_HANGER, S::REAR_HANGER, S::CLAMP_A, S::CLAMP_B, S::SHACKLE})
+        push(v, x.getLocation(p));
+    v.push_back(x.getFrontLeafMass());
+    push(v, x.getFrontLeafInertia());
+    v.push_back(x.getRearLeafMass());
+    push(v, x.getRearLeafInertia());
+    v.push_back(x.getClampMass());
+    push(v, x.getClampInertia());
+    v.push_back(x.getShackleMass());
+    push(v, x.getShackleInertia());
+    return v;
+}
+
+}  // namespace sae
+
 static double difference(const std::vector<double>& a, const std::vector<double>& b) {
     double worst = a.size() == b.size() ? 0 : 1e300;
     for (size_t i = 0; i < a.size() && i < b.size(); i++)
@@ -351,8 +547,9 @@ int main(int, char** argv) {
     const std::string dir = argv[1];
     std::ofstream table(dir + "/models.tsv"), csv(dir + "/leafsprings.csv"),
         forces(dir + "/leafsprings-forces.csv"), steering(dir + "/leafsprings-steering.csv"),
-        guides(dir + "/leafsprings-guides.csv"), trip(dir + "/roundtrip.csv");
-    for (auto* o : {&csv, &forces, &steering, &guides, &trip})
+        guides(dir + "/leafsprings-guides.csv"), sae(dir + "/leafsprings-sae.csv"),
+        torques(dir + "/leafsprings-sae-torques.csv"), trip(dir + "/roundtrip.csv");
+    for (auto* o : {&csv, &forces, &steering, &guides, &sae, &torques, &trip})
         *o << std::setprecision(17);
     const std::string file = dir + "/part.json";
     ChLinkTSDA link;
@@ -452,8 +649,72 @@ int main(int, char** argv) {
          "MTV_Solid3LinkAxle1");
     axle(Tag<ChSolidThreeLinkAxle>{}, Tag<fmtv::MTV_SpringForceRear>{}, Tag<fmtv::MTV_ShockForceRear>{}, t2, "mtv",
          "MTV_Solid3LinkAxle2");
+    // UAZBUS and the CityBus toe-bar axle, after the classes above.
+    uaz::UAZBUS_LeafspringAxle ul("rear");
+    citybus::CityBus_ToeBarLeafspringAxle ct("front");
+    uaz::UAZBUS_ToeBarLeafspringAxle ut("front");
+    axle(Tag<ChLeafspringAxle>{}, Tag<uaz::UAZBUS_SpringForceRear>{}, Tag<uaz::UAZBUS_ShockForceRear>{}, ul, "uaz",
+         "UAZBUS_LeafspringAxle");
+    axle(Tag<ChToeBarLeafspringAxle>{}, Tag<citybus::CityBus_SpringForceFront>{},
+         Tag<citybus::CityBus_ShockForceFront>{}, ct, "citybus", "CityBus_ToeBarLeafspringAxle");
+    axle(Tag<ChToeBarLeafspringAxle>{}, Tag<uaz::UAZBUS_SpringForceFront>{}, Tag<uaz::UAZBUS_ShockForceFront>{}, ut,
+         "uaz", "UAZBUS_ToeBarLeafspringAxle");
+    {
+        // The SAE class: its spring under "Auxiliary Spring", its leaves and rotational springs.
+        uaz::UAZBUS_SAELeafspringAxle x("rear");
+        using L = sae::Laws<uaz::UAZBUS_AuxSpringForceRear, uaz::UAZBUS_SAEShockForceRear>;
+        Doc d = sae::leaf_doc<L::Spring, L::Shock>("uaz", "UAZBUS_SAELeafspringAxle", "SAELeafspringAxle", x,
+                                                   "Auxiliary Spring");
+        sae::sae_keys(d, x);
+        d.tsv(table);
+        std::ofstream(file) << d.json();
+        SAELeafspringAxle j(file);
+        auto row = [&](std::ostream& out, const std::vector<double>& v) {
+            out << variant;
+            for (double y : v)
+                out << ',' << y;
+            out << '\n';
+        };
+        const auto v = sae::values(x);
+        const auto t = sae::sae_values(x);
+        if (v.size() != 33 || t.size() != 31)
+            throw std::runtime_error("unexpected column count");
+        row(csv, v);
+        row(sae, t);
+        double worst = std::max(difference(v, sae::values(j)), difference(t, sae::sae_values(j)));
+        const std::shared_ptr<ChLinkRSDA::TorqueFunctor> a[4] = {x.getLatTorqueFunctorA(), x.getLatTorqueFunctorB(),
+                                                                 x.getVertTorqueFunctorA(), x.getVertTorqueFunctorB()};
+        const std::shared_ptr<ChLinkRSDA::TorqueFunctor> b[4] = {j.getLatTorqueFunctorA(), j.getLatTorqueFunctorB(),
+                                                                 j.getVertTorqueFunctorA(), j.getVertTorqueFunctorB()};
+        ChLinkRSDA rsda;
+        for (int k = 0; k < 4; k++)
+            for (double angle : {-0.05, 0.0, 0.013, 0.05})
+                for (double vel : {-0.31, 0.0, 0.31})
+                    torques << variant << ',' << k << ',' << angle << ',' << vel << ','
+                            << a[k]->evaluate(0, 0, angle, vel, rsda) << ',' << b[k]->evaluate(0, 0, angle, vel, rsda)
+                            << '\n';
+        trip << variant << ",uaz,UAZBUS_SAELeafspringAxle," << worst << '\n';
+        auto sample = [&](int element, double rest, double length, double vel) {
+            auto p = element ? x.getShockForceFunctor() : x.getSpringForceFunctor();
+            auto q = element ? j.getShockForceFunctor() : j.getSpringForceFunctor();
+            forces << variant << ',' << element << ',' << length << ',' << vel << ','
+                   << p->evaluate(0, rest, length, vel, link) << ',' << q->evaluate(0, rest, length, vel, link) << '\n';
+        };
+        auto* spring = dynamic_cast<L::Spring*>(x.getSpringForceFunctor().get());
+        for (double stop : {spring->m_min_length, spring->m_max_length})
+            for (int i = -10; i <= 10; i++)
+                sample(0, x.getSpringRestLength(), stop + 0.01 * i, 0);
+        for (double stop : {spring->m_min_length, spring->m_max_length})
+            for (double length : {std::nextafter(stop, 0.0), stop, std::nextafter(stop, 1e9)})
+                sample(0, x.getSpringRestLength(), length, 0);
+        for (int i = -6; i <= 6; i++)
+            sample(1, x.getShockRestLength(), 0.5, 0.5 * i);
+        for (double vel : {-1e-3, 1e-3, -15.0, 15.0})
+            sample(1, x.getShockRestLength(), 0.5, vel);
+        variant++;
+    }
     std::remove(file.c_str());
-    if (!table || !csv || !forces || !steering || !guides || !trip)
+    if (!table || !csv || !forces || !steering || !guides || !sae || !torques || !trip)
         throw std::runtime_error("failed to write the outputs");
 }
 CPP

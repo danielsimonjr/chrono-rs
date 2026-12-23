@@ -136,6 +136,11 @@ fn components(base: usize, v: Vec3) -> [(usize, f64); 3] {
 }
 
 impl Drive {
+    /// The bodies A and B of the motor (ChLink::GetBody1 and GetBody2), as given to the constructor.
+    pub fn bodies(&self) -> [usize; 2] {
+        [self.a, self.b]
+    }
+
     /// Drive B relative to A in rad/s. The optional torque limit is in N·m.
     pub fn rotation(
         a: usize,
