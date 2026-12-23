@@ -333,7 +333,9 @@ pub extern "C" fn track_test_rig() -> usize {
     let width = 2 + 2 * n;
     // 4 n + 4 numbers, then 2 + 3 n per step: at most MAX_OUTPUT numbers in all.
     let rows = steps.len() / width;
-    if steps.len() % width != 0 || rows.saturating_mul(2 + 3 * n).saturating_add(4 + 4 * n) > MAX_OUTPUT {
+    if steps.len() % width != 0
+        || rows.saturating_mul(2 + 3 * n).saturating_add(4 + 4 * n) > MAX_OUTPUT
+    {
         return 0;
     }
     let mut out = vec![
@@ -529,7 +531,9 @@ pub extern "C" fn track_assembly() -> usize {
 /// positions of the sprocket gear and of the idler wheel.
 #[no_mangle]
 pub extern "C" fn track_vehicle() -> usize {
-    let Ok([x, y, z, e0, e1, e2, e3]) = DATA.with_borrow(|data| <[f64; 7]>::try_from(data.as_slice())) else {
+    let Ok([x, y, z, e0, e1, e2, e3]) =
+        DATA.with_borrow(|data| <[f64; 7]>::try_from(data.as_slice()))
+    else {
         return 0;
     };
     let chassis = crate::math::Frame {
@@ -575,7 +579,9 @@ fn vehicle_parts() -> Option<track::TrackedVehicleParts> {
 /// and rotation e0 e1 e2 e3. Return 0 for invalid input.
 #[no_mangle]
 pub extern "C" fn track_vehicle_bodies() -> usize {
-    let Ok([x, y, z, e0, e1, e2, e3]) = DATA.with_borrow(|data| <[f64; 7]>::try_from(data.as_slice())) else {
+    let Ok([x, y, z, e0, e1, e2, e3]) =
+        DATA.with_borrow(|data| <[f64; 7]>::try_from(data.as_slice()))
+    else {
         return 0;
     };
     let chassis = crate::math::Frame {
