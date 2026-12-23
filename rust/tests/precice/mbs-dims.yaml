@@ -1,0 +1,41 @@
+precice_adapter_config:
+  participant_name: Solid2
+  interfaces:
+    - mesh_name: PlaneRefs
+      mesh_type: RIGID_BODY_REFS
+      read_data:
+        - name: Force2D
+          type: FORCES
+        - name: Torque2D
+          type: FORCES
+      write_data:
+        - name: Position2D
+          type: POSITIONS
+        - name: Rotation2D
+          type: ROTATIONS
+        - name: Displacement2D
+          type: DISPLACEMENTS
+        - name: Velocity2D
+          type: LINEAR_VELOCITIES
+        - name: AngularVelocity2D
+          type: ANGULAR_VELOCITIES
+        - name: Acceleration2D
+          type: LINEAR_ACCELERATIONS
+        - name: AngularAcceleration2D
+          type: ANGULAR_ACCELERATIONS
+    - mesh_name: PlanePoints
+      mesh_type: RIGID_BODY_POINTS
+      read_data:
+        - name: Force2D
+          type: FORCES
+        - name: Torque2D
+          type: TORQUES
+      write_data:
+        - name: Position2D
+          type: POSITIONS
+        - name: Displacement2D
+          type: DISPLACEMENTS
+        - name: Velocity2D
+          type: LINEAR_VELOCITIES
+        - name: Acceleration2D
+          type: LINEAR_ACCELERATIONS

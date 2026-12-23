@@ -98,3 +98,203 @@ pub extern "C" fn precice_trace(
     DATA.with(|slot| slot.replace(out));
     len
 }
+
+/// Most coupling bodies and points of [precice_mbs_trace], most coupling
+/// meshes and data blocks of its YAML, and most values of its trace: passes
+/// times (blocks (4 + 3 vertices) + 16 bodies + 8), with the larger of the
+/// body and point counts as vertices, bounds the trace. With the data blocks
+/// and the copy of the result the largest run stays below 96 MiB.
+const MAX_MBS_BODIES: usize = 16;
+const MAX_MBS_POINTS: usize = 4096;
+const MAX_MBS_MESHES: usize = 8;
+const MAX_MBS_BLOCKS: usize = 64;
+const MAX_MBS_VALUES: f64 = 3e6;
+
+/// One body of [precice_mbs_trace]: mass (kg), principal inertia (kg m²),
+/// COM frame in the reference frame and reference frame in the world (each
+/// a position, a rotation axis and an angle in rad), COM velocity and
+/// angular velocity in world axes, then the coupling points.
+fn mbs_body(words: &mut impl Iterator<Item = f64>) -> Option<(crate::physics::Body, Vec<Vec3>)> {
+    use crate::math::{Frame, Quat};
+    let mut n = [0.; 25];
+    for x in n.iter_mut() {
+        *x = words.next()?;
+    }
+    let v = |i: usize| Vec3::new(n[i], n[i + 1], n[i + 2]);
+    let frame = |i: usize| -> Option<Frame> {
+        let (axis, angle) = (v(i + 3), n[i + 6]);
+        let length = axis.norm();
+        (length.is_normal() && angle.is_finite())
+            .then(|| Frame::new(v(i), Quat::from_axis_angle(axis * (1. / length), angle)))
+    };
+    let (mass, inertia, velocity, angular) = (n[0], v(1), v(18), v(21));
+    let count = n[24];
+    if !(0. ..=MAX_MBS_POINTS as f64).contains(&count) || count.fract() != 0. {
+        return None;
+    }
+    let mut points = Vec::with_capacity(count as usize);
+    for _ in 0..count as usize {
+        points.push(Vec3::new(words.next()?, words.next()?, words.next()?));
+    }
+    if !(inertia.x > 0. && inertia.y > 0. && inertia.z > 0. && inertia.is_finite())
+        || !velocity.is_finite()
+        || !angular.is_finite()
+    {
+        return None;
+    }
+    let mut body = crate::physics::Body::new(mass, Vec3::ZERO).ok()?;
+    body.inertia = inertia;
+    body.set_com_to_reference(frame(4)?).ok()?;
+    body.set_reference_to_world(frame(11)?).ok()?;
+    body.velocity = velocity;
+    body.angular_velocity = angular;
+    Some((body, points))
+}
+
+/// ChPreciceAdapterMbs with the scripted partner of precice-mbs.sh. Input
+/// text: preCICE XML, NUL, adapter YAML, NUL, then whitespace-separated
+/// numbers: the body count and each body as [mbs_body] reads it, with the
+/// point count before the points. Flags: 1 frame acceleration y0 + slope t
+/// along (dx, dy, dz), 2 compiled quirks, 4 initial data. Gravity in m/s²,
+/// times in s. Rows as in [precice_trace], with the before-step (2) and
+/// after-step (5) rows of the generator. Returns the number of values, 0
+/// for invalid input.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn precice_mbs_trace(
+    window: f64,
+    end: f64,
+    iterations: u32,
+    step: f64,
+    gx: f64,
+    gy: f64,
+    gz: f64,
+    flags: u32,
+    dx: f64,
+    dy: f64,
+    dz: f64,
+    y0: f64,
+    slope: f64,
+) -> usize {
+    use crate::physics::System;
+    use crate::precice::Mbs;
+    let text = INPUT.with_borrow(|b| {
+        (b.len() <= MAX_TEXT)
+            .then(|| String::from_utf8(b.clone()).ok())
+            .flatten()
+    });
+    let Some(text) = text else { return 0 };
+    let parts: Vec<&str> = text.split('\0').collect();
+    let [xml, yaml, numbers] = parts[..] else {
+        return 0;
+    };
+    let passes = (end / window).ceil() * iterations as f64 * (window / step.min(window)).ceil();
+    let gravity = Vec3::new(gx, gy, gz);
+    if flags >= 8
+        || passes.is_nan()
+        || passes > MAX_PASSES
+        || !gravity.is_finite()
+        || ![dx, dy, dz, y0, slope].iter().all(|v| v.is_finite())
+    {
+        return 0;
+    }
+    let mut words = numbers
+        .split_whitespace()
+        .map(|w| w.parse::<f64>().unwrap_or(f64::NAN));
+    let count = words.next().unwrap_or(f64::NAN);
+    if !(0. ..=MAX_MBS_BODIES as f64).contains(&count) || count.fract() != 0. {
+        return 0;
+    }
+    let mut system = System::new(gravity);
+    let mut points = Vec::new();
+    let mut total = 0;
+    for _ in 0..count as usize {
+        let Some((body, p)) = mbs_body(&mut words) else {
+            return 0;
+        };
+        total += p.len();
+        if total > MAX_MBS_POINTS {
+            return 0;
+        }
+        system.add_body(body);
+        points.push(p);
+    }
+    if words.next().is_some() {
+        return 0;
+    }
+    let script = Script::reference(window, end, iterations as usize, flags & 4 != 0);
+    let trace: Trace = Rc::new(RefCell::new(Vec::new()));
+    let Some(partner) = ScriptedPartner::new(script, trace.clone()) else {
+        return 0;
+    };
+    let Ok(mut mbs) = Mbs::new(system, step) else {
+        return 0;
+    };
+    let Ok(mut adapter) = Adapter::<ScriptedPartner>::new(xml, "model_MBS") else {
+        return 0;
+    };
+    if adapter.read_configuration_yaml(yaml).is_err() {
+        return 0;
+    }
+    let meshes = adapter.mesh_names();
+    let blocks: usize = meshes
+        .iter()
+        .map(|m| adapter.read_names(m).len() + adapter.write_names(m).len())
+        .sum();
+    let vertices = total.max(points.len()) as f64;
+    let values = passes * (blocks as f64 * (4. + 3. * vertices) + 16. * points.len() as f64 + 8.);
+    if meshes.len() > MAX_MBS_MESHES || blocks > MAX_MBS_BLOCKS || values > MAX_MBS_VALUES {
+        return 0;
+    }
+    mbs.set_compiled_quirks(flags & 2 != 0);
+    let push = |v: &mut Vec<f64>, a: Vec3| v.extend([a.x, a.y, a.z]);
+    let ids: Vec<usize> = (0..points.len()).collect();
+    let t = trace.clone();
+    mbs.set_before_step(Some(Box::new(move |s: &mut System, time, _| {
+        let mut v = vec![2., time];
+        for b in s.bodies() {
+            let a = b.accumulator(0).unwrap_or_default();
+            push(&mut v, a.force);
+            push(&mut v, a.torque);
+        }
+        t.borrow_mut().push(v);
+    })));
+    let t = trace.clone();
+    mbs.set_after_step(Some(Box::new(move |s: &mut System, time, step| {
+        let mut v = vec![5., time, step];
+        for b in s.bodies() {
+            let r = b.reference_moving_frame().frame;
+            push(&mut v, r.position);
+            v.extend([r.rotation.w, r.rotation.x, r.rotation.y, r.rotation.z]);
+            push(&mut v, b.velocity);
+            push(&mut v, b.angular_velocity);
+        }
+        t.borrow_mut().push(v);
+    })));
+    let result = (|| {
+        adapter.set_compiled_quirks(flags & 2 != 0);
+        for (body, p) in ids.iter().zip(&points) {
+            mbs.add_coupling_body(*body, p)?;
+        }
+        if flags & 1 != 0 {
+            adapter.set_frame_acceleration(
+                Vec3::new(dx, dy, dz),
+                Box::new(move |t: f64| y0 + slope * t),
+            )?;
+        }
+        adapter.initialize(partner, &mut mbs)?;
+        adapter.run(&mut mbs, MAX_PASSES as usize)?;
+        adapter.finalize(&mut mbs)
+    })();
+    let mut out = Vec::new();
+    for row in trace.borrow_mut().drain(..) {
+        out.push(row.len() as f64);
+        out.extend_from_slice(&row);
+    }
+    if let Err(error) = result {
+        out.extend([2., 99., error as u32 as f64]);
+    }
+    let len = out.len();
+    DATA.with(|slot| slot.replace(out));
+    len
+}

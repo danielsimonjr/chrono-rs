@@ -484,7 +484,7 @@ impl<P: chrono_rs::precice::Participant> chrono_rs::precice::Solver<P> for Fickl
         }
         self.inner.on_write_data(adapter)
     }
-    fn on_read_checkpoint(&mut self, time: f64) {
+    fn on_read_checkpoint(&mut self, time: f64) -> Result<(), Error> {
         chrono_rs::precice::Solver::<P>::on_read_checkpoint(&mut self.inner, time)
     }
     fn on_write_checkpoint(&mut self, time: f64) {
@@ -493,7 +493,7 @@ impl<P: chrono_rs::precice::Participant> chrono_rs::precice::Solver<P> for Fickl
     fn time_step(&self, max: f64) -> f64 {
         chrono_rs::precice::Solver::<P>::time_step(&self.inner, max)
     }
-    fn advance(&mut self, time: f64, dt: f64) {
+    fn advance(&mut self, time: f64, dt: f64) -> Result<(), Error> {
         chrono_rs::precice::Solver::<P>::advance(&mut self.inner, time, dt)
     }
     fn fsi_bodies(&self) -> usize {

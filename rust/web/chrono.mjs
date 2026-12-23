@@ -18733,6 +18733,56 @@ export async function tracePreciceAdapter(source, { xml, yaml = "", participant 
     return { rows, error };
 }
 
+// ChPreciceAdapterMbs: ChBodyAuxRef bodies of a rigid system coupled through rigid-body reference and point
+// meshes, with the scripted partner of precice-mbs.sh. Each body: mass (kg), principal inertia (kg m^2), COM frame
+// in the reference frame and reference frame in the world ({ position, axis, angle } in m and rad), COM velocity and
+// angular velocity in world axes, coupling points in the reference frame. Returns the event rows (2 before and 5 after
+// each step) and the error code of a rejected run. At most 16 bodies, 4096 points and 2000 coupling passes.
+export async function tracePreciceMbs(source, { xml, yaml, bodies, window = 0.05, end = 0.2, iterations = 1,
+    step = 0.05, gravity = [0, -9.81, 0], frame, compiledQuirks = false, initialData = false } = {}) {
+    const text = v => typeof v === "string" && !v.includes("\0");
+    check(text(xml) && xml.length > 0 && text(yaml) && yaml.length > 0);
+    check([window, end, step].every(x => Number.isFinite(x) && x > 0));
+    check(Number.isInteger(iterations) && iterations >= 1 && iterations <= 1000);
+    check(Array.isArray(bodies) && bodies.length <= 16);
+    check([compiledQuirks, initialData].every(b => typeof b === "boolean"));
+    const g = vector(gravity);
+    const numbers = [bodies.length];
+    const pose = f => {
+        check(f && typeof f === "object" && Number.isFinite(f.angle));
+        numbers.push(...vector(f.position), ...vector(f.axis), f.angle);
+    };
+    let total = 0;
+    for (const b of bodies) {
+        check(b && typeof b === "object" && Number.isFinite(b.mass) && Array.isArray(b.points));
+        numbers.push(b.mass, ...vector(b.inertia));
+        pose(b.com);
+        pose(b.reference);
+        numbers.push(...vector(b.velocity), ...vector(b.angularVelocity), b.points.length);
+        total += b.points.length;
+        check(total <= 4096);
+        for (const p of b.points) numbers.push(...vector(p));
+    }
+    let dir = [0, 0, 0], y0 = 0, slope = 0;
+    if (frame !== undefined) {
+        check(frame && typeof frame === "object");
+        dir = vector(frame.direction);
+        ({ y0 = 0, slope = 0 } = frame);
+        check(Number.isFinite(y0) && Number.isFinite(slope));
+    }
+    const flags = (frame !== undefined ? 1 : 0) | (compiledQuirks ? 2 : 0) | (initialData ? 4 : 0);
+    const wasm = await instantiate(source);
+    writeText(wasm, [xml, yaml, numbers.join(" ")].join("\0"));
+    const size = wasm.precice_mbs_trace(window, end, iterations, step, ...g, flags, ...dir, y0, slope);
+    check(size > 0);
+    const data = geometryResult(wasm, size);
+    const rows = [];
+    for (let k = 0; k < data.length; k += 1 + data[k]) rows.push(Array.from(data.subarray(k + 1, k + 1 + data[k])));
+    const last = rows.at(-1);
+    const error = last?.[0] === 99 && last.length === 2 ? rows.pop()[1] : null;
+    return { rows, error };
+}
+
 // In-process Fluid_BUOY + Solid exchange. No socket or preCICE runtime.
 export async function createSphereDrop(source, options = {}) {
     const defaults = {
