@@ -431,6 +431,9 @@ impl GnuPlot {
     }
 }
 
+/// Most lines of a program of [script_from_program].
+pub const MAX_PROGRAM_LINES: usize = 100_000;
+
 /// Build a script from a line program, for hosts that cannot hold a [GnuPlot] value, such
 /// as the Wasm module. A line is an operation and its arguments, separated by tabs:
 /// `terminal wxt|qt`, `command text`, `color_sequence n`, `title|xlabel|ylabel|y2label|zlabel text`,
@@ -439,7 +442,8 @@ impl GnuPlot {
 /// `output_window n reset`, `png file w h`, `pdf file`, `eps file w h color`,
 /// `custom file terminal_setting`, `subplot rows cols index`, `end_subplot`,
 /// `plot title settings x_values y_values` (values separated by spaces) and
-/// `plot_file file column_x column_y title settings`. Flags are 0 or 1.
+/// `plot_file file column_x column_y title settings`. Flags are 0 or 1. A program of more than
+/// [MAX_PROGRAM_LINES] lines is refused.
 pub fn script_from_program(program: &str) -> Option<String> {
     fn num<T: std::str::FromStr>(s: &str) -> Option<T> {
         s.parse().ok()
@@ -455,7 +459,10 @@ pub fn script_from_program(program: &str) -> Option<String> {
         s.split_ascii_whitespace().map(num).collect()
     }
     let mut plot = GnuPlot::new(Terminal::Wxt);
-    for line in program.lines().take(100_000) {
+    for (count, line) in program.lines().enumerate() {
+        if count == MAX_PROGRAM_LINES {
+            return None;
+        }
         let fields: Vec<&str> = line.split('\t').collect();
         match fields.as_slice() {
             ["terminal", "wxt"] => plot.terminal = Terminal::Wxt,
@@ -505,6 +512,13 @@ pub fn script_from_program(program: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn programs_above_the_line_limit_are_refused() {
+        let program = |n: usize| "legend\tleft\n".repeat(n);
+        assert!(script_from_program(&program(MAX_PROGRAM_LINES)).is_some());
+        assert!(script_from_program(&program(MAX_PROGRAM_LINES + 1)).is_none());
+    }
 
     #[test]
     fn program_builds_the_same_script() {

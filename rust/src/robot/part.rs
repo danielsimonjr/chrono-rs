@@ -70,6 +70,25 @@ pub fn fixed_body(mass: f64, inertia: Vec3, reference: Frame) -> Option<Body> {
         })
 }
 
+/// Body with the center of mass at `com` in the reference frame and the
+/// moments `inertia_xx` and products `inertia_xy` (xy, xz, yz) in kg m^2
+/// about the center of mass in the reference axes, as `SetMass`,
+/// `SetFrameCOMToRef` with an identity rotation, `SetInertiaXX` and
+/// `SetInertiaXY` give it on a `ChBodyAuxRef`.
+pub fn centroidal_body(
+    mass: f64,
+    com: Vec3,
+    inertia_xx: Vec3,
+    inertia_xy: Vec3,
+    reference: Frame,
+) -> Option<Body> {
+    let center = Frame::new(reference.transform_point(com), reference.rotation);
+    let mut body = Body::from_local_inertia(mass, center, inertia_xx, inertia_xy).ok()?;
+    body.set_reference_to_com(body.frame().inverse() * reference)
+        .ok()?;
+    Some(body)
+}
+
 /// Mass properties of `body` in world axes.
 pub fn state(body: &Body) -> PartState {
     let com = body.frame();

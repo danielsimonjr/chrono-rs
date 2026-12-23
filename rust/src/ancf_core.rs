@@ -445,17 +445,57 @@ impl<E: Element> Mesh<E> {
         }
         Ok(h)
     }
+}
 
-    /// One linear static step `K dx = F` from the current state, as `ChSystem::DoStaticLinear`.
+impl<E: Element + Clone> Mesh<E> {
+    /// Run `step`, which evaluates the element forces and so stores the internal (plastic) state of each element
+    /// before it can still fail; a failure restores the elements as they were, so a failed step leaves the whole
+    /// mesh unchanged. `step` changes the nodes and the time only once it can no longer fail.
+    fn keep_on_failure(
+        &mut self,
+        step: impl FnOnce(&mut Self) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let saved: Vec<E> = self.elements.iter().map(|(_, e)| e.clone()).collect();
+        let result = step(self);
+        if result.is_err() {
+            for ((_, element), old) in self.elements.iter_mut().zip(saved) {
+                *element = old;
+            }
+        }
+        result
+    }
+
+    /// One linear static step `K dx = F` from the current state, as `ChSystem::DoStaticLinear`. A failure leaves
+    /// the mesh, the internal state of its elements included, unchanged.
     pub fn solve_static_linear(&mut self) -> Result<(), Error> {
         let (offsets, size) = self.offsets();
         if size == 0 || self.elements.is_empty() {
             return Err(Error::InvalidInput);
         }
-        let f = self.forces(&offsets, size)?;
-        let k = self.assemble(&offsets, size, [1., 0., 0.])?;
+        self.keep_on_failure(|m| m.static_step(&offsets, size))
+    }
+
+    /// One step of `ChTimestepperEulerImplicitLinearized`:
+    /// `(M + dt R + dt^2 K) v1 = M v0 + dt F`, then `x1 = x0 + dt v1`. A failure leaves the mesh, the internal
+    /// state of its elements included, unchanged.
+    pub fn step_chrono_implicit(&mut self, dt: f64) -> Result<(), Error> {
+        if !dt.is_finite() || dt <= 0. {
+            return Err(Error::InvalidInput);
+        }
+        let (offsets, size) = self.offsets();
+        if size == 0 || self.elements.is_empty() {
+            return Err(Error::InvalidInput);
+        }
+        self.keep_on_failure(|m| m.implicit_step(&offsets, size, dt))
+    }
+}
+
+impl<E: Element> Mesh<E> {
+    fn static_step(&mut self, offsets: &[Option<usize>], size: usize) -> Result<(), Error> {
+        let f = self.forces(offsets, size)?;
+        let k = self.assemble(offsets, size, [1., 0., 0.])?;
         let dx = solve_dense(k, f, size)?;
-        for (node, offset) in self.nodes.iter_mut().zip(&offsets) {
+        for (node, offset) in self.nodes.iter_mut().zip(offsets) {
             if let Some(o) = offset {
                 for (x, d) in node.x.iter_mut().zip(&dx[*o..]) {
                     *x += d;
@@ -465,20 +505,16 @@ impl<E: Element> Mesh<E> {
         Ok(())
     }
 
-    /// One step of `ChTimestepperEulerImplicitLinearized`:
-    /// `(M + dt R + dt^2 K) v1 = M v0 + dt F`, then `x1 = x0 + dt v1`.
-    pub fn step_chrono_implicit(&mut self, dt: f64) -> Result<(), Error> {
-        if !dt.is_finite() || dt <= 0. {
-            return Err(Error::InvalidInput);
-        }
-        let (offsets, size) = self.offsets();
-        if size == 0 || self.elements.is_empty() {
-            return Err(Error::InvalidInput);
-        }
-        let f = self.forces(&offsets, size)?;
-        let mass = self.assemble(&offsets, size, [0., 0., 1.])?;
+    fn implicit_step(
+        &mut self,
+        offsets: &[Option<usize>],
+        size: usize,
+        dt: f64,
+    ) -> Result<(), Error> {
+        let f = self.forces(offsets, size)?;
+        let mass = self.assemble(offsets, size, [0., 0., 1.])?;
         let mut v0 = vec![0.; size];
-        for (node, offset) in self.nodes.iter().zip(&offsets) {
+        for (node, offset) in self.nodes.iter().zip(offsets) {
             if let Some(o) = offset {
                 v0[*o..*o + node.v.len()].copy_from_slice(&node.v);
             }
@@ -486,9 +522,9 @@ impl<E: Element> Mesh<E> {
         let rhs: Vec<f64> = (0..size)
             .map(|i| (0..size).map(|j| mass[i * size + j] * v0[j]).sum::<f64>() + dt * f[i])
             .collect();
-        let h = self.assemble(&offsets, size, [dt * dt, dt, 1.])?;
+        let h = self.assemble(offsets, size, [dt * dt, dt, 1.])?;
         let v = solve_dense(h, rhs, size)?;
-        for (node, offset) in self.nodes.iter_mut().zip(&offsets) {
+        for (node, offset) in self.nodes.iter_mut().zip(offsets) {
             if let Some(o) = offset {
                 for j in 0..node.x.len() {
                     node.v[j] = v[*o + j];
@@ -504,6 +540,81 @@ impl<E: Element> Mesh<E> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An element whose force evaluation counts its calls, as a plastic element stores its state, and whose matrix
+    /// is singular when `singular` is set, so that a step fails after the forces were evaluated.
+    #[derive(Clone)]
+    struct Counting {
+        evaluations: u32,
+        singular: bool,
+    }
+
+    impl Element for Counting {
+        fn node_count(&self) -> usize {
+            1
+        }
+        fn node_dofs(&self) -> usize {
+            3
+        }
+        fn internal_forces(&mut self, _x: &[f64], _v: &[f64]) -> Result<Vec<f64>, Error> {
+            self.evaluations += 1;
+            Ok(vec![1.; 3])
+        }
+        fn krm(&self, k: f64, _r: f64, m: f64) -> Result<Vec<f64>, Error> {
+            let d = if self.singular { 0. } else { k + m };
+            Ok((0..9).map(|i| if i % 4 == 0 { d } else { 0. }).collect())
+        }
+        fn gravity_forces(&self, _g: [f64; 3]) -> Result<Vec<f64>, Error> {
+            Ok(vec![0.; 3])
+        }
+    }
+
+    fn counting_mesh(singular: bool) -> Mesh<Counting> {
+        let mut mesh = Mesh::new(3, [0.; 3]).unwrap();
+        let id = mesh.add_node(&[0.; 3], &[0.; 3], false).unwrap();
+        mesh.add_element(
+            &[id],
+            Counting {
+                evaluations: 0,
+                singular,
+            },
+        )
+        .unwrap();
+        mesh
+    }
+
+    #[test]
+    fn failed_steps_restore_the_element_state() {
+        for implicit in [false, true] {
+            let mut mesh = counting_mesh(true);
+            let result = if implicit {
+                mesh.step_chrono_implicit(0.1)
+            } else {
+                mesh.solve_static_linear()
+            };
+            assert_eq!(result, Err(Error::SolveFailed));
+            assert_eq!(mesh.elements[0].1.evaluations, 0);
+            assert_eq!(mesh.node(0).unwrap().0, &[0.; 3]);
+            assert_eq!(mesh.time(), 0.);
+            // A step that succeeds keeps the stored state.
+            let mut mesh = counting_mesh(false);
+            if implicit {
+                mesh.step_chrono_implicit(0.1).unwrap();
+                assert_eq!(mesh.time(), 0.1);
+            } else {
+                mesh.solve_static_linear().unwrap();
+            }
+            assert_eq!(mesh.elements[0].1.evaluations, 1);
+            // Static: K dx = F with K = 1, F = 1. Implicit: (M + dt^2 K) v = dt F with M = K = 1, x = dt v.
+            let expect = if implicit { 0.1 * (0.1 / 1.01) } else { 1. };
+            assert!(mesh
+                .node(0)
+                .unwrap()
+                .0
+                .iter()
+                .all(|x| (x - expect).abs() < 1e-15));
+        }
+    }
 
     #[test]
     fn box_integral_of_a_cubic_is_exact() {
