@@ -61,17 +61,24 @@ pub extern "C" fn driveline_add(
 pub(super) fn save_ids(drive: Option<ShaftDriveline>) -> bool {
     let success = drive.is_some();
     // Past MAX_DRIVELINES the install still succeeds, without a handle.
+    register(drive.as_ref());
+    LAST.set(drive);
+    success
+}
+
+/// Add `line` to the drivelines of the current world and make it the last one; returns its handle, or -1 for None or
+/// once [MAX_DRIVELINES] are registered.
+fn register(line: Option<&ShaftDriveline>) -> i32 {
     LINES.with_borrow_mut(|(table, last)| {
         let source = world_source();
         table.retain(|(s, _)| *s == source);
         *last = -1;
-        if let Some(line) = drive.as_ref().filter(|_| table.len() < MAX_DRIVELINES) {
+        if let Some(line) = line.filter(|_| table.len() < MAX_DRIVELINES) {
             table.push((source, line.clone()));
             *last = table.len() as i32 - 1;
         }
-    });
-    LAST.set(drive);
-    success
+        *last
+    })
 }
 
 /// The handle of the shaft driveline installed last for [driveline_info] and the other run-time exports, or -1 after
@@ -79,6 +86,56 @@ pub(super) fn save_ids(drive: Option<ShaftDriveline>) -> bool {
 #[no_mangle]
 pub extern "C" fn driveline_handle() -> i32 {
     LINES.with_borrow(|(_, last)| *last)
+}
+
+/// Register again a shaft driveline of the current train from its IDs, as after a restore of a checkpoint or in
+/// another instance that restored it: INPUT holds the driveshaft, then the branches, carriers, groups, differentials,
+/// locks and gears, each list as its length and its IDs, then the hang-on clutch or -1. Returns the handle for
+/// [driveline_info] and the other run-time exports, or -1 for IDs that do not form a driveline of the train
+/// (ShaftDriveline::matches) or once [MAX_DRIVELINES] are registered.
+#[no_mangle]
+pub extern "C" fn driveline_attach() -> i32 {
+    let input = super::geometry::Input::take();
+    let line = attached(&input).filter(|line| TRAIN.with_borrow(|train| line.matches(train)));
+    match line {
+        Some(line) => register(Some(&line)),
+        None => -1,
+    }
+}
+
+/// The driveline IDs in the layout of [driveline_attach], or None for another layout.
+fn attached(input: &[f64]) -> Option<ShaftDriveline> {
+    let id = super::geometry::index;
+    let mut values = input.iter().copied();
+    let list = |values: &mut dyn Iterator<Item = f64>| -> Option<Vec<usize>> {
+        let n = id(values.next()?)?;
+        if n > 8 {
+            return None;
+        }
+        (0..n).map(|_| id(values.next()?)).collect()
+    };
+    let drive = list(&mut values).filter(|d| d.len() == 1)?[0];
+    let mut lists = Vec::with_capacity(6);
+    for _ in 0..6 {
+        lists.push(list(&mut values)?);
+    }
+    let hang_on = match values.next()? {
+        -1. => None,
+        v => Some(id(v)?),
+    };
+    values.next().is_none().then_some(())?;
+    let [branches, carriers, groups, differentials, locks, gears]: [Vec<usize>; 6] =
+        lists.try_into().ok()?;
+    Some(ShaftDriveline {
+        drive,
+        branches,
+        carriers,
+        groups,
+        differentials,
+        locks,
+        gears,
+        hang_on,
+    })
 }
 
 fn with_line<T>(

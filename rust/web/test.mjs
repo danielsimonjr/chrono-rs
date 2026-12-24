@@ -497,12 +497,12 @@ for (const angled of [false, true]) {
     train.setTorque(wheels[3], -2);
     const replay = await createShaftCoupledSystem(module);
     replay.restore(sim.checkpoint());
-    // The driveline handle belongs to the system that installed it; the replay is compared by its checkpoint.
+    // The replay and a restored system take the driveline IDs again.
+    assert.deepEqual(replay.drivelineSpindleTorques(drive), open);
     for (const system of [sim, replay]) {
         system.step(0.01);
-        const torques = system === sim ? sim.drivelineSpindleTorques(drive) : null;
+        const torques = system.drivelineSpindleTorques(drive);
         for (const axle of [1, 2]) {
-            if (!torques) break;
             const [, left, right] = system.train.planetaryTorques(drive.differentials[axle]);
             const lock = system.train.reaction(drive.locks[axle]);
             assert.ok(Math.abs(lock) > 0.1);
@@ -707,6 +707,11 @@ for (const model of ["hmmwv", "mrole"]) {
         wheels.forEach((id, i) => near(torques[i] * 0.01, -(1 + i) * sim.train.state(id).speed));
         const replay = await createShaftCoupledSystem(module);
         replay.restore(sim.checkpoint());
+        assert.deepEqual(replay.drivelineSpindleTorques(drive), torques);
+        sim.restore(sim.checkpoint());
+        assert.deepEqual(sim.drivelineSpindleTorques(drive), torques);
+        // IDs that are not those of a driveline are refused.
+        assert.throws(() => replay.drivelineSpindleTorques({ ...drive, locks: drive.differentials }), RangeError);
         for (const system of [sim, replay]) {
             for (const lock of drive.locks) system.train.setModulation(lock, 1);
             system.step(0.01);

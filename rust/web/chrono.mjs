@@ -10747,11 +10747,21 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         if (compiledQuirks) check(wasm.driveline_compiled_quirks());
         return readDriveline();
     }
-    // The run-time handles of the shaft drivelines, keyed by the objects that addDriveline returns.
-    const lineHandles = new WeakMap();
+    // The run-time handles of the shaft drivelines, keyed by the objects that addDriveline returns. A restore makes a
+    // new world, so it empties the map; an object of IDs without a handle is registered again from its IDs.
+    let lineHandles = new WeakMap();
     function lineHandle(line) {
-        const handle = lineHandles.get(line);
-        check(handle !== undefined && handle >= 0);
+        let handle = lineHandles.get(line);
+        if (handle === undefined) {
+            check(line !== null && typeof line === "object");
+            const lists = ["branches", "carriers", "groups", "differentials", "locks", "gears"].map(key => line[key] ?? []);
+            check(lists.every(ids => Array.isArray(ids) && ids.length <= 8));
+            writeVectors(wasm, wasm.mesh_values, [1, line.drive], ...lists.flatMap(ids => [[ids.length], ids]),
+                [line.hangOn ?? -1]);
+            handle = wasm.driveline_attach();
+            if (handle >= 0) lineHandles.set(line, handle);
+        }
+        check(handle >= 0);
         return handle;
     }
     // Copy the IDs before another installation replaces the Wasm handle table.
@@ -11761,6 +11771,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         restore(bytes) {
             counts.bodies = loadCheckpoint(wasm, 4, bytes);
             counts.scanGeneration = {};
+            lineHandles = new WeakMap();
             refreshTrain();
         },
     };

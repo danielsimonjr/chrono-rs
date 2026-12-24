@@ -34,6 +34,39 @@ impl ShaftDriveline {
         Some(train.shafts.get(self.drive)?.speed)
     }
 
+    /// True when the IDs have the layout of a shaft driveline that [Self::hmmwv], [Self::mrole] or [ShaftSpec::install]
+    /// built in `train`: one to four driven axles with one carrier, branch and gear coupling each, the center and group
+    /// differentials before the axle differentials, two group shafts on the 8WD driveline only, the hang-on clutch on
+    /// the 6WD driveline only, every differential a planetary link, every lock and the hang-on clutch a clutch of the
+    /// train and every shaft in the train. The run-time calls take a driveline that was rebuilt from its IDs, as after
+    /// a restore of the train, only when it matches.
+    ///
+    /// [ShaftSpec::install]: super::ShaftSpec::install
+    pub fn matches(&self, train: &Train) -> bool {
+        let n = self.carriers.len();
+        let first = match n {
+            1 => 0,
+            2 | 3 => 1,
+            4 => 3,
+            _ => return false,
+        };
+        let shafts = std::iter::once(&self.drive)
+            .chain(&self.branches)
+            .chain(&self.carriers)
+            .chain(&self.groups);
+        let planetary = |id: &usize| matches!(train.links.get(*id), Some(l) if l.planetary_torques(0.).is_some());
+        let clutch = |id: &usize| train.clutch_state(*id).is_some();
+        self.gears.len() == n
+            && self.branches.len() == n
+            && self.groups.len() == if n == 4 { 2 } else { 0 }
+            && self.hang_on.is_some() == (n == 3)
+            && self.differentials.len() == first + n
+            && self.locks.len() == first + n
+            && shafts.into_iter().all(|&id| id < train.shafts.len())
+            && self.differentials.iter().all(planetary)
+            && self.locks.iter().chain(&self.hang_on).all(clutch)
+    }
+
     /// The axle differentials (planetary and locking clutch), front to back. The center and group differentials
     /// precede them.
     fn axle_differentials(&self) -> Option<(&[usize], &[usize])> {
@@ -156,5 +189,72 @@ impl ShaftDriveline {
             torques.extend([-left - box_torque, -right - left]);
         }
         torques.iter().all(|t| t.is_finite()).then_some(torques)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        coupled::Couplings,
+        math::Vec3,
+        physics::{Body, System},
+        shaft::Shaft,
+    };
+
+    /// A chassis and `n` axle shafts, left and right per axle.
+    fn scene(n: usize) -> (System, Train, Couplings, Vec<usize>) {
+        let mut world = System::new(Vec3::ZERO);
+        world.add_body(Body::new(1., Vec3::ZERO).unwrap());
+        let mut train = Train::default();
+        let axles = (0..n)
+            .map(|_| {
+                train.shafts.push(Shaft {
+                    inertia: 1.,
+                    angle: 0.,
+                    speed: 0.,
+                    torque: 0.,
+                    fixed: false,
+                });
+                train.shafts.len() - 1
+            })
+            .collect();
+        (world, train, Couplings::default(), axles)
+    }
+
+    #[test]
+    fn the_installed_drivelines_match_and_other_ids_do_not() {
+        type Build =
+            fn(&System, &mut Train, &mut Couplings, usize, &[usize]) -> Option<ShaftDriveline>;
+        let builds: [(Build, &[usize]); 2] = [
+            (ShaftDriveline::hmmwv, &[2, 4]),
+            (ShaftDriveline::mrole, &[2, 4, 6, 8]),
+        ];
+        for (build, counts) in builds {
+            for &n in counts {
+                let (world, mut train, mut couplings, axles) = scene(n);
+                let line = build(&world, &mut train, &mut couplings, 0, &axles).unwrap();
+                assert!(line.matches(&train), "{n} wheels");
+                let swapped = ShaftDriveline {
+                    locks: line.differentials.clone(),
+                    ..line.clone()
+                };
+                let outside = ShaftDriveline {
+                    drive: train.shafts.len(),
+                    ..line.clone()
+                };
+                let short = ShaftDriveline {
+                    gears: Vec::new(),
+                    ..line.clone()
+                };
+                let hang_on = ShaftDriveline {
+                    hang_on: line.hang_on.xor(line.locks.first().copied()),
+                    ..line.clone()
+                };
+                for wrong in [swapped, outside, short, hang_on] {
+                    assert!(!wrong.matches(&train), "{n} wheels: {wrong:?}");
+                }
+            }
+        }
     }
 }
