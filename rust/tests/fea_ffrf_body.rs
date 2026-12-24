@@ -414,3 +414,68 @@ fn refuses_as_compiled() {
     body.force_to_rest();
     assert_eq!(texts.len(), 19);
 }
+
+/// IntLoadConstraint_C clamps each stabilization term `c C_i` to the recovery speed when the timestepper asks for it
+/// (ChFfrfBody.cpp:723), and adds the plain term otherwise.
+#[test]
+fn clamps_the_constraint_stabilization() {
+    let rows = rows();
+    let mut body = initialized(1, &rows);
+    let (np, nv) = (body.num_positions(), body.num_velocities());
+    let (mut x, mut v) = (vec![0.; np], vec![0.; nv]);
+    let t = body.state_gather(&mut x, &mut v);
+    // A modal coordinate off the mean axes: the six constraint residuals are no longer zero.
+    x[np - 1] += 1e-3;
+    body.state_scatter(&x, &v, t, true);
+    let residual = body.evaluate(false).unwrap().constraint;
+    let largest = residual.iter().fold(0_f64, |m, r| m.max(r.abs()));
+    assert!(largest > 1e-9, "{residual:?}");
+    let c = 1e3 / largest;
+    let limit = 0.25;
+    let mut clamped = [0.; 6];
+    body.load_constraint_c(&mut clamped, c, 0., Some(limit));
+    let mut plain = [0.; 6];
+    body.load_constraint_c(&mut plain, c, 0., None);
+    for i in 0..6 {
+        assert_eq!(plain[i], c * residual[i]);
+        assert_eq!(clamped[i], (c * residual[i]).clamp(-limit, limit));
+    }
+    assert!(clamped.iter().any(|x| x.abs() == limit));
+}
+
+/// ForceToRest zeroes the velocities and accelerations of the boundary nodes (linear and angular) and the frame and
+/// modal speeds and accelerations, and keeps the positions (ChFfrfBody.cpp:324).
+#[test]
+fn forces_the_body_to_rest() {
+    let rows = rows();
+    let mut body = initialized(1, &rows);
+    let (np, nv) = (body.num_positions(), body.num_velocities());
+    let (mut x, mut v) = (vec![0.; np], vec![0.; nv]);
+    let t = body.state_gather(&mut x, &mut v);
+    let a: Vec<f64> = (0..nv).map(|i| 0.1 + i as f64).collect();
+    let w: Vec<f64> = (0..nv).map(|i| 0.2 - i as f64).collect();
+    body.state_scatter(&x, &w, t, true);
+    body.state_scatter_acceleration(&a);
+    assert!(body
+        .boundary_nodes()
+        .iter()
+        .all(|n| n.angular_velocity.norm() > 0. && n.velocity.norm() > 0.));
+    body.force_to_rest();
+    let (mut x2, mut v2, mut a2) = (vec![0.; np], vec![0.; nv], vec![0.; nv]);
+    body.state_gather(&mut x2, &mut v2);
+    body.state_gather_acceleration(&mut a2);
+    assert_eq!(x2, x);
+    assert!(v2.iter().chain(&a2).all(|&s| s == 0.), "{v2:?} {a2:?}");
+    assert!(body.local_speed().iter().all(|&s| s == 0.));
+    for n in body.boundary_nodes() {
+        assert_eq!(
+            [
+                n.velocity,
+                n.angular_velocity,
+                n.acceleration,
+                n.angular_acceleration
+            ],
+            [Vec3::ZERO; 4]
+        );
+    }
+}
