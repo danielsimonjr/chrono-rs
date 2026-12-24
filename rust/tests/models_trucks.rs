@@ -500,6 +500,7 @@ fn configure(m: &mut VehicleModel, c: usize) {
                 TransmissionKind::AutomaticShafts
             });
         }
+        16 => m.set_tire_type(TireKind::Pac02),
         _ => {}
     }
 }
@@ -508,8 +509,11 @@ fn configure(m: &mut VehicleModel, c: usize) {
 fn duro_and_u401_wrappers_choose_the_compiled_classes() {
     let defaults = table(include_str!("models-trucks-defaults.csv"));
     let configs = table(include_str!("models-trucks-configs.csv"));
-    assert_eq!((defaults.len(), configs.len()), (2, 32));
+    assert_eq!((defaults.len(), configs.len()), (2, 34));
     for (w, name) in ["Duro", "U401"].into_iter().enumerate() {
+        // The wrapper finds the entry of trucks::WRAPPERS by name.
+        let classes = vehicle_models::wrapper::model_classes(name).unwrap();
+        assert_eq!(*classes, trucks::WRAPPERS[w]);
         let model = VehicleModel::new(name).unwrap();
         assert_eq!(model.name(), name);
         let o = model.options();
@@ -561,6 +565,23 @@ fn duro_and_u401_wrappers_choose_the_compiled_classes() {
                 "{name} option set {c}"
             );
             assert_eq!(parts.vehicle, format!("{name}_Vehicle"));
+            // Option set 16 (PAC02) reaches the `default:` case of the tire switch of the wrapper; every other type
+            // that the wrapper does not handle reaches the same case and builds the same class.
+            if c == 16 {
+                let unhandled = [
+                    TireKind::Pac89,
+                    TireKind::Ancf,
+                    TireKind::Ancf4Lumped,
+                    TireKind::Reissner,
+                ];
+                for t in unhandled
+                    .into_iter()
+                    .chain((w == 0).then_some(TireKind::Fiala))
+                {
+                    m.set_tire_type(t);
+                    assert_eq!(m.parts().unwrap().tire, parts.tire, "{name} {t:?}");
+                }
+            }
             // Both brake types build shaft brakes (code 2).
             assert!(row[23..27].iter().all(|&b| b == 2.));
             // The vehicle classes have shaft brakes, which the wheeled vehicle of the wrapper does not build:

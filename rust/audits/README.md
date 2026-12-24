@@ -836,7 +836,7 @@ item or a test that never names the item.
 | [CityBus_ToeBarLeafspringAxle.h](CityBus_ToeBarLeafspringAxle.h.tsv) | 24 | 0 | 0 | 24 | 0 / 0 / 24 | 0 / 0 / 24 | 0 / 0 / 24 | 100.0% | 100.0% | 100.0% |
 | [CityBus_Vehicle.h](CityBus_Vehicle.h.tsv) | 17 | 9 | 0 | 8 | 8 / 0 / 9 | 8 / 0 / 9 | 9 / 0 / 8 | 52.9% | 52.9% | 47.1% |
 | [CityBus_Wheel.h](CityBus_Wheel.h.tsv) | 6 | 1 | 0 | 5 | 1 / 0 / 5 | 1 / 0 / 5 | 1 / 0 / 5 | 83.3% | 83.3% | 83.3% |
-| [Duro.h](Duro.h.tsv) | 34 | 33 | 1 | 0 | 28 / 1 / 5 | 33 / 1 / 0 | 33 / 1 / 0 | 15.2% | 0.0% | 0.0% |
+| [Duro.h](Duro.h.tsv) | 34 | 33 | 1 | 0 | 28 / 1 / 5 | 33 / 1 / 0 | 28 / 1 / 5 | 15.2% | 0.0% | 15.2% |
 | [Duro_AutomaticTransmissionShafts.h](Duro_AutomaticTransmissionShafts.h.tsv) | 11 | 0 | 0 | 11 | 0 / 0 / 11 | 0 / 0 / 11 | 0 / 0 / 11 | 100.0% | 100.0% | 100.0% |
 | [Duro_BrakeShafts.h](Duro_BrakeShafts.h.tsv) | 4 | 0 | 0 | 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 | 100.0% | 100.0% | 100.0% |
 | [Duro_Chassis.h](Duro_Chassis.h.tsv) | 7 | 0 | 0 | 7 | 0 / 0 / 7 | 0 / 0 / 7 | 0 / 0 / 7 | 100.0% | 100.0% | 100.0% |
@@ -1167,7 +1167,7 @@ item or a test that never names the item.
 | [UAZBUS_ToeBarLeafspringAxle.h](UAZBUS_ToeBarLeafspringAxle.h.tsv) | 26 | 0 | 0 | 26 | 0 / 0 / 26 | 0 / 0 / 26 | 0 / 0 / 26 | 100.0% | 100.0% | 100.0% |
 | [UAZBUS_Vehicle.h](UAZBUS_Vehicle.h.tsv) | 17 | 9 | 0 | 8 | 8 / 0 / 9 | 8 / 0 / 9 | 9 / 0 / 8 | 52.9% | 52.9% | 47.1% |
 | [UAZBUS_Wheel.h](UAZBUS_Wheel.h.tsv) | 6 | 0 | 0 | 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 | 100.0% | 100.0% | 100.0% |
-| [U401.h](U401.h.tsv) | 34 | 33 | 1 | 0 | 28 / 1 / 5 | 33 / 1 / 0 | 33 / 1 / 0 | 15.2% | 0.0% | 0.0% |
+| [U401.h](U401.h.tsv) | 34 | 33 | 1 | 0 | 28 / 1 / 5 | 33 / 1 / 0 | 28 / 1 / 5 | 15.2% | 0.0% | 15.2% |
 | [U401_AutomaticTransmissionSimpleMap.h](U401_AutomaticTransmissionSimpleMap.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
 | [U401_BrakeShafts.h](U401_BrakeShafts.h.tsv) | 4 | 0 | 0 | 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 | 100.0% | 100.0% | 100.0% |
 | [U401_BrakeSimple.h](U401_BrakeSimple.h.tsv) | 3 | 0 | 0 | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 100.0% | 100.0% | 100.0% |
@@ -1723,7 +1723,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30347 | 9819 | 2887 | 17641 | 7890 / 2892 / 19565 | 8986 / 2898 / 18463 | 9127 / 2942 / 18278 | 71.3% | 67.3% | 66.7% |
+| **All reviewed declarations** | 30347 | 9819 | 2887 | 17641 | 7890 / 2892 / 19565 | 8986 / 2898 / 18463 | 9117 / 2942 / 18288 | 71.3% | 67.3% | 66.7% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

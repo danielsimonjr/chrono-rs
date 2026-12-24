@@ -119,9 +119,10 @@ static void configure(W& m, int c) {
         case 13: m.SetAerodynamicDrag(0.5, 5, 1.2); break;
         case 14: m.SetEngineType(EngineModelType::SIMPLE_MAP); m.SetTransmissionType(TransmissionModelType::MANUAL_SHAFTS); break;
         case 15: m.SetEngineType(EngineModelType::SIMPLE_MAP); m.SetTransmissionType(TransmissionModelType::AUTOMATIC_SHAFTS); break;
+        case 16: m.SetTireType(TireModelType::PAC02); break;  // not handled by either wrapper: falls through to TMsimple
     }
 }
-constexpr int CONFIGS = 16;
+constexpr int CONFIGS = 17;
 
 template <typename W>
 static void configs(FILE* f, int w) {

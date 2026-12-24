@@ -96,7 +96,7 @@ for (const [model, variants, axles] of [["Duro_Vehicle", [[0, 0]], 2], ["U401_Ve
     const defaults = await table("models-trucks-defaults.csv");
     const configs = await table("models-trucks-configs.csv");
     assert.equal(defaults.length, 2);
-    assert.equal(configs.length, 32);
+    assert.equal(configs.length, 34);
     // The option sets of `configure` in models-trucks.sh.
     const sets = [{}, { tire: "tmeasy" }, { tire: "tmsimple" }, { tire: "fiala" }, { tire: "rigidMesh" },
         { engine: "shafts", transmission: "automaticShafts" }, { engine: "shafts", transmission: "automaticSimpleMap" },
@@ -104,7 +104,7 @@ for (const [model, variants, axles] of [["Duro_Vehicle", [[0, 0]], 2], ["U401_Ve
         { position: [1, 2, 0.8], rotation: [Math.cos(0.15), 0, 0, Math.sin(0.15)], speed: 2.5, wheelSpeeds: [1, 2, 3, 4] },
         { tireStepSize: 1e-4, brakeLocking: true, tire: "tmeasy" }, { contactMethod: "smc" },
         { aerodynamicDrag: [0.5, 5, 1.2] }, { engine: "simpleMap", transmission: "manualShafts" },
-        { engine: "simpleMap", transmission: "automaticShafts" }];
+        { engine: "simpleMap", transmission: "automaticShafts" }, { tire: "pac02" }];
     const sim = await createShaftCoupledSystem(module);
     for (const r of configs) {
         const name = ["Duro", "U401"][r[0]];
