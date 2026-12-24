@@ -3,6 +3,7 @@
 // The version comes from the [package] table of rust/Cargo.toml and from nowhere else.
 import { copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { ENTRIES, declarations } from "./types.mjs";
 
 const out = process.argv[2];
 if (!out || process.argv.length > 3) {
@@ -19,3 +20,5 @@ if ("version" in template) throw new Error("package.template.json must not hold 
 const { name, ...rest } = template;
 writeFileSync(join(out, "package.json"), JSON.stringify({ name, version, ...rest }, null, 2) + "\n");
 for (const file of ["index.mjs", "load.mjs"]) copyFileSync(new URL(file, here), join(out, file));
+for (const [, entryFile, moduleFile] of ENTRIES) writeFileSync(join(out, entryFile), await declarations(entryFile, moduleFile));
+copyFileSync(new URL("load.d.ts", here), join(out, "load.d.ts"));

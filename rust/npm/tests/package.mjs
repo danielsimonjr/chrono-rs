@@ -37,16 +37,18 @@ const entries = {
     "./sph-gpu": ["sph-gpu.d.ts", "sph-gpu.mjs"],
     "./scm-gpu": ["scm-gpu.d.ts", "scm-gpu.mjs"],
 };
-const expected = Object.fromEntries(Object.entries(entries).map(([key, [, code]]) => [key, `./${code}`]));
+const expected = Object.fromEntries(Object.entries(entries)
+    .map(([key, [types, code]]) => [key, { types: `./${types}`, default: `./${code}` }]));
 expected["./chrono_rs.wasm"] = "./chrono_rs.wasm";
 expected["./package.json"] = "./package.json";
 assert.deepEqual(pkg.exports, expected);
+assert.equal(pkg.types, "./index.d.ts");
 for (const value of Object.values(pkg.exports)) {
     for (const file of typeof value === "string" ? [value] : Object.values(value)) {
         assert.ok(existsSync(join(dir, file)), `exports names ${file}, which the folder lacks`);
     }
 }
-assert.deepEqual(pkg.files, ["*.mjs", "chrono_rs.wasm", "LICENSE", "README.md", "CHANGELOG.md"]);
+assert.deepEqual(pkg.files, ["*.mjs", "*.d.ts", "chrono_rs.wasm", "LICENSE", "README.md", "CHANGELOG.md"]);
 assert.equal(pkg.scripts, undefined, "the package runs no install scripts");
 assert.equal(pkg.dependencies, undefined, "the package has no dependencies");
 console.log(`package.json ${pkg.name}@${pkg.version} passed.`);

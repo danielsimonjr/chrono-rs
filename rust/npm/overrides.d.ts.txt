@@ -1,0 +1,14 @@
+Hand-written declarations that replace the generated ones of rust/npm/types.mjs. Each block starts with a line
+"// file NAME.d.ts" and holds complete `export declare` statements; a name declared here is not generated again.
+rust/npm/types.mjs stops when a name of this file is not an export of its module.
+
+// file index.d.ts
+/** Three components x, y, z, in the unit that the function names. */
+export type Vec3 = [number, number, number];
+
+/**
+ * Creates a rigid-body system in a fresh instance of the module.
+ * @param source the result of `load()` or the bytes of chrono_rs.wasm.
+ * @param gravity the gravitational acceleration in m/s^2; default [0, 0, 0].
+ */
+export declare function createSystem(source: ChronoSource, gravity?: Vec3): Promise<any>;
