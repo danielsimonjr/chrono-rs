@@ -1242,6 +1242,102 @@ mod tests {
         assert_eq!(schema.describe("a/msg/None"), None);
     }
 
+    /// The header schema of the C++ case "root-last" of ros-message.sh.
+    fn header_schema() -> Arc<Schema> {
+        Arc::new(
+            Schema::parse(
+                "type Time\n  int32 sec\n  uint32 nanosec\n\
+                 type Header\n  Time stamp\n  string frame_id",
+            )
+            .unwrap(),
+        )
+    }
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    fn sink() -> Sink {
+        Sink {
+            w: CdrWriter::new(),
+            limit: MAX_MESSAGE,
+            empties: Empties::default(),
+        }
+    }
+
+    // Resolve, Field and Where of core::MessageBuilder: the owner of the last
+    // segment, the index of its field, and the texts of fail,paths of
+    // ros-message.csv.
+    #[test]
+    fn locate_target_and_at_resolve_a_path() {
+        let schema = header_schema();
+        let mut m = MessageBuilder::new(&schema, "Header").unwrap();
+        let t = m.target("frame_id").unwrap();
+        assert_eq!((t.index, t.at().as_str()), (1, "Header.frame_id"));
+        let t = m.target("stamp").unwrap();
+        assert_eq!((t.index, t.at().as_str()), (0, "Header.stamp"));
+        assert_eq!(
+            m.target("none").err().unwrap().to_string(),
+            "field error: no field 'none' in Header (available fields: stamp, frame_id)"
+        );
+        let t = m.locate("stamp.nanosec").unwrap();
+        assert_eq!((t.index, t.at().as_str()), (1, "Time.nanosec"));
+        assert_eq!(t.owner.type_name(), "Time");
+        // Resolve made the nested builder of stamp on the way.
+        assert!(matches!(m.values.get(&0), Some(Value::Msg(_))));
+        assert_eq!(
+            m.locate("stamp.sec.x").err().unwrap().to_string(),
+            "field error: cannot descend through 'Time.sec': it is a scalar of int32"
+        );
+        for path in ["", "stamp.", ".stamp", "stamp..sec"] {
+            assert_eq!(
+                m.locate(path).err().unwrap().to_string(),
+                format!("field error: malformed field path '{path}' (empty segment)")
+            );
+        }
+    }
+
+    // SerializeBody and SerializeField write the set values; SerializeDefaultBody
+    // and SerializeDefaultField the unset ones. Bytes of build,header and
+    // build,header-2 of ros-message.csv.
+    #[test]
+    fn write_body_field_and_defaults_equal_cpp() {
+        let schema = header_schema();
+        let mut m = MessageBuilder::new(&schema, "Header").unwrap();
+        m.set_time("stamp", 1.5).unwrap();
+        m.set_string("frame_id", "base_link").unwrap();
+        let mut s = sink();
+        m.write_body(&mut s).unwrap();
+        assert_eq!(
+            hex(&s.w.finish()),
+            "00010000010000000065cd1d0a000000626173655f6c696e6b00"
+        );
+        // One field alone: the string after the encapsulation header.
+        let mut s = sink();
+        let field = schema.type_def(1).fields[1].clone();
+        m.write_field(&mut s, &field, &Value::Str("ab".into()))
+            .unwrap();
+        assert_eq!(hex(&s.w.finish()), "0001000003000000616200");
+        // A value that does not fit the field is refused.
+        let mut s = sink();
+        assert!(m.write_field(&mut s, &field, &Value::Bool(true)).is_err());
+        // Defaults: a zero time and an empty string.
+        let mut s = sink();
+        schema.write_default_body(&mut s, 1, 0).unwrap();
+        assert_eq!(hex(&s.w.finish()), "0001000000000000000000000100000000");
+        let mut s = sink();
+        schema
+            .write_default(&mut s, &schema.type_def(0).fields[1], 0)
+            .unwrap();
+        assert_eq!(hex(&s.w.finish()), "0001000000000000");
+        // Past the depth limit the default body fails, as the C++.
+        let mut s = sink();
+        assert_eq!(
+            schema.write_default_body(&mut s, 1, MAX_DEPTH + 1).err(),
+            Some(too_deep())
+        );
+    }
+
     #[test]
     fn clear_restores_the_defaults() {
         let mut m = MessageBuilder::standard("std_msgs/msg/Header").unwrap();

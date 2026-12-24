@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 M113_TrackShoeBandANCF(const std::string& name, ...)	39	missing	missing	missing — No reader of the ANCF band shoe: its web is a mesh of ChElementShellANCF_3833 elements with node constraints, which the track port does not build.
-~M113_TrackShoeBandANCF()	44	missing	missing	missing — No reader of the ANCF band shoe: its web is a mesh of ChElementShellANCF_3833 elements with node constraints, which the track port does not build.
+~M113_TrackShoeBandANCF()	44	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetType()	49	missing	missing	missing — No reader of the ANCF band shoe: its web is a mesh of ChElementShellANCF_3833 elements with node constraints, which the track port does not build.
 GetHeight()	52	missing	missing	missing — No reader of the ANCF band shoe: its web is a mesh of ChElementShellANCF_3833 elements with node constraints, which the track port does not build.
 GetTreadMass()	55	missing	missing	missing — No reader of the ANCF band shoe: its web is a mesh of ChElementShellANCF_3833 elements with node constraints, which the track port does not build.

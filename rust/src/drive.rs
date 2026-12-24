@@ -24,6 +24,14 @@ enum Kind {
         max_torque: f64,
         modulation: f64,
         can_lock: bool,
+        /// ChBrakeSimple::m_locked: set and cleared by a braking command
+        /// while locking is enabled, kept while it is disabled.
+        locked: bool,
+        /// The command at the end of the last step, kept while the drive has the residual of the last Update.
+        updated: Option<f64>,
+        /// The relative spin that decides the direction of the sliding torque in the next step, in place of the
+        /// one of the bodies ([Drive::set_brake_tie]); cleared at the end of that step.
+        tie: Option<f64>,
     },
     Linear {
         local_b: Vec3,
@@ -262,13 +270,17 @@ impl Drive {
     /// new setpoint. The rack of [Self::steering] (ChLinkLockLinActuator with
     /// the ChFunctionConst of ChRackPinion) has no rate and then corrects toward
     /// the input of its last step; it starts with the switch off, the order of
-    /// the vehicle assemblies of the port. Only for [Self::steering], [Self::angular_steering]
+    /// the vehicle assemblies of the port. A [Self::brake] with the switch on
+    /// applies the torque of the command of its last step (see
+    /// [crate::brake::set_brake_lag]); it starts with the switch off.
+    /// Only for [Self::steering], [Self::angular_steering], [Self::brake]
     /// and [Self::linear_position] with a [MotorFunction::Setpoint]; returns
     /// false, with the drive unchanged, for the others.
     pub fn set_stale_residual(&mut self, enabled: bool) -> bool {
         let allowed = matches!(
             self.kind,
             Kind::Steering { .. }
+                | Kind::Brake { .. }
                 | Kind::AngularSteering {
                     setpoint: Some(_),
                     ..
@@ -284,7 +296,7 @@ impl Drive {
         allowed
     }
 
-    /// The state of the ChFunctionSetpoint of [Self::angular_steering] (in units of the steering input) or of
+    /// The state of the ChFunctionSetpoint of [Self::angular_steering] (radians: the travel times the steering input, as ChPitmanArm::Synchronize commands it) or of
     /// [Self::linear_position] with a [MotorFunction::Setpoint] (metres); None for the other drives.
     pub fn setpoint(&self) -> Option<SetpointState> {
         match self.kind {
@@ -316,7 +328,38 @@ impl Drive {
         if !(time.is_finite() && time >= 0.) || *state != SetpointState::default() {
             return false;
         }
-        state.since = time;
+        state.clock = time;
+        true
+    }
+
+    /// Replace the whole state of the ChFunctionSetpoint (`Y`, `Y_dx`, the time of the function, `last_x` and the value
+    /// of the last Update), as a restart from a recorded state needs: the angle of [Self::angular_steering] (radians)
+    /// or the position of [Self::linear_position] with a [MotorFunction::Setpoint] (metres). The input of an angular
+    /// steering drive becomes the angle over the travel. Returns false, with the drive unchanged, for another drive, a
+    /// state that is not [SetpointState::valid] or an angle that exceeds the travel in size.
+    pub fn set_setpoint(&mut self, state: SetpointState) -> bool {
+        if !state.valid() {
+            return false;
+        }
+        match &mut self.kind {
+            Kind::AngularSteering {
+                setpoint: Some(setpoint),
+                travel,
+                input,
+                ..
+            } => {
+                let command = state.value / *travel;
+                if !(-1.0..=1.).contains(&command) {
+                    return false;
+                }
+                (*setpoint, *input) = (state, command);
+            }
+            Kind::PositionLinear {
+                law: MotorFunction::Setpoint(setpoint),
+                ..
+            } => *setpoint = state,
+            _ => return false,
+        }
         true
     }
 
@@ -365,6 +408,15 @@ impl Drive {
             // Only a rack with the residual of the last Update keeps its input, so that the others restore exactly
             // from the original records; one switched on uses the new input in its first step.
             Kind::Steering { input, updated, .. } => *updated = stale.then_some(*input),
+            Kind::Brake {
+                modulation,
+                updated,
+                tie,
+                ..
+            } => {
+                *updated = stale.then_some(*modulation);
+                *tie = None;
+            }
             _ => {}
         }
     }
@@ -457,19 +509,45 @@ impl Drive {
                 setpoint: None,
                 ..
             } => *command = input,
-            // A ChFunctionSetpoint takes the rate at the call.
+            // A ChFunctionSetpoint takes the angle and its rate at the call (ChPitmanArm::Synchronize: max angle times input).
             Kind::AngularSteering {
                 input: command,
                 setpoint: Some(setpoint),
+                travel,
                 ..
             } => {
-                if !setpoint.command(input) {
+                if !setpoint.command(*travel * input) {
                     return false;
                 }
                 *command = input;
             }
             _ => return false,
         }
+        true
+    }
+
+    /// Command the ChFunctionSetpoint of a [Self::angular_steering] drive with the angle in radians (the turn of B
+    /// relative to A, travel times the input), as ChFunctionSetpoint::SetSetpoint takes it at the time of the drive:
+    /// the rate is the difference of the angles over the difference of the times since the last call. The input
+    /// becomes the angle over the travel. Returns false, with the drive unchanged, for another drive or an angle that is
+    /// not finite or exceeds the travel in size.
+    pub fn set_angle_setpoint(&mut self, angle: f64) -> bool {
+        let Kind::AngularSteering {
+            input,
+            travel,
+            setpoint: Some(setpoint),
+            ..
+        } = &mut self.kind
+        else {
+            return false;
+        };
+        if !angle.is_finite() || angle.abs() > travel.abs() {
+            return false;
+        }
+        if !setpoint.command(angle) {
+            return false;
+        }
+        *input = angle / *travel;
         true
     }
 
@@ -605,23 +683,39 @@ impl Drive {
             max_torque,
             modulation: 0.,
             can_lock,
+            locked: false,
+            updated: None,
+            tie: None,
         };
         Some(drive)
     }
 
-    /// Set the brake command from zero to one. Other drives are unchanged.
+    /// Set the brake command from zero to one. With locking enabled a
+    /// command above 0.99 locks the brake and one at most 0.99 releases it
+    /// (ChBrakeSimple::Synchronize); with locking disabled the lock state is
+    /// kept. Other drives are unchanged.
     pub fn set_braking(&mut self, command: f64) -> bool {
-        let Kind::Brake { modulation, .. } = &mut self.kind else {
+        let Kind::Brake {
+            modulation,
+            can_lock,
+            locked,
+            ..
+        } = &mut self.kind
+        else {
             return false;
         };
         if !(0.0..=1.).contains(&command) {
             return false;
         }
         *modulation = command;
+        if *can_lock {
+            *locked = command > 0.99;
+        }
         true
     }
 
-    /// `ChBrake::EnableLocking` of a brake drive. Other drives are unchanged.
+    /// `ChBrake::EnableLocking` of a brake drive: the lock state is kept
+    /// until the next braking command. Other drives are unchanged.
     pub(crate) fn set_can_lock(&mut self, state: bool) -> bool {
         let Kind::Brake { can_lock, .. } = &mut self.kind else {
             return false;
@@ -636,7 +730,8 @@ impl Drive {
         let Kind::Brake {
             max_torque,
             modulation,
-            can_lock,
+            locked,
+            ..
         } = self.kind
         else {
             return None;
@@ -644,8 +739,57 @@ impl Drive {
         Some(BrakeState {
             modulation,
             capacity: max_torque * modulation,
-            locked: can_lock && modulation > 0.99,
+            locked,
         })
+    }
+
+    /// The command of the last step of a brake with [Self::set_stale_residual] on; None before its first step,
+    /// with the switch off and for the other drives.
+    pub fn brake_lagged_command(&self) -> Option<f64> {
+        match self.kind {
+            Kind::Brake { updated, .. } if self.stale => updated,
+            _ => None,
+        }
+    }
+
+    /// Write the command of the last step of a brake with [Self::set_stale_residual] on. False, with the drive
+    /// unchanged, for a command outside 0 to 1, with the switch off and for the other drives.
+    pub fn set_brake_lagged_command(&mut self, command: Option<f64>) -> bool {
+        let stale = self.stale;
+        match &mut self.kind {
+            Kind::Brake { updated, .. }
+                if stale && command.is_none_or(|c| (0.0..=1.).contains(&c)) =>
+            {
+                *updated = command;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The relative spin read in the last Update of the compiled ChLinkLockBrake, for its next step: the slip
+    /// `spin(B) - spin(A)` about the brake axis in rad/s, whose sign alone is used. ChLinkLockBrake::UpdateForces
+    /// turns the sliding torque against the relative spin of the last Update (ChLinkLockBrake.cpp:66-82); in the step
+    /// that releases a locked hub that spin is rounding noise of the lock, and its sign decides the direction. This
+    /// is an input for the replay of a compiled table that records that sign (`compiled_quirks`); by default, and
+    /// after the step, the drive reads the spin of its bodies and applies the positive direction at an exact zero.
+    /// False, with the drive unchanged, for a value that is not finite and for the other drives.
+    pub fn set_brake_tie(&mut self, slip: Option<f64>) -> bool {
+        match &mut self.kind {
+            Kind::Brake { tie, .. } if slip.is_none_or(f64::is_finite) => {
+                *tie = slip;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The input of [Self::set_brake_tie] for the next step; None for the other drives.
+    pub fn brake_tie(&self) -> Option<f64> {
+        match self.kind {
+            Kind::Brake { tie, .. } => tie,
+            _ => None,
+        }
     }
 
     fn is_motor(&self) -> bool {
@@ -726,10 +870,7 @@ impl Drive {
             }
             speed
         } else if let Kind::AngularSteering {
-            neutral,
-            travel,
-            setpoint,
-            ..
+            neutral, setpoint, ..
         } = self.kind
         {
             // ChLinkMotorRotationAngle with a ChFunctionSetpoint: the position residual is the vector part of the
@@ -739,9 +880,9 @@ impl Drive {
             // scalar part of the residual quaternion, and the rate enters as half of the setpoint rate with no such
             // factor (ChLinkMotorRotationAngle::IntLoadConstraint_Ct), so the whole speed is divided by that scalar part.
             let state = self.steering_state(previous).ok_or(())?;
-            let rate = setpoint.map_or(0., |s| travel * s.rate);
+            let rate = setpoint.map_or(0., |s| s.rate);
             let held = match setpoint {
-                Some(s) => travel * s.residual_value(self.stale && !fresh),
+                Some(s) => s.residual_value(self.stale && !fresh),
                 None => state.target,
             };
             // Half the turn from the quaternion as it is, without the choice of sign of the reported angle: the
@@ -838,11 +979,21 @@ impl Drive {
         jac.extend(components(a + 3, angular_a));
         jac.extend(components(b + 3, angular_b));
         let row = if let Some(BrakeState {
-            capacity: torque,
+            capacity,
             locked: false,
             ..
         }) = self.brake_state()
         {
+            // With the residual of the last Update, the torque is the one ChLinkLockBrake::UpdateForces computed in
+            // the Update that ended the previous step, before ChBrakeSimple::Synchronize set the new command.
+            let torque = match self.kind {
+                Kind::Brake {
+                    max_torque,
+                    updated: Some(command),
+                    ..
+                } if self.stale && !fresh => max_torque * command,
+                _ => capacity,
+            };
             // ChLinkLockBrake samples the speed before the step, with the
             // positive direction at exactly zero. Equal bounds prescribe that
             // signed impulse even when it takes the wheel through zero speed.
@@ -853,7 +1004,10 @@ impl Drive {
                     previous[i].angular_velocity.dot(n)
                 }
             };
-            let slip = spin(self.b) - spin(self.a);
+            let slip = match self.kind {
+                Kind::Brake { tie: Some(tie), .. } => tie,
+                _ => spin(self.b) - spin(self.a),
+            };
             let impulse = if slip > 0. { -torque } else { torque } * dt;
             if !slip.is_finite() || !impulse.is_finite() {
                 return Err(());
@@ -1120,7 +1274,7 @@ mod tests {
                 assert!(!drive.set_setpoint_time(bad));
             }
             assert!(drive.set_setpoint_time(0.5));
-            assert_eq!(drive.setpoint().unwrap().since, 0.5);
+            assert_eq!(drive.setpoint().unwrap().since(), 0.5);
             let commanded = if drive.set_position_setpoint(0.4) {
                 true
             } else {

@@ -194,7 +194,11 @@ pub(super) fn axle<B>(
         "Right Outside Wheel Input File",
         "Left Brake Input File",
         "Right Brake Input File",
-    ]) || part.number_or("Steering Index", -1.)? != steering_index
+        "Tire Input File",
+        "Output",
+    ]) || (part.contains("Tire Input File") && part.string("Tire Input File").is_none())
+        || (part.contains("Output") && part.boolean("Output").is_none())
+        || part.number_or("Steering Index", -1.)? != steering_index
         || part.number_or("Chassis Index", -1.)? != chassis_index
         || part.number_or("Subchassis Index", -1.)? != subchassis_index
     {
@@ -422,7 +426,9 @@ fn vehicle_root(
             "Wheelbase",
             "Minimum Turning Radius",
             "Maximum Steering Angle (deg)",
+            "Powertrain",
         ])
+        || (root.contains("Powertrain") && manifest_powertrain(&root).is_none())
     {
         return None;
     }
@@ -437,6 +443,60 @@ fn vehicle_root(
     let chassis = chassis(base, parts, omit_contact)?;
     chassis.driver?;
     Some((root, chassis))
+}
+
+/// The engine and transmission files of the `Powertrain` object of a
+/// WheeledVehicle manifest, as WheeledVehicle::Create reads them with
+/// create_powertrain (both keys required).
+fn manifest_powertrain(root: &Object) -> Option<[String; 2]> {
+    let power = root.object("Powertrain")?;
+    if !power.only_keys(&["Engine Input File", "Transmission Input File"]) {
+        return None;
+    }
+    Some([
+        power.string("Engine Input File")?.to_owned(),
+        power.string("Transmission Input File")?.to_owned(),
+    ])
+}
+
+/// The files that WheeledVehicle::Create reads with create_powertrain and
+/// create_tires: the engine and transmission files of the `Powertrain`
+/// object and the `Tire Input File` of each axle, in axle order. The vehicle
+/// parsers accept these keys and leave them to
+/// [super::WheeledVehicle::from_manifest], as the C++ class does with both
+/// flags false. A `Powertrain` object needs both file keys and no other,
+/// and a tire file is a string, whatever the flags; C++ asserts the
+/// powertrain keys only when it creates the powertrain.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ManifestFiles {
+    /// Engine and transmission file names, or None without a `Powertrain`.
+    pub powertrain: Option<[String; 2]>,
+    /// The tire file of each axle, or None for an axle without one.
+    pub tires: Vec<Option<String>>,
+}
+
+impl ManifestFiles {
+    /// Read the files of a WheeledVehicle manifest. None for a text that is
+    /// not a WheeledVehicle manifest or a key of the wrong type.
+    pub fn from_json(text: &str) -> Option<Self> {
+        let root = Object::parse_vehicle(text)?;
+        if root.part()? != ("Vehicle", "WheeledVehicle") {
+            return None;
+        }
+        let powertrain = match root.contains("Powertrain") {
+            true => Some(manifest_powertrain(&root)?),
+            false => None,
+        };
+        let tires = root
+            .objects("Axles")?
+            .iter()
+            .map(|axle| match axle.contains("Tire Input File") {
+                true => axle.string("Tire Input File").map(|f| Some(f.to_owned())),
+                false => Some(None),
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(Self { powertrain, tires })
+    }
 }
 
 /// `Minimum Turning Radius` in metres (20 when absent) and `Maximum Steering

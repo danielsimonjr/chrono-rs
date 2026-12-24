@@ -74,7 +74,7 @@ load(identity);
 assert.equal(wasm.visual_add_instance(0,false),0);
 assert.equal(wasm.visual_add_instance(0,false),1);
 function submit(packet,size=packet.length) {
-    load([...packet, 0,0,.001,0,0,0,0,0, 0,1, ...identity,...identity,0,0]);
+    load([...packet, 0,0,.001,0,0,0,0,0, 0,.04, 0,1, ...identity,...identity,0,0]);
     wasm.input_buffer(0);
     return wasm.visual_blender_links(2,2,false,1,0,0,0,size);
 }

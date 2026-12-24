@@ -122,14 +122,19 @@ fn a_checkpoint_continues_the_setpoint_history() {
         column: a.column,
     };
     let motor = a.train.driven_motor_state(a.column.motor).unwrap();
-    // The rate of the last command, over the step since the one before it, as ChFunctionSetpoint::SetSetpoint takes it.
+    // The rate of the last command, over the difference of the summed times since the one before it, as
+    // ChFunctionSetpoint::SetSetpoint takes it.
+    let MotorFunction::Setpoint(state) = motor.function else {
+        unreachable!()
+    };
     let held = a.column.full_lock * (0.01 * 10.);
-    let rate = (held - a.column.full_lock * (0.01 * 9.)) / DT;
+    assert!((state.since() - DT).abs() <= 1e-15);
+    let rate = (held - a.column.full_lock * (0.01 * 9.)) / state.since();
     let law = MotorFunction::Setpoint(SetpointState {
         value: held,
         rate,
-        since: DT,
         updated: Some(held),
+        ..state
     });
     assert_eq!(motor.function, law);
     assert_eq!(motor.command, [held, rate]);
@@ -204,7 +209,7 @@ fn bad_columns_and_commands_change_nothing() {
     let law = MotorFunction::Constant(0.);
     let motor = other.add_driven_motor(0, 1, MotorMode::Position, law);
     assert!(!other.set_motor_setpoint(motor.unwrap(), 1.));
-    for (rate, since, updated) in [
+    for (rate, clock, updated) in [
         (f64::NAN, 0., None),
         (0., -1., None),
         (0., f64::NAN, None),
@@ -213,7 +218,8 @@ fn bad_columns_and_commands_change_nothing() {
         let law = MotorFunction::Setpoint(SetpointState {
             value: 0.,
             rate,
-            since,
+            clock,
+            last_x: 0.,
             updated,
         });
         assert!(other

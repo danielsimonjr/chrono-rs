@@ -1,6 +1,6 @@
 name	line	rust	js	evidence
 Gator_RackPinion(const std::string& name)	36	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — The description holds the values of the constructed class.
-~Gator_RackPinion()	37	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
+~Gator_RackPinion()	37	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetSteeringLinkMass()	39	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read from the class by models-steering.sh and compared after the port reader.
 GetSteeringLinkInertia()	40	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read from the class by models-steering.sh and compared after the port reader.
 GetSteeringLinkCOM()	41	rust/src/vehicle_models.rs json	createVehicleModels	rust/tests/models_steering.rs + rust/tests/models_steering.mjs — Read from the class by models-steering.sh and compared after the port reader.

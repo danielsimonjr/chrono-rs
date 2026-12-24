@@ -174,7 +174,9 @@ impl Rates {
 
 impl System {
     fn validate_hydraulic_assembly(&self) -> Result<(), Error> {
+        // The external items advance only in the steps of the bodies (physics/external_dynamics.rs).
         if self.hydraulics.is_empty()
+            || !self.external_items().is_empty()
             || self.scm.is_some()
             || !self.gravity.is_finite()
             || !self.wheels.is_empty()

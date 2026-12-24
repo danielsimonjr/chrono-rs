@@ -66,6 +66,14 @@ impl System {
             return Err(Error::InvalidStep);
         }
         self.check_rigid_solve(projection.is_some())?;
+        let external = self.external_trial(
+            dt,
+            super::external_dynamics::StepMethod::Explicit {
+                method: stepper.method,
+                penalty: stepper.penalty,
+                projected: projection.is_some(),
+            },
+        )?;
         let start = self.time;
         let previous = self.bodies.clone();
         let applied = Applied::start(&previous, self.gravity, self.nsc.is_none());
@@ -78,6 +86,7 @@ impl System {
             }
         };
         self.applied = Some(applied);
+        self.external_commit(external);
         for body in &mut self.bodies {
             body.clear_loads();
         }

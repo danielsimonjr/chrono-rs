@@ -33,8 +33,8 @@ fn owner(x: f64) -> Option<Option<usize>> {
 }
 
 pub(super) fn read(data: &mut &[f64]) -> Option<BlenderScene> {
-    let [width, height, wire, item, asset, has_frame, n, m] =
-        *data.split_off(..8)?.first_chunk::<8>()?;
+    let [width, height, wire, item, asset, has_frame, n, m, cog_show, cog_size] =
+        *data.split_off(..10)?.first_chunk::<10>()?;
     let (n, m) = (index(n)?, index(m)?);
     if n > 1024 || m > 1024 {
         return None;
@@ -60,6 +60,7 @@ pub(super) fn read(data: &mut &[f64]) -> Option<BlenderScene> {
         asset_axes: (asset != 0.).then_some(asset),
         ..Default::default()
     };
+    scene.set_show_cogs(flag(cog_show)?, cog_size)?;
     for &[body, x, y, z, ax, ay, az, ux, uy, uz, angle_deg, ortho] in
         data.split_off(..12 * n)?.as_chunks::<12>().0
     {

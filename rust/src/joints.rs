@@ -193,6 +193,8 @@ fn pair(a: usize, b: usize, bodies: &[Body]) -> Option<(&Body, &Body)> {
     let (first, second) = (bodies.get(a)?, bodies.get(b)?);
     if a == b
         || (first.fixed && second.fixed)
+        || first.is_removed()
+        || second.is_removed()
         || [first, second].iter().any(|body| {
             !body.position.is_finite()
                 || !body.orientation.is_finite()
@@ -412,9 +414,26 @@ impl Joint {
     /// axes, the separation is measured in marker B axes, so on a turning B
     /// its rate gains -omega_B x C.
     pub fn lock_spherical(a: usize, b: usize, point: Vec3, bodies: &[Body]) -> Option<Self> {
+        Self::lock_spherical_frame(a, b, Frame::new(point, Quat::IDENTITY), bodies)
+    }
+
+    /// ChLinkLockSpherical initialized on a world frame, `Initialize(body1, body2, frame)`: the separation is
+    /// measured in the axes of the frame as marker B carries them. With world axes this is [Self::lock_spherical].
+    pub fn lock_spherical_frame(a: usize, b: usize, frame: Frame, bodies: &[Body]) -> Option<Self> {
         let (_, second) = pair(a, b, bodies)?;
-        let marker_b = second.frame().rotation.normalized().conjugate();
-        Self::anchored(a, b, point, bodies, Rotation::LockSpherical { marker_b })
+        if !frame.rotation.norm().is_normal() {
+            return None;
+        }
+        let marker_b = (second.frame().rotation.normalized().conjugate()
+            * frame.rotation.normalized())
+        .normalized();
+        Self::anchored(
+            a,
+            b,
+            frame.position,
+            bodies,
+            Rotation::LockSpherical { marker_b },
+        )
     }
 }
 
@@ -450,6 +469,8 @@ pub(crate) struct SolverSettings {
     pub jacobi: crate::solver::PJacobi,
     pub chrono_psor: crate::solver::ChronoPsor,
     pub apgd: crate::solver::Apgd,
+    /// [crate::physics::CompiledQuirks::revolute_spherical_jacobian].
+    pub compiled_revolute_spherical: bool,
 }
 
 impl Solver {
@@ -916,7 +937,18 @@ pub(crate) fn project_stiff(
                 slide::append(joint, previous, dt, &mut constraints).map_err(|()| fail)?
             }
             Joint::RevoluteSpherical { .. } => {
-                rev_sph::append(joint, previous, dt, &mut constraints).map_err(|()| fail)?
+                let compiled = settings.compiled_revolute_spherical;
+                rev_sph::append(joint, previous, dt, compiled, &mut constraints)
+                    .map_err(|()| fail)?
+            }
+            // The place of a removed joint, whose bodies were fixed or removed since.
+            Joint::MotionImposed(link)
+                if joint.is_detached()
+                    && [link.a, link.b]
+                        .iter()
+                        .all(|&i| previous.get(i).is_some_and(|b| b.fixed)) =>
+            {
+                continue
             }
             Joint::MotionImposed(link) => {
                 motion_imposed::append(

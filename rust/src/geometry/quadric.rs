@@ -2,10 +2,7 @@
 //! Cone and ellipsoid geometry from ChCone.cpp and ChEllipsoid.cpp.
 //! Analytic centroidal moments and upstream getter values use separate fields.
 //! Optional parallel-ring tessellation builds a closed connected surface.
-use super::{
-    solid_archive::{archive, GEOMETRY, KIND, VECTOR},
-    Aabb, Cuboid, Cylinder,
-};
+use super::{any::AnyGeometry, Aabb, Cuboid, Cylinder};
 use crate::{math::Vec3, surface::TriangleMesh};
 use std::f64::consts::{PI, TAU};
 
@@ -41,6 +38,12 @@ impl QuadricProperties {
 pub struct Cone(Cylinder);
 
 impl Cone {
+    /// A cone that may have a zero radius or height, as a collision shape
+    /// stores it.
+    pub(crate) fn sized(radius: f64, height: f64) -> Option<Self> {
+        Self::new(radius, height).or_else(|| Some(Self(Cylinder::sized(radius, height)?)))
+    }
+
     pub fn new(radius: f64, height: f64) -> Option<Self> {
         let cone = Self(Cylinder::new(radius, height)?);
         cone.properties().valid().then_some(cone)
@@ -82,21 +85,22 @@ impl Cone {
         })
     }
 
+    /// The ChArchiveJSON document `{"solid": {...}}` of ChCone.
     pub fn to_archive(self) -> String {
-        let (r, h) = (self.radius(), self.height());
-        format!(r#"{{"solid":{{"{CONE}":0,"{GEOMETRY}":0,"{KIND}":"CONE","r":{r},"h":{h}}}}}"#)
+        AnyGeometry::Cone(Some(self))
+            .to_named_archive("solid")
+            .unwrap_or_default()
     }
 
+    /// Read the class archive. None for dimensions that `new` refuses, such
+    /// as a zero size, which `AnyGeometry::from_archive` keeps as C++ does.
     pub fn from_archive(text: &str) -> Option<Self> {
-        let root = archive(text)?;
-        let o = root.object("solid")?;
-        if !o.only_keys(&[CONE, GEOMETRY, KIND, "r", "h"])
-            || o.id(CONE)? != 0
-            || o.string(KIND)? != "CONE"
-        {
-            return None;
+        match AnyGeometry::of_class(text, "ChCone")? {
+            AnyGeometry::Cone(solid) => {
+                solid.filter(|s| Self::new(s.radius(), s.height()).is_some())
+            }
+            _ => None,
         }
-        Self::new(o.number("r")?, o.number("h")?)
     }
 }
 
@@ -105,6 +109,11 @@ impl Cone {
 pub struct Ellipsoid(Cuboid);
 
 impl Ellipsoid {
+    /// An ellipsoid that may have zero axes, as a collision shape stores it.
+    pub(crate) fn sized(axes: Vec3) -> Option<Self> {
+        Self::new(axes).or_else(|| Some(Self(Cuboid::sized(axes)?)))
+    }
+
     pub fn new(axes: Vec3) -> Option<Self> {
         let shape = Self(Cuboid::new(axes)?);
         shape.properties().valid().then_some(shape)
@@ -144,31 +153,22 @@ impl Ellipsoid {
         })
     }
 
+    /// The ChArchiveJSON document `{"solid": {...}}` of ChEllipsoid.
     pub fn to_archive(self) -> String {
-        let Vec3 { x, y, z } = self.semiaxes();
-        format!(
-            r#"{{"solid":{{"{ELLIPSOID}":0,"{GEOMETRY}":0,"{KIND}":"ELLIPSOID","rad":{{"{VECTOR}":0,"x":{x},"y":{y},"z":{z}}}}}}}"#
-        )
+        AnyGeometry::Ellipsoid(Some(self))
+            .to_named_archive("solid")
+            .unwrap_or_default()
     }
 
+    /// Read the class archive. None for dimensions that `new` refuses, such
+    /// as a zero size, which `AnyGeometry::from_archive` keeps as C++ does.
     pub fn from_archive(text: &str) -> Option<Self> {
-        let root = archive(text)?;
-        let o = root.object("solid")?;
-        let r = o.object("rad")?;
-        if !o.only_keys(&[ELLIPSOID, GEOMETRY, KIND, "rad"])
-            || o.id(ELLIPSOID)? != 0
-            || o.string(KIND)? != "ELLIPSOID"
-            || !r.only_keys(&[VECTOR, "x", "y", "z"])
-            || r.id(VECTOR)? != 0
-        {
-            return None;
+        match AnyGeometry::of_class(text, "ChEllipsoid")? {
+            AnyGeometry::Ellipsoid(solid) => solid.filter(|s| Self::new(s.axes()).is_some()),
+            _ => None,
         }
-        Self::new(Vec3::new(r.number("x")?, r.number("y")?, r.number("z")?) * 2.)
     }
 }
-
-const CONE: &str = "_version_ChCone";
-const ELLIPSOID: &str = "_version_ChEllipsoid";
 
 // Every latitude strip except the polar caps contributes two triangles
 // per segment. Bound the product before computing allocation sizes.

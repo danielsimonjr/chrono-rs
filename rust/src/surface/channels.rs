@@ -33,6 +33,36 @@ pub struct MeshProperty {
 }
 
 impl MeshProperty {
+    /// `GetSize`: the number of items.
+    pub fn len(&self) -> usize {
+        self.data.len() / self.kind.width()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.data.is_empty()
+    }
+
+    /// `SetSize`: `count` items of the default value, zero or, for a color,
+    /// white. As documented in ChProperty.h, all previous data is reset. With
+    /// `compiled_quirks` the first items keep their values, because
+    /// ChPropertyT::SetSize only resizes the array (ChProperty.h:77). False,
+    /// unchanged, above 2^20 items.
+    pub fn set_size(&mut self, count: usize, compiled_quirks: bool) -> bool {
+        if count > 1 << 20 {
+            return false;
+        }
+        if !compiled_quirks {
+            self.data.clear();
+        }
+        let fill = if self.kind == PropertyKind::Color {
+            1.
+        } else {
+            0.
+        };
+        self.data.resize(count * self.kind.width(), fill);
+        true
+    }
+
     fn valid(&self, count: usize) -> bool {
         self.min.is_finite()
             && self.max.is_finite()

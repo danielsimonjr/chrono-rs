@@ -84,10 +84,11 @@ fn polaris_geometry_and_chassis_mounted_shaft_brakes() {
             panic!()
         };
         assert_eq!((a, b), (bar.arms[i], rear.arms[i]));
+        // ChThreeLinkIRS.cpp:189: the hub is a ChLinkLockRevolute(spindle, arm).
         let Joint::Anchored { a, b, .. } = world.joints[rear.hubs[i]] else {
             panic!()
         };
-        assert_eq!((a, b), (rear.arms[i], rear.spindles[i]));
+        assert_eq!((a, b), (rear.spindles[i], rear.arms[i]));
     }
     for (i, brake) in car.brakes.iter().enumerate() {
         let wheel = world.wheel_state(car.wheels[i]).unwrap();

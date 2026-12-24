@@ -9,6 +9,7 @@ use super::{
 use crate::{
     driver::{DataDriver, DriverInputs, MAX_DATA_ENTRIES},
     math::Vec3,
+    physics::BbContactSettings,
     vehicle_cosim::{
         frame_file,
         nodes::substeps,
@@ -151,7 +152,8 @@ fn state(node: &WheeledVehicleNode) -> Option<Vec<f64>> {
     out.extend(car.spindle_omegas(train)?);
     out.push(f64::from(car.gear(train).unwrap_or(0)));
     let power = car.power.as_ref();
-    out.push(power.and_then(|p| p.engine_speed(train)).unwrap_or(0.));
+    // ChEngineShafts::GetMotorSpeed: the speed of the engine motorshaft, not relative to the block.
+    out.push(power.map_or(0., |p| train.shafts[p.engine_motor].speed));
     out.push(power.and_then(|p| p.output_torque(train)).unwrap_or(0.));
     out.extend([car.mass(world)?, node.spindle_load(0)]);
     let c = node.chassis_position();
@@ -171,7 +173,7 @@ fn publish(out: Vec<f64>) -> usize {
 /// DATA receives per spindle (front left to rear right) the position,
 /// rotation (w, x, y, z), velocity and angular velocity in the world frame;
 /// then the chassis reference position and rotation, the speed (m/s), the
-/// four spindle omegas (rad/s), the gear, the engine speed (rad/s), the
+/// four spindle omegas (rad/s), the gear, the engine motorshaft speed (rad/s), the
 /// powertrain output torque (N·m, 0 without a powertrain), the vehicle mass
 /// (kg), the spindle load (kg) and the chassis center of mass. Returns the
 /// count, or 0 before `InitializeMBS`.
@@ -223,8 +225,8 @@ pub extern "C" fn cosim_wheeled_driver(count: u32) -> bool {
 }
 
 /// `compiled_quirks` of the node: the drawbar-pull driver turns the axle
-/// shafts at plus the rig speed, as the compiled C++ does. False without a
-/// node.
+/// shafts at plus the rig speed, as the compiled C++ does, and the brakes
+/// apply the torque of the last Update. False without a node.
 #[no_mangle]
 pub extern "C" fn cosim_wheeled_quirks(on: bool) -> bool {
     NODE.with_borrow_mut(|node| node.as_mut().map(|n| n.compiled_quirks = on).is_some())
@@ -356,6 +358,64 @@ pub extern "C" fn cosim_wheeled_replay_state() -> usize {
             let r = r.as_ref()?;
             let mut out = state(&r.node.node.physics)?;
             out.push(f64::from(r.steps));
+            Some(out)
+        })
+        .map_or(0, publish)
+}
+
+/// [WheeledVehicleNode::restart_from] for the replayed node with the flat values of
+/// [crate::wheeled::VehicleState::from_values] (no tires), which the caller writes with `mesh_values(len)`. False,
+/// with the replay unchanged, without a replay, for `len` other than the length of the written values, values that
+/// do not form a state or a state that the vehicle refuses.
+#[no_mangle]
+pub extern "C" fn cosim_wheeled_replay_restart(len: usize) -> bool {
+    let Some(state) = DATA.with_borrow(|values| {
+        (values.len() == len)
+            .then(|| crate::wheeled::VehicleState::from_values(values))
+            .flatten()
+    }) else {
+        return false;
+    };
+    REPLAY.with_borrow_mut(|r| {
+        r.as_mut()
+            .is_some_and(|r| r.node.node.physics.restart_from(&state).is_some())
+    })
+}
+
+/// The Barzilai-Borwein sweeps of the replayed node (100 from `InitializeMBS`), 1 to 4096. False, with the replay
+/// unchanged, without a replay or for another count.
+#[no_mangle]
+pub extern "C" fn cosim_wheeled_replay_sweeps(sweeps: u32) -> bool {
+    let settings = BbContactSettings {
+        max_iterations: sweeps as usize,
+        ..Default::default()
+    };
+    REPLAY.with_borrow_mut(|r| {
+        r.as_mut()
+            .is_some_and(|r| r.node.node.physics.set_bb_contact_settings(settings))
+    })
+}
+
+/// DATA receives the throttle of the last step of the replayed node, then per body of its vehicle the ID, the mass
+/// (kg) and the position (m), as a restart maps the bodies of a recorded state. Returns the count, or 0 without a
+/// replay.
+#[no_mangle]
+pub extern "C" fn cosim_wheeled_replay_census() -> usize {
+    REPLAY
+        .with_borrow(|r| {
+            let node = &r.as_ref()?.node.node.physics;
+            let (world, _, car) = node.vehicle()?;
+            let mut out = vec![node.last_inputs().throttle];
+            for id in car.body_range() {
+                let b = world.body(id)?;
+                out.extend([
+                    id as f64,
+                    b.mass(),
+                    b.position.x,
+                    b.position.y,
+                    b.position.z,
+                ]);
+            }
             Some(out)
         })
         .map_or(0, publish)

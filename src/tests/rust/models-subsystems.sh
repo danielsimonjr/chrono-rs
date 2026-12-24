@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Usage: bash models-subsystems.sh BUILD OUT
 # Reads the anti-roll bar and balancer classes of chrono_models/vehicle
-# (FMTV_AntirollBarRSD, MTV_Balancer) and writes into OUT:
+# (FMTV_AntirollBarRSD, MTV_Balancer, Generic_AntirollBarRSD, FEDA_AntirollBarRSD)
+# and writes into OUT:
 #  - models.tsv: their parameters, as the JSON keys of the AntirollBarRSD and
 #    Balancer templates (see models-doc.h for the columns). This is
 #    rust/src/vehicle_models/subsystems.tsv. MTV_Balancer has no bushing data
@@ -14,7 +15,10 @@
 #      kind 1 Balancer: beam mass [kg], COM xyz [m], inertia xyz [kg.m2],
 #        size xyz [m], pin location xyz [m], pin direction xyz, maximum
 #        pitch [rad].
-#    Variant 0 is FMTV_AntirollBarRSD, variant 1 MTV_Balancer.
+#    Variant 0 is FMTV_AntirollBarRSD, variant 1 MTV_Balancer, variant 2
+#    Generic_AntirollBarRSD (description in generic-subsystems.tsv), variant 3
+#    FEDA_AntirollBarRSD (description in feda-subsystems.tsv); both files are
+#    in rust/src/vehicle_models.
 #  - roundtrip.csv: per variant, the largest difference, relative to
 #    max(1, |value|), between the class and the C++ JSON template built from
 #    the exported keys.
@@ -39,6 +43,8 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "models-doc.h"
 
 #include "chrono_vehicle/wheeled_vehicle/antirollbar/AntirollBarRSD.h"
+#include "chrono_models/vehicle/generic/Generic_AntirollBarRSD.h"
+#include "chrono_models/vehicle/feda/FEDA_AntirollBarRSD.h"
 #include "chrono_vehicle/wheeled_vehicle/subchassis/Balancer.h"
 #include "chrono_models/vehicle/mtv/FMTV_AntiRollBar.h"
 #include "chrono_models/vehicle/mtv/MTV_Balancer.h"
@@ -110,12 +116,13 @@ static double difference(const std::vector<double>& a, const std::vector<double>
 int main(int, char** argv) {
     const std::string dir = argv[1];
     std::ofstream table(dir + "/models.tsv"), csv(dir + "/subsystems.csv"), trip(dir + "/roundtrip.csv");
+    std::ofstream generic(dir + "/generic-subsystems.tsv"), feda(dir + "/feda-subsystems.tsv");
     csv << std::setprecision(17);
     trip << std::setprecision(17);
     const std::string file = dir + "/part.json";
     int variant = 0;
     auto record = [&](int kind, const Doc& d, const std::vector<double>& cls, const std::vector<double>& json) {
-        d.tsv(table);
+        d.tsv(d.vehicle == "generic" ? generic : d.vehicle == "feda" ? feda : table);
         csv << variant << ',' << kind;
         for (size_t i = 0; i < 17; i++)
             csv << ',' << (i < cls.size() ? cls[i] : 0.0);
@@ -136,8 +143,18 @@ int main(int, char** argv) {
         Balancer j(file);
         record(1, d, balancer_values(b), balancer_values(j));
     }
+    auto antiroll = [&](const std::string& vehicle, const std::string& name, ChAntirollBarRSD& a) {
+        Doc d = antiroll_doc(vehicle, name, a);
+        std::ofstream(file) << d.json();
+        AntirollBarRSD j(file);
+        record(0, d, antiroll_values(a), antiroll_values(j));
+    };
+    generic::Generic_AntirollBarRSD ga("antiroll");
+    antiroll("generic", "Generic_AntirollBarRSD", ga);
+    feda::FEDA_AntirollBarRSD fa("antiroll");
+    antiroll("feda", "FEDA_AntirollBarRSD", fa);
     std::remove(file.c_str());
-    if (!table || !csv || !trip)
+    if (!table || !csv || !trip || !generic || !feda)
         throw std::runtime_error("failed to write the outputs");
 }
 CPP
@@ -145,5 +162,6 @@ models="$root/src/chrono_models/vehicle"
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -fno-access-control \
     -DCH_API_COMPILE_MODELS -I"$here" -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" \
     -isystem "$eigen" "$tmp/reference.cpp" "$models/mtv/FMTV_AntiRollBar.cpp" "$models/mtv/MTV_Balancer.cpp" \
+    "$models/generic/Generic_AntirollBarRSD.cpp" "$models/feda/FEDA_AntirollBarRSD.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/reference"
 "$tmp/reference" "$out"

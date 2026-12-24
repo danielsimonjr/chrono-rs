@@ -97,6 +97,34 @@ impl AgentKey {
         format!("{}.{}", self.node, self.agent)
     }
 
+    /// AgentKey::operator==: the unique ids are equal. Negative ids can
+    /// share one, so (-1, -1) equals (0, -1) here while the derived `==`
+    /// compares both ids. Uses the pairing without the 32-bit limit.
+    pub fn same_unique_id(&self, other: &AgentKey) -> bool {
+        self.pairing() == other.pairing()
+    }
+
+    /// AgentKey::operator<: the order of the unique ids, that of the C++
+    /// maps of agents, so (2, 0) comes before (1, 3). The derived `Ord`
+    /// orders by node, then agent.
+    pub fn cmp_unique_id(&self, other: &AgentKey) -> std::cmp::Ordering {
+        self.pairing().cmp(&other.pairing())
+    }
+
+    /// AgentKey::operator() (the hash): the unique id converted to size_t,
+    /// so -1 gives 2^64 - 1. `None` where the unique id passes the 32-bit
+    /// limit.
+    pub fn unique_hash(&self) -> Option<u64> {
+        self.unique_id().map(|id| i64::from(id) as u64)
+    }
+
+    /// AgentKey::GetFlatbuffersKey: the eight bytes of the
+    /// SynFlatBuffers::AgentKey struct, node id then agent id, little-endian.
+    /// The C++ call allocates a struct that nothing frees.
+    pub fn flatbuffers_key(&self) -> [u8; 8] {
+        self.bytes()
+    }
+
     fn bytes(&self) -> [u8; 8] {
         let mut out = [0; 8];
         out[..4].copy_from_slice(&self.node.to_le_bytes());
@@ -131,6 +159,17 @@ impl Default for Pose {
 }
 
 impl Pose {
+    /// SynPose(ChVector3d, ChQuaternion): a position in metres and a
+    /// quaternion (e0..e3, not normalized, as ChFrameMoving keeps it) with
+    /// zero derivatives.
+    pub fn new(pos: [f64; 3], rot: [f64; 4]) -> Self {
+        Self {
+            pos,
+            rot,
+            ..Self::default()
+        }
+    }
+
     /// SynPose(ChFrameMoving): the quaternion derivatives come from the
     /// angular velocity and acceleration of the frame.
     pub fn from_moving(frame: &MovingFrame) -> Option<Self> {
@@ -229,6 +268,74 @@ pub struct TrackedDescription {
     pub num_sprockets: i32,
     pub num_idlers: i32,
     pub num_road_wheels: i32,
+}
+
+/// The Zombie object of a vehicle JSON text whose Type is "Vehicle" and
+/// whose Template is `template`, with its Name, as
+/// SetZombieVisualizationFilesFromJSON asserts.
+fn zombie_object(text: &str, template: &str) -> Option<crate::json::Value> {
+    let d = crate::json::Value::parse(text)?;
+    d.get("Name")?.as_str()?;
+    (d.get("Type")?.as_str()? == "Vehicle" && d.get("Template")?.as_str()? == template)
+        .then_some(())?;
+    d.get("Zombie").cloned()
+}
+
+fn zombie_text(z: &crate::json::Value, key: &str) -> Option<String> {
+    z.get(key)?.as_str().map(str::to_owned)
+}
+
+fn zombie_count(z: &crate::json::Value, key: &str) -> Option<i32> {
+    i32::try_from(z.get(key)?.as_i64()?).ok()
+}
+
+impl WheeledDescription {
+    /// SetZombieVisualizationFilesFromJSON: the visualization files and the
+    /// wheel count of the Zombie object of a wheeled vehicle JSON text. False
+    /// and no change for a text that is not such a file, or a missing or
+    /// mistyped member (C++ asserts, so a release build reads garbage). The
+    /// `json` field is kept.
+    pub fn set_zombie_visualization_files_from_json(&mut self, text: &str) -> bool {
+        let read = || {
+            let z = zombie_object(text, "WheeledVehicle")?;
+            Some(Self {
+                json: self.json.clone(),
+                chassis_vis_file: zombie_text(&z, "Chassis Visualization File")?,
+                wheel_vis_file: zombie_text(&z, "Wheel Visualization File")?,
+                tire_vis_file: zombie_text(&z, "Tire Visualization File")?,
+                num_wheels: zombie_count(&z, "Number of Wheels")?,
+            })
+        };
+        read().map(|d| *self = d).is_some()
+    }
+}
+
+impl TrackedDescription {
+    /// SetZombieVisualizationFilesFromJSON: the visualization files and the
+    /// counts of the Zombie object of a tracked vehicle JSON text. False and
+    /// no change as for [WheeledDescription].
+    pub fn set_zombie_visualization_files_from_json(&mut self, text: &str) -> bool {
+        let read = || {
+            let z = zombie_object(text, "TrackedVehicle")?;
+            let file = |key| zombie_text(&z, key);
+            Some(Self {
+                json: self.json.clone(),
+                chassis_vis_file: file("Chassis Visualization File")?,
+                track_shoe_vis_file: file("Track Shoe Visualization File")?,
+                left_sprocket_vis_file: file("Left Sprocket Visualization File")?,
+                right_sprocket_vis_file: file("Right Sprocket Visualization File")?,
+                left_idler_vis_file: file("Left Idler Visualization File")?,
+                right_idler_vis_file: file("Right Idler Visualization File")?,
+                left_road_wheel_vis_file: file("Left Road Wheel Visualization File")?,
+                right_road_wheel_vis_file: file("Right Road Wheel Visualization File")?,
+                num_track_shoes: zombie_count(&z, "Number of Track Shoes")?,
+                num_sprockets: zombie_count(&z, "Number of Sprockets")?,
+                num_idlers: zombie_count(&z, "Number of Idlers")?,
+                num_road_wheels: zombie_count(&z, "Number of Road Wheels")?,
+            })
+        };
+        read().map(|d| *self = d).is_some()
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -380,6 +487,46 @@ pub enum Payload {
     Simulation {
         quit: bool,
     },
+}
+
+impl Payload {
+    /// SynMessage::GetMessageType of a decoded message: the SynFlatBuffers::Type
+    /// of its Message table, which SynMessageFactory sets (Agent_State 1,
+    /// Agent_Description 2, SPAT_State 3, MAP_State 4, Terrain_State 5,
+    /// Approach_State 6, Simulation_State 7). A C++ message built locally
+    /// reports Type_NONE (0) until it is decoded; the Rust type always follows
+    /// the payload.
+    pub fn message_type(&self) -> u8 {
+        match self {
+            Payload::WheeledState(_)
+            | Payload::TrackedState(_)
+            | Payload::CopterState(_)
+            | Payload::Environment(_) => AGENT_STATE,
+            Payload::WheeledDescription(_)
+            | Payload::TrackedDescription(_)
+            | Payload::CopterDescription(_)
+            | Payload::EnvironmentDescription => AGENT_DESCRIPTION,
+            Payload::Spat(_) => SPAT_STATE,
+            Payload::Map(_) => MAP_STATE,
+            Payload::Scm(_) => TERRAIN_STATE,
+            Payload::Approach(_) => APPROACH_STATE,
+            Payload::Simulation { .. } => SIMULATION_STATE,
+        }
+    }
+}
+
+/// SynMessageMap: messages by source node, then source agent.
+pub type MessageMap = std::collections::BTreeMap<i32, std::collections::BTreeMap<i32, Envelope>>;
+
+/// A [MessageMap] of a list: a later message of a source replaces an earlier one.
+pub fn message_map(list: &[Envelope]) -> MessageMap {
+    let mut map = MessageMap::new();
+    for e in list {
+        map.entry(e.source.node)
+            .or_default()
+            .insert(e.source.agent, e.clone());
+    }
+    map
 }
 
 /// One SynFlatBuffers::Message: a payload, the sender and the destination.
@@ -704,6 +851,122 @@ pub fn encode_buffer(messages: &[Envelope]) -> Option<Vec<u8>> {
     let root = b.end_table(start);
     b.finish_size_prefixed(root)
         .filter(|bytes| bytes.len() <= MAX_BYTES)
+}
+
+/// SynFlatBuffersManager: the builder of the outgoing buffer of a node.
+///
+/// Messages are added to one FlatBuffers builder, `finish` writes the buffer
+/// table, and the builder keeps every finished buffer until `reset`, as the
+/// C++ builder does. So a manager starts with the finished empty buffer of
+/// its constructor, whose bytes stay at the end of the next buffer unless
+/// `reset` comes first, and a second `finish` without `reset` lists the
+/// earlier messages again. [encode_buffer] is the reset-add-finish of one
+/// list. At most [MAX_BYTES] in the builder.
+#[derive(Clone)]
+pub struct FlatBuffersManager {
+    builder: Builder,
+    offsets: Vec<Offset>,
+    outgoing: Vec<Envelope>,
+    messages: Vec<Envelope>,
+}
+
+impl Default for FlatBuffersManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl FlatBuffersManager {
+    /// The constructor: a finished, size-prefixed buffer of no message.
+    pub fn new() -> Self {
+        let mut manager = Self {
+            builder: Builder::new(),
+            offsets: Vec::new(),
+            outgoing: Vec::new(),
+            messages: Vec::new(),
+        };
+        manager.finish(true);
+        manager
+    }
+
+    /// AddMessage: the message is built at once. False and no change for a
+    /// message that cannot be encoded or that would take the builder past
+    /// [MAX_BYTES].
+    pub fn add_message(&mut self, message: &Envelope) -> bool {
+        let mut alone = Builder::new();
+        let Some(single) =
+            encode_payload(&mut alone, message).and_then(|root| alone.finish(root, false))
+        else {
+            return false;
+        };
+        // The message needs at most its own bytes and their alignment.
+        if self.builder.written() + single.len() + 8 > MAX_BYTES {
+            return false;
+        }
+        let Some(offset) = encode_payload(&mut self.builder, message) else {
+            return false;
+        };
+        self.offsets.push(offset);
+        self.outgoing.push(message.clone());
+        true
+    }
+
+    /// Finish: the buffer table of every message added since the last
+    /// `reset`, size-prefixed or not. False and no change past [MAX_BYTES].
+    pub fn finish(&mut self, size_prefixed: bool) -> bool {
+        let mut b = self.builder.clone();
+        let list = b.create_vector_of_offsets(&self.offsets);
+        let start = b.start_table();
+        b.add_offset(4, list);
+        let root = b.end_table(start);
+        match b.finish(root, size_prefixed) {
+            Some(bytes) if bytes.len() <= MAX_BYTES => {
+                self.builder = b;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Reset: an empty builder (GetSize 0) and no outgoing message.
+    pub fn reset(&mut self) {
+        self.builder = Builder::new();
+        self.offsets.clear();
+        self.outgoing.clear();
+    }
+
+    /// ToMessageBuffer and GetBufferPointer: a copy of the builder bytes,
+    /// the finished buffer after `finish`. Between AddMessage and Finish the
+    /// release C++ build gives the unfinished bytes too (its assertion that
+    /// the builder is finished is compiled out).
+    pub fn to_message_buffer(&self) -> Vec<u8> {
+        self.builder.bytes()
+    }
+
+    /// GetSize: the byte count of the builder.
+    pub fn size(&self) -> usize {
+        self.builder.written()
+    }
+
+    /// GetFlatBufferMessageList: the messages added since the last `reset`;
+    /// envelopes stand for the builder offsets.
+    pub fn flatbuffer_messages(&self) -> &[Envelope] {
+        &self.outgoing
+    }
+
+    /// GetMessages: a list kept for the caller. The C++ manager never fills
+    /// it; [process_buffer](Self::process_buffer) appends to the list it is
+    /// given.
+    pub fn messages(&mut self) -> &mut Vec<Envelope> {
+        &mut self.messages
+    }
+
+    /// ProcessBuffer: append the messages of a size-prefixed buffer to `out`.
+    /// An error leaves `out` unchanged.
+    pub fn process_buffer(&self, data: &[u8], out: &mut Vec<Envelope>) -> Result<(), MessageError> {
+        out.extend(decode_buffer(data)?);
+        Ok(())
+    }
 }
 
 // ---------------------------------------------------------------- decoding

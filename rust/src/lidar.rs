@@ -103,6 +103,36 @@ impl Lidar {
         })
     }
 
+    /// Columns and rows of beams.
+    pub fn size(&self) -> (usize, usize) {
+        (self.width, self.height)
+    }
+
+    /// `GetHFOV` in radians.
+    pub fn h_fov(&self) -> f64 {
+        self.h_fov
+    }
+
+    /// `GetMaxVertAngle` in radians.
+    pub fn max_elevation(&self) -> f64 {
+        self.max_elevation
+    }
+
+    /// `GetMinVertAngle` in radians.
+    pub fn min_elevation(&self) -> f64 {
+        self.min_elevation
+    }
+
+    /// `GetMaxDistance` in metres.
+    pub fn far(&self) -> f64 {
+        self.far
+    }
+
+    /// `GetClipNear` in metres.
+    pub fn near(&self) -> f64 {
+        self.near
+    }
+
     /// Unit ray in sensor coordinates. Chrono includes both angular endpoints
     /// and uses the lower endpoint on an axis with only one sample.
     pub fn direction(&self, column: usize, row: usize) -> Option<Vec3> {
@@ -245,7 +275,7 @@ impl Scene {
                 || body.capsule.is_some()
                 || body.cylinder.is_some()
                 || body.mesh.is_some();
-            if Some(id) == ignore || (body.radius == 0. && !oriented) {
+            if Some(id) == ignore || body.is_removed() || (body.radius == 0. && !oriented) {
                 continue;
             }
             if !body.position.is_finite() || !body.radius.is_finite() || body.radius < 0. {

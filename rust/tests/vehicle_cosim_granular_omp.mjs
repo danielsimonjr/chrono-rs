@@ -267,8 +267,11 @@ for (const t of ["OneStep", "MultiStep"]) {
         top.advance(1e-3);
         later.push(top.memoryBytes());
     }
-    // The heap may take one more block of at most 1 MiB for its new layout; a bed that kept memory would grow each time.
-    assert.ok(later[4] - first <= MIB && later.slice(2).every(m => m === later[2]), `${t}: ${first} bytes, then ${later}`);
+    // A bed that kept memory would grow at each reopening, so the five sizes must be equal. The heap may take one
+    // more block for its new layout at the first reopening: measured 1,769,472 bytes (1.69 MiB) for both bed types
+    // since the multicore systems hold shaft and motor columns, timers and the force network, and less than 1 MiB
+    // before. The allowance is 2 MiB.
+    assert.ok(later[4] - first <= 2 * MIB && later.every(m => m === later[0]), `${t}: ${first} bytes, then ${later}`);
     memory = Math.max(memory, later[4]);
     if (t === "MultiStep") {
         // Its checkpoint read back, then settling files up to their limit of 8 MiB, which refuses the settling.

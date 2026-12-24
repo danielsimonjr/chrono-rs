@@ -701,7 +701,13 @@ fn read_motion_imposed(tag: u8, r: &mut Reader<'_>, bodies: &[Body]) -> Option<M
     if bits > 63 || (tag == 14 && bits == 63) {
         return None;
     }
-    let (a, b) = read_pair(r, bodies)?;
+    let (a, b) = if bits == 0 {
+        // The place of a removed joint: its bodies may be fixed or removed since.
+        let (a, b) = (r.usize()?, r.usize()?);
+        (a < bodies.len() && b < bodies.len()).then_some((a, b))?
+    } else {
+        read_pair(r, bodies)?
+    };
     let (p1, p2) = (r.vec3()?, r.vec3()?);
     let mut quat = || -> Option<Quat> { Some(Quat::new(r.f64()?, r.f64()?, r.f64()?, r.f64()?)) };
     let (q1, q2) = (quat()?, quat()?);

@@ -91,6 +91,18 @@ pub extern "C" fn body_name(id: usize) -> i32 {
     }
 }
 
+/// `ChSystem::SetName` from the UTF-8 input bytes, at most 4096 of them; a refused name keeps the old one.
+#[no_mangle]
+pub extern "C" fn system_set_name() -> bool {
+    input_name(|name| WORLD.with_borrow_mut(|world| world.set_name(name).then_some(()))).is_some()
+}
+
+/// `ChSystem::GetName`: the name goes to the text buffer and the call returns its length in bytes.
+#[no_mangle]
+pub extern "C" fn system_name() -> i32 {
+    super::mesh_io::text(WORLD.with_borrow(|world| world.name().to_owned()))
+}
+
 /// `ChAssembly::SearchBody` with the UTF-8 input bytes as the name: the body index, or -1.
 #[no_mangle]
 pub extern "C" fn search_body() -> i32 {
@@ -400,6 +412,28 @@ pub extern "C" fn compound_joint(
         let Some(joint) = joint else { return false };
         world.joints.push(joint);
         true
+    })
+}
+
+/// `GetConstraintViolation` and the Jacobian of the ChLinkRevoluteSpherical joint `id` at the present pose
+/// ([Joint::revolute_spherical_rows]): 26 values, the violation and 12 entries of the length row, then of the plane
+/// row; a nonzero `compiled` gives the compiled plane row. Returns the count of values in the geometry buffer, or 0
+/// for another joint.
+#[no_mangle]
+pub extern "C" fn revolute_spherical_rows(id: usize, compiled: u32) -> usize {
+    WORLD.with_borrow(|world| {
+        let Some(rows) = world
+            .joints
+            .get(id)
+            .and_then(|j| j.revolute_spherical_rows(world.bodies(), compiled != 0))
+        else {
+            return 0;
+        };
+        DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend(rows.iter().flatten());
+            out.len()
+        })
     })
 }
 
@@ -949,6 +983,17 @@ pub(super) fn decode_smc(
         effective_radius: (effective_radius != 0.).then_some(effective_radius),
     };
     Ok(Some(settings))
+}
+
+/// `ChSystem::GetContactMethod`: 0 for NSC, 1 for SMC, 2 for the linear penalty law, which is neither.
+#[no_mangle]
+pub extern "C" fn system_contact_method() -> u32 {
+    use crate::physics::contact_material::ContactMethod;
+    WORLD.with_borrow(|world| match world.contact_method() {
+        Some(ContactMethod::Nsc) => 0,
+        Some(ContactMethod::Smc) => 1,
+        None => 2,
+    })
 }
 
 /// `ChSystemSMC::SetContactForceTorqueAlgorithm`: 0 restores the default force, 1 installs
@@ -1892,6 +1937,25 @@ pub extern "C" fn body_set_asleep(id: usize, flag: u32) -> bool {
 #[no_mangle]
 pub extern "C" fn body_asleep(id: usize) -> i32 {
     WORLD.with_borrow(|world| world.body(id).map_or(-1, |b| i32::from(b.sleep.asleep)))
+}
+
+/// `ChBody::IsSleepingAllowed`, GetSleepTime, GetSleepMinLinVel and GetSleepMinAngVel of body `id`: 4 values (the flag as 0
+/// or 1, then s, m/s and 1/s as stored in single precision). 0 for an unknown or removed body.
+#[no_mangle]
+pub extern "C" fn body_sleep_limits(id: usize) -> usize {
+    let Some(sleep) = WORLD.with_borrow(|world| world.body(id).map(|b| b.sleep)) else {
+        return 0;
+    };
+    super::geometry::DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([
+            f64::from(u8::from(sleep.allowed)),
+            f64::from(sleep.time),
+            f64::from(sleep.min_speed),
+            f64::from(sleep.min_angular_speed),
+        ]);
+        data.len()
+    })
 }
 
 /// `ChBody::SetSleepingAllowed`, `SetSleepTime` (s), `SetSleepMinLinVel` (m/s) and `SetSleepMinAngVel` (1/s) of

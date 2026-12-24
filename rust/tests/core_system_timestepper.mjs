@@ -70,10 +70,13 @@ for (const refused of ["EULER_EXPLICIT_I", "EULER_SEMI_IMPLICIT", "BOGUS"]) {
     assert.throws(() => sys.setTimestepperType(refused), RangeError);
     assert.equal(sys.timestepperType(), "HEUN");
 }
-// A type that the rigid world does not connect yet is refused with the state unchanged.
+// An implicit type refuses a contact pair, as the explicit types do, with the state unchanged
+// (core_system_implicit.mjs replays the implicit types).
 scene(0, "HHT");
-const before = sys.state(1);
+sys.addBody({ mass: 1, position: [1, 0.5, 0], radius: 0.5 });
+sys.addBody({ mass: 1, position: [1, 1.2, 0], radius: 0.5 });
+const before = sys.state(2);
 assert.throws(() => sys.step(0.01));
-assert.deepEqual(sys.state(1), before);
+assert.deepEqual(sys.state(2), before);
 assert.equal(sys.time, 0);
 console.log(`system timestepper: ${rows.length} rows, largest error ${peak.toExponential(2)}`);

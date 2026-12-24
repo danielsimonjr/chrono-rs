@@ -1,6 +1,9 @@
 //! ChWheeledVehicle::Synchronize and Advance for a vehicle that
-//! [VehicleSpec::install] built, with an optional ChPowertrainAssembly of
-//! shaft engine and transmission files ([ShaftPowertrainAssembly]).
+//! [VehicleSpec::install] built, with an optional ChPowertrainAssembly: of
+//! shaft engine and transmission files ([ShaftPowertrainAssembly]), or of
+//! ChEngineSimple or ChEngineSimpleMap with ChAutomaticTransmissionSimpleMap
+//! or ChAutomaticTransmissionSimpleCVT ([ConfiguredPowertrain],
+//! [WheeledVehicle::initialize_simple_powertrain]).
 //!
 //! Synchronize follows the C++ order: it reads the powertrain output torque
 //! and the driveline speed of the last step, passes the speed to the
@@ -8,26 +11,28 @@
 //! the steering actuator and the braking input to the four hub brakes. The
 //! tires of the [System] evaluate their forces on the spindles inside the
 //! step. Advance takes one coupled step of the bodies and the shafts.
-use super::{Axle, Vehicle, VehicleSpec};
+use super::{Axle, ManifestFiles, Vehicle, VehicleSpec};
 use crate::{
     archive::{Reader, Writer},
-    brake::{set_brake_locking, set_braking},
+    brake::{set_brake_lag, set_brake_locking_with, set_braking},
     coupled::Couplings,
-    driveline::ShaftDriveline,
     joints::{Joint, Rotation},
     kinematics::MovingFrame,
     loads::{BodyLoad, Modulation},
     math::{Frame, Quat, Vec3},
     mbd_matrix::Matrix33,
     physics::{Body, System},
-    powertrain::{DriveMode, ShaftPowertrainAssembly, ShaftPowertrainSpec},
+    powertrain::{
+        ConfiguredPowertrain, DriveMode, PowertrainQueries, ShaftPowertrainAssembly,
+        ShaftPowertrainSpec, ShaftTorques,
+    },
     shaft::{checkpoint::Train, Error},
     steering::set_steering,
     vehicle_core::collision_family,
     vehicle_core::{DriverCommands, InertiaSum, PartInertia},
-    wheel::Side,
+    wheel::{Side, TMeasyTire},
 };
-use std::ops::Range;
+use std::{collections::BTreeMap, ops::Range};
 
 /// Most chassis loads of one vehicle: [WheeledVehicle::set_aerodynamic_drag]
 /// and [WheeledVehicle::add_external_load] refuse a further one, so that
@@ -73,8 +78,11 @@ struct ExternalLoad {
 pub struct WheeledVehicle {
     /// Component IDs of the installed assembly.
     pub car: Vehicle,
-    /// The powertrain, if one was installed.
+    /// The shaft powertrain, if one was installed.
     pub power: Option<ShaftPowertrainAssembly>,
+    /// The powertrain of the simple engine and transmission classes, if one
+    /// was installed in place of a shaft powertrain.
+    simple: Option<ConfiguredPowertrain>,
     /// Bodies that the vehicle added to the system.
     bodies: Range<usize>,
     /// `DisconnectDriveline` was called.
@@ -97,6 +105,12 @@ pub struct WheeledVehicle {
     chassis_collide: bool,
     /// The chassis can touch the wheels and tires.
     vehicle_collide: bool,
+    /// [Self::set_powertrain_lag]: the shaft engine and torque converter apply the torques of the last update.
+    powertrain_lag: bool,
+    /// The engine and converter torques at the state after the last [Self::advance] or [Self::restart_from], as
+    /// `ChSystem::Update` leaves them at the end of a step; None before the first step and without a shaft
+    /// powertrain.
+    pub(super) last_update: Option<ShaftTorques>,
 }
 
 /// Set the collision mask of bodies that keep their family. None, with the
@@ -121,16 +135,175 @@ impl WheeledVehicle {
     pub fn install(
         spec: &VehicleSpec,
         power: Option<&ShaftPowertrainSpec>,
+        systems: (&mut System, &mut Train, &mut Couplings),
+        frame: Frame,
+        speed: f64,
+    ) -> Option<Self> {
+        Self::install_assembly(spec, power, systems, frame, speed, [0.; 4])
+    }
+
+    /// `WheeledVehicle(filename, contact_method, create_powertrain,
+    /// create_tires)` then `Initialize`: the vehicle of a WheeledVehicle
+    /// manifest with the parts in `parts` (file name to text), placed as
+    /// [Self::install] places it. With `create_powertrain` the engine and
+    /// transmission files of the `Powertrain` object, looked up in `parts`,
+    /// become the powertrain: shaft files as in [Self::install], the simple
+    /// classes as in [Self::initialize_simple_powertrain]. With
+    /// `create_tires` the `Tire Input File` of each axle, also looked up in
+    /// `parts`, is fitted on the wheels of that axle with the one-step force
+    /// lag of ChWheel::Synchronize ([System::fit_tmeasy],
+    /// [System::set_tire_force_lag]); TMeasy is the tire template read here.
+    /// With a flag false its keys are ignored, as in C++. None, with the
+    /// three systems unchanged, for a manifest or part that does not parse,
+    /// a file that `parts` lacks, an engine and transmission that make no
+    /// powertrain, another tire template, or invalid placement.
+    pub fn from_manifest(
+        manifest: &str,
+        parts: &BTreeMap<&str, &str>,
+        create_powertrain: bool,
+        create_tires: bool,
+        systems: (&mut System, &mut Train, &mut Couplings),
+        frame: Frame,
+        speed: f64,
+    ) -> Option<Self> {
+        let create = (create_powertrain, create_tires);
+        Self::from_manifest_spinning(
+            manifest, parts, create, systems, frame, speed, [0.; 4], false,
+        )
+    }
+
+    /// [Self::from_manifest] with the initial wheel angular velocities and
+    /// the `compiled_quirks` of [Self::install_spinning]; `create` holds
+    /// create_powertrain and create_tires.
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_manifest_spinning(
+        manifest: &str,
+        parts: &BTreeMap<&str, &str>,
+        (create_powertrain, create_tires): (bool, bool),
         (world, train, couplings): (&mut System, &mut Train, &mut Couplings),
         frame: Frame,
         speed: f64,
+        omega: [f64; 4],
+        compiled_quirks: bool,
+    ) -> Option<Self> {
+        let spec = VehicleSpec::from_json(manifest, parts)?;
+        let files = ManifestFiles::from_json(manifest)?;
+        let (mut shafts, mut simple) = (None, None);
+        if let (true, Some([engine, transmission])) = (create_powertrain, &files.powertrain) {
+            let (e, t) = (
+                parts.get(engine.as_str())?,
+                parts.get(transmission.as_str())?,
+            );
+            match ShaftPowertrainSpec::from_json(e, t) {
+                Some(p) => shafts = Some(p),
+                None => simple = Some(ConfiguredPowertrain::from_json(e, t)?),
+            }
+        }
+        let mut tires = Vec::new();
+        if create_tires {
+            for (axle, file) in files.tires.iter().enumerate() {
+                if let Some(file) = file {
+                    tires.push((axle, TMeasyTire::from_json(parts.get(file.as_str())?)?));
+                }
+            }
+        }
+        let (mut w, mut t, mut c) = (world.clone(), train.clone(), couplings.clone());
+        let systems = (&mut w, &mut t, &mut c);
+        let mut car = Self::install_spinning(
+            &spec,
+            shafts.as_ref(),
+            systems,
+            frame,
+            speed,
+            omega,
+            compiled_quirks,
+        )?;
+        if let Some(p) = simple {
+            car.initialize_simple_powertrain(p)?;
+        }
+        for (axle, tire) in tires {
+            let inner = car.car.wheels.get(2 * axle..2 * axle + 2)?;
+            let outer: &[usize] = match car.car.outer_wheels.get(axle)? {
+                Some(pair) => pair,
+                None => &[],
+            };
+            for &wheel in inner.iter().chain(outer) {
+                w.fit_tmeasy(wheel, tire)?;
+                if !w.set_tire_force_lag(wheel, true) {
+                    return None;
+                }
+            }
+        }
+        (*world, *train, *couplings) = (w, t, c);
+        Some(car)
+    }
+
+    /// [Self::install] with initial wheel angular velocities in rad/s, front
+    /// left, front right, rear left, rear right: `SetInitWheelAngVel` of the
+    /// model vehicle classes before `Initialize`. Each suspension gives its
+    /// spindle the angular velocity `omega` about the spindle Y axis relative
+    /// to the chassis (ChDoubleWishbone::InitializeSide
+    /// `SetAngVelLocal(0, omega, 0)`) and its axle shaft the speed `-omega`.
+    /// Positive values roll the vehicle forward.
+    ///
+    /// With `compiled_quirks` false the vehicle starts consistent with its
+    /// joints, as documented for a vehicle that starts in motion: every body
+    /// takes the chassis motion at its center and the driveline and
+    /// powertrain shafts take the speeds that the axle shafts impose. With
+    /// `true` it starts in the state of the C++ Initialize: only the chassis
+    /// moves at `speed`, the other bodies start at rest apart from the
+    /// spindle spin, and every shaft but the axle shafts starts at rest, so
+    /// the first step takes up the axle speeds in the driveline (a rear
+    /// wheel set to 8 rad/s on the Sedan at rest turns at 1.1 rad/s after
+    /// it).
+    /// Invalid input, such as a value that is not finite, leaves the three
+    /// systems unchanged.
+    pub fn install_spinning(
+        spec: &VehicleSpec,
+        power: Option<&ShaftPowertrainSpec>,
+        (world, train, couplings): (&mut System, &mut Train, &mut Couplings),
+        frame: Frame,
+        speed: f64,
+        omega: [f64; 4],
+        compiled_quirks: bool,
+    ) -> Option<Self> {
+        let first = world.bodies().len();
+        let first_shaft = train.shafts.len();
+        let car =
+            Self::install_assembly(spec, power, (world, train, couplings), frame, speed, omega)?;
+        if compiled_quirks {
+            let chassis: Vec<usize> = std::iter::once(&car.car.chassis)
+                .chain(&car.car.rear_chassis)
+                .map(|c| c.body)
+                .collect();
+            for id in (first..world.bodies().len()).filter(|id| !chassis.contains(id)) {
+                world.body_mut(id)?.velocity = Vec3::ZERO;
+            }
+            let axles: Vec<usize> = [&car.car.front, &car.car.rear]
+                .into_iter()
+                .flat_map(|a| a.shafts())
+                .collect();
+            for id in (first_shaft..train.shafts.len()).filter(|id| !axles.contains(id)) {
+                train.shafts[id].speed = 0.;
+            }
+        }
+        Some(car)
+    }
+
+    fn install_assembly(
+        spec: &VehicleSpec,
+        power: Option<&ShaftPowertrainSpec>,
+        (world, train, couplings): (&mut System, &mut Train, &mut Couplings),
+        frame: Frame,
+        speed: f64,
+        omega: [f64; 4],
     ) -> Option<Self> {
         let first = world.bodies().len();
         spec.install_with(
             (world, train, couplings),
             frame,
             speed,
-            [0.; 4],
+            omega,
             |car, world, train, links| {
                 let steering_angle = match spec.steering_angle {
                     Some(angle) => Some(angle),
@@ -160,6 +333,7 @@ impl WheeledVehicle {
                 Some(Self {
                     car,
                     power,
+                    simple: None,
                     bodies: first..world.bodies().len(),
                     disconnected: false,
                     turning_radius: spec.turning_radius,
@@ -170,18 +344,24 @@ impl WheeledVehicle {
                     loads: Vec::new(),
                     chassis_collide: true,
                     vehicle_collide: true,
+                    powertrain_lag: false,
+                    last_update: None,
                 })
             },
         )
     }
 
     /// `ChWheeledVehicle::Synchronize(time, driver_inputs)` with the clamped
-    /// inputs of a [DriverCommands]. The automatic transmission shifts in
-    /// [Self::advance], at the start of the step, with the clock of the
-    /// gearbox. Returns None and leaves both systems unchanged when an ID
-    /// does not match the system.
+    /// inputs of a [DriverCommands]. The automatic shaft transmission shifts
+    /// in [Self::advance], at the start of the step, with the clock of the
+    /// gearbox; the simple transmissions shift here, on the motorshaft speed
+    /// of the update before, as ChAutomaticTransmissionSimpleMap does. The
+    /// driveline receives the output torque of the update before
+    /// (`GetOutputTorque` read before the powertrain synchronizes). Returns
+    /// None and leaves the systems and the vehicle unchanged when an ID does
+    /// not match the system.
     pub fn synchronize(
-        &self,
+        &mut self,
         world: &mut System,
         train: &mut Train,
         driver: &DriverCommands,
@@ -189,13 +369,18 @@ impl WheeledVehicle {
         let inputs = driver.inputs();
         let drive = self.car.line.drive;
         let speed = train.shafts.get(drive)?.speed;
-        let torque = match &self.power {
-            Some(p) => p.output_torque(train)?,
-            None => 0.,
+        let torque = match (&self.power, &self.simple) {
+            (Some(p), _) => p.output_torque(train)?,
+            (None, Some(p)) => p.queries().driveshaft_torque,
+            (None, None) => 0.,
         };
         let mut shafts = train.clone();
         if let Some(p) = &self.power {
             p.synchronize(&mut shafts, inputs.throttle, inputs.clutch, None, speed)?;
+        }
+        let mut simple = self.simple.clone();
+        if let Some(p) = &mut simple {
+            p.synchronize(speed, inputs.throttle, self.drive_mode)?;
         }
         shafts.shafts[drive].torque = torque;
         let mut scene = world.clone();
@@ -211,7 +396,61 @@ impl WheeledVehicle {
         }
         *world = scene;
         *train = shafts;
+        self.simple = simple;
         Some(())
+    }
+
+    /// `ChVehicle::InitializePowertrain` with a ChPowertrainAssembly of a
+    /// ChEngineSimple or ChEngineSimpleMap and a
+    /// ChAutomaticTransmissionSimpleMap or ChAutomaticTransmissionSimpleCVT
+    /// ([ConfiguredPowertrain::from_json]). These classes add no shaft: the
+    /// next [Self::synchronize] reads the driveshaft speed and applies the
+    /// driveshaft torque of the update before to the driveline. The
+    /// powertrain starts as given, normally in first gear with zero outputs;
+    /// the drive mode of the vehicle applies at once. None, with the vehicle
+    /// unchanged, when a powertrain is installed already.
+    pub fn initialize_simple_powertrain(&mut self, mut power: ConfiguredPowertrain) -> Option<()> {
+        if self.power.is_some() || self.simple.is_some() {
+            return None;
+        }
+        power.set_drive_mode(self.drive_mode);
+        self.simple = Some(power);
+        Some(())
+    }
+
+    /// The simple powertrain of [Self::initialize_simple_powertrain]: its
+    /// queries are `GetMotorSpeed`, `GetOutputMotorshaftTorque`,
+    /// `GetOutputDriveshaftTorque`, `GetOutputMotorshaftSpeed` and
+    /// `GetCurrentGear` after the last synchronization.
+    pub fn simple_powertrain(&self) -> Option<&ConfiguredPowertrain> {
+        self.simple.as_ref()
+    }
+
+    /// Set the state of the simple powertrain as a checkpoint restores it
+    /// ([ConfiguredPowertrain::resume] in the drive mode of the vehicle):
+    /// the gear and the queries of an update. The next [Self::synchronize]
+    /// continues from it. None, with the vehicle unchanged, without a simple
+    /// powertrain or for a state that [ConfiguredPowertrain::resume] refuses.
+    pub fn set_simple_powertrain_state(
+        &mut self,
+        gear: i32,
+        last: PowertrainQueries,
+    ) -> Option<()> {
+        let mut p = self.simple.clone()?;
+        p.resume(self.drive_mode, gear, last)?;
+        self.simple = Some(p);
+        Some(())
+    }
+
+    /// `ChPowertrainAssembly::GetOutputTorque`: the driveshaft torque in N·m
+    /// that the next [Self::synchronize] applies to the driveline. Zero
+    /// without a powertrain; None for IDs that do not match the train.
+    pub fn powertrain_output_torque(&self, train: &Train) -> Option<f64> {
+        match (&self.power, &self.simple) {
+            (Some(p), _) => p.output_torque(train),
+            (None, Some(p)) => Some(p.queries().driveshaft_torque),
+            (None, None) => Some(0.),
+        }
     }
 
     /// `GetChassis()->SetAerodynamicDrag(cd, area, air_density)`: add a drag
@@ -373,15 +612,49 @@ impl WheeledVehicle {
         Some(())
     }
 
-    /// `ChWheeledVehicle::Advance`: one coupled step of `step` seconds.
+    /// `ChWheeledVehicle::Advance`: one coupled step of `step` seconds. With [Self::set_powertrain_lag] and a step
+    /// before, the shaft engine and the torque converter apply the torques of the state after that step
+    /// ([ShaftPowertrainAssembly::advance]); otherwise they act at the speeds and throttle after
+    /// [Self::synchronize]. Failure leaves the systems and the vehicle unchanged.
     pub fn advance(
-        &self,
+        &mut self,
         world: &mut System,
         train: &mut Train,
         couplings: &mut Couplings,
         step: f64,
     ) -> Result<(), Error> {
-        couplings.step(world, train, step)
+        match (&self.power, self.last_update) {
+            (Some(p), Some(torques)) if self.powertrain_lag => {
+                p.advance(world, train, couplings, step, torques)?
+            }
+            _ => couplings.step(world, train, step)?,
+        }
+        self.last_update = self.power.as_ref().and_then(|p| p.element_torques(train));
+        Ok(())
+    }
+
+    /// The shaft engine (ChShaftsThermalEngine of the torque and the losses map) and the torque converter apply in
+    /// each step the torques of the state at the end of the step before, as `ChSystem::Update` leaves them: the
+    /// engine speed before [Self::synchronize] sets it to the transmission motorshaft speed, and the throttle of
+    /// the synchronization before. A compiled step updates afresh first only for an NSC system with contacts
+    /// (ChSystem.cpp:1661-1671), so this is the compiled step of a system without contacts, as
+    /// [Self::set_brake_lag] is for the brakes. Off by default: the engine acts at the speed and the throttle of
+    /// the present synchronization. The first step after installation takes the present torques either way, as
+    /// the compiled first step updates before it starts.
+    pub fn set_powertrain_lag(&mut self, lag: bool) {
+        self.powertrain_lag = lag;
+    }
+
+    /// The switch of [Self::set_powertrain_lag].
+    pub fn powertrain_lag(&self) -> bool {
+        self.powertrain_lag
+    }
+
+    /// The engine and converter torques that the next [Self::advance] applies with [Self::set_powertrain_lag]:
+    /// those of the state after the last step or restart. None before the first step and without a shaft
+    /// powertrain.
+    pub fn last_update_torques(&self) -> Option<ShaftTorques> {
+        self.last_update
     }
 
     /// `DisconnectDriveline`: disable the axle differentials and their
@@ -394,7 +667,7 @@ impl WheeledVehicle {
         if self.disconnected {
             return Some(());
         }
-        self.car.line.disconnect_axles(train)?;
+        self.car.line.disconnect(train)?;
         self.disconnected = true;
         Some(())
     }
@@ -416,8 +689,15 @@ impl WheeledVehicle {
         axle: Option<usize>,
         lock: bool,
     ) -> Option<()> {
-        let clutches = self.car.line.axle_locks(&self.car.driven, axle)?;
-        ShaftDriveline::lock(train, &clutches, lock)
+        // ChShaftsDriveline*WD compares the vehicle axle with m_driven_axles; the
+        // driveline takes the index among the driven axles. 2WD ignores it.
+        let axle = match axle {
+            Some(a) if self.car.line.num_driven_axles() > 1 => {
+                Some(self.car.driven.iter().position(|&d| d == a)?)
+            }
+            other => other,
+        };
+        self.car.line.lock_axle_differential(train, axle, lock)
     }
 
     /// `LockCentralDifferential(0, lock)`: engage or release the locking
@@ -427,8 +707,7 @@ impl WheeledVehicle {
     /// for a driveline without a central differential (ChShaftsDriveline2WD
     /// prints a warning) or IDs that do not match the train.
     pub fn lock_central_differential(&self, train: &mut Train, lock: bool) -> Option<()> {
-        let clutches = self.car.line.central_locks(None)?;
-        ShaftDriveline::lock(train, &clutches, lock)
+        self.car.line.lock_central_differential(train, None, lock)
     }
 
     /// True after [Self::disconnect_driveline].
@@ -507,10 +786,16 @@ impl WheeledVehicle {
     /// `GetTransmission()->asAutomatic()->SetDriveMode(mode)`: forward
     /// (first gear), neutral or reverse, kept by the following
     /// [Self::synchronize] calls. The present mode changes nothing, even after
-    /// another gear was selected directly. None, with the vehicle and the train
-    /// unchanged, without a powertrain, for a manual transmission or for IDs
-    /// that do not match.
+    /// another gear was selected directly. The simple transmissions are
+    /// automatic. None, with the vehicle and the train unchanged, without a
+    /// powertrain, for a manual shaft transmission or for IDs that do not
+    /// match.
     pub fn set_drive_mode(&mut self, train: &mut Train, mode: DriveMode) -> Option<()> {
+        if let Some(simple) = &mut self.simple {
+            simple.set_drive_mode(mode);
+            self.drive_mode = mode;
+            return Some(());
+        }
         let power = self.power.as_ref()?;
         power.converter?;
         if self.drive_mode != mode {
@@ -595,16 +880,41 @@ impl WheeledVehicle {
     }
 
     /// `ChWheeledVehicle::EnableBrakeLocking`: with `lock`, a braking input
-    /// above 0.99 locks the hub of every wheel. A brake that is locked when
-    /// locking is disabled releases its hub; the C++ brake keeps it locked
-    /// until locking is enabled again (`ChBrakeSimple.cpp:62`). None, with
-    /// the world unchanged, when a brake no longer matches the world.
+    /// above 0.99 locks the hub of every wheel and one of at most 0.99
+    /// releases it. A brake that is locked when locking is disabled releases
+    /// its hub at once. None, with the world unchanged, when a brake no
+    /// longer matches the world.
     pub fn enable_brake_locking(&self, world: &mut System, lock: bool) -> Option<()> {
+        self.enable_brake_locking_with(world, lock, false)
+    }
+
+    /// [Self::enable_brake_locking] with `compiled_quirks`: a brake that is
+    /// locked when locking is disabled keeps its hub locked whatever the
+    /// braking input, until locking is enabled again and an input of at most
+    /// 0.99 releases it, as ChBrakeSimple does ([set_brake_locking_with]).
+    pub fn enable_brake_locking_with(
+        &self,
+        world: &mut System,
+        lock: bool,
+        compiled_quirks: bool,
+    ) -> Option<()> {
         let mut scene = world.clone();
         self.car
             .brakes
             .iter()
-            .all(|&id| set_brake_locking(&mut scene, id, lock))
+            .all(|&id| set_brake_locking_with(&mut scene, id, lock, compiled_quirks))
+            .then(|| *world = scene)
+    }
+
+    /// The hub brakes apply the command of the previous step, as the compiled brakes do in a system without
+    /// contacts ([crate::brake::set_brake_lag]); off by default. None, with the world unchanged, when a brake no
+    /// longer matches the world.
+    pub fn set_brake_lag(&self, world: &mut System, lag: bool) -> Option<()> {
+        let mut scene = world.clone();
+        self.car
+            .brakes
+            .iter()
+            .all(|&id| set_brake_lag(&mut scene, id, lag))
             .then(|| *world = scene)
     }
 
@@ -675,8 +985,9 @@ impl WheeledVehicle {
 
     /// The vehicle-level state that the world, the shaft train and their
     /// couplings do not hold: the drive mode, the parking flag, the
-    /// disconnect flag and the chassis loads with the IDs of the system loads
-    /// that carry them. A checkpoint of the coupled scene together with these
+    /// disconnect flag, the chassis loads with the IDs of the system loads
+    /// that carry them, the state of a simple powertrain, the switch of [Self::set_powertrain_lag] and the torques
+    /// of the last update. A checkpoint of the coupled scene together with these
     /// bytes restores a vehicle that continues bit for bit
     /// ([Self::restore_state]). The C++ vehicle checkpoint
     /// (`ChVehicle::WriteCheckpoint`) holds component states only.
@@ -707,6 +1018,29 @@ impl WheeledVehicle {
             }
             entry.ids.into_iter().try_for_each(|id| w.usize(id))?;
         }
+        // The simple powertrain: its gear and the queries of the last update,
+        // which hold the motorshaft speed and torque that the next one reads.
+        if let Some(p) = &self.simple {
+            let q = p.queries();
+            w.i64(i64::from(p.gear()))?;
+            [
+                q.motor_speed,
+                q.motorshaft_torque,
+                q.driveshaft_torque,
+                q.motorshaft_speed,
+                q.gear_ratio,
+            ]
+            .into_iter()
+            .try_for_each(|v| w.f64(v))?;
+        }
+        // The powertrain lag and the torques of the last update that the next step applies with it.
+        w.bool(self.powertrain_lag)?;
+        w.bool(self.last_update.is_some())?;
+        if let Some(t) = self.last_update {
+            [t.engine, t.converter[0], t.converter[1], t.converter[2]]
+                .into_iter()
+                .try_for_each(|v| w.f64(v))?;
+        }
         Some(w.finish())
     }
 
@@ -714,7 +1048,8 @@ impl WheeledVehicle {
     /// were restored from the checkpoint taken with it. None, with the
     /// vehicle unchanged, for bytes that do not decode or a state that does
     /// not match the world and the train: a drive mode other than forward
-    /// without a powertrain, hub joints that are not locked as the parking
+    /// without a powertrain, a simple powertrain whose gear and queries do
+    /// not fit its gear box, hub joints that are not locked as the parking
     /// flag says, axle clutches
     /// that are not disabled as the disconnect flag says, or loads that are
     /// not the force and torque loads of the chassis.
@@ -748,12 +1083,53 @@ impl WheeledVehicle {
                 ids: [r.usize()?, r.usize()?],
             });
         }
+        let simple = match &self.simple {
+            Some(p) => {
+                let gear = i32::try_from(r.i64()?).ok()?;
+                let mut values = [0.; 5];
+                for v in &mut values {
+                    *v = r.f64()?;
+                }
+                let [motor_speed, motorshaft_torque, driveshaft_torque, motorshaft_speed, gear_ratio] =
+                    values;
+                let mut p = p.clone();
+                let last = PowertrainQueries {
+                    motor_speed,
+                    motorshaft_torque,
+                    driveshaft_torque,
+                    motorshaft_speed,
+                    gear,
+                    gear_ratio,
+                    ..PowertrainQueries::default()
+                };
+                p.resume(drive_mode, gear, last)?;
+                Some(p)
+            }
+            None => None,
+        };
+        let powertrain_lag = r.bool()?;
+        let last_update = if r.bool()? {
+            let t = ShaftTorques {
+                engine: r.f64()?,
+                converter: [r.f64()?, r.f64()?, r.f64()?],
+            };
+            // Torques exist only for a shaft powertrain, and only finite ones.
+            if self.power.is_none()
+                || !t.engine.is_finite()
+                || !t.converter.iter().all(|v| v.is_finite())
+            {
+                return None;
+            }
+            Some(t)
+        } else {
+            None
+        };
         if !r.done() {
             return None;
         }
         // No gear check: a gear selected on the train directly leaves the
         // mode as it was, as ChTransmission::SetGear does.
-        if self.power.is_none() && drive_mode != DriveMode::Forward {
+        if self.power.is_none() && self.simple.is_none() && drive_mode != DriveMode::Forward {
             return None;
         }
         let hubs_match = self.parking.iter().all(|&(id, free)| {
@@ -779,16 +1155,23 @@ impl WheeledVehicle {
             return None;
         }
         self.drive_mode = drive_mode;
+        self.simple = simple;
         self.parked = parked;
         self.disconnected = disconnected;
         self.chassis_collide = chassis_collide;
         self.vehicle_collide = vehicle_collide;
         self.loads = loads;
+        self.powertrain_lag = powertrain_lag;
+        self.last_update = last_update;
         Some(())
     }
 
     /// Current gear of the powertrain: −1, 0 or a forward gear.
     pub fn gear(&self, train: &Train) -> Option<i32> {
-        self.power.as_ref()?.gear(train)
+        match (&self.power, &self.simple) {
+            (Some(p), _) => p.gear(train),
+            (None, Some(p)) => Some(p.gear()),
+            (None, None) => None,
+        }
     }
 }

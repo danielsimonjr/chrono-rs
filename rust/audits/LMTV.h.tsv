@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 LMTV()	49	missing	missing	missing — The wrapper that builds LMTV_Vehicle, its powertrain, its tires and its options is not ported; the vehicle and part descriptions cover what it builds.
 LMTV(ChSystem* system)	50	missing	missing	missing — The wrapper that builds LMTV_Vehicle, its powertrain, its tires and its options is not ported; the vehicle and part descriptions cover what it builds.
-~LMTV()	52	missing	missing	missing — The wrapper that builds LMTV_Vehicle, its powertrain, its tires and its options is not ported; the vehicle and part descriptions cover what it builds.
+~LMTV()	52	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 SetContactMethod(ChContactMethod val)	54	missing	missing	missing — The wrapper that builds LMTV_Vehicle, its powertrain, its tires and its options is not ported; the vehicle and part descriptions cover what it builds.
 SetCollisionSystemType(ChCollisionSystem::Type collsys_type)	55	missing	missing	missing — The wrapper that builds LMTV_Vehicle, its powertrain, its tires and its options is not ported; the vehicle and part descriptions cover what it builds.
 SetChassisFixed(bool val)	57	missing	missing	missing — The wrapper that builds LMTV_Vehicle, its powertrain, its tires and its options is not ported; the vehicle and part descriptions cover what it builds.

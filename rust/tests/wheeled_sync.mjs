@@ -1,14 +1,13 @@
-// The JSON HMMWV stepped by WheeledVehicle::Synchronize and Advance through Wasm, against the same
-// compiled vehicle table as rust/tests/wheeled_sync.rs (wheeled-sync.csv, variant 0), with the same
-// declared tolerances: until 0.4 s position and rotation 1e-4, speed 1e-3 m/s, spindle omegas 1e-2 rad/s,
-// shaft speeds 2e-2 rad/s, output torque 3 N m; over 2.6 s x and y 0.03 m, z 1e-3 m, rotation 4e-3,
-// speed 0.04 m/s, spindle omegas 1.5 rad/s, shaft speeds 0.5 rad/s, output torque 500 N m; the gear on every
-// row, the upshift step within 10 steps and the mass to 1e-12 relative. The spindle omegas, shaft speeds and
-// torque are not compared in the 200 steps after the upshift: wheeled_sync.rs compares them in a run that
-// shifts on the compiled step. Row 1700, the end of the steering manoeuvre, skips the whole-run bounds of the spindle
-// omegas and shaft speeds: there the native and Wasm runs, whose libm round differently, differ by 1.16 rad/s
-// (front right omega 1.59 rad/s off here, -0.49 natively; driveshaft 0.94 rad/s off), and the compiled spindle
-// omega moves by 1.1 rad/s on row 1680 when only the solver iteration count changes. The driver reads the time as a sum of steps, as ChSystem::GetChTime does.
+// The JSON HMMWV stepped by WheeledVehicle::Synchronize and Advance through Wasm, against the same compiled tables as
+// rust/tests/wheeled_sync.rs (wheeled-sync.csv and wheeled-sync-state.csv, variant 0), with the same declared
+// tolerances and the compiled plane row of the revolute-spherical joint (setCompiledQuirks({
+// revoluteSphericalJacobian: true })). A free run until steering starts at 0.4 s: position and rotation 1e-4, speed
+// 1e-3 m/s, spindle omegas 1e-2 rad/s, shaft speeds 2e-2 rad/s, output torque 3 N m, the gear on every row and the
+// mass to 1e-12 relative. Then a restarted replay: from the compiled state of each row (restartFrom) over the next 20
+// steps, against the next row, with the tolerances RESTARTED of wheeled_sync.rs, the gear and the shift step exact,
+// and the same replay converged (4096 sweeps on both sides, variant 2) with CONVERGED and STEERING_STEP. The brakes,
+// the engine and the converter apply the torques of the last Update (setBrakeLag, setPowertrainLag).
+// The driver reads the time as a sum of steps, as ChSystem::GetChTime does.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createShaftCoupledSystem } from "../web/chrono.mjs";
@@ -32,6 +31,7 @@ const { world } = system;
 world.setJointSolver("chrono-bb");
 world.setBbContactSettings({ maxIterations: 150 });
 world.setMaxPenetrationRecoverySpeed(0.6);
+world.setCompiledQuirks({ revoluteSphericalJacobian: true });
 world.resetWheelTerrain(0, Math.fround(0.9));
 // Rejected installations leave the system empty.
 assert.throws(() => system.addSyncedWheeledVehicle(manifest, parts, { engine }), RangeError);
@@ -50,54 +50,170 @@ const inputs = t => ({
     steering: t > 0.4 && t < 1.65 ? 0.6 * Math.sin(2 * Math.PI * (t - 0.4)) : 0,
     braking: t < 2.3 ? 0 : 0.8,
 });
-const tolerance = (column, start) => {
-    if (column >= 2 && column <= 8) return start ? 1e-4 : column <= 3 ? 0.03 : column === 4 ? 1e-3 : 4e-3;
-    if (column === 9) return start ? 1e-3 : 0.04;
-    if (column >= 10 && column <= 13) return start ? 1e-2 : 1.5;
-    if (column >= 15 && column <= 17) return start ? 2e-2 : 0.5;
-    if (column === 18) return start ? 3 : 500;
+const tolerance = column => {
+    if (column >= 2 && column <= 8) return 1e-4;
+    if (column === 9) return 1e-3;
+    if (column >= 10 && column <= 13) return 1e-2;
+    if (column >= 15 && column <= 17) return 2e-2;
+    if (column === 18) return 3;
     return undefined;
 };
-const worst = Array(20).fill(0);
-let shift = -1;
-let time = 0;
-for (let i = 0, row = 0; i <= 2600; i++) {
+const RESTARTED = [undefined, undefined, 5.2e-5, 8.6e-5, 1.65e-4, 2.7e-6, 6.9e-5, 2.3e-5, 1.02e-4, 0.042, 1.6, 1.31,
+    0.27, 0.77, undefined, 0.08, 0.095, 0.58, 361];
+// The converged replay (4096 sweeps on both sides): CONVERGED and STEERING_STEP of wheeled_sync.rs.
+const CONVERGED = [undefined, undefined, 1.2e-9, 9.1e-10, 1.22e-9, 3.9e-11, 7.5e-10, 7.1e-10, 4.9e-10, 9.4e-7, 1.54e-5,
+    4.2e-5, 1.24e-6, 1.37e-6, undefined, 1.19e-7, 1.59e-7, 2.82e-5, 3.7e-3];
+const STEERING_WINDOW = 82;
+const STEERING_STEP = [undefined, undefined, 7.3e-8, 3.9e-7, 2.1e-7, 3.6e-9, 1.44e-7, 1.03e-7, 9.1e-8, 1.32e-5, 4.2e-4,
+    5.9e-4, 5.6e-5, 6.4e-5, undefined, 4.8e-5, 5.6e-5, 6.2e-5, 0.043];
+const vehicleRow = (i, shift) => {
     const s = car.state();
+    return [i, i * 1e-3, ...s.position, ...s.rotation, s.speed, ...s.spindleOmegas, s.gear, s.engineSpeed,
+        s.motorshaftSpeed, s.driveshaftSpeed, s.outputTorque, s.mass, shift];
+};
+// No contacts: the brakes apply the command of the previous step, as the compiled ChLinkLockBrake does, and the
+// engine and the converter the torques of the last Update.
+car.setBrakeLag(true);
+car.setPowertrainLag(true);
+assert.throws(() => car.setPowertrainLag(1), RangeError);
+// Bodies and checkpoint of the installed vehicle, before the quirk, which a checkpoint does not hold.
+world.setCompiledQuirks({});
+const installed = system.checkpoint();
+world.setCompiledQuirks({ revoluteSphericalJacobian: true });
+const positions = [];
+for (let i = 0; ; i++) {
+    try { positions.push(world.state(i).position); } catch { break; }
+}
+assert.equal(positions.length, 19);
+const freeWorst = Array(19).fill(0);
+let time = 0;
+for (let i = 0, row = 0; i <= 400; i++) {
     if (i % 20 === 0) {
-        const r = [i, i * 1e-3, ...s.position, ...s.rotation, s.speed, ...s.spindleOmegas, s.gear, s.engineSpeed,
-            s.motorshaftSpeed, s.driveshaftSpeed, s.outputTorque, s.mass, shift];
+        const r = vehicleRow(i, -1);
         const c = rows[row++];
         assert.equal(r[0], c[0]);
         assert.equal(r[14], c[14], `gear at step ${i}`);
         assert.ok(Math.abs(r[19] - c[19]) <= 1e-12 * c[19]);
-        assert.ok(Math.abs(r[20] - c[20]) <= 10, `shift ${r[20]} ${c[20]}`);
+        assert.equal(c[20], -1);
         for (let column = 2; column < 19; column++) {
             const error = Math.abs(r[column] - c[column]);
-            const afterShift = c[20] >= 0 && i > c[20] && i <= c[20] + 200;
-            if (afterShift && column >= 10 && column <= 18) continue;
-            if (i === 1700 && column >= 10 && column <= 18 && column !== 14) continue;
-            worst[column] = Math.max(worst[column], error);
-            for (const start of [true, false]) {
-                if (start && i > 400) continue;
-                const limit = tolerance(column, start);
-                if (limit !== undefined) assert.ok(error <= limit, `column ${column} step ${i}: ${r[column]} ${c[column]}`);
-            }
+            freeWorst[column] = Math.max(freeWorst[column], error);
+            const limit = tolerance(column);
+            if (limit !== undefined) assert.ok(error <= limit, `column ${column} step ${i}: ${r[column]} ${c[column]}`);
         }
     }
-    if (i === 2600) break;
+    if (i === 400) break;
     car.synchronize(inputs(time));
     time += 1e-3;
-    const gear = s.gear;
     car.advance(1e-3);
-    if (car.state().gear !== gear) shift = i;
+}
+console.log("wheeled sync free run until 0.4 s", freeWorst.slice(2).map(v => v.toPrecision(2)).join(" "));
+
+// The compiled state rows (layout of src/tests/rust/wheeled-sync.sh) and the restarted replay.
+const stateRows = (await readFile(new URL("wheeled-sync-state.csv", import.meta.url), "utf8"))
+    .trim().split("\n").map(line => line.split(",").map(Number));
+const [, , nb, ns, nt] = stateRows[0];
+const states = stateRows.slice(1);
+assert.equal(states.length, rows.length);
+assert.deepEqual([nb, ns, nt], [19, 15, 4]);
+assert.ok(states.every(r => r.length === 11 + 13 * nb + 2 * ns + 9 * nt));
+// The port's body of each compiled body by its position after Initialize; the compiled driveline adds the rear
+// differential box before the front one.
+const bodyMap = Array.from({ length: nb }, (_, c) => {
+    const p = states[0].slice(11 + 13 * c, 14 + 13 * c);
+    const found = positions.flatMap((q, j) => Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]) < 1e-6 ? [j] : []);
+    assert.equal(found.length, 1);
+    return found[0];
+});
+const SHAFTS = [0, 1, 2, 3, 4, 5, 6, 8, 7, 9, 10, 11, 12, 13, 14];
+const vehicleState = r => {
+    const at = 11 + 13 * nb, tiresAt = at + 2 * ns;
+    // The port's steering drive prescribes the chassis angle relative to the arm: its setpoint is the negative of
+    // the compiled one.
+    const value = -r[4];
+    return {
+        bodies: bodyMap.map((id, c) => {
+            const b = r.slice(11 + 13 * c, 24 + 13 * c);
+            return { id, position: b.slice(0, 3), rotation: b.slice(3, 7), velocity: b.slice(7, 10),
+                angularVelocity: b.slice(10, 13) };
+        }),
+        shafts: SHAFTS.map((id, c) => ({ id, angle: r[at + 2 * c], speed: r[at + 2 * c + 1] })),
+        tires: Array.from({ length: nt }, (_, w) => {
+            const t = r.slice(tiresAt + 8 * w, tiresAt + 8 * w + 8);
+            return { bristles: t.slice(0, 2), lagged: { force: t.slice(2, 5), moment: t.slice(5, 8) } };
+        }),
+        // GetBrakeTorque over the 4000 N m of both brake files.
+        brakes: r.slice(tiresAt + 8 * nt, tiresAt + 9 * nt).map(torque => torque / 4000),
+        gear: r[6], shiftElapsed: r[2] - r[7], outputTorque: r[8], throttle: r[9],
+        steering: { value, rate: -r[5], clock: r[2], lastX: r[3], updated: r[1] > 0 ? value : null },
+    };
+};
+// The restarted replay from every row of `stateTable` against `table`, with `bounds(k)` for the window of row k.
+// A restore brings back the solver settings of the checkpoint: `sweeps` is set after it.
+const replay = (stateTable, table, bounds, label, sweeps) => {
+    const worst = Array(19).fill(0);
+    for (let k = 0; k + 1 < stateTable.length; k++) {
+        system.restore(installed);
+        world.setCompiledQuirks({ revoluteSphericalJacobian: true });
+        world.setBbContactSettings({ maxIterations: sweeps });
+        car.restartFrom(vehicleState(stateTable[k]));
+        let t = stateTable[k][2];
+        let shift = table[k][20];
+        for (let i = 20 * k; i < 20 * k + 20; i++) {
+            car.synchronize(inputs(t));
+            t += 1e-3;
+            const gear = car.state().gear;
+            car.advance(1e-3);
+            if (car.state().gear !== gear) shift = i;
+        }
+        const r = vehicleRow(20 * (k + 1), shift), c = table[k + 1];
+        assert.equal(r[14], c[14], `gear at step ${c[0]}`);
+        assert.equal(r[20], c[20], `shift at step ${c[0]}`);
+        const limits = bounds(k);
+        for (let column = 2; column < 19; column++) {
+            const error = Math.abs(r[column] - c[column]);
+            worst[column] = Math.max(worst[column], error);
+            const limit = limits[column];
+            if (limit !== undefined) assert.ok(error <= limit, `${label} column ${column} step ${c[0]}: ${r[column]} ${c[column]}`);
+        }
+    }
+    return worst;
+};
+const worst = replay(states, rows, () => RESTARTED, "restarted", 150);
+// The converged replay: variant 2 of wheeled-sync.csv and wheeled-sync-converged.csv with 4096 sweeps.
+{
+    const convergedRows = (await readFile(new URL("wheeled-sync.csv", import.meta.url), "utf8"))
+        .trim().split("\n").map(line => line.split(",").map(Number)).filter(r => r[0] === 2).map(r => r.slice(1));
+    const convergedStates = (await readFile(new URL("wheeled-sync-converged.csv", import.meta.url), "utf8"))
+        .trim().split("\n").map(line => line.split(",").map(Number)).slice(1);
+    assert.equal(convergedRows.length, 131);
+    assert.equal(convergedStates.length, 131);
+    const converged = replay(convergedStates, convergedRows, k => k === STEERING_WINDOW ? STEERING_STEP : CONVERGED,
+        "converged", 4096);
+    console.log("wheeled sync converged largest errors", converged.slice(2, 19).map(v => v.toPrecision(2)).join(" "));
 }
 assert.equal(rows.at(-1)[14], 2);
-console.log("wheeled sync upshift", shift, "compiled", rows.at(-1)[20]);
+// A refused state changes nothing.
+{
+    const good = vehicleState(states[60]);
+    system.restore(installed);
+    const before = car.state();
+    for (const edit of [s => { s.gear = 99; }, s => { s.throttle = 2; }, s => { s.tires.pop(); },
+        s => { s.bodies[0].id = 999; }, s => { s.steering.lastX = 9; }, s => { s.shafts[0].id = 15; },
+        s => { s.brakes.pop(); }, s => { s.brakes[1] = 1.5; }]) {
+        const bad = structuredClone(good);
+        edit(bad);
+        assert.throws(() => car.restartFrom(bad), RangeError);
+        assert.deepEqual(car.state(), before);
+    }
+    car.restartFrom(good);
+    assert.equal(car.state().gear, good.gear);
+}
 // The raw exports without a vehicle report nothing and keep the memory bounded.
 {
     const raw = (await WebAssembly.instantiate(module, {})).exports;
     assert.equal(raw.wheeled_sync_state(), 0);
-    assert.equal(raw.wheeled_sync_add(0, 0, 0.5, 1, 0, 0, 0, 0), 0);
+    assert.equal(raw.wheeled_sync_add(0, 0, 0.5, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), 0);
     const start = raw.memory.buffer.byteLength;
     for (let i = 0; i < 1000; ++i) {
         assert.equal(raw.wheeled_sync_synchronize(0, 0, 0, 0), 0);
@@ -131,4 +247,4 @@ console.log("wheeled sync upshift", shift, "compiled", rows.at(-1)[20]);
     s.addSyncedWheeledVehicle(manifest, parts, { engine, transmission });
     assert.equal(s.world.addBody(), next);
 }
-console.log("wheeled sync largest errors", worst.slice(2, 19).map(v => v.toPrecision(2)).join(" "));
+console.log("wheeled sync restarted largest errors", worst.slice(2, 19).map(v => v.toPrecision(2)).join(" "));

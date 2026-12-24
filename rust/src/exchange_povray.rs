@@ -13,9 +13,13 @@
 //! and items are exported in the order given. Shapes and materials with the same id are
 //! written to the asset text once, as shared C++ objects are.
 //!
-//! Supported shapes: spheres, ellipsoids, cylinders, boxes and triangle meshes, as the
-//! C++ class writes them. Wireframe meshes (winged edges) and FEA visual shapes are not
-//! written; a mesh read from a model file is passed as a triangle mesh.
+//! Supported shapes: spheres, ellipsoids, cylinders, boxes and triangle meshes, solid or
+//! as wireframes (one cylinder per winged edge, [`PovRay::wireframe_thickness`]), as the
+//! C++ class writes them. FEA visual shapes are not written; a mesh read from a model
+//! file is passed as a triangle mesh.
+//!
+//! File names: [`PovRay::names`] ([`OutputNames`]) puts the base path (`SetBasePath`) in
+//! front of each file name, as the C++ class opens its files.
 //!
 //! Differences from the C++ class, with the reason:
 //! - The template text is copied as given. `ExportScript` reads it with `operator>>` on
@@ -37,12 +41,15 @@
 //!   ellipsoid puts its centre at the position and then scales it with the semiaxes, and
 //!   ignores the rotation; the mesh ignores its frame (`ChPovRay.cpp`, ExportShapes). With
 //!   [`PovRay::compiled_quirks`] the compiled macros and calls are produced.
+//! - The picture default and the base path of a second script: see [`OutputNames`].
 //! - Invalid input (non-finite numbers, a mesh face that indexes past its vertices) gives
 //!   `None` with the exporter unchanged.
 use crate::{
+    chrono_postprocess::{valid_name, OutputNames, PostProcess},
     color::Color,
-    cxx_text::stream,
+    cxx_text::{general, stream},
     math::{Frame, Quat, Vec3},
+    surface::edge_faces,
 };
 use std::{collections::BTreeSet, fmt::Write};
 
@@ -89,6 +96,8 @@ pub struct Mesh {
     pub faces: Vec<[i32; 3]>,
     pub normal_faces: Vec<[i32; 3]>,
     pub uv_faces: Vec<[i32; 3]>,
+    /// `ChVisualShapeTriangleMesh::IsWireframe`: the edges are drawn as cylinders.
+    pub wireframe: bool,
 }
 
 /// Geometry of a visual shape.
@@ -164,6 +173,9 @@ pub struct Contact {
 /// Files written by `ExportScript`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ScriptFiles {
+    /// Path of the main script ([`OutputNames::file_name`] of the script name); the ini
+    /// and asset files add `.ini` and `.assets`.
+    pub path: String,
     /// `<script>`, the main POV script.
     pub script: String,
     /// `<script>.ini`.
@@ -175,6 +187,8 @@ pub struct ScriptFiles {
 /// Files written by `ExportData` for one frame.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FrameFiles {
+    /// Path of the frame files without the extension ([`OutputNames::file_name`] of `name`).
+    pub path: String,
     /// `out_path/out_data_filename` followed by the frame number in five digits.
     pub name: String,
     pub pov: String,
@@ -186,13 +200,14 @@ pub struct FrameFiles {
 }
 
 /// ChPovRay settings and the cache of exported shapes and materials.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PovRay {
-    pub pic_path: String,
-    pub out_path: String,
-    pub pic_filename: String,
-    pub out_script_filename: String,
-    pub out_data_filename: String,
+    /// The base path, the script, picture and data names and the frame number
+    /// (`SetBasePath`, `SetOutputScriptFile`, `SetPictureFilebase`,
+    /// `SetOutputDataFilebase`, `SetFramenumber`); the script defaults to
+    /// `render_frames.pov`. Its `compiled_quirks` follows [`PovRay::compiled_quirks`] in
+    /// each export.
+    pub names: OutputNames,
     /// Template text, or `None` for no template. The C++ default reads
     /// `POVRay_chrono_template.pov` from the data directory.
     pub template: Option<String>,
@@ -222,12 +237,13 @@ pub struct PovRay {
     pub contacts_colormap: bool,
     pub contacts_colormap_start: f64,
     pub contacts_colormap_end: f64,
+    /// `SetWireframeThickness`: diameter of the edge cylinders of a wireframe mesh.
     pub wireframe_thickness: f64,
     pub custom_script: String,
     pub custom_data: String,
     pub single_asset_file: bool,
-    /// Frame number of the next `ExportData`.
-    pub frame_number: u32,
+    /// The scene of [`PostProcess::set_system`].
+    pub scene: Scene,
     shapes: BTreeSet<u64>,
     materials: BTreeSet<u64>,
     camera_found: bool,
@@ -237,11 +253,7 @@ impl Default for PovRay {
     /// The C++ constructor defaults, without the template.
     fn default() -> Self {
         Self {
-            pic_path: "anim".into(),
-            out_path: "output".into(),
-            pic_filename: "picture".into(),
-            out_script_filename: "render_frames.pov".into(),
-            out_data_filename: "state".into(),
+            names: OutputNames::new("render_frames.pov"),
             template: None,
             compiled_quirks: false,
             camera: Camera {
@@ -276,11 +288,57 @@ impl Default for PovRay {
             custom_script: String::new(),
             custom_data: String::new(),
             single_asset_file: true,
-            frame_number: 0,
+            scene: Scene::default(),
             shapes: BTreeSet::new(),
             materials: BTreeSet::new(),
             camera_found: false,
         }
+    }
+}
+
+/// The state that the exporter reads through [`PostProcess`]: the items and the contacts
+/// of the system.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Scene {
+    pub items: Vec<Item>,
+    pub contacts: Vec<Contact>,
+}
+
+/// ChPovRay as a ChPostProcessBase: [`PostProcess::set_system`] keeps the scene that the
+/// exports read.
+impl PostProcess for PovRay {
+    type System = Scene;
+    type Script = ScriptFiles;
+    type Data = FrameFiles;
+
+    fn set_system(&mut self, system: Scene) {
+        self.scene = system;
+    }
+
+    fn system(&self) -> &Scene {
+        &self.scene
+    }
+
+    /// `ExportScript(filename)`: sets the script name, as the C++ class does, and exports.
+    fn export_script(&mut self, filename: &str) -> Option<ScriptFiles> {
+        if !valid_name(filename) || !self.scene.items.iter().all(valid_item) {
+            return None;
+        }
+        let previous = std::mem::replace(&mut self.names.script, filename.into());
+        let items = std::mem::take(&mut self.scene.items);
+        let files = PovRay::export_script(self, &items);
+        self.scene.items = items;
+        if files.is_none() {
+            self.names.script = previous;
+        }
+        files
+    }
+
+    fn export_data(&mut self, filename: &str) -> Option<FrameFiles> {
+        let scene = std::mem::take(&mut self.scene);
+        let files = self.export_data_named(&scene.items, &scene.contacts, filename);
+        self.scene = scene;
+        files
     }
 }
 
@@ -408,9 +466,12 @@ impl PovRay {
         }
         self.shapes.clear();
         self.materials.clear();
-        let name = &self.out_script_filename;
+        self.names.compiled_quirks = self.compiled_quirks;
+        self.names.begin_script();
+        let name = &self.names.script;
         let assets_name = format!("{name}.assets");
         let mut files = ScriptFiles {
+            path: self.names.file_name(name),
             assets: format!(
                 "// File containing meshes and objects for rendering POV scenes.\n// This file is automatically included by {name}.pov , \n// and you should not modify it.\n\n"
             ),
@@ -432,11 +493,7 @@ impl PovRay {
         let _ = writeln!(ini, "Height={}", self.picture_height);
         let _ = writeln!(ini, "Width ={}", self.picture_width);
         let _ = writeln!(ini, "Input_File_Name=\"{name}\"");
-        let _ = writeln!(
-            ini,
-            "Output_File_Name=\"{}/{}\"",
-            self.pic_path, self.pic_filename
-        );
+        let _ = writeln!(ini, "Output_File_Name=\"{}\"", self.names.picture_path());
         ini.push_str("Initial_Frame=0000\nFinal_Frame=0999\nInitial_Clock=0\nFinal_Clock=1\nPause_when_Done=Off\n\n");
 
         let mut s = self.template_text();
@@ -464,7 +521,7 @@ impl PovRay {
                 self.custom_script
             );
         }
-        let data = format!("{}/{}", self.out_path, self.out_data_filename);
+        let data = format!("{}/{}", self.names.out_path, self.names.data);
         let _ = write!(
             s,
             "// Include shape assets (triangle meshes):\n\n#include \"{assets_name}\"\n\n// Include POV code to for the n.th scene file:\n\n#declare scene_file = concat(\"{data}\", str(frame_number,-5,0), \".pov\") \n#include scene_file\n\n"
@@ -589,6 +646,27 @@ impl PovRay {
                 let _ = writeln!(out, "#macro sh_{}()", shape.id);
             };
             match &shape.geometry {
+                Geometry::Mesh(m) if m.wireframe => {
+                    // `ComputeWingedEdges(edges, true)`: every edge once, in index order.
+                    head(out);
+                    let faces: Vec<[usize; 3]> =
+                        m.faces.iter().map(|f| f.map(|i| i as usize)).collect();
+                    let colored = m.colors.len() == m.vertices.len();
+                    let radius = stream(self.wireframe_thickness * 0.5);
+                    for [a, b] in edge_faces(&faces).into_keys() {
+                        let (va, vb) = (v3(m.vertices[a]), v3(m.vertices[b]));
+                        let _ = write!(out, " cylinder {{<{va}>,<{vb}>,{radius}\n no_shadow ");
+                        if colored {
+                            let _ = write!(
+                                out,
+                                "finish{{ ambient rgb<{}> diffuse 0}}",
+                                rgb(m.colors[a])
+                            );
+                        }
+                        out.push_str("}\n");
+                    }
+                    out.push_str("#end \n");
+                }
                 Geometry::Mesh(m) => {
                     head(out);
                     let vectors = |out: &mut String, name: &str, v: &[Vec3]| {
@@ -769,20 +847,31 @@ impl PovRay {
     /// `ExportData`: the frame script, the particle data, the contacts and the assets
     /// added since the last export. Advances the frame number.
     pub fn export_data(&mut self, items: &[Item], contacts: &[Contact]) -> Option<FrameFiles> {
+        let name = self.names.frame_name();
+        self.export_data_named(items, contacts, &name)
+    }
+
+    /// `ExportData(filename)`: as [`Self::export_data`], with the files named `name`
+    /// (without the extensions) in place of the numbered name. Rejects a name with a line
+    /// break or a NUL character. Advances the frame number too, as the C++ class does.
+    pub fn export_data_named(
+        &mut self,
+        items: &[Item],
+        contacts: &[Contact],
+        name: &str,
+    ) -> Option<FrameFiles> {
         let contacts_ok = contacts.iter().all(|c| {
             c.point.is_finite()
                 && c.force.is_finite()
                 && c.plane.iter().flatten().all(|x| x.is_finite())
         });
-        if !items.iter().all(valid_item) || !contacts_ok {
+        if !items.iter().all(valid_item) || !contacts_ok || !valid_name(name) {
             return None;
         }
-        let name = format!(
-            "{}/{}{:05}",
-            self.out_path, self.out_data_filename, self.frame_number
-        );
+        self.names.compiled_quirks = self.compiled_quirks;
         let mut files = FrameFiles {
-            name: name.clone(),
+            path: self.names.file_name(name),
+            name: name.into(),
             ..FrameFiles::default()
         };
         if self.single_asset_file {
@@ -908,7 +997,7 @@ impl PovRay {
         }
         pov.push_str("\n\n#fclose MyDatFile \n");
         files.pov = pov;
-        self.frame_number += 1;
+        self.names.frame_number += 1;
         Some(files)
     }
 }
@@ -933,6 +1022,11 @@ fn unescape(text: &str) -> String {
     text.replace("\\n", "\n").replace("\\t", "\t")
 }
 
+/// The inverse of [`unescape`] for the `get` section.
+fn escape(text: &str) -> String {
+    text.replace('\n', "\\n").replace('\t', "\\t")
+}
+
 /// Run a ChPovRay program and return the files as one text: each file starts with a
 /// line `// file: <name>`. The script, ini and final asset file come first, then the
 /// frame files in order. One instruction per line, fields separated by commas, text
@@ -941,13 +1035,17 @@ fn unescape(text: &str) -> String {
 /// `set,background|ambient,r,g,b`, `set,picture,width,height`,
 /// `set,antialias,on,depth,threshold`, `set,cogs|frames|links,show,size`,
 /// `set,contacts,show,mode(0-4),scale,width,max,colormap,start,end`,
-/// `set,script_text|data_text|template,text`, `set,single,0|1`, `set,quirks,0|1`;
+/// `set,script_text|data_text|template,text`, `set,single,0|1`, `set,quirks,0|1`,
+/// `set,base_path|script_file|picture_file|data_file,name`, `set,wireframe,thickness`,
+/// `set,frame,number`; `get` appends a section `// get` after the files with the base
+/// path, the file names, the wireframe thickness (17 digits), the custom texts and the
+/// frame number, one `key,value` line each;
 /// `items` clears the items and contacts; `item,id,kind,visual,fea_shapes,values` with
 /// kind `body` (reference and COM frames, 7 values each), `particles` (count, then 7
 /// values each), `link` (0, or 1 and two frames), `fea` or `other`;
 /// `material,id,r,g,b,opacity,texture`; `shape,id,kind,frame(7),material ids separated
 /// by spaces,values` with kind `sphere` (r), `ellipsoid` (3), `cylinder` (r, h), `box` (3),
-/// `mesh` or `other`; mesh rows `vertex|normal|color,x,y,z`, `uv,u,v`,
+/// `mesh`, `wiremesh` (a wireframe mesh) or `other`; mesh rows `vertex|normal|color,x,y,z`, `uv,u,v`,
 /// `face|nface|uvface,a,b,c`; `camera,location,aim,up,angle,ortho` and `commands,text`
 /// for the last item; `contact,point,plane(9, row by row),force`; `script` and `data`.
 /// Returns `None` for a malformed line, more than [`MAX_PROGRAM_BYTES`] bytes or
@@ -984,6 +1082,7 @@ pub fn povray_from_program(program: &str) -> Option<String> {
     let mut materials: BTreeMap<u64, Material> = BTreeMap::new();
     let mut script = ScriptFiles::default();
     let mut frames = Vec::new();
+    let mut settings = String::new();
     // Each `data` line writes every item again: bound the text of all files.
     let mut size = 0_usize;
     for line in program.lines() {
@@ -1048,6 +1147,42 @@ pub fn povray_from_program(program: &str) -> Option<String> {
             ["set", "data_text", text @ ..] => pov.custom_data = unescape(&text.join(",")),
             ["set", "template", text @ ..] => pov.template = Some(unescape(&text.join(","))),
             ["set", "single", on] => pov.single_asset_file = flag(on)?,
+            ["set", "base_path", path @ ..] => pov.names.set_base_path(&path.join(","))?,
+            ["set", which @ ("script_file" | "picture_file" | "data_file"), name @ ..] => {
+                let name = name.join(",");
+                if !valid_name(&name) {
+                    return None;
+                }
+                match *which {
+                    "script_file" => pov.names.script = name,
+                    "picture_file" => pov.names.picture = Some(name),
+                    _ => pov.names.data = name,
+                }
+            }
+            ["set", "wireframe", thickness] => {
+                let t: f64 = thickness.parse().ok()?;
+                if !t.is_finite() {
+                    return None;
+                }
+                pov.wireframe_thickness = t;
+            }
+            ["set", "frame", n] => pov.names.frame_number = n.parse().ok()?,
+            ["get"] => {
+                pov.names.compiled_quirks = pov.compiled_quirks;
+                let _ = write!(
+                    settings,
+                    "// get\nbase_path,{}\nscript_file,{}\npicture_file,{}\ndata_file,{}\nwireframe,{}\nscript_text,{}\ndata_text,{}\nframe,{}\n",
+                    pov.names.base_path(),
+                    pov.names.script,
+                    pov.names.picture(),
+                    pov.names.data,
+                    general(pov.wireframe_thickness, 17),
+                    escape(&pov.custom_script),
+                    escape(&pov.custom_data),
+                    pov.names.frame_number
+                );
+                size += settings.len();
+            }
             ["set", "quirks", on] => pov.compiled_quirks = flag(on)?,
             ["items"] => {
                 items.clear();
@@ -1125,6 +1260,10 @@ pub fn povray_from_program(program: &str) -> Option<String> {
                         half_lengths: v(&p),
                     },
                     ("mesh", 0) => Geometry::Mesh(Box::default()),
+                    ("wiremesh", 0) => Geometry::Mesh(Box::new(Mesh {
+                        wireframe: true,
+                        ..Mesh::default()
+                    })),
                     ("other", 0) => Geometry::Other,
                     _ => return None,
                 };
@@ -1194,7 +1333,12 @@ pub fn povray_from_program(program: &str) -> Option<String> {
     if size > MAX_OUTPUT_BYTES {
         return None;
     }
-    let name = pov.out_script_filename.clone();
+    let name = if script.path.is_empty() {
+        pov.names.compiled_quirks = pov.compiled_quirks;
+        pov.names.file_name(&pov.names.script)
+    } else {
+        script.path.clone()
+    };
     let mut out = String::new();
     for (file, text) in [
         (name.clone(), &script.script),
@@ -1207,11 +1351,12 @@ pub fn povray_from_program(program: &str) -> Option<String> {
         let _ = write!(
             out,
             "// file: {}.pov\n{}// file: {}.dat\n{}",
-            f.name, f.pov, f.name, f.dat
+            f.path, f.pov, f.path, f.dat
         );
         if let Some(c) = &f.contacts {
-            let _ = write!(out, "// file: {}.contacts\n{c}", f.name);
+            let _ = write!(out, "// file: {}.contacts\n{c}", f.path);
         }
     }
+    out.push_str(&settings);
     Some(out)
 }

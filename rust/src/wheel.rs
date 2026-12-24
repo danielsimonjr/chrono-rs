@@ -161,6 +161,11 @@ enum Tire {
 }
 
 impl Wheel {
+    /// Index of the body that carries the wheel.
+    pub(crate) fn spindle(&self) -> usize {
+        self.spindle
+    }
+
     fn probe(
         &self,
         bodies: &[Body],
@@ -527,6 +532,42 @@ impl System {
             Some(Tire::TMeasy(_, old)) => Some(old.bristles),
             _ => None,
         }
+    }
+
+    /// The force and the moment about the contact point that the last step computed for the next one, in contact axes
+    /// (`m_tireforce` of ChForceElementTire after Advance: N and N·m), for a wheel with the force lag of
+    /// [Self::set_tire_force_lag]; None for another wheel.
+    pub fn tmeasy_lagged_loads(&self, id: usize) -> Option<[Vec3; 2]> {
+        match &self.wheels.get(id)?.tire {
+            Some(Tire::TMeasy(_, old)) => old.lagged,
+            _ => None,
+        }
+    }
+
+    /// Replace the history of a TMeasy tire, as a restart from a recorded state needs: the Dahl tread deflections
+    /// `bristles` (`brx`, `bry` of ChTMeasyTire::SetInternalStates, m) and, for a wheel with the force lag of
+    /// [Self::set_tire_force_lag], the `lagged` force and moment of the last Advance in contact axes (N, N·m), which
+    /// must be None without the lag. Returns false, with the system unchanged, for a wheel without a TMeasy tire, a
+    /// value that is not finite or a `lagged` that does not match the lag switch.
+    pub fn set_tmeasy_history(
+        &mut self,
+        id: usize,
+        bristles: [f64; 2],
+        lagged: Option<[Vec3; 2]>,
+    ) -> bool {
+        let Some(Tire::TMeasy(_, state)) = self.wheels.get_mut(id).and_then(|w| w.tire.as_mut())
+        else {
+            return false;
+        };
+        if !bristles.iter().all(|b| b.is_finite())
+            || lagged.is_some() != state.lagged.is_some()
+            || lagged.is_some_and(|l| !l.iter().all(|v| v.is_finite()))
+        {
+            return false;
+        }
+        state.bristles = bristles;
+        state.lagged = lagged;
+        true
     }
 
     /// Mount a RigidTire on the spindle: its mass and inertia are added, and

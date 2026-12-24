@@ -9,11 +9,13 @@
 //! launch, with the start and end of their exposure, and the caller renders
 //! them on [SensorManager::scene].
 
-use super::base::{Sensor, UNASSIGNED_RNG_ID};
+use super::access::{LagQueue, SensorFrame};
+use super::base::{BufferKind, FilterKind, Sensor, UNASSIGNED_RNG_ID};
 use super::dynamic::{DynamicSensor, DynamicsManager, Reading};
 use super::fsi_render::{FsiSphRenderOptions, FsiSphRenderSource, MAX_FSI_SOURCES};
 use super::graph::{self, GraphError, SensorClass};
-use crate::math::Vec3;
+use super::ray::{RaySettings, Setting};
+use crate::math::{Frame, Vec3};
 use crate::physics::{Body, System};
 use crate::rays::{Material, Scene};
 use std::collections::BTreeSet;
@@ -223,9 +225,134 @@ pub struct RenderedSensor {
     base: Sensor,
     engine: usize,
     start: Option<f64>,
+    // Boxed: a physical camera is large.
+    settings: Option<Box<RaySettings>>,
+    // The queue of each access filter with its place in the filter list,
+    // made when a manager takes the sensor.
+    access: Box<[(usize, LagQueue<SensorFrame>)]>,
 }
 
 impl RenderedSensor {
+    /// A ray-traced sensor as the constructor of its class makes it: the lag
+    /// is one update period, the collection window zero (the exposure time of
+    /// a ChPhysCameraSensor with motion blur, one period at most), and the
+    /// filter list holds the filters of the constructor. None for a state
+    /// that [Sensor::new] refuses or settings that the ray tracer cannot use.
+    pub fn with_settings(
+        parent: usize,
+        rate: f32,
+        offset: Frame,
+        time: f64,
+        settings: RaySettings,
+    ) -> Option<Self> {
+        if !settings.valid() {
+            return None;
+        }
+        let mut base = Sensor::new(parent, rate, offset, time)?;
+        for filter in settings.filters() {
+            // ChLidarSensor pushes its filter, which numbers it; the cameras
+            // place theirs in the list.
+            if matches!(settings, RaySettings::Lidar(..)) {
+                base.push_filter(filter);
+            } else {
+                base.place_filter(filter, false);
+            }
+        }
+        base.set_lag(1. / rate);
+        let mut sensor = Self::new(settings.class(), base)?;
+        sensor.settings = Some(Box::new(settings));
+        sensor.expose();
+        Some(sensor)
+    }
+
+    // The collection window that ChPhysCameraSensor sets.
+    fn expose(&mut self) {
+        if let Some(RaySettings::PhysCamera(c)) = self.settings.as_deref() {
+            self.base
+                .set_collection_window(c.camera().collection_window());
+        }
+    }
+
+    /// The settings of [Self::with_settings]; None for a sensor of
+    /// [Self::new].
+    pub fn settings(&self) -> Option<&RaySettings> {
+        self.settings.as_deref()
+    }
+
+    /// Apply a setter of the sensor class, before or after AddSensor.
+    /// Returns false, with the sensor unchanged, for a class without it, a
+    /// sensor without settings or a value that the ray tracer cannot use.
+    pub fn set(&mut self, setting: Setting) -> bool {
+        let taken = self.settings.as_mut().is_some_and(|s| s.set(setting));
+        if taken && matches!(setting, Setting::Control(_)) {
+            self.expose();
+        }
+        taken
+    }
+
+    // The queues of the access filters; false for a lag that is too long.
+    fn open_access(&mut self) -> bool {
+        let list = self.base.filter_list().enumerate();
+        let access = list.filter(|(_, f)| matches!(f.kind(), FilterKind::Access(_)));
+        let queues: Option<Box<[_]>> = access
+            .map(|(i, _)| Some((i, LagQueue::new(&self.base)?)))
+            .collect();
+        match queues {
+            Some(queues) => {
+                self.access = queues;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The lag queues of the access filters, by place in the filter list.
+    pub fn access_queues(&self) -> impl Iterator<Item = (usize, &LagQueue<SensorFrame>)> {
+        self.access.iter().map(|(i, q)| (*i, q))
+    }
+
+    /// `ChFilterAccess::Apply` of the filter at `filter` in the list: queue
+    /// what the caller rendered up to there. Returns false, with the queue
+    /// unchanged, for another filter or a frame of another kind.
+    fn deliver(&mut self, filter: usize, frame: SensorFrame, compiled_quirks: bool) -> bool {
+        let kind = self.base.filter_list().nth(filter).map(|f| f.kind());
+        let queue = self.access.iter_mut().find(|(i, _)| *i == filter);
+        match queue {
+            Some((_, q)) if kind == Some(FilterKind::Access(frame.kind())) => {
+                q.push(frame.for_access(compiled_quirks));
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn most_recent_frame(
+        &mut self,
+        kind: BufferKind,
+        time: f64,
+    ) -> Result<Option<&SensorFrame>, String> {
+        self.base.access_filter(kind)?;
+        let last = self
+            .base
+            .filter_list()
+            .enumerate()
+            .filter(|(_, f)| f.kind() == FilterKind::Access(kind))
+            .last();
+        let place = last.map(|(i, _)| i);
+        let lag = self.base.lag();
+        let queue = self.access.iter_mut().find(|(i, _)| Some(*i) == place);
+        Ok(queue.and_then(|(_, q)| q.deliver(time, lag, |f| f.time_stamp)))
+    }
+
+    /// `GetTranslationalVelocity` and `GetAngularVelocity` of ChRadarSensor:
+    /// the velocity of the centre of mass of the parent body (m/s) and its
+    /// angular velocity (rad/s), both in world axes. None when `bodies` has
+    /// no such body.
+    pub fn parent_velocities(&self, bodies: &[Body]) -> Option<(Vec3, Vec3)> {
+        let body = bodies.get(self.base.parent())?;
+        Some((body.velocity, body.angular_velocity))
+    }
+
     /// A ray-traced sensor of one class with its ChSensor state. None for
     /// a class that is not rendered.
     pub fn new(class: SensorClass, base: Sensor) -> Option<Self> {
@@ -234,6 +361,8 @@ impl RenderedSensor {
             base,
             engine: 0,
             start: None,
+            settings: None,
+            access: Box::default(),
         })
     }
     pub fn class(&self) -> SensorClass {
@@ -309,7 +438,7 @@ enum Slot {
 pub enum AddError {
     /// [MAX_SENSORS] sensors are held.
     Full,
-    /// The lag queue of a dynamic sensor exceeds its limit.
+    /// The lag queue of a sensor exceeds its limit.
     LagQueue,
     /// The filter graph is invalid.
     Graph(GraphError),
@@ -430,6 +559,9 @@ impl SensorManager {
                 if let Err(e) = graph::initialize(&s.base, s.class) {
                     return self.refuse(s.base, e);
                 }
+                if !s.open_access() {
+                    return Err(AddError::LagQueue);
+                }
                 s.base.lock_filter_list();
                 let index = self.rendered.len();
                 let rate = s.base.update_rate();
@@ -502,6 +634,15 @@ impl SensorManager {
         }
     }
 
+    /// The rendered sensor at `index` for its setters, which a C++ program
+    /// calls on the pointer that it keeps. Its filter list is locked.
+    pub fn rendered_sensor_mut(&mut self, index: usize) -> Option<&mut RenderedSensor> {
+        match *self.list.get(index)? {
+            Slot::Rendered(i) => self.rendered.get_mut(i),
+            _ => None,
+        }
+    }
+
     /// `GetMostRecentBuffer` of the dynamic sensor at `index` of the list at
     /// time `time`. None for another sensor or one without an access filter.
     pub fn most_recent_buffer(&mut self, index: usize, time: f64) -> Option<Reading> {
@@ -509,6 +650,32 @@ impl SensorManager {
             Slot::Dynamic(i) => self.dynamics.most_recent_buffer(i, time),
             _ => None,
         }
+    }
+
+    /// `ChFilterAccess::Apply` for the rendered sensor at `index` of the
+    /// list: queue the buffer that the caller made from a [Launch] with the
+    /// filters before the one at `filter`. Returns false, with nothing
+    /// queued, unless `filter` is an access filter of the kind of the frame.
+    /// With [Self::set_compiled_quirks] the metadata is lost as in the C++.
+    pub fn deliver(&mut self, index: usize, filter: usize, frame: SensorFrame) -> bool {
+        let quirks = self.compiled_quirks;
+        self.rendered_sensor_mut(index)
+            .is_some_and(|s| s.deliver(filter, frame, quirks))
+    }
+
+    /// `GetMostRecentBuffer` of a ray-traced sensor at time `time`: the
+    /// newest buffer of its last access filter of `kind` whose lag has
+    /// passed, or None before the first. The error is the message that the
+    /// C++ throws without such a filter.
+    pub fn most_recent_frame(
+        &mut self,
+        index: usize,
+        kind: BufferKind,
+        time: f64,
+    ) -> Result<Option<&SensorFrame>, String> {
+        self.rendered_sensor_mut(index)
+            .ok_or_else(|| format!("no ray-traced sensor {index}"))?
+            .most_recent_frame(kind, time)
     }
 
     /// `GetNumEngines`.

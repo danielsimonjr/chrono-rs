@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Usage: bash models-reduced.sh BUILD OUT
-# Reads the reduced double wishbone classes of the HMMWV and mrole models
+# Reads the reduced double wishbone classes of the HMMWV, mrole and Generic models
 # (chrono_models/vehicle) and writes into OUT:
 #  - models.tsv: their parameters, as the JSON keys of the
 #    DoubleWishboneReduced template (see models-doc.h for the columns). This
-#    is rust/src/vehicle_models/reduced.tsv.
+#    is rust/src/vehicle_models/reduced.tsv; the Generic rows go to
+#    generic-reduced.tsv, which is rust/src/vehicle_models/generic-reduced.tsv.
 #  - reduced.csv: the values of each class, from its getters. Columns: variant,
 #    kind, then 53 values: kind 0 DoubleWishboneReduced: spindle mass [kg],
 #    COM xyz [m], inertia xyz [kg.m2], radius and width [m]; upright mass,
@@ -14,7 +15,8 @@
 #    [rad]; spring free length [m], spring rate [N/m] and damping coefficient
 #    [N.s/m] of the shock.
 #    Variants count the rows from 0: 0 and 1 HMMWV_DoubleWishboneReducedFront
-#    and Rear, 2 and 3 mrole_DoubleWishboneReducedFront and Rear.
+#    and Rear, 2 and 3 mrole_DoubleWishboneReducedFront and Rear, 4 and 5
+#    Generic_DoubleWishboneReducedFront and Rear.
 #    CityBus_SolidAxleFront and Rear are left out: they do not override the
 #    trackbar getters of ChSolidAxle (getTrackbarMass, getTrackbarRadius,
 #    getTrackbarInertia), so they are abstract and cannot be constructed.
@@ -46,6 +48,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_vehicle/wheeled_vehicle/suspension/DoubleWishboneReduced.h"
 #include "chrono_models/vehicle/hmmwv/suspension/HMMWV_DoubleWishboneReduced.h"
 #include "chrono_models/vehicle/mrole/mrole_DoubleWishboneReduced.h"
+#include "chrono_models/vehicle/generic/suspension/Generic_DoubleWishboneReduced.h"
 
 using namespace chrono;
 using namespace chrono::vehicle;
@@ -130,13 +133,14 @@ static double difference(const std::vector<double>& a, const std::vector<double>
 
 int main(int, char** argv) {
     const std::string dir = argv[1];
-    std::ofstream table(dir + "/models.tsv"), csv(dir + "/reduced.csv"), trip(dir + "/roundtrip.csv");
+    std::ofstream table(dir + "/models.tsv"), generic(dir + "/generic-reduced.tsv"), csv(dir + "/reduced.csv"),
+        trip(dir + "/roundtrip.csv");
     csv << std::setprecision(17);
     trip << std::setprecision(17);
     int variant = 0;
     const std::string file = dir + "/part.json";
     auto record = [&](int kind, const Doc& d, const std::vector<double>& cls, const std::vector<double>& json) {
-        d.tsv(table);
+        d.tsv(d.vehicle == "generic" ? generic : table);
         csv << variant << ',' << kind;
         for (size_t i = 0; i < 53; i++)
             csv << ',' << (i < cls.size() ? cls[i] : 0.0);
@@ -157,14 +161,19 @@ int main(int, char** argv) {
     reduced("hmmwv", "HMMWV_DoubleWishboneReducedRear", hr);
     reduced("mrole", "mrole_DoubleWishboneReducedFront", mf);
     reduced("mrole", "mrole_DoubleWishboneReducedRear", mr);
+    generic::Generic_DoubleWishboneReducedFront gf("front");
+    generic::Generic_DoubleWishboneReducedRear gr("rear");
+    reduced("generic", "Generic_DoubleWishboneReducedFront", gf);
+    reduced("generic", "Generic_DoubleWishboneReducedRear", gr);
     std::remove(file.c_str());
-    if (!table || !csv || !trip)
+    if (!table || !generic || !csv || !trip)
         throw std::runtime_error("failed to write the outputs");
 }
 CPP
 models="$root/src/chrono_models/vehicle"
 sources=()
-for class in hmmwv/suspension/HMMWV_DoubleWishboneReduced mrole/mrole_DoubleWishboneReduced; do
+for class in hmmwv/suspension/HMMWV_DoubleWishboneReduced mrole/mrole_DoubleWishboneReduced \
+    generic/suspension/Generic_DoubleWishboneReduced; do
     sources+=("$models/$class.cpp")
 done
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -fno-access-control \

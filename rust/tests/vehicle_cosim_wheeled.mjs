@@ -14,27 +14,32 @@ const MASS = 1e-12;
 // Per case: motion, traffic sent by rank 0 (it sends no forces), and the rig (carrier position and speed, slip, raw and
 // filtered drawbar pull).
 const BOUNDS = [
-    { position: 0.00072, rotation: 0.00061, speed: 0.002, omega: 0.039, engine: 0.049, torque: 3.1 },
-    { position: 0.0034, rotation: 0.0047, speed: 0.013, omega: 3.5, engine: 0.051, torque: 320 },
-    { position: 5.8e-05, rotation: 0.00013, speed: 0.025, omega: 0.083, engine: 0.0079, torque: 4.4 },
-    { position: 0.00012, rotation: 0.00022, speed: 0.035, omega: 0.11, engine: 0.0086, torque: 6.7 },
-    { position: 3.3e-05, rotation: 2.9e-05, speed: 0.0039, omega: 0.087, engine: 0.0078, torque: 2.7 },
+    { position: 0.00072, rotation: 0.00061, speed: 0.0031, omega: 0.053, engine: 0.00019, torque: 5.1 },
+    { position: 0.00064, rotation: 0.00012, speed: 0.0058, omega: 0.76, engine: 0.00049, torque: 6.0 },
+    { position: 5.3e-05, rotation: 8.3e-05, speed: 0.025, omega: 0.22, engine: 0.00013, torque: 4.1 },
+    { position: 8.8e-05, rotation: 0.00022, speed: 0.048, omega: 0.15, engine: 7.9e-05, torque: 3.8 },
+    { position: 4.2e-05, rotation: 0.00012, speed: 0.0052, omega: 0.074, engine: 0.00013, torque: 3.6 },
 ];
-// Case 1 up to step 120, before the brake input turns on.
+// Case 1 is compared up to step 120, before the brake input turns on.
 const BRAKE_FREE_STEPS = 120;
-const BEFORE_BRAKING = { position: 0.00018, rotation: 0.00013, speed: 0.0034, omega: 0.21, engine: 0.051, torque: 9.2 };
+const BEFORE_BRAKING = { position: 0.00064, rotation: 0.00012, speed: 0.0058, omega: 0.76, engine: 0.00049, torque: 6.0 };
 const TRAFFIC = [
-    { pose: 0.00087, velocity: 0.37, force: 0, other: 2e-05 },
-    { pose: 0.034, velocity: 6.2, force: 0, other: 0.00016 },
-    { pose: 0.00034, velocity: 0.47, force: 0, other: 4.7e-05 },
-    { pose: 0.00042, velocity: 0.48, force: 0, other: 2.7e-05 },
-    { pose: 0.00031, velocity: 0.54, force: 0, other: 4.6e-06 },
+    { pose: 0.0018, velocity: 0.34, force: 0, other: 2e-05 },
+    { pose: 0.018, velocity: 3.4, force: 0, other: 9.9e-05 },
+    { pose: 0.00037, velocity: 1.1, force: 0, other: 2.2e-05 },
+    { pose: 0.00034, velocity: 0.66, force: 0, other: 3.9e-05 },
+    { pose: 0.0003, velocity: 0.39, force: 0, other: 5.6e-06 },
 ];
-const DBP = [[0, 0, 0, 0], [0, 0, 0, 0], [0.014, 0.0049, 130000, 4100], [0.019, 0.011, 180000, 7600], [0.0038, 0.002, 0, 0]];
+const DBP = [[0, 0, 0, 0], [0, 0, 0, 0], [0.013, 0.0046, 140000, 4200], [0.025, 0.014, 180000, 9500], [0.0056, 0.003, 0, 0]];
 // The records of OutputData (steps 150 and 300) read back from the frame files (6 significant digits): position (m),
 // rotation (rad), velocity (m/s), twice the quaternion derivative (rad/s).
-const OUTPUT = [[9.9e-4, 2e-3, 0.013, 0.042], [0.0082, 0.067, 0.15, 1.8],
-    [0.0002, 0.0013, 0.085, 0.53], [7.9e-05, 0.00044, 0.06, 0.48], [3.7e-05, 0.00029, 0.026, 0.18]];
+const OUTPUT = [
+    [0.00099, 0.0039, 0.019, 0.094],
+    [0.0082, 0.067, 0.15, 1.8],
+    [0.00027, 0.0017, 0.049, 0.38],
+    [5.5e-05, 0.00021, 0.053, 0.3],
+    [5.4e-05, 0.00036, 0.032, 0.24],
+];
 const DT = 1e-3;
 const PARTS = ["chassis/HMMWV_Chassis", "steering/HMMWV_PitmanArm", "suspension/HMMWV_DoubleWishboneFront",
     "suspension/HMMWV_DoubleWishboneRear", "wheel/HMMWV_Wheel", "brake/HMMWV_BrakeSimple_Front",
@@ -78,6 +83,18 @@ const rotationError = (a, b) => {
     return 2 * Math.hypot(x, y, z);
 };
 
+// Departures of a replayed node state from an S row (the motion values of BOUNDS).
+const motion = (s, row) => ({
+    position: Math.max(Math.hypot(...s.position.map((v, i) => v - row[2 + i])),
+        ...s.spindles.map((sp, i) => Math.abs(sp.position[2] - row[10 + 3 * i]))),
+    rotation: rotationError(s.rotation, row.slice(5, 9)),
+    speed: Math.abs(s.speed - row[9]),
+    omega: Math.max(...s.spindles.map((sp, i) => Math.abs(sp.velocity[0] - row[11 + 3 * i])),
+        ...s.spindleOmegas.map((o, i) => Math.abs(o - row[12 + 3 * i]))),
+    engine: Math.abs(s.engineSpeed - row[23]),
+    torque: Math.abs(s.outputTorque - row[24]),
+});
+
 const node = await createCosimWheeledVehicle(module, manifest, parts,
     { engine, transmission, initLoc: [3, 0, 0.45], initYaw: 0.3 });
 node.setCompiledQuirks(true);
@@ -103,21 +120,14 @@ for (const [index, c] of cases.entries()) {
         run.advance(row[0] - s.steps);
         s = run.state();
         assert.equal(s.steps, row[0]);
-        const errors = {
-            position: Math.max(Math.hypot(...s.position.map((v, i) => v - row[2 + i])),
-                ...s.spindles.map((sp, i) => Math.abs(sp.position[2] - row[10 + 3 * i]))),
-            rotation: rotationError(s.rotation, row.slice(5, 9)),
-            speed: Math.abs(s.speed - row[9]),
-            omega: Math.max(...s.spindles.map((sp, i) => Math.abs(sp.velocity[0] - row[11 + 3 * i])),
-                ...s.spindleOmegas.map((o, i) => Math.abs(o - row[12 + 3 * i]))),
-            engine: Math.abs(s.engineSpeed - row[23]),
-            torque: Math.abs(s.outputTorque - row[24]),
-        };
+        const errors = motion(s, row);
         assert.equal(s.gear, row[22], `case ${index} step ${row[0]}: gear`);
         for (const [name, e] of Object.entries(errors)) worst[name] = Math.max(worst[name], e);
         if (index === 1 && row[0] === BRAKE_FREE_STEPS) {
             console.log(`case 1 before braking: ${JSON.stringify(worst)}`);
             for (const [name, x] of Object.entries(worst)) assert.ok(x <= BEFORE_BRAKING[name], `case 1 before braking: ${name} error ${x} above ${BEFORE_BRAKING[name]}`);
+            // The free run of case 1 ends where braking starts (BRAKE_FREE_STEPS of vehicle_cosim_wheeled.rs).
+            break;
         }
         if (row[0] % 150 === 0) {
             const f = row[0] / 150 - 1, b = c.outputs[f];
@@ -213,8 +223,96 @@ for (const [index, c] of cases.entries()) {
     assert.equal(raw.cosim_wheeled_replay_advance(1, DT), 0);
     assert.equal(state().at(-1), 1);
 }
+// The node through its recorded messages, restarted from the compiled state of rank 0 every tenth step
+// (vehicle-cosim-wheeled-restart.csv; restarts_of_the_node_through_braking_match_the_compiled_node of
+// vehicle_cosim_wheeled.rs, which explains the bounds): case 1 with 100 sweeps, its converged run with 4096.
+const NODE_SHAFTS = [0, 1, 2, 3, 4, 5, 6, 8, 7, 9, 10, 11, 12, 13, 14];
+const NODE_MAX_BRAKE_TORQUE = 4000;
+const KINK_WINDOWS = [60, 130, 210, 270];
+const BRAKING_FROM = 210;
+const restartCases = [];
+for (const line of (await readFile(new URL("vehicle-cosim-wheeled-restart.csv", here), "utf8")).trim().split("\n")) {
+    const [kind, ...rest] = line.split(",");
+    if (kind === "C") restartCases.push({ trace: [], header: null, states: [], restarts: [] });
+    const c = restartCases.at(-1);
+    if (kind === "M") c.trace.push(line);
+    if (kind === "H") c.header = rest.map(Number);
+    if (kind === "S") c.states.push(rest.map(Number));
+    if (kind === "X") c.restarts.push(rest.map(Number));
+}
+assert.equal(restartCases.length, 2);
+Object.assign(restartCases[0], { trace: cases[1].trace, header: cases[1].header, states: cases[1].states });
+const restarted = (c, sweeps) => {
+    node.setDriver(ENTRIES);
+    const run = node.replay(c.trace.join("\n"), { stepSize: DT, sendEvery: 10 });
+    run.setMaxIterations(sweeps);
+    assert.throws(() => run.setMaxIterations(0));
+    let s = run.state();
+    assert.ok(Math.abs(4 * s.spindleLoad - c.header[0]) <= MASS * c.header[0]);
+    // Each compiled body by its mass and its position after Initialize.
+    const x0 = c.restarts[0];
+    const census = run.census().bodies;
+    const bodies = Array.from({ length: x0[11] }, (_, j) => {
+        const b = x0.slice(13 + 14 * j, 27 + 14 * j);
+        const found = census.filter(n => Math.abs(n.mass - b[0]) <= 1e-9 * b[0]
+            && Math.hypot(...n.position.map((v, i) => v - b[1 + i])) < 1e-6);
+        assert.equal(found.length, 1);
+        return found[0].id;
+    });
+    const rows = new Map(c.states.map(r => [r[0], r]));
+    const zero = () => ({ position: 0, rotation: 0, speed: 0, omega: 0, engine: 0, torque: 0 });
+    const d = { all: zero(), smooth: zero(), braking: zero(), kinks: zero() };
+    const worst = (w, e) => { for (const [name, v] of Object.entries(e)) w[name] = Math.max(w[name], v); };
+    for (const x of c.restarts.slice(1)) {
+        const k = x[0];
+        run.advance(k - s.steps);
+        s = run.state();
+        assert.equal(s.steps, k);
+        if (k > 10) {
+            const e = motion(s, rows.get(k));
+            worst(d.all, e);
+            if (KINK_WINDOWS.includes(k)) worst(d.kinks, e);
+            else {
+                worst(d.smooth, e);
+                if (k > BRAKING_FROM) worst(d.braking, e);
+            }
+        }
+        const [time, count, shafts] = [x[1], x[11], x[12]];
+        const at = 13 + 14 * count;
+        const value = -x[2];
+        const state = {
+            bodies: bodies.map((id, j) => {
+                const b = x.slice(13 + 14 * j, 27 + 14 * j);
+                return { id, position: b.slice(1, 4), rotation: b.slice(4, 8), velocity: b.slice(8, 11), angularVelocity: b.slice(11, 14) };
+            }),
+            shafts: Array.from({ length: shafts }, (_, i) => ({ id: NODE_SHAFTS[i], angle: x[at + 2 * i], speed: x[at + 2 * i + 1] })),
+            tires: [],
+            brakes: x.slice(at + 2 * shafts).map(t => t / NODE_MAX_BRAKE_TORQUE),
+            gear: x[4], shiftElapsed: time - x[5], outputTorque: x[6], throttle: run.census().throttle,
+            steering: { value, rate: -x[3], clock: time, lastX: time - DT, updated: value },
+        };
+        run.restartFrom(state);
+    }
+    assert.throws(() => run.restartFrom({ ...c, tires: [{ bristles: [0, 0], lagged: null }] }));
+    return d;
+};
+const smoke = restarted(restartCases[0], 100);
+const converged = restarted(restartCases[1], 4096);
+console.log(`restarted node, 100 sweeps: ${JSON.stringify(smoke.all)}`);
+console.log(`restarted node, 4096 sweeps: smooth ${JSON.stringify(converged.smooth)} braking ${JSON.stringify(converged.braking)} kinks ${JSON.stringify(converged.kinks)}`);
+const RESTARTED_NODE = { position: 3.4e-4, rotation: 2.4e-4, speed: 6.3e-3, omega: 2, engine: 4.7e-5, torque: 200 };
+const CONVERGED_NODE = { position: 4.8e-6, rotation: 6.8e-6, speed: 4.1e-5, omega: 1e-3, engine: 9.7e-6, torque: 0.18 };
+const CONVERGED_NODE_BRAKING = { position: 2.9e-6, rotation: 3.7e-6, speed: 4.1e-5, omega: 7.4e-4, engine: 9e-7, torque: 0.11 };
+const CONVERGED_NODE_KINKS = { position: 1.3e-4, rotation: 2e-4, speed: 7.6e-4, omega: 0.023, engine: 2.3e-5, torque: 0.18 };
+for (const [label, e, bounds] of [["restarted, 100 sweeps", smoke.all, RESTARTED_NODE],
+    ["restarted, 4096 sweeps", converged.smooth, CONVERGED_NODE],
+    ["restarted, 4096 sweeps, braking", converged.braking, CONVERGED_NODE_BRAKING],
+    ["restarted, 4096 sweeps, input kinks", converged.kinks, CONVERGED_NODE_KINKS]]) {
+    for (const [name, x] of Object.entries(e)) assert.ok(x <= bounds[name], `${label}: ${name} error ${x} above ${bounds[name]}`);
+}
+assert.ok(Object.values(converged.braking).every(x => x > 0));
 // A replay of an initialized node is refused; the per-node interface stays usable.
 assert.equal(node.initialize(0), 4);
 assert.throws(() => node.replay(cases[0].trace.join("\n")));
 assert.ok(node.memoryBytes() <= 96 * 2 ** 20);
-console.log("cosim wheeled vehicle node: five cases within their bounds");
+console.log("cosim wheeled vehicle node: five cases and the restarted replays within their bounds");

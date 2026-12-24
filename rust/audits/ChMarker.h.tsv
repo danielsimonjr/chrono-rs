@@ -1,8 +1,8 @@
 name	line	rust	js	evidence
 ChMarker()	43	rust/src/chrono_archive.rs SystemArchive::parse	loadSystemArchive	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — ChMarker v0 factory registration and loading in supported rotor assemblies.
 ChMarker(const std::string& name	44	rust/src/chrono_archive.rs SystemArchive::parse	loadSystemArchive	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Imported names and body-relative frame records only. No standalone constructor.
-ChMarker(const ChMarker& other)	49	rust/src/chrono_archive/simulation.rs Simulation::clone	missing	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Copies markers with the simulation.
-~ChMarker()	50	missing — automatic drop	missing	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Rust lifecycle only.
+ChMarker(const ChMarker& other)	49	rust/src/chrono_archive/simulation.rs Simulation::clone	missing — n/a: copy of a value type; the marker record derives Clone.	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — Copies markers with the simulation.
+~ChMarker()	50	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.	missing — n/a: destructor; Rust ownership (or the Wasm instance) drops the value.
 virtual ChMarker* Clone() const	53	rust/src/chrono_archive/simulation.rs Simulation::clone	missing	rust/tests/archive_hinge.rs (not named) + rust/tests/archive_hinge.mjs — No polymorphic Clone.
 ChBody* GetBody() const	56	rust/src/chrono_archive.rs SystemArchive::marker_ids	markers[i].body	rust/tests/archive_hinge.rs + rust/tests/archive_hinge.mjs — Owning body archive ID, checked on import.
 void SetBody(ChBody* body)	59	missing	missing	missing — No direct public implementation.

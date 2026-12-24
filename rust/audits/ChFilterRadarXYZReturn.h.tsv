@@ -1,5 +1,5 @@
 name	line	rust	js	evidence
-class ChSensor	31	missing: not needed	missing: not needed	missing: forward declaration
+class ChSensor	31	missing — n/a: header guard/export macro: a forward declaration; the class has its row in the header that declares it	missing — n/a: header guard/export macro: a forward declaration; the class has its row in the header that declares it	missing — n/a: header guard/export macro: a forward declaration; the class has its row in the header that declares it
 class CH_SENSOR_API ChFilterRadarXYZReturn	33	rust/src/radar.rs Return::position; Processed::points	radar frame process points (no test)	rust/tests/radar_process.rs — No separate filter: process lists every positive-amplitude return with its Cartesian position; velocities stay on Return.
 ChFilterRadarXYZReturn(std::string name = "ChFilterRadarXYZReturn")	35	rust/src/radar.rs Return::position	missing: no standalone wrapper	rust/tests/radar_process.rs — No object to construct; the default filter name has no counterpart.
 virtual void Apply()	36	rust/src/radar.rs Return::position	missing: no standalone wrapper	rust/tests/radar_process.rs — range*(cos el cos az, cos el sin az, sin el), as in ChFilterRadarXYZReturn.cpp:18-21, using the pixel-center angles; the C++ edge angles give points half a pixel away. A miss has no position.

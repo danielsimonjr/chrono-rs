@@ -1,4 +1,4 @@
 name	line	rust	js	evidence
-CH_SENSOR_API ChApiEXPORT	30	missing: not needed	missing: not needed	missing — DLL export or import macro of the sensor module. The Rust crate is one library and the Wasm exports are plain functions.
-CH_SENSOR_API ChApiIMPORT	32	missing: not needed	missing: not needed	missing — DLL export or import macro of the sensor module.
+CH_SENSOR_API ChApiEXPORT	30	missing — n/a: header guard/export macro	missing — n/a: header guard/export macro	missing — n/a: header guard/export macro
+CH_SENSOR_API ChApiIMPORT	32	missing — n/a: header guard/export macro	missing — n/a: header guard/export macro	missing — n/a: header guard/export macro
 namespace sensor	64	rust/src/lib.rs sensor + rust/src/lib.rs lidar + rust/src/lib.rs radar + rust/src/lib.rs camera + rust/src/lib.rs rays	createDynamicsManager + createImageFilters + createSystem raySensors	rust/tests/sensor_json.rs — The namespace chrono::sensor maps to the modules sensor, lidar, radar, camera and rays.

@@ -4,12 +4,12 @@
 //! schedule of ChDynamicsManager. Rates are in Hz, times in seconds and kept
 //! in single precision where Chrono stores them as `float`.
 
+use super::access::LagQueue;
 use super::base::{BufferKind, Filter, FilterKind, Sensor};
 use super::graph::SensorClass;
 use super::{cartesian_to_gps, magnetic_field, noise_model::NoiseModel};
 use crate::math::{Frame, Vec3};
 use crate::physics::Body;
-use std::collections::VecDeque;
 
 /// Axis of ChTachometerSensor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,9 +103,8 @@ pub struct DynamicSensor {
     noise: Option<NoiseModel>,
     compiled_quirks: bool,
     keyframes: Vec<Keyframe>,
-    max_lag_buffers: usize,
-    lag_buffers: VecDeque<Reading>,
-    user: Reading,
+    // Sized when a manager takes the sensor.
+    access: Option<LagQueue<Reading>>,
 }
 
 impl DynamicSensor {
@@ -155,9 +154,7 @@ impl DynamicSensor {
             noise,
             compiled_quirks: false,
             keyframes: Vec::new(),
-            max_lag_buffers: 1,
-            lag_buffers: VecDeque::new(),
-            user: EMPTY,
+            access: None,
         })
     }
 
@@ -319,20 +316,14 @@ impl DynamicSensor {
     /// buffer whose stamp plus the lag has passed and return the newest one
     /// delivered so far.
     pub fn most_recent_buffer(&mut self, time: f64) -> Reading {
-        let now = f64::from(time as f32);
-        while let Some(front) = self.lag_buffers.front() {
-            if now <= f64::from(front.time_stamp + self.base.lag()) - 1e-7 {
-                break;
-            }
-            self.user = *front;
-            self.lag_buffers.pop_front();
-        }
-        self.user
+        let lag = self.base.lag();
+        self.access
+            .as_mut()
+            .and_then(|q| q.deliver(time, lag, |r| r.time_stamp))
+            .copied()
+            .unwrap_or(EMPTY)
     }
 }
-
-/// Largest lag queue of one sensor, in readings.
-pub const MAX_LAG_BUFFERS: usize = 1_000_000;
 
 /// Largest number of keyframes that one collection window holds: about
 /// 44 MB. Each call of [DynamicsManager::update] inside a window adds one.
@@ -352,15 +343,11 @@ impl DynamicsManager {
 
     /// `AssignSensor`. Sizes the lag queue as `1 + ceil((lag + window) rate)`
     /// and returns the sensor index. Returns None, with the manager
-    /// unchanged, if the queue would hold more than [MAX_LAG_BUFFERS]
+    /// unchanged, if the queue would hold more than
+    /// [super::access::MAX_LAG_BUFFERS]
     /// readings: Chrono casts an unbounded size to `unsigned int`.
     pub fn add(&mut self, mut sensor: DynamicSensor) -> Option<usize> {
-        let b = &sensor.base;
-        let count = f64::from(((b.lag() + b.collection_window()) * b.update_rate()).ceil());
-        if count.is_nan() || count >= MAX_LAG_BUFFERS as f64 {
-            return None;
-        }
-        sensor.max_lag_buffers = 1 + count as usize;
+        sensor.access = Some(LagQueue::new(&sensor.base)?);
         self.sensors.push(sensor);
         Some(self.sensors.len() - 1)
     }
@@ -443,9 +430,8 @@ impl DynamicsManager {
                 let (reading, noise) = readings.next()?;
                 sensor.base.increment_num_launches();
                 sensor.noise = noise;
-                sensor.lag_buffers.push_back(reading);
-                while sensor.lag_buffers.len() > sensor.max_lag_buffers {
-                    sensor.lag_buffers.pop_front();
+                if let Some(queue) = &mut sensor.access {
+                    queue.push(reading);
                 }
                 sensor.keyframes.clear();
             }

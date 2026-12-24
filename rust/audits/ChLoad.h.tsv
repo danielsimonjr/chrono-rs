@@ -1,38 +1,38 @@
 name	line	rust	js	evidence
 class ChApi ChLoadJacobians	35	rust/src/loads/bushing.rs ImplicitTerms (crate-visible)	missing	rust/tests/bushing_contact.rs (not named) + rust/tests/bushing_contact.mjs — Holds dt R + dt^2 K of a bushing on twelve coordinates.
-ChKRMBlock KRM	37	missing — No KRM block object.	missing	missing — No KRM block object.
+ChKRMBlock KRM	37	rust/src/loads/custom.rs LoadJacobians::krm	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — The KRM sum of each load. Replayed through Wasm by load_hooks.mjs.
 ChMatrixDynamic<double> K	38	rust/src/loads/bushing.rs ImplicitTerms::matrix	missing	rust/tests/bushing_contact.rs + rust/tests/bushing_contact.mjs — Combined with R as dt R + dt^2 K; K alone is not kept.
 ChMatrixDynamic<double> R	39	rust/src/loads/bushing.rs ImplicitTerms::matrix	missing	rust/tests/bushing_contact.rs + rust/tests/bushing_contact.mjs — Combined with K.
-ChMatrixDynamic<double> M	40	missing — Rust loads carry no mass.	missing	missing — Rust loads carry no mass.
-SetVariables(std::vector<ChVariables*> mvariables)	43	missing — No variable pointers.	missing	missing — No variable pointers.
+ChMatrixDynamic<double> M	40	rust/src/loads/custom.rs LoadJacobians::m	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — M of each load. Replayed through Wasm by load_hooks.mjs.
+SetVariables(std::vector<ChVariables*> mvariables)	43	missing — n/a: a solver hook of the system descriptor; the offsets of the loadables (BodyLoadable::sub_block_offset) place the blocks	missing — n/a: a solver hook of the system descriptor; the offsets of the loadables (BodyLoadable::sub_block_offset) place the blocks	missing — n/a: a solver hook of the system descriptor; the offsets of the loadables (BodyLoadable::sub_block_offset) place the blocks
 class ChApi ChLoadBase	53	rust/src/loads.rs BodyLoad, Bushing; rust/src/loads/link.rs LinkLoad	world.addLoad, addBushing	rust/tests/loads.rs + rust/web/test.mjs — Concrete load values without a common base.
-ChLoadBase()	55	missing — No base object.	missing	missing — No base object.
-~ChLoadBase()	56	missing — Rust and Wasm own the system lifetime; no explicit destruction.	missing	missing — Rust and Wasm own the system lifetime; no explicit destruction.
-SupportsCheckpoint() const	60	rust/src/loads/checkpoint.rs BodyLoad::write, Bushing::write (crate-visible)	world.checkpoint	missing in rust/tests; rust/web/test.mjs — Loads and bushings with plastic history survive checkpoint and restore; later steps match.
-LoadGetNumCoordsPosLevel()	63	missing — Rust loads read body fields directly; no per-load state block.	missing	missing — Rust loads read body fields directly; no per-load state block.
-LoadGetNumCoordsVelLevel()	66	missing — Rust loads read body fields directly; no per-load state block.	missing	missing — Rust loads read body fields directly; no per-load state block.
-LoadGetStateBlock_x(ChState& mD)	69	missing — Rust loads read body fields directly; no per-load state block.	missing	missing — Rust loads read body fields directly; no per-load state block.
-LoadGetStateBlock_w(ChStateDelta& mD)	72	missing — Rust loads read body fields directly; no per-load state block.	missing	missing — Rust loads read body fields directly; no per-load state block.
-LoadStateIncrement(const ChState& x, const ChStateDelta& dw, ChState& x_new)	77	missing — Rust loads read body fields directly; no per-load state block.	missing	missing — Rust loads read body fields directly; no per-load state block.
-LoadGetNumFieldCoords()	81	missing — Rust loads read body fields directly; no per-load state block.	missing	missing — Rust loads read body fields directly; no per-load state block.
+ChLoadBase()	55	rust/src/loads/custom.rs LoadCustom::new	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — Each load of the fixture. Replayed through Wasm by load_hooks.mjs.
+~ChLoadBase()	56	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+SupportsCheckpoint() const	60	missing — no checkpoint of a load of these hooks.	missing	missing — no checkpoint of a load of these hooks.
+LoadGetNumCoordsPosLevel()	63	rust/src/loads/custom.rs LoadCustom::num_coords_pos_level	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — Counts of each load: 7 per body. Replayed through Wasm by load_hooks.mjs.
+LoadGetNumCoordsVelLevel()	66	rust/src/loads/custom.rs LoadCustom::num_coords_vel_level	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — Counts of each load: 6 per body. Replayed through Wasm by load_hooks.mjs.
+LoadGetStateBlock_x(ChState& mD)	69	rust/src/loads/custom.rs LoadCustom::state_block_x	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — The state x of each load, exact. Replayed through Wasm by load_hooks.mjs.
+LoadGetStateBlock_w(ChStateDelta& mD)	72	rust/src/loads/custom.rs LoadCustom::state_block_w	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — The state w of each load, exact. Replayed through Wasm by load_hooks.mjs.
+LoadStateIncrement(const ChState& x, const ChStateDelta& dw, ChState& x_new)	77	rust/src/loads/custom.rs LoadCustom::state_increment	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — Increments of one and two bodies against the C++. Replayed through Wasm by load_hooks.mjs.
+LoadGetNumFieldCoords()	81	rust/src/loads/custom.rs LoadCustom::num_field_coords	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — 6 for body loads. Replayed through Wasm by load_hooks.mjs.
 ComputeQ(ChState* state_x, ChStateDelta* state_w)	85	rust/src/loads/body.rs BodyLoad::apply (crate-visible); rust/src/loads/bushing.rs Bushing::response	world.bushingState	rust/tests/bushing_contact.rs + rust/web/test.mjs — Generalized loads on bodies from the state at the step start.
 ComputeJacobian(ChState* state_x, ChStateDelta* state_w)	92	rust/src/loads/bushing.rs Bushing::jacobians	bushingJacobians	rust/tests/loads_body_jacobian.rs + rust/tests/loads_body_jacobian.mjs — Forward differences of 1e-8 as in ChLoadCustomMultiple, against the compiled matrices; bushings only.
-GetJacobians()	97	missing — Jacobians are built inside the step and not exposed.	missing	missing — Not exposed.
-CreateJacobianMatrices()	100	missing — Built on demand inside the step.	missing	missing — Not exposed.
+GetJacobians()	97	rust/src/loads/custom.rs LoadCustom::jacobians	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — K, R and M of each load. Replayed through Wasm by load_hooks.mjs.
+CreateJacobianMatrices()	100	rust/src/loads/custom.rs LoadCustom::create_jacobian_matrices	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — Zero matrices before ComputeJacobian. Replayed through Wasm by load_hooks.mjs.
 Update(double time, UpdateFlags update_flags)	106	rust/src/loads/body.rs BodyLoad::apply (crate-visible), rust/src/loads.rs Bushing::compiled_quirks	world.step, addBushing compiledQuirks	rust/src/loads/body.rs unit tests + rust/web/test.mjs + rust/tests/loads_update_state.rs + rust/tests/loads_update_state.mjs + rust/tests/shafts_elastic_gear_step.rs — Modulation sampled at the step start time; no separate update call. A stiff load is left at its last Jacobian evaluation (ChLoad.cpp:45-51, :449-457): Bushing::compiled_quirks and ElasticGear::compiled_quirks apply Q there (angular velocity or speed of B plus 1e-8), checked analytically for a bushing and against GetContactForce of a stepped elastic gear; the default evaluates at the state.
 IsStiff()	110	rust/src/loads/bushing.rs Bushing::implicit_terms (crate-visible)	missing	rust/tests/bushing_contact.rs (not named) + rust/tests/bushing_contact.mjs — Bushings always enter the step matrix; body loads never do.
-LoadIntLoadResidual_F(ChVectorDynamic<>& R, double c)	116	rust/src/physics/residuals.rs System::load_residual_f	world.loadResidualF	missing — rust/src/physics/applied.rs includes loads and bushings in the residual; rust/tests/system_residuals.rs adds neither.
-LoadIntLoadResidual_Mv(ChVectorDynamic<>& R, const ChVectorDynamic<>& w, double c)	121	missing — Rust loads carry no mass.	missing	missing — Rust loads carry no mass.
-LoadIntLoadLumpedMass_Md(ChVectorDynamic<>& Md, double& err, const double c)	130	missing — Rust loads carry no mass.	missing	missing — Rust loads carry no mass.
+LoadIntLoadResidual_F(ChVectorDynamic<>& R, double c)	116	rust/src/loads/custom.rs LoadCustom::load_residual_f	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — R += 0.7 Q at the offsets of the active blocks; the fixed body is skipped. Replayed through Wasm by load_hooks.mjs.
+LoadIntLoadResidual_Mv(ChVectorDynamic<>& R, const ChVectorDynamic<>& w, double c)	121	rust/src/loads/custom.rs LoadCustom::load_residual_mv	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — R += 0.3 M w against the C++. Replayed through Wasm by load_hooks.mjs.
+LoadIntLoadLumpedMass_Md(ChVectorDynamic<>& Md, double& err, const double c)	130	rust/src/loads/custom.rs LoadCustom::load_lumped_mass	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — Md and the lumping error against the C++. Replayed through Wasm by load_hooks.mjs.
 InjectKRMMatrices(ChSystemDescriptor& descriptor)	137	rust/src/loads/bushing.rs Bushing::implicit_terms (crate-visible)	missing	rust/tests/bushing_contact.rs (not named) + rust/tests/bushing_contact.mjs — Bushing blocks only.
 LoadKRMMatrices(double Kfactor, double Rfactor, double Mfactor)	142	rust/src/loads/bushing.rs Bushing::implicit_terms (crate-visible)	missing	rust/tests/bushing_contact.rs (not named) + rust/tests/bushing_contact.mjs — Bushing blocks only.
 class ChApi ChLoad	154	rust/src/element_load.rs Gravity, Pressure	tetraGravity, tetraPressure	rust/tests/fea_element_load.rs + rust/tests/fea_element_load.mjs — Loader values evaluated directly on element state; no ChLoad wrapper.
 std::shared_ptr<ChLoader> loader	156	missing — No loader pointer.	missing	missing — No wrapper object.
 ChLoad()	158	missing — No wrapper object.	missing	missing — No wrapper object.
 ChLoad(std::shared_ptr<ChLoader> loader_object)	159	missing — No wrapper object.	missing	missing — No wrapper object.
-~ChLoad()	160	missing — Rust and Wasm own the system lifetime; no explicit destruction.	missing	missing — Rust and Wasm own the system lifetime; no explicit destruction.
-SupportsCheckpoint() const	163	missing — Element loads hold no state to save.	missing	missing — No state.
-Clone() const	166	missing — No polymorphic copy; Rust values are cloned with Clone where they derive it.	missing	missing — No polymorphic copy; Rust values are cloned with Clone where they derive it.
+~ChLoad()	160	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+SupportsCheckpoint() const	163	missing — no checkpoint of a load of these hooks.	missing	missing — no checkpoint of a load of these hooks.
+Clone() const	166	missing — n/a: copy or assignment; LoadCustom derives Clone	missing — n/a: copy or assignment; LoadCustom derives Clone	missing — n/a: copy or assignment; LoadCustom derives Clone
 SetLoader(std::shared_ptr<ChLoader> loader_object)	169	missing — No wrapper object.	missing	missing — No wrapper object.
 LoadGetNumCoordsPosLevel()	171	missing — Rust loads read body fields directly; no per-load state block.	missing	missing — Rust loads read body fields directly; no per-load state block.
 LoadGetNumCoordsVelLevel()	172	missing — Rust loads read body fields directly; no per-load state block.	missing	missing — Rust loads read body fields directly; no per-load state block.
@@ -48,38 +48,38 @@ LoadIntLoadLumpedMass_Md(ChVectorDynamic<>& Md, double& err, const double c)	212
 IsStiff()	220	rust/src/element_load.rs Pressure::stiff	missing	rust/tests/fea_element_load.rs — Flag stored, default false; no Jacobian follows from it.
 CreateJacobianMatrices()	223	missing — No Jacobian storage.	missing	missing — Not implemented.
 class ChApi ChLoadCustom	231	rust/src/loads.rs BodyLoad	world.addLoad	rust/src/loads/body.rs unit tests + rust/web/test.mjs — Single-body force or torque load.
-std::shared_ptr<ChLoadable> loadable	233	rust/src/loads.rs BodyLoad::body	world.addLoad(body)	missing in rust/tests; rust/web/test.mjs — Body index; a missing body is rejected by add_load.
-ChVectorDynamic<> load_Q	234	missing — The generalized load is applied straight to the body and not stored.	missing	missing — Not stored.
-ChLoadCustom(std::shared_ptr<ChLoadable> loadable_object)	236	rust/src/physics.rs System::add_load	world.addLoad	missing in rust/tests; rust/web/test.mjs — Validated on insertion: unknown reaction, force with reaction and NaN modulation throw.
-~ChLoadCustom()	237	missing — Rust and Wasm own the system lifetime; no explicit destruction.	missing	missing — Rust and Wasm own the system lifetime; no explicit destruction.
-LoadGetNumCoordsPosLevel()	239	missing — Rust loads read body fields directly; no per-load state block.	missing	missing — Rust loads read body fields directly; no per-load state block.
-LoadGetNumCoordsVelLevel()	240	missing — Rust loads read body fields directly; no per-load state block.	missing	missing — Rust loads read body fields directly; no per-load state block.
-LoadGetStateBlock_x(ChState& mD)	241	missing — Rust loads read body fields directly; no per-load state block.	missing	missing — Rust loads read body fields directly; no per-load state block.
-LoadGetStateBlock_w(ChStateDelta& mD)	242	missing — Rust loads read body fields directly; no per-load state block.	missing	missing — Rust loads read body fields directly; no per-load state block.
-LoadStateIncrement(const ChState& x, const ChStateDelta& dw, ChState& x_new)	243	missing — Rust loads read body fields directly; no per-load state block.	missing	missing — Rust loads read body fields directly; no per-load state block.
-LoadGetNumFieldCoords()	244	missing — Rust loads read body fields directly; no per-load state block.	missing	missing — Rust loads read body fields directly; no per-load state block.
-ComputeJacobian(ChState* state_x, ChStateDelta* state_w)	249	missing — BodyLoad is never stiff.	missing	missing — Not needed for nonstiff loads.
-LoadIntLoadResidual_F(ChVectorDynamic<>& R, double c)	255	rust/src/physics/residuals.rs System::load_residual_f	world.loadResidualF	missing — Included via rust/src/physics/applied.rs; rust/tests/system_residuals.rs adds no BodyLoad.
-LoadIntLoadResidual_Mv(ChVectorDynamic<>& R, const ChVectorDynamic<>& w, double c)	262	missing — Rust loads carry no mass.	missing	missing — Rust loads carry no mass.
-LoadIntLoadLumpedMass_Md(ChVectorDynamic<>& Md, double& err, const double c)	274	missing — Rust loads carry no mass.	missing	missing — Rust loads carry no mass.
-CreateJacobianMatrices()	281	missing — No Jacobian storage.	missing	missing — Not needed.
-GetQ()	284	missing — Q is not stored.	missing	missing — Not stored.
+std::shared_ptr<ChLoadable> loadable	233	rust/src/loads/custom.rs LoadCustom::loadables	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — The body of a one-body load. Replayed through Wasm by load_hooks.mjs.
+ChVectorDynamic<> load_Q	234	rust/src/loads/custom.rs LoadCustom::q	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — Q of each load. Replayed through Wasm by load_hooks.mjs.
+ChLoadCustom(std::shared_ptr<ChLoadable> loadable_object)	236	rust/src/loads/custom.rs LoadCustom::new	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — Loads 0, 1 and 2. Replayed through Wasm by load_hooks.mjs.
+~ChLoadCustom()	237	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+LoadGetNumCoordsPosLevel()	239	rust/src/loads/custom.rs LoadCustom::num_coords_pos_level	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — Counts of each load: 7 per body. Replayed through Wasm by load_hooks.mjs.
+LoadGetNumCoordsVelLevel()	240	rust/src/loads/custom.rs LoadCustom::num_coords_vel_level	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — Counts of each load: 6 per body. Replayed through Wasm by load_hooks.mjs.
+LoadGetStateBlock_x(ChState& mD)	241	rust/src/loads/custom.rs LoadCustom::state_block_x	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — The state x of each load, exact. Replayed through Wasm by load_hooks.mjs.
+LoadGetStateBlock_w(ChStateDelta& mD)	242	rust/src/loads/custom.rs LoadCustom::state_block_w	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — The state w of each load, exact. Replayed through Wasm by load_hooks.mjs.
+LoadStateIncrement(const ChState& x, const ChStateDelta& dw, ChState& x_new)	243	rust/src/loads/custom.rs LoadCustom::state_increment	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — Increments of one and two bodies against the C++. Replayed through Wasm by load_hooks.mjs.
+LoadGetNumFieldCoords()	244	rust/src/loads/custom.rs LoadCustom::num_field_coords	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — 6 for body loads. Replayed through Wasm by load_hooks.mjs.
+ComputeJacobian(ChState* state_x, ChStateDelta* state_w)	249	rust/src/loads/custom.rs LoadCustom::compute_jacobian	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — Analytic (ChLoadBodyInertia) and finite-difference Jacobians (bit for bit natively); Q restored after them, where the C++ keeps the last perturbed Q. Replayed through Wasm by load_hooks.mjs.
+LoadIntLoadResidual_F(ChVectorDynamic<>& R, double c)	255	rust/src/loads/custom.rs LoadCustom::load_residual_f	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — R += 0.7 Q at the offsets of the active blocks; the fixed body is skipped. Replayed through Wasm by load_hooks.mjs.
+LoadIntLoadResidual_Mv(ChVectorDynamic<>& R, const ChVectorDynamic<>& w, double c)	262	rust/src/loads/custom.rs LoadCustom::load_residual_mv	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — R += 0.3 M w against the C++. Replayed through Wasm by load_hooks.mjs.
+LoadIntLoadLumpedMass_Md(ChVectorDynamic<>& Md, double& err, const double c)	274	rust/src/loads/custom.rs LoadCustom::load_lumped_mass	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — Md and the lumping error against the C++. Replayed through Wasm by load_hooks.mjs.
+CreateJacobianMatrices()	281	rust/src/loads/custom.rs LoadCustom::create_jacobian_matrices	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — Zero matrices before ComputeJacobian. Replayed through Wasm by load_hooks.mjs.
+GetQ()	284	rust/src/loads/custom.rs LoadCustom::q	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — Q of each load. Replayed through Wasm by load_hooks.mjs.
 class ChApi ChLoadCustomMultiple	295	rust/src/loads.rs Bushing; rust/src/loads.rs BodyLoad::reaction	world.addBushing, addLoad({reaction})	rust/tests/bushing_contact.rs + rust/tests/bushing_contact.mjs + rust/web/test.mjs — Two-body loads only.
 std::vector<std::shared_ptr<ChLoadable>> loadables	297	rust/src/loads.rs Bushing::a, Bushing::b	world.addBushing(a, b)	rust/tests/bushing_contact.rs + rust/tests/bushing_contact.mjs — Exactly two distinct bodies.
-ChVectorDynamic<> load_Q	298	missing — Not stored.	missing	missing — Not stored.
-ChLoadCustomMultiple(std::vector<std::shared_ptr<ChLoadable>>& loadable_objects)	300	missing — At most two bodies.	missing	missing — No n-body load.
+ChVectorDynamic<> load_Q	298	rust/src/loads/custom.rs LoadCustom::q	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — Q of each load. Replayed through Wasm by load_hooks.mjs.
+ChLoadCustomMultiple(std::vector<std::shared_ptr<ChLoadable>>& loadable_objects)	300	rust/src/loads/custom.rs LoadCustom::new	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — Load 3 on two bodies. Replayed through Wasm by load_hooks.mjs.
 ChLoadCustomMultiple(std::shared_ptr<ChLoadable> loadableA, std::shared_ptr<ChLoadable> loadableB)	301	rust/src/loads/bushing.rs Bushing::new	world.addBushing	rust/tests/bushing_contact.rs + rust/tests/bushing_contact.mjs — Two bodies with a shared world frame.
-ChLoadCustomMultiple(std::shared_ptr<ChLoadable> loadableA, std::shared_ptr<ChLoadable> loadableB, std::shared_ptr<ChLoadable> loadableC)	302	missing — No three-body load.	missing	missing — No three-body load.
-~ChLoadCustomMultiple()	305	missing — Rust and Wasm own the system lifetime; no explicit destruction.	missing	missing — Rust and Wasm own the system lifetime; no explicit destruction.
-LoadGetNumCoordsPosLevel()	307	missing — Rust loads read body fields directly; no per-load state block.	missing	missing — Rust loads read body fields directly; no per-load state block.
-LoadGetNumCoordsVelLevel()	308	missing — Rust loads read body fields directly; no per-load state block.	missing	missing — Rust loads read body fields directly; no per-load state block.
-LoadGetStateBlock_x(ChState& mD)	309	missing — Rust loads read body fields directly; no per-load state block.	missing	missing — Rust loads read body fields directly; no per-load state block.
-LoadGetStateBlock_w(ChStateDelta& mD)	310	missing — Rust loads read body fields directly; no per-load state block.	missing	missing — Rust loads read body fields directly; no per-load state block.
-LoadStateIncrement(const ChState& x, const ChStateDelta& dw, ChState& x_new)	311	missing — Rust loads read body fields directly; no per-load state block.	missing	missing — Rust loads read body fields directly; no per-load state block.
-LoadGetNumFieldCoords()	312	missing — Rust loads read body fields directly; no per-load state block.	missing	missing — Rust loads read body fields directly; no per-load state block.
+ChLoadCustomMultiple(std::shared_ptr<ChLoadable> loadableA, std::shared_ptr<ChLoadable> loadableB, std::shared_ptr<ChLoadable> loadableC)	302	rust/src/loads/custom.rs LoadCustom::new	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — Load 3 on two bodies. Replayed through Wasm by load_hooks.mjs.
+~ChLoadCustomMultiple()	305	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+LoadGetNumCoordsPosLevel()	307	rust/src/loads/custom.rs LoadCustom::num_coords_pos_level	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — Counts of each load: 7 per body. Replayed through Wasm by load_hooks.mjs.
+LoadGetNumCoordsVelLevel()	308	rust/src/loads/custom.rs LoadCustom::num_coords_vel_level	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — Counts of each load: 6 per body. Replayed through Wasm by load_hooks.mjs.
+LoadGetStateBlock_x(ChState& mD)	309	rust/src/loads/custom.rs LoadCustom::state_block_x	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — The state x of each load, exact. Replayed through Wasm by load_hooks.mjs.
+LoadGetStateBlock_w(ChStateDelta& mD)	310	rust/src/loads/custom.rs LoadCustom::state_block_w	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — The state w of each load, exact. Replayed through Wasm by load_hooks.mjs.
+LoadStateIncrement(const ChState& x, const ChStateDelta& dw, ChState& x_new)	311	rust/src/loads/custom.rs LoadCustom::state_increment	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — Increments of one and two bodies against the C++. Replayed through Wasm by load_hooks.mjs.
+LoadGetNumFieldCoords()	312	rust/src/loads/custom.rs LoadCustom::num_field_coords	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — 6 for body loads. Replayed through Wasm by load_hooks.mjs.
 ComputeJacobian(ChState* state_x, ChStateDelta* state_w)	319	rust/src/loads/bushing.rs Bushing::jacobians	bushingJacobians	rust/tests/loads_body_jacobian.rs + rust/tests/loads_body_jacobian.mjs — Q, K and R of the four ChLoadsBody bushings against the compiled matrices; twelve-coordinate forward differences of 1e-8, rotation incremented in the body frame.
-LoadIntLoadResidual_F(ChVectorDynamic<>& R, double c)	325	rust/src/physics/residuals.rs System::load_residual_f	world.loadResidualF	missing — Bushings are included via rust/src/physics/applied.rs; rust/tests/system_residuals.rs adds none.
-LoadIntLoadResidual_Mv(ChVectorDynamic<>& R, const ChVectorDynamic<>& w, double c)	332	missing — Rust loads carry no mass.	missing	missing — Rust loads carry no mass.
-LoadIntLoadLumpedMass_Md(ChVectorDynamic<>& Md, double& err, const double c)	344	missing — Rust loads carry no mass.	missing	missing — Rust loads carry no mass.
-CreateJacobianMatrices()	351	missing — Built inside the step.	missing	missing — Not exposed.
-GetQ()	354	missing — Q is not stored.	missing	missing — Not stored.
+LoadIntLoadResidual_F(ChVectorDynamic<>& R, double c)	325	rust/src/loads/custom.rs LoadCustom::load_residual_f	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — R += 0.7 Q at the offsets of the active blocks; the fixed body is skipped. Replayed through Wasm by load_hooks.mjs.
+LoadIntLoadResidual_Mv(ChVectorDynamic<>& R, const ChVectorDynamic<>& w, double c)	332	rust/src/loads/custom.rs LoadCustom::load_residual_mv	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — R += 0.3 M w against the C++. Replayed through Wasm by load_hooks.mjs.
+LoadIntLoadLumpedMass_Md(ChVectorDynamic<>& Md, double& err, const double c)	344	rust/src/loads/custom.rs LoadCustom::load_lumped_mass	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — Md and the lumping error against the C++. Replayed through Wasm by load_hooks.mjs.
+CreateJacobianMatrices()	351	rust/src/loads/custom.rs LoadCustom::create_jacobian_matrices	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — Zero matrices before ComputeJacobian. Replayed through Wasm by load_hooks.mjs.
+GetQ()	354	rust/src/loads/custom.rs LoadCustom::q	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — Q of each load. Replayed through Wasm by load_hooks.mjs.

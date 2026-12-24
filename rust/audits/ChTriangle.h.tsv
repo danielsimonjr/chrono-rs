@@ -3,18 +3,18 @@ class ChApi ChTriangle : public ChGeometry	28	rust/src/surface/triangle.rs Trian
 ChVector3d p1	30	rust/src/surface/triangle.rs Triangle.0[0]	vertices[0]	rust/tests/core_triangle.rs + rust/tests/core_triangle.mjs — XYZ input in source order.
 ChVector3d p2	31	rust/src/surface/triangle.rs Triangle.0[1]	vertices[1]	rust/tests/core_triangle.rs + rust/tests/core_triangle.mjs — XYZ input in source order.
 ChVector3d p3	32	rust/src/surface/triangle.rs Triangle.0[2]	vertices[2]	rust/tests/core_triangle.rs + rust/tests/core_triangle.mjs — XYZ input in source order.
-ChTriangle() : p1(VNULL), p2(VNULL), p3(VNULL)	35	rust/src/surface/triangle.rs Triangle::default	zero vertices	rust/tests/core_triangle.rs (not named) + rust/tests/core_triangle.mjs (not named) — All-zero points admit a nearest vertex without a plane.
+ChTriangle() : p1(VNULL), p2(VNULL), p3(VNULL)	35	rust/src/geometry/any.rs AnyGeometry::empty	createGeometry {className}	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Three vertices at the origin.
 ChTriangle(const ChVector3d& P1, const ChVector3d& P2, const ChVector3d& P3) : p1(P1), p2(P2), p3(P3)	36	rust/src/surface/triangle.rs Triangle: Copy	triangleQuery input	rust/tests/core_triangle.rs + rust/tests/core_triangle.mjs — Ordered value input in each call. No polymorphic object assignment.
 ChTriangle(const ChTriangle& source)	37	rust/src/surface/triangle.rs Triangle: Copy	triangleQuery input	rust/tests/core_triangle.rs + rust/tests/core_triangle.mjs — Ordered value input in each call. No polymorphic object assignment.
 virtual ChTriangle* Clone() const override	41	rust/src/surface/triangle.rs Triangle: Copy	triangleQuery input	rust/tests/core_triangle.rs + rust/tests/core_triangle.mjs — Ordered value input in each call. No polymorphic object assignment.
 ChTriangle& operator=(const ChTriangle& source)	44	rust/src/surface/triangle.rs Triangle: Copy	triangleQuery input	rust/tests/core_triangle.rs + rust/tests/core_triangle.mjs — Ordered value input in each call. No polymorphic object assignment.
 void SetPoints(const ChVector3d& P1, const ChVector3d& P2, const ChVector3d& P3)	76	rust/src/surface/triangle.rs Triangle: Copy	triangleQuery input	rust/tests/core_triangle.rs + rust/tests/core_triangle.mjs — Ordered value input in each call. No polymorphic object assignment.
-~ChTriangle()	38	missing	missing	missing — Rust and JavaScript lifetimes.
-virtual Type GetType() const override	47	missing	missing	missing — No ChGeometry enum.
+~ChTriangle()	38	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+virtual Type GetType() const override	47	rust/src/geometry/any.rs AnyGeometry::kind	createGeometry state type	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs
 virtual ChAABB GetBoundingBox() const override	50	rust/src/surface/triangle.rs TriangleQuery.bounds	triangleQuery.bounds	rust/tests/core_triangle.rs + rust/tests/core_triangle.mjs — Componentwise XYZ extrema.
 static ChAABB CalcBoundingBox(const ChVector3d& P1, const ChVector3d& P2, const ChVector3d& P3)	79	rust/src/surface/triangle.rs TriangleQuery.bounds	triangleQuery.bounds	rust/tests/core_triangle.rs + rust/tests/core_triangle.mjs — Componentwise XYZ extrema.
 virtual ChVector3d Barycenter() const override	53	rust/src/surface/triangle.rs TriangleQuery.barycenter	triangleQuery.barycenter	rust/tests/core_triangle.rs + rust/tests/core_triangle.mjs — Averages three vertices.
-virtual int GetManifoldDimension() const override	56	missing	missing	missing — No geometry dimension query.
+virtual int GetManifoldDimension() const override	56	rust/src/geometry/any.rs AnyGeometry::manifold_dimension	createGeometry state manifoldDimension	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs
 bool IsDegenerate() const	59	rust/src/surface/triangle.rs TriangleQuery.degenerate	triangleQuery.degenerate	rust/tests/core_triangle.rs + rust/tests/core_triangle.mjs — Componentwise threshold includes a case with a valid normal.
 bool Normal(ChVector3d& N) const	62	rust/src/surface/triangle.rs TriangleQuery.normal	triangleQuery.normal	rust/tests/core_triangle.rs + rust/tests/core_triangle.mjs — None or null for a short cross product. Both windings checked.
 ChVector3d GetNormal() const	65	rust/src/surface/triangle.rs TriangleQuery.normal	triangleQuery.normal	rust/tests/core_triangle.rs + rust/tests/core_triangle.mjs — None or null for a short cross product. Both windings checked.
@@ -22,5 +22,5 @@ static bool CalcNormal(const ChVector3d& p1, const ChVector3d& p2, const ChVecto
 static ChVector3d CalcNormal(const ChVector3d& p1, const ChVector3d& p2, const ChVector3d& p3)	86	rust/src/surface/triangle.rs TriangleQuery.normal	triangleQuery.normal	rust/tests/core_triangle.rs + rust/tests/core_triangle.mjs — None or null for a short cross product. Both windings checked.
 PointTrianglePlaneDistance(ChVector3d B, double& u, double& v, bool& is_into, ChVector3d& Bprojected) const	68	rust/src/surface/triangle.rs Triangle::query	triangleQuery.plane	rust/tests/core_triangle.rs + rust/tests/core_triangle.mjs — Signed height, unclamped UV, inclusive inside flag, plane projection. Degenerate planes are absent.
 static double CalcArea(const ChVector3d& p1, const ChVector3d& p2, const ChVector3d& p3)	89	rust/src/surface/triangle.rs TriangleQuery.area	triangleQuery.area	rust/tests/core_triangle.rs + rust/tests/core_triangle.mjs — Unsigned area including zero.
-virtual void ArchiveOut(ChArchiveOut& archive_out) override	92	missing	missing	missing — No standalone ChTriangle archive.
-virtual void ArchiveIn(ChArchiveIn& archive_in) override	95	missing	missing	missing — No standalone ChTriangle archive.
+virtual void ArchiveOut(ChArchiveOut& archive_out) override	92	rust/src/geometry/any.rs AnyGeometry::to_archive	createGeometry archive	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Field for field the compiled JSON.
+virtual void ArchiveIn(ChArchiveIn& archive_in) override	95	rust/src/geometry/any.rs AnyGeometry::from_archive	createGeometry {archive}	rust/tests/geometry_any.rs + rust/tests/geometry_any.mjs — Reads the compiled JSON; unknown fields are refused.

@@ -37,8 +37,19 @@ for (let variant = 0; variant < 4; variant++) {
     const table = rows.filter(r => r[0] === variant);
     const central = [[], [line.locks[0]], [line.hangOn, line.locks[0]], [line.locks[1], line.locks[2], line.locks[0]]][variant];
     const clutches = [...central, ...line.locks.slice(-n)];
-    const lockAxle = (axle, lock) => system.lockAxleDifferential(line, axle, lock);
-    const lockCentral = (which, lock) => system.lockCentralDifferential(line, which, lock);
+    // The kept calls throw a RangeError where the driveline refuses; refused calls change nothing.
+    const accepted = call => {
+        try {
+            call();
+            return true;
+        } catch (e) {
+            if (e instanceof RangeError) return false;
+            throw e;
+        }
+    };
+    // The bench drives the vehicle axles 0 to n - 1: the vehicle axle is the index among the driven axles.
+    const lockAxle = (axle, lock) => accepted(() => system.lockDrivelineAxle(line, axle ?? -1, lock));
+    const lockCentral = (which, lock) => accepted(() => system.lockDrivelineCentral(line, which ?? -1, lock));
     // One driven axle has no longitudinal differential, two ignore the index.
     const valid = which => variant === 1 || which < [0, 0, 2, 3][variant];
     const commands = {
@@ -52,7 +63,10 @@ for (let variant = 0; variant < 4; variant++) {
         210: () => lockCentral(null, true),
         220: () => lockCentral(null, false),
         230: () => { assert.equal(lockAxle(9, true), variant === 0); assert.equal(lockCentral(7, true), variant === 1); },
-        250: () => { assert.ok(system.disconnectDriveline(line)); assert.equal(system.disconnectDriveline(line), false); },
+        250: () => {
+            assert.equal(system.disconnectShaftDriveline(line).length, 2 * n);
+            assert.equal(accepted(() => system.disconnectShaftDriveline(line)), false);
+        },
     };
     for (let k = 0; k < 300; k++) {
         commands[k]?.();
@@ -69,15 +83,14 @@ for (let variant = 0; variant < 4; variant++) {
             assert.ok(Math.abs(v - want[i]) <= SPEED, `variant ${variant}, step ${k}: ${v} ${want[i]}`);
         });
         if (k < 5 || k >= 250) continue;
-        system.spindleTorques(line).forEach((v, i) => {
+        system.drivelineSpindleTorques(line).forEach((v, i) => {
             const b = want[4 * n + 1 + i];
             worst[1] = Math.max(worst[1], Math.abs(v - b));
             assert.ok(Math.abs(v - b) <= TORQUE, `variant ${variant}, step ${k}: torque ${v} ${b}`);
         });
     }
-    // Vehicle axles that are driven, in another numbering.
-    assert.equal(system.lockAxleDifferential(line, 40, true, Array.from({ length: n }, (_, i) => 40 + i)), true);
-    assert.throws(() => system.lockAxleDifferential(line, 0, 1), RangeError);
-    assert.throws(() => system.lockAxleDifferential(line, 0, true, []), RangeError);
+    assert.throws(() => system.lockDrivelineAxle(line, 0, 1), RangeError);
+    assert.throws(() => system.lockDrivelineAxle(line, -2, true), RangeError);
+    assert.throws(() => system.lockDrivelineCentral(line, 0.5, true), RangeError);
 }
 console.log(`driveline_locks.mjs: ok, speed ${worst[0]}, torque ${worst[1]}`);

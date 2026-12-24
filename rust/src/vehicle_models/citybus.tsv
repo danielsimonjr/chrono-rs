@@ -1,0 +1,110 @@
+citybus	CityBus_SolidAxleFront	Name	s	CityBus_SolidAxleFront
+citybus	CityBus_SolidAxleFront	Type	s	Suspension
+citybus	CityBus_SolidAxleFront	Template	s	SolidAxle
+citybus	CityBus_SolidAxleFront	Camber Angle (deg)	n	0
+citybus	CityBus_SolidAxleFront	Toe Angle (deg)	n	0
+citybus	CityBus_SolidAxleFront	Spindle|Mass	n	5
+citybus	CityBus_SolidAxleFront	Spindle|COM	v	0,1.1274999999999999,0
+citybus	CityBus_SolidAxleFront	Spindle|Inertia	v	0.0135,0.025000000000000001,0.0135
+citybus	CityBus_SolidAxleFront	Spindle|Radius	n	0.10000000000000001
+citybus	CityBus_SolidAxleFront	Spindle|Width	n	0.050000000000000003
+citybus	CityBus_SolidAxleFront	Axle Tube|Mass	n	100
+citybus	CityBus_SolidAxleFront	Axle Tube|COM	v	0,0,0
+citybus	CityBus_SolidAxleFront	Axle Tube|Inertia	v	52.332999999999998,0.5,52.332999999999998
+citybus	CityBus_SolidAxleFront	Axle Tube|Radius	n	0.050000000000000003
+citybus	CityBus_SolidAxleFront	Knuckle|Mass	n	15
+citybus	CityBus_SolidAxleFront	Knuckle|COM	v	0,1.0900000000000001,0
+citybus	CityBus_SolidAxleFront	Knuckle|Inertia	v	0.021899999999999999,0.019,0.021899999999999999
+citybus	CityBus_SolidAxleFront	Knuckle|Radius	n	0.02
+citybus	CityBus_SolidAxleFront	Knuckle|Location Lower	v	0,1.1000000000000001,-0.14499999999999999
+citybus	CityBus_SolidAxleFront	Knuckle|Location Upper	v	0,1.0800000000000001,0.14499999999999999
+citybus	CityBus_SolidAxleFront	Upper Link|Mass	n	25
+citybus	CityBus_SolidAxleFront	Upper Link|COM	v	0.34999999999999998,0.48749999999999999,0.32500000000000001
+citybus	CityBus_SolidAxleFront	Upper Link|Inertia	v	1.0229999999999999,0.0050000000000000001,1.0229999999999999
+citybus	CityBus_SolidAxleFront	Upper Link|Radius	n	0.02
+citybus	CityBus_SolidAxleFront	Upper Link|Location Chassis	v	0.62,0.5,0.32500000000000001
+citybus	CityBus_SolidAxleFront	Upper Link|Location Axle	v	0.080000000000000002,0.27500000000000002,0.32500000000000001
+citybus	CityBus_SolidAxleFront	Lower Link|Mass	n	25
+citybus	CityBus_SolidAxleFront	Lower Link|COM	v	0.36499999999999999,0.59999999999999998,-0.074999999999999997
+citybus	CityBus_SolidAxleFront	Lower Link|Inertia	v	1.0229999999999999,0.0050000000000000001,1.0229999999999999
+citybus	CityBus_SolidAxleFront	Lower Link|Radius	n	0.02
+citybus	CityBus_SolidAxleFront	Lower Link|Location Chassis	v	0.64000000000000001,0.59999999999999998,-0.074999999999999997
+citybus	CityBus_SolidAxleFront	Lower Link|Location Axle	v	0.089999999999999997,0.80000000000000004,-0.074999999999999997
+citybus	CityBus_SolidAxleFront	Tierod|Mass	n	5
+citybus	CityBus_SolidAxleFront	Tierod|Inertia	v	2.6040000000000001,0.00025000000000000001,2.6040000000000001
+citybus	CityBus_SolidAxleFront	Tierod|Radius	n	0.01
+citybus	CityBus_SolidAxleFront	Tierod|Location Knuckle	v	-0.29999999999999999,1,-0.050000000000000003
+citybus	CityBus_SolidAxleFront	Draglink|Mass	n	2.5
+citybus	CityBus_SolidAxleFront	Draglink|Inertia	v	0.050000000000000003,0.0001,0.050000000000000003
+citybus	CityBus_SolidAxleFront	Draglink|Radius	n	0.01
+citybus	CityBus_SolidAxleFront	Draglink|Location Chassis	v	0.41249999999999998,-0.14000000000000001,-0.14999999999999999
+citybus	CityBus_SolidAxleFront	Draglink|Location Bell Crank	v	0,0.20000000000000001,-0.050000000000000003
+citybus	CityBus_SolidAxleFront	Bell Crank|Mass	n	2.5
+citybus	CityBus_SolidAxleFront	Bell Crank|Inertia	v	0.050000000000000003,0.0001,0.050000000000000003
+citybus	CityBus_SolidAxleFront	Bell Crank|Radius	n	0.01
+citybus	CityBus_SolidAxleFront	Bell Crank|Location Tierod	v	-0.29999999999999999,-0.10000000000000001,-0.050000000000000003
+citybus	CityBus_SolidAxleFront	Bell Crank|Location Axle	v	0,0,-0.050000000000000003
+citybus	CityBus_SolidAxleFront	Spring|Location Chassis	v	-0.080000000000000002,0.55000000000000004,0.5
+citybus	CityBus_SolidAxleFront	Spring|Location Axle	v	-0.065000000000000002,0.57499999999999996,-0.025000000000000001
+citybus	CityBus_SolidAxleFront	Spring|Free Length	n	0.69999999999999996
+citybus	CityBus_SolidAxleFront	Spring|Spring Coefficient	n	500000
+citybus	CityBus_SolidAxleFront	Spring|Preload	n	0
+citybus	CityBus_SolidAxleFront	Shock|Location Chassis	v	-0.20000000000000001,0.5,0.45000000000000001
+citybus	CityBus_SolidAxleFront	Shock|Location Axle	v	-0.20000000000000001,0.55000000000000004,-0.14999999999999999
+citybus	CityBus_SolidAxleFront	Shock|Damping Coefficient	n	20000
+citybus	CityBus_SolidAxleFront	Axle|Inertia	n	0.40000000000000002
+citybus	CityBus_SolidAxleRear	Name	s	CityBus_SolidAxleRear
+citybus	CityBus_SolidAxleRear	Type	s	Suspension
+citybus	CityBus_SolidAxleRear	Template	s	SolidAxle
+citybus	CityBus_SolidAxleRear	Camber Angle (deg)	n	0
+citybus	CityBus_SolidAxleRear	Toe Angle (deg)	n	0
+citybus	CityBus_SolidAxleRear	Spindle|Mass	n	5
+citybus	CityBus_SolidAxleRear	Spindle|COM	v	0,0.95985999999999994,0
+citybus	CityBus_SolidAxleRear	Spindle|Inertia	v	0.0135,0.025000000000000001,0.0135
+citybus	CityBus_SolidAxleRear	Spindle|Radius	n	0.10000000000000001
+citybus	CityBus_SolidAxleRear	Spindle|Width	n	0.050000000000000003
+citybus	CityBus_SolidAxleRear	Axle Tube|Mass	n	100
+citybus	CityBus_SolidAxleRear	Axle Tube|COM	v	0,0,0
+citybus	CityBus_SolidAxleRear	Axle Tube|Inertia	v	52.332999999999998,0.5,52.332999999999998
+citybus	CityBus_SolidAxleRear	Axle Tube|Radius	n	0.10000000000000001
+citybus	CityBus_SolidAxleRear	Knuckle|Mass	n	15
+citybus	CityBus_SolidAxleRear	Knuckle|COM	v	0,1.0900000000000001,0
+citybus	CityBus_SolidAxleRear	Knuckle|Inertia	v	0.021899999999999999,0.019,0.021899999999999999
+citybus	CityBus_SolidAxleRear	Knuckle|Radius	n	0.050000000000000003
+citybus	CityBus_SolidAxleRear	Knuckle|Location Lower	v	0,1.1000000000000001,-0.14499999999999999
+citybus	CityBus_SolidAxleRear	Knuckle|Location Upper	v	0,1.0800000000000001,0.14499999999999999
+citybus	CityBus_SolidAxleRear	Upper Link|Mass	n	25
+citybus	CityBus_SolidAxleRear	Upper Link|COM	v	0.34999999999999998,0.48749999999999999,0.32500000000000001
+citybus	CityBus_SolidAxleRear	Upper Link|Inertia	v	1.0229999999999999,0.0050000000000000001,1.0229999999999999
+citybus	CityBus_SolidAxleRear	Upper Link|Radius	n	0.02
+citybus	CityBus_SolidAxleRear	Upper Link|Location Chassis	v	0.62,0.5,0.32500000000000001
+citybus	CityBus_SolidAxleRear	Upper Link|Location Axle	v	0.080000000000000002,0.47499999999999998,0.32500000000000001
+citybus	CityBus_SolidAxleRear	Lower Link|Mass	n	25
+citybus	CityBus_SolidAxleRear	Lower Link|COM	v	0.36499999999999999,0.59999999999999998,-0.074999999999999997
+citybus	CityBus_SolidAxleRear	Lower Link|Inertia	v	1.0229999999999999,0.0050000000000000001,1.0229999999999999
+citybus	CityBus_SolidAxleRear	Lower Link|Radius	n	0.02
+citybus	CityBus_SolidAxleRear	Lower Link|Location Chassis	v	0.64000000000000001,0.59999999999999998,-0.074999999999999997
+citybus	CityBus_SolidAxleRear	Lower Link|Location Axle	v	0.089999999999999997,0.59999999999999998,-0.074999999999999997
+citybus	CityBus_SolidAxleRear	Tierod|Mass	n	5
+citybus	CityBus_SolidAxleRear	Tierod|Inertia	v	2.6040000000000001,0.00025000000000000001,2.6040000000000001
+citybus	CityBus_SolidAxleRear	Tierod|Radius	n	0.01
+citybus	CityBus_SolidAxleRear	Tierod|Location Knuckle	v	-0.29999999999999999,1,-0.050000000000000003
+citybus	CityBus_SolidAxleRear	Draglink|Mass	n	2.5
+citybus	CityBus_SolidAxleRear	Draglink|Inertia	v	0.050000000000000003,0.0001,0.050000000000000003
+citybus	CityBus_SolidAxleRear	Draglink|Radius	n	0.01
+citybus	CityBus_SolidAxleRear	Draglink|Location Chassis	v	0.41249999999999998,-0.20000000000000001,-0.14999999999999999
+citybus	CityBus_SolidAxleRear	Draglink|Location Bell Crank	v	-0.5,0.20000000000000001,-0.050000000000000003
+citybus	CityBus_SolidAxleRear	Bell Crank|Mass	n	2.5
+citybus	CityBus_SolidAxleRear	Bell Crank|Inertia	v	0.050000000000000003,0.0001,0.050000000000000003
+citybus	CityBus_SolidAxleRear	Bell Crank|Radius	n	0.01
+citybus	CityBus_SolidAxleRear	Bell Crank|Location Tierod	v	-0.29999999999999999,0,-0.050000000000000003
+citybus	CityBus_SolidAxleRear	Bell Crank|Location Axle	v	-0.5,0,-0.050000000000000003
+citybus	CityBus_SolidAxleRear	Spring|Location Chassis	v	-0.080000000000000002,0.55000000000000004,0.5
+citybus	CityBus_SolidAxleRear	Spring|Location Axle	v	-0.065000000000000002,0.57499999999999996,-0.025000000000000001
+citybus	CityBus_SolidAxleRear	Spring|Free Length	n	0.69999999999999996
+citybus	CityBus_SolidAxleRear	Spring|Spring Coefficient	n	900000
+citybus	CityBus_SolidAxleRear	Spring|Preload	n	0
+citybus	CityBus_SolidAxleRear	Shock|Location Chassis	v	-0.20000000000000001,0.5,0.45000000000000001
+citybus	CityBus_SolidAxleRear	Shock|Location Axle	v	-0.20000000000000001,0.55000000000000004,-0.14999999999999999
+citybus	CityBus_SolidAxleRear	Shock|Damping Coefficient	n	35000
+citybus	CityBus_SolidAxleRear	Axle|Inertia	n	0.40000000000000002

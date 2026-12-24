@@ -254,3 +254,67 @@ fn plastic_history_moves_only_on_evaluate() {
     assert_eq!(before, after);
     assert_ne!(b.plastic_deformation(), Vec3::ZERO);
 }
+
+/// The accessors of the bushing classes: GetStiffness .. GetDampingMatrix through `NodeBushingLaw::matrices`,
+/// the setters through `set_law`, the application frames, the neutral wrench and displacement of the generic law,
+/// SupportsCheckpoint and Clone.
+#[test]
+fn bushing_accessors_read_back_and_act() {
+    let still = |p: Vec3| node_state(p, Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO);
+    let (a0, b) = (still(Vec3::ZERO), still(Vec3::ZERO));
+    let law = NodeBushingLaw::Spherical {
+        stiffness: Vec3::new(1., 2., 3.),
+        damping: Vec3::ZERO,
+    };
+    let mut bushing = NodeBushing::new(law, Frame::IDENTITY, &a0, Partner::Node(&b)).unwrap();
+    assert!(bushing.supports_checkpoint() && NodeForce::new(Vec3::X).supports_checkpoint());
+    let (k, d, y) = bushing.law().matrices();
+    assert_eq!(
+        (k[0][0], k[1][1], k[2][2], k[3][3], d[0][0], y),
+        (1., 2., 3., 0., 0., None)
+    );
+    let a = still(Vec3::new(0.5, -0.25, 0.125));
+    let before = bushing.response(&a, Partner::Node(&b)).unwrap().force;
+    let doubled = NodeBushingLaw::Spherical {
+        stiffness: Vec3::new(2., 4., 6.),
+        damping: Vec3::ZERO,
+    };
+    assert!(bushing.set_law(doubled));
+    assert_eq!(bushing.law(), doubled);
+    assert_eq!(
+        bushing.response(&a, Partner::Node(&b)).unwrap().force,
+        before * 2.
+    );
+    let copy = bushing.clone();
+    assert_eq!(copy, bushing);
+
+    assert_eq!(
+        bushing.application_frames(),
+        (Frame::IDENTITY, Frame::IDENTITY)
+    );
+    let shifted = Frame {
+        position: Vec3::new(0., 0.1, 0.),
+        rotation: Quat::IDENTITY,
+    };
+    assert!(bushing.set_application_frames(shifted, Frame::IDENTITY));
+    assert_eq!(bushing.application_frames(), (shifted, Frame::IDENTITY));
+    let e = bushing.response(&a, Partner::Node(&b)).unwrap();
+    assert_eq!(e.frame_a.position, a.position + shifted.position);
+
+    // The neutral wrench belongs to the generic law only.
+    assert!(!bushing.set_neutral(Vec3::X, Vec3::ZERO, Frame::IDENTITY));
+    let generic = NodeBushingLaw::Generic {
+        stiffness: [[0.; 6]; 6],
+        damping: [[0.; 6]; 6],
+    };
+    let mut g = NodeBushing::new(generic, Frame::IDENTITY, &a0, Partner::Node(&b)).unwrap();
+    assert!(g.set_neutral(Vec3::new(1., 2., 3.), Vec3::new(-1., 0., 0.5), shifted));
+    assert_eq!(
+        g.neutral(),
+        (Vec3::new(1., 2., 3.), Vec3::new(-1., 0., 0.5), shifted)
+    );
+    // With zero matrices the wrench is minus the neutral wrench.
+    let r = g.response(&a, Partner::Node(&b)).unwrap();
+    assert_eq!(r.force, -Vec3::new(1., 2., 3.));
+    assert_eq!(g.plastic_deformation(), Vec3::ZERO);
+}

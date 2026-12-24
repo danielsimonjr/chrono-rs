@@ -4,6 +4,7 @@
 use chrono_rs::{
     coupled::Couplings,
     driveline::{ShaftDriveline, ShaftSpec},
+    joints::Solver,
     math::Vec3,
     physics::{Body, System},
     shaft::{checkpoint::Train, Link},
@@ -46,7 +47,7 @@ struct Bench {
 fn bench(variant: usize, quirks: bool) -> Bench {
     let mut world = System::new(Vec3::ZERO);
     // The generator solves with ChSolverBB; the default of a new System is the PSOR sweep.
-    world.joint_solver = chrono_rs::joints::Solver::ChronoBb;
+    world.joint_solver = Solver::ChronoBb;
     let mut chassis = Body::new(2000., Vec3::new(0., 0., 0.5)).unwrap();
     chassis.fixed = true;
     let chassis = world.add_body(chassis);
@@ -88,10 +89,17 @@ fn bench(variant: usize, quirks: bool) -> Bench {
     }
 }
 
-/// The clutch IDs in the order of the modulations of a row.
+/// The clutch IDs in the order of the modulations of a row: the clutches of LockCentralDifferential(-1) (6WD the
+/// hang-on then the central clutch, 8WD the two group clutches then the central one), then the axle clutches.
 fn clutches(line: &ShaftDriveline) -> Vec<usize> {
-    let mut ids = line.central_locks(None).unwrap_or_default();
-    ids.extend(line.axle_locks(&[], None).unwrap());
+    let n = line.num_driven_axles();
+    let first = line.differentials.len() - n;
+    let mut ids = match n {
+        3 => vec![line.hang_on.unwrap(), line.locks[0]],
+        4 => vec![line.locks[1], line.locks[2], line.locks[0]],
+        _ => line.locks[..first].to_vec(),
+    };
+    ids.extend(&line.locks[first..]);
     ids
 }
 
@@ -102,28 +110,28 @@ fn modulation(train: &Train, id: usize) -> f64 {
     }
 }
 
-/// The commands of the generator before step `k`.
-fn command(b: &mut Bench, driven: &[usize], variant: usize, k: usize) {
+/// The commands of the generator before step `k`. The bench drives the vehicle axles 0 to n - 1, so the vehicle axle
+/// of LockAxleDifferential is its index among the driven axles. A call that C++ ignores is refused and changes nothing.
+fn command(b: &mut Bench, variant: usize, k: usize) {
     let (line, train) = (&b.line, &mut b.train);
-    let mut lock = |ids: Option<Vec<usize>>, state: bool| {
-        if let Some(ids) = ids {
-            ShaftDriveline::lock(train, &ids, state).unwrap();
-        }
-    };
     match k {
-        30 => lock(line.axle_locks(driven, Some(variant)), true),
-        60 => lock(line.central_locks(Some(0)), true),
-        90 => lock(line.central_locks(Some(1)), true),
-        120 => lock(line.central_locks(Some(2)), true),
-        150 => lock(line.axle_locks(driven, None), true),
-        180 | 220 => lock(line.central_locks(None), false),
-        200 => lock(line.axle_locks(driven, None), false),
-        210 => lock(line.central_locks(None), true),
+        30 => drop(line.lock_axle_differential(train, Some(variant), true)),
+        60 => drop(line.lock_central_differential(train, Some(0), true)),
+        90 => drop(line.lock_central_differential(train, Some(1), true)),
+        120 => drop(line.lock_central_differential(train, Some(2), true)),
+        150 => drop(line.lock_axle_differential(train, None, true)),
+        180 | 220 => drop(line.lock_central_differential(train, None, false)),
+        200 => drop(line.lock_axle_differential(train, None, false)),
+        210 => drop(line.lock_central_differential(train, None, true)),
         230 => {
-            lock(line.axle_locks(driven, Some(9)), true);
-            lock(line.central_locks(Some(7)), true);
+            assert!(line.lock_axle_differential(train, Some(9), true).is_none() || variant == 0);
+            assert!(
+                line.lock_central_differential(train, Some(7), true)
+                    .is_none()
+                    || variant == 1
+            );
         }
-        250 => line.disconnect_axles(train).unwrap(),
+        250 => drop(line.disconnect(train).unwrap()),
         _ => {}
     }
 }
@@ -133,7 +141,6 @@ fn locks_and_torques_match_cpp() {
     for variant in 0..4 {
         let mut b = bench(variant, true);
         let n = variant + 1;
-        let driven: Vec<usize> = (0..n).collect();
         // GetNumDrivenAxles.
         assert_eq!(b.line.carriers.len(), n);
         let ids = clutches(&b.line);
@@ -142,7 +149,7 @@ fn locks_and_torques_match_cpp() {
         let mut worst = [0_f64; 2];
         let mut wrong = 0;
         for k in 0..300 {
-            command(&mut b, &driven, variant, k);
+            command(&mut b, variant, k);
             b.train.shafts[b.line.drive].torque = 60.;
             b.links.step(&mut b.world, &mut b.train, DT).unwrap();
             if k % 5 != 0 {
@@ -189,18 +196,40 @@ fn locks_and_torques_match_cpp() {
 fn lock_selection_and_rejection() {
     let b = bench(2, false);
     let line = &b.line;
-    // Vehicle axles 0, 2 and 3 are driven.
-    let driven = [0, 2, 3];
-    assert_eq!(line.axle_locks(&driven, Some(1)), None);
-    assert_eq!(line.axle_locks(&driven, Some(3)).unwrap(), [line.locks[3]]);
-    assert_eq!(line.central_locks(Some(2)), None);
-    assert_eq!(bench(0, false).line.central_locks(None), None);
     let mut train = b.train.clone();
     let before = format!("{train:?}");
-    assert!(ShaftDriveline::lock(&mut train, &[line.locks[0], line.drive + 1000], true).is_none());
+    // Three driven axles: no fourth axle and no third central index.
+    assert!(line
+        .lock_axle_differential(&mut train, Some(3), true)
+        .is_none());
+    assert!(line
+        .lock_central_differential(&mut train, Some(2), true)
+        .is_none());
     assert_eq!(format!("{train:?}"), before);
-    line.disconnect_axles(&mut train).unwrap();
+    // The index among the driven axles: 2 is the clutch of the last axle only.
+    line.lock_axle_differential(&mut train, Some(2), true)
+        .unwrap();
+    let engaged: Vec<usize> = clutches(line)
+        .into_iter()
+        .filter(|&id| modulation(&train, id) == 1.)
+        .collect();
+    assert_eq!(engaged, [line.locks[3]]);
+    let single = bench(0, false);
+    let mut other = single.train.clone();
+    assert!(single
+        .line
+        .lock_central_differential(&mut other, None, true)
+        .is_none());
+    // A clutch that is not in the train refuses the whole call.
+    let mut foreign = line.clone();
+    foreign.locks[1] = line.drive + 1000;
+    let before = format!("{train:?}");
+    assert!(foreign
+        .lock_axle_differential(&mut train, None, true)
+        .is_none());
+    assert_eq!(format!("{train:?}"), before);
+    line.disconnect(&mut train).unwrap();
     let once = format!("{train:?}");
-    assert!(line.disconnect_axles(&mut train).is_none());
+    assert!(line.disconnect(&mut train).is_none());
     assert_eq!(format!("{train:?}"), once);
 }
