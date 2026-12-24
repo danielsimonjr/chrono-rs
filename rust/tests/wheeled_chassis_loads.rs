@@ -280,12 +280,17 @@ fn a_drag_coefficient_that_overflows_is_refused() {
 /// The external load is given in the chassis COM frame, so it turns with
 /// the vehicle: the same run with the vehicle turned by 2 rad about the
 /// vertical (Relocate at rest, flat terrain) gives nearly the same motion in
-/// the reference frame. The iterative solver is not exactly invariant under
-/// the turn: without a load the two runs already differ (measured 3.0e-5 m
-/// in position, 2.9e-4 m/s in velocity, 1.6e-4 rad/s in angular velocity after 0.3
-/// s). The bound is twice the spread without a load in each quantity; a
-/// load point taken in world axes instead of COM axes departs by 2.2e-3 m,
-/// 8.1e-3 m/s and 0.086 rad/s.
+/// the reference frame. Neither build is exactly invariant under the turn.
+/// After 0.3 s the two runs differ, without a load and with it, by 3.0e-5 and
+/// 4.8e-5 m in position, 1.1e-4 and 1.5e-4 m/s in velocity and 2.1e-5 and
+/// 1.6e-4 rad/s in angular velocity (150 sweeps). The compiled vehicle, turned
+/// with ChVehicle::Relocate under the same load, differs by 3.0e-5 and 4.8e-5 m,
+/// 1.9e-4 and 1.3e-4 m/s and 5.8e-5 and 8.3e-5 rad/s with its default solver.
+/// With 1000 sweeps the loaded spreads are 4.8e-5 m, 6.0e-5 m/s and 1.14e-4 rad/s
+/// compiled and 4.8e-5 m, 6.1e-5 m/s and 1.12e-4 rad/s in Rust: the load
+/// raises the angular spread above twice the free one in both builds. Each
+/// bound is 1.25 times the measured loaded spread; a load point taken in world
+/// axes instead of COM axes departs by 2.2e-3 m, 8.1e-3 m/s and 0.086 rad/s.
 #[test]
 fn external_loads_turn_with_the_chassis() {
     let motion = |yaw: f64, loaded: bool| {
@@ -321,10 +326,8 @@ fn external_loads_turn_with_the_chassis() {
     };
     let (free, loaded) = (spread(false), spread(true));
     eprintln!("spread without a load {free:?}, with the load {loaded:?}");
+    let bounds = [6.0e-5, 1.83e-4, 2.05e-4];
     for k in 0..3 {
-        assert!(
-            loaded[k] <= 2. * free[k].max(1e-9),
-            "{loaded:?} vs {free:?}"
-        );
+        assert!(loaded[k] <= bounds[k], "{loaded:?} vs {free:?}");
     }
 }
