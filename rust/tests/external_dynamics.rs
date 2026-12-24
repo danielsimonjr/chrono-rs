@@ -686,3 +686,133 @@ fn model_callbacks_match_closed_forms() {
     let mut odd = ExternalDae::new(Box::new(Sized(2, 1, 0))).unwrap();
     assert!(odd.compute_force_jacobian(1., 1.).is_none());
 }
+
+// IntLoadLumpedMass_Md of the DAE: c diag(M) in implicit form, c in explicit form.
+#[test]
+fn dae_lumped_mass_is_the_scaled_diagonal() {
+    let implicit =
+        ExternalDae::new(Box::new(PendulumDae::standard(false, false, false, false))).unwrap();
+    let explicit =
+        ExternalDae::new(Box::new(PendulumDae::standard(true, false, false, false))).unwrap();
+    let mut md = [0.25, -1.];
+    implicit.load_lumped_mass(&mut md, 0.5);
+    assert_eq!(md, [0.25 + 0.5 * 2., -1. + 0.5 * 2.]);
+    let mut md = [0.25, -1.];
+    explicit.load_lumped_mass(&mut md, 0.5);
+    assert_eq!(md, [0.75, -0.5]);
+}
+
+// Two constraints with the same Jacobian row and different violations have no solution: the block solve refuses the
+// step with the system unchanged, in place of a solution that misses an equation.
+#[derive(Debug, Clone)]
+struct Contradicting;
+
+impl DaeModel for Contradicting {
+    fn clone_model(&self) -> Box<dyn DaeModel> {
+        Box::new(self.clone())
+    }
+    fn in_explicit_form(&self) -> bool {
+        true
+    }
+    fn num_states(&self) -> usize {
+        2
+    }
+    fn num_constraints(&self) -> usize {
+        2
+    }
+    fn initial_conditions(&self, _y0: &mut [f64], _yd0: &mut [f64]) {}
+    fn force(&mut self, _t: f64, _y: &[f64], _yd: &[f64], f: &mut [f64]) -> Option<()> {
+        f.fill(0.);
+        Some(())
+    }
+    fn constraint_violation(&mut self, _t: f64, y: &[f64], c: &mut [f64]) -> Option<()> {
+        c.copy_from_slice(&[y[0] - 1., y[0] - 2.]);
+        Some(())
+    }
+    fn constraint_jacobian(
+        &mut self,
+        _t: f64,
+        _y: &[f64],
+        _c: &[f64],
+        j: &mut [f64],
+    ) -> Option<()> {
+        j.copy_from_slice(&[1., 0., 1., 0.]);
+        Some(())
+    }
+}
+
+#[test]
+fn contradicting_constraints_refuse_the_step() {
+    let mut world = System::new(Vec3::ZERO);
+    world.add_body(Body::new(1., Vec3::ZERO).unwrap());
+    world
+        .add_external_dae(ExternalDae::new(Box::new(Contradicting)).unwrap())
+        .unwrap();
+    let before = world.external_dae(0).unwrap().states().to_vec();
+    assert_eq!(world.step(0.01), Err(Error::InvalidExternal));
+    assert_eq!(world.external_dae(0).unwrap().states(), before.as_slice());
+    assert_eq!(world.time(), 0.);
+}
+
+// Two constrained items in one system take their own multiplier rows: each steps as it does alone.
+#[test]
+fn constrained_items_keep_their_own_rows() {
+    let pendulum = |theta: f64| {
+        let mut m = PendulumDae::standard(true, false, false, false);
+        m.theta = theta;
+        ExternalDae::new(Box::new(m)).unwrap()
+    };
+    let alone = |theta: f64| {
+        let mut world = System::new(Vec3::ZERO);
+        world.add_body(Body::new(1., Vec3::ZERO).unwrap());
+        world.add_external_dae(pendulum(theta)).unwrap();
+        for _ in 0..20 {
+            world.step(0.01).unwrap();
+        }
+        let d = world.external_dae(0).unwrap();
+        (d.states().to_vec(), d.multipliers().to_vec())
+    };
+    let mut world = System::new(Vec3::ZERO);
+    world.add_body(Body::new(1., Vec3::ZERO).unwrap());
+    world.add_external_dae(pendulum(0.3)).unwrap();
+    world.add_external_dae(pendulum(-0.9)).unwrap();
+    for _ in 0..20 {
+        world.step(0.01).unwrap();
+    }
+    for (id, theta) in [(0, 0.3), (1, -0.9)] {
+        let d = world.external_dae(id).unwrap();
+        let (states, multipliers) = alone(theta);
+        assert!(multipliers[0].abs() > 1e-3);
+        assert_eq!(
+            (d.states().to_vec(), d.multipliers().to_vec()),
+            (states, multipliers)
+        );
+    }
+}
+
+// The items of one system hold at most MAX_EXTERNAL_TOTAL state derivatives: the item that reaches the bound is
+// accepted, one state above it is refused.
+#[test]
+fn external_items_are_bounded_at_the_total_state_count() {
+    use chrono_rs::physics::{MAX_EXTERNAL_STATES, MAX_EXTERNAL_TOTAL};
+    let linear = |n: usize| {
+        let a: Vec<f64> = (0..n * n)
+            .map(|k| if k % (n + 1) == 0 { -1. } else { 0. })
+            .collect();
+        let v = vec![0.; n];
+        ExternalOde::new(Box::new(
+            LinearOde::new(&a, &v, &v, 1., &v, (false, false)).unwrap(),
+        ))
+        .unwrap()
+    };
+    let mut world = System::new(Vec3::ZERO);
+    for _ in 0..MAX_EXTERNAL_TOTAL / MAX_EXTERNAL_STATES - 1 {
+        world.add_external_ode(linear(MAX_EXTERNAL_STATES)).unwrap();
+    }
+    world
+        .add_external_ode(linear(MAX_EXTERNAL_STATES - 1))
+        .unwrap();
+    assert!(world.add_external_ode(linear(2)).is_none());
+    world.add_external_ode(linear(1)).unwrap();
+    assert!(world.add_external_ode(linear(1)).is_none());
+}
