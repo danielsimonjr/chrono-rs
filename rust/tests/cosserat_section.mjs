@@ -241,7 +241,7 @@ for (let trial = 0; trial < 3; ++trial) {
         const actual = [...r.force,...r.torque,...r.elastic,...block,...k.flat()];
         actual.forEach((x,i) => {
             const y = row[i+8];
-            assert.ok(Math.abs(x-y) < (i < 25 ? 1e-12 : 1e-6), [trial,sample,i,x,y].join(", "));
+            assert.ok(Math.abs(x-y) < (i < 25 ? 1e-12 : 1e-14 * Math.max(1, Math.abs(y))), [trial,sample,i,x,y].join(", "));
         });
     }
     point.reset();

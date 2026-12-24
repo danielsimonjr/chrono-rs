@@ -452,7 +452,9 @@ fn cyclic_plasticity() {
                 .zip(&row[8..])
                 .enumerate()
             {
-                let tol = if i < 25 { 1e-12 } else { 1e-6 };
+                // The tangent repeats the forward differences of C++ with the
+                // same step: measured error 0.
+                let tol = if i < 25 { 1e-12 } else { 1e-14 * y.abs().max(1.) };
                 assert!((x - y).abs() < tol, "{trial} {sample} [{i}]: {x} vs {y}");
             }
         }

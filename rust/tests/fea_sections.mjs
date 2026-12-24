@@ -204,7 +204,7 @@ const elastic = s => e => {
         [...elasticStress, ...stress].forEach((x, i) => near(x, row[8 + i], `stress ${i}`, scale));
         const kscale = Math.max(...row.slice(20, 56).map(Math.abs));
         // Forward differences of the return mapping, as in C++.
-        s.stiffness(e, fresh).flat().forEach((x, n) => assert.ok(Math.abs(x - row[20 + n]) <= 1e-6 * kscale, `K ${n}`));
+        s.stiffness(e, fresh).flat().forEach((x, n) => assert.ok(Math.abs(x - row[20 + n]) <= 1e-14 * kscale, `K ${n}`));
         near(history[0], row[56], "p_strain_acc");
         assert.equal(point.advance(e).totalFlow, history[0]);
         point.reset();

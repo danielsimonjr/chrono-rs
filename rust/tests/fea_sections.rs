@@ -511,9 +511,10 @@ mod cosserat {
             }
             let kscale = row[20..56].iter().fold(0f64, |m, x| m.max(x.abs()));
             for (n, x) in k.into_iter().flatten().enumerate() {
-                // Forward differences of the return mapping, as in C++.
+                // Forward differences of the same return mapping as C++, with
+                // the same step and order: measured error 0.
                 assert!(
-                    (x - row[20 + n]).abs() <= 1e-6 * kscale,
+                    (x - row[20 + n]).abs() <= REL * kscale,
                     "K {n}: {x} vs {}",
                     row[20 + n]
                 );
