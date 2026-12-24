@@ -45,3 +45,19 @@ pub extern "C" fn vehicle_model_get(kind: u32) -> i32 {
         _ => None,
     })
 }
+
+/// [crate::vehicle_models::feda::pac02_file]: the index (0 to 3) of the TIR
+/// file that `FEDA_Pac02Tire` loads at the inflation `pressure` in Pa, or -1
+/// for a pressure that is not finite.
+#[no_mangle]
+pub extern "C" fn vehicle_model_feda_pac02_file(pressure: f64) -> i32 {
+    crate::vehicle_models::feda::pac02_file(pressure).map_or(-1, |i| i as i32)
+}
+
+/// [crate::vehicle_models::feda::pac02_json]: replaces INPUT with the
+/// description of `FEDA_Pac02Tire` at the inflation `pressure` in Pa and
+/// returns its length in bytes, or -1 for a pressure that is not finite.
+#[no_mangle]
+pub extern "C" fn vehicle_model_feda_pac02_json(pressure: f64) -> i32 {
+    output(crate::vehicle_models::feda::pac02_json(pressure))
+}

@@ -27479,6 +27479,18 @@ export async function createVehicleModels(source) {
             return get(compiledQuirks ? 7 : 1, name);
         },
         tir(file) { return get(2, file); },
+        // FEDA_Pac02Tire::SetMFParams: the index (0 to 3: 40, 60, 70, 95 psi) of the TIR file for an inflation
+        // pressure in Pa, and the description with that file.
+        fedaPac02File(pressure) {
+            check(Number.isFinite(pressure));
+            return wasm.vehicle_model_feda_pac02_file(pressure);
+        },
+        fedaPac02Json(pressure) {
+            check(Number.isFinite(pressure));
+            const n = wasm.vehicle_model_feda_pac02_json(pressure);
+            check(n > 0);
+            return pathString(wasm, n);
+        },
     };
 }
 
