@@ -464,6 +464,19 @@ for (const angled of [false, true]) {
     assert.deepEqual(replay.checkpoint(), sim.checkpoint());
 }
 
+// GetSpindleTorque from the train reactions of each axle differential and its locking clutch, as
+// ShaftDriveline::spindle_torques forms it; a restored system has the train but not the driveline handle.
+function trainSpindleTorques(system, line) {
+    const n = line.carriers.length, first = line.differentials.length - n;
+    const torques = [];
+    for (let i = first; i < first + n; i++) {
+        const [, left, right] = system.train.planetaryTorques(line.differentials[i]);
+        const lock = system.train.reaction(line.locks[i]);
+        torques.push(-left - lock, -right + lock);
+    }
+    return torques;
+}
+
 {
     const sim = await createShaftCoupledSystem(module);
     const { train, world } = sim;
@@ -482,24 +495,27 @@ for (const angled of [false, true]) {
     const drive = sim.addHmmwv4WD(chassis, wheels);
     assert.deepEqual(drive, { drive: 5, branches: [6, 7], carriers: [8, 9],
         differentials: [1, 3, 5], locks: [2, 4, 6], gears: [1, 2] });
-    assert.throws(() => sim.spindleTorques(drive), RangeError);
+    assert.throws(() => sim.drivelineSpindleTorques(drive), RangeError);
     train.setTorque(drive.drive, 10);
     sim.step(0.01);
-    const open = sim.spindleTorques(drive);
+    const open = sim.drivelineSpindleTorques(drive);
+    assert.deepEqual(trainSpindleTorques(sim, drive), open);
     assert.equal(open.length, 4);
     assert.ok(Math.abs(open[0]) > 0.1);
     near(open[0], open[1]);
     near(open[2], open[3]);
-    assert.throws(() => sim.spindleTorques({ ...drive, locks: drive.differentials }), RangeError);
+    // IDs that addHmmwv4WD did not return have no driveline handle.
+    assert.throws(() => sim.drivelineSpindleTorques({ ...drive, locks: drive.differentials }), RangeError);
     for (const id of drive.locks) train.setModulation(id, 1);
     train.setTorque(wheels[0], 4);
     train.setTorque(wheels[3], -2);
     const replay = await createShaftCoupledSystem(module);
     replay.restore(sim.checkpoint());
-    assert.deepEqual(replay.spindleTorques(drive), open);
+    assert.deepEqual(trainSpindleTorques(replay, drive), open);
     for (const system of [sim, replay]) {
         system.step(0.01);
-        const torques = system.spindleTorques(drive);
+        const torques = trainSpindleTorques(system, drive);
+        if (system === sim) assert.deepEqual(sim.drivelineSpindleTorques(drive), torques);
         for (const axle of [1, 2]) {
             const [, left, right] = system.train.planetaryTorques(drive.differentials[axle]);
             const lock = system.train.reaction(drive.locks[axle]);
@@ -638,7 +654,7 @@ for (const n of [2, 4]) {
     assert.equal(line.carriers.length, n / 2);
     sim.train.setTorque(line.drive, 10);
     sim.step(0.01);
-    assert.equal(sim.spindleTorques(line).length, n);
+    assert.equal(sim.drivelineSpindleTorques(line).length, n);
     line.carriers.forEach((id, i) => {
         const input = sim.train.state(line.branches[i]).speed;
         assert.ok(input > 0);
@@ -698,14 +714,15 @@ for (const model of ["hmmwv", "mrole"]) {
         if (n === 6) sim.train.setModulation(drive.hangOn, 1);
         sim.train.setTorque(drive.drive, 10);
         sim.step(0.01);
-        const torques = sim.spindleTorques(drive);
+        const torques = sim.drivelineSpindleTorques(drive);
+        assert.deepEqual(trainSpindleTorques(sim, drive), torques);
         assert.equal(torques.length, n);
         assert.ok(torques.some(t => Math.abs(t) > 0.01));
         // Spindle torque opposes the axle shaft's change in angular momentum.
         wheels.forEach((id, i) => near(torques[i] * 0.01, -(1 + i) * sim.train.state(id).speed));
         const replay = await createShaftCoupledSystem(module);
         replay.restore(sim.checkpoint());
-        assert.deepEqual(replay.spindleTorques(drive), torques);
+        assert.deepEqual(trainSpindleTorques(replay, drive), torques);
         for (const system of [sim, replay]) {
             for (const lock of drive.locks) system.train.setModulation(lock, 1);
             system.step(0.01);

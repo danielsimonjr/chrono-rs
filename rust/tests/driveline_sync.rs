@@ -227,6 +227,30 @@ fn refused_calls_leave_the_train_unchanged() {
     }
 }
 
+/// ChShaftsDriveline*WD::Disconnect works before the first step, where the compiled GetSpindleTorque still reads the
+/// zero reactions of the new links: the call disables the axle differentials and returns those zeros.
+#[test]
+fn disconnect_before_the_first_step_disables_the_axles() {
+    for variant in 0..4 {
+        let mut b = bench(variant);
+        let n = variant + 1;
+        let frozen = b.line.disconnect(&mut b.train).unwrap();
+        assert_eq!(frozen, vec![0.; 2 * n], "variant {variant}");
+        let first = b.line.differentials.len() - n;
+        for (&planetary, &clutch) in b.line.differentials[first..]
+            .iter()
+            .zip(&b.line.locks[first..])
+        {
+            assert!(b.train.phased_planetary_state(planetary).unwrap().disabled);
+            assert!(b.train.clutch_state(clutch).unwrap().disabled);
+        }
+        // A second call finds the disabled planetaries and changes nothing.
+        let before = format!("{:?}", b.train);
+        assert!(b.line.disconnect(&mut b.train).is_none());
+        assert_eq!(format!("{:?}", b.train), before);
+    }
+}
+
 /// The clutches that each index of LockCentralDifferential engages, read from the links that the call changes. 6WD
 /// (ChShaftsDriveline6WD.cpp): 0 the hang-on clutch, 1 the central clutch. 8WD (ChShaftsDriveline8WD.cpp): 0 and 1 the
 /// front and rear group clutches, 2 the central clutch; -1 all of them.

@@ -13,7 +13,6 @@ use crate::{
     archive::{Reader, Writer},
     brake::{set_brake_locking, set_braking},
     coupled::Couplings,
-    driveline::ShaftDriveline,
     joints::{Joint, Rotation},
     kinematics::MovingFrame,
     loads::{BodyLoad, Modulation},
@@ -394,7 +393,7 @@ impl WheeledVehicle {
         if self.disconnected {
             return Some(());
         }
-        self.car.line.disconnect_axles(train)?;
+        self.car.line.disconnect(train)?;
         self.disconnected = true;
         Some(())
     }
@@ -416,8 +415,15 @@ impl WheeledVehicle {
         axle: Option<usize>,
         lock: bool,
     ) -> Option<()> {
-        let clutches = self.car.line.axle_locks(&self.car.driven, axle)?;
-        ShaftDriveline::lock(train, &clutches, lock)
+        // ChShaftsDriveline*WD compares the vehicle axle with m_driven_axles; the
+        // driveline takes the index among the driven axles. 2WD ignores it.
+        let axle = match axle {
+            Some(a) if self.car.line.num_driven_axles() > 1 => {
+                Some(self.car.driven.iter().position(|&d| d == a)?)
+            }
+            other => other,
+        };
+        self.car.line.lock_axle_differential(train, axle, lock)
     }
 
     /// `LockCentralDifferential(0, lock)`: engage or release the locking
@@ -427,8 +433,7 @@ impl WheeledVehicle {
     /// for a driveline without a central differential (ChShaftsDriveline2WD
     /// prints a warning) or IDs that do not match the train.
     pub fn lock_central_differential(&self, train: &mut Train, lock: bool) -> Option<()> {
-        let clutches = self.car.line.central_locks(None)?;
-        ShaftDriveline::lock(train, &clutches, lock)
+        self.car.line.lock_central_differential(train, None, lock)
     }
 
     /// True after [Self::disconnect_driveline].

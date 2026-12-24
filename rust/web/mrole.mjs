@@ -35,7 +35,7 @@ for (let i = 1; i <= 1000; i++) {
     system.step(dt);
     const t = i * dt, drive = speed(line.drive);
     const [front, middle, rear] = line.branches.map(speed);
-    const spindle = system.spindleTorques(line);
+    const spindle = system.drivelineSpindleTorques(line);
     const clutch = train.reaction(line.hangOn);
 
     // During slip the clutch accelerates the front branch at its torque

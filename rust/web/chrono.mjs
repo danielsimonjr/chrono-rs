@@ -10747,14 +10747,6 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         if (compiledQuirks) check(wasm.driveline_compiled_quirks());
         return readDriveline();
     }
-    function drivelineLock(driveline, kind, which, lock, driven) {
-        const n = driveline?.carriers?.length;
-        const axles = driven ?? Array.from({ length: n ?? 0 }, (_, i) => i);
-        check([1, 2, 3, 4].includes(n) && typeof lock === "boolean" && axles.length === n);
-        check(which === null || (Number.isInteger(which) && which >= 0 && which < 2 ** 31));
-        writeVectors(wasm, wasm.mesh_values, [driveline.hangOn ?? -1], driveline.differentials, driveline.locks, axles);
-        return wasm.driveline_lock_ids(n, kind, which ?? -1, lock) !== 0;
-    }
     // The run-time handles of the shaft drivelines, keyed by the objects that addDriveline returns.
     const lineHandles = new WeakMap();
     function lineHandle(line) {
@@ -11690,29 +11682,12 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         },
         addHmmwv4WD(chassis, axles) {
             check(axles?.length === 4);
-            const { drive, branches, carriers, differentials, locks, gears } = addDriveline("hmmwv", chassis, axles);
-            return { drive, branches, carriers, differentials, locks, gears };
-        },
-        // LockAxleDifferential: `axle` is a vehicle axle or null for all; `driven` lists the driven vehicle axles, by
-        // default in order from 0. False, with nothing changed, for an axle that is not driven.
-        lockAxleDifferential(driveline, axle, lock, driven) { return drivelineLock(driveline, 0, axle, lock, driven); },
-        // LockCentralDifferential: `which` is null for all. Two axles: any index. Three: 0 the front hang-on clutch, 1 the
-        // center differential. Four: 0 and 1 the front and rear group, 2 the center.
-        lockCentralDifferential(driveline, which, lock) { return drivelineLock(driveline, 1, which, lock); },
-        // Disconnect: disable the axle differentials and their locking clutches. The wheels then turn free.
-        disconnectDriveline(driveline) { return drivelineLock(driveline, 2, null, false); },
-        spindleTorques(driveline) {
-            const n = driveline?.gears?.length;
-            check([1, 2, 3, 4].includes(n));
-            // Center and group links precede the axle differentials and clutches.
-            const start = n === 1 ? 0 : n === 4 ? 3 : 1;
-            check(driveline.differentials?.length === start + n && driveline.locks?.length === start + n);
-            const torques = [];
-            for (let i = start; i < start + n; i++) {
-                torques.push(...sample(wasm.spindle_torque, 2,
-                    index(driveline.differentials[i], counts.links), index(driveline.locks[i], counts.links)));
-            }
-            return torques;
+            const line = addDriveline("hmmwv", chassis, axles);
+            const { drive, branches, carriers, differentials, locks, gears } = line;
+            // The run-time calls (drivelineSpindleTorques, lockDrivelineAxle, ...) take the returned IDs.
+            const ids = { drive, branches, carriers, differentials, locks, gears };
+            lineHandles.set(ids, lineHandle(line));
+            return ids;
         },
         // ChLinkMotorRotationDriveline: the motor effort comes from the shafts that you connect to the two
         // inner shafts (shaft 1 on A, shaft 2 on B). Each frame is a world pose {position, rotation}. The motor
