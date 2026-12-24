@@ -18438,15 +18438,31 @@ export async function writeGnuPlot(source, operations) {
 // exchange-povray-program.csv: set rows, items with shapes, materials, meshes, cameras and
 // commands, contacts, then script and data rows). Returns { name: text } for the script,
 // ini, asset and frame files.
+// A "get" line of the program adds the settings of ChPovRay (SetBasePath,
+// SetOutputScriptFile, SetPictureFilebase, SetOutputDataFilebase, GetWireframeThickness,
+// GetCustomPOVcommandsScript, GetCustomPOVcommandsData and the frame number of
+// SetFramenumber) as the property settings, which is not one of the files.
 export async function writePovRay(source, program) {
     check(typeof program === "string" && program.length > 0 && !/[\0\uD800-\uDFFF]/u.test(program));
     const wasm = await geometryInput(source, program);
     check(typeof wasm.exchange_povray === "function");
-    const text = exchangeText(wasm, wasm.exchange_povray());
+    const [text, ...gets] = exchangeText(wasm, wasm.exchange_povray()).split(/^\/\/ get\n/m);
     const files = {};
     for (const part of text.split(/^\/\/ file: /m).slice(1)) {
         const line = part.indexOf("\n");
         files[part.slice(0, line)] = part.slice(line + 1);
+    }
+    if (gets.length) {
+        const value = Object.fromEntries(gets.at(-1).split("\n").filter(Boolean).map(l => {
+            const comma = l.indexOf(",");
+            return [l.slice(0, comma), l.slice(comma + 1).replace(/\\n/g, "\n").replace(/\\t/g, "\t")];
+        }));
+        const settings = {
+            basePath: value.base_path, scriptFile: value.script_file, pictureFile: value.picture_file,
+            dataFile: value.data_file, wireframeThickness: Number(value.wireframe),
+            customScript: value.script_text, customData: value.data_text, frameNumber: Number(value.frame),
+        };
+        Object.defineProperty(files, "settings", { value: settings, enumerable: false });
     }
     return files;
 }

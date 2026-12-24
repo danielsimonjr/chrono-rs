@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 13472 | 1981 | 14683 | 52.2% |
-| Rust items | 10496 | 1985 | 17655 | 62.7% |
-| JavaScript items | 12246 | 1986 | 15904 | 56.5% |
-| Tests | 12368 | 2035 | 15733 | 56.0% |
+| Entries | 13452 | 1981 | 14703 | 52.2% |
+| Rust items | 10489 | 1985 | 17662 | 62.7% |
+| JavaScript items | 12230 | 1986 | 15920 | 56.6% |
+| Tests | 12356 | 2035 | 15745 | 56.0% |
 
 The audits of 1523 headers have 30136 entries.
 <!-- audits:end -->
@@ -476,6 +476,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [gnuplot-script](tests/gnuplot-script.csv) | 232 × 2 | Every ChGnuPlot command, script lines byte for byte, with the Matlab colour sequence quirk and the data block names that collide across subplots ($x111 in subplots 1 and 11) under compiled_quirks | [Rust](tests/gnuplot_script.rs) · [Wasm](tests/gnuplot_script.mjs) | [Generator](../src/tests/rust/gnuplot-script.sh) |
 | [exchange-path-samples](tests/exchange-path-samples.csv) | 42 × 5 | Bezier curve samples behind the PovRay sphere sweep. The same scene compares the ChWriterCSV, mesh, curve and body checkpoint text byte for byte | [Rust](tests/exchange_text.rs) · [Wasm](tests/exchange_text.mjs) | [Generator](../src/tests/rust/exchange-text.sh) |
 | [exchange-povray-program](tests/exchange-povray-program.csv) | 147 × 1/2/3/4/5/7/9/10/11/12/13/14/16/19/20/27 | The scene that ChPovRay reads: spheres, an ellipsoid shared by two bodies, a rotated cylinder, boxes, a colored mesh, materials with transparency and a texture, custom commands, a body camera, a particle cloud, a link with frames and resting contacts. The script, ini, asset and two frames of files are compared byte for byte | [Rust](tests/exchange_povray.rs) · [Wasm](tests/exchange_povray.mjs) | [Generator](../src/tests/rust/exchange-povray.sh) |
+| [exchange-povray-names-program](tests/exchange-povray-names-program.csv) | 70 × 1/3/4/11/19 | ChPovRay with a base path, script, picture and data names, start frame 7, a wireframe thickness and custom texts, for a body with a colored wireframe tetrahedron and an uncolored wireframe strip (a degenerate face, an edge of three faces); script, two frames, the script again (base path with a second '/') and a third frame, then a scene with the default names. Every file, its path and the getters are compared byte for byte | [Rust](tests/exchange_povray.rs) · [Wasm](tests/exchange_povray.mjs) | [Generator](../src/tests/rust/exchange-povray-names.sh) |
 | [exchange-output-program](tests/exchange-output-program.csv) | 75 × 1/3/4/6/7/9/10/12/16/20/41 | The state that ChOutputASCII reads from bodies, shafts, joints, a gear couple, a bushing, springs, motors and FEA nodes in three frames, replayed through `chrono_io::output_ascii`. The FRAMES and SERIES text is compared byte for byte | [Rust](tests/exchange_output.rs) · [Wasm](tests/exchange_output.mjs) | [Generator](../src/tests/rust/exchange-output.sh) |
 | [hdf5-utils](tests/hdf5-utils.csv) | 38 × 5/6/7/8/11/41/245 | ChUtilsHDF5 ReadDouble, ReadVector and ReadMatrix on the BEMIO sphere and on h5py files with superblock 0, 2 and 3 | [Rust](tests/hdf5_utils.rs) · [Wasm](tests/hdf5_utils.mjs) | [Generator](../src/tests/rust/hdf5-utils.sh) |
 | [output-hdf5](tests/output-hdf5.csv) | 92 × 3/4/6/7/8/9/12/21/23/43 | ChOutputASCII and ChOutputHDF5 in FRAMES and SERIES mode over 5 frames: bodies in two component sets, shafts, a revolute joint, a gear, TSDA, RSDA, bushing, linear and rotational motors, beam and slope FEA nodes and two channels; text equal byte for byte, HDF5 equal object by object and checked with h5diff and h5py | [Rust](tests/output_hdf5.rs) · [Wasm](tests/output_hdf5.mjs) | [Generator](../src/tests/rust/output-hdf5.sh) |
@@ -1932,9 +1933,17 @@ sequence editing and exhaustive input coverage remain open.
   ellipsoid scales its centre and ignores its rotation, and the mesh ignores
   its frame (`ChPovRay.cpp`, ExportShapes). By default each call places the
   shape at its own frame; `compiled_quirks` gives the C++ files.
+- The `exchange-povray-names` generator opens the private file names of
+  ChPovRay to list each file at the path where the class writes it. C++
+  defects: `ExportScript` appends `/` to the base path on each call, so a
+  second script goes to `base//` and data exported before the first script to
+  `baseoutput/` (`ChPovRay.cpp`, `base_path = base_path + "/"`; ChBlender.cpp
+  does the same); `SetPictureFilebase` documents the default `pic` while the
+  constructor sets `picture`. `OutputNames` gives one `/` and `pic` by default,
+  the compiled names with `compiled_quirks`.
 - Remaining: binary shapes for system classes, ChArchiveOutASCII,
   ChObjectExplorer, ChCheckpoint blocks, WriteVisualizationAssets and the
-  ChPovRay wireframe meshes and FEA shapes.
+  ChPovRay FEA shapes.
 
 ### System archive exchange
 

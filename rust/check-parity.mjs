@@ -295,9 +295,9 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 value.trim() && Number.isFinite(Number(value)), "Invalid Blender command row");
             continue;
         }
-        if (name === "exchange-povray-program") {
+        if (name === "exchange-povray-program" || name === "exchange-povray-names-program") {
             // ChPovRay scene rows: a keyword; geometry, camera and contact rows are all numbers.
-            assert.ok(/^(set|items|item|material|shape|vertex|normal|color|uv|face|nface|uvface|camera|commands|contact|script|data)$/.test(fields[0]) &&
+            assert.ok(/^(set|items|item|material|shape|vertex|normal|color|uv|face|nface|uvface|camera|commands|contact|script|data|get|end)$/.test(fields[0]) &&
                 (!/^(vertex|normal|color|uv|face|nface|uvface|camera|contact)$/.test(fields[0]) ||
                     fields.slice(1).every(x => x.trim() && Number.isFinite(Number(x)))), "Invalid PovRay program row");
             continue;

@@ -1290,8 +1290,15 @@ call material macros they do not define, a shared shape keeps the frame of
 its first instance, the cylinder loses its position, the ellipsoid scales its
 centre and loses its rotation, the mesh loses its frame, and the up vector
 of an item camera is moved by the item position (ChPovRay.cpp:688 transforms
-it as a point; by default it only turns with the item). In
-JavaScript use `writePovRay(source, program)`.
+it as a point; by default it only turns with the item). Wireframe meshes
+write one cylinder per winged edge. `chrono_postprocess::OutputNames` holds
+the base path, the script, picture and data names and the frame number, and
+gives the path of each file (one `/` after the base path and the documented
+picture default `pic`; the compiled `base//` and `picture` with
+`compiled_quirks`). `PovRay` implements `chrono_postprocess::PostProcess`
+(ChPostProcessBase): `set_system` keeps the scene that `export_script` and
+`export_data` read. In JavaScript use `writePovRay(source, program)`; a
+`get` line adds the settings as `files.settings`.
 
 ### JSON motor archives
 

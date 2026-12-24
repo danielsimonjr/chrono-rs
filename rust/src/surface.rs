@@ -91,6 +91,23 @@ fn resolve(index: isize, count: usize) -> Option<usize> {
     }
 }
 
+/// Canonical edges `[min, max]` of the triangles mapped to their incident face indices,
+/// in face order (`ChTriangleMeshConnected::ComputeWingedEdges` keeps the first two).
+/// The keys in order are the winged edges of `ComputeWingedEdges(edges, true)`. The
+/// indices are not checked against a vertex count, and degenerate faces count too.
+pub fn edge_faces(faces: &[[usize; 3]]) -> BTreeMap<[usize; 2], Vec<usize>> {
+    let mut edges = BTreeMap::new();
+    for (i, &[a, b, c]) in faces.iter().enumerate() {
+        for (u, v) in [(a, b), (b, c), (c, a)] {
+            edges
+                .entry([u.min(v), u.max(v)])
+                .or_insert_with(Vec::new)
+                .push(i);
+        }
+    }
+    edges
+}
+
 impl TriangleMesh {
     pub fn new(vertices: Vec<Vec3>, faces: Vec<[usize; 3]>) -> Result<Self, Error> {
         let mesh = Self { vertices, faces };
@@ -237,16 +254,7 @@ impl TriangleMesh {
     /// Map canonical edges to all incident face indices, preserving open
     /// boundaries (one face) and nonmanifold edges (more than two).
     pub fn edge_faces(&self) -> BTreeMap<[usize; 2], Vec<usize>> {
-        let mut edges = BTreeMap::new();
-        for (i, &[a, b, c]) in self.faces.iter().enumerate() {
-            for (u, v) in [(a, b), (b, c), (c, a)] {
-                edges
-                    .entry([u.min(v), u.max(v)])
-                    .or_insert_with(Vec::new)
-                    .push(i);
-            }
-        }
-        edges
+        edge_faces(&self.faces)
     }
 
     /// Unique undirected edges, sorted lexicographically.
