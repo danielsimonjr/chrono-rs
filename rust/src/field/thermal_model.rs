@@ -19,6 +19,7 @@ use super::model::{
     euler_implicit, DeformationModel, Element, Error, Implicit, NewtonReport, Stretch,
     MAX_ELEMENTS, MAX_FACTOR_ENTRIES, MAX_NODES,
 };
+use super::node_field::free_offsets;
 use crate::constrained_hht::ImplicitSettings;
 use crate::linear::CsrMatrix;
 use crate::math::Vec3;
@@ -409,18 +410,7 @@ impl ThermalModel {
     }
 
     fn offsets(&self) -> (Vec<Option<usize>>, usize) {
-        let mut size = 0;
-        let offsets = self
-            .fixed
-            .iter()
-            .map(|&fixed| {
-                (!fixed).then(|| {
-                    size += 1;
-                    size - 1
-                })
-            })
-            .collect();
-        (offsets, size)
+        free_offsets(self.fixed.iter().copied(), 1)
     }
 
     // r R + m M over the free nodes.

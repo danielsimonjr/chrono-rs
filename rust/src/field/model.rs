@@ -32,6 +32,7 @@
 use super::deformation::{
     internal_loads, internal_loads_with_data, krm, krm_with_data, Expansion, FieldElement,
 };
+use super::node_field::free_offsets;
 use super::stress::{self, StressMaterial};
 use crate::constrained_hht::ImplicitSettings;
 use crate::linear::CsrMatrix;
@@ -487,18 +488,7 @@ impl DeformationModel {
 
     // Offsets of the free nodes in the system vector.
     fn offsets(&self) -> (Vec<Option<usize>>, usize) {
-        let mut size = 0;
-        let offsets = self
-            .fixed
-            .iter()
-            .map(|&fixed| {
-                (!fixed).then(|| {
-                    size += 3;
-                    size - 3
-                })
-            })
-            .collect();
-        (offsets, size)
+        free_offsets(self.fixed.iter().copied(), 3)
     }
 
     // k K + r R + m M over the free nodes.

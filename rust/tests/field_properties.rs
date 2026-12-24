@@ -270,6 +270,11 @@ fn rejected_setters_keep_the_state() {
     assert!(m.set_density(0.).is_err());
     assert_eq!(m, before);
     assert!(m.material_a().is_none() && m.material_b().is_none() && m.viscous().is_none());
+    // ChFieldDataNONE: materials without history keep no point data; the
+    // parallel material keeps those of its parts.
+    for id in 1..=11 {
+        assert_eq!(stress_case(id).point_width(), 0, "case {id}");
+    }
     let mut v = stress_case(8);
     assert!(v.elastic_mut().is_none() && v.elastic().is_none());
     assert!(HeatLoad::Radiation {

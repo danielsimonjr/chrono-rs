@@ -16,6 +16,7 @@ pub mod deformation;
 mod electrodes;
 pub mod heat;
 pub mod model;
+pub mod node_field;
 pub mod stress;
 pub mod thermal_model;
 pub use electrodes::{electrostatics, ElectrostaticSolution};

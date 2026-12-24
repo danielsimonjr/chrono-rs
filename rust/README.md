@@ -8734,6 +8734,25 @@ compiled classes within 1e-15, natively and through WebAssembly; it also
 shows that the compiled St Venant and Neo-Hookean constructors drop their
 density argument (`compiledQuirks`).
 
+### Field data and node fields
+
+`field::node_field` holds the state of the multiphysics nodes. `FieldData`
+is ChFieldData: the generic data of N states (ChFieldDataScalar,
+ChFieldDataVector, ChFieldDataTemperature and ChFieldDataElectricPotential,
+whose temperature and potential are the velocity-level state) and
+ChFieldDataPos3D with its acceleration, node mass and collision position.
+`NodeField` is ChField: the nodes of one field with their data, `setup` of
+the system offsets (a fixed node takes an offset but no coordinates) and the
+gather, scatter, increment, residual, lumped mass and descriptor exchange of
+the system vectors, each refused with the field unchanged when a range falls
+outside its vector. `FieldNode` is ChNodeFEAfieldXYZ. The class keeps its
+nodes in an unordered map whose order changes between runs; `NodeField`
+keeps the insertion order, so a node keeps its state at other offsets. In
+JavaScript use `createNodeField`. The [field-nodes](PARITY.md) replay
+matches 265 rows of six field types exactly, natively and through
+WebAssembly, and shows that the compiled copy constructor of
+ChNodeFEAfieldXYZ drops the reference position (`FieldNode::compiled_copy`).
+
 ### Natural frequencies and transient motion
 
 Run `node modes.mjs > modes.csv` from the extracted package to compare a 36-degree-of-freedom cantilever, its first vibration mode and the analytical solution. The two-metre beam starts with a 10 mm tip displacement in the first bending mode. That initial shape excites only the retained mode. For general loads, compare results with increasing mode counts to check convergence.

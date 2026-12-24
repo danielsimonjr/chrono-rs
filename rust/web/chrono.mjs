@@ -17933,6 +17933,116 @@ export async function createFieldHeat(source) {
     };
 }
 
+// ChField and ChFieldData of the multiphysics FEA framework: the state of
+// each node in one field, with the gather and scatter of the system vectors.
+// field(kind, n) makes a field of kind "scalar" (ChFieldScalar), "vector",
+// "temperature", "potential" (ChFieldElectricPotential), "displacement"
+// (ChFieldDisplacement3D) or "generic" (ChField<ChFieldDataGeneric<n>>).
+// Nodes are integers chosen by the caller; addNode(node, reference) adds a
+// ChNodeFEAfieldXYZ at reference [x, y, z], where a displacement field
+// starts. The fields keep their nodes in insertion order (the class keeps an
+// unordered map) and live until clear(). The vector operations take and
+// return plain arrays: stateGather(offX, x, offV, v) returns {time, x, v};
+// a refused call throws and leaves the field unchanged. fieldNode(reference)
+// makes the getters of a ChNodeFEAfieldXYZ.
+export async function createNodeField(source) {
+    const wasm = await instantiate(source);
+    const kinds = { scalar: 1, vector: 2, temperature: 3, potential: 4, displacement: 5, generic: 6 };
+    const write = values => writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+    const index = v => (check(Number.isInteger(v) && v >= 0 && v <= 0xffffffff), v);
+    const list = (v, name) => (check(Array.isArray(v) && v.length <= 1 << 19 && v.every(x => typeof x === "number"), name), v);
+    return {
+        maxNodes: wasm.node_field_max_nodes(),
+        clear() { wasm.node_field_clear(); },
+        field(kind, n = 0) {
+            check(kind in kinds && Number.isInteger(n));
+            const h = wasm.node_field_create(kinds[kind], n) >>> 0;
+            check(h !== 0xffffffff, "field");
+            const set = (node, what, values) => { write(values); check(wasm.node_field_set(h, index(node), what) === 1, "node data"); };
+            const vectors = (op, offA, offB, c, nx, nv, parts) => {
+                check(Number.isFinite(c) && [nx, nv].every(Number.isInteger));
+                write(parts.flatMap((p, i) => list(p, `vector ${i}`)));
+                return geometryResult(wasm, wasm.node_field_vectors(h, op, index(offA), index(offB), c, nx, nv)).subarray(1);
+            };
+            const info = () => geometryResult(wasm, wasm.node_field_info(h));
+            const self = {
+                addNode(node, reference) {
+                    const r = reference === undefined ? [0, 0, 0] : (check(reference?.length === 3), reference);
+                    check(wasm.node_field_add_node(h, index(node), reference === undefined ? 0 : 1, ...r) === 1, "node");
+                },
+                removeNode: node => wasm.node_field_remove_node(h, index(node)) === 1,
+                isNodeAdded: node => wasm.node_field_is_node_added(h, index(node)) === 1,
+                numNodes: () => info()[0],
+                numFieldCoordsPosLevel: () => info()[1],
+                numFieldCoordsVelLevel: () => info()[2],
+                isFirstOrderField: () => info()[3] === 1,
+                numCoordsPosLevel: () => info()[4],
+                numCoordsVelLevel: () => info()[5],
+                time: () => info()[8],
+                // The nodes in the order of CreateIteratorOnNodes.
+                nodes: () => Array.from(info().slice(9)),
+                // The data of a node: {fixed, offsetPosLevel, offsetVelLevel (null
+                // before setup), state, stateDt, load, variables: {state, force},
+                // posDt2, vpos, nodeMass (null unless a displacement), dummy and
+                // value (T or V; null unless first order)}.
+                nodeData(node) {
+                    const d = geometryResult(wasm, wasm.node_field_get(h, index(node)));
+                    const n = (d.length - 12) / 5, at = k => Array.from(d.slice(3 + k * n, 3 + (k + 1) * n));
+                    const v = x => Number.isNaN(x) ? null : x;
+                    const p3 = k => Number.isNaN(d[k]) ? null : Array.from(d.slice(k, k + 3));
+                    const e = 3 + 5 * n;
+                    return { fixed: d[0] === 1, offsetPosLevel: d[1] < 0 ? null : d[1], offsetVelLevel: d[2] < 0 ? null : d[2],
+                        state: at(0), stateDt: at(1), load: at(2), variables: { state: at(3), force: at(4) },
+                        posDt2: p3(e), vpos: p3(e + 3), nodeMass: v(d[e + 6]), dummy: v(d[e + 7]), value: v(d[e + 8]) };
+                },
+                setState: (node, values) => set(node, 0, list(values)),
+                setStateDt: (node, values) => set(node, 1, list(values)),
+                setLoad: (node, values) => set(node, 2, list(values)),
+                setPos: (node, p) => set(node, 3, list(p)),
+                setPosDt: (node, p) => set(node, 4, list(p)),
+                setPosDt2: (node, p) => set(node, 5, list(p)),
+                setNodeMass: (node, m) => set(node, 6, [m]),
+                setFixed: (node, fixed) => (check(typeof fixed === "boolean"), set(node, 7, [Number(fixed)])),
+                setVariablesState: (node, q) => set(node, 8, list(q)),
+                // SetOffset_x, SetOffset_w and Setup.
+                setup(offsetX = 0, offsetW = 0) { check(wasm.node_field_setup(h, index(offsetX), index(offsetW)) === 1); },
+                update(time) { check(wasm.node_field_update(h, time) === 1, "time"); },
+                stateGather(offX, x, offV, v) {
+                    const d = vectors(1, offX, offV, 0, x.length, v.length, [x, v]);
+                    return { time: d[0], x: Array.from(d.slice(1, 1 + x.length)), v: Array.from(d.slice(1 + x.length)) };
+                },
+                stateScatter(offX, x, offV, v, time) { vectors(2, offX, offV, time, x.length, v.length, [x, v]); },
+                stateGatherAcceleration: (offA, a) => Array.from(vectors(3, offA, 0, 0, 0, a.length, [a])),
+                stateScatterAcceleration(offA, a) { vectors(4, offA, 0, 0, 0, a.length, [a]); },
+                stateIncrement: (offX, xNew, x, offV, dv) => Array.from(vectors(5, offX, offV, 0, x.length, dv.length,
+                    [(check(xNew.length === x.length), xNew), x, dv])),
+                stateGetIncrement: (offX, xNew, x, offV, dv) => Array.from(vectors(6, offX, offV, 0, x.length, dv.length,
+                    [(check(xNew.length === x.length), xNew), x, dv])),
+                loadResidualF: (off, r, c) => Array.from(vectors(7, off, 0, c, 0, r.length, [r])),
+                loadResidualMv: (off, r, w, c) => Array.from(vectors(8, off, 0, c, 0, r.length, [r, (check(w.length === r.length), w)])),
+                // Returns {md, error}.
+                loadLumpedMassMd(off, md, c) {
+                    const d = vectors(9, off, 0, c, 0, md.length, [md]);
+                    return { md: Array.from(d.slice(0, md.length)), error: d[md.length] };
+                },
+                toDescriptor(offV, v, r) { vectors(10, offV, 0, 0, 0, v.length, [v, (check(r.length === v.length), r)]); },
+                fromDescriptor: (offV, v) => Array.from(vectors(11, offV, 0, 0, 0, v.length, [v])),
+            };
+            return self;
+        },
+        // ChNodeFEAfieldXYZ after SetReferencePos(next), Relax, ForceToRest and
+        // SetFixed(true): {referencePos, isFixed, numCoordsPosLevel,
+        // supportsCheckpoint, copyReferencePos}; compiledQuirks gives the copy
+        // of the compiled copy constructor, which drops the position.
+        fieldNode(reference = [0, 0, 0], next = reference, { compiledQuirks = false } = {}) {
+            check(reference?.length === 3 && next?.length === 3 && typeof compiledQuirks === "boolean");
+            const d = geometryResult(wasm, wasm.field_node_properties(...reference, ...next, compiledQuirks));
+            return { referencePos: Array.from(d.slice(0, 3)), isFixed: d[3] === 1, numCoordsPosLevel: d[4],
+                supportsCheckpoint: d[5] === 1, copyReferencePos: Array.from(d.slice(6, 9)) };
+        },
+    };
+}
+
 // ChContactForcePhysicalSMC: the mass-independent Hooke or Hertz contact force. The composite coefficients are
 // rounded to float as in ChContactMaterialCompositeSMC. evaluate returns the force [x, y, z] in N on object 2, or
 // throws with the C++ reason ("mu_eff", "kn", "gn", "kt", "gt", "unsupported") or "not finite".

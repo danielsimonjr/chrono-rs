@@ -336,6 +336,7 @@ mod fea_step;
 mod fea_terrain;
 mod ffrf;
 mod field_heat;
+mod field_nodes;
 mod field_stress;
 mod filters;
 mod fluid;
