@@ -204,6 +204,10 @@ pub struct MultiPathAccDriver {
     distance: f64,
     throttle_threshold: f64,
     inputs: crate::driver::DriverInputs,
+    /// Time of the data log of the speed controller in s: the sum of the
+    /// advanced steps, which is the vehicle time of the C++ code when the
+    /// driver advances with the system from t = 0.
+    time: f64,
 }
 
 impl MultiPathAccDriver {
@@ -241,6 +245,7 @@ impl MultiPathAccDriver {
             min_distance: 0.,
             distance: 0.,
             throttle_threshold: 0.2,
+            time: 0.,
             inputs: Default::default(),
         };
         let ok = driver.set_desired_speed(target_speed)
@@ -361,6 +366,7 @@ impl MultiPathAccDriver {
                 self.time_gap,
                 self.min_distance,
                 self.distance,
+                self.time,
                 step,
             )?
             .clamp(-1., 1.);
@@ -379,6 +385,7 @@ impl MultiPathAccDriver {
             clutch: 0.,
         };
         (self.steering, self.speed) = (steering, speed);
+        self.time += step;
         Some(self.inputs)
     }
 
