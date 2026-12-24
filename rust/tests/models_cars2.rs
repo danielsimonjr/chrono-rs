@@ -28,13 +28,19 @@ use chrono_rs::{
         GuidanceSpec, GuidedSpec, LeafSpec, PanhardSpec, PanhardSupport, RigidAxleSpec, SingleSpec,
         SolidSpec, Spindle, StrutSpec,
     },
+    coupled::Couplings,
     driveline::{SimpleDriveline, SimpleLine},
     json::Value,
     math::Vec3,
+    physics::System,
     powertrain::ShaftPowertrainSpec,
     shaft::{checkpoint::Train, Shaft},
     tsda::ForceLaw,
-    vehicle_models,
+    vehicle_models::{
+        self,
+        wrapper::{BrakeType, EngineKind, ModelError, TireKind, VehicleModel},
+    },
+    wheeled::{ShaftVehicleSpec, VehicleSpec},
 };
 
 const CLASSES: [(&str, usize); 12] = [
@@ -760,4 +766,50 @@ fn cherokee_shaft_powertrain_reads() {
         close(*a, *x, FORCE_TOLERANCE);
         assert!(a.is_finite(), "number {i}");
     }
+}
+
+/// `jeep::Cherokee` selects its classes as the compiled wrapper does: shaft
+/// brakes for both brake types, the simple-map engine and transmission for
+/// every type, TMeasy tires for every non-rigid type, and `Cherokee_Vehicle`
+/// of `jeep.tsv`. Initialize waits for the simple-map powertrain of the
+/// wheeled vehicle (and its shaft brakes) and leaves the system unchanged.
+#[test]
+fn cherokee_selects_the_compiled_classes() {
+    let mut model = VehicleModel::new("Cherokee").unwrap();
+    let parts = model.parts().unwrap();
+    assert_eq!(parts.vehicle, "Cherokee_Vehicle");
+    assert_eq!(parts.engine, Some("Cherokee_EngineSimpleMap"));
+    assert_eq!(
+        parts.transmission,
+        Some("Cherokee_AutomaticTransmissionSimpleMap")
+    );
+    assert_eq!(parts.tire, "Cherokee_TMeasyTire");
+    model.set_tire_type(TireKind::Pac02);
+    model.set_brake_type(BrakeType::Simple);
+    model.set_engine_type(EngineKind::Shafts);
+    assert_eq!(model.parts().unwrap(), parts);
+    model.set_tire_type(TireKind::Rigid);
+    assert_eq!(model.parts().unwrap().tire, "Cherokee_RigidTire");
+    model.set_tire_type(TireKind::TMeasy);
+    let mut world = System::new(-9.81 * Vec3::Z);
+    let (mut train, mut links) = (Train::default(), Couplings::default());
+    let before = format!("{world:?}{train:?}{links:?}");
+    let error = model
+        .initialize_in(&mut world, &mut train, &mut links)
+        .err();
+    assert_eq!(
+        error,
+        Some(ModelError::Unsupported("simple-map powertrain"))
+    );
+    assert_eq!(format!("{world:?}{train:?}{links:?}"), before);
+    // The vehicle class has shaft brakes on every wheel.
+    let text = vehicle_models::json("Cherokee_Vehicle").unwrap();
+    let files = vehicle_models::input_files("Cherokee_Vehicle").unwrap();
+    let catalog = files.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    assert!(VehicleSpec::from_json(&text, &catalog).is_none());
+    let spec = ShaftVehicleSpec::from_json(&text, &catalog).unwrap();
+    assert_eq!(
+        (spec.driven.as_slice(), spec.wheelbase),
+        ([0, 1].as_slice(), 2.578)
+    );
 }

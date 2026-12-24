@@ -29,10 +29,11 @@
 //! vehicle installs simple hub brakes only), a tire step size other than the
 //! step of the system (the port
 //! tires integrate over the system step), initial wheel speeds other than
-//! zero, brake locking, and a shaft engine with a transmission without shafts
-//! or the reverse. A simple engine and transmission (`SIMPLE_MAP`, `SIMPLE`,
-//! `AUTOMATIC_SIMPLE_MAP`, `AUTOMATIC_SIMPLE_CVT`) become a
-//! [crate::wheeled::MapPowertrain] of the vehicle.
+//! zero, brake locking, and powertrains other than the shaft engine and the
+//! shaft automatic transmission (the wheeled vehicle has no simple-map
+//! powertrain). The templates of the classes that the options select, not the
+//! options, decide the powertrain and the tire model, since a wrapper may build
+//! one class for several types.
 //!
 //! Limits of this version that a model family meets when it adds its data:
 //! four wheels (the initial wheel speeds hold four values, the tire side
@@ -48,7 +49,7 @@ use crate::{
     kinematics::MovingFrame,
     math::{Frame, Quat, Vec3},
     physics::{contact_material::ContactMethod, BbContactSettings, System},
-    powertrain::{ConfiguredPowertrain, ShaftPowertrainSpec},
+    powertrain::ShaftPowertrainSpec,
     shaft::checkpoint::Train,
     vehicle_core::DriverCommands,
     wheel::{HandlingModel, Side, TMeasyModel},
@@ -591,19 +592,10 @@ impl VehicleModel {
                     template(&e)? == "EngineShafts",
                     template(&t)?.ends_with("TransmissionShafts"),
                 );
-                match shafts {
-                    (true, true) => Some(Power::Shafts(
-                        ShaftPowertrainSpec::from_json(&e, &t).ok_or(ModelError::Invalid)?,
-                    )),
-                    (false, false) => Some(Power::Map(
-                        ConfiguredPowertrain::from_json(&e, &t).ok_or(ModelError::Invalid)?,
-                    )),
-                    _ => {
-                        return Err(ModelError::Unsupported(
-                            "a shaft engine with a simple transmission or the reverse",
-                        ))
-                    }
+                if shafts != (true, true) {
+                    return Err(ModelError::Unsupported("simple-map powertrain"));
                 }
+                Some(ShaftPowertrainSpec::from_json(&e, &t).ok_or(ModelError::Invalid)?)
             }
             _ => None,
         };
@@ -621,14 +613,8 @@ impl VehicleModel {
         let (mut w, mut t, mut l) = (world.clone(), train.clone(), links.clone());
         let systems = (&mut w, &mut t, &mut l);
         let (frame, speed) = (o.init_position, o.init_fwd_vel);
-        let mut car = match power {
-            Some(Power::Map(p)) => WheeledVehicle::install_map(&spec, p, systems, frame, speed),
-            Some(Power::Shafts(p)) => {
-                WheeledVehicle::install(&spec, Some(&p), systems, frame, speed)
-            }
-            None => WheeledVehicle::install(&spec, None, systems, frame, speed),
-        }
-        .ok_or(ModelError::Invalid)?;
+        let mut car = WheeledVehicle::install(&spec, power.as_ref(), systems, frame, speed)
+            .ok_or(ModelError::Invalid)?;
         for (i, &wheel) in car.car.wheels.iter().enumerate() {
             let side = if i % 2 == 0 { Side::Left } else { Side::Right };
             let fitted = match &tire {
@@ -692,12 +678,6 @@ fn template(text: &str) -> Result<String, ModelError> {
     template.map(str::to_owned).ok_or(ModelError::Invalid)
 }
 
-/// The powertrain that `Initialize` installs.
-enum Power {
-    Shafts(ShaftPowertrainSpec),
-    Map(ConfiguredPowertrain),
-}
-
 enum Tire {
     TMeasy(TMeasyModel),
     Handling(HandlingModel),
@@ -733,7 +713,7 @@ impl ModelVehicle {
     /// vehicle refuses the inputs.
     pub fn synchronize(&mut self, driver: &DriverCommands) -> Option<()> {
         self.vehicle
-            .synchronize_powered(&mut self.world, &mut self.train, driver)
+            .synchronize(&mut self.world, &mut self.train, driver)
     }
 
     /// `Advance(step)`: one coupled step of the bodies and the shafts.

@@ -145,6 +145,15 @@ for (const [variant, element, length, velocity, force] of forces) {
 }
 assert.equal(forces.length, 168);
 
+// jeep::Cherokee builds the simple-map engine and transmission and shaft brakes, which the wheeled vehicle does not
+// install yet: the wrapper refuses it and leaves the world empty.
+{
+    const s = await createShaftCoupledSystem(module, [0, 0, -9.81]);
+    assert.throws(() => s.addVehicleModel("Cherokee", { position: [0, 0, 0.5] }), RangeError);
+    assert.throws(() => s.addVehicleModel("Cherokee", { brake: "simple", tire: "pac02" }), RangeError);
+    assert.equal(s.world.addBody(), 0);
+}
+
 const xwd = models.json("Gator_SimpleDriveline");
 assert.equal(drive.length, 17);
 for (const [k, left, right, torque, speed, tl, tr, undriven] of drive) {

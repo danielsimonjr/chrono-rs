@@ -12,7 +12,7 @@ pub use engine::EngineModel;
 pub(crate) use shafts::shaft_controls;
 pub use shafts::{ShaftPowertrain, ShaftPowertrainAssembly, ShaftPowertrainSpec};
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy)]
 pub struct SimpleEngine {
     max_torque: f64,
     max_power: f64,
@@ -56,7 +56,7 @@ pub enum DriveMode {
     Reverse,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy)]
 pub struct DriveOutput {
     pub ratio: f64,
     pub motor_speed: f64,
@@ -65,7 +65,7 @@ pub struct DriveOutput {
 }
 
 /// Continuously variable transmission. Ratio is shaft speed / motor speed.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy)]
 pub struct Cvt {
     speed_start: f64,
     ratio_start: f64,
