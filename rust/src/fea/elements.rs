@@ -5,4 +5,6 @@
 //! queries and solver hooks of the C++ classes.
 
 pub mod node;
+pub mod node_rot;
 pub use node::{FeaNode, NodeKind};
+pub use node_rot::FeaFrameNode;

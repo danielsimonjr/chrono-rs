@@ -5,8 +5,8 @@
 //! rejected call, which changes nothing). Vectors are passed as a length
 //! followed by the entries.
 use super::geometry::{index, Input, INPUT};
-use crate::fea::elements::{FeaNode, NodeKind};
-use crate::math::Vec3;
+use crate::fea::elements::{FeaFrameNode, FeaNode, NodeKind};
+use crate::math::{Frame, Quat, Vec3};
 use std::cell::RefCell;
 
 /// The most nodes of one instance.
@@ -453,6 +453,324 @@ pub extern "C" fn fea_node_read_archive(handle: u32, name_len: usize) -> bool {
             return false;
         };
         NODES.with_borrow_mut(|nodes| {
+            nodes
+                .get_mut(handle as usize)
+                .is_some_and(|n| n.read_archive(text, name).is_some())
+        })
+    })
+}
+
+thread_local! {
+    static ROT_NODES: RefCell<Vec<FeaFrameNode>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Create a ChNodeFEAxyzrot from the position and the quaternion (w, x, y, z) in `mesh_values`. Returns the handle or
+/// -1.
+#[no_mangle]
+pub extern "C" fn fea_rot_node_create() -> i32 {
+    let input = Input::take();
+    if input.len() != 7 {
+        return -1;
+    }
+    let frame = Frame::new(
+        Vec3::new(input[0], input[1], input[2]),
+        Quat::new(input[3], input[4], input[5], input[6]),
+    );
+    let Some(node) = FeaFrameNode::new(frame) else {
+        return -1;
+    };
+    ROT_NODES.with_borrow_mut(|nodes| {
+        if nodes.len() >= MAX_NODES {
+            return -1;
+        }
+        nodes.push(node);
+        (nodes.len() - 1) as i32
+    })
+}
+
+/// Remove every frame node.
+#[no_mangle]
+pub extern "C" fn fea_rot_node_clear() {
+    ROT_NODES.with_borrow_mut(Vec::clear);
+}
+
+fn quat(q: Quat) -> [f64; 4] {
+    [q.w, q.x, q.y, q.z]
+}
+
+fn rot_dump(n: &FeaFrameNode) -> Vec<f64> {
+    let mut o = Vec::new();
+    o.extend(xyz(n.pos()));
+    o.extend(quat(n.rot()));
+    o.extend(xyz(n.pos_dt()));
+    o.extend(quat(n.rot_dt()));
+    o.extend(xyz(n.pos_dt2()));
+    o.extend(quat(n.rot_dt2()));
+    o.extend(xyz(n.ang_vel_local()));
+    o.extend(xyz(n.ang_acc_local()));
+    let p = n.variables();
+    o.extend(p.state);
+    o.extend(p.force);
+    o.push(b(p.disabled));
+    o.push(n.mass());
+    o.extend(n.inertia().into_iter().flatten());
+    o.extend(xyz(n.x0().position));
+    o.extend(quat(n.x0().rotation));
+    o.extend(xyz(n.x0().position));
+    o.extend(xyz(n.force()));
+    o.extend(xyz(n.torque()));
+    o.push(b(n.is_fixed()));
+    o
+}
+
+fn apply_rot(n: &mut FeaFrameNode, op: u32, a: &mut Args) -> Option<Vec<f64>> {
+    let one = Some(vec![1.]);
+    let q4 = |a: &mut Args| Some(Quat::new(a.num()?, a.num()?, a.num()?, a.num()?));
+    let out = match op {
+        0 => Some(rot_dump(n)),
+        1 => {
+            let (ox, mut x, ov, mut v) = (a.idx()?, a.vec()?, a.idx()?, a.vec()?);
+            n.node_int_state_gather(ox, &mut x, ov, &mut v)?;
+            Some([x, v].concat())
+        }
+        2 => {
+            let (ox, x, ov, v) = (a.idx()?, a.vec()?, a.idx()?, a.vec()?);
+            n.node_int_state_scatter(ox, &x, ov, &v).and(one)
+        }
+        3 => {
+            let (o, mut s) = (a.idx()?, a.vec()?);
+            n.node_int_state_gather_acceleration(o, &mut s)?;
+            Some(s)
+        }
+        4 => {
+            let (o, s) = (a.idx()?, a.vec()?);
+            n.node_int_state_scatter_acceleration(o, &s).and(one)
+        }
+        5 | 6 | 34 => {
+            let (ox, mut xn, x, ov, mut dv) = (a.idx()?, a.vec()?, a.vec()?, a.idx()?, a.vec()?);
+            match op {
+                5 => n
+                    .node_int_state_increment(ox, &mut xn, &x, ov, &dv)
+                    .map(|_| xn),
+                34 => n
+                    .loadable_state_increment(ox, &mut xn, &x, ov, &dv)
+                    .map(|_| xn),
+                _ => n
+                    .node_int_state_get_increment(ox, &xn, &x, ov, &mut dv)
+                    .map(|_| dv),
+            }
+        }
+        7 | 8 => {
+            let (o, mut r, c) = (a.idx()?, a.vec()?, a.num()?);
+            if op == 7 {
+                n.node_int_load_residual_f(o, &mut r, c)?;
+            } else {
+                n.node_int_load_residual_f_applied(o, &mut r, c)?;
+            }
+            Some(r)
+        }
+        9 => {
+            let (o, mut r, w, c) = (a.idx()?, a.vec()?, a.vec()?, a.num()?);
+            n.node_int_load_residual_mv(o, &mut r, &w, c)?;
+            Some(r)
+        }
+        10 => {
+            let (o, mut md, mut error, c) = (a.idx()?, a.vec()?, a.num()?, a.num()?);
+            n.node_int_load_lumped_mass_md(o, &mut md, &mut error, c)?;
+            md.push(error);
+            Some(md)
+        }
+        11 => {
+            let (o, v, r) = (a.idx()?, a.vec()?, a.vec()?);
+            n.node_int_to_descriptor(o, &v, &r).and(one)
+        }
+        12 => {
+            let (o, mut v) = (a.idx()?, a.vec()?);
+            n.node_int_from_descriptor(o, &mut v)?;
+            Some(v)
+        }
+        13 => {
+            n.variables_fb_reset();
+            one
+        }
+        14 => n.variables_fb_load_forces(a.num()?).and(one),
+        15 => {
+            n.variables_qb_load_speed();
+            one
+        }
+        16 => n.variables_qb_set_speed(a.num()?).and(one),
+        17 => {
+            n.variables_fb_increment_mq();
+            one
+        }
+        18 => n.variables_qb_increment_position(a.num()?).and(one),
+        19 => {
+            n.set_fixed(a.flag()?);
+            one
+        }
+        21 => n.set_pos(a.v3()?).and(one),
+        22 => n.set_pos_dt(a.v3()?).and(one),
+        23 => n.set_pos_dt2(a.v3()?).and(one),
+        24 => n.set_mass(a.num()?).and(one),
+        25 => {
+            let m: Vec<f64> = (0..9).map(|_| a.num()).collect::<Option<_>>()?;
+            n.set_inertia([[m[0], m[1], m[2]], [m[3], m[4], m[5]], [m[6], m[7], m[8]]])
+                .and(one)
+        }
+        26 => n.set_x0(Frame::new(a.v3()?, q4(a)?)).and(one),
+        27 => n.set_force(a.v3()?).and(one),
+        28 => {
+            n.relax();
+            one
+        }
+        29 => {
+            n.force_to_rest();
+            one
+        }
+        31 => Some(vec![
+            n.num_coords_pos_level() as f64,
+            n.num_coords_vel_level() as f64,
+            n.num_coords_pos_level_active() as f64,
+            n.num_coords_vel_level_active() as f64,
+            n.loadable_num_coords_pos_level() as f64,
+            n.loadable_num_coords_vel_level() as f64,
+            n.num_field_coords() as f64,
+            n.num_sub_blocks() as f64,
+            f64::from(n.sub_block_offset(0)),
+            n.sub_block_size(0) as f64,
+            b(n.is_sub_block_active(0)),
+            n.density(),
+            b(n.is_fixed()),
+            b(n.is_all_coords_active()),
+        ]),
+        32 | 33 => {
+            let (o, mut s) = (a.idx()?, a.vec()?);
+            if op == 32 {
+                n.loadable_get_state_block_pos_level(o, &mut s)?;
+            } else {
+                n.loadable_get_state_block_vel_level(o, &mut s)?;
+            }
+            Some(s)
+        }
+        35 => {
+            let (p, mut q, f, with) = (a.v3()?, a.vec()?, a.vec()?, a.flag()?);
+            let state = a.vec()?;
+            let det = n.compute_nf(p, &mut q, &f, with.then_some(&state[..]))?;
+            q.push(det);
+            Some(q)
+        }
+        36 => n.add_accumulator().map(|i| vec![i as f64]),
+        37 => n.accumulate_wrench(a.idx()?, a.v3()?, a.v3()?).and(one),
+        38 => n.empty_accumulator(a.idx()?).and(one),
+        39 => n
+            .accumulated_wrench(a.idx()?)
+            .map(|(f, t)| [xyz(f), xyz(t)].concat()),
+        40 => {
+            n.set_index(u32::try_from(a.idx()?).ok()?);
+            one
+        }
+        41 => Some(
+            [
+                &[1.][..],
+                &n.loadable_get_variables()
+                    .iter()
+                    .map(|&d| d as f64)
+                    .collect::<Vec<_>>(),
+            ]
+            .concat(),
+        ),
+        42 => Some(
+            [
+                &[1.][..],
+                &n.inject_variables()
+                    .iter()
+                    .map(|&d| d as f64)
+                    .collect::<Vec<_>>(),
+            ]
+            .concat(),
+        ),
+        43 => {
+            let (x, w) = (u32::try_from(a.idx()?).ok()?, u32::try_from(a.idx()?).ok()?);
+            n.set_offsets(x, w);
+            one
+        }
+        44 => Some(vec![b(n.supports_checkpoint())]),
+        46 => Some(n.save_internal_state()),
+        47 => Some(vec![f64::from(n.index())]),
+        50 => n.set_rot(q4(a)?).and(one),
+        51 => n.set_rot_dt(q4(a)?).and(one),
+        52 => n.set_rot_dt2(q4(a)?).and(one),
+        53 => n.set_ang_vel_local(a.v3()?).and(one),
+        54 => n.set_ang_acc_local(a.v3()?).and(one),
+        55 => n.set_torque(a.v3()?).and(one),
+        60 => Some(vec![n.total_mass()]),
+        61 => n.set_total_mass(a.num()?).and(one),
+        62 => {
+            let (x, w) = n.offsets();
+            Some(vec![f64::from(x), f64::from(w)])
+        }
+        70 => {
+            let v = a.vec()?;
+            n.load_internal_state(&v).and(one)
+        }
+        _ => None,
+    }?;
+    a.done()?;
+    Some(out)
+}
+
+/// Run operation `op` of frame node `handle` with the arguments in `mesh_values`; as [`fea_node_op`].
+#[no_mangle]
+pub extern "C" fn fea_rot_node_op(handle: u32, op: u32) -> usize {
+    let input = Input::take();
+    ROT_NODES.with_borrow_mut(|nodes| {
+        let Some(node) = nodes.get_mut(handle as usize) else {
+            return 0;
+        };
+        let mut trial = node.clone();
+        let Some(out) = apply_rot(&mut trial, op, &mut Args(&input)) else {
+            return 0;
+        };
+        let count = input.publish_within(out, 2 * MAX_VECTOR + 1);
+        if count > 0 {
+            *node = trial;
+        }
+        count
+    })
+}
+
+/// `ArchiveOut` of frame node `handle`, as [`fea_node_archive`].
+#[no_mangle]
+pub extern "C" fn fea_rot_node_archive(handle: u32) -> usize {
+    INPUT.with_borrow_mut(|text| {
+        let Ok(name) = std::str::from_utf8(text) else {
+            return 0;
+        };
+        let Some(json) =
+            ROT_NODES.with_borrow(|nodes| nodes.get(handle as usize)?.archive_json(name))
+        else {
+            return 0;
+        };
+        *text = json.into_bytes();
+        text.len()
+    })
+}
+
+/// `ArchiveIn` of frame node `handle`, as [`fea_node_read_archive`].
+#[no_mangle]
+pub extern "C" fn fea_rot_node_read_archive(handle: u32, name_len: usize) -> bool {
+    INPUT.with_borrow(|bytes| {
+        if !(1..=64).contains(&name_len) || bytes.len() <= name_len || bytes.len() > (1 << 16) + 64
+        {
+            return false;
+        }
+        let (Ok(name), Ok(text)) = (
+            std::str::from_utf8(&bytes[..name_len]),
+            std::str::from_utf8(&bytes[name_len..]),
+        ) else {
+            return false;
+        };
+        ROT_NODES.with_borrow_mut(|nodes| {
             nodes
                 .get_mut(handle as usize)
                 .is_some_and(|n| n.read_archive(text, name).is_some())

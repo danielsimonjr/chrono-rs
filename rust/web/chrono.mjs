@@ -16368,7 +16368,143 @@ export async function createFeaNodes(source) {
                 },
             };
         },
-        clear: () => wasm.fea_node_clear(),
+        // A ChNodeFEAxyzrot at `position` with the rotation quaternion [w, x, y, z]. Its state is the position, the
+        // quaternion and their rates; velocities are the world linear velocity and the angular velocity in node axes.
+        frameNode(position, rotation) {
+            check(Array.isArray(rotation) && rotation.length === 4);
+            writeVectors(wasm, wasm.mesh_values, [...vector(position), ...rotation.map(num)]);
+            const handle = wasm.fea_rot_node_create();
+            check(handle >= 0);
+            const op = (code, args = []) => {
+                writeVectors(wasm, wasm.mesh_values, args);
+                const n = wasm.fea_rot_node_op(handle, code);
+                check(n > 0);
+                return Array.from(geometryResult(wasm, n));
+            };
+            const done = (code, args) => (op(code, args), undefined);
+            const quat = q => (check(Array.isArray(q) && q.length === 4), q.map(num));
+            const at = (from, n) => op(0).slice(from, from + n);
+            return {
+                handle,
+                // Position, rotation, their two rates, local angular velocity and acceleration, the proxy state and
+                // force, its disabled flag, mass and 9 inertia entries, X0, force, torque and the fixed flag.
+                state: () => op(0),
+                nodeIntStateGather(offX, x, offV, v) {
+                    const o = op(1, [int(offX), ...seq(x), int(offV), ...seq(v)]);
+                    return { x: o.slice(0, x.length), v: o.slice(x.length) };
+                },
+                nodeIntStateScatter: (offX, x, offV, v) => done(2, [int(offX), ...seq(x), int(offV), ...seq(v)]),
+                nodeIntStateGatherAcceleration: (off, a) => op(3, [int(off), ...seq(a)]),
+                nodeIntStateScatterAcceleration: (off, a) => done(4, [int(off), ...seq(a)]),
+                nodeIntStateIncrement: (offX, xNew, x, offV, dv) =>
+                    op(5, [int(offX), ...seq(xNew), ...seq(x), int(offV), ...seq(dv)]),
+                nodeIntStateGetIncrement: (offX, xNew, x, offV, dv) =>
+                    op(6, [int(offX), ...seq(xNew), ...seq(x), int(offV), ...seq(dv)]),
+                loadableStateIncrement: (offX, xNew, x, offV, dv) =>
+                    op(34, [int(offX), ...seq(xNew), ...seq(x), int(offV), ...seq(dv)]),
+                nodeIntLoadResidualF: (off, r, c) => op(7, [int(off), ...seq(r), num(c)]),
+                nodeIntLoadResidualFApplied: (off, r, c) => op(8, [int(off), ...seq(r), num(c)]),
+                nodeIntLoadResidualMv: (off, r, w, c) => op(9, [int(off), ...seq(r), ...seq(w), num(c)]),
+                nodeIntLoadLumpedMassMd(off, md, error, c) {
+                    const o = op(10, [int(off), ...seq(md), num(error), num(c)]);
+                    return { md: o.slice(0, md.length), error: o[md.length] };
+                },
+                nodeIntToDescriptor: (off, v, r) => done(11, [int(off), ...seq(v), ...seq(r)]),
+                nodeIntFromDescriptor: (off, v) => op(12, [int(off), ...seq(v)]),
+                variablesFbReset: () => done(13),
+                variablesFbLoadForces: (factor = 1) => done(14, [num(factor)]),
+                variablesQbLoadSpeed: () => done(15),
+                variablesQbSetSpeed: (step = 0) => done(16, [num(step)]),
+                variablesFbIncrementMq: () => done(17),
+                variablesQbIncrementPosition: step => done(18, [num(step)]),
+                setFixed: fixed => done(19, [fixed ? 1 : 0]),
+                isFixed: () => op(31)[12] === 1,
+                setPos: v => done(21, vector(v)),
+                pos: () => at(0, 3),
+                setRot: q => done(50, quat(q)),
+                rot: () => at(3, 4),
+                setPosDt: v => done(22, vector(v)),
+                posDt: () => at(7, 3),
+                setRotDt: q => done(51, quat(q)),
+                rotDt: () => at(10, 4),
+                setPosDt2: v => done(23, vector(v)),
+                posDt2: () => at(14, 3),
+                setRotDt2: q => done(52, quat(q)),
+                rotDt2: () => at(17, 4),
+                setAngVelLocal: v => done(53, vector(v)),
+                angVelLocal: () => at(21, 3),
+                setAngAccLocal: v => done(54, vector(v)),
+                angAccLocal: () => at(24, 3),
+                // The 6 degree proxy: { state, force, disabled }, then mass and 3x3 inertia rows.
+                variables() {
+                    const o = op(0);
+                    return { state: o.slice(27, 33), force: o.slice(33, 39), disabled: o[39] === 1 };
+                },
+                setMass: m => done(24, [num(m)]),
+                mass: () => at(40, 1)[0],
+                setInertia: rows => done(25, (check(Array.isArray(rows) && rows.length === 3), rows.flatMap(r => vector(r)))),
+                inertia: () => { const o = at(41, 9); return [o.slice(0, 3), o.slice(3, 6), o.slice(6)]; },
+                setX0: (position, rotation) => done(26, [...vector(position), ...quat(rotation)]),
+                x0: () => { const o = at(50, 7); return { position: o.slice(0, 3), rotation: o.slice(3) }; },
+                setForce: f => done(27, vector(f)),
+                force: () => at(60, 3),
+                setTorque: t => done(55, vector(t)),
+                torque: () => at(63, 3),
+                relax: () => done(28),
+                forceToRest: () => done(29),
+                // The same counts as node(kind).counts().
+                counts() {
+                    const c = op(31);
+                    const names = ["numCoordsPosLevel", "numCoordsVelLevel", "numCoordsPosLevelActive",
+                        "numCoordsVelLevelActive", "loadableNumCoordsPosLevel", "loadableNumCoordsVelLevel",
+                        "numFieldCoords", "numSubBlocks", "subBlockOffset", "subBlockSize", "isSubBlockActive",
+                        "density", "fixed", "isAllCoordsActive"];
+                    return Object.fromEntries(names.map((n, i) => [n, c[i]]));
+                },
+                loadableGetStateBlockPosLevel: (off, s) => op(32, [int(off), ...seq(s)]),
+                loadableGetStateBlockVelLevel: (off, s) => op(33, [int(off), ...seq(s)]),
+                // ComputeNF at a point (unused) of world force and torque F; `state` is an optional 7 value
+                // position and quaternion that replaces the own rotation.
+                computeNF(point, qi, f, state) {
+                    const o = op(35, [...vector(point), ...seq(qi), ...seq(f), state ? 1 : 0, ...seq(state ?? [])]);
+                    return { qi: o.slice(0, qi.length), detJ: o[qi.length] };
+                },
+                addAccumulator: () => op(36)[0],
+                // A world force and a torque in node axes.
+                accumulateWrench: (idx, force, torque = [0, 0, 0]) => done(37, [int(idx), ...vector(force), ...vector(torque)]),
+                emptyAccumulator: idx => done(38, [int(idx)]),
+                accumulatedWrench(idx) {
+                    const o = op(39, [int(idx)]);
+                    return { force: o.slice(0, 3), torque: o.slice(3) };
+                },
+                setIndex: i => done(40, [int(i)]),
+                index: () => op(47)[0],
+                setOffsets: (offX, offW) => done(43, [int(offX), int(offW)]),
+                offsets: () => op(62),
+                setTotalMass: m => done(61, [num(m)]),
+                totalMass: () => op(60)[0],
+                injectVariables: () => op(42).slice(1),
+                loadableGetVariables: () => op(41).slice(1),
+                supportsCheckpoint: () => op(44)[0] === 1,
+                saveInternalState: () => op(46),
+                loadInternalState: values => done(70, seq(values)),
+                archiveJSON(name = "node") {
+                    check(typeof name === "string" && name.length > 0 && name.length <= 64);
+                    writeText(wasm, name);
+                    const n = wasm.fea_rot_node_archive(handle);
+                    check(n > 0);
+                    return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, n));
+                },
+                readArchive(text, name = "node") {
+                    check(typeof name === "string" && name.length > 0 && name.length <= 64);
+                    check(typeof text === "string" && text.length > 0 && text.length <= 65536);
+                    const bytes = new TextEncoder().encode(name);
+                    writeText(wasm, name + text);
+                    check(wasm.fea_rot_node_read_archive(handle, bytes.length));
+                },
+            };
+        },
+        clear: () => (wasm.fea_node_clear(), wasm.fea_rot_node_clear()),
         memoryBytes: () => wasm.memory.buffer.byteLength,
     };
 }
