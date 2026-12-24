@@ -16914,6 +16914,175 @@ export async function createFeaContactSurface(source, { kind, compiledQuirks = f
     };
 }
 
+// FEA node links (fea::contact::link) over one state of node positions, slopes and body coordinate systems:
+// ChLinkNodeFrame, ChLinkNodeFrameGeneric, ChLinkNodeSlopeFrame, ChLinkNodeNode and ChLinkNodeFace. setState takes
+// { nodes: [[x, y, z]], slopes: [[x, y, z]] (zero for nodes without a slope), bodies: [{ pos, rot: [w, x, y, z] }] }
+// and keeps the links. A reaction is the multiplier vector of IntStateScatterReactions. A Coordsys is
+// { pos, rot: [w, x, y, z] }; a wrench is { force, torque }. compiledQuirks of a face link gives the compiled sign
+// of GetReactionOnTriangle.
+const FEA_LINK_KINDS = ["nodeFrame", "nodeFrameGeneric", "nodeSlopeFrame", "nodeNode", "nodeFace"];
+export async function createFeaLinks(source) {
+    const wasm = await instantiate(source);
+    wasm.fea_link_clear();
+    const index = i => (check(Number.isInteger(i) && i >= 0 && i <= 0xffffffff), i);
+    const bit = b => (check(typeof b === "boolean"), b);
+    const quat = q => (check(q?.length === 4 && Array.from(q).every(Number.isFinite)), Array.from(q));
+    const csysValues = c => (check(c && typeof c === "object"), [...vector(c.pos), ...quat(c.rot)]);
+    const v3 = (d, k) => Array.from(d.slice(k, k + 3));
+    const csysAt = (d, k) => ({ pos: v3(d, k), rot: Array.from(d.slice(k + 3, k + 7)) });
+    const wrenchAt = (d, k) => ({ force: v3(d, k), torque: v3(d, k + 3) });
+    const kinds = { xyz: 0, xyzrot: 1 };
+    const kindCode = k => (check(k in kinds), kinds[k]);
+    const link = (i, kind) => {
+        const query = () => {
+            const d = geometryResult(wasm, wasm.fea_link_query(i));
+            const id = x => x === -1 ? null : x;
+            const ready = d[25] === 1;
+            return {
+                constraints: d[1], affected: d[2] === -1 ? null : d[2], ids: Array.from(d.slice(3, 8), id),
+                toggles: Array.from(d.slice(8, 11)), csys: csysAt(d, 11), direction: v3(d, 18), face: Array.from(d.slice(21, 25)),
+                ready, violation: Array.from(d.slice(27, 27 + d[26])), frames: [csysAt(d, 30), csysAt(d, 37)],
+                reactions: [v3(d, 44), v3(d, 47)], wrenches: [wrenchAt(d, 50), wrenchAt(d, 56)],
+                gathered: Array.from(d.slice(63, 63 + d[62])),
+            };
+        };
+        const rx = q => ({ node: q.reactions[0], body: q.reactions[1], r1: q.wrenches[0], r2: q.wrenches[1] });
+        const stateful = pick => () => {
+            const q = query();
+            check(q.ready);
+            return pick(q);
+        };
+        const initialize = (op, values) => {
+            writeVectors(wasm, wasm.mesh_values, values);
+            check(wasm.fea_link_initialize(i, op));
+        };
+        const set = (what, values) => {
+            writeVectors(wasm, wasm.mesh_values, values);
+            check(wasm.fea_link_set(i, what));
+        };
+        const optional = p => p == null ? [0, 0, 0, 0] : [1, ...vector(p)];
+        const common = {
+            kind,
+            numConstraintsBilateral: () => query().constraints,
+            numAffectedCoords: () => query().affected,
+            stateScatterReactions(l) {
+                check((Array.isArray(l) || ArrayBuffer.isView(l)) && l.length > 0);
+                set(9, Array.from(l));
+            },
+            stateGatherReactions: () => query().gathered,
+        };
+        if (kind === "nodeFrame" || kind === "nodeFrameGeneric") return {
+            ...common,
+            initialize(node, body, pos = null) {
+                initialize(0, [index(node), index(body), ...optional(pos)]);
+            },
+            initializeCsys(node, body, csysAbs) {
+                initialize(1, [index(node), index(body), ...csysValues(csysAbs)]);
+            },
+            constrainedNode: () => query().ids[0],
+            constrainedBodyFrame: () => query().ids[4],
+            attachPosition: () => query().csys.pos,
+            attachReference: () => query().csys,
+            setAttachPositionInBodyCoords: p => set(0, vector(p)),
+            setAttachPositionInAbsoluteCoords: p => set(1, vector(p)),
+            setAttachReferenceInBodyCoords: c => set(2, csysValues(c)),
+            setAttachReferenceInAbsoluteCoords: c => set(3, csysValues(c)),
+            isConstrainedX: () => query().toggles[0] === 1,
+            isConstrainedY: () => query().toggles[1] === 1,
+            isConstrainedZ: () => query().toggles[2] === 1,
+            setConstrainedCoords: (x, y, z) => set(4, [bit(x), bit(y), bit(z)].map(Number)),
+            constraintViolation: stateful(q => q.violation),
+            frameNodeAbs: stateful(q => q.frames[0]),
+            reactionOnNode: () => rx(query()).node,
+            reactionOnBody: () => rx(query()).body,
+            reaction1: () => rx(query()).r1,
+            reaction2: () => rx(query()).r2,
+        };
+        if (kind === "nodeSlopeFrame") return {
+            ...common,
+            initialize(node, body, dir = null) {
+                initialize(0, [index(node), index(body), ...optional(dir)]);
+            },
+            constrainedNode: () => query().ids[0],
+            constrainedBodyFrame: () => query().ids[4],
+            direction: () => query().direction,
+            attachReference: () => query().csys,
+            setDirectionInBodyCoords: d => set(5, vector(d)),
+            setDirectionInAbsoluteCoords: d => set(6, vector(d)),
+            constraintViolation: stateful(q => q.violation),
+            frameNodeAbs: stateful(q => q.frames[0]),
+            reactionOnNode: stateful(q => q.reactions[0]),
+            reactionOnBody: stateful(q => q.reactions[1]),
+            reaction1: stateful(q => q.wrenches[0]),
+            reaction2: stateful(q => q.wrenches[1]),
+        };
+        if (kind === "nodeNode") return {
+            ...common,
+            initialize(node1, node2) {
+                initialize(0, [index(node1), index(node2)]);
+            },
+            node1: () => query().ids[0],
+            node2: () => query().ids[1],
+            constraintViolation: stateful(q => q.violation),
+            frameNode1Abs: stateful(q => q.frames[0]),
+            frameNode2Abs: stateful(q => q.frames[1]),
+            reactionOnNode1: () => rx(query()).node,
+            reactionOnNode2: () => rx(query()).body,
+            reaction1: () => rx(query()).r1,
+            reaction2: () => rx(query()).r2,
+        };
+        return {
+            ...common,
+            // point and triangle: { node, kind: "xyz" | "xyzrot" } and { nodes: [n1, n2, n3], kind }.
+            initialize(point, triangle) {
+                check(point && triangle && triangle.nodes?.length === 3);
+                initialize(0, [index(point.node), kindCode(point.kind), ...triangle.nodes.map(index), kindCode(triangle.kind)]);
+            },
+            point() {
+                const q = query();
+                return q.ids[0] === null ? null : { node: q.ids[0], kind: q.toggles[0] === 0 ? "xyz" : "xyzrot" };
+            },
+            triangle() {
+                const q = query();
+                return q.ids[1] === null ? null : { nodes: q.ids.slice(1, 4), kind: q.toggles[1] === 0 ? "xyz" : "xyzrot" };
+            },
+            areaCoords: () => query().face.slice(0, 2),
+            setAreaCoords: (s2, s3) => set(7, [s2, s3]),
+            offset: () => query().face[2],
+            setOffset: d => set(8, [d]),
+            compiledQuirks: () => query().face[3] === 1,
+            setCompiledQuirks: on => set(10, [Number(bit(on))]),
+            frameNodeAbs: stateful(q => q.frames[0]),
+            reactionOnNode: () => rx(query()).node,
+            reactionOnTriangle: () => rx(query()).body,
+            reaction1: stateful(q => q.wrenches[0]),
+            reaction2: () => rx(query()).r2,
+        };
+    };
+    const make = (code, a, b, c) => {
+        const n = wasm.fea_link_new(code, a, b, c);
+        check(n > 0);
+        return link(n - 1, FEA_LINK_KINDS[code]);
+    };
+    return {
+        setState({ nodes, slopes = null, bodies = [] }) {
+            check(Array.isArray(nodes) && Array.isArray(bodies) && (slopes === null || slopes.length === nodes.length));
+            const values = nodes.flatMap((p, k) => [...vector(p), ...(slopes ? vector(slopes[k]) : [0, 0, 0])]);
+            writeVectors(wasm, wasm.mesh_values, [...values, ...bodies.flatMap(csysValues)]);
+            check(wasm.fea_link_state(nodes.length, bodies.length));
+        },
+        addNodeFrame: () => make(0, false, false, false),
+        addNodeFrameGeneric: (x = true, y = true, z = true) => make(1, bit(x), bit(y), bit(z)),
+        addNodeSlopeFrame: () => make(2, false, false, false),
+        addNodeNode: () => make(3, false, false, false),
+        addNodeFace: ({ compiledQuirks = false } = {}) => make(4, bit(compiledQuirks), false, false),
+        linkCount: () => wasm.fea_link_count(),
+        maxLinks: () => wasm.fea_link_max(),
+        kinds: FEA_LINK_KINDS,
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
 // One ChMesh with every node type and rigid bodies (fea::step): xyz, xyzD, xyzDD and xyzrot nodes, bodies (xyzrot
 // nodes with a mass), ChElementTetraCorot_4, ChElementShellANCF_3423, ChElementShellANCF_3833 and
 // ChElementShellReissner4, the links ChLinkNodeFrame, ChLinkNodeSlopeFrame and ChLinkMateFix, advanced by

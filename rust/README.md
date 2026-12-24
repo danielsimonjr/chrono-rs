@@ -7046,6 +7046,27 @@ shared edge; `addAllNodes` and `addNodesFromNodeSet` add cloud nodes in the coll
 `disableSelfCollisions`. `outputSimpleMesh` exports the faces as an indexed mesh. The replay `fea_contact_surfaces`
 matches these against the compiled surfaces.
 
+### FEA node links
+
+`createFeaLinks` keeps one state (node positions, slopes of xyzD nodes, body coordinate systems) and the link values
+of ChLinkNodeFrame, ChLinkNodeFrameGeneric, ChLinkNodeSlopeFrame, ChLinkNodeNode and ChLinkNodeFace: what each link
+joins, its attachment, direction, area coordinates and offset, its constraint violation and link frames, and the
+reactions from the multipliers that a solver gives to `stateScatterReactions`.
+
+```js
+const links = await createFeaLinks(wasm);
+links.setState({ nodes: [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0.2, 0.2, 0.5]], bodies: [{ pos: [0, 0, 0], rot: [1, 0, 0, 0] }] });
+const face = links.addNodeFace();
+face.initialize({ node: 3, kind: "xyz" }, { nodes: [0, 1, 2], kind: "xyz" });
+face.areaCoords(); // [0.2, 0.2], with face.offset() 0.5
+face.stateScatterReactions([1, 0, 0]);
+face.reactionOnNode(); // [-1, 0, 0]
+```
+
+The Rust types are in `fea::contact::link`. The replay `fea_node_links` matches the compiled links with a largest error of 3.3e-16. The
+reaction on the triangle of a face link is `+m_react`, opposite to the reaction on the node; `compiledQuirks: true`
+gives the compiled `-m_react`, the sign of the node.
+
 ### Bullet contact points on deformable triangles
 
 For two disjoint sets of XYZ nodes, recompute the contacts before each step.

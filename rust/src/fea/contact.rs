@@ -26,6 +26,7 @@
 //!   ContactComputeQ writes the force on the second node at offset 3, where the
 //!   torque of the first node then replaces it (ChContactSurfaceSegmentSet.cpp:286-291).
 
+pub mod link;
 pub mod surface;
 
 use crate::math::{Coordsys, Quat, Vec3};
@@ -261,31 +262,29 @@ fn normalized(v: Vec3) -> Vec3 {
     }
 }
 
-/// `utils::PointTrianglePlaneDistance` as compiled: the barycentric weights of
-/// vertices 2 and 3 of the projection of `b` on the plane, or (-1, -1) for a
-/// triangle with a cross product shorter than 1e-10.
-pub fn triangle_plane_uv(b: Vec3, a1: Vec3, a2: Vec3, a3: Vec3) -> (f64, f64) {
-    let dx = a2 - a1;
-    let dy = a3 - a1;
-    let normal = dx.cross(dy);
+/// `utils::PointTrianglePlaneDistance` as compiled: the signed distance of
+/// `b` from the plane of the triangle, along the unit normal of
+/// (a2 - a1) x (a3 - a1), and the barycentric weights of vertices 2 and 3 of
+/// the projection of `b` on that plane. `None` for a triangle with a cross
+/// product shorter than 1e-10, where the compiled function returns
+/// `DBL_MAX` and (-1, -1).
+pub fn triangle_plane_distance(b: Vec3, a1: Vec3, a2: Vec3, a3: Vec3) -> Option<(f64, f64, f64)> {
+    let normal = (a2 - a1).cross(a3 - a1);
     let n_len = length(normal);
     if n_len < 1e-10 {
-        return (-1., -1.);
+        return None;
     }
+    // ChVector3::operator/(Real) multiplies by the reciprocal.
     let normal = normal * (1. / n_len);
     let distance = (b - a1).dot(normal);
-    let projected = b - normal * distance;
-    let wp = projected - a1;
-    let d00 = dx.dot(dx);
-    let d01 = dx.dot(dy);
-    let d11 = dy.dot(dy);
-    let d20 = wp.dot(dx);
-    let d21 = wp.dot(dy);
-    let denom = d00 * d11 - d01 * d01;
-    (
-        (d11 * d20 - d01 * d21) / denom,
-        (d00 * d21 - d01 * d20) / denom,
-    )
+    let [u, v] = crate::geometry::triangle_uv([a1, a2, a3], b - normal * distance);
+    Some((distance, u, v))
+}
+
+/// The barycentric weights of [`triangle_plane_distance`], or (-1, -1) for a
+/// degenerate triangle, as the compiled function leaves them.
+pub fn triangle_plane_uv(b: Vec3, a1: Vec3, a2: Vec3, a3: Vec3) -> (f64, f64) {
+    triangle_plane_distance(b, a1, a2, a3).map_or((-1., -1.), |(_, u, v)| (u, v))
 }
 
 impl<'a> Contactable<'a> {
