@@ -44,7 +44,13 @@ Measured by a scratch edit of the line, the test run, and a restore:
   and tightens the bound from 1.3 · 64 ulps of max(|F|, 1 N) to 1.3 · 16 ulps of max |F| (largest force 0.17 N;
   measured error 7.22e-7, about 2 ulps). Caught now.
 
-Still uncaught (listed, not fixed):
+A second run in a scratch copy (`git archive HEAD`, own target directory) broke one coefficient per part; the
+named test failed for each: the shear modulus of `KirchhoffElasticity::orthotropic_isotropic`
+(shell_material.rs:272, fea_kirchhoff), a row of the orthotropic layer rotation (shell_material.rs:75,
+fea_kirchhoff), the sign of the xyzrot gyroscopic torque (node_rot.rs:504, fea_node_rot), the Lamé parameter
+(continuum.rs:150, fea_continuum), the sign of the BST bending moment sum (shell_bst.rs, fea_shell_bst).
+
+Still uncaught (listed from reading, not from a run; not fixed):
 - Equivalent or near-equivalent mutants: `continuum.rs:407` (`>` to `>=` in the Von Mises flow gives a zero factor
   on the surface), `continuum.rs:707` (`<= 0.` to `< 0.`: an exact zero of the Drucker-Prager yield function cannot
   be built from the fixture constants, whose moduli are not binary-exact), `node_rot.rs:72` transposed `mat_vec`
@@ -81,6 +87,32 @@ Still uncaught (listed, not fixed):
   reproduces R = 0; there is no option for a damped BST.
 - Claim of the author that is NOT a C++ defect: "ChMaterialShellKirchhoff.cpp:387 E_const from the first layer
   only" is the documented behaviour (header line 342). Fixed in the port (defect 5).
+
+## Defects seen and not fixed (open, with input)
+
+- rust/src/wasm/fea_node.rs (op dispatcher, 405-421 and 724-740): an accepted call with an empty result reads
+  as a refusal and the input is lost. Input: `fea_node_op(h, 3)` on an xyzP handle with `mesh_values = [0, 0]`;
+  result 0. Right: a nonzero count (the BST exports got a leading 0 marker in 3ddf24e0; the node exports did not).
+- rust/src/fea/elements/node.rs: accepted calls can make the state infinite or NaN, after which the archive
+  refuses (C++ writes it). Input (Wasm): `fea_node_create(0)` with [0,0,0]; op 11 `[0,3,1e308,0,0,3,0,0,0]`;
+  op 18 `[10]`: pos.x = inf, then `fea_node_archive` returns 0. Right: refuse the increment that leaves a
+  non-finite state, or write the archive.
+- rust/src/fea/elements/node_rot.rs:260 `x0_ref()` and Wasm op 25 of the frame node take any inertia (asymmetric,
+  singular) and a reference frame without the finite check of the other setters.
+- rust/src/fea/elements/continuum.rs:405-413: a Von Mises material with a negative elastic yield (accepted by
+  `set_elastic_yield`) and a zero strain publishes NaN flow (0/0). C++ gives the same NaN; the port should refuse
+  the negative yield or the result.
+- Limits not tested at the largest accepted size and one above: the 64-byte archive name (tested only at 65),
+  `MAX_NODES` and `MAX_VECTOR` of `wasm/fea_node.rs`, the 64 accumulators of a node.
+- rust/src/tire_fea.rs:38-43 (not owned by an open branch; not fixed for lack of budget): the default damps each
+  Reissner layer with its own stiffness. ChMaterialShellReissner.h:400 states "its [E] stiffness matrix will be
+  fetched just once for all", as the Kirchhoff header does (the port of that one was corrected in 8784fe56). The
+  tire module reads h:385 ("damping is proportional to stiffness") as the documentation instead. Input: a shared
+  ChDampingReissnerRayleigh on two layers of different bounds. Compiled and h:400: beta E(first layer) on both.
+  The lead should decide one reading for both shell families.
+- ChNodeFEAxyzDD.cpp:112-114 (slope 1 fixed, slope 2 free writes at the next node's offsets) is reproduced with no
+  compiled_quirks switch. The header does not document the offsets, so it is no contradiction of the
+  documentation; it is a write outside the node's block, which a caller with a dense state vector does not see.
 
 ## Differences from the C++ that stay (deliberate refusals; behaviour changes)
 
@@ -145,7 +177,11 @@ constructors of ChMaterialFEA.h. The audit generator decides which declarations 
 Headers that the lane touched: 574 open before the lane, 0 after (author's counts, confirmed by
 `check-parity.mjs --open src/chrono/fea`: none of ChNodeFEAbase, xyz, xyzD, xyzDD, xyzDDD, xyzP, curv, xyzrot,
 ChMaterialShellKirchhoff, ChMaterialFEA, ChElementShellBST, ChElementBase, ChElementGeneric, ChElementShell,
-ChContinuumMaterial is listed). The review changes no open count (the audit corrections were of closed rows).
+ChContinuumMaterial was listed after the author's work). The review reopened 7 rows that were closed without a
+Rust item (2d457619): ChContinuumMaterial.h 36, 46, 47 (the standalone base and its density-only archive), 180, 233
+(default arguments), 107 (mutable matrix reference), and the JavaScript cell of ChMaterialFEA.h 33 (GetDensity).
+After the review: ChContinuumMaterial.h 6 open, ChMaterialFEA.h 1 open, the other touched headers 0. Totals:
+7855 open before the reopening (after the merge of port-chain), 7862 after.
 
 Rows of the lane scope that stay open (by header, all in src/chrono/fea), and what each waits for:
 - ChBeamSectionCosserat.h 75 (constructors, getters and setters of the simple, advanced and FPM elasticities,
@@ -193,17 +229,50 @@ elasticity and damping laws; a damped BST.
   order ≥ 2; right result: the integrand at (Ulroots[iu], Vlroots[iv], Wlroots[iw]). A C++ defect: needs the
   documented default and a compiled_quirks option in that lane's port.
 
-## Gates
+## Corrections to the brief
 
-See the "Last gate" section below; it is filled from `/tmp/lane/final/summary.log`.
+- The n/a reason of `ChElementShellBST.h.tsv:55 ComputeInternalJacobians` ("declared, defined nowhere; a call
+  does not link") is not in the list of valid reasons, but no port is possible. The list should name a
+  declaration without a definition.
+- The base 996c31b0 named by the brief is the newest port-chain; the author had merged an older port-chain
+  (9d484bc4). Both are now in the branch.
+- The lane scope (Cosserat and Euler sections, Reissner materials, FFRF) is larger than what the author ported;
+  the review did not port these classes (see "Open rows").
+
+## Gates (at 2d457619; port-chain 996c31b0 merged; no source change after it)
+
+After the last review push (2d457619) the lead merged 16fa8461 (physics-items and fea-contact) into
+rust-fea-elements at 0f4e8162. The gates below ran at 2d457619, not at 0f4e8162; the merged head was not run.
+
+- `cargo clippy --locked --all-targets -- -D warnings`: exit 0. `--target wasm32-unknown-unknown`: exit 0.
+- `RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps`: exit 0.
+- `cargo build --locked --release --target wasm32-unknown-unknown` (LTO): exit 0; the five lane replays through it:
+  fea_nodes 733 rows, error 0; fea_node_rot 98 rows, 2.22e-16; fea_kirchhoff 124 rows, 3.33e-16 closed and
+  3.78e-8 differences; fea_shell_bst 36 blocks, 2.84e-15, stiffness 7.22e-7; fea_continuum 36 rows, 7.48e-20.
+- `cargo test --locked --no-fail-fast`: 6302 passed, 3 failed, 1 ignored. Failures, none of this lane:
+  `rounded_solids` archives_retain_authored_sweep_and_reject_invalid_dimensions and `terrain_fea`
+  fea_terrain_matches_the_compiled_class (both owned by rust-stack-green: "rounded_solids archive check",
+  "terrain_fea step"); `vehicle_cosim_wheeled` the_node_runs_as_the_compiled_node_through_its_messages, "case 1
+  before braking: error 2.23e-1 above 2.1e-1" (known, LEAD.md). `wheeled_sync` passed in this run.
+- `bash rust/check-portable.sh`: "Offline native and Wasm builds passed, with no Cargo dependencies or Wasm
+  imports."
+- `sh rust/package.sh --runtime`: exit 0. `sh rust/check-wasm.sh dist-runtime`: "Standalone Wasm runtime passed",
+  "WebAssembly simulation checks passed", then the replays until `terrain_fea.mjs:62` ("scene 2 step 2 node 13",
+  the same terrain_fea defect), where it stops; the script still returned 0. The replays after terrain_fea in its
+  order were not run by it (the five lane replays were run separately above).
+- `node rust/web/test.mjs`: "WebAssembly simulation checks passed". `node rust/tests/boundary_fuzz.mjs`:
+  "0 defects" (after all review fixes).
+- `node rust/check-parity.mjs`: passes; 7862 open, 3451 not applicable, 19552 closed.
+- The 222 commands of the "Prepare standalone package" step were not run one by one: no package script calls a
+  lane function (`grep` of rust/web, rust/examples and the step for createFeaNodes, createKirchhoffMaterials,
+  createShellBst, createContinuumMaterials and the fea::elements paths finds only rust/web/chrono.mjs itself).
 
 ## What I did not read or run
 
 - I did not read every line of the 13 600 inserted lines myself: three read-only review passes (nodes;
   Kirchhoff, BST and element base; continuum and audits) read the source beside the C++ in parallel, and I
   checked each reported defect in the code before fixing it. The tables were sampled, not read.
-- Not run: the 222 commands of the "Prepare standalone package" step one by one (none of its scripts calls a
-  function of this lane); `rust/tests/boundary_fuzz.mjs` after the fixes; the full suite before the last merge.
 - Not checked: the Reissner shell material numbers (no Reissner work in this lane), FFRF and the beam sections
   (not ported), the second BST in `shell.rs` against `ShellBst`.
-- Mutation testing covered the functions named above, not every ported function.
+- Mutation testing covered only the mutants named in this report. The "Still uncaught" list is from reading,
+  not from a run.

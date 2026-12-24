@@ -68,6 +68,8 @@ reproduced: the unset density of the ChMaterialFEA default constructor (the port
   continuum constructors.
 - User-defined Kirchhoff elasticity and damping laws, and a damped BST element.
 
-The headers that the lane ports have no open audit row (574 rows closed).
+The lane closes 567 audit rows. Seven rows stay open in the ported headers: the standalone ChContinuumMaterial
+base with its archive (3), the default arguments of the plastic continuum constructors (2), the mutable
+stress-strain matrix reference (1) and the JavaScript density of ChMaterialFEA (1).
 
 junior chain run: no. Independent review with a fresh context instead.
