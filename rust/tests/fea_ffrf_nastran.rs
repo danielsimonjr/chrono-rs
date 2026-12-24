@@ -2,7 +2,9 @@
 //! fea-ffrf-nastran.{bdf,f06,op4,csv,txt} (src/tests/rust/fea-ffrf-nastran.sh). The malformed variants are rebuilt
 //! here with the edits of the generator.
 use chrono_rs::ffrf::{
-    nastran::{NastranFile, NastranLoader, NastranModel, MAX_OP4_BYTES, MAX_TEXT_BYTES},
+    nastran::{
+        NastranFile, NastranLoader, NastranModel, MAX_OP4_BYTES, MAX_OP4_ENTRIES, MAX_TEXT_BYTES,
+    },
     reduction::{Reduction, Triplets},
 };
 
@@ -522,4 +524,52 @@ fn reads_a_file_at_the_size_limit_and_refuses_one_above() {
         .contains("above the limit"));
     bdf.clear();
     assert!(load(&bdf, OP4, F06).unwrap_err().contains("no BEGIN BULK"));
+}
+
+/// A dense OUTPUT4 matrix `KGG` of size n: one column record per column, the first `nonzero` values in column order
+/// are 1 and the rest 0.
+fn dense_kgg(n: usize, nonzero: usize) -> Vec<u8> {
+    fn record(out: &mut Vec<u8>, body: &[u8]) {
+        let size = (body.len() as i32).to_le_bytes();
+        out.extend_from_slice(&size);
+        out.extend_from_slice(body);
+        out.extend_from_slice(&size);
+    }
+    let int = |v: usize| (v as i32).to_le_bytes();
+    let mut out = Vec::new();
+    let mut head = [int(n), int(n), int(1), int(2)].concat();
+    head.extend_from_slice(b"KGG     ");
+    record(&mut out, &head);
+    for col in 0..n {
+        let mut body = [int(col + 1), int(1), int(2 * n)].concat();
+        for row in 0..n {
+            let value: f64 = if col * n + row < nonzero { 1. } else { 0. };
+            body.extend_from_slice(&value.to_le_bytes());
+        }
+        record(&mut out, &body);
+    }
+    record(&mut out, &[int(n + 1), int(1), int(0)].concat());
+    out
+}
+
+/// The OUTPUT4 reader stores at most MAX_OP4_ENTRIES nonzero entries over all its matrices, so that a file within the
+/// byte limit cannot make the sparse maps outgrow the memory of a WebAssembly instance (about 30 bytes per stored
+/// entry; a 32 MiB file of nonzero doubles holds four million). The cap still admits the dense translational K and M
+/// of the largest model of the reduction (2 x 512^2 = 2^19).
+#[test]
+fn bounds_the_stored_output4_entries() {
+    assert_eq!(MAX_OP4_ENTRIES, 2 * 512 * 512);
+    let n = 1024;
+    // At the cap the file is read; it then lacks MGG.
+    let at = dense_kgg(n, MAX_OP4_ENTRIES);
+    assert!(at.len() <= MAX_OP4_BYTES);
+    assert_eq!(
+        load(BDF, &at, F06).unwrap_err(),
+        "OUTPUT4 file v.op4 lacks KGG or MGG; export both (OUTPUT4 KGG,MGG,,,//-1/21)"
+    );
+    let above = dense_kgg(n, MAX_OP4_ENTRIES + 1);
+    assert_eq!(
+        load(BDF, &above, F06).unwrap_err(),
+        format!("OUTPUT4 file v.op4 has more than {MAX_OP4_ENTRIES} nonzero entries, above the limit of this port")
+    );
 }

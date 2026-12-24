@@ -14,6 +14,10 @@ use std::collections::BTreeMap;
 pub const MAX_TEXT_BYTES: usize = 8 << 20;
 /// Largest OUTPUT4 file this port reads, in bytes.
 pub const MAX_OP4_BYTES: usize = 32 << 20;
+/// Largest number of nonzero entries this port stores over all matrices of one OUTPUT4 file: the dense translational
+/// stiffness and mass of the largest model of the reduction, 2 x 512^2. A sparse map entry takes about 30 bytes, so
+/// without this cap a file within [MAX_OP4_BYTES] could hold four million of them and outgrow a WebAssembly instance.
+pub const MAX_OP4_ENTRIES: usize = 1 << 19;
 
 fn fail<T>(text: impl Into<String>) -> Result<T, ReductionError> {
     Err(ReductionError(text.into()))
@@ -287,6 +291,8 @@ struct Matrix {
 fn read_output4(file: NastranFile) -> Result<BTreeMap<String, Matrix>, ReductionError> {
     let mut matrices = BTreeMap::new();
     let mut at = 0;
+    // Nonzero entries stored over all matrices, at most MAX_OP4_ENTRIES.
+    let mut stored = 0;
     while let Some(record) = read_record(file.bytes, &mut at, file.name)? {
         if record.len() != 24 {
             return fail(format!(
@@ -333,9 +339,21 @@ fn read_output4(file: NastranFile) -> Result<BTreeMap<String, Matrix>, Reduction
                     ));
                 }
                 if value != 0. {
-                    *entries
-                        .entry((first as usize + i, col as usize - 1))
-                        .or_insert(0.) += value;
+                    match entries.entry((first as usize + i, col as usize - 1)) {
+                        std::collections::btree_map::Entry::Occupied(mut e) => {
+                            *e.get_mut() += value
+                        }
+                        std::collections::btree_map::Entry::Vacant(e) => {
+                            if stored == MAX_OP4_ENTRIES {
+                                return fail(format!(
+                                    "OUTPUT4 file {} has more than {MAX_OP4_ENTRIES} nonzero entries, above the limit of this port",
+                                    file.name
+                                ));
+                            }
+                            stored += 1;
+                            e.insert(value);
+                        }
+                    }
                 }
             }
         }
