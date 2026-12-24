@@ -3107,6 +3107,8 @@ mod explicit;
 mod failure;
 mod implicit;
 pub use failure::StepFailure;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use implicit::JACOBIAN_UPDATES;
 pub use implicit::{ImplicitStepper, MAX_STEP_SOLVES};
 mod matrices;
 pub use matrices::{MatrixKind, SystemMatrix};

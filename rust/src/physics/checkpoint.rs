@@ -89,6 +89,10 @@ const RAW_HISTORY_TAG: [u8; 4] = *b"RH01";
 const OBJECT_TAG: [u8; 4] = *b"OB01";
 // The ChTimestepper::Type value of a system whose type is not the default.
 const TIMESTEPPER_TAG: [u8; 4] = *b"TT01";
+// The settings, internal step size and counts of the implicit stepper, after the type.
+const IMPLICIT_TAG: [u8; 4] = *b"IM01";
+// The system name and the thread counts of ChSystem::SetNumThreads when they differ from the defaults.
+const SETTINGS_TAG: [u8; 4] = *b"SN01";
 /// The explicit proximity report: its reporting tree, the order it keeps and the reported pairs.
 const PROXIMITY_TAG: [u8; 4] = *b"PX01";
 
@@ -2541,6 +2545,21 @@ impl System {
             }
             w.u8(self.timestepper.id() as u8)?;
         }
+        if let Some(stepper) = &self.implicit {
+            for byte in IMPLICIT_TAG {
+                w.u8(byte)?;
+            }
+            stepper.write(&mut w)?;
+        }
+        if !self.name.is_empty() || self.threads != [1; 3] {
+            for byte in SETTINGS_TAG {
+                w.u8(byte)?;
+            }
+            w.bytes(self.name.as_bytes())?;
+            for count in self.threads {
+                w.usize(count as usize)?;
+            }
+        }
         // The identifier is not stored: a restored body is a new object, as after a C++ archive.
         let named = self
             .bodies
@@ -2704,6 +2723,8 @@ impl System {
             LINK_LOAD_TAG,
             PROXIMITY_TAG,
             TIMESTEPPER_TAG,
+            IMPLICIT_TAG,
+            SETTINGS_TAG,
             OBJECT_TAG,
             RAW_HISTORY_TAG,
         ]
@@ -3182,6 +3203,22 @@ impl System {
                         return None;
                     }
                     system.set_timestepper_type(kind).ok()?;
+                }
+                IMPLICIT_TAG => {
+                    system.implicit =
+                        Some(super::ImplicitStepper::read(&mut r, system.timestepper)?);
+                }
+                SETTINGS_TAG => {
+                    let name = std::str::from_utf8(r.bytes()?).ok()?;
+                    if !system.set_name(name) {
+                        return None;
+                    }
+                    for count in &mut system.threads {
+                        *count = u32::try_from(r.usize()?).ok()?;
+                    }
+                    if system.name.is_empty() && system.threads == [1; 3] {
+                        return None;
+                    }
                 }
                 OBJECT_TAG => {
                     read_body_overrides(&mut r, &mut system.bodies, false, 8 + 1, |r, body| {

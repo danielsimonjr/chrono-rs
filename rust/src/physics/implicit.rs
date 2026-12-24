@@ -80,6 +80,112 @@ impl ImplicitStepper {
     }
 }
 
+impl ImplicitStepper {
+    /// The checkpoint record: the parameters of the kind, the settings, the verbose flag, the internal step size
+    /// and success count of HHT and the counts.
+    pub(super) fn write(&self, w: &mut crate::archive::Writer) -> Option<()> {
+        let (first, second) = match self.kind {
+            TimestepperKind::Hht { alpha } => (alpha, 0.),
+            TimestepperKind::Newmark { gamma, beta } => (gamma, beta),
+            _ => (0., 0.),
+        };
+        let c = &self.controls;
+        for v in [
+            first,
+            second,
+            c.relative_tolerance,
+            c.state_tolerance,
+            c.multiplier_tolerance,
+            c.min_step,
+        ] {
+            w.f64(v)?;
+        }
+        for v in [c.increase_factor, c.decrease_factor, self.h] {
+            w.f64(v)?;
+        }
+        let jacobian = JACOBIAN_UPDATES
+            .iter()
+            .position(|&j| j == c.jacobian_update)?;
+        w.u8(jacobian as u8)?;
+        for v in [c.accept_terminated, c.step_control, self.verbose] {
+            w.bool(v)?;
+        }
+        let counts = [
+            c.max_iterations,
+            c.max_iterations_success,
+            c.successful_steps,
+            c.max_trials,
+            self.successes,
+        ];
+        for v in counts.into_iter().chain(self.step).chain(self.total) {
+            w.usize(v)?;
+        }
+        w.usize(self.terminated)
+    }
+
+    /// Read the record of [Self::write] for the stepper of type `kind`. None for settings that
+    /// [System::set_implicit_stepper] refuses or an internal step size that is not finite and positive.
+    pub(super) fn read(r: &mut crate::archive::Reader, kind: Type) -> Option<Self> {
+        let mut stepper = Self::for_type(kind)?;
+        let mut f = [0.; 9];
+        for v in &mut f {
+            *v = r.f64()?;
+        }
+        let jacobian = *JACOBIAN_UPDATES.get(usize::from(r.u8()?))?;
+        let flags = [r.bool()?, r.bool()?, r.bool()?];
+        let mut n = [0; 11];
+        for v in &mut n {
+            *v = r.usize()?;
+        }
+        let terminated = r.usize()?;
+        let kind = match stepper.kind {
+            TimestepperKind::Hht { .. } => TimestepperKind::Hht { alpha: f[0] },
+            TimestepperKind::Newmark { .. } => TimestepperKind::Newmark {
+                gamma: f[0],
+                beta: f[1],
+            },
+            other => other,
+        };
+        let controls = ImplicitControls {
+            max_iterations: n[0],
+            relative_tolerance: f[2],
+            state_tolerance: f[3],
+            multiplier_tolerance: f[4],
+            jacobian_update: jacobian,
+            accept_terminated: flags[0],
+            step_control: flags[1],
+            min_step: f[5],
+            max_iterations_success: n[1],
+            successful_steps: n[2],
+            increase_factor: f[6],
+            decrease_factor: f[7],
+            max_trials: n[3],
+        };
+        let mut probe = System {
+            implicit: Some(stepper),
+            ..System::default()
+        };
+        probe.set_implicit_stepper(kind, controls).ok()?;
+        if !(f[8].is_finite() && f[8] > 0.) {
+            return None;
+        }
+        stepper = probe.implicit?;
+        stepper.verbose = flags[2];
+        stepper.h = f[8];
+        stepper.successes = n[4];
+        stepper.step = [n[5], n[6], n[7]];
+        stepper.total = [n[8], n[9], n[10]];
+        stepper.terminated = terminated;
+        Some(stepper)
+    }
+}
+
+/// The JacobianUpdate values of ChTimestepperImplicit in the order of their C++ declaration.
+pub(crate) const JACOBIAN_UPDATES: [crate::constrained_hht::JacobianUpdate; 4] = {
+    use crate::constrained_hht::JacobianUpdate as J;
+    [J::EveryIteration, J::EveryStep, J::Never, J::Automatic]
+};
+
 /// Largest number of correction solves in one step of an implicit type. C++ has no bound: HHT keeps its internal step
 /// size between steps and grows it only when twice the size exceeds the size plus the smallest step
 /// (ChTimestepperImplicit.cpp:149-153), so with the default settings a step of 1e-10 s followed by a step of 1 s asks

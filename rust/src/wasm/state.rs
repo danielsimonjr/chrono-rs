@@ -260,11 +260,7 @@ pub extern "C" fn system_timestepper() -> usize {
     super::WORLD.with_borrow(|world| world.timestepper_type().id())
 }
 
-/// The JacobianUpdate values of ChTimestepperImplicit in the order of their C++ declaration.
-const JACOBIAN_UPDATES: [crate::constrained_hht::JacobianUpdate; 4] = {
-    use crate::constrained_hht::JacobianUpdate as J;
-    [J::EveryIteration, J::EveryStep, J::Never, J::Automatic]
-};
+use crate::physics::JACOBIAN_UPDATES;
 /// Largest Newton iteration limit and step count limits of [system_set_implicit_stepper]: one step then runs at most
 /// this many solves for each trial step size.
 const MAX_IMPLICIT_ITERATIONS: usize = 1000;

@@ -483,3 +483,46 @@ fn a_failed_step_keeps_the_rod_reactions() {
     assert_eq!(snapshot(&sys), before);
     assert_eq!(sys.distance_reaction(0), Some(reaction));
 }
+
+#[test]
+fn checkpoint_keeps_the_stepper_settings_name_and_threads() {
+    // Alpha and the Newton settings changed; HHT keeps its internal step size and success count. A restored system
+    // has the same stepper, name and thread counts.
+    let mut sys = scene(1, Type::Hht);
+    sys.set_compiled_quirks(CompiledQuirks::default());
+    let stepper = *sys.implicit_stepper().unwrap();
+    let mut controls = stepper.controls;
+    controls.max_iterations = 5;
+    controls.relative_tolerance = 1e-6;
+    sys.set_implicit_stepper(TimestepperKind::Hht { alpha: -0.3 }, controls)
+        .unwrap();
+    assert!(sys.set_name("rig"));
+    sys.set_num_threads(3, 2, 5);
+    for _ in 0..3 {
+        sys.step(0.01).unwrap();
+    }
+    let restored = System::from_checkpoint(&sys.checkpoint().unwrap()).unwrap();
+    assert_eq!(restored.implicit_stepper(), sys.implicit_stepper());
+    assert_eq!(restored.name(), "rig");
+    assert_eq!(
+        [
+            restored.num_threads_chrono(),
+            restored.num_threads_collision(),
+            restored.num_threads_eigen()
+        ],
+        [3, 2, 5]
+    );
+    // The rod reactions, the start of the HHT multipliers, are not in the checkpoint: the restored system takes
+    // another Newton iteration in its next step. A free body without rods continues exactly.
+    let mut free = scene(0, Type::Hht);
+    free.set_compiled_quirks(CompiledQuirks::default());
+    free.set_implicit_stepper(TimestepperKind::Hht { alpha: -0.3 }, controls)
+        .unwrap();
+    for _ in 0..3 {
+        free.step(0.01).unwrap();
+    }
+    let mut copy = System::from_checkpoint(&free.checkpoint().unwrap()).unwrap();
+    free.step(0.01).unwrap();
+    copy.step(0.01).unwrap();
+    assert_eq!(row(&copy), row(&free));
+}
