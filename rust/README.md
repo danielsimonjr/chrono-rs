@@ -7017,6 +7017,28 @@ triangles, `links` on first endpoints and `faces` on attached nodes.
 All are world forces in newtons. Dependent constraints or a failed solve
 leave the time, nodes and persistent loads unchanged.
 
+### Contactable proxies of FEA contact surfaces
+
+`createFeaContactSurface` keeps one ChContactSurfaceNodeCloud, ChContactSurfaceSegmentSet or ChContactSurfaceMesh
+with its node table. Each proxy (a cloud node, a segment or a triangle of xyz, xyzrot or field nodes) answers the
+ChContactable queries that a contact solver asks: the weights of a point, the contact point and its speed, the
+residual and generalized force of a contact force and torque, and the Jacobian rows of the contact axes.
+
+```js
+const mesh = await createFeaContactSurface(wasm, { kind: "mesh", physicsItem: 0 });
+const a = mesh.addNode({ kind: "xyz", pos: [0, 0, 0], offsetX: 0, offsetW: 0 });
+// ... two more nodes b and c
+const t = mesh.contactable(mesh.addFace([a, b, c]));
+const q = t.pointQuery({ point: [0.2, 0.2, 0.1], force: [0, 0, -1], systemSize: 9, qSize: 9,
+    x: t.stateBlockPos(), w: t.stateBlockVel() });
+// q.uv, q.contactPoint, q.loadResidualF, q.computeQ, q.jacobianForContactPart
+```
+
+The Rust types are `fea::contact::surface::ContactSurface` and its view `fea::contact::Contactable`. The replay
+`fea_contactables` matches the compiled proxies to the last bit, natively and in Wasm. The documented layout is the
+default: a ChContactNodeXYZRot reports ONE_6 with its rotation in the state blocks, and a ChContactSegmentXYZRot reads
+its second node at offset 7. `compiledQuirks: true` gives the compiled ONE_3 and the offset 3 of C++.
+
 ### Bullet contact points on deformable triangles
 
 For two disjoint sets of XYZ nodes, recompute the contacts before each step.

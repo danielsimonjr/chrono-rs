@@ -16662,6 +16662,164 @@ export async function createReissnerShell(source) {
     };
 }
 
+// One FEA contact surface (fea::contact): ChContactSurfaceNodeCloud ("nodeCloud"), ChContactSurfaceSegmentSet
+// ("segmentSet") or ChContactSurfaceMesh ("mesh") with its node table and the contactable proxies ChContactNodeXYZ,
+// ChContactNodeXYZRot, ChContactNodeFieldXYZ, ChContactSegmentXYZ, ChContactSegmentXYZRot, ChContactTriangleXYZ,
+// ChContactTriangleXYZRot and ChContactTriangleFieldXYZ. A node is { kind: "xyz" | "xyzrot" | "field", pos,
+// rot = [1, 0, 0, 0], posDt = [0, 0, 0], angVelLocal = [0, 0, 0], fixed = false, offsetX = 0, offsetW = 0 }: offsets
+// in the system position and speed vectors. compiledQuirks gives the compiled C++ results of ChContactNodeXYZRot and
+// ChContactSegmentXYZRot where they contradict the documented layout.
+const FEA_CONTACT_SURFACES = ["nodeCloud", "segmentSet", "mesh"];
+const FEA_NODE_KINDS = ["xyz", "xyzrot", "field"];
+// ChContactable::Type, by code.
+const CONTACTABLE_TYPES = ["UNKNOWN", "ONE_1", "ONE_2", "ONE_3", "ONE_4", "ONE_5", "ONE_6", "TWO_33", "TWO_66",
+    "THREE_333", "THREE_666"];
+export async function createFeaContactSurface(source, { kind, compiledQuirks = false, physicsItem = null } = {}) {
+    const code = FEA_CONTACT_SURFACES.indexOf(kind);
+    check(code >= 0 && typeof compiledQuirks === "boolean");
+    check(physicsItem === null || (Number.isInteger(physicsItem) && physicsItem >= 0 && physicsItem < 0x7fffffff));
+    const wasm = await instantiate(source);
+    check(wasm.fea_contact_surface_new(code, compiledQuirks, physicsItem ?? -1));
+    const bit = b => (check(typeof b === "boolean"), b);
+    const index = i => (check(Number.isInteger(i) && i >= 0 && i <= 0xffffffff), i);
+    const nodeValues = node => {
+        check(node && typeof node === "object");
+        const { pos, rot = [1, 0, 0, 0], posDt = [0, 0, 0], angVelLocal = [0, 0, 0], fixed = false, offsetX = 0,
+            offsetW = 0 } = node;
+        check(rot?.length === 4 && Array.from(rot).every(Number.isFinite));
+        return [...vector(pos), ...rot, ...vector(posDt), ...vector(angVelLocal), Number(bit(fixed)), index(offsetX),
+            index(offsetW)];
+    };
+    const result = count => geometryResult(wasm, count);
+    const v3 = (d, k) => Array.from(d.slice(k, k + 3));
+    const proxy = i => {
+        const info = () => {
+            const d = result(wasm.fea_contactable_query(i, 0));
+            const [type, npos, nvel] = d;
+            const flags = a => a.map(x => x === -1 ? null : x === 1);
+            return {
+                type: CONTACTABLE_TYPES[type], numCoordsPos: npos, numCoordsVel: nvel, mass: d[3], active: d[4] === 1,
+                tuple: Array.from(d.slice(5, 8)).filter(n => n > 0),
+                frame: { pos: v3(d, 8), rot: Array.from(d.slice(11, 15)) },
+                nodes: Array.from(d.slice(15, 18)).filter(n => n >= 0),
+                ownsNode: flags(Array.from(d.slice(18, 21))), ownsEdge: flags(Array.from(d.slice(21, 24))),
+                physicsItem: d[24] === -1 ? null : d[24], hasContactSurface: d[25] === 1,
+                pos: [v3(d, 26), v3(d, 29), v3(d, 32)].filter(p => !Number.isNaN(p[0])),
+                stateBlockPos: Array.from(d.slice(35, 35 + npos)), stateBlockVel: Array.from(d.slice(35 + npos, 35 + npos + nvel)),
+            };
+        };
+        const numbers = a => (check(Array.isArray(a) || ArrayBuffer.isView(a)), Array.from(a));
+        const query = (op, values) => {
+            writeVectors(wasm, wasm.mesh_values, values);
+            return result(wasm.fea_contactable_query(i, op));
+        };
+        const triangle = (op, values) => {
+            writeVectors(wasm, wasm.mesh_values, values);
+            return result(wasm.fea_contact_triangle_query(i, op));
+        };
+        return {
+            contactableType: () => info().type,
+            constraintTuple: () => info().tuple,
+            isContactActive: () => info().active,
+            numCoordsPos: () => info().numCoordsPos,
+            numCoordsVel: () => info().numCoordsVel,
+            contactableMass: () => info().mass,
+            collisionModelFrame: () => info().frame,
+            node: k => info().nodes[k] ?? null,
+            pos: k => info().pos[k] ?? null,
+            ownsNode: k => info().ownsNode[k] ?? null,
+            ownsEdge: k => info().ownsEdge[k] ?? null,
+            physicsItem: () => info().physicsItem,
+            hasContactSurface: () => info().hasContactSurface,
+            stateBlockPos: () => info().stateBlockPos,
+            stateBlockVel: () => info().stateBlockVel,
+            incrementState(x, dw) { return Array.from(query(1, [...numbers(x), ...numbers(dw)])); },
+            // A point query: { point, force, torque, systemSize, qOffset, qSize, contactPlane (3 rows), second, x, w }.
+            pointQuery({ point, force = [0, 0, 0], torque = [0, 0, 0], systemSize = 0, qOffset = 0, qSize = 0,
+                contactPlane = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], second = false, x, w }) {
+                check(contactPlane?.length === 3);
+                const nv = info().numCoordsVel;
+                const d = query(2, [...vector(point), ...vector(force), ...vector(torque), index(systemSize), index(qOffset),
+                    index(qSize), ...contactPlane.flatMap(vector), Number(bit(second)), 0, 0, 0, ...numbers(x),
+                    ...numbers(w)]);
+                const n = systemSize, j = 11 + n + qSize;
+                return {
+                    uv: [d[0], d[1]], contactPoint: v3(d, 2), contactPointSpeed: v3(d, 5), contactPointSpeedAbs: v3(d, 8),
+                    loadResidualF: Array.from(d.slice(11, 11 + n)), computeQ: Array.from(d.slice(11 + n, 11 + n + qSize)),
+                    jacobianForContactPart: { n: Array.from(d.slice(j, j + nv)), u: Array.from(d.slice(j + nv, j + 2 * nv)),
+                        v: Array.from(d.slice(j + 2 * nv, j + 3 * nv)) },
+                };
+            },
+            // ChLoadableUV of a triangle: { posOffset, velOffset, xSize, wSize, incrementOffsetX, incrementOffsetV, dv }.
+            loadable({ posOffset = 0, velOffset = 0, xSize, wSize, incrementOffsetX = 0, incrementOffsetV = 0, dv }) {
+                const d = triangle(0, [index(posOffset), index(velOffset), index(xSize), index(wSize),
+                    index(incrementOffsetX), index(incrementOffsetV), ...numbers(dv)]);
+                const blocks = [0, 1, 2].map(b => ({ offset: d[4 + 3 * b], size: d[5 + 3 * b], active: d[6 + 3 * b] === 1 }));
+                return {
+                    loadableNumCoordsPos: d[0], loadableNumCoordsVel: d[1], numFieldCoords: d[2], numSubBlocks: d[3],
+                    subBlocks: blocks, loadableVariables: d[13],
+                    loadableStateBlockPos: Array.from(d.slice(14, 14 + xSize)),
+                    loadableStateBlockVel: Array.from(d.slice(14 + xSize, 14 + xSize + wSize)),
+                    loadableStateIncrement: Array.from(d.slice(14 + xSize + wSize, 14 + 2 * xSize + wSize)),
+                };
+            },
+            computeNF(u, v, f) {
+                check(Number.isFinite(u) && Number.isFinite(v));
+                const d = triangle(1, [u, v, ...numbers(f)]);
+                const n = d.length - 5;
+                return { q: Array.from(d.slice(0, n)), detJ: d[n], normal: v3(d, n + 1), isTriangleIntegrationNeeded: d[n + 4] === 1 };
+            },
+        };
+    };
+    return {
+        addNode(node) {
+            const kindCode = FEA_NODE_KINDS.indexOf(node?.kind);
+            check(kindCode >= 0);
+            writeVectors(wasm, wasm.mesh_values, nodeValues(node));
+            const id = wasm.fea_contact_add_node(kindCode);
+            check(id > 0);
+            return id - 1;
+        },
+        setNode(i, node) {
+            writeVectors(wasm, wasm.mesh_values, nodeValues(node));
+            check(wasm.fea_contact_set_node(index(i)));
+        },
+        nodeCount: () => wasm.fea_contact_node_count(),
+        addCloudNode(node, radius = 0.001) {
+            check(Number.isFinite(radius));
+            const id = wasm.fea_contact_add_cloud_node(index(node), radius);
+            check(id > 0);
+            return id - 1;
+        },
+        addSegment([a, b], [ownsA, ownsB] = [true, true], radius = 0) {
+            check(Number.isFinite(radius));
+            const id = wasm.fea_contact_add_segment(index(a), index(b), bit(ownsA), bit(ownsB), radius);
+            check(id > 0);
+            return id - 1;
+        },
+        addFace(nodes, { wings = [null, null, null], ownsNode = [true, true, true], ownsEdge = [true, true, true], radius = 0 } = {}) {
+            check(nodes?.length === 3 && wings?.length === 3 && ownsNode?.length === 3 && ownsEdge?.length === 3);
+            writeVectors(wasm, wasm.mesh_values, [...nodes.map(index), ...wings.map(w => w === null ? -1 : index(w)),
+                ...ownsNode.map(b => Number(bit(b))), ...ownsEdge.map(b => Number(bit(b))), radius]);
+            const id = wasm.fea_contact_add_face();
+            check(id > 0);
+            return id - 1;
+        },
+        setNodes(i, nodes) {
+            check(Array.isArray(nodes) && nodes.length >= 1 && nodes.length <= 3);
+            const ids = [...nodes.map(index), -1, -1].slice(0, 3);
+            check(ids.every(n => n <= 0x7fffffff));
+            check(wasm.fea_contact_set_nodes(index(i), ...ids));
+        },
+        setNodeOwnership(i, [a, b = true, c = true]) { check(wasm.fea_contact_set_flags(index(i), 0, bit(a), bit(b), bit(c))); },
+        setEdgeOwnership(i, [a, b, c]) { check(wasm.fea_contact_set_flags(index(i), 1, bit(a), bit(b), bit(c))); },
+        setContactSurface(i, attached) { check(wasm.fea_contact_set_flags(index(i), 2, bit(attached), false, false)); },
+        contactable: i => proxy(index(i)),
+        maxNodes: () => wasm.fea_contact_max_nodes(),
+        memoryBytes: () => wasm.memory.buffer.byteLength,
+    };
+}
+
 // One ChMesh with every node type and rigid bodies (fea::step): xyz, xyzD, xyzDD and xyzrot nodes, bodies (xyzrot
 // nodes with a mass), ChElementTetraCorot_4, ChElementShellANCF_3423, ChElementShellANCF_3833 and
 // ChElementShellReissner4, the links ChLinkNodeFrame, ChLinkNodeSlopeFrame and ChLinkMateFix, advanced by
