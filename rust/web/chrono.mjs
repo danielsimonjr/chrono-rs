@@ -1599,6 +1599,17 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
     const acceleration = i => query(i, 7, zero);
     const angularAcceleration = i => query(i, 8, zero);
     const readFrame = (body, kind, other = 0) => frameResult(wasm, wasm.moving_frame?.(id(body), kind, other));
+    // A bare pose as [position, orientation] for bodyMotion.
+    function posePair(frame) {
+        const { p, q, rest } = poseFields(frame);
+        check(Object.keys(rest).length === 0);
+        return [p, q];
+    }
+    function bodyMotion(body, kind, vectors) {
+        check(vectors.every(v => v?.length >= 3 && v.length <= 4));
+        writeVectors(wasm, wasm.mesh_values, ...vectors.map(v => Array.from(v)));
+        check(wasm.set_body_motion(id(body), kind));
+    }
     function setReference(body, kind, frame) {
         const { p, q, rest } = poseFields(frame);
         check(Object.keys(rest).length === 0 && wasm.set_body_reference?.(id(body), kind, ...p, ...q));
@@ -4245,6 +4256,28 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         setReferenceToCom: (i, pose) => setReference(i, 0, pose),
         setComToReference: (i, pose) => setReference(i, 1, pose),
         setReferenceToWorld: (i, pose) => setReference(i, 2, pose),
+        // ChBodyFrame::operator= with a ChFrameMoving (all fields of movingFrame()) or a ChFrame (a pose: the angular
+        // velocity and acceleration become zero, the linear ones stay).
+        setMovingFrame(i, f) {
+            check(f && typeof f === "object");
+            const { position, orientation, velocity, angularVelocity, acceleration, angularAcceleration, ...rest } = f;
+            check(Object.keys(rest).length === 0);
+            bodyMotion(i, 0, [position, orientation, velocity, angularVelocity, acceleration, angularAcceleration]);
+        },
+        assignFrame: (i, pose) => bodyMotion(i, 1, posePair(pose)),
+        // ChBodyAuxRef::SetCoordsys and SetFrameCOMToAbs: the center-of-mass pose; the quaternion derivatives stay.
+        setCoordsys: (i, pose) => bodyMotion(i, 2, posePair(pose)),
+        setFrameComToAbs: (i, pose) => bodyMotion(i, 2, posePair(pose)),
+        // ChBodyAuxRef::SetRot(ChMatrix33): three rows of a rotation matrix whose columns are the body axes.
+        setRotationMatrix(i, rows) {
+            check(rows?.length === 3);
+            bodyMotion(i, 3, Array.from(rows));
+        },
+        setRotDt: (i, qdt) => bodyMotion(i, 4, [qdt]),
+        setAngularVelocityLocal: (i, w) => bodyMotion(i, 5, [w]),
+        setCoordsysDt: (i, velocity, qdt) => bodyMotion(i, 6, [velocity, qdt]),
+        // ChBodyAuxRef::GetFrameCOMToRef: the center-of-mass frame in the reference frame (the inverse of referenceToCom).
+        frameComToReference: i => frameResult(wasm, wasm.body_reference?.(id(i), 2), false),
         linearMomentum: i => query(i, 5, zero),
         angularMomentum: i => query(i, 6, zero),
         kineticEnergy: i => wasm.kinetic_energy(id(i)),

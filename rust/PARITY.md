@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 6585 | 3726 | 20554 | 75.7% |
-| Rust items | 5277 | 3731 | 21857 | 80.6% |
-| JavaScript items | 5909 | 3755 | 21201 | 78.2% |
-| Tests | 6153 | 3772 | 20940 | 77.3% |
+| Entries | 6570 | 3728 | 20567 | 75.8% |
+| Rust items | 5266 | 3733 | 21866 | 80.6% |
+| JavaScript items | 5894 | 3757 | 21214 | 78.3% |
+| Tests | 6139 | 3774 | 20952 | 77.3% |
 
 The audits of 1528 headers have 30865 entries.
 <!-- audits:end -->
@@ -215,6 +215,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [core-nsc-restitution](tests/core-nsc-restitution.csv) | 1500 × 15 | ChContactNSC::ContIntLoadConstraint_C restitution in a ChSystemNSC: a sphere of the default restitution 0.4f drops on, rests on and approaches a fixed floor within the envelope, minimum bounce speed 0.15 m/s and 0 (the value of the uninitialized container member in this build) | [Rust](tests/core_nsc_restitution.rs) · [Wasm](tests/core_nsc_restitution.mjs) | [Generator](../src/tests/rust/core-nsc-restitution.sh) |
 | [core-link-mask](tests/core-link-mask.csv) | 15 × 23/31/39/63 | ChLinkMask and ChLinkMaskLF rows through setters, counts, copies and resizing | [Rust](tests/core_link_mask.rs) · [Wasm](tests/core_link_mask.mjs) | [Generator](../src/tests/rust/core-link-mask.sh) |
 | [core-body-frame](tests/core-body-frame.csv) | 9 × 53 | ChBodyFrame of a ChBody: both applied-force wrenches, points and directions in both frames, and an accumulator after local and world forces and torques | [Rust](tests/core_body_frame.rs) · [Wasm](tests/core_body_frame.mjs) | [Generator](../src/tests/rust/core-body-frame.sh) |
+| [core-body-motion](tests/core-body-motion.csv) | 60 × 38 | Frame setters of ChBodyAuxRef (SetRot with a matrix, SetCoordsys, SetRotDt, SetAngVelLocal, SetCoordsysDt, SetPos, SetFrameCOMToAbs) with the moved reference frame, and the ChFrameMoving and ChFrame assignments of ChBodyFrame on a ChBody | [Rust](tests/core_body_motion.rs) · [Wasm](tests/core_body_motion.mjs) | [Generator](../src/tests/rust/core-body-motion.sh) |
 | [core-checkpoint](tests/core-checkpoint.csv) | 4 × 21/23 | Four bodies and two shafts from an ASCII component checkpoint | [Rust](tests/core_checkpoint.rs) · [Wasm](tests/core_checkpoint.mjs) | [#158](https://github.com/danielsimonjr/chrono_rs/pull/158) |
 | [core-integral](tests/core-integral.csv) | 84 × 11 | Cumulative trapezoids, interpolation and three numerical derivatives | [Rust](tests/core_integral.rs) · [Wasm](tests/core_integral.mjs) | [#159](https://github.com/danielsimonjr/chrono_rs/pull/159) |
 | [core-profile](tests/core-profile.csv) | 60 × 11 | Fractional acceleration ramps and cubic fillets with zero-initialized Eigen matrices | [Rust](tests/core_profile.rs) · [Wasm](tests/core_profile.mjs) | [#159](https://github.com/danielsimonjr/chrono_rs/pull/159) |
@@ -1569,7 +1570,7 @@ expressions against Chrono with Eigen. Rust borrows scalar slices.
 JavaScript exposes typed views of a private Wasm allocation. Neither
 requires Eigen or depends on object layout.
 
-The [core reference tables](#reference-replays) contain 20634 samples from
+The [core reference tables](#reference-replays) contain 20694 samples from
 the repository C++ implementation. Each has a native Rust test and a
 JavaScript test using the compiled Wasm module. See the
 [public API](README.md#core-numerics) for limits. These checks use finite inputs. The 64 [single-precision cases](tests/core_single.rs)
@@ -1892,6 +1893,7 @@ the C++ links when run in a full checkout.
 | [ChContactNSC.cpp](../src/chrono/physics/ChContactNSC.cpp) | [physics](src/physics.rs) | `createSystem` | [core-nsc-restitution](tests/core-nsc-restitution.csv) |
 | [ChLinkMask.cpp](../src/chrono/physics/ChLinkMask.cpp) | [physics](src/physics.rs) | `createLinkMasks` | [core-link-mask](tests/core-link-mask.csv) |
 | [ChBodyFrame.cpp](../src/chrono/physics/ChBodyFrame.cpp) | [physics](src/physics.rs) | `createSystem` | [core-body-frame](tests/core-body-frame.csv) |
+| [ChBodyAuxRef.cpp](../src/chrono/physics/ChBodyAuxRef.cpp) · [ChBodyFrame.h](../src/chrono/physics/ChBodyFrame.h) | [physics](src/physics.rs) | `createSystem` | [core-body-motion](tests/core-body-motion.csv) |
 | [ChContactMaterial.cpp](../src/chrono/physics/ChContactMaterial.cpp) · [ChContactMaterialNSC.cpp](../src/chrono/physics/ChContactMaterialNSC.cpp) · [ChContactMaterialSMC.cpp](../src/chrono/physics/ChContactMaterialSMC.cpp) | [physics](src/physics.rs) | `combineContactMaterials` | [core-contact-material](tests/core-contact-material.csv) |
 | [ChCheckpointASCII.cpp](../src/chrono/input_output/ChCheckpointASCII.cpp) | [chrono_checkpoint](src/chrono_checkpoint.rs) | `readChronoCheckpoint` | [core-checkpoint](tests/core-checkpoint.csv) |
 | [ChFunctionIntegral.cpp](../src/chrono/functions/ChFunctionIntegral.cpp) | [integral](src/integral.rs) | `createIntegral` | [core-integral](tests/core-integral.csv) |
