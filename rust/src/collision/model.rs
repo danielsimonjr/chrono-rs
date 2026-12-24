@@ -76,8 +76,9 @@ impl CollisionModel {
     }
 
     /// `AddCylinder`: a cylinder of `radius` from `p1` to `p2`, placed by the
-    /// frame of the segment (`ChLineSegment::GetFrame`). False, with nothing
-    /// added, for invalid input, including coincident end points.
+    /// frame of the segment (`ChLineSegment::GetFrame`). Coincident end
+    /// points give a cylinder of height 0 along X, as in C++. False, with
+    /// nothing added, for invalid input.
     pub fn add_cylinder(
         &mut self,
         material: Option<ContactMaterial>,
