@@ -1025,7 +1025,7 @@ Archives cover the solids, triangle, segment, arc, path, B-spline, NURBS line an
 
 ### Convex decomposition
 
-`collision::ConvexDecomposition` is `ChConvexDecompositionVHACD`: it approximates a closed mesh with outward triangles by convex hulls. It is a Rust port of the V-HACD 4.1 library that Chrono bundles and returns the same hulls, vertices and triangles in the same order. Points closer than a thousandth of the mesh size are welded first. `DecompositionParameters` holds the arguments of `SetParameters`; a resolution that needs more than 1021 cells along the longest side is rejected. To bound its memory, the Wasm export stops at 110 cells, 131,072 triangles and 1024 parts before merging; `compute_within` sets such a limit in Rust. `ChConvexDecompositionHACDv2`, the older library behind the same interface, is not ported.
+`collision::ConvexDecomposition` is `ChConvexDecompositionVHACD`: it approximates a closed mesh with outward triangles by convex hulls. It is a Rust port of the V-HACD 4.1 library that Chrono bundles and returns the same hulls, vertices and triangles in the same order. Points closer than a thousandth of the mesh size are welded first. `DecompositionParameters` holds the arguments of `SetParameters`; a resolution that needs more than 1021 cells along the longest side is rejected. To bound its memory, the Wasm export stops at 110 cells, 131,072 triangles and 1024 parts before merging; `compute_within` sets such a limit in Rust. `ConvexDecompositionHacd` below is the other method behind the same interface.
 
 ```js
 const d = await createConvexDecomposition(module);
@@ -1036,6 +1036,10 @@ const text = d.toChulls();  // parseConvexHulls reads it back
 ```
 
 [convex-decomposition](tests/convex-decomposition.csv) replays nine compiled decompositions of three meshes, five of them with merging, and both text formats exactly. A second `compute` on one object gives the same hulls. In C++ it can give others: `VHACDImpl::Clean` (VHACD.h:7018) keeps the merge queue of the first call, also across `Reset`. `set_compiled_quirks(true)` (`setCompiledQuirks` in JavaScript) keeps it too and replays the compiled second call and the call after `Reset` of three cases; two of them give other hulls. The Wasm export refuses a call while more than 2^18 kept pairs wait.
+
+`collision::ConvexDecompositionHacd` (`createConvexDecompositionHacd`) is `ChConvexDecompositionHACDv2`, a port of the older HACDv2 library that Chrono bundles. It joins neighboring faces into clusters while their distance from the common convex hull stays below `concavity`, a length, and then merges hulls down to `max_merged_hulls`. The coordinates of its hulls have single precision. `HacdParameters` holds the arguments of `SetParameters`; there is no `verbose`, because nothing is printed. As in C++, `reset` returns the parameters to their defaults, except the fuse tolerance. The lengths in the library are absolute: a cube with sides of 0.0003 has no hull and one with sides of 0.001 has, so scale a mesh of small triangles up first. The Wasm export takes 32,768 triangles and stops at 1024 hulls before merging.
+
+[convex-decomposition-hacd](tests/convex-decomposition-hacd.csv) replays 16 compiled decompositions of ten meshes and both text formats exactly. The compiled library has two defects that `set_compiled_quirks(true)` reproduces; eight of the 16 cases give other hulls with them. Its exact test for the side of a face works on damaged numbers, because `NormalizeMantissa` (dgGoogol.cpp) shifts a word by 64 bits; the reference values are those of an x86-64 processor. And a part without volume gives a hull without points. By default the test is exact and such a part gives no hull.
 
 ### Collision info records and the default curvature radius
 
