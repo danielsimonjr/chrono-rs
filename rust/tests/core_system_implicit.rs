@@ -4,7 +4,7 @@
 use chrono_rs::{
     joints::{Joint, Mode, Solver},
     math::{Quat, Vec3},
-    physics::{Body, CompiledQuirks, Error, ImplicitStepper, System},
+    physics::{Body, CompiledQuirks, Error, ImplicitStepper, System, MAX_STEP_SOLVES},
     timestepper::{TimestepperKind, Type},
     tsda::{ForceLaw, Response},
 };
@@ -423,4 +423,43 @@ fn verbose_stepper_writes_the_newton_report() {
     assert!(sys.implicit_log().contains("Newton converged in"));
     let mut plain = scene(1, Type::EulerImplicitLinearized);
     assert_eq!(plain.set_implicit_verbose(true), Err(Error::InvalidStep));
+}
+
+#[test]
+fn one_step_has_bounded_work_after_a_tiny_step() {
+    // HHT keeps its internal step size between steps (ChTimestepperImplicit.cpp:145-158): a step of 1e-10 s leaves it
+    // at 1e-10 s. It grows only when twice the size exceeds the size plus the smallest step (1e-10 s by default), so
+    // it never grows again, and the next step of 1 s would need 1e10 substeps, each of which writes its Newton report
+    // when the stepper is verbose. One call must stay bounded in time and memory: it fails after MAX_STEP_SOLVES.
+    let tiny = |first: f64| {
+        let mut sys = System::new(Vec3::new(0., -9.81, 0.));
+        sys.add_body(Body::new(1., Vec3::ZERO).unwrap());
+        sys.set_timestepper_type(Type::Hht).unwrap();
+        sys.set_implicit_verbose(true).unwrap();
+        sys.step(first).unwrap();
+        sys
+    };
+    let mut sys = tiny(1e-10);
+    let start = std::time::Instant::now();
+    let before = snapshot(&sys);
+    let result = sys.step(1.);
+    let elapsed = start.elapsed();
+    assert!(
+        sys.implicit_log().len() < (1 << 20) + 4096,
+        "log of {} bytes",
+        sys.implicit_log().len()
+    );
+    assert!(elapsed.as_secs_f64() < 20., "one step took {elapsed:?}");
+    assert_eq!(result, Err(Error::InvalidStep));
+    assert_eq!(snapshot(&sys), before);
+    // C++ grows the size at most once in each step, so a step of 0.1 s after one of 1e-3 s takes 100 substeps of
+    // 1e-3 s, well inside the bound.
+    let mut sys = tiny(1e-3);
+    sys.step(0.1).unwrap();
+    let counts = sys.implicit_stepper().unwrap().step_counts();
+    assert!(
+        counts[2] >= 100 && counts[2] <= MAX_STEP_SOLVES,
+        "{counts:?}"
+    );
+    assert!((sys.time() - 0.101).abs() < 1e-12);
 }

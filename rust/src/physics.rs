@@ -3107,7 +3107,7 @@ mod explicit;
 mod failure;
 mod implicit;
 pub use failure::StepFailure;
-pub use implicit::ImplicitStepper;
+pub use implicit::{ImplicitStepper, MAX_STEP_SOLVES};
 mod matrices;
 pub use matrices::{MatrixKind, SystemMatrix};
 mod residuals;

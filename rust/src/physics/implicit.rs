@@ -80,6 +80,14 @@ impl ImplicitStepper {
     }
 }
 
+/// Largest number of correction solves in one step of an implicit type. C++ has no bound: HHT keeps its internal step
+/// size between steps and grows it only when twice the size exceeds the size plus the smallest step
+/// (ChTimestepperImplicit.cpp:149-153), so with the default settings a step of 1e-10 s followed by a step of 1 s asks
+/// for 1e10 substeps. The size grows at most once in each step, so a step takes at least `dt / h` substeps of the
+/// size `h` that the last step left; this bound fails a step that needs more than about 50 000 of them, where the C++
+/// stepper goes on.
+pub const MAX_STEP_SOLVES: usize = 100_000;
+
 /// ChIntegrableIIorder of the rigid world: the bodies with quaternion positions, the rods as bilateral constraints
 /// and the forces of [System::load_residual_f]. The correction matrix `[c_a M, Cqᵀ; Cq, 0]` is factored when the
 /// stepper asks for a set-up and reused otherwise, as a direct solver of ChSystem keeps its factors.
@@ -88,6 +96,7 @@ pub(super) struct RigidWorld<'a> {
     layout: StateLayout,
     factors: Option<SparseLu>,
     error: Option<Error>,
+    solves: usize,
 }
 
 impl RigidWorld<'_> {
@@ -97,6 +106,7 @@ impl RigidWorld<'_> {
             system,
             factors: None,
             error: None,
+            solves: 0,
         })
     }
 
@@ -160,6 +170,11 @@ impl Integrable for RigidWorld<'_> {
         if let Some(error) = self.error {
             self.error = Some(error);
             return Err(LinearError::NumericalBreakdown);
+        }
+        self.solves += 1;
+        if self.solves > MAX_STEP_SOLVES {
+            self.error = Some(Error::InvalidStep);
+            return Err(LinearError::InvalidInput);
         }
         let [mut c_a, _, _] = system.factors;
         if self.system.compiled_quirks.psor_mass_factor
@@ -264,8 +279,9 @@ impl System {
 
     /// One `timestepper->Advance` of an implicit type on the rigid world. The content is that of the explicit
     /// types (free bodies, rods, springs, torsion springs and body loads; no contacts, stiff loads or sleeping),
-    /// checked by [Self::check_rigid_solve]: anything else fails with [Error::ConstraintFailure]. A failed step
-    /// leaves the state, the stepper and the queued loads unchanged.
+    /// checked by [Self::check_rigid_solve]: anything else fails with [Error::ConstraintFailure]. A step that needs
+    /// more than [MAX_STEP_SOLVES] correction solves fails with [Error::InvalidStep]. A failed step leaves the state,
+    /// the stepper and the queued loads unchanged.
     pub(super) fn advance_implicit(&mut self, dt: f64) -> Result<(), Error> {
         let mut stepper = self.implicit.ok_or(Error::InvalidEnvironment)?;
         let end = self.time + dt;
@@ -309,7 +325,8 @@ impl System {
         let log = timestepper.log().to_owned();
         let error = timestepper.into_integrable().error;
         self.implicit_log = log;
-        if let Err(e) = result.and(error.map_or(Ok(()), Err)) {
+        // An error that the view recorded is the cause of the failure of the stepper.
+        if let Err(e) = error.map_or(result, Err) {
             self.time = start;
             self.bodies = previous;
             self.distance_reactions = reactions;
