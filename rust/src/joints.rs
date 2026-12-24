@@ -414,9 +414,18 @@ impl Joint {
     /// axes, the separation is measured in marker B axes, so on a turning B
     /// its rate gains -omega_B x C.
     pub fn lock_spherical(a: usize, b: usize, point: Vec3, bodies: &[Body]) -> Option<Self> {
+        Self::lock_spherical_frame(a, b, Frame::new(point, Quat::IDENTITY), bodies)
+    }
+
+    /// ChLinkLockSpherical initialized on a world frame, `Initialize(body1, body2, frame)`: the separation is
+    /// measured in the axes of the frame as marker B carries them. With world axes this is [Self::lock_spherical].
+    pub fn lock_spherical_frame(a: usize, b: usize, frame: Frame, bodies: &[Body]) -> Option<Self> {
         let (_, second) = pair(a, b, bodies)?;
-        let marker_b = second.frame().rotation.normalized().conjugate();
-        Self::anchored(a, b, point, bodies, Rotation::LockSpherical { marker_b })
+        if !frame.rotation.norm().is_normal() {
+            return None;
+        }
+        let marker_b = (second.frame().rotation.normalized().conjugate() * frame.rotation.normalized()).normalized();
+        Self::anchored(a, b, frame.position, bodies, Rotation::LockSpherical { marker_b })
     }
 }
 

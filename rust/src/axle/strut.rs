@@ -2,7 +2,11 @@
 //! and a massless steering tie rod on each side.
 use super::{connect, mirror, Hub, Mount};
 use crate::{
-    coupled::Couplings, joints::Joint, math::Vec3, physics::System, shaft::checkpoint::Train,
+    coupled::Couplings,
+    joints::Joint,
+    math::{Quat, Vec3},
+    physics::System,
+    shaft::checkpoint::Train,
 };
 
 mod json;
@@ -125,7 +129,7 @@ impl StrutSpec {
             trial.joints.extend([guide, pivot]);
             let arm = self
                 .lower
-                .install(&mount, &mut trial, chassis, upright, side, false)?;
+                .install(&mount, &mut trial, chassis, (upright, Quat::IDENTITY), side, false)?;
             let tierod = mount.rod(&mut trial, support, upright, side, self.tierod)?;
             let mut element = |e: &StrutElement| {
                 let anchor = mirror(e.upright - self.upright.com, side);

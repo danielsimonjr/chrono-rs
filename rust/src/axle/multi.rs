@@ -118,7 +118,7 @@ impl MultiLinkSpec {
                 mount.add_upright(&mut trial, self.upright, side, self.toe, self.camber, speed)?;
             let upper = self
                 .upper
-                .install(&mount, &mut trial, chassis, upright, side, false)?;
+                .install(&mount, &mut trial, chassis, (upright, Quat::IDENTITY), side, false)?;
             let mut add_rod = |rod: MultiLinkRod, reference: Vec3| {
                 let mut body = mount.component(rod.mass, rod.inertia, mirror(rod.com, side))?;
                 // ChMultiLink::InitializeSide uses the plane through the two
