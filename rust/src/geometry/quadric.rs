@@ -94,7 +94,9 @@ impl Cone {
 
     pub fn from_archive(text: &str) -> Option<Self> {
         match AnyGeometry::of_class(text, "ChCone")? {
-            AnyGeometry::Cone(solid) => solid,
+            // The archive keeps zero sizes for collision shapes; the solid
+            // requires positive ones, as Cone::new does.
+            AnyGeometry::Cone(solid) => solid.and_then(|s| Self::new(s.radius(), s.height())),
             _ => None,
         }
     }
@@ -158,7 +160,7 @@ impl Ellipsoid {
 
     pub fn from_archive(text: &str) -> Option<Self> {
         match AnyGeometry::of_class(text, "ChEllipsoid")? {
-            AnyGeometry::Ellipsoid(solid) => solid,
+            AnyGeometry::Ellipsoid(solid) => solid.and_then(|s| Self::new(s.axes())),
             _ => None,
         }
     }
