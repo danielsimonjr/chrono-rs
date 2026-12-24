@@ -1292,6 +1292,17 @@ for (let i = 0; i < 100; ++i) world.step(1e-3);
 console.log(world.particleCloudState(cloud).particles.map(p => p.position));
 ```
 
+### Conveyors
+
+`physics::Conveyor` (ChConveyor) is a fixed truss body and a fixed plate body with a box shape whose stored velocity is the belt speed along the truss X axis, which the smooth contacts read. A free truss is refused, as it needs the moving lock of ChLinkLockLock. The [conveyor](tests/conveyor.csv) table compares two scenes with the compiled conveyor.
+
+```js
+const belt = world.addConveyor({ length: 2, thickness: 0.1, width: 0.5 });
+world.configureConveyor(belt, { rotation: [Math.SQRT1_2, Math.SQRT1_2, 0, 0], speed: 0.5,
+    materialSurface: { friction: 0.5, kn: 3e4, kt: 1.2e4, gn: 30, gt: 12 } });
+console.log(world.conveyorState(belt).beltVelocity);
+```
+
 ### External dynamics items
 
 `physics::ExternalOde` (ChExternalDynamicsODE) carries the ODE `y' = f(t, y)` of an `OdeModel`, and `physics::ExternalDae` (ChExternalDynamicsDAE) the index-3 DAE `M y'' + Cyᵀ λ = F(t, y, y')`, `C(t, y) = 0` of a `DaeModel`. `System::add_external_ode` and `add_external_dae` put them next to the bodies. Each step advances them with the method and step of the bodies (EULER_IMPLICIT_LINEARIZED and the explicit types) through the generic `timestepper::Timestepper`, and keeps them only when the bodies' step succeeds. A refused right side or a singular block fails the step with `Error::InvalidExternal` and the state unchanged. The [external-dynamics](tests/external-dynamics.csv) table compares eight models and five steppers with the compiled C++ items.

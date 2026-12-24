@@ -3205,6 +3205,52 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             return state.particles.map((_, n) => ({ color: color ? color(n, state) : [1, 1, 1],
                 visible: visible ? Boolean(visible(n, state)) : true }));
         },
+        // ChConveyor with a fixed truss: { length = 1, thickness = 0.1, width = 0.5 } (m) along the truss X, Y and Z
+        // axes, at the origin with a belt speed of 1 m/s. Its truss and plate are bodies of this system
+        // (conveyorState). Returns the conveyor index.
+        addConveyor({ length = 1, thickness = 0.1, width = 0.5, ...unknown } = {}) {
+            check(!Object.keys(unknown).length);
+            const id = wasm.conveyor_new(length, thickness, width);
+            check(id >= 0);
+            counts.bodies = wasm.body_count();
+            return id;
+        },
+        // Settings of a conveyor, in this order: coordsys { position, rotation }, position, rotation, speed (m/s),
+        // fixed (true only), materialSurface { friction, kn, kt, gn, gt }. A refused setting throws.
+        configureConveyor(handle, settings) {
+            check(isArchiveRecord(settings));
+            const c = index(handle, 64);
+            const known = ["coordsys", "position", "rotation", "speed", "fixed", "materialSurface"];
+            check(Object.keys(settings).every(k => known.includes(k)));
+            const apply = (op, value = 0, data = [0]) => {
+                writeVectors(wasm, wasm.mesh_values, data);
+                check(wasm.conveyor_set(c, op, value) === 0);
+            };
+            const { coordsys, position, rotation, speed, fixed, materialSurface } = settings;
+            if (coordsys !== undefined) {
+                check(coordsys?.position?.length === 3 && coordsys.rotation?.length === 4);
+                apply(2, 0, [...coordsys.position, ...coordsys.rotation]);
+            }
+            if (position !== undefined) { check(position?.length === 3); apply(3, 0, position); }
+            if (rotation !== undefined) { check(rotation?.length === 4); apply(4, 0, rotation); }
+            if (speed !== undefined) apply(0, speed);
+            if (fixed !== undefined) { check(typeof fixed === "boolean"); apply(1, +fixed); }
+            if (materialSurface !== undefined) {
+                const { friction, kn, kt, gn, gt, ...unknown } = materialSurface ?? {};
+                check(!Object.keys(unknown).length);
+                apply(5, 0, [friction, kn, kt, gn, gt]);
+            }
+        },
+        // The conveyor: speed, fixed, sizes of its state, truss and plate bodies, pose, plate materials and belt
+        // velocity.
+        conveyorState(handle) {
+            const d = geometryResult(wasm, wasm.conveyor_state(index(handle, 64)));
+            return { speed: d[0], fixed: d[1] === 1, numCoordsPosLevel: d[2], numCoordsVelLevel: d[3],
+                numConstraintsBilateral: d[4], collide: d[5] === 1, truss: d[6], plate: d[7],
+                position: Array.from(d.slice(8, 11)), rotation: Array.from(d.slice(11, 15)),
+                materialSurface: { friction: d[15], kn: d[16], kt: d[17], gn: d[18], gt: d[19] },
+                beltVelocity: Array.from(d.slice(20, 23)) };
+        },
         // ChExternalDynamicsODE with a built-in model: { type: "vanDerPol", mu, forcing: [A, w], initial: [x, v] } or
         // { type: "linear", a (n x n rows), b, c, omega, initial } for y' = b + c sin(w t) + A y; both take stiff and
         // analytic (Jacobian of the model, else finite differences). Returns the item index.

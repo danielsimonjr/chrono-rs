@@ -35,7 +35,7 @@ item or a test that never names the item.
 | src/chrono/gpu | 2 | 154 | 0 | 154 | 0 | — |
 | src/chrono/input_output | 11 | 214 | 131 | 2 | 81 | 38.2% |
 | src/chrono/particlefactory | 9 | 170 | 73 | 7 | 90 | 55.2% |
-| src/chrono/physics | 110 | 3593 | 1917 | 72 | 1604 | 45.6% |
+| src/chrono/physics | 110 | 3593 | 1858 | 109 | 1626 | 46.7% |
 | src/chrono/serialization | 7 | 417 | 43 | 0 | 374 | 89.7% |
 | src/chrono/solver | 48 | 816 | 1 | 71 | 744 | 99.9% |
 | src/chrono/timestepper | 8 | 316 | 0 | 3 | 313 | 100.0% |
@@ -195,7 +195,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1528 | 30865 | 8830 | 3283 | 18752 | 68.0% |
+| **All folders** | 1528 | 30865 | 8771 | 3320 | 18774 | 68.2% |
 
 ## Entries by header
 
@@ -521,7 +521,7 @@ item or a test that never names the item.
 | [ChContactNSCrolling.h](ChContactNSCrolling.h.tsv) | 29 | 24 | 0 | 5 | 13 / 0 / 16 | 21 / 0 / 8 | 19 / 0 / 10 | 55.2% | 27.6% | 34.5% |
 | [ChContactSMC.h](ChContactSMC.h.tsv) | 22 | 15 | 0 | 7 | 10 / 0 / 12 | 13 / 0 / 9 | 12 / 0 / 10 | 54.5% | 40.9% | 45.5% |
 | [ChContactable.h](ChContactable.h.tsv) | 29 | 26 | 0 | 3 | 21 / 0 / 8 | 25 / 0 / 4 | 22 / 0 / 7 | 27.6% | 13.8% | 24.1% |
-| [ChConveyor.h](ChConveyor.h.tsv) | 61 | 61 | 0 | 0 | 61 / 0 / 0 | 61 / 0 / 0 | 61 / 0 / 0 | 0.0% | 0.0% | 0.0% |
+| [ChConveyor.h](ChConveyor.h.tsv) | 61 | 2 | 37 | 22 | 2 / 37 / 22 | 2 / 37 / 22 | 2 / 37 / 22 | 91.7% | 91.7% | 91.7% |
 | [ChExternalDynamicsDAE.h](ChExternalDynamicsDAE.h.tsv) | 56 | 0 | 6 | 50 | 0 / 6 / 50 | 0 / 6 / 50 | 0 / 6 / 50 | 100.0% | 100.0% | 100.0% |
 | [ChExternalDynamicsODE.h](ChExternalDynamicsODE.h.tsv) | 37 | 0 | 14 | 23 | 0 / 14 / 23 | 0 / 14 / 23 | 0 / 14 / 23 | 100.0% | 100.0% | 100.0% |
 | [ChFeeder.h](ChFeeder.h.tsv) | 24 | 24 | 0 | 0 | 24 / 0 / 0 | 24 / 0 / 0 | 24 / 0 / 0 | 0.0% | 0.0% | 0.0% |
@@ -1729,7 +1729,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30865 | 8830 | 3283 | 18752 | 6990 / 3288 / 20587 | 8033 / 3300 / 19532 | 8176 / 3338 / 19351 | 74.7% | 70.9% | 70.3% |
+| **All reviewed declarations** | 30865 | 8771 | 3320 | 18774 | 6931 / 3325 / 20609 | 7974 / 3337 / 19554 | 8117 / 3375 / 19373 | 74.8% | 71.0% | 70.5% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

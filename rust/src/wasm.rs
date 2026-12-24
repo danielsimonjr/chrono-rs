@@ -313,6 +313,7 @@ mod contact_material;
 mod contact_solver;
 mod controller;
 mod convex_decomposition;
+mod conveyor;
 mod copter;
 mod coupled;
 mod coupling;
