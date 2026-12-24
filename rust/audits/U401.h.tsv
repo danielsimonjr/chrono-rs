@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 U401()	47	missing	missing	missing — The wrapper that builds U401_Vehicle, its powertrain, its tires and its options is not ported; the vehicle and part descriptions cover what it builds.
 U401(ChSystem* system)	48	missing	missing	missing — The wrapper that builds U401_Vehicle, its powertrain, its tires and its options is not ported; the vehicle and part descriptions cover what it builds.
-~U401()	50	missing	missing	missing — The wrapper that builds U401_Vehicle, its powertrain, its tires and its options is not ported; the vehicle and part descriptions cover what it builds.
+~U401()	50	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 SetContactMethod(ChContactMethod val)	52	missing	missing	missing — The wrapper that builds U401_Vehicle, its powertrain, its tires and its options is not ported; the vehicle and part descriptions cover what it builds.
 SetCollisionSystemType(ChCollisionSystem::Type collsys_type)	53	missing	missing	missing — The wrapper that builds U401_Vehicle, its powertrain, its tires and its options is not ported; the vehicle and part descriptions cover what it builds.
 SetChassisFixed(bool val)	55	missing	missing	missing — The wrapper that builds U401_Vehicle, its powertrain, its tires and its options is not ported; the vehicle and part descriptions cover what it builds.

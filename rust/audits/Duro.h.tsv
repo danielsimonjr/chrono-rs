@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 Duro()	46	missing	missing	missing — The wrapper that builds Duro_Vehicle, its powertrain, its tires and its options is not ported; the vehicle and part descriptions cover what it builds.
 Duro(ChSystem* system)	47	missing	missing	missing — The wrapper that builds Duro_Vehicle, its powertrain, its tires and its options is not ported; the vehicle and part descriptions cover what it builds.
-~Duro()	49	missing	missing	missing — The wrapper that builds Duro_Vehicle, its powertrain, its tires and its options is not ported; the vehicle and part descriptions cover what it builds.
+~Duro()	49	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 SetContactMethod(ChContactMethod val)	51	missing	missing	missing — The wrapper that builds Duro_Vehicle, its powertrain, its tires and its options is not ported; the vehicle and part descriptions cover what it builds.
 SetCollisionSystemType(ChCollisionSystem::Type collsys_type)	52	missing	missing	missing — The wrapper that builds Duro_Vehicle, its powertrain, its tires and its options is not ported; the vehicle and part descriptions cover what it builds.
 SetChassisFixed(bool val)	54	missing	missing	missing — The wrapper that builds Duro_Vehicle, its powertrain, its tires and its options is not ported; the vehicle and part descriptions cover what it builds.
