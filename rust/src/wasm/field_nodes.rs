@@ -395,6 +395,10 @@ pub extern "C" fn node_field_max_nodes() -> u32 {
 /// The most nodes of a fallback ComputeJ in field_element_query.
 const MAX_FALLBACK_NODES: usize = 64;
 
+/// Most queries of one field_array_query call: with the largest array and
+/// its resized copy, one call stays near 60 MiB.
+pub const MAX_ARRAY_QUERIES: usize = 1 << 16;
+
 // The element of kind 1 (tetrahedron) or 2 (hexahedron) from 12 or 24
 // position values.
 fn element(kind: u32, v: &[f64]) -> Option<crate::field::deformation::FieldElement> {
@@ -1089,11 +1093,12 @@ pub extern "C" fn field_extractor_query(kind: u32, compiled_quirks: bool) -> usi
 /// and their indices (rank values each). The answer: the list after the
 /// items are set, its length first; the list after the resize, its length
 /// first; the item of each query (NaN out of range). Arrays above 2^20
-/// items are refused. Zero means rejected.
+/// items and more than [MAX_ARRAY_QUERIES] queries are refused. Zero means
+/// rejected.
 #[no_mangle]
 pub extern "C" fn field_array_query(rank: u32) -> usize {
     use crate::field::builder::{Array2, Array3, MAX_ARRAY_ITEMS};
-    let Some(v) = input(2 * MAX_ARRAY_ITEMS + 64) else {
+    let Some(v) = input(MAX_ARRAY_ITEMS + 3 * MAX_ARRAY_QUERIES + 7) else {
         return 0;
     };
     let run = || -> Option<Vec<f64>> {
@@ -1102,76 +1107,84 @@ pub extern "C" fn field_array_query(rank: u32) -> usize {
             _ => return None,
         };
         let mut it = v.iter();
-        let dims = (0..r)
-            .map(|_| take_index(&mut it, MAX_ARRAY_ITEMS))
-            .collect::<Option<Vec<usize>>>()?;
-        let size = dims.iter().try_fold(1usize, |a, &d| a.checked_mul(d))?;
+        let mut dims = [1usize; 3];
+        for d in &mut dims[..r] {
+            *d = take_index(&mut it, MAX_ARRAY_ITEMS)?;
+        }
+        let size = dims[..r]
+            .iter()
+            .try_fold(1usize, |a, &d| a.checked_mul(d))?;
         if size > MAX_ARRAY_ITEMS {
             return None;
         }
-        let items: Vec<f64> = (0..size)
-            .map(|_| it.next().copied())
-            .collect::<Option<Vec<f64>>>()?;
-        let new = (0..r)
-            .map(|_| take_index(&mut it, MAX_ARRAY_ITEMS))
-            .collect::<Option<Vec<usize>>>()?;
-        if new.iter().try_fold(1usize, |a, &d| a.checked_mul(d))? > MAX_ARRAY_ITEMS {
-            return None;
-        }
-        let q = take_index(&mut it, MAX_ARRAY_ITEMS)?;
-        let queries = (0..q)
-            .map(|_| {
-                (0..r)
-                    .map(|_| take_index(&mut it, usize::MAX >> 12))
-                    .collect::<Option<Vec<usize>>>()
-            })
-            .collect::<Option<Vec<_>>>()?;
-        if it.next().is_some() {
-            return None;
-        }
-        let mut out = Vec::new();
-        if r == 3 {
-            let mut a = Array3::<f64>::new(dims[0], dims[1], dims[2])?;
-            let mut values = items.iter();
-            for i in 0..dims[0] {
-                for j in 0..dims[1] {
-                    for l in 0..dims[2] {
-                        *a.at(i, j, l)? = *values.next()?;
+        // The items fill the array in flat order, straight from the input.
+        let mut a3 = (r == 3).then(|| Array3::<f64>::new(dims[0], dims[1], dims[2]));
+        let mut a2 = (r == 2).then(|| Array2::<f64>::new(dims[0], dims[1]));
+        for i in 0..dims[0] {
+            for j in 0..dims[1] {
+                for l in 0..dims[2] {
+                    let x = *it.next()?;
+                    match (&mut a3, &mut a2) {
+                        (Some(a), _) => *a.as_mut()?.at(i, j, l)? = x,
+                        (_, Some(a)) => *a.as_mut()?.at(i, j)? = x,
+                        _ => return None,
                     }
                 }
             }
-            out.push(a.list().len() as f64);
-            out.extend(a.list());
+        }
+        let mut new = [1usize; 3];
+        for d in &mut new[..r] {
+            *d = take_index(&mut it, MAX_ARRAY_ITEMS)?;
+        }
+        let new_size = new[..r].iter().try_fold(1usize, |a, &d| a.checked_mul(d))?;
+        if new_size > MAX_ARRAY_ITEMS {
+            return None;
+        }
+        let q = take_index(&mut it, MAX_ARRAY_QUERIES)?;
+        let queries = (0..q * r)
+            .map(|_| take_index(&mut it, usize::MAX >> 12))
+            .collect::<Option<Vec<usize>>>()?;
+        if it.next().is_some() {
+            return None;
+        }
+        let mut out = Vec::with_capacity(2 + size + new_size + q);
+        let list = |out: &mut Vec<f64>, l: &[f64]| {
+            out.push(l.len() as f64);
+            out.extend_from_slice(l);
+        };
+        if let Some(Some(mut a)) = a3 {
+            list(&mut out, a.list());
             a.resize(new[0], new[1], new[2])?;
-            out.push(a.list().len() as f64);
-            out.extend(a.list());
+            list(&mut out, a.list());
             out.extend(
                 queries
+                    .as_chunks::<3>()
+                    .0
                     .iter()
                     .map(|ix| a.at(ix[0], ix[1], ix[2]).map_or(f64::NAN, |x| *x)),
             );
-        } else {
-            let mut a = Array2::<f64>::new(dims[0], dims[1])?;
-            let mut values = items.iter();
-            for i in 0..dims[0] {
-                for j in 0..dims[1] {
-                    *a.at(i, j)? = *values.next()?;
-                }
-            }
-            out.push(a.list().len() as f64);
-            out.extend(a.list());
+        } else if let Some(Some(mut a)) = a2 {
+            list(&mut out, a.list());
             a.resize(new[0], new[1])?;
-            out.push(a.list().len() as f64);
-            out.extend(a.list());
+            list(&mut out, a.list());
             out.extend(
                 queries
+                    .as_chunks::<2>()
+                    .0
                     .iter()
                     .map(|ix| a.at(ix[0], ix[1]).map_or(f64::NAN, |x| *x)),
             );
         }
         Some(out)
     };
-    run().map_or(0, publish)
+    match run() {
+        // Moved into the output buffer, not copied, to keep one copy.
+        Some(out) => DATA.with_borrow_mut(|data| {
+            *data = out;
+            data.len()
+        }),
+        None => 0,
+    }
 }
 
 /// The extractors of ChVisualDataExtractor (field::visual). The input: the

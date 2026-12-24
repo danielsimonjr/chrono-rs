@@ -35,5 +35,12 @@ assert.deepEqual(empty.map(e => e.list.length), rows[6]);
 assert.throws(() => arrays.evaluate([2, 2], () => 0, [2]));
 assert.equal(arrays.evaluate([1 << 10, 1 << 10], () => 1, [1, 1]).list.length, 1 << 20);
 assert.throws(() => arrays.evaluate([(1 << 20) + 1, 1], () => 1, [1, 1]));
+// The largest input: 2^20 items, the same size after resize and 2^16
+// queries of three indices; one query more is refused.
+const queries = Array.from({ length: 1 << 16 }, (_, k) => [k % 16, 1, 2]);
+const big = arrays.evaluate([16, 256, 256], () => 1.5, [16, 256, 256], queries);
+assert.equal(big.at.length, 1 << 16);
+assert.ok(big.at.every(x => x === 1.5));
+assert.throws(() => arrays.evaluate([16, 256, 256], () => 1.5, [16, 256, 256], [...queries, [0, 0, 0]]));
 assert.ok(memory.buffer.byteLength < 96 << 20, `${memory.buffer.byteLength >> 20} MiB`);
 console.log(`field_arrays: ${rows.length} rows, exact`);

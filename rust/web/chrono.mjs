@@ -18559,6 +18559,7 @@ export async function createFieldArray(source) {
                 && typeof item === "function" && Array.isArray(queries), "array");
             const size = dims.map(index).reduce((a, b) => a * b, 1);
             check(size <= 1 << 20, "array size");
+            check(queries.length <= 1 << 16, "query count");
             const items = [];
             const visit = (prefix, d) => {
                 if (d === dims.length) items.push(item(...prefix));
