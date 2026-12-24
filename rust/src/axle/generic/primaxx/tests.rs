@@ -81,6 +81,11 @@ fn rotated_primaxx_geometry_steering_and_spindle_drives() {
                 near(body(a).direction_to_world(axis_a), dir(v));
                 near(body(b).direction_to_world(axis_b), dir(v));
             }
+            // The hub: a ChLinkLockRevolute(spindle, knuckle) whose marker Z is the hinge.
+            (Rotation::LockRevolute { marker_a, marker_b }, Some(v)) => {
+                near(body(a).direction_to_world(marker_a.rotate(Vec3::Z)), dir(v));
+                near(body(b).direction_to_world(marker_b.rotate(Vec3::Z)), dir(v));
+            }
             _ => panic!("wrong rotation on joint {id}"),
         }
     };
@@ -109,7 +114,7 @@ fn rotated_primaxx_geometry_steering_and_spindle_drives() {
             check_joint(joint(3 + j), (0, link), b, Some(-Vec3::Y));
         }
         let center = Vec3::new(0., side * 0.91, 0.);
-        check_joint(axle.hubs[i], (knuckle, spindle), center, Some(-Vec3::Y));
+        check_joint(axle.hubs[i], (spindle, knuckle), center, Some(-Vec3::Y));
         near(body(spindle).angular_velocity, spin[i] * dir(Vec3::Y));
         let shaft = axle.shafts[i];
         assert_eq!(train.shafts[shaft].inertia, 0.4);
