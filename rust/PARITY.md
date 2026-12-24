@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 11046 | 2644 | 16657 | 60.1% |
-| Rust items | 8809 | 2648 | 18890 | 68.2% |
-| JavaScript items | 10113 | 2654 | 17580 | 63.5% |
-| Tests | 10269 | 2699 | 17379 | 62.9% |
+| Entries | 11034 | 2644 | 16669 | 60.2% |
+| Rust items | 8797 | 2648 | 18902 | 68.2% |
+| JavaScript items | 10101 | 2654 | 17592 | 63.5% |
+| Tests | 10257 | 2699 | 17391 | 62.9% |
 
 The audits of 1523 headers have 30347 entries.
 <!-- audits:end -->
@@ -322,6 +322,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [mesh-free-slide](tests/mesh-free-slide.csv) | 128 × 43/53 | Two moving meshes sliding across a shared edge with Hertz and NSC loads | [Rust](tests/mesh_free_slide.rs) · [Wasm](tests/mesh_free_slide.mjs) | [Generator](../src/tests/rust/mesh-free-slide.sh) |
 | [sequence-edit](tests/sequence-edit.csv) | 51 × 7 | Aliased ramps, JSON edits and sequence continuity after Setup | [Rust](tests/sequence_edit.rs) · [Wasm](tests/sequence_edit.mjs) | [Generator](../src/tests/rust/sequence-edit.sh) |
 | [parser-adams](tests/parser-adams.csv) | 26 × 56 | 13 Adams mechanisms, frames, inertia and initial motion | [Rust](tests/parser_adams.rs) · [Wasm](tests/parser_adams.mjs) | [Generator](../src/tests/rust/parser-adams.sh) |
+| [parser-adams-shapes](tests/parser-adams-shapes.csv) | 254 × 3/4/6/14 | The 13 Adams decks and a deck with an ellipsoid, a box and a spring drawing, with LOADED and NONE visualization and verbose output: cylinder, ellipsoid and box shapes with their frames, GetBodyList and GetJointList lengths, GetBody and GetJoint, the sorted PrintReport text and the console text of a COR box to 1.3e-15 | [Rust](tests/parser_adams_shapes.rs) · [Wasm](tests/parser_adams_shapes.mjs) | [Generator](../src/tests/rust/parser-adams-shapes.sh) |
 | [field-thermal](tests/field-thermal.csv) | 501 × 9/425 | Lumped heat capacity and 501 thermal steps on the full beam | [Rust](tests/field_thermal.rs) · [Wasm](tests/field_thermal.mjs) | [Generator](../src/tests/rust/field-thermal.sh) |
 | [direct-diagnostics](tests/direct-diagnostics.csv) | 4 × 17/21/993 | Direct solve diagnostics, rank loss and factor reuse on two wheel snapshots | [Rust](tests/direct_diagnostics.rs) · [Wasm](tests/direct_diagnostics.mjs) | [Generator](../src/tests/rust/direct-diagnostics.sh) |
 | [multicore-contact](tests/multicore-contact.csv) | 24 × 175/279/435 | Sliding, spinning and cohesive impulse projection on supplied contacts | [Rust](tests/multicore_contact.rs) · [Wasm](tests/multicore_contact.mjs) | [Generator](../src/tests/rust/multicore-contact.sh) |
@@ -6443,6 +6444,17 @@ Run `bash src/tests/rust/auxref.sh build out/auxref dist-runtime` with Chrono_co
   thus turned by the transpose of the body A rotation. A third case puts
   the torque reactions on the moving bodies. The difference grows from
   2.8e-13 after one step to 4.9e-11 after 32 steps, within 1e-10.
+- `parser-adams-shapes` replays the GRAPHICS shapes of ChParserAdams with
+  `compiled_quirks`. The compiled parser centres a CYLINDER on its CM marker
+  and a BOX on its CORNER marker (ChParserAdams.cpp:545 and :616), where ADAMS
+  puts the marker at the center of one end and at one corner; the box of the
+  test deck runs from x = 0 to 4 along the pendulum, as ADAMS draws it, only by
+  default. A box whose corner field is the ADAMS abbreviation `COR` (the
+  Prismatic decks) is reported as two unexpected tokens and not drawn
+  (ChParserAdams.cpp:607). GetBodyList and GetJointList are empty, because
+  `m_bodyList` and `m_jointList` are never filled; SetVerbose stores a flag
+  that nothing reads. The report maps are unordered, so the entry lines of
+  each section are sorted.
 - `parser-opensim-shapes` replays the shape stage of ChParserOpenSim with
   `compiled_quirks`, each case in its own process: the parser keeps its shape
   table in a file-static map (ChParserOpenSim.cpp:692) that a second Parse in

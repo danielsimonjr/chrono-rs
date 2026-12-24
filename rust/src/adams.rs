@@ -1,12 +1,15 @@
 //! Rigid, initially assembled ADAMS/View decks from the Chrono joint examples.
 //!
 //! Supports SI units, identity part reference frames, diagonal principal
-//! moments, QP/REULER markers and five ideal joint types. GRAPHICS, OUTPUT
-//! and REQUEST records are ignored. Other physics records fail closed.
+//! moments, QP/REULER markers and five ideal joint types. CYLINDER,
+//! ELLIPSOID and BOX GRAPHICS records become [Graphic] shapes; other GRAPHICS,
+//! OUTPUT and REQUEST records are ignored. Other physics records fail closed.
 use crate::joints::{Joint, Solver};
 use crate::math::{Frame, Quat, Vec3};
 use crate::physics::{Body, System};
 use std::collections::BTreeMap;
+
+pub mod report;
 
 #[derive(Clone, Debug)]
 pub struct Part {
@@ -63,12 +66,100 @@ impl Attachment {
     }
 }
 
+/// The geometry of a GRAPHICS record that ChParserAdams draws, in metres.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Shape {
+    /// `CYLINDER`: `RADIUS` and `LENGTH`.
+    Cylinder { radius: f64, length: f64 },
+    /// `ELLIPSOID`: `XSCALE`, `YSCALE` and `ZSCALE` (or `XS`, `YS`, `ZS`), as
+    /// the radii of ChVisualShapeEllipsoid.
+    Ellipsoid { scale: Vec3 },
+    /// `BOX`: the edge lengths `X`, `Y` and `Z`.
+    Box { size: Vec3 },
+}
+
+/// A drawn GRAPHICS record: the part of its marker, the marker frame in
+/// the part reference frame (`CM` of a cylinder or ellipsoid, `CORNER` of a
+/// box) and the geometry. A value that the record omits is 0, as in the
+/// default ChCylinder, ChEllipsoid and ChBox.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Graphic {
+    pub id: String,
+    /// The identifier of the marker, as the deck spells it.
+    pub marker_id: String,
+    pub part: usize,
+    pub marker: Frame,
+    pub shape: Shape,
+    /// The BOX names its corner with the ADAMS abbreviation `COR`, which
+    /// ChParserAdams does not know (ChParserAdams.cpp:607): the compiled
+    /// parser reports the field as an unexpected token and draws no box.
+    pub abbreviated: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct Model {
     pub name: String,
     pub gravity: Vec3,
     pub parts: Vec<Part>,
     pub joints: Vec<Attachment>,
+    /// The CYLINDER, ELLIPSOID and BOX records in document order.
+    pub graphics: Vec<Graphic>,
+}
+
+/// A GRAPHICS record: `Ok`-like `Some(Some(..))` for a drawn shape,
+/// `Some(None)` for a record of another kind (ChParserAdams draws CYLINDER,
+/// ELLIPSOID and BOX only) and `None` for a malformed drawn record.
+fn graphic<'a>(
+    key: &'a str,
+    tokens: &[&'a str],
+) -> Option<Option<(&'a str, &'a str, Shape, bool)>> {
+    let Some((&kind, fields)) = tokens.split_first() else {
+        return Some(None);
+    };
+    let marker_key = match kind {
+        "CYLINDER" | "ELLIPSOID" => "CM",
+        "BOX" => "CORNER",
+        _ => return Some(None),
+    };
+    if fields.len() > 8 {
+        return None;
+    }
+    let mut marker = None;
+    let mut abbreviated = false;
+    let mut values = BTreeMap::new();
+    for field in fields {
+        let (name, value) = field.split_once('=')?;
+        let (name, value) = (name.trim(), value.trim());
+        if name == marker_key || (kind == "BOX" && name == "COR") {
+            abbreviated = name == "COR";
+            if marker.replace(id(value)?).is_some() {
+                return None;
+            }
+            continue;
+        }
+        let name = match (kind, name) {
+            ("CYLINDER", "RADIUS" | "LENGTH") | ("BOX", "X" | "Y" | "Z") => name,
+            ("ELLIPSOID", "XSCALE" | "XS") => "X",
+            ("ELLIPSOID", "YSCALE" | "YS") => "Y",
+            ("ELLIPSOID", "ZSCALE" | "ZS") => "Z",
+            _ => return None,
+        };
+        let v = number(value, false)?;
+        if v < 0. || values.insert(name, v).is_some() {
+            return None;
+        }
+    }
+    let get = |k: &str| values.get(k).copied().unwrap_or(0.);
+    let xyz = Vec3::new(get("X"), get("Y"), get("Z"));
+    let shape = match kind {
+        "CYLINDER" => Shape::Cylinder {
+            radius: get("RADIUS"),
+            length: get("LENGTH"),
+        },
+        "ELLIPSOID" => Shape::Ellipsoid { scale: xyz },
+        _ => Shape::Box { size: xyz },
+    };
+    Some(Some((id(key)?, marker?, shape, abbreviated)))
 }
 
 fn id(value: &str) -> Option<&str> {
@@ -173,10 +264,18 @@ impl Model {
         let mut parts = BTreeMap::new();
         let mut markers = BTreeMap::new();
         let mut joints = BTreeMap::new();
+        let mut graphics = Vec::new();
         for record in records {
             let mut tokens = record.split(',').map(str::trim);
             let (kind, key) = tokens.next()?.split_once('/')?;
-            if matches!(kind, "GRAPHICS" | "OUTPUT" | "REQUEST") {
+            if kind == "GRAPHICS" {
+                let rest: Vec<&str> = tokens.collect();
+                if let Some(g) = graphic(key, &rest)? {
+                    graphics.push(g);
+                }
+                continue;
+            }
+            if matches!(kind, "OUTPUT" | "REQUEST") {
                 continue;
             }
             let mut fields = Fields::parse(tokens)?;
@@ -257,6 +356,7 @@ impl Model {
             gravity: gravity?,
             parts: Vec::new(),
             joints: Vec::new(),
+            graphics: Vec::new(),
         };
         let mut indices = BTreeMap::new();
         for (key, (cm, mass, inertia)) in parts {
@@ -305,6 +405,19 @@ impl Model {
                 kind,
                 parts,
                 frames,
+            });
+        }
+        // A GRAPHICS marker that is not in the deck would crash the C++
+        // (SearchMarker returns null, ChParserAdams.cpp:538): refused.
+        for (id, marker, shape, abbreviated) in graphics {
+            let &(part, frame) = markers.get(marker)?;
+            model.graphics.push(Graphic {
+                id: id.to_owned(),
+                marker_id: marker.to_owned(),
+                part: *indices.get(part)?,
+                marker: frame,
+                shape,
+                abbreviated,
             });
         }
         Some(model)

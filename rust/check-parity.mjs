@@ -344,6 +344,13 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 (fields[0] === "4" && fields.length === 2 && /^[01]$/.test(fields[1])), "Invalid Blender name row");
             continue;
         }
+        if (name === "parser-adams-shapes") {
+            // Case, row kind, then numbers; report and console rows end in text, lookups name an item.
+            assert.ok(/^\d+$/.test(fields[0]) && /^(shape|lists|getbody|getjoint|report|console)$/.test(fields[1]) &&
+                (/^(report|console)$/.test(fields[1]) || (/^get/.test(fields[1]) ? fields.length === 4 && /^-?\d+$/.test(fields[3]) :
+                    fields.slice(2).every(x => x.trim() && Number.isFinite(Number(x))))), "Invalid ADAMS shape row");
+            continue;
+        }
         if (name === "parser-opensim-shapes") {
             // Case, row kind, then numbers; report, console and mesh rows end in text.
             assert.ok(/^\d$/.test(fields[0]) && /^(body|collision|material|sphere|cylinder|mesh|report|console)$/.test(fields[1]) &&

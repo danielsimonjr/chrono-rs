@@ -24924,6 +24924,28 @@ export async function parseAdams(source, text) {
     return { name, gravity, parts, joints, world };
 }
 
+// ChParserAdams settings, visual shapes, lists and text: program lines as for
+// adams::report::run_program (visualization, verbose, quirks, then shapes,
+// lists, get,NAME, report or console). Returns the rows, each an array
+// [kind, ...fields]; report and console rows keep the rest of the line as one
+// text field, getbody and getjoint rows the name as text.
+export async function adamsShapes(source, text, program) {
+    check(typeof text === "string" && text.length <= 4 * 1024 * 1024 && typeof program === "string" &&
+        program.length <= 1 << 20 && !program.includes("\ndeck\n") && !/[\0\uD800-\uDFFF]/u.test(program + text));
+    const wasm = await geometryInput(source, `${program}\ndeck\n${text}`);
+    check(typeof wasm.adams_shapes === "function");
+    return exchangeText(wasm, wasm.adams_shapes()).split("\n").filter(Boolean).map(line => {
+        const comma = line.indexOf(",");
+        const kind = line.slice(0, comma), rest = line.slice(comma + 1);
+        if (kind === "report" || kind === "console") return [kind, rest];
+        if (kind === "getbody" || kind === "getjoint") {
+            const at = rest.lastIndexOf(",");
+            return [kind, rest.slice(0, at), Number(rest.slice(at + 1))];
+        }
+        return [kind, ...rest.split(",").map(Number)];
+    });
+}
+
 // OpenSim 30000 rigid tree. Reference and joint frames are initial world
 // poses. massCenter is expressed in the body's reference frame. actuators
 // names the point and torque actuators that applyActuators loads.
