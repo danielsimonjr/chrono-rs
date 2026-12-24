@@ -65,7 +65,7 @@ pub struct VisualShape {
 /// ADAMS places a CYLINDER with its `CM` marker at the center of one end,
 /// the cylinder running along the marker Z axis, and a BOX with its `CORNER`
 /// marker at one corner, the box running along the marker axes. By default
-/// the shapes are centred accordingly. ChParserAdams.cpp:545 and :616 centre
+/// the shapes are centred accordingly. ChParserAdams.cpp:543 and :615 centre
 /// both shapes on the marker instead; `compiled_quirks` reproduces that. An
 /// ellipsoid is centred on its `CM` marker with the axes of the part
 /// reference frame (QUNIT, ChParserAdams.cpp:573) either way. A box whose
@@ -182,6 +182,9 @@ pub fn report(model: &Model) -> String {
 /// Bytes of the text that [run_program] returns at most.
 pub const MAX_PROGRAM_OUTPUT: usize = 8 << 20;
 
+/// Largest program before the `deck` line, in bytes (1 MiB).
+pub const MAX_PROGRAM_LENGTH: usize = 1 << 20;
+
 /// The console text of `Parse`: with [VisType::Loaded], a BOX record with
 /// the abbreviation `COR` gives two "Unexpected token" lines
 /// (ChParserAdams.cpp:107), one for the field name (a LABEL, 1) and one for
@@ -213,9 +216,13 @@ fn g17(v: f64) -> String {
 /// joints`: the lengths of GetBodyList and GetJointList), `get,NAME`
 /// (`getbody,NAME,index` and `getjoint,NAME,index`, -1 for none) or
 /// `report`, and a line `deck` followed by the ADAMS deck. Returns the
-/// printed text or an error for a malformed line or a refused deck.
+/// printed text or an error for a malformed line, a refused deck or a
+/// program longer than [MAX_PROGRAM_LENGTH].
 pub fn run_program(text: &str) -> Result<String, String> {
     let (program, deck) = text.split_once("\ndeck\n").ok_or("missing deck line")?;
+    if program.len() > MAX_PROGRAM_LENGTH {
+        return Err("program too long".into());
+    }
     let model = Model::parse(deck).ok_or("deck refused")?;
     let mut settings = Settings::default();
     let mut quirks = false;

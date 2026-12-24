@@ -5,7 +5,7 @@
 # settings (contact material, collision families, visualization type, verbose
 # output, contact method and the file name, which gives the mesh folder).
 # Each case runs in its own process, because ChParserOpenSim keeps the shape
-# table of initShapes in a file-static map (ChParserOpenSim.cpp:692).
+# table of initShapes in a file-static map (ChParserOpenSim.cpp:693).
 # Rows: case, then
 #   body,i,collision enabled,family group,family mask
 #   collision,i,radius,height,frame XYZ WXYZ          (each collision cylinder)

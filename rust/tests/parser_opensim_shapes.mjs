@@ -69,7 +69,7 @@ const doc = await openSimShapes(module, deck, "collision,1\nshapes");
 const compiled = await openSimShapes(module, deck, "collision,1\nquirks,1\nshapes");
 const height = rows => rows.find(r => r[0] === "collision")[3];
 assert.ok(Math.abs(height(doc) - 2 * height(compiled)) < 1e-14);
-for (const bad of ["friction,x", "visualization,lines", "nothing", "families,1"]) {
+for (const bad of ["friction,x", "visualization,lines", "nothing", "families,1", "file"]) {
     await assert.rejects(() => openSimShapes(module, deck, `${bad}\nshapes`));
 }
 await assert.rejects(() => openSimShapes(module, "<OpenSimDocument/>", "shapes"));
@@ -113,5 +113,10 @@ await assert.rejects(() => openSimShapes(module, deck, "shapes\ndeck\nx"));
     // Mesh rows with a long folder exceed the 8 MiB output.
     assert.equal(run(`visualization,mesh\nfile,${"d".repeat(1000)}/x.osim\nshapes\ndeck\n${text}`), 0);
     assert.equal(run(`shapes\ndeck\n${text} `), 0);
+    // The raw export takes a program of 1 MiB with the largest document and refuses one byte more.
+    const exact = `${"verbose,0\n".repeat(104857)}report`;
+    assert.equal(exact.length, 1 << 20);
+    assert.ok(run(`${exact}\ndeck\n${text}`) > 0);
+    assert.equal(run(`${"verbose,0\n".repeat(104856)}method,nsc\nreport\ndeck\n${text}`), 0);
 }
 console.log("OpenSim shapes, report and console checks passed");

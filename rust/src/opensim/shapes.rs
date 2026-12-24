@@ -258,7 +258,7 @@ pub fn stream(value: f64) -> String {
     }
 }
 
-/// The cylinder that ChParserOpenSim.cpp:735 builds between two points of
+/// The cylinder that ChParserOpenSim.cpp:742 builds between two points of
 /// a body, given in its reference frame: radius 0.02 and half length `hlen`,
 /// centred at `pos`, its axis along the segment.
 #[derive(Clone, Copy, Debug)]
@@ -297,7 +297,7 @@ struct Info {
 /// `filename` (the mesh files are in [data_path] of it). `None` with
 /// [VisType::Mesh] for a body whose `meshes` is `None`.
 ///
-/// ChParserOpenSim.cpp:735 documents the cylinder of a link as "halfway
+/// ChParserOpenSim.cpp:742 documents the cylinder of a link as "halfway
 /// between" the joint and the center of mass and computes its half length.
 /// By default the shape is centred at that midpoint, in the body reference
 /// frame of the shape, and both the collision and the visual cylinder are
@@ -305,7 +305,7 @@ struct Info {
 /// the difference of the two points, which is the midpoint only for a
 /// center of mass at the reference origin, and the collision cylinder is
 /// half as long, because `utils::AddCylinderGeometry` takes the half length
-/// as the height (ChParserOpenSim.cpp:833, ChUtilsCreators.cpp:139).
+/// as the height (ChParserOpenSim.cpp:839, ChUtilsCreators.cpp:139).
 /// A colliding body of a joint whose two points coincide, so that it gets no
 /// cylinder, keeps the default family; with compiled_quirks the result is
 /// `None`, as the C++ crashes there.
@@ -334,7 +334,7 @@ pub fn shapes(
             visual,
         });
     }
-    // Keyed by body name, as the std::map of ChParserOpenSim.cpp:692.
+    // Keyed by body name, as the std::map of ChParserOpenSim.cpp:693.
     let mut info: BTreeMap<&str, (usize, Info)> = BTreeMap::new();
     let mut max_depth = 0;
     let (f1, f2) = settings.families;
@@ -411,7 +411,7 @@ pub fn shapes(
             }
         }
         if shapes.collide && data.links.is_empty() {
-            // No shape, so no collision model: ChParserOpenSim.cpp:836 calls
+            // No shape, so no collision model: ChParserOpenSim.cpp:843 calls
             // SetFamily through the null model of such a body and crashes.
             if quirks {
                 return None;
@@ -513,6 +513,9 @@ pub fn console(model: &Model, settings: &Settings) -> String {
 /// Bytes of the text that [run_program] returns at most.
 pub const MAX_PROGRAM_OUTPUT: usize = 8 << 20;
 
+/// Largest settings program before the `deck` line, in bytes (1 MiB).
+pub const MAX_PROGRAM_LENGTH: usize = 1 << 20;
+
 fn g17(v: f64) -> String {
     cxx_text::general(v, 17)
 }
@@ -599,9 +602,13 @@ pub fn shape_rows(shapes: &[BodyShapes]) -> String {
 /// `shapes`, `report` or `console` to print, and a line `deck` followed by
 /// the OpenSim document. A refused setter prints `reject,LINE` and changes
 /// nothing. Returns the printed text, or an error for a malformed line, a
-/// document that does not parse or text longer than [MAX_PROGRAM_OUTPUT].
+/// document that does not parse, a program longer than
+/// [MAX_PROGRAM_LENGTH] or text longer than [MAX_PROGRAM_OUTPUT].
 pub fn run_program(text: &str) -> Result<String, String> {
     let (program, deck) = text.split_once("\ndeck\n").ok_or("missing deck line")?;
+    if program.len() > MAX_PROGRAM_LENGTH {
+        return Err("program too long".into());
+    }
     let quirks = program.lines().any(|l| l == "quirks,1");
     let model = Model::parse_with(deck, quirks).ok_or("document refused")?;
     let mut settings = Settings::default();
@@ -659,7 +666,9 @@ pub fn run_program(text: &str) -> Result<String, String> {
                 true
             }
             ("file", _) => {
-                let name = &line[5..];
+                let name = line
+                    .strip_prefix("file,")
+                    .ok_or_else(|| format!("bad file in {line}"))?;
                 data_path(name).is_some() && {
                     file = name.to_owned();
                     true

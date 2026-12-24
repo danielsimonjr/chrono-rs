@@ -82,5 +82,10 @@ await assert.rejects(() => adamsShapes(module, "ADAMS/View model name: x\nEND\n"
     assert.ok(run(`lists\nreport\ndeck\n${text}`) > 0);
     assert.equal(run(`shapes\ndeck\n${text}`), 0);
     assert.equal(run(`lists\ndeck\n${text}!`), 0);
+    // The raw export takes a program of 1 MiB with the largest deck and refuses one byte more.
+    const exact = "visualization,none\n".repeat(5) + Array(174747).fill("lists").join("\n");
+    assert.equal(exact.length, 1 << 20);
+    assert.ok(run(`${exact}\ndeck\n${text}`) > 0);
+    assert.equal(run(`${Array(174763).fill("lists").join("\n")}\ndeck\n${text}`), 0);
 }
 console.log("ADAMS shapes, lists and report checks passed");

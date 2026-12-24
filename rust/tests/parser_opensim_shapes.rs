@@ -242,10 +242,20 @@ fn refused_settings_change_nothing() {
         "method,dem",
         "verbose,2",
         "unknown",
+        "file",
     ] {
         let text = format!("{bad}\nshapes\ndeck\n{}", deck("parser-opensim.osim"));
         assert!(shapes::run_program(&text).is_err(), "{bad}");
     }
+    // A program of exactly MAX_PROGRAM_LENGTH bytes runs; one byte more is refused.
+    let lines = |n: usize, extra: &str| format!("{}{extra}report", "verbose,0\n".repeat(n));
+    let exact = lines(104857, "");
+    assert_eq!(exact.len(), shapes::MAX_PROGRAM_LENGTH);
+    let doc = deck("parser-opensim.osim");
+    assert!(shapes::run_program(&format!("{exact}\ndeck\n{doc}")).is_ok());
+    let over = lines(104856, "method,nsc\n");
+    assert_eq!(over.len(), shapes::MAX_PROGRAM_LENGTH + 1);
+    assert!(shapes::run_program(&format!("{over}\ndeck\n{doc}")).is_err());
     assert!(shapes::run_program("shapes\n").is_err());
     assert!(shapes::run_program("shapes\ndeck\n<OpenSimDocument/>").is_err());
 }

@@ -2,7 +2,8 @@
 //!
 //! The document specifies joint frames relative to reference frames, not
 //! centers of mass. Angles are in radians and follow intrinsic XYZ order.
-//! The model is at rest and has no collision or display geometry.
+//! The model is at rest. Its collision cylinders, visual shapes, contact
+//! materials and report text are built by [shapes].
 //! `PointActuator` and `TorqueActuator` records become [Actuator] loads
 //! that [Model::apply_actuators] places on the bodies before a step, as the
 //! `ChLoadBodyForce` and `ChLoadBodyBodyTorque` of ChParserOpenSim do.

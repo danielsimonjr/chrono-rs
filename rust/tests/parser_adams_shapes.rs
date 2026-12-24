@@ -218,4 +218,15 @@ fn lookups_and_lists() {
         );
     }
     assert!(report::run_program("shapes\n").is_err());
+    // A program of exactly MAX_PROGRAM_LENGTH bytes runs; one byte more is refused.
+    let exact = format!(
+        "{}{}",
+        "visualization,none\n".repeat(5),
+        vec!["lists"; 174747].join("\n")
+    );
+    assert_eq!(exact.len(), report::MAX_PROGRAM_LENGTH);
+    assert!(report::run_program(&format!("{exact}\ndeck\n{DECK}")).is_ok());
+    let over = vec!["lists"; 174763].join("\n");
+    assert_eq!(over.len(), report::MAX_PROGRAM_LENGTH + 1);
+    assert!(report::run_program(&format!("{over}\ndeck\n{DECK}")).is_err());
 }
