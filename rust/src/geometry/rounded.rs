@@ -285,8 +285,9 @@ impl RoundedCylinder {
     /// as a zero size, which `AnyGeometry::from_archive` keeps as C++ does.
     pub fn from_archive(text: &str) -> Option<Self> {
         match AnyGeometry::of_class(text, "ChRoundedCylinder")? {
-            AnyGeometry::RoundedCylinder(solid) => solid
-                .filter(|s| Self::new(s.radius(), s.height(), s.sphere_radius()).is_some()),
+            AnyGeometry::RoundedCylinder(solid) => {
+                solid.filter(|s| Self::new(s.radius(), s.height(), s.sphere_radius()).is_some())
+            }
             _ => None,
         }
     }

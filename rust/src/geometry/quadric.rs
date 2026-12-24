@@ -96,7 +96,9 @@ impl Cone {
     /// as a zero size, which `AnyGeometry::from_archive` keeps as C++ does.
     pub fn from_archive(text: &str) -> Option<Self> {
         match AnyGeometry::of_class(text, "ChCone")? {
-            AnyGeometry::Cone(solid) => solid.filter(|s| Self::new(s.radius(), s.height()).is_some()),
+            AnyGeometry::Cone(solid) => {
+                solid.filter(|s| Self::new(s.radius(), s.height()).is_some())
+            }
             _ => None,
         }
     }
