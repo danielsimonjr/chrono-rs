@@ -16,6 +16,7 @@ pub mod deformation;
 mod electrodes;
 pub mod face;
 pub mod fe_model;
+pub mod frame_link;
 pub mod heat;
 pub mod model;
 pub mod node_field;

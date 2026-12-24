@@ -1,0 +1,364 @@
+//! ChLinkFieldFrame of src/chrono/fea/multiphysics: a node of a
+//! ChFieldDisplacement3D joined to a body frame by three bilateral
+//! constraints, the components of the node position minus the attachment
+//! point along the axes of the attachment frame.
+//!
+//! The link stores the node index and the attachment in body coordinates;
+//! the field and the body pose are arguments of each call, as the link
+//! reads them through pointers in the class. Positions in m, multipliers
+//! and reactions in N. The node takes velocity coordinates `off_node` to
+//! `off_node + 2` of a residual, the body `off_body` to `off_body + 5`
+//! (translation, then rotation in body axes).
+//!
+//! The Jacobian of the class uses the node position, not the attachment
+//! point, in the rotational part of the body; both agree where the
+//! constraint holds.
+use super::node_field::{self, FieldKind, NodeField};
+use crate::math::{Coordsys, Frame, Quat, Vec3};
+use crate::mbd_matrix::{Matrix, Matrix33};
+
+/// The three rows of one block of the constraint Jacobian.
+pub type JacobianBlock = [[f64; 3]; 3];
+
+/// ChLinkFieldFrame.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FieldFrameLink {
+    node: usize,
+    attach: Coordsys,
+    react: Vec3,
+    multipliers: [f64; 3],
+    rhs: [f64; 3],
+    jacobians: Option<(JacobianBlock, JacobianBlock, JacobianBlock)>,
+}
+
+fn matrix(q: Quat) -> Result<Matrix33, node_field::Error> {
+    Matrix33::from_quaternion(q).ok_or(node_field::Error::InvalidInput)
+}
+
+fn rows(m: Matrix33) -> JacobianBlock {
+    m.0
+}
+
+// ChFrame::TransformPointLocalToParent with the rotation matrix of the body.
+fn to_parent(body: Frame, local: Vec3) -> Result<Vec3, node_field::Error> {
+    Ok(body.position + matrix(body.rotation)? * local)
+}
+
+impl FieldFrameLink {
+    /// GetNumAffectedCoords: three of the node and seven of the body.
+    pub const NUM_AFFECTED_COORDS: usize = 3 + 7;
+    /// GetNumConstraintsBilateral.
+    pub const NUM_CONSTRAINTS_BILATERAL: usize = 3;
+
+    /// Initialize: node `node` of the displacement field `field` joined to
+    /// `body` at `pos` in absolute coordinates, or at the node position.
+    /// Refused for a node the field does not hold, another field kind or a
+    /// nonfinite pose.
+    pub fn new(
+        field: &NodeField,
+        node: usize,
+        body: Frame,
+        pos: Option<Vec3>,
+    ) -> Result<Self, node_field::Error> {
+        if field.kind() != FieldKind::Displacement3D {
+            return Err(node_field::Error::WrongKind);
+        }
+        let data = field
+            .node_data(node)
+            .ok_or(node_field::Error::UnknownNode)?;
+        let at = pos.unwrap_or(data.pos().ok_or(node_field::Error::WrongKind)?);
+        if !at.is_finite() || !body.position.is_finite() || !body.rotation.is_finite() {
+            return Err(node_field::Error::InvalidInput);
+        }
+        let mut link = Self {
+            node,
+            attach: Coordsys::new(Vec3::ZERO, Quat::default()),
+            react: Vec3::ZERO,
+            multipliers: [0.; 3],
+            rhs: [0.; 3],
+            jacobians: None,
+        };
+        link.set_attach_position_in_absolute_coords(body, at)?;
+        Ok(link)
+    }
+
+    /// GetConstrainedNode: the node index in the field.
+    pub fn node(&self) -> usize {
+        self.node
+    }
+
+    /// GetAttachPosition, in body coordinates.
+    pub fn attach_position(&self) -> Vec3 {
+        self.attach.position
+    }
+
+    /// GetAttachReference, in body coordinates.
+    pub fn attach_reference(&self) -> Coordsys {
+        self.attach
+    }
+
+    /// SetAttachPositionInBodyCoords.
+    pub fn set_attach_position_in_body_coords(
+        &mut self,
+        pos: Vec3,
+    ) -> Result<(), node_field::Error> {
+        if !pos.is_finite() {
+            return Err(node_field::Error::InvalidInput);
+        }
+        self.attach.position = pos;
+        Ok(())
+    }
+
+    /// SetAttachPositionInAbsoluteCoords: ChFrame::TransformPointParentToLocal
+    /// of the body.
+    pub fn set_attach_position_in_absolute_coords(
+        &mut self,
+        body: Frame,
+        pos: Vec3,
+    ) -> Result<(), node_field::Error> {
+        let local = matrix(body.rotation)?.transpose() * (pos - body.position);
+        self.set_attach_position_in_body_coords(local)
+    }
+
+    /// SetAttachReferenceInBodyCoords.
+    pub fn set_attach_reference_in_body_coords(
+        &mut self,
+        csys: Coordsys,
+    ) -> Result<(), node_field::Error> {
+        if !csys.position.is_finite() || !csys.rotation.is_finite() {
+            return Err(node_field::Error::InvalidInput);
+        }
+        self.attach = csys;
+        Ok(())
+    }
+
+    /// SetAttachReferenceInAbsoluteCoords: ChCoordsys::TransformParentToLocal
+    /// of the body pose.
+    pub fn set_attach_reference_in_absolute_coords(
+        &mut self,
+        body: Frame,
+        csys: Coordsys,
+    ) -> Result<(), node_field::Error> {
+        let local = Coordsys::new(body.position, body.rotation).inverse_transform_coordsys(csys);
+        self.set_attach_reference_in_body_coords(local)
+    }
+
+    /// GetFrameNodeAbs and GetFrame1Abs: the attachment frame in absolute
+    /// coordinates.
+    pub fn frame_node_abs(&self, body: Frame) -> Result<Frame, node_field::Error> {
+        Ok(Frame::new(
+            to_parent(body, self.attach.position)?,
+            body.rotation * self.attach.rotation,
+        ))
+    }
+
+    /// GetFrame2Abs: the identity frame, as the class returns.
+    pub fn frame2_abs(&self) -> Frame {
+        Frame::new(Vec3::ZERO, Quat::default())
+    }
+
+    fn violation_vec(&self, field: &NodeField, body: Frame) -> Result<Vec3, node_field::Error> {
+        let pos = field
+            .node_data(self.node)
+            .and_then(|d| d.pos())
+            .ok_or(node_field::Error::UnknownNode)?;
+        let arw = matrix(body.rotation * self.attach.rotation)?;
+        Ok(arw.transpose() * (pos - to_parent(body, self.attach.position)?))
+    }
+
+    /// GetConstraintViolation: the node position minus the attachment point,
+    /// in the axes of the attachment frame.
+    pub fn constraint_violation(
+        &self,
+        field: &NodeField,
+        body: Frame,
+    ) -> Result<[f64; 3], node_field::Error> {
+        let c = self.violation_vec(field, body)?;
+        Ok([c.x, c.y, c.z])
+    }
+
+    /// LoadConstraintJacobians: the blocks on the node translation, the body
+    /// translation and the body rotation, stored for
+    /// [load_residual_cql](Self::load_residual_cql) and returned.
+    pub fn load_constraint_jacobians(
+        &mut self,
+        field: &NodeField,
+        body: Frame,
+    ) -> Result<(JacobianBlock, JacobianBlock, JacobianBlock), node_field::Error> {
+        let pos = field
+            .node_data(self.node)
+            .and_then(|d| d.pos())
+            .ok_or(node_field::Error::UnknownNode)?;
+        let aro = matrix(self.attach.rotation)?;
+        let aow = matrix(body.rotation)?;
+        let arw = aow * aro;
+        let jxn = arw.transpose();
+        let jxb = Matrix(jxn.0.map(|r| r.map(|v| -v)));
+        let a = aow.transpose() * (pos - body.position);
+        let atilde = Matrix([[0., -a.z, a.y], [a.z, 0., -a.x], [-a.y, a.x, 0.]]);
+        let jrb = aro.transpose() * atilde;
+        let blocks = (rows(jxn), rows(jxb), rows(jrb));
+        self.jacobians = Some(blocks);
+        Ok(blocks)
+    }
+
+    /// IntLoadResidual_CqL: R += c Cqᵀ L with the multipliers at `off_l`,
+    /// using the Jacobians of the last
+    /// [load_constraint_jacobians](Self::load_constraint_jacobians) (zero
+    /// before it, as the class). Refused, with R unchanged, out of range.
+    pub fn load_residual_cql(
+        &self,
+        off_node: usize,
+        off_body: usize,
+        off_l: usize,
+        r: &mut [f64],
+        l: &[f64],
+        c: f64,
+    ) -> Result<(), node_field::Error> {
+        let fits = |off: usize, n: usize, len: usize| off.checked_add(n).is_some_and(|e| e <= len);
+        if !fits(off_node, 3, r.len())
+            || !fits(off_body, 6, r.len())
+            || !fits(off_l, 3, l.len())
+            || !c.is_finite()
+        {
+            return Err(node_field::Error::OutOfRange);
+        }
+        let Some((jxn, jxb, jrb)) = self.jacobians else {
+            return Ok(());
+        };
+        for k in 0..3 {
+            let s = l[off_l + k] * c;
+            for i in 0..3 {
+                r[off_node + i] += jxn[k][i] * s;
+                r[off_body + i] += jxb[k][i] * s;
+                r[off_body + 3 + i] += jrb[k][i] * s;
+            }
+        }
+        Ok(())
+    }
+
+    /// IntLoadConstraint_C: Qc += c C at `off`, each component clamped to
+    /// ±`recovery_clamp` when `do_clamp`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn load_constraint_c(
+        &self,
+        field: &NodeField,
+        body: Frame,
+        off: usize,
+        qc: &mut [f64],
+        c: f64,
+        do_clamp: bool,
+        recovery_clamp: f64,
+    ) -> Result<(), node_field::Error> {
+        if off.checked_add(3).is_none_or(|e| e > qc.len()) || !c.is_finite() {
+            return Err(node_field::Error::OutOfRange);
+        }
+        let mut cres = self.violation_vec(field, body)? * c;
+        if do_clamp {
+            for v in [&mut cres.x, &mut cres.y, &mut cres.z] {
+                *v = v.max(-recovery_clamp).min(recovery_clamp);
+            }
+        }
+        qc[off] += cres.x;
+        qc[off + 1] += cres.y;
+        qc[off + 2] += cres.z;
+        Ok(())
+    }
+
+    /// GetReactionOnNode, in N.
+    pub fn reaction_on_node(&self) -> Vec3 {
+        self.react
+    }
+
+    /// GetReactionOnBody: the opposite of the reaction on the node.
+    pub fn reaction_on_body(&self) -> Vec3 {
+        -self.react
+    }
+
+    /// IntStateGatherReactions.
+    pub fn state_gather_reactions(
+        &self,
+        off: usize,
+        l: &mut [f64],
+    ) -> Result<(), node_field::Error> {
+        let dst = l
+            .get_mut(off..off.checked_add(3).ok_or(node_field::Error::OutOfRange)?)
+            .ok_or(node_field::Error::OutOfRange)?;
+        dst.copy_from_slice(&[self.react.x, self.react.y, self.react.z]);
+        Ok(())
+    }
+
+    /// IntStateScatterReactions.
+    pub fn state_scatter_reactions(
+        &mut self,
+        off: usize,
+        l: &[f64],
+    ) -> Result<(), node_field::Error> {
+        let src = l
+            .get(off..off.checked_add(3).ok_or(node_field::Error::OutOfRange)?)
+            .ok_or(node_field::Error::OutOfRange)?;
+        self.react = Vec3::new(src[0], src[1], src[2]);
+        Ok(())
+    }
+
+    /// IntToDescriptor: the multipliers from L and the right-hand sides from
+    /// Qc, both at `off`.
+    pub fn to_descriptor(
+        &mut self,
+        off: usize,
+        l: &[f64],
+        qc: &[f64],
+    ) -> Result<(), node_field::Error> {
+        let end = off.checked_add(3).ok_or(node_field::Error::OutOfRange)?;
+        let (Some(l), Some(q)) = (l.get(off..end), qc.get(off..end)) else {
+            return Err(node_field::Error::OutOfRange);
+        };
+        self.multipliers.copy_from_slice(l);
+        self.rhs.copy_from_slice(q);
+        Ok(())
+    }
+
+    /// IntFromDescriptor: the multipliers into L at `off`.
+    pub fn from_descriptor(&self, off: usize, l: &mut [f64]) -> Result<(), node_field::Error> {
+        let dst = l
+            .get_mut(off..off.checked_add(3).ok_or(node_field::Error::OutOfRange)?)
+            .ok_or(node_field::Error::OutOfRange)?;
+        dst.copy_from_slice(&self.multipliers);
+        Ok(())
+    }
+
+    /// The right-hand sides of the three constraints.
+    pub fn right_hand_sides(&self) -> [f64; 3] {
+        self.rhs
+    }
+
+    /// ConstraintsBiReset: zero right-hand sides.
+    pub fn bi_reset(&mut self) {
+        self.rhs = [0.; 3];
+    }
+
+    /// ConstraintsBiLoad_C: right-hand sides += factor C.
+    pub fn bi_load_c(
+        &mut self,
+        field: &NodeField,
+        body: Frame,
+        factor: f64,
+    ) -> Result<(), node_field::Error> {
+        let c = self.violation_vec(field, body)?;
+        for (b, v) in self.rhs.iter_mut().zip([c.x, c.y, c.z]) {
+            *b += factor * v;
+        }
+        Ok(())
+    }
+
+    /// ConstraintsBiLoad_Ct: nothing, as the attachment does not move by
+    /// itself.
+    pub fn bi_load_ct(&mut self, _factor: f64) {}
+
+    /// ConstraintsFetch_react: the reaction from the multipliers times
+    /// `factor`.
+    pub fn fetch_react(&mut self, factor: f64) {
+        let [a, b, c] = self.multipliers.map(|m| m * factor);
+        self.react = Vec3::new(a, b, c);
+    }
+}

@@ -1,0 +1,216 @@
+//! Replays field-frame-link.csv: ChLinkFieldFrame of
+//! src/chrono/fea/multiphysics through `chrono_rs::field::frame_link`, a
+//! node of a displacement field joined to a body: Initialize, the
+//! violation, the frames, the Jacobians through IntLoadResidual_CqL,
+//! IntLoadConstraint_C with and without clamping, the reactions, the
+//! descriptor exchange, the right-hand sides and the attachment setters.
+//!
+//! Tolerance, declared before the comparison: 1e-15 relative (absolute
+//! below 1). The rotations are products of a few matrices or quaternions
+//! in the order of the class.
+use chrono_rs::field::frame_link::FieldFrameLink;
+use chrono_rs::field::node_field::{Error, FieldKind, FieldNode, NodeField};
+use chrono_rs::math::{Coordsys, Frame, Quat, Vec3};
+
+const TOL: f64 = 1e-15;
+
+fn rows() -> Vec<Vec<f64>> {
+    include_str!("field-frame-link.csv")
+        .lines()
+        .map(|l| l.split(',').map(|v| v.parse().unwrap()).collect())
+        .collect()
+}
+
+fn q(angle: f64, axis: Vec3) -> Quat {
+    Quat::from_axis_angle(axis, angle)
+}
+
+fn field(pos: Vec3) -> NodeField {
+    let mut f = NodeField::new(FieldKind::Displacement3D).unwrap();
+    f.add_field_node(0, &FieldNode::new(Vec3::new(1., 2., 3.)))
+        .unwrap();
+    f.node_data_mut(0).unwrap().set_pos(pos).unwrap();
+    f
+}
+
+fn v3(v: Vec3) -> [f64; 3] {
+    [v.x, v.y, v.z]
+}
+
+fn q4(q: Quat) -> [f64; 4] {
+    [q.w, q.x, q.y, q.z]
+}
+
+fn compare(what: &str, got: &[f64], want: &[f64]) -> f64 {
+    assert_eq!(got.len(), want.len(), "{what}: length");
+    let mut worst = 0f64;
+    for (i, (g, w)) in got.iter().zip(want).enumerate() {
+        let e = (g - w).abs() / w.abs().max(1.);
+        assert!(e <= TOL, "{what}[{i}]: {g} against {w}");
+        worst = worst.max(e);
+    }
+    worst
+}
+
+#[test]
+fn frame_link_matches_the_class() {
+    let rows = rows();
+    let mut worst = 0f64;
+    for case in [1., 2.] {
+        let row = |kind: f64| rows.iter().find(|r| r[0] == kind && r[1] == case).unwrap();
+        let mut f = field(Vec3::new(1.1, 2.2, 2.9));
+        let body0 = Frame::new(Vec3::new(0.1, 0.2, 0.3), q(0.3, Vec3::new(0., 0., 1.)));
+        let at = (case == 2.).then_some(Vec3::new(0.5, -1., 2.));
+        let mut l = FieldFrameLink::new(&f, 0, body0, at).unwrap();
+        assert_eq!(l.node(), 0);
+        let mut got = vec![
+            FieldFrameLink::NUM_AFFECTED_COORDS as f64,
+            FieldFrameLink::NUM_CONSTRAINTS_BILATERAL as f64,
+        ];
+        got.extend(v3(l.attach_position()));
+        got.extend(q4(l.attach_reference().rotation));
+        f.node_data_mut(0)
+            .unwrap()
+            .set_pos(Vec3::new(1.3, 2.1, 2.7))
+            .unwrap();
+        let body = Frame::new(
+            Vec3::new(0.2, 0.4, -0.3),
+            q(0.4, Vec3::new(1., 2., 2.) / 3.),
+        );
+        got.extend(l.constraint_violation(&f, body).unwrap());
+        let node_abs = l.frame_node_abs(body).unwrap();
+        got.extend(v3(node_abs.position));
+        got.extend(q4(node_abs.rotation));
+        got.extend(v3(l.frame2_abs().position));
+        got.extend(q4(l.frame2_abs().rotation));
+        worst = worst.max(compare("initialize", &got, &row(0.)[2..]));
+
+        l.load_constraint_jacobians(&f, body).unwrap();
+        let lam = [0., 0.7, -1.1, 2.3];
+        let mut r: Vec<f64> = (0..9).map(|i| 0.1 * i as f64).collect();
+        l.load_residual_cql(0, 3, 1, &mut r, &lam, 0.5).unwrap();
+        let mut got = r.clone();
+        let mut qc = [1., 2., 3., 4.];
+        l.load_constraint_c(&f, body, 1, &mut qc, 0.5, false, 0.1)
+            .unwrap();
+        got.extend(qc);
+        let mut qc = [1., 2., 3., 4.];
+        l.load_constraint_c(&f, body, 1, &mut qc, 0.5, true, 0.01)
+            .unwrap();
+        got.extend(qc);
+        worst = worst.max(compare("residuals", &got, &row(1.)[2..]));
+
+        let l3 = [0.7, -1.1, 2.3];
+        l.state_scatter_reactions(0, &l3).unwrap();
+        let mut got = Vec::new();
+        got.extend(v3(l.reaction_on_node()));
+        got.extend(v3(l.reaction_on_body()));
+        // GetReaction1 and GetReaction2: the forces of the node and the body.
+        got.extend(v3(l.reaction_on_node()));
+        got.extend(v3(l.reaction_on_body()));
+        let mut g = [0.; 5];
+        l.state_gather_reactions(2, &mut g).unwrap();
+        got.extend(g);
+        l.to_descriptor(0, &l3, &[0.25, 0.5, 0.75]).unwrap();
+        got.extend(l.right_hand_sides());
+        let mut back = [0.; 3];
+        l.from_descriptor(0, &mut back).unwrap();
+        got.extend(back);
+        l.bi_reset();
+        got.extend(l.right_hand_sides());
+        l.bi_load_c(&f, body, 2.).unwrap();
+        got.extend(l.right_hand_sides());
+        l.bi_load_ct(2.);
+        got.extend(l.right_hand_sides());
+        l.fetch_react(0.5);
+        got.extend(v3(l.reaction_on_node()));
+        worst = worst.max(compare("reactions", &got, &row(2.)[2..]));
+
+        let mut got = Vec::new();
+        l.set_attach_position_in_body_coords(Vec3::new(0.1, 0.2, 0.3))
+            .unwrap();
+        got.extend(v3(l.attach_position()));
+        l.set_attach_position_in_absolute_coords(body, Vec3::new(1., 1., 1.))
+            .unwrap();
+        got.extend(v3(l.attach_position()));
+        let local = Coordsys::new(Vec3::new(0., 0.5, 0.), q(0.2, Vec3::new(1., 0., 0.)));
+        l.set_attach_reference_in_body_coords(local).unwrap();
+        got.extend(v3(l.attach_reference().position));
+        got.extend(q4(l.attach_reference().rotation));
+        let abs = Coordsys::new(Vec3::new(1., 0., 0.), q(0.6, Vec3::new(0., 1., 0.)));
+        l.set_attach_reference_in_absolute_coords(body, abs)
+            .unwrap();
+        got.extend(v3(l.attach_reference().position));
+        got.extend(q4(l.attach_reference().rotation));
+        // Clone and the copy constructor: the attachment and the reaction.
+        let copy = l.clone();
+        for _ in 0..2 {
+            got.extend(v3(copy.attach_reference().position));
+            got.extend(q4(copy.attach_reference().rotation));
+            got.extend(v3(copy.reaction_on_node()));
+        }
+        worst = worst.max(compare("attachment", &got, &row(3.)[2..]));
+    }
+    println!("largest relative error {worst:e}");
+}
+
+#[test]
+fn frame_link_rejects_bad_input() {
+    let f = field(Vec3::new(1.1, 2.2, 2.9));
+    let body = Frame::new(Vec3::new(0.1, 0.2, 0.3), Quat::default());
+    assert_eq!(
+        FieldFrameLink::new(&f, 1, body, None),
+        Err(Error::UnknownNode)
+    );
+    let t = NodeField::new(FieldKind::Temperature).unwrap();
+    assert_eq!(
+        FieldFrameLink::new(&t, 0, body, None),
+        Err(Error::WrongKind)
+    );
+    assert_eq!(
+        FieldFrameLink::new(&f, 0, body, Some(Vec3::new(f64::NAN, 0., 0.))),
+        Err(Error::InvalidInput)
+    );
+    let mut l = FieldFrameLink::new(&f, 0, body, None).unwrap();
+    let before = l.clone();
+    assert!(l
+        .set_attach_position_in_body_coords(Vec3::new(f64::INFINITY, 0., 0.))
+        .is_err());
+    assert_eq!(l, before);
+    // Out-of-range offsets leave the vectors unchanged.
+    let mut r = [1.; 8];
+    l.load_constraint_jacobians(&f, body).unwrap();
+    assert_eq!(
+        l.load_residual_cql(0, 3, 0, &mut r, &[1., 1., 1.], 1.),
+        Err(Error::OutOfRange)
+    );
+    assert_eq!(r, [1.; 8]);
+    let mut qc = [0.; 2];
+    assert_eq!(
+        l.load_constraint_c(&f, body, 0, &mut qc, 1., false, 0.),
+        Err(Error::OutOfRange)
+    );
+    let mut g = [0.; 3];
+    assert_eq!(l.state_gather_reactions(1, &mut g), Err(Error::OutOfRange));
+    assert_eq!(
+        l.state_scatter_reactions(usize::MAX, &g),
+        Err(Error::OutOfRange)
+    );
+    assert_eq!(l.to_descriptor(1, &g, &g), Err(Error::OutOfRange));
+    assert_eq!(l.right_hand_sides(), [0.; 3]);
+    // Before LoadConstraintJacobians the residual takes nothing.
+    let fresh = FieldFrameLink::new(&f, 0, body, None).unwrap();
+    let mut r = [0.; 9];
+    fresh
+        .load_residual_cql(0, 3, 0, &mut r, &[1., 1., 1.], 1.)
+        .unwrap();
+    assert_eq!(r, [0.; 9]);
+    // A satisfied constraint: no violation at the attachment.
+    assert_eq!(
+        fresh
+            .constraint_violation(&f, body)
+            .unwrap()
+            .map(|c| c.abs() < 1e-15),
+        [true; 3]
+    );
+}

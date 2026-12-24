@@ -8791,6 +8791,20 @@ twice (`num_nodes(true)` gives that count), GetNumNodes and the per-node
 counts read 0 until InitialDataSetup, and ElementData inserts an element
 the model does not hold.
 
+### Field node joined to a body
+
+`field::frame_link::FieldFrameLink` is ChLinkFieldFrame: a node of a
+displacement `NodeField` joined to a body pose by three bilateral
+constraints along the axes of the attachment frame. The field and the body
+pose are arguments of each call. It gives the violation, the Jacobian
+blocks of the node and of the body translation and rotation, the residual
+c Cqᵀ L and the constraint term c C (clamped on request), the reactions,
+the descriptor exchange and the four attachment setters. In JavaScript,
+`evaluate` of `createFieldFrameLink`. The [field-frame-link](PARITY.md)
+replay matches 8 rows of the compiled class within 1e-15, natively and
+through WebAssembly. As in the class, the rotational Jacobian of the body
+uses the node position rather than the attachment point.
+
 ### Natural frequencies and transient motion
 
 Run `node modes.mjs > modes.csv` from the extracted package to compare a 36-degree-of-freedom cantilever, its first vibration mode and the analytical solution. The two-metre beam starts with a 10 mm tip displacement in the first bending mode. That initial shape excites only the retained mode. For general loads, compare results with increasing mode counts to check convergence.

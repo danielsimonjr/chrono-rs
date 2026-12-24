@@ -857,3 +857,102 @@ pub extern "C" fn field_model_query(kind: u32) -> usize {
     };
     build().map_or(0, publish)
 }
+
+/// ChLinkFieldFrame (field::frame_link) on node 0 of a displacement field.
+/// The input holds 54 values: the node position and the body position and
+/// rotation (w, x, y, z) at Initialize (10), a flag and an attachment
+/// position in absolute coordinates (4; flag 0 attaches at the node), the
+/// node position and the body pose after a move (10), the multipliers L (3),
+/// the factor c and the clamp of IntLoadConstraint_C (2), the right-hand
+/// sides given to IntToDescriptor (3), the factor of ConstraintsBiLoad_C and
+/// of ConstraintsFetch_react (2), then the attachment position in body and
+/// in absolute coordinates (6) and the attachment reference in body and in
+/// absolute coordinates as position and rotation (14), applied in turn. The
+/// answer: GetNumAffectedCoords and GetNumConstraintsBilateral (2);
+/// GetAttachPosition and GetAttachReference
+/// rotation after Initialize (7); after the move GetConstraintViolation (3),
+/// GetFrameNodeAbs and GetFrame2Abs as position and rotation (14), c Cqᵀ L
+/// on the node and the body (9), c C without and with clamping (6), after
+/// IntStateScatterReactions(L) GetReactionOnNode and GetReactionOnBody
+/// (6), the right-hand sides after IntToDescriptor (3), IntFromDescriptor
+/// (3), the right-hand sides after ConstraintsBiReset, ConstraintsBiLoad_C
+/// and ConstraintsBiLoad_Ct (9), GetReactionOnNode after
+/// ConstraintsFetch_react (3), and GetAttachPosition, GetAttachPosition,
+/// GetAttachReference and GetAttachReference after each setter (20). Zero
+/// means rejected.
+#[no_mangle]
+pub extern "C" fn field_frame_link_query() -> usize {
+    use crate::field::frame_link::FieldFrameLink;
+    use crate::math::{Coordsys, Frame, Quat};
+    let Some(v) = input(54).filter(|v| v.len() == 54 && v.iter().all(|x| x.is_finite())) else {
+        return 0;
+    };
+    let p = |i: usize| Vec3::new(v[i], v[i + 1], v[i + 2]);
+    let q = |i: usize| Quat::new(v[i], v[i + 1], v[i + 2], v[i + 3]);
+    let run = || -> Option<Vec<f64>> {
+        let mut f = NodeField::new(FieldKind::Displacement3D)?;
+        f.add_field_node(0, &FieldNode::new(p(0))).ok()?;
+        let body0 = Frame::new(p(3), q(6));
+        let at = (v[10] == 1.).then(|| p(11));
+        let mut l = FieldFrameLink::new(&f, 0, body0, at).ok()?;
+        let mut out = Vec::with_capacity(85);
+        out.extend([
+            FieldFrameLink::NUM_AFFECTED_COORDS as f64,
+            FieldFrameLink::NUM_CONSTRAINTS_BILATERAL as f64,
+        ]);
+        let put3 = |out: &mut Vec<f64>, x: Vec3| out.extend([x.x, x.y, x.z]);
+        let put4 = |out: &mut Vec<f64>, r: Quat| out.extend([r.w, r.x, r.y, r.z]);
+        put3(&mut out, l.attach_position());
+        put4(&mut out, l.attach_reference().rotation);
+        f.node_data_mut(0)?.set_pos(p(14)).ok()?;
+        let body = Frame::new(p(17), q(20));
+        out.extend(l.constraint_violation(&f, body).ok()?);
+        let node_abs = l.frame_node_abs(body).ok()?;
+        put3(&mut out, node_abs.position);
+        put4(&mut out, node_abs.rotation);
+        put3(&mut out, l.frame2_abs().position);
+        put4(&mut out, l.frame2_abs().rotation);
+        l.load_constraint_jacobians(&f, body).ok()?;
+        let lam = [v[24], v[25], v[26]];
+        let mut r = [0.; 9];
+        l.load_residual_cql(0, 3, 0, &mut r, &lam, v[27]).ok()?;
+        out.extend(r);
+        for clamp in [false, true] {
+            let mut qc = [0.; 3];
+            l.load_constraint_c(&f, body, 0, &mut qc, v[27], clamp, v[28])
+                .ok()?;
+            out.extend(qc);
+        }
+        l.state_scatter_reactions(0, &lam).ok()?;
+        put3(&mut out, l.reaction_on_node());
+        put3(&mut out, l.reaction_on_body());
+        l.to_descriptor(0, &lam, &v[29..32]).ok()?;
+        out.extend(l.right_hand_sides());
+        let mut back = [0.; 3];
+        l.from_descriptor(0, &mut back).ok()?;
+        out.extend(back);
+        l.bi_reset();
+        out.extend(l.right_hand_sides());
+        l.bi_load_c(&f, body, v[32]).ok()?;
+        out.extend(l.right_hand_sides());
+        l.bi_load_ct(v[32]);
+        out.extend(l.right_hand_sides());
+        l.fetch_react(v[33]);
+        put3(&mut out, l.reaction_on_node());
+        l.set_attach_position_in_body_coords(p(34)).ok()?;
+        put3(&mut out, l.attach_position());
+        l.set_attach_position_in_absolute_coords(body, Vec3::new(v[37], v[38], v[39]))
+            .ok()?;
+        put3(&mut out, l.attach_position());
+        l.set_attach_reference_in_body_coords(Coordsys::new(p(40), q(43)))
+            .ok()?;
+        put3(&mut out, l.attach_reference().position);
+        put4(&mut out, l.attach_reference().rotation);
+        l.set_attach_reference_in_absolute_coords(body, Coordsys::new(p(47), q(50)))
+            .ok()?;
+        put3(&mut out, l.attach_reference().position);
+        put4(&mut out, l.attach_reference().rotation);
+        Some(out)
+    };
+    run().map_or(0, publish)
+}

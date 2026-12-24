@@ -18213,6 +18213,53 @@ export async function createFieldModel(source) {
     };
 }
 
+// ChLinkFieldFrame: node 0 of a ChFieldDisplacement3D joined to a body.
+// evaluate({node, body, at, moved: {node, body}, multipliers, c,
+// recoveryClamp, rightHandSides, factor, reactFactor, attachInBody,
+// attachAbsolute, referenceInBody, referenceAbsolute}) initializes the link
+// with the node position and body {position, rotation [w, x, y, z]} (at,
+// optional, in absolute coordinates), moves both, then runs the operations
+// of the class in turn and returns {numAffectedCoords,
+// numConstraintsBilateral, attachPosition, attachRotation (after
+// Initialize), violation, frameNodeAbs, frame2Abs ({position, rotation}),
+// cqL (c Cqᵀ L on the node, then the body), loadC, loadCClamped,
+// reactionOnNode, reactionOnBody (after IntStateScatterReactions),
+// descriptorRightHandSides, fromDescriptor, rightHandSidesReset,
+// rightHandSidesLoadC, rightHandSidesLoadCt, fetchedReaction, then after
+// each setter attachInBodyPosition, attachAbsolutePosition,
+// referenceInBody and referenceAbsolute ({position, rotation})}.
+export async function createFieldFrameLink(source) {
+    const wasm = await instantiate(source);
+    const v3 = (v, name) => (check(v?.length === 3, name), Array.from(v));
+    const q4 = (q, name) => (check(q?.length === 4, name), Array.from(q));
+    const pose = (p, name) => [...v3(p?.position, name), ...q4(p?.rotation, name)];
+    return {
+        evaluate({ node, body, at = null, moved, multipliers, c = 1, recoveryClamp = 0.1, rightHandSides = [0, 0, 0],
+            factor = 1, reactFactor = 1, attachInBody = [0, 0, 0], attachAbsolute = [0, 0, 0],
+            referenceInBody = { position: [0, 0, 0], rotation: [1, 0, 0, 0] },
+            referenceAbsolute = { position: [0, 0, 0], rotation: [1, 0, 0, 0] } }) {
+            const values = [...v3(node, "node"), ...pose(body, "body"), at ? 1 : 0, ...(at ? v3(at, "at") : [0, 0, 0]),
+                ...v3(moved?.node, "moved node"), ...pose(moved?.body, "moved body"), ...v3(multipliers, "multipliers"),
+                c, recoveryClamp, ...v3(rightHandSides, "rightHandSides"), factor, reactFactor, ...v3(attachInBody, "attachInBody"),
+                ...v3(attachAbsolute, "attachAbsolute"), ...pose(referenceInBody, "referenceInBody"),
+                ...pose(referenceAbsolute, "referenceAbsolute")];
+            check(values.every(x => typeof x === "number"), "values");
+            writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+            const d = geometryResult(wasm, wasm.field_frame_link_query());
+            let i = 0;
+            const take = n => Array.from(d.slice(i, (i += n)));
+            const frame = () => ({ position: take(3), rotation: take(4) });
+            return { numAffectedCoords: take(1)[0], numConstraintsBilateral: take(1)[0], attachPosition: take(3),
+                attachRotation: take(4), violation: take(3), frameNodeAbs: frame(), frame2Abs: frame(), cqL: take(9),
+                loadC: take(3), loadCClamped: take(3), reactionOnNode: take(3), reactionOnBody: take(3),
+                descriptorRightHandSides: take(3), fromDescriptor: take(3), rightHandSidesReset: take(3),
+                rightHandSidesLoadC: take(3), rightHandSidesLoadCt: take(3), fetchedReaction: take(3),
+                attachInBodyPosition: take(3), attachAbsolutePosition: take(3), referenceInBody: frame(),
+                referenceAbsolute: frame() };
+        },
+    };
+}
+
 // ChContactForcePhysicalSMC: the mass-independent Hooke or Hertz contact force. The composite coefficients are
 // rounded to float as in ChContactMaterialCompositeSMC. evaluate returns the force [x, y, z] in N on object 2, or
 // throws with the C++ reason ("mu_eff", "kn", "gn", "kt", "gt", "unsupported") or "not finite".
