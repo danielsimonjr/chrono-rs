@@ -1,4 +1,4 @@
-OPEN: May System own the shaft train (ChSystem::AddShaft) in Rust and Wasm while the Wasm TRAIN/COUPLINGS globals stay for the vehicle lanes?
+ANSWERED: May System own the shaft train (ChSystem::AddShaft) in Rust and Wasm while the Wasm TRAIN/COUPLINGS globals stay for the vehicle lanes?
 
 Facts
 - The coupled solve of bodies and shafts exists: `Couplings::step(world, train, dt)` in rust/src/coupled.rs.
