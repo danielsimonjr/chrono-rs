@@ -436,7 +436,9 @@ impl KirchhoffRayleigh {
     pub fn set_beta(&mut self, beta: f64) -> Option<()> {
         (beta.is_finite() && beta >= 0.).then(|| self.beta = beta)
     }
-    /// Keep the matrix of the first layer for every later layer, as the compiled class does.
+    /// Refuse [Self::compute_damping_matrix] before the first [Self::compute_stress], where the compiled class
+    /// reads an unset `E_const` (ChMaterialShellKirchhoff.cpp:407). Off by default: the matrix of the layer of the
+    /// call is used then.
     pub fn set_compiled_quirks(&mut self, on: bool) {
         self.compiled_quirks = on;
     }
@@ -445,11 +447,11 @@ impl KirchhoffRayleigh {
         self.compiled_quirks
     }
 
+    // `E_const`: fetched once, at the first `ComputeStress`, and kept for every later layer
+    // (ChMaterialShellKirchhoff.h:342 and .cpp:387).
     fn matrix(&mut self, z_inf: f64, z_sup: f64, angle: f64) -> Option<Matrix6> {
-        if self.compiled_quirks {
-            if let Some(m) = self.e_const {
-                return Some(m);
-            }
+        if let Some(m) = self.e_const {
+            return Some(m);
         }
         let m = self.elasticity.compute_stiffness_matrix(
             Vec3::ZERO,
@@ -458,9 +460,7 @@ impl KirchhoffRayleigh {
             z_sup,
             angle,
         )?;
-        if self.compiled_quirks {
-            self.e_const = Some(m);
-        }
+        self.e_const = Some(m);
         Some(m)
     }
     /// `ComputeStress`: forces and moments of the strain rates `deps` and curvature rates `dkur` (1/s).
@@ -480,8 +480,8 @@ impl KirchhoffRayleigh {
         *self = trial;
         Some(split(&s))
     }
-    /// `ComputeDampingMatrix`: `beta E_const`. With the compiled quirks it is refused until a `ComputeStress` has
-    /// filled `E_const` (the compiled class then reads an unset matrix).
+    /// `ComputeDampingMatrix`: `beta E_const`. Before the first `ComputeStress` the matrix of the layer of the call
+    /// (not stored); with the compiled quirks that call is refused (the compiled class reads an unset matrix).
     pub fn compute_damping_matrix(
         &self,
         deps: Vec3,
@@ -491,11 +491,16 @@ impl KirchhoffRayleigh {
         angle: f64,
     ) -> Option<Matrix6> {
         (deps.is_finite() && dkur.is_finite()).then_some(())?;
-        let e = if self.compiled_quirks {
-            self.e_const?
-        } else {
-            self.elasticity
-                .compute_stiffness_matrix(Vec3::ZERO, Vec3::ZERO, z_inf, z_sup, angle)?
+        let e = match self.e_const {
+            Some(e) => e,
+            None if self.compiled_quirks => return None,
+            None => self.elasticity.compute_stiffness_matrix(
+                Vec3::ZERO,
+                Vec3::ZERO,
+                z_inf,
+                z_sup,
+                angle,
+            )?,
         };
         Some(e.map(|row| row.map(|k| self.beta * k)))
     }

@@ -4,6 +4,7 @@
 
 use crate::{math::Vec3, tetra::Rayleigh};
 
+pub mod contact;
 mod edge;
 pub mod elements;
 pub(crate) mod jacobian;

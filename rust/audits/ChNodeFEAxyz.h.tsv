@@ -7,7 +7,7 @@ operator=()	45	missing — n/a: an assignment of a value type; FeaNode is Clone	
 Variables()	47	rust/src/fea/elements/node.rs FeaNode::variables	createFeaNodes node. variables	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
 Relax()	50	rust/src/fea.rs Mesh::relax	createMesh().relax	rust/tests/fea_relax.rs and rust/tests/fea_relax.mjs
 ForceToRest()	53	rust/src/fea.rs Mesh::force_to_rest	createMesh().forceToRest	rust/tests/fea_relax.rs and rust/tests/fea_relax.mjs
-SetFixed()	57	rust/src/fea.rs Mesh::set_fixed	createMesh().setFixed	rust/tests/fea_pin.rs and rust/tests/fea_pin.mjs
+SetFixed()	57	rust/src/fea/elements/node.rs FeaNode::set_fixed	createFeaNodes node.setFixed	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
 IsFixed()	60	rust/src/fea.rs Node::fixed	createMesh().isFixed	rust/tests/fea_pin.rs and rust/tests/fea_pin.mjs
 GetMass()	63	rust/src/fea.rs Mesh::point_mass (the concentrated mass, without element contributions)	createMesh().pointMass	rust/tests/fea_point_mass.rs and rust/tests/fea_point_mass.mjs
 SetMass()	66	rust/src/fea.rs Mesh::set_point_mass	createMesh().setPointMass	rust/tests/fea_point_mass.rs and rust/tests/fea_point_mass.mjs

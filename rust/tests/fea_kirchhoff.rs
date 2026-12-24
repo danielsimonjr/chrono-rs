@@ -242,48 +242,44 @@ fn replay_matches_the_compiled_kirchhoff_materials() {
 }
 
 #[test]
-fn rayleigh_damping_follows_each_layer_unless_compiled_quirks() {
+fn rayleigh_damping_keeps_the_matrix_of_the_first_layer() {
+    // ChMaterialShellKirchhoff.h:342: "its [E] stiffness matrix will be fetched just once for all". The first
+    // ComputeStress fills E_const; later layers reuse it, with and without the compiled quirks.
     let el = elasticity(0);
     let (rate, curv) = (Vec3::new(0.1, -0.2, 0.3), Vec3::new(1., 0.5, -0.25));
-    let mut fixed = KirchhoffRayleigh::new(el, 0.5).unwrap();
-    let mut quirk = fixed;
+    let mut plain = KirchhoffRayleigh::new(el, 0.5).unwrap();
+    let mut quirk = plain;
     quirk.set_compiled_quirks(true);
-    assert!(quirk.compiled_quirks());
-    // Before any stress the compiled matrix is unset: refused, the damping unchanged.
+    assert!(quirk.compiled_quirks() && !plain.compiled_quirks());
+    let first = el
+        .compute_stiffness_matrix(Vec3::ZERO, Vec3::ZERO, -0.5, 0.5, 0.)
+        .unwrap();
+    let offset = el
+        .compute_stiffness_matrix(Vec3::ZERO, Vec3::ZERO, 0.0, 0.6, 0.)
+        .unwrap();
+    // Before any stress the compiled class reads an unset E_const: refused with the quirks; by default the
+    // matrix of the layer of the call.
     assert!(quirk
         .compute_damping_matrix(rate, curv, -0.5, 0.5, 0.)
         .is_none());
-    for d in [&mut fixed, &mut quirk] {
-        d.compute_stress(rate, curv, -0.5, 0.5, 0.).unwrap();
-    }
-    // The second layer, offset by 0.3 m: beta K(layer) by default, beta K(first layer) with the quirk.
-    let k = el
-        .compute_stiffness_matrix(Vec3::ZERO, Vec3::ZERO, 0.0, 0.6, 0.)
-        .unwrap();
-    let x = [rate.x, rate.y, rate.z, curv.x, curv.y, curv.z];
-    let expected: Vec<f64> = k
-        .iter()
-        .map(|r| 0.5 * r.iter().zip(&x).map(|(a, b)| a * b).sum::<f64>())
-        .collect();
-    let (n, m) = fixed.compute_stress(rate, curv, 0.0, 0.6, 0.).unwrap();
-    let got = [n.x, n.y, n.z, m.x, m.y, m.z];
-    for (g, e) in got.iter().zip(&expected) {
-        assert!((g - e).abs() < 1e-12, "{g} vs {e}");
-    }
-    // The first layer is centred: no membrane–bending coupling, so the offset layer's n of a pure curvature
-    // rate differs.
-    let (nq, _) = quirk
-        .compute_stress(Vec3::ZERO, Vec3::X, 0.0, 0.6, 0.)
-        .unwrap();
-    let (nf, _) = fixed
-        .compute_stress(Vec3::ZERO, Vec3::X, 0.0, 0.6, 0.)
-        .unwrap();
-    assert_eq!(nq, Vec3::ZERO);
-    assert!((nf.x - 0.5 * k[0][3]).abs() < 1e-12 && nf.x != 0.);
-    let r = fixed
+    let r = plain
         .compute_damping_matrix(rate, curv, 0.0, 0.6, 0.)
         .unwrap();
-    assert!((r[0][3] - 0.5 * k[0][3]).abs() < 1e-15);
+    assert!((r[0][3] - 0.5 * offset[0][3]).abs() < 1e-15 && r[0][3] != 0.);
+    for d in [&mut plain, &mut quirk] {
+        d.compute_stress(rate, curv, -0.5, 0.5, 0.).unwrap();
+        // The second layer, offset by 0.3 m, gets beta K(first layer): the centred first layer has no
+        // membrane-bending coupling, so a pure curvature rate gives no n.
+        let (n, m) = d.compute_stress(Vec3::ZERO, Vec3::X, 0.0, 0.6, 0.).unwrap();
+        assert_eq!(n, Vec3::ZERO);
+        assert!((m.x - 0.5 * first[3][3]).abs() < 1e-12);
+        let r = d.compute_damping_matrix(rate, curv, 0.0, 0.6, 0.).unwrap();
+        for (row, k) in r.iter().zip(&first) {
+            for (a, b) in row.iter().zip(k) {
+                assert!((a - 0.5 * b).abs() < 1e-15, "{a} vs {b}");
+            }
+        }
+    }
 }
 
 #[test]

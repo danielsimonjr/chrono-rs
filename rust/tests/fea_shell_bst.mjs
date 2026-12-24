@@ -13,10 +13,10 @@ const REFERENCE = [[0, 0, 0], [1, 0, 0.05], [0.3, 0.9, 0], [1.2, 0.8, 0.1], [-0.
 const MOVED = [[0.01, -0.02, 0.03], [1.05, 0.02, 0.0], [0.28, 0.95, 0.04], [1.25, 0.75, 0.3], [-0.45, 0.62, -0.2],
     [0.52, -0.66, 0.15]];
 // As the native replay: closed forms within 1e-12 of the largest entry of a
-// block; the forward difference stiffness within 1.3 · 64 ulps of the largest
+// block; the forward difference stiffness within 1.3 · 16 ulps of the largest
 // internal force over the step 1e-10.
 const CLOSED = 1e-12;
-const stiffnessTolerance = forceScale => 1.3 * 64 * Number.EPSILON * forceScale / 1e-10;
+const stiffnessTolerance = forceScale => 1.3 * 16 * Number.EPSILON * forceScale / 1e-10;
 
 const bst = await createShellBst(module);
 
@@ -99,7 +99,7 @@ function blocks(c) {
 let worst = 0, worstK = 0;
 for (const c of [0, 1]) {
     const { out } = blocks(c);
-    const forceScale = rows[18 * c + 3].slice(2).reduce((s, v) => Math.max(s, Math.abs(v)), 1);
+    const forceScale = rows[18 * c + 3].slice(2).reduce((s, v) => Math.max(s, Math.abs(v)), 0);
     out.forEach((got, blk) => {
         const row = rows[18 * c + blk];
         assert.deepEqual(row.slice(0, 2), [c, blk]);
@@ -173,5 +173,54 @@ bst.clear();
 for (let i = 0; i < 4096; i++) bst.node([i, 0, 0]);
 assert.throws(() => bst.node([0, 0, 0]));
 assert.ok(bst.memoryBytes() < 96 * 1024 * 1024);
+bst.clear();
+// A velocity offset at the top of u32 is refused, not wrapped: no trap, and the element still answers.
+{
+    const far = [bst.node([0, 0, 0]), bst.node([1, 0, 0]), bst.node([0, 1, 0])];
+    const e = bst.element();
+    e.setNodes(far);
+    e.addLayer(0.01, 0, bst.material("isotropic", [70, 0.3], 1000));
+    far[0].setOffsetVelLevel(4294967295);
+    e.setupInitial();
+    assert.throws(() => e.eleIntLoadLumpedMassMd([0, 0, 0, 0, 0, 0, 0, 0, 0], 0, 1));
+    assert.throws(() => e.eleIntLoadResidualF(Array(9).fill(0), 1));
+    assert.equal(e.setup().area, 0.5);
+}
+bst.clear();
+// An element without layers or nodes answers with empty lists, not a refusal.
+{
+    const bare = bst.element();
+    assert.deepEqual(bare.layers(), []);
+    assert.deepEqual(bare.injectKRMMatrices(), []);
+    assert.deepEqual(bare.subBlocks(), []);
+}
+bst.clear();
+// The vector limit of one call: 3 * 4096 entries are accepted, one more is refused.
+{
+    const tri = [bst.node([0, 0, 0]), bst.node([1, 0, 0]), bst.node([0, 1, 0])];
+    const e = bst.element();
+    e.setNodes(tri);
+    e.addLayer(0.01, 0, bst.material("isotropic", [70, 0.3], 1000));
+    e.setupInitial();
+    const big = Array(3 * 4096).fill(0);
+    assert.equal(e.eleIntLoadResidualF(big, 1).length, big.length);
+    assert.throws(() => e.eleIntLoadResidualF([...big, 0], 1));
+    assert.equal(e.eleIntLoadResidualMv(big, big, 1).length, big.length);
+    assert.throws(() => e.eleIntLoadResidualMv([...big, 0], [...big, 0], 1));
+    assert.equal(e.genericLumpedMassMd(big, 0, 1).md.length, big.length);
+    assert.throws(() => e.genericLumpedMassMd([...big, 0], 0, 1));
+    assert.equal(e.eleIntLoadLumpedMassMd(big, 0, 1).md.length, big.length);
+    assert.throws(() => e.eleIntLoadLumpedMassMd([...big, 0], 0, 1));
+    assert.equal(e.eleIntLoadResidualFGravity(big, [0, 0, -9.81], 1).length, big.length);
+    assert.throws(() => e.eleIntLoadResidualFGravity([...big, 0], [0, 0, -9.81], 1));
+    assert.ok(bst.memoryBytes() < 96 * 1024 * 1024);
+}
+bst.clear();
+// The layer limit: 256 layers per element, the next is refused with the layers unchanged.
+const stack = bst.element();
+const ply = bst.material("isotropic", [70, 0.3], 1000);
+for (let i = 0; i < 256; i++) stack.addLayer(0.001, 0, ply);
+assert.throws(() => stack.addLayer(0.001, 0, ply));
+assert.equal(stack.layers().length, 256);
 bst.clear();
 console.log(`fea_shell_bst.mjs: ${rows.length} blocks, largest relative error ${worst.toExponential(2)}, stiffness ${worstK.toExponential(2)}`);

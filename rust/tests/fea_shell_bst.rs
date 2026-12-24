@@ -2,6 +2,9 @@
 //! one with its three neighbours and one without the second, set up, moved and
 //! asked for every output block of the generator (listed there).
 use chrono_rs::fea::elements::shell_bst::{BstLayer, ShapeVector, STIFFNESS_DELTA};
+
+// The step of ChElementShellBST::ComputeKRMmatricesGlobal (ChElementShellBST.cpp:298).
+const CPP_DELTA: f64 = 1e-10;
 use chrono_rs::fea::elements::{generic, FeaElement, FeaNode, ShellBst, ShellElement};
 use chrono_rs::math::Vec3;
 use chrono_rs::shell_material::{KirchhoffElasticity, KirchhoffMaterial};
@@ -26,11 +29,12 @@ const MOVED: [[f64; 3]; 6] = [
 // Closed forms: square roots, arc tangents and the layer integration differ
 // from the compiled class by a few ulps of the largest entry of a block.
 const CLOSED: f64 = 1e-12;
-// The stiffness is a forward difference of step 1e-10: 64 ulps of the largest
-// internal force over the step, times the factor 1.3, bound the difference;
-// a change of a sign, factor or branch moves entries by their own size.
+// The stiffness is a forward difference of step 1e-10: 16 ulps of the largest
+// internal force over the step, times the factor 1.3, bound the difference
+// (measured: about 2 ulps); a change of a sign, factor or branch moves entries
+// by their own size.
 fn stiffness_tolerance(force_scale: f64) -> f64 {
-    1.3 * 64. * f64::EPSILON * force_scale / STIFFNESS_DELTA
+    1.3 * 16. * f64::EPSILON * force_scale / CPP_DELTA
 }
 
 fn v(a: [f64; 3]) -> Vec3 {
@@ -243,13 +247,14 @@ fn replay_matches_the_compiled_bst_element() {
         .map(|l| l.split(',').map(|x| x.parse().unwrap()).collect())
         .collect();
     assert_eq!(rows.len(), 36);
+    assert_eq!(STIFFNESS_DELTA, CPP_DELTA);
     let (mut worst, mut worst_k) = (0f64, 0f64);
     for c in 0..2 {
         let got = blocks(c);
         let force_scale = rows[18 * c + 3]
             .iter()
             .skip(2)
-            .fold(1f64, |s, v| s.max(v.abs()));
+            .fold(0f64, |s, v| s.max(v.abs()));
         for (blk, g) in got.iter().enumerate() {
             let row = &rows[18 * c + blk];
             assert_eq!((row[0], row[1]), (c as f64, blk as f64));
@@ -362,6 +367,14 @@ fn rejected_calls_leave_the_element_unchanged() {
     let mut xn = vec![7.; n];
     assert!(el
         .loadable_state_increment(&nodes, 1, &mut xn, &vec![0.; n], 0, &vec![0.; n])
+        .is_none());
+    assert_eq!(xn, vec![7.; n]);
+    // Offsets near the top of usize are refused, not wrapped.
+    assert!(el
+        .loadable_state_increment(&nodes, usize::MAX, &mut xn, &vec![0.; n], 0, &vec![0.; n])
+        .is_none());
+    assert!(el
+        .loadable_get_state_block_pos_level(&nodes, usize::MAX - 1, &mut xn)
         .is_none());
     assert_eq!(xn, vec![7.; n]);
     assert!(el

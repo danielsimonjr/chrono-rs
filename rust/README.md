@@ -1314,6 +1314,66 @@ console.log(hit.depth, hit.pointA, hit.pointB, world.state(ball).velocity);
 
 Run `node cylinder.mjs chrono_rs.wasm cylinder.bin > cylinder.csv` in the package to compare a rolling wheel and a disk on its flat face. Both start 10 mm above the floor. Friction slows the wheel from 1.5 m/s to a rolling speed of 1 m/s. From the Rust source tree run `cargo run --locked --example cylinder -- path/to/cylinder.bin path/to/cylinder.csv` to compare all 201 samples and resume the checkpoint at 0.25 s.
 
+### Particle clouds
+
+`physics::ParticleCloud` (ChParticleCloud, ChIndexedParticles) is a cloud of particles that share a mass, an inertia tensor, the collision shape and materials of a template body, and the collision, fixed and speed-limit flags. Each particle is a body of the `System` with its frame at the center, so the particles take part in the contacts and the step of the bodies. Settings of the cloud reach every particle; `ParticleCloud::resize` resets the particles at the origin as ResizeNparticles does and parks the bodies beyond the new count. A fixed particle in contact acts as a fixed body. The [particle-cloud](tests/particle-cloud.csv) table compares four scenes with the compiled cloud.
+
+```js
+import { createSystem } from "./chrono.mjs";
+const world = await createSystem(source, [0, 0, -9.81]);
+world.setSmc({});
+const cloud = world.addParticleCloud({ radius: 0.1, smc: { kn: 1e4, kt: 8e3, gn: 10, gt: 8 }, friction: 0.4, mass: 0.2,
+    inertiaXX: [2e-3, 2e-3, 2e-3], collide: true });
+for (const x of [0, 0.3, 0.6]) world.addParticle(cloud, { position: [x, 0, 1] });
+world.configureParticleCloud(cloud, { userLoad: { particle: 0, force: [0, 0, 1] } });
+for (let i = 0; i < 100; ++i) world.step(1e-3);
+console.log(world.particleCloudState(cloud).particles.map(p => p.position));
+```
+
+### Conveyors
+
+`physics::Conveyor` (ChConveyor) is a fixed truss body and a fixed plate body with a box shape whose stored velocity is the belt speed along the truss X axis, which the smooth contacts read. A free truss is refused, as it needs the moving lock of ChLinkLockLock. The [conveyor](tests/conveyor.csv) table compares two scenes with the compiled conveyor.
+
+`Conveyor::set_compiled_quirks` (`configureConveyor({ compiledQuirks: true })`) gives the plate velocity of the compiled `ChConveyor::Update`, which adds the truss position to the belt velocity; the default follows the comment of the C++.
+
+```js
+const belt = world.addConveyor({ length: 2, thickness: 0.1, width: 0.5 });
+world.configureConveyor(belt, { rotation: [Math.SQRT1_2, Math.SQRT1_2, 0, 0], speed: 0.5,
+    materialSurface: { friction: 0.5, kn: 3e4, kt: 1.2e4, gn: 30, gt: 12 } });
+console.log(world.conveyorState(belt).beltVelocity);
+```
+
+### Load hooks
+
+`loads::LoadCustom` carries the hooks of ChLoadCustom and ChLoadCustomMultiple on `loads::BodyLoadable` (the ChLoadable of a ChBody): `Q(x, w)` of a `LoadModel`, its analytic or finite-difference Jacobians `K`, `R` and `M`, the residual, `M w`, the lumped mass and the KRM block at the offsets of the loadables. `loads::BodyInertiaLoad` is ChLoadBodyInertia and `loads::LoadContainer` is ChLoadContainer. The hooks evaluate a load at a state; the rigid step of `physics::System` takes its loads through `BodyLoad` and `Bushing`. The [load-hooks](tests/load-hooks.csv) table compares them with the compiled loads.
+
+`LoadContainer` holds at most 2²⁰ Jacobian entries per matrix. `LoadCustom::set_compiled_quirks` keeps `Q` at the last finite-difference perturbation and `LoadContainer::set_compiled_quirks` reports the lumping error of the last load, as the compiled C++ does (option `compiledQuirks` of `loadCustomHooks` and `loadContainerHooks`); the defaults keep `Q(x, w)` and sum the errors.
+
+```js
+const hooks = world.loadCustomHooks({ kind: "inertia", bodies: [{ x: [0, 0, 0, 1, 0, 0, 0], w: [0, 0, 0, 1, 2, 3], offset: 0 }],
+    offset: [0.05, 0, 0], mass: 0.7, inertiaXX: [0.02, 0.03, 0.04] }, { w: [0, 0, 0, 0, 0, 0], dw: [0, 0, 0, 0, 0, 0] });
+console.log(hooks.q, hooks.m);
+```
+
+### External dynamics items
+
+`physics::ExternalOde` (ChExternalDynamicsODE) carries the ODE `y' = f(t, y)` of an `OdeModel`, and `physics::ExternalDae` (ChExternalDynamicsDAE) the index-3 DAE `M y'' + Cyᵀ λ = F(t, y, y')`, `C(t, y) = 0` of a `DaeModel`. `System::add_external_ode` and `add_external_dae` put them next to the bodies. Each step advances them with the method and step of the bodies (EULER_IMPLICIT_LINEARIZED and the explicit types) through the generic `timestepper::Timestepper`, and keeps them only when the bodies' step succeeds. A refused right side or a singular block fails the step with `Error::InvalidExternal` and the state unchanged. The [external-dynamics](tests/external-dynamics.csv) table compares eight models and five steppers with the compiled C++ items.
+
+```js
+import { createSystem } from "./chrono.mjs";
+const world = await createSystem(source, [0, 0, -9.81]);
+world.setTimestepperType("EULER_IMPLICIT_LINEARIZED");
+const ode = world.addExternalOde({ type: "vanDerPol", mu: 6, forcing: [0.8, 1.3], initial: [1.5, -0.5], stiff: true });
+const dae = world.addExternalDae({ type: "pendulum", explicit: false, stiff: true, rheonomous: true });
+for (let i = 0; i < 80; ++i) world.step(0.0125);
+console.log(world.externalState(ode).states, world.externalState(dae).multipliers);
+```
+
+- In the browser a model cannot be a callback, so the built-in models serve: `vanDerPol` and `linear` (`y' = b + c sin(ωt) + A y`) for the ODE, `pendulum` (on a rod of length `L0 + a sin(ωt)`, in explicit or implicit form) and `rotor` (states `(cos θ, sin θ)` with one speed) for the DAE. `stiff` adds the Jacobian; `analytic` gives the one of the model instead of forward differences with δ = 1e-8.
+- `externalTerms(handle, { c, factors, w, l, x, dv })` returns the hooks at the last update: `c F`, `c M w`, `c diag M`, the constraint terms, the block `c_a M + c_v dF/dv + c_x dF/dx` and the increments of `x` by `dv`.
+- An item has 1 to 256 states, derivatives and constraints; a system takes 64 items and 1024 state derivatives. A projected explicit step refuses DAE constraints and a penalty step a DAE in implicit form, whose bodies use lumped solves.
+- Forward differences amplify rounding: with a finite-difference Ct the explicit steppers difference it again over dt/100, so one ulp of the time function moves model 5 of the table by 1e-5 within 80 steps. Prefer analytic Jacobians and Ct.
+
 ### Hydraulic cylinders and valves
 
 Run `node hydraulic.mjs > hydraulic.csv` in the package to extend and retract a cylinder lifting a 150 kg mass. The command reverses at 0.12 s. The script checks the spool response against the exact first-order solution, compares two time steps and checks the load impulse against the change in momentum.
@@ -7086,6 +7146,83 @@ triangles, `links` on first endpoints and `faces` on attached nodes.
 All are world forces in newtons. Dependent constraints or a failed solve
 leave the time, nodes and persistent loads unchanged.
 
+### Contactable proxies of FEA contact surfaces
+
+`createFeaContactSurface` keeps one ChContactSurfaceNodeCloud, ChContactSurfaceSegmentSet or ChContactSurfaceMesh
+with its node table. Each proxy (a cloud node, a segment or a triangle of xyz, xyzrot or field nodes) answers the
+ChContactable queries that a contact solver asks: the weights of a point, the contact point and its speed, the
+residual and generalized force of a contact force and torque, and the Jacobian rows of the contact axes.
+
+```js
+const mesh = await createFeaContactSurface(wasm, { kind: "mesh", physicsItem: 0 });
+const a = mesh.addNode({ kind: "xyz", pos: [0, 0, 0], offsetX: 0, offsetW: 0 });
+// ... two more nodes b and c
+const t = mesh.contactable(mesh.addFace([a, b, c]));
+const q = t.pointQuery({ point: [0.2, 0.2, 0.1], force: [0, 0, -1], systemSize: 9, qSize: 9,
+    x: t.stateBlockPos(), w: t.stateBlockVel() });
+// q.uv, q.contactPoint, q.loadResidualF, q.computeQ, q.jacobianForContactPart
+```
+
+The Rust types are `fea::contact::surface::ContactSurface` and its view `fea::contact::Contactable`. The replay
+`fea_contactables` matches the compiled proxies to the last bit, natively and in Wasm. The documented layout is the
+default: a ChContactNodeXYZRot reports ONE_6 with its rotation in the state blocks, and a ChContactSegmentXYZRot reads
+its second node at offset 7. `compiledQuirks: true` gives the compiled ONE_3 and the offset 3 of C++.
+
+The surface itself builds its proxies as C++ does: `addAllSegments` takes the beam elements of a mesh (a cable, an
+ANCF 3243 or 3333 beam, an Euler beam) and gives each segment the end nodes that no earlier segment owns;
+`constructFromTrimesh` adds the faces of a triangle mesh with the node and edge ownership and the wing node of each
+shared edge; `addAllNodes` and `addNodesFromNodeSet` add cloud nodes in the collision family of
+`disableSelfCollisions`. `outputSimpleMesh` exports the faces as an indexed mesh. The replay `fea_contact_surfaces`
+matches these against the compiled surfaces.
+
+`surface.tetrahedronFace(nodes, face)` is a ChTetrahedronFace on four xyz nodes of the table: its loadable interface
+is the one of a triangle proxy on the three face nodes (`fea::contact::TetrahedronFace::loadable`), and the replay
+`fea_tetra_faces` matches the compiled faces to the last bit. Its `computeNormal` points outward, as
+`ChLoadableUV::ComputeNormal` documents (`TetrahedronFace::compute_normal`); the compiled
+`ChTetrahedronFace::ComputeNormal` returns the node-order normal, inward on a right-handed element, and a surface made
+with `compiledQuirks` gives it.
+
+`createFeaMeshSurface({ mesh })` is a ChMeshSurface over the elements of a mesh (tetrahedra, hexahedra and shells by
+node index): `addFacesFromNodeSet` adds the faces whose corner nodes are all in a node set, and every shell, in
+element order, as the replay `fea_mesh_surface` shows. The compiled C++ tests only hexahedron nodes 0 to 6 and never
+adds the three faces that hold node 7; `compiledQuirks: true` gives that result.
+
+`surface.contactMeshLoad()` is a ChLoadContactSurfaceMesh on a copy of a mesh contact surface, for co-simulation:
+`outputSimpleMesh` gives the vertices and triangles, `inputSimpleForces(forces, vertexIndices)` puts a node force on
+each listed vertex (unknown vertices are skipped and a repeated vertex gets one force per entry, as compiled), and
+`loadResidualF(r, c)` adds them at the node speed offsets. The compiled load also adds the force of a fixed node,
+at the offset that ChMesh gives the next free node; here a fixed node takes no load, and `compiledQuirks: true`
+gives the compiled residual. The replay `fea_contact_mesh_load` matches the compiled load exactly with
+`compiledQuirks`, natively and in Wasm.
+
+### FEA node links
+
+`createFeaLinks` keeps one state (node positions, slopes of xyzD nodes, body coordinate systems) and the link values
+of ChLinkNodeFrame, ChLinkNodeFrameGeneric, ChLinkNodeSlopeFrame, ChLinkNodeNode and ChLinkNodeFace: what each link
+joins, its attachment, direction, area coordinates and offset, its constraint violation and link frames, and the
+reactions from the multipliers that a solver gives to `stateScatterReactions`.
+
+```js
+const links = await createFeaLinks(wasm);
+links.setState({ nodes: [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0.2, 0.2, 0.5]], bodies: [{ pos: [0, 0, 0], rot: [1, 0, 0, 0] }] });
+const face = links.addNodeFace();
+face.initialize({ node: 3, kind: "xyz" }, { nodes: [0, 1, 2], kind: "xyz" });
+face.areaCoords(); // [0.2, 0.2], with face.offset() 0.5
+face.stateScatterReactions([1, 0, 0]);
+face.reactionOnNode(); // [-1, 0, 0]
+```
+
+The Rust types are in `fea::contact::link`. The replay `fea_node_links` matches the compiled links with a largest error of 3.3e-16. The
+reaction on the triangle of a face link is `+m_react`, opposite to the reaction on the node; `compiledQuirks: true`
+gives the compiled `-m_react`, the sign of the node.
+
+`links.beamIgaFrame()` is a ChLinkBeamIGAFrame over the same state: a point of a chain of IGA beam elements (each
+`{ nodes, knots }` with its local knot vector) slides through an outlet frame of a body. `update()` picks the
+element and knot parameter of the beam sample nearest to the outlet (six per element, as compiled), and two
+constraints keep the Y and Z offsets of that point in outlet axes at zero. The compiled `IntLoadConstraint_C` adds
+nothing to the residual, its lines being commented out; here it adds the offsets, and `compiledQuirks: true` gives
+the compiled result. The replay `fea_beam_iga_frame` matches the compiled link with a largest error of 1.1e-16.
+
 ### Bullet contact points on deformable triangles
 
 For two disjoint sets of XYZ nodes, recompute the contacts before each step.
@@ -9983,7 +10120,7 @@ const material = k.material(steel, k.plasticity(myReturnMapping), damping);
 
 - The isotropic and orthotropic layers integrate with the BST layer stiffness and agree with the C++ formulas to a few ulps; `finiteDifferenceStiffness`, `finiteDifferenceDamping` and `finiteDifferenceTangent(law, strain, step)` are the forward differences of the C++ base classes, each strain raised and lowered in place in the C++ order.
 - Chrono has no concrete Kirchhoff plasticity: a plasticity is a `returnMapping(elasticity, eps, kur, data, zInf, zSup, angle)` function in JavaScript or a `KirchhoffReturnMapping` in Rust; its elastoplastic tangent is the forward difference of step 1e-6, computed in Wasm.
-- The compiled ChDampingKirchhoffRayleigh fills its matrix at the first `ComputeStress` and keeps it for every later layer (ChMaterialShellKirchhoff.cpp:387); by default the matrix follows each layer, and `setCompiledQuirks(true)` reproduces the compiled class, with `computeDampingMatrix` refused before the first stress.
+- ChDampingKirchhoffRayleigh fills its matrix at the first `ComputeStress` and keeps it for every later layer, as its header documents ("fetched just once for all", ChMaterialShellKirchhoff.h:342). Before the first stress the compiled `ComputeDampingMatrix` reads an unset matrix: the port then uses the matrix of the layer of the call, and `setCompiledQuirks(true)` refuses the call.
 - `fea-kirchhoff.csv` replays 124 calls natively and in Wasm: closed forms within 3.4e-16 of the largest entry, forward differences within 3.8e-8. One instance holds at most 4096 dampings.
 
 #### BST shell elements

@@ -286,17 +286,17 @@ impl FeaNode {
     pub fn field_value(&self) -> f64 {
         self.blocks[0].value.x
     }
-    /// `ChNodeFEAxyzP::SetFieldVal`.
+    /// `ChNodeFEAxyzP::SetFieldVal`; refused for the other kinds.
     pub fn set_field_value(&mut self, p: f64) -> Option<()> {
-        p.is_finite().then(|| self.blocks[0].value.x = p)
+        (self.kind == NodeKind::XyzP && p.is_finite()).then(|| self.blocks[0].value.x = p)
     }
     /// `ChNodeFEAxyzP::GetFieldValDt`.
     pub fn field_rate(&self) -> f64 {
         self.blocks[0].dt.x
     }
-    /// `ChNodeFEAxyzP::SetFieldValDt`.
+    /// `ChNodeFEAxyzP::SetFieldValDt`; refused for the other kinds.
     pub fn set_field_rate(&mut self, p: f64) -> Option<()> {
-        p.is_finite().then(|| self.blocks[0].dt.x = p)
+        (self.kind == NodeKind::XyzP && p.is_finite()).then(|| self.blocks[0].dt.x = p)
     }
     /// `ChNodeFEAxyzP::GetLoad`: the applied term of the field equation.
     pub fn load(&self) -> f64 {
