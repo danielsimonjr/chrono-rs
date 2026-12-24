@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 RotaryArm(const std::string& filename)	36	rust/src/steering/rotary.rs RotarySpec::from_json	addRotaryArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Reads the file text.
 RotaryArm(const rapidjson::Document& d)	37	rust/src/steering/rotary.rs RotarySpec::from_json	addRotaryArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — Parsed document form.
-~RotaryArm()	38	missing — Rust drop; no owned resources	missing — no JavaScript call; the instance lives with the module	missing — Rust drop; nothing to compare.
+~RotaryArm()	38	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 getPitmanArmMass()	40	rust/src/steering/rotary.rs RotarySpec::mass	addRotaryArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — kg.
 getPitmanArmRadius()	42	rust/src/steering/rotary.rs RotarySpec::radius	addRotaryArm	rust/tests/steering_replay.rs (not named) + rust/tests/steering_replay.mjs — Visualization radius.
 getPitmanArmInertiaMoments()	44	rust/src/steering/rotary.rs RotarySpec::inertia	addRotaryArm	rust/tests/steering_replay.rs + rust/tests/steering_replay.mjs — kg m^2.

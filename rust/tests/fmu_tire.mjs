@@ -29,7 +29,7 @@ async function unit(compiledQuirks, stepSize) {
 }
 
 let worstLoad = 0, worstPoint = 0, samples = 0;
-for (const [quirks, scenes, source] of [[true, [0, 1, 2, 3, 4], rows], [false, [0, 4], rows], [false, [0, 1, 2, 3, 4], plane]]) {
+for (const [quirks, scenes, source] of [[true, [0, 1, 2, 3, 4, 5], rows], [false, [0, 4], rows], [false, [0, 1, 2, 3, 4, 5], plane]]) {
     for (const scene of scenes) {
         const table = source.filter(r => r[0] === scene);
         const u = await unit(quirks, table[0][4]);

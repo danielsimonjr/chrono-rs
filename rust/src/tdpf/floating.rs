@@ -28,10 +28,11 @@
 //! inertial frame about the body references, without the shift to the reference points.
 //!
 //! Not ported: other integrators than Euler implicit linearized.
+use super::added_mass::{shift_transformation, AddedMass, AddedMassFrame, Pose};
 use super::constraints::{self, Compiled, FloatingLink};
 use super::hydro::{BodyForce, BodyState, HydroModel};
 use crate::dense::solve_general;
-use crate::math::{Quat, Vec3};
+use crate::math::{Frame, Quat, Vec3};
 
 /// One free `ChBody`, with its reference frame at the center of mass.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -47,9 +48,13 @@ pub struct FloatingBody {
 }
 
 impl FloatingBody {
-    fn rotation_matrix(&self) -> [[f64; 3]; 3] {
-        let [x, y, z] = [Vec3::X, Vec3::Y, Vec3::Z].map(|e| self.rotation.rotate(e));
-        [[x.x, y.x, z.x], [x.y, y.y, z.y], [x.z, y.z, z.z]]
+    fn pose(&self) -> Pose {
+        let frame = Frame::new(self.position, self.rotation);
+        Pose {
+            com: frame,
+            reference: frame,
+            angular_velocity: self.rotation.rotate(self.angular_velocity),
+        }
     }
 
     fn state(&self) -> BodyState {
@@ -69,8 +74,8 @@ pub struct FloatingSystem {
     bodies: Vec<FloatingBody>,
     initial: Vec<FloatingBody>,
     gravity: Vec3,
-    /// 6N × 6N added mass in the inertial frame at the reference points, row-major.
-    added: Vec<f64>,
+    /// Added mass in the inertial frame about the body references.
+    added: AddedMass,
     time: f64,
     links: Vec<Compiled>,
     /// Clamp of `C / h` in the constraint rows (m/s), `ChSystem::SetMaxPenetrationRecoverySpeed`.
@@ -116,14 +121,6 @@ fn solve_saddle(m: &[f64], r: &[f64], cq: &[Vec<f64>], b: &[f64]) -> Option<Vec<
             .map(|i| x[i * w] - (0..k).fold(0., |s, c| s + x[i * w + 1 + c] * lambda[c]))
             .collect(),
     )
-}
-
-fn mul6(a: &[[f64; 6]; 6], b: &[[f64; 6]; 6]) -> [[f64; 6]; 6] {
-    std::array::from_fn(|i| std::array::from_fn(|j| (0..6).fold(0., |s, k| s + a[i][k] * b[k][j])))
-}
-
-fn transpose6(a: &[[f64; 6]; 6]) -> [[f64; 6]; 6] {
-    std::array::from_fn(|i| std::array::from_fn(|j| a[j][i]))
 }
 
 impl FloatingSystem {
@@ -176,54 +173,30 @@ impl FloatingSystem {
                 return Err(format!("body {i}: the rotation must be a unit quaternion"));
             }
         }
-        // ShiftBlocks with ComputeShiftTransformation(body, point, INERTIAL).
-        let shifts: Vec<[[f64; 6]; 6]> = (0..n)
-            .map(|i| {
-                let mut s: [[f64; 6]; 6] =
-                    std::array::from_fn(|r| std::array::from_fn(|c| if r == c { 1. } else { 0. }));
-                if let Some(&p) = reference_points.get(i) {
-                    let d = bodies[i].rotation.rotate(p);
-                    let skew = [[0., -d.z, d.y], [d.z, 0., -d.x], [-d.y, d.x, 0.]];
-                    for r in 0..3 {
-                        for c in 0..3 {
-                            s[r][3 + c] = -skew[r][c];
-                        }
-                    }
-                }
-                s
-            })
-            .collect();
         let n6 = 6 * n;
-        let mut added = vec![0.; n6 * n6];
-        for i in 0..n {
-            let row = model
-                .added_mass_row(i)
-                .ok_or_else(|| format!("body {i}: no added mass"))?;
-            let cols = row.len() / 6;
-            // ChLoadHydrodynamics throws for a block that is not 6 × 6N.
-            if cols != n6 {
-                return Err(format!(
-                    "body {i}: the added mass is 6 × {cols}, ChLoadHydrodynamics needs 6 × {n6}"
-                ));
-            }
-            for j in 0..n {
-                let c0 = 6 * j;
-                let a: [[f64; 6]; 6] =
-                    std::array::from_fn(|r| std::array::from_fn(|c| row[r * cols + c0 + c]));
-                let a = if reference_points.is_empty() {
-                    a
-                } else {
-                    mul6(&mul6(&transpose6(&shifts[i]), &a), &shifts[j])
-                };
-                for r in 0..6 {
-                    for c in 0..6 {
-                        added[(6 * i + r) * n6 + 6 * j + c] = a[r][c];
-                    }
+        let rows = (0..n)
+            .map(|i| {
+                let row = model
+                    .added_mass_row(i)
+                    .ok_or_else(|| format!("body {i}: no added mass"))?;
+                // ChLoadHydrodynamics throws for a block that is not 6 × 6N.
+                if row.len() != 6 * n6 {
+                    return Err(format!(
+                        "body {i}: the added mass is 6 × {}, ChLoadHydrodynamics needs 6 × {n6}",
+                        row.len() / 6
+                    ));
                 }
-            }
-        }
-        if !added.iter().all(|v| v.is_finite()) {
-            return Err("the shifted added mass is not finite".into());
+                Ok(row.to_vec())
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut added = AddedMass::new(&rows, AddedMassFrame::Inertial)?;
+        if !reference_points.is_empty() {
+            let shifts: Vec<_> = bodies
+                .iter()
+                .zip(reference_points)
+                .map(|(b, &p)| shift_transformation(b.rotation, p, AddedMassFrame::Inertial))
+                .collect();
+            added.shift(&shifts)?;
         }
         Ok(Self {
             model,
@@ -270,19 +243,7 @@ impl FloatingSystem {
     /// next step on, unshifted. `Err` (added mass kept) for a count or size that differs (the C++
     /// asserts) or a nonfinite value. The blocks stay through [Self::reset].
     pub fn set_added_mass_blocks(&mut self, blocks: &[Vec<f64>]) -> Result<(), String> {
-        let n = self.bodies.len();
-        let n6 = 6 * n;
-        if blocks.len() != n {
-            return Err(format!("{} blocks for {n} bodies", blocks.len()));
-        }
-        if let Some(i) = blocks.iter().position(|b| b.len() != 6 * n6) {
-            return Err(format!("block {i} is not 6 × {n6}"));
-        }
-        if !blocks.iter().flatten().all(|v| v.is_finite()) {
-            return Err("added mass blocks must be finite".into());
-        }
-        self.added = blocks.concat();
-        Ok(())
+        self.added.set_blocks(blocks)
     }
 
     /// Back to the initial bodies, time 0 and an empty radiation history.
@@ -294,36 +255,14 @@ impl FloatingSystem {
 
     /// The system mass matrix `M` of the module documentation (6N × 6N, row-major).
     pub fn mass_matrix(&self) -> Vec<f64> {
-        let n = self.bodies.len();
-        let n6 = 6 * n;
-        let t: Vec<[[f64; 6]; 6]> = self
-            .bodies
-            .iter()
-            .map(|b| {
-                let r = b.rotation_matrix();
-                std::array::from_fn(|i| {
-                    std::array::from_fn(|j| match (i < 3, j < 3) {
-                        (true, true) => f64::from(i == j),
-                        (false, false) => r[i - 3][j - 3],
-                        _ => 0.,
-                    })
-                })
-            })
-            .collect();
-        let mut m = vec![0.; n6 * n6];
-        for i in 0..n {
-            for j in 0..n {
-                let a: [[f64; 6]; 6] = std::array::from_fn(|r| {
-                    std::array::from_fn(|c| self.added[(6 * i + r) * n6 + 6 * j + c])
-                });
-                let block = mul6(&mul6(&transpose6(&t[i]), &a), &t[j]);
-                for r in 0..6 {
-                    for c in 0..6 {
-                        m[(6 * i + r) * n6 + 6 * j + c] = block[r][c];
-                    }
-                }
-            }
-            let b = &self.bodies[i];
+        let n6 = 6 * self.bodies.len();
+        let poses: Vec<Pose> = self.bodies.iter().map(FloatingBody::pose).collect();
+        // One pose per body: the count always matches.
+        let mut m = self
+            .added
+            .matrix(&poses)
+            .unwrap_or_else(|| vec![0.; n6 * n6]);
+        for (i, b) in self.bodies.iter().enumerate() {
             for k in 0..3 {
                 m[(6 * i + k) * n6 + 6 * i + k] += b.mass;
                 for c in 0..3 {

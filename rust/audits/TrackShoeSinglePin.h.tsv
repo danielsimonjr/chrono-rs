@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 TrackShoeSinglePin(filename)	37	rust/src/driveline/track/shoe.rs SinglePinShoe::from_json	trackShoe()	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Reads the file text. File input is the caller's job. Compared with the real file constructor on four description files.
 TrackShoeSinglePin(document)	38	rust/src/driveline/track/shoe.rs SinglePinShoe::from_json	trackShoe()	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Reads the shoe, guide pin, cylinder, material and shape sections. The visualisation section is not read.
-~TrackShoeSinglePin()	39	missing	missing	missing — C++ subsystem ownership and destruction have no standalone object in the value API.
+~TrackShoeSinglePin()	39	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetType()	41	rust/src/driveline/track/shoe.rs SinglePinShoe	trackShoe().template	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — A single-pin shoe always has a central guide pin.
 GetHeight()	44	rust/src/driveline/track/shoe.rs SinglePinShoe::height	trackShoe().height	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Read from the JSON description.
 GetPitch()	47	rust/src/driveline/track/shoe.rs SinglePinShoe::pitch	trackShoe().pitch	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — Read from the JSON description.

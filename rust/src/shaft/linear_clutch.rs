@@ -96,9 +96,9 @@ impl ClutchControl {
 }
 
 pub(super) fn relative(a: Shaft, b: Shaft) -> Option<(f64, f64)> {
-    let speed = |s: Shaft| if s.fixed { 0. } else { s.speed };
+    // A fixed shaft keeps the speed it was given, which ChShaftsCouple::GetRelativePosDt reads.
     let angle = a.angle - b.angle;
-    let slip = speed(a) - speed(b);
+    let slip = a.speed - b.speed;
     (angle.is_finite() && slip.is_finite()).then_some((angle, slip))
 }
 

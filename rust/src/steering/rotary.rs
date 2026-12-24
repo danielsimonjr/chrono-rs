@@ -1,6 +1,6 @@
 //! Single-arm steering for suspensions with a drag link, following ChRotaryArm.
 use super::{motor_hinge, mounting_frame, Drive, Frame, Joint, System, Vec3};
-use crate::{composite::MassProperties, physics::Body, vehicle_json::Object};
+use crate::{composite::MassProperties, math::Quat, physics::Body, vehicle_json::Object};
 
 /// RotaryArm geometry and inertia in the steering mount's local coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -16,6 +16,9 @@ pub struct RotarySpec {
     pub draglink: Vec3,
     /// Full lock in radians.
     pub max_angle: f64,
+    /// SetVehicleFrameInertiaFlag: the inertia is given in a centroidal frame
+    /// aligned with the chassis, not with the steering frame.
+    pub vehicle_frame_inertia: bool,
 }
 
 /// Component IDs and the drag link attachment point in arm body coordinates.
@@ -31,9 +34,7 @@ impl RotarySpec {
     /// Read a Chrono RotaryArm definition, converting the steering limit to radians.
     pub fn from_json(text: &str) -> Option<Self> {
         let root = Object::parse_vehicle(text)?;
-        if root.part()? != ("Steering", "RotaryArm")
-            || (root.contains("Vehicle-Frame Inertia") && root.boolean("Vehicle-Frame Inertia")?)
-        {
+        if root.part()? != ("Steering", "RotaryArm") {
             return None;
         }
         let part = root.object("Pitman Arm")?;
@@ -46,12 +47,24 @@ impl RotarySpec {
             axis: part.vector("Axis of Rotation")?,
             draglink: part.vector("Point to Draglink")?,
             max_angle: part.number("Maximum Angle (deg)")?.to_radians(),
+            vehicle_frame_inertia: root.contains("Vehicle-Frame Inertia")
+                && root.boolean("Vehicle-Frame Inertia")?,
         };
-        spec.body()?;
+        spec.body(Quat::IDENTITY)?;
         Some(spec)
     }
 
-    fn body(self) -> Option<Body> {
+    /// The moments and products of the arm in steering axes. `mount` is the
+    /// rotation of the steering frame in the chassis.
+    pub(super) fn tensor(&self, mount: Quat) -> crate::composite::Tensor {
+        let (d, p) = (self.inertia, self.products);
+        super::in_steering_axes(
+            [[d.x, p.x, p.y], [p.x, d.y, p.z], [p.y, p.z, d.z]],
+            self.vehicle_frame_inertia.then_some(mount),
+        )
+    }
+
+    fn body(self, mount: Quat) -> Option<Body> {
         let span = self.draglink - self.pivot;
         if !self.radius.is_finite()
             || self.radius <= 0.
@@ -64,12 +77,10 @@ impl RotarySpec {
         {
             return None;
         }
-        let d = self.inertia;
-        let p = self.products;
         MassProperties {
             mass: self.mass,
             com: self.pivot + 0.5 * span,
-            inertia: [[d.x, p.x, p.y], [p.x, d.y, p.z], [p.y, p.z, d.z]],
+            inertia: self.tensor(mount),
         }
         .principal_body()
     }
@@ -79,7 +90,7 @@ impl RotarySpec {
     pub fn install(self, world: &mut System, chassis: usize, frame: Frame) -> Option<RotaryArm> {
         let base = world.body(chassis)?;
         let mount = mounting_frame(base, frame)?;
-        let mut body = self.body()?;
+        let mut body = self.body(frame.rotation)?;
         let local = body.frame();
         let draglink = local.inverse_transform_point(self.draglink);
         if !draglink.is_finite() {

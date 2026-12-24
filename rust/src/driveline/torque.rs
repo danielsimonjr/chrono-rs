@@ -92,7 +92,7 @@ pub fn differential_power(
 }
 
 impl ShaftDriveline {
-    /// Left then right spindle torques (N·m) for each driven axle in assembly order.
+    /// Left then right spindle torques (N·m) for each driven axle in assembly order, zero after a disconnect.
     pub fn spindle_torques(&self, train: &Train) -> Option<Vec<f64>> {
         let axles = self.gears.len();
         // Only wheel differentials contribute. The center and any group
@@ -108,7 +108,15 @@ impl ShaftDriveline {
         }
         let mut torques = Vec::with_capacity(2 * axles);
         for i in first..first + axles {
-            torques.extend(axle_torques(train, self.differentials[i], self.locks[i])?);
+            // A disconnected axle (ShaftDriveline::disconnect) transmits nothing.
+            let disconnected = train
+                .phased_planetary_state(self.differentials[i])
+                .is_some_and(|s| s.disabled);
+            torques.extend(if disconnected {
+                [0.; 2]
+            } else {
+                axle_torques(train, self.differentials[i], self.locks[i])?
+            });
         }
         Some(torques)
     }

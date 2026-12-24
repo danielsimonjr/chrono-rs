@@ -9,7 +9,10 @@
 //! without a driver, throttle 0.5. An attached DBP rig disconnects the
 //! driveline and drives both sprocket axles at the speed of the rig's motor
 //! function, with zero steering, throttle and braking
-//! (`TrackedVehicleDBPDriver`).
+//! (`TrackedVehicleDBPDriver`). The sprocket axle shafts turn the gears about
+//! -Y, so the axles turn at minus the motor speed and the tracks move forward;
+//! `compiled_quirks` turns them at plus the motor speed, backward, as the
+//! compiled C++ does.
 //!
 //! [TrackedVehicleModel] is what the node needs from `ChTrackedVehicle`.
 //! [InitialTrackedVehicle] provides it from the port's tracked vehicle parts
@@ -22,7 +25,7 @@
 
 use super::dbp::RampToConstant;
 use super::geometry::CosimGeometry;
-use super::nodes::{TerrainNode, TrackedMbs, TrackedMbsNode};
+use super::nodes::{TerrainNode, TrackedMbs, TrackedMbsNode, VehicleDriver};
 use super::replay::{traffic_error, Recorder, Trace, TraceTerrain, Traffic};
 use super::{serial, BodyState, CosimError, TerrainForce};
 use crate::driveline::track::{
@@ -51,6 +54,9 @@ pub trait TrackedVehicleModel {
     fn sprocket_addendum_radius(&self) -> f64;
     /// `GetChassisBody()->GetPos()`, m.
     fn chassis_position(&self) -> Vec3;
+    /// `GetPos()`: the origin of the chassis reference frame, m; None before
+    /// [TrackedVehicleModel::initialize].
+    fn position(&self) -> Option<Vec3>;
     /// `GetChassis()->SetFixed`.
     fn set_chassis_fixed(&mut self, fixed: bool);
     /// `GetChTime`, s.
@@ -70,12 +76,6 @@ pub trait TrackedVehicleModel {
     fn set_sprocket_speed(&mut self, speed: f64);
 }
 
-/// A `ChDriver` of the node: `GetInputs` and `Synchronize(time)`.
-pub trait VehicleDriver {
-    fn inputs(&self) -> DriverInputs;
-    fn synchronize(&mut self, time: f64);
-}
-
 /// `ChVehicleCosimTrackedVehicleNode` over a [TrackedVehicleModel].
 pub struct TrackedVehicleNode<V: TrackedVehicleModel> {
     pub vehicle: V,
@@ -84,12 +84,50 @@ pub struct TrackedVehicleNode<V: TrackedVehicleModel> {
     pub init_yaw: f64,
     /// `SetChassisFixed`.
     pub chassis_fixed: bool,
+    /// Turn the sprocket axles of the drawbar-pull driver at `+speed`, as
+    /// `ChVehicleCosimTrackedVehicleNode.cpp` lines 51-52 do, which drives the
+    /// tracks backward; the default `-speed` drives them forward, as the rig
+    /// documents.
+    pub compiled_quirks: bool,
     driver: Option<Box<dyn VehicleDriver>>,
     dbp_motor: Option<RampToConstant>,
     shoe_forces: [Vec<TerrainForce>; 2],
 }
 
+/// The line that `ChVehicleCosimTrackedVehicleNode::OnOutputData` appends to
+/// `results.dat`: the time (s), the vehicle position `GetPos` (m) and the four
+/// solver timers (step, setup, solve and update, s; wall-clock times in
+/// Chrono), each in `std::scientific` with precision 7 and followed by two
+/// spaces. None for a non-finite value.
+pub fn tracked_results_line(time: f64, position: Vec3, timers: [f64; 4]) -> Option<String> {
+    let [a, b, c, d] = timers;
+    let values = [time, position.x, position.y, position.z, a, b, c, d];
+    values
+        .iter()
+        .all(|v| v.is_finite())
+        .then(|| super::dbp::scientific_line(&values))
+}
+
+/// The frame file of `OnOutputData` (`ChWriterCSV(" ")`): the time only, as
+/// `WriteBodyInformation` writes nothing. None for a non-finite time.
+pub fn tracked_frame_file(time: f64) -> Option<String> {
+    let mut csv = crate::chrono_io::csv::CsvWriter::new(" ")?;
+    csv.real(time)?.endl()?;
+    Some(csv.file_text(""))
+}
+
 impl<V: TrackedVehicleModel> TrackedVehicleNode<V> {
+    /// `OnOutputData` at the current state: the line of `results.dat` with
+    /// the solver timers `timers` (s) and the frame file. None before
+    /// `InitializeMBS` places the vehicle or for a non-finite value.
+    pub fn output(&self, timers: [f64; 4]) -> Option<(String, String)> {
+        let time = self.vehicle.time();
+        Some((
+            tracked_results_line(time, self.vehicle.position()?, timers)?,
+            tracked_frame_file(time)?,
+        ))
+    }
+
     /// A node at the origin with yaw 0 and a free chassis, without a driver.
     pub fn new(vehicle: V) -> Self {
         Self {
@@ -97,6 +135,7 @@ impl<V: TrackedVehicleModel> TrackedVehicleNode<V> {
             init_loc: Vec3::ZERO,
             init_yaw: 0.,
             chassis_fixed: false,
+            compiled_quirks: false,
             driver: None,
             dbp_motor: None,
             shoe_forces: [Vec::new(), Vec::new()],
@@ -122,9 +161,10 @@ impl<V: TrackedVehicleModel> TrackedVehicleNode<V> {
         let inputs = if let Some(motor) = &self.dbp_motor {
             // TrackedVehicleDBPDriver: zero steering and braking, the initial
             // zero throttle of ChDriver, both sprockets at the motor speed.
-            let inputs = DriverInputs::default();
-            self.vehicle.set_sprocket_speed(motor.value(time));
-            inputs
+            let speed = motor.value(time);
+            let speed = if self.compiled_quirks { speed } else { -speed };
+            self.vehicle.set_sprocket_speed(speed);
+            DriverInputs::default()
         } else if let Some(driver) = &mut self.driver {
             let inputs = driver.inputs();
             driver.synchronize(time);
@@ -248,6 +288,7 @@ pub struct InitialTrackedVehicle {
     geometry: CosimGeometry,
     shoes: [Vec<Frame>; 2],
     chassis: Vec3,
+    reference: Option<Vec3>,
     time: f64,
     chassis_fixed: bool,
     driveline_connected: bool,
@@ -317,6 +358,7 @@ impl InitialTrackedVehicle {
             geometry,
             shoes: [Vec::new(), Vec::new()],
             chassis: Vec3::ZERO,
+            reference: None,
             time: 0.,
             chassis_fixed: false,
             driveline_connected: true,
@@ -368,6 +410,7 @@ impl TrackedVehicleModel for InitialTrackedVehicle {
             s.sort_by_key(|&(i, _)| i);
         }
         self.chassis = chassis.ok_or(CosimError::Invalid("tracked vehicle without chassis"))?;
+        self.reference = Some(pose.position);
         self.shoes = shoes.map(|s| s.into_iter().map(|(_, f)| f).collect());
         Ok(())
     }
@@ -413,6 +456,10 @@ impl TrackedVehicleModel for InitialTrackedVehicle {
 
     fn chassis_position(&self) -> Vec3 {
         self.chassis
+    }
+
+    fn position(&self) -> Option<Vec3> {
+        self.reference
     }
 
     fn set_chassis_fixed(&mut self, fixed: bool) {
@@ -475,6 +522,34 @@ impl TrackedReplay {
         step_size: f64,
         steps: i32,
     ) -> Result<Self, CosimError> {
+        let (mbs, terrain) = Self::nodes(trace, vehicle, init_loc, init_yaw, step_size)?;
+        let (mut mbs, mut terrain) = (Recorder::new(mbs), Recorder::new(terrain));
+        let stopped = serial(&mut [&mut mbs, &mut terrain], steps, step_size).err();
+        Ok(Self {
+            traffic: [mbs.traffic, terrain.traffic],
+            stopped,
+            vehicle: mbs.node.physics.vehicle,
+        })
+    }
+
+    /// The two ranks of [Self::run], one per process or Web Worker: the
+    /// tracked vehicle node with the vehicle at `init_loc` (m) and `init_yaw`
+    /// (rad), and the terrain node that replays the recorded terrain rank
+    /// (its patch and path from the first two frames it sent). Rejects a
+    /// trace without two ranks or without those frames, and an invalid step.
+    pub fn nodes(
+        trace: &Trace,
+        vehicle: InitialTrackedVehicle,
+        init_loc: Vec3,
+        init_yaw: f64,
+        step_size: f64,
+    ) -> Result<
+        (
+            TrackedMbsNode<TrackedVehicleNode<InitialTrackedVehicle>>,
+            TerrainNode<TraceTerrain>,
+        ),
+        CosimError,
+    > {
         let bad = CosimError::Invalid("tracked vehicle trace");
         if trace.ranks.len() != 2 || !init_loc.is_finite() || !init_yaw.is_finite() {
             return Err(bad);
@@ -503,13 +578,7 @@ impl TrackedReplay {
         node.init_loc = init_loc;
         node.init_yaw = init_yaw;
         let mbs = TrackedMbsNode::new(node, step_size).ok_or(bad)?;
-        let (mut mbs, mut terrain) = (Recorder::new(mbs), Recorder::new(terrain));
-        let stopped = serial(&mut [&mut mbs, &mut terrain], steps, step_size).err();
-        Ok(Self {
-            traffic: [mbs.traffic, terrain.traffic],
-            stopped,
-            vehicle: mbs.node.physics.vehicle,
-        })
+        Ok((mbs, terrain))
     }
 
     /// The largest differences ([traffic_error]) of both ranks with the
@@ -533,8 +602,7 @@ impl TrackedReplay {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
-    use std::rc::Rc;
+    use std::sync::{Arc, Mutex};
 
     /// Records the calls of the node.
     #[derive(Default)]
@@ -571,6 +639,9 @@ mod tests {
         fn sprocket_addendum_radius(&self) -> f64 {
             0.25
         }
+        fn position(&self) -> Option<Vec3> {
+            self.pose.map(|p| p.position)
+        }
         fn chassis_position(&self) -> Vec3 {
             Vec3::ZERO
         }
@@ -603,17 +674,21 @@ mod tests {
     }
 
     /// A driver whose throttle is the time of its last synchronization.
-    struct Clock(Rc<RefCell<f64>>);
+    #[derive(Clone, Debug)]
+    struct Clock(Arc<Mutex<f64>>);
 
     impl VehicleDriver for Clock {
         fn inputs(&self) -> DriverInputs {
             DriverInputs {
-                throttle: *self.0.borrow(),
+                throttle: *self.0.lock().unwrap(),
                 ..DriverInputs::default()
             }
         }
         fn synchronize(&mut self, time: f64) {
-            *self.0.borrow_mut() = time;
+            *self.0.lock().unwrap() = time;
+        }
+        fn clone_box(&self) -> Box<dyn VehicleDriver> {
+            Box::new(self.clone())
         }
     }
 
@@ -652,7 +727,7 @@ mod tests {
     fn driver_inputs_lag_one_step() {
         let mut node = TrackedVehicleNode::new(Probe::default());
         node.initialize_mbs([20., 5.], 0., &[]).unwrap();
-        node.set_driver(Box::new(Clock(Rc::new(RefCell::new(-1.)))));
+        node.set_driver(Box::new(Clock(Arc::new(Mutex::new(-1.)))));
         for _ in 0..3 {
             node.advance(0.5).unwrap();
         }
@@ -665,15 +740,20 @@ mod tests {
     fn dbp_rig_drives_the_sprockets() {
         let mut node = TrackedVehicleNode::new(Probe::default());
         node.initialize_mbs([20., 5.], 0., &[]).unwrap();
-        node.set_driver(Box::new(Clock(Rc::new(RefCell::new(9.)))));
+        node.set_driver(Box::new(Clock(Arc::new(Mutex::new(9.)))));
         let motor = RampToConstant::new(2., 0.1, 0.2);
         node.on_initialize_dbp_rig(motor).unwrap();
         assert_eq!(node.vehicle.connected, Some(false));
         node.advance(0.2).unwrap();
         node.advance(0.2).unwrap();
-        // At t = 0.2 s the motor function is half way up its ramp.
-        assert_eq!(node.vehicle.speed, Some(motor.value(0.2)));
-        assert!(node.vehicle.speed.unwrap() > 0. && node.vehicle.speed.unwrap() < 2.);
+        // At t = 0.2 s the motor function is half way up its ramp; the axles
+        // turn at minus that speed, so that the tracks move forward.
+        assert_eq!(node.vehicle.speed, Some(-motor.value(0.2)));
+        assert!(node.vehicle.speed.unwrap() < 0. && node.vehicle.speed.unwrap() > -2.);
+        // The compiled sign turns them backward.
+        node.compiled_quirks = true;
+        node.advance(0.2).unwrap();
+        assert_eq!(node.vehicle.speed, Some(motor.value(0.4)));
         // Zero steering, throttle and braking, the driver replaced.
         assert!(node
             .vehicle

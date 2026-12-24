@@ -14,6 +14,9 @@ struct Script {
     bool initial_data = false;
     int id = 0;
     std::ostream* csv = nullptr;
+    // Whether the partner asks for mesh edges (event 17: mesh, vertex ids), and the factor of the read values.
+    bool connectivity = false;
+    double scale = 1;
 };
 inline Script script;
 inline int code(const std::string& s) {
@@ -108,15 +111,19 @@ class Participant {
         size_t dim = values.size() / std::max<size_t>(ids.size(), 1);
         for (size_t i = 0; i < ids.size(); i++)
             for (size_t c = 0; c < dim; c++)
-                values[i * dim + c] = 1000.0 * m_window + 100.0 * m_pass + 10.0 * ids[i] + c +
-                                      0.5 * (m_offset + rel) + 0.01 * m + 0.001 * d;
+                values[i * dim + c] = mock::script.scale * (1000.0 * m_window + 100.0 * m_pass + 10.0 * ids[i] + c +
+                                      0.5 * (m_offset + rel) + 0.01 * m + 0.001 * d);
         std::vector<double> v = {double(m), double(d), rel};
         v.insert(v.end(), values.begin(), values.end());
         mock::row(13, v);
     }
     void finalize() { mock::row(16, {}); }
-    bool requiresMeshConnectivityFor(std::string_view) const { return false; }
-    void setMeshEdges(std::string_view, const std::vector<int>&) {}
+    bool requiresMeshConnectivityFor(std::string_view) const { return mock::script.connectivity; }
+    void setMeshEdges(std::string_view mesh, const std::vector<int>& ids) {
+        std::vector<double> v = {double(mock::code(std::string(mesh)))};
+        v.insert(v.end(), ids.begin(), ids.end());
+        mock::row(17, v);
+    }
 
   private:
     double m_offset = 0;

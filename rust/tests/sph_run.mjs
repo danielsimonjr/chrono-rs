@@ -3,7 +3,7 @@
 // native replay sph_run.rs: counts exact, states, rates and loads within 1e-11 max(1, |reference|) (see sph_run.rs).
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createSphRun } from "../web/chrono.mjs";
+import { createSphRun, createSphRunFromYaml } from "../web/chrono.mjs";
 import { replay, rows as parse } from "./common/sph_replay.mjs";
 
 const module = await WebAssembly.compile(await readFile(
@@ -55,14 +55,19 @@ function options(r, shape, first, patch = false) {
         integrator: ["euler", "rk2", "symplectic", "implicit"][r[4]], layers: r[7], zeroHeight: r[18],
         // Case 14 is a block without walls periodic along x, y and z, case 15 a tank with a floor only periodic along x
         // and y, both in the domain of the case row; they re-initialize the density after 5 evaluations and at once.
-        box: { size: r.slice(19, 22), sides: r[1] === 14 ? 0 : r[1] === 15 ? Z_NEG : SIDES },
-        domain: r[1] === 14 || r[1] === 15 ? { min: r.slice(26, 29), max: r.slice(29, 32), periodic: [true, true, r[1] === 14] } : null,
-        densityReinitSteps: r[1] === 14 ? 5 : r[1] === 15 ? 0 : 2147483647,
+        // Case 16 is the tank of case 15 with the lateral flow (12, -11, 0) m/s across the periodic x and y sides.
+        box: { size: r.slice(19, 22), sides: r[1] === 14 ? 0 : r[1] === 15 || r[1] === 16 ? Z_NEG : SIDES },
+        domain: r[1] >= 14 && r[1] <= 16 ? { min: r.slice(26, 29), max: r.slice(29, 32), periodic: [true, true, r[1] === 14] } : null,
+        densityReinitSteps: r[1] === 14 ? 5 : r[1] === 15 || r[1] === 16 ? 0 : 2147483647,
+        velocity: r[1] === 16 ? [12, -11, 0] : [0, 0, 0],
         // The implicit cases (row 18): case 10 stops the pressure iteration at 1e-5 Pa s, case 11 after 2 iterations with
         // the compiled self term of the shifting; 9 and 10 take the default without it.
-        implicit: { absTol: r[1] === 10 ? 1e-5 : 0, maxIter: r[1] === 11 ? 2 : 1000 },
+        implicit: { absTol: r[1] === 10 ? 1e-5 : 0, maxIter: r[1] === 11 ? 2 : 1000,
+            beta: r[1] === 19 ? 0.5 : 1, densityProjection: r[1] === 19 },
         // Case 12 searches at every fifth step.
         proximitySearchSteps: r[1] === 12 ? 5 : 1,
+        // Cases 20 to 23 take the Holmes boundary.
+        boundaryMethod: r[1] >= 20 ? "holmes" : "adami",
         compiledQuirks: r[4] !== 3 || r[1] === 11,
         patch: patch ? { buffer: 0.07, shift: 0.02, compiledQuirks: true } : null,
         bodies: shape ? [{ ...(first ? bodyState(first.slice(3)) : { pos: r.slice(22, 25) }),
@@ -82,6 +87,18 @@ function state(crm, m, v, what) {
     }
 }
 
+// The tank of case 18 read from the fluid files of sphere_drop, with the spacing and size of the case row and
+// use_variable_time_step: true.
+async function yamlTank(r) {
+    const read = name => readFile(new URL(`../../data/yaml/fsi/sphere_drop/${name}`, import.meta.url), "utf8");
+    const swap = (text, from, to) => (assert.equal(text.split(from).length, 2, from), text.replace(from, to));
+    let solver = swap(await read("sph_solver.yaml"), "initial_spacing: 0.025", `initial_spacing: ${r[5]}`);
+    solver = swap(solver, "use_variable_time_step: false", "use_variable_time_step: true");
+    let model = swap(await read("sph_model.yaml"), "\n    dimensions: [0.8, 0.8, 1.2]", `\n    dimensions: [${r.slice(19, 22)}]`);
+    model = swap(model, "zero_height: 1.2", `zero_height: ${r[18]}`);
+    return createSphRunFromYaml(module, "sph.yaml", await read("sph.yaml"), { "sph_model.yaml": model, "sph_solver.yaml": solver });
+}
+
 async function replayCase(id) {
     overall = largest();
     current = replay(1e-11);
@@ -90,7 +107,12 @@ async function replayCase(id) {
     const crm = head[2] === 1;
     const motion = mine.filter(r => r[0] === 15);
     const moves = mine.filter(r => r[0] === 17);
-    const run = await createSphRun(module, options(head, mine.find(r => r[0] === 16), motion[0], moves.length > 0));
+    const run = id === 18 ? await yamlTank(head) : await createSphRun(module, options(head, mine.find(r => r[0] === 16), motion[0], moves.length > 0));
+    // Case 17: the active box of SetActiveDomain(0.2, 0.2, 0.2) around its held sphere and a free-flow duration of 2e-4 s.
+    if (id === 17) {
+        run.setActiveDomain([0.2, 0.2, 0.2]);
+        run.setFreeFlowDuration(2e-4);
+    }
     const s0 = run.state();
     assert.deepEqual([s0.fluid, s0.wall, s0.markers.length - s0.fluid - s0.wall], head.slice(11, 14), `case ${id} counts`);
     assert.equal(run.markers, s0.markers.length);
@@ -107,20 +129,24 @@ async function replayCase(id) {
     // Row 18 of an implicit case: the settings of options() and num_neighbors (27 lattice points within 2 h = 2 d0).
     for (const r of mine.filter(r => r[0] === 18)) {
         const o = options(head);
-        assert.deepEqual(r.slice(2), [o.implicit.absTol, o.implicit.maxIter, 1, 0.5, Number(o.compiledQuirks), 27], `case ${id} settings`);
+        assert.deepEqual(r.slice(2), [o.implicit.absTol, o.implicit.maxIter, o.implicit.beta, 0.5, Number(o.compiledQuirks), 27], `case ${id} settings`);
         checked++;
     }
     const shape = mine.find(r => r[0] === 16);
     if (shape) {
         const wheel = shape[2] === 1;
-        assert.equal(wheel, motion.length > 0);
+        assert.equal(wheel, motion.length > 0 && id !== 17);
         close(shape[6], head[25], "shape radius");
         close(shape[7], wheel ? 0.04 : 0, "shape length");
         close3(shape.slice(3, 6), wheel ? [0.004, -0.003, 0.002] : [-0.03, 0.02, -0.01], "shape center");
         checked++;
     }
     for (const b of motion) {
-        close3(b.slice(3), wheelMotion(head.slice(22, 25), b[2], head[9]), `case ${id} step ${b[2]} motion`);
+        // The held, turned sphere of case 17 keeps the body position of the case row.
+        if (id === 17) {
+            close3(b.slice(3, 6), head.slice(22, 25), `case ${id} held body`);
+            assert.ok(b.slice(10).every(v => v === 0), `case ${id} held body`);
+        } else close3(b.slice(3), wheelMotion(head.slice(22, 25), b[2], head[9]), `case ${id} step ${b[2]} motion`);
         checked++;
     }
     for (const r of mine.filter(r => r[0] === 2)) {
@@ -152,9 +178,18 @@ async function replayCase(id) {
                 checked++;
             }
         }
-        run.step(dt, { record: true });
+        // GetCurrentStepSize of case 18, as the file sets it: the fixed step first, then computeTimeStep.
+        run.step(id === 18 ? Math.max(run.timeStep().current ?? dt, 1e-6) : dt, { record: true });
         const at = tag => mine.filter(r => r[0] === tag && r[2] === step);
         const rows10 = at(10), rows11 = at(11), rows12 = at(12), rows13 = at(13), rows14 = at(14);
+        // Rows 20 (cases 0, 3, 4 and 18): computeTimeStep after the step, the next step size with the variable time step.
+        for (const r of at(20)) {
+            const t = id === 18 ? run.timeStep() : run.timeStep(true), what = `case ${id} step ${step} time step`;
+            close(t.courant, r[3], what);
+            close(t.acceleration, r[4], what);
+            close(t.current, r[5], what);
+            checked++;
+        }
         // The Jacobi solves: iteration counts exactly, the last change to 1e-6 of itself (a difference of near iterates).
         for (const r of at(19)) {
             const { velocity: v, pressure: p } = run.record("solves"), what = `case ${id} step ${step} solves`;
@@ -220,9 +255,42 @@ async function replayCase(id) {
 
 let checked = 0;
 // Case 2 (d0 = 0.01 m, 131099 markers) is above the Wasm marker limit of 2^15 and is rejected; the native replay covers it.
-for (const id of [0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]) checked += await replayCase(id);
+for (const id of [0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]) checked += await replayCase(id);
 const caseRows = id => all.filter(r => r[1] === id);
 const caseOptions = id => options(caseRows(id).find(r => r[0] === 1), caseRows(id).find(r => r[0] === 16));
+// An unknown boundary method is refused.
+await assert.rejects(createSphRun(module, { ...caseOptions(22), boundaryMethod: "none" }));
+// Refused active domains leave the system unchanged: a negative size, an inverted box, an unknown body, a negative
+// free-flow duration; a box 1 m away from the sphere leaves its markers out of the step, which is refused.
+{
+    const run = await createSphRun(module, caseOptions(17));
+    const before = JSON.stringify(run.state());
+    assert.throws(() => run.setActiveDomain([-0.1, 0.2, 0.2]));
+    assert.throws(() => run.setActiveDomain([NaN, 0.2, 0.2]));
+    assert.throws(() => run.setActiveDomainBody(0, { min: [0.1, 0, 0], max: [-0.1, 0, 0] }));
+    assert.throws(() => run.setActiveDomainBody(1, { min: [0, 0, 0], max: [0, 0, 0] }));
+    assert.throws(() => run.setFreeFlowDuration(-1));
+    run.setActiveDomainBody(0, { min: [1, 1, 1], max: [1, 1, 1] });
+    assert.throws(() => run.step(1e-4));
+    assert.equal(JSON.stringify(run.state()), before);
+}
+// The ChTerrain queries of CRMTerrain on the moving patch of case 6 (GetHeight, GetPoint, GetNormal,
+// GetCoefficientFriction); a system that is not a moving patch has none.
+{
+    const r6 = caseRows(6);
+    const terrain = await createSphRun(module, options(r6.find(r => r[0] === 1), r6.find(r => r[0] === 16), r6.find(r => r[0] === 15), true));
+    assert.deepEqual(terrain.terrainQuery([0.3, -0.2, 0.7]), { height: 0, point: [0.3, -0.2, 0], normal: [0, 0, 1], friction: 0 });
+    assert.throws(() => terrain.terrainQuery([0, 0]));
+    const plain = await createSphRun(module, caseOptions(17));
+    assert.throws(() => plain.terrainQuery([0, 0, 0]));
+}
+// The variable time step before the first step: the largest float for both limits and no current step size.
+{
+    const run = await createSphRun(module, caseOptions(17));
+    const t = run.timeStep(true);
+    assert.deepEqual(t, { courant: Number.MAX_VALUE, acceleration: Number.MAX_VALUE, current: null });
+    assert.throws(() => run.timeStep(1));
+}
 await assert.rejects(createSphRun(module, caseOptions(2)));
 
 // Rejections leave the system unchanged: a bad step, an unknown body, a non-finite body state, a missing record.
@@ -316,6 +384,20 @@ for (const [size, accepted] of [[23, true], [31, false]]) {
         assert.equal(run.record("solves").pressure.iterations, 20);
         implicitPeak = memory.buffer.byteLength;
         assert.ok(implicitPeak < 96 * 2 ** 20, `memory ${implicitPeak}`);
+    } else {
+        assert.throws(() => run.step(1e-3));
+        assert.equal(JSON.stringify(run.state()), start);
+    }
+}
+// The work of one implicit step is bounded too (isph::MAX_WORK = 1000 x 2^19 entries times iterations in Wasm): the 24^3 box
+// takes the default 1000 sweeps of the pressure iteration under the default tolerance 0 (about 1.2 s), and 2000 are
+// refused at the step with the state unchanged.
+for (const [maxIter, accepted] of [[1000, true], [2000, false]]) {
+    const run = await createSphRun(module, { ...big, integrator: "implicit", implicit: { maxIter }, box: { size: [23, 23, 23], sides: 0 } });
+    const start = JSON.stringify(run.state());
+    if (accepted) {
+        run.step(1e-3, { record: true });
+        assert.equal(run.record("solves").pressure.iterations, 1000);
     } else {
         assert.throws(() => run.step(1e-3));
         assert.equal(JSON.stringify(run.state()), start);

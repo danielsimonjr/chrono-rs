@@ -14,7 +14,7 @@ OptiX	61	missing	missing	missing — One browser renderer.
 NONE	62	missing	missing	missing — One browser renderer.
 struct ChApi Settings	66	rust/src/mbs_yaml/utils.rs VisualSettings	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Values read from the visual section of the YAML files.
 Settings()	67	rust/src/mbs_yaml/utils.rs VisualSettings::default	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — C++ defaults except image_dir.
-Settings(const Settings& other)	68	rust/src/mbs_yaml/utils.rs VisualSettings Clone	missing	missing — Derived Clone.
+Settings(const Settings& other)	68	missing — n/a: copy of a value type; the Rust type of the Rust column implements Clone.	missing — n/a: copy of a value type; the Rust type of the Rust column implements Clone.	missing — n/a: copy of a value type; the Rust type of the Rust column implements Clone.
 Settings(const YAML::Node& a)	70	rust/src/mbs_yaml/utils.rs VisualSettings::read	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — render is true once the section exists.
 Read	71	rust/src/mbs_yaml/utils.rs VisualSettings::read	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Same function as the YAML constructor.
 operator=	73	rust/src/mbs_yaml/utils.rs VisualSettings Clone	missing	missing — Derived Clone.
@@ -28,7 +28,7 @@ enable_shadows	81	rust/src/mbs_yaml/utils.rs VisualSettings.enable_shadows	descr
 write_images	82	rust/src/mbs_yaml/utils.rs VisualSettings.write_images	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Public field.
 image_dir	83	missing	missing	missing — Not read or stored.
 image_type	84	rust/src/mbs_yaml/utils.rs VisualSettings.image_type	describeMbsYaml	rust/tests/parser_mbs_yaml.rs + rust/tests/parser_mbs_yaml.mjs — Public field.
-virtual ~ChVisualSystem()	87	missing	missing	missing — Managed by Rust and JS lifetimes.
+virtual ~ChVisualSystem()	87	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 SetVerbose	90	missing	missing	missing — No console output.
 IsInitialized	93	missing	missing	missing — Window loop of the C++ backends. The caller drives rust/src/render.
 AttachSystem	96	missing	missing	missing — The caller passes poses. No system link.

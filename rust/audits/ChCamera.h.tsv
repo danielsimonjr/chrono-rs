@@ -1,21 +1,21 @@
 name	line	rust	js	evidence
-class ChApi ChCamera	29	rust/src/exchange_povray.rs Camera	writePovRay camera row	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Item camera in the item frame. rust/src/assets/blender/scene.rs BlenderCamera holds the same values for Blender export.
-ChCamera()	31	missing	missing	missing — No defaults. Every camera row gives all values.
-~ChCamera()	32	missing	missing	missing — Managed by Rust and JS lifetimes.
-SetPosition	36	rust/src/exchange_povray.rs Camera.location	writePovRay camera row	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Local location, moved to the item frame.
-GetPosition	40	rust/src/exchange_povray.rs Camera.location	missing	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Public field.
-SetAimPoint	44	rust/src/exchange_povray.rs Camera.aim	writePovRay camera row	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Local aim point.
-GetAimPoint	48	rust/src/exchange_povray.rs Camera.aim	missing	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Public field.
-SetUpVector	52	rust/src/exchange_povray.rs Camera.up	writePovRay camera row	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Stored as given. The C++ setter normalizes.
-GetUpVector	56	rust/src/exchange_povray.rs Camera.up	missing	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Public field.
-SetAngle	60	rust/src/exchange_povray.rs Camera.angle	writePovRay camera row	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Degrees.
-GetAngle	63	rust/src/exchange_povray.rs Camera.angle	missing	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Public field.
-SetFOV	66	missing	missing	missing — No focus setting.
-GetFOV	69	missing	missing	missing — No focus setting.
-SetHVratio	73	missing	missing	missing — POV-Ray script uses image_width and image_height.
-GetHVratio	77	missing	missing	missing — POV-Ray script uses image_width and image_height.
-SetOrthographic	81	rust/src/exchange_povray.rs Camera.orthographic	writePovRay camera row	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Orthographic frame camera replayed.
-IsOrthographic	85	rust/src/exchange_povray.rs Camera.orthographic	missing	rust/tests/exchange_povray.rs + rust/tests/exchange_povray.mjs — Public field.
-Update	89	missing	missing	missing — No owner callback. The caller passes the item frame.
+class ChApi ChCamera	29	rust/src/assets/shape.rs Camera	createAssetShapes camera	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Every member replayed to the bit (rows 7). rust/src/exchange_povray.rs Camera writes a camera to POV-Ray.
+ChCamera()	31	rust/src/assets/shape.rs Camera::default	createAssetShapes camera.getPosition	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Defaults replayed to the bit: at (0, 1, 1) aiming at the origin, Y up, 50 degrees, FOV 3, ratio 4/3.
+~ChCamera()	32	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
+SetPosition	36	rust/src/assets/shape.rs Camera::set_position	createAssetShapes camera.setPosition	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Finite only.
+GetPosition	40	rust/src/assets/shape.rs Camera::position	createAssetShapes camera.getPosition	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Read after the default and the setters.
+SetAimPoint	44	rust/src/assets/shape.rs Camera::set_aim_point	createAssetShapes camera.setAimPoint	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Finite only.
+GetAimPoint	48	rust/src/assets/shape.rs Camera::aim_point	createAssetShapes camera.getAimPoint	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Read after the default and the setters.
+SetUpVector	52	rust/src/assets/shape.rs Camera::set_up_vector	createAssetShapes camera.setUpVector	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Normalized as GetNormalized does; a zero vector gives the X axis.
+GetUpVector	56	rust/src/assets/shape.rs Camera::up_vector	createAssetShapes camera.getUpVector	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Normalized as GetNormalized does; a zero vector gives the X axis.
+SetAngle	60	rust/src/assets/shape.rs Camera::set_angle	createAssetShapes camera.setAngle	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Degrees, finite only.
+GetAngle	63	rust/src/assets/shape.rs Camera::angle	createAssetShapes camera.getAngle	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Degrees.
+SetFOV	66	rust/src/assets/shape.rs Camera::set_fov	createAssetShapes camera.setFOV	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Finite only.
+GetFOV	69	rust/src/assets/shape.rs Camera::fov	createAssetShapes camera.getFOV	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Default 3.
+SetHVratio	73	rust/src/assets/shape.rs Camera::set_hv_ratio	createAssetShapes camera.setHVratio	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Finite only.
+GetHVratio	77	rust/src/assets/shape.rs Camera::hv_ratio	createAssetShapes camera.getHVratio	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Default 4/3.
+SetOrthographic	81	rust/src/assets/shape.rs Camera::set_orthographic	createAssetShapes camera.setOrthographic	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Read back with IsOrthographic.
+IsOrthographic	85	rust/src/assets/shape.rs Camera::is_orthographic	createAssetShapes camera.isOrthographic	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — Default false.
+Update	89	rust/src/assets/shape.rs Camera::update	createAssetShapes camera.update	rust/tests/assets_data_shapes.rs + rust/tests/assets_data_shapes.mjs — The base class does nothing, as in C++.
 ArchiveOut	92	missing	missing	missing — Visual asset serialization.
 ArchiveIn	95	missing	missing	missing — Visual asset deserialization.

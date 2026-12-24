@@ -95,9 +95,8 @@ impl Engine {
         if !self.valid(shafts.len()) {
             return None;
         }
-        let [crank, block] = self
-            .shafts
-            .map(|i| if shafts[i].fixed { 0. } else { shafts[i].speed });
+        // A fixed shaft keeps the speed it was given, which ChShaft::GetPosDt returns.
+        let [crank, block] = self.shafts.map(|i| shafts[i].speed);
         let speed = crank - block;
         if !speed.is_finite() {
             return None;
@@ -167,7 +166,10 @@ mod tests {
         let model = engine();
         let mut shafts = pair(300., 50.);
         assert_eq!(model.evaluate(&shafts).unwrap().torque, 40.);
+        // A fixed shaft reads its stored speed; a stalled crank is fixed at rest.
         shafts[0].fixed = true;
+        assert_eq!(model.evaluate(&shafts).unwrap().torque, 40.);
+        shafts[0].speed = 0.;
         assert_eq!(
             model.evaluate(&shafts),
             Some(EngineState {
@@ -179,6 +181,7 @@ mod tests {
             })
         );
         shafts[1].fixed = true;
+        shafts[1].speed = 0.;
         let stalled = model.evaluate(&shafts).unwrap();
         assert_eq!(stalled.torque, 20.);
         assert!(!stalled.backward);

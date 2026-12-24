@@ -1,7 +1,7 @@
 name	line	rust	js	evidence
 class ChApi ChGlyphs	30	rust/src/glyphs.rs Glyphs	createGlyphs.irrlicht	rust/tests/irrlicht_glyphs.rs + rust/tests/irrlicht_glyphs.mjs — Four homogeneous display modes.
 ChGlyphs()	64	rust/src/glyphs.rs Glyphs::Points	createGlyphs.irrlicht	rust/tests/irrlicht_glyphs.rs + rust/tests/irrlicht_glyphs.mjs — Points by default with an explicit item array.
-~ChGlyphs()	65	missing	missing	missing — Rust and JS lifetimes.
+~ChGlyphs()	65	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.	missing — n/a: destructor; Rust drops owned values.
 GetDrawMode	68	rust/src/glyphs.rs Glyphs	createGlyphs.irrlicht	rust/tests/irrlicht_glyphs.rs + rust/tests/irrlicht_glyphs.mjs — Enum variant or mode argument.
 SetDrawMode	75	rust/src/glyphs.rs Glyphs	createGlyphs.irrlicht	rust/tests/irrlicht_glyphs.rs + rust/tests/irrlicht_glyphs.mjs — Rebuild each batch by mode.
 Reserve	80	missing	missing	missing — No mutable property resizing.

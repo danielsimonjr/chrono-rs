@@ -185,7 +185,7 @@ fn reference_frames_place_the_torsion_joint_balancer_and_all_three_axles() {
             point(0., side * 1.0025, 0.),
         );
         hinge(
-            car.balancer.hinges[i],
+            car.balancer.hinges.unwrap()[i],
             beam,
             rear.body,
             pivot,
@@ -193,7 +193,7 @@ fn reference_frames_place_the_torsion_joint_balancer_and_all_three_axles() {
         );
         let Joint::DistanceAt {
             a, b, length, mode, ..
-        } = world.joints[car.balancer.limits[i]]
+        } = world.joints[car.balancer.limits.unwrap()[i]]
         else {
             panic!()
         };

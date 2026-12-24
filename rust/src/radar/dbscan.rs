@@ -25,6 +25,7 @@
 //! Kdtree.h documents no range rule; the inclusive distance test of
 //! Kdtree.cpp:146 is the default, and the far side is searched while
 //! `|dx| <= range`. `compiled_quirks` gives the result of the compiled tree.
+use crate::sensor::kdtree::{dist_sq, Budget, KdTree};
 use std::collections::HashMap;
 
 /// Node visits that one call may spend in the tree before the grid takes over.
@@ -41,14 +42,11 @@ enum Stop {
 
 const NONE: u32 = u32::MAX;
 
-/// `struct kdtree` with one node per point. Node `i` holds point `i`.
-struct Tree<'a> {
-    points: &'a [[f32; 3]],
-    dir: Vec<u8>,
-    left: Vec<u32>,
-    right: Vec<u32>,
-    visits: u64,
-    limit: u64,
+/// The tree of Kdtree.cpp ([KdTree]) over the points, node `i` holding point
+/// `i`, with the visit budget of [VISIT_LIMIT].
+struct Tree {
+    kd: KdTree,
+    budget: Budget,
 }
 
 /// One range query of [Tree::range].
@@ -59,56 +57,23 @@ struct Query {
     compiled: bool,
 }
 
-impl<'a> Tree<'a> {
-    /// `kd_create` and one `kd_insert` per point in order. A coordinate
-    /// below the one of a node goes left, an equal or larger one right.
-    fn new(points: &'a [[f32; 3]], limit: u64) -> Result<Self, Stop> {
-        let n = points.len();
-        let mut tree = Tree {
-            points,
-            dir: Vec::new(),
-            left: Vec::new(),
-            right: Vec::new(),
-            visits: 0,
-            limit,
-        };
-        for v in [&mut tree.left, &mut tree.right] {
-            v.try_reserve_exact(n).map_err(|_| Stop::Memory)?;
-            v.resize(n, NONE);
+impl Tree {
+    /// `kd_create` and one `kd_insert` per point in order.
+    fn new(points: &[[f32; 3]], limit: u64) -> Result<Self, Stop> {
+        let mut kd = KdTree::try_with_capacity(points.len()).ok_or(Stop::Memory)?;
+        // Insertion walks the same chains as the queries.
+        let mut budget = Budget { visits: 0, limit };
+        for (i, &p) in points.iter().enumerate() {
+            kd.insert_counted(p, i as u32, &mut budget)
+                .ok_or(Stop::Visits)?;
         }
-        tree.dir.try_reserve_exact(n).map_err(|_| Stop::Memory)?;
-        tree.dir.resize(n, 0);
-        for i in 1..n {
-            let p = points[i];
-            let mut node = 0;
-            loop {
-                let d = usize::from(tree.dir[node]);
-                let child = if p[d] < points[node][d] {
-                    &mut tree.left[node]
-                } else {
-                    &mut tree.right[node]
-                };
-                if *child == NONE {
-                    *child = i as u32;
-                    tree.dir[i] = ((d + 1) % 3) as u8;
-                    break;
-                }
-                node = *child as usize;
-                // Insertion walks the same chains as the queries.
-                tree.visits += 1;
-                if tree.visits > tree.limit {
-                    return Err(Stop::Visits);
-                }
-            }
-        }
-        Ok(tree)
+        Ok(Tree { kd, budget })
     }
 
     /// `kd_nearest_range` without ordering: the points within `range` of `pos`
-    /// (squared distance at most `range * range` in f32) in the order of the
-    /// result list, which is the reverse of the visit order. The far side of
-    /// a plane is searched while `|dx| <= range`, or `|dx| < range` with
-    /// `compiled` as Kdtree.cpp:156.
+    /// in the order of the result list. The far side of a plane is searched
+    /// while `|dx| <= range`, or `|dx| < range` with `compiled` as
+    /// Kdtree.cpp:156.
     fn range(
         &mut self,
         query: Query,
@@ -120,48 +85,9 @@ impl<'a> Tree<'a> {
             range,
             compiled,
         } = query;
-        hits.clear();
-        stack.clear();
-        if self.points.is_empty() {
-            return Ok(());
-        }
-        stack.push(0);
-        while let Some(node) = stack.pop() {
-            self.visits += 1;
-            if self.visits > self.limit {
-                return Err(Stop::Visits);
-            }
-            let n = node as usize;
-            let q = self.points[n];
-            let mut dist_sq = 0f32;
-            for i in 0..3 {
-                dist_sq += (q[i] - pos[i]) * (q[i] - pos[i]);
-            }
-            if dist_sq <= range * range {
-                hits.push(node);
-            }
-            let d = usize::from(self.dir[n]);
-            let dx = pos[d] - q[d];
-            let (near, far) = if dx <= 0. {
-                (self.left[n], self.right[n])
-            } else {
-                (self.right[n], self.left[n])
-            };
-            // The far side waits until the whole near side is done.
-            let reach = if compiled {
-                dx.abs() < range
-            } else {
-                dx.abs() <= range
-            };
-            if reach && far != NONE {
-                stack.push(far);
-            }
-            if near != NONE {
-                stack.push(near);
-            }
-        }
-        hits.reverse();
-        Ok(())
+        self.kd
+            .range_into(pos, range, compiled, stack, hits, &mut self.budget)
+            .ok_or(Stop::Visits)
     }
 }
 
@@ -293,11 +219,7 @@ fn tree_run(
 
 /// The f32 test of `find_nearest`: squared distance at most `range * range`.
 fn within(a: [f32; 3], b: [f32; 3], range: f32) -> bool {
-    let mut dist_sq = 0f32;
-    for i in 0..3 {
-        dist_sq += (a[i] - b[i]) * (a[i] - b[i]);
-    }
-    dist_sq <= range * range
+    dist_sq(a, b) <= range * range
 }
 
 /// The clusters of [run] from a grid of cubes with an edge of half the
@@ -533,7 +455,7 @@ mod tests {
             .map(|i| [0.5 * (i % 5) as f32, (i / 5) as f32, 0.])
             .collect();
         line.push([0.5, 0., 0.]);
-        let limit = Tree::new(&line, u64::MAX).ok().unwrap().visits + 1;
+        let limit = Tree::new(&line, u64::MAX).ok().unwrap().budget.visits + 1;
         assert!(Tree::new(&line, limit).is_ok());
         let tree = run_limited(&line, 0.5, 1, false, u64::MAX).unwrap();
         let cut = run_limited(&line, 0.5, 1, false, limit).unwrap();

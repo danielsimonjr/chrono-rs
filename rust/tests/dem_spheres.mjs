@@ -1,7 +1,7 @@
 // Run from the repository root after building the release Wasm module.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createDem, resumeDem } from "../web/chrono.mjs";
+import { createDem, resumeDem, demRestitutionBeta } from "../web/chrono.mjs";
 
 const bytes = await readFile(process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm");
 const module = await WebAssembly.compile(bytes);
@@ -28,7 +28,9 @@ for (const outward of [false, true]) for (const materials of [false, true]) {
     // the whole grain mass. The material law uses r = 1 and reduced mass 1.5.
     const sn = 300 * Math.sqrt(0.5);
     const spring = materials ? sn / 3 : 50;
-    const damping = materials ? Math.sqrt(2 * (5 / 6) * 1.5 * sn) : 4;
+    // beta = -1/sqrt(2) in double; the float lines of the C++ give demRestitutionBeta.
+    const betaScale = -Math.SQRT2 * await demRestitutionBeta(module, Math.exp(-Math.PI), { boundary: true });
+    const damping = materials ? Math.sqrt(2 * (5 / 6) * 1.5 * sn) * betaScale : 4;
     const load = (outward ? -spring : spring) - damping;
     const { force, torque, ...state } = sim.sphere(0);
     assert.deepEqual(state, wall);

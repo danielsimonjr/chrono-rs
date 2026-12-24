@@ -485,7 +485,7 @@ fn place_balancer(
 /// location in chassis axes are arguments. DATA receives, for the left and
 /// then the right beam, position, rotation (w, x, y, z), velocity, angular
 /// velocity, mass, inertia, hinge point, hinge axis and the pitch limits:
-/// 25 numbers each. Returns 50, or 0 for invalid input.
+/// 25 numbers each. Returns 50, or 0 for invalid input or compliant pins.
 #[allow(clippy::too_many_arguments)]
 #[no_mangle]
 pub extern "C" fn balancer_place(
@@ -518,7 +518,7 @@ pub extern "C" fn balancer_place(
                 local_a,
                 rotation: crate::joints::Rotation::Hinge { axis_a, .. },
                 ..
-            } = world.joints[placed.hinges[side]]
+            } = world.joints[placed.hinges?[side]]
             else {
                 return None;
             };
@@ -672,7 +672,8 @@ pub extern "C" fn balancer_swing(
 
 /// Same as multi_axle_vehicle_add, with 31 values before the driven indices:
 /// rear chassis, connector joint and torsion spring, then three left/right
-/// pairs for balancer beams, hinges and limits. Set replace_inertia to 1 to
+/// pairs for balancer beams, hinges and limits. Compliant pins give their
+/// bushing IDs in place of the hinges and -1 for the limits. Set replace_inertia to 1 to
 /// supply explicit principal inertias for placeholder rear spindles.
 #[no_mangle]
 pub extern "C" fn walking_beam_vehicle_add(
@@ -713,8 +714,9 @@ pub extern "C" fn walking_beam_vehicle_add(
                 write_chassis(data, assembly.rear.chassis);
                 data.extend([assembly.rear.joint as f64, assembly.torsion as f64]);
                 let bar = assembly.balancer;
-                for pair in [bar.beams, bar.hinges, bar.limits] {
-                    data.extend(pair.map(|id| id as f64));
+                let pins = bar.hinges.or(bar.bushings);
+                for pair in [Some(bar.beams), pins, bar.limits] {
+                    data.extend(pair.map_or([-1.; 2], |p| p.map(|id| id as f64)));
                 }
             });
         },

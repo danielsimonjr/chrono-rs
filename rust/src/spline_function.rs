@@ -9,6 +9,9 @@ pub struct BSpline {
 }
 
 impl BSpline {
+    pub fn function_type(&self) -> crate::function_law::FunctionType {
+        crate::function_law::FunctionType::BSpline
+    }
     /// Use degree 1–128 and at least degree + 1 finite control ordinates
     /// (up to 1,000,000).
     /// Omitting knots selects a uniform spline clamped to `[0, 1]`.
@@ -66,6 +69,11 @@ impl BSpline {
         let qr = SparseQr::from_triplets_with_limit(n, n, matrix, LIMIT).ok()?;
         let controls = qr.solve(&rhs).ok()?.x;
         Some(Self { basis, controls })
+    }
+
+    /// GetBasisTool: the B-spline basis of the knots and degree.
+    pub fn basis(&self) -> &Basis {
+        &self.basis
     }
 
     pub fn degree(&self) -> usize {

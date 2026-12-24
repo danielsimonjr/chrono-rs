@@ -274,6 +274,69 @@ impl CrmTerrain {
         self.compiled_quirks = on;
     }
 
+    /// `GetHeight` of the ChTerrain interface: the terrain reports 0 m at every location.
+    pub fn height(&self, _location: Vec3) -> f64 {
+        0.
+    }
+
+    /// `GetPoint`: the location projected onto the horizontal plane of the world frame
+    /// (`ChWorldFrame::Project`, `v - (vertical . v) vertical`), with Z vertical (the ISO frame).
+    pub fn point(&self, location: Vec3) -> Vec3 {
+        location - Vec3::Z * Vec3::Z.dot(location)
+    }
+
+    /// `GetNormal`: the vertical of the world frame (Z, the ISO frame) at every location.
+    pub fn normal(&self, _location: Vec3) -> Vec3 {
+        Vec3::Z
+    }
+
+    /// `GetCoefficientFriction`: the terrain reports 0 at every location.
+    pub fn coefficient_friction(&self, _location: Vec3) -> f32 {
+        0.
+    }
+
+    /// `Advance`: `DoStepDynamics` of the coupled system by `step` (s), as
+    /// [crate::fsi::FsiSystem::step] (the patch moves in [Self::synchronize_system], called before).
+    pub fn advance(
+        &self,
+        fsi: &mut crate::fsi::FsiSystem,
+        system: &mut crate::physics::System,
+        step: f64,
+    ) -> Result<(), crate::fsi::Error> {
+        fsi.step(system, step)
+    }
+
+    /// `RegisterVehicle`: the vehicle advances the multibody system over each coupling step
+    /// (`VehicleAdvance`, an MBDCallback that calls `ChVehicle::Advance`), here the closure
+    /// `advance` of [crate::fsi::FsiSystem::set_mbd_callback].
+    pub fn register_vehicle(
+        &self,
+        fsi: &mut crate::fsi::FsiSystem,
+        advance: std::rc::Rc<crate::fsi::MbdAdvance>,
+    ) {
+        fsi.set_mbd_callback(Some(advance));
+    }
+
+    /// `SetActiveDomain` and `SetFreeFlowDuration` of the terrain, on its SPH system
+    /// ([System::set_active_domain], [System::set_free_flow_duration]). False, unchanged, for a
+    /// refused size or duration.
+    pub fn set_active_domain(
+        &self,
+        system: &mut System,
+        box_dim: Vec3,
+        free_flow_duration: f64,
+    ) -> bool {
+        let valid = box_dim.is_finite()
+            && box_dim.x >= 0.
+            && box_dim.y >= 0.
+            && box_dim.z >= 0.
+            && free_flow_duration.is_finite()
+            && free_flow_duration >= 0.;
+        valid
+            && system.set_active_domain(box_dim)
+            && system.set_free_flow_duration(free_flow_duration)
+    }
+
     /// `PatchMoved`: whether the last [Self::synchronize] moved the patch.
     pub fn patch_moved(&self) -> bool {
         self.moved

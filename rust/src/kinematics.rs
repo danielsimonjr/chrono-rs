@@ -132,7 +132,7 @@ impl Body {
     /// product is kept beside the normalized orientation, and the collision
     /// uses it while it stays valid.
     pub(crate) fn collision_rotation(&self) -> Quat {
-        self.rotation_state().map_or(self.orientation, |(q, _)| q)
+        self.raw_quaternion().unwrap_or(self.orientation)
     }
 
     /// World motion at the auxiliary reference origin, including centripetal

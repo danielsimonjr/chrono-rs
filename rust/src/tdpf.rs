@@ -12,6 +12,7 @@ use std::f64::consts::{PI, TAU};
 // Copyright (c) 2026 Simocean Ltd. and The National Laboratory of the Rockies
 // (NLR). See rust/seastack-LICENSE for the MIT terms.
 
+pub mod added_mass;
 pub mod bemio;
 pub mod constraints;
 pub mod floating;

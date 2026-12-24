@@ -17,6 +17,12 @@
 //! unsatisfiable height map in older archives), a count and, for each
 //! domain, the body ID, the box center and the box dimensions.
 //! A zero u32 and u32::MAX - 1 there enable the compiled quirks.
+//! A zero u32 and u32::MAX - 2 there introduce the SCMTerrain settings of
+//! settings.rs and visual.rs: the test height, co-simulation flag, optional
+//! boundary box, the recorded nodes, the sinkage references that
+//! SetModifiedNodes set, and the optional visualization mesh (settings and
+//! the nodes whose vertex differs from a new mesh). Grids with default
+//! settings add no bytes. The friction functor is not saved.
 
 use super::{
     ActiveDomain, Bulldozing, Cell, Grid, Material, Mesh, SoilMap, SoilMovement, MAX_DOMAINS,
@@ -25,11 +31,103 @@ use super::{
 
 const DOMAINS: usize = u32::MAX as usize;
 const QUIRKS: usize = DOMAINS - 1;
+const SETTINGS: usize = DOMAINS - 2;
+use super::{PlotType, VisualSettings, DEFAULT_TEST_HEIGHT};
 use crate::{
     archive::{Reader, Writer},
-    math::Frame,
+    color::{Color, Colormap},
+    math::{Frame, Vec3},
     soil::{Node, Soil},
 };
+
+// A vertex that differs from a new mesh: index, colour, normal, sinkage, shear.
+type VertexRecord = (usize, [f32; 3], Vec3, f64, f64);
+
+// The settings section, applied in two parts around the node records.
+#[derive(Default)]
+struct Settings {
+    test_height: f64,
+    cosimulation: bool,
+    boundary: Option<[Vec3; 2]>,
+    recorded: Vec<usize>,
+    references: Vec<(usize, f64)>,
+    visual: Option<(VisualSettings, Vec<VertexRecord>)>,
+}
+
+fn read_ascending(r: &mut Reader<'_>, nodes: usize) -> Option<Vec<usize>> {
+    let count = r.count(4)?;
+    if count > nodes {
+        return None;
+    }
+    let mut list: Vec<usize> = Vec::with_capacity(count);
+    for _ in 0..count {
+        let i = r.usize()?;
+        if i >= nodes || list.last().is_some_and(|&p| i <= p) {
+            return None;
+        }
+        list.push(i);
+    }
+    Some(list)
+}
+
+fn read_settings(r: &mut Reader<'_>, nodes: usize) -> Option<Settings> {
+    let mut s = Settings {
+        test_height: r.f64()?,
+        cosimulation: r.bool()?,
+        ..Settings::default()
+    };
+    if r.bool()? {
+        s.boundary = Some([r.vec3()?, r.vec3()?]);
+    }
+    s.recorded = read_ascending(r, nodes)?;
+    let count = r.count(12)?;
+    if count > nodes {
+        return None;
+    }
+    for _ in 0..count {
+        let i = r.usize()?;
+        if i >= nodes || s.references.last().is_some_and(|&(p, _)| i <= p) {
+            return None;
+        }
+        s.references.push((i, r.f64()?));
+    }
+    if r.bool()? {
+        let plot = PlotType::from_index(u32::from(r.u8()?))?;
+        let (min, max) = (r.f64()?, r.f64()?);
+        let colormap = *Colormap::ALL.get(usize::from(r.u8()?))?;
+        let rgb = [r.f64()?, r.f64()?, r.f64()?].map(|c| c as f32);
+        let texture = if r.bool()? {
+            let name = String::from_utf8(r.bytes()?.to_vec()).ok()?;
+            Some((name, r.f64()? as f32, r.f64()? as f32))
+        } else {
+            None
+        };
+        let settings = VisualSettings {
+            plot,
+            min,
+            max,
+            colormap,
+            color: Color::new(rgb[0], rgb[1], rgb[2]),
+            texture,
+            wireframe: r.bool()?,
+        };
+        let count = r.count(4 + 9 * 8)?;
+        if count > nodes {
+            return None;
+        }
+        let mut vertices: Vec<VertexRecord> = Vec::with_capacity(count);
+        for _ in 0..count {
+            let i = r.usize()?;
+            if i >= nodes || vertices.last().is_some_and(|v| i <= v.0) {
+                return None;
+            }
+            let rgb = [r.f64()?, r.f64()?, r.f64()?].map(|c| c as f32);
+            vertices.push((i, rgb, r.vec3()?, r.f64()?, r.f64()?));
+        }
+        s.visual = Some((settings, vertices));
+    }
+    Some(s)
+}
 
 // Preserve signed zero in the persistent state, including the original level.
 fn changed(cell: &Cell, initial: f64, movement: Option<&SoilMovement>) -> bool {
@@ -144,6 +242,79 @@ impl Grid {
         Some(())
     }
 
+    fn write_settings(&self, w: &mut Writer) -> Option<()> {
+        let recorded: Vec<usize> = (0..self.recorded.len())
+            .filter(|&i| self.recorded[i])
+            .collect();
+        if self.test_height == DEFAULT_TEST_HEIGHT
+            && !self.cosimulation
+            && self.boundary.is_none()
+            && recorded.is_empty()
+            && self.references.is_empty()
+            && self.visual.is_none()
+        {
+            return Some(());
+        }
+        w.usize(0)?;
+        w.usize(SETTINGS)?;
+        w.f64(self.test_height)?;
+        w.bool(self.cosimulation)?;
+        w.bool(self.boundary.is_some())?;
+        if let Some([min, max]) = self.boundary {
+            w.vec3(min)?;
+            w.vec3(max)?;
+        }
+        w.usize(recorded.len())?;
+        for i in recorded {
+            w.usize(i)?;
+        }
+        w.usize(self.references.len())?;
+        for (&i, &level) in &self.references {
+            w.usize(i)?;
+            w.f64(level)?;
+        }
+        w.bool(self.visual.is_some())?;
+        if let Some(visual) = &self.visual {
+            let s = &visual.settings;
+            w.u8(s.plot as u8)?;
+            w.f64(s.min)?;
+            w.f64(s.max)?;
+            w.u8(s.colormap as u8)?;
+            for c in [s.color.r, s.color.g, s.color.b] {
+                w.f64(f64::from(c))?;
+            }
+            w.bool(s.texture.is_some())?;
+            if let Some((name, sx, sy)) = &s.texture {
+                w.bytes(name.as_bytes())?;
+                w.f64(f64::from(*sx))?;
+                w.f64(f64::from(*sy))?;
+            }
+            w.bool(s.wireframe)?;
+            let mut fresh = self.clone();
+            fresh.visual = None;
+            fresh.enable_visualization_mesh(true);
+            let new = fresh.visual?;
+            let differs = |i: usize| {
+                visual.colors[i] != new.colors[i]
+                    || visual.normals[i] != new.normals[i]
+                    || visual.sinkage[i].to_bits() != 0
+                    || visual.tau[i].to_bits() != 0
+            };
+            let list: Vec<usize> = (0..visual.colors.len()).filter(|&i| differs(i)).collect();
+            w.usize(list.len())?;
+            for i in list {
+                w.usize(i)?;
+                for c in visual.colors[i] {
+                    w.f64(f64::from(c))?;
+                }
+                w.vec3(visual.normals[i])?;
+                w.f64(visual.sinkage[i])?;
+                w.f64(visual.tau[i])?;
+            }
+        }
+        Some(())
+    }
+
     pub(crate) fn write(&self, w: &mut Writer) -> Option<()> {
         if !(1..=MAX_NODES).contains(&self.colliders.len())
             || self.state.cells.len() != self.columns.checked_mul(self.rows)?
@@ -178,6 +349,7 @@ impl Grid {
             w.usize(0)?;
             w.usize(QUIRKS)?;
         }
+        self.write_settings(w)?;
         if !self.domains.is_empty() {
             w.usize(0)?;
             w.usize(DOMAINS)?;
@@ -232,7 +404,7 @@ impl Grid {
         w.usize(records.clone().count())?;
         for (index, cell) in records {
             let movement = self.movement.get(index);
-            if !valid(cell, self.initial_level(index), movement) {
+            if !valid(cell, self.reference_level(index), movement) {
                 return None;
             }
             w.usize(index)?;
@@ -278,6 +450,7 @@ impl Grid {
         let mut levels = None;
         let mut domains: Option<Vec<ActiveDomain>> = None;
         let mut quirks = false;
+        let mut settings: Option<Settings> = None;
         // Optional frame, soil, domain and height sections occur at most
         // once each, heights last. Colliders have an ID and two flags.
         let count = loop {
@@ -289,6 +462,13 @@ impl Grid {
                 return None;
             }
             let n = r.usize()?;
+            if n == SETTINGS {
+                if settings.is_some() {
+                    return None;
+                }
+                settings = Some(read_settings(r, nodes)?);
+                continue;
+            }
             if n == QUIRKS {
                 if quirks || domains.is_some() {
                     return None;
@@ -359,6 +539,28 @@ impl Grid {
             return None;
         }
         grid.set_compiled_quirks(quirks);
+        let settings = settings.unwrap_or(Settings {
+            test_height: DEFAULT_TEST_HEIGHT,
+            ..Settings::default()
+        });
+        if !grid.set_test_height(settings.test_height) {
+            return None;
+        }
+        grid.set_cosimulation_mode(settings.cosimulation);
+        if let Some([min, max]) = settings.boundary {
+            if !grid.set_boundary(min, max) {
+                return None;
+            }
+        }
+        for &(i, level) in &settings.references {
+            if bulldozing.is_some()
+                || !level.is_finite()
+                || level.to_bits() == grid.initial_level(i).to_bits()
+            {
+                return None;
+            }
+            grid.references.insert(i, level);
+        }
         for domain in domains.into_iter().flatten() {
             if !grid.add_active_domain(domain) {
                 return None;
@@ -397,6 +599,7 @@ impl Grid {
             }
             previous = Some(index);
             let initial = grid.initial_level(index);
+            let reference = grid.reference_level(index);
             let cell = &mut grid.state.cells[index];
             cell.level = r.f64()?;
             cell.history = Node {
@@ -411,8 +614,31 @@ impl Grid {
                 };
             }
             let movement = grid.movement.get(index);
-            if !valid(cell, initial, movement) || !changed(cell, initial, movement) {
+            if !valid(cell, reference, movement) || !changed(cell, initial, movement) {
                 return None;
+            }
+        }
+        for i in settings.recorded {
+            grid.recorded[i] = true;
+        }
+        if let Some((visual_settings, vertices)) = settings.visual {
+            grid.enable_visualization_mesh(true);
+            if !grid.set_visual_settings(visual_settings) {
+                return None;
+            }
+            let visual = grid.visual.as_mut()?;
+            for (i, color, normal, sinkage, tau) in vertices {
+                if !normal.is_finite()
+                    || !sinkage.is_finite()
+                    || !tau.is_finite()
+                    || !color.iter().all(|c| c.is_finite())
+                {
+                    return None;
+                }
+                visual.colors[i] = color;
+                visual.normals[i] = normal;
+                visual.sinkage[i] = sinkage;
+                visual.tau[i] = tau;
             }
         }
         // Validate world-space positions after restoring deformed levels.
