@@ -5,6 +5,7 @@
 use crate::{math::Vec3, tetra::Rayleigh};
 
 pub mod builder;
+pub mod contact;
 pub mod corotation;
 mod edge;
 pub mod element_traits;

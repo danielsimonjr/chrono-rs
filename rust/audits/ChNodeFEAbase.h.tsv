@@ -3,7 +3,7 @@ ChNodeFEAbase	35	rust/src/fea/elements/node.rs FeaNode::new	createFeaNodes	rust/
 ChNodeFEAbase()	37	rust/src/fea/elements/node.rs FeaNode::new	createFeaNodes	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
 Relax()	40	rust/src/fea.rs Mesh::relax makes the current positions the reference of the xyz nodes	createMesh().relax	rust/tests/fea_relax.rs, rust/tests/fea_relax.mjs and rust/tests/fea_tetra_relax.rs replay ChMesh relaxation
 ForceToRest()	43	rust/src/fea.rs Mesh::force_to_rest zeroes the node velocities	createMesh().forceToRest	rust/tests/fea_relax.rs and rust/tests/fea_relax.mjs
-SetFixed()	47	rust/src/fea.rs Mesh::set_fixed (and set_fixed_preserving_velocity)	createMesh().setFixed	rust/tests/fea_pin.rs and rust/tests/fea_pin.mjs
+SetFixed()	47	rust/src/fea/elements/node.rs FeaNode::set_fixed	createFeaNodes node.setFixed	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
 IsFixed()	50	rust/src/fea.rs Node::fixed	createMesh().isFixed	rust/tests/fea_pin.rs
 SetIndex()	53	rust/src/fea/elements/node.rs FeaNode::set_index	createFeaNodes node. setIndex	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)
 GetIndex()	56	rust/src/fea/elements/node.rs FeaNode::index	createFeaNodes node. index	rust/tests/fea_nodes.rs and rust/tests/fea_nodes.mjs replay the compiled class (src/tests/rust/fea-nodes.sh)

@@ -163,7 +163,7 @@ fn scatter_plan<E: FeaElement + ?Sized>(
 
 fn fits(plan: &[(Option<usize>, usize, usize)], len: usize) -> Option<()> {
     plan.iter()
-        .all(|&(o, d, _)| o.is_none_or(|o| o + d <= len))
+        .all(|&(o, d, _)| o.is_none_or(|o| o.checked_add(d).is_some_and(|end| end <= len)))
         .then_some(())
 }
 

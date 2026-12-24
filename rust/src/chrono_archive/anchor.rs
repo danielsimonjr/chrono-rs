@@ -1,5 +1,6 @@
 //! ChLinkMateGeneric, ChLinkRevolute and ChLinkMotorRotation rows for displaced markers and archived solvers.
-//! Speed and angle motors contribute six rows. Torque drives and hinges use five.
+//! With a REVOLUTE spindle, speed and angle motors contribute six rows. Torque drives and hinges use five. The other
+//! spindles of a motor drop some of its first five rows.
 //! A moving carrier contributes to every incident link, so its reaction
 //! changes the velocity seen by the next link.
 
@@ -7,6 +8,7 @@ use super::{Formulation, Link, SystemSolver};
 use crate::{
     math::{Frame, Quat, Vec3, Wrench},
     physics::Body,
+    robot::motor::unwrap_turns,
     solver::Constraint,
 };
 
@@ -16,6 +18,8 @@ pub(super) struct Anchor {
     solver: SystemSolver,
     reactions: [f64; 6],
     pub(super) phase: f64,
+    /// `mrot` of a motor with a FREE spindle: the Z component of the relative rotation vector, with its turns.
+    pub(super) angle: f64,
     pub reaction: Wrench,
     pub applied_torque: Option<f64>,
 }
@@ -40,20 +44,67 @@ fn append_block(jac: &mut Vec<(usize, f64)>, offset: usize, v: Vec3, w: Vec3) {
     );
 }
 
+/// The pose before the last step of EulerImplicitLinearized, from the outgoing rates of `body`.
+fn incoming(body: &Body, dt: f64) -> Frame {
+    let spin = body.orientation.conjugate().rotate(body.angular_velocity);
+    let undo = Quat::from_axis_angle(spin, -dt * spin.norm());
+    Frame::new(body.position - body.velocity * dt, body.orientation * undo)
+}
+
 impl Link {
+    /// Check the outgoing velocities against the rows of a motor with any spindle, assembled at the incoming poses for
+    /// the command of the last step. The motor row of a speed motor with a free spindle takes no part: the archive does
+    /// not store its target, which differs from the twist of the saved pose.
+    pub(super) fn check_rows(
+        &self,
+        bodies: &[Body],
+        command: Command,
+        dt: f64,
+        recovery: f64,
+    ) -> Option<()> {
+        let mut pair = [
+            bodies[self.first].snapshot(),
+            bodies[self.second].snapshot(),
+        ];
+        let mut velocity = Vec::with_capacity(12);
+        for body in &mut pair {
+            let (v, w) = (
+                body.velocity,
+                body.orientation.conjugate().rotate(body.angular_velocity),
+            );
+            velocity.extend([v.x, v.y, v.z, w.x, w.y, w.z]);
+            let frame = incoming(body, dt);
+            body.position = frame.position;
+            body.orientation = frame.rotation.normalized();
+        }
+        let link = Self {
+            first: 0,
+            second: 1,
+            ..*self
+        };
+        let anchor = Anchor::new(link, SystemSolver::Psor(Default::default()));
+        let mut rows = Vec::with_capacity(6);
+        anchor.append(&pair, &[0, 6], &mut rows, &command, recovery, dt)?;
+        if self.tilting() && self.angle.is_none() {
+            rows.clear();
+        }
+        let scale = velocity.iter().fold(1., |a: f64, v| a.max(v.abs()));
+        rows.iter()
+            .all(|row| {
+                let rate = row.jacobian().iter().map(|&(i, j)| j * velocity[i]);
+                (rate.sum::<f64>() + row.bias).abs() <= 1e-10 * scale
+            })
+            .then_some(())
+    }
+
     // Invert EulerImplicitLinearized's pose increment using the archived
     // *outgoing* rates. The mate constraint is imposed at the incoming
     // pose, so a nonzero gap at the saved pose is expected.
     pub(super) fn check_orbit(&self, bodies: &[Body], dt: f64, recovery: f64) -> Option<()> {
         let first = &bodies[self.first];
         let second = &bodies[self.second];
-        let previous = |body: &Body| {
-            let spin = body.orientation.conjugate().rotate(body.angular_velocity);
-            let undo = Quat::from_axis_angle(spin, -dt * spin.norm());
-            Frame::new(body.position - body.velocity * dt, body.orientation * undo)
-        };
-        let p = previous(first);
-        let q = previous(second);
+        let p = incoming(first, dt);
+        let q = incoming(second, dt);
         let arm_a = p.rotation.rotate(self.local[0].position);
         let arm_b = q.rotation.rotate(self.local[1].position);
         let gap = (p.position + arm_a) - (q.position + arm_b);
@@ -110,8 +161,33 @@ impl Anchor {
             solver,
             reactions: [0.; 6],
             phase: 0.,
+            angle: 0.,
             reaction: Wrench::default(),
             applied_torque: None,
+        }
+    }
+
+    /// Start a motor at its archived angle. The row of a free spindle holds the twist and not the archived angle.
+    pub fn restore(&mut self, angle: f64, bodies: &[Body]) {
+        self.angle = angle;
+        self.phase = if self.link.tilting() {
+            Link::twist(self.link.relative(bodies), angle)
+        } else {
+            angle
+        };
+    }
+
+    /// Whether [Self::angle] is the tracked angle of the motor.
+    pub fn tilting(&self) -> bool {
+        self.link.tilting()
+    }
+
+    /// `GetMotorAngle` of a torque drive, whose phase follows the solved motion.
+    pub fn motor_angle(&self) -> f64 {
+        if self.tilting() {
+            self.angle
+        } else {
+            self.phase
         }
     }
 
@@ -141,18 +217,17 @@ impl Anchor {
     }
 
     fn width(&self) -> usize {
-        if self.link.spherical() {
-            3
-        } else if self.driven() && !self.link.torque_drive {
-            6
-        } else {
-            5
-        }
+        self.link.mask().iter().filter(|&&row| row).count()
     }
 
     pub fn relative_speed(&self, bodies: &[Body]) -> f64 {
         let m = &self.link;
         let spin = bodies[m.first].angular_velocity - bodies[m.second].angular_velocity;
+        if m.tilting() {
+            // GetMotorAngleDt takes the Z component in the axes of marker 1.
+            let axes = bodies[m.first].orientation * m.local[0].rotation;
+            return axes.conjugate().rotate(spin).z;
+        }
         spin.dot(m.frame.rotation.rotate(Vec3::Z))
     }
 
@@ -271,7 +346,7 @@ impl Anchor {
         dt: f64,
     ) -> Option<()> {
         let (a, b, q) = self.markers(bodies, command.incoming);
-        if self.width() == 6 && q.w.abs() <= 1e-12 {
+        if self.link.shadowed() && q.w.abs() <= 1e-12 {
             return None;
         }
         let [first, second] = [self.link.first, self.link.second];
@@ -293,8 +368,13 @@ impl Anchor {
         } else {
             12
         };
-        let translations = if self.link.slider() { 2 } else { 3 };
-        for &axis in &axes[..translations] {
+        let mask = self.link.mask();
+        let active = |rows: &[bool]| {
+            axes.into_iter()
+                .zip(rows.to_vec())
+                .filter_map(|(axis, row)| row.then_some(axis))
+        };
+        for axis in active(&mask[..3]) {
             // The direct hinge uses world XYZ components of p2 - p1.
             let n = if direct {
                 -axis
@@ -315,7 +395,7 @@ impl Anchor {
             }
             rows.push(Constraint::bilateral(jac, correction(error.dot(n))));
         }
-        for &axis in &axes[..self.width() - translations] {
+        for axis in active(&mask[3..]) {
             let (w, bias) = if direct {
                 // Dot constraints X1·Z2 and Y1·Z2. Their derivatives are
                 // (omega1 - omega2)·(axis1 × Z2).
@@ -444,25 +524,25 @@ impl Anchor {
         let gap = b.rotation.conjugate().rotate(a.position - b.position);
         // GetReaction2 uses minus the multipliers, including the moment
         // arm caused by a residual gap. Passive mates omit the Rz row.
-        let (translation, rotation) = rows.split_at(if self.link.slider() { 2 } else { 3 });
-        let linear = -Vec3::new(
-            translation[0].lambda,
-            translation[1].lambda,
-            translation.get(2).map_or(0., |r| r.lambda),
-        );
-        let couple = if rotation.is_empty() {
-            Vec3::ZERO
-        } else {
-            -Vec3::new(
-                rotation[0].lambda,
-                rotation[1].lambda,
-                rotation.get(2).map_or(0., |r| r.lambda),
-            )
-        };
+        let mut values = rows.iter();
+        let [x, y, z, rx, ry, rz] = self.link.mask().map(|row| {
+            if row {
+                values.next().map_or(0., |r| r.lambda)
+            } else {
+                0.
+            }
+        });
+        let linear = -Vec3::new(x, y, z);
+        let couple = -Vec3::new(rx, ry, rz);
         let force = linear / dt;
         let torque = (gap.cross(linear) + project(q, couple)) / dt;
         self.reaction = Wrench { force, torque };
-        if self.link.torque_drive {
+        if self.link.tilting() {
+            // The nearest turn of the rotation vector, as ChLinkMotorRotation::Update counts it.
+            let rotation = self.link.relative(bodies).rotation_vector();
+            self.angle = unwrap_turns(self.angle, rotation.map_or(0., |r| r.z));
+            self.phase = command.outgoing;
+        } else if self.link.torque_drive {
             // Track the nearest turn of the unconstrained relative angle.
             let delta = self.relative_speed(bodies) * dt;
             if delta.abs() >= std::f64::consts::PI {

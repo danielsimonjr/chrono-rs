@@ -6,6 +6,14 @@
 
 use crate::math::{Quat, Vec3};
 
+/// The backward difference of ChFunctionSetpoint::SetSetpoint (ChFunctionSetpoint.cpp:42-46): `(value - last) /
+/// (x - last_x)` when `x` grew past `last_x`, None otherwise (the call keeps the derivatives). Every setpoint function
+/// of the crate takes its rates here: [Setpoint] and the motors' [crate::shaft::SetpointState], whose `x` is the system
+/// time summed step by step, as ChSystem sums it.
+pub(crate) fn backward_difference(value: f64, last: f64, x: f64, last_x: f64) -> Option<f64> {
+    (x > last_x).then(|| (value - last) / (x - last_x))
+}
+
 /// Scalar zero-order hold with backward first and second derivatives.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Setpoint {
@@ -21,11 +29,10 @@ impl Setpoint {
             return false;
         }
         let [last_x, last_value, last_velocity] = self.last;
-        if x > last_x {
-            let dx = x - last_x;
-            let velocity = (value - last_value) / dx;
-            let acceleration = (velocity - last_velocity) / dx;
-            if !dx.is_finite() || !velocity.is_finite() || !acceleration.is_finite() {
+        if let Some(velocity) = backward_difference(value, last_value, x, last_x) {
+            let acceleration =
+                backward_difference(velocity, last_velocity, x, last_x).unwrap_or_default();
+            if !(x - last_x).is_finite() || !velocity.is_finite() || !acceleration.is_finite() {
                 return false;
             }
             self.held = [value, velocity, acceleration];

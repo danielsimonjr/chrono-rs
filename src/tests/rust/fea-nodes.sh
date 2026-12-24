@@ -586,12 +586,23 @@ int main(int argc, char** argv) {
             Run(c, 31, {});
             Run(c, 30, {});
             Run(c, 31, {});
+            // Only the first gradient fixed: SetupInitial of xyzDD and xyzDDD frees it again.
+            if (nb > 1) {
+                Run(c, 20, {1, 1});
+                Run(c, 30, {});
+                Run(c, 31, {});
+                Run(c, 20, {1, 0});
+            }
         } else {
             Run(c, 19, {1});
             Hooks(c, n, 0.25);
             Run(c, 19, {0});
             Run(c, 31, {});
         }
+        // Relax of a moving node, then ForceToRest and Relax of a node at rest.
+        Run(c, 22, {0, 0.3, -0.2, 0.1});
+        Run(c, 28, {});
+        Run(c, 0, {});
         Run(c, 29, {});
         Run(c, 28, {});
         Run(c, 0, {});

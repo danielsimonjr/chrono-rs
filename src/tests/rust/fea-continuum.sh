@@ -9,7 +9,10 @@
 #     SetShearModulus(100), SetDensity(900): E, nu, G, Lamé and the matrix after each setter, then the density
 #  2 k strain: ComputeElasticStress, then ComputeElasticStrain of that stress
 #  3 k strain inc lastel lastpl: ComputeYieldFunction of the elastic stress of strain, ComputePlasticStrainFlow
-#    of strain, ComputeReturnMapping (materials 1 and 2)
+#    of strain, ComputeReturnMapping (materials 1 and 2). After the four mixed cases of each material: a shear
+#    scaled to 1 - 1e-9 and 1 + 1e-9 of the yield (inside and outside, for the yield function and for the trial
+#    elastic strain of the return), a uniaxial trial strain exactly on the Von Mises strain yield, a small
+#    trial strain well inside, and a hydrostatic strain (the zero-deviator branch of the Drucker-Prager flow)
 #  4 k: the plastic getters (Von Mises: elastic yield, plastic yield, flow rate; Drucker-Prager: elastic yield,
 #    internal friction, dilatancy, hardening limit, hardening speed, flow rate) before and after the setters
 #    (Von Mises SetElasticYield(0.015), SetPlasticYield(0.03), SetPlasticFlowRate(2.5); Drucker-Prager
@@ -102,28 +105,61 @@ int main(int argc, char** argv) {
             put6(back);
             emit(2, {double(k), s[0], s[1], s[2], s[3], s[4], s[5]});
         }
-    for (int k = 1; k < 3; k++) {
+    auto plastic_row = [&](int k, const ChStrainTensor<>& strain, const ChStrainTensor<>& inc,
+                           const ChStrainTensor<>& lastel, const ChStrainTensor<>& lastpl) {
         auto* p = static_cast<ChContinuumElastoplastic*>(mats[k]);
+        ChStrainTensor<> flow;
+        ChStressTensor<> stress;
+        mats[k]->ComputeElasticStress(stress, strain);
+        put(p->ComputeYieldFunction(stress));
+        p->ComputePlasticStrainFlow(flow, strain);
+        put6(flow);
+        p->ComputeReturnMapping(flow, inc, lastel, lastpl);
+        put6(flow);
+        std::vector<double> args = {double(k)};
+        for (auto* t : {&strain, &inc, &lastel, &lastpl})
+            for (int i = 0; i < 6; i++) args.push_back((*t)(i));
+        emit(3, args);
+    };
+    for (int k = 1; k < 3; k++) {
         for (int a = 0; a < 4; a++) {
-            ChStrainTensor<> strain, inc, lastel, lastpl, flow;
+            ChStrainTensor<> strain, inc, lastel, lastpl;
             for (int i = 0; i < 6; i++) {
                 strain(i) = strains[a][i];
                 inc(i) = 0.5 * strains[(a + 1) % 4][i];
                 lastel(i) = strains[(a + 2) % 4][i];
                 lastpl(i) = 0.1 * strains[(a + 3) % 4][i];
             }
-            ChStressTensor<> stress;
-            mats[k]->ComputeElasticStress(stress, strain);
-            put(p->ComputeYieldFunction(stress));
-            p->ComputePlasticStrainFlow(flow, strain);
-            put6(flow);
-            p->ComputeReturnMapping(flow, inc, lastel, lastpl);
-            put6(flow);
-            std::vector<double> args = {double(k)};
-            for (auto* t : {&strain, &inc, &lastel, &lastpl})
-                for (int i = 0; i < 6; i++) args.push_back((*t)(i));
-            emit(3, args);
+            plastic_row(k, strain, inc, lastel, lastpl);
         }
+        auto* p = static_cast<ChContinuumElastoplastic*>(mats[k]);
+        double yield = k == 1 ? vm.GetElasticYield() : dp.GetElasticYield();
+        ChStrainTensor<> zero, shear;
+        zero.setZero();
+        shear.setZero();
+        shear.SetXY(0.001);
+        ChStressTensor<> unit;
+        mats[k]->ComputeElasticStress(unit, shear);
+        // The yield measure of the unit shear: the stress yield function plus the yield, and for the Von Mises
+        // return the equivalent strain (the Drucker-Prager return works on the stress).
+        double on_stress = p->ComputeYieldFunction(unit) + yield;
+        double on_return = k == 1 ? shear.GetEquivalentVonMises() : on_stress;
+        for (double side : {1 - 1e-9, 1 + 1e-9}) {
+            ChStrainTensor<> strain = shear * (side * yield / on_stress);
+            ChStrainTensor<> trial = shear * (side * yield / on_return);
+            plastic_row(k, strain, zero, trial, zero);
+        }
+        ChStrainTensor<> uniaxial;
+        uniaxial.setZero();
+        uniaxial.XX() = yield;
+        plastic_row(k, uniaxial, zero, uniaxial, zero);
+        ChStrainTensor<> small;
+        for (int i = 0; i < 6; i++) small(i) = 0.01 * strains[3][i];
+        plastic_row(k, small, small, small, zero);
+        ChStrainTensor<> hydro;
+        hydro.setZero();
+        hydro.XX() = hydro.YY() = hydro.ZZ() = 0.001;
+        plastic_row(k, hydro, zero, hydro, zero);
     }
     {
         ChContinuumPlasticVonMises v(150, 0.25, 2000, 0.01, 0.02);

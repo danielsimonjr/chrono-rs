@@ -134,6 +134,13 @@ assert.equal(d.beta(), 0.25);
 d.computeStress([1, 0, 0], [0, 0, 0], -0.5, 0.5, 0);
 assert.deepEqual(d.computeDampingMatrix([0, 0, 0], [0, 0, 0], 0.1, 0.4, 0).flat(),
     iso.computeStiffnessMatrix([0, 0, 0], [0, 0, 0], -0.5, 0.5, 0).flat().map(v => 0.25 * v));
+// Without the quirks: the matrix of the call before the first stress, then the first layer's matrix for all.
+const plain = k.rayleigh(iso, 0.25);
+assert.deepEqual(plain.computeDampingMatrix([0, 0, 0], [0, 0, 0], 0.1, 0.4, 0).flat(),
+    iso.computeStiffnessMatrix([0, 0, 0], [0, 0, 0], 0.1, 0.4, 0).flat().map(v => 0.25 * v));
+plain.computeStress([1, 0, 0], [0, 0, 0], -0.5, 0.5, 0);
+assert.deepEqual(plain.computeDampingMatrix([0, 0, 0], [0, 0, 0], 0.1, 0.4, 0).flat(),
+    iso.computeStiffnessMatrix([0, 0, 0], [0, 0, 0], -0.5, 0.5, 0).flat().map(v => 0.25 * v));
 assert.throws(() => k.plasticity(null));
 const p = k.plasticity(law);
 assert.throws(() => p.computeStressWithReturnMapping(iso, [1, 0, 0], [0, 0, 0], { pStrainAcc: NaN }, -0.1, 0.1, 0));

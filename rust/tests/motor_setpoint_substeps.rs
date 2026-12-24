@@ -4,9 +4,13 @@
 //! over the time since its previous call, the function holds value and rate through the steps without a call, and a
 //! second call at the same time keeps the rate (step 21); no call from step 49 on. The residual is the one of the last
 //! Update, as in motor_setpoint_residual.rs. Scene 2 is scene 0 with 6.5 times the schedule (travel 6 rad): the motor
-//! turns beyond pi, which the residual of the quaternion holds. 60 steps of 1 ms. Each row also holds the value and rate of the function,
-//! compared with `Drive::setpoint`. The tolerance, declared before the comparison, is 1e-11 relative to the larger of
-//! one and the expected value.
+//! turns beyond pi, which the residual of the quaternion holds. Scene 3 is scene 0 commanded before every step from
+//! step 3 on (the first call at the summed time of two steps takes the rate y / x), with two calls before steps 30 and
+//! 50 and none before steps 40 to 44. 60 steps of 1 ms. Each row also holds the value and rate of the function,
+//! compared with `Drive::setpoint` bit for bit: the rate is the difference of the setpoints over the difference of the
+//! summed system times (ChFunctionSetpoint.cpp:42-46), which differs from the difference over the time stepped since
+//! the last call in the last bits. The other columns have a tolerance, declared before the comparison, of 1e-11
+//! relative to the larger of one and the expected value.
 use std::f64::consts::TAU;
 
 use chrono_rs::{
@@ -33,7 +37,7 @@ fn travel(scene: usize) -> f64 {
 
 /// The schedule of the generator is scaled per scene.
 fn scale(scene: usize) -> f64 {
-    [1., 0.5, 6.5][scene]
+    [1., 0.5, 6.5, 1.][scene]
 }
 
 fn world(scene: usize) -> System {
@@ -75,7 +79,7 @@ fn motor(w: &mut System) -> &mut Drive {
 fn command(w: &mut System, scene: usize, setpoint: f64) {
     let drive = motor(w);
     if scene != 1 {
-        assert!(drive.set_steering(-setpoint / travel(scene)));
+        assert!(drive.set_angle_setpoint(-setpoint));
     } else {
         assert!(drive.set_position_setpoint(setpoint));
     }
@@ -84,8 +88,8 @@ fn command(w: &mut System, scene: usize, setpoint: f64) {
 /// The value and rate of the function in the units of the C++ (radians or metres).
 fn function(w: &mut System, scene: usize) -> [f64; 2] {
     let state = motor(w).setpoint().unwrap();
-    let scale = if scene == 1 { 1. } else { -travel(scene) };
-    [scale * state.value, scale * state.rate]
+    let sign = if scene == 1 { 1. } else { -1. };
+    [sign * state.value, sign * state.rate]
 }
 
 fn rows() -> Vec<Vec<f64>> {
@@ -94,26 +98,47 @@ fn rows() -> Vec<Vec<f64>> {
         .collect()
 }
 
-/// The steps before which the generator calls SetSetpoint.
-fn called(step: usize) -> bool {
-    (step - 1).is_multiple_of(4) && step < 49
+/// The setpoints that the generator gives SetSetpoint before a step.
+fn calls(scene: usize, step: usize, scheduled: f64) -> Vec<f64> {
+    let (called, twice, first) = if scene == 3 {
+        (
+            step >= 3 && !(40..=44).contains(&step),
+            step == 30 || step == 50,
+            0.7,
+        )
+    } else {
+        (
+            (step - 1).is_multiple_of(4) && step < 49,
+            step == 21,
+            scale(scene) * 0.9,
+        )
+    };
+    match (called, twice) {
+        (false, _) => vec![],
+        (true, false) => vec![scheduled],
+        (true, true) => vec![first, scheduled],
+    }
+}
+
+/// The setpoint of scene 3 before step `k`.
+fn every_step(k: usize) -> f64 {
+    let n = k as f64 - 3.;
+    0.1 + 0.02 * n - 0.0003 * n * n
 }
 
 #[test]
 fn replays_the_cpp_setpoint_motors_between_commands() {
     let rows = rows();
-    assert_eq!(rows.len(), 180);
+    assert_eq!(rows.len(), 240);
     assert!(rows.iter().all(|v| v.len() == 19));
     let mut worst = 0f64;
-    for scene in 0..3 {
+    for scene in 0..4 {
         let mut w = world(scene);
         for v in rows.iter().filter(|v| v[0] as usize == scene) {
             let step = v[1] as usize;
-            if called(step) {
-                if step == 21 {
-                    command(&mut w, scene, scale(scene) * 0.9);
-                }
-                command(&mut w, scene, v[3]);
+            let scheduled = if scene == 3 { every_step(step) } else { v[3] };
+            for setpoint in calls(scene, step, scheduled) {
+                command(&mut w, scene, setpoint);
             }
             w.step(DT).unwrap();
             let b = &w.bodies()[0];
@@ -135,6 +160,13 @@ fn replays_the_cpp_setpoint_motors_between_commands() {
             actual.extend([b.velocity.x, b.velocity.y, b.velocity.z]);
             let omega = b.angular_velocity;
             actual.extend([omega.x, omega.y, omega.z]);
+            // The held value and rate of the function, exactly (the drive holds the negated angle, so zero may be -0).
+            assert!(
+                actual[1] == v[3] && actual[2] == v[4],
+                "scene {scene} step {step}: function {:?} vs {:?}",
+                &actual[1..3],
+                &v[3..5]
+            );
             for (i, (a, e)) in actual.iter().zip(&v[2..]).enumerate() {
                 let error = (a - e).abs() / e.abs().max(1.);
                 worst = worst.max(error);
@@ -151,31 +183,54 @@ fn replays_the_cpp_setpoint_motors_between_commands() {
     );
 }
 
-/// The closed form of ChFunctionSetpoint::SetSetpoint: a call after steps of 1 and 3 ms takes the rate over the 4 ms
-/// since the previous call; a second call at the same time keeps that rate and becomes the base of the next one.
+/// The closed form of ChFunctionSetpoint::SetSetpoint at the summed system time x: a call at x = 0 keeps the rate
+/// (last_x starts at 0); a call after four steps takes the rate over x - last_x, the difference of the sums; a second
+/// call at the same time keeps that rate and becomes the base of the next one. A step too short to move the summed time
+/// leaves x where it was, so the next call keeps the rate, as the C++ comparison x > last_x does.
 #[test]
 fn a_command_takes_the_rate_over_the_time_since_the_last_one() {
     let mut state = SetpointState::default();
     assert!(state.command(0.2));
     assert_eq!(state.rate, 0.);
+    let mut time = 0f64;
     for _ in 0..4 {
         state.advance(DT);
+        time += DT;
     }
+    assert_eq!(state.clock, time);
     assert!(state.command(0.3));
-    assert_eq!(state.rate, (0.3 - 0.2) / (4. * DT));
+    assert_eq!(state.rate, (0.3 - 0.2) / time);
     assert!(state.command(0.1));
-    assert_eq!((state.value, state.rate), (0.1, (0.3 - 0.2) / (4. * DT)));
+    assert_eq!((state.value, state.rate), (0.1, (0.3 - 0.2) / time));
     state.advance(DT);
+    let last = time;
+    time += DT;
     assert!(state.command(0.15));
-    assert_eq!(state.rate, (0.15 - 0.1) / DT);
+    assert_eq!(state.rate, (0.15 - 0.1) / (time - last));
+    // Over many steps the difference of the sums leaves 1 ms in the last bit, and the rate follows it.
+    let mut found = false;
+    for _ in 0..10_000 {
+        let (last, old) = (state.clock, state.value);
+        state.advance(DT);
+        let next = old + 1e-4;
+        assert!(state.command(next));
+        assert_eq!(state.rate, (next - old) / (state.clock - last));
+        found |= state.clock - last != DT;
+    }
+    assert!(found);
     let before = state;
     assert!(!state.command(f64::NAN));
     assert_eq!(state, before);
-    // A rate that overflows is refused with the state unchanged.
+    // A step below the last bit of the time leaves x unchanged: the call keeps the rate.
     state.advance(1e-300);
-    let before = state;
-    assert!(!state.command(1e300));
-    assert_eq!(state, before);
+    let rate = state.rate;
+    assert!(state.command(1e300) && state.rate == rate);
+    // A rate that overflows is refused with the state unchanged.
+    let mut fresh = SetpointState::default();
+    fresh.advance(1e-300);
+    let before = fresh;
+    assert!(!fresh.command(1e300));
+    assert_eq!(fresh, before);
 }
 
 #[test]

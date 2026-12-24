@@ -1,6 +1,6 @@
 //! Two scalar constraints of ChLinkRevoluteSpherical: the connector length
 //! and its orthogonality to the revolute axis attached to body A.
-use super::{components, pair, row, Joint};
+use super::{components, pair, Joint};
 use crate::{math::Vec3, physics::Body, solver::Constraint};
 
 impl Joint {
@@ -42,12 +42,13 @@ impl Joint {
     }
 }
 
-pub(super) fn append(
-    joint: Joint,
-    previous: &[Body],
-    dt: f64,
-    constraints: &mut Vec<Constraint>,
-) -> Result<(), ()> {
+/// The rows of both constraints of ChLinkRevoluteSpherical::Update at the pose of `bodies`: for the connector length
+/// and then the plane, the violation C (m) and the Jacobian (translation of A, rotation of A in A's axes, translation
+/// of B, rotation of B in B's axes), as the compiled `m_C` and `Get_Cq_a`, `Get_Cq_b` hold them. With `compiled`,
+/// the rotation of body A in the plane row takes the compiled `Vcross(m_dir1, m_pos1) - Vcross(u12_loc1, m_pos1)`
+/// (ChLinkRevoluteSpherical.cpp:225) in place of the derivative of the documented constraint
+/// `dot(dir1_abs, pos2_abs - pos1_abs)`, `Vcross(m_dir1, d12_loc1 + m_pos1)`.
+fn rows(joint: Joint, bodies: &[Body], compiled: bool) -> Option<[[f64; 13]; 2]> {
     let Joint::RevoluteSpherical {
         a,
         b,
@@ -57,15 +58,15 @@ pub(super) fn append(
         length,
     } = joint
     else {
-        return Err(());
+        return None;
     };
-    let (first, second) = pair(a, b, previous).ok_or(())?;
+    let (first, second) = pair(a, b, bodies)?;
     if !length.is_normal()
         || length < 0.0
         || !axis_a.is_finite()
         || axis_a.norm() < f64::MIN_POSITIVE
     {
-        return Err(());
+        return None;
     }
     let qa = first.frame().rotation;
     let qb = second.frame().rotation;
@@ -75,22 +76,71 @@ pub(super) fn append(
     let delta = span + (rb - ra);
     let distance = delta.norm();
     if !distance.is_normal() {
-        return Err(());
+        return None;
     }
-    let axis = qa.rotate(axis_a.normalized());
-
+    let dir = axis_a.normalized();
+    let axis = qa.rotate(dir);
+    let unit = delta / distance;
     // For distance, A's reaction acts at the pivot. For the plane row,
     // differentiating axis·delta includes (omega_A × axis)·delta, moving
     // the effective reaction arm from A's pivot to B's ball.
-    for (n, arm_a, error) in [
-        (delta / distance, ra, distance - length),
+    let mut out = [[0.; 13]; 2];
+    for (k, (n, arm_a, error)) in [
+        (unit, ra, distance - length),
         (axis, span + rb, axis.dot(delta)),
-    ] {
-        let mut jac = row(a, -n);
-        jac.extend(components(6 * a + 3, qa.conjugate().rotate(n.cross(arm_a))));
-        jac.extend(row(b, n));
-        jac.extend(components(6 * b + 3, qb.conjugate().rotate(rb.cross(n))));
-        constraints.push(Constraint::bilateral(jac, error / dt));
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let turn_a = if k == 1 && compiled {
+            dir.cross(local_a) - qa.conjugate().rotate(unit).cross(local_a)
+        } else {
+            qa.conjugate().rotate(n.cross(arm_a))
+        };
+        let turn_b = qb.conjugate().rotate(rb.cross(n));
+        let mut row = [error, 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.];
+        for (i, v) in [-n, turn_a, n, turn_b].into_iter().enumerate() {
+            row[1 + 3 * i..4 + 3 * i].copy_from_slice(&[v.x, v.y, v.z]);
+        }
+        out[k] = row;
+    }
+    out.iter().flatten().all(|v| v.is_finite()).then_some(out)
+}
+
+impl Joint {
+    /// `GetConstraintViolation` and the constraint Jacobian of ChLinkRevoluteSpherical (`m_cnstr_dist`,
+    /// `m_cnstr_dot`) at the pose of `bodies`: for the connector length and then the plane, the violation (m) and the
+    /// 12 Jacobian entries (translation of A, rotation of A in A's axes, translation of B, rotation of B in B's axes).
+    /// `compiled` gives the plane row of the compiled class
+    /// ([crate::physics::CompiledQuirks::revolute_spherical_jacobian]). None for another joint or for bodies that do
+    /// not match it.
+    pub fn revolute_spherical_rows(
+        &self,
+        bodies: &[Body],
+        compiled: bool,
+    ) -> Option<[[f64; 13]; 2]> {
+        rows(*self, bodies, compiled)
+    }
+}
+
+/// Append both rows, the bias the violation over the step.
+pub(super) fn append(
+    joint: Joint,
+    previous: &[Body],
+    dt: f64,
+    compiled: bool,
+    constraints: &mut Vec<Constraint>,
+) -> Result<(), ()> {
+    let Joint::RevoluteSpherical { a, b, .. } = joint else {
+        return Err(());
+    };
+    for row in rows(joint, previous, compiled).ok_or(())? {
+        let v = |i: usize| Vec3::new(row[i], row[i + 1], row[i + 2]);
+        let mut jac = components(6 * a, v(1)).to_vec();
+        jac.extend(components(6 * a + 3, v(4)));
+        jac.extend(components(6 * b, v(7)));
+        jac.extend(components(6 * b + 3, v(10)));
+        constraints.push(Constraint::bilateral(jac, row[0] / dt));
     }
     Ok(())
 }
@@ -183,6 +233,40 @@ mod tests {
         assert!(link(Vec3::Z, Vec3::X + Vec3::Z).is_none());
         let joint = link(Vec3::Z, Vec3::X).unwrap();
         bodies[1].position = Vec3::ZERO;
-        assert!(append(joint, &bodies, 0.01, &mut Vec::new()).is_err());
+        assert!(append(joint, &bodies, 0.01, false, &mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn rejects_a_negative_connector_length() {
+        let bodies = [
+            Body::new(1.0, Vec3::ZERO).unwrap(),
+            Body::new(1.0, Vec3::X).unwrap(),
+        ];
+        let Joint::RevoluteSpherical {
+            a,
+            b,
+            local_a,
+            local_b,
+            axis_a,
+            ..
+        } = Joint::revolute_spherical(0, 1, Vec3::ZERO, Vec3::Z, Vec3::X, &bodies).unwrap()
+        else {
+            unreachable!()
+        };
+        // A joint written field by field: a negative length is no distance.
+        let joint = Joint::RevoluteSpherical {
+            a,
+            b,
+            local_a,
+            local_b,
+            axis_a,
+            length: -1.0,
+        };
+        for compiled in [false, true] {
+            let mut rows = Vec::new();
+            assert!(append(joint, &bodies, 0.01, compiled, &mut rows).is_err());
+            assert!(rows.is_empty());
+            assert!(joint.revolute_spherical_rows(&bodies, compiled).is_none());
+        }
     }
 }

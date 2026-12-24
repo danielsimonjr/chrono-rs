@@ -95,6 +95,80 @@ fn replays_the_cpp_spindles() {
     );
 }
 
+/// SetSpindleConstraint between steps, at the tolerances of the fixed spindles: each change also crosses a checkpoint.
+#[test]
+fn replays_a_spindle_that_changes_between_steps() {
+    let mut w = world(Spindle::Revolute);
+    let codes = [
+        Spindle::Free,
+        Spindle::Revolute,
+        Spindle::Cylindrical,
+        Spindle::Oldham,
+    ];
+    let mut current = 1;
+    let mut worst = [0f64; 2];
+    let rows = include_str!("motor-rotation-spindle-switch.csv").lines();
+    for (i, line) in rows.enumerate() {
+        let v: Vec<f64> = line.split(',').map(|x| x.parse().unwrap()).collect();
+        assert_eq!((v.len(), v[1] as usize), (18, i + 1));
+        if v[0] as usize != current {
+            current = v[0] as usize;
+            assert!(w.joints[0].set_rotation_spindle(codes[current]));
+            assert!(w.joints[0]
+                .rotation_speed_torque(w.link_reaction(0).unwrap(), w.bodies())
+                .is_none());
+            w = System::from_checkpoint(&w.checkpoint().unwrap()).unwrap();
+        }
+        w.step(1e-3).unwrap();
+        let (b, motor) = (&w.bodies()[0], &w.joints[0]);
+        let (p, q, u, o) = (b.position, b.orientation, b.velocity, b.angular_velocity);
+        let rate = motor.rotation_speed_rate(w.bodies()).unwrap();
+        let reaction = w.link_reaction(0).unwrap();
+        let torque = motor.rotation_speed_torque(reaction, w.bodies()).unwrap();
+        let actual = [
+            w.time(),
+            p.x,
+            p.y,
+            p.z,
+            q.w,
+            q.x,
+            q.y,
+            q.z,
+            u.x,
+            u.y,
+            u.z,
+            o.x,
+            o.y,
+            o.z,
+            rate,
+            torque,
+        ];
+        for (field, (a, e)) in actual.iter().zip(&v[2..]).enumerate() {
+            let kind = usize::from(field == 15);
+            let error = (a - e).abs() / e.abs().max(1.);
+            worst[kind] = worst[kind].max(error);
+            let tolerance = [TOLERANCE, TORQUE_TOLERANCE][kind];
+            assert!(
+                error < tolerance,
+                "step {} field {field}: {a} vs {e}",
+                i + 1
+            );
+        }
+    }
+    assert_eq!(
+        include_str!("motor-rotation-spindle-switch.csv")
+            .lines()
+            .count(),
+        150
+    );
+    println!(
+        "motor-rotation-spindle-switch: largest error {:e} (torque {:e})",
+        worst[0], worst[1]
+    );
+    let mut ball = Joint::spherical(0, 1, Vec3::ZERO, w.bodies()).unwrap();
+    assert!(!ball.set_rotation_spindle(Spindle::Free));
+}
+
 /// Each spindle keeps its rows through a checkpoint, and a bad spindle code is refused.
 #[test]
 fn checkpoints_keep_the_spindle() {

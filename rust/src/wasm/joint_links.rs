@@ -8,6 +8,7 @@ use super::{
     Joint, Vec3, WORLD,
 };
 use crate::{
+    coupled::Spindle,
     joints::{sequence_from_code, LineSegment},
     math::{Frame, Quat},
     shaft::MotorFunction,
@@ -187,6 +188,11 @@ pub extern "C" fn pulley_joint(
     })
 }
 
+/// The spindle of a `SetSpindleConstraint` code.
+fn spindle_of(code: u32) -> Option<Spindle> {
+    Spindle::ALL.get(code as usize).copied()
+}
+
 /// ChLinkMotorRotationSpeed between `rotor` and `stator` at the world frame (position, then the unit quaternion w, x, y,
 /// z, Z along the motor axis), with the speed in rad/s, `SetAngleOffset` in radians and the `SetSpindleConstraint`
 /// code `spindle` (0 FREE, 1 REVOLUTE, 2 CYLINDRICAL, 3 OLDHAM; another code is refused).
@@ -206,14 +212,9 @@ pub extern "C" fn rotation_speed_joint(
     offset: f64,
     spindle: u32,
 ) -> bool {
-    use crate::coupled::Spindle;
     let frame = Frame::new(Vec3::new(x, y, z), Quat::new(w, qx, qy, qz));
-    let spindle = match spindle {
-        0 => Spindle::Free,
-        1 => Spindle::Revolute,
-        2 => Spindle::Cylindrical,
-        3 => Spindle::Oldham,
-        _ => return false,
+    let Some(spindle) = spindle_of(spindle) else {
+        return false;
     };
     WORLD.with_borrow_mut(|world| {
         let Some(joint) = Joint::rotation_speed_spindle(
@@ -241,6 +242,16 @@ pub extern "C" fn set_rotation_speed(id: usize, speed: f64) -> bool {
             .joints
             .get_mut(id)
             .is_some_and(|j| j.set_rotation_speed(speed))
+    })
+}
+
+/// `SetSpindleConstraint` of a ChLinkMotorRotationSpeed from the next step, with the codes of [rotation_speed_joint].
+/// False, changing nothing, for another joint or code.
+#[no_mangle]
+pub extern "C" fn set_rotation_spindle(id: usize, spindle: u32) -> bool {
+    WORLD.with_borrow_mut(|world| {
+        (world.joints.get_mut(id).zip(spindle_of(spindle)))
+            .is_some_and(|(j, spindle)| j.set_rotation_spindle(spindle))
     })
 }
 

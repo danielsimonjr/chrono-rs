@@ -468,7 +468,10 @@ impl ShellBst {
         let offsets: Vec<usize> = (0..3)
             .map(|i| Some(self.get(nodes, i)?.offsets().1 as usize))
             .collect::<Option<_>>()?;
-        offsets.iter().all(|&o| o + 3 <= md.len()).then_some(())?;
+        offsets
+            .iter()
+            .all(|&o| o.checked_add(3).is_some_and(|end| end <= md.len()))
+            .then_some(())?;
         for o in offsets {
             for d in 0..3 {
                 md[o + d] += mass * c;
@@ -730,7 +733,7 @@ impl ShellBst {
     }
     fn block(&self, nodes: &[FeaNode], offset: usize, out: &mut [f64], rate: bool) -> Option<()> {
         self.check_nodes(nodes)?;
-        (offset + 3 * self.used.len() <= out.len()).then_some(())?;
+        (offset.checked_add(3 * self.used.len())? <= out.len()).then_some(())?;
         for (j, &i) in self.used.iter().enumerate() {
             let n = self.get(nodes, i)?;
             let v = if rate { n.rate(0)? } else { n.value(0)? };

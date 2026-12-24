@@ -40,6 +40,7 @@ archive-revolute.csv	archive-hinge	--revolute	cpp.csv
 archive-slider.csv	archive-hinge	--slider	cpp.csv
 archive-smc.csv	archive-hinge	--smc	cpp.csv
 archive-spherical.csv	archive-hinge	--spherical	cpp.csv
+archive-spindle.csv	archive-spindle		cpp.csv
 archive-spring.csv	archive-hinge	--spring	cpp.csv
 archive-tilted.csv	archive-hinge	--tilted	cpp.csv
 archive-torque.csv	archive-hinge	--torque	cpp.csv
@@ -98,6 +99,7 @@ connected-wavefront.csv	connected-wavefront		connected-wavefront.csv
 controller-loop.csv	controller-loop		cpp.csv
 controller-steering.csv	controller-steering		cpp.csv
 optix-integrators.csv	optix-camera		optix-integrators.csv (LD_LIBRARY_PATH=BUILD/lib)
+particle-factory.csv	particle-factory		cpp.csv
 phys-camera.csv	phys-camera		phys-camera.csv
 driveline-locks.csv	driveline-locks		locks.csv
 driveline-initial.csv	driveline-initial		initial.csv
@@ -120,6 +122,7 @@ vehicle-record.csv	vehicle-record		vehicle-record.csv
 vehicle-transmission.csv	vehicle-transmission		cpp.csv
 powertrain-queries.csv	powertrain-queries		queries.csv
 wheeled-sync.csv	wheeled-sync		sync.csv
+wheeled-sync-state.csv	wheeled-sync		state.csv
 wheeled-queries.csv	wheeled-queries		queries.csv
 wheeled-reverse.csv	wheeled-reverse		reverse.csv
 wheeled-parking.csv	wheeled-parking		parking.csv
@@ -368,6 +371,13 @@ fea-envelope.csv	fea-bullet		envelope.csv
 fea-explicit.csv	fea-explicit		cpp.csv
 fea-gravity.csv	fea-gravity		cpp.csv
 fea-element-load.csv	fea-element-load		cpp.csv
+fea-contactables.csv	fea-contactables		cpp.csv
+fea-contact-surfaces.csv	fea-contact-surfaces		cpp.csv
+fea-node-links.csv	fea-node-links		cpp.csv
+fea-beam-iga-frame.csv	fea-beam-iga-frame		cpp.csv
+fea-tetra-faces.csv	fea-tetra-faces		cpp.csv
+fea-mesh-surface.csv	fea-mesh-surface		cpp.csv
+fea-contact-mesh-load.csv	fea-contact-mesh-load		cpp.csv
 fea-builder-ancf-3333.csv	fea-builder-ancf	--3333	fea-builder-ancf-3333.csv
 fea-bar-step.csv	fea-bar-step		fea-bar-step.csv
 fea-builder-ancf.csv	fea-builder-ancf		fea-builder-ancf.csv
@@ -479,6 +489,10 @@ hydraulic-crane-linearized.csv	hydraulic-crane-linearized		cpp.csv
 hydraulic-crane-markers.csv	hydraulic-crane-markers		cpp.csv
 hydraulic-crane.csv	hydraulic-crane		cpp.csv
 hydraulic-implicit.csv	hydraulic-implicit		cpp.csv
+external-dynamics.csv	external-dynamics		cpp.csv
+particle-cloud.csv	particle-cloud		cpp.csv
+conveyor.csv	conveyor		cpp.csv
+load-hooks.csv	load-hooks		cpp.csv
 hydraulic-linearized.csv	hydraulic-linearized		cpp.csv
 hydraulic-qr.csv	hydraulic-qr		cpp.csv
 hydraulic-rack.csv	hydraulic-rack		cpp.csv
@@ -500,6 +514,7 @@ irrlicht-window.csv	irrlicht-window	?	-
 joint-driven-loop.csv	joint-driven-loop		cpp.csv
 joint-limited-loop.csv	joint-driven-loop	--limited	cpp.csv
 joint-lock-gear.csv	joint-lock-gear		cpp.csv
+rev-sph-jacobian.csv	rev-sph-jacobian		rows.csv
 joint-weld-turning.csv	joint-weld-turning		cpp.csv
 joint-loop.csv	joint-loop		joint-loop.csv
 joint-power.csv	joint-power		cpp.csv
@@ -626,6 +641,7 @@ motor-setpoint-residual.csv	motor-setpoint-residual		cpp.csv
 motor-setpoint-substeps.csv	motor-setpoint-substeps		cpp.csv
 motor-rotation-speed.csv	motor-rotation-speed		cpp.csv
 motor-rotation-spindle.csv	motor-rotation-spindle		cpp.csv
+motor-rotation-spindle-switch.csv	motor-rotation-spindle-switch		cpp.csv
 joints-recovery-clamp.csv	joints-recovery-clamp		cpp.csv
 modal-analysis-hz.csv	modal-analysis-hz		cpp.csv
 motor-rotation-torque.csv	motor-rotation-torque		cpp.csv
@@ -767,14 +783,17 @@ scalar-cohesion.csv	nsc-cohesion		contacts.csv
 scalar-compliance.csv	nsc-compliance	- --scalar	contacts.csv without the rows whose first field is exact (needs the Wasm runtime)
 scalar-mixed.csv	nsc-mixed	- --scalar	contacts.csv without the rows whose first field is exact (needs the Wasm runtime)
 gps-utils.csv	gps-utils		gps-utils.csv
+sensor-access.csv	sensor-graph		access.csv
 sensor-dynamics.csv	sensor-dynamics		cpp.csv
 sensor-graph.csv	sensor-graph		cpp.csv
 fsi-sph-render.csv	fsi-sph-render		cpp.csv
 sensor-image-compare.csv	sensor-image-compare		cpp.csv
+sensor-image-ops.csv	sensor-image-ops		cpp.csv
 sensor-json.csv	sensor-json		cpp.csv
 sensor-kdtree.csv	sensor-kdtree		cpp.csv
 sensor-manager.csv	sensor-manager		cpp.csv
 sensor-names.csv	sensor-graph		names.csv
+sensor-settings.csv	sensor-graph		settings.csv
 sensor-save.csv	sensor-save		cpp.csv
 sequence-edit.csv	sequence-edit		cpp.csv
 sequence-fillet.csv	sequence-edit		fillet.csv
