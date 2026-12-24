@@ -95,9 +95,21 @@ Branch `rust-models-cars2`. Reviewed head before the fixes: `e1e50f89`. Folders:
 - Release Wasm: `node rust/tests/models_cars2.mjs`: 1414 values, 2.60e-16. `node rust/tests/models_wrapper.mjs`: passed.
 - `rustfmt --edition 2021 --check rust/src/lib.rs rust/tests/models_cars2.rs`: passed. `node rust/check-parity.mjs`: passed.
 
-## Whole suite
+## Whole suite (at 305f8b3c, after the merge of 1f031866 and the last fix)
 
-Running when these notes were first pushed; the results follow in a later commit of this branch.
+`CARGO_PROFILE_DEV_DEBUG=0 cargo test --locked --no-fail-fast`: 985 test results, 4 targets failed. None is in a file of this lane. HEAD differs from `1f031866` only in `rust/src/vehicle_models*` and `rust/src/wasm/{vehicle_models,wheeled_sync}.rs`.
+- `driveline_locks` locks_and_torques_match_cpp: variant 3, step 125, 0.6757436017360973 against 0.6757449905130596 (bound 1e-6). Owner: rust-wheeled-powertrain (driveline locks).
+- `rounded_solids` archives_retain_authored_sweep_and_reject_invalid_dimensions (`rounded_solids.rs:98`): `RoundedBox::from_archive` accepts a box whose 0.75 is replaced by 0. It comes with `1f031866`. Owner: collision-rest or core-rest (geometry archives).
+- `terrain_fea` fea_terrain_matches_the_compiled_class (`terrain_fea.rs:67`): step 0.1996032962075583 against 0.19955958947615884. It comes with `1f031866` (`8155496726`, `1bdac71a24`). rust-core-rest changes this test file; owner terrain-rest or core-rest.
+- `vehicle_cosim_wheeled` (`vehicle_cosim_wheeled.rs:417`): case 1 before braking 2.23e-1 above 2.1e-1. This is the known failure named in LEAD.
+- `wheeled_sync` passed here.
+
+## Package and portability
+
+- `sh rust/package.sh --runtime`: passed.
+- `sh rust/check-wasm.sh dist-runtime`: failed with 1 boundary-fuzz defect. Its fuzz self-test passed, and the standalone runtime and simulation checks passed. The defect is a state change on a refused call: `wasm.hmmwv_reduced_add(2, 0.5, 0.01, 9.81, 2, 1e300, 0.1, 10, 10, 1e9, 0, -0)` then `wasm.shaft_try_sleeping(3, 0.1)` returns 0 but changes the state (repro `node rust/tests/boundary_fuzz.mjs <wasm> --repro 1:15:raw`). `rust/src/wasm/hmmwv.rs`, `shafts.rs` and `boundary_fuzz.mjs` are identical to `1f031866`, so the defect comes with the base. Owner: the shaft sleeping export (`rust/src/wasm/shafts.rs:789`; rust-core-system has "sleeping of linked bodies"). I did not fix it.
+- Steps "Verify native and WebAssembly checkpoint exchange" and "Prepare standalone package" of rust.yml: I ran each command line. All 206 returned 0, and that includes the last `cmp ../target/wasm.bin ../target/replay.bin`.
+- `bash rust/check-portable.sh`: passed ("Offline native and Wasm builds passed, with no Cargo dependencies or Wasm imports").
 
 ## What I did not read or run
 
