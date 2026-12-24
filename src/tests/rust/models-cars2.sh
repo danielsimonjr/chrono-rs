@@ -86,7 +86,8 @@
 #  - cars2-vehicle.csv: Cherokee_Vehicle after Initialize, one row: the
 #    suspension locations of axles 0 and 1 [m], the steering location [m]
 #    and orientation (quaternion), GetWheelbase [m], GetMinTurningRadius [m],
-#    GetMaxSteeringAngle [rad], the number of driven axles and their indexes.
+#    GetMaxSteeringAngle [rad], GetNumberAxles, the number of driven axles
+#    and their indexes.
 #    The program checks that the part classes named in jeep.tsv are those of
 #    the compiled vehicle.
 #  - roundtrip.csv: per variant, the largest difference, relative to
@@ -826,7 +827,7 @@ int main(int, char** argv) {
         push(n, v.GetSteering(0)->GetRelTransform().GetPos());
         const ChQuaternion<> r = v.GetSteering(0)->GetRelTransform().GetRot();
         n.insert(n.end(), {r.e0(), r.e1(), r.e2(), r.e3(), v.GetWheelbase(), v.GetMinTurningRadius(),
-                           v.GetMaxSteeringAngle()});
+                           v.GetMaxSteeringAngle(), double(v.GetNumberAxles())});
         const auto& axles = v.GetDriveline()->GetDrivenAxleIndexes();
         n.push_back(double(axles.size()));
         n.insert(n.end(), axles.begin(), axles.end());

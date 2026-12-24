@@ -9,7 +9,8 @@
 //! torque, driveshaft speed, spindle torques), replayed with [SimpleLine] on
 //! the SimpleDrivelineXWD description of the class; models-cars2-vehicle.csv:
 //! Cherokee_Vehicle after Initialize (axle and steering locations, steering
-//! orientation, wheelbase, turning radius, steering angle, driven axles)
+//! orientation, wheelbase, turning radius, steering angle, number of axles,
+//! driven axles)
 //! against its description in `jeep.tsv` and [ShaftVehicleSpec].
 //!
 //! One table test covers every class: the values of each row are read back
@@ -871,8 +872,8 @@ fn cherokee_vehicle_matches_cpp() {
         .split(',')
         .map(|v| v.parse().unwrap())
         .collect();
-    let driven = row[16] as usize;
-    assert_eq!(row.len(), 17 + driven);
+    let driven = row[17] as usize;
+    assert_eq!(row.len(), 18 + driven);
     let text = vehicle_models::json("Cherokee_Vehicle").unwrap();
     let d = Value::parse(&text).unwrap();
     // Entry `i` of the array `list`, then the key `key` in it.
@@ -888,6 +889,7 @@ fn cherokee_vehicle_matches_cpp() {
     described.push(num(&d, "Wheelbase"));
     described.push(num(&d, "Minimum Turning Radius"));
     described.push(num(&d, "Maximum Steering Angle (deg)").to_radians());
+    described.push(d.get("Axles").and_then(Value::as_array).unwrap().len() as f64);
     let indexes = get(&d, "Driveline|Suspension Indexes")
         .and_then(Value::as_array)
         .unwrap();
@@ -903,6 +905,7 @@ fn cherokee_vehicle_matches_cpp() {
     let r = s.mount.rotation;
     read.extend([r.w, r.x, r.y, r.z, s.wheelbase, s.turning_radius]);
     read.push(s.steering_angle.unwrap());
+    read.push(s.axles.len() as f64);
     read.push(s.driven.len() as f64);
     read.extend(s.driven.iter().map(|&i| i as f64));
     for values in [described, read] {

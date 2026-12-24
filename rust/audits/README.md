@@ -86,7 +86,7 @@ item or a test that never names the item.
 | src/chrono_models/vehicle/hmmwv/steering | 3 | 38 | 0 | 3 | 35 | 100.0% |
 | src/chrono_models/vehicle/hmmwv/suspension | 2 | 86 | 0 | 2 | 84 | 100.0% |
 | src/chrono_models/vehicle/hmmwv/tire | 9 | 81 | 21 | 9 | 51 | 70.8% |
-| src/chrono_models/vehicle/jeep | 15 | 133 | 53 | 14 | 66 | 55.5% |
+| src/chrono_models/vehicle/jeep | 15 | 133 | 49 | 14 | 70 | 58.8% |
 | src/chrono_models/vehicle/kraz | 18 | 184 | 47 | 0 | 137 | 74.5% |
 | src/chrono_models/vehicle/m113 | 9 | 128 | 72 | 0 | 56 | 43.8% |
 | src/chrono_models/vehicle/m113/driveline | 2 | 9 | 2 | 0 | 7 | 77.8% |
@@ -195,7 +195,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1528 | 30865 | 9144 | 3186 | 18535 | 67.0% |
+| **All folders** | 1528 | 30865 | 9140 | 3186 | 18539 | 67.0% |
 
 ## Entries by header
 
@@ -974,7 +974,7 @@ item or a test that never names the item.
 | [Cherokee_SolidAxleRear.h](Cherokee_SolidAxleRear.h.tsv) | 3 | 0 | 1 | 2 | 0 / 1 / 2 | 0 / 1 / 2 | 0 / 1 / 2 | 100.0% | 100.0% | 100.0% |
 | [Cherokee_Steering.h](Cherokee_Steering.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
 | [Cherokee_TMeasyTire.h](Cherokee_TMeasyTire.h.tsv) | 9 | 4 | 1 | 4 | 4 / 1 / 4 | 4 / 1 / 4 | 4 / 1 / 4 | 50.0% | 50.0% | 50.0% |
-| [Cherokee_Vehicle.h](Cherokee_Vehicle.h.tsv) | 18 | 17 | 1 | 0 | 17 / 1 / 0 | 17 / 1 / 0 | 17 / 1 / 0 | 0.0% | 0.0% | 0.0% |
+| [Cherokee_Vehicle.h](Cherokee_Vehicle.h.tsv) | 18 | 13 | 1 | 4 | 13 / 1 / 4 | 13 / 1 / 4 | 13 / 1 / 4 | 23.5% | 23.5% | 23.5% |
 | [Cherokee_Wheel.h](Cherokee_Wheel.h.tsv) | 7 | 1 | 1 | 5 | 1 / 1 / 5 | 1 / 1 / 5 | 1 / 1 / 5 | 83.3% | 83.3% | 83.3% |
 | [Kraz.h](Kraz.h.tsv) | 25 | 25 | 0 | 0 | 25 / 0 / 0 | 25 / 0 / 0 | 25 / 0 / 0 | 0.0% | 0.0% | 0.0% |
 | [Kraz_tractor.h](Kraz_tractor.h.tsv) | 17 | 8 | 0 | 9 | 8 / 0 / 9 | 8 / 0 / 9 | 8 / 0 / 9 | 52.9% | 52.9% | 52.9% |
@@ -1729,7 +1729,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30865 | 9144 | 3186 | 18535 | 7309 / 3191 / 20365 | 8340 / 3203 / 19322 | 8500 / 3241 / 19124 | 73.6% | 69.9% | 69.2% |
+| **All reviewed declarations** | 30865 | 9140 | 3186 | 18539 | 7305 / 3191 / 20369 | 8336 / 3203 / 19326 | 8496 / 3241 / 19128 | 73.6% | 69.9% | 69.2% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

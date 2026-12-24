@@ -166,7 +166,7 @@ assert.equal(forces.length, 287);
     const driven = d.Driveline["Suspension Indexes"];
     const values = [...d.Axles[0]["Suspension Location"], ...d.Axles[1]["Suspension Location"], ...s.Location,
         ...s.Orientation, d.Wheelbase, d["Minimum Turning Radius"], rad(d["Maximum Steering Angle (deg)"]),
-        driven.length, ...driven];
+        d.Axles.length, driven.length, ...driven];
     assert.equal(values.length, row.length);
     values.forEach((x, i) => close(x, row[i], `Cherokee_Vehicle value ${i}`));
 }
