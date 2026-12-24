@@ -31228,7 +31228,7 @@ export async function createFfrfBody(source, { name = "component.json", text, gr
     if (wasm.ffrf_component_read(bytes[0].length, bytes[1].length) === 0 || wasm.ffrf_body_create() === 0 || !wasm.ffrf_body_gravity(...gravity)) fail();
     const field = (index, stiffness = false) => {
         const count = wasm.ffrf_body_get(index, stiffness);
-        if (count === 0 && index !== 12) fail();
+        if (count === 0 && wasm.ffrf_reduction_error() !== 0) fail();
         return count === 0 ? [] : Array.from(geometryResult(wasm, count));
     };
     const [numCoordinatesModal, numCoordinates, numPositions, numVelocities] = field(16);

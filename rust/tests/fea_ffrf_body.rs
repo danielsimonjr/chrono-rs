@@ -253,6 +253,17 @@ fn steps_as_compiled() {
     println!("fea_ffrf_body steps: largest relative error {worst:e}");
 }
 
+/// The compiled component files of both bodies, read and written again, come back byte for byte: the RapidJSON
+/// layout and the Grisu2 digits of a few thousand real numbers.
+#[test]
+fn rewrites_the_compiled_models() {
+    for name in ["fea-ffrf-body-xyz.json", "fea-ffrf-body-rot.json"] {
+        let text = fixture(name);
+        let result = ReductionResult::read_file(name, text.as_bytes()).unwrap();
+        assert_eq!(result.write_file().unwrap(), text, "{name}");
+    }
+}
+
 #[test]
 fn writes_the_compiled_history() {
     let rows = rows();

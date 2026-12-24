@@ -104,6 +104,13 @@ put(encoded);
 assert.ok(wasm.ffrf_component_read(1, encoded.length - 1) > 0 && wasm.ffrf_body_create() > 0);
 const raw = values => { const at = wasm.mesh_values(values.length) >>> 0; new Float64Array(wasm.memory.buffer, at, values.length).set(values); };
 const rawError = () => { const n = wasm.ffrf_reduction_error(); return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.surface_bytes() >>> 0, n)); };
+// Without a tangent the stiffness is empty: 0 with an empty message, and DATA as it was.
+raw([7.5]);
+assert.equal(wasm.ffrf_body_get(12, false), 0);
+assert.equal(wasm.ffrf_reduction_error(), 0);
+assert.equal(new Float64Array(wasm.memory.buffer, wasm.output_buffer() >>> 0, 1)[0], 7.5);
+assert.equal(wasm.ffrf_body_get(99, false), 0);
+assert.ok(wasm.ffrf_reduction_error() > 0);
 raw([NaN, 0, 0, 1, 0, 0, 0, ...zeros(nd), ...zeros(12 + 2 * nd)]);
 assert.equal(wasm.ffrf_body_set_state(nd, 6 + nd, 6 + nd), 0);
 assert.equal(rawError(), texts.get("state_position"));
@@ -114,7 +121,15 @@ raw([0, 0, 0, 1, 0, 0, 0, ...zeros(6), nd, NaN, ...zeros(nd - 1), 0]);
 assert.equal(wasm.ffrf_body_initialize(), 0);
 assert.equal(rawError(), texts.get("elastic_nonfinite"));
 body.forceToRest();
-const broken = JSON.parse(documents[0]);
-broken.model.Gamma.data = broken.model.Gamma.data.map((x, i) => (i % 6 === 2 ? 0 : x));
-await assert.rejects(createFfrfBody(module, { text: JSON.stringify(broken) }), { message: texts.get("mean_axis_row") });
+// The constructor refusals that a component file can carry, each from an edited copy of the compiled model.
+const edited = async (label, edit) => {
+    const broken = JSON.parse(documents[0]);
+    edit(broken.model, broken.model.M0.data.length ** 0.5);
+    await assert.rejects(createFfrfBody(module, { text: JSON.stringify(broken) }), { message: texts.get(label) }, label);
+};
+await edited("mean_axis_row", m => { m.Gamma.data = m.Gamma.data.map((x, i) => (i % 6 === 2 ? 0 : x)); });
+await edited("mean_axis_rank", m => { m.Gamma.data = m.Gamma.data.map((x, i, d) => (i % 6 === 5 ? 2 * d[i - 1] : x)); });
+await edited("mass", (m, n) => { for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) m.M0.data[i * n + j] *= -1; });
+await edited("gyration", (m, n) => { for (let i = 3; i < 6; i++) for (let j = 3; j < 6; j++) m.M0.data[i * n + j] = 0; });
+await edited("rbar_symmetry", m => { m.Rbar.data[1] += 1e-3 * Math.hypot(...m.Rbar.data); });
 console.log(`fea_ffrf_body: 2 models, 40 steps, largest relative error ${worst.toExponential(2)}`);

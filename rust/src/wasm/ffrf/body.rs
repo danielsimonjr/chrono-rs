@@ -89,7 +89,9 @@ pub extern "C" fn ffrf_body_set_state(ne: usize, nv: usize, na: usize) -> bool {
     let input = Input::take();
     let done = with_body(|b| {
         let bad = || BodyError("FFRF body state has an invalid size".into());
-        let total = [7, ne, nv, na].into_iter().try_fold(0_usize, |s, n| s.checked_add(n));
+        let total = [7, ne, nv, na]
+            .into_iter()
+            .try_fold(0_usize, |s, n| s.checked_add(n));
         if total != Some(input.len()) {
             return Err(bad());
         }
@@ -173,7 +175,7 @@ pub extern "C" fn ffrf_body_step(dt: f64, recovery: f64) -> bool {
     done.map_or_else(refused, |()| true)
 }
 
-/// One field of the body into DATA; returns its count, or 0 with the message. Fields 0 to 12 come from `Evaluate`
+/// One field of the body into DATA; returns its count, or 0 with the message (an empty stiffness returns 0 with an empty message and DATA kept). Fields 0 to 12 come from `Evaluate`
 /// (with the tangent when `with_stiffness`): q, qd, z, conv, force, constraint, constraint_rate, R (row-major), B,
 /// Mz, mass, jac, stiffness; then 13 GetLocalSpeed, 14 the statistics (requests, evaluations, tangents), 15 GetFrame
 /// (position, wxyz), 16 the counts (modal, nq, positions, velocities, constraints), 17 the boundary nodes (position,
@@ -229,6 +231,11 @@ pub extern "C" fn ffrf_body_get(field: usize, with_stiffness: bool) -> usize {
         })
     });
     match values {
+        // An empty stiffness (no tangent requested yet) is no refusal: DATA is kept and the error text is empty.
+        Ok(v) if v.is_empty() => {
+            ERROR.set(String::new());
+            0
+        }
         Ok(v) => publish(v),
         Err(e) => {
             refused(e);
