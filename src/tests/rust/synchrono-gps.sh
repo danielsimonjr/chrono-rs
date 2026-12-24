@@ -8,6 +8,7 @@
 #   point,lat,lon,alt,height,x,y,z
 #   curve,case,knot,point xyz,in control xyz,out control xyz  (case: see main)
 #   count,case,knots
+#   radians,lat,lon,lat_rad,lon_rad  (GPScoord::lat_rad and lon_rad of each point)
 set -euo pipefail
 build=$(realpath "${1:?Provide a Chrono build directory configured with the vehicle module}")
 mkdir -p "${2:?Provide output directory}"
@@ -58,6 +59,10 @@ int main() {
         auto v = tools.To3DCartesian(GPScoord(p[0], p[1], p[2]), p[3]);
         csv << "point," << p[0] << ',' << p[1] << ',' << p[2] << ',' << p[3] << ',' << v.x() << ',' << v.y() << ','
             << v.z() << '\n';
+    }
+    for (auto& p : pts) {
+        GPScoord g(p[0], p[1], p[2]);
+        csv << "radians," << p[0] << ',' << p[1] << ',' << g.lat_rad() << ',' << g.lon_rad() << '\n';
     }
     // Case 0: open path; 1: closed (the first point is appended); 2: already closed
     // within 1e-6 degrees; 3: closed whose ends differ only in altitude (degrees and

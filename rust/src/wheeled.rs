@@ -33,6 +33,7 @@ mod trailer;
 mod walking;
 mod xwd;
 pub use balancer::{Balancer, BalancerSpec};
+pub use json::ManifestFiles;
 pub use restart::{BodyMotion, TireHistory, VehicleState, MAX_RESTART_ITEMS};
 pub use sync::{ChassisLoad, WheeledVehicle, MAX_CHASSIS_LOADS, RELOCATION_SPACING};
 pub use test_rig::{

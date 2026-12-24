@@ -17,6 +17,16 @@ pub extern "C" fn ros_imu_init(rate: f64) -> bool {
     true
 }
 
+/// ChROSIMUHandler::SetMagnetometerHandler by the rate of the magnetometer
+/// handler. False with no change for a slower or invalid rate.
+#[no_mangle]
+pub extern "C" fn ros_imu_magnetometer(rate: f64) -> bool {
+    IMU.with_borrow_mut(|slot| {
+        slot.as_mut()
+            .is_some_and(|h| h.set_magnetometer_handler(rate))
+    })
+}
+
 /// Positive byte length, zero when no message is due, or -1 on rejection.
 #[no_mangle]
 pub extern "C" fn ros_imu_advance(

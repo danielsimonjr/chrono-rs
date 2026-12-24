@@ -4,7 +4,7 @@
 use chrono_rs::net::{Config, Event, Node, PeerId};
 use chrono_rs::ros::{
     driver_inputs_message, ClockHandler, DriverInputsHandler, ManagerError, RosHandler, RosManager,
-    DRIVER_INPUTS,
+    RosSubscription, DRIVER_INPUTS,
 };
 
 fn rows() -> Vec<Vec<f64>> {
@@ -234,4 +234,244 @@ fn refusals_leave_the_manager_unchanged() {
         full.handlers().len(),
         RosManager::<ClockHandler>::MAX_HANDLERS
     );
+}
+
+/// Two connected founders: the simulation (0) and a ROS peer (1).
+fn pair() -> (Node, Node) {
+    let mut sim = member(0, vec![0, 1]);
+    let mut ros = member(1, vec![0, 1]);
+    sim.peer_up(1, 0);
+    ros.peer_up(0, 0);
+    pump(&mut [&mut sim, &mut ros]);
+    (sim, ros)
+}
+
+// ChROSBridge::SetChannelCapacity through ChROSManager::SetChannelCapacity:
+// the C++ defaults (Channel::Config of ChROSChannel.h), the refusal after
+// Initialize, the outbound limit that drops a frame the channel cannot take
+// (GetDroppedOutboundCount) and the inbound limit that drops the oldest
+// samples. Every refusal leaves the limits as they were.
+#[test]
+fn channel_capacity_bounds_both_directions() {
+    let (mut sim, mut ros) = pair();
+    assert_eq!(sim.channel_capacity(), (128 << 20, 32 << 20));
+    let manager = RosManager::<ClockHandler>::new("capacity").unwrap();
+    manager
+        .set_channel_capacity(&mut sim, 20_000, 30_000)
+        .unwrap();
+    assert_eq!(sim.channel_capacity(), (20_000, 30_000));
+    // Below one frame (16 KiB): refused.
+    for (out, inbound) in [(16_383, 30_000), (30_000, 16_383)] {
+        assert_eq!(
+            manager.set_channel_capacity(&mut sim, out, inbound),
+            Err(ManagerError::Capacity(chrono_rs::net::NetError::TooLarge))
+        );
+        assert_eq!(sim.channel_capacity(), (20_000, 30_000));
+    }
+    let mut late = RosManager::<ClockHandler>::new("late").unwrap();
+    late.initialize(&mut sim).unwrap();
+    assert_eq!(
+        late.set_channel_capacity(&mut sim, 40_000, 40_000),
+        Err(ManagerError::Config)
+    );
+    assert_eq!(sim.channel_capacity(), (20_000, 30_000));
+
+    // Outbound: two frames of 9 000 bytes fit in 20 000 bytes, the third is dropped.
+    ros.subscribe("/big", 10).unwrap();
+    pump(&mut [&mut sim, &mut ros]);
+    let qos = chrono_rs::net::Qos::DEFAULT;
+    let payload = vec![7u8; 9_000];
+    for _ in 0..3 {
+        assert_eq!(sim.publish("/big", "t/msg/T", qos, &payload).unwrap(), 1);
+    }
+    assert_eq!(sim.dropped(), 1);
+    // A limit below the waiting bytes is refused.
+    assert!(sim.set_channel_capacity(16_384, 30_000).is_err());
+    assert_eq!(sim.channel_capacity(), (20_000, 30_000));
+    pump(&mut [&mut sim, &mut ros]);
+    // Sent: the channel has room again.
+    assert_eq!(sim.publish("/big", "t/msg/T", qos, &payload).unwrap(), 1);
+    assert_eq!(sim.dropped(), 1);
+    pump(&mut [&mut sim, &mut ros]);
+
+    // Inbound: three samples of 8 000 bytes wait at the ROS peer; with an
+    // inbound limit of 20 000 bytes the oldest of them makes room.
+    let samples = ros.take_samples(|_| true);
+    assert_eq!(samples.len(), 3);
+    ros.set_channel_capacity(20_000, 20_000).unwrap();
+    for i in 0..3u8 {
+        let bytes = vec![i; 8_000];
+        sim.publish("/big", "t/msg/T", qos, &bytes).unwrap();
+        pump(&mut [&mut sim, &mut ros]);
+    }
+    assert_eq!(ros.dropped(), 1);
+    let kept: Vec<u8> = ros
+        .take_samples(|_| true)
+        .iter()
+        .map(|s| s.bytes[0])
+        .collect();
+    assert_eq!(kept, [1, 2]);
+    // A sample above the whole inbound limit is dropped on arrival.
+    sim.set_channel_capacity(40_000, 40_000).unwrap();
+    sim.publish("/big", "t/msg/T", qos, &vec![9; 25_000])
+        .unwrap();
+    pump(&mut [&mut sim, &mut ros]);
+    assert_eq!(ros.dropped(), 2);
+    assert!(ros.take_samples(|_| true).is_empty());
+}
+
+// ChROSSubscription: GetTopic, GetTypeName, GetReceivedCount and
+// WaitForMessage (ChROSBridge::WaitForMessageOn) with a pump that drives
+// the transport, and the refusals that leave the node unchanged.
+#[test]
+fn subscription_counts_and_waits_for_messages() {
+    let (mut sim, mut ros) = pair();
+    let qos = chrono_rs::net::Qos::DEFAULT;
+    assert_eq!(
+        RosSubscription::new(&mut sim, "/cmd", "", qos),
+        Err(chrono_rs::net::NetError::Frame)
+    );
+    let long = "t".repeat(RosSubscription::MAX_TYPE_NAME + 1);
+    assert!(RosSubscription::new(&mut sim, "/cmd", &long, qos).is_err());
+    assert!(RosSubscription::new(&mut sim, "", DRIVER_INPUTS, qos).is_err());
+    pump(&mut [&mut sim, &mut ros]);
+    assert_eq!(ros.subscriber_count("/cmd"), 0);
+    let mut sub = RosSubscription::new(&mut sim, "/cmd", DRIVER_INPUTS, qos).unwrap();
+    assert_eq!((sub.topic(), sub.type_name()), ("/cmd", DRIVER_INPUTS));
+    assert_eq!(sub.received_count(), 0);
+    pump(&mut [&mut sim, &mut ros]);
+    assert_eq!(ros.subscriber_count("/cmd"), 1);
+    // A timeout of zero: one poll, nothing yet.
+    let mut pumps = 0;
+    assert!(!sub.wait_for_message(
+        &mut sim,
+        |_| panic!("no message"),
+        |_| {
+            pumps += 1;
+            false
+        }
+    ));
+    assert_eq!(pumps, 1);
+    // Two samples wait: one wait delivers both and counts them.
+    let bytes = driver_inputs_message(0.25, 0.5, 0.125).unwrap();
+    ros.publish("/cmd", DRIVER_INPUTS, qos, &bytes).unwrap();
+    ros.publish("/cmd", DRIVER_INPUTS, qos, &bytes).unwrap();
+    pump(&mut [&mut sim, &mut ros]);
+    let mut seen = Vec::new();
+    assert!(sub.wait_for_message(&mut sim, |s| seen.push(s.bytes.clone()), |_| false));
+    assert_eq!(seen, [bytes.clone(), bytes.clone()]);
+    assert_eq!(sub.received_count(), 2);
+    // The pump moves the frames of the next sample: the wait ends with it.
+    ros.publish("/cmd", DRIVER_INPUTS, qos, &bytes).unwrap();
+    let mut rounds = 0;
+    let got = sub.wait_for_message(
+        &mut sim,
+        |_| {},
+        |sim| {
+            rounds += 1;
+            while let Some(t) = ros.poll_transmit() {
+                sim.handle(1, &t.bytes, 0).unwrap();
+            }
+            rounds < 5
+        },
+    );
+    assert!(got);
+    assert_eq!((rounds, sub.received_count()), (1, 3));
+    // Samples of another topic stay in the node.
+    ros.subscribe("/other", 10).unwrap();
+    sim.subscribe("/other", 10).unwrap();
+    pump(&mut [&mut sim, &mut ros]);
+    ros.publish("/other", DRIVER_INPUTS, qos, &bytes).unwrap();
+    pump(&mut [&mut sim, &mut ros]);
+    assert_eq!(sub.process_incoming(&mut sim, |_| {}), 0);
+    assert_eq!(sim.take_samples(|t| t == "/other").len(), 1);
+    // Closing withdraws the topic from the peer.
+    sub.unsubscribe(&mut sim);
+    pump(&mut [&mut sim, &mut ros]);
+    assert_eq!(ros.subscriber_count("/cmd"), 0);
+}
+
+// ChROSManager::Initialize and RegisterHandler call ChROSHandler::Initialize:
+// a handler that fails (a camera whose sensor lacks the RGBA8 access
+// filter) stops Initialize before any subscription ("handler i failed to
+// initialize"), and after Initialize it is not kept.
+#[test]
+fn a_handler_that_fails_to_initialize_changes_nothing() {
+    use chrono_rs::ros::{CameraHandler, HandlerError};
+    use chrono_rs::sensor::json::FilterSpec;
+    let (mut sim, mut ros) = pair();
+    let mut manager: RosManager<Box<dyn RosHandler>> = RosManager::new("failing").unwrap();
+    manager
+        .register(
+            &mut sim,
+            Box::new(DriverInputsHandler::new(0., "/cmd").unwrap()),
+        )
+        .unwrap();
+    let mut camera = CameraHandler::new(0., "cam", "/cam", 2, 2).unwrap();
+    camera
+        .set_sensor_filters(vec![FilterSpec::R8Access])
+        .unwrap();
+    manager
+        .register(&mut sim, Box::new(camera.clone()))
+        .unwrap();
+    assert_eq!(
+        manager.initialize(&mut sim),
+        Err(ManagerError::Handler(
+            1,
+            HandlerError::MissingFilter("ChFilterRGBA8Access")
+        ))
+    );
+    assert!(!manager.is_initialized());
+    pump(&mut [&mut sim, &mut ros]);
+    assert_eq!(ros.subscriber_count("/cmd"), 0);
+    let mut good = RosManager::<Box<dyn RosHandler>>::new("good").unwrap();
+    good.initialize(&mut sim).unwrap();
+    assert_eq!(
+        good.register(&mut sim, Box::new(camera)).map_err(|_| ()),
+        Err(())
+    );
+    assert!(good.handlers().is_empty());
+    good.register(
+        &mut sim,
+        Box::new(DriverInputsHandler::new(0., "/cmd").unwrap()),
+    )
+    .unwrap();
+    pump(&mut [&mut sim, &mut ros]);
+    assert_eq!(ros.subscriber_count("/cmd"), 1);
+}
+
+// Every message of ros-handlers.hex, the CDR bytes that the C++ core codec
+// writes for the Tick of each handler (images and point clouds included),
+// published by the simulation and taken by a subscribing ROS peer through
+// the frames of rust/src/net: the bytes that a WebSocket or a WebRTC data
+// channel link carries. Each arrives once, byte for byte.
+#[test]
+fn every_cpp_message_crosses_the_frame_path_byte_for_byte() {
+    let (mut sim, mut ros) = pair();
+    let messages: Vec<(String, Vec<u8>)> = include_str!("ros-handlers.hex")
+        .lines()
+        .map(|l| {
+            let (name, hex) = l.split_once(' ').unwrap();
+            let bytes = (0..hex.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+                .collect();
+            (name.to_owned(), bytes)
+        })
+        .collect();
+    assert!(messages.len() >= 10);
+    let qos = chrono_rs::net::Qos::new(true, false, 4);
+    for (name, _) in &messages {
+        RosSubscription::new(&mut ros, &format!("/{name}"), "cdr", qos).unwrap();
+    }
+    pump(&mut [&mut sim, &mut ros]);
+    for (name, bytes) in &messages {
+        let topic = format!("/{name}");
+        assert_eq!(sim.publish(&topic, "cdr", qos, bytes).unwrap(), 1, "{name}");
+        pump(&mut [&mut sim, &mut ros]);
+        let got = ros.take_samples(|t| t == topic);
+        assert_eq!(got.len(), 1, "{name}");
+        assert_eq!(got[0].bytes, *bytes, "{name}");
+        assert_eq!(got[0].from, 0);
+    }
 }

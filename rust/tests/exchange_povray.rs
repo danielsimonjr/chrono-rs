@@ -83,7 +83,7 @@ fn invalid_input_is_rejected_without_change() {
         commands: None,
     };
     assert!(pov.export_data(std::slice::from_ref(&bad), &[]).is_none());
-    assert_eq!(pov.frame_number, 0);
+    assert_eq!(pov.names.frame_number, 0);
     assert!(pov.export_script(&[bad]).is_none());
     for program in [
         "bogus\n",
@@ -245,4 +245,194 @@ fn camera_up_turns_with_its_frame() {
         "{:?}",
         sky("1")
     );
+}
+
+/// Programs and files of src/tests/rust/exchange-povray-names.sh: scene 1 with names, a
+/// base path, a start frame, wireframe meshes and custom texts; scene 2 with defaults.
+fn names_scenes() -> Vec<(&'static str, &'static str)> {
+    let programs = include_str!("exchange-povray-names-program.csv").split("end\n");
+    let files = include_str!("exchange-povray-names-files.txt").split("// end\n");
+    programs.zip(files).collect()
+}
+
+#[test]
+fn names_base_path_and_wireframe_meshes_equal_cpp() {
+    let scenes = names_scenes();
+    assert_eq!(scenes.len(), 2);
+    for (program, files) in scenes {
+        assert_eq!(povray_from_program(program).unwrap(), files);
+    }
+    let (program, files) = names_scenes()[0];
+    // The compiled class extends the base path on each ExportScript.
+    assert!(files.contains("// file: base/dir//scene.pov.ini\n"));
+    assert!(files.contains("// file: base/dir/output/data00007.pov\n"));
+    assert!(files.contains("// file: base/dir//output/data00009.pov\n"));
+    assert!(files.contains("Output_File_Name=\"anim/shot\""));
+    assert!(files.contains("frame,10\n") && files.contains("wireframe,0.025000000000000001\n"));
+    // Without the compiled quirks a non-empty base path is followed by one "/".
+    let plain = povray_from_program(&program.replace("set,quirks,1", "set,quirks,0")).unwrap();
+    assert!(plain.contains("// file: base/dir/scene.pov.ini\n"));
+    assert!(plain.contains("// file: base/dir/output/data00009.pov\n"));
+    assert!(!plain.contains("//scene") && !plain.contains("//output"));
+}
+
+#[test]
+fn wireframe_mesh_writes_each_winged_edge_once() {
+    let (program, _) = names_scenes()[0];
+    let text = povray_from_program(program).unwrap();
+    let assets = text
+        .split("// file: ")
+        .find(|f| f.starts_with("base/dir//scene.pov.assets"))
+        .unwrap();
+    // Tetrahedron: 6 edges, colored by the first vertex; strip: 8 edges and the
+    // degenerate edge 4-4 of the face (4, 4, 1).
+    assert_eq!(assets.matches(" cylinder {<").count(), 6 + 9);
+    assert_eq!(assets.matches("finish{ ambient rgb<").count(), 6);
+    assert!(assets.contains(" cylinder {<2.5,0.5,1>,<2.5,0.5,1>,0.0125\n no_shadow }\n"));
+    assert!(assets.contains(
+        " cylinder {<1,0,0>,<0,1,0>,0.0125\n no_shadow finish{ ambient rgb<0,1,0> diffuse 0}}\n"
+    ));
+    // Doubling SetWireframeThickness doubles the radius.
+    let thick =
+        povray_from_program(&program.replace("set,wireframe,0.025", "set,wireframe,0.05")).unwrap();
+    assert_eq!(thick.matches(",0.025\n no_shadow").count(), 15);
+    // A solid mesh is a mesh2 instead.
+    let solid = povray_from_program(&program.replace("wiremesh", "mesh")).unwrap();
+    assert!(!solid.contains(" cylinder {<") && solid.contains("mesh2"));
+}
+
+#[test]
+fn names_setters_and_getters() {
+    let mut pov = PovRay::default();
+    // SetPictureFilebase documents "pic"; the compiled constructor sets "picture".
+    assert_eq!(pov.names.picture(), "pic");
+    pov.names.compiled_quirks = true;
+    assert_eq!(pov.names.picture(), "picture");
+    pov.names.picture = Some("shot".into());
+    assert_eq!(pov.names.picture(), "shot");
+    assert_eq!(pov.names.file_name("a.pov"), "a.pov");
+    assert_eq!(pov.names.base_path(), "");
+    pov.names.set_base_path("out").unwrap();
+    assert_eq!(pov.names.base_path(), "out");
+    // Rejected paths leave the names unchanged.
+    assert_eq!(pov.names.set_base_path("a\nb"), None);
+    assert_eq!(pov.names.set_base_path("a\0b"), None);
+    assert_eq!(pov.names.base_path(), "out");
+    pov.names.compiled_quirks = false;
+    assert_eq!(pov.names.file_name("a.pov"), "out/a.pov");
+    pov.names.compiled_quirks = true;
+    assert_eq!(pov.names.file_name("a.pov"), "outa.pov");
+    pov.compiled_quirks = true;
+    let script = pov.export_script(&[]).unwrap();
+    assert_eq!(script.path, "out/render_frames.pov");
+    assert_eq!(
+        pov.export_script(&[]).unwrap().path,
+        "out//render_frames.pov"
+    );
+    pov.names.frame_number = 41;
+    let frame = pov.export_data(&[], &[]).unwrap();
+    assert_eq!(
+        (frame.name.as_str(), frame.path.as_str()),
+        ("output/state00041", "out//output/state00041")
+    );
+    assert_eq!(pov.names.frame_number, 42);
+    assert_eq!(pov.wireframe_thickness, 0.001);
+    assert_eq!(
+        (pov.custom_script.as_str(), pov.custom_data.as_str()),
+        ("", "")
+    );
+    // The get section of the default exporter.
+    let text = povray_from_program("get").unwrap();
+    assert!(text.ends_with(
+        "// get\nbase_path,\nscript_file,render_frames.pov\npicture_file,pic\ndata_file,state\nwireframe,0.001\nscript_text,\ndata_text,\nframe,0\n"
+    ));
+    for bad in [
+        "set,wireframe,nan",
+        "set,wireframe,x",
+        "set,frame,-1",
+        "set,script_file,a\0b",
+    ] {
+        assert_eq!(povray_from_program(bad), None, "{bad}");
+    }
+}
+
+/// ChPostProcessBase: SetSystem, GetSystem, ExportScript(filename) and ExportData(filename).
+#[test]
+fn post_process_base_exports_the_system_it_holds() {
+    use chrono_rs::chrono_postprocess::PostProcess;
+    use chrono_rs::exchange_povray::Scene;
+    let mut pov = PovRay::default();
+    assert!(pov.system().items.is_empty());
+    let body = Item {
+        id: 1,
+        kind: ItemKind::Body {
+            reference: Frame::default(),
+            com: Frame::default(),
+        },
+        visual: true,
+        shapes: Vec::new(),
+        fea_shapes: 0,
+        cameras: Vec::new(),
+        commands: Some("scale 2".into()),
+    };
+    pov.set_system(Scene {
+        items: vec![body.clone()],
+        contacts: Vec::new(),
+    });
+    assert_eq!(pov.system().items, vec![body.clone()]);
+    let script = PostProcess::export_script(&mut pov, "named.pov").unwrap();
+    assert_eq!(script.path, "named.pov");
+    assert!(script.ini.contains("Input_File_Name=\"named.pov\""));
+    assert_eq!(pov.names.script, "named.pov");
+    let frame = PostProcess::export_data(&mut pov, "frames/first").unwrap();
+    assert_eq!(
+        (frame.name.as_str(), frame.path.as_str()),
+        ("frames/first", "frames/first")
+    );
+    assert!(frame.pov.contains("cm_1()"));
+    assert_eq!(pov.names.frame_number, 1);
+    // Rejected names and systems leave the exporter unchanged.
+    let before = pov.clone();
+    assert!(PostProcess::export_script(&mut pov, "a\nb").is_none());
+    assert!(PostProcess::export_data(&mut pov, "a\0b").is_none());
+    assert_eq!(pov, before);
+    let mut bad = body;
+    bad.kind = ItemKind::Body {
+        reference: Frame::new(Vec3::new(f64::NAN, 0., 0.), Quat::IDENTITY),
+        com: Frame::default(),
+    };
+    pov.set_system(Scene {
+        items: vec![bad],
+        contacts: Vec::new(),
+    });
+    // The NaN of the scene compares unequal to itself: compare the printed state.
+    let held = format!("{pov:?}");
+    assert!(PostProcess::export_script(&mut pov, "x.pov").is_none());
+    assert!(PostProcess::export_data(&mut pov, "x").is_none());
+    assert_eq!(format!("{pov:?}"), held);
+}
+
+/// ChPovRay::ContactSymbol, set on the exporter: the declarations of each variant.
+#[test]
+fn contact_symbol_variants_write_their_declarations() {
+    use chrono_rs::exchange_povray::ContactSymbol;
+    for (mode, declarations) in [
+        (ContactSymbol::VectorScaleLength, Some((1, 0, 1))),
+        (ContactSymbol::VectorScaleRadius, Some((2, 0, 1))),
+        (ContactSymbol::VectorNoScale, Some((0, 0, 1))),
+        (ContactSymbol::SphereScaleRadius, Some((1, 1, 0))),
+        (ContactSymbol::SphereNoScale, None),
+    ] {
+        let mut pov = PovRay::default();
+        pov.contacts_show = true;
+        pov.contacts_mode = mode;
+        let script = pov.export_script(&[]).unwrap().script;
+        let declared = script.contains("#declare contacts_scale_mode=");
+        match declarations {
+            Some((m, s, c)) => assert!(script.contains(&format!(
+                "#declare contacts_scale_mode={m};\n#declare draw_contacts_asspheres ={s};\n#declare draw_contacts_ascylinders ={c};\n"
+            )), "{mode:?}"),
+            None => assert!(!declared, "{mode:?}"),
+        }
+    }
 }

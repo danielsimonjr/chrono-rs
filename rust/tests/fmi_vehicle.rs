@@ -8,6 +8,8 @@ fn outputs(d: &VehicleDrive) -> Vec<f64> {
 #[test]
 fn steering_reversal_with_asymmetric_world_loads() {
     let mut d = VehicleDrive::instantiate_vehicle();
+    // FMU_WheeledVehicle.h:69-70: a co-simulation unit without model exchange.
+    assert!(d.is_cosimulation_available() && !d.is_modelexchange_available());
     let names = vehicle_variables();
     assert_eq!(names.len(), 106);
     assert_eq!(names[3], "wheel_FL.point.x");

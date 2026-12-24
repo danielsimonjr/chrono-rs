@@ -182,7 +182,7 @@ assert.equal(rows.at(-1)[14], 2);
 {
     const raw = (await WebAssembly.instantiate(module, {})).exports;
     assert.equal(raw.wheeled_sync_state(), 0);
-    assert.equal(raw.wheeled_sync_add(0, 0, 0.5, 1, 0, 0, 0, 0), 0);
+    assert.equal(raw.wheeled_sync_add(0, 0, 0.5, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), 0);
     const start = raw.memory.buffer.byteLength;
     for (let i = 0; i < 1000; ++i) {
         assert.equal(raw.wheeled_sync_synchronize(0, 0, 0, 0), 0);

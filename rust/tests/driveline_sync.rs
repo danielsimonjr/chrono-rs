@@ -227,6 +227,70 @@ fn refused_calls_leave_the_train_unchanged() {
     }
 }
 
+/// ChShaftsDriveline*WD::Disconnect works before the first step, where the compiled GetSpindleTorque still reads the
+/// zero reactions of the new links: the call disables the axle differentials and returns those zeros.
+#[test]
+fn disconnect_before_the_first_step_disables_the_axles() {
+    for variant in 0..4 {
+        let mut b = bench(variant);
+        let n = variant + 1;
+        let frozen = b.line.disconnect(&mut b.train).unwrap();
+        assert_eq!(frozen, vec![0.; 2 * n], "variant {variant}");
+        let first = b.line.differentials.len() - n;
+        for (&planetary, &clutch) in b.line.differentials[first..]
+            .iter()
+            .zip(&b.line.locks[first..])
+        {
+            assert!(b.train.phased_planetary_state(planetary).unwrap().disabled);
+            assert!(b.train.clutch_state(clutch).unwrap().disabled);
+        }
+        // A second call finds the disabled planetaries and changes nothing.
+        let before = format!("{:?}", b.train);
+        assert!(b.line.disconnect(&mut b.train).is_none());
+        assert_eq!(format!("{:?}", b.train), before);
+    }
+}
+
+/// A train stepped before the driveline was installed has no reactions of the driveline links yet: Disconnect still
+/// works and returns zeros, as the compiled GetSpindleTorque reads the zero reactions of new links.
+#[test]
+fn disconnect_after_steps_without_the_driveline() {
+    let mut world = System::new(Vec3::ZERO);
+    let mut chassis = Body::new(2000., Vec3::new(0., 0., 0.5)).unwrap();
+    chassis.fixed = true;
+    let chassis = world.add_body(chassis);
+    let (mut train, mut links) = (Train::default(), Couplings::default());
+    let spec = SuspensionSpec::from_json(&data("generic/suspension/RigidSuspension.json")).unwrap();
+    let mut axles = Vec::new();
+    for i in 0..2 {
+        let location = Vec3::new(1.5 - 1.2 * i as f64, 0., 0.);
+        let axle = spec
+            .install(
+                &mut world,
+                &mut train,
+                &mut links,
+                chassis,
+                location,
+                [3., 5.],
+                None,
+            )
+            .unwrap();
+        axles.extend(axle.shafts());
+    }
+    // A link of another part, solved before the driveline exists.
+    train.add_controlled_clutch(axles[2], axles[3]).unwrap();
+    links.step(&mut world, &mut train, DT).unwrap();
+    assert!(!train.reactions.is_empty());
+    let line = ShaftSpec::from_json(&data("hmmwv/driveline/HMMWV_Driveline4WD.json"))
+        .unwrap()
+        .install(&world, &mut train, &mut links, chassis, &axles)
+        .unwrap();
+    assert!(train.reactions.len() < train.links.len());
+    assert_eq!(line.disconnect(&mut train).unwrap(), vec![0.; 4]);
+    links.step(&mut world, &mut train, DT).unwrap();
+    assert_eq!(line.spindle_torques(&train).unwrap(), vec![0.; 4]);
+}
+
 /// The clutches that each index of LockCentralDifferential engages, read from the links that the call changes. 6WD
 /// (ChShaftsDriveline6WD.cpp): 0 the hang-on clutch, 1 the central clutch. 8WD (ChShaftsDriveline8WD.cpp): 0 and 1 the
 /// front and rear group clutches, 2 the central clutch; -1 all of them.

@@ -394,3 +394,110 @@ fn integer(r: &mut CdrReader, kind: Kind) -> Result<Option<i128>, CdrError> {
         _ => return Ok(None),
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::message::MessageBuilder;
+    use super::*;
+
+    fn schema() -> Arc<Schema> {
+        let all = Schema::parse(
+            "type Leaf\n  int16 v\n  string s\n\
+             type Root\n  Leaf[] items\n  float64 x\n  wstring w\n  uint8 after",
+        )
+        .unwrap();
+        Arc::new(all.rooted("Root").unwrap())
+    }
+
+    /// Two leaves (-3, "abc") and (7, ""), x = 2.5, an empty wstring and 9,
+    /// written field by field: a builder refuses the wstring.
+    fn message(schema: &Arc<Schema>) -> Vec<u8> {
+        assert!(MessageBuilder::new(schema, "Root")
+            .unwrap()
+            .encode()
+            .is_err());
+        let mut w = super::super::cdr::CdrWriter::new();
+        w.u32(2);
+        w.i16(-3);
+        w.string("abc").unwrap();
+        w.i16(7);
+        w.string("").unwrap();
+        w.f64(2.5);
+        w.u32(0);
+        w.u8(9);
+        w.finish()
+    }
+
+    // SkipField and SkipBody of core::MessageReader: past a sequence of
+    // messages, past one element, and the C++ text of a wstring (got,wide of
+    // ros-message.csv).
+    #[test]
+    fn skip_field_and_body_move_past_their_bytes() {
+        let schema = schema();
+        let bytes = message(&schema);
+        let root = schema.root_index().unwrap();
+        let fields = schema.type_def(root).fields.clone();
+        let Kind::Msg(leaf) = fields[0].kind else {
+            panic!("items is a message sequence")
+        };
+        let mut empties = Empties::default();
+        let mut r = CdrReader::new(&bytes).unwrap();
+        skip_field(&mut r, &schema, &fields[0], 0, &mut empties).unwrap();
+        assert_eq!(r.f64().unwrap(), 2.5);
+        let mut r = CdrReader::new(&bytes).unwrap();
+        assert_eq!(r.u32().unwrap(), 2);
+        skip_body(&mut r, &schema, leaf, 1, &mut empties).unwrap();
+        assert_eq!(r.i16().unwrap(), 7);
+        let mut r = CdrReader::new(&bytes).unwrap();
+        assert_eq!(
+            skip_field(&mut r, &schema, &fields[2], 0, &mut empties)
+                .unwrap_err()
+                .to_string(),
+            "field error: field 'w' is a wstring, which chrono_ros does not support; \
+             cannot parse this message"
+        );
+        let mut r = CdrReader::new(&bytes).unwrap();
+        r.u32().unwrap();
+        assert_eq!(
+            skip_body(&mut r, &schema, leaf, MAX_DEPTH + 1, &mut empties)
+                .unwrap_err()
+                .to_string(),
+            format!("field error: messages nest deeper than {MAX_DEPTH}")
+        );
+        // A cut message: the skip runs out of bytes.
+        let mut r = CdrReader::new(&bytes[..12]).unwrap();
+        assert!(skip_field(&mut r, &schema, &fields[0], 0, &mut empties).is_err());
+    }
+
+    // Seek and PathSegment: the reader stands at the start of the named field,
+    // and a nested reader keeps the element of its sequence in its prefix.
+    #[test]
+    fn seek_and_segments_reach_the_field() {
+        let schema = schema();
+        let bytes = message(&schema);
+        let reader = MessageReader::new(&schema, &bytes).unwrap();
+        let (mut r, field) = reader.seek("x").unwrap();
+        assert_eq!(field.name, "x");
+        assert_eq!(r.f64().unwrap(), 2.5);
+        let second = reader.message("items", 1).unwrap();
+        let segment: &Segment = &second.prefix[0];
+        assert_eq!((segment.name.as_str(), segment.index), ("items", Some(1)));
+        let (mut r, field) = second.seek("v").unwrap();
+        assert_eq!((field.name.as_str(), r.i16().unwrap()), ("v", 7));
+        assert_eq!(reader.message("items", 0).unwrap().i64("v").unwrap(), -3);
+        assert_eq!(
+            reader.seek("items.v").unwrap_err().to_string(),
+            "field error: 'Root.items' is a message array/sequence; access elements with \
+             GetMessage(path, index)"
+        );
+        assert_eq!(
+            reader.seek("after").unwrap_err().to_string(),
+            "field error: field 'w' is a wstring, which chrono_ros does not support; \
+             cannot parse this message"
+        );
+        assert_eq!(
+            reader.message("items", 2).unwrap_err().to_string(),
+            "field error: index 2 out of range for 'items' (2 element(s))"
+        );
+    }
+}

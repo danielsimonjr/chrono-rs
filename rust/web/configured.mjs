@@ -38,7 +38,7 @@ for (let i = 1; i <= 200; i++) {
     system.step(dt);
     const speed = id => train.state(id).speed;
     const drive = speed(line.drive), [front, rear] = line.branches.map(speed);
-    const wheels = axles.map(speed), spindle = system.spindleTorques(line);
+    const wheels = axles.map(speed), spindle = system.drivelineSpindleTorques(line);
     const braking = brakes.map(system.brakeTorque);
 
     // The two reflected brake impulses reduce the mean speed. Equal
