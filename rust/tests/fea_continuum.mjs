@@ -102,7 +102,7 @@ for (const row of rows) {
         assert.ok(error <= ULPS, `op ${op} [${i}]: ${x} vs ${want[i]}`);
     });
 }
-assert.equal(rows.length, 26);
+assert.equal(rows.length, 36);
 
 // The archives of the compiled classes read back to the same text as the own archive.
 for (const [k, m] of mats.entries()) {

@@ -162,7 +162,7 @@ fn replays_the_compiled_continuum_materials() {
         };
         compare(&label, &got, want, &mut worst);
     }
-    assert_eq!(rows.len(), 26);
+    assert_eq!(rows.len(), 36);
     println!(
         "fea-continuum: {} rows, largest error {worst:e} of the row scale",
         rows.len()
