@@ -69,7 +69,7 @@ for (const [name, json] of archives) {
     }
     written++;
 }
-assert.equal(written, 20);
+assert.equal(written, 21);
 assert.throws(() => boxes.intSize({min: [-2147483647, 0, 0], max: [2147483647, 1, 1]}), RangeError);
 // The options of createCollisionShape build the same geometry as the archive.
 for (const [name, options] of [
@@ -145,7 +145,7 @@ for (const [name, json] of collision) {
     if (!["segment", "connected-triangle", "model", "model-empty", "model-shared"].includes(name)) same(item.archive(), json, name);
     if (name === "model-shared") assert.equal(item.state().numShapes, 6);
 }
-assert.equal(collision.length, 25);
+assert.equal(collision.length, 26);
 const model = models.create();
 model.setFamily(3);
 model.disallowCollisionsWith(5);

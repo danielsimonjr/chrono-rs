@@ -147,7 +147,7 @@ fn geometry_archives_match_cpp() {
         assert_eq!(got, want, "{name}");
         count += 1;
     }
-    assert_eq!(count, 14 + 4 + 2);
+    assert_eq!(count, 14 + 4 + 2 + 1);
     let closed = |name| AnyGeometry::from_archive(archive(name)).unwrap();
     for name in ["closed-bspline", "closed-nurbs", "closed-path"] {
         assert_eq!(closed(name).is_closed(), Some(true), "{name}");

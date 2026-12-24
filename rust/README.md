@@ -1005,7 +1005,7 @@ console.log(model.state().localBoundingBox, model.collidesWith(5));  // {min: [0
 
 [collision-model](tests/collision-model.csv) replays the compiled class within 1e-15. Like the shapes, the model does not take part in the collision of `physics::System`.
 
-`to_archive` and `from_archive` of both types exchange `ChArchiveOutJSON` text with C++, up to 2 MiB. C++ loses data in some of these archives, and the default writer keeps it: the points of a segment and a connected triangle are added as extra fields, and the family group and mask, which C++ writes as `{}`, are written as integers. The C++ reader rejects those integers, so pass `compiled_quirks` (`{compiledQuirks: true}` in JS) for a model that C++ will read. A model with an owner index is not written. [collision-archive](tests/collision-archive.txt) holds 25 compiled documents; both replays rewrite 24 of them field for field. In the 25th, C++ writes the second use of a shape, a mesh and a path as a `_reference_ID`. The reader resolves such a reference to a copy of the object it read before, and the writer writes each use in full.
+`to_archive` and `from_archive` of both types exchange `ChArchiveOutJSON` text with C++, up to 2 MiB. C++ loses data in some of these archives, and the default writer keeps it: the points of a segment and a connected triangle are added as extra fields, and the family group and mask, which C++ writes as `{}`, are written as integers. The C++ reader rejects those integers, so pass `compiled_quirks` (`{compiledQuirks: true}` in JS) for a model that C++ will read. A model with an owner index is not written. [collision-archive](tests/collision-archive.txt) holds 26 compiled documents; both replays rewrite 25 of them field for field. In the last, C++ writes the second use of a shape, a mesh and a path as a `_reference_ID`. The reader resolves such a reference to a copy of the object it read before, and the writer writes each use in full.
 
 ### Geometry values and archives
 
@@ -1021,7 +1021,7 @@ Archives cover the solids, triangle, segment, arc, path, B-spline, NURBS line an
 
 `bspline::surface_basis` (`surfaceBasis` in JS) gives the active basis functions of a B-spline or NURBS surface with up to two derivatives. The compiled `BasisEvaluateDeriv` of both surface classes reads past the end of its basis vectors, so the reference applies the quotient rule to the compiled curve tables. That rule follows the C++ formulas except the mixed NURBS term: ChBasisToolsNurbs.h:310-313 pairs `N_u' N_v` with `dW/du` and `N_u N_v'` with `dW/dv`, the wrong way round. A finite-difference test (`surface_derivatives_match_finite_differences`) checks the derivatives independently of the reference. `MeshProperty::set_size` resets the data as `ChProperty` documents; the compiled quirk keeps the first items, as C++ does.
 
-[geometry-any](tests/geometry-any.csv) and [geometry-archive](tests/geometry-archive.txt) replay the compiled calls within 1e-14 relative error and the documents field for field.
+[geometry-any](tests/geometry-any.csv) and [geometry-archive](tests/geometry-archive.txt) replay the compiled calls within 1e-14 relative error and the documents field for field, the default arc with its CSYSNULL origin among them. As in C++, that zero quaternion maps a local point `p` to `-p`.
 
 ### Convex decomposition
 

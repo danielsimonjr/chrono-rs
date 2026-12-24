@@ -163,7 +163,7 @@ pub const GEOMETRY_CLASSES: [&str; 24] = [
 
 impl AnyGeometry {
     /// The default constructor of a concrete class named in
-    /// `GEOMETRY_CLASSES`. The default arc has the identity origin, see
+    /// `GEOMETRY_CLASSES`. The default arc has the CSYSNULL origin, see
     /// [Piece::DEFAULT_ARC].
     pub fn empty(class: &str) -> Option<Self> {
         Some(match class {
@@ -655,7 +655,7 @@ impl AnyGeometry {
             }
             Self::Piece(Piece::Arc { .. }, _) => {
                 let piece = Piece::Arc {
-                    origin: r.coordsys(n, "origin")?,
+                    origin: r.arc_origin(n, "origin")?,
                     radius: n.number("radius")?,
                     angle1: n.number("angle1")?,
                     angle2: n.number("angle2")?,
