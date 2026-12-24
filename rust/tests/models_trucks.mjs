@@ -98,6 +98,25 @@ for (const [model, variants, axles] of [["Duro_Vehicle", [[0, 0]], 2], ["U401_Ve
     assert.throws(() => kraz.suspension(6, 0), RangeError);
 }
 
+// A world keeps at most 64 trucks (MAX_TRUCKS of rust/src/wasm/trucks.rs): the 65th is refused with the world
+// unchanged, so repeated calls stay bounded.
+{
+    const sim = await createShaftCoupledSystem(module);
+    let count = 0;
+    for (; count < 70; count++) {
+        // massProperties refuses an empty world.
+        const before = count === 0 ? 0 : sim.world.massProperties().mass;
+        try {
+            sim.addTruckVehicle("U401_Vehicle", { position: [10 * count, 0, 0.5] });
+        } catch (e) {
+            assert.ok(e instanceof RangeError);
+            assert.equal(sim.world.massProperties().mass, before);
+            break;
+        }
+    }
+    assert.equal(count, 64);
+}
+
 // The Duro and U401 wrappers are data of the shared wrapper (addVehicleModel), whose wheeled vehicle has no
 // shaft brakes: Initialize is refused with the defaults (models-trucks-defaults.csv) and with each option set of
 // models-trucks-configs.csv, which the compiled wrappers build, and leaves the world empty.
