@@ -364,6 +364,12 @@ jobs:
           path: dist-runtime
       - name: Pack, install and test the tarball
         run: sh rust/npm/tests/tarball.sh dist-runtime "$RUNNER_TEMP/npm"
+      - name: Load the installed package in Chrome, on a page and in a module worker
+        if: matrix.node == 22
+        run: |
+          npm install --no-save --no-package-lock --ignore-scripts --prefix "$RUNNER_TEMP/pw" playwright@1.56.1
+          export CHROMIUM_PATH="$(command -v google-chrome)" NODE_PATH="$RUNNER_TEMP/pw/node_modules"
+          node rust/npm/tests/browser.cjs "$RUNNER_TEMP/npm/app"
   browser:
     needs: [test, net]
     runs-on: ubuntu-latest
