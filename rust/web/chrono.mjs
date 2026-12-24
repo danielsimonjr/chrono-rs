@@ -22442,6 +22442,33 @@ export async function readModelDescription(source, xml) {
     return fmiRows(fmiText(wasm, size));
 }
 
+// The model description of FmuChronoComponentBase (FMI 2 or 3) from operations, in order:
+// ["add", name, type ("real", "integer", "boolean", "string"), value, unit, description,
+// causality, variability, initial ("" for the default)] (AddFmuVariable), ["family", kind
+// ("vec", "quat", "csys", "framemoving"), name, values, unit, unitDt, description, causality,
+// variability, initial] (the families of variables_vec), ["derivative", name, state,
+// dependencies] (addDerivative) and ["dependencies", name, dependencies] (addDependencies).
+// Returns the rows of readModelDescription; a refusal throws with the C++ message.
+export async function fmiExportDescription(source, { version = 2, modelIdentifier = "model", token = "token",
+    cosimulation = true, modelExchange = false, compiledQuirks = false } = {}, operations = []) {
+    check([2, 3].includes(version) && [cosimulation, modelExchange, compiledQuirks].every(b => typeof b === "boolean"));
+    check(Array.isArray(operations) && operations.length <= 100000 && operations.every(Array.isArray));
+    const text = s => { check(typeof s === "string" && !/[\t\n\r\0\uD800-\uDFFF]/u.test(s)); return s; };
+    const cell = v => {
+        if (Array.isArray(v)) return v.map(x => typeof x === "number" ? (check(Number.isFinite(x)), String(x)) : text(x)).join(" ");
+        if (typeof v === "boolean") return v ? "1" : "0";
+        if (typeof v === "number") { check(Number.isFinite(v)); return String(v); }
+        return text(v);
+    };
+    const head = ["exporter", version, text(modelIdentifier), text(token), cosimulation, modelExchange, compiledQuirks];
+    const program = [head, ...operations].map(op => op.map(cell).join("\t")).join("\n");
+    const wasm = await geometryInput(source, program);
+    check(typeof wasm.fmi_export_rows === "function");
+    const size = wasm.fmi_export_rows();
+    if (size < 0) throw new RangeError(fmiText(wasm, -size));
+    return fmiRows(fmiText(wasm, size));
+}
+
 // The modelDescription.xml that the C++ build writes for a Chrono::Vehicle unit:
 // FMU2cs_PathFollowerDriver, FMU2me_PathFollowerDriver, FMU2cs_ForceElementTire,
 // FMU2cs_Powertrain or FMU2cs_WheeledVehiclePtrain. File parameters start with

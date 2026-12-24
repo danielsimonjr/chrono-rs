@@ -151,6 +151,21 @@ pub extern "C" fn fmi_unit_derivatives() -> usize {
     }
 }
 
+/// The description rows of an exporter program (see
+/// `fmi3::exporter_from_program`) in the input buffer: the byte count, or minus
+/// the byte count of the refusal message.
+#[no_mangle]
+pub extern "C" fn fmi_export_rows() -> isize {
+    let built = match input_text(MAX_TEXT) {
+        Some(text) => crate::fmi3::exporter_from_program(&text),
+        None => Err("program is not UTF-8 or above 4 MiB".to_owned()),
+    };
+    match built {
+        Ok(rows) => put_text(rows) as isize,
+        Err(e) => -(put_text(e) as isize),
+    }
+}
+
 /// Longest family name of the family accessors, in bytes.
 const MAX_FAMILY_NAME: usize = 256;
 
