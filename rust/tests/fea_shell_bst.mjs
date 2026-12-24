@@ -13,10 +13,10 @@ const REFERENCE = [[0, 0, 0], [1, 0, 0.05], [0.3, 0.9, 0], [1.2, 0.8, 0.1], [-0.
 const MOVED = [[0.01, -0.02, 0.03], [1.05, 0.02, 0.0], [0.28, 0.95, 0.04], [1.25, 0.75, 0.3], [-0.45, 0.62, -0.2],
     [0.52, -0.66, 0.15]];
 // As the native replay: closed forms within 1e-12 of the largest entry of a
-// block; the forward difference stiffness within 1.3 · 64 ulps of the largest
+// block; the forward difference stiffness within 1.3 · 16 ulps of the largest
 // internal force over the step 1e-10.
 const CLOSED = 1e-12;
-const stiffnessTolerance = forceScale => 1.3 * 64 * Number.EPSILON * forceScale / 1e-10;
+const stiffnessTolerance = forceScale => 1.3 * 16 * Number.EPSILON * forceScale / 1e-10;
 
 const bst = await createShellBst(module);
 
@@ -99,7 +99,7 @@ function blocks(c) {
 let worst = 0, worstK = 0;
 for (const c of [0, 1]) {
     const { out } = blocks(c);
-    const forceScale = rows[18 * c + 3].slice(2).reduce((s, v) => Math.max(s, Math.abs(v)), 1);
+    const forceScale = rows[18 * c + 3].slice(2).reduce((s, v) => Math.max(s, Math.abs(v)), 0);
     out.forEach((got, blk) => {
         const row = rows[18 * c + blk];
         assert.deepEqual(row.slice(0, 2), [c, blk]);
