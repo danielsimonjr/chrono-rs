@@ -13406,6 +13406,113 @@ export async function createDruckerPrager(source, { young, poisson, intercept, a
     return materialPoint(wasm, initialize, wasm.drucker_update, wasm.drucker_state, 67);
 }
 
+// The continuum materials of ChContinuumMaterial.h: elastic(E, nu, density), vonMises(E, nu, density, elasticYield,
+// plasticYield) and druckerPrager(E, nu, density, elasticYield, alpha, dilatancy). Tensors are arrays of six numbers
+// in the order XX, YY, ZZ, YZ, XZ, XY; stresses and moduli in pascals, densities in kg/m³.
+export async function createContinuumMaterials(source) {
+    const wasm = await instantiate(source);
+    const decoder = new TextDecoder();
+    const six = t => (check(Array.isArray(t) && t.length === 6 && t.every(Number.isFinite)), t);
+    function make(kind, values) {
+        check(values.every(Number.isFinite));
+        writeVectors(wasm, wasm.mesh_values, [kind, ...values]);
+        const handle = wasm.continuum_create();
+        check(handle >= 0);
+        const op = (code, args = []) => {
+            writeVectors(wasm, wasm.mesh_values, args);
+            const n = wasm.continuum_op(handle, code);
+            check(n > 0);
+            return Array.from(geometryResult(wasm, n));
+        };
+        const set = code => value => (op(1, [code, value]), undefined);
+        const getter = i => () => op(0)[i];
+        const material = {
+            handle,
+            kind: () => ["elastic", "vonMises", "druckerPrager"][op(10)[0]],
+            getDensity: getter(0),
+            getYoungModulus: getter(1),
+            getPoissonRatio: getter(2),
+            getShearModulus: getter(3),
+            getLameFirstParam: getter(4),
+            getBulkModulus: getter(5),
+            getPWaveModulus: getter(6),
+            getRayleighDampingAlpha: getter(7),
+            getRayleighDampingBeta: getter(8),
+            getStressStrainMatrix: () => {
+                const d = op(0).slice(9);
+                return [0, 1, 2, 3, 4, 5].map(i => d.slice(6 * i, 6 * i + 6));
+            },
+            setDensity: set(0),
+            setYoungModulus: set(1),
+            setPoissonRatio: set(2),
+            setShearModulus: set(3),
+            setRayleighDampingAlpha: set(4),
+            setRayleighDampingBeta: set(5),
+            // The P-wave modulus of the compiled expression (ChContinuumMaterial.h:100).
+            setCompiledQuirks: on => (op(11, [on ? 1 : 0]), undefined),
+            computeElasticStress: strain => op(2, six(strain)),
+            computeElasticStrain: stress => op(3, six(stress)),
+            // ArchiveOut as JSON (keys sorted, compact) under `name`, and ArchiveIn of C++ or own JSON text.
+            archiveJSON(name = "material") {
+                check(typeof name === "string" && name.length > 0 && name.length <= 64);
+                writeText(wasm, name);
+                const n = wasm.continuum_archive(handle);
+                check(n > 0);
+                return decoder.decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, n));
+            },
+            readArchive(text, name = "material") {
+                check(typeof name === "string" && name.length > 0 && name.length <= 64);
+                check(typeof text === "string" && text.length > 0 && text.length <= 65536);
+                writeText(wasm, name + text);
+                check(wasm.continuum_read_archive(handle, new TextEncoder().encode(name).length));
+            },
+        };
+        if (kind === 0) return material;
+        const plasticSet = code => value => (op(8, [code, value]), undefined);
+        const plasticGet = i => () => op(7)[i];
+        Object.assign(material, {
+            computeYieldFunction: stress => op(4, six(stress))[0],
+            computePlasticStrainFlow: strain => op(5, six(strain)),
+            computeReturnMapping: (increment, lastElastic, lastPlastic) =>
+                op(6, [...six(increment), ...six(lastElastic), ...six(lastPlastic)]),
+            getElasticYield: plasticGet(0),
+            setElasticYield: plasticSet(0),
+        });
+        if (kind === 1) {
+            return Object.assign(material, {
+                getPlasticYield: plasticGet(1),
+                setPlasticYield: plasticSet(1),
+                getPlasticFlowRate: plasticGet(2),
+                setPlasticFlowRate: plasticSet(2),
+            });
+        }
+        return Object.assign(material, {
+            getInternalFriction: plasticGet(1),
+            setInternalFriction: plasticSet(1),
+            getDilatancy: plasticGet(2),
+            setDilatancy: plasticSet(2),
+            getHardeningLimit: plasticGet(3),
+            setHardeningLimit: plasticSet(3),
+            getHardeningSpeed: plasticGet(4),
+            setHardeningSpeed: plasticSet(4),
+            getPlasticFlowRate: plasticGet(5),
+            setPlasticFlowRate: plasticSet(5),
+            setFromMohrCoulomb: (phi, cohesion, innerApprox = true) => {
+                check(typeof innerApprox === "boolean");
+                op(9, [phi, cohesion, innerApprox ? 1 : 0]);
+            },
+        });
+    }
+    return {
+        elastic: (young = 1e7, poisson = 0.4, density = 1000) => make(0, [young, poisson, density]),
+        vonMises: (young = 1e7, poisson = 0.4, density = 1000, elasticYield = 0.1, plasticYield = 0.2) =>
+            make(1, [young, poisson, density, elasticYield, plasticYield]),
+        druckerPrager: (young = 1e7, poisson = 0.4, density = 1000, elasticYield = 0.1, alpha = 0.5, dilatancy = 0) =>
+            make(2, [young, poisson, density, elasticYield, alpha, dilatancy]),
+        clear: () => wasm.continuum_clear(),
+    };
+}
+
 function soilProperties({ kPhi = 2e6, kC = 0, n = 1.1, cohesion = 50,
     frictionDegrees = 20, janosi = 0.01, elastic = 5e7, damping = 0 } = {}) {
     const properties = [kPhi, kC, n, cohesion, frictionDegrees, janosi, elastic, damping];

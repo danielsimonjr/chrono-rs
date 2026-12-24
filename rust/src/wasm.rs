@@ -311,6 +311,7 @@ mod constrained_hht;
 mod constraint_rows;
 mod contact_material;
 mod contact_solver;
+mod continuum;
 mod controller;
 mod convex_decomposition;
 mod copter;

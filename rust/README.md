@@ -9944,6 +9944,14 @@ const material = k.material(steel, k.plasticity(myReturnMapping), damping);
 - With `setCompiledQuirks(true)`, `evaluateSectionVelNorm(u, v, result)` adds the velocity to `result`, as ChElementShellBST.cpp:646 does; by default it returns the velocity.
 - `fea-shell-bst.csv` replays two elements, with three and with two neighbours, and the ChElementGeneric hooks on them: closed forms within 3e-15 of the largest entry, the stiffness within 7.3e-7, natively and in Wasm. The explicit `createShell` meshes above keep their own formulation of the element. One instance holds at most 4096 nodes, materials and elements each.
 
+#### Continuum materials
+
+`createContinuumMaterials(source)` holds the materials of ChContinuumMaterial.h (Rust `fea::elements::continuum`): `elastic(E, nu, density)`, `vonMises(E, nu, density, elasticYield, plasticYield)` and `druckerPrager(E, nu, density, elasticYield, alpha, dilatancy)`, with the C++ defaults. Each has the getters and setters of the density, Young's modulus, Poisson's ratio, shear modulus (`setShearModulus` keeps E and changes nu), Lamé's first parameter, bulk and P-wave moduli, Rayleigh coefficients and the 6x6 stress-strain matrix, with `computeElasticStress` and its inverse `computeElasticStrain`. The plastic laws add `computeYieldFunction`, `computePlasticStrainFlow`, `computeReturnMapping(increment, lastElastic, lastPlastic)`, their yields and flow rate; Drucker-Prager also has the internal friction, dilatancy, hardening limit and speed, and `setFromMohrCoulomb(phi, cohesion, innerApprox)`. Tensors are six numbers in the order XX, YY, ZZ, YZ, XZ, XY.
+
+- Constants that leave E > 0, -1 < nu < 0.5, density ≥ 0 and nonnegative damping are refused with the material unchanged, as are tensors or values that are not finite.
+- `getPWaveModulus` returns E (1 - nu) / ((1 + nu)(1 - 2 nu)); `setCompiledQuirks(true)` returns the compiled expression, which multiplies by (1 - 2 nu) (ChContinuumMaterial.h:100).
+- `archiveJSON(name)` and `readArchive(text, name)` write and read the JSON of `ChArchiveOutJSON` for each class; a store holds 4096 materials.
+
 #### Contact forces on a shell
 
 Use `shell.contactVelocity(face, point)` to sample motion at a world
