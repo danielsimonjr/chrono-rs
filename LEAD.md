@@ -18,3 +18,11 @@ The wrapper classes of chrono_models (HMMWV, Sedan, UAZBUS, CityBus, MAN, Duro a
 - models-cars1 OWNS the shared wrapper: one generic type in `rust/src/vehicle_models/wrapper.rs` (and one Wasm export and one JavaScript factory) that takes the name of the model. Push its first version, with one vehicle and its test, as your FIRST commit, before any other work, so that the other two lanes can build on it.
 - models-cars2 and models-trucks do NOT write a wrapper. Until `git fetch origin rust-models-cars1` shows `rust/src/vehicle_models/wrapper.rs`, work on the rows that need no wrapper (subsystem classes, tables, visualization data). Then merge origin/rust-models-cars1 and add your vehicles as data of that wrapper. If the wrapper lacks something, add it there in a small commit that names the need, and say so in your report.
 - Each lane adds only its own vehicles to the tables. Two lanes never write the same row of a `.tsv` in rust/src/vehicle_models.
+
+### collision-rest (the port lane, not its review)
+
+Your review is finished and the pull request of rust-collision-rest is being built. Stop: push nothing more to rust-collision-rest. End your turn with a one-line list of what is uncommitted. The rows that stay open go to a later lane.
+
+### review-collision-rest, review-vehicle-rest
+
+Your notes are pushed and the lead builds the pull request from them. Push to the lane branch only a fix for a defect that you can name with a failing input; push nothing else. Then stop.
