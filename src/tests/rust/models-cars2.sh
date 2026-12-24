@@ -34,9 +34,27 @@
 #        name GatorCustomDriveline goes into the table as the port key
 #        "Template Name" of a SimpleDrivelineXWD description, whose law is
 #        that of the class with one driven axle.
+#      kind 5 EngineShafts and kind 6 AutomaticTransmissionShafts: the numbers
+#        of engine_values and transmission_values of models-powertrain.h
+#        (their maps as a point count and the points);
+#      kind 7 SolidAxle (117): spindle mass, COM, inertia, radius, width; axle
+#        tube mass, COM, inertia, radius; knuckle mass, COM, inertia, radius,
+#        lower and upper points; upper and lower links mass, COM, inertia,
+#        radius, chassis and axle points; trackbar, tierod, draglink and bell
+#        crank mass, inertia, radius, then the trackbar axle and chassis
+#        points, the tierod knuckle point, the draglink chassis and bell crank
+#        points, the bell crank tierod and axle points; spring and shock
+#        chassis and axle points; axle inertia, camber and toe [rad], spring
+#        and shock rest lengths [m];
+#      kind 8 LeafspringAxle (34): spindle mass, COM, inertia, radius, width;
+#        axle tube mass, COM, inertia, radius; spring and shock chassis and
+#        axle points; axle inertia, camber and toe, spring and shock rest
+#        lengths.
 #    Variants: 0 BMW_E90_AntiRollBarFront, 1 BMW_E90_AntiRollBarRear, 2
 #    BMW_E90_MacPhersonStrut, 3 Gator_SingleWishbone, 4 Gator_RigidSuspension,
-#    5 Gator_SimpleDriveline.
+#    5 Gator_SimpleDriveline, 6 Cherokee_EngineShafts, 7
+#    Cherokee_AutomaticTransmissionShafts, 8 Cherokee_SolidAxleFront, 9
+#    Cherokee_SolidAxleRear.
 #  - cars2-driveline.csv: Gator_SimpleDriveline::Synchronize on two axle
 #    shafts: case, left and right shaft speeds [rad/s], driveshaft torque
 #    [N.m], then GetOutputDriveshaftSpeed [rad/s], GetSpindleTorque of the
@@ -74,6 +92,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include <map>
 #include "models-doc.h"
 #include "models-tsda.h"
+#include "models-powertrain.h"
 
 #include "chrono_vehicle/wheeled_vehicle/antirollbar/AntirollBarRSD.h"
 #include "chrono_vehicle/wheeled_vehicle/suspension/MacPhersonStrut.h"
@@ -85,6 +104,14 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_models/vehicle/gator/Gator_SingleWishbone.h"
 #include "chrono_models/vehicle/gator/Gator_RigidSuspension.h"
 #include "chrono_models/vehicle/gator/Gator_SimpleDriveline.h"
+#include "chrono_vehicle/powertrain/EngineShafts.h"
+#include "chrono_vehicle/powertrain/AutomaticTransmissionShafts.h"
+#include "chrono_vehicle/wheeled_vehicle/suspension/SolidAxle.h"
+#include "chrono_vehicle/wheeled_vehicle/suspension/LeafspringAxle.h"
+#include "chrono_models/vehicle/jeep/Cherokee_EngineShafts.h"
+#include "chrono_models/vehicle/jeep/Cherokee_AutomaticTransmissionStafts.h"
+#include "chrono_models/vehicle/jeep/Cherokee_SolidAxleFront.h"
+#include "chrono_models/vehicle/jeep/Cherokee_SolidAxleRear.h"
 
 using namespace chrono;
 using namespace chrono::vehicle;
@@ -289,6 +316,142 @@ static std::vector<double> rigid_values(ChRigidSuspension& x) {
     return v;
 }
 
+// ---- SolidAxle and LeafspringAxle
+template <class A>
+static void spindle_tube(Doc& d, A& x) {
+    d.n("Camber Angle (deg)", x.getCamberAngle() * CH_RAD_TO_DEG);
+    d.n("Toe Angle (deg)", x.getToeAngle() * CH_RAD_TO_DEG);
+    d.n("Spindle|Mass", x.getSpindleMass());
+    d.v3("Spindle|COM", x.getLocation(A::SPINDLE));
+    d.v3("Spindle|Inertia", x.getSpindleInertia());
+    d.n("Spindle|Radius", x.getSpindleRadius());
+    d.n("Spindle|Width", x.getSpindleWidth());
+    d.n("Axle Tube|Mass", x.getAxleTubeMass());
+    d.v3("Axle Tube|COM", x.getAxleTubeCOM());
+    d.v3("Axle Tube|Inertia", x.getAxleTubeInertia());
+    d.n("Axle Tube|Radius", x.getAxleTubeRadius());
+}
+template <class A>
+static void spindle_tube_values(std::vector<double>& v, A& x) {
+    v.push_back(x.getSpindleMass());
+    push(v, x.getLocation(A::SPINDLE));
+    push(v, x.getSpindleInertia());
+    v.insert(v.end(), {x.getSpindleRadius(), x.getSpindleWidth(), x.getAxleTubeMass()});
+    push(v, x.getAxleTubeCOM());
+    push(v, x.getAxleTubeInertia());
+    v.push_back(x.getAxleTubeRadius());
+}
+template <class A>
+static void elements(Doc& d, A& x, bool port) {
+    d.v3("Spring|Location Chassis", x.getLocation(A::SPRING_C));
+    d.v3("Spring|Location Axle", x.getLocation(A::SPRING_A));
+    // Stop curves other than those of enable_stops take the port keys of models-tsda.h.
+    modeldoc::spring(d, "Spring", x.getSpringForceFunctor().get(), x.getSpringRestLength());
+    d.v3("Shock|Location Chassis", x.getLocation(A::SHOCK_C));
+    d.v3("Shock|Location Axle", x.getLocation(A::SHOCK_A));
+    damper(d, "Shock", x.getShockForceFunctor().get(), port);
+    d.n("Axle|Inertia", x.getAxleInertia());
+}
+template <class A>
+static void element_values(std::vector<double>& v, A& x) {
+    for (auto p : {A::SPRING_C, A::SPRING_A, A::SHOCK_C, A::SHOCK_A})
+        push(v, x.getLocation(p));
+    v.insert(v.end(), {x.getAxleInertia(), x.getCamberAngle(), x.getToeAngle(), x.getSpringRestLength(),
+                       x.getShockRestLength()});
+}
+
+using SA = ChSolidAxle;
+static void link(Doc& d, const std::string& p, double mass, const ChVector3d& inertia, double radius) {
+    d.n(p + "|Mass", mass);
+    d.v3(p + "|Inertia", inertia);
+    d.n(p + "|Radius", radius);
+}
+static Doc solid_doc(const std::string& vehicle, const std::string& name, SA& x, bool port) {
+    Doc d;
+    modeldoc::header(d, vehicle, name, "Suspension", "SolidAxle");
+    spindle_tube(d, x);
+    d.n("Knuckle|Mass", x.getKnuckleMass());
+    d.v3("Knuckle|COM", x.getLocation(SA::KNUCKLE_CM));
+    d.v3("Knuckle|Inertia", x.getKnuckleInertia());
+    d.n("Knuckle|Radius", x.getKnuckleRadius());
+    d.v3("Knuckle|Location Lower", x.getLocation(SA::KNUCKLE_L));
+    d.v3("Knuckle|Location Upper", x.getLocation(SA::KNUCKLE_U));
+    d.n("Upper Link|Mass", x.getULMass());
+    d.v3("Upper Link|COM", x.getLocation(SA::UL_CM));
+    d.v3("Upper Link|Inertia", x.getULInertia());
+    d.n("Upper Link|Radius", x.getULRadius());
+    d.v3("Upper Link|Location Chassis", x.getLocation(SA::UL_C));
+    d.v3("Upper Link|Location Axle", x.getLocation(SA::UL_A));
+    d.n("Lower Link|Mass", x.getLLMass());
+    d.v3("Lower Link|COM", x.getLocation(SA::LL_CM));
+    d.v3("Lower Link|Inertia", x.getLLInertia());
+    d.n("Lower Link|Radius", x.getLLRadius());
+    d.v3("Lower Link|Location Chassis", x.getLocation(SA::LL_C));
+    d.v3("Lower Link|Location Axle", x.getLocation(SA::LL_A));
+    link(d, "Trackbar", x.getTrackbarMass(), x.getTrackbarInertia(), x.getTrackbarRadius());
+    d.v3("Trackbar|Location Axle", x.getLocation(SA::TRACKBAR_A));
+    d.v3("Trackbar|Location Chassis", x.getLocation(SA::TRACKBAR_C));
+    link(d, "Tierod", x.getTierodMass(), x.getTierodInertia(), x.getTierodRadius());
+    d.v3("Tierod|Location Knuckle", x.getLocation(SA::TIEROD_K));
+    link(d, "Draglink", x.getDraglinkMass(), x.getDraglinkInertia(), x.getDraglinkRadius());
+    d.v3("Draglink|Location Chassis", x.getLocation(SA::DRAGLINK_C));
+    d.v3("Draglink|Location Bell Crank", x.getLocation(SA::BELLCRANK_DRAGLINK));
+    link(d, "Bell Crank", x.getBellCrankMass(), x.getBellCrankInertia(), x.getBellCrankRadius());
+    d.v3("Bell Crank|Location Tierod", x.getLocation(SA::BELLCRANK_TIEROD));
+    d.v3("Bell Crank|Location Axle", x.getLocation(SA::BELLCRANK_AXLE));
+    elements(d, x, port);
+    return d;
+}
+
+static std::vector<double> solid_values(SA& x) {
+    std::vector<double> v;
+    spindle_tube_values(v, x);
+    v.push_back(x.getKnuckleMass());
+    push(v, x.getLocation(SA::KNUCKLE_CM));
+    push(v, x.getKnuckleInertia());
+    v.push_back(x.getKnuckleRadius());
+    push(v, x.getLocation(SA::KNUCKLE_L));
+    push(v, x.getLocation(SA::KNUCKLE_U));
+    for (int upper : {1, 0}) {
+        v.push_back(upper ? x.getULMass() : x.getLLMass());
+        push(v, x.getLocation(upper ? SA::UL_CM : SA::LL_CM));
+        push(v, upper ? x.getULInertia() : x.getLLInertia());
+        v.push_back(upper ? x.getULRadius() : x.getLLRadius());
+        push(v, x.getLocation(upper ? SA::UL_C : SA::LL_C));
+        push(v, x.getLocation(upper ? SA::UL_A : SA::LL_A));
+    }
+    auto body = [&](double m, const ChVector3d& i, double r) {
+        v.push_back(m);
+        push(v, i);
+        v.push_back(r);
+    };
+    body(x.getTrackbarMass(), x.getTrackbarInertia(), x.getTrackbarRadius());
+    body(x.getTierodMass(), x.getTierodInertia(), x.getTierodRadius());
+    body(x.getDraglinkMass(), x.getDraglinkInertia(), x.getDraglinkRadius());
+    body(x.getBellCrankMass(), x.getBellCrankInertia(), x.getBellCrankRadius());
+    for (auto p : {SA::TRACKBAR_A, SA::TRACKBAR_C, SA::TIEROD_K, SA::DRAGLINK_C, SA::BELLCRANK_DRAGLINK,
+                   SA::BELLCRANK_TIEROD, SA::BELLCRANK_AXLE})
+        push(v, x.getLocation(p));
+    element_values(v, x);
+    return v;
+}
+
+using LA = ChLeafspringAxle;
+static Doc leaf_doc(const std::string& vehicle, const std::string& name, LA& x, bool port) {
+    Doc d;
+    modeldoc::header(d, vehicle, name, "Suspension", "LeafspringAxle");
+    spindle_tube(d, x);
+    elements(d, x, port);
+    return d;
+}
+
+static std::vector<double> leaf_values(LA& x) {
+    std::vector<double> v;
+    spindle_tube_values(v, x);
+    element_values(v, x);
+    return v;
+}
+
 static double difference(const std::vector<double>& a, const std::vector<double>& b) {
     double worst = a.size() == b.size() ? 0 : 1e300;
     for (size_t i = 0; i < a.size() && i < b.size(); i++)
@@ -369,6 +532,15 @@ int main(int, char** argv) {
         row(3, d, rigid_values(x), rigid_values(j));
         variant++;
     };
+    // The C++ templates take the description without the port keys of the dampers.
+    auto axle = [&](int kind, Doc d, Doc cpp, auto& x, auto values, auto read) {
+        std::ofstream(file) << cpp.json();
+        auto j = read(file);
+        row(kind, d, values(x), values(*j));
+        sample(0, x.getSpringForceFunctor(), x.getSpringRestLength());
+        sample(1, x.getShockForceFunctor(), x.getShockRestLength());
+        variant++;
+    };
     {
         bmw::BMW_E90_AntiRollBarFront f("front");
         bmw::BMW_E90_AntiRollBarRear r("rear");
@@ -415,6 +587,26 @@ int main(int, char** argv) {
         if (!drive)
             throw std::runtime_error("failed to write the driveline replay");
     }
+    {
+        jeep::Cherokee_EngineShafts e("engine");
+        Doc d = modelpower::shafts_engine("jeep", "Cherokee_EngineShafts", e);
+        std::ofstream(file) << d.json();
+        EngineShafts je(file);
+        row(5, d, modelpower::engine_values(e), modelpower::engine_values(je));
+        variant++;
+        jeep::Cherokee_AutomaticTransmissionShafts t("transmission");
+        d = modelpower::shafts_transmission("jeep", "Cherokee_AutomaticTransmissionShafts", t);
+        std::ofstream(file) << d.json();
+        AutomaticTransmissionShafts jt(file);
+        row(6, d, modelpower::transmission_values(t), modelpower::transmission_values(jt));
+        variant++;
+        jeep::Cherokee_SolidAxleFront f("front");
+        axle(7, solid_doc("jeep", "Cherokee_SolidAxleFront", f, true), solid_doc("jeep", "", f, false), f, solid_values,
+             [](const std::string& p) { return std::make_unique<SolidAxle>(p); });
+        jeep::Cherokee_SolidAxleRear r("rear");
+        axle(8, leaf_doc("jeep", "Cherokee_SolidAxleRear", r, true), leaf_doc("jeep", "", r, false), r, leaf_values,
+             [](const std::string& p) { return std::make_unique<LeafspringAxle>(p); });
+    }
     std::remove(file.c_str());
     for (auto& t : tables)
         if (!t.second)
@@ -429,6 +621,8 @@ models="$root/src/chrono_models/vehicle"
     -isystem "$eigen" "$tmp/reference.cpp" "$models/bmw/BMW_E90_AntiRollBarFront.cpp" \
     "$models/bmw/BMW_E90_AntiRollBarRear.cpp" "$models/bmw/BMW_E90_MacPhersonStrut.cpp" \
     "$models/gator/Gator_SingleWishbone.cpp" "$models/gator/Gator_RigidSuspension.cpp" \
-    "$models/gator/Gator_SimpleDriveline.cpp" \
+    "$models/gator/Gator_SimpleDriveline.cpp" "$models/jeep/Cherokee_EngineShafts.cpp" \
+    "$models/jeep/Cherokee_AutomaticTransmissionStafts.cpp" "$models/jeep/Cherokee_SolidAxleFront.cpp" \
+    "$models/jeep/Cherokee_SolidAxleRear.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/reference"
 "$tmp/reference" "$out"

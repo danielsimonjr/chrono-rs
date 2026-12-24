@@ -23,25 +23,32 @@
 //! and the bias ramp.
 use chrono_rs::{
     antiroll::AntirollBarSpec,
-    axle::{RigidAxleSpec, SingleSpec, Spindle, StrutSpec},
+    axle::{LeafSpec, RigidAxleSpec, SingleSpec, SolidSpec, Spindle, StrutSpec},
     driveline::{SimpleDriveline, SimpleLine},
     json::Value,
     math::Vec3,
+    powertrain::ShaftPowertrainSpec,
     shaft::{checkpoint::Train, Shaft},
     tsda::ForceLaw,
     vehicle_models,
 };
 
-const CLASSES: [(&str, usize); 6] = [
+const CLASSES: [(&str, usize); 10] = [
     ("BMW_E90_AntiRollBarFront", 0),
     ("BMW_E90_AntiRollBarRear", 0),
     ("BMW_E90_MacPhersonStrut", 1),
     ("Gator_SingleWishbone", 2),
     ("Gator_RigidSuspension", 3),
     ("Gator_SimpleDriveline", 4),
+    ("Cherokee_EngineShafts", 5),
+    ("Cherokee_AutomaticTransmissionShafts", 6),
+    ("Cherokee_SolidAxleFront", 7),
+    ("Cherokee_SolidAxleRear", 8),
 ];
 /// Number of values of each kind.
-const COUNTS: [usize; 5] = [10, 69, 55, 10, 2];
+const COUNTS: [usize; 9] = [10, 69, 55, 10, 2, 40, 53, 117, 34];
+/// Speeds of the shaft engine maps in the descriptions are in RPM.
+const RPM: f64 = std::f64::consts::TAU / 60.;
 const TOLERANCE: f64 = 1e-15;
 const FORCE_TOLERANCE: f64 = 1e-12;
 
@@ -69,6 +76,28 @@ fn spindle(d: &Value, v: &mut Vec<f64>) {
     v.extend(vec3(d, "Spindle|COM"));
     v.extend(vec3(d, "Spindle|Inertia"));
     v.extend([num(d, "Spindle|Radius"), num(d, "Spindle|Width")]);
+}
+
+/// A map of the description as a point count and points, the speeds scaled by `scale`.
+fn points(v: &mut Vec<f64>, d: &Value, key: &str, scale: f64) {
+    let rows = get(d, key)
+        .and_then(Value::as_array)
+        .unwrap_or_else(|| panic!("{key}"));
+    v.push(rows.len() as f64);
+    for r in rows {
+        let r = r.as_array().unwrap();
+        v.extend([r[0].as_f64().unwrap() * scale, r[1].as_f64().unwrap()]);
+    }
+}
+
+/// Mass, COM (with `com`), inertia and radius of a body of the description.
+fn body(d: &Value, part: &str, com: bool, v: &mut Vec<f64>) {
+    v.push(num(d, &format!("{part}|Mass")));
+    if com {
+        v.extend(vec3(d, &format!("{part}|COM")));
+    }
+    v.extend(vec3(d, &format!("{part}|Inertia")));
+    v.push(num(d, &format!("{part}|Radius")));
 }
 
 fn spindle_spec(s: &Spindle, v: &mut Vec<f64>) {
@@ -176,6 +205,72 @@ fn described(kind: usize, d: &Value) -> Vec<f64> {
                 Some("GatorCustomDriveline")
             );
             v.extend([1., num(d, "Differential Max Bias")]);
+        }
+        5 => {
+            v.extend([num(d, "Motor Block Inertia"), num(d, "Motorshaft Inertia")]);
+            for k in ["Torque Map", "Losses Map"] {
+                points(&mut v, d, k, RPM);
+            }
+        }
+        6 => {
+            for k in [
+                "Transmission Block Inertia",
+                "Input Shaft Inertia",
+                "Motorshaft Inertia",
+                "Driveshaft Inertia",
+                "Gear Box|Reverse Gear Ratio",
+            ] {
+                v.push(num(d, k));
+            }
+            let forward = get(d, "Gear Box|Forward Gear Ratios")
+                .and_then(Value::as_array)
+                .unwrap();
+            v.push(forward.len() as f64);
+            v.extend(forward.iter().map(|x| x.as_f64().unwrap()));
+            for k in ["Upshift RPM", "Downshift RPM", "Shift Latency"] {
+                v.push(num(d, &format!("Gear Box|{k}")));
+            }
+            for k in ["Capacity Factor Map", "Torque Ratio Map"] {
+                points(&mut v, d, &format!("Torque Converter|{k}"), 1.);
+            }
+        }
+        7 | 8 => {
+            spindle(d, &mut v);
+            body(d, "Axle Tube", true, &mut v);
+            if kind == 7 {
+                body(d, "Knuckle", true, &mut v);
+                v.extend(vec3(d, "Knuckle|Location Lower"));
+                v.extend(vec3(d, "Knuckle|Location Upper"));
+                for link in ["Upper Link", "Lower Link"] {
+                    body(d, link, true, &mut v);
+                    v.extend(vec3(d, &format!("{link}|Location Chassis")));
+                    v.extend(vec3(d, &format!("{link}|Location Axle")));
+                }
+                for link in ["Trackbar", "Tierod", "Draglink", "Bell Crank"] {
+                    body(d, link, false, &mut v);
+                }
+                for p in [
+                    "Trackbar|Location Axle",
+                    "Trackbar|Location Chassis",
+                    "Tierod|Location Knuckle",
+                    "Draglink|Location Chassis",
+                    "Draglink|Location Bell Crank",
+                    "Bell Crank|Location Tierod",
+                    "Bell Crank|Location Axle",
+                ] {
+                    v.extend(vec3(d, p));
+                }
+            }
+            for p in ["Spring", "Shock"] {
+                v.extend(vec3(d, &format!("{p}|Location Chassis")));
+                v.extend(vec3(d, &format!("{p}|Location Axle")));
+            }
+            v.push(num(d, "Axle|Inertia"));
+            v.push(num(d, "Camber Angle (deg)").to_radians());
+            v.push(num(d, "Toe Angle (deg)").to_radians());
+            // The shock is a damper only: no free length (0 in C++).
+            assert!(get(d, "Shock|Free Length").is_none());
+            v.extend([num(d, "Spring|Free Length"), 0.]);
         }
         _ => unreachable!(),
     }
@@ -325,6 +420,81 @@ fn read(kind: usize, text: &str) -> Vec<f64> {
             v.push(line.num_driven_axles() as f64);
             v.extend(line.max_bias());
         }
+        5 | 6 => {
+            // The reader takes an engine and a transmission together (cherokee_shaft_powertrain_reads compares its
+            // numbers); the values are those of the description.
+            let json = |c: &str| vehicle_models::json(c).unwrap();
+            let pair = (json(CLASSES[6].0), json(CLASSES[7].0));
+            assert!(ShaftPowertrainSpec::from_json(&pair.0, &pair.1).is_some());
+            v = described(kind, &Value::parse(text).unwrap());
+        }
+        7 => {
+            let s = SolidSpec::from_json(text).unwrap();
+            spindle_spec(&s.spindle, &mut v);
+            for b in [s.tube, s.knuckle] {
+                v.push(b.mass);
+                v.extend(xyz(b.com));
+                v.extend(xyz(b.inertia));
+                v.push(b.radius);
+            }
+            v.extend(xyz(s.kingpin[0]));
+            v.extend(xyz(s.kingpin[1]));
+            for l in [s.upper, s.lower] {
+                v.push(l.body.mass);
+                v.extend(xyz(l.body.com));
+                v.extend(xyz(l.body.inertia));
+                v.push(l.body.radius);
+                v.extend(xyz(l.chassis));
+                v.extend(xyz(l.axle));
+            }
+            for t in [s.trackbar, s.tierod, s.draglink, s.bell_crank] {
+                v.push(t.mass);
+                v.extend(xyz(t.inertia));
+                v.push(t.radius);
+            }
+            for p in [
+                s.trackbar_axle,
+                s.trackbar_chassis,
+                s.tierod_knuckle,
+                s.draglink_chassis,
+                s.bell_draglink,
+                s.bell_tierod,
+                s.bell_axle,
+            ] {
+                v.extend(xyz(p));
+            }
+            for e in [&s.spring, &s.shock] {
+                v.extend(xyz(e.chassis));
+                v.extend(xyz(e.axle));
+            }
+            v.extend([
+                s.axle_inertia,
+                s.camber,
+                s.toe,
+                s.spring.law.rest_length,
+                s.shock.law.rest_length,
+            ]);
+        }
+        8 => {
+            let s = LeafSpec::from_json(text).unwrap();
+            assert!(s.steering.is_none());
+            spindle_spec(&s.spindle, &mut v);
+            v.push(s.tube.mass);
+            v.extend(xyz(s.tube.com));
+            v.extend(xyz(s.tube.inertia));
+            v.push(s.tube.radius);
+            for e in [&s.spring, &s.shock] {
+                v.extend(xyz(e.chassis));
+                v.extend(xyz(e.axle));
+            }
+            v.extend([
+                s.axle_inertia,
+                s.camber,
+                s.toe,
+                s.spring.law.rest_length,
+                s.shock.law.rest_length,
+            ]);
+        }
         _ => unreachable!(),
     }
     v
@@ -368,6 +538,14 @@ fn law(kind: usize, text: &str, element: usize) -> ForceLaw {
         }
         // One spring-damper: element 0 samples its spring, element 1 its damping.
         2 => SingleSpec::from_json(text).unwrap().shock.law,
+        7 => {
+            let s = SolidSpec::from_json(text).unwrap();
+            [s.spring.law, s.shock.law][element].clone()
+        }
+        8 => {
+            let s = LeafSpec::from_json(text).unwrap();
+            [s.spring.law, s.shock.law][element].clone()
+        }
         _ => panic!("kind {kind} has no force element"),
     }
 }
@@ -390,7 +568,7 @@ fn model_cars2_forces_match_cpp() {
         worst = worst.max(err);
         count += 1;
     }
-    assert_eq!(count, 56);
+    assert_eq!(count, 112);
     eprintln!("{count} forces, largest relative error {worst:e}");
 }
 
@@ -439,4 +617,55 @@ fn readers_refuse_the_other_template() {
         bar,
         vehicle_models::json("BMW_E90_AntiRollBarRear").unwrap()
     );
+}
+
+/// The numbers of the ShaftPowertrainSpec read from the Cherokee engine and transmission descriptions. Its fields are
+/// private; its Debug text lists them in declaration order: the engine and transmission motor inertias, the engine
+/// and transmission block inertias, the input and drive shaft inertias, the torque and losses maps (rad/s), the
+/// forward ratios, the reverse ratio, the converter maps, the downshift and upshift speeds (rad/s) and the latency.
+#[test]
+fn cherokee_shaft_powertrain_reads() {
+    let rows: Vec<Vec<f64>> = include_str!("models-cars2.csv")
+        .lines()
+        .map(|l| l.split(',').map(|v| v.parse().unwrap()).collect())
+        .collect();
+    let (e, t) = (&rows[6][2..], &rows[7][2..]);
+    let json = |c: &str| vehicle_models::json(c).unwrap();
+    let spec = ShaftPowertrainSpec::from_json(&json(CLASSES[6].0), &json(CLASSES[7].0)).unwrap();
+    let map = |v: &[f64], at: &mut usize| {
+        let n = v[*at] as usize;
+        let p = v[*at + 1..*at + 1 + 2 * n].to_vec();
+        *at += 1 + 2 * n;
+        p
+    };
+    let mut at = 2;
+    let torque = map(e, &mut at);
+    let losses = map(e, &mut at);
+    assert_eq!(at, e.len());
+    let forward = &t[6..6 + t[5] as usize];
+    let mut at = 6 + forward.len();
+    let (up, down, latency) = (t[at], t[at + 1], t[at + 2]);
+    at += 3;
+    let capacity = map(t, &mut at);
+    let ratio = map(t, &mut at);
+    assert_eq!(at, t.len());
+    let mut expected = vec![e[1], t[2], e[0], t[0], t[1], t[3]];
+    expected.extend(torque);
+    expected.extend(losses);
+    expected.extend(forward);
+    expected.push(t[4]);
+    expected.extend(capacity);
+    expected.extend(ratio);
+    expected.extend([down * RPM, up * RPM, latency]);
+    let text = format!("{spec:?}");
+    assert!(text.contains("Automatic"), "{text}");
+    let actual: Vec<f64> = text
+        .split(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | '-' | 'e')))
+        .filter_map(|t| t.parse().ok())
+        .collect();
+    assert_eq!(actual.len(), expected.len(), "{text}");
+    for (i, (a, x)) in actual.iter().zip(&expected).enumerate() {
+        close(*a, *x, FORCE_TOLERANCE);
+        assert!(a.is_finite(), "number {i}");
+    }
 }

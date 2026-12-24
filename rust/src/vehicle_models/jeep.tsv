@@ -1,0 +1,118 @@
+jeep	Cherokee_EngineShafts	Name	s	Cherokee_EngineShafts
+jeep	Cherokee_EngineShafts	Type	s	Engine
+jeep	Cherokee_EngineShafts	Template	s	EngineShafts
+jeep	Cherokee_EngineShafts	Motor Block Inertia	n	10.5
+jeep	Cherokee_EngineShafts	Motorshaft Inertia	n	1.1000000000000001
+jeep	Cherokee_EngineShafts	Torque Map	t	-100,90,1000,92.299999999999997,1500.0000000000002,179.80000000000001,2000,249.40000000000001,2500,295.60000000000002,3000.0000000000005,315.5,3500,316.19999999999999,4000,310.69999999999999,4500,296.89999999999998,5000,261.80000000000001,5300,219.80000000000001,5600,-400
+jeep	Cherokee_EngineShafts	Losses Map	t	-50,30,0,0,50,-30,1000,-50,2000,-70,3000.0000000000005,-90
+jeep	Cherokee_AutomaticTransmissionShafts	Name	s	Cherokee_AutomaticTransmissionShafts
+jeep	Cherokee_AutomaticTransmissionShafts	Type	s	Transmission
+jeep	Cherokee_AutomaticTransmissionShafts	Template	s	AutomaticTransmissionShafts
+jeep	Cherokee_AutomaticTransmissionShafts	Transmission Block Inertia	n	10.5
+jeep	Cherokee_AutomaticTransmissionShafts	Input Shaft Inertia	n	0.29999999999999999
+jeep	Cherokee_AutomaticTransmissionShafts	Motorshaft Inertia	n	0.5
+jeep	Cherokee_AutomaticTransmissionShafts	Driveshaft Inertia	n	0.5
+jeep	Cherokee_AutomaticTransmissionShafts	Torque Converter|Capacity Factor Map	t	0,17.649999999999999,0.10000000000000001,17.579999999999998,0.20000000000000001,17.77,0.29999999999999999,17.969999999999999,0.40000000000000002,18.550000000000001,0.5,19.449999999999999,0.59999999999999998,20.48,0.69999999999999996,21.899999999999999,0.80000000000000004,23.699999999999999,0.85999999999999999,24.73,0.90000000000000002,29.5,0.92000000000000004,33.109999999999999,0.93999999999999995,39.619999999999997,0.97999999999999998,46.259999999999998,0.98999999999999999,52.700000000000003,1,54.950000000000003
+jeep	Cherokee_AutomaticTransmissionShafts	Torque Converter|Torque Ratio Map	t	0,2.0499999999999998,0.84999999999999998,1,1,1
+jeep	Cherokee_AutomaticTransmissionShafts	Gear Box|Reverse Gear Ratio	n	-0.41841004184100417
+jeep	Cherokee_AutomaticTransmissionShafts	Gear Box|Forward Gear Ratios	v	0.35714285714285715,0.64516129032258063,1,1.3333333333333333
+jeep	Cherokee_AutomaticTransmissionShafts	Gear Box|Upshift RPM	n	4500
+jeep	Cherokee_AutomaticTransmissionShafts	Gear Box|Downshift RPM	n	1500
+jeep	Cherokee_AutomaticTransmissionShafts	Gear Box|Shift Latency	n	1
+jeep	Cherokee_SolidAxleFront	Name	s	Cherokee_SolidAxleFront
+jeep	Cherokee_SolidAxleFront	Type	s	Suspension
+jeep	Cherokee_SolidAxleFront	Template	s	SolidAxle
+jeep	Cherokee_SolidAxleFront	Camber Angle (deg)	n	0
+jeep	Cherokee_SolidAxleFront	Toe Angle (deg)	n	0
+jeep	Cherokee_SolidAxleFront	Spindle|Mass	n	20
+jeep	Cherokee_SolidAxleFront	Spindle|COM	v	0,0.74802999999999997,0
+jeep	Cherokee_SolidAxleFront	Spindle|Inertia	v	0.027166666999999999,0.049000000000000002,0.027166666999999999
+jeep	Cherokee_SolidAxleFront	Spindle|Radius	n	0.070000000000000007
+jeep	Cherokee_SolidAxleFront	Spindle|Width	n	0.040000000000000001
+jeep	Cherokee_SolidAxleFront	Axle Tube|Mass	n	96.796611760000005
+jeep	Cherokee_SolidAxleFront	Axle Tube|COM	v	0,0,0
+jeep	Cherokee_SolidAxleFront	Axle Tube|Inertia	v	24.325633939999999,0.56266445399999998,24.325633939999999
+jeep	Cherokee_SolidAxleFront	Axle Tube|Radius	n	0.03175
+jeep	Cherokee_SolidAxleFront	Knuckle|Mass	n	10
+jeep	Cherokee_SolidAxleFront	Knuckle|COM	v	-0.00088900000000000003,0.59309000000000001,0.042672000000000002
+jeep	Cherokee_SolidAxleFront	Knuckle|Inertia	v	0.10000000000000001,0.10000000000000001,0.10000000000000001
+jeep	Cherokee_SolidAxleFront	Knuckle|Radius	n	0.02
+jeep	Cherokee_SolidAxleFront	Knuckle|Location Lower	v	0.01397,0.61341000000000001,-0.060198000000000002
+jeep	Cherokee_SolidAxleFront	Knuckle|Location Upper	v	-0.015748000000000002,0.57277,0.145542
+jeep	Cherokee_SolidAxleFront	Upper Link|Mass	n	1.8999999999999999
+jeep	Cherokee_SolidAxleFront	Upper Link|COM	v	-0.18034,0.28828999999999999,0.14389099999999999
+jeep	Cherokee_SolidAxleFront	Upper Link|Inertia	v	0.0011298479999999999,0.056492414999999997,0.056492414999999997
+jeep	Cherokee_SolidAxleFront	Upper Link|Radius	n	0.02
+jeep	Cherokee_SolidAxleFront	Upper Link|Location Chassis	v	-0.36830000000000002,0.33782000000000001,0.14427200000000001
+jeep	Cherokee_SolidAxleFront	Upper Link|Location Axle	v	0.00762,0.23876,0.14351
+jeep	Cherokee_SolidAxleFront	Lower Link|Mass	n	2.0800000000000001
+jeep	Cherokee_SolidAxleFront	Lower Link|COM	v	-0.260604,0.40068500000000001,-0.049403000000000002
+jeep	Cherokee_SolidAxleFront	Lower Link|Inertia	v	0.0011298479999999999,0.056492414999999997,0.056492414999999997
+jeep	Cherokee_SolidAxleFront	Lower Link|Radius	n	0.02
+jeep	Cherokee_SolidAxleFront	Lower Link|Location Chassis	v	-0.45973999999999998,0.38735000000000003,-0.039877999999999997
+jeep	Cherokee_SolidAxleFront	Lower Link|Location Axle	v	-0.061468000000000002,0.41402,-0.058928000000000001
+jeep	Cherokee_SolidAxleFront	Trackbar|Mass	n	4.2637682779999997
+jeep	Cherokee_SolidAxleFront	Trackbar|Inertia	v	0.28246207600000001,0.0011298479999999999,0.28246207600000001
+jeep	Cherokee_SolidAxleFront	Trackbar|Radius	n	0.014999999999999999
+jeep	Cherokee_SolidAxleFront	Trackbar|Location Axle	v	0.091439999999999994,-0.45973999999999998,0.005842
+jeep	Cherokee_SolidAxleFront	Trackbar|Location Chassis	v	0.086868000000000001,0.33273999999999998,0.080771999999999997
+jeep	Cherokee_SolidAxleFront	Tierod|Mass	n	2.7215542199999998
+jeep	Cherokee_SolidAxleFront	Tierod|Inertia	v	0.38414842300000002,0.0011298479999999999,0.38414842300000002
+jeep	Cherokee_SolidAxleFront	Tierod|Radius	n	0.01
+jeep	Cherokee_SolidAxleFront	Tierod|Location Knuckle	v	0.14859,0.66039999999999999,0.021082
+jeep	Cherokee_SolidAxleFront	Draglink|Mass	n	4.6699999999999999
+jeep	Cherokee_SolidAxleFront	Draglink|Inertia	v	0.39431705700000003,0.0011298479999999999,0.39431705700000003
+jeep	Cherokee_SolidAxleFront	Draglink|Radius	n	0.014999999999999999
+jeep	Cherokee_SolidAxleFront	Draglink|Location Chassis	v	-0.20000000000000001,0.5,0.03175
+jeep	Cherokee_SolidAxleFront	Draglink|Location Bell Crank	v	-0.20000000000000001,0,0.03175
+jeep	Cherokee_SolidAxleFront	Bell Crank|Mass	n	10
+jeep	Cherokee_SolidAxleFront	Bell Crank|Inertia	v	0.10000000000000001,0.10000000000000001,0.10000000000000001
+jeep	Cherokee_SolidAxleFront	Bell Crank|Radius	n	0.02
+jeep	Cherokee_SolidAxleFront	Bell Crank|Location Tierod	v	0.14859,0,0.021082
+jeep	Cherokee_SolidAxleFront	Bell Crank|Location Axle	v	0,0,-0.038100000000000002
+jeep	Cherokee_SolidAxleFront	Spring|Location Chassis	v	0.01651,0.47878999999999999,0.37287199999999998
+jeep	Cherokee_SolidAxleFront	Spring|Location Axle	v	0.036322,0.45466000000000001,0.085851999999999998
+jeep	Cherokee_SolidAxleFront	Spring|Free Length	n	0.28871309699999997
+jeep	Cherokee_SolidAxleFront	Spring|Spring Coefficient	n	25000
+jeep	Cherokee_SolidAxleFront	Spring|Preload	n	4527
+jeep	Cherokee_SolidAxleFront	Spring|Minimum Length	n	0.24871309699999997
+jeep	Cherokee_SolidAxleFront	Spring|Maximum Length	n	0.32871309699999995
+jeep	Cherokee_SolidAxleFront	Spring|Bump Stop Curve Data	t	0,0,0.002,100,0.0040000000000000001,200,0.0060000000000000001,300,0.0080000000000000002,400,0.01,500,0.02,1000,0.029999999999999999,1500,0.040000000000000001,2000,0.050000000000000003,2500,0.059999999999999998,3000
+jeep	Cherokee_SolidAxleFront	Spring|Rebound Stop Curve Data	t	0,0,0.002,100,0.0040000000000000001,200,0.0060000000000000001,300,0.0080000000000000002,400,0.01,500,0.02,1000,0.029999999999999999,1500,0.040000000000000001,2000,0.050000000000000003,2500,0.059999999999999998,3000
+jeep	Cherokee_SolidAxleFront	Shock|Location Chassis	v	-0.1143,0.58801000000000003,0.464312
+jeep	Cherokee_SolidAxleFront	Shock|Location Axle	v	-0.087375999999999995,0.45212000000000002,0.029971999999999999
+jeep	Cherokee_SolidAxleFront	Shock|Damping Coefficient Compression	n	4528.0537009999998
+jeep	Cherokee_SolidAxleFront	Shock|Damping Coefficient Expansion	n	9704.5557289999997
+jeep	Cherokee_SolidAxleFront	Shock|Degressivity Compression	n	3
+jeep	Cherokee_SolidAxleFront	Shock|Degressivity Expansion	n	1
+jeep	Cherokee_SolidAxleFront	Axle|Inertia	n	0.40000000000000002
+jeep	Cherokee_SolidAxleRear	Name	s	Cherokee_SolidAxleRear
+jeep	Cherokee_SolidAxleRear	Type	s	Suspension
+jeep	Cherokee_SolidAxleRear	Template	s	LeafspringAxle
+jeep	Cherokee_SolidAxleRear	Camber Angle (deg)	n	0
+jeep	Cherokee_SolidAxleRear	Toe Angle (deg)	n	0
+jeep	Cherokee_SolidAxleRear	Spindle|Mass	n	20
+jeep	Cherokee_SolidAxleRear	Spindle|COM	v	0,0.73787000000000003,0
+jeep	Cherokee_SolidAxleRear	Spindle|Inertia	v	0.027166666999999999,0.049000000000000002,0.027166666999999999
+jeep	Cherokee_SolidAxleRear	Spindle|Radius	n	0.070000000000000007
+jeep	Cherokee_SolidAxleRear	Spindle|Width	n	0.040000000000000001
+jeep	Cherokee_SolidAxleRear	Axle Tube|Mass	n	70.034661929999999
+jeep	Cherokee_SolidAxleRear	Axle Tube|COM	v	0,0,0
+jeep	Cherokee_SolidAxleRear	Axle Tube|Inertia	v	12.744688849999999,0.40674538900000001,12.744688849999999
+jeep	Cherokee_SolidAxleRear	Axle Tube|Radius	n	0.033401
+jeep	Cherokee_SolidAxleRear	Spring|Location Chassis	v	0,0.55245,0.25486400000000003
+jeep	Cherokee_SolidAxleRear	Spring|Location Axle	v	0,0.55245,0.054864000000000003
+jeep	Cherokee_SolidAxleRear	Spring|Free Length	n	0.20000000000000001
+jeep	Cherokee_SolidAxleRear	Spring|Spring Coefficient	n	25000
+jeep	Cherokee_SolidAxleRear	Spring|Preload	n	3629
+jeep	Cherokee_SolidAxleRear	Spring|Minimum Length	n	0.16
+jeep	Cherokee_SolidAxleRear	Spring|Maximum Length	n	0.24000000000000002
+jeep	Cherokee_SolidAxleRear	Spring|Bump Stop Curve Data	t	0,0,0.002,100,0.0040000000000000001,200,0.0060000000000000001,300,0.0080000000000000002,400,0.01,500,0.02,1000,0.029999999999999999,1500,0.040000000000000001,2000,0.050000000000000003,2500,0.059999999999999998,3000
+jeep	Cherokee_SolidAxleRear	Spring|Rebound Stop Curve Data	t	0,0,0.002,100,0.0040000000000000001,200,0.0060000000000000001,300,0.0080000000000000002,400,0.01,500,0.02,1000,0.029999999999999999,1500,0.040000000000000001,2000,0.050000000000000003,2500,0.059999999999999998,3000
+jeep	Cherokee_SolidAxleRear	Shock|Location Chassis	v	-0.088900000000000007,0.29337000000000002,0.28016200000000002
+jeep	Cherokee_SolidAxleRear	Shock|Location Axle	v	-0.099059999999999995,0.50723799999999997,-0.093217999999999995
+jeep	Cherokee_SolidAxleRear	Shock|Damping Coefficient Compression	n	3821.1384779999998
+jeep	Cherokee_SolidAxleRear	Shock|Damping Coefficient Expansion	n	8189.4901769999997
+jeep	Cherokee_SolidAxleRear	Shock|Degressivity Compression	n	3
+jeep	Cherokee_SolidAxleRear	Shock|Degressivity Expansion	n	1
+jeep	Cherokee_SolidAxleRear	Axle|Inertia	n	0.40000000000000002

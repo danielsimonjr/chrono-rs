@@ -18,8 +18,12 @@ const module = await WebAssembly.compile(await readFile(
     process.argv[2] ?? "target/wasm32-unknown-unknown/release/chrono_rs.wasm"));
 const models = await createVehicleModels(module);
 const classes = [["BMW_E90_AntiRollBarFront", 0], ["BMW_E90_AntiRollBarRear", 0], ["BMW_E90_MacPhersonStrut", 1],
-    ["Gator_SingleWishbone", 2], ["Gator_RigidSuspension", 3], ["Gator_SimpleDriveline", 4]];
-const counts = [10, 69, 55, 10, 2];
+    ["Gator_SingleWishbone", 2], ["Gator_RigidSuspension", 3], ["Gator_SimpleDriveline", 4],
+    ["Cherokee_EngineShafts", 5], ["Cherokee_AutomaticTransmissionShafts", 6], ["Cherokee_SolidAxleFront", 7],
+    ["Cherokee_SolidAxleRear", 8]];
+const counts = [10, 69, 55, 10, 2, 40, 53, 117, 34];
+const rpm = 2 * Math.PI / 60;
+const points = (map, scale) => [map.length, ...map.flatMap(([x, y]) => [x * scale, y])];
 const read = name => readFile(new URL(name, import.meta.url), "utf8")
     .then(t => t.trim().split("\n").map(line => line.split(",").map(Number)));
 const rows = await read("models-cars2.csv"), forces = await read("models-cars2-forces.csv");
@@ -44,6 +48,35 @@ function described(kind, d) {
             d.Shock["Free Length"], d.Shock["Spring Coefficient"], d.Shock["Damping Coefficient"]];
     }
     if (kind === 3) return [...spindle(d.Spindle), d.Axle.Inertia];
+    if (kind === 5)
+        return [d["Motor Block Inertia"], d["Motorshaft Inertia"], ...points(d["Torque Map"], rpm),
+            ...points(d["Losses Map"], rpm)];
+    if (kind === 6) {
+        const g = d["Gear Box"], c = d["Torque Converter"];
+        return [d["Transmission Block Inertia"], d["Input Shaft Inertia"], d["Motorshaft Inertia"],
+            d["Driveshaft Inertia"], g["Reverse Gear Ratio"], g["Forward Gear Ratios"].length,
+            ...g["Forward Gear Ratios"], g["Upshift RPM"], g["Downshift RPM"], g["Shift Latency"],
+            ...points(c["Capacity Factor Map"], 1), ...points(c["Torque Ratio Map"], 1)];
+    }
+    if (kind === 7 || kind === 8) {
+        const body = (p, com = true) => [p.Mass, ...(com ? p.COM : []), ...p.Inertia, p.Radius];
+        const v = [...spindle(d.Spindle), ...body(d["Axle Tube"])];
+        if (kind === 7) {
+            const k = d.Knuckle;
+            v.push(...body(k), ...k["Location Lower"], ...k["Location Upper"]);
+            for (const l of [d["Upper Link"], d["Lower Link"]])
+                v.push(...body(l), ...l["Location Chassis"], ...l["Location Axle"]);
+            for (const l of [d.Trackbar, d.Tierod, d.Draglink, d["Bell Crank"]]) v.push(...body(l, false));
+            v.push(...d.Trackbar["Location Axle"], ...d.Trackbar["Location Chassis"], ...d.Tierod["Location Knuckle"],
+                ...d.Draglink["Location Chassis"], ...d.Draglink["Location Bell Crank"],
+                ...d["Bell Crank"]["Location Tierod"], ...d["Bell Crank"]["Location Axle"]);
+        }
+        assert.ok(!("Free Length" in d.Shock));
+        v.push(...d.Spring["Location Chassis"], ...d.Spring["Location Axle"], ...d.Shock["Location Chassis"],
+            ...d.Shock["Location Axle"], d.Axle.Inertia, rad(d["Camber Angle (deg)"]), rad(d["Toe Angle (deg)"]),
+            d.Spring["Free Length"], 0);
+        return v;
+    }
     if (kind === 4) {
         assert.equal(d.Template, "SimpleDrivelineXWD");
         assert.equal(d["Template Name"], "GatorCustomDriveline");
@@ -99,7 +132,7 @@ for (const [variant, element, length, velocity, force] of forces) {
     close(state.length, length, "sample length", 1e-12);
     close(state.force, force, `${classes[variant][0]} element ${element} at ${length} m, ${velocity} m/s`, 1e-12);
 }
-assert.equal(forces.length, 56);
+assert.equal(forces.length, 112);
 
 const xwd = models.json("Gator_SimpleDriveline");
 assert.equal(drive.length, 17);
