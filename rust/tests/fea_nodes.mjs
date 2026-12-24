@@ -11,6 +11,8 @@ const csv = await readFile(new URL("fea-nodes.csv", import.meta.url), "utf8");
 const rows = csv.trim().split("\n").map(line => line.split(",").map(Number));
 // Copies, sums and products of two or three inputs, as in the native replay.
 const TOL = 1e-13;
+const archives = await Promise.all([0, 1, 2, 3, 4, 5].map(i =>
+    readFile(new URL(`fea-nodes-${i}.json`, import.meta.url), "utf8")));
 
 const set = await createFeaNodes(module);
 const nodes = [
@@ -84,6 +86,19 @@ function run(n, op, a) {
         case 41: { const v = n.loadableGetVariables(); o = [v.length, ...v]; break; }
         case 42: { const v = n.injectVariables(); o = [v.length, ...v]; break; }
         case 43: n.setOffsets(a[0], a[1]); break;
+        case 45: {
+            const cpp = archives[nodes.indexOf(n)];
+            const own = n.archiveJSON();
+            assert.equal(own, n.archiveJSON("node"));
+            const saved = n.state();
+            run(n, 21, [0, 9, 9, 9]);
+            run(n, 22, [0, 9, 9, 9]);
+            n.readArchive(cpp);
+            assert.deepEqual(n.state(), saved);
+            assert.equal(n.archiveJSON(), own);
+            assert.ok(JSON.parse(own).node);
+            break;
+        }
         case 44: {
             o = [n.supportsCheckpoint() ? 1 : 0];
             assert.deepEqual(n.saveInternalState(), []);
@@ -145,6 +160,10 @@ assert.throws(() => d.setBlockFixed(0, true));
 assert.throws(() => d.emptyAccumulator(1));
 assert.throws(() => d.nodeIntStateGather(0, sentinel(4097), 0, sentinel(12)));
 assert.throws(() => p.setAcceleration(0, [1, 1, 1]));
+assert.throws(() => d.readArchive(archives[1]));
+assert.throws(() => d.readArchive(archives[3], "other"));
+assert.throws(() => d.readArchive(" ".repeat(65537)));
+assert.throws(() => d.archiveJSON(""));
 assert.deepEqual(d.state(), before);
 for (let i = 1; i < 64; i++) d.addAccumulator();
 assert.throws(() => d.addAccumulator());

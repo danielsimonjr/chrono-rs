@@ -20,7 +20,14 @@
 //! and returns `None` with the vectors and the node unchanged otherwise.
 
 use crate::math::Vec3;
-use crate::variables::Variables;
+use crate::variables::{archive_number, Variables};
+use crate::vehicle_json::Object;
+
+const VECTOR: &str = "_version_N6chrono9ChVector3IdEE";
+const NODE_BASE: &str = "_version_N6chrono10ChNodeBaseE";
+const NODE_XYZ: &str = "_version_N6chrono9ChNodeXYZE";
+// The longest archive text that a node reads.
+const MAX_ARCHIVE: usize = 1 << 16;
 
 /// The C++ class of a [`FeaNode`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -904,10 +911,7 @@ impl FeaNode {
         for p in proxies {
             let var = &mut self.variables[p];
             let mut force = var.force().to_vec();
-            if var
-                .add_mass_times(&mut force, var.state())
-                .is_ok()
-            {
+            if var.add_mass_times(&mut force, var.state()).is_ok() {
                 let done = var.set_force(&force);
                 debug_assert!(done.is_ok());
             }
@@ -1013,5 +1017,172 @@ impl FeaNode {
         } else {
             Vec3::ZERO
         }
+    }
+
+    // The class versions of ArchiveOut, outermost first, and the names of the archived vectors: the value, rate
+    // and acceleration of each block, with the reference position and force after the position block.
+    fn archive_layout(&self) -> (Vec<&'static str>, Vec<&'static str>) {
+        let classes = [
+            "_version_N6chrono3fea12ChNodeFEAxyzE",
+            "_version_N6chrono3fea13ChNodeFEAxyzDE",
+            "_version_N6chrono3fea14ChNodeFEAxyzDDE",
+            "_version_N6chrono3fea15ChNodeFEAxyzDDDE",
+        ];
+        match self.kind {
+            NodeKind::XyzP => (
+                vec!["_version_N6chrono3fea13ChNodeFEAxyzPE", NODE_BASE],
+                vec![],
+            ),
+            NodeKind::Curv => (
+                vec!["_version_N6chrono3fea13ChNodeFEAcurvE", NODE_BASE],
+                vec![
+                    "m_rxx",
+                    "m_ryy",
+                    "m_rzz",
+                    "m_rxx_dt",
+                    "m_ryy_dt",
+                    "m_rzz_dt",
+                    "m_rxx_dtdt",
+                    "m_ryy_dtdt",
+                    "m_rzz_dtdt",
+                ],
+            ),
+            _ => {
+                let nb = self.blocks.len();
+                let mut versions: Vec<&str> = classes[..nb].iter().rev().copied().collect();
+                versions.extend([NODE_BASE, NODE_XYZ]);
+                let names = [
+                    ["pos", "pos_dt", "pos_dtdt"],
+                    ["D", "D_dt", "D_dtdt"],
+                    ["DD", "DD_dt", "DD_dtdt"],
+                    ["DDD", "DDD_dt", "DDD_dtdt"],
+                ];
+                let mut fields = names[0].to_vec();
+                fields.extend(["X0", "Force"]);
+                for n in &names[1..nb] {
+                    fields.extend(n);
+                }
+                (versions, fields)
+            }
+        }
+    }
+
+    // The archived vectors in the order of archive_layout.
+    fn archive_vectors(&self) -> Vec<Vec3> {
+        let b = &self.blocks;
+        match self.kind {
+            NodeKind::XyzP => vec![],
+            NodeKind::Curv => {
+                let mut v: Vec<Vec3> = b.iter().map(|x| x.value).collect();
+                v.extend(b.iter().map(|x| x.dt));
+                v.extend(b.iter().map(|x| x.dtdt));
+                v
+            }
+            _ => {
+                let mut v = vec![b[0].value, b[0].dt, b[0].dtdt, self.x0, self.force];
+                for x in &b[1..] {
+                    v.extend([x.value, x.dt, x.dtdt]);
+                }
+                v
+            }
+        }
+    }
+
+    /// `ArchiveOut` in a `ChArchiveOutJSON` under `name`, as compact text with sorted keys (compare with
+    /// [`crate::variables::canonical_archive`] of the C++ text): the class versions, then for a position node the
+    /// position, its rates, the reference position, the force and the slopes with their rates; for the field node the
+    /// field, its rate and the load; for the curvature node the three curvatures with their rates. The proxies, the
+    /// masses and the fixed flags are not archived, as in C++. `None` for an empty name or one above 64 bytes.
+    pub fn archive_json(&self, name: &str) -> Option<String> {
+        (!name.is_empty() && name.len() <= 64).then_some(())?;
+        let (versions, fields) = self.archive_layout();
+        let mut record = Object::archive_components([]);
+        for v in versions {
+            record.insert_integer(v, 0);
+        }
+        for (i, (key, v)) in fields.iter().zip(self.archive_vectors()).enumerate() {
+            let mut o = Object::archive_components([]);
+            archive_number(&mut o, "x", v.x);
+            archive_number(&mut o, "y", v.y);
+            archive_number(&mut o, "z", v.z);
+            if i == 0 {
+                o.insert_integer(VECTOR, 0);
+            }
+            record.insert_object(key, o);
+        }
+        if self.kind == NodeKind::XyzP {
+            archive_number(&mut record, "P", self.blocks[0].value.x);
+            archive_number(&mut record, "P_dt", self.blocks[0].dt.x);
+            archive_number(&mut record, "F", self.force.x);
+        }
+        Object::archive_record([(name, record)]).to_archive()
+    }
+
+    /// `ArchiveIn` from the JSON text of `ChArchiveOutJSON` (or of [`Self::archive_json`]) under `name`: the fields of
+    /// [`Self::archive_json`] for the kind of this node. Refused, with the node unchanged, for text above 64 KiB, other
+    /// keys, other versions or numbers that are not finite.
+    pub fn read_archive(&mut self, text: &str, name: &str) -> Option<()> {
+        (text.len() <= MAX_ARCHIVE).then_some(())?;
+        let root = Object::parse_archive(text)?;
+        let record = root.object(name).filter(|_| root.only_keys(&[name]))?;
+        let (versions, fields) = self.archive_layout();
+        let scalars: &[&str] = if self.kind == NodeKind::XyzP {
+            &["P", "P_dt", "F"]
+        } else {
+            &[]
+        };
+        let keys: Vec<&str> = versions
+            .iter()
+            .chain(&fields)
+            .chain(scalars)
+            .copied()
+            .collect();
+        (record.only_keys(&keys) && keys.iter().all(|k| record.contains(k))).then_some(())?;
+        versions
+            .iter()
+            .all(|v| record.id(v) == Some(0))
+            .then_some(())?;
+        let mut vectors = Vec::new();
+        for (i, key) in fields.iter().enumerate() {
+            let o = record.object(key)?;
+            let allowed: &[&str] = if i == 0 {
+                &["x", "y", "z", VECTOR]
+            } else {
+                &["x", "y", "z"]
+            };
+            (o.only_keys(allowed) && (i != 0 || o.id(VECTOR) == Some(0))).then_some(())?;
+            vectors.push(finite(Vec3::new(
+                o.number("x")?,
+                o.number("y")?,
+                o.number("z")?,
+            ))?);
+        }
+        let numbers: Vec<f64> = scalars
+            .iter()
+            .map(|k| record.number(k))
+            .collect::<Option<_>>()?;
+        numbers.iter().all(|x| x.is_finite()).then_some(())?;
+        match self.kind {
+            NodeKind::XyzP => {
+                self.blocks[0].value.x = numbers[0];
+                self.blocks[0].dt.x = numbers[1];
+                self.force.x = numbers[2];
+            }
+            NodeKind::Curv => {
+                for (k, b) in self.blocks.iter_mut().enumerate() {
+                    (b.value, b.dt, b.dtdt) = (vectors[k], vectors[3 + k], vectors[6 + k]);
+                }
+            }
+            _ => {
+                let b = &mut self.blocks;
+                (b[0].value, b[0].dt, b[0].dtdt) = (vectors[0], vectors[1], vectors[2]);
+                (self.x0, self.force) = (vectors[3], vectors[4]);
+                for (k, x) in b.iter_mut().enumerate().skip(1) {
+                    let i = 5 + 3 * (k - 1);
+                    (x.value, x.dt, x.dtdt) = (vectors[i], vectors[i + 1], vectors[i + 2]);
+                }
+            }
+        }
+        Some(())
     }
 }

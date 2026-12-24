@@ -183,6 +183,7 @@ node.nodeIntStateGather(2, Array(11).fill(0), 1, Array(10).fill(0)); // position
 
 - The hooks of a slope act only while that slope is free and always at the offset of its block, so a fixed first slope leaves a hole in the vectors until `setupInitial` frees it; the replay of `fea-nodes.csv` checks this against the compiled classes natively and in Wasm with no difference.
 - `setCompiledQuirks(true)` keeps the one inconsistency of the C++: `ChNodeFEAxyzDDD::NodeIntStateScatterAcceleration` writes the acceleration of a fixed third slope.
+- `archiveJSON(name)` and `readArchive(text, name)` write and read the ChArchiveOutJSON record of the node (keys sorted, compact); the replay compares them with the archives of the compiled classes.
 - A hook that would reach past an array throws and leaves the node unchanged. One instance holds at most 4096 nodes, a vector at most 4096 entries and a node at most 64 force accumulators.
 
 ### Mass-independent smooth contact

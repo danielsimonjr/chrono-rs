@@ -4,6 +4,16 @@
 //! operation code, the arguments and the outputs of the compiled class.
 use chrono_rs::fea::elements::{node::MAX_ACCUMULATORS, FeaNode, NodeKind};
 use chrono_rs::math::Vec3;
+use chrono_rs::variables::canonical_archive;
+
+const ARCHIVES: [&str; 6] = [
+    include_str!("fea-nodes-0.json"),
+    include_str!("fea-nodes-1.json"),
+    include_str!("fea-nodes-2.json"),
+    include_str!("fea-nodes-3.json"),
+    include_str!("fea-nodes-4.json"),
+    include_str!("fea-nodes-5.json"),
+];
 
 // Every value is a copy, a sum or a product of two or three inputs, in the
 // C++ order: 1e-13 absolute is far below any change of the script.
@@ -276,6 +286,21 @@ fn run(n: &mut FeaNode, op: u32, a: &[f64]) -> Vec<f64> {
             n.load_internal_state(&saved).unwrap();
             assert!(n.load_internal_state(&[1.]).is_none());
         }
+        45 => {
+            // The archive of the compiled class at this point of the script.
+            let cpp = ARCHIVES[n.kind() as usize];
+            assert_eq!(n.archive_json("node"), canonical_archive(cpp));
+            if let Some(out) = std::env::var_os("CHRONO_FEA_NODES_EXPORT") {
+                let path = std::path::Path::new(&out)
+                    .join(format!("fea-nodes-{}.json", n.kind() as usize));
+                std::fs::write(path, n.archive_json("node").unwrap()).unwrap();
+            }
+            let saved = n.clone();
+            run(n, 21, &[0., 9., 9., 9.]);
+            run(n, 22, &[0., 9., 9., 9.]);
+            n.read_archive(cpp, "node").unwrap();
+            assert_eq!(n, &saved);
+        }
         _ => panic!("unknown operation {op}"),
     }
     if o.is_empty() && op != 36 {
@@ -414,4 +439,34 @@ fn a_fixed_third_gradient_keeps_its_acceleration_by_default() {
     assert!(n.node_int_state_scatter_acceleration(0, &a[..9]).is_none());
     n.node_int_state_scatter_acceleration(0, &a).unwrap();
     assert_eq!(n.acceleration(3), Some(Vec3::new(9., 10., 11.)));
+}
+
+#[test]
+fn archives_round_trip_and_reject_foreign_records() {
+    for (kind, text) in ARCHIVES.into_iter().enumerate() {
+        let mut node = nodes().swap_remove(kind);
+        node.read_archive(text, "node").unwrap();
+        let own = node.archive_json("other").unwrap();
+        let mut copy = nodes().swap_remove(kind);
+        copy.read_archive(&own, "other").unwrap();
+        assert_eq!(copy.archive_json("node"), node.archive_json("node"));
+        let before = copy.clone();
+        assert!(copy.read_archive(text, "nodes").is_none());
+        assert!(copy
+            .read_archive(
+                &text.replace("\"node\"", "\"node\", \"x\": 1, \"y\""),
+                "node"
+            )
+            .is_none());
+        assert!(copy
+            .read_archive(&text.replacen(": 0,", ": 1,", 1), "node")
+            .is_none());
+        // A record of another node class.
+        assert!(copy
+            .read_archive(ARCHIVES[(kind + 1) % 6], "node")
+            .is_none());
+        assert!(copy.archive_json("").is_none());
+        assert!(copy.read_archive(&" ".repeat(70_000), "node").is_none());
+        assert_eq!(copy, before);
+    }
 }

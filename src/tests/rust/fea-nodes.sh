@@ -21,7 +21,10 @@ cat > "$out/nodes.cpp" <<'CPP'
 #include "chrono/fea/ChNodeFEAcurv.h"
 #include "chrono/fea/ChNodeFEAxyzDDD.h"
 #include "chrono/fea/ChNodeFEAxyzP.h"
+#include "chrono/serialization/ChArchiveJSON.h"
 #include "chrono/solver/ChSystemDescriptor.h"
+#include <fstream>
+#include <string>
 
 using namespace chrono;
 using namespace chrono::fea;
@@ -64,6 +67,9 @@ struct Node {
     virtual ChLoadableUVW* Loadable() { return nullptr; }
     virtual void LoadableVariables(std::vector<ChVariables*>& v) {}
     virtual std::vector<double> Accumulators(int op, const Args& a) { return {}; }
+    // ChArchiveOutJSON of the node object under the name "node".
+    virtual void Archive(std::ostream& out) = 0;
+    virtual void Restore(std::istream& in) = 0;
 };
 
 template <class T>
@@ -148,6 +154,14 @@ struct Slope : public Node {
         if constexpr (std::is_base_of<ChNodeFEAxyzDD, T>::value) if (k == 2) n->SetSlope2Fixed(b);
         if constexpr (std::is_base_of<ChNodeFEAxyzDDD, T>::value) if (k == 3) n->SetSlope3Fixed(b);
     }
+    void Archive(std::ostream& out) override {
+        ChArchiveOutJSON archive(out);
+        archive << CHNVP(*n, "node");
+    }
+    void Restore(std::istream& in) override {
+        ChArchiveInJSON archive(in);
+        archive >> CHNVP(*n, "node");
+    }
     void SetMass(double m) override { n->SetMass(m); }
     void SetBlockMass(int k, const Args& a, size_t i) override {
         auto& m = static_cast<ChVariablesGenericDiagonalMass*>(Var(k))->GetMassDiagonal();
@@ -192,6 +206,14 @@ struct Field : public Node {
     void SetValue(int k, const Args& a, size_t i) override { n->SetFieldVal(a[i]); }
     void SetDt(int k, const Args& a, size_t i) override { n->SetFieldValDt(a[i]); }
     void SetDt2(int, const Args&, size_t) override {}
+    void Archive(std::ostream& out) override {
+        ChArchiveOutJSON archive(out);
+        archive << CHNVP(*n, "node");
+    }
+    void Restore(std::istream& in) override {
+        ChArchiveInJSON archive(in);
+        archive >> CHNVP(*n, "node");
+    }
     void SetBlockFixed(int, bool) override {}
     void SetMass(double m) override { n->SetMass(m); }
     void SetBlockMass(int, const Args&, size_t) override {}
@@ -233,6 +255,14 @@ struct Curvature : public Node {
         if (k == 2) n->SetCurvatureZZ_dt(V3(a, i));
     }
     void SetDt2(int k, const Args& a, size_t i) override { n->SetDt2(k, V3(a, i)); }
+    void Archive(std::ostream& out) override {
+        ChArchiveOutJSON archive(out);
+        archive << CHNVP(*n, "node");
+    }
+    void Restore(std::istream& in) override {
+        ChArchiveInJSON archive(in);
+        archive >> CHNVP(*n, "node");
+    }
     void SetBlockFixed(int, bool) override {}
     void SetMass(double m) override { n->SetMass(m); }
     void SetBlockMass(int k, const Args& a, size_t i) override {
@@ -247,6 +277,7 @@ struct Curvature : public Node {
 };
 
 std::vector<std::unique_ptr<Node>> nodes;
+std::string dir;
 
 ChVectorDynamic<> Fill(size_t n, double base, double step) {
     ChVectorDynamic<> v(n);
@@ -411,6 +442,20 @@ void Run(int c, int op, Args a) {
         }
         case 43: p.NodeSetOffsetPosLevel((unsigned)a[0]); p.NodeSetOffsetVelLevel((unsigned)a[1]); break;
         case 44: o = {(double)b.SupportsCheckpoint()}; break;
+        case 45: {
+            // Write the archive, change the node, then read the archive back.
+            const std::string path = dir + "/fea-nodes-" + std::to_string(c) + ".json";
+            {
+                std::ofstream out(path);
+                node.Archive(out);
+            }
+            Args z = {0, 9, 9, 9};
+            node.SetValue(0, z, 1);
+            node.SetDt(0, z, 1);
+            std::ifstream in(path);
+            node.Restore(in);
+            break;
+        }
     }
     if (op != 0 && o.empty() && op != 36) o = node.Dump();
     if (op == 0) o = node.Dump();
@@ -462,7 +507,9 @@ void Hooks(int c, int n, double s) {
     Run(c, 42, {});
 }
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc != 2) return 1;
+    dir = argv[1];
     std::cout << std::setprecision(17);
     nodes.emplace_back(new Slope<ChNodeFEAxyz>(std::make_shared<ChNodeFEAxyz>(ChVector3d(1, 2, 3)), 1));
     nodes.emplace_back(new Slope<ChNodeFEAxyzD>(
@@ -493,6 +540,7 @@ int main() {
         Run(c, 27, {4, -5, 6});
         Run(c, 43, {(double)(5 + c), (double)(4 + c)});
         Hooks(c, n, 1);
+        Run(c, 45, {});
         if (c < 4) {
             // Accumulated forces, loads and the slope locks.
             Run(c, 36, {});
@@ -552,4 +600,5 @@ int main() {
 CPP
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -I"$root/src" -I"$build" -isystem "$eigen" "$out/nodes.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$out/nodes"
-"$out/nodes" > "$out/cpp.csv"
+"$out/nodes" "$out" > "$out/cpp.csv"
+sed -i 's/[[:space:]]*$//' "$out"/fea-nodes-?.json

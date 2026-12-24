@@ -16351,6 +16351,21 @@ export async function createFeaNodes(source) {
                 // SaveInternalState and LoadInternalState: the values beyond the state vectors.
                 saveInternalState: () => op(69).slice(1),
                 loadInternalState: values => done(70, seq(values)),
+                // ArchiveOut as JSON (keys sorted, compact) under `name`, and ArchiveIn of C++ or own JSON text.
+                archiveJSON(name = "node") {
+                    check(typeof name === "string" && name.length > 0 && name.length <= 64);
+                    writeText(wasm, name);
+                    const n = wasm.fea_node_archive(handle);
+                    check(n > 0);
+                    return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, n));
+                },
+                readArchive(text, name = "node") {
+                    check(typeof name === "string" && name.length > 0 && name.length <= 64);
+                    check(typeof text === "string" && text.length > 0 && text.length <= 65536);
+                    const bytes = new TextEncoder().encode(name);
+                    writeText(wasm, name + text);
+                    check(wasm.fea_node_read_archive(handle, bytes.length));
+                },
             };
         },
         clear: () => wasm.fea_node_clear(),

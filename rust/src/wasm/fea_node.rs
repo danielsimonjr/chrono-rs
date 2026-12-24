@@ -4,7 +4,7 @@
 //! and leaves its outputs in `output_buffer`, returning their count (0 for a
 //! rejected call, which changes nothing). Vectors are passed as a length
 //! followed by the entries.
-use super::geometry::{index, Input};
+use super::geometry::{index, Input, INPUT};
 use crate::fea::elements::{FeaNode, NodeKind};
 use crate::math::Vec3;
 use std::cell::RefCell;
@@ -417,5 +417,45 @@ pub extern "C" fn fea_node_op(handle: u32, op: u32) -> usize {
             *node = trial;
         }
         count
+    })
+}
+
+/// `ArchiveOut` of node `handle`: INPUT holds the record name (1 to 64 bytes) and is replaced by the JSON text (keys
+/// sorted, compact). Returns the text length, 0 for a missing node or a bad name.
+#[no_mangle]
+pub extern "C" fn fea_node_archive(handle: u32) -> usize {
+    INPUT.with_borrow_mut(|text| {
+        let Ok(name) = std::str::from_utf8(text) else {
+            return 0;
+        };
+        let json = NODES.with_borrow(|nodes| nodes.get(handle as usize)?.archive_json(name));
+        let Some(json) = json else {
+            return 0;
+        };
+        *text = json.into_bytes();
+        text.len()
+    })
+}
+
+/// `ArchiveIn` of node `handle`: INPUT holds the record name of `name_len` bytes (1 to 64), then the JSON text (at most
+/// 64 KiB). A rejected text leaves the node unchanged.
+#[no_mangle]
+pub extern "C" fn fea_node_read_archive(handle: u32, name_len: usize) -> bool {
+    INPUT.with_borrow(|bytes| {
+        if !(1..=64).contains(&name_len) || bytes.len() <= name_len || bytes.len() > (1 << 16) + 64
+        {
+            return false;
+        }
+        let (Ok(name), Ok(text)) = (
+            std::str::from_utf8(&bytes[..name_len]),
+            std::str::from_utf8(&bytes[name_len..]),
+        ) else {
+            return false;
+        };
+        NODES.with_borrow_mut(|nodes| {
+            nodes
+                .get_mut(handle as usize)
+                .is_some_and(|n| n.read_archive(text, name).is_some())
+        })
     })
 }
