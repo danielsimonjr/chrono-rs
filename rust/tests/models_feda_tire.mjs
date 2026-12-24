@@ -1,6 +1,6 @@
 // FEDA_Pac02Tire through Wasm against the compiled class: the same CSVs and rules as models_feda_tire.rs.
 // Generator: src/tests/rust/models-feda-tire.sh. The file of each pressure comes from fedaPac02File, the
-// description from fedaPac02Json; the 70 psi file, on which the compiled class throws, is refused.
+// description from fedaPac02Json; the 70 psi file, on which the compiled class throws, is refused with compiledQuirks.
 // Sweep: every column from the documented port, the force and moment of the rows with camber (from step 108)
 // from the port as compiled; in the 16 rows of each variant where the C++ forces are NaN, the documented
 // force is finite and the compiled port refuses the wrench and the step.
@@ -82,12 +82,16 @@ for (const [variant, pressure] of pressures.entries()) {
     assert.ok(gaps[0] > 30 && gaps[1] >= 14, String(gaps));
 }
 
-// The file of each pressure; -1 where the compiled class throws (70 psi file), which the port refuses too.
+// The file of each pressure; -1 where the compiled class throws (70 psi file), which the port as compiled refuses
+// too; the documented port skips the blank line of that file and builds the tire.
 const levels = await table("models-feda-tire-pressure.csv");
 assert.equal(levels.length, 16);
 for (const [pressure, index] of levels) {
     assert.equal(models.fedaPac02File(pressure), index < 0 ? 2 : index, String(pressure));
-    if (index < 0) await assert.rejects(mount(pressure, true));
+    if (index < 0) {
+        await assert.rejects(mount(pressure, true));
+        await mount(pressure, false);
+    }
 }
 assert.throws(() => models.fedaPac02File(NaN));
 assert.throws(() => models.fedaPac02Json(Infinity));

@@ -6,8 +6,8 @@
 //! pressure, at the three thresholds and the next double on each side; -1
 //! where the compiled class throws (the 70 psi file, whose
 //! `[DEFLECTION_LOAD_CURVE]` ends with a blank line that
-//! ChPac02Tire.cpp:1451-1478 passes to std::stod). The port reader refuses the
-//! same file.
+//! ChPac02Tire.cpp:1451-1478 passes to std::stod). The port as compiled
+//! refuses the same file; the documented port skips the blank line.
 //!
 //! models-feda-tire.csv: the sweep of the class with the 40, 60 and 95 psi
 //! files (variants 0 to 2). The friction ellipsis of ChPac02Tire.cpp:256-269
@@ -190,10 +190,13 @@ fn feda_pac02_files_follow_the_pressure() {
     for row in &rows {
         let (pressure, index) = (row[0], row[1]);
         if index < 0. {
-            // The compiled class throws in Initialize: the port refuses the 70 psi file in both modes.
+            // The compiled class throws in Initialize: the port as compiled refuses the 70 psi file, the
+            // documented port skips its blank line.
             throws += 1;
             assert_eq!(feda::pac02_file(pressure), Some(2), "{pressure}");
-            assert!(tire(pressure, false).is_none() && tire(pressure, true).is_none());
+            assert!(tire(pressure, true).is_none(), "{pressure}");
+            let t = tire(pressure, false).unwrap();
+            assert_eq!((t.mass, t.inertia), (55.4, Vec3::new(6.39, 11.31, 6.39)));
         } else {
             assert_eq!(
                 feda::pac02_file(pressure),
@@ -211,4 +214,30 @@ fn feda_pac02_files_follow_the_pressure() {
         feda::pac02_json(0.).unwrap(),
         vehicle_models::json("FEDA_Pac02Tire").unwrap()
     );
+}
+
+/// ChPac02Tire::LoadVerticalTable (ChPac02Tire.cpp:1451-1478) skips comment
+/// lines and passes every other line of `[DEFLECTION_LOAD_CURVE]` to
+/// `std::stod`, which throws on the blank last line of the 70 psi file. The
+/// documented port skips a blank line: the tire equals the one read from the
+/// same file without that line, whose load curve has the four data rows.
+/// With `compiled_quirks` the port refuses the file, as the class throws.
+#[test]
+fn blank_line_of_the_load_curve_is_skipped_unless_compiled() {
+    let file = feda::PAC02_TIR[2];
+    let text = vehicle_models::tir(file).unwrap();
+    let blank = "0.044635983\t30091.32229\r\n\r\n";
+    assert_eq!(text.matches(blank).count(), 1);
+    let without = text.replace(blank, "0.044635983\t30091.32229\r\n");
+    let read = |text: &str, compiled_quirks: bool| {
+        Pac02Tire::from_json_with(
+            &feda::pac02_json(0.).unwrap(),
+            compiled_quirks,
+            |_: &str| Some(text.to_owned()),
+        )
+    };
+    let documented = read(text, false).unwrap();
+    assert_eq!(Some(documented), read(&without, false));
+    assert!(read(text, true).is_none());
+    assert!(read(&without, true).is_some());
 }
