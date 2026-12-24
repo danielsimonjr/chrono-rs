@@ -6,8 +6,17 @@ Scope: the audit rows of `src/chrono_models/vehicle/m113` and `src/chrono_models
 
 | Folder | Before | After |
 | --- | ---: | ---: |
-| m113 (with its subfolders) | 138 | 45 |
-| marder (with its subfolders) | 84 | 9 |
+| m113 (with its subfolders) | 138 | 47 |
+| marder (with its subfolders) | 84 | 11 |
+
+The counts are those of the lane branch at cdc1f733. After 455c3bc3, a review on the lane branch added six commits (de34a148 to cdc1f733):
+
+- It corrected the README: `Initialize` installs the chassis, both track assemblies and their sprocket axle shafts. It names the driveline, brakes and powertrain classes but does not install them.
+- It reopened the `Initialize` rows of both wrappers, and the JS cell of the constructor that takes a system.
+- It added four replay cases and the system settings.
+- It took the solver iterations from `VEHICLE_BB_ITERATIONS`.
+
+With those, 45 and 9 open rows became 47 and 11.
 
 ## What was ported, with fixtures
 
@@ -15,7 +24,7 @@ Scope: the audit rows of `src/chrono_models/vehicle/m113` and `src/chrono_models
 | --- | --- | --- | --- |
 | Destructors of the 59 M113 and Marder classes | n/a: destructor | — | — |
 | `vehicle_models::tracked`: `vehicle_side`, `mesh_file`, `guide_pin_type`, `tread_mesh_name`, `arm_bushing_data`, `part_visuals` (GetVehicleSide, GetMeshFile, GetType, GetTreadVisualizationMeshName, getArmBushingData, AddVisualizationAssets of the sprockets, idler and road wheels, rollers, band shoes); Wasm `vehicle_model_get` kinds 8 to 12; JS `trackedPart`, `trackedPartVisuals` | `models-tracked-visual.csv` (`models-tracked-visual.sh`, which also writes `vehicle_models/tracked-visual.tsv`) | 128 rows: 92 shapes, 24 mesh files, 4 gear meshes | radii within 1e-15 (exact) / exact; counts, types, names exact |
-| `vehicle_models::tracked_model::TrackedModel` (the wrappers `m113::M113` and `marder::Marder`: constructors, every setter, `CreateTrack`, `Initialize`, `GetSystem`, `GetVehicle`, `GetChassis`, `GetChassisBody`, `GetDriveline`; `CreateTrack` of `M113_Vehicle` and `Marder_Vehicle`); Wasm `vehicle_model_tracked`; JS `trackedModel` | `models-tracked-wrapper.csv` (`models-tracked-wrapper.sh`) | 266 rows: 7 option cases, 259 bodies | 2.9e-15 / 3.7e-15 (relative); classes, counts and flags exact |
+| `vehicle_models::tracked_model::TrackedModel` (the wrappers `m113::M113` and `marder::Marder`: constructors, every setter, `CreateTrack`, `Initialize` up to the chassis and track assemblies (reopened, see above), `GetSystem`, `GetVehicle`, `GetChassis`, `GetChassisBody`, `GetDriveline`; `CreateTrack` of `M113_Vehicle` and `Marder_Vehicle`); Wasm `vehicle_model_tracked`; JS `trackedModel` | `models-tracked-wrapper.csv` (`models-tracked-wrapper.sh`) | 266 rows: 7 option cases, 259 bodies | 2.9e-15 / 3.7e-15 (relative); classes, counts and flags exact |
 | `InstalledTracked::set_*_visualization_type` and `visual_shapes` (the eight `Set*VisualizationType` of each wrapper); Wasm `vehicle_model_tracked_visuals`; JS `trackedModelVisuals` | `models-tracked-wrapper-visual.csv` (`models-tracked-wrapper.sh`) | 928 rows: 818 shapes in 12 runs | sizes within 1e-12, counts and types exact (native and Wasm) |
 
 The replays fail when the code is changed: the replays were checked against a reversed initial velocity, a scaled assembly location and a visualization type given to the wrong subsystem.
@@ -38,7 +47,8 @@ The replays fail when the code is changed: the replays were checked against a re
 ## What remains open, and why
 
 m113, 45 rows:
-- `M113.h`, 12 rows:
+- `M113.h`, 14 rows:
+  - `Initialize` and the JS cell of `M113(ChSystem*)`: the driveline, brakes and powertrain are not installed (review commit b818e7d4).
   - `Synchronize` (×2), `Advance` and `LogConstraintViolations` wait for a stepped `ChTrackedVehicle` (track-rest: free runs need the compound contacts of the shoes).
   - `SetContactMethod`, `SetChassisCollisionType` and `SetSuspensionBushings` store their option, but `initialize` refuses all but the default (NSC only; no chassis contact shapes in the tables; revolute arms only). These rows are recorded as the wheeled wrapper records them.
   - The three `SetANCF*` setters: the ANCF band track is not built.
@@ -47,10 +57,10 @@ m113, 45 rows:
 - `M113_SprocketDoublePin.h` `AddVisualizationAssets`: needs `ChSprocket::CreateVisualizationMesh`.
 
 marder, 9 rows:
-- `Marder.h`, 8 rows: `Synchronize` (×2), `Advance`, `LogConstraintViolations`, `SetContactMethod`, `SetChassisCollisionType`, and the chassis and track shoe visualization setters, for the reasons above.
+- `Marder.h`, 10 rows: `Initialize` and the JS cell of `Marder(ChSystem*)` (as for the M113), `Synchronize` (×2), `Advance`, `LogConstraintViolations`, `SetContactMethod`, `SetChassisCollisionType`, and the chassis and track shoe visualization setters, for the reasons above.
 - `Marder_SprocketSinglePin.h` `AddVisualizationAssets`: needs `ChSprocket::CreateVisualizationMesh`.
 
-Item 1 of the lane is done up to `Initialize` only: the run of each wrapper (settle, throttle, steering) waits for a stepped `ChTrackedVehicle`. No such vehicle exists in port-chain, in rust-track-rest or on this branch.
+Item 1 of the lane is done up to the installed chassis and track assemblies only. The installation of the driveline, brakes and powertrain is still to do. The run of each wrapper (settle, throttle, steering) waits for a stepped `ChTrackedVehicle`. No such vehicle exists in port-chain, in rust-track-rest or on this branch.
 
 ## Reused, removed, new
 
@@ -71,7 +81,7 @@ Item 1 of the lane is done up to `Initialize` only: the run of each wrapper (set
 
 ## Commits
 
-c49def4d, a2def0f9, d0dcd9e3 (merge of rust-models-cars1), 37fd031b, 455c3bc3. Last pushed commit: 455c3bc3.
+c49def4d, a2def0f9, d0dcd9e3 (merge of rust-models-cars1), 37fd031b, 455c3bc3. Last commit of this lane: 455c3bc3. The lane branch head is cdc1f733, the review commits.
 
 ## Gates
 
