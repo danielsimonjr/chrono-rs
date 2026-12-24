@@ -8753,6 +8753,16 @@ matches 265 rows of six field types exactly, natively and through
 WebAssembly, and shows that the compiled copy constructor of
 ChNodeFEAfieldXYZ drops the reference position (`FieldNode::compiled_copy`).
 
+### Arrays of the volume builder
+
+`field::builder::Array3` and `Array2` are Ch3DArrayOfItems and
+Ch2DArrayOfItems: items in one row-major list, `at`, `resize` (which keeps
+the first items in flat order) and `list`. `flat_index3` is the layout,
+shared with the node and cell grids of `VolumeBox`. Unlike the class, `at`
+refuses an index beyond its dimension, which there reaches another item.
+In JavaScript, `evaluate` of `createFieldArray`. The
+[field-arrays](PARITY.md) replay matches 7 rows exactly.
+
 ### Field elements, faces and loadables
 
 `field::deformation::FieldElement` answers the queries of

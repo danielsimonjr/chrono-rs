@@ -1081,3 +1081,80 @@ pub extern "C" fn field_extractor_query(kind: u32, compiled_quirks: bool) -> usi
     };
     run().map_or(0, publish)
 }
+
+/// Most items of an array of field_array_query.
+const MAX_ARRAY_ITEMS: usize = 1 << 20;
+
+/// Ch3DArrayOfItems (rank 3) and Ch2DArrayOfItems (rank 2) of f64 items
+/// (field::builder::Array3 and Array2). The input holds the dimensions
+/// (rank values), the items set by at() in row-major order (their product),
+/// the dimensions of a Resize (rank values), then the count of at() queries
+/// and their indices (rank values each). The answer: the list after the
+/// items are set, its length first; the list after the resize, its length
+/// first; the item of each query (NaN out of range). Arrays above 2^20
+/// items are refused. Zero means rejected.
+#[no_mangle]
+pub extern "C" fn field_array_query(rank: u32) -> usize {
+    use crate::field::builder::{Array2, Array3};
+    let Some(v) = input(2 * MAX_ARRAY_ITEMS + 64) else {
+        return 0;
+    };
+    let run = || -> Option<Vec<f64>> {
+        let r = match rank {
+            2 | 3 => rank as usize,
+            _ => return None,
+        };
+        let mut it = v.iter();
+        let dims = (0..r).map(|_| take_index(&mut it, MAX_ARRAY_ITEMS)).collect::<Option<Vec<usize>>>()?;
+        let size = dims.iter().try_fold(1usize, |a, &d| a.checked_mul(d))?;
+        if size > MAX_ARRAY_ITEMS {
+            return None;
+        }
+        let items: Vec<f64> = (0..size).map(|_| it.next().copied()).collect::<Option<Vec<f64>>>()?;
+        let new = (0..r).map(|_| take_index(&mut it, MAX_ARRAY_ITEMS)).collect::<Option<Vec<usize>>>()?;
+        if new.iter().try_fold(1usize, |a, &d| a.checked_mul(d))? > MAX_ARRAY_ITEMS {
+            return None;
+        }
+        let q = take_index(&mut it, MAX_ARRAY_ITEMS)?;
+        let queries = (0..q)
+            .map(|_| (0..r).map(|_| take_index(&mut it, usize::MAX >> 12)).collect::<Option<Vec<usize>>>())
+            .collect::<Option<Vec<_>>>()?;
+        if it.next().is_some() {
+            return None;
+        }
+        let mut out = Vec::new();
+        if r == 3 {
+            let mut a = Array3::<f64>::new(dims[0], dims[1], dims[2])?;
+            let mut values = items.iter();
+            for i in 0..dims[0] {
+                for j in 0..dims[1] {
+                    for l in 0..dims[2] {
+                        *a.at(i, j, l)? = *values.next()?;
+                    }
+                }
+            }
+            out.push(a.list().len() as f64);
+            out.extend(a.list());
+            a.resize(new[0], new[1], new[2])?;
+            out.push(a.list().len() as f64);
+            out.extend(a.list());
+            out.extend(queries.iter().map(|ix| a.at(ix[0], ix[1], ix[2]).map_or(f64::NAN, |x| *x)));
+        } else {
+            let mut a = Array2::<f64>::new(dims[0], dims[1])?;
+            let mut values = items.iter();
+            for i in 0..dims[0] {
+                for j in 0..dims[1] {
+                    *a.at(i, j)? = *values.next()?;
+                }
+            }
+            out.push(a.list().len() as f64);
+            out.extend(a.list());
+            a.resize(new[0], new[1])?;
+            out.push(a.list().len() as f64);
+            out.extend(a.list());
+            out.extend(queries.iter().map(|ix| a.at(ix[0], ix[1]).map_or(f64::NAN, |x| *x)));
+        }
+        Some(out)
+    };
+    run().map_or(0, publish)
+}

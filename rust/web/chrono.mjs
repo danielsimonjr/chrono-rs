@@ -18300,6 +18300,40 @@ export async function createFieldFrameLink(source) {
     };
 }
 
+// Ch3DArrayOfItems and Ch2DArrayOfItems of ChBuilderVolume on numbers.
+// evaluate(dims, item, resizeTo, queries) makes an array of dims ([n, m, k]
+// or [n, m]), sets each item at(...index) = item(...index) in row-major
+// order, resizes it and returns {list (after the items are set), resized
+// (the list after Resize), at (the item of each query index, null out of
+// range)}.
+export async function createFieldArray(source) {
+    const wasm = await instantiate(source);
+    const index = v => (check(Number.isInteger(v) && v >= 0, "index"), v);
+    return {
+        evaluate(dims, item, resizeTo, queries = []) {
+            check(Array.isArray(dims) && (dims.length === 2 || dims.length === 3) && resizeTo?.length === dims.length
+                && typeof item === "function" && Array.isArray(queries), "array");
+            const size = dims.map(index).reduce((a, b) => a * b, 1);
+            check(size <= 1 << 20, "array size");
+            const items = [];
+            const visit = (prefix, d) => {
+                if (d === dims.length) items.push(item(...prefix));
+                else for (let i = 0; i < dims[d]; ++i) visit([...prefix, i], d + 1);
+            };
+            visit([], 0);
+            check(items.every(x => typeof x === "number"), "items");
+            const values = [...dims, ...items, ...resizeTo.map(index), queries.length,
+                ...queries.flatMap(q => (check(q?.length === dims.length, "query"), q.map(index)))];
+            writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+            const d = geometryResult(wasm, wasm.field_array_query(dims.length));
+            const n = d[0], list = Array.from(d.slice(1, 1 + n));
+            const m = d[1 + n], resized = Array.from(d.slice(2 + n, 2 + n + m));
+            const at = Array.from(d.slice(2 + n + m)).map(x => (Number.isNaN(x) ? null : x));
+            return { list, resized, at };
+        },
+    };
+}
+
 // ChContactForcePhysicalSMC: the mass-independent Hooke or Hertz contact force. The composite coefficients are
 // rounded to float as in ChContactMaterialCompositeSMC. evaluate returns the force [x, y, z] in N on object 2, or
 // throws with the C++ reason ("mu_eff", "kn", "gn", "kt", "gt", "unsupported") or "not finite".
