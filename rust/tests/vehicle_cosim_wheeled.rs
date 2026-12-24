@@ -790,9 +790,12 @@ struct RestartCase {
     restarts: Vec<Vec<f64>>,
 }
 
+/// One run of the restart table while it is read: its name, its header, its S rows and its X rows.
+type RestartRows = (String, Vec<f64>, Vec<Vec<f64>>, Vec<Vec<f64>>);
+
 fn restart_cases() -> Vec<RestartCase> {
     let main = cases().swap_remove(1);
-    let mut out: Vec<(String, Vec<f64>, Vec<Vec<f64>>, Vec<Vec<f64>>)> = Vec::new();
+    let mut out: Vec<RestartRows> = Vec::new();
     for line in RESTART_TABLE.lines() {
         let (kind, rest) = line.split_once(',').unwrap();
         let numbers = || {
