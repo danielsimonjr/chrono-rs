@@ -11262,8 +11262,9 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             return installVehicle(manifestJson, parts, options, "shaft");
         },
         // ChWheeledVehicle stepped by Synchronize and Advance: a WheeledVehicle manifest with 2WD or 4WD shaft
-        // driveline and hub brakes, and optionally the texts of an EngineShafts and a shafts transmission file for
-        // a ChPowertrainAssembly. One such vehicle exists in a world: a second one is refused until reset() or a
+        // driveline and hub brakes, and optionally the texts of an engine and a transmission file for a
+        // ChPowertrainAssembly: EngineShafts with a shafts transmission, or EngineSimple or EngineSimpleMap with
+        // AutomaticTransmissionSimpleMap or AutomaticTransmissionSimpleCVT (simplePowertrain() reads its queries). One such vehicle exists in a world: a second one is refused until reset() or a
         // restore of a checkpoint without the vehicle removes the first. checkpoint() saves the drive mode, the
         // parking brake, the chassis loads and the disconnect with the scene, and restore() takes them back.
         // Fit tires on the bare rims with fitTMeasy and setTireForceLag before the first step.
@@ -11283,7 +11284,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
             }
             writeText(wasm, fields.join("\0"));
             const size = wasm.wheeled_sync_add(...motion);
-            check(size === 12);
+            check(size === 13);
             const data = Array.from(geometryResult(wasm, size));
             counts.bodies = data[0];
             return {
@@ -11292,6 +11293,8 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                 brakes: data.slice(6, 10),
                 actuator: data[10],
                 powertrain: data[11] === 1,
+                // The driveshaft of the driveline (GetDriveshaft), a shaft of system.train.
+                driveshaft: data[12],
                 // Driver inputs as ChDriver clamps them; NaN is rejected.
                 synchronize({ steering = 0, throttle = 0, braking = 0, clutch = 0 } = {}) {
                     check(wasm.wheeled_sync_synchronize(steering, throttle, braking, clutch));
@@ -11415,6 +11418,26 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
                         gear: v[12], engineSpeed: v[13], motorshaftSpeed: v[14], driveshaftSpeed: v[15],
                         outputTorque: v[16], mass: v[17],
                     };
+                },
+                // The simple engine and transmission after the last synchronize: gear, engine GetMotorSpeed (rad/s)
+                // and GetOutputMotorshaftTorque (N m), transmission GetOutputMotorshaftSpeed (rad/s) and
+                // GetOutputDriveshaftTorque (N m), and the gear ratio; null for a shaft powertrain or none.
+                simplePowertrain() {
+                    const size = wasm.wheeled_sync_simple_powertrain();
+                    if (size === 0) return null;
+                    check(size === 6);
+                    const v = Array.from(geometryResult(wasm, size));
+                    return {
+                        gear: v[0], motorSpeed: v[1], motorTorque: v[2], motorshaftSpeed: v[3],
+                        driveshaftTorque: v[4], gearRatio: v[5],
+                    };
+                },
+                // Set the state of the simple powertrain as a checkpoint restores it, with the fields that
+                // simplePowertrain() returns (gearRatio only for a CVT); the next synchronize continues from it.
+                setSimplePowertrainState({ gear, motorSpeed, motorTorque, motorshaftSpeed, driveshaftTorque, gearRatio = 1 }) {
+                    check(Number.isInteger(gear));
+                    check(wasm.wheeled_sync_simple_powertrain_state(gear, motorSpeed, motorTorque, motorshaftSpeed,
+                        driveshaftTorque, gearRatio));
                 },
             };
         },
