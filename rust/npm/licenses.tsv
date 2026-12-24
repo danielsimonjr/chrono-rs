@@ -1,0 +1,17 @@
+# Each file of the npm package, by name pattern (* is any text without a slash), with the sources it is made from
+# and their SPDX licenses. rust/npm/tests/licenses.mjs fails for a packed file without a row and for a source
+# notice of rust/src that no row names. The union of the license column is the license expression of package.json.
+pattern	sources	licenses
+chrono_rs.wasm	rust/src: the port of Project Chrono	BSD-3-Clause
+chrono_rs.wasm	rust/src/geometry/intersection.rs: libccd (rust/libccd-LICENSE)	BSD-3-Clause
+chrono_rs.wasm	rust/src/tdpf.rs and rust/src/tdpf: SEA-Stack (rust/seastack-LICENSE)	MIT
+chrono_rs.wasm	rust/src/surface/import.rs: tinyobjloader (rust/tinyobjloader-LICENSE)	MIT
+chrono_rs.wasm	rust/src/geometry: Bullet, Stan Melax convex hull, ODE box-box (rust/zlib-NOTICES)	Zlib
+chrono_rs.wasm	rust/src/linear/ordered.rs: Eigen sparse QR and COLAMD (rust/MPL-2.0.txt, source in LICENSE)	MPL-2.0
+LICENSE	LICENSE, rust/libccd-LICENSE, rust/seastack-LICENSE, rust/tinyobjloader-LICENSE, rust/zlib-NOTICES, rust/MPL-2.0.txt, rust/src/linear/ordered.rs	BSD-3-Clause AND MIT AND Zlib AND MPL-2.0
+*-shader.mjs	rust/web: WGSL kernels of rust/gpu/shaders	BSD-3-Clause
+*.mjs	rust/web and rust/npm: JavaScript of the port	BSD-3-Clause
+*.d.ts	rust/npm/types.mjs from rust/web, rust/npm/load.d.ts	BSD-3-Clause
+package.json	rust/npm/package.template.json and rust/Cargo.toml	BSD-3-Clause
+README.md	rust/npm/README.md	BSD-3-Clause
+CHANGELOG.md	rust/npm/CHANGELOG.md	BSD-3-Clause

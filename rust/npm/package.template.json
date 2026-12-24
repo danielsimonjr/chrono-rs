@@ -9,7 +9,7 @@
     "url": "git+https://github.com/danielsimonjr/chrono-rs.git",
     "directory": "rust/npm"
   },
-  "license": "BSD-3-Clause AND MIT AND MPL-2.0",
+  "license": "BSD-3-Clause AND MIT AND MPL-2.0 AND Zlib",
   "type": "module",
   "types": "./index.d.ts",
   "exports": {
