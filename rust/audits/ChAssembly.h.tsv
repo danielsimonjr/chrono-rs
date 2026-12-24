@@ -13,9 +13,9 @@ AddOtherPhysicsItem()	76	missing	missing	missing
 Add()	83	missing	missing	missing
 AddBatch()	88	missing	missing	missing
 FlushBatch()	92	missing	missing	missing
-RemoveBody()	100	missing	missing	missing
+RemoveBody()	100	rust/src/physics/remove.rs System::remove_body	removeBody	rust/tests/core_remove.rs + rust/tests/core_remove.mjs — The index stays reserved; a body that an item of the system uses is refused.
 RemoveShaft()	102	missing	missing	missing
-RemoveLink()	104	missing	missing	missing
+RemoveLink()	104	rust/src/physics/remove.rs System::remove_joint, remove_spring, remove_torsion	removeJoint, removeSpring, removeTorsion	rust/tests/core_remove.rs + rust/tests/core_remove.mjs — One function per kind of link.
 RemoveMesh()	107	missing	missing	missing
 RemoveOtherPhysicsItem()	110	missing	missing	missing
 Remove()	112	missing	missing	missing
@@ -38,15 +38,15 @@ SearchOtherPhysicsItem()	153	missing	missing	missing
 SearchMarker()	155	missing	missing	missing
 SearchMarker()	157	missing	missing	missing
 Search()	159	missing	missing	missing
-GetNumBodies()	164	rust/src/chrono_archive.rs SystemArchive::body_ids().len()	bodyIds.length	rust/tests/archive_free.rs + rust/tests/archive_free.mjs — Total archived body count, no sleep support.
-GetNumBodiesActive()	167	missing	missing	missing
-GetNumBodiesSleeping()	170	missing	missing	missing
-GetNumBodiesFixed()	173	missing	missing	missing
+GetNumBodies()	164	rust/src/physics/remove.rs System::body_counts	itemCounts	rust/tests/core_remove.rs + rust/tests/core_remove.mjs
+GetNumBodiesActive()	167	rust/src/physics/remove.rs System::body_counts	itemCounts	rust/tests/core_remove.rs + rust/tests/core_remove.mjs
+GetNumBodiesSleeping()	170	rust/src/physics/remove.rs System::body_counts	itemCounts	rust/tests/core_remove.rs + rust/tests/core_remove.mjs — The table holds no sleeping body after a step.
+GetNumBodiesFixed()	173	rust/src/physics/remove.rs System::body_counts	itemCounts	rust/tests/core_remove.rs + rust/tests/core_remove.mjs
 GetNumShafts()	176	missing	missing	missing
 GetNumShaftsSleeping()	179	missing	missing	missing
 GetNumShaftsFixed()	182	missing	missing	missing
 GetNumShaftsTotal()	185	missing	missing	missing
-GetNumLinks()	188	missing	missing	missing
+GetNumLinks()	188	rust/src/physics/remove.rs System::link_count	itemCounts	rust/tests/core_remove.rs + rust/tests/core_remove.mjs — Joints, springs and torsion links.
 GetNumLinksActive()	191	missing	missing	missing
 GetNumMeshes()	194	missing	missing	missing
 GetNumOtherPhysicsItems()	197	missing	missing	missing

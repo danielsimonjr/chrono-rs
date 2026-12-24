@@ -19,6 +19,7 @@ pub use hydraulic_implicit::{HydraulicMarkers, HydraulicWrench};
 pub use manifolds::ContactManifold;
 mod impact;
 mod proximity;
+mod remove;
 pub use callbacks::{BroadphaseCallback, NarrowphaseCallback};
 pub use proximity::AddProximityCallback;
 mod ray;
@@ -175,6 +176,8 @@ pub struct Body {
     /// hits. A new body is enabled, unlike a new ChBody, and collides as soon as it has a shape.
     /// [System::set_collision_enabled] also keeps the order of calls between two steps.
     pub collide: bool,
+    // Taken out by [System::remove_body]: a fixed placeholder that keeps the indices of the other bodies.
+    pub(crate) removed: bool,
     /// The ChObj identity: identifier, name and tag.
     info: object::ObjectInfo,
     accumulators: Vec<BodyAccumulator>,
@@ -222,6 +225,7 @@ impl Body {
             family,
             mask,
             collide,
+            removed,
             info,
             accumulators,
             force,
@@ -263,6 +267,7 @@ impl Body {
             family: *family,
             mask: *mask,
             collide: *collide,
+            removed: *removed,
             info: info.snapshot(),
             accumulators: accumulators.clone(),
             force: *force,
@@ -442,6 +447,7 @@ impl Body {
             family: 0,
             mask: u16::MAX,
             collide: true,
+            removed: false,
             info: object::ObjectInfo::new(),
             accumulators: Vec::new(),
             force: Vec3::ZERO,
@@ -529,7 +535,7 @@ impl Body {
 
     /// The partner families that collision detection admits: [Self::mask], or none while [Self::collide] is off.
     pub(crate) fn partners(&self) -> u16 {
-        if self.collide {
+        if self.collide && !self.removed {
             self.mask
         } else {
             0
@@ -1122,6 +1128,7 @@ pub struct System {
     // The joint count when each spring and torsion link was added, in the order they were added, so that the sleeping
     // pass visits every link in the order of ChAssembly::linklist.
     link_order: Vec<LinkMark>,
+    pub(crate) removed_links: remove::Links,
     pub(crate) loads: Vec<BodyLoad>,
     pub(crate) link_loads: Vec<crate::loads::LinkLoad>,
     pub(crate) bushings: Vec<Bushing>,
@@ -1200,6 +1207,7 @@ impl System {
             sleeping: false,
             torsion: Vec::new(),
             link_order: Vec::new(),
+            removed_links: remove::Links::default(),
             loads: Vec::new(),
             link_loads: Vec::new(),
             bushings: Vec::new(),
@@ -1304,14 +1312,16 @@ impl System {
 
     /// `ChAssembly::SearchBody`: the index of the first body with this name.
     pub fn search_body(&self, name: &str) -> Option<usize> {
-        self.bodies.iter().position(|b| b.name() == name)
+        self.bodies
+            .iter()
+            .position(|b| !b.removed && b.name() == name)
     }
 
     /// `ChAssembly::SearchBodyID`: the index of the body with this identifier.
     pub fn search_body_id(&self, identifier: u32) -> Option<usize> {
         self.bodies
             .iter()
-            .position(|b| b.identifier() == identifier)
+            .position(|b| !b.removed && b.identifier() == identifier)
     }
 
     /// The force law of [Self::set_smc_force_law].
@@ -1772,16 +1782,19 @@ impl System {
     }
 
     /// Bodies in stable insertion order, indexed by body ID.
+    /// The bodies by index. A body taken out by [Self::remove_body] leaves a placeholder ([Body::is_removed]).
     pub fn bodies(&self) -> &[Body] {
         &self.bodies
     }
 
+    /// None for an unknown or removed body.
     pub fn body(&self, id: usize) -> Option<&Body> {
-        self.bodies.get(id)
+        self.bodies.get(id).filter(|b| !b.removed)
     }
 
+    /// None for an unknown or removed body.
     pub fn body_mut(&mut self, id: usize) -> Option<&mut Body> {
-        self.bodies.get_mut(id)
+        self.bodies.get_mut(id).filter(|b| !b.removed)
     }
 
     /// Add contacts to the next step, after its collision detection, as a callback that
@@ -1827,7 +1840,7 @@ impl System {
     /// for repeated values. Returns false without modifying the body for an
     /// invalid ID, family above 15 or more than 65,536 pending rebindings.
     pub fn set_collision_filter(&mut self, id: usize, family: u8, mask: u16) -> bool {
-        let Some(body) = self.bodies.get(id) else {
+        let Some(body) = self.body(id) else {
             return false;
         };
         let partners = if body.collide { mask } else { 0 };
@@ -1844,7 +1857,7 @@ impl System {
     /// enabling adds it behind the other bodies, as ChCollisionSystemBullet::Add does. An unchanged state does
     /// nothing. Returns false without a change for an invalid ID or more than 65,536 pending rebindings.
     pub fn set_collision_enabled(&mut self, id: usize, enabled: bool) -> bool {
-        let Some(body) = self.bodies.get(id) else {
+        let Some(body) = self.body(id) else {
             return false;
         };
         if body.collide == enabled {
@@ -1975,8 +1988,8 @@ impl System {
 
     fn push_spring(&mut self, link: Spring, law: Option<ForceLaw>) -> Result<usize, Error> {
         if link.a == link.b
-            || link.a >= self.bodies.len()
-            || link.b >= self.bodies.len()
+            || self.body(link.a).is_none()
+            || self.body(link.b).is_none()
             || !link.local_a.is_finite()
             || !link.local_b.is_finite()
             || !nonnegative(link.rest_length)
@@ -2014,6 +2027,11 @@ impl System {
             let [a, b] = link.bodies();
             (a, Some(b))
         };
+        let live_joints = |range: std::ops::Range<usize>| {
+            range
+                .filter(|i| !self.removed_links.joints.contains(i))
+                .map(|i| joint(&self.joints[i]))
+        };
         let mut links =
             Vec::with_capacity(self.joints.len() + self.springs.len() + self.torsion.len());
         let (mut joints, mut springs, mut torsions) = (0, 0, 0);
@@ -2024,17 +2042,36 @@ impl System {
             };
             let Some(next) = next else { continue };
             let until = mark.joints.min(self.joints.len()).max(joints);
-            links.extend(self.joints[joints..until].iter().map(joint));
+            links.extend(live_joints(joints..until));
             joints = until;
-            links.push(next);
+            let removed = match mark.kind {
+                LinkKind::Spring => &self.removed_links.springs,
+                LinkKind::Torsion => &self.removed_links.torsion,
+            };
+            let index = match mark.kind {
+                LinkKind::Spring => springs,
+                LinkKind::Torsion => torsions,
+            };
+            if !removed.contains(&index) {
+                links.push(next);
+            }
             match mark.kind {
                 LinkKind::Spring => springs += 1,
                 LinkKind::Torsion => torsions += 1,
             }
         }
-        links.extend(self.joints[joints..].iter().map(joint));
-        links.extend(self.springs[springs..].iter().map(spring));
-        links.extend(self.torsion[torsions..].iter().map(torsion));
+        links.extend(live_joints(joints..self.joints.len()));
+        let (springs, torsions) = (springs..self.springs.len(), torsions..self.torsion.len());
+        links.extend(
+            springs
+                .filter(|i| !self.removed_links.springs.contains(i))
+                .map(|i| spring(&self.springs[i])),
+        );
+        links.extend(
+            torsions
+                .filter(|i| !self.removed_links.torsion.contains(i))
+                .map(|i| torsion(&self.torsion[i])),
+        );
         links
     }
 

@@ -409,6 +409,9 @@ impl Scene {
         let mut objects = Vec::new();
         objects.try_reserve(bodies.len()).ok()?;
         for (id, body) in bodies.iter().enumerate() {
+            if body.is_removed() {
+                continue;
+            }
             let geometry = match (body.cuboid, body.capsule, body.cylinder, &body.mesh) {
                 (None, None, None, None) if body.radius == 0. => continue,
                 (None, None, None, None) => Geometry::Sphere {

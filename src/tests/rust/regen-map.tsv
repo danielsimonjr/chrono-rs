@@ -173,6 +173,7 @@ core-link-mask.csv	core-link-mask		cpp.csv
 core-body-frame.csv	core-body-frame		cpp.csv
 core-collision-switch.csv	core-collision-switch		core-collision-switch.csv
 core-body-inertia.csv	core-body-inertia		core-body-inertia.csv
+core-remove.csv	core-remove		core-remove.csv
 core-integral.csv	core-integral		cpp.csv
 core-jerk.csv	core-jerk		cpp.csv
 core-lambda.csv	core-lambda		cpp.csv

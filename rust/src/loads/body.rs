@@ -33,9 +33,13 @@ impl Modulation {
 
 impl BodyLoad {
     fn valid_geometry(&self, bodies: &[Body]) -> bool {
-        let Some(body) = bodies.get(self.body) else {
+        let live = |id: usize| bodies.get(id).filter(|b| !b.is_removed());
+        let Some(body) = live(self.body) else {
             return false;
         };
+        if self.reaction.is_some_and(|id| live(id).is_none()) {
+            return false;
+        }
         self.vector.is_finite()
             && body.position.is_finite()
             && body.orientation.norm().is_normal()

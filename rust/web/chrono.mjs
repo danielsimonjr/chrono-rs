@@ -1324,15 +1324,19 @@ function radarQuirks(compiledQuirks = false) {
     if (code < 0) throw new RangeError("compiledQuirks of a radar is false, \"optix\" or \"vulkan\"");
     return code;
 }
+const removedBodies = (wasm, count) => new Set(
+    Array.from({ length: wasm.body_present ? count : 0 }, (_, i) => i).filter(i => !wasm.body_present(i)));
 function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, coupled, importedBodies } = {}) {
     const counts = coupled ?? { bodies: 0 };
+    counts.removed ??= new Set();
     const id = (i) => {
-        check(Number.isInteger(i) && i >= 0 && i < counts.bodies);
+        check(Number.isInteger(i) && i >= 0 && i < counts.bodies && !counts.removed.has(i));
         return i;
     };
     // SCMTerrain friction functor (ChTerrain::RegisterFrictionFunctor), evaluated in JavaScript.
     let scmFriction = null;
     const scmText = n => new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, n));
+    const removeLink = (kind, i) => check(Number.isInteger(i) && i >= 0 && i < 2 ** 32 && wasm.system_remove?.(kind, i));
     function readBounds(size) {
         check(size === 6);
         const data = geometryResult(wasm, size);
@@ -1793,6 +1797,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             checkpoint: () => saveCheckpoint(wasm, 0),
             restore(bytes) {
                 counts.bodies = loadCheckpoint(wasm, 0, bytes);
+                counts.removed = removedBodies(wasm, counts.bodies);
                 registeredPair = registeredPoint = display = onProximity = null;
                 counts.scanGeneration = {};
             },
@@ -2977,6 +2982,25 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(data.length === 34);
             const rows = (start, n) => Array.from({ length: n }, (_, i) => Array.from(data.slice(start + n * i, start + n * (i + 1))));
             return { inertia: rows(0, 3), inverse: rows(9, 3), quaternion: rows(18, 4) };
+        },
+        // ChSystem::RemoveBody and RemoveLink. The handles of the other items stay valid, and the handle of a removed
+        // item is refused afterwards. A body that a link, a load, a wheel or SCM terrain uses cannot be removed.
+        removeBody(body) {
+            check(wasm.system_remove?.(0, id(body)));
+            counts.removed.add(body);
+        },
+        // Joints of every kind, by the handle of their add function.
+        removeJoint: joint => removeLink(1, joint),
+        // Springs of addSpring, addSpringAt and addTsda.
+        removeSpring: spring => removeLink(2, spring),
+        removeTorsion: link => removeLink(3, link),
+        // ChSystem::GetNumBodies, GetNumBodiesActive, GetNumBodiesSleeping, GetNumBodiesFixed and GetNumLinks (joints,
+        // springs and torsion links).
+        itemCounts() {
+            const data = geometryResult(wasm, wasm.system_counts?.());
+            check(data.length === 5);
+            const [bodies, active, sleeping, fixed, links] = data;
+            return { bodies, active, sleeping, fixed, links };
         },
         // ChBody::ForceToRest: no velocity and no acceleration, at the same pose.
         forceToRest(body) {
@@ -11833,6 +11857,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         checkpoint: () => saveCheckpoint(wasm, 4),
         restore(bytes) {
             counts.bodies = loadCheckpoint(wasm, 4, bytes);
+            counts.removed = removedBodies(wasm, counts.bodies);
             counts.scanGeneration = {};
             refreshTrain();
         },

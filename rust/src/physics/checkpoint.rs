@@ -47,6 +47,8 @@ const MESH_MODE_TAG: [u8; 4] = *b"MC01";
 const MOTION_TAG: [u8; 4] = *b"MO01";
 // The bodies with collision switched off (ChBody::EnableCollision), before the mesh trees that read the switch.
 const COLLIDE_TAG: [u8; 4] = *b"CE01";
+// The removed bodies, joints, springs and torsion links.
+const REMOVED_TAG: [u8; 4] = *b"RM01";
 const ACCUMULATOR_TAG: [u8; 4] = *b"AC01";
 const ACCELERATION_TAG: [u8; 4] = *b"AA01";
 const REFERENCE_TAG: [u8; 4] = *b"RF01";
@@ -2354,6 +2356,27 @@ impl System {
                 w.usize(id)?;
             }
         }
+        let bodies = self.bodies.iter().enumerate();
+        let removed = [
+            &bodies
+                .filter(|(_, b)| b.removed)
+                .map(|(id, _)| id)
+                .collect(),
+            &self.removed_links.joints,
+            &self.removed_links.springs,
+            &self.removed_links.torsion,
+        ];
+        if removed.iter().any(|set| !set.is_empty()) {
+            for byte in REMOVED_TAG {
+                w.u8(byte)?;
+            }
+            for set in removed {
+                w.usize(set.len())?;
+                for &id in set {
+                    w.usize(id)?;
+                }
+            }
+        }
         // Omit bodies without slots. Within a body, zero loads still occupy
         // a slot so existing accumulator indices remain valid after restore.
         let populated = self
@@ -2645,6 +2668,7 @@ impl System {
             MESH_MODE_TAG,
             MOTION_TAG,
             COLLIDE_TAG,
+            REMOVED_TAG,
             ACCUMULATOR_TAG,
             ACCELERATION_TAG,
             REFERENCE_TAG,
@@ -2933,6 +2957,44 @@ impl System {
                         body.collide = false;
                         Some(())
                     })?;
+                }
+                REMOVED_TAG => {
+                    let limits = [
+                        system.bodies.len(),
+                        system.joints.len(),
+                        system.springs.len(),
+                        system.torsion.len(),
+                    ];
+                    let mut sets: [std::collections::BTreeSet<usize>; 4] = Default::default();
+                    for (set, limit) in sets.iter_mut().zip(limits) {
+                        for _ in 0..r.count(4)? {
+                            let id = r.usize()?;
+                            if id >= limit || set.last().is_some_and(|&last| last >= id) {
+                                return None;
+                            }
+                            set.insert(id);
+                        }
+                    }
+                    let [bodies, joints, springs, torsion] = sets;
+                    if [&bodies, &joints, &springs, &torsion]
+                        .iter()
+                        .all(|s| s.is_empty())
+                        || !joints.iter().all(|&i| system.joints[i].is_detached())
+                        || !bodies.iter().all(|&i| {
+                            let body = &system.bodies[i];
+                            body.fixed && !body.collide
+                        })
+                    {
+                        return None;
+                    }
+                    for i in bodies {
+                        system.bodies[i].removed = true;
+                    }
+                    system.removed_links = super::remove::Links {
+                        joints,
+                        springs,
+                        torsion,
+                    };
                 }
                 ACCUMULATOR_TAG => {
                     // Each body has a slot count and at least one force/torque pair.

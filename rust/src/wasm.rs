@@ -117,6 +117,39 @@ pub extern "C" fn body_set_mass(id: usize, mass: f64) -> bool {
     WORLD.with_borrow_mut(|world| world.body_mut(id).is_some_and(|body| body.set_mass(mass)))
 }
 
+/// ChSystem::RemoveBody (kind 0) or RemoveLink for a joint (1), a spring (2) or a torsion link (3) by its index.
+#[no_mangle]
+pub extern "C" fn system_remove(kind: u32, id: usize) -> bool {
+    WORLD.with_borrow_mut(|world| match kind {
+        0 => world.remove_body(id),
+        1 => world.remove_joint(id),
+        2 => world.remove_spring(id),
+        3 => world.remove_torsion(id),
+        _ => false,
+    })
+}
+
+/// Whether the world has this body, neither unknown nor removed.
+#[no_mangle]
+pub extern "C" fn body_present(id: usize) -> bool {
+    WORLD.with_borrow(|world| world.body(id).is_some())
+}
+
+/// Write ChSystem::GetNumBodies, GetNumBodiesActive, GetNumBodiesSleeping, GetNumBodiesFixed and GetNumLinks.
+#[no_mangle]
+pub extern "C" fn system_counts() -> usize {
+    WORLD.with_borrow(|world| {
+        let c = world.body_counts();
+        geometry::DATA.with_borrow_mut(|out| {
+            out.clear();
+            out.extend(
+                [c.total(), c.active, c.sleeping, c.fixed, world.link_count()].map(|n| n as f64),
+            );
+            out.len()
+        })
+    })
+}
+
 /// ChSystem::SetGravitationalAcceleration in m/s². False, with the system unchanged, for a vector that is not finite.
 #[no_mangle]
 pub extern "C" fn system_set_gravity(x: f64, y: f64, z: f64) -> bool {
