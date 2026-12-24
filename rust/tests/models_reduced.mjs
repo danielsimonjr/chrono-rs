@@ -1,4 +1,4 @@
-// The reduced double wishbone classes of the HMMWV and mrole models against the descriptions that
+// The reduced double wishbone classes of the HMMWV, mrole and Generic models against the descriptions that
 // createVehicleModels returns through Wasm: the same CSV as models_reduced.rs. Generator:
 // src/tests/rust/models-reduced.sh. addReducedAxle on a fixed chassis puts the spindles and uprights
 // at their COM, mirrored in Y on the right side, adds their masses to the world, and installs the
@@ -15,7 +15,8 @@ const models = await createVehicleModels(module);
 const rows = (await readFile(new URL("models-reduced.csv", import.meta.url), "utf8"))
     .trim().split("\n").map(line => line.split(",").map(Number));
 const classes = ["HMMWV_DoubleWishboneReducedFront", "HMMWV_DoubleWishboneReducedRear",
-    "mrole_DoubleWishboneReducedFront", "mrole_DoubleWishboneReducedRear"];
+    "mrole_DoubleWishboneReducedFront", "mrole_DoubleWishboneReducedRear", "Generic_DoubleWishboneReducedFront",
+    "Generic_DoubleWishboneReducedRear"];
 assert.equal(rows.length, classes.length);
 const tolerance = 1e-12;
 let worst = 0, count = 0;

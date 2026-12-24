@@ -28,6 +28,15 @@
 //! tires integrate over the system step), initial wheel speeds other than
 //! zero, brake locking, and powertrains other than the shaft engine and the shaft automatic
 //! transmission (the wheeled vehicle has no simple-map powertrain).
+//!
+//! Limits of this version that a model family meets when it adds its data:
+//! four wheels (the initial wheel speeds hold four values, the tire side
+//! follows the wheel order front left, front right, rear left, rear right,
+//! and the Wasm handle has four wheels and four brakes), one vehicle class
+//! per driveline, brake and steering choice, and no options beyond the ones
+//! shared by the wrappers (no `SetRigidSteeringColumn` or `UseTierodBodies`
+//! of `HMMWV_Full`). The tires apply their force one step late, as
+//! `ChWheel::Synchronize` does ([System::set_tire_force_lag]).
 use crate::{
     coupled::Couplings,
     joints::Solver,
@@ -215,8 +224,8 @@ const HMMWV_TIRES: &[(TireKind, &str)] = &[
     (TireKind::Pac02, "HMMWV_Pac02Tire"),
 ];
 
-/// The wrapper classes of the port, by name.
-const MODELS: [ModelClasses; 2] = [
+/// The HMMWV wrapper classes (`hmmwv::HMMWV_Full`, `hmmwv::HMMWV_Reduced`).
+const HMMWV: &[ModelClasses] = &[
     ModelClasses {
         name: "HMMWV_Full",
         vehicles: &[
@@ -250,19 +259,23 @@ const MODELS: [ModelClasses; 2] = [
     },
 ];
 
-/// The names of the wrapper classes that [VehicleModel::new] takes.
-pub fn model_names() -> Vec<&'static str> {
-    all_models().map(|m| m.name).collect()
+/// The wrapper classes of the port, one list per model family: a family adds
+/// its list here and its constants above, so that two families never edit
+/// the same lines.
+const FAMILIES: &[&[ModelClasses]] = &[HMMWV, &super::trucks::WRAPPERS];
+
+fn models() -> impl Iterator<Item = &'static ModelClasses> {
+    FAMILIES.iter().flat_map(|family| family.iter())
 }
 
-// The models of this file, then the truck wrappers of [super::trucks::WRAPPERS].
-fn all_models() -> impl Iterator<Item = &'static ModelClasses> {
-    MODELS.iter().chain(super::trucks::WRAPPERS.iter())
+/// The names of the wrapper classes that [VehicleModel::new] takes.
+pub fn model_names() -> Vec<&'static str> {
+    models().map(|m| m.name).collect()
 }
 
 /// The classes of the wrapper named `name`, or None.
 pub fn model_classes(name: &str) -> Option<&'static ModelClasses> {
-    all_models().find(|m| m.name == name)
+    models().find(|m| m.name == name)
 }
 
 /// Why [VehicleModel::initialize] refused.
@@ -534,6 +547,11 @@ impl VehicleModel {
                 Tire::Handling(m) => w.fit_handling(wheel, m.clone(), side),
             };
             fitted.ok_or(ModelError::Invalid)?;
+            // ChWheel::Synchronize applies the tire force of the previous
+            // Advance.
+            if !w.set_tire_force_lag(wheel, true) {
+                return Err(ModelError::Invalid);
+            }
         }
         if let Some([cd, area, rho]) = o.aerodynamic_drag {
             car.set_aerodynamic_drag(&mut w, cd, area, rho)
@@ -651,7 +669,12 @@ mod tests {
 
     #[test]
     fn options_are_validated_and_classes_follow_them() {
-        assert_eq!(model_names()[..2], ["HMMWV_Full", "HMMWV_Reduced"]);
+        let names = model_names();
+        assert!(names.contains(&"HMMWV_Full") && names.contains(&"HMMWV_Reduced"));
+        let mut unique = names.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), names.len(), "a model name is listed twice");
         assert!(VehicleModel::new("HMMWV").is_none());
         let mut m = VehicleModel::new("HMMWV_Full").unwrap();
         assert_eq!(*m.options(), HMMWV_DEFAULTS);
@@ -683,7 +706,7 @@ mod tests {
         assert_eq!(reduced.options().steering, SteeringKind::RackPinion);
         assert_eq!(reduced.parts().unwrap().vehicle, "HMMWV_VehicleReduced");
         // Every class that a model names has a description.
-        for model in all_models() {
+        for model in models() {
             let names = model.vehicles.iter().map(|v| v.1);
             let names = names.chain(model.engines.iter().map(|e| e.1));
             let names = names.chain(model.transmissions.iter().map(|t| t.1));
