@@ -455,6 +455,7 @@ hydraulic-crane-linearized.csv	hydraulic-crane-linearized		cpp.csv
 hydraulic-crane-markers.csv	hydraulic-crane-markers		cpp.csv
 hydraulic-crane.csv	hydraulic-crane		cpp.csv
 hydraulic-implicit.csv	hydraulic-implicit		cpp.csv
+external-dynamics.csv	external-dynamics		cpp.csv
 hydraulic-linearized.csv	hydraulic-linearized		cpp.csv
 hydraulic-qr.csv	hydraulic-qr		cpp.csv
 hydraulic-rack.csv	hydraulic-rack		cpp.csv

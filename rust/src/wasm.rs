@@ -331,6 +331,7 @@ mod eigen_solver;
 mod element_load;
 mod emitter;
 mod explicit;
+mod external_dynamics;
 mod fea_lu;
 mod fea_step;
 mod fea_terrain;

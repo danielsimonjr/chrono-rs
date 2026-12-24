@@ -3114,6 +3114,101 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const [length, velocity, force] = geometryResult(wasm, size);
             return { length, velocity, force };
         },
+        // ChExternalDynamicsODE with a built-in model: { type: "vanDerPol", mu, forcing: [A, w], initial: [x, v] } or
+        // { type: "linear", a (n x n rows), b, c, omega, initial } for y' = b + c sin(w t) + A y; both take stiff and
+        // analytic (Jacobian of the model, else finite differences). Returns the item index.
+        addExternalOde(model) {
+            check(isArchiveRecord(model));
+            const { type, stiff = false, analytic = false, ...p } = model;
+            check(typeof stiff === "boolean" && typeof analytic === "boolean");
+            let kind, data;
+            if (type === "vanDerPol") {
+                const { mu, forcing = [0, 0], initial, ...unknown } = p;
+                check(!Object.keys(unknown).length && forcing?.length === 2 && initial?.length === 2);
+                kind = 0;
+                data = [mu, ...forcing, ...initial, +stiff, +analytic];
+            } else {
+                check(type === "linear");
+                const { a, b, c, omega = 0, initial, ...unknown } = p;
+                check(!Object.keys(unknown).length && Array.isArray(a) && Array.isArray(b));
+                const n = b.length;
+                check(n >= 1 && n <= 256 && a.length === n && a.every(r => r?.length === n));
+                check(c?.length === n && initial?.length === n);
+                kind = 1;
+                data = [n, +stiff, +analytic, omega, ...a.flatMap(r => Array.from(r)), ...b, ...c, ...initial];
+            }
+            writeVectors(wasm, wasm.mesh_values, data);
+            const handle = wasm.external_ode_add(kind);
+            check(handle >= 0);
+            return handle;
+        },
+        // ChExternalDynamicsDAE with a built-in model: { type: "pendulum", ... } (fields of physics::PendulumDae,
+        // the defaults of PendulumDae::standard) or { type: "rotor", stiffness, damping, torque, angle, speed }.
+        addExternalDae(model) {
+            check(isArchiveRecord(model));
+            const { type, ...p } = model;
+            let kind, data;
+            if (type === "pendulum") {
+                const { explicit = true, stiff = false, rheonomous = false, analytic = false } = p;
+                check([explicit, stiff, rheonomous, analytic].every(b => typeof b === "boolean"));
+                const names = ["mass", "coupling", "length", "amplitude", "omega", "damping", "drag", "spring",
+                    "gravity", "theta", "spin"];
+                const standard = [explicit ? 1 : 2, 0.3, 1.2, 0.1, 3, 0.3, 0.05, 4, 9.81, 0.6, 0.5];
+                check(Object.keys(p).every(k => names.includes(k) ||
+                    ["explicit", "stiff", "rheonomous", "analytic"].includes(k)));
+                kind = 0;
+                data = [...names.map((k, i) => p[k] ?? standard[i]), +explicit, +stiff, +rheonomous, +analytic];
+            } else {
+                check(type === "rotor");
+                const { stiffness, damping, torque, angle, speed, ...unknown } = p;
+                check(!Object.keys(unknown).length);
+                kind = 1;
+                data = [stiffness, damping, torque, angle, speed];
+            }
+            writeVectors(wasm, wasm.mesh_values, data);
+            const handle = wasm.external_dae_add(kind);
+            check(handle >= 0);
+            return handle;
+        },
+        // GetStates and GetRHS of an ODE item; GetStates, GetStateDerivatives, the accelerations, GetForce and the
+        // multipliers of a DAE item.
+        externalState(handle) {
+            const d = geometryResult(wasm, wasm.external_state(index(handle, 2 ** 31)));
+            if (d[0] === 0) {
+                const n = d[1];
+                return { kind: "ode", stiff: d[2] === 1, states: Array.from(d.slice(3, 3 + n)),
+                    rhs: Array.from(d.slice(3 + n, 3 + 2 * n)) };
+            }
+            const [ny, nv, m] = d.slice(1, 4);
+            let at = 4;
+            const take = k => Array.from(d.slice(at, (at += k)));
+            const out = { kind: "dae", states: take(ny), derivatives: take(nv), accelerations: take(nv),
+                force: take(nv), multipliers: take(m) };
+            const [explicit, stiff, rheonomous] = take(3).map(v => v === 1);
+            return { ...out, explicit, stiff, rheonomous };
+        },
+        // The hooks of an item at its last update: IntLoadResidual_F, _Mv, IntLoadLumpedMass_Md, IntLoadConstraint_C,
+        // _Ct, IntLoadResidual_CqL and Cq w with the factor c; the block c_a M + c_v dF/dv + c_x dF/dx of
+        // LoadKRMMatrices; IntStateIncrement and IntStateGetIncrement of x by dv; GetInitialStates (and derivatives).
+        externalTerms(handle, { c = 1, factors = [1, 0, 0], w, l = [], x, dv }) {
+            const state = this.externalState(handle);
+            const ny = state.states.length, nv = state.kind === "ode" ? ny : state.derivatives.length;
+            const m = state.kind === "ode" ? 0 : state.multipliers.length;
+            check(w?.length === nv && l.length === m && x?.length === ny && dv?.length === nv && factors.length === 3);
+            writeVectors(wasm, wasm.mesh_values, w, l, x, dv);
+            const d = geometryResult(wasm, wasm.external_terms(index(handle, 2 ** 31), c, ...factors));
+            let at = 0;
+            const take = k => Array.from(d.slice(at, (at += k)));
+            const out = { residualF: take(nv), residualMv: take(nv), lumpedMass: take(nv) };
+            if (state.kind === "dae") {
+                Object.assign(out, { constraintC: take(m), constraintCt: take(m), residualCqL: take(nv),
+                    constraintCqv: take(m) });
+            }
+            Object.assign(out, { correction: take(nv * nv), increment: take(ny), getIncrement: take(nv),
+                initialStates: take(ny) });
+            if (state.kind === "dae") out.initialDerivatives = take(nv);
+            return out;
+        },
         addHydraulic(a, b, { anchorA = [0, 0, 0], anchorB = [0, 0, 0], ...config } = {}) {
             const params = hydraulicConfig(wasm, config);
             const anchors = [...vector(anchorA), ...vector(anchorB)];

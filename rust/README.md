@@ -1276,6 +1276,25 @@ console.log(hit.depth, hit.pointA, hit.pointB, world.state(ball).velocity);
 
 Run `node cylinder.mjs chrono_rs.wasm cylinder.bin > cylinder.csv` in the package to compare a rolling wheel and a disk on its flat face. Both start 10 mm above the floor. Friction slows the wheel from 1.5 m/s to a rolling speed of 1 m/s. From the Rust source tree run `cargo run --locked --example cylinder -- path/to/cylinder.bin path/to/cylinder.csv` to compare all 201 samples and resume the checkpoint at 0.25 s.
 
+### External dynamics items
+
+`physics::ExternalOde` (ChExternalDynamicsODE) carries the ODE `y' = f(t, y)` of an `OdeModel`, and `physics::ExternalDae` (ChExternalDynamicsDAE) the index-3 DAE `M y'' + Cyᵀ λ = F(t, y, y')`, `C(t, y) = 0` of a `DaeModel`. `System::add_external_ode` and `add_external_dae` put them next to the bodies. Each step advances them with the method and step of the bodies (EULER_IMPLICIT_LINEARIZED and the explicit types) through the generic `timestepper::Timestepper`, and keeps them only when the bodies' step succeeds. A refused right side or a singular block fails the step with `Error::InvalidExternal` and the state unchanged. The [external-dynamics](tests/external-dynamics.csv) table compares eight models and five steppers with the compiled C++ items.
+
+```js
+import { createSystem } from "./chrono.mjs";
+const world = await createSystem(source, [0, 0, -9.81]);
+world.setTimestepperType("EULER_IMPLICIT_LINEARIZED");
+const ode = world.addExternalOde({ type: "vanDerPol", mu: 6, forcing: [0.8, 1.3], initial: [1.5, -0.5], stiff: true });
+const dae = world.addExternalDae({ type: "pendulum", explicit: false, stiff: true, rheonomous: true });
+for (let i = 0; i < 80; ++i) world.step(0.0125);
+console.log(world.externalState(ode).states, world.externalState(dae).multipliers);
+```
+
+- In the browser a model cannot be a callback, so the built-in models serve: `vanDerPol` and `linear` (`y' = b + c sin(ωt) + A y`) for the ODE, `pendulum` (on a rod of length `L0 + a sin(ωt)`, in explicit or implicit form) and `rotor` (states `(cos θ, sin θ)` with one speed) for the DAE. `stiff` adds the Jacobian; `analytic` gives the one of the model instead of forward differences with δ = 1e-8.
+- `externalTerms(handle, { c, factors, w, l, x, dv })` returns the hooks at the last update: `c F`, `c M w`, `c diag M`, the constraint terms, the block `c_a M + c_v dF/dv + c_x dF/dx` and the increments of `x` by `dv`.
+- An item has 1 to 256 states, derivatives and constraints; a system takes 64 items and 1024 state derivatives. A projected explicit step refuses DAE constraints and a penalty step a DAE in implicit form, whose bodies use lumped solves.
+- Forward differences amplify rounding: with a finite-difference Ct the explicit steppers difference it again over dt/100, so one ulp of the time function moves model 5 of the table by 1e-5 within 80 steps. Prefer analytic Jacobians and Ct.
+
 ### Hydraulic cylinders and valves
 
 Run `node hydraulic.mjs > hydraulic.csv` in the package to extend and retract a cylinder lifting a 150 kg mass. The command reverses at 0.12 s. The script checks the spool response against the exact first-order solution, compares two time steps and checks the load impulse against the change in momentum.
