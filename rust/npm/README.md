@@ -48,14 +48,14 @@ Serve `.wasm` files with the type `application/wasm` for streaming compilation. 
 
 ## With a bundler
 
-Import the package by name. The loader names the module with `new URL("./chrono_rs.wasm", import.meta.url)`. Vite and webpack 5 recognize this form, copy the file into the build output and rewrite the URL.
+Import the package by name. The loader names the module with `new URL("./chrono_rs.wasm", import.meta.url)`, the form that Vite and webpack 5 document for assets. Builds with these bundlers are not tested yet.
 
 ```js
 import { load, createSystem } from "@danielsimonjr/chronojs";
 const system = await createSystem(await load(), [0, -9.81, 0]);
 ```
 
-A bundler that does not copy the file needs it served by hand. Copy `chrono_rs.wasm` from the package folder to your public folder. Then pass its URL to `load`.
+If a bundler does not copy the file, serve it yourself. Copy `chrono_rs.wasm` from the package folder to your public folder. Then pass its URL to `load`.
 
 ## Entry points
 
@@ -81,11 +81,11 @@ The declarations are generated from the JavaScript source. They give parameter n
 
 ## Units
 
-The package uses SI units: metres, kilograms, seconds, newtons and radians. Angular speeds are in rad/s. Quaternions are scalar first: `[w, x, y, z]`. Gravity is an acceleration vector in m/s², such as `[0, -9.81, 0]`. A function that takes another unit says so in its documentation.
+Use one consistent system of units in a simulation. The examples and the documentation use SI units: metres, kilograms, seconds, newtons and radians, so angular speeds are in rad/s and gravity is an acceleration such as `[0, -9.81, 0]` m/s². A function that expects a particular unit says so in its documentation. Quaternions are scalar first: `[w, x, y, z]`.
 
 ## Limits
 
-- All arithmetic is in double precision. The WebGPU kernels work in single precision.
+- Most arithmetic is in double precision. Some collision paths keep the single precision of the C++ code they follow, as Bullet does, and the WebGPU kernels work in single precision.
 - A step runs synchronously on the calling thread. Run long simulations in a worker.
 - Invalid input throws an error, mostly a `RangeError`, and leaves the world as it was.
 - Each shared input buffer of the module holds at most 64 MiB. A larger input throws a `RangeError`.
