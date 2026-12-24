@@ -90,6 +90,23 @@ pub enum ElementLoad {
 }
 
 impl ElementLoad {
+    /// GetVolumeHeatFlux of ChLoaderHeatVolumetricSource, in W/m³; None for
+    /// a face load.
+    pub fn volume_heat_flux(&self) -> Option<f64> {
+        match *self {
+            Self::Volume { source, .. } => Some(source),
+            Self::Face { .. } => None,
+        }
+    }
+
+    /// The surface load of a face load; None for a volumetric source.
+    pub fn surface_load(&self) -> Option<HeatLoad> {
+        match *self {
+            Self::Face { load, .. } => Some(load),
+            Self::Volume { .. } => None,
+        }
+    }
+
     fn compiled_quirks(&self) -> bool {
         match *self {
             Self::Face {

@@ -8717,6 +8717,23 @@ environment is hotter. The default follows the Boltzmann law that the class
 documents, −εσ(T⁴ − T_env⁴). The volumetric source keeps the signed Jacobian
 of the class, so a negatively oriented tetrahedron receives the opposite heat.
 
+### Getters of the field materials and heat loaders
+
+The getters of the multiphysics materials and loaders read the Rust values:
+`Elastic::young_modulus` and `Elastic::rayleigh` (St Venant and
+Neo-Hookean), `Viscous::volumetric` and `Viscous::deviatoric`,
+`StressMaterial::material_a` and `material_b` (ChMaterial3DStressParallel),
+the getters of `ThermalMaterial` and `ThermoelasticMaterial`
+(ChMaterial3DThermalStress), and on `HeatLoad` and `ElementLoad` the
+loader getters with the constructor defaults `HeatLoad::DEFAULT_FLUX`,
+`DEFAULT_CONVECTION` and `DEFAULT_RADIATION`. In JavaScript,
+`properties` of `createFieldStressMaterial` and `material().properties`,
+`loader` and `thermoelastic` of `createFieldHeat` return them after the
+setters. The [field-properties](PARITY.md) replay matches 34 rows of the
+compiled classes within 1e-15, natively and through WebAssembly; it also
+shows that the compiled St Venant and Neo-Hookean constructors drop their
+density argument (`compiledQuirks`).
+
 ### Natural frequencies and transient motion
 
 Run `node modes.mjs > modes.csv` from the extracted package to compare a 36-degree-of-freedom cantilever, its first vibration mode and the analytical solution. The two-metre beam starts with a 10 mm tip displacement in the first bending mode. That initial shape excites only the retained mode. For general loads, compare results with increasing mode counts to check convergence.

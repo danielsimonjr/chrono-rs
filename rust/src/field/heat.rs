@@ -291,6 +291,65 @@ pub enum HeatLoad {
 }
 
 impl HeatLoad {
+    /// ChLoaderHeatFlux as constructed: no flux.
+    pub const DEFAULT_FLUX: Self = Self::Flux(0.);
+    /// ChLoaderHeatConvection as constructed: h = 1 W/(m² K), fluid at 0 K.
+    pub const DEFAULT_CONVECTION: Self = Self::Convection {
+        coefficient: 1.,
+        fluid: 0.,
+    };
+    /// ChLoaderHeatRadiation as constructed: ε = 1, environment at 0 K.
+    pub const DEFAULT_RADIATION: Self = Self::Radiation {
+        emissivity: 1.,
+        environment: 0.,
+    };
+
+    /// The load when its values are valid (finite, h ≥ 0, 0 ≤ ε ≤ 1 and an
+    /// absolute environment temperature), as the face loads accept it.
+    pub fn checked(self) -> Result<Self, Error> {
+        self.validate().map(|_| self)
+    }
+
+    /// GetSurfaceHeatFlux of ChLoaderHeatFlux, in W/m².
+    pub fn surface_heat_flux(self) -> Option<f64> {
+        match self {
+            Self::Flux(q) => Some(q),
+            _ => None,
+        }
+    }
+
+    /// GetSurfaceConvectionCoeff of ChLoaderHeatConvection, in W/(m² K).
+    pub fn surface_convection_coeff(self) -> Option<f64> {
+        match self {
+            Self::Convection { coefficient, .. } => Some(coefficient),
+            _ => None,
+        }
+    }
+
+    /// GetFluidTemperature of ChLoaderHeatConvection, in K.
+    pub fn fluid_temperature(self) -> Option<f64> {
+        match self {
+            Self::Convection { fluid, .. } => Some(fluid),
+            _ => None,
+        }
+    }
+
+    /// GetSurfaceEmissivity of ChLoaderHeatRadiation.
+    pub fn surface_emissivity(self) -> Option<f64> {
+        match self {
+            Self::Radiation { emissivity, .. } => Some(emissivity),
+            _ => None,
+        }
+    }
+
+    /// GetEnvironmentTemperature of ChLoaderHeatRadiation, in K.
+    pub fn environment_temperature(self) -> Option<f64> {
+        match self {
+            Self::Radiation { environment, .. } => Some(environment),
+            _ => None,
+        }
+    }
+
     fn validate(self) -> Result<(), Error> {
         let ok = match self {
             Self::Flux(q) => q.is_finite(),

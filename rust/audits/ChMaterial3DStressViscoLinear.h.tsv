@@ -5,9 +5,9 @@ class ChMaterial3DStressViscoLinear	42	rust/src/field/stress.rs StressMaterial::
 ChMaterial3DStressViscoLinear()	45	rust/src/field/stress.rs Viscous::new	createFieldStressMaterial evaluate	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — Any finite coefficients.
 ~ChMaterial3DStressViscoLinear()	47	rust/src/field/stress.rs drop	createFieldStressMaterial	rust/src/field/stress/tests.rs — Automatic cleanup.
 SetDeviatoricDamping(double mdamp)	51	rust/src/field/stress.rs Viscous::new	createFieldStressMaterial evaluate	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — Public field deviatoric.
-GetDeviatoricDamping()	52	rust/src/field/stress.rs Viscous	missing: given by the caller	rust/src/field/stress/tests.rs — Public field.
+GetDeviatoricDamping()	52	rust/src/field/stress.rs Viscous::deviatoric	createFieldStressMaterial properties	rust/tests/field_properties.rs + rust/tests/field_properties.mjs — Default 0 and 3 Pa s.
 SetVolumetricDamping(double mdamp)	56	rust/src/field/stress.rs Viscous::new	createFieldStressMaterial evaluate	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — Public field volumetric.
-GetVolumetricDamping()	57	rust/src/field/stress.rs Viscous	missing: given by the caller	rust/src/field/stress/tests.rs — Public field.
+GetVolumetricDamping()	57	rust/src/field/stress.rs Viscous::volumetric	createFieldStressMaterial properties	rust/tests/field_properties.rs + rust/tests/field_properties.mjs — Default 0 and −7 Pa s.
 ComputeStress(ChStressTensor<>& S_stress	61	rust/src/field/stress.rs StressMaterial::stress	createFieldStressMaterial evaluate	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — The class dereferences l behind an assert; Rust returns MissingVelocityGradient.
 ComputeTangentModulus(ChMatrixNM<double, 6, 6>& C	80	rust/src/field/stress.rs StressMaterial::tangent	createFieldStressMaterial evaluate	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — C zero, D Lamé matrix.
 IsSpatialVelocityGradientNeeded()	81	rust/src/field/stress.rs StressMaterial::needs_velocity_gradient	createFieldStressMaterial evaluate	rust/tests/field_materials.rs + rust/tests/field_materials.mjs — True.

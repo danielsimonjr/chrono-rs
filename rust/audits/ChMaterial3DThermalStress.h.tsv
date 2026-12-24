@@ -1,13 +1,13 @@
 name	line	rust	js	evidence
 class ChFieldData	26	missing: no ported material has per-point data	missing	missing: forward declaration only
-class ChMaterial3DThermalStress	39	rust/src/field/heat.rs ThermoelasticMaterial	missing: used only by the coupled model	rust/src/field/heat/tests.rs — Stress and thermal parts.
-ChMaterial3DThermalStress()	42	rust/src/field/heat.rs ThermoelasticMaterial::new	missing: used only by the coupled model	rust/src/field/heat/tests.rs — Expansion and rest temperature zero.
-~ChMaterial3DThermalStress()	44	rust/src/field/heat.rs drop	missing: used only by the coupled model	rust/src/field/heat/tests.rs — Automatic cleanup.
-SetThermalExpansionCoefficient(double mte)	54	rust/src/field/heat.rs ThermoelasticMaterial::set_expansion	missing: used only by the coupled model	rust/src/field/heat/tests.rs — Nonfinite rejected.
-GetThermalExpansionCoefficient()	57	rust/src/field/heat.rs ThermoelasticMaterial::expansion	missing: used only by the coupled model	rust/src/field/heat/tests.rs — Accessor.
-SetRestTemperature(double mt)	61	rust/src/field/heat.rs ThermoelasticMaterial::set_rest_temperature	missing: used only by the coupled model	rust/src/field/heat/tests.rs — Nonfinite rejected.
-GetRestTemperature()	64	rust/src/field/heat.rs ThermoelasticMaterial::rest_temperature	missing: used only by the coupled model	rust/src/field/heat/tests.rs — Accessor.
-SetDensity(double md)	68	rust/src/field/heat.rs ThermoelasticMaterial::set_density	missing: used only by the coupled model	rust/src/field/heat/tests.rs — Sets both parts; the class dereferences parts that may be unset.
+class ChMaterial3DThermalStress	39	rust/src/field/heat.rs ThermoelasticMaterial	createFieldHeat thermoelastic	rust/tests/field_properties.rs + rust/tests/field_properties.mjs — Stress and thermal parts.
+ChMaterial3DThermalStress()	42	rust/src/field/heat.rs ThermoelasticMaterial::new	createFieldHeat thermoelastic	rust/tests/field_properties.rs + rust/tests/field_properties.mjs — Expansion and rest temperature zero, density 1000.
+~ChMaterial3DThermalStress()	44	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+SetThermalExpansionCoefficient(double mte)	54	rust/src/field/heat.rs ThermoelasticMaterial::set_expansion	createFieldHeat thermoelastic	rust/tests/field_properties.rs + rust/tests/field_properties.mjs — 2.3e-5 and −1e-6 1/K; nonfinite rejected with the state kept.
+GetThermalExpansionCoefficient()	57	rust/src/field/heat.rs ThermoelasticMaterial::expansion	createFieldHeat thermoelastic	rust/tests/field_properties.rs + rust/tests/field_properties.mjs — Default 0, then the set values.
+SetRestTemperature(double mt)	61	rust/src/field/heat.rs ThermoelasticMaterial::set_rest_temperature	createFieldHeat thermoelastic	rust/tests/field_properties.rs + rust/tests/field_properties.mjs — 293.15 and 0 K; nonfinite rejected.
+GetRestTemperature()	64	rust/src/field/heat.rs ThermoelasticMaterial::rest_temperature	createFieldHeat thermoelastic	rust/tests/field_properties.rs + rust/tests/field_properties.mjs — Default 0, then the set values.
+SetDensity(double md)	68	rust/src/field/heat.rs ThermoelasticMaterial::set_density	createFieldHeat thermoelastic	rust/tests/field_properties.rs + rust/tests/field_properties.mjs — Sets the material and both parts (2700, 950 kg/m³); a nonpositive density is rejected with the state kept. The class dereferences parts that may be unset.
 ComputeUpdateEndStep(ChFieldData* data_per_point	112	missing: no ported material has end-of-step state	missing	missing: forwards to the stress part
-IsSpatialVelocityGradientNeeded()	126	rust/src/field/stress.rs StressMaterial::needs_velocity_gradient	missing: used only by the coupled model	rust/tests/field_materials.rs — Of the stress part.
+IsSpatialVelocityGradientNeeded()	126	rust/src/field/stress.rs StressMaterial::needs_velocity_gradient	createFieldHeat thermoelastic	rust/tests/field_properties.rs + rust/tests/field_properties.mjs — Of the stress part: false for St Venant, true for the Newtonian viscous law.
 CreateMaterialPointData()	133	missing: no ported material has per-point data	missing	missing: of the stress part

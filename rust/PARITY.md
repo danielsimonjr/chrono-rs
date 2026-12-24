@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 9038 | 3211 | 18616 | 67.3% |
-| Rust items | 7194 | 3216 | 20455 | 74.0% |
-| JavaScript items | 8235 | 3228 | 19402 | 70.2% |
-| Tests | 8384 | 3266 | 19215 | 69.6% |
+| Entries | 9002 | 3212 | 18651 | 67.4% |
+| Rust items | 7194 | 3217 | 20454 | 74.0% |
+| JavaScript items | 8199 | 3229 | 19437 | 70.3% |
+| Tests | 8384 | 3267 | 19214 | 69.6% |
 
 The audits of 1528 headers have 30865 entries.
 <!-- audits:end -->
@@ -627,6 +627,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [field-builder](tests/field-builder.csv) | 306 × 5/6/7/11/42 | ChBuilderVolumeBox and ChBuilderVolumeBoxTetra on a rotated box (nodes, connectivity, the six side lists of ChFieldHexahedron8Face and ChFieldTetrahedron4Face), AddToModel into a ChFEModelThermal, AddFacesFromNodeSet and the first-node keys of AddFacesFromBoundary, and eight EULER_IMPLICIT steps with flux and convection on the builder faces | [Rust](tests/field_builder.rs) · [Wasm](tests/field_builder.mjs) | [Generator](../src/tests/rust/field-builder.sh) |
 | [field-links](tests/field-links.csv) | 7 × 25 | ChLinkField (on a ChFunctionRamp and a constant) and ChLinkFieldField on the temperature field of a ChFEModelThermal built by ChBuilderVolumeBox with a face flux: six EULER_IMPLICIT steps with the multipliers in the Newton loop, the reactions, GetReactionOnNode and the compiled GetConstraintViolation of the pair | [Rust](tests/field_links.rs) · [Wasm](tests/field_links.mjs) | [Generator](../src/tests/rust/field-links.sh) |
 | [field-heat](tests/field-heat.csv) | 216 × 14/19/28 | ChMaterial3DThermalLinear and ChMaterial3DThermalNonlinear flux, tangent and storage below, between and above the curve knots; ChContinuumPoisson3D, ChContinuumThermal and ChContinuumElectrostatics; ChLoaderHeatFlux, ChLoaderHeatConvection and ChLoaderHeatRadiation integrated on the four ChFieldTetrahedron4Face faces of two tetrahedra (one negatively oriented) with triangle orders 1–3, and ChLoaderHeatVolumetricSource on the volume | [Rust](tests/field_heat.rs) · [Wasm](tests/field_heat.mjs) | [Generator](../src/tests/rust/field-heat.sh) |
+| [field-properties](tests/field-properties.csv) | 34 × 6/11/12/29 | Getters after constructors and setters: ChMaterial3DStressStVenant, ChMaterial3DStressNeoHookean (Young modulus, Poisson ratio, shear modulus, density, Rayleigh α and β), ChMaterial3DStressViscoLinear and ChMaterial3DStressViscoNewton dampings, ChMaterial3DStressParallel with its parts A and B, ChMaterial3DThermalLinear and ChMaterial3DThermalNonlinear at temperatures around the knots, ChLoaderHeatFlux, ChLoaderHeatConvection, ChLoaderHeatRadiation and ChLoaderHeatVolumetricSource defaults and set values, and ChMaterial3DThermalStress with its part densities | [Rust](tests/field_properties.rs) · [Wasm](tests/field_properties.mjs) | [Generator](../src/tests/rust/field-properties.sh) |
 | [field-materials](tests/field-materials.csv) | 179 × 8/13/143 | ChMaterial3DStress laws: St Venant, Neo-Hookean and Ogden stress and tangents, the forward-difference tangent of ChMaterial3DHyperelastic, linear and Newtonian viscous stress and damping tangents, and parallel sums, at the identity, a rotation, uniaxial, volumetric, general and inverted-shear deformations with zero and nonzero velocity gradients; elastic moduli, the compiled P-wave modulus and density, and the Ogden equivalent of Neo-Hookean | [Rust](tests/field_materials.rs) · [Wasm](tests/field_materials.mjs) | [Generator](../src/tests/rust/field-materials.sh) |
 | [field-thermoelastic](tests/field-thermoelastic.csv) | 64 × 76 | Transient heat and finite-strain expansion on two adjoining tetrahedra | [Rust](tests/field_thermoelastic.rs) · [Wasm](tests/field_thermoelastic.mjs) | [Generator](../src/tests/rust/field-thermoelastic.sh) |
 | [lidar-occlusion](tests/lidar-occlusion.csv) | 252 × 10 | Moving surfaces, clipping and labels from the host renderer on 252 rays | [Rust](tests/lidar_occlusion.rs) · [Wasm](tests/lidar_occlusion.mjs) | [Generator](../src/tests/rust/lidar-occlusion.sh) |

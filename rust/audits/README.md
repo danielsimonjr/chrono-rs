@@ -29,7 +29,7 @@ item or a test that never names the item.
 | src/chrono/collision/multicore | 8 | 274 | 58 | 6 | 210 | 78.4% |
 | src/chrono/core | 28 | 1011 | 34 | 98 | 879 | 96.3% |
 | src/chrono/fea | 88 | 3229 | 1702 | 18 | 1509 | 47.0% |
-| src/chrono/fea/multiphysics | 38 | 937 | 553 | 0 | 384 | 41.0% |
+| src/chrono/fea/multiphysics | 38 | 937 | 517 | 1 | 419 | 44.8% |
 | src/chrono/functions | 33 | 625 | 65 | 93 | 467 | 87.8% |
 | src/chrono/geometry | 30 | 698 | 2 | 26 | 670 | 99.7% |
 | src/chrono/gpu | 2 | 154 | 0 | 154 | 0 | — |
@@ -195,7 +195,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1528 | 30865 | 9038 | 3211 | 18616 | 67.3% |
+| **All folders** | 1528 | 30865 | 9002 | 3212 | 18651 | 67.4% |
 
 ## Entries by header
 
@@ -397,24 +397,24 @@ item or a test that never names the item.
 | [ChFieldElementTetrahedron4.h](ChFieldElementTetrahedron4.h.tsv) | 22 | 6 | 0 | 16 | 4 / 0 / 18 | 5 / 0 / 17 | 5 / 0 / 17 | 81.8% | 77.3% | 77.3% |
 | [ChFieldElementTetrahedron4Face.h](ChFieldElementTetrahedron4Face.h.tsv) | 16 | 5 | 0 | 11 | 5 / 0 / 11 | 5 / 0 / 11 | 5 / 0 / 11 | 68.8% | 68.8% | 68.8% |
 | [ChLinkFieldNode.h](ChLinkFieldNode.h.tsv) | 109 | 57 | 0 | 52 | 57 / 0 / 52 | 57 / 0 / 52 | 57 / 0 / 52 | 47.7% | 47.7% | 47.7% |
-| [ChLoaderHeatConvection.h](ChLoaderHeatConvection.h.tsv) | 10 | 2 | 0 | 8 | 0 / 0 / 10 | 2 / 0 / 8 | 0 / 0 / 10 | 100.0% | 80.0% | 100.0% |
-| [ChLoaderHeatFlux.h](ChLoaderHeatFlux.h.tsv) | 8 | 1 | 0 | 7 | 0 / 0 / 8 | 1 / 0 / 7 | 0 / 0 / 8 | 100.0% | 87.5% | 100.0% |
-| [ChLoaderHeatRadiation.h](ChLoaderHeatRadiation.h.tsv) | 10 | 2 | 0 | 8 | 0 / 0 / 10 | 2 / 0 / 8 | 0 / 0 / 10 | 100.0% | 80.0% | 100.0% |
-| [ChLoaderHeatVolumetricSource.h](ChLoaderHeatVolumetricSource.h.tsv) | 9 | 1 | 0 | 8 | 0 / 0 / 9 | 1 / 0 / 8 | 0 / 0 / 9 | 100.0% | 88.9% | 100.0% |
+| [ChLoaderHeatConvection.h](ChLoaderHeatConvection.h.tsv) | 10 | 0 | 0 | 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 | 100.0% | 100.0% | 100.0% |
+| [ChLoaderHeatFlux.h](ChLoaderHeatFlux.h.tsv) | 8 | 0 | 0 | 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 | 100.0% | 100.0% | 100.0% |
+| [ChLoaderHeatRadiation.h](ChLoaderHeatRadiation.h.tsv) | 10 | 0 | 0 | 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 | 100.0% | 100.0% | 100.0% |
+| [ChLoaderHeatVolumetricSource.h](ChLoaderHeatVolumetricSource.h.tsv) | 9 | 0 | 0 | 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 | 100.0% | 100.0% | 100.0% |
 | [ChMaterial.h](ChMaterial.h.tsv) | 4 | 0 | 0 | 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 | 100.0% | 100.0% | 100.0% |
-| [ChMaterial3DDensity.h](ChMaterial3DDensity.h.tsv) | 5 | 1 | 0 | 4 | 0 / 0 / 5 | 1 / 0 / 4 | 0 / 0 / 5 | 100.0% | 80.0% | 100.0% |
+| [ChMaterial3DDensity.h](ChMaterial3DDensity.h.tsv) | 5 | 0 | 0 | 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 | 100.0% | 100.0% | 100.0% |
 | [ChMaterial3DHyperelastic.h](ChMaterial3DHyperelastic.h.tsv) | 8 | 0 | 0 | 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 | 100.0% | 100.0% | 100.0% |
 | [ChMaterial3DStress.h](ChMaterial3DStress.h.tsv) | 9 | 2 | 0 | 7 | 2 / 0 / 7 | 2 / 0 / 7 | 2 / 0 / 7 | 77.8% | 77.8% | 77.8% |
-| [ChMaterial3DStressNeoHookean.h](ChMaterial3DStressNeoHookean.h.tsv) | 18 | 5 | 0 | 13 | 0 / 0 / 18 | 5 / 0 / 13 | 0 / 0 / 18 | 100.0% | 72.2% | 100.0% |
+| [ChMaterial3DStressNeoHookean.h](ChMaterial3DStressNeoHookean.h.tsv) | 18 | 0 | 0 | 18 | 0 / 0 / 18 | 0 / 0 / 18 | 0 / 0 / 18 | 100.0% | 100.0% | 100.0% |
 | [ChMaterial3DStressOgden.h](ChMaterial3DStressOgden.h.tsv) | 9 | 0 | 0 | 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 | 100.0% | 100.0% | 100.0% |
-| [ChMaterial3DStressParallel.h](ChMaterial3DStressParallel.h.tsv) | 15 | 2 | 0 | 13 | 0 / 0 / 15 | 2 / 0 / 13 | 0 / 0 / 15 | 100.0% | 86.7% | 100.0% |
-| [ChMaterial3DStressStVenant.h](ChMaterial3DStressStVenant.h.tsv) | 19 | 5 | 0 | 14 | 0 / 0 / 19 | 5 / 0 / 14 | 0 / 0 / 19 | 100.0% | 73.7% | 100.0% |
-| [ChMaterial3DStressViscoLinear.h](ChMaterial3DStressViscoLinear.h.tsv) | 12 | 4 | 0 | 8 | 2 / 0 / 10 | 4 / 0 / 8 | 2 / 0 / 10 | 83.3% | 66.7% | 83.3% |
-| [ChMaterial3DStressViscoNewton.h](ChMaterial3DStressViscoNewton.h.tsv) | 12 | 4 | 0 | 8 | 2 / 0 / 10 | 4 / 0 / 8 | 2 / 0 / 10 | 83.3% | 66.7% | 83.3% |
+| [ChMaterial3DStressParallel.h](ChMaterial3DStressParallel.h.tsv) | 15 | 0 | 0 | 15 | 0 / 0 / 15 | 0 / 0 / 15 | 0 / 0 / 15 | 100.0% | 100.0% | 100.0% |
+| [ChMaterial3DStressStVenant.h](ChMaterial3DStressStVenant.h.tsv) | 19 | 0 | 0 | 19 | 0 / 0 / 19 | 0 / 0 / 19 | 0 / 0 / 19 | 100.0% | 100.0% | 100.0% |
+| [ChMaterial3DStressViscoLinear.h](ChMaterial3DStressViscoLinear.h.tsv) | 12 | 2 | 0 | 10 | 2 / 0 / 10 | 2 / 0 / 10 | 2 / 0 / 10 | 83.3% | 83.3% | 83.3% |
+| [ChMaterial3DStressViscoNewton.h](ChMaterial3DStressViscoNewton.h.tsv) | 12 | 2 | 0 | 10 | 2 / 0 / 10 | 2 / 0 / 10 | 2 / 0 / 10 | 83.3% | 83.3% | 83.3% |
 | [ChMaterial3DThermal.h](ChMaterial3DThermal.h.tsv) | 6 | 0 | 0 | 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 | 100.0% | 100.0% | 100.0% |
-| [ChMaterial3DThermalLinear.h](ChMaterial3DThermalLinear.h.tsv) | 12 | 2 | 0 | 10 | 0 / 0 / 12 | 2 / 0 / 10 | 0 / 0 / 12 | 100.0% | 83.3% | 100.0% |
-| [ChMaterial3DThermalNonlinear.h](ChMaterial3DThermalNonlinear.h.tsv) | 14 | 2 | 0 | 12 | 0 / 0 / 14 | 2 / 0 / 12 | 0 / 0 / 14 | 100.0% | 85.7% | 100.0% |
-| [ChMaterial3DThermalStress.h](ChMaterial3DThermalStress.h.tsv) | 12 | 12 | 0 | 0 | 3 / 0 / 9 | 12 / 0 / 0 | 3 / 0 / 9 | 75.0% | 0.0% | 75.0% |
+| [ChMaterial3DThermalLinear.h](ChMaterial3DThermalLinear.h.tsv) | 12 | 0 | 0 | 12 | 0 / 0 / 12 | 0 / 0 / 12 | 0 / 0 / 12 | 100.0% | 100.0% | 100.0% |
+| [ChMaterial3DThermalNonlinear.h](ChMaterial3DThermalNonlinear.h.tsv) | 14 | 0 | 0 | 14 | 0 / 0 / 14 | 0 / 0 / 14 | 0 / 0 / 14 | 100.0% | 100.0% | 100.0% |
+| [ChMaterial3DThermalStress.h](ChMaterial3DThermalStress.h.tsv) | 12 | 3 | 1 | 8 | 3 / 1 / 8 | 3 / 1 / 8 | 3 / 1 / 8 | 72.7% | 72.7% | 72.7% |
 | [ChMaterialPoisson.h](ChMaterialPoisson.h.tsv) | 5 | 0 | 0 | 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 | 100.0% | 100.0% | 100.0% |
 | [ChNodeFEAfieldXYZ.h](ChNodeFEAfieldXYZ.h.tsv) | 12 | 12 | 0 | 0 | 10 / 0 / 2 | 12 / 0 / 0 | 10 / 0 / 2 | 16.7% | 0.0% | 16.7% |
 | [ChSurfaceOfModel.h](ChSurfaceOfModel.h.tsv) | 10 | 6 | 0 | 4 | 6 / 0 / 4 | 6 / 0 / 4 | 6 / 0 / 4 | 40.0% | 40.0% | 40.0% |
@@ -1729,7 +1729,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30865 | 9038 | 3211 | 18616 | 7194 / 3216 / 20455 | 8235 / 3228 / 19402 | 8384 / 3266 / 19215 | 74.0% | 70.2% | 69.6% |
+| **All reviewed declarations** | 30865 | 9002 | 3212 | 18651 | 7194 / 3217 / 20454 | 8199 / 3229 / 19437 | 8384 / 3267 / 19214 | 74.0% | 70.3% | 69.6% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

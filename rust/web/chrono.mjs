@@ -17657,6 +17657,34 @@ export async function createFieldStressMaterial(source) {
                 converged: d[k * width + 2] === 1, positions: points(k * width + 3), velocities: points(k * width + 3 + 3 * n),
                 residual: points(k * width + 3 + 6 * n), pointData: pointData(k * width + 3 + 9 * n) }));
         },
+        // The getters of a material after SetYoungModulus(youngModulus),
+        // SetShearModulus(shearModulus), SetRayleighDampingAlpha,
+        // SetRayleighDampingBeta and SetDensity on the material itself, in
+        // this order (undefined skips a setter): {kind, youngModulus, poissonRatio,
+        // shearModulus (Pa), density (kg/m^3), rayleighAlpha (1/s),
+        // rayleighBeta (s), volumetricDamping, deviatoricDamping (Pa s),
+        // materialA, materialB}, null where the class has no such getter. The
+        // values are read back from the Rust material.
+        properties(material, { youngModulus, shearModulus, rayleighAlpha, rayleighBeta, density, compiledQuirks = false } = {}) {
+            const opt = v => v === undefined ? NaN : (check(Number.isFinite(v)), v);
+            check(typeof compiledQuirks === "boolean");
+            const values = encode(material);
+            check(values.length <= 4096 && values.every(v => typeof v === "number"));
+            writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+            const d = geometryResult(wasm, wasm.field_stress_properties(opt(youngModulus), opt(shearModulus), opt(rayleighAlpha), opt(rayleighBeta), opt(density), compiledQuirks));
+            const kinds = [null, "stvenant", "neohookean", "ogden", "viscolinear", "visconewton", "parallel", "plastic"];
+            let at = 0;
+            const value = v => Number.isNaN(v) ? null : v;
+            const take = () => {
+                const r = d.slice(at, at += 9);
+                const out = { kind: kinds[r[0]], youngModulus: value(r[1]), poissonRatio: value(r[2]), shearModulus: value(r[3]),
+                    density: r[4], rayleighAlpha: value(r[5]), rayleighBeta: value(r[6]), volumetricDamping: value(r[7]),
+                    deviatoricDamping: value(r[8]), materialA: null, materialB: null };
+                if (r[0] === 6) { out.materialA = take(); out.materialB = take(); }
+                return out;
+            };
+            return take();
+        },
         // SetAsEquivalentNeoHookean: Ogden terms [[mu, alpha], ...] and kappa.
         ogdenEquivalent(young, poisson) {
             const d = geometryResult(wasm, wasm.field_ogden_equivalent(young, poisson));
@@ -17736,7 +17764,50 @@ export async function createFieldHeat(source) {
                     const d = geometryResult(wasm, wasm.field_thermal_evaluate(temperature, ...gradient));
                     return { flux: Array.from(d.slice(0, 3)), tangent: rows(d.slice(3, 12)), dtMultiplier: d[12] };
                 },
+                // GetThermalConductivity (W/(m K)) and GetSpecificHeatCapacity
+                // (J/(kg K)) at the temperature T (K), and GetDensity, read back
+                // from the Rust material.
+                properties(temperature) {
+                    check(Number.isFinite(temperature));
+                    writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+                    const d = geometryResult(wasm, wasm.field_heat_properties(1, temperature, 0, 0, 0));
+                    return { thermalConductivity: d[0], specificHeatCapacity: d[1], density: d[2] };
+                },
             };
+        },
+        // The getters of a heat loader of kind "flux" (ChLoaderHeatFlux),
+        // "convection", "radiation" or "source" (ChLoaderHeatVolumetricSource)
+        // after its setters {flux}, {convection, fluid}, {emissivity,
+        // environment} or {source}, or as constructed when settings are
+        // omitted: {surfaceHeatFlux, surfaceConvectionCoeff, fluidTemperature,
+        // surfaceEmissivity, environmentTemperature, volumeHeatFlux}, null for
+        // the getters of the other loaders.
+        loader(kind, settings) {
+            const code = { flux: 1, convection: 2, radiation: 3, source: 4 }[kind];
+            check(code !== undefined && (settings === undefined || (settings && typeof settings === "object")));
+            const s = settings ?? {};
+            const [a, b] = [[s.flux, 0], [s.convection, s.fluid], [s.emissivity, s.environment], [s.source, 0]][code - 1];
+            check(settings === undefined || (typeof a === "number" && typeof b === "number"));
+            const d = geometryResult(wasm, wasm.field_heat_properties(2, settings === undefined ? 1 : 0, code, a ?? 0, b ?? 0));
+            const value = v => Number.isNaN(v) ? null : v;
+            return { surfaceHeatFlux: value(d[0]), surfaceConvectionCoeff: value(d[1]), fluidTemperature: value(d[2]),
+                surfaceEmissivity: value(d[3]), environmentTemperature: value(d[4]), volumeHeatFlux: value(d[5]) };
+        },
+        // ChMaterial3DThermalStress of a stress material (as for
+        // createFieldStressMaterial) and a thermal material (as for material())
+        // after SetThermalExpansionCoefficient(expansion),
+        // SetRestTemperature(rest) and SetDensity(density) (undefined skips a
+        // setter): {thermalExpansionCoefficient (1/K), restTemperature (K),
+        // density, stressDensity, thermalDensity (kg/m^3),
+        // needsVelocityGradient}.
+        thermoelastic(stress, { density: rho = 1000, conductivity = 1, specificHeat = 1000 } = {}, { expansion, rest, density } = {}) {
+            const opt = v => v === undefined ? NaN : (check(Number.isFinite(v)), v);
+            const values = [...encodeStressMaterial(stress), rho, ...property(conductivity), ...property(specificHeat)];
+            check(values.length <= 1 << 16 && values.every(v => typeof v === "number"));
+            writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+            const d = geometryResult(wasm, wasm.field_heat_properties(3, opt(expansion), opt(rest), opt(density), 0));
+            return { thermalExpansionCoefficient: d[0], restTemperature: d[1], density: d[2], stressDensity: d[3],
+                thermalDensity: d[4], needsVelocityGradient: d[5] === 1 };
         },
         // ChFEModelThermal over nodes [[x, y, z], ...] and elements of 4 or 8
         // node indices: `steps` ChTimestepperEulerImplicit steps of dt.
