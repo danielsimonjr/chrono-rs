@@ -16,7 +16,9 @@ use crate::{
 mod connector;
 pub use connector::{ConnectedChassis, ConnectorSpec};
 pub(crate) mod json;
+mod visual;
 pub(crate) use json::material as contact_material;
+pub use visual::ChassisShapes;
 
 /// One resolved, zero-margin MESH in the chassis reference frame.
 #[derive(Clone, Debug, PartialEq)]

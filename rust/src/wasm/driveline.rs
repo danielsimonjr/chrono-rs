@@ -386,6 +386,49 @@ pub extern "C" fn driveline_id(field: u32, index: usize) -> i32 {
     .unwrap_or(-1)
 }
 
+/// `LockAxleDifferential` (`kind` 0), `LockCentralDifferential` (1) or `Disconnect`
+/// (2) of a shaft driveline with `axles` driven axles. DATA holds the hang-on
+/// clutch or -1, the differentials, the locking clutches and then the vehicle axle
+/// of each driven one. `which` is -1 for all. False leaves the train unchanged.
+#[no_mangle]
+pub extern "C" fn driveline_lock_ids(axles: usize, kind: u32, which: i32, lock: bool) -> bool {
+    let input = super::geometry::Input::take();
+    let Some(ids) = input.get(1..) else {
+        return false;
+    };
+    let id = |v: &f64| super::geometry::index(*v);
+    let Some(ids) = ids.iter().map(id).collect::<Option<Vec<usize>>>() else {
+        return false;
+    };
+    if !(1..=4).contains(&axles) || ids.len() < 3 * axles || !(ids.len() - axles).is_multiple_of(2)
+    {
+        return false;
+    }
+    let (links, driven) = ids.split_at(ids.len() - axles);
+    let (differentials, locks) = links.split_at(links.len() / 2);
+    // Only the clutches and differentials matter here.
+    let line = ShaftDriveline {
+        drive: 0,
+        branches: Vec::new(),
+        carriers: vec![0; axles],
+        groups: Vec::new(),
+        differentials: differentials.to_vec(),
+        locks: locks.to_vec(),
+        gears: Vec::new(),
+        hang_on: id(&input[0]),
+    };
+    let which = usize::try_from(which).ok();
+    TRAIN.with_borrow_mut(|train| {
+        let clutches = match kind {
+            0 => line.axle_locks(driven, which),
+            1 => line.central_locks(which),
+            2 => return line.disconnect_axles(train).is_some(),
+            _ => None,
+        };
+        clutches.is_some_and(|ids| ShaftDriveline::lock(train, &ids, lock).is_some())
+    })
+}
+
 /// Last spindle torque in N·m. Select the left (0) or right (1) wheel.
 #[no_mangle]
 pub extern "C" fn spindle_torque(differential: usize, clutch: usize, right: u32) -> f64 {

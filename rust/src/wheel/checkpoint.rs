@@ -32,6 +32,11 @@ const HANDLING: u8 = 0x80;
 const LAGGED_TMEASY: u8 = 3;
 const LAGGED_HANDLING: u8 = 0x10;
 
+// A record of a tire with its own step size (System::set_tire_step) starts
+// with this tag, a bare rim with the unused sampler 3, and the step in s. The
+// record without it follows.
+const STEP: u8 = 0x0c;
+
 fn write_lagged(w: &mut Writer, lagged: Option<[Vec3; 2]>) -> Option<()> {
     if let Some([force, moment]) = lagged {
         w.vec3(force)?;
@@ -74,6 +79,7 @@ impl Wheel {
                 offset,
                 road,
                 tire: Some(Tire::Rigid(tire)),
+                step: None,
             });
         }
         let model = HandlingModel::read(tag & 3, r)?;
@@ -85,12 +91,17 @@ impl Wheel {
             offset,
             road,
             tire: Some(Tire::Handling(model, state)),
+            step: None,
         })
     }
 
     pub(crate) fn write(&self, w: &mut Writer) -> Option<()> {
         w.usize(self.spindle)?;
         w.f64(self.offset)?;
+        if let Some(step) = self.step {
+            w.u8(STEP)?;
+            w.f64(step)?;
+        }
         // Bits 0..1 identify the tire, bits 2..3 its geometry sampler.
         // Legacy single-point records keep tags 0, 1 and 2 byte for byte.
         let kind = match &self.tire {
@@ -198,6 +209,20 @@ impl Wheel {
         bodies.get(spindle)?;
         let offset = r.f64()?;
         let tag = r.u8()?;
+        if tag != STEP {
+            return Self::read_tire(r, spindle, offset, tag);
+        }
+        let step = r.f64()?;
+        let tag = r.u8()?;
+        if tag == STEP || tag == 0 || !(step > 0. && step.is_finite()) {
+            return None;
+        }
+        let mut wheel = Self::read_tire(r, spindle, offset, tag)?;
+        wheel.step = Some(step);
+        Some(wheel)
+    }
+
+    fn read_tire(r: &mut Reader<'_>, spindle: usize, offset: f64, tag: u8) -> Option<Self> {
         if tag & HANDLING != 0 {
             return Self::read_handling(r, spindle, offset, tag);
         }
@@ -220,6 +245,7 @@ impl Wheel {
             offset,
             road: None,
             tire: None,
+            step: None,
         };
         if tag != 0 {
             let lagged = tag & 3 == LAGGED_TMEASY;

@@ -34,9 +34,9 @@ mod xwd;
 pub use balancer::{Balancer, BalancerSpec};
 pub use sync::{ChassisLoad, WheeledVehicle, MAX_CHASSIS_LOADS, RELOCATION_SPACING};
 pub use test_rig::{
-    SuspensionRigAxle, SuspensionRigDataDriver, SuspensionRigInputs,
-    SuspensionRigInteractiveDriver, SuspensionRigKind, SuspensionRigSpec, SuspensionRigStep,
-    SuspensionTestRig,
+    RigCylinder, RigPlot, RigPlotSample, RigVisualization, SuspensionRigAxle,
+    SuspensionRigDataDriver, SuspensionRigInputs, SuspensionRigInteractiveDriver,
+    SuspensionRigKind, SuspensionRigSpec, SuspensionRigStep, SuspensionTestRig,
 };
 
 /// `ChWheeledVehicle::GetMaxSteeringAngle`, `asin(wheelbase / (radius -

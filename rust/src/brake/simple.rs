@@ -159,6 +159,22 @@ pub fn set_braking(world: &mut System, id: usize, braking: f64) -> bool {
     true
 }
 
+/// `ChBrake::EnableLocking` of an installed wheel brake. The present braking
+/// input acts under the new setting at once. Returns false and keeps the
+/// world for an ID that is not a brake.
+pub fn set_brake_locking(world: &mut System, id: usize, can_lock: bool) -> bool {
+    let Some(braking) = brake_state(world, id).map(|s| s.modulation) else {
+        return false;
+    };
+    if !set_braking(world, id, 0.) {
+        return false;
+    }
+    let Some(Joint::Drive(drive)) = world.joints.get_mut(id) else {
+        return false;
+    };
+    drive.set_can_lock(can_lock) && set_braking(world, id, braking)
+}
+
 /// Return modulation, commanded torque capacity (N·m), and lock status.
 pub fn brake_state(world: &System, id: usize) -> Option<BrakeState> {
     let Joint::Drive(drive) = world.joints.get(id)? else {

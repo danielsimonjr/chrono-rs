@@ -1,0 +1,14 @@
+{
+	"constraint"	:
+	{
+		"_version_ChConstraintTwoBodies"	: 0,
+		"_version_N6chrono15ChConstraintTwoE"	: 0,
+		"_version_N6chrono12ChConstraintE"	: 0,
+		"cfm_i"	: 0.004,
+		"valid"	: true,
+		"disabled"	: false,
+		"redundant"	: true,
+		"broken"	: false,
+		"mode"	: "UNILATERAL"
+	}
+}

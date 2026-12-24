@@ -20,6 +20,9 @@
 //! * A clamp range whose minimum is above its maximum and a non-finite input are
 //!   rejected with the state unchanged.
 
+mod output;
+pub use output::{RigCylinder, RigPlot, RigPlotSample, RigVisualization};
+
 use crate::cubic_spline::CubicSpline;
 use crate::cxx_text::stream;
 use crate::json::Value;

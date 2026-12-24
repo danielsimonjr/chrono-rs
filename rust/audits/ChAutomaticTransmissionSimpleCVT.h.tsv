@@ -1,12 +1,12 @@
 name	line	rust	js	evidence
-~ChAutomaticTransmissionSimpleCVT(	35	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
-GetTemplateName(	38	missing (a name)	missing	missing — Changes no number.
-HasTorqueConverter(	42	rust/src/powertrain.rs Cvt	missing	missing — not compared with the compiled class.
-GetTorqueConverterSlippage(	46	rust/src/powertrain.rs Cvt	missing	missing — not compared with the compiled class.
-GetTorqueConverterInputTorque(	50	rust/src/powertrain.rs Cvt	missing	missing — not compared with the compiled class.
-GetTorqueConverterOutputTorque(	54	rust/src/powertrain.rs Cvt	missing	missing — not compared with the compiled class.
-GetTorqueConverterOutputSpeed(	58	rust/src/powertrain.rs Cvt	missing	missing — not compared with the compiled class.
-GetOutputDriveshaftTorque(	63	rust/src/powertrain.rs Cvt	missing	missing — not compared with the compiled class.
-GetOutputMotorshaftSpeed(	67	rust/src/powertrain.rs Cvt	missing	missing — not compared with the compiled class.
-SetOperationRange(	70	rust/src/powertrain.rs Cvt::new	missing	missing — not compared with the compiled class.
-SetGearRatios(	78	rust/src/powertrain.rs Cvt::new	missing	missing — not compared with the compiled class.
+~ChAutomaticTransmissionSimpleCVT(	35	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+GetTemplateName(	38	rust/src/powertrain/queries.rs TransmissionTemplate::template_name	createPowertrain powertrain.templates	rust/tests/powertrain_queries.rs + rust/tests/powertrain_queries.mjs — "AutomaticTransmissionSimpleCVT" as compiled.
+HasTorqueConverter(	42	rust/src/powertrain/queries.rs TransmissionTemplate::has_torque_converter	createPowertrain powertrain.templates	rust/tests/powertrain_queries.rs + rust/tests/powertrain_queries.mjs — false as compiled.
+GetTorqueConverterSlippage(	46	rust/src/powertrain/queries.rs ConverterQueries::slippage	createPowertrain powertrain.queries	rust/tests/powertrain_queries.rs + rust/tests/powertrain_queries.mjs — zero on each of 260 updates, as compiled.
+GetTorqueConverterInputTorque(	50	rust/src/powertrain/queries.rs ConverterQueries::input_torque	createPowertrain powertrain.queries	rust/tests/powertrain_queries.rs + rust/tests/powertrain_queries.mjs — zero on each of 260 updates, as compiled.
+GetTorqueConverterOutputTorque(	54	rust/src/powertrain/queries.rs ConverterQueries::output_torque	createPowertrain powertrain.queries	rust/tests/powertrain_queries.rs + rust/tests/powertrain_queries.mjs — zero on each of 260 updates, as compiled.
+GetTorqueConverterOutputSpeed(	58	rust/src/powertrain/queries.rs ConverterQueries::output_speed	createPowertrain powertrain.queries	rust/tests/powertrain_queries.rs + rust/tests/powertrain_queries.mjs — zero on each of 260 updates, as compiled.
+GetOutputDriveshaftTorque(	63	rust/src/powertrain/queries.rs PowertrainQueries::driveshaft_torque	createPowertrain powertrain.queries	rust/tests/powertrain_queries.rs + rust/tests/powertrain_queries.mjs — 260 updates through forward, neutral and reverse against the compiled class (2.3e-16).
+GetOutputMotorshaftSpeed(	67	rust/src/powertrain/queries.rs PowertrainQueries::motorshaft_speed	createPowertrain powertrain.queries	rust/tests/powertrain_queries.rs + rust/tests/powertrain_queries.mjs — 260 updates through forward, neutral and reverse against the compiled class (2.3e-16).
+SetOperationRange(	70	rust/src/powertrain.rs Cvt::ratio_map	createPowertrain powertrain.parameters	rust/tests/powertrain_queries.rs + rust/tests/powertrain_queries.mjs — the four knots of m_cvt_gear_ratios and the efficiency as compiled.
+SetGearRatios(	78	rust/src/powertrain/configured.rs TransmissionModel::gear_ratios	createPowertrain powertrain.parameters	rust/tests/powertrain_queries.rs + rust/tests/powertrain_queries.mjs — the placeholder ratios 1 and -1 of the class; the gear stays 1 as compiled.

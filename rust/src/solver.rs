@@ -12,14 +12,43 @@ mod admm_warm;
 mod apgd;
 mod bb;
 mod cone;
+mod constraint_row;
 pub(crate) use cone::project as project_cones;
+pub use constraint_row::{
+    project_rows, ConstraintClass, ConstraintRow, MAX_SIDES as CONSTRAINT_ROW_MAX_SIDES,
+};
 mod descriptor;
+mod direct;
+mod direct_complex;
+mod eigen;
+mod kinds;
 mod lumped;
+mod newton;
+pub(crate) use direct::general as print_number;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use direct::Prepared as PreparedSetup;
+pub use direct::{
+    ComputationInfo, DirectKind, DirectLs, DirectTimer, MatrixSymmetry, SetupReport,
+    DIRECT_LS_MAX_ENTRIES, MAX_SINGULAR_QR,
+};
+pub use direct_complex::ComplexDirectLs;
+pub use eigen::{
+    count_nonzeros_per_row, count_nonzeros_per_row_transposed, max_residual_damped,
+    max_residual_undamped, permutation_order, place_matrix, sort_ritz_pairs, sort_ritz_pairs_by,
+    EigenMethod, EigenPencil, EigenSolver, EigenTimer, RigidBodySummary, ShiftInvertOperator,
+};
+#[cfg(target_arch = "wasm32")]
+pub(crate) use eigen::{EigenSearch, EigenTask};
+pub use kinds::{check_solution, write_matrices, MatrixDump, SolverType, MAX_DUMP};
 pub use lumped::{lumped_acceleration, LumpedSolver};
+pub use newton::{
+    newton_raphson, numerical_jacobian, NewtonIteration, NewtonReport, NewtonRequest,
+    NewtonSettings, DIFFERENCE_STEP, MAX_NEWTON,
+};
 mod pjacobi;
 mod refine;
 pub use pjacobi::{ChronoPsor, JacobiSolution, PJacobi, ProjectedSweep, SweepHistory};
-pub(crate) use refine::refine;
+pub use refine::{refine, MAX_ROWS as REFINE_MAX_ROWS};
 pub mod coulomb;
 pub use admm::{Admm, AdmmHistory, AdmmMass, AdmmOptions, AdmmSolution, AdmmStepPolicy, AdmmSteps};
 pub use admm_warm::{AdmmContactKey, AdmmRowKeys, AdmmWarmStart};
@@ -55,7 +84,7 @@ struct Response {
 
 impl Constraint {
     /// Sparse Jacobian entries as (variable index, coefficient).
-    pub(crate) fn jacobian(&self) -> &[(usize, f64)] {
+    pub fn jacobian(&self) -> &[(usize, f64)] {
         &self.jacobian
     }
 

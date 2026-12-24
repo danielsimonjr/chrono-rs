@@ -94,3 +94,94 @@ pub extern "C" fn power_read(field: usize) -> f64 {
         }
     })
 }
+
+/// Field of the queries record: 0 gear, 1 gear ratio, 2 GetMotorSpeed,
+/// 3 GetOutputMotorshaftTorque, 4 engine chassis reaction, 5 converter
+/// slippage, 6 converter input torque, 7 converter output torque,
+/// 8 converter output speed, 9 GetOutputDriveshaftTorque,
+/// 10 GetOutputMotorshaftSpeed, 11 transmission chassis reaction.
+/// NaN for another field.
+pub(super) fn query_field(q: &crate::powertrain::PowertrainQueries, field: usize) -> f64 {
+    match field {
+        0 => f64::from(q.gear),
+        1 => q.gear_ratio,
+        2 => q.motor_speed,
+        3 => q.motorshaft_torque,
+        4 => q.engine_reaction_torque,
+        5 => q.converter.slippage,
+        6 => q.converter.input_torque,
+        7 => q.converter.output_torque,
+        8 => q.converter.output_speed,
+        9 => q.driveshaft_torque,
+        10 => q.motorshaft_speed,
+        11 => q.transmission_reaction_torque,
+        _ => f64::NAN,
+    }
+}
+
+/// The template codes of an engine and a transmission in one number:
+/// 16 times the engine code (0 shafts, 1 simple, 2 simple map) plus the
+/// transmission code (0 automatic shafts, 1 manual shafts, 2 simple map,
+/// 3 simple CVT).
+pub(super) fn template_code(
+    engine: crate::powertrain::EngineTemplate,
+    transmission: crate::powertrain::TransmissionTemplate,
+) -> i32 {
+    use crate::powertrain::{EngineTemplate as E, TransmissionTemplate as T};
+    let e = match engine {
+        E::Shafts => 0,
+        E::Simple => 1,
+        E::SimpleMap => 2,
+    };
+    let t = match transmission {
+        T::AutomaticShafts => 0,
+        T::ManualShafts => 1,
+        T::AutomaticSimpleMap => 2,
+        T::AutomaticSimpleCvt => 3,
+    };
+    16 * e + t
+}
+
+/// Copy a parameter list into the output buffer; its length, 0 on failure.
+pub(super) fn write_parameters(values: &[f64]) -> usize {
+    super::geometry::DATA.with_borrow_mut(|out| {
+        out.clear();
+        if out.try_reserve_exact(values.len()).is_err() {
+            return 0;
+        }
+        out.extend_from_slice(values);
+        out.len()
+    })
+}
+
+/// One field of [ConfiguredPowertrain::queries] (see [query_field]); NaN
+/// without a configured powertrain.
+#[no_mangle]
+pub extern "C" fn power_query(field: usize) -> f64 {
+    POWER.with_borrow(|slot| {
+        slot.active
+            .as_ref()
+            .map_or(f64::NAN, |p| query_field(&p.queries(), field))
+    })
+}
+
+/// [template_code] of the configured powertrain; -1 without one.
+#[no_mangle]
+pub extern "C" fn power_templates() -> i32 {
+    POWER.with_borrow(|slot| {
+        slot.active.as_ref().map_or(-1, |p| {
+            template_code(p.engine().template(), p.transmission().template())
+        })
+    })
+}
+
+/// [ConfiguredPowertrain::parameters] in the output buffer; its length,
+/// 0 without a configured powertrain.
+#[no_mangle]
+pub extern "C" fn power_parameters() -> usize {
+    POWER.with_borrow(|slot| {
+        slot.active
+            .as_ref()
+            .map_or(0, |p| write_parameters(&p.parameters()))
+    })
+}

@@ -2,7 +2,7 @@
 // of the native test (rigid_chassis.rs). Tolerance: 1e-12 relative to max(1, |value|).
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createSystem } from "../web/chrono.mjs";
+import { chassisShapes, createPartRecord, createSystem } from "../web/chrono.mjs";
 
 const instances = [];
 const instantiate = WebAssembly.instantiate;
@@ -36,4 +36,34 @@ const text = await readFile(new URL("../../data/vehicle/generic/chassis/Chassis.
 assert.throws(() => world.chassisSpec(text + " ".repeat(2 ** 20 - text.length + 1)));
 assert.equal(world.chassisSpec(text + " ".repeat(2 ** 20 - text.length)).rear, false);
 assert.ok(instances[0].memory.buffer.byteLength < 96 * 2 ** 20);
+// ChRigidChassis::SetVisualizationType on every file, against chassis-shapes.csv.
+const shapeRows = (await readFile(new URL("chassis-shapes.csv", import.meta.url), "utf8"))
+    .trim().split("\n").map(line => line.split(",").map(Number));
+const module = await WebAssembly.compile(await readFile(process.argv[2]));
+let shapes = 0;
+while (shapeRows.length > 0) {
+    const [i, ...head] = shapeRows.shift();
+    const file = await readFile(new URL(`../../data/vehicle/${files[i]}`, import.meta.url), "utf8");
+    const found = await chassisShapes(module, file);
+    if (head.length === 0) continue;
+    assert.deepEqual([found.collision, found.primitives, found.mesh].map(Number), head.slice(0, 3), files[i]);
+    assert.equal(found.file !== null, found.mesh);
+    const lists = [found.assets.primitives, found.assets.mesh, found.assets.collision];
+    assert.deepEqual(lists.map(l => l.length), head.slice(3));
+    lists.forEach((list, t) => list.forEach(s => {
+        const row = shapeRows.shift();
+        const kind = { sphere: 0, box: 1, cylinder: 2, trimesh: 3 }[s.kind];
+        assert.deepEqual(row.slice(0, 3), [i, t + 1, kind]);
+        [...s.frame, s.radius, s.height, ...s.lengths].forEach((a, k) => {
+            assert.ok(Math.abs(a - row[3 + k]) <= 1e-12, `${files[i]} shape number ${k}`);
+        });
+        ++shapes;
+    }));
+    // The assets are those of a chassis part record.
+    const part = await createPartRecord(module, { name: "c", components: { bodies: [{ assets: found.assets }] } });
+    part.setVisualization("primitives");
+    assert.equal(part.components.bodies[0].shown?.length ?? 0, lists[0].length);
+}
+assert.ok(shapes > 0);
+await assert.rejects(chassisShapes(module, '{"Type": "Chassis", "Template": "Other"}'), RangeError);
 console.log(`rigid chassis through Wasm: ${rows.length} files, largest relative error ${worst.toExponential(3)}`);
