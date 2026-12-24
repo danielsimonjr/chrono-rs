@@ -72,6 +72,23 @@ for (const [model, variants, axles] of [["Duro_Vehicle", [[0, 0]], 2], ["U401_Ve
     assert.equal(sim.world.massProperties().mass, bodies);
 }
 
+// Two trucks in one world: each handle reads the axles of its own vehicle, not those of the truck installed last,
+// and an axle or side past the vehicle (also 2^32, which a 32-bit index would wrap to 0) is refused.
+{
+    const sim = await createShaftCoupledSystem(module);
+    const duro = sim.addTruckVehicle("Duro_Vehicle", { position: [0, 0, 0.5] });
+    const first = springs.filter(r => r[0] === 0);
+    const kraz = sim.addTruckVehicle("Kraz", { position: [30, 0, 0.5] });
+    for (const r of first) {
+        const q = duro.suspension(r[1], r[2]);
+        assert.ok(Math.abs(q.springLength - r[3]) <= LENGTH, `Duro axle ${r[1]} side ${r[2]} after a second truck`);
+    }
+    assert.ok(Math.abs(kraz.suspension(0, 0).springLength - springs.find(r => r[0] === 2)[3]) <= LENGTH);
+    for (const [axle, side] of [[2, 0], [2 ** 32, 0], [0, 2 ** 32], [2 ** 32 + 1, 1]])
+        assert.throws(() => duro.suspension(axle, side), RangeError, `axle ${axle} side ${side}`);
+    assert.throws(() => kraz.suspension(6, 0), RangeError);
+}
+
 // The Duro and U401 wrappers are data of the shared wrapper (addVehicleModel), whose wheeled vehicle has no
 // shaft brakes: Initialize is refused with the defaults (models-trucks-defaults.csv) and with each option set of
 // models-trucks-configs.csv, which the compiled wrappers build, and leaves the world empty.

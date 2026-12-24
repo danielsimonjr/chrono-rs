@@ -1,5 +1,5 @@
 //! The truck vehicle classes of [crate::vehicle_models::trucks] in the coupled scene.
-use super::{coupled::COUPLINGS, geometry::DATA, shafts::TRAIN, WORLD};
+use super::{coupled::COUPLINGS, geometry::DATA, shafts::TRAIN, world_source, WORLD};
 use crate::{
     math::{Frame, Quat, Vec3},
     physics::System,
@@ -8,9 +8,13 @@ use crate::{
 };
 use std::cell::RefCell;
 
+/// Largest number of trucks that [truck_vehicle_add] keeps for one world.
+pub const MAX_TRUCKS: usize = 64;
+
 thread_local! {
-    // The axles of the last truck vehicle that truck_vehicle_add installed, in vehicle order.
-    static AXLES: RefCell<Vec<Axle>> = const { RefCell::new(Vec::new()) };
+    // The trucks that truck_vehicle_add installed: the number of their world (super::world_source) and their axles
+    // in vehicle order. An add in another world drops the entries of the earlier worlds.
+    static TRUCKS: RefCell<Vec<(u64, Vec<Axle>)>> = const { RefCell::new(Vec::new()) };
 }
 
 // The descriptions that truck_vehicle_add takes, by model code; Kraz is Kraz_tractor with Kraz_trailer.
@@ -74,9 +78,10 @@ fn install_kraz(
 /// body, then for Duro the six stabilizer bodies and its ten joints, for Kraz
 /// the trailer chassis body and for MTV the rear chassis body. The axles of
 /// [truck_suspension_query] are those of the vehicle in order, for Kraz the
-/// three of the tractor then the three of the trailer. Returns the DATA
-/// length, or 0 with the scene unchanged for an unknown model or an invalid
-/// pose.
+/// three of the tractor then the three of the trailer. The last DATA value is
+/// the index of the truck that [truck_suspension_query] takes. Returns the
+/// DATA length, or 0 with the scene unchanged for an unknown model, an
+/// invalid pose or a world that holds [MAX_TRUCKS] trucks.
 #[no_mangle]
 pub extern "C" fn truck_vehicle_add(
     model: u32,
@@ -94,6 +99,14 @@ pub extern "C" fn truck_vehicle_add(
     rr: f64,
 ) -> usize {
     if model as usize >= MODELS.len() {
+        return 0;
+    }
+    let source = world_source();
+    let full = TRUCKS.with_borrow_mut(|list| {
+        list.retain(|(s, _)| *s == source);
+        list.len() >= MAX_TRUCKS
+    });
+    if full {
         return 0;
     }
     let frame = Frame::new(Vec3::new(x, y, z), Quat::new(qw, qx, qy, qz));
@@ -138,23 +151,32 @@ pub extern "C" fn truck_vehicle_add(
     let Some((axles, bodies, count)) = installed else {
         return 0;
     };
-    AXLES.with_borrow_mut(|list| *list = axles);
+    let index = TRUCKS.with_borrow_mut(|list| {
+        list.push((source, axles));
+        list.len() - 1
+    });
     DATA.with_borrow_mut(|data| {
         data.clear();
         data.push(count as f64);
         data.extend(bodies.into_iter().map(|id| id as f64));
+        data.push(index as f64);
         data.len()
     })
 }
 
 /// [trucks::spring_query] and [trucks::shock_query] of side `side` (0 left, 1
-/// right) of axle `axle` of the last vehicle of [truck_vehicle_add]: DATA
+/// right) of axle `axle` of the truck `truck` of [truck_vehicle_add]: DATA
 /// holds the spring length (m), deformation (m) and force (N), then the shock
-/// length (m), velocity (m/s) and force (N). Returns 6, or 0 for an axle or
-/// side out of range or IDs that no longer match the world.
+/// length (m), velocity (m/s) and force (N). Returns 6, or 0 for a truck,
+/// axle or side out of range, a truck of an earlier world or IDs that no
+/// longer match the world.
 #[no_mangle]
-pub extern "C" fn truck_suspension_query(axle: usize, side: usize) -> usize {
-    let values = AXLES.with_borrow(|axles| {
+pub extern "C" fn truck_suspension_query(truck: usize, axle: usize, side: usize) -> usize {
+    let values = TRUCKS.with_borrow(|trucks| {
+        let (source, axles) = trucks.get(truck)?;
+        if *source != world_source() {
+            return None;
+        }
         let list: Vec<&Axle> = axles.iter().collect();
         WORLD.with_borrow(|world| {
             let spring = trucks::spring_query(&list, world, axle, side)?;
