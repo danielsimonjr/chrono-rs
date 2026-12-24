@@ -543,9 +543,9 @@ fn ulp_spread(id: usize, stepper: usize) -> f64 {
 /// differences the finite-difference Ct again over dt/100, with the explicit steppers. Each bound is above the spread
 /// that one ulp of the time function gives in the port alone.
 const WASM_FD: [((usize, usize), f64); 7] = [
-    ((1, 0), 1e-7),
+    ((1, 0), 3e-8),
     ((1, 2), TOL),
-    ((5, 0), 1e-5),
+    ((5, 0), 3e-6),
     ((5, 1), 1e-4),
     ((5, 2), 1e-4),
     ((5, 3), 1e-4),
@@ -562,7 +562,7 @@ fn finite_difference_noise_bounds_models_1_and_5() {
     // The noise is real: the spread of the finite-difference models exceeds the replay bound of the others.
     assert!(ulp_spread(5, 1) > 1e-6 && ulp_spread(1, 0) > 1e-10);
     // Model 5 matches the C++ to TOL_FD natively, inside its one-ulp spread with the implicit stepper.
-    const { assert!(TOL_FD < 1e-5 / 5.) };
+    const { assert!(TOL_FD < 3e-6 / 5.) };
 }
 
 // OnUpdate runs before the force of every update: once at the start of a step and once per scatter.

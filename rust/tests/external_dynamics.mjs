@@ -14,7 +14,7 @@ const csv = await readFile(new URL("external-dynamics.csv", import.meta.url), "u
 const lines = csv.trim().split("\n").map(l => l.split(","));
 const TOL = 1e-11;
 // WASM_FD of external_dynamics.rs: (model, stepper) -> bound, each above the spread of one ulp of the time function.
-const WASM_FD = new Map([["1,0", 1e-7], ["5,0", 1e-5], ["5,1", 1e-4], ["5,2", 1e-4], ["5,3", 1e-4], ["5,4", 1e-4]]);
+const WASM_FD = new Map([["1,0", 3e-8], ["5,0", 3e-6], ["5,1", 1e-4], ["5,2", 1e-4], ["5,3", 1e-4], ["5,4", 1e-4]]);
 const TYPES = ["EULER_IMPLICIT_LINEARIZED", "EULER_EXPLICIT_II", "RUNGE_KUTTA", "HEUN", "LEAPFROG"];
 
 const vdp = (mu, stiff, analytic) => ({ type: "vanDerPol", mu, forcing: [0.8, 1.3],
