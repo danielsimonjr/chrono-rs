@@ -19,7 +19,9 @@ pub use external_dynamics::{
     VanDerPolOde, FD_DELTA as EXTERNAL_FD_DELTA, MAX_ITEMS as MAX_EXTERNAL_ITEMS,
     MAX_STATES as MAX_EXTERNAL_STATES, MAX_TOTAL_STATES as MAX_EXTERNAL_TOTAL,
 };
+mod conveyor;
 mod hydraulic_implicit;
+pub use conveyor::{Conveyor, CONVEYOR_PLATE_MASS};
 mod particle_cloud;
 pub use particle_cloud::{ColorCallback, ParticleCloud, VisibilityCallback, MAX_PARTICLES};
 mod manifolds;
