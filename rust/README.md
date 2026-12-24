@@ -1276,6 +1276,22 @@ console.log(hit.depth, hit.pointA, hit.pointB, world.state(ball).velocity);
 
 Run `node cylinder.mjs chrono_rs.wasm cylinder.bin > cylinder.csv` in the package to compare a rolling wheel and a disk on its flat face. Both start 10 mm above the floor. Friction slows the wheel from 1.5 m/s to a rolling speed of 1 m/s. From the Rust source tree run `cargo run --locked --example cylinder -- path/to/cylinder.bin path/to/cylinder.csv` to compare all 201 samples and resume the checkpoint at 0.25 s.
 
+### Particle clouds
+
+`physics::ParticleCloud` (ChParticleCloud, ChIndexedParticles) is a cloud of particles that share a mass, an inertia tensor, the collision shape and materials of a template body, and the collision, fixed and speed-limit flags. Each particle is a body of the `System` with its frame at the center, so the particles take part in the contacts and the step of the bodies. Settings of the cloud reach every particle; `ParticleCloud::resize` resets the particles at the origin as ResizeNparticles does and parks the bodies beyond the new count. A fixed particle in contact acts as a fixed body. The [particle-cloud](tests/particle-cloud.csv) table compares four scenes with the compiled cloud.
+
+```js
+import { createSystem } from "./chrono.mjs";
+const world = await createSystem(source, [0, 0, -9.81]);
+world.setSmc({});
+const cloud = world.addParticleCloud({ radius: 0.1, smc: { kn: 1e4, kt: 8e3, gn: 10, gt: 8 }, friction: 0.4, mass: 0.2,
+    inertiaXX: [2e-3, 2e-3, 2e-3], collide: true });
+for (const x of [0, 0.3, 0.6]) world.addParticle(cloud, { position: [x, 0, 1] });
+world.configureParticleCloud(cloud, { userLoad: { particle: 0, force: [0, 0, 1] } });
+for (let i = 0; i < 100; ++i) world.step(1e-3);
+console.log(world.particleCloudState(cloud).particles.map(p => p.position));
+```
+
 ### External dynamics items
 
 `physics::ExternalOde` (ChExternalDynamicsODE) carries the ODE `y' = f(t, y)` of an `OdeModel`, and `physics::ExternalDae` (ChExternalDynamicsDAE) the index-3 DAE `M y'' + Cyᵀ λ = F(t, y, y')`, `C(t, y) = 0` of a `DaeModel`. `System::add_external_ode` and `add_external_dae` put them next to the bodies. Each step advances them with the method and step of the bodies (EULER_IMPLICIT_LINEARIZED and the explicit types) through the generic `timestepper::Timestepper`, and keeps them only when the bodies' step succeeds. A refused right side or a singular block fails the step with `Error::InvalidExternal` and the state unchanged. The [external-dynamics](tests/external-dynamics.csv) table compares eight models and five steppers with the compiled C++ items.

@@ -3114,6 +3114,97 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const [length, velocity, force] = geometryResult(wasm, size);
             return { length, velocity, force };
         },
+        // ChParticleCloud of spheres: { radius, envelope = 0, smc: { kn, kt, gn, gt }, friction, family = 0,
+        // mask = 0xffff, mass = 1, inertiaXX = [1, 1, 1], inertiaXY = [0, 0, 0], collide = false, fixed = false,
+        // limitSpeed = false, maxLinVel = 0.5, maxAngVel = 2 pi (as floats) }. Each particle is a body of this system
+        // (its index is in particleCloudState). Returns the cloud index.
+        addParticleCloud(options) {
+            check(isArchiveRecord(options));
+            const { radius, envelope = 0, smc = {}, friction = 0.6, family = 0, mask = 0xffff, mass = 1,
+                inertiaXX = [1, 1, 1], inertiaXY = [0, 0, 0], collide = false, fixed = false, limitSpeed = false,
+                maxLinVel = Math.fround(0.5), maxAngVel = Math.fround(2 * Math.PI), ...unknown } = options;
+            check(!Object.keys(unknown).length && isArchiveRecord(smc) && inertiaXX?.length === 3 && inertiaXY?.length === 3);
+            const { kn = 2e5, kt = 2e5, gn = 40, gt = 20, ...rest } = smc;
+            check(!Object.keys(rest).length && [collide, fixed, limitSpeed].every(b => typeof b === "boolean"));
+            writeVectors(wasm, wasm.mesh_values, [radius, envelope, kn, kt, gn, gt, friction, family, mask, mass,
+                ...inertiaXX, ...inertiaXY, +collide, +fixed, +limitSpeed, maxLinVel, maxAngVel]);
+            const id = wasm.particle_cloud_new();
+            check(id >= 0);
+            return id;
+        },
+        // ChParticleCloud::AddParticle at { position = [0, 0, 0], rotation = [1, 0, 0, 0] }: the particle index.
+        addParticle(cloud, { position = [0, 0, 0], rotation = [1, 0, 0, 0] } = {}) {
+            check(position?.length === 3 && rotation?.length === 4);
+            writeVectors(wasm, wasm.mesh_values, position, rotation);
+            const n = wasm.particle_cloud_add(index(cloud, 64));
+            check(n >= 0);
+            counts.bodies = wasm.body_count();
+            return n;
+        },
+        // ChParticleCloud::ResizeNparticles: every particle at rest at the origin.
+        resizeParticleCloud(cloud, count) {
+            check(wasm.particle_cloud_resize(index(cloud, 64), index(count, 2 ** 16 + 1)) === 0);
+            counts.bodies = wasm.body_count();
+        },
+        // ChParticleCloud::SetParticlePositions: [[x, y, z], ...] for the first particles.
+        setParticlePositions(cloud, positions) {
+            check(Array.isArray(positions) && positions.length > 0 && positions.every(p => p?.length === 3));
+            writeVectors(wasm, wasm.mesh_values, positions.flat());
+            check(wasm.particle_cloud_positions(index(cloud, 64)) === 0);
+        },
+        // Settings of a cloud, applied in this order: mass, inertiaXX, inertiaXY, fixed, collide, limitSpeed, maxLinVel,
+        // maxAngVel, sleepTime, sleepMinLinVel, sleepMinAngVel, userLoad { particle, force, torque }, forceToRest,
+        // clampSpeed. A refused setting throws and leaves the later ones unapplied.
+        configureParticleCloud(cloud, settings) {
+            check(isArchiveRecord(settings));
+            const c = index(cloud, 64);
+            // Operation codes of particle_cloud_set: the index in this list.
+            const scalars = ["mass", "fixed", "collide", "limitSpeed", "maxLinVel", "maxAngVel", "sleepTime",
+                "sleepMinLinVel", "sleepMinAngVel"];
+            const known = new Set([...scalars, "inertiaXX", "inertiaXY", "userLoad", "forceToRest", "clampSpeed"]);
+            check(Object.keys(settings).every(k => known.has(k)));
+            const apply = (op, value = 0, data = [0]) => {
+                writeVectors(wasm, wasm.mesh_values, data);
+                check(wasm.particle_cloud_set(c, op, value) === 0);
+            };
+            const value = v => (typeof v === "boolean" ? +v : v);
+            if (settings.mass !== undefined) apply(0, settings.mass);
+            if (settings.inertiaXX !== undefined) { check(settings.inertiaXX?.length === 3); apply(11, 0, settings.inertiaXX); }
+            if (settings.inertiaXY !== undefined) { check(settings.inertiaXY?.length === 3); apply(12, 0, settings.inertiaXY); }
+            scalars.forEach((key, op) => {
+                if (op > 0 && settings[key] !== undefined) apply(op, value(settings[key]));
+            });
+            if (settings.userLoad !== undefined) {
+                const { particle, force = [0, 0, 0], torque = [0, 0, 0], ...unknown } = settings.userLoad ?? {};
+                check(!Object.keys(unknown).length && force?.length === 3 && torque?.length === 3);
+                apply(13, index(particle, 2 ** 16), [...force, ...torque]);
+            }
+            if (settings.forceToRest) apply(9);
+            if (settings.clampSpeed) apply(10);
+        },
+        // The cloud and its particles: body index, position, rotation, velocity, angular velocity, user force and
+        // user torque of each.
+        particleCloudState(cloud) {
+            const d = geometryResult(wasm, wasm.particle_cloud_state(index(cloud, 64)));
+            const v = (a, b) => Array.from(d.slice(a, b));
+            const particles = [];
+            for (let at = 18; at < d.length; at += 20) {
+                particles.push({ body: d[at], position: v(at + 1, at + 4), rotation: v(at + 4, at + 8),
+                    velocity: v(at + 8, at + 11), angularVelocity: v(at + 11, at + 14), userForce: v(at + 14, at + 17),
+                    userTorque: v(at + 17, at + 20) });
+            }
+            return { numParticles: d[0], numCoordsPosLevel: d[1], numCoordsVelLevel: d[2], active: d[3] === 1,
+                collide: d[4] === 1, limitSpeed: d[5] === 1, mass: d[6], inertiaXX: v(7, 10), inertiaXY: v(10, 13),
+                maxLinVel: d[13], maxAngVel: d[14], sleepTime: d[15], sleepMinLinVel: d[16], sleepMinAngVel: d[17],
+                particles };
+        },
+        // ChParticleCloud::ColorCallback and VisibilityCallback in JavaScript: color(n, state) gives [r, g, b] and
+        // visible(n, state) a boolean for each particle; without them white and visible, as GetVisualColor and IsVisible.
+        particleCloudColors(cloud, color = null, visible = null) {
+            const state = this.particleCloudState(cloud);
+            return state.particles.map((_, n) => ({ color: color ? color(n, state) : [1, 1, 1],
+                visible: visible ? Boolean(visible(n, state)) : true }));
+        },
         // ChExternalDynamicsODE with a built-in model: { type: "vanDerPol", mu, forcing: [A, w], initial: [x, v] } or
         // { type: "linear", a (n x n rows), b, c, omega, initial } for y' = b + c sin(w t) + A y; both take stiff and
         // analytic (Jacobian of the model, else finite differences). Returns the item index.
