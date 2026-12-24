@@ -1,7 +1,7 @@
 //! The truck vehicle classes against the compiled C++ (src/tests/rust/models-trucks.sh):
 //! the roll stabilizer of Duro_Vehicle::Initialize (models-trucks-stabilizer.csv) and the
 //! spring and shock queries of Duro_Vehicle, U401_Vehicle, Kraz_tractor, Kraz_trailer and
-//! MTV_Vehicle after Initialize (models-trucks-springs.csv).
+//! MTV_Vehicle after Initialize and a roll of every chassis body (models-trucks-springs.csv).
 use chrono_rs::{
     axle::DoubleSpec,
     coupled::Couplings,
@@ -165,6 +165,16 @@ fn duro_roll_stabilizer_matches_cpp() {
     println!("roll stabilizer: 6 bodies, 10 joints, largest error {worst:.2e}");
 }
 
+// `disturb` of models-trucks.sh: rolls a chassis body 0.02 rad about the world X axis through its center of mass and
+// gives it a roll rate of 0.3 rad/s about that axis, so that the left and right springs and shocks differ. The
+// rotation multiplies from the left: the port body turns its principal axes, which differ from the C++ body axes
+// where the chassis has products of inertia (MTV).
+fn disturb(world: &mut System, id: usize) {
+    let b = world.body_mut(id).unwrap();
+    b.orientation = Quat::from_axis_angle(Vec3::X, 0.02) * b.orientation;
+    b.angular_velocity = Vec3::new(0.3, 0., 0.);
+}
+
 // Compares the rows of one variant with trucks::spring_query and shock_query on its axles and
 // checks the rejection of an axle or side out of range; returns the largest error.
 fn compare_queries(rows: &[Vec<f64>], variant: usize, axles: &[&Axle], world: &System) -> f64 {
@@ -203,6 +213,13 @@ fn compare_queries(rows: &[Vec<f64>], variant: usize, axles: &[&Axle], world: &S
 fn truck_spring_and_shock_queries_match_cpp() {
     let rows = table(include_str!("models-trucks-springs.csv"));
     assert_eq!(rows.len(), 26);
+    // The roll makes the shock velocities of the two sides of every axle differ (left row, then right row), and the
+    // spring lengths of every axle but the MTV rear axles, so that a swap of the sides fails.
+    for pair in rows.chunks(2) {
+        assert_eq!([pair[0][2], pair[1][2]], [0., 1.]);
+        assert_ne!(pair[0][7], pair[1][7]);
+        assert!(pair[0][3] != pair[1][3] || (pair[0][0] == 4. && pair[0][1] > 0.));
+    }
     let mut worst = 0f64;
     for variant in 0..2 {
         let mut s = scene();
@@ -221,6 +238,7 @@ fn truck_spring_and_shock_queries_match_cpp() {
                 )
                 .unwrap()
         };
+        disturb(&mut s.world, car.chassis.body);
         let axles = [&car.front, &car.rear];
         worst = worst.max(compare_queries(&rows, variant, &axles, &s.world));
     }
@@ -250,6 +268,8 @@ fn truck_spring_and_shock_queries_match_cpp() {
             [0.; 2],
         )
         .unwrap();
+    disturb(&mut s.world, tractor.chassis.body);
+    disturb(&mut s.world, hitched.chassis.body);
     let axles: Vec<&Axle> = tractor.axles.iter().collect();
     worst = worst.max(compare_queries(&rows, 2, &axles, &s.world));
     let axles: Vec<&Axle> = hitched.axles.iter().collect();
@@ -267,6 +287,8 @@ fn truck_spring_and_shock_queries_match_cpp() {
             &[0.; 6],
         )
         .unwrap();
+    disturb(&mut s.world, truck.vehicle.chassis.body);
+    disturb(&mut s.world, truck.rear.chassis.body);
     let axles: Vec<&Axle> = truck.vehicle.axles.iter().collect();
     worst = worst.max(compare_queries(&rows, 4, &axles, &s.world));
 

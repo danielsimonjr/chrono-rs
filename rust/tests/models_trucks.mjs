@@ -1,8 +1,8 @@
 // The truck vehicle classes through Wasm against the same tables as models_trucks.rs (generator
 // src/tests/rust/models-trucks.sh): the roll stabilizer bodies of Duro_Vehicle::Initialize
 // (models-trucks-stabilizer.csv, the vehicle at (1, 2, 0.5) turned 0.3 rad about Z) and the spring and shock
-// getters of Duro_Vehicle, U401_Vehicle, Kraz_tractor with Kraz_trailer and MTV_Vehicle after Initialize
-// (models-trucks-springs.csv).
+// getters of Duro_Vehicle, U401_Vehicle, Kraz_tractor with Kraz_trailer and MTV_Vehicle after Initialize and a
+// roll of every chassis body (models-trucks-springs.csv).
 // Tolerances, declared before the comparison: positions 1e-12 m, rotations 1e-15, masses exact, spring and shock
 // lengths 1e-12 m and speeds 1e-12 m/s, forces 1e-9 N (about 1e4 N from a stiffness or a curve).
 // The mrole double wishbones (models-trucks-wishbones.csv, models-trucks-wishbones-forces.csv, generator
@@ -39,6 +39,13 @@ const stabilizer = await table("models-trucks-stabilizer.csv");
     assert.equal(sim.world.massProperties().mass > 0, true);
 }
 
+// `disturb` of models-trucks.sh: a roll of 0.02 rad about the world X axis through the center of mass, multiplied
+// from the left on the principal axes of the body, and a roll rate of 0.3 rad/s, so that the sides differ.
+const disturb = (world, id) => {
+    const [w, x, y, z] = world.state(id).orientation, c = Math.cos(0.01), s = Math.sin(0.01);
+    world.setOrientation(id, [c * w - s * x, c * x + s * w, c * y - s * z, c * z + s * y]);
+    world.setAngularVelocity(id, [0.3, 0, 0]);
+};
 const springs = await table("models-trucks-springs.csv");
 assert.equal(springs.length, 26);
 // Model, the table variants it holds with the axle offset of each, its axle count.
@@ -46,6 +53,7 @@ for (const [model, variants, axles] of [["Duro_Vehicle", [[0, 0]], 2], ["U401_Ve
     ["Kraz", [[2, 0], [3, 3]], 6], ["MTV_Vehicle", [[4, 0]], 3]]) {
     const sim = await createShaftCoupledSystem(module);
     const car = sim.addTruckVehicle(model, { position: [0, 0, 0.5] });
+    for (const id of [car.chassis, car.trailerChassis, car.rearChassis]) if (id !== null) disturb(sim.world, id);
     assert.equal(car.stabilizer === null, model !== "Duro_Vehicle");
     assert.equal(car.trailerChassis === null, model !== "Kraz");
     assert.equal(car.rearChassis === null, model !== "MTV_Vehicle");
@@ -79,6 +87,7 @@ for (const [model, variants, axles] of [["Duro_Vehicle", [[0, 0]], 2], ["U401_Ve
     const duro = sim.addTruckVehicle("Duro_Vehicle", { position: [0, 0, 0.5] });
     const first = springs.filter(r => r[0] === 0);
     const kraz = sim.addTruckVehicle("Kraz", { position: [30, 0, 0.5] });
+    for (const id of [duro.chassis, kraz.chassis, kraz.trailerChassis]) disturb(sim.world, id);
     for (const r of first) {
         const q = duro.suspension(r[1], r[2]);
         assert.ok(Math.abs(q.springLength - r[3]) <= LENGTH, `Duro axle ${r[1]} side ${r[2]} after a second truck`);

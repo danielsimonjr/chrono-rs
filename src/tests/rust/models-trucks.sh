@@ -18,7 +18,7 @@
 #    contact method of the system, the four spindle speeds [rad/s], the number of chassis external loads.
 #  - springs.csv: the vehicle classes Duro_Vehicle (0) and U401_Vehicle (1) with shaft brakes, Kraz_tractor (2) with
 #    Kraz_trailer (3) and MTV_Vehicle with the walking beam and simple brakes (4), NSC, after Initialize at
-#    (0, 0, 0.5) and one ChSystem::Update, which evaluates the forces: vehicle (0 to 4), axle, side,
+#    (0, 0, 0.5), a roll of every chassis body (see `disturb`) and one ChSystem::Update, which evaluates the forces: vehicle (0 to 4), axle, side,
 #    GetSpringLength [m], GetSpringDeformation [m], GetSpringForce [N], GetShockLength [m], GetShockVelocity [m/s],
 #    GetShockForce [N]. The getters of Duro, U401 and MTV cast every axle to the class of the front axle, so their
 #    rear axles are read through their own suspension classes (see `springs` and `truck_springs`).
@@ -168,12 +168,20 @@ static void configs(FILE* f, int w) {
     }
 }
 
+// Rolls a chassis body 0.02 rad about the world X axis through its center of mass and gives it a roll rate of
+// 0.3 rad/s about that axis, so that the left and right springs and shocks differ in length, velocity and force.
+static void disturb(const std::shared_ptr<ChBody>& b) {
+    b->SetRot(QuatFromAngleX(0.02) * b->GetRot());
+    b->SetAngVelParent(ChVector3d(0.3, 0, 0));
+}
+
 // Axle 0 through the getters of the vehicle class; the getters cast every axle to the toe-bar class of axle 0
 // (Duro_Vehicle.cpp:269-289, U401_Vehicle.cpp:135-158), so the rear axle is read through its own class R.
 template <typename V, typename R>
 static void springs(FILE* f, int variant) {
     V vehicle(false, BrakeType::SHAFTS, SteeringTypeWV::PITMAN_ARM, ChContactMethod::NSC);
     vehicle.Initialize(ChCoordsys<>(ChVector3d(0, 0, 0.5), QUNIT), 0);
+    disturb(vehicle.GetChassisBody());
     // The spring and shock forces are evaluated in an update of the system; without it they read 0.
     vehicle.GetSystem()->Update();
     auto rear = std::static_pointer_cast<R>(vehicle.GetAxle(1)->m_suspension);
@@ -214,6 +222,8 @@ static void truck_springs(FILE* f) {
     v.Initialize(ChCoordsys<>(ChVector3d(0, 0, 0.5), QUNIT), 0);
     kraz::Kraz_trailer t(v.GetSystem());
     t.Initialize(v.GetChassis());
+    disturb(v.GetChassisBody());
+    disturb(t.GetChassis()->GetBody());
     v.GetSystem()->Update();
     for (int a = 0; a < 3; a++)
         for (auto side : {LEFT, RIGHT}) {
@@ -233,6 +243,8 @@ static void truck_springs(FILE* f) {
         }
     fmtv::MTV_Vehicle m(false, true, BrakeType::SIMPLE, ChContactMethod::NSC);
     m.Initialize(ChCoordsys<>(ChVector3d(0, 0, 0.5), QUNIT), 0);
+    disturb(m.GetChassisBody());
+    disturb(m.GetChassisRearBody(0));
     m.GetSystem()->Update();
     for (auto side : {LEFT, RIGHT}) {
         std::fprintf(f, "4,0,%d", (int)side);
