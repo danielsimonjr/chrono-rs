@@ -118,3 +118,35 @@ fn refused_removals_change_nothing() {
     // New bodies take new indices.
     assert_eq!(sys.add_body(Body::new(1., Vec3::ZERO).unwrap()), 3);
 }
+
+#[test]
+fn clear_keeps_the_timestepper_name_and_threads() {
+    use chrono_rs::timestepper::{TimestepperKind, Type};
+    // ChSystem::Clear (ChSystem.cpp:166) empties the assembly only: the timestepper object with its settings, the
+    // name and the thread counts stay.
+    let mut sys = scene();
+    sys.set_timestepper_type(Type::Hht).unwrap();
+    let mut stepper = *sys.implicit_stepper().unwrap();
+    stepper.controls.max_iterations = 7;
+    sys.set_implicit_stepper(TimestepperKind::Hht { alpha: -0.3 }, stepper.controls)
+        .unwrap();
+    assert!(sys.set_name("world"));
+    sys.set_num_threads(3, 2, 5);
+    let kept = *sys.implicit_stepper().unwrap();
+    sys.clear();
+    assert_eq!(sys.timestepper_type(), Type::Hht);
+    assert_eq!(sys.implicit_stepper(), Some(&kept));
+    assert_eq!(sys.name(), "world");
+    assert_eq!(
+        [
+            sys.num_threads_chrono(),
+            sys.num_threads_collision(),
+            sys.num_threads_eigen()
+        ],
+        [3, 2, 5]
+    );
+    // A body added after Clear falls under the kept HHT type.
+    sys.add_body(body(1., Vec3::ZERO));
+    sys.step(DT).unwrap();
+    assert!(sys.bodies()[0].velocity.z < 0.);
+}

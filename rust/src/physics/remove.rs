@@ -224,8 +224,9 @@ impl System {
             - removed.torsion.len()
     }
 
-    /// ChSystem::Clear: remove every body, link, load and terrain. The time, the gravity, the solvers, the contact law
-    /// and the registered callbacks stay. Indices start again from 0.
+    /// ChSystem::Clear: remove every body, link, load and terrain. The time, the gravity, the solvers, the timestepper
+    /// with its settings, the name, the thread counts, the contact law and the registered callbacks stay
+    /// (ChSystem.cpp:166 empties the assembly only). Indices start again from 0.
     pub fn clear(&mut self) {
         let old = std::mem::replace(self, System::new(Vec3::ZERO));
         self.gravity = old.gravity;
@@ -233,6 +234,9 @@ impl System {
         self.mesh_contact_mode = old.mesh_contact_mode;
         self.joint_solver = old.joint_solver;
         self.timestepper = old.timestepper;
+        self.implicit = old.implicit;
+        self.name = old.name;
+        self.threads = old.threads;
         self.compiled_quirks = old.compiled_quirks;
         self.solver_settings = old.solver_settings;
         self.contact_stiffness = old.contact_stiffness;
