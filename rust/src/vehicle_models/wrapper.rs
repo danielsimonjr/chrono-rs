@@ -252,12 +252,17 @@ const MODELS: [ModelClasses; 2] = [
 
 /// The names of the wrapper classes that [VehicleModel::new] takes.
 pub fn model_names() -> Vec<&'static str> {
-    MODELS.iter().map(|m| m.name).collect()
+    all_models().map(|m| m.name).collect()
+}
+
+// The models of this file, then the truck wrappers of [super::trucks::WRAPPERS].
+fn all_models() -> impl Iterator<Item = &'static ModelClasses> {
+    MODELS.iter().chain(super::trucks::WRAPPERS.iter())
 }
 
 /// The classes of the wrapper named `name`, or None.
 pub fn model_classes(name: &str) -> Option<&'static ModelClasses> {
-    MODELS.iter().find(|m| m.name == name)
+    all_models().find(|m| m.name == name)
 }
 
 /// Why [VehicleModel::initialize] refused.
@@ -646,7 +651,7 @@ mod tests {
 
     #[test]
     fn options_are_validated_and_classes_follow_them() {
-        assert_eq!(model_names(), ["HMMWV_Full", "HMMWV_Reduced"]);
+        assert_eq!(model_names()[..2], ["HMMWV_Full", "HMMWV_Reduced"]);
         assert!(VehicleModel::new("HMMWV").is_none());
         let mut m = VehicleModel::new("HMMWV_Full").unwrap();
         assert_eq!(*m.options(), HMMWV_DEFAULTS);
@@ -678,7 +683,7 @@ mod tests {
         assert_eq!(reduced.options().steering, SteeringKind::RackPinion);
         assert_eq!(reduced.parts().unwrap().vehicle, "HMMWV_VehicleReduced");
         // Every class that a model names has a description.
-        for model in &MODELS {
+        for model in all_models() {
             let names = model.vehicles.iter().map(|v| v.1);
             let names = names.chain(model.engines.iter().map(|e| e.1));
             let names = names.chain(model.transmissions.iter().map(|t| t.1));

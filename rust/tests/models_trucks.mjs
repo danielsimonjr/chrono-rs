@@ -72,6 +72,30 @@ for (const [model, variants, axles] of [["Duro_Vehicle", [[0, 0]], 2], ["U401_Ve
     assert.equal(sim.world.massProperties().mass, bodies);
 }
 
+// The Duro and U401 wrappers are data of the shared wrapper (addVehicleModel), whose wheeled vehicle has no
+// shaft brakes: Initialize is refused with the defaults (models-trucks-defaults.csv) and with each option set of
+// models-trucks-configs.csv, which the compiled wrappers build, and leaves the world empty.
+{
+    const defaults = await table("models-trucks-defaults.csv");
+    const configs = await table("models-trucks-configs.csv");
+    assert.equal(defaults.length, 2);
+    assert.equal(configs.length, 32);
+    // The option sets of `configure` in models-trucks.sh.
+    const sets = [{}, { tire: "tmeasy" }, { tire: "tmsimple" }, { tire: "fiala" }, { tire: "rigidMesh" },
+        { engine: "shafts", transmission: "automaticShafts" }, { engine: "shafts", transmission: "automaticSimpleMap" },
+        { engine: "simple" }, { brake: "shafts" }, { chassisFixed: true },
+        { position: [1, 2, 0.8], rotation: [Math.cos(0.15), 0, 0, Math.sin(0.15)], speed: 2.5, wheelSpeeds: [1, 2, 3, 4] },
+        { tireStepSize: 1e-4, brakeLocking: true, tire: "tmeasy" }, { contactMethod: "smc" },
+        { aerodynamicDrag: [0.5, 5, 1.2] }, { engine: "simpleMap", transmission: "manualShafts" },
+        { engine: "simpleMap", transmission: "automaticShafts" }];
+    const sim = await createShaftCoupledSystem(module);
+    for (const r of configs) {
+        const name = ["Duro", "U401"][r[0]];
+        assert.throws(() => sim.addVehicleModel(name, sets[r[1]]), RangeError, `${name} option set ${r[1]}`);
+    }
+    assert.equal(sim.world.addBody(), 0);
+}
+
 const models = await createVehicleModels(module);
 const wishbones = ["mrole_DoubleWishboneFront", "mrole_DoubleWishboneRear"];
 const close = (actual, expected, label) => {

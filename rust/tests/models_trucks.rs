@@ -7,11 +7,15 @@ use chrono_rs::{
     coupled::Couplings,
     joints::{Joint, Rotation},
     math::{Frame, Quat, Vec3},
+    physics::contact_material::ContactMethod,
     physics::System,
     shaft::checkpoint::Train,
     vehicle_models::{
         self,
         trucks::{self, RollStabilizer},
+        wrapper::{
+            BrakeType, ChassisCollision, EngineKind, TireKind, TransmissionKind, VehicleModel,
+        },
     },
     wheeled::{Axle, MultiAxleSpec, ShaftVehicle, ShaftVehicleSpec, TrailerSpec, WalkingBeamSpec},
 };
@@ -418,4 +422,155 @@ fn mrole_6wd_central_box_inertia_matches_cpp() {
     let tail = &text[text.find(key).unwrap() + key.len()..];
     let value: f64 = tail[..tail.find([',', '}']).unwrap()].parse().unwrap();
     assert_eq!(value, row[11]);
+}
+
+// The value of each wrapper option in the C++ enums (ChSubsysDefs.h, ChVehicleModelDefs.h), as
+// models-trucks-defaults.csv writes them.
+fn tire_code(t: TireKind) -> f64 {
+    use TireKind::*;
+    match t {
+        Rigid => 0.,
+        RigidMesh => 1.,
+        Fiala => 2.,
+        Ancf => 3.,
+        Ancf4Lumped => 4.,
+        Reissner => 5.,
+        Pac89 => 7.,
+        TMeasy => 8.,
+        Pac02 => 9.,
+        TMsimple => 10.,
+    }
+}
+
+// The template code of models-trucks-configs.csv of a class name, from its suffix.
+fn template_code(class: &str) -> f64 {
+    let codes = [
+        ("EngineSimpleMap", 2.),
+        ("EngineSimple", 3.),
+        ("EngineShafts", 1.),
+        ("AutomaticTransmissionShafts", 1.),
+        ("AutomaticTransmissionSimpleMap", 2.),
+        ("RigidTire", 1.),
+        ("TMeasyTire", 2.),
+        ("TMsimpleTire", 3.),
+        ("FialaTire", 4.),
+    ];
+    codes
+        .iter()
+        .find(|(suffix, _)| class.ends_with(suffix))
+        .map_or(-1., |c| c.1)
+}
+
+// The option set `c` of `configure` in models-trucks.sh through the setters of the wrapper.
+fn configure(m: &mut VehicleModel, c: usize) {
+    match c {
+        1 => m.set_tire_type(TireKind::TMeasy),
+        2 => m.set_tire_type(TireKind::TMsimple),
+        3 => m.set_tire_type(TireKind::Fiala),
+        4 => m.set_tire_type(TireKind::RigidMesh),
+        5 | 6 => {
+            m.set_engine_type(EngineKind::Shafts);
+            m.set_transmission_type(if c == 5 {
+                TransmissionKind::AutomaticShafts
+            } else {
+                TransmissionKind::AutomaticSimpleMap
+            });
+        }
+        7 => m.set_engine_type(EngineKind::Simple),
+        8 => m.set_brake_type(BrakeType::Shafts),
+        9 => m.set_chassis_fixed(true),
+        10 => {
+            let frame = Frame::new(Vec3::new(1., 2., 0.8), Quat::from_axis_angle(Vec3::Z, 0.3));
+            assert!(m.set_init_position(frame));
+            assert!(m.set_init_fwd_vel(2.5));
+            assert!(m.set_init_wheel_ang_vel([1., 2., 3., 4.]));
+        }
+        11 => {
+            assert!(m.set_tire_step_size(1e-4));
+            m.enable_brake_locking(true);
+            m.set_tire_type(TireKind::TMeasy);
+        }
+        12 => m.set_contact_method(ContactMethod::Smc),
+        13 => assert!(m.set_aerodynamic_drag(0.5, 5., 1.2)),
+        14 | 15 => {
+            m.set_engine_type(EngineKind::SimpleMap);
+            m.set_transmission_type(if c == 14 {
+                TransmissionKind::ManualShafts
+            } else {
+                TransmissionKind::AutomaticShafts
+            });
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn duro_and_u401_wrappers_choose_the_compiled_classes() {
+    let defaults = table(include_str!("models-trucks-defaults.csv"));
+    let configs = table(include_str!("models-trucks-configs.csv"));
+    assert_eq!((defaults.len(), configs.len()), (2, 32));
+    for (w, name) in ["Duro", "U401"].into_iter().enumerate() {
+        let model = VehicleModel::new(name).unwrap();
+        assert_eq!(model.name(), name);
+        let o = model.options();
+        let r = &defaults[w];
+        let p = o.init_position;
+        let q = p.rotation;
+        let port = [
+            w as f64,
+            (o.contact_method == ContactMethod::Smc) as u8 as f64,
+            r[2], // the collision system type, which the port does not choose
+            (o.chassis_collision != ChassisCollision::None) as u8 as f64,
+            o.chassis_fixed as u8 as f64,
+            o.engine as u8 as f64,
+            o.transmission as u8 as f64,
+            o.brake_locking as u8 as f64,
+            (o.brake == BrakeType::Simple) as u8 as f64,
+            tire_code(o.tire),
+            r[10], // the tire collision type, which the wrapper does not hold
+            o.tire_step_size,
+            o.steering as u8 as f64,
+            p.position.x,
+            p.position.y,
+            p.position.z,
+            q.w,
+            q.x,
+            q.y,
+            q.z,
+            o.init_fwd_vel,
+        ];
+        assert_eq!(port[..], r[..21], "{name} defaults");
+        assert_eq!(o.init_wheel_ang_vel[..], r[21..25]);
+        assert_eq!(o.aerodynamic_drag.is_some() as u8 as f64, r[25]);
+        for row in configs.iter().filter(|row| row[0] == w as f64) {
+            let c = row[1] as usize;
+            let mut m = VehicleModel::new(name).unwrap();
+            configure(&mut m, c);
+            let parts = m.parts().unwrap();
+            let power = parts.engine.zip(parts.transmission);
+            assert_eq!(
+                power.is_some() as u8 as f64,
+                row[13],
+                "{name} option set {c}"
+            );
+            let (engine, transmission) =
+                power.map_or((0., 0.), |(e, t)| (template_code(e), template_code(t)));
+            assert_eq!([engine, transmission], row[14..16], "{name} option set {c}");
+            assert!(
+                row[16..20].iter().all(|&t| t == template_code(parts.tire)),
+                "{name} option set {c}"
+            );
+            assert_eq!(parts.vehicle, format!("{name}_Vehicle"));
+            // Both brake types build shaft brakes (code 2).
+            assert!(row[23..27].iter().all(|&b| b == 2.));
+            // The vehicle classes have shaft brakes, which the wheeled vehicle of the wrapper does not build:
+            // Initialize is refused and a given system stays unchanged.
+            let mut s = scene();
+            let before = format!("{:?}", (&s.world, &s.train, &s.links));
+            assert!(m
+                .initialize_in(&mut s.world, &mut s.train, &mut s.links)
+                .is_err());
+            assert_eq!(format!("{:?}", (&s.world, &s.train, &s.links)), before);
+        }
+    }
 }

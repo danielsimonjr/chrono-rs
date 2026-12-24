@@ -3,12 +3,16 @@
 //! spring and shock queries of the truck vehicle classes.
 //!
 //! Masses are in kg, inertias in kg·m², lengths in m.
+use super::wrapper::{
+    BrakeType, ChassisCollision, DriveKind, EngineKind, ModelClasses, ModelOptions, SteeringKind,
+    TireKind, TransmissionKind,
+};
 use crate::{
     axle::{AxleGuidance, GuidanceSpec, TsdaQuery},
     coupled::Couplings,
     joints::Joint,
     math::{Frame, Quat, Vec3},
-    physics::{Body, System},
+    physics::{contact_material::ContactMethod, Body, System},
     shaft::checkpoint::Train,
     wheeled::{Axle, AxleSpec, ShaftVehicle, ShaftVehicleSpec, SuspensionSpec},
 };
@@ -220,3 +224,114 @@ pub fn spring_query(
 pub fn shock_query(axles: &[&Axle], world: &System, axle: usize, side: usize) -> Option<TsdaQuery> {
     axles.get(axle)?.shock_query(world, side)
 }
+
+/// The vehicle class of a truck wrapper for every driveline, brake and
+/// steering choice: the trucks have one driveline (4WD) and one steering (a
+/// rotary arm, whatever `SetSteeringType` says), and their vehicle classes
+/// build shaft brakes for both brake types (`BrakeType::SIMPLE` falls through
+/// to `BrakeType::SHAFTS` in Duro_Vehicle.cpp and U401_Vehicle.cpp).
+const fn truck_vehicles(
+    class: &'static str,
+) -> [((DriveKind, BrakeType, SteeringKind), &'static str); 8] {
+    use BrakeType::{Shafts, Simple};
+    use SteeringKind::{PitmanArm, PitmanArmShafts, RackPinion, RotaryArm};
+    let d = DriveKind::Awd;
+    [
+        ((d, Simple, PitmanArm), class),
+        ((d, Simple, PitmanArmShafts), class),
+        ((d, Simple, RackPinion), class),
+        ((d, Simple, RotaryArm), class),
+        ((d, Shafts, PitmanArm), class),
+        ((d, Shafts, PitmanArmShafts), class),
+        ((d, Shafts, RackPinion), class),
+        ((d, Shafts, RotaryArm), class),
+    ]
+}
+
+const DURO_VEHICLES: [((DriveKind, BrakeType, SteeringKind), &str); 8] =
+    truck_vehicles("Duro_Vehicle");
+const U401_VEHICLES: [((DriveKind, BrakeType, SteeringKind), &str); 8] =
+    truck_vehicles("U401_Vehicle");
+
+/// The defaults of the `duro::Duro` and `unimog::U401` constructors
+/// (Duro.cpp, U401.cpp): NSC, simple-map engine and automatic simple-map
+/// transmission, simple brakes, rigid tires, Pitman arm steering, the chassis
+/// at (0, 0, 1) m.
+const TRUCK_DEFAULTS: ModelOptions = ModelOptions {
+    contact_method: ContactMethod::Nsc,
+    chassis_fixed: false,
+    chassis_collision: ChassisCollision::None,
+    brake: BrakeType::Simple,
+    drive: DriveKind::Awd,
+    steering: SteeringKind::PitmanArm,
+    engine: EngineKind::SimpleMap,
+    transmission: TransmissionKind::AutomaticSimpleMap,
+    tire: TireKind::Rigid,
+    tire_pressure: 0.,
+    tire_step_size: -1.,
+    init_position: Frame {
+        position: Vec3::new(0., 0., 1.),
+        rotation: Quat::IDENTITY,
+    },
+    init_fwd_vel: 0.,
+    init_wheel_ang_vel: [0.; 4],
+    aerodynamic_drag: None,
+    brake_locking: false,
+};
+
+/// The truck wrappers of [super::wrapper], data of [super::wrapper::VehicleModel]:
+/// `duro::Duro` and `unimog::U401`. Each lists the classes that its
+/// `Initialize` builds as compiled. Duro builds only the shaft engine and the
+/// shaft automatic transmission (the simple-map and simple cases are commented
+/// out in Duro.cpp), so its default simple-map choice leaves the vehicle
+/// without powertrain; U401 builds only the simple-map pair (U401.cpp). A tire
+/// type that a wrapper does not handle falls through to its TMsimple tire.
+/// [super::wrapper::VehicleModel::initialize] refuses both vehicles for now:
+/// their vehicle classes have shaft brakes and De Dion or push-pipe axles,
+/// which [crate::wheeled::WheeledVehicle] does not build.
+pub const WRAPPERS: [ModelClasses; 2] = [
+    ModelClasses {
+        name: "Duro",
+        vehicles: &DURO_VEHICLES,
+        engines: &[(EngineKind::Shafts, "Duro_EngineShafts")],
+        transmissions: &[(
+            TransmissionKind::AutomaticShafts,
+            "Duro_AutomaticTransmissionShafts",
+        )],
+        tires: &[
+            (TireKind::Rigid, "Duro_RigidTire"),
+            (TireKind::RigidMesh, "Duro_RigidTire"),
+            (TireKind::TMeasy, "Duro_TMeasyTire"),
+            (TireKind::TMsimple, "Duro_TMsimpleTire"),
+            (TireKind::Fiala, "Duro_TMsimpleTire"),
+            (TireKind::Pac89, "Duro_TMsimpleTire"),
+            (TireKind::Pac02, "Duro_TMsimpleTire"),
+            (TireKind::Ancf, "Duro_TMsimpleTire"),
+            (TireKind::Ancf4Lumped, "Duro_TMsimpleTire"),
+            (TireKind::Reissner, "Duro_TMsimpleTire"),
+        ],
+        defaults: TRUCK_DEFAULTS,
+    },
+    ModelClasses {
+        name: "U401",
+        vehicles: &U401_VEHICLES,
+        engines: &[(EngineKind::SimpleMap, "U401_EngineSimpleMap")],
+        transmissions: &[(
+            TransmissionKind::AutomaticSimpleMap,
+            "U401_AutomaticTransmissionSimpleMap",
+        )],
+        tires: &[
+            (TireKind::Rigid, "U401_RigidTire"),
+            (TireKind::RigidMesh, "U401_RigidTire"),
+            (TireKind::TMeasy, "U401_TMeasyTire"),
+            (TireKind::TMsimple, "U401_TMsimpleTire"),
+            (TireKind::Fiala, "U401_FialaTire"),
+            (TireKind::Pac89, "U401_TMsimpleTire"),
+            (TireKind::Pac02, "U401_TMsimpleTire"),
+            (TireKind::Ancf, "U401_TMsimpleTire"),
+            (TireKind::Ancf4Lumped, "U401_TMsimpleTire"),
+            (TireKind::Reissner, "U401_TMsimpleTire"),
+        ],
+        defaults: TRUCK_DEFAULTS,
+    },
+];
