@@ -534,13 +534,31 @@ impl<S: Integrable> Timestepper<S> {
 
     /// Scatter the end of a step: the state, the accelerations and the multipliers.
     fn finish(&mut self, a: &[f64], end: bool) -> Result<(), StepError> {
+        self.finish_in_order(a, end, false)
+    }
+
+    /// [Self::finish], with the accelerations before the state when `acceleration_first` is set, as
+    /// ChTimestepperEulerImplicit and ChTimestepperTrapezoidal do (ChTimestepperImplicit.cpp:499-506, :830-837): a
+    /// system that stores the accelerations with its positions, such as a body with a quaternion, takes them at
+    /// the last Newton iterate.
+    fn finish_in_order(
+        &mut self,
+        a: &[f64],
+        end: bool,
+        acceleration_first: bool,
+    ) -> Result<(), StepError> {
         let values = [&self.x[..], &self.v, a, &self.l];
         if values.iter().any(|v| v.iter().any(|x| !x.is_finite())) {
             return Err(LinearError::NumericalBreakdown.into());
         }
+        if acceleration_first {
+            self.integrable.state_scatter_acceleration(a);
+        }
         self.integrable
             .state_scatter(&self.x, &self.v, self.time, true);
-        self.integrable.state_scatter_acceleration(a);
+        if !acceleration_first {
+            self.integrable.state_scatter_acceleration(a);
+        }
         self.integrable.state_scatter_reactions(&self.l);
         if end {
             self.integrable.state_on_end_step(self.time);
@@ -793,10 +811,9 @@ impl<S: Integrable> Timestepper<S> {
         match rule {
             NewtonRule::Newmark { gamma, beta } => {
                 self.integrable.state_gather_acceleration(&mut a0);
-                let change: Vec<f64> = (0..nv)
-                    .map(|i| v0[i] * dt + a0[i] * (dt * dt * (0.5 - beta)))
-                    .collect();
-                xnew = advance(&self.integrable, &x0, &change, 1.);
+                // X + V dt + A dt² (1/2 - beta): two increments in turn, as ChState applies them.
+                let moved = advance(&self.integrable, &x0, &v0, dt);
+                xnew = advance(&self.integrable, &moved, &a0, dt * dt * (0.5 - beta));
                 add(&mut vnew, &a0, dt * (1. - gamma));
                 self.call_setup = true;
                 c_position = 1. / (beta * dt * dt);
@@ -936,7 +953,7 @@ impl<S: Integrable> Timestepper<S> {
         if matches!(rule, NewtonRule::Trapezoidal) {
             self.l.iter_mut().for_each(|l| *l *= 0.5);
         }
-        self.finish(&a, true)
+        self.finish_in_order(&a, true, !newmark)
     }
 
     /// The update formulas of Newmark and HHT.
@@ -951,13 +968,15 @@ impl<S: Integrable> Timestepper<S> {
         gamma: f64,
         beta: f64,
     ) -> (Vec<f64>, Vec<f64>) {
-        let change: Vec<f64> = (0..v.len())
-            .map(|i| v[i] * h + a[i] * (h * h * (0.5 - beta)) + anew[i] * (h * h * beta))
-            .collect();
+        // X + V h + A h² (1/2 - beta) + Anew h² beta: three increments in turn, as ChState applies them
+        // (ChTimestepperImplicit.cpp:1075, ChTimestepperHHT.cpp:99, :157). They differ from one summed increment for
+        // positions that are not additive, such as quaternions.
+        let moved = advance(&self.integrable, x, v, h);
+        let moved = advance(&self.integrable, &moved, a, h * h * (0.5 - beta));
         let speed = (0..v.len())
             .map(|i| v[i] + a[i] * (h * (1. - gamma)) + anew[i] * (h * gamma))
             .collect();
-        (advance(&self.integrable, x, &change, 1.), speed)
+        (advance(&self.integrable, &moved, anew, h * h * beta), speed)
     }
 
     /// OnAdvance of ChTimestepperEulerImplicitLinearized and, with `project`, ChTimestepperEulerImplicitProjected.
