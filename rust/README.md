@@ -8773,6 +8773,24 @@ differ from the documented ones and come with `compiled_quirks`: the
 tetrahedron face 3 takes the tangents of face 2, and the surface fallback
 returns |J₀| instead of the area scale |J₀ × J₁| (ChFieldElement.cpp:39).
 
+### Bookkeeping of the field models
+
+`field::fe_model::FieldModel` is the interface of ChFEModel, implemented by
+`ThermalModel`, `DeformationModel` and `ThermoDeformationModel`:
+`remove_element` and `is_element_added`, the element iterator `elements`
+with `element_node_data` (get_data_per_node), `num_fields`, the per-node
+coordinate counts, `num_nodes` and `field`, which builds the ChField of one
+field from the node state of the model. A removed element keeps its id, so
+element loads keep theirs; it leaves the counts and the residual. The
+models also give `material` (GetMaterial) and `automatic_gravity`
+(GetAutomaticGravity). In JavaScript, `query` of `createFieldModel`. The
+[field-models](PARITY.md) replay matches 26 rows of the compiled classes
+exactly, natively and through WebAssembly. Three compiled results differ
+from the documentation: GetNumNodes counts a node shared by two elements
+twice (`num_nodes(true)` gives that count), GetNumNodes and the per-node
+counts read 0 until InitialDataSetup, and ElementData inserts an element
+the model does not hold.
+
 ### Natural frequencies and transient motion
 
 Run `node modes.mjs > modes.csv` from the extracted package to compare a 36-degree-of-freedom cantilever, its first vibration mode and the analytical solution. The two-metre beam starts with a 10 mm tip displacement in the first bending mode. That initial shape excites only the retained mode. For general loads, compare results with increasing mode counts to check convergence.

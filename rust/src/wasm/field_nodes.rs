@@ -646,3 +646,214 @@ pub extern "C" fn node_field_loadable(
         None => 0,
     }
 }
+
+/// Most input values of field_model_query.
+const MAX_MODEL_INPUT: usize = 1 << 20;
+
+// Reads the next value as a count or index of at most `max`.
+fn take_index(values: &mut std::slice::Iter<'_, f64>, max: usize) -> Option<usize> {
+    let v = *values.next()?;
+    (v >= 0. && v.fract() == 0. && v <= max as f64).then_some(v as usize)
+}
+
+fn take_vec3(values: &mut std::slice::Iter<'_, f64>) -> Option<Vec3> {
+    let (x, y, z) = (*values.next()?, *values.next()?, *values.next()?);
+    Some(Vec3::new(x, y, z))
+}
+
+// The bookkeeping answers of one model, as field_model_query lists them.
+fn model_answers(
+    m: &impl crate::field::fe_model::FieldModel,
+    slots: usize,
+    out: &mut Vec<f64>,
+) -> Option<()> {
+    let flag = |b: bool| f64::from(u8::from(b));
+    out.extend((0..slots).map(|id| flag(m.is_element_added(id))));
+    out.extend([
+        m.num_fields() as f64,
+        m.num_per_node_coords_pos_level() as f64,
+        m.num_per_node_coords_vel_level() as f64,
+        m.num_nodes(false) as f64,
+        m.num_nodes(true) as f64,
+    ]);
+    out.push(m.elements().count() as f64);
+    for (id, _, nodes) in m.elements() {
+        out.extend([id as f64, nodes.len() as f64]);
+        for i in 0..nodes.len() {
+            for f in 0..m.num_fields() {
+                out.extend(m.element_node_data(id, i, f)?.state());
+            }
+        }
+    }
+    for f in 0..m.num_fields() {
+        let field = m.field(f)?;
+        out.extend([
+            field.num_nodes() as f64,
+            field.num_field_coords_pos_level() as f64,
+        ]);
+        for (_, d) in field.iter() {
+            out.push(flag(d.is_fixed()));
+            out.extend(d.state().iter().chain(d.state_dt()).chain(d.load()));
+        }
+    }
+    Some(())
+}
+
+/// The bookkeeping of ChFEModelThermal (kind 1), ChFEModelDeformation (2)
+/// and ChFEModelThermoDeformation (3) with the default material of each
+/// class. The input holds the node count N (at most
+/// [MAX_NODES](crate::field::model::MAX_NODES)), then for each node its
+/// reference x, y, z in m, temperature in K, heat load in W, position x, y,
+/// z, speed x, y, z, force x, y, z and fixed flag (15 values); the element
+/// count E (at most [MAX_ELEMENTS](crate::field::model::MAX_ELEMENTS)) and
+/// each element as its node count (4 or 8) and node indices;
+/// the count of removed element ids and the ids; then the automatic
+/// gravity flag with its acceleration x, y, z and point count. The answer:
+/// IsElementAdded of each element id; GetNumFields,
+/// GetNumPerNodeCoordsPosLevel, GetNumPerNodeCoordsVelLevel, GetNumNodes
+/// (each node once) and GetNumNodes as compiled (a shared node counted
+/// once per element); the count of the elements of
+/// CreateIteratorOnElements and for each its id, node count and the State
+/// of get_data_per_node for each node and field; for each field of
+/// GetField its node count, GetNumFieldCoordsPosLevel and for each node
+/// IsFixed, State, StateDt and Load; the three getters of GetMaterial
+/// (kind 1 conductivity, specific heat and density; 2 Young modulus,
+/// Poisson ratio and density; 3 expansion coefficient, rest temperature and
+/// density) and GetAutomaticGravity. Zero means rejected.
+#[no_mangle]
+pub extern "C" fn field_model_query(kind: u32) -> usize {
+    use crate::field::fe_model::FieldModel;
+    use crate::field::heat::{ThermalMaterial, ThermoelasticMaterial};
+    use crate::field::model::DeformationModel;
+    use crate::field::stress::{Elastic, StressMaterial};
+    use crate::field::thermal_model::{ThermalModel, ThermoDeformationModel};
+    let Some(values) = input(MAX_MODEL_INPUT) else {
+        return 0;
+    };
+    if !values.iter().all(|v| v.is_finite()) {
+        return 0;
+    }
+    let build = || -> Option<Vec<f64>> {
+        let mut it = values.iter();
+        let n = take_index(&mut it, crate::field::model::MAX_NODES)?;
+        let mut nodes = Vec::with_capacity(n);
+        for _ in 0..n {
+            let reference = take_vec3(&mut it)?;
+            let (t, heat) = (*it.next()?, *it.next()?);
+            let (pos, vel, force) = (
+                take_vec3(&mut it)?,
+                take_vec3(&mut it)?,
+                take_vec3(&mut it)?,
+            );
+            let fixed = take_index(&mut it, 1)? == 1;
+            nodes.push((reference, t, heat, pos, vel, force, fixed));
+        }
+        let e = take_index(&mut it, crate::field::model::MAX_ELEMENTS)?;
+        let mut elements = Vec::with_capacity(e);
+        for _ in 0..e {
+            let count = take_index(&mut it, 8)?;
+            if count != 4 && count != 8 {
+                return None;
+            }
+            elements.push(
+                (0..count)
+                    .map(|_| take_index(&mut it, n.max(1) - 1))
+                    .collect::<Option<Vec<usize>>>()?,
+            );
+        }
+        let r = take_index(&mut it, e)?;
+        let removed = (0..r)
+            .map(|_| take_index(&mut it, e.max(1) - 1))
+            .collect::<Option<Vec<usize>>>()?;
+        let gravity = (
+            take_index(&mut it, 1)? == 1,
+            take_vec3(&mut it)?,
+            take_index(&mut it, usize::MAX)?,
+        );
+        if it.next().is_some() {
+            return None;
+        }
+        let gravity = gravity.0.then_some((gravity.1, gravity.2));
+        let stress = StressMaterial::StVenant(Elastic::new(1e7, 0.4, 1000.).ok()?);
+        let mut out = Vec::new();
+        macro_rules! elements {
+            ($m:expr) => {
+                for nodes in &elements {
+                    if let Ok(four) = <[usize; 4]>::try_from(nodes.as_slice()) {
+                        $m.add_tetrahedron(four).ok()?;
+                    } else {
+                        $m.add_hexahedron(<[usize; 8]>::try_from(nodes.as_slice()).ok()?)
+                            .ok()?;
+                    }
+                }
+                for &id in &removed {
+                    if !$m.remove_element(id) {
+                        return None;
+                    }
+                }
+            };
+        }
+        match kind {
+            1 => {
+                let mut m = ThermalModel::new(ThermalMaterial::default());
+                for &(reference, t, heat, _, _, _, fixed) in &nodes {
+                    let k = m.add_node(reference, t).ok()?;
+                    m.set_load(k, heat).ok()?;
+                    m.set_fixed(k, fixed).ok()?;
+                }
+                elements!(m);
+                if gravity.is_some() {
+                    return None;
+                }
+                model_answers(&m, e, &mut out)?;
+                let mat = m.material();
+                out.extend([
+                    mat.conductivity(0.),
+                    mat.specific_heat(0.),
+                    mat.density(),
+                    0.,
+                ]);
+            }
+            2 => {
+                let mut m = DeformationModel::new(stress).ok()?;
+                for &(reference, _, _, pos, vel, force, fixed) in &nodes {
+                    let k = m.add_node(reference).ok()?;
+                    m.set_state(k, pos, vel).ok()?;
+                    m.set_load(k, force).ok()?;
+                    m.set_fixed(k, fixed).ok()?;
+                }
+                elements!(m);
+                m.set_automatic_gravity(gravity).ok()?;
+                model_answers(&m, e, &mut out)?;
+                let elastic = m.material().elastic()?;
+                out.extend([
+                    elastic.young_modulus(),
+                    elastic.poisson_ratio(),
+                    elastic.density(),
+                ]);
+                out.push(f64::from(u8::from(m.automatic_gravity().is_some())));
+            }
+            3 => {
+                let material = ThermoelasticMaterial::new(stress, ThermalMaterial::default());
+                let mut m = ThermoDeformationModel::new(&material).ok()?;
+                for &(reference, t, heat, pos, vel, force, fixed) in &nodes {
+                    let k = m.add_node(reference, t).ok()?;
+                    m.set_state(k, pos, vel).ok()?;
+                    m.set_load(k, force).ok()?;
+                    m.set_heat_load(k, heat).ok()?;
+                    m.set_fixed(k, fixed).ok()?;
+                    m.set_temperature_fixed(k, fixed).ok()?;
+                }
+                elements!(m);
+                m.set_automatic_gravity(gravity).ok()?;
+                model_answers(&m, e, &mut out)?;
+                let mat = m.material();
+                out.extend([mat.expansion(), mat.rest_temperature(), mat.density()]);
+                out.push(f64::from(u8::from(m.automatic_gravity().is_some())));
+            }
+            _ => return None,
+        }
+        Some(out)
+    };
+    build().map_or(0, publish)
+}

@@ -14,12 +14,13 @@
 
 use super::conduction::{heat_krm, heat_loads};
 use super::deformation::{internal_loads, FieldElement};
+use super::fe_model::FieldModel;
 use super::heat::{face_load, volume_source, HeatLoad, ThermalMaterial, ThermoelasticMaterial};
 use super::model::{
     euler_implicit, DeformationModel, Element, Error, Implicit, NewtonReport, Stretch,
     MAX_ELEMENTS, MAX_FACTOR_ENTRIES, MAX_NODES,
 };
-use super::node_field::free_offsets;
+use super::node_field::{free_offsets, FieldData, FieldKind};
 use crate::constrained_hht::ImplicitSettings;
 use crate::linear::CsrMatrix;
 use crate::math::Vec3;
@@ -322,6 +323,7 @@ impl ThermalModel {
             nodes: nodes.to_vec(),
             order: None,
             data: 0..0,
+            removed: false,
         });
         Ok(self.elements.len() - 1)
     }
@@ -381,7 +383,7 @@ impl ThermalModel {
             .zip(&self.fixed)
             .map(|(&l, &fixed)| if fixed { 0. } else { l })
             .collect();
-        for e in &self.elements {
+        for e in self.elements.iter().filter(|e| !e.removed) {
             let q = heat_loads(&e.shape, &self.material, &self.local(e), e.order)?;
             for (&n, qi) in e.nodes.iter().zip(q) {
                 if !self.fixed[n] {
@@ -440,7 +442,7 @@ impl ThermalModel {
                 .sum::<usize>()
                 + extra,
         );
-        for e in &self.elements {
+        for e in self.elements.iter().filter(|e| !e.removed) {
             let h = heat_krm(&e.shape, &self.material, &self.local(e), r, m, e.order)?;
             let width = e.nodes.len();
             for (a, &na) in e.nodes.iter().enumerate() {
@@ -505,7 +507,7 @@ impl Implicit for ThermalModel {
         let f = self.residual()?;
         // M w element by element, fixed nodes left out.
         let mut out = vec![0.; size];
-        for e in &self.elements {
+        for e in self.elements.iter().filter(|e| !e.removed) {
             let m = heat_krm(&e.shape, &self.material, &self.local(e), 0., 1., e.order)?;
             let width = e.nodes.len();
             for (a, &na) in e.nodes.iter().enumerate() {
@@ -586,6 +588,7 @@ impl Implicit for ThermalModel {
 pub struct ThermoDeformationModel {
     mechanics: DeformationModel,
     heat: ThermalModel,
+    material: ThermoelasticMaterial,
 }
 
 impl ThermoDeformationModel {
@@ -603,7 +606,18 @@ impl ThermoDeformationModel {
         Ok(Self {
             mechanics,
             heat: ThermalModel::new(material.thermal.clone()),
+            material: material.clone(),
         })
+    }
+
+    /// GetMaterial: the ChMaterial3DThermalStress of the model.
+    pub fn material(&self) -> &ThermoelasticMaterial {
+        &self.material
+    }
+
+    /// GetAutomaticGravity, as [DeformationModel::automatic_gravity].
+    pub fn automatic_gravity(&self) -> Option<(Vec3, usize)> {
+        self.mechanics.automatic_gravity()
     }
 
     /// [DeformationModel::set_compiled_quirks] of the mechanical part.
@@ -659,6 +673,11 @@ impl ThermoDeformationModel {
         self.mechanics.set_load(node, force)
     }
     /// A constant nodal heat in W.
+    /// ChFieldDataPos3D::SetPos and SetPosDt of the displacement field.
+    pub fn set_state(&mut self, node: usize, position: Vec3, velocity: Vec3) -> Result<(), Error> {
+        self.mechanics.set_state(node, position, velocity)
+    }
+
     pub fn set_heat_load(&mut self, node: usize, heat: f64) -> Result<(), Error> {
         self.heat.set_load(node, heat)
     }
@@ -778,3 +797,74 @@ impl Implicit for ThermoDeformationModel {
 
 #[cfg(test)]
 mod tests;
+
+impl FieldModel for ThermalModel {
+    /// One ChFieldTemperature.
+    fn field_kinds(&self) -> &'static [FieldKind] {
+        &[FieldKind::Temperature]
+    }
+    fn element_slots(&self) -> usize {
+        self.elements.len()
+    }
+    fn element_at(&self, id: usize) -> Option<(&FieldElement, &[usize])> {
+        self.elements
+            .get(id)
+            .filter(|e| !e.removed)
+            .map(|e| (&e.shape, e.nodes.as_slice()))
+    }
+    fn remove_element(&mut self, id: usize) -> bool {
+        match self.elements.get_mut(id) {
+            Some(e) if !e.removed => {
+                e.removed = true;
+                true
+            }
+            _ => false,
+        }
+    }
+    fn model_nodes(&self) -> usize {
+        self.reference.len()
+    }
+    /// ChFieldDataTemperature: State the temperature in K, Load the nodal
+    /// heat in W.
+    fn node_data(&self, node: usize, field: usize) -> Option<FieldData> {
+        if field != 0 || node >= self.reference.len() {
+            return None;
+        }
+        let mut d = FieldData::new(FieldKind::Temperature)?;
+        d.set_state(&[self.temperatures[node]]).ok()?;
+        d.set_load(&[self.loads[node]]).ok()?;
+        d.set_fixed(self.fixed[node]);
+        Some(d)
+    }
+}
+
+impl FieldModel for ThermoDeformationModel {
+    /// The ChFieldTemperature, then the ChFieldDisplacement3D, as given to
+    /// the constructor of the class.
+    fn field_kinds(&self) -> &'static [FieldKind] {
+        &[FieldKind::Temperature, FieldKind::Displacement3D]
+    }
+    fn element_slots(&self) -> usize {
+        self.heat.element_slots()
+    }
+    fn element_at(&self, id: usize) -> Option<(&FieldElement, &[usize])> {
+        self.heat.element_at(id)
+    }
+    fn remove_element(&mut self, id: usize) -> bool {
+        // Both models hold the same elements under the same ids.
+        if !self.heat.is_element_added(id) {
+            return false;
+        }
+        self.heat.remove_element(id) && self.mechanics.remove_element(id)
+    }
+    fn model_nodes(&self) -> usize {
+        self.heat.model_nodes()
+    }
+    fn node_data(&self, node: usize, field: usize) -> Option<FieldData> {
+        match field {
+            0 => self.heat.node_data(node, 0),
+            1 => self.mechanics.node_data(node, 0),
+            _ => None,
+        }
+    }
+}

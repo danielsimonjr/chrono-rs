@@ -32,7 +32,8 @@
 use super::deformation::{
     internal_loads, internal_loads_with_data, krm, krm_with_data, Expansion, FieldElement,
 };
-use super::node_field::free_offsets;
+use super::fe_model::FieldModel;
+use super::node_field::{free_offsets, FieldData, FieldKind};
 use super::stress::{self, StressMaterial};
 use crate::constrained_hht::ImplicitSettings;
 use crate::linear::CsrMatrix;
@@ -103,6 +104,8 @@ pub(super) struct Element {
     pub(super) order: Option<usize>,
     // Range of the point data of the element.
     pub(super) data: std::ops::Range<usize>,
+    // Set by RemoveElement: the id stays, the element leaves the sums.
+    pub(super) removed: bool,
 }
 
 // The thermal stretch of ChFEModelThermoDeformation: coefficient, rest
@@ -340,6 +343,7 @@ impl DeformationModel {
             nodes: nodes.to_vec(),
             order: None,
             data: start..start + width,
+            removed: false,
         });
         Ok(self.elements.len() - 1)
     }
@@ -457,7 +461,7 @@ impl DeformationModel {
             .zip(&self.fixed)
             .map(|(&l, &fixed)| if fixed { Vec3::ZERO } else { l })
             .collect();
-        for e in &self.elements {
+        for e in self.elements.iter().filter(|e| !e.removed) {
             let fi = self.element_loads(e, &mut trial[e.data.clone()])?;
             let q = self.gravity_loads(e)?;
             for (i, &n) in e.nodes.iter().enumerate() {
@@ -506,7 +510,7 @@ impl DeformationModel {
             .map(|e| 9 * e.nodes.len() * e.nodes.len())
             .sum();
         let mut triplets = Vec::with_capacity(capacity);
-        for e in &self.elements {
+        for e in self.elements.iter().filter(|e| !e.removed) {
             let h = self.element_krm(e, [k, r, m])?;
             let width = 3 * e.nodes.len();
             for (a, &na) in e.nodes.iter().enumerate() {
@@ -605,7 +609,7 @@ impl DeformationModel {
         r: f64,
     ) -> Result<Vec<f64>, Error> {
         let mut out = vec![0.; size];
-        for e in &self.elements {
+        for e in self.elements.iter().filter(|e| !e.removed) {
             let (x, v) = self.gather(e);
             let m = if r == 0. {
                 krm(&e.shape, &self.material, &x, &v, 0., 0., 1., e.order)?
@@ -898,3 +902,52 @@ impl Implicit for DeformationModel {
 
 #[cfg(test)]
 mod tests;
+
+impl FieldModel for DeformationModel {
+    /// One ChFieldDisplacement3D.
+    fn field_kinds(&self) -> &'static [FieldKind] {
+        &[FieldKind::Displacement3D]
+    }
+    fn element_slots(&self) -> usize {
+        self.elements.len()
+    }
+    fn element_at(&self, id: usize) -> Option<(&FieldElement, &[usize])> {
+        self.elements
+            .get(id)
+            .filter(|e| !e.removed)
+            .map(|e| (&e.shape, e.nodes.as_slice()))
+    }
+    fn remove_element(&mut self, id: usize) -> bool {
+        match self.elements.get_mut(id) {
+            Some(e) if !e.removed => {
+                e.removed = true;
+                true
+            }
+            _ => false,
+        }
+    }
+    fn model_nodes(&self) -> usize {
+        self.reference.len()
+    }
+    /// ChFieldDataPos3D: State the position, StateDt the speed, Load the
+    /// nodal force.
+    fn node_data(&self, node: usize, field: usize) -> Option<FieldData> {
+        if field != 0 || node >= self.reference.len() {
+            return None;
+        }
+        let mut d = FieldData::new(FieldKind::Displacement3D)?;
+        d.set_pos(self.positions[node]).ok()?;
+        d.set_pos_dt(self.velocities[node]).ok()?;
+        d.set_load3(self.loads[node]).ok()?;
+        d.set_fixed(self.fixed[node]);
+        Some(d)
+    }
+}
+
+impl DeformationModel {
+    /// GetAutomaticGravity with its acceleration and number of points; None
+    /// when off.
+    pub fn automatic_gravity(&self) -> Option<(Vec3, usize)> {
+        self.gravity
+    }
+}

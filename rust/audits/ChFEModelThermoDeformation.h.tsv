@@ -8,7 +8,7 @@ PointUpdateEndStep(std::shared_ptr<ChFieldElement> melement	383	rust/src/field/t
 IntLoadResidual_F(const unsigned int off	404	rust/src/field/thermal_model.rs ThermoDeformationModel::residual	createFieldHeat thermoModel	rust/tests/field_thermo_model.rs + rust/tests/field_thermo_model.mjs — Heat and mechanical residuals at every state.
 LoadAutomaticGravity(ChVectorDynamic<>& R	420	rust/src/field/model.rs DeformationModel::residual	createFieldHeat thermoModel	rust/tests/field_thermo_model.rs + rust/tests/field_thermo_model.mjs — ChLoaderGravity with the density of the wrapper material.
 SetAutomaticGravity(bool mg, const ChVector3d G_acc = ChVector3d(0, -9.81, 0), int num_points = 1)	456	rust/src/field/thermal_model.rs ThermoDeformationModel::set_automatic_gravity	createFieldHeat thermoModel	rust/tests/field_thermo_model.rs + rust/tests/field_thermo_model.mjs — None turns it off; points 1–5.
-GetAutomaticGravity()	462	missing: automatic gravity is not ported	missing	missing: no port
+GetAutomaticGravity()	462	rust/src/field/thermal_model.rs ThermoDeformationModel::automatic_gravity	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — Off by default, on after SetAutomaticGravity.
 class ExtractDeformationGradientF	470	missing: visual extractors are not ported	missing	missing: postprocessing
 ExtractImpl(const ChFieldDataAuxiliaryThermoDeformation* fdata)	471	missing: visual extractors are not ported	missing	missing: postprocessing
 class ExtractRightCauchyGreenC	477	missing: visual extractors are not ported	missing	missing: postprocessing
@@ -25,5 +25,5 @@ class ExtractStressCauchy	514	missing: visual extractors are not ported	missing	
 ExtractImpl(const ChFieldDataAuxiliaryDeformation* fdata)	515	missing: visual extractors are not ported	missing	missing: postprocessing
 class ExtractHeatFlux	523	missing: visual extractors are not ported	missing	missing: postprocessing
 ExtractImpl(const ChFieldDataAuxiliaryThermoDeformation* fdata)	524	missing: visual extractors are not ported	missing	missing: postprocessing
-GetMaterial()	532	missing: no polymorphic material accessor	missing	missing: no port
+GetMaterial()	532	rust/src/field/thermal_model.rs ThermoDeformationModel::material	createFieldModel query	rust/tests/field_models.rs + rust/tests/field_models.mjs — The default ChMaterial3DThermalStress of the class: expansion, rest temperature and density.
 ComputeB(ChMatrixRef B, ChMatrixConstRef dNdX, ChMatrixConstRef F, unsigned int n_nodes)	541	missing: unused in the class	missing	missing: unused upstream

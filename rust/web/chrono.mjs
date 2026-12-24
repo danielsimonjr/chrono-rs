@@ -18154,6 +18154,65 @@ export async function createNodeField(source) {
     };
 }
 
+// The bookkeeping of ChFEModelThermal ("thermal"), ChFEModelDeformation
+// ("deformation") and ChFEModelThermoDeformation ("thermoDeformation") with
+// the default material of each class. query(kind, {nodes, elements,
+// removed, gravity}) builds the model: nodes [{reference, temperature,
+// heat, position, speed, force, fixed}] (position defaults to reference),
+// elements as lists of 4 or 8 node indices, removed the element ids given
+// to RemoveElement, gravity {acceleration, points} for SetAutomaticGravity.
+// It returns {isElementAdded (per element id), numFields,
+// numPerNodeCoordsPosLevel, numPerNodeCoordsVelLevel, numNodes (each node
+// once), numNodesCompiled (a shared node once per element, as compiled),
+// elements: [{id, nodeData: State of get_data_per_node, node by node and
+// field by field}], fields: [{numNodes, numFieldCoordsPosLevel, nodes:
+// [{fixed, state, stateDt, load}]}], material (the three getters of
+// GetMaterial), automaticGravity}, or throws for a refused model.
+export async function createFieldModel(source) {
+    const wasm = await instantiate(source);
+    const kinds = { thermal: [1, [1]], deformation: [2, [3]], thermoDeformation: [3, [1, 3]] };
+    const vec = (v, name) => (check(v?.length === 3 && Array.from(v).every(Number.isFinite), name), Array.from(v));
+    return {
+        query(kind, { nodes = [], elements = [], removed = [], gravity = null } = {}) {
+            check(kind in kinds && Array.isArray(nodes) && Array.isArray(elements) && Array.isArray(removed), "model");
+            const [code, coords] = kinds[kind];
+            const values = [nodes.length];
+            for (const n of nodes) {
+                const reference = vec(n?.reference, "reference");
+                values.push(...reference, n.temperature ?? 0, n.heat ?? 0, ...vec(n.position ?? reference, "position"),
+                    ...vec(n.speed ?? [0, 0, 0], "speed"), ...vec(n.force ?? [0, 0, 0], "force"), Number(n.fixed === true));
+            }
+            values.push(elements.length);
+            for (const e of elements) {
+                check(Array.isArray(e) && (e.length === 4 || e.length === 8), "element");
+                values.push(e.length, ...e);
+            }
+            values.push(removed.length, ...removed);
+            values.push(gravity ? 1 : 0, ...(gravity ? vec(gravity.acceleration, "gravity") : [0, 0, 0]), gravity?.points ?? 0);
+            check(values.length <= 1 << 20 && values.every(Number.isFinite), "model size");
+            writeBytes(wasm, new Uint8Array(Float64Array.from(values).buffer));
+            const d = geometryResult(wasm, wasm.field_model_query(code));
+            let at = 0;
+            const take = n => Array.from(d.slice(at, (at += n)));
+            const isElementAdded = take(elements.length).map(x => x === 1);
+            const [numFields, numPerNodeCoordsPosLevel, numPerNodeCoordsVelLevel, numNodes, numNodesCompiled, live] = take(6);
+            const width = coords.reduce((a, b) => a + b, 0);
+            const iterated = Array.from({ length: live }, () => {
+                const [id, count] = take(2);
+                return { id, nodeData: take(count * width) };
+            });
+            const fields = coords.map(c => {
+                const [n, numFieldCoordsPosLevel] = take(2);
+                return { numNodes: n, numFieldCoordsPosLevel, nodes: Array.from({ length: n }, () => ({
+                    fixed: take(1)[0] === 1, state: take(c), stateDt: take(c), load: take(c) })) };
+            });
+            const material = take(3);
+            return { isElementAdded, numFields, numPerNodeCoordsPosLevel, numPerNodeCoordsVelLevel, numNodes, numNodesCompiled,
+                elements: iterated, fields, material, automaticGravity: take(1)[0] === 1 };
+        },
+    };
+}
+
 // ChContactForcePhysicalSMC: the mass-independent Hooke or Hertz contact force. The composite coefficients are
 // rounded to float as in ChContactMaterialCompositeSMC. evaluate returns the force [x, y, z] in N on object 2, or
 // throws with the C++ reason ("mu_eff", "kn", "gn", "kt", "gt", "unsupported") or "not finite".

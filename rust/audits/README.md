@@ -29,7 +29,7 @@ item or a test that never names the item.
 | src/chrono/collision/multicore | 8 | 274 | 58 | 6 | 210 | 78.4% |
 | src/chrono/core | 28 | 1011 | 34 | 98 | 879 | 96.3% |
 | src/chrono/fea | 88 | 3229 | 1702 | 18 | 1509 | 47.0% |
-| src/chrono/fea/multiphysics | 38 | 937 | 317 | 16 | 604 | 65.6% |
+| src/chrono/fea/multiphysics | 38 | 937 | 271 | 23 | 643 | 70.4% |
 | src/chrono/functions | 33 | 625 | 65 | 93 | 467 | 87.8% |
 | src/chrono/geometry | 30 | 698 | 2 | 26 | 670 | 99.7% |
 | src/chrono/gpu | 2 | 154 | 0 | 154 | 0 | — |
@@ -195,7 +195,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1528 | 30865 | 8802 | 3227 | 18836 | 68.2% |
+| **All folders** | 1528 | 30865 | 8756 | 3234 | 18875 | 68.3% |
 
 ## Entries by header
 
@@ -383,10 +383,10 @@ item or a test that never names the item.
 | [ChUtilsFEA.h](ChUtilsFEA.h.tsv) | 2 | 0 | 0 | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 100.0% | 100.0% | 100.0% |
 | [ChBuilderVolume.h](ChBuilderVolume.h.tsv) | 22 | 11 | 0 | 11 | 11 / 0 / 11 | 11 / 0 / 11 | 11 / 0 / 11 | 50.0% | 50.0% | 50.0% |
 | [ChDrawer.h](ChDrawer.h.tsv) | 36 | 36 | 0 | 0 | 36 / 0 / 0 | 36 / 0 / 0 | 36 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChFEModel.h](ChFEModel.h.tsv) | 98 | 72 | 0 | 26 | 72 / 0 / 26 | 72 / 0 / 26 | 72 / 0 / 26 | 26.5% | 26.5% | 26.5% |
-| [ChFEModelDeformation.h](ChFEModelDeformation.h.tsv) | 18 | 9 | 0 | 9 | 9 / 0 / 9 | 9 / 0 / 9 | 9 / 0 / 9 | 50.0% | 50.0% | 50.0% |
-| [ChFEModelThermal.h](ChFEModelThermal.h.tsv) | 9 | 5 | 0 | 4 | 4 / 0 / 5 | 4 / 0 / 5 | 5 / 0 / 4 | 55.6% | 55.6% | 44.4% |
-| [ChFEModelThermoDeformation.h](ChFEModelThermoDeformation.h.tsv) | 28 | 21 | 0 | 7 | 19 / 0 / 9 | 20 / 0 / 8 | 20 / 0 / 8 | 32.1% | 28.6% | 28.6% |
+| [ChFEModel.h](ChFEModel.h.tsv) | 98 | 33 | 7 | 58 | 33 / 7 / 58 | 33 / 7 / 58 | 33 / 7 / 58 | 63.7% | 63.7% | 63.7% |
+| [ChFEModelDeformation.h](ChFEModelDeformation.h.tsv) | 18 | 8 | 0 | 10 | 8 / 0 / 10 | 8 / 0 / 10 | 8 / 0 / 10 | 55.6% | 55.6% | 55.6% |
+| [ChFEModelThermal.h](ChFEModelThermal.h.tsv) | 9 | 2 | 0 | 7 | 2 / 0 / 7 | 2 / 0 / 7 | 2 / 0 / 7 | 77.8% | 77.8% | 77.8% |
+| [ChFEModelThermoDeformation.h](ChFEModelThermoDeformation.h.tsv) | 28 | 18 | 0 | 10 | 17 / 0 / 11 | 18 / 0 / 10 | 17 / 0 / 11 | 39.3% | 35.7% | 39.3% |
 | [ChField.h](ChField.h.tsv) | 59 | 0 | 4 | 55 | 0 / 4 / 55 | 0 / 4 / 55 | 0 / 4 / 55 | 100.0% | 100.0% | 100.0% |
 | [ChFieldData.h](ChFieldData.h.tsv) | 100 | 0 | 4 | 96 | 0 / 4 / 96 | 0 / 4 / 96 | 0 / 4 / 96 | 100.0% | 100.0% | 100.0% |
 | [ChFieldElement.h](ChFieldElement.h.tsv) | 40 | 2 | 4 | 34 | 1 / 4 / 35 | 2 / 4 / 34 | 1 / 4 / 35 | 97.2% | 94.4% | 97.2% |
@@ -1729,7 +1729,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30865 | 8802 | 3227 | 18836 | 6997 / 3232 / 20636 | 7999 / 3244 / 19622 | 8187 / 3282 / 19396 | 74.7% | 71.0% | 70.3% |
+| **All reviewed declarations** | 30865 | 8756 | 3234 | 18875 | 6953 / 3239 / 20673 | 7955 / 3251 / 19659 | 8141 / 3289 / 19435 | 74.8% | 71.2% | 70.5% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
