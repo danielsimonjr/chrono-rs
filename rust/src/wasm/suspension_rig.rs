@@ -306,3 +306,159 @@ pub extern "C" fn suspension_test_rig() -> usize {
     }
     input.publish_within(out, OUTPUT_LIMIT)
 }
+
+use crate::{
+    math::Vec3,
+    wheel::Side,
+    wheeled::{RigPlot, RigPlotSample, SuspensionRigAxle, SuspensionRigKind, SuspensionTestRig},
+};
+
+/// The header that `ChSuspensionTestRigDriver::LogInit` writes, in INPUT. Returns
+/// its length.
+#[no_mangle]
+pub extern "C" fn suspension_rig_log_header() -> usize {
+    let text = crate::wheeled::SuspensionRigInputs::LOG_HEADER;
+    INPUT.set(text.as_bytes().to_vec());
+    text.len()
+}
+
+thread_local! {
+    static PLOT: std::cell::RefCell<Option<RigPlot>> = const { std::cell::RefCell::new(None) };
+}
+
+/// `SetPlotOutput` for a rig with `axle_count` tested axles and a step in s.
+/// False keeps the previous rows.
+#[no_mangle]
+pub extern "C" fn suspension_rig_plot(axle_count: u32, step: f64) -> bool {
+    let plot = RigPlot::new(axle_count as usize, step);
+    let ok = plot.is_some();
+    if ok {
+        PLOT.set(plot);
+    }
+    ok
+}
+
+/// Whether a row is due after the step that ends at `time`: 1 or 0, or -1
+/// without a plot.
+#[no_mangle]
+pub extern "C" fn suspension_rig_plot_due(time: f64, started: bool) -> i32 {
+    PLOT.with_borrow_mut(|p| p.as_mut().map_or(-1, |p| i32::from(p.due(time, started))))
+}
+
+/// Append one row to every file. DATA holds, for the left and the right side of
+/// each axle, the twelve numbers of [RigPlotSample] before the forces, the counts
+/// of forces and torques and those values.
+#[no_mangle]
+pub extern "C" fn suspension_rig_plot_collect() -> bool {
+    let input = Input::take();
+    let mut rest = &input[..];
+    let mut sides = Vec::new();
+    while !rest.is_empty() {
+        let Some((sample, left)) = plot_sample(rest) else {
+            return false;
+        };
+        sides.push(sample);
+        rest = left;
+    }
+    let (samples, []) = sides.as_chunks::<2>() else {
+        return false;
+    };
+    PLOT.with_borrow_mut(|p| p.as_mut().is_some_and(|p| p.collect(samples).is_some()))
+}
+
+fn plot_sample(d: &[f64]) -> Option<(RigPlotSample, &[f64])> {
+    let (
+        &[time, input, displacement, actuator_force, x, y, z, u, v, w, travel, camber, nf, nt],
+        rest,
+    ) = d.split_first_chunk()?;
+    let count = |n: f64| ((0. ..=64.).contains(&n) && n.fract() == 0.).then_some(n as usize);
+    let (forces, rest) = rest.split_at_checked(count(nf)?)?;
+    let (torques, rest) = rest.split_at_checked(count(nt)?)?;
+    let sample = RigPlotSample {
+        time,
+        input,
+        displacement,
+        actuator_force,
+        spindle: Vec3::new(x, y, z),
+        velocity: Vec3::new(u, v, w),
+        travel,
+        camber,
+        forces: forces.to_vec(),
+        torques: torques.to_vec(),
+    };
+    Some((sample, rest))
+}
+
+/// The text of file `index` of `PlotOutput` (left and right of the first axle,
+/// then of the next) in INPUT: its length plus one, or 0 without that file.
+#[no_mangle]
+pub extern "C" fn suspension_rig_plot_text(index: usize) -> usize {
+    PLOT.with_borrow(|p| {
+        let files = p.as_ref().map(|p| p.files("")).unwrap_or_default();
+        files.get(index).map_or(0, |(_, text)| {
+            INPUT.set(text.as_bytes().to_vec());
+            text.len() + 1
+        })
+    })
+}
+
+/// The shapes of a rig, and the terrain that its tires see. DATA holds the kind
+/// (0 platform, 1 pushrod), the compiled quirks flag, the axle count, per axle the
+/// left and right spindle xyz and the tire radius, and then for the terrain the
+/// location xyz and per axle the left and right post heights. Without those,
+/// return eleven numbers per cylinder, left before right of each axle: the
+/// carrier (0 post or rod, 1 chassis), the two ends, the radius and the colour.
+/// With them, return the height, the point, the normal and the friction. No
+/// numbers for a rejected input.
+#[no_mangle]
+pub extern "C" fn suspension_rig_scene() -> usize {
+    let input = Input::take();
+    match rig_scene(&input) {
+        Some(numbers) => input.publish_within(numbers, OUTPUT_LIMIT),
+        None => 0,
+    }
+}
+
+fn rig_scene(input: &[f64]) -> Option<Vec<f64>> {
+    let (&[kind, quirks, n], rest) = input.split_first_chunk()?;
+    let n = axles(n)?;
+    let kind = match kind {
+        0. => SuspensionRigKind::Platform,
+        1. => SuspensionRigKind::Pushrod,
+        _ => return None,
+    };
+    let (layout, query) = rest.split_at_checked(7 * n)?;
+    let layout = layout.as_chunks::<7>().0;
+    let list: Vec<_> = layout
+        .iter()
+        .map(|&[a, b, c, d, e, f, tire_radius]| SuspensionRigAxle {
+            spindle: [Vec3::new(a, b, c), Vec3::new(d, e, f)],
+            tire_radius,
+        })
+        .collect();
+    let mut rig = SuspensionTestRig::new(kind, &list, 0., -1.)?;
+    rig.compiled_quirks = quirks != 0.;
+    let mut out = Vec::new();
+    if let Some((&[x, y, z], posts)) = query.split_first_chunk() {
+        let (posts, []) = posts.as_chunks::<2>() else {
+            return None;
+        };
+        let s = rig.terrain_sample(Vec3::new(x, y, z), posts)?;
+        let (p, m) = (s.point, s.normal);
+        return Some(vec![s.height, p.x, p.y, p.z, m.x, m.y, m.z, s.friction]);
+    }
+    if !query.is_empty() {
+        return None;
+    }
+    for axle in 0..n {
+        for side in [Side::Left, Side::Right] {
+            for c in rig.shapes(axle, side)? {
+                out.push(f64::from(u8::from(c.on_chassis)));
+                out.extend(c.ends.iter().flat_map(|p| [p.x, p.y, p.z]));
+                out.push(c.radius);
+                out.extend([c.color.r, c.color.g, c.color.b].map(f64::from));
+            }
+        }
+    }
+    Some(out)
+}

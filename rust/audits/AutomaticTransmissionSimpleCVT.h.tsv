@@ -1,4 +1,4 @@
 name	line	rust	js	evidence
-AutomaticTransmissionSimpleCVT(	20	rust/src/powertrain.rs Cvt	missing	missing — not compared with the compiled class.
-AutomaticTransmissionSimpleCVT(	21	rust/src/powertrain.rs Cvt	missing	missing — not compared with the compiled class.
-~AutomaticTransmissionSimpleCVT(	22	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
+AutomaticTransmissionSimpleCVT(	20	rust/src/powertrain/configured.rs TransmissionModel::from_json	createPowertrain	rust/tests/powertrain_queries.rs + rust/tests/powertrain_queries.mjs — HMMWV_AutomaticTransmissionSimpleCVT.json read; efficiency and ratio map compared with the compiled class.
+AutomaticTransmissionSimpleCVT(	21	rust/src/powertrain/configured.rs TransmissionModel::from_json	createPowertrain	rust/tests/powertrain_queries.rs + rust/tests/powertrain_queries.mjs — HMMWV_AutomaticTransmissionSimpleCVT.json read; efficiency and ratio map compared with the compiled class.
+~AutomaticTransmissionSimpleCVT(	22	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor

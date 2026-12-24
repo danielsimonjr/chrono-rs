@@ -220,7 +220,7 @@ fn adaptive_speed_scales_the_distance_and_rejects_a_zero_time_gap() {
         let (distance, compiled, expected) = (r[2], r[3], r[4]);
         let mut c = AdaptiveSpeedController::new([1., 0., 0.]).unwrap();
         c.reset(&at_rest).unwrap();
-        let out = c.advance(&at_rest, 12., 3., 2., distance, 0.1).unwrap();
+        let out = c.advance(&at_rest, 12., 3., 2., distance, 0., 0.1).unwrap();
         close(out, expected, TOLERANCE, "documented output");
         if distance == 1. {
             close(compiled, expected, TOLERANCE, "compiled below the minimum");
@@ -235,9 +235,9 @@ fn adaptive_speed_scales_the_distance_and_rejects_a_zero_time_gap() {
     assert_eq!((row[2], row[3]), (-1., 1.));
     let mut c = AdaptiveSpeedController::new([1., 0., 0.]).unwrap();
     c.reset(&at_rest).unwrap();
-    assert!(c.advance(&at_rest, 12., 0., 2., 5., 0.1).is_none());
+    assert!(c.advance(&at_rest, 12., 0., 2., 5., 0., 0.1).is_none());
     assert!(c
-        .advance(&at_rest, 12., 3., 2., 5., 0.1)
+        .advance(&at_rest, 12., 3., 2., 5., 0., 0.1)
         .unwrap()
         .is_finite());
 }

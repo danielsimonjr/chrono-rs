@@ -23,7 +23,7 @@ const MAX_BYTES: usize = 64 * 1024 * 1024;
 const MAX_BODIES: usize = 1 << 20;
 const MAX_SHAPES: usize = 1 << 16;
 
-fn identifier(name: &str) -> Option<&str> {
+pub(crate) fn identifier(name: &str) -> Option<&str> {
     let ok = !name.is_empty()
         && name.len() <= 128
         && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')

@@ -1,10 +1,10 @@
 name	line	rust	js	evidence
-ChAxle(	42	rust/src/wheeled.rs AxleSpec	missing	missing — not compared with the compiled class; rust/tests/citybus.rs assembles axles.
-~ChAxle(	44	missing	missing	missing — C++ object lifetime; the Rust value has no destructor.
-SetOutput(	47	missing (output database)	missing	missing — Changes no number.
-Initialize(	57	rust/src/wheeled.rs AxleSpec::install_suspension and AxleSpec::install_wheels	missing	missing — not compared with the compiled class; rust/tests/citybus.rs assembles axles.
-Synchronize(	68	missing: AxleSpec holds data; no per-axle synchronize call	missing	missing — no Rust counterpart.
-Advance(	73	missing: AxleSpec holds data; no per-axle advance call	missing	missing — no Rust counterpart.
-GetWheels(	79	rust/src/wheeled.rs VehicleAssembly fields wheels and outer_wheels	missing	missing — not compared with the compiled class; rust/tests/citybus.rs assembles axles.
-GetWheel(	82	rust/src/wheeled.rs VehicleAssembly fields wheels and outer_wheels	missing	missing — not compared with the compiled class; rust/tests/citybus.rs assembles axles.
-GetBrake(	85	rust/src/wheeled.rs VehicleAssembly field brakes	missing	missing — not compared with the compiled class; rust/tests/citybus.rs assembles axles.
+ChAxle(	42	rust/src/vehicle_core/record/vehicle.rs AxleRecord	createVehicleRecord car.axles	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — Suspension, brakes, wheels and anti-roll bar of an axle.
+~ChAxle(	44	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
+SetOutput(	47	rust/src/vehicle_core/record/vehicle.rs AxleRecord::set_output	createVehicleRecord car.setAxleOutput	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — With { wheels: true }: also the wheels.
+Initialize(	57	rust/src/wheeled/sync.rs WheeledVehicle::install	createShaftCoupledSystem car.wheels	rust/tests/wheeled_queries.rs + rust/tests/wheeled_queries.mjs — The installation adds suspension, brakes, wheels and anti-roll bar of both axles.
+Synchronize(	68	rust/src/wheeled/sync.rs WheeledVehicle::synchronize	createShaftCoupledSystem car.synchronize	rust/tests/wheeled_queries.rs + rust/tests/wheeled_queries.mjs — The braking input reaches the hub brakes of every axle; tires and suspension forces act inside the step.
+Advance(	73	rust/src/wheeled/sync.rs WheeledVehicle::advance	createShaftCoupledSystem car.advance	rust/tests/wheeled_queries.rs + rust/tests/wheeled_queries.mjs — The suspensions and brakes have no state of their own beside the System.
+GetWheels(	79	rust/src/vehicle_core/record/vehicle.rs AxleRecord::wheels	createVehicleRecord car.axles	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — axles[id].wheels, inner pair first.
+GetWheel(	82	rust/src/vehicle_core/record/vehicle.rs AxleRecord::wheel	createVehicleRecord car.wheel	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — Single, inner and outer wheels.
+GetBrake(	85	rust/src/vehicle_core/record/vehicle.rs AxleRecord::brake	createVehicleRecord car.brake	rust/tests/vehicle_record.rs + rust/tests/vehicle_record.mjs — Left or right.

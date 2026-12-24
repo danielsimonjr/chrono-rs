@@ -283,9 +283,14 @@ fn controls_select_modes_and_guard_against_stale_component_handles() {
     assert_eq!(train.transmissions[p.transmission].gear, -1);
     assert!(p.set_controls(&mut train, 0.5, None, 0.));
     assert!(train.transmissions[p.transmission].automatic);
+    // ChAutomaticTransmissionShafts::Synchronize does not read the clutch input.
+    let mut pressed = train.clone();
+    assert!(p.set_controls(&mut pressed, 0.25, None, 0.5));
+    assert!(p.set_controls(&mut train, 0.25, None, 0.));
     let before = c.checkpoint(&world, &train).unwrap();
+    assert_eq!(c.checkpoint(&world, &pressed).unwrap(), before);
     for (throttle, gear, pedal) in [
-        (0., None, 0.5),
+        (0., None, 1.5),
         (0., Some(-2), 0.),
         (0., Some(4), 0.),
         (1.1, Some(1), 0.),
@@ -304,8 +309,15 @@ fn controls_select_modes_and_guard_against_stale_component_handles() {
         };
         close(modulation, expected);
     }
+    // ChManualTransmissionShafts::Synchronize keeps the gear and sets the clutch.
+    assert!(m.set_controls(&mut manual, 0.3, None, 0.25));
+    assert_eq!(manual.transmissions[m.transmission].gear, 6);
+    assert!(!manual.transmissions[m.transmission].automatic);
+    let Link::Clutch { modulation, .. } = manual.links[id] else {
+        panic!()
+    };
+    close(modulation, 0.75);
     let before = c.checkpoint(&world, &manual).unwrap();
-    assert!(!m.set_controls(&mut manual, 0.3, None, 0.));
     assert!(!m.set_controls(&mut manual, 0.3, Some(2), -0.1));
     assert!(!m.set_controls(&mut manual, 0.3, Some(2), 1.1));
     assert!(!p.set_controls(&mut manual, 0.3, Some(1), 0.));

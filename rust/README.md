@@ -441,6 +441,128 @@ Armijo window and retry limit. Set `recordViolation` to inspect the
 iteration histories. Use the dedicated contact wrapper for contact triples
 alone.
 
+### Body, node and shaft variable blocks
+
+`variables::Variables::body`, `shared_body`, `node` and `shaft` (and the
+`kind` option of `createVariables`) are ChVariablesBodyOwnMass,
+ChVariablesBodySharedMass, ChVariablesNode and ChVariablesShaft. Each kind
+keeps the operation order of its C++ products, so `solver_variable_kinds.rs`
+replays the products, the paste, the getters and the JSON archives of 13
+C++ cases bit for bit. A `BodyMass` (ChSharedMassBody,
+`createSharedBodyMass`) is shared through `SharedBodyMass` handles: an edit
+reaches every block that holds it. A zero body mass gets the inverse 1e32
+as in C++; a singular inertia, a zero shared mass and a zero shaft inertia
+are refused with the block unchanged. ChVariablesShaft::operator= of C++
+does not copy the inverse inertia; `assign_from(other, true)` reproduces
+that, `false` copies it.
+
+### Constraint rows over any number of blocks
+
+`solver::ConstraintRow` (and `createConstraintRows`) is one row of each
+ChConstraint class: `Ngeneric`, `TwoGeneric`, `ThreeGeneric`, `TwoBodies`,
+`ThreeBBShaft`, `TwoGenericBoxed`, `TwoTuples` (tuples of one, two or three
+blocks) and the contact and rolling rows. A row names its blocks by index in
+a slice of `variables::Variables`, so a scene adds its own rows with
+`set_variables` and `set_jacobian`. `project_rows` projects a contact or
+rolling normal row together with the rows it links. A wrong block or degree
+count, a non-finite value and a bad archive are refused with the row
+unchanged. ChConstraintTwoTuples::operator= of C++ skips the ChConstraint
+base; `assign_from(other, true)` reproduces that, `false` copies the flags
+and the multiplier. `solver_constraint_rows.rs` replays 1849 C++ values.
+
+### Direct solvers with the ChDirectSolverLS settings
+
+`solver::DirectLs` (JS: `createDescriptor(...).createDirectSolver({ type })`)
+is ChSolverSparseLU or ChSolverSparseQR with the state of ChDirectSolverLS:
+the pattern lock and learner, the sparsity estimate, the conditioning factor,
+call counters, four timers, the printed text (`log`), the files of
+EnableWrite (`files`) and the archive. `setup` and `solve` work on a
+`SystemDescriptor`; `setup_current` and `solve_current` on a given matrix.
+`linear::DirectSolver` stays the plain factorization without this state.
+
+A singular matrix fails in the LU. The QR solves it: the velocities agree
+with ChSolverSparseQR, and the multipliers of dependent rows are the ones of
+least norm (C++ sets some of them to zero). Up to 1024 unknowns can be
+singular. A solve after a failed set-up is refused; C++ writes its undefined
+result into the system. In Wasm the host clock drives the timers.
+
+`solver::ComplexDirectLs` (`createComplexDirectSolver`) is the complex LU or
+QR of ChDirectSolverLScomplex. `solver::SolverType` (`solverTypes`) answers
+IsIterative, IsDirect and SolveRequiresMatrix for each ChSolver type.
+`solver::check_solution` and `write_matrices` (`checkSolution`,
+`writeMatrices`) are the debugging checks of ChIterativeSolver.
+
+### Eigenvalue solvers with the state of ChGeneralizedEigenSolverBase
+
+`solver::EigenSolver` (`createEigenSolver`) puts the settings, four timers
+and the summary text of ChGeneralizedEigenSolverBase around the Krylov-Schur
+and Lanczos solvers of `modal_eigen`. `solve_eigen_problem` is
+SolveEigenProblem: it merges the modes of several shifts of a pencil, keeps
+one of each conjugate pair, and refuses a mode whose Rayleigh quotient does
+not match its eigenvalue. `EigenPencil::undamped` and `damped`
+(`eigenPencil`) assemble the pencils of a system with constraints, and
+`max_residual*` (`maxEigenResidual`) measure modes. `createEigenOperator`
+exposes the shift-and-invert operators and the counters of ChKrylovSchurEig,
+`createModalProblem` the scaled matrices of ChModalProblem and the shifts of
+ChRigidBodyModes. The timer of the matrix assembly runs here; C++ never
+starts it. The set-up phase finds the rigid-body modes for the summary, and
+the search finds them again.
+
+### Nonlinear equations with ChNonlinearSolver
+
+`solver::newton_raphson` (`newtonRaphson`) solves `n` equations given as a
+function, with an analytic Jacobian or forward differences
+(`numerical_jacobian`, `numericalJacobian`). `NewtonIteration` is the same
+iteration as a sequence of requests. The returned residual belongs to the
+returned unknowns; C++ returns the one before the last correction when the
+iterations run out, and 0 without iterations (`compiled_quirks`). Each
+correction solves the Jacobian as Eigen's `colPivHouseholderQr` does, so a
+singular Jacobian gives the basic solution, zero at the dependent columns,
+as in C++.
+
+### Timesteppers for user-made systems
+
+`timestepper::Integrable` is ChIntegrableIIorder as a trait: a system gives
+its state, forces, masses, constraints and a linear solve. A
+`timestepper::Timestepper` owns such a system and advances it with one of the
+13 methods of ChTimestepper::Type or with ChTimestepperExplicitProjected. It
+keeps the states, multipliers, counters, step size control and printed text
+of the C++ classes. `timestepper::StaticSolver` runs the ChStaticAnalysis
+classes and ChAssemblyAnalysis on the same trait.
+
+`timestepper::Network` is a system given by data: masses, springs, dampers,
+loads, and constraints on positions or velocities. JavaScript uses it through
+`createTimestepper(source, { type, system })` and `createStaticSolver`.
+
+A step that fails leaves the system in its state from before the call; C++
+leaves the last iterate. One call makes at most `max_trials` trial steps.
+ChTimestepperExplicitProjected of C++ crashes for a system that is not a
+ChSystem; here it works. `physics::System` has its own steppers.
+
+### Active-set correction of singular joint sets
+
+`solver::refine` and `solveRefine` correct the impulses of scalar rows
+after a projected solve stalls. A free set whose Schur matrix is singular
+or badly scaled is solved by QR factorization with column pivoting of the
+scaled rows M^-1/2 Jᵀ, which reveals its rank. The velocity change comes
+from the orthogonal factor, so it does not carry the rounding error of the
+large impulses that hold a heavy body; two copies of a row whose targets
+differ share the difference, and dependent rows share their impulse (the
+impulses of least norm). `solver_refine_ladder.rs` replays ladders of
+four-bar cells with parallel revolute axes (3 dependent rows per cell).
+Largest row residual against compiled C++:
+
+| Cells, rung mass ratio | Rows | `refine` | ChSolverSparseQR | ChSolverMINRES | ChSolverSparseLU |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 3, 1e5 | 60 | 1.0e-13 | 6.4e-11 | 2.5e-11 | refuses |
+| 1, 1e8 | 20 | 1.8e-15 | 0.81 | 5.8e-11 | refuses |
+| 8, 1e4 | 160 | 1.1e-13 | 8.1e-12 | 1.5e-11 | refuses |
+| 3, 1 | 60 | 1.7e-15 | 5.5e-16 | 1.1e-14 | refuses |
+
+The velocities agree with the C++ solve of least residual within 1.2e-10.
+`refine` refuses rows that contradict each other by more than the
+tolerance and more than 512 rows, with the impulses unchanged.
+
 ### Krylov linear solvers of ChIterativeSolverLS
 
 `linear::IterativeLsOptions::solve_descriptor` and the descriptor method
@@ -3744,9 +3866,20 @@ cases.
 - `createAdaptiveSpeedController(source, {gains})` keeps a time gap to the
   vehicle ahead. `advance(frame, {targetSpeed, followingTime, minDistance,
   distance}, dt)` returns the unclamped output and the forward speed.
+- `createPathController` and `createAdaptiveSpeedController` collect data as
+  `createSpeedController` does. A steering row holds the time, the target and
+  the sentinel point. In Rust use `controller::RecordedSteering` and the
+  `driver::DataLog` of each controller.
+- `driverPathLine(source, name, path, {color})` returns the line that the path
+  drivers draw and the PovRay text of `ExportPathPovray`. In Rust use
+  `driver::DriverPathLine`.
+- `withTerrainFunctors(terrain, {height, point, normal, friction})` replaces
+  parts of the query of a rigid terrain, as the functors that `ChTerrain`
+  registers. In Rust use `vehicle_core::TerrainFunctors`.
 - `createAccDriver(source, path, options)` joins the PID path steering and the
   adaptive speed controller. `set({...})` changes the target speed, the time
   gap, the minimum distance and the distance to the vehicle ahead.
+  `configure({...})` sets the gains of its two controllers.
 - `createClosedLoopDriver(source, path, {controller: {type, ...}})` uses
   one of the four controllers above in place of the PID steering.
 - `createAiDriver(source, gains)` gives pedals from a commanded acceleration.
@@ -4175,6 +4308,40 @@ without installing it.
 - Driver inputs: `DriverCommands` holds the steering, throttle, braking and clutch of `ChDriver`. The setters clamp as `ChDriver` does (steering to [-1, 1], the others to [0, 1]) and reject NaN with the state unchanged. `log_line(time)` gives the line of `ChDriver::Log` after `LOG_HEADER`. `checkpoint_text()` and `read_checkpoint(text)` follow the ASCII checkpoint; the reader reads each number as `std::istream >> double` does (the reader of `driver::DataDriver`) and takes four finite numbers or changes nothing. In JS use `createDriverCommands`.
 - Data files: `data_path::DataPaths` holds the vehicle prefix of `ChVehicleDataPath` (`set_vehicle_data_path`, `vehicle_data_path`, `vehicle_data_file`, default `../data/vehicle/`). In JS use `setVehicleDataPath`, `getVehicleDataPath` and `getVehicleDataFile` of `createDataPaths`.
 
+### Vehicle part records
+
+`vehicle_core::record` describes the parts of a vehicle as ChPart, ChAxle and ChWheeledVehicle do: names, templates, tags, output flags, visualization types and the lists of bodies, joints, springs, shafts and loads. A record is data; the simulation state stays in the `System`. `BodyItem::from_body` reads a live body.
+
+- `PartRecord::component_list` and `VehicleRecord::component_list` write the JSON of ExportComponentList, with frames in the part frame. The C++ export has no motors, rear chassis, wheels, tires or driveline; the default adds them and `compiled_quirks` leaves them out.
+- `VehicleRecord::set_output`, `output_due` and `output_targets` give the output times, the frames and the database files of ChVehicle::Advance. Write each file with an output writer of `chrono_io`.
+- `VehicleCheckpoint` reads and writes the file of ChVehicle::WriteCheckpoint in the part order of `checkpoint_parts`. Parts with motors are rejected.
+- `subsystem_types` and `constraint_violations` return the content of the two C++ logs.
+- `StepClock` measures the real-time factors of a step and the wait for soft real-time on a clock of the caller. `next_vehicle_tag` counts vehicles.
+
+`chassis::ChassisShapes` reads the visualization and collision shapes of a chassis file for such a record (`chassisShapes(source, json)` in JavaScript).
+
+In JavaScript use `createPartRecord(source, record)`, `createVehicleRecord(source, record)` and `createVehicleClock(source)`. One message holds at most 1 MiB.
+
+```js
+const car = await createVehicleRecord(wasm, { name: "car", axles: [{ wheels: [{}, {}] }] });
+car.setOutput({ format: "ascii", name: "run", step: 0.01 });
+car.setChassisOutput(true);
+if (car.outputDue(0) !== null) console.log(car.outputTargets()[0].file); // run_chassis.FRAMES.txt
+```
+
+### Engine and transmission queries
+
+`ConfiguredPowertrain::queries()` and `ShaftPowertrainAssembly::queries(&train, &couplings)` give the queries of `ChEngine` and `ChTransmission` in one `PowertrainQueries` record: motor speed and torque, both chassis reaction torques, the torque converter queries (`ConverterQueries`), the output torque and speed, the gear and its ratio. `EngineTemplate` and `TransmissionTemplate` give `GetTemplateName`, `HasTorqueConverter` and `HasClutch`; `parameters()` on `ConfiguredPowertrain` and `ShaftPowertrainSpec` lists the class parameters (maximum torque, power and speed, maps, inertias, shift speeds, latency, ratios, clutch limit). Step a shaft assembly with `element_torques` before `synchronize` and `advance` after it: the step then applies the engine and converter torques of the last step, as a compiled `ChSystem` step applies the torques of its last `Update`. When the stick/slip decision of a linear-solver clutch changes in a step, the torques of the present state act, as `ChShaftsClutch` forces an update. `powertrain_queries` compares four engine and transmission pairs with the compiled classes over 260 steps (shaft classes within 3.4e-9, simple classes within 2.3e-16).
+
+```js
+const system = await createShaftCoupledSystem(source);
+const chassis = system.world.addBody({ mass: 1, fixed: true });
+const p = system.addShaftPowertrainAssembly(chassis, engineJSON, transmissionJSON);
+p.synchronize({ throttle: 0.5, driveshaftSpeed: 10, mode: "forward" });
+p.advance(0.01);
+const { motorSpeed, converterSlippage, driveshaftTorque } = p.queries();
+```
+
 ### Wheels, Fiala tires and rigid terrain
 
 Use a rigid system or the `world` of a shaft-coupled system. The wheel and tire arguments are the text of Chrono `Wheel` and `FialaTire` files. The package includes both HMMWV definitions.
@@ -4215,6 +4382,28 @@ Run these examples from the extracted package.
 
 - `node wheel.mjs chrono_rs.wasm wheel.bin > wheel.csv` records a bouncing and braking wheel. Use a fresh checkpoint filename. From the repository root, run `cargo run --locked --example wheel -- path/to/wheel.bin path/to/wheel.csv` to compare all 241 samples and resume from the WebAssembly checkpoint mid-braking.
 - `node rolling-road.mjs > rolling-road.csv` drives four wheels on two generic rigid suspensions through the HMMWV shaft powertrain and then brakes while crossing a low-friction strip. A longitudinal guide holds the chassis at a fixed height. The example checks the tire impulse against the change in speed and replays a checkpoint on the strip.
+
+### Tire queries and settings
+
+A mounted wheel answers the queries of ChTire and ChForceElementTire by its handle:
+
+- `tire_report` (JavaScript `world.tireReport(handle)`) is ReportTireForceLocal: the contact frame, the force and moment in it, the deflection, the spin and the grip saturations of a Pac02 tire.
+- `set_tire_step` sets the interval over which the bristle states advance in each system step. By default they follow the system step. ChTire starts with 1 ms whatever the system step is, so a C++ model with another step must call SetStepsize.
+- `tire_states`, `set_tire_states`, `tire_checkpoint` and `read_tire_checkpoint` are the internal states and their file. The C++ file keeps six digits; the Rust text keeps all of them.
+- `apply_tire_force` is ChWheel::Synchronize with a supplied force, for a bare rim in a cosimulation.
+- `rigid_tire_slip` and `rigid_tire_vertices` are the slips and the contact mesh vertices of a rigid tire.
+- `plot_script` of the Fiala, TMeasy and TMsimple tires (`tirePlotScript(source, json)`) returns the Gnuplot script of WritePlots.
+
+[tire-queries](tests/tire-queries.csv) compares these with the compiled classes within 3e-13 relative.
+
+### Wheel and tire visualization assets
+
+`SpindleVisual` records the shapes that `ChWheel` and a JSON force-element tire put on their spindle: `WheelVisual::from_json` reads the rim radius, width and mesh file of a `Wheel`, and `TireVisual::from_json` (or `from_json_with` and a TIR text for a `Pac02Tire`) reads the radius, the visualization width and the left and right mesh files of a `TMeasyTire`, `FialaTire`, `Pac89Tire`, `Pac02Tire` or `TMsimpleTire`. `add_wheel` and `add_tire` take a `VisualizationType`: `Mesh` places the named mesh (turned by π about Z on the right side), and otherwise a cylinder spans the part width about the signed offset; `remove_wheel` and `remove_tire` remove one part's shapes. Mesh files are named, never read. `tire_visual` compares the five HMMWV tires with the compiled classes at two offsets, both sides and both types (45 records, exact).
+
+```js
+const v = await tireVisualization(source, wheelJSON, tireJSON, { side: "right", offset: 0.1, wheel: "mesh", tire: "primitives" });
+console.log(v.visualizationWidth, v.shapes.map(s => [s.part, s.kind, s.position]));
+```
 
 ### SCM on WebGPU (design note)
 
@@ -4388,6 +4577,7 @@ const { mass, inertia } = tire.mass();
 const load = tire.pressure(200e3);                        // N and N m per node coordinate
 ```
 
+- `TireSpec::assemble(frame, offset, options, compiled_quirks)` (JavaScript `tire.assemble(frame, options)`) is `ChFEATire::Initialize`: the mesh, the pressure, the contact surface as a node cloud or triangles, and the rim connections. `rim_violation` measures a connection and `links::rim_force` is ReportTireForce for given reactions. The C++ class ignores the wheel offset, so the tires of a double wheel coincide; the default places the mesh at the wheel centre. [tire-fea-links](tests/tire-fea-links.csv) compares five tires.
 - `tests/tire_fea.{rs,mjs}` replay `tests/tire-fea.csv` from `src/tests/rust/tire-fea.sh` (5315 rows, ten tires in a rotated, moving wheel frame): node states, element layers and lengths, rim nodes, lug links, mass and inertia, node and element masses, the pressure load at 150 kPa and the internal forces at a perturbed state (for the full-size HMMWV tires a band of 100 perturbed nodes). The largest difference is 3e-13 relative to the largest value of a tire.
 - Each lug node is stitched to the triangle of smallest fit, with the arithmetic of `utils::PointTrianglePlaneDistance` (the normal is scaled by the reciprocal of its length, as `ChVector3::operator/` does). Lug points in the mirror plane of two triangles fit both equally to 1e-14, so a plain division picks the other triangle; all 40 lug links of the small tire and all 400 of the full-size `HMMWV_ReissnerTire.json` match the compiled triangles natively. The Wasm sine and cosine differ by an ulp and flip five of the 400 full-size ties; the Wasm replay accepts the mirror triangle only when it shares an edge with the compiled one and fits equally within 1e-12.
 - Defaults that differ from the compiled library (`compiled_quirks: true` restores it): the node frames of `ReissnerTire` and `HMMWV_ReissnerTire` turn with the wheel; Reissner tires have the mass of their lumped shell mass matrix and of their lug hexahedra (`V rho / 8` per node) where `ChMesh::ComputeMassProperties` gives zero; every Reissner layer is damped with its own stiffness where the shared `ChDampingReissnerRayleigh` keeps the matrix of its first layer.
@@ -4901,13 +5091,17 @@ car.advance(1e-3);
 const { position, speed, gear } = car.state();
 ```
 
-`set_drive_mode(&mut train, DriveMode::Reverse)` (JavaScript `car.setDriveMode(2)`, 0 forward, 1 neutral, 2 reverse) is `ChAutomaticTransmission::SetDriveMode` reached through the vehicle: reverse selects gear -1, neutral gear 0 and forward gear 1, and the automatic shift mode stays on. The mode holds through the following `synchronize` calls, which keep the gear and the shift mode the transmission has; `drive_mode` reads it. A vehicle without an automatic shaft transmission refuses the call and keeps its gear. [wheeled-reverse](tests/wheeled-reverse.csv) compares the HMMWV above with the compiled vehicle over 2 s: it settles for 0.3 s, backs up with throttle 0.5 and drives forward again from 1.2 s. The gear matches on every row; the position is within 7.2e-3 m, the speed within 0.023 m/s, the wheel speeds within 0.34 rad/s and the shaft speeds within 0.24 rad/s (0.61 rad/s in Wasm, in the transient after the forward selection). Neutral is checked without the compiled table: the Rust shaft gearbox leaves the turbine free in neutral, while `ChShaftsGearbox` with the neutral ratio 1e20 holds it to the transmission block.
+`set_drive_mode(&mut train, DriveMode::Reverse)` (JavaScript `car.setDriveMode("reverse")`, or `"forward"` and `"neutral"`) is `ChAutomaticTransmission::SetDriveMode` reached through the vehicle: reverse selects gear -1, neutral gear 0 and forward gear 1, and the automatic shift mode stays on. The mode holds through the following `synchronize` calls, which keep the gear and the shift mode the transmission has; `drive_mode` reads it. A vehicle without an automatic shaft transmission refuses the call and keeps its gear. [wheeled-reverse](tests/wheeled-reverse.csv) compares the HMMWV above with the compiled vehicle over 2 s: it settles for 0.3 s, backs up with throttle 0.5 and drives forward again from 1.2 s. The gear matches on every row; the position is within 7.2e-3 m, the speed within 0.023 m/s, the wheel speeds within 0.34 rad/s and the shaft speeds within 0.24 rad/s (0.61 rad/s in Wasm, in the transient after the forward selection). Neutral is checked without the compiled table: the Rust shaft gearbox leaves the turbine free in neutral, while `ChShaftsGearbox` with the neutral ratio 1e20 holds it to the transmission block.
 
 `apply_parking_brake(&mut world, true)` (JavaScript `car.applyParkingBrake(true)`) is `ChWheeledVehicle::ApplyParkingBrake`: it locks the spindle revolutes of the axles whose suspension is not steerable (`SuspensionSpec::steerable`, the `IsSteerable` of the template), whether or not a steering mechanism drives them. The shipped HMMWV, with double wishbones front and rear, therefore locks nothing, but `parking_brake` still reports the brake, as `ParkingBrake` does: the header documents it as the engaged state, and whether a brake locks depends on support (`ChWheeledVehicle.h:229-234`), so this is the documented meaning. The same comment says that the brake locks all vehicle brakes, while the compiled class locks spindle revolutes and no brake; the port follows the code. `driveMode()`, `parkingBrake()` and `isDrivelineDisconnected()` read the flags in JavaScript. A locked spindle keeps the orientation it has on its carrier at the moment of locking, which is what the compiled `ChLinkLockRevolute::Lock` holds; the release restores the hinge. [wheeled-parking](tests/wheeled-parking.csv) compares the HMMWV with the `HMMWV_ThreeLinkIRS` rear suspension against the compiled vehicle in two runs: braked after 1 s of throttle and released at 1.8 s, and parked from the start under a gravity tilted as on a 10 % slope, released at 1.2 s. The brake state matches on every row, the position is within 8.4e-3 m, the speed within 0.014 m/s, the wheel speeds within 0.34 rad/s (0.32 natively) and the rear spindle angles on their arms within 0.017 rad; while locked, the compiled angles move by 1.9e-5 rad at most and the Rust ones stay within the 1e-4 rad bound of the test.
 
 `lock_axle_differential(&mut train, Some(1), true)` (JavaScript `car.lockAxleDifferential(1, true)`, -1 for every driven axle) and `lock_central_differential(&mut train, true)` (`car.lockCentralDifferential(true)`) are `LockAxleDifferential` and `LockCentralDifferential`: they set the modulation of the locking clutch of the differential to 1 or 0, so it transmits up to the locking torque of the driveline file. A single driven axle has one differential, which any index addresses, as ChShaftsDriveline2WD documents; with two, an axle that is not driven is refused where the compiled class prints a warning, and a single axle has no central differential to lock. `disconnect_driveline` disables the axle clutches, as ChShaftsDriveline4WD::Disconnect does with `SetDisabled`: a later lock, or a modulation set on the train, is stored but transmits nothing; the central differential stays connected. [wheeled-difflock](tests/wheeled-difflock.csv) compares the HMMWV turning under throttle with the compiled vehicle in two runs: rear, central and both axle locks then their release, and a disconnect followed by axle locks and a central lock. The position is within 1.5e-3 m, the speed within 8.8e-3 m/s, the wheel speeds within 0.59 rad/s (0.83 rad/s in Wasm) and the shaft speeds within 0.36 rad/s; the same runs without the lock events depart by 10 and 500 times the declared tolerances.
 
+The shaft drivelines with one to four driven axles take the same commands without a vehicle: `ShaftDriveline::axle_locks` and `central_locks` select the clutches, `ShaftDriveline::lock` sets them and `disconnect` frees the wheels. In JavaScript use `lockAxleDifferential(driveline, axle, lock)`, `lockCentralDifferential(driveline, which, lock)` and `disconnectDriveline(driveline)` of `createShaftCoupledSystem`. With three driven axles index 0 is the hang-on clutch of the front axle and 1 the rear center differential; with four, 0 and 1 are the front and rear group and 2 the center. `tests/driveline-locks.csv` replays the four compiled classes: speeds within 1.1e-10 rad/s and spindle torques within 6.3e-8 N m.
+
 `set_aerodynamic_drag(&mut world, cd, area, air_density)` (JavaScript `car.setAerodynamicDrag(cd, area, density)`) and `add_external_load(&mut world, ChassisLoad { force, point, torque })` (`car.addExternalLoad({ force, point, torque })`) are `ChChassis::SetAerodynamicDrag` and `AddExternalForceTorque`. Each adds a force load and a torque load on the chassis body; every `synchronize` evaluates the loads with the present chassis motion and replaces their values, as `ChChassis::Synchronize` does, so they act during the following step. The drag is `½ Cd A ρ Vx²` against the COM velocity along the COM X axis, at the COM; each call adds another drag load, as in C++. An external load holds a force at a point and a torque in the chassis COM frame, which `set_external_load` (`car.setExternalLoad(index, values)`) replaces before a synchronization in place of the virtual `Update`. [wheeled-chassis-loads](tests/wheeled-chassis-loads.csv) compares the HMMWV in first gear with the compiled vehicle under an exaggerated drag, under two drags with a time-varying side force and yaw torque, and without loads: the position is within 4.5e-3 m, the speed within 5.5e-3 m/s and the wheel speeds within 0.074 rad/s, while the loads move the vehicle by 25 and 61 times the declared tolerances.
+
+`spindle(&world, axle, side)` and `steering_angle(&world, axle, side)` (JavaScript `car.spindle(axle, "left")`) are the spindle and steering queries of ChWheeledVehicle. `enable_brake_locking(&mut world, true)` locks the hubs while the braking input is above 0.99; disabling it releases a locked hub, which the C++ brake keeps locked until locking is enabled again. `set_chassis_collide`, `set_chassis_vehicle_collide` and `set_wheel_collide` (`car.setCollide("chassis", state)`, `"chassisVehicle"`, `"wheels"`) switch the contact of the vehicle bodies. [wheeled-queries](tests/wheeled-queries.csv) compares the four spindles at 5 m/s with steering and locked hubs for 0.34 s: positions within 1.4e-3 m, spindle axes within 7.7e-4, velocities within 5.5e-3 m/s, wheel speeds within 0.049 rad/s and steering angles within 1.3e-4 rad.
 
 `relocate(&mut world, [x, y], yaw)` (JavaScript `car.relocate([x, y], yaw)`) is `ChVehicle::Relocate`: the reference frame moves to the point (x, y) at its present height and turns about the vertical to the yaw angle, the Z angle of the ZYX Cardan angles. Every vehicle body keeps its pose in the reference frame, and its velocities turn with it; nothing checks the terrain at the new place. [wheeled-relocate](tests/wheeled-relocate.csv) moves the turning HMMWV to (10, -5) m with yaw 1 rad at 0.8 s and drives on: the frame lands exactly on the target in both builds, the speed, wheel speeds and the COM velocity in the reference axes keep their values through the move, and the position stays within 4.4e-4 m of the compiled vehicle to 1.5 s (4.2e-4 m natively).
 
@@ -5661,6 +5855,11 @@ rig, its dynamics and the actuator forces are not part of it (see below). In Jav
 `world.suspensionTestRig(kind, axles, steps, options)`, `world.suspensionRigSpec(json)` for a rig
 file and `world.suspensionRigLog(time, steering, left, right)` for the line of
 `ChSuspensionTestRigDriver::Log`, which matches the text of the compiled class;
+`SuspensionRigSpec::configure` (`configureRig` of `createVehicleRecord`) shows the tested
+parts and enables their output. `RigPlot` (`createSuspensionRigPlot`) gives the rows of
+`SetPlotOutput` and the texts of `PlotOutput`; `SuspensionTestRig::shapes` the cylinders of
+the rig and `terrain_sample` its terrain, whose point lies on the post (at Z = 0 with
+`compiled_quirks`, as in C++). `tests/suspension-rig-outputs.csv` compares them.
 `src/tests/rust/suspension-test-rig.sh` advances the real rigs with their dynamics,
 and the input stage matches every number exactly. `tests/suspension_rig_dynamics.rs`
 builds the pushrod rig in `physics::System` (the HMMWV front double wishbone and Pitman

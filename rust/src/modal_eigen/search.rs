@@ -40,7 +40,7 @@ pub struct ModalSolution {
 impl ModalSolution {
     /// `SortRitzPairs`: order the eigenpairs by increasing magnitude of the eigenvalue,
     /// keeping the order of equal magnitudes (a stable sort, NaN last).
-    pub(super) fn sort_by_magnitude(&mut self) {
+    pub(crate) fn sort_by_magnitude(&mut self) {
         let mut order: Vec<usize> = (0..self.eigenvalues.len()).collect();
         order.sort_by(|&i, &j| {
             self.eigenvalues[i]

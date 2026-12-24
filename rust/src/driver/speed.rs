@@ -2,9 +2,8 @@
 //! `src/chrono_vehicle/utils/ChSpeedController.cpp`: a PID loop on the error
 //! between a target speed and the forward speed of the vehicle reference frame.
 
-use crate::{
-    cxx_text::scientific_point, kinematics::MovingFrame, math::Vec3, vehicle_json::Object,
-};
+use super::log::DataLog;
+use crate::{kinematics::MovingFrame, math::Vec3, vehicle_json::Object};
 
 /// ChSpeedControllerPID. Speeds are in m/s, times in seconds. The output is
 /// the unclamped PID value `Kp e + Ki ∫e + Kd ė`, with a backward-difference
@@ -12,10 +11,7 @@ use crate::{
 /// clamp it to [-1, 1]. Chrono starts with zero gains (no control).
 ///
 /// Data collection appends `time`, `target_speed` and the measured speed of
-/// each advance, as the C++ ChWriterCSV does: tab after every value,
-/// `std::scientific` and `std::showpos` with 6 digits. Unlike the C++ log,
-/// which grows without limit, the log keeps the first
-/// [SpeedController::MAX_LOG_LINES] rows and drops later ones.
+/// each advance to a [DataLog].
 #[derive(Clone, Debug, Default)]
 pub struct SpeedController {
     gains: [f64; 3],
@@ -23,9 +19,7 @@ pub struct SpeedController {
     err: f64,
     errd: f64,
     erri: f64,
-    log: Option<String>,
-    lines: usize,
-    collect: bool,
+    log: DataLog,
 }
 
 /// Velocity of the reference origin along the local +X axis.
@@ -36,8 +30,8 @@ pub(crate) fn forward_speed(frame: &MovingFrame) -> f64 {
 }
 
 impl SpeedController {
-    /// Largest row count of the data log (at most 46 bytes a row, 6 MiB).
-    pub const MAX_LOG_LINES: usize = 1 << 17;
+    /// Largest row count of the data log.
+    pub const MAX_LOG_LINES: usize = DataLog::MAX_ROWS;
 
     /// Gains in P, I, D order.
     pub fn new(gains: [f64; 3]) -> Option<Self> {
@@ -133,47 +127,33 @@ impl SpeedController {
         if !output.is_finite() {
             return None;
         }
-        if self.collect && self.lines < Self::MAX_LOG_LINES {
-            if let Some(log) = self.log.as_mut() {
-                self.lines += 1;
-                for value in [time, target_speed, speed] {
-                    let text = scientific_point(value, 6);
-                    if !text.starts_with('-') {
-                        log.push('+');
-                    }
-                    log.push_str(&text);
-                    log.push('\t');
-                }
-                log.push('\n');
-            }
-        }
+        self.log.record(&[time, target_speed, speed]);
         (self.speed, self.err, self.errd, self.erri) = (speed, err, errd, erri);
         Some(output)
     }
 
     /// StartDataCollection: create the log on the first call, then append.
     pub fn start_data_collection(&mut self) {
-        self.log.get_or_insert_with(String::new);
-        self.collect = true;
+        self.log.start();
     }
 
     /// StopDataCollection: suspend appending; the rows stay available.
     pub fn stop_data_collection(&mut self) {
-        self.collect = false;
+        self.log.stop();
     }
 
     pub fn is_data_collection_enabled(&self) -> bool {
-        self.collect
+        self.log.is_enabled()
     }
 
     pub fn is_data_available(&self) -> bool {
-        self.log.is_some()
+        self.log.is_available()
     }
 
     /// The text that WriteOutputFile writes, or `None` when data collection
     /// was never started (the C++ function then writes no file).
     pub fn output_text(&self) -> Option<&str> {
-        self.log.as_deref()
+        self.log.text()
     }
 }
 
