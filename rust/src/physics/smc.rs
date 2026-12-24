@@ -422,8 +422,11 @@ mod tests {
         assert!(differs > 0);
     }
 
+    /// The joined root through the portable hypot of the crate. The hypot of the platform C library differs between
+    /// systems in the last bit; where it rounds as the expression of ChContactSMC.cpp does for every case above, the
+    /// test could not show the difference.
     fn log_hypot_beta(log: f64) -> f64 {
-        log / log.hypot(std::f64::consts::PI)
+        log / crate::math::hypot(log, std::f64::consts::PI)
     }
 
     fn pair() -> (Body, Body, Contact) {
