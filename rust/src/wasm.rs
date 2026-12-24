@@ -123,6 +123,38 @@ pub extern "C" fn body_set_mass(id: usize, mass: f64) -> bool {
     WORLD.with_borrow_mut(|world| world.body_mut(id).is_some_and(|body| body.set_mass(mass)))
 }
 
+/// `UpdateFlags` operators on 8-bit sets: op 0 `|`, 1 `&`, 2 `^`, 3 `~a` (b ignored), 4 `has_flag(a, b)` as 0 or 1,
+/// 5 `a |= b`, 6 `a &= b`, 7 `a ^= b`. -1 for another op or a set above 255.
+#[no_mangle]
+pub extern "C" fn update_flags(op: u32, a: u32, b: u32) -> i32 {
+    use crate::physics::UpdateFlags;
+    let (Ok(a), Ok(b)) = (u8::try_from(a), u8::try_from(b)) else {
+        return -1;
+    };
+    let (mut x, y) = (UpdateFlags(a), UpdateFlags(b));
+    let result = match op {
+        0 => x | y,
+        1 => x & y,
+        2 => x ^ y,
+        3 => !x,
+        4 => return i32::from(x.has_flag(y)),
+        5 => {
+            x |= y;
+            x
+        }
+        6 => {
+            x &= y;
+            x
+        }
+        7 => {
+            x ^= y;
+            x
+        }
+        _ => return -1,
+    };
+    i32::from(result.0)
+}
+
 /// ChSystem::Clear: removes every body, link, load and terrain; the time and the settings stay.
 #[no_mangle]
 pub extern "C" fn system_clear() {

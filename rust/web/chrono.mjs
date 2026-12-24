@@ -19468,6 +19468,29 @@ export async function defaultContactMaterial(source, method) {
 }
 
 // ChContactMaterialData::CreateMaterial; omitted data fields keep their defaults.
+// UpdateFlags of ChUpdateFlags.h: the constants and the operators on 8-bit sets, through Wasm. assignOr, assignAnd
+// and assignXor return the new left side, as |=, &= and ^= do.
+export async function updateFlags(source) {
+    const wasm = await instantiate(source);
+    const call = (op, a, b = 0) => {
+        check([a, b].every(x => Number.isInteger(x) && x >= 0 && x <= 255));
+        const r = wasm.update_flags(op, a, b);
+        check(r >= 0);
+        return r;
+    };
+    return {
+        NONE: 0, DYNAMICS: 1, JACOBIANS: 2, VISUAL_ASSETS: 4, UPDATE_ALL: 7, UPDATE_ALL_NO_VISUAL: 3,
+        or: (a, b) => call(0, a, b),
+        and: (a, b) => call(1, a, b),
+        xor: (a, b) => call(2, a, b),
+        not: a => call(3, a),
+        hasFlag: (flags, flag) => call(4, flags, flag) === 1,
+        assignOr: (a, b) => call(5, a, b),
+        assignAnd: (a, b) => call(6, a, b),
+        assignXor: (a, b) => call(7, a, b),
+    };
+}
+
 export async function createContactMaterial(source, method, data = {}) {
     const code = contactMethodCode(method);
     check(data && typeof data === "object" && !Array.isArray(data) &&

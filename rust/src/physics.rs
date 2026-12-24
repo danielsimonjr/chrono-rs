@@ -3112,6 +3112,8 @@ mod matrices;
 pub use matrices::{MatrixKind, SystemMatrix};
 mod residuals;
 mod settings;
+mod update_flags;
+pub use update_flags::UpdateFlags;
 mod solve;
 mod state;
 pub use state::RigidState;
