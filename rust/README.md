@@ -4714,7 +4714,7 @@ soil.step(0.002);
 ```
 
 - The height, point and normal queries are the flat stubs of the C++ class (height 0, the vertical normal).
-- The compiled class names the y-side nodes with `(iy + iz N_y) N_y` and `N_x - 1 + iz N_x N_y + iy N_y` (FEATerrain.cpp:147, 151), right only when N_x = N_y; the port fixes the side nodes, and `setOptions({compiledQuirks: true})` gives the compiled set (an index past the corner nodes, where the C++ reads a curvature node as a corner, is refused).
+- The compiled class names the y-side nodes with `(iy + iz N_y) N_y` and `N_x - 1 + iz N_x N_y + iy N_y` (FEATerrain.cpp:147, 151), right only when N_x = N_y; the port fixes the side nodes, and `setOptions({compiledQuirks: true})` gives the compiled set (an index past the corner nodes, where the C++ reads a curvature node as a corner, is refused); it also makes the mesh take the compiled `ChTimestepperEulerImplicitLinearized` step, which damps twice, where the default is the documented step.
 - The compiled Drucker-Prager bricks give a NaN linear solve on the first step (`terrain-fea.csv` scenes 0 and 1): the nodes never move. The port steps them; under its own weight the default soil stays elastic and moves as elastic bricks do. `setOptions({plasticity: false})` builds elastic bricks; their steps match the compiled class within 1.5e-14 m.
 - At most 1024 elements; the largest box and one step stay under 96 MiB of Wasm memory (61.6 MiB measured).
 
