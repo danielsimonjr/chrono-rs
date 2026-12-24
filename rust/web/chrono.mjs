@@ -24970,6 +24970,30 @@ export async function parseOpenSim(source, text, { compiledQuirks = false } = {}
         skipped, applyActuators, world };
 }
 
+// ChParserOpenSim settings, shapes and text: program lines as for
+// opensim::shapes::run_program (friction, restitution, properties,
+// coefficients, collision, families, visualization, verbose, method, file,
+// quirks, then shapes, report or console). Returns the rows, each an array
+// [kind, ...fields]; report, console and mesh rows keep the rest of the line
+// as one text field. A refused setting gives a row ["reject", line].
+export async function openSimShapes(source, text, program) {
+    check(typeof text === "string" && text.length <= 8 * 1024 * 1024 && typeof program === "string" &&
+        program.length <= 1 << 20 && !program.includes("\ndeck\n") && !/[\0\uD800-\uDFFF]/u.test(program + text));
+    const wasm = await geometryInput(source, `${program}\ndeck\n${text}`);
+    check(typeof wasm.opensim_shapes === "function");
+    return exchangeText(wasm, wasm.opensim_shapes()).split("\n").filter(Boolean).map(line => {
+        const comma = line.indexOf(",");
+        const kind = line.slice(0, comma);
+        const rest = line.slice(comma + 1);
+        if (kind === "report" || kind === "console" || kind === "reject") return [kind, rest];
+        if (kind === "mesh") {
+            const at = rest.indexOf(",");
+            return [kind, Number(rest.slice(0, at)), rest.slice(at + 1)];
+        }
+        return [kind, ...rest.split(",").map(Number)];
+    });
+}
+
 // Marker playback of absolute body poses, one array per fixed time step.
 // Uses the initial demo_IRR_paths camera unless overridden. Starts paused.
 export async function createPathView(source, { frames, dt, camera }) {

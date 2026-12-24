@@ -344,6 +344,13 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 (fields[0] === "4" && fields.length === 2 && /^[01]$/.test(fields[1])), "Invalid Blender name row");
             continue;
         }
+        if (name === "parser-opensim-shapes") {
+            // Case, row kind, then numbers; report, console and mesh rows end in text.
+            assert.ok(/^\d$/.test(fields[0]) && /^(body|collision|material|sphere|cylinder|mesh|report|console)$/.test(fields[1]) &&
+                (/^(report|console)$/.test(fields[1]) || (fields[1] === "mesh" ? /^\d+$/.test(fields[2]) :
+                    fields.slice(2).every(x => x.trim() && Number.isFinite(Number(x))))), "Invalid OpenSim shape row");
+            continue;
+        }
         if (name === "gnuplot-run") {
             // Scene, part (file name, arguments, script), line number and its bytes in hexadecimal.
             assert.ok(fields.length === 4 && fields.slice(0, 3).every(x => /^\d+$/.test(x)) && /^(?:[0-9a-f]{2})*$/.test(fields[3]),

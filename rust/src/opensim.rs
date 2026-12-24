@@ -12,6 +12,8 @@ use crate::physics::{Body, System};
 use crate::xml::{parse_data, Node};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod shapes;
+
 #[derive(Clone, Debug)]
 pub struct Segment {
     pub name: String,
@@ -25,6 +27,13 @@ pub struct Segment {
     pub mass_center: Vec3,
     /// Initial world pose of the body reference frame.
     pub reference: Frame,
+    /// The `geometry_file` of each object of the `GeometrySet` of the
+    /// `VisibleObject`, in order (empty without a VisibleObject). `None` for
+    /// a VisibleObject that has no `GeometrySet` objects list or an object
+    /// without a `geometry_file`: ChParserOpenSim.cpp:656 then dereferences
+    /// a null node when the visualization type is MESH, so
+    /// [shapes::Settings] with [shapes::VisType::Mesh] refuses the model.
+    pub meshes: Option<Vec<String>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,6 +104,10 @@ pub struct Controller {
 pub struct Actuator {
     pub name: String,
     pub load: ActuatorLoad,
+    /// `isDisabled`. OpenSim documents that a disabled force is not applied;
+    /// ChParserOpenSim never reads the field, so under
+    /// [Model::compiled_quirks] the actuator acts as an enabled one.
+    pub disabled: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -126,6 +139,12 @@ pub struct Model {
     /// (ChLoadsBody.cpp:303), so a local axis turns by `R(t) R0^T` instead of
     /// `R(t)`, and a global axis becomes `R(t) R0^T R(t)^T axis`.
     pub compiled_quirks: bool,
+    /// The lines that ChParserOpenSim::Parse writes to the console while it
+    /// reads the document, in order; `true` marks a line written only with
+    /// SetVerbose(true). [shapes::console] adds the lines of the shape stage.
+    /// The line that prints two node addresses (ChParserOpenSim.cpp:159) is
+    /// left out. Numbers are printed as by an output stream of precision 6.
+    pub log: Vec<(bool, String)>,
 }
 
 fn flag(node: &Node, key: &str) -> Option<bool> {
@@ -243,7 +262,7 @@ fn coordinate_of(c: &Node, motions: &[&str]) -> Option<f64> {
 /// (ChMatrix33::SetFromQuaternion), which agree with [Quat::rotate] for a
 /// unit quaternion only. Used under compiled_quirks, where a non-unit
 /// CustomJoint quaternion reaches the body frames.
-fn chrono_rotate(q: Quat, a: Vec3) -> Vec3 {
+pub(crate) fn chrono_rotate(q: Quat, a: Vec3) -> Vec3 {
     let (e0, e1, e2, e3) = (q.w, q.x, q.y, q.z);
     let (e0e0, e1e1, e2e2, e3e3) = (e0 * e0, e1 * e1, e2 * e2, e3 * e3);
     let (e0e1, e0e2, e0e3) = (e0 * e1, e0 * e2, e0 * e3);
@@ -299,7 +318,12 @@ fn angle_axis(angle: f64, axis: Vec3) -> Quat {
 /// (a natural cubic spline) of the first coordinate gives the value. An axis
 /// with another function is skipped, as ChParserOpenSim.cpp:548 documents (the
 /// compiled loop never advances there and does not return).
-fn custom_offset(j: &Node, values: &BTreeMap<&str, f64>, compiled_quirks: bool) -> Option<Frame> {
+fn custom_offset(
+    j: &Node,
+    values: &BTreeMap<&str, f64>,
+    compiled_quirks: bool,
+    log: &mut Vec<(bool, String)>,
+) -> Option<Frame> {
     let transform = find(j, "SpatialTransform")?;
     if !transform.attrs.is_empty()
         || !transform.text.trim().is_empty()
@@ -371,7 +395,15 @@ fn custom_offset(j: &Node, values: &BTreeMap<&str, f64>, compiled_quirks: bool) 
                 crate::cubic_spline::CubicSpline::with_boundaries(&x, &y, natural, natural)?
                     .evaluate(q)?[0]
             }
-            _ => continue,
+            other => {
+                log.push((
+                    true,
+                    format!(
+                        "Unknown transform type: {other}, skipping initial position calculations."
+                    ),
+                ));
+                continue;
+            }
         };
         offset = if index < 3 {
             let r = angle_axis(value, axis);
@@ -400,6 +432,7 @@ fn joint_offset<'a>(
     j: &'a Node,
     coordinate_counts: &mut BTreeMap<&'a str, usize>,
     compiled_quirks: bool,
+    log: &mut Vec<(bool, String)>,
 ) -> Option<(Kind, Frame, bool)> {
     let coordinates = match find(j, "CoordinateSet") {
         None => &[][..],
@@ -451,7 +484,7 @@ fn joint_offset<'a>(
             }
             (
                 Kind::Ball,
-                custom_offset(j, &values, compiled_quirks)?,
+                custom_offset(j, &values, compiled_quirks, log)?,
                 true,
             )
         }
@@ -460,6 +493,35 @@ fn joint_offset<'a>(
         }
         _ => return None,
     })
+}
+
+/// The mesh file names of a `VisibleObject` (ChParserOpenSim.cpp:652):
+/// `Some(None)` when ChParserOpenSim would dereference a missing node.
+/// At most 4096 objects; each name is one line of at most 4096 bytes.
+fn visible_meshes(v: &Node) -> Option<Option<Vec<String>>> {
+    let Some(items) = find(v, "GeometrySet").and_then(|g| find(g, "objects")) else {
+        return Some(None);
+    };
+    if items.children.len() > 4096 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(items.children.len());
+    for g in &items.children {
+        let Some(file) = find(g, "geometry_file") else {
+            return Some(None);
+        };
+        // rapidxml returns the text as written: an element has no value.
+        let file = if file.children.is_empty() {
+            file.text.as_str()
+        } else {
+            ""
+        };
+        if file.len() > 4096 || file.chars().any(|c| c == '\n' || c == '\r' || c == '\0') {
+            return None;
+        }
+        out.push(file.to_owned());
+    }
+    Some(Some(out))
 }
 
 fn controller(c: &Node) -> Option<Controller> {
@@ -557,6 +619,7 @@ impl Model {
             skipped,
             controllers: vec![],
             compiled_quirks,
+            log: vec![],
         };
         for set in model.children.iter().filter(|n| n.name == "ControllerSet") {
             for c in objects(set)? {
@@ -611,6 +674,11 @@ impl Model {
             if !joint.attrs.is_empty() || !joint.text.trim().is_empty() {
                 return None;
             }
+            let meshes = match find(b, "VisibleObject") {
+                None => Some(vec![]),
+                Some(v) => visible_meshes(v)?,
+            };
+            result.log.push((true, format!("New body {}", name(b)?)));
             let reference = if i == 0 {
                 if mass != 0.
                     || mass_center != Vec3::ZERO
@@ -619,6 +687,7 @@ impl Model {
                 {
                     return None;
                 }
+                result.log.push((true, "No joints for this body ".into()));
                 Frame::IDENTITY
             } else {
                 if mass <= 0. || inertia.x <= 0. || inertia.y <= 0. || inertia.z <= 0. {
@@ -658,23 +727,70 @@ impl Model {
                 if find(j, "reverse").is_some_and(|r| text(r) != Some("false")) {
                     return None;
                 }
-                let parent: usize = *indices.get(text(find(j, "parent_body")?)?)?;
-                let frame = compose(
-                    result.bodies[parent].reference,
-                    Frame::new(
-                        vector(j, "location_in_parent")?,
-                        xyz(vector(j, "orientation_in_parent")?),
-                    ),
-                    compiled_quirks,
+                let parent_name = text(find(j, "parent_body")?)?;
+                let parent: usize = *indices.get(parent_name)?;
+                result
+                    .log
+                    .push((true, format!("Making a {} with {parent_name}", j.name)));
+                result.log.push((true, "other body found!".into()));
+                let in_parent = Frame::new(
+                    vector(j, "location_in_parent")?,
+                    xyz(vector(j, "orientation_in_parent")?),
                 );
+                let frame = compose(result.bodies[parent].reference, in_parent, compiled_quirks);
                 let (kind, offset, standin) =
-                    joint_offset(j, &mut coordinate_counts, compiled_quirks)?;
+                    joint_offset(j, &mut coordinate_counts, compiled_quirks, &mut result.log)?;
                 let child = Frame::new(vector(j, "location")?, xyz(vector(j, "orientation")?));
                 let reference = compose(
                     compose(frame, offset, compiled_quirks),
                     invert(child, compiled_quirks),
                     compiled_quirks,
                 );
+                let p = &result.bodies[parent];
+                let parent_center = compose(
+                    p.reference,
+                    Frame::new(p.mass_center, Quat::IDENTITY),
+                    compiled_quirks,
+                );
+                let pose = |f: Frame| {
+                    let (v, q) = (f.position, f.rotation);
+                    [v.x, v.y, v.z, q.w, q.x, q.y, q.z].map(shapes::stream)
+                };
+                let line = |label: &str, f: Frame| {
+                    let v = pose(f);
+                    format!(
+                        "{label}{},{},{}|{},{},{},{}",
+                        v[0], v[1], v[2], v[3], v[4], v[5], v[6]
+                    )
+                };
+                result
+                    .log
+                    .push((true, line("Parent is at global ", parent_center)));
+                result
+                    .log
+                    .push((true, line("Joint is at parent ", in_parent)));
+                result.log.push((true, line("Joint is at global ", frame)));
+                result.log.push((true, line("Joint is at child ", child)));
+                let v = pose(reference);
+                result.log.push((
+                    true,
+                    format!("Putting body {} at {},{},{}", name(b)?, v[0], v[1], v[2]),
+                ));
+                result.log.push((
+                    true,
+                    format!("Orientation is {},{},{},{}", v[3], v[4], v[5], v[6]),
+                ));
+                if standin {
+                    result.log.push((
+                        false,
+                        format!(
+                            "Unknown Joint type {} between {} and {} -- making spherical standin.",
+                            j.name,
+                            p.name,
+                            name(b)?
+                        ),
+                    ));
+                }
                 // The marker of the link on the child body (GetFrame2Abs):
                 // ChMarker::ImposeAbsoluteTransform takes the joint frame into
                 // the frame of the mass center and back. With a unit
@@ -714,11 +830,30 @@ impl Model {
                 inertia,
                 products,
                 reference,
+                meshes,
             });
         }
-        if let Some(set) = find(model, "ForceSet") {
+        let force_set = find(model, "ForceSet").filter(|set| find(set, "objects").is_some());
+        if force_set.is_none() {
+            result.log.push((false, "No forces detected.".into()));
+        }
+        if let Some(set) = force_set {
             let mut actuators = BTreeSet::new();
             let body = |f: &Node, key: &str| indices.get(text(find(f, key)?)?).copied();
+            // The fields that OpenSim gives every actuator and that ChParserOpenSim never reads.
+            let optional = |f: &Node| -> Option<bool> {
+                if let Some(n) = find(f, "min_control") {
+                    scalar(text(n)?)?;
+                }
+                if let Some(n) = find(f, "max_control") {
+                    scalar(text(n)?)?;
+                }
+                match find(f, "isDisabled") {
+                    None => Some(false),
+                    Some(_) => flag(f, "isDisabled"),
+                }
+            };
+            let required = |f: &Node, keys: &[&str]| keys.iter().all(|k| find(f, k).is_some());
             for f in objects(set)? {
                 if !actuators.insert(name(f)?) {
                     return None;
@@ -732,11 +867,15 @@ impl Model {
                             "direction",
                             "force_is_global",
                             "optimal_force",
+                            "isDisabled",
+                            "min_control",
+                            "max_control",
                         ];
                         fields(f, &keys)?;
-                        if f.children.len() != keys.len() {
+                        if !required(f, &keys[..6]) {
                             return None;
                         }
+                        result.log.push((false, format!("Actuator {}", name(f)?)));
                         ActuatorLoad::Point {
                             body: body(f, "body")?,
                             point: vector(f, "point")?,
@@ -752,9 +891,12 @@ impl Model {
                             "torque_is_global",
                             "axis",
                             "optimal_force",
+                            "isDisabled",
+                            "min_control",
+                            "max_control",
                         ];
                         fields(f, &keys)?;
-                        if f.children.len() != keys.len() {
+                        if !required(f, &keys[..5]) {
                             return None;
                         }
                         let (body_a, body_b) = (body(f, "bodyA")?, body(f, "bodyB")?);
@@ -787,13 +929,20 @@ impl Model {
                         } else {
                             result.skipped.push((f.name.clone(), name(f)?.to_owned()));
                         }
+                        result
+                            .log
+                            .push((false, format!("Unknown actuator type: {}", f.name)));
                         continue;
                     }
                     _ => {
                         result.skipped.push((f.name.clone(), name(f)?.to_owned()));
+                        result
+                            .log
+                            .push((false, format!("Unknown actuator type: {}", f.name)));
                         continue;
                     }
                 };
+                let disabled = optional(f)?;
                 let finite = match load {
                     ActuatorLoad::Point { point, force, .. } => {
                         point.is_finite() && force.is_finite()
@@ -806,6 +955,7 @@ impl Model {
                 result.actuators.push(Actuator {
                     name: name(f)?.into(),
                     load,
+                    disabled,
                 });
             }
         }
@@ -829,6 +979,11 @@ impl Model {
         }
         let mut loads = vec![(Vec3::ZERO, Vec3::ZERO); self.bodies.len()];
         for (actuator, &scale) in self.actuators.iter().zip(excitations) {
+            let scale = if actuator.disabled && !self.compiled_quirks {
+                0.
+            } else {
+                scale
+            };
             let bodies = world.bodies();
             match actuator.load {
                 ActuatorLoad::Point {

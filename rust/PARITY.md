@@ -35,10 +35,10 @@ without an open entry.
 <!-- audits:start -->
 | Declaration audits | Open | Not applicable | Closed | Closed of applicable |
 | --- | ---: | ---: | ---: | ---: |
-| Entries | 11057 | 2644 | 16646 | 60.1% |
-| Rust items | 8820 | 2648 | 18879 | 68.2% |
-| JavaScript items | 10124 | 2654 | 17569 | 63.4% |
-| Tests | 10280 | 2699 | 17368 | 62.8% |
+| Entries | 11046 | 2644 | 16657 | 60.1% |
+| Rust items | 8809 | 2648 | 18890 | 68.2% |
+| JavaScript items | 10113 | 2654 | 17580 | 63.5% |
+| Tests | 10269 | 2699 | 17379 | 62.9% |
 
 The audits of 1523 headers have 30347 entries.
 <!-- audits:end -->
@@ -348,6 +348,7 @@ verify hardware GPU results or establish convergence across all systems.
 | [irrlicht-paths](tests/irrlicht-paths.csv) | 101 × 41 | Headless wheel, spline follower and trajectory markers with analytic camera projection | [Rust](tests/irrlicht_paths.rs) · [Wasm](tests/irrlicht_paths.mjs) | [Generator](../src/tests/rust/irrlicht-paths.sh) |
 | [parser-opensim](tests/parser-opensim.csv) | 153 × 44 | Three OpenSim trees, reference frames, mass centers, joint poses and 16 steps | [Rust](tests/parser_opensim.rs) · [Wasm](tests/parser_opensim.mjs) | [Generator](../src/tests/rust/parser-opensim.sh) |
 | [parser-opensim-actuators](tests/parser-opensim-actuators.csv) | 201 × 17 | Point and torque actuators with local and global forces, points and axes on an offset universal lever with a welded weight: 32 steps with ramp, constant and zero excitations, 16 steps with activated actuators, and 16 steps with the torque reactions on the moving bodies | [Rust](tests/parser_opensim_actuators.rs) · [Wasm](tests/parser_opensim_actuators.mjs) | [Generator](../src/tests/rust/parser-opensim-actuators.sh) |
+| [parser-opensim-shapes](tests/parser-opensim-shapes.csv) | 315 × 3/4/5/6/8/11/12/14/15 | ChParserOpenSim settings on three decks in seven cases (NSC and SMC, friction, restitution, Young modulus, Poisson ratio, kn, gn, kt, gt, collision families, primitive, mesh and no visualization, verbose output, mesh folders from the file name): collision cylinders, family groups and masks, contact materials, visual spheres, cylinders and colors, mesh files, the sorted PrintReport text and the console text of Parse to 1.4e-15 | [Rust](tests/parser_opensim_shapes.rs) · [Wasm](tests/parser_opensim_shapes.mjs) | [Generator](../src/tests/rust/parser-opensim-shapes.sh) |
 | [parser-opensim-standin](tests/parser-opensim-standin.csv) | 167 × 5/11/14 | CustomJoint stand-ins with spline, linear and constant rotations and translations, an unknown joint type, a PinJoint with an ignored SpatialTransform, the actuator demo decks with their PrescribedController records, and the decks Rajagopal2015, ScapulothorachicJoint_Shoulder, dancing_dude and newton_cradle with skipped constraints and forces, products of inertia, non-unit CustomJoint axes (under compiled_quirks) and repeated joint names: body frames, masses, inertias, mass centers, JointInfo types, stand-in flags, link kinds and joint frames to 6.7e-16 | [Rust](tests/parser_opensim_standin.rs) · [Wasm](tests/parser_opensim_standin.mjs) | [Generator](../src/tests/rust/parser-opensim-standin.sh) |
 | [tdpf-heave](tests/tdpf-heave.csv) | 307 × 11/14 | Guided sphere under regular waves, still-water decay and ramped forcing | [Rust](tests/tdpf_heave.rs) · [Wasm](tests/tdpf_heave.mjs) | [Generator](../src/tests/rust/tdpf-heave.sh) |
 | [tdpf-bemio](tests/tdpf-bemio.csv) | 53 × 3/5/6/7/16/41/77/243/303/503/863/1004/1446/1806/4292/5154/10302 | SEA-Stack's H5FileInfo::ReadH5Data on the 5 m and 0.12 m BEMIO spheres and the OSWEC flap, read without the HDF5 library, and on 14 water depth strings (`std::stod` rules; a variable-length string keeps 0 as compiled) | [Rust](tests/tdpf_bemio.rs) · [Wasm](tests/tdpf_bemio.mjs) | [Generator](../src/tests/rust/tdpf-bemio.sh) |
@@ -6442,6 +6443,21 @@ Run `bash src/tests/rust/auxref.sh build out/auxref dist-runtime` with Chrono_co
   thus turned by the transpose of the body A rotation. A third case puts
   the torque reactions on the moving bodies. The difference grows from
   2.8e-13 after one step to 4.9e-11 after 32 steps, within 1e-10.
+- `parser-opensim-shapes` replays the shape stage of ChParserOpenSim with
+  `compiled_quirks`, each case in its own process: the parser keeps its shape
+  table in a file-static map (ChParserOpenSim.cpp:692) that a second Parse in
+  one process reads with the bodies of the first system. The compiled link
+  cylinder is centred at half the difference of its two points
+  (ChParserOpenSim.cpp:745 and :763), which is the documented midpoint only
+  for a center of mass at the reference origin, and its collision cylinder is
+  half as long as the visual one, because `utils::AddCylinderGeometry` takes
+  the half length as the height (ChParserOpenSim.cpp:833); a colliding body
+  without a cylinder crashes in SetFamily (ChParserOpenSim.cpp:836), so that
+  case uses a deck where every body has a link. A cylinder is compared by its
+  center and axis: for a link along Y the roll that SetFromAxisX picks follows
+  the 1e-17 rounding of the joint position. The report maps are unordered, so
+  the generator sorts the entry lines of each section; the console line that
+  prints two node addresses (ChParserOpenSim.cpp:159) is left out.
 - `fmi-drive` compares the fixed-housing HMMWV shaft assembly with
   Chrono_core at 1 ms intervals. The standalone FMU replays the same
   outputs. The original complete vehicle FMU has separate chassis and
