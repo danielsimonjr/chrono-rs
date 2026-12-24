@@ -9604,8 +9604,11 @@ function cosseratPlasticPoint(wasm, options) {
     return {
         trial(strain) { return trial(strain, false); },
         advance(strain) { return trial(strain, true); },
-        stiffness(strain) {
-            const k = run(2, history, values(strain));
+        // Below yield the elastic matrix, as documented; {compiledQuirks:
+        // true} gives the forward differences of compiled Chrono there.
+        stiffness(strain, {compiledQuirks = false} = {}) {
+            check(typeof compiledQuirks === "boolean");
+            const k = run(compiledQuirks ? 3 : 2, history, values(strain));
             check(k.length === 36);
             return Array.from({length: 6}, (_, i) => Array.from(k.subarray(6*i, 6*i+6)));
         },
@@ -9747,8 +9750,9 @@ export async function createCosseratBeamSection(source, definition) {
             const r = run(0, strain, history);
             return {stress: Array.from(r.subarray(0, 6)), history: history === undefined ? undefined : r.slice(6)};
         },
-        stiffness(strain, history) {
-            const k = run(1, strain, history);
+        stiffness(strain, history, {compiledQuirks = false} = {}) {
+            check(typeof compiledQuirks === "boolean");
+            const k = run(compiledQuirks ? 2 : 1, strain, history);
             check(k.length === 36);
             return Array.from({length: 6}, (_, i) => Array.from(k.subarray(6*i, 6*i+6)));
         },

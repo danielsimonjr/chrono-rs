@@ -314,7 +314,7 @@ mod cosserat {
     #[test]
     fn elastic_laws_match_cpp() {
         let table = rows(include_str!("fea-sections-cosserat.csv"));
-        assert_eq!(table.len(), 70);
+        assert_eq!(table.len(), 72);
         for case in [0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11] {
             let (s, g) = section(case);
             check_rows(&table, case, &g, elastic(&s));
@@ -463,7 +463,10 @@ mod cosserat {
             ]
             .concat();
             check_rows(&table, case, &g, |e| {
-                (s.stress(e, None).unwrap().0, s.stiffness(e, None).unwrap())
+                (
+                    s.stress(e, None).unwrap().0,
+                    s.stiffness(e, None, false).unwrap(),
+                )
             });
             assert!(matches!(
                 shape.kind(),
@@ -500,7 +503,14 @@ mod cosserat {
             let (elastic, none) = s.stress(strain, None).unwrap();
             assert!(none.is_none());
             let (plastic, state) = s.stress(strain, Some(PlasticState::default())).unwrap();
-            let k = s.stiffness(strain, Some(PlasticState::default())).unwrap();
+            let k = s
+                .stiffness(strain, Some(PlasticState::default()), false)
+                .unwrap();
+            // Every row yields: both tangents are the forward differences.
+            let compiled = s
+                .stiffness(strain, Some(PlasticState::default()), true)
+                .unwrap();
+            assert_eq!(k, compiled);
             let scale = row[8..20].iter().fold(0f64, |m, x| m.max(x.abs()));
             for (i, x) in elastic.into_iter().chain(plastic).enumerate() {
                 assert!(
@@ -521,6 +531,44 @@ mod cosserat {
             }
             close(state.unwrap().accumulated_flow(), row[56], "p_strain_acc");
         }
+    }
+
+    // ChBeamSectionCosserat.h:698-700 documents the elastic matrix when no
+    // return mapping is needed, and .h:782 says ComputeStressWithReturnMapping
+    // returns false in the elastic regime; the lumped override returns true
+    // always (ChBeamSectionCosserat.cpp:800), so the compiled tangent is a
+    // forward difference even below yield. The default is the documented
+    // matrix; compiled_quirks gives the compiled one.
+    #[test]
+    fn plastic_tangent_below_yield_is_elastic() {
+        let table = rows(include_str!("fea-sections-cosserat.csv"));
+        let s = plastic_section();
+        let rows: Vec<_> = table.iter().filter(|r| r[0] == 24.).collect();
+        assert_eq!(rows.len(), 2);
+        let elastic = *s.elasticity().stiffness();
+        for row in rows {
+            let strain: [f64; 6] = row[2..8].try_into().unwrap();
+            let fresh = Some(PlasticState::default());
+            let (stress, state) = s.stress(strain, fresh).unwrap();
+            assert_eq!(state, fresh, "no flow below yield");
+            assert_eq!(stress[..], row[14..20]);
+            assert_eq!(s.stiffness(strain, fresh, false).unwrap(), elastic);
+            let compiled = s.stiffness(strain, fresh, true).unwrap();
+            let kscale = row[20..56].iter().fold(0f64, |m, x| m.max(x.abs()));
+            for (n, x) in compiled.into_iter().flatten().enumerate() {
+                assert!(
+                    (x - row[20 + n]).abs() <= REL * kscale,
+                    "K {n}: {x} vs {}",
+                    row[20 + n]
+                );
+            }
+        }
+        // Axial stress 999.99995 below the limit 1000: the step of 1e-6
+        // crosses the limit, so the compiled K00 is about 50 against 1e5.
+        let near = [0.0099999995, 0., 0., 0., 0., 0.];
+        let fresh = Some(PlasticState::default());
+        assert_eq!(s.stiffness(near, fresh, false).unwrap()[0][0], 1e5);
+        assert!((s.stiffness(near, fresh, true).unwrap()[0][0] - 50.).abs() < 1e-6);
     }
 
     #[test]

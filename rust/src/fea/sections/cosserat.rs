@@ -139,10 +139,19 @@ impl CosseratSection {
     }
 
     /// `ComputeStiffnessMatrix`: the elastic tangent, or the elastoplastic
-    /// one about `state`.
-    pub fn stiffness(&self, strain: [f64; 6], state: Option<PlasticState>) -> Option<Matrix> {
+    /// one about `state`. Below yield the elastoplastic tangent is the
+    /// elastic one, as documented; `compiled_quirks` gives the forward
+    /// differences of compiled Chrono there (see [`Plasticity::stiffness`]).
+    pub fn stiffness(
+        &self,
+        strain: [f64; 6],
+        state: Option<PlasticState>,
+        compiled_quirks: bool,
+    ) -> Option<Matrix> {
         match (self.plasticity, state) {
-            (Some(law), Some(state)) => law.stiffness(&self.elasticity, state, strain),
+            (Some(law), Some(state)) => {
+                law.stiffness(&self.elasticity, state, strain, compiled_quirks)
+            }
             _ => Some(*self.elasticity.stiffness()),
         }
     }

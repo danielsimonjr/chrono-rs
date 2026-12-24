@@ -422,7 +422,7 @@ fn cyclic_plasticity() {
             let strain = row[2..8].try_into().unwrap();
             let previous = state;
             let proposal = law.trial(&section, state, strain).unwrap();
-            let k = law.stiffness(&section, state, strain).unwrap();
+            let k = law.stiffness(&section, state, strain, true).unwrap();
             let step = law.advance(&section, &mut state, strain).unwrap();
             assert_eq!(proposal, step);
             assert_eq!(step.state, state);
@@ -454,7 +454,11 @@ fn cyclic_plasticity() {
             {
                 // The tangent repeats the forward differences of C++ with the
                 // same step: measured error 0.
-                let tol = if i < 25 { 1e-12 } else { 1e-14 * y.abs().max(1.) };
+                let tol = if i < 25 {
+                    1e-12
+                } else {
+                    1e-14 * y.abs().max(1.)
+                };
                 assert!((x - y).abs() < tol, "{trial} {sample} [{i}]: {x} vs {y}");
             }
         }
@@ -473,7 +477,7 @@ fn failed_plastic_trials_preserve_flow() {
     assert!(frozen.accumulated()[2] > 0.);
     for bad in [[0.1, 0.2, 0., 0., 0., 0.], [f64::NAN; 6], [f64::MAX; 6]] {
         assert!(law.advance(&section, &mut state, bad).is_none());
-        assert!(law.stiffness(&section, state, bad).is_none());
+        assert!(law.stiffness(&section, state, bad, false).is_none());
         assert_eq!(state, frozen);
     }
     for (i, x) in [(0, 0.), (1, -1.), (6, f64::NAN), (9, 1.)] {

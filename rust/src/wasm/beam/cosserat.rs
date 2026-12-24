@@ -323,7 +323,8 @@ pub(super) fn read_plasticity(parameters: &[f64; 20]) -> Option<Plasticity> {
 }
 
 // Input is three hardening vectors, tolerance, iteration budget, and the
-// 13-entry history. Trial and tangent calls append six total strains.
+// 13-entry history. Trial (mode 1) and tangent calls append six total
+// strains; mode 2 is the documented tangent, mode 3 the compiled one.
 // The caller owns each history, allowing many points per elastic section.
 #[no_mangle]
 pub extern "C" fn cosserat_plastic(mode: u32) -> usize {
@@ -366,8 +367,8 @@ pub extern "C" fn cosserat_plastic(mode: u32) -> usize {
                     data.extend(r.elastic);
                     data.extend(r.state.checkpoint());
                 }
-                2 => {
-                    let Some(k) = law.stiffness(section, state, strain) else {
+                2 | 3 => {
+                    let Some(k) = law.stiffness(section, state, strain, mode == 3) else {
                         return 0;
                     };
                     data.clear();
@@ -427,7 +428,8 @@ pub extern "C" fn cosserat_beam_section(mode: u32) -> usize {
 /// On the installed beam section: mode 0 `ComputeStress` [strain6] or
 /// [strain6, history13] returning stress6 and, with a history, the new
 /// history13; mode 1 `ComputeStiffnessMatrix` with the same input
-/// returning the 6x6 tangent row major.
+/// returning the 6x6 tangent row major; mode 2 the same with
+/// `compiled_quirks`.
 #[no_mangle]
 pub extern "C" fn cosserat_beam_stress(mode: u32) -> usize {
     use crate::beam::cosserat::PlasticState;
@@ -457,8 +459,8 @@ pub extern "C" fn cosserat_beam_stress(mode: u32) -> usize {
                         data.extend(next.checkpoint());
                     }
                 }
-                1 => {
-                    let Some(k) = section.stiffness(strain, state) else {
+                1 | 2 => {
+                    let Some(k) = section.stiffness(strain, state, mode == 2) else {
                         return 0;
                     };
                     data.clear();

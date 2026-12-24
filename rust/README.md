@@ -2778,7 +2778,12 @@ law of the generic classes. A section reports its stored inputs in `law`,
 `ChInertiaCosseratMassref` whose compiled override keeps its cached
 principal moments. `createCosseratBeamSection(module, {easy} | {section,
 inertia, plasticity})` is `ChBeamSectionCosserat` with the Easy shapes and
-`stress`/`stiffness` about an optional plastic history.
+`stress`/`stiffness` about an optional plastic history. Below yield the
+plastic tangent is the elastic matrix, as the C++ documentation states;
+the compiled lumped return mapping always reports a return
+(ChBeamSectionCosserat.cpp:800), so `{compiledQuirks: true}` (on
+`stiffness` here and on `point.stiffness`) gives its forward differences,
+which just below a limit can drop a diagonal entry from 1e5 to 50.
 `createSectionShape(module, {radius, resolution} | {size} | {lines})` and
 `createBeamSection(module)` give the drawing profiles of
 `ChBeamSectionShape` and `ChBeamSection`. The polyline box takes the

@@ -224,7 +224,7 @@ for (let trial = 0; trial < 3; ++trial) {
         const strain = row.slice(2,8);
         const incoming = point.checkpoint();
         const proposed = point.trial(strain);
-        const k = point.stiffness(strain);
+        const k = point.stiffness(strain, {compiledQuirks: true});
         assert.deepEqual(point.checkpoint(), incoming);
         const r = point.advance(strain);
         assert.deepEqual(r, proposed);
@@ -269,7 +269,7 @@ for (const bad of [Array(12).fill(0), [1,...Array(12).fill(0)], [...Array(12).fi
     assert.deepEqual(limited.checkpoint(), frozen);
 }
 const rawLaw = [...hardening.yieldLimits, ...zeros, ...zeros, 1e-7, 5];
-for (const [mode, payload] of [[0,[...frozen,0]], [1,frozen], [2,[...frozen,0]], [3,[...frozen,...zeros]]]) {
+for (const [mode, payload] of [[0,[...frozen,0]], [1,frozen], [2,[...frozen,0]], [3,[...frozen,0]], [4,[...frozen,...zeros]]]) {
     write([...rawLaw, ...payload]);
     assert.equal(wasm.cosserat_plastic(mode), 0);
 }

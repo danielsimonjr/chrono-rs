@@ -4,7 +4,9 @@
 # Box rows (case 100+k): 100+k, lines, points, ymin, ymax, zmin, zmax.
 # fea-sections-cosserat.csv rows: case, sample, values. Sample -1 holds the
 # getters of the case; samples 0..2 hold strain6 (or rate6), stress6 and the
-# 6x6 tangent (or damping matrix) row major, at three strains.
+# 6x6 tangent (or damping matrix) row major, at three strains. Cases 23
+# and 24 add the plastic stress and p_strain_acc; case 24 holds two strains
+# below the yield limits.
 # fea-sections-tapered.csv rows: tag, values. Tag 0: default FPM section
 # stiffness36, mass36, damping bx by bz bt alpha, shear factor; tag 1: the
 # average FPM of a tapered section with two defaults; tag 2: its stiffness
@@ -307,22 +309,29 @@ static void cosserat(std::ostream& out) {
         ChBeamSectionCosserat s(std::make_shared<ChInertiaCosseratSimple>(), k, p);
         std::vector<std::unique_ptr<ChBeamMaterialInternalData>> st;
         p->CreatePlasticityData(2, st);
-        for (int k2 = 0; k2 < 3; ++k2) {
-            ChVector3d e(strains[k2][0], strains[k2][1], strains[k2][2]), q(strains[k2][3], strains[k2][4], strains[k2][5]);
+        // Case 24: below the yield limits, where the documentation of
+        // ComputeStiffnessMatrixElastoplastic promises the elastic matrix
+        // but the lumped return mapping always returns true: an elastic
+        // strain, and an axial stress just below its limit of 1000.
+        static const double below[2][6] = {{1e-4, 2e-4, -1e-4, 1e-3, -1e-3, 5e-4},
+                                           {0.0099999995, 0, 0, 0, 0, 0}};
+        for (int k2 = 0; k2 < 5; ++k2) {
+            const double* sk = k2 < 3 ? strains[k2] : below[k2 - 3];
+            ChVector3d e(sk[0], sk[1], sk[2]), q(sk[3], sk[4], sk[5]);
             ChVector3d n, m, n2, m2;
             s.ComputeStress(n, m, e, q);
             st[1]->Copy(*st[0]);
             s.ComputeStress(n2, m2, e, q, st[1].get(), st[0].get());
             ChMatrix66d K;
             s.ComputeStiffnessMatrix(K, e, q, st[0].get());
-            std::vector<double> v(strains[k2], strains[k2] + 6);
+            std::vector<double> v(sk, sk + 6);
             for (auto x : {n, m, n2, m2})
                 v.insert(v.end(), {x.x(), x.y(), x.z()});
             for (int i = 0; i < 6; ++i)
                 for (int j = 0; j < 6; ++j)
                     v.push_back(K(i, j));
             v.push_back(st[1]->p_strain_acc);
-            row(23, k2, v);
+            row(k2 < 3 ? 23 : 24, k2 < 3 ? k2 : k2 - 3, v);
         }
     }
 }
@@ -627,7 +636,7 @@ CPP
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_core -o "$tmp/probe"
 "$tmp/probe" "$out/fea-sections-shape.csv" "$out/fea-sections-cosserat.csv" "$out/fea-sections-tapered.csv" "$out/fea-sections-misc.csv" "$out/fea-sections-builder.csv"
 awk -F, 'NF!=7 || /nan|inf/ {exit 1}' "$out/fea-sections-shape.csv"
-awk -F, '/nan|inf/ || ($2>=0 && NF!=($1==23 ? 57 : 50)) {exit 1}' "$out/fea-sections-cosserat.csv"
+awk -F, '/nan|inf/ || ($2>=0 && NF!=($1>=23 ? 57 : 50)) {exit 1}' "$out/fea-sections-cosserat.csv"
 awk -F, '/nan|inf/ {exit 1} END {if (NR!=4) exit 1}' "$out/fea-sections-tapered.csv"
 awk -F, '/nan|inf/ {exit 1} END {if (NR!=13) exit 1}' "$out/fea-sections-misc.csv"
 awk -F, '/nan|inf/ {exit 1} END {if (NR!=7) exit 1}' "$out/fea-sections-builder.csv"

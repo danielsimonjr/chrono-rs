@@ -209,6 +209,24 @@ const elastic = s => e => {
         assert.equal(point.advance(e).totalFlow, history[0]);
         point.reset();
     }
+    // Below yield: the documented elastic matrix by default, the forward
+    // differences of compiled Chrono with compiledQuirks (cpp:800).
+    const below = cos.filter(r => r[0] === 24);
+    assert.equal(below.length, 2);
+    for (const row of below) {
+        const e = row.slice(2, 8);
+        const fresh = point.checkpoint();
+        const {stress, history} = s.stress(e, fresh);
+        assert.deepEqual(stress, row.slice(14, 20));
+        assert.deepEqual(Array.from(history), Array.from(fresh));
+        assert.deepEqual(s.stiffness(e, fresh), k);
+        assert.deepEqual(point.stiffness(e), k);
+        const kscale = Math.max(...row.slice(20, 56).map(Math.abs));
+        for (const m of [s.stiffness(e, fresh, {compiledQuirks: true}), point.stiffness(e, {compiledQuirks: true})])
+            m.flat().forEach((x, n) => assert.ok(Math.abs(x - row[20 + n]) <= 1e-14 * kscale, `below K ${n}`));
+    }
+    assert.ok(Math.abs(s.stiffness([0.0099999995, 0, 0, 0, 0, 0], point.checkpoint(), {compiledQuirks: true})[0][0] - 50) < 1e-6);
+    assert.throws(() => s.stiffness(below[0].slice(2, 8), point.checkpoint(), {compiledQuirks: 1}), RangeError);
     assert.throws(() => s.stress([0, 0, 0, 0, 0, 0], new Float64Array(12)), RangeError);
     await assert.rejects(createCosseratBeamSection(module, {section: {matrix: k}, inertia: {defaults: "uniform"},
         plasticity: {maxIterations: 0}}), RangeError);
