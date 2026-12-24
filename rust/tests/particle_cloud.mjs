@@ -120,7 +120,7 @@ for (let id = 0; id < 4; ++id) {
     assert.throws(() => w.addParticle(c, { position: [0, 0, NaN] }));
     assert.throws(() => w.addParticle(c, { rotation: [0, 0, 0, 0] }));
     assert.throws(() => w.addParticle(7));
-    assert.throws(() => w.resizeParticleCloud(c, 2 ** 16 + 1));
+    assert.throws(() => w.resizeParticleCloud(c, 2 ** 14 + 1));
     assert.throws(() => w.setParticlePositions(c, [[0, 1]]));
     assert.throws(() => w.configureParticleCloud(c, { mass: -1 }));
     assert.throws(() => w.configureParticleCloud(c, { inertiaXY: [1, 0, 0] }));
@@ -142,5 +142,35 @@ for (let id = 0; id < 4; ++id) {
     assert.deepEqual(w.particleCloudColors(c)[0], { color: [1, 1, 1], visible: true });
     const marked = w.particleCloudColors(c, n => [n / 2, 0, 0], n => n === 1);
     assert.deepEqual(marked.map(m => [m.color[0], m.visible]), [[0, false], [0.5, true], [1, false]]);
+}
+// The raw exports: the clouds of one instance hold at most 2^14 bodies, so one call and repeated calls stay below
+// 96 MiB. A second cloud gets only the bodies that remain.
+{
+    const raw = (await WebAssembly.instantiate(module, {})).exports;
+    const cloud = [0.1, 0.01, 1e4, 8e3, 10, 8, 0.4, 0, 65535, 0.2, 2e-3, 2e-3, 2e-3, 0, 0, 0, 0, 0, 0, 0.5, Math.fround(2 * Math.PI)];
+    const write = data => {
+        const offset = raw.mesh_values(data.length) >>> 0;
+        new Float64Array(raw.memory.buffer, offset, data.length).set(data);
+    };
+    write(cloud);
+    assert.equal(raw.particle_cloud_new(), 0);
+    assert.equal(raw.particle_cloud_resize(0, 2 ** 14 + 1), -1);
+    assert.equal(raw.particle_cloud_resize(0, 2 ** 14), 0);
+    write(cloud);
+    assert.equal(raw.particle_cloud_new(), 1);
+    assert.equal(raw.particle_cloud_resize(1, 1), -1);
+    write([0, 0, 1, 1, 0, 0, 0]);
+    assert.equal(raw.particle_cloud_add(1), -1);
+    assert.equal(raw.particle_cloud_resize(0, 2 ** 14 - 2), 0);
+    assert.equal(raw.particle_cloud_resize(1, 3), -1);
+    assert.equal(raw.particle_cloud_resize(1, 2), -1);
+    const start = raw.memory.buffer.byteLength;
+    for (let k = 0; k < 8; k++) {
+        write(cloud);
+        assert.equal(raw.particle_cloud_new(), 2 + k);
+        assert.equal(raw.particle_cloud_resize(2 + k, 2 ** 14), -1);
+    }
+    assert.equal(raw.memory.buffer.byteLength, start);
+    assert.ok(start <= 96 * 2 ** 20, `${start} bytes`);
 }
 console.log("particle_cloud: ok");

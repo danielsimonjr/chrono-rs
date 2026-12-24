@@ -24,8 +24,9 @@ use std::sync::Arc;
 use super::{Body, Error, System};
 use crate::math::{Frame, Vec3};
 
-/// Largest number of particles of one cloud, live and parked.
-pub const MAX_PARTICLES: usize = 1 << 16;
+/// Largest number of particles of one cloud, live and parked. A body takes about 1.5 KiB and its collision data in a
+/// step about 3 KiB more, so a cloud at this bound stays below 96 MiB.
+pub const MAX_PARTICLES: usize = 1 << 14;
 
 /// `ChParticleCloud::ColorCallback::get`: color (red, green, blue in 0..=1) of particle `n`.
 pub type ColorCallback = Arc<dyn Fn(usize, &ParticleCloud, &System) -> [f32; 3] + Send + Sync>;
@@ -131,6 +132,11 @@ impl ParticleCloud {
         Ok(())
     }
 
+    /// The bodies of the cloud in the system: its particles and its parked bodies.
+    pub fn num_bodies(&self) -> usize {
+        self.particles.len() + self.parked.len()
+    }
+
     /// `ChIndexedParticles::GetNumParticles`.
     pub fn num_particles(&self) -> usize {
         self.particles.len()
@@ -226,6 +232,11 @@ impl ParticleCloud {
     /// [MAX_PARTICLES] is refused with the system and the cloud unchanged.
     pub fn add_particle(&mut self, world: &mut System, pose: Frame) -> Result<usize, Error> {
         self.check(world)?;
+        self.push_particle(world, pose)
+    }
+
+    /// [Self::add_particle] after the check of the bodies, which [Self::resize] makes once for all its particles.
+    fn push_particle(&mut self, world: &mut System, pose: Frame) -> Result<usize, Error> {
         if self.particles.len() + self.parked.len() >= MAX_PARTICLES {
             return Err(Error::InvalidBody);
         }
@@ -281,7 +292,7 @@ impl ParticleCloud {
             }
         }
         while self.particles.len() < count {
-            self.add_particle(world, Frame::IDENTITY)?;
+            self.push_particle(world, Frame::IDENTITY)?;
         }
         Ok(())
     }

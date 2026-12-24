@@ -9,6 +9,20 @@ use crate::physics::{Body, Material, ParticleCloud, SmcMaterial};
 
 /// Largest number of clouds of one instance.
 const MAX_CLOUDS: usize = 64;
+/// Largest number of bodies (live and parked particles) of all the clouds of one instance, so that repeated calls
+/// stay bounded.
+const MAX_CLOUD_BODIES: usize = crate::physics::MAX_PARTICLES;
+
+/// Whether cloud `cloud` may hold `count` bodies next to the bodies of the other clouds.
+fn room(clouds: &[ParticleCloud], cloud: usize, count: usize) -> bool {
+    let others: usize = clouds
+        .iter()
+        .enumerate()
+        .filter(|&(i, _)| i != cloud)
+        .map(|(_, c)| c.num_bodies())
+        .sum();
+    others + count <= MAX_CLOUD_BODIES
+}
 
 thread_local! {
     static CLOUDS: RefCell<Vec<ParticleCloud>> = const { RefCell::new(Vec::new()) };
@@ -113,6 +127,13 @@ pub extern "C" fn particle_cloud_add(cloud: usize) -> i32 {
     if !q.norm().is_normal() {
         return -1;
     }
+    let fits = CLOUDS.with_borrow(|c| {
+        c.get(cloud)
+            .is_some_and(|this| room(c, cloud, this.num_bodies() + 1))
+    });
+    if !fits {
+        return -1;
+    }
     with_cloud(cloud, |c, w| {
         c.add_particle(w, Frame::new(Vec3::new(x, y, z), q)).ok()
     })
@@ -122,6 +143,13 @@ pub extern "C" fn particle_cloud_add(cloud: usize) -> i32 {
 /// ChParticleCloud::ResizeNparticles. Returns 0, or -1 with no change.
 #[no_mangle]
 pub extern "C" fn particle_cloud_resize(cloud: usize, count: u32) -> i32 {
+    let fits = CLOUDS.with_borrow(|c| {
+        c.get(cloud)
+            .is_some_and(|this| room(c, cloud, this.num_bodies().max(count as usize)))
+    });
+    if !fits {
+        return -1;
+    }
     with_cloud(cloud, |c, w| c.resize(w, count as usize).ok()).map_or(-1, |()| 0)
 }
 

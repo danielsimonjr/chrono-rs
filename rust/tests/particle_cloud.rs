@@ -624,3 +624,23 @@ fn particle_cloud_settings_reach_every_particle() {
         .iter()
         .all(|&id| world.body(id).unwrap().fixed));
 }
+
+// A cloud takes MAX_PARTICLES bodies (2^14, below 96 MiB with a step) in one resize, which checks its bodies once,
+// and refuses one more.
+#[test]
+fn particle_cloud_holds_max_particles_bodies() {
+    assert_eq!(MAX_PARTICLES, 1 << 14);
+    let mut world = System::new(Vec3::new(0., 0., -9.81));
+    let mut template = Body::new(1., Vec3::ZERO).unwrap();
+    template.radius = 0.1;
+    let mut c = ParticleCloud::new(&template).unwrap();
+    c.resize(&mut world, MAX_PARTICLES).unwrap();
+    assert_eq!(
+        (c.num_particles(), c.num_bodies()),
+        (MAX_PARTICLES, MAX_PARTICLES)
+    );
+    assert!(c.add_particle(&mut world, Frame::IDENTITY).is_err());
+    c.resize(&mut world, 2).unwrap();
+    assert_eq!((c.num_particles(), c.num_bodies()), (2, MAX_PARTICLES));
+    assert_eq!(world.bodies().len(), MAX_PARTICLES);
+}

@@ -3217,7 +3217,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         },
         // ChParticleCloud::ResizeNparticles: every particle at rest at the origin.
         resizeParticleCloud(cloud, count) {
-            check(wasm.particle_cloud_resize(index(cloud, 64), index(count, 2 ** 16 + 1)) === 0);
+            check(wasm.particle_cloud_resize(index(cloud, 64), index(count, 2 ** 14 + 1)) === 0);
             counts.bodies = wasm.body_count();
         },
         // ChParticleCloud::SetParticlePositions: [[x, y, z], ...] for the first particles.
@@ -3251,7 +3251,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             if (settings.userLoad !== undefined) {
                 const { particle, force = [0, 0, 0], torque = [0, 0, 0], ...unknown } = settings.userLoad ?? {};
                 check(!Object.keys(unknown).length && force?.length === 3 && torque?.length === 3);
-                apply(13, index(particle, 2 ** 16), [...force, ...torque]);
+                apply(13, index(particle, 2 ** 14), [...force, ...torque]);
             }
             if (settings.forceToRest) apply(9);
             if (settings.clampSpeed) apply(10);
