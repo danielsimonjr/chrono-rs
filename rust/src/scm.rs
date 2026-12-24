@@ -471,6 +471,10 @@ impl Grid {
         self.compiled_quirks
     }
 
+    pub(crate) fn uses_body(&self, id: usize) -> bool {
+        self.colliders.contains_key(&id) || self.domains.iter().any(|d| d.body == id)
+    }
+
     /// Active domains in the order they were added.
     pub fn active_domains(&self) -> &[ActiveDomain] {
         &self.domains

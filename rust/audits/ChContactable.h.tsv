@@ -1,15 +1,15 @@
 name	line	rust	js	evidence
 class ChApi ChContactable	29	rust/src/physics.rs Body	addBody	rust/tests/nsc.rs + rust/tests/smc.rs + rust/tests/smc.mjs — Rigid bodies are the contactables; FEA and shell proxies have their own types.
 enum class Type	32	missing	missing	missing — No contactable type tag; rigid pairs always use six-DOF rows.
-virtual ~ChContactable()	46	missing	missing	missing — No explicit destruction.
+virtual ~ChContactable()	46	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetContactableType() const = 0	50	missing	missing	missing — No type tag.
 AddCollisionModel(std::shared_ptr<ChCollisionModel> model)	53	rust/src/physics.rs Body.radius, cuboid, capsule, cylinder, mesh	setCollisionRadius, addBody	rust/tests/envelope.rs + rust/tests/envelope.mjs (not named) — One shape per body set by fields.
 AddCollisionShape(std::shared_ptr<ChCollisionShape> shape, const ChFrame<>& frame = ChFrame<>())	57	rust/src/physics.rs Body.radius, cuboid, capsule, cylinder, mesh	setCollisionRadius	rust/tests/envelope.rs + rust/tests/envelope.mjs (not named) — Single shape; no compound frames.
 GetCollisionModel() const	60	missing	missing	missing — No collision model object.
 IsContactActive() = 0	63	missing	missing	missing — No per-contactable activity flag.
-CreateConstraintTuple() = 0	67	missing	missing	missing — Rows built directly.
-GetContactableNumCoordsPosLevel() = 0	70	missing	missing	missing — Fixed 7/6 layout for rigid bodies.
-GetContactableNumCoordsVelLevel() = 0	73	missing	missing	missing — Fixed 7/6 layout for rigid bodies.
+CreateConstraintTuple() = 0	67	missing — n/a: solver hook; rust/src/joints/contact.rs append builds the contact rows of each step directly in the solver, without a descriptor round trip.	missing — n/a: solver hook; rust/src/joints/contact.rs append builds the contact rows of each step directly in the solver, without a descriptor round trip.	missing — n/a: solver hook; rust/src/joints/contact.rs append builds the contact rows of each step directly in the solver, without a descriptor round trip.
+GetContactableNumCoordsPosLevel() = 0	70	missing — n/a: solver hook; rust/src/physics/state.rs System::state_layout gives each body 7 position and 6 velocity coordinates.	missing — n/a: solver hook; rust/src/physics/state.rs System::state_layout gives each body 7 position and 6 velocity coordinates.	missing — n/a: solver hook; rust/src/physics/state.rs System::state_layout gives each body 7 position and 6 velocity coordinates.
+GetContactableNumCoordsVelLevel() = 0	73	missing — n/a: solver hook; rust/src/physics/state.rs System::state_layout gives each body 7 position and 6 velocity coordinates.	missing — n/a: solver hook; rust/src/physics/state.rs System::state_layout gives each body 7 position and 6 velocity coordinates.	missing — n/a: solver hook; rust/src/physics/state.rs System::state_layout gives each body 7 position and 6 velocity coordinates.
 ContactableGetStateBlockPosLevel(ChState& x) = 0	76	missing	missing	missing — Used only by stiff SMC Jacobians.
 ContactableGetStateBlockVelLevel(ChStateDelta& w) = 0	79	missing	missing	missing — Used only by stiff SMC Jacobians.
 ContactableIncrementState(const ChState& x, const ChStateDelta& dw, ChState& x_new) = 0	83	missing	missing	missing — Used only by stiff SMC Jacobians.

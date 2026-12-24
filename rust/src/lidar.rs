@@ -245,7 +245,7 @@ impl Scene {
                 || body.capsule.is_some()
                 || body.cylinder.is_some()
                 || body.mesh.is_some();
-            if Some(id) == ignore || (body.radius == 0. && !oriented) {
+            if Some(id) == ignore || body.is_removed() || (body.radius == 0. && !oriented) {
                 continue;
             }
             if !body.position.is_finite() || !body.radius.is_finite() || body.radius < 0. {

@@ -63,6 +63,7 @@ pub fn with_voids(solids: &[Body], voids: &[Body]) -> Option<MassProperties> {
     combine(
         solids
             .iter()
+            .filter(|b| !b.is_removed())
             .map(|b| component(b, false))
             .chain(voids.iter().map(|b| component(b, true))),
     )

@@ -169,6 +169,10 @@ core-body-identity.csv	core-body-identity		cpp.csv
 core-inactive-body.csv	core-inactive-body		core-inactive-body.csv
 core-sleeping-joints.csv	core-sleeping-joints		core-sleeping-joints.csv
 core-system-timestepper.csv	core-system-timestepper		core-system-timestepper.csv
+core-system-implicit.csv	core-system-implicit		core-system-implicit.csv
+core-system-matrices.csv	core-system-matrices		core-system-matrices.csv
+core-system-settings.csv	core-system-settings		core-system-settings.csv
+core-update-flags.csv	core-update-flags		core-update-flags.csv
 core-gravity-update.csv	core-gravity-update		core-gravity-update.csv
 core-inactive-load.csv	core-inactive-load		cpp.csv
 core-sleeping-order.csv	core-sleeping-order		core-sleeping-order.csv
@@ -177,6 +181,9 @@ core-link-mask.csv	core-link-mask		cpp.csv
 core-body-frame.csv	core-body-frame		cpp.csv
 core-collision-switch.csv	core-collision-switch		core-collision-switch.csv
 core-body-inertia.csv	core-body-inertia		core-body-inertia.csv
+core-remove.csv	core-remove		core-remove.csv
+core-remove-all.csv	core-remove-all		core-remove-all.csv
+core-remove-index.csv	core-remove-index		core-remove-index.csv
 core-integral.csv	core-integral		cpp.csv
 core-jerk.csv	core-jerk		cpp.csv
 core-lambda.csv	core-lambda		cpp.csv

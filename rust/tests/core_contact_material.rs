@@ -229,3 +229,21 @@ fn each_law_reaches_its_own_members() {
         assert_eq!(&changed, members, "law {law}");
     }
 }
+
+#[test]
+fn system_contact_method_follows_the_contact_law() {
+    use chrono_rs::{
+        math::Vec3,
+        physics::{Smc, System},
+    };
+    // ChSystem::GetContactMethod: a new System is a ChSystemNSC.
+    let mut sys = System::new(Vec3::ZERO);
+    assert_eq!(sys.contact_method(), Some(ContactMethod::Nsc));
+    assert!(sys.set_smc(Some(Smc::default())));
+    assert_eq!(sys.contact_method(), Some(ContactMethod::Smc));
+    // The linear penalty law is neither method.
+    sys.set_spring_damper();
+    assert_eq!(sys.contact_method(), None);
+    assert!(sys.set_nsc(Some(Default::default())));
+    assert_eq!(sys.contact_method(), Some(ContactMethod::Nsc));
+}

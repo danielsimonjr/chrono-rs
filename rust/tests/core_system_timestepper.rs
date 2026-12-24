@@ -146,7 +146,8 @@ fn unsupported_content_and_types_leave_the_state() {
     let before = sys.clone().checkpoint().unwrap();
     assert_eq!(sys.step(0.01), Err(Error::ConstraintFailure));
     assert_eq!(sys.checkpoint().unwrap(), before);
-    // The implicit types that are not connected yet are refused.
+    // The implicit types serve the same content as the explicit ones and refuse contacts alike
+    // (core_system_implicit.rs replays them).
     for kind in [
         Type::EulerImplicit,
         Type::EulerImplicitProjected,
@@ -156,8 +157,12 @@ fn unsupported_content_and_types_leave_the_state() {
         Type::Hht,
     ] {
         let mut sys = scene(0, kind);
+        let mut ball = Body::new(1., Vec3::new(1., 0.5, 0.)).unwrap();
+        ball.radius = 0.5;
+        sys.add_body(ball);
+        sys.body_mut(1).unwrap().radius = 0.5;
         let before = sys.checkpoint().unwrap();
-        assert_eq!(sys.step(0.01), Err(Error::InvalidEnvironment));
+        assert_eq!(sys.step(0.01), Err(Error::ConstraintFailure));
         assert_eq!(sys.checkpoint().unwrap(), before);
     }
 }

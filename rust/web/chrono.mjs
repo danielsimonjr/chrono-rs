@@ -685,6 +685,37 @@ function rigidStateApi(wasm, counts) {
         check(count > 0);
         return count === 1 ? new Float64Array() : geometryResult(wasm, count - 1);
     }
+    // ChTimestepperImplicit::JacobianUpdate names in the order of their C++ values, and the read-only counts of
+    // implicitStepper().
+    const implicitJacobianUpdates = ["EVERY_ITERATION", "EVERY_STEP", "NEVER", "AUTOMATIC"];
+    // The matrices of ChSystem::WriteSystemMatrices in the order of its flags.
+    const systemMatrixNames = ["M", "K", "R", "Cq"];
+    function systemMatrix(name) {
+        const kind = systemMatrixNames.indexOf(name);
+        check(kind >= 0);
+        const data = geometryResult(wasm, wasm.system_matrix(kind));
+        const [rows, cols, n] = data;
+        check(data.length === 3 + 3 * n);
+        const entries = Array.from({ length: n }, (_, i) => Array.from(data.slice(3 + 3 * i, 6 + 3 * i)));
+        return { rows, cols, entries };
+    }
+    const implicitCounts = ["stepIterations", "stepSetups", "stepSolves", "iterations", "setups", "solves", "terminated"];
+    function implicitStepper() {
+        const n = wasm.system_implicit_stepper();
+        if (n === 0) return null;
+        const d = geometryResult(wasm, n);
+        check(d.length === 22);
+        const type = timestepperTypes[wasm.system_timestepper()];
+        const parameters = type === "HHT" ? { alpha: d[0] } : type === "NEWMARK" ? { gamma: d[0], beta: d[1] } : {};
+        const settings = {
+            maxIterations: d[2], relativeTolerance: d[3], stateTolerance: d[4], multiplierTolerance: d[5],
+            jacobianUpdate: implicitJacobianUpdates[d[6]], acceptTerminated: d[7] === 1, stepControl: d[8] === 1,
+            minStep: d[9], maxIterationsSuccess: d[10], successfulSteps: d[11], increaseFactor: d[12],
+            decreaseFactor: d[13], verbose: d[14] === 1,
+        };
+        const counts = Object.fromEntries(implicitCounts.map((key, i) => [key, d[15 + i]]));
+        return { ...parameters, ...settings, ...counts };
+    }
     return {
         stepExplicit(dt, timestepperType = "EULER_EXPLICIT_II", options = {}) {
             check(isArchiveRecord(options));
@@ -702,6 +733,46 @@ function rigidStateApi(wasm, counts) {
             check(id >= 0 && wasm.system_set_timestepper(id));
         },
         timestepperType: () => timestepperTypes[wasm.system_timestepper()],
+        // ChSystem::GetMassMatrix, GetStiffnessMatrix, GetDampingMatrix and GetConstraintJacobianMatrix ("M", "K",
+        // "R", "Cq") in the active velocity order: { rows, cols, entries: [[row, col, value], ...] } with the
+        // structural entries in row-major order.
+        systemMatrix,
+        writeSystemMatrices({ M = true, K = true, R = true, Cq = true, oneIndexed = true } = {}) {
+            const flags = [M, K, R, Cq];
+            check([...flags, oneIndexed].every(f => typeof f === "boolean"));
+            const files = {};
+            // A refused matrix fails the whole call before any text is read, as the Rust function.
+            const selected = systemMatrixNames.filter((_, kind) => flags[kind]);
+            selected.forEach(systemMatrix);
+            for (const name of selected) {
+                const size = wasm.system_matrix_text(systemMatrixNames.indexOf(name), oneIndexed);
+                files[`_${name}.dat`] = size === 0 ? "" : readText(wasm, size);
+            }
+            return files;
+        },
+        // The timestepper object of an implicit type (ChTimestepperImplicit, with alpha of ChTimestepperHHT and gamma
+        // and beta of ChTimestepperNewmark), its counts of the last step and since the type was set; null for the
+        // default and the explicit types.
+        implicitStepper: implicitStepper,
+        // Change some settings of implicitStepper(); the counts are read only. Iteration and step counts above 1000
+        // are refused.
+        setImplicitStepper(options = {}) {
+            check(isArchiveRecord(options));
+            const current = implicitStepper();
+            check(current !== null);
+            const next = { ...current, ...options };
+            check(Object.keys(next).length === Object.keys(current).length &&
+                Object.keys(options).every(key => !implicitCounts.includes(key)));
+            const jacobian = implicitJacobianUpdates.indexOf(next.jacobianUpdate);
+            const flags = [next.acceptTerminated, next.stepControl, next.verbose];
+            const counts = [next.maxIterations, next.maxIterationsSuccess, next.successfulSteps];
+            check(jacobian >= 0 && flags.every(f => typeof f === "boolean") &&
+                counts.every(n => Number.isInteger(n) && n >= 0 && n <= 1000));
+            check(wasm.system_set_implicit_stepper(next.alpha ?? next.gamma ?? 0, next.beta ?? 0, next.maxIterations,
+                next.relativeTolerance, next.stateTolerance, next.multiplierTolerance, jacobian, next.acceptTerminated,
+                next.stepControl, next.minStep, next.maxIterationsSuccess, next.successfulSteps, next.increaseFactor,
+                next.decreaseFactor, next.verbose));
+        },
         stepProjected(dt, timestepperType = "EULER_EXPLICIT_II", options = {}) {
             check(isArchiveRecord(options));
             const { penalty = null, ...projection } = options;
@@ -1398,15 +1469,19 @@ function loadRecord(load) {
     return [code, bodies.length, ...bodies.flatMap(body), ...values];
 }
 
+const removedBodies = (wasm, count) => new Set(
+    Array.from({ length: wasm.body_present ? count : 0 }, (_, i) => i).filter(i => !wasm.body_present(i)));
 function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, coupled, importedBodies } = {}) {
     const counts = coupled ?? { bodies: 0 };
+    counts.removed ??= new Set();
     const id = (i) => {
-        check(Number.isInteger(i) && i >= 0 && i < counts.bodies);
+        check(Number.isInteger(i) && i >= 0 && i < counts.bodies && !counts.removed.has(i));
         return i;
     };
     // SCMTerrain friction functor (ChTerrain::RegisterFrictionFunctor), evaluated in JavaScript.
     let scmFriction = null;
     const scmText = n => new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, n));
+    const removeLink = (kind, i) => check(Number.isInteger(i) && i >= 0 && i < 2 ** 32 && wasm.system_remove?.(kind, i));
     function readBounds(size) {
         check(size === 6);
         const data = geometryResult(wasm, size);
@@ -1740,6 +1815,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         check(wasm.reset(...vector(g)));
         registeredPair = registeredPoint = display = onProximity = null;
         counts.bodies = 0;
+        counts.removed = new Set();
         counts.scanGeneration = {};
     };
     if (importedBodies === undefined) reset(gravity);
@@ -1867,6 +1943,7 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             checkpoint: () => saveCheckpoint(wasm, 0),
             restore(bytes) {
                 counts.bodies = loadCheckpoint(wasm, 0, bytes);
+                counts.removed = removedBodies(wasm, counts.bodies);
                 registeredPair = registeredPoint = display = onProximity = null;
                 counts.scanGeneration = {};
             },
@@ -3002,6 +3079,9 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(typeof select === "function");
             select();
         },
+        // ChSystem::GetSolver: the name that setJointSolver takes; "bb" also stands for "minres". A new system
+        // reports "chrono-psor", the ChSolverPSOR of a ChSystemNSC.
+        jointSolver: () => ["psor", "bb", "bb-contact", "pjacobi", "chrono-psor", "apgd", "chrono-bb"][wasm.system_joint_solver()],
         // Configure projected solvers without switching the active solver.
         setApgdSettings(options = {}) {
             check(Object.prototype.toString.call(options) === "[object Object]");
@@ -3052,6 +3132,52 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             const rows = (start, n) => Array.from({ length: n }, (_, i) => Array.from(data.slice(start + n * i, start + n * (i + 1))));
             return { inertia: rows(0, 3), inverse: rows(9, 3), quaternion: rows(18, 4) };
         },
+        // ChSystem::RemoveBody and RemoveLink. The handles of the other items stay valid, and the handle of a removed
+        // item is refused afterwards. A body that a link, a load, a wheel or SCM terrain uses cannot be removed.
+        removeBody(body) {
+            check(wasm.system_remove?.(0, id(body)));
+            counts.removed.add(body);
+        },
+        // Joints of every kind, by the handle of their add function.
+        removeJoint: joint => removeLink(1, joint),
+        // Springs of addSpring, addSpringAt and addTsda.
+        removeSpring: spring => removeLink(2, spring),
+        removeTorsion: link => removeLink(3, link),
+        // ChSystem::RemoveAllLinks: every joint, spring and torsion link; refused when a load reads a joint.
+        removeAllLinks() { check(wasm.system_remove?.(5, 0)); },
+        // ChSystem::Clear: every body, link, load and terrain goes; the time, the settings and the callbacks stay, and
+        // body handles start again from 0.
+        clear() {
+            wasm.system_clear();
+            counts.bodies = 0;
+            counts.removed = new Set();
+            counts.scanGeneration = {};
+        },
+        // ChSystem::RemoveAllBodies: refused while a link, a load, a wheel or SCM terrain uses a body.
+        removeAllBodies() {
+            check(wasm.system_remove?.(4, 0));
+            counts.removed = removedBodies(wasm, counts.bodies);
+        },
+        // ChAssembly::GetBodies: the handles of the bodies that were not removed, in the order of the C++ body list.
+        // A removal moves the later bodies down one position in this list; their handles stay.
+        bodyList() {
+            const n = wasm.system_body_list();
+            return n === 0 ? [] : Array.from(geometryResult(wasm, n));
+        },
+        // ChSystem::GetNumBodies, GetNumBodiesActive, GetNumBodiesSleeping, GetNumBodiesFixed and GetNumLinks (joints,
+        // springs and torsion links).
+        itemCounts() {
+            const data = geometryResult(wasm, wasm.system_counts?.());
+            check(data.length === 5);
+            const [bodies, active, sleeping, fixed, links] = data;
+            return { bodies, active, sleeping, fixed, links };
+        },
+        // ChSystem::GetNumShafts, GetNumShaftsSleeping, GetNumShaftsFixed and GetNumShaftsTotal: the rigid world holds no
+        // shaft, so all are 0 unless setCompiledQuirks({ shaftSleepCountsBodies }).
+        shaftCounts() {
+            const [shafts, sleeping, fixed, total] = geometryResult(wasm, wasm.system_shaft_counts());
+            return { shafts, sleeping, fixed, total };
+        },
         // ChBody::ForceToRest: no velocity and no acceleration, at the same pose.
         forceToRest(body) {
             check(wasm.body_force_to_rest?.(id(body)));
@@ -3060,12 +3186,35 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         setGravity(g) {
             check(wasm.system_set_gravity(...vector(g)));
         },
-        // Behaviour of the compiled ChSystem: cachedWeight takes each weight from the last update.
+        // ChSystem::GetGravitationalAcceleration in m/s².
+        gravity() { return Array.from(geometryResult(wasm, wasm.system_gravity())); },
+        // ChSystem::SetGravityX, SetGravityY and SetGravityZ: 9.8 m/s² along the negative axis.
+        setGravityX() { check(wasm.system_set_gravity_axis(0)); },
+        setGravityY() { check(wasm.system_set_gravity_axis(1)); },
+        setGravityZ() { check(wasm.system_set_gravity_axis(2)); },
+        // ChSystem::SetChTime in s: sets the clock and moves no body.
+        setChTime(time) { check(Number.isFinite(time) && wasm.system_set_time(time)); },
+        // ChSystem::SetNumThreads and the three getters; the counts are stored, the world steps on one thread.
+        setNumThreads(chrono, collision = 0, eigen = 0) {
+            const counts = [chrono, collision, eigen];
+            check(counts.every(n => Number.isInteger(n) && n >= -(2 ** 31) && n < 2 ** 31));
+            wasm.system_set_num_threads(...counts);
+        },
+        numThreads() {
+            const [chrono, collision, eigen] = geometryResult(wasm, wasm.system_num_threads());
+            return { chrono, collision, eigen };
+        },
+        // Behaviour of the compiled ChSystem: cachedWeight takes each weight from the last update; psorMassFactor
+        // solves the implicit corrections with M in place of c_a M under the default PSOR solver, as ChSolverPSOR does;
+        // rawThreadCounts gives setNumThreads the unclamped Chrono count as fallback, as ChSystem::SetNumThreads does;
+        // shaftSleepCountsBodies makes shaftCounts().sleeping the sleeping bodies, as ChSystem::GetNumShaftsSleeping.
         setCompiledQuirks(options = {}) {
             check(Object.prototype.toString.call(options) === "[object Object]");
-            const { cachedWeight = false, ...unknown } = options;
-            check(!Object.keys(unknown).length && typeof cachedWeight === "boolean");
-            check(wasm.system_set_compiled_quirks(cachedWeight ? 1 : 0));
+            const { cachedWeight = false, psorMassFactor = false, rawThreadCounts = false, shaftSleepCountsBodies = false,
+                ...unknown } = options;
+            const flags = [cachedWeight, psorMassFactor, rawThreadCounts, shaftSleepCountsBodies];
+            check(!Object.keys(unknown).length && flags.every(f => typeof f === "boolean"));
+            check(wasm.system_set_compiled_quirks(flags.reduce((bits, f, k) => bits | (f ? 1 << k : 0), 0)));
         },
         forceUpdate() { wasm.system_force_update(); },
         // ChSystem::SetSleepingAllowed: slow bodies fall asleep; links and contacts wake them.
@@ -3088,6 +3237,12 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         setSleepLimits(body, { allowed = true, time = 0.6, minSpeed = 0.1, minAngularSpeed = 0.04 } = {}) {
             check(typeof allowed === "boolean");
             check(wasm.body_set_sleep_limits(id(body), allowed, time, minSpeed, minAngularSpeed));
+        },
+        // ChBody::IsSleepingAllowed, GetSleepTime, GetSleepMinLinVel and GetSleepMinAngVel, as stored in float32.
+        sleepLimits(body) {
+            const data = geometryResult(wasm, wasm.body_sleep_limits(id(body)));
+            check(data.length === 4);
+            return { allowed: data[0] === 1, time: data[1], minSpeed: data[2], minAngularSpeed: data[3] };
         },
         // Move the center of mass in place, keeping velocities and orientation.
         setPosition: (i, v) => set(i, 8, v),
@@ -3511,6 +3666,17 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
             check(typeof name === "string");
             writeBytes(wasm, new TextEncoder().encode(name));
             check(wasm.set_body_name(id(body)));
+        },
+        // ChSystem::GetName and SetName: empty until set; at most 4096 UTF-8 bytes.
+        systemName() {
+            const size = wasm.system_name();
+            check(size >= 0);
+            return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, size));
+        },
+        setSystemName(name) {
+            check(typeof name === "string");
+            writeBytes(wasm, new TextEncoder().encode(name));
+            check(wasm.system_set_name());
         },
         // ChAssembly::SearchBody and SearchBodyID: the index of the body, or null.
         searchBody(name) {
@@ -4024,6 +4190,8 @@ function rigidApi(wasm, gravity, { vehicleMounted = false, standalone = false, c
         setSmc(options = {}) {
             check(wasm.set_smc?.(...smcParameters(options)));
         },
+        // ChSystem::GetContactMethod: "nsc" (the default), "smc" after setSmc, null for setSpringDamper.
+        contactMethod: () => ["nsc", "smc", null][wasm.system_contact_method()],
         smc() {
             return smcResult(wasm, wasm.smc?.());
         },
@@ -12164,6 +12332,7 @@ export async function createShaftCoupledSystem(source, gravity = [0, 0, 0]) {
         checkpoint: () => saveCheckpoint(wasm, 4),
         restore(bytes) {
             counts.bodies = loadCheckpoint(wasm, 4, bytes);
+            counts.removed = removedBodies(wasm, counts.bodies);
             counts.scanGeneration = {};
             lineHandles = new WeakMap();
             refreshTrain();
@@ -19637,6 +19806,29 @@ export async function defaultContactMaterial(source, method) {
 }
 
 // ChContactMaterialData::CreateMaterial; omitted data fields keep their defaults.
+// UpdateFlags of ChUpdateFlags.h: the constants and the operators on 8-bit sets, through Wasm. assignOr, assignAnd
+// and assignXor return the new left side, as |=, &= and ^= do.
+export async function updateFlags(source) {
+    const wasm = await instantiate(source);
+    const call = (op, a, b = 0) => {
+        check([a, b].every(x => Number.isInteger(x) && x >= 0 && x <= 255));
+        const r = wasm.update_flags(op, a, b);
+        check(r >= 0);
+        return r;
+    };
+    return {
+        NONE: 0, DYNAMICS: 1, JACOBIANS: 2, VISUAL_ASSETS: 4, UPDATE_ALL: 7, UPDATE_ALL_NO_VISUAL: 3,
+        or: (a, b) => call(0, a, b),
+        and: (a, b) => call(1, a, b),
+        xor: (a, b) => call(2, a, b),
+        not: a => call(3, a),
+        hasFlag: (flags, flag) => call(4, flags, flag) === 1,
+        assignOr: (a, b) => call(5, a, b),
+        assignAnd: (a, b) => call(6, a, b),
+        assignXor: (a, b) => call(7, a, b),
+    };
+}
+
 export async function createContactMaterial(source, method, data = {}) {
     const code = contactMethodCode(method);
     check(data && typeof data === "object" && !Array.isArray(data) &&

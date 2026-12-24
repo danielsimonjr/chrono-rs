@@ -1,14 +1,14 @@
 name	line	rust	js	evidence
 class ChApi ChContactContainer : public ChPhysicsItem	34	rust/src/physics.rs System (contact lists held by the system)	contactReports, contactLoad, contactWrench	rust/tests/body_applied.rs + rust/tests/body_applied.mjs — Contacts are owned by System; no replaceable container object.
 ChContactContainer() : add_contact_callback(nullptr)	36	missing	missing	missing — No standalone container.
-ChContactContainer(const ChContactContainer& other)	37	missing	missing	missing — No standalone container.
-virtual ~ChContactContainer()	38	missing	missing	missing — Rust and Wasm own the system lifetime; no explicit destruction.
+ChContactContainer(const ChContactContainer& other)	37	missing — n/a: copy of a value type; System, which holds the contacts, derives Clone.	missing — n/a: copy of a value type; System, which holds the contacts, derives Clone.	missing — n/a: copy of a value type; System, which holds the contacts, derives Clone.
+virtual ~ChContactContainer()	38	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetNumContacts() const = 0	41	rust/src/physics.rs System::contact_reports (len)	contactReports().length	rust/tests/body_applied.rs + rust/tests/body_applied.mjs — Report count of each step compared with C++.
 RemoveAllContacts() = 0	44	missing	missing	missing — Lists are rebuilt each step; no public clear.
-BeginAddContact()	49	rust/src/physics/contact.rs detect	missing	missing — Internal start of collision pass; not separately tested.
+BeginAddContact()	49	missing — n/a: solver hook; rust/src/physics/contact.rs detect starts and ends each collision pass.	missing — n/a: solver hook; rust/src/physics/contact.rs detect starts and ends each collision pass.	missing — n/a: solver hook; rust/src/physics/contact.rs detect starts and ends each collision pass.
 AddContact(const ChCollisionInfo& cinfo, std::shared_ptr<ChContactMaterial> mat1, std::shared_ptr<ChContactMaterial> mat2) = 0	54	missing	missing	missing — Contacts always take the materials of their bodies; no per-contact material override.
 AddContact(const ChCollisionInfo& cinfo) = 0	61	rust/src/physics.rs System::set_custom_contacts	missing	rust/tests/custom_contacts.rs — Custom contacts for the next step with body materials; invalid lists rejected. JavaScript has no binding.
-EndAddContact()	65	rust/src/physics/contact.rs detect	missing	missing — Internal end of collision pass; not separately tested.
+EndAddContact()	65	missing — n/a: solver hook; rust/src/physics/contact.rs detect starts and ends each collision pass.	missing — n/a: solver hook; rust/src/physics/contact.rs detect starts and ends each collision pass.	missing — n/a: solver hook; rust/src/physics/contact.rs detect starts and ends each collision pass.
 class ChApi AddContactCallback	70	missing	missing	missing — No composite-material callback. rust/src/physics/callbacks.rs NarrowphaseCallback edits geometry only.
 OnAddContact(const ChCollisionInfo& contactinfo, ChContactMaterialComposite* const material) = 0	77	missing	missing	missing — No composite-material callback.
 RegisterAddContactCallback(std::shared_ptr<AddContactCallback> callback)	86	missing	missing	missing — No composite-material callback.

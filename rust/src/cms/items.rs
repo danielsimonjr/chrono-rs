@@ -12,10 +12,7 @@
 pub(super) mod archive;
 
 use super::{matrix::Mat, reduction::FullModel};
-use crate::{
-    cxx_text::scientific_point,
-    math::{Quat, Vec3},
-};
+use crate::math::{Quat, Vec3};
 
 /// Identifier of an item of a [CmsItems] container, unique in the container: the identity of the
 /// `shared_ptr` of Chrono.
@@ -821,7 +818,14 @@ impl CmsItems {
             .zip(save)
         {
             if keep {
-                files.push((name, stream_out(&matrix, one_indexed)));
+                // StreamOut of ChMatrix.h, as ChSystem::WriteSystemMatrices writes it.
+                let (rows, cols, entries) = matrix;
+                let matrix = crate::physics::SystemMatrix {
+                    rows,
+                    cols,
+                    entries,
+                };
+                files.push((name, matrix.stream_out(one_indexed)));
             }
         }
         Ok(files)
@@ -955,35 +959,4 @@ impl CmsItems {
             frame_rotation,
         })
     }
-}
-
-// StreamOut of a sparse matrix (ChMatrix.h) after `std::setprecision(12) << std::scientific`: the
-// nonzero structural entries by rows, then the last entry as zero if no structural entry is in the
-// last row or the last column.
-fn stream_out(matrix: &(usize, usize, Vec<(usize, usize, f64)>), one_indexed: bool) -> String {
-    let (rows, cols, entries) = matrix;
-    let base = usize::from(one_indexed);
-    let mut text = String::new();
-    let (mut last_row, mut last_col) = (false, false);
-    for &(i, j, v) in entries {
-        if v != 0. {
-            text.push_str(&format!(
-                "{} {} {}\n",
-                i + base,
-                j + base,
-                scientific_point(v, 12)
-            ));
-        }
-        last_row |= i + 1 == *rows;
-        last_col |= j + 1 == *cols;
-    }
-    if *rows > 0 && *cols > 0 && (!last_row || !last_col) {
-        text.push_str(&format!(
-            "{} {} {}\n",
-            rows - 1 + base,
-            cols - 1 + base,
-            scientific_point(0., 12)
-        ));
-    }
-    text
 }
