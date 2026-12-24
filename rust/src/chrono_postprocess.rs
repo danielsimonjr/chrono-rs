@@ -177,7 +177,8 @@ pub const MAX_NAMES_PROGRAM_BYTES: usize = 1 << 20;
 /// (`ExportScript()`) and `data` (`ExportData()`). Each `script` writes the line
 /// `script,<path>` (`ChPovRay`: the main script; `ChBlender`: the assets script) and
 /// `picture,<anim/picture>` (the ini picture of ChPovRay) or `render,<path>` (the render
-/// path of ChBlender); each `data` writes `data,<path>` (without the extension for
+/// path of ChBlender) and, for ChBlender, the line `data,<path>` of the frame script that
+/// its `ExportScript` writes without advancing the frame number; each `data` writes `data,<path>` (without the extension for
 /// ChPovRay, the `.py` script for ChBlender) and advances the frame number. Returns
 /// `None` for a malformed line or more than [`MAX_NAMES_PROGRAM_BYTES`] bytes.
 pub fn names_from_program(program: &str) -> Option<String> {
@@ -214,6 +215,9 @@ pub fn names_from_program(program: &str) -> Option<String> {
                 if blender {
                     let _ = writeln!(out, "script,{}", names.blender_assets());
                     let _ = writeln!(out, "render,{}", names.render_path(&dir));
+                    // ChBlender::ExportScript ends with ExportData() and lowers the frame
+                    // number again (ChBlender.cpp:353-355).
+                    let _ = writeln!(out, "data,{}", names.blender_frame());
                 } else {
                     let _ = writeln!(out, "script,{}", names.file_name(&names.script));
                     let _ = writeln!(out, "picture,{}", names.picture_path());

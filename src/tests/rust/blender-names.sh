@@ -10,7 +10,7 @@
 #   SetShowCOGs(true, 0.1) then SetShowCOGs(false, 0.5), and whether the assets script with
 #   the COGs shown equals the one without (the first line, a time stamp, left out).
 # OUT/blender-names.csv rows: scene, kind (0 the assets script, 1 the render path line,
-# 2 a frame script) and the path in hexadecimal; then "3,show,size" after each
+# 2 a frame script, also the one that ExportScript writes) and the path in hexadecimal; then "3,show,size" after each
 # SetShowCOGs and "4,equal" for the comparison.
 set -euo pipefail
 build=$(realpath "${1:?Provide Chrono shared build directory with Chrono_postprocess}")
@@ -68,6 +68,11 @@ static void Script(int scene, ChBlender& b) {
             Row(scene, 1, line);
         }
     }
+    // ExportScript ends with ExportData() and then lowers the frame number again
+    // (ChBlender.cpp:353-355): the frame script of the current number exists.
+    std::ostringstream frame;
+    frame << b.base_path << b.out_path << "/" << b.out_data_filename << std::setw(5) << std::setfill('0') << b.framenumber;
+    Row(scene, 2, frame.str() + ".py");
 }
 static void Data(int scene, ChBlender& b) {
     std::ostringstream name;

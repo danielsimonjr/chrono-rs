@@ -20,7 +20,7 @@ assert.deepEqual(await postProcessNames(source, "class,blender\nset,quirks,1\ndi
 const plain = await postProcessNames(source, scene0.replace("set,quirks,1", "set,quirks,0"));
 assert.ok(plain.every(([, path]) => !path.includes("//")));
 assert.deepEqual(await postProcessNames(source, "class,blender\nscript\n"),
-    [["script", "exported.assets.py"], ["render", "anim/pic_######"]]);
+    [["script", "exported.assets.py"], ["render", "anim/pic_######"], ["data", "output/state00000.py"]]);
 for (const bad of ["bogus", "set,frame,-1", "script\nclass,blender", "x".repeat((1 << 20) + 1)]) {
     await assert.rejects(() => postProcessNames(source, bad));
 }

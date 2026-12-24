@@ -56,7 +56,7 @@ fn file_names_equal_cpp() {
     let defaults = names_from_program("class,blender\nscript\n").unwrap();
     assert_eq!(
         defaults,
-        "script,exported.assets.py\nrender,anim/pic_######\n"
+        "script,exported.assets.py\nrender,anim/pic_######\ndata,output/state00000.py\n"
     );
 }
 
