@@ -467,7 +467,9 @@ impl CollisionShape {
     /// shape without a path or mesh.
     pub fn any_geometry(&self) -> Option<AnyGeometry> {
         match &self.geometry {
-            ShapeGeometry::Path2D { path, .. } => Some(AnyGeometry::Path(Some(path.clone()?))),
+            ShapeGeometry::Path2D { path, .. } => {
+                Some(AnyGeometry::Path(Some(path.clone()?), false))
+            }
             ShapeGeometry::TriangleMesh { mesh, .. } => {
                 Some(AnyGeometry::Mesh(Some(mesh.clone()?)))
             }
