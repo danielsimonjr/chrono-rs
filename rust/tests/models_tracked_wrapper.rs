@@ -1,18 +1,19 @@
 //! The wrapper classes `m113::M113` and `marder::Marder`
 //! ([chrono_rs::vehicle_models::tracked_model::TrackedModel]) against the
 //! compiled wrappers after `Initialize`. Generator:
-//! src/tests/rust/models-tracked-wrapper.sh, which sets the options of seven
+//! src/tests/rust/models-tracked-wrapper.sh, which sets the options of eleven
 //! cases, calls `Initialize` and prints, per case, the classes that the options
 //! selected (driveline, brakes, engine, transmission, track bushings and RSDA,
 //! double-pin connectors), the shoe counts, the chassis fixed flag and velocity,
-//! the drag force at the initial velocity and the sum of the body masses, then
+//! the drag force at the initial velocity, the sum of the body masses and the
+//! solver, gravity and recovery speed of the system that the wrapper made, then
 //! the mass, centre of mass and orientation of the chassis, the sprocket gears,
 //! idler carriers and wheels, suspension arms, road wheels, rollers, the first
 //! two and the last shoe of each side with their connectors, and the web
 //! segments of the first band shoe.
 //!
 //! The compiled assemblies build the brake of their class whatever
-//! `SetBrakeType` asks (cases 1 and 6): the replay sets `compiled_quirks`, and
+//! `SetBrakeType` asks (cases 1, 6 and 8): the replay sets `compiled_quirks`, and
 //! [documented_brakes_follow_set_brake_type] checks the documented default.
 //!
 //! Tolerance, declared before the comparison: 1e-12 relative to max(1, |value|)
@@ -22,6 +23,7 @@
 //! exactly.
 use chrono_rs::{
     driveline::track::{DoublePinTopology, TrackDriveline, TrackShoe, VisualShape},
+    joints::Solver,
     math::{Frame, Quat, Vec3},
     mbs_yaml::utils::VisualizationType,
     physics::contact_material::ContactMethod,
@@ -47,7 +49,8 @@ fn pose() -> Frame {
 
 /// The wrapper of a case of the generator.
 fn case(index: usize) -> TrackedModel {
-    let mut m = TrackedModel::new(if index < 5 { "M113" } else { "Marder" }).unwrap();
+    let marder = matches!(index, 5 | 6 | 8);
+    let mut m = TrackedModel::new(if marder { "Marder" } else { "M113" }).unwrap();
     m.set_compiled_quirks(true);
     match index {
         1 => {
@@ -84,6 +87,34 @@ fn case(index: usize) -> TrackedModel {
             m.create_track(false);
             m.set_engine_type(EngineKind::Simple);
             assert!(m.set_init_position(pose()));
+        }
+        7 => {
+            assert!(m.set_track_shoe_type(TrackShoeType::BandBushing));
+            assert!(m.set_track_bushings(true));
+            assert!(m.set_track_stiffness(true));
+            m.set_transmission_type(TransmissionKind::AutomaticSimpleCvt);
+            m.set_chassis_fixed(true);
+        }
+        8 => {
+            m.set_brake_type(BrakeType::Shafts);
+            m.set_engine_type(EngineKind::SimpleMap);
+            m.set_transmission_type(TransmissionKind::AutomaticSimpleMap);
+            assert!(m.set_aerodynamic_drag(0.6, 6., 1.25));
+            assert!(m.set_init_position(pose()));
+            assert!(m.set_init_fwd_vel(4.));
+        }
+        9 => {
+            assert!(m.set_track_shoe_type(TrackShoeType::DoublePin));
+            assert!(m.set_track_bushings(true));
+            assert!(m.set_track_stiffness(true));
+            assert!(m.set_driveline_type(DrivelineTypeTv::Bds));
+            assert!(m.set_gyration_mode(true));
+            m.set_engine_type(EngineKind::SimpleMap);
+        }
+        10 => {
+            assert!(m.set_track_stiffness(true));
+            m.set_transmission_type(TransmissionKind::AutomaticSimpleMap);
+            assert!(m.set_init_fwd_vel(-2.));
         }
         _ => {}
     }
@@ -232,11 +263,19 @@ fn initialize_matches_the_compiled_wrappers() {
             bodies += 1;
         }
         worst = worst.max(near(&format!("{what} mass"), mass, r[19]));
+        // The system of ChVehicle: ChSolverBB with 150 iterations, gravity and the
+        // recovery speed of ChSystem.
+        let bb = f64::from(w.joint_solver == Solver::ChronoBb);
+        let iterations = w.bb_contact_settings().max_iterations as f64;
+        assert_eq!([bb, iterations], [r[20], r[21]], "{what}");
+        worst = worst.max(near(&format!("{what} gravity"), w.gravity.z, r[22]));
+        let recovery = w.max_penetration_recovery_speed().unwrap_or(f64::INFINITY);
+        worst = worst.max(near(&format!("{what} recovery"), recovery, r[23]));
         assert_eq!(tracks[0].shoes.is_empty(), !model.options().create_track);
         cases += 1;
     }
     println!("{cases} cases, {bodies} bodies, largest error {worst:e}");
-    assert_eq!(cases, 7);
+    assert_eq!(cases, 11);
 }
 
 #[test]
@@ -298,6 +337,11 @@ fn refused_options_leave_the_model_unchanged() {
     assert!(!m.set_init_fwd_vel(f64::NAN));
     assert!(!m.set_init_position(Frame::new(Vec3::ZERO, Quat::new(f64::NAN, 0., 0., 0.))));
     assert!(!m.set_init_position(Frame::new(Vec3::new(f64::INFINITY, 0., 0.), Quat::IDENTITY)));
+    // A rotation that is not a unit quaternion (Frame::new would normalize it).
+    for rotation in [Quat::new(2., 0., 0., 0.), Quat::new(0., 0., 0., 0.)] {
+        let position = Vec3::ZERO;
+        assert!(!m.set_init_position(Frame { position, rotation }));
+    }
     assert!(!m.set_aerodynamic_drag(1e300, 1e300, 1e300));
     assert!(!m.set_ancf_num_elements(0, 4));
     assert!(!m.set_ancf_num_elements(3, 65));

@@ -7,7 +7,9 @@
 #    side (0 ChTrackBrakeSimple, 1 ChTrackBrakeShafts), engine (-1 none, 0 shafts, 1 simple map, 2 simple),
 #    transmission (-1 none, 0 automatic shafts, 1 automatic simple map, 2 automatic simple), track bushings (0/1),
 #    track bending RSDA (0/1), double-pin connectors per shoe (0 other shoes, 1, 2), the chassis drag force x [N] of
-#    the first external load at the initial velocity (0 without one), and the sum of the body masses [kg];
+#    the first external load at the initial velocity (0 without one), the sum of the body masses [kg], then the
+#    system that the wrapper made: solver Barzilai-Borwein (0/1), its maximum iterations, gravity z [m/s^2] and the
+#    maximum penetration recovery speed [m/s];
 #  - 1, case, side (-1 chassis, 0 left, 1 right), kind (0 chassis, 1 sprocket gear, 2 idler carrier, 3 idler wheel,
 #    4 suspension arm, 5 road wheel, 6 roller, 7 shoe, 8 left and 9 right double-pin connector, 10 band web segment),
 #    index (a web segment: shoe index * 1000 + segment), mass [kg], centre of mass xyz [m] and the rotation of the
@@ -25,7 +27,11 @@
 #   2 M113 double pin with two connectors, track bushings and RSDA, simple engine, fixed chassis with forward speed;
 #   3 M113 band bushing, simple map engine and transmission, gyration mode, aerodynamic drag at 3 m/s;
 #   4 M113 single pin with track bushings, without the track (CreateTrack(false)), manual transmission;
-#   5 Marder defaults; 6 Marder with the simple brake, without the track, simple engine, an initial pose.
+#   5 Marder defaults; 6 Marder with the simple brake, without the track, simple engine, an initial pose;
+#   7 M113 band bushing with track bushings and RSDA (which the band shoes ignore), the CVT transmission (no
+#     powertrain) and a fixed chassis; 8 Marder with the shafts brake, simple map engine and transmission, drag, pose
+#     and speed; 9 M113 double pin with one connector, track bushings and RSDA, BDS driveline with gyration, simple
+#     map engine and shafts transmission; 10 M113 single pin with RSDA only, simple map transmission, backward speed.
 # The build needs Chrono_vehicle; the model sources, M113.cpp and Marder.cpp included, are compiled here.
 set -euo pipefail
 here=$(dirname "$(realpath "$0")")
@@ -51,6 +57,7 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono/assets/ChVisualShapeLine.h"
 #include "chrono/assets/ChVisualShapeSphere.h"
 #include "chrono/assets/ChVisualShapeTriangleMesh.h"
+#include "chrono/solver/ChIterativeSolver.h"
 #include "chrono_vehicle/ChVehicleDataPath.h"
 #include "chrono_vehicle/tracked_vehicle/brake/ChTrackBrakeShafts.h"
 #include "chrono_vehicle/tracked_vehicle/driveline/ChTrackDrivelineBDS.h"
@@ -221,7 +228,11 @@ static void record(int c, ChTrackedVehicle& t) {
         << v.y() << ',' << v.z() << ',' << (std::dynamic_pointer_cast<ChTrackDrivelineBDS>(t.GetDriveline()) ? 1 : 0)
         << ',' << t.GetDriveline()->m_gyration_mode << ',' << brake(LEFT) << ',' << brake(RIGHT) << ','
         << code_engine(t.GetEngine()) << ',' << code_transmission(t.GetTransmission()) << ',' << bushings << ','
-        << rsda << ',' << connectors << ',' << drag << ',' << mass << '\n';
+        << rsda << ',' << connectors << ',' << drag << ',' << mass << ','
+        << (t.GetSystem()->GetSolver()->GetType() == ChSolver::Type::BARZILAIBORWEIN) << ','
+        << t.GetSystem()->GetSolver()->AsIterative()->GetMaxIterations() << ','
+        << t.GetSystem()->GetGravitationalAcceleration().z() << ',' << t.GetSystem()->max_penetration_recovery_speed
+        << '\n';
     for (auto& r : rows) {
         const ChFrame<> com = r.body->GetFrameCOMToAbs();
         const ChVector3d p = com.GetPos();
@@ -301,6 +312,46 @@ int main(int, char** argv) {
         m.SetInitPosition(pose);
         m.Initialize();
         record(6, m.GetVehicle());
+    }
+    {
+        M113 m;
+        m.SetTrackShoeType(TrackShoeType::BAND_BUSHING);
+        m.SetTrackBushings(true);
+        m.SetTrackStiffness(true);
+        m.SetTransmissionType(TransmissionModelType::AUTOMATIC_SIMPLE_CVT);
+        m.SetChassisFixed(true);
+        m.Initialize();
+        record(7, m.GetVehicle());
+    }
+    {
+        Marder m;
+        m.SetBrakeType(BrakeType::SHAFTS);
+        m.SetEngineType(EngineModelType::SIMPLE_MAP);
+        m.SetTransmissionType(TransmissionModelType::AUTOMATIC_SIMPLE_MAP);
+        m.SetAerodynamicDrag(0.6, 6.0, 1.25);
+        m.SetInitPosition(pose);
+        m.SetInitFwdVel(4);
+        m.Initialize();
+        record(8, m.GetVehicle());
+    }
+    {
+        M113 m;
+        m.SetTrackShoeType(TrackShoeType::DOUBLE_PIN);
+        m.SetTrackBushings(true);
+        m.SetTrackStiffness(true);
+        m.SetDrivelineType(DrivelineTypeTV::BDS);
+        m.SetGyrationMode(true);
+        m.SetEngineType(EngineModelType::SIMPLE_MAP);
+        m.Initialize();
+        record(9, m.GetVehicle());
+    }
+    {
+        M113 m;
+        m.SetTrackStiffness(true);
+        m.SetTransmissionType(TransmissionModelType::AUTOMATIC_SIMPLE_MAP);
+        m.SetInitFwdVel(-2);
+        m.Initialize();
+        record(10, m.GetVehicle());
     }
     for (int run = 0; run < 4; run++) {
         {

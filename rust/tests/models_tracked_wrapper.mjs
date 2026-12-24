@@ -1,6 +1,6 @@
 // The wrapper classes M113 and Marder through Wasm (createVehicleModels: trackedModel) after Initialize against
 // the same CSV as models_tracked_wrapper.rs. Generator: src/tests/rust/models-tracked-wrapper.sh, which sets the
-// options of seven cases and prints the classes that they selected, the shoe counts, the chassis velocity, the drag
+// options of eleven cases and prints the classes that they selected, the shoe counts, the chassis velocity, the drag
 // force, the body masses and the poses of the chassis, sprockets, idlers, arms, road wheels, rollers, the first two
 // and the last shoe of each side with their connectors and the web segments of the first band shoe. The replay
 // sets compiledQuirks: the compiled assemblies build the brake of their class whatever the brake option asks.
@@ -29,7 +29,15 @@ const cases = [
     { trackBushings: true, createTrack: false, transmission: "manualShafts" },
     {},
     { brake: "simple", createTrack: false, engine: "simple", ...pose },
+    { trackShoe: "bandBushing", trackBushings: true, trackStiffness: true, transmission: "automaticSimpleCvt",
+        chassisFixed: true },
+    { brake: "shafts", engine: "simpleMap", transmission: "automaticSimpleMap", aerodynamicDrag: [0.6, 6, 1.25], ...pose,
+        speed: 4 },
+    { trackShoe: "doublePin", trackBushings: true, trackStiffness: true, driveline: "bds", gyration: true,
+        engine: "simpleMap" },
+    { trackStiffness: true, transmission: "automaticSimpleMap", speed: -2 },
 ];
+const marder = new Set([5, 6, 8]);
 const kinds = ["chassis", "sprocket", "carrier", "idlerWheel", "arm", "roadWheel", "roller", "shoe", "connector0",
     "connector1", "web"];
 const parts = ["shafts", "simpleMap", "simple"];
@@ -44,7 +52,7 @@ function near(what, got, want) {
 let bodies = 0;
 for (const r of rows.filter(row => row[0] === 0)) {
     const c = r[1];
-    const v = models.trackedModel(c < 5 ? "M113" : "Marder", { ...cases[c], compiledQuirks: true });
+    const v = models.trackedModel(marder.has(c) ? "Marder" : "M113", { ...cases[c], compiledQuirks: true });
     const what = `case ${c}`;
     assert.deepEqual(v.shoes, [r[3], r[4]], what);
     assert.equal(v.fixed, r[5] === 1, what);
