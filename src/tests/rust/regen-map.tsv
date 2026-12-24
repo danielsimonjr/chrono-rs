@@ -92,6 +92,7 @@ driveline-initial.csv	driveline-initial		initial.csv
 driveline-sync.csv	driveline-sync		driveline-sync.csv
 driveline-simple.csv	driveline-simple		driveline-simple.csv
 pitman-solvers.csv	pitman-solvers		pitman-solvers.csv
+timestepper-user.csv	timestepper-user		timestepper-user.csv
 vehicle-path.csv	vehicle-path		cpp.csv
 driver-outputs.csv	driver-outputs		outputs.csv
 terrain-functors.csv	driver-outputs		functors.csv
@@ -795,6 +796,7 @@ solver-edit.csv	solver-edit		cpp.csv
 solver-history.csv	solver-history		cpp.csv
 solver-insertion.csv	solver-insertion		cpp.csv
 solver-krylov.csv	solver-krylov		solver-krylov.csv
+solver-refine-ladder.csv	solver-refine-ladder		solver-refine-ladder.csv
 solver-lumped-archive.csv	solver-lumped-archive		cpp.csv
 solver-mixed.csv	solver-mixed		cpp.csv
 solver-precondition.csv	solver-precondition		cpp.csv
@@ -805,6 +807,11 @@ solver-stack.csv	solver-stack		cpp.csv
 solver-steps.csv	solver-steps		cpp.csv
 solver-sweep-archive.csv	solver-sweep-archive		cpp.csv
 solver-sweep.csv	solver-sweep		cpp.csv
+solver-constraint-rows.csv	solver-constraint-rows		solver-constraint-rows.csv
+solver-direct-ls.csv	solver-direct-ls		solver-direct-ls.csv
+solver-eigen.csv	solver-eigen		solver-eigen.csv
+solver-newton.csv	solver-newton		solver-newton.csv
+solver-variable-kinds.csv	solver-variable-kinds		solver-variable-kinds.csv
 solver-variables.csv	solver-variables		cpp.csv
 sph-bce.csv	sph-bce		sph-bce.csv
 sph-fea-markers.csv	sph-fea-markers		sph-fea-markers.csv

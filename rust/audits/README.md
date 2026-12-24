@@ -37,8 +37,8 @@ item or a test that never names the item.
 | src/chrono/particlefactory | 9 | 170 | 73 | 7 | 90 | 55.2% |
 | src/chrono/physics | 110 | 3593 | 2139 | 0 | 1454 | 40.5% |
 | src/chrono/serialization | 7 | 417 | 43 | 0 | 374 | 89.7% |
-| src/chrono/solver | 48 | 816 | 429 | 0 | 387 | 47.4% |
-| src/chrono/timestepper | 8 | 316 | 43 | 0 | 273 | 86.4% |
+| src/chrono/solver | 48 | 816 | 1 | 71 | 744 | 99.9% |
+| src/chrono/timestepper | 8 | 316 | 0 | 3 | 313 | 100.0% |
 | src/chrono/utils | 18 | 658 | 209 | 93 | 356 | 63.0% |
 | src/chrono_cascade | 7 | 35 | 10 | 11 | 14 | 58.3% |
 | src/chrono_dem | 2 | 44 | 0 | 11 | 33 | 100.0% |
@@ -194,7 +194,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1523 | 30347 | 10565 | 2715 | 17067 | 61.8% |
+| **All folders** | 1523 | 30347 | 10094 | 2789 | 17464 | 63.4% |
 
 ## Entries by header
 
@@ -620,62 +620,62 @@ item or a test that never names the item.
 | [ChArchiveUtils.h](ChArchiveUtils.h.tsv) | 50 | 2 | 0 | 48 | 2 / 0 / 48 | 2 / 0 / 48 | 0 / 2 / 48 | 96.0% | 96.0% | 100.0% |
 | [ChArchiveXML.h](ChArchiveXML.h.tsv) | 40 | 0 | 0 | 40 | 0 / 0 / 40 | 0 / 0 / 40 | 0 / 0 / 40 | 100.0% | 100.0% | 100.0% |
 | [ChObjectExplorer.h](ChObjectExplorer.h.tsv) | 33 | 1 | 0 | 32 | 1 / 0 / 32 | 1 / 0 / 32 | 0 / 1 / 32 | 97.0% | 97.0% | 100.0% |
-| [ChConstraint.h](ChConstraint.h.tsv) | 45 | 14 | 0 | 31 | 4 / 0 / 41 | 5 / 0 / 40 | 13 / 0 / 32 | 91.1% | 88.9% | 71.1% |
-| [ChConstraintContactNormal.h](ChConstraintContactNormal.h.tsv) | 14 | 8 | 0 | 6 | 1 / 0 / 13 | 1 / 0 / 13 | 8 / 0 / 6 | 92.9% | 92.9% | 42.9% |
-| [ChConstraintContactTangential.h](ChConstraintContactTangential.h.tsv) | 7 | 5 | 0 | 2 | 2 / 0 / 5 | 2 / 0 / 5 | 5 / 0 / 2 | 71.4% | 71.4% | 28.6% |
-| [ChConstraintNgeneric.h](ChConstraintNgeneric.h.tsv) | 18 | 17 | 0 | 1 | 17 / 0 / 1 | 17 / 0 / 1 | 17 / 0 / 1 | 5.6% | 5.6% | 5.6% |
-| [ChConstraintRollingNormal.h](ChConstraintRollingNormal.h.tsv) | 16 | 10 | 0 | 6 | 1 / 0 / 15 | 1 / 0 / 15 | 10 / 0 / 6 | 93.8% | 93.8% | 37.5% |
-| [ChConstraintRollingTangential.h](ChConstraintRollingTangential.h.tsv) | 7 | 5 | 0 | 2 | 2 / 0 / 5 | 2 / 0 / 5 | 5 / 0 / 2 | 71.4% | 71.4% | 28.6% |
-| [ChConstraintThree.h](ChConstraintThree.h.tsv) | 16 | 12 | 0 | 4 | 6 / 0 / 10 | 11 / 0 / 5 | 12 / 0 / 4 | 62.5% | 31.3% | 25.0% |
-| [ChConstraintThreeBBShaft.h](ChConstraintThreeBBShaft.h.tsv) | 22 | 22 | 0 | 0 | 22 / 0 / 0 | 22 / 0 / 0 | 22 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChConstraintThreeGeneric.h](ChConstraintThreeGeneric.h.tsv) | 22 | 14 | 0 | 8 | 10 / 0 / 12 | 13 / 0 / 9 | 14 / 0 / 8 | 54.5% | 40.9% | 36.4% |
-| [ChConstraintTuple.h](ChConstraintTuple.h.tsv) | 45 | 35 | 0 | 10 | 32 / 0 / 13 | 33 / 0 / 12 | 35 / 0 / 10 | 28.9% | 26.7% | 22.2% |
-| [ChConstraintTwo.h](ChConstraintTwo.h.tsv) | 13 | 6 | 0 | 7 | 3 / 0 / 10 | 3 / 0 / 10 | 6 / 0 / 7 | 76.9% | 76.9% | 53.8% |
-| [ChConstraintTwoBodies.h](ChConstraintTwoBodies.h.tsv) | 20 | 11 | 0 | 9 | 3 / 0 / 17 | 3 / 0 / 17 | 11 / 0 / 9 | 85.0% | 85.0% | 45.0% |
-| [ChConstraintTwoGeneric.h](ChConstraintTwoGeneric.h.tsv) | 20 | 9 | 0 | 11 | 5 / 0 / 15 | 5 / 0 / 15 | 9 / 0 / 11 | 75.0% | 75.0% | 55.0% |
-| [ChConstraintTwoGenericBoxed.h](ChConstraintTwoGenericBoxed.h.tsv) | 13 | 9 | 0 | 4 | 5 / 0 / 8 | 5 / 0 / 8 | 9 / 0 / 4 | 61.5% | 61.5% | 30.8% |
-| [ChConstraintTwoTuples.h](ChConstraintTwoTuples.h.tsv) | 16 | 8 | 0 | 8 | 3 / 0 / 13 | 3 / 0 / 13 | 8 / 0 / 8 | 81.3% | 81.3% | 50.0% |
-| [ChDirectSolverLS.h](ChDirectSolverLS.h.tsv) | 50 | 50 | 0 | 0 | 30 / 0 / 20 | 50 / 0 / 0 | 30 / 0 / 20 | 40.0% | 0.0% | 40.0% |
-| [ChDirectSolverLScomplex.h](ChDirectSolverLScomplex.h.tsv) | 19 | 19 | 0 | 0 | 10 / 0 / 9 | 19 / 0 / 0 | 10 / 0 / 9 | 47.4% | 0.0% | 47.4% |
-| [ChGeneralizedEigenSolver.h](ChGeneralizedEigenSolver.h.tsv) | 12 | 1 | 0 | 11 | 0 / 0 / 12 | 1 / 0 / 11 | 0 / 0 / 12 | 100.0% | 91.7% | 100.0% |
-| [ChGeneralizedEigenSolverBase.h](ChGeneralizedEigenSolverBase.h.tsv) | 26 | 21 | 0 | 5 | 18 / 0 / 8 | 18 / 0 / 8 | 21 / 0 / 5 | 30.8% | 30.8% | 19.2% |
-| [ChGeneralizedEigenSolverSym.h](ChGeneralizedEigenSolverSym.h.tsv) | 10 | 5 | 0 | 5 | 3 / 0 / 7 | 5 / 0 / 5 | 3 / 0 / 7 | 70.0% | 50.0% | 70.0% |
-| [ChIterativeSolver.h](ChIterativeSolver.h.tsv) | 12 | 6 | 0 | 6 | 3 / 0 / 9 | 3 / 0 / 9 | 6 / 0 / 6 | 75.0% | 75.0% | 50.0% |
-| [ChIterativeSolverLS.h](ChIterativeSolverLS.h.tsv) | 31 | 8 | 0 | 23 | 8 / 0 / 23 | 8 / 0 / 23 | 8 / 0 / 23 | 74.2% | 74.2% | 74.2% |
-| [ChIterativeSolverVI.h](ChIterativeSolverVI.h.tsv) | 18 | 8 | 0 | 10 | 5 / 0 / 13 | 5 / 0 / 13 | 8 / 0 / 10 | 72.2% | 72.2% | 55.6% |
-| [ChKRMBlock.h](ChKRMBlock.h.tsv) | 14 | 1 | 0 | 13 | 1 / 0 / 13 | 1 / 0 / 13 | 1 / 0 / 13 | 92.9% | 92.9% | 92.9% |
-| [ChKrylovSchurEig.h](ChKrylovSchurEig.h.tsv) | 21 | 19 | 0 | 2 | 4 / 0 / 17 | 19 / 0 / 2 | 8 / 0 / 13 | 81.0% | 9.5% | 61.9% |
-| [ChModalProblem.h](ChModalProblem.h.tsv) | 18 | 10 | 0 | 8 | 0 / 0 / 18 | 10 / 0 / 8 | 4 / 0 / 14 | 100.0% | 44.4% | 77.8% |
-| [ChModeSearch.h](ChModeSearch.h.tsv) | 7 | 7 | 0 | 0 | 2 / 0 / 5 | 7 / 0 / 0 | 2 / 0 / 5 | 71.4% | 0.0% | 71.4% |
-| [ChNlsolver.h](ChNlsolver.h.tsv) | 2 | 2 | 0 | 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChRigidBodyModes.h](ChRigidBodyModes.h.tsv) | 11 | 4 | 0 | 7 | 0 / 0 / 11 | 4 / 0 / 7 | 2 / 0 / 9 | 100.0% | 63.6% | 81.8% |
-| [ChSolver.h](ChSolver.h.tsv) | 18 | 5 | 0 | 13 | 4 / 0 / 14 | 4 / 0 / 14 | 5 / 0 / 13 | 77.8% | 77.8% | 72.2% |
+| [ChConstraint.h](ChConstraint.h.tsv) | 45 | 0 | 3 | 42 | 0 / 3 / 42 | 0 / 3 / 42 | 0 / 3 / 42 | 100.0% | 100.0% | 100.0% |
+| [ChConstraintContactNormal.h](ChConstraintContactNormal.h.tsv) | 14 | 0 | 3 | 11 | 0 / 3 / 11 | 0 / 3 / 11 | 0 / 3 / 11 | 100.0% | 100.0% | 100.0% |
+| [ChConstraintContactTangential.h](ChConstraintContactTangential.h.tsv) | 7 | 0 | 3 | 4 | 0 / 3 / 4 | 0 / 3 / 4 | 0 / 3 / 4 | 100.0% | 100.0% | 100.0% |
+| [ChConstraintNgeneric.h](ChConstraintNgeneric.h.tsv) | 18 | 0 | 3 | 15 | 0 / 3 / 15 | 0 / 3 / 15 | 0 / 3 / 15 | 100.0% | 100.0% | 100.0% |
+| [ChConstraintRollingNormal.h](ChConstraintRollingNormal.h.tsv) | 16 | 0 | 3 | 13 | 0 / 3 / 13 | 0 / 3 / 13 | 0 / 3 / 13 | 100.0% | 100.0% | 100.0% |
+| [ChConstraintRollingTangential.h](ChConstraintRollingTangential.h.tsv) | 7 | 0 | 3 | 4 | 0 / 3 / 4 | 0 / 3 / 4 | 0 / 3 / 4 | 100.0% | 100.0% | 100.0% |
+| [ChConstraintThree.h](ChConstraintThree.h.tsv) | 16 | 0 | 2 | 14 | 0 / 2 / 14 | 0 / 2 / 14 | 0 / 2 / 14 | 100.0% | 100.0% | 100.0% |
+| [ChConstraintThreeBBShaft.h](ChConstraintThreeBBShaft.h.tsv) | 22 | 0 | 3 | 19 | 0 / 3 / 19 | 0 / 3 / 19 | 0 / 3 / 19 | 100.0% | 100.0% | 100.0% |
+| [ChConstraintThreeGeneric.h](ChConstraintThreeGeneric.h.tsv) | 22 | 0 | 3 | 19 | 0 / 3 / 19 | 0 / 3 / 19 | 0 / 3 / 19 | 100.0% | 100.0% | 100.0% |
+| [ChConstraintTuple.h](ChConstraintTuple.h.tsv) | 45 | 0 | 1 | 44 | 0 / 1 / 44 | 0 / 1 / 44 | 0 / 1 / 44 | 100.0% | 100.0% | 100.0% |
+| [ChConstraintTwo.h](ChConstraintTwo.h.tsv) | 13 | 0 | 2 | 11 | 0 / 2 / 11 | 0 / 2 / 11 | 0 / 2 / 11 | 100.0% | 100.0% | 100.0% |
+| [ChConstraintTwoBodies.h](ChConstraintTwoBodies.h.tsv) | 20 | 0 | 3 | 17 | 0 / 3 / 17 | 0 / 3 / 17 | 0 / 3 / 17 | 100.0% | 100.0% | 100.0% |
+| [ChConstraintTwoGeneric.h](ChConstraintTwoGeneric.h.tsv) | 20 | 0 | 3 | 17 | 0 / 3 / 17 | 0 / 3 / 17 | 0 / 3 / 17 | 100.0% | 100.0% | 100.0% |
+| [ChConstraintTwoGenericBoxed.h](ChConstraintTwoGenericBoxed.h.tsv) | 13 | 0 | 3 | 10 | 0 / 3 / 10 | 0 / 3 / 10 | 0 / 3 / 10 | 100.0% | 100.0% | 100.0% |
+| [ChConstraintTwoTuples.h](ChConstraintTwoTuples.h.tsv) | 16 | 0 | 3 | 13 | 0 / 3 / 13 | 0 / 3 / 13 | 0 / 3 / 13 | 100.0% | 100.0% | 100.0% |
+| [ChDirectSolverLS.h](ChDirectSolverLS.h.tsv) | 50 | 0 | 3 | 47 | 0 / 3 / 47 | 0 / 3 / 47 | 0 / 3 / 47 | 100.0% | 100.0% | 100.0% |
+| [ChDirectSolverLScomplex.h](ChDirectSolverLScomplex.h.tsv) | 19 | 0 | 3 | 16 | 0 / 3 / 16 | 0 / 3 / 16 | 0 / 3 / 16 | 100.0% | 100.0% | 100.0% |
+| [ChGeneralizedEigenSolver.h](ChGeneralizedEigenSolver.h.tsv) | 12 | 0 | 0 | 12 | 0 / 0 / 12 | 0 / 0 / 12 | 0 / 0 / 12 | 100.0% | 100.0% | 100.0% |
+| [ChGeneralizedEigenSolverBase.h](ChGeneralizedEigenSolverBase.h.tsv) | 26 | 0 | 1 | 25 | 0 / 1 / 25 | 0 / 1 / 25 | 0 / 1 / 25 | 100.0% | 100.0% | 100.0% |
+| [ChGeneralizedEigenSolverSym.h](ChGeneralizedEigenSolverSym.h.tsv) | 10 | 0 | 2 | 8 | 0 / 2 / 8 | 0 / 2 / 8 | 0 / 2 / 8 | 100.0% | 100.0% | 100.0% |
+| [ChIterativeSolver.h](ChIterativeSolver.h.tsv) | 12 | 0 | 1 | 11 | 0 / 1 / 11 | 0 / 1 / 11 | 0 / 1 / 11 | 100.0% | 100.0% | 100.0% |
+| [ChIterativeSolverLS.h](ChIterativeSolverLS.h.tsv) | 31 | 0 | 4 | 27 | 0 / 4 / 27 | 0 / 4 / 27 | 0 / 4 / 27 | 100.0% | 100.0% | 100.0% |
+| [ChIterativeSolverVI.h](ChIterativeSolverVI.h.tsv) | 18 | 0 | 1 | 17 | 0 / 1 / 17 | 0 / 1 / 17 | 0 / 1 / 17 | 100.0% | 100.0% | 100.0% |
+| [ChKRMBlock.h](ChKRMBlock.h.tsv) | 14 | 0 | 1 | 13 | 0 / 1 / 13 | 0 / 1 / 13 | 0 / 1 / 13 | 100.0% | 100.0% | 100.0% |
+| [ChKrylovSchurEig.h](ChKrylovSchurEig.h.tsv) | 21 | 0 | 1 | 20 | 0 / 1 / 20 | 0 / 1 / 20 | 0 / 1 / 20 | 100.0% | 100.0% | 100.0% |
+| [ChModalProblem.h](ChModalProblem.h.tsv) | 18 | 0 | 0 | 18 | 0 / 0 / 18 | 0 / 0 / 18 | 0 / 0 / 18 | 100.0% | 100.0% | 100.0% |
+| [ChModeSearch.h](ChModeSearch.h.tsv) | 7 | 0 | 0 | 7 | 0 / 0 / 7 | 0 / 0 / 7 | 0 / 0 / 7 | 100.0% | 100.0% | 100.0% |
+| [ChNlsolver.h](ChNlsolver.h.tsv) | 2 | 0 | 0 | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 100.0% | 100.0% | 100.0% |
+| [ChRigidBodyModes.h](ChRigidBodyModes.h.tsv) | 11 | 0 | 0 | 11 | 0 / 0 / 11 | 0 / 0 / 11 | 0 / 0 / 11 | 100.0% | 100.0% | 100.0% |
+| [ChSolver.h](ChSolver.h.tsv) | 18 | 0 | 2 | 16 | 0 / 2 / 16 | 0 / 2 / 16 | 0 / 2 / 16 | 100.0% | 100.0% | 100.0% |
 | [ChSolverADMM.h](ChSolverADMM.h.tsv) | 34 | 1 | 0 | 33 | 1 / 0 / 33 | 1 / 0 / 33 | 1 / 0 / 33 | 97.1% | 97.1% | 97.1% |
 | [ChSolverAPGD.h](ChSolverAPGD.h.tsv) | 5 | 0 | 0 | 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 | 100.0% | 100.0% | 100.0% |
 | [ChSolverBB.h](ChSolverBB.h.tsv) | 11 | 0 | 0 | 11 | 0 / 0 / 11 | 0 / 0 / 11 | 0 / 0 / 11 | 100.0% | 100.0% | 100.0% |
-| [ChSolverLS.h](ChSolverLS.h.tsv) | 2 | 1 | 0 | 1 | 1 / 0 / 1 | 1 / 0 / 1 | 1 / 0 / 1 | 50.0% | 50.0% | 50.0% |
+| [ChSolverLS.h](ChSolverLS.h.tsv) | 2 | 0 | 1 | 1 | 0 / 1 / 1 | 0 / 1 / 1 | 0 / 1 / 1 | 100.0% | 100.0% | 100.0% |
 | [ChSolverLumped.h](ChSolverLumped.h.tsv) | 8 | 0 | 0 | 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 | 100.0% | 100.0% | 100.0% |
 | [ChSolverLumpedPSOR.h](ChSolverLumpedPSOR.h.tsv) | 5 | 0 | 0 | 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 | 100.0% | 100.0% | 100.0% |
 | [ChSolverPJacobi.h](ChSolverPJacobi.h.tsv) | 5 | 0 | 0 | 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 | 100.0% | 100.0% | 100.0% |
 | [ChSolverPSOR.h](ChSolverPSOR.h.tsv) | 5 | 0 | 0 | 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 | 100.0% | 100.0% | 100.0% |
-| [ChSolverVI.h](ChSolverVI.h.tsv) | 2 | 1 | 0 | 1 | 1 / 0 / 1 | 1 / 0 / 1 | 1 / 0 / 1 | 50.0% | 50.0% | 50.0% |
-| [ChSystemDescriptor.h](ChSystemDescriptor.h.tsv) | 51 | 1 | 0 | 50 | 1 / 0 / 50 | 1 / 0 / 50 | 1 / 0 / 50 | 98.0% | 98.0% | 98.0% |
-| [ChVariables.h](ChVariables.h.tsv) | 19 | 2 | 0 | 17 | 2 / 0 / 17 | 2 / 0 / 17 | 2 / 0 / 17 | 89.5% | 89.5% | 89.5% |
-| [ChVariablesBody.h](ChVariablesBody.h.tsv) | 10 | 6 | 0 | 4 | 5 / 0 / 5 | 5 / 0 / 5 | 6 / 0 / 4 | 50.0% | 50.0% | 40.0% |
-| [ChVariablesBodyOwnMass.h](ChVariablesBodyOwnMass.h.tsv) | 17 | 11 | 0 | 6 | 3 / 0 / 14 | 3 / 0 / 14 | 11 / 0 / 6 | 82.4% | 82.4% | 35.3% |
-| [ChVariablesBodySharedMass.h](ChVariablesBodySharedMass.h.tsv) | 31 | 31 | 0 | 0 | 31 / 0 / 0 | 31 / 0 / 0 | 31 / 0 / 0 | 0.0% | 0.0% | 0.0% |
-| [ChVariablesGeneric.h](ChVariablesGeneric.h.tsv) | 10 | 1 | 0 | 9 | 1 / 0 / 9 | 1 / 0 / 9 | 1 / 0 / 9 | 90.0% | 90.0% | 90.0% |
-| [ChVariablesGenericDiagonalMass.h](ChVariablesGenericDiagonalMass.h.tsv) | 9 | 1 | 0 | 8 | 1 / 0 / 8 | 1 / 0 / 8 | 1 / 0 / 8 | 88.9% | 88.9% | 88.9% |
-| [ChVariablesNode.h](ChVariablesNode.h.tsv) | 14 | 14 | 0 | 0 | 12 / 0 / 2 | 12 / 0 / 2 | 14 / 0 / 0 | 14.3% | 14.3% | 0.0% |
-| [ChVariablesShaft.h](ChVariablesShaft.h.tsv) | 15 | 8 | 0 | 7 | 5 / 0 / 10 | 5 / 0 / 10 | 8 / 0 / 7 | 66.7% | 66.7% | 46.7% |
-| [ChAssemblyAnalysis.h](ChAssemblyAnalysis.h.tsv) | 21 | 1 | 0 | 20 | 1 / 0 / 20 | 1 / 0 / 20 | 1 / 0 / 20 | 95.2% | 95.2% | 95.2% |
-| [ChIntegrable.h](ChIntegrable.h.tsv) | 46 | 2 | 0 | 44 | 2 / 0 / 44 | 2 / 0 / 44 | 2 / 0 / 44 | 95.7% | 95.7% | 95.7% |
+| [ChSolverVI.h](ChSolverVI.h.tsv) | 2 | 0 | 1 | 1 | 0 / 1 / 1 | 0 / 1 / 1 | 0 / 1 / 1 | 100.0% | 100.0% | 100.0% |
+| [ChSystemDescriptor.h](ChSystemDescriptor.h.tsv) | 51 | 0 | 1 | 50 | 0 / 1 / 50 | 0 / 1 / 50 | 0 / 1 / 50 | 100.0% | 100.0% | 100.0% |
+| [ChVariables.h](ChVariables.h.tsv) | 19 | 0 | 1 | 18 | 0 / 1 / 18 | 0 / 1 / 18 | 0 / 1 / 18 | 100.0% | 100.0% | 100.0% |
+| [ChVariablesBody.h](ChVariablesBody.h.tsv) | 10 | 0 | 1 | 9 | 0 / 1 / 9 | 0 / 1 / 9 | 0 / 1 / 9 | 100.0% | 100.0% | 100.0% |
+| [ChVariablesBodyOwnMass.h](ChVariablesBodyOwnMass.h.tsv) | 17 | 0 | 1 | 16 | 0 / 1 / 16 | 0 / 1 / 16 | 0 / 1 / 16 | 100.0% | 100.0% | 100.0% |
+| [ChVariablesBodySharedMass.h](ChVariablesBodySharedMass.h.tsv) | 31 | 0 | 1 | 30 | 0 / 1 / 30 | 0 / 1 / 30 | 0 / 1 / 30 | 100.0% | 100.0% | 100.0% |
+| [ChVariablesGeneric.h](ChVariablesGeneric.h.tsv) | 10 | 0 | 1 | 9 | 0 / 1 / 9 | 0 / 1 / 9 | 0 / 1 / 9 | 100.0% | 100.0% | 100.0% |
+| [ChVariablesGenericDiagonalMass.h](ChVariablesGenericDiagonalMass.h.tsv) | 9 | 0 | 1 | 8 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 1 / 8 | 100.0% | 100.0% | 100.0% |
+| [ChVariablesNode.h](ChVariablesNode.h.tsv) | 14 | 0 | 1 | 13 | 0 / 1 / 13 | 0 / 1 / 13 | 0 / 1 / 13 | 100.0% | 100.0% | 100.0% |
+| [ChVariablesShaft.h](ChVariablesShaft.h.tsv) | 15 | 0 | 1 | 14 | 0 / 1 / 14 | 0 / 1 / 14 | 0 / 1 / 14 | 100.0% | 100.0% | 100.0% |
+| [ChAssemblyAnalysis.h](ChAssemblyAnalysis.h.tsv) | 21 | 0 | 0 | 21 | 0 / 0 / 21 | 0 / 0 / 21 | 0 / 0 / 21 | 100.0% | 100.0% | 100.0% |
+| [ChIntegrable.h](ChIntegrable.h.tsv) | 46 | 0 | 0 | 46 | 0 / 0 / 46 | 0 / 0 / 46 | 0 / 0 / 46 | 100.0% | 100.0% | 100.0% |
 | [ChState.h](ChState.h.tsv) | 23 | 0 | 0 | 23 | 0 / 0 / 23 | 0 / 0 / 23 | 0 / 0 / 23 | 100.0% | 100.0% | 100.0% |
-| [ChStaticAnalysis.h](ChStaticAnalysis.h.tsv) | 46 | 4 | 0 | 42 | 4 / 0 / 42 | 4 / 0 / 42 | 4 / 0 / 42 | 91.3% | 91.3% | 91.3% |
-| [ChTimestepper.h](ChTimestepper.h.tsv) | 34 | 22 | 0 | 12 | 16 / 0 / 18 | 22 / 0 / 12 | 17 / 0 / 17 | 52.9% | 35.3% | 50.0% |
-| [ChTimestepperExplicit.h](ChTimestepperExplicit.h.tsv) | 52 | 7 | 0 | 45 | 7 / 0 / 45 | 7 / 0 / 45 | 7 / 0 / 45 | 86.5% | 86.5% | 86.5% |
-| [ChTimestepperHHT.h](ChTimestepperHHT.h.tsv) | 13 | 1 | 0 | 12 | 1 / 0 / 12 | 1 / 0 / 12 | 1 / 0 / 12 | 92.3% | 92.3% | 92.3% |
-| [ChTimestepperImplicit.h](ChTimestepperImplicit.h.tsv) | 81 | 6 | 0 | 75 | 6 / 0 / 75 | 6 / 0 / 75 | 6 / 0 / 75 | 92.6% | 92.6% | 92.6% |
+| [ChStaticAnalysis.h](ChStaticAnalysis.h.tsv) | 46 | 0 | 0 | 46 | 0 / 0 / 46 | 0 / 0 / 46 | 0 / 0 / 46 | 100.0% | 100.0% | 100.0% |
+| [ChTimestepper.h](ChTimestepper.h.tsv) | 34 | 0 | 3 | 31 | 0 / 3 / 31 | 0 / 3 / 31 | 0 / 3 / 31 | 100.0% | 100.0% | 100.0% |
+| [ChTimestepperExplicit.h](ChTimestepperExplicit.h.tsv) | 52 | 0 | 0 | 52 | 0 / 0 / 52 | 0 / 0 / 52 | 0 / 0 / 52 | 100.0% | 100.0% | 100.0% |
+| [ChTimestepperHHT.h](ChTimestepperHHT.h.tsv) | 13 | 0 | 0 | 13 | 0 / 0 / 13 | 0 / 0 / 13 | 0 / 0 / 13 | 100.0% | 100.0% | 100.0% |
+| [ChTimestepperImplicit.h](ChTimestepperImplicit.h.tsv) | 81 | 0 | 0 | 81 | 0 / 0 / 81 | 0 / 0 / 81 | 0 / 0 / 81 | 100.0% | 100.0% | 100.0% |
 | [ChBenchmark.h](ChBenchmark.h.tsv) | 25 | 23 | 2 | 0 | 23 / 2 / 0 | 23 / 2 / 0 | 23 / 2 / 0 | 0.0% | 0.0% | 0.0% |
 | [ChBodyGeometry.h](ChBodyGeometry.h.tsv) | 69 | 69 | 0 | 0 | 34 / 0 / 35 | 69 / 0 / 0 | 69 / 0 / 0 | 50.7% | 0.0% | 0.0% |
 | [ChConstants.h](ChConstants.h.tsv) | 14 | 0 | 0 | 14 | 0 / 0 / 14 | 0 / 0 / 14 | 0 / 0 / 14 | 100.0% | 100.0% | 100.0% |
@@ -1723,7 +1723,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30347 | 10565 | 2715 | 17067 | 8480 / 2720 / 19147 | 9648 / 2726 / 17973 | 9811 / 2770 / 17766 | 69.3% | 65.1% | 64.4% |
+| **All reviewed declarations** | 30347 | 10094 | 2789 | 17464 | 8174 / 2794 / 19379 | 9260 / 2800 / 18287 | 9402 / 2844 / 18101 | 70.3% | 66.4% | 65.8% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`

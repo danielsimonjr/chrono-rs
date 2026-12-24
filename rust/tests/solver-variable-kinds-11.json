@@ -1,0 +1,11 @@
+{
+	"variables"	:
+	{
+		"_version_ChVariablesShaft"	: 0,
+		"_version_N6chrono11ChVariablesE"	: 0,
+		"ndof"	: 1,
+		"disabled"	: false,
+		"offset"	: 5,
+		"m_inertia"	: 0.4
+	}
+}

@@ -441,6 +441,128 @@ Armijo window and retry limit. Set `recordViolation` to inspect the
 iteration histories. Use the dedicated contact wrapper for contact triples
 alone.
 
+### Body, node and shaft variable blocks
+
+`variables::Variables::body`, `shared_body`, `node` and `shaft` (and the
+`kind` option of `createVariables`) are ChVariablesBodyOwnMass,
+ChVariablesBodySharedMass, ChVariablesNode and ChVariablesShaft. Each kind
+keeps the operation order of its C++ products, so `solver_variable_kinds.rs`
+replays the products, the paste, the getters and the JSON archives of 13
+C++ cases bit for bit. A `BodyMass` (ChSharedMassBody,
+`createSharedBodyMass`) is shared through `SharedBodyMass` handles: an edit
+reaches every block that holds it. A zero body mass gets the inverse 1e32
+as in C++; a singular inertia, a zero shared mass and a zero shaft inertia
+are refused with the block unchanged. ChVariablesShaft::operator= of C++
+does not copy the inverse inertia; `assign_from(other, true)` reproduces
+that, `false` copies it.
+
+### Constraint rows over any number of blocks
+
+`solver::ConstraintRow` (and `createConstraintRows`) is one row of each
+ChConstraint class: `Ngeneric`, `TwoGeneric`, `ThreeGeneric`, `TwoBodies`,
+`ThreeBBShaft`, `TwoGenericBoxed`, `TwoTuples` (tuples of one, two or three
+blocks) and the contact and rolling rows. A row names its blocks by index in
+a slice of `variables::Variables`, so a scene adds its own rows with
+`set_variables` and `set_jacobian`. `project_rows` projects a contact or
+rolling normal row together with the rows it links. A wrong block or degree
+count, a non-finite value and a bad archive are refused with the row
+unchanged. ChConstraintTwoTuples::operator= of C++ skips the ChConstraint
+base; `assign_from(other, true)` reproduces that, `false` copies the flags
+and the multiplier. `solver_constraint_rows.rs` replays 1849 C++ values.
+
+### Direct solvers with the ChDirectSolverLS settings
+
+`solver::DirectLs` (JS: `createDescriptor(...).createDirectSolver({ type })`)
+is ChSolverSparseLU or ChSolverSparseQR with the state of ChDirectSolverLS:
+the pattern lock and learner, the sparsity estimate, the conditioning factor,
+call counters, four timers, the printed text (`log`), the files of
+EnableWrite (`files`) and the archive. `setup` and `solve` work on a
+`SystemDescriptor`; `setup_current` and `solve_current` on a given matrix.
+`linear::DirectSolver` stays the plain factorization without this state.
+
+A singular matrix fails in the LU. The QR solves it: the velocities agree
+with ChSolverSparseQR, and the multipliers of dependent rows are the ones of
+least norm (C++ sets some of them to zero). Up to 1024 unknowns can be
+singular. A solve after a failed set-up is refused; C++ writes its undefined
+result into the system. In Wasm the host clock drives the timers.
+
+`solver::ComplexDirectLs` (`createComplexDirectSolver`) is the complex LU or
+QR of ChDirectSolverLScomplex. `solver::SolverType` (`solverTypes`) answers
+IsIterative, IsDirect and SolveRequiresMatrix for each ChSolver type.
+`solver::check_solution` and `write_matrices` (`checkSolution`,
+`writeMatrices`) are the debugging checks of ChIterativeSolver.
+
+### Eigenvalue solvers with the state of ChGeneralizedEigenSolverBase
+
+`solver::EigenSolver` (`createEigenSolver`) puts the settings, four timers
+and the summary text of ChGeneralizedEigenSolverBase around the Krylov-Schur
+and Lanczos solvers of `modal_eigen`. `solve_eigen_problem` is
+SolveEigenProblem: it merges the modes of several shifts of a pencil, keeps
+one of each conjugate pair, and refuses a mode whose Rayleigh quotient does
+not match its eigenvalue. `EigenPencil::undamped` and `damped`
+(`eigenPencil`) assemble the pencils of a system with constraints, and
+`max_residual*` (`maxEigenResidual`) measure modes. `createEigenOperator`
+exposes the shift-and-invert operators and the counters of ChKrylovSchurEig,
+`createModalProblem` the scaled matrices of ChModalProblem and the shifts of
+ChRigidBodyModes. The timer of the matrix assembly runs here; C++ never
+starts it. The set-up phase finds the rigid-body modes for the summary, and
+the search finds them again.
+
+### Nonlinear equations with ChNonlinearSolver
+
+`solver::newton_raphson` (`newtonRaphson`) solves `n` equations given as a
+function, with an analytic Jacobian or forward differences
+(`numerical_jacobian`, `numericalJacobian`). `NewtonIteration` is the same
+iteration as a sequence of requests. The returned residual belongs to the
+returned unknowns; C++ returns the one before the last correction when the
+iterations run out, and 0 without iterations (`compiled_quirks`). Each
+correction solves the Jacobian as Eigen's `colPivHouseholderQr` does, so a
+singular Jacobian gives the basic solution, zero at the dependent columns,
+as in C++.
+
+### Timesteppers for user-made systems
+
+`timestepper::Integrable` is ChIntegrableIIorder as a trait: a system gives
+its state, forces, masses, constraints and a linear solve. A
+`timestepper::Timestepper` owns such a system and advances it with one of the
+13 methods of ChTimestepper::Type or with ChTimestepperExplicitProjected. It
+keeps the states, multipliers, counters, step size control and printed text
+of the C++ classes. `timestepper::StaticSolver` runs the ChStaticAnalysis
+classes and ChAssemblyAnalysis on the same trait.
+
+`timestepper::Network` is a system given by data: masses, springs, dampers,
+loads, and constraints on positions or velocities. JavaScript uses it through
+`createTimestepper(source, { type, system })` and `createStaticSolver`.
+
+A step that fails leaves the system in its state from before the call; C++
+leaves the last iterate. One call makes at most `max_trials` trial steps.
+ChTimestepperExplicitProjected of C++ crashes for a system that is not a
+ChSystem; here it works. `physics::System` has its own steppers.
+
+### Active-set correction of singular joint sets
+
+`solver::refine` and `solveRefine` correct the impulses of scalar rows
+after a projected solve stalls. A free set whose Schur matrix is singular
+or badly scaled is solved by QR factorization with column pivoting of the
+scaled rows M^-1/2 Jᵀ, which reveals its rank. The velocity change comes
+from the orthogonal factor, so it does not carry the rounding error of the
+large impulses that hold a heavy body; two copies of a row whose targets
+differ share the difference, and dependent rows share their impulse (the
+impulses of least norm). `solver_refine_ladder.rs` replays ladders of
+four-bar cells with parallel revolute axes (3 dependent rows per cell).
+Largest row residual against compiled C++:
+
+| Cells, rung mass ratio | Rows | `refine` | ChSolverSparseQR | ChSolverMINRES | ChSolverSparseLU |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 3, 1e5 | 60 | 1.0e-13 | 6.4e-11 | 2.5e-11 | refuses |
+| 1, 1e8 | 20 | 1.8e-15 | 0.81 | 5.8e-11 | refuses |
+| 8, 1e4 | 160 | 1.1e-13 | 8.1e-12 | 1.5e-11 | refuses |
+| 3, 1 | 60 | 1.7e-15 | 5.5e-16 | 1.1e-14 | refuses |
+
+The velocities agree with the C++ solve of least residual within 1.2e-10.
+`refine` refuses rows that contradict each other by more than the
+tolerance and more than 512 rows, with the impulses unchanged.
+
 ### Krylov linear solvers of ChIterativeSolverLS
 
 `linear::IterativeLsOptions::solve_descriptor` and the descriptor method

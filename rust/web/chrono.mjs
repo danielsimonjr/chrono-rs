@@ -7377,6 +7377,23 @@ export async function solveChronoPsor(source, inverseMass, freeVelocity, rows, o
     return solveSweeps("chrono-psor", source, inverseMass, freeVelocity, rows, options);
 }
 
+// Active-set correction of scalar rows (no friction) by a rank-revealing direct solve, as the joint world uses after a
+// projected solve stalls. tolerance bounds each row residual J v + bias + compliance lambda; at most 512 rows. Throws a
+// RangeError when the rows have no consistent active set; the input arrays stay unchanged.
+export async function solveRefine(source, inverseMass, freeVelocity, rows, options = {}) {
+    check(Object.prototype.toString.call(options) === "[object Object]");
+    const { tolerance = 1e-10, ...unknown } = options;
+    check(Object.keys(unknown).length === 0 && Number.isFinite(tolerance) && tolerance >= 0);
+    check(Array.isArray(rows) && rows.length <= 512);
+    const { wasm, n, size, entries } = await projectedInput(source, inverseMass, freeVelocity, rows, [], 1, "refine");
+    check(typeof wasm.solve_refine === "function");
+    const count = wasm.solve_refine(n, size, entries, tolerance);
+    if (count === -2) throw new RangeError("No consistent active set");
+    check(count === n + size);
+    const data = geometryResult(wasm, count);
+    return { velocity: data.slice(0, n), lambda: data.slice(n) };
+}
+
 // Build free velocities and inverse masses in the native lumped solver.
 export async function solveLumpedPsor(source, mass, rhs, rows, options = {}) {
     return solveSweeps("lumped-psor", source, mass, rhs, rows, options);
@@ -7762,6 +7779,234 @@ export async function createModalEigen(source) {
                 solution: Array.from(v.slice(2 + n + m, 2 + 2 * n + 2 * m)),
                 multipliers: Array.from(v.slice(2 + 2 * n + 2 * m)),
             };
+        },
+    };
+}
+
+// The matrices of modalSystem for the exports of eigen_solver.rs, with further values.
+function eigenInput(wasm, name, first, system, ...extra) {
+    const { size, constraints, parts } = modalSystem(system);
+    writeVectors(wasm, wasm.mesh_values, ...parts, ...extra);
+    return wasm[name](first, size, constraints, ...parts.map(p => p.length / 3));
+}
+const complexPairs = v => {
+    check(Array.isArray(v) && v.length <= 100000 && v.every(z => z?.length === 2));
+    return v.flatMap(z => [z[0], z[1]]);
+};
+const pairList = v => Array.from({ length: v.length / 2 }, (_, i) => [v[2 * i], v[2 * i + 1]]);
+const tripletList = (v, start) => {
+    const n = v[start];
+    return Array.from({ length: n }, (_, i) => Array.from(v.slice(start + 1 + 3 * i, start + 4 + 3 * i)));
+};
+function eigenModes(v, start = 0) {
+    const [count, size] = v.slice(start, start + 2), values = start + 2, vectors = values + 2 * count;
+    return {
+        eigenvalues: pairList(v.slice(values, vectors)),
+        vectors: Array.from({ length: count }, (_, i) => pairList(v.slice(vectors + 2 * i * size, vectors + 2 * (i + 1) * size))),
+    };
+}
+
+// ChGeneralizedEigenSolverKrylovSchur ("krylov") or ChGeneralizedEigenSolverLanczos ("lanczos") with the settings, timers and
+// text of ChGeneralizedEigenSolverBase. Systems are those of createModalEigen; requests are [count, frequency in Hz]. A
+// system has at most 400 unknowns, a solve at most 100 modes. now returns nanoseconds as a BigInt.
+export async function createEigenSolver(source, { method = "krylov",
+    now = () => BigInt(Math.trunc(performance.now() * 1e6)), ...rest } = {}) {
+    const kind = ["krylov", "lanczos"].indexOf(method);
+    check(!Object.keys(rest).length && kind >= 0 && typeof now === "function");
+    const wasm = await instantiate(source);
+    check(wasm.eigen_new(kind));
+    const timed = (timer, phase) => {
+        const clock = start => {
+            const ns = now();
+            check(typeof ns === "bigint" && ns >= 0n && ns <= 18446744073709551615n && wasm.eigen_time(timer, ns, start));
+        };
+        clock(true);
+        try {
+            return phase();
+        } finally {
+            clock(false);
+        }
+    };
+    const run = () => {
+        check(timed(1, () => wasm.eigen_phase(0)));
+        check(timed(2, () => wasm.eigen_phase(1)));
+        check(timed(3, () => wasm.eigen_phase(2)));
+        return eigenModes(geometryResult(wasm, wasm.eigen_modes()));
+    };
+    const solve = task => (system, { requests, scaleConstraints = true, positionsOnly = false } = {}) => {
+        const list = modeRequests(requests);
+        check([scaleConstraints, positionsOnly].every(f => typeof f === "boolean"));
+        const load = () => eigenInput(wasm, "eigen_task", task, system,
+            [Number(scaleConstraints), Number(positionsOnly), list.length], list.flat());
+        check(task === 2 ? timed(0, load) : load());
+        return run();
+    };
+    const get = () => geometryResult(wasm, wasm.eigen_get());
+    const set = (field, value) => check(Number.isFinite(value) && wasm.eigen_set(field, value));
+    const flag = field => value => {
+        check(typeof value === "boolean");
+        set(field, Number(value));
+    };
+    return {
+        method,
+        setTolerance: tolerance => set(0, tolerance),
+        tolerance: () => get()[0],
+        setMaxIterations(n) {
+            check(Number.isInteger(n));
+            set(1, n);
+        },
+        maxIterations: () => get()[1],
+        setSortRitzPairs: flag(2),
+        setVerbose: flag(3),
+        isVerbose: () => get()[2] === 1,
+        log: () => matrixText(wasm, wasm.eigen_log()),
+        // Cumulative seconds.
+        times() {
+            const [, , , matrixAssembly, setup, solver, postProcessing] = get();
+            return { matrixAssembly, setup, solver, postProcessing };
+        },
+        // Count of the rigid-body modes and first elastic frequency (rad/s) of the last system, or null.
+        rigidBodyModes() {
+            const v = get();
+            return v[7] < 0 ? null : { count: v[7], firstElasticFrequency: v[8] };
+        },
+        // GetNaturalFrequencies in Hz: |lambda| / 2 pi, or sqrt(|lambda|) / 2 pi for lanczos.
+        naturalFrequencies(eigenvalues) {
+            if (eigenvalues?.length === 0) return [];
+            writeVectors(wasm, wasm.mesh_values, complexPairs(eigenvalues));
+            return Array.from(geometryResult(wasm, wasm.eigen_frequencies()));
+        },
+        solveUndamped: solve(0),
+        solveQuadratic: solve(1),
+        // The default ChGeneralizedEigenSolver::SolveUndamped on the assembled pencil.
+        solveUndampedGeneralized: solve(2),
+        // SolveEigenProblem: a x = lambda b x for requests [count, [re, im]]. clip keeps the leading rows of the vectors.
+        solveEigenProblem({ size, a, b }, requests, { uniquify = true, clip = 0 } = {}) {
+            check(Array.isArray(requests) && requests.length <= 1000 && requests.every(r => r?.length === 2 && r[1]?.length === 2));
+            check(typeof uniquify === "boolean" && Number.isInteger(clip) && clip >= 0);
+            check(eigenInput(wasm, "eigen_task", 3, { size, mass: b, stiffness: a },
+                [Number(uniquify), clip, requests.length], requests.flatMap(r => [r[0], r[1][0], r[1][1]])));
+            return run();
+        },
+    };
+}
+
+// BuildUndampedSystem or, with damped, BuildDampedSystem: the pencil a x = lambda b x of a system of createModalEigen.
+export async function eigenPencil(source, system, { damped = false, scaleConstraints = true } = {}) {
+    check(typeof damped === "boolean" && typeof scaleConstraints === "boolean");
+    const wasm = await instantiate(source);
+    const v = geometryResult(wasm, eigenInput(wasm, "eigen_compute", Number(damped), system, [Number(scaleConstraints)]));
+    const a = tripletList(v, 1);
+    return { size: (damped ? 2 : 1) * system.size + (system.constraints ?? 0), a, b: tripletList(v, 2 + 3 * a.length), scaling: v[0] };
+}
+
+// GetMaxResidual of { eigenvalues, vectors } for a pencil { size, a, b }, or for a system with vectors [u; mu] or, with
+// damped, [u; lambda u; mu].
+export async function maxEigenResidual(source, problem, { eigenvalues, vectors }, { damped = false } = {}) {
+    check(typeof damped === "boolean" && eigenvalues?.length === vectors?.length);
+    const pencil = problem?.a !== undefined, size = vectors[0]?.length ?? 0;
+    check(vectors.every(x => x.length === size) && !(pencil && damped));
+    const wasm = await instantiate(source);
+    const system = pencil ? { size: problem.size, mass: problem.b, stiffness: problem.a } : problem;
+    return geometryResult(wasm, eigenInput(wasm, "eigen_compute", pencil ? 2 : 3 + Number(damped), system,
+        [vectors.length, size], complexPairs(eigenvalues), ...vectors.map(complexPairs)))[0];
+}
+
+// The static helpers of ChGeneralizedEigenSolverBase on matrices { rows, cols, entries: [[i, j, value], ...] }.
+const assemblyMatrix = ({ rows, cols, entries }) => {
+    check(Number.isInteger(rows) && Number.isInteger(cols) && Array.isArray(entries) && entries.every(e => e?.length === 3));
+    return [rows, cols, entries.length, ...entries.flat()];
+};
+async function eigenAssembly(source, kind, ...values) {
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, ...values);
+    return geometryResult(wasm, wasm.eigen_assembly(kind));
+}
+
+// CountNonZerosForEachRow, or CountNonZerosForEachRowTransposed with transposed: the counts plus the stored entries of each row
+// of q (of each column with transposed), starting at offset.
+export async function countNonZerosForEachRow(source, q, counts, offset = 0, { transposed = false } = {}) {
+    check(typeof transposed === "boolean" && Array.isArray(counts) && counts.length > 0);
+    return Array.from(await eigenAssembly(source, Number(transposed), assemblyMatrix(q), [offset], counts));
+}
+
+// PlaceMatrix: the target with scale times each stored entry of h written at (rowStart, colStart).
+export async function placeMatrix(source, target, h, rowStart, colStart, scale = 1) {
+    const v = await eigenAssembly(source, 2, assemblyMatrix(target), assemblyMatrix(h), [rowStart, colStart, scale]);
+    return { rows: target.rows, cols: target.cols, entries: tripletList(v, 0) };
+}
+
+// GetPermutationMatrix with the ordering keys[a] < keys[b]: the indices of keys in increasing order; equal keys keep their order.
+export async function permutationOrder(source, keys) {
+    check(Array.isArray(keys) && keys.length > 0);
+    return Array.from(await eigenAssembly(source, 3, keys));
+}
+
+// The operators of ChKrylovSchurEig: "shiftInvert" of a pencil { size, a, b }, "constrained" and "quadratic" (velocity scale g)
+// of a system, or "system", the ConstrainedSystem of factors [M, R, K]. Complex values are [re, im] pairs.
+export async function createEigenOperator(source, problem, { kind = "constrained", shift = [0, 0], g = 1, factors } = {}) {
+    const k = ["shiftInvert", "constrained", "quadratic", "system"].indexOf(kind);
+    check(k >= 0 && (k !== 3 || factors?.length === 3));
+    const wasm = await instantiate(source);
+    const system = k === 0 ? { size: problem.size, mass: problem.b, stiffness: problem.a } : problem;
+    const extra = k === 3 ? complexPairs(factors) : [...complexPairs([shift]), ...(k === 2 ? [g] : [])];
+    check(eigenInput(wasm, "eigen_operator", k, system, extra));
+    const call = (name, ...values) => {
+        writeVectors(wasm, wasm.mesh_values, ...values);
+        return geometryResult(wasm, wasm[name]());
+    };
+    return {
+        // The product, or { positions, multipliers } of a ConstrainedSystem.
+        apply(x) {
+            const y = pairList(call("eigen_apply", complexPairs(x)));
+            return k === 3 ? { positions: y.slice(0, system.size), multipliers: y.slice(system.size) } : y;
+        },
+        multipliers: (lambda, u) => pairList(call("eigen_multipliers", complexPairs([lambda]), complexPairs(u)).slice(1)),
+        // ChKrylovSchurEig::Solve: the count eigenvalues of largest magnitude. leftOut holds orthonormal vectors of an
+        // invariant subspace.
+        largestEigenvalues(start, { count, subspace, maxIterations = 500, tolerance = 1e-6, leftOut = [] } = {}) {
+            check([count, subspace, maxIterations].every(n => Number.isInteger(n) && n > 0) && Number.isFinite(tolerance));
+            writeVectors(wasm, wasm.mesh_values, complexPairs(start), ...leftOut.map(complexPairs));
+            const v = geometryResult(wasm, wasm.eigen_krylov(count, subspace, maxIterations, tolerance));
+            return { converged: v[0] === 1, iterations: v[1], missed: v[2], completeMagnitude: v[3] < 0 ? Infinity : v[3],
+                ...eigenModes(v, 4) };
+        },
+    };
+}
+
+// ChModalProblem, with ChRigidBodyModes after findRigidBodyModes, for a system of at most 400 unknowns.
+export async function createModalProblem(source, system, { scaleConstraints = true } = {}) {
+    check(typeof scaleConstraints === "boolean");
+    const wasm = await instantiate(source);
+    check(eigenInput(wasm, "modal_problem_new", scaleConstraints, system));
+    const get = (field, value = 0) => {
+        check(Number.isFinite(value));
+        return geometryResult(wasm, wasm.modal_problem_get(field, value));
+    };
+    const matrix = field => () => tripletList(get(field), 0);
+    return {
+        numCoordinates: () => get(0)[0],
+        numConstraints: () => get(0)[1],
+        numMasses: () => get(0)[2],
+        frequencyLimit: () => get(0)[3],
+        shift: () => get(0)[4],
+        isFactorized: w2 => get(0, w2)[5] === 1,
+        factorize(w2) {
+            check(Number.isFinite(w2) && wasm.modal_problem_run(0, w2));
+        },
+        clearFactorization() {
+            check(wasm.modal_problem_run(1, 0));
+        },
+        massMatrix: matrix(1),
+        stiffnessMatrix: matrix(2),
+        constraintJacobian: matrix(3),
+        // Scale of the damping matrix.
+        scaledDamping: matrix(4),
+        findRigidBodyModes() {
+            check(wasm.modal_problem_run(2, 0));
+            const [count, firstElasticFrequency, roundingError] = get(5);
+            return { count, firstElasticFrequency, roundingError,
+                shiftDistance: w2 => get(5, w2)[3], shift: w2 => get(5, w2)[4] };
         },
     };
 }
@@ -17714,17 +17959,83 @@ export async function createSparseMatrix(source, options) {
 }
 
 const variableInstances = new WeakSet();
+const sharedRecords = new WeakMap();
+const variableInternals = new WeakMap();
+
+// ChSharedMassBody: a mass (kg) and inertia (kg m^2) that blocks of kind "sharedBody" read after setSharedMass. An edit
+// reaches every such block. A zero or nonfinite mass and a singular inertia are refused with the record unchanged.
+export async function createSharedBodyMass(source) {
+    const holder = await createVariables(source, { kind: "sharedBody" });
+    const blocks = new Set();
+    const { wasm, setSharedRecord } = variableInternals.get(holder);
+    const record = {
+        mass: () => holder.bodyMass(),
+        inverseMass: () => 1 / holder.bodyMass(),
+        inertia: () => holder.bodyInertia(),
+        inverseInertia: () => holder.bodyInverseInertia(),
+        setMass(mass) { update([mass, ...holder.bodyInertia()]); },
+        setInertia(inertia) {
+            const flat = Array.isArray(inertia) && inertia.length === 3 ? inertia.flat() : Array.from(inertia ?? []);
+            check(flat.length === 9);
+            update([holder.bodyMass(), ...flat]);
+        },
+        // ChSharedMassBody::ArchiveOut and ArchiveIn under a record name: the mass only, as C++ writes it.
+        archiveJSON(name = "shared") {
+            check(typeof name === "string" && name.length >= 1 && name.length <= 64);
+            writeText(wasm, name);
+            const n = wasm.variables_shared_archive();
+            check(n > 0);
+            return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, n));
+        },
+        readArchive(text, name = "shared") {
+            check(typeof name === "string" && name.length >= 1 && name.length <= 64);
+            check(typeof text === "string" && text.length > 0 && text.length <= 4096);
+            const bytes = new TextEncoder().encode(name);
+            writeBytes(wasm, bytes, new TextEncoder().encode(text));
+            check(wasm.variables_shared_read(bytes.length));
+            for (const b of blocks) b.setSharedMass(record);
+        },
+    };
+    const update = values => {
+        setSharedRecord(values);
+        for (const b of blocks) b.setSharedMass(record);
+    };
+    sharedRecords.set(record, blocks);
+    return record;
+}
 
 // Dense ChVariablesGeneric or ChVariablesGenericDiagonalMass. Dense mass and
 // inverse are independent row-major arrays. Diagonal blocks divide directly.
+// kind selects a ChVariables class in place of dof and diagonal: "body" (ChVariablesBodyOwnMass), "sharedBody"
+// (ChVariablesBodySharedMass, with its own unit record until setSharedMass), "node" (ChVariablesNode) or "shaft"
+// (ChVariablesShaft). Body blocks read as dense 6 x 6 matrices, node and shaft blocks as diagonal ones.
+const variableKinds = ["body", "sharedBody", "node", "shaft"];
 export async function createVariables(source, options = {}) {
     check(Object.prototype.toString.call(options) === "[object Object]");
-    const { dof = 1, diagonal = false, ...unknown } = options;
+    const { kind, ...rest } = options;
+    check(kind === undefined || (variableKinds.includes(kind) && !("dof" in rest) && !("diagonal" in rest)));
+    const kindIndex = kind === undefined ? -1 : variableKinds.indexOf(kind);
+    const { dof = [6, 6, 3, 1][kindIndex] ?? 1, diagonal = kindIndex >= 2, ...unknown } = rest;
     check(!Object.keys(unknown).length && typeof diagonal === "boolean");
     check(Number.isInteger(dof) && dof >= 1 && dof <= (diagonal ? 250000 : 1024));
     const module = source instanceof WebAssembly.Module ? source : await WebAssembly.compile(source);
     const wasm = await instantiate(module);
-    check(wasm.variables_new(dof, diagonal));
+    check(kindIndex >= 0 ? wasm.variables_new_kind(kindIndex) : wasm.variables_new(dof, diagonal));
+    const kindGet = field => {
+        const n = wasm.variables_kind_get(field);
+        check(n > 0);
+        return geometryResult(wasm, n);
+    };
+    const kindSet = (field, values) => {
+        writeVectors(wasm, wasm.mesh_values, values);
+        check(wasm.variables_kind_set(field));
+    };
+    const matrix3 = m => {
+        const flat = Array.isArray(m) && m.length === 3 ? m.flat() : Array.from(m ?? []);
+        check(flat.length === 9);
+        return flat;
+    };
+    let shared = null;
     const get = field => geometryResult(wasm, wasm.variables_get(field));
     const set = (field, v) => {
         check(v?.length === (field < 2 || diagonal ? dof : dof*dof));
@@ -17769,8 +18080,83 @@ export async function createVariables(source, options = {}) {
             const target = sparseInstances.get(matrix);
             const valid = n => Number.isInteger(n) && n >= 0 && n + offset() < 250000;
             check(target && valid(startRow) && valid(startColumn) && Number.isFinite(scale));
+            if (kindIndex === 0 || kindIndex === 1) {
+                // The 3 mass entries, then the 9 inertia entries, as C++ sets them. Check the size before any write.
+                check(startRow + offset() + 6 <= matrix.rows && startColumn + offset() + 6 <= matrix.columns);
+                const [r, c] = [startRow + offset(), startColumn + offset()];
+                writeVectors(target, target.mesh_values, [1, 1, 1].map(() => kindGet(0)[0]));
+                check(target.sparse_matrix_block(r, c, 3, true, scale));
+                writeVectors(target, target.mesh_values, kindGet(1));
+                check(target.sparse_matrix_block(r + 3, c + 3, 3, false, scale));
+                return;
+            }
             writeVectors(target, target.mesh_values, get(2));
             check(target.sparse_matrix_block(startRow + offset(), startColumn + offset(), dof, diagonal, scale));
+        },
+        className: () => ["ChVariablesGeneric", "ChVariablesGenericDiagonalMass", "ChVariablesBodyOwnMass",
+            "ChVariablesBodySharedMass", "ChVariablesNode", "ChVariablesShaft"][kindGet(8)[0]],
+        // ChVariablesBody getters: mass (kg), 3 x 3 inertia and inverse inertia by rows (kg m^2).
+        bodyMass: () => kindGet(0)[0],
+        bodyInertia: () => kindGet(1),
+        bodyInverseInertia: () => kindGet(2),
+        // ChVariablesBodyOwnMass setters: a zero mass gets the inverse 1e32; a singular inertia is refused.
+        setBodyMass: mass => kindSet(0, [mass]),
+        setBodyInertia: inertia => kindSet(1, matrix3(inertia)),
+        // ChVariablesBodySharedMass: read the record of a createSharedBodyMass object, which updates this block on edits.
+        setSharedMass(record) {
+            check(kindIndex === 1 && sharedRecords.has(record));
+            kindSet(2, [record.mass(), ...record.inertia()]);
+            if (shared !== record) sharedRecords.get(shared)?.delete(block);
+            sharedRecords.get(record).add(block);
+            shared = record;
+        },
+        sharedMass: () => shared,
+        nodeMass: () => kindGet(3)[0],
+        setNodeMass: mass => kindSet(3, [mass]),
+        shaftInertia: () => kindGet(4)[0],
+        shaftInverseInertia: () => kindGet(5)[0],
+        setShaftInertia: inertia => kindSet(4, [inertia]),
+        // The index of the shaft (ChVariablesShaft::GetShaft), or null.
+        shaftIndex() {
+            const i = kindGet(6)[0];
+            return i < 0 ? null : i;
+        },
+        setShaftIndex(index) {
+            check(index === null || (Number.isInteger(index) && index >= 0));
+            kindSet(5, [index ?? -1]);
+        },
+        // ChVariablesBody and ChVariablesNode user data: an integer tag or null.
+        userData() {
+            const t = kindGet(7)[0];
+            return t < 0 ? null : t;
+        },
+        setUserData(tag) {
+            check(tag === null || (Number.isSafeInteger(tag) && tag >= 0));
+            kindSet(6, [tag ?? -1]);
+        },
+        // operator= of the ChVariables classes: copy another block of the same class. compiledQuirks keeps the inverse
+        // inertia of a shaft, as C++ ChVariablesShaft::operator= does. A shared body copies the values of the record.
+        assignFrom(other, compiledQuirks = false) {
+            check(variableInstances.has(other) && typeof compiledQuirks === "boolean");
+            const snapshot = other.snapshot();
+            writeVectors(wasm, wasm.mesh_values, snapshot);
+            check(wasm.variables_assign(compiledQuirks));
+        },
+        snapshot() {
+            const n = wasm.variables_snapshot();
+            check(n > 0);
+            return geometryResult(wasm, n);
+        },
+        // The JSON archive of the class (keys sorted, compact) and its reader; generic blocks give the metadata record.
+        archiveJSON() {
+            const n = wasm.variables_archive();
+            check(n > 0);
+            return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, n));
+        },
+        readArchive(text) {
+            check(typeof text === "string" && text.length <= 4096);
+            writeText(wasm, text);
+            check(wasm.variables_read());
         },
         // Linux C++ ChVariables serializes only block size, offset and activation.
         metadataJSON() {
@@ -17783,6 +18169,12 @@ export async function createVariables(source, options = {}) {
             check(wasm.variables_read());
         },
         async clone() {
+            if (kind !== undefined) {
+                const copy = await createVariables(module, { kind });
+                copy.assignFrom(block);
+                if (shared) copy.setSharedMass(shared);
+                return copy;
+            }
             const snapshot = [get(0), get(1), get(2), diagonal ? null : get(3), offset(), disabled()];
             const copy = await createVariables(module, { dof, diagonal });
             copy.setState(snapshot[0]);
@@ -17795,7 +18187,210 @@ export async function createVariables(source, options = {}) {
         }
     };
     variableInstances.add(block);
+    variableInternals.set(block, { wasm, setSharedRecord: values => kindSet(2, values) });
     return block;
+}
+
+// ChConstraint rows over a pool of solver blocks in one instance: ChConstraintNgeneric,
+// TwoGeneric, ThreeGeneric, TwoBodies, ThreeBBShaft, TwoGenericBoxed, TwoTuples and the
+// contact and rolling rows. Blocks and rows are addressed by their index.
+const constraintRowClasses = ["Ngeneric", "TwoGeneric", "ThreeGeneric", "TwoBodies", "ThreeBBShaft", "TwoGenericBoxed",
+    "TwoTuples", "ContactNormal", "ContactTangential", "RollingNormal", "RollingTangential"];
+const constraintModes = ["FREE", "LOCK", "UNILATERAL", "FRICTION"];
+const constraintBlockKinds = ["generic", "diagonal", "body", "shaft", "node"];
+
+export async function createConstraintRows(source) {
+    const module = source instanceof WebAssembly.Module ? source : await WebAssembly.compile(source);
+    const wasm = await instantiate(module);
+    wasm.crow_reset();
+    const values = v => {
+        check(Number.isInteger(v?.length) && v.length <= 1 << 20);
+        writeVectors(wasm, wasm.mesh_values, Array.from(v));
+    };
+    const result = n => (n > 0 ? geometryResult(wasm, n) : new Float64Array(0));
+    const index = i => {
+        check(Number.isInteger(i) && i >= 0);
+        return i;
+    };
+    const blockSet = (i, field, v) => {
+        values(v);
+        check(wasm.crow_block_set(index(i), field));
+    };
+    const blockGet = (i, field) => {
+        const n = wasm.crow_block_get(index(i), field);
+        check(n > 0);
+        return geometryResult(wasm, n);
+    };
+    const block = i => ({
+        index: i,
+        dof: () => blockGet(i, 8)[0],
+        state: () => blockGet(i, 0),
+        setState: v => blockSet(i, 0, v),
+        mass: () => blockGet(i, 1),
+        inverseMass: () => blockGet(i, 2),
+        offset: () => blockGet(i, 6)[0],
+        setOffset: value => blockSet(i, 6, [value]),
+        disabled: () => blockGet(i, 7)[0] === 1,
+        setDisabled(value) {
+            check(typeof value === "boolean");
+            blockSet(i, 7, [Number(value)]);
+        },
+    });
+    const rowGet = (i, field, side = 0) => result(wasm.crow_row_get(index(i), field, index(side)));
+    const rowSet = (i, field, v) => {
+        values(v);
+        check(wasm.crow_row_set(index(i), field));
+    };
+    const op = (i, code, input = []) => {
+        values(input);
+        const n = wasm.crow_row_op(index(i), code);
+        check(n >= 1);
+        return n;
+    };
+    const entries = (i, code, { rows, columns, startRow = 0, startColumn = 0 }) => {
+        const out = geometryResult(wasm, op(i, code, [rows, columns, startRow, startColumn]));
+        const list = [];
+        for (let k = 0; k < out[0]; k++) list.push([out[1 + 3 * k], out[2 + 3 * k], out[3 + 3 * k]]);
+        return list;
+    };
+    const flag = (i, field) => value => {
+        check(typeof value === "boolean");
+        rowSet(i, field, [Number(value)]);
+    };
+    const scalars = i => rowGet(i, 3);
+    const row = i => {
+        const handle = {
+            index: i,
+            className: () => "ChConstraint" + constraintRowClasses[scalars(i)[13]],
+            setVariables(blocks) {
+                check(Array.isArray(blocks) && blocks.every(b => b === null || Number.isInteger(b)));
+                values(blocks.map(b => (b === null ? -1 : b)));
+                check(wasm.crow_row_set_variables(i));
+            },
+            setTuples(a, b) {
+                check(Array.isArray(a) && Array.isArray(b));
+                values([...a, ...b]);
+                check(wasm.crow_row_set_tuples(i, a.length));
+            },
+            variables: () => Array.from(rowGet(i, 2)),
+            tupleSizes: () => Array.from(rowGet(i, 8)),
+            jacobian: side => rowGet(i, 0, side),
+            setJacobian(side, v) {
+                values(v);
+                check(wasm.crow_row_set_jacobian(i, index(side)));
+            },
+            eq: side => rowGet(i, 1, side),
+            updateAuxiliary: () => void op(i, 0),
+            schurComplement: () => scalars(i)[0],
+            setSchurComplement: g => rowSet(i, 3, [g]),
+            jacobianTimesState: () => geometryResult(wasm, op(i, 1))[0],
+            computeResidual: () => geometryResult(wasm, op(i, 2))[0],
+            residual: () => scalars(i)[1],
+            incrementState: deltal => void op(i, 3, [deltal]),
+            addJacobianTimesVectorInto: (result, vect) => geometryResult(wasm, op(i, 4, [result, ...vect]))[0],
+            addJacobianTransposedTimesScalarInto: (result, l) => geometryResult(wasm, op(i, 5, [l, ...result])),
+            pasteJacobianInto: options => entries(i, 6, options),
+            pasteJacobianTransposedInto: options => entries(i, 7, options),
+            project: () => void op(i, 8),
+            projectRows: () => void op(i, 9),
+            violation: mc => geometryResult(wasm, op(i, 10, [mc]))[0],
+            rightHandSide: () => scalars(i)[2],
+            setRightHandSide: b => rowSet(i, 0, [b]),
+            lagrangeMultiplier: () => scalars(i)[3],
+            setLagrangeMultiplier: l => rowSet(i, 1, [l]),
+            complianceTerm: () => scalars(i)[4],
+            setComplianceTerm: cfm => rowSet(i, 2, [cfm]),
+            offset: () => scalars(i)[5],
+            setOffset: value => rowSet(i, 4, [value]),
+            isValid: () => scalars(i)[6] === 1,
+            isDisabled: () => scalars(i)[7] === 1,
+            isRedundant: () => scalars(i)[8] === 1,
+            isBroken: () => scalars(i)[9] === 1,
+            isActive: () => scalars(i)[10] === 1,
+            isLinear: () => scalars(i)[12] === 1,
+            setValid: flag(i, 5),
+            setDisabled: flag(i, 6),
+            setRedundant: flag(i, 7),
+            setBroken: flag(i, 8),
+            setActive: flag(i, 9),
+            mode: () => constraintModes[scalars(i)[11]],
+            setMode(name) {
+                check(constraintModes.includes(name));
+                rowSet(i, 10, [constraintModes.indexOf(name)]);
+            },
+            boxedMinMax: () => Array.from(rowGet(i, 4)),
+            setBoxedMinMax: (min, max) => rowSet(i, 11, [min, max]),
+            frictionCohesion: () => Array.from(rowGet(i, 5)),
+            setFrictionCohesion: (friction, cohesion) => rowSet(i, 12, [friction, cohesion]),
+            rollingSpinning: () => Array.from(rowGet(i, 6)),
+            setRollingSpinning: (rolling, spinning) => rowSet(i, 13, [rolling, spinning]),
+            links: () => Array.from(rowGet(i, 7), l => (l < 0 ? null : l)),
+            setLinks(links) {
+                check(Array.isArray(links) && links.length <= 3);
+                const three = [0, 1, 2].map(k => links[k] ?? null);
+                check(three.every(l => l === null || Number.isInteger(l)));
+                rowSet(i, 14, three.map(l => (l === null ? -1 : l)));
+            },
+            assignFrom(other, { compiledQuirks = false } = {}) {
+                check(rowHandles.has(other) && typeof compiledQuirks === "boolean");
+                check(wasm.crow_row_assign(i, other.index, compiledQuirks));
+            },
+            sameFlags(other) {
+                check(rowHandles.has(other));
+                return wasm.crow_row_same_flags(i, other.index) === 1;
+            },
+            archiveJSON() {
+                const n = wasm.crow_row_archive(i);
+                check(n > 0);
+                return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.mesh_text() >>> 0, n));
+            },
+            readArchive(text) {
+                check(typeof text === "string" && text.length <= 4096);
+                writeText(wasm, text);
+                check(wasm.crow_row_read(i));
+            },
+        };
+        rowHandles.add(handle);
+        return handle;
+    };
+    const rowHandles = new WeakSet();
+    return {
+        // kind: generic (dense mass and inverse), diagonal, body (mass and 3x3 inertia), shaft or node.
+        addBlock({ kind = "generic", dof = 1, mass, inverseMass, inertia, disabled = false, offset, state } = {}) {
+            check(constraintBlockKinds.includes(kind));
+            const k = constraintBlockKinds.indexOf(kind);
+            const i = wasm.crow_add_block(k, k < 2 ? dof : 0);
+            check(i >= 0);
+            if (kind === "body") {
+                if (mass !== undefined || inertia !== undefined) {
+                    const flat = Array.isArray(inertia) && inertia.length === 3 ? inertia.flat() : Array.from(inertia ?? [1, 0, 0, 0, 1, 0, 0, 0, 1]);
+                    check(flat.length === 9);
+                    blockSet(i, 3, [mass ?? 1, ...flat]);
+                }
+            } else if (kind === "shaft") {
+                if (inertia !== undefined) blockSet(i, 4, [inertia]);
+            } else if (kind === "node") {
+                if (mass !== undefined) blockSet(i, 5, [mass]);
+            } else {
+                if (mass !== undefined) blockSet(i, 1, mass);
+                if (inverseMass !== undefined) blockSet(i, 2, inverseMass);
+            }
+            const b = block(i);
+            if (offset !== undefined) b.setOffset(offset);
+            if (state !== undefined) b.setState(state);
+            b.setDisabled(disabled);
+            return b;
+        },
+        block: i => block(index(i)),
+        // className: one of Ngeneric ... RollingTangential, with or without the ChConstraint prefix.
+        addRow(className) {
+            const name = typeof className === "string" ? className.replace(/^ChConstraint/, "") : "";
+            check(constraintRowClasses.includes(name));
+            const i = wasm.crow_row_new(constraintRowClasses.indexOf(name));
+            check(i >= 0);
+            return row(i);
+        },
+    };
 }
 
 // Snapshot createVariables instances in insertion order, with optional local
@@ -18084,6 +18679,21 @@ function descriptorApi(wasm, options, rigid) {
             revision++;
             return { iterations, error, converged: Boolean(converged), residual };
         },
+        // ChIterativeSolver::CheckSolution: |Z x - b| with the assembled matrix and with the products.
+        checkSolution(x) {
+            check(integer(x?.length));
+            writeVectors(wasm, wasm.mesh_values, x);
+            const [assembled, products] = geometryResult(wasm, wasm.descriptor_check_solution());
+            return { assembled, products };
+        },
+        // ChIterativeSolver::WriteMatrices: the text of its four files, for up to 1024 unknowns.
+        writeMatrices(oneIndexed = true) {
+            check(typeof oneIndexed === "boolean");
+            const file = k => matrixText(wasm, wasm.descriptor_write_matrices(k, oneIndexed));
+            return { Z1: file(0), Z2: file(1), rhs1: file(2), rhs2: file(3) };
+        },
+        // ChSolverSparseLU ("SPARSE_LU") or ChSolverSparseQR ("SPARSE_QR") on this descriptor, up to four per descriptor.
+        createDirectSolver: options => directLsApi(wasm, options, () => revision++),
         assemble(scale = 1) {
             check(Number.isFinite(scale));
             const data = geometryResult(wasm, wasm.descriptor_assemble(scale));
@@ -18107,6 +18717,230 @@ function descriptorApi(wasm, options, rigid) {
             writeBytes(target, new TextEncoder().encode("target\0"), json);
             check(target.sparse_matrix_read(0));
         }
+    };
+}
+
+const matrixSymmetries = ["GENERAL", "SYMMETRIC_POSDEF", "SYMMETRIC_INDEF", "STRUCTURAL_SYMMETRIC"];
+const computationInfo = ["Success", "NumericalIssue", "NoConvergence", "InvalidInput"];
+
+// ChDirectSolverLS on the descriptor of an instance. now returns nanoseconds as a BigInt for the four timers.
+function directLsApi(wasm, options = {}, changed) {
+    check(Object.prototype.toString.call(options) === "[object Object]");
+    const { type = "SPARSE_LU", now = () => BigInt(Math.trunc(performance.now() * 1e6)), ...rest } = options;
+    const kind = ["SPARSE_LU", "SPARSE_QR"].indexOf(type);
+    check(!Object.keys(rest).length && kind >= 0 && typeof now === "function");
+    const id = wasm.direct_ls_new(kind);
+    check(id >= 0);
+    const clock = () => {
+        const ns = now();
+        check(typeof ns === "bigint" && ns >= 0n && ns <= 18446744073709551615n);
+        return ns;
+    };
+    // Run one phase between two clock readings.
+    const timed = (timer, phase) => {
+        check(wasm.direct_ls_time(id, timer, clock(), true));
+        try {
+            return phase();
+        } finally {
+            check(wasm.direct_ls_time(id, timer, clock(), false));
+        }
+    };
+    const set = (field, a = 0, b = 0) => {
+        check(Number.isFinite(a) && Number.isFinite(b));
+        check(wasm.direct_ls_set(id, field, a, b));
+    };
+    const flag = field => value => {
+        check(typeof value === "boolean");
+        set(field, Number(value));
+    };
+    const get = field => geometryResult(wasm, wasm.direct_ls_get(id, field)).slice(1);
+    const text = field => matrixText(wasm, wasm.direct_ls_text(id, field));
+    const numbers = (v, limit) => {
+        check((Array.isArray(v) || ArrayBuffer.isView(v)) && v.length <= limit);
+        writeVectors(wasm, wasm.mesh_values, v);
+    };
+    // The report of ChDirectSolverLS::Setup. ok is false after a failed factorization.
+    const setup = (analyze, current) => {
+        check(typeof analyze === "boolean");
+        check(timed(0, () => wasm.direct_ls_prepare(id, analyze, current)));
+        const status = timed(1, () => wasm.direct_ls_factorize(id));
+        check(status > 0);
+        const [size, nonzeros, analyzed, learned, reserved] = geometryResult(wasm, wasm.direct_ls_report(id, status === 2));
+        return { ok: status === 1, size, nonzeros, analyzed: Boolean(analyzed), learned: Boolean(learned),
+            reserved: reserved < 0 ? null : reserved };
+    };
+    return {
+        type,
+        lockSparsityPattern: flag(0),
+        useSparsityPatternLearner: flag(1),
+        forceSparsityPatternUpdate: () => set(2),
+        setSparsityEstimate: sparsity => set(3, sparsity),
+        setMatrixSymmetryType(symmetry) {
+            check(matrixSymmetries.includes(symmetry));
+            set(4, matrixSymmetries.indexOf(symmetry));
+        },
+        usePermutationVector: flag(5),
+        leverageRhsSparsity: flag(6),
+        enableNullPivotDetection(value, threshold = 0) {
+            check(typeof value === "boolean");
+            set(7, Number(value), threshold);
+        },
+        setConditioningFactor: factor => set(8, factor),
+        setVerbose: flag(9),
+        setCompiledQuirks: flag(10),
+        settings() {
+            const v = get(5);
+            return { lock: Boolean(v[0]), learner: Boolean(v[1]), sparsity: v[2], symmetry: matrixSymmetries[v[3]],
+                permutation: Boolean(v[4]), rhsSparsity: Boolean(v[5]), nullPivotThreshold: v[6] < 0 ? null : v[6],
+                conditioningFactor: v[7], verbose: Boolean(v[8]) };
+        },
+        enableWrite(value, frame, directory = ".") {
+            check(typeof value === "boolean" && [frame, directory].every(s => typeof s === "string" && s.length <= 4096 && !s.includes("\0")));
+            writeText(wasm, frame + "\0" + directory);
+            check(wasm.direct_ls_enable_write(id, value));
+        },
+        files() {
+            const files = {};
+            for (let k = 0; ; k++) {
+                const n = wasm.direct_ls_text(id, 3 + 2 * k);
+                if (n < 0) return files;
+                const path = matrixText(wasm, n);
+                files[path] = text(4 + 2 * k);
+            }
+        },
+        setup: (analyze = true) => setup(analyze, false),
+        solve() {
+            check(timed(2, () => wasm.direct_ls_solve(id, 0)));
+            check(timed(3, () => wasm.direct_ls_solve(id, 1)));
+            check(timed(2, () => wasm.direct_ls_solve(id, 2)));
+            changed();
+        },
+        // A of size rows from [row, column, value] entries; repeated coordinates add.
+        setMatrix(size, entries) {
+            check(Number.isInteger(size) && size > 0 && size <= 250000);
+            check(Array.isArray(entries) && entries.length <= 100000 && entries.every(e => e?.length === 3));
+            numbers(entries.flatMap(e => Array.from(e)), 300000);
+            set(12, size);
+        },
+        matrix() {
+            const v = get(3), entries = [];
+            for (let k = 1; k < v.length; k += 3) entries.push([v[k], v[k + 1], v[k + 2]]);
+            return { size: v[0], entries };
+        },
+        setRhs(b) {
+            numbers(b, 250000);
+            set(13);
+        },
+        rhs: () => get(2),
+        setupCurrent: (analyze = true) => setup(analyze, true),
+        solveCurrent() {
+            check(timed(3, () => wasm.direct_ls_solve(id, 1)));
+            check(wasm.direct_ls_solve(id, 3));
+        },
+        solution: () => get(1),
+        nullPivots: () => Array.from(get(4)),
+        setupCalls: () => get(0)[0],
+        solveCalls: () => get(0)[1],
+        // Cumulative seconds since resetTimers.
+        times() {
+            const [, , setupAssembly, setupSolverCall, solveAssembly, solveSolverCall] = get(0);
+            return { setupAssembly, setupSolverCall, solveAssembly, solveSolverCall };
+        },
+        resetTimers: () => set(11),
+        rankDeficient: () => get(0)[6] === 1,
+        computationInfo: () => computationInfo[get(0)[7]],
+        residualNorm: () => get(0)[8],
+        log: () => text(0),
+        errorMessage: () => text(1),
+        archiveJSON: () => text(2),
+        readArchive(json) {
+            check(typeof json === "string" && json.length <= 65536);
+            writeText(wasm, json);
+            check(wasm.direct_ls_read(id));
+        },
+    };
+}
+
+// ChNonlinearSolver::NewtonRaphson: solve residuals(x) = 0 for up to 1024 unknowns from the start x. jacobian(x) returns the
+// matrix by rows ([[...], ...] or flat); without it the matrix comes from forward differences of 1e-7.
+export async function newtonRaphson(source, residuals, x, { jacobian, maxIterations = 10, tolerance = 1e-9,
+    compiledQuirks = false } = {}) {
+    check(typeof residuals === "function" && (jacobian === undefined || typeof jacobian === "function"));
+    check(Number.isInteger(maxIterations) && maxIterations >= 0 && maxIterations <= 1000000);
+    check(typeof compiledQuirks === "boolean" && x?.length > 0 && x.length <= 1024);
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, x);
+    check(wasm.newton_new(jacobian !== undefined, maxIterations, tolerance, compiledQuirks));
+    let values = [];
+    for (;;) {
+        check(values?.length <= 1024 * 1024);
+        writeVectors(wasm, wasm.mesh_values, values);
+        const [kind, ...point] = geometryResult(wasm, wasm.newton_advance());
+        if (kind === 2) return { x: point.slice(3), residual: point[0], iterations: point[1], converged: point[2] === 1 };
+        values = kind === 0 ? await residuals(point) : (await jacobian(point)).flat();
+    }
+}
+
+// ChNonlinearSolver::JacobianCompute: the rows of the forward differences of residuals at x with the given step.
+export async function numericalJacobian(residuals, x, step = 1e-7) {
+    check(typeof residuals === "function" && x?.length > 0 && Array.from(x).every(Number.isFinite) && Number.isFinite(step));
+    if (step <= 0) step = 1e-7;
+    const base = Array.from(await residuals(Array.from(x))), rows = base.map(() => new Array(x.length).fill(0));
+    for (let i = 0; i < x.length; i++) {
+        const point = Array.from(x);
+        point[i] += step;
+        const moved = await residuals(point);
+        check(moved?.length === base.length && Array.from(moved).every(Number.isFinite));
+        base.forEach((b, j) => { rows[j][i] = (moved[j] - b) / step; });
+    }
+    return rows;
+}
+
+// ChSolver::Type with IsIterative, IsDirect and SolveRequiresMatrix, in the order of the C++ enumeration.
+export async function solverTypes(source) {
+    const wasm = await instantiate(source);
+    const types = [];
+    for (;;) {
+        const n = wasm.solver_type_info(types.length);
+        if (n < 0) return types;
+        const bits = n >> 8;
+        types.push({ name: matrixText(wasm, n & 255), isIterative: Boolean(bits & 1), isDirect: Boolean(bits & 2),
+            solveRequiresMatrix: Boolean(bits & 4) });
+    }
+}
+
+// ChSolverSparseComplexLU ("LU") or ChSolverSparseComplexQR ("QR").
+export async function createComplexDirectSolver(source, { type = "LU", verbose = false, compiledQuirks = false } = {}) {
+    const kind = ["LU", "QR"].indexOf(type);
+    check(kind >= 0 && typeof verbose === "boolean" && typeof compiledQuirks === "boolean");
+    const wasm = await instantiate(source);
+    check(wasm.complex_ls_new(kind, verbose, compiledQuirks));
+    return {
+        type,
+        // A of size rows from [row, column, real, imaginary] entries; repeated coordinates add.
+        setMatrix(size, entries) {
+            check(Number.isInteger(size) && size > 0 && size <= 250000);
+            check(Array.isArray(entries) && entries.length <= 100000 && entries.every(e => e?.length === 4));
+            writeVectors(wasm, wasm.mesh_values, entries.flatMap(e => Array.from(e)));
+            check(wasm.complex_ls_matrix(size));
+        },
+        // False after a failed factorization.
+        setup() {
+            const status = wasm.complex_ls_setup();
+            check(status > 0);
+            return status === 1;
+        },
+        solve(real, imaginary) {
+            check(real?.length === imaginary?.length && real.length > 0 && real.length <= 250000);
+            writeVectors(wasm, wasm.mesh_values, real, imaginary);
+            const n = wasm.complex_ls_solve();
+            check(n > 0);
+            const v = geometryResult(wasm, n).slice(), size = real.length;
+            return { real: v.slice(0, size), imaginary: v.slice(size, 2 * size), residual: v[2 * size],
+                rankDeficient: v[2 * size + 1] === 1 };
+        },
+        log: () => matrixText(wasm, wasm.complex_ls_text(0)),
+        errorMessage: () => matrixText(wasm, wasm.complex_ls_text(1)),
     };
 }
 
@@ -27864,6 +28698,156 @@ export function parseConnectedObj(source, asset, {loadNormals = true, loadUV = f
 // Exact-position STL welding. Facet normals are recomputed from winding.
 export function parseConnectedStl(source, asset, {loadNormals = true} = {}) {
     return importConnected(source,asset,true,loadNormals,false);
+}
+
+const networkConstraints = ["position", "distance", "velocity"];
+const jacobianUpdates = ["EVERY_ITERATION", "EVERY_STEP", "NEVER", "AUTOMATIC"];
+
+// A system given by data, as timestepper::Network: masses on scalar coordinates, links { first, second, stiffness, cubic, damping }
+// (no second: the ground), loads { coordinate, constant, amplitude, angularFrequency }, and constraints { type: "position", terms:
+// [[coordinate, factor], ...], offset, rate }, { type: "distance", coordinates, length } or { type: "velocity", terms, speed }.
+function networkInput({ masses, links = [], loads = [], constraints = [], position, velocity, time = 0, ...rest } = {}) {
+    check(!Object.keys(rest).length && masses?.length > 0 && masses.length <= 512);
+    for (const list of [links, loads, constraints]) check(Array.isArray(list) && list.length <= 10000);
+    const n = masses.length, state = v => {
+        check(v === undefined || v.length === n);
+        return v ?? new Array(n).fill(0);
+    };
+    const data = [n, ...masses, links.length];
+    for (const { first, second = -1, stiffness = 0, cubic = 0, damping = 0 } of links) data.push(first, second, stiffness, cubic, damping);
+    data.push(loads.length);
+    for (const { coordinate, constant = 0, amplitude = 0, angularFrequency = 0 } of loads) data.push(coordinate, constant, amplitude, angularFrequency);
+    data.push(constraints.length);
+    for (const c of constraints) {
+        const type = networkConstraints.indexOf(c.type), terms = type === 1 ? c.coordinates?.map(i => [i, 1]) : c.terms;
+        check(type >= 0 && Array.isArray(terms) && terms.length <= 512 && terms.every(t => t?.length === 2));
+        data.push(type, terms.length, ...terms.flat(), type === 0 ? c.offset ?? 0 : type === 1 ? c.length : c.speed ?? 0, type === 0 ? c.rate ?? 0 : 0);
+    }
+    data.push(time, ...state(position), ...state(velocity));
+    check(data.every(v => typeof v === "number"));
+    return data;
+}
+function networkState(v) {
+    const [n, m, time, steps] = v, part = (k, size = n) => Array.from(v.slice(4 + k * n, 4 + k * n + size));
+    return { time, steps, position: part(0), velocity: part(1), acceleration: part(2), multipliers: part(3, m) };
+}
+
+// ChTimestepper on a system of networkInput. type is a name of ChTimestepper::Type; "CUSTOM" is ChTimestepperExplicitProjected over the
+// semi-implicit Euler method. gamma and beta belong to NEWMARK, alpha to HHT, stabilization and recoverySpeed to CUSTOM.
+export async function createTimestepper(source, { type = "HHT", system, gamma = 0.6, beta = 0.3, alpha = -0.2, stabilization = 0.8,
+    recoverySpeed = 0, ...rest } = {}) {
+    check(!Object.keys(rest).length && typeof type === "string" && type.length <= 64);
+    const wasm = await instantiate(source);
+    const [a, b] = type === "HHT" ? [alpha, 0] : type === "CUSTOM" ? [stabilization, recoverySpeed] : [gamma, beta];
+    check([a, b].every(Number.isFinite));
+    writeVectors(wasm, wasm.mesh_values, networkInput(system));
+    writeText(wasm, type);
+    check(wasm.user_stepper_new(a, b));
+    const get = field => geometryResult(wasm, wasm.user_stepper_get(field));
+    const vector = field => Array.from(get(field).slice(1));
+    const set = (field, value, second = 0) => check(Number.isFinite(value) && Number.isFinite(second) && wasm.user_stepper_set(field, value, second));
+    const flag = field => value => {
+        check(typeof value === "boolean");
+        set(field, Number(value));
+    };
+    const controls = ["maxIterations", "relativeTolerance", "stateTolerance", "multiplierTolerance", "jacobianUpdate", "acceptTerminated",
+        "stepControl", "minStep", "maxIterationsSuccess", "successfulSteps", "increaseFactor", "decreaseFactor"];
+    return {
+        type,
+        // The setters of ChTimestepperImplicit by field name.
+        setControls(values) {
+            for (const [name, value] of Object.entries(values)) {
+                const field = controls.indexOf(name);
+                check(field >= 0 && (field === 4 ? jacobianUpdates.includes(value) : typeof value === (field === 5 || field === 6 ? "boolean" : "number")));
+                set(field, field === 4 ? jacobianUpdates.indexOf(value) : Number(value));
+            }
+        },
+        // SetConstraintsAsPenaltyON with a stiffness, or null for OFF.
+        setConstraintsAsPenalty: stiffness => set(12, stiffness ?? -1),
+        // Limit of the speed that closes a constraint violation, or null.
+        setRecoverySpeed: limit => set(13, limit ?? -1),
+        setVerbose: flag(14),
+        isVerbose: () => get(1)[10] === 1,
+        setModified: flag(15),
+        setInternalState: (h, successes) => set(16, h, successes),
+        // Advance by dt seconds. False when the iteration did not converge; the system then keeps its state.
+        advance(dt) {
+            const status = wasm.user_stepper_advance(dt);
+            check(status > 0);
+            return status === 1;
+        },
+        // GetIntegrable: the state of the system.
+        integrable: () => networkState(get(0)),
+        // SetIntegrable.
+        setIntegrable(next) {
+            writeVectors(wasm, wasm.mesh_values, networkInput(next));
+            check(wasm.user_stepper_replace());
+        },
+        time: () => get(1)[11],
+        // GetStatePos, GetStateVel and GetStateAcc of the second-order methods; GetState and GetStateDt of the first-order ones.
+        statePos: () => vector(2),
+        stateVel: () => vector(3),
+        stateAcc: () => vector(4),
+        state: () => vector(5),
+        stateDt: () => vector(6),
+        lagrangeMultipliers: () => vector(7),
+        // ChIntegrableIIorder::StateGatherDerivative.
+        stateGatherDerivative: () => vector(8),
+        counts() {
+            const v = Array.from(get(1));
+            return { step: v.slice(0, 3), total: v.slice(3, 6), terminated: v[6], convergenceRate: v[7], stepSize: v[8], successfulSteps: v[9] };
+        },
+        log: () => matrixText(wasm, wasm.user_stepper_text(0)),
+        // ChTimestepper::ArchiveOut and ArchiveIn: the type and the verbosity.
+        archiveJSON: () => matrixText(wasm, wasm.user_stepper_text(1)),
+        readArchive(json) {
+            check(typeof json === "string" && json.length <= 65536);
+            writeText(wasm, json);
+            check(wasm.user_stepper_read());
+        },
+    };
+}
+
+const staticKinds = ["linear", "nonlinear", "rheonomic", "automaticRheonomic", "incremental"];
+const assemblyExits = ["NOT_CONVERGED", "SUCCESS", "ABSTOL_RESIDUAL", "RELTOL_UPDATE", "ABSTOL_UPDATE"];
+
+// The ChStaticAnalysis classes and ChAssemblyAnalysis on a system of networkInput. test is "correction" or "residual". A "rheonomic"
+// analysis takes its velocities and accelerations in solve({ velocity, acceleration }); an "incremental" one scales the loads. adaptive
+// is { delay, growth } or null.
+export async function createStaticSolver(source, { type = "nonlinear", system, maxIterations = type === "incremental" ? 5 : 20, steps = 6,
+    damping = 1, adaptive = { delay: 1, growth: 1 }, test = "correction", relativeTolerance = 1e-4, absoluteTolerance = 1e-8,
+    verbose = false, compiledQuirks = false, ...rest } = {}) {
+    const kind = staticKinds.indexOf(type);
+    check(!Object.keys(rest).length && kind >= 0 && ["correction", "residual"].includes(test));
+    check([maxIterations, steps, adaptive?.delay ?? 0].every(n => Number.isInteger(n) && n >= 0 && n <= 1000));
+    check([damping, adaptive?.growth ?? 1, relativeTolerance, absoluteTolerance].every(Number.isFinite));
+    check(typeof verbose === "boolean" && typeof compiledQuirks === "boolean");
+    const wasm = await instantiate(source);
+    writeVectors(wasm, wasm.mesh_values, networkInput(system));
+    check(wasm.user_static_new(kind, maxIterations, steps, adaptive ? adaptive.delay : -1, adaptive?.growth ?? 1, damping));
+    check(wasm.user_static_set(test === "residual", relativeTolerance, absoluteTolerance, verbose, compiledQuirks));
+    const get = field => geometryResult(wasm, wasm.user_static_get(field));
+    const report = () => ({ iterations: get(1)[0], converged: get(1)[1] === 1, multipliers: Array.from(get(2).slice(1)) });
+    return {
+        type,
+        solve({ velocity = [], acceleration = [] } = {}) {
+            writeVectors(wasm, wasm.mesh_values, velocity, acceleration);
+            check(wasm.user_static_solve());
+            return report();
+        },
+        // ChAssemblyAnalysis::AssemblyAnalysis: level is the mask 1 position, 2 velocity, 4 acceleration.
+        assemble(level = 7, { dt = 1e-7, maxIterations = 10, relativeToleranceUpdate = 1e-6, absoluteToleranceUpdate = 1e-6,
+            absoluteToleranceResidual = 1e-10, biasInterval = 0 } = {}) {
+            check([level, maxIterations].every(n => Number.isInteger(n) && n >= 0));
+            const exit = wasm.user_static_assemble(level, dt, maxIterations, relativeToleranceUpdate, absoluteToleranceUpdate,
+                absoluteToleranceResidual, biasInterval);
+            check(exit > 0);
+            const { iterations, multipliers } = report();
+            return { exit: assemblyExits[exit - 1], iterations, multipliers };
+        },
+        integrable: () => networkState(get(0)),
+        log: () => matrixText(wasm, wasm.user_static_log()),
+    };
 }
 
 // Each instance owns a separate interval accumulator. The optional clock

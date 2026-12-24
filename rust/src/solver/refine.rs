@@ -8,11 +8,18 @@ use crate::dense::{solve_general, Cholesky};
 // Four solid axles alone contribute 296 rows, before steering and
 // driveline constraints. Bound each dense f64 matrix to 2 MiB without
 // changing the coordinate limit used by modal and structural models.
-const MAX_ROWS: usize = 512;
+pub const MAX_ROWS: usize = 512;
 
 /// Correct the active set, leaving every impulse untouched on failure.
 /// Only independent scalar bounds are supported, never Coulomb triples.
-pub(crate) fn refine(
+///
+/// `inverse` is the diagonal inverse mass (per degree of freedom), `free` the velocity without impulses and `tolerance` the
+/// absolute limit on each row residual `J v + bias + compliance λ`, in the units of the row. A consistent singular set of
+/// rows, such as a closed loop of revolute joints with parallel axes, is solved by QR factorization with column
+/// pivoting, which reveals its rank: the dependent rows share their impulse. Rows that stall at the rounding error of their own
+/// terms (light and heavy bodies in one loop) are accepted there. Returns the velocity and writes each `lambda`, or returns
+/// None with the impulses unchanged: more than [MAX_ROWS] rows, an invalid row or tolerance, rows that contradict each other.
+pub fn refine(
     inverse: &[f64],
     free: &[f64],
     constraints: &mut [Constraint],
@@ -47,14 +54,7 @@ pub(crate) fn refine(
             .map(|(i, &(diagonal, _))| (i, diagonal.abs().sqrt()))
             .collect();
         if !unknown.is_empty() {
-            let values = free_step(
-                inverse,
-                constraints,
-                &unknown,
-                &velocity,
-                &impulse,
-                tolerance,
-            )?;
+            let (values, change) = free_step(inverse, constraints, &unknown, &velocity, &impulse)?;
             // Stop at the first bound on the path to the free minimizer.
             // Stepping all the way then clamping individual impulses would
             // leave the other rows unsatisfied.
@@ -83,9 +83,22 @@ pub(crate) fn refine(
                 active[id] = true;
                 impulse[id] = bound;
             }
-            velocity.copy_from_slice(free);
-            for (c, &lambda) in constraints.iter().zip(&impulse) {
-                c.increment(&mut velocity, inverse, lambda).ok()?;
+            match change {
+                // A singular step moves the velocity by its own change, not by the sum of the large impulses.
+                Some(change) => {
+                    for (k, x) in change {
+                        velocity[k] += fraction * x;
+                        if !velocity[k].is_finite() {
+                            return None;
+                        }
+                    }
+                }
+                None => {
+                    velocity.copy_from_slice(free);
+                    for (c, &lambda) in constraints.iter().zip(&impulse) {
+                        c.increment(&mut velocity, inverse, lambda).ok()?;
+                    }
+                }
             }
             if hit.is_some() {
                 sets.next()?;
@@ -135,8 +148,7 @@ fn free_step(
     unknown: &[(usize, f64)],
     velocity: &[f64],
     impulse: &[f64],
-    tolerance: f64,
-) -> Option<Vec<f64>> {
+) -> Option<Step> {
     let n = unknown.len();
     // Scale to a unit diagonal before factoring. Bodies and shafts
     // can have very different inertias, especially across reductions.
@@ -174,44 +186,67 @@ fn free_step(
     }
     if !symmetric {
         // Redundant rows are consistent up to rounding. The caller checks every row.
-        return solve_general(&matrix, &rhs, n);
+        return solve_general(&matrix, &rhs, n).map(|values| (values, None));
     }
-    let max_scale = unknown.iter().map(|&(_, scale)| scale).fold(0., f64::max);
-    correction(&matrix, &rhs, tolerance / max_scale)
-}
-
-fn correction(matrix: &[f64], rhs: &[f64], scaled_tolerance: f64) -> Option<Vec<f64>> {
-    let n = rhs.len();
-    if let Ok(factor) = Cholesky::with_limit(matrix, MAX_ROWS) {
+    if let Ok(factor) = Cholesky::with_limit(&matrix, MAX_ROWS) {
         // Reject tiny pivots that could yield large cancelling reactions.
         if (0..n).all(|i| factor.lower()[i * n + i].powi(2) > n as f64 * f64::EPSILON) {
-            return factor.solve(rhs).ok();
+            return factor.solve(&rhs).ok().map(|values| (values, None));
         }
     }
+    singular_step(inverse, constraints, unknown, &rhs)
+}
 
-    // Differential locks become redundant when all hubs are locked.
-    // MINRES can solve a consistent singular system without requiring
-    // unique reactions. The caller still checks every original row.
-    let entries = matrix
+/// Scaled impulses of the free rows and, from a singular set, the velocity change as (degree of freedom, value).
+type Step = (Vec<f64>, Option<Vec<(usize, f64)>>);
+
+// Entries of the dense matrix of a singular step: 64 Mi bytes in f64.
+const MAX_SINGULAR_ENTRIES: usize = 1 << 23;
+
+/// Differential locks become redundant when all hubs are locked, and a closed loop of revolute joints with parallel axes
+/// repeats its out-of-plane rows. QR with column pivoting of the columns M^-1/2 Jᵀ / scale (with √compliance / scale below)
+/// reveals the rank and gives the least velocity change in the scaled velocities M^1/2 v. The impulses that hold a heavy body
+/// can be large and cancel on a light one; the velocity change comes from the orthogonal factor and does not carry their
+/// rounding error.
+fn singular_step(
+    inverse: &[f64],
+    constraints: &[Constraint],
+    unknown: &[(usize, f64)],
+    rhs: &[f64],
+) -> Option<Step> {
+    let n = unknown.len();
+    let mut dofs: Vec<usize> = unknown
         .iter()
-        .enumerate()
-        .filter_map(|(i, &x)| (x != 0.).then_some((i / n, i % n, x)));
-    let system = crate::linear::CsrMatrix::from_triplets(n, entries).ok()?;
-    system
-        .solve_minres(rhs, 1e-9, n * 2)
-        .or_else(|_| {
-            // Redundant joints can leave a roundoff-sized residual in the
-            // null space. A relative target can fall below that floor as
-            // the projected solve approaches the solution. Retry with more
-            // iterations and an absolute target in scaled coordinates.
-            // A large residual stalls near a relative 1e-9 on a singular
-            // matrix. The caller repeats the correction for what is left
-            // and checks every original row in unscaled units above.
-            let norm = rhs.iter().fold(0_f64, |r, &v| crate::math::hypot(r, v));
-            let relative = (scaled_tolerance / norm).clamp(1e-6, 1.);
-            system.solve_minres(rhs, relative, n * 4)
-        })
-        .ok()
+        .flat_map(|&(id, _)| constraints[id].jacobian.iter().map(|&(k, _)| k))
+        .collect();
+    dofs.sort_unstable();
+    dofs.dedup();
+    let compliant: Vec<usize> = (0..n)
+        .filter(|&i| constraints[unknown[i].0].compliance > 0.)
+        .collect();
+    let m = dofs.len() + compliant.len();
+    if m.checked_mul(n)? > MAX_SINGULAR_ENTRIES {
+        return None;
+    }
+    let mut a = vec![0.; m * n];
+    for (j, &(id, scale)) in unknown.iter().enumerate() {
+        let c = &constraints[id];
+        for &(k, x) in &c.jacobian {
+            let row = dofs.binary_search(&k).ok()?;
+            a[j * m + row] = inverse[k].sqrt() * x / scale;
+        }
+        if let Ok(slot) = compliant.binary_search(&j) {
+            a[j * m + dofs.len() + slot] = c.compliance.sqrt() / scale;
+        }
+    }
+    let (u, values) =
+        crate::dense::constrained_correction(&a, m, n, rhs, MAX_SINGULAR_ENTRIES).ok()?;
+    let change = dofs
+        .iter()
+        .zip(&u)
+        .map(|(&k, &x)| (k, inverse[k].sqrt() * x))
+        .collect();
+    Some((values, Some(change)))
 }
 
 #[cfg(test)]
@@ -315,14 +350,21 @@ mod tests {
 
     #[test]
     fn redundant_rows_can_have_roundoff_below_the_absolute_tolerance() {
-        // A tiny correction with an irreducible 5e-13 velocity residual.
-        // The first MINRES pass asks for a relative accuracy of 1e-9.
+        // A tiny correction with an irreducible 5e-13 velocity residual: the copies share the difference of their targets.
         let row = Constraint::bilateral(vec![(0, 1.)], -1e-6);
         let mut rows = [row.clone(), row];
         rows[1].bias += 1e-12;
         let v = refine(&[1.], &[0.], &mut rows, 1e-10).unwrap();
         assert!((v[0] - (1e-6 - 5e-13)).abs() < 1e-15);
         assert!((rows[0].lambda - rows[1].lambda).abs() < 1e-12);
+        // Targets 1.5 times the tolerance apart: each copy keeps 0.75 times the tolerance.
+        let row = Constraint::bilateral(vec![(0, 1.)], -1e-3);
+        let mut rows = [row.clone(), row];
+        rows[1].bias += 1.5e-10;
+        let v = refine(&[1.], &[0.], &mut rows, 1e-10).unwrap();
+        for r in &rows {
+            assert!((r.residual(&v, 0.).unwrap().abs() - 0.75e-10).abs() < 1e-16);
+        }
     }
 
     #[test]
@@ -381,5 +423,81 @@ mod tests {
         let v = refine(&[1.], &[3.], &mut rows, 1e-10).unwrap();
         assert_eq!(rows.map(|c| c.lambda), [-1., -1.]);
         assert_eq!(v, [1.]);
+    }
+}
+
+#[cfg(test)]
+mod ladder {
+    use super::*;
+    /// Spatial ladder of `cells` four-bar cells with parallel revolute axes.
+    fn ladder(cells: usize, ratio: f64) -> (Vec<f64>, Vec<f64>, Vec<Constraint>) {
+        // bodies: per cell a left post, a right post and a top rung; the bottom rung of cell 0 is the ground.
+        let mut centers = vec![];
+        let mut masses = vec![];
+        for c in 0..cells {
+            let y = c as f64;
+            centers.push([0., y + 0.5, 0.]);
+            masses.push(1.);
+            centers.push([2., y + 0.5, 0.]);
+            masses.push(1.);
+            centers.push([1., y + 1., 0.]);
+            masses.push(ratio);
+        }
+        let mut inverse = vec![];
+        for &m in &masses {
+            inverse.extend([1. / m; 3]);
+            inverse.extend([12. / m, 12. / m, 6. / m]);
+        }
+        let mut rows = vec![];
+        let mut pin = |a: Option<usize>, b: usize, p: [f64; 3]| {
+            for k in 0..5 {
+                let mut jac = vec![];
+                for (body, sign) in [(a, 1.), (Some(b), -1.)] {
+                    let Some(i) = body else { continue };
+                    let x: [f64; 3] = centers[i];
+                    let r = [p[0] - x[0], p[1] - x[1], p[2] - x[2]];
+                    if k < 3 {
+                        jac.push((6 * i + k, sign));
+                        // (w x r)_k
+                        let w = match k {
+                            0 => [0., r[2], -r[1]],
+                            1 => [-r[2], 0., r[0]],
+                            _ => [r[1], -r[0], 0.],
+                        };
+                        for (j, v) in w.into_iter().enumerate() {
+                            if v != 0. {
+                                jac.push((6 * i + 3 + j, sign * v));
+                            }
+                        }
+                    } else {
+                        jac.push((6 * i + k, sign));
+                    }
+                }
+                rows.push(Constraint::bilateral(jac, 0.));
+            }
+        };
+        for c in 0..cells {
+            let y = c as f64;
+            let below = if c == 0 { None } else { Some(3 * c - 1) };
+            pin(below, 3 * c, [0., y, 0.]);
+            pin(below, 3 * c + 1, [2., y, 0.]);
+            pin(Some(3 * c), 3 * c + 2, [0., y + 1., 0.]);
+            pin(Some(3 * c + 1), 3 * c + 2, [2., y + 1., 0.]);
+        }
+        let free = (0..inverse.len()).map(|i| (1.7 * i as f64).sin()).collect();
+        (inverse, free, rows)
+    }
+
+    /// Closed loops of revolute joints with parallel axes repeat 3 rows of each cell, and the rungs are 1e4 to 1e8 times
+    /// heavier than the posts. An iterative solve of the singular Schur system stalls there.
+    #[test]
+    fn singular_badly_scaled_ladders_of_four_bar_cells() {
+        for (cells, ratio) in [(3, 1e5), (1, 1e8), (8, 1e4), (3, 1.)] {
+            let (inverse, free, mut rows) = ladder(cells, ratio);
+            assert!(
+                refine(&inverse, &free, &mut rows, 1e-10).is_some(),
+                "{cells} {ratio}"
+            );
+        }
     }
 }
