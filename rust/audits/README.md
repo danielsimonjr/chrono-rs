@@ -149,7 +149,7 @@ item or a test that never names the item.
 | src/chrono_synchrono/controller | 1 | 9 | 0 | 0 | 9 | 100.0% |
 | src/chrono_synchrono/controller/driver | 1 | 22 | 0 | 1 | 21 | 100.0% |
 | src/chrono_synchrono/flatbuffer | 1 | 15 | 0 | 3 | 12 | 100.0% |
-| src/chrono_synchrono/flatbuffer/message | 12 | 151 | 0 | 3 | 148 | 100.0% |
+| src/chrono_synchrono/flatbuffer/message | 12 | 151 | 1 | 2 | 148 | 99.3% |
 | src/chrono_synchrono/utils | 2 | 15 | 0 | 1 | 14 | 100.0% |
 | src/chrono_vehicle | 15 | 393 | 5 | 65 | 323 | 98.5% |
 | src/chrono_vehicle/chassis | 10 | 81 | 4 | 12 | 65 | 94.2% |
@@ -194,7 +194,7 @@ item or a test that never names the item.
 | src/chrono_vsg/impl | 9 | 79 | 0 | 79 | 0 | — |
 | src/chrono_vsg/plugins | 3 | 53 | 1 | 0 | 52 | 98.1% |
 | src/chrono_vsg/utils | 4 | 85 | 10 | 62 | 13 | 56.5% |
-| **All folders** | 1523 | 30347 | 9908 | 2837 | 17602 | 64.0% |
+| **All folders** | 1523 | 30347 | 9909 | 2836 | 17602 | 64.0% |
 
 ## Entries by header
 
@@ -1417,7 +1417,7 @@ item or a test that never names the item.
 | [SynCopterMessage.h](SynCopterMessage.h.tsv) | 17 | 0 | 0 | 17 | 0 / 0 / 17 | 0 / 0 / 17 | 0 / 0 / 17 | 100.0% | 100.0% | 100.0% |
 | [SynEnvironmentMessage.h](SynEnvironmentMessage.h.tsv) | 6 | 0 | 0 | 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 | 100.0% | 100.0% | 100.0% |
 | [SynMAPMessage.h](SynMAPMessage.h.tsv) | 8 | 0 | 0 | 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 | 100.0% | 100.0% | 100.0% |
-| [SynMessage.h](SynMessage.h.tsv) | 14 | 0 | 2 | 12 | 0 / 2 / 12 | 0 / 2 / 12 | 0 / 2 / 12 | 100.0% | 100.0% | 100.0% |
+| [SynMessage.h](SynMessage.h.tsv) | 14 | 1 | 1 | 12 | 1 / 1 / 12 | 1 / 1 / 12 | 1 / 1 / 12 | 92.3% | 92.3% | 92.3% |
 | [SynMessageFactory.h](SynMessageFactory.h.tsv) | 2 | 0 | 0 | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 100.0% | 100.0% | 100.0% |
 | [SynMessageUtils.h](SynMessageUtils.h.tsv) | 18 | 0 | 0 | 18 | 0 / 0 / 18 | 0 / 0 / 18 | 0 / 0 / 18 | 100.0% | 100.0% | 100.0% |
 | [SynSCMMessage.h](SynSCMMessage.h.tsv) | 5 | 0 | 0 | 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 | 100.0% | 100.0% | 100.0% |
@@ -1723,7 +1723,7 @@ item or a test that never names the item.
 | [ChInstancedShapesVSG.h](ChInstancedShapesVSG.h.tsv) | 32 | 0 | 32 | 0 | 0 / 32 / 0 | 0 / 32 / 0 | 0 / 32 / 0 | — | — | — |
 | [ChShaderUtilsVSG.h](ChShaderUtilsVSG.h.tsv) | 7 | 0 | 7 | 0 | 0 / 7 / 0 | 0 / 7 / 0 | 0 / 7 / 0 | — | — | — |
 | [ChShapeBuilderVSG.h](ChShapeBuilderVSG.h.tsv) | 24 | 10 | 1 | 13 | 0 / 1 / 23 | 1 / 1 / 22 | 10 / 1 / 13 | 100.0% | 95.7% | 56.5% |
-| **All reviewed declarations** | 30347 | 9908 | 2837 | 17602 | 8070 / 2842 / 19435 | 9093 / 2848 / 18406 | 9284 / 2871 / 18192 | 70.7% | 66.9% | 66.2% |
+| **All reviewed declarations** | 30347 | 9909 | 2836 | 17602 | 8071 / 2841 / 19435 | 9094 / 2847 / 18406 | 9285 / 2870 / 18192 | 70.7% | 66.9% | 66.2% |
 
 Run `node rust/check-parity.mjs --declarations > declarations.csv` to
 export all entries. Update the TSV files and run `node rust/check-parity.mjs --write`
