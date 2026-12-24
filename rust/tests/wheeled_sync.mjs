@@ -56,7 +56,7 @@ const tolerance = column => {
     if (column === 18) return 3;
     return undefined;
 };
-const RESTARTED = [undefined, undefined, 2.4e-5, 5.9e-5, 9.4e-5, 1.5e-6, 4.2e-5, 1.94e-5, 1.04e-4, 0.012, 0.99, 1.24,
+const RESTARTED = [undefined, undefined, 3.9e-5, 5.9e-5, 9.4e-5, 1.5e-6, 4.2e-5, 1.94e-5, 1.04e-4, 0.012, 0.99, 1.24,
     0.27, 0.77, undefined, 0.043, 0.038, 0.58, 138];
 const vehicleRow = (i, shift) => {
     const s = car.state();

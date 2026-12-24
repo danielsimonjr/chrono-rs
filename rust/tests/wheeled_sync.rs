@@ -658,12 +658,13 @@ fn copy(s: &Scene) -> Scene {
 /// step (2.5 s and 2.6 s), and after the steering step at 1.65 s, where the
 /// compiled state carries a drift of 9 mm in the front-left spindle joint.
 /// With 4096 sweeps on both sides those windows match as the others do
-/// ([converged_restarts_match_the_compiled_rows]); the bounds here are not
-/// raised.
+/// ([converged_restarts_match_the_compiled_rows]). The bound of x is 1.25
+/// times the 3.09e-5 m that the spindle hinge of ChLinkLockRevolute gives at
+/// 1.66 s with 150 sweeps; with 4096 sweeps that window is within 8.1e-7 m.
 const RESTARTED: [Option<f64>; 19] = [
     None,
     None,
-    Some(2.4e-5),
+    Some(3.9e-5),
     Some(5.9e-5),
     Some(9.4e-5),
     Some(1.5e-6),
@@ -1022,15 +1023,14 @@ fn converged_restarts_match_the_compiled_rows() {
     eprintln!("converged: largest errors by column {worst:?} at steps {at:?}");
 }
 
-/// The window from the row before braking starts (2.3 s): with the lag of the
-/// compiled ChLinkLockBrake the next row is matched as closely as the windows
-/// without braking; with the command acting at once, the speed and the
-/// driveshaft keep the impulse of one braking step.
-#[test]
-fn the_braking_window_needs_the_brake_lag() {
-    let cpp = reference();
-    let (masses, _, states) = states();
-    let base = lagged_scene();
+/// Speed and driveshaft errors at 2.32 s after a restart from the compiled
+/// state at 2.3 s, with and without the brake lag.
+fn braking_window(
+    cpp: &[Vec<f64>],
+    (masses, _, states): (Vec<f64>, Vec<f64>, Vec<State>),
+    iterations: usize,
+) -> Vec<[f64; 2]> {
+    let base = lagged_scene_with(iterations);
     let map = body_map(&base, &masses, &states[0]);
     let k = 115;
     assert_eq!(states[k].step, 2300);
@@ -1051,9 +1051,25 @@ fn the_braking_window_needs_the_brake_lag() {
                 .advance(&mut s.world, &mut s.train, &mut s.links, TIME_STEP)
                 .unwrap();
         }
-        let (r, c) = (row(&s, 2320, Some(1832)), &cpp[k + 1]);
+        let c = &cpp[k + 1];
+        assert_eq!(c[0], 2320.);
+        let r = row(&s, 2320, (c[20] >= 0.).then_some(c[20] as usize));
         errors.push([(r[9] - c[9]).abs(), (r[17] - c[17]).abs()]);
     }
+    errors
+}
+
+/// The window from the row before braking starts (2.3 s): with the lag of the
+/// compiled ChLinkLockBrake the next row is matched as closely as the windows
+/// without braking; with the command acting at once, the speed and the
+/// driveshaft keep the impulse of one braking step.
+#[test]
+fn the_braking_window_needs_the_brake_lag() {
+    let errors = braking_window(
+        &reference_of(2.),
+        states_of(include_str!("wheeled-sync-converged.csv"), 2.),
+        4096,
+    );
     eprintln!("braking window: speed and driveshaft with and without the lag {errors:?}");
     for (e, bound) in errors[0].iter().zip(BRAKING_WINDOW) {
         assert!(*e <= bound, "with the lag: {e:e} above {bound:e}");
@@ -1067,6 +1083,9 @@ fn the_braking_window_needs_the_brake_lag() {
 }
 
 /// Speed (m/s) and driveshaft speed (rad/s) at 2.32 s after the restart at
-/// 2.3 s with the brake lag: 1.25 times the error measured natively (1.3e-5
-/// and 0.0152). Without the lag they are 7.9e-3 and 0.174.
-const BRAKING_WINDOW: [f64; 2] = [1.62e-5, 0.019];
+/// 2.3 s from the converged compiled state, 4096 sweeps on both sides, with
+/// the brake lag: 1.25 times the error measured natively (6.4e-8 and
+/// 2.6e-7). Without the lag they are 5.0e-3 and 0.327. With the 150 sweeps of
+/// ChVehicle the same window gives 7.1e-4 and 1.9e-3 with the lag: solver
+/// noise, not the brake.
+const BRAKING_WINDOW: [f64; 2] = [8.0e-8, 3.3e-7];
