@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Usage: bash models-wishbones.sh BUILD OUT
 # Reads the double wishbone classes of the BMW E90, Generic, HMMWV and Sedan
-# models (chrono_models/vehicle) and writes into OUT:
+# models, then of the ARTcar (chrono_models/vehicle) and writes into OUT:
 #  - models.tsv: their parameters, as the JSON keys of the DoubleWishbone
 #    template (see models-doc.h for the columns). This is
-#    rust/src/vehicle_models/wishbones.tsv. The spring and shock functors are
+#    rust/src/vehicle_models/wishbones.tsv. The rows of the ARTcar classes go
+#    to artcar.tsv instead, which is rust/src/vehicle_models/artcar.tsv. The spring and shock functors are
 #    written with models-tsda.h. Two class laws have no key of the C++ JSON
 #    template and take port keys of rust/src/tsda.rs: HMMWV_ShockForce (and
 #    Generic_ShockForce, the same law), a
@@ -30,20 +31,27 @@
 #    Generic_DoubleWishbone, 2 and 3 Generic_DoubleWishboneFront and Rear
 #    (without tierod bodies, the default of Generic_Vehicle), 4 and 5
 #    HMMWV_DoubleWishboneFront and Rear (without tierod bodies, the default of
-#    the HMMWV), 6 Sedan_DoubleWishbone. Left out: the ARTcar classes, whose
-#    arms have products of inertia, which the port reader does not take, and
-#    the FEDA classes, whose air spring with bistops and shock with an internal
+#    the HMMWV), 6 Sedan_DoubleWishbone, then 7 and 8
+#    ARTcar_DoubleWishboneFront and Rear, whose arms and uprights have products
+#    of inertia. Left out: the FEDA classes, whose air spring with bistops and shock with an internal
 #    state have no template.
 #  - wishbones-forces.csv: forces [N] of the spring and shock functors,
 #    positive in extension as ChLinkTSDA applies them. Columns: variant,
 #    element (0 spring, 1 shock), length [m], velocity [m/s], force of the
 #    class functor, force of the functor that the C++ JSON template builds
 #    from the description. The spring is sampled at rest from 0.25 m below to
-#    0.25 m above its free length, across the stops, and, for a spring with
+#    0.25 m above its free length (in steps of rest / 11 instead of 0.025 m for
+#    a free length below 0.275 m: the ARTcar springs), across the stops, and, for a spring with
 #    stops, at each stop length and the next double on each side; the shock at nine speeds from -1 to
 #    1 m/s and at -15 and 15 m/s, at the lengths 0.30, 0.37 and 0.45 m,
 #    below, inside and above the bump window of the HMMWV, and for a shock
 #    with a bump window at each window length and the next double outside it.
+#  - wishbones-bodies.csv: each class initialized on a fixed Generic_Chassis
+#    whose reference frame is the world frame, at the location (0, 0, 0).
+#    One row per body that the suspension adds, in the order of the system:
+#    variant, mass [kg], COM xyz [m], then the inertia tensor about the COM in
+#    world axes [kg.m2]: xx, yy, zz, xy, xz, yz. The products of inertia of
+#    the class reach these values through the rotation of each body.
 #  - roundtrip.csv: per variant, the largest difference, relative to
 #    max(1, |value|), between the geometry of the class and that of the C++
 #    JSON template built from the exported keys.
@@ -69,6 +77,10 @@ cat > "$tmp/reference.cpp" <<'CPP'
 #include "chrono_vehicle/wheeled_vehicle/suspension/DoubleWishbone.h"
 #include "chrono_models/vehicle/bmw/BMW_E90_DoubleWishbone.h"
 #include "chrono_models/vehicle/sedan/Sedan_DoubleWishbone.h"
+#include "chrono_models/vehicle/artcar/ARTcar_DoubleWishbone.h"
+#include "chrono_models/vehicle/generic/Generic_Chassis.h"
+#include "chrono/physics/ChSystemNSC.h"
+#include "chrono_vehicle/ChVehicle.h"
 // The HMMWV and Generic shock functors are declared in the source files only.
 #include "chrono_models/vehicle/generic/suspension/Generic_DoubleWishbone.cpp"
 #include "chrono_models/vehicle/hmmwv/suspension/HMMWV_DoubleWishbone.cpp"
@@ -77,6 +89,14 @@ using namespace chrono;
 using namespace chrono::vehicle;
 using modeldoc::Doc;
 using W = ChDoubleWishbone;
+
+// A vehicle that only owns the system of the chassis.
+struct Bench : public ChVehicle {
+    Bench(ChSystem* system) : ChVehicle("bench", system) {}
+    std::string GetTemplateName() const override { return "Bench"; }
+    void InitializeInertiaProperties() override {}
+    void UpdateInertiaProperties() override {}
+};
 
 static void body(Doc& d, const std::string& p, double mass, const ChVector3d& com, const ChVector3d& moments,
                  const ChVector3d& products, double radius) {
@@ -206,15 +226,31 @@ static double difference(const std::vector<double>& a, const std::vector<double>
 
 int main(int, char** argv) {
     const std::string dir = argv[1];
-    std::ofstream table(dir + "/models.tsv"), csv(dir + "/wishbones.csv"), forces(dir + "/wishbones-forces.csv"),
-        trip(dir + "/roundtrip.csv");
-    for (auto* o : {&csv, &forces, &trip})
+    std::ofstream table(dir + "/models.tsv"), artcar(dir + "/artcar.tsv"), csv(dir + "/wishbones.csv"),
+        forces(dir + "/wishbones-forces.csv"), trip(dir + "/roundtrip.csv"), bodies(dir + "/wishbones-bodies.csv");
+    for (auto* o : {&csv, &forces, &trip, &bodies})
         *o << std::setprecision(17);
     int variant = 0;
     const std::string file = dir + "/part.json";
     ChLinkTSDA link;
+    auto initialized = [&](W& x) {
+        ChSystemNSC sys;
+        Bench bench(&sys);
+        auto chassis = chrono_types::make_shared<generic::Generic_Chassis>("chassis", true);
+        chassis->Initialize(&bench, ChCoordsys<>(), 0);
+        x.Initialize(chassis, nullptr, nullptr, ChVector3d(0, 0, 0), 0, 0);
+        for (auto& b : sys.GetBodies()) {
+            if (b == chassis->GetBody())
+                continue;
+            const ChMatrix33<> a(b->GetRot());
+            const ChMatrix33<> j = a * b->GetInertia() * a.transpose();
+            bodies << variant << ',' << b->GetMass() << ',' << b->GetPos().x() << ',' << b->GetPos().y() << ','
+                   << b->GetPos().z() << ',' << j(0, 0) << ',' << j(1, 1) << ',' << j(2, 2) << ',' << j(0, 1)
+                   << ',' << j(0, 2) << ',' << j(1, 2) << '\n';
+        }
+    };
     auto record = [&](const std::string& vehicle, const std::string& name, W& x) {
-        wishbone_doc(vehicle, name, x, true).tsv(table);
+        wishbone_doc(vehicle, name, x, true).tsv(vehicle == "artcar" ? artcar : table);
         std::ofstream(file) << wishbone_doc(vehicle, name, x, false).json();
         DoubleWishbone j(file);
         const auto v = values(x);
@@ -235,8 +271,10 @@ int main(int, char** argv) {
         const double rest = x.getSpringRestLength();
         if (rest != j.getSpringRestLength())
             throw std::runtime_error("spring free length differs");
+        // Steps of 0.025 m, or rest / 11 for a spring shorter than 0.275 m, so that every length is positive.
+        const double dl = std::min(0.025, rest / 11);
         for (int i = -10; i <= 10; i++)
-            sample(0, rest, rest + 0.025 * i, 0);
+            sample(0, rest, rest + dl * i, 0);
         auto* s = dynamic_cast<utils::SpringForce*>(x.getSpringForceFunctor().get());
         if (!s)
             throw std::runtime_error("unexpected spring functor");
@@ -254,6 +292,7 @@ int main(int, char** argv) {
             for (double vel : {-15.0, 15.0})
                 sample(1, x.getShockRestLength(), length, vel);
         }
+        initialized(x);
         variant++;
     };
     bmw::BMW_E90_DoubleWishbone b("rear", true);
@@ -270,8 +309,12 @@ int main(int, char** argv) {
     record("hmmwv", "HMMWV_DoubleWishboneFront", hf);
     record("hmmwv", "HMMWV_DoubleWishboneRear", hr);
     record("sedan", "Sedan_DoubleWishbone", s);
+    artcar::ARTcar_DoubleWishboneFront af("front");
+    artcar::ARTcar_DoubleWishboneRear ar("rear");
+    record("artcar", "ARTcar_DoubleWishboneFront", af);
+    record("artcar", "ARTcar_DoubleWishboneRear", ar);
     std::remove(file.c_str());
-    if (!table || !csv || !forces || !trip)
+    if (!table || !artcar || !csv || !forces || !trip || !bodies)
         throw std::runtime_error("failed to write the outputs");
 }
 CPP
@@ -279,6 +322,7 @@ models="$root/src/chrono_models/vehicle"
 "${CXX:-$compiler}" -std=c++17 -O0 -g0 -DNDEBUG -DEIGEN_DONT_PARALLELIZE -fno-access-control \
     -DCH_API_COMPILE_MODELS -I"$here" -I"$root/src" -I"$root/src/chrono_thirdparty/yaml-cpp/include" -I"$build" \
     -isystem "$eigen" "$tmp/reference.cpp" "$models/sedan/Sedan_DoubleWishbone.cpp" \
-    "$models/bmw/BMW_E90_DoubleWishbone.cpp" \
+    "$models/bmw/BMW_E90_DoubleWishbone.cpp" "$models/artcar/ARTcar_DoubleWishbone.cpp" \
+    "$models/generic/Generic_Chassis.cpp" "$root/src/chrono_vehicle/ChVehicle.cpp" \
     -L"$build/lib" -Wl,-rpath,"$build/lib" -lChrono_vehicle -lChrono_core -o "$tmp/reference"
 "$tmp/reference" "$out"
