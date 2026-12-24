@@ -1,0 +1,20 @@
+{
+	"material"	:
+	{
+		"_version_ChContinuumDruckerPrager"	: 0,
+		"_version_N6chrono3fea24ChContinuumElastoplasticE"	: 0,
+		"_version_ChContinuumElastic"	: 0,
+		"_version_ChContinuumMaterial"	: 0,
+		"m_density"	: 1800,
+		"m_E"	: 100,
+		"m_poisson"	: 0.2,
+		"m_rayl_damping_alpha"	: 0,
+		"m_rayl_damping_beta"	: 0,
+		"m_elastic_yield"	: 0.05,
+		"m_alpha"	: 0.3,
+		"m_dilatancy"	: 0.1,
+		"m_hardening_speed"	: 0,
+		"m_hardening_limit"	: 0.05,
+		"m_plastic_flow_rate"	: 1
+	}
+}

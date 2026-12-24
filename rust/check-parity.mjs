@@ -410,6 +410,18 @@ for (const line of milestones.split("\n").filter(line => line.startsWith("| ["))
                 /^[A-Za-z0-9_]*$/.test(fields[10]), "Invalid tracked visual row");
             continue;
         }
+        if (name === "sensor-image-ops") {
+            // Images with values that are not finite.
+            assert.ok(fields.every(x => x.trim() && (/^-?(nan|inf)$/.test(x) || Number.isFinite(Number(x)))), "Invalid image row");
+            continue;
+        }
+        if (name === "sensor-settings") {
+            // Class, case, step and state, the class:name of each filter, then the values of the getters.
+            const list = fields[8];
+            assert.ok(fields.filter((_, i) => i !== 8).every(x => x.trim() && Number.isFinite(Number(x))) &&
+                (list === "" || list.split(";").every(f => /^[A-Za-z0-9]+:[A-Za-z0-9() ]*$/.test(f))), "Invalid sensor state row");
+            continue;
+        }
         if (name === "sensor-graph") {
             // Class, filter, input and result; an update filter error (-4) carries its C++ text, \n for a line break.
             const [c, k, input, result, ...text] = fields;
@@ -2161,14 +2173,10 @@ const pendingAudits = new Set([
     "src/chrono/fea/ChBeamSectionShape.h",
     "src/chrono/fea/ChContactSurfaceMesh.h",
     "src/chrono/fea/ChContactSurfaceSegmentSet.h",
-    "src/chrono/fea/ChElementBase.h",
     "src/chrono/fea/ChLinkNodeFrame.h",
     "src/chrono/fea/ChLinkNodeSlopeFrame.h",
     "src/chrono/fea/ChLoaderPressure.h",
-    "src/chrono/fea/ChMaterialFEA.h",
     "src/chrono/fea/ChMesh.h",
-    "src/chrono/fea/ChNodeFEAxyz.h",
-    "src/chrono/fea/ChNodeFEAxyzrot.h",
     "src/chrono/fea/multiphysics/ChFEModelThermal.h",
     "src/chrono/fea/multiphysics/ChFEModelThermoDeformation.h",
     "src/chrono/physics/ChContactForcePhysicalSMC.h",

@@ -391,6 +391,26 @@ pub extern "C" fn wheeled_sync_relocate(x: f64, y: f64, yaw: f64) -> bool {
         .unwrap_or(false)
 }
 
+/// [WheeledVehicle::restart_from] with the flat values of [crate::wheeled::VehicleState::from_values], which the
+/// caller writes with `mesh_values(len)`. False, with the world and the train unchanged, without a vehicle, for `len`
+/// other than the length of the written values, values that do not form a state or a state that the vehicle refuses.
+#[no_mangle]
+pub extern "C" fn wheeled_sync_restart(len: usize) -> bool {
+    let Some(state) = DATA.with_borrow(|values| {
+        (values.len() == len)
+            .then(|| crate::wheeled::VehicleState::from_values(values))
+            .flatten()
+    }) else {
+        return false;
+    };
+    with_vehicle(|car| {
+        WORLD.with_borrow_mut(|world| {
+            TRAIN.with_borrow_mut(|train| car.restart_from(world, train, &state).is_some())
+        })
+    })
+    .unwrap_or(false)
+}
+
 /// `GetChassis()->SetAerodynamicDrag(cd, area, air_density)`: returns the
 /// index of the new chassis load, or -1, with the world unchanged, without a
 /// vehicle, for a value or a coefficient `½ cd area air_density` that is not
@@ -648,7 +668,8 @@ pub extern "C" fn wheeled_sync_wheelbase() -> f64 {
 /// Switch a property of the vehicle on (1) or off (0): `what` 0 brake
 /// locking, 1 chassis contact, 2 contact of the chassis with the wheels, 3
 /// wheel contact, 4 brake locking with the compiled quirks
-/// ([WheeledVehicle::enable_brake_locking_with]). Returns false, with the
+/// ([WheeledVehicle::enable_brake_locking_with]), 5 the brake torque of the
+/// last Update ([WheeledVehicle::set_brake_lag]). Returns false, with the
 /// scene unchanged, for invalid input.
 #[no_mangle]
 pub extern "C" fn wheeled_sync_switch(what: u32, state: u32) -> bool {
@@ -664,6 +685,7 @@ pub extern "C" fn wheeled_sync_switch(what: u32, state: u32) -> bool {
             2 => car.set_chassis_vehicle_collide(world, on),
             3 => car.set_wheel_collide(world, on),
             4 => car.enable_brake_locking_with(world, on, true),
+            5 => car.set_brake_lag(world, on),
             _ => None,
         })
     })

@@ -279,11 +279,12 @@ pub extern "C" fn system_num_threads() -> usize {
 }
 
 /// Compiled quirks of the system as bits: 1 is `CompiledQuirks::cached_weight`, 2 `CompiledQuirks::psor_mass_factor`,
-/// 4 `CompiledQuirks::raw_thread_counts`, 8 `CompiledQuirks::shaft_sleep_counts_bodies`.
+/// 4 `CompiledQuirks::raw_thread_counts`, 8 `CompiledQuirks::shaft_sleep_counts_bodies`,
+/// 16 `CompiledQuirks::revolute_spherical_jacobian`.
 /// Other bits are refused.
 #[no_mangle]
 pub extern "C" fn system_set_compiled_quirks(bits: u32) -> bool {
-    if bits > 15 {
+    if bits > 31 {
         return false;
     }
     let quirks = crate::physics::CompiledQuirks {
@@ -291,6 +292,7 @@ pub extern "C" fn system_set_compiled_quirks(bits: u32) -> bool {
         psor_mass_factor: bits & 2 != 0,
         raw_thread_counts: bits & 4 != 0,
         shaft_sleep_counts_bodies: bits & 8 != 0,
+        revolute_spherical_jacobian: bits & 16 != 0,
     };
     WORLD.with_borrow_mut(|world| world.set_compiled_quirks(quirks));
     true
@@ -466,8 +468,10 @@ mod constrained_hht;
 mod constraint_rows;
 mod contact_material;
 mod contact_solver;
+mod continuum;
 mod controller;
 mod convex_decomposition;
+mod conveyor;
 mod copter;
 mod coupled;
 mod coupling;
@@ -486,7 +490,11 @@ mod eigen_solver;
 mod element_load;
 mod emitter;
 mod explicit;
+mod external_dynamics;
+mod fea_contact;
+mod fea_link;
 mod fea_lu;
+mod fea_node;
 mod fea_step;
 mod fea_terrain;
 mod ffrf;
@@ -517,9 +525,11 @@ mod industrial_arm;
 mod integral;
 mod joint_links;
 mod joint_trajectory;
+mod kirchhoff;
 mod line_path;
 mod linear;
 mod links;
+mod load_hooks;
 mod loads;
 mod matrix;
 mod mbd_matrix;
@@ -540,6 +550,8 @@ mod nurbs;
 mod nurbs_surface;
 mod opensim;
 mod output;
+mod particle_cloud;
+mod particle_factory;
 mod path_view;
 mod physical_smc;
 mod physics_core;
@@ -627,6 +639,7 @@ mod precice;
 mod projected;
 mod semi;
 mod shell;
+mod shell_bst;
 mod thermal;
 mod three;
 mod torque_functors;

@@ -1,10 +1,13 @@
 //! Seeded rigid particle emission and event processing based on Chrono's
 //! particlefactory. A batch is integrated before testing detector crossings
 //! unless the separate box remover and rectangle processor are enabled.
+pub mod creator;
 pub mod event;
 pub mod flow;
+pub mod processor;
 pub mod random;
 pub mod shape;
+pub mod source;
 
 use crate::{
     kinematics::MovingFrame,

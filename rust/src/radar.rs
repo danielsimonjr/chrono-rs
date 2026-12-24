@@ -307,6 +307,31 @@ impl Radar {
         })
     }
 
+    /// Columns and rows of rays.
+    pub fn size(&self) -> (usize, usize) {
+        (self.width, self.height)
+    }
+
+    /// `GetHFOV` in radians.
+    pub fn h_fov(&self) -> f64 {
+        self.fov
+    }
+
+    /// `GetVFOV` in radians.
+    pub fn v_fov(&self) -> f64 {
+        self.vertical_fov
+    }
+
+    /// `GetMaxDistance` in metres.
+    pub fn far(&self) -> f64 {
+        self.far
+    }
+
+    /// `GetClipNear` in metres.
+    pub fn near(&self) -> f64 {
+        self.near
+    }
+
     /// The velocity of a return from a target with the world velocity
     /// `target` at the hit point, relative to the radar with the world velocity
     /// `velocity`. `body` holds the world velocity and the world spin of the

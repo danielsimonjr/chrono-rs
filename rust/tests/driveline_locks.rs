@@ -11,10 +11,11 @@ use chrono_rs::{
     wheeled::SuspensionSpec,
 };
 
-// Declared before the comparison. Chrono solves with 3000 Barzilai-Borwein iterations;
-// measured 1.1e-10 rad/s and 6.2e-8 N m (variant 3), natively and through Wasm.
-const SPEED: f64 = 1e-9;
-const TORQUE: f64 = 1e-6;
+// Declared before the comparison. Chrono solves with 3000 Barzilai-Borwein iterations, and so does
+// this replay (Solver::ChronoBb); measured 1.3e-12 rad/s and 2.2e-10 N m (variant 3), natively and
+// through Wasm.
+const SPEED: f64 = 1e-11;
+const TORQUE: f64 = 2e-9;
 const DT: f64 = 1e-3;
 
 fn data(path: &str) -> String {

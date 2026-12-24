@@ -1,0 +1,17 @@
+{
+	"material"	:
+	{
+		"_version_ChContinuumPlasticVonMises"	: 0,
+		"_version_N6chrono3fea24ChContinuumElastoplasticE"	: 0,
+		"_version_ChContinuumElastic"	: 0,
+		"_version_ChContinuumMaterial"	: 0,
+		"m_density"	: 2000,
+		"m_E"	: 150,
+		"m_poisson"	: 0.25,
+		"m_rayl_damping_alpha"	: 0,
+		"m_rayl_damping_beta"	: 0,
+		"m_elastic_yield"	: 0.01,
+		"m_plastic_yield"	: 0.02,
+		"m_plastic_flow_rate"	: 1
+	}
+}

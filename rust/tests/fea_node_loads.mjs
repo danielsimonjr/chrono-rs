@@ -105,5 +105,68 @@ assert.equal(raw.node_load_generalized(), 0);
 assert.equal(raw.node_bushing_init(), 0);
 assert.equal(raw.node_bushing_evaluate(1), 0);
 assert.equal(raw.node_bushing_evaluate(2), 0);
+// The accessors of the bushing classes: the law getters and setters, the application frames, the neutral wrench and
+// displacement of the generic law, the plastic deformation and SupportsCheckpoint.
+{
+    const zero3 = [0, 0, 0];
+    const origin = still(zero3, [1, 0, 0, 0]);
+    const identity = { position: zero3, rotation: [1, 0, 0, 0] };
+    const moved = still([0.5, -0.25, 0.125], [1, 0, 0, 0]);
+    assert.equal(loads.supportsCheckpoint(), true);
+    const s = loads.bushing("spherical", identity, origin, origin, { stiffness: [1, 2, 3], damping: zero3 });
+    assert.equal(s.supportsCheckpoint(), true);
+    assert.deepEqual([s.getStiffness(), s.getDamping()], [[1, 2, 3], zero3]);
+    const before = s.response(moved, origin).force;
+    s.setStiffness([2, 4, 6]);
+    assert.deepEqual(s.getStiffness(), [2, 4, 6]);
+    assert.deepEqual(s.response(moved, origin).force, before.map(x => 2 * x));
+    s.setDamping([0.5, 0.5, 0.5]);
+    assert.deepEqual(s.getDamping(), [0.5, 0.5, 0.5]);
+    assert.equal(s.getStiffnessMatrix()[7], 4);
+    assert.equal(s.getDampingMatrix()[14], 0.5);
+    assert.throws(() => s.setStiffnessMatrix(Array.from({ length: 36 }, () => 1)));
+    assert.throws(() => s.setDampingMatrix(Array.from({ length: 36 }, () => 1)));
+    assert.deepEqual(s.getStiffness(), [2, 4, 6]);
+    assert.deepEqual([s.getApplicationFrameA(), s.getApplicationFrameB()], [identity, identity]);
+    const shifted = { position: [0, 0.1, 0], rotation: [1, 0, 0, 0] };
+    s.setApplicationFrameA(shifted);
+    assert.deepEqual(s.getApplicationFrameA(), shifted);
+    s.setApplicationFrameB(shifted);
+    assert.deepEqual(s.getApplicationFrameB(), shifted);
+    assert.throws(() => s.setApplicationFrameA({ position: zero3, rotation: [2, 0, 0, 0] }));
+    assert.deepEqual(s.response(moved, origin).frameA.position, [0.5, -0.15, 0.125]);
+    assert.throws(() => s.setNeutralForce([1, 0, 0]));
+
+    const p = loads.bushing("plastic", identity, origin, origin, { stiffness: [1, 1, 1], damping: zero3, yield: [1, 1, 1] });
+    p.setYield([2, 2, 2]);
+    assert.deepEqual(p.getYield(), [2, 2, 2]);
+    assert.throws(() => p.setYield([-1, 1, 1]));
+    assert.deepEqual(p.getYield(), [2, 2, 2]);
+    p.evaluate(still([4, 0, 0], [1, 0, 0, 0]), origin);
+    assert.deepEqual(p.getPlasticDeformation(), [2, 0, 0]);
+
+    const m = loads.bushing("mate", identity, origin, origin, { stiffness: [1, 1, 1], damping: zero3,
+        rotationalStiffness: [3, 3, 3] });
+    m.setRotationalStiffness([4, 5, 6]);
+    assert.deepEqual(m.getRotationalStiffness(), [4, 5, 6]);
+    m.setRotationalDamping([0.1, 0.2, 0.3]);
+    assert.deepEqual(m.getRotationalDamping(), [0.1, 0.2, 0.3]);
+
+    const zero36 = Array(36).fill(0);
+    const g = loads.bushing("generic", identity, origin, origin, { stiffness: zero36, damping: zero36 });
+    g.setNeutralForce([1, 2, 3]);
+    g.setNeutralTorque([-1, 0, 0.5]);
+    g.setNeutralDisplacement(shifted);
+    assert.deepEqual([g.getNeutralForce(), g.getNeutralTorque(), g.neutralDisplacement()], [[1, 2, 3], [-1, 0, 0.5], shifted]);
+    // With zero matrices the wrench is minus the neutral wrench.
+    assert.deepEqual(g.response(moved, origin).force, [-1, -2, -3]);
+    const k = zero36.slice();
+    k[0] = 7;
+    g.setStiffnessMatrix(k);
+    assert.equal(g.getStiffnessMatrix()[0], 7);
+    g.setDampingMatrix(k);
+    assert.equal(g.getDampingMatrix()[0], 7);
+}
+
 assert.ok(raw.memory.buffer.byteLength < 96 * 2 ** 20);
 console.log(`fea_node_loads: ${rows.length} rows, largest error ${worst.toExponential(2)}`);

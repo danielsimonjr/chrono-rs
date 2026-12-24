@@ -128,5 +128,6 @@ pub(super) fn read(
         frame: a.world.frame,
         angle: None,
         torque_drive: false,
+        spindle: Default::default(),
     })
 }

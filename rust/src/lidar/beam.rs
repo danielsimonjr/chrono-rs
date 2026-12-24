@@ -60,19 +60,28 @@ impl Default for Beam {
 }
 
 impl Beam {
+    /// Whether [Self::offsets] takes this number of beams.
+    pub fn valid(&self, beams: usize) -> bool {
+        self.samples(beams).is_some()
+    }
+
+    // The samples of one beam, when the rays and returns fit [MAX_RAYS].
+    fn samples(&self, beams: usize) -> Option<usize> {
+        let side = self.sample_radius.checked_mul(2)?.checked_sub(1)?;
+        let samples = side.checked_mul(side)?;
+        let valid = beams > 0
+            && samples.checked_mul(beams)? <= MAX_RAYS
+            && self.mode.returns_per_beam().checked_mul(beams)? <= MAX_RAYS
+            && (0.0..=PI).contains(&self.horizontal)
+            && (0.0..=PI).contains(&self.vertical);
+        valid.then_some(samples)
+    }
+
     /// One reusable stencil of (azimuth, elevation) offsets in row-major order.
     /// Returns `None` if the rays of this number of beams exceed [MAX_RAYS].
     pub fn offsets(self, beams: usize) -> Option<Vec<(f64, f64)>> {
-        let side = self.sample_radius.checked_mul(2)?.checked_sub(1)?;
-        let samples = side.checked_mul(side)?;
-        if beams == 0
-            || samples.checked_mul(beams)? > MAX_RAYS
-            || self.mode.returns_per_beam().checked_mul(beams)? > MAX_RAYS
-            || !(0.0..=PI).contains(&self.horizontal)
-            || !(0.0..=PI).contains(&self.vertical)
-        {
-            return None;
-        }
+        let samples = self.samples(beams)?;
+        let side = 2 * self.sample_radius - 1;
         let mut offsets = Vec::new();
         offsets.try_reserve_exact(samples).ok()?;
         let center = (side / 2) as f64;

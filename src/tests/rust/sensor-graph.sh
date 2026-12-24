@@ -11,7 +11,7 @@
 #     input   0-17 in the order of BufferKind::ALL (R8 ... Tachometer), 18 none
 #     result  the output buffer kind, -1 null buffer, -2 incompatible buffer type, -3 incompatible sensor type,
 #             -4 another exception followed by its text (; for a comma, \n for a line break), -5 crash, -6 no buffer
-# and OUT/names.csv (see the end).
+# and OUT/names.csv, OUT/settings.csv and OUT/access.csv (see the end).
 set -euo pipefail
 build=$(realpath "${1:?Provide Chrono_core shared build directory}")
 mkdir -p "${2:?Provide output directory}"
@@ -364,6 +364,8 @@ for s in ChSensor ChOptixSensor ChCameraSensor ChPhysCameraSensor ChDepthCamera 
     sources+=("$sensor/sensors/$s.cpp")
 done
 for f in "${sources[@]}"; do
+    # One compiler for each processor: a source takes about 400 MB.
+    while [ "$(jobs -rp | wc -l)" -ge "$(nproc)" ]; do wait -n; done
     "$compiler" "${flags[@]}" -DCH_API_COMPILE_SENSOR -c "$f" -o "$out/obj/$(basename "$f" .cpp).o" &
 done
 wait
@@ -391,3 +393,331 @@ int main() {
 CPP
 "$compiler" "${flags[@]}" -DCH_API_COMPILE_SENSOR "$out/names.cpp" "$sensor/utils/ChSensorUtils.cpp" -ldl -o "$out/names"
 "$out/names" > "$out/names.csv"
+# The state of the ray-traced sensors after their constructors and setters. Rows of OUT/settings.csv:
+#   class,case,step,width,height,rate,lag,window,filters,values...    width and height of ChOptixSensor (the rays), the
+#                                                                     class:name of the filters of the constructor joined
+#                                                                     with ; (this build keeps an empty default name)
+#   camera values   hFOV,lens,a0-a8,k1-k3,denoiser,GI,integrator,gamma,sample factor,fog,intrinsic matrix (9)
+#   physics-based   the camera values, then f-number,exposure time,ISO,focal length,focus distance,sensor width,pixel
+#                   size,light,defocus gain,defocus bias,vignetting gain,aggregator gain,response gains (3),biases (3),
+#                   gamma,curve,dark currents (3),noise gains (3),read noises (3),seed
+#   depth           hFOV,lens,a0-a8,maximum depth; normal and segmentation without the depth
+#   lidar           hFOV,max angle,min angle,max distance,clip near,shape,radius,horizontal and vertical divergence,
+#                   return mode,dual flag
+#   radar           hFOV,vFOV,max distance,clip near,translational velocity (3),angular velocity (3)
+#   Vulkan camera   (class 12, width and height of ChVulkanSensor) hFOV,gamma,sample factor
+# Case 9 of the camera inverts random radial coefficients.
+cat > "$out/settings.cpp" <<'CPP'
+#include <cxxabi.h>
+#include <cstdio>
+#include <random>
+#include <typeinfo>
+#include "chrono/physics/ChBody.h"
+#include "chrono/physics/ChSystemNSC.h"
+#include "chrono_sensor/filters/ChFilterAccess.h"
+#include "chrono_sensor/sensors/ChCameraSensor.h"
+#include "chrono_sensor/sensors/ChDepthCamera.h"
+#include "chrono_sensor/sensors/ChLidarSensor.h"
+#include "chrono_sensor/sensors/ChNormalCamera.h"
+#include "chrono_sensor/sensors/ChPhysCameraSensor.h"
+#include "chrono_sensor/sensors/ChRadarSensor.h"
+#include "chrono_sensor/sensors/ChSegmentationCamera.h"
+#include "chrono_sensor/sensors/ChVulkanCameraSensor.h"
+using namespace chrono;
+using namespace chrono::sensor;
+using Lens = CameraLensModelType;
+static void put(double v) { std::printf(",%.17g", v); }
+template <class V> static void put3(const V& v) { put(v.x()); put(v.y()); put(v.z()); }
+static void lens(const LensParams& p) {
+    for (float a : {p.a0, p.a1, p.a2, p.a3, p.a4, p.a5, p.a6, p.a7, p.a8}) put(a);
+}
+static std::string kind(ChFilter& f) {
+    if (dynamic_cast<ChFilterDepthAccess*>(&f)) return "Depth";
+    if (dynamic_cast<ChFilterNormalAccess*>(&f)) return "Normal";
+    int status = 0;
+    char* full = abi::__cxa_demangle(typeid(f).name(), nullptr, nullptr, &status);
+    std::string name = full;
+    std::free(full);
+    return name.substr(name.rfind(':') + 1);
+}
+template <class S> static void base(int c, int n, int step, S& s) {
+    std::printf("%d,%d,%d,%u,%u,%.17g,%.17g,%.17g,", c, n, step, s.GetWidth(), s.GetHeight(), s.GetUpdateRate(),
+                s.GetLag(), s.GetCollectionWindow());
+    const char* sep = "";
+    for (auto& f : s.GetFilterList()) {
+        std::printf("%s%s:%s", sep, kind(*f).c_str(), f->Name().c_str());
+        sep = ";";
+    }
+}
+template <class C> static void camera_values(C& s) {
+    put(s.GetHFOV());
+    put((int)s.GetLensModelType());
+    lens(s.GetLensParameters());
+    put3(s.GetCameraDistortionCoefficients());
+    put(s.GetUseDenoiser());
+    put(s.GetUseGI());
+    put((int)s.GetIntegrator());
+    put(s.GetGamma());
+    put(s.GetSampleFactor());
+    put(s.GetUseFog());
+    auto k = s.GetCameraIntrinsicMatrix();
+    for (int i = 0; i < 9; i++) put(k(i / 3, i % 3));
+}
+static void show(int n, int step, ChCameraSensor& s) {
+    base(5, n, step, s);
+    camera_values(s);
+    std::puts("");
+}
+static void show(int n, int step, ChPhysCameraSensor& s) {
+    base(6, n, step, s);
+    camera_values(s);
+    for (float v : {s.GetApertureNum(), s.GetExpsrTime(), s.GetISO(), s.GetFocalLength(), s.GetFocusDistance(),
+                    s.GetSensorWidth(), s.GetPixelSize(), s.GetMaxSceneLightAmount()}) put(v);
+    auto g = s.GetGainParams();
+    for (float v : {g.defocus_gain, g.defocus_bias, g.vignetting_gain, g.aggregator_gain, g.expsr2dv_gains.x,
+                    g.expsr2dv_gains.y, g.expsr2dv_gains.z, g.expsr2dv_biases.x, g.expsr2dv_biases.y,
+                    g.expsr2dv_biases.z, g.expsr2dv_gamma}) put(v);
+    put(g.expsr2dv_crf_type);
+    auto m = s.GetNoiseParams();
+    for (auto v : {m.dark_currents, m.noise_gains, m.STD_reads}) { put(v.x); put(v.y); put(v.z); }
+    put(m.FPN_rng_seed);
+    std::puts("");
+}
+static void show(int n, int step, ChDepthCamera& s) {
+    base(7, n, step, s);
+    put(s.GetHFOV()); put((int)s.GetLensModelType()); lens(s.GetLensParameters()); put(s.GetMaxDepth());
+    std::puts("");
+}
+template <class C> static void show_plain(int c, int n, int step, C& s) {
+    base(c, n, step, s);
+    put(s.GetHFOV()); put((int)s.GetLensModelType()); lens(s.GetLensParameters());
+    std::puts("");
+}
+static void show(int n, int step, ChLidarSensor& s) {
+    base(10, n, step, s);
+    for (float v : {s.GetHFOV(), s.GetMaxVertAngle(), s.GetMinVertAngle(), s.GetMaxDistance(), s.GetClipNear()}) put(v);
+    put((int)s.GetBeamShape()); put(s.GetSampleRadius()); put(s.GetHorizDivAngle()); put(s.GetVertDivAngle());
+    put((int)s.GetReturnMode()); put(s.DualReturnFlag());
+    std::puts("");
+}
+static void show(int n, int step, ChRadarSensor& s) {
+    base(11, n, step, s);
+    for (float v : {s.GetHFOV(), s.GetVFOV(), s.GetMaxDistance(), s.GetClipNear()}) put(v);
+    put3(s.GetTranslationalVelocity()); put3(s.GetAngularVelocity());
+    std::puts("");
+}
+static void show(int n, int step, ChVulkanCameraSensor& s) {
+    base(12, n, step, s);
+    put(s.GetHFOV()); put(s.GetGamma()); put(s.GetSampleFactor());
+    std::puts("");
+}
+int main() {
+    ChSystemNSC sys;  // the constructors read its time
+    auto b = chrono_types::make_shared<ChBody>();
+    sys.AddBody(b);
+    b->SetRot(QuatFromAngleX(0.4) * QuatFromAngleZ(-1.1));
+    b->SetPosDt(ChVector3d(1.5, -2.25, 0.125));
+    b->SetAngVelParent(ChVector3d(0.5, -0.75, 2));
+    ChFrame<double> f;
+    const ChVector3f k(0.08f, -0.02f, 0.004f);
+    {
+        ChCameraSensor a(b, 30.f, f, 64, 48, 1.408f);
+        show(0, 0, a);
+        ChCameraSensor s(b, 12.5f, f, 80, 45, 0.9f, 3, Lens::FOV_LENS, true, true, Integrator::PATH, 1.5f, true);
+        show(1, 0, s);
+        s.SetRadialLensParameters(k); show(1, 1, s);  // the lens type stays
+        s.SetLensModelType(Lens::RADIAL); show(1, 2, s);
+        s.SetGamma(2.4f); show(1, 3, s);
+        s.SetSampleFactor(2); show(1, 4, s);
+        s.SetUseFog(false); show(1, 5, s);
+        s.SetLensModelType(Lens::PINHOLE); show(1, 6, s);  // the coefficients stay
+        ChCameraSensor r(b, 10.f, f, 4, 3, 1.f);
+        std::minstd_rand e(7);
+        std::uniform_real_distribution<float> u(-1.f, 1.f);
+        for (int i = 0; i < 60; i++) {
+            float x = u(e), y = u(e), z = u(e);
+            float scale = i % 3 == 0 ? 1.f : i % 3 == 1 ? 0.1f : 0.01f;
+            r.SetRadialLensParameters(ChVector3f(scale * x, scale * y, scale * z));
+            show(9, i, r);
+        }
+    }
+    {
+        ChPhysCameraSensor a(b, 20.f, f, 64, 48);
+        show(0, 0, a);
+        ChPhysCameraSensor s(b, 4.f, f, 80, 45, Lens::RADIAL, 2, true, true, true, true, true, true, true,
+                             Integrator::PATH, 1.25f, true, true);
+        show(1, 0, s);
+        s.SetRadialLensParameters(k); show(1, 1, s);
+        s.SetCtrlParameters(2.8f, 0.01f, 400.f, 0.02f, 5.f); show(1, 2, s);
+        PhysCameraGainParams g = {};
+        g.defocus_gain = 3.f; g.defocus_bias = 0.5f; g.vignetting_gain = 1.5f; g.aggregator_gain = 2e7f;
+        g.expsr2dv_gamma = 0.8f; g.expsr2dv_crf_type = 0;
+        g.expsr2dv_gains = {1.f, 1.5f, 2.f}; g.expsr2dv_biases = {0.1f, 0.2f, 0.3f};
+        PhysCameraNoiseParams m = {};
+        m.dark_currents = {1.f, 2.f, 3.f}; m.noise_gains = {0.1f, 0.2f, 0.3f}; m.STD_reads = {0.5f, 0.6f, 0.7f};
+        m.FPN_rng_seed = 99;
+        s.SetModelParameters(0.02f, 4e-6f, 300.f, ChVector3f(0.5f, 0.6f, 0.7f), g, m); show(1, 3, s);
+        s.SetCtrlParameters(1.4f, 1.f, 100.f, 0.03f, 2.f); show(1, 4, s);  // the window is one period at most
+        // Every filter switch alone, for the filter list.
+        for (int i = 0; i < 5; i++) {
+            ChPhysCameraSensor one(b, 10.f, f, 8, 6, Lens::FOV_LENS, 1, false, false, i == 0, i == 1, i == 2, i == 3,
+                                   i == 4);
+            show(2 + i, 0, one);
+        }
+    }
+    {
+        ChDepthCamera a(b, 30.f, f, 64, 48, 1.408f);
+        show(0, 0, a);
+        ChDepthCamera s(b, 5.f, f, 40, 30, 0.9f, 25.f, Lens::RADIAL);
+        show(1, 0, s);
+        s.SetRadialLensParameters(k); show(1, 1, s);
+        s.SetMaxDepth(12.5f); show(1, 2, s);
+    }
+    {
+        ChNormalCamera a(b, 30.f, f, 64, 48, 1.408f);
+        show_plain(8, 0, 0, a);
+        ChNormalCamera s(b, 5.f, f, 40, 30, 0.9f, Lens::FOV_LENS);
+        s.SetRadialLensParameters(k); show_plain(8, 1, 0, s);
+        ChSegmentationCamera c(b, 30.f, f, 64, 48, 1.408f);
+        show_plain(9, 0, 0, c);
+        ChSegmentationCamera d(b, 5.f, f, 40, 30, 0.9f, Lens::RADIAL);
+        d.SetRadialLensParameters(k); show_plain(9, 1, 0, d);
+    }
+    {
+        ChLidarSensor a(b, 5.f, f, 90, 30, 6.2831855f, 0.2618f, -0.2618f, 100.f);
+        show(0, 0, a);
+        for (int i = 0; i < 5; i++) {
+            ChLidarSensor s(b, 10.f, f, 8 + i, 4, 1.5f, 0.3f, -0.1f, 40.f,
+                            i % 2 ? LidarBeamShape::ELLIPTICAL : LidarBeamShape::RECTANGULAR, 1 + i, 0.002f, 0.004f,
+                            (LidarReturnMode)i, 0.05f);
+            show(1 + i, 0, s);
+        }
+    }
+    {
+        ChRadarSensor a(b, 5.f, f, 100, 50, 2.f, 0.5f, 100.f);
+        show(0, 0, a);
+        ChRadarSensor s(b, 7.f, f, 16, 9, 1.25f, 0.4f, 60.f, 0.25f);
+        show(1, 0, s);
+    }
+    {
+        ChVulkanCameraSensor a(b, 30.f, f, 64, 48, 1.408f);
+        show(0, 0, a);
+        ChVulkanCameraSensor s(b, 12.5f, f, 80, 45, 0.9f, 3, 1.5f);
+        show(1, 0, s);
+        s.SetHFOV(1.2f); show(1, 1, s);
+        s.SetGamma(2.4f); show(1, 2, s);
+        s.SetSampleFactor(2); show(1, 3, s);
+    }
+}
+CPP
+"$compiler" "${flags[@]}" -DCH_API_COMPILE_SENSOR "$out/settings.cpp" "$sensor"/sensors/ChVulkan{,Camera}Sensor.cpp "$out"/obj/*.o -L"$build/lib" -lChrono_core \
+    -Wl,--unresolved-symbols=ignore-all -Wl,-rpath,"$build/lib" -o "$out/settings"
+"$out/settings" > "$out/settings.csv"
+# ChFilterAccess of the eleven buffer types of the ray-traced sensors, on a camera of 10 Hz. Rows of OUT/access.csv:
+#   0,case,kind,lag,window                      a new sensor and filter; kind as BufferKind::ALL
+#   1,case,width,height,launched,stamp,returns,dual,invalid,clusters    Apply on a buffer whose bytes all are
+#                                               launched; cluster i holds launched + i in each of its 7 values
+#   2,case,lag                                  SetLag between two launches
+#   3,case,time,width,height,launched,stamp,returns,dual,invalid,clusters,first byte,last byte    GetBuffer; the last
+#                                               byte belongs to element width * height; zeros before the first delivery
+cat > "$out/access.cpp" <<'CPP'
+#include <cstdio>
+#include <cstring>
+#include "chrono/physics/ChBody.h"
+#include "chrono/physics/ChSystemNSC.h"
+#include "chrono_sensor/filters/ChFilterAccess.h"
+#include "chrono_sensor/sensors/ChCameraSensor.h"
+using namespace chrono;
+using namespace chrono::sensor;
+static int number = 0;
+// The metadata: nothing for images, the counts of a lidar buffer, the counts and clusters of a radar buffer.
+template <class B> void fill(SensorBufferT<B>&, unsigned) {}
+template <class B> void fill(LidarBufferT<B>& b, unsigned n) {
+    b.Dual_return = number % 2;
+    b.Beam_return_count = 3 + n % 4;
+}
+template <class B> void fill(RadarBufferT<B>& b, unsigned n) {
+    b.Beam_return_count = 2 + n % 5;
+    b.invalid_returns = n;
+    b.Num_clusters = n % 3;
+    b.centroids.clear(); b.avg_velocity.clear(); b.amplitudes.clear();
+    for (int i = 0; i < b.Num_clusters; i++) {
+        float v = float(n + i);
+        b.centroids.push_back({v, v, v});
+        b.avg_velocity.push_back({v, v, v});
+        b.amplitudes.push_back(v);
+    }
+}
+template <class B> void meta(const SensorBufferT<B>&) { std::printf(",0,0,0,0"); }
+template <class B> void meta(const LidarBufferT<B>& b) { std::printf(",%u,%d,0,0", b.Beam_return_count, (int)b.Dual_return); }
+template <class B> void meta(const RadarBufferT<B>& b) {
+    std::printf(",%d,0,%d,%d", b.Beam_return_count, b.invalid_returns, b.Num_clusters);
+}
+template <class Buffer, class User, class Pixel> void run(ChSystem& sys, std::shared_ptr<ChBody> body, int kind) {
+    const float lags[] = {0.f, 0.25f, 0.1f, 0.3f};
+    const float windows[] = {0.f, 0.f, 0.05f, 0.f};
+    for (int c = 0; c < 4; c++, number++) {
+        sys.SetChTime(0);
+        auto sensor = chrono_types::make_shared<ChCameraSensor>(body, 10.f, ChFrame<double>(), 4, 2, 1.f);
+        sensor->SetLag(lags[c]);
+        sensor->SetCollectionWindow(windows[c]);
+        auto in = chrono_types::make_shared<Buffer>();
+        in->Buffer = std::shared_ptr<Pixel[]>(new Pixel[32]);
+        std::shared_ptr<SensorBuffer> buffer = in;
+        ChFilterAccess<Buffer, User> filter;
+        filter.Initialize(sensor, buffer);
+        std::printf("0,%d,%d,%.9g,%.9g\n", number, kind, lags[c], windows[c]);
+        for (unsigned n = 1; n <= 9; n++) {
+            double t = 0.1 * n;
+            sys.SetChTime(t);
+            in->Width = 4;
+            in->Height = 2 + n % 2;
+            in->LaunchedCount = n;
+            in->TimeStamp = (float)t;
+            std::memset((void*)in->Buffer.get(), n, 32 * sizeof(Pixel));
+            fill(*in, n);
+            std::printf("1,%d,%u,%u,%u,%.9g", number, in->Width, in->Height, n, in->TimeStamp);
+            meta(*in);
+            std::printf("\n");
+            filter.Apply();
+            if (c == 3 && n == 4) {
+                sensor->SetLag(0.12f);
+                std::printf("2,%d,%.9g\n", number, 0.12f);
+            }
+            // At the launch, between two launches and at the exact end of the lag. The case 2 reads only once in a while,
+            // so its queue drops buffers.
+            for (double r : {t, t + 0.05, (double)(in->TimeStamp + sensor->GetLag())}) {
+                if (r >= t + 0.1 || (c == 2 && n % 4))
+                    continue;
+                sys.SetChTime(r);
+                auto user = filter.GetBuffer();
+                std::printf("3,%d,%.17g,%u,%u,%u,%.9g", number, r, user->Width, user->Height, user->LaunchedCount,
+                            user->TimeStamp);
+                meta(*user);
+                const auto* bytes = reinterpret_cast<const unsigned char*>(user->Buffer.get());
+                const size_t size = user->Width * user->Height * sizeof(Pixel);
+                std::printf(",%d,%d\n", size ? bytes[0] : 0, size ? bytes[size - 1] : 0);
+            }
+        }
+    }
+}
+int main() {
+    ChSystemNSC sys;
+    auto body = chrono_types::make_shared<ChBody>();
+    sys.AddBody(body);
+    run<SensorHostR8Buffer, UserR8BufferPtr, char>(sys, body, 0);
+    run<SensorHostRGBA8Buffer, UserRGBA8BufferPtr, PixelRGBA8>(sys, body, 1);
+    run<SensorHostRGBA16Buffer, UserRGBA16BufferPtr, PixelRGBA16>(sys, body, 2);
+    run<SensorHostRGBDHalf4Buffer, UserRGBDHalf4BufferPtr, PixelRGBDHalf4>(sys, body, 3);
+    run<SensorHostSemanticBuffer, UserSemanticBufferPtr, PixelSemantic>(sys, body, 5);
+    run<SensorHostDepthBuffer, UserDepthBufferPtr, PixelDepth>(sys, body, 6);
+    run<SensorHostNormalBuffer, UserNormalBufferPtr, PixelNormal>(sys, body, 8);
+    run<SensorHostDIBuffer, UserDIBufferPtr, PixelDI>(sys, body, 9);
+    run<SensorHostXYZIBuffer, UserXYZIBufferPtr, PixelXYZI>(sys, body, 10);
+    run<SensorHostRadarBuffer, UserRadarBufferPtr, RadarReturn>(sys, body, 11);
+    run<SensorHostRadarXYZBuffer, UserRadarXYZBufferPtr, RadarXYZReturn>(sys, body, 12);
+}
+CPP
+"$compiler" "${flags[@]}" "$out/access.cpp" "$out"/obj/*.o -L"$build/lib" -lChrono_core \
+    -Wl,--unresolved-symbols=ignore-all -Wl,-rpath,"$build/lib" -o "$out/access"
+"$out/access" > "$out/access.csv"

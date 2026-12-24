@@ -1,52 +1,54 @@
 //! The JSON HMMWV stepped by WheeledVehicle::Synchronize and Advance against the
-//! compiled vehicle (src/tests/rust/wheeled-sync.sh, wheeled-sync.csv, variant 0:
-//! the ChVehicle solver, Barzilai-Borwein with 150 iterations), 2.6 s in steps of 1 ms.
+//! compiled vehicle (src/tests/rust/wheeled-sync.sh, wheeled-sync.csv and
+//! wheeled-sync-state.csv, variant 0: the ChVehicle solver, Barzilai-Borwein with
+//! 150 iterations), 2.6 s in steps of 1 ms.
 //!
 //! The driver inputs read the time as ChSystem::GetChTime gives it, a sum of
 //! steps: i * 1e-3 crosses 2.2 s one step before that sum and cut the
 //! throttle one step early.
 //!
-//! The two runs differ by more than rounding from the settling on: before
-//! 0.4 s the chassis position differs by 2.4e-5 m, where the compiled vehicle
-//! with 150 and with 2000 solver iterations differs by 4e-7 m; with 2000
-//! iterations on both sides the difference stays 2.4e-5 m (9.2e-8 m after
-//! 20 steps). The error grows
-//! once the vehicle steers (from 0.4 s). The tolerances are declared per phase:
-//! - until 0.4 s (settling, throttle onset): position and rotation 1e-4,
-//!   speed 1e-3 m/s, spindle omegas 1e-2 rad/s, shaft speeds 2e-2 rad/s,
-//!   output torque 3 N·m (measured: 2.4e-5, 2.2e-5, 2.9e-4, 2.6e-3, 4.5e-3,
-//!   2.05; this bound was 2 before the driver time became a sum of steps,
-//!   a change of the inputs of about 1e-15 s that moved this torque by
-//!   1.3 N·m, so the bound was loosened to the measured value);
-//! - over the whole run: x and y 0.03 m, z 1e-3 m, rotation 4e-3, speed
-//!   0.04 m/s, spindle omegas 1.5 rad/s, shaft speeds 0.5 rad/s, output
-//!   torque 500 N·m (measured: 0.022, 2.7e-4, 1.7e-3, 0.027, 1.07, 0.37, 336).
-//! - the gear on every row and the step of the upshift within 10 steps
-//!   (measured 3; the compiled vehicle itself shifts 144 steps earlier with
-//!   2000 iterations, variant 1).
-//! - the vehicle mass to 1e-12 relative.
+//! The steering link of the Pitman arm hangs on a ChLinkRevoluteSpherical,
+//! whose compiled plane row is not the derivative of its constraint
+//! (ChLinkRevoluteSpherical.cpp:225); the scene loads the compiled row
+//! ([CompiledQuirks::revolute_spherical_jacobian]). Without contacts the
+//! compiled ChLinkLockBrake applies the torque of the Update that ended the
+//! previous step (ChLinkLockBrake.cpp:59, ChSystem.cpp:1660-1670); the scene
+//! gives the brakes that lag ([WheeledVehicle::set_brake_lag]).
 //!
-//! At the end of the steering manoeuvre (rows 1660 to 1700) a wheel unloads
-//! and the spindle omegas swing by 2 rad/s within 20 steps; this run is
-//! 1.07 rad/s off on row 1660. The Wasm run, whose libm rounds differently,
-//! differs from this one by 1.16 rad/s on row 1700 and skips the whole-run
-//! omega and shaft speed bounds on that row (wheeled_sync.mjs).
+//! Two comparisons:
+//! - a free run over the settling and the throttle onset, until steering starts
+//!   at 0.4 s: position and rotation 1e-4, speed 1e-3 m/s, spindle omegas 1e-2
+//!   rad/s, shaft speeds 2e-2 rad/s, output torque 3 N·m, the gear on every row
+//!   and the vehicle mass to 1e-12 relative;
+//! - a restarted replay: from the compiled state of each row (every body,
+//!   shaft, tire history, the brake commands, the transmission, the throttle of
+//!   the last Synchronize and the steering setpoint,
+//!   [WheeledVehicle::restart_from])
+//!   over the next 20 steps, against the next row (tolerances at
+//!   [RESTARTED]). A free run beyond 0.4 s measures the solver noise of the
+//!   150 sweeps more than the vehicle: the compiled vehicle itself moves by
+//!   1.18 m/s in the speed between 150 and 2000 sweeps.
 //!
-//! The ingear shaft gains 0.033 rad/s per step at the upshift, so the speed
-//! error of the drift moves the shift by 3 steps. The 200 steps after the
-//! compiled shift are compared in a run that shifts on the compiled step
-//! (`the_shift_transient_matches_on_the_compiled_shift_step`).
+//! The 150 sweeps stop far from convergence (relative residual 3e-3), so the
+//! restarted steps keep the noise of the solver: from rest, one step differs by
+//! 1.3e-3 m/s in the body velocities, where both sides with 4096 sweeps differ by
+//! 3.7e-5 m/s. That remainder is a geometry difference of 1e-9 m: the vehicle
+//! file gives the steering frame as the quaternion (0.98699637, 0, 0.16074256,
+//! 0), of norm 1 + 4e-9, which the compiled ChFrame uses as it is and the port
+//! normalizes, so the compiled steering link and Pitman arm lie 1.3e-9 m and
+//! 2.5e-9 m from the joints of the port, which pull them back at 1e-6 m/s.
 use chrono_rs::{
+    brake::{brake_lagged_command, brake_state},
     coupled::Couplings,
-    joints::Solver,
+    joints::{Joint, Solver},
     math::{Frame, Quat, Vec3},
-    physics::{BbContactSettings, System},
+    physics::{BbContactSettings, CompiledQuirks, System},
     powertrain::ShaftPowertrainSpec,
-    shaft::checkpoint::Train,
+    shaft::{checkpoint::Train, SetpointState},
     terrain::Terrain,
     vehicle_core::DriverCommands,
     wheel::TMeasyTire,
-    wheeled::{VehicleSpec, WheeledVehicle},
+    wheeled::{BodyMotion, TireHistory, VehicleSpec, VehicleState, WheeledVehicle},
 };
 use std::collections::BTreeMap;
 
@@ -99,6 +101,10 @@ fn scene(iterations: usize) -> Scene {
         ..Default::default()
     }));
     assert!(world.set_max_penetration_recovery_speed(Some(0.6)));
+    world.set_compiled_quirks(CompiledQuirks {
+        revolute_spherical_jacobian: true,
+        ..Default::default()
+    });
     *world.wheel_terrain_mut() = Terrain::flat(0., f64::from(0.9_f32)).unwrap();
     let mut train = Train::default();
     let mut links = Couplings::default();
@@ -110,6 +116,9 @@ fn scene(iterations: usize) -> Scene {
         0.,
     )
     .unwrap();
+    // No contacts: the brakes apply the torque of the last Update, the command
+    // of the previous step.
+    car.set_brake_lag(&mut world, true).unwrap();
     let tire = TMeasyTire::from_json(&data("tire/HMMWV_TMeasyTire")).unwrap();
     for &wheel in &car.car.wheels {
         world.fit_tmeasy(wheel, tire).unwrap();
@@ -236,31 +245,25 @@ fn reference() -> Vec<Vec<f64>> {
         .collect()
 }
 
-/// Tolerance of each column after step and time, for the start or the whole run.
-fn tolerance(column: usize, start: bool) -> Option<f64> {
-    Some(match (column, start) {
-        (2..=4, true) | (5..=8, true) => 1e-4,
-        (2 | 3, false) => 0.03,
-        (4, false) => 1e-3,
-        (5..=8, false) => 4e-3,
-        (9, true) => 1e-3,
-        (9, false) => 0.04,
-        (10..=13, true) => 1e-2,
-        (10..=13, false) => 1.5,
-        (15..=17, true) => 2e-2,
-        (15..=17, false) => 0.5,
-        (18, true) => 3.,
-        (18, false) => 500.,
+/// Tolerance of each column after step and time in the free run until
+/// [START]; None for the columns compared exactly.
+fn tolerance(column: usize) -> Option<f64> {
+    Some(match column {
+        2..=8 => 1e-4,
+        9 => 1e-3,
+        10..=13 => 1e-2,
+        15..=17 => 2e-2,
+        18 => 3.,
         _ => return None,
     })
 }
 
 #[test]
-fn replay_matches_the_compiled_vehicle() {
+fn replay_matches_the_compiled_vehicle_until_steering() {
     let cpp = reference();
-    let rust = run(true, STEPS, None);
     assert_eq!(cpp.len(), STEPS / 20 + 1);
-    assert_eq!(rust.len(), cpp.len());
+    let rust = run(true, START, None);
+    assert_eq!(rust.len(), START / 20 + 1);
     let mut worst = [0f64; 20];
     for (r, c) in rust.iter().zip(&cpp) {
         assert_eq!(r[0], c[0]);
@@ -272,39 +275,22 @@ fn replay_matches_the_compiled_vehicle() {
             r[19],
             c[19]
         );
-        assert!(
-            (r[20] - c[20]).abs() <= 10.,
-            "shift step {} {}",
-            r[20],
-            c[20]
-        );
-        let after_shift = c[20] >= 0. && c[0] > c[20] && c[0] <= c[20] + 200.;
+        assert_eq!((r[20], c[20]), (-1., -1.));
         for column in 2..19 {
             let error = (r[column] - c[column]).abs();
-            if after_shift && (10..=18).contains(&column) {
-                continue;
-            }
             worst[column] = worst[column].max(error);
-            for start in [true, false] {
-                if start && c[0] > START as f64 {
-                    continue;
-                }
-                if let Some(limit) = tolerance(column, start) {
-                    assert!(
-                        error <= limit,
-                        "column {column} at step {}: {} vs {}",
-                        c[0],
-                        r[column],
-                        c[column]
-                    );
-                }
+            if let Some(limit) = tolerance(column) {
+                assert!(
+                    error <= limit,
+                    "column {column} at step {}: {} vs {}",
+                    c[0],
+                    r[column],
+                    c[column]
+                );
             }
         }
     }
-    // The run must reach second gear, so that the gear column can fail.
-    assert_eq!(cpp.last().unwrap()[14], 2.);
-    assert!(cpp.last().unwrap()[20] > 1000.);
-    eprintln!("largest errors by column: {worst:?}");
+    eprintln!("free run until 0.4 s: largest errors by column {worst:?}");
 }
 
 #[test]
@@ -444,3 +430,506 @@ fn tire_sources_use_the_portable_hypot() {
         assert!(!text.contains(".hypot("), "{path} calls f64::hypot");
     }
 }
+
+/// One row of wheeled-sync-state.csv: the state of the compiled vehicle before
+/// the Synchronize of `step`.
+struct State {
+    step: usize,
+    time: f64,
+    /// Time of the last Synchronize (`last_x` of the steering setpoint).
+    last_sync: f64,
+    /// `Y` and `Y_dx` of the steering ChFunctionSetpoint (rad, rad/s).
+    setpoint: [f64; 2],
+    gear: i32,
+    shift_time: f64,
+    torque: f64,
+    /// Throttle of the last Synchronize.
+    throttle: f64,
+    /// COM position, rotation, COM velocity and angular velocity in world axes.
+    bodies: Vec<[f64; 13]>,
+    /// Angle and speed.
+    shafts: Vec<[f64; 2]>,
+    /// Bristles brx, bry, then force and moment of the last Advance in contact axes.
+    tires: Vec<[f64; 8]>,
+    /// Brake torque of the last Synchronize (N m), FL FR RL RR.
+    brakes: Vec<f64>,
+}
+
+/// The masses of the moving bodies, the shaft inertias and the state rows.
+fn states() -> (Vec<f64>, Vec<f64>, Vec<State>) {
+    let mut rows = include_str!("wheeled-sync-state.csv").lines().map(|l| {
+        l.split(',')
+            .map(|v| v.parse::<f64>().unwrap())
+            .collect::<Vec<_>>()
+    });
+    let head = rows.next().unwrap();
+    assert_eq!(head[..2], [0., -1.]);
+    let (nb, ns, nt) = (head[2] as usize, head[3] as usize, head[4] as usize);
+    let masses = head[5..5 + nb].to_vec();
+    let inertias = head[5 + nb..5 + nb + ns].to_vec();
+    let states = rows
+        .map(|r| {
+            assert_eq!(r.len(), 11 + 13 * nb + 2 * ns + 9 * nt);
+            let mut at = 11;
+            let mut take = |n: usize| {
+                let v = r[at..at + n].to_vec();
+                at += n;
+                v
+            };
+            let bodies = (0..nb).map(|_| take(13).try_into().unwrap()).collect();
+            let shafts = (0..ns).map(|_| take(2).try_into().unwrap()).collect();
+            let tires = (0..nt).map(|_| take(8).try_into().unwrap()).collect();
+            let brakes = take(nt);
+            State {
+                step: r[1] as usize,
+                time: r[2],
+                last_sync: r[3],
+                setpoint: [r[4], r[5]],
+                gear: r[6] as i32,
+                shift_time: r[7],
+                torque: r[8],
+                throttle: r[9],
+                bodies,
+                shafts,
+                tires,
+                brakes,
+            }
+        })
+        .collect();
+    (masses, inertias, states)
+}
+
+/// The Rust body of each compiled body: the same mass and the same position
+/// after Initialize.
+fn body_map(s: &Scene, masses: &[f64], first: &State) -> Vec<usize> {
+    let bodies = s.world.bodies();
+    masses
+        .iter()
+        .zip(&first.bodies)
+        .map(|(&mass, b)| {
+            let p = Vec3::new(b[0], b[1], b[2]);
+            let found: Vec<usize> = (0..bodies.len())
+                .filter(|&j| {
+                    (bodies[j].mass() - mass).abs() <= 1e-12 * mass
+                        && (bodies[j].position - p).norm() < 1e-6
+                })
+                .collect();
+            assert_eq!(found.len(), 1, "body of mass {mass} at {p:?}");
+            found[0]
+        })
+        .collect()
+}
+
+/// The Rust shaft of each compiled shaft (sys->GetShafts() order): the
+/// compiled ChShaftsDriveline4WD adds the rear differential box before the
+/// front one.
+const SHAFTS: [usize; 15] = [0, 1, 2, 3, 4, 5, 6, 8, 7, 9, 10, 11, 12, 13, 14];
+
+/// A compiled state in the IDs and conventions of the port.
+fn vehicle_state(map: &[usize], state: &State) -> VehicleState {
+    let v = |b: &[f64], i: usize| Vec3::new(b[i], b[i + 1], b[i + 2]);
+    // The port's steering drive prescribes the chassis angle relative to the
+    // arm (travel -max angle, rust/src/steering/rotary.rs): its setpoint is the
+    // negative of the compiled one. ChFunctionSetpoint::SetSetpoint was last
+    // called at the last Synchronize, and the Update at the end of the last
+    // step evaluated its value.
+    let value = -state.setpoint[0];
+    VehicleState {
+        bodies: map
+            .iter()
+            .zip(&state.bodies)
+            .map(|(&id, b)| {
+                (
+                    id,
+                    BodyMotion {
+                        position: v(b, 0),
+                        rotation: Quat::new(b[3], b[4], b[5], b[6]),
+                        velocity: v(b, 7),
+                        angular_velocity: v(b, 10),
+                    },
+                )
+            })
+            .collect(),
+        shafts: SHAFTS
+            .iter()
+            .copied()
+            .zip(state.shafts.iter().copied())
+            .collect(),
+        tires: state
+            .tires
+            .iter()
+            .map(|t| TireHistory {
+                bristles: [t[0], t[1]],
+                lagged: Some([v(t, 2), v(t, 5)]),
+            })
+            .collect(),
+        // ChBrakeSimple::GetBrakeTorque over the "Maximum Torque" of both
+        // brake files.
+        brakes: state.brakes.iter().map(|t| t / MAX_BRAKE_TORQUE).collect(),
+        gear: state.gear,
+        shift_elapsed: state.time - state.shift_time,
+        output_torque: state.torque,
+        throttle: state.throttle,
+        steering: Some(SetpointState {
+            value,
+            rate: -state.setpoint[1],
+            clock: state.time,
+            last_x: state.last_sync,
+            updated: (state.step > 0).then_some(value),
+        }),
+    }
+}
+
+/// "Maximum Torque" of HMMWV_BrakeSimple_Front.json and HMMWV_BrakeSimple_Rear.json (N m).
+const MAX_BRAKE_TORQUE: f64 = 4000.;
+
+/// The state of the scene in the layout of a [State]: bodies, shafts and tires.
+type Captured = (Vec<[f64; 13]>, Vec<[f64; 2]>, Vec<[f64; 8]>);
+
+fn capture(s: &Scene, map: &[usize]) -> Captured {
+    let bodies = map
+        .iter()
+        .map(|&id| {
+            let b = &s.world.bodies()[id];
+            let (p, q, v, w) = (b.position, b.orientation, b.velocity, b.angular_velocity);
+            [
+                p.x, p.y, p.z, q.w, q.x, q.y, q.z, v.x, v.y, v.z, w.x, w.y, w.z,
+            ]
+        })
+        .collect();
+    let shafts = SHAFTS
+        .iter()
+        .map(|&id| [s.train.shafts[id].angle, s.train.shafts[id].speed])
+        .collect();
+    let tires = s
+        .car
+        .car
+        .wheels
+        .iter()
+        .map(|&w| {
+            let [x, y] = s.world.tmeasy_bristles(w).unwrap();
+            let [f, m] = s.world.tmeasy_lagged_loads(w).unwrap();
+            [x, y, f.x, f.y, f.z, m.x, m.y, m.z]
+        })
+        .collect();
+    (bodies, shafts, tires)
+}
+
+/// The installed scene with the tire force lag, as the compiled ChWheel
+/// applies the force of the last Advance.
+fn lagged_scene() -> Scene {
+    let mut s = scene(150);
+    for &wheel in &s.car.car.wheels {
+        assert!(s.world.set_tire_force_lag(wheel, true));
+    }
+    s
+}
+
+fn copy(s: &Scene) -> Scene {
+    Scene {
+        world: s.world.clone(),
+        train: s.train.clone(),
+        links: s.links.clone(),
+        car: s.car.clone(),
+    }
+}
+
+/// Tolerance of each column after step and time over the 20 steps after a
+/// restart, 1.25 times the largest error measured natively or in Wasm; None
+/// for the columns compared exactly. The median errors are 3e-7 m, 1.7e-3
+/// rad/s at the wheels and 1.7 N·m; the largest come from two windows. At 1.65 s
+/// the steering input steps from 0.6 to 0 and ChFunctionSetpoint prescribes
+/// -314 rad/s for one step, which the 150 sweeps do not converge: with 4096
+/// sweeps the port moves that one step by 300 rad/s in the arm and the
+/// spindles. Under braking a wheel speed crosses zero, where the brake torque
+/// changes sign with the speed before the step (2.5 s and 2.6 s).
+const RESTARTED: [Option<f64>; 19] = [
+    None,
+    None,
+    Some(2.4e-5),
+    Some(5.9e-5),
+    Some(9.4e-5),
+    Some(1.5e-6),
+    Some(4.2e-5),
+    Some(1.94e-5),
+    Some(1.04e-4),
+    Some(0.012),
+    Some(0.99),
+    Some(1.24),
+    Some(0.27),
+    Some(0.77),
+    None,
+    Some(0.043),
+    Some(0.038),
+    Some(0.58),
+    Some(138.),
+];
+
+#[test]
+fn restarts_from_each_compiled_state_match_the_next_row() {
+    let cpp = reference();
+    let (masses, inertias, states) = states();
+    assert_eq!(states.len(), cpp.len());
+    let base = lagged_scene();
+    assert_eq!(inertias.len(), base.train.shafts.len());
+    for (&id, &j) in SHAFTS.iter().zip(&inertias) {
+        assert_eq!(base.train.shafts[id].inertia, j);
+    }
+    let map = body_map(&base, &masses, &states[0]);
+    // Worst error per column of wheeled-sync.csv and the step of its row, then
+    // of the state groups: position, rotation, velocity, angular velocity,
+    // shaft angle, shaft speed, bristles, lagged force, lagged moment.
+    let mut worst = [0f64; 19];
+    let mut at = [0usize; 19];
+    let mut groups = [0f64; 9];
+    let mut all: Vec<Vec<f64>> = vec![Vec::new(); 19];
+    for (k, state) in states.iter().enumerate().take(states.len() - 1) {
+        let mut s = copy(&base);
+        s.car
+            .restart_from(&mut s.world, &mut s.train, &vehicle_state(&map, state))
+            .unwrap();
+        let mut t = state.time;
+        let mut shift = (cpp[k][20] >= 0.).then_some(cpp[k][20] as usize);
+        assert_eq!(state.step, ROW_STEPS * k);
+        for i in state.step..state.step + ROW_STEPS {
+            s.car
+                .synchronize(&mut s.world, &mut s.train, &inputs(t))
+                .unwrap();
+            t += TIME_STEP;
+            let gear = s.car.gear(&s.train);
+            s.car
+                .advance(&mut s.world, &mut s.train, &mut s.links, TIME_STEP)
+                .unwrap();
+            if s.car.gear(&s.train) != gear {
+                shift = Some(i);
+            }
+        }
+        let next = &states[k + 1];
+        let (r, c) = (row(&s, next.step, shift), &cpp[k + 1]);
+        assert_eq!(r[0], c[0]);
+        assert_eq!(r[14], c[14], "gear at step {}", c[0]);
+        assert_eq!(r[20], c[20], "shift step at step {}", c[0]);
+        assert!((r[19] - c[19]).abs() <= 1e-12 * c[19]);
+        for column in 2..19 {
+            let error = (r[column] - c[column]).abs();
+            all[column].push(error);
+            if error > worst[column] {
+                (worst[column], at[column]) = (error, next.step);
+            }
+            if let Some(limit) = RESTARTED[column] {
+                assert!(
+                    error <= limit,
+                    "column {column} at step {}: {} vs {}",
+                    c[0],
+                    r[column],
+                    c[column]
+                );
+            }
+        }
+        let (bodies, shafts, tires) = capture(&s, &map);
+        for (b, n) in bodies.iter().zip(&next.bodies) {
+            for (j, (x, y)) in b.iter().zip(n).enumerate() {
+                let g = [0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 3, 3, 3][j];
+                groups[g] = groups[g].max((x - y).abs());
+            }
+        }
+        for (h, n) in shafts.iter().zip(&next.shafts) {
+            groups[4] = groups[4].max((h[0] - n[0]).abs());
+            groups[5] = groups[5].max((h[1] - n[1]).abs());
+        }
+        for (w, n) in tires.iter().zip(&next.tires) {
+            for (j, (x, y)) in w.iter().zip(n).enumerate() {
+                let g = [6, 6, 7, 7, 7, 8, 8, 8][j];
+                groups[g] = groups[g].max((x - y).abs());
+            }
+        }
+    }
+    // The run must reach second gear in a restarted window, so that the gear
+    // and shift columns can fail.
+    assert_eq!(cpp.last().unwrap()[14], 2.);
+    assert!(cpp.last().unwrap()[20] > 1000.);
+    eprintln!("restarted: largest errors by column {worst:?}");
+    let medians: Vec<f64> = all
+        .iter_mut()
+        .map(|e| {
+            e.sort_by(f64::total_cmp);
+            e.get(e.len() / 2).copied().unwrap_or(0.)
+        })
+        .collect();
+    eprintln!("restarted: median errors by column {medians:?}");
+    eprintln!("restarted: at steps {at:?}");
+    eprintln!("restarted: largest errors of the state groups {groups:?}");
+}
+
+/// Steps between the rows of the tables.
+const ROW_STEPS: usize = 20;
+
+#[test]
+fn restoring_a_state_writes_it_and_a_rejected_state_changes_nothing() {
+    let (masses, _, states) = states();
+    let mut s = lagged_scene();
+    let map = body_map(&s, &masses, &states[0]);
+    // A braking row: the brake commands of the compiled vehicle are 0.8.
+    let state = vehicle_state(&map, &states[120]);
+    assert_eq!(state.brakes, [0.8; 4]);
+    let (world, train) = (s.world.clone(), s.train.clone());
+    let mut bad = Vec::new();
+    let mut edit = |f: &dyn Fn(&mut VehicleState)| {
+        let mut b = state.clone();
+        f(&mut b);
+        bad.push(b);
+    };
+    edit(&|b| b.bodies[0].0 = 999);
+    edit(&|b| b.bodies[1].1.velocity.x = f64::NAN);
+    edit(&|b| b.bodies[2].1.rotation = Quat::new(2., 0., 0., 0.));
+    edit(&|b| b.shafts[3].0 = 15);
+    edit(&|b| b.shafts[4].1[1] = f64::INFINITY);
+    edit(&|b| {
+        b.tires.pop();
+    });
+    edit(&|b| b.tires[1].lagged = None);
+    edit(&|b| b.tires[2].bristles[0] = f64::NAN);
+    edit(&|b| b.gear = 99);
+    edit(&|b| b.gear = -2);
+    edit(&|b| b.shift_elapsed = -1e-3);
+    edit(&|b| b.output_torque = f64::NAN);
+    edit(&|b| b.throttle = 1.5);
+    edit(&|b| b.steering.as_mut().unwrap().value = 2.);
+    edit(&|b| b.steering.as_mut().unwrap().last_x = 9.);
+    edit(&|b| {
+        b.brakes.pop();
+    });
+    edit(&|b| b.brakes[2] = 1.5);
+    edit(&|b| b.brakes[3] = f64::NAN);
+    for b in &bad {
+        assert!(s.car.restart_from(&mut s.world, &mut s.train, b).is_none());
+        assert!(same(&s.train, &train) && format!("{:?}", s.world) == format!("{world:?}"));
+    }
+    s.car
+        .restart_from(&mut s.world, &mut s.train, &state)
+        .unwrap();
+    let (bodies, shafts, tires) = capture(&s, &map);
+    let compiled = &states[120];
+    assert_eq!(bodies, compiled.bodies);
+    assert_eq!(shafts, compiled.shafts);
+    assert_eq!(tires, compiled.tires);
+    let p = s.car.power.unwrap();
+    let gearbox = &s.train.transmissions[p.transmission];
+    assert_eq!(
+        (gearbox.gear, gearbox.elapsed, gearbox.output_torque),
+        (state.gear, state.shift_elapsed, state.output_torque)
+    );
+    assert_eq!(s.train.engines[p.engine].throttle, state.throttle);
+    let Joint::Drive(drive) = &s.world.joints[s.car.car.steering.actuator()] else {
+        panic!("the steering actuator is a drive");
+    };
+    assert_eq!(drive.setpoint(), state.steering);
+    for &id in &s.car.car.brakes {
+        assert_eq!(brake_state(&s.world, id).unwrap().modulation, 0.8);
+        assert_eq!(brake_lagged_command(&s.world, id), Some(0.8));
+    }
+    // The flat values of the Wasm boundary give the same state; a short,
+    // long or malformed list is refused.
+    let mut values = vec![state.bodies.len() as f64];
+    for (id, m) in &state.bodies {
+        let (p, q, v, w) = (m.position, m.rotation, m.velocity, m.angular_velocity);
+        values.extend([
+            *id as f64, p.x, p.y, p.z, q.w, q.x, q.y, q.z, v.x, v.y, v.z, w.x, w.y, w.z,
+        ]);
+    }
+    values.push(state.shafts.len() as f64);
+    for (id, [a, w]) in &state.shafts {
+        values.extend([*id as f64, *a, *w]);
+    }
+    values.push(state.tires.len() as f64);
+    for t in &state.tires {
+        let [f, m] = t.lagged.unwrap();
+        values.extend([
+            t.bristles[0],
+            t.bristles[1],
+            1.,
+            f.x,
+            f.y,
+            f.z,
+            m.x,
+            m.y,
+            m.z,
+        ]);
+    }
+    values.push(state.brakes.len() as f64);
+    values.extend(&state.brakes);
+    let sp = state.steering.unwrap();
+    values.extend([
+        f64::from(state.gear),
+        state.shift_elapsed,
+        state.output_torque,
+        state.throttle,
+        1.,
+        sp.value,
+        sp.rate,
+        sp.clock,
+        sp.last_x,
+        1.,
+        sp.updated.unwrap(),
+    ]);
+    assert_eq!(VehicleState::from_values(&values), Some(state.clone()));
+    assert!(VehicleState::from_values(&values[..values.len() - 1]).is_none());
+    let mut long = values.clone();
+    long.push(0.);
+    assert!(VehicleState::from_values(&long).is_none());
+    let mut fraction = values.clone();
+    fraction[0] = 18.5;
+    assert!(VehicleState::from_values(&fraction).is_none());
+    let mut many = values.clone();
+    many[0] = (chrono_rs::wheeled::MAX_RESTART_ITEMS + 1) as f64;
+    assert!(VehicleState::from_values(&many).is_none());
+}
+
+/// The window from the row before braking starts (2.3 s): with the lag of the
+/// compiled ChLinkLockBrake the next row is matched as closely as the windows
+/// without braking; with the command acting at once, the speed and the
+/// driveshaft keep the impulse of one braking step.
+#[test]
+fn the_braking_window_needs_the_brake_lag() {
+    let cpp = reference();
+    let (masses, _, states) = states();
+    let base = lagged_scene();
+    let map = body_map(&base, &masses, &states[0]);
+    let k = 115;
+    assert_eq!(states[k].step, 2300);
+    let mut errors = Vec::new();
+    for lag in [true, false] {
+        let mut s = copy(&base);
+        s.car.set_brake_lag(&mut s.world, lag).unwrap();
+        s.car
+            .restart_from(&mut s.world, &mut s.train, &vehicle_state(&map, &states[k]))
+            .unwrap();
+        let mut t = states[k].time;
+        for _ in 0..ROW_STEPS {
+            s.car
+                .synchronize(&mut s.world, &mut s.train, &inputs(t))
+                .unwrap();
+            t += TIME_STEP;
+            s.car
+                .advance(&mut s.world, &mut s.train, &mut s.links, TIME_STEP)
+                .unwrap();
+        }
+        let (r, c) = (row(&s, 2320, Some(1832)), &cpp[k + 1]);
+        errors.push([(r[9] - c[9]).abs(), (r[17] - c[17]).abs()]);
+    }
+    eprintln!("braking window: speed and driveshaft with and without the lag {errors:?}");
+    for (e, bound) in errors[0].iter().zip(BRAKING_WINDOW) {
+        assert!(*e <= bound, "with the lag: {e:e} above {bound:e}");
+    }
+    for (e, floor) in errors[1].iter().zip(BRAKING_WINDOW) {
+        assert!(
+            *e > 4. * floor,
+            "without the lag: {e:e} not above {floor:e}"
+        );
+    }
+}
+
+/// Speed (m/s) and driveshaft speed (rad/s) at 2.32 s after the restart at
+/// 2.3 s with the brake lag: 1.25 times the error measured natively (1.3e-5
+/// and 0.0152). Without the lag they are 7.9e-3 and 0.174.
+const BRAKING_WINDOW: [f64; 2] = [1.62e-5, 0.019];

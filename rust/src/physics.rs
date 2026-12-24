@@ -13,7 +13,17 @@ pub use collision_draw::{
 mod collision_bounds;
 mod contact;
 mod contact_work;
+mod external_dynamics;
+pub use external_dynamics::{
+    DaeModel, External, ExternalDae, ExternalOde, LinearOde, OdeModel, PendulumDae, RotorDae,
+    VanDerPolOde, FD_DELTA as EXTERNAL_FD_DELTA, MAX_ITEMS as MAX_EXTERNAL_ITEMS,
+    MAX_STATES as MAX_EXTERNAL_STATES, MAX_TOTAL_STATES as MAX_EXTERNAL_TOTAL,
+};
+mod conveyor;
 mod hydraulic_implicit;
+pub use conveyor::{Conveyor, CONVEYOR_PLATE_MASS};
+mod particle_cloud;
+pub use particle_cloud::{ColorCallback, ParticleCloud, VisibilityCallback, MAX_PARTICLES};
 mod manifolds;
 pub use hydraulic_implicit::{HydraulicMarkers, HydraulicWrench};
 pub use manifolds::ContactManifold;
@@ -63,6 +73,7 @@ pub enum Error {
     InvalidStep,
     InvalidEnvironment,
     ConstraintFailure,
+    InvalidExternal,
 }
 
 impl std::fmt::Display for Error {
@@ -74,6 +85,9 @@ impl std::fmt::Display for Error {
             Self::InvalidStep => "time step must advance time by a finite positive amount",
             Self::InvalidEnvironment => "invalid gravity or contact coefficients",
             Self::ConstraintFailure => "joint or contact constraint projection failed",
+            Self::InvalidExternal => {
+                "external dynamics item refused its state or has a singular block"
+            }
         })
     }
 }
@@ -1088,6 +1102,13 @@ pub struct CompiledQuirks {
     /// `assembly.GetNumBodiesSleeping()` (ChSystem.h:496) where ChAssembly::GetNumShaftsSleeping (ChAssembly.h:179)
     /// counts shafts.
     pub shaft_sleep_counts_bodies: bool,
+    /// Load the plane row of ChLinkRevoluteSpherical ([crate::joints::Joint::RevoluteSpherical]) with the rotation
+    /// part of body A that ChLinkRevoluteSpherical::Update compiles (ChLinkRevoluteSpherical.cpp:225:
+    /// `Vcross(m_dir1, m_pos1) - Vcross(u12_loc1, m_pos1)`). The constraint it documents (ChLinkRevoluteSpherical.cpp
+    /// :222, `dot(dir1_abs, pos2_abs - pos1_abs) = 0`) has the derivative `Vcross(m_dir1, d12_loc1 + m_pos1)`, the
+    /// default. The compiled row is not the derivative of that constraint, so it prescribes other velocities while
+    /// body A turns, and the position term of the row pulls the drift back.
+    pub revolute_spherical_jacobian: bool,
 }
 
 /// Weights of the last update of a system with [CompiledQuirks::cached_weight].
@@ -1164,6 +1185,8 @@ pub struct System {
     trial_hydraulics: Vec<Mount>,
     // Previous incoming [stroke, speed, command] for each linearized circuit.
     hydraulic_samples: Vec<[f64; 3]>,
+    // ChExternalDynamicsODE and ChExternalDynamicsDAE items, committed with the bodies.
+    external: external_dynamics::Items,
     time: f64,
     // Reused so a failed step cannot consume loads or partially advance the system.
     next: Bodies,
@@ -1245,6 +1268,7 @@ impl System {
             hydraulics: Vec::new(),
             trial_hydraulics: Vec::new(),
             hydraulic_samples: Vec::new(),
+            external: external_dynamics::Items::default(),
             time: 0.0,
             next: Bodies::default(),
             sweep: Sweep::default(),
@@ -2471,6 +2495,7 @@ impl System {
     /// Select behaviour of the compiled ChSystem (see [CompiledQuirks]). A change marks the system out of date.
     pub fn set_compiled_quirks(&mut self, quirks: CompiledQuirks) {
         self.compiled_quirks = quirks;
+        self.solver_settings.compiled_revolute_spherical = quirks.revolute_spherical_jacobian;
         self.weight_cache = WeightCache::default();
     }
 
@@ -2645,6 +2670,7 @@ impl System {
         {
             return Err(Error::InvalidEnvironment);
         }
+        let external = self.external_trial(dt, external_dynamics::StepMethod::Linearized)?;
         self.next.clone_from(&self.bodies);
         // ChSystem collides at the quaternions as ChBody stores them, without
         // a normalization; the dynamics below use the normalized ones.
@@ -3075,6 +3101,7 @@ impl System {
         self.contact_stats = projection.stats;
         self.bb_trace = projection.bb_trace;
         std::mem::swap(&mut self.hydraulics, &mut self.trial_hydraulics);
+        self.external_commit(external);
         for (mount, &plastic) in self.bushings.iter_mut().zip(&self.trial_plastic) {
             mount.plastic = plastic;
         }

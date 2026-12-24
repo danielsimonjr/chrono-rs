@@ -4,6 +4,7 @@
 //! family-balancing mode follows Chrono on GCC/libstdc++, including its
 //! right-to-left evaluation of vector and quaternion constructor arguments.
 
+use super::source;
 use crate::{
     math::{Quat, Vec3},
     sampling::SplitMix64,
@@ -69,18 +70,16 @@ impl Position {
         let valid = |x: f64| x.is_finite() && x > 0.;
         match self {
             Self::Point => Some(Vec3::ZERO),
-            Self::Rectangle { width, height }
-                if valid(width) && valid(height) && rng.chrono.is_some() =>
-            {
-                let y = height * rng.uniform() - 0.5 * height;
-                let x = width * rng.uniform() - 0.5 * width;
-                Some(Vec3::new(x, y, 0.))
+            Self::Rectangle { width, height } if valid(width) && valid(height) => {
+                Some(match &mut rng.chrono {
+                    Some(stream) => source::rectangle(stream, width, height),
+                    None => Vec3::new(
+                        width * (rng.uniform() - 0.5),
+                        height * (rng.uniform() - 0.5),
+                        0.,
+                    ),
+                })
             }
-            Self::Rectangle { width, height } if valid(width) && valid(height) => Some(Vec3::new(
-                width * (rng.uniform() - 0.5),
-                height * (rng.uniform() - 0.5),
-                0.,
-            )),
             Self::Box(size) if valid(size.x) && valid(size.y) && valid(size.z) => Some(Vec3::new(
                 size.x * (rng.uniform() - 0.5),
                 size.y * (rng.uniform() - 0.5),
@@ -120,14 +119,12 @@ impl Velocity {
                 }
                 Some(direction.normalized() * rng.speed(min, max)?)
             }
-            Self::Isotropic { min, max } if rng.chrono.is_some() => {
-                // ChRandomParticleVelocityAnyDirection normalizes a cube draw.
-                let z = rng.uniform() - 0.5;
-                let y = rng.uniform() - 0.5;
-                let x = rng.uniform() - 0.5;
-                Some(Vec3::new(x, y, z).normalized() * rng.speed(min, max)?)
-            }
             Self::Isotropic { min, max } => {
+                if let Some(stream) = &mut rng.chrono {
+                    // ChRandomParticleVelocityAnyDirection normalizes a cube draw.
+                    let direction = source::cube_direction(stream);
+                    return Some(direction * rng.speed(min, max)?);
+                }
                 let speed = rng.speed(min, max)?;
                 // Equal intervals of z cover equal areas on the unit sphere.
                 let z = 2. * rng.uniform() - 1.;
@@ -153,13 +150,11 @@ impl Alignment {
             Self::Fixed(q) => {
                 (q.is_finite() && q.norm() >= f64::MIN_POSITIVE).then(|| q.normalized())
             }
-            Self::Uniform if rng.chrono.is_some() => {
-                // ChRandomParticleAlignmentUniform is approximate, unlike Haar.
-                let mut draw = || 1. - 2. * rng.uniform();
-                let (z, y, x, w) = (draw(), draw(), draw(), draw());
-                Some(Quat::new(w, x, y, z).normalized())
-            }
             Self::Uniform => {
+                if let Some(stream) = &mut rng.chrono {
+                    // ChRandomParticleAlignmentUniform is approximate, unlike Haar.
+                    return Some(source::cube_alignment(stream));
+                }
                 // Shoemake's construction samples the unit 3-sphere directly.
                 let u = rng.uniform();
                 let (a, b) = ((1. - u).sqrt(), u.sqrt());

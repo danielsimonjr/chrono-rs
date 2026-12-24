@@ -14,7 +14,7 @@
 use super::{Axle, ManifestFiles, Vehicle, VehicleSpec};
 use crate::{
     archive::{Reader, Writer},
-    brake::{set_brake_locking_with, set_braking},
+    brake::{set_brake_lag, set_brake_locking_with, set_braking},
     coupled::Couplings,
     joints::{Joint, Rotation},
     kinematics::MovingFrame,
@@ -861,6 +861,18 @@ impl WheeledVehicle {
             .brakes
             .iter()
             .all(|&id| set_brake_locking_with(&mut scene, id, lock, compiled_quirks))
+            .then(|| *world = scene)
+    }
+
+    /// The hub brakes apply the command of the previous step, as the compiled brakes do in a system without
+    /// contacts ([crate::brake::set_brake_lag]); off by default. None, with the world unchanged, when a brake no
+    /// longer matches the world.
+    pub fn set_brake_lag(&self, world: &mut System, lag: bool) -> Option<()> {
+        let mut scene = world.clone();
+        self.car
+            .brakes
+            .iter()
+            .all(|&id| set_brake_lag(&mut scene, id, lag))
             .then(|| *world = scene)
     }
 

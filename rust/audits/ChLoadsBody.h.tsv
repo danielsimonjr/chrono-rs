@@ -17,19 +17,19 @@ SetTorque(const ChVector3d& torque, bool is_local)	125	missing — Fields are fi
 GetTorque() const	128	missing — Not queryable after registration.	missing	missing — Not queryable.
 SetModulationFunction(std::shared_ptr<ChFunction> modulation)	133	rust/src/loads.rs Modulation	world.addLoad({modulation})	rust/src/loads/body.rs unit tests + rust/web/test.mjs — Constant, ramp, sine and sine-step laws only; arbitrary ChFunction objects are not supported.
 ComputeQ(ChState* state_x, ChStateDelta* state_w)	136	rust/src/loads/body.rs BodyLoad::apply (crate-visible)	world.step	rust/src/loads/body.rs unit tests + rust/web/test.mjs — Pure torque; skipped on fixed bodies.
-class ChApi ChLoadBodyInertia	161	missing — No added-inertia load. rust/src/physics.rs Body::add_mass_properties (crate-visible) merges wheel masses at assembly, without offset or gyroscopic terms.	missing	missing — No added-inertia load.
-ChLoadBodyInertia(std::shared_ptr<ChBody> body, const ChVector3d& offset, const double m, const ChVector3d& IXX = VNULL, const ChVector3d& IXY = VNULL)	163	missing — No added-inertia load.	missing	missing — No added-inertia load.
-SupportsCheckpoint() const	172	missing — No added-inertia load.	missing	missing — No added-inertia load.
-Clone() const	175	missing — No added-inertia load.	missing	missing — No added-inertia load.
-SetInertia(const ChMatrix33<>& newXInertia)	185	missing — No added-inertia load.	missing	missing — No added-inertia load.
-GetInertia() const	194	missing — No added-inertia load.	missing	missing — No added-inertia load.
-SetInertiaXX(const ChVector3d& iner)	202	missing — No added-inertia load.	missing	missing — No added-inertia load.
-GetInertiaXX() const	209	missing — No added-inertia load.	missing	missing — No added-inertia load.
-SetInertiaXY(const ChVector3d& iner)	216	missing — No added-inertia load.	missing	missing — No added-inertia load.
-GetInertiaXY() const	223	missing — No added-inertia load.	missing	missing — No added-inertia load.
-ComputeQ(ChState* state_x, ChStateDelta* state_w)	229	missing — No added-inertia load.	missing	missing — No added-inertia load.
-ComputeJacobian(ChState* state_x, ChStateDelta* state_w)	237	missing — No added-inertia load.	missing	missing — No added-inertia load.
-LoadIntLoadResidual_Mv(ChVectorDynamic<>& R, const ChVectorDynamic<>& w, const double c)	242	missing — No added-inertia load.	missing	missing — No added-inertia load.
+class ChApi ChLoadBodyInertia	161	rust/src/loads/custom.rs BodyInertiaLoad	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — Loads 0 and 1 against the C++ (Q, analytic K, R, M, Mv, Md). Replayed through Wasm by load_hooks.mjs.
+ChLoadBodyInertia(std::shared_ptr<ChBody> body, const ChVector3d& offset, const double m, const ChVector3d& IXX = VNULL, const ChVector3d& IXY = VNULL)	163	rust/src/loads/custom.rs BodyInertiaLoad::new	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — Offset, mass and inertia of loads 0 and 1. Replayed through Wasm by load_hooks.mjs.
+SupportsCheckpoint() const	172	missing — no checkpoint of a load of these hooks.	missing	missing — no checkpoint of a load of these hooks.
+Clone() const	175	missing — n/a: copy or assignment; BodyInertiaLoad derives Clone and Copy	missing — n/a: copy or assignment; BodyInertiaLoad derives Clone and Copy	missing — n/a: copy or assignment; BodyInertiaLoad derives Clone and Copy
+SetInertia(const ChMatrix33<>& newXInertia)	185	rust/src/loads/custom.rs BodyInertiaLoad::set_inertia	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — A full tensor; a non-finite one is refused.
+GetInertia() const	194	rust/src/loads/custom.rs BodyInertiaLoad::inertia	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — The tensor after SetInertia.
+SetInertiaXX(const ChVector3d& iner)	202	rust/src/loads/custom.rs BodyInertiaLoad::set_inertia_xx	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — Moments of loads 0 and 1. Replayed through Wasm by load_hooks.mjs.
+GetInertiaXX() const	209	rust/src/loads/custom.rs BodyInertiaLoad::inertia_xx	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — Moments read back.
+SetInertiaXY(const ChVector3d& iner)	216	rust/src/loads/custom.rs BodyInertiaLoad::set_inertia_xy	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — Products of loads 0 and 1. Replayed through Wasm by load_hooks.mjs.
+GetInertiaXY() const	223	rust/src/loads/custom.rs BodyInertiaLoad::inertia_xy	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — Products read back.
+ComputeQ(ChState* state_x, ChStateDelta* state_w)	229	rust/src/loads/custom.rs BodyInertiaLoad::compute_q	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — Centrifugal force and gyroscopic torque; nothing on the fixed body. Replayed through Wasm by load_hooks.mjs.
+ComputeJacobian(ChState* state_x, ChStateDelta* state_w)	237	rust/src/loads/custom.rs BodyInertiaLoad::compute_jacobian	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — Analytic K, R and M at 4.4e-16. Replayed through Wasm by load_hooks.mjs.
+LoadIntLoadResidual_Mv(ChVectorDynamic<>& R, const ChVectorDynamic<>& w, const double c)	242	rust/src/loads/custom.rs BodyInertiaLoad::load_residual_mv	createSystem world.loadCustomHooks	rust/tests/load_hooks.rs — The own Mv of ChLoadBodyInertia against the C++. Replayed through Wasm by load_hooks.mjs.
 class ChApi ChLoadBodyBody	266	rust/src/loads.rs Bushing; rust/src/loads/relative.rs relative (private)	world.addBushing	rust/tests/bushing_contact.rs + rust/tests/bushing_contact.mjs — Relative motion of A to B in B's attachment axes as rel_AB.
 ChLoadBodyBody(std::shared_ptr<ChBody> bodyA, std::shared_ptr<ChBody> bodyB, const ChFrame<>& abs_application)	268	rust/src/loads/bushing.rs Bushing::new	world.addBushing(a, b, {position, rotation})	rust/tests/bushing_contact.rs + rust/tests/bushing_contact.mjs — The world frame is stored in both body frames at construction, as loc_application_A and B.
 SupportsCheckpoint() const	274	rust/src/loads/checkpoint.rs Bushing::write (crate-visible)	world.checkpoint	missing in rust/tests; rust/web/test.mjs — Bushing state restored; later steps match.

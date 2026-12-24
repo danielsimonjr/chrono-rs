@@ -271,8 +271,8 @@ impl Filter {
     }
 
     /// A filter with a name. An empty name gives the default name of the
-    /// classes that replace it (ChFilterAccess and the image operations of
-    /// the CUDA build). None for a name longer than [MAX_NAME_BYTES] or with
+    /// class. ChFilterAccess and the image operations without CUDA do so;
+    /// the image operations of the CUDA build keep the empty name. None for a name longer than [MAX_NAME_BYTES] or with
     /// a NUL byte.
     pub fn named(kind: FilterKind, name: &str) -> Option<Self> {
         if name.len() > MAX_NAME_BYTES || name.contains('\0') {
