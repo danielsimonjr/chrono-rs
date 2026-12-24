@@ -182,6 +182,53 @@ fn documented_cylinders_differ_from_compiled_ones() {
     assert!((axis.cross(segment)).norm() < 1e-14);
 }
 
+/// By default the two ends of every link cylinder, parent side and child side, are the
+/// center of mass of its body and the joint location in the body reference frame, as
+/// the comment of ChParserOpenSim.cpp:742 documents ("halfway between points").
+#[test]
+fn documented_link_cylinders_join_the_center_of_mass_and_the_joint() {
+    let mut settings = Settings::default();
+    settings.set_visualization_type(VisType::Primitives);
+    let mut links = 0;
+    for name in [
+        "parser-opensim.osim",
+        "parser-opensim-standin.osim",
+        "parser-opensim-shapes.osim",
+    ] {
+        let doc = Model::parse(deck(name)).unwrap();
+        let all = shapes::shapes(&doc, &settings, ContactMethod::Nsc, "m.osim").unwrap();
+        for (i, s) in all.iter().enumerate() {
+            let body = &doc.bodies[i];
+            let joints: Vec<_> = doc
+                .joints
+                .iter()
+                .filter(|j| j.parent == i || j.child == i)
+                .map(|j| body.reference.inverse().transform_point(j.frame.position))
+                .collect();
+            for v in &s.visual {
+                let VisualShape::Cylinder { cylinder: c, .. } = v else {
+                    continue;
+                };
+                let axis = c.frame.rotation.rotate(chrono_rs::math::Vec3::Z);
+                let ends = [
+                    c.frame.position + axis * (c.height / 2.),
+                    c.frame.position - axis * (c.height / 2.),
+                ];
+                let near =
+                    |a: chrono_rs::math::Vec3, b: chrono_rs::math::Vec3| (a - b).norm() < 1e-12;
+                let at_mass = ends.iter().position(|&e| near(e, body.mass_center));
+                let other = ends[1 - at_mass.unwrap_or_else(|| panic!("{name} body {i}: {c:?}"))];
+                assert!(
+                    joints.iter().any(|&j| near(j, other)),
+                    "{name} body {i}: {c:?}"
+                );
+                links += 1;
+            }
+        }
+    }
+    assert!(links >= 6, "{links}");
+}
+
 /// A colliding body whose joint and center of mass coincide gets no
 /// cylinder: it keeps the default family, and the compiled parser, which
 /// calls SetFamily on its missing collision model, has no result.
