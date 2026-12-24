@@ -439,3 +439,39 @@ fn a_handler_that_fails_to_initialize_changes_nothing() {
     pump(&mut [&mut sim, &mut ros]);
     assert_eq!(ros.subscriber_count("/cmd"), 1);
 }
+
+// Every message of ros-handlers.hex, the CDR bytes that the C++ core codec
+// writes for the Tick of each handler (images and point clouds included),
+// published by the simulation and taken by a subscribing ROS peer through
+// the frames of rust/src/net: the bytes that a WebSocket or a WebRTC data
+// channel link carries. Each arrives once, byte for byte.
+#[test]
+fn every_cpp_message_crosses_the_frame_path_byte_for_byte() {
+    let (mut sim, mut ros) = pair();
+    let messages: Vec<(String, Vec<u8>)> = include_str!("ros-handlers.hex")
+        .lines()
+        .map(|l| {
+            let (name, hex) = l.split_once(' ').unwrap();
+            let bytes = (0..hex.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+                .collect();
+            (name.to_owned(), bytes)
+        })
+        .collect();
+    assert!(messages.len() >= 10);
+    let qos = chrono_rs::net::Qos::new(true, false, 4);
+    for (name, _) in &messages {
+        RosSubscription::new(&mut ros, &format!("/{name}"), "cdr", qos).unwrap();
+    }
+    pump(&mut [&mut sim, &mut ros]);
+    for (name, bytes) in &messages {
+        let topic = format!("/{name}");
+        assert_eq!(sim.publish(&topic, "cdr", qos, bytes).unwrap(), 1, "{name}");
+        pump(&mut [&mut sim, &mut ros]);
+        let got = ros.take_samples(|t| t == topic);
+        assert_eq!(got.len(), 1, "{name}");
+        assert_eq!(got[0].bytes, *bytes, "{name}");
+        assert_eq!(got[0].from, 0);
+    }
+}

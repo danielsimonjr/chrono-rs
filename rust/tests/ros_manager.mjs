@@ -185,3 +185,40 @@ assert.deepEqual(capped.node.peers(), []);
 capped.close();
 assert.equal(capped.node.admitted, false);
 console.log(`ros manager: ${rows.length} clock rows and the inbound order match`);
+
+// Every message of ros-handlers.hex (the C++ core codec bytes) crosses two
+// Wasm nodes through their frames, the bytes of a WebSocket or WebRTC data
+// channel link, once and byte for byte.
+{
+    const a = await createNetNode(wasm, { rank: 0, founders: [0, 1] });
+    const b = await createNetNode(wasm, { rank: 1, founders: [0, 1] });
+    const move = () => {
+        for (let moved = true; moved;) {
+            moved = false;
+            for (const [from, to] of [[a, b], [b, a]]) {
+                for (let t = from.transmit(); t; t = from.transmit()) {
+                    assert.equal(to.frame(from.rank, t.bytes, 0), 0);
+                    moved = true;
+                }
+            }
+        }
+    };
+    a.peerUp(1, 0);
+    b.peerUp(0, 0);
+    move();
+    const messages = readFileSync(new URL("ros-handlers.hex", import.meta.url), "utf8").trim().split(/\r?\n/)
+        .map(l => l.split(" ")).map(([name, hex]) => [name, Uint8Array.from(Buffer.from(hex, "hex"))]);
+    for (const [name] of messages) b.subscribe(`/${name}`, 4);
+    move();
+    for (let e = b.event(); e; e = b.event()) assert.notEqual(e.kind, "topic");
+    for (const [name, bytes] of messages) {
+        assert.equal(a.publish(`/${name}`, "cdr", { reliable: true, latched: false, depth: 4 }, bytes), 1, name);
+        move();
+        const got = b.event();
+        assert.equal(got.kind, "topic");
+        assert.equal(got.topic, `/${name}`);
+        assert.deepEqual(Uint8Array.from(got.bytes), bytes, name);
+        assert.equal(b.event(), null);
+    }
+    console.log(`ros manager: ${messages.length} C++ messages crossed the frame path byte for byte`);
+}
