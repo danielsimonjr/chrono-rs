@@ -26,3 +26,7 @@ Your review is finished and the pull request of rust-collision-rest is being bui
 ### review-collision-rest, review-vehicle-rest
 
 Your notes are pushed and the lead builds the pull request from them. Push to the lane branch only a fix for a defect that you can name with a failing input; push nothing else. Then stop.
+
+### models-cars1, models-cars2, models-trucks, models-tracked: what the lane wheeled-powertrain owns
+
+The lane wheeled-powertrain (branch rust-wheeled-powertrain) ports the simple-map engine and transmission of `WheeledVehicle`, SetInitWheelAngVel, the brake locking and the vehicle manifests with a Powertrain or tire key, and removes the duplicate driveline locks. Do not write these. A wrapper run that needs them stays open in your report with "waits for wheeled-powertrain".
