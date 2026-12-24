@@ -3093,6 +3093,8 @@ mod failure;
 mod implicit;
 pub use failure::StepFailure;
 pub use implicit::ImplicitStepper;
+mod matrices;
+pub use matrices::{MatrixKind, SystemMatrix};
 mod residuals;
 mod solve;
 mod state;

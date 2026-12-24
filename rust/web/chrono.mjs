@@ -682,6 +682,17 @@ function rigidStateApi(wasm, counts) {
     // ChTimestepperImplicit::JacobianUpdate names in the order of their C++ values, and the read-only counts of
     // implicitStepper().
     const implicitJacobianUpdates = ["EVERY_ITERATION", "EVERY_STEP", "NEVER", "AUTOMATIC"];
+    // The matrices of ChSystem::WriteSystemMatrices in the order of its flags.
+    const systemMatrixNames = ["M", "K", "R", "Cq"];
+    function systemMatrix(name) {
+        const kind = systemMatrixNames.indexOf(name);
+        check(kind >= 0);
+        const data = geometryResult(wasm, wasm.system_matrix(kind));
+        const [rows, cols, n] = data;
+        check(data.length === 3 + 3 * n);
+        const entries = Array.from({ length: n }, (_, i) => Array.from(data.slice(3 + 3 * i, 6 + 3 * i)));
+        return { rows, cols, entries };
+    }
     const implicitCounts = ["stepIterations", "stepSetups", "stepSolves", "iterations", "setups", "solves", "terminated"];
     function implicitStepper() {
         const n = wasm.system_implicit_stepper();
@@ -716,6 +727,23 @@ function rigidStateApi(wasm, counts) {
             check(id >= 0 && wasm.system_set_timestepper(id));
         },
         timestepperType: () => timestepperTypes[wasm.system_timestepper()],
+        // ChSystem::GetMassMatrix, GetStiffnessMatrix, GetDampingMatrix and GetConstraintJacobianMatrix ("M", "K",
+        // "R", "Cq") in the active velocity order: { rows, cols, entries: [[row, col, value], ...] } with the
+        // structural entries in row-major order.
+        systemMatrix,
+        writeSystemMatrices({ M = true, K = true, R = true, Cq = true, oneIndexed = true } = {}) {
+            const flags = [M, K, R, Cq];
+            check([...flags, oneIndexed].every(f => typeof f === "boolean"));
+            const files = {};
+            // A refused matrix fails the whole call before any text is read, as the Rust function.
+            const selected = systemMatrixNames.filter((_, kind) => flags[kind]);
+            selected.forEach(systemMatrix);
+            for (const name of selected) {
+                const size = wasm.system_matrix_text(systemMatrixNames.indexOf(name), oneIndexed);
+                files[`_${name}.dat`] = size === 0 ? "" : readText(wasm, size);
+            }
+            return files;
+        },
         // The timestepper object of an implicit type (ChTimestepperImplicit, with alpha of ChTimestepperHHT and gamma
         // and beta of ChTimestepperNewmark), its counts of the last step and since the type was set; null for the
         // default and the explicit types.

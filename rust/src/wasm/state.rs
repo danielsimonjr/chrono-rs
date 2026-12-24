@@ -383,6 +383,58 @@ pub extern "C" fn system_implicit_stepper() -> usize {
     })
 }
 
+/// Largest number of structural entries that [system_matrix] and [system_matrix_text] export: three numbers or one
+/// line of at most 64 bytes each keep one call below 24 MiB.
+const MAX_MATRIX_ENTRIES: usize = 1 << 20;
+
+fn matrix_kind(kind: u32) -> Option<crate::physics::MatrixKind> {
+    crate::physics::MatrixKind::ALL.get(kind as usize).copied()
+}
+
+/// ChSystem::GetMassMatrix (`kind` 0), GetStiffnessMatrix (1), GetDampingMatrix (2) or GetConstraintJacobianMatrix
+/// (3): rows, columns, entry count, then row, column and value of each structural entry in row-major order. 0 for an
+/// unknown kind, a refused system or more than 2^20 entries.
+#[no_mangle]
+pub extern "C" fn system_matrix(kind: u32) -> usize {
+    let Some(kind) = matrix_kind(kind) else {
+        return 0;
+    };
+    let Ok(m) = super::WORLD.with_borrow(|world| world.system_matrix(kind)) else {
+        return 0;
+    };
+    if m.entries.len() > MAX_MATRIX_ENTRIES {
+        return 0;
+    }
+    DATA.with_borrow_mut(|data| {
+        data.clear();
+        data.extend([m.rows as f64, m.cols as f64, m.entries.len() as f64]);
+        for (i, j, v) in m.entries {
+            data.extend([i as f64, j as f64, v]);
+        }
+        data.len()
+    })
+}
+
+/// The file of ChSystem::WriteSystemMatrices for one matrix (`kind` as in [system_matrix]), one-indexed unless
+/// `one_indexed` is false, in the byte buffer of `surface_bytes`: its size in bytes. 0 for an unknown kind, a refused
+/// system, more than 2^20 entries, or an empty file.
+#[no_mangle]
+pub extern "C" fn system_matrix_text(kind: u32, one_indexed: bool) -> usize {
+    let Some(kind) = matrix_kind(kind) else {
+        return 0;
+    };
+    let Ok(m) = super::WORLD.with_borrow(|world| world.system_matrix(kind)) else {
+        return 0;
+    };
+    if m.entries.len() > MAX_MATRIX_ENTRIES {
+        return 0;
+    }
+    let text = m.stream_out(one_indexed).into_bytes();
+    let n = text.len();
+    super::geometry::INPUT.with_borrow_mut(|bytes| *bytes = text);
+    n
+}
+
 /// Row header is mode, current distance, signed gap and entry count.
 /// Each sparse entry is a velocity index followed by its coefficient.
 #[no_mangle]

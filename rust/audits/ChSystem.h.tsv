@@ -132,11 +132,11 @@ SetRTF(double rtf)	624	missing	missing	missing — No timers.
 ResetTimers()	627	missing	missing	missing — No timers.
 EnableSolverMatrixWrite(bool val, const std::string& out_dir = ".")	652	missing	missing	missing — No matrix files.
 IsSolverMatrixWriteEnabled() const	655	missing	missing	missing — No matrix files.
-WriteSystemMatrices(bool save_M, bool save_K, bool save_R, bool save_Cq, const std::string& path, bool one_indexed = true)	662	missing	missing	missing — No matrix files.
-GetMassMatrix(ChSparseMatrix& M)	665	missing	missing	missing — rust/src/physics/residuals.rs System::load_lumped_mass_md gives the diagonal only.
-GetStiffnessMatrix(ChSparseMatrix& K)	670	missing	missing	missing — No assembled stiffness matrix of the rigid world.
-GetDampingMatrix(ChSparseMatrix& R)	675	missing	missing	missing — No assembled damping matrix of the rigid world.
-GetConstraintJacobianMatrix(ChSparseMatrix& Cq)	679	rust/src/physics/distance.rs System::load_constraint_jacobians	createSystem world.loadConstraintJacobians	rust/tests/distance_constraints.rs + rust/tests/distance_constraints.mjs — Sparse rows of the distance constraints only.
+WriteSystemMatrices(bool save_M, bool save_K, bool save_R, bool save_Cq, const std::string& path, bool one_indexed = true)	662	rust/src/physics/matrices.rs System::write_system_matrices, SystemMatrix::stream_out	writeSystemMatrices	rust/tests/core_system_matrices.rs + rust/tests/core_system_matrices.mjs — Texts of the four files against the compiled ChSystemNSC; the caller writes them under its path.
+GetMassMatrix(ChSparseMatrix& M)	665	rust/src/physics/matrices.rs System::mass_matrix	systemMatrix("M")	rust/tests/core_system_matrices.rs + rust/tests/core_system_matrices.mjs — Mass blocks of the active bodies against GetMassMatrix.
+GetStiffnessMatrix(ChSparseMatrix& K)	670	rust/src/physics/matrices.rs System::stiffness_matrix	systemMatrix("K")	rust/tests/core_system_matrices.rs + rust/tests/core_system_matrices.mjs — Sizes and no entry against GetStiffnessMatrix; bushings and link loads are refused.
+GetDampingMatrix(ChSparseMatrix& R)	675	rust/src/physics/matrices.rs System::damping_matrix	systemMatrix("R")	rust/tests/core_system_matrices.rs + rust/tests/core_system_matrices.mjs — Sizes and no entry against GetDampingMatrix; bushings and link loads are refused.
+GetConstraintJacobianMatrix(ChSparseMatrix& Cq)	679	rust/src/physics/matrices.rs System::constraint_jacobian_matrix	systemMatrix("Cq")	rust/tests/core_system_matrices.rs + rust/tests/core_system_matrices.mjs — Rows of two ChLinkDistance against GetConstraintJacobianMatrix; joints without rows are refused.
 WriteOutput(int frame, ChOutput& database) const	684	missing	missing	missing — No ChOutput database.
 ArchiveOut(ChArchiveOut& archive_out)	689	missing	missing	missing — rust/src/chrono_archive reads and writes the archive classes of a separate simulation model, not physics::System.
 ArchiveIn(ChArchiveIn& archive_in)	692	missing	missing	missing — See ArchiveOut.
