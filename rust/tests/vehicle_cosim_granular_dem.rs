@@ -11,12 +11,12 @@ use chrono_rs::vehicle_cosim::*;
 const TABLE: &str = include_str!("vehicle-cosim-granular-dem.csv");
 
 /// Tolerances, declared before any comparison. The C++ samplers run in
-/// `float`; the Rust ones in double on the same `float` inputs, rounded to
-/// `float` at the end: a position may differ by one unit in the last place
-/// of a `float` (6e-8 m below 1 m), and the height with it.
-const POSITION: f64 = 1.2e-7; // m
-/// Packing density: the height enters a quotient (relative).
-const DENSITY: f64 = 1e-6;
+/// `float` and so do the Rust single-precision samplers, step for step:
+/// positions, the height and the depth are exact.
+const POSITION: f64 = 0.; // m
+/// Packing density, relative: the same closed form in another order
+/// (a few units in the last place).
+const DENSITY: f64 = 1e-15;
 
 fn unhex(hex: &str) -> String {
     let bytes: Vec<u8> = (0..hex.len())

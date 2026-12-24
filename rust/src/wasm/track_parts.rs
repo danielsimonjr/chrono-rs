@@ -392,23 +392,46 @@ fn rig_step_input<'a>(
     Some((command, hits, rest))
 }
 
-/// Build the solved track test rig ([track::RigDynamics]) of a single-pin assembly with
+/// Build the solved track test rig ([track::RigDynamics]) of a single-pin, double-pin or band assembly with
 /// its shoes, from the text input of [track_test_rig], and take k steps in a row from its
 /// initial state. The numbers are the ride height, the displacement limit, the delay,
-/// the maximum torque, the step in s, the initial axle shaft speed in rad/s, the post
-/// count n, the step count k (1 to 64), then per step the n setpoints in m, their n rates
+/// the maximum torque, the step in s, the initial axle shaft speed in rad/s, the minimum
+/// bounce speed in m/s ([track::RigDynamics::set_min_bounce_speed]), 1 for the compiled
+/// behaviour or 0 for the documented one ([track::TrackTestRig::compiled_quirks]: the mass,
+/// the actuator offset of a distance idler, the inertia of a double connector), the solver
+/// iterations ([track::RigDynamics::set_max_iterations]), the post count n, the step count k (1 to 64),
+/// the count of the bodies that start in motion (at most 65,536) and per such body its index, its
+/// velocity in m/s and its angular velocity in rad/s in world axes, then per step the n setpoints in m, their n rates
 /// in m/s, the axle load in N·m, the contact count m and per contact the two body indices,
 /// the witness points on A and B, the unit normal from A to B, the signed distance and the
-/// effective radius (13 numbers). One call takes at most 4,096 contacts in all. Return per
+/// effective radius (13 numbers). One call takes at most 4,096 contacts in all. Return the body
+/// count and the tension count (the shoe count for a chain with bushings, otherwise 0), then per
 /// step, per body its position, rotation (w, x, y, z), velocity and angular velocity in
-/// world axes (13 numbers), then the tensioner length, rate and force and the axle speed.
-/// Returns 0 for invalid input or a failed step.
+/// world axes (13 numbers), then the tensioner length, rate and force
+/// ([track::TensionerLink::state]), the axle speed, the
+/// rig mass ([track::RigDynamics::mass], 0 when compiled), and per post the marker distance
+/// and the actuator force, and the tension of each shoe ([track::RigDynamics::tension]) as 3
+/// numbers in N. Returns 0 for invalid input or a failed step.
 #[no_mangle]
 pub extern "C" fn track_rig_step() -> usize {
     let input = Input::take();
-    let [ride, limit, delay, torque, dt, speed, n, k, rest @ ..] = &input[..] else {
+    let [ride, limit, delay, torque, dt, speed, bounce, quirks, iterations, n, k, moving, rest @ ..] =
+        &input[..]
+    else {
         return 0;
     };
+    if moving.fract() != 0. || !(0. ..=65_536.).contains(moving) {
+        return 0;
+    }
+    let Some((moving, rest)) = rest.split_at_checked(7 * *moving as usize) else {
+        return 0;
+    };
+    if iterations.fract() != 0. || !(1. ..=4096.).contains(iterations) {
+        return 0;
+    }
+    if *quirks != 0. && *quirks != 1. {
+        return 0;
+    }
     let mut rest = rest;
     if n.fract() != 0. || !(1. ..=4096.).contains(n) {
         return 0;
@@ -431,15 +454,29 @@ pub extern "C" fn track_rig_step() -> usize {
     }
     let out = parse(catalog).and_then(|parts| {
         let mut rig = track::TrackTestRig::new(&parts, true)?;
-        rig.compiled_quirks = true;
+        rig.compiled_quirks = *quirks == 1.;
         rig.set_initial_ride_height(*ride)?;
         rig.set_displacement_limit(*limit)?;
         rig.set_displacement_delay(*delay)?;
         rig.set_max_torque(*torque)?;
         let mut rig = track::RigDynamics::new(&parts, rig, true)?;
         (rig.posts.len() == n && speed.is_finite()).then_some(())?;
+        rig.set_min_bounce_speed(*bounce)?;
+        rig.set_max_iterations(*iterations as usize)?;
         rig.train.shafts[0].speed = *speed;
-        let mut out = Vec::new();
+        for &[id, vx, vy, vz, wx, wy, wz] in moving.as_chunks::<7>().0 {
+            let v = crate::math::Vec3::new(vx, vy, vz);
+            let w = crate::math::Vec3::new(wx, wy, wz);
+            let index = id.fract() == 0. && (0. ..65_536.).contains(&id);
+            if !index || !v.is_finite() || !w.is_finite() {
+                return None;
+            }
+            let body = rig.world.body_mut(id as usize)?;
+            body.velocity = v;
+            body.angular_velocity = w;
+        }
+        let tensions = rig.tension(0).map_or(0, |_| rig.assembly.shoes.len());
+        let mut out = vec![rig.world.bodies().len() as f64, tensions as f64];
         for (command, hits) in &steps {
             rig.advance(*dt, command, hits)?;
             for b in rig.world.bodies() {
@@ -448,12 +485,242 @@ pub extern "C" fn track_rig_step() -> usize {
                     p.x, p.y, p.z, q.w, q.x, q.y, q.z, v.x, v.y, v.z, w.x, w.y, w.z,
                 ]);
             }
-            let t = rig.world.spring_state(rig.assembly.tensioner)?;
-            out.extend([t.length, t.velocity, t.force, rig.train.shafts[0].speed]);
+            out.extend(rig.assembly.tensioner.state(&rig.world)?);
+            out.push(rig.train.shafts[0].speed);
+            out.push(rig.mass());
+            for i in 0..n {
+                out.extend([rig.actuator_marker_dist(i)?, rig.actuator_force(i)?]);
+            }
+            for i in 0..tensions {
+                let f = rig.tension(i)?;
+                out.extend([f.x, f.y, f.z]);
+            }
         }
         Some(out)
     });
     out.map_or(0, |out| input.publish_within(out, MAX_OUTPUT))
+}
+
+/// ChPart inertia properties of the parts of the track assembly of the rig of the catalog
+/// text input (as for [track_rig_step]), after Initialize. The number input is one flag:
+/// 1 for the compiled assembly inertia ([track::TrackAssembly::inertia] with
+/// `compiled_quirks`) and connector inertia ([track::DoublePinShoeSpec::connector_body]), 0 for
+/// the documented ones. Return per part 26 numbers: the kind (0
+/// sprocket, 1 brake, 2 idler, 3 idler wheel, 4 suspension, 5 road wheel, 6 roller, 7 shoe,
+/// 8 track assembly), the index, the mass in kg, the transform position in m and rotation
+/// (w, x, y, z), the COM frame in the part frame (position and rotation) and the inertia in
+/// kg·m² (row-major 3x3). Returns 0 for invalid input.
+#[no_mangle]
+pub extern "C" fn track_rig_inertia() -> usize {
+    let input = Input::take();
+    let [quirks] = input[..] else {
+        return 0;
+    };
+    if quirks != 0. && quirks != 1. {
+        return 0;
+    }
+    let out = parse(catalog).and_then(|parts| {
+        let mut rig = track::TrackTestRig::new(&parts, true)?;
+        rig.compiled_quirks = quirks == 1.;
+        let rig = track::RigDynamics::new(&parts, rig, true)?;
+        let (a, w) = (&rig.assembly, &rig.world);
+        let mut list = vec![
+            (0, 0, a.sprocket_inertia(w)?),
+            (1, 0, a.brake_inertia()),
+            (2, 0, a.idler_inertia(w)?),
+            (3, 0, a.idler_wheel_inertia(w)?),
+        ];
+        for i in 0..a.arms.len() {
+            list.push((4, i, a.suspension_inertia(w, i)?));
+            list.push((5, i, a.road_wheel_inertia(w, i)?));
+        }
+        for i in 0..a.rollers.len() {
+            list.push((6, i, a.roller_inertia(w, i)?));
+        }
+        for i in 0..a.shoes.len() {
+            list.push((7, i, a.shoe_inertia(w, i)?));
+        }
+        list.push((8, 0, a.inertia(w, quirks == 1.)?));
+        let mut out = Vec::with_capacity(26 * list.len());
+        for (kind, index, p) in list {
+            out.extend([f64::from(kind), index as f64, p.mass]);
+            for f in [p.transform, p.com] {
+                let (x, q) = (f.position, f.rotation);
+                out.extend([x.x, x.y, x.z, q.w, q.x, q.y, q.z]);
+            }
+            out.extend(p.inertia.as_flattened());
+        }
+        Some(out)
+    });
+    out.map_or(0, |out| input.publish_within(out, MAX_OUTPUT))
+}
+
+/// `ChTrackTestRigDriver::LogInit` and `Log` of the data driver of the text input (a table
+/// as for [track::TestRigDataDriver::from_text]): the numbers are the post count n (1 to
+/// 4,096), the delay in s, the time count k (1 to 4,096; (n + 2) k at most 262,144) and k
+/// times. The text input receives the header and the line that `Log` appends after
+/// `Synchronize` at each time.
+/// Returns its length in bytes, or 0 for rejected input.
+#[no_mangle]
+pub extern "C" fn track_rig_log() -> usize {
+    let input = Input::take();
+    let [n, delay, k, times @ ..] = &input[..] else {
+        return 0;
+    };
+    let valid = |v: f64| v.fract() == 0. && (1. ..=4096.).contains(&v);
+    // At most 262,144 numbers in the log (about 3.7 MB of text).
+    if !valid(*n) || !valid(*k) || times.len() != *k as usize || (*n + 2.) * *k > 262_144. {
+        return 0;
+    }
+    let text = parse(|text| {
+        let mut driver = track::TestRigDataDriver::from_text(text, *n as usize, *delay)?;
+        let mut log = driver.inputs().log_header();
+        for &t in times {
+            driver.synchronize(t)?;
+            log.push_str(&driver.inputs().log_line(t));
+        }
+        Some(log)
+    });
+    text.map_or(0, |text| {
+        let size = text.len();
+        INPUT.with_borrow_mut(|bytes| *bytes = text.into_bytes());
+        size
+    })
+}
+
+/// The primitive visualization shapes of the track assembly of the catalog text input (as for
+/// [track_rig_step]), with the body indices of the rig ([track::TrackAssembly::visuals]). The number
+/// input is 7 flags: draw the sprocket, the idler, the suspensions, the idler wheel, the road
+/// wheels, the rollers and the shoes. Return the shape count, then per shape its length in numbers,
+/// the body, the type, 1 with a color or 0, red, green, blue, and by type: 0 a sphere (center, radius),
+/// 1 a box (position, rotation wxyz, edge lengths), 2 a cylinder (two end points, radius), 3 a sprocket
+/// outline (position, rotation, piece count), 4 a mesh (vertex count, vertices, triangles). Then the
+/// tensioner and the shock of each suspension: 0 for none, 1 for a line, 2 for a coil, with its radius,
+/// resolution and turns (4 numbers each). Returns 0 for invalid input.
+#[no_mangle]
+pub extern "C" fn track_rig_visuals() -> usize {
+    use track::{VisualLink, VisualShape};
+    let input = Input::take();
+    let Ok(flags) = <[f64; 7]>::try_from(&input[..]) else {
+        return 0;
+    };
+    if flags.iter().any(|&f| f != 0. && f != 1.) {
+        return 0;
+    }
+    let [sprocket, idler, suspension, idler_wheel, road_wheel, roller, shoe] =
+        flags.map(|f| f == 1.);
+    let select = track::VisualSelection {
+        sprocket,
+        idler,
+        suspension,
+        idler_wheel,
+        road_wheel,
+        roller,
+        shoe,
+    };
+    let visuals = parse(catalog).and_then(|parts| {
+        let rig = track::TrackTestRig::new(&parts, true)?;
+        let rig = track::RigDynamics::new(&parts, rig, true)?;
+        rig.assembly.visuals(&parts, select)
+    });
+    let Some(visuals) = visuals else {
+        return 0;
+    };
+    let v3 = |v: crate::math::Vec3| [v.x, v.y, v.z];
+    let mut out = vec![visuals.parts.len() as f64];
+    for part in &visuals.parts {
+        let start = out.len();
+        let color = part.color.map_or([0.; 3], |c| c.map(f64::from));
+        out.extend([0., part.body as f64, 0., f64::from(part.color.is_some())]);
+        out.extend(color);
+        let mut pose = |f: crate::math::Frame| {
+            out.extend(v3(f.position));
+            out.extend([f.rotation.w, f.rotation.x, f.rotation.y, f.rotation.z]);
+        };
+        let kind = match &part.shape {
+            VisualShape::Sphere { center, radius } => {
+                out.extend(v3(*center));
+                out.push(*radius);
+                0.
+            }
+            VisualShape::Box { frame, size } => {
+                pose(*frame);
+                out.extend(v3(*size));
+                1.
+            }
+            VisualShape::Cylinder { ends, radius } => {
+                out.extend(ends.map(v3).as_flattened());
+                out.push(*radius);
+                2.
+            }
+            VisualShape::Outline { frame, pieces } => {
+                pose(*frame);
+                out.push(*pieces as f64);
+                3.
+            }
+            VisualShape::Mesh { vertices, faces } => {
+                out.push(vertices.len() as f64);
+                out.extend(vertices.iter().flat_map(|&v| v3(v)));
+                out.extend(faces.as_flattened().iter().map(|&i| i as f64));
+                4.
+            }
+        };
+        out[start + 2] = kind;
+        out[start] = (out.len() - start) as f64;
+    }
+    for link in core::iter::once(&visuals.tensioner).chain(&visuals.shocks) {
+        out.extend(match *link {
+            None => [0.; 4],
+            Some(VisualLink::Segment) => [1., 0., 0., 0.],
+            Some(VisualLink::Spring {
+                radius,
+                resolution,
+                turns,
+            }) => [2., radius, resolution as f64, turns],
+        });
+    }
+    input.publish_within(out, MAX_OUTPUT)
+}
+
+/// Contacts of a band sprocket with one tread body ([track::BandContacts]). The text input is a
+/// SprocketBand file, NUL and a TrackShoeBandBushing file. The numbers are the gear pose and the
+/// tread pose (each position xyz and rotation wxyz), 1 or 0 for the guide pin contact, and 1 for the
+/// compiled height of the tooth tip or 0 for the documented one. Return the contact count, then per
+/// contact its feature (0 tip, 1 and 2 the +X and -X flank, 3 guide pin), the points on the gear and
+/// on the tread, the normal from the gear to the tread and the signed distance (11 numbers).
+/// Returns 0 for invalid input.
+#[no_mangle]
+pub extern "C" fn track_band_sprocket() -> usize {
+    let input = Input::take();
+    let Ok(v) = <[f64; 16]>::try_from(&input[..]) else {
+        return 0;
+    };
+    if v[14..].iter().any(|&f| f != 0. && f != 1.) {
+        return 0;
+    }
+    let frame = |r: &[f64]| crate::math::Frame {
+        position: crate::math::Vec3::new(r[0], r[1], r[2]),
+        rotation: crate::math::Quat::new(r[3], r[4], r[5], r[6]),
+    };
+    let hits = parse(|text| {
+        let (gear, shoe) = text.split_once('\0')?;
+        let gear = track::TrackSprocket::from_json(gear)?;
+        let mut profiles = track::BandContacts::new(&gear, &track::BandShoe::from_json(shoe)?)?;
+        profiles.compiled_quirks = v[15] == 1.;
+        profiles.contacts(frame(&v[..7]), frame(&v[7..14]), v[14] == 1.)
+    });
+    hits.map_or(0, |hits| {
+        let mut out = vec![hits.len() as f64];
+        for h in &hits {
+            let c = h.contact;
+            out.push(f64::from(h.feature as u8));
+            for p in [c.point_a, c.point_b, c.normal] {
+                out.extend([p.x, p.y, p.z]);
+            }
+            out.push(c.depth);
+        }
+        input.publish_within(out, MAX_OUTPUT)
+    })
 }
 
 /// Read a Chrono TrackBrakeSimple or TrackBrakeShafts file. Return the numbers of

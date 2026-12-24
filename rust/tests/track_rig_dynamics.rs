@@ -137,7 +137,10 @@ fn first_step_matches_the_real_rig() {
     eprintln!("first step: dp {dp:e} m, dv {dv:e} m/s, dw {dw:e} rad/s");
     assert!(dp <= POSITION && dv <= VELOCITY && dw <= SPIN);
     // The tensioner after the step: length, rate and force.
-    let t = rig.world.spring_state(rig.assembly.tensioner).unwrap();
+    let t = rig
+        .world
+        .spring_state(rig.assembly.tensioner.spring().unwrap())
+        .unwrap();
     for (got, want) in [
         (t.length, info[6]),
         (t.velocity, info[7]),

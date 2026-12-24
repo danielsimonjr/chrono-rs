@@ -19,6 +19,11 @@ use crate::{
 };
 use core::f64::consts::{PI, TAU};
 
+mod chain;
+mod contact;
+pub use chain::{BandLayout, BandSpec, BandWheel};
+pub use contact::{BandContacts, BandFeature, BandHit};
+
 type Point = [f64; 2];
 
 fn sub(a: Point, b: Point) -> Point {
@@ -159,6 +164,14 @@ impl BandShoe {
     /// Distance between the pins of two shoes (GetPitch) in m.
     pub fn pitch(&self) -> f64 {
         self.tooth_base_length + self.web_length
+    }
+
+    /// Mass in kg, principal inertia in kg·m² and length in m of one web segment
+    /// (`ChTrackShoeBandBushing::Construct`): the share of the mass and of the length. As in
+    /// Chrono, which marks it as an open point, every segment has the inertia of the whole web.
+    pub fn web_segment(&self) -> (f64, Vec3, f64) {
+        let n = self.web_segments as f64;
+        (self.web_mass / n, self.web_inertia, self.web_length / n)
     }
 
     /// Centre of the guide pin in the tread frame (GetLateralContactPoint).

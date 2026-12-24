@@ -106,7 +106,7 @@ fn scene(index: usize, rows: &[Vec<f64>]) -> Terrain {
             let obj = include_str!("../../data/vehicle/terrain/meshes/halfround_100mm.obj");
             let mesh = |file: &str| {
                 assert_eq!(file, "terrain/meshes/halfround_100mm.obj");
-                Some(ConnectedAsset::from_obj(obj, false, false).ok()?.mesh)
+                ConnectedAsset::from_obj(obj, true, true).ok()
             };
             Terrain::from_rigid_json(json, mesh, |_| None).unwrap()
         }
@@ -205,12 +205,12 @@ fn rejects_bad_patches_and_queries_without_mutation() {
         "\"Connected Mesh\": false, \"Mesh Filename\"",
         1,
     );
-    let empty = || {
-        ConnectedAsset::from_obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", false, false)
-            .ok()
-            .map(|a| a.mesh)
-    };
-    assert!(Terrain::from_rigid_json(&soup, |_| empty(), |_| None).is_none());
+    let empty =
+        || ConnectedAsset::from_obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", false, false).ok();
+    // A triangle soup loads; its hits lie one envelope lower (terrain-rigid-patches).
+    let soup_terrain = Terrain::from_rigid_json(&soup, |_| empty(), |_| None).unwrap();
+    assert_eq!(soup_terrain.connected_mesh(1), Some(false));
+    assert_eq!(soup_terrain.connected_mesh(0), Some(true));
     assert!(Terrain::from_rigid_json(json, |_| empty(), |_| None).is_some());
     let other = json.replacen("RigidTerrain", "SCMTerrain", 1);
     assert!(Terrain::from_rigid_json(&other, |_| empty(), |_| None).is_none());
@@ -271,11 +271,8 @@ fn json_box_dimensions_are_length_then_width() {
 #[test]
 fn every_rigid_terrain_file_in_data_loads() {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../data/vehicle/terrain");
-    let tri = || {
-        ConnectedAsset::from_obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", false, false)
-            .ok()
-            .map(|a| a.mesh)
-    };
+    let tri =
+        || ConnectedAsset::from_obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", false, false).ok();
     let mut loaded = 0;
     for entry in std::fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();

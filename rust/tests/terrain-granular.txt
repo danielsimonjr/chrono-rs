@@ -1,0 +1,8 @@
+Create layer at height: 0.59009
+Create layer at height: 0.65015
+Move patch at time 0.0126
+   moved 16 particles
+   rear: 0.95  front: 1.35
+Move patch at time 0.0502
+   moved 14 particles
+   rear: 1.1  front: 1.5

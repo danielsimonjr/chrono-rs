@@ -1,8 +1,8 @@
 name	line	rust	js	evidence
 ChTrackAssemblyBandBushing(	44	missing	missing	missing — C++ object ownership and destruction have no standalone object in the value API.
-~ChTrackAssemblyBandBushing()	48	missing	missing	missing — C++ object ownership and destruction have no standalone object in the value API.
+~ChTrackAssemblyBandBushing()	48	missing — n/a: destructor	missing — n/a: destructor	missing — n/a: destructor
 GetTemplateName()	51	rust/src/driveline/track/description.rs TrackAssemblyDescription::from_json	trackAssembly()	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — The reader accepts the template name TrackAssemblyBandBushing.
 GetNumTrackShoes()	54	rust/src/driveline/track/description.rs TrackAssemblyParts::to_numbers	trackAssembly().numbers	rust/tests/track_parts.rs + rust/tests/track_parts.mjs — The shoe count of the description, compared with the real assembly.
-GetTrackShoe(	57	missing	missing	missing — C++ object ownership and destruction have no standalone object in the value API.
-Assemble(	66	missing	missing	missing — The path of the band around the wheels (FindAssemblyPoints, the tangent points of the circles and the connection lengths) is not ported.
+GetTrackShoe(	57	rust/src/driveline/track/assembly.rs TrackAssembly::shoes	trackRigStep().bodies	rust/tests/track_rig_band.rs + rust/tests/track_rig_band.mjs — The tread body of each shoe; TrackAssembly::connectors has its web segments.
+Assemble(	66	rust/src/driveline/track/band/chain.rs BandSpec::assemble	trackRigStep().bodies	rust/tests/track_rig_band.rs + rust/tests/track_rig_band.mjs — The frames of the tread bodies and web segments between the belt points.
 RemoveTrackShoes()	69	missing	missing	missing — C++ object ownership and destruction have no standalone object in the value API.

@@ -1,5 +1,5 @@
 //! The solved ChTrackTestRig on a moving state (src/tests/rust/track-rig-moving.sh): the rig of
-//! track_rig_dynamics.rs advanced three steps of 2 ms in a row, each with the contacts that the
+//! track_rig_dynamics.rs advanced four steps of 2 ms in a row, each with the contacts that the
 //! C++ solver used in it. Steps 1 and 2 start from motion: the sprocket, the wheels, the idler
 //! carrier and the shoes move, the posts follow the ride-height ramp and shoes bounce on the
 //! wheels, so the damping, restitution and gyroscopic terms and the reference body of each joint
@@ -7,27 +7,44 @@
 //!
 //! Tolerances, declared before the comparison, per step (position in m, velocity in m/s, angular
 //! velocity in rad/s): step 0 as track_rig_dynamics.rs (1e-13, 1e-11, 1e-10); step 1 4e-10, 2e-7
-//! and 4e-6; step 2 2e-8, 1e-5 and 2e-4. Measured: step 1 8.3e-11, 4.1e-8 and 7.0e-7; step 2
-//! 3.9e-9, 1.9e-6 and 2.9e-5. ChSolverBB stops at 150 iterations far from convergence (its error
-//! is 5 to 7), so a small difference in one row moves the whole iterate. The largest errors of
-//! steps 1 and 2 are on shoes 0 and 1, the shoes of the spherical and universal joints; the
-//! ChLinkLockSpherical of shoe 0 is built in world axes without the -omega_2 x C term of
-//! ChLinkLock, which is a candidate cause that no test has confirmed. The table stops before
-//! step 3, which does not match (0.12 m/s; see PARITY.md).
+//! and 4e-6; step 2 2e-8, 1e-5 and 2e-4. ChSolverBB stops at 150 iterations far from
+//! convergence (its error is 5 to 7), so a small difference in one row moves the whole iterate.
+//! Step 3: 2e-7, 1e-4 and 2e-3 (the position tolerance is the step times the velocity tolerance,
+//! as for steps 1 and 2).
+//!
+//! With shoe 0 on a world-axis spherical joint (rows without the -omega_B x C term of
+//! ChLinkLockSpherical), steps 1 to 3 measured 4.1e-8, 1.9e-6 and 3.4e-5 m/s, largest on shoe 1.
+//! `Joint::lock_spherical` has the rows of ChTrackShoeSinglePin::Connect. The sensitivity of the
+//! compiled rig is 4.6e-13 m/s in step 1.
+//!
+//! In step 3 shoes hit the idler wheel slower than the minimum bounce speed over the
+//! restitution. The generator sets the 0.15 m/s that ChSystemNSC::SetMinBounceSpeed documents:
+//! the compiled ChContactContainerNSC leaves the member uninitialized (0 in the reference
+//! build), and with 0 the C++ step 3 itself moves by 0.0995 m/s. A rig with 0 differs from the
+//! table by 0.12 m/s in step 3, which the test checks.
+//!
+//! Tightened to about three to five times the largest native or Wasm error with the arm springs
+//! in the convention of ChLinkRSDA::CalcAngle (the arc sine in the spring frame, see
+//! TrackAssembly::install) and shoe 0 on Joint::lock_spherical: step 1 4.2e-13, step 2 9.3e-12,
+//! step 3 1.4e-10 m/s. With the angle in the plane of rotation instead, step 1 differs by 6e-9
+//! m/s, because the arm revolutes tilt by the error that the solver leaves. Per step: step 1
+//! 1e-14, 3e-12, 3e-11, step 2 1e-13, 4e-11, 3e-10, step 3 2e-12, 1e-9, 1e-8.
 use chrono_rs::{
     driveline::track::{RigCommand, RigDynamics, TrackAssemblyDescription, TrackTestRig},
     geometry::Contact,
-    math::Vec3,
+    math::{Quat, Vec3},
     physics::Hit,
 };
 
 const FILE: &str = "M113/track_assembly/M113_TrackAssemblySinglePin_Left.json";
 /// Per step: position, velocity and angular velocity tolerances.
-const TOLERANCE: [[f64; 3]; 3] = [
+const TOLERANCE: [[f64; 3]; 4] = [
     [1e-13, 1e-11, 1e-10],
-    [4e-10, 2e-7, 4e-6],
-    [2e-8, 1e-5, 2e-4],
+    [1e-14, 3e-12, 3e-11],
+    [1e-13, 4e-11, 3e-10],
+    [2e-12, 1e-9, 1e-8],
 ];
+const STEPS: usize = TOLERANCE.len();
 
 fn data(path: &str) -> Option<String> {
     std::fs::read_to_string(format!(
@@ -90,12 +107,29 @@ fn command(r: &[f64]) -> RigCommand {
     }
 }
 
-/// Advance the rig through the three steps of the table and return per step the largest
+/// Put every body and the axle shaft of `rig` in the C++ state after step `s`.
+fn set_state(rig: &mut RigDynamics, rows: &[Vec<f64>], s: f64) {
+    for r in rows.iter().filter(|r| r[0] == 1. && r[1] == s) {
+        let b = rig.world.body_mut(r[2] as usize).unwrap();
+        b.position = v3(&r[13..16]);
+        b.orientation = Quat::new(r[16], r[17], r[18], r[19]);
+        b.velocity = v3(&r[20..23]);
+        b.angular_velocity = v3(&r[23..26]);
+    }
+    let info = rows.iter().find(|r| r[0] == 2. && r[1] == s).unwrap();
+    rig.train.shafts[0].speed = info[5];
+}
+
+/// Advance the rig through the steps of the table and return per step the largest
 /// position, velocity and angular velocity errors.
 fn replay(rig: &mut RigDynamics, rows: &[Vec<f64>]) -> Vec<[f64; 3]> {
-    let mut errors = Vec::new();
-    for step in 0..3 {
-        let s = f64::from(step);
+    (0..STEPS).map(|step| one_step(rig, rows, step)).collect()
+}
+
+/// Advance the rig through step `step` of the table and return its errors.
+fn one_step(rig: &mut RigDynamics, rows: &[Vec<f64>], step: usize) -> [f64; 3] {
+    {
+        let s = step as f64;
         let info = rows.iter().find(|r| r[0] == 2. && r[1] == s).unwrap();
         let hits = contacts(rows, s);
         assert_eq!(hits.len() as f64, info[11]);
@@ -108,17 +142,19 @@ fn replay(rig: &mut RigDynamics, rows: &[Vec<f64>]) -> Vec<[f64; 3]> {
             e[2] = e[2].max((b.angular_velocity - v3(&r[23..26])).norm());
         }
         // The tensioner rate and the axle speed after the step.
-        let t = rig.world.spring_state(rig.assembly.tensioner).unwrap();
+        let t = rig
+            .world
+            .spring_state(rig.assembly.tensioner.spring().unwrap())
+            .unwrap();
         e[1] = e[1]
             .max((t.velocity - info[7]).abs())
             .max((rig.train.shafts[0].speed - info[5]).abs());
-        errors.push(e);
+        e
     }
-    errors
 }
 
 #[test]
-fn three_steps_from_rest_match_the_real_rig() {
+fn four_steps_from_rest_match_the_real_rig() {
     let rows = rows();
     let mut rig = build();
     let errors = replay(&mut rig, &rows);
@@ -141,6 +177,42 @@ fn three_steps_from_rest_match_the_real_rig() {
     }
     let errors = replay(&mut still, &rows);
     assert!(errors[1][1] > 100. * TOLERANCE[1][1], "{errors:?}");
+}
+
+// Step 3 from the exact C++ state after step 2 matches with the documented minimum bounce
+// speed, and differs by 0.12 m/s with the 0 that the compiled container reads.
+#[test]
+fn step_three_from_the_cpp_state_needs_the_bounce_speed() {
+    let rows = rows();
+    let from_cpp = |bounce: f64| {
+        let mut rig = build();
+        assert_eq!(rig.min_bounce_speed(), 0.15);
+        rig.set_min_bounce_speed(bounce).unwrap();
+        assert_eq!(rig.min_bounce_speed(), bounce);
+        for step in 0..3 {
+            one_step(&mut rig, &rows, step);
+        }
+        set_state(&mut rig, &rows, 2.);
+        one_step(&mut rig, &rows, 3)
+    };
+    let e = from_cpp(0.15);
+    eprintln!("step 3 from the C++ state: {e:?}");
+    assert!(e.iter().zip(TOLERANCE[3]).all(|(e, t)| *e <= t), "{e:?}");
+    let e = from_cpp(0.);
+    assert!(e[1] > 0.1 && e[1] < 0.14, "{e:?}");
+}
+
+// A negative or non-finite bounce speed is refused with the rig unchanged.
+#[test]
+fn bad_bounce_speeds_are_refused() {
+    let mut rig = build();
+    rig.set_min_bounce_speed(0.25).unwrap();
+    for bad in [-1e-12, -1., f64::NAN, f64::INFINITY] {
+        assert!(rig.set_min_bounce_speed(bad).is_none());
+        assert_eq!(rig.min_bounce_speed(), 0.25);
+    }
+    rig.set_min_bounce_speed(0.).unwrap();
+    assert_eq!(rig.min_bounce_speed(), 0.);
 }
 
 // The axle shaft turns the gear about the gear's -Y axis (ChShaftBodyRotation with direction
@@ -166,4 +238,58 @@ fn the_axle_turns_the_gear_about_minus_y() {
         "{gear:?} {speed}"
     );
     assert!(gear.x.abs().max(gear.z.abs()) <= 1e-6 * speed, "{gear:?}");
+}
+
+// GetActuatorForce, GetActuatorMarkerDist and GetMass of the rig (record 4 of the table) after each
+// step: the motor force and the rise of each post. The compiled rig reports a mass of 0
+// (ChTrackTestRig.cpp:342 never initializes the inertia properties), which compiled_quirks keeps;
+// without it the mass is that of the assembly bodies. Tolerance: 1e-12 m for the marker
+// distances, 1e-9 relative to the force (the force is a solver multiplier over the step).
+#[test]
+fn actuators_and_mass_match_the_real_rig() {
+    let rows = rows();
+    let mut rig = build();
+    let check = |rig: &RigDynamics, step: f64| {
+        let r = rows.iter().find(|r| r[0] == 4. && r[1] == step).unwrap();
+        assert_eq!(rig.mass(), r[2]);
+        for i in 0..rig.posts.len() {
+            let dist = rig.actuator_marker_dist(i).unwrap();
+            assert!(
+                (dist - r[3 + 2 * i]).abs() <= 1e-12,
+                "step {step} post {i}: {dist}"
+            );
+            if step >= 0. {
+                let force = rig.actuator_force(i).unwrap();
+                let want = r[4 + 2 * i];
+                assert!(
+                    (force - want).abs() <= 1e-9 * want.abs().max(1.),
+                    "step {step} post {i}: {force} {want}"
+                );
+            }
+        }
+        assert!(rig.actuator_force(rig.posts.len()).is_none());
+        assert!(rig.actuator_marker_dist(rig.posts.len()).is_none());
+    };
+    check(&rig, -1.);
+    for step in 0..STEPS {
+        one_step(&mut rig, &rows, step);
+        check(&rig, step as f64);
+    }
+    // The posts rise during the steps: a distance that ignored the motion would stay 0.
+    let r = rows
+        .iter()
+        .find(|r| r[0] == 4. && r[1] == (STEPS - 1) as f64)
+        .unwrap();
+    assert!(r[3].abs() > 1e-6, "{}", r[3]);
+    rig.rig.compiled_quirks = false;
+    let bodies = rig.world.bodies();
+    let expected: f64 = bodies[1..bodies.len() - rig.posts.len()]
+        .iter()
+        .map(|b| b.mass())
+        .sum();
+    assert!(
+        (rig.mass() - expected).abs() <= 1e-9 * expected,
+        "{} {expected}",
+        rig.mass()
+    );
 }

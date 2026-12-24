@@ -8,12 +8,21 @@
 # r = pos - anchor, all in absolute axes. The SPH step itself is not involved: sph-run.sh compares it.
 # Rows (no header): c, step, body, time, pos(3), quat(4), lin_vel(3), ang_vel(3, absolute), lin_acc(3),
 #   ang_acc(3, absolute), accumulated force(3, absolute), accumulated torque(3, body axes), fluid time, fluid frames
-#   (step 0 is the state after Initialize).
+#   (step 0 is the state after Initialize), the gravity that the stub fluid last received (3).
 # Cases: id scheme (0 CONCURRENT, 1 SEQUENTIAL) step_cfd step_mbd coupling_step steps short_step (a coupling step of
 # that length taken in place of step 5, none for 0): 2e-10 s is shorter than 1e-6 of both step sizes, so neither
 # phase advances; 3.5e-10 s with the steps of case 4 advances the fluid and leaves the multibody system. Case 5 has
 # a fluid step of 5e-7 s, below the smallest step of AdvanceCFD (1e-6 s): the fluid takes 100 steps of 1e-6 s per
-# coupling step of 1e-4 s, not 200.
+# coupling step of 1e-4 s, not 200. Case 6 (SEQUENTIAL) sets the gravity (0.5, -0.3, -9.0) with
+# SetGravitationalAcceleration and the frame acceleration 2 sin(2 pi 3 t + 0.4) + 0.5 (ChFunctionSine) along (1, 1, 0)
+# with SetFrameAcceleration, so that each coupling step at time t hands both systems the gravity
+# g - a(t) (1, 1, 0) / sqrt(2) (ApplyFrameAcceleration). Case 7 (CONCURRENT) registers an MBDCallback whose Advance takes
+# one ChSystem::DoStepDynamics of the whole coupling step in place of AdvanceMBS, and a frame acceleration without a set
+# gravity, whose base is the multibody gravity at the first step. ChBody::UpdateForces caches the gravity force at the
+# last ChSystem::Update, which ends every DoStepDynamics, so the first multibody sub-step of each coupling step would
+# still use the gravity of the previous one (a defect of the C++ coupling); the stub of case 6 and the callback of
+# case 7 call ChSystem::Update before the multibody phase. Case 8 (CONCURRENT) keeps the defect: the frame acceleration
+# of case 7 with the multibody sub-steps of AdvanceMBS and no refresh.
 set -euo pipefail
 build=$(realpath "${1:?Chrono_core build directory}")
 mkdir -p "${2:?output directory}"
@@ -31,6 +40,9 @@ cat > "$tmp/cases.txt" <<'TXT'
 3 1 4e-4 3e-4 1e-3 20 2e-10
 4 1 3e-4 4e-4 1e-3 20 3.5e-10
 5 0 5e-7 1e-4 1e-4 20 0
+6 1 1e-3 1e-3 1e-3 20 0
+7 0 4e-4 3e-4 1e-3 20 0
+8 0 4e-4 3e-4 1e-3 20 0
 TXT
 cat > "$tmp/main.cpp" <<'CPP'
 #include <cstdio>
@@ -40,6 +52,7 @@ cat > "$tmp/main.cpp" <<'CPP'
 #include <vector>
 #include "chrono/physics/ChSystemNSC.h"
 #include "chrono/physics/ChBody.h"
+#include "chrono/functions/ChFunctionSine.h"
 #include "chrono_fsi/ChFsiSystem.h"
 #include "chrono_fsi/ChFsiInterface.h"
 using namespace chrono;
@@ -53,8 +66,14 @@ class StubFluid : public ChFsiFluidSystem {
     double k = 50, c = 3, ma = 0.2, kr = 0.07, mr = 0.002;
     unsigned int frames() const { return m_frame; }
     double clock() const { return m_time; }
-    virtual void SetGravitationalAcceleration(const ChVector3d&) override {}
+    ChVector3d g = VNULL;
+    ChSystem* refresh = nullptr;
+    virtual void SetGravitationalAcceleration(const ChVector3d& gravity) override { g = gravity; }
     virtual void OnDoStepDynamics(double time, double step) override {
+        // ChBody::UpdateForces caches the gravity force at the last ChSystem::Update, so the first multibody sub-step
+        // would still use the gravity of the previous coupling step; case 6 refreshes it here, before the multibody
+        // phase of the SEQUENTIAL scheme.
+        if (refresh) refresh->Update();
         double t = time + step;
         for (size_t i = 0; i < s.size(); i++) {
             ChVector3d r = s[i].pos - anchor[i];
@@ -115,6 +134,18 @@ int main(int, char** argv) {
             fsi.AddRigidBody(b[i], nullptr, false);
         }
         fsi.Scheme(scheme);
+        if (id == 6) fsi.SetGravitationalAcceleration(ChVector3d(0.5, -0.3, -9.0));
+        if (id == 6) fluid.refresh = &sys;
+        if (id >= 6) fsi.SetFrameAcceleration(ChVector3d(1, 1, 0), chrono_types::make_shared<ChFunctionSine>(2.0, 3.0, 0.4, 0.5));
+        struct OneStep : public ChFsiSystem::MBDCallback {
+            ChSystem* sys;
+            explicit OneStep(ChSystem* s) : sys(s) {}
+            void Advance(double step, double) override {
+                sys->Update();  // the gravity force of the frame acceleration, as in StubFluid::refresh
+                sys->DoStepDynamics(step);
+            }
+        };
+        if (id == 7) fsi.RegisterMBDCallback(chrono_types::make_shared<OneStep>(&sys));
         fsi.SetStepSizeCFD(step_cfd);
         fsi.SetStepsizeMBD(step_mbd);
         fsi.Initialize();
@@ -130,7 +161,9 @@ int main(int, char** argv) {
                 v(out, b[i]->GetAngAccParent());
                 v(out, b[i]->GetAccumulatedForce(0));
                 v(out, b[i]->GetAccumulatedTorque(0));
-                out << ',' << fluid.clock() << ',' << fluid.frames() << '\n';
+                out << ',' << fluid.clock() << ',' << fluid.frames();
+                v(out, fluid.g);
+                out << '\n';
             }
         };
         row(0);
