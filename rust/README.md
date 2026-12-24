@@ -169,6 +169,24 @@ node.force([1, -2, 3], { type: "ramp", values: [0.25, -0.75] }, 1.25); // ChLoad
 - Each bushing law is a function of the displacement along its world axis (constant, ramp or sine), minus the damping times the relative velocity on that axis. The defaults are zero.
 - The table replays bit for bit natively and in Wasm. These are force evaluations: the node-to-body variants and stepping inside a mesh are not ported yet.
 
+### FEA node objects
+
+`createFeaNodes(source)` holds the node classes of `src/chrono/fea` as objects with the C++ queries and solver hooks: `node("xyz" | "xyzD" | "xyzDD" | "xyzDDD" | "xyzP" | "curv", vectors)` takes one `[x, y, z]` per block (position, then slopes; the three curvatures; the position of a field node). In Rust use `fea::elements::FeaNode`.
+
+```js
+const set = await createFeaNodes(source);
+const node = set.node("xyzDD", [[0, 0, 0], [1, 0, 0], [0, 1, 0]]);
+node.setBlockFixed(1, true);                                   // SetSlope1Fixed
+node.counts().numCoordsPosLevelActive;                          // 3, as m_dof_actual
+node.nodeIntStateGather(2, Array(11).fill(0), 1, Array(10).fill(0)); // position at 2, the free slope 2 at 8
+```
+
+- The hooks of a slope act only while that slope is free and always at the offset of its block, so a fixed first slope leaves a hole in the vectors until `setupInitial` frees it; the replay of `fea-nodes.csv` checks this against the compiled classes natively and in Wasm with no difference.
+- `setCompiledQuirks(true)` keeps the one inconsistency of the C++: `ChNodeFEAxyzDDD::NodeIntStateScatterAcceleration` writes the acceleration of a fixed third slope.
+- `archiveJSON(name)` and `readArchive(text, name)` write and read the ChArchiveOutJSON record of the node (keys sorted, compact); the replay compares them with the archives of the compiled classes.
+- `frameNode(position, [w, x, y, z])` is a ChNodeFEAxyzrot (Rust `fea::elements::FeaFrameNode`): 7 position coordinates, 6 velocity coordinates (world linear, angular in node axes), a 6×6 mass of point mass and inertia, `setTorque` in node axes and `accumulateWrench(idx, worldForce, localTorque)`; its residual adds the gyroscopic torque `−ω × Jω` and `nodeIntLoadLumpedMassMd` the off-diagonal inertia to the error. `fea-node-rot.csv` replays it natively and in Wasm within 2.2e-16.
+- A hook that would reach past an array throws and leaves the node unchanged. One instance holds at most 4096 nodes, a vector at most 4096 entries and a node at most 64 force accumulators.
+
 ### Mass-independent smooth contact
 
 ChContactForcePhysicalSMC evaluates a Hooke or Hertz contact force from the composite coefficients alone, without the masses of the two objects, which matters for deformable node clouds. `createPhysicalSmcForce(source).evaluate(input)` returns the force in N on object 2; in Rust call `physics::physical_smc_force`.
@@ -9950,6 +9968,40 @@ therefore cause a jump in curvature. Switching models changes subsequent
 forces and triangle state queries without resetting positions or velocities.
 
 Free edges have zero moment. The explicit solver requires small steps and does not model plasticity.
+
+#### Kirchhoff shell materials
+
+`createKirchhoffMaterials(source)` holds the classes of ChMaterialShellKirchhoff.h, the material of the BST shell; in Rust they are `shell_material::{KirchhoffElasticity, KirchhoffRayleigh, KirchhoffPlasticity, KirchhoffMaterial}`.
+
+```js
+const k = await createKirchhoffMaterials(source);
+const steel = k.elasticity("isotropic", [210e9, 0.3]);            // or "orthotropic", "orthotropicIsotropic", "generic"
+const { n, m } = steel.computeStress([1e-4, 0, 0], [0, 0.01, 0], -0.005, 0.005, 0); // N/m and N m/m of one layer
+const damping = k.rayleigh(steel, 0.001);                          // beta in s
+const material = k.material(steel, k.plasticity(myReturnMapping), damping);
+```
+
+- The isotropic and orthotropic layers integrate with the BST layer stiffness and agree with the C++ formulas to a few ulps; `finiteDifferenceStiffness`, `finiteDifferenceDamping` and `finiteDifferenceTangent(law, strain, step)` are the forward differences of the C++ base classes, each strain raised and lowered in place in the C++ order.
+- Chrono has no concrete Kirchhoff plasticity: a plasticity is a `returnMapping(elasticity, eps, kur, data, zInf, zSup, angle)` function in JavaScript or a `KirchhoffReturnMapping` in Rust; its elastoplastic tangent is the forward difference of step 1e-6, computed in Wasm.
+- The compiled ChDampingKirchhoffRayleigh fills its matrix at the first `ComputeStress` and keeps it for every later layer (ChMaterialShellKirchhoff.cpp:387); by default the matrix follows each layer, and `setCompiledQuirks(true)` reproduces the compiled class, with `computeDampingMatrix` refused before the first stress.
+- `fea-kirchhoff.csv` replays 124 calls natively and in Wasm: closed forms within 3.4e-16 of the largest entry, forward differences within 3.8e-8. One instance holds at most 4096 dampings.
+
+#### BST shell elements
+
+`createShellBst(source)` holds ChElementShellBST elements as the implicit FEA solvers use them (Rust `fea::elements::ShellBst` on `FeaNode` xyz nodes): `node(position)`, `material(kind, values, density)` with the elasticities of `createKirchhoffMaterials`, and `element()` with `setNodes([a, b, c], [farOf12, farOf20, farOf01])`, `addLayer(thickness, angle, material)` and `setupInitial()`.
+
+- `computeInternalForces()` returns the forces of the used nodes with the strains, curvatures, resultants and edge angles; `computeKRMmatricesGlobal(k, r, m)` is the forward difference of step 1e-10 of the C++ class with its lumped mass, so the material damping (left out by the C++ code) does not enter.
+- The solver hooks of ChElementBase and ChElementGeneric (`eleIntLoadResidualF`, `eleIntLoadResidualMv`, `eleIntLoadResidualFGravity`, `genericLumpedMassMd`, `loadKRMMatrices` and the others) scatter at the velocity offsets of the free nodes; in Rust they are the trait `fea::elements::FeaElement` and the functions of `fea::elements::generic`, written once for every element.
+- With `setCompiledQuirks(true)`, `evaluateSectionVelNorm(u, v, result)` adds the velocity to `result`, as ChElementShellBST.cpp:646 does; by default it returns the velocity.
+- `fea-shell-bst.csv` replays two elements, with three and with two neighbours, and the ChElementGeneric hooks on them: closed forms within 3e-15 of the largest entry, the stiffness within 7.3e-7, natively and in Wasm. The explicit `createShell` meshes above keep their own formulation of the element. One instance holds at most 4096 nodes, materials and elements each.
+
+#### Continuum materials
+
+`createContinuumMaterials(source)` holds the materials of ChContinuumMaterial.h (Rust `fea::elements::continuum`): `elastic(E, nu, density)`, `vonMises(E, nu, density, elasticYield, plasticYield)` and `druckerPrager(E, nu, density, elasticYield, alpha, dilatancy)`, with the C++ defaults. Each has the getters and setters of the density, Young's modulus, Poisson's ratio, shear modulus (`setShearModulus` keeps E and changes nu), Lamé's first parameter, bulk and P-wave moduli, Rayleigh coefficients and the 6x6 stress-strain matrix, with `computeElasticStress` and its inverse `computeElasticStrain`. The plastic laws add `computeYieldFunction`, `computePlasticStrainFlow`, `computeReturnMapping(increment, lastElastic, lastPlastic)`, their yields and flow rate; Drucker-Prager also has the internal friction, dilatancy, hardening limit and speed, and `setFromMohrCoulomb(phi, cohesion, innerApprox)`. Tensors are six numbers in the order XX, YY, ZZ, YZ, XZ, XY.
+
+- Constants that leave E > 0, -1 < nu < 0.5, density ≥ 0 and nonnegative damping are refused with the material unchanged, as are tensors or values that are not finite.
+- `getPWaveModulus` returns E (1 - nu) / ((1 + nu)(1 - 2 nu)); `setCompiledQuirks(true)` returns the compiled expression, which multiplies by (1 - 2 nu) (ChContinuumMaterial.h:100).
+- `archiveJSON(name)` and `readArchive(text, name)` write and read the JSON of `ChArchiveOutJSON` for each class; a store holds 4096 materials.
 
 #### Contact forces on a shell
 
